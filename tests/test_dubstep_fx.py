@@ -20,11 +20,14 @@ def test_dubstep_lua_bundled_and_registered():
     lua_path = ROOT / "hypnomix" / "ardour" / "lua" / "hypnomix_dubstep.lua"
     assert lua_path.is_file()
     txt = lua_path.read_text(encoding="utf-8")
-    assert '["name"]        = "HypnoMix Dubstep"' in txt
-    assert "function dsp_params ()" in txt
-    assert "function dsp_init (rate)" in txt
-    assert "function dsp_run (ins, outs, n_samples)" in txt
-    assert "auto_wobble_div_cpb" in txt
+    assert 'name = "HypnoMix Dubstep"' in txt
+    assert "function dsp_params()" in txt
+    assert "function dsp_init(rate)" in txt
+    assert "function dsp_runmap(bufs, in_map, out_map, n_samples, offset)" in txt
+    # v5: the rhythm lives in the plug-in as named patterns, and the bass note is tracked
+    assert txt.count("add_pattern(") >= 20
+    assert "local function track_pitch()" in txt
+    assert 'name = "Note Follow"' in txt
 
 
 def test_rhythmic_auto_wobble_downbeat_and_last_upbeat():
@@ -63,7 +66,7 @@ def test_js_syntax_and_html_wiring():
         assert r.returncode == 0, f"JS syntax error in {p.name}: {r.stderr}"
     dub_src = dub_js.read_text(encoding="utf-8")
     dj_src = dj_js.read_text(encoding="utf-8")
-    assert "apply_to: 'bass_drums'" in dub_src
+    assert "apply_to: 'bass_only'" in dub_src
     assert "enabled: false" in dub_src
     assert "id: 'dubPowerToggle'" in dub_src
     assert "dubSlowMoToggle" not in dub_src

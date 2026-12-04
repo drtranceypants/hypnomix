@@ -1,7 +1,7 @@
 /* HypnoMix Studio — Dubstep Mode (HypnoMix Dubstep live performance & sound-design rack)
  * Dedicated dubstep effects chain inspired by The Hypnotizer, DJ Mode, and AI Remixer:
  *   LR4 Mono Sub Split -> Apply-To Target -> Pre-Grit -> 24 dB/oct Rhythmic Wobble Filter
- *   (Auto Pump: downbeats lock to 1/1, upbeats surge, last upbeat hits highest divisions)
+ *   (the rhythm comes from the plug-in's Pattern, so this panel only sets which pattern plays)
  *   -> Dual Talking Formant Growl -> Metallic Comb + Allpass Disperser -> 3-Band OTT Squash
  *   -> Half-Time Sidechain Pump -> Dubstep Chop -> Stereo Dub Throw Delay -> Pre-Drop Cavern Reverb
  *   -> Hyper Width -> Soft Ceiling.
@@ -11,15 +11,19 @@
   const HX = window.HX = window.HX || {};
 
   const PLUGIN_NAME = 'HypnoMix Dubstep';
-  const WOBBLE_DIVS = ['1/1', '1/2', '1/4', '1/4T', '1/8', '1/8T', '1/16', '1/16T'];
+  const WOBBLE_DIVS = ['1/1', '1/2', '1/4', '1/8', '1/8T', '1/16', '1/16T', '1/32'];
   const CHOP_DIVS = ['1/8', '1/8T', '1/16', '1/32'];
   const DELAY_DIVS = ['1/8', '3/16', '1/4', '1/8T'];
   const PUMP_RATES = ['1/2', '1/4', '1/8'];
+  const PUMP_LABELS = ['Half-Time 1/2', '4-on-Floor 1/4', 'Double-Time 1/8'];
+  // Pattern names, in the same order as the Lua plug-in (port 31 value = index).
+  const PATTERN_NAMES = ['Steady', 'Call & Response', 'Drawn Sweeps', 'Half-Time Wob', 'Rate Climber', 'Riddim Quarters',
+    'Riddim 3-3-2', 'Riddim Triplet Swing', 'Tearout Stutter', 'Machine Gun', 'Yoi Bounce', 'Talking', 'Dungeon 140',
+    'Growl / Screech', 'Melodic Swell', 'Bass Cannon', 'Neuro Stabs', 'Roller', 'Drop Fill', 'Wow Chords'];
   const APPLY_TARGETS = [
-    { id: 'full',       label: 'Full Mix',     idx: 0 },
-    { id: 'bass_drums', label: 'Bass + Drums', idx: 1 },
+    { id: 'full',       label: 'Full Track',   idx: 0 },
+    { id: 'bass_sides', label: 'Bass + Sides', idx: 1 },
     { id: 'bass_only',  label: 'Bass Only',    idx: 2 },
-    { id: 'no_vocals',  label: 'No Vocals',    idx: 3 },
   ];
   const WOBBLE_SHAPES = [
     { id: 'sine',     label: 'Sine',           idx: 0 },
@@ -33,220 +37,407 @@
     { id: 'hard',     label: 'Hard Clip',  idx: 2 },
     { id: 'bitcrush', label: 'Bitcrush',   idx: 3 },
   ];
+  const WAVES = ['reese', 'square', 'fm', 'sine'];
+  const WAVE_LABELS = ['Reese Saws', 'Square', 'FM Growl', 'Sine'];
+  const FILTERS = ['lp', 'bp', 'notch'];
+  const FILTER_LABELS = ['Low-Pass 24', 'Band-Pass', 'Notch Phaser'];
+  const FEELS = ['auto', 'half', 'normal', 'double'];
+  const FEEL_LABELS = ['Auto', 'Half', 'Normal', 'Double'];
+  const FOLLOWS = ['key', 'bass'];
+  const FOLLOW_LABELS = ['Key Note (steady)', 'Follow Bass Line'];
+  const B_WAVES = ['same'].concat(WAVES);
+  const B_WAVE_LABELS = ['Same'].concat(WAVE_LABELS);
+  const B_PITCHES = ['same', 'fifth', 'oct', 'oct_fifth'];
+  const B_PITCH_LABELS = ['Same', '+5th', '+1 Oct', '+Oct+5th'];
+  const OCTAVES = [-1, 0, 1];
+  const OCTAVE_LABELS = ['-1 Oct', 'Bass Note', '+1 Oct'];
 
+  // PRESETS-BEGIN (generated: scratch/dubstep-v5/gen_js_presets.py)
+  const DEFAULTS = {
+    wobble: 0.8, wobble_div: '1/8', wobble_res: 0.5, formant: 0.45, vowel: 0.4,
+    grit: 0.4, comb: 0, disperser: 0, ott: 0.5, pump: 0.45,
+    chop: 0, dub_delay: 0.14, cavern: 0, width: 0.35, sub_weight: 0.5,
+    mix: 1, sub_split_hz: 105, apply_to: 'bass_only', wobble_shape: 'saw_down', grit_mode: 'tube',
+    comb_hz: 40, pump_rate: '1/2', chop_div: '1/16', delay_div: '3/16', delay_fb: 0.42,
+    auto_pump: true, fill_push: 0.8, gate_depth: 0.7, feel: 'auto', pattern: 'Call & Response',
+    synth: 0.7, wave: 'reese', detune: 0.35, fm: 0.4, octave: 0,
+    b_wave: 'same', b_vowel: 0.8, b_pitch: 'same', b_tone: 0.5, filter: 'lp',
+    dive: 0, replace: 0.6, level: 0.5, bite: 0.45, follow: 'key',
+  };
   const PRESETS = HX.DUBSTEP_PRESETS = [
     {
       id: 'instant_dubstep',
-      label: 'Call & Response (Auto)',
-      autoBars: 4,
-      autoKnobs: { wobble: true, wobble_res: true, vowel: true, dub_delay: true },
+      label: 'Instant Dubstep',
+      desc: 'an all-round modern dubstep drop: slow swelling growls answered by faster bites, clear call and response',
       cfg: {
-        wobble: 0.80, wobble_div: '1/2', wobble_res: 0.55, wobble_shape: 'ramp_up',
-        formant: 0.54, vowel: 0.48, grit: 0.44, grit_mode: 'tube',
-        comb: 0.0, comb_hz: 165, disperser: 0.0, ott: 0.50,
-        pump: 0.58, pump_rate: '1/2', chop: 0.0, chop_div: '1/16',
-        dub_delay: 0.16, delay_div: '3/16', delay_fb: 0.44,
-        cavern: 0.0, width: 0.35, sub_weight: 0.50, mix: 1.0,
-        sub_split_hz: 105, apply_to: 'bass_only',
-        auto_pump: true, auto_last_upbeat: 0.92, auto_rest: 0.72, auto_return: '1&3',
+        wobble: 0.85, wobble_div: '1/8', wobble_res: 0.33, formant: 0.55, vowel: 0.35,
+        grit: 0.55, comb: 0, disperser: 0, ott: 0.55, pump: 0.4,
+        chop: 0, dub_delay: 0.16, cavern: 0, width: 0.35, sub_weight: 0.55,
+        mix: 1, sub_split_hz: 105, apply_to: 'bass_only', wobble_shape: 'saw_down', grit_mode: 'tube',
+        comb_hz: 40, pump_rate: '1/2', chop_div: '1/16', delay_div: '3/16', delay_fb: 0.42,
+        auto_pump: true, fill_push: 0.8, gate_depth: 0.7, feel: 'auto', pattern: 'Call & Response',
+        synth: 0.85, wave: 'reese', detune: 0.35, fm: 0.5, octave: 0,
+        b_wave: 'fm', b_vowel: 0.8, b_pitch: 'same', b_tone: 0.6, filter: 'lp',
+        dive: 0, replace: 0.7, level: 0.5, bite: 0.7, follow: 'key',
       },
     },
     {
-      id: 'riddim_sweeps',
-      label: 'Riddim Sweeps (Morph)',
-      autoBars: 4,
-      autoKnobs: { wobble: true, wobble_res: true, chop: true, comb: true },
+      id: 'classic_wobble',
+      label: 'Classic Wobble (2010)',
+      desc: 'the classic 2009-2011 UK wobble bass (Rusko / Caspa): round detuned-saw bass whose low-pass filter opens and closes in sync, with the wobble rate switching between 1/4, 1/8 and triplets',
       cfg: {
-        wobble: 0.88, wobble_div: '1/8', wobble_res: 0.68, wobble_shape: 'square',
-        formant: 0.36, vowel: 0.44, grit: 0.28, grit_mode: 'tube',
-        comb: 0.18, comb_hz: 175, disperser: 0.0, ott: 0.45,
-        pump: 0.60, pump_rate: '1/2', chop: 0.18, chop_div: '1/8',
-        dub_delay: 0.18, delay_div: '3/16', delay_fb: 0.46,
-        cavern: 0.0, width: 0.35, sub_weight: 0.45, mix: 1.0,
-        sub_split_hz: 105, apply_to: 'bass_only',
-        auto_pump: true, auto_last_upbeat: 0.92, auto_rest: 0.82, auto_return: '1&3',
+        wobble: 0.92, wobble_div: '1/4', wobble_res: 0.5, formant: 0.12, vowel: 0.4,
+        grit: 0.45, comb: 0, disperser: 0, ott: 0.35, pump: 0.3,
+        chop: 0, dub_delay: 0.14, cavern: 0, width: 0.35, sub_weight: 0.6,
+        mix: 1, sub_split_hz: 105, apply_to: 'bass_only', wobble_shape: 'sine', grit_mode: 'tube',
+        comb_hz: 40, pump_rate: '1/2', chop_div: '1/16', delay_div: '3/16', delay_fb: 0.42,
+        auto_pump: true, fill_push: 0.8, gate_depth: 0.7, feel: 'auto', pattern: 'Rate Climber',
+        synth: 0.9, wave: 'reese', detune: 0.3, fm: 0.4, octave: 0,
+        b_wave: 'same', b_vowel: 0.6, b_pitch: 'same', b_tone: 0.3, filter: 'lp',
+        dive: 0, replace: 0.75, level: 0.5, bite: 0.6, follow: 'key',
       },
     },
     {
-      id: 'pass19_steady',
-      label: 'Steady Wobble (Pass 19)',
-      autoBars: 4,
-      autoKnobs: { wobble: true, wobble_res: true, vowel: true, dub_delay: true },
+      id: 'halftime_wub',
+      label: 'Half-Time Wub',
+      desc: 'a heavy half-time \'wub wub\' bass: one long wobbling note per bar with a snappy saw-down filter, short answer phrases',
       cfg: {
-        wobble: 0.78, wobble_div: '1/8', wobble_res: 0.52, wobble_shape: 'saw_down',
-        formant: 0.52, vowel: 0.48, grit: 0.42, grit_mode: 'tube',
-        comb: 0.0, comb_hz: 165, disperser: 0.0, ott: 0.48,
-        pump: 0.58, pump_rate: '1/2', chop: 0.0, chop_div: '1/16',
-        dub_delay: 0.14, delay_div: '3/16', delay_fb: 0.42,
-        cavern: 0.0, width: 0.35, sub_weight: 0.50, mix: 1.0,
-        sub_split_hz: 105, apply_to: 'bass_only',
-        auto_pump: false, auto_last_upbeat: 0.50, auto_rest: 0.16, auto_return: '1&3',
+        wobble: 0.9, wobble_div: '1/8', wobble_res: 0.37, formant: 0.3, vowel: 0.3,
+        grit: 0.55, comb: 0, disperser: 0, ott: 0.5, pump: 0.45,
+        chop: 0, dub_delay: 0.14, cavern: 0, width: 0.35, sub_weight: 0.5,
+        mix: 1, sub_split_hz: 105, apply_to: 'bass_only', wobble_shape: 'saw_down', grit_mode: 'tube',
+        comb_hz: 40, pump_rate: '1/2', chop_div: '1/16', delay_div: '3/16', delay_fb: 0.42,
+        auto_pump: true, fill_push: 0.8, gate_depth: 0.7, feel: 'auto', pattern: 'Half-Time Wob',
+        synth: 0.9, wave: 'reese', detune: 0.4, fm: 0.4, octave: 0,
+        b_wave: 'same', b_vowel: 0.75, b_pitch: 'same', b_tone: 0.5, filter: 'lp',
+        dive: 0, replace: 0.75, level: 0.5, bite: 0.65, follow: 'key',
       },
     },
     {
-      id: 'subtronics_riddim',
-      label: 'Subtronics Quarter-Note Riddim',
-      autoBars: 4,
-      autoKnobs: { wobble: true, comb: true, disperser: true, chop: true },
+      id: 'talking_growl',
+      label: 'Talking Growl (Scary Monsters style)',
+      desc: 'a Skrillex \'Scary Monsters and Nice Sprites\' style talking growl: FM bass that seems to speak, vowels changing on every note, bright digital bit-crushed edge',
       cfg: {
-        wobble: 0.88, wobble_div: '1/4', wobble_res: 0.68, wobble_shape: 'square',
-        formant: 0.34, vowel: 0.42, grit: 0.36, grit_mode: 'hard',
-        comb: 0.46, comb_hz: 155, disperser: 0.72, ott: 0.55,
-        pump: 0.65, pump_rate: '1/2', chop: 0.24, chop_div: '1/8',
-        dub_delay: 0.14, delay_div: '1/8', delay_fb: 0.38,
-        cavern: 0.0, width: 0.38, sub_weight: 0.48, mix: 1.0,
-        sub_split_hz: 105, apply_to: 'bass_only',
-        auto_pump: true, auto_last_upbeat: 0.92, auto_rest: 0.18, auto_return: '1&3',
+        wobble: 0.75, wobble_div: '1/8', wobble_res: 0.36, formant: 0.85, vowel: 0.5,
+        grit: 0.55, comb: 0, disperser: 0.3, ott: 0.7, pump: 0.45,
+        chop: 0, dub_delay: 0.14, cavern: 0, width: 0.35, sub_weight: 0.5,
+        mix: 1, sub_split_hz: 105, apply_to: 'bass_only', wobble_shape: 'saw_down', grit_mode: 'bitcrush',
+        comb_hz: 40, pump_rate: '1/2', chop_div: '1/16', delay_div: '3/16', delay_fb: 0.42,
+        auto_pump: true, fill_push: 0.8, gate_depth: 0.85, feel: 'auto', pattern: 'Talking',
+        synth: 0.95, wave: 'fm', detune: 0.35, fm: 0.6, octave: 0,
+        b_wave: 'square', b_vowel: 0.9, b_pitch: 'oct', b_tone: 0.7, filter: 'lp',
+        dive: 0, replace: 0.8, level: 0.5, bite: 0.8, follow: 'key',
       },
     },
     {
-      id: 'skrillex_growl',
-      label: 'Skrillex "YoI" Talking Growl',
-      autoBars: 4,
-      autoKnobs: { wobble: true, wobble_res: true, formant: true, vowel: true },
+      id: 'yoi_bass',
+      label: 'Yoi Bass',
+      desc: 'the dubstep \'yoi\' / \'yoy\' bass: every note sweeps its vowel upward like the word \'yoi\', bouncy and nasal',
       cfg: {
-        wobble: 0.88, wobble_div: '1/8', wobble_res: 0.66, wobble_shape: 'saw_down',
-        formant: 0.78, vowel: 0.56, grit: 0.52, grit_mode: 'bitcrush',
-        comb: 0.12, comb_hz: 165, disperser: 0.35, ott: 0.52,
-        pump: 0.58, pump_rate: '1/2', chop: 0.0, chop_div: '1/16',
-        dub_delay: 0.16, delay_div: '1/8', delay_fb: 0.40,
-        cavern: 0.0, width: 0.40, sub_weight: 0.44, mix: 1.0,
-        sub_split_hz: 105, apply_to: 'bass_only',
-        auto_pump: true, auto_last_upbeat: 0.94, auto_rest: 0.52, auto_return: '1&3',
+        wobble: 0.85, wobble_div: '1/8', wobble_res: 0.42, formant: 0.8, vowel: 0.4,
+        grit: 0.5, comb: 0, disperser: 0, ott: 0.65, pump: 0.45,
+        chop: 0, dub_delay: 0.14, cavern: 0, width: 0.35, sub_weight: 0.5,
+        mix: 1, sub_split_hz: 105, apply_to: 'bass_only', wobble_shape: 'saw_down', grit_mode: 'bitcrush',
+        comb_hz: 40, pump_rate: '1/2', chop_div: '1/16', delay_div: '3/16', delay_fb: 0.42,
+        auto_pump: true, fill_push: 0.8, gate_depth: 0.85, feel: 'auto', pattern: 'Yoi Bounce',
+        synth: 0.95, wave: 'reese', detune: 0.2, fm: 0.4, octave: 0,
+        b_wave: 'same', b_vowel: 0.8, b_pitch: 'same', b_tone: 0.6, filter: 'bp',
+        dive: 0, replace: 0.8, level: 0.42, bite: 0.7, follow: 'key',
       },
     },
     {
-      id: 'virtual_riot_color',
-      label: 'Virtual Riot Color Bass (Sweeps)',
-      autoBars: 4,
-      autoKnobs: { wobble: true, comb: true, disperser: true, dub_delay: true },
+      id: 'vowel_wow',
+      label: 'Vowel Bass (Modern Talking)',
+      desc: 'a Massive \'Modern Talking\' style vowel bass: square-wave bass saying \'wow\' and \'yah\', vowels stepping between notes',
       cfg: {
-        wobble: 0.84, wobble_div: '1/2', wobble_res: 0.58, wobble_shape: 'ramp_up',
-        formant: 0.48, vowel: 0.62, grit: 0.34, grit_mode: 'tube',
-        comb: 0.58, comb_hz: 220, disperser: 0.82, ott: 0.58,
-        pump: 0.56, pump_rate: '1/2', chop: 0.0, chop_div: '1/16',
-        dub_delay: 0.24, delay_div: '3/16', delay_fb: 0.48,
-        cavern: 0.12, width: 0.52, sub_weight: 0.46, mix: 1.0,
-        sub_split_hz: 105, apply_to: 'bass_only',
-        auto_pump: true, auto_last_upbeat: 0.92, auto_rest: 0.78, auto_return: '1&3',
+        wobble: 0.55, wobble_div: '1/8', wobble_res: 0.3, formant: 0.9, vowel: 0.3,
+        grit: 0.4, comb: 0, disperser: 0, ott: 0.5, pump: 0.45,
+        chop: 0, dub_delay: 0.14, cavern: 0, width: 0.35, sub_weight: 0.5,
+        mix: 1, sub_split_hz: 105, apply_to: 'bass_only', wobble_shape: 'saw_down', grit_mode: 'tube',
+        comb_hz: 40, pump_rate: '1/2', chop_div: '1/16', delay_div: '3/16', delay_fb: 0.42,
+        auto_pump: true, fill_push: 0.8, gate_depth: 0.8, feel: 'auto', pattern: 'Wow Chords',
+        synth: 0.95, wave: 'square', detune: 0.35, fm: 0.5, octave: 0,
+        b_wave: 'same', b_vowel: 0.85, b_pitch: 'same', b_tone: 0.5, filter: 'lp',
+        dive: 0, replace: 0.8, level: 0.42, bite: 0.65, follow: 'key',
       },
     },
     {
-      id: 'tearout_ott',
-      label: 'Excision / Svdden Death Tearout',
-      autoBars: 4,
-      autoKnobs: { wobble: true, wobble_res: true, grit: true, chop: true },
+      id: 'robot_growl',
+      label: 'Robot Growl (Excision style)',
+      desc: 'an Excision / Datsik style robotic growl: metallic FM bass with phaser notches, mechanical and constantly shifting, triplet bites',
       cfg: {
-        wobble: 0.92, wobble_div: '1/8T', wobble_res: 0.68, wobble_shape: 'saw_down',
-        formant: 0.46, vowel: 0.50, grit: 0.68, grit_mode: 'wavefold',
-        comb: 0.30, comb_hz: 195, disperser: 0.55, ott: 0.64,
-        pump: 0.64, pump_rate: '1/2', chop: 0.32, chop_div: '1/16',
-        dub_delay: 0.14, delay_div: '1/8T', delay_fb: 0.38,
-        cavern: 0.14, width: 0.42, sub_weight: 0.50, mix: 1.0,
-        sub_split_hz: 105, apply_to: 'bass_only',
-        auto_pump: true, auto_last_upbeat: 1.0, auto_rest: 0.48, auto_return: '1&3',
+        wobble: 0.85, wobble_div: '1/8T', wobble_res: 0.39, formant: 0.45, vowel: 0.55,
+        grit: 0.6, comb: 0.3, disperser: 0, ott: 0.75, pump: 0.45,
+        chop: 0, dub_delay: 0.14, cavern: 0, width: 0.35, sub_weight: 0.5,
+        mix: 1, sub_split_hz: 105, apply_to: 'bass_only', wobble_shape: 'saw_down', grit_mode: 'hard',
+        comb_hz: 40, pump_rate: '1/2', chop_div: '1/16', delay_div: '3/16', delay_fb: 0.42,
+        auto_pump: true, fill_push: 0.8, gate_depth: 0.7, feel: 'auto', pattern: 'Call & Response',
+        synth: 1.0, wave: 'fm', detune: 0.35, fm: 0.8, octave: 0,
+        b_wave: 'fm', b_vowel: 0.8, b_pitch: 'fifth', b_tone: 0.85, filter: 'notch',
+        dive: 0, replace: 0.85, level: 0.5, bite: 0.8, follow: 'key',
       },
     },
     {
-      id: 'noisia_neuro',
-      label: 'Noisia Neuro Reese (Long Sweeps)',
-      autoBars: 8,
-      autoKnobs: { wobble: true, formant: true, vowel: true, disperser: true },
+      id: 'bass_cannon',
+      label: 'Bass Cannon',
+      desc: 'a Flux Pavilion \'Bass Cannon\' style bass: huge bright square-wave blasts that hold for a long time, simple and anthemic, then punchy quarter-note shots',
       cfg: {
-        wobble: 0.82, wobble_div: '1/1', wobble_res: 0.62, wobble_shape: 'ramp_up',
-        formant: 0.62, vowel: 0.44, grit: 0.48, grit_mode: 'wavefold',
-        comb: 0.14, comb_hz: 130, disperser: 0.60, ott: 0.50,
-        pump: 0.52, pump_rate: '1/2', chop: 0.0, chop_div: '1/8',
-        dub_delay: 0.16, delay_div: '3/16', delay_fb: 0.42,
-        cavern: 0.08, width: 0.58, sub_weight: 0.54, mix: 1.0,
-        sub_split_hz: 105, apply_to: 'bass_only',
-        auto_pump: true, auto_last_upbeat: 0.85, auto_rest: 0.90, auto_return: '1&3',
+        wobble: 0.7, wobble_div: '1/8', wobble_res: 0.45, formant: 0.2, vowel: 0.4,
+        grit: 0.45, comb: 0, disperser: 0, ott: 0.45, pump: 0.45,
+        chop: 0, dub_delay: 0.14, cavern: 0.1, width: 0.35, sub_weight: 0.5,
+        mix: 1, sub_split_hz: 105, apply_to: 'bass_only', wobble_shape: 'saw_down', grit_mode: 'tube',
+        comb_hz: 40, pump_rate: '1/2', chop_div: '1/16', delay_div: '3/16', delay_fb: 0.42,
+        auto_pump: true, fill_push: 0.8, gate_depth: 0.7, feel: 'auto', pattern: 'Bass Cannon',
+        synth: 1.0, wave: 'square', detune: 0.35, fm: 0.3, octave: 0,
+        b_wave: 'same', b_vowel: 0.9, b_pitch: 'same', b_tone: 0.5, filter: 'lp',
+        dive: 0, replace: 0.85, level: 0.5, bite: 0.85, follow: 'key',
       },
     },
     {
-      id: 'uk_deep_140',
-      label: 'Mala / Skream UK Deep 140',
-      autoBars: 8,
-      autoKnobs: { wobble: true, vowel: true, dub_delay: true, cavern: true },
+      id: 'neuro_reese',
+      label: 'Neuro Reese',
+      desc: 'a Noisia-style neuro reese: wide detuned saws with slow phaser/notch sweeps moving through the sound, dark and menacing, long evolving notes',
       cfg: {
-        wobble: 0.78, wobble_div: '1/4', wobble_res: 0.48, wobble_shape: 'sine',
-        formant: 0.22, vowel: 0.34, grit: 0.18, grit_mode: 'tube',
-        comb: 0.0, comb_hz: 120, disperser: 0.0, ott: 0.28,
-        pump: 0.50, pump_rate: '1/2', chop: 0.0, chop_div: '1/8',
-        dub_delay: 0.24, delay_div: '3/16', delay_fb: 0.48,
-        cavern: 0.12, width: 0.22, sub_weight: 0.58, mix: 1.0,
-        sub_split_hz: 95, apply_to: 'bass_only',
-        auto_pump: true, auto_last_upbeat: 0.80, auto_rest: 0.55, auto_return: '1&3',
+        wobble: 0.9, wobble_div: '1/8', wobble_res: 0.36, formant: 0.25, vowel: 0.4,
+        grit: 0.5, comb: 0, disperser: 0.4, ott: 0.6, pump: 0.45,
+        chop: 0, dub_delay: 0.14, cavern: 0, width: 0.8, sub_weight: 0.5,
+        mix: 1, sub_split_hz: 105, apply_to: 'bass_only', wobble_shape: 'saw_down', grit_mode: 'wavefold',
+        comb_hz: 40, pump_rate: '1/2', chop_div: '1/16', delay_div: '3/16', delay_fb: 0.42,
+        auto_pump: true, fill_push: 0.8, gate_depth: 0.7, feel: 'auto', pattern: 'Drawn Sweeps',
+        synth: 1.0, wave: 'reese', detune: 0.65, fm: 0.4, octave: 0,
+        b_wave: 'same', b_vowel: 0.8, b_pitch: 'same', b_tone: 0.6, filter: 'notch',
+        dive: 0, replace: 0.85, level: 0.5, bite: 0.7, follow: 'key',
       },
     },
     {
-      id: 'riddim_metallic',
-      label: 'Riddim Bounce (Classic)',
-      autoBars: 4,
-      autoKnobs: { wobble: true, wobble_res: true, chop: true, comb: true },
+      id: 'neuro_stabs',
+      label: 'Neuro Stabs',
+      desc: 'tight syncopated neurofunk bass stabs: short 1/16-note reese stabs with notch filtering, funky and precise',
       cfg: {
-        wobble: 0.88, wobble_div: '1/8', wobble_res: 0.70, wobble_shape: 'square',
-        formant: 0.32, vowel: 0.42, grit: 0.24, grit_mode: 'tube',
-        comb: 0.20, comb_hz: 175, disperser: 0.0, ott: 0.0,
-        pump: 0.60, pump_rate: '1/2', chop: 0.22, chop_div: '1/8',
-        dub_delay: 0.12, delay_div: '1/8', delay_fb: 0.36,
-        cavern: 0.0, width: 0.20, sub_weight: 0.36, mix: 1.0,
-        sub_split_hz: 85, apply_to: 'bass_drums',
-        auto_pump: true, auto_last_upbeat: 0.92, auto_rest: 0.12, auto_return: '1&3',
+        wobble: 0.8, wobble_div: '1/8', wobble_res: 0.36, formant: 0.3, vowel: 0.4,
+        grit: 0.6, comb: 0, disperser: 0, ott: 0.7, pump: 0.45,
+        chop: 0, dub_delay: 0.14, cavern: 0, width: 0.35, sub_weight: 0.5,
+        mix: 1, sub_split_hz: 105, apply_to: 'bass_only', wobble_shape: 'saw_down', grit_mode: 'hard',
+        comb_hz: 40, pump_rate: '1/2', chop_div: '1/16', delay_div: '3/16', delay_fb: 0.42,
+        auto_pump: true, fill_push: 0.8, gate_depth: 0.9, feel: 'auto', pattern: 'Neuro Stabs',
+        synth: 1.0, wave: 'reese', detune: 0.5, fm: 0.4, octave: 0,
+        b_wave: 'same', b_vowel: 0.8, b_pitch: 'same', b_tone: 0.7, filter: 'notch',
+        dive: 0.12, replace: 0.85, level: 0.5, bite: 0.75, follow: 'key',
       },
     },
     {
-      id: 'melodic_seven_lions',
+      id: 'riddim_quarters',
+      label: 'Riddim Quarters',
+      desc: 'riddim dubstep (Subtronics / Infekt style): one repetitive, plucky, metallic square-wave hit on every quarter note with lots of space between hits and a wet \'laser\' attack',
+      cfg: {
+        wobble: 0.85, wobble_div: '1/8', wobble_res: 0.39, formant: 0.35, vowel: 0.3,
+        grit: 0.55, comb: 0.45, disperser: 0.7, ott: 0.6, pump: 0.2,
+        chop: 0, dub_delay: 0.14, cavern: 0, width: 0.35, sub_weight: 0.5,
+        mix: 1, sub_split_hz: 105, apply_to: 'bass_only', wobble_shape: 'saw_down', grit_mode: 'hard',
+        comb_hz: 40, pump_rate: '1/2', chop_div: '1/16', delay_div: '3/16', delay_fb: 0.42,
+        auto_pump: true, fill_push: 0.8, gate_depth: 0.92, feel: 'auto', pattern: 'Riddim Quarters',
+        synth: 1.0, wave: 'square', detune: 0.35, fm: 0.5, octave: 0,
+        b_wave: 'same', b_vowel: 0.9, b_pitch: 'same', b_tone: 0.6, filter: 'lp',
+        dive: 0, replace: 0.9, level: 0.5, bite: 0.75, follow: 'key',
+      },
+    },
+    {
+      id: 'riddim_chops',
+      label: 'Riddim Chops (3-3-2)',
+      desc: 'riddim dubstep with dotted-eighth 3-3-2 chops: short gritty FM hits in a syncopated pattern, bass dropping out for the snare',
+      cfg: {
+        wobble: 0.85, wobble_div: '1/8', wobble_res: 0.36, formant: 0.4, vowel: 0.4,
+        grit: 0.5, comb: 0.3, disperser: 0.5, ott: 0.6, pump: 0.2,
+        chop: 0, dub_delay: 0.14, cavern: 0, width: 0.35, sub_weight: 0.5,
+        mix: 1, sub_split_hz: 105, apply_to: 'bass_only', wobble_shape: 'saw_down', grit_mode: 'hard',
+        comb_hz: 40, pump_rate: '1/2', chop_div: '1/16', delay_div: '3/16', delay_fb: 0.42,
+        auto_pump: true, fill_push: 0.8, gate_depth: 0.92, feel: 'auto', pattern: 'Riddim 3-3-2',
+        synth: 1.0, wave: 'fm', detune: 0.35, fm: 0.45, octave: 0,
+        b_wave: 'square', b_vowel: 0.8, b_pitch: 'same', b_tone: 0.6, filter: 'lp',
+        dive: 0, replace: 0.9, level: 0.5, bite: 0.72, follow: 'key',
+      },
+    },
+    {
+      id: 'wonky_triplets',
+      label: 'Wonky Triplet Riddim',
+      desc: 'wonky / swung riddim: triplet-feel square-wave hits in pairs with gaps, each hit with a small pitch dive, playful and bouncy',
+      cfg: {
+        wobble: 0.8, wobble_div: '1/8', wobble_res: 0.42, formant: 0.3, vowel: 0.4,
+        grit: 0.5, comb: 0.5, disperser: 0, ott: 0.55, pump: 0.2,
+        chop: 0, dub_delay: 0.14, cavern: 0, width: 0.35, sub_weight: 0.5,
+        mix: 1, sub_split_hz: 105, apply_to: 'bass_only', wobble_shape: 'saw_down', grit_mode: 'tube',
+        comb_hz: 40, pump_rate: '1/2', chop_div: '1/16', delay_div: '3/16', delay_fb: 0.42,
+        auto_pump: true, fill_push: 0.8, gate_depth: 0.92, feel: 'auto', pattern: 'Riddim Triplet Swing',
+        synth: 1.0, wave: 'square', detune: 0.35, fm: 0.4, octave: 0,
+        b_wave: 'same', b_vowel: 0.8, b_pitch: 'same', b_tone: 0.6, filter: 'lp',
+        dive: 0.2, replace: 0.9, level: 0.5, bite: 0.72, follow: 'key',
+      },
+    },
+    {
+      id: 'tearout',
+      label: 'Tearout Stutter',
+      desc: 'tearout / deathstep (Svdden Death, Marauda): extremely aggressive, dense, metallic wave-folded FM growls in fast 1/16 stutters with screeching fills',
+      cfg: {
+        wobble: 0.8, wobble_div: '1/8', wobble_res: 0.36, formant: 0.4, vowel: 0.4,
+        grit: 0.75, comb: 0.25, disperser: 0, ott: 0.85, pump: 0.3,
+        chop: 0, dub_delay: 0.14, cavern: 0, width: 0.35, sub_weight: 0.5,
+        mix: 1, sub_split_hz: 105, apply_to: 'bass_only', wobble_shape: 'saw_down', grit_mode: 'wavefold',
+        comb_hz: 40, pump_rate: '1/2', chop_div: '1/16', delay_div: '3/16', delay_fb: 0.42,
+        auto_pump: true, fill_push: 0.8, gate_depth: 0.9, feel: 'auto', pattern: 'Tearout Stutter',
+        synth: 1.0, wave: 'fm', detune: 0.35, fm: 0.9, octave: 0,
+        b_wave: 'same', b_vowel: 0.8, b_pitch: 'oct', b_tone: 0.9, filter: 'lp',
+        dive: 0, replace: 0.9, level: 0.5, bite: 0.88, follow: 'key',
+      },
+    },
+    {
+      id: 'machine_gun',
+      label: 'Machine Gun',
+      desc: 'a machine-gun bass: a held growl followed by rapid-fire 1/16 gated bursts where alternate hits jump up in pitch',
+      cfg: {
+        wobble: 0.8, wobble_div: '1/8', wobble_res: 0.36, formant: 0.35, vowel: 0.4,
+        grit: 0.6, comb: 0, disperser: 0, ott: 0.8, pump: 0.45,
+        chop: 0, dub_delay: 0.14, cavern: 0, width: 0.35, sub_weight: 0.5,
+        mix: 1, sub_split_hz: 105, apply_to: 'bass_only', wobble_shape: 'saw_down', grit_mode: 'hard',
+        comb_hz: 40, pump_rate: '1/2', chop_div: '1/16', delay_div: '3/16', delay_fb: 0.42,
+        auto_pump: true, fill_push: 0.8, gate_depth: 0.95, feel: 'auto', pattern: 'Machine Gun',
+        synth: 1.0, wave: 'fm', detune: 0.35, fm: 0.7, octave: 0,
+        b_wave: 'same', b_vowel: 0.8, b_pitch: 'same', b_tone: 0.8, filter: 'lp',
+        dive: 0, replace: 0.9, level: 0.5, bite: 0.8, follow: 'key',
+      },
+    },
+    {
+      id: 'color_bass',
+      label: 'Color Bass',
+      desc: 'color bass (Chime / Ace Aura / Virtual Riot): a bright, shimmering, harmonic bass where tuned comb resonators make the growl ring like a chord, colourful and melodic rather than dark',
+      cfg: {
+        wobble: 0.65, wobble_div: '1/8', wobble_res: 0.3, formant: 0.3, vowel: 0.6,
+        grit: 0.28, comb: 0.85, disperser: 0.8, ott: 0.6, pump: 0.45,
+        chop: 0, dub_delay: 0.25, cavern: 0.2, width: 0.6, sub_weight: 0.5,
+        mix: 1, sub_split_hz: 105, apply_to: 'bass_only', wobble_shape: 'ramp_up', grit_mode: 'tube',
+        comb_hz: 40, pump_rate: '1/2', chop_div: '1/16', delay_div: '3/16', delay_fb: 0.42,
+        auto_pump: true, fill_push: 0.8, gate_depth: 0.7, feel: 'auto', pattern: 'Call & Response',
+        synth: 0.95, wave: 'reese', detune: 0.5, fm: 0.4, octave: 0,
+        b_wave: 'same', b_vowel: 0.8, b_pitch: 'fifth', b_tone: 0.7, filter: 'lp',
+        dive: 0, replace: 0.8, level: 0.5, bite: 0.85, follow: 'key',
+      },
+    },
+    {
+      id: 'deep_140',
+      label: 'Deep 140 Sub',
+      desc: 'deep UK 140 / dungeon dubstep (Mala, Skream, Kahn): sparse, dark and sub-heavy; a clean sine sub that swells slowly with lots of space and dub delay, almost no distortion',
+      cfg: {
+        wobble: 0.8, wobble_div: '1/8', wobble_res: 0.24, formant: 0.1, vowel: 0.4,
+        grit: 0.3, comb: 0, disperser: 0, ott: 0.15, pump: 0.3,
+        chop: 0, dub_delay: 0.4, cavern: 0.15, width: 0.15, sub_weight: 0.85,
+        mix: 1, sub_split_hz: 105, apply_to: 'bass_only', wobble_shape: 'sine', grit_mode: 'tube',
+        comb_hz: 40, pump_rate: '1/2', chop_div: '1/16', delay_div: '3/16', delay_fb: 0.5,
+        auto_pump: true, fill_push: 0.8, gate_depth: 0.8, feel: 'auto', pattern: 'Dungeon 140',
+        synth: 0.7, wave: 'sine', detune: 0.35, fm: 0.4, octave: 0,
+        b_wave: 'same', b_vowel: 0.8, b_pitch: 'same', b_tone: 0.5, filter: 'lp',
+        dive: 0, replace: 0.6, level: 0.5, bite: 0.2, follow: 'key',
+      },
+    },
+    {
+      id: 'melodic_bass',
       label: 'Melodic Bass (Vocal Safe)',
-      autoBars: 8,
-      autoKnobs: { wobble: true, vowel: true, dub_delay: true, cavern: true },
+      desc: 'melodic dubstep (Seven Lions / Illenium): wide supersaw bass that swells once per bar with a half-time pump, emotional and smooth, never harsh, vocals stay clear',
       cfg: {
-        wobble: 0.74, wobble_div: '1/4', wobble_res: 0.46, wobble_shape: 'sine',
-        formant: 0.22, vowel: 0.54, grit: 0.12, grit_mode: 'tube',
-        comb: 0.0, comb_hz: 135, disperser: 0.0, ott: 0.0,
-        pump: 0.52, pump_rate: '1/2', chop: 0.0, chop_div: '1/16',
-        dub_delay: 0.18, delay_div: '3/16', delay_fb: 0.44,
-        cavern: 0.12, width: 0.24, sub_weight: 0.32, mix: 1.0,
-        sub_split_hz: 85, apply_to: 'bass_drums',
-        auto_pump: true, auto_last_upbeat: 0.84, auto_rest: 0.20, auto_return: '1&3',
+        wobble: 0.55, wobble_div: '1/8', wobble_res: 0.21, formant: 0.08, vowel: 0.4,
+        grit: 0.22, comb: 0, disperser: 0, ott: 0.3, pump: 0.65,
+        chop: 0, dub_delay: 0.14, cavern: 0.2, width: 0.9, sub_weight: 0.5,
+        mix: 1, sub_split_hz: 105, apply_to: 'bass_only', wobble_shape: 'saw_down', grit_mode: 'tube',
+        comb_hz: 40, pump_rate: '1/2', chop_div: '1/16', delay_div: '3/16', delay_fb: 0.42,
+        auto_pump: true, fill_push: 0.8, gate_depth: 0.0, feel: 'auto', pattern: 'Melodic Swell',
+        synth: 0.9, wave: 'reese', detune: 0.8, fm: 0.4, octave: 1,
+        b_wave: 'same', b_vowel: 0.8, b_pitch: 'same', b_tone: 0.5, filter: 'lp',
+        dive: 0, replace: 0.5, level: 0.5, bite: 0.72, follow: 'key',
       },
     },
     {
-      id: 'halftime_cavern',
-      label: 'Half-Time Cavern (Auto)',
-      autoBars: 8,
-      autoKnobs: { wobble: true, pump: true, dub_delay: true, cavern: true },
+      id: 'growl_screech',
+      label: 'Growl & Screech',
+      desc: 'call and response between a low FM growl and a high screech an octave up with pitch dives, like a monster answering itself',
       cfg: {
-        wobble: 0.78, wobble_div: '1/2', wobble_res: 0.52, wobble_shape: 'ramp_up',
-        formant: 0.24, vowel: 0.44, grit: 0.14, grit_mode: 'tube',
-        comb: 0.0, comb_hz: 110, disperser: 0.0, ott: 0.0,
-        pump: 0.60, pump_rate: '1/2', chop: 0.0, chop_div: '1/8',
-        dub_delay: 0.24, delay_div: '3/16', delay_fb: 0.50,
-        cavern: 0.16, width: 0.22, sub_weight: 0.36, mix: 1.0,
-        sub_split_hz: 85, apply_to: 'bass_drums',
-        auto_pump: true, auto_last_upbeat: 0.86, auto_rest: 0.22, auto_return: '1',
+        wobble: 0.85, wobble_div: '1/8', wobble_res: 0.36, formant: 0.6, vowel: 0.35,
+        grit: 0.5, comb: 0.2, disperser: 0, ott: 0.7, pump: 0.45,
+        chop: 0, dub_delay: 0.14, cavern: 0, width: 0.35, sub_weight: 0.5,
+        mix: 1, sub_split_hz: 105, apply_to: 'bass_only', wobble_shape: 'saw_down', grit_mode: 'wavefold',
+        comb_hz: 40, pump_rate: '1/2', chop_div: '1/16', delay_div: '3/16', delay_fb: 0.42,
+        auto_pump: true, fill_push: 0.8, gate_depth: 0.85, feel: 'auto', pattern: 'Growl / Screech',
+        synth: 1.0, wave: 'fm', detune: 0.35, fm: 0.6, octave: 0,
+        b_wave: 'square', b_vowel: 0.9, b_pitch: 'same', b_tone: 0.8, filter: 'lp',
+        dive: 0.25, replace: 0.85, level: 0.5, bite: 0.8, follow: 'key',
       },
     },
     {
-      id: 'clean_flat',
-      label: 'Clean Flat (Bypass)',
-      autoBars: 4,
-      autoKnobs: {},
+      id: 'laser_zaps',
+      label: 'Laser Zaps',
+      desc: 'laser / zap bass: running 1/8 notes where every note starts with a fast downward pitch \'pew\' and a liquid dispersed attack',
       cfg: {
-        wobble: 0.0, wobble_div: '1/1', wobble_res: 0.0, wobble_shape: 'sine',
-        formant: 0.0, vowel: 0.45, grit: 0.0, grit_mode: 'tube',
-        comb: 0.0, comb_hz: 130, disperser: 0.0, ott: 0.0,
-        pump: 0.0, pump_rate: '1/2', chop: 0.0, chop_div: '1/16',
-        dub_delay: 0.0, delay_div: '3/16', delay_fb: 0.42,
-        cavern: 0.0, width: 0.0, sub_weight: 0.0, mix: 0.0,
-        sub_split_hz: 85, apply_to: 'bass_drums',
-        auto_pump: false, auto_last_upbeat: 0.90, auto_rest: 0.16, auto_return: '1&3',
+        wobble: 0.75, wobble_div: '1/8', wobble_res: 0.36, formant: 0.25, vowel: 0.4,
+        grit: 0.4, comb: 0.4, disperser: 1.0, ott: 0.6, pump: 0.45,
+        chop: 0, dub_delay: 0.14, cavern: 0, width: 0.35, sub_weight: 0.5,
+        mix: 1, sub_split_hz: 105, apply_to: 'bass_only', wobble_shape: 'saw_down', grit_mode: 'hard',
+        comb_hz: 40, pump_rate: '1/2', chop_div: '1/16', delay_div: '3/16', delay_fb: 0.42,
+        auto_pump: true, fill_push: 0.8, gate_depth: 0.9, feel: 'auto', pattern: 'Roller',
+        synth: 1.0, wave: 'reese', detune: 0.25, fm: 0.4, octave: 0,
+        b_wave: 'same', b_vowel: 0.8, b_pitch: 'same', b_tone: 0.6, filter: 'lp',
+        dive: 0.6, replace: 0.85, level: 0.5, bite: 0.8, follow: 'key',
+      },
+    },
+    {
+      id: 'donk',
+      label: 'Donk / Hollow Bass',
+      desc: 'a donk / hollow bass: percussive, woody \'plonk\' notes made by a very resonant band-pass on a square wave, bouncy',
+      cfg: {
+        wobble: 0.75, wobble_div: '1/8', wobble_res: 0.6, formant: 0.0, vowel: 0.4,
+        grit: 0.2, comb: 0, disperser: 0, ott: 0.4, pump: 0.45,
+        chop: 0, dub_delay: 0.14, cavern: 0, width: 0.35, sub_weight: 0.5,
+        mix: 1, sub_split_hz: 105, apply_to: 'bass_only', wobble_shape: 'saw_down', grit_mode: 'tube',
+        comb_hz: 40, pump_rate: '1/2', chop_div: '1/16', delay_div: '3/16', delay_fb: 0.42,
+        auto_pump: true, fill_push: 0.8, gate_depth: 0.9, feel: 'auto', pattern: 'Roller',
+        synth: 1.0, wave: 'square', detune: 0.35, fm: 0.2, octave: 0,
+        b_wave: 'same', b_vowel: 0.8, b_pitch: 'same', b_tone: 0.3, filter: 'bp',
+        dive: 0.1, replace: 0.85, level: 0.42, bite: 0.5, follow: 'key',
+      },
+    },
+    {
+      id: 'drop_builder',
+      label: 'Drop Builder',
+      desc: 'a sustained 1/8 wobble that cuts to silence in bar 4 and then stutters and rises in pitch into the next phrase (a classic drop fill)',
+      cfg: {
+        wobble: 0.85, wobble_div: '1/8', wobble_res: 0.36, formant: 0.4, vowel: 0.4,
+        grit: 0.55, comb: 0, disperser: 0, ott: 0.55, pump: 0.45,
+        chop: 0, dub_delay: 0.14, cavern: 0, width: 0.35, sub_weight: 0.5,
+        mix: 1, sub_split_hz: 105, apply_to: 'bass_only', wobble_shape: 'saw_down', grit_mode: 'tube',
+        comb_hz: 40, pump_rate: '1/2', chop_div: '1/16', delay_div: '3/16', delay_fb: 0.42,
+        auto_pump: true, fill_push: 0.8, gate_depth: 0.7, feel: 'auto', pattern: 'Drop Fill',
+        synth: 0.9, wave: 'reese', detune: 0.35, fm: 0.4, octave: 0,
+        b_wave: 'fm', b_vowel: 0.8, b_pitch: 'same', b_tone: 0.8, filter: 'lp',
+        dive: 0, replace: 0.8, level: 0.5, bite: 0.7, follow: 'key',
+      },
+    },
+    {
+      id: 'steady_wobble',
+      label: 'Steady Wobble',
+      desc: 'a steady 1/8-note saw-down wobble bass that just keeps wobbling, with a small faster turnaround at the end of every 4 bars',
+      cfg: {
+        wobble: 0.85, wobble_div: '1/8', wobble_res: 0.33, formant: 0.45, vowel: 0.4,
+        grit: 0.52, comb: 0, disperser: 0, ott: 0.5, pump: 0.45,
+        chop: 0, dub_delay: 0.14, cavern: 0, width: 0.35, sub_weight: 0.5,
+        mix: 1, sub_split_hz: 105, apply_to: 'bass_only', wobble_shape: 'saw_down', grit_mode: 'tube',
+        comb_hz: 40, pump_rate: '1/2', chop_div: '1/16', delay_div: '3/16', delay_fb: 0.42,
+        auto_pump: true, fill_push: 0.8, gate_depth: 0.7, feel: 'auto', pattern: 'Steady',
+        synth: 0.85, wave: 'reese', detune: 0.35, fm: 0.4, octave: 0,
+        b_wave: 'same', b_vowel: 0.8, b_pitch: 'same', b_tone: 0.5, filter: 'lp',
+        dive: 0, replace: 0.75, level: 0.5, bite: 0.68, follow: 'key',
       },
     },
   ];
+  // PRESETS-END
 
   const KNOBS = [
-    { id: 'wobble',     label: 'Wobble',      port: 0,  min: 0, max: 1, step: 0.01, fmt: v => `${Math.round(v * 100)}%`, hasSync: true, syncKey: 'wobble_div', syncOpts: WOBBLE_DIVS, hasAutoCurve: true },
+    { id: 'wobble',     label: 'Wobble',      port: 0,  min: 0, max: 1, step: 0.01, fmt: v => `${Math.round(v * 100)}%`, hasSync: true, syncKey: 'wobble_div', syncOpts: WOBBLE_DIVS },
     { id: 'wobble_res', label: 'Wobble Res',  port: 2,  min: 0, max: 1, step: 0.01, fmt: v => `${Math.round(v * 100)}%` },
     { id: 'formant',    label: 'Formant',     port: 3,  min: 0, max: 1, step: 0.01, fmt: v => `${Math.round(v * 100)}%` },
     { id: 'vowel',      label: 'Vowel Morph', port: 4,  min: 0, max: 1, step: 0.01, fmt: v => v < 0.25 ? 'Oo' : v < 0.55 ? 'Ah' : v < 0.8 ? 'Yai' : 'Ee' },
@@ -345,15 +536,12 @@
     connected: false,
     bpm: 140,
     enabledKnobs: {},
-    autoKnobs: { wobble: true, formant: true, vowel: true, comb: false, ott: false },
-    knobSpeeds: {},
     knobLimits: {},
     knobWet: {},
     activePads: {},
     _padSnap: null,
     _liveBeat: 0,
-    _liveDiv: '1/1',
-  }, PRESETS[0].cfg);
+  }, DEFAULTS, (PRESETS.find(p => p.id === 'instant_dubstep') || PRESETS[0] || { cfg: {} }).cfg);
 
   const link = { trackId: null, pluginIndex: null, portMap: null, syncing: false };
   let advPop = null;
@@ -385,26 +573,32 @@
     render();
   }
 
-  function autoWobbleDivIndex(beat) {
-    const baseIdx = Math.max(0, WOBBLE_DIVS.indexOf(state.wobble_div));
-    const barBeat = ((beat % 4) + 4) % 4;
-    const cycleBeats = state.auto_return === '1' ? 4 : 2;
-    const cycIdx = Math.floor(beat / cycleBeats);
-    const ph = ((beat % cycleBeats) + cycleBeats) % cycleBeats / cycleBeats;
-    const h1 = Math.abs(Math.sin(cycIdx * 127.1 + 311.7) * 43758.5453) % 1;
-    const h2 = Math.abs(Math.sin(cycIdx * 269.5 + 183.3) * 43758.5453) % 1;
-
-    if (ph < 0.22) return 0; // 1/1 downbeat lock
-    if (barBeat >= 3.0 && barBeat < 3.92 && state.auto_last_upbeat > 0.05) {
-      const surge = (barBeat - 3.0) / 0.92;
-      return Math.max(baseIdx, Math.min(7, Math.round(4 + surge * state.auto_last_upbeat * 3)));
-    }
-    if (h1 < state.auto_rest || ph > 0.92) return 0;
-    const u = (ph - 0.22) / 0.70;
-    const curve = Math.sin(u * Math.PI);
-    const maxIdx = Math.min(7, Math.max(baseIdx, Math.round(3 + state.auto_last_upbeat * (2.5 + 1.5 * h2))));
-    return clamp(Math.round(curve * maxIdx), 0, 7);
+  /* Saved or older state may hold keys/values this version no longer knows: fall back to defaults, never throw. */
+  function pickId(list, v, fallback) { return list.includes(v) ? v : fallback; }
+  function normalizeState(st) {
+    const d = DEFAULTS;
+    st.apply_to = pickId(APPLY_TARGETS.map(t => t.id), st.apply_to, 'bass_only');
+    st.wobble_div = pickId(WOBBLE_DIVS, st.wobble_div, d.wobble_div);
+    st.chop_div = pickId(CHOP_DIVS, st.chop_div, d.chop_div);
+    st.delay_div = pickId(DELAY_DIVS, st.delay_div, d.delay_div);
+    st.pump_rate = pickId(PUMP_RATES, st.pump_rate, d.pump_rate);
+    st.wobble_shape = pickId(WOBBLE_SHAPES.map(x => x.id), st.wobble_shape, d.wobble_shape);
+    st.grit_mode = pickId(GRIT_MODES.map(x => x.id), st.grit_mode, d.grit_mode);
+    st.wave = pickId(WAVES, st.wave, d.wave);
+    st.filter = pickId(FILTERS, st.filter, d.filter);
+    st.feel = pickId(FEELS, st.feel, d.feel);
+    st.follow = pickId(FOLLOWS, st.follow, 'key');
+    st.b_wave = pickId(B_WAVES, st.b_wave, d.b_wave);
+    st.b_pitch = pickId(B_PITCHES, st.b_pitch, d.b_pitch);
+    st.pattern = pickId(PATTERN_NAMES, st.pattern, d.pattern);
+    st.octave = OCTAVES.includes(+st.octave) ? +st.octave : d.octave;
+    st.auto_pump = st.auto_pump == null ? d.auto_pump : !!st.auto_pump;
+    Object.keys(d).forEach(k => {
+      if (typeof d[k] === 'number' && !Number.isFinite(+st[k])) st[k] = d[k];
+    });
+    return st;
   }
+  normalizeState(state);
 
   /* ── Engine Link (HypnoMix Dubstep Lua DSP plugin via HX.mcp) ── */
   function sess() { return HX.S && HX.S.session; }
@@ -433,15 +627,11 @@
 
   function effectiveApplyToIdx(targetTrack) {
     const tr = targetTrack || busTrack(state.bus);
-    // On an isolated Bass track, apply to the full bass band (drums & vocals are on other tracks).
-    // On Master (including when all bass tracks are muted and we fell back to Master), keep Bass Only (<260Hz) or Bass+Drums so vocals stay clean!
-    if (tr && !tr.isMaster && state.bus === 'bass' && (state.apply_to === 'bass_drums' || state.apply_to === 'bass_only')) {
-      return 0; // full band on the isolated Bass track!
-    }
-    if (tr && tr.isMaster && state.bus === 'bass') {
-      return 2; // Bass Only (<260 Hz) when Bass mode falls back to Master!
-    }
-    return (APPLY_TARGETS.find(x => x.id === state.apply_to) || APPLY_TARGETS[0]).idx;
+    // On an isolated Bass track, Bass Only means the whole track (drums & vocals are on other tracks).
+    // On Master (including when all bass tracks are muted and we fell back to Master), keep Bass Only so vocals stay clean.
+    if (tr && !tr.isMaster && state.bus === 'bass' && state.apply_to === 'bass_only') return 0;
+    if (tr && tr.isMaster && state.bus === 'bass') return 2;
+    return (APPLY_TARGETS.find(x => x.id === state.apply_to) || APPLY_TARGETS[2]).idx;
   }
 
   function effectiveVal(id) {
@@ -450,42 +640,66 @@
     return clamp((+state[id] || 0) * wet, 0, 1);
   }
 
-  function buildPortValues(targetTrack) {
-    const applyIdx = effectiveApplyToIdx(targetTrack);
-    const shapeIdx = (WOBBLE_SHAPES.find(x => x.id === state.wobble_shape) || WOBBLE_SHAPES[1]).idx;
-    const gritIdx = (GRIT_MODES.find(x => x.id === state.grit_mode) || GRIT_MODES[0]).idx;
+  function idxOf(list, v, fallback) { const i = list.indexOf(v); return i < 0 ? fallback : i; }
+
+  /* Pure mapping: settings -> the 46 plug-in ports in Lua order (host BPM is port 26). */
+  function portsFromCfg(c, bpm, applyIdx) {
+    const d = DEFAULTS;
+    const num = (k, lo, hi) => clamp(Number.isFinite(+c[k]) ? +c[k] : d[k], lo, hi);
     return [
-      effectiveVal('wobble'),
-      Math.max(0, WOBBLE_DIVS.indexOf(state.wobble_div)),
-      effectiveVal('wobble_res'),
-      effectiveVal('formant'),
-      effectiveVal('vowel'),
-      effectiveVal('grit'),
-      effectiveVal('comb'),
-      effectiveVal('disperser'),
-      effectiveVal('ott'),
-      effectiveVal('pump'),
-      effectiveVal('chop'),
-      effectiveVal('dub_delay'),
-      effectiveVal('cavern'),
-      clamp(+state.width || 0, 0, 1),
-      clamp(+state.sub_weight || 0, 0, 1),
-      clamp(+state.mix || 0, 0, 1),
-      clamp(+state.sub_split_hz || 125, 70, 200),
+      num('wobble', 0, 1),
+      idxOf(WOBBLE_DIVS, c.wobble_div, idxOf(WOBBLE_DIVS, d.wobble_div, 0)),
+      num('wobble_res', 0, 1),
+      num('formant', 0, 1),
+      num('vowel', 0, 1),
+      num('grit', 0, 1),
+      num('comb', 0, 1),
+      num('disperser', 0, 1),
+      num('ott', 0, 1),
+      num('pump', 0, 1),
+      num('chop', 0, 1),
+      num('dub_delay', 0, 1),
+      num('cavern', 0, 1),
+      num('width', 0, 1),
+      num('sub_weight', 0, 1),
+      num('mix', 0, 1),
+      num('sub_split_hz', 70, 200),
       applyIdx,
-      shapeIdx,
-      gritIdx,
-      clamp(+state.comb_hz || 130, 45, 420),
-      Math.max(0, PUMP_RATES.indexOf(state.pump_rate)),
-      Math.max(0, CHOP_DIVS.indexOf(state.chop_div)),
-      Math.max(0, DELAY_DIVS.indexOf(state.delay_div)),
-      clamp(+state.delay_fb || 0.44, 0, 0.88),
-      clamp(+(sess() && sess().bpm) || state.bpm || 140, 60, 220),
-      state.auto_pump ? 1 : 0,
-      clamp(+state.auto_last_upbeat || 0.9, 0, 1),
-      clamp(+state.auto_rest || 0.60, 0, 1),
-      state.auto_return === '1' ? 1 : 0,
+      idxOf(WOBBLE_SHAPES.map(x => x.id), c.wobble_shape, 1),
+      idxOf(GRIT_MODES.map(x => x.id), c.grit_mode, 0),
+      num('comb_hz', 40, 420),
+      idxOf(PUMP_RATES, c.pump_rate, 0),
+      idxOf(CHOP_DIVS, c.chop_div, 2),
+      idxOf(DELAY_DIVS, c.delay_div, 1),
+      num('delay_fb', 0, 0.85),
+      clamp(+bpm || 140, 60, 220),
+      c.auto_pump ? 1 : 0,
+      num('fill_push', 0, 1),
+      num('gate_depth', 0, 1),
+      idxOf(FEELS, c.feel, 0),
+      idxOf(PATTERN_NAMES, c.pattern, idxOf(PATTERN_NAMES, d.pattern, 0)),
+      num('synth', 0, 1),
+      idxOf(WAVES, c.wave, 0),
+      num('detune', 0, 1),
+      num('fm', 0, 1),
+      idxOf(OCTAVES, +c.octave, 1),
+      idxOf(B_WAVES, c.b_wave, 0),
+      num('b_vowel', 0, 1),
+      idxOf(B_PITCHES, c.b_pitch, 0),
+      num('b_tone', 0, 1),
+      idxOf(FILTERS, c.filter, 0),
+      num('dive', 0, 1),
+      num('replace', 0, 1),
+      num('level', 0, 1),
+      num('bite', 0, 1),
+      idxOf(FOLLOWS, c.follow, 0),
     ];
+  }
+
+  function buildPortValues(targetTrack) {
+    const c = Object.assign({}, state);
+    KNOBS.forEach(k => { c[k.id] = effectiveVal(k.id); });
+    return portsFromCfg(c, (sess() && sess().bpm) || state.bpm || 140, effectiveApplyToIdx(targetTrack));
   }
 
   async function pushState() {
@@ -654,30 +868,22 @@
   }
 
   /* ── Preset & Pad Actions ── */
-  function snapshotAutoBase() {
-    state._autoBase = {};
-    KNOBS.forEach(k => { state._autoBase[k.id] = +state[k.id] || 0; });
-    state._autoStartedAt = performance.now();
-  }
-
   function applyPreset(presetId) {
     const p = PRESETS.find(x => x.id === presetId);
     if (!p) return;
     state.preset = p.id;
-    Object.assign(state, p.cfg);
-    state.autoBars = p.autoBars || 4;
-    state.autoKnobs = Object.assign({}, p.autoKnobs || {});
-    snapshotAutoBase();
+    Object.assign(state, DEFAULTS, p.cfg); // every control incl. the Pattern comes from the preset
+    normalizeState(state);
     pushState();
     render();
-    if (HX.toast) HX.toast(`Dubstep Automation Preset: ${p.label}`, 1600);
+    if (HX.toast) HX.toast(`Dubstep Preset: ${p.label}`, 1600);
   }
 
   function engagePad(pad, down) {
     if (down) {
       if (!state._padSnap) {
         state._padSnap = {};
-        Object.keys(PRESETS[0].cfg).forEach(k => { state._padSnap[k] = state[k]; });
+        Object.keys(DEFAULTS).forEach(k => { state._padSnap[k] = state[k]; });
       }
       state.activePads[pad.id] = true;
       Object.assign(state, pad.patch);
@@ -704,7 +910,6 @@
     const lim = getKnobLimits(k);
     const kPresets = KNOB_PRESETS[k.id] || [];
     const wet = state.knobWet[k.id] != null ? state.knobWet[k.id] : 1.0;
-    const spd = state.knobSpeeds[k.id] || 1.0;
 
     const sections = [];
 
@@ -798,48 +1003,7 @@
         })));
     }
 
-    // 5. Rhythmic Auto Pump Settings (Downbeat 1/1 -> Last Upbeat Surge)
-    if (k.hasAutoCurve) {
-      sections.push(h('div.dub-adv-sec', null,
-        h('div.dub-adv-lbl', null, 'Rhythmic Auto Pump (1/1 Downbeat → Upbeat Surge)'),
-        h('div.dub-adv-row', null,
-          h('span', null, 'Last Upbeat Push'),
-          h('span.mono', { id: 'dubAdvPush' }, `${Math.round(state.auto_last_upbeat * 100)}%`)),
-        h('input.dub-adv-rng', {
-          type: 'range', min: '0', max: '1', step: '0.01', value: String(state.auto_last_upbeat),
-          oninput: (e) => {
-            state.auto_last_upbeat = +e.target.value;
-            const v = document.getElementById('dubAdvPush');
-            if (v) v.textContent = `${Math.round(state.auto_last_upbeat * 100)}%`;
-            pushState();
-          },
-        }),
-        h('div.dub-adv-row', null,
-          h('span', null, '1/1 Rest Amount'),
-          h('span.mono', { id: 'dubAdvRest' }, `${Math.round(state.auto_rest * 100)}%`)),
-        h('input.dub-adv-rng', {
-          type: 'range', min: '0', max: '0.85', step: '0.01', value: String(state.auto_rest),
-          oninput: (e) => {
-            state.auto_rest = +e.target.value;
-            const v = document.getElementById('dubAdvRest');
-            if (v) v.textContent = `${Math.round(state.auto_rest * 100)}%`;
-            pushState();
-          },
-        }),
-        h('div.dub-adv-pills', { style: { marginTop: '6px' } },
-          h('button', {
-            type: 'button',
-            class: 'dub-pill' + (state.auto_return === '1&3' ? ' on' : ''),
-            onclick: () => { state.auto_return = '1&3'; pushState(); openKnobAdv(k, anchor); },
-          }, 'Return 1/1: Beats 1 & 3'),
-          h('button', {
-            type: 'button',
-            class: 'dub-pill' + (state.auto_return === '1' ? ' on' : ''),
-            onclick: () => { state.auto_return = '1'; pushState(); openKnobAdv(k, anchor); },
-          }, 'Return 1/1: Beat 1'))));
-    }
-
-    // 6. Min/Max Arc Limits & Auto Speed
+    // Min/Max Arc Limits
     sections.push(h('div.dub-adv-sec', null,
       h('div.dub-adv-row', null,
         h('span.dub-adv-lbl', null, 'Arc Limits (Min – Max)'),
@@ -854,18 +1018,7 @@
           type: 'number', min: '4', max: '100', value: String(Math.round(lim.max * 100)),
           onchange: (e) => setKnobLimits(k.id, lim.min, (+e.target.value || 100) / 100),
         }),
-        h('span', null, '%')),
-      h('div.dub-adv-row', { style: { marginTop: '6px' } },
-        h('span.dub-adv-lbl', null, 'Auto Speed'),
-        h('span.mono', { id: 'dubAdvSpd' }, `${spd.toFixed(2).replace(/\.00$/, '')}×`)),
-      h('input.dub-adv-rng', {
-        type: 'range', min: '0.25', max: '4', step: '0.05', value: String(spd),
-        oninput: (e) => {
-          state.knobSpeeds[k.id] = +e.target.value;
-          const v = document.getElementById('dubAdvSpd');
-          if (v) v.textContent = `${state.knobSpeeds[k.id].toFixed(2).replace(/\.00$/, '')}×`;
-        },
-      })));
+        h('span', null, '%'))));
 
     const pop = h('div.dj-edit-pop.dub-adv-pop', { role: 'dialog', 'aria-label': `${k.label} Advanced Settings` },
       h('div.dj-edit-head', null,
@@ -909,7 +1062,6 @@
           const sens = ev.shiftKey ? 0.0018 : 0.0055;
           const next = clamp(startVal + (startY - ev.clientY) * sens, lim.min, lim.max);
           state[k.id] = +next.toFixed(2);
-          if (state._autoBase) state._autoBase[k.id] = state[k.id];
           pushState();
           render();
         };
@@ -919,7 +1071,7 @@
       },
       ondblclick: (e) => {
         e.stopPropagation();
-        const def = PRESETS[0].cfg[k.id] ?? 0;
+        const def = DEFAULTS[k.id] ?? 0;
         state[k.id] = clamp(def, lim.min, lim.max);
         pushState();
         render();
@@ -949,11 +1101,10 @@
     render();
   }
 
-  /* ── Live Beat / Division Ticker & Preset-Driven Knob Automation Loop ── */
+  /* ── Live beat ticker (visual only; the rhythm itself is played by the plug-in's Pattern) ── */
   function startBeatLoop() {
     if (rafId) return;
     let lastTs = performance.now();
-    let lastPushMs = 0;
     const tick = (ts) => {
       rafId = requestAnimationFrame(tick);
       if (!(HX.S && HX.S.ui && HX.S.ui.view === 'dj' && HX.djRackMode === 'dubstep')) return;
@@ -966,59 +1117,40 @@
       } else {
         state._liveBeat = (state._liveBeat + dt * (bpm / 60)) % 64;
       }
-      const divIdx = state.auto_pump ? autoWobbleDivIndex(state._liveBeat) : Math.max(0, WOBBLE_DIVS.indexOf(state.wobble_div));
-      const divLabel = WOBBLE_DIVS[divIdx];
-      state._liveDiv = divLabel;
       const badge = document.getElementById('dubLiveDiv');
-      if (badge) badge.textContent = divLabel;
+      if (badge) badge.textContent = state.auto_pump ? state.pattern : state.wobble_div;
       const beatNum = Math.floor(((state._liveBeat % 4) + 4) % 4) + 1;
       for (let b = 1; b <= 4; b++) {
         const el = document.getElementById('dubBeat_' + b);
         if (el) el.classList.toggle('active', b === beatNum);
       }
-
-      /* Preset-Driven Knob Automation: moves Auto-enabled knobs smoothly in 4/8-bar dubstep phrases! */
-      if (state.auto_pump && !Object.keys(state.activePads).length) {
-        if (!state._autoBase) snapshotAutoBase();
-        const elapsed = Math.max(0, ts - (state._autoStartedAt || ts));
-        const env = Math.min(1, elapsed / 1500);
-        const smoothEnv = env * env * (3 - 2 * env);
-        const cycleBeats = Math.max(4, (state.autoBars || 4) * 4);
-        const barBeat = ((state._liveBeat % 4) + 4) % 4;
-        const beat4Surge = barBeat >= 3.0 ? Math.sin(((barBeat - 3.0) / 1.0) * Math.PI) : 0;
-        let moved = false;
-        KNOBS.forEach((k, idx) => {
-          if (!state.autoKnobs[k.id] || !isKnobEnabled(k.id)) return;
-          const lim = getKnobLimits(k);
-          const spd = state.knobSpeeds[k.id] || 1.0;
-          const effCycle = Math.max(2, cycleBeats / spd);
-          const ph = (2 * Math.PI * (state._liveBeat / effCycle)) + idx * 1.1;
-          const wave = 0.5 - 0.5 * Math.cos(ph);
-          const base = (state._autoBase && typeof state._autoBase[k.id] === 'number') ? state._autoBase[k.id] : (+state[k.id] || 0);
-          const span = Math.max(0.14, Math.min(0.32, base * 0.45 + 0.12));
-          const lo = lim.isCustom ? lim.min : clamp(base - span * 0.65, 0.04, 0.92);
-          const hi = lim.isCustom ? lim.max : clamp(base + span * 0.65, lo + 0.08, 0.96);
-          const target = clamp(lo + (hi - lo) * wave + beat4Surge * 0.12, lim.min, lim.max);
-          const nextVal = +(clamp(base + (target - base) * smoothEnv, lim.min, lim.max)).toFixed(2);
-          if (Math.abs((+state[k.id] || 0) - nextVal) >= 0.01) {
-            state[k.id] = nextVal;
-            moved = true;
-            const card = document.querySelector(`[data-dub-knob="${k.id}"]`);
-            if (card) {
-              const vEl = card.querySelector('.dj-knob-val');
-              if (vEl) vEl.textContent = k.fmt(nextVal);
-              const ring = card.querySelector('.dub-dial-ring');
-              if (ring) ring.style.setProperty('--deg', (-135 + nextVal * 270) + 'deg');
-            }
-          }
-        });
-        if (moved && state.enabled && ts - lastPushMs >= 90) {
-          lastPushMs = ts;
-          pushState();
-        }
-      }
     };
     rafId = requestAnimationFrame(tick);
+  }
+
+  /* ── Small controls (sliders and selects) bound to state keys ── */
+  function ctlSlider(c) {
+    const h = HX.h;
+    const fmt = () => `${c.label} ${Math.round((+state[c.key] || 0) * 100)}%`;
+    const span = h('span', null, fmt());
+    return h('label.dub-mini-fader', { title: c.tip || c.label },
+      span,
+      h('input', {
+        type: 'range', min: '0', max: '1', step: '0.01', value: String(+state[c.key] || 0),
+        oninput: (e) => { state[c.key] = +e.target.value; span.textContent = fmt(); pushState(); },
+      }));
+  }
+
+  function ctlSelect(c) {
+    const h = HX.h;
+    return h('select.dj-preset-sel', {
+      id: c.id, title: c.label, 'aria-label': c.label,
+      onchange: (e) => {
+        const o = c.opts[e.target.selectedIndex];
+        state[c.key] = o ? o.id : state[c.key];
+        pushState(); render();
+      },
+    }, c.opts.map(o => h('option', { value: String(o.id), selected: state[c.key] === o.id }, c.id ? o.label : `${c.label}: ${o.label}`)));
   }
 
   let _hostRoot = null;
@@ -1080,54 +1212,31 @@
           h('option', { value: 'music',  selected: state.bus === 'music' },  'Bus: Music'),
         ])),
       h('div.dj-top-right', null,
-        h('button', {
-          id: 'dubAutoToggle',
-          type: 'button',
-          class: 'dj-keeplows' + (state.auto_pump ? ' on' : ''),
-          'aria-pressed': String(!!state.auto_pump),
-          title: 'Rhythmic Auto Wobble Pump: locks downbeats to 1/1 and surges upbeats (max on last upbeat)',
-          onclick: () => { state.auto_pump = !state.auto_pump; pushState(); render(); },
-        }, state.auto_pump ? 'Auto Pump: ON' : 'Auto Pump: OFF'),
-        h('div.dub-beat-strip', { title: 'Live bar beat & active rhythmic wobble division' },
+        h('div.dub-beat-strip', { title: 'Live beat in the bar, and the rhythm pattern playing' },
           h('span.dub-beat-dot#dubBeat_1', null, '1'),
           h('span.dub-beat-dot#dubBeat_2', null, '2'),
           h('span.dub-beat-dot#dubBeat_3', null, '3'),
           h('span.dub-beat-dot.last#dubBeat_4', null, '4'),
-          h('span.dub-live-div.mono#dubLiveDiv', null, state._liveDiv || '1/1')),
+          h('span.dub-live-div.mono#dubLiveDiv', null, state.auto_pump ? state.pattern : state.wobble_div)),
         h('button.dj-keeplows', {
           type: 'button',
           onclick: () => applyPreset('instant_dubstep'),
-          title: 'Reset to Instant Dubstep default settings',
+          title: 'Go back to the Instant Dubstep preset',
         }, 'Instant Dubstep'),
         h('button.dj-keeplows', {
           type: 'button',
-          onclick: () => { applyPreset('clean_flat'); setEnabled(false); },
+          onclick: () => setEnabled(false),
           title: 'Bypass all Dubstep FX',
         }, 'Bypass')));
 
     const applyBar = h('div.dub-subbar', null,
       h('div.dub-subbar-grp', null,
-        h('span.dub-subbar-lbl', null, 'Apply To:'),
+        h('span.dub-subbar-lbl', { title: 'Which part of the song the effect works on' }, 'Apply To:'),
         ...APPLY_TARGETS.map(t => h('button', {
           type: 'button',
           class: 'dub-pill' + (state.apply_to === t.id ? ' on' : ''),
           onclick: () => { state.apply_to = t.id; pushState(); render(); },
         }, t.label))),
-      h('div.dub-subbar-grp', null,
-        h('span.dub-subbar-lbl', {
-          title: 'Morphs any preset between Steady Bounce (0%), Call & Response (50%), and Long Drawn-Out Sweeps with sparse fast ending upbeats (100%)',
-        }, `Phrase Morph: ${state.auto_rest < 0.25 ? 'Steady' : state.auto_rest >= 0.65 ? 'Drawn Sweeps' : 'Call & Resp'} (${Math.round((+state.auto_rest || 0) * 100)}%)`),
-        h('input.dub-sub-rng', {
-          id: 'dubPhraseMorph',
-          type: 'range', min: '0', max: '1', step: '0.02', value: String(+state.auto_rest || 0),
-          title: '0% = Steady Bounce · 50% = Call & Response · 100% = Long Drawn Sweeps',
-          oninput: (e) => {
-            state.auto_rest = +e.target.value;
-            if (state.auto_rest >= 0.25 && !state.auto_pump) state.auto_pump = true;
-            pushState();
-            render();
-          },
-        })),
       h('div.dub-subbar-grp', null,
         h('span.dub-subbar-lbl', null, `Mono Sub Split: ${Math.round(state.sub_split_hz)} Hz`),
         h('input.dub-sub-rng', {
@@ -1136,15 +1245,57 @@
         })),
       h('div.dub-subbar-grp', null,
         h('span.dub-subbar-lbl', null, 'Master:'),
-        h('label.dub-mini-fader', null,
-          h('span', null, `Sub ${Math.round(state.sub_weight * 100)}%`),
-          h('input', { type: 'range', min: '0', max: '1', step: '0.01', value: String(state.sub_weight), oninput: (e) => { state.sub_weight = +e.target.value; pushState(); render(); } })),
-        h('label.dub-mini-fader', null,
-          h('span', null, `Width ${Math.round(state.width * 100)}%`),
-          h('input', { type: 'range', min: '0', max: '1', step: '0.01', value: String(state.width), oninput: (e) => { state.width = +e.target.value; pushState(); render(); } })),
-        h('label.dub-mini-fader', null,
-          h('span', null, `Mix ${Math.round(state.mix * 100)}%`),
-          h('input', { type: 'range', min: '0', max: '1', step: '0.01', value: String(state.mix), oninput: (e) => { state.mix = +e.target.value; pushState(); render(); } }))));
+        ctlSlider({ key: 'sub_weight', label: 'Sub', tip: 'How much clean sub-bass is added underneath' }),
+        ctlSlider({ key: 'width', label: 'Width', tip: 'Stereo width of the growl' }),
+        ctlSlider({ key: 'mix', label: 'Mix', tip: 'Dry / wet: 0% is the untouched track, 100% is all effect' })));
+
+    const rhythmBar = h('div.dub-subbar', null,
+      h('div.dub-subbar-grp', null,
+        h('button', {
+          id: 'dubAutoToggle',
+          type: 'button',
+          class: 'dj-keeplows' + (state.auto_pump ? ' on' : ''),
+          'aria-pressed': String(!!state.auto_pump),
+          title: 'Plays the chosen rhythm pattern. Off = a steady wobble at the Wobble rate.',
+          onclick: () => { state.auto_pump = !state.auto_pump; pushState(); render(); },
+        }, state.auto_pump ? 'Pattern: ON' : 'Pattern: OFF'),
+        h('span.dub-subbar-lbl', { title: 'The rhythm the bass plays: which notes wobble, how fast, and where the fills land' }, 'Pattern:'),
+        ctlSelect({ key: 'pattern', id: 'dubPatternSel', label: 'Pattern', opts: PATTERN_NAMES.map(n => ({ id: n, label: n })) })),
+      h('div.dub-subbar-grp', null,
+        ctlSlider({ key: 'fill_push', label: 'Fill Push', tip: 'How hard the last beats of a phrase push into the next one' }),
+        ctlSlider({ key: 'gate_depth', label: 'Gate Depth', tip: 'How much the pattern chops the sound between notes (0% = smooth, 100% = fully cut)' })),
+      h('div.dub-subbar-grp', null,
+        h('span.dub-subbar-lbl', { title: 'Auto picks half-time or normal from the song tempo' }, 'Tempo Feel:'),
+        ctlSelect({ key: 'feel', label: 'Tempo Feel', opts: FEELS.map((f, i) => ({ id: f, label: FEEL_LABELS[i] })) })),
+      h('div.dub-subbar-grp', null,
+        h('span.dub-subbar-lbl', { title: 'Key Note keeps the bass on the note your song sits on most. Follow Bass Line moves it with your song\'s bass.' }, 'Note Follow:'),
+        ctlSelect({ key: 'follow', label: 'Note Follow', opts: FOLLOWS.map((f, i) => ({ id: f, label: FOLLOW_LABELS[i] })) })));
+
+    const synthPanel = h('div.dj-panel.dub-group-panel', null,
+      h('h3', null,
+        h('span', null, 'Synth'),
+        h('span.dj-hint', null, 'A synth voice that follows the bass notes and is blended in with the track')),
+      h('div.dub-group-row', { style: { display: 'flex', flexWrap: 'wrap', gap: '10px 16px', alignItems: 'center', marginTop: '8px' } },
+        ctlSlider({ key: 'synth', label: 'Synth Blend', tip: 'How much of the synth is mixed in' }),
+        ctlSelect({ key: 'wave', label: 'Synth Wave', opts: WAVES.map((w, i) => ({ id: w, label: WAVE_LABELS[i] })) }),
+        ctlSlider({ key: 'detune', label: 'Detune', tip: 'Spreads the synth voices apart for a thicker, wider sound' }),
+        ctlSlider({ key: 'fm', label: 'FM / Mod', tip: 'Adds metallic, barking harmonics' }),
+        ctlSelect({ key: 'octave', label: 'Synth Octave', numeric: true, opts: OCTAVES.map((o, i) => ({ id: o, label: OCTAVE_LABELS[i] })) }),
+        ctlSelect({ key: 'filter', label: 'Filter Mode', opts: FILTERS.map((f, i) => ({ id: f, label: FILTER_LABELS[i] })) }),
+        ctlSlider({ key: 'dive', label: 'Pitch Dive', tip: 'Each note starts high and drops into place' }),
+        ctlSlider({ key: 'bite', label: 'Bite', tip: 'Sharpness at the start of each note' }),
+        ctlSlider({ key: 'replace', label: 'Replace Bass', tip: 'How much of the original bass is swapped out for the synth' }),
+        ctlSlider({ key: 'level', label: 'Bass Level', tip: 'Overall loudness of the bass after processing' })));
+
+    const voiceBPanel = h('div.dj-panel.dub-group-panel', null,
+      h('h3', null,
+        h('span', null, 'Voice B (answer)'),
+        h('span.dj-hint', null, 'The second voice that answers the first in the pattern')),
+      h('div.dub-group-row', { style: { display: 'flex', flexWrap: 'wrap', gap: '10px 16px', alignItems: 'center', marginTop: '8px' } },
+        ctlSelect({ key: 'b_wave', label: 'Voice B Wave', opts: B_WAVES.map((w, i) => ({ id: w, label: B_WAVE_LABELS[i] })) }),
+        ctlSlider({ key: 'b_vowel', label: 'Voice B Vowel', tip: 'Vowel sound (Oo to Ee) of the answering voice' }),
+        ctlSelect({ key: 'b_pitch', label: 'Voice B Pitch', opts: B_PITCHES.map((w, i) => ({ id: w, label: B_PITCH_LABELS[i] })) }),
+        ctlSlider({ key: 'b_tone', label: 'Voice B Tone', tip: 'Dark to bright tone of the answering voice' })));
 
     const knobsPanel = h('div.dj-panel.dub-knobs-panel', null,
       h('h3', null,
@@ -1152,7 +1303,6 @@
         h('span.dj-hint', null, 'Click ⚙ or right-click any knob for Advanced Settings & Presets')),
       h('div.dub-knobs-grid', null, KNOBS.map(k => {
         const on = isKnobEnabled(k.id);
-        const auto = !!state.autoKnobs[k.id];
         const gearBtn = h('button.dj-knob-edit.dub-knob-gear', {
           type: 'button',
           title: `${k.label} Advanced Settings & Presets`,
@@ -1160,7 +1310,7 @@
           onclick: (e) => { e.stopPropagation(); openKnobAdv(k, gearBtn); },
         }, '⚙');
         return h('div', {
-          class: 'dj-knob dub-knob' + (!on ? ' knob-off' : '') + (state.auto_pump && auto && on ? ' auto-evolving' : ''),
+          class: 'dj-knob dub-knob' + (!on ? ' knob-off' : ''),
           'data-dub-knob': k.id,
           oncontextmenu: (e) => { e.preventDefault(); openKnobAdv(k, e.currentTarget); },
         },
@@ -1173,12 +1323,7 @@
               type: 'button',
               class: 'dj-knob-onoff' + (on ? ' on' : ''),
               onclick: () => { state.enabledKnobs[k.id] = !on; pushState(); render(); },
-            }, on ? 'On' : 'Off'),
-            h('button', {
-              type: 'button',
-              class: 'dj-knob-auto' + (state.auto_pump && auto ? ' on' : ''),
-              onclick: () => { state.autoKnobs[k.id] = !auto; if (state.autoKnobs[k.id] && !state.auto_pump) state.auto_pump = true; pushState(); render(); },
-            }, 'Auto')),
+            }, on ? 'On' : 'Off')),
           makeKnobDial(k),
           k.hasSync ? h('div.dub-sync-badge', null, state[k.syncKey]) : null);
       })));
@@ -1198,7 +1343,7 @@
           h('span.dub-pad-key', null, p.key),
           h('span.dub-pad-lbl', null, p.label)))));
 
-    root.replaceChildren(h('div.dub-wrap', null, topBar, applyBar, knobsPanel, padsPanel));
+    root.replaceChildren(h('div.dub-wrap', null, topBar, applyBar, rhythmBar, knobsPanel, synthPanel, voiceBPanel, padsPanel));
   }
 
   // Keyboard 1-8 momentary pads when in Dubstep Mode inside DJ Mode
@@ -1250,7 +1395,9 @@
     applyPreset,
     attachToEngine,
     setEnabled,
-    autoWobbleDivIndex,
+    portsFromCfg,
+    buildPortValues,
+    normalizeState,
     openKnobAdv,
     closeAdvPop,
     setKnobLimits,
