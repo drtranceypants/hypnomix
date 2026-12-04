@@ -30,26 +30,26 @@ PUMP_RATES = ("1/2", "1/4", "1/8")
 PUMP_MULT = (0.5, 1.0, 2.0)
 
 DEFAULT_PARAMS: dict[str, Any] = {
-    "wobble": 0.72,
+    "wobble": 0.90,
     "wobble_div": "1/8",
-    "wobble_res": 0.48,
-    "formant": 0.24,
-    "vowel": 0.45,
-    "grit": 0.22,
-    "comb": 0.00,
-    "disperser": 0.20,
-    "ott": 0.16,
-    "pump": 0.44,
+    "wobble_res": 0.72,
+    "formant": 0.68,
+    "vowel": 0.56,
+    "grit": 0.66,
+    "comb": 0.14,
+    "disperser": 0.40,
+    "ott": 0.38,
+    "pump": 0.72,
     "chop": 0.00,
-    "dub_delay": 0.14,
-    "cavern": 0.06,
-    "width": 0.24,
-    "sub_weight": 0.38,
-    "mix": 0.85,
-    "sub_split_hz": 95.0,
-    "apply_to": "bass_drums",  # full | bass_drums (<400Hz) | bass_only (<250Hz) | no_vocals
+    "dub_delay": 0.16,
+    "cavern": 0.05,
+    "width": 0.56,
+    "sub_weight": 0.50,
+    "mix": 0.92,
+    "sub_split_hz": 96.0,
+    "apply_to": "bass_drums",  # full | bass_drums (<260Hz) | bass_only (<180Hz) | no_vocals
     "wobble_shape": "saw_down", # sine | saw_down | ramp_up | square
-    "grit_mode": "tube",       # tube | wavefold | hard | bitcrush
+    "grit_mode": "wavefold",    # tube | wavefold | hard | bitcrush
     "comb_hz": 180.0,
     "pump_rate": "1/2",
     "chop_div": "1/16",
