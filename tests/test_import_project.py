@@ -616,6 +616,20 @@ class EngineReadersTest(unittest.TestCase):
         self.assertIn("Ghost", text)                                               # no track of that name here
         self.assertIn("session-info text 'Song.txt'", summary)
 
+    def test_ptx_inactive_track_in_the_text_is_carried_muted(self):
+        # A session here has no switched-off track, so a track the text calls inactive comes in muted (it does not
+        # play, which is what inactive means) and the report says so on the track.
+        ptx = self.ptx_session()
+        txt = ptx.with_suffix(".txt")
+        txt.write_text(self.info_text([("Vox", "Active", []), ("Keys", "Inactive", [])]), encoding="utf-8")
+        f, rep, summary = import_project.convert(ptx, self.tmp / "out", log=lambda *a: None)
+        p = ardour.read(f)
+        self.assertTrue(p.track("Keys").muted)
+        self.assertFalse(p.track("Vox").muted)
+        text = rep.read_text(encoding="utf-8")
+        self.assertIn("switched off (inactive)", text)
+        self.assertIn("1 track switched off", summary)        # the summary line is clipped: the report has the rest
+
     def test_ptx_session_info_given_and_refused(self):
         ptx = self.ptx_session()
         other = self.tmp / "notes.txt"

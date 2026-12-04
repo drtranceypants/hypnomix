@@ -152,7 +152,8 @@ def session_info_beside(path):
 
 def add_session_info(model, txt):
     """Add to a .ptx or .aaf model what its session-info text export holds and the model has not: each track's plug-in
-    names (listed, not carried), mute and solo where the reader has none, the markers when the reader found none, and
+    names (listed, not carried), mute and solo where the reader has none, a track the text calls inactive carried muted
+    (said on the track), the markers when the reader found none, and
     the tempo and time signature when the text gives them and the reader assumed 120 BPM. Tracks are matched by name.
     The reader's own lines about what it could not carry are swapped for ones that say what the text filled
     (`model["gaps"]`). The text is only read."""
@@ -160,7 +161,7 @@ def add_session_info(model, txt):
     info, extra = SI.read(txt), SI.extras(txt)
     plugs = extra["plugins"] if len(extra["plugins"]) == len(info.tracks) else [[] for _ in info.tracks]
     left = list(zip(info.tracks, plugs))
-    filled, named, states = set(), 0, 0
+    filled, named, states, off = set(), 0, 0, 0
     for tr in model["tracks"]:
         hit = next((x for x in left if x[0].name == tr["name"]), None) or \
             next((x for x in left if x[0].name.casefold() == tr["name"].casefold()), None)
@@ -171,6 +172,15 @@ def add_session_info(model, txt):
         if "muted" not in tr and "solo" not in tr:        # the reader has none: the text's state is all there is
             tr["muted"], tr["solo"] = t.muted, t.solo
             states += 1
+            filled.add("mixer")
+        if not t.active and not tr.get("muted"):
+            # A session here has no switched-off track, so a track the text calls inactive is carried muted: it does
+            # not play, which is what inactive means, and a stems mode then leaves it out of the stems. Nicholas's
+            # call, 2026-12-04. It is said on the track, since muted and switched off are not the same thing.
+            tr["muted"] = True
+            tr.setdefault("notes", []).append("the session-info text has this track switched off (inactive): it is "
+                                              "carried muted, since a session here has no switched-off track")
+            off += 1
             filled.add("mixer")
         if names:
             tr["plugins"] = list(tr.get("plugins") or []) + names
@@ -208,6 +218,7 @@ def add_session_info(model, txt):
     said = [f"{plural(len(model['markers']), 'marker')}" if "markers" in filled else "",
             f"plug-in names on {plural(named, 'track')}" if named else "",
             f"mute and solo on {plural(states, 'track')}" if states else "",
+            f"{plural(off, 'track')} switched off, carried muted" if off else "",
             f"{model['bpm']:g} BPM" if "tempo" in filled else ""]
     model["daw"] = (f"{model.get('daw', 'a project')}, with its session-info text '{Path(txt).name}' ("
                     + (", ".join(x for x in said if x) or "nothing it adds") + "; marker times counted from its "
