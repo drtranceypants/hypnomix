@@ -283,8 +283,9 @@
     ballistics(ms.meter, l, r, dt, now);
   }
 
-  /* IEC-style deflection, 0..1 (same breakpoints as Ardour's log meter) */
+  /* Meter deflection aligned 1:1 with the fader scale (0 dB sits exactly on the gold 0.0 dB unity line, +6 dB at top) */
   HX.meterPos = function (db) {
+    if (typeof HX.dbToPos === 'function') return HX.clamp(HX.dbToPos(db), 0, 1);
     let d;
     if (db < -70) d = 0;
     else if (db < -60) d = (db + 70) * 0.25;
@@ -314,13 +315,13 @@
     const C = HX.meterColors || (HX.meterColors = readMeterColors());
     ctx.fillStyle = C.bg; ctx.fillRect(0, 0, w, h);
     const gap = 1, bw = (w - gap) / 2;
-    const y6 = h * (1 - HX.meterPos(-6)), y18 = h * (1 - HX.meterPos(-18));
+    const yClip = h * (1 - HX.meterPos(-0.5)), y12 = h * (1 - HX.meterPos(-12));
     const zones = (x, top, bot) => {
-      // three zones, hard edges for contrast
+      // three pro DAW zones: Blue (<-12 dB), Amber (-12..-0.5 dB), Red (>=-0.5 dB clip/overs at 0 dB unity)
       if (top >= bot) return;
-      if (bot > y18) { ctx.fillStyle = C.lo; ctx.fillRect(x, Math.max(top, y18), bw, bot - Math.max(top, y18)); }
-      if (top < y18 && bot > y6) { ctx.fillStyle = C.mid; ctx.fillRect(x, Math.max(top, y6), bw, Math.min(bot, y18) - Math.max(top, y6)); }
-      if (top < y6) { ctx.fillStyle = C.hi; ctx.fillRect(x, top, bw, Math.min(bot, y6) - top); }
+      if (bot > y12) { ctx.fillStyle = C.lo; ctx.fillRect(x, Math.max(top, y12), bw, bot - Math.max(top, y12)); }
+      if (top < y12 && bot > yClip) { ctx.fillStyle = C.mid; ctx.fillRect(x, Math.max(top, yClip), bw, Math.min(bot, y12) - Math.max(top, yClip)); }
+      if (top < yClip) { ctx.fillStyle = C.hi; ctx.fillRect(x, top, bw, Math.min(bot, yClip) - top); }
     };
     const rms = m.rmsL != null;
     [m.l, m.r].forEach((db, i) => {
