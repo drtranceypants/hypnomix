@@ -4012,16 +4012,22 @@
       browseSess,
       ...(HX.batchd ? HX.batchd.templateButtons(sess, act, closePop) : [])) : null;
     const startBtn = HX.api.inApp ? ctl.firstChild : null;
+    const updateRow = h('div.row.left', { hidden: true, style: { marginTop: '6px' } });
     popReturn = document.activeElement || btnC;
     pop = h('div.connect-pop', { role: 'dialog', 'aria-label': 'The HypnoMix Studio engine', style: { top: r.bottom + 6 + 'px', left: Math.min(Math.max(8, r.left), Math.max(8, innerWidth - 328)) + 'px' } },
       h('b', { style: { color: 'var(--tx0)' } }, 'The HypnoMix Studio engine'),
       h('p', null, 'The app runs the engine and passes this page’s calls to it (POST /mcp). Without the engine program, it uses a HypnoMix Studio window that is already open with Preferences → Control Surfaces → MCPHttp on.'),
-      stEl, logEl, sessRow, ctl, outsideRow, err,
+      stEl, updateRow, logEl, sessRow, ctl, outsideRow, err,
       h('div.row', null, viewLogBtn, h('button.btn', { type: 'button', onclick: () => closePop(true) }, 'Close'),
         connected ? h('button.btn', { type: 'button', onclick: showDemoInstead, 'data-info': 'Switch to the playable AI EDM Demo Song (asks first)' }, 'Show the demo song') : null,
         connected ? null : go));
     if (HX.api.inApp) attachPathInputHelpers(sess, 'open', { dropHost: pop });
     document.body.append(pop);
+    /* If opened from a footer pill near the bottom of the viewport, flip popover above the button so it is never off-screen */
+    const popH = pop.offsetHeight || 280;
+    if (r.bottom + 6 + popH > innerHeight - 8) {
+      pop.style.top = Math.max(8, r.top - popH - 6) + 'px';
+    }
     pop.stEl = stEl;
     const first = focusables(pop)[0];
     if (first) first.focus();
@@ -4035,6 +4041,45 @@
     const NOSESS = 'No session is open yet: type a folder and name above and press New, or a session path and Open.';
     if (HX.api.inApp) HX.api.get('/api/daw/state').then((st) => {
       stEl.textContent = engLine(st);
+      if (st.addon && st.addon.needs_update && st.addon.available) {
+        updateRow.hidden = false;
+        const updBtn = h('button.btn.primary', {
+          type: 'button',
+          'data-info': st.addon.message || ('Download and install HypnoMix Studio engine ' + st.addon.version),
+          onclick: async () => {
+            updBtn.disabled = true;
+            updBtn.textContent = 'Updating to ' + st.addon.version + '…';
+            err.textContent = '';
+            try {
+              await HX.api.post('/api/setup/engine/install', {});
+              HX.toast('Downloading HypnoMix Studio engine ' + st.addon.version + '…', 6000);
+              const poll = setInterval(async () => {
+                try {
+                  const s2 = await HX.api.get('/api/daw/state');
+                  const j = s2 && s2.addon && s2.addon.job;
+                  if (j && j.status === 'done') {
+                    clearInterval(poll);
+                    updBtn.textContent = 'Updated to ' + st.addon.version + ' — Click Restart';
+                    HX.toast('Engine ' + st.addon.version + ' installed! Click Restart to switch to it.', 8000);
+                  } else if (j && j.status === 'error') {
+                    clearInterval(poll);
+                    updBtn.disabled = false;
+                    updBtn.textContent = 'Retry Update to ' + st.addon.version;
+                    err.textContent = j.error || 'Engine update failed';
+                  }
+                } catch (_) {}
+              }, 1200);
+            } catch (e) {
+              updBtn.disabled = false;
+              updBtn.textContent = 'Update Engine to ' + st.addon.version;
+              err.textContent = e.message;
+            }
+          },
+        }, 'Update Engine to ' + st.addon.version + (st.addon.size_text ? ' (' + st.addon.size_text + ')' : ''));
+        updateRow.replaceChildren(updBtn);
+        const nh = pop.offsetHeight || 280;
+        if (r.bottom + 6 + nh > innerHeight - 8) pop.style.top = Math.max(8, r.top - nh - 6) + 'px';
+      }
       if (st.binary && !(st.session || st.new) && !st.connected) {     /* the engine starts with a session: Start and Connect can only fail */
         for (const b of [startBtn, go]) if (b) { b.disabled = true; b.title = NOSESS; b.dataset.info = NOSESS; }
         err.textContent = NOSESS;
@@ -4150,7 +4195,26 @@
       }
       if (st.addon && st.addon.needs_update && !watchEngine.toldUpdate) {      /* a newer engine is wanted by this version of the app */
         watchEngine.toldUpdate = true;
-        HX.toast(st.addon.message + ' Setup → Extras has the button.', 12000);
+        if (st.addon.available) {
+          const updNow = h('button.btn.sm.primary', {
+            type: 'button',
+            onclick: async () => {
+              updNow.disabled = true;
+              updNow.textContent = 'Updating to ' + st.addon.version + '…';
+              try {
+                await HX.api.post('/api/setup/engine/install', {});
+                HX.toast('Downloading HypnoMix Studio engine ' + st.addon.version + '…', 6000);
+              } catch (e) {
+                updNow.disabled = false;
+                updNow.textContent = 'Update Engine to ' + st.addon.version;
+                HX.toast('Could not update engine: ' + e.message, 6000);
+              }
+            },
+          }, 'Update Engine to ' + st.addon.version);
+          showEngineNotice(st.addon.message, [updNow]);
+        } else {
+          HX.toast(st.addon.message + ' Setup → Extras has the button.', 12000);
+        }
       }
       if (typeof st.dirty === 'boolean' && t0 > dirtyAt && HX.mcp.connected) { HX.dirty = st.dirty; syncSave(); }   // the app's count, unless an edit was made since this was asked
       if (watchEngine.busy) return;           /* a connect (or File → Open / New Session) is under way */
