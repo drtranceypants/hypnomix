@@ -104,10 +104,28 @@ All test data is synthetic (made by the tests or by stand-in readers). No audio 
    - GUI scripting it from here failed: the `osascript` UI-scripting probe hung all three times (killed after 8, 20
      and 15 s), so no pairs were made.
    - No offset was guessed. The A/B tool is ready, and the checklist below says what pairs to make.
-2. **2B stock plug-ins -> HypnoMix Studio built-ins (Gain, Channel EQ, Compressor, delay/reverb): not done.**
-   - Their records hold no plist. Some hold binary NSKeyedArchiver plists, and their parameter layout is unknown.
-     It needs A/B pairs: one parameter changed per pair.
-   - They are still listed by name.
+2. **2B stock plug-ins -> HypnoMix Studio built-ins: half done (2026-12-04).**
+   - DONE, the identification: an insert record holds the plug-in name (0x78, a 12-byte field, so 11 characters),
+     the maker (0x84) and the AU type (0x88), the two codes little-endian. "EMAG" (Emagic) marks one of Logic's own.
+     Checked on 85 records across Logic 10.6.2 and 13.0 with none unreadable, and cross-checked for the 8
+     third-party inserts against the class-info property list in the same record: 8 agree, 0 mismatch. This also
+     fixed the old name guess, which returned the PRESET file name's leftovers (".default.def") on 2 of 74 records.
+   - DONE, the chain: an engine plug-in now stands in for one of Logic's effects (Compressor -> ACE Compressor,
+     Channel EQ -> ACE EQ, ChromaVerb/Space Designer -> HypnoMix Reverb, and so on), in the insert's own slot. The
+     metronome click (Klopfgeist) is dropped. Anything with no stand-in is still listed by name.
+   - NOT done, the settings, and deliberately: a stand-in goes in SWITCHED OFF and at its defaults.
+     What was MEASURED about carrying settings across versions (2026-12-04), since an earlier draft of this report
+     claimed the opposite without checking: the offsets largely DO survive. Record lengths differ (Compressor 340
+     bytes in 13.0 vs 320 in 10.6.2; Channel EQ 432 vs 408), but a 10.6.2 Compressor saved with `#default.pst`
+     reads 2.1000001430511475 at +0xcc -- the same bit pattern as the 13.0 default -- and the others read 30.0,
+     3.7 and 6.8, all ratios a person would dial. Channel EQ at +0x110 reads -4.5, -3.5, 0.4, 2.7 dB, all
+     plausible. BUT some records at those offsets come back denormal (1.4e-45), and a Compressor record of another
+     length (688 bytes) reads 0.0, so the offsets are NOT safe to rely on as they stand.
+     Even if they were: one control is not a setting. A compressor with Logic's ratio and the engine's own
+     threshold, attack and release is a different compressor. Carrying settings needs A/B pairs per parameter, and
+     a check that the record is the shape the offsets were measured on.
+   - An instrument (AU type "aumu", e.g. Equator2) gets no stand-in at all and says so: no effect plug-in can
+     stand in for someone else's synth.
 3. **Switched-off inserts: not read.** A carried AU is written switched on (the report says so). Finding this also
    needs an A/B pair.
 4. **1B.1 "AAF hardening": no code change; the checks it asks for were not possible here.**
