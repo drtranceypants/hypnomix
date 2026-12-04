@@ -3846,18 +3846,38 @@ def handle_post(path, body):
         focused = False
         if pid and sys.platform == "darwin":
             try:
-                subprocess.run(
-                    [
-                        "osascript",
-                        "-e",
-                        f'tell application "System Events" to set frontmost of first process whose unix id is {int(pid)} to true',
-                    ],
-                    capture_output=True,
-                    timeout=2.5,
-                )
-                focused = True
+                import ctypes
+                ctypes.CDLL("/System/Library/Frameworks/AppKit.framework/AppKit")
+                objc = ctypes.CDLL("/usr/lib/libobjc.A.dylib")
+                objc.objc_getClass.restype = ctypes.c_void_p
+                objc.objc_getClass.argtypes = [ctypes.c_char_p]
+                objc.sel_registerName.restype = ctypes.c_void_p
+                objc.sel_registerName.argtypes = [ctypes.c_char_p]
+                cls = objc.objc_getClass(b"NSRunningApplication")
+                sel_pid = objc.sel_registerName(b"runningApplicationWithProcessIdentifier:")
+                sel_act = objc.sel_registerName(b"activateWithOptions:")
+                f_pid = ctypes.cast(objc.objc_msgSend, ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int))
+                f_act = ctypes.cast(objc.objc_msgSend, ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong))
+                app_obj = f_pid(cls, sel_pid, int(pid))
+                if app_obj:
+                    # 3 = NSApplicationActivateAllWindows | NSApplicationActivateIgnoringOtherApps
+                    focused = bool(f_act(app_obj, sel_act, 3))
             except Exception:
-                pass
+                focused = False
+            if not focused:
+                try:
+                    r = subprocess.run(
+                        [
+                            "osascript",
+                            "-e",
+                            f'tell application "System Events" to set frontmost of first process whose unix id is {int(pid)} to true',
+                        ],
+                        capture_output=True,
+                        timeout=2.5,
+                    )
+                    focused = r.returncode == 0
+                except Exception:
+                    pass
         return 200, {"ok": True, "pid": pid, "focused": focused}
     if path == "/api/daw/save":
         st = ENGINE.save()

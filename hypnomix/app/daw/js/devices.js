@@ -921,7 +921,14 @@
     const meta = pluginCatalogMeta(d);
     const ptype = String((meta && (meta.type || meta.typeLabel)) || d.pluginType || '').toLowerCase();
     if (/vst|audiounit|\bau\b/.test(ptype)) return true;
+    /* If the plugin catalog hasn't been fetched yet, treat any real non-stock plugin (e.g. Ozone 12, Nectar 5) as external */
+    if (!meta && !ptype) return true;
     return false;
+  }
+  function focusEngineWindow() {
+    if (HX.api && HX.api.inApp && typeof HX.api.post === 'function') {
+      HX.api.post('/api/daw/focus-engine', {}).catch(() => {});
+    }
   }
   function loadEditorState(t, d, di) {
     if (!hasEditorTools() || d._editorLoading || (d._editor && d._editor.loaded)) return Promise.resolve(d._editor || null);
@@ -1494,15 +1501,16 @@
       render();
       return;
     }
-    if (!d._editor || !d._editor.hasEditor) return;
+    if (!d._editor) d._editor = { hasEditor: true, open: false, loaded: true };
+    if (!d._editor.hasEditor) return;
     const pluginIndex = d.real ? d.index : di;
     const nextOpen = !d._editor.open;
     const isNativeEnginePlugin = !!(d.real && HX.mcp && HX.mcp.connected);
     try {
       const r = await callDeviceTool(nextOpen ? 'plugin_editor_open' : 'plugin_editor_close', { track: t.id, plugin: pluginIndex });
       d._editor.open = r && typeof r.open === 'boolean' ? r.open : nextOpen;
-      if (isNativeEnginePlugin && d._editor.open && HX.api && HX.api.inApp && typeof HX.api.post === 'function') {
-        HX.api.post('/api/daw/focus-engine', {}).catch(() => {});
+      if (isNativeEnginePlugin && d._editor.open) {
+        focusEngineWindow();
       }
       if (!isNativeEnginePlugin) {
         if (d._editor.open) openInAppDeviceWindow(t, d, di);
@@ -1557,6 +1565,7 @@
         const r = await callDeviceTool('plugin_editor_open', { track: t.id, plugin: pluginIndex });
         const opened = r && typeof r.open === 'boolean' ? r.open : true;
         d._editor.open = opened;
+        if (opened) focusEngineWindow();
         render();
         if (opened) return;
       } catch (e) {
