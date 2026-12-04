@@ -1224,6 +1224,7 @@
       .concat(Array.isArray(R.data && R.data.listener_comments) ? R.data.listener_comments : [])
       .concat((R.data && typeof R.data.critique === 'string' && R.data.critique.trim()) ? [R.data.critique.trim()] : []);
     const realSum = buildListenerMixMasterSummary(L, activeModels, extraListenerNotes);
+    const noTicks = (t) => String(t || '').replace(/`/g, '');   // finding text quotes names in backticks; the card shows plain text
     const sumHeader = h('div.rv-rep-tabs', null,
       h('span.rv-rep-tab.on', null, '✦ AI Listener Summary & Mix / Mastering Plan'),
       activeModels.length ? h('span.rv-rep-sub', null, realSum.listenerNames) : null,
@@ -1232,14 +1233,14 @@
         onclick: () => { R.summaryCollapsed = !R.summaryCollapsed; draw(); },
       }, R.summaryCollapsed ? 'Show Summary ▾' : 'Hide ▴'));
     const sumBody = R.summaryCollapsed ? null : h('div.rv-rep-body', null,
-      h('p.rv-rep-summary-line#rvListenerSummaryText', null, realSum.shortSummary),
+      h('p.rv-rep-summary-line#rvListenerSummaryText', null, noTicks(realSum.shortSummary)),
       h('div.rv-rec-grid', null,
         h('div.rv-rec-col.rv-rec-mix', null,
           h('div.rv-rec-title', null, 'Mix Recommendations'),
-          h('ul.rv-rec-list', null, realSum.mixRecs.map((item) => h('li', null, item)))),
+          h('ul.rv-rec-list', null, realSum.mixRecs.map((item) => h('li', null, noTicks(item))))),
         h('div.rv-rec-col.rv-rec-master', null,
           h('div.rv-rec-title', null, 'Mastering Recommendations'),
-          h('ul.rv-rec-list', null, realSum.masteringRecs.map((item) => h('li', null, item))))));
+          h('ul.rv-rec-list', null, realSum.masteringRecs.map((item) => h('li', null, noTicks(item)))))));
     el.append(h('div.rv-reports#rvRealListenerSummary', null, sumHeader, sumBody));
 
     const lst = h('div.rv-list');

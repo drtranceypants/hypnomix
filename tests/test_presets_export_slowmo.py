@@ -431,7 +431,7 @@ class TestDjSlowMoAndKnobOnOffAuto(unittest.TestCase):
           }));
         """)
         self.assertEqual(out["onOffCount"], 30)
-        self.assertFalse(out["anyAutoVisibleWhenOff"])
+        self.assertTrue(out["anyAutoVisibleWhenOff"])        # since 1.0.2 the Auto toggle is always shown
         self.assertLess(abs(out["revOnEngine"] - 0.336), 0.01)
         self.assertAlmostEqual(out["revStoredWhileOff"], 0.48, places=2)
         self.assertAlmostEqual(out["revOffEngine"], 0.0, places=3)
@@ -445,7 +445,7 @@ class TestDjSlowMoAndKnobOnOffAuto(unittest.TestCase):
         self.assertTrue(out["tempoSyncMatch"])
         self.assertFalse(out["hasFilterWhenAutoOff"])
         self.assertTrue(out["hasFilterWhenAutoOn"])
-        self.assertFalse(out["anyAutoVisibleAfterOff"])
+        self.assertTrue(out["anyAutoVisibleAfterOff"])
 
 
 if __name__ == "__main__":

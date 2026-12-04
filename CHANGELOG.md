@@ -3,6 +3,27 @@
 All notable changes to HypnoMix are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the version numbers follow [Semantic Versioning](https://semver.org/).
 
+## [1.0.2] - 2026-12-04
+
+Dubstep Mode in DJ Mode, a one-click start for the Generative AI sidebar, a clearer AI Listener report and mixer fixes. Mac installers are now for Apple silicon only.
+
+### Added
+
+- Dubstep Mode inside DJ Mode, played through the new HypnoMix Dubstep effect (`hypnomix/ardour/lua/hypnomix_dubstep.lua`, with an offline twin in `hypnomix/session/dubstep_fx.py`): rhythmic wobble filter with an automatic pattern, talking growl, grit, chop, sidechain pump, throw delay, reverb and a soft ceiling, with presets. The sub bass stays clean and mono.
+- DJ Mode knobs: draggable Min/Max dots on each knob's arc, an always-shown Auto toggle, and a Slow-Mo speed per knob.
+- Generative AI sidebar: built-in and saved presets and a One-Click Auto-Remix button.
+- AI Listener in Studio's Review view: a summary card with separate mix and mastering recommendations.
+
+### Fixed
+
+- Studio mixer: footer buttons no longer overflow when the mixer is narrow, strips line up the same way on tracks, buses and Master, the latency pill is gone, and the track name sits under the fader.
+- The engine pop-up's footer buttons no longer run off its left edge.
+
+### Changed
+
+- The installer workflow builds Mac installers for Apple silicon only. Intel Macs stay on v1.0.0 or run from source; `packaging/mac/build_dmg.sh` can still build x86_64.
+- The tests workflow caches its Python dependencies.
+
 ## [1.0.1] - 2026-12-03
 
 A reliability release with one new experimental feature, the Generative AI sidebar. It adds safer saving, a sturdier HypnoMix Studio engine and fixes found by a full review of 1.0.0.

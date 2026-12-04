@@ -25,8 +25,7 @@ Code skills (the **A desktop AI app** option).
 
 ## Install the app
 
-1. Go to **hypnomix.bradfieldenterprises.org/download**, pick your computer (Mac with Apple silicon, Mac with an
-   Intel chip, or Windows 10/11), tick the box to agree to the terms, and download.
+1. Go to **hypnomix.bradfieldenterprises.org/download**, pick your computer (Mac with Apple silicon or Windows 10/11; Intel Macs can stay on v1.0.0 or run from source), tick the box to agree to the terms, and download.
 2. **Mac**: open the `.dmg` and drag **HypnoMix** onto **Applications**. **Windows**: run the setup `.exe`. It
    installs for you only and doesn't need administrator rights.
 3. Open it. The installers are not signed by Apple or Microsoft yet, so the first time your computer says it can't
@@ -38,7 +37,7 @@ Code skills (the **A desktop AI app** option).
    button at the top of the app.
 
 Not sure which Mac you have? Apple menu → **About This Mac**: "Chip: Apple M…" is Apple silicon, "Processor:
-Intel" is Intel.
+Intel" is Intel, and it can stay on v1.0.0 or run from source.
 
 > The download page also links to the public virus-scan reports for every installer, their SHA-256 checksums,
 > and GitHub's record of the build. You can check a download is exactly what the public source code built.
