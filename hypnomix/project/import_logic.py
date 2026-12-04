@@ -39,10 +39,23 @@ community notes on the format as a guide (no code taken). It only reads.
 The record walk (header, records, end) also read, without an error, the templates and demo projects that come with
 the program, saved by versions 10.0.5 to 11.0.0: structure only, no value in them was compared with anything.
 
-Where a value not read yet is kept (markers, automation, bus and send routing, plug-in settings) is found the A/B
+Where a value not read yet is kept (markers, automation, aux sends, plug-in settings) is found the A/B
 way: save a small package, change only that one thing, save it again, and list what differs with
 `python tools/logicx_abdiff.py A.logicx B.logicx` (ab_diff below). An offset goes into this docstring only with the
-version that saved the two packages; region gain, the two fades and solo were found this way (below).
+version that saved the two packages; region gain, the two fades, solo and output routing were found this way (below).
+
+Output routing (@0x5c and @0x5e of AuCO, u16 each: the bus id this strip's output feeds, and the bus id arriving on
+it; 0xffff = nothing assigned, and 0 = the main output, which is INFERRED, not read from a figure) was measured on the
+sumstack-A / sumstack-B pair (version 13.0). B differs from A by one change: one of two audio tracks folded into a
+summing stack. The child's @0x5c went 0 -> 1 and the parent aux's @0x5e went 0xffff -> 1, the same id at both ends, so
+a child is matched to its parent by that number. Stacking and routing changed together in that pair, so this is read
+as output routing in general, not as "a stack": a one-track stack cannot tell the two apart. Which strip is a bus is
+NOT read, because nothing found yet tells an aux from an audio strip -- @0x56 is set on two plain audio tracks and
+clear on one aux of the 2021 project, and every Envi object is cls 0x14 -- and @0x5e is the physical input number on
+an audio strip, so the ids alone would route a track that records from input 7 into a track whose output feeds bus 7.
+A row is taken as a destination only when it holds no regions of its own AND is the one row whose @0x5e matches;
+anything else feeds the master and is reported. On the 2021 project the rule picked out both summing stacks and all
+nine of their children, matching the indented row order, with no stray match.
 
 Region gain, the two fades and solo come from the offsets above, each measured on an A/B pair of real packages
 (version 13.0) against the figure the program itself showed: gain 0 -> 6 dB, fade-out 0 -> 1000 ms, fade-in 0 -> 500 ms,
@@ -79,7 +92,9 @@ SEARCH_LIMIT = 20000
 NO_LOOP = 0x3FFFFFFF            # a placement's loop length when the region does not loop
 GAIN_AT = 0x34                  # a placement's region gain: one signed byte of dB
 FADE_OUT_AT, FADE_IN_AT = 0x48, 0x4c    # a placement's fades: u16 milliseconds each
-MUTED, SOLOED = 0x01, 0x01      # AuCO: bit 0 of @0x5a is muted, bit 0 of @0x58 is soloed
+MUTED, SOLOED = 0x01, 0x01
+OUT_AT, SRC_AT = 0x5c, 0x5e     # AuCO: the bus id a strip's output feeds, and the bus id arriving on it (u16 each)
+NO_ROUTE, MAIN_OUT = 0xffff, 0  # at either offset: nothing assigned, and the project's main output      # AuCO: bit 0 of @0x5a is muted, bit 0 of @0x58 is soloed
 MAX_PASSES = 256                # passes of one looped region; more are not placed (the report says so)
 MIN_PASS = 0.05                 # a looped region shorter than this (s) is placed once, not unrolled
 CHECKED_VERSIONS = ("10.7",)    # LastSavedFrom versions this reader was checked on
@@ -248,7 +263,8 @@ class Reader:
                 # solo-A / solo-B pair (version 13.0) and against the three muted tracks of a real 10.6.2 project.
                 out[r.index] = dict(name=_text(r.data, 0x3d, 15), fader=_u32(r.data, 0x74) / 2 ** 24,
                                     pan=r.data[0x59], mute=bool(r.data[0x5a] & MUTED),
-                                    solo=bool(r.data[0x58] & SOLOED))
+                                    solo=bool(r.data[0x58] & SOLOED),
+                                    out=_u16(r.data, OUT_AT), src=_u16(r.data, SRC_AT))
         return out
 
     def plugins(self):
@@ -367,14 +383,16 @@ class Reader:
             self.warn.append("this package has a folder or other row before or between its audio rows: placements are "
                              "matched to rows counting every row, which was not checked on such a package; check that "
                              "each region is on the right track")
-        tracks = []
+        tracks, routing = [], {}
         for k, (kind, ch) in enumerate(rows):
             name, number = chans.get(ch, (f"Track {k + 1}", 0))
             strip = strips.get(number - 1) if number else None
-            tr = dict(name=name or f"Track {k + 1}", kind="audio", regions=[], midi=[], notes=[], plugins=[])
+            tr = dict(name=name or f"Track {k + 1}", kind="audio", regions=[], midi=[], notes=[], plugins=[],
+                      key=f"row{k + 1}")      # two rows can carry the same name; `output` below points at a key
             if strip is not None:
                 tr.update(volume=fader_gain(strip["fader"]), pan=max(-1.0, min(1.0, (strip["pan"] - 64) / 63.0)),
                           muted=strip["mute"], solo=strip["solo"])
+                routing[k] = (strip["out"], strip["src"])
                 carried_plugs, stock_notes = [], []
                 for x in plugs.get(number - 1, []):
                     got, note = carry_au(x)
@@ -467,6 +485,44 @@ class Reader:
                         length = max(n[0] + n[1] for n in notes)
                         tr["midi"].append(dict(name=tr["name"], position=beat, length=length, notes=notes))
                         midi_events += len(notes)
+        # Output routing. A strip that does not feed the main output holds the id of the bus it feeds at OUT_AT, and
+        # the strip that bus arrives on holds the SAME id at SRC_AT; that is how a summing stack's children reach their
+        # parent. Which strip is a bus is NOT read from the package: no byte found so far tells an aux from an audio
+        # strip (@0x56 is set on two plain audio tracks and clear on one aux of the 2021 project, and every Envi object
+        # is cls 0x14), so a row is only taken as the destination when it carries no regions of its own AND is the one
+        # row whose SRC_AT matches. Anything else is reported and left feeding the master, rather than guessed at: a
+        # wrong guess would route tracks into a silent track, which is worse than the too-loud it replaces.
+        # Measured on the sumstack-A / sumstack-B pair (version 13.0), where stacking a track changed both ids at once,
+        # so this is output routing in general and not "stacks"; that MAIN_OUT means the main output is inferred.
+        parents = {}
+        for k, tr in enumerate(tracks):
+            o, src = routing.get(k, (NO_ROUTE, NO_ROUTE))
+            if src not in (NO_ROUTE, MAIN_OUT) and not tr["regions"] and not tr["midi"]:
+                parents.setdefault(src, []).append(tr)
+        grouped, stray = 0, 0
+        for k, tr in enumerate(tracks):
+            o = routing.get(k, (NO_ROUTE, NO_ROUTE))[0]
+            if o in (NO_ROUTE, MAIN_OUT):
+                continue
+            found = [x for x in parents.get(o, []) if x is not tr]
+            if len(found) == 1:
+                tr["output"] = found[0]["key"]
+                found[0]["kind"] = "bus"
+                grouped += 1
+            else:
+                stray += 1
+                tr["notes"].append("its output goes to a bus this reader could not match to a track row: it feeds the "
+                                   "master here, so its level is the one the bus would have set")
+        if grouped:
+            buses = sorted({x["name"] for x in tracks if x["kind"] == "bus"})
+            self.not_carried.append(f"{grouped} track(s) feed another track rather than the main output (a summing "
+                                    f"stack or an aux): carried as buses here ({', '.join(buses)}), each with its own "
+                                    f"fader and plug-ins, so the level and the chain are where they were -- no track "
+                                    f"is routed by this reader unless exactly one empty row matched it")
+        if stray:
+            self.warn.append(f"{stray} track(s) feed a bus that is not a track row of its own (a hardware output, or a "
+                             f"bus with no row): they feed the master here, WITHOUT whatever that bus did to their "
+                             f"level -- check them against the original")
         if looped:
             self.not_carried.append(f"{looped} looped region(s): unrolled into one region per pass (the source loops "
                                     f"audio in its own time; with a tempo change inside a loop the passes follow the "
@@ -501,7 +557,7 @@ class Reader:
         self.not_carried += [
             "MIDI controllers and per-note expression are not read from .logicx projects",
             "Flex Time and Flex Pitch, take folders other than the active comp",
-            "sends, buses and output routing, automation, and the settings of Logic's own plug-ins and "
+            "sends, automation, and the settings of Logic's own plug-ins and "
             "instruments (where an engine plug-in stands in for one of Logic's effects it is put in the same slot "
             "SWITCHED OFF and at its defaults, so the chain is there to dial in but nothing invented is in the mix; "
             "a Logic plug-in with no stand-in, and an instrument, are listed by name; third-party AUs installed here "

@@ -219,12 +219,14 @@ def envi(name, channel):
     return bytes(d)
 
 
-def auco(name, fader, pan=64, mute=0, solo=0):
+def auco(name, fader, pan=64, mute=0, solo=0, out=0, src=0):
     """A mixer strip. `mute` and `solo` are the whole flag bytes (@0x5a and @0x58), so a test can set the bits
-    Logic sets: 0x01 muted, and 0x02 at @0x5a for "muted because another track is soloed"."""
+    Logic sets: 0x01 muted, and 0x02 at @0x5a for "muted because another track is soloed". `out` is the bus id this
+    strip's output feeds and `src` the bus id arriving on it (0 = the main output, 0xffff = nothing assigned)."""
     d = bytearray(0x98)
     d[0x3d:0x3d + len(name)] = name.encode()
     d[0x58], d[0x59], d[0x5a] = solo, pan, mute
+    struct.pack_into("<HH", d, 0x5c, out, src)
     struct.pack_into("<I", d, 0x74, int(fader * 2 ** 24))
     return bytes(d)
 
