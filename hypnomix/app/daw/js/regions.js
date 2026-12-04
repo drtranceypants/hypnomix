@@ -353,7 +353,9 @@
     apply(op, v) {
       const f = HX.findClip(op.key); if (!f || !v) return;
       f.clip.start = Math.max(0, v.start);
+      f.clip.pos = Math.round(f.clip.start * spb());
       if (v.trackId !== f.track.id) { const t = HX.track(v.trackId); if (!t) return; f.track.clips.splice(f.track.clips.indexOf(f.clip), 1); t.clips.push(f.clip); }
+      if (HX.arrange) HX.arrange.dirty = true;
     },
     call: (op, v) => ({ tool: 'region_move_to_sample', args: Object.assign({ regionId: op.key, sample: b2s(v.start) }, op.before && v.trackId !== op.before.trackId ? { trackId: v.trackId } : {}) }),
     tracks: (op) => [op.trackId, op.before && op.before.trackId, op.after && op.after.trackId],
@@ -367,7 +369,10 @@
       c.offS = (c.offS || 0) + d * spb();
       if (!c.real) c.offs = (c.offs || 0) + d;
       c.start = v.start; c.len = v.len;
+      c.pos = Math.round(v.start * spb());
+      c.lenS = Math.round(v.len * spb());
       c.fadeIn = Math.min(c.fadeIn, c.len / 2); c.fadeOut = Math.min(c.fadeOut, c.len / 2);
+      if (HX.arrange) HX.arrange.dirty = true;
     },
     call: (op, v) => ({ tool: 'region_resize_samples', args: { regionId: op.key, startSample: b2s(v.start), endSample: b2s(v.start + v.len) } }),
   };
