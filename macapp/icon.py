@@ -1,4 +1,4 @@
-"""Draw the HypnoMix app icon (Solar Spectrum Glow wavy rainbow spiral + large subwoofer speaker cone on a dark macOS squircle) and write an .icns or Windows .ico. Usage: icon.py OUT.icns|OUT.ico"""
+"""Draw the HypnoMix app icon (Solar Spectrum Glow wavy rainbow spiral + large subwoofer speaker cone on a 100% transparent background) and write an .icns or Windows .ico. Usage: icon.py OUT.icns|OUT.ico"""
 import math, subprocess, sys, tempfile
 from pathlib import Path
 
@@ -44,26 +44,12 @@ def draw(n):
 
     canvas = Image.new("RGBA", (S, S), (0, 0, 0, 0))
 
-    # Dark obsidian macOS squircle plate with subtle rim highlight
-    pad = int(S * 0.055)
-    rad = int(S * 0.215)
-    plate = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    pd = ImageDraw.Draw(plate)
-    pd.rounded_rectangle(
-        (pad, pad, S - pad, S - pad),
-        radius=rad,
-        fill=BG_PLATE,
-        outline=(255, 255, 255, 42),
-        width=max(1, S // 190),
-    )
-    canvas = Image.alpha_composite(canvas, plate)
-
-    # Continuous wavy Solar Spectrum spiral radiating around the large subwoofer cone
-    turns = 2.45 if small else 3.15
-    r_in = S * (0.225 if small else 0.215)
-    r_out = S * 0.425
-    half_w = max(2.2, S * (0.022 if small else 0.0155))
-    amp = S * (0.0055 if small else 0.0080)
+    # Continuous wavy Solar Spectrum spiral radiating around the large subwoofer cone (100% transparent background, zero plate)
+    turns = 2.55 if small else 3.35
+    r_in = S * (0.228 if small else 0.218)
+    r_out = S * (0.452 if small else 0.468)
+    half_w = max(2.2, S * (0.023 if small else 0.0172))
+    amp = S * (0.0055 if small else 0.0082)
 
     n_pts = 800 if small else 2400
     u = np.linspace(0.0, 1.0, n_pts)
