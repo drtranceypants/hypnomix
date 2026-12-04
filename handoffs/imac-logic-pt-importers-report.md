@@ -170,13 +170,16 @@ For each line:
 
 ## Follow-up on this branch (2026-12-04): .ptx / session-info hardening
 
-Three commits, each with its tests, after the report above.
+Seven commits, each with its tests, after the report above.
 
 | Commit | What |
 |---|---|
 | `923283c` | `session_info.read` reads a `STATE:` line word by word, so an "Unmuted" track is no longer marked muted |
 | `10c0f99` | `--session-info` is read in the stems-only modes too (it was silently dropped) |
 | `54641c8` | the MIDI region start reading is called assumed, not verified, in the code, the test and the article |
+| `fdcdd17` | the MIDI region start basis, read first-hand in the engine source |
+| `132847e` | a `.ptx` MIDI region keeps its beat position when a session-info text sets the tempo |
+| `91637b5` | the session-info tempo table: a bar number is no longer read as the tempo |
 
 1. **STATE words (Gaps 8).** The track `STATE:` line set `muted` on any line containing the string "muted", so
    "Unmuted" matched; `solo` matched "unsoloed" the same way. Both the track line and the clip rows' `STATE` column
@@ -229,6 +232,28 @@ Three commits, each with its tests, after the report above.
      import a session that has a MIDI region away from bar 1 together with a session-info text whose tempo is not
      120, and confirm the region lands on the bar it was on rather than at the second it was at.
 
+4. **The tempo table: a bar number read as the tempo (found here, not in the report above).** `session_info`
+   read a tempo-table row by taking the first number in it between 20 and 400, so a row like
+   `97 <tab> 97|1|000 <tab> 140.000000` — 140 BPM at bar 97 — was read as a session at **97 BPM**. Both call sites
+   had that scan (`read` and `extras`), so `tempo_given` and the tempo it gives could disagree.
+   - **Now:** when a header row names a `Tempo` (or `BPM`) column, only that column is read. With no such header a
+     row counts only when exactly one cell could be a tempo; a row with two is left out, the tempo the session
+     already had is kept, and the reader says so in a warning that reaches `IMPORT-REPORT.md`. That last rule is a
+     **judgement**, not a format fact.
+   - **Why it matters more since `132847e`:** the text's tempo now moves every MIDI region in seconds, and it
+     already set the clock for every bars|beats clip start and marker in the text.
+   - **Known limit, not chased:** a header-less row whose tempo cell carries a unit (`140 BPM`, not a bare number)
+     still leaves the bar number as the only candidate and would be read as the tempo. No real session-info text
+     has ever been seen here (Gap 7), so the table's real layout is unknown; this is hardening against a table
+     with a bar column, not a match to a real export.
+   - Four cases are tested (named column; two rows, first wins, counted as a change; no header and two candidates;
+     a named column with an unreadable cell) and each path was mutation-checked on its own.
+5. **Reported, not decided: an "Inactive" track imports as playing.** `session_info.read` reads `active` off the
+   `STATE:` line, but `add_session_info` copies only `muted` and `solo`, and the import model has no active flag —
+   every route is written `active="1"` (`als2ardour.route`). So an inactive track comes in playing, and in a stems
+   mode it renders as a stem. Mapping inactive to muted would be a behaviour choice about what a person's session
+   means, so it is left here for a decision rather than taken.
+
 Nothing else in Gaps 8 is on the .ptx/session-info side: the remaining bullets are all AU / stock-plug-in /
 no-track-strip items on the `.logicx` side, left alone.
 
@@ -237,8 +262,8 @@ Tests, exact counts from their output:
 ```
 HYPNOMIX_DISKCARE=off OPENBLAS_NUM_THREADS=1 PYTHONPATH=. .venv/bin/python -m unittest \
   tests.test_session_info tests.test_import_project tests.test_import_native_format tests.test_repo_rules
-#   Ran 165 tests, OK (skipped=2)      (was 161 before these commits: +2 session-info, +2 import)
-#   per suite: test_session_info 12 OK; test_import_project 114 OK;
+#   Ran 166 tests, OK (skipped=2)      (was 161 before these commits: +3 session-info, +2 import)
+#   per suite: test_session_info 13 OK; test_import_project 114 OK;
 #              test_import_native_format 3 OK (skipped=1); test_repo_rules 36 OK (skipped=1)
 HYPNOMIX_DISKCARE=off OPENBLAS_NUM_THREADS=1 PYTHONPATH=. .venv/bin/python -m unittest \
   tests.test_stem_import tests.test_wiki
@@ -247,7 +272,7 @@ HYPNOMIX_DISKCARE=off OPENBLAS_NUM_THREADS=1 PYTHONPATH=. .venv/bin/python -m un
 # the same wider sets the section above this one lists, since session_info.read also feeds `scan` and project load:
 #   the 12 import suites (test_als2ardour test_export_project test_drum_kit_state test_import_expression
 #   test_import_project test_import_drum_kit test_import_native_format test_import_midi test_live_mpe
-#   test_stem_import test_als_plugin_carry test_session_info): Ran 276 tests, OK   (was 272)
+#   test_stem_import test_als_plugin_carry test_session_info): Ran 277 tests, OK   (was 272)
 #     the skip count moved between runs of that set here (6, then 4): the optional-tool skips
 #     (the `assistant` extra, rubberband) depend on the environment, not on these changes.
 #   the docs trio (test_wiki test_review2_docs test_review_fixes_docs):             Ran 63 tests, OK
