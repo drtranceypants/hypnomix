@@ -1551,7 +1551,7 @@
 
     link.trackId = t.id; link.pluginIndex = ix; link.paramCount = fresh ? 36 : null; link.sent = {}; link.reason = '';
     state.connected = true;
-    if (fresh && !state.djEnabled && mcpHas('plugin_set_enabled')) {
+    if (!state.djEnabled && mcpHas('plugin_set_enabled')) {
       try { await HX.mcp.call('plugin_set_enabled', { id: t.id, pluginIndex: ix, enabled: false }); } catch (_) {}
     }
     if (!fresh && existingDesc) {
@@ -1605,13 +1605,35 @@
     return true;
   }
 
+  async function disableAllEntrancerPlugins() {
+    if (!mcpHas('plugin_set_enabled') || !mcpHas('track_get_info')) return;
+    const s = sess();
+    const all = [];
+    if (s && s.master) all.push(s.master);
+    if (s && Array.isArray(s.tracks)) s.tracks.forEach((tr) => { if (tr) all.push(tr); });
+    for (const tr of all) {
+      const hasCached = Array.isArray(tr.devices) && tr.devices.some((d) => d && /hypnomix\s+entrancer/i.test(String(d.name || '')));
+      if (!hasCached && !tr.isMaster && tr.id !== link.trackId) continue;
+      try {
+        const info = await HX.mcp.call('track_get_info', { id: tr.id });
+        for (const p of ((info && info.plugins) || [])) {
+          if (p && p.active && /hypnomix\s+entrancer/i.test(String(p.displayName || p.name || ''))) {
+            await HX.mcp.call('plugin_set_enabled', { id: tr.id, pluginIndex: p.index, enabled: false }).catch(() => {});
+          }
+        }
+      } catch (_) {}
+    }
+  }
+
   async function setDjEnabled(on) {
     const next = on == null ? !state.djEnabled : !!on;
     state.djEnabled = next;
-    if (state.connected && link.trackId != null && link.pluginIndex != null && mcpHas('plugin_set_enabled')) {
-      try { await HX.mcp.call('plugin_set_enabled', { id: link.trackId, pluginIndex: link.pluginIndex, enabled: next }); } catch (_) {}
-      if (next) await sendEngine();
-    } else if (next && typeof attach === 'function') {
+    if (!next) {
+      await disableAllEntrancerPlugins();
+    } else if (state.connected && link.trackId != null && link.pluginIndex != null && mcpHas('plugin_set_enabled')) {
+      try { await HX.mcp.call('plugin_set_enabled', { id: link.trackId, pluginIndex: link.pluginIndex, enabled: true }); } catch (_) {}
+      await sendEngine();
+    } else if (typeof attach === 'function') {
       try {
         const ok = await attach(false);
         if (ok && link.trackId != null && link.pluginIndex != null && mcpHas('plugin_set_enabled')) {
@@ -1621,7 +1643,7 @@
       } catch (_) {}
     }
     if (!next && state.slowMo && typeof setSlowMo === 'function') setSlowMo(false);
-    if (HX.toast) HX.toast(next ? 'DJ Mode ON (Entrancer active)' : 'DJ Mode OFF (bypassed)', 1600);
+    if (HX.toast) HX.toast(next ? 'DJ Mode ON (Entrancer active)' : 'DJ Mode OFF (all Entrancer instances bypassed)', 1600);
     render();
     return state.djEnabled;
   }

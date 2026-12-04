@@ -485,14 +485,34 @@
     }
   }
 
+  async function disableAllDubstepPlugins() {
+    if (!mcpAlive()) return;
+    const s = sess();
+    const all = [];
+    if (s && s.master) all.push(s.master);
+    if (s && Array.isArray(s.tracks)) s.tracks.forEach(t => { if (t) all.push(t); });
+    for (const tr of all) {
+      const hasCached = Array.isArray(tr.devices) && tr.devices.some(d => d && /hypnomix\s+dubstep/i.test(String(d.name || '')));
+      if (!hasCached && !tr.isMaster && tr.id !== link.trackId) continue;
+      try {
+        const info = await HX.mcp.call('track_get_info', { id: tr.id });
+        for (const p of ((info && info.plugins) || [])) {
+          if (p && p.active && /hypnomix\s+dubstep/i.test(String(p.displayName || p.name || ''))) {
+            await HX.mcp.call('plugin_set_enabled', { id: tr.id, pluginIndex: p.index, enabled: false }).catch(() => {});
+          }
+        }
+      } catch (_) {}
+    }
+  }
+
   async function restoreBypassedOthers() {
     if (!mcpAlive()) return;
-    if (link.trackId != null && link.pluginIndex != null) {
-      try { await HX.mcp.call('plugin_set_enabled', { id: link.trackId, pluginIndex: link.pluginIndex, enabled: false }); } catch (_) {}
-    }
+    await disableAllDubstepPlugins();
     const list = (link.bypassedOthers || []).slice();
     link.bypassedOthers = [];
+    const djIsOn = !!(HX.djState && HX.djState.djEnabled);
     for (const o of list) {
+      if (/entrancer/i.test(o.name || '') && !djIsOn) continue;
       try { await HX.mcp.call('plugin_set_enabled', { id: o.trackId, pluginIndex: o.pluginIndex, enabled: true }); } catch (_) {}
     }
   }
@@ -776,18 +796,19 @@
 
   async function setEnabled(on) {
     const next = on == null ? !state.enabled : !!on;
-    if (next === state.enabled) return;
     state.enabled = next;
     if (next) {
+      await disableAllDubstepPlugins();
       await attachToEngine();
       if (state.connected && mcpAlive() && link.trackId != null && link.pluginIndex != null) {
         try { await HX.mcp.call('plugin_set_enabled', { id: link.trackId, pluginIndex: link.pluginIndex, enabled: true }); } catch (_) {}
         await pushState();
       }
-      if (HX.toast) HX.toast('Dubstep Mode ON (Bass + Drums wobble active)', 2000);
+      const tr = busTrack(state.bus);
+      if (HX.toast) HX.toast(`Dubstep Mode ON (${tr ? tr.name : state.bus})`, 2000);
     } else {
       await restoreBypassedOthers();
-      if (HX.toast) HX.toast('Dubstep Mode OFF (bypassed)', 1600);
+      if (HX.toast) HX.toast('Dubstep Mode OFF (all instances bypassed)', 1600);
     }
     render();
   }
@@ -910,7 +931,12 @@
         h('select.dj-bus-sel', {
           id: 'dubBusSel',
           'aria-label': 'Target Bus',
-          onchange: (e) => { state.bus = e.target.value; if (state.enabled) attachToEngine(); },
+          onchange: async (e) => {
+            state.bus = e.target.value;
+            await disableAllDubstepPlugins();
+            if (state.enabled) await attachToEngine();
+            render();
+          },
         }, [
           h('option', { value: 'master', selected: state.bus === 'master' }, 'Bus: Master'),
           h('option', { value: 'bass',   selected: state.bus === 'bass' },   'Bus: Bass'),
@@ -939,7 +965,7 @@
         }, 'Instant Dubstep'),
         h('button.dj-keeplows', {
           type: 'button',
-          onclick: () => applyPreset('clean_flat'),
+          onclick: () => { applyPreset('clean_flat'); setEnabled(false); },
           title: 'Bypass all Dubstep FX',
         }, 'Bypass')));
 
