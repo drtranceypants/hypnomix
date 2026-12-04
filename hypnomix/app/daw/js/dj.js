@@ -15,6 +15,59 @@
       ],
     },
     {
+      genre: '✦ AI Genre Kits (FX + Auto)',
+      items: [
+        {
+          id: 'genre_dubstep',
+          label: '⚡ Dubstep / Bass Flip (FX + Auto)',
+          cfg: { filter_pos: -0.22, filter_mix: 1.00, filter_mode: 'vowel', filter_res: 0.68, filter_drift: 0.78, drift_bars: 0.125, washout: 0.0, reverb_mix: 0.14, reverb_size: 0.48, reverb_mode: 'plate', delay_mix: 0.20, delay_fb: 0.44, delay_mode: 'dub', delay_div: '3/16', phaser_mix: 0.22, phaser_stages: 8, width_mod: 0.42, pump_depth: 0.56, pump_rate: '1/2', saturation: 0.48, sat_mode: 'tube', distortion: 0.42, dist_mode: 'fold', gate_depth: 0.0, gate_rate: '1/16', gate_pattern: 'chop', warmth: 0.30, mix: 1.0, trance: 0.85 },
+          auto: { preset: 'genre_dubstep_auto', bars: 8, styles: { filter_drift: 'rhythmic', filter_pos: 'rhythmic', distortion: 'rhythmic' }, speeds: { filter_drift: 1.5, phaser_mix: 1.25 }, rhythmicLastUpbeat: 0.94, rhythmicRest: 0.18, rhythmicReturn: '1&3' },
+        },
+        {
+          id: 'genre_house',
+          label: 'House / Deep Club (FX + Auto)',
+          cfg: { filter_pos: -0.08, filter_mix: 0.80, filter_mode: 'lp_hp', filter_res: 0.28, filter_drift: 0.18, drift_bars: 16, washout: 0.04, reverb_mix: 0.22, reverb_size: 0.58, reverb_mode: 'plate', delay_mix: 0.20, delay_fb: 0.40, delay_mode: 'pingpong', delay_div: '3/16', phaser_mix: 0.14, phaser_stages: 4, width_mod: 0.26, pump_depth: 0.58, pump_rate: '1/4', saturation: 0.34, sat_mode: 'tape', distortion: 0.06, dist_mode: 'soft', gate_depth: 0.0, warmth: 0.32, mix: 1.0, trance: 0.56 },
+          auto: { preset: 'genre_house_auto', bars: 16, styles: {}, speeds: { filter_pos: 1.0, pump_depth: 0.75 } },
+        },
+        {
+          id: 'genre_trance',
+          label: 'Trance / Euphoric Gate (FX + Auto)',
+          cfg: { filter_pos: 0.05, filter_mix: 0.82, filter_mode: 'lp_hp', filter_res: 0.36, filter_drift: 0.28, drift_bars: 16, washout: 0.14, reverb_mix: 0.44, reverb_size: 0.88, reverb_mode: 'shimmer', delay_mix: 0.34, delay_fb: 0.56, delay_mode: 'pingpong', delay_div: '3/16', phaser_mix: 0.22, phaser_stages: 4, width_mod: 0.55, pump_depth: 0.46, pump_rate: '1/4', saturation: 0.20, sat_mode: 'warm', distortion: 0.04, dist_mode: 'soft', gate_depth: 0.48, gate_rate: '1/16', gate_pattern: 'trance', warmth: 0.18, mix: 1.0, trance: 0.82 },
+          auto: { preset: 'genre_trance_auto', bars: 16, styles: {}, speeds: { washout: 0.75, gate_depth: 1.25 } },
+        },
+        {
+          id: 'genre_dnb',
+          label: 'Drum & Bass / Liquid-Neuro (FX + Auto)',
+          cfg: { filter_pos: 0.06, filter_mix: 0.85, filter_mode: 'lp_hp', filter_res: 0.48, filter_drift: 0.32, drift_bars: 8, washout: 0.06, reverb_mix: 0.26, reverb_size: 0.68, reverb_mode: 'shimmer', delay_mix: 0.18, delay_fb: 0.40, delay_mode: 'stereo', delay_div: '1/8', phaser_mix: 0.34, phaser_stages: 8, width_mod: 0.45, pump_depth: 0.36, pump_rate: '1/8', saturation: 0.44, sat_mode: 'tube', distortion: 0.24, dist_mode: 'hard', gate_depth: 0.0, warmth: 0.28, mix: 1.0, trance: 0.62 },
+          auto: { preset: 'genre_dnb_auto', bars: 8, styles: { phaser_mix: 'rhythmic', filter_res: 'rhythmic' }, speeds: { filter_pos: 1.35, phaser_mix: 1.5 }, rhythmicLastUpbeat: 0.88, rhythmicRest: 0.25, rhythmicReturn: '1&3' },
+        },
+        {
+          id: 'genre_trap',
+          label: 'Trap / 808 Dark (FX + Auto)',
+          cfg: { filter_pos: -0.26, filter_mix: 0.82, filter_mode: 'lp_hp', filter_res: 0.30, filter_drift: 0.22, drift_bars: 16, washout: 0.18, reverb_mix: 0.42, reverb_size: 0.84, reverb_mode: 'hall', delay_mix: 0.30, delay_fb: 0.52, delay_mode: 'pingpong', delay_div: '1/8T', phaser_mix: 0.16, phaser_stages: 4, width_mod: 0.38, pump_depth: 0.24, pump_rate: '1/2', saturation: 0.42, sat_mode: 'tube', distortion: 0.22, dist_mode: 'soft', gate_depth: 0.22, gate_rate: '1/16', gate_pattern: 'chop', warmth: 0.30, mix: 1.0, trance: 0.66 },
+          auto: { preset: 'genre_trap_auto', bars: 16, styles: { gate_depth: 'rhythmic', delay_mix: 'rhythmic' }, speeds: { filter_pos: 0.85, reverb_mix: 0.75 }, rhythmicLastUpbeat: 0.85, rhythmicRest: 0.32, rhythmicReturn: '1' },
+        },
+        {
+          id: 'genre_synthwave',
+          label: 'Synthwave / 80s Outrun (FX + Auto)',
+          cfg: { filter_pos: -0.06, filter_mix: 0.78, filter_mode: 'lp_hp', filter_res: 0.26, filter_drift: 0.26, drift_bars: 16, washout: 0.10, reverb_mix: 0.40, reverb_size: 0.78, reverb_mode: 'plate', delay_mix: 0.28, delay_fb: 0.48, delay_mode: 'tape', delay_div: '1/4', phaser_mix: 0.32, phaser_stages: 4, width_mod: 0.56, pump_depth: 0.42, pump_rate: '1/4', saturation: 0.44, sat_mode: 'tape', distortion: 0.08, dist_mode: 'soft', gate_depth: 0.0, warmth: 0.42, mix: 1.0, trance: 0.68 },
+          auto: { preset: 'genre_synthwave_auto', bars: 16, styles: {}, speeds: { phaser_mix: 0.85, filter_pos: 0.9 } },
+        },
+        {
+          id: 'genre_lofi',
+          label: 'Lo-Fi / Dusty Chillhop (FX + Auto)',
+          cfg: { filter_pos: -0.28, filter_mix: 0.76, filter_mode: 'lp_hp', filter_res: 0.16, filter_drift: 0.24, drift_bars: 16, washout: 0.06, reverb_mix: 0.26, reverb_size: 0.52, reverb_mode: 'plate', delay_mix: 0.22, delay_fb: 0.38, delay_mode: 'tape', delay_div: '1/4', phaser_mix: 0.14, phaser_stages: 2, width_mod: 0.28, pump_depth: 0.22, pump_rate: '1/4', saturation: 0.56, sat_mode: 'tape', distortion: 0.14, dist_mode: 'tape_crunch', gate_depth: 0.0, warmth: 0.58, mix: 1.0, trance: 0.40 },
+          auto: { preset: 'genre_lofi_auto', bars: 24, styles: {}, speeds: { filter_pos: 0.65, saturation: 0.7 } },
+        },
+        {
+          id: 'genre_ambient',
+          label: 'Ambient / Shoegaze Halo (FX + Auto)',
+          cfg: { filter_pos: 0.04, filter_mix: 0.72, filter_mode: 'lp_hp', filter_res: 0.18, filter_drift: 0.42, drift_bars: 32, washout: 0.42, reverb_mix: 0.68, reverb_size: 0.96, reverb_mode: 'shimmer', delay_mix: 0.44, delay_fb: 0.68, delay_mode: 'shimmer', delay_div: '1/2', phaser_mix: 0.26, phaser_stages: 4, width_mod: 0.72, pump_depth: 0.0, pump_rate: '1/2', saturation: 0.18, sat_mode: 'warm', distortion: 0.0, dist_mode: 'soft', gate_depth: 0.0, warmth: 0.26, mix: 1.0, trance: 0.90 },
+          auto: { preset: 'genre_ambient_auto', bars: 32, styles: {}, speeds: { reverb_mix: 0.6, washout: 0.5 } },
+        },
+      ],
+    },
+    {
       genre: 'Trance & Hypnotic',
       items: [
         { id: 'trance_drift',    label: 'Trance Drift',         cfg: { filter_pos: 0.0,   filter_mix: 0.75, filter_mode: 'lp_hp', filter_res: 0.25, filter_drift: 0.20, drift_bars: 16, washout: 0.0,  reverb_mix: 0.25, reverb_size: 0.70, reverb_mode: 'hall',    delay_mix: 0.20, delay_fb: 0.45, delay_mode: 'pingpong', delay_div: '3/16', phaser_mix: 0.18, phaser_stages: 4, width_mod: 0.25, pump_depth: 0.20, pump_rate: '1/4', saturation: 0.15, sat_mode: 'tape', distortion: 0.0,  dist_mode: 'soft', warmth: 0.10, mix: 1.0, trance: 0.60 } },
@@ -80,7 +133,11 @@
     },
   ];
   const PRESETS = HX.DJ_PRESETS = {};
-  PRESET_GROUPS.forEach((g) => g.items.forEach((it) => { PRESETS[it.id] = it.cfg; }));
+  const PRESET_AUTO = HX.DJ_PRESET_AUTO = {};
+  PRESET_GROUPS.forEach((g) => g.items.forEach((it) => {
+    PRESETS[it.id] = it.cfg;
+    if (it.auto) PRESET_AUTO[it.id] = it.auto;
+  }));
 
   const KNOBS = [
     { id: 'filter_pos',   label: 'DJ Filter',    min: -1,  max: 1,   step: 0.01, def: 0.0,  fmt: v => Math.abs(v) < 0.005 ? 'Flat' : (v < 0 ? `LP ${Math.round(-v * 100)}%` : `HP ${Math.round(v * 100)}%`) },
@@ -399,6 +456,111 @@
         reverb_mix:  { lo: 0.08,  hi: 0.46, mul: 1.65, mul2: 3.10, phase: 1.3 },
         delay_mix:   { lo: 0.06,  hi: 0.42, mul: 1.30, mul2: 2.35, phase: 2.6 },
         pump_depth:  { lo: 0.08,  hi: 0.40, mul: 3.40, mul2: 5.80, phase: 3.2 },
+      },
+    },
+    genre_dubstep_auto: {
+      id: 'genre_dubstep_auto',
+      label: '⚡ Dubstep Rhythmic Auto',
+      modes: { filter_mode: 'vowel', drift_bars: 0.125, reverb_mode: 'plate', delay_mode: 'dub', delay_div: '3/16', pump_rate: '1/2', sat_mode: 'tube', dist_mode: 'fold', pump_drums_dry: true, pump_auto_beat: true },
+      wet: { filter_pos: 1.0, filter_drift: 0.92, distortion: 0.68, delay_mix: 0.64, pump_depth: 0.60 },
+      knobs: {
+        filter_drift: { lo: 0.18, hi: 0.88, mul: 1.0, mul2: 2.0, phase: 0.0 },
+        filter_pos:   { lo: -0.58, hi: 0.36, mul: 1.0, mul2: 2.0, phase: 0.4 },
+        distortion:   { lo: 0.24, hi: 0.68, mul: 1.2, mul2: 2.2, phase: 0.2 },
+        phaser_mix:   { lo: 0.12, hi: 0.52, mul: 1.5, mul2: 2.8, phase: 1.2 },
+        delay_mix:    { lo: 0.10, hi: 0.44, mul: 2.0, mul2: 3.5, phase: 2.4 },
+      },
+    },
+    genre_house_auto: {
+      id: 'genre_house_auto',
+      label: 'House Club Sweep',
+      modes: { reverb_mode: 'plate', delay_mode: 'pingpong', delay_div: '3/16', pump_rate: '1/4', sat_mode: 'tape', pump_drums_dry: true, pump_auto_beat: true },
+      wet: { filter_pos: 0.82, reverb_mix: 0.65, delay_mix: 0.62, pump_depth: 0.58 },
+      knobs: {
+        filter_pos: { lo: -0.48, hi: 0.44, mul: 1.25, mul2: 2.5, phase: 0.0 },
+        reverb_mix: { lo: 0.14,  hi: 0.52, mul: 1.6,  mul2: 3.1, phase: 1.5 },
+        delay_mix:  { lo: 0.12,  hi: 0.46, mul: 1.4,  mul2: 2.6, phase: 2.8 },
+        phaser_mix: { lo: 0.06,  hi: 0.38, mul: 1.9,  mul2: 3.4, phase: 0.9 },
+        pump_depth: { lo: 0.38,  hi: 0.68, mul: 2.6,  mul2: 4.2, phase: 0.4 },
+      },
+    },
+    genre_trance_auto: {
+      id: 'genre_trance_auto',
+      label: 'Trance Euphoric Lift',
+      modes: { reverb_mode: 'shimmer', delay_mode: 'pingpong', delay_div: '3/16', pump_rate: '1/4', gate_rate: '1/16', gate_pattern: 'trance', pump_drums_dry: true, pump_auto_beat: true },
+      wet: { filter_pos: 0.84, reverb_mix: 0.80, delay_mix: 0.72, gate_depth: 0.76, washout: 0.82 },
+      knobs: {
+        filter_pos: { lo: -0.52, hi: 0.58, mul: 1.2, mul2: 2.4, phase: 0.0 },
+        washout:    { lo: 0.04,  hi: 0.66, mul: 2.2, mul2: 4.0, phase: 3.6, skew: 1.75 },
+        reverb_mix: { lo: 0.24,  hi: 0.74, mul: 1.4, mul2: 2.8, phase: 1.2 },
+        delay_mix:  { lo: 0.18,  hi: 0.62, mul: 1.3, mul2: 2.5, phase: 2.4 },
+        gate_depth: { lo: 0.18,  hi: 0.68, mul: 1.5, mul2: 2.9, phase: 0.7 },
+        width_mod:  { lo: 0.30,  hi: 0.80, mul: 1.7, mul2: 3.2, phase: 1.9 },
+      },
+    },
+    genre_dnb_auto: {
+      id: 'genre_dnb_auto',
+      label: 'DnB Liquid-Neuro Motion',
+      modes: { reverb_mode: 'shimmer', delay_mode: 'stereo', delay_div: '1/8', pump_rate: '1/8', phaser_stages: 8, sat_mode: 'tube', dist_mode: 'hard', pump_drums_dry: true, pump_auto_beat: true },
+      wet: { filter_pos: 0.85, phaser_mix: 0.72, distortion: 0.55, reverb_mix: 0.66 },
+      knobs: {
+        filter_pos: { lo: -0.36, hi: 0.48, mul: 1.0, mul2: 2.1, phase: 0.0 },
+        phaser_mix: { lo: 0.14,  hi: 0.66, mul: 1.1, mul2: 2.2, phase: 0.5 },
+        filter_res: { lo: 0.24,  hi: 0.68, mul: 1.2, mul2: 2.4, phase: 1.1 },
+        delay_mix:  { lo: 0.08,  hi: 0.40, mul: 1.6, mul2: 3.0, phase: 2.2 },
+        distortion: { lo: 0.14,  hi: 0.46, mul: 1.8, mul2: 3.2, phase: 1.6 },
+      },
+    },
+    genre_trap_auto: {
+      id: 'genre_trap_auto',
+      label: 'Trap 808 Dark Chop',
+      modes: { reverb_mode: 'hall', delay_mode: 'pingpong', delay_div: '1/8T', pump_rate: '1/2', gate_rate: '1/16', gate_pattern: 'chop', sat_mode: 'tube', pump_drums_dry: true, pump_auto_beat: true },
+      wet: { filter_pos: 0.82, reverb_mix: 0.74, delay_mix: 0.72, gate_depth: 0.68 },
+      knobs: {
+        filter_pos: { lo: -0.58, hi: 0.24, mul: 1.4, mul2: 2.8, phase: 0.2 },
+        reverb_mix: { lo: 0.22,  hi: 0.68, mul: 1.7, mul2: 3.2, phase: 1.4 },
+        delay_mix:  { lo: 0.12,  hi: 0.58, mul: 1.2, mul2: 2.3, phase: 0.0 },
+        gate_depth: { lo: 0.06,  hi: 0.54, mul: 1.0, mul2: 2.0, phase: 0.8 },
+        washout:    { lo: 0.04,  hi: 0.52, mul: 2.5, mul2: 4.4, phase: 3.2, skew: 1.8 },
+      },
+    },
+    genre_synthwave_auto: {
+      id: 'genre_synthwave_auto',
+      label: 'Synthwave 80s Drift',
+      modes: { reverb_mode: 'plate', delay_mode: 'tape', delay_div: '1/4', phaser_stages: 4, pump_rate: '1/4', sat_mode: 'tape', pump_drums_dry: true, pump_auto_beat: true },
+      wet: { filter_pos: 0.78, reverb_mix: 0.72, delay_mix: 0.68, phaser_mix: 0.66, width_mod: 0.80 },
+      knobs: {
+        filter_pos: { lo: -0.44, hi: 0.36, mul: 1.35, mul2: 2.7, phase: 0.0 },
+        phaser_mix: { lo: 0.16,  hi: 0.58, mul: 1.5,  mul2: 2.9, phase: 1.1 },
+        reverb_mix: { lo: 0.24,  hi: 0.62, mul: 1.6,  mul2: 3.1, phase: 2.0 },
+        delay_mix:  { lo: 0.16,  hi: 0.50, mul: 1.4,  mul2: 2.6, phase: 3.0 },
+        width_mod:  { lo: 0.34,  hi: 0.76, mul: 1.8,  mul2: 3.4, phase: 0.6 },
+      },
+    },
+    genre_lofi_auto: {
+      id: 'genre_lofi_auto',
+      label: 'Lo-Fi Tape Sway',
+      modes: { reverb_mode: 'plate', delay_mode: 'tape', delay_div: '1/4', phaser_stages: 2, sat_mode: 'tape', dist_mode: 'tape_crunch', pump_drums_dry: true, pump_auto_beat: true },
+      wet: { filter_pos: 0.76, saturation: 0.75, reverb_mix: 0.62, delay_mix: 0.58 },
+      knobs: {
+        filter_pos: { lo: -0.52, hi: -0.06, mul: 1.6, mul2: 3.2, phase: 0.3 },
+        saturation: { lo: 0.38,  hi: 0.72,  mul: 1.9, mul2: 3.6, phase: 1.2 },
+        phaser_mix: { lo: 0.06,  hi: 0.32,  mul: 2.1, mul2: 3.8, phase: 2.3 },
+        reverb_mix: { lo: 0.16,  hi: 0.44,  mul: 1.8, mul2: 3.4, phase: 0.8 },
+      },
+    },
+    genre_ambient_auto: {
+      id: 'genre_ambient_auto',
+      label: 'Ambient Shimmer Halo',
+      modes: { reverb_mode: 'shimmer', delay_mode: 'shimmer', delay_div: '1/2', phaser_stages: 4, sat_mode: 'warm', pump_drums_dry: true, pump_auto_beat: true },
+      wet: { filter_pos: 0.72, reverb_mix: 0.86, reverb_size: 0.94, delay_mix: 0.76, washout: 0.84, width_mod: 0.86 },
+      knobs: {
+        reverb_mix:  { lo: 0.42, hi: 0.86, mul: 1.1, mul2: 2.3, phase: 0.0 },
+        reverb_size: { lo: 0.78, hi: 0.96, mul: 1.8, mul2: 3.4, phase: 1.3 },
+        washout:     { lo: 0.16, hi: 0.72, mul: 2.0, mul2: 3.8, phase: 2.9, skew: 1.5 },
+        delay_mix:   { lo: 0.24, hi: 0.66, mul: 1.4, mul2: 2.7, phase: 1.8 },
+        width_mod:   { lo: 0.46, hi: 0.88, mul: 1.5, mul2: 3.0, phase: 0.7 },
+        filter_pos:  { lo: -0.44, hi: 0.48, mul: 1.6, mul2: 3.1, phase: 2.2 },
       },
     },
   };
@@ -3216,6 +3378,27 @@
       if (cfg.filter_pos !== undefined && !touched.filter_pos && Math.abs(+state.filter_pos || 0) < 0.005) {
         state.filter_pos = cfg.filter_pos;
       }
+    }
+
+    /* If this preset carries an AI Genre Automation bundle, apply its knob automations & rhythmic styles too! */
+    const autoCfg = PRESET_AUTO[presetId];
+    if (autoCfg) {
+      state.knobAutoStyle = Object.assign({}, autoCfg.styles || {});
+      state.slowMoKnobSpeeds = Object.assign({}, autoCfg.speeds || {});
+      if (autoCfg.rhythmicLastUpbeat != null) state.rhythmicLastUpbeat = autoCfg.rhythmicLastUpbeat;
+      if (autoCfg.rhythmicRest != null) state.rhythmicRest = autoCfg.rhythmicRest;
+      if (autoCfg.rhythmicReturn) state.rhythmicReturn = autoCfg.rhythmicReturn;
+      if (autoCfg.bars) {
+        state.slowMoBars = autoCfg.bars;
+        state.slowMoSpeed = slowMoBarsToSlider(autoCfg.bars);
+      }
+      if (autoCfg.preset && SLOW_MO_PRESETS[autoCfg.preset]) {
+        state.slowMoPreset = autoCfg.preset;
+        state.slowMoKnobs = defaultSlowMoKnobs(autoCfg.preset);
+      }
+      if (!state.slowMo) setSlowMo(true);
+    } else if (presetId === 'clean_flat' && state.slowMo) {
+      setSlowMo(false);
     }
 
     syncKnobPresetsToState();
