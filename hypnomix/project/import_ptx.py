@@ -104,13 +104,21 @@ def read(path):
                 left_first = not re.search(r"[._ -]R(\.\w+)?$", r["file"].name if r["file"] else "")
                 r["files"] = [r["file"], pair["file"]] if left_first else [pair["file"], r["file"]]
         out.append(tr)
-    not_carried = ["MIDI controllers and per-note expression are not read from .ptx sessions",
-                   "fader, pan, mute and solo, sends and buses, plug-ins and instruments: a .ptx session file keeps "
-                   "these where this reader cannot read them; set them in the new session",
-                   "clip gain, fades, markers, tempo and meter (the session is at 120 BPM 4/4; audio is placed at its "
-                   "exact time either way, MIDI in the session's own ticks at 120 BPM)",
-                   "inactive playlists and hidden tracks"] + \
+    mixer = ("fader, pan, mute and solo, sends and buses, plug-ins and instruments: a .ptx session file keeps these "
+             "where this reader cannot read them; set them in the new session")
+    markers = "markers (a session-info text export beside the session brings them in)"
+    tempo = ("tempo and meter (the session is at 120 BPM 4/4; audio is placed at its exact time either way, MIDI in "
+             "the session's own ticks at 120 BPM)")
+    not_carried = ["MIDI controllers and per-note expression are not read from .ptx sessions", mixer,
+                   "clip gain and fades", markers, tempo, "inactive playlists and hidden tracks"] + \
         ([f"{empty} region(s) of zero length: not carried"] if empty else [])
+    # the lines a session-info text beside the session can fill (import_project.add_session_info): line -> in its place
+    gaps = dict(mixer=(mixer, "fader, pan, sends and buses, plug-in and instrument settings: a .ptx session file keeps "
+                              "these where this reader cannot read them; set them in the new session (mute and solo "
+                              "come from the session-info text, the plug-ins are listed by name)"),
+                markers=(markers, None),
+                tempo=(tempo, "tempo and time signature changes: the session-info text gives one of each (the "
+                              "first), used for the whole session"))
     return dict(name=path.stem, source=path, daw=f".ptx session (version {data.get('version', '?')})", rate=rate,
                 bpm=120.0, tempo=[], num=4, den=4, markers=[], tracks=out, not_carried=not_carried, warnings=[],
-                tempo_assumed=True)
+                tempo_assumed=True, gaps=gaps)

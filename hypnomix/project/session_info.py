@@ -96,6 +96,44 @@ def find_session_info(folder):
     return found[0]
 
 
+def _positive(text):
+    try:
+        return float(text.strip().split()[0]) > 0
+    except (ValueError, IndexError):
+        return False
+
+
+def extras(path):
+    """What `read` leaves out that an import of the same session can use: each track's plug-in names (its
+    'PLUG-INS:' line, one name per tab-separated cell), in track order as `read` lists the tracks, and whether the
+    text gives a tempo and a time signature at all (`read` falls back to 120 BPM and 4/4 when it does not; the same
+    lines count here). -> dict(plugins=[[names] per track], tempo_given=bool, meter_given=bool)."""
+    plugins, tempo_given, meter_given, section = [], False, False, None
+    for ln in _decode_text(Path(path)).splitlines():
+        norm = _norm_section(ln)
+        if norm is not None:
+            section = _KNOWN_SECTIONS.get(norm, "other")
+            continue
+        s = ln.strip()
+        key, _, val = s.partition(":")
+        key = key.strip().upper()
+        if section is None and key == "TEMPO" and _positive(val):
+            tempo_given = True
+        elif section is None and key in ("METER", "TIME SIGNATURE") and re.match(r"\s*\d+\s*/\s*\d+", val):
+            meter_given = True
+        elif section == "tempo" and s:
+            if ":" in s and "\t" not in s:
+                tempo_given = tempo_given or (key == "TEMPO" and _positive(val))
+            elif any(re.match(r"^\d+(?:\.\d+)?$", c) and 20.0 <= float(c) <= 400.0 for c in _split_row(ln)):
+                tempo_given = True
+        elif section == "tracks":
+            if key == "TRACK NAME":
+                plugins.append([])
+            elif key == "PLUG-INS" and plugins:
+                plugins[-1] += [c.strip() for c in val.split("\t") if c.strip()]
+    return dict(plugins=plugins, tempo_given=tempo_given, meter_given=meter_given)
+
+
 def _parse_fps(text):
     """'29.97 Drop Frame' -> (29.97, True); '24 Frame' -> (24.0, False). Unknown: 30 fps, non-drop."""
     drop = bool(text) and "drop" in text.lower() and "non" not in text.lower()
