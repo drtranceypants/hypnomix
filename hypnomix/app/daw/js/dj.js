@@ -3072,11 +3072,89 @@
           },
         })));
 
+    /* ── DJ Filter: Per-Instrument Include / Exclude Routing (Master DJ Filter vs Direct Out) ── */
+    let filterRoutingSec = null;
+    if (k.id === 'filter_pos') {
+      const s = sess();
+      const tracks = (s && Array.isArray(s.tracks) ? s.tracks : []).filter((tr) => tr && !tr.isMaster && !tr.isReturn);
+      const masterName = (s && s.master && s.master.name) || 'Master';
+      state._filterBypassedTracks = state._filterBypassedTracks || {};
+      const routeTrackFilter = async (tr, include) => {
+        if (!tr) return;
+        const connected = !!(HX.mcp && HX.mcp.connected);
+        if (include) {
+          delete state._filterBypassedTracks[tr.id];
+          if (tr.io) tr.io.audioTo = 'master';
+          if (connected) {
+            if (HX.mcp.has && HX.mcp.has('route_connect_output')) {
+              for (let ch = 0; ch < 2; ch++) {
+                await HX.mcp.call('route_connect_output', {
+                  route_id: tr.id,
+                  channel: ch,
+                  port: `ardour:${masterName}/audio_in ${ch + 1}`,
+                  exclusive: true,
+                }).catch(() => {});
+              }
+            } else if (HX.mcp.has && HX.mcp.has('route_set_output_auto')) {
+              await HX.mcp.call('route_set_output_auto', { id: tr.id }).catch(() => {});
+            }
+          }
+          if (HX.toast) HX.toast(`${tr.name} → routed into DJ Filter (${masterName})`, 1800);
+        } else {
+          state._filterBypassedTracks[tr.id] = true;
+          if (connected && HX.mcp.has && HX.mcp.has('route_connect_output')) {
+            let hwPorts = ['system:playback_1', 'system:playback_2'];
+            try {
+              if (HX.mcp.has('io_list_hardware')) {
+                const hw = await HX.mcp.call('io_list_hardware', { direction: 'output' }, { quiet: true });
+                const list = (hw && (hw.ports || hw.outputs)) || (Array.isArray(hw) ? hw : []);
+                const names = list.map((x) => (typeof x === 'string' ? x : (x && (x.name || x.port)))).filter(Boolean);
+                if (names.length >= 2) hwPorts = [names[0], names[1]];
+              }
+            } catch (_) {}
+            for (let ch = 0; ch < 2; ch++) {
+              await HX.mcp.call('route_connect_output', {
+                route_id: tr.id,
+                channel: ch,
+                port: hwPorts[ch],
+                exclusive: true,
+              }).catch(() => {});
+            }
+          }
+          if (HX.toast) HX.toast(`${tr.name} → bypassed from DJ Filter (direct out)`, 1800);
+        }
+        openKnobEditor(k, anchor);
+      };
+      if (tracks.length) {
+        filterRoutingSec = h('div.dub-adv-sec', null,
+          h('div.dub-adv-row', null,
+            h('span.dub-adv-lbl', null, 'Instruments in DJ Filter'),
+            h('button.dub-pill', {
+              type: 'button',
+              title: 'Route all tracks (including AI tracks) into Master DJ Filter',
+              onclick: async () => {
+                for (const tr of tracks) await routeTrackFilter(tr, true);
+              },
+            }, 'All → Filter')),
+          h('div.dub-adv-pills', { style: { maxHeight: '110px', overflowY: 'auto' } },
+            tracks.map((tr) => {
+              const inc = !state._filterBypassedTracks[tr.id];
+              return h('button', {
+                type: 'button',
+                class: 'dub-pill' + (inc ? ' on' : ''),
+                title: inc ? `${tr.name} passes through DJ Filter · click to bypass` : `${tr.name} bypasses DJ Filter · click to include`,
+                onclick: () => routeTrackFilter(tr, !inc),
+              }, (inc ? '✓ ' : '+ ') + tr.name);
+            })));
+      }
+    }
+
     const pop = h('div.dj-edit-pop', { role: 'dialog', 'aria-label': `Edit ${knobLabel(k)} settings & macro` },
       h('div.dj-edit-head', null,
         h('b', null, `${knobLabel(k)} · Advanced & Presets`),
         h('button.dj-edit-close', { type: 'button', 'aria-label': 'Close', onclick: closeKnobEditor }, '×')),
       advSec,
+      filterRoutingSec,
       h('label.dj-edit-field', null, h('span', null, 'Label'), nameInp),
       h('div.dj-edit-actions', null, pickBtn, addFxBtn),
       h('div.dj-edit-sub', null, 'Mapped Device Parameters'),
