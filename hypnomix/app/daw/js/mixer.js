@@ -378,7 +378,7 @@
     });
     const minStripW = () => {
       const sc = HX.getUiScaleValue ? HX.getUiScaleValue() : 1;
-      return Math.min(80, Math.round(64 * Math.min(1.25, Math.max(1, sc))));
+      return Math.min(72, Math.round(56 * Math.min(1.25, Math.max(1, sc))));
     };
     const minW = minStripW();
     const savedW = HX.prefs ? HX.prefs.get('mixStripW', null) : null;

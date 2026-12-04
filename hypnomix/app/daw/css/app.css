@@ -2274,9 +2274,9 @@ button { cursor: default; }
 .strip { flex: 1 1 0px; min-width: 96px; min-height: 100%; height: auto; overflow-x: hidden; overflow-y: visible; display: flex; flex-direction: column; border-right: 1px solid var(--line); background: var(--bg1); position: relative; container-type: inline-size; }
 .strip.master { flex: 1.08 1 0px; min-width: 108px; margin-left: 0; border-left: 2px solid var(--line2); }
 .view-mixer.mx-fit .mx-row,
-.view-mixer.mx-fit .mx-strips { width: 100%; min-width: 100%; }
-.view-mixer.mx-fit .strip { flex: 1 1 0px; min-width: 48px; }
-.view-mixer.mx-fit .strip.master { flex: 1.06 1 0px; min-width: 56px; }
+.view-mixer.mx-fit .mx-strips { width: 100%; min-width: 100%; max-width: 100%; }
+.view-mixer.mx-fit .strip { flex: 1 1 0px; min-width: 54px; }
+.view-mixer.mx-fit .strip.master { flex: 1.06 1 0px; min-width: 60px; }
 .view-mixer.fixed-w .mx-row,
 .view-mixer.fixed-w .mx-strips { min-width: 0; width: max-content; }
 .view-mixer.fixed-w .strip { flex: 0 0 var(--mx-strip-w, 128px); width: var(--mx-strip-w, 128px); min-width: 0; }
@@ -2321,12 +2321,14 @@ button { cursor: default; }
   .strip .sendrow .send-lbl .sl-tiny { display: none; }
   .strip .sendrow .send-lbl .sl-full { display: inline; }
 }
-@container (max-width: 112px) {
+@container (max-width: 124px) {
   .strip .send-pos { padding: 1px 2px; font-size: 10.5px; }
   .strip .scale { display: none; }
   .strip .fader-wrap { grid-template-columns: 20px 1fr; padding: var(--s2) 4px; gap: 4px; }
-  .strip .fader-wrap.has-rail { grid-template-columns: 20px minmax(14px, 20px) minmax(24px, 1fr); gap: 3px; padding: 4px 3px; }
-  .strip .fader-rail .rail-grid { grid-template-columns: 1fr; }
+  .strip .fader-wrap.has-rail { grid-template-columns: 20px 10px minmax(22px, 1fr); gap: 3px; padding: 5px 3px; }
+  .strip .fader-rail .rail-grid,
+  .strip .fader-rail .xf-assign { grid-template-columns: 1fr; gap: 2px; }
+  .strip .fader-rail .tog { height: 18px; font-size: 10px; }
 }
 @container (max-width: 96px) {
   .strip .sendrow .send-lbl .sl-short,
@@ -2335,13 +2337,13 @@ button { cursor: default; }
   .strip .s-sec { padding: 4px 4px; gap: 3px; }
   .strip .sendrow .sv { font-size: 10.5px; }
   .strip .send-pos { display: none; }
-  .strip .fader-wrap { grid-template-columns: 20px 1fr; padding: var(--s2) 3px; gap: 3px; }
-  .strip .fader-wrap.has-rail { grid-template-columns: 18px minmax(12px, 16px) minmax(22px, 1fr); gap: 2px; padding: 3px 2px; }
+  .strip .fader-wrap { grid-template-columns: 18px 1fr; padding: var(--s2) 3px; gap: 3px; }
+  .strip .fader-wrap.has-rail { grid-template-columns: 18px 9px minmax(20px, 1fr); gap: 2px; padding: 4px 2px; }
   .strip .scale { display: none; }
   .strip .s-foot { padding: 3px 3px; }
-  .strip .fader-rail .tog { height: 18px; font-size: 9.5px; }
+  .strip .fader-rail .tog { height: 17px; font-size: 9.5px; }
   .strip .mon-pills { gap: 1px; }
-  .strip .mon-pill { font-size: 10px; padding: 1px 1px; }
+  .strip .mon-pill { font-size: 9.5px; padding: 1px 1px; }
 }
 @container (max-width: 84px) {
   .strip .io-lbl { display: none; }
@@ -2368,8 +2370,8 @@ button { cursor: default; }
 .tbtn.sync-link, .tbtn.sync-ss, .tbtn.sync-opts { width: auto; padding: 0 7px; font-size: 11px; white-space: nowrap; }
 .sync-pop select { flex: 1; min-width: 0; background: var(--bg2); color: var(--tx0); border: 1px solid var(--line); border-radius: var(--r2); padding: 2px 6px; font-size: 11px; }
 .sync-pop select:disabled { opacity: .45; }
-.strip .fader-wrap { flex: 1 1 78px; min-height: 76px; max-height: 176px; display: grid; grid-template-columns: 20px 22px 1fr; padding: 6px 5px; gap: 4px; position: relative; }
-.strip .fader-wrap.has-rail { grid-template-columns: 18px 22px minmax(14px, 22px) minmax(42px, 1fr); }
+.strip .fader-wrap { flex: 1 1 84px; min-height: 84px; max-height: none; display: grid; grid-template-columns: 20px 22px 1fr; padding: 6px 5px; gap: 4px; position: relative; }
+.strip .fader-wrap.has-rail { grid-template-columns: 18px 20px minmax(12px, 18px) minmax(44px, 1fr); }
 .strip .fader-rail { display: flex; flex-direction: column; justify-content: center; gap: 4px; min-width: 0; z-index: 2; }
 .strip .fader-rail .rail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px; width: 100%; }
 .strip .fader-rail .xf-assign { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px; width: 100%; }
