@@ -2519,10 +2519,11 @@ button { cursor: default; }
 }
 .arr-marquee[hidden] { display: none; }
 .hx-ctx-menu {
-  min-width: 210px; max-width: 280px; padding: 5px;
+  min-width: 210px; max-width: min(340px, calc(100vw - 16px)); padding: 5px;
   background: var(--bg2); border: 1px solid var(--line2); border-radius: 9px;
   box-shadow: var(--shadow), 0 4px 20px rgba(0, 0, 0, .45);
   display: flex; flex-direction: column; gap: 1px; z-index: 150;
+  overflow-x: hidden;
 }
 .hx-ctx-menu .clip-menu-hdr {
   padding: 4px 9px 3px; font-size: 10.5px; font-weight: 700; text-transform: uppercase;
@@ -2530,9 +2531,10 @@ button { cursor: default; }
 }
 .hx-ctx-menu .clip-menu-sep { height: 1px; background: var(--line); margin: 4px 4px; }
 .hx-ctx-menu .clip-menu-item {
-  display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
   width: 100%; padding: 5px 9px; border: 0; border-radius: 5px; background: transparent;
-  color: var(--tx0); font-size: var(--fs-s); font-weight: 500; text-align: left; cursor: pointer; white-space: nowrap;
+  color: var(--tx0); font-size: var(--fs-s); font-weight: 500; text-align: left; cursor: pointer;
+  white-space: normal; line-height: 1.25; overflow-wrap: anywhere;
 }
 .hx-ctx-menu .clip-menu-item:hover:not(:disabled),
 .hx-ctx-menu .clip-menu-item:focus-visible:not(:disabled) { background: var(--bg4); outline: none; }

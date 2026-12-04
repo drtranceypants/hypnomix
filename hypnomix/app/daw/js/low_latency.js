@@ -1320,15 +1320,15 @@
     const presets = [5, 10, 15, 25];
     const items = [
       { header: 'Low-Latency Monitoring' },
-      { label: state.enabled && !state.ultraMode ? 'Disable Low-Latency Mode' : 'Enable Low-Latency Mode (Keep Ozone Master)', checked: state.enabled && !state.ultraMode, run: () => { if (state.ultraMode) setUltraMode(false).then(() => setEnabled(true)); else toggle(); } },
-      { label: '⚡ Ultra Low-Latency (Bypass Ozone & All Heavy FX)', checked: state.enabled && state.ultraMode, run: () => setUltraMode(!(state.enabled && state.ultraMode)) },
+      { label: state.enabled && !state.ultraMode ? 'Disable Low-Latency Mode' : 'Enable Low-Latency Mode', checked: state.enabled && !state.ultraMode, run: () => { if (state.ultraMode) setUltraMode(false).then(() => setEnabled(true)); else toggle(); } },
+      { label: '⚡ Ultra Low-Latency (All FX)', checked: state.enabled && state.ultraMode, run: () => setUltraMode(!(state.enabled && state.ultraMode)) },
       { sep: true },
       { header: 'CPU-Saver Replacements' },
-      { label: 'Swap Heavy FX (Nectar 5 → Built-in Low-CPU Leveler)', run: () => swapHeavyPluginsToLowCpu() },
+      { label: 'Swap Heavy FX → Low-CPU', run: () => swapHeavyPluginsToLowCpu() },
     ];
     if (state.swappedByLL.length > 0) {
       items.push({
-        label: 'Restore Original Heavy FX (' + state.swappedByLL.length + ')',
+        label: 'Restore Heavy FX (' + state.swappedByLL.length + ')',
         run: () => restoreSwappedPlugins(),
       });
     }
@@ -1345,19 +1345,19 @@
     });
     items.push(
       { sep: true },
-      { label: 'Freeze High-Latency Tracks (0 smp PDC)', run: () => freezeHighLatencyTracks() }
+      { label: 'Freeze High-Latency Tracks', run: () => freezeHighLatencyTracks() }
     );
     if (state.frozenByLL.size > 0) {
       items.push({
-        label: 'Unfreeze LL-Frozen Tracks (' + state.frozenByLL.size + ')',
+        label: 'Unfreeze Tracks (' + state.frozenByLL.size + ')',
         run: () => unfreezeHighLatencyTracks(),
       });
     }
     items.push(
       { sep: true },
-      { label: 'Keep Ozone 12 on Final Master', checked: state.keepFinalMaster, run: () => setKeepFinalMaster(!state.keepFinalMaster) },
+      { label: 'Keep Ozone on Master', checked: state.keepFinalMaster, run: () => setKeepFinalMaster(!state.keepFinalMaster) },
       { label: 'Include Master Bus', checked: state.includeMaster, run: () => setIncludeMaster(!state.includeMaster) },
-      { label: 'Auto-Bypass on Armed Tracks', checked: state.autoOnArmed, run: () => setAutoOnArmed(!state.autoOnArmed) },
+      { label: 'Auto-Bypass Armed Tracks', checked: state.autoOnArmed, run: () => setAutoOnArmed(!state.autoOnArmed) },
       { label: 'Show Latency Badges', checked: state.showBadges, run: () => setShowBadges(!state.showBadges) },
       { sep: true },
       { label: 'Refresh Latency Readings', run: () => refreshLatency().then(() => emitAll()) }
