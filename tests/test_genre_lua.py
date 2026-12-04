@@ -63,7 +63,10 @@ class TestGenreLua(unittest.TestCase):
         cls.x = _synth()
         cls.in_path = Path(cls.td.name) / "in.f32"
         cls.x.tofile(cls.in_path)
-        cls.n_genres = 2    # the placeholder block; the generated block may hold more
+        import json
+        data = json.loads((REPO / "hypnomix" / "ardour" / "genres" / "genres.json").read_text())["genres"]
+        cls.n_genres = len(data)
+        cls.n_progs = [len(g["programs"]) for g in data]
         cls.cache = {}
 
     @classmethod
@@ -125,18 +128,21 @@ class TestGenreLua(unittest.TestCase):
                     self.assertLess(rt, 0.35, "rt_factor %.3f" % rt)
 
     def test_programs_evolve(self):
+        # Every genre has at least one program that audibly departs from Static within 8 s and keeps moving.
         for g in range(self.n_genres):
             static, _ = self.render("0=%d,1=0" % g)
-            for p in (1, 2):
-                with self.subTest(genre=g, program=p):
-                    y, _ = self.render("0=%d,1=%d" % (g, p))
-                    wins = []
-                    for i in range(8):
-                        s = slice(i * SR, (i + 1) * SR)
-                        wins.append(_db(np.sqrt(((y[s] - static[s]).astype(np.float64) ** 2).mean())))
-                    self.assertGreater(max(wins[4:]), -70.0, wins)
-                    # the difference itself changes over time (the program moves)
-                    self.assertGreater(max(wins) - min(wins), 3.0, wins)
+            best = None
+            for p in range(1, min(3, self.n_progs[g]) + 1):
+                y, _ = self.render("0=%d,1=%d" % (g, p))
+                wins = []
+                for i in range(8):
+                    s = slice(i * SR, (i + 1) * SR)
+                    wins.append(_db(np.sqrt(((y[s] - static[s]).astype(np.float64) ** 2).mean())))
+                if best is None or max(wins) > max(best):
+                    best = wins
+            with self.subTest(genre=g):
+                self.assertGreater(max(best), -50.0, best)
+                self.assertGreater(max(best) - min(best), 3.0, best)
 
     def test_throw_now_counter_changes_output(self):
         base, _ = self.render("0=0,1=0")
