@@ -4036,16 +4036,18 @@
         role: 'slider',
         'aria-label': `${knobLabel(k)} ${which === 'min' ? 'Minimum' : 'Maximum'} limit`,
       });
-      const hit = mkSvg('circle', { class: 'dj-limit-hit', r: '7.5', cx: '40', cy: '40' });
-      const vis = mkSvg('circle', { class: 'dj-limit-vis', r: '3.2', cx: '40', cy: '40' });
+      const stem = mkSvg('line', { class: 'dj-limit-stem', x1: '40', y1: '40', x2: '40', y2: '40' });
+      const hit = mkSvg('circle', { class: 'dj-limit-hit', r: '12.5', cx: '40', cy: '40' });
+      const vis = mkSvg('circle', { class: 'dj-limit-vis', r: '4.6', cx: '40', cy: '40' });
       const titleEl = mkSvg('title');
       titleEl.textContent = which === 'min'
         ? 'Drag around knob to set minimum limit · Double-click or ⌥-click to reset'
         : 'Drag around knob to set maximum limit · Double-click or ⌥-click to reset';
       g.appendChild(titleEl);
+      g.appendChild(stem);
       g.appendChild(hit);
       g.appendChild(vis);
-      return { g, hit, vis };
+      return { g, stem, hit, vis };
     };
     const minDot = mkLimitDot('min');
     const maxDot = mkLimitDot('max');
@@ -4068,8 +4070,14 @@
       const hiNorm = Math.max(0, Math.min(1, (lim.max - k.min) / span));
       const loDeg = -135 + loNorm * 270;
       const hiDeg = -135 + hiNorm * 270;
-      const [lx, ly] = _polar(40, 40, 31, loDeg);
-      const [hx, hy] = _polar(40, 40, 31, hiDeg);
+      const [lx0, ly0] = _polar(40, 40, 31, loDeg);
+      const [lx, ly] = _polar(40, 40, 38.2, loDeg);
+      const [hx0, hy0] = _polar(40, 40, 31, hiDeg);
+      const [hx, hy] = _polar(40, 40, 38.2, hiDeg);
+      minDot.stem.setAttribute('x1', lx0.toFixed(2)); minDot.stem.setAttribute('y1', ly0.toFixed(2));
+      minDot.stem.setAttribute('x2', lx.toFixed(2));  minDot.stem.setAttribute('y2', ly.toFixed(2));
+      maxDot.stem.setAttribute('x1', hx0.toFixed(2)); maxDot.stem.setAttribute('y1', hy0.toFixed(2));
+      maxDot.stem.setAttribute('x2', hx.toFixed(2));  maxDot.stem.setAttribute('y2', hy.toFixed(2));
       [minDot.hit, minDot.vis].forEach((c) => { c.setAttribute('cx', lx.toFixed(2)); c.setAttribute('cy', ly.toFixed(2)); });
       [maxDot.hit, maxDot.vis].forEach((c) => { c.setAttribute('cx', hx.toFixed(2)); c.setAttribute('cy', hy.toFixed(2)); });
       minDot.g.classList.toggle('active', lim.min > k.min + 1e-4);

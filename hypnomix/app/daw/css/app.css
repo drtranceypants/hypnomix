@@ -1380,31 +1380,42 @@ button { cursor: default; }
 }
 .dj-limit-dot { pointer-events: all; cursor: grab; }
 .dj-limit-dot.dragging { cursor: grabbing; }
+.dj-limit-stem {
+  stroke: rgba(255, 255, 255, 0.45);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+.dj-limit-dot.min.active .dj-limit-stem,
+.dj-limit-dot.min:hover .dj-limit-stem { stroke: #60a5fa; }
+.dj-limit-dot.max.active .dj-limit-stem,
+.dj-limit-dot.max:hover .dj-limit-stem { stroke: #f5a623; }
 .dj-limit-hit { fill: transparent; stroke: none; pointer-events: all; }
 .dj-limit-vis {
-  fill: color-mix(in srgb, var(--tx2, #9aa4b8) 72%, var(--bg0, #0d1017));
+  fill: color-mix(in srgb, var(--tx1, #cbd5e1) 82%, var(--bg0, #0d1017));
   stroke: var(--bg0, #0d1017);
-  stroke-width: 1.2;
-  opacity: 0.58;
+  stroke-width: 1.4;
+  opacity: 0.82;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.6));
   transition: opacity 120ms ease, r 120ms ease, fill 120ms ease;
 }
 .dj-knob:hover .dj-limit-vis,
 .dj-limit-dot:hover .dj-limit-vis,
 .dj-limit-dot.active .dj-limit-vis,
 .dj-limit-dot.dragging .dj-limit-vis {
-  opacity: 0.96;
+  opacity: 1;
 }
 .dj-limit-dot.min.active .dj-limit-vis,
 .dj-limit-dot.min:hover .dj-limit-vis,
 .dj-limit-dot.min.dragging .dj-limit-vis {
   fill: #60a5fa;
-  r: 3.8;
+  r: 5.5;
 }
 .dj-limit-dot.max.active .dj-limit-vis,
 .dj-limit-dot.max:hover .dj-limit-vis,
 .dj-limit-dot.max.dragging .dj-limit-vis {
   fill: #f5a623;
-  r: 3.8;
+  r: 5.5;
 }
 .dj-knob-speed {
   width: 100%;
