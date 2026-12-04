@@ -309,9 +309,9 @@
     return clamp(Math.round(curve * maxIdx), 0, 7);
   }
 
-  /* ── Engine Link (HypnoMix Dubstep Lua DSP plugin) ── */
+  /* ── Engine Link (HypnoMix Dubstep Lua DSP plugin via HX.mcp) ── */
   function sess() { return HX.S && HX.S.session; }
-  function engineAlive() { return !!(HX.engine && typeof HX.engine.rpc === 'function' && HX.S && HX.S.engine && HX.S.engine.connected); }
+  function mcpAlive() { return !!(HX.mcp && HX.mcp.ok && typeof HX.mcp.call === 'function'); }
 
   function busTrack(busId) {
     const s = sess();
@@ -366,14 +366,17 @@
   }
 
   async function pushState() {
-    if (!state.connected || !engineAlive() || link.trackId == null || link.pluginIndex == null) return;
+    if (!state.connected || !mcpAlive() || link.trackId == null || link.pluginIndex == null) return;
     const vals = buildPortValues();
     for (let i = 0; i < vals.length; i++) {
+      if (link.sent && link.sent[i] === vals[i]) continue;
+      if (!link.sent) link.sent = {};
+      link.sent[i] = vals[i];
       try {
-        HX.engine.rpc('plugin_set_parameter_by_index_value', {
-          track_id: link.trackId,
-          plugin_index: link.pluginIndex,
-          parameter_index: i,
+        await HX.mcp.call('plugin_set_parameter_by_index_value', {
+          id: link.trackId,
+          pluginIndex: link.pluginIndex,
+          parameterIndex: i,
           value: vals[i],
         });
       } catch (_) {}
@@ -381,30 +384,56 @@
   }
 
   async function attachToEngine() {
-    if (link.syncing || !engineAlive()) {
+    if (link.syncing || !mcpAlive()) {
       state.connected = false;
+      render();
       return;
     }
     link.syncing = true;
     try {
       const tr = busTrack(state.bus);
       if (!tr) { state.connected = false; return; }
-      const devs = tr.devices || [];
-      let pIdx = devs.findIndex(d => d && /hypnomix\s*dubstep/i.test(d.name || ''));
-      if (pIdx < 0 && typeof HX.engine.rpc === 'function') {
-        const res = await HX.engine.rpc('track_insert_plugin', { track_id: tr.id, plugin_name: PLUGIN_NAME, position: -1 });
-        if (res && Number.isFinite(res.plugin_index)) pIdx = res.plugin_index;
+      const avail = await HX.mcp.call('plugin_list_available', {});
+      const list = (avail && avail.plugins) || (Array.isArray(avail) ? avail : []);
+      const found = list.find(p => p && (p.name === PLUGIN_NAME || p.displayName === PLUGIN_NAME));
+      if (!found) {
+        state.connected = false;
+        if (HX.toast) HX.toast('HypnoMix Dubstep Lua script not found in engine — restart engine to scan scripts.', 3200);
+        return;
       }
-      if (pIdx >= 0) {
+      const info = await HX.mcp.call('track_get_info', { id: tr.id });
+      const chain = (info && info.plugins) || [];
+      let here = chain.find(x => x && ((x.displayName || x.name) === PLUGIN_NAME || x.name === PLUGIN_NAME));
+      let pIdx = here && typeof here.index === 'number' ? here.index : null;
+      if (pIdx == null) {
+        let a;
+        try {
+          a = await HX.mcp.call('plugin_add_by_plugin_id', { id: tr.id, pluginId: found.pluginId || found.id });
+        } catch (_) {
+          a = await HX.mcp.call('plugin_add_by_unique_id', { id: tr.id, uniqueId: found.uniqueId, type: 'lua' });
+        }
+        pIdx = a && typeof a.pluginIndex === 'number' ? a.pluginIndex : null;
+        if (pIdx == null) {
+          const info2 = await HX.mcp.call('track_get_info', { id: tr.id });
+          const here2 = ((info2 && info2.plugins) || []).filter(x => x && ((x.displayName || x.name) === PLUGIN_NAME || x.name === PLUGIN_NAME)).pop();
+          if (here2 && typeof here2.index === 'number') pIdx = here2.index;
+        }
+        if (pIdx != null && HX.toast) HX.toast(`Dubstep Mode: added ${PLUGIN_NAME} to ${tr.name}`, 2400);
+        if (HX.liveEngine && HX.liveEngine.readBack) HX.liveEngine.readBack(tr.id, 0);
+        if (HX.emit) { HX.emit('devices', tr.id); HX.emit('session-light'); }
+      }
+      if (pIdx != null) {
         link.trackId = tr.id;
         link.pluginIndex = pIdx;
+        link.sent = {};
         state.connected = true;
-        pushState();
+        await pushState();
       } else {
         state.connected = false;
       }
-    } catch (_) {
+    } catch (e) {
       state.connected = false;
+      if (HX.log) HX.log('err', 'Dubstep Mode engine · ' + (e && e.message || e));
     } finally {
       link.syncing = false;
       render();
