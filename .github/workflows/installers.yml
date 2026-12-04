@@ -20,7 +20,8 @@ permissions:
 
 jobs:
   mac:
-    runs-on: macos-latest
+    # our own Apple-silicon runners: GitHub's hosted macOS queue can starve a job until it is cancelled
+    runs-on: [self-hosted, macOS, ARM64]
     env:
       HAS_CERT: ${{ secrets.MACOS_CERT_P12 != '' }}
       HAS_NOTARY: ${{ secrets.APPLE_APP_PASSWORD != '' }}
