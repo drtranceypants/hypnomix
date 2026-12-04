@@ -382,6 +382,18 @@ class LogicTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             import_project.convert(self.src, self.src / "inside", log=lambda *a: None)
 
+    def test_ab_diff_names_the_record_and_the_bytes_that_changed(self):
+        a = make_logic(self.tmp / "abA", extra=[rec("AuRg", aurg(0, 10, "x"), group=9, index=3)])
+        b = make_logic(self.tmp / "abB", extra=[rec("AuRg", aurg(0, 20, "x"), group=9, index=3),
+                                                rec("AuFl", aufl("new.wav"), group=9)])
+        before = (a / "Alternatives" / "000" / "ProjectData").read_bytes()
+        rows = import_logic.ab_diff(a, b)
+        self.assertEqual([(d["key"][:4], d["what"], d["offset"], d["old"], d["new"]) for d in rows],
+                         [(("AuRg", 0, 9, 3), "changed", 0x16, b"\x0a", b"\x14"),
+                          (("AuFl", 0, 9, 0), "only in B", None, None, None)])
+        self.assertEqual(import_logic.ab_diff(a, a), [])
+        self.assertEqual((a / "Alternatives" / "000" / "ProjectData").read_bytes(), before)    # only read
+
 
 # ---------------------------------------------------------------- .ptx sessions and AAF, through stand-in readers
 STAND_IN_CAP = 16 << 20         # what a stand-in reader may write to any one file (the OS stops it past this)

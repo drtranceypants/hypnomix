@@ -27,6 +27,14 @@ community notes on the format as a guide (no code taken). It only reads.
   MIDI      notes in that EvSq: 32-byte events of type 0x90: position (u32 @4, ticks + 38400, from the region's
             start), velocity @0x0b, key @0x0c, length (u32 @0x1c); 960 ticks per quarter note
 
+The record walk (header, records, end) also read, without an error, the templates and demo projects that come with
+the program, saved by versions 10.0.5 to 11.0.0: structure only, no value in them was compared with anything.
+
+Where a value not read yet is kept (region gain, fades, solo, markers, automation, plug-in settings) is found the A/B
+way: save a small package, change only that one thing, save it again, and list what differs with
+`python tools/logicx_abdiff.py A.logicx B.logicx` (ab_diff below). An offset goes into this docstring only with the
+version that saved the two packages; none has been found this way yet.
+
 Not carried yet (the report says so): region gain and fades, Flex Time and Flex Pitch, take folders other than the
 active comp, sends and bus routing, solo, markers, automation, software instruments and plug-in settings (listed by
 name; a name is the first readable text of its record). Packages saved by other versions may differ: the record walk
@@ -459,3 +467,42 @@ def read(path):
     if not path.is_dir():
         raise SystemExit(f"{path.name}: a .logicx project is a folder (package)")
     return Reader(path).read()
+
+
+def _keyed(recs):
+    """Records keyed by (tag, class, group, index, sub, n): n counts records that share the rest of the key."""
+    seen, out = {}, {}
+    for r in recs:
+        k = (r.tag, r.cls, r.group, r.index, r.sub)
+        n = seen.get(k, 0)
+        seen[k] = n + 1
+        out[k + (n,)] = r
+    return out
+
+
+def ab_diff(a, b):
+    """What differs between two packages saved one change apart (the A/B way to find where a value is kept): the
+    records only one has, and for records both have, each run of changed bytes as (offset in the payload, old bytes,
+    new bytes). -> list of dicts {key, what, offset, old, new} in record order. Reads only."""
+    ra = _keyed(Reader(Path(a).expanduser().resolve()).recs)
+    rb = _keyed(Reader(Path(b).expanduser().resolve()).recs)
+    out = []
+    for k in list(ra) + [k for k in rb if k not in ra]:
+        x, y = ra.get(k), rb.get(k)
+        if x is None or y is None:
+            out.append(dict(key=k, what="only in B" if x is None else "only in A", offset=None, old=None, new=None))
+            continue
+        if x.data == y.data:
+            continue
+        if len(x.data) != len(y.data):
+            out.append(dict(key=k, what=f"length {len(x.data)} -> {len(y.data)}", offset=None, old=None, new=None))
+        n, o = min(len(x.data), len(y.data)), 0
+        while o < n:
+            if x.data[o] == y.data[o]:
+                o += 1
+                continue
+            s = o
+            while o < n and x.data[o] != y.data[o]:
+                o += 1
+            out.append(dict(key=k, what="changed", offset=s, old=x.data[s:o], new=y.data[s:o]))
+    return out
