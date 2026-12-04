@@ -601,8 +601,11 @@ def install(path=None):
     else:
         helper = DIR / "update-helper.ps1"
         paths.write_private(helper, WIN_HELPER, 0o600, encoding="utf-8")
+        # A file named on the command line has no version claim: -Ver is left out and the helper's own default ("-")
+        # applies. Windows PowerShell reads a lone "-" after -File as a parameter name, and the helper then stops before
+        # it writes anything to the log.
         cmd = (f'powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{helper}" '
-               f'-Setup "{f}" -App "{app_root()}" -Log "{log}" -Sha "{want}" -Ver "{ver}"')
+               f'-Setup "{f}" -App "{app_root()}" -Log "{log}" -Sha "{want}"' + ("" if ver == "-" else f' -Ver "{ver}"'))
         # started through WMI so it isn't a child of this server: the setup stops the server's whole process tree
         ps = ("$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine=" +
               "'" + cmd.replace("'", "''") + "'}; exit $r.ReturnValue")
