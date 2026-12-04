@@ -11,6 +11,7 @@ Spec: `notes/for-imac-logic-pt-importers.md` (business-os). Done on the iMac, 20
 | 1A | `770d92d` | `.logicx` A/B diff tool (`tools/logicx_abdiff.py`, `import_logic.ab_diff`): the way to find unread offsets. No offset found yet (see Gaps) |
 | 1B | `1968355` | `.ptx` / `.aaf` + session-info text sidecar: markers, mute/solo, plug-in names, first tempo and meter |
 | 2B (AU part) | `f12ba24` | `.logicx` third-party AU inserts carried with their saved state when installed |
+| 1B follow-up | `83077f5` | an auto-found sidecar that fails in any way leaves the import untouched (was: only a ValueError) |
 | 2A, 2B (stock), 2C (track automation) | none | Not done: blocked, see Gaps |
 | Report | this commit | this file |
 
@@ -20,7 +21,7 @@ Spec: `notes/for-imac-logic-pt-importers.md` (business-os). Done on the iMac, 20
 cd ~/hypnomix-imac-logic-pt-importers
 HYPNOMIX_DISKCARE=off OPENBLAS_NUM_THREADS=1 PYTHONPATH=. .venv/bin/python -m unittest tests.test_import_project tests.test_import_native_format
 #   baseline before any change: Ran 108 tests, OK (skipped=1)
-#   now:                         Ran 114 tests, OK (skipped=1)   (+1 A/B diff, +4 session-info, +1 AU carry)
+#   now:                         Ran 115 tests, OK (skipped=1)   (+1 A/B diff, +5 session-info, +1 AU carry)
 HYPNOMIX_DISKCARE=off OPENBLAS_NUM_THREADS=1 PYTHONPATH=. .venv/bin/python -m unittest tests.test_session_info
 #   Ran 10 tests, OK
 HYPNOMIX_DISKCARE=off OPENBLAS_NUM_THREADS=1 PYTHONPATH=. .venv/bin/python -m unittest tests.test_repo_rules
@@ -29,10 +30,10 @@ HYPNOMIX_DISKCARE=off OPENBLAS_NUM_THREADS=1 PYTHONPATH=. .venv/bin/python -m un
 
 Also run after 2B: every suite that touches the import code (`test_als2ardour test_export_project
 test_drum_kit_state test_import_expression test_import_project test_import_drum_kit test_import_native_format
-test_import_midi test_live_mpe test_stem_import test_als_plugin_carry test_session_info`): Ran 271 tests, OK
-(skipped=6). The wiki and docs suites (`test_wiki test_review2_docs test_review_fixes_docs`) passed with the article
-changes. Two new tests were mutation-checked: they went red when the MIDI tempo rescale and the AU carry were broken
-on purpose, then green again when restored.
+test_import_midi test_live_mpe test_stem_import test_als_plugin_carry test_session_info`): Ran 272 tests, OK
+(skipped=6). The wiki and docs suites (`test_wiki test_review2_docs test_review_fixes_docs`: Ran 63 tests, OK) passed with the article
+changes. Three new tests were mutation-checked: they went red when the MIDI tempo rescale, the AU carry and the
+fail-soft sidecar catch were broken on purpose, then green again when restored.
 
 All test data is synthetic (made by the tests or by stand-in readers). No audio or user file is in the repo.
 
@@ -46,11 +47,16 @@ All test data is synthetic (made by the tests or by stand-in readers). No audio 
   - Markers: only if the reader found none (an AAF's own markers are kept).
   - Mute and solo: only on tracks where the reader has none, so .ptx gets them and the AAF's own values are kept.
   - Each track's plug-in names: listed in the report's plug-in column, not carried.
-  - First tempo and time signature: only when the reader assumed 120 BPM. MIDI positions are rescaled so notes
-    keep their time; audio stays at its exact time.
+  - First tempo and time signature: only when the reader assumed 120 BPM. Audio stays at its exact time. A MIDI
+    region keeps its start time: the engine's own .ptx import reads a MIDI region start as a time, 1,920,000 per
+    second (`libs/ardour/import_pt.cc`, `startpos * srate / 1920000.`), and the notes inside as beats (960,000 per
+    beat), so the region is moved to the same seconds at the new tempo and its notes stay in beats. This rests on the
+    engine's reading; it was not checked against a real session.
 - The reader's own "not carried" lines are swapped for ones that say what the text filled.
 - Text tracks with no matching track are named in a warning.
-- A damaged sidecar that was found automatically gives a warning and the import continues.
+- A sidecar that was found automatically and fails in any way gives a warning and the import continues, with the
+  reader's model untouched (the text is applied to a copy). A sidecar named with `--session-info` that fails stops
+  the import.
 - The text is only read; a test checks its bytes are unchanged.
 
 **.logicx third-party AU inserts** (`import_logic.au_class_info`, `carry_au`; `importer._au_processor`)
@@ -74,13 +80,18 @@ All test data is synthetic (made by the tests or by stand-in readers). No audio 
   committed): `10.7.7 (5762)`, `10.7.5`, `10.7.4`, `10.7.4`.
   - Every third-party insert had its plist at byte 172.
   - Third-party AUs from the copies that are installed on this Mac: `aufx-ZNNZ-iZtp` and `aufx-ZnOZ-iZtp`.
-  - In the copies, `aufx-ZnOZ-iZtp` (and two other third-party inserts in one copy) sit only on strips with no track row (index 270-275;
-    probably output strips, not confirmed). The reader does not map those strips to a track, so their inserts are
-    not imported at all, not even listed. This is a gap (see Gaps).
-  - One copy (`10.7.7`) was fully imported to scratch. All 3 `aufx-ZNNZ-iZtp` inserts were written as AU Processors before
-    the fader, and each written state compares equal (plistlib) to its record's plist (168085, 5981 and 5914
-    data bytes).
-  - In one of the two `10.7.4` copies, 9 inserts were carried and 46 listed. The other has no inserts.
+  - Counted in the `Alternatives` data the importer reads (third-party AU inserts on strips that are a track's /
+    on strips no track uses):
+    - `10.7.7`: 6 / 1. All 3 installed ones were carried; the written state compared equal (plistlib) to the
+      record's plist for 3 of 3.
+    - `10.7.5`: 2 / 6. None installed, so 0 carried and nothing to compare.
+    - `10.7.4`: 13 / 2. All 9 installed ones were carried; equal for 9 of 9.
+    - `10.7.4` (second copy): no third-party inserts.
+  - So the state-equality claim in commit `f12ba24` ("checked on 10.7.4, 10.7.5 and 10.7.7") holds for 10.7.7 and
+    10.7.4 only. 10.7.5 had nothing installed to carry.
+  - Inserts on strips no track uses are not imported at all, not even listed. Those strips are probably outputs,
+    buses and aux strips; that was not confirmed. This includes stock inserts on such strips. See Gaps.
+  - The carried AU Processors were written before the fader.
   - Not installed here, so listed with their codes, e.g. `aumf-Nct3-iZtp`, `aufx-r9P0-iZtp`, `aufx-ZO9L-iZtp`.
 - The 12 bundled templates (saved by `10.0.5` to `11.0.0`, two with no version) went through the record walk without
   an error. That checks structure only.
@@ -99,21 +110,29 @@ All test data is synthetic (made by the tests or by stand-in readers). No audio 
    - They are still listed by name.
 3. **Switched-off inserts: not read.** A carried AU is written switched on (the report says so). Finding this also
    needs an A/B pair.
-4. **2C AAF track automation (fader and pan points): not carried.**
+4. **1B.1 "AAF hardening": no code change; the checks it asks for were not possible here.**
+   - The mapping it names (clip positions, clip gain, straight fades, track fader/pan/mute/solo, stereo pairs,
+     markers) goes through `importer.py` and is covered by the existing stand-in tests `test_aaf` and
+     `test_aaf_one_file_two_channels_and_more`. Those still pass, and the new AAF + sidecar test adds to them.
+   - A real AAF was not read: there is no `hypnomix-aafdump` here.
+   - The headless `hypnomix9-export` check is blocked: no engine tools here.
+   - The cross-DAW AAF export from the installed program would need GUI scripting, which hung (gap 1).
+   - The pyaaf2 fixture fallback was **not done**: a pyaaf2-made .aaf is only input to `hypnomix-aafdump`, which is
+     not here, so such a test could not run on this Mac. pyaaf2 is also not a declared test extra.
+5. **2C AAF track automation (fader and pan points): not carried.**
    - The time base of the reader's track-level `points` is not documented, and there is no source for
      `hypnomix-aafdump` anywhere: the engine repo branches have only `libs/aaf`.
    - Clip gain and clip gain envelopes were already carried (fraction of the clip length), and fades as straight
      fades.
    - Plug-in names now come from the session-info text (1B).
-5. **No engine tools on this Mac.**
+6. **No engine tools on this Mac.**
    - `hypnomix-aafdump`, `hypnomix-ptdump` and `hypnomix9-export` are not present, `daw.find_engine()` returns
      None, and there is no HypnoMix app in /Applications.
    - So no real .ptx/.aaf was read; those paths are tested only with stand-in readers.
    - That a carried AU loads with its state in the engine, and any headless export, are **unverified**.
-   - No pyaaf2-made AAF test was added: it would only run with the real aafdump, which is not here.
-6. **The .ptx program is not installed**, so no real session or session-info text was made. The sidecar parser is
+7. **The .ptx program is not installed**, so no real session or session-info text was made. The sidecar parser is
    tested only with text made by the tests.
-7. **Small things noticed, not changed:**
+8. **Small things noticed, not changed:**
    - `--mode stems-*` ignores `--session-info`.
    - `session_info.read` sets `muted` when `"muted"` appears anywhere in a `STATE:` line, which would also match
      "unmuted". Real exports were not seen, so it is unknown whether any write that.
