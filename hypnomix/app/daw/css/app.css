@@ -2169,7 +2169,7 @@ button { cursor: default; }
 }
 .sg-mix-resizer:hover, .sg-mix-resizer.dragging { background: color-mix(in srgb, var(--acc) 26%, var(--bg2)); }
 .sg-mix-resizer:hover::after, .sg-mix-resizer.dragging::after { background: var(--acc); opacity: 1; width: 46px; }
-.sg-mix { flex: none; display: flex; background: var(--bg1); border-top: 1px solid var(--line); overflow: hidden; height: var(--sg-mix-h, auto); }
+.sg-mix { flex: none; display: flex; background: var(--bg1); border-top: 1px solid var(--line); overflow: hidden; height: var(--sg-mix-h, clamp(114px, calc(122px * var(--ui-scale)), 148px)); min-height: 92px; }
 .sg-mix .cell { flex: 0 0 auto; box-sizing: border-box; border-right: 1px solid var(--line); padding: 6px; display: flex; flex-direction: column; min-width: 0; overflow: hidden; container-type: size; }
 .sg-mix .cell.trk-cell { flex: 1 0 var(--sg-col-w, 104px); }
 .view-session.fixed-w .sg { min-width: 0; }
@@ -5643,8 +5643,8 @@ button.pg-h:hover .pg-chev {
 }
 
 .top-engine {
-  padding: 1px 3px;
-  border-radius: var(--r2);
+  padding: 2px 4px;
+  border-radius: 999px;
   background: color-mix(in srgb, var(--bg0) 78%, var(--bg1));
   border: 1px solid var(--line);
   box-shadow: inset 0 1px 2px rgba(0,0,0,.35), 0 1px 0 var(--hl-top);

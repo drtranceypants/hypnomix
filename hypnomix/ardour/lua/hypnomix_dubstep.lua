@@ -75,7 +75,9 @@ end
 local PI = math.pi
 local TWO_PI = 2.0 * math.pi
 local DENORM = 1e-28
-local CTRL_BLOCK = 16
+local CTRL_BLOCK = 32
+local cav_toggle = false
+local cav_out_l, cav_out_r = 0.0, 0.0
 
 -- Cycles per beat for wobble divisions: 1/1, 1/2, 1/4, 1/4T, 1/8, 1/8T, 1/16, 1/16T
 local DIV_CPB = { 0.25, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0 }
@@ -689,35 +691,40 @@ function dsp_run (ins, outs, n_samples)
 				bus_r = bus_r + fbr * dly_m * 0.72
 			end
 
-			-- 10. High-Passed Pre-Drop Cavern Reverb (4-line Hadamard FDN)
+			-- 10. High-Passed Pre-Drop Cavern Reverb (2x-downsampled 4-line Hadamard FDN for low Lua CPU)
 			if cav_m > 0.01 then
-				cav_hp_l = cav_hp_l + cav_hp_a * (proc_l - cav_hp_l)
-				cav_hp_r = cav_hp_r + cav_hp_a * (proc_r - cav_hp_r)
-				local ci_l = proc_l - cav_hp_l
-				local ci_r = proc_r - cav_hp_r
-				local y1 = fdn_bufs[1][fdn_pos[1]]
-				local y2 = fdn_bufs[2][fdn_pos[2]]
-				local y3 = fdn_bufs[3][fdn_pos[3]]
-				local y4 = fdn_bufs[4][fdn_pos[4]]
-				fdn_lp[1] = fdn_lp[1] + 0.35 * (y1 - fdn_lp[1])
-				fdn_lp[2] = fdn_lp[2] + 0.35 * (y2 - fdn_lp[2])
-				fdn_lp[3] = fdn_lp[3] + 0.35 * (y3 - fdn_lp[3])
-				fdn_lp[4] = fdn_lp[4] + 0.35 * (y4 - fdn_lp[4])
-				local a, b, c, d = fdn_lp[1], fdn_lp[2], fdn_lp[3], fdn_lp[4]
-				local h1 = 0.5 * (a + b + c + d) * fdn_fb
-				local h2 = 0.5 * (a - b + c - d) * fdn_fb
-				local h3 = 0.5 * (a + b - c - d) * fdn_fb
-				local h4 = 0.5 * (a - b - c + d) * fdn_fb
-				fdn_bufs[1][fdn_pos[1]] = ci_l * 0.5 + h1
-				fdn_bufs[2][fdn_pos[2]] = ci_r * 0.5 + h2
-				fdn_bufs[3][fdn_pos[3]] = ci_l * 0.5 + h3
-				fdn_bufs[4][fdn_pos[4]] = ci_r * 0.5 + h4
-				for k = 1, 4 do
-					fdn_pos[k] = fdn_pos[k] + 1
-					if fdn_pos[k] > fdn_lens[k] then fdn_pos[k] = 1 end
+				cav_toggle = not cav_toggle
+				if cav_toggle then
+					cav_hp_l = cav_hp_l + cav_hp_a * (proc_l - cav_hp_l)
+					cav_hp_r = cav_hp_r + cav_hp_a * (proc_r - cav_hp_r)
+					local ci_l = proc_l - cav_hp_l
+					local ci_r = proc_r - cav_hp_r
+					local y1 = fdn_bufs[1][fdn_pos[1]]
+					local y2 = fdn_bufs[2][fdn_pos[2]]
+					local y3 = fdn_bufs[3][fdn_pos[3]]
+					local y4 = fdn_bufs[4][fdn_pos[4]]
+					fdn_lp[1] = fdn_lp[1] + 0.35 * (y1 - fdn_lp[1])
+					fdn_lp[2] = fdn_lp[2] + 0.35 * (y2 - fdn_lp[2])
+					fdn_lp[3] = fdn_lp[3] + 0.35 * (y3 - fdn_lp[3])
+					fdn_lp[4] = fdn_lp[4] + 0.35 * (y4 - fdn_lp[4])
+					local a, b, c, d = fdn_lp[1], fdn_lp[2], fdn_lp[3], fdn_lp[4]
+					local h1 = 0.5 * (a + b + c + d) * fdn_fb
+					local h2 = 0.5 * (a - b + c - d) * fdn_fb
+					local h3 = 0.5 * (a + b - c - d) * fdn_fb
+					local h4 = 0.5 * (a - b - c + d) * fdn_fb
+					fdn_bufs[1][fdn_pos[1]] = ci_l * 0.5 + h1
+					fdn_bufs[2][fdn_pos[2]] = ci_r * 0.5 + h2
+					fdn_bufs[3][fdn_pos[3]] = ci_l * 0.5 + h3
+					fdn_bufs[4][fdn_pos[4]] = ci_r * 0.5 + h4
+					for k = 1, 4 do
+						fdn_pos[k] = fdn_pos[k] + 1
+						if fdn_pos[k] > fdn_lens[k] then fdn_pos[k] = 1 end
+					end
+					cav_out_l = (y1 + y3) * 0.38 * cav_m
+					cav_out_r = (y2 + y4) * 0.38 * cav_m
 				end
-				bus_l = bus_l + (y1 + y3) * 0.38 * cav_m
-				bus_r = bus_r + (y2 + y4) * 0.38 * cav_m
+				bus_l = bus_l + cav_out_l
+				bus_r = bus_r + cav_out_r
 			end
 
 			-- Master Wet/Dry + Soft Ceiling

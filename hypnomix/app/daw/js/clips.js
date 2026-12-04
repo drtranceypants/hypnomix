@@ -326,13 +326,65 @@
         render();
       },
     }, '+ Scene');
+    const fillFromSongBtn = h('button.btn.ghost.sg-bar-btn', {
+      type: 'button',
+      title: 'Auto-populate Session clip scenes from the song’s arrangement sections and regions',
+      'data-info': 'Fill Session scenes from the song’s arrangement regions',
+      onclick: async () => {
+        const s = S.session;
+        if (!s || !s.tracks || !s.tracks.length) return;
+        const maxRows = (engine && C() && C().rows) ? Math.min(8, C().rows) : 8;
+        const secs = (s.sections && s.sections.length) ? s.sections.slice(0, maxRows) : null;
+        if (engine && typeof HX.cueSetClip === 'function') {
+          fillFromSongBtn.disabled = true;
+          fillFromSongBtn.textContent = 'Filling…';
+          let filled = 0;
+          try {
+            const cols = C().columns();
+            for (let ti = 0; ti < cols.length; ti++) {
+              const t = cols[ti];
+              const clips = (t && t.clips) || [];
+              if (!clips.length) continue;
+              if (secs) {
+                for (let ri = 0; ri < secs.length; ri++) {
+                  const sec = secs[ri];
+                  if (sec && sec.name && !sceneNames[ri]) sceneNames[ri] = sec.name;
+                  const match = clips.find((c) => c && c.id && c.start < (sec.end ?? (sec.start + (sec.len || 16))) && (c.start + (c.len || 4)) > (sec.start || 0));
+                  if (match) {
+                    try { await HX.cueSetClip(t.id, ri, { regionId: match.id }); filled++; } catch (_) {}
+                  }
+                }
+              } else {
+                const sorted = clips.slice().sort((a, b) => (a.start || 0) - (b.start || 0));
+                for (let ri = 0; ri < Math.min(maxRows, sorted.length); ri++) {
+                  const c = sorted[ri];
+                  if (c && c.name && !sceneNames[ri]) sceneNames[ri] = c.name;
+                  if (c && c.id) {
+                    try { await HX.cueSetClip(t.id, ri, { regionId: c.id }); filled++; } catch (_) {}
+                  }
+                }
+              }
+            }
+            HX.toast && HX.toast(filled ? `Loaded ${filled} clips from song into Session scenes` : 'No arrangement regions found to load', 3000);
+          } finally {
+            fillFromSongBtn.disabled = false;
+            fillFromSongBtn.textContent = '✦ Fill Scenes';
+            render();
+          }
+        } else {
+          if (HX.buildScenesFromSession) HX.buildScenesFromSession();
+          render();
+          HX.toast && HX.toast('Loaded scenes from song sections', 2200);
+        }
+      },
+    }, '✦ Fill Scenes');
     const stopAllBtn = h('button.btn.ghost.sg-bar-btn', {
       type: 'button', 'data-info': 'Stop all playing clips',
       onclick: () => { if (engine) HX.stopAllClips && HX.stopAllClips(); else Object.keys(S.launched).forEach(HX.stopTrackClip); },
     }, '■ Stop All');
     sgBar = h('div.sg-bar', null,
       h('div.hx-width-ctl', { role: 'group', 'aria-label': 'Session track width' }, h('span.hx-width-lbl', null, 'Track Width'), sesWidthSlider, sesWidthVal, sesWidthFitBtn),
-      h('div.mx-bar-grp', { role: 'group', 'aria-label': 'Session sections' }, sesMixBtn, sesKnobsBtn),
+      h('div.mx-bar-grp', { role: 'group', 'aria-label': 'Session sections' }, sesMixBtn, sesKnobsBtn, fillFromSongBtn),
       h('div.mx-bar-grp', { role: 'group', 'aria-label': 'Mute and solo reset' }, sesClearSolo, sesUnmuteAll),
       h('div.hx-bar-spacer', { 'aria-hidden': 'true' }),
       sesAddTrkBtn, captureSceneBtn, addSceneBtn, stopAllBtn);
