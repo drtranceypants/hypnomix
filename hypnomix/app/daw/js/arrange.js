@@ -2352,7 +2352,7 @@
       const hv = c ? c.id : null;
       if (A.hover !== hv) { A.hover = hv; A.dirty = true; }
       lanesWrap.style.cursor = c ? CURSOR[hit.zone] : '';
-      HX.info(hit && hit.zone === 'xfade' ? HX.xfade.info(hit) : hit && (hit.row.autoLane || hit.row.tempoLane) ? HX.auto.info(hit) : hit && hit.row.lane ? HX.takes.info(hit) : c ? c.name + ' · ' + hit.row.t.name + ' · bar ' + (Math.floor(c.start / 4) + 1) + ', ' + (c.len / 4).toFixed(2) + ' bars · ' + INFO[hit.zone] : 'Click to place the playhead · pinch or ⌘-scroll to zoom · shift-scroll or ⌥-scroll: track height · drop audio files here to import');
+      HX.info(hit && hit.zone === 'xfade' ? HX.xfade.info(hit) : hit && (hit.row.autoLane || hit.row.tempoLane) ? HX.auto.info(hit) : hit && hit.row.lane ? HX.takes.info(hit) : c ? c.name + ' · ' + hit.row.t.name + ' · bar ' + (Math.floor(c.start / 4) + 1) + ', ' + (c.len / 4).toFixed(2) + ' bars · ' + INFO[hit.zone] : 'Click to place the playhead · pinch, ⌘-scroll, or Shift-scroll to zoom at pointer · ⌥-scroll: track height · drop audio files here to import');
     });
     lanesWrap.addEventListener('mouseleave', () => { if (A.hover) { A.hover = null; A.dirty = true; } });
     bindDrop();
@@ -2366,14 +2366,10 @@
     el.addEventListener('wheel', (e) => {
       if (e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
         const raw = (Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX) * (e.deltaMode === 1 ? 16 : 1);
-        if (Math.abs(raw) > 0.01) {
+        if (Math.abs(raw) > 0.01 && !noTime) {
           e.preventDefault();
-          hAcc += Math.abs(raw);
-          if (hAcc >= 24) {
-            hAcc = 0;
-            const dir = raw < 0 ? 1 : -1;
-            if (TV.nudgeAll(dir, 8)) { syncHeights(); syncFoldBtn(); clearTimeout(hSave); hSave = setTimeout(TV.save, 300); }
-          }
+          const factor = Math.exp(-HX.clamp(raw, -160, 160) * 0.0045);
+          zoomBy(factor, ax(e));
         }
         return;
       }
