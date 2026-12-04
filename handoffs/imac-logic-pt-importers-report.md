@@ -170,7 +170,7 @@ For each line:
 
 ## Follow-up on this branch (2026-12-04): .ptx / session-info hardening
 
-Six commits of code and tests after the report above, plus the updates to this report.
+Seven commits of code and tests after the report above, plus the updates to this report.
 
 | Commit | What |
 |---|---|
@@ -180,6 +180,7 @@ Six commits of code and tests after the report above, plus the updates to this r
 | `fdcdd17` | the MIDI region start basis, read first-hand in the engine source |
 | `132847e` | a `.ptx` MIDI region keeps its beat position when a session-info text sets the tempo |
 | `91637b5` | the session-info tempo table: a bar number is no longer read as the tempo |
+| `f86477c` | a track the session-info text calls inactive is carried muted |
 
 1. **STATE words (Gaps 8).** The track `STATE:` line set `muted` on any line containing the string "muted", so
    "Unmuted" matched; `solo` matched "unsoloed" the same way. Both the track line and the clip rows' `STATE` column
@@ -248,11 +249,17 @@ Six commits of code and tests after the report above, plus the updates to this r
      with a bar column, not a match to a real export.
    - Four cases are tested (named column; two rows, first wins, counted as a change; no header and two candidates;
      a named column with an unreadable cell) and each path was mutation-checked on its own.
-5. **Reported, not decided: an "Inactive" track imports as playing.** `session_info.read` reads `active` off the
+5. **An "Inactive" track imported as playing; it is now carried muted (Nicholas's call, 2026-12-04).** `session_info.read` reads `active` off the
    `STATE:` line, but `add_session_info` copies only `muted` and `solo`, and the import model has no active flag —
    every route is written `active="1"` (`als2ardour.route`). So an inactive track comes in playing, and in a stems
    mode it renders as a stem. Mapping inactive to muted would be a behaviour choice about what a person's session
-   means, so it is left here for a decision rather than taken.
+   means, so it was put to him rather than taken; he chose muted.
+   - **Now:** `add_session_info` mutes a track the text calls inactive (it does not play, which is what inactive
+     means here), and a stems mode then leaves it out of the stems. Muted and switched off are not the same thing,
+     so the track carries a note saying why, which reaches `IMPORT-REPORT.md`, and the summary counts them. An
+     `.aaf` keeps its own mute from the reader and inactive still mutes on top.
+   - Mutation-checked three ways: dropping the branch, muting without saying so, and counting without muting each
+     turned the test red.
 
 Nothing else in Gaps 8 is on the .ptx/session-info side: the remaining bullets are all AU / stock-plug-in /
 no-track-strip items on the `.logicx` side, left alone.
@@ -262,12 +269,13 @@ Tests, exact counts from their output:
 ```
 HYPNOMIX_DISKCARE=off OPENBLAS_NUM_THREADS=1 PYTHONPATH=. .venv/bin/python -m unittest \
   tests.test_session_info tests.test_import_project tests.test_import_native_format tests.test_repo_rules
-#   Ran 166 tests, OK (skipped=2)      (was 161 before these commits: +3 session-info, +2 import)
-#   per suite: test_session_info 13 OK; test_import_project 114 OK;
+#   Ran 167 tests, OK (skipped=2)      (was 161 before these commits: +3 session-info, +3 import)
+#   per suite: test_session_info 13 OK; test_import_project 115 OK;
 #              test_import_native_format 3 OK (skipped=1); test_repo_rules 36 OK (skipped=1)
 HYPNOMIX_DISKCARE=off OPENBLAS_NUM_THREADS=1 PYTHONPATH=. .venv/bin/python -m unittest \
-  tests.test_stem_import tests.test_wiki tests.test_session_info
-#   Ran 58 tests, OK (skipped=1)       (stem_import, the article and the reader were all changed)
+  tests.test_session_info tests.test_import_project tests.test_import_native_format tests.test_repo_rules \
+#   tests.test_wiki tests.test_stem_import
+#   Ran 212 tests, OK (skipped=3)      (the reader, the merge, the article and the stems path were all changed)
 
 # the same wider sets the section above this one lists, since session_info.read also feeds `scan` and project load:
 #   the 12 import suites (test_als2ardour test_export_project test_drum_kit_state test_import_expression
