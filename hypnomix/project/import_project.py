@@ -28,6 +28,7 @@ A .ptx or .aaf takes more from its session-info text export (a .txt named like t
 the first tempo and time signature, where the session or AAF does not give them. Tracks are matched by name.
 """
 import argparse
+import copy
 import os
 import shutil
 import stat
@@ -180,7 +181,10 @@ def add_session_info(model, txt):
         filled.add("markers")
     if model.get("tempo_assumed") and extra["tempo_given"]:
         old = float(model.get("bpm") or 120.0)
-        for tr in model["tracks"]:                        # MIDI placed in beats of the assumed tempo from its seconds
+        # a MIDI region's start is a time (the engine's own .ptx import reads it as 1,920,000 per second,
+        # libs/ardour/import_pt.cc), placed by the reader in beats at 120 BPM: keep the time at the new tempo. The
+        # notes inside are in beats from the region start and stay so. Not checked against a real session.
+        for tr in model["tracks"]:
             for m in tr.get("midi", []):
                 m["position"] = float(m["position"]) * info.tempo / old
         model.update(bpm=info.tempo, tempo=[], tempo_assumed=False)
@@ -230,9 +234,11 @@ def read(path, kind, media, session_info=None):
         if txt is None:
             model.pop("gaps", None)
             return model
-        try:
-            return add_session_info(model, txt)
-        except ValueError as e:                          # a damaged text: the import goes on without it, and says so
+        try:                                             # on a copy: a text that fails half-way leaves no trace
+            return add_session_info(copy.deepcopy(model), txt)
+        except (KeyboardInterrupt, MemoryError):
+            raise
+        except Exception as e:                           # a damaged text: the import goes on without it, and says so
             if session_info is not None:
                 raise SystemExit(f"{Path(txt).name}: could not be read as a session-info text ({e})") from e
             model.pop("gaps", None)

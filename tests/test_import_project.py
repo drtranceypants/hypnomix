@@ -631,6 +631,20 @@ class EngineReadersTest(unittest.TestCase):
             import_project.convert(mid, self.tmp / "out3", log=lambda *a: None, session_info=other)
         self.assertIn("goes with a .ptx or .aaf only", str(cm.exception))
 
+    def test_a_failing_session_info_text_found_beside_it_changes_nothing(self):
+        from hypnomix.project import session_info
+        ptx = self.ptx_session()
+        ptx.with_suffix(".txt").write_text(self.info_text([("Vox", "Active Muted", ["Verb"])], markers=[("Intro", 0)]),
+                                           encoding="utf-8")
+        with mock.patch.object(session_info, "extras", side_effect=RuntimeError("boom")):
+            f, rep, summary = import_project.convert(ptx, self.tmp / "out", log=lambda *a: None)
+        text = rep.read_text(encoding="utf-8")
+        self.assertIn("could not be read (boom); imported without it", text)
+        self.assertIn("fader, pan, mute and solo", text)                           # the reader's own lines, whole
+        self.assertNotIn("Verb", text)
+        self.assertFalse(ardour.read(f).track("Vox").muted)
+        self.assertNotIn("session-info", summary)
+
     def test_aaf_with_its_session_info_text(self):
         a = self.tmp / "Mix.aaf"
         a.write_bytes(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + bytes(56))
