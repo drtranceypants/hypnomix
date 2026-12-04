@@ -153,3 +153,51 @@ bus, programs [{name, blurb, bars}]). `--check` exits 1 if either generated file
   that bus, avoid duplicates, insert before the master limiter, enable); power off = bypass. Parameters sent with
   `plugin_set_parameter_by_index_value` by the fixed port numbers above.
 - Text floor 10.5 px, no paid product names, wiki paragraph in `hypnomix/app/wiki/articles/18-daw.html`.
+## Lua data format (generated block in hypnomix_genre.lua, between `-- BEGIN GENRE DATA` and `-- END GENRE DATA`)
+
+The block defines one global-ish local table `GENRES` (1-based array). Enums are ints, divisions are beats (quarter = 1).
+
+```lua
+-- BEGIN GENRE DATA
+local GENRES = {
+  { id = "house", name = "House", split = 110, phrase = 16, wet_cap = 0.0,   -- wet_cap 0 = no cap, else max total wet (0..1)
+    base = {
+      filter = { mode = 3, cut = 0.0, q = 0.9, lfo_bars = 0, lfo_oct = 0 },
+      drive  = { type = 0, amount = 0.18, tone = 9000, mix = 0.3 },
+      crush  = { bits = 16, div = 1, mix = 0 },
+      mod    = { type = 2, rate_bars = 2, depth = 0.3, fb = 0.25, stages = 4, mix = 0.0 },
+      trem   = { type = 0, div = 0.5, depth = 0, shape = 0 },
+      gate   = { pattern = {1,0,1,0,1,0,1,0,1,0,1,0,1,0,1,0}, div = 0.25, depth = 0, swing = 0.55, release_ms = 12 },
+      delay  = { type = 0, div = 0.75, fb = 0.35, hp = 200, lp = 3500, mix = 0.15, duck_db = 6 },
+      reverb = { type = 0, size = 0.5, decay = 1.6, predelay_ms = 30, hp = 300, lp = 6000, mix = 0.10, duck_db = 4, gate_beats = 1 },
+      pump   = { rate = 1, depth_db = 3, release = 0.6, curve = 0.6 },
+      glue   = { ratio = 2, thresh_db = -18, attack_ms = 30, release_ms = 200, mix = 1.0 },
+      width  = { amount = 1.2 },
+      tape   = { wow = 0, flutter = 0, noise = 0, crackle = 0 },
+    },
+    programs = {
+      { name = "Filter Tease", bars = 16,
+        lanes = { { mod = "filter", key = "cut", seg = { {0, 12, 0, 0, 0}, {12, 16, 0, 0.45, 2} } },
+                  { mod = "reverb", key = "mix", seg = { {12, 16, 0.10, 0.25, 1} } } },
+        ab = { every = 1, A = { {"delay", "mix", 0.22} }, B = { {"reverb", "mix", 0.18} } },   -- ab may be nil
+        events = { { type = 1, bar = 7, beat = 4, div = 1.0, fb = 0.7, length = 2, chance = 0.6 },
+                   { type = 3, bar = 0 } } },
+    },
+  },
+}
+-- END GENRE DATA
+```
+
+Enums:
+- filter.mode: lp 0, hp 1, bp 2, lphp 3. `cut` is -1..1 (lphp: <0 low-pass closing to ~200 Hz at -1, >0 high-pass opening to ~2 kHz at +1, 0 open; lp/hp/bp: -1..1 maps log 60 Hz..16 kHz).
+- drive.type: tape 0, tube 1, softclip 2, fuzz 3.
+- mod.type: chorus 0, flanger 1, phaser 2.
+- trem.type: trem 0, pan 1. trem.shape: sine 0, square (soft) 1.
+- delay.type: pingpong 0, tape 1, dub 2, spring 3, slap 4.
+- reverb.type: plate 0, hall 1, room 2, spring 3, shimmer 4, gated 5 (gate_beats used only by gated).
+- curves (5th seg field): hold 0, lin 1, exp 2, s 3, step 4, sine 5, tri 6, walk 7.
+- events.type: throw 1, tapestop 2 (fields bar, beat, beats, chance), snap 3 (field bar).
+- Division strings → beats: "1"=4, "1/2"=2, "1/4"=1, "1/4D"=1.5, "1/4T"=2/3, "1/8"=0.5, "1/8D"=0.75, "1/8T"=1/3, "1/16"=0.25, "1/16T"=1/6, "1/32"=0.125. pump.rate, trem.div, gate.div, delay.div, event div are beats.
+- seg = {from_bar, to_bar, from_value, to_value, curve}; bars are 0-based inside the program; values absolute.
+- ab entries are {module, key, value} absolute values; lanes/ab keys are any numeric key of `base` (not enums, not pattern).
+- events: bar 0-based, beat 1-based (1..4).
