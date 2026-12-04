@@ -132,10 +132,7 @@ All test data is synthetic (made by the tests or by stand-in readers). No audio 
    - That a carried AU loads with its state in the engine, and any headless export, are **unverified**.
 7. **The .ptx program is not installed**, so no real session or session-info text was made. The sidecar parser is
    tested only with text made by the tests.
-8. **Small things noticed, not changed:**
-   - `--mode stems-*` ignores `--session-info`.
-   - `session_info.read` sets `muted` when `"muted"` appears anywhere in a `STATE:` line, which would also match
-     "unmuted". Real exports were not seen, so it is unknown whether any write that.
+8. **Small things noticed:** the first two were fixed later, on this branch (see "Follow-up" below); the rest stand.
    - Carried AU names come from the record's header text, which the records cut at 11 characters (e.g.
      `RX 9 De-ess`).
    - Only the AU is carried, so the stock inserts around it drop out of the chain. They stay listed.
@@ -169,3 +166,58 @@ For each line:
   none; fader and pan automation now named as left out.
 - "How import was checked": the session-info text is tested only with text made by the tests; a carried AU's written
   settings were compared equal to the package's own, but not yet loaded in the engine.
+
+
+## Follow-up on this branch (2026-12-04): .ptx / session-info hardening
+
+Three commits, each with its tests, after the report above.
+
+| Commit | What |
+|---|---|
+| `923283c` | `session_info.read` reads a `STATE:` line word by word, so an "Unmuted" track is no longer marked muted |
+| `10c0f99` | `--session-info` is read in the stems-only modes too (it was silently dropped) |
+| `54641c8` | the MIDI region start reading is called assumed, not verified, in the code, the test and the article |
+
+1. **STATE words (Gaps 8).** The track `STATE:` line set `muted` on any line containing the string "muted", so
+   "Unmuted" matched; `solo` matched "unsoloed" the same way. Both the track line and the clip rows' `STATE` column
+   now match whole words (`_state_words`), and a track whose state says "Solo Safe" is not read as soloed. The real
+   spelling an export writes there is still unseen, so both spellings are read.
+2. **`--mode stems-*` + `--session-info` (Gaps 8).** It is applied, not refused: a stems mode builds the full import
+   first and renders the stems from it, and the stems session keeps that import's tempo and markers
+   (`_copy_tempo_and_locations`). A sidecar found automatically beside the session already reached that inner import,
+   so refusing a named one would have refused the same text. A kind with no sidecar still refuses the flag, from the
+   inner full import, with the same sentence.
+3. **The MIDI region start (report's 1B note).** Still not verified, and the claim is now worded that way.
+   - The engine's published `.ptx` import does divide a MIDI region start as `startpos * srate / 1920000.`, and
+     note positions as `pos / 960000.` into beats (`libs/ardour/import_pt.cc`, upstream `master`, read
+     2026-12-04 over the web).
+   - That does not verify the mapping. The file never labels the units of `startpos`, and the same arithmetic fits
+     a 1/1,920,000-second time and 960,000-per-beat ticks at a fixed 120 BPM: at 120 BPM the two are one number.
+   - What this branch's code actually depends on is what `hypnomix-ptdump` emits as a region `start`, and there is
+     no copy of that reader or its source on this computer. Unverifiable here.
+   - Only the tempo rescale in `add_session_info` turns on which reading is right. Under the other reading every
+     MIDI region moves by (the text's tempo / 120). Behaviour was left as it was; the comment in
+     `add_session_info`, `import_ptx.PT_TICKS_PER_SEC`, the rescale test and article 28 now say "assumed" and name
+     that consequence.
+
+Nothing else in Gaps 8 is on the .ptx/session-info side: the remaining bullets are all AU / stock-plug-in /
+no-track-strip items on the `.logicx` side, left alone.
+
+Tests, exact counts from their output:
+
+```
+HYPNOMIX_DISKCARE=off OPENBLAS_NUM_THREADS=1 PYTHONPATH=. .venv/bin/python -m unittest \
+  tests.test_session_info tests.test_import_project tests.test_import_native_format tests.test_repo_rules
+#   Ran 165 tests, OK (skipped=2)      (was 161 before these commits: +2 session-info, +2 import)
+#   per suite: test_session_info 12 OK; test_import_project 114 OK;
+#              test_import_native_format 3 OK (skipped=1); test_repo_rules 36 OK (skipped=1)
+HYPNOMIX_DISKCARE=off OPENBLAS_NUM_THREADS=1 PYTHONPATH=. .venv/bin/python -m unittest \
+  tests.test_stem_import tests.test_wiki
+#   Ran 45 tests, OK (skipped=1)       (stem_import and the article were both changed)
+```
+
+Each new test was mutation-checked: the track `STATE` tokenising, the clip `STATE` column tokenising and the
+threading of `session_info` into a stems mode were each broken on purpose, the test went red, and it went green
+again when restored. One mutation did **not** go red: an extra early `kind not in SIDECAR_KINDS` refusal inside
+`convert_stems` made no difference, because the inner full import raises the same `SystemExit` anyway, so that
+duplicate check was dropped rather than shipped untested.
