@@ -311,7 +311,7 @@
 
   /* ── Engine Link (HypnoMix Dubstep Lua DSP plugin via HX.mcp) ── */
   function sess() { return HX.S && HX.S.session; }
-  function mcpAlive() { return !!(HX.mcp && HX.mcp.ok && typeof HX.mcp.call === 'function'); }
+  function mcpAlive() { return !!(HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function'); }
 
   function busTrack(busId) {
     const s = sess();
@@ -761,8 +761,12 @@
       h('div.dj-top-left', null,
         modeSeg,
         h('span.dj-title.dub-title', null, 'Dubstep Mode'),
-        h('span', { class: 'dub-status ' + (state.connected ? 'on' : '') },
-          state.connected ? `Linked · ${PLUGIN_NAME}` : 'Ready · Start Engine to Link'),
+        h('span', {
+          class: 'dub-status ' + (state.connected ? 'on' : ''),
+          style: { cursor: state.connected ? 'default' : 'pointer' },
+          title: state.connected ? `Connected to ${PLUGIN_NAME}` : 'Click to link HypnoMix Dubstep to the live engine',
+          onclick: () => { if (!state.connected) attachToEngine(); },
+        }, state.connected ? `Linked · ${PLUGIN_NAME}` : 'Click to Link Engine'),
         h('select.dj-preset-sel', {
           id: 'dubPresetSel',
           'aria-label': 'Dubstep Preset',
@@ -904,6 +908,12 @@
     _onSwitchToDj = onSwitchToDj || null;
     startBeatLoop();
     render();
+    if (!state.connected && mcpAlive()) attachToEngine();
+  }
+
+  if (typeof HX.on === 'function') {
+    HX.on('live', () => { if (HX.djRackMode === 'dubstep' && mcpAlive() && !state.connected) attachToEngine(); });
+    HX.on('session', () => { if (HX.djRackMode === 'dubstep' && mcpAlive()) attachToEngine(); });
   }
 
   HX.dubstep = {
