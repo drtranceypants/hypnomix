@@ -631,6 +631,35 @@ class EngineReadersTest(unittest.TestCase):
             import_project.convert(mid, self.tmp / "out3", log=lambda *a: None, session_info=other)
         self.assertIn("goes with a .ptx or .aaf only", str(cm.exception))
 
+    def test_a_stems_mode_uses_the_session_info_text_too(self):
+        """A stems mode renders from the full session, so --session-info fills that one in: the stems session keeps
+        the text's tempo, meter and markers. The text is named unlike the session, so nothing is found beside it."""
+        ptx = self.ptx_session()
+        other = self.tmp / "notes.txt"
+        other.write_text(self.info_text([("Vox", "Active", []), ("Keys", "Active", [])],
+                                        markers=[("Intro", 0), ("Chorus", 4)]), encoding="utf-8")
+        self.assertIsNone(import_project.session_info_beside(ptx))
+        f, rep, summary = import_project.convert(ptx, self.tmp / "stems_out", log=lambda *a: None,
+                                                 mode="stems-wet", session_info=other)
+        p = ardour.read(f)
+        self.assertAlmostEqual(p.tempo, 100.0)
+        self.assertEqual(tuple(p.meter), (3, 4))
+        import xml.etree.ElementTree as ET
+        marks = sorted(l.get("name") for l in ET.parse(f).getroot().iter("Location")
+                       if l.get("flags") == "IsMark")
+        self.assertEqual(marks, ["Chorus", "Intro"])
+
+    def test_a_stems_mode_refuses_the_flag_for_a_kind_that_has_no_sidecar(self):
+        other = self.tmp / "notes.txt"
+        other.write_text(self.info_text([("Vox", "Active", [])]), encoding="utf-8")
+        mid = self.tmp / "x.mid"
+        mid.write_bytes(b"MThd" + bytes([0, 0, 0, 6, 0, 0, 0, 1, 0, 96])
+                        + b"MTrk" + bytes([0, 0, 0, 4, 0, 0xFF, 0x2F, 0]))
+        with self.assertRaises(SystemExit) as cm:
+            import_project.convert(mid, self.tmp / "stems_bad", log=lambda *a: None,
+                                   mode="stems-dry", session_info=other)
+        self.assertIn("goes with a .ptx or .aaf only", str(cm.exception))
+
     def test_a_failing_session_info_text_found_beside_it_changes_nothing(self):
         from hypnomix.project import session_info
         ptx = self.ptx_session()

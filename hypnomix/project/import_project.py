@@ -263,11 +263,13 @@ def read(path, kind, media, session_info=None):
 def convert(project, out, sr=None, kind=None, log=print, allow_outside=False, stems=None, mode="full",
             dry_midi_stems=None, post_loop_filler=None, session_info=None):
     """-> (the .ardour file, the report, a short summary line). `session_info`: a session-info text export to add to a
-    .ptx or .aaf (default: the one named like it beside it, when there is one)."""
+    .ptx or .aaf (default: the one named like it beside it, when there is one). In a stems mode it fills in the full
+    session the stems are rendered from, whose tempo and markers the stems session keeps."""
     from hypnomix.project import stem_import
     mode = stem_import.normalize_mode(mode)
     if mode in ("stems-dry", "stems-wet"):
-        return stem_import.convert_stems(project, out, mode=mode, sr=sr, kind=kind, log=log, allow_outside=allow_outside)
+        return stem_import.convert_stems(project, out, mode=mode, sr=sr, kind=kind, log=log,
+                                         allow_outside=allow_outside, session_info=session_info)
     project = Path(project).expanduser().resolve()
     if not project.exists():
         raise SystemExit(f"{project}: no such project")

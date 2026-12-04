@@ -1331,8 +1331,11 @@ def _write_stems_session(
     return final_ardour, final_report, summary
 
 
-def convert_stems(project, out, mode="stems-wet", sr=None, kind=None, log=print, allow_outside=False):
-    """Build a full reconstructed session temporarily, render dry or wet stems, and write a clean stems-only session."""
+def convert_stems(project, out, mode="stems-wet", sr=None, kind=None, log=print, allow_outside=False,
+                  session_info=None):
+    """Build a full reconstructed session temporarily, render dry or wet stems, and write a clean stems-only session.
+    `session_info`: a session-info text export to add to a .ptx or .aaf, as in a full import. The stems are rendered
+    from the full session it fills in, and that session's tempo and markers are carried into the stems session."""
     from hypnomix.project import import_project, importer
 
     mode = normalize_mode(mode)
@@ -1368,6 +1371,7 @@ def convert_stems(project, out, mode="stems-wet", sr=None, kind=None, log=print,
             log=log,
             allow_outside=allow_outside,
             mode="full",
+            session_info=session_info,
         )
         info = _parse_session_info(full_ardour)
         if not info["stem_tracks"]:
