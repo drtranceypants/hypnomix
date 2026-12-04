@@ -29,8 +29,12 @@ community notes on the format as a guide (no code taken). It only reads.
             looped length (u32 @0x1c, ticks from the position; 0x3fffffff = not looped);
             region gain (signed byte @0x34, dB), fade-out (u16 @0x48, ms) and fade-in (u16 @0x4c, ms);
             type 0x20 (a MIDI region or folder): the MSeq / EvSq group it plays (u32 @0x20)
-  MIDI      notes in that EvSq: 32-byte events of type 0x90: position (u32 @4, ticks + 38400, from the region's
-            start), velocity @0x0b, key @0x0c, length (u32 @0x1c); 960 ticks per quarter note
+  MIDI      notes in that EvSq: events of type 0x90, position (u32 @4, ticks + 38400, from the region's start),
+            velocity @0x0b, key @0x0c, length (u32 @0x1c); 960 ticks per quarter note. Those four offsets read
+            sensibly in every project looked at, but a note event's SIZE does not: 32 bytes in some, 80 in others,
+            and a sequence holds kinds other than notes whose sizes are unknown. The walk stops at the first kind it
+            cannot step over, so a region can come in holding only the notes before it; that is counted and the
+            report says so. Not decoded, and the thing most worth decoding next: see the note below
 
 The record walk (header, records, end) also read, without an error, the templates and demo projects that come with
 the program, saved by versions 10.0.5 to 11.0.0: structure only, no value in them was compared with anything.
@@ -45,6 +49,11 @@ Region gain, the two fades and solo come from the offsets above, each measured o
 and the S button on one track of a pair. That the gain byte is SIGNED was settled on a real 2021 project of 281
 placements, whose gain bytes fall only in 0..9 and 243..255 (-13..-1 dB) with nothing between. A loop's fade-in goes
 on its first pass and its fade-out on its last. Negative gain was not read back from a figure Logic showed.
+
+A MIDI sequence's own layout is the biggest hole left. To decode it, save a package with ONE MIDI region of two
+notes a bar apart, save another with three, and diff them (tools/logicx_abdiff.py): the stride between the note
+events is the event size, and what sits between them is the kind the walk stops at. Until then a region whose
+sequence holds such a kind comes in short, and says so.
 
 Not carried yet (the report says so): Flex Time and Flex Pitch, take folders other than the
 active comp, sends and bus routing, markers, automation, software instruments and the settings of Logic's own
@@ -124,19 +133,27 @@ def _text(b, o, n):
     return b[o:o + n].split(b"\0")[0].decode("utf-8", "replace")
 
 
-def events(data, size_of):
-    """The events of an EvSq payload, up to the 0xF1 end marker: [(offset, type)]."""
+def walk(data, size_of):
+    """The events of an EvSq payload: ([(offset, type)], where the walk stopped).
+
+    The second value is the offset of an event whose kind has no known size -- the walk cannot step over it, so
+    everything after it is unread -- or None when the walk reached the sequence's end marker or its last byte."""
     out, o = [], 0
     while o + 4 <= len(data):
         t = data[o]
         if t == 0xF1:
-            break
+            return out, None
         size = size_of(t, data, o)
         if not size:
-            break
+            return out, o
         out.append((o, t))
         o += size
-    return out
+    return out, None
+
+
+def events(data, size_of):
+    """The events of an EvSq payload, up to the 0xF1 end marker: [(offset, type)]."""
+    return walk(data, size_of)[0]
 
 
 def _evsize(t, data, o):
@@ -177,6 +194,7 @@ class Reader:
         except (OSError, plistlib.InvalidFileException, ValueError):
             self.meta = {}
         self.not_carried, self.warn = [], []
+        self.cut_seqs = 0                 # MIDI sequences whose walk stopped at an event it could not step over
         self._index = None
 
     # ---- files
@@ -465,6 +483,10 @@ class Reader:
         if off_rows:
             self.not_carried.append(f"{off_rows} placement(s) on a row that is not an audio track (or past the last "
                                     f"row): not carried")
+        if self.cut_seqs:
+            self.not_carried.append(f"{self.cut_seqs} MIDI sequence(s) hold an event this reader cannot step over (a "
+                                    f"controller, pitch bend or another kind): ONLY THE NOTES BEFORE IT were read, so "
+                                    f"those regions are missing notes -- check them against the original")
         if empty_midi:
             self.not_carried.append(f"{empty_midi} folder or MIDI region placement(s) with no notes this reader can "
                                     f"read: not carried")
@@ -500,7 +522,15 @@ class Reader:
 
     def notes(self, ev):
         out = []
-        for o, t in events(ev.data, _evsize):
+        found, stopped = walk(ev.data, _evsize)
+        if stopped is not None:
+            # A note is not the only thing a sequence holds, and the sizes of the other kinds are not all known: the
+            # walk cannot step over one it does not know, so the notes after it are unread. Counted, and said in the
+            # report, rather than passed off as the whole region. Real projects differ here: in some every note event
+            # is 32 bytes and the walk runs to the end; in others the first note is followed by something else and
+            # only that note is read.
+            self.cut_seqs += 1
+        for o, t in found:
             if t != 0x90:
                 continue
             d = ev.data
