@@ -2306,7 +2306,14 @@ button { cursor: default; }
 .strip .scale span { position: absolute; right: 0; transform: translateY(-50%); }
 .strip canvas.meter { width: 100%; height: 100%; display: block; }
 .strip .s-foot { flex: none; min-height: var(--foot-h, auto); justify-content: flex-end; padding: var(--s3); display: flex; flex-direction: column; gap: var(--s2); border-top: 1px solid var(--line); }
+.strip .s-foot-name { display: flex; align-items: center; justify-content: center; gap: 4px; min-width: 0; padding: 0 2px; font: 600 clamp(10px, var(--fs-xs), 12px)/1.2 var(--sans); color: var(--tx1); }
+.strip .s-foot-dot { width: 6px; height: 6px; border-radius: 2px; background: var(--c, var(--acc)); flex: none; }
+.strip .s-foot-name-txt { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .strip .s-foot .row { display: flex; gap: var(--s1); justify-content: center; min-width: 0; }
+.strip .s-foot-bot { align-items: center; justify-content: center; gap: 6px; }
+.strip .s-foot-bot .num-id { min-width: 14px; }
+.strip .s-foot-bot .xf-assign { flex: none; }
+.strip .s-foot-master-bot { display: flex; flex-direction: column; gap: var(--s1); }
 .strip .s-foot .val { width: 100%; min-width: 0; height: auto; min-height: clamp(16px, calc(16px * var(--chrome-scale)), 21px); line-height: 1.25; font-size: clamp(10.5px, var(--fs-xs), 13px); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .strip .peak { font: 600 clamp(10.5px, var(--fs-xs), 13px)/1.25 var(--mono); text-align: center; background: var(--m-bg); color: var(--m-lo); border-radius: var(--r1); height: auto; min-height: 16px; padding: 1px 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .strip .peak.clip { background: var(--m-hi); color: #fff; }

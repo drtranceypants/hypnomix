@@ -1094,7 +1094,9 @@
     const fw = h('div.fader-wrap', null, scale, r.fader, h('div', { style: { position: 'relative' } }, r.meter), faderScale);
     el.append(fw);
     HX.bindDrag(r.fader, () => ({ trackId: t.id, param: 'fader' }), { toPos: HX.dbToPos, fromPos: (p) => Math.round(HX.posToDb(p) * 10) / 10, get sens() { return 1 / Math.max(60, r.fader.clientHeight - 8); }, reset: 0, label: (o, v) => t.name + ' volume ' + HX.fmtDb(v) + ' dB' });
-    // foot
+    // foot: compact track name right below fader & above peak/dB, no latency pill, track # + A/B on same row
+    r.footNameTxt = h('span.s-foot-name-txt', null, t.name);
+    r.footName = h('div.s-foot-name', { title: t.name, 'data-info': t.name }, h('span.s-foot-dot'), r.footNameTxt);
     r.peak = h('div.peak', { 'data-info': 'Peak hold · click to reset', onclick: () => { t.meter.pk = -100; t.meter.pkT = 0; t.meter.pkL = -100; t.meter.pkR = -100; t.meter.pkLT = 0; t.meter.pkRT = 0; t.meter.clip = false; } }, '-∞');
     r.vol = h('span.val', { 'data-info': 'Volume (dB)' });
     HX.bindDrag(r.vol, () => ({ trackId: t.id, param: 'fader' }), { toPos: HX.dbToPos, fromPos: (p) => Math.round(HX.posToDb(p) * 10) / 10, sens: 0.004, reset: 0, label: (o, v) => t.name + ' volume ' + HX.fmtDb(v) + ' dB' });
@@ -1162,10 +1164,10 @@
         r.monPills.style.maxWidth = '100%';
       }
     }
-    if (!t.isReturn) {
-      r.latSlot = h('div.s-lat', { hidden: true, style: { display: 'none', justifyContent: 'center', minWidth: '0' } });
-    }
-    el.append(h('div.s-foot', null, r.peak, r.vol, r.latSlot || null, row, r.monPills || null, xfRow, r.delayRow || null, h('div.num-id', null, String(num))));
+    const footBot = t.isMaster
+      ? h('div.s-foot-master-bot', null, xfRow, h('div.num-id', null, String(num)))
+      : h('div.row.s-foot-bot', null, h('span.num-id', null, String(num)), xfRow);
+    el.append(h('div.s-foot', null, r.footName, r.peak, r.vol, row, r.monPills || null, r.delayRow || null, footBot));
     if (HX.streamOut && HX.streamOut.isStreamBus(t)) HX.streamOut.mountStrip(t, el, r);
     HX.watchVisible(el);
     refs[t.id] = r; sync(t);
@@ -1197,6 +1199,8 @@
     const g = HX.preview && HX.preview.target(t.id, 'fader');
     r.ghost.classList.toggle('on', g != null);
     if (g != null) r.ghost.style.top = capTop(HX.dbToPos(g));
+    if (r.footNameTxt) setTextIfChanged(r.footNameTxt, t.name || '');
+    if (r.footName) setAttrIfChanged(r.footName, 'title', t.name || '');
     setTextIfChanged(r.vol, HX.fmtDb(t.faderDb));
     HX.markHeld(r.fader, { trackId: t.id, param: 'fader' }); HX.markHeld(r.vol, { trackId: t.id, param: 'fader' });
     HX.markHeld(r.pan, { trackId: t.id, param: 'pan' });
