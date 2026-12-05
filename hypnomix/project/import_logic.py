@@ -97,7 +97,8 @@ NO_LOOP = 0x3FFFFFFF            # a placement's loop length when the region does
 GAIN_AT = 0x34                  # a placement's region gain: one signed byte of dB
 FADE_OUT_AT, FADE_IN_AT = 0x48, 0x4c    # a placement's fades: u16 milliseconds each
 MUTED, SOLOED = 0x01, 0x01
-OUT_AT, SRC_AT = 0x5c, 0x5e     # AuCO: the bus id a strip's output feeds, and the bus id arriving on it (u16 each)
+OUT_AT, SRC_AT = 0x5c, 0x5e
+SEND_RE = re.compile(rb"\x01(.)\x00\x00(.)\x00\x00\x00(....)\x40", re.S)   # one aux send in an AuCU record     # AuCO: the bus id a strip's output feeds, and the bus id arriving on it (u16 each)
 NO_ROUTE, MAIN_OUT = 0xffff, 0  # at either offset: nothing assigned, and the project's main output      # AuCO: bit 0 of @0x5a is muted, bit 0 of @0x58 is soloed
 MAX_PASSES = 256                # passes of one looped region; more are not placed (the report says so)
 MIN_PASS = 0.05                 # a looped region shorter than this (s) is placed once, not unrolled
@@ -271,6 +272,38 @@ class Reader:
                                     out=_u16(r.data, OUT_AT), src=_u16(r.data, SRC_AT))
         return out
 
+    def sends(self):
+        """Mixer strip -> [(slot byte, level in dB)] for its aux sends, loudest first.
+
+        A send is a 13-byte run in an `AuCU` record of the source strip: `01 <level> 00 00 <slot> 00 00 00
+        <word> 40`. The level is encoded EXACTLY like a fader: the word is 8.24 fixed point, so
+        `word / 2**24` is a fader position and `fader_gain` turns it into a level. Measured against the
+        figures Logic itself displayed, on the sendlevel-A/B/C and twosend-B fixtures (version 13.0):
+        -95.0, -12.0, -6.0 and -24.0 all read back within 0.01 dB.
+
+        `<level>` is the integer part of the same word, so `level == word >> 24` by construction. That is
+        used here as a validity gate, because the 13-byte run on its own is short and generic: a record
+        that fails it is not a send and is skipped. The gate also says the run is NOT 13.0-only -- it holds
+        on 19 of 19 hits in a real 2021 project saved by a much older version, which a chance match
+        would not do.
+
+        What is NOT read: which bus the send feeds. `<slot>` is the only candidate and it does not survive
+        a second project -- in the fixtures it is the destination's bus id plus one, but in that older
+        project the slots are 20, 21 and 22 while the five auxes carry bus ids 9, 10, 11, 12 and 22. The
+        `AuCO` tail (`length == base + 4 * @0x1a` words) holds no bus id in either. So sends are reported
+        and not carried: a level put on the wrong bus is silently worse than no send at all."""
+        out = {}
+        for r in self.recs:
+            if r.tag != "AuCU":
+                continue
+            for m in SEND_RE.finditer(r.data):
+                level, slot, word = m.group(1)[0], m.group(2)[0], _u32(m.group(3), 0)
+                if level != word >> 24:
+                    continue
+                db = 0.0 if word == 0 else 40 * math.log10((word / 2 ** 24) / 90.0)
+                out.setdefault(r.index, []).append((slot, round(db, 1)))
+        return {i: sorted(v, key=lambda x: -x[1]) for i, v in out.items()}   # loudest first
+
     def plugins(self):
         """Strip index -> its insert plug-ins, in insert order, each dict(name, vendor, kind, stock, preset) and, for a
         third-party AU, au=codes and state=its class-info plist bytes. A plug-in record of a strip (AuCU, the strip's
@@ -393,6 +426,7 @@ class Reader:
             self.warn.append("this package has a folder or other row before or between its audio rows: placements are "
                              "matched to rows counting every row, which was not checked on such a package; check that "
                              "each region is on the right track")
+        sends, sent = self.sends(), 0
         tracks, routing = [], {}
         for k, (kind, ch) in enumerate(rows):
             name, number = chans.get(ch, (f"Track {k + 1}", 0))
@@ -403,6 +437,13 @@ class Reader:
                 tr.update(volume=fader_gain(strip["fader"]), pan=max(-1.0, min(1.0, (strip["pan"] - 64) / 63.0)),
                           muted=strip["mute"], solo=strip["solo"])
                 routing[k] = (strip["out"], strip["src"])
+                mine = sends.get(number - 1, [])
+                if mine:
+                    sent += len(mine)
+                    levels = ", ".join(f"{db:+.1f} dB" for _, db in mine)
+                    tr["notes"].append(f"{len(mine)} aux send(s) at {levels}: NOT carried -- the level is read "
+                                       f"but which bus each one feeds is not, so nothing is sent here. Set these "
+                                       f"up by hand against the original")
                 carried_plugs, stock_notes = [], []
                 for x in plugs.get(number - 1, []):
                     got, note = carry_au(x)
@@ -529,6 +570,10 @@ class Reader:
                                     f"stack or an aux): carried as buses here ({', '.join(buses)}), each with its own "
                                     f"fader and plug-ins, so the level and the chain are where they were -- no track "
                                     f"is routed by this reader unless exactly one empty row matched it")
+        if sent:
+            self.warn.append(f"{sent} aux send(s) across the project are reported on their tracks and NOT carried: "
+                             f"their levels are read, but the bus each feeds is not decoded. Reverb and delay sent "
+                             f"this way will be MISSING here, so the song will sound drier than the original")
         if stray:
             self.warn.append(f"{stray} track(s) feed a bus that is not a track row of its own (a hardware output, or a "
                              f"bus with no row): they feed the master here, WITHOUT whatever that bus did to their "
@@ -567,7 +612,8 @@ class Reader:
         self.not_carried += [
             "MIDI controllers and per-note expression are not read from .logicx projects",
             "Flex Time and Flex Pitch, take folders other than the active comp",
-            "sends, automation, and the settings of Logic's own plug-ins and "
+            "aux sends (each one's LEVEL is read and reported on its track; which bus it feeds is not, so "
+            "no send is made here), automation, and the settings of Logic's own plug-ins and "
             "instruments (where an engine plug-in stands in for one of Logic's effects it is put in the same slot "
             "SWITCHED OFF and at its defaults, so the chain is there to dial in but nothing invented is in the mix; "
             "a Logic plug-in with no stand-in, and an instrument, are listed by name; third-party AUs installed here "
