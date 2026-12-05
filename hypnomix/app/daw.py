@@ -5087,7 +5087,8 @@ def check_rpc(raw):
             return "bad request: params must be an object"
         if m["method"] == "tools/call":
             pr = m.get("params") if isinstance(m.get("params"), dict) else {}
-            if not isinstance(pr.get("name"), str) or not re.fullmatch(r"[\w.-]{1,64}", pr["name"]):
+            # the engine's newer tools have a slash in their names (region/rename, scene/rename)
+            if not isinstance(pr.get("name"), str) or not re.fullmatch(r"\w[\w./-]{0,63}", pr["name"]):
                 return "bad request: tools/call needs the tool's name"
             if not isinstance(pr.get("arguments", {}), dict):
                 return "bad request: a tool's arguments are an object"

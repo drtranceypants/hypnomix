@@ -60,9 +60,10 @@
   const TILE = 2048, CACHE_MAX = 900, PARALLEL = 2;
   /* region_get_peaks: at most PEAK_INFLIGHT requests out at a time (the arrangement and the meters' own poll
      share the connection), each at most the engine's own cap of 40000 [min,max] pairs over all channels.
-     A reply is still checked (|value| <= 4) and asked once more when it is not. -32002 means the engine is still
+     A reply is still checked (|value| <= PEAK_MAX, +36 dBFS: a hot or clipped region with gain on it is still drawn;
+     only a garbled reply, NaN or absurd values, is refused) and asked once more when it is not. -32002 means the engine is still
      building that file's peaks (just after an import or on a session that had none): asked again shortly. */
-  const PEAK_INFLIGHT = 2, PEAK_PAIRS = 40000;
+  const PEAK_INFLIGHT = 2, PEAK_PAIRS = 40000, PEAK_MAX = 64;
   const peakQ = [];
   let peakBusy = 0;
   function getPeaks(args, pri) {
@@ -77,7 +78,7 @@
         for (let tries = 0; tries < 2; tries++) {
           try {
             res = await HX.mcp.call('region_get_peaks', job.args, { quiet: true });
-            if ((res.channels || []).every((ch) => (ch.peaks || []).every((p) => Math.abs(p[0]) <= 4 && Math.abs(p[1]) <= 4))) { err = null; break; }
+            if ((res.channels || []).every((ch) => (ch.peaks || []).every((p) => Math.abs(p[0]) <= PEAK_MAX && Math.abs(p[1]) <= PEAK_MAX))) { err = null; break; }
             err = new Error('peaks out of range'); res = null;
           } catch (e) { err = e; break; }
         }
@@ -160,7 +161,28 @@
   const coarse = [];
   let coarseBusy = 0;
   HX.loadClipPeaks = (c) => loadClip(c);   // take lanes (js/takes.js)
-  function loadClip(c) { if (c.real && !c.temp && c.kind === 'audio') { coarse.push(c); pumpCoarse(); } else loadNotes(c); }
+  function loadClip(c) { if (c.real && !c.temp && c.kind === 'audio') { infoQ.push(c); pumpInfo(); coarse.push(c); pumpCoarse(); } else loadNotes(c); }
+  /* a region's gain and fades are read on their own queue (region_get_info is small), ahead of its waveform: on a big
+     session the peaks take a minute or more, and until a clip's info is read it shows 0 dB and 64-sample fades.
+     A clip that is selected meanwhile is read at once. */
+  const infoQ = [];
+  let infoBusy = 0;
+  function readInfoOnce(c) {
+    if (!c._infoP) c._infoP = readGain(c).finally(() => { c._infoP = null; });
+    return c._infoP;
+  }
+  function pumpInfo() {
+    while (infoBusy < 4 && infoQ.length) {
+      const c = infoQ.shift();
+      if (c.gainKnown || !HX.findClip(c.id)) continue;
+      infoBusy++;
+      readInfoOnce(c).catch(() => {}).finally(() => { infoBusy--; pumpInfo(); });
+    }
+  }
+  HX.on('select', () => {
+    const c = S.ui && S.ui.clipId && findC(S.ui.clipId);
+    if (c && c.real && !c.temp && c.kind === 'audio' && !c.gainKnown && HX.mcp.connected) readInfoOnce(c).catch(() => {});
+  });
 
   /* ── MIDI notes ──
      track_get_regions says where a MIDI region is, not what is in it: its notes are read afterwards (midi_note_list),
@@ -252,7 +274,7 @@
   }
   HX.readRegionInfo = readGain;
   async function fillCoarse(c) {
-    if (!c.gainKnown) await readGain(c);
+    if (!c.gainKnown) await readInfoOnce(c);
     const sppB = spb() / (c.pres || HX.PEAK_RES), n = c.peaks.length, g = HX.dbToGain(c.gainDb || 0) || 1;
     const CH = Math.floor(PEAK_PAIRS / Math.max(1, c.nch || 2));   // points per request: the engine's cap over all channels
     const out = new Float32Array(n);
@@ -282,7 +304,7 @@
   /* after loadFromEngine: fetch every region's gain and coarse peaks in the background */
   let keep = null;                          // id → clip of the session before, when it is read again for new tracks
   HX.on('session', () => {
-    if (!keep) { P.clear(); coarse.length = 0; noteQ.length = 0; }
+    if (!keep) { P.clear(); coarse.length = 0; infoQ.length = 0; noteQ.length = 0; }
     if (!HX.mcp.connected) { keep = null; return; }
     HX.allTracks().forEach((t) => t.clips.forEach((c) => {
       const o = keep && keep.get(c.id);
@@ -637,25 +659,34 @@
       return best;
     } catch (_) { return null; }
   }
-  async function sendCarveActions(trackId, actions, a, b, skipIds) {
+  /* an op that makes more than one engine step (a paste that carves the clips under it, a range carve, a loop unrolled)
+     records each step's name on the op as it goes (op.engineSteps); HX.engineUndo then takes back (or redoes) every
+     one of them, each checked against its own name, so the whole edit is one undo */
+  const STEP_NAME = { region_copy_to_sample: 'copy region', region_resize_samples: 'resize region', region_move_to_sample: 'move region', region_split: 'split region', region_remove: 'remove region' };
+  async function stepCall(op, tool, args) {
+    const r = await HX.mcp.call(tool, args);
+    if (op) (op.engineSteps = op.engineSteps || []).push(STEP_NAME[tool] || null);
+    return r;
+  }
+  async function sendCarveActions(trackId, actions, a, b, skipIds, op) {
     if (!HX.mcp.connected || !actions || !actions.length) return null;
     let last = null;
     for (const act of actions) {
       if (!act.real || (skipIds && skipIds.has(act.clipId))) continue;
       if (act.kind === 'remove') {
-        last = await HX.mcp.call('region_remove', { region_id: act.clipId });
+        last = await stepCall(op, 'region_remove', { region_id: act.clipId });
       } else if (act.kind === 'trimR') {
-        last = await HX.mcp.call('region_resize_samples', { regionId: act.clipId, startSample: b2s(act.start), endSample: b2s(a) });
+        last = await stepCall(op, 'region_resize_samples', { regionId: act.clipId, startSample: b2s(act.start), endSample: b2s(a) });
       } else if (act.kind === 'trimL') {
-        last = await HX.mcp.call('region_resize_samples', { regionId: act.clipId, startSample: b2s(b), endSample: b2s(act.end) });
+        last = await stepCall(op, 'region_resize_samples', { regionId: act.clipId, startSample: b2s(b), endSample: b2s(act.end) });
       } else if (act.kind === 'split') {
         const beforeSet = new Set(skipIds ? [...skipIds] : []);
         beforeSet.add(act.clipId);
-        const rSplit = await HX.mcp.call('region_split', { regionId: act.clipId, sample: b2s(a) });
+        const rSplit = await stepCall(op, 'region_split', { regionId: act.clipId, sample: b2s(a) });
         let rightId = (rSplit && (rSplit.rightRegionId || rSplit.right_region_id || (Array.isArray(rSplit.regions) && rSplit.regions[1] && (rSplit.regions[1].regionId || rSplit.regions[1].id)))) || null;
         if (!rightId) rightId = await findRegionAtSample(trackId, b2s(a), beforeSet);
         if (rightId) {
-          last = await HX.mcp.call('region_resize_samples', { regionId: rightId, startSample: b2s(b), endSample: b2s(act.end) });
+          last = await stepCall(op, 'region_resize_samples', { regionId: rightId, startSample: b2s(b), endSample: b2s(act.end) });
         }
       }
     }
@@ -683,7 +714,8 @@
         HX.log('mock', 'region_range_carve ' + JSON.stringify({ trackId: op.trackId, start: b2s(v.start), end: b2s(v.end), actions: v.actions.length }));
         return null;
       }
-      return sendCarveActions(op.trackId, v.actions, v.start, v.end);
+      op.engineSteps = [];
+      return sendCarveActions(op.trackId, v.actions, v.start, v.end, null, op);
     },
     tracks: (op) => [op.trackId],
   };
@@ -744,25 +776,26 @@
       /* Copy source region FIRST while sourceRegionId is guaranteed intact (even if pasting on top of source clip!) */
       const args = { regionId: v.sourceRegionId, sample: b2s(v.start) };
       if (targetId) args.trackId = targetId;
-      let res = await HX.mcp.call('region_copy_to_sample', args);
+      op.engineSteps = [];
+      let res = await stepCall(op, 'region_copy_to_sample', args);
       let newId = (res && (res.regionId || res.region_id || res.id)) || null;
       if (!newId && (isSlice || hasCarve)) {
         newId = await findRegionAtSample(targetId, b2s(v.start), beforeIds);
       }
       if (isSlice && newId) {
         const tl = v.trimLeft || 0;
-        await HX.mcp.call('region_resize_samples', {
+        await stepCall(op, 'region_resize_samples', {
           regionId: newId,
           startSample: b2s(v.start + tl),
           endSample: b2s(v.start + tl + v.clip.len),
         });
         if (tl > EPS) {
-          res = await HX.mcp.call('region_move_to_sample', { regionId: newId, sample: b2s(v.start) });
+          res = await stepCall(op, 'region_move_to_sample', { regionId: newId, sample: b2s(v.start) });
         }
       }
       if (hasCarve) {
         const skip = newId ? new Set([newId]) : new Set();
-        await sendCarveActions(targetId, v.carveActions, v.start, v.start + v.clip.len, skip);
+        await sendCarveActions(targetId, v.carveActions, v.start, v.start + v.clip.len, skip, op);
       }
       return res;
     },
@@ -776,6 +809,14 @@
     for (let i = 1; i < (prev.repeats || 1); i++) want.push(b2s((prev.start || 0) + (prev.baseLen || 0) * i));
     return ((rg && rg.regions) || []).filter((g) => g.regionId !== op.key && want.some((w) => Math.abs(Number(g.startSample) - w) <= tol)).map((g) => g.regionId);
   }
+  /* a clip's name: the engine's region/rename (one undo step, "rename region"), so it is saved with the session */
+  H.regionRename = {
+    undo: 'rename region',
+    get: (op) => { const c = findC(op.key); return c ? c.name : undefined; },
+    apply(op, v) { const c = findC(op.key); if (c && typeof v === 'string' && v) { c.name = v; if (HX.arrange) HX.arrange.dirty = true; } },
+    call: (op, v) => (typeof v === 'string' && v ? { tool: 'region/rename', args: { region_id: op.key, name: v } } : null),
+    tracks: (op) => [op.trackId],
+  };
   H.regionLoop = {
     /* one engine step per copy made (Loop) or removed (Unloop) */
     undo: (op, v) => (v && v.loop
@@ -808,7 +849,8 @@
         const c0 = findC(op.key);
         if (c0 && !c0.real) { HX.log('err', 'region_remove skipped: mock clip'); return null; }
         let last = null;
-        for (const id of await loopCopyIds(op, prev)) last = await HX.mcp.call('region_remove', { region_id: id });
+        op.engineSteps = [];
+        for (const id of await loopCopyIds(op, prev)) last = await stepCall(op, 'region_remove', { region_id: id });
         return last;
       }
       if (!v || !v.loop || !(v.repeats > 1)) return null;
@@ -819,9 +861,10 @@
       }
       if (c && !c.real) { HX.log('err', 'region_copy_to_sample skipped: mock clip'); return null; }
       let last = null;
+      op.engineSteps = [];
       for (let i = 1; i < v.repeats; i++) {
         const at = (v.start || 0) + (v.baseLen || 0) * i;
-        last = await HX.mcp.call('region_copy_to_sample', { regionId: op.key, sample: b2s(at), trackId: op.trackId });
+        last = await stepCall(op, 'region_copy_to_sample', { regionId: op.key, sample: b2s(at), trackId: op.trackId });
       }
       return last;
     },
@@ -1354,25 +1397,28 @@
     const seq = dir === 'undo' ? [...eops].reverse() : eops;
     const tool = dir === 'undo' ? 'session_undo' : 'session_redo', back = dir === 'undo' ? 'session_redo' : 'session_undo';
     let done = 0, bad = null;
+    /* one engine step per op, or the steps it recorded when it was sent (op.engineSteps: a paste that carved, ...) */
+    const steps = [];
     for (const o of seq) {
       const h = H[o.param];
-      /* an op the engine keeps as several steps names them all, last step first (e.g. a new region and its notes) */
+      /* an op the engine keeps as several steps names them all, last step first (h.undo as an array: a new region and its
+         notes); an op that recorded its steps as it sent them (op.engineSteps, in send order) uses those instead */
       const w = typeof h.undo === 'function' ? h.undo(o, o.after) : h.undo;
-      const names = Array.isArray(w) ? (dir === 'undo' ? w : [...w].reverse()) : [w];
-      for (const want of names) {
-        let r;
-        try { r = await HX.mcp.call(tool, { count: 1 }); } catch (e) { bad = e.message; break; }
-        const moved = dir === 'undo' ? r.undoDepthAfter < r.undoDepthBefore : r.redoDepthAfter < r.redoDepthBefore;
-        const name = dir === 'undo' ? r.nextRedo : r.nextUndo;
-        if (!moved) { bad = 'the engine has nothing to ' + (dir === 'undo' ? 'undo' : 'redo'); break; }
-        if (want && String(name).toLowerCase() !== want) {
-          await HX.mcp.call(back, { count: 1 }).catch(() => {});
-          bad = 'the engine’s last step is “' + name + '”, not this edit';
-          break;
-        }
-        done++;
+      const lastFirst = Array.isArray(o.engineSteps) ? [...o.engineSteps].reverse() : (Array.isArray(w) ? w : [w]);
+      (dir === 'undo' ? lastFirst : [...lastFirst].reverse()).forEach((n) => steps.push(n));
+    }
+    for (const want of steps) {
+      let r;
+      try { r = await HX.mcp.call(tool, { count: 1 }); } catch (e) { bad = e.message; break; }
+      const moved = dir === 'undo' ? r.undoDepthAfter < r.undoDepthBefore : r.redoDepthAfter < r.redoDepthBefore;
+      const name = dir === 'undo' ? r.nextRedo : r.nextUndo;
+      if (!moved) { bad = 'the engine has nothing to ' + (dir === 'undo' ? 'undo' : 'redo'); break; }
+      if (want && String(name).toLowerCase() !== want) {
+        await HX.mcp.call(back, { count: 1 }).catch(() => {});
+        bad = 'the engine’s last step is “' + name + '”, not this edit';
+        break;
       }
-      if (bad) break;
+      done++;
     }
     if (bad && done) await HX.mcp.call(back, { count: done }).catch(() => {});
     /* an older engine does not report fades: the view puts the undone (or redone) lengths back itself

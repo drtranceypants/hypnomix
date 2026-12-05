@@ -2548,7 +2548,7 @@
         { header: ts ? ('Selection · ' + (ts.end - ts.start).toFixed(2).replace(/\.00$/, '') + ' beats') : (multi ? (found.length + ' Clips Selected') : c.name) },
         { label: ts ? 'Cut Selection' : (multi ? ('Cut ' + found.length + ' Clips') : 'Cut'), kbd: '⌘X', run: () => HX.cutClip && HX.cutClip(ts || multi ? null : c.id) },
         { label: ts ? 'Copy Selection' : (multi ? ('Copy ' + found.length + ' Clips') : 'Copy'), kbd: '⌘C', run: () => HX.copyClip && HX.copyClip(ts || multi ? null : c.id) },
-        hasClipboard && { label: ts ? 'Paste Over Selection' : 'Paste at Playhead', kbd: '⌘V', run: () => HX.pasteClip && HX.pasteClip(row.t.id) },
+        hasClipboard && { label: ts ? 'Paste Over Selection' : (typeof S.ui.insertBeat === 'number' ? 'Paste at Insert Marker' : 'Paste at Playhead'), kbd: '⌘V', run: () => HX.pasteClip && HX.pasteClip(row.t.id) },   // where HX.pasteClip puts it
         { label: ts ? 'Duplicate Selection' : (multi ? ('Duplicate ' + found.length + ' Clips') : 'Duplicate'), kbd: '⌘D', run: () => HX.duplicateClip && HX.duplicateClip(ts || multi ? null : c.id) },
         { label: ts ? 'Delete Selection' : (multi ? ('Delete ' + found.length + ' Clips') : 'Delete'), kbd: '⌫', danger: true, run: () => {
           if (ts && HX.deleteTimeSelection && HX.deleteTimeSelection()) return;
@@ -2574,10 +2574,7 @@
           const ops = found.map((f) => ({ trackId: f.track.id, param: 'regionMute', key: f.clip.id, before: !!f.clip.muted, after: nextMute }));
           HX.commit((nextMute ? 'Mute ' : 'Unmute ') + (multi ? found.length + ' clips' : c.name), ops);
         } },
-        !multi && { label: 'Rename Clip…', run: () => {
-          const next = typeof prompt === 'function' ? prompt('Rename clip:', c.name) : null;
-          if (next && next.trim()) { c.name = next.trim(); A.dirty = true; HX.emit('session-light'); }
-        } },
+        !multi && { label: 'Rename Clip…', run: () => HX.renameClip && HX.renameClip(c.id) },
         !multi && { label: 'Show Clip in Bottom Bar', run: () => {
           const app = HX.$('#app');
           if (app && app.classList.contains('bottom-min') && HX.toggleBottom) HX.toggleBottom();
@@ -2807,7 +2804,8 @@
     const head = hh > 26 ? 12 : 0, by = y0 + head, bh = hh - head;
     let zone = (head > 0 && y >= by) ? 'select' : 'move';
     const audio = c.kind === 'audio', wide = x1 - x0 > 16;
-    const fadeHit = A.fades.hitTest(c, x, y, { x0, x1, by, bh, zoom: z });
+    /* the outermost 2 px of each edge always trim, over the whole height (the fade handle sits just inside it) */
+    const fadeHit = (wide && (x - x0 <= 2 || x1 - x <= 2)) ? null : A.fades.hitTest(c, x, y, { x0, x1, by, bh, zoom: z });
     if (fadeHit) zone = fadeHit;
     else if (wide && x - x0 <= 5) zone = 'trimL';
     else if (wide && x1 - x <= 5) zone = 'trimR';
@@ -2976,6 +2974,18 @@
     HX.emit('bottom');
     A.dirty = true;
     HX.toast('Inserted ' + len.toFixed(1).replace(/\.0$/, '') + '-beat MIDI clip on ' + t.name);
+    return true;
+  };
+  /* Rename Clip: the engine's region keeps the name (saved with the session, one undo step); an engine without
+     region/rename is told so instead of the name changing only on this page */
+  HX.renameClip = function (clipId, name) {
+    const f = HX.findClip && HX.findClip(clipId || S.ui.clipId);
+    if (!f) { HX.toast('Select a clip to rename'); return false; }
+    const c = f.clip;
+    const next = name != null ? String(name) : (typeof prompt === 'function' ? prompt('Rename clip:', c.name) : null);
+    if (!next || !next.trim() || next.trim() === c.name) return false;
+    if (HX.mcp.connected && c.real && !HX.mcp.has('region/rename')) { HX.toast('This engine can’t rename clips (it needs region/rename): update the DAW engine', 4200); return false; }
+    HX.commit('Rename ' + c.name + ' to ' + next.trim(), [{ trackId: f.track.id, param: 'regionRename', key: c.id, before: c.name, after: next.trim() }]);
     return true;
   };
   HX.cropClip = function (clipId) {
