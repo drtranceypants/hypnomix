@@ -95,3 +95,10 @@
 .sc-row select { max-width: 140px; background: var(--bg2); color: var(--tx0); border: 1px solid var(--line); border-radius: 3px; font: inherit; }
 .sc-sw { color: var(--tx3); }
 .sc-sw.on { color: var(--acc); }
+@container (max-width: 96px) {
+  .strip .grp-menu.in-strip { padding: 0 2px; font-size: 9.5px; }
+  .strip.strip-group:hover .grp-menu.in-strip,
+  .strip.is-group:hover .grp-menu.in-strip,
+  .strip.strip-group .s-name:hover .grp-menu.in-strip,
+  .strip.is-group .s-name:hover .grp-menu.in-strip { margin-right: 0; }
+}
