@@ -536,6 +536,44 @@ class TestDawSettings(unittest.TestCase):
         self.assertIn("osc:start:440", res["toneEvents"])
         self.assertIn("osc:stop", res["toneEvents"])
 
+    def test_device_switches_live_only_when_the_engine_can(self) -> None:
+        res = _run_node(
+            _HARNESS.replace("__JS_DIR__", json.dumps(str(JS_DIR)))
+            + r"""
+            (async () => {
+              const out = {};
+              // an engine without audio_set_device: a device choice waits for Apply & Restart
+              HX.settings.open('audio');
+              await new Promise((r) => setTimeout(r, 15));
+              const sel = HX.$('#stOutputDev');
+              sel.value = 'External Headphones'; sel.dispatch('change');
+              await new Promise((r) => setTimeout(r, 10));
+              out.oldPostsAfterPick = apiCalls.post.filter((p) => p.url === '/api/daw/audio').length;
+              out.oldRestartNeeded = HX.settings.isAudioRestartNeeded();
+              HX.settings.close();
+
+              // an engine with audio_set_device: the choice is switched at once, live, never with a restart
+              HX.mcp.tools.push('audio_set_device');
+              HX.settings.open('audio');
+              await new Promise((r) => setTimeout(r, 15));
+              const sel2 = HX.$('#stOutputDev');
+              sel2.value = 'External Headphones'; sel2.dispatch('change');
+              await new Promise((r) => setTimeout(r, 15));
+              const posts = apiCalls.post.filter((p) => p.url === '/api/daw/audio');
+              out.newPost = posts[posts.length - 1].body;
+              out.newRestartNeeded = HX.settings.isAudioRestartNeeded();
+              HX.settings.close();
+              console.log(JSON.stringify(out));
+            })();
+            """
+        )
+        self.assertEqual(res["oldPostsAfterPick"], 0)
+        self.assertTrue(res["oldRestartNeeded"])
+        self.assertIs(res["newPost"]["live_swap"], True)
+        self.assertIs(res["newPost"]["restart"], False)
+        self.assertEqual(res["newPost"]["audio"]["output_device"], "External Headphones")
+        self.assertFalse(res["newRestartNeeded"])
+
     def test_search_filter_and_module_integrations(self) -> None:
         res = _run_node(
             _HARNESS.replace("__JS_DIR__", json.dumps(str(JS_DIR)))

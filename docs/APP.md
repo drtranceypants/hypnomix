@@ -197,6 +197,17 @@ loopback driver can be first and never answer), and an input device makes macOS 
 answers the microphone question. To record, give an input device in `"args"`. `/api/daw/state` reports the `backend`
 the engine runs on.
 
+**Switching the audio device while the engine runs.** In Preferences → Audio (`daw/js/settings.js`), when the engine
+has `audio_set_device` (engine 0.5.0+; the page asks `HX.mcp.has('audio_set_device')`), picking an input or output
+device is applied at once and a sample-rate or buffer change gets **Apply Live**: `POST /api/daw/audio` with
+`"live_swap": true` calls `audio_set_device {output_device, input_device, sample_rate, buffer_size}` (`audio_live_swap`
+in `daw.py`; "Default" output resolved as at start, through the CoreAudio Bluetooth bridge; "Default" input is
+"None"), with no restart and nothing unsaved lost; the reply says `swapped_live`. Only the driver (backend) needs
+**Apply & Restart Engine**. With an older engine (0.4.0) every audio change keeps that restart (asking Save / Don't save /
+Cancel first when there is unsaved work), and a `live_swap` request without `restart` says why instead of restarting.
+Restart and a live switch both forget a device an earlier missing-device fallback picked. `audio_get_device` and
+`audio_set_device` never mark the session unsaved.
+
 The engine is started in a minimal environment (the app's own keys, tokens and passwords are not passed on, because
 the engine loads other people's plug-ins in its own process; `HYPNOMIX_*` is) with the session's folder as its working
 folder, and the session and snapshot names go after `--`, so a name can never be read as an option (a new session's name

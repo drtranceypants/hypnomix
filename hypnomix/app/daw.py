@@ -1377,6 +1377,7 @@ def is_engine(url, timeout=1.5):
 # (scene_list is the engine's scene/list: _events() turns a / in a tool name into _ before it looks here.)
 READ_ONLY_TOOLS = frozenset("""
     hello_world session_get_info session_list_snapshots session_quick_snapshot session_autosave session_export_mix export_status
+    audio_get_device audio_set_device
     meters_get markers_list midi_note_get_json midi_note_list plugin_get_description plugin_list_available
     region_get_info region_get_peaks region_get_warp track_get_fader track_get_info track_get_regions tracks_list
     transport_get_state transport_play transport_stop transport_goto_start transport_goto_end transport_locate_bbt
@@ -1906,7 +1907,10 @@ class Engine:
         _clear_m4l_pause()
         with self._transition():
             self._stop()
-            self.dummy, self.notice = False, ""        # Restart tries the audio device again
+            self.dummy, self.notice = False, ""        # Restart tries the chosen audio device again,
+            self._device_fallback_tried = False        # not the one an earlier missing-device fallback picked
+            self._override_output_device = None
+            self._override_input_device = None
             sess = last_session() if (self.session is None and self.new is None) else None
             spawned = self._spawn(session=sess)
         return self._await(spawned, True)
@@ -4011,6 +4015,62 @@ def arranger_post(body):
     )
 
 
+AUDIO_SWAP_TOOL = "audio_set_device"
+
+
+def audio_live_swap(audio_cfg):
+    """Switch the running engine's audio devices, sample rate and buffer without a restart (engine 0.5.0+:
+    audio_set_device {output_device, input_device, sample_rate, buffer_size}). Only for an engine this app started
+    (never an attached window). The output is resolved as at start: "Default" is the Mac's default output, and a
+    Bluetooth one goes through the CoreAudio bridge; "Default"/"None" input is "None". Returns (swapped, error,
+    missing): missing True when the engine has no such tool (the caller restarts instead, or says so)."""
+    if not (ENGINE.mode == "engine" and ENGINE.state == "running" and ENGINE.connected()):
+        return False, "", True
+    try:
+        names = {t.get("name") for t in (ENGINE.tools() or []) if isinstance(t, dict)}
+    except Exception:
+        names = set()
+    if AUDIO_SWAP_TOOL not in names:
+        return False, "", True
+    cfg = audio_cfg if isinstance(audio_cfg, dict) else {}
+    args = {}
+    out_dev = str(cfg.get("output_device") or "").strip()
+    if out_dev.lower() in ("", "default"):
+        out_dev = str(default_output() or "").strip()
+    if out_dev:
+        if sys.platform == "darwin":
+            try:
+                out_dev = daw_audio.ensure_coreaudio_output_bridge(out_dev) or out_dev
+            except Exception:
+                pass
+        args["output_device"] = out_dev
+    in_dev = str(cfg.get("input_device") or "").strip()
+    args["input_device"] = "None" if in_dev.lower() in ("", "default", "none") else in_dev
+    try:
+        if cfg.get("sample_rate"):
+            args["sample_rate"] = int(cfg["sample_rate"])
+        if cfg.get("buffer_size"):
+            args["buffer_size"] = int(cfg["buffer_size"])
+    except (TypeError, ValueError):
+        pass
+    try:
+        res = ENGINE.call("tools/call", {"name": AUDIO_SWAP_TOOL, "arguments": args}, timeout=25) or {}
+    except Exception as e:
+        return False, str(e) or "the engine did not answer the device switch", False
+    if res.get("isError"):
+        txt = _tool_text(res)
+        if _NO_TOOL.search(txt or ""):
+            return False, "", True
+        return False, txt or "the engine refused the audio device", False
+    with ENGINE.lock:
+        ENGINE._device_fallback_tried = False          # the chosen device is the one in use now: no fallback override
+        ENGINE._override_output_device = None
+        ENGINE._override_input_device = None
+        if ENGINE.notice and "automatically switched" in ENGINE.notice:
+            ENGINE.notice = ""
+    return True, "", False
+
+
 def handle_post(path, body):
     """The POST routes (the server has checked the page's token); each field is checked before the engine is touched."""
     if path in ("/api/daw/start", "/api/daw/engine/start"):
@@ -4170,7 +4230,15 @@ def handle_post(path, body):
             patch["audio"] = adj_audio
         daw_audio.save_studio_settings(patch)
         restarted = False
+        swapped_live = False
         engine_error = ""
+        if body.get("live_swap") is True and isinstance(patch.get("audio"), dict):
+            swapped_live, engine_error, missing = audio_live_swap(daw_audio.load_studio_settings().get("audio", {}))
+            if missing and body.get("restart") is not True:
+                engine_error = ("this engine cannot switch the audio device while it runs (it has no audio_set_device): "
+                                "use Apply & Restart Engine")
+            elif not missing:
+                body = dict(body, restart=False)       # switched (or the engine refused the device): never restart as well
         if body.get("restart") is True and ENGINE.state in ("running", "failed"):
             guard = _unsaved(body)
             if guard is not None:
@@ -4188,6 +4256,7 @@ def handle_post(path, body):
             "ok": not bool(engine_error),
             "state": st,
             "restarted": restarted,
+            "swapped_live": swapped_live,
             "adjustments": adjustments,
             "engine_error": engine_error,
         }
