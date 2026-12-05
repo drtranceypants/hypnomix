@@ -213,9 +213,10 @@ function listHTML() {
     h += sectionHTML('with', 'Fixes you can hear first', fixes.filter(hasPrev));
     h += sectionHTML('without', 'Fixes with no before / after clip yet', fixes.filter(f => !hasPrev(f)));
     h += sectionHTML('ask', 'Questions for you', shown.filter(f => f.applies === 'answer'));
-    if (!shown.length && flow.length) h += '<p class="note" id="rvnone">Nothing here matches this filter. Choose All to see every finding.</p>';
+    if (!shown.length && flow.length) h += `<p class="note" id="rvnone">${handShown.length ? `Nothing in the approve / skip list matches this filter. The ${handShown.length} that match${handShown.length === 1 ? 'es' : ''} ${handShown.length === 1 ? 'is' : 'are'} in “By hand in your DAW” below.`
+      : F.status === 'all' ? 'Nothing here matches this tool. Choose “all tools” to see every finding.' : 'Nothing here matches this filter. Choose All to see every finding.'}</p>`;
   }
-  h += handHTML(handShown, hand.length);
+  h += handHTML(handShown, hand.length, F.status !== 'hand' && !shown.length && handShown.length > 0);   // the only matches are by hand: the box opens on them
   h += ovc ? batchHTML(ovc) : '';
   return h || '<p class="note">No findings.</p>';
 }
@@ -248,11 +249,11 @@ function batchHTML(ovc) {                                                // the 
   const lg = lazyGroup('batch', ovc.ov.budget.batch.map(findingOf).filter(Boolean), false, false);
   return html.replace(/<\/details>\s*$/, `<div role="list" id="gl-batch" aria-label="Low priority findings">${lg.list.slice(0, lg.built).map(cardHTML).join('')}</div>${moreHTML('batch')}</details>`);
 }
-function handHTML(list, total) {
+function handHTML(list, total, onlyHere) {
   if (!total) return '';
   const R = S.review;
   const marked = R.findings.filter(f => byHand(f) && dOf(f) === 'approve').length;
-  const open = S.rv.filter.status === 'hand' || S.rv.handOpen;
+  const open = S.rv.filter.status === 'hand' || S.rv.handOpen || !!onlyHere;
   return `<details class="byhand" id="byhand"${open ? ' open' : ''}><summary>By hand in your DAW (${total})<span class="note" id="handmarked">${marked ? ' · ' + marked + ' marked for the list' : ''}</span></summary>
     <p class="note">HypnoMix cannot make these changes itself, even if you approve them. They are outside the approve / skip flow above: the handoff list is a checklist in your DAW's words with a marker at each spot.</p>
     <div class="row"><button type="button" data-handoff="${esc(R.dir)}">Make the handoff list</button></div>
@@ -505,9 +506,10 @@ function batchDecide(ids, d, note, via) {
 }
 function setAmount(id, v) {
   const R = S.review, prev = R.decisions[id], d = (prev && prev.decision) || 'approve';
+  if (d === 'skip') { patchMany([id]); return Promise.resolve(); }      // a skipped fix has no amount (its slider is off): Approve it first
   R.decisions[id] = Object.assign({}, prev || {}, {decision: d, amount: v});
   patchMany([id]);
-  announce(`Amount ${v}%: ${spot(id)}.`);
+  announce(prev && prev.decision ? `Amount ${v}%: ${spot(id)}.` : `Approved at ${v}%: ${spot(id)}.`);   // an undecided fix is approved by its slider: said, never silent
   return queue(() => post('/api/decide', {dir: R.dir, id, decision: d, amount: v, note: (prev && prev.note) || ''})).then(r => mergeEntry(id, r.entry), err => {
     if (prev) R.decisions[id] = prev; else delete R.decisions[id]; patchMany([id]); fail(err);
   });
@@ -560,11 +562,13 @@ function modal(title, bodyHTML, okLabel) {
     (ov.querySelector('[data-cancel]') || btns()[0]).focus();
   });
 }
-const LEFT_OUT = {taste: 'taste calls (tuning, harmony balance, motion, colour, borrowed moves, variations)', tidy: 'tidy steps (reordering, removing or merging tracks)', name: 'track-name questions', protected: 'on protected tracks', by_hand: 'by-hand items'};
+const LEFT_OUT = {taste: ['taste call', 'taste calls', ' (tuning, harmony balance, motion, colour, borrowed moves, variations)'], tidy: ['tidy step', 'tidy steps', ' (reordering, removing or merging tracks)'],
+  name: ['track-name question', 'track-name questions', ''], protected: ['on protected tracks', 'on protected tracks', ''], by_hand: ['by-hand item', 'by-hand items', '']};
+const leftOut = (k, n) => { const w = LEFT_OUT[k]; return w ? `${n} ${n === 1 ? w[0] : w[1]}${w[2]}` : `${n} ${k}`; };
 async function approveAllLow() {
   const R = S.review;
   const r = await post('/api/decide-low', {dir: R.dir, dry_run: true});
-  const left = Object.keys(r.left_out || {}).filter(k => r.left_out[k]).map(k => `${r.left_out[k]} ${LEFT_OUT[k] || k}`);
+  const left = Object.keys(r.left_out || {}).filter(k => r.left_out[k]).map(k => leftOut(k, r.left_out[k]));
   const out = left.length ? `<p class="note">Left out, and still for you to decide one at a time: ${esc(left.join('; '))}.</p>` : '';
   if (!r.n) { await modal('Nothing to approve in bulk', `<p>No undecided low-severity fix is safe to approve without a look.</p>${out}`, ''); return; }
   const ok = await modal(`Approve these ${r.n} low-severity fixes?`, `<p><b>${r.n}</b> fix${r.n === 1 ? '' : 'es'}: <b>${r.with_preview}</b> ${r.with_preview === 1 ? 'has' : 'have'} a before / after clip, <b>${r.heard}</b> ${r.heard === 1 ? 'was' : 'were'} played. Nothing is recorded until you confirm, and nothing is applied by this.</p>${out}${listRows(r.items)}`, `Approve these ${r.n}`);
@@ -574,13 +578,13 @@ async function approveAllLow() {
   Object.keys(rec.entries || {}).forEach(id => { R.decisions[id] = rec.entries[id]; });
   patchMany(rec.ids || []);
   announce(`Approved ${(rec.ids || []).length} low-severity fixes.`);
-  if ((rec.refused || []).length) showMsg(`${rec.refused.length} item(s) were left out because they are no longer allowed in a bulk approve.`);
+  if ((rec.refused || []).length) showMsg(`${rec.refused.length} item(s) were left out because they are no longer allowed in a bulk approve.`, 'hint');
 }
 async function decideLike(id, d) {
   const R = S.review;
   const r = await post('/api/decide-like', {dir: R.dir, id, decision: d, dry_run: true});
   const verb = d === 'approve' ? 'Approve' : 'Skip';
-  if (!r.n) { showMsg('Nothing else is like this one.'); return; }
+  if (!r.n) { showMsg('Nothing else is like this one.', 'hint'); return; }
   const amt = (R.decisions[id] || {}).amount;
   const others = r.includes_example ? r.n - 1 : r.n;              // the button says "the N like this": the others, so the box counts them the same way
   const ok = await modal(r.includes_example && others ? `${verb} this one and the ${others} like it?` : `${verb} these ${r.n} like this?`, `<p><b>${r.n}</b> finding${r.n === 1 ? '' : 's'} (${r.includes_example ? 'this one and the undecided ones like it' : 'the undecided ones like this one'}): <b>${r.with_preview}</b> ${r.with_preview === 1 ? 'has' : 'have'} a preview, <b>${r.heard}</b> ${r.heard === 1 ? 'was' : 'were'} played.${amt != null ? ` Each is recorded at ${amt}%, this one's amount.` : ''}</p>${listRows(r.items)}`, `${verb} these ${r.n}`);

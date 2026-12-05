@@ -314,7 +314,8 @@ nudge), `duck` (ducking depth), `tune` (correction strength), and device, sidech
 changed value moves that share of the way toward the proposed one; gains in dB; switches and modes all or
 nothing). Kinds that can't be scaled (renames, track order, tidy, plans, borrowed loops, motion moves: use the
 note's `depth=` instead) say so and apply in full for any amount above 0; `@0` applies nothing. The review page has
-an amount slider on every finding that can scale.
+an amount slider on every finding that can scale. Moving it on an undecided finding approves it at that amount (the
+card says so); a skipped finding keeps no amount, so its slider is off until you approve it.
 
 **Timing and tuning: your own starting amount.** Save how much of a proposed timing nudge and of a proposed tuning
 move you usually want, once:
