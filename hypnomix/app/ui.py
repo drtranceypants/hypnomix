@@ -222,7 +222,9 @@ const LS = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* private window or blocked storage */ } },
 };
 const DAW_MODE = __DAWMODE__;     // `hypnomix app --daw`: the DAW view is the first page
-if (DAW_MODE && !location.hash) location.replace('/daw/');
+const NAV_TYPE = (() => { try { const n = performance.getEntriesByType('navigation')[0]; return n ? n.type : ''; } catch (e) { return ''; } })();
+// The DAW view is the first page, but a reload (or Back) of this page keeps the person where they were: start() restores hx.nav (a review, a tab).
+if (DAW_MODE && !location.hash && NAV_TYPE !== 'reload' && NAV_TYPE !== 'back_forward') location.replace('/daw/');
 const FORM0 = {source:'', mix:'', key:'', like:'', deep:false, devices:true};
 const saved = LS.get('hx.form', {});
 let S = {view:'home', state:null, form:Object.assign({}, FORM0, ['source', 'mix', 'key', 'like'].reduce((o, k) => (typeof saved[k] === 'string' ? Object.assign(o, {[k]: saved[k]}) : o), {}),
@@ -237,12 +239,15 @@ const barePath = v => {
   return s;
 };
 // An error or a notice is shown in the page, where a screen reader reads it too: never in a pop-up that takes the page away.
+// kind: 'ok' (a notice that goes by itself), 'hint' (something to do or fill in: no "Report this", it is not a fault), or none (an error).
 function showMsg(text, kind) {
   const m = document.getElementById('msg'); if (!m) return;
-  m.innerHTML = text ? `<div class="banner${kind === 'ok' ? '' : ' bad'}"><span>${esc(text)}</span>${kind === 'ok' ? '' : '<button type="button" data-report="msg">Report this</button>'}<button type="button" id="msgx" aria-label="Dismiss this message">Dismiss</button></div>` : '';
+  const err = kind !== 'ok' && kind !== 'hint';
+  m.innerHTML = text ? `<div class="banner${err ? ' bad' : ''}"><span>${esc(text)}</span>${err ? '<button type="button" data-report="msg">Report this</button>' : ''}<button type="button" id="msgx" aria-label="Dismiss this message">Dismiss</button></div>` : '';
   if (text && kind === 'ok') setTimeout(() => { if (m.textContent.includes(text)) m.innerHTML = ''; }, 6000);
 }
 window.alert = t => showMsg(t);
+const errKind = err => (err && err.fromServer && err.status >= 400 && err.status < 500 ? 'hint' : undefined);   // the server turned the input down (a path not found, a missing answer): a hint, not a fault
 document.addEventListener('click', e => { if (e.target.closest('#msgx')) showMsg(''); });
 
 __OVJS__
@@ -782,18 +787,18 @@ document.addEventListener('click', async e => {
     else if (ds.clear) { S.form[ds.clear] = ''; saveForm(); render(); }
     else if (b.id === 'scan') {
       const src = $('#src'); if (src && src.value) S.form.source = barePath(src.value);
-      if (!S.form.source) { showMsg('Choose a song first, or paste the path of one.'); return; }
+      if (!S.form.source) { showMsg('Choose a song first, or paste the path of one.', 'hint'); return; }
       S.form.key = $('#key').value; S.form.deep = $('#deep').checked; if ($('#devices')) S.form.devices = $('#devices').checked; saveForm();
       await post('/api/scan', S.form); await startJob();
     }
     else if (ds.open) await openReview(ds.open);
     else if (ds.jump) { const r = await post('/api/live/jump', {dir: S.review.dir, id: ds.jump}); if (!r.device) showMsg(S.review.kind === 'rpp' ? 'Sent, but the HypnoMix Review panel is not open in REAPER. Open the project, then run "hypnomix reaper review".'
-      : 'Sent, but the HypnoMix device is not connected. Load it on any track in your Live set (run "hypnomix device" to make it).'); }
+      : 'Sent, but the HypnoMix device is not connected. Load it on any track in your Live set (run "hypnomix device" to make it).', 'hint'); }
     else if (b.id === 'apply') {
       const body = {dir: S.review.dir, out: $('#out') ? $('#out').value : '', key: $('#fkey') ? $('#fkey').value : '', allow_protected: $('#prot') ? $('#prot').checked : false};
       const said = typeof rvAnswers === 'function' ? rvAnswers() : [];            // answers to the key questions: read section by section once there are some
       if (said.length) { body.answers = said; if ($('#fkey') && !body.key.trim()) body.key = 'sections'; }
-      if ($('#fkey') && !body.key.trim()) { showMsg('Vocal tuning is approved, and it needs the song\'s key: type it in "Confirmed key" (for example F# major), or turn the tuning off, then apply.'); $('#fkey').focus(); return; }
+      if ($('#fkey') && !body.key.trim()) { showMsg('Vocal tuning is approved, and it needs the song\'s key: type it in "Confirmed key" (for example F# major), or turn the tuning off, then apply.', 'hint'); $('#fkey').focus(); return; }
       const made = [b.dataset.writes ?(withSuffix(body.out, S.review.suffix) || S.review.suggested_out) : '', b.dataset.archive].filter(x => x).join(' and ');
       const applyWhere = S.review.apply_where || 'next to your original';
       if (!confirm(`Apply now? ${made ? 'This writes ' + made + ' ' + applyWhere + '.' : 'This writes repaired copies in this scan\'s fixed folder.'} Your original is not changed.${S.review.kind === 'als' ? ' Is the set closed in Live?' : ''}`)) return;
@@ -828,16 +833,16 @@ document.addEventListener('click', async e => {
             if (row) row.appendChild(p);
           });
           if (first) first.focus();
-          showMsg(err.data && err.data.saved ? 'Other preferences were saved, but some answers need fixing.' : 'Some answers need fixing.');
+          showMsg(err.data && err.data.saved ? 'Other preferences were saved, but some answers need fixing.' : 'Some answers need fixing.', 'hint');
           refresh();
-        } else { showMsg(err.message); }
+        } else { showMsg(err.message, errKind(err)); }
       }
     }
     else if (ds.tool) { openTool(ds.tool, true); }
     else if (b.id === 'backtools') { S.tool = null; if (location.hash.startsWith('#tools/')) { try { history.pushState(null, '', location.pathname + location.search); } catch (e) {} } render(); }
     else if (ds.toolpick) { const r = await post('/api/pick', {kind: ds.toolpick}); if (r.path) { S.toolArgs = (($('#args').value || '') + ' ' + pickFlag(ds.toolpick) + '"' + r.path + '"').trim(); render(); } }
     else if (b.id === 'runtool') { S.toolArgs = $('#args').value; if (S.tool === 'qc') { const tg = ($('#qc-target') || {}).value, fr = ($('#qc-for') || {}).value; if (tg && tg.trim() && !/--target\b/.test(S.toolArgs)) S.toolArgs += ' --target ' + tg.trim(); if (fr && !/--for\b/.test(S.toolArgs)) S.toolArgs += ' --for ' + fr; S.toolArgs = S.toolArgs.trim(); } await post('/api/tool', {cmd: S.tool, args: S.toolArgs}); S.logLines = []; S.logAt = 0; S.lastStatus = 'running'; await refresh(); go('job'); }
-  } catch (err) { showMsg(err.message); }
+  } catch (err) { showMsg(err.message, errKind(err)); }
 });
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('tr.cmd')) e.target.click(); });
 const withSuffix = (v, suf) => { v = String(v || '').trim().replace(/\.(als|rpp|ardour)$/i, ''); return v ? v + suf : ''; };

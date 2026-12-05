@@ -88,8 +88,10 @@ function ovItemHTML(f, ctx) {
     const start = e.default_amount != null ? e.default_amount : 100;      // timing and tuning start at the saved preference
     const v = d.amount != null ? d.amount : start;
     const from = d.amount == null && e.amount_pref && start !== 100 ? ` <span class="ov">(starts at your saved ${esc(start)}%: Preferences)</span>` : '';
-    const again = ctx.app && e.amount_pref && ctx.hasPreview && ctx.hasPreview(f) ? ` <button type="button" data-remake="${esc(f.id)}">Re-make the preview at this amount</button>` : '';
-    amt = `<div class="amt"><label for="amt-${esc(f.id)}">Amount</label><input type="range" min="0" max="100" step="5" id="amt-${esc(f.id)}" data-amount="${esc(f.id)}" value="${v}"><output>${v}%</output><span title="${esc(e.scale_note)}">of the proposed move</span>${from}${again}</div>`;
+    const skipped = d.decision === 'skip';                                 // a skipped fix keeps no amount: its slider is off until it is approved
+    const again = !skipped && ctx.app && e.amount_pref && ctx.hasPreview && ctx.hasPreview(f) ? ` <button type="button" data-remake="${esc(f.id)}">Re-make the preview at this amount</button>` : '';
+    const how = skipped ? ' <span class="ov">(skipped: approve it to set an amount)</span>' : !d.decision ? ' <span class="ov">(moving it approves this fix at that amount)</span>' : '';
+    amt = `<div class="amt"><label for="amt-${esc(f.id)}">Amount</label><input type="range" min="0" max="100" step="5" id="amt-${esc(f.id)}" data-amount="${esc(f.id)}" value="${v}"${skipped ? ' disabled' : ''}><output>${v}%</output><span title="${esc(e.scale_note)}">of the proposed move</span>${how}${from}${again}</div>`;
   } else if (actionable && e.scale_note) {
     amt = `<p class="ov">All or nothing: ${esc(e.scale_note)}.</p>`;
   }
@@ -222,6 +224,7 @@ function setDecision(id, d, note, extra) {
 const api = {
   amount(id, v) {
     const d = dec[id];
+    if (d && d.decision === 'skip') { render(); return; }                // a skipped fix has no amount: approve it first
     if (d && d.decision) { d.amount = v; d.at = stamp(); } else dec[id] = {decision: 'approve', note: '', amount: v, at: stamp(), by: who || 'owner'};
     persist(id); render();
   },
