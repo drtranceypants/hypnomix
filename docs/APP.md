@@ -442,7 +442,8 @@ engine 0.2.0 on its silent test backend.
 Live has: on the engine a route group plus its subgroup bus, made together by `group_create` (the tracks'
 outputs go to the bus, the bus goes to the master and sits right above its tracks). The view reads `group_list`
 with the session and every 3 s: the bus is the group's header in the Arrangement and the Mixer (its fader is the
-group fader), its tracks are indented under it, and **▸ / ▾** on the header folds them away (`group_set folded`,
+group fader), its tracks are indented under it (all together right under the bus in their own order, in the view only; the engine's
+order is left alone), and **▸ / ▾** on the header folds them away (`group_set folded`,
 the route group's hidden flag, so it is saved with the session). **Group…** in the Arrangement's tools (⌘G) asks for
 a name and the audio tracks (MIDI-only tracks are excluded; if the engine still refuses a track, a plain sentence is shown and the other tracks are still grouped; every selected track ticked: shift-click a track header, mixer strip or Session column
 header for the range from the last plain click, ⌘-click (Ctrl-click on Windows) to add or take away one; `HX.selectClick`
@@ -451,7 +452,8 @@ selection, so shift-dragging a fader stays the fine drag) and makes the group. T
 Shift+Tab go round the name box, each track's tick box and the buttons (the focus starts on Cancel), Space types a space
 in the name and ticks a box, and Enter presses a focused button; Enter in the name box makes the group (in any
 dialog, Enter in a one-line text box presses its OK button, never Cancel or a guessed one; `HX.dialog` in `daw/js/util.js`). ⌘G with no engine says groups need the engine.
-If the group is made but reading the session again fails, the view says so ("Grouped as …, but the view could not read
+Group… waits up to 40 s for the engine (`SLOW_MS` in `daw/js/mcp.js`); when that call fails, it asks `group_list`
+(waiting up to 15 s) before it tries again, and the new group shows as soon as it is made. If the group is made but reading the session again fails, the view says so ("Grouped as …, but the view could not read
 the session again") instead of "Not grouped", and reads it again within a few seconds. A track folded away is never the
 selected one: the up and down arrows skip it, M and S do nothing to one, and folding a group that holds the selected
 track (from this view or from the engine) selects the group's header instead. **Ungroup** on the header (`group_delete`, named
