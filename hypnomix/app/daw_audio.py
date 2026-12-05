@@ -840,18 +840,35 @@ def ensure_coreaudio_output_bridge(device_name: str) -> str | None:
         return None
 
     matches = [d for d in raw if d["name"].lower() == want.lower()]
-    if len(matches) < 2:
+    if not matches:
         return None
     out_dev = next((d for d in matches if d["out_streams"] > 0 and d["uid"]), None)
     if out_dev is None:
         return None
 
     target_uid = out_dev["uid"]
+    is_bt_uid = target_uid.endswith(":output") or bool(re.match(r"^[0-9A-Fa-f]{2}(?:-[0-9A-Fa-f]{2}){5}", target_uid))
+    need_bridge = len(matches) >= 2 or is_bt_uid
+    if not need_bridge:
+        return None
+
+    # Prefer a silent virtual loopback device as master clock in a stacked Multi-Output device so macOS
+    # CoreAudio performs real-time 48kHz -> 44.1kHz SRC onto the Bluetooth device without playing laptop speakers.
+    clk_dev = next(
+        (
+            d for d in raw
+            if d["uid"] and d["uid"] != target_uid and d["out_streams"] > 0
+            and not d["name"].startswith("HypnoMix Out (")
+            and re.search(r"2ch|loopback|virtual", f"{d['name']} {d['uid']}", re.I)
+        ),
+        None,
+    )
     bridge_name = f"HypnoMix Out ({out_dev['name']})"
     bridge_uid = f"com.hypnomix.out.{re.sub(r'[^A-Za-z0-9._-]+', '_', target_uid)}"
+    bridge_key = f"{target_uid}|{clk_dev['uid'] if clk_dev else ''}"
 
     with _BRIDGE_LOCK:
-        if _BRIDGE_STATE.get("agg_id") and _BRIDGE_STATE.get("uid") == target_uid:
+        if _BRIDGE_STATE.get("agg_id") and _BRIDGE_STATE.get("uid") == bridge_key:
             if any(d["id"] == _BRIDGE_STATE["agg_id"] for d in raw):
                 return str(_BRIDGE_STATE["name"])
             _BRIDGE_STATE.update(agg_id=0, uid="", name="", target_name="")
@@ -892,21 +909,30 @@ def ensure_coreaudio_output_bridge(device_name: str) -> str | None:
             to_release.append(p)
             return p
 
+        sublist = cf.CFArrayCreateMutable(None, 0, ctypes.byref(k_arr_cb))
+        to_release.append(sublist)
+
+        if clk_dev is not None:
+            sub_clk = cf.CFDictionaryCreateMutable(None, 0, ctypes.byref(k_key_cb), ctypes.byref(k_val_cb))
+            to_release.append(sub_clk)
+            cf.CFDictionarySetValue(sub_clk, _cfstr("uid"), _cfstr(clk_dev["uid"]))
+            cf.CFDictionarySetValue(sub_clk, _cfstr("drift"), _cfint(0))
+            cf.CFArrayAppendValue(sublist, sub_clk)
+
         sub = cf.CFDictionaryCreateMutable(None, 0, ctypes.byref(k_key_cb), ctypes.byref(k_val_cb))
         to_release.append(sub)
         cf.CFDictionarySetValue(sub, _cfstr("uid"), _cfstr(target_uid))
-        cf.CFDictionarySetValue(sub, _cfstr("drift"), _cfint(0))
-
-        sublist = cf.CFArrayCreateMutable(None, 0, ctypes.byref(k_arr_cb))
-        to_release.append(sublist)
+        cf.CFDictionarySetValue(sub, _cfstr("drift"), _cfint(1 if clk_dev is not None else 0))
         cf.CFArrayAppendValue(sublist, sub)
 
         desc = cf.CFDictionaryCreateMutable(None, 0, ctypes.byref(k_key_cb), ctypes.byref(k_val_cb))
         to_release.append(desc)
         cf.CFDictionarySetValue(desc, _cfstr("name"), _cfstr(bridge_name))
         cf.CFDictionarySetValue(desc, _cfstr("uid"), _cfstr(bridge_uid))
-        cf.CFDictionarySetValue(desc, _cfstr("master"), _cfstr(target_uid))
+        cf.CFDictionarySetValue(desc, _cfstr("master"), _cfstr(clk_dev["uid"] if clk_dev is not None else target_uid))
         cf.CFDictionarySetValue(desc, _cfstr("subdevices"), sublist)
+        if clk_dev is not None:
+            cf.CFDictionarySetValue(desc, _cfstr("stacked"), _cfint(1))
         cf.CFDictionarySetValue(desc, _cfstr("private"), _cfint(0))
 
         agg_id = ctypes.c_uint32(0)
@@ -919,7 +945,7 @@ def ensure_coreaudio_output_bridge(device_name: str) -> str | None:
         if err != 0 or not agg_id.value:
             return None
         with _BRIDGE_LOCK:
-            _BRIDGE_STATE.update(agg_id=int(agg_id.value), uid=target_uid, name=bridge_name, target_name=out_dev["name"])
+            _BRIDGE_STATE.update(agg_id=int(agg_id.value), uid=bridge_key, name=bridge_name, target_name=out_dev["name"])
         time.sleep(0.15)
         return bridge_name
     except Exception:
