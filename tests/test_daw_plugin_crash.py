@@ -148,6 +148,32 @@ HX.pluginHealth.check().then(function (first) {
         self.assertEqual(r["countWhenMissing"], 0)
 
 
+class FriendlyNamesAndReasons(unittest.TestCase):
+    def test_au_ids_get_a_name_and_reasons_hide_paths_and_info_lines(self):
+        r = run_js(
+            self,
+            TRACKS
+            + r"""
+var PH = HX.pluginHealth, out = {};
+out.auName = PH.friendlyName({ id: 'aufx-ampr-FuMo' });
+out.instName = PH.friendlyName({ id: 'aumu-rDB2-iZtp' });
+out.cache = PH.describeIssue({ id: 'aufx-rDB2-iZtp', kind: 'failed',
+  reason: 'Cannot parse AUv2 cache file /Users/someone/Library/Caches/Hypnomix9/auv2-arm64/db818924abcdef.a2i' });
+out.info = PH.describeIssue({ id: 'aufx-ampr-FuMo', kind: 'failed', reason: '[Info]: Scanning AU: 1635083896-1634562162' });
+out.plain = PH.describeIssue({ name: 'Broken.vst3', kind: 'failed', reason: 'crashed during scan' });
+print(JSON.stringify(out));
+""",
+            ["store.js", "mock.js", "plugin_health.js"],
+        )
+        self.assertEqual(r["auName"], "AU effect \u2018ampr\u2019 (FuMo)")
+        self.assertEqual(r["instName"], "AU instrument \u2018rDB2\u2019 (iZtp)")
+        self.assertIn("(Cannot parse AUv2 cache file)", r["cache"])
+        self.assertNotIn("/Users/", r["cache"])
+        self.assertNotIn("Info", r["info"])
+        self.assertNotIn("(", r["info"].replace("(FuMo)", ""))
+        self.assertIn("(crashed during scan) Your session is safe.", r["plain"])
+
+
 class NoDemoNoticesOffline(unittest.TestCase):
     def test_no_notice_without_an_engine(self):
         # the built-in demo list (a fake crashed plug-in) must never pop up when no engine is connected

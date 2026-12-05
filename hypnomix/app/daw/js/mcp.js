@@ -18,6 +18,15 @@
      Launching or stopping a clip or a scene plays, like the transport: it changes nothing that is saved. */
   const READS = /(_get_|_get$|_list|_status|_describe)|^(transport_|meters_|session_(get|save|export|list|quick_snapshot)|export_|plugin_editor_(state|open|close)$)|^(cue_launch|cue_stop|scene_launch|device_watch|device_unwatch|device_response|scene\/list|track_freeze_state|plugin_inline_display|midi_note_preview)$/;
 
+  /* a rename went through: the name at the top shows it at once, not only after the session is opened again */
+  function renamed(args) {
+    const n = args && typeof args.newName === 'string' ? args.newName.trim() : '';
+    if (!n || !HX.S || !HX.S.session) return;
+    HX.S.session.name = n;
+    const el = typeof document !== 'undefined' && document.getElementById ? document.getElementById('sessionName') : null;
+    if (el) el.textContent = n;
+  }
+
   const mcp = (HX.mcp = {
     endpoint: viaProxy ? '/mcp' : DIRECT,
     connected: false,
@@ -86,6 +95,7 @@
         if (!(opts && opts.quiet)) HX.log('mcp', name + ' ' + JSON.stringify(args || {}) + '  · ' + Math.round(performance.now() - t0) + ' ms');
         if (r && r.isError) throw new Error((r.content && r.content[0] && r.content[0].text) || 'tool error');
         if (!READS.test(name) && HX.markDirty) HX.markDirty();   // a change reached the engine: the session has unsaved edits (the app keeps the true count)
+        if (name === 'session_rename') renamed(args);
         if (r && r.structuredContent !== undefined) return r.structuredContent;
         const txt = r && r.content && r.content[0] && r.content[0].text;
         try { return JSON.parse(txt); } catch (e) { return txt; }

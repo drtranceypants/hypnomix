@@ -1347,6 +1347,7 @@ def is_engine(url, timeout=1.5):
 # warp mode, follow-tempo switch and a bake are kept in the session file: changes.
 # Plug-in health: the scan status, the blocklist and a rescan belong to the engine's plug-in list on this computer, not
 # to the open session, so reading them (the app does, on every connection) or trying a plug-in again never marks it unsaved.
+# Ableton Link's state (the page reads it on every load) and a region's effects list only read: never unsaved.
 # (scene_list is the engine's scene/list: _events() turns a / in a tool name into _ before it looks here.)
 READ_ONLY_TOOLS = frozenset("""
     hello_world session_get_info session_list_snapshots session_quick_snapshot session_export_mix export_status
@@ -1362,6 +1363,7 @@ READ_ONLY_TOOLS = frozenset("""
     warp_status warp_set_options
     plugin_editor_state plugin_editor_open plugin_editor_close
     plugin_scan_status plugin_blocklist plugin_rescan
+    link_get_state region_fx_list region_fx_get_description
     engine_get_latency track_get_latency scene_list vca_list midi_capture_status plugin_inline_display macro_list rack_list
     plugin_get_files io_list_hardware track_get_io track_freeze_state midi_map_list
     transport_set_click midi_note_preview session_list_templates session_save_template
@@ -1544,6 +1546,7 @@ class Engine:
         self.new = None                            # (folder, name) for a new session
         self.error = ""
         self.log = []
+        self._said, self._said_n = None, 0          # the last log line and how many times in a row it came
         self.restarts = []                         # times of automatic restarts
         self.started = 0.0
         self._stopping = False
@@ -2037,7 +2040,7 @@ class Engine:
             name = snaps.get("current") or name
         candidate = None
         if isinstance(raw, str) and raw.strip():
-            p = Path(raw.strip())
+            p = Path(raw)
             if p.suffix == ".ardour":
                 candidate = str(p)
             elif p.is_dir():
@@ -2045,9 +2048,10 @@ class Engine:
                     candidate = str(snapshot(p))
                 except ValueError:
                     if isinstance(name, str) and name.strip():
-                        candidate = str(p / f"{name.strip()}.ardour")
+                        candidate = str(p / f"{name}.ardour")
         elif isinstance(folder, str) and folder.strip() and isinstance(name, str) and name.strip():
-            candidate = str(Path(folder.strip()) / f"{name.strip()}.ardour")
+            # the engine keeps a name's spaces at either end in its folder and file (session_rename allows them)
+            candidate = str(Path(folder) / f"{name}.ardour")
         if not candidate:
             return
         with self.lock:
@@ -2079,6 +2083,13 @@ class Engine:
 
     # ---------------------------------------------------------------- the process
     def _say(self, line):
+        """One engine log line. The same line again (the engine prints some once per MIDI write) folds into the line
+        before it with a count, so a burst of them never pushes the start-up lines and errors out of the panel's view."""
+        if self.log and line == self._said:
+            self._said_n += 1
+            self.log[-1] = f"{line}  (repeated {self._said_n} times)"
+            return
+        self._said, self._said_n = line, 1
         self.log.append(line)
         if len(self.log) > 400:
             del self.log[:100]

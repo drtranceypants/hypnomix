@@ -54,6 +54,17 @@
     const parts = String(p).replace(/[\\/]+$/, '').split(/[\\/]/);
     return parts[parts.length - 1] || String(p);
   }
+  const AU_KINDS = { aufx: 'AU effect', aumf: 'AU effect', aumu: 'AU instrument', aumi: 'AU MIDI effect' };
+  /* The engine's reason, made fit to show: an [Info] progress line is no reason at all, and a file path (a cache in the
+     person's Library, with their user name in it) is left out. */
+  function friendlyReason(reason) {
+    let r = String(reason || '').replace(/\s+/g, ' ').trim();
+    if (!r || /^\(?\s*\[(info|debug)\]/i.test(r) || /^scanning\b/i.test(r)) return '';
+    r = r.replace(/(^|\s)(?:~|\/)[^\s'"()]*\/[^\s'"()]*/g, '$1').replace(/\s+([:,.])/g, '$1').replace(/\s+/g, ' ').trim();
+    r = r.replace(/[\s:,]+$/, '');
+    if (r.length > 120) r = r.slice(0, 117).trimEnd() + '\u2026';
+    return r;
+  }
   function friendlyName(item) {
     const rawId = String((item && (item.id || item.uniqueId || item.pluginId)) || '').trim();
     if (HX && HX.liveEngine && Array.isArray(HX.liveEngine.plugins) && rawId) {
@@ -61,6 +72,12 @@
       if (hit && hit.name) return String(hit.name).trim();
     }
     const raw = String((item && (item.name || item.id)) || 'Plug-in').trim();
+    /* an Audio Unit id (type-subtype-maker, e.g. aufx-ampr-FuMo): its kind, its code and its maker */
+    const au = /^(au[a-z]{2})-(.{4})-(.{4})$/i.exec(raw);
+    if (au) {
+      const kind = AU_KINDS[au[1].toLowerCase()] || 'Audio Unit';
+      return kind + ' \u2018' + au[2].trim() + '\u2019 (' + au[3].trim() + ')';
+    }
     if (/^[0-9a-fA-F]{32}$/.test(raw)) {
       try {
         /* JUCE VST3 class IDs begin with ABCDEF019182FAEB followed by 4-char vendor + 4-char subtype */
@@ -100,6 +117,8 @@
     hungPlugin: false,
     seen,
     seenKey,
+    friendlyName,
+    friendlyReason,
     clearKeptOff(key) {
       if (key) { seen.delete(String(key)); } else { seen.clear(); }
       saveKeptOff(seen);
@@ -129,7 +148,8 @@
           ? name + ' hung the audio thread and was blocklisted.'
           : name + ' was blocklisted after a crash.';
       } else what = name + ' failed during plug-in scanning.';
-      const reason = item.reason ? ' (' + item.reason + ')' : '';
+      const why = friendlyReason(item.reason);
+      const reason = why ? ' (' + why + ')' : '';
       return what + reason + ' Your session is safe.';
     },
     formatStoppedMessage() {
