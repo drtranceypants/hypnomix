@@ -2470,6 +2470,8 @@
           ? { label: 'Split at Selection Edges', kbd: '⌘E', run: () => splitAtSelectionOrPlayhead() }
           : (canSplitHere && { label: 'Split at ' + HX.bbtStr(atBeat), kbd: '⌘E', run: () => HX.commit('Split ' + c.name + ' at ' + HX.bbtStr(atBeat), [{ trackId: row.t.id, param: 'regionSplit', key: c.id, before: Object.assign({}, c), after: atBeat }]) }),
         { label: ts ? 'Consolidate Selection' : 'Consolidate', kbd: '⌘J', run: () => HX.consolidateClip && HX.consolidateClip(ts ? null : c.id) },
+        !multi && { label: 'Crop Clip', run: () => HX.cropClip && HX.cropClip(c.id) },
+        !multi && c.kind === 'midi' && { label: 'Quantize Notes', kbd: '⌘U', run: () => HX.quantizeSelectedClip && HX.quantizeSelectedClip() },
         { label: 'Loop Selection', kbd: '⌘L', run: () => HX.loopSelectedClips() },
         !multi && { label: c.loop ? 'Unloop Clip' : 'Loop Clip (×2)', run: () => HX.toggleClipLoop && HX.toggleClipLoop(c.id) },
         { sep: true },
@@ -2800,15 +2802,93 @@
   A.nudgeSelectedClip = nudgeSelectedClip;
   HX.nudgeClip = nudgeSelectedClip;
 
-  /* ── clip keys (Live's): ⌘C/⌘X/⌘V copy/cut/paste, ⌘E split at the playhead, ⌘D duplicate, ⌘J consolidate, ←/→ nudge, 0 mute, Delete / Backspace remove ── */
+  HX.insertEmptyMidiClip = function () {
+    const t = HX.track && HX.track(S.ui.trackId);
+    if (!t || t.isMaster || t.isReturn || t.kind !== 'midi') {
+      HX.toast('Select a MIDI track first to insert an empty MIDI clip (⇧⌘M)');
+      return false;
+    }
+    const ts = S.ui && S.ui.timeSel && S.ui.timeSel.end > S.ui.timeSel.start + 1e-6 ? S.ui.timeSel : null;
+    const rawStart = ts ? ts.start : (S.ui && typeof S.ui.insertBeat === 'number' ? S.ui.insertBeat : HX.pos());
+    const start = Math.max(0, snap(rawStart));
+    const len = ts ? Math.max(0.25, ts.end - ts.start) : Math.max(4, (S.session && S.session.meter && S.session.meter[0]) || 4);
+    const clip = {
+      id: 'midi.' + t.id + '.' + Date.now().toString(36) + '.' + (++dupSeq),
+      name: t.name + ' MIDI',
+      kind: 'midi',
+      start,
+      len,
+      offs: 0,
+      notes: [],
+      muted: false,
+      color: t.color,
+    };
+    if (!Array.isArray(t.clips)) t.clips = [];
+    t.clips.push(clip);
+    HX.select(t.id, clip.id);
+    S.ui.bottom = 'clip';
+    HX.emit('bottom');
+    A.dirty = true;
+    HX.toast('Inserted ' + len.toFixed(1).replace(/\.0$/, '') + '-beat MIDI clip on ' + t.name);
+    return true;
+  };
+  HX.cropClip = function (clipId) {
+    const f = HX.findClip && HX.findClip(clipId || S.ui.clipId);
+    if (!f) { HX.toast('Select a clip to crop'); return false; }
+    const c = f.clip;
+    if (c.kind === 'midi' && Array.isArray(c.notes)) {
+      const before = c.notes.map((n) => Object.assign({}, n));
+      const kept = c.notes.filter((n) => n.t + n.len > 0 && n.t < c.len).map((n) => Object.assign({}, n, {
+        t: Math.max(0, n.t),
+        len: Math.max(0.0625, Math.min(c.len, n.t + n.len) - Math.max(0, n.t)),
+      }));
+      c.notes = kept;
+      c.offs = 0;
+      A.dirty = true;
+      HX.emit('select');
+      HX.toast('Cropped MIDI clip ' + c.name + ' (' + kept.length + ' notes kept, ' + Math.max(0, before.length - kept.length) + ' trimmed)');
+      return true;
+    }
+    return HX.consolidateClip ? HX.consolidateClip(c.id) : false;
+  };
+  HX.quantizeSelectedClip = function () {
+    const f = S.ui.clipId && HX.findClip && HX.findClip(S.ui.clipId);
+    if (!f || !f.clip || f.clip.kind !== 'midi' || !Array.isArray(f.clip.notes) || !f.clip.notes.length) {
+      HX.toast('Select a MIDI clip with notes to quantize (⌘U)');
+      return false;
+    }
+    const grid = Math.max(1 / 16, snapBeats());
+    let moved = 0;
+    f.clip.notes.forEach((n) => {
+      const q = Math.max(0, Math.round(n.t / grid) * grid);
+      if (Math.abs(q - n.t) > 1e-4) { n.t = q; moved++; }
+    });
+    A.dirty = true;
+    HX.emit('select');
+    HX.toast(moved ? ('Quantized ' + moved + ' note' + (moved === 1 ? '' : 's') + ' in ' + f.clip.name) : (f.clip.name + ' is already quantized'));
+    return true;
+  };
+
+  /* ── clip keys (Live's): ⌘C/⌘X/⌘V copy/cut/paste, ⌘E split, ⌘D duplicate, ⌘J consolidate, ⇧⌘M insert MIDI, ⌘U quantize, ←/→ nudge, 0 mute, Delete/Backspace remove ── */
   const typingNow = () => { const el = document.activeElement; return !!el && (/INPUT|TEXTAREA|SELECT/.test(el.tagName) || el.isContentEditable); };
   const hasTextSel = () => { try { const sel = window.getSelection && window.getSelection(); return !!(sel && !sel.isCollapsed && String(sel).length > 0); } catch (e) { return false; } };
   document.addEventListener('keydown', (e) => {
-    if (S.ui.view !== 'arrange' || typingNow() || HX.modalOpen() || e.defaultPrevented || (HX.noEngineScreen && HX.noEngineScreen())) return;
+    const inClipView = S.ui.view === 'arrange' || S.ui.view === 'session';
+    if (!inClipView || typingNow() || HX.modalOpen() || e.defaultPrevented || (HX.noEngineScreen && HX.noEngineScreen())) return;
     const f = S.ui.clipId && HX.findClip(S.ui.clipId);
     const mod = e.metaKey || e.ctrlKey;
+    if (mod && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'm') {
+      e.preventDefault();
+      HX.insertEmptyMidiClip();
+      return;
+    }
+    if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'u') {
+      e.preventDefault();
+      HX.quantizeSelectedClip();
+      return;
+    }
     if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'a') {
-      if (hasTextSel()) return;
+      if (S.ui.view !== 'arrange' || hasTextSel()) return;
       e.preventDefault();
       const allIds = [];
       (S.session.tracks || []).forEach((tr) => (tr.clips || []).forEach((cl) => allIds.push(cl.id)));
@@ -2816,6 +2896,7 @@
       A.dirty = true;
       HX.toast('Selected ' + allIds.length + ' clips');
     } else if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'l') {
+      if (S.ui.view !== 'arrange') return;
       e.preventDefault();
       if (HX.loopSelectedClips) HX.loopSelectedClips();
     } else if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'c') {
@@ -2829,20 +2910,20 @@
     } else if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'v') {
       e.preventDefault();
       if (HX.pasteClip) HX.pasteClip();
-    } else if (HX.matchAction ? HX.matchAction(e, 'split') : (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'e')) {
+    } else if (S.ui.view === 'arrange' && (HX.matchAction ? HX.matchAction(e, 'split') : (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'e'))) {
       e.preventDefault();
       splitAtSelectionOrPlayhead();
     } else if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'd') {
       e.preventDefault();
       HX.duplicateClip();
-    } else if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'j') {
+    } else if (S.ui.view === 'arrange' && mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'j') {
       e.preventDefault();
       HX.consolidateClip();
-    } else if (mod && e.altKey && (e.code === 'KeyF' || e.key.toLowerCase() === 'f')) {
+    } else if (S.ui.view === 'arrange' && mod && e.altKey && (e.code === 'KeyF' || e.key.toLowerCase() === 'f')) {
       e.preventDefault();
       const near = (p) => { const r = lanesWrap.getBoundingClientRect(); return { x: r.left + HX.clamp(X(p.center), 0, r.width), y: r.top + 24 }; };
       if (HX.xfade) { if (e.shiftKey) HX.xfade.pickShape(near); else HX.xfade.shortcut(); }
-    } else if (!mod && !e.shiftKey && f && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+    } else if (S.ui.view === 'arrange' && !mod && !e.shiftKey && f && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
       e.preventDefault();
       e.stopImmediatePropagation();
       nudgeSelectedClip(e.key === 'ArrowLeft' ? -1 : 1, e.altKey);
@@ -2855,7 +2936,7 @@
       const ops = found.map((x) => ({ trackId: x.track.id, param: 'regionRemove', key: x.clip.id, before: { clip: Object.assign({}, x.clip), index: x.track.clips.indexOf(x.clip) }, after: null }));
       HX.commit(found.length > 1 ? ('Delete ' + found.length + ' clips') : ('Delete ' + f.clip.name), ops);
       if (HX.setSelectedClips) HX.setSelectedClips([]);
-    } else if (!mod && e.altKey && !e.shiftKey) {
+    } else if (S.ui.view === 'arrange' && !mod && e.altKey && !e.shiftKey) {
       if (e.code === 'Digit1' || e.key === '1') { e.preventDefault(); stepGrid(1); }
       else if (e.code === 'Digit2' || e.key === '2') { e.preventDefault(); stepGrid(-1); }
       else if (e.code === 'Digit3' || e.key === '3') { e.preventDefault(); toggleTriplet(); }

@@ -5,10 +5,10 @@
 .sv-root {
   display: flex;
   flex-direction: column;
-  flex: 1 1 clamp(210px, calc(244px * var(--dev-scale, 1)), 360px);
+  flex: 0 1 clamp(152px, calc(176px * var(--dev-scale, 1)), 232px);
   width: auto;
-  min-width: 196px;
-  max-width: 480px;
+  min-width: 144px;
+  max-width: 244px;
   min-height: 0;
   height: 100%;
   background: var(--bg0);
@@ -48,9 +48,9 @@
 }
 
 .dev-b.eq-viz-only .sv-root {
-  flex: 1 1 clamp(260px, calc(336px * var(--dev-scale, 1)), 480px);
+  flex: 1 1 clamp(210px, calc(264px * var(--dev-scale, 1)), 360px);
   width: auto;
-  min-width: 240px;
+  min-width: 196px;
   max-width: none;
 }
 

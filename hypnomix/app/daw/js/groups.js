@@ -470,8 +470,19 @@
 
   document.addEventListener('keydown', (e) => {
     if (HX.modalOpen() || (HX.noEngineScreen && HX.noEngineScreen()) || e.repeat) return;   // dead behind a dialog and on the no-engine screen
-    const matchGroup = HX.matchAction ? HX.matchAction(e, 'group') : ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'g');
-    if (matchGroup && !(e.target.closest && e.target.closest('input,textarea,select,[contenteditable]'))) {
+    if (e.target && e.target.closest && e.target.closest('input,textarea,select,[contenteditable]')) return;
+    const mod = e.metaKey || e.ctrlKey;
+    if (mod && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'g') {
+      e.preventDefault();
+      if (!G.available()) return HX.toast('Groups need the engine (Start, top right)');
+      const selT = HX.track && HX.track(S.ui.trackId);
+      const g = selT && ((G.ofBus && G.ofBus(selT)) || (G.ofMember && G.ofMember(selT)));
+      if (!g) return HX.toast('Select a group bus or member track to ungroup');
+      G.ungroup(g);
+      return;
+    }
+    const matchGroup = HX.matchAction ? HX.matchAction(e, 'group') : (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'g');
+    if (matchGroup) {
       e.preventDefault();
       if (!G.available()) return HX.toast('Groups need the engine (Start, top right)');
       G.create();

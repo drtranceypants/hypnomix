@@ -1976,11 +1976,14 @@
     });
     if (fold) body.append(h('button.pmore', { onclick: () => { d.expanded = !d.expanded; d.openGroups = {}; render(); }, 'data-info': (d.expanded ? 'Fold the groups of ' : 'Open every group of ') + d.name + ' · ' + d.params.length + ' controls' }, d.expanded ? 'Fold' : 'All ' + d.params.length));
     if (d.outs && d.outs.length) {
-      const outs = h('div.outs', { 'data-info': d.name + ' · readings from the plug-in (refreshed while shown)' });
-      d.outs.slice(0, d.expanded ? 24 : 6).forEach((o) => { const v = h('span.mono'); o._el = v; outs.append(h('span.label', null, o.n + (o.unit ? ' (' + o.unit + ')' : '')), v); });
-      el._outs = d;
-      body.append(outs);
-      syncOuts(d);
+      const visibleOuts = d.outs.filter((o) => !/^(?:signal\s+)?latency$/i.test(String(o && o.n || '').trim()));
+      if (visibleOuts.length) {
+        const outs = h('div.outs', { 'data-info': d.name + ' · readings from the plug-in (refreshed while shown)' });
+        visibleOuts.slice(0, d.expanded ? 24 : 6).forEach((o) => { const v = h('span.mono'); o._el = v; outs.append(h('span.label', null, o.n + (o.unit ? ' (' + o.unit + ')' : '')), v); });
+        el._outs = d;
+        body.append(outs);
+        syncOuts(d);
+      }
     }
     if (HX.drumRack) HX.drumRack.decorate(t, d, body);     /* 16-pad GM drum rack: js/drum_rack.js */
     el.append(body);
