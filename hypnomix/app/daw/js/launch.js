@@ -130,8 +130,18 @@
     return VALID_QUANT.has(q) ? q : L.DEFAULT_GLOBAL_QUANT;
   };
 
+  /* The transport select (#globalQuant) and Settings use labels ('1 Bar', '1/4', '1/32');
+     the store uses keys ('bar', 'beat'). Map either to a key so all three controls share one value. */
+  L.toQuantKey = function (q) {
+    if (VALID_QUANT.has(q)) return q;
+    if (q === '1/32') return 'sixteenth';
+    const opt = L.QUANT_OPTIONS.find((o) => o[1] === q);
+    return opt ? opt[0] : null;
+  };
+
   L.setGlobalQuantize = function (q) {
-    if (!VALID_QUANT.has(q)) return Promise.resolve();
+    q = L.toQuantKey(q);
+    if (!q) return Promise.resolve();
     const before = L.getGlobalQuantize();
     if (before === q) return Promise.resolve();
     const labelOpt = L.QUANT_OPTIONS.find((o) => o[0] === q);
@@ -240,7 +250,15 @@
   /* ── Store opHandlers (single undo steps via HX.commit) ── */
   let globalSelEl = null;
   L.syncGlobalUI = function () {
-    if (globalSelEl) globalSelEl.value = L.getGlobalQuantize();
+    const q = L.getGlobalQuantize();
+    if (globalSelEl) globalSelEl.value = q;
+    /* keep the transport select in step (leave '1/32' alone: it already maps to this key) */
+    const doc = typeof document !== 'undefined' ? document : null;
+    const tq = doc && doc.getElementById ? doc.getElementById('globalQuant') : null;
+    if (tq && L.toQuantKey(tq.value) !== q) {
+      const opt = L.QUANT_OPTIONS.find((o) => o[0] === q);
+      if (opt) tq.value = opt[1];
+    }
   };
 
   H.globalLaunchQuant = {

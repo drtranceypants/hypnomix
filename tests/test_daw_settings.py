@@ -576,7 +576,7 @@ class TestDawSettings(unittest.TestCase):
               HX.setKeymap = (k) => log.push('keymap:' + k);
               HX.applyLayoutPreset = (p) => log.push('layout:' + p);
               HX.batchd = { setCountIn: async (n) => log.push('countin:' + n) };
-              HX.launch = { setGlobalQuant: (q) => log.push('quant:' + q) };
+              HX.launch = { setGlobalQuantize: (q) => log.push('quant:' + q) };
               HX.templates = {
                 collectAll() { log.push('tpl:collect'); },
                 snapshotCurrentAsDefault() { log.push('tpl:default'); },

@@ -242,9 +242,14 @@
     const g = genre();
     if (!root || !HX.h || HX.djRackMode !== 'genre' || !g) return;
     const h = HX.h;
-    const progs = (g.programs || []).slice(0, 7);
-    const pills = [{ name: 'Static', blurb: 'Only the genre\'s base sound, no motion.' }].concat(progs).map((p, i) => h('button.gen-pill', {
-      type: 'button', title: p.blurb || null, class: progIdx() === i ? 'active' : '', 'aria-pressed': String(progIdx() === i),
+    /* the plug-in's Program port: 0 = Static, 1..7 = the genre's programs. genre_data.js already lists Static
+       first, so only add it when the data lacks it (else Static shows twice and every pill is one program off). */
+    const all = g.programs || [];
+    const hasStatic = !!(all[0] && /^static$/i.test(all[0].name || ''));
+    const progs = (hasStatic ? all : [{ name: 'Static', blurb: 'Only the genre\'s base sound, no motion.' }].concat(all)).slice(0, 8);
+    /* the class goes in the selector: a class attribute would replace gen-pill and leave the pill unstyled */
+    const pills = progs.map((p, i) => h('button.gen-pill' + (progIdx() === i ? '.active' : ''), {
+      type: 'button', title: p.blurb || null, 'aria-pressed': String(progIdx() === i),
       onclick: () => { state.programs[state.genreId] = i; setPort(1, i); render(); },
     }, p.name));
 
