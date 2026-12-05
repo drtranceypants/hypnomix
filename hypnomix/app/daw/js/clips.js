@@ -327,7 +327,8 @@
       type: 'button', title: 'Capture currently playing clips into a new scene row',
       'data-info': 'Capture and Insert Scene from currently playing clips',
       onclick: () => {
-        if (!S.scenes || engine) return;
+        if (engine) { HX.toast && HX.toast('Capture Scene works in Demo mode only for now: with the engine on, scene rows follow its cue slots.', 3600); return; }
+        if (!S.scenes) return;
         const slots = S.session.tracks.map((t, ti) => {
           const L = S.launched && S.launched[t.id];
           const src = L && S.scenes[L.scene] && S.scenes[L.scene].slots[ti];
@@ -341,7 +342,8 @@
     const addSceneBtn = h('button.btn.ghost.sg-bar-btn', {
       type: 'button', 'data-info': 'Insert a new empty scene row at the bottom of Session View',
       onclick: () => {
-        if (!S.scenes || engine) return;
+        if (engine) { HX.toast && HX.toast('+ Scene works in Demo mode only for now: with the engine on, scene rows follow its cue slots (a row opens below the last filled one).', 3600); return; }
+        if (!S.scenes) return;
         S.scenes.push({ name: 'Scene ' + (S.scenes.length + 1), len: 16, slots: S.session.tracks.map(() => null) });
         render();
       },

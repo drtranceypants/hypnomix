@@ -3816,9 +3816,12 @@
     const sweepPi = findParamIdx(device, /^(Sweep|Freq|Cutoff|Focus|Position)$/i);
     let dragging = false, beforeAmt = 0, beforeSweep = 0;
 
+    /* the panel is shared: name it after the device it shows (Turnaround is not the Entrancer) */
+    const isTurn = /turnaround/i.test(String(device.name || '') + ' ' + String(device.uid || device.pluginId || ''));
+    const amtWord = isTurn ? 'AMOUNT' : 'WASH';
     const tag = el('span.sv-tag.mono');
-    const cv = el('canvas.sv-canvas.sv-entrancer-canvas', { 'aria-label': device.name + ' Hypnotic washout sweep' });
-    root.append(el('div.sv-bar', null, el('span.sv-tag', null, 'ENTRANCER'), el('span.sv-spacer'), tag), el('div.sv-stage', null, cv));
+    const cv = el('canvas.sv-canvas.sv-entrancer-canvas', { 'aria-label': device.name + (isTurn ? ' Turnaround fill sweep' : ' Hypnotic washout sweep') });
+    root.append(el('div.sv-bar', null, el('span.sv-tag', null, isTurn ? 'TURNAROUND' : 'ENTRANCER'), el('span.sv-spacer'), tag), el('div.sv-stage', null, cv));
 
     function updateFromPointer(e) {
       const r = cv.getBoundingClientRect ? cv.getBoundingClientRect() : { left: 0, top: 0, width: 240, height: 110 };
@@ -3857,7 +3860,7 @@
       const amt = amtP ? clamp((amtP.v - amtP.min) / Math.max(1e-6, amtP.max - amtP.min), 0, 1) : 0.55;
       const swP = sweepPi >= 0 ? device.params[sweepPi] : null;
       const sweep = swP ? clamp((swP.v - swP.min) / Math.max(1e-6, swP.max - swP.min), 0, 1) : 0.5;
-      tag.textContent = 'WASH ' + Math.round(amt * 100) + '%';
+      tag.textContent = amtWord + ' ' + Math.round(amt * 100) + '%';
 
       const acc = device.on !== false ? cssVar('--acc', '#e0895d') : cssVar('--tx3', '#928d7d');
       const ai = cssVar('--ai', '#aa9ee0');

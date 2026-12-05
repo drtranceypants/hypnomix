@@ -358,8 +358,16 @@
       }
       S.syncUI();
       if (HX.on) {
+        let clockPushed = false;
         HX.on('live', () => {
           S.syncUI();
+          /* a saved "Send MIDI Clock: On" (seeded by settings.js) reaches a newly connected engine once */
+          const conn = !!(HX.mcp && HX.mcp.connected);
+          if (!conn) clockPushed = false;
+          else if (!clockPushed && state.midiClockSend && S.canMidiClockSend()) {
+            clockPushed = true;
+            S.setMidiClockSend(true).catch(() => {});
+          }
           if (HX.mcp && HX.mcp.connected && S.canLink()) {
             S.refresh().then(() => { if (state.linkEnabled) startPoll(); }).catch(() => {});
           } else {

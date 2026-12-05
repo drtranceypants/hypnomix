@@ -520,6 +520,7 @@
       state.settings = mergeSettings(state.settings, data.settings);
       state.appliedAudio = clone(state.settings.audio);
       saveStoredSettings(state.settings);
+      seedMidiClockFromSettings();
     }
     if (data.latency && typeof data.latency === 'object') {
       state.serverLatency = clone(data.latency);
@@ -528,6 +529,21 @@
       state.serverRestartRequired = data.restart_required;
     }
     syncExternalModulesFromState();
+  }
+
+  /* The engine has no "is MIDI clock on" read, so HX.sync.state.midiClockSend starts false on every load.
+     Seed it from the saved daw.json value (and switch the engine on to match) so the toggle and engine agree. */
+  function seedMidiClockFromSettings() {
+    const md = state.settings && state.settings.midi;
+    if (!md || !HX.sync || !HX.sync.state) return;
+    const saved = !!md.send_midi_clock;
+    if (HX.sync.state.midiClockSend === saved) return;
+    if (saved && typeof HX.sync.canMidiClockSend === 'function' && HX.sync.canMidiClockSend()
+        && typeof HX.sync.setMidiClockSend === 'function') {
+      Promise.resolve(HX.sync.setMidiClockSend(true)).catch(() => {});
+    }
+    HX.sync.state.midiClockSend = saved;
+    if (typeof HX.sync.syncUI === 'function') HX.sync.syncUI();
   }
 
   async function postSettingsPatch(patch, opts) {
@@ -1531,6 +1547,7 @@
       'aria-label': 'MIDI Clock Delay (ms)',
       onchange: (e) => {
         const v = Math.max(-500, Math.min(500, Number(e.target.value) || 0));
+        e.target.value = String(v);
         patchField('midi', 'midi_clock_delay_ms', v);
       },
     });
@@ -2126,8 +2143,8 @@
               patchField('record_warp_launch', 'default_launch_quant', v);
               const gq = qs('#globalQuant');
               if (gq) gq.value = v;
-              if (HX.launch && typeof HX.launch.setGlobalQuant === 'function') {
-                HX.launch.setGlobalQuant(QUANT_LABEL_TO_CODE[v] || 'bar');
+              if (HX.launch && typeof HX.launch.setGlobalQuantize === 'function') {
+                HX.launch.setGlobalQuantize(QUANT_LABEL_TO_CODE[v] || 'bar');
               }
             },
             'sm'
