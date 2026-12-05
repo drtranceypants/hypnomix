@@ -149,6 +149,73 @@ class AutosaveTests(unittest.TestCase):
         self.assertIn("<edits/>", self.main.read_text(encoding="utf-8"))
         self.assertIn("<saved/>", (self.dir / "Song.pre-recover.ardour").read_text(encoding="utf-8"))
 
+    def test_autosave_clear_and_discard_remove_both_sidecars(self):
+        self.eng()
+        pend = self.dir / "Song.pending"
+        self.auto.write_text(XML % "<edits/>", encoding="utf-8")
+        pend.write_text(XML % "<edits/>", encoding="utf-8")
+        DW.autosave_clear(str(self.main))
+        self.assertFalse(self.auto.exists())
+        self.assertFalse(pend.exists())
+
+        self.auto.write_text(XML % "<edits/>", encoding="utf-8")
+        pend.write_text(XML % "<edits/>", encoding="utf-8")
+        code, res = DW.autosave_handle({"action": "discard", "session": str(self.main)})
+        self.assertEqual(code, 200)
+        self.assertFalse(self.auto.exists())
+        self.assertFalse(pend.exists())
+
+    def test_session_autosave_is_read_only_and_stale_pending_is_ignored(self):
+        self.assertIn("session_autosave", DW.READ_ONLY_TOOLS)
+        pend = self.dir / "Song.pending"
+        pend.write_text(XML % "<old/>", encoding="utf-8")
+        now = time.time()
+        os.utime(self.main, (now, now))
+        os.utime(pend, (now - 1.0, now - 1.0))          # saved after .pending: never trigger recovery
+        self.assertIsNone(DW.recovery_choice(str(self.main)))
+        os.utime(pend, (now + 1.0, now + 1.0))          # within 2 s of the save: still from the save, not newer work
+        self.assertIsNone(DW.recovery_choice(str(self.main)))
+        os.utime(pend, (now + 10.0, now + 10.0))        # clearly newer: the engine's own copy wins
+        self.assertEqual(DW.recovery_choice(str(self.main)), "pending")
+
+    def test_stale_pending_is_set_aside_not_deleted_and_a_newer_one_is_left(self):
+        pend = self.dir / "Song.pending"
+        pend.write_text(XML % "<old/>", encoding="utf-8")
+        now = time.time()
+        os.utime(self.main, (now, now))
+        os.utime(pend, (now - 50, now - 50))
+        dst = DW.set_aside_stale_pending(str(self.main))
+        self.assertEqual(dst, self.dir / "Song.pending.stale")
+        self.assertFalse(pend.exists())
+        self.assertIn("<old/>", dst.read_text(encoding="utf-8"))
+        pend.write_text(XML % "<new/>", encoding="utf-8")
+        os.utime(pend, (now + 50, now + 50))
+        self.assertIsNone(DW.set_aside_stale_pending(str(self.main)))
+        self.assertTrue(pend.exists())
+
+    def test_discard_keeps_a_pending_the_engine_already_loaded(self):
+        e = self.eng()
+        e._pending_loaded = True
+        pend = self.dir / "Song.pending"
+        pend.write_text(XML % "<edits/>", encoding="utf-8")
+        self.auto.write_text(XML % "<edits/>", encoding="utf-8")
+        code, _ = DW.autosave_handle({"action": "discard", "session": str(self.main)})
+        self.assertEqual(code, 200)
+        self.assertFalse(self.auto.exists())
+        self.assertTrue(pend.exists())                  # it is the open work's copy now
+
+    def test_unsaved_discard_clears_recovery_copies_only_when_there_was_work(self):
+        e = self.eng()
+        pend = self.dir / "Song.pending"
+        for dirty in (False, True):
+            e.dirty_now = dirty
+            self.auto.write_text(XML % "<edits/>", encoding="utf-8")
+            pend.write_text(XML % "<edits/>", encoding="utf-8")
+            e.session = str(self.main)
+            self.assertIsNone(DW._unsaved({"discard": True}))
+            self.assertEqual(self.auto.exists(), not dirty)
+            self.assertEqual(pend.exists(), not dirty)
+
 
 class TimeoutTable(unittest.TestCase):
     def t(self, name):
@@ -188,3 +255,33 @@ class RestartKeepsRecovery(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NoticeBanner(unittest.TestCase):
+    """app.js: a notice that only reports goes by itself; one that warns of lost work or offers a choice stays."""
+
+    def test_which_notices_go_by_themselves(self):
+        import re, subprocess
+        from tests import _jscheck
+        cmd = _jscheck.runner()
+        if not cmd:
+            raise unittest.SkipTest(_jscheck.NO_RUNNER)
+        src = (Path(DW.__file__).parent / "daw" / "js" / "app.js").read_text(encoding="utf-8")
+        m = re.search(r"HX\.noticeAutoDismissMs = function \(text, extraBtns\) \{.*?\n  \};", src, re.S)
+        self.assertIsNotNone(m)
+        dev = 'Output device "MOTU" is not available, so HypnoMix automatically switched to "MacBook Speakers".'
+        kept = DW.restart_notice(DW.exit_cause(75), "pending", True)
+        partial = DW.restart_notice(DW.exit_cause(-11), "pending", True)
+        cases = [dev, kept, partial, DW.LOST_NOTICE, "Crash autosave found newer unsaved changes."]
+        js = "var HX = {};\n" + m.group(0) + "\nconsole.log(JSON.stringify(" + json.dumps(cases) + ".map(function (t, i) { return HX.noticeAutoDismissMs(t, i === 4 ? [{}] : []); })));"
+        with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as f:
+            f.write(js)
+        try:
+            r = subprocess.run([*cmd, f.name], capture_output=True, text=True, encoding="utf-8", timeout=20)
+        finally:
+            os.unlink(f.name)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout.strip().splitlines()[-1]), [4500, 6000, 0, 0, 0])
+        # a notice shown on connect is remembered, so the engine watcher does not show it again after it went
+        self.assertEqual(src.count("watchEngine.said = st.notice; showEngineNotice(st.notice); }"), 2)
+        self.assertIn("if (now.notice) { watchEngine.said = now.notice; showEngineNotice(now.notice); }", src)

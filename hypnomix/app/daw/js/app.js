@@ -3179,15 +3179,42 @@
     if (restoreFocus && r && r.isConnected) r.focus();
   }
   const mkBtn = (label, cls, fn) => h('button.btn' + (cls ? '.' + cls : ''), { type: 'button', onclick: fn }, label);
-  /* lasting notice banner (e.g. unsaved edits lost after a crash restart, or crash-autosave recovery): stays until dismissed or resolved */
-  function showEngineNotice(text, extraBtns) {
+  /* the notice banner. A notice that only says what already happened goes by itself (an output or input device that
+     was missing and swapped for another: 4.5 s; "your unsaved work was kept and is back": 6 s; the pointer over it holds
+     it); one that warns of lost work, or offers a choice (Restore / Discard), stays until it is answered or dismissed */
+  let engineNoticeTimer = null;
+  function clearEngineNoticeTimer() { if (engineNoticeTimer) { clearTimeout(engineNoticeTimer); engineNoticeTimer = null; } }
+  HX.noticeAutoDismissMs = function (text, extraBtns) {
+    if (Array.isArray(extraBtns) && extraBtns.length) return 0;
+    const s = String(text || '');
+    if (/lost|may be missing|not in the session file/i.test(s)) return 0;
+    if (/(Output|Input) device .+ automatically switched/i.test(s)) return 4500;
+    if (/unsaved work was kept and is back/i.test(s)) return 6000;
+    return 0;
+  };
+  function showEngineNotice(text, extraBtns, opts) {
     const bar = HX.$('#engineNotice');
     if (!bar) return;
+    clearEngineNoticeTimer();
+    bar.onmouseenter = null; bar.onmouseleave = null;
     if (!text) { bar.hidden = true; bar.replaceChildren(); return; }
-    const dismiss = h('button.link-btn', { type: 'button', onclick: () => { bar.hidden = true; bar.replaceChildren(); } }, 'Dismiss');
+    const hideBar = () => {
+      clearEngineNoticeTimer();
+      bar.onmouseenter = null; bar.onmouseleave = null;
+      bar.hidden = true; bar.replaceChildren();
+      recoveryBannerActive = false;               // dismissed: other notices may show again (the same offer does not come back)
+    };
+    const dismiss = h('button.link-btn', { type: 'button', onclick: hideBar }, 'Dismiss');
     const acts = h('div.notice-acts', null, ...(Array.isArray(extraBtns) ? extraBtns : []), dismiss);
     bar.replaceChildren(h('span', null, text), acts);
     bar.hidden = false;
+    const ms = (opts && typeof opts.autoDismissMs === 'number') ? opts.autoDismissMs : HX.noticeAutoDismissMs(text, extraBtns);
+    if (ms > 0) {
+      const arm = (delay) => { clearEngineNoticeTimer(); engineNoticeTimer = setTimeout(() => { if (!bar.hidden) hideBar(); }, delay); };
+      bar.onmouseenter = () => clearEngineNoticeTimer();
+      bar.onmouseleave = () => { if (!bar.hidden) arm(Math.min(ms, 2500)); };
+      arm(ms);
+    }
   }
   function clearEngineNotice() { showEngineNotice(''); }
   HX.showEngineNotice = showEngineNotice;
@@ -3379,7 +3406,7 @@
           HX.engineLost = false; HX.userMock = false; HX.mcp._starting = false;
           await connectNow();
           watchEngine.pid = now.pid;
-          if (now.notice) showEngineNotice(now.notice);
+          if (now.notice) { watchEngine.said = now.notice; showEngineNotice(now.notice); }
         } catch (e) { setConn(null, idleLabel()); HX.toast((isNew ? 'Could not make the session: ' : 'Could not open it: ') + e.message, 8000); }
         finally { watchEngine.busy = false; HX.mcp._starting = false; setTimeout(() => watchEngine(), 300); }
       };
@@ -3750,7 +3777,7 @@
       HX.engineLost = false; HX.userMock = false; HX.mcp._starting = false;
       await connectNow();
       watchEngine.pid = st.pid;
-      if (st.notice) showEngineNotice(st.notice);
+      if (st.notice) { watchEngine.said = st.notice; showEngineNotice(st.notice); }
     } catch (e) {
       const now = await HX.api.get('/api/daw/state').catch(() => null);
       if (now && now.connected && HX.mcp.connected) setConn('on', 'Engine');   /* refused before the engine was touched */
@@ -3885,7 +3912,7 @@
       await connectNow();
       watchEngine.pid = st.pid;
       setConn('on', 'Engine');
-      if (st.notice) showEngineNotice(st.notice);
+      if (st.notice) { watchEngine.said = st.notice; showEngineNotice(st.notice); }
       HX.toast('Audio engine restarted');
       return st;
     } catch (e) {
