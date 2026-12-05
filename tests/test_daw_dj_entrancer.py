@@ -125,14 +125,38 @@ def _node():
 
 @unittest.skipUnless(_node(), "node not installed")
 class TestDjEntrancerEngine(unittest.TestCase):
-    def run_js(self, body, files=("dj.js",)):
-        src = HARNESS + "\n".join((JS / f).read_text(encoding="utf-8") for f in files) + "\n(async () => {\n" + body + "\n})().catch((e) => { console.log('ERR ' + e.stack + ' ' + (e.cause && e.cause.stack)); process.exit(1); });\n"
+    def run_js(self, body, files=("dj.js",), dj_on=True):
+        # DJ Mode puts the plug-in on the bus only once it is used (DJ: ON); these tests start with it on
+        # unless dj_on=False (a session load or the DJ view alone never adds it)
+        on = "if (HX.djState) HX.djState.djEnabled = true;\n" if dj_on else ""
+        src = HARNESS + "\n".join((JS / f).read_text(encoding="utf-8") for f in files) + "\n(async () => {\n" + on + body + "\n})().catch((e) => { console.log('ERR ' + e.stack + ' ' + (e.cause && e.cause.stack)); process.exit(1); });\n"
         with tempfile.TemporaryDirectory() as td:
             p = Path(td) / "t.js"
             p.write_text(src, encoding="utf-8")
             r = subprocess.run([_node(), str(p)], capture_output=True, text=True, encoding="utf-8", timeout=20)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return json.loads(r.stdout.strip().splitlines()[-1])
+
+    def test_page_load_and_dj_view_add_nothing_until_dj_mode_is_turned_on(self):
+        out = self.run_js("""
+          HX.T.playing = false;
+          HX.S.ui.view = 'arrange'; HX.emit('session'); await settle();
+          const afterLoad = calls.filter((c) => c[0].startsWith('plugin_add')).length;
+          HX.S.ui.view = 'dj'; HX.emit('session'); HX.emit('view', 'dj'); await settle();
+          const afterView = calls.filter((c) => c[0].startsWith('plugin_add')).length;
+          const reason = HX.djEngine.reason, connected = HX.djState.connected;
+          await HX.setDjEnabled(true); await settle();
+          const afterOn = calls.filter((c) => c[0].startsWith('plugin_add')).length;
+          console.log(JSON.stringify({ afterLoad, afterView, reason, connected, afterOn, on: HX.djState.connected,
+            chain: ENGINE.chains.m.map((p) => p.name) }));
+        """, dj_on=False)
+        self.assertEqual(out["afterLoad"], 0)
+        self.assertEqual(out["afterView"], 0)
+        self.assertFalse(out["connected"])
+        self.assertIn("DJ: ON", out["reason"])
+        self.assertEqual(out["afterOn"], 1)
+        self.assertTrue(out["on"])
+        self.assertIn("HypnoMix Entrancer", out["chain"])
 
     def test_enable_inserts_lua_plugin_on_master_and_sends_0_to_17(self):
         out = self.run_js("""
@@ -813,15 +837,15 @@ class TestDjEntrancerEngine(unittest.TestCase):
         self.assertIn("div.dj-knob-dial-row.has-side", js)
         self.assertIn("div.dj-delay-side-src", js)
 
-    def test_no_companion_mount_while_playing_and_premount_on_stopped_session(self):
+    def test_no_companion_mount_while_playing_and_no_premount_on_session_load(self):
         out = self.run_js("""
           const drUri = 'urn:hypnomix:drive';
           ENGINE.plugins.push({ name: 'HypnoMix Drive', type: 'lv2', pluginId: 'lv2:' + drUri, uniqueId: drUri });
-          /* 1. When stopped in Arrange view, session event quietly pre-mounts HypnoMix Entrancer */
+          /* 1. A session load never puts HypnoMix Entrancer on the bus (it goes on when DJ Mode is used) */
           HX.T.playing = false;
           HX.S.ui.view = 'arrange';
           HX.emit('session'); await settle();
-          const premounted = HX.djState.connected && ENGINE.chains.m.some((p) => p.name === 'HypnoMix Entrancer');
+          const premounted = HX.djState.connected || ENGINE.chains.m.some((p) => p.name === 'HypnoMix Entrancer');
 
           /* 2. While playing in DJ view, selecting an external LV2 companion defers plugin_add until stop */
           HX.T.playing = true;
@@ -839,7 +863,7 @@ class TestDjEntrancerEngine(unittest.TestCase):
           const mountedAfterStop = ENGINE.chains.m.some((p) => p.name === 'HypnoMix Drive');
           console.log(JSON.stringify({ premounted, addsWhilePlaying, pendingWhilePlaying, mountedAfterStop }));
         """)
-        self.assertTrue(out["premounted"])
+        self.assertFalse(out["premounted"])
         self.assertEqual(out["addsWhilePlaying"], 0)
         self.assertTrue(out["pendingWhilePlaying"])
         self.assertTrue(out["mountedAfterStop"])
@@ -1552,9 +1576,12 @@ class TestDjEntrancerLiveEngine(unittest.TestCase):
           HX.S.session.master = { id: '__none__', name: 'Master', real: true };
           HX.djState.bus = 'drums';
           HX.S.ui.view = 'dj'; HX.emit('view', 'dj'); await HX.djSyncEngine(); await settle();
-          console.log(JSON.stringify({ c: HX.djState.connected, ix: HX.djEngine.pluginIndex, reason: HX.djEngine.reason,
+          const viewAdds = calls.filter((c) => c[0].startsWith('plugin_add')).length;   // the view alone adds nothing
+          await HX.setDjEnabled(true); await settle();                                  // DJ: ON puts it on the bus
+          console.log(JSON.stringify({ viewAdds, c: HX.djState.connected, ix: HX.djEngine.pluginIndex, reason: HX.djEngine.reason,
             adds: calls.filter((c) => c[0].startsWith('plugin_add')).map((c) => c[1].pluginId) }));
         """, {"TID": str(tid)})
+        self.assertEqual(out["viewAdds"], 0, out)
         self.assertTrue(out["c"], out)
         self.assertGreaterEqual(len(out["adds"]), 1)
         self.assertTrue(any(a.startswith("lua:") for a in out["adds"]))

@@ -141,7 +141,7 @@ class StemsEncodeTests(_Isolated):
             for x in res["paths"]:
                 self.assertEqual(Path(x).parent, Path(prep["folder"]))
                 probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_name,bits_per_raw_sample",
-                                        "-of", "compact", x], capture_output=True, text=True).stdout
+                                        "-of", "compact", x], capture_output=True, text=True, encoding="utf-8").stdout
                 self.assertIn("codec_name=" + fmt, probe)
                 if fmt == "flac":
                     self.assertIn("bits_per_raw_sample=24", probe)
