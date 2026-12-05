@@ -3,6 +3,26 @@
 All notable changes to HypnoMix are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the version numbers follow [Semantic Versioning](https://semver.org/).
 
+## [1.0.3] - 2026-12-05
+
+Intel Mac installers are back alongside Apple silicon and Windows, plus Bluetooth CoreAudio support, DAW Emulator modes, 12 distinct themes, lower-latency meters, multi-instrument pitch review sub-options, and Arrange/Mixer workflow upgrades.
+
+### Added
+
+- Intel Mac (`x86_64`) installer builds restored alongside Apple silicon (`arm64`) and Windows.
+- Automatic macOS CoreAudio output bridge (`ensure_coreaudio_output_bridge`) with real-time sample-rate conversion for Bluetooth speakers/cars and automatic fallback when a saved device is unavailable.
+- DAW Emulator Mode (`⇧⌘E`) switching UI layout, hotkeys, and timeline behaviors.
+- Expanded theme collection: Session Classic (mid-gray), Session Mid-Dark, Deep Midnight, Cool Slate, Analog Console, Forest, Crimson, Psychedelic Future, and Maximum Rainbow.
+- Multi-instrument pitch checking (vocals, strings/violins, brass, guitar, bass, keys, or individual session tracks) and expandable per-category sub-options in Review.
+- Live-style Insert Marker playhead behavior (single-click sets insert marker without jumping playhead; double-click or ruler scrubs playhead), `Shift+A` automation toggle, `Shift+scroll` vertical track height, `⇧⌘G` ungroup, `⇧⌘M` insert empty MIDI clip, global `⌘U` quantize, Crop Clip, Session-view clip keys, and 16px double-click-to-expand mini-bars for muted tracks.
+
+### Fixed
+
+- Unblocked WKWebView's loopback WebSocket meter stream in CSP (`connect-src`), enabled `TCP_NODELAY` on the meter relay, removed double-smoothing and per-frame allocations, and throttled peak readout DOM writes for snappier mixer meters.
+- Fixed mixer strip minimum-width overlap, moved M/S/Arm/Freeze and A/B buttons cleanly beneath the shortened fader, and expanded track names to full strip width.
+- Condensed plugin device cards by removing unused latency diagnostic side columns and tightening visualizer/parameter padding.
+- Fixed DJ Mode Slow-Mo popover shifting left when opened, track-delete crash after generator history entries, duplicate `⌘L` loop sync, Solo latch key lookup, and failed undo/redo stack preservation.
+
 ## [1.0.2] - 2026-12-04
 
 Dubstep Mode in DJ Mode, a one-click start for the Generative AI sidebar, a clearer AI Listener report and mixer fixes. Mac installers are now for Apple silicon only.

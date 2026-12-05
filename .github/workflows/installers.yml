@@ -28,9 +28,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Apple silicon only since 1.0.2: Intel Macs stay on v1.0.0. build_dmg.sh still builds x86_64, and the release
-        # job still names an Intel image if one is there, so adding x86_64 back here is all it takes to build it again.
-        arch: [arm64]
+        # Build both Apple silicon (arm64) and Intel Mac (x86_64) installers.
+        arch: [arm64, x86_64]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
@@ -197,13 +196,17 @@ jobs:
           path: dist
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
+          name: mac-x86_64
+          path: dist
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
           name: windows-x64
           path: dist
       - name: Stable names for the website's download buttons
         run: |
           cd dist
           for f in *-mac-arm64.dmg;  do cp "$f" Hypnomix-mac-arm64.dmg; done
-          for f in *-mac-x86_64.dmg; do [ -e "$f" ] && cp "$f" Hypnomix-mac-intel.dmg; done   # no Intel image since 1.0.2
+          for f in *-mac-x86_64.dmg; do [ -e "$f" ] && cp "$f" Hypnomix-mac-intel.dmg; done
           for f in *-windows-x64-setup.exe; do cp "$f" Hypnomix-windows-setup.exe; done
           sha256sum Hypnomix-*.dmg Hypnomix-*.exe > SHA256SUMS.txt
           cat SHA256SUMS.txt
@@ -220,5 +223,5 @@ jobs:
           # publish-release.yml verifies the publisher signature and publishes the draft.
           gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
             gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --draft --title "HypnoMix $GITHUB_REF_NAME" \
-              --notes "Installers: Mac (Apple silicon) and Windows. See the README's Install section."
+              --notes "Installers: Mac (Apple silicon & Intel) and Windows. See the README's Install section."
           gh release upload "$GITHUB_REF_NAME" dist/*.dmg dist/*.exe dist/SHA256SUMS.txt -R "$GITHUB_REPOSITORY" --clobber

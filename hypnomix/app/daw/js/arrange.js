@@ -224,7 +224,7 @@
     ['--bg0', '--bg1', '--bg2', '--bg3', '--grid1', '--grid2', '--tx0', '--tx1', '--tx2', '--tx3', '--acc', '--acc-2', '--ai', '--ai-2', '--line', '--line2', '--bad', '--warn', '--ui'].forEach((k) => (colors[k] = HX.css(k)));
     colors.clipFont = '600 9.5px ' + (colors['--ui'] || 'sans-serif');
     const th = document.documentElement.dataset.theme;
-    colors.light = th === 'light' || th === 'paper';
+    colors.light = th === 'light' || th === 'paper' || th === 'session-classic';
     A.dirty = true;
   }
 
@@ -236,8 +236,16 @@
   };
   const masterRowHeight = (t, minOnly) => {
     const sc = HX.getUiScaleValue ? HX.getUiScaleValue() : 1;
-    const minH = Math.round(56 * sc);
-    return minOnly ? minH : Math.max((t && t.height) || 64, minH);
+    const isDj = S.ui && S.ui.view === 'dj';
+    if (isDj) {
+      const djH = Math.round(26 * sc);
+      return minOnly ? djH : djH;
+    }
+    const minH = Math.round(32 * sc);
+    const defH = Math.round((TV.MASTER_DEF || 38) * sc);
+    if (minOnly) return minH;
+    const raw = (t && typeof t.height === 'number' && t.height > 0 && t.height !== TV.DEF) ? t.height : defH;
+    return Math.max(raw, minH);
   };
   const trackRowHeight = (t) => {
     if (!t) return TV.DEF;
@@ -609,6 +617,10 @@
       }
     }).observe(lanesWrap);
     bindZoom(topCv); bindZoom(headers, true);
+    /* Prevent native scroll on body whenever Shift+wheel is used anywhere in Arrange */
+    body.addEventListener('wheel', (e) => {
+      if (e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) e.preventDefault();
+    }, { passive: false });
     renderHeaders();
     syncFollow();
     syncGrid();
@@ -650,20 +662,40 @@
     if ((opts && opts.vertical) || bottomClosed) {
       const availH = (body && body.clientHeight) || 0;
       if (availH > 120 && S.session) {
-        const all = TV.tracks().filter((t) => !(HX.groups && HX.groups.hidden(t)));
-        const fixedH = all.reduce((sum, t) => {
-          if (t.isMaster) return sum + masterRowHeight(t);
-          if (t.isReturn && t.height <= TV.MIN + 6) return sum + t.height;
-          return sum;
-        }, 0);
-        const subH = (HX.auto && HX.auto.extraHeight) ? HX.auto.extraHeight() : 0;
-        const growTracks = all.filter((t) => !t.isMaster && !(t.isReturn && t.height <= TV.MIN + 6));
+        const sc = HX.getUiScaleValue ? HX.getUiScaleValue() : 1;
+        const visTracks = (S.session.tracks || []).filter(
+          (t) => !(HX.groups && HX.groups.hidden(t)) && (!HX.trackMatchesFilter || HX.trackMatchesFilter(t))
+        );
+        const visReturns = (S.session.returns || []).filter(
+          (t) => !HX.trackMatchesFilter || HX.trackMatchesFilter(t)
+        );
+        const tempoH = (HX.auto && HX.auto.tempoRows)
+          ? HX.auto.tempoRows().reduce((s, r) => s + (r.hgt || 0), 0)
+          : 0;
+        const takesH = (HX.takes && HX.takes.rows)
+          ? visTracks.reduce((s, t) => s + HX.takes.rows(t, 0).reduce((a, r) => a + (r.hgt || 0), 0), 0)
+          : 0;
+        const autoH = (HX.auto && HX.auto.extraHeight) ? HX.auto.extraHeight() : 0;
+        const masterH = S.session.master ? masterRowHeight(S.session.master) : 0;
+        const fixedTracksH =
+          visTracks.reduce((sum, t) => sum + (t.miniMuted ? trackRowHeight(t) : 0), 0) +
+          visReturns.reduce((sum, t) => sum + (t.height <= TV.MIN + 6 ? trackRowHeight(t) : 0), 0);
+        const fixedH = GAP + tempoH + takesH + autoH + masterH + fixedTracksH;
+        const growTracks = [
+          ...visTracks.filter((t) => !t.miniMuted),
+          ...visReturns.filter((t) => t.height > TV.MIN + 6),
+        ];
         if (growTracks.length) {
-          const per = HX.clamp(Math.floor((availH - fixedH - subH - 4) / growTracks.length), TV.MIN, TV.MAX);
+          const minPer = scaledMinRowH();
+          let per = HX.clamp(Math.floor((availH - fixedH - 2) / growTracks.length), minPer, TV.MAX);
+          if (sc > 1.05 && per === TV.DEF && Math.round(64 * Math.min(1.5, sc)) > per) {
+            per = Math.max(minPer, per - 1);
+          }
           growTracks.forEach((t) => TV.set(t, per));
           TV.save();
           syncHeights();
           syncFoldBtn();
+          if (body) body.scrollTop = 0;
         }
       }
     }
@@ -873,7 +905,7 @@
     if (!t.isMaster) {
       r.foldBtn = h('button.arr-fold-btn', {
         type: 'button',
-        style: { width: '14px', height: '14px' },
+        style: { width: '22px', height: '22px', fontSize: '15px', lineHeight: '1', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: '0' },
         'data-info': 'Minimize or expand ' + t.name + ' track height',
         onpointerdown: (e) => e.stopPropagation(),
         ondblclick: (e) => e.stopPropagation(),
@@ -1023,6 +1055,15 @@
         { label: 'Add Device / Plug-in…', run: () => { const app = HX.$('#app'); if (app && app.classList.contains('bottom-min') && HX.toggleBottom) HX.toggleBottom(); if (HX.openDevicePicker) HX.openDevicePicker(t, el); } },
       ];
       HX.openContextMenu(e.clientX, e.clientY, items, t.name + ' track options');
+    });
+    el.addEventListener('dblclick', (e) => {
+      if (t.miniMuted) return;
+      if (e.target && e.target.closest && e.target.closest('button, input, select, .th-size, .fader, .knob, .tog')) return;
+      HX.select(t.id);
+      const app = HX.$('#app');
+      if (app && app.classList.contains('bottom-min') && typeof HX.toggleBottom === 'function') HX.toggleBottom();
+      S.ui.bottom = 'devices';
+      HX.emit('bottom');
     });
     el.append(ctl2, sizer(t, r));       /* the volume / pan row is hidden by the header's tier (css: .th-s) when the row is short */
     hdrRefs[t.id] = r;
@@ -1237,6 +1278,24 @@
           ctx.fillRect(Math.round(tx1) - 1, r.y + 1, 1.5, Math.max(2, r.hgt - 2));
         });
         ctx.restore();
+      }
+    }
+    // Ableton-style insert cursor line directly on the clicked track/clip (visible even while playhead plays elsewhere)
+    const ib = S.ui && typeof S.ui.insertBeat === 'number' ? S.ui.insertBeat : null;
+    if (ib != null && !(ts && ts.end > ts.start + 1e-6)) {
+      const ix = Math.round(X(ib));
+      if (ix >= 0 && ix <= w) {
+        const selClip = S.ui.clipId && HX.findClip ? HX.findClip(S.ui.clipId) : null;
+        const targetTid = (selClip && selClip.track && selClip.track.id) || S.ui.trackId || null;
+        const trRow = targetTid ? R.find((r) => r.t && r.t.id === targetTid && !r.lane && !r.autoLane && !r.tempoLane) : null;
+        if (trRow && inView(trRow)) {
+          ctx.save();
+          ctx.fillStyle = 'rgba(0,0,0,0.75)';
+          ctx.fillRect(ix - 1, trRow.y + 1, 4, Math.max(2, trRow.hgt - 2));
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(ix, trRow.y + 1, 2, Math.max(2, trRow.hgt - 2));
+          ctx.restore();
+        }
       }
     }
     // review findings: thin violet ticks on their lanes
@@ -2161,8 +2220,11 @@
       if (hit.zone === 'xfade') return HX.xfade.pointerDown(e, hit, { rect, B, X, lanesWrap });
       const { row, c, zone } = hit;
       const mod = !!(e.metaKey || e.ctrlKey || e.shiftKey);
+      const clickBeat = Math.max(0, HX.snapBeat(hit.beat, e));
       if (!c) {
-        /* Empty lane: click places playhead; click-and-drag draws Ableton-style rubber-band marquee selection across tracks & clips */
+        /* Empty lane: single-click sets Live-style insert marker immediately; drag draws rubber-band marquee selection */
+        S.ui.insertBeat = clickBeat;
+        A.dirty = true;
         const baseIds = mod && HX.selectedClipIds ? HX.selectedClipIds() : [];
         if (!mod) HX.select(row.t.id, null);
         if (lanesWrap.setPointerCapture) { try { lanesWrap.setPointerCapture(e.pointerId); } catch (_) {} }
@@ -2209,7 +2271,11 @@
           lanesWrap.removeEventListener('pointercancel', upM);
           if (!draggingMarquee) {
             S.ui.timeSel = null;
-            S.ui.insertBeat = Math.max(0, snap(hit.beat));
+            const targetBeat = Math.max(0, snap(hit.beat));
+            S.ui.insertBeat = targetBeat;
+            if (row.t && row.t.isMaster && HX.locate) {
+              HX.locate(targetBeat);
+            }
             A.dirty = true;
           }
         };
@@ -2224,6 +2290,10 @@
       }
       const alreadyInMulti = HX.isClipSelected && HX.isClipSelected(c.id) && (HX.selectedClipIds ? HX.selectedClipIds().length > 1 : false);
       if (!alreadyInMulti) HX.select(row.t.id, c.id);
+      if (zone === 'move' || zone === 'timeSel') {
+        S.ui.insertBeat = clickBeat;
+        A.dirty = true;
+      }
       if (lanesWrap.setPointerCapture) { try { lanesWrap.setPointerCapture(e.pointerId); } catch (_) {} }
       const sn = (b, ev) => HX.snapBeat(b, ev);                  // hold ⌘ (or ⌥) while dragging, or turn Snap off: no snapping
       const bx = (ev) => B(ev.clientX - rect.left);
@@ -2628,17 +2698,63 @@
      turn moves in time */
   function bindZoom(el, noTime) {
     const ax = (e) => { const r = lanesWrap.getBoundingClientRect(); return HX.clamp(e.clientX - r.left, 0, r.width); };
+    const nudgeHeightsAtPointer = (dir, e) => {
+      const hasBody = !!(body && body.getBoundingClientRect);
+      let anchorTrackId = null, anchorFrac = 0.5, anchorScreenY = 0;
+      let fallbackRelY = 0, fallbackPtrY = 0;
+      if (hasBody) {
+        const br = body.getBoundingClientRect();
+        const ptrY = HX.clamp(e.clientY - br.top, 0, br.height);
+        fallbackPtrY = ptrY;
+        fallbackRelY = (body.scrollTop + ptrY) / Math.max(1, body.scrollHeight);
+        const curRows = rows();
+        /* 1) If a clip or track is selected, keep that selected track/clip anchored in view */
+        const selClip = S.ui && S.ui.clipId && HX.findClip ? HX.findClip(S.ui.clipId) : null;
+        const selTid = (selClip && selClip.track && selClip.track.id) || (S.ui && S.ui.trackId) || null;
+        const selRow = selTid ? curRows.find((r) => r.t && r.t.id === selTid && !r.lane && !r.autoLane && !r.tempoLane) : null;
+        if (selRow) {
+          anchorTrackId = selRow.t.id;
+          anchorFrac = 0.5;
+          const midY = selRow.y + selRow.hgt * 0.5 - body.scrollTop;
+          /* If selected track is already in view, lock its exact screen Y; otherwise center it in view */
+          anchorScreenY = (midY >= 0 && midY <= br.height) ? midY : (br.height * 0.5);
+        } else {
+          /* 2) Nothing selected: expand outward from the exact row/position under the mouse pointer */
+          const contentY = body.scrollTop + ptrY;
+          const hitRow = curRows.find((r) => contentY >= r.y && contentY < r.y + r.hgt);
+          if (hitRow && hitRow.t) {
+            anchorTrackId = hitRow.t.id;
+            anchorFrac = hitRow.hgt > 0 ? HX.clamp((contentY - hitRow.y) / hitRow.hgt, 0, 1) : 0.5;
+            anchorScreenY = ptrY;
+          }
+        }
+      }
+      if (!TV.nudgeAll(dir, 6)) return;
+      syncHeights();
+      if (hasBody && body.scrollHeight > 0) {
+        const maxScroll = Math.max(0, body.scrollHeight - body.clientHeight);
+        let nextScroll = null;
+        if (anchorTrackId) {
+          const newRow = rows().find((r) => r.t && r.t.id === anchorTrackId && !r.lane && !r.autoLane && !r.tempoLane);
+          if (newRow) nextScroll = (newRow.y + newRow.hgt * anchorFrac) - anchorScreenY;
+        }
+        if (nextScroll == null) nextScroll = fallbackRelY * body.scrollHeight - fallbackPtrY;
+        body.scrollTop = HX.clamp(nextScroll, 0, maxScroll);
+      }
+      clearTimeout(hSave);
+      hSave = setTimeout(TV.save, 300);
+    };
     let hAcc = 0, hSave = 0;
     el.addEventListener('wheel', (e) => {
       if (e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        e.stopPropagation();
         const raw = (Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX) * (e.deltaMode === 1 ? 16 : 1);
         if (Math.abs(raw) > 0.01) {
-          e.preventDefault();
           hAcc += Math.abs(raw);
           if (hAcc < 24) return;
           hAcc = 0;
-          const dir = raw < 0 ? 1 : -1;
-          if (TV.nudgeAll(dir, 6)) { syncHeights(); clearTimeout(hSave); hSave = setTimeout(TV.save, 300); }
+          nudgeHeightsAtPointer(raw < 0 ? 1 : -1, e);
         }
         return;
       }
@@ -2651,7 +2767,7 @@
         hAcc += Math.abs(e.deltaY || e.deltaX || 0) * (e.deltaMode === 1 ? 16 : 1);
         if (hAcc < 40) return;
         hAcc = 0;
-        if (TV.nudgeAll(a.dir, 6)) { syncHeights(); clearTimeout(hSave); hSave = setTimeout(TV.save, 300); }
+        nudgeHeightsAtPointer(a.dir, e);
       }
     }, { passive: false });
     if (noTime) return;
@@ -2725,10 +2841,16 @@
       if (!did) HX.toast('Selection edges are not inside a clip to split');
       return did;
     }
-    const f = S.ui.clipId && HX.findClip(S.ui.clipId);
+    const hasInsert = S.ui && typeof S.ui.insertBeat === 'number';
+    const at = hasInsert ? S.ui.insertBeat : HX.snapBeat(HX.pos());
+    let f = S.ui.clipId && HX.findClip(S.ui.clipId);
+    if (!f || at <= f.clip.start + 1e-6 || at >= f.clip.start + f.clip.len - 1e-6) {
+      const tr = S.ui.trackId && HX.track(S.ui.trackId);
+      const hitClip = tr && (tr.clips || []).find((x) => at > x.start + 1e-6 && at < x.start + x.len - 1e-6);
+      if (hitClip) f = { track: tr, clip: hitClip };
+    }
     if (!f) { HX.toast('Select a clip to split'); return false; }
-    const rawAt = (S.ui && typeof S.ui.insertBeat === 'number') ? S.ui.insertBeat : HX.pos();
-    const at = HX.snapBeat(rawAt), c = f.clip;
+    const c = f.clip;
     if (at <= c.start + 1e-6 || at >= c.start + c.len - 1e-6) {
       HX.toast('Click inside ' + c.name + ' where you want to split it, then press ⌘E');
       return false;
@@ -3300,7 +3422,7 @@
       if (!HX.isVisible(cv)) continue;                 // scrolled out of view: nothing to draw
       const t = HX.track(id); if (!t) continue;
       const mh = r._mh || (r._mh = cv.clientHeight);
-      if (mh > 0) meterJobs.push({ cv, mh, m: t.meter });
+      if (mh > 0) meterJobs.push({ cv, mh, m: t.mute ? { l: -100, r: -100, pk: -100, pkL: -100, pkR: -100, clip: false } : t.meter });
     }
     const x = X(beat);
     const vis = x >= 0 && x <= w;
@@ -3317,7 +3439,7 @@
       const ib = S.ui && typeof S.ui.insertBeat === 'number' ? S.ui.insertBeat : null;
       const ix = ib != null ? X(ib) : -1;
       const ivis = ib != null && ix >= 0 && ix <= w;
-      if (insEl._vis !== ivis) { insEl._vis = ivis; insEl.style.visibility = ivis ? '' : 'hidden'; }
+      if (insEl._vis !== ivis) { insEl._vis = ivis; insEl.style.visibility = ivis ? 'visible' : 'hidden'; }
       if (ivis) {
         const itx = 'translateX(' + ix.toFixed(2) + 'px)';
         if (insEl._tx !== itx) { insEl._tx = itx; insEl.style.transform = itx; }

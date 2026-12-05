@@ -1,0 +1,963 @@
+/* ============================================================================
+   HypnoMix DAW Emulator — Logic-style Studio
+   Strictly scoped under html[data-emulator="logic"] so default and other
+   emulators remain completely untouched.
+
+   Palette WCAG AA Verification (>= 4.5:1 against --bg0..--bg3):
+     Surfaces: --bg0 #1a1c20 | --bg1 #25282e | --bg2 #30343b | --bg3 #3b4049 | --bg4 #484e59
+     Text/Acc: --tx0 #f5f7fa | --tx1 #e1e6ee | --tx2 #c6ceda | --tx3 #b4bece | --acc #6eb5ff
+   ============================================================================ */
+
+html:root[data-emulator="logic"],
+html:root[data-emulator="logic"][data-theme],
+html:root[data-emulator="logic"][data-scheme],
+html:root[data-emulator="logic"][data-theme][data-scheme] {
+  color-scheme: dark;
+
+  /* Authentic Logic Studio macOS dark graphite / aluminum surfaces */
+  --bg0: #1a1c20;
+  --bg1: #25282e;
+  --bg2: #30343b;
+  --bg3: #3b4049;
+  --bg4: #484e59;
+
+  /* Clean macOS hairline borders */
+  --line: #141619;
+  --line2: #535a66;
+  --grid1: rgba(210, 224, 245, 0.05);
+  --grid2: rgba(210, 224, 245, 0.11);
+
+  /* Crisp SF-Pro typography & high-contrast WCAG AA text tokens */
+  --ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Helvetica Neue", "Inter", system-ui, sans-serif;
+  --mono: "SF Mono", ui-monospace, "JetBrains Mono", Menlo, monospace;
+  --tx0: #f5f7fa;
+  --tx1: #e1e6ee;
+  --tx2: #c6ceda;
+  --tx3: #b4bece;
+
+  /* Logic Studio luminous sky-blue accent & iconic semantic colors */
+  --acc: #6eb5ff;
+  --acc-dim: #3b82f6;
+  --acc-bg: rgba(110, 181, 255, 0.18);
+  --acc-2: rgba(110, 181, 255, 0.22);
+  --acc-ink: #0a1420;
+  --focus: #8ac4ff;
+
+  --btn-blue: #2f7df6;
+  --btn-blue-hi: #6eb5ff;
+  --btn-blue-ink: #ffffff;
+
+  --logic-cycle: #e5c100;
+  --logic-cycle-hi: #f6d526;
+  --logic-cycle-ink: #1a1500;
+  --logic-mute: #3b82f6;
+  --logic-solo: #eab308;
+  --logic-rec: #ef4444;
+  --logic-input: #f97316;
+  --logic-metro: #a855f7;
+  --logic-send: #34d35c;
+  --logic-fx-blue: #2664b8;
+  --logic-fx-blue-hi: #357ad6;
+
+  --ok: #34d35c;
+  --warn: #e5c100;
+  --bad: #ef4444;
+
+  /* Segmented green-to-yellow-to-red Logic meters */
+  --m-bg: #101216;
+  --m-lo: #34d35c;
+  --m-mid: #f0c929;
+  --m-hi: #f0483e;
+
+  /* Smooth Apple macOS geometry */
+  --r1: 4px;
+  --r2: 6px;
+  --r3: 8px;
+
+  --hl-top: rgba(255, 255, 255, 0.08);
+  --hl-edge: rgba(255, 255, 255, 0.05);
+  --shadow: 0 2px 6px rgba(0, 0, 0, 0.36), 0 14px 36px rgba(0, 0, 0, 0.48);
+  --elev-0: inset 0 1px 2px rgba(0, 0, 0, 0.45);
+  --elev-1: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 1px 3px rgba(0, 0, 0, 0.28);
+  --elev-2: inset 0 1px 0 rgba(255, 255, 255, 0.11), 0 12px 32px rgba(0, 0, 0, 0.54);
+  --elev-3: inset 0 1px 0 rgba(255, 255, 255, 0.13), 0 24px 60px rgba(0, 0, 0, 0.68);
+  --glass-pop: rgba(37, 40, 46, 0.88);
+  --clip-tx: rgba(14, 16, 20, 0.90);
+}
+
+/* ───────────── App Bar & macOS Satin Control Bar ───────────── */
+html[data-emulator="logic"] .app {
+  background: var(--line);
+}
+
+html[data-emulator="logic"] .appbar,
+html:root[data-emulator="logic"][data-theme] .appbar {
+  background: linear-gradient(180deg, #343840 0%, #272a31 100%);
+  animation: none;
+  border-bottom: 1px solid var(--line);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+html:root[data-emulator="logic"][data-theme] .appbar::after,
+html:root[data-emulator="logic"][data-theme] .topbar::after {
+  content: none;
+  display: none;
+}
+
+html[data-emulator="logic"] .appbar a,
+html[data-emulator="logic"] .appbar .appbar-link {
+  border-radius: var(--r2);
+}
+
+html[data-emulator="logic"] .appbar a.on {
+  background: linear-gradient(180deg, #434954 0%, #363b45 100%);
+  border-color: var(--line2);
+  color: var(--tx0);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10);
+}
+
+html[data-emulator="logic"] .topbar,
+html:root[data-emulator="logic"][data-theme] .topbar {
+  background: linear-gradient(180deg, #383d46 0%, #2b2f37 52%, #24282f 100%);
+  animation: none;
+  border-bottom: 1px solid var(--line);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10), 0 1px 4px rgba(0, 0, 0, 0.32);
+}
+
+html[data-emulator="logic"] .transport,
+html:root[data-emulator="logic"][data-theme] .transport {
+  border-top: 1px solid rgba(20, 22, 25, 0.78);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+/* Clean macOS satin buttons & segmented controls */
+html[data-emulator="logic"] .tbtn,
+html[data-emulator="logic"] .btn {
+  border-radius: var(--r2);
+  background: linear-gradient(180deg, #444a55 0%, #373c46 100%);
+  border-color: #1c1f24;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10), 0 1px 1px rgba(0, 0, 0, 0.26);
+  color: var(--tx1);
+  transition: background 100ms ease, border-color 100ms ease, box-shadow 100ms ease, color 100ms ease;
+}
+
+html[data-emulator="logic"] .tbtn:hover,
+html[data-emulator="logic"] .btn:hover {
+  background: linear-gradient(180deg, #4f5663 0%, #414752 100%);
+  color: var(--tx0);
+  border-color: var(--line2);
+}
+
+html[data-emulator="logic"] .tbtn.on {
+  background: linear-gradient(180deg, #3c86f5 0%, #2568d4 100%);
+  border-color: #6eb5ff;
+  color: #ffffff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 0 8px rgba(59, 130, 246, 0.40);
+}
+
+html[data-emulator="logic"] .seg {
+  background: #1b1e23;
+  border: 1px solid #141619;
+  border-radius: var(--r2);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45), 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+html[data-emulator="logic"] .seg button {
+  border-radius: calc(var(--r2) - 1px);
+  color: var(--tx2);
+}
+
+html[data-emulator="logic"] .seg button.on {
+  background: linear-gradient(180deg, #4a515e 0%, #3b414c 100%);
+  color: var(--tx0);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+/* Transport Islands & Centered Logic-style LCD Glass Display */
+html[data-emulator="logic"] .tr-island {
+  background: linear-gradient(180deg, #272b32 0%, #202329 100%);
+  border: 1px solid #141619;
+  border-radius: var(--r3);
+  padding: 2px 4px;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.42), 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+html[data-emulator="logic"] .tr-island-lcd {
+  background: linear-gradient(180deg, #0d1218 0%, #12171e 48%, #161d26 100%);
+  border: 1px solid #090c10;
+  border-radius: var(--r3);
+  padding: 2px 8px;
+  gap: 6px;
+  box-shadow:
+    inset 0 2px 5px rgba(0, 0, 0, 0.72),
+    inset 0 0 0 1px rgba(110, 181, 255, 0.14),
+    0 1px 0 rgba(255, 255, 255, 0.10);
+  position: relative;
+}
+
+html[data-emulator="logic"] .tr-island-lcd::before {
+  content: "";
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  top: 1px;
+  height: 44%;
+  border-radius: 5px 5px 12px 12px;
+  background: linear-gradient(180deg, rgba(168, 212, 255, 0.10) 0%, rgba(168, 212, 255, 0) 100%);
+  pointer-events: none;
+}
+
+html[data-emulator="logic"] .tr-island-lcd .field {
+  background: transparent;
+  border-color: transparent;
+  color: #dbeeff;
+  text-shadow: 0 0 8px rgba(110, 181, 255, 0.35);
+}
+
+html[data-emulator="logic"] .tr-island-lcd .field .num,
+html[data-emulator="logic"] .tr-island-lcd .field .num.big {
+  color: #eaf4ff;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+}
+
+html[data-emulator="logic"] .tr-island-lcd .field.pos + .field.pos {
+  border-left: 1px solid rgba(110, 181, 255, 0.18);
+  border-radius: 0;
+  padding-left: 8px;
+}
+
+html[data-emulator="logic"] .tr-island-lcd .field.pos + .field.pos .num {
+  color: #9ec8f2;
+}
+
+html[data-emulator="logic"] .tr-island-lcd .field .unit {
+  color: #82b5e8;
+}
+
+/* Iconic Logic-style transport states: Play (green), Record (red), Cycle (yellow), Metronome (purple) */
+html[data-emulator="logic"] #btnPlay.on,
+html[data-emulator="logic"] .tbtn.play.on {
+  background: linear-gradient(180deg, #3fd967 0%, #24b049 100%);
+  border-color: #63eb86;
+  color: #071e0d;
+  box-shadow: 0 0 10px rgba(52, 211, 92, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.32);
+}
+
+html[data-emulator="logic"] #btnRec.on,
+html[data-emulator="logic"] .tbtn.rec.on {
+  background: linear-gradient(180deg, #f85a5a 0%, #dc2626 100%);
+  border-color: #fca5a5;
+  color: #ffffff;
+  box-shadow: 0 0 12px rgba(239, 68, 68, 0.60), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+html[data-emulator="logic"] #btnLoop.on {
+  background: linear-gradient(180deg, #f4d21f 0%, #d4b000 100%);
+  border-color: #fae053;
+  color: var(--logic-cycle-ink);
+  box-shadow: 0 0 12px rgba(229, 193, 0, 0.56), inset 0 1px 0 rgba(255, 255, 255, 0.36);
+}
+
+html[data-emulator="logic"] #btnMetro.on {
+  background: linear-gradient(180deg, #b86bff 0%, #8b3be0 100%);
+  border-color: #d4a3ff;
+  color: #ffffff;
+  box-shadow: 0 0 12px rgba(168, 85, 247, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+/* ───────────── Logic-style Tool Bar (#emulatorToolbar & .emu-bar-logic) ───────────── */
+html[data-emulator="logic"] #emulatorToolbar,
+html[data-emulator="logic"] .emu-bar-logic {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  background: linear-gradient(180deg, #32363f 0%, #282c33 100%);
+  border-bottom: 1px solid var(--line);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  color: var(--tx1);
+  font-size: var(--fs-xs);
+  min-height: 32px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+html[data-emulator="logic"] #emulatorToolbar::-webkit-scrollbar,
+html[data-emulator="logic"] .emu-bar-logic::-webkit-scrollbar {
+  display: none;
+}
+
+/* Primary Tool + ⌘-Click Tool dual-selector boxes */
+html[data-emulator="logic"] .emu-bar-logic .emu-logic-tools,
+html[data-emulator="logic"] .emu-bar-logic .emu-tool-pair,
+html[data-emulator="logic"] .emu-bar-logic .emu-tool-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  background: #1b1e24;
+  border: 1px solid #141619;
+  border-radius: var(--r2);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45), 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+html[data-emulator="logic"] .emu-bar-logic .emu-logic-tool-box,
+html[data-emulator="logic"] .emu-bar-logic .emu-logic-tool-primary,
+html[data-emulator="logic"] .emu-bar-logic .emu-logic-tool-cmd,
+html[data-emulator="logic"] .emu-bar-logic select,
+html[data-emulator="logic"] .emu-bar-logic .emu-tool-select {
+  height: 22px;
+  padding: 0 7px;
+  border-radius: var(--r1);
+  border: 1px solid #3f4551;
+  background: linear-gradient(180deg, #3c424c 0%, #31363f 100%);
+  color: var(--tx0);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+
+html[data-emulator="logic"] .emu-bar-logic .emu-logic-tool-cmd,
+html[data-emulator="logic"] .emu-bar-logic select[data-slot="secondary"] {
+  border-color: rgba(110, 181, 255, 0.35);
+}
+
+html[data-emulator="logic"] .emu-bar-logic .emu-logic-tool-box:hover,
+html[data-emulator="logic"] .emu-bar-logic select:hover,
+html[data-emulator="logic"] .emu-bar-logic .emu-tool-select:hover {
+  background: linear-gradient(180deg, #49505c 0%, #3c424d 100%);
+  border-color: var(--acc);
+}
+
+/* T Tool Menu trigger & Logic View Toggles (Inspector I, Smart Controls B, Mixer X, Editors E, Cycle C) */
+html[data-emulator="logic"] .emu-bar-logic button,
+html[data-emulator="logic"] .emu-bar-logic .emu-btn,
+html[data-emulator="logic"] .emu-bar-logic .emu-view-btn,
+html[data-emulator="logic"] .emu-bar-logic .emu-logic-t-btn {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--r2);
+  border: 1px solid #1b1e23;
+  background: linear-gradient(180deg, #424853 0%, #353a44 100%);
+  color: var(--tx1);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  transition: background 90ms ease, border-color 90ms ease, color 90ms ease, box-shadow 90ms ease;
+}
+
+html[data-emulator="logic"] .emu-bar-logic button:hover,
+html[data-emulator="logic"] .emu-bar-logic .emu-btn:hover,
+html[data-emulator="logic"] .emu-bar-logic .emu-view-btn:hover {
+  background: linear-gradient(180deg, #4e5562 0%, #404651 100%);
+  color: var(--tx0);
+  border-color: var(--line2);
+}
+
+html[data-emulator="logic"] .emu-bar-logic button.on,
+html[data-emulator="logic"] .emu-bar-logic button[aria-pressed="true"],
+html[data-emulator="logic"] .emu-bar-logic .emu-btn.on,
+html[data-emulator="logic"] .emu-bar-logic .emu-view-btn.on {
+  background: linear-gradient(180deg, #3c86f5 0%, #2468d4 100%);
+  border-color: var(--acc);
+  color: #ffffff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 0 8px rgba(59, 130, 246, 0.36);
+}
+
+html[data-emulator="logic"] .emu-bar-logic #btnLogicCycle.on,
+html[data-emulator="logic"] .emu-bar-logic #btnLogicCycle[aria-pressed="true"],
+html[data-emulator="logic"] .emu-bar-logic button[data-cycle].on,
+html[data-emulator="logic"] .emu-bar-logic button[data-action="cycle"].on,
+html[data-emulator="logic"] .emu-bar-logic .emu-cycle-btn.on {
+  background: linear-gradient(180deg, #f4d21f 0%, #d4b000 100%);
+  border-color: #fae053;
+  color: var(--logic-cycle-ink);
+  box-shadow: 0 0 10px rgba(229, 193, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+html[data-emulator="logic"] .emu-bar-logic kbd,
+html[data-emulator="logic"] .emu-bar-logic .emu-kbd {
+  font: 600 10px/1 var(--mono);
+  padding: 2px 4px;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  color: var(--tx2);
+}
+
+html[data-emulator="logic"] .emu-bar-logic button.on kbd,
+html[data-emulator="logic"] .emu-bar-logic button[aria-pressed="true"] kbd {
+  color: inherit;
+  background: rgba(0, 0, 0, 0.22);
+}
+
+/* Floating macOS Dark Glass 'T' Tool Menu Popover */
+html[data-emulator="logic"] .emu-logic-tool-pop {
+  position: fixed;
+  background: rgba(34, 37, 43, 0.88);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  backdrop-filter: blur(18px) saturate(160%);
+  border: 1px solid rgba(130, 142, 160, 0.34);
+  border-radius: 10px;
+  padding: 6px;
+  min-width: 210px;
+  box-shadow:
+    0 18px 46px rgba(0, 0, 0, 0.62),
+    0 3px 10px rgba(0, 0, 0, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  color: var(--tx0);
+  z-index: 980;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+html[data-emulator="logic"] .emu-logic-tool-pop[hidden] {
+  display: none !important;
+}
+
+html[data-emulator="logic"] .emu-logic-tool-pop .emu-tool-pop-hdr,
+html[data-emulator="logic"] .emu-logic-tool-pop .top-pop-h {
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--tx3);
+  padding: 4px 8px 3px;
+}
+
+html[data-emulator="logic"] .emu-logic-tool-pop button,
+html[data-emulator="logic"] .emu-logic-tool-pop .emu-tool-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 5px 9px;
+  border: 0;
+  border-radius: var(--r2);
+  background: transparent;
+  color: var(--tx1);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background 80ms ease, color 80ms ease;
+}
+
+html[data-emulator="logic"] .emu-logic-tool-pop button:hover,
+html[data-emulator="logic"] .emu-logic-tool-pop .emu-tool-item:hover {
+  background: #2f7df6;
+  color: #ffffff;
+}
+
+html[data-emulator="logic"] .emu-logic-tool-pop button.on,
+html[data-emulator="logic"] .emu-logic-tool-pop .emu-tool-item.on,
+html[data-emulator="logic"] .emu-logic-tool-pop button[aria-checked="true"] {
+  background: rgba(110, 181, 255, 0.22);
+  color: var(--tx0);
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px rgba(110, 181, 255, 0.45);
+}
+
+html[data-emulator="logic"] .emu-logic-tool-pop kbd,
+html[data-emulator="logic"] .emu-logic-tool-pop .emu-kbd,
+html[data-emulator="logic"] .emu-logic-tool-pop .shortcut {
+  font: 600 10.5px/1 var(--mono);
+  min-width: 18px;
+  text-align: center;
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.34);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: var(--tx2);
+}
+
+html[data-emulator="logic"] .emu-logic-tool-pop button:hover kbd,
+html[data-emulator="logic"] .emu-logic-tool-pop .emu-tool-item:hover kbd {
+  background: rgba(255, 255, 255, 0.22);
+  border-color: rgba(255, 255, 255, 0.30);
+  color: #ffffff;
+}
+
+/* ───────────── Logic-style Tracks Area: LEFT-Side Track Headers! ───────────── */
+/* Swap Arrangement grid columns from Live (lanes | headers) to Logic-style (headers | lanes) */
+html[data-emulator="logic"] .arr-top {
+  grid-template-columns: var(--hdr-col) minmax(0, 1fr);
+  background: var(--bg1);
+  border-bottom: 1px solid var(--line);
+}
+
+html[data-emulator="logic"] .arr-top .arr-corner {
+  grid-row: 2;
+  grid-column: 1;
+  border-left: 0;
+  border-right: 1px solid var(--line);
+  background: linear-gradient(180deg, #32363e 0%, #282c33 100%);
+}
+
+html[data-emulator="logic"] .arr-top > div:first-child {
+  grid-row: 2;
+  grid-column: 2;
+  position: relative;
+  background: linear-gradient(180deg, #272b32 0%, #1f2228 100%);
+}
+
+html[data-emulator="logic"] .arr-grid {
+  grid-template-columns: var(--hdr-col) minmax(0, 1fr);
+}
+
+html[data-emulator="logic"] .arr-headers {
+  grid-column: 1;
+  grid-row: 1;
+  border-left: 0;
+  border-right: 1px solid var(--line);
+  background: var(--bg1);
+}
+
+html[data-emulator="logic"] .arr-lanes {
+  grid-column: 2;
+  grid-row: 1;
+  background: var(--bg0);
+}
+
+html[data-emulator="logic"] .arr-foot {
+  grid-template-columns: var(--hdr-col) minmax(0, 1fr);
+}
+
+html[data-emulator="logic"] .arr-foot .hint {
+  grid-column: 1;
+  grid-row: 1;
+  border-left: 0;
+  border-right: 1px solid var(--line);
+}
+
+html[data-emulator="logic"] .arr-foot .arr-hscroll-wrap {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+/* Semantic aliases for alternate arrangement containers (.arrange, .arr-head, .arr-row, .arr-hdr, .arr-lane) */
+html[data-emulator="logic"] .arrange .arr-head,
+html[data-emulator="logic"] .arrange .arr-row {
+  flex-direction: row-reverse;
+}
+
+html[data-emulator="logic"] .arr-hdr {
+  order: -1;
+  border-left: 0;
+  border-right: 1px solid var(--line);
+  background: var(--bg1);
+}
+
+html[data-emulator="logic"] .arr-lane {
+  background: var(--bg0);
+}
+
+/* Bright Yellow Logic-style Cycle Range Strip along top of Timeline Ruler when Loop is active */
+html[data-emulator="logic"]:has(#btnLoop.on) .arr-top > div:first-child::before,
+html[data-emulator="logic"] .arr-top.loop-on > div:first-child::before,
+html[data-emulator="logic"] .arr-top[data-loop="1"] > div:first-child::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 10px;
+  background: linear-gradient(180deg, #fae04b 0%, #e5c100 60%, #c4a300 100%);
+  border-bottom: 1px solid #8a7300;
+  box-shadow: 0 1px 6px rgba(229, 193, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  pointer-events: none;
+  z-index: 4;
+}
+
+/* Crisp Logic-style Playhead */
+html[data-emulator="logic"] .playhead {
+  width: 1.5px;
+  background: #f5f7fa;
+  box-shadow: 0 0 6px rgba(245, 247, 250, 0.42);
+}
+
+html[data-emulator="logic"] .playhead.ruler::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: -5px;
+  width: 0;
+  height: 0;
+  border-left: 5.5px solid transparent;
+  border-right: 5.5px solid transparent;
+  border-top: 8px solid #f5f7fa;
+}
+
+/* Logic-style Track Headers (.th): Rounded left color bar, macOS graphite surface, M/S/R/I buttons & mini fader */
+html[data-emulator="logic"] .th {
+  grid-template-columns: 6px 1fr auto 10px;
+  background: linear-gradient(180deg, #2d3139 0%, #262a31 100%);
+  border-bottom: 1px solid var(--line);
+  padding-left: 3px;
+}
+
+html[data-emulator="logic"] .th:hover {
+  background: linear-gradient(180deg, #353a44 0%, #2d313a 100%);
+}
+
+html[data-emulator="logic"] .th.sel {
+  background: linear-gradient(180deg, #404652 0%, #373d47 100%);
+}
+
+html[data-emulator="logic"] .th.sel::after {
+  border: 0;
+  box-shadow: inset 0 1px 0 rgba(110, 181, 255, 0.45), inset 0 -1px 0 rgba(110, 181, 255, 0.35), inset -2px 0 0 var(--acc);
+  opacity: 1;
+}
+
+html[data-emulator="logic"] .th .chip {
+  margin: 4px 0;
+  border-radius: 3px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.30);
+}
+
+html[data-emulator="logic"] .th .th-name b {
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--tx0);
+}
+
+html[data-emulator="logic"] .th.return,
+html[data-emulator="logic"] .th.master {
+  background: linear-gradient(180deg, #2b2f38 0%, #22262d 100%);
+}
+
+/* Horizontal mini volume fader styling in track header (.th-ctl2) */
+html[data-emulator="logic"] .th .th-ctl2 .val {
+  position: relative;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #16181c 0%, #1d2026 100%);
+  border: 1px solid #141619;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.55), 0 1px 0 rgba(255, 255, 255, 0.06);
+  padding: 0 7px;
+  color: var(--tx1);
+}
+
+html[data-emulator="logic"] .th .th-ctl2 .val:hover {
+  border-color: var(--acc);
+  color: var(--tx0);
+}
+
+/* Unmistakable Logic-style rounded-square M (Blue), S (Yellow), R (Red), I (Orange) buttons */
+html[data-emulator="logic"] .tog {
+  border-radius: 4px;
+  border: 1px solid #191b1f;
+  background: linear-gradient(180deg, #3f4550 0%, #333842 100%);
+  color: var(--tx2);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  font-family: var(--ui);
+  font-weight: 700;
+}
+
+html[data-emulator="logic"] .tog:hover {
+  background: linear-gradient(180deg, #4b525f 0%, #3d434e 100%);
+  color: var(--tx0);
+}
+
+html[data-emulator="logic"] .tog.m.on {
+  background: linear-gradient(180deg, #4f94ff 0%, #2563eb 100%);
+  border-color: #7ab0ff;
+  color: #ffffff;
+  box-shadow: 0 0 7px rgba(59, 130, 246, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+html[data-emulator="logic"] .tog.s.on {
+  background: linear-gradient(180deg, #facc15 0%, #d49f06 100%);
+  border-color: #fde047;
+  color: #1c1500;
+  box-shadow: 0 0 7px rgba(234, 179, 8, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+html[data-emulator="logic"] .tog.r.on {
+  background: linear-gradient(180deg, #f85a5a 0%, #dc2626 100%);
+  border-color: #fca5a5;
+  color: #ffffff;
+  box-shadow: 0 0 8px rgba(239, 68, 68, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+html[data-emulator="logic"] .tog.i.on,
+html[data-emulator="logic"] .tog.mon.on,
+html[data-emulator="logic"] .strip .mon-pill.mon-in.on,
+html[data-emulator="logic"] .th .mon-btn.on {
+  background: linear-gradient(180deg, #fb923c 0%, #ea580c 100%);
+  border-color: #fdba74;
+  color: #1c0b00;
+  box-shadow: 0 0 7px rgba(249, 115, 22, 0.50), inset 0 1px 0 rgba(255, 255, 255, 0.30);
+}
+
+/* Logic-style Rounded Regions & Clips */
+html[data-emulator="logic"] .clip,
+html[data-emulator="logic"] .slot.clip {
+  border-radius: 5px;
+  border: 1px solid rgba(0, 0, 0, 0.42);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.08),
+    0 1px 3px rgba(0, 0, 0, 0.34);
+  overflow: hidden;
+}
+
+html[data-emulator="logic"] .clip .clip-hdr,
+html[data-emulator="logic"] .clip-card-hdr {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--c, #6eb5ff) 88%, #ffffff) 0%, var(--c, #3b82f6) 100%);
+  border-bottom: 1px solid rgba(0, 0, 0, 0.28);
+  color: #0d1117;
+  font-weight: 600;
+}
+
+/* ───────────── Logic Studio Mixer Console ───────────── */
+html[data-emulator="logic"] .view-mixer {
+  background: #17191d;
+}
+
+html[data-emulator="logic"] .mx-bar {
+  background: linear-gradient(180deg, #32363f 0%, #272b32 100%);
+  border-bottom: 1px solid var(--line);
+}
+
+html[data-emulator="logic"] .mx-bar-grp .mx-solo-clr.on {
+  background: var(--logic-solo);
+  color: #1c1500;
+}
+
+html[data-emulator="logic"] .mx-bar-grp .mx-mute-clr.on {
+  background: var(--logic-mute);
+  color: #ffffff;
+}
+
+html[data-emulator="logic"] .strip {
+  background: linear-gradient(180deg, #2a2e36 0%, #24282f 55%, #20232a 100%);
+  border-right: 1px solid #141619;
+  box-shadow: inset 1px 0 0 rgba(255, 255, 255, 0.04);
+}
+
+html[data-emulator="logic"] .strip.sel {
+  background: linear-gradient(180deg, #353b45 0%, #2e333c 55%, #282c34 100%);
+}
+
+html[data-emulator="logic"] .strip.sel::before {
+  border-color: var(--acc);
+  opacity: 0.65;
+}
+
+html[data-emulator="logic"] .strip.master {
+  background: linear-gradient(180deg, #2f343e 0%, #252931 100%);
+  border-left: 2px solid var(--line2);
+}
+
+html[data-emulator="logic"] .strip .s-name {
+  background: linear-gradient(180deg, #333842 0%, #2a2e36 100%);
+  border-top: 4px solid var(--c, var(--acc));
+  border-bottom: 1px solid var(--line);
+  font-weight: 600;
+}
+
+/* Iconic Logic-style Blue Rounded Audio FX Plugin Pills */
+html[data-emulator="logic"] .strip .s-ins {
+  background: rgba(18, 20, 24, 0.35);
+  gap: 3px;
+}
+
+html[data-emulator="logic"] .strip .ins {
+  border-radius: 999px;
+  background: linear-gradient(180deg, var(--logic-fx-blue-hi) 0%, var(--logic-fx-blue) 100%);
+  border: 1px solid #183d73;
+  color: #f5f9ff;
+  font-weight: 500;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 1px 2px rgba(0, 0, 0, 0.32);
+  padding: 0 8px;
+}
+
+html[data-emulator="logic"] .strip .ins:hover {
+  filter: brightness(1.10);
+  border-color: var(--acc);
+}
+
+html[data-emulator="logic"] .strip .ins i {
+  background: #8fd3ff;
+  box-shadow: 0 0 4px rgba(143, 211, 255, 0.70);
+}
+
+html[data-emulator="logic"] .strip .ins.off {
+  background: linear-gradient(180deg, #373c46 0%, #2c3038 100%);
+  border-color: #1c1f24;
+  color: var(--tx3);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+html[data-emulator="logic"] .strip .ins.off i {
+  background: var(--tx3);
+  box-shadow: none;
+}
+
+html[data-emulator="logic"] .strip .ins.empty {
+  background: rgba(20, 22, 26, 0.55);
+  border: 1px dashed #474e5b;
+  color: var(--tx3);
+  box-shadow: none;
+}
+
+/* Circular Green Logic-style Send Dials */
+html[data-emulator="logic"] .strip .s-sends {
+  background: rgba(18, 20, 24, 0.28);
+}
+
+html[data-emulator="logic"] .strip .s-sends .knob {
+  --c: var(--logic-send);
+}
+
+html[data-emulator="logic"] .strip .send-pos.pre {
+  background: var(--logic-send);
+  border-color: var(--logic-send);
+  color: #061d0c;
+  font-weight: 700;
+}
+
+/* Recessed Fader Track & Silver-Gray Apple Sculpted Fader Cap */
+html[data-emulator="logic"] .strip .fader .track {
+  width: 5px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #0d0f12 0%, #15181d 55%, #0d0f12 100%);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.88), 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+
+html[data-emulator="logic"] .fader-scale .fs-tick.unity {
+  background: var(--acc);
+  box-shadow: 0 0 5px rgba(110, 181, 255, 0.50);
+}
+
+html[data-emulator="logic"] .strip .fader .cap {
+  width: 22px;
+  margin-left: -11px;
+  border-radius: 4px;
+  background: linear-gradient(
+    180deg,
+    #d2d7df 0%,
+    #a8b0bc 16%,
+    #7e8795 46%,
+    #5f6774 52%,
+    #88919f 82%,
+    #b7bec9 100%
+  );
+  border: 1px solid #16181c;
+  box-shadow:
+    0 3px 8px rgba(0, 0, 0, 0.54),
+    0 1px 2px rgba(0, 0, 0, 0.36),
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.35);
+}
+
+html[data-emulator="logic"] .strip .fader .cap::after {
+  background: #14161a;
+  height: 2px;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+
+html[data-emulator="logic"] .strip .fader:hover .cap {
+  border-color: var(--acc);
+  box-shadow:
+    0 3px 9px rgba(0, 0, 0, 0.56),
+    0 0 7px rgba(110, 181, 255, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.65);
+}
+
+/* Segmented Stereo Meter & Peak Readout */
+html[data-emulator="logic"] .strip .peak {
+  background: #101216;
+  border: 1px solid #262a32;
+  border-radius: 4px;
+  color: var(--m-lo);
+}
+
+html[data-emulator="logic"] .strip .peak.clip {
+  background: var(--m-hi);
+  border-color: #ff7b73;
+  color: #ffffff;
+}
+
+/* ───────────── Logic-style Smart Controls / Bottom Device Rack ───────────── */
+html[data-emulator="logic"] .devices {
+  background: #1e2127;
+  border-top: 1px solid var(--line);
+}
+
+html[data-emulator="logic"] .dev-head {
+  background: linear-gradient(180deg, #32363f 0%, #272b32 100%);
+  border-bottom: 1px solid var(--line);
+}
+
+html[data-emulator="logic"] .dev-chain {
+  background: radial-gradient(circle at 50% 0%, #23272f 0%, #1a1c20 100%);
+}
+
+html[data-emulator="logic"] .dev {
+  background: linear-gradient(180deg, #2d3139 0%, #24282f 100%);
+  border: 1px solid #16181c;
+  border-radius: var(--r3);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 4px 12px rgba(0, 0, 0, 0.34);
+}
+
+html[data-emulator="logic"] .dev-t {
+  background: linear-gradient(180deg, #3a404b 0%, #2e333c 100%);
+  border-bottom: 1px solid #191c21;
+  border-radius: var(--r3) var(--r3) 0 0;
+}
+
+html[data-emulator="logic"] .dev-t .led {
+  background: var(--acc);
+  border-color: #193252;
+  box-shadow: 0 0 6px rgba(110, 181, 255, 0.65);
+}
+
+html[data-emulator="logic"] .dev .knob {
+  --c: var(--acc);
+}
+
+html[data-emulator="logic"] .dev-add {
+  border-radius: var(--r3);
+  border-color: var(--line2);
+  background: rgba(255, 255, 255, 0.02);
+}
+
+/* ───────────── Library Sidebar & Status Bar ───────────── */
+html[data-emulator="logic"] .browser,
+html[data-emulator="logic"] .assistant {
+  background: #21242a;
+}
+
+html[data-emulator="logic"] footer.status,
+html[data-emulator="logic"] .status,
+html:root[data-emulator="logic"][data-theme] footer.status,
+html:root[data-emulator="logic"][data-theme] .status {
+  background: linear-gradient(180deg, #2c3038 0%, #23262d 100%);
+  animation: none;
+  border-top: 1px solid var(--line);
+}
+
+html[data-emulator="logic"] .ptog,
+html[data-emulator="logic"] .mtog {
+  border-radius: var(--r2);
+}
+
+html[data-emulator="logic"] .ptog.on {
+  background: linear-gradient(180deg, #3c86f5 0%, #2568d4 100%);
+  border-color: var(--acc);
+  color: #ffffff;
+}

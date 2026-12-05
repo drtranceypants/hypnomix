@@ -117,13 +117,24 @@
     'Komplete Kontrol',
     'Generic MIDI',
   ];
-  const THEMES = [
-    { id: 'dark',     label: 'Studio Dark',   chip: '#1a1816' },
-    { id: 'midnight', label: 'Deep Midnight', chip: '#111620' },
-    { id: 'slate',    label: 'Cool Slate',    chip: '#1e2228' },
-    { id: 'light',    label: 'Daylight',      chip: '#eee9e0' },
-    { id: 'paper',    label: 'Warm Paper',    chip: '#f4ede0' },
+  const FALLBACK_THEMES = [
+    { id: 'dark',             label: 'Studio Dark',             chip: '#161a22', accent: '#f5a623' },
+    { id: 'session-classic',  label: 'Ableton Classic (Gray)',  chip: '#a4a4a4', accent: '#ff9d1c' },
+    { id: 'session-mid-dark', label: 'Ableton Dark (Mid-Gray)', chip: '#4b4b4b', accent: '#ff9e1b' },
+    { id: 'midnight',         label: 'Deep Midnight',           chip: '#0c2147', accent: '#38bdf8' },
+    { id: 'forest',           label: 'Emerald Studio',          chip: '#0f2a1f', accent: '#34d399' },
+    { id: 'crimson',          label: 'Obsidian Crimson',        chip: '#281018', accent: '#ff4d6d' },
+    { id: 'slate',            label: 'Teal Hardware',           chip: '#20363e', accent: '#2dd4bf' },
+    { id: 'analog',           label: 'Analog Console (Wood)',   chip: '#302015', accent: '#f4b942' },
+    { id: 'psychedelic',      label: 'Psychedelic Future',      chip: '#160738', accent: '#00f5ff' },
+    { id: 'rainbow',          label: 'Maximum Rainbow',         chip: '#16161f', accent: '#ff4fd8' },
+    { id: 'light',            label: 'Crisp Daylight (White)',  chip: '#f2f4f7', accent: '#2563eb' },
+    { id: 'paper',            label: 'Warm Parchment',          chip: '#e8d7ba', accent: '#b24921' },
   ];
+  function getThemesList() {
+    if (HX.themes && Array.isArray(HX.themes.THEMES) && HX.themes.THEMES.length) return HX.themes.THEMES;
+    return FALLBACK_THEMES;
+  }
   const SCHEMES = [
     { id: 'amber',   label: 'Amber',   swatch: '#e0895d' },
     { id: 'cyan',    label: 'Cyan',    swatch: '#5cc8d8' },
@@ -2163,11 +2174,15 @@
     const curScheme = currentSchemeId();
     const curZoom = currentZoomPct();
 
+    const themesList = getThemesList();
     const themeCards = h(
       'div.st-grid',
-      { 'data-search': 'theme studio dark deep midnight cool slate daylight warm paper' },
-      THEMES.map((t) => {
+      { 'data-search': 'theme studio dark ableton classic mid gray live midnight forest emerald crimson slate teal analog wood psychedelic rainbow daylight white warm paper parchment' },
+      themesList.map((t) => {
         const on = curTheme === t.id;
+        const chipBg = t.accent
+          ? `linear-gradient(135deg, ${t.chip || '#161a22'} 58%, ${t.accent} 58%)`
+          : (t.chip || '#161a22');
         return h(
           'button.st-theme-card' + (on ? '.on' : ''),
           {
@@ -2180,7 +2195,7 @@
               renderBody();
             },
           },
-          h('span.st-theme-chip', { style: { background: t.chip } }),
+          h('span.st-theme-chip', { style: { background: chipBg } }),
           h('span', null, t.label)
         );
       })

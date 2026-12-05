@@ -13,6 +13,10 @@
 <link rel="stylesheet" href="css/settings.css">
 <link rel="stylesheet" href="css/stock_visualizers.css">
 <link rel="stylesheet" href="css/gen_sidebar.css">
+<link rel="stylesheet" href="css/emulator.css">
+<link rel="stylesheet" href="css/emulator_ableton.css">
+<link rel="stylesheet" href="css/emulator_pt.css">
+<link rel="stylesheet" href="css/emulator_logic.css">
 <script>
   /* served by the hypnomix app (/daw/): its token goes with every engine call (POST /mcp) and Assistant request */
   window.HX_TOKEN = "__TOKEN__";
@@ -21,7 +25,7 @@
 <script>
   /* theme, color scheme & UI text scale before first paint: saved choice, else original Studio Dark + Amber */
   (function () {
-    var themes = { dark: 1, midnight: 1, slate: 1, light: 1, paper: 1 };
+    var themes = { dark: 1, 'session-classic': 1, 'session-mid-dark': 1, midnight: 1, forest: 1, crimson: 1, slate: 1, analog: 1, psychedelic: 1, rainbow: 1, light: 1, paper: 1 };
     var schemes = { amber: 1, cyan: 1, emerald: 1, violet: 1, rose: 1, cobalt: 1 };
     var scales = { comfortable: 1, compact: 1 };
     var t = null, s = null;
@@ -31,6 +35,11 @@
     if (!schemes[s]) s = 'amber';
     document.documentElement.dataset.theme = t;
     document.documentElement.dataset.scheme = s;
+    var emulators = { default: 1, ableton: 1, pt: 1, logic: 1 };
+    var emu = null;
+    try { emu = localStorage.getItem('hx_emulator'); } catch (e) {}
+    if (!emulators[emu]) emu = 'default';
+    document.documentElement.dataset.emulator = emu;
     var scales = { compact: 1, comfortable: 1, large: 1, xlarge: 1 };
     var legacy = { normal: 'compact', xl: 'large', xxl: 'xlarge' };
     var sc = null, zm = null, zPct = null;
@@ -137,7 +146,19 @@
           <button class="top-pop-item" id="btnViewFoldGroups" type="button" role="menuitem"><span>Fold / Unfold All Groups</span></button>
           <div class="top-pop-sep" role="separator"></div>
           <button class="top-pop-item" id="btnViewTheme" type="button" role="menuitem"><span>Theme &amp; Colors…</span><kbd>⇧T</kbd></button>
+          <button class="top-pop-item" id="btnViewEmulator" type="button" role="menuitem"><span>DAW Emulator Mode…</span><kbd>⇧⌘E</kbd></button>
           <button class="top-pop-item" id="btnViewZoomReset" type="button" role="menuitem"><span>UI Zoom: Reset to 100%</span><kbd>⌘0</kbd></button>
+        </div>
+      </div>
+      <div class="top-menu" id="emulatorMenuWrap">
+        <button class="appbar-link top-menu-btn emu-menu-btn" id="btnEmulatorMenu" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="emulatorPop" data-info="DAW Emulator: switch complete UI theme, layout, hotkeys &amp; timeline behaviors (Default, Live 12, PT-style, Logic-style) · ⇧⌘E">Emulator ▾</button>
+        <div class="top-pop appbar-menu-pop emu-menu-pop" id="emulatorPop" role="menu" aria-label="DAW Emulator menu" hidden>
+          <div class="top-pop-h">DAW Emulator Mode</div>
+          <button class="top-pop-item emu-opt" data-emulator-pick="default" type="button" role="menuitemradio" aria-checked="true"><span>HypnoMix Studio (Default)</span><kbd>Default</kbd></button>
+          <div class="top-pop-sep" role="separator"></div>
+          <button class="top-pop-item emu-opt" data-emulator-pick="ableton" type="button" role="menuitemradio" aria-checked="false"><span>Live 12 Style</span><kbd>Live 12</kbd></button>
+          <button class="top-pop-item emu-opt" data-emulator-pick="pt" type="button" role="menuitemradio" aria-checked="false"><span>PT-style</span><kbd>PT Studio</kbd></button>
+          <button class="top-pop-item emu-opt" data-emulator-pick="logic" type="button" role="menuitemradio" aria-checked="false"><span>Logic-style</span><kbd>Logic Studio</kbd></button>
         </div>
       </div>
       <div class="top-menu" id="optionsMenuWrap">
@@ -393,7 +414,6 @@
   <footer class="status">
     <div class="panel-toggles" id="panelToggles" role="group" aria-label="Show or hide DAW sections">
       <button type="button" class="ptog ai-pill on" id="togAssistant" aria-pressed="true" data-info="Ask AI · show or hide AI Chat · ⌥⌘A"><svg class="ai-spark" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l1.6 4.2 4.4.3-3.4 2.8 1.1 4.3L8 10.7l-3.7 2.4 1.1-4.3L2 6l4.4-.3z" fill="currentColor"/></svg><span>Ask AI</span></button>
-      <button type="button" class="ptog gen-pill" id="togGenSidebar" aria-pressed="false" hidden data-info="Generative AI Studio · Song-to-Dubstep Remixer, Compose &amp; Synth Engines · ⌥⌘G"><span class="gen-spark" aria-hidden="true">✦</span><span>Gen AI</span></button>
       <button type="button" class="ptog on" id="togBrowser" aria-pressed="true" data-info="Show or hide the Library (folders; their items open in the pop-out) · ⌘⌥B">Library</button>
       <button type="button" class="ptog on" id="togDevices" aria-pressed="true" data-info="Show or hide the Devices / Clip lower bar · ⌘⌥P">Devices</button>
       <button type="button" class="ptog" id="togControls" aria-pressed="false" data-info="Knobs: single-row performance knob rack across the bottom bar (Filter, Resonance, Washout, Reverb, Delay, Phaser, Width, Pump, Warmth, Trance)">Knobs</button>
@@ -408,7 +428,9 @@
     </div>
     <span class="status-loud" id="loudStatus" role="button" tabindex="0" hidden data-info="Master momentary (M), true peak (TP) and stereo correlation (C) · click to reset peak holds"><span class="unit" aria-hidden="true">M</span><span class="sr-only">Master momentary loudness: </span><span class="num" id="loudM">–</span><span class="unit">LUFS</span><span class="unit" aria-hidden="true">TP</span><span class="sr-only">, true peak: </span><span class="num" id="loudTP">–</span><span class="unit">dBTP</span><span class="unit" aria-hidden="true">C</span><span class="sr-only">, stereo correlation: </span><span class="num" id="loudC">–</span></span>
     <span class="status-engine" id="engineStatus" hidden>Looking for the engine…</span>
+    <button type="button" class="emu-status-pill" id="emuStatusPill" hidden title="Active DAW Emulator — click to switch"></button>
     <span class="status-sel" id="selStatus"></span>
+    <button type="button" class="ptog gen-pill" id="togGenSidebar" aria-pressed="false" hidden data-info="Generative AI Studio · Song-to-Dubstep Remixer, Compose &amp; Synth Engines · ⌥⌘G"><span class="gen-spark" aria-hidden="true">✦</span><span>Gen AI</span></button>
   </footer>
 </div>
 
@@ -504,6 +526,8 @@
 <script src="js/settings.js"></script>
 <script src="js/gen_sidebar.js"></script>
 <script src="js/app.js"></script>
+<script src="js/emulator.js"></script>
+<script src="js/emulator_behaviors.js"></script>
 <script src="js/tours.js"></script>
 <script src="js/tour.js"></script>
 <script src="/setup.js"></script>

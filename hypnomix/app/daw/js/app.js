@@ -4437,7 +4437,7 @@
       if (e.repeat) return;
       const trackId = sel.id, prevSolo = !!sel.solo, name = sel.name;
       HX.edit({ trackId, param: 'solo' }, !prevSolo, (prevSolo ? 'Unsolo ' : 'Solo ') + name);
-      latchStart(tok, () => { const cur = HX.track(trackId); if (cur && !!cur.solo !== prevSolo) HX.edit({ trackId, param: 'solo' }, prevSolo, (prevSolo ? 'Unsolo ' : 'Solo ') + cur.name); });
+      latchStart(String(e.key || '').toLowerCase(), () => { const cur = HX.track(trackId); if (cur && !!cur.solo !== prevSolo) HX.edit({ trackId, param: 'solo' }, prevSolo, (prevSolo ? 'Unsolo ' : 'Solo ') + cur.name); });
       return;
     }
     switch (true) {

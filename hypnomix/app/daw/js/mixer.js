@@ -601,7 +601,17 @@
       const cur = parseInt(widthSlider.value, 10) || curStripW;
       const gain = isPinch ? 0.55 : 0.22;
       const step = HX.clamp(Math.round(-raw * gain), -28, 28) || (raw < 0 ? 4 : -4);
+      let ptrX = 0, relX = 0;
+      const anchor = !!(mx && mx.getBoundingClientRect && mx.scrollWidth > 0);
+      if (anchor) {
+        const mr = mx.getBoundingClientRect();
+        ptrX = HX.clamp(e.clientX - mr.left, 0, mr.width);
+        relX = (mx.scrollLeft + ptrX) / Math.max(1, mx.scrollWidth);
+      }
       applyStripWidth(cur + step, true);
+      if (anchor && mx.scrollWidth > 0) {
+        mx.scrollLeft = Math.max(0, Math.min(mx.scrollWidth - mx.clientWidth, relX * mx.scrollWidth - ptrX));
+      }
     }, { passive: false });
     /* Safari / macOS WKWebView: two-finger trackpad pinch fires gesturestart / gesturechange / gestureend */
     let pinchLast = 1;
@@ -663,8 +673,13 @@
             type: 'button',
             'aria-expanded': String(expanded),
             'aria-label': (expanded ? 'Collapse ' : 'Expand ') + g.name + ' (' + memCount + ' tracks)',
-            'data-info': (expanded ? 'Collapse ' : 'Expand ') + g.name + ' (' + memCount + ' member tracks) in Mixer',
+            'data-info': (expanded ? 'Collapse ' : 'Expand ') + g.name + ' (' + memCount + ' tracks) · Right-click for group options / Delete group',
             onpointerdown: (e) => e.stopPropagation(),
+            oncontextmenu: (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              if (HX.groups && HX.groups.openMenu) HX.groups.openMenu(g, foldBtn);
+            },
             onclick: (e) => {
               e.stopPropagation();
               if (!mxGroupsOnly) {
@@ -683,7 +698,7 @@
               }
               render();
             },
-          }, (expanded ? '▾ ' : '▸ ') + memCount);
+          }, (expanded ? '▾' : '▸') + memCount);
           const sName = el.querySelector('.s-name');
           if (sName) sName.insertBefore(foldBtn, sName.firstChild);
         }
@@ -910,6 +925,14 @@
         !t.isMaster && { sep: true },
         !t.isMaster && { label: 'Delete Track', danger: true, run: () => HX.deleteTrack && HX.deleteTrack(t) },
       ], t.name + ' channel options');
+    });
+    el.addEventListener('dblclick', (e) => {
+      if (e.target && e.target.closest && e.target.closest('button, input, select, .fader, .knob, .tog, .ins')) return;
+      HX.select(t.id);
+      const app = typeof document !== 'undefined' ? document.getElementById('app') : null;
+      if (app && app.classList.contains('bottom-min') && typeof HX.toggleBottom === 'function') HX.toggleBottom();
+      S.ui.bottom = 'devices';
+      HX.emit('bottom');
     });
     bindReorder(name, el, t, group);
     // inserts: flexes to fill available space above Sends/Pan with dynamic paging
@@ -1339,21 +1362,24 @@
       const hh = r._mh || (r._mh = cv.clientHeight);
       visibleJobs.push({ r, t, cv, w, hh });
     }
+    const SILENT_METER = { l: -100, r: -100, pk: -100, pkL: -100, pkR: -100, clip: false };
     /* Pass 2: draw canvases and write changed DOM/style values only */
     for (let i = 0; i < visibleJobs.length; i++) {
       const { r, t, cv, w, hh } = visibleJobs[i];
+      const muted = !!t.mute;
+      const mData = muted ? SILENT_METER : t.meter;
       if (w > 0 && hh > 0) {
         let c = ctxs.get(cv);
         if (!c || cv._w !== w || cv._h !== hh) { c = HX.fitCanvas(cv, w, hh); ctxs.set(cv, c); cv._w = w; cv._h = hh; cv._ep = -1; }
-        HX.drawMeterIfChanged(cv, c, w, hh, t.meter);
+        HX.drawMeterIfChanged(cv, c, w, hh, mData);
       }
-      const pk = t.meter.pk;
+      const pk = muted ? -100 : t.meter.pk;
       if (!r._pkT || now - r._pkT >= 90) {
         r._pkT = now;
         const txt = pk < -70 ? '-∞' : (pk > 0 ? '+' : '') + pk.toFixed(1);
         if (r.peak.textContent !== txt) r.peak.textContent = txt;
       }
-      const clipped = pk > -0.1 || !!t.meter.clip;
+      const clipped = !muted && (pk > -0.1 || !!t.meter.clip);
       if (r._clipped !== clipped) { r._clipped = clipped; r.peak.classList.toggle('clip', clipped); }
       if (r.streamUpdate) r.streamUpdate(t);
     }

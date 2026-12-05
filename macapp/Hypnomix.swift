@@ -61,7 +61,7 @@ final class ClearDockTileView: NSView {
     }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandler {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandler {
     var window: NSWindow!
     var web: DropWebView!
     var server: Process?
@@ -108,6 +108,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         buildMenu()
         let cfg = WKWebViewConfiguration()
         cfg.userContentController.add(self, name: "hxPickPath")
+        cfg.userContentController.add(self, name: "hxWindowChrome")
+        let macFlagScript = "try { document.documentElement.dataset.macApp = '1'; } catch(e) {}"
+        cfg.userContentController.addUserScript(WKUserScript(source: macFlagScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         let env = ProcessInfo.processInfo.environment
         if let td = env["HYPNOMIX_TEST_DIR"], !td.isEmpty {
             testDir = td
@@ -134,8 +137,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         web.uiDelegate = self
         web.navigationDelegate = self
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1040, height: 800),
-                          styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.title = "HypnoMix"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.delegate = self
         window.contentView = web
         window.center()
         window.setFrameAutosaveName("HypnomixMain")
@@ -159,8 +165,56 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         return "null"
     }
 
+    func windowDidEnterFullScreen(_ notification: Notification) {
+        web?.evaluateJavaScript("try { document.documentElement.dataset.macFullscreen = '1'; } catch(e) {}", completionHandler: nil)
+    }
+    func windowDidExitFullScreen(_ notification: Notification) {
+        web?.evaluateJavaScript("try { delete document.documentElement.dataset.macFullscreen; } catch(e) {}", completionHandler: nil)
+    }
+
+    static func parseCssColor(_ raw: String) -> NSColor? {
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.hasPrefix("#") {
+            let hex = String(s.dropFirst())
+            var v: UInt64 = 0
+            if hex.count == 6, Scanner(string: hex).scanHexInt64(&v) {
+                return NSColor(srgbRed: CGFloat((v >> 16) & 0xff) / 255.0,
+                               green: CGFloat((v >> 8) & 0xff) / 255.0,
+                               blue: CGFloat(v & 0xff) / 255.0, alpha: 1.0)
+            }
+        } else if s.hasPrefix("rgb") {
+            let nums = s.components(separatedBy: CharacterSet(charactersIn: "0123456789.").inverted).compactMap { Double($0) }
+            if nums.count >= 3 {
+                return NSColor(srgbRed: CGFloat(nums[0]) / 255.0,
+                               green: CGFloat(nums[1]) / 255.0,
+                               blue: CGFloat(nums[2]) / 255.0, alpha: 1.0)
+            }
+        }
+        return nil
+    }
+
     func userContentController(_ ucc: WKUserContentController, didReceive message: WKScriptMessage) {
         if message.name == "hxTestLog" { testErrors.append(String(describing: message.body)); return }
+        if message.name == "hxWindowChrome" {
+            let body = message.body as? [String: Any] ?? [:]
+            DispatchQueue.main.async {
+                if body["drag"] as? Bool == true {
+                    if let ev = NSApp.currentEvent { self.window.performDrag(with: ev) }
+                    return
+                }
+                if body["doubleClickTitlebar"] as? Bool == true {
+                    self.window.performZoom(nil)
+                    return
+                }
+                if let bg = body["bg"] as? String, let col = Self.parseCssColor(bg) {
+                    self.window.backgroundColor = col
+                }
+                if let isLight = body["light"] as? Bool {
+                    self.window.appearance = NSAppearance(named: isLight ? .aqua : .darkAqua)
+                }
+            }
+            return
+        }
         if message.name == "hxPickPath" {
             let body = message.body as? [String: Any] ?? [:]
             let reqId = body["id"] ?? ""

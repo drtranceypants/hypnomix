@@ -39,17 +39,27 @@
   HX.play = async function (fromBeat) {
     if (busy()) return;
     const lp = S.session && S.session.loop;
-    if (fromBeat != null) T.stopBeat = fromBeat;
-    else if (lp && lp.on && Number.isFinite(lp.start)) T.stopBeat = lp.start;
+    const inArrangeHost = S.ui && (S.ui.view === 'arrange' || (S.ui.view === 'dj' && (!HX.djState || HX.djState.peek === 'arrange')));
+    const hasInsert = inArrangeHost && typeof S.ui.insertBeat === 'number' && Number.isFinite(S.ui.insertBeat);
+    let locateTarget = null;
+    if (fromBeat != null) {
+      T.stopBeat = fromBeat;
+      locateTarget = fromBeat;
+    } else if (hasInsert) {
+      T.stopBeat = S.ui.insertBeat;
+      locateTarget = S.ui.insertBeat;
+    } else if (lp && lp.on && Number.isFinite(lp.start)) {
+      T.stopBeat = lp.start;
+      locateTarget = lp.start;
+    }
     T.anchorBeat = T.stopBeat; T.anchorT = performance.now(); T.playing = true; T.trim = 0;
     HX.emit('transport');
     if (HX.mcp.connected) {
-      /* Loop is on: start playback cleanly from the beginning of the loop brace (Ableton-style). */
+      if (locateTarget != null && S.session && S.session.sampleRate) {
+        const sample = Math.round(HX.beatsToSec(locateTarget) * S.session.sampleRate);
+        try { await HX.mcp.locate(sample); } catch (_) {}
+      }
       if (lp && lp.on && HX.liveEngine && HX.liveEngine.loop) {
-        if (fromBeat == null && Number.isFinite(lp.start)) {
-          const sample = Math.round(HX.beatsToSec(lp.start) * S.session.sampleRate);
-          try { await HX.mcp.locate(sample); } catch (_) {}
-        }
         HX.liveEngine.loop(true).then(sent);
       } else HX.mcp.play().then(sent, refused);
       T.graceUntil = performance.now() + 2000;

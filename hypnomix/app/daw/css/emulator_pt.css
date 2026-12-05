@@ -1,0 +1,1168 @@
+/* ============================================================================
+   HypnoMix DAW Emulator — PT Studio / PT-style
+   Strictly scoped under html[data-emulator="pt"].
+   Zero effect when data-emulator="default" or any other emulator is active.
+   WCAG AA >= 4.5:1 verified for --tx0..--tx3 & --acc on --bg0..--bg3.
+   ============================================================================ */
+
+/* ── 1. PT-style Dark Metallic Slate Palette & Design Tokens ── */
+html:root[data-emulator="pt"],
+html:root[data-emulator="pt"][data-theme],
+html:root[data-emulator="pt"][data-scheme],
+html:root[data-emulator="pt"][data-theme][data-scheme] {
+  color-scheme: dark;
+
+  /* Core metallic slate surfaces */
+  --bg0: #15181e;   /* timeline lanes, recessed wells, insert bays */
+  --bg1: #21252d;   /* panels, track headers, mixer strips */
+  --bg2: #2c313b;   /* raised headers, toolbars, device titlebars */
+  --bg3: #363c48;   /* beveled buttons, active controls */
+  --bg4: #444b5a;   /* hover / lit metallic surface */
+
+  /* Crisp dark bevel borders */
+  --line: #111318;
+  --line2: #525a6a;
+  --grid1: rgba(200, 220, 245, .055);
+  --grid2: rgba(200, 220, 245, .125);
+
+  /* High-contrast typography (all >= 5.76:1 on --bg0..--bg3) */
+  --tx0: #f0f4fa;
+  --tx1: #dce3ee;
+  --tx2: #c2cbd9;
+  --tx3: #b0bccd;
+
+  /* PT-style signature electric cyan-blue accent (6.42:1 on --bg3) */
+  --acc: #4cd4ff;
+  --acc-dim: #1ca9db;
+  --acc-bg: rgba(76, 212, 255, .18);
+  --acc-2: rgba(76, 212, 255, .24);
+  --acc-ink: #07131a;
+  --focus: #7ce2ff;
+
+  --btn-blue: #2e86ff;
+  --btn-blue-hi: #59a1ff;
+  --btn-blue-ink: #ffffff;
+
+  /* Semantic & Assistant */
+  --ai: #a796ff;
+  --ai-2: rgba(167, 150, 255, .16);
+  --ai-ink: #120d26;
+  --ok: #24d959;
+  --warn: #f5d728;
+  --bad: #ff3b30;
+
+  /* Iconic PT-style segmented meters: emerald green -> yellow -> hot red */
+  --m-bg: #090c10;
+  --m-lo: #24d959;
+  --m-mid: #f5d728;
+  --m-hi: #ff3b30;
+
+  /* Sharp PT-style geometry */
+  --r1: 1px;
+  --r2: 2px;
+  --r3: 3px;
+
+  /* Beveled 3D chrome & shadows */
+  --hl-top: rgba(255, 255, 255, .11);
+  --hl-edge: rgba(255, 255, 255, .06);
+  --shadow: 0 2px 4px rgba(0, 0, 0, .55), 0 10px 26px rgba(0, 0, 0, .52);
+  --elev-0: inset 0 1px 3px rgba(0, 0, 0, .65);
+  --elev-1: inset 0 1px 0 rgba(255, 255, 255, .10), 0 1px 2px rgba(0, 0, 0, .45);
+  --elev-2: inset 0 1px 0 rgba(255, 255, 255, .12), 0 8px 22px rgba(0, 0, 0, .58);
+  --elev-3: inset 0 1px 0 rgba(255, 255, 255, .14), 0 18px 46px rgba(0, 0, 0, .72);
+  --glass-pop: #272c36;
+  --clip-tx: rgba(10, 14, 20, .92);
+  --wave-a: .88;
+
+  /* PT-style dedicated hardware tokens */
+  --pt-lcd-bg: #080d12;
+  --pt-lcd-fg: #5ce1ff;
+  --pt-lcd-sub: #9bd8ea;
+  --pt-chrome-grad: linear-gradient(180deg, #434a59 0%, #343a47 50%, #2a2f3a 100%);
+  --pt-chrome-hover: linear-gradient(180deg, #4f5768 0%, #3d4453 50%, #323845 100%);
+  --pt-chrome-press: linear-gradient(180deg, #1f232c 0%, #2a2f3a 100%);
+  --pt-bar-grad: linear-gradient(180deg, #313744 0%, #252a34 55%, #1e222b 100%);
+  --pt-bevel-out: inset 0 1px 0 rgba(255, 255, 255, .13), inset 0 -1px 0 rgba(0, 0, 0, .42), 0 1px 1px rgba(0, 0, 0, .35);
+  --pt-bevel-in: inset 0 1px 3px rgba(0, 0, 0, .72), 0 1px 0 rgba(255, 255, 255, .07);
+
+  /* PT-style signature status colors */
+  --pt-shuffle: #e52521;
+  --pt-slip: #24c959;
+  --pt-spot: #2e86ff;
+  --pt-grid: #00b8e6;
+  --pt-rec: #e52521;
+  --pt-input: #24d959;
+  --pt-solo: #f5d728;
+  --pt-mute: #f08c24;
+  --pt-focus: #f5d728;
+  --pt-send-blue: #2e86ff;
+  --pt-send-gold: #f0b429;
+}
+
+/* ── 2. Global Beveled 3D Metallic Chrome & Appbar / Topbar ── */
+html[data-emulator="pt"] .app {
+  background: var(--line);
+}
+
+html[data-emulator="pt"] .appbar,
+html:root[data-emulator="pt"][data-theme] .appbar {
+  background: linear-gradient(180deg, #2f3542 0%, #20242d 100%);
+  animation: none;
+  border-bottom: 1px solid var(--line);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .09);
+}
+
+html:root[data-emulator="pt"][data-theme] .appbar::after,
+html:root[data-emulator="pt"][data-theme] .topbar::after {
+  content: none;
+  display: none;
+}
+
+html[data-emulator="pt"] .topbar,
+html:root[data-emulator="pt"][data-theme] .topbar {
+  background: var(--pt-bar-grad);
+  animation: none;
+  border-bottom: 1px solid var(--line);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08);
+}
+
+html[data-emulator="pt"] .btn,
+html[data-emulator="pt"] .tbtn,
+html[data-emulator="pt"] .arr-tools button,
+html[data-emulator="pt"] .arr-corner button,
+html[data-emulator="pt"] .mx-bar .mx-bar-btn,
+html[data-emulator="pt"] .mx-bar .mx-stream-add button,
+html[data-emulator="pt"] .ptog,
+html[data-emulator="pt"] .mtog {
+  background: var(--pt-chrome-grad);
+  border: 1px solid var(--line);
+  border-radius: var(--r2);
+  color: var(--tx1);
+  box-shadow: var(--pt-bevel-out);
+  text-shadow: 0 -1px 0 rgba(0, 0, 0, .45);
+}
+
+html[data-emulator="pt"] .btn:hover:not(:disabled),
+html[data-emulator="pt"] .tbtn:hover:not(:disabled),
+html[data-emulator="pt"] .arr-tools button:hover,
+html[data-emulator="pt"] .arr-corner button:hover,
+html[data-emulator="pt"] .ptog:hover,
+html[data-emulator="pt"] .mtog:hover {
+  background: var(--pt-chrome-hover);
+  border-color: var(--line2);
+  color: var(--tx0);
+}
+
+html[data-emulator="pt"] .btn:active:not(:disabled),
+html[data-emulator="pt"] .tbtn:active:not(:disabled) {
+  background: var(--pt-chrome-press);
+  box-shadow: var(--pt-bevel-in);
+}
+
+html[data-emulator="pt"] .tbtn.on,
+html[data-emulator="pt"] .btn.on,
+html[data-emulator="pt"] .arr-tools button.on,
+html[data-emulator="pt"] .ptog.on,
+html[data-emulator="pt"] #app .topbar .top-lib-btn.on {
+  background: linear-gradient(180deg, #254f63 0%, #193847 100%);
+  border-color: var(--acc);
+  color: var(--tx0);
+  box-shadow:
+    inset 0 1px 0 rgba(124, 226, 255, .32),
+    0 0 6px rgba(76, 212, 255, .28);
+}
+
+/* Segmented Window Switcher (Edit / Mix / etc.) */
+html[data-emulator="pt"] .seg {
+  background: var(--bg0);
+  border: 1px solid var(--line);
+  border-radius: var(--r2);
+  padding: 1px;
+  box-shadow: var(--pt-bevel-in);
+}
+
+html[data-emulator="pt"] .seg button {
+  border-radius: var(--r1);
+  color: var(--tx2);
+  font-weight: 600;
+}
+
+html[data-emulator="pt"] .seg button.on {
+  background: linear-gradient(180deg, #4cd4ff 0%, #1da9db 100%);
+  color: var(--acc-ink);
+  border-color: #7ce2ff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35), 0 0 8px rgba(76, 212, 255, .32);
+  text-shadow: none;
+}
+
+/* ── 3. PT-style Transport & Dark-Glass Cyan LCD Counter ── */
+html[data-emulator="pt"] .transport,
+html:root[data-emulator="pt"][data-theme] .transport {
+  border-top: 1px solid var(--line);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .05);
+}
+
+html[data-emulator="pt"] .tr-island {
+  background: linear-gradient(180deg, #181c23 0%, #1d212a 100%);
+  border: 1px solid var(--line);
+  border-radius: var(--r2);
+  box-shadow: var(--pt-bevel-in);
+  padding: 2px 4px;
+}
+
+/* Classic PT-style dark-glass cyan LCD counter */
+html[data-emulator="pt"] .tr-island-lcd,
+html[data-emulator="pt"] .transport .field.pos,
+html[data-emulator="pt"] .transport .field.tempo,
+html[data-emulator="pt"] .transport .field.meter {
+  background: var(--pt-lcd-bg);
+  border: 1px solid #090c11;
+  border-radius: var(--r1);
+  box-shadow:
+    inset 0 2px 5px rgba(0, 0, 0, .92),
+    inset 0 0 0 1px rgba(76, 212, 255, .14),
+    0 1px 0 rgba(255, 255, 255, .08);
+}
+
+html[data-emulator="pt"] .tr-island-lcd .field {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+
+html[data-emulator="pt"] .transport #posBBT,
+html[data-emulator="pt"] .transport #posTime,
+html[data-emulator="pt"] .transport #tempo,
+html[data-emulator="pt"] .transport #timeSig {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--pt-lcd-fg);
+  text-shadow: 0 0 8px rgba(92, 225, 255, .42);
+  font-weight: 700;
+  letter-spacing: .02em;
+}
+
+html[data-emulator="pt"] .transport #posTime {
+  color: var(--pt-lcd-sub);
+  text-shadow: 0 0 5px rgba(92, 225, 255, .25);
+}
+
+html[data-emulator="pt"] .transport .field .unit {
+  color: #7cc4d9;
+}
+
+/* PT-style Transport Play (Green), Record (Red), Loop (Cyan) */
+html[data-emulator="pt"] #btnPlay.on,
+html[data-emulator="pt"] .tbtn.play.on {
+  background: linear-gradient(180deg, #32e868 0%, #17b347 100%);
+  border-color: #6df595;
+  color: #05170b;
+  box-shadow: 0 0 10px rgba(36, 217, 89, .55), inset 0 1px 0 rgba(255, 255, 255, .35);
+  text-shadow: none;
+}
+
+html[data-emulator="pt"] #btnRec.on,
+html[data-emulator="pt"] .tbtn.rec.on {
+  background: linear-gradient(180deg, #ff4742 0%, #c91814 100%);
+  border-color: #ff7a75;
+  color: #ffffff;
+  box-shadow: 0 0 12px rgba(229, 37, 33, .65), inset 0 1px 0 rgba(255, 255, 255, .30);
+}
+
+html[data-emulator="pt"] #btnLoop.on {
+  background: linear-gradient(180deg, #4cd4ff 0%, #1ba6d6 100%);
+  border-color: #8ee5ff;
+  color: #06141c;
+  box-shadow: 0 0 10px rgba(76, 212, 255, .48), inset 0 1px 0 rgba(255, 255, 255, .35);
+  text-shadow: none;
+}
+
+/* ── 4. PT-style Edit Window Toolbar (#emulatorToolbar & .emu-bar-pt) ── */
+html[data-emulator="pt"] #emulatorToolbar,
+html[data-emulator="pt"] .emu-bar-pt {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  min-height: 40px;
+  background: linear-gradient(180deg, #343a47 0%, #272c36 52%, #1f232c 100%);
+  border-bottom: 1px solid var(--line);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .10), 0 1px 3px rgba(0, 0, 0, .42);
+  color: var(--tx1);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+html[data-emulator="pt"] #emulatorToolbar::-webkit-scrollbar,
+html[data-emulator="pt"] .emu-bar-pt::-webkit-scrollbar {
+  display: none;
+}
+
+html[data-emulator="pt"] .emu-bar-pt .emu-sep,
+html[data-emulator="pt"] .emu-bar-pt .pt-sep {
+  width: 1px;
+  height: 26px;
+  background: linear-gradient(180deg, transparent, #111318 20%, #111318 80%, transparent);
+  box-shadow: 1px 0 0 rgba(255, 255, 255, .07);
+  flex: none;
+}
+
+/* Iconic 4-Button PT-style Edit Mode Cluster (SHUFFLE / SLIP / SPOT / GRID) */
+html[data-emulator="pt"] .emu-bar-pt .pt-modes,
+html[data-emulator="pt"] .emu-bar-pt .emu-pt-modes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(58px, auto));
+  gap: 2px;
+  padding: 2px;
+  background: #12151b;
+  border: 1px solid #0b0d11;
+  border-radius: var(--r2);
+  box-shadow: var(--pt-bevel-in);
+  flex: none;
+}
+
+html[data-emulator="pt"] .emu-bar-pt .pt-mode,
+html[data-emulator="pt"] .emu-bar-pt [data-pt-mode],
+html[data-emulator="pt"] .emu-bar-pt [data-mode] {
+  height: 18px;
+  padding: 0 7px;
+  border: 1px solid #111318;
+  border-radius: 1px;
+  background: var(--pt-chrome-grad);
+  color: var(--tx2);
+  font: 700 10px/1 var(--ui);
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: var(--pt-bevel-out);
+  transition: background 80ms ease, color 80ms ease, box-shadow 80ms ease;
+}
+
+html[data-emulator="pt"] .emu-bar-pt .pt-mode:hover,
+html[data-emulator="pt"] .emu-bar-pt [data-pt-mode]:hover,
+html[data-emulator="pt"] .emu-bar-pt [data-mode]:hover {
+  background: var(--pt-chrome-hover);
+  color: var(--tx0);
+}
+
+/* SHUFFLE — Red-lit */
+html[data-emulator="pt"] .emu-bar-pt [data-mode="shuffle"].on,
+html[data-emulator="pt"] .emu-bar-pt [data-mode="shuffle"].active,
+html[data-emulator="pt"] .emu-bar-pt [data-mode="shuffle"][aria-pressed="true"],
+html[data-emulator="pt"] .emu-bar-pt [data-pt-mode="shuffle"].on,
+html[data-emulator="pt"] .emu-bar-pt [data-pt-mode="shuffle"][aria-pressed="true"],
+html[data-emulator="pt"] .emu-bar-pt #btnPtShuffle.on,
+html[data-emulator="pt"] .emu-bar-pt #btnPtShuffle[aria-pressed="true"] {
+  background: linear-gradient(180deg, #ff4742 0%, #cc1b17 100%);
+  border-color: #ff827d;
+  color: #ffffff;
+  box-shadow: 0 0 8px rgba(229, 37, 33, .65), inset 0 1px 0 rgba(255, 255, 255, .32);
+  text-shadow: 0 1px 1px rgba(0, 0, 0, .5);
+}
+
+/* SLIP — Green-lit */
+html[data-emulator="pt"] .emu-bar-pt [data-mode="slip"].on,
+html[data-emulator="pt"] .emu-bar-pt [data-mode="slip"].active,
+html[data-emulator="pt"] .emu-bar-pt [data-mode="slip"][aria-pressed="true"],
+html[data-emulator="pt"] .emu-bar-pt [data-pt-mode="slip"].on,
+html[data-emulator="pt"] .emu-bar-pt [data-pt-mode="slip"][aria-pressed="true"],
+html[data-emulator="pt"] .emu-bar-pt #btnPtSlip.on,
+html[data-emulator="pt"] .emu-bar-pt #btnPtSlip[aria-pressed="true"] {
+  background: linear-gradient(180deg, #35e56c 0%, #19a845 100%);
+  border-color: #7df5a2;
+  color: #06170b;
+  box-shadow: 0 0 8px rgba(36, 201, 89, .58), inset 0 1px 0 rgba(255, 255, 255, .38);
+  text-shadow: none;
+}
+
+/* SPOT — Blue-lit */
+html[data-emulator="pt"] .emu-bar-pt [data-mode="spot"].on,
+html[data-emulator="pt"] .emu-bar-pt [data-mode="spot"].active,
+html[data-emulator="pt"] .emu-bar-pt [data-mode="spot"][aria-pressed="true"],
+html[data-emulator="pt"] .emu-bar-pt [data-pt-mode="spot"].on,
+html[data-emulator="pt"] .emu-bar-pt [data-pt-mode="spot"][aria-pressed="true"],
+html[data-emulator="pt"] .emu-bar-pt #btnPtSpot.on,
+html[data-emulator="pt"] .emu-bar-pt #btnPtSpot[aria-pressed="true"] {
+  background: linear-gradient(180deg, #4b9aff 0%, #1c6de0 100%);
+  border-color: #8cc0ff;
+  color: #ffffff;
+  box-shadow: 0 0 8px rgba(46, 134, 255, .62), inset 0 1px 0 rgba(255, 255, 255, .32);
+  text-shadow: 0 1px 1px rgba(0, 0, 0, .45);
+}
+
+/* GRID — Cyan-lit */
+html[data-emulator="pt"] .emu-bar-pt [data-mode="grid"].on,
+html[data-emulator="pt"] .emu-bar-pt [data-mode="grid"].active,
+html[data-emulator="pt"] .emu-bar-pt [data-mode="grid"][aria-pressed="true"],
+html[data-emulator="pt"] .emu-bar-pt [data-pt-mode="grid"].on,
+html[data-emulator="pt"] .emu-bar-pt [data-pt-mode="grid"][aria-pressed="true"],
+html[data-emulator="pt"] .emu-bar-pt #btnPtGrid.on,
+html[data-emulator="pt"] .emu-bar-pt #btnPtGrid[aria-pressed="true"] {
+  background: linear-gradient(180deg, #5ce1ff 0%, #12a8d1 100%);
+  border-color: #9beeff;
+  color: #06151c;
+  box-shadow: 0 0 8px rgba(76, 212, 255, .58), inset 0 1px 0 rgba(255, 255, 255, .40);
+  text-shadow: none;
+}
+
+/* Iconic PT-style Edit Tools Cluster (Zoomer, Trim, Selector, Grabber, Smart Tool, Scrubber, Pencil) */
+html[data-emulator="pt"] .emu-bar-pt .pt-tools,
+html[data-emulator="pt"] .emu-bar-pt .emu-pt-tools {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  padding: 2px 3px;
+  background: #12151b;
+  border: 1px solid #0b0d11;
+  border-radius: var(--r2);
+  box-shadow: var(--pt-bevel-in);
+  position: relative;
+  flex: none;
+}
+
+html[data-emulator="pt"] .emu-bar-pt .pt-tool,
+html[data-emulator="pt"] .emu-bar-pt [data-pt-tool],
+html[data-emulator="pt"] .emu-bar-pt [data-tool] {
+  min-width: 28px;
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid #111318;
+  border-radius: 1px;
+  background: var(--pt-chrome-grad);
+  color: var(--tx1);
+  font: 600 11px/1 var(--ui);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  box-shadow: var(--pt-bevel-out);
+  white-space: nowrap;
+}
+
+html[data-emulator="pt"] .emu-bar-pt .pt-tool:hover,
+html[data-emulator="pt"] .emu-bar-pt [data-pt-tool]:hover,
+html[data-emulator="pt"] .emu-bar-pt [data-tool]:hover {
+  background: var(--pt-chrome-hover);
+  color: var(--tx0);
+}
+
+html[data-emulator="pt"] .emu-bar-pt .pt-tool.on,
+html[data-emulator="pt"] .emu-bar-pt .pt-tool.active,
+html[data-emulator="pt"] .emu-bar-pt .pt-tool[aria-pressed="true"],
+html[data-emulator="pt"] .emu-bar-pt [data-pt-tool].on,
+html[data-emulator="pt"] .emu-bar-pt [data-pt-tool][aria-pressed="true"],
+html[data-emulator="pt"] .emu-bar-pt [data-tool].on,
+html[data-emulator="pt"] .emu-bar-pt [data-tool][aria-pressed="true"] {
+  background: linear-gradient(180deg, #4cd4ff 0%, #1da2d4 100%);
+  border-color: #8ee5ff;
+  color: #06141c;
+  box-shadow: 0 0 8px rgba(76, 212, 255, .50), inset 0 1px 0 rgba(255, 255, 255, .38);
+  text-shadow: none;
+}
+
+/* Smart Tool Bracket Group (spans Trim + Selector + Grabber) */
+html[data-emulator="pt"] .emu-bar-pt .pt-smart-group,
+html[data-emulator="pt"] .emu-bar-pt .pt-smart-wrap {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 1px;
+  position: relative;
+}
+
+html[data-emulator="pt"] .emu-bar-pt .pt-smart-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+html[data-emulator="pt"] .emu-bar-pt .pt-smart-bracket,
+html[data-emulator="pt"] .emu-bar-pt #btnPtSmart.pt-smart-bracket {
+  width: 100%;
+  height: 9px;
+  min-height: 9px;
+  padding: 0 4px;
+  border: 1px solid #111318;
+  border-bottom: 0;
+  border-radius: 2px 2px 0 0;
+  background: linear-gradient(180deg, #464e5e 0%, #2f3542 100%);
+  color: var(--tx2);
+  font: 700 8px/1 var(--mono);
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14);
+}
+
+html[data-emulator="pt"] .emu-bar-pt .pt-smart-bracket.on,
+html[data-emulator="pt"] .emu-bar-pt .pt-smart-bracket[aria-pressed="true"],
+html[data-emulator="pt"] .emu-bar-pt #btnPtSmart.on,
+html[data-emulator="pt"] .emu-bar-pt #btnPtSmart[aria-pressed="true"] {
+  background: linear-gradient(180deg, #6ee2ff 0%, #1db3e3 100%);
+  border-color: #9beeff;
+  color: #06151c;
+  box-shadow: 0 0 9px rgba(76, 212, 255, .62), inset 0 1px 0 rgba(255, 255, 255, .45);
+}
+
+/* When Smart Tool is active, visually link Trim + Selector + Grabber */
+html[data-emulator="pt"] .emu-bar-pt .pt-smart-group.smart-on [data-tool="trim"],
+html[data-emulator="pt"] .emu-bar-pt .pt-smart-group.smart-on [data-tool="selector"],
+html[data-emulator="pt"] .emu-bar-pt .pt-smart-group.smart-on [data-tool="grabber"],
+html[data-emulator="pt"] .emu-bar-pt .pt-tools[data-smart="true"] [data-tool="trim"],
+html[data-emulator="pt"] .emu-bar-pt .pt-tools[data-smart="true"] [data-tool="selector"],
+html[data-emulator="pt"] .emu-bar-pt .pt-tools[data-smart="true"] [data-tool="grabber"],
+html[data-emulator="pt"] .emu-bar-pt .pt-tools.smart-on [data-pt-tool="trim"],
+html[data-emulator="pt"] .emu-bar-pt .pt-tools.smart-on [data-pt-tool="selector"],
+html[data-emulator="pt"] .emu-bar-pt .pt-tools.smart-on [data-pt-tool="grabber"] {
+  background: linear-gradient(180deg, #326a82 0%, #224c60 100%);
+  border-color: var(--acc);
+  color: var(--tx0);
+  box-shadow: inset 0 1px 0 rgba(124, 226, 255, .36), 0 0 5px rgba(76, 212, 255, .30);
+}
+
+/* Commands Keyboard Focus (a..z) — Iconic PT-style Yellow-Lit Button */
+html[data-emulator="pt"] #btnPtFocus,
+html[data-emulator="pt"] .emu-bar-pt .pt-focus-btn {
+  min-width: 34px;
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid #111318;
+  border-radius: var(--r2);
+  background: var(--pt-chrome-grad);
+  color: var(--tx2);
+  font: 700 11px/1 var(--mono);
+  letter-spacing: -.02em;
+  box-shadow: var(--pt-bevel-out);
+  flex: none;
+}
+
+html[data-emulator="pt"] #btnPtFocus.on,
+html[data-emulator="pt"] #btnPtFocus.active,
+html[data-emulator="pt"] #btnPtFocus[aria-pressed="true"],
+html[data-emulator="pt"] .emu-bar-pt .pt-focus-btn.on,
+html[data-emulator="pt"] .emu-bar-pt .pt-focus-btn[aria-pressed="true"] {
+  background: linear-gradient(180deg, #ffe85c 0%, #e6be12 100%);
+  border-color: #fff399;
+  color: #111318;
+  box-shadow: 0 0 9px rgba(245, 215, 40, .62), inset 0 1px 0 rgba(255, 255, 255, .48);
+  text-shadow: none;
+}
+
+/* Insertion Follows Playback (#btnPtFollow) */
+html[data-emulator="pt"] #btnPtFollow,
+html[data-emulator="pt"] .emu-bar-pt .pt-follow-btn {
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid #111318;
+  border-radius: var(--r2);
+  background: var(--pt-chrome-grad);
+  color: var(--tx1);
+  font: 600 11px/1 var(--ui);
+  box-shadow: var(--pt-bevel-out);
+  flex: none;
+}
+
+html[data-emulator="pt"] #btnPtFollow.on,
+html[data-emulator="pt"] #btnPtFollow.active,
+html[data-emulator="pt"] #btnPtFollow[aria-pressed="true"] {
+  background: linear-gradient(180deg, #4cd4ff 0%, #1da2d4 100%);
+  border-color: #8ee5ff;
+  color: #06141c;
+  box-shadow: 0 0 8px rgba(76, 212, 255, .52), inset 0 1px 0 rgba(255, 255, 255, .38);
+  text-shadow: none;
+}
+
+/* PT-style Main / Sub Counter LCD Display inside Edit Toolbar */
+html[data-emulator="pt"] .emu-bar-pt .pt-counters,
+html[data-emulator="pt"] .emu-bar-pt .emu-pt-counters {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 10px;
+  background: var(--pt-lcd-bg);
+  border: 1px solid #090c11;
+  border-radius: var(--r2);
+  box-shadow:
+    inset 0 2px 6px rgba(0, 0, 0, .94),
+    inset 0 0 0 1px rgba(76, 212, 255, .16),
+    0 1px 0 rgba(255, 255, 255, .08);
+  flex: none;
+}
+
+html[data-emulator="pt"] .emu-bar-pt .pt-counter,
+html[data-emulator="pt"] .emu-bar-pt .pt-counter-main,
+html[data-emulator="pt"] .emu-bar-pt .pt-counter-sub {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-emulator="pt"] .emu-bar-pt .pt-counter-lbl {
+  font: 700 9.5px/1 var(--ui);
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: #7cc4d9;
+}
+
+html[data-emulator="pt"] .emu-bar-pt #ptMainCounter,
+html[data-emulator="pt"] .emu-bar-pt #ptCounterMain,
+html[data-emulator="pt"] .emu-bar-pt .emu-counter-main,
+html[data-emulator="pt"] .emu-bar-pt .pt-counter-main .val,
+html[data-emulator="pt"] .emu-bar-pt .pt-counter-main .num {
+  font: 700 13px/1 var(--mono);
+  color: var(--pt-lcd-fg);
+  text-shadow: 0 0 8px rgba(92, 225, 255, .45);
+}
+
+html[data-emulator="pt"] .emu-bar-pt #ptSubCounter,
+html[data-emulator="pt"] .emu-bar-pt #ptCounterSub,
+html[data-emulator="pt"] .emu-bar-pt .emu-counter-sub,
+html[data-emulator="pt"] .emu-bar-pt .pt-counter-sub .val,
+html[data-emulator="pt"] .emu-bar-pt .pt-counter-sub .num {
+  font: 600 11.5px/1 var(--mono);
+  color: var(--pt-lcd-sub);
+  text-shadow: 0 0 4px rgba(92, 225, 255, .24);
+}
+
+/* ── 5. PT-style Edit Window Layout — LEFT-Side Track Headers ── */
+/* Move Arrangement track headers to the LEFT side (PT-style Edit Window) */
+html[data-emulator="pt"] .arr-top {
+  grid-template-columns: var(--hdr-col) minmax(0, 1fr);
+  background: var(--bg2);
+  border-bottom: 1px solid var(--line);
+}
+
+html[data-emulator="pt"] .arr-top > div:first-child {
+  grid-row: 2;
+  grid-column: 2;
+  background: #1a1e26;
+}
+
+html[data-emulator="pt"] .arr-top .arr-corner {
+  grid-row: 2;
+  grid-column: 1;
+  border-left: 0;
+  border-right: 2px solid var(--line);
+  background: var(--pt-bar-grad);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .07);
+}
+
+html[data-emulator="pt"] .arr-top .arr-tools {
+  background: linear-gradient(180deg, #2b303b 0%, #22262f 100%);
+  border-bottom: 1px solid var(--line);
+}
+
+html[data-emulator="pt"] .arr-grid {
+  grid-template-columns: var(--hdr-col) minmax(0, 1fr);
+}
+
+html[data-emulator="pt"] .arr-headers {
+  grid-column: 1;
+  grid-row: 1;
+  border-left: 0;
+  border-right: 2px solid var(--line);
+  background: var(--bg1);
+  box-shadow: 1px 0 0 rgba(255, 255, 255, .05);
+}
+
+html[data-emulator="pt"] .arr-lanes {
+  grid-column: 2;
+  grid-row: 1;
+  background: var(--bg0);
+}
+
+html[data-emulator="pt"] .arr-foot {
+  grid-template-columns: var(--hdr-col) minmax(0, 1fr);
+  background: var(--bg2);
+  border-top: 1px solid var(--line);
+}
+
+html[data-emulator="pt"] .arr-foot .hint {
+  grid-column: 1;
+  grid-row: 1;
+  border-left: 0;
+  border-right: 2px solid var(--line);
+  color: var(--tx2);
+}
+
+html[data-emulator="pt"] .arr-foot .arr-hscroll-wrap {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+/* Fallback LEFT-side arrangement layout hooks (.arr-head / .arr-row / .arr-hdr / .arr-lane / .arr-ruler) */
+html[data-emulator="pt"] .arr-head,
+html[data-emulator="pt"] .arr-row {
+  display: flex;
+  flex-direction: row;
+}
+
+html[data-emulator="pt"] .arr-hdr {
+  order: -1;
+  border-left: 0;
+  border-right: 2px solid var(--line);
+  background: linear-gradient(180deg, #2b303a 0%, #22262f 100%);
+}
+
+html[data-emulator="pt"] .arr-lane,
+html[data-emulator="pt"] .arr-ruler {
+  order: 1;
+}
+
+/* PT-style Track Header Styling (.th) */
+html[data-emulator="pt"] .th {
+  grid-template-columns: 6px 1fr auto 10px;
+  background: linear-gradient(180deg, #2d333e 0%, #242933 100%);
+  border-bottom: 1px solid var(--line);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .06);
+}
+
+html[data-emulator="pt"] .th:hover {
+  background: linear-gradient(180deg, #343b48 0%, #2a303b 100%);
+}
+
+html[data-emulator="pt"] .th.sel {
+  background: linear-gradient(180deg, #394252 0%, #2e3645 100%);
+}
+
+html[data-emulator="pt"] .th.sel::after {
+  border: 1px solid var(--acc);
+  border-left: 0;
+  border-right: 2px solid var(--acc);
+  opacity: .85;
+  box-shadow: inset 0 0 10px rgba(76, 212, 255, .14);
+}
+
+/* Iconic PT-style vertical track color bar on the far left edge */
+html[data-emulator="pt"] .th .chip {
+  width: 6px;
+  border-right: 1px solid rgba(0, 0, 0, .55);
+  box-shadow: inset 1px 0 0 rgba(255, 255, 255, .24);
+}
+
+/* Bold PT-style track nameplate */
+html[data-emulator="pt"] .th .th-name b {
+  font-weight: 700;
+  color: var(--tx0);
+  letter-spacing: .01em;
+  text-shadow: 0 1px 0 rgba(0, 0, 0, .45);
+}
+
+html[data-emulator="pt"] .th.sel .th-name b {
+  color: #ffffff;
+}
+
+html[data-emulator="pt"] .th .th-ctl2 .val {
+  background: var(--pt-lcd-bg);
+  border: 1px solid #0d1015;
+  border-radius: 1px;
+  color: var(--pt-lcd-sub);
+  font-family: var(--mono);
+  padding: 1px 4px;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, .75);
+}
+
+html[data-emulator="pt"] .th .meter-v {
+  background: var(--m-bg);
+  border: 1px solid #0b0e13;
+  border-radius: 1px;
+}
+
+/* PT-style Square R (Red), I (Green), S (Bright Yellow), M (Amber/Orange) Track Buttons */
+html[data-emulator="pt"] .tog {
+  border-radius: 1px;
+  border: 1px solid #111318;
+  background: var(--pt-chrome-grad);
+  color: var(--tx1);
+  font-weight: 700;
+  box-shadow: var(--pt-bevel-out);
+  text-shadow: 0 -1px 0 rgba(0, 0, 0, .45);
+}
+
+html[data-emulator="pt"] .tog:hover {
+  background: var(--pt-chrome-hover);
+  color: var(--tx0);
+}
+
+/* R — Record Arm (Red) */
+html[data-emulator="pt"] .tog.r.on {
+  background: linear-gradient(180deg, #ff4742 0%, #cc1814 100%);
+  border-color: #ff827d;
+  color: #ffffff;
+  box-shadow: 0 0 7px rgba(229, 37, 33, .65), inset 0 1px 0 rgba(255, 255, 255, .32);
+}
+
+/* I — Input Monitor (Emerald Green) */
+html[data-emulator="pt"] .tog.i.on,
+html[data-emulator="pt"] .tog.mon.on,
+html[data-emulator="pt"] .mon-pill.mon-in.on,
+html[data-emulator="pt"] .th .mon-btn.on,
+html[data-emulator="pt"] .th [data-mon="in"],
+html[data-emulator="pt"] .th [data-mon="input"] {
+  background: linear-gradient(180deg, #35e86c 0%, #18ad46 100%);
+  border-color: #7df5a2;
+  color: #06170b;
+  box-shadow: 0 0 7px rgba(36, 217, 89, .58), inset 0 1px 0 rgba(255, 255, 255, .38);
+  text-shadow: none;
+}
+
+/* S — Solo (Bright PT-style Yellow) */
+html[data-emulator="pt"] .tog.s.on,
+html[data-emulator="pt"] .tbtn.solo-clear.on,
+html[data-emulator="pt"] .mx-bar-grp .mx-solo-clr.on {
+  background: linear-gradient(180deg, #ffe85c 0%, #e0b810 100%);
+  border-color: #fff399;
+  color: #111318;
+  box-shadow: 0 0 7px rgba(245, 215, 40, .62), inset 0 1px 0 rgba(255, 255, 255, .45);
+  text-shadow: none;
+}
+
+/* M — Mute (PT-style Amber / Orange) */
+html[data-emulator="pt"] .tog.m.on,
+html[data-emulator="pt"] .mx-bar-grp .mx-mute-clr.on {
+  background: linear-gradient(180deg, #ffa845 0%, #d97212 100%);
+  border-color: #ffc880;
+  color: #111318;
+  box-shadow: 0 0 7px rgba(240, 140, 36, .58), inset 0 1px 0 rgba(255, 255, 255, .42);
+  text-shadow: none;
+}
+
+/* Playhead & Edit Insertion Caret */
+html[data-emulator="pt"] .playhead {
+  width: 1.5px;
+  background: var(--acc);
+  box-shadow: 0 0 8px rgba(76, 212, 255, .65);
+}
+
+html[data-emulator="pt"] .insert-marker {
+  width: 1.5px;
+  background: #ffffff;
+  box-shadow: 0 0 6px rgba(255, 255, 255, .75);
+}
+
+/* ── 6. PT-style Clips & Inverted Cyan/White Selection Overlay ── */
+html[data-emulator="pt"] .clip,
+html[data-emulator="pt"] .arr-clip {
+  border-radius: 1px;
+  border: 1px solid #0e1116;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .18), 0 1px 2px rgba(0, 0, 0, .45);
+  overflow: hidden;
+}
+
+html[data-emulator="pt"] .clip .clip-head,
+html[data-emulator="pt"] .clip .clip-name,
+html[data-emulator="pt"] .arr-clip .clip-head {
+  background: rgba(17, 20, 26, .82);
+  border-bottom: 1px solid rgba(0, 0, 0, .65);
+  color: var(--tx0);
+  font: 700 10.5px/1.25 var(--ui);
+  padding: 2px 5px;
+  letter-spacing: .01em;
+}
+
+html[data-emulator="pt"] .clip.sel,
+html[data-emulator="pt"] .clip.selected,
+html[data-emulator="pt"] .arr-clip.sel {
+  outline: 1.5px solid #ffffff;
+  outline-offset: -1px;
+  box-shadow:
+    inset 0 0 0 999px rgba(76, 212, 255, .28),
+    0 0 10px rgba(76, 212, 255, .45);
+  filter: contrast(1.08);
+}
+
+html[data-emulator="pt"] .clip.sel .clip-head,
+html[data-emulator="pt"] .clip.selected .clip-head {
+  background: linear-gradient(180deg, #5ce1ff 0%, #24b3e0 100%);
+  color: #06141c;
+}
+
+html[data-emulator="pt"] .arr-marquee {
+  background: rgba(76, 212, 255, .22);
+  border: 1px solid #7ce2ff;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .35);
+}
+
+/* ── 7. PT-style Mix Window Channel Strips ── */
+html[data-emulator="pt"] .view-mixer {
+  background: #12151b;
+}
+
+html[data-emulator="pt"] .mx-bar {
+  background: var(--pt-bar-grad);
+  border-bottom: 1px solid var(--line);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08);
+}
+
+html[data-emulator="pt"] .strip {
+  background: linear-gradient(180deg, #2a2f39 0%, #22262f 58%, #1d2129 100%);
+  border-right: 1px solid #0e1015;
+  box-shadow: inset 1px 0 0 rgba(255, 255, 255, .05);
+}
+
+html[data-emulator="pt"] .strip.master {
+  background: linear-gradient(180deg, #303642 0%, #252a34 100%);
+  border-left: 2px solid var(--line2);
+}
+
+html[data-emulator="pt"] .strip.sel {
+  background: linear-gradient(180deg, #343b49 0%, #292f3b 100%);
+}
+
+html[data-emulator="pt"] .strip.sel::before {
+  border: 1.5px solid var(--acc);
+  opacity: .8;
+  box-shadow: inset 0 0 14px rgba(76, 212, 255, .14);
+}
+
+/* Track Nameplates (Top & Bottom Color Bar) */
+html[data-emulator="pt"] .strip .s-name {
+  background: linear-gradient(180deg, #323845 0%, #252a34 100%);
+  border-top: 4px solid var(--c, var(--acc));
+  border-bottom: 1px solid var(--line);
+  font-weight: 700;
+  color: var(--tx0);
+}
+
+html[data-emulator="pt"] .strip .s-foot-name {
+  background: color-mix(in srgb, var(--c, var(--acc)) 22%, #1d2129);
+  border-top: 2px solid var(--c, var(--acc));
+  border-bottom: 1px solid var(--line);
+  color: var(--tx0);
+  font-weight: 700;
+}
+
+/* Dark Recessed Insert Slots (A-E / F-J PT-style style) */
+html[data-emulator="pt"] .strip .s-ins {
+  background: #171b22;
+  border-bottom: 1px solid var(--line);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, .55);
+}
+
+html[data-emulator="pt"] .strip .ins {
+  background: linear-gradient(180deg, #1b2029 0%, #14181f 100%);
+  border: 1px solid #0c0f14;
+  border-radius: 1px;
+  color: var(--tx1);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .05);
+}
+
+html[data-emulator="pt"] .strip .ins:hover {
+  border-color: var(--acc);
+  background: linear-gradient(180deg, #253445 0%, #1b2735 100%);
+  color: var(--tx0);
+}
+
+html[data-emulator="pt"] .strip .ins i {
+  width: 6px;
+  height: 6px;
+  border-radius: 1px;
+  background: var(--pt-input);
+  box-shadow: 0 0 4px rgba(36, 217, 89, .65);
+}
+
+html[data-emulator="pt"] .strip .ins.off i {
+  background: #525a6a;
+  box-shadow: none;
+}
+
+html[data-emulator="pt"] .strip .ins.empty {
+  background: #12151b;
+  border-style: solid;
+  border-color: #1c2029;
+  color: var(--tx3);
+}
+
+/* Blue / Gold PT-style Send Slots */
+html[data-emulator="pt"] .strip .s-sends {
+  background: #191d25;
+  border-bottom: 1px solid var(--line);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, .5);
+}
+
+html[data-emulator="pt"] .strip .sendrow {
+  background: linear-gradient(180deg, #1f2735 0%, #171d28 100%);
+  border: 1px solid #0e1218;
+  border-left: 2px solid var(--pt-send-blue);
+  border-radius: 1px;
+  padding: 2px 4px;
+}
+
+html[data-emulator="pt"] .strip .sendrow.unassigned {
+  border-left-color: #363c48;
+  background: #14181f;
+}
+
+html[data-emulator="pt"] .strip .send-pos {
+  background: var(--pt-chrome-grad);
+  border: 1px solid #111318;
+  border-radius: 1px;
+  color: var(--tx1);
+  font-weight: 700;
+}
+
+html[data-emulator="pt"] .strip .send-pos.pre {
+  background: linear-gradient(180deg, #ffd15c 0%, #d99b16 100%);
+  border-color: #ffe394;
+  color: #111318;
+  box-shadow: 0 0 5px rgba(240, 180, 41, .45);
+}
+
+/* PT-style I/O Section */
+html[data-emulator="pt"] .strip .s-io {
+  background: #181c23;
+  border-bottom: 1px solid var(--line);
+}
+
+html[data-emulator="pt"] .strip .io-sel {
+  background: linear-gradient(180deg, #272c36 0%, #1d212a 100%);
+  border: 1px solid #0d1015;
+  border-radius: 1px;
+  color: var(--tx0);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .07);
+}
+
+/* PT-style Sculpted Metallic Fader Cap with Center Line & Recessed Track */
+html[data-emulator="pt"] .strip .fader-wrap {
+  background: linear-gradient(180deg, #1d2129 0%, #171a21 100%);
+}
+
+html[data-emulator="pt"] .strip .fader .track {
+  width: 5px;
+  border-radius: 1px;
+  background: #080a0e;
+  box-shadow:
+    inset 0 1px 4px rgba(0, 0, 0, .95),
+    0 0 0 1px #0d1015,
+    1px 0 0 rgba(255, 255, 255, .06);
+}
+
+html[data-emulator="pt"] .strip .fader .cap {
+  width: 22px;
+  height: 28px;
+  margin-left: -11px;
+  margin-top: -14px;
+  border-radius: 2px;
+  background: linear-gradient(
+    180deg,
+    #8892a6 0%,
+    #636c7e 14%,
+    #454d5c 38%,
+    #2f3542 50%,
+    #454d5c 62%,
+    #687285 86%,
+    #8d97ab 100%
+  );
+  border: 1px solid #0d1015;
+  box-shadow:
+    0 4px 8px rgba(0, 0, 0, .65),
+    0 1px 2px rgba(0, 0, 0, .55),
+    inset 0 1px 0 rgba(255, 255, 255, .42),
+    inset 0 -1px 0 rgba(0, 0, 0, .55);
+}
+
+html[data-emulator="pt"] .strip .fader .cap::after {
+  left: 2px;
+  right: 2px;
+  height: 2px;
+  margin-top: -1px;
+  background: #0e1116;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, .45);
+}
+
+html[data-emulator="pt"] .strip .fader:hover .cap {
+  border-color: var(--acc);
+  box-shadow:
+    0 4px 9px rgba(0, 0, 0, .72),
+    0 0 7px rgba(76, 212, 255, .36),
+    inset 0 1px 0 rgba(255, 255, 255, .48);
+}
+
+html[data-emulator="pt"] .fader-scale .fs-tick.unity {
+  background: var(--acc);
+  box-shadow: 0 0 5px rgba(76, 212, 255, .55);
+}
+
+/* Bright Segmented Vertical PT-style Meter Well & Peak Readout */
+html[data-emulator="pt"] .strip canvas.meter {
+  background: var(--m-bg);
+  border: 1px solid #090b0f;
+  border-radius: 1px;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, .85);
+}
+
+html[data-emulator="pt"] .strip .peak {
+  background: var(--pt-lcd-bg);
+  border: 1px solid #090c11;
+  color: var(--m-lo);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, .85);
+}
+
+html[data-emulator="pt"] .strip .peak.clip {
+  background: var(--m-hi);
+  border-color: #ff7a75;
+  color: #ffffff;
+  box-shadow: 0 0 8px rgba(255, 59, 48, .65);
+}
+
+html[data-emulator="pt"] .strip .s-foot .val {
+  background: var(--pt-lcd-bg);
+  border: 1px solid #090c11;
+  border-radius: 1px;
+  color: var(--pt-lcd-fg);
+  font-family: var(--mono);
+}
+
+/* ── 8. Bottom AAX Device Rack, Sidebars & Status Footer ── */
+html[data-emulator="pt"] .devices {
+  background: var(--bg1);
+  border-top: 1px solid var(--line);
+}
+
+html[data-emulator="pt"] .dev-head {
+  background: var(--pt-bar-grad);
+  border-bottom: 1px solid var(--line);
+}
+
+html[data-emulator="pt"] .dev-chain {
+  background: var(--bg0);
+}
+
+html[data-emulator="pt"] .dev {
+  background: linear-gradient(180deg, #2a2f3a 0%, #20242d 100%);
+  border: 1px solid var(--line);
+  border-radius: var(--r2);
+  box-shadow: var(--elev-1);
+}
+
+html[data-emulator="pt"] .dev-t {
+  background: linear-gradient(180deg, #3c4352 0%, #2c313b 100%);
+  border-bottom: 1px solid var(--line);
+  border-radius: var(--r2) var(--r2) 0 0;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .12);
+}
+
+html[data-emulator="pt"] .dev-t .led {
+  background: var(--acc);
+  border-color: #0d1015;
+  box-shadow: 0 0 6px rgba(76, 212, 255, .55);
+}
+
+html[data-emulator="pt"] .browser,
+html[data-emulator="pt"] .assistant {
+  background: var(--bg1);
+}
+
+html[data-emulator="pt"] footer.status,
+html[data-emulator="pt"] .status,
+html:root[data-emulator="pt"][data-theme] footer.status,
+html:root[data-emulator="pt"][data-theme] .status {
+  background: linear-gradient(180deg, #2b303b 0%, #1e222b 100%);
+  animation: none;
+  border-top: 1px solid var(--line);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .07);
+}

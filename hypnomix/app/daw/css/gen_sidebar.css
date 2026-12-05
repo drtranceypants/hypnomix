@@ -14,11 +14,14 @@
   user-select: none;
 }
 
-/* Status-bar toggle pill */
+/* Status-bar toggle pill (anchored on the far right beneath the right-side Gen AI sidebar) */
 .ptog.gen-pill {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  order: 6;
+  margin-left: 4px;
+  flex-shrink: 0;
 }
 .ptog.gen-pill .gen-spark {
   color: var(--acc);

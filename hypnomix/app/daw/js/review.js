@@ -10,7 +10,7 @@
   'use strict';
   const HX = window.HX, S = HX.S, h = HX.h;
   const R = { st: null, data: null, cur: 0, job: null, busy: '', confirm: null, note: false, ev: {}, lastOut: '', err: '', log: [], applied: {}, liveApplied: {}, liveSnapSaved: false, abPlay: null, loading: false,
-    ab: null, flip: null, want: null, blind: null, moreOpen: false, summaryCollapsed: false,
+    ab: null, flip: null, want: null, blind: null, moreOpen: false, summaryCollapsed: true, mixRecsOpen: false, masterRecsOpen: false,
     viewMode: 'grouped', openGroups: {}, amounts: {}, groupAmounts: {}, itemOverrides: {}, globalAmount: 100 };
 
   function buildListenerMixMasterSummary(findings, models, extraNotes) {
@@ -170,6 +170,51 @@
   const qs = (o) => Object.keys(o).map((k) => k + '=' + encodeURIComponent(o[k])).join('&');
   const cleanText = (s) => String(s || '').replace(/`([^`]*)`/g, '$1');
   const clampAmt = (v) => Math.round(HX.clamp(Number.isFinite(+v) ? +v : 100, 5, 100));
+  function questionChoices(f) {
+    if (!f || (f.handling !== 'question' && f.applies !== 'answer')) return [];
+    const out = [];
+    const addOpt = (val, label) => {
+      if (!val || out.some((x) => x.value === val)) return;
+      out.push({ value: val, label: label || val });
+    };
+    if (Array.isArray(f.notes) && f.notes.length) {
+      f.notes.filter(Boolean).forEach((n) => addOpt(String(n), 'Use ' + n));
+      addOpt('both', 'Both fit');
+      addOpt('leave', 'Leave as sung');
+      return out;
+    }
+    if (Array.isArray(f.choices) && f.choices.length) {
+      f.choices.filter(Boolean).forEach((c) => addOpt(String(c), String(c)));
+      return out;
+    }
+    const m = /([A-G][#b]?)\s+vs\.?\s+([A-G][#b]?)/i.exec(String(f.problem || '') + ' ' + String(f.fix || ''));
+    if (m) {
+      addOpt(m[1], 'Use ' + m[1]);
+      addOpt(m[2], 'Use ' + m[2]);
+      addOpt('both', 'Both fit');
+      addOpt('leave', 'Leave as sung');
+    }
+    return out;
+  }
+  async function answerQuestion(f, choice) {
+    if (!f || R.busy || R.deciding || !R.data || !R.data.dir) return;
+    const curEntry = R.data.decisions && R.data.decisions[f.id];
+    const curNote = curEntry && typeof curEntry === 'object' ? String(curEntry.note || '') : '';
+    const same = curNote === choice.value;
+    const decision = same ? 'clear' : (choice.value === 'leave' ? 'skip' : 'approve');
+    R.deciding = true;
+    try {
+      const e = await api.post('/api/dawreview/decide', { dir: R.data.dir, id: f.id, decision, note: same ? '' : choice.value });
+      if (same) delete R.data.decisions[f.id];
+      else R.data.decisions[f.id] = e;
+      HX.toast(same ? 'Cleared answer' : ('Selected: ' + choice.label), 1800);
+    } catch (err) {
+      HX.toast(err.message || String(err), 3200);
+    } finally {
+      R.deciding = false;
+    }
+    draw();
+  }
   const canApproveItem = (f) => !['blocked', 'question', 'info'].includes(f.handling);
   const isScalableItem = (f) => f.scalable !== false && canApproveItem(f) && !(f.edit && f.edit.op === 'mpe-discrete');
   const groupKeyOf = (f) => f.group_key || ((f.tool || 'other') + ':' + (f.kind || f.tool || 'item'));
@@ -416,6 +461,8 @@
   async function follow(id, onDone) {
     let since = 0;
     R.log = [];
+    R.pctMax = 0;
+    R.scanT0 = Date.now();
     const tick = async () => {
       let j;
       try { j = await api.get('/api/job?since=' + since); } catch (e) { R.err = e.message; R.busy = ''; return draw(); }
@@ -430,21 +477,69 @@
   }
   function pct() {
     const j = R.job; if (!j) return 0;
+    if (j.status === 'done') return 100;
     if (R.busy === 'scan') {
-      const m = /(\d+)%/.exec(j.step || '');
-      if (/^Saving/.test(j.step)) return 3;
-      if (/^Bouncing/.test(j.step)) return 5 + (m ? +m[1] : 0) * 0.25;
-      const done = R.log.filter((l) => /^\s+\w+\s+\d+ findings?\s+\(/.test(l)).length;
-      return 30 + (done / STAGES) * 68;
+      const step = j.step || '';
+      const p = j.progress || null;
+      const hasBounce = /^Bouncing/.test(step) || R.log.some((l) => /bounced the mix/i.test(l));
+      const m = /(\d+)%/.exec(step);
+      let raw = 0;
+      if (/^Saving/.test(step)) {
+        raw = 3;
+      } else if (/^Preparing/.test(step)) {
+        raw = 5;
+      } else if (/^Bouncing/.test(step)) {
+        raw = 5 + (m ? +m[1] : 0) * 0.28;
+      } else {
+        const base = hasBounce ? 33 : 6;
+        const span = 96 - base;
+        const logDone = R.log.filter((l) => /^\s+\w+\s+\d+ findings?\s+\(/.test(l)).length;
+        const done = (p && typeof p.done === 'number') ? Math.max(p.done, logDone) : logDone;
+        const total = (p && typeof p.total === 'number' && p.total > 0) ? p.total : STAGES;
+        const elapsed = (p && typeof p.elapsed === 'number') ? p.elapsed : Math.max(0, (Date.now() - (R.scanT0 || Date.now())) / 1000);
+        const grpFrac = Math.min(1, done / total);
+        const remFrac = Math.max(0, 1 - grpFrac);
+        /* Smooth continuous creep within remaining work so slow parallel groups never look frozen */
+        let extra = 0;
+        if (p && typeof p.last_total === 'number' && p.last_total > 0) {
+          const timeFrac = Math.min(0.95, elapsed / p.last_total);
+          extra = Math.max(0, timeFrac - grpFrac) * 0.85;
+        } else {
+          const slice = Math.min(remFrac, Math.max(1 / total, remFrac * 0.45));
+          extra = slice * (1 - Math.exp(-elapsed / 16)) * 0.88;
+        }
+        raw = Math.min(96, base + (grpFrac + extra) * span);
+      }
+      R.pctMax = Math.max(R.pctMax || 0, raw);
+      return R.pctMax;
     }
     return j.status === 'running' ? 50 : 100;
+  }
+  function scanStageText() {
+    const j = R.job;
+    if (!j) return 'Starting…';
+    const step = j.step || 'Starting…';
+    const p = j.progress || null;
+    const elapsed = (p && typeof p.elapsed === 'number') ? p.elapsed : Math.round(Math.max(0, (Date.now() - (R.scanT0 || Date.now())) / 1000));
+    if (p && p.kind === 'scan' && p.total) {
+      const parts = [`Scanning ${p.done}/${p.total} groups`];
+      if (Array.isArray(p.pending) && p.pending.length) {
+        const shown = p.pending.slice(0, 3).join(', ') + (p.pending.length > 3 ? ` +${p.pending.length - 3}` : '');
+        parts.push('running: ' + shown);
+      }
+      if (typeof p.eta === 'number' && p.eta > 0 && !p.over) parts.push(`~${p.eta}s left`);
+      else if (elapsed > 0) parts.push(`${elapsed}s`);
+      return parts.join(' · ');
+    }
+    if (elapsed > 0 && j.status === 'running') return `${step} · ${elapsed}s`;
+    return step;
   }
   function progress() {
     if (!root) return;
     const bar = root.querySelector('.scanbar i'), lab = root.querySelector('.scanstage'), lg = root.querySelector('.rv-log');
     if (!bar) return draw();
-    bar.style.width = pct().toFixed(0) + '%';
-    if (lab) lab.textContent = (R.job && R.job.step) || 'Starting…';
+    bar.style.width = pct().toFixed(1) + '%';
+    if (lab) lab.textContent = scanStageText();
     if (lg) lg.textContent = R.log.slice(-6).join('\n');
   }
 
@@ -518,13 +613,29 @@
     return {
       groups: {
         clips: true, recordings: true, noise: true, files: true,
-        mix: true, devices: true, effects: true, stems: true,
+        mix: false, devices: true, effects: true, stems: true,
         names: true, intent: true, structure: true, mpe: true,
       },
       pitchRoles: { vocals: true, strings: true, brass: false, guitar: false, bass: false, keys: false, all: false },
       pitchTracks: [],
       timingRoles: { drums: true, bass: true, melodic: true, vocals: true },
     };
+  }
+  function currentScanMode() {
+    const cats = R.scanCats || (R.scanCats = loadScanCats());
+    const opts = getScanOpts();
+    return (cats.mix !== false && opts.groups.mix !== false) ? 'mastering' : 'quick';
+  }
+  function applyScanMode(mode) {
+    const cats = R.scanCats || (R.scanCats = loadScanCats());
+    const opts = getScanOpts();
+    const def = defaultScanOpts();
+    SCAN_CATS.forEach((c) => { cats[c.id] = true; });
+    Object.assign(opts.groups, def.groups);
+    Object.assign(opts.timingRoles, def.timingRoles);
+    opts.groups.mix = (mode === 'mastering');
+    saveScanCats();
+    saveScanOpts();
   }
   function loadScanCats() {
     try {
@@ -599,8 +710,43 @@
   function renderScanCatPicker() {
     const cats = R.scanCats || (R.scanCats = loadScanCats());
     const opts = getScanOpts();
-    const allOn = SCAN_CATS.every((c) => cats[c.id] !== false);
+    const mode = currentScanMode();
     const openCat = R.openScanSub || null;
+
+    const modeCards = h('div.rv-scan-modes', {
+      role: 'radiogroup',
+      'aria-label': 'Scan mode',
+      style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', width: '100%', marginBottom: '8px' },
+    },
+      h('button', {
+        type: 'button',
+        class: 'btn' + (mode === 'quick' ? ' on' : ''),
+        role: 'radio',
+        'aria-checked': String(mode === 'quick'),
+        style: {
+          display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '2px',
+          padding: '8px 10px', textAlign: 'left', height: 'auto', lineHeight: '1.3',
+          borderColor: mode === 'quick' ? 'var(--acc)' : 'var(--line2)',
+        },
+        onclick: () => { applyScanMode('quick'); draw(); },
+      },
+        h('span', { style: { fontWeight: '700', fontSize: '12px' } }, (mode === 'quick' ? '✓ ' : '') + '⚡ Initial / Quick Scan'),
+        h('span', { style: { fontSize: '10.5px', opacity: '0.82', fontWeight: '400' } }, 'Fast · skips full mix bounce. Checks artifacts, vocals, timing, devices & hygiene.')),
+      h('button', {
+        type: 'button',
+        class: 'btn' + (mode === 'mastering' ? ' on' : ''),
+        role: 'radio',
+        'aria-checked': String(mode === 'mastering'),
+        style: {
+          display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '2px',
+          padding: '8px 10px', textAlign: 'left', height: 'auto', lineHeight: '1.3',
+          borderColor: mode === 'mastering' ? 'var(--acc)' : 'var(--line2)',
+        },
+        onclick: () => { applyScanMode('mastering'); draw(); },
+      },
+        h('span', { style: { fontWeight: '700', fontSize: '12px' } }, (mode === 'mastering' ? '✓ ' : '') + '✦ Mastering Scan'),
+        h('span', { style: { fontSize: '10.5px', opacity: '0.82', fontWeight: '400' } }, 'Full mix bounce · adds LUFS, true peak, release QC & translation for final review.')));
+
     const pills = SCAN_CATS.map((c) => {
       const on = cats[c.id] !== false;
       const isOpen = openCat === c.id;
@@ -642,29 +788,6 @@
           },
         }, isOpen ? '▴' : '▾'));
     });
-    const quickBtn = h('button.btn', {
-      type: 'button',
-      style: { padding: '4px 8px', fontSize: '10.5px', opacity: '0.88' },
-      title: 'Fast scan: Audio Artifacts + Pitch & Vocals + Timing (skips slow full mix bounce)',
-      onclick: () => {
-        SCAN_CATS.forEach((c) => { cats[c.id] = (c.id === 'artifacts' || c.id === 'vocals' || c.id === 'timing'); });
-        saveScanCats();
-        draw();
-      },
-    }, 'Fast (No Mix Bounce)');
-    const allBtn = h('button.btn', {
-      type: 'button',
-      style: { padding: '4px 8px', fontSize: '10.5px', opacity: '0.88' },
-      onclick: () => {
-        SCAN_CATS.forEach((c) => { cats[c.id] = true; });
-        const def = defaultScanOpts();
-        Object.assign(opts.groups, def.groups);
-        Object.assign(opts.timingRoles, def.timingRoles);
-        saveScanCats();
-        saveScanOpts();
-        draw();
-      },
-    }, allOn ? 'All Selected' : 'Select All');
 
     let subDrawer = null;
     if (openCat) {
@@ -755,14 +878,15 @@
     }
 
     return h('div.rv-scan-cats', {
-      style: { display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center', margin: '6px 0 8px' },
-    }, ...pills, quickBtn, allBtn, subDrawer);
+      style: { display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center', margin: '6px 0 8px', width: '100%' },
+    }, modeCards, ...pills, subDrawer);
   }
 
   /* ── scan ── */
-  function scan(skipAsk) {
+  function scan(skipAsk, mode) {
     HX.setView('review');
     if (R.busy) return HX.toast('Wait for the ' + R.busy + ' to finish');
+    if (mode === 'quick' || mode === 'mastering') applyScanMode(mode);
     if (!skipAsk) { R.confirm = 'scan'; return draw(); }
     R.confirm = null; R.err = ''; R.busy = 'scan'; R.job = null; R.log = []; draw();   /* busy at once: a double click starts one scan */
     const listeners = HX.getSelectedListenerModels ? HX.getSelectedListenerModels() : [];
@@ -1163,16 +1287,31 @@
       follow(r.job, async (ok) => { if (!ok) R.err = 'The A/B pair could not be built: ' + R.log.slice(-2).join(' · '); await loadFindings(R.data.dir).catch(() => {}); draw(); });
     }).catch((e) => HX.toast(e.message, 3200));
   }
-  function stopAB() { if (R.abPlay) { R.abPlay.a.pause(); R.abPlay.b.pause(); R.abPlay = null; } }
+  function stopAB() {
+    if (R.abPlay) {
+      R.abPlay.a.pause();
+      R.abPlay.b.pause();
+      if (R.abPlay.c) R.abPlay.c.pause();
+      R.abPlay = null;
+    }
+  }
   function playAB(f, side) {
     const row = abRow(f); if (!row || !row.a) return;
     if (!R.abPlay || R.abPlay.id !== f.id) {
       stopAB();
       const src = (n) => '/audio?' + qs({ dir: R.data.dir, f: n });
-      R.abPlay = { id: f.id, a: new Audio(src(row.a)), b: new Audio(src(row.b)), side: 'A' };
-      R.abPlay.a.addEventListener('ended', () => { R.abPlay = null; draw(); });
+      const audA = new Audio(src(row.a));
+      const audB = new Audio(src(row.b));
+      const audC = row.c ? new Audio(src(row.c)) : null;
+      R.abPlay = { id: f.id, a: audA, b: audB, c: audC, side: 'A' };
+      const onEnd = () => { R.abPlay = null; draw(); };
+      audA.addEventListener('ended', onEnd);
+      audB.addEventListener('ended', onEnd);
+      if (audC) audC.addEventListener('ended', onEnd);
     }
-    const p = R.abPlay, from = p.side === 'A' ? p.a : p.b, to = side === 'A' ? p.a : p.b;
+    const p = R.abPlay;
+    const pick = (s) => (s === 'C' && p.c ? p.c : (s === 'B' ? p.b : p.a));
+    const from = pick(p.side), to = pick(side);
     if (from !== to && !from.paused) { to.currentTime = from.currentTime; from.pause(); to.play(); }
     else if (to.paused) to.play(); else { to.pause(); }
     p.side = side; draw();
@@ -1323,15 +1462,35 @@
   function renderRow(f, i) {
     const t = trackOf(f), st = statusOf(f), amt = amountOf(f);
     const live = isLiveApplied(f);
+    const curEntry = R.data && R.data.decisions && R.data.decisions[f.id];
+    const qAns = (f.handling === 'question' || f.applies === 'answer') && curEntry && typeof curEntry === 'object' ? String(curEntry.note || '') : '';
     const pillText = live
       ? ('✓ Applied (' + liveStrengthOf(f) + '%)')
-      : (st === 'approved' && isScalableItem(f) && amt < 100 ? st + ' @' + amt + '%' : st);
+      : qAns
+        ? ('✓ ' + (qAns === 'both' ? 'Both' : qAns === 'leave' ? 'As sung' : qAns))
+        : (st === 'approved' && isScalableItem(f) && amt < 100 ? st + ' @' + amt + '%' : st);
+    const rowSlider = isScalableItem(f)
+      ? h('div.rv-row-str', {
+          onclick: (e) => e.stopPropagation(),
+          style: { gridColumn: '1 / -1', display: 'flex', alignItems: 'center', gap: '6px', paddingTop: '3px', paddingLeft: '24px' },
+        },
+          makeStrengthControl({
+            amount: amt,
+            compact: true,
+            previewFn: (v) => {
+              const d = scaledDeltaText(f, v);
+              return d ? (v + '% (' + d + ')') : (v + '%');
+            },
+            onCommit: (v, redraw) => setItemAmount(f, v, redraw),
+          }))
+      : null;
     return h('div.rv-row' + (i === R.cur ? '.on' : ''), { onclick: () => select(i) },
       h('span.n', null, String(i + 1).padStart(2, '0')), h('i.sev.' + sevOf(f)),
       h('div.ti', null, h('b', null, cleanText(f.problem)), h('small', null, cleanText(f.fix || ''))),
       h('span.tk', null, h('i', { style: { background: t ? t.color : 'var(--line2)' } }), f.engine_track || f.track || ''),
       h('span.at', null, fmtAt(f.at_s)),
-      h('span.pill.' + st, live ? { style: { color: 'var(--ok)', borderColor: 'var(--ok)' } } : null, pillText));
+      h('span.pill.' + st, live ? { style: { color: 'var(--ok)', borderColor: 'var(--ok)' } } : null, pillText),
+      rowSlider);
   }
 
   /* ── render ── */
@@ -1384,6 +1543,9 @@
   function render(el) {
     ensureReviewPolishStyles();
     if (HX.hideScannerTip) HX.hideScannerTip();
+    const prevListScroll = (el.querySelector && el.querySelector('.rv-list')) ? el.querySelector('.rv-list').scrollTop : 0;
+    const prevDetailScroll = (el.querySelector && el.querySelector('.rv-detail')) ? el.querySelector('.rv-detail').scrollTop : 0;
+    const prevRootScroll = el.scrollTop || 0;
     root = el; el.innerHTML = '';
     const L = list(), nApp = approvedN();
     const groups = L.length ? buildGroups(L) : [];
@@ -1480,7 +1642,8 @@
         L.length ? h('button.btn.rv-approve-all#rvApproveAll', { type: 'button', disabled: !fixableOpen.length || !!R.busy, onclick: () => decideBatch(fixableOpen.map((f) => f.id), 'approve', 'perItem', false), 'data-info': 'Approve all ' + fixableOpen.length + ' fixable items (respecting per-clip & per-group strength overrides)' }, 'Approve (' + fixableOpen.length + ')') : null,
         L.length ? h('button.btn.rv-reject-all#rvRejectAll', { type: 'button', disabled: !rejectableOpen.length || !!R.busy, onclick: () => decideBatch(rejectableOpen.map((f) => f.id), 'skip', undefined, false), 'data-info': 'Reject / skip remaining open items' }, 'Reject') : null,
         h('button.btn.primary.rv-apply-all#rvApplyAll', { type: 'button', disabled: !applyAllCount || !!R.busy, onclick: () => applyAll(), 'data-info': 'Apply All (' + applyAllCount + ') — one click: apply approved fixes live, save session & create snapshot' }, 'Apply All (' + applyAllCount + ')'),
-        h('button.btn.rv-scan-btn', { type: 'button', disabled: !!R.busy, onclick: () => scan(), 'data-info': 'Save the session, bounce the mix and run the HypnoMix scan on it (asks first)' }, R.data ? 'Rescan' : 'Scan'),
+        (R.data && R.data.scan_mode === 'quick') ? h('button.btn.ai.rv-master-scan-btn', { type: 'button', disabled: !!R.busy, onclick: () => scan(false, 'mastering'), 'data-info': 'Ready to master? Run a full-bounce Mastering Scan for integrated LUFS, true peak, release QC & translation' }, '✦ Mastering Scan') : null,
+        h('button.btn.rv-scan-btn', { type: 'button', disabled: !!R.busy, onclick: () => scan(), 'data-info': 'Choose Initial / Quick Scan (fast, no mix bounce) or Mastering Scan (full mix bounce & final review)' }, R.data ? 'Rescan' : 'Scan'),
         h('div.rv-more-wrap', null, moreBtn, moreMenu))));
     if (HX.buildListenerBar) el.append(HX.buildListenerBar(() => render(el)));
 
@@ -1499,24 +1662,30 @@
         ? h('a.btn', { href: '/#setup', style: { textDecoration: 'none' }, onclick: openSetup }, 'Connect AI Key')
         : null;
       add(box, h('div.hx-empty-ico', null, reviewWaveSvg()));
-      if (R.busy === 'scan') add(box, h('h3.hx-empty-title', null, 'Scanning ' + (R.st && R.st.session ? R.st.session.split(/[\\/]/).pop().replace(/\.ardour$/, '') : '')), h('div.scanbar', null, h('i', { style: { width: pct().toFixed(0) + '%' } })), h('span.scanstage', null, (R.job && R.job.step) || 'Starting…'),
+      if (R.busy === 'scan') add(box, h('h3.hx-empty-title', null, 'Scanning ' + (R.st && R.st.session ? R.st.session.split(/[\\/]/).pop().replace(/\.ardour$/, '') : '')), h('div.scanbar', null, h('i', { style: { width: pct().toFixed(1) + '%' } })), h('span.scanstage', null, scanStageText()),
         h('pre.rv-log.mono', { style: { textAlign: 'left', fontSize: '10.5px', color: 'var(--tx3)', whiteSpace: 'pre-wrap', margin: 0, maxWidth: '440px', minHeight: '6em' } }, R.log.slice(-6).join('\n')));
-      else if (R.confirm === 'scan') add(box, h('h3.hx-empty-title', null, 'Save and scan?'), h('p.hx-empty-sub', null, 'Pick which areas to scan (unchecking Mix & Devices skips the slow full mix bounce). Unchanged tracks reuse cached renders automatically.'),
-        renderScanCatPicker(),
-        R.st && R.st.dirty ? h('p.hx-empty-sub', { style: { color: 'var(--warn)' } }, 'The session has unsaved changes: they are saved first.') : null,
-        h('div.rv-actions.hx-empty-acts', null,
-          h('button.btn.primary', { type: 'button', onclick: () => scan(true) }, 'Save and scan ', h('kbd', null, '⏎')),
-          keyBtn,
-          guideBtn,
-          h('button.btn', { type: 'button', onclick: () => { R.confirm = null; draw(); } }, 'Cancel')));
-      else if (R.opened && R.st && R.st.session && (R.st.session.endsWith('/' + R.opened) || R.st.session.endsWith('\\' + R.opened))) add(box, h('h3.hx-empty-title', null, R.opened.replace(/\.ardour$/, '') + ' is open'), h('p.hx-empty-sub', null, 'The engine is on the new snapshot with your approved fixes; the original snapshot is unchanged. Scan this one to hear and check what is left.'),
+      else if (R.confirm === 'scan') {
+        const isMaster = currentScanMode() === 'mastering';
+        const btnLabel = (R.st && R.st.dirty ? 'Save & ' : 'Run ') + (isMaster ? 'Mastering Scan (Full Bounce) ' : 'Initial / Quick Scan ');
+        add(box, h('h3.hx-empty-title', null, 'Choose scan type'), h('p.hx-empty-sub', null, 'Start with Initial / Quick Scan while editing or mixing, then run Mastering Scan when you are ready to master and do the final review.'),
+          renderScanCatPicker(),
+          R.st && R.st.dirty ? h('p.hx-empty-sub', { style: { color: 'var(--warn)' } }, 'The session has unsaved changes: they are saved first.') : null,
+          h('div.rv-actions.hx-empty-acts', null,
+            h('button.btn.primary', { type: 'button', onclick: () => scan(true) }, btnLabel, h('kbd', null, '⏎')),
+            keyBtn,
+            guideBtn,
+            h('button.btn', { type: 'button', onclick: () => { R.confirm = null; draw(); } }, 'Cancel')));
+      }
+      else if (R.opened && R.st && R.st.session && (R.st.session.endsWith('/' + R.opened) || R.st.session.endsWith('\\' + R.opened))) add(box, h('h3.hx-empty-title', null, R.opened.replace(/\.ardour$/, '') + ' is open'), h('p.hx-empty-sub', null, 'The engine is on the new snapshot with your approved fixes; the original snapshot is unchanged. Run a Quick Scan to verify edits, or a Mastering Scan for final loudness & translation.'),
         h('div.hx-empty-acts', null,
-          h('button.btn.ai', { type: 'button', onclick: () => scan() }, 'Scan session'),
+          h('button.btn.ai', { type: 'button', onclick: () => scan(false, 'quick') }, '⚡ Initial / Quick Scan'),
+          h('button.btn', { type: 'button', onclick: () => scan(false, 'mastering') }, '✦ Mastering Scan'),
           keyBtn,
           guideBtn));
-      else add(box, h('h3.hx-empty-title', null, 'Find what needs fixing'), h('p.hx-empty-sub', null, 'HypnoMix scans the session the way an engineer would: track names and order, files, clicks and cuts, timing against the drums, vocal pitch with the chord, recordings (sibilance, breaths, noise), the mix and its stems.'),
+      else add(box, h('h3.hx-empty-title', null, 'Find what needs fixing'), h('p.hx-empty-sub', null, 'Run an Initial / Quick Scan (fast, no mix bounce) while editing & mixing, then run a Mastering Scan (full mix bounce + LUFS, true peak, QC & translation) when you are ready to master.'),
         R.loading ? h('span.stat', null, 'Reading…') : h('div.hx-empty-acts', null,
-          h('button.btn.ai', { type: 'button', onclick: () => scan() }, 'Scan session'),
+          h('button.btn.ai', { type: 'button', onclick: () => scan(false, 'quick') }, '⚡ Initial / Quick Scan'),
+          h('button.btn', { type: 'button', onclick: () => scan(false, 'mastering') }, '✦ Mastering Scan'),
           keyBtn,
           guideBtn));
       if (err) box.prepend(err);
@@ -1530,7 +1699,8 @@
           h('h3.hx-empty-title', null, 'Nothing to fix'),
           h('p.hx-empty-sub', null, 'The scan found nothing in this session.'),
           h('div.hx-empty-acts', null,
-            h('button.btn.ai', { type: 'button', onclick: () => scan() }, 'Rescan session'),
+            h('button.btn.ai', { type: 'button', onclick: () => scan(false, 'quick') }, '⚡ Initial / Quick Scan'),
+            h('button.btn', { type: 'button', onclick: () => scan(false, 'mastering') }, '✦ Mastering Scan'),
             h('button.btn.ghost', { type: 'button', onclick: () => { if (HX.openListenerWiki) HX.openListenerWiki(); } }, 'AI Listener Guide')))));
       return;
     }
@@ -1543,22 +1713,38 @@
       .concat((R.data && typeof R.data.critique === 'string' && R.data.critique.trim()) ? [R.data.critique.trim()] : []);
     const realSum = buildListenerMixMasterSummary(L, activeModels, extraListenerNotes);
     const noTicks = (t) => String(t || '').replace(/`/g, '');   // finding text quotes names in backticks; the card shows plain text
-    const sumHeader = h('div.rv-rep-tabs', null,
+    const mixCount = realSum.mixRecs.length;
+    const masterCount = realSum.masteringRecs.length;
+    const sumHeader = h('div.rv-rep-tabs', {
+      style: { cursor: 'pointer' },
+      onclick: () => { R.summaryCollapsed = !R.summaryCollapsed; draw(); },
+    },
       h('span.rv-rep-tab.on', null, '✦ AI Listener Summary & Mix / Mastering Plan'),
-      activeModels.length ? h('span.rv-rep-sub', null, realSum.listenerNames) : null,
+      h('span.rv-rep-sub', null, `Mix (${mixCount}) · Mastering (${masterCount})` + (activeModels.length ? ' · ' + realSum.listenerNames : '')),
       h('button.btn.ghost.sm', {
         type: 'button', style: { marginLeft: 'auto' },
-        onclick: () => { R.summaryCollapsed = !R.summaryCollapsed; draw(); },
-      }, R.summaryCollapsed ? 'Show Summary ▾' : 'Hide ▴'));
+        'aria-expanded': String(!R.summaryCollapsed),
+        onclick: (e) => { e.stopPropagation(); R.summaryCollapsed = !R.summaryCollapsed; draw(); },
+      }, R.summaryCollapsed ? 'Show ▾' : 'Hide ▴'));
     const sumBody = R.summaryCollapsed ? null : h('div.rv-rep-body', null,
       h('p.rv-rep-summary-line#rvListenerSummaryText', null, noTicks(realSum.shortSummary)),
       h('div.rv-rec-grid', null,
         h('div.rv-rec-col.rv-rec-mix', null,
-          h('div.rv-rec-title', null, 'Mix Recommendations'),
-          h('ul.rv-rec-list', null, realSum.mixRecs.map((item) => h('li', null, noTicks(item))))),
+          h('button.rv-rec-title', {
+            type: 'button',
+            'aria-expanded': String(!!R.mixRecsOpen),
+            style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', background: 'none', border: 0, padding: '2px 0', color: 'inherit', cursor: 'pointer', textAlign: 'left' },
+            onclick: () => { R.mixRecsOpen = !R.mixRecsOpen; draw(); },
+          }, h('span', null, `Mix Recommendations (${mixCount})`), h('span', { style: { opacity: '0.75' } }, R.mixRecsOpen ? '▴' : '▾')),
+          R.mixRecsOpen ? h('ul.rv-rec-list', null, realSum.mixRecs.map((item) => h('li', null, noTicks(item)))) : null),
         h('div.rv-rec-col.rv-rec-master', null,
-          h('div.rv-rec-title', null, 'Mastering Recommendations'),
-          h('ul.rv-rec-list', null, realSum.masteringRecs.map((item) => h('li', null, noTicks(item)))))));
+          h('button.rv-rec-title', {
+            type: 'button',
+            'aria-expanded': String(!!R.masterRecsOpen),
+            style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', background: 'none', border: 0, padding: '2px 0', color: 'inherit', cursor: 'pointer', textAlign: 'left' },
+            onclick: () => { R.masterRecsOpen = !R.masterRecsOpen; draw(); },
+          }, h('span', null, `Mastering Recommendations (${masterCount})`), h('span', { style: { opacity: '0.75' } }, R.masterRecsOpen ? '▴' : '▾')),
+          R.masterRecsOpen ? h('ul.rv-rec-list', null, realSum.masteringRecs.map((item) => h('li', null, noTicks(item)))) : null)));
     el.append(h('div.rv-reports#rvRealListenerSummary', null, sumHeader, sumBody));
 
     const lst = h('div.rv-list');
@@ -1688,11 +1874,13 @@
         ...pills));
     }
     if (R.confirm === 'scan') {
+      const isMaster = currentScanMode() === 'mastering';
+      const btnLabel = (R.st && R.st.dirty ? 'Save & ' : 'Run ') + (isMaster ? 'Mastering Scan (Full Bounce) ' : 'Initial / Quick Scan ');
       det.append(h('div.rv-confirm', { style: { flexDirection: 'column', alignItems: 'flex-start', gap: '6px' } },
-        h('span', null, 'Choose areas to rescan (unchanged tracks reuse cached renders; unchecking Mix skips the bounce):' + (R.st && R.st.dirty ? ' Unsaved changes are saved first.' : '')),
+        h('span', null, 'Choose Initial / Quick Scan (fast, no mix bounce) or Mastering Scan (full mix bounce for final review):' + (R.st && R.st.dirty ? ' Unsaved changes are saved first.' : '')),
         renderScanCatPicker(),
         h('div', { style: { display: 'flex', gap: '8px' } },
-          h('button.btn.primary', { onclick: () => scan(true) }, 'Save and scan ', h('kbd', null, '⏎')),
+          h('button.btn.primary', { onclick: () => scan(true) }, btnLabel, h('kbd', null, '⏎')),
           h('button.btn', { onclick: () => { R.confirm = null; draw(); } }, 'Cancel'))));
     }
     if (R.confirm === 'apply') {
@@ -1731,6 +1919,23 @@
     const fx = h('div.rv-fix', null,
       h('div.fx', null, h('span.label', null, 'Proposed fix'), h('span.what', null, cleanText(f.fix || '—'))),
       h('div.fx', null, h('span.tool', null, f.handling_text + (f.edit ? ' · ' + fmtEdit(f.edit) : ''))));
+    const qChoices = questionChoices(f);
+    if (qChoices.length) {
+      const curEntry = R.data && R.data.decisions && R.data.decisions[f.id];
+      const curAns = curEntry && typeof curEntry === 'object' ? String(curEntry.note || '') : '';
+      fx.append(h('div.fx.rv-fx-choices', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px' } },
+        h('span.label', null, 'Choose option'),
+        ...qChoices.map((ch) => {
+          const picked = curAns === ch.value;
+          return h('button', {
+            type: 'button',
+            class: 'btn sm' + (picked ? ' primary on' : ''),
+            disabled: !!R.busy || !!R.deciding,
+            'aria-pressed': String(picked),
+            onclick: () => answerQuestion(f, ch),
+          }, (picked ? '✓ ' : '') + ch.label);
+        })));
+    }
     if (isScalableItem(f)) {
       const curAmt = amountOf(f);
       const previewFn = (v) => {
@@ -1771,6 +1976,9 @@
     if (R.data.fix_log && count('applied')) det.append(h('details', null, h('summary.label', null, 'What Apply wrote (fix log)'), h('pre.mono', { style: { whiteSpace: 'pre-wrap', fontSize: '10.5px', color: 'var(--tx2)' } }, R.data.fix_log.split('\n## fix run').pop().slice(-2400))));
     det.append(h('div.label', { style: { marginTop: 'auto' } }, 'J / K  next / previous · Y approve · N skip · C change with a note' + (hasAB(f) ? ' · B A/B' : '') + (f.at_s != null ? ' · P play here' : '')));
     el.append(h('div.rv-split', null, lst, det));
+    if (prevListScroll) lst.scrollTop = prevListScroll;
+    if (prevDetailScroll) det.scrollTop = prevDetailScroll;
+    if (prevRootScroll) el.scrollTop = prevRootScroll;
     if (HX.bindToolbarOverflow) HX.bindToolbarOverflow(rvMainActs, { keepFirst: 1, label: 'More' });
     evidence(cv, sp, f);
   }
@@ -1779,11 +1987,23 @@
   function abBox(f) {
     const row = abRow(f), box = h('div.rv-actions');
     if (f.handling === 'written') return engineAB(f);
-    if (row && row.a) {
+    if (row && row.a && row.c) {
+      const p = R.abPlay && R.abPlay.id === f.id ? R.abPlay : null;
+      const on = (s) => p && p.side === s && !(s === 'C' ? p.c : (s === 'B' ? p.b : p.a)).paused;
+      add(box,
+        h('div.seg', { 'data-info': 'A = dry (as sung), B = option 1, C = option 2 (level-matched, synced playback)' },
+          h('button.a' + (on('A') ? '.on' : ''), { onclick: () => playAB(f, 'A') }, row.label_a || 'A · Dry'),
+          h('button.b' + (on('B') ? '.on' : ''), { onclick: () => playAB(f, 'B') }, row.label_b || 'B · Note 1'),
+          h('button.c' + (on('C') ? '.on' : ''), { onclick: () => playAB(f, 'C') }, row.label_c || 'C · Note 2')),
+        h('span.tool.mono', { style: { color: 'var(--tx3)', fontSize: 'var(--fs-xs)' } }, row.seconds + ' s · level-matched' + (row.note ? ' · ' + row.note : '')));
+    } else if (row && row.a) {
       const p = R.abPlay && R.abPlay.id === f.id ? R.abPlay : null, on = (s) => p && p.side === s && !(s === 'A' ? p.a : p.b).paused;
       add(box, h('div.seg', { 'data-info': 'A = as it is, B = with the fix (level-matched) · B' }, h('button.a' + (on('A') ? '.on' : ''), { onclick: () => playAB(f, 'A') }, 'A  original'), h('button.b' + (on('B') ? '.on' : ''), { onclick: () => playAB(f, 'B') }, 'B  fixed')),
         h('span.tool.mono', { style: { color: 'var(--tx3)', fontSize: 'var(--fs-xs)' } }, row.seconds + ' s, B matched ' + row.matched_db + ' dB' + (row.note ? ' · ' + row.note : '')));
-    } else if (f.handling === 'file' || f.tool === 'tune') {
+    } else if (f.handling === 'question' || f.applies === 'answer' || f.tool === 'tune') {
+      add(box, h('button.btn', { disabled: !!R.busy, onclick: buildAB, 'data-info': 'Build a level-matched A/B/C preview: A = Dry (as sung), B = Note option 1, C = Note option 2' }, 'Build A/B/C Preview'),
+        row && row.note ? h('span.tool.mono', { style: { color: 'var(--tx3)', fontSize: 'var(--fs-xs)' } }, row.note) : null);
+    } else if (f.handling === 'file') {
       add(box, h('button.btn', { disabled: !!R.busy, onclick: buildAB, 'data-info': 'hypnomix ab: a short before / after pair of this fix, level-matched' }, 'Build A/B'),
         row && row.note ? h('span.tool.mono', { style: { color: 'var(--tx3)', fontSize: 'var(--fs-xs)' } }, row.note) : null);
     } else return h('span');
@@ -2736,7 +2956,9 @@
         tinymuCount,
       },
       activeTab: 'summary',
-      collapsed: false,
+      collapsed: true,
+      mixRecsOpen: false,
+      masterRecsOpen: false,
     };
   }
 
@@ -3043,6 +3265,18 @@
     const localMenu = h('div.rv-local-menu' + (localMenuOpen ? '.open' : ''), { role: 'group', 'aria-label': 'Local AI and DSP scanners', hidden: !localMenuOpen },
       h('div.rv-local-head', null, h('b', null, 'Local Scanners'), h('span', null, '$0.00 / min · Offline')),
       ...localModels.map((m) => makeChip(m, true)));
+    const positionLocalMenu = () => {
+      if (!localBtn || !localBtn.getBoundingClientRect) return;
+      const r = localBtn.getBoundingClientRect();
+      if (!r || (!r.width && !r.height)) return;
+      const vw = (typeof window !== 'undefined' && window.innerWidth) || 1200;
+      const menuW = Math.min(280, Math.max(248, vw - 24));
+      const left = Math.max(12, Math.min(vw - menuW - 12, r.right - menuW));
+      localMenu.style.position = 'fixed';
+      localMenu.style.top = Math.round(r.bottom + 5) + 'px';
+      localMenu.style.left = Math.round(left) + 'px';
+      localMenu.style.right = 'auto';
+    };
     const localBtn = h('button.btn.rv-local-btn' + (localMenuOpen ? '.on' : '') + (localCheckedCount > 0 ? '.has-active' : ''), {
       type: 'button',
       'aria-haspopup': 'true',
@@ -3057,18 +3291,20 @@
         localMenu.classList.toggle('open', localMenuOpen);
         localBtn.classList.toggle('on', localMenuOpen);
         if (localBtn.setAttribute) localBtn.setAttribute('aria-expanded', String(localMenuOpen));
+        if (localMenuOpen) positionLocalMenu();
       },
     },
       h('span', null, 'Local Scanners'),
       localCheckedCount > 0 ? h('span.rv-local-cnt.mono', null, String(localCheckedCount)) : null,
       h('span.rv-caret', { 'aria-hidden': 'true' }, '▾'));
     const localWrap = h('div.rv-local-wrap', null, localBtn, localMenu);
+    if (localMenuOpen && typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(positionLocalMenu);
+    }
 
     const modelPills = h('div.rv-model-groups.rv-model-inline#rvListenerModels', { role: 'group', 'aria-label': 'Select AI Listeners and Scanners' },
       h('span.rv-model-lbl', null, 'Cloud'),
-      ...cloudModels.map((m) => makeChip(m, false)),
-      h('span.rv-model-sep', { 'aria-hidden': 'true' }),
-      localWrap);
+      ...cloudModels.map((m) => makeChip(m, false)));
 
     return h('div.rv-listener-bar.rv-listener-dense#rvGoogleListener', null,
       h('span.rv-listener-title', {
@@ -3077,6 +3313,8 @@
         h('b', null, 'AI Scanners'),
         h('span.rv-listener-badge', null, String(selectedModels.length))),
       modelPills,
+      h('span.rv-model-sep', { 'aria-hidden': 'true' }),
+      localWrap,
       h('div.rv-listener-ctls', null,
         keyPill,
         wikiBtn));
@@ -3090,12 +3328,25 @@
     const pillText = live
       ? ('✓ Applied (' + mockLiveStrength(f) + '%)')
       : ((f.status === 'approved' || f.status === 'changed') && pct < 100 ? f.status + ' @' + pct + '%' : f.status);
+    const rowSlider = (f && f.fix)
+      ? h('div.rv-row-str', {
+          onclick: (e) => e.stopPropagation(),
+          style: { gridColumn: '1 / -1', display: 'flex', alignItems: 'center', gap: '6px', paddingTop: '3px', paddingLeft: '24px' },
+        },
+          makeMockStrength({
+            amount: pct,
+            compact: true,
+            previewFn: (v) => v + '%',
+            onCommit: (v, redraw) => setMockItemPct(f, v, redraw),
+          }))
+      : null;
     return h('div.rv-row' + (i === cur ? '.on' : ''), { onclick: () => select(i) },
       h('span.n', null, String(i + 1).padStart(2, '0')), h('i.sev.' + f.sev),
       h('div.ti', null, h('b', null, String(f.title || '').replace(/`([^`]*)`/g, '$1')), h('small', null, f.fix.label + ' · ' + fmtAmt(f))),
       h('span.tk', null, h('i', { style: { background: t.color } }), t.name),
       h('span.at', null, barStr(f.at)),
-      h('span.pill.' + f.status, live ? { style: { color: 'var(--ok)', borderColor: 'var(--ok)' } } : null, pillText));
+      h('span.pill.' + f.status, live ? { style: { color: 'var(--ok)', borderColor: 'var(--ok)' } } : null, pillText),
+      rowSlider);
   }
 
   /* ── render ── */
@@ -3104,6 +3355,9 @@
     if (HX.ensureReviewPolishStyles) HX.ensureReviewPolishStyles();
     hideScannerTip();
     if (real()) return RR.render(root);
+    const prevListScroll = (root.querySelector && root.querySelector('.rv-list')) ? root.querySelector('.rv-list').scrollTop : 0;
+    const prevDetailScroll = (root.querySelector && root.querySelector('.rv-detail')) ? root.querySelector('.rv-detail').scrollTop : 0;
+    const prevRootScroll = root.scrollTop || 0;
     refreshKeyStatus();
     root.innerHTML = '';
     const nApp = count(['approved', 'changed']);
@@ -3244,7 +3498,8 @@
             ? ('Active AI Listeners: ' + activeNames + '. Click Scan session to read each model’s individual comments + a combined summary, and auto-populate Arrangement View sections & chords via TinyMU.')
             : 'HypnoMix scans the mix the way an engineer would: vocal level line to line, harmonies over the melody, comp edges, pitch against the chord, stack timing, masking, noise and true peak after AAC.'),
           h('div.hx-empty-acts', null,
-            h('button.btn.ai', { type: 'button', onclick: () => HX.runScan() }, 'Scan session'),
+            h('button.btn.ai', { type: 'button', onclick: () => HX.runScan() }, '⚡ Initial / Quick Scan'),
+            h('button.btn', { type: 'button', onclick: () => HX.runScan() }, '✦ Mastering Scan'),
             keyBtn,
             guideBtn));
       }
@@ -3276,16 +3531,28 @@
       let repBody = null;
       if (!scanReports.collapsed) {
         if (scanReports.activeTab === 'summary') {
+          const mRecs = scanReports.summary.mixRecs || [];
+          const maRecs = scanReports.summary.masteringRecs || [];
           repBody = h('div.rv-rep-body', null,
             h('div.rv-rep-head', null, h('b', null, scanReports.summary.headline)),
             scanReports.summary.shortSummary ? h('p.rv-rep-summary-line#rvListenerSummaryText', null, scanReports.summary.shortSummary) : null,
             h('div.rv-rec-grid', null,
               h('div.rv-rec-col.rv-rec-mix', null,
-                h('div.rv-rec-title', null, 'Mix Recommendations'),
-                h('ul.rv-rec-list', null, (scanReports.summary.mixRecs || []).map((b) => h('li', null, b)))),
+                h('button.rv-rec-title', {
+                  type: 'button',
+                  'aria-expanded': String(!!scanReports.mixRecsOpen),
+                  style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', background: 'none', border: 0, padding: '2px 0', color: 'inherit', cursor: 'pointer', textAlign: 'left' },
+                  onclick: () => { scanReports.mixRecsOpen = !scanReports.mixRecsOpen; render(); },
+                }, h('span', null, `Mix Recommendations (${mRecs.length})`), h('span', { style: { opacity: '0.75' } }, scanReports.mixRecsOpen ? '▴' : '▾')),
+                scanReports.mixRecsOpen ? h('ul.rv-rec-list', null, mRecs.map((b) => h('li', null, b))) : null),
               h('div.rv-rec-col.rv-rec-master', null,
-                h('div.rv-rec-title', null, 'Mastering Recommendations'),
-                h('ul.rv-rec-list', null, (scanReports.summary.masteringRecs || []).map((b) => h('li', null, b))))));
+                h('button.rv-rec-title', {
+                  type: 'button',
+                  'aria-expanded': String(!!scanReports.masterRecsOpen),
+                  style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', background: 'none', border: 0, padding: '2px 0', color: 'inherit', cursor: 'pointer', textAlign: 'left' },
+                  onclick: () => { scanReports.masterRecsOpen = !scanReports.masterRecsOpen; render(); },
+                }, h('span', null, `Mastering Recommendations (${maRecs.length})`), h('span', { style: { opacity: '0.75' } }, scanReports.masterRecsOpen ? '▴' : '▾')),
+                scanReports.masterRecsOpen ? h('ul.rv-rec-list', null, maRecs.map((b) => h('li', null, b))) : null)));
         } else {
           const curM = scanReports.models.find((m) => m.id === scanReports.activeTab) || scanReports.models[0];
           repBody = h('div.rv-rep-body', null,
@@ -3455,6 +3722,9 @@
     det.append(rvActRow);
     det.append(h('div.label', { style: { marginTop: 'auto' } }, 'J / K  next / previous · Y approve · N skip · C change amount · B A/B · P play here'));
     root.append(h('div.rv-split', null, list, det));
+    if (prevListScroll) list.scrollTop = prevListScroll;
+    if (prevDetailScroll) det.scrollTop = prevDetailScroll;
+    if (prevRootScroll) root.scrollTop = prevRootScroll;
     if (HX.bindToolbarOverflow) HX.bindToolbarOverflow(rvActRow, { keepFirst: 2, label: 'More' });
     requestAnimationFrame(() => drawEvidence(cv, f));
   }

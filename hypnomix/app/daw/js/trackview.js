@@ -9,7 +9,7 @@
 (function () {
   'use strict';
   const HX = window.HX, S = HX.S;
-  const TV = (HX.tv = { MINI: 16, MIN: 24, DEF: 60, MAX: 240, STEP: 12, T_M: 44, T_L: 60, ZOOM_MIN: 0.25, ZOOM_MAX: 96, ZOOM_STEP: 1.4 });
+  const TV = (HX.tv = { MINI: 20, MIN: 24, MASTER_DEF: 38, DEF: 60, MAX: 240, STEP: 12, T_M: 44, T_L: 60, ZOOM_MIN: 0.25, ZOOM_MAX: 96, ZOOM_STEP: 1.4 });
   TV.isMutedMiniDefault = (t) => !!(
     t && !t.isMaster && !t.isReturn && !t.isGroup &&
     (t.mute || (Array.isArray(t.clips) && t.clips.length > 0 && t.clips.every((c) => c && c.muted)))
@@ -22,7 +22,7 @@
     return Math.round(TV.MIN * Math.min(1.4, Math.max(0.95, sc)));
   };
   TV.tier = (v) => (v >= TV.T_L ? 'l' : v >= TV.T_M ? 'm' : 's');
-  TV.defaultH = (t) => (t && t.isReturn ? TV.MIN : TV.DEF);
+  TV.defaultH = (t) => (t && t.isMaster ? TV.MASTER_DEF : (t && t.isReturn ? TV.MIN : TV.DEF));
 
   /* ── remembered heights ── */
   const KEY = 'hx.track.heights';

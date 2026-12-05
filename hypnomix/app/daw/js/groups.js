@@ -335,23 +335,25 @@
       el.classList.add('th-group');
       const arm = el.querySelector('.tog.r'); if (arm) arm.remove();   // a bus is not recorded onto
       const n = (g.members || []).length;
-      const tog = h('button.grp-fold', { 'aria-label': (g.folded ? 'Unfold ' : 'Fold ') + g.name, 'aria-expanded': String(!g.folded), 'data-info': (g.folded ? 'Unfold ' : 'Fold ') + g.name + ' (' + n + ' track' + (n === 1 ? '' : 's') + ')',
-        onpointerdown: (e) => e.stopPropagation(), onclick: (e) => { e.stopPropagation(); G.fold(g, !g.folded); } }, g.folded ? '▸' : '▾');
+      const tog = h('button.grp-fold', {
+        'aria-label': (g.folded ? 'Unfold ' : 'Fold ') + g.name,
+        'aria-expanded': String(!g.folded),
+        'data-info': (g.folded ? 'Unfold ' : 'Fold ') + g.name + ' (' + n + ' track' + (n === 1 ? '' : 's') + ') · Right-click for group options / delete group',
+        onpointerdown: (e) => e.stopPropagation(),
+        onclick: (e) => { e.stopPropagation(); G.fold(g, !g.folded); },
+        oncontextmenu: (e) => { e.preventDefault(); e.stopPropagation(); G.openMenu(g, tog); },
+      }, g.folded ? '▸' : '▾');
       const nameRow = nameEl.querySelector('.th-name-row');
       if (nameRow) {
         const arrFold = nameRow.querySelector('.arr-fold-btn');
         if (arrFold) arrFold.replaceWith(tog);
         else nameRow.prepend(tog);
+        nameRow.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); G.openMenu(g, tog); });
       } else {
         (nameEl.querySelector('b') || nameEl).prepend(tog);
       }
       const small = nameEl.querySelector('small');
       if (small) small.textContent = 'Group · ' + n + ' track' + (n === 1 ? '' : 's');
-      const menuBtn = h('button.grp-menu', { 'aria-label': 'Group options for ' + g.name, 'aria-haspopup': 'dialog', 'data-info': 'Group options: shared gain/relative/mute/solo and tracks',
-        onpointerdown: (e) => e.stopPropagation(), onclick: (e) => { e.stopPropagation(); G.openMenu(g, menuBtn); } }, '⋯');
-      const un = h('button.grp-x', { 'aria-label': 'Ungroup ' + g.name, 'data-info': 'Ungroup ' + g.name + ': its tracks go to the master again, the group bus goes', onpointerdown: (e) => e.stopPropagation(), onclick: (e) => { e.stopPropagation(); G.ungroup(g); } }, 'Ungroup');
-      if (nameRow) nameRow.append(menuBtn, un);
-      else el.append(menuBtn, un);
       return;
     }
     if (G.ofMember(t)) el.classList.add('th-member');
@@ -364,11 +366,12 @@
       const arm = el.querySelector('.tog.r'); if (arm) arm.remove();   // a bus is not recorded onto
       const n = el.querySelector('.s-name');
       if (n) {
-        n.dataset.info = 'Group ' + g.name + ' · its bus: this fader is the group fader (' + (g.members || []).length + ' tracks)';
-        const menuBtn = h('button.grp-menu.in-strip', { 'aria-label': 'Group options for ' + g.name, 'aria-haspopup': 'dialog', 'data-info': 'Group options: shared gain/relative/mute/solo and tracks',
-          onpointerdown: (e) => e.stopPropagation(), onclick: (e) => { e.stopPropagation(); G.openMenu(g, menuBtn); } }, '⋯');
-        const del = n.querySelector('.s-del');
-        n.insertBefore(menuBtn, del || null);
+        n.dataset.info = 'Group ' + g.name + ' · Right-click group button for options & Delete / Ungroup';
+        n.addEventListener('contextmenu', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          G.openMenu(g, n.querySelector('.mx-grp-fold') || n);
+        });
       }
       return;
     }
