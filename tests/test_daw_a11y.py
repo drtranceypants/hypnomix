@@ -279,6 +279,43 @@ class DialogFocusTrapByKeyboard(unittest.TestCase):
         self.assertEqual(out["resolved"], "cancel")
 
 
+DIALOG_ENTER_BODY = r"""
+function run(buttons, type, composing) {
+  var trigger = new El('button'); document.body.append(trigger); trigger.focus();
+  var got = 'pending';
+  var inp = new El('input'); if (type) inp.type = type;
+  HX.dialog({ title: 'Name', body: [inp], buttons: buttons, cancel: 'cancel' }).then(function (v) { got = v; });
+  inp.focus();
+  var e = docKey('Enter', { isComposing: !!composing });
+  return { prevented: e.defaultPrevented, open: HX.modalOpen(), get: function () { return got; } };
+}
+var a = run([{ label: 'Cancel', value: false, focus: true }, { label: 'Group', value: true, kind: 'danger' }], 'text');
+var b = run([{ label: 'Cancel', value: 'cancel', focus: true }, { label: 'Rename', value: 'go', kind: 'primary' }], '');
+var c = run([{ label: 'Cancel', value: 'cancel', focus: true }, { label: 'Delete', value: 'del', kind: 'danger' }], 'text');
+var d = run([{ label: 'Cancel', value: false, focus: true }, { label: 'OK', value: true }], 'text', true);
+var e = run([{ label: 'Cancel', value: false, focus: true }, { label: 'OK', value: true }], 'checkbox');
+Promise.resolve().then(function () { print(JSON.stringify({
+  a: [a.get(), a.prevented, a.open], b: b.get(), c: [c.get(), c.open], d: d.get(), e: e.get() })); });
+"""
+
+
+class DialogEnterSubmitsTextBox(unittest.TestCase):
+    def test_enter_in_a_text_box_presses_ok_never_a_guess(self):
+        cmd = _jscheck.need_runner(self)
+        src = FAKE_DOM + DIALOG_PRELUDE + (DAW / "js" / "util.js").read_text(encoding="utf-8") + DIALOG_ENTER_BODY
+        with tempfile.TemporaryDirectory() as td:
+            f = Path(td) / "d.js"
+            f.write_text(src, encoding="utf-8")
+            r = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=60, encoding="utf-8")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        out = json.loads(r.stdout.strip().splitlines()[-1])
+        self.assertEqual(out["a"], [True, True, False])     # value true wins (HX.confirm's OK) and the dialog closes
+        self.assertEqual(out["b"], "go")                    # no value true: the primary button
+        self.assertEqual(out["c"], ["pending", True])       # only Cancel and a dangerous button: Enter does nothing
+        self.assertEqual(out["d"], "pending")               # an input method composing keeps its Enter
+        self.assertEqual(out["e"], "pending")               # a check box: not a text box
+
+
 APP_PRELUDE = r"""
 var innerWidth = 1400, innerHeight = 900;
 window.addEventListener = function () {};

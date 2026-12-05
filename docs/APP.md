@@ -445,7 +445,8 @@ header for the range from the last plain click, ⌘-click (Ctrl-click on Windows
 in `daw/js/store.js`; a press on a button, a value, or the Mixer's fader or knobs inside a header or strip keeps the
 selection, so shift-dragging a fader stays the fine drag) and makes the group. The dialog works by keyboard: Tab and
 Shift+Tab go round the name box, each track's tick box and the buttons (the focus starts on Cancel), Space types a space
-in the name and ticks a box, and Enter only presses a focused button. ⌘G with no engine says groups need the engine.
+in the name and ticks a box, and Enter presses a focused button; Enter in the name box makes the group (in any
+dialog, Enter in a one-line text box presses its OK button, never Cancel or a guessed one; `HX.dialog` in `daw/js/util.js`). ⌘G with no engine says groups need the engine.
 If the group is made but reading the session again fails, the view says so ("Grouped as …, but the view could not read
 the session again") instead of "Not grouped", and reads it again within a few seconds. A track folded away is never the
 selected one: the up and down arrows skip it, M and S do nothing to one, and folding a group that holds the selected

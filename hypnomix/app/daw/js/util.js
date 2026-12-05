@@ -161,7 +161,9 @@
      (cancel: Esc, a click outside). Focus starts on the button marked `focus` (the safe one). Tab and Shift+Tab go round
      every control of the dialog in page order (a name box, check boxes, the buttons) and stay inside it. Enter and Space
      press the FOCUSED button only (never a default one); in a text box Space types a space and on a check box it ticks
-     it, and Enter there does nothing. The page's own shortcuts are dead while a dialog is open (HX.modalOpen), and focus
+     it. Enter in a single-line text box (a name, a search) submits: it presses the dialog's OK button (the one whose
+     value is true, else the primary one) when it has one, and does nothing when it has none (never Cancel, never a
+     dangerous button by guess); Enter while an input method is composing is left to it. The page's own shortcuts are dead while a dialog is open (HX.modalOpen), and focus
      goes back to where it was. */
   HX.dialog = function (o) {
     return new Promise((resolve) => {
@@ -175,6 +177,8 @@
       /* the dialog's controls in page order, looked up on each Tab (the body can change) */
       const ring = () => [...ov.querySelectorAll('button, input, select, textarea, a[href], [tabindex]')]
         .filter((el) => !el.disabled && el.tabIndex >= 0 && !el.closest('[hidden]'));
+      const isTextBox = (el) => String(el.tagName || el.tag || '').toLowerCase() === 'input'
+        && ['', 'text', 'search', 'url', 'email', 'number'].includes(String(el.type || (el.getAttribute && el.getAttribute('type')) || '').toLowerCase());
       const key = (e) => {
         if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); done(o.cancel); return; }
         if (e.key === 'Tab') {                         // every control in page order, round and round, kept inside the dialog (also where the browser's own Tab skips buttons)
@@ -183,10 +187,18 @@
           if (list.length) list[i < 0 ? (e.shiftKey ? list.length - 1 : 0) : (i + (e.shiftKey ? -1 : 1) + list.length) % list.length].focus();
           return;
         }
-        if (e.key === 'Enter' || e.key === ' ') {      // the focused button does its own click; a text box types the space, a check box ticks
+        if (e.key === 'Enter' || e.key === ' ') {      // the focused button does its own click; a text box types the space (Enter submits), a check box ticks
           e.stopPropagation();
           const t = document.activeElement;
           if (btns.includes(document.activeElement)) return;
+          if (e.key === 'Enter' && !e.isComposing && t && ov.contains(t) && isTextBox(t)) {
+            e.preventDefault();
+            const bs = o.buttons || [];
+            let okIdx = bs.findIndex((b) => b.value === true);
+            if (okIdx < 0) okIdx = bs.findIndex((b) => b.kind === 'primary');
+            if (okIdx >= 0 && btns[okIdx]) btns[okIdx].click();
+            return;
+          }
           if (e.key === ' ' && t && ov.contains(t) && t.matches && t.matches('input, textarea, select')) return;
           e.preventDefault();
           return;
