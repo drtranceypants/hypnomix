@@ -18,6 +18,8 @@ import numpy as np
 
 from hypnomix.core import dsp
 
+NO_SIGNAL_DB = -90.0          # a peak at or below this is no signal at all (same as record.js R.NO_SIGNAL_DB)
+
 
 def hum(y, sr):
     """Strength of mains hum: energy at 50 or 60 Hz and harmonics vs the neighbouring bins, dB."""
@@ -48,6 +50,10 @@ def analyse(y, sr):
     hm, base = hum(y, sr)
     dc = float(np.abs(y.mean(axis=0)).max())
     advice = []
+    if not np.isfinite(peak) or peak <= NO_SIGNAL_DB:   # silence is no level to correct ("turn up 110 dB")
+        advice.append("No signal: nothing reached this input. Check the cable, the input channel, and that the preamp "
+                      "gain (and phantom power for a condenser mic) is on, then play and check again.")
+        return dict(peak=peak, clips=clips, loud=loud, floor=floor, hum=(hm, base), dc=dc, advice=advice)
     if clips or peak > -1:
         advice.append(f"TOO HOT: peaks at {peak:.1f} dBFS ({clips} clipped samples). Turn the preamp gain down about "
                       f"{max(6, peak + 12):.0f} dB. Clipping at the converter can't be undone later.")

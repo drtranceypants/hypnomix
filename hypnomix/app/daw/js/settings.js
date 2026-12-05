@@ -1961,7 +1961,9 @@
   /* ── Tab 5: Record, Warp & Launch ── */
   function buildRecordTab() {
     const r = state.settings.record_warp_launch;
-    const countInVal = r.count_in === 'none' ? '0' : String(r.count_in || '0');
+    /* the toolbar and the engine own the count-in (HX.T.countInBars); the stored setting is only the fallback */
+    const liveCi = HX.T && [0, 1, 2, 4].includes(Number(HX.T.countInBars)) ? String(Number(HX.T.countInBars)) : null;
+    const countInVal = liveCi != null ? liveCi : (r.count_in === 'none' ? '0' : String(r.count_in || '0'));
 
     const recordCard = makeCard(
       'Record',
@@ -1970,7 +1972,7 @@
         makeRow({
           tabLabel: 'Record & Launch', sectionTitle: 'Record',
           title: 'File Type',
-          desc: 'Audio container format used for newly recorded takes',
+          desc: 'Saved only: the engine does not apply it yet. Takes use the session\u2019s own format (32-bit float WAV in a new session)',
           keywords: 'record file type wav aiff flac',
           control: makeSeg(
             [{ value: 'wav', label: 'WAV' }, { value: 'aiff', label: 'AIFF' }, { value: 'flac', label: 'FLAC' }],
@@ -1982,7 +1984,7 @@
         makeRow({
           tabLabel: 'Record & Launch', sectionTitle: 'Record',
           title: 'Bit Depth',
-          desc: '24-bit is standard for tracking; 32-bit float prevents internal clipping',
+          desc: 'Saved only: the engine does not apply it yet, so takes are 32-bit float in a new session',
           keywords: 'bit depth 16 24 32 float',
           control: makeSeg(
             [{ value: 16, label: '16-bit' }, { value: 24, label: '24-bit' }, { value: 32, label: '32-bit float' }],
@@ -2081,7 +2083,7 @@
         makeRow({
           tabLabel: 'Record & Launch', sectionTitle: 'Warp / Fades',
           title: 'Create Fades on Clip Edges',
-          desc: 'Apply short de-clicking micro-fades automatically on audio clip cuts',
+          desc: 'Saved only: the engine does not apply it yet and always puts short de-click fades on recorded clips',
           keywords: 'create fades clip edges declick',
           control: makeSwitch('stCreateFades', r.create_fades, 'Create Fades on Clip Edges', (v) => {
             patchField('record_warp_launch', 'create_fades', v);

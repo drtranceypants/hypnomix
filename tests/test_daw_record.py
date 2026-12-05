@@ -154,7 +154,7 @@ class TestRecordMode(unittest.TestCase):
     def test_clock_modes_and_disk_time(self):
         out = run_node_record(r"""
             const R = HX.record;
-            const freeSec = R.freeDiskSeconds(48000 * 3 * 2 * 3600, 2, 48000);
+            const freeSec = R.freeDiskSeconds(48000 * 4 * 2 * 3600, 2, 48000);
             const fmt1 = R.fmtDuration(freeSec);
             const fmt2 = R.fmtDuration(125);
             R.clockMode = 'time';
@@ -198,6 +198,8 @@ class TestRecordMode(unittest.TestCase):
                 low: R.soundcheckAdvice({ peak: -20.0, clips: 0, floor: -80 }),
                 quiet: R.soundcheckAdvice({ peak: -30.0, clips: 0, floor: -80 }),
                 noisy: R.soundcheckAdvice({ peak: -12.0, clips: 0, floor: -42 }),
+                silent: R.soundcheckAdvice({ peak: -120.0, clips: 0, floor: -120 }),
+                none: R.soundcheckAdvice({ peak: -Infinity, clips: 0 }),
             }));
         """)
         self.assertIn("TOO HOT", out["clip"])
@@ -209,6 +211,32 @@ class TestRecordMode(unittest.TestCase):
         self.assertIn("Too quiet", out["quiet"])
         self.assertIn("up about 20 dB", out["quiet"])
         self.assertIn("Noisy", out["noisy"])
+        for k in ("silent", "none"):                                   # no signal is not "turn the gain up 110 dB"
+            self.assertIn("No signal", out[k] or "")
+            self.assertNotIn("gain up about", out[k] or "")
+
+    def test_arm_buttons_are_named_and_the_note_states_the_real_format(self):
+        out = run_node_record(r"""
+            let root = null;
+            HX.$ = () => (root = makeEl('section'));
+            HX.mountRecord();
+            const all = [];
+            const walk = (n) => { if (!n) return; all.push(n); (n.children || []).forEach(walk); };
+            walk(root);
+            const arms = all.filter((n) => n.attrs && n.attrs['aria-pressed'] !== undefined && n.classList && n.classList.contains('r'));
+            const note = all.find((n) => n.classList && n.classList.contains('rec-defaults'));
+            const text = (n) => (n.textContent || '') + (n.children || []).map(text).join('');
+            console.log(JSON.stringify({
+              names: arms.map((b) => b.attrs['aria-label'] || ''),
+              n: HX.S.session.tracks.length,
+              note: note ? text(note) : '',
+            }));
+        """)
+        self.assertEqual(len(out["names"]), out["n"])
+        for name in out["names"]:
+            self.assertTrue(name.startswith("Arm "), name)
+        self.assertNotIn("24-bit", out["note"])                      # takes are not 24-bit WAV, whatever Settings say
+        self.assertIn("not applied by the engine yet", out["note"])
 
     def test_virtual_soundcheck_saves_and_restores_modes(self):
         out = run_node_record(r"""
