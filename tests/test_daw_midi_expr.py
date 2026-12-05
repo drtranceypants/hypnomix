@@ -156,6 +156,65 @@ console.log(JSON.stringify(out));
         self.assertEqual(r["count"], 4)
         self.assertEqual(sorted(c[1] for c in r["copies"]), [3, 4])
 
+    def test_dup_copies_lanes_in_one_commit(self):
+        r = _run_node(HARNESS + EXTRA + """
+(async () => {
+  const out = {};
+  await HX.loadClipNotes(clip);
+  HX.pianoRoll.mount(makeEl('div'), track, clip);
+  const n1 = clip.notes.find((n) => n.noteId === 'n1');
+  n1.mpe = { bend: [{ t: 0.5, v: 12 }], slide: [{ t: 0, v: 90 }], pressure: [] };
+  const realCommit = HX.commit;
+  const commits = [];
+  HX.commit = async (label, o) => { commits.push({ label, params: o.map((x) => x.param), ops: o }); return realCommit(label, o); };
+  /* whole clip */
+  HX.pianoRoll.state.selected = new Set();
+  const lenBefore = clip.len, n1t = n1.t, n1ch = n1.channel, n1len = n1.len;
+  engineCalls.length = 0;
+  await HX.pianoRoll.duplicateLoopOrSelected();
+  out.whole = { params: commits[0].params, commits: commits.length,
+    writes: engineCalls.filter((c) => c.tool === 'midi_cc_write').map((c) => c.args),
+    lenBefore, n1t, n1ch, n1len };
+  out.wholeCopy = clip.notes.filter((n) => n.t >= lenBefore && n.mpe).map((n) => n.mpe);
+  /* selected */
+  commits.length = 0;
+  const src = clip.notes.filter((n) => n.t < lenBefore).sort((a, b) => a.t - b.t)[0];
+  const srcId = src.noteId;
+  src.mpe = { bend: [{ t: 1, v: -6 }], slide: [], pressure: [{ t: 0, v: 50 }] };
+  HX.pianoRoll.state.selected = new Set([srcId]);
+  engineCalls.length = 0;
+  await HX.pianoRoll.duplicateLoopOrSelected();
+  out.sel = { label: commits[0].label, params: commits[0].params, commits: commits.length,
+    writes: engineCalls.filter((c) => c.tool === 'midi_cc_write').map((c) => c.args) };
+  const entry = commits[0];
+  out.selUndoNames = entry.ops.filter((o) => o.param === 'midiExpr').map((o) => HX.opHandlers.midiExpr.undo);
+  /* one undo (view side) restores the original notes and lanes */
+  entry.ops.slice().reverse().forEach((o) => HX.opHandlers[o.param].apply(o, o.before));
+  const back = clip.notes.find((n) => n.noteId === srcId);
+  out.undoCount = clip.notes.length;
+  out.undoLane = back.mpe;
+  console.log(JSON.stringify(out));
+})();
+""")
+        w = r["whole"]
+        self.assertEqual(w["params"], ["regionTrim", "midiNotesImport", "midiExpr", "midiExpr"])
+        self.assertEqual(w["commits"], 1)
+        self.assertEqual([x["kind"] for x in w["writes"]], ["bend", "cc"])
+        for x in w["writes"]:
+            self.assertEqual(x["channel"], w["n1ch"])
+            self.assertAlmostEqual(x["start_beats"], w["n1t"] + w["lenBefore"])
+            self.assertAlmostEqual(x["end_beats"], w["n1t"] + w["lenBefore"] + w["n1len"])
+        self.assertEqual(w["writes"][0]["points"][0]["value"], 2048)
+        self.assertEqual(r["wholeCopy"], [{"bend": [{"t": 0.5, "v": 12}], "slide": [{"t": 0, "v": 90}], "pressure": []}])
+        s = r["sel"]
+        self.assertEqual(s["label"], "Duplicate notes")
+        self.assertEqual(s["params"], ["midiNotesImport", "midiExpr", "midiExpr"])
+        self.assertEqual(s["commits"], 1)
+        self.assertEqual([x["kind"] for x in s["writes"]], ["bend", "pressure"])
+        self.assertEqual(r["selUndoNames"], ["edit midi controller"] * 2)
+        self.assertEqual(r["undoCount"], 4)
+        self.assertEqual(r["undoLane"]["bend"], [{"t": 1, "v": -6}])
+
 
 if __name__ == "__main__":
     unittest.main()

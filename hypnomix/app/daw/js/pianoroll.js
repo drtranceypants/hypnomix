@@ -470,7 +470,7 @@
       before: { notes: cloneNotes(beforeNotes), added: [] },
       after: { notes: afterNotes, added: spec.added },
     };
-    return HX.commit(label, [op]);
+    return HX.commit(label, [op].concat(spec.extraOps || []));
   }
 
   function gridDivisionLabel(g) {
@@ -555,12 +555,42 @@
     return duplicateSelected();
   }
 
+  /* copied notes carry copies of their expression lanes (lane points are relative to the note, so the shift is automatic);
+     the engine gets one midi_cc_write per copied lane, as ops of the same commit (one history step) */
+  function copyLanes(item, src, canWrite) {
+    if (!canWrite || !src || !src.mpe || !HX.prMpeMulti || !HX.prMpeMulti.cloneMpe) return;
+    const m = HX.prMpeMulti.cloneMpe(src.mpe);
+    if (m && ['bend', 'slide', 'pressure'].some((k) => m[k] && m[k].length)) item.mpe = m;
+  }
+  function canWriteLanes(c) {
+    const M = HX.prMpeMulti;
+    return !c.real || !!(M && M.laneWriteArgs && HX.mcp && HX.mcp.connected && Array.isArray(HX.mcp.tools) && HX.mcp.tools.includes('midi_cc_write'));
+  }
+  function laneOps(f, c, before, next, added) {
+    const M = HX.prMpeMulti;
+    if (!c.real || !M || !M.laneWriteArgs) return [];
+    const range = bendRangeFor(f.track.id);
+    const ops = [];
+    added.forEach((n) => {
+      if (!n.mpe) return;
+      ['bend', 'slide', 'pressure'].forEach((lane) => {
+        const pts = n.mpe[lane];
+        if (!pts || !pts.length) return;
+        const write = M.laneWriteArgs(c.id, n, lane, pts, range);
+        if (write) ops.push({ trackId: f.track.id, param: 'midiExpr', key: c.id, before: { notes: before }, after: { notes: next, write } });
+      });
+    });
+    return ops;
+  }
+
   function duplicateWholeClip(f) {
     const c = f.clip;
     const span = Math.max(MIN_LEN, Number(c.len) || 0);
     const before = cloneNotes(c.notes);
+    const canLanes = canWriteLanes(c);
     const added = (c.notes || []).map((n, idx) => {
       const item = { noteId: 'dup_' + Date.now() + '_' + idx, t: n.t + span, len: n.len, pitch: n.pitch, vel: n.vel, channel: typeof n.channel === 'number' ? n.channel : 1 };
+      copyLanes(item, n, canLanes);
       return item;
     });
     if (!added.length) return null;
@@ -577,6 +607,7 @@
       before: { notes: before, added: [] },
       after: { notes: next, added },
     });
+    laneOps(f, c, before, next, added).forEach((o) => ops.push(o));
     return HX.commit('Duplicate clip', ops);
   }
 
@@ -605,6 +636,7 @@
     const span = Math.max(MIN_LEN, maxEnd - minT);
     const mpe = c.real ? mpeForTrack(f.track.id) : null;
     const pool = cloneNotes(c.notes);
+    const canLanes = canWriteLanes(c);
     let busyCh = null;   // one toast for the whole duplicate, not one per note
     const added = sel.map((n, idx) => {
       const nt = n.t + span;
@@ -624,13 +656,14 @@
         vel: n.vel,
         channel: ch,
       };
+      copyLanes(item, n, canLanes);
       pool.push(item);
       return item;
     });
     if (busyCh !== null && HX.toast) HX.toast('All MPE member channels are busy here; using channel ' + busyCh + '.', 3200);
     const next = cloneNotes(c.notes).concat(added);
     state.selected = new Set(added.map((n) => n.noteId));
-    return commitGesture(f.track, c, 'Duplicate notes', before, { added, afterNotes: next });
+    return commitGesture(f.track, c, 'Duplicate notes', before, { added, afterNotes: next, extraOps: laneOps(f, c, before, next, added) });
   }
 
   function adjustVelocitySelected(delta) {
