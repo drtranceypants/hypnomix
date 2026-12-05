@@ -115,6 +115,73 @@
     return pts[pts.length - 1].v;
   }
 
+  /* ── Expression lanes <-> the engine's MIDI controllers (midi_cc_list / midi_cc_write, engine 0.4.0+) ──
+     A note's lane is its channel's controller over the note's span: Pitch Bend = pitch bend (the lane's semitones scaled by
+     the bend range, 48 on MPE member channels), Slide = CC 74, Pressure = channel pressure. On an MPE track each note has a
+     member channel of its own, so the lane is the note's; on a plain track notes share channel 1 and the lane edits that
+     channel's controller under the note. */
+  const ENGINE_KIND = { bend: { kind: 'bend' }, slide: { kind: 'cc', controller: 74 }, pressure: { kind: 'pressure' } };
+  function laneOfList(l) {
+    if (!l) return null;
+    if (l.kind === 'bend') return 'bend';
+    if (l.kind === 'pressure') return 'pressure';
+    if (l.kind === 'cc' && Number(l.controller) === 74) return 'slide';
+    return null;
+  }
+  function toEngineValue(laneId, v, bendRange) {
+    if (laneId === 'bend') {
+      const r = bendRange > 0 ? bendRange : 48;
+      return clamp(Math.round((Number(v) || 0) / r * 8192), -8192, 8191);
+    }
+    return clamp(Math.round(Number(v) || 0), 0, 127);
+  }
+  function fromEngineValue(laneId, v, bendRange) {
+    if (laneId === 'bend') {
+      const r = bendRange > 0 ? bendRange : 48;
+      return clamp(Math.round((Number(v) || 0) / 8192 * r * 100) / 100, -48, 48);
+    }
+    return clamp(Number(v) || 0, 0, 127);
+  }
+  /* the engine's midi_cc_write arguments for one note's lane (its whole span is replaced, so removed points go too) */
+  function laneWriteArgs(regionId, note, laneId, pts, bendRange) {
+    const k = ENGINE_KIND[laneId];
+    if (!k || !note) return null;
+    const t0 = Math.max(0, Number(note.t) || 0), len = Math.max(MIN_LEN, Number(note.len) || MIN_LEN);
+    const args = {
+      region_id: String(regionId),
+      channel: clamp(Math.round(typeof note.channel === 'number' ? note.channel : 1), 1, 16),
+      kind: k.kind,
+      points: (pts || []).map((p) => ({ beat: Math.round((t0 + clamp(Number(p.t) || 0, 0, 1) * len) * 1e6) / 1e6, value: toEngineValue(laneId, p.v, bendRange) })),
+      mode: 'replace-range',
+      start_beats: t0,
+      end_beats: Math.round((t0 + len) * 1e6) / 1e6,
+    };
+    if (k.controller != null) args.controller = k.controller;
+    return args;
+  }
+  /* put a midi_cc_list answer on the notes as their lanes (points inside each note's span, on its channel) */
+  function applyEngineLists(notes, res, bendRange) {
+    const lists = res && Array.isArray(res.lists) ? res.lists : [];
+    (notes || []).forEach((n) => {
+      const ch = typeof n.channel === 'number' ? n.channel : 1;
+      const t0 = Number(n.t) || 0, len = Math.max(MIN_LEN, Number(n.len) || MIN_LEN);
+      let mpe = null;
+      lists.forEach((l) => {
+        const lane = laneOfList(l);
+        if (!lane || Number(l.channel) !== ch || !Array.isArray(l.points)) return;
+        const pts = l.points
+          .filter((p) => Number(p.beat) >= t0 - 1e-6 && Number(p.beat) <= t0 + len + 1e-6)
+          .map((p) => ({ t: clamp((Number(p.beat) - t0) / len, 0, 1), v: fromEngineValue(lane, p.value, bendRange) }));
+        if (!pts.length) return;
+        mpe = mpe || { bend: [], slide: [], pressure: [] };
+        mpe[lane] = pts.sort((a, b) => a.t - b.t);
+      });
+      if (mpe) n.mpe = mpe;
+      else if (n.mpe) delete n.mpe;
+    });
+    return notes;
+  }
+
   /* ── Multi-Clip Ghost Notes ── */
   function normalizeGhostClips(clips, activeClipId) {
     if (!Array.isArray(clips)) return [];
@@ -531,8 +598,10 @@
           if (o.onVelocitySet) o.onVelocitySet(hit, Math.round(val));
         } else {
           const relT = clamp((beat - hit.t) / Math.max(MIN_LEN, hit.len), 0, 1);
+          const beforePts = getLanePoints(hit, laneState.activeLane).map((p) => ({ t: p.t, v: p.v }));
           setLanePoint(hit, laneState.activeLane, relT, Math.round(val * 10) / 10);
-          if (o.onMpeChange) o.onMpeChange(hit, laneState.activeLane);
+          /* the page writes the lane to the engine (one undo step per click): it gets the points it had before too */
+          if (o.onMpeChange) o.onMpeChange(hit, laneState.activeLane, beforePts);
           drawLane();
         }
       });
@@ -566,5 +635,9 @@
     connect,
     drawLaneGrid,
     mountExpressionLanes,
+    laneWriteArgs,
+    applyEngineLists,
+    toEngineValue,
+    fromEngineValue,
   };
 })();

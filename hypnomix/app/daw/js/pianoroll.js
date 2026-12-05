@@ -329,6 +329,66 @@
     },
   };
 
+  /* an expression lane (Pitch Bend, Slide = CC 74, Pressure) of one note: written to the engine's MIDI controllers
+     (midi_cc_write, its undo step "edit midi controller"); before/after carry the notes (with their lanes) for the view */
+  H.midiExpr = {
+    undo: 'edit midi controller',
+    get: (op) => { const c = findC(op.key); return c ? { notes: cloneNotes(c.notes) } : null; },
+    apply(op, v) {
+      const c = findC(op.key);
+      if (!c || !v) return;
+      c.notes = cloneNotes(v.notes);
+      state.dirty = true;
+      if (HX.arrange) HX.arrange.dirty = true;
+      HX.emit('midiNotes', c.id);
+    },
+    call: (op, v) => (v && v.write ? { tool: 'midi_cc_write', args: v.write } : null),
+    done: async (op) => {
+      const c = findC(op.key);
+      if (c && c.real && HX.loadClipNotes) await HX.loadClipNotes(c);
+    },
+  };
+
+  /* the pitch-bend range a lane's semitones are scaled by: the track's MPE member bend range, else 48 (the lane's own scale) */
+  function bendRangeFor(trackId) {
+    const m = (state.mpeByTrack && state.mpeByTrack[trackId]) || (HX.mpe && HX.mpe.state && HX.mpe.state[trackId]) || null;
+    const r = m && (m.member_bend_range != null ? m.member_bend_range : m.memberBendRange);
+    return Number(r) > 0 ? Number(r) : 48;
+  }
+
+  /* one click in an expression lane: one history step, sent to the engine when the clip is the engine's and it can */
+  function commitLaneEdit(note, laneId, beforePts) {
+    const pair = currentPair();
+    if (!pair || !note) return null;
+    const c = pair.clip;
+    const M = HX.prMpeMulti;
+    const canWrite = c.real && HX.mcp && HX.mcp.connected && Array.isArray(HX.mcp.tools) && HX.mcp.tools.includes('midi_cc_write');
+    if (laneId === 'velocity' || !M || !M.laneWriteArgs || !canWrite) {   // velocity is the note's own (onVelocitySet); a sketch clip stays in the page
+      state.dirty = true;
+      draw();
+      return null;
+    }
+    const after = cloneNotes(c.notes);
+    const before = cloneNotes(c.notes);
+    const b = before.find((n) => String(n.noteId) === String(note.noteId));
+    if (b) {
+      b.mpe = b.mpe || { bend: [], slide: [], pressure: [] };
+      b.mpe[laneId] = (beforePts || []).map((p) => ({ t: p.t, v: p.v }));
+    }
+    const target = after.find((n) => String(n.noteId) === String(note.noteId)) || note;
+    const pts = (target.mpe && target.mpe[laneId]) || [];
+    const write = M.laneWriteArgs(c.id, target, laneId, pts, bendRangeFor(pair.track.id));
+    if (!write) { state.dirty = true; draw(); return null; }
+    const label = { bend: 'Edit pitch bend', slide: 'Edit slide', pressure: 'Edit pressure' }[laneId] || 'Edit expression';
+    return HX.commit(label, [{
+      trackId: pair.track.id,
+      param: 'midiExpr',
+      key: c.id,
+      before: { notes: before },
+      after: { notes: after, write },
+    }]);
+  }
+
   function currentPair() {
     const id = state.clipId || (S && S.ui && S.ui.clipId);
     const f = id && HX.findClip && HX.findClip(id);
@@ -485,14 +545,39 @@
     return commitGesture(f.track, c, 'Transpose notes', before, { edits, afterNotes: next });
   }
 
+  /* Dup with nothing selected doubles the whole clip: its notes are copied one clip length later and the MIDI region is
+     made twice as long (one history step: the region's resize, then the copied notes; each is its own engine step) */
   function duplicateLoopOrSelected() {
     const f = currentPair();
     if (!f) return null;
     const c = f.clip;
-    if (!selectedNotes(c).length && c.notes && c.notes.length) {
-      state.selected = new Set(c.notes.map((n) => n.noteId));
-    }
+    if (!selectedNotes(c).length && c.notes && c.notes.length) return duplicateWholeClip(f);
     return duplicateSelected();
+  }
+
+  function duplicateWholeClip(f) {
+    const c = f.clip;
+    const span = Math.max(MIN_LEN, Number(c.len) || 0);
+    const before = cloneNotes(c.notes);
+    const added = (c.notes || []).map((n, idx) => {
+      const item = { noteId: 'dup_' + Date.now() + '_' + idx, t: n.t + span, len: n.len, pitch: n.pitch, vel: n.vel, channel: typeof n.channel === 'number' ? n.channel : 1 };
+      return item;
+    });
+    if (!added.length) return null;
+    const next = cloneNotes(c.notes).concat(added);
+    state.selected = new Set(added.map((n) => n.noteId));
+    const ops = [];
+    if (H.regionTrim) {
+      ops.push({ trackId: f.track.id, param: 'regionTrim', key: c.id, before: { start: c.start, len: c.len }, after: { start: c.start, len: c.len + span } });
+    }
+    ops.push({
+      trackId: f.track.id,
+      param: 'midiNotesImport',
+      key: c.id,
+      before: { notes: before, added: [] },
+      after: { notes: next, added },
+    });
+    return HX.commit('Duplicate clip', ops);
   }
 
   function deleteSelected() {
@@ -1871,7 +1956,7 @@
           const edits = target.noteId ? [{ noteId: target.noteId, velocity: target.vel }] : [];
           commitGesture(pair.track, pair.clip, 'Edit note velocity', before, { edits, afterNotes: next });
         },
-        onMpeChange: () => { state.dirty = true; draw(); },
+        onMpeChange: (note, laneId, beforePts) => { commitLaneEdit(note, laneId, beforePts); draw(); },
       });
       state.lanesCtl = baseLanes;
 
@@ -2206,6 +2291,8 @@
     deleteSelected,
     duplicateSelected,
     duplicateLoopOrSelected,
+    commitLaneEdit,
+    bendRangeFor,
     adjustVelocitySelected,
     drawNewNote,
     moveSelected,

@@ -1626,7 +1626,9 @@
 
     link.trackId = t.id; link.pluginIndex = ix; link.paramCount = fresh ? 36 : null; link.sent = {}; link.reason = '';
     state.connected = true;
-    if (!state.djEnabled && mcpHas('plugin_set_enabled')) {
+    /* already off (a saved session): switching it off again would count as an edit and mark a just-opened session unsaved */
+    const alreadyOff = !fresh && here && (here.active === false || here.enabled === false);
+    if (!state.djEnabled && !alreadyOff && mcpHas('plugin_set_enabled')) {
       try { await HX.mcp.call('plugin_set_enabled', { id: t.id, pluginIndex: ix, enabled: false }); } catch (_) {}
     }
     if (!fresh && existingDesc) {

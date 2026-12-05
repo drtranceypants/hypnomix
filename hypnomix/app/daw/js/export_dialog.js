@@ -181,7 +181,8 @@
     }
 
     /* stems_export's schema is strict (additionalProperties false): send only its own keys. It writes WAV
-       stems named by name_pattern; the dialog's scope/prefix stay in `meta` for the summary. */
+       stems named by name_pattern (FLAC / MP3 are encoded from them by the app afterwards, /api/daw/export-finalize);
+       the dialog's scope/prefix stay in `meta` for the summary. */
     const STEM_DITHER = { none: 'none', triangular: 'tri', shaped: 'shaped' };
     return {
       tool: 'stems_export',
@@ -304,12 +305,14 @@
         }
         if (opts.renderedTrack === 'master' && prep && prep.wav_path) {
           rpcArgs = Object.assign({}, rpcArgs, { path: prep.wav_path, format: 'wav' });
-        } else if (prep && prep.folder) {
-          rpcArgs = Object.assign({}, rpcArgs, { folder: prep.folder });
+        } else if (prep && (prep.stems_folder || prep.folder)) {
+          /* FLAC / MP3 stems: the engine writes WAVs into a hidden folder of their own, encoded below */
+          rpcArgs = Object.assign({}, rpcArgs, { folder: prep.stems_folder || prep.folder });
         }
       }
       const res = await HX.mcp.call(payload.tool, rpcArgs);
       const jobId = res && (res.jobId || res.job_id);
+      let lastJob = res || null;
       if (HX.liveEngine && HX.liveEngine.readExport) HX.liveEngine.readExport();
       else if (HX.live && HX.live.readExport) HX.live.readExport();
 
@@ -327,6 +330,7 @@
               } else if (job.state === 'error' || job.state === 'failed') {
                 reject(new Error(job.error || 'Export failed'));
               } else {
+                lastJob = job;
                 resolve(job);
               }
             } catch (err) {
@@ -337,9 +341,26 @@
         });
       }
 
+      const stemsDir = (prep && prep.folder) || rpcArgs.folder;
       let finalDest = opts.renderedTrack === 'master'
         ? ((prep && prep.final_path) || rpcArgs.path)
-        : (rpcArgs.folder + '/' + opts.name + '_*.wav');
+        : (stemsDir + '/' + opts.name + '_*.' + (prep && prep.stems_folder ? opts.format : 'wav'));
+      /* a MIDI track with no instrument is left out by the engine (stems_export "skipped"), not a failed export */
+      const skipped = (lastJob && Array.isArray(lastJob.skipped)) ? lastJob.skipped : [];
+      let encodeNote = '';
+      if (opts.renderedTrack !== 'master' && prep && prep.stems_folder && HX.api && HX.api.inApp) {
+        const wavs = ((lastJob && lastJob.stems) || []).filter((st) => st.state === 'done' && st.path).map((st) => st.path);
+        if (wavs.length) {
+          setProgress(95, 'Encoding ' + wavs.length + ' stem' + (wavs.length === 1 ? '' : 's') + ' to ' + opts.format.toUpperCase() + '…');
+          const fin = await HX.api.post('/api/daw/export-finalize', {
+            wav_paths: wavs,
+            format: opts.format,
+            bit_depth: opts.bitDepth,
+            sample_rate: opts.sampleRate,
+          });
+          if (fin && Array.isArray(fin.failed) && fin.failed.length) encodeNote = 'Not encoded: ' + fin.failed.join('; ');
+        }
+      }
       if (opts.renderedTrack === 'master' && prep && prep.needs_transcode && HX.api && HX.api.inApp) {
         setProgress(95, 'Encoding ' + opts.format.toUpperCase() + '…');
         const fin = await HX.api.post('/api/daw/export-finalize', {
@@ -357,7 +378,8 @@
         'Exported via ' + payload.tool,
         'Destination: ' + finalDest,
         'Format: ' + opts.format.toUpperCase() + ' · ' + opts.sampleRate + ' Hz · ' + opts.bitDepth + '-bit · Dither: ' + opts.dither + (opts.normalize ? ' · Normalized' : ''),
-      ]);
+      ].concat(skipped.map((sk) => 'Left out: ' + (sk.trackName || 'a track') + ' (' + (sk.reason || 'nothing to export') + ')'))
+        .concat(encodeNote ? [encodeNote] : []));
       if (HX.toast) HX.toast('Export finished', 2600);
     } catch (err) {
       setProgress(0, 'Export failed: ' + (err && err.message ? err.message : String(err)), 'err');

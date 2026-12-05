@@ -1165,7 +1165,15 @@ def export_prepare_handle(body):
         wav_path = final_path
     else:
         wav_path = folder_p / f".{safe_stem}.{secrets.token_hex(3)}.bounce.wav"
+    mode = (_text(body, "mode", required=False) or "").strip().lower()
+    stems_folder = ""
+    if mode in ("all", "selected") and fmt != "wav":
+        # the engine writes stems as WAV: into a hidden folder of their own, encoded into the chosen folder afterwards
+        tmp = folder_p / f".stems-{secrets.token_hex(4)}"
+        tmp.mkdir()
+        stems_folder = str(tmp)
     return 200, {
+        "stems_folder": stems_folder,
         "ok": True,
         "folder": str(folder_p),
         "stem": safe_stem,
@@ -1176,11 +1184,70 @@ def export_prepare_handle(body):
     }
 
 
+def _encode_cmd(ff, wav_p, final_p, fmt, bit_depth):
+    cmd = [ff, "-y", "-hide_banner", "-loglevel", "error", "-i", str(wav_p)]
+    if fmt == "flac":
+        return cmd + ["-sample_fmt", "s16" if bit_depth <= 16 else "s32", str(final_p)]
+    if fmt == "mp3":
+        return cmd + ["-codec:a", "libmp3lame", "-b:a", "320k", str(final_p)]
+    raise ValueError(f"unsupported export format: {fmt}")
+
+
+def _finalize_stems(body, fmt):
+    """Stems in FLAC or MP3: the engine wrote WAV stems into a hidden ".stems-*" folder (export-prepare); each is encoded into
+    the folder above it under the same name, then the WAVs and that folder go. Only files in such a folder are read or removed."""
+    if fmt not in ("flac", "mp3"):
+        raise ValueError(f"unsupported stems format: {fmt}")
+    ff = _find_ffmpeg()
+    if not ff:
+        raise RuntimeError("ffmpeg is required to encode FLAC or MP3 stems")
+    bit_depth = int(body.get("bit_depth") or 24)
+    wavs = []
+    for raw in body.get("wav_paths") or []:
+        if not isinstance(raw, str) or not raw.strip():
+            continue
+        p = Path(raw).expanduser().resolve()
+        if not p.parent.name.startswith(".stems-") or p.suffix.lower() != ".wav":
+            raise ValueError(f"not a stem this export wrote: {p.name}")
+        wavs.append(p)
+    if not wavs:
+        raise ValueError("no stems to encode")
+    out, failed = [], []
+    for wav_p in wavs:
+        final_p = wav_p.parent.parent / f"{wav_p.stem}.{fmt}"
+        if not wav_p.is_file():
+            failed.append(f"{wav_p.name}: not written")
+            continue
+        try:
+            proc = subprocess.run(_encode_cmd(ff, wav_p, final_p, fmt, bit_depth), capture_output=True, text=True,
+                                  encoding="utf-8", errors="replace", timeout=300)
+            if proc.returncode != 0 or not final_p.is_file():
+                failed.append(f"{wav_p.name}: " + ((proc.stderr or "encoding failed").strip()[-200:]))
+                continue
+        except subprocess.TimeoutExpired:
+            failed.append(f"{wav_p.name}: encoding took too long")
+            continue
+        out.append(str(final_p))
+        wav_p.unlink(missing_ok=True)
+    for d in {w.parent for w in wavs}:
+        with contextlib.suppress(OSError):
+            if not failed:
+                for left in d.glob("*"):          # Ardour's own sidecar files of the stems, nothing else is ever in it
+                    if left.is_file():
+                        left.unlink()
+            d.rmdir()
+    if failed and not out:
+        raise RuntimeError("could not encode the stems: " + "; ".join(failed))
+    return 200, {"ok": not failed, "paths": out, "failed": failed}
+
+
 def export_finalize_handle(body):
     """POST /api/daw/export-finalize: transcode temporary bounced WAV(s) to FLAC or MP3 when requested."""
     if not isinstance(body, dict):
         raise ValueError("body must be a JSON object")
     fmt = (_text(body, "format", required=False) or "wav").strip().lower()
+    if isinstance(body.get("wav_paths"), list):
+        return _finalize_stems(body, fmt)
     if fmt == "wav":
         return 200, {"ok": True, "path": _text(body, "final_path", required=False) or _text(body, "wav_path", required=False) or ""}
 
@@ -1349,6 +1416,8 @@ def is_engine(url, timeout=1.5):
 # to the open session, so reading them (the app does, on every connection) or trying a plug-in again never marks it unsaved.
 # Ableton Link's state (the page reads it on every load) and a region's effects list only read: never unsaved.
 # (scene_list is the engine's scene/list: _events() turns a / in a tool name into _ before it looks here.)
+# The record format (engine 0.5.0): Settings -> Record is the app's own setting, sent on every open and when it changes
+# (Engine.restore_record_format); the engine leaves a clean session clean for it, so it never makes the session unsaved.
 READ_ONLY_TOOLS = frozenset("""
     hello_world session_get_info session_list_snapshots session_quick_snapshot session_export_mix export_status
     meters_get markers_list midi_note_get_json midi_note_list plugin_get_description plugin_list_available
@@ -1367,6 +1436,7 @@ READ_ONLY_TOOLS = frozenset("""
     engine_get_latency track_get_latency scene_list vca_list midi_capture_status plugin_inline_display macro_list rack_list
     plugin_get_files io_list_hardware track_get_io track_freeze_state midi_map_list
     transport_set_click midi_note_preview session_list_templates session_save_template
+    session_get_record_format session_set_record_format midi_cc_list
 """.split())
 # Tools the page may not call through POST /mcp: the meter stream's address and token are the app's (daw_meters.py
 # relays the stream on the app's own origin), so neither reaches a page or the Assistant.
@@ -2177,6 +2247,7 @@ class Engine:
                         pass
                     threading.Thread(target=self._check_pending, args=(gen,), daemon=True).start()
                     threading.Thread(target=self.restore_click, daemon=True).start()
+                    threading.Thread(target=self.restore_record_format, daemon=True).start()
                     threading.Thread(target=self._ensure_macos_au_scanned, daemon=True).start()
         except Exception as ex:                        # whatever happens to the pipe, the exit below is still handled
             self._say(f"(reading the engine's output stopped: {ex})")
@@ -2397,6 +2468,39 @@ class Engine:
             return True
         except Exception:
             return False
+
+    def record_format_args(self, settings=None):
+        """The saved Settings -> Record choices (File Type, Bit Depth, Create Fades) as session_set_record_format's arguments."""
+        try:
+            rec = (settings or daw_audio.load_studio_settings()).get("record_warp_launch") or {}
+        except Exception:
+            return None
+        args = {}
+        if rec.get("file_type") in ("wav", "aiff", "flac"):
+            args["file_type"] = rec["file_type"]
+        if rec.get("bit_depth") in (16, 24, 32):
+            args["bit_depth"] = int(rec["bit_depth"])
+        if isinstance(rec.get("create_fades"), bool):
+            args["create_fades"] = rec["create_fades"]
+        return args or None
+
+    def restore_record_format(self, settings=None):
+        """Send the saved record format (Settings -> Record) to the engine when it offers session_set_record_format: on every
+        start and open, and when the settings change. The engine never marks a clean session unsaved for it. Returns the
+        engine's answer ({fileType, bitDepth, createFades, note?}), or None (no engine, an older engine, or it refused)."""
+        if not self.connected():
+            return None
+        args = self.record_format_args(settings)
+        if not args:
+            return None
+        if not any(t.get("name") == "session_set_record_format" for t in (self.tools(ttl=0) or []) if isinstance(t, dict)):
+            return None
+        try:
+            r = self.call("tools/call", {"name": "session_set_record_format", "arguments": args})
+        except Exception:
+            return None
+        sc = r.get("structuredContent") if isinstance(r, dict) and not r.get("isError") else None
+        return sc if isinstance(sc, dict) else None
 
     def _ensure_macos_au_scanned(self):
         """On macOS with a real audio backend, auto-scan AU/VST3/LV2 once if the engine's AU cache is still empty."""
@@ -4127,9 +4231,14 @@ def handle_post(path, body):
         if isinstance(patch.get("audio"), dict):
             adj_audio, adjustments = daw_audio.resolve_device_compatibility(patch["audio"])
             patch["audio"] = adj_audio
-        daw_audio.save_studio_settings(patch)
+        saved = daw_audio.save_studio_settings(patch)
         restarted = False
         engine_error = ""
+        record_format = None
+        rec_patch = patch.get("record_warp_launch")
+        if isinstance(rec_patch, dict) and any(k in rec_patch for k in ("file_type", "bit_depth", "create_fades")) \
+                and body.get("restart") is not True and ENGINE.state == "running":
+            record_format = ENGINE.restore_record_format(saved if isinstance(saved, dict) else None)
         if body.get("restart") is True and ENGINE.state in ("running", "failed"):
             guard = _unsaved(body)
             if guard is not None:
@@ -4149,6 +4258,7 @@ def handle_post(path, body):
             "restarted": restarted,
             "adjustments": adjustments,
             "engine_error": engine_error,
+            "record_format": record_format,
         }
     if path == "/api/daw/generate":
         payload = body if isinstance(body, dict) else {}

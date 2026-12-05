@@ -235,8 +235,31 @@ class TestRecordMode(unittest.TestCase):
         self.assertEqual(len(out["names"]), out["n"])
         for name in out["names"]:
             self.assertTrue(name.startswith("Arm "), name)
-        self.assertNotIn("24-bit", out["note"])                      # takes are not 24-bit WAV, whatever Settings say
-        self.assertIn("not applied by the engine yet", out["note"])
+        self.assertNotIn("24-bit", out["note"])                      # an engine without the tool: Settings are not applied
+        self.assertIn("need HypnoMix Studio engine 0.5.0", out["note"])
+
+    def test_the_note_states_the_format_the_engine_records(self):
+        out = run_node_record(r"""
+            HX.mcp.connected = true;
+            HX.mcp.tools = (HX.mcp.tools || []).concat(['session_set_record_format']);
+            HX.mcp.has = (n) => HX.mcp.tools.includes(n);
+            const cases = [
+              { file_type: 'flac', bit_depth: 24, create_fades: true },
+              { file_type: 'flac', bit_depth: 32, create_fades: true },
+              { file_type: 'aiff', bit_depth: 16, create_fades: false },
+              { file_type: 'wav', bit_depth: 32 },
+            ];
+            const texts = cases.map((c) => {
+              HX.settings = { get: (sec, k) => (sec === 'record_warp_launch' ? c[k] : undefined) };
+              return HX.record.recordFormatText();
+            });
+            console.log(JSON.stringify(texts));
+        """)
+        self.assertIn("24-bit FLAC", out[0])
+        self.assertIn("with short fades", out[0])
+        self.assertIn("24-bit FLAC (FLAC has no 32-bit float)", out[1])
+        self.assertIn("16-bit AIFF, with no fades", out[2])
+        self.assertIn("32-bit float WAV", out[3])
 
     def test_virtual_soundcheck_saves_and_restores_modes(self):
         out = run_node_record(r"""

@@ -991,9 +991,10 @@ class EveryToolIsAChangeOrARead(unittest.TestCase):
         engine_get_latency track_get_latency scene_list vca_list midi_capture_status plugin_inline_display macro_list rack_list
         plugin_get_files io_list_hardware track_get_io track_freeze_state midi_map_list
         transport_set_click midi_note_preview session_list_templates session_save_template
+        session_get_record_format session_set_record_format midi_cc_list
     """.split())
 
-    NEWER_ENGINE_READS = frozenset({"link_get_state"})     # reads of an engine newer than the recorded tool list
+    NEWER_ENGINE_READS = frozenset({"link_get_state", "midi_cc_list", "session_get_record_format", "session_set_record_format"})     # reads of an engine newer than the recorded tool list
 
     def test_the_read_list_is_exactly_this(self):
         self.assertEqual(DW.READ_ONLY_TOOLS, self.EXPECTED_READS)
