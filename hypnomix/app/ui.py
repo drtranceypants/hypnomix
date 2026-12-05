@@ -102,6 +102,7 @@ pre.fix{max-height:220px;background:var(--bg)}
 .meter i{display:block;height:100%;background:var(--ok,#60a5fa)}.bands{display:inline-flex;gap:2px;align-items:flex-end;height:22px;vertical-align:middle}
 .bands i{display:block;width:7px;background:var(--mute)}.num{font-variant-numeric:tabular-nums;white-space:nowrap}
 table{border-collapse:collapse;width:100%}
+.tblwrap{max-width:100%;overflow-x:auto}table.cmds td{overflow-wrap:anywhere}
 __OVCSS__td{padding:6px 8px;border-top:1px solid var(--line);vertical-align:top}
 td code{font:13px var(--mono)}tr.cmd{cursor:pointer}tr.cmd:hover td{background:var(--bg2,var(--bg))}
 .grp td{font-weight:700;border-top:2px solid var(--line);padding-top:14px}
@@ -725,7 +726,7 @@ function toolsView() {
   let last = '';
   const rows = S.commands.map(c => (c.group !== last ? (last = c.group, `<tr class="grp"><td colspan="2">${esc(c.group)}</td></tr>`) : '')
     + `<tr class="cmd" data-tool="${esc(c.name)}" tabindex="0"><td><code>${esc(c.name)}</code></td><td>${esc(c.about)}</td></tr>`).join('');
-  return `<h1>Tools</h1><p class="sub">Every HypnoMix command. Choose one to see its options and run it.</p><table>${rows}</table>`;
+  return `<h1>Tools</h1><p class="sub">Every HypnoMix command. Choose one to see its options and run it.</p><div class="tblwrap"><table class="cmds">${rows}</table></div>`;
 }
 
 // ---------------------------------------------------------------- render + events

@@ -142,5 +142,32 @@ class ViewsAndPanelsLayoutPolish(unittest.TestCase):
         self.assertIn("flex-shrink: 0", rule_body(self.tour, ".tour-x"))
 
 
+
+class PhoneWidthNoSideScroll(unittest.TestCase):
+    """QA v1.0.3: at 390 px every Studio view scrolled sideways (scrollWidth 682 / 637 / 474)."""
+
+    def setUp(self):
+        self.app = read("css/app.css")
+
+    def phone_block(self) -> str:
+        i = self.app.index("@media (max-width: 600px) {\n  :root { --browser-w: 0px;")
+        return self.app[i:self.app.index("\n}\n", i)]
+
+    def test_status_bar_clips_its_screen_reader_labels(self):
+        # .sr-only labels (position: absolute) took their containing block from the page, not the clipped bar
+        body = rule_body(self.app, "footer.status, .status")
+        self.assertIn("overflow: hidden", body)
+        self.assertIn("position: relative", body)
+
+    def test_phone_main_view_drops_its_desktop_floor(self):
+        block = self.phone_block()
+        self.assertIn(".main { min-width: 0; }", block)
+        self.assertIn(".status { gap: var(--s3); overflow: hidden; }", block)
+
+    def test_review_assistant_bar_input_can_shrink_on_a_phone(self):
+        self.assertIn("@media (max-width: 600px) {\n  html .app[data-view=\"review\"].as-bottom-dock.as-solo-compact "
+                      ".assistant.as-compact-bar .as-input { min-width: 0; }", self.app)
+
+
 if __name__ == "__main__":
     unittest.main()

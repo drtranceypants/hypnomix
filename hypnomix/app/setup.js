@@ -32,12 +32,14 @@ const css = `
 #su.su-enter{animation:su-fade 140ms cubic-bezier(.2,.7,.2,1)}
 #su.su-enter .box{animation:su-lift 140ms cubic-bezier(.2,.7,.2,1)}
 @media (prefers-reduced-motion:reduce){#su.su-enter,#su.su-enter .box{animation:none}}
-#su .box{position:relative;background:var(--bg1,var(--card,#161a22));color:var(--tx0,var(--ink,#f2f5fa));width:min(calc(1080px * var(--ui-scale, 1)), 96vw);max-height:92vh;border-radius:12px;box-shadow:inset 0 1px 0 rgba(255,255,255,.05),0 20px 60px rgba(0,0,0,.55);display:flex;flex-direction:column;overflow:hidden;padding:0;border:1px solid var(--line2,var(--line,#374357))}
+#su .box{position:relative;background:var(--bg1,var(--card,#161a22));color:var(--tx0,var(--ink,#f2f5fa));width:min(calc(1080px * var(--ui-scale, 1)), 96vw, 56rem);max-height:92vh;border-radius:12px;box-shadow:inset 0 1px 0 rgba(255,255,255,.05),0 20px 60px rgba(0,0,0,.55);display:flex;flex-direction:column;overflow:hidden;padding:0;border:1px solid var(--line2,var(--line,#374357))}
 #su .box::before{content:"";position:absolute;left:0;right:0;top:0;height:2px;pointer-events:none;background:linear-gradient(90deg,var(--btn-blue,#3b82f6),var(--acc,var(--accent,#f5a623)),var(--btn-blue-hi,#60a5fa));z-index:2}
 #su .su-head{flex:none;padding:16px 24px 12px;border-bottom:1px solid var(--line,#283140);background:var(--bg2,var(--card,#1d222c))}
 #su .su-body{flex:1 1 auto;min-height:0;overflow-y:auto;padding:18px 24px 22px;color:var(--tx1,var(--ink,#d2dae6))}
-#su h2{margin:0 0 4px;font-size:1.38rem;line-height:1.25;color:var(--tx0,var(--ink,#f2f5fa));letter-spacing:-.01em}#su h2:focus:not(:focus-visible){outline:none}#su .sub{color:var(--tx2,var(--mute,#9ca7b8));margin:0 0 16px;font-size:.94rem}
+#su h2{margin:0 0 4px;font-size:1.38rem;line-height:1.25;color:var(--tx0,var(--ink,#f2f5fa));letter-spacing:-.01em}#su h2:focus{outline:none}#su .sub{color:var(--tx2,var(--mute,#9ca7b8));margin:0 0 16px;font-size:.94rem}
 #su p{margin:0 0 10px}
+#su .su-body p,#su .su-body .sub{max-width:76ch}
+#su .box:has(.modes){width:min(calc(1080px * var(--ui-scale, 1)), 96vw)}
 #su button{font:inherit;color:var(--tx0,var(--ink,#f2f5fa));background:var(--bg3,#242b38);border:1px solid var(--line2,var(--line,#374357));border-radius:7px;padding:7px 14px;cursor:pointer;transition:background 140ms ease,border-color 140ms ease,box-shadow 140ms ease}
 #su button:hover:not(:disabled){background:var(--bg4,#2d3646);border-color:color-mix(in srgb,var(--acc,var(--accent,#f5a623)) 55%,var(--line2,#374357))}
 #su button:disabled{opacity:.45;cursor:default}

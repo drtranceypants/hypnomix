@@ -32,6 +32,19 @@ class Layout(unittest.TestCase):
     def test_setup_cards_stop_above_the_footer(self):
         self.assertIn("padding:4vh 12px;scroll-padding-bottom:84px}", SETUP)
 
+    def test_setup_dialog_has_a_readable_width(self):
+        # QA v1.0.3: at 1440 px the dialog ran 1380 px wide with ~170-character lines; it is capped (only the
+        # 5-card "How you work" step stays wide) and the heading's programmatic focus shows no gold ring.
+        self.assertIn("width:min(calc(1080px * var(--ui-scale, 1)), 96vw, 56rem);", SETUP)
+        self.assertIn("#su .su-body p,#su .su-body .sub{max-width:76ch}", SETUP)
+        self.assertIn("#su .box:has(.modes){width:min(calc(1080px * var(--ui-scale, 1)), 96vw)}", SETUP)
+        self.assertIn("#su h2:focus{outline:none}", SETUP)
+
+    def test_tools_table_fits_a_phone(self):
+        # QA v1.0.3: /#tools at 390 px scrolled the page sideways (table 500 px wide, long paths in the about text)
+        self.assertIn('<div class="tblwrap"><table class="cmds">${rows}</table></div>', UI)
+        self.assertIn(".tblwrap{max-width:100%;overflow-x:auto}table.cmds td{overflow-wrap:anywhere}", UI)
+
 
 class Feedback(unittest.TestCase):
     def test_saving_preferences_shows_the_standard_message(self):
