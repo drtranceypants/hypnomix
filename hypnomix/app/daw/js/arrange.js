@@ -2405,22 +2405,30 @@
       const start = Math.min(...found.map((f) => f.clip.start));
       const end = Math.max(...found.map((f) => f.clip.start + f.clip.len));
       if (end <= start) return;
-      S.session.loop.start = start;
-      S.session.loop.end = end;
-      S.session.loop.on = true;
+      if (HX.setLoopRange) {
+        HX.setLoopRange(start, end, true);
+      } else {
+        S.session.loop.start = start;
+        S.session.loop.end = end;
+        S.session.loop.on = true;
+        HX.emit('transport');
+      }
       HX.locate(start);
-      HX.emit('transport');
       A.dirty = true;
       HX.toast('Loop set to ' + HX.bbtStr(start) + ' – ' + HX.bbtStr(end));
     }
     HX.loopSelectedClips = () => {
       const ts = S.ui && S.ui.timeSel;
       if (ts && ts.end > ts.start + 1e-6 && S.session && S.session.loop) {
-        S.session.loop.start = ts.start;
-        S.session.loop.end = ts.end;
-        S.session.loop.on = true;
+        if (HX.setLoopRange) {
+          HX.setLoopRange(ts.start, ts.end, true);
+        } else {
+          S.session.loop.start = ts.start;
+          S.session.loop.end = ts.end;
+          S.session.loop.on = true;
+          HX.emit('transport');
+        }
         HX.locate(ts.start);
-        HX.emit('transport');
         A.dirty = true;
         HX.toast('Loop set to ' + HX.bbtStr(ts.start) + ' – ' + HX.bbtStr(ts.end));
         return;
@@ -2598,10 +2606,13 @@
     el.addEventListener('wheel', (e) => {
       if (e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
         const raw = (Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX) * (e.deltaMode === 1 ? 16 : 1);
-        if (Math.abs(raw) > 0.01 && !noTime) {
+        if (Math.abs(raw) > 0.01) {
           e.preventDefault();
-          const factor = Math.exp(-HX.clamp(raw, -160, 160) * 0.0045);
-          zoomBy(factor, ax(e));
+          hAcc += Math.abs(raw);
+          if (hAcc < 24) return;
+          hAcc = 0;
+          const dir = raw < 0 ? 1 : -1;
+          if (TV.nudgeAll(dir, 6)) { syncHeights(); clearTimeout(hSave); hSave = setTimeout(TV.save, 300); }
         }
         return;
       }

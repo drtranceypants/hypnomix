@@ -2358,6 +2358,8 @@
         if (HX.toast) HX.toast('Master peak & clip reset', 1400);
       });
     }
+    if (fillL) { fillL.style.width = '100%'; fillL.style.transformOrigin = 'left center'; fillL.style.willChange = 'transform'; fillL.style.transform = 'scaleX(0)'; }
+    if (fillR) { fillR.style.width = '100%'; fillR.style.transformOrigin = 'left center'; fillR.style.willChange = 'transform'; fillR.style.transform = 'scaleX(0)'; }
     let lastValT = 0, lastWL = -1, lastWR = -1, lastClip = null, lastValTxt = '';
     if (HX.onFrame && fillL && fillR) {
       HX.onFrame((beat, dt, now) => {
@@ -2366,8 +2368,8 @@
         const pL = HX.meterPos ? HX.meterPos(ms.meter.l) : 0;
         const pR = HX.meterPos ? HX.meterPos(ms.meter.r) : 0;
         const wL = Math.round(pL * 100), wR = Math.round(pR * 100);
-        if (wL !== lastWL) { lastWL = wL; fillL.style.width = wL + '%'; }
-        if (wR !== lastWR) { lastWR = wR; fillR.style.width = wR + '%'; }
+        if (wL !== lastWL) { lastWL = wL; fillL.style.transform = 'scaleX(' + (wL / 100) + ')'; }
+        if (wR !== lastWR) { lastWR = wR; fillR.style.transform = 'scaleX(' + (wR / 100) + ')'; }
         const clipped = !!(ms.meter.clip || ms.meter.pk > -0.1);
         if (clipDot && clipped !== lastClip) { lastClip = clipped; clipDot.classList.toggle('on', clipped); }
         if (valEl && now - lastValT > 140) {
@@ -4406,7 +4408,7 @@
     if ((e.key === ' ' || e.key === 'Enter') && keyboardControl()) return;           /* the focused control answers */
     if (act('switchView')) { e.preventDefault(); return HX.toggleSessionArrange(); }
     if (act('rename')) { e.preventDefault(); return HX.renameSelectedTrack && HX.renameSelectedTrack(); }
-    if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'l') { e.preventDefault(); return HX.loopToSelectedClip && HX.loopToSelectedClip(); }
+    if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'l') { if (e.defaultPrevented) return; e.preventDefault(); return HX.loopToSelectedClip && HX.loopToSelectedClip(); }
     if (act('addAudioTrack')) { e.preventDefault(); return HX.addTrack && HX.addTrack('audio'); }
     if (act('addMidiTrack')) { e.preventDefault(); return HX.addTrack && HX.addTrack('midi'); }
     if (mod && e.altKey && !e.shiftKey && e.code === 'KeyT') { e.preventDefault(); return HX.addTrack && HX.addTrack('bus'); }
@@ -4435,7 +4437,7 @@
       if (e.repeat) return;
       const trackId = sel.id, prevSolo = !!sel.solo, name = sel.name;
       HX.edit({ trackId, param: 'solo' }, !prevSolo, (prevSolo ? 'Unsolo ' : 'Solo ') + name);
-      latchStart('s', () => { const cur = HX.track(trackId); if (cur && !!cur.solo !== prevSolo) HX.edit({ trackId, param: 'solo' }, prevSolo, (prevSolo ? 'Unsolo ' : 'Solo ') + cur.name); });
+      latchStart(tok, () => { const cur = HX.track(trackId); if (cur && !!cur.solo !== prevSolo) HX.edit({ trackId, param: 'solo' }, prevSolo, (prevSolo ? 'Unsolo ' : 'Solo ') + cur.name); });
       return;
     }
     switch (true) {

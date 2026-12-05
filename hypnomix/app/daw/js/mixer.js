@@ -1348,8 +1348,11 @@
         HX.drawMeterIfChanged(cv, c, w, hh, t.meter);
       }
       const pk = t.meter.pk;
-      const txt = pk < -70 ? '-∞' : (pk > 0 ? '+' : '') + pk.toFixed(1);
-      if (r.peak.textContent !== txt) r.peak.textContent = txt;
+      if (!r._pkT || now - r._pkT >= 90) {
+        r._pkT = now;
+        const txt = pk < -70 ? '-∞' : (pk > 0 ? '+' : '') + pk.toFixed(1);
+        if (r.peak.textContent !== txt) r.peak.textContent = txt;
+      }
       const clipped = pk > -0.1 || !!t.meter.clip;
       if (r._clipped !== clipped) { r._clipped = clipped; r.peak.classList.toggle('clip', clipped); }
       if (r.streamUpdate) r.streamUpdate(t);

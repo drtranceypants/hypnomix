@@ -12,12 +12,15 @@
   const SCHEME_KEY = 'hx_scheme';
 
   const THEMES = [
-    { id: 'dark',            label: 'Studio Dark',     light: false },
-    { id: 'session-classic', label: 'Session Classic', light: false },
-    { id: 'midnight',        label: 'Deep Midnight',   light: false },
-    { id: 'slate',           label: 'Cool Slate',      light: false },
-    { id: 'light',           label: 'Daylight',        light: true  },
-    { id: 'paper',           label: 'Warm Paper',      light: true  },
+    { id: 'dark',            label: 'Studio Dark',       light: false },
+    { id: 'session-classic', label: 'Session Classic',   light: false },
+    { id: 'midnight',        label: 'Deep Midnight',     light: false },
+    { id: 'slate',           label: 'Cool Slate',        light: false },
+    { id: 'analog',          label: 'Analog Console',    light: false },
+    { id: 'psychedelic',     label: 'Psychedelic Future', light: false },
+    { id: 'rainbow',         label: 'Maximum Rainbow',   light: false },
+    { id: 'light',           label: 'Daylight',          light: true  },
+    { id: 'paper',           label: 'Warm Paper',        light: true  },
   ];
 
   const SCHEMES = [
@@ -127,6 +130,9 @@
     if (persist !== false) {
       writeStorage(THEME_KEY, next);
       writeStorage(LEGACY_THEME_KEY, next);
+      if ((next === 'rainbow' || next === 'psychedelic') && typeof HX.setMeterStyle === 'function') {
+        HX.setMeterStyle('rainbow');
+      }
     }
     syncPopover();
     if (HX.emit) HX.emit('theme', next);
