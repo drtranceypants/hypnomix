@@ -4227,6 +4227,27 @@ html[data-ui-zoom="130"] .topbar-left .hx-more-btn { padding: 0 6px; font-size: 
 }
 
 /* Arrange View 3-Row Track Headers (.th.th-3row): Row 1 full-width title, Row 2 info + M/S/Arm/Auto/MPE, Row 3 dB/Pan/Send */
+.th.th-mini-muted {
+  min-height: 16px !important;
+  height: 16px !important;
+  padding: 0 5px !important;
+  gap: 0 !important;
+  opacity: .68;
+  background: color-mix(in srgb, var(--bg0) 65%, var(--bg1));
+  border-bottom: 1px solid var(--line);
+  justify-content: center;
+  cursor: pointer;
+}
+.th.th-mini-muted:hover { opacity: .95; background: var(--bg2); }
+.th.th-mini-muted .th-r2,
+.th.th-mini-muted .th-r3,
+.th.th-mini-muted .meter-v,
+.th.th-mini-muted .th-size,
+.th.th-mini-muted small { display: none !important; }
+.th.th-mini-muted .th-r1 { height: 15px; min-height: 15px; gap: 4px; }
+.th.th-mini-muted .th-name { font-size: 9.5px; line-height: 1; color: var(--tx2); }
+.th.th-mini-muted .th-name::after { content: " · muted (2×click)"; font-size: 8.5px; color: var(--tx3); font-weight: 400; }
+.th.th-mini-muted .arr-fold-btn { width: 12px !important; height: 12px !important; font-size: 9px; }
 .th.th-3row {
   align-content: space-between;
   padding-top: 3px;

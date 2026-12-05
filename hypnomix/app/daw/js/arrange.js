@@ -242,6 +242,7 @@
   const trackRowHeight = (t) => {
     if (!t) return TV.DEF;
     if (t.isMaster) return masterRowHeight(t);
+    if (t.miniMuted) return TV.MINI || 16;
     const sc = HX.getUiScaleValue ? HX.getUiScaleValue() : 1;
     const minRowH = scaledMinRowH();
     if (t.height <= TV.MIN + 6) return Math.max(t.height, minRowH);
@@ -681,6 +682,13 @@
   }
   function toggleFoldTrack(t) {
     if (!t || t.isMaster) return;
+    if (t.miniMuted) {
+      t.miniMuted = false;
+      TV.set(t, TV.DEF);
+      TV.save();
+      renderHeaders();
+      return;
+    }
     const folded = t.height <= TV.MIN + 4;
     if (folded) {
       const prev = trackExpandHeights.get(t.id);
@@ -830,18 +838,27 @@
     const r = {};
     const rowH = trackRowHeight(t);
     const tier = TV.tier(rowH);
-    const compactCls = (rowH < 72 ? '.th-compact-sub' : '') + (rowH < 50 ? '.th-compact-ctl' : '');
+    const compactCls = (rowH < 72 ? '.th-compact-sub' : '') + (rowH < 50 ? '.th-compact-ctl' : '') + (t.miniMuted ? '.th-mini-muted' : '');
     const el = h('div.th.th-3row.th-' + tier + compactCls + (cls ? '.' + cls : '') + (t.frozen ? '.frozen' : ''), {
       style: { height: rowH + 'px' },
       role: 'group',
-      'aria-label': t.name,
+      'aria-label': t.name + (t.miniMuted ? ' (muted mini-bar, double-click to expand)' : ''),
+      title: t.miniMuted ? (t.name + ' (muted · double-click to expand)') : null,
       tabindex: '0',
       'data-hk': t.id,
       onpointerdown: (e) => HX.selectPress(e, t.id),
       ondblclick: t.isMaster ? (e) => {
         if (e && e.target && e.target.closest && e.target.closest('.val, .th-size, button, input')) return;
         if (HX.openMasterDevices) HX.openMasterDevices();
-      } : null,
+      } : (e) => {
+        if (!t.miniMuted) return;
+        if (e && e.target && e.target.closest && e.target.closest('button, input')) return;
+        e.stopPropagation();
+        t.miniMuted = false;
+        TV.set(t, TV.DEF);
+        TV.save();
+        renderHeaders();
+      },
       onkeydown: (e) => { if (e.target === el && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); HX.selectClick(e, t.id); } },
     });
     r.el = el;
@@ -2384,6 +2401,13 @@
       if (HX.auto && HX.auto.dblclick(hit)) return;   /* a point on the line of an automation lane */
       if (hit && hit.row && hit.row.t && hit.row.t.isMaster) {
         if (HX.openMasterDevices) HX.openMasterDevices();
+        return;
+      }
+      if (hit && hit.row && hit.row.t && hit.row.t.miniMuted) {
+        hit.row.t.miniMuted = false;
+        TV.set(hit.row.t, TV.DEF);
+        TV.save();
+        renderHeaders();
         return;
       }
       if (hit && hit.foldedGroupClip && HX.groups && typeof HX.groups.toggleFold === 'function') {
