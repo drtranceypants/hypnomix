@@ -210,7 +210,11 @@ def _is_true_peak_finding(f):
     return any(tok in blob for tok in ("true peak", "true_peak", "dbtp", "clipping"))
 
 
-def start_scan(srv, save=True, only=None):
+_VALID_PITCH_ROLES = frozenset(("vocals", "strings", "brass", "guitar", "bass", "keys", "all"))
+_VALID_TIMING_ROLES = frozenset(("drums", "bass", "melodic", "vocals", "all"))
+
+
+def start_scan(srv, save=True, only=None, options=None):
     """Start the scan job. A session with unsaved changes is saved first when `save` (the route passes only the
     person's explicit "save": true; the Assistant's scan_session passes the default, after its card, which says it saves,
     was approved); with save False it raises Unsaved and nothing is done. When `only` is a list of scan groups
@@ -278,11 +282,25 @@ def start_scan(srv, save=True, only=None):
         only_clean = list(dict.fromkeys(only_clean))
     need_mix_bounce = (not only_clean) or ("mix" in only_clean)
 
+    opts = options if isinstance(options, dict) else {}
+    pitch_roles = [str(r).strip().lower() for r in (opts.get("pitch_roles") or []) if str(r).strip().lower() in _VALID_PITCH_ROLES]
+    pitch_roles = list(dict.fromkeys(pitch_roles))
+    pitch_tracks = [str(t).strip() for t in (opts.get("pitch_tracks") or []) if str(t).strip()]
+    pitch_tracks = list(dict.fromkeys(pitch_tracks))
+    timing_roles = [str(r).strip().lower() for r in (opts.get("timing_roles") or []) if str(r).strip().lower() in _VALID_TIMING_ROLES]
+    timing_roles = list(dict.fromkeys(timing_roles))
+
     scan_cmd = ["scan", str(session), "--out", str(d)]
     if need_mix_bounce:
         scan_cmd += ["--mix", str(mix)]
-    if only_clean:
-        scan_cmd += ["--only", *only_clean]
+    for g in only_clean:
+        scan_cmd += ["--only", g]
+    for pr in pitch_roles:
+        scan_cmd += ["--pitch-roles", pr]
+    for pt in pitch_tracks:
+        scan_cmd += ["--pitch-track", pt]
+    for tr in timing_roles:
+        scan_cmd += ["--timing-roles", tr]
 
     def write_meta_no_bounce():
         from hypnomix.core import atomic
@@ -376,7 +394,7 @@ GROUP_TITLES = {
     ("deess", "sibilance"): "Sibilance & De-Essing",
     ("breaths", "breaths"): "Vocal Breaths",
     ("dehiss", None): "Noise & Hiss Floor",
-    ("tune", "pitch"): "Vocal Pitch & Tuning",
+    ("tune", "pitch"): "Pitch & Tuning",
     ("vocalign", "vocal-timing"): "Vocal Stack Timing",
     ("timing", "downbeat"): "Downbeat Timing",
     ("timing", "beat"): "Beat & Pocket Timing",
@@ -799,7 +817,10 @@ def handle_post(srv, path, body):
             only = body.get("only")
             if only is not None and not isinstance(only, list):
                 raise ValueError("only must be a list of scan groups")
-            return 200, start_scan(srv, body.get("save") is True, only=only)
+            options = body.get("options")
+            if options is not None and not isinstance(options, dict):
+                raise ValueError("options must be an object")
+            return 200, start_scan(srv, body.get("save") is True, only=only, options=options)
         except Unsaved:
             return 409, {"error": "unsaved", "dirty": True}
     if path == "/api/dawreview/decide":

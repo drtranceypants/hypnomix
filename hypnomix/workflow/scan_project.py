@@ -50,6 +50,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import threading
 import time
 import traceback
@@ -644,12 +645,103 @@ def g_clips(p, R, od, a, vocals=()):
     return out, notes
 
 
+PITCH_ROLE_MAP = {
+    "vocals": ("lead_vocal", "backing_vocal"),
+    "strings": ("strings",),
+    "brass": ("brass",),
+    "guitar": ("guitar",),
+    "bass": ("bass",),
+    "keys": ("keys", "synth", "pad"),
+}
+_NON_PITCH_ROLES = frozenset(("kick", "snare", "hats", "toms", "perc", "drums", "fx"))
+_PITCH_NAME_HINTS = {
+    "vocals": r"\b(?:voc|vox|vocal|lead|harm|bgv|choir|sing)\b",
+    "strings": r"string|violin|viola|cello|fiddle|quartet|orchestr|bow",
+    "brass": r"brass|horn|trumpet|tromb|sax|flute|clarinet|oboe|wind|reed",
+    "guitar": r"guitar|gtr|acoustic|ukulele|banjo|mandolin",
+    "bass": r"\bbass\b|sub|808|contrabass|upright",
+    "keys": r"key|piano|organ|synth|pad|rhodes|epiano|harp|mallet|marimba|vibe",
+}
+
+
+def _parse_role_list(raw):
+    out = []
+    for item in (raw or ()):
+        for tok in str(item).split(","):
+            tok = tok.strip().lower()
+            if tok and tok not in out:
+                out.append(tok)
+    return out
+
+
+def _resolve_pitch_tracks(R, role, vox, a):
+    """Select which tracks to pitch-check: explicit --pitch-track, --pitch-roles families, or default vocals."""
+    explicit = [str(t).strip() for t in (getattr(a, "pitch_track", None) or ()) if str(t).strip()]
+    wanted_roles = _parse_role_list(getattr(a, "pitch_roles", None))
+    if not explicit and not wanted_roles:
+        return list(vox)
+    picked = []
+    seen = set()
+
+    def add(name):
+        if name in R.files and name not in seen:
+            seen.add(name)
+            picked.append(name)
+
+    for name in explicit:
+        if name in R.files:
+            add(name)
+        else:
+            low = name.lower()
+            for cand in R.files:
+                if cand.lower() == low:
+                    add(cand)
+                    break
+
+    if "all" in wanted_roles:
+        for t in R.files:
+            if role.get(t) not in _NON_PITCH_ROLES:
+                add(t)
+        return picked
+
+    allowed_engine_roles = set()
+    for fam in wanted_roles:
+        allowed_engine_roles.update(PITCH_ROLE_MAP.get(fam, ()))
+
+    for t in R.files:
+        r = role.get(t)
+        if r in allowed_engine_roles:
+            add(t)
+            continue
+        low = t.lower()
+        for fam in wanted_roles:
+            pat = _PITCH_NAME_HINTS.get(fam)
+            if pat and re.search(pat, low):
+                add(t)
+                break
+    return picked
+
+
 def g_timing(p, R, od, a, role):
     """Instrument hits out of time with the band (Live's `timing`, on the model); fixes are stretch markers."""
     from hypnomix.workflow import timing_project as TP
     tracks = getattr(a, "timing_track", None) or [t for t, r in role.items() if r not in ("fx",)]
+    timing_roles = _parse_role_list(getattr(a, "timing_roles", None))
+    if timing_roles and "all" not in timing_roles and not getattr(a, "timing_track", None):
+        kept = []
+        for t in tracks:
+            r = role.get(t)
+            if "drums" in timing_roles and r in TP.DRUM_ROLES:
+                kept.append(t)
+            elif "bass" in timing_roles and r == "bass":
+                kept.append(t)
+            elif "melodic" in timing_roles and r in TP.MELODIC_ROLES:
+                kept.append(t)
+            elif "vocals" in timing_roles and r in ("lead_vocal", "backing_vocal"):
+                kept.append(t)
+        tracks = kept
     if not tracks:
-        return [], ["timing: no audio tracks found (name them, or pass --timing-track)"]
+        return [], ["timing: no matching audio tracks found (name them, or pass --timing-track)"]
     # Drums and vocal harmony stacks (backing_vocal) are primary timing targets; lead vocals & melodic parts are optional nudges
     melodic = [t for t in tracks if role.get(t) in TP.MELODIC_ROLES or role.get(t) == "lead_vocal"]
     bass = [t for t in tracks if role.get(t) == "bass"]
@@ -688,13 +780,15 @@ def g_timing(p, R, od, a, role):
 def g_vocals(p, R, od, a, role):
     vox = a.vocal_track or [t for t, r in role.items() if r in ("lead_vocal", "backing_vocal")]
     files = {t: R.files[t] for t in vox if t in R.files}
-    if not files:
-        return [], ["vocals: no vocal tracks found (name them 'Lead Vocal', 'Harmony'..., or pass --vocal-track)"]
+    pitch_tracks = _resolve_pitch_tracks(R, role, vox, a)
+    pitch_files = {t: R.files[t] for t in pitch_tracks if t in R.files}
+    if not files and not pitch_files:
+        return [], ["pitch & vocals: no matching vocal or melodic instrument tracks found (select instruments in Review sub-options or pass --pitch-roles / --pitch-track)"]
     lead = a.lead_track or next((t for t in files if role.get(t) == "lead_vocal"), None)
     ref = a.ref or (str(R.mix()) if R.mix() else None)
     findings, notes = [], []
     if not a.ref and ref:
-        notes.append("vocals: key and tuning measured from a rough mix of the project's renders (no FX); "
+        notes.append("pitch & vocals: key and tuning measured from a rough mix of the project's renders (no FX); "
                      "give --ref MIX.wav for a reliable grid")
     kf = None
     if not a.key and ref:
@@ -703,7 +797,7 @@ def g_vocals(p, R, od, a, role):
         code, out = SC.hx("key", "--audio", ref, "--sections", "--bpm", p.tempo, "--json", j)
         SC.save(od / "raw" / "key.txt", SC.strip_warnings(out))
         if not j.exists():
-            notes.append(SC.check_failed(od, "key map", out, "so vocal tuning uses one key for the whole song",
+            notes.append(SC.check_failed(od, "key map", out, "so pitch tuning uses one key for the whole song",
                                          "key-error.txt"))
         else:
             kf = j
@@ -727,7 +821,8 @@ def g_vocals(p, R, od, a, role):
             args += ["--key", a.key]
         elif kf:
             args += ["--scales", kf]
-        if lead and t != lead and lead in files:
+        # Only pitch-match backing vocals against the lead vocal guide; melodic instruments tune to key & chords
+        if lead and t != lead and lead in files and t in files:
             args += ["--guide", files[lead]]
         if a.backing:
             args += ["--chords", a.backing]
@@ -737,15 +832,17 @@ def g_vocals(p, R, od, a, role):
 
     tuning_off, off_notes = SC.pref_wants("tune") == "off", 0
     with ThreadPoolExecutor(max_workers=a.jobs) as ex:
-        for t, j, out in ex.map(one, files.items()):
+        for t, j, out in ex.map(one, pitch_files.items()):
             if not j.exists():
-                notes.append(SC.check_failed(od, f"tuning check on {t}", out, "so that vocal has no pitch findings",
-                                             f"tune-{files[t].stem}-error.txt"))
+                notes.append(SC.check_failed(od, f"tuning check on {t}", out, "so that track has no pitch findings",
+                                             f"tune-{pitch_files[t].stem}-error.txt"))
                 continue
             d = json.loads(j.read_text(encoding="utf-8"))
             for f in d["findings"]:
                 f.update(track=t, key=d["key"], tuning_cents=d["tuning_cents"], flagged_notes=d["flagged"],
                          asked_notes=d.get("asked", []))
+                if role.get(t):
+                    f["instrument_role"] = role.get(t)
                 if tuning_off:                       # "off = never propose": counted, not listed
                     off_notes += len(d["flagged"])
                     continue
@@ -753,6 +850,8 @@ def g_vocals(p, R, od, a, role):
     if tuning_off:
         notes.append(f"tuning proposals are off in your preferences (taste.tuning; {off_notes} note(s) measured off "
                      "pitch); turn them back on with `hypnomix prefs set taste.tuning=natural`")
+    if pitch_files:
+        notes.append(f"pitch: checked {len(pitch_files)} track(s) ({', '.join(pitch_files.keys())})")
     if lead in files and len(files) > 1:
         try:
             d_f, d_n = SC.doubles(files, lead)

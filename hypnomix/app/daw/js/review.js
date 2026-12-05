@@ -190,7 +190,7 @@
     'devices:comp': 'Compressor Settings',
     'devices:ace-comp': 'Compressor Settings',
     'sidechain:comp': 'Compressor Settings',
-    'tune:*': 'Vocal Pitch & Tuning',
+    'tune:*': 'Pitch & Tuning',
     'timing:stack': 'Vocal Stack Timing',
     'timing:vocal': 'Vocal Stack Timing',
     'timing:downbeat': 'Downbeat Timing',
@@ -449,12 +449,83 @@
   }
 
   const SCAN_CATS = [
-    { id: 'artifacts', label: 'Audio Artifacts', groups: ['clips', 'recordings', 'noise', 'files'], tip: 'Clicks, comp cuts, noise floor, sibilance, breaths & missing files (fast — no mix bounce)' },
-    { id: 'vocals',    label: 'Vocals & Harmonies', groups: ['vocals'], tip: 'Vocal pitch, harmony stack timing & vocal line levels (no mix bounce)' },
-    { id: 'timing',    label: 'Drum & Band Timing', groups: ['timing'], tip: 'Drum pocket & instrument timing nudges (no mix bounce)' },
-    { id: 'mix',       label: 'Mix & Devices', groups: ['mix', 'devices', 'effects', 'stems'], tip: 'Full mix bounce, loudness, compressors, masking & EQ checks' },
-    { id: 'hygiene',   label: 'Session Hygiene', groups: ['names', 'intent', 'structure', 'mpe'], tip: 'Track names, order, routing, automation & MPE checks (instant)' },
+    {
+      id: 'artifacts',
+      label: 'Audio Artifacts',
+      groups: ['clips', 'recordings', 'noise', 'files'],
+      tip: 'Clicks, comp cuts, noise floor, sibilance, breaths & missing files (fast — no mix bounce)',
+      subs: [
+        { id: 'clips', label: 'Comp Cuts & Clicks', kind: 'group', tip: 'Clip boundaries, zero-crossings & edit clicks' },
+        { id: 'recordings', label: 'Sibilance & Breaths', kind: 'group', tip: 'Harsh esses & loud breaths on recorded takes' },
+        { id: 'noise', label: 'Noise Floor & Hum', kind: 'group', tip: 'Room hiss, hum & noisy silences' },
+        { id: 'files', label: 'Missing Files', kind: 'group', tip: 'Broken or missing audio file references' },
+      ],
+    },
+    {
+      id: 'vocals',
+      label: 'Pitch & Vocals',
+      groups: ['vocals'],
+      tip: 'Pitch & tuning across vocals, violins/strings & melodic instruments, plus harmony stack timing & vocal levels',
+      subs: [
+        { id: 'vocals', label: 'Vocals', kind: 'pitchRole', tip: 'Lead & backing vocal pitch, harmony timing & vocal levels' },
+        { id: 'strings', label: 'Strings / Violins', kind: 'pitchRole', tip: 'Violin, viola, cello & bowed string intonation' },
+        { id: 'brass', label: 'Brass & Winds', kind: 'pitchRole', tip: 'Horns, trumpet, sax, flute & woodwind intonation' },
+        { id: 'guitar', label: 'Guitar', kind: 'pitchRole', tip: 'Acoustic & electric guitar tuning checks' },
+        { id: 'bass', label: 'Bass', kind: 'pitchRole', tip: 'Electric, synth & upright bass intonation' },
+        { id: 'keys', label: 'Keys & Synth', kind: 'pitchRole', tip: 'Piano, synth & melodic pad tuning' },
+        { id: 'all', label: 'All Melodic', kind: 'pitchRole', tip: 'Check pitch on every non-drum melodic track' },
+      ],
+      hasTrackPicker: true,
+    },
+    {
+      id: 'timing',
+      label: 'Drum & Band Timing',
+      groups: ['timing'],
+      tip: 'Drum pocket & instrument timing nudges (no mix bounce)',
+      subs: [
+        { id: 'drums', label: 'Drums & Perc', kind: 'timingRole', tip: 'Kick, snare, hats, toms & percussion pocket' },
+        { id: 'bass', label: 'Bass', kind: 'timingRole', tip: 'Bass lock to kick & drum groove' },
+        { id: 'melodic', label: 'Strings / Keys / Guitar', kind: 'timingRole', tip: 'Optional subtle timing nudges on melodic parts' },
+        { id: 'vocals', label: 'Vocals', kind: 'timingRole', tip: 'Vocal & backing stack timing alignment' },
+      ],
+    },
+    {
+      id: 'mix',
+      label: 'Mix & Devices',
+      groups: ['mix', 'devices', 'effects', 'stems'],
+      tip: 'Full mix bounce, loudness, compressors, masking & EQ checks',
+      subs: [
+        { id: 'mix', label: 'Full Mix Bounce & Loudness', kind: 'group', tip: 'Bounced mix LUFS, true peak & translation (uncheck to skip slow bounce)' },
+        { id: 'devices', label: 'Devices & Compressors', kind: 'group', tip: 'EQ, compression & plugin parameter checks' },
+        { id: 'effects', label: 'Bypassed & FX Chains', kind: 'group', tip: 'Bypassed plugins & disabled FX chains' },
+        { id: 'stems', label: 'Stem Masking & Balance', kind: 'group', tip: 'Cross-track frequency fights & phase checks' },
+      ],
+    },
+    {
+      id: 'hygiene',
+      label: 'Session Hygiene',
+      groups: ['names', 'intent', 'structure', 'mpe'],
+      tip: 'Track names, order, routing, automation & MPE checks (instant)',
+      subs: [
+        { id: 'names', label: 'Track Names & Order', kind: 'group', tip: 'Generic names & console track ordering' },
+        { id: 'intent', label: 'Routing & Intent', kind: 'group', tip: 'Sends, buses & session routing sanity' },
+        { id: 'structure', label: 'Session Structure', kind: 'group', tip: 'Markers, tempo, loop & structure checks' },
+        { id: 'mpe', label: 'MIDI & MPE', kind: 'group', tip: 'MIDI clip notes & MPE expression checks' },
+      ],
+    },
   ];
+  function defaultScanOpts() {
+    return {
+      groups: {
+        clips: true, recordings: true, noise: true, files: true,
+        mix: true, devices: true, effects: true, stems: true,
+        names: true, intent: true, structure: true, mpe: true,
+      },
+      pitchRoles: { vocals: true, strings: true, brass: false, guitar: false, bass: false, keys: false, all: false },
+      pitchTracks: [],
+      timingRoles: { drums: true, bass: true, melodic: true, vocals: true },
+    };
+  }
   function loadScanCats() {
     try {
       const raw = JSON.parse(localStorage.getItem('hx.review.scanCats') || 'null');
@@ -464,40 +535,117 @@
     SCAN_CATS.forEach((c) => { all[c.id] = true; });
     return all;
   }
+  function loadScanOpts() {
+    const def = defaultScanOpts();
+    try {
+      const raw = JSON.parse(localStorage.getItem('hx.review.scanOpts') || 'null');
+      if (raw && typeof raw === 'object') {
+        if (raw.groups && typeof raw.groups === 'object') Object.assign(def.groups, raw.groups);
+        if (raw.pitchRoles && typeof raw.pitchRoles === 'object') Object.assign(def.pitchRoles, raw.pitchRoles);
+        if (Array.isArray(raw.pitchTracks)) def.pitchTracks = raw.pitchTracks.filter((x) => typeof x === 'string' && x.trim());
+        if (raw.timingRoles && typeof raw.timingRoles === 'object') Object.assign(def.timingRoles, raw.timingRoles);
+      }
+    } catch (_) {}
+    return def;
+  }
+  function getScanOpts() {
+    return R.scanOpts || (R.scanOpts = loadScanOpts());
+  }
+  function saveScanOpts() {
+    try { localStorage.setItem('hx.review.scanOpts', JSON.stringify(getScanOpts())); } catch (_) {}
+  }
   function selectedScanGroups() {
     const cats = R.scanCats || (R.scanCats = loadScanCats());
-    const chosen = SCAN_CATS.filter((c) => cats[c.id] !== false);
-    if (!chosen.length || chosen.length === SCAN_CATS.length) return null;
+    const opts = getScanOpts();
     const out = [];
-    chosen.forEach((c) => c.groups.forEach((g) => { if (!out.includes(g)) out.push(g); }));
+    let totalPossible = 0;
+    SCAN_CATS.forEach((c) => {
+      totalPossible += c.groups.length;
+      if (cats[c.id] === false) return;
+      if (c.subs && c.subs.some((s) => s.kind === 'group')) {
+        c.subs.forEach((s) => {
+          if (s.kind === 'group' && opts.groups[s.id] !== false && !out.includes(s.id)) out.push(s.id);
+        });
+      } else {
+        c.groups.forEach((g) => { if (!out.includes(g)) out.push(g); });
+      }
+    });
+    if (!out.length || out.length === totalPossible) return null;
     return out;
+  }
+  function selectedScanOptions() {
+    const cats = R.scanCats || (R.scanCats = loadScanCats());
+    const opts = getScanOpts();
+    const res = {};
+    if (cats.vocals !== false) {
+      const pr = Object.keys(opts.pitchRoles).filter((k) => opts.pitchRoles[k]);
+      if (pr.length) res.pitch_roles = pr;
+      const pt = (opts.pitchTracks || []).filter((x) => typeof x === 'string' && x.trim());
+      if (pt.length) res.pitch_tracks = pt;
+    }
+    if (cats.timing !== false) {
+      const tr = Object.keys(opts.timingRoles).filter((k) => opts.timingRoles[k]);
+      if (tr.length && tr.length < 4) res.timing_roles = tr;
+    }
+    return Object.keys(res).length ? res : null;
   }
   function saveScanCats() {
     try { localStorage.setItem('hx.review.scanCats', JSON.stringify(R.scanCats || {})); } catch (_) {}
   }
+  function sessionPitchTrackCandidates() {
+    const trs = (S && S.session && Array.isArray(S.session.tracks)) ? S.session.tracks : [];
+    return trs.filter((t) => t && t.name && !t.isMaster && !t.isReturn && !t.isGroup && t.kind !== 'group' && t.kind !== 'bus');
+  }
   function renderScanCatPicker() {
     const cats = R.scanCats || (R.scanCats = loadScanCats());
+    const opts = getScanOpts();
     const allOn = SCAN_CATS.every((c) => cats[c.id] !== false);
+    const openCat = R.openScanSub || null;
     const pills = SCAN_CATS.map((c) => {
       const on = cats[c.id] !== false;
-      return h('button', {
-        type: 'button',
-        class: 'btn' + (on ? ' on' : ''),
-        style: { padding: '4px 9px', fontSize: '11px', borderRadius: '999px' },
-        title: c.tip,
-        'aria-pressed': String(on),
-        onclick: () => {
-          cats[c.id] = !on;
-          if (!SCAN_CATS.some((x) => cats[x.id] !== false)) cats[c.id] = true;
-          saveScanCats();
-          draw();
-        },
-      }, (on ? '✓ ' : '') + c.label);
+      const isOpen = openCat === c.id;
+      let badge = '';
+      if (on && c.id === 'vocals') {
+        const prCount = opts.pitchRoles.all ? 'All' : String(Object.keys(opts.pitchRoles).filter((k) => k !== 'all' && opts.pitchRoles[k]).length + (opts.pitchTracks ? opts.pitchTracks.length : 0));
+        badge = ' (' + prCount + ')';
+      } else if (on && c.id === 'timing') {
+        const trCount = Object.keys(opts.timingRoles).filter((k) => opts.timingRoles[k]).length;
+        if (trCount < 4) badge = ' (' + trCount + '/4)';
+      } else if (on && c.subs && c.subs.some((s) => s.kind === 'group')) {
+        const activeSubs = c.subs.filter((s) => opts.groups[s.id] !== false).length;
+        if (activeSubs < c.subs.length) badge = ' (' + activeSubs + '/' + c.subs.length + ')';
+      }
+      return h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: '1px' } },
+        h('button', {
+          type: 'button',
+          class: 'btn' + (on ? ' on' : ''),
+          style: { padding: '4px 8px', fontSize: '11px', borderRadius: '999px 0 0 999px' },
+          title: c.tip,
+          'aria-pressed': String(on),
+          onclick: () => {
+            cats[c.id] = !on;
+            if (!SCAN_CATS.some((x) => cats[x.id] !== false)) cats[c.id] = true;
+            saveScanCats();
+            draw();
+          },
+        }, (on ? '✓ ' : '') + c.label + badge),
+        h('button', {
+          type: 'button',
+          class: 'btn' + (isOpen ? ' on' : ''),
+          style: { padding: '4px 6px', fontSize: '10px', borderRadius: '0 999px 999px 0', borderLeft: '0', opacity: '0.9' },
+          title: 'Sub-options for ' + c.label,
+          'aria-label': 'Sub-options for ' + c.label,
+          'aria-expanded': String(isOpen),
+          onclick: () => {
+            R.openScanSub = isOpen ? null : c.id;
+            draw();
+          },
+        }, isOpen ? '▴' : '▾'));
     });
     const quickBtn = h('button.btn', {
       type: 'button',
       style: { padding: '4px 8px', fontSize: '10.5px', opacity: '0.88' },
-      title: 'Fast scan: Audio Artifacts + Vocals + Timing (skips slow full mix bounce)',
+      title: 'Fast scan: Audio Artifacts + Pitch & Vocals + Timing (skips slow full mix bounce)',
       onclick: () => {
         SCAN_CATS.forEach((c) => { cats[c.id] = (c.id === 'artifacts' || c.id === 'vocals' || c.id === 'timing'); });
         saveScanCats();
@@ -509,13 +657,106 @@
       style: { padding: '4px 8px', fontSize: '10.5px', opacity: '0.88' },
       onclick: () => {
         SCAN_CATS.forEach((c) => { cats[c.id] = true; });
+        const def = defaultScanOpts();
+        Object.assign(opts.groups, def.groups);
+        Object.assign(opts.timingRoles, def.timingRoles);
         saveScanCats();
+        saveScanOpts();
         draw();
       },
     }, allOn ? 'All Selected' : 'Select All');
+
+    let subDrawer = null;
+    if (openCat) {
+      const cat = SCAN_CATS.find((c) => c.id === openCat);
+      if (cat && cat.subs) {
+        const subChips = cat.subs.map((sub) => {
+          let active = true;
+          if (sub.kind === 'group') active = opts.groups[sub.id] !== false;
+          else if (sub.kind === 'pitchRole') active = !!opts.pitchRoles[sub.id];
+          else if (sub.kind === 'timingRole') active = !!opts.timingRoles[sub.id];
+          return h('button', {
+            type: 'button',
+            class: 'btn' + (active ? ' on' : ''),
+            style: { padding: '3px 8px', fontSize: '10.5px', borderRadius: '6px' },
+            title: sub.tip,
+            'aria-pressed': String(active),
+            onclick: () => {
+              if (sub.kind === 'group') {
+                opts.groups[sub.id] = !active;
+                if (!cat.subs.some((s) => opts.groups[s.id] !== false)) opts.groups[sub.id] = true;
+              } else if (sub.kind === 'pitchRole') {
+                if (sub.id === 'all') {
+                  opts.pitchRoles.all = !active;
+                  if (opts.pitchRoles.all) {
+                    Object.keys(opts.pitchRoles).forEach((k) => { if (k !== 'all') opts.pitchRoles[k] = false; });
+                  }
+                } else {
+                  opts.pitchRoles.all = false;
+                  opts.pitchRoles[sub.id] = !active;
+                }
+              } else if (sub.kind === 'timingRole') {
+                opts.timingRoles[sub.id] = !active;
+                if (!cat.subs.some((s) => opts.timingRoles[s.id])) opts.timingRoles[sub.id] = true;
+              }
+              cats[cat.id] = true;
+              saveScanCats();
+              saveScanOpts();
+              draw();
+            },
+          }, (active ? '✓ ' : '') + sub.label);
+        });
+        const drawerItems = [
+          h('div', { style: { fontSize: '10.5px', fontWeight: '600', color: 'var(--tx2)', marginBottom: '4px' } },
+            cat.id === 'vocals' ? 'Pitch & Tuning · Instrument Families to Check:' : cat.label + ' · Sub-options:'),
+          h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '5px' } }, ...subChips),
+        ];
+        if (cat.hasTrackPicker) {
+          const candidates = sessionPitchTrackCandidates();
+          if (candidates.length) {
+            const trackChips = candidates.map((t) => {
+              const picked = opts.pitchTracks.includes(t.name);
+              return h('button', {
+                type: 'button',
+                class: 'btn' + (picked ? ' on' : ''),
+                style: { padding: '2px 7px', fontSize: '10px', borderRadius: '5px' },
+                title: 'Explicitly include "' + t.name + '" in pitch correction check',
+                'aria-pressed': String(picked),
+                onclick: () => {
+                  const idx = opts.pitchTracks.indexOf(t.name);
+                  if (idx >= 0) opts.pitchTracks.splice(idx, 1);
+                  else opts.pitchTracks.push(t.name);
+                  cats[cat.id] = true;
+                  saveScanCats();
+                  saveScanOpts();
+                  draw();
+                },
+              }, (picked ? '✓ ' : '+ ') + t.name);
+            });
+            drawerItems.push(
+              h('div', { style: { fontSize: '10px', color: 'var(--tx3)', marginTop: '7px', marginBottom: '4px' } },
+                'Or pick specific tracks in this session (e.g. individual violins):'),
+              h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '4px', maxHeight: '78px', overflowY: 'auto' } }, ...trackChips)
+            );
+          }
+        }
+        subDrawer = h('div.rv-scan-subdrawer', {
+          style: {
+            width: '100%',
+            marginTop: '6px',
+            padding: '8px 10px',
+            borderRadius: '8px',
+            background: 'var(--bg0)',
+            border: '1px solid var(--line)',
+            textAlign: 'left',
+          },
+        }, ...drawerItems);
+      }
+    }
+
     return h('div.rv-scan-cats', {
       style: { display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center', margin: '6px 0 8px' },
-    }, ...pills, quickBtn, allBtn);
+    }, ...pills, quickBtn, allBtn, subDrawer);
   }
 
   /* ── scan ── */
@@ -526,9 +767,11 @@
     R.confirm = null; R.err = ''; R.busy = 'scan'; R.job = null; R.log = []; draw();   /* busy at once: a double click starts one scan */
     const listeners = HX.getSelectedListenerModels ? HX.getSelectedListenerModels() : [];
     const only = selectedScanGroups();
+    const options = selectedScanOptions();
     const payload = { save: true };
     if (listeners && listeners.length) payload.listeners = listeners;
     if (only && only.length) payload.only = only;
+    if (options) payload.options = options;
     Promise.resolve(HX.endAuditions && HX.endAuditions('scanning')).catch(() => {}).then(() => api.post('/api/dawreview/scan', payload)).then((r) => {   /* ended Hear it first: never saved, never bounced; only reached after "Save and scan" */
       R.busy = 'scan'; R.job = null; draw();
       HX.log('mcp', 'HypnoMix review · scan ' + r.session.split(/[\\/]/).pop() + (only ? ' --only ' + only.join(' ') : ' --mix'));

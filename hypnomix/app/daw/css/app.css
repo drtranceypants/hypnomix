@@ -2366,9 +2366,9 @@ button { cursor: default; }
 .strip .scale span { position: absolute; right: 0; transform: translateY(-50%); }
 .strip canvas.meter { width: 100%; height: 100%; display: block; }
 .strip .s-foot { flex: none; min-height: var(--foot-h, auto); justify-content: flex-end; padding: var(--s3); display: flex; flex-direction: column; gap: var(--s2); border-top: 1px solid var(--line); overflow: hidden; }
-.strip .s-foot-name { display: flex; align-items: center; justify-content: center; gap: 4px; height: 18px; min-width: 0; padding: 0 2px; font: 600 clamp(10.5px, var(--fs-xs), 12px)/1.2 var(--sans); color: var(--tx1); }
+.strip .s-foot-name { display: flex; align-items: center; justify-content: flex-start; gap: 4px; height: 20px; width: calc(100% + var(--s3) * 2); margin: 0 calc(var(--s3) * -1); min-width: 0; padding: 0 4px; font: 600 clamp(10.5px, var(--fs-xs), 12px)/1.2 var(--sans); color: var(--tx0); box-sizing: border-box; }
 .strip .s-foot-dot { width: 6px; height: 6px; border-radius: 2px; background: var(--c, var(--acc)); flex: none; }
-.strip .s-foot-name-txt { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.strip .s-foot-name-txt { flex: 1 1 auto; min-width: 0; width: 100%; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .strip .s-foot .row { display: flex; align-items: center; gap: 2px; justify-content: center; width: 100%; min-width: 0; height: 20px; overflow: hidden; }
 .strip .s-foot .row .tog { flex: 1 1 0; min-width: 0; width: auto; max-width: 24px; height: 20px; padding: 0; font-size: clamp(10.5px, var(--fs-xs), 11px); }
 .strip .s-foot-spacer { visibility: hidden; pointer-events: none; }
@@ -2454,6 +2454,9 @@ button { cursor: default; }
   .strip .fader-rail .tog,
   .strip .fader-rail .xf-assign .tog { height: 17px; font-size: 9.5px; }
   .strip .s-foot { padding: 3px 3px; gap: 2px; }
+  .strip .s-foot-name { width: calc(100% + 6px); margin: 0 -3px; padding: 0 2px; gap: 2px; }
+  .strip .s-foot-name .s-foot-dot,
+  .strip .s-foot-name .num-id { display: none; }
   .strip .s-readouts { gap: 2px; }
   .strip .s-readouts .peak,
   .strip .s-readouts .val { font-size: 9.5px; padding: 1px 1px; }

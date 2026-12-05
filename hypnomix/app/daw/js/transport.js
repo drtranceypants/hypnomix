@@ -317,6 +317,34 @@
     k[0] = m.l; k[1] = m.r; k[2] = m.pk; k[3] = rl; k[4] = rr; k[5] = !!m.clip; k[6] = qPkL; k[7] = qPkR; cv._ep = meterEpoch; cv._mw = w; cv._mh = h;
     HX.drawMeter(ctx, w, h, m, opts);
   };
+  const METER_TICKS = [0, -6, -12, -24, -48];
+  let _segTile = null;
+  function getSegPattern(ctx) {
+    if (ctx._segPat !== undefined) return ctx._segPat;
+    if (!_segTile && typeof document !== 'undefined' && document.createElement) {
+      const c = document.createElement('canvas');
+      c.width = 1; c.height = 3;
+      const g = c.getContext && c.getContext('2d');
+      if (g) { g.fillStyle = 'rgba(0,0,0,.38)'; g.fillRect(0, 2, 1, 1); _segTile = c; }
+    }
+    ctx._segPat = (_segTile && ctx.createPattern) ? ctx.createPattern(_segTile, 'repeat') : null;
+    return ctx._segPat;
+  }
+  function getRainbowGrad(ctx, h) {
+    if (ctx._rbGrad && ctx._rbGradH === h) return ctx._rbGrad;
+    const g = ctx.createLinearGradient(0, h, 0, 0);
+    g.addColorStop(0.00, '#7c3aed');
+    g.addColorStop(0.18, '#3b82f6');
+    g.addColorStop(0.36, '#06b6d4');
+    g.addColorStop(0.54, '#10b981');
+    g.addColorStop(0.70, '#eab308');
+    g.addColorStop(0.82, '#f97316');
+    g.addColorStop(0.92, '#ef4444');
+    g.addColorStop(1.00, '#ff1f5a');
+    ctx._rbGrad = g;
+    ctx._rbGradH = h;
+    return g;
+  }
   /* vertical stereo meter; w/h in CSS px */
   HX.drawMeter = function (ctx, w, h, m, opts) {
     const C = HX.meterColors || (HX.meterColors = readMeterColors());
@@ -324,18 +352,7 @@
     const gap = 1, bw = (w - gap) / 2;
     const yClip = h * (1 - HX.meterPos(-0.5)), y12 = h * (1 - HX.meterPos(-12));
     const isRainbow = HX.meterStyle === 'rainbow';
-    let rainbowGrad = null;
-    if (isRainbow) {
-      rainbowGrad = ctx.createLinearGradient(0, h, 0, 0);
-      rainbowGrad.addColorStop(0.00, '#7c3aed');
-      rainbowGrad.addColorStop(0.18, '#3b82f6');
-      rainbowGrad.addColorStop(0.36, '#06b6d4');
-      rainbowGrad.addColorStop(0.54, '#10b981');
-      rainbowGrad.addColorStop(0.70, '#eab308');
-      rainbowGrad.addColorStop(0.82, '#f97316');
-      rainbowGrad.addColorStop(0.92, '#ef4444');
-      rainbowGrad.addColorStop(1.00, '#ff1f5a');
-    }
+    const rainbowGrad = isRainbow ? getRainbowGrad(ctx, h) : null;
     const zones = (x, top, bot) => {
       if (top >= bot) return;
       if (isRainbow && rainbowGrad) {
@@ -349,33 +366,41 @@
       if (top < yClip) { ctx.fillStyle = C.hi; ctx.fillRect(x, top, bw, Math.min(bot, yClip) - top); }
     };
     const rms = m.rmsL != null;
-    [m.l, m.r].forEach((db, i) => {
+    for (let i = 0; i < 2; i++) {
+      const db = i === 0 ? m.l : m.r;
       const x = i * (bw + gap);
       const top = h * (1 - HX.meterPos(db));
-      if (top >= h) return;
-      if (!rms) return zones(x, top, h);
+      if (top >= h) continue;
+      if (!rms) { zones(x, top, h); continue; }
       // peak as a lighter column above the solid RMS body
       const rtop = Math.max(top, h * (1 - HX.meterPos(i ? m.rmsR : m.rmsL)));
       ctx.globalAlpha = 0.42; zones(x, top, rtop); ctx.globalAlpha = 1;
       zones(x, rtop, h);
-    });
+    }
     if (h >= 60) {
-      ctx.fillStyle = 'rgba(0,0,0,.38)';
-      for (let y = 2; y < h; y += 3) ctx.fillRect(0, y, w, 1);
+      const pat = getSegPattern(ctx);
+      if (pat) {
+        ctx.fillStyle = pat;
+        ctx.fillRect(0, 0, w, h);
+      } else {
+        ctx.fillStyle = 'rgba(0,0,0,.38)';
+        for (let y = 2; y < h; y += 3) ctx.fillRect(0, y, w, 1);
+      }
     }
     if (!opts || !opts.noTicks) {
       ctx.fillStyle = 'rgba(0,0,0,.55)';
-      for (const d of [0, -6, -12, -24, -48]) ctx.fillRect(0, Math.round(h * (1 - HX.meterPos(d))), w, 1);
+      for (let i = 0; i < METER_TICKS.length; i++) ctx.fillRect(0, Math.round(h * (1 - HX.meterPos(METER_TICKS[i]))), w, 1);
     }
     const pkL = m.pkL != null ? m.pkL : m.pk;
     const pkR = m.pkR != null ? m.pkR : m.pk;
-    [pkL, pkR].forEach((pkDb, i) => {
-      if (pkDb == null || pkDb <= -70) return;
+    for (let i = 0; i < 2; i++) {
+      const pkDb = i === 0 ? pkL : pkR;
+      if (pkDb == null || pkDb <= -70) continue;
       const x = i * (bw + gap);
       const y = Math.max(0, Math.min(h - 2, Math.round(h * (1 - HX.meterPos(pkDb)))));
       ctx.fillStyle = pkDb > -6 ? C.hi : pkDb > -18 ? (C.acc || C.mid) : C.tx;
       ctx.fillRect(x, y, bw, 2);
-    });
+    }
   };
   function readMeterColors() { return { bg: HX.css('--m-bg'), lo: HX.css('--m-lo'), mid: HX.css('--m-mid'), hi: HX.css('--m-hi'), acc: HX.css('--acc'), tx: HX.css('--tx1') }; }
   HX.on('theme', () => { HX.meterColors = null; meterEpoch++; });
