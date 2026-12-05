@@ -2330,13 +2330,12 @@ button { cursor: default; }
 .tbtn.sync-link, .tbtn.sync-ss, .tbtn.sync-opts { width: auto; padding: 0 7px; font-size: 11px; white-space: nowrap; }
 .sync-pop select { flex: 1; min-width: 0; background: var(--bg2); color: var(--tx0); border: 1px solid var(--line); border-radius: var(--r2); padding: 2px 6px; font-size: 11px; }
 .sync-pop select:disabled { opacity: .45; }
-.strip .fader-wrap { flex: 1 1 84px; min-height: 84px; max-height: none; display: grid; grid-template-columns: 20px 22px 1fr; padding: 6px 5px; gap: 4px; position: relative; }
+.strip .fader-wrap { flex: 1 1 72px; min-height: 72px; max-height: none; display: grid; grid-template-columns: 20px 24px minmax(14px, 1fr); padding: 6px 5px; gap: 5px; position: relative; }
 .strip .fader-wrap > div:not(.fader-scale) { min-width: 0; overflow: hidden; }
-.strip .fader-wrap.has-rail { grid-template-columns: 18px 20px minmax(12px, 18px) minmax(44px, 1fr); }
-.strip .fader-rail { display: flex; flex-direction: column; justify-content: center; gap: 4px; min-width: 0; overflow: hidden; z-index: 2; }
-.strip .fader-rail .rail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px; width: 100%; }
-.strip .fader-rail .xf-assign { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px; width: 100%; }
-.strip .fader-rail .tog { width: 100%; min-width: 0; height: 21px; padding: 0; font-size: clamp(10.5px, var(--fs-xs), 11px); }
+.strip .s-foot-btns { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; width: 100%; }
+.strip .s-foot-xf { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px; width: 100%; }
+.strip .s-foot-btns .tog,
+.strip .s-foot-xf .tog { width: 100%; min-width: 0; max-width: none; height: 20px; padding: 0; font-size: clamp(10px, var(--fs-xs), 11px); }
 .strip .s-readouts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px; align-items: center; width: 100%; }
 .strip .s-readouts .peak,
 .strip .s-readouts .val { width: 100%; min-width: 0; text-align: center; padding: 1px 2px; font-size: clamp(10.5px, var(--fs-xs), 11px); }
@@ -2419,13 +2418,10 @@ button { cursor: default; }
 @container (max-width: 124px) {
   .strip .send-pos { padding: 1px 2px; font-size: 10.5px; }
   .strip .scale { display: none; }
-  .strip .fader-wrap { grid-template-columns: 20px minmax(10px, 1fr); padding: var(--s2) 4px; gap: 4px; }
-  .strip .fader-wrap.has-rail { grid-template-columns: 20px 10px minmax(24px, 1fr); gap: 3px; padding: 5px 3px; }
-  .strip .fader-scale { left: 3px; right: auto; width: 20px; opacity: .55; }
-  .strip .fader-rail .rail-grid,
-  .strip .fader-rail .xf-assign { grid-template-columns: 1fr; gap: 2px; }
-  .strip .fader-rail .tog,
-  .strip .fader-rail .xf-assign .tog { width: 100%; min-width: 0; max-width: none; height: 18px; padding: 0; font-size: 10px; }
+  .strip .fader-wrap { grid-template-columns: 22px minmax(12px, 1fr); padding: var(--s2) 4px; gap: 5px; }
+  .strip .fader-scale { left: 4px; right: auto; width: 22px; opacity: .55; }
+  .strip .s-foot-btns .tog,
+  .strip .s-foot-xf .tog { height: 18px; font-size: 10px; }
 }
 @container (max-width: 96px) {
   .view-mixer .strip .s-name { padding: 0 3px; gap: 3px; }
@@ -2446,17 +2442,16 @@ button { cursor: default; }
   .strip .sendrow.send-bot { justify-content: flex-end; margin-top: -1px; }
   .strip .sendrow .sv { font-size: 9.5px; line-height: 1.1; }
   .strip .send-pos { display: none; }
-  .strip .fader-wrap { grid-template-columns: 18px minmax(8px, 1fr); padding: 4px 3px; gap: 3px; }
-  .strip .fader-wrap.has-rail { grid-template-columns: 18px 9px minmax(20px, 1fr); gap: 3px; padding: 4px 3px; }
+  .strip .fader-wrap { grid-template-columns: 18px minmax(12px, 1fr); padding: 4px 4px; gap: 4px; }
   .strip .fader .cap { width: 16px; margin-left: -8px; height: 20px; margin-top: -10px; }
-  .strip .fader-scale { left: 3px; width: 18px; }
-  .strip .fader-rail { gap: 3px; }
-  .strip .fader-rail .tog,
-  .strip .fader-rail .xf-assign .tog { height: 17px; font-size: 9.5px; }
+  .strip .fader-scale { left: 4px; width: 18px; }
   .strip .s-foot { padding: 3px 3px; gap: 2px; }
   .strip .s-foot-name { width: calc(100% + 6px); margin: 0 -3px; padding: 0 2px; gap: 2px; }
   .strip .s-foot-name .s-foot-dot,
   .strip .s-foot-name .num-id { display: none; }
+  .strip .s-foot-btns { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px; }
+  .strip .s-foot-btns .tog,
+  .strip .s-foot-xf .tog { height: 17px; font-size: 9.5px; }
   .strip .s-readouts { gap: 2px; }
   .strip .s-readouts .peak,
   .strip .s-readouts .val { font-size: 9.5px; padding: 1px 1px; }
@@ -2472,12 +2467,11 @@ button { cursor: default; }
   .strip[data-group-role="bus"] .s-name > span { display: none; }
 }
 @container (max-width: 72px) {
-  .strip .fader-wrap { grid-template-columns: 16px minmax(8px, 1fr); padding: 4px 2px; gap: 2px; }
-  .strip .fader-wrap.has-rail { grid-template-columns: 16px 8px minmax(18px, 1fr); gap: 2px; padding: 4px 2px; }
+  .strip .fader-wrap { grid-template-columns: 16px minmax(10px, 1fr); padding: 4px 3px; gap: 3px; }
   .strip .fader .cap { width: 14px; margin-left: -7px; height: 18px; margin-top: -9px; }
-  .strip .fader-scale { left: 2px; width: 16px; }
-  .strip .fader-rail .tog,
-  .strip .fader-rail .xf-assign .tog { height: 16px; font-size: 9px; }
+  .strip .fader-scale { left: 3px; width: 16px; }
+  .strip .s-foot-btns .tog,
+  .strip .s-foot-xf .tog { height: 16px; font-size: 9px; }
   .strip .s-foot-name { gap: 2px; padding: 0 1px; }
 }
 @container (max-width: 68px) {

@@ -1091,18 +1091,17 @@
     r.ghost = h('div.ghost');
     r.fader = h('div.fader', { 'data-info': t.name + ' volume · drag, shift = fine, double-click = 0 dB' }, h('div.track'), r.ghost, r.cap);
     r.meter = h('canvas.meter');
-    // Compact side rail to the right of the fader/meter: holds M/S/Rec/Freeze/A/B so vertical height is reclaimed!
-    const sideRail = h('div.fader-rail');
-    const row = h('div.row.rail-grid');
+    // Track buttons (M / S / Arm / Freeze) and Crossfader A/B placed cleanly at the bottom below the fader/meter
+    const btnRow = h('div.s-foot-btns');
     let xfRow = null;
     if (!t.isMaster) {
       r.m = h('button.tog.m', { type: 'button', onclick: (e) => { e && e.stopPropagation && e.stopPropagation(); HX.edit({ trackId: t.id, param: 'mute' }, !t.mute, (t.mute ? 'Unmute ' : 'Mute ') + t.name); }, 'data-info': 'Mute', 'aria-label': 'Mute ' + t.name }, 'M');
       r.s = h('button.tog.s', { type: 'button', onclick: (e) => { e && e.stopPropagation && e.stopPropagation(); HX.soloTrack(t, !!(e && e.altKey)); }, 'data-info': 'Solo · Alt-click for exclusive solo', 'aria-label': 'Solo ' + t.name }, 'S');
-      row.append(r.m, r.s);
+      btnRow.append(r.m, r.s);
       if (!t.isReturn) {
         r.r = h('button.tog.r', { type: 'button', onclick: (e) => { e && e.stopPropagation && e.stopPropagation(); HX.edit({ trackId: t.id, param: 'arm' }, !t.arm, (t.arm ? 'Disarm ' : 'Arm ') + t.name); }, 'data-info': 'Record arm', 'aria-label': 'Record arm ' + t.name }, '●');
         r.frz = h('button.tog.frz', { type: 'button', onclick: (e) => { e && e.stopPropagation && e.stopPropagation(); HX.toggleFreeze(t); }, 'data-info': 'Freeze / unfreeze track', 'aria-label': (t.frozen ? 'Unfreeze ' : 'Freeze ') + t.name, 'aria-pressed': String(!!t.frozen) }, '❄');
-        row.append(r.r, r.frz);
+        btnRow.append(r.r, r.frz);
       }
       r.xfA = h('button.tog.xf-a', {
         type: 'button',
@@ -1114,8 +1113,7 @@
         onclick: (e) => { e && e.stopPropagation && e.stopPropagation(); const next = t.crossfadeAssign === 'B' ? null : 'B'; HX.edit({ trackId: t.id, param: 'crossfadeAssign' }, next, t.name + (next ? ' → Crossfader B' : ' unassigned from crossfader')); },
         'data-info': 'Assign ' + t.name + ' to crossfader B', 'aria-label': 'Crossfader B for ' + t.name, 'aria-pressed': String(t.crossfadeAssign === 'B'),
       }, 'B');
-      xfRow = h('div.row.xf-assign', null, r.xfA, r.xfB);
-      sideRail.append(row, xfRow);
+      xfRow = h('div.s-foot-xf.xf-assign', null, r.xfA, r.xfB);
     } else {
       const curXf = S.session && S.session.crossfader != null ? S.session.crossfader : 0;
       r.xfSlider = h('input.xf-slider', {
@@ -1132,9 +1130,7 @@
         h('div.xf-bar', null, h('span.xf-lbl', null, 'A'), r.xfSlider, h('span.xf-lbl', null, 'B')),
         r.xfVal);
     }
-    const fw = t.isMaster
-      ? h('div.fader-wrap.master-fw', null, scale, r.fader, h('div', { style: { position: 'relative' } }, r.meter), faderScale)
-      : h('div.fader-wrap.has-rail', null, scale, r.fader, h('div', { style: { position: 'relative' } }, r.meter), sideRail, faderScale);
+    const fw = h('div.fader-wrap' + (t.isMaster ? '.master-fw' : ''), null, scale, r.fader, h('div', { style: { position: 'relative' } }, r.meter), faderScale);
     el.append(fw);
     HX.bindDrag(r.fader, () => ({ trackId: t.id, param: 'fader' }), { toPos: HX.dbToPos, fromPos: (p) => Math.round(HX.posToDb(p) * 10) / 10, get sens() { return 1 / Math.max(60, r.fader.clientHeight - 8); }, reset: 0, label: (o, v) => t.name + ' volume ' + HX.fmtDb(v) + ' dB' });
     const onFaderCtx = (e) => {
@@ -1158,7 +1154,7 @@
     fw.addEventListener('contextmenu', onFaderCtx);
     r.fader.addEventListener('contextmenu', onFaderCtx);
     r.meter.addEventListener('contextmenu', onFaderCtx);
-    // Compact foot: track # + name, Peak & dB side-by-side, Monitor pills (all buttons moved to side rail!)
+    // Compact foot: full-width track name, Peak & dB, M/S/Arm/Freeze + A/B buttons underneath, Monitor pills
     r.footNameTxt = h('span.s-foot-name-txt', null, t.name);
     r.footName = h('div.s-foot-name', { title: t.name, 'data-info': t.name }, h('span.num-id', null, String(num)), h('span.s-foot-dot'), r.footNameTxt);
     r.peak = h('div.peak', { 'data-info': 'Peak hold · click to reset', onclick: () => { t.meter.pk = -100; t.meter.pkT = 0; t.meter.pkL = -100; t.meter.pkR = -100; t.meter.pkLT = 0; t.meter.pkRT = 0; t.meter.clip = false; } }, '-∞');
@@ -1192,7 +1188,9 @@
       }
     }
     const monSlot = r.monPills || (t.isMaster ? xfRow : h('div.row.s-foot-spacer.s-foot-mon-spacer', { 'aria-hidden': 'true' }));
-    el.append(h('div.s-foot', null, r.footName, readoutsRow, monSlot, r.delayRow || null));
+    const btnsSlot = t.isMaster ? null : btnRow;
+    const xfSlot = t.isMaster ? null : xfRow;
+    el.append(h('div.s-foot', null, r.footName, readoutsRow, btnsSlot, xfSlot, monSlot, r.delayRow || null));
     if (HX.streamOut && HX.streamOut.isStreamBus(t)) HX.streamOut.mountStrip(t, el, r);
     HX.watchVisible(el);
     refs[t.id] = r; sync(t);
