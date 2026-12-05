@@ -173,26 +173,28 @@
           dither: o.dither,
           normalize: o.normalize,
           format: o.format,
-          start_sample: startSample,
-          end_sample: endSample,
+          /* Engine schema names (plural): the singular forms were silently ignored, exporting the whole song. */
+          start_samples: startSample,
+          end_samples: endSample,
         },
       };
     }
 
+    /* stems_export's schema is strict (additionalProperties false): send only its own keys. It writes WAV
+       stems named by name_pattern; the dialog's scope/prefix stay in `meta` for the summary. */
+    const STEM_DITHER = { none: 'none', triangular: 'tri', shaped: 'shaped' };
     return {
       tool: 'stems_export',
+      meta: { scope: o.renderedTrack === 'selected' ? 'selected' : 'all', prefix: o.name, directory: baseFolder },
       args: {
-        directory: baseFolder,
-        prefix: o.name,
-        scope: o.renderedTrack === 'selected' ? 'selected' : 'all',
-        track_ids: o.trackIds,
+        tracks: o.trackIds,
+        folder: baseFolder,
+        name_pattern: o.name + '_{name}',
         sample_rate: o.sampleRate,
         bit_depth: o.bitDepth,
-        dither: o.dither,
-        normalize: o.normalize,
-        format: o.format,
-        start_sample: startSample,
-        end_sample: endSample,
+        dither: STEM_DITHER[o.dither] || 'none',
+        start_samples: startSample,
+        end_samples: endSample,
       },
     };
   }
@@ -303,7 +305,7 @@
         if (opts.renderedTrack === 'master' && prep && prep.wav_path) {
           rpcArgs = Object.assign({}, rpcArgs, { path: prep.wav_path, format: 'wav' });
         } else if (prep && prep.folder) {
-          rpcArgs = Object.assign({}, rpcArgs, { directory: prep.folder });
+          rpcArgs = Object.assign({}, rpcArgs, { folder: prep.folder });
         }
       }
       const res = await HX.mcp.call(payload.tool, rpcArgs);
@@ -337,7 +339,7 @@
 
       let finalDest = opts.renderedTrack === 'master'
         ? ((prep && prep.final_path) || rpcArgs.path)
-        : (rpcArgs.directory + '/' + rpcArgs.prefix + '_*.' + opts.format);
+        : (rpcArgs.folder + '/' + opts.name + '_*.wav');
       if (opts.renderedTrack === 'master' && prep && prep.needs_transcode && HX.api && HX.api.inApp) {
         setProgress(95, 'Encoding ' + opts.format.toUpperCase() + '…');
         const fin = await HX.api.post('/api/daw/export-finalize', {
