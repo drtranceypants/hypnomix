@@ -674,6 +674,20 @@ class TestDawPyAudioWiring(unittest.TestCase):
             self.assertTrue(res_ok["restarted"])
             fake_engine.restart.assert_called_once()
 
+    def test_bluetooth_output_compatibility(self) -> None:
+        devices = [
+            {"name": "Wireless Speaker", "inputs": 1, "outputs": 0, "sample_rate": 16000, "transport": "Bluetooth"},
+            {"name": "Wireless Speaker", "inputs": 0, "outputs": 2, "sample_rate": 44100, "transport": "Bluetooth"},
+        ]
+        adj, notes = daw_audio.resolve_device_compatibility(
+            {"output_device": "Wireless Speaker", "input_device": "Default", "sample_rate": 48000, "buffer_size": 256},
+            devices=devices,
+        )
+        self.assertEqual(adj["sample_rate"], 44100)
+        self.assertEqual(adj["buffer_size"], 512)
+        self.assertEqual(adj["input_device"], "None")
+        self.assertEqual(len(notes), 3)
+
 
 if __name__ == "__main__":
     unittest.main()

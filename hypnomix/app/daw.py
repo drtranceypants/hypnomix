@@ -3987,17 +3987,34 @@ def handle_post(path, body):
     if path == "/api/daw/audio":
         if not isinstance(body, dict):
             raise ValueError("body must be a JSON object")
-        patch = body["settings"] if "settings" in body else body
+        patch = dict(body["settings"] if "settings" in body else body)
+        adjustments = []
+        if isinstance(patch.get("audio"), dict):
+            adj_audio, adjustments = daw_audio.resolve_device_compatibility(patch["audio"])
+            patch["audio"] = adj_audio
         daw_audio.save_studio_settings(patch)
         restarted = False
-        if body.get("restart") is True and ENGINE.state == "running":
+        engine_error = ""
+        if body.get("restart") is True and ENGINE.state in ("running", "failed"):
             guard = _unsaved(body)
             if guard is not None:
                 return guard
-            ENGINE.restart()
-            restarted = True
+            try:
+                rst = ENGINE.restart()
+                restarted = True
+                if isinstance(rst, dict) and rst.get("state") == "failed":
+                    engine_error = str(rst.get("error") or "audio device refused to open")
+            except Exception as e:
+                engine_error = str(e)
         st = daw_audio.get_audio_state(ENGINE)
-        return 200, {**st, "ok": True, "state": st, "restarted": restarted}
+        return 200, {
+            **st,
+            "ok": not bool(engine_error),
+            "state": st,
+            "restarted": restarted,
+            "adjustments": adjustments,
+            "engine_error": engine_error,
+        }
     if path == "/api/daw/generate":
         payload = body if isinstance(body, dict) else {}
         blocked = _generative_reaper_gate(payload)

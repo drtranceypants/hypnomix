@@ -715,6 +715,51 @@ def _extract_backend(args: list[str]) -> str | None:
     return None
 
 
+def resolve_device_compatibility(
+    audio: dict[str, Any],
+    devices: list[dict[str, Any]] | None = None,
+) -> tuple[dict[str, Any], list[str]]:
+    """Adjust audio settings for output-only Bluetooth devices so CoreAudio opens cleanly.
+
+    Bluetooth A2DP outputs typically expose a single fixed sample rate (e.g. 44.1 kHz)
+    and fail or drop into 16 kHz mono HFP if paired with a default/same-name Bluetooth
+    microphone or a sub-512 sample buffer.
+    """
+    out = dict(audio)
+    notes: list[str] = []
+    out_name = _clean_device_name(out.get("output_device"), "Default")
+    if out_name.lower() == "default":
+        return out, notes
+
+    dev_list = list_system_audio_devices() if devices is None else list(devices)
+    match = None
+    for d in dev_list:
+        if not isinstance(d, dict):
+            continue
+        if str(d.get("name", "")).strip().lower() == out_name.lower() and (_coerce_int(d.get("outputs")) or 0) > 0:
+            match = d
+            break
+    if match is None:
+        return out, notes
+
+    transport = str(match.get("transport", "")).strip().lower()
+    is_bt = transport == "bluetooth"
+    dev_sr = _coerce_int(match.get("sample_rate"))
+    if is_bt:
+        if dev_sr in SUPPORTED_SAMPLE_RATES and out.get("sample_rate") != dev_sr:
+            out["sample_rate"] = dev_sr
+            notes.append(f"sample rate set to {dev_sr / 1000:g} kHz for Bluetooth output")
+        cur_buf = _coerce_int(out.get("buffer_size")) or DEFAULT_BUFFER_SIZE
+        if cur_buf < 512:
+            out["buffer_size"] = 512
+            notes.append("buffer size raised to 512 samples for Bluetooth stability")
+        in_name = _clean_device_name(out.get("input_device"), "None")
+        if in_name.lower() in ("default", out_name.lower()):
+            out["input_device"] = "None"
+            notes.append("input set to None to keep stereo Bluetooth playback")
+    return out, notes
+
+
 def engine_audio_args(
     settings: dict[str, Any] | None = None,
     existing_args: list[str] | None = None,

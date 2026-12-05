@@ -583,12 +583,18 @@
       if (res !== null) {
         state.appliedAudio = clone(state.settings.audio);
         state.serverRestartRequired = false;
-        toast(
-          needRestart
-            ? 'Audio settings saved & engine restart requested.'
-            : 'Audio settings saved.',
-          2600
-        );
+        const adj = Array.isArray(res.adjustments) && res.adjustments.length
+          ? ' (' + res.adjustments.join('; ') + ')' : '';
+        if (res.engine_error) {
+          toast('Audio device error: ' + res.engine_error + adj, 5200);
+        } else {
+          toast(
+            (needRestart
+              ? 'Audio settings saved & engine restarted'
+              : 'Audio settings saved') + adj + '.',
+            adj ? 4200 : 2600
+          );
+        }
       }
       return res;
     } finally {

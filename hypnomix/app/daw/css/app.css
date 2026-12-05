@@ -5163,10 +5163,26 @@ html .app.as-floating > .assistant .as-float-resize {
   0%, 100% { opacity: 0.65; transform: scale(0.92); }
   50% { opacity: 1; transform: scale(1.18); }
 }
+.dj-slowmo-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
 .dj-slowmo-ctls {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 65;
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--acc) 45%, var(--line2));
+  background: var(--bg1);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  white-space: nowrap;
   flex: none;
 }
 .dj-slowmo-ctls[hidden] { display: none !important; }

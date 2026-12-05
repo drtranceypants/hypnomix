@@ -5089,37 +5089,37 @@
         h('label', null, 'Preset: ', h('select#djPreset', null,
           PRESET_GROUPS.map(g => h('optgroup', { label: g.genre },
             g.items.map(it => opt(it.id, it.label, state.preset)))))),
-        h('button#djSlowMo', {
-          class: cls('dj-slowmo-btn', state.slowMo && 'active'),
-          type: 'button',
-          'data-pin': '1',
-          'aria-pressed': String(!!state.slowMo),
-          title: 'Slow-Mo: gentle tempo-synced knob automations that make repetitive sections breathe and evolve organically',
-        }, h('span.dj-slowmo-dot', { 'aria-hidden': 'true' }), 'Slow-Mo'),
-        h('span.dj-slowmo-ctls', {
-          hidden: !state.slowMo,
-          'data-pin': state.slowMo ? '1' : null,
-        },
-          h('select#djSlowMoPreset', {
-            'aria-label': 'Slow-Mo preset',
-            title: 'Slow-Mo evolution style (never maxes knobs out)',
-          }, Object.values(SLOW_MO_PRESETS).map((sp) => opt(sp.id, sp.label, state.slowMoPreset))),
-          h('span.dj-bar-slider-pill', {
-            title: 'Slow-Mo phrase speed: Slow (48 bars) to Fast (1 bar)',
+        h('span.dj-slowmo-wrap', { 'data-pin': '1' },
+          h('button#djSlowMo', {
+            class: cls('dj-slowmo-btn', state.slowMo && 'active'),
+            type: 'button',
+            'data-pin': '1',
+            'aria-pressed': String(!!state.slowMo),
+            title: 'Slow-Mo: gentle tempo-synced knob automations that make repetitive sections breathe and evolve organically',
+          }, h('span.dj-slowmo-dot', { 'aria-hidden': 'true' }), 'Slow-Mo'),
+          h('span.dj-slowmo-ctls', {
+            hidden: !state.slowMo,
           },
-            h('span.dj-pill-lbl.dj-pill-edge', null, 'Slow'),
-            h('input#djSlowMoSpeed', {
-              type: 'range', min: '0', max: '100', step: '1',
-              value: String(Math.round(state.slowMoSpeed ?? 28)),
-              'aria-label': 'Slow-Mo automation speed',
-            }),
-            h('span.dj-pill-lbl.dj-pill-edge', null, 'Fast'),
-            h('span#val_slowmo_speed.dj-pill-val', null, Math.round(state.slowMoBars || 16) + 'b')),
-          h('select#djSlowMoRate', {
-            hidden: true,
-            'aria-label': 'Slow-Mo tempo cycle',
-            title: 'Tempo-synced Slow-Mo phrase speed',
-          }, SLOW_MO_RATES.map((r) => opt(String(r.bars), r.label, String(Math.round(state.slowMoBars || 16)))))),
+            h('select#djSlowMoPreset', {
+              'aria-label': 'Slow-Mo preset',
+              title: 'Slow-Mo evolution style (never maxes knobs out)',
+            }, Object.values(SLOW_MO_PRESETS).map((sp) => opt(sp.id, sp.label, state.slowMoPreset))),
+            h('span.dj-bar-slider-pill', {
+              title: 'Slow-Mo phrase speed: Slow (48 bars) to Fast (1 bar)',
+            },
+              h('span.dj-pill-lbl.dj-pill-edge', null, 'Slow'),
+              h('input#djSlowMoSpeed', {
+                type: 'range', min: '0', max: '100', step: '1',
+                value: String(Math.round(state.slowMoSpeed ?? 28)),
+                'aria-label': 'Slow-Mo automation speed',
+              }),
+              h('span.dj-pill-lbl.dj-pill-edge', null, 'Fast'),
+              h('span#val_slowmo_speed.dj-pill-val', null, Math.round(state.slowMoBars || 16) + 'b')),
+            h('select#djSlowMoRate', {
+              hidden: true,
+              'aria-label': 'Slow-Mo tempo cycle',
+              title: 'Tempo-synced Slow-Mo phrase speed',
+            }, SLOW_MO_RATES.map((r) => opt(String(r.bars), r.label, String(Math.round(state.slowMoBars || 16))))))),
         h('span.dj-bar-slider-pill', {
           'data-pin': '1',
           title: 'CPU Performance / Effect Load: Minimal (4 mainstays) to Maximum (all 13 FX)',
