@@ -41,6 +41,30 @@ def insert(name, vendor="EMAG", kind="", position=0, preset="#default.pst"):
     return bytes(d)
 
 
+def insert_params(name, values, layout, size=None, size_again=None, bypassed=False, **kw):
+    """A synthetic insert record that carries a parameter array the way a real package does: the layout id at 0x92,
+    the payload length at 0x98 and repeated at 0xac, then the floats at 0xc8. `size` and `size_again` default to the
+    length a real record of this shape would declare, so a test can make them disagree on purpose."""
+    d = bytearray(import_logic.PARAMS_AT + 4 * len(values))
+    d[:len(insert(name, **kw))] = insert(name, **kw)
+    want = len(d) - 0xc0                                   # the 13.0 header, as the fixtures measure it
+    struct.pack_into("<H", d, import_logic.LAYOUT_AT, layout)
+    struct.pack_into("<I", d, import_logic.PAYLOAD_LEN_AT, want if size is None else size)
+    struct.pack_into("<I", d, import_logic.PAYLOAD_LEN_AGAIN_AT, want if size_again is None else size_again)
+    d[import_logic.BYPASS_AT] = 1 if bypassed else 0
+    for i, v in enumerate(values):
+        struct.pack_into("<f", d, import_logic.PARAMS_AT + 4 * i, v)
+    return bytes(d)
+
+
+GAIN_LAYOUT = 40                                           # the Gain plug-in's layout id, read off the fixtures
+
+
+def gain_rec(db, size=64, size_again=64, **kw):
+    """A Gain insert whose one parameter is `db`, declaring the payload length a real Gain record declares (64)."""
+    return insert_params("Gain", [db], GAIN_LAYOUT, size=size, size_again=size_again, **kw)
+
+
 class IdentityTest(unittest.TestCase):
     def test_name_maker_and_type_come_from_the_fixed_fields(self):
         x = import_logic.plugin_identity(insert("Channel EQ"))
@@ -183,6 +207,78 @@ class FixtureNameTest(unittest.TestCase):
         others = [x for x in xs if not x["stock"]]             # the one third-party AU this pair was built around
         self.assertEqual([x["vendor"] for x in others], ["iZtp"])
         self.assertTrue(others[0]["name"] and others[0]["name"] != "Klopfgeist")
+
+
+class ParamsTest(unittest.TestCase):
+    """What a built-in plug-in's controls were set to: a plain f32 array at 0xc8, vouched for only when the record
+    says what it is -- the payload length at 0x98 repeated at 0xac, and a layout a value was confirmed for."""
+
+    def test_a_record_too_short_to_describe_itself_gives_no_settings(self):
+        # The stand-in then arrives at its defaults, which is what every stand-in used to do.
+        self.assertIsNone(import_logic.plugin_params(insert("Gain"), "Gain"))
+
+    def test_the_settings_are_read_when_the_record_vouches_for_itself(self):
+        self.assertEqual(import_logic.plugin_params(gain_rec(3.0), "Gain"), [3.0])
+
+    def test_two_disagreeing_payload_lengths_mean_the_floats_are_not_settings(self):
+        # This is the real discriminator: the records that read as denormal rubbish are exactly the ones whose
+        # second copy of the length disagrees with the first (a Space Designer, a Chorus, an oversized Channel EQ).
+        self.assertIsNone(import_logic.plugin_params(gain_rec(3.0, size_again=103), "Gain"))
+
+    def test_a_layout_no_value_was_confirmed_for_is_left_alone(self):
+        # One package holds a record naming itself "Compressor" with layout id 10015 rather than 15. It passes the
+        # length check and its floats are still meaningless, so the layout id has to be checked too.
+        rec = insert_params("Compressor", [1.0] * 30, 10015, size=516, size_again=516)
+        self.assertIsNone(import_logic.plugin_params(rec, "Compressor"))
+
+    def test_a_plug_in_with_no_confirmed_layout_at_all_is_left_alone(self):
+        self.assertIsNone(import_logic.plugin_params(gain_rec(3.0), "SubBass"))
+
+
+class GainSettingsTest(unittest.TestCase):
+    """Logic's Gain is the first built-in whose setting crosses over: one parameter, the gain in dB."""
+
+    def carry(self, rec):
+        ident = import_logic.plugin_identity(rec)
+        return import_logic.carry_au(dict(ident, name=ident["name"],
+                                          params=import_logic.plugin_params(rec, ident["name"]),
+                                          bypassed=len(rec) > import_logic.BYPASS_AT
+                                          and rec[import_logic.BYPASS_AT] == 1))
+
+    def test_the_gain_in_dB_reaches_the_stand_in_and_it_is_switched_on(self):
+        got, note = self.carry(gain_rec(3.0))
+        self.assertEqual(got["uri"], "urn:hypnomix:utility")
+        self.assertEqual(got["ports"]["Gain"], 3.0)
+        self.assertTrue(got["active"])
+        self.assertNotIn("defaults", note)
+
+    def test_a_gain_logic_had_bypassed_keeps_its_setting_but_stays_off(self):
+        # Reading the bypass byte wrongly can only leave a plug-in off, never switch on one the mix had muted.
+        got, note = self.carry(gain_rec(3.0, bypassed=True))
+        self.assertEqual(got["ports"]["Gain"], 3.0)
+        self.assertFalse(got["active"])
+        self.assertIn("as it was in Logic", note)
+
+    def test_a_gain_the_stand_in_cannot_reach_is_clamped_and_the_report_says_so(self):
+        got, note = self.carry(gain_rec(99.0))
+        self.assertEqual(got["ports"]["Gain"], 35.0)
+        self.assertIn("outside the stand-in's range", note)
+
+    def test_without_settings_the_stand_in_still_arrives_off_at_its_defaults(self):
+        got, note = self.carry(insert("Gain"))
+        self.assertEqual(got["ports"], {})
+        self.assertFalse(got["active"])
+        self.assertIn("switched off", note)
+
+    @need_fixtures
+    def test_the_real_package_reads_back_the_gain_logic_displayed(self):
+        # The gainplug pair differs by one change: the Gain field typed as 3 in B, which Logic showed as `+3.0 dB`.
+        for stem, want in (("gainplug-A", 0.0), ("gainplug-B", 3.0)):
+            with self.subTest(stem=stem):
+                r = import_logic.Reader(FIXTURES / f"{stem}.logicx")
+                gains = [x for xs in r.plugins().values() for x in xs if x["name"] == "Gain"]
+                self.assertEqual([x["params"][0] for x in gains], [want])
+                self.assertEqual(import_logic.carry_stock(gains[0])[0]["ports"]["Gain"], want)
 
 
 if __name__ == "__main__":

@@ -57,17 +57,27 @@ teaser: HypnoMix Studio is HypnoMix's own DAW, an optional add-on whose engine i
       <p><b>How import was checked.</b> Checked: .als through als2ardour's own tests; .logicx decoded from real packages saved by version 10.7, with fader values, mutes, plug-in names and region places compared with the window image each package stores of itself (the program that made them was not run), and one of them imported, opened in the HypnoMix engine on its silent test backend and its tracks, faders and regions read back; a carried AU's written settings compared equal to the package's own (not yet loaded in the engine); .dawproject, .rpp, .ptx and .aaf only with files made by the tests or stand-in readers (the session-info text too: only with text made by the tests). No imported session has been opened in a released DAW. One thing to know about a <code>.ptx</code> whose session-info text gives a tempo: a MIDI region keeps the <b>bar</b> it is on, so it moves in seconds as the tempo changes, while audio stays at its exact time. That follows how a <code>.ptx</code> counts a MIDI region's start (in ticks, like its notes) and has not been checked against a real session, so check your MIDI regions sit where you left them. A session left at 120 BPM is unaffected.</p>
       <p><b>What a <code>.logicx</code> region's gain and fades, and a track's solo, were checked against.</b> Each was measured on a pair of real projects saved one change apart by version 13.0 of the program, and read back against the figure the program itself showed: a region gain of <b>+6 dB</b>, a <b>1000 ms</b> fade-out, a <b>500 ms</b> fade-in, and the <b>S</b> button on one track of a pair. A region gain can cut as well as boost: that it is a signed value was settled on a real 2021 project of 281 regions, whose gains fall only between &minus;13 and +9 dB with nothing in between, though no cut was read back from a figure the program showed. A looped region fades <b>in on its first pass and out on its last</b>, not on every pass. Soloing one track in Logic also marks every other track as muted-because-of-it; those tracks come in <b>unmuted</b>, with the solo carried instead, so the session plays what the project plays. A fade longer than the region it is on is cut to the region.</p>
       <p><b>What output routing was checked against.</b> A pair saved one change apart by version 13.0 of the program: two audio tracks straight to the main output, then one of them folded into a summing stack. The child's output id and the new parent's input id become the same number, and that is how a child is matched to its parent. Which strip is a bus is <b>not</b> read from the package: nothing found so far tells an aux from an audio strip, and the input id is the physical input number on an audio track, so a row is taken as a destination only when it holds no regions of its own and is the one row whose input id matches. Anything else <b>feeds the master and is named in the report</b> rather than guessed at, because routing a track into a silent track would be worse than the level it would fix. On a real 2021 project of 23 tracks the rule found both summing stacks and all nine of their children, matching the order the program showed them in, with no stray match. Because that pair changed stacking and routing together, a second pair settles it: the same two ids move when one track's output slot alone is pointed at a bus, with no stack and no new track row. So this is output routing in general and not stacks. In that second pair the bus the program made has no track row of its own, so there is nothing to become a bus here and the track is left feeding the master with a warning. That the id 0 means the main output is inferred, not read from a figure.</p>
-            <p><b>Logic's own plug-ins: the right kind, in the right slot, switched off.</b> Where Logic keeps the
-      settings of one of its built-in plug-ins is not read from the package, so none of them is carried with its
-      sound. What is carried is the <i>shape</i> of the chain: a plug-in of the same kind goes into the same slot,
-      <b>switched off and at its defaults</b>, ready for you to dial in against the original. Compressor becomes
+            <p><b>Logic's own plug-ins: the right kind, in the right slot.</b> What is carried is the
+      <i>shape</i> of the chain: a plug-in of the same kind goes into the same slot. Compressor becomes
       ACE Compressor, Channel EQ becomes ACE EQ, Chorus becomes HypnoMix Chorus, ChromaVerb and Space Designer
       become HypnoMix Reverb, Exciter becomes Hypnomix Saturator (both make harmonics from the signal, though it
       is not the same circuit) and Gain becomes Hypnomix Utility. The metronome click is dropped. Anything else of
       Logic's keeps its name in the report and is not put in the chain at all &mdash; SubBass, for one, builds an
       octave below what it is fed, and nothing here does that, so standing something else in would invent a sound
-      the mix never had. Expect the import to sound plainer than the original: this is a starting point, not a
-      copy.</p>
+      the mix never had.</p>
+
+            <p><b>And for the Gain plug-in, the setting itself comes across.</b> A built-in plug-in keeps what its
+      controls were set to as a plain list of numbers inside its own record, and the record says how long that list
+      is &mdash; twice, in two places. Where the two disagree the numbers are not settings at all and are ignored,
+      which is what rules out the records that used to read as nonsense. So a setting is only carried where the
+      record vouches for itself <i>and</i> the figure has been checked against what Logic itself displayed. Today
+      that is <b>Logic's Gain plug-in</b>: its level reaches the Utility that stands in for it, and that one arrives
+      <b>switched on</b>. Every other built-in still arrives <b>switched off and at its defaults</b>, ready for you
+      to dial in against the original, and the report says so plug-in by plug-in. A plug-in Logic had bypassed stays
+      bypassed. A level the stand-in cannot reach is moved to the nearest it can and the report says that too.
+      Checked against the A/B projects for version 13.0 and read back off a 2021 project saved by 10.6.2, where the
+      same numbers sit at the same places. Expect the import to sound plainer than the original: this is a starting
+      point, not a copy.</p>
 
             <p><b>Aux send levels: read, named, not carried.</b> A send's level sits in the source strip's own
       plug-in record, encoded exactly like a fader, so the reader's fader curve decodes it unchanged. It was

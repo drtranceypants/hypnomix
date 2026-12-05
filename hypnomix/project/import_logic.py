@@ -331,7 +331,8 @@ class Reader:
             if not name:
                 continue
             x = dict(name=name, vendor=ident["vendor"], kind=ident["kind"], stock=ident["stock"],
-                     preset=ident["preset"])
+                     preset=ident["preset"], params=plugin_params(d, name),
+                     bypassed=len(d) > BYPASS_AT and d[BYPASS_AT] == 1)
             if au is not None:
                 x.update(au=au[0], state=au[1])
             out.setdefault(r.index, {})[_u16(d, 6)] = x
@@ -755,14 +756,78 @@ def plugin_identity(d):
     return dict(name=name, vendor=vendor, kind=kind, stock=vendor == STOCK_VENDOR, preset=preset)
 
 
+# ---- what a built-in plug-in's controls are set to -----------------------------------------------
+# An insert record describes its own payload: a layout id (u16 @0x92) that is constant for a plug-in, the payload
+# length (u32 @0x98), and that same length repeated as a u32 at 0xac. The controls themselves are a plain array of
+# little-endian f32 starting at 0xc8, one per parameter -- no property list, no NSKeyedArchiver.
+#
+# An earlier note here said these offsets come back as "denormal rubbish". That was reading past the end of a
+# plug-in's array, or reading a record laid out some other way. The size repeated at 0xac is what tells those apart:
+# where it disagrees with the length at 0x98, the floats are meaningless, and that is exactly the set of records that
+# read as rubbish (a Space Designer, a Chorus and an oversized Channel EQ in one 10.6.2 package, plus every
+# third-party AU, whose bytes there are the head of an XML property list).
+#
+# 0xc8 is a MEASURED constant in both versions read so far, not an offset into the payload: the payload itself starts
+# at 0xc0 on 13.0 and 0xac on 10.6.2. A payload-relative base would be 20 bytes out on one of them and the Channel
+# EQ's four-field band grid would not line up. It does line up in both.
+LAYOUT_AT, PAYLOAD_LEN_AT, PAYLOAD_LEN_AGAIN_AT = 0x92, 0x98, 0xac
+PARAMS_AT = 0xc8
+BYPASS_AT = 0x70
+
+# (layout id, payload length) pairs that have been read off a real package AND had a value checked against what
+# Logic itself displayed. A record whose pair is not here is left alone, because passing the size check is not
+# enough: one package holds a record naming itself "Compressor" whose layout id is 10015 rather than 15, and its
+# floats mean nothing at these offsets. Add a row only with a value confirmed against Logic's own display.
+STOCK_LAYOUTS = {
+    "Gain": {(40, 64)},
+}
+
+
+def plugin_params(d, name):
+    """A built-in plug-in's insert record -> its controls as a list of floats, or None when this reader cannot vouch
+    for the record: too short, the two copies of the payload length disagree, or the plug-in's layout is not one a
+    value has been confirmed for. None means the caller carries the stand-in at its defaults, as it always did."""
+    if len(d) < PAYLOAD_LEN_AGAIN_AT + 4:
+        return None
+    size = _u32(d, PAYLOAD_LEN_AT)
+    if size != _u32(d, PAYLOAD_LEN_AGAIN_AT):               # the record is laid out some other way
+        return None
+    if (_u16(d, LAYOUT_AT), size) not in STOCK_LAYOUTS.get(name, ()):
+        return None
+    n = (len(d) - PARAMS_AT) // 4
+    return [struct.unpack_from("<f", d, PARAMS_AT + 4 * i)[0] for i in range(n)] if n > 0 else None
+
+
+def _in_range(v, lo, hi, what, notes, fmt="{:g}"):
+    """`v` kept inside the engine plug-in's own range, with a note when it had to move. Logic's ranges are not the
+    engine's, so a value can be legal in the mix and still not reachable here; the report has to say so."""
+    if v < lo or v > hi:
+        c = min(hi, max(lo, v))
+        notes.append(f"{what} {fmt.format(v)} is outside the stand-in's range: set to {fmt.format(c)}")
+        return c
+    return v
+
+
+def _gain_ports(p, notes):
+    """Logic's Gain -> the Utility's controls. Parameter 0 is the gain in dB: the gainplug A/B pair moved it from
+    0.0 to 3.0 and Logic showed `+3.0 dB`. The rest of the Utility is left where it sits, so only the gain carries."""
+    db = _in_range(p[0], -70.0, 35.0, "Gain", notes, "{:+.1f} dB")
+    return {"Gain": round(db, 4), "Width": 100.0, "Mono": 0, "Bass Mono": 0, "Bass Mono Frequency": 120.0,
+            "Phase Invert L": 0, "Phase Invert R": 0, "DC Filter": 0, "Mute": 0, "Balance": 0.0, "Enable": 1}
+
+
+# How to turn a built-in plug-in's float array into the stand-in's controls. A plug-in with no entry here still gets
+# the right kind of plug-in in the right slot, switched off at its defaults -- just as every stand-in used to.
+STOCK_PORTS = {
+    "Gain": _gain_ports,
+}
+
+
 # Logic's own effects that an engine plug-in stands in for. ONLY names seen in a real package are here: a key that
 # was never read off disk would never match, and inventing the spelling of one is the same mistake as inventing a
-# setting. Add a row when a package turns the name up. The stand-in is carried SWITCHED OFF and its controls are left
-# at their defaults. A few of Logic's parameters do sit at the same offsets across versions (the Compressor's ratio
-# reads the same bit pattern at +0xcc in 13.0 and in 10.6.2), but others at those offsets come back as denormal
-# rubbish, and one control out of a dozen is not a setting: a compressor with the right ratio and the engine's own
-# threshold, attack and release is still not the compressor that was in the mix. So: the right kind of plug-in, in
-# the right slot, off, ready to be dialled in -- and nothing invented in the sound.
+# setting. Add a row when a package turns the name up. A stand-in with no entry in STOCK_PORTS is carried SWITCHED
+# OFF with its controls at their defaults: the right kind of plug-in, in the right slot, ready to be dialled in --
+# and nothing invented in the sound.
 STOCK_STAND_INS = {
     "Compressor": ("urn:ardour:a-comp#stereo", "ACE Compressor (stereo)"),
     "Channel EQ": ("urn:ardour:a-eq", "ACE EQ"),
@@ -791,9 +856,21 @@ def carry_stock(x):
     if hit is None:
         return f"{name} (a Logic plug-in with no stand-in here)", None
     uri, label = hit
-    return (dict(uri=uri, name=label, ports={}, active=False),
-            f"{name}: {label} stands in for it, switched off and at its defaults -- Logic's own settings for a "
-            f"built-in plug-in are not read from this package")
+    params, to_ports = x.get("params"), STOCK_PORTS.get(name)
+    if not params or to_ports is None:
+        return (dict(uri=uri, name=label, ports={}, active=False),
+                f"{name}: {label} stands in for it, switched off and at its defaults -- Logic's own settings for a "
+                f"built-in plug-in are not read from this package")
+    notes = []
+    ports = to_ports(params, notes)
+    # Logic had it bypassed, so it stays bypassed: its settings are carried, but it is not switched on. The bypass
+    # byte was measured on a third-party AU, so for a built-in plug-in it is an inference -- and one that can only
+    # make this more cautious, since reading it wrongly leaves the plug-in off, which is where stand-ins used to
+    # arrive anyway. Reading it the other way would switch on something the mix had muted.
+    off = x.get("bypassed", False)
+    what = "carried switched off, as it was in Logic" if off else "with its settings"
+    return (dict(uri=uri, name=label, ports=ports, active=not off),
+            "; ".join([f"{name}: {label} stands in for it, {what}"] + notes))
 
 
 def carry_au(x):
