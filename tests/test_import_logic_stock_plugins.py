@@ -292,6 +292,13 @@ class GainSettingsTest(unittest.TestCase):
                 self.assertEqual([x["params"][0] for x in gains], [want])
                 self.assertEqual(import_logic.carry_stock(gains[0])[0]["ports"]["Gain"], want)
 
+COMP_LAYOUT = 15                                           # the Compressor's layout id, read off the fixtures
+
+
+def comp_rec(values, **kw):
+    """A Compressor insert, declaring the payload length a real one declares (148 in both versions read)."""
+    return insert_params("Compressor", values, COMP_LAYOUT, size=148, size_again=148, **kw)
+
 
 class ChannelEqSettingsTest(unittest.TestCase):
     """Eight bands of four numbers. The outer two are a high-pass and a low-pass whose third number is a SLOPE."""
@@ -363,6 +370,58 @@ class ChannelEqSettingsTest(unittest.TestCase):
         for x in (x for xs in r.plugins().values() for x in xs):
             if x["params"] is not None:
                 self.assertTrue(all(abs(v) < 1e6 for v in x["params"][:32]), x["name"])
+
+
+class CompressorSettingsTest(unittest.TestCase):
+    """Only the threshold and the ratio are confirmed against what Logic displayed, so the stand-in keeps arriving
+    switched off: the controls that are missing would move the level as much as the ones that are there."""
+
+    def carry(self, rec):
+        ident = import_logic.plugin_identity(rec)
+        return import_logic.carry_au(dict(ident, name=ident["name"],
+                                          params=import_logic.plugin_params(rec, ident["name"]), bypassed=False))
+
+    def test_the_threshold_and_ratio_reach_the_stand_in(self):
+        got, _ = self.carry(comp_rec([-20.0, 3.9, 15.0, 51.0, 0.0, 0.7]))
+        self.assertEqual(got["uri"], "urn:ardour:a-comp#stereo")
+        self.assertEqual(got["ports"], {"Threshold": -20.0, "Ratio": 3.9})
+
+    def test_it_is_never_switched_on_however_well_the_record_reads(self):
+        # The guard that matters. There are two candidates for a gain in this array -- one never negative, one never
+        # positive -- and switching a compressor on with the wrong one would move the level of the whole track.
+        got, note = self.carry(comp_rec([-20.0, 3.9, 15.0, 51.0, 11.5, 0.7]))
+        self.assertFalse(got["active"])
+        self.assertIn("stays switched off", note)
+        self.assertIn("make-up", note)
+
+    def test_the_controls_that_are_not_carried_are_named_in_the_report(self):
+        _, note = self.carry(comp_rec([-20.0, 3.9, 15.0, 51.0]))
+        for word in ("attack", "release", "make-up gain", "circuit type"):
+            self.assertIn(word, note)
+
+    def test_nothing_but_the_two_confirmed_controls_is_carried(self):
+        # Attack 18.5 and release 190 are in the array and look right, but they have never been checked against the
+        # program, so they must not reach the session dressed up as settings.
+        got, _ = self.carry(comp_rec([-22.5, 3.7, 18.5, 190.0, 0.0, 1.0]))
+        self.assertNotIn("Attack", got["ports"])
+        self.assertNotIn("Release", got["ports"])
+        self.assertNotIn("Makeup", got["ports"])
+
+    def test_a_threshold_the_stand_in_cannot_reach_is_clamped(self):
+        got, note = self.carry(comp_rec([-90.0, 3.9]))
+        self.assertEqual(got["ports"]["Threshold"], -60.0)
+        self.assertIn("outside the stand-in's range", note)
+
+    @need_fixtures
+    def test_the_real_pair_reads_back_the_ratio_logic_displayed(self):
+        # comp-A is Logic's default and comp-B had 4 typed into the Ratio field, which Logic snapped to `3.9:1`.
+        for stem, want in (("comp-A", 2.1), ("comp-B", 3.9)):
+            with self.subTest(stem=stem):
+                r = import_logic.Reader(FIXTURES / f"{stem}.logicx")
+                cs = [x for xs in r.plugins().values() for x in xs if x["name"] == "Compressor"]
+                ports, active = (lambda d: (d[0]["ports"], d[0]["active"]))(import_logic.carry_stock(cs[0]))
+                self.assertEqual(ports, {"Threshold": -20.0, "Ratio": want})
+                self.assertFalse(active)
 
 
 if __name__ == "__main__":

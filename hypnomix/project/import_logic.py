@@ -781,6 +781,7 @@ BYPASS_AT = 0x70
 STOCK_LAYOUTS = {
     "Gain": {(40, 64)},
     "Channel EQ": {(81, 236), (81, 240)},   # 10.6.2 carries one control fewer than 13.0; the bands do not move
+    "Compressor": {(15, 148)},
 }
 
 
@@ -866,11 +867,46 @@ def _eq_ports(p, notes):
     return v
 
 
+# Logic's Compressor: parameter 0 is the threshold in dB and parameter 1 the ratio. Both are confirmed -- the comp
+# A/B pair moves the ratio from 2.1 to 3.9 and Logic displayed `3.9:1` (it snaps a typed 4 to 3.9), and the
+# threshold reads -20.0 in both halves, which is the figure Logic showed for the Platinum Digital default.
+#
+# NOTHING ELSE here is confirmed, and this one is NOT switched on because of it. Parameters 2 and 3 read 15 and 51
+# at the default and 18.5 and 190 elsewhere, which looks like attack and release in ms but has never been checked
+# against the program. Worse, there are TWO candidates for a gain: parameter 4 is never negative (up to 11.5 across
+# a real project) and parameter 11 is never positive (down to -9). One of them is probably Make Up and the other
+# something like auto gain, and guessing wrong by 11 dB would be far worse than arriving bypassed -- a compressor
+# switched on with a made-up make-up gain changes the level of the whole track. Parameter 7 (0 or 2) looks like the
+# circuit type, which the stand-in has no equivalent for at all.
+#
+# So the threshold and the ratio are carried, the stand-in arrives SWITCHED OFF as it always did, and the report
+# says which controls were not carried. Confirm attack, release and the gain against the program -- one A/B pair
+# each, or its own plug-in window read through the accessibility layer -- and this can be switched on.
+COMP_PARTIAL = ("attack, release, knee, make-up gain and the circuit type are NOT carried, so it stays switched "
+                "off: only Logic's threshold and ratio are confirmed, and switching on a compressor with a guessed "
+                "make-up gain would change the level of the whole track")
+
+
+def _comp_ports(p, notes):
+    """Logic's Compressor -> the two controls that are confirmed. The caller leaves this stand-in switched off."""
+    if len(p) < 2:
+        return None
+    notes.append(f"Compressor: {COMP_PARTIAL}")
+    return {"Threshold": round(_in_range(p[0], -60.0, 0.0, "Compressor threshold", notes, "{:.1f} dB"), 4),
+            "Ratio": round(_in_range(p[1], 1.0, 20.0, "Compressor ratio", notes, "{:g}:1"), 4)}
+
+
+# Plug-ins whose settings are only PARTLY confirmed: what is confirmed is carried, but the stand-in is never
+# switched on, because the controls that are missing would change the sound as much as the ones that are there.
+STOCK_PARTIAL = frozenset({"Compressor"})
+
+
 # How to turn a built-in plug-in's float array into the stand-in's controls. A plug-in with no entry here still gets
 # the right kind of plug-in in the right slot, switched off at its defaults -- just as every stand-in used to.
 STOCK_PORTS = {
     "Gain": _gain_ports,
     "Channel EQ": _eq_ports,
+    "Compressor": _comp_ports,
 }
 
 
@@ -918,8 +954,9 @@ def carry_stock(x):
     # byte was measured on a third-party AU, so for a built-in plug-in it is an inference -- and one that can only
     # make this more cautious, since reading it wrongly leaves the plug-in off, which is where stand-ins used to
     # arrive anyway. Reading it the other way would switch on something the mix had muted.
-    off = x.get("bypassed", False)
-    what = "carried switched off, as it was in Logic" if off else "with its settings"
+    off = x.get("bypassed", False) or name in STOCK_PARTIAL
+    what = ("carried switched off, as it was in Logic" if x.get("bypassed")
+            else "with the settings below" if name in STOCK_PARTIAL else "with its settings")
     return (dict(uri=uri, name=label, ports=ports, active=not off),
             "; ".join([f"{name}: {label} stands in for it, {what}"] + notes))
 
