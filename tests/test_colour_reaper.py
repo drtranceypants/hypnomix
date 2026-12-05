@@ -144,7 +144,7 @@ class ColourReaper(unittest.TestCase):
         self.assertEqual(self.rpp.read_bytes(), self.orig_bytes)
 
     def test_unsupported_project_refused_in_one_sentence(self):
-        p = self.dir / "Song.ardour"
+        p = self.dir / "Song.ptx"
         p.write_text("<Session/>", encoding="utf-8")
         code, txt = hx("colour", p)
         self.assertEqual(code, 2, txt)

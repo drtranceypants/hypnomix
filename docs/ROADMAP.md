@@ -248,7 +248,7 @@ One line per area. Each command's own help (`hypnomix <command> -h`) and its wik
   `cliplevel` and `clipmatch --project` also work on REAPER projects and HypnoMix Studio sessions (same limits, a new
   project file or snapshot, structure-checked; checked on synthetic projects only, not opened in the DAWs).
 - **Feel and variety:** `timing`, `tighten`, `tempomap`, `loops`, `breathe`, `variations`, `borrow`, `motion`, and
-  `colour` (Live sets and REAPER projects; REAPER chains use stock JSFX, checked by unit tests and structure checks only; loading them in a running REAPER is still to do). `tighten` also reads REAPER projects and writes stretch markers into a new project (unit-tested on synthetic data only: a run in REAPER is still to do, and it is not judged by ear).
+  `colour` (Live sets, REAPER projects and HypnoMix Studio sessions; REAPER chains use stock JSFX, checked by unit tests and structure checks only, loading them in a running REAPER is still to do; Studio snapshots verified by unit tests and read-back, not yet opened in a released DAW). `tighten` also reads REAPER projects and writes stretch markers into a new project (unit-tested on synthetic data only: a run in REAPER is still to do, and it is not judged by ear).
 - **Engineer and master:** `automix`, `balance`, `master`, `chain` (Live, REAPER, and with `--ardour` the HypnoMix Studio session), `rebalance`, `tonal`, `harsh`,
   `masking` (an approved cut is written as an EQ Eight band in Live or a ReaEQ band in REAPER, in a new file),
   `match`, `reference`, and `--plan` for `prep`, `automix` and `master`.
@@ -335,7 +335,7 @@ decisions, the same "new files only". What HypnoMix cannot change in a DAW becom
    Live and judged by ear; a session made by `import` from each file type, opened in a released DAW; the REAPER windows clicked through by
    hand, and on Windows; an MPE clip played on a controller after the glide fix; and take lanes, cue slots, the A/B
    session and the meters on real audio hardware, judged by ear.
-2. **Colour beyond Live and REAPER:** HypnoMix Studio sessions, and an instrument doubling a line (from `midi`: it needs
+2. **Colour beyond Live, REAPER and Studio:** an instrument doubling a line (from `midi`: it needs
    an instrument device chain and the MIDI clip written, both new).
 3. **HypnoMix Studio, hands-on:** DAW mode needs the engine add-on, whose first version (0.1.0) is for Apple-silicon Macs
    only. With it, the app drives the open HypnoMix Studio session (regions, mixer, plug-ins, the review loop) and

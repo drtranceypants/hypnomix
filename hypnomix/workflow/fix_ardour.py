@@ -10,6 +10,8 @@ Called by `fix` when the scan was of an .ardour session. In one pass, on the par
   mixer   a finding may carry a `mixer` edit: fader (dB), pan (-1..+1) and mute on a route
   mpe     the MPE glide fix: Discrete interpolation for a MIDI source's bend, channel pressure and CC 74 lists
           (all 16 channels, and per-note pressure where the clip has it), so values hold instead of gliding
+  colour  an approved colour proposal: a new switched-off track with HypnoMix Studio's own plug-ins and trimmed
+          regions for those bars (note `amount=0..1` scales it)
 
 Everything else (track names and order, vocal stacks, timing, sidechain, tuning) stays by hand for an Ardour session.
 
@@ -266,13 +268,50 @@ def run(sd, scan, src, out, set_items, dec, verify=True):
     log, failed, skipped = [], [], []
     backups = {}
     p = PJ.load(src)
-    done = apply_edits(p, set_items, dec, log, failed, skipped, backups=backups)
+    colour_items = [f for f in set_items if f.get("tool") == "colour"]
+    other_items = [f for f in set_items if f.get("tool") != "colour"]
+    done = apply_edits(p, other_items, dec, log, failed, skipped, backups=backups)
+    added_tracks = []
+    if colour_items:
+        from hypnomix.session import colour_ardour as CA
+        from hypnomix.session import colour as C
+        props, ids_want, tweaks, of = [], set(), {}, {}
+        for f in colour_items:
+            if not f.get("colour"):
+                skipped.append((f, "this colour finding has no proposal details (re-run colour --plan)"))
+                continue
+            c = dict(f["colour"])
+            cid = c.setdefault("id", f["id"])
+            of[cid] = f
+            c.setdefault("octave", "auto")
+            kv = _kv(dec, f)
+            if "amount" in kv:
+                try:
+                    amt = float(kv["amount"])
+                    if not (0.0 <= amt <= 1.0):
+                        raise ValueError("amount must be between 0 and 1")
+                    tweaks[cid] = {"amount": amt}
+                except ValueError as e:
+                    failed.append(f"{f['id']}: {e}")
+                    continue
+            props.append(c)
+            ids_want.add(cid)
+        if props:
+            added_tracks, cnotes = CA.apply_to_session(p, props, ids_want, tweaks)
+            for n in cnotes:
+                log.append(f"- {n}")
+            for pr in props:                    # only the proposals that really got a track count as written
+                if C.track_name(pr) in added_tracks:
+                    done.append(of[pr["id"]]["id"])
+                else:
+                    skipped.append((of[pr["id"]], "its part or its regions in those bars are no longer in the "
+                                                  "session (changed since the scan?)"))
     print(f"edits      {len(done)} of {len(set_items)} approved written")
     if not done:
         return None, log, failed, skipped
     has_timing = any(f["id"] in done and (f.get("edit") or {}).get("op") == "timing" for f in set_items)
     E.save(p, out)
-    errs = E.check(src, out, timing=has_timing, backups=bool(backups))
+    errs = E.check(src, out, timing=has_timing, backups=bool(backups), added_tracks=added_tracks)
     if errs:
         bad = out.with_name(out.stem + " (BROKEN, do not open).ardour")
         out.rename(bad)
@@ -286,7 +325,7 @@ def run(sd, scan, src, out, set_items, dec, verify=True):
         except Exception:
             pass
     print(f"check      structure OK; wrote {out}")
-    changes = E.diff(src, out, timing=has_timing)
+    changes = E.diff(src, out, timing=has_timing, added_tracks=added_tracks)
     log += ["### structure check: OK (same tracks, folders, regions, positions and lengths; nothing else differs)", "",
             "### what changed (the new session read back)", ""] + [f"- {c}" for c in changes] + [""]
     print("changed    read back from the new file:")

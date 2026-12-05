@@ -7,6 +7,8 @@ song unless you ask for it by number.
                                                              then `hypnomix fix DIR --approved`)
   hypnomix colour PROJECT --apply "PROJECT (colour).als|.rpp" --ids colour-1,colour-3
                                                              a NEW project: each chosen proposal on a new track
+  hypnomix colour SESSION --apply "Song (colour).ardour" --ids colour-1,colour-3
+                                                             a NEW snapshot in the same HypnoMix Studio session folder
 
 How it decides where colour would help (measured, not heard):
   1. The song is cut into sections on its own bar lines (the same method as `hypnomix sections`; or --block N bars).
@@ -46,8 +48,8 @@ Before / after: for each proposal, four bars of the part as it is, and the same 
 (A and B, level matched). The model is an approximation written for HypnoMix, not the DAW's device: it shows the
 direction, and only Live or REAPER plays the real thing.
 
-What is not here yet: HypnoMix Studio projects (.ardour) are not written yet (Live .als and REAPER .rpp are supported).
-Installed free plug-ins from `hypnomix plugins --save` are NAMED as alternatives to try;
+What is not here yet: it writes Live sets (.als), REAPER projects (.rpp) and HypnoMix Studio sessions (.ardour /
+session folders). Installed free plug-ins from `hypnomix plugins --save` are NAMED as alternatives to try;
 HypnoMix does not write a third-party plug-in into a project (their settings are not something it touches), so the chain
 itself uses stock effects only. A new instrument doubling a line (from `midi`) is not built yet.
 
@@ -791,9 +793,13 @@ def main():
     from hypnomix.core.paths import out_at
     from hypnomix.workflow import prefs as PF
     src = Path(a.als)
+    from hypnomix import project as PJ
+    if src.suffix.lower() == ".ardour" or PJ.ardour_session(src) is not None:
+        from hypnomix.session import colour_ardour as CA
+        return CA.run(src, a)
     ext = src.suffix.lower()
     if ext not in (".als", ".rpp"):
-        print("colour supports Live sets (.als) and REAPER projects (.rpp) only; other project types are not supported yet.",
+        print("colour supports Live sets (.als), REAPER projects (.rpp) and HypnoMix Studio sessions (.ardour) only; other project types are not supported yet.",
               file=sys.stderr)
         sys.exit(2)
     daw = "reaper" if ext == ".rpp" else "live"
