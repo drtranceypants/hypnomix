@@ -67,12 +67,18 @@
   const said = (p) => Promise.resolve(p).catch((e) => { HX.toast && HX.toast(e.message, 4000); render(); });
 
   /* Same thresholds as hypnomix/studio/soundcheck.py (24-bit recording: peaks around -12 to -6 dBFS). */
+  R.NO_SIGNAL_DB = -90;
   R.soundcheckAdvice = function (stats) {
     const peak = Number(stats.peak);
     const clips = Number(stats.clips || 0);
     const floor = stats.floor == null ? -90 : Number(stats.floor);
     const loud = stats.loud == null ? peak - 6 : Number(stats.loud);
     const lines = [];
+    /* silence (a meter floor of -120, or nothing at all) is no level to correct: say so instead of "turn up 110 dB" */
+    if (!isFinite(peak) || peak <= R.NO_SIGNAL_DB) {
+      return 'No signal: nothing reached this input. Check the cable, that the right input is chosen for this track, ' +
+        'and that the preamp gain (and phantom power for a condenser mic) is on, then play and check again.';
+    }
     if (clips > 0 || peak > -1) {
       const down = Math.max(6, Math.round(peak + 12));
       lines.push('TOO HOT: peaks at ' + peak.toFixed(1) + ' dBFS' + (clips ? ' (' + clips + ' clipped)' : '') +
@@ -101,7 +107,7 @@
     if (freeBytes == null || freeBytes < 0) return null;
     const ch = Math.max(1, armedCount || 1);
     const sr = sampleRate || (S.session && S.session.sampleRate) || 48000;
-    const bytesPerSec = ch * sr * 3; // 24-bit WAV = 3 bytes per sample
+    const bytesPerSec = ch * sr * 4; // takes are 32-bit float WAV (4 bytes per sample) until the engine applies Bit Depth
     return Math.floor(freeBytes / bytesPerSec);
   };
 
@@ -370,7 +376,8 @@
       cueCtl,
       h('button.btn', { type: 'button', onclick: () => R.clearAllClips() }, 'Clear clips'));
     const defaultsNote = h('div.rec-defaults', null,
-      'Recording defaults: non-layered · 24-bit broadcast WAV · large buffering · numbered tracks (your settings are unchanged)');
+      'Takes are recorded in the session\u2019s own file format (32-bit float WAV in a new session) with short edge fades. ' +
+      'File Type, Bit Depth and Create Fades in Settings are not applied by the engine yet.');
     wrap.append(clockBox, actions, defaultsNote);
     if (HX.bindToolbarOverflow) {
       HX.bindToolbarOverflow(clockControls, { keepFirst: 2, label: 'More' });
@@ -438,6 +445,7 @@
     S.session.tracks.forEach((t) => {
       const armBtn = h('button.tog.r' + (t.arm ? '.on' : ''), {
         type: 'button', 'aria-pressed': String(!!t.arm),
+        'aria-label': 'Arm ' + t.name + ' for recording', title: (t.arm ? 'Disarm ' : 'Arm ') + t.name,
         onclick: () => HX.edit({ trackId: t.id, param: 'arm' }, !t.arm, (t.arm ? 'Disarm ' : 'Arm ') + t.name),
       }, '●');
       const monSel = h('select.rec-mon', {

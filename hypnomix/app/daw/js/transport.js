@@ -5,7 +5,9 @@
   'use strict';
   const HX = window.HX, S = HX.S;
 
-  const T = (HX.T = { playing: false, rec: false, metro: false, punchIn: false, punchOut: false, anchorBeat: 0, anchorT: 0, stopBeat: 0, lastStop: 0, graceUntil: 0, trim: 0, speed: 1 });
+  /* batchd.js loads first and keeps click/count-in state on HX.T: extend that object, never replace it, or the toolbar,
+     the engine and Settings would each read a different count-in */
+  const T = (HX.T = Object.assign(HX.T || {}, { playing: false, rec: false, metro: false, punchIn: false, punchOut: false, anchorBeat: 0, anchorT: 0, stopBeat: 0, lastStop: 0, graceUntil: 0, trim: 0, speed: 1 }));
   /* after a command, the engine's next replies may still show the old state for a moment */
   const sent = () => { T.graceUntil = performance.now() + 600; if (HX.liveEngine) HX.liveEngine.kick(); };
 

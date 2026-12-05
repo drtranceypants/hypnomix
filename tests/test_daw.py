@@ -479,6 +479,29 @@ class Supervisor(unittest.TestCase):
         self.assertEqual((self.eng.state, self.eng.restarts), ("stopped", []))
 
 
+class NewSessionFolder(unittest.TestCase):
+    """New Set checks the folder before anything is asked or closed: a parent the engine cannot write in is refused."""
+    def test_a_folder_that_cannot_be_made_is_refused_before_the_engine_is_touched(self):
+        with tempfile.TemporaryDirectory() as td:
+            ro = Path(td) / "ro"
+            ro.mkdir()
+            ro.chmod(0o500)
+            try:
+                if os.access(ro, os.W_OK):
+                    self.skipTest("running as a user who can write anywhere")
+                with self.assertRaisesRegex(ValueError, "cannot make the session folder"):
+                    DW.Engine.check_new(str(ro / "deeper" / "x"), "ok")
+                with self.assertRaisesRegex(ValueError, "cannot make the session folder"):
+                    DW.Engine.check_new(str(ro), "ok")
+            finally:
+                ro.chmod(0o700)
+            f = Path(td) / "file.txt"
+            f.write_text("x", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "is not a folder"):
+                DW.Engine.check_new(str(f / "sub"), "ok")
+            self.assertEqual(DW.Engine.check_new(str(Path(td) / "new" / "deeper"), "ok")[1], "ok")
+
+
 class Isolation(unittest.TestCase):
     def test_an_engine_started_here_cannot_write_the_real_last_session(self):
         # Engine.start() keeps the open session in daw.json ("last"): the module's setUp has pointed HYPNOMIX_HOME at a

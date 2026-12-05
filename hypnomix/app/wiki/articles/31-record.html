@@ -7,16 +7,19 @@ teaser: Record a band or live show in HypnoMix Studio: set up tracks from your h
 <p>Open <b>Record</b> in the top bar of HypnoMix Studio (or press <code>⌘5</code>) when you are tracking a band or a live show. It puts the controls you need during a take on one screen without changing your existing session settings.</p>
 
 <h3>Set up from inputs</h3>
-<p>Click <b>Set up from inputs</b> to list your hardware inputs, tick the ones you want, and create one numbered audio track per input, already armed for recording. Each track row lets you toggle record arm and choose input monitoring (<b>Auto</b>, <b>In</b>, or <b>Disk</b>). Press <code>⌘,</code> to open <b>Studio Preferences</b> to configure your audio interface, buffer size, sample rate, headphone cue monitoring, and <b>Low-Latency Monitoring Mode</b> (temporarily bypassing high-latency mastering suites or lookahead limiters while tracking and monitoring).</p>
+<p>Click <b>Set up from inputs</b> to list your hardware inputs, tick the ones you want, and create one numbered audio track per input, already armed for recording. Each track row has a record-arm button (named for its track, for screen readers) and lets you choose input monitoring (<b>Auto</b>, <b>In</b>, or <b>Disk</b>). Press <code>⌘,</code> to open <b>Studio Preferences</b> to configure your audio interface, buffer size, sample rate, headphone cue monitoring, and <b>Low-Latency Monitoring Mode</b> (temporarily bypassing high-latency mastering suites or lookahead limiters while tracking and monitoring).</p>
 
 <h3>Big clock and disk time</h3>
-<p>The big clock switches between <b>Bars:Beats</b> and <b>Min:Sec</b> and can be resized (<b>S</b>, <b>M</b>, <b>L</b>, or by dragging its corner). While recording, it shows the elapsed record timer and the estimated recording time left on your disk from Disk care (based on 24-bit WAV across the armed tracks).</p>
+<p>The big clock switches between <b>Bars:Beats</b> and <b>Min:Sec</b> and can be resized (<b>S</b>, <b>M</b>, <b>L</b>, or by dragging its corner). While recording, it shows the elapsed record timer and the estimated recording time left on your disk from Disk care (based on 32-bit float WAV across the armed tracks, the format new sessions record in).</p>
 
 <h3>Meter bridge</h3>
 <p>Every armed track appears in one horizontal meter bridge with peak-hold readouts and a latching <b>CLIP</b> light. A clip light stays lit until you click it (or click <b>Clear clips</b>) so you never miss an overload during a take.</p>
 
 <h3>Soundcheck</h3>
-<p>Click <b>Check level</b> on any track while playing or singing the loudest part. HypnoMix Studio runs the same level rules as <code>hypnomix soundcheck</code> on the live input meter and gives plain gain advice (for example, how many dB to turn the preamp up or down, or if the noise floor is high).</p>
+<p>Click <b>Check level</b> on any track while playing or singing the loudest part. HypnoMix Studio runs the same level rules as <code>hypnomix soundcheck</code> on the live input meter and gives plain gain advice (for example, how many dB to turn the preamp up or down, or if the noise floor is high). When nothing reaches the input at all it says <b>No signal</b> and what to check (cable, input, preamp gain, phantom power), instead of a gain change.</p>
+
+<h3>Recording format</h3>
+<p>Takes are recorded in the session's own file format: 32-bit float WAV in a new session, with short de-click fades on each recorded clip. The <b>File Type</b>, <b>Bit Depth</b> and <b>Create Fades</b> choices in <b>Settings → Record &amp; Launch</b> are saved but not applied by the engine yet; their descriptions say so, and so does the note under the Record view's buttons. <b>Count-In</b> in Settings shows and sets the same count-in as the top bar.</p>
 
 <p>Setting up from inputs, the monitoring menus and the virtual soundcheck need an engine with input routing tools. With an engine that does not list them yet, those controls stay greyed out and their hover text says why; the clock, the timer, the meters and Check level still work.</p>
 

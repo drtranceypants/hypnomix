@@ -321,6 +321,23 @@ class ClickPersistenceAndTemplateBackend(unittest.TestCase):
 
 
 class Wiring(unittest.TestCase):
+    def test_transport_keeps_the_count_in_batchd_set_on_hx_t(self):
+        """batchd.js loads before transport.js: transport.js must extend HX.T, not replace it, or Settings → Count-In
+        reads a different object than the one the toolbar and the engine's state write (it showed Off at 1 bar)."""
+        html = (DAW / "index.html").read_text(encoding="utf-8")
+        self.assertLess(html.index("js/batchd.js"), html.index("js/transport.js"))
+        tr = (DAW / "js" / "transport.js").read_text(encoding="utf-8")
+        self.assertIn("HX.T = Object.assign(HX.T || {},", tr)
+        res = subprocess.run(["node", "-e", """
+            global.window = global; global.performance = { now: () => 0 };
+            global.HX = { T: { countInBars: 1, clickGainDb: -3 } };
+            const kept = HX.T;
+            try { eval(require('fs').readFileSync(process.argv[1], 'utf8')); } catch (e) {}
+            console.log(JSON.stringify({ same: HX.T === kept, ci: HX.T.countInBars, playing: HX.T.playing }));
+        """, str(DAW / "js" / "transport.js")], capture_output=True, text=True, encoding="utf-8")
+        out = json.loads(res.stdout.strip().splitlines()[-1])
+        self.assertEqual(out, {"same": True, "ci": 1, "playing": False})
+
     def test_hooks_and_hygiene(self):
         html = (DAW / "index.html").read_text(encoding="utf-8")
         scripts = re.findall(r'<script src="(js/[^"]+)"', html)

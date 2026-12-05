@@ -1916,7 +1916,17 @@ class Engine:
                 raise ValueError(f"{d / name} already exists: open it instead, or choose another name")
             if d.exists() and not d.is_dir():
                 raise ValueError(f"{d} is not a folder")
-        except (OSError, RuntimeError) as e:           # a folder name too long for the disk, a home that cannot be found
+            # the engine makes the missing folders: the nearest one that exists must be a folder it can write in, or it
+            # fails only after the open session was closed
+            near = d
+            while not near.exists() and near.parent != near:
+                near = near.parent
+            if not near.is_dir():
+                raise ValueError(f"{near} is not a folder")
+            if not os.access(near, os.W_OK | os.X_OK):
+                raise ValueError(f"cannot make the session folder in {near} (no permission to write there): "
+                                 "choose another folder")
+        except (OSError, RuntimeError) as e:          # a folder name too long for the disk, a home that cannot be found
             raise ValueError(f"not a usable folder ({getattr(e, 'strerror', None) or e})") from None
         return str(d), name
 

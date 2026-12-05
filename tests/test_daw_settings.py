@@ -670,6 +670,26 @@ class TestDawSettings(unittest.TestCase):
         self.assertTrue(res["searchHasEmpty"])
         self.assertEqual(res["afterClearTitle"], "Library & File / Folder")
 
+    def test_record_count_in_shows_what_the_toolbar_and_engine_use(self) -> None:
+        res = _run_node(
+            _HARNESS.replace("__JS_DIR__", json.dumps(str(JS_DIR)))
+            + r"""
+            (async () => {
+              HX.T = { countInBars: 1 };                 /* toolbar/engine say 1 bar; the stored setting is still '0' */
+              HX.settings.open();
+              await new Promise((r) => setTimeout(r, 10));
+              HX.settings.setTab('record');
+              await new Promise((r) => setTimeout(r, 5));
+              const segs = HX.$('#settingsOverlay').querySelectorAll('[aria-label=Count-In]');
+              const on = segs.length ? segs[0].querySelectorAll('.on').map((b) => b.textContent) : [];
+              HX.settings.close();
+              console.log(JSON.stringify({ n: segs.length, on }));
+            })();
+            """
+        )
+        self.assertEqual(res["n"], 1)
+        self.assertEqual(res["on"], ["1 Bar"])
+
     def test_css_structure_and_max_zoom_safety(self) -> None:
         css = (CSS_DIR / "settings.css").read_text(encoding="utf-8")
         required_selectors = [
