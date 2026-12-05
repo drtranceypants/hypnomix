@@ -550,6 +550,35 @@ def applied_ids(log):
     return sorted(out)
 
 
+def _carry_live_review_to_snapshot(srv, src_dir, out_session):
+    """Copy live-applied.json and the review (findings, decisions, A/B tracks, scan, daw-session) to the new
+    snapshot's scan folder, so after opening the snapshot the person can still move a live fix's strength or Undo
+    it. findings.json's "set" and daw-session.json's "session" point at the new snapshot. Does nothing when no fix
+    was applied live, or when both sessions share one scan folder. Never fails the Apply."""
+    import shutil
+    from hypnomix.core import atomic
+    try:
+        src_dir, out_session = Path(src_dir), Path(out_session)
+        live_state = load_live_applied(src_dir)
+        if not live_state:
+            return
+        dst_dir = scan_folder(srv, out_session)
+        if dst_dir.resolve() == src_dir.resolve():
+            return
+        dst_dir.mkdir(parents=True, exist_ok=True)
+        for fn in ("decisions.json", "ab_tracks.json", "scan.json"):
+            sp = src_dir / fn
+            if sp.is_file():
+                shutil.copy2(sp, dst_dir / fn)
+        save_live_applied(dst_dir, live_state)
+        for fn, key in (("findings.json", "set"), ("daw-session.json", "session")):
+            raw = atomic.load_json(src_dir / fn, None, warn=False)
+            if isinstance(raw, dict):
+                atomic.write_json(dst_dir / fn, dict(raw, **{key: str(out_session)}))
+    except Exception:
+        pass
+
+
 def live_applied_path(d):
     return Path(d) / "live-applied.json"
 
@@ -1094,7 +1123,8 @@ def handle_post(srv, path, body):
                 return 200, {}
             names = _grid(data.get("set"))[2] if data.get("set") else None
             h_kind, h_text = handling(f, names=names)
-            if decision == "approve" and h_kind in ("blocked", "question", "info"):
+            # a question is approved only with its answer (the chosen note or scale) in the note
+            if decision == "approve" and (h_kind in ("blocked", "info") or (h_kind == "question" and not note.strip())):
                 raise ValueError(h_text)
         return 200, srv.record_one(d, fid, decision, note[:2000], amount=amt, by=by, via="DAW view")
     if path == "/api/dawreview/decide_batch":
@@ -1159,7 +1189,8 @@ def handle_post(srv, path, body):
                         changed = True
                     updated_ids.append(fid)
                     continue
-                if dec_v == "approve" and handling(f, names=names)[0] in ("blocked", "question", "info"):
+                hk_b = handling(f, names=names)[0]
+                if dec_v == "approve" and (hk_b in ("blocked", "info") or (hk_b == "question" and not note.strip())):
                     skipped_ids.append(fid)
                     continue
                 old = dec.get(fid) if isinstance(dec.get(fid), dict) else {}
@@ -1293,6 +1324,7 @@ def handle_post(srv, path, body):
                     ] + [f"- {fid}: live-applied fix saved into snapshot {out.name}" for fid in done_ids] + [""]
                     prev_log = fl.read_text(encoding="utf-8") if fl.exists() else ""
                     atomic.write_text(fl, prev_log + "\n".join(log_entry))
+                    _carry_live_review_to_snapshot(srv, d, out)
                     srv.JOB["log"].append(f"check      structure OK; wrote {out.name} ({len(done_ids)} live fix(es) saved)")
 
                 if remaining_ids:
@@ -1303,6 +1335,8 @@ def handle_post(srv, path, body):
                     def _ensure_snapshot_written():
                         if not out.is_file():
                             _write_live_snapshot()
+                        else:
+                            _carry_live_review_to_snapshot(srv, d, out)
 
                     if approved_live_ids:
                         _flush_live_session()

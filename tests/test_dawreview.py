@@ -180,6 +180,42 @@ class Routes(unittest.TestCase):
         post("/api/dawreview/ab", dict(id="clips-1"))
         self.assertEqual(self.runs[-1][1][0][1], ["ab", str(d), "--ids", "clips-1"])
 
+    def test_a_key_question_is_approved_only_with_its_answer(self):
+        d = self._scan()
+        fj = json.loads((d / "findings.json").read_text(encoding="utf-8"))
+        fj["findings"].append(dict(id="key-1", tool="key", kind="key-question", severity="low", track="",
+                                   where="bars 17-24", applies="answer", problem="F or F#?", fix="choose"))
+        (d / "findings.json").write_text(json.dumps(fj), encoding="utf-8")
+        post = lambda path, body: DR.handle_post(SV, path, dict(body, dir=str(d)))[1]
+        with self.assertRaises(ValueError):           # no answer given: nothing to approve
+            post("/api/dawreview/decide", dict(id="key-1", decision="approve"))
+        with self.assertRaises(ValueError):
+            post("/api/dawreview/decide", dict(id="key-1", decision="approve", note="   "))
+        post("/api/dawreview/decide", dict(id="key-1", decision="approve", note="F#"))
+        dec = json.loads((d / "decisions.json").read_text(encoding="utf-8"))
+        self.assertEqual((dec["key-1"]["decision"], dec["key-1"]["note"]), ("approve", "F#"))
+        r = post("/api/dawreview/decide_batch", dict(items=[dict(id="key-1", decision="approve")]))
+        self.assertIn("key-1", json.dumps(r))      # skipped without an answer in the batch
+        with self.assertRaises(ValueError):           # tuning stays blocked, answer or not
+            post("/api/dawreview/decide", dict(id="tune-Vocals", decision="approve", note="F#"))
+
+    def test_live_fixes_follow_the_new_snapshot(self):
+        d = self._scan()
+        out = self.sess.parent / "Song (HypnoMix).ardour"
+        (d / "decisions.json").write_text(json.dumps({"clips-1": {"decision": "approve"}}), encoding="utf-8")
+        (d / "daw-session.json").write_text(json.dumps(dict(session=str(self.sess), when=1)), encoding="utf-8")
+        DR._carry_live_review_to_snapshot(SV, d, out)                 # nothing applied live: nothing carried
+        dst = DR.scan_folder(SV, out)
+        self.assertFalse(dst.exists())
+        DR.save_live_applied(d, {"clips-1": {"strength": 60, "summary": "dip"}})
+        DR._carry_live_review_to_snapshot(SV, d, out)
+        self.assertEqual(DR.load_live_applied(dst)["clips-1"]["strength"], 60)
+        self.assertEqual(json.loads((dst / "decisions.json").read_text(encoding="utf-8"))["clips-1"]["decision"], "approve")
+        self.assertEqual(json.loads((dst / "findings.json").read_text(encoding="utf-8"))["set"], str(out))
+        self.assertEqual(json.loads((dst / "daw-session.json").read_text(encoding="utf-8"))["session"], str(out))
+        self.assertEqual(json.loads((d / "findings.json").read_text(encoding="utf-8"))["set"], str(self.sess))
+        DR._carry_live_review_to_snapshot(SV, d, self.sess)          # same scan folder: left alone, no error
+
 
 class SnapshotWrite(unittest.TestCase):
     """Apply writes its new snapshot whole or not at all (a cut-off .ardour in the session folder would be listed by the
