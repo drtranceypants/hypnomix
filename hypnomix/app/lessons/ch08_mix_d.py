@@ -74,7 +74,7 @@ STEPS = [
            "reaper": ["Show the master track (View menu → Master track), click its **FX** button and add **ReaComp**.",
                       "Ratio 2:1, threshold until the loudest moments show 1-2 dB of reduction on the meter on ReaComp's right.",
                       "Match the level with its output so the mix is as loud on and bypassed (the tick box beside its name in the FX chain list); no ReaLimit on it yet."],
-           "ardour": ["In the Mixer (Alt+M), find the **Master** strip's plug-in box and add **ACE Compressor**; ratio 2:1, threshold for 1-2 dB of reduction."]},
+           "ardour": ["In the Mixer (Control+M), find the **Master** strip's plug-in box and add **ACE Compressor**; ratio 2:1, threshold for 1-2 dB of reduction."]},
       listen="Switch the bus compressor in and out with the makeup gain set so the loudness is the same. It should feel a bit more "
              "together, not louder or squashed. If you can't hear a difference, leave it out.",
       mistakes=["Leaving a limiter on the master 'to hear how it will sound': you will mix too hot and the file you hand over is already limited. Take it off before you bounce.",
