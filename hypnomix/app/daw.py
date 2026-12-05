@@ -4019,11 +4019,12 @@ AUDIO_SWAP_TOOL = "audio_set_device"
 
 
 def audio_live_swap(audio_cfg):
-    """Switch the running engine's audio devices, sample rate and buffer without a restart (engine 0.5.0+:
+    """Switch the running engine's audio devices, sample rate and buffer without a restart (engines that list
     audio_set_device {output_device, input_device, sample_rate, buffer_size}). Only for an engine this app started
     (never an attached window). The output is resolved as at start: "Default" is the Mac's default output, and a
-    Bluetooth one goes through the CoreAudio bridge; "Default"/"None" input is "None". Returns (swapped, error,
-    missing): missing True when the engine has no such tool (the caller restarts instead, or says so)."""
+    Bluetooth one goes through the CoreAudio bridge; "Default"/"None" input is "None" where the backend lists it.
+    Returns (swapped, error, missing): missing True when the engine has no such tool, or cannot make this change live
+    (the caller restarts instead, or says so)."""
     if not (ENGINE.mode == "engine" and ENGINE.state == "running" and ENGINE.connected()):
         return False, "", True
     try:
@@ -4045,7 +4046,23 @@ def audio_live_swap(audio_cfg):
                 pass
         args["output_device"] = out_dev
     in_dev = str(cfg.get("input_device") or "").strip()
-    args["input_device"] = "None" if in_dev.lower() in ("", "default", "none") else in_dev
+    if in_dev.lower() not in ("", "default", "none"):
+        args["input_device"] = in_dev
+    else:
+        # "no input": the engine's schema says 'None', but a backend that does not list it refuses it (the dummy
+        # backend does), so ask first: listed -> 'None'; not listed and no input open -> leave the input alone;
+        # not listed while an input is open -> it cannot be closed live, so the caller restarts instead
+        cur = None
+        try:
+            got = ENGINE.call("tools/call", {"name": "audio_get_device", "arguments": {}}, timeout=8) or {}
+            cur = json.loads(_tool_text(got) or "null") if not got.get("isError") else None
+        except Exception:
+            cur = None
+        ins = cur.get("inputDevices") if isinstance(cur, dict) else None
+        if not isinstance(ins, list) or "None" in ins:
+            args["input_device"] = "None"
+        elif str(cur.get("inputDevice") or "").strip():
+            return False, "the open input cannot be closed while the engine runs", True
     try:
         if cfg.get("sample_rate"):
             args["sample_rate"] = int(cfg["sample_rate"])
@@ -4235,8 +4252,11 @@ def handle_post(path, body):
         if body.get("live_swap") is True and isinstance(patch.get("audio"), dict):
             swapped_live, engine_error, missing = audio_live_swap(daw_audio.load_studio_settings().get("audio", {}))
             if missing and body.get("restart") is not True:
-                engine_error = ("this engine cannot switch the audio device while it runs (it has no audio_set_device): "
-                                "use Apply & Restart Engine")
+                engine_error = ((engine_error + ": use Apply & Restart Engine") if engine_error else
+                                ("this engine cannot switch the audio device while it runs (it has no audio_set_device): "
+                                 "use Apply & Restart Engine"))
+            elif missing:
+                engine_error = ""                      # the restart asked for makes the change
             elif not missing:
                 body = dict(body, restart=False)       # switched (or the engine refused the device): never restart as well
         if body.get("restart") is True and ENGINE.state in ("running", "failed"):

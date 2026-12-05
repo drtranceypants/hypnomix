@@ -96,7 +96,7 @@
   ];
 
   /* the driver always needs a restart; devices, sample rate and buffer switch live when the engine can
-     (audio_set_device, engine 0.5.0+), and need a restart with an older engine */
+     (when the engine lists audio_set_device), and need a restart with an engine without it */
   const LIVE_SWAP_AUDIO_KEYS = ['input_device', 'output_device', 'sample_rate', 'buffer_size'];
   const canSwapLive = () => !!(HX.mcp && HX.mcp.connected && typeof HX.mcp.has === 'function' && HX.mcp.has('audio_set_device'));
   const restartAudioKeys = () => (canSwapLive() ? ['backend'] : ['backend'].concat(LIVE_SWAP_AUDIO_KEYS));
@@ -1058,7 +1058,7 @@
         makeRow({
           tabLabel: 'Audio', sectionTitle: 'Audio Device',
           title: 'Audio Output Device',
-          desc: 'Primary main stereo monitor output (switches at once, without a restart, on engine 0.5.0 or newer)',
+          desc: 'Primary main stereo monitor output (switches at once, without a restart, when the engine can)',
           keywords: 'speakers interface output device',
           control: makeSelect('stOutputDev', outputOpts, a.output_device, 'Audio Output Device', (v) => {
             setAudioDraft('output_device', v, false);

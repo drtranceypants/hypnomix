@@ -681,10 +681,12 @@ class TestDawPyAudioWiring(unittest.TestCase):
             mode, state, backend, notice = "engine", "running", "CoreAudio", 'Output device "X" is not available, so HypnoMix automatically switched to "Y".'
             _device_fallback_tried, _override_output_device, _override_input_device = True, "Y", None
             lock = __import__("threading").RLock()
-            def __init__(self, tools): self._tools, self.calls, self.restarts = tools, [], 0
+            def __init__(self, tools, dev=None): self._tools, self.calls, self.restarts, self.dev = tools, [], 0, dev
             def connected(self): return True
             def tools(self): return [{"name": n} for n in self._tools]
             def call(self, method, params, timeout=8.0):
+                if params["name"] == "audio_get_device":
+                    return {"content": [{"type": "text", "text": json.dumps(self.dev) if self.dev else "?"}]}
                 self.calls.append(params)
                 return {"content": [{"type": "text", "text": "ok"}]}
             def unsaved(self): return True
@@ -709,7 +711,25 @@ class TestDawPyAudioWiring(unittest.TestCase):
             self.assertEqual(eng.notice, "")
             self.assertEqual(eng.restarts, 0)                   # unsaved work: never restarted for a device change
 
-            old = Eng([])                                       # engine 0.4.0: no audio_set_device
+            # the dummy backend refuses input 'None' (it lists only its own inputs): with no input open it is left out
+            dummy = Eng(["audio_set_device", "audio_get_device"], {"inputDevice": "", "inputDevices": ["Silence", "Sine Wave"]})
+            with mock.patch.object(DW, "ENGINE", dummy):
+                code, res = DW.handle_post("/api/daw/audio", {"audio": {"output_device": "Silence", "input_device": "None"}, "live_swap": True})
+            self.assertTrue(res["swapped_live"])
+            self.assertNotIn("input_device", dummy.calls[0]["arguments"])
+            self.assertEqual(dummy.calls[0]["arguments"]["output_device"], "Silence")
+            listed = Eng(["audio_set_device", "audio_get_device"], {"inputDevice": "Mic", "inputDevices": ["Mic", "None"]})
+            with mock.patch.object(DW, "ENGINE", listed):
+                DW.handle_post("/api/daw/audio", {"audio": {"output_device": "Silence", "input_device": "None"}, "live_swap": True})
+            self.assertEqual(listed.calls[0]["arguments"]["input_device"], "None")
+            stuck = Eng(["audio_set_device", "audio_get_device"], {"inputDevice": "Mic", "inputDevices": ["Mic"]})
+            with mock.patch.object(DW, "ENGINE", stuck):        # an open input that cannot be closed live: restart instead
+                code, res = DW.handle_post("/api/daw/audio", {"audio": {"output_device": "Silence", "input_device": "None"}, "live_swap": True})
+            self.assertFalse(res["swapped_live"])
+            self.assertEqual(res["engine_error"], "the open input cannot be closed while the engine runs: use Apply & Restart Engine")
+            self.assertEqual(stuck.calls, [])
+
+            old = Eng([])                                       # an engine without audio_set_device
             with mock.patch.object(DW, "ENGINE", old):
                 code, res = DW.handle_post("/api/daw/audio", {"audio": {"buffer_size": 512}, "live_swap": True})
             self.assertEqual(code, 200)
