@@ -1,0 +1,41 @@
+{
+ "about": "One-bar rhythm cells written by hand for hypnomix part. Each hit is [step, length], in sixteenths of a four-beat bar (step 0 is beat 1, step 4 is beat 2, step 8 is beat 3, step 12 is beat 4). A bar of another length takes the steps that fit it and, when longer, repeats the cell. In a triplet bar the steps are moved to the nearest triplet position. Plain data made by the hypnomix authors; nothing here comes from a recording or from anyone else's pattern collection.",
+ "version": 1,
+ "bass": [
+  {"id": "whole", "desc": "one long note a bar", "hits": [[0, 16]]},
+  {"id": "halves", "desc": "a note on beats 1 and 3", "hits": [[0, 8], [8, 8]]},
+  {"id": "hold-and-lift", "desc": "a long note, a short one into the next bar", "hits": [[0, 12], [12, 4]]},
+  {"id": "dotted-push", "desc": "three notes spaced a beat and a half, a beat and a half, a beat", "hits": [[0, 6], [6, 6], [12, 4]]},
+  {"id": "quarters", "desc": "a note on every beat", "hits": [[0, 4], [4, 4], [8, 4], [12, 4]]},
+  {"id": "pickup", "desc": "a held note and a quick pick-up to the next bar", "hits": [[0, 10], [10, 2], [12, 4]]},
+  {"id": "off-beat-lean", "desc": "beats 1 and 3, and the 'and' of 2 and of 4", "hits": [[0, 6], [6, 2], [8, 6], [14, 2]]},
+  {"id": "eighths", "desc": "steady eighth notes", "hits": [[0, 2], [2, 2], [4, 2], [6, 2], [8, 2], [10, 2], [12, 2], [14, 2]]},
+  {"id": "syncopated-run", "desc": "a restless pattern with sixteenths", "hits": [[0, 3], [3, 3], [6, 2], [8, 3], [11, 2], [14, 2]]}
+ ],
+ "comp": [
+  {"id": "bar-hold", "desc": "one chord held the whole bar", "hits": [[0, 16]]},
+  {"id": "two-holds", "desc": "a chord on beats 1 and 3", "hits": [[0, 8], [8, 8]]},
+  {"id": "backbeat", "desc": "short chords on beats 2 and 4", "hits": [[4, 3], [12, 3]]},
+  {"id": "late-lift", "desc": "a chord on the 'and' of 2 and a quick one on the 'and' of 4", "hits": [[6, 4], [14, 2]]},
+  {"id": "push-and-hold", "desc": "a chord on beat 1, then one pushed in before beat 4", "hits": [[0, 4], [10, 6]]},
+  {"id": "dotted-push", "desc": "chords a beat and a half, a beat and a half, a beat apart", "hits": [[0, 5], [6, 3], [10, 5]]},
+  {"id": "quarters", "desc": "a short chord on every beat", "hits": [[0, 3], [4, 3], [8, 3], [12, 3]]},
+  {"id": "off-beats", "desc": "short chords on every 'and'", "hits": [[2, 2], [6, 2], [10, 2], [14, 2]]},
+  {"id": "stab-and-answer", "desc": "a chord on beat 1, the 'and' of 2, and beat 4", "hits": [[0, 4], [6, 3], [12, 3]]},
+  {"id": "eighth-chops", "desc": "short chords on every eighth", "hits": [[0, 2], [2, 2], [4, 2], [6, 2], [8, 2], [10, 2], [12, 2], [14, 2]]},
+  {"id": "syncopated-sixteenths", "desc": "chords on sixteenths that lean off the beat", "hits": [[0, 2], [3, 2], [6, 2], [10, 2], [12, 2], [15, 1]]}
+ ],
+ "melody": [
+  {"id": "two-long", "desc": "two long notes", "hits": [[0, 8], [8, 8]]},
+  {"id": "held-then-step", "desc": "a long note and a shorter one that follows it", "hits": [[0, 10], [10, 6]]},
+  {"id": "sparse-two", "desc": "a dotted note, then a note on beat 3", "hits": [[0, 6], [8, 8]]},
+  {"id": "off-beat-entry", "desc": "an entry on the 'and' of 1, then beats 3 and 4", "hits": [[2, 6], [8, 4], [12, 4]]},
+  {"id": "quarter-run", "desc": "four quarter notes", "hits": [[0, 4], [4, 4], [8, 4], [12, 4]]},
+  {"id": "answering-call", "desc": "a quarter, two eighths, then a long note", "hits": [[0, 4], [4, 2], [6, 2], [8, 8]]},
+  {"id": "dotted-lilt", "desc": "a lilting dotted rhythm", "hits": [[0, 6], [6, 2], [8, 6], [14, 2]]},
+  {"id": "pickup-and-land", "desc": "a quick entry that lands on the half bar", "hits": [[2, 2], [4, 6], [10, 2], [12, 4]]},
+  {"id": "eighth-run", "desc": "eighths that settle on beat 4", "hits": [[0, 2], [2, 2], [4, 4], [8, 2], [10, 2], [12, 4]]},
+  {"id": "three-three-four", "desc": "a three, three, four feel", "hits": [[0, 3], [3, 3], [6, 4], [10, 2], [12, 4]]},
+  {"id": "busy-tail", "desc": "quarters, then sixteenths into the next bar", "hits": [[0, 4], [4, 4], [8, 2], [10, 2], [12, 1], [13, 1], [14, 2]]}
+ ]
+}

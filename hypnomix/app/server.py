@@ -2384,6 +2384,11 @@ def make_handler(port):
                     r = SU.handle_get(u.path, q)
                     if r:
                         return self.send(*r)
+                if u.path == "/create.js" or u.path.startswith("/api/create/"):   # the Create tab (hypnomix/app/create_api.py)
+                    from hypnomix.app import create_api as CA
+                    r = CA.handle_get(u.path, q, self.headers)
+                    if r:
+                        return self.send(*r)
                 if u.path == "/teacher.js" or u.path.startswith("/api/teach/"):   # the Teacher tab (teacher mode)
                     from hypnomix.app import teacher as TE
                     r = TE.handle_get(u.path, q)
@@ -2632,6 +2637,11 @@ def make_handler(port):
                 if u.path.startswith("/api/update/"):      # check now, download (checksum-verified), install
                     from hypnomix.app import update as UP
                     r = UP.handle_post(u.path, body)
+                    if r:
+                        return self.send(*r)
+                if u.path.startswith("/api/create/"):      # the Create tab: songs, parts, takes, keep, land (needs the page's token)
+                    from hypnomix.app import create_api as CA
+                    r = CA.handle_post(u.path, body)
                     if r:
                         return self.send(*r)
                 if u.path.startswith("/api/teach/"):       # the Teacher tab: progress, and hands-on steps (with an OK)

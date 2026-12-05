@@ -121,6 +121,26 @@ GROUPS = [
         ("handoff", "hypnomix.workflow.handoff", "turn the by-hand list into your DAW's own words: HANDOFF.md checklist by position, plus markers (a new set with locators, a new REAPER project with markers, or a MIDI marker file and CSV)"),
         ("watch", "hypnomix.workflow.watch", "watch a set or project while you work: a quick incremental scan on every save (read-only)"),
     ]),
+    ("Create: new parts, textures and effects from your own song", [
+        ("chords", "hypnomix.create.chords", "read the chords of a song bar by bar from its recording or session, each with how sure it is: the first page of a lead sheet"),
+        ("feel", "hypnomix.create.feel", "measure how your own players sit against the grid (per instrument and slot, swing, velocity habits) from the recording"),
+        ("humanise", "hypnomix.create.humanise", "give a part made by rule the feel measured from your own song: gentle timing and velocity habits, never quantising your parts"),
+        ("leadsheet", "hypnomix.create.leadsheet", "the song on one page (bars, tempo map, key, chords, sections, feel, drum hits, vocal gaps): read from a recording or made from a few typed lines, corrected by you"),
+        ("drums", "hypnomix.create.drums", "a drum part that fits the song's grid, feel and sections, as editable MIDI takes to choose from"),
+        ("part", "hypnomix.create.part", "a bass, chord, pad or melody part that follows the song's chords and keys, as editable MIDI takes to choose from"),
+        ("hear", "hypnomix.create.hear", "audition a part as a labelled sketch over your own mix, level-matched, with a click and a bar-by-bar chart"),
+        ("land", "hypnomix.create.land", "place a chosen take into a NEW copy of your session as a switched-off track, or as plain files; report first, never in place"),
+        ("loopbox", "hypnomix.create.loopbox", "a local box of loops from your own folders and your own song: find, audition and fit them to the song's tempo and key"),
+        ("chop", "hypnomix.create.chop", "re-cut a recording on its own hits into a new arrangement that keeps the song's skeleton"),
+        ("granulate", "hypnomix.create.granulate", "turn a recording into clouds of tiny grains for texture, with controls for size, density, pitch and spread"),
+        ("sampler", "hypnomix.create.sampler", "play slices of your own audio as notes: a MIDI part plus a rendered take"),
+        ("reverb", "hypnomix.create.reverb", "a reverb made by hypnomix, rendered offline: rooms, plates and halls, level-matched and true-peak safe"),
+        ("echo", "hypnomix.create.echo", "a feedback delay with darker, moving repeats, in time with the song's tempo map"),
+        ("degrade", "hypnomix.create.degrade", "worn-tape and lo-fi wear for a part: wobble, noise, dropouts, lost highs and bit depth, level-matched"),
+        ("stack", "hypnomix.create.stack", "a choir that follows the chords: harmonies built from a vocal at the song's chord tones, vowel colour kept"),
+        ("pulse", "hypnomix.create.pulse", "a rhythmic gate or pulse that follows the song's own drum hits"),
+        ("recipe", "hypnomix.create.recipe", "run several Create steps in order as one named recipe; report first, new files only"),
+    ]),
     ("App: no terminal, no AI needed", [
         ("app", "hypnomix.app.server", "the first pass in a window: choose a song, hear each fix, approve, apply (this computer only)"),
         ("device", "hypnomix.app.device", "make the Max for Live device: review from inside Live, and jump Live to each finding"),
@@ -327,6 +347,15 @@ def _main(argv=None):
             rc = mod.main()
             if isinstance(rc, int) and not isinstance(rc, bool) and rc != 0:
                 sys.exit(rc)
+        except SystemExit as e:
+            # a Create command that fails with --json still prints one JSON document (its one plain sentence is "error")
+            if "--json" in rest and COMMANDS[cmd][0].startswith("hypnomix.create."):
+                from hypnomix.create import CreateError
+                if isinstance(e, CreateError):
+                    import json
+                    print(json.dumps({"command": f"hypnomix {cmd}", "ok": False, "error": str(e)}, indent=1))
+                    sys.exit(1)
+            raise
         except Exception as e:                # Live not answering, or its script missing a piece: say so plainly
             if type(e).__name__ != "LiveError":
                 raise

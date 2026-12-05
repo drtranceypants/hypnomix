@@ -54,10 +54,10 @@ def all_steps():
 
 
 class Structure(unittest.TestCase):
-    def test_thirteen_chapters_in_the_planned_order(self):
+    def test_fourteen_chapters_in_the_planned_order(self):
         self.assertEqual([c["id"] for c in T.CHAPTERS],
                          ["sound", "digital", "gear", "words", "song", "record", "editing", "mix", "master", "release",
-                          "trouble", "cheats", "hypnomix"])
+                          "trouble", "cheats", "hypnomix", "create"])
 
     def test_ids_are_unique(self):
         ids = [s["id"] for _, s in all_steps()]

@@ -1,0 +1,40 @@
+<!--
+title: Make clean audio sound worn
+sub: degrade · wobble, hiss, dropouts, lost highs and bit depth, level-matched, into new files
+group: Create
+teaser: degrade makes a clean part sound worn, offline and by rule: a little saturation, pitch wobble, a dull top end, hiss and dropouts, or crackle, a thin radio band, low bit depth, or the old trick of slowing a take, wearing it and bringing it back to pitch. Every stage has its own switch and numbers, one amount knob scales them all, and the result keeps the source's length and loudness.
+-->
+<div class="prose paper">
+      <p>Clean digital audio is sometimes too clean for a song. <code>degrade</code> takes one audio file (a part, a stem, a whole mix) and makes a worn copy of it, with fine controls and starting points named by what they do. Nothing is downloaded or modelled: every sound it adds is made by a small rule inside HypnoMix, and the same seed gives the same file, byte for byte.</p>
+    </div>
+    <div class="term" data-label="degrade"><pre><span class="p">$</span> hypnomix degrade guitar.wav                                      # print what it would do, write nothing
+<span class="p">$</span> hypnomix degrade guitar.wav --preset blown-tape --out worn      # worn/degrade-1/guitar-degraded-take1.wav
+<span class="p">$</span> hypnomix degrade mix.wav --preset slowed-print --slow-cents 40 --out worn
+<span class="p">$</span> hypnomix degrade vox.wav --wow-cents 14 --no-dropouts --hiss-db -48 --amount 0.6 --wet 0.8 --out worn</pre></div>
+    <p class="lead">Six starting points, named by what they do. A preset only fills the options you left alone.</p>
+    <ul>
+      <li><b>worn-cassette</b> (also the default): a little saturation, slow wobble, a dull top end, hiss and now and then a short dropout.</li>
+      <li><b>blown-tape</b>: hard saturation, pumping, a heavy wobble, a dark top end, many dropouts, a narrower image.</li>
+      <li><b>dusty-record</b>: a slow warp at the speed of a 33 rpm record, a soft top end, surface hiss and a steady crackle of clicks.</li>
+      <li><b>thin-radio</b>: a narrow band with a honk, some push, a little hiss, in mono.</li>
+      <li><b>crushed-low-bit</b>: 8 bits at a low sample rate with the aliasing left in.</li>
+      <li><b>slowed-print</b>: slow the audio by 25 cents, wear it lightly, and return it to pitch.</li>
+    </ul>
+    <p class="lead">The stages, in signal-flow order. Each has a switch (<code>--no-wobble</code>, <code>--no-hiss</code>, ...) and a few numbers.</p>
+    <ul>
+      <li><b>print</b>: <code>--slow-cents</code> (or <code>--slow-percent</code>) slows the audio, wears it at that slower speed, then returns it to pitch and to its own length. The wear that was added while it was slow comes back a little higher, as it does on a real machine. <code>--keep-slow</code> leaves it lower in pitch and longer, and the report says the new length. <code>--keep-length</code> leaves it lower in pitch but stretches it back to the original length (Rubber Band if it is installed).</li>
+      <li><b>pump</b>: compression pumping. The loudest parts push the level down by <code>--pump-db</code> and it swells back over <code>--pump-release-ms</code>.</li>
+      <li><b>saturation</b>: a soft tape-style curve, <code>--drive</code> 0 to 1, run at twice the sample rate so its harmonics do not fold back as aliasing.</li>
+      <li><b>wobble</b>: wow (slow, <code>--wow-cents</code> at <code>--wow-hz</code>) and flutter (fast, <code>--flutter-cents</code> at <code>--flutter-hz</code>) from a moving fractional delay. The wobble is a few steady sine components with seeded phases, centred so the timing goes earlier as often as later; the report says by how many milliseconds at most. There is no random drift in it, so a part never wanders off the beat.</li>
+      <li><b>tone</b>: the top end rolls off at 12 dB per octave from <code>--hf-loss-hz</code> (3 dB down there), a head bump (<code>--head-bump-db</code> at <code>--bump-hz</code>) and a low cut.</li>
+      <li><b>band-limit</b>: a steep band, <code>--band-low-hz</code> to <code>--band-high-hz</code>, with an optional mid honk.</li>
+      <li><b>dropouts</b>: random short level dips with a duller tone inside: <code>--dropout-rate</code> a minute, <code>--dropout-ms</code> long, <code>--dropout-db</code> deep. They are random on purpose; a dropout on the grid sounds programmed. They never overlap.</li>
+      <li><b>crush</b>: bit depth (<code>--crush-bits</code>) and sample-rate reduction (<code>--crush-rate-hz</code>) with the aliasing left in. With <code>--crush-smooth</code> the audio is band-limited first and the bits are dithered, so the damage is softness and a steady noise instead. <code>--crush-jitter</code> wobbles the sample clock.</li>
+      <li><b>narrow</b>: a narrower stereo image, <code>--width</code> 1 untouched, 0 mono.</li>
+      <li><b>hiss, hum, crackle</b>: beds made by HypnoMix and added after the stages above. Hiss is set by its RMS level in dBFS (<code>--hiss-db</code>), hum by its mains frequency and level, crackle by clicks a second and the peak of a typical click.</li>
+    </ul>
+    <p><b>One knob for all of it.</b> <code>--amount</code> from 0 to 1 scales every stage together: wobble depth, drive, dropout rate and depth, how far the top end is cut, how far the bits fall, the level of each bed, how long the print is. 0 changes nothing, 1 is the numbers as written. <code>--wet</code> blends the worn result with the untouched source, a parallel blend. The beds count as part of the worn result, so <code>--wet</code> lowers them too: <code>--hiss-db -50</code> with <code>--wet 0.5</code> puts the hiss at -56 dBFS in the file, and the report says both numbers.</p>
+    <p><b>What it keeps.</b> The result has exactly the length of the source (only <code>--keep-slow</code> changes it, and says so), the source's sample rate and channels, the source's integrated loudness (<code>--no-match</code> to leave the level alone), and a true peak at or under -1 dBTP. Silence in gives only the beds, or silence when the beds are off. The source is never touched and a file is never written over.</p>
+    <p><b>Bars and takes.</b> <code>--takes N</code> makes N variants with different wobble phases, dropout places and noise. With the song's lead sheet (<code>--sheet</code>), <code>--protect 3,4,9-12</code> keeps those bars clean (the source itself, with short equal-power fades at the edges) and <code>--lock 3,4</code> keeps those bars from the previous take written in <code>--out</code>. Both read the bar lines from the sheet, so the audio has to start at the song's start. The loudness match and the peak guard are done with the kept bars in place, and a dropout that would have fallen wholly inside them is left out of the report and the <code>.events.json</code> (the report says how many), because the source was put back over it.</p>
+    <p>With <code>--out DIR</code> each take is a 24-bit WAV, with an <code>.events.json</code> that lists where every dropout fell, how many clicks were placed and what was measured, a <code>.prov.json</code> beside each file and a <code>manifest.json</code>. It works on files up to 10 minutes (it keeps the whole file in memory, roughly half a gigabyte for every minute of stereo audio); 30 seconds of stereo audio takes a couple of seconds.</p>
+    <p><b>Measured, not heard.</b> The stages are checked by measurement: the pitch swing and its rate, the roll-off, the noise floor that was added, how many dropouts and how deep, the effective bit depth, the aliasing, the speed of the print, the length, the loudness and the peak. Whether the wear sounds good is for your ears. Listen against the source and use <code>--amount</code> or <code>--wet</code> to find the point where it helps the song. See also <code>echo</code>, <code>reverb</code> and <code>granulate</code>.</p>

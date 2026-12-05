@@ -12,6 +12,7 @@ How to get from a recording to a released song, the craft behind each step, and 
 8. [Numbers cheat sheet](#8-numbers-cheat-sheet)
 9. [Feel, tempo and variety](#9-feel-tempo-and-variety)
 10. [Your own standards](#10-your-own-standards)
+11. [Making new parts and textures](#11-making-new-parts-and-textures)
 
 ---
 
@@ -402,3 +403,43 @@ hypnomix motion --learn "Finished 1.als" …            # the effect moves you d
 What you do the same way every time becomes a standard the tools keep to. What varies from song to song
 becomes a question they ask. `hypnomix prefs learn` adds what you approve and skip in each review. All of it
 is plain files in `~/.hypnomix/`.
+
+## 11. Making new parts and textures
+
+Everything above finds and fixes. Sometimes the song needs something it does not have yet: a bass under the chorus, a pad, a
+texture behind the bridge, a room for a dry vocal. The **Create** tools make that for a song of yours (or one started from a few
+typed chords), **by rule and from the song itself**: no AI model writes a note, nothing is downloaded, and the same seed gives
+the same file. They hand you several takes to choose from, as MIDI and audio files you can edit anywhere.
+
+Start the way every job starts: with the facts of the song, written down.
+
+```bash
+hypnomix leadsheet mix.wav --drums drums.wav --vocal vocal.wav --name "Song" --out lead    # bars, tempo, key, chords, sections, feel
+hypnomix leadsheet lead/leadsheet-1/sheet.json --show                                       # the chart and its numbered questions
+hypnomix leadsheet lead/leadsheet-1/sheet.json --click --song mix.wav --out lead            # hear the bar lines and chord roots over your song
+hypnomix leadsheet lead/leadsheet-1/sheet.json --answer 1=ok --answer 2=ok --answer 3=F --answer 4=C --answer 5=ok --approve --out lead   # answer EVERY question, then approve
+```
+
+The **lead sheet** is one small file every Create tool reads. A chord in the wrong bar is wrong however clearly it sounds, so
+play the click before you trust the chart, and remember that reading chords from a full mix is about 80 percent right. A tool
+refuses to build on chords the reader was unsure of until you approve the sheet. Answer every numbered question the chart
+lists (the commands above are the ones for the test song; yours will have its own) before you say `--approve`: approving says
+you looked, and the tool takes your word.
+
+Then one part at a time, report first, each into a new folder:
+
+```bash
+hypnomix drums --sheet lead/leadsheet-3/sheet.json --style half-time --out takes
+hypnomix part  --sheet lead/leadsheet-3/sheet.json --role bass --out takes        # locks to your kick; pad, comp, arp, counter, hook too
+hypnomix granulate vocal.wav --sheet lead/leadsheet-3/sheet.json --bars 9-12 --preset bloom --out texture
+hypnomix reverb vocal.wav --sheet lead/leadsheet-3/sheet.json --preset vocal-space --out space
+```
+
+Hear every take **in your song** before you keep one (`hypnomix hear --from takes --sheet SHEET --song mix.wav --out hear`: four
+files at the same loudness, each starting with a count-in click), then put the ones you chose where you work with
+`hypnomix land`, which writes new files and new switched-off tracks and never touches your session. The sketches you hear
+are plain synthesised stand-ins, not your instrument. The feel of a new part comes only from how your own players sit in
+the recording (`hypnomix feel`), plus a little white jitter never larger than their own looseness; nothing you played is
+quantised and no slow drift is made. Full walk-throughs, every tool and the honest limits:
+[docs/guides/10-making-new-parts.md](docs/guides/10-making-new-parts.md); the reference for developers and agents:
+[docs/CREATE.md](docs/CREATE.md).

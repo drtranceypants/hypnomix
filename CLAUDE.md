@@ -7,10 +7,12 @@ from. Claude Code specifics:
 - Skills in `skills/` load automatically (`.claude/skills` links there): **first-pass** (preferences, parallel
   scan, review one fix at a time, apply, verify), **mix-engineer**, **mastering-engineer**,
   **tracking-session**, **live-mixing**, **harmony-balance** (learn how the person spaces harmonies from their own
-  finished songs, then only correct what falls outside that).
+  finished songs, then only correct what falls outside that), **create-parts** (make new parts, textures and spaces by rule from a checked
+  lead sheet: show its questions first, hear every take in the song before landing it).
 - Subagent definitions in `agents/` (`.claude/agents` links there): **hypnomix-scanner** runs one scan group,
   read-only. Start several in one message to scan in parallel. Scanning is the only thing to hand to
   subagents: the review and every decision stay in the conversation with the person.
+- For new parts and textures (`leadsheet`, `drums`, `part`, `granulate`, `hear`, `land` and the rest of the Create tools): build or load the lead sheet first, show the person its chart and questions, never generate on an unapproved sheet without saying so, always offer `hear` before `land` (`docs/CREATE.md`, the `create-parts` skill).
 - Before the review, `hypnomix ab DIR` builds before / after clips; `hypnomix review DIR --serve` gives the
   person a page to listen and click on (start it with the preview tool or in their terminal, not a blocking shell).
 - Use the question tool for approve / skip / change, with your recommendation first, and record each answer

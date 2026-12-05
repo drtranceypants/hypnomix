@@ -386,6 +386,28 @@ TOOLS = [
          description="Make Live jump to a finding (select the track, move the playhead and loop there). Needs the "
                      "HypnoMix Max for Live device loaded in the set.",
          params={"dir": ("string", "the scan folder"), "id": ("string", "the finding id, e.g. edges-3")}),
+    dict(name="make_part",
+         description=("Ask for a musical part (drums, pulse, bass, comp, pad, arp, counter, hook) for the person's song. "
+                      "hypnomix's own rules write every note, as editable MIDI takes plus a plain sketch to hear: you never write "
+                      "notes, you choose and tune the rule-based tools. It needs the song's lead sheet (sheet.json, from "
+                      "`hypnomix leadsheet`, inside the songs folder). Steps: action='summary' first (read-only: the song on one "
+                      "small page: bars, key, sections with energy, chords, feel, where the vocal sings); action='params' with "
+                      "request='{\"role\":\"bass\"}' lists the settings that role's tool understands; action='plan' checks the "
+                      "request and returns the plan in plain words, with what was changed to fit (it makes nothing); then say the "
+                      "plan to the person in a sentence or two and call action='make'. make with out='' only previews. With out set "
+                      "to a folder it writes NEW files there: inside <songs folder>/scan/<Song> it runs at once, anywhere else the "
+                      "person sees the plan and must click first. The request is JSON text: {role, bars:\"9-16\" or "
+                      "sections:[\"chorus\"], density 0-1, register low|mid|high, complexity 0-1, follow_kick true|false, "
+                      "avoid_vocal true|false, feel measured|tight|behind|ahead|loose, style:\"a few plain words\", preset, "
+                      "settings:{the tool's own setting: value}, takes 1-6, seed}. Behind and ahead move the whole part a few "
+                      "milliseconds (12 at most) off the song's own feel; the plan lists what a role ignores under Not used. "
+                      "Leave out what the person did not ask for. "
+                      "After a make, list the takes, say they were checked by measurement only and nothing was judged by ear, and "
+                      "let the person listen and choose."),
+         params={"action": ("string", "summary, params, plan or make"),
+                 "sheet": ("string", "full path of the song's lead sheet (sheet.json) inside the songs folder"),
+                 "request": ("string", "the part request as JSON text ('' for summary)"),
+                 "out": ("string", "make only: full path of a folder to write the takes into (new files), or '' to preview only")}),
 ]
 
 
@@ -885,6 +907,21 @@ def in_scan_folder(raw):
         return False
 
 
+# make_part's own gate. Its actions are an allow-list like READ_ONLY: summary, params and plan only read the lead sheet and never
+# click; make writes new files, so it clicks unless it writes nothing (no folder: a preview) or writes only inside the app's own
+# scan folder (the rule the scan --out carve-out above uses, by the same function). Any other action asks.
+PART_ACTIONS = {"summary": False, "params": False, "plan": False, "make": None}      # None: depends on the folder
+
+
+def part_needs_ok(action, out=""):
+    """True when the person must click before this make_part call goes ahead."""
+    need = PART_ACTIONS.get(action, True)
+    if need is None:
+        out = str(out or "").strip()
+        return bool(out) and not in_scan_folder(out)
+    return bool(need)
+
+
 def ask_ok(command, args, text=None, what="write", options=None, pid=None, timeout=None, **extra):
     """Show the command (or, for a listen, what will be sent; for the engine, the tool call) in the chat and wait for
     the person's click. options: [(value, button label)] for a question with more than one way to say yes; then the
@@ -1119,6 +1156,8 @@ def _tool(name, inp):
             return listen_tool(inp)
         if name == "scan_session":
             return scan_session()
+        if name == "make_part":
+            return make_part_tool(inp)
         if name == "show_in_live":
             d = S.scan_dir(inp["dir"])
             f = next((x for x in S.review_payload(d)["findings"] if x["id"] == inp["id"]), None)
@@ -1199,6 +1238,59 @@ def wait_job():
             S.stop_job()
         time.sleep(0.3)
     return S.JOB["status"], "\n".join(S.JOB["log"])
+
+
+def _part_sheet(raw):
+    """(path, '') of a lead sheet the assistant may read: a .json file inside the songs folder (symlinks resolved); else (None, why)."""
+    from hypnomix.app import server as S
+    text = str(raw or "").strip().strip("\"'")
+    if not text:
+        return None, "give the full path of the song's lead sheet (sheet.json): make one with hypnomix leadsheet --out <songs folder>/scan/<Song>"
+    f = Path(text).expanduser()
+    try:
+        f = f.resolve()
+        inside = f.is_relative_to(S.work().resolve())
+    except OSError:
+        inside = False
+    if f.suffix.lower() != ".json" or not inside or not f.is_file():
+        return None, ("only a lead sheet (.json) inside the songs folder can be read here: make one with hypnomix leadsheet "
+                      f"--out {_scan_root()}/<Song>")
+    return f, ""
+
+
+def make_part_tool(inp):
+    """summary / params / plan read the lead sheet and say things; make runs the rule-based tool for the role (see PART_ACTIONS)."""
+    from hypnomix.create import CreateError, askpart as A, sheet as SH
+    action = str(inp.get("action") or "").strip().lower()
+    if action not in PART_ACTIONS:
+        return "action must be one of: " + ", ".join(PART_ACTIONS)
+    out = str(inp.get("out") or "").strip()
+    f, why = _part_sheet(inp.get("sheet"))
+    if f is None:
+        return why
+    try:
+        sheet = SH.load(f)
+        if action == "summary":
+            return data(A.summarise(sheet))
+        if action == "params":
+            return A.describe_params(A.read_request(inp.get("request") or "").get("role", ""))
+        chk = A.check(inp.get("request"), sheet)
+        if action == "plan":
+            return data(A.plan_text(chk, sheet, out or None))
+        if not chk.ok:
+            return data("Not made. " + A.plan_text(chk, sheet))
+        if out and not os.path.isabs(os.path.expanduser(out)):
+            return "give the full path of the folder to write into (or '' to preview without writing)"
+        card = A.plan_text(chk, sheet, out or None)
+        if part_needs_ok(action, out):
+            if not ask_ok("make_part", [chk.role, chk.where], text="Make a part\n" + card, what="part"):
+                return "The person chose not to make this part. Ask what they would like to change."
+        elif out:
+            say("tool", "plan: " + card)
+        res = A.run(inp.get("request"), sheet, out or None, sheet_path=f, assisted=True, stop=lambda: CHAT["stop"])
+        return data(A.result_text(res))
+    except CreateError as e:
+        return f"not made: {e.message}"
 
 
 def scan_bounce(scan_dir, wanted):
@@ -2284,6 +2376,8 @@ def _label(name, inp):
 
 
 def _label_text(name, inp):
+    if name == "make_part":
+        return f"make part ({inp.get('action', '')})"
     if name.startswith(DAW_PREFIX):
         t = (CHAT.get("daw_tools") or {}).get(name) or {}
         return f"engine: {t.get('engine') or name[len(DAW_PREFIX):]} " + json.dumps(inp or {}, ensure_ascii=False)[:200]

@@ -1,0 +1,209 @@
+desc:Hypnomix Grain (a live granulator on a rolling buffer of the last 8 seconds: size, density, position, spray, pitch, pan, reverse, freeze)
+//tags: granular hypnomix
+//author: hypnomix
+// The same controls and starting values as `hypnomix granulate` (the offline tool), as a live effect, reading the last 8
+// seconds of what comes in instead of a file. Made by rule: no model, no sample. Mix is the one starting value that
+// differs: the offline tool writes the grains alone (100), a live insert starts at 50 (equal power) so the dry sound stays.
+//
+// How it works: the input is written into a rolling buffer. Small grains (a short stretch of the buffer, faded in and out
+// with the Window shape, with a few ms of extra fade at the edges so they never click) are started at the Density, or
+// at the rate that gives the Overlap, and play at their own pitch, level and place in the stereo field. Position says how
+// far back in the 8 seconds they start (0 is the most recent sound, 1 is 8 seconds ago), Spray how far each may stray from
+// that point. A grain can never read the future: it always starts at least as far back as it will travel. Freeze stops
+// writing, so the grains keep reading the sound that was held. At most 64 grains sound at once (an extra one is skipped).
+// The grains' own loudness is set so the cloud is about 2 dB under what goes in (Level moves it): it counts the grains
+// that sound at once (the overlap, with a long grain at a high pitch shortened as it will be, and at most 56) and turns
+// each down by that. Measured, it is 1 to 4 dB under for overlaps from 0.5 to 48 and for 5 to 2000 ms grains. A very
+// sparse cloud (an overlap under about 0.25) has silence between its grains and is brought up by at most 12 dB, so it sits
+// lower: 6.6 dB under at an overlap of 0.1. The wet signal is
+// soft-clipped (left alone up to 0.7, then bent to stay under full scale) so no slider setting can run away. The random choices come from a small seeded generator (Seed), restarted
+// when playback starts, so the same input and settings give the same output.
+//
+// Memory, bounded: the 8-second stereo buffer (16 x sample rate slots: 770 thousand at 48 kHz, 3.1 million at 192 kHz),
+// a 1025-slot window table and 384 slots of grain state. Zero latency. Nothing here was judged by ear.
+
+slider1:gms=80<5,2000,1>Grain size (ms)
+slider2:sspr=15<0,100,1>Size spray (% lengths differ)
+slider3:ovl=4<0.1,48,0.1>Overlap (grains sounding at once)
+slider4:dens=0<0,600,1>Density (grains per second, 0 = use Overlap)
+slider5:scat=70<0,100,1>Scatter (% 0 even, 100 random)
+slider6:posn=0<0,1,0.01>Position (0 just played, 1 eight seconds ago)
+slider7:sprms=40<0,5000,5>Spray (ms a grain may stray)
+slider8:pitch=0<-36,36,0.5>Pitch (semitones)
+slider9:pspr=0<0,24,0.5>Pitch spray (semitones either way)
+slider10:pan=50<0,100,1>Pan spread (%)
+slider11:lspr=1.5<0,12,0.5>Level spray (dB either way)
+slider12:wtype=0<0,5,1{hann,tukey,triangle,gauss,rise,decay}>Window
+slider13:revp=0<0,100,1>Reverse chance (%)
+slider14:freeze=0<0,1,1{off,on: hold the last 8 seconds}>Freeze
+slider15:level=0<-30,12,0.5>Grain level (dB)
+slider16:mix=50<0,100,1>Mix (% grains, equal power)
+slider17:seedv=1<1,99999,1>Seed
+
+in_pin:left input
+in_pin:right input
+out_pin:left output
+out_pin:right output
+
+@init
+twopi = 2 * $pi;
+blen = floor(8 * srate);                 // frames in the rolling buffer (8 seconds)
+buf = 0;                                 // left and right interleaved: 2 * blen slots
+wtab = 2 * blen;                         // the window table: 1025 slots
+mv = 64;                                 // the most grains at once
+vpos = wtab + 1032; vinc = vpos + mv; vage = vinc + mv; vlen = vage + mv; vgl = vlen + mv; vgr = vgl + mv;
+memtop = vgr + mv + 8;
+memset(0, 0, memtop);
+wp = 0;                                  // the next frame to write
+nact = 0;                                // grains sounding
+cd = 0;                                  // samples until the next grain
+rs = 1;                                  // the random state
+seed_prev = -1;
+dgs = 1; wgs = 0;
+wpow = 0.375; norm = 1; wsel = -1;
+first = 1;
+gout_l = 0; gout_r = 0;
+
+function dn(x) ( abs(x) < 0.000000000000000001 ? 0 : x; );
+
+// the wet signal never reaches full scale: it is left alone up to 0.7, then bent smoothly so that it stays under 1
+function wsc(x) local(a, u) (
+  a = abs(x);
+  a > 0.7 ? ( u = a - 0.7; a = 0.7 + 0.3 * u / (0.3 + u); x < 0 ? -a : a; ) : x;
+);
+
+// a small seeded generator (a linear congruential one; the product stays below 2^53, so it is exact): 0 up to 1
+function rnd() local(t) (
+  t = rs * 1664525 + 1013904223;
+  rs = t - floor(t / 4294967296) * 4294967296;
+  rs / 4294967296;
+);
+
+// the grain window at u from 0 to 1, with a short equal-power fade at each end (1.5 percent of the grain)
+function winval(t, u) local(w, e) (
+  w = t < 0.5 ? 0.5 - 0.5 * cos(twopi * u)
+    : t < 1.5 ? ( u < 0.25 ? 0.5 - 0.5 * cos($pi * u / 0.25) : u > 0.75 ? 0.5 - 0.5 * cos($pi * (1 - u) / 0.25) : 1; )
+    : t < 2.5 ? 1 - abs(2 * u - 1)
+    : t < 3.5 ? exp(-0.5 * sqr((u - 0.5) / 0.18))
+    : t < 4.5 ? u * u
+    : (1 - u) * (1 - u);
+  e = min(1, min(u, 1 - u) / 0.015);
+  w * sin(e * $pi / 2);
+);
+
+// a cubic read of the stereo buffer at frame p: the left and right samples go to gout_l and gout_r
+function gread(p) local(fi, ff, im, i1, i2, w0, w1, w2, w3, a0, a1, a2, a3, f2, f3) (
+  fi = floor(p); ff = p - fi;
+  fi >= blen ? (fi -= blen);
+  im = fi - 1; im < 0 ? (im += blen);
+  i1 = fi + 1; i1 >= blen ? (i1 -= blen);
+  i2 = fi + 2; i2 >= blen ? (i2 -= blen);
+  f2 = ff * ff; f3 = f2 * ff;
+  w0 = -0.5 * f3 + f2 - 0.5 * ff;
+  w1 = 1.5 * f3 - 2.5 * f2 + 1;
+  w2 = -1.5 * f3 + 2 * f2 + 0.5 * ff;
+  w3 = 0.5 * f3 - 0.5 * f2;
+  a0 = 2 * im; a1 = 2 * fi; a2 = 2 * i1; a3 = 2 * i2;
+  gout_l = w0 * buf[a0] + w1 * buf[a1] + w2 * buf[a2] + w3 * buf[a3];
+  gout_r = w0 * buf[a0 + 1] + w1 * buf[a1 + 1] + w2 * buf[a2 + 1] + w3 * buf[a3 + 1];
+);
+
+// start one grain
+function spawn() local(k, lens, rate, rev, back, minb, maxb, st, pn, lv) (
+  nact < mv ? (
+    k = nact;
+    lens = gms * (1 + sspr / 100 * (2 * rnd() - 1));
+    lens = max(lens * 0.001 * srate, 16);
+    rate = 2 ^ ((pitch + pspr * (2 * rnd() - 1)) / 12);
+    rev = rnd() < revp / 100 ? -1 : 1;
+    lens = min(lens, (blen - 16) / (2 * rate + 1.5));
+    back = posn * (blen - 16) + sprms * 0.001 * srate * (2 * rnd() - 1);
+    minb = rate * lens + 4;                               // never read the future: stay as far back as the grain will travel
+    maxb = blen - 4 - (1 + rate) * lens;                  // and never run past the oldest sound
+    back = min(max(back, minb), maxb);
+    st = wp - back; st < 0 ? (st += blen);
+    pn = pan / 100 * (2 * rnd() - 1);
+    lv = 10 ^ (lspr * (2 * rnd() - 1) / 20);
+    vpos[k] = st; vinc[k] = rev * rate; vage[k] = 0; vlen[k] = lens;
+    vgl[k] = lv * cos((pn + 1) * $pi / 4) * 1.4142135623730951;
+    vgr[k] = lv * sin((pn + 1) * $pi / 4) * 1.4142135623730951;
+    nact += 1;
+  );
+);
+
+@slider
+// the window table, when the shape changed
+wtype != wsel ? (
+  k_ = 0; wacc = 0;
+  while (k_ <= 1024) (
+    wv_ = winval(wtype, k_ / 1024);
+    wtab[k_] = wv_;
+    wacc += wv_ * wv_;
+    k_ += 1;
+  );
+  wpow = max(wacc / 1025, 0.001);
+  wsel = wtype;
+);
+gsec = gms * 0.001;
+gdens = dens > 0 ? dens : ovl / gsec;                    // grains per second
+gdens = min(gdens, 2000);
+intv = srate / gdens;
+// The grains sounding at once, as the level rule counts them: the nominal overlap, with the grain length cut the way spawn() cuts it
+// (a high pitch reads further, so a long grain is shortened to fit the buffer), and never more than the 56 the effect can sound.
+rc_ = 2 ^ (max(pitch, 0) / 12);
+glen_ = min(gsec, (blen - 16) / (2 * rc_ + 1.5) / srate);
+ngr = min(gdens * glen_, 56);
+norm = 0.8 * min(1 / sqrt(max(ngr * wpow, 0.01)), 3.98);    // the cloud is a little under the input's loudness (2 dB: a cloud of one tone has higher peaks)
+lev_g = 10 ^ (level / 20);
+mx_t = mix / 100;
+dry_t = cos(mx_t * $pi / 2);
+wet_t = sin(mx_t * $pi / 2);
+smc = 1 - exp(-1 / (0.01 * srate));
+seedv != seed_prev ? ( rs = seedv * 7919 + 1; seed_prev = seedv; );
+
+@block
+first ? ( dgs = dry_t; wgs = wet_t; first = 0; );
+
+@sample
+xl = spl0; xr = spl1;
+// write the input into the rolling buffer (not while frozen)
+freeze < 0.5 ? (
+  buf[2 * wp] = dn(xl); buf[2 * wp + 1] = dn(xr);
+  wp += 1; wp >= blen ? (wp = 0);
+);
+// start grains
+cd -= 1;
+while (cd <= 0) (
+  spawn();
+  cd += max(1, intv * (1 - scat / 100 + scat / 100 * 2 * rnd()));
+);
+// play the grains (last to first, so one that ends can be replaced by the last one)
+accl = 0; accr = 0;
+k_ = nact - 1;
+while (k_ >= 0) (
+  ag = vage[k_]; ln_ = vlen[k_];
+  wpos_ = ag / ln_ * 1024;
+  wix = floor(wpos_);
+  wvv = wtab[wix] + (wtab[wix + 1] - wtab[wix]) * (wpos_ - wix);
+  p_ = vpos[k_];
+  gread(p_);
+  accl += wvv * vgl[k_] * gout_l;
+  accr += wvv * vgr[k_] * gout_r;
+  p_ += vinc[k_];
+  p_ >= blen ? (p_ -= blen);
+  p_ < 0 ? (p_ += blen);
+  vpos[k_] = p_;
+  ag += 1;
+  ag >= ln_ ? (
+    nact -= 1;
+    vpos[k_] = vpos[nact]; vinc[k_] = vinc[nact]; vage[k_] = vage[nact]; vlen[k_] = vlen[nact];
+    vgl[k_] = vgl[nact]; vgr[k_] = vgr[nact];
+  ) : (
+    vage[k_] = ag;
+  );
+  k_ -= 1;
+);
+dgs += (dry_t - dgs) * smc;
+wgs += (wet_t - wgs) * smc;
+spl0 = xl * dgs + wsc(accl * norm * lev_g) * wgs;
+spl1 = xr * dgs + wsc(accr * norm * lev_g) * wgs;

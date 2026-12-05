@@ -12,7 +12,7 @@ Chapters are listed in teaching order below. Step ids must never change once pub
 from importlib import import_module
 
 _ORDER = ["ch01_sound", "ch02_digital", "ch03_gear", "ch04_words", "ch05_song", "ch06_record", "ch07_editing",
-          "ch08_mix", "ch09_master", "ch10_release", "ch11_trouble", "ch12_cheats", "ch13_hypnomix"]
+          "ch08_mix", "ch09_master", "ch10_release", "ch11_trouble", "ch12_cheats", "ch13_hypnomix", "ch14_create"]
 
 
 def _load():

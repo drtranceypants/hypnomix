@@ -1,0 +1,947 @@
+{
+ "version": 1,
+ "about": "Ready-made starting points for whole sounds. Each recipe is a short chain of Create tools with chosen settings, described only by what it does. Nothing here is audio: every recipe is a list of steps, and every step is a tool that makes its sound by rule. Every setting can be changed with --set STEP.SETTING=VALUE.",
+ "recipes": {
+  "carrier-choir": {
+   "title": "a choir that follows the chords, from one voice",
+   "desc": "One sung line is held flat on a single pitch and copied onto the tones of whatever chord the song is playing, so the words and the vowel colour stay and the voices change chord together. A long hall then lets the choir bloom. Made from the solo voice only; the original line is not in the result.",
+   "input": {
+    "kind": "vocal",
+    "text": "a solo sung line (a vocal stem or a take), starting at the song's start",
+    "required": true
+   },
+   "steps": [
+    {
+     "id": "choir",
+     "tool": "stack",
+     "preset": "chord-choir",
+     "params": {
+      "voices": 5,
+      "glide_ms": 60.0,
+      "spread": 0.8,
+      "detune_cents": 7.0,
+      "formant": 0.5
+     },
+     "note": "five voices on the chord tones, a short slide from one chord to the next, a little different pitch, vowel and timing in each"
+    },
+    {
+     "id": "hall",
+     "tool": "reverb",
+     "preset": "warm-hall",
+     "params": {
+      "size": 0.8,
+      "decay": 3.6,
+      "predelay": 30.0,
+      "mix": 0.45
+     },
+     "note": "a long hall under the choir, blended in so the choir stays in front"
+    }
+   ],
+   "knobs": [
+    [
+     "choir.voices",
+     "how many voices sing"
+    ],
+    [
+     "choir.tones",
+     "triad, chord (with sevenths) or open (root and fifth)"
+    ],
+    [
+     "choir.glide_ms",
+     "how long a held note takes to slide to the next chord"
+    ],
+    [
+     "hall.decay",
+     "how long the hall rings"
+    ],
+    [
+     "hall.mix",
+     "how much hall against choir"
+    ]
+   ]
+  },
+  "wall-of-doubles": {
+   "title": "a wall of close doubles of one voice",
+   "desc": "Eight copies of one sung line, each a little different in pitch, vowel colour and timing, spread across the stereo field and turned down one after another. They add up to one thick voice instead of a choir. A small room keeps them together. Works well on a soft or high line, where the voices blur into each other.",
+   "input": {
+    "kind": "vocal",
+    "text": "one sung line, ideally close and soft",
+    "required": true
+   },
+   "steps": [
+    {
+     "id": "wall",
+     "tool": "stack",
+     "preset": "thick-unison",
+     "params": {
+      "voices": 8,
+      "detune_cents": 10.0,
+      "formant": 0.8,
+      "timing_ms": 10.0,
+      "spread": 0.85,
+      "step_db": 0.5
+     },
+     "note": "eight doubles of the same line, each moved a few cents, a fraction of a semitone of vowel colour and a few milliseconds"
+    },
+    {
+     "id": "room",
+     "tool": "reverb",
+     "preset": "small-room",
+     "params": {
+      "mix": 0.25
+     },
+     "note": "a small room around the doubles so they sit in one space"
+    }
+   ],
+   "knobs": [
+    [
+     "wall.voices",
+     "how many doubles"
+    ],
+    [
+     "wall.detune_cents",
+     "how far apart in pitch they may be"
+    ],
+    [
+     "wall.timing_ms",
+     "how far apart in time they may be"
+    ],
+    [
+     "wall.formant",
+     "how different the vowel colours are"
+    ],
+    [
+     "room.mix",
+     "how much room"
+    ]
+   ]
+  },
+  "chopped-hook": {
+   "title": "a chopped vocal hook in key, with a dotted echo thrown after it",
+   "desc": "A sung line is cut on its syllables, the pieces are re-ordered and some are moved onto tones of the chord under them, so the hook stays in key. A dotted-eighth echo is then thrown after each phrase only. Use --bars to chop only part of the song; the rest of the result stays silent.",
+   "input": {
+    "kind": "vocal",
+    "text": "a sung line with clear syllables",
+    "required": true
+   },
+   "bars": [
+    {
+     "step": "chop",
+     "param": "bars",
+     "as": "bars"
+    }
+   ],
+   "steps": [
+    {
+     "id": "chop",
+     "tool": "chop",
+     "preset": "vocal",
+     "params": {
+      "chaos": 50,
+      "pitch": 0.6,
+      "pitch_to": "chord",
+      "reverse": 0.12,
+      "stutter": 0.2,
+      "repeat": 0.15
+     },
+     "note": "cut on syllables, re-ordered, about half of the pieces moved onto chord tones, a few stuttered or played backwards"
+    },
+    {
+     "id": "throw",
+     "tool": "echo",
+     "params": {
+      "time": "1/8d",
+      "feedback": 0.45,
+      "throw": "phrase",
+      "throw_beats": 1.0,
+      "low_cut": 250.0,
+      "high_cut": 4200.0,
+      "pingpong": 0.5,
+      "mix": 0.6
+     },
+     "note": "dotted-eighth repeats that open only on the last beat of each phrase, darker each time"
+    }
+   ],
+   "knobs": [
+    [
+     "chop.chaos",
+     "how much is moved (0 returns the original)"
+    ],
+    [
+     "chop.pitch",
+     "the share of pieces moved onto chord tones"
+    ],
+    [
+     "chop.stutter",
+     "the share of slots that become a stutter"
+    ],
+    [
+     "throw.feedback",
+     "how long the echo carries on"
+    ],
+    [
+     "throw.time",
+     "the echo time as a note value"
+    ]
+   ]
+  },
+  "worn-loop": {
+   "title": "a loop that sounds played back from worn tape",
+   "desc": "First the loop is slowed a few cents, worn and brought back to pitch, the way a print through a slow machine shifts pitch and colour together. Then a second pass adds cassette wear: a little saturation, slow wobble, a dull top end, hiss, short dropouts and a faint crackle. Use --bars to wear only some bars and leave the rest clean.",
+   "input": {
+    "kind": "any",
+    "text": "a loop, a section or a whole mix",
+    "required": true
+   },
+   "bars": [
+    {
+     "step": "print",
+     "param": "protect",
+     "as": "others"
+    },
+    {
+     "step": "wear",
+     "param": "protect",
+     "as": "others"
+    }
+   ],
+   "steps": [
+    {
+     "id": "print",
+     "tool": "degrade",
+     "preset": "slowed-print",
+     "params": {
+      "slow_cents": 20.0
+     },
+     "note": "slow by 20 cents, wear lightly, return to pitch and length"
+    },
+    {
+     "id": "wear",
+     "tool": "degrade",
+     "preset": "worn-cassette",
+     "params": {
+      "amount": 0.8,
+      "dropout_rate": 5.0,
+      "crackle": true,
+      "crackle_rate": 3.0,
+      "crackle_db": -46.0
+     },
+     "note": "cassette wear with a few random dropouts and a faint crackle, level-matched to what went in"
+    }
+   ],
+   "knobs": [
+    [
+     "print.slow_cents",
+     "how far the pitch and colour move"
+    ],
+    [
+     "wear.amount",
+     "how much of all the wear together"
+    ],
+    [
+     "wear.dropout_rate",
+     "dropouts a minute"
+    ],
+    [
+     "wear.hf_loss_hz",
+     "where the top end rolls off"
+    ]
+   ]
+  },
+  "kick-drone": {
+   "title": "a low drone that only speaks with the kick",
+   "desc": "A soft held tone in the song's key (the root of each chord and its fifth) is made from the lead sheet and gated open only on the song's own kick hits, at the time each one was actually played. A hall lets the pulses ring. Give it a pad or any sustained sound instead and that is what the kick opens.",
+   "input": {
+    "kind": "instrument",
+    "text": "none needed: a drone is made from the song's chords. Or a sustained sound (a pad, a granulated texture) for the kick to open instead",
+    "required": false
+   },
+   "steps": [
+    {
+     "id": "pulse",
+     "tool": "pulse",
+     "preset": "gated-pad",
+     "input": "optional",
+     "params": {
+      "trigger": "kick",
+      "drone_follow": "chords",
+      "drone_octave": 2,
+      "drone_notes": "root-fifth",
+      "hold": "140ms",
+      "release": "320ms"
+     },
+     "note": "a drone on the chord roots and fifths, shut except for a short swell on each kick hit"
+    },
+    {
+     "id": "hall",
+     "tool": "reverb",
+     "preset": "warm-hall",
+     "params": {
+      "decay": 2.8,
+      "mix": 0.5
+     },
+     "note": "a hall so each pulse rings into the next"
+    }
+   ],
+   "knobs": [
+    [
+     "pulse.trigger",
+     "kick, snare, hat or a list"
+    ],
+    [
+     "pulse.drone_octave",
+     "how low the drone sits"
+    ],
+    [
+     "pulse.drone_follow",
+     "the chords or the key's home note"
+    ],
+    [
+     "pulse.hold",
+     "how long each pulse stays open"
+    ],
+    [
+     "pulse.release",
+     "how it dies away"
+    ],
+    [
+     "pulse.mode",
+     "gate, or pump (it ducks on the kick instead)"
+    ],
+    [
+     "hall.decay",
+     "how long the hall rings"
+    ]
+   ]
+  },
+  "dark-pad": {
+   "title": "a dark ensemble pad from any sustained instrument",
+   "desc": "A held sound (strings, a pad, a horn, a voice) is stretched into a slow drift of grains, taken an octave down, and then dimmed and worn: a duller top end, a little saturation and wobble. It makes a low, soft bed that keeps the colour of the source.",
+   "input": {
+    "kind": "instrument",
+    "text": "a sustained instrument or a pad",
+    "required": true
+   },
+   "steps": [
+    {
+     "id": "stretch",
+     "tool": "granulate",
+     "preset": "stretch",
+     "params": {
+      "pitch": -12.0,
+      "grain_ms": 420.0,
+      "overlap": 12.0
+     },
+     "note": "the source read at a tenth of its speed in long grains, an octave lower"
+    },
+    {
+     "id": "dim",
+     "tool": "degrade",
+     "preset": "worn-cassette",
+     "params": {
+      "amount": 0.6,
+      "hf_loss_hz": 4200.0,
+      "dropouts": false,
+      "drive": 0.35
+     },
+     "note": "the top end rolled off, some saturation and wobble, no dropouts"
+    }
+   ],
+   "knobs": [
+    [
+     "stretch.pitch",
+     "semitones from the source (-12 is an octave down)"
+    ],
+    [
+     "stretch.scan",
+     "how fast the reading point moves"
+    ],
+    [
+     "stretch.grain_ms",
+     "how long each grain is"
+    ],
+    [
+     "dim.hf_loss_hz",
+     "where the top end rolls off"
+    ]
+   ]
+  },
+  "glitch-percussion": {
+   "title": "glitch percussion from the song's own drums",
+   "desc": "A hat or snare stem is re-cut on its own hits at high chaos: re-ordered, stuttered, rolled, played backwards, with a rhythmic gate over part of it. A short slap echo gives the pieces some air. The song's own timing is kept under it, so the result still feels like the same drummer.",
+   "input": {
+    "kind": "drums",
+    "text": "a hat or snare stem, or a drum loop",
+    "required": true
+   },
+   "bars": [
+    {
+     "step": "cut",
+     "param": "bars",
+     "as": "bars"
+    }
+   ],
+   "steps": [
+    {
+     "id": "cut",
+     "tool": "chop",
+     "preset": "glitch",
+     "params": {
+      "material": "drums",
+      "chaos": 75,
+      "gate": 0.45,
+      "gate_grid": "1/16",
+      "gate_density": 0.55,
+      "stutter": 0.4,
+      "roll": 0.3
+     },
+     "note": "drum hits re-ordered, stuttered and rolled, with a gate on part of the bars"
+    },
+    {
+     "id": "slap",
+     "tool": "echo",
+     "preset": "slap-back",
+     "params": {
+      "mix": 0.3
+     },
+     "note": "one short repeat close behind each piece"
+    }
+   ],
+   "knobs": [
+    [
+     "cut.chaos",
+     "how much changes"
+    ],
+    [
+     "cut.gate",
+     "the share of bars with a rhythmic gate"
+    ],
+    [
+     "cut.stutter",
+     "the share of slots that stutter"
+    ],
+    [
+     "cut.reverse",
+     "the share played backwards"
+    ],
+    [
+     "slap.mix",
+     "how much of the slap"
+    ]
+   ]
+  },
+  "swell-into-chorus": {
+   "title": "a frozen swell that builds into each chorus",
+   "desc": "For every chorus, the bar before it is held in a reverb as a frozen pad with its tail, and the whole thing is played backwards and raised in level as it goes, so it builds into the chorus and stops on its downbeat. The result is a track that is silent except for the swells, to drop under the song.",
+   "input": {
+    "kind": "any",
+    "text": "the mix, or a part such as a pad, that plays before each chorus",
+    "required": true
+   },
+   "steps": [
+    {
+     "id": "swell",
+     "tool": "swell",
+     "params": {
+      "which": "chorus",
+      "before_bars": 1,
+      "hold_bars": 1.0,
+      "decay": 4.0,
+      "size": 0.7,
+      "build_db": 18.0
+     },
+     "note": "the bar before each chorus: held in a reverb, played backwards, rising by a set number of dB to end on the downbeat"
+    }
+   ],
+   "knobs": [
+    [
+     "swell.before_bars",
+     "how many bars before the chorus are held"
+    ],
+    [
+     "swell.hold_bars",
+     "how long the frozen pad lasts"
+    ],
+    [
+     "swell.decay",
+     "the reverb time"
+    ],
+    [
+     "swell.which",
+     "choruses, or every section start"
+    ],
+    [
+     "swell.build_db",
+     "how far under its end the swell starts (the build)"
+    ]
+   ]
+  },
+  "ghost-voice": {
+   "title": "a pitched-up ghost voice playing a hook",
+   "desc": "A short hook is written from the key and the chord tones, kept out of the way of the singing, and a sung note of yours is played as the instrument, an octave up and shifted by resampling so its vowel colour moves up with its pitch, like a smaller voice. A soft plate puts it a little way off. Its loudness is then set to that of your sung note.",
+   "input": {
+    "kind": "vocal",
+    "text": "a short sung note or phrase (a few seconds is enough)",
+    "required": true
+   },
+   "steps": [
+    {
+     "id": "hook",
+     "tool": "part",
+     "input": "none",
+     "params": {
+      "role": "hook",
+      "density": 0.5,
+      "avoid_vocal": 1.0,
+      "motif_bars": 1
+     },
+     "note": "a one-bar motif on the key's pentatonic notes and chord tones that comes back in each section and rests while the singer sings"
+    },
+    {
+     "id": "ghost",
+     "tool": "sampler",
+     "input": "input",
+     "midi": "hook",
+     "params": {
+      "clip_kind": "voice",
+      "mode": "sustain",
+      "transpose": 12,
+      "resample_max": 12.0,
+      "attack_ms": 60.0,
+      "release_ms": 700.0,
+      "to_song_end": true
+     },
+     "note": "your sung note played as an instrument an octave up, vowel colour moving with the pitch"
+    },
+    {
+     "id": "plate",
+     "tool": "reverb",
+     "preset": "soft-plate",
+     "params": {
+      "mix": 0.35,
+      "decay": 2.2
+     },
+     "note": "a soft plate, mostly dry"
+    },
+    {
+     "id": "level",
+     "tool": "match",
+     "note": "the result's loudness is set to the input's, so the hook sits where the sung note did",
+     "params": {
+      "offset_db": 0.0,
+      "max_gain_db": 36.0
+     }
+    }
+   ],
+   "knobs": [
+    [
+     "hook.density",
+     "how busy the hook is"
+    ],
+    [
+     "hook.motif_seed",
+     "keep one motif and vary only how it is played"
+    ],
+    [
+     "ghost.root",
+     "the note of your clip (A3, C#4), when it has no steady pitch for hypnomix to find"
+    ],
+    [
+     "ghost.transpose",
+     "semitones up or down"
+    ],
+    [
+     "ghost.resample_max",
+     "how far a shift may go by resampling alone, so the vowel colour moves too"
+    ],
+    [
+     "plate.mix",
+     "how much plate"
+    ],
+    [
+     "level.offset_db",
+     "how far under (or over) the input's loudness the result sits"
+    ]
+   ]
+  },
+  "keys-bed": {
+   "title": "a worn, piano-like bed from any chords",
+   "desc": "The song's chords are played as a part of struck chords (a sketch made by hypnomix, not a recording) with the feel measured from your players, then worn through a tape wobble, a dull top end and hiss, and put in a small room. It is a bed for under a song, not a lead. Nothing needs to be given: the chords come from the lead sheet.",
+   "input": {
+    "kind": "none",
+    "text": "none needed: the chords come from the lead sheet",
+    "required": false
+   },
+   "steps": [
+    {
+     "id": "bed",
+     "tool": "part",
+     "input": "none",
+     "params": {
+      "role": "comp",
+      "density": 0.35,
+      "voices": 4,
+      "voicing": "close",
+      "complexity": 0.2
+     },
+     "note": "rhythmic chords on the song's chords with smooth voice leading, not too busy, played with the song's measured feel"
+    },
+    {
+     "id": "worn",
+     "tool": "degrade",
+     "preset": "worn-cassette",
+     "params": {
+      "amount": 0.9,
+      "wow_cents": 10.0,
+      "wow_hz": 0.6,
+      "hf_loss_hz": 5000.0,
+      "drive": 0.45,
+      "hiss_db": -50.0
+     },
+     "note": "heavier wobble, a duller top end, more saturation and hiss"
+    },
+    {
+     "id": "room",
+     "tool": "reverb",
+     "preset": "small-room",
+     "params": {
+      "mix": 0.2
+     },
+     "note": "a small room"
+    }
+   ],
+   "knobs": [
+    [
+     "bed.density",
+     "how busy the chords are"
+    ],
+    [
+     "bed.voicing",
+     "close, open or drop2"
+    ],
+    [
+     "bed.role",
+     "comp (struck chords) or pad (held chords)"
+    ],
+    [
+     "worn.wow_cents",
+     "how far the pitch wobbles"
+    ],
+    [
+     "worn.amount",
+     "how much of all the wear together"
+    ]
+   ]
+  },
+  "stutter-intro": {
+   "title": "a stuttering intro from the first bar",
+   "desc": "The first bars of the song are cut up and repeated: stutters, beat repeats and rolls that speed up, with nothing silenced or reversed. The result is only those bars and nothing after them, so it ends where the song takes over. Change which bars with --bars.",
+   "input": {
+    "kind": "any",
+    "text": "the mix, or any part that plays in the first bars",
+    "required": true
+   },
+   "bars": [
+    {
+     "step": "stutter",
+     "param": "bars",
+     "as": "bars"
+    }
+   ],
+   "steps": [
+    {
+     "id": "stutter",
+     "tool": "chop",
+     "preset": "glitch",
+     "params": {
+      "material": "any",
+      "bars": "1-2",
+      "chaos": 60,
+      "stutter": 0.6,
+      "repeat": 0.5,
+      "roll": 0.35,
+      "reverse": 0.0,
+      "dropout": 0.0,
+      "gate": 0.0
+     },
+     "note": "bars 1 and 2 re-cut with stutters, beat repeats and rolls"
+    }
+   ],
+   "knobs": [
+    [
+     "stutter.bars",
+     "which bars are cut"
+    ],
+    [
+     "stutter.stutter",
+     "the share of slots that stutter"
+    ],
+    [
+     "stutter.stutter_count",
+     "repeats in a stutter"
+    ],
+    [
+     "stutter.chaos",
+     "how much changes"
+    ]
+   ]
+  },
+  "five-step-loop": {
+   "title": "a loop of five steps against the bar",
+   "desc": "A drum loop is re-cut so five of its own slices play in turn at the places where the drums already hit, starting on the first downbeat. The five-step loop drifts against the four-beat bar and comes back round only after several bars. Nothing else is changed.",
+   "input": {
+    "kind": "drums",
+    "text": "a drum stem or a drum loop",
+    "required": true
+   },
+   "bars": [
+    {
+     "step": "cycle",
+     "param": "bars",
+     "as": "bars"
+    }
+   ],
+   "steps": [
+    {
+     "id": "cycle",
+     "tool": "chop",
+     "preset": "polymeter",
+     "params": {
+      "cycle": 5,
+      "material": "drums"
+     },
+     "note": "five slices playing in turn against the bar, nothing else"
+    }
+   ],
+   "knobs": [
+    [
+     "cycle.cycle",
+     "the length of the loop in steps, 2 to 13"
+    ],
+    [
+     "cycle.chaos",
+     "how far from the original order"
+    ],
+    [
+     "cycle.keep_anchors",
+     "whether the downbeat and backbeat hits stay put"
+    ]
+   ],
+   "needs": [
+    [
+     "cycle.cycle",
+     2,
+     13,
+     "five-step-loop is its five-step cycle: a cycle of fewer than two steps would turn it off"
+    ]
+   ]
+  },
+  "seven-step-loop": {
+   "title": "a loop of seven steps against the bar",
+   "desc": "Like the five-step loop, with seven slices in the cycle, a few slots left silent and a few slices played backwards, so the longer cycle has some variety.",
+   "input": {
+    "kind": "drums",
+    "text": "a drum stem or a drum loop",
+    "required": true
+   },
+   "bars": [
+    {
+     "step": "cycle",
+     "param": "bars",
+     "as": "bars"
+    }
+   ],
+   "steps": [
+    {
+     "id": "cycle",
+     "tool": "chop",
+     "preset": "polymeter",
+     "params": {
+      "cycle": 7,
+      "material": "drums",
+      "chaos": 70,
+      "dropout": 0.1,
+      "reverse": 0.1
+     },
+     "note": "a seven-step loop against the bar with a few gaps and reversed slices"
+    }
+   ],
+   "knobs": [
+    [
+     "cycle.cycle",
+     "the length of the loop in steps, 2 to 13"
+    ],
+    [
+     "cycle.dropout",
+     "the share of slots left silent"
+    ],
+    [
+     "cycle.reverse",
+     "the share of slots played backwards"
+    ]
+   ],
+   "needs": [
+    [
+     "cycle.cycle",
+     2,
+     13,
+     "seven-step-loop is its seven-step cycle: a cycle of fewer than two steps would turn it off"
+    ]
+   ]
+  },
+  "tape-stop-fills": {
+   "title": "fills that wind down or drop to half speed, on worn tape",
+   "desc": "The end of each four-bar phrase winds down like a stopping tape, rolls or drops to half speed, and the whole result is worn like a cassette. It gives a loop or a mix a fill at every phrase end that sounds played back from a worn machine.",
+   "input": {
+    "kind": "any",
+    "text": "a loop, a drum stem or the mix",
+    "required": true
+   },
+   "bars": [
+    {
+     "step": "fills",
+     "param": "bars",
+     "as": "bars"
+    }
+   ],
+   "steps": [
+    {
+     "id": "fills",
+     "tool": "chop",
+     "preset": "fill",
+     "params": {
+      "material": "any",
+      "phrase_bars": 4,
+      "tapestop": 0.6,
+      "halftime": 0.25
+     },
+     "note": "the last bars of each phrase wind down, roll or drop to half speed"
+    },
+    {
+     "id": "wear",
+     "tool": "degrade",
+     "preset": "worn-cassette",
+     "params": {
+      "amount": 0.7
+     },
+     "note": "cassette wear over the whole result"
+    }
+   ],
+   "knobs": [
+    [
+     "fills.phrase_bars",
+     "bars in a phrase"
+    ],
+    [
+     "fills.tapestop",
+     "the share of bars that wind down to a stop"
+    ],
+    [
+     "fills.halftime",
+     "the share of bars at half speed"
+    ],
+    [
+     "wear.amount",
+     "how much wear"
+    ]
+   ]
+  },
+  "last-word-echo": {
+   "title": "an echo that only repeats the last word of each phrase",
+   "desc": "A dotted-eighth echo that opens only on the end of each vocal phrase, so the line is clear and the last word trails off. A soft plate behind it keeps the repeats from sounding dry. The result is the echo and plate only, to sit under the dry vocal.",
+   "input": {
+    "kind": "vocal",
+    "text": "a sung line with clear phrases",
+    "required": true
+   },
+   "steps": [
+    {
+     "id": "throw",
+     "tool": "echo",
+     "preset": "vocal-throw",
+     "params": {
+      "time": "1/8d",
+      "mix": 1.0
+     },
+     "note": "dotted-eighth repeats on the last beat of each phrase, going from side to side"
+    },
+    {
+     "id": "plate",
+     "tool": "reverb",
+     "preset": "soft-plate",
+     "params": {
+      "mix": 0.8,
+      "decay": 2.0
+     },
+     "note": "a soft plate behind the repeats"
+    }
+   ],
+   "knobs": [
+    [
+     "throw.feedback",
+     "how long the repeats carry on"
+    ],
+    [
+     "throw.throw_beats",
+     "how much of each phrase's end is sent"
+    ],
+    [
+     "throw.pingpong",
+     "how far the repeats move from side to side"
+    ],
+    [
+     "plate.decay",
+     "how long the plate rings"
+    ]
+   ]
+  },
+  "slow-bloom": {
+   "title": "a slow bloom of one chord into a long hall",
+   "desc": "A held chord sound is turned into long, soft grains that drift very slowly through the source, locked to the chords of the song, and put into a big hall. It makes a wide bed that opens up rather than starts.",
+   "input": {
+    "kind": "instrument",
+    "text": "a held chord or pad sound",
+    "required": true
+   },
+   "steps": [
+    {
+     "id": "bloom",
+     "tool": "granulate",
+     "preset": "bloom",
+     "params": {
+      "key_lock": "chord",
+      "pitch_spray": 0.2
+     },
+     "note": "long grains drifting very slowly, kept on the chord that is playing"
+    },
+    {
+     "id": "hall",
+     "tool": "reverb",
+     "preset": "big-hall",
+     "params": {
+      "mix": 0.5
+     },
+     "note": "a big hall, half and half"
+    }
+   ],
+   "knobs": [
+    [
+     "bloom.scan",
+     "how fast the reading point drifts"
+    ],
+    [
+     "bloom.grain_ms",
+     "how long the grains are"
+    ],
+    [
+     "bloom.key_lock",
+     "off, scale or chord"
+    ],
+    [
+     "hall.decay",
+     "how long the hall rings"
+    ]
+   ]
+  }
+ }
+}
