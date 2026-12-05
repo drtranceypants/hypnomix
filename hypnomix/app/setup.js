@@ -211,7 +211,7 @@ function connect() {
     if (!model) model = (U.settings.providers.find(p => p.id === prov) || {}).model || g.model;
     return `<h2>Connect an AI service</h2><p class="sub">The key stays on this computer (in ~/.hypnomix/ai.json, readable only by you) and goes only to that company.</p>
     <div class="pills">${Object.entries(U.providers).map(([k, v]) => `<button data-prov="${k}" class="${k === prov ? 'sel' : ''}">${_esc(v.label)}${k === 'gemini' ? ' · free tier' : ''}</button>`).join('')}</div>
-    <b>Get a ${_esc(g.label)} key</b> (${ext(g.url)})<ol>${g.steps.map(s => `<li>${_esc(s)}</li>`).join('')}</ol>
+    <b>Get ${/^[aeiou]/i.test(g.label) ? 'an' : 'a'} ${_esc(g.label)} key</b> (${ext(g.url)})<ol>${g.steps.map(s => `<li>${_esc(s)}</li>`).join('')}</ol>
     <label class="f" for="su-key">API key ${saved ? `(saved: ${_esc(saved)}; paste a new one to replace it)` : ''}</label>
     <input type="password" id="su-key" autocomplete="off" spellcheck="false" placeholder="paste your key" value="${_esc(key)}">
     <label class="f" for="su-model">Model</label><input type="text" id="su-model" value="${_esc(model)}" spellcheck="false">
@@ -366,7 +366,8 @@ function done() {
     <p>${next}</p>${dawQuick}<p class="small">Change any of this later: the <b>Setup</b> button at the top, or the Assistant tab's settings. The Wiki's "Choosing how to work with AI" compares the options in more detail.</p>`;
 }
 
-function msgHtml() { return msg ? `<div class="msg ${msg.ok ? 'ok' : 'bad'}">${msg.html}${msg.ok ? '' : ' <button type="button" data-report="banner">Report this</button>'}</div>` : ''; }
+// a step the person still has to do (paste the key first) is not a bug to report: only a real failure offers Report this
+function msgHtml() { return msg ? `<div class="msg ${msg.ok ? 'ok' : 'bad'}">${msg.html}${msg.ok || msg.input ? '' : ' <button type="button" data-report="banner">Report this</button>'}</div>` : ''; }
 function keep() {
   const k = document.getElementById('su-key'), m = document.getElementById('su-model'), l = document.getElementById('su-listen');
   if (k) key = k.value.trim(); if (m) model = m.value.trim(); if (l) listen = l.checked;
@@ -385,7 +386,7 @@ async function test() {
     tested = r.ok ? 'ok' : 'bad';
     if (r.ok && r.model) model = r.model;       // none typed: the server used the first one the model server lists
     msg = r.ok ? { ok: true, html: `Connected. ${r.count} model${r.count === 1 ? '' : 's'} available${model ? `; the Assistant will use <code>${_esc(model)}</code>${r.model ? ' (the first one listed: type another name above to change it)' : ''}` : ''}.` }
-               : { ok: false, html: _esc(r.error || 'It did not connect.') };
+               : { ok: false, html: _esc(r.error || 'It did not connect.'), input: !!r.input };
     if (r.ok) key = '';
   } catch (e) { tested = 'bad'; msg = { ok: false, html: _esc(e.message) }; }
   busy = false; draw();

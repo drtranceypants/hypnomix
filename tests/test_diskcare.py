@@ -260,5 +260,16 @@ class DiskCare(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(f.parent.stat().st_mode), 0o700)
 
 
+
+class DiskCarePage(unittest.TestCase):
+    def test_qa103_a_click_before_the_state_loads_is_not_a_crash(self):
+        """QA 1.0.3: clicking the disk button in the first seconds read D.free while D was still null ('HypnoMix hit a bug')."""
+        from pathlib import Path
+        js = (Path(__file__).resolve().parents[1] / "hypnomix/app/diskcare.js").read_text(encoding="utf-8")
+        body = js[js.index("function popup()"):]
+        self.assertLess(body.index("if (!D)"), body.index("D.free"))
+        self.assertLess(body.index("if (!D)"), body.index("createElement"))   # no empty pop-up either
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -1831,6 +1832,42 @@ class TestPluginTypesAndRatings(unittest.TestCase):
             {"id": "surge-xt", "stars": "five"},
         ):
             self.assertEqual(ST.handle_post("/api/store/rate", bad_body)[0], 400, bad_body)
+
+    def test_qa103_ott_is_a_compressor_and_the_licence_tag_is_said_once_and_type_counts_follow_filters(self):
+        """QA 1.0.3: OTT was filed under Vocal & Pitch ("...drums, synths, and vocals"); cards read 'freeware · freeware';
+        the type pills kept the whole catalogue's counts while other filters hid everything."""
+        ott = C.get("ott")
+        self.assertEqual(C.plugin_type_of(ott), "Compressor & Dynamics")
+        self.assertEqual(C.plugin_type_of({k: v for k, v in ott.items() if k != "plugin_type"}), "Compressor & Dynamics")
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node not installed")
+        import subprocess
+        repo = Path(C.__file__).resolve().parents[2]
+        js = (repo / "hypnomix/app/store.js").read_text(encoding="utf-8")
+        start = js.index("const stPluginType")
+        code = js[start:js.index("function stSortItems")]
+        tag = re.search(r'<span class="tag \$\{it\.open_source[^\n]*?</span>', js).group(0)
+        script = "const ST_PLUGIN_TYPES = []; const ST_FMT_ORDER = []; const esc = s => String(s);" + code + """
+        var ST = {q: '', ptype: '', kind: '', fmt: '', lic: '', mine: false, mpe: false};
+        const D = {status: {}, items: [
+          {id: 'a', name: 'A', vendor: '', about: '', kind: 'effect', formats: ['VST3'], licence: 'freeware', plugin_type: 'Synth'},
+          {id: 'b', name: 'B', vendor: '', about: '', kind: 'sample pack', formats: ['WAV'], licence: 'freeware', plugin_type: 'Sample Pack & Loops'}]};
+        const out = [stTypeCounts(D)['']];
+        ST.kind = 'sample pack'; ST.fmt = 'VST3';
+        out.push(stTypeCounts(D)[''], stTypeCounts(D)['Synth'] || 0);
+        ST.fmt = ''; out.push(stTypeCounts(D)['Sample Pack & Loops']);
+        const card = it => `""" + tag.replace("`", "\\`") + """`;
+        out.push(card({open_source: false, licence: 'freeware'}), card({open_source: true, licence: 'MIT'}));
+        console.log(JSON.stringify(out));
+        """
+        r = subprocess.run([node, "-e", script], capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        total, filtered, synth, packs, free_tag, oss_tag = json.loads(r.stdout)
+        self.assertEqual((total, filtered, synth, packs), (2, 0, 0, 1))
+        self.assertNotIn("freeware · freeware", free_tag)
+        self.assertIn("freeware", free_tag)
+        self.assertIn("open source · MIT", oss_tag)
 
     def test_both_store_uis_expose_plugin_type_filter_sorting_and_star_ratings(self):
         repo = Path(C.__file__).resolve().parents[2]

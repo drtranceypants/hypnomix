@@ -386,22 +386,33 @@ def connect(body):
         upd["base_url"] = body["base_url"]
     if "listen_provider" in body:
         upd["listen_provider"] = body["listen_provider"]
-    CH.update_settings(upd)
+    # a test that fails puts back the AI the Assistant was using (the typed key and model stay saved for a retry)
+    was = CH.load_conf().get("provider") if CH.CONF.exists() else None
+
+    def failed(error, input=False):
+        if was and was != p and was in CH.PROVIDERS:
+            c = CH.load_conf()
+            c["provider"] = was
+            CH.save_conf(c)
+        return 400, dict(ok=False, error=error, input=input, settings=CH.settings_view())
+    try:
+        CH.update_settings(upd)
+    except ValueError as e:                          # a setting the person typed is refused (a name too long): nothing to report
+        return 400, dict(ok=False, error=str(e), input=True, settings=CH.settings_view())
     if p == "cli":
         from hypnomix.app import cli_provider as CP
         chosen_cli = CH.active("cli")[2]
         if chosen_cli not in CP.CLIS:
-            return 400, dict(ok=False, error="Choose claude, codex, gemini, or agy first.", settings=CH.settings_view())
+            return failed("Choose claude, codex, gemini, or agy first.", input=True)
         resolved = CP.resolve_cli(chosen_cli)
         if not resolved:
             spec = CP.CLIS[chosen_cli]
-            return 400, dict(ok=False, error=f"{spec['name']} ({spec['executable']}) was not found on this computer.",
-                             settings=CH.settings_view())
+            return failed(f"{spec['name']} ({spec['executable']}) was not found on this computer.")
         found = [c["id"] for c in CP.detect_clis() if c["available"]]
         return 200, dict(ok=True, models=found, count=len(found), model=chosen_cli, settings=CH.settings_view())
     label = dict(ollama="Ollama", custom="LM Studio").get(p) or CH.PROVIDERS.get(p, {}).get("label", p)
     if not CH.active()[4]:
-        return 400, dict(ok=False, error=f"Paste your {label} key above first.", settings=CH.settings_view())
+        return failed(f"Paste your {label} key above first.", input=True)
     try:
         models = CH.list_models()
     except Exception as e:
@@ -413,7 +424,7 @@ def connect(body):
         if len(typed) >= 6:
             keys.add(typed)
         msg = CH.scrub(msg, sorted(keys, key=len, reverse=True))
-        return 400, dict(ok=False, error=msg, settings=CH.settings_view())
+        return failed(msg)
     chosen = ""
     if models and not CH.active()[2] and (p == "ollama" or CH.local_address(CH.active()[3])):
         # a model on this computer with no name typed: the first one it lists is used (Send needs a name), and said

@@ -327,7 +327,8 @@ def plugin_type_of(it):
         return "Instrument & Sampler"
     if it.get("mpe_level") == "tool" or (tags & {"analyzer", "spectrum", "metering", "loudness", "lufs"}) or "hosts other plug-ins" in hay:
         return "Analyzer & Utility"
-    if "noise" in tags or ("pitch" in tags and "delay" not in tags and "mpe" not in tags) or "vocal" in hay or "pitch shift" in hay or "pitch correction" in hay:
+    # "for drums, synths and vocals" in a compressor's blurb does not make it a vocal tool (OTT)
+    if "noise" in tags or ("pitch" in tags and "delay" not in tags and "mpe" not in tags) or ("vocal" in hay and not tags & {"compressor", "dynamics"}) or "pitch shift" in hay or "pitch correction" in hay:
         return "Vocal & Pitch"
     if "limiter" in tags or "mastering chain" in hay or (cat == "mastering" and not (tags & {"analyzer", "metering", "loudness"})):
         return "Limiter & Mastering"

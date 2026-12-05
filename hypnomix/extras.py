@@ -158,7 +158,7 @@ def status():
         rows.append(dict(id=k, **{x: e[x] for x in ("title", "license", "size", "commands", "what")},
                          included=bool(e.get("included")), installed=installed(k),
                          running=bool(j.get("running")), ok=j.get("ok"), log=j.get("log", "")[-6000:]))
-    return dict(extras=rows, bundled=bundled(), pip=can_install(), where=_tilde(base_dir()) if bundled() else sys.prefix)
+    return dict(extras=rows, bundled=bundled(), pip=can_install(), where=_tilde(base_dir() if bundled() else sys.prefix))   # home-relative: a screenshot of Setup does not show the account name
 
 
 def _tilde(p):

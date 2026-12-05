@@ -68,6 +68,7 @@ function leftHtml() {
 function popup() {
   let p = document.getElementById('dcpop');
   if (p) { p.remove(); return; }
+  if (!D) { load(); return; }                     // still loading (the button is empty for a moment): nothing to show yet
   p = document.createElement('div'); p.id = 'dcpop';
   const L = D && D.last;
   p.innerHTML = `<b>Disk care</b>

@@ -167,6 +167,14 @@ function wikiMatches() {
   if (W.hits && W.hitsFor === q) return all.filter(a => a.id in W.hits).map(a => ({a, hit: W.hits[a.id]}));   // the server searched every article's text
   return all.filter(a => words.every(w => (a.title + ' ' + a.sub + ' ' + (a.summary || '')).toLowerCase().includes(w))).map(a => ({a, hit: ''}));   // until it answers: the titles
 }
+// While searching, the articles whose titles match come first: the same title (3), a title that starts with it (2), a title
+// holding every word (1). Ties keep the list's order (Start here, your DAW, then the rest). Enter opens the first of them.
+function wikiBest(rows) {
+  const q = W.q.trim().toLowerCase(), words = q.split(/\s+/).filter(Boolean);
+  if (!q) return [];
+  const score = a => { const t = a.title.toLowerCase(); return t === q ? 3 : t.startsWith(q) ? 2 : words.every(w => t.includes(w)) ? 1 : 0; };
+  return rows.map((r, i) => [score(r.a), i, r]).filter(x => x[0]).sort((x, y) => y[0] - x[0] || x[1] - y[1]).map(x => x[2]);
+}
 function wikiSearch() {
   const q = W.q.trim().toLowerCase(), n = ++W.st;
   if (!q) { W.hits = null; W.hitsFor = ''; return; }
@@ -184,15 +192,19 @@ function wikiSearch() {
 function wikiList() {
   const rows = wikiMatches();
   if (!rows.length) return '<div class="none">Nothing matches. Try fewer words.</div>';
-  let out = '', group = null;
+  const link = (a, hit) => {
+    const n = a.no ? a.no.replace(/^lesson\s*/i, '') : '';
+    return `<a href="#" data-wart="${esc(a.id)}"${a.id === W.id ? ' aria-current="page"' : ''} class="${a.id === W.id ? 'on' : ''}">${n ? `<small>${esc(n)}</small>` : ''}${esc(a.title)}${hit ? `<span class="hit">${esc(hit)}</span>` : ''}</a>`;
+  };
+  const best = wikiBest(rows).slice(0, 3);
+  let out = best.length ? `<h4>Best match</h4>${best.map(({a}) => link(a, a.group)).join('')}` : '', group = null;   // under each, its group: which DAW's page it is
   for (const {a, hit} of rows) {
     if (a.group !== group) {
       const mine = WDAW[W.index.about.daw], other = mine && a.group.startsWith('DAW: ') && a.group !== mine;
       if (other && !(group || '').startsWith('DAW: ')) out += `<h4 style="margin-top:26px">Other DAWs</h4>`;
       group = a.group; out += `<h4>${esc(group)}${a.group === mine ? ' · yours' : ''}</h4>`;
     }
-    const n = a.no ? a.no.replace(/^lesson\s*/i, '') : '';
-    out += `<a href="#" data-wart="${esc(a.id)}"${a.id === W.id ? ' aria-current="page"' : ''} class="${a.id === W.id ? 'on' : ''}">${n ? `<small>${esc(n)}</small>` : ''}${esc(a.title)}${hit ? `<span class="hit">${esc(hit)}</span>` : ''}</a>`;
+    out += link(a, hit);
   }
   return out;
 }
@@ -317,7 +329,7 @@ document.addEventListener('input', e => {
   wikiSearch();
 });
 document.addEventListener('keydown', e => {
-  if (e.target && e.target.id === 'wq' && e.key === 'Enter') { const first = wikiMatches()[0]; if (first) wikiOpen(first.a.id); return; }
+  if (e.target && e.target.id === 'wq' && e.key === 'Enter') { const rows = wikiMatches(), first = wikiBest(rows)[0] || rows[0]; if (first) wikiOpen(first.a.id); return; }
   if (e._hxZoomDone) return;
   const mod = e.metaKey || e.ctrlKey;
   if (!mod || e.altKey) return;

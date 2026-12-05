@@ -219,6 +219,34 @@ class WikiTest(unittest.TestCase):
         self.assertIn('<a href="#" data-jump="s-1-the-workflow-at-a-glance">The workflow, at a glance</a>', h)
         self.assertIn('<h3 class="sub-h" id="s-1-the-workflow-at-a-glance">1. The workflow, at a glance</h3>', h)
 
+    def test_qa103_a_heading_said_twice_gets_its_own_id(self):
+        h = wiki_md.to_html("# Changelog\n\n## 1.0.3\n\n### Fixed\n\nA.\n\n## 1.0.2\n\n### Fixed\n\nB.\n\n### Fixed\n\nC.\n")
+        ids = re.findall(r'id="([^"]+)"', h)
+        self.assertEqual(len(ids), len(set(ids)), ids)
+        self.assertIn('id="s-fixed"', h)
+        self.assertIn('id="s-fixed-1"', h)
+        self.assertIn('id="s-fixed-2"', h)
+
+    def test_qa103_wiki_search_puts_title_matches_first_and_enter_opens_the_best(self):
+        """QA 1.0.3: 'install' listed 'The app and the Live device' first; 'reverb' + Enter opened 'What it is'."""
+        import shutil, subprocess
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node not installed")
+        js = (Path(__file__).resolve().parents[1] / "hypnomix/app/wiki.js").read_text(encoding="utf-8")
+        best = re.search(r"^function wikiBest\(.*?^\}", js, re.S | re.M).group(0)
+        self.assertIn("wikiBest(rows)[0] || rows[0]", js)                    # Enter
+        self.assertIn("wikiBest(rows)", js[js.index("function wikiList"):])   # the Best match section
+        script = "var W = {q: process.argv[1]};" + best + """
+        const rows = ['The app and the Live device', 'What it is', 'Install', 'Reverb sends', 'Installing plug-ins', 'Install']
+          .map((t, i) => ({a: {id: 'a' + i, title: t}}));
+        console.log(JSON.stringify(wikiBest(rows).map(r => r.a.id)));
+        """
+        run = lambda q: json.loads(subprocess.run([node, "-e", script, q], capture_output=True, text=True, check=True, encoding="utf-8").stdout)
+        self.assertEqual(run("install"), ["a2", "a5", "a4"])     # the same title (in list order: your DAW's first), then starts-with
+        self.assertEqual(run("reverb"), ["a3"])
+        self.assertEqual(run("   "), [])
+
     def test_skills_are_articles(self):
         sk = self.src / "skills" / "mix-engineer"
         sk.mkdir(parents=True)
@@ -701,8 +729,8 @@ class WikiQA(unittest.TestCase):
         """Leaving Wiki clears #wiki/<id> so reload still auto-opens teacher mode; a shared #wiki/<id> opens that article."""
         from hypnomix.app import ui
         go_fn = ui.PAGE[ui.PAGE.index("function go("):ui.PAGE.index("// Keep the keyboard")]
-        self.assertIn("location.hash.startsWith('#wiki/')", go_fn)
-        self.assertIn("view !== 'wiki'", go_fn)
+        self.assertIn("h.startsWith('#wiki/')", go_fn)
+        self.assertIn("view === 'wiki'", go_fn)
         from_hash = ui.PAGE[ui.PAGE.index("function fromHash("):ui.PAGE.index("window.addEventListener('hashchange'")]
         self.assertIn("v.startsWith('wiki/')", from_hash)
         self.assertIn("wikiOpen(", from_hash)
@@ -730,7 +758,7 @@ class WikiQA(unittest.TestCase):
         code = "\n".join([fn(ui.PAGE, "go"), fn(ui.PAGE, "fromHash"), fn(ui.PAGE, "start"),
                           fn(wjs, "wikiOpen"), fn(wjs, "wikiFromHash")])
         script = """
-        var hash = '', renders = 0, reviewed = false, nav = {};
+        var hash = '', renders = 0, reviewed = false, nav = {}, DAW_MODE = false;
         var location = { get hash() { return hash; }, pathname: '/', search: '' };
         var setUrl = function (s, t, u) { hash = u.indexOf('#') >= 0 ? u.slice(u.indexOf('#')) : ''; };
         var history = { replaceState: setUrl, pushState: setUrl };
@@ -754,6 +782,17 @@ class WikiQA(unittest.TestCase):
         W.id = 'l1'; hash = '#wiki/l2'; renders = 0;
         wikiFromHash(); fromHash();
         if (W.id !== 'l2' || renders !== 1) fail('Back drew ' + renders + ' times');
+        // QA 1.0.3: a tab has its own address, so a reload stays on it (in the DAW-first mode no address meant the DAW view)
+        go('prefs');
+        if (hash !== '#prefs') fail('Preferences left the address at ' + JSON.stringify(hash));
+        go('store');
+        if (hash !== '#store') fail('Store: ' + hash);
+        hash = '#teach'; S.view = 'home'; fromHash();
+        if (S.view !== 'teach' || hash !== '#teach') fail('a link to a tab lost its address: ' + [S.view, hash]);
+        go('home');
+        if (hash !== '') fail('Home outside the DAW-first mode keeps no address: ' + hash);
+        DAW_MODE = true; go('prefs'); go('home');
+        if (hash !== '#home') fail('Home in the DAW-first mode needs its address: ' + hash);
         """
         r = subprocess.run([node, "-e", script], capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(r.returncode, 0, r.stderr)

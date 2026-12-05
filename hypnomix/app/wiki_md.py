@@ -68,7 +68,7 @@ def code(lines, lang):
 
 
 def to_html(text):
-    out, lines, i, intro = [], text.split("\n"), 0, True
+    out, lines, i, intro, seen = [], text.split("\n"), 0, True, {}
     LIST = re.compile(r"^\s*([-*]|\d+\.) ")
     while i < len(lines):
         ln = lines[i]
@@ -85,6 +85,10 @@ def to_html(text):
             if lvl > 1:                                   # the guide's own title is the article's title
                 intro = False
                 sid = "s-" + slug(t)
+                n = seen.get(sid, 0)                      # a heading said again (each release's "Fixed") gets -1, -2 … like GitHub's
+                seen[sid] = n + 1
+                if n:
+                    sid += f"-{n}"
                 out.append(f'<h3 class="sub-h" id="{sid}">{inline(t)}</h3>' if lvl == 2 else f'<h4 id="{sid}">{inline(t)}</h4>')
             i += 1
             continue

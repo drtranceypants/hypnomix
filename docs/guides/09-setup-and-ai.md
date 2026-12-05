@@ -227,6 +227,9 @@ wiki's "Run your own AI, free and offline".
 3. Open the **Developer** tab and switch on **Start server** (port 1234).
 4. In HypnoMix: **Setup → A model on this computer → LM Studio**, **Test the connection**. Type the model's name
    as LM Studio shows it; left empty, HypnoMix uses the first model LM Studio lists and says which.
+   If the test can't reach LM Studio, the message asks whether LM Studio is open with **Start server** on. A test
+   that fails leaves the Assistant on the AI it was using before (the name you typed is kept for the next try),
+   and a model name longer than 200 characters is refused.
 
 ## A desktop AI app
 

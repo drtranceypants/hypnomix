@@ -37,6 +37,12 @@ class Extras(unittest.TestCase):
         ids = {e["id"] for e in X.status()["extras"]}
         self.assertEqual(ids, {"reference", "plugins", "ml", "assistant", "critique"})
 
+    def test_qa103_the_python_folder_is_shown_from_home(self):
+        home = Path(tempfile.mkdtemp())
+        with mock.patch.object(Path, "home", return_value=home), mock.patch.object(X, "bundled", return_value=False), \
+                mock.patch.object(X.sys, "prefix", str(home / "hypnomix" / ".venv")):
+            self.assertEqual(X.status()["where"].replace("\\", "/"), "~/hypnomix/.venv")
+
 
 class Skills(unittest.TestCase):
     def test_copy_skills_into_claude_folder(self):
