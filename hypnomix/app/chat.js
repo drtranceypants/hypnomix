@@ -17,7 +17,8 @@ const C = {items: [], total: 0, busy: false, pending: null, settings: null, open
 
 async function chatPoll(full) {
   const r = await get('/api/chat/state?since=' + (full ? 0 : C.total));
-  const changed = full || r.items.length || r.busy !== C.busy || JSON.stringify(r.pending) !== JSON.stringify(C.pending) || !C.settings;
+  const changed = full || r.items.length || r.busy !== C.busy || JSON.stringify(r.pending) !== JSON.stringify(C.pending)
+    || JSON.stringify(r.settings) !== JSON.stringify(C.settings) || JSON.stringify(r.usage) !== JSON.stringify(C.usage);
   if (full || r.total < C.total) C.items = [];
   if (!r.busy) C.stopping = false;
   C.items.push(...r.items); C.total = r.total; C.busy = r.busy; C.pending = r.pending; C.settings = r.settings; C.usage = r.usage;
