@@ -479,6 +479,23 @@ class Supervisor(unittest.TestCase):
         self.assertEqual((self.eng.state, self.eng.restarts), ("stopped", []))
 
 
+class EngineBinaryEnvAndRestart(unittest.TestCase):
+    def test_engine_bin_env_and_last_binary_fallback(self):
+        with tempfile.TemporaryDirectory() as td:
+            fake = Path(td) / "hypnomix-engine"
+            fake.write_text("#!/bin/sh\n", encoding="utf-8")
+            with mock.patch.dict(os.environ, {"HYPNOMIX_ENGINE_BIN": str(fake)}, clear=False):
+                os.environ.pop("HYPNOMIX_ENGINE", None)
+                self.assertIn(fake, DW.candidates())
+            eng = DW.Engine()
+            self.assertIsNone(eng._last_binary)
+            eng._last_binary = fake
+            with mock.patch.object(DW, "find_engine", return_value=None):
+                self.assertEqual(eng.binary(), fake)
+                fake.unlink()
+                self.assertIsNone(eng.binary())
+
+
 class NewSessionFolder(unittest.TestCase):
     """New Set checks the folder before anything is asked or closed: a parent the engine cannot write in is refused."""
     def test_a_folder_that_cannot_be_made_is_refused_before_the_engine_is_touched(self):
