@@ -309,7 +309,7 @@ class TestDawExportDialog(unittest.TestCase):
         self.assertIn("{name}", res["selPayload"]["args"]["name_pattern"])
 
     def test_payload_range_matches_engine_schema(self):
-        shape = json.loads((Path(__file__).parent / "data" / "engine_tools_shape.json").read_text())
+        shape = json.loads((Path(__file__).parent / "data" / "engine_tools_shape.json").read_text(encoding="utf-8"))
         props = {t["name"]: set(t["properties"]) for t in shape["tools"]}
         res = _run_node(
             _HARNESS.replace("__JS_DIR__", json.dumps(str(JS_DIR)))

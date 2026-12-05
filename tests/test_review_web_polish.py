@@ -11,7 +11,7 @@ REVIEW_JS = (ROOT / "hypnomix" / "app" / "review.js").read_text(encoding="utf-8"
 
 
 def node(src):
-    return subprocess.run(["node", "-e", src], capture_output=True, text=True, timeout=30, check=True).stdout
+    return subprocess.run(["node", "-e", src], capture_output=True, text=True, encoding="utf-8", timeout=30, check=True).stdout
 
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
