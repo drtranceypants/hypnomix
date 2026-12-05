@@ -1705,7 +1705,8 @@ class ViewRules(unittest.TestCase):
     def test_the_scan_sends_save_true_only_after_save_and_scan(self):
         rv = self.js("review.js")
         scan = rv[rv.index("function scan(skipAsk)"):rv.index("/* ── select")]
-        self.assertIn("api.post('/api/dawreview/scan', { save: true })", scan)
+        self.assertIn("const payload = { save: true };", scan)
+        self.assertIn("api.post('/api/dawreview/scan', payload)", scan)
         self.assertLess(scan.index("if (!skipAsk)"), scan.index("api.post('/api/dawreview/scan'"))   # asked first
         self.assertNotIn("/api/dawreview/scan', {})", rv)
 

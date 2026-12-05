@@ -38,15 +38,28 @@
   };
   HX.play = async function (fromBeat) {
     if (busy()) return;
-    if (fromBeat != null) T.stopBeat = fromBeat;
+    const lp = S.session && S.session.loop;
+    const inArrangeHost = S.ui && (S.ui.view === 'arrange' || (S.ui.view === 'dj' && (!HX.djState || HX.djState.peek === 'arrange')));
+    const hasInsert = inArrangeHost && typeof S.ui.insertBeat === 'number' && Number.isFinite(S.ui.insertBeat);
+    let locateTarget = null;
+    if (fromBeat != null) {
+      T.stopBeat = fromBeat;
+      locateTarget = fromBeat;
+    } else if (hasInsert) {
+      T.stopBeat = S.ui.insertBeat;
+      locateTarget = S.ui.insertBeat;
+    } else if (lp && lp.on && Number.isFinite(lp.start)) {
+      T.stopBeat = lp.start;
+      locateTarget = lp.start;
+    }
     T.anchorBeat = T.stopBeat; T.anchorT = performance.now(); T.playing = true; T.trim = 0;
     HX.emit('transport');
     if (HX.mcp.connected) {
-      /* Loop is on: the engine's loop playback is asked for now (it was not while stopped, see HX.toggleLoop).
-         The engine starts a loop at the loop's start; the next poll puts the playhead where it really is. */
-      const lp = S.session.loop;
-      if (lp.on && HX.liveEngine && HX.liveEngine.loop) {
-        if (T.stopBeat < lp.start || T.stopBeat >= lp.end) { T.stopBeat = lp.start; T.anchorBeat = lp.start; HX.emit('transport'); }
+      if (locateTarget != null && S.session && S.session.sampleRate) {
+        const sample = Math.round(HX.beatsToSec(locateTarget) * S.session.sampleRate);
+        try { await HX.mcp.locate(sample); } catch (_) {}
+      }
+      if (lp && lp.on && HX.liveEngine && HX.liveEngine.loop) {
         HX.liveEngine.loop(true).then(sent);
       } else HX.mcp.play().then(sent, refused);
       T.graceUntil = performance.now() + 2000;
@@ -280,8 +293,9 @@
     ballistics(ms.meter, l, r, dt, now);
   }
 
-  /* IEC-style deflection, 0..1 (same breakpoints as Ardour's log meter) */
+  /* Meter deflection aligned 1:1 with the fader scale (0 dB sits exactly on the gold 0.0 dB unity line, +6 dB at top) */
   HX.meterPos = function (db) {
+    if (typeof HX.dbToPos === 'function') return HX.clamp(HX.dbToPos(db), 0, 1);
     let d;
     if (db < -70) d = 0;
     else if (db < -60) d = (db + 70) * 0.25;
@@ -295,6 +309,13 @@
   /* draw a meter only when something about it changed (or its size, or the theme) and it is on screen: at 200 tracks the
      idle page draws nothing. cv carries what was last drawn. */
   let meterEpoch = 0;
+  HX.meterStyle = (HX.prefs && HX.prefs.get && HX.prefs.get('meterStyle', 'classic')) || 'classic';
+  HX.setMeterStyle = function (style) {
+    HX.meterStyle = style === 'rainbow' ? 'rainbow' : 'classic';
+    if (HX.prefs && HX.prefs.set) HX.prefs.set('meterStyle', HX.meterStyle);
+    meterEpoch++;
+    return HX.meterStyle;
+  };
   HX.drawMeterIfChanged = function (cv, ctx, w, h, m, opts) {
     if (!HX.isVisible(cv)) return;
     const k = cv._mk || (cv._mk = [NaN, 0, 0, 0, 0, 0, -999, -999]);
@@ -306,47 +327,90 @@
     k[0] = m.l; k[1] = m.r; k[2] = m.pk; k[3] = rl; k[4] = rr; k[5] = !!m.clip; k[6] = qPkL; k[7] = qPkR; cv._ep = meterEpoch; cv._mw = w; cv._mh = h;
     HX.drawMeter(ctx, w, h, m, opts);
   };
+  const METER_TICKS = [0, -6, -12, -24, -48];
+  let _segTile = null;
+  function getSegPattern(ctx) {
+    if (ctx._segPat !== undefined) return ctx._segPat;
+    if (!_segTile && typeof document !== 'undefined' && document.createElement) {
+      const c = document.createElement('canvas');
+      c.width = 1; c.height = 3;
+      const g = c.getContext && c.getContext('2d');
+      if (g) { g.fillStyle = 'rgba(0,0,0,.38)'; g.fillRect(0, 2, 1, 1); _segTile = c; }
+    }
+    ctx._segPat = (_segTile && ctx.createPattern) ? ctx.createPattern(_segTile, 'repeat') : null;
+    return ctx._segPat;
+  }
+  function getRainbowGrad(ctx, h) {
+    if (ctx._rbGrad && ctx._rbGradH === h) return ctx._rbGrad;
+    const g = ctx.createLinearGradient(0, h, 0, 0);
+    g.addColorStop(0.00, '#7c3aed');
+    g.addColorStop(0.18, '#3b82f6');
+    g.addColorStop(0.36, '#06b6d4');
+    g.addColorStop(0.54, '#10b981');
+    g.addColorStop(0.70, '#eab308');
+    g.addColorStop(0.82, '#f97316');
+    g.addColorStop(0.92, '#ef4444');
+    g.addColorStop(1.00, '#ff1f5a');
+    ctx._rbGrad = g;
+    ctx._rbGradH = h;
+    return g;
+  }
   /* vertical stereo meter; w/h in CSS px */
   HX.drawMeter = function (ctx, w, h, m, opts) {
     const C = HX.meterColors || (HX.meterColors = readMeterColors());
     ctx.fillStyle = C.bg; ctx.fillRect(0, 0, w, h);
     const gap = 1, bw = (w - gap) / 2;
-    const y6 = h * (1 - HX.meterPos(-6)), y18 = h * (1 - HX.meterPos(-18));
+    const yClip = h * (1 - HX.meterPos(-0.5)), y12 = h * (1 - HX.meterPos(-12));
+    const isRainbow = HX.meterStyle === 'rainbow';
+    const rainbowGrad = isRainbow ? getRainbowGrad(ctx, h) : null;
     const zones = (x, top, bot) => {
-      // three zones, hard edges for contrast
       if (top >= bot) return;
-      if (bot > y18) { ctx.fillStyle = C.lo; ctx.fillRect(x, Math.max(top, y18), bw, bot - Math.max(top, y18)); }
-      if (top < y18 && bot > y6) { ctx.fillStyle = C.mid; ctx.fillRect(x, Math.max(top, y6), bw, Math.min(bot, y18) - Math.max(top, y6)); }
-      if (top < y6) { ctx.fillStyle = C.hi; ctx.fillRect(x, top, bw, Math.min(bot, y6) - top); }
+      if (isRainbow && rainbowGrad) {
+        ctx.fillStyle = rainbowGrad;
+        ctx.fillRect(x, top, bw, bot - top);
+        return;
+      }
+      // three pro DAW zones: Blue (<-12 dB), Amber (-12..-0.5 dB), Red (>=-0.5 dB clip/overs at 0 dB unity)
+      if (bot > y12) { ctx.fillStyle = C.lo; ctx.fillRect(x, Math.max(top, y12), bw, bot - Math.max(top, y12)); }
+      if (top < y12 && bot > yClip) { ctx.fillStyle = C.mid; ctx.fillRect(x, Math.max(top, yClip), bw, Math.min(bot, y12) - Math.max(top, yClip)); }
+      if (top < yClip) { ctx.fillStyle = C.hi; ctx.fillRect(x, top, bw, Math.min(bot, yClip) - top); }
     };
     const rms = m.rmsL != null;
-    [m.l, m.r].forEach((db, i) => {
+    for (let i = 0; i < 2; i++) {
+      const db = i === 0 ? m.l : m.r;
       const x = i * (bw + gap);
       const top = h * (1 - HX.meterPos(db));
-      if (top >= h) return;
-      if (!rms) return zones(x, top, h);
+      if (top >= h) continue;
+      if (!rms) { zones(x, top, h); continue; }
       // peak as a lighter column above the solid RMS body
       const rtop = Math.max(top, h * (1 - HX.meterPos(i ? m.rmsR : m.rmsL)));
       ctx.globalAlpha = 0.42; zones(x, top, rtop); ctx.globalAlpha = 1;
       zones(x, rtop, h);
-    });
+    }
     if (h >= 60) {
-      ctx.fillStyle = 'rgba(0,0,0,.38)';
-      for (let y = 2; y < h; y += 3) ctx.fillRect(0, y, w, 1);
+      const pat = getSegPattern(ctx);
+      if (pat) {
+        ctx.fillStyle = pat;
+        ctx.fillRect(0, 0, w, h);
+      } else {
+        ctx.fillStyle = 'rgba(0,0,0,.38)';
+        for (let y = 2; y < h; y += 3) ctx.fillRect(0, y, w, 1);
+      }
     }
     if (!opts || !opts.noTicks) {
       ctx.fillStyle = 'rgba(0,0,0,.55)';
-      for (const d of [0, -6, -12, -24, -48]) ctx.fillRect(0, Math.round(h * (1 - HX.meterPos(d))), w, 1);
+      for (let i = 0; i < METER_TICKS.length; i++) ctx.fillRect(0, Math.round(h * (1 - HX.meterPos(METER_TICKS[i]))), w, 1);
     }
     const pkL = m.pkL != null ? m.pkL : m.pk;
     const pkR = m.pkR != null ? m.pkR : m.pk;
-    [pkL, pkR].forEach((pkDb, i) => {
-      if (pkDb == null || pkDb <= -70) return;
+    for (let i = 0; i < 2; i++) {
+      const pkDb = i === 0 ? pkL : pkR;
+      if (pkDb == null || pkDb <= -70) continue;
       const x = i * (bw + gap);
       const y = Math.max(0, Math.min(h - 2, Math.round(h * (1 - HX.meterPos(pkDb)))));
       ctx.fillStyle = pkDb > -6 ? C.hi : pkDb > -18 ? (C.acc || C.mid) : C.tx;
       ctx.fillRect(x, y, bw, 2);
-    });
+    }
   };
   function readMeterColors() { return { bg: HX.css('--m-bg'), lo: HX.css('--m-lo'), mid: HX.css('--m-mid'), hi: HX.css('--m-hi'), acc: HX.css('--acc'), tx: HX.css('--tx1') }; }
   HX.on('theme', () => { HX.meterColors = null; meterEpoch++; });

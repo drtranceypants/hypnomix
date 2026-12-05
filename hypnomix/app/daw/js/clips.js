@@ -131,7 +131,10 @@
         return [minH, Math.max(minH, maxH)];
       }
       const minH = Math.round(96 * Math.min(1.2, Math.max(0.95, sc)));
-      const maxH = sesH > 0 ? Math.max(104, Math.min(260, Math.floor(sesH - 110))) : 260;
+      const barH = (sgBar && sgBar.offsetHeight) || 34;
+      const stripH = (strip && !strip.hidden && strip.offsetHeight) || 0;
+      const minScenesH = 120;
+      const maxH = sesH > 0 ? Math.max(minH + 24, Math.floor(sesH - barH - stripH - minScenesH)) : 420;
       return [minH, Math.max(minH, maxH)];
     };
     const applyMixHeight = (rawH, save) => {
@@ -267,8 +270,10 @@
     }, 'Fit');
     let showSesMix = HX.prefs ? HX.prefs.get('sesShowMix', true) !== false : true;
     let showSesKnobs = HX.prefs ? HX.prefs.get('sesShowKnobs', true) !== false : true;
+    let showSesRegions = HX.prefs ? HX.prefs.get('sesShowRegions', false) === true : false;
     root.classList.toggle('sg-hide-mix', !showSesMix);
     root.classList.toggle('sg-hide-knobs', !showSesKnobs);
+    root.dataset.showRegions = showSesRegions ? '1' : '0';
     const sesMixBtn = h('button.btn.ghost.sg-bar-btn.mx-sec-btn' + (showSesMix ? '.on' : ''), {
       type: 'button', 'aria-pressed': String(showSesMix),
       title: 'Show or hide the bottom Session mixer strip',
@@ -291,6 +296,21 @@
         HX.prefs && HX.prefs.set('sesShowKnobs', showSesKnobs);
       },
     }, 'Sends');
+    const sesRegionsBtn = h('button.btn.ghost.sg-bar-btn.mx-sec-btn' + (showSesRegions ? '.on' : ''), {
+      type: 'button', 'aria-pressed': String(showSesRegions),
+      title: 'Show or hide the track Regions tray (off by default so mini-faders expand cleanly)',
+      'data-info': 'Show/hide the selected track Regions tray in Session View',
+      onclick: () => {
+        showSesRegions = !showSesRegions;
+        root.dataset.showRegions = showSesRegions ? '1' : '0';
+        sesRegionsBtn.classList.toggle('on', showSesRegions);
+        sesRegionsBtn.setAttribute('aria-pressed', String(showSesRegions));
+        HX.prefs && HX.prefs.set('sesShowRegions', showSesRegions);
+        if (strip) strip.hidden = !engine || inDjHost() || !showSesRegions;
+        reclampMixHeight();
+        renderStrip();
+      },
+    }, 'Regions');
     const sesClearSolo = h('button.btn.ghost.sg-bar-btn.mx-solo-clr#sesClearSolo', {
       type: 'button', title: 'Clear all soloed tracks', 'data-info': 'Clear Solo on all channels',
       onclick: () => HX.clearAllSolos && HX.clearAllSolos(),
@@ -326,13 +346,139 @@
         render();
       },
     }, '+ Scene');
+    function autoDetectSongSections(session, maxRows) {
+      if (!session || !Array.isArray(session.tracks)) return [];
+      const activeTracks = session.tracks.filter((t) => t && !t.isMaster && !t.isReturn && !t.mute && Array.isArray(t.clips) && t.clips.length > 0);
+      if (!activeTracks.length) return [];
+      let minStart = Infinity, maxEnd = 0;
+      activeTracks.forEach((t) => t.clips.forEach((c) => {
+        if (!c || c.muted) return;
+        const st = Number(c.start) || 0;
+        const en = st + Math.max(1, Number(c.len) || 4);
+        if (st < minStart) minStart = st;
+        if (en > maxEnd) maxEnd = en;
+      }));
+      if (!Number.isFinite(minStart) || maxEnd <= minStart) return [];
+      const totalBeats = maxEnd - minStart;
+      const stepBeats = totalBeats >= 256 ? 32 : totalBeats >= 96 ? 16 : 8;
+      const gridStart = Math.floor(minStart / stepBeats) * stepBeats;
+      const blocks = [];
+      for (let b = gridStart; b < maxEnd; b += stepBeats) {
+        const bEnd = Math.min(maxEnd, b + stepBeats);
+        const present = [];
+        activeTracks.forEach((t, idx) => {
+          const hit = t.clips.some((c) => c && !c.muted && (Number(c.start) || 0) < bEnd && ((Number(c.start) || 0) + (Number(c.len) || 4)) > b);
+          if (hit) present.push(idx);
+        });
+        if (present.length > 0) blocks.push({ start: b, end: bEnd, count: present.length, sig: present.join(',') });
+      }
+      if (!blocks.length) return [];
+      const merged = [];
+      for (const blk of blocks) {
+        const prev = merged[merged.length - 1];
+        const densityClose = prev && Math.abs(prev.count - blk.count) <= Math.max(1, Math.round(activeTracks.length * 0.15));
+        if (prev && (prev.sig === blk.sig || densityClose) && (blk.end - prev.start) <= stepBeats * 2) {
+          prev.end = blk.end;
+          prev.count = Math.max(prev.count, blk.count);
+        } else {
+          merged.push({ start: blk.start, end: blk.end, count: blk.count, sig: blk.sig });
+        }
+      }
+      const cap = Math.max(2, Math.min(maxRows || 8, merged.length));
+      const picked = merged.slice(0, cap);
+      const maxCount = Math.max(...picked.map((p) => p.count), 1);
+      let verseIdx = 0, chorusIdx = 0;
+      return picked.map((p, i) => {
+        const ratio = p.count / maxCount;
+        let name;
+        if (i === 0 && ratio < 0.72) name = 'Intro';
+        else if (i === picked.length - 1 && picked.length >= 3 && ratio < 0.72) name = 'Outro';
+        else if (ratio >= 0.82) { chorusIdx += 1; name = chorusIdx > 1 ? `Drop / Chorus ${chorusIdx}` : 'Drop / Chorus'; }
+        else if (i > 0 && i < picked.length - 1 && ratio < 0.52) name = 'Break / Bridge';
+        else { verseIdx += 1; name = verseIdx > 1 ? `Verse ${verseIdx}` : 'Verse'; }
+        return { name, start: p.start, end: p.end, len: p.end - p.start };
+      });
+    }
+    const fillFromSongBtn = h('button.btn.ghost.sg-bar-btn', {
+      type: 'button',
+      title: 'Auto-find song sections from arrangement clips and add them as Session scenes',
+      'data-info': 'Auto-detect song sections (Intro, Verse, Drop/Chorus, Outro) and populate Session scenes',
+      onclick: async () => {
+        const s = S.session;
+        if (!s || !s.tracks || !s.tracks.length) return;
+        const maxRows = (engine && C() && C().rows) ? Math.min(8, C().rows) : 8;
+        let secs = (s.sections && s.sections.length >= 2) ? s.sections.slice(0, maxRows) : autoDetectSongSections(s, maxRows);
+        if (secs.length && (!s.sections || s.sections.length < 2)) {
+          s.sections = secs.slice();
+        }
+        if (engine && typeof HX.cueSetClip === 'function') {
+          fillFromSongBtn.disabled = true;
+          fillFromSongBtn.textContent = 'Finding…';
+          let filled = 0;
+          try {
+            const cols = C().columns();
+            for (let ri = 0; ri < secs.length; ri++) {
+              if (secs[ri] && secs[ri].name) sceneNames[ri] = secs[ri].name;
+            }
+            for (let ti = 0; ti < cols.length; ti++) {
+              const t = cols[ti];
+              const clips = (t && t.clips) || [];
+              if (!clips.length) continue;
+              if (secs.length) {
+                for (let ri = 0; ri < secs.length; ri++) {
+                  const sec = secs[ri];
+                  const match = clips.find((c) => c && c.id && !c.muted && c.start < (sec.end ?? (sec.start + (sec.len || 16))) && (c.start + (c.len || 4)) > (sec.start || 0));
+                  if (match) {
+                    try { await HX.cueSetClip(t.id, ri, { regionId: match.id }); filled++; } catch (_) {}
+                  }
+                }
+              } else {
+                const sorted = clips.slice().sort((a, b) => (a.start || 0) - (b.start || 0));
+                for (let ri = 0; ri < Math.min(maxRows, sorted.length); ri++) {
+                  const c = sorted[ri];
+                  if (c && c.name && !sceneNames[ri]) sceneNames[ri] = c.name;
+                  if (c && c.id) {
+                    try { await HX.cueSetClip(t.id, ri, { regionId: c.id }); filled++; } catch (_) {}
+                  }
+                }
+              }
+            }
+            HX.toast && HX.toast(
+              secs.length
+                ? `Found ${secs.length} song sections and loaded ${filled} clips into scenes`
+                : (filled ? `Loaded ${filled} clips into Session scenes` : 'No arrangement regions found to load'),
+              3200
+            );
+          } finally {
+            fillFromSongBtn.disabled = false;
+            fillFromSongBtn.textContent = '✦ Auto Sections';
+            render();
+          }
+        } else {
+          if (secs.length) {
+            S.scenes = secs.map((sec) => ({
+              name: sec.name,
+              len: sec.len || 16,
+              slots: s.tracks.map((t) => {
+                const match = (t.clips || []).find((c) => c && !c.muted && c.start < sec.end && (c.start + (c.len || 4)) > sec.start);
+                return match ? { name: match.name || t.name, len: match.len || sec.len || 16, clipId: match.id } : null;
+              }),
+            }));
+          } else if (HX.buildScenesFromSession) {
+            HX.buildScenesFromSession();
+          }
+          render();
+          HX.toast && HX.toast(secs.length ? `Added ${secs.length} auto-detected song sections as scenes` : 'Loaded scenes from song sections', 2600);
+        }
+      },
+    }, '✦ Auto Sections');
     const stopAllBtn = h('button.btn.ghost.sg-bar-btn', {
       type: 'button', 'data-info': 'Stop all playing clips',
       onclick: () => { if (engine) HX.stopAllClips && HX.stopAllClips(); else Object.keys(S.launched).forEach(HX.stopTrackClip); },
     }, '■ Stop All');
     sgBar = h('div.sg-bar', null,
       h('div.hx-width-ctl', { role: 'group', 'aria-label': 'Session track width' }, h('span.hx-width-lbl', null, 'Track Width'), sesWidthSlider, sesWidthVal, sesWidthFitBtn),
-      h('div.mx-bar-grp', { role: 'group', 'aria-label': 'Session sections' }, sesMixBtn, sesKnobsBtn),
+      h('div.mx-bar-grp', { role: 'group', 'aria-label': 'Session sections' }, sesMixBtn, sesKnobsBtn, sesRegionsBtn, fillFromSongBtn),
       h('div.mx-bar-grp', { role: 'group', 'aria-label': 'Mute and solo reset' }, sesClearSolo, sesUnmuteAll),
       h('div.hx-bar-spacer', { 'aria-hidden': 'true' }),
       sesAddTrkBtn, captureSceneBtn, addSceneBtn, stopAllBtn);
@@ -345,7 +491,19 @@
       e.preventDefault();
       const baseW = fixedColW ? colMinW : fitTrackWidth();
       const step = HX.clamp(Math.round(-raw * 0.22), -24, 24) || (raw < 0 ? 4 : -4);
+      const sb = scrollBox;
+      let ptrX = 0, relX = 0;
+      const anchor = !!(sb && sb.getBoundingClientRect && sb.scrollWidth > 0);
+      if (anchor) {
+        const sr = sb.getBoundingClientRect();
+        ptrX = HX.clamp(e.clientX - sr.left, 0, sr.width);
+        relX = (sb.scrollLeft + ptrX) / Math.max(1, sb.scrollWidth);
+      }
       applyColW(baseW + step, true, true);
+      if (anchor && sb.scrollWidth > 0) {
+        sb.scrollLeft = Math.max(0, Math.min(sb.scrollWidth - sb.clientWidth, relX * sb.scrollWidth - ptrX));
+        if (mix) mix.scrollLeft = sb.scrollLeft;
+      }
     }, { passive: false });
     const syncMixPill = (isCompact) => {
       if (mixPill.classList) mixPill.classList.toggle('compact', !!isCompact);
@@ -486,7 +644,7 @@
   function draw() {
     cells = [];
     engine = live();
-    strip.hidden = !engine || inDjHost();
+    strip.hidden = !engine || inDjHost() || (root && root.dataset.showRegions !== '1');
     if (!engine && propsPanel) propsPanel.hidden = true;
     if (engine) return renderEngine();
     const allTracks = S.session.tracks;
@@ -930,7 +1088,7 @@
 
   function renderStrip() {
     if (!engine || !strip) return;
-    if (inDjHost()) {
+    if (inDjHost() || (root && root.dataset.showRegions !== '1')) {
       strip.hidden = true;
       strip.innerHTML = '';
       return;
@@ -1174,7 +1332,7 @@
       if (!t || !cv) continue;
       const mw = cv._mwCached || (cv._mwCached = Math.max(6, Math.round(cv.clientWidth || 7)));
       const mh = cv._mhCached || (cv._mhCached = Math.max(22, Math.round(cv.clientHeight || 64)));
-      meterJobs.push({ cv, mw, mh, m: t.meter });
+      meterJobs.push({ cv, mw, mh, m: t.mute ? { l: -100, r: -100, pk: -100, pkL: -100, pkR: -100, clip: false } : t.meter });
     }
     if (engine) {
       for (const k in slotEls) {

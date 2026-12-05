@@ -9,7 +9,11 @@
 (function () {
   'use strict';
   const HX = window.HX, S = HX.S;
-  const TV = (HX.tv = { MIN: 24, DEF: 60, MAX: 240, STEP: 12, T_M: 44, T_L: 60, ZOOM_MIN: 0.25, ZOOM_MAX: 96, ZOOM_STEP: 1.4 });
+  const TV = (HX.tv = { MINI: 20, MIN: 24, MASTER_DEF: 38, DEF: 60, MAX: 240, STEP: 12, T_M: 44, T_L: 60, ZOOM_MIN: 0.25, ZOOM_MAX: 96, ZOOM_STEP: 1.4 });
+  TV.isMutedMiniDefault = (t) => !!(
+    t && !t.isMaster && !t.isReturn && !t.isGroup &&
+    (t.mute || (Array.isArray(t.clips) && t.clips.length > 0 && t.clips.every((c) => c && c.muted)))
+  );
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
   TV.clampH = (v) => clamp(v == null || v === '' || !isFinite(+v) ? TV.DEF : Math.round(+v), TV.MIN, TV.MAX);   // 0 is a height (the smallest), not a missing one
@@ -18,7 +22,7 @@
     return Math.round(TV.MIN * Math.min(1.4, Math.max(0.95, sc)));
   };
   TV.tier = (v) => (v >= TV.T_L ? 'l' : v >= TV.T_M ? 'm' : 's');
-  TV.defaultH = (t) => (t && t.isReturn ? TV.MIN : TV.DEF);
+  TV.defaultH = (t) => (t && t.isMaster ? TV.MASTER_DEF : (t && t.isReturn ? TV.MIN : TV.DEF));
 
   /* ── remembered heights ── */
   const KEY = 'hx.track.heights';
@@ -42,7 +46,18 @@
   /* a session arrived (or was read again): every track gets the height it was left at, or its default (returns start minimized) */
   TV.restore = function () {
     const m = memo[sessKey()] || dict();
-    tracks().forEach((t) => { t.height = TV.clampH(own(m, t.id) && m[t.id] != null ? m[t.id] : TV.defaultH(t)); });
+    tracks().forEach((t) => {
+      if (own(m, t.id) && m[t.id] != null) {
+        t.miniMuted = false;
+        t.height = TV.clampH(m[t.id]);
+      } else if (TV.isMutedMiniDefault(t)) {
+        t.miniMuted = true;
+        t.height = TV.MIN;
+      } else {
+        t.miniMuted = false;
+        t.height = TV.clampH(TV.defaultH(t));
+      }
+    });
   };
   HX.on('session', TV.restore);      /* this file loads before js/arrange.js, so the headers are drawn at these heights */
 

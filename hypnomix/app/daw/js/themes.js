@@ -1,7 +1,6 @@
 /* Hypnomix Studio · Themes & per-theme color schemes (accents).
-   5 themes (data-theme on <html>, localStorage hx_theme):
-     dark (Studio Dark, default), midnight (Deep Midnight), slate (Cool Slate),
-     light (Daylight), paper (Warm Paper).
+   12 distinct themes (data-theme on <html>, localStorage hx_theme), including
+   Ableton-style mid-gray (session-classic) & mid-dark (session-mid-dark).
    6 color schemes (data-scheme on <html>, localStorage hx_scheme):
      amber (default), cyan, emerald, violet, rose, cobalt. */
 (function () {
@@ -12,11 +11,18 @@
   const SCHEME_KEY = 'hx_scheme';
 
   const THEMES = [
-    { id: 'dark',     label: 'Studio Dark',   light: false },
-    { id: 'midnight', label: 'Deep Midnight', light: false },
-    { id: 'slate',    label: 'Cool Slate',    light: false },
-    { id: 'light',    label: 'Daylight',      light: true  },
-    { id: 'paper',    label: 'Warm Paper',    light: true  },
+    { id: 'dark',             label: 'Studio Dark',             light: false, scheme: 'amber',   chip: '#161a22', accent: '#f5a623' },
+    { id: 'session-classic',  label: 'Ableton Classic (Gray)',  light: true,  scheme: 'amber',   chip: '#a4a4a4', accent: '#ff9d1c' },
+    { id: 'session-mid-dark', label: 'Ableton Dark (Mid-Gray)', light: false, scheme: 'amber',   chip: '#4b4b4b', accent: '#ff9e1b' },
+    { id: 'midnight',         label: 'Deep Midnight',           light: false, scheme: 'cobalt',  chip: '#0c2147', accent: '#38bdf8' },
+    { id: 'forest',           label: 'Emerald Studio',          light: false, scheme: 'emerald', chip: '#0f2a1f', accent: '#34d399' },
+    { id: 'crimson',          label: 'Obsidian Crimson',        light: false, scheme: 'rose',    chip: '#281018', accent: '#ff4d6d' },
+    { id: 'slate',            label: 'Teal Hardware',           light: false, scheme: 'cyan',    chip: '#20363e', accent: '#2dd4bf' },
+    { id: 'analog',           label: 'Analog Console (Wood)',   light: false, scheme: 'amber',   chip: '#302015', accent: '#f4b942' },
+    { id: 'psychedelic',      label: 'Psychedelic Future',      light: false, scheme: 'cyan',    chip: '#160738', accent: '#00f5ff' },
+    { id: 'rainbow',          label: 'Maximum Rainbow',         light: false, scheme: 'rose',    chip: '#16161f', accent: '#ff4fd8' },
+    { id: 'light',            label: 'Crisp Daylight (White)',  light: true,  scheme: 'cobalt',  chip: '#f2f4f7', accent: '#2563eb' },
+    { id: 'paper',            label: 'Warm Parchment',          light: true,  scheme: 'amber',   chip: '#e8d7ba', accent: '#b24921' },
   ];
 
   const SCHEMES = [
@@ -119,6 +125,18 @@
     }
   }
 
+  function syncNativeChrome(themeId) {
+    try {
+      const h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.hxWindowChrome;
+      if (!h) return;
+      const appbar = document.querySelector('.appbar') || document.querySelector('header');
+      const bg = (appbar && getComputedStyle(appbar).backgroundColor)
+        || getComputedStyle(document.documentElement).getPropertyValue('--bg2').trim()
+        || getComputedStyle(document.documentElement).getPropertyValue('--bg1').trim();
+      h.postMessage({ bg, light: isLightTheme(themeId || getTheme()) });
+    } catch (e) {}
+  }
+
   function applyTheme(t, persist) {
     const next = THEME_IDS.has(t) ? t : 'dark';
     document.documentElement.dataset.theme = next;
@@ -126,8 +144,19 @@
     if (persist !== false) {
       writeStorage(THEME_KEY, next);
       writeStorage(LEGACY_THEME_KEY, next);
+      const def = THEMES.find((x) => x.id === next);
+      if (def && def.scheme && SCHEME_IDS.has(def.scheme)) {
+        document.documentElement.dataset.scheme = def.scheme;
+        if (HX.S && HX.S.ui) HX.S.ui.scheme = def.scheme;
+        writeStorage(SCHEME_KEY, def.scheme);
+      }
+      if ((next === 'rainbow' || next === 'psychedelic') && typeof HX.setMeterStyle === 'function') {
+        HX.setMeterStyle('rainbow');
+      }
     }
     syncPopover();
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => syncNativeChrome(next));
+    else syncNativeChrome(next);
     if (HX.emit) HX.emit('theme', next);
     return next;
   }
@@ -183,7 +212,21 @@
       b.type = 'button';
       b.className = 'theme-opt';
       b.dataset.themePick = t.id;
-      b.textContent = t.label;
+      const chip = document.createElement('i');
+      chip.className = 'theme-opt-chip';
+      chip.style.display = 'inline-block';
+      chip.style.width = '14px';
+      chip.style.height = '14px';
+      chip.style.borderRadius = '3px';
+      chip.style.marginRight = '7px';
+      chip.style.verticalAlign = '-2px';
+      chip.style.flexShrink = '0';
+      chip.style.border = '1px solid rgba(128,128,128,.45)';
+      chip.style.background = `linear-gradient(135deg, ${t.chip || '#161a22'} 58%, ${t.accent || '#f5a623'} 58%)`;
+      b.appendChild(chip);
+      const lbl = document.createElement('span');
+      lbl.textContent = t.label;
+      b.appendChild(lbl);
       b.addEventListener('click', () => setTheme(t.id));
       tList.appendChild(b);
     });
@@ -445,6 +488,30 @@
   applyTheme(getTheme(), false);
   applyScheme(getScheme(), false);
 
+  /* Native macOS unified titlebar: drag window from empty .appbar space & double-click to zoom */
+  if (typeof document !== 'undefined' && document.addEventListener) {
+    const isInteractive = (el) => !!(el && el.closest && el.closest('a, button, input, select, textarea, [role="button"], [role="menuitem"]'));
+    document.addEventListener('mousedown', (e) => {
+      if (e.button !== 0 || document.documentElement.dataset.macApp !== '1') return;
+      const bar = e.target && e.target.closest && e.target.closest('.appbar, body > header');
+      if (!bar || isInteractive(e.target)) return;
+      try {
+        const h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.hxWindowChrome;
+        if (h) h.postMessage({ drag: true });
+      } catch (_) {}
+    });
+    document.addEventListener('dblclick', (e) => {
+      if (document.documentElement.dataset.macApp !== '1') return;
+      const bar = e.target && e.target.closest && e.target.closest('.appbar, body > header');
+      if (!bar || isInteractive(e.target)) return;
+      try {
+        const h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.hxWindowChrome;
+        if (h) h.postMessage({ doubleClickTitlebar: true });
+      } catch (_) {}
+    });
+    window.addEventListener('load', () => syncNativeChrome(getTheme()));
+  }
+
   HX.themes = {
     THEMES,
     SCHEMES,
@@ -453,6 +520,8 @@
     getTheme,
     getScheme,
     isLightTheme,
+    applyTheme,
+    applyScheme,
     setTheme,
     setScheme,
     toggleTheme,

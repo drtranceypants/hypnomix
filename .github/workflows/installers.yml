@@ -20,13 +20,15 @@ permissions:
 
 jobs:
   mac:
-    runs-on: macos-latest
+    # our own Apple-silicon runners: GitHub's hosted macOS queue can starve a job until it is cancelled
+    runs-on: [self-hosted, macOS, ARM64]
     env:
       HAS_CERT: ${{ secrets.MACOS_CERT_P12 != '' }}
       HAS_NOTARY: ${{ secrets.APPLE_APP_PASSWORD != '' }}
     strategy:
       fail-fast: false
       matrix:
+        # Build both Apple silicon (arm64) and Intel Mac (x86_64) installers.
         arch: [arm64, x86_64]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -204,7 +206,7 @@ jobs:
         run: |
           cd dist
           for f in *-mac-arm64.dmg;  do cp "$f" Hypnomix-mac-arm64.dmg; done
-          for f in *-mac-x86_64.dmg; do cp "$f" Hypnomix-mac-intel.dmg; done
+          for f in *-mac-x86_64.dmg; do [ -e "$f" ] && cp "$f" Hypnomix-mac-intel.dmg; done
           for f in *-windows-x64-setup.exe; do cp "$f" Hypnomix-windows-setup.exe; done
           sha256sum Hypnomix-*.dmg Hypnomix-*.exe > SHA256SUMS.txt
           cat SHA256SUMS.txt
@@ -221,5 +223,5 @@ jobs:
           # publish-release.yml verifies the publisher signature and publishes the draft.
           gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
             gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --draft --title "HypnoMix $GITHUB_REF_NAME" \
-              --notes "Installers: Mac (Apple silicon or Intel) and Windows. See the README's Install section."
+              --notes "Installers: Mac (Apple silicon & Intel) and Windows. See the README's Install section."
           gh release upload "$GITHUB_REF_NAME" dist/*.dmg dist/*.exe dist/SHA256SUMS.txt -R "$GITHUB_REPOSITORY" --clobber

@@ -306,7 +306,7 @@ See [docs/WORKFLOW.md](docs/WORKFLOW.md). What comes next is opening everything 
 **One download for everyone.** There is one app and one installer for each computer (below), with every HypnoMix tool, for
 Live, REAPER, HypnoMix Studio or any DAW. **HypnoMix Studio**, HypnoMix's own DAW, is an add-on to the one app: you add it from the app's Setup only if you want it, so nobody who keeps
 their own DAW downloads an engine they do not use. It is built on Ardour, a free open-source DAW under the GNU General Public License.
-HypnoMix Studio is new: its engine is for Apple-silicon Macs. Steps written here for it were written against Ardour 8 or 9, the free DAW it is built on, and not every one has been tried in HypnoMix Studio yet. HypnoMix Studio is coming later for Intel Macs; HypnoMix Standalone works with Live, REAPER or another DAW. HypnoMix Studio is coming later for Windows; HypnoMix Standalone works with Live, REAPER or another DAW.
+HypnoMix Studio is new: its engine is for Apple-silicon Macs. Steps written here for it were written against Ardour 8 or 9, the free DAW it is built on, and not every one has been tried in HypnoMix Studio yet. HypnoMix Studio is for Apple-silicon Macs only; Intel Macs can stay on v1.0.0 or run from source. HypnoMix Studio is coming later for Windows; HypnoMix Standalone works with Live, REAPER or another DAW.
 On an Apple-silicon Mac, Setup adds it with one click (a download of about 30 MB (about 105 MB once unpacked), fetched once from the
 project's release page and checked against a SHA-256 fingerprint before it is unpacked; it runs only while the DAW view is open,
 and Setup removes it again). There is **no engine for Intel Macs, Windows or Linux yet**: there the app says HypnoMix Studio is not available for that computer yet and downloads nothing. Its engine is a separate program under the GNU General Public License (version 2 or later);
@@ -318,7 +318,7 @@ The engine's source is public at https://github.com/drtranceypants/hypnomix-daw.
 | | download |
 |---|---|
 | Mac with Apple silicon (M1 and later) | [Hypnomix-mac-arm64.dmg](https://github.com/drtranceypants/hypnomix/releases/latest/download/Hypnomix-mac-arm64.dmg): open it, drag HypnoMix to Applications |
-| Mac with an Intel chip | [Hypnomix-mac-intel.dmg](https://github.com/drtranceypants/hypnomix/releases/latest/download/Hypnomix-mac-intel.dmg) |
+| Mac with an Intel chip | No new installer from 1.0.2 on. The last one is [v1.0.0](https://github.com/drtranceypants/hypnomix/releases/tag/v1.0.0); or run from source (below). |
 | Windows 10 / 11 (64-bit) | [Hypnomix-windows-setup.exe](https://github.com/drtranceypants/hypnomix/releases/latest/download/Hypnomix-windows-setup.exe): installs for you only, no administrator needed |
 
 The installers are not yet signed, so the first time macOS or Windows asks you to allow it (the download page at

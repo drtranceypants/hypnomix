@@ -1254,9 +1254,24 @@ def main():
             log += [f"### {f['id']} {f.get('track')}: {'written to ' + str(fixed) if ok else 'FAILED'}", "", "```",
                     txt.replace(str(work), str(fixed)).strip()[-1200:], "```", ""]
             if ok and made:
+                audio_made = [m for m in made if m.suffix.lower() in (".wav", ".flac", ".aif", ".aiff", ".ogg")]
+                share = O.amount_of(dec.get(f["id"])) / 100.0
+                if is_single_source_run and audio_made and 0.0 < share < 0.999:
+                    try:
+                        import numpy as _np, soundfile as _sf
+                        dry_p = Path(run_args[1])
+                        wet_p = audio_made[-1]
+                        if dry_p.is_file() and wet_p.is_file():
+                            dry, dsr = _sf.read(str(dry_p), dtype="float32", always_2d=True)
+                            wet, wsr = _sf.read(str(wet_p), dtype="float32", always_2d=True)
+                            if dsr == wsr and dry.shape == wet.shape:
+                                blended = dry * (1.0 - share) + wet * share
+                                _sf.write(str(wet_p), blended, wsr, subtype=_sf.info(str(wet_p)).subtype)
+                                log.append(f"strength: blended {int(round(share * 100))}% wet / {int(round((1.0 - share) * 100))}% dry")
+                    except Exception:
+                        pass
                 log.append("files: " + ", ".join(m.name for m in made))
                 log.append("")
-                audio_made = [m for m in made if m.suffix.lower() in (".wav", ".flac", ".aif", ".aiff", ".ogg")]
                 if is_single_source_run and orig_in_key and audio_made:
                     ardour_repaired_sources[orig_in_key] = audio_made[-1]
                     tlist = ardour_repaired_tools.setdefault(orig_in_key, [])

@@ -1,0 +1,1219 @@
+/* ============================================================================
+   HypnoMix DAW Emulator — Ableton Live 12 Skin & Workflow Theme
+   Strictly scoped under html[data-emulator="ableton"] so it has ZERO effect
+   when data-emulator="default" or any other emulator is active.
+
+   Palette & WCAG AA Verification (all >= 4.5:1 against --bg0..--bg3):
+     Surfaces: --bg0 #242424 | --bg1 #303030 | --bg2 #3b3b3b | --bg3 #474747 | --bg4 #555555
+     Borders:  --line #181818 | --line2 #5e5e5e
+     Text:     --tx0 #f2f2f2 | --tx1 #e0e0e0 | --tx2 #c8c8c8 | --tx3 #bababa
+     Accent:   --acc #ffb326 (ink #141414) | Cyan auto/sel #3ce0f5
+     Meters:   --m-lo #3be84e | --m-mid #c8f028 | --m-hi #ff4733 | --m-bg #1a1a1a
+   ============================================================================ */
+
+/* ── 1. Core Live 12 Palette & Flat Vector Geometry Tokens ─────────────────── */
+html:root[data-emulator="ableton"],
+html:root[data-emulator="ableton"][data-theme],
+html:root[data-emulator="ableton"][data-scheme],
+html:root[data-emulator="ableton"][data-theme][data-scheme] {
+  color-scheme: dark;
+
+  /* Live 12 dark-mid neutral charcoal surfaces */
+  --bg0: #242424;   /* arrangement lanes, clip wells, recessed LCDs */
+  --bg1: #303030;   /* primary panels, mixer strips, browser, track headers */
+  --bg2: #3b3b3b;   /* raised headers, device title bars, toolbar strip */
+  --bg3: #474747;   /* flat buttons, inactive controls, active tabs */
+  --bg4: #555555;   /* control hover state */
+
+  /* Crisp 1px Live dividers */
+  --line: #181818;
+  --line2: #5e5e5e;
+  --grid1: rgba(255, 255, 255, .055);
+  --grid2: rgba(255, 255, 255, .135);
+
+  /* High-contrast neutral typography (all >= 4.5:1 on #242424..#474747) */
+  --tx0: #f2f2f2;
+  --tx1: #e0e0e0;
+  --tx2: #c8c8c8;
+  --tx3: #bababa;
+
+  /* Signature Ableton Live orange-amber accent & cyan automation/selection */
+  --acc: #ffb326;
+  --acc-dim: #e09612;
+  --acc-bg: rgba(255, 179, 38, .20);
+  --acc-2: rgba(255, 179, 38, .22);
+  --acc-ink: #141414;
+  --focus: #ffb326;
+
+  /* Live semantic colors */
+  --live-cyan: #3ce0f5;
+  --live-solo: #4db8ff;
+  --live-solo-ink: #081826;
+  --live-arm: #e03324;
+  --live-arm-ink: #ffffff;
+  --live-well: #1d1d1d;
+
+  --btn-blue: #ffb326;
+  --btn-blue-hi: #ffc44d;
+  --btn-blue-ink: #141414;
+
+  --ok: #3be84e;
+  --warn: #ffb326;
+  --bad: #e03324;
+
+  /* Bright lime-green Live meters */
+  --m-bg: #1a1a1a;
+  --m-lo: #3be84e;
+  --m-mid: #c8f028;
+  --m-hi: #ff4733;
+
+  /* Clip & waveform contrast */
+  --clip-tx: rgba(16, 16, 16, .92);
+  --wave-a: .86;
+
+  /* Flat vector Ableton geometry: sharp 1–2px radii, zero soft drop-shadows */
+  --r1: 1px;
+  --r2: 2px;
+  --r3: 2px;
+  --hl-top: transparent;
+  --hl-edge: transparent;
+  --shadow: 0 2px 8px rgba(0, 0, 0, .45);
+  --elev-0: none;
+  --elev-1: none;
+  --elev-2: 0 4px 14px rgba(0, 0, 0, .52);
+  --elev-3: 0 8px 24px rgba(0, 0, 0, .62);
+  --glass-pop: #343434;
+
+  /* Device category colors tuned to Live 12 flat aesthetic */
+  --cat-dynamics: #4db8ff;
+  --cat-eq: #3be84e;
+  --cat-space: #3ce0f5;
+  --cat-mod: #c094ff;
+  --cat-sat: #ffb326;
+  --cat-inst: #ff789e;
+  --cat-midifx: #42e0c4;
+}
+
+/* ── 2. Shell, Surfaces & Flat Panel Dividers ─────────────────────────────── */
+html[data-emulator="ableton"] body {
+  background: var(--bg1);
+  color: var(--tx1);
+}
+
+html[data-emulator="ableton"] .app {
+  background: #1a1a1a;
+  gap: 1px;
+}
+
+html[data-emulator="ableton"] .appbar,
+html[data-emulator="ableton"] .topbar,
+html[data-emulator="ableton"] .browser,
+html[data-emulator="ableton"] .assistant,
+html[data-emulator="ableton"] .devices,
+html[data-emulator="ableton"] .main,
+html[data-emulator="ableton"] .arr-lanes,
+html[data-emulator="ableton"] .sg-scroll,
+html[data-emulator="ableton"] .mx,
+html[data-emulator="ableton"] footer.status,
+html[data-emulator="ableton"] .status {
+  box-shadow: none;
+}
+
+html[data-emulator="ableton"] .appbar,
+html:root[data-emulator="ableton"][data-theme] .appbar {
+  background: #292929;
+  background-image: none;
+  animation: none;
+  border-bottom: 1px solid #181818;
+}
+
+html:root[data-emulator="ableton"][data-theme] .appbar::after,
+html:root[data-emulator="ableton"][data-theme] .topbar::after {
+  content: none;
+  display: none;
+}
+
+html[data-emulator="ableton"] .appbar a,
+html[data-emulator="ableton"] .appbar .appbar-link {
+  border-radius: var(--r2);
+}
+
+html[data-emulator="ableton"] .appbar a.on {
+  background: var(--bg3);
+  color: var(--acc);
+}
+
+html[data-emulator="ableton"] .top-pop,
+html[data-emulator="ableton"] .layout-pop,
+html[data-emulator="ableton"] .theme-pop,
+html[data-emulator="ableton"] .zoom-pop,
+html[data-emulator="ableton"] .connect-pop,
+html[data-emulator="ableton"] .grid-pop,
+html[data-emulator="ableton"] .hx-more-pop,
+html[data-emulator="ableton"] .hx-ctx-menu,
+html[data-emulator="ableton"] .clip-menu,
+html[data-emulator="ableton"] .br-popout {
+  background: #333333;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border: 1px solid #181818;
+  outline: 1px solid #4d4d4d;
+  outline-offset: -2px;
+  border-radius: var(--r2);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, .52);
+}
+
+/* Crisp Live-style scrollbar */
+html[data-emulator="ableton"] ::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+html[data-emulator="ableton"] ::-webkit-scrollbar-track {
+  background: #242424;
+}
+html[data-emulator="ableton"] ::-webkit-scrollbar-thumb {
+  background: #555555;
+  border-radius: 1px;
+  border: 1px solid #181818;
+}
+html[data-emulator="ableton"] ::-webkit-scrollbar-thumb:hover {
+  background: #6b6b6b;
+}
+
+/* ── 3. Shared Flat Vector Controls ───────────────────────────────────────── */
+html[data-emulator="ableton"] .seg {
+  background: var(--live-well);
+  border: 1px solid #181818;
+  border-radius: var(--r2);
+  padding: 1px;
+  gap: 1px;
+}
+
+html[data-emulator="ableton"] .seg button {
+  border-radius: var(--r1);
+  color: var(--tx2);
+  font-weight: 600;
+}
+
+html[data-emulator="ableton"] .seg button:hover {
+  background: var(--bg2);
+  color: var(--tx0);
+}
+
+html[data-emulator="ableton"] .seg button.on {
+  background: var(--acc);
+  color: var(--acc-ink);
+  box-shadow: none;
+  font-weight: 700;
+}
+
+html[data-emulator="ableton"] .btn,
+html[data-emulator="ableton"] .tbtn {
+  border-radius: var(--r2);
+  border: 1px solid #181818;
+  background: var(--bg3);
+  color: var(--tx1);
+  box-shadow: none;
+  transition: background 70ms linear, color 70ms linear, border-color 70ms linear;
+}
+
+html[data-emulator="ableton"] .btn:hover:not(:disabled),
+html[data-emulator="ableton"] .tbtn:hover:not(:disabled) {
+  background: var(--bg4);
+  color: var(--tx0);
+  border-color: #181818;
+}
+
+html[data-emulator="ableton"] .btn.on,
+html[data-emulator="ableton"] .tbtn.on {
+  background: var(--acc);
+  border-color: #181818;
+  color: var(--acc-ink);
+  box-shadow: none;
+}
+
+/* ── 4. Ableton Live 12 Control Bar & Transport ───────────────────────────── */
+html[data-emulator="ableton"] .topbar,
+html:root[data-emulator="ableton"][data-theme] .topbar {
+  background: var(--bg1);
+  border-bottom: 1px solid #181818;
+  background-image: none;
+  animation: none;
+  padding: 4px var(--s4);
+  gap: 4px;
+}
+
+html[data-emulator="ableton"] .transport,
+html:root[data-emulator="ableton"][data-theme] .transport {
+  border-top: 1px solid #1a1a1a;
+  padding-top: 4px;
+  gap: 4px;
+}
+
+html[data-emulator="ableton"] .tr-island {
+  background: var(--bg2);
+  border: 1px solid #181818;
+  border-radius: var(--r2);
+  box-shadow: none;
+  padding: 2px;
+  gap: 2px;
+}
+
+html[data-emulator="ableton"] .tr-island > .tbtn {
+  background: var(--bg3);
+  border: 1px solid #181818;
+  border-radius: var(--r1);
+}
+
+/* Dark recessed BPM, TimeSig, BBT, and Time LCD wells */
+html[data-emulator="ableton"] .tr-island-lcd {
+  background: var(--live-well);
+  border: 1px solid #181818;
+}
+
+html[data-emulator="ableton"] .field {
+  background: var(--live-well);
+  border: 1px solid #181818;
+  border-radius: var(--r1);
+  color: var(--tx0);
+  box-shadow: inset 0 1px 0 rgba(0, 0, 0, .45);
+}
+
+html[data-emulator="ableton"] .field.tempo .num,
+html[data-emulator="ableton"] .field.pos-bbt .num {
+  color: var(--tx0);
+  font-weight: 700;
+}
+
+html[data-emulator="ableton"] .field .unit {
+  color: var(--tx3);
+}
+
+html[data-emulator="ableton"] .count-in {
+  background: var(--live-well);
+  border: 1px solid #181818;
+  border-radius: var(--r1);
+  color: var(--tx0);
+}
+
+/* Orange-lit active Play, Loop, Overdub, Draw, Metronome, AutoArm toggles */
+html[data-emulator="ableton"] #btnPlay.on,
+html[data-emulator="ableton"] .tbtn.play.on,
+html[data-emulator="ableton"] #btnLoop.on,
+html[data-emulator="ableton"] #btnOverdub.on,
+html[data-emulator="ableton"] #btnDraw.on,
+html[data-emulator="ableton"] #btnMetro.on,
+html[data-emulator="ableton"] #btnAutoArm.on,
+html[data-emulator="ableton"] #btnBackToArr.on,
+html[data-emulator="ableton"] #btnReenableAuto.on {
+  background: var(--acc);
+  border-color: #181818;
+  color: var(--acc-ink);
+  box-shadow: none;
+}
+
+/* Record & Session Record stay crisp Live red when armed */
+html[data-emulator="ableton"] #btnRec.on,
+html[data-emulator="ableton"] .tbtn.rec.on,
+html[data-emulator="ableton"] #btnSessionRec.on {
+  background: var(--live-arm);
+  border-color: #181818;
+  color: var(--live-arm-ink);
+  box-shadow: none;
+}
+
+/* Ableton yellow/orange KEY & MIDI map pills */
+html[data-emulator="ableton"] #btnKeyMap,
+html[data-emulator="ableton"] #btnMidiMap {
+  background: var(--bg3);
+  border: 1px solid #181818;
+  border-radius: var(--r2);
+  color: var(--acc);
+  font-family: var(--mono);
+  font-weight: 700;
+  letter-spacing: .04em;
+  padding: 0 7px;
+}
+
+html[data-emulator="ableton"] #btnKeyMap:hover,
+html[data-emulator="ableton"] #btnMidiMap:hover {
+  background: var(--bg4);
+  color: #ffc95c;
+}
+
+html[data-emulator="ableton"] #btnKeyMap.on {
+  background: var(--acc);
+  border-color: #181818;
+  color: var(--acc-ink);
+}
+
+html[data-emulator="ableton"] #btnMidiMap.on {
+  background: #3399ff;
+  border-color: #181818;
+  color: #061321;
+}
+
+html[data-emulator="ableton"] #btnTap {
+  background: var(--bg3);
+  border: 1px solid #181818;
+  color: var(--tx0);
+  font-weight: 700;
+}
+
+/* Flat square CPU/Engine cluster & Master Mini Meter */
+html[data-emulator="ableton"] .top-engine {
+  border-radius: var(--r2);
+  background: var(--live-well);
+  border: 1px solid #181818;
+  box-shadow: none;
+  padding: 2px 4px;
+}
+
+html[data-emulator="ableton"] .top-engine .connect,
+html[data-emulator="ableton"] .ll-pill {
+  border-radius: var(--r1);
+}
+
+html[data-emulator="ableton"] #topMasterMeter {
+  background: var(--live-well);
+  border: 1px solid #181818;
+  border-radius: var(--r2);
+  box-shadow: none;
+}
+
+html[data-emulator="ableton"] #topMasterMeter .tmm-fill {
+  background: linear-gradient(90deg, var(--m-lo) 0%, var(--m-lo) 74%, var(--m-mid) 88%, var(--m-hi) 100%);
+}
+
+html[data-emulator="ableton"] .song-key-btn,
+html[data-emulator="ableton"] .top-ab-btn,
+html[data-emulator="ableton"] .top-scan-btn {
+  border-radius: var(--r2);
+  border-color: #181818;
+}
+
+html[data-emulator="ableton"] #app .topbar .top-lib-btn.on {
+  background: var(--acc);
+  border-color: #181818;
+  color: var(--acc-ink);
+}
+
+/* ── 5. Ableton Emulator Sub-Toolbar (#emulatorToolbar / .emu-bar-ableton) ─ */
+html[data-emulator="ableton"] #emulatorToolbar,
+html[data-emulator="ableton"] .emu-bar-ableton {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 5px;
+  min-height: 28px;
+  padding: 3px var(--s4);
+  background: var(--bg2);
+  border-bottom: 1px solid #181818;
+  color: var(--tx1);
+  font-size: var(--fs-xs);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+html[data-emulator="ableton"] #emulatorToolbar::-webkit-scrollbar,
+html[data-emulator="ableton"] .emu-bar-ableton::-webkit-scrollbar {
+  display: none;
+}
+
+html[data-emulator="ableton"] .emu-bar-ableton .emu-badge,
+html[data-emulator="ableton"] .emu-bar-ableton .emu-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  background: var(--live-well);
+  border: 1px solid #181818;
+  border-radius: var(--r1);
+  color: var(--acc);
+  font: 700 var(--fs-2xs)/1 var(--mono);
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  flex-shrink: 0;
+}
+
+html[data-emulator="ableton"] .emu-bar-ableton button,
+html[data-emulator="ableton"] .emu-bar-ableton .emu-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  background: var(--bg3);
+  border: 1px solid #181818;
+  border-radius: var(--r1);
+  color: var(--tx1);
+  font: 600 var(--fs-xs)/1 var(--ui);
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+html[data-emulator="ableton"] .emu-bar-ableton button:hover,
+html[data-emulator="ableton"] .emu-bar-ableton .emu-btn:hover {
+  background: var(--bg4);
+  color: var(--tx0);
+}
+
+html[data-emulator="ableton"] .emu-bar-ableton button.on,
+html[data-emulator="ableton"] .emu-bar-ableton button[aria-pressed="true"],
+html[data-emulator="ableton"] .emu-bar-ableton .emu-btn.on,
+html[data-emulator="ableton"] .emu-bar-ableton .emu-btn[aria-pressed="true"] {
+  background: var(--acc);
+  border-color: #181818;
+  color: var(--acc-ink);
+  font-weight: 700;
+}
+
+html[data-emulator="ableton"] .emu-bar-ableton kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 4px;
+  border-radius: 1px;
+  background: rgba(0, 0, 0, .28);
+  border: 1px solid rgba(255, 255, 255, .14);
+  color: inherit;
+  font: 700 10px/1 var(--mono);
+}
+
+html[data-emulator="ableton"] .emu-bar-ableton button.on kbd,
+html[data-emulator="ableton"] .emu-bar-ableton button[aria-pressed="true"] kbd {
+  background: rgba(0, 0, 0, .18);
+  border-color: rgba(0, 0, 0, .28);
+  color: var(--acc-ink);
+}
+
+html[data-emulator="ableton"] .emu-bar-ableton .emu-sep {
+  width: 1px;
+  height: 15px;
+  background: #181818;
+  flex-shrink: 0;
+}
+
+html[data-emulator="ableton"] .emu-bar-ableton .emu-grid-readout,
+html[data-emulator="ableton"] .emu-bar-ableton .emu-readout {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  background: var(--live-well);
+  border: 1px solid #181818;
+  border-radius: var(--r1);
+  color: var(--tx0);
+  font: 600 var(--fs-2xs)/1 var(--mono);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+html[data-emulator="ableton"] .emu-bar-ableton .emu-hint {
+  margin-left: auto;
+  color: var(--tx2);
+  font: 500 var(--fs-2xs)/1 var(--mono);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ── 6. Left Browser Sidebar (Ableton Live 12 Flat Browser) ───────────────── */
+html[data-emulator="ableton"] .browser {
+  background: var(--bg1);
+  border-right: 1px solid #181818;
+}
+
+html[data-emulator="ableton"] .br-search {
+  background: var(--bg2);
+  border-bottom: 1px solid #181818;
+}
+
+html[data-emulator="ableton"] .br-search input {
+  background: var(--live-well);
+  border: 1px solid #181818;
+  border-radius: var(--r1);
+  color: var(--tx0);
+}
+
+html[data-emulator="ableton"] .br-search input:focus {
+  border-color: var(--acc);
+}
+
+html[data-emulator="ableton"] .br-cat {
+  border-radius: 0;
+  color: var(--tx1);
+}
+
+html[data-emulator="ableton"] .br-cat:hover {
+  background: var(--bg2);
+  color: var(--tx0);
+}
+
+html[data-emulator="ableton"] .br-cat.on,
+html[data-emulator="ableton"] .br-cat.open {
+  background: var(--bg3);
+  color: var(--tx0);
+  box-shadow: inset 3px 0 0 var(--acc);
+}
+
+html[data-emulator="ableton"] .br-item.sel {
+  background: color-mix(in srgb, var(--live-cyan) 22%, var(--bg3));
+  color: var(--tx0);
+}
+
+html[data-emulator="ableton"] .br-preview {
+  background: var(--bg2);
+  border-top: 1px solid #181818;
+}
+
+/* ── 7. Arrangement View (Live-Style RIGHT-Side Track Headers & Clips) ────── */
+html[data-emulator="ableton"] .view-arrange {
+  background: var(--bg0);
+}
+
+html[data-emulator="ableton"] .arr-top {
+  grid-template-columns: minmax(0, 1fr) var(--hdr-col);
+  background: var(--bg1);
+  border-bottom: 1px solid #181818;
+}
+
+/* Crisp Live ruler & scrub-area hover cursor */
+html[data-emulator="ableton"] .arr-top > div:first-child {
+  background: #262626;
+  cursor: pointer;
+}
+
+html[data-emulator="ableton"] .arr-top > div:first-child:hover {
+  background: #2b2b2b;
+  box-shadow: inset 0 -2px 0 var(--acc);
+}
+
+html[data-emulator="ableton"] .arr-top .arr-tools {
+  background: var(--bg1);
+  border-bottom: 1px solid #181818;
+}
+
+html[data-emulator="ableton"] .arr-tools button,
+html[data-emulator="ableton"] .arr-tools select {
+  background: var(--bg3);
+  border: 1px solid #181818;
+  border-radius: var(--r1);
+  color: var(--tx1);
+}
+
+html[data-emulator="ableton"] .arr-tools button:hover {
+  background: var(--bg4);
+  color: var(--tx0);
+}
+
+html[data-emulator="ableton"] .arr-tools button.on {
+  background: var(--acc);
+  border-color: #181818;
+  color: var(--acc-ink);
+  font-weight: 700;
+}
+
+html[data-emulator="ableton"] .arr-top .arr-corner {
+  background: var(--bg2);
+  border-left: 1px solid #181818;
+}
+
+html[data-emulator="ableton"] .arr-corner button {
+  background: var(--bg3);
+  border: 1px solid #181818;
+  border-radius: var(--r1);
+  color: var(--tx0);
+}
+
+html[data-emulator="ableton"] .arr-corner button:hover {
+  background: var(--bg4);
+  border-color: var(--acc);
+}
+
+/* Keep track headers authentically on the RIGHT side */
+html[data-emulator="ableton"] .arr-grid {
+  grid-template-columns: minmax(0, 1fr) var(--hdr-col);
+}
+
+html[data-emulator="ableton"] .arr-lanes {
+  background: var(--bg0);
+}
+
+html[data-emulator="ableton"] .arr-headers {
+  border-left: 1px solid #181818;
+  background: var(--bg1);
+}
+
+/* Playhead, Insert Marker & Cyan Automation/Marquee Selection */
+html[data-emulator="ableton"] .playhead {
+  background: var(--acc);
+  width: 1px;
+  box-shadow: none;
+}
+
+html[data-emulator="ableton"] .insert-marker {
+  background: var(--live-cyan);
+  width: 1px;
+}
+
+html[data-emulator="ableton"] .arr-marquee {
+  border: 1px solid var(--live-cyan);
+  background: rgba(60, 224, 245, .14);
+}
+
+/* Arrangement Track Headers (.th) — Flat Ableton Track Activator, Solo, Arm & Readouts */
+html[data-emulator="ableton"] .th {
+  background: var(--bg1);
+  border-bottom: 1px solid #181818;
+}
+
+html[data-emulator="ableton"] .th:hover {
+  background: #363636;
+}
+
+html[data-emulator="ableton"] .th.sel {
+  background: var(--bg2);
+}
+
+html[data-emulator="ableton"] .th.sel::after {
+  border: 1px solid var(--live-cyan);
+  border-right: 0;
+  opacity: .85;
+}
+
+html[data-emulator="ableton"] .th.return,
+html[data-emulator="ableton"] .th.master {
+  background: #2b2b2b;
+  border-top: 1px solid #181818;
+}
+
+html[data-emulator="ableton"] .th .meter-v {
+  background: var(--m-bg);
+  border: 1px solid #181818;
+  border-radius: 1px;
+}
+
+/* Flat numbered Track Activator / Mute / Solo / Arm squares */
+html[data-emulator="ableton"] .tog {
+  border-radius: var(--r1);
+  border: 1px solid #181818;
+  background: var(--bg3);
+  color: var(--tx1);
+  font-family: var(--mono);
+  font-weight: 700;
+  box-shadow: none;
+}
+
+html[data-emulator="ableton"] .tog:hover {
+  background: var(--bg4);
+  color: var(--tx0);
+}
+
+/* Ableton Track Activator: bright amber when active, dim gray when muted */
+html[data-emulator="ableton"] .tog.act {
+  background: var(--acc);
+  border-color: #181818;
+  color: var(--acc-ink);
+}
+
+html[data-emulator="ableton"] .tog.act.off {
+  background: var(--bg2);
+  border-color: #181818;
+  color: var(--tx3);
+}
+
+html[data-emulator="ableton"] .tog.m {
+  background: var(--acc);
+  border-color: #181818;
+  color: var(--acc-ink);
+}
+
+html[data-emulator="ableton"] .tog.m.on {
+  background: var(--bg2);
+  border-color: #181818;
+  color: var(--tx3);
+}
+
+/* Blue S Solo square */
+html[data-emulator="ableton"] .tog.s.on {
+  background: var(--live-solo);
+  border-color: #181818;
+  color: var(--live-solo-ink);
+}
+
+/* Red Arm square */
+html[data-emulator="ableton"] .tog.r.on {
+  background: var(--live-arm);
+  border-color: #181818;
+  color: var(--live-arm-ink);
+}
+
+/* Cyan Automation toggle */
+html[data-emulator="ableton"] .tog.au.on,
+html[data-emulator="ableton"] .tog.frz.on {
+  background: var(--live-cyan);
+  border-color: #181818;
+  color: #06181c;
+}
+
+/* Compact dark recessed Volume / Pan readout boxes */
+html[data-emulator="ableton"] .val {
+  background: var(--live-well);
+  border: 1px solid #181818;
+  border-radius: var(--r1);
+  color: var(--tx0);
+  font-family: var(--mono);
+}
+
+html[data-emulator="ableton"] .val:hover {
+  border-color: var(--line2);
+  color: var(--tx0);
+}
+
+/* Arrangement Clips (DOM clips if rendered + clip inspector cards) */
+html[data-emulator="ableton"] .clip,
+html[data-emulator="ableton"] .arr-clip {
+  border: 1px solid #181818;
+  border-radius: var(--r1);
+  box-shadow: none;
+  overflow: hidden;
+}
+
+html[data-emulator="ableton"] .clip .clip-hdr,
+html[data-emulator="ableton"] .arr-clip .clip-hdr {
+  background: var(--c, var(--acc));
+  color: var(--clip-tx);
+  border-bottom: 1px solid rgba(0, 0, 0, .35);
+  font-weight: 700;
+}
+
+html[data-emulator="ableton"] .clip .clip-wave,
+html[data-emulator="ableton"] .arr-clip .clip-wave {
+  background: var(--live-well);
+}
+
+html[data-emulator="ableton"] .clip.sel,
+html[data-emulator="ableton"] .arr-clip.sel {
+  outline: 1.5px solid var(--live-cyan);
+  outline-offset: -1px;
+  box-shadow: inset 0 0 0 1px rgba(60, 224, 245, .45);
+}
+
+html[data-emulator="ableton"] .arr-foot {
+  background: var(--bg1);
+  border-top: 1px solid #181818;
+}
+
+html[data-emulator="ableton"] .arr-foot .hint {
+  border-left: 1px solid #181818;
+  color: var(--tx2);
+}
+
+/* ── 8. Session View & Mixer (Live Clip Slots, Green Meters & Flat Faders) ── */
+html[data-emulator="ableton"] .sg-bar,
+html[data-emulator="ableton"] .mx-bar {
+  background: var(--bg1);
+  border-bottom: 1px solid #181818;
+}
+
+html[data-emulator="ableton"] .sg-scroll {
+  background: var(--bg0);
+}
+
+html[data-emulator="ableton"] .sg .col-h {
+  background: var(--bg2);
+  border-bottom: 1px solid #181818;
+  border-right: 1px solid #181818;
+  color: var(--tx0);
+}
+
+html[data-emulator="ableton"] .sg .col-h.sel {
+  background: var(--bg3);
+  box-shadow: inset 0 -2px 0 var(--live-cyan);
+}
+
+html[data-emulator="ableton"] .slot {
+  background: #282828;
+  border-right: 1px solid #181818;
+  border-bottom: 1px solid #181818;
+}
+
+html[data-emulator="ableton"] .slot.empty::before {
+  width: 7px;
+  height: 7px;
+  border: 1px solid #6b6b6b;
+  border-radius: 1px;
+  background: transparent;
+}
+
+html[data-emulator="ableton"] .slot.empty:hover {
+  background: #2f2f2f;
+}
+
+html[data-emulator="ableton"] .slot.empty:hover::before {
+  border-color: var(--tx0);
+  background: var(--tx2);
+}
+
+html[data-emulator="ableton"] .slot.clip {
+  background: color-mix(in srgb, var(--c, var(--acc)) 88%, #000);
+  color: var(--clip-tx);
+  border-right: 1px solid #181818;
+  border-bottom: 1px solid #181818;
+}
+
+html[data-emulator="ableton"] .slot.clip .tri {
+  border-left-color: rgba(16, 16, 16, .78);
+}
+
+html[data-emulator="ableton"] .slot.clip.playing {
+  box-shadow: inset 0 0 0 1px var(--m-lo);
+}
+
+html[data-emulator="ableton"] .slot.clip.playing .tri {
+  border-left-color: var(--m-lo);
+}
+
+html[data-emulator="ableton"] .slot.sel {
+  outline: 1.5px solid var(--live-cyan);
+  outline-offset: -1px;
+}
+
+html[data-emulator="ableton"] .scene {
+  background: var(--bg2);
+  border-left: 1px solid #181818;
+  border-bottom: 1px solid #181818;
+  color: var(--tx1);
+}
+
+html[data-emulator="ableton"] .scene:hover {
+  background: var(--bg3);
+  color: var(--tx0);
+}
+
+html[data-emulator="ableton"] .scene:hover .tri {
+  border-left-color: var(--m-lo);
+}
+
+html[data-emulator="ableton"] .stoprow {
+  background: var(--bg1);
+  border-right: 1px solid #181818;
+  border-bottom: 1px solid #181818;
+}
+
+html[data-emulator="ableton"] .stoprow b {
+  border-radius: 1px;
+  background: var(--tx2);
+}
+
+html[data-emulator="ableton"] .sg-mix {
+  background: var(--bg1);
+  border-top: 1px solid #181818;
+}
+
+html[data-emulator="ableton"] .sg-mix .cell {
+  border-right: 1px solid #181818;
+}
+
+html[data-emulator="ableton"] .sg-mix .cell.trk-cell.sel {
+  background: var(--bg2);
+  box-shadow: inset 0 2px 0 var(--live-cyan);
+}
+
+html[data-emulator="ableton"] .sg-mix .cell.master-cell {
+  background: #2b2b2b;
+  border-left: 1px solid #181818;
+}
+
+html[data-emulator="ableton"] .sg-mix .sg-meter {
+  background: var(--m-bg);
+  border: 1px solid #181818;
+  border-radius: 1px;
+}
+
+/* Mixer Channel Strips */
+html[data-emulator="ableton"] .view-mixer {
+  background: var(--bg0);
+}
+
+html[data-emulator="ableton"] .mx-bar-grp {
+  background: var(--live-well);
+  border: 1px solid #181818;
+  border-radius: var(--r2);
+}
+
+html[data-emulator="ableton"] .mx-bar-grp .mx-sec-btn.on,
+html[data-emulator="ableton"] .mx-bar-grp .mx-io-toggle.on {
+  background: var(--acc);
+  color: var(--acc-ink);
+  box-shadow: none;
+  font-weight: 700;
+}
+
+html[data-emulator="ableton"] .strip {
+  background: var(--bg1);
+  border-right: 1px solid #181818;
+  box-shadow: none;
+}
+
+html[data-emulator="ableton"] .strip.master {
+  background: #2a2a2a;
+  border-left: 2px solid #181818;
+}
+
+html[data-emulator="ableton"] .strip.sel {
+  background: var(--bg2);
+}
+
+html[data-emulator="ableton"] .strip.sel::before {
+  border: 1px solid var(--live-cyan);
+  opacity: .7;
+}
+
+html[data-emulator="ableton"] .strip .s-name {
+  background: var(--bg2);
+  border-top: 3px solid var(--c, var(--acc));
+  border-bottom: 1px solid #181818;
+}
+
+html[data-emulator="ableton"] .strip .s-sec,
+html[data-emulator="ableton"] .strip .s-eq,
+html[data-emulator="ableton"] .strip .s-foot {
+  border-color: #181818;
+}
+
+html[data-emulator="ableton"] .strip .ins,
+html[data-emulator="ableton"] .strip .io-sel {
+  background: var(--live-well);
+  border: 1px solid #181818;
+  border-radius: var(--r1);
+}
+
+html[data-emulator="ableton"] .strip .ins i {
+  background: var(--acc);
+}
+
+html[data-emulator="ableton"] .strip .peak {
+  background: var(--m-bg);
+  border: 1px solid #181818;
+  border-radius: var(--r1);
+  color: var(--m-lo);
+}
+
+html[data-emulator="ableton"] .strip .peak.clip {
+  background: var(--m-hi);
+  color: #ffffff;
+}
+
+html[data-emulator="ableton"] .strip canvas.meter {
+  background: var(--m-bg);
+  border: 1px solid #181818;
+  border-radius: 1px;
+}
+
+/* Flat Ableton Live Fader Track, dB Scale Ticks & Crisp Vector Handle */
+html[data-emulator="ableton"] .fader-scale .fs-tick {
+  background: #666666;
+}
+
+html[data-emulator="ableton"] .fader-scale .fs-tick.unity {
+  background: var(--acc);
+  box-shadow: none;
+}
+
+html[data-emulator="ableton"] .strip .fader .track,
+html[data-emulator="ableton"] .sg-mix .sg-fader .track {
+  width: 3px;
+  border-radius: 1px;
+  background: #181818;
+  box-shadow: none;
+}
+
+html[data-emulator="ableton"] .strip .fader .cap,
+html[data-emulator="ableton"] .sg-mix .sg-fader .cap {
+  border-radius: 1px;
+  background: #cfcfcf;
+  border: 1px solid #181818;
+  box-shadow: none;
+}
+
+html[data-emulator="ableton"] .strip .fader .cap::after,
+html[data-emulator="ableton"] .sg-mix .sg-fader .cap::after {
+  background: #181818;
+  box-shadow: none;
+}
+
+html[data-emulator="ableton"] .strip .fader:hover .cap,
+html[data-emulator="ableton"] .strip .fader:focus-visible .cap,
+html[data-emulator="ableton"] .sg-mix .sg-fader:hover .cap {
+  background: #e6e6e6;
+  border-color: var(--acc);
+  box-shadow: none;
+}
+
+/* ── 9. Bottom Device Chain (Authentic Ableton Horizontal Device Cards) ───── */
+html[data-emulator="ableton"] .devices {
+  background: var(--bg1);
+  border-top: 1px solid #181818;
+}
+
+html[data-emulator="ableton"] .dev-head {
+  background: var(--bg2);
+  border-bottom: 1px solid #181818;
+}
+
+html[data-emulator="ableton"] .dev-chain {
+  background: #242424;
+  gap: 4px;
+  padding: 5px 6px;
+}
+
+html[data-emulator="ableton"] .dev,
+html[data-emulator="ableton"] .dev-card {
+  background: #383838;
+  border: 1px solid #181818;
+  border-top: 1px solid #181818;
+  border-radius: var(--r2);
+  box-shadow: none;
+}
+
+html[data-emulator="ableton"] .dev:hover,
+html[data-emulator="ableton"] .dev-card:hover {
+  border-color: #181818;
+  border-top-color: #181818;
+  outline: 1px solid var(--line2);
+  outline-offset: -2px;
+}
+
+html[data-emulator="ableton"] .dev-t {
+  background: #2b2b2b;
+  background-image: none;
+  border-bottom: 1px solid #181818;
+  border-radius: var(--r1) var(--r1) 0 0;
+  box-shadow: none;
+}
+
+html[data-emulator="ableton"] .dev-t b {
+  color: var(--tx0);
+  font-weight: 700;
+  letter-spacing: .01em;
+}
+
+/* Signature Ableton yellow/orange circular power LED */
+html[data-emulator="ableton"] .dev-t .led {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--acc);
+  border: 1px solid #181818;
+  box-shadow: none;
+}
+
+html[data-emulator="ableton"] .dev.off .dev-t .led,
+html[data-emulator="ableton"] .dev-card.off .dev-t .led {
+  background: #242424;
+  border-color: #181818;
+  box-shadow: none;
+}
+
+html[data-emulator="ableton"] .dev-b .viz {
+  background: var(--live-well);
+  border: 1px solid #181818;
+  border-radius: var(--r1);
+}
+
+/* Flat vector Live rotary knobs */
+html[data-emulator="ableton"] .knob {
+  background: #262626;
+  border: 1px solid #181818;
+  box-shadow: none;
+}
+
+html[data-emulator="ableton"] .knob::before {
+  background: #383838;
+  border: 1px solid #5e5e5e;
+  box-shadow: none;
+}
+
+html[data-emulator="ableton"] .knob::after {
+  background: var(--tx0);
+  width: 2px;
+}
+
+html[data-emulator="ableton"] .knob:hover,
+html[data-emulator="ableton"] .knob.dragging {
+  border-color: var(--acc);
+  box-shadow: none;
+}
+
+html[data-emulator="ableton"] .knob:hover::before,
+html[data-emulator="ableton"] .knob.dragging::before {
+  border-color: var(--acc);
+  box-shadow: none;
+}
+
+html[data-emulator="ableton"] .param .label {
+  color: var(--tx2);
+}
+
+html[data-emulator="ableton"] .param .pv {
+  color: var(--tx0);
+}
+
+/* Clip Editor / Piano Roll inside bottom panel */
+html[data-emulator="ableton"] .clip-box {
+  background: var(--live-well);
+  border: 1px solid #181818;
+  border-radius: var(--r1);
+}
+
+html[data-emulator="ableton"] .clip-stab.on {
+  background: var(--acc);
+  color: var(--acc-ink);
+  box-shadow: none;
+  font-weight: 700;
+}
+
+/* ── 10. Status / Info Bar (Live-Style Bottom Help & Section Toggles) ─────── */
+html[data-emulator="ableton"] footer.status,
+html[data-emulator="ableton"] .status,
+html:root[data-emulator="ableton"][data-theme] footer.status,
+html:root[data-emulator="ableton"][data-theme] .status {
+  background: #2b2b2b;
+  background-image: none;
+  animation: none;
+  border-top: 1px solid #181818;
+  color: var(--tx1);
+}
+
+html[data-emulator="ableton"] .status .info {
+  color: var(--tx1);
+}
+
+html[data-emulator="ableton"] .ptog,
+html[data-emulator="ableton"] .mtog {
+  border-radius: var(--r1);
+  border: 1px solid #181818;
+  background: var(--bg3);
+  color: var(--tx1);
+  box-shadow: none;
+}
+
+html[data-emulator="ableton"] .ptog:hover,
+html[data-emulator="ableton"] .mtog:hover {
+  background: var(--bg4);
+  color: var(--tx0);
+  border-color: #181818;
+}
+
+html[data-emulator="ableton"] .ptog.on,
+html[data-emulator="ableton"] .mtog.on {
+  background: var(--acc);
+  border-color: #181818;
+  color: var(--acc-ink);
+  font-weight: 700;
+}

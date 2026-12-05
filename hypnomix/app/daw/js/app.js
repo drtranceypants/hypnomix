@@ -520,6 +520,7 @@
 
   /* ── views ── */
   let recordSavedBottom = null;
+  let mixerSavedBottom = null;
   let reviewSavedDock = null;
   HX.setView = function (v) {
     if (v === 'create' && !(HX.getGenerativeMode && HX.getGenerativeMode())) v = 'arrange';
@@ -530,6 +531,9 @@
     } else if (prev === 'record' && v !== 'record' && recordSavedBottom !== null) {
       app.classList.toggle('bottom-min', recordSavedBottom);
       recordSavedBottom = null;
+    } else if (prev === 'mixer' && v !== 'mixer' && mixerSavedBottom !== null) {
+      app.classList.toggle('bottom-min', mixerSavedBottom);
+      mixerSavedBottom = null;
     } else if (prev === 'review' && v !== 'review' && reviewSavedDock) {
       const saved = reviewSavedDock;
       reviewSavedDock = null;
@@ -543,6 +547,11 @@
       };
       app.classList.add('bottom-min');
       if (!app.dataset.djPeek) app.dataset.djPeek = 'arrange';
+      HX.arrange.dirty = true;
+    } else if (v === 'mixer' && (prev !== 'mixer' || !app.dataset.view)) {
+      if (mixerSavedBottom === null) mixerSavedBottom = app.classList.contains('bottom-min');
+      const keepOpen = !!(HX.prefs && HX.prefs.get && HX.prefs.get('mixerBottomOpen', false));
+      app.classList.toggle('bottom-min', !keepOpen);
       HX.arrange.dirty = true;
     } else if (v === 'record' && prev !== 'record') {
       recordSavedBottom = app.classList.contains('bottom-min');
@@ -2349,6 +2358,8 @@
         if (HX.toast) HX.toast('Master peak & clip reset', 1400);
       });
     }
+    if (fillL) { fillL.style.width = '100%'; fillL.style.transformOrigin = 'left center'; fillL.style.willChange = 'transform'; fillL.style.transform = 'scaleX(0)'; }
+    if (fillR) { fillR.style.width = '100%'; fillR.style.transformOrigin = 'left center'; fillR.style.willChange = 'transform'; fillR.style.transform = 'scaleX(0)'; }
     let lastValT = 0, lastWL = -1, lastWR = -1, lastClip = null, lastValTxt = '';
     if (HX.onFrame && fillL && fillR) {
       HX.onFrame((beat, dt, now) => {
@@ -2357,8 +2368,8 @@
         const pL = HX.meterPos ? HX.meterPos(ms.meter.l) : 0;
         const pR = HX.meterPos ? HX.meterPos(ms.meter.r) : 0;
         const wL = Math.round(pL * 100), wR = Math.round(pR * 100);
-        if (wL !== lastWL) { lastWL = wL; fillL.style.width = wL + '%'; }
-        if (wR !== lastWR) { lastWR = wR; fillR.style.width = wR + '%'; }
+        if (wL !== lastWL) { lastWL = wL; fillL.style.transform = 'scaleX(' + (wL / 100) + ')'; }
+        if (wR !== lastWR) { lastWR = wR; fillR.style.transform = 'scaleX(' + (wR / 100) + ')'; }
         const clipped = !!(ms.meter.clip || ms.meter.pk > -0.1);
         if (clipDot && clipped !== lastClip) { lastClip = clipped; clipDot.classList.toggle('on', clipped); }
         if (valEl && now - lastValT > 140) {
@@ -4012,16 +4023,22 @@
       browseSess,
       ...(HX.batchd ? HX.batchd.templateButtons(sess, act, closePop) : [])) : null;
     const startBtn = HX.api.inApp ? ctl.firstChild : null;
+    const updateRow = h('div.row.left', { hidden: true, style: { marginTop: '6px' } });
     popReturn = document.activeElement || btnC;
     pop = h('div.connect-pop', { role: 'dialog', 'aria-label': 'The HypnoMix Studio engine', style: { top: r.bottom + 6 + 'px', left: Math.min(Math.max(8, r.left), Math.max(8, innerWidth - 328)) + 'px' } },
       h('b', { style: { color: 'var(--tx0)' } }, 'The HypnoMix Studio engine'),
       h('p', null, 'The app runs the engine and passes this page’s calls to it (POST /mcp). Without the engine program, it uses a HypnoMix Studio window that is already open with Preferences → Control Surfaces → MCPHttp on.'),
-      stEl, logEl, sessRow, ctl, outsideRow, err,
+      stEl, updateRow, logEl, sessRow, ctl, outsideRow, err,
       h('div.row', null, viewLogBtn, h('button.btn', { type: 'button', onclick: () => closePop(true) }, 'Close'),
         connected ? h('button.btn', { type: 'button', onclick: showDemoInstead, 'data-info': 'Switch to the playable AI EDM Demo Song (asks first)' }, 'Show the demo song') : null,
         connected ? null : go));
     if (HX.api.inApp) attachPathInputHelpers(sess, 'open', { dropHost: pop });
     document.body.append(pop);
+    /* If opened from a footer pill near the bottom of the viewport, flip popover above the button so it is never off-screen */
+    const popH = pop.offsetHeight || 280;
+    if (r.bottom + 6 + popH > innerHeight - 8) {
+      pop.style.top = Math.max(8, r.top - popH - 6) + 'px';
+    }
     pop.stEl = stEl;
     const first = focusables(pop)[0];
     if (first) first.focus();
@@ -4035,6 +4052,45 @@
     const NOSESS = 'No session is open yet: type a folder and name above and press New, or a session path and Open.';
     if (HX.api.inApp) HX.api.get('/api/daw/state').then((st) => {
       stEl.textContent = engLine(st);
+      if (st.addon && st.addon.needs_update && st.addon.available) {
+        updateRow.hidden = false;
+        const updBtn = h('button.btn.primary', {
+          type: 'button',
+          'data-info': st.addon.message || ('Download and install HypnoMix Studio engine ' + st.addon.version),
+          onclick: async () => {
+            updBtn.disabled = true;
+            updBtn.textContent = 'Updating to ' + st.addon.version + '…';
+            err.textContent = '';
+            try {
+              await HX.api.post('/api/setup/engine/install', {});
+              HX.toast('Downloading HypnoMix Studio engine ' + st.addon.version + '…', 6000);
+              const poll = setInterval(async () => {
+                try {
+                  const s2 = await HX.api.get('/api/daw/state');
+                  const j = s2 && s2.addon && s2.addon.job;
+                  if (j && j.status === 'done') {
+                    clearInterval(poll);
+                    updBtn.textContent = 'Updated to ' + st.addon.version + ' — Click Restart';
+                    HX.toast('Engine ' + st.addon.version + ' installed! Click Restart to switch to it.', 8000);
+                  } else if (j && j.status === 'error') {
+                    clearInterval(poll);
+                    updBtn.disabled = false;
+                    updBtn.textContent = 'Retry Update to ' + st.addon.version;
+                    err.textContent = j.error || 'Engine update failed';
+                  }
+                } catch (_) {}
+              }, 1200);
+            } catch (e) {
+              updBtn.disabled = false;
+              updBtn.textContent = 'Update Engine to ' + st.addon.version;
+              err.textContent = e.message;
+            }
+          },
+        }, 'Update Engine to ' + st.addon.version + (st.addon.size_text ? ' (' + st.addon.size_text + ')' : ''));
+        updateRow.replaceChildren(updBtn);
+        const nh = pop.offsetHeight || 280;
+        if (r.bottom + 6 + nh > innerHeight - 8) pop.style.top = Math.max(8, r.top - nh - 6) + 'px';
+      }
       if (st.binary && !(st.session || st.new) && !st.connected) {     /* the engine starts with a session: Start and Connect can only fail */
         for (const b of [startBtn, go]) if (b) { b.disabled = true; b.title = NOSESS; b.dataset.info = NOSESS; }
         err.textContent = NOSESS;
@@ -4150,7 +4206,26 @@
       }
       if (st.addon && st.addon.needs_update && !watchEngine.toldUpdate) {      /* a newer engine is wanted by this version of the app */
         watchEngine.toldUpdate = true;
-        HX.toast(st.addon.message + ' Setup → Extras has the button.', 12000);
+        if (st.addon.available) {
+          const updNow = h('button.btn.sm.primary', {
+            type: 'button',
+            onclick: async () => {
+              updNow.disabled = true;
+              updNow.textContent = 'Updating to ' + st.addon.version + '…';
+              try {
+                await HX.api.post('/api/setup/engine/install', {});
+                HX.toast('Downloading HypnoMix Studio engine ' + st.addon.version + '…', 6000);
+              } catch (e) {
+                updNow.disabled = false;
+                updNow.textContent = 'Update Engine to ' + st.addon.version;
+                HX.toast('Could not update engine: ' + e.message, 6000);
+              }
+            },
+          }, 'Update Engine to ' + st.addon.version);
+          showEngineNotice(st.addon.message, [updNow]);
+        } else {
+          HX.toast(st.addon.message + ' Setup → Extras has the button.', 12000);
+        }
       }
       if (typeof st.dirty === 'boolean' && t0 > dirtyAt && HX.mcp.connected) { HX.dirty = st.dirty; syncSave(); }   // the app's count, unless an edit was made since this was asked
       if (watchEngine.busy) return;           /* a connect (or File → Open / New Session) is under way */
@@ -4333,7 +4408,7 @@
     if ((e.key === ' ' || e.key === 'Enter') && keyboardControl()) return;           /* the focused control answers */
     if (act('switchView')) { e.preventDefault(); return HX.toggleSessionArrange(); }
     if (act('rename')) { e.preventDefault(); return HX.renameSelectedTrack && HX.renameSelectedTrack(); }
-    if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'l') { e.preventDefault(); return HX.loopToSelectedClip && HX.loopToSelectedClip(); }
+    if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'l') { if (e.defaultPrevented) return; e.preventDefault(); return HX.loopToSelectedClip && HX.loopToSelectedClip(); }
     if (act('addAudioTrack')) { e.preventDefault(); return HX.addTrack && HX.addTrack('audio'); }
     if (act('addMidiTrack')) { e.preventDefault(); return HX.addTrack && HX.addTrack('midi'); }
     if (mod && e.altKey && !e.shiftKey && e.code === 'KeyT') { e.preventDefault(); return HX.addTrack && HX.addTrack('bus'); }
@@ -4362,7 +4437,7 @@
       if (e.repeat) return;
       const trackId = sel.id, prevSolo = !!sel.solo, name = sel.name;
       HX.edit({ trackId, param: 'solo' }, !prevSolo, (prevSolo ? 'Unsolo ' : 'Solo ') + name);
-      latchStart('s', () => { const cur = HX.track(trackId); if (cur && !!cur.solo !== prevSolo) HX.edit({ trackId, param: 'solo' }, prevSolo, (prevSolo ? 'Unsolo ' : 'Solo ') + cur.name); });
+      latchStart(String(e.key || '').toLowerCase(), () => { const cur = HX.track(trackId); if (cur && !!cur.solo !== prevSolo) HX.edit({ trackId, param: 'solo' }, prevSolo, (prevSolo ? 'Unsolo ' : 'Solo ') + cur.name); });
       return;
     }
     switch (true) {
@@ -4381,12 +4456,17 @@
       case e.altKey && (e.code === 'Minus' || e.code === 'NumpadSubtract'): e.preventDefault(); HX.setView('arrange'); HX.trackHeights(-1); break;
       case k === '+' || k === '=': HX.zoomBy(HX.tv.ZOOM_STEP); break;
       case k === '-' || k === '_': HX.zoomBy(1 / HX.tv.ZOOM_STEP); break;
-      case (k === 'a' || k === 'A') && !e.altKey && !e.shiftKey && S.ui.view === 'arrange' && !!(HX.auto && HX.auto.setMode): {
+      case (k === 'a' || k === 'A') && !e.altKey && (e.shiftKey || S.ui.view === 'arrange') && !!(HX.auto && HX.auto.setMode): {
         e.preventDefault();
         if (e.repeat) break;
+        if (e.shiftKey && S.ui.view !== 'arrange') {
+          HX.setView('arrange');
+          HX.auto.setMode(true);
+          break;
+        }
         const prevMode = !!HX.auto.mode;
         HX.auto.setMode(!prevMode);
-        latchStart('a', () => { if (HX.auto && !!HX.auto.mode !== prevMode) HX.auto.setMode(prevMode); });
+        if (!e.shiftKey) latchStart('a', () => { if (HX.auto && !!HX.auto.mode !== prevMode) HX.auto.setMode(prevMode); });
         break;
       }
       case (k === 'r' || k === 'R') && S.ui.bottom === 'clip' && S.ui.clipId: HX.reverseClip && HX.reverseClip(S.ui.clipId); break;

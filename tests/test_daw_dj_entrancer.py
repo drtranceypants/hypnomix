@@ -1560,17 +1560,21 @@ class TestDjEntrancerLiveEngine(unittest.TestCase):
         self.assertTrue(any(a.startswith("lua:") for a in out["adds"]))
         base = bounce("dj_default.wav")
 
-        # turn knobs: DJ filter to ~1 kHz high-pass (100% wet), keep lows off, then a re-open reads the engine's values back
+        # turn knobs: enable DJ Mode first (starts OFF by default on new songs), then set DJ filter to ~1 kHz high-pass
         out = self.node("""
           HX.S.session.tracks = [{ id: process.env.TID, name: 'Drums', real: true, isGroup: true }];
           HX.S.session.master = { id: '__none__', name: 'Master', real: true };
           HX.djState.bus = 'drums';
           HX.S.ui.view = 'dj'; HX.emit('view', 'dj'); await HX.djSyncEngine(); await settle();
+          const defaultEnabled = HX.djState.djEnabled;
+          await HX.setDjEnabled(true);
+          await settle();
           const adds = calls.filter((c) => c[0].startsWith('plugin_add')).length;
           HX.djState.filter_pos = 0.65; HX.djState.filter_mix = 1.0; HX.djState.keep_lows = false; HX.djState.trance = 1;
           await HX.djSyncEngine(); await settle();
-          console.log(JSON.stringify({ adds, c: HX.djState.connected }));
+          console.log(JSON.stringify({ adds, c: HX.djState.connected, defaultEnabled }));
         """, {"TID": str(tid)})
+        self.assertFalse(out["defaultEnabled"])                  # DJ Mode defaults to OFF on new songs
         self.assertEqual(out["adds"], 0)                         # already on the bus: not added twice
         turned = bounce("dj_hp.wav")
         self.assertLess(turned[1], base[1] - 0.3, f"high-pass knob should strip the lows: {base} -> {turned}")

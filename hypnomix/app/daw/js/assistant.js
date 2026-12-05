@@ -797,7 +797,7 @@
       HX.arrange && (HX.arrange.dirty = true);
     });
   }
-  HX.toggleBottom = () => { const on = HX.$('#app').classList.toggle('bottom-min'); HX.prefs.set('bottomMin', !!on); HX.arrange.dirty = true; HX._syncAssistantCompact && HX._syncAssistantCompact(); HX.syncPanelToggles && HX.syncPanelToggles(); fitAfterBottomChange(); };   /* the Devices / Clip panel at the bottom */
+  HX.toggleBottom = () => { const on = HX.$('#app').classList.toggle('bottom-min'); if (S.ui && S.ui.view === 'mixer') { HX.prefs.set('mixerBottomOpen', !on); } else { HX.prefs.set('bottomMin', !!on); } HX.arrange.dirty = true; HX._syncAssistantCompact && HX._syncAssistantCompact(); HX.syncPanelToggles && HX.syncPanelToggles(); fitAfterBottomChange(); };   /* the Devices / Clip panel at the bottom */
   HX.toggleDock = () => { const on = HX.$('#app').classList.toggle('dock-min'); HX.prefs.set('dockMin', !!on); HX.arrange.dirty = true; HX._syncAssistantCompact && HX._syncAssistantCompact(); HX.syncPanelToggles && HX.syncPanelToggles(); fitAfterBottomChange(); };
 
   /* ── messages ── */

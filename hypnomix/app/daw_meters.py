@@ -130,6 +130,10 @@ def _relay(handler, key, engine):
     port, etoken = info["port"], info["token"]
     try:
         up = socket.create_connection(("127.0.0.1", port), timeout=3.0)
+        try:
+            up.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except OSError:
+            pass
     except OSError:
         stream_info(engine, fresh=True)                    # the engine was restarted: ask again next time
         return _refuse(handler, 502, "the engine's meter stream did not answer")
@@ -148,6 +152,10 @@ def _relay(handler, key, engine):
         return _refuse(handler, 502, "the engine's meter stream did not answer")
 
     down = handler.connection
+    try:
+        down.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    except OSError:
+        pass
     handler.close_connection = True
     handler.wfile.write((f"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                          f"Sec-WebSocket-Accept: {accept_key(key)}\r\n\r\n").encode("ascii") + rest)

@@ -157,6 +157,74 @@ def without_devices(args):
     return out
 
 
+_MISSING_DEV_RE = re.compile(
+    r'no\s+(output|input)\s+device\s+named\s+"([^"]+)"\s*\(available:\s*([^)]+)\)',
+    re.I,
+)
+_VIRTUAL_DEV_RE = re.compile(r"loopback|virtual|aggregate|multi-output|2ch|16ch|64ch", re.I)
+_PREF_OUT_RE = re.compile(r"speaker|headphone|built-?in|internal|line\s*out|external", re.I)
+
+
+def _parse_missing_device_error(err):
+    """Parse engine error `no (output|input) device named "X" (available: "A", "B", ...)`."""
+    m = _MISSING_DEV_RE.search(str(err or ""))
+    if not m:
+        return None
+    kind = m.group(1).lower()
+    missing = m.group(2)
+    avail = re.findall(r'"([^"]+)"', m.group(3))
+    return kind, missing, avail
+
+
+def _pick_fallback_output(available):
+    """Pick the best real output device from an engine `(available: ...)` list."""
+    cands = [d for d in (available or ()) if d and d.strip().lower() != "none"]
+    if not cands:
+        return ""
+    for d in cands:
+        if _PREF_OUT_RE.search(d) and not _VIRTUAL_DEV_RE.search(d):
+            return d
+    for d in cands:
+        if not _VIRTUAL_DEV_RE.search(d):
+            return d
+    return cands[0]
+
+
+def _extract_opt_value(argv, flag):
+    """Return the value passed for `flag` in argv, or None."""
+    for i, a in enumerate(argv):
+        if a == flag and i + 1 < len(argv):
+            return argv[i + 1]
+        if a.startswith(flag + "="):
+            return a.split("=", 1)[1]
+    return None
+
+
+def _replace_device_arg(argv, flag, value):
+    """Replace `--output-device` / `--input-device` in argv (or append it if absent)."""
+    out = []
+    i = 0
+    replaced = False
+    while i < len(argv):
+        a = argv[i]
+        if a == flag:
+            if not replaced:
+                out += [flag, value]
+                replaced = True
+            i += 2
+        elif a.startswith(flag + "="):
+            if not replaced:
+                out += [flag, value]
+                replaced = True
+            i += 1
+        else:
+            out.append(a)
+            i += 1
+    if not replaced:
+        out += [flag, value]
+    return out
+
+
 def default_output():
     """The Mac's default output device (System Settings → Sound → Output), or "" when it can't be read.
     The engine's CoreAudio backend otherwise takes the first device in its list, which may be a virtual one (a
@@ -1538,6 +1606,9 @@ class Engine:
         if _restart_gen is None:
             _clear_m4l_pause()
             self.hung_plugin, self.hung_at = False, 0.0   # a start the person asked for: the last hang is old news
+            self._device_fallback_tried = False
+            self._override_output_device = None
+            self._override_input_device = None
         try:
             with self._transition():
                 spawned = self._spawn(session, new, _restart_gen)
@@ -1615,6 +1686,17 @@ class Engine:
                 argv = base + without_devices(args) + ["-b", DUMMY]   # no sound; everything else works
             elif not self.dummy:
                 argv += audio_args(args)
+                if getattr(self, "_override_output_device", None):
+                    argv = _replace_device_arg(argv, "--output-device", self._override_output_device)
+                if getattr(self, "_override_input_device", None):
+                    argv = _replace_device_arg(argv, "--input-device", self._override_input_device)
+                if sys.platform == "darwin":
+                    eff_out = _extract_opt_value(argv, "--output-device")
+                    if eff_out:
+                        bridge = daw_audio.ensure_coreaudio_output_bridge(eff_out)
+                        if bridge:
+                            argv = _replace_device_arg(argv, "--output-device", bridge)
+                            self._say(f'(CoreAudio Bluetooth bridge: "{eff_out}" → "{bridge}")')
             if self.new:                               # after "--" a name is a name, never an option
                 argv += ["--new"]
                 if len(self.new) > 2 and self.new[2]:
@@ -1731,6 +1813,10 @@ class Engine:
         try:
             self._stop(2.0, kill_wait=1.0)
         finally:
+            try:
+                daw_audio.destroy_coreaudio_output_bridge()
+            except Exception:
+                pass
             if got:
                 self._op.release()
 
@@ -1882,6 +1968,8 @@ class Engine:
             return False
         if max_age and time.time() - self._eseen < max_age:
             return self.edirty
+        if not self.dirty and time.time() - getattr(self, "_saved_at", 0.0) < 2.5:
+            return False
         saves = self._saves
         value = None
         try:
@@ -1918,6 +2006,11 @@ class Engine:
         if r.get("isError"):
             raise RuntimeError(((r.get("content") or [{}])[0].get("text")) or "the engine could not save the session")
         with self.lock:
+            self.dirty = False
+            self.edirty = False
+            self._eseen = time.time()
+            self._saved_at = self._eseen
+            self._saves += 1
             rn = getattr(self, "_recovery_notice", "")
             if self.notice == LOST_NOTICE or (rn and self.notice == rn):
                 self.notice = ""
@@ -2095,7 +2188,35 @@ class Engine:
                 self.error = (f"the engine stopped unexpectedly (it exited by itself): press Start to open {name} again; "
                               "what was not saved before it stopped is not in the session file")
                 return
-            if (self._failed and self.state == "starting" and not self.dummy and NO_AUDIO.search(self._failed)
+            parsed_dev = (
+                _parse_missing_device_error(self._failed)
+                if (self._failed and self.state == "starting" and not self.dummy and not getattr(self, "_device_fallback_tried", False))
+                else None
+            )
+            if parsed_dev:
+                dev_kind, missing_name, avail_devs = parsed_dev
+                fb_out = _pick_fallback_output(avail_devs) if dev_kind == "output" else ""
+                if dev_kind == "output" and fb_out:
+                    self._device_fallback_tried = True
+                    self._override_output_device = fb_out
+                    self.notice = (f'Output device "{missing_name}" is not available, so HypnoMix automatically '
+                                   f'switched to "{fb_out}".')
+                    self._say(f'(output device "{missing_name}" unavailable: retrying with "{fb_out}")')
+                    self._failed = ""
+                    fallback = True
+                elif dev_kind == "input":
+                    self._device_fallback_tried = True
+                    self._override_input_device = "None"
+                    self.notice = (f'Input device "{missing_name}" is not available, so HypnoMix automatically '
+                                   'switched input to "None".')
+                    self._say(f'(input device "{missing_name}" unavailable: retrying with input "None")')
+                    self._failed = ""
+                    fallback = True
+                else:
+                    parsed_dev = None
+            if parsed_dev:
+                pass
+            elif (self._failed and self.state == "starting" and not self.dummy and NO_AUDIO.search(self._failed)
                     and not chose_backend(extra_args())):
                 # no audio device would start (none plugged in, or it is busy): once more on the Dummy backend
                 self.dummy = True
@@ -3833,6 +3954,45 @@ def handle_post(path, body):
     if path in ("/api/daw/start", "/api/daw/engine/start"):
         _clear_m4l_pause()
         return 200, ENGINE.start(session=_text(body, "session", required=False))
+    if path == "/api/daw/focus-engine":
+        st = ENGINE.state()
+        pid = st.get("pid")
+        focused = False
+        if pid and sys.platform == "darwin":
+            try:
+                import ctypes
+                ctypes.CDLL("/System/Library/Frameworks/AppKit.framework/AppKit")
+                objc = ctypes.CDLL("/usr/lib/libobjc.A.dylib")
+                objc.objc_getClass.restype = ctypes.c_void_p
+                objc.objc_getClass.argtypes = [ctypes.c_char_p]
+                objc.sel_registerName.restype = ctypes.c_void_p
+                objc.sel_registerName.argtypes = [ctypes.c_char_p]
+                cls = objc.objc_getClass(b"NSRunningApplication")
+                sel_pid = objc.sel_registerName(b"runningApplicationWithProcessIdentifier:")
+                sel_act = objc.sel_registerName(b"activateWithOptions:")
+                f_pid = ctypes.cast(objc.objc_msgSend, ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int))
+                f_act = ctypes.cast(objc.objc_msgSend, ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong))
+                app_obj = f_pid(cls, sel_pid, int(pid))
+                if app_obj:
+                    # 3 = NSApplicationActivateAllWindows | NSApplicationActivateIgnoringOtherApps
+                    focused = bool(f_act(app_obj, sel_act, 3))
+            except Exception:
+                focused = False
+            if not focused:
+                try:
+                    r = subprocess.run(
+                        [
+                            "osascript",
+                            "-e",
+                            f'tell application "System Events" to set frontmost of first process whose unix id is {int(pid)} to true',
+                        ],
+                        capture_output=True,
+                        timeout=2.5,
+                    )
+                    focused = r.returncode == 0
+                except Exception:
+                    pass
+        return 200, {"ok": True, "pid": pid, "focused": focused}
     if path == "/api/daw/save":
         st = ENGINE.save()
         return 200, dict(ok=True, dirty=st["dirty"])
@@ -3941,17 +4101,34 @@ def handle_post(path, body):
     if path == "/api/daw/audio":
         if not isinstance(body, dict):
             raise ValueError("body must be a JSON object")
-        patch = body["settings"] if "settings" in body else body
+        patch = dict(body["settings"] if "settings" in body else body)
+        adjustments = []
+        if isinstance(patch.get("audio"), dict):
+            adj_audio, adjustments = daw_audio.resolve_device_compatibility(patch["audio"])
+            patch["audio"] = adj_audio
         daw_audio.save_studio_settings(patch)
         restarted = False
-        if body.get("restart") is True and ENGINE.state == "running":
+        engine_error = ""
+        if body.get("restart") is True and ENGINE.state in ("running", "failed"):
             guard = _unsaved(body)
             if guard is not None:
                 return guard
-            ENGINE.restart()
-            restarted = True
+            try:
+                rst = ENGINE.restart()
+                restarted = True
+                if isinstance(rst, dict) and rst.get("state") == "failed":
+                    engine_error = str(rst.get("error") or "audio device refused to open")
+            except Exception as e:
+                engine_error = str(e)
         st = daw_audio.get_audio_state(ENGINE)
-        return 200, {**st, "ok": True, "state": st, "restarted": restarted}
+        return 200, {
+            **st,
+            "ok": not bool(engine_error),
+            "state": st,
+            "restarted": restarted,
+            "adjustments": adjustments,
+            "engine_error": engine_error,
+        }
     if path == "/api/daw/generate":
         payload = body if isinstance(body, dict) else {}
         blocked = _generative_reaper_gate(payload)

@@ -187,22 +187,12 @@ print(r.join(','));
 """)
         self.assertEqual(out.strip(), "0%,1%,1%,13%,100%,100%,0%")
 
-    def test_dropout_count_shows_only_above_zero(self):
-        out = run_meter(r"""
-var d = els['#cpuDrops'], r = [];
-HX.cpuMeter.ingest({ dsp_load: 5, xruns: 0 }, 'x'); r.push(d.hidden);
-HX.cpuMeter.ingest({ dsp_load: 5, xruns: 1 }, 'x'); r.push(d.hidden + ' ' + d.title);
-HX.cpuMeter.ingest({ dsp_load: 5, xruns: 3 }, 'x'); r.push(d.hidden + ' ' + d.title + ' ' + d.textContent);
-print(r.join('|'));
-""")
-        self.assertEqual(out.strip(), "true|false 1 dropout since the engine started|false 3 dropouts since the engine started 3 drops")
-
-    def test_markup_and_font_floor(self):
+    def test_no_dropout_counter_in_top_bar(self):
+        # the owner removed the dropout counter from the top bar (2026-12-04): not needed
         root = Path(DW.__file__).parent / "daw"
-        self.assertIn('id="cpuDrops"', (root / "index.html").read_text(encoding="utf-8"))
-        css = (root / "css" / "app.css").read_text(encoding="utf-8")
-        line = [l for l in css.splitlines() if l.startswith(".cpu-drops {")][0]
-        self.assertIn("var(--fs-2xs)", line)
+        self.assertNotIn('cpuDrops', (root / "index.html").read_text(encoding="utf-8"))
+        self.assertNotIn('cpuDrops', (root / "js" / "cpu_meter.js").read_text(encoding="utf-8"))
+        self.assertNotIn('.cpu-drops', (root / "css" / "app.css").read_text(encoding="utf-8"))
 
 
 class NameErrorsAreShown(unittest.TestCase):

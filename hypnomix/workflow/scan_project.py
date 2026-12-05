@@ -50,6 +50,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import threading
 import time
 import traceback
@@ -116,20 +117,49 @@ def signature(p):
     return h.hexdigest()
 
 
+def track_signature(t, length):
+    """Per-track audio render signature: only this track's clips, takes, gains, fades, and source audio mtimes.
+    Changing a fader, plug-in, or a different track no longer invalidates this track's cached render!"""
+    h = hashlib.sha1()
+    h.update(f"{t.name}|{length:.4f}|{int(bool(t.on))}".encode())
+    for c in t.clips:
+        if c.kind != "audio":
+            continue
+        tk = c.take
+        h.update(f"|{c.start:.6f}:{c.length:.6f}:{int(bool(c.muted))}:{getattr(c, 'gain_db', 0.0):.4f}".encode())
+        h.update(f":{getattr(c, 'fade_in', 0.0):.5f}:{getattr(c, 'fade_out', 0.0):.5f}".encode())
+        if tk is not None:
+            h.update(f":{getattr(tk, 'offset', 0.0):.6f}:{getattr(tk, 'rate', 1.0):.6f}:{getattr(tk, 'gain_db', 0.0):.4f}".encode())
+            for path in ([tk.path] if tk.path else []) + list(tk.extra_paths or []):
+                try:
+                    st = Path(path).stat()
+                    h.update(f":{path}|{st.st_size}|{st.st_mtime_ns}".encode())
+                except OSError:
+                    h.update(f":{path}|missing".encode())
+    return h.hexdigest()
+
+
 class Renders:
-    """Each heard audio track rendered once (float WAV), plus a rough stereo mix for key and tuning. The renders are
-    kept for the next run only while the project and its audio are the same (a stamp beside them says which)."""
+    """Each heard audio track rendered once (float WAV), plus a rough stereo mix for key and tuning.
+    Per-track renders are cached individually by `track_signature` so rescans after small edits only
+    re-render tracks whose audio/regions actually changed."""
     STAMP = ".stamp"
+    TRACK_STAMPS = ".track-stamps.json"
 
     def __init__(self, p, od):
         self.p, self.dir = p, Path(od) / "raw" / "renders"
         self.files, self.warn = {}, []
 
-    def _fresh(self, sig):
-        """Claim the folder for this project state. The stamp is written FIRST, so a second scan running into the
-        same folder (several `--only` scans in parallel) sees the same stamp and reuses the renders instead of
-        deleting them. Old renders (and the rough mix) are deleted only when a stamp says ANOTHER project state, or
-        when there is no stamp but renders (made by an older version, so nobody can say what they were made from)."""
+    def _load_track_stamps(self):
+        p = self.dir / self.TRACK_STAMPS
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except (OSError, json.JSONDecodeError):
+            return {}
+
+    def _fresh(self, sig, track_sigs=None):
+        """Claim the folder for this project state, preserving per-track WAVs whose track_signature still matches."""
         stamp = self.dir / self.STAMP
         try:
             old_sig = stamp.read_text(encoding="utf-8").strip()
@@ -137,12 +167,23 @@ class Renders:
             old_sig = None
         if old_sig == sig:
             return
+        track_sigs = track_sigs or {}              # none given: the old whole-session behaviour (every per-track WAV goes)
+        old_tracks = self._load_track_stamps()
         AT.write_text(stamp, sig, backup=False)
-        for old in list(self.dir.glob("*.wav")) + [self.dir.parent / "renders-mix.wav"]:
+        # Always invalidate the rough mix when any project state changed; keep unchanged per-track WAVs!
+        try:
+            (self.dir.parent / "renders-mix.wav").unlink()
+        except OSError:
+            pass
+        for old in list(self.dir.glob("*.wav")):
+            stem = old.stem
+            if stem in track_sigs and old_tracks.get(stem) == track_sigs[stem]:
+                continue
             try:
                 old.unlink()
             except OSError:
                 pass
+        AT.write_text(self.dir / self.TRACK_STAMPS, json.dumps(track_sigs, indent=2), backup=False)
 
     @staticmethod
     def _put(path, y):
@@ -156,10 +197,11 @@ class Renders:
 
     def build(self, jobs=4):
         self.dir.mkdir(parents=True, exist_ok=True)
-        sig = signature(self.p)
-        self._fresh(sig)
         tracks = [t for t in self.p.audio_tracks() if any(c.kind == "audio" for c in t.clips)]
         L = self.p.end()
+        sig = signature(self.p)
+        track_sigs = {t.safe_name: track_signature(t, L) for t in tracks}
+        self._fresh(sig, track_sigs)
 
         def one(t):
             out = self.dir / f"{t.safe_name}.wav"
@@ -603,13 +645,105 @@ def g_clips(p, R, od, a, vocals=()):
     return out, notes
 
 
+PITCH_ROLE_MAP = {
+    "vocals": ("lead_vocal", "backing_vocal"),
+    "strings": ("strings",),
+    "brass": ("brass",),
+    "guitar": ("guitar",),
+    "bass": ("bass",),
+    "keys": ("keys", "synth", "pad"),
+}
+_NON_PITCH_ROLES = frozenset(("kick", "snare", "hats", "toms", "perc", "drums", "fx"))
+_PITCH_NAME_HINTS = {
+    "vocals": r"\b(?:voc|vox|vocal|lead|harm|bgv|choir|sing)\b",
+    "strings": r"string|violin|viola|cello|fiddle|quartet|orchestr|bow",
+    "brass": r"brass|horn|trumpet|tromb|sax|flute|clarinet|oboe|wind|reed",
+    "guitar": r"guitar|gtr|acoustic|ukulele|banjo|mandolin",
+    "bass": r"\bbass\b|sub|808|contrabass|upright",
+    "keys": r"key|piano|organ|synth|pad|rhodes|epiano|harp|mallet|marimba|vibe",
+}
+
+
+def _parse_role_list(raw):
+    out = []
+    for item in (raw or ()):
+        for tok in str(item).split(","):
+            tok = tok.strip().lower()
+            if tok and tok not in out:
+                out.append(tok)
+    return out
+
+
+def _resolve_pitch_tracks(R, role, vox, a):
+    """Select which tracks to pitch-check: explicit --pitch-track, --pitch-roles families, or default vocals."""
+    explicit = [str(t).strip() for t in (getattr(a, "pitch_track", None) or ()) if str(t).strip()]
+    wanted_roles = _parse_role_list(getattr(a, "pitch_roles", None))
+    if not explicit and not wanted_roles:
+        return list(vox)
+    picked = []
+    seen = set()
+
+    def add(name):
+        if name in R.files and name not in seen:
+            seen.add(name)
+            picked.append(name)
+
+    for name in explicit:
+        if name in R.files:
+            add(name)
+        else:
+            low = name.lower()
+            for cand in R.files:
+                if cand.lower() == low:
+                    add(cand)
+                    break
+
+    if "all" in wanted_roles:
+        for t in R.files:
+            if role.get(t) not in _NON_PITCH_ROLES:
+                add(t)
+        return picked
+
+    allowed_engine_roles = set()
+    for fam in wanted_roles:
+        allowed_engine_roles.update(PITCH_ROLE_MAP.get(fam, ()))
+
+    for t in R.files:
+        r = role.get(t)
+        if r in allowed_engine_roles:
+            add(t)
+            continue
+        low = t.lower()
+        for fam in wanted_roles:
+            pat = _PITCH_NAME_HINTS.get(fam)
+            if pat and re.search(pat, low):
+                add(t)
+                break
+    return picked
+
+
 def g_timing(p, R, od, a, role):
     """Instrument hits out of time with the band (Live's `timing`, on the model); fixes are stretch markers."""
     from hypnomix.workflow import timing_project as TP
-    tracks = getattr(a, "timing_track", None) or [t for t, r in role.items() if r not in ("lead_vocal", "backing_vocal", "fx")]
+    tracks = getattr(a, "timing_track", None) or [t for t, r in role.items() if r not in ("fx",)]
+    timing_roles = _parse_role_list(getattr(a, "timing_roles", None))
+    if timing_roles and "all" not in timing_roles and not getattr(a, "timing_track", None):
+        kept = []
+        for t in tracks:
+            r = role.get(t)
+            if "drums" in timing_roles and r in TP.DRUM_ROLES:
+                kept.append(t)
+            elif "bass" in timing_roles and r == "bass":
+                kept.append(t)
+            elif "melodic" in timing_roles and r in TP.MELODIC_ROLES:
+                kept.append(t)
+            elif "vocals" in timing_roles and r in ("lead_vocal", "backing_vocal"):
+                kept.append(t)
+        tracks = kept
     if not tracks:
-        return [], ["timing: no instrument tracks found (name them, or pass --timing-track)"]
-    melodic = [t for t in tracks if role.get(t) in TP.MELODIC_ROLES]
+        return [], ["timing: no matching audio tracks found (name them, or pass --timing-track)"]
+    # Drums and vocal harmony stacks (backing_vocal) are primary timing targets; lead vocals & melodic parts are optional nudges
+    melodic = [t for t in tracks if role.get(t) in TP.MELODIC_ROLES or role.get(t) == "lead_vocal"]
     bass = [t for t in tracks if role.get(t) == "bass"]
     drums = [t for t in tracks if role.get(t) in TP.DRUM_ROLES]
     tr, issues, notes_ = TP.analyse(p, tracks, False, melodic, bass, drums)
@@ -622,7 +756,7 @@ def g_timing(p, R, od, a, role):
     for f in fs:                                       # the re-check after a fix judges with the same roles
         if f.get("edit"):
             f["edit"]["roles"] = dict(tracks=tracks, melodic=melodic, bass=bass, drums=drums)
-    if p.daw != "reaper":
+    if p.daw not in ("reaper", "ardour"):
         for f in fs:
             f.pop("edit", None)
             if f["applies"] == "set":
@@ -646,13 +780,15 @@ def g_timing(p, R, od, a, role):
 def g_vocals(p, R, od, a, role):
     vox = a.vocal_track or [t for t, r in role.items() if r in ("lead_vocal", "backing_vocal")]
     files = {t: R.files[t] for t in vox if t in R.files}
-    if not files:
-        return [], ["vocals: no vocal tracks found (name them 'Lead Vocal', 'Harmony'..., or pass --vocal-track)"]
+    pitch_tracks = _resolve_pitch_tracks(R, role, vox, a)
+    pitch_files = {t: R.files[t] for t in pitch_tracks if t in R.files}
+    if not files and not pitch_files:
+        return [], ["pitch & vocals: no matching vocal or melodic instrument tracks found (select instruments in Review sub-options or pass --pitch-roles / --pitch-track)"]
     lead = a.lead_track or next((t for t in files if role.get(t) == "lead_vocal"), None)
     ref = a.ref or (str(R.mix()) if R.mix() else None)
     findings, notes = [], []
     if not a.ref and ref:
-        notes.append("vocals: key and tuning measured from a rough mix of the project's renders (no FX); "
+        notes.append("pitch & vocals: key and tuning measured from a rough mix of the project's renders (no FX); "
                      "give --ref MIX.wav for a reliable grid")
     kf = None
     if not a.key and ref:
@@ -661,7 +797,7 @@ def g_vocals(p, R, od, a, role):
         code, out = SC.hx("key", "--audio", ref, "--sections", "--bpm", p.tempo, "--json", j)
         SC.save(od / "raw" / "key.txt", SC.strip_warnings(out))
         if not j.exists():
-            notes.append(SC.check_failed(od, "key map", out, "so vocal tuning uses one key for the whole song",
+            notes.append(SC.check_failed(od, "key map", out, "so pitch tuning uses one key for the whole song",
                                          "key-error.txt"))
         else:
             kf = j
@@ -685,7 +821,8 @@ def g_vocals(p, R, od, a, role):
             args += ["--key", a.key]
         elif kf:
             args += ["--scales", kf]
-        if lead and t != lead and lead in files:
+        # Only pitch-match backing vocals against the lead vocal guide; melodic instruments tune to key & chords
+        if lead and t != lead and lead in files and t in files:
             args += ["--guide", files[lead]]
         if a.backing:
             args += ["--chords", a.backing]
@@ -695,15 +832,17 @@ def g_vocals(p, R, od, a, role):
 
     tuning_off, off_notes = SC.pref_wants("tune") == "off", 0
     with ThreadPoolExecutor(max_workers=a.jobs) as ex:
-        for t, j, out in ex.map(one, files.items()):
+        for t, j, out in ex.map(one, pitch_files.items()):
             if not j.exists():
-                notes.append(SC.check_failed(od, f"tuning check on {t}", out, "so that vocal has no pitch findings",
-                                             f"tune-{files[t].stem}-error.txt"))
+                notes.append(SC.check_failed(od, f"tuning check on {t}", out, "so that track has no pitch findings",
+                                             f"tune-{pitch_files[t].stem}-error.txt"))
                 continue
             d = json.loads(j.read_text(encoding="utf-8"))
             for f in d["findings"]:
                 f.update(track=t, key=d["key"], tuning_cents=d["tuning_cents"], flagged_notes=d["flagged"],
                          asked_notes=d.get("asked", []))
+                if role.get(t):
+                    f["instrument_role"] = role.get(t)
                 if tuning_off:                       # "off = never propose": counted, not listed
                     off_notes += len(d["flagged"])
                     continue
@@ -711,6 +850,8 @@ def g_vocals(p, R, od, a, role):
     if tuning_off:
         notes.append(f"tuning proposals are off in your preferences (taste.tuning; {off_notes} note(s) measured off "
                      "pitch); turn them back on with `hypnomix prefs set taste.tuning=natural`")
+    if pitch_files:
+        notes.append(f"pitch: checked {len(pitch_files)} track(s) ({', '.join(pitch_files.keys())})")
     if lead in files and len(files) > 1:
         try:
             d_f, d_n = SC.doubles(files, lead)

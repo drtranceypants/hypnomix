@@ -2209,7 +2209,10 @@ def main():
     ap.add_argument("--only", action="append", choices=sorted(set(GROUPS + FOLDER_GROUPS + ["effects", "recordings", "mpe"])), help="run only these groups (repeatable)")
     ap.add_argument("--vocal-track", action="append", help="vocal tracks to check (default: from `name`)")
     ap.add_argument("--lead-track", help="the lead vocal (default: from `name`, else the vocal that sings most)")
+    ap.add_argument("--pitch-roles", action="append", help="instrument families to check for pitch (vocals, strings, brass, guitar, bass, keys, all)")
+    ap.add_argument("--pitch-track", action="append", help="specific track names to check for pitch (repeatable)")
     ap.add_argument("--timing-track", action="append", help="instrument tracks for timing (default: from `name`)")
+    ap.add_argument("--timing-roles", action="append", help="instrument families for timing (drums, bass, melodic, vocals, all)")
     ap.add_argument("--jobs", type=int, default=4, help="parallel jobs (default 4)")
     ap.add_argument("--deep", action="store_true", help="a set: also render every track and check frequency fights "
                     "and mic phase between tracks (slower)")
@@ -2244,7 +2247,9 @@ def main():
         ap.error("give a set (.als), or --merge DIR")
     given = [o for o, v in (("--mix", a.mix), ("--ref", a.ref), ("--backing", a.backing), ("--key", a.key), ("--like", a.like),
                             ("--deep", a.deep), ("--devices", a.devices), ("--vocal-track", a.vocal_track),
-                            ("--lead-track", a.lead_track), ("--timing-track", a.timing_track)) if v]
+                            ("--lead-track", a.lead_track), ("--pitch-roles", a.pitch_roles),
+                            ("--pitch-track", a.pitch_track), ("--timing-track", a.timing_track),
+                            ("--timing-roles", a.timing_roles)) if v]
     a.ref = a.ref or a.mix
     als = Path(a.als).expanduser().resolve()
     if not als.exists():

@@ -39,6 +39,71 @@ from pathlib import Path
 WRITTEN = ("fade", "cut", "dip", "mixer", "mpe-discrete", "ace-comp", "ace-sidechain", "masking")      # what fix_ardour writes into the new snapshot
 MIX_NAME = "mix (engine bounce).wav"
 _GRID = {}
+_MEDIA_IDX = {}
+
+
+def _session_media_index(source):
+    """Map track names and source audio filenames to (Path, first_clip_start_sec, track_name), cached by mtime."""
+    if not source:
+        return {}, {}
+    p = Path(source)
+    key = (str(p), p.stat().st_mtime if p.exists() else 0)
+    if key in _MEDIA_IDX:
+        return _MEDIA_IDX[key]
+    by_track, by_file = {}, {}
+    try:
+        from hypnomix import project as PJ
+        pr = PJ.load(p)
+        for t in getattr(pr, "tracks", []) or []:
+            tname = getattr(t, "name", "") or ""
+            for c in getattr(t, "clips", []) or []:
+                tk = getattr(c, "take", None)
+                tp = getattr(tk, "path", None) if tk is not None else None
+                if not tp:
+                    continue
+                ap = Path(tp)
+                if not ap.is_file():
+                    continue
+                st = float(getattr(c, "start", 0.0) or 0.0)
+                tl = tname.lower()
+                if tl and (tl not in by_track or st < by_track[tl][1]):
+                    by_track[tl] = (ap, st, tname)
+                for k in (ap.name.lower(), ap.stem.lower(), re.sub(r"%[LR]$|-[LR]$", "", ap.stem, flags=re.IGNORECASE).lower()):
+                    if k and (k not in by_file or st < by_file[k][1]):
+                        by_file[k] = (ap, st, tname)
+    except Exception:
+        pass
+    try:
+        inter = p.parent / "interchange"
+        if inter.is_dir():
+            for af in inter.glob("*/audiofiles/*"):
+                if af.is_file() and af.suffix.lower() in (".wav", ".flac", ".aif", ".aiff", ".ogg", ".mp3"):
+                    for k in (af.name.lower(), af.stem.lower(), re.sub(r"%[LR]$|-[LR]$", "", af.stem, flags=re.IGNORECASE).lower()):
+                        by_file.setdefault(k, (af, 0.0, None))
+    except Exception:
+        pass
+    _MEDIA_IDX[key] = (by_track, by_file)
+    return by_track, by_file
+
+
+def _lookup_media(source, track, eng_track=None):
+    """Find (audio_path, first_start_sec, matched_track_name) for a finding's track or recording name."""
+    by_track, by_file = _session_media_index(source)
+    for cand in (eng_track, track):
+        if not cand or str(cand).strip().lower() in ("", "mix", "(whole song)", "(vocal parts)"):
+            continue
+        s = str(cand).strip()
+        sl = s.lower()
+        if sl in by_track:
+            return by_track[sl]
+        if sl in by_file:
+            return by_file[sl]
+        stem = re.sub(r"%[LR]$|-[LR]$", "", Path(s).stem if Path(s).suffix else s, flags=re.IGNORECASE).lower()
+        if stem in by_track:
+            return by_track[stem]
+        if stem in by_file:
+            return by_file[stem]
+    return None, None, None
 
 
 def _tool(engine, name, args=None, timeout=8.0):
@@ -210,10 +275,15 @@ def _is_true_peak_finding(f):
     return any(tok in blob for tok in ("true peak", "true_peak", "dbtp", "clipping"))
 
 
-def start_scan(srv, save=True):
+_VALID_PITCH_ROLES = frozenset(("vocals", "strings", "brass", "guitar", "bass", "keys", "all"))
+_VALID_TIMING_ROLES = frozenset(("drums", "bass", "melodic", "vocals", "all"))
+
+
+def start_scan(srv, save=True, only=None, options=None):
     """Start the scan job. A session with unsaved changes is saved first when `save` (the route passes only the
     person's explicit "save": true; the Assistant's scan_session passes the default, after its card, which says it saves,
-    was approved); with save False it raises Unsaved and nothing is done."""
+    was approved); with save False it raises Unsaved and nothing is done. When `only` is a list of scan groups
+    without 'mix', the slow full mix bounce is skipped."""
     engine = _engine()
     try:                                # a value the Assistant's Hear it is trying is put back first: never saved, never bounced
         from hypnomix.app import chat as _chat
@@ -263,17 +333,56 @@ def start_scan(srv, save=True):
         if clip_warn:
             say(clip_warn)
         from hypnomix.core import atomic
-        meta = dict(session=str(session), mix=str(mix), when=time.time())
+        meta = dict(session=str(session), mix=str(mix), when=time.time(), scan_mode="mastering")
         if clip_warn:
             meta["clip_warning"] = clip_warn
             meta["bounce_clipped"] = "clipped copy" in clip_warn
         atomic.write_json(d / "daw-session.json", meta)
 
-    steps = ([("Saving the session", save, True)] if dirty else []) + [
-             ("Bouncing the mix", bounce, True),
-             ("Scanning (changes nothing)", ["scan", str(session), "--out", str(d), "--mix", str(mix)], True)]
+    from hypnomix.workflow import scan_project as _SP
+    valid_groups = set(_SP.GROUPS)
+    only_clean = []
+    if isinstance(only, (list, tuple)):
+        only_clean = [str(g).strip().lower() for g in only if str(g).strip().lower() in valid_groups]
+        only_clean = list(dict.fromkeys(only_clean))
+    need_mix_bounce = (not only_clean) or ("mix" in only_clean)
+
+    opts = options if isinstance(options, dict) else {}
+    pitch_roles = [str(r).strip().lower() for r in (opts.get("pitch_roles") or []) if str(r).strip().lower() in _VALID_PITCH_ROLES]
+    pitch_roles = list(dict.fromkeys(pitch_roles))
+    pitch_tracks = [str(t).strip() for t in (opts.get("pitch_tracks") or []) if str(t).strip()]
+    pitch_tracks = list(dict.fromkeys(pitch_tracks))
+    timing_roles = [str(r).strip().lower() for r in (opts.get("timing_roles") or []) if str(r).strip().lower() in _VALID_TIMING_ROLES]
+    timing_roles = list(dict.fromkeys(timing_roles))
+
+    scan_cmd = ["scan", str(session), "--out", str(d)]
+    if need_mix_bounce:
+        scan_cmd += ["--mix", str(mix)]
+    for g in only_clean:
+        scan_cmd += ["--only", g]
+    for pr in pitch_roles:
+        scan_cmd += ["--pitch-roles", pr]
+    for pt in pitch_tracks:
+        scan_cmd += ["--pitch-track", pt]
+    for tr in timing_roles:
+        scan_cmd += ["--timing-roles", tr]
+
+    def write_meta_no_bounce():
+        from hypnomix.core import atomic
+        d.mkdir(parents=True, exist_ok=True)
+        meta = dict(session=str(session), mix=str(mix) if mix.exists() else "", when=time.time(),
+                    only=only_clean, scan_mode="quick")
+        atomic.write_json(d / "daw-session.json", meta)
+        say("quick scan — skipped full mix bounce (run Mastering Scan when ready for final loudness & true-peak review)")
+
+    steps = ([("Saving the session", save, True)] if dirty else []) + (
+        [("Bouncing the mix", bounce, True)] if need_mix_bounce else [("Preparing quick scan", write_meta_no_bounce, True)]
+    ) + [
+        ("Scanning (changes nothing)", scan_cmd, True),
+    ]
     srv.run_job("scan", f"Review: {session.name}", steps, d)
-    return {"job": job["id"], "dir": str(d), "session": str(session)}
+    return {"job": job["id"], "dir": str(d), "session": str(session), "only": only_clean,
+            "scan_mode": "mastering" if need_mix_bounce else "quick"}
 
 
 # ---------------------------------------------------------------- findings
@@ -352,7 +461,7 @@ GROUP_TITLES = {
     ("deess", "sibilance"): "Sibilance & De-Essing",
     ("breaths", "breaths"): "Vocal Breaths",
     ("dehiss", None): "Noise & Hiss Floor",
-    ("tune", "pitch"): "Vocal Pitch & Tuning",
+    ("tune", "pitch"): "Pitch & Tuning",
     ("vocalign", "vocal-timing"): "Vocal Stack Timing",
     ("timing", "downbeat"): "Downbeat Timing",
     ("timing", "beat"): "Beat & Pocket Timing",
@@ -409,7 +518,7 @@ def handling(f, ardour=True, names=None):
     """What Apply does with a finding: (kind, words)."""
     a = f.get("applies")
     if a == "answer":
-        return "question", "a question for you: answer it in Preferences or the Songs review"
+        return "question", "choose which note or scale fits these bars below"
     if a == "info":
         return "info", "for your information"
     if ardour and can_write_vocallevel(f, names):
@@ -484,12 +593,17 @@ def findings(srv, d):
     for f in p["findings"]:
         f["at_s"] = seconds_of(f, tempo, bpb)
         f["engine_track"] = engine_track(f.get("track"), names)
+        if f["at_s"] is None or not f["engine_track"]:
+            _mp, _ms, _mt = _lookup_media(p.get("source"), f.get("track"), f.get("engine_track"))
+            if f["at_s"] is None and _ms is not None:
+                f["at_s"] = _ms
+            if not f["engine_track"] and _mt:
+                f["engine_track"] = _mt
         f["handling"], f["handling_text"] = handling(f, names=names)
         f["group_key"], f["group_title"] = group_info(f)
         f["scalable"] = bool(
-            f["handling"] in ("written", "file")
-            and O.scalable(f)[0]
-            and (f.get("edit") or {}).get("op") != "mpe-discrete"
+            (f["handling"] == "written" and O.scalable(f)[0] and (f.get("edit") or {}).get("op") != "mpe-discrete")
+            or (f["handling"] == "file" and (O.scalable(f)[0] or bool(f.get("run"))))
         )
         f["default_amount"] = O.default_amount(f)
         if f.get("default") == "approve" and f["id"] not in p["decisions"] and f["handling"] != "question":
@@ -500,7 +614,8 @@ def findings(srv, d):
     fl = d / "fix-log.md"                          # only runs after this scan count (a rescan starts afresh)
     log = fl.read_text(encoding="utf-8") if fl.exists() and fl.stat().st_mtime >= (d / "findings.json").stat().st_mtime else ""
     p.update(tempo=tempo, bpb=bpb, mix=meta.get("mix", ""), scanned=meta.get("when"), applied=applied_ids(log),
-             clip_warning=clip_warn, live_applied=live_applied_summary(load_live_applied(d)))
+             clip_warning=clip_warn, live_applied=live_applied_summary(load_live_applied(d)),
+             scan_mode=meta.get("scan_mode") or ("mastering" if meta.get("mix") else "quick"))
     return p
 
 
@@ -667,6 +782,10 @@ def evidence(srv, d, fid):
     elif f.get("track") not in (None, "", "mix"):
         r = d / "raw" / "renders" / f"{srv.safe(f['engine_track'] or f['track'])}.wav"
         src = r if r.exists() else None
+        if src is None:
+            _mp, _, _ = _lookup_media(p.get("source"), f.get("track"), f.get("engine_track"))
+            if _mp is not None and _mp.is_file():
+                src = _mp
     mix = Path(p["mix"]) if p.get("mix") and Path(p["mix"]).exists() else None
     import soundfile as sf
     ref = src or mix
@@ -711,8 +830,15 @@ def handle_get(srv, path, q):
             if o is not None:
                 d, has, ab_of = o, True, str(session)
         live_map = live_applied_summary(load_live_applied(d)) if has else {}
+        ab_tracks = {}
+        if has:
+            from hypnomix.core import atomic as _at
+            ab_raw = _at.load_json(d / "ab_tracks.json", {}, warn=False) or {}
+            if isinstance(ab_raw.get("tracks"), dict):
+                ab_tracks = ab_raw["tracks"]
         return 200, dict(connected=True, session=str(session), dirty=dirty, dir=str(d) if has else "",
-                         scanned=has, out=out_for(session).name, ab_session=ab_of, live_applied=live_map)
+                         scanned=has, out=out_for(session).name, ab_session=ab_of, live_applied=live_map,
+                         ab_tracks=ab_tracks)
     if path == "/api/dawreview/findings":
         return 200, findings(srv, srv.scan_dir(srv.need(q, "dir")))
     if path == "/api/dawreview/evidence":
@@ -761,11 +887,183 @@ def ab_state(d):
 DECIDE = ("approve", "skip", "change", "clear")
 
 
+def _is_abc_candidate(f):
+    """True for scale/chord questions or vocal/harmony tuning findings where Dry + 2 note options can be auditioned."""
+    if not isinstance(f, dict):
+        return False
+    if f.get("applies") == "answer" or f.get("kind") == "key-question":
+        return True
+    if str(f.get("tool") or "").lower() == "tune":
+        return True
+    return False
+
+
+def _abc_labels(f):
+    """Return (label_b, label_c, semitone_b, semitone_c) for an A/B/C audition."""
+    notes = [str(x).strip() for x in (f.get("notes") or []) if str(x).strip()]
+    if len(notes) >= 2:
+        return f"B · {notes[0]}", f"C · {notes[1]}", -1.0, 1.0
+    m = re.search(r"\b([A-G][#b]?)\s+vs\.?\s+([A-G][#b]?)\b", f"{f.get('problem', '')} {f.get('fix', '')}", re.I)
+    if m:
+        return f"B · {m.group(1)}", f"C · {m.group(2)}", -1.0, 1.0
+    return "B · Lower note (-1 st)", "C · Upper note (+1 st)", -1.0, 1.0
+
+
+def _first_bar_sec(f, tempo, bpb):
+    """Start time in seconds for a key-question's first bar range (e.g. '17-24'), else at_s or 0.0."""
+    bars = f.get("bars") or []
+    if bars:
+        m = re.match(r"^\s*(\d+)", str(bars[0]))
+        if m:
+            bar1 = max(1, int(m.group(1)))
+            return (bar1 - 1) * float(bpb or 4) * 60.0 / float(tempo or 120.0)
+    if isinstance(f.get("at_s"), (int, float)):
+        return max(0.0, float(f["at_s"]))
+    return 0.0
+
+
+def _pitch_shift_array(y, sr, semitones):
+    """Shift stereo/mono float32 audio by `semitones` without changing duration (librosa phase vocoder fallback)."""
+    import numpy as np
+    if abs(semitones) < 1e-4:
+        return y.copy()
+    try:
+        import librosa
+        if y.ndim == 2:
+            cols = [librosa.effects.pitch_shift(y[:, ch].astype(np.float32), sr=sr, n_steps=float(semitones)) for ch in range(y.shape[1])]
+            n = min(len(y), min(len(c) for c in cols))
+            return np.stack([c[:n] for c in cols], axis=1).astype(np.float32)
+        out = librosa.effects.pitch_shift(y.astype(np.float32), sr=sr, n_steps=float(semitones))
+        return out[:len(y)].astype(np.float32)
+    except Exception:
+        # Lightweight fallback: resample-based shift + trim/pad so preview never fails
+        from scipy.signal import resample
+        ratio = 2.0 ** (float(semitones) / 12.0)
+        n = y.shape[0]
+        m = max(16, int(round(n / ratio)))
+        shifted = resample(y, m, axis=0).astype(np.float32)
+        if m >= n:
+            return shifted[:n]
+        pad = np.zeros((n - m,) + y.shape[1:], dtype=np.float32)
+        return np.concatenate([shifted, pad], axis=0)
+
+
+def _build_abc_preview(srv, d, fid):
+    """Build level-matched A (Dry), B (Note 1), C (Note 2) preview WAVs for a scale/chord or vocal tuning finding."""
+    import numpy as np
+    import soundfile as sf
+    from hypnomix.core import atomic
+
+    p = findings(srv, d)
+    f = next((x for x in p["findings"] if x["id"] == fid), None)
+    if f is None:
+        raise RuntimeError(f"unknown finding id: {fid}")
+
+    # Pick the best vocal / track audio file for this finding
+    src = None
+    run = f.get("run") or []
+    if len(run) > 1 and Path(str(run[1])).is_file():
+        src = Path(run[1])
+    elif f.get("input") and Path(f["input"]).is_file():
+        src = Path(f["input"])
+    if src is None and f.get("track") not in (None, "", "mix", "(whole song)", "(vocal parts)"):
+        r = d / "raw" / "renders" / f"{srv.safe(f.get('engine_track') or f.get('track'))}.wav"
+        if r.is_file():
+            src = r
+        else:
+            mp, _, _ = _lookup_media(p.get("source"), f.get("track"), f.get("engine_track"))
+            if mp is not None and mp.is_file():
+                src = mp
+    if src is None:
+        # For whole-song key questions, prefer a vocal/harmony render if present, else mix, else first track audio
+        renders_dir = d / "raw" / "renders"
+        if renders_dir.is_dir():
+            wavs = sorted(renders_dir.glob("*.wav"))
+            voc = next((w for w in wavs if re.search(r"voc|vox|lead|harm|sing|backing", w.stem, re.I)), None)
+            src = voc or (wavs[0] if wavs else None)
+    if src is None and p.get("mix") and Path(p["mix"]).is_file():
+        src = Path(p["mix"])
+    if src is None:
+        by_track, by_file = _session_media_index(p.get("source"))
+        for k, (ap, _, _) in by_track.items():
+            if re.search(r"voc|vox|lead|harm|sing", k, re.I) and ap.is_file():
+                src = ap
+                break
+        if src is None and by_track:
+            src = next((ap for ap, _, _ in by_track.values() if ap.is_file()), None)
+        if src is None and by_file:
+            src = next((ap for ap, _, _ in by_file.values() if ap.is_file()), None)
+    if src is None or not src.is_file():
+        raise RuntimeError("no audio found in this session to build an A/B/C preview")
+
+    info = sf.info(str(src))
+    sr = info.samplerate
+    dur = float(info.duration)
+    t_center = _first_bar_sec(f, p.get("tempo"), p.get("bpb"))
+    t0 = max(0.0, min(max(0.0, dur - 8.0), t_center))
+    t1 = min(dur, t0 + 8.0)
+    if t1 - t0 < 1.0:
+        t0, t1 = 0.0, min(dur, 8.0)
+
+    s0, s1 = int(round(t0 * sr)), int(round(t1 * sr))
+    with sf.SoundFile(str(src)) as fh:
+        fh.seek(s0)
+        dry = fh.read(max(1, s1 - s0), dtype="float32", always_2d=True)
+
+    # Gentle 20 ms edge fades so loops/playback never click
+    fade = min(int(0.02 * sr), dry.shape[0] // 4)
+    if fade > 1:
+        ramp = np.linspace(0.0, 1.0, fade, dtype=np.float32)[:, None]
+        dry[:fade] *= ramp
+        dry[-fade:] *= ramp[::-1]
+
+    lbl_b, lbl_c, st_b, st_c = _abc_labels(f)
+    wet_b = _pitch_shift_array(dry, sr, st_b)
+    wet_c = _pitch_shift_array(dry, sr, st_c)
+
+    # Match RMS loudness of B and C to A (dry) so comparison is fair
+    rms_a = float(np.sqrt(np.mean(dry ** 2)) + 1e-9)
+    for arr in (wet_b, wet_c):
+        rms_x = float(np.sqrt(np.mean(arr ** 2)) + 1e-9)
+        if rms_x > 1e-6:
+            arr *= min(2.0, rms_a / rms_x)
+        np.clip(arr, -0.99, 0.99, out=arr)
+
+    ab_dir = d / "ab"
+    ab_dir.mkdir(parents=True, exist_ok=True)
+    safe_id = re.sub(r'[\\/:*?"<>|]', "-", str(fid))
+    fa = f"{safe_id} A (dry).wav"
+    fb = f"{safe_id} B (opt1).wav"
+    fc = f"{safe_id} C (opt2).wav"
+    sf.write(ab_dir / fa, dry, sr, subtype="PCM_24")
+    sf.write(ab_dir / fb, wet_b, sr, subtype="PCM_24")
+    sf.write(ab_dir / fc, wet_c, sr, subtype="PCM_24")
+
+    idx_path = ab_dir / "ab.json"
+    idx = atomic.load_json(idx_path, {}, warn=False) or {}
+    idx[fid] = dict(
+        a=fa, b=fb, c=fc,
+        label_a="A · Dry", label_b=lbl_b, label_c=lbl_c,
+        seconds=round(dry.shape[0] / float(sr), 1),
+        matched_db=0.0,
+        abc=True,
+        note=f"{src.name} ({t0:.1f}–{t1:.1f} s)",
+    )
+    atomic.write_json(idx_path, idx)
+    srv.JOB["log"].append(f"built A/B/C preview for {fid}: A · Dry / {lbl_b} / {lbl_c} ({idx[fid]['seconds']} s)")
+
+
 def handle_post(srv, path, body):
     """The POST routes (the server has checked the page's token); every field is checked before anything is done."""
     if path == "/api/dawreview/scan":
         try:
-            return 200, start_scan(srv, body.get("save") is True)
+            only = body.get("only")
+            if only is not None and not isinstance(only, list):
+                raise ValueError("only must be a list of scan groups")
+            options = body.get("options")
+            if options is not None and not isinstance(options, dict):
+                raise ValueError("options must be an object")
+            return 200, start_scan(srv, body.get("save") is True, only=only, options=options)
         except Unsaved:
             return 409, {"error": "unsaved", "dirty": True}
     if path == "/api/dawreview/decide":
@@ -1023,12 +1321,32 @@ def handle_post(srv, path, body):
             argv.append("--stale-ok")
         srv.run_job("fix", f"Applying approved fixes: {source.name}", [("Writing a new snapshot", argv, True)], d, [source.parent])
         return 200, {"job": srv.JOB["id"], "out": str(out)}
+    if path == "/api/dawreview/track_ab":
+        from hypnomix.core import atomic as _at
+        d = srv.scan_dir(srv.need(body, "dir"))
+        track_name = srv.need(body, "track")
+        side = str(body.get("side") or "A").upper()
+        if side not in ("A", "B"):
+            raise ValueError("side must be 'A' or 'B'")
+        ab_raw = _at.load_json(d / "ab_tracks.json", {}, warn=False) or {}
+        info = (ab_raw.get("tracks") or {}).get(track_name)
+        if not info:
+            raise ValueError(f"no in-session backup playlist recorded for track '{track_name}'")
+        pl_name = info["before_name"] if side == "A" else info["after_name"]
+        engine = _engine()
+        _tool(engine, "ab_use_playlist", {"track": track_name, "playlist": pl_name}, timeout=15)
+        return 200, dict(ok=True, track=track_name, side=side, playlist=pl_name)
     if path == "/api/dawreview/ab":
         d = srv.scan_dir(srv.need(body, "dir"))
         fid = srv.need(body, "id")
         if not re.fullmatch(r"[\w.:-]{1,200}", fid):
             raise ValueError("id is not a finding id")
-        srv.run_job("abset", f"A/B: {fid}", [("Building the before / after pair", ["ab", str(d), "--ids", fid], True)], d)
+        p = findings(srv, d)
+        f = next((x for x in p["findings"] if x["id"] == fid), None)
+        if _is_abc_candidate(f):
+            srv.run_job("abset", f"A/B/C: {fid}", [("Building A / B / C audition (dry + both notes)", lambda: _build_abc_preview(srv, d, fid), True)], d)
+        else:
+            srv.run_job("abset", f"A/B: {fid}", [("Building the before / after pair", ["ab", str(d), "--ids", fid], True)], d)
         return 200, {"job": srv.JOB["id"]}
     if path == "/api/dawreview/abset":
         from hypnomix.core import atomic

@@ -545,8 +545,13 @@
     return s + (p.unit && p.unit !== ':1' ? ' ' + p.unit : p.unit);
   }
 
+  let _lastChainTrackId = null;
+
   function render() {
     const t = HX.track(S.ui.trackId); if (!t || !root) { syncWatches(null); return; }
+    const sameTrack = (_lastChainTrackId === t.id);
+    const savedScrollLeft = (sameTrack && chain) ? chain.scrollLeft : 0;
+    _lastChainTrackId = t.id;
     headT.innerHTML = ''; headT.append(h('i', { style: { background: t.color } }), t.name);
     HX.prefs.set('bottom', S.ui.bottom);
     HX.$$('button', tabs).forEach((b) => b.classList.toggle('on', b.dataset.b === S.ui.bottom));
@@ -633,6 +638,12 @@
       }, h('b', null, '+'), 'Add a plug-in', h('br'), h('span', { style: { color: 'var(--tx3)' } }, 'or double-click one in the browser'));
     chain.append(add);
     if (root && root._syncDevScale) root._syncDevScale();
+    if (savedScrollLeft > 0 && chain) {
+      chain.scrollLeft = savedScrollLeft;
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => { if (chain && _lastChainTrackId === t.id) chain.scrollLeft = savedScrollLeft; });
+      }
+    }
   }
   HX.renderDevices = render;
   HX.openDevicePicker = (t, anchor) => {
@@ -910,7 +921,14 @@
     const meta = pluginCatalogMeta(d);
     const ptype = String((meta && (meta.type || meta.typeLabel)) || d.pluginType || '').toLowerCase();
     if (/vst|audiounit|\bau\b/.test(ptype)) return true;
+    /* If the plugin catalog hasn't been fetched yet, treat any real non-stock plugin (e.g. a mastering or vocal suite) as external */
+    if (!meta && !ptype) return true;
     return false;
+  }
+  function focusEngineWindow() {
+    if (HX.api && HX.api.inApp && typeof HX.api.post === 'function') {
+      HX.api.post('/api/daw/focus-engine', {}).catch(() => {});
+    }
   }
   function loadEditorState(t, d, di) {
     if (!hasEditorTools() || d._editorLoading || (d._editor && d._editor.loaded)) return Promise.resolve(d._editor || null);
@@ -1483,13 +1501,17 @@
       render();
       return;
     }
-    if (!d._editor || !d._editor.hasEditor) return;
+    if (!d._editor) d._editor = { hasEditor: true, open: false, loaded: true };
+    if (!d._editor.hasEditor) return;
     const pluginIndex = d.real ? d.index : di;
     const nextOpen = !d._editor.open;
     const isNativeEnginePlugin = !!(d.real && HX.mcp && HX.mcp.connected);
     try {
       const r = await callDeviceTool(nextOpen ? 'plugin_editor_open' : 'plugin_editor_close', { track: t.id, plugin: pluginIndex });
       d._editor.open = r && typeof r.open === 'boolean' ? r.open : nextOpen;
+      if (isNativeEnginePlugin && d._editor.open) {
+        focusEngineWindow();
+      }
       if (!isNativeEnginePlugin) {
         if (d._editor.open) openInAppDeviceWindow(t, d, di);
         else {
@@ -1543,6 +1565,7 @@
         const r = await callDeviceTool('plugin_editor_open', { track: t.id, plugin: pluginIndex });
         const opened = r && typeof r.open === 'boolean' ? r.open : true;
         d._editor.open = opened;
+        if (opened) focusEngineWindow();
         render();
         if (opened) return;
       } catch (e) {
@@ -1953,11 +1976,14 @@
     });
     if (fold) body.append(h('button.pmore', { onclick: () => { d.expanded = !d.expanded; d.openGroups = {}; render(); }, 'data-info': (d.expanded ? 'Fold the groups of ' : 'Open every group of ') + d.name + ' · ' + d.params.length + ' controls' }, d.expanded ? 'Fold' : 'All ' + d.params.length));
     if (d.outs && d.outs.length) {
-      const outs = h('div.outs', { 'data-info': d.name + ' · readings from the plug-in (refreshed while shown)' });
-      d.outs.slice(0, d.expanded ? 24 : 6).forEach((o) => { const v = h('span.mono'); o._el = v; outs.append(h('span.label', null, o.n + (o.unit ? ' (' + o.unit + ')' : '')), v); });
-      el._outs = d;
-      body.append(outs);
-      syncOuts(d);
+      const visibleOuts = d.outs.filter((o) => !/^(?:signal\s+)?latency$/i.test(String(o && o.n || '').trim()));
+      if (visibleOuts.length) {
+        const outs = h('div.outs', { 'data-info': d.name + ' · readings from the plug-in (refreshed while shown)' });
+        visibleOuts.slice(0, d.expanded ? 24 : 6).forEach((o) => { const v = h('span.mono'); o._el = v; outs.append(h('span.label', null, o.n + (o.unit ? ' (' + o.unit + ')' : '')), v); });
+        el._outs = d;
+        body.append(outs);
+        syncOuts(d);
+      }
     }
     if (HX.drumRack) HX.drumRack.decorate(t, d, body);     /* 16-pad GM drum rack: js/drum_rack.js */
     el.append(body);

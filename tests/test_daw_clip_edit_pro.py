@@ -32,7 +32,7 @@ class TestDawClipEditPro(unittest.TestCase):
             self.assertIn(token, devices_js, f"Missing {token} in devices.js")
 
         self.assertIn("↺", arrange_js, "Missing reversed badge in arrange.js")
-        self.assertIn("quadraticCurveTo", arrange_js, "Missing visual fade curves in arrange.js")
+        self.assertIn("bezierCurveTo", arrange_js, "Missing visual fade curves in arrange.js")
         self.assertIn("HX.reverseClip", app_js, "Missing R shortcut wiring in app.js")
         self.assertIn("binds: ['R']", shortcuts_js, "Missing R shortcut entry in shortcuts.js")
         self.assertIn("Mod+Alt+F", shortcuts_js, "Missing Alt+Cmd+F crossfade shortcut in shortcuts.js")

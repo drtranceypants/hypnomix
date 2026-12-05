@@ -364,7 +364,14 @@
     const h = S.history.pop();
     if (!h) return HX.toast('Nothing to undo');
     if (typeof h.undo === 'function') {
-      await h.undo();
+      try {
+        await h.undo();
+      } catch (err) {
+        S.history.push(h);
+        HX.emit('history');
+        HX.toast('Undo failed: ' + (err && err.message ? err.message : err), 3600);
+        return;
+      }
       S.future.push(h);
       HX.emit('history');
       HX.emit('undone', h);
@@ -380,7 +387,14 @@
     const h = S.future.pop();
     if (!h) return HX.toast('Nothing to redo');
     if (typeof h.redo === 'function') {
-      await h.redo();
+      try {
+        await h.redo();
+      } catch (err) {
+        S.future.push(h);
+        HX.emit('history');
+        HX.toast('Redo failed: ' + (err && err.message ? err.message : err), 3600);
+        return;
+      }
       S.history.push(h);
       HX.emit('history');
       HX.emit('redone', h);

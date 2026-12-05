@@ -353,7 +353,9 @@
     apply(op, v) {
       const f = HX.findClip(op.key); if (!f || !v) return;
       f.clip.start = Math.max(0, v.start);
+      f.clip.pos = Math.round(f.clip.start * spb());
       if (v.trackId !== f.track.id) { const t = HX.track(v.trackId); if (!t) return; f.track.clips.splice(f.track.clips.indexOf(f.clip), 1); t.clips.push(f.clip); }
+      if (HX.arrange) HX.arrange.dirty = true;
     },
     call: (op, v) => ({ tool: 'region_move_to_sample', args: Object.assign({ regionId: op.key, sample: b2s(v.start) }, op.before && v.trackId !== op.before.trackId ? { trackId: v.trackId } : {}) }),
     tracks: (op) => [op.trackId, op.before && op.before.trackId, op.after && op.after.trackId],
@@ -367,7 +369,10 @@
       c.offS = (c.offS || 0) + d * spb();
       if (!c.real) c.offs = (c.offs || 0) + d;
       c.start = v.start; c.len = v.len;
+      c.pos = Math.round(v.start * spb());
+      c.lenS = Math.round(v.len * spb());
       c.fadeIn = Math.min(c.fadeIn, c.len / 2); c.fadeOut = Math.min(c.fadeOut, c.len / 2);
+      if (HX.arrange) HX.arrange.dirty = true;
     },
     call: (op, v) => ({ tool: 'region_resize_samples', args: { regionId: op.key, startSample: b2s(v.start), endSample: b2s(v.start + v.len) } }),
   };
@@ -526,7 +531,8 @@
       ? { tool: 'region_consolidate', args: { track_id: op.trackId, start: b2s(v.start), end: b2s(v.end), mode: v.mode || 'render', name: v.name } }
       : null),
   };
-  let pasteSeq = 0;
+  const EPS = 1e-6;
+  let pasteSeq = 0, carveSeq = 0;
   function cloneClip(c) {
     const copy = Object.assign({}, c);
     if (Array.isArray(c.notes)) copy.notes = c.notes.map((n) => Object.assign({}, n));
@@ -535,9 +541,155 @@
     if (c.peaks && typeof c.peaks.slice === 'function') copy.peaks = c.peaks.slice();
     return copy;
   }
+  function sliceClipToRange(c, a, b, idSuffix) {
+    const cStart = c.start, cEnd = c.start + c.len;
+    const s = Math.max(cStart, a), e = Math.min(cEnd, b);
+    const newLen = e - s;
+    if (newLen <= EPS) return null;
+    const delta = s - cStart;
+    const trimmedL = delta > EPS;
+    const trimmedR = e < cEnd - EPS;
+    const out = cloneClip(c);
+    if (idSuffix && (trimmedL || trimmedR)) out.id = String(c.id).replace(/\.s\d+$/, '') + idSuffix;
+    out.start = s;
+    out.len = newLen;
+    if (trimmedL) {
+      out.offs = (c.offs || 0) + delta;
+      out.offS = (c.offS || 0) + delta * spb();
+      if (c.pos != null) out.pos = c.pos + Math.round(delta * spb());
+    }
+    if (c.lenS != null) out.lenS = Math.round(newLen * spb());
+    out.fadeIn = trimmedL ? 0 : Math.min(c.fadeIn || 0, newLen / 2);
+    out.fadeOut = trimmedR ? 0 : Math.min(c.fadeOut || 0, newLen / 2);
+    if (c.peaks && (trimmedL || trimmedR)) {
+      const res = c.pres || HX.PEAK_RES || 48;
+      const k0 = HX.clamp(Math.round(delta * res), 0, c.peaks.length);
+      const k1 = HX.clamp(Math.round((delta + newLen) * res), k0, c.peaks.length);
+      if (k1 > k0) {
+        out.peaks = c.peaks.subarray ? c.peaks.subarray(k0, k1) : c.peaks.slice(k0, k1);
+        out.offS = 0;
+      }
+    }
+    if (Array.isArray(c.notes) && (trimmedL || trimmedR)) {
+      const nKey = c.notes.length && c.notes[0].s !== undefined ? 's' : (c.notes.length && c.notes[0].t !== undefined ? 't' : 'start');
+      const dKey = c.notes.length && c.notes[0].d !== undefined ? 'd' : 'len';
+      out.notes = c.notes.reduce((acc, n) => {
+        const ns = Number(n[nKey] || 0), nd = Number(n[dKey] || 0), ne = ns + nd;
+        if (ne <= delta + EPS || ns >= delta + newLen - EPS) return acc;
+        const cs = Math.max(ns, delta) - delta;
+        const ce = Math.min(ne, delta + newLen) - delta;
+        if (ce - cs <= EPS) return acc;
+        const copy = Object.assign({}, n);
+        copy[nKey] = cs;
+        copy[dKey] = ce - cs;
+        acc.push(copy);
+        return acc;
+      }, []);
+    }
+    return out;
+  }
+  function buildCarvedTrackClips(track, a, b) {
+    const next = [];
+    const actions = [];
+    let changed = false;
+    for (const c of (track.clips || [])) {
+      const cStart = c.start, cEnd = c.start + c.len;
+      if (cEnd <= a + EPS || cStart >= b - EPS) {
+        next.push(cloneClip(c));
+        continue;
+      }
+      changed = true;
+      const hasLeft = cStart < a - EPS;
+      const hasRight = cEnd > b + EPS;
+      if (!hasLeft && !hasRight) {
+        actions.push({ kind: 'remove', clipId: c.id, real: !!c.real, start: cStart, end: cEnd });
+      } else if (hasLeft && !hasRight) {
+        const left = sliceClipToRange(c, cStart, a, '');
+        if (left) { left.id = c.id; next.push(left); }
+        actions.push({ kind: 'trimR', clipId: c.id, real: !!c.real, start: cStart, end: cEnd });
+      } else if (!hasLeft && hasRight) {
+        const right = sliceClipToRange(c, b, cEnd, '');
+        if (right) { right.id = c.id; next.push(right); }
+        actions.push({ kind: 'trimL', clipId: c.id, real: !!c.real, start: cStart, end: cEnd });
+      } else {
+        const left = sliceClipToRange(c, cStart, a, '');
+        const right = sliceClipToRange(c, b, cEnd, '.s' + (++carveSeq));
+        if (left) { left.id = c.id; next.push(left); }
+        if (right) next.push(right);
+        actions.push({ kind: 'split', clipId: c.id, real: !!c.real, start: cStart, end: cEnd });
+      }
+    }
+    next.sort((x, y) => x.start - y.start);
+    return { changed, clips: next, actions };
+  }
+  async function findRegionAtSample(trackId, targetSample, excludeIds) {
+    try {
+      const r = await HX.mcp.call('track_list_regions', { track_id: trackId });
+      const list = (r && (r.regions || r)) || [];
+      let best = null, bestDist = Infinity;
+      for (const g of list) {
+        const id = g && (g.regionId || g.id);
+        if (!id || (excludeIds && excludeIds.has(id))) continue;
+        const pos = Number(g.positionSamples != null ? g.positionSamples : g.position || 0);
+        const d = Math.abs(pos - targetSample);
+        if (d < bestDist) { bestDist = d; best = id; }
+      }
+      return best;
+    } catch (_) { return null; }
+  }
+  async function sendCarveActions(trackId, actions, a, b, skipIds) {
+    if (!HX.mcp.connected || !actions || !actions.length) return null;
+    let last = null;
+    for (const act of actions) {
+      if (!act.real || (skipIds && skipIds.has(act.clipId))) continue;
+      if (act.kind === 'remove') {
+        last = await HX.mcp.call('region_remove', { region_id: act.clipId });
+      } else if (act.kind === 'trimR') {
+        last = await HX.mcp.call('region_resize_samples', { regionId: act.clipId, startSample: b2s(act.start), endSample: b2s(a) });
+      } else if (act.kind === 'trimL') {
+        last = await HX.mcp.call('region_resize_samples', { regionId: act.clipId, startSample: b2s(b), endSample: b2s(act.end) });
+      } else if (act.kind === 'split') {
+        const beforeSet = new Set(skipIds ? [...skipIds] : []);
+        beforeSet.add(act.clipId);
+        const rSplit = await HX.mcp.call('region_split', { regionId: act.clipId, sample: b2s(a) });
+        let rightId = (rSplit && (rSplit.rightRegionId || rSplit.right_region_id || (Array.isArray(rSplit.regions) && rSplit.regions[1] && (rSplit.regions[1].regionId || rSplit.regions[1].id)))) || null;
+        if (!rightId) rightId = await findRegionAtSample(trackId, b2s(a), beforeSet);
+        if (rightId) {
+          last = await HX.mcp.call('region_resize_samples', { regionId: rightId, startSample: b2s(b), endSample: b2s(act.end) });
+        }
+      }
+    }
+    return last;
+  }
+  H.regionRangeCarve = {
+    undo: 'split region',
+    get: (op) => {
+      const t = HX.track(op.trackId);
+      return t ? { clips: t.clips.map(cloneClip), clipId: S.ui.clipId } : null;
+    },
+    apply(op, v) {
+      const t = HX.track(op.trackId); if (!t || !v || !Array.isArray(v.clips)) return;
+      t.clips = v.clips.map(cloneClip);
+      t.clips.sort((x, y) => x.start - y.start);
+      if (v.clipId !== undefined) S.ui.clipId = v.clipId;
+      else if (S.ui.clipId && !HX.findClip(S.ui.clipId)) S.ui.clipId = null;
+      if (HX.arrange) HX.arrange.dirty = true;
+      HX.emit('select');
+    },
+    call: (op, v) => (v && v.actions && v.actions.length ? { tool: 'region_split', args: { trackId: op.trackId, start: b2s(v.start), end: b2s(v.end) } } : null),
+    async send(op, v) {
+      if (!v || !v.actions || !v.actions.length) return null;
+      if (!HX.mcp.connected) {
+        HX.log('mock', 'region_range_carve ' + JSON.stringify({ trackId: op.trackId, start: b2s(v.start), end: b2s(v.end), actions: v.actions.length }));
+        return null;
+      }
+      return sendCarveActions(op.trackId, v.actions, v.start, v.end);
+    },
+    tracks: (op) => [op.trackId],
+  };
   H.regionPaste = {
     undo: 'copy region',
-    /* before = null, after = { clip, sourceRegionId, targetTrackId, start } */
+    /* before = null or { restoreClips }, after = { clip, sourceRegionId, targetTrackId, start, trimLeft, srcLen, carvedClips, carveActions } */
     get: (op) => {
       const f = HX.findClip(op.key);
       return f ? { clip: cloneClip(f.clip), sourceRegionId: op.after && op.after.sourceRegionId, targetTrackId: f.track.id, start: f.clip.start } : null;
@@ -545,12 +697,19 @@
     apply(op, v) {
       const t = HX.track(op.trackId); if (!t) return;
       if (v && v.clip) {
+        if (Array.isArray(v.carvedClips)) {
+          t.clips = v.carvedClips.map(cloneClip);
+        }
         if (!t.clips.some((c) => c.id === v.clip.id)) {
           t.clips.push(cloneClip(v.clip));
           t.clips.sort((a, b) => a.start - b.start);
         }
         S.ui.clipId = v.clip.id;
         S.ui.trackId = t.id;
+      } else if (v && Array.isArray(v.restoreClips)) {
+        t.clips = v.restoreClips.map(cloneClip);
+        t.clips.sort((a, b) => a.start - b.start);
+        if (S.ui.clipId === op.key) S.ui.clipId = null;
       } else {
         t.clips = t.clips.filter((c) => c.id !== op.key);
         if (S.ui.clipId === op.key) S.ui.clipId = null;
@@ -562,6 +721,50 @@
       const args = { regionId: v.sourceRegionId, sample: b2s(v.start) };
       if (v.targetTrackId) args.trackId = v.targetTrackId;
       return { tool: 'region_copy_to_sample', args };
+    },
+    async send(op, v) {
+      if (!v || !v.clip) return null;
+      if (!HX.mcp.connected) {
+        if (v.sourceRegionId && v.clip.real) {
+          HX.log('mock', 'region_copy_to_sample ' + JSON.stringify({ regionId: v.sourceRegionId, sample: b2s(v.start), trackId: v.targetTrackId }));
+        }
+        return null;
+      }
+      if (!v.sourceRegionId || !v.clip.real) return null;
+      const targetId = v.targetTrackId || op.trackId;
+      const beforeIds = new Set();
+      const isSlice = (v.trimLeft || 0) > EPS || (v.srcLen && v.clip.len < v.srcLen - EPS);
+      const hasCarve = !!(v.carveActions && v.carveActions.length);
+      if (isSlice || hasCarve) {
+        try {
+          const pre = await HX.mcp.call('track_list_regions', { track_id: targetId });
+          ((pre && (pre.regions || pre)) || []).forEach((g) => { const id = g && (g.regionId || g.id); if (id) beforeIds.add(id); });
+        } catch (_) {}
+      }
+      /* Copy source region FIRST while sourceRegionId is guaranteed intact (even if pasting on top of source clip!) */
+      const args = { regionId: v.sourceRegionId, sample: b2s(v.start) };
+      if (targetId) args.trackId = targetId;
+      let res = await HX.mcp.call('region_copy_to_sample', args);
+      let newId = (res && (res.regionId || res.region_id || res.id)) || null;
+      if (!newId && (isSlice || hasCarve)) {
+        newId = await findRegionAtSample(targetId, b2s(v.start), beforeIds);
+      }
+      if (isSlice && newId) {
+        const tl = v.trimLeft || 0;
+        await HX.mcp.call('region_resize_samples', {
+          regionId: newId,
+          startSample: b2s(v.start + tl),
+          endSample: b2s(v.start + tl + v.clip.len),
+        });
+        if (tl > EPS) {
+          res = await HX.mcp.call('region_move_to_sample', { regionId: newId, sample: b2s(v.start) });
+        }
+      }
+      if (hasCarve) {
+        const skip = newId ? new Set([newId]) : new Set();
+        await sendCarveActions(targetId, v.carveActions, v.start, v.start + v.clip.len, skip);
+      }
+      return res;
     },
     tracks: (op) => [op.trackId],
   };
@@ -603,16 +806,66 @@
     },
     tracks: (op) => [op.trackId],
   };
+  function activeTimeSel() {
+    const ts = S.ui && S.ui.timeSel;
+    if (!ts || !(ts.end > ts.start + EPS)) return null;
+    return ts;
+  }
+  function timeSelTracks(ts) {
+    const all = (S.session && S.session.tracks ? S.session.tracks : []).filter((t) => t && !t.isMaster && !t.isReturn);
+    if (ts && Array.isArray(ts.trackIds) && ts.trackIds.length) {
+      const wanted = new Set(ts.trackIds);
+      return all.filter((t) => wanted.has(t.id));
+    }
+    return all;
+  }
+  function entriesFromTimeSel(ts) {
+    const tracks = timeSelTracks(ts);
+    const entries = [];
+    for (const t of tracks) {
+      for (const c of (t.clips || [])) {
+        if (c.start + c.len <= ts.start + EPS || c.start >= ts.end - EPS) continue;
+        const sliced = sliceClipToRange(c, ts.start, ts.end, '');
+        if (!sliced) continue;
+        entries.push({
+          clip: sliced,
+          sourceTrackId: t.id,
+          sourceClipId: c.id,
+          offset: sliced.start - ts.start,
+          trimLeft: Math.max(0, sliced.start - c.start),
+          srcLen: c.len,
+        });
+      }
+    }
+    return entries;
+  }
   HX.copyClip = function (clipId) {
+    const ts = !clipId ? activeTimeSel() : null;
+    if (ts) {
+      const entries = entriesFromTimeSel(ts);
+      if (!entries.length) { HX.toast('No clips inside the selected time range'); return false; }
+      S.clipboard = {
+        clip: entries[0].clip,
+        sourceTrackId: entries[0].sourceTrackId,
+        sourceClipId: entries[0].sourceClipId,
+        clips: entries,
+        rangeLen: ts.end - ts.start,
+      };
+      const beatsStr = (ts.end - ts.start).toFixed(2).replace(/\.00$/, '');
+      HX.toast('Copied ' + beatsStr + ' beats (' + entries.length + (entries.length === 1 ? ' slice)' : ' slices)'));
+      return true;
+    }
     const ids = clipId ? [clipId] : (HX.selectedClipIds ? HX.selectedClipIds() : (S.ui.clipId ? [S.ui.clipId] : []));
     const found = ids.map((id) => HX.findClip(id)).filter(Boolean);
-    if (!found.length) { HX.toast('Select a clip to copy'); return false; }
+    if (!found.length) { HX.toast('Select a clip or drag across a clip to copy'); return false; }
     const minStart = Math.min(...found.map((f) => f.clip.start));
     const entries = found.map((f) => ({
       clip: cloneClip(f.clip),
       sourceTrackId: f.track.id,
       sourceClipId: f.clip.id,
       offset: f.clip.start - minStart,
+      trimLeft: 0,
+      srcLen: f.clip.len,
     }));
     S.clipboard = {
       clip: entries[0].clip,
@@ -624,6 +877,36 @@
     return true;
   };
   HX.cutClip = function (clipId) {
+    const ts = !clipId ? activeTimeSel() : null;
+    if (ts) {
+      if (HX.editBlocked && HX.editBlocked()) { HX.toast(HX.editBlocked(), 3600); return false; }
+      const entries = entriesFromTimeSel(ts);
+      if (!entries.length) { HX.toast('No clips inside the selected time range'); return false; }
+      S.clipboard = {
+        clip: entries[0].clip,
+        sourceTrackId: entries[0].sourceTrackId,
+        sourceClipId: entries[0].sourceClipId,
+        clips: entries,
+        rangeLen: ts.end - ts.start,
+      };
+      const ops = [];
+      for (const t of timeSelTracks(ts)) {
+        const res = buildCarvedTrackClips(t, ts.start, ts.end);
+        if (!res.changed) continue;
+        ops.push({
+          trackId: t.id,
+          param: 'regionRangeCarve',
+          key: t.id + '.carve.' + (++carveSeq),
+          before: { clips: t.clips.map(cloneClip), clipId: S.ui.clipId },
+          after: { start: ts.start, end: ts.end, clips: res.clips, actions: res.actions },
+        });
+      }
+      if (ops.length) HX.commit('Cut selection', ops);
+      S.ui.timeSel = null;
+      if (HX.arrange) HX.arrange.dirty = true;
+      HX.toast('Cut ' + entries.length + (entries.length === 1 ? ' clip slice' : ' clip slices'));
+      return true;
+    }
     const ids = clipId ? [clipId] : (HX.selectedClipIds ? HX.selectedClipIds() : (S.ui.clipId ? [S.ui.clipId] : []));
     const found = ids.map((id) => HX.findClip(id)).filter(Boolean);
     if (!found.length) { HX.toast('Select a clip to cut'); return false; }
@@ -634,6 +917,8 @@
       sourceTrackId: f.track.id,
       sourceClipId: f.clip.id,
       offset: f.clip.start - minStart,
+      trimLeft: 0,
+      srcLen: f.clip.len,
     }));
     S.clipboard = {
       clip: entries[0].clip,
@@ -653,17 +938,42 @@
     HX.toast(found.length > 1 ? ('Cut ' + found.length + ' clips') : ('Cut ' + found[0].clip.name));
     return true;
   };
+  HX.deleteTimeSelection = function () {
+    const ts = activeTimeSel();
+    if (!ts) return false;
+    if (HX.editBlocked && HX.editBlocked()) { HX.toast(HX.editBlocked(), 3600); return false; }
+    const ops = [];
+    for (const t of timeSelTracks(ts)) {
+      const res = buildCarvedTrackClips(t, ts.start, ts.end);
+      if (!res.changed) continue;
+      ops.push({
+        trackId: t.id,
+        param: 'regionRangeCarve',
+        key: t.id + '.carve.' + (++carveSeq),
+        before: { clips: t.clips.map(cloneClip), clipId: S.ui.clipId },
+        after: { start: ts.start, end: ts.end, clips: res.clips, actions: res.actions },
+      });
+    }
+    if (!ops.length) return false;
+    HX.commit('Delete selection', ops);
+    S.ui.timeSel = null;
+    if (HX.arrange) HX.arrange.dirty = true;
+    return true;
+  };
   HX.pasteClip = function (trackId, atBeat) {
     const cb = S.clipboard;
-    if (!cb || (!cb.clip && !(cb.clips && cb.clips.length))) { HX.toast('Nothing to paste — copy a clip first (⌘C)'); return false; }
+    if (!cb || (!cb.clip && !(cb.clips && cb.clips.length))) { HX.toast('Nothing to paste — copy a clip or selection first (⌘C)'); return false; }
     if (HX.editBlocked && HX.editBlocked()) { HX.toast(HX.editBlocked(), 3600); return false; }
     const entries = (cb.clips && cb.clips.length)
       ? cb.clips
-      : [{ clip: cb.clip, sourceTrackId: cb.sourceTrackId, sourceClipId: cb.sourceClipId, offset: 0 }];
-    const at = Math.max(0, atBeat != null ? atBeat : (S.transport && typeof S.transport.pos === 'number' ? S.transport.pos : (HX.pos ? HX.pos() : 0)));
+      : [{ clip: cb.clip, sourceTrackId: cb.sourceTrackId, sourceClipId: cb.sourceClipId, offset: 0, trimLeft: 0, srcLen: cb.clip.len }];
+    const ts = activeTimeSel();
+    const at = Math.max(0, atBeat != null ? atBeat : (ts ? ts.start : (S.ui && typeof S.ui.insertBeat === 'number' ? S.ui.insertBeat : (S.transport && typeof S.transport.pos === 'number' ? S.transport.pos : (HX.pos ? HX.pos() : 0)))));
     const multiTrack = new Set(entries.map((e) => e.sourceTrackId)).size > 1;
     const ops = [];
     const newIds = [];
+    /* Track working clip lists per target track so multiple pasted slices on one track carve cleanly */
+    const workingClips = new Map();
     for (const entry of entries) {
       const src = entry.clip;
       const t = multiTrack
@@ -677,15 +987,41 @@
         continue;
       }
       const start = Math.max(0, at + (entry.offset || 0));
+      const end = start + src.len;
       const newId = src.id + '.paste.' + (++pasteSeq);
       const pasted = Object.assign(cloneClip(src), { id: newId, start });
+      if (pasted.pos != null) pasted.pos = b2s(start);
+      const curList = workingClips.has(t.id) ? workingClips.get(t.id) : (t.clips || []);
+      const carve = buildCarvedTrackClips({ clips: curList }, start, end);
+      const before = carve.changed ? { restoreClips: curList.map(cloneClip) } : null;
+      const after = {
+        clip: pasted,
+        sourceRegionId: entry.sourceClipId,
+        targetTrackId: t.id,
+        start,
+        trimLeft: entry.trimLeft || 0,
+        srcLen: entry.srcLen || src.len,
+      };
+      if (carve.changed) {
+        after.carvedClips = carve.clips;
+        after.carveActions = carve.actions;
+        const nextList = carve.clips.map(cloneClip);
+        nextList.push(cloneClip(pasted));
+        nextList.sort((a, b) => a.start - b.start);
+        workingClips.set(t.id, nextList);
+      } else {
+        const nextList = curList.map(cloneClip);
+        nextList.push(cloneClip(pasted));
+        nextList.sort((a, b) => a.start - b.start);
+        workingClips.set(t.id, nextList);
+      }
       newIds.push(newId);
       ops.push({
         trackId: t.id,
         param: 'regionPaste',
         key: newId,
-        before: null,
-        after: { clip: pasted, sourceRegionId: entry.sourceClipId, targetTrackId: t.id, start },
+        before,
+        after,
       });
     }
     if (!ops.length) { HX.toast('No compatible track to paste into'); return false; }
@@ -697,6 +1033,28 @@
     );
     if (HX.setSelectedClips && newIds.length) HX.setSelectedClips(newIds);
     return true;
+  };
+  HX.duplicateTimeSelection = function () {
+    const ts = activeTimeSel();
+    if (!ts) return false;
+    const entries = entriesFromTimeSel(ts);
+    if (!entries.length) { HX.toast('No clips inside the selected time range'); return false; }
+    const dur = ts.end - ts.start;
+    const prevCb = S.clipboard;
+    S.clipboard = {
+      clip: entries[0].clip,
+      sourceTrackId: entries[0].sourceTrackId,
+      sourceClipId: entries[0].sourceClipId,
+      clips: entries,
+      rangeLen: dur,
+    };
+    const ok = HX.pasteClip(entries.length === 1 ? entries[0].sourceTrackId : null, ts.end);
+    S.clipboard = prevCb;
+    if (ok) {
+      S.ui.timeSel = { start: ts.end, end: ts.end + dur, trackIds: ts.trackIds ? ts.trackIds.slice() : null };
+      if (HX.arrange) HX.arrange.dirty = true;
+    }
+    return ok;
   };
   HX.setClipLoop = function (clipId, on, repeats) {
     const f = HX.findClip(clipId || S.ui.clipId);

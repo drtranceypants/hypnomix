@@ -337,7 +337,7 @@ decisions, the same "new files only". What HypnoMix cannot change in a DAW becom
    an instrument device chain and the MIDI clip written, both new).
 3. **HypnoMix Studio, hands-on:** DAW mode needs the engine add-on, whose first version (0.1.0) is for Apple-silicon Macs
    only. With it, the app drives the open HypnoMix Studio session (regions, mixer, plug-ins, the review loop) and
-   `chain --ardour` builds both mastering and mix chains there (ACE EQ, compressor, expander, delay, reverb, effects buses and sends); next is an engine for Intel Macs and opening it on more real songs.
+   `chain --ardour` builds both mastering and mix chains there (ACE EQ, compressor, expander, delay, reverb, effects buses and sends); next is opening it on more real songs. Intel Macs are no longer built: v1.0.0 is the last Intel Mac installer.
 4. **Windows parity, checked on Windows:** releases ship for Mac and Windows. The Windows file and folder choosers and
    loopback capture (WASAPI) are built; trying them on a real Windows desktop with real audio hardware
    is next.

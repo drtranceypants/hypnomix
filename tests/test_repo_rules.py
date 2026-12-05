@@ -624,7 +624,7 @@ class Environment(unittest.TestCase):
         self.assertRegex(code, r"(?m)^\s*os:\s*\[[^\]]*\bmacos-latest\b")
         self.assertRegex(code, r"(?m)^\s*os:\s*\[[^\]]*\bwindows-latest\b")
         self.assertNotRegex(code, r"(?i)ubuntu|\blinux\b|apt-get|\bsudo\b")
-        self.assertRegex(code, r"(?m)^\s*runs-on:\s*\$\{\{\s*matrix\.os\s*\}\}")
+        self.assertRegex(code, r"(?m)^\s*runs-on:\s*\$\{\{[^\n]*\bmatrix\.os\s*\}\}")
         self.assertRegex(code, r"(?m)^\s*fail-fast:\s*false\s*$")
         self.assertRegex(code, r"(?m)^\s*timeout-minutes:\s*60\s*$")
         self.assertRegex(wf, r"(?i)Linux is not tested by the project")

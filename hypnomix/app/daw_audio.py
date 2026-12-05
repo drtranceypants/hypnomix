@@ -7,7 +7,9 @@ under the ``"studio_settings"`` key while preserving unrelated keys (``"args"``,
 
 from __future__ import annotations
 
+import atexit
 import copy
+import ctypes
 import json
 import math
 import os
@@ -539,7 +541,7 @@ def _parse_system_profiler_audio(raw_json: str) -> list[dict[str, Any]]:
             if not isinstance(dev, dict):
                 continue
             name = _clean_str(dev.get("_name"), max_len=256)
-            if not name:
+            if not name or name.startswith("HypnoMix Out ("):
                 continue
             raw_in = _coerce_int(dev.get("coreaudio_device_input"))
             raw_out = _coerce_int(dev.get("coreaudio_device_output"))
@@ -713,6 +715,286 @@ def _extract_backend(args: list[str]) -> str | None:
         if a.startswith("-b") and len(a) > 2:
             return a[2:]
     return None
+
+
+# ---------------------------------------------------------------- macOS CoreAudio Bluetooth output bridge
+
+_BRIDGE_LOCK = threading.Lock()
+_BRIDGE_STATE: dict[str, Any] = {"agg_id": 0, "uid": "", "name": "", "target_name": ""}
+
+
+def _ca_fourcc(tag: str) -> int:
+    return int.from_bytes(tag.encode("ascii"), "big")
+
+
+def _load_coreaudio_libs():
+    if sys.platform != "darwin":
+        return None, None
+    try:
+        ca = ctypes.CDLL("/System/Library/Frameworks/CoreAudio.framework/CoreAudio")
+        cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+        return ca, cf
+    except OSError:
+        return None, None
+
+
+def _ca_list_raw_devices() -> list[dict[str, Any]]:
+    """Enumerate macOS CoreAudio devices with exact AudioDeviceID, UID, and input/output stream counts."""
+    ca, cf = _load_coreaudio_libs()
+    if ca is None or cf is None:
+        return []
+
+    class _PropAddr(ctypes.Structure):
+        _fields_ = [
+            ("mSelector", ctypes.c_uint32),
+            ("mScope", ctypes.c_uint32),
+            ("mElement", ctypes.c_uint32),
+        ]
+
+    cf.CFStringGetCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_long, ctypes.c_uint32]
+    cf.CFStringGetCString.restype = ctypes.c_bool
+    cf.CFRelease.argtypes = [ctypes.c_void_p]
+
+    def _cfstr_to_py(ptr) -> str:
+        if not ptr:
+            return ""
+        buf = ctypes.create_string_buffer(512)
+        ok = cf.CFStringGetCString(ptr, buf, 512, 0x08000100)
+        cf.CFRelease(ptr)
+        return buf.value.decode("utf-8", "replace") if ok else ""
+
+    addr = _PropAddr(_ca_fourcc("dev#"), _ca_fourcc("glob"), 0)
+    sz = ctypes.c_uint32(0)
+    if ca.AudioObjectGetPropertyDataSize(1, ctypes.byref(addr), 0, None, ctypes.byref(sz)) != 0 or sz.value < 4:
+        return []
+    n = sz.value // 4
+    ids = (ctypes.c_uint32 * n)()
+    if ca.AudioObjectGetPropertyData(1, ctypes.byref(addr), 0, None, ctypes.byref(sz), ids) != 0:
+        return []
+
+    a_name = _PropAddr(_ca_fourcc("lnam"), _ca_fourcc("glob"), 0)
+    a_uid = _PropAddr(_ca_fourcc("uid "), _ca_fourcc("glob"), 0)
+    a_out = _PropAddr(_ca_fourcc("stm#"), _ca_fourcc("outp"), 0)
+    a_in = _PropAddr(_ca_fourcc("stm#"), _ca_fourcc("inpt"), 0)
+    out: list[dict[str, Any]] = []
+    for did in ids:
+        p = ctypes.c_void_p()
+        s = ctypes.c_uint32(ctypes.sizeof(p))
+        ca.AudioObjectGetPropertyData(did, ctypes.byref(a_name), 0, None, ctypes.byref(s), ctypes.byref(p))
+        name = _cfstr_to_py(p)
+
+        p2 = ctypes.c_void_p()
+        s2 = ctypes.c_uint32(ctypes.sizeof(p2))
+        ca.AudioObjectGetPropertyData(did, ctypes.byref(a_uid), 0, None, ctypes.byref(s2), ctypes.byref(p2))
+        uid = _cfstr_to_py(p2)
+
+        so = ctypes.c_uint32(0)
+        si = ctypes.c_uint32(0)
+        ca.AudioObjectGetPropertyDataSize(did, ctypes.byref(a_out), 0, None, ctypes.byref(so))
+        ca.AudioObjectGetPropertyDataSize(did, ctypes.byref(a_in), 0, None, ctypes.byref(si))
+        out.append({
+            "id": int(did),
+            "name": name,
+            "uid": uid,
+            "in_streams": int(si.value // 4),
+            "out_streams": int(so.value // 4),
+        })
+    return out
+
+
+def destroy_coreaudio_output_bridge() -> None:
+    """Destroy any active temporary CoreAudio output bridge aggregate device."""
+    with _BRIDGE_LOCK:
+        agg_id = int(_BRIDGE_STATE.get("agg_id") or 0)
+        _BRIDGE_STATE.update(agg_id=0, uid="", name="", target_name="")
+    if not agg_id:
+        return
+    ca, _ = _load_coreaudio_libs()
+    if ca is None:
+        return
+    try:
+        ca.AudioHardwareDestroyAggregateDevice.argtypes = [ctypes.c_uint32]
+        ca.AudioHardwareDestroyAggregateDevice.restype = ctypes.c_int32
+        ca.AudioHardwareDestroyAggregateDevice(ctypes.c_uint32(agg_id))
+    except Exception:
+        pass
+
+
+atexit.register(destroy_coreaudio_output_bridge)
+
+
+def ensure_coreaudio_output_bridge(device_name: str) -> str | None:
+    """When macOS exposes two CoreAudio devices with the same name (e.g. Bluetooth HFP input + A2DP output),
+    the engine's CoreAudio backend deduplicates by name and cannot open the output stream directly.
+    Create a uniquely-named single-subdevice CoreAudio Aggregate Device wrapping only the output UID so the
+    engine can open it cleanly and play real stereo audio to the Bluetooth device.
+    Returns the bridge device name if created/reused, or None when direct opening works normally."""
+    if sys.platform != "darwin":
+        return None
+    want = _clean_str(device_name, max_len=128)
+    if not want or want.lower() in ("default", "none") or want.startswith("HypnoMix Out ("):
+        return None
+
+    raw = _ca_list_raw_devices()
+    if not raw:
+        return None
+
+    matches = [d for d in raw if d["name"].lower() == want.lower()]
+    if not matches:
+        return None
+    out_dev = next((d for d in matches if d["out_streams"] > 0 and d["uid"]), None)
+    if out_dev is None:
+        return None
+
+    target_uid = out_dev["uid"]
+    is_bt_uid = target_uid.endswith(":output") or bool(re.match(r"^[0-9A-Fa-f]{2}(?:-[0-9A-Fa-f]{2}){5}", target_uid))
+    need_bridge = len(matches) >= 2 or is_bt_uid
+    if not need_bridge:
+        return None
+
+    # Prefer a silent virtual loopback device as master clock in a stacked Multi-Output device so macOS
+    # CoreAudio performs real-time 48kHz -> 44.1kHz SRC onto the Bluetooth device without playing laptop speakers.
+    clk_dev = next(
+        (
+            d for d in raw
+            if d["uid"] and d["uid"] != target_uid and d["out_streams"] > 0
+            and not d["name"].startswith("HypnoMix Out (")
+            and re.search(r"2ch|loopback|virtual", f"{d['name']} {d['uid']}", re.I)
+        ),
+        None,
+    )
+    bridge_name = f"HypnoMix Out ({out_dev['name']})"
+    bridge_uid = f"com.hypnomix.out.{re.sub(r'[^A-Za-z0-9._-]+', '_', target_uid)}"
+    bridge_key = f"{target_uid}|{clk_dev['uid'] if clk_dev else ''}"
+
+    with _BRIDGE_LOCK:
+        if _BRIDGE_STATE.get("agg_id") and _BRIDGE_STATE.get("uid") == bridge_key:
+            if any(d["id"] == _BRIDGE_STATE["agg_id"] for d in raw):
+                return str(_BRIDGE_STATE["name"])
+            _BRIDGE_STATE.update(agg_id=0, uid="", name="", target_name="")
+
+    destroy_coreaudio_output_bridge()
+
+    ca, cf = _load_coreaudio_libs()
+    if ca is None or cf is None:
+        return None
+
+    try:
+        cf.CFStringCreateWithCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32]
+        cf.CFStringCreateWithCString.restype = ctypes.c_void_p
+        cf.CFNumberCreate.argtypes = [ctypes.c_void_p, ctypes.c_long, ctypes.c_void_p]
+        cf.CFNumberCreate.restype = ctypes.c_void_p
+        cf.CFDictionaryCreateMutable.argtypes = [ctypes.c_void_p, ctypes.c_long, ctypes.c_void_p, ctypes.c_void_p]
+        cf.CFDictionaryCreateMutable.restype = ctypes.c_void_p
+        cf.CFDictionarySetValue.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+        cf.CFArrayCreateMutable.argtypes = [ctypes.c_void_p, ctypes.c_long, ctypes.c_void_p]
+        cf.CFArrayCreateMutable.restype = ctypes.c_void_p
+        cf.CFArrayAppendValue.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        cf.CFRelease.argtypes = [ctypes.c_void_p]
+
+        k_key_cb = ctypes.c_void_p.in_dll(cf, "kCFTypeDictionaryKeyCallBacks")
+        k_val_cb = ctypes.c_void_p.in_dll(cf, "kCFTypeDictionaryValueCallBacks")
+        k_arr_cb = ctypes.c_void_p.in_dll(cf, "kCFTypeArrayCallBacks")
+
+        to_release: list[Any] = []
+
+        def _cfstr(s: str):
+            p = cf.CFStringCreateWithCString(None, s.encode("utf-8"), 0x08000100)
+            to_release.append(p)
+            return p
+
+        def _cfint(val: int):
+            v = ctypes.c_int32(val)
+            p = cf.CFNumberCreate(None, 3, ctypes.byref(v))
+            to_release.append(p)
+            return p
+
+        sublist = cf.CFArrayCreateMutable(None, 0, ctypes.byref(k_arr_cb))
+        to_release.append(sublist)
+
+        if clk_dev is not None:
+            sub_clk = cf.CFDictionaryCreateMutable(None, 0, ctypes.byref(k_key_cb), ctypes.byref(k_val_cb))
+            to_release.append(sub_clk)
+            cf.CFDictionarySetValue(sub_clk, _cfstr("uid"), _cfstr(clk_dev["uid"]))
+            cf.CFDictionarySetValue(sub_clk, _cfstr("drift"), _cfint(0))
+            cf.CFArrayAppendValue(sublist, sub_clk)
+
+        sub = cf.CFDictionaryCreateMutable(None, 0, ctypes.byref(k_key_cb), ctypes.byref(k_val_cb))
+        to_release.append(sub)
+        cf.CFDictionarySetValue(sub, _cfstr("uid"), _cfstr(target_uid))
+        cf.CFDictionarySetValue(sub, _cfstr("drift"), _cfint(1 if clk_dev is not None else 0))
+        cf.CFArrayAppendValue(sublist, sub)
+
+        desc = cf.CFDictionaryCreateMutable(None, 0, ctypes.byref(k_key_cb), ctypes.byref(k_val_cb))
+        to_release.append(desc)
+        cf.CFDictionarySetValue(desc, _cfstr("name"), _cfstr(bridge_name))
+        cf.CFDictionarySetValue(desc, _cfstr("uid"), _cfstr(bridge_uid))
+        cf.CFDictionarySetValue(desc, _cfstr("master"), _cfstr(clk_dev["uid"] if clk_dev is not None else target_uid))
+        cf.CFDictionarySetValue(desc, _cfstr("subdevices"), sublist)
+        if clk_dev is not None:
+            cf.CFDictionarySetValue(desc, _cfstr("stacked"), _cfint(1))
+        cf.CFDictionarySetValue(desc, _cfstr("private"), _cfint(0))
+
+        agg_id = ctypes.c_uint32(0)
+        ca.AudioHardwareCreateAggregateDevice.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)]
+        ca.AudioHardwareCreateAggregateDevice.restype = ctypes.c_int32
+        err = ca.AudioHardwareCreateAggregateDevice(desc, ctypes.byref(agg_id))
+        for obj in reversed(to_release):
+            if obj:
+                cf.CFRelease(obj)
+        if err != 0 or not agg_id.value:
+            return None
+        with _BRIDGE_LOCK:
+            _BRIDGE_STATE.update(agg_id=int(agg_id.value), uid=bridge_key, name=bridge_name, target_name=out_dev["name"])
+        time.sleep(0.15)
+        return bridge_name
+    except Exception:
+        return None
+
+
+def resolve_device_compatibility(
+    audio: dict[str, Any],
+    devices: list[dict[str, Any]] | None = None,
+) -> tuple[dict[str, Any], list[str]]:
+    """Adjust audio settings for output-only Bluetooth devices so CoreAudio opens cleanly.
+
+    Bluetooth A2DP outputs typically expose a single fixed sample rate (e.g. 44.1 kHz)
+    and fail or drop into 16 kHz mono HFP if paired with a default/same-name Bluetooth
+    microphone or a sub-512 sample buffer.
+    """
+    out = dict(audio)
+    notes: list[str] = []
+    out_name = _clean_device_name(out.get("output_device"), "Default")
+    if out_name.lower() == "default":
+        return out, notes
+
+    dev_list = list_system_audio_devices() if devices is None else list(devices)
+    match = None
+    for d in dev_list:
+        if not isinstance(d, dict):
+            continue
+        if str(d.get("name", "")).strip().lower() == out_name.lower() and (_coerce_int(d.get("outputs")) or 0) > 0:
+            match = d
+            break
+    if match is None:
+        return out, notes
+
+    transport = str(match.get("transport", "")).strip().lower()
+    is_bt = transport == "bluetooth"
+    dev_sr = _coerce_int(match.get("sample_rate"))
+    if is_bt:
+        if dev_sr in SUPPORTED_SAMPLE_RATES and out.get("sample_rate") != dev_sr:
+            out["sample_rate"] = dev_sr
+            notes.append(f"sample rate set to {dev_sr / 1000:g} kHz for Bluetooth output")
+        cur_buf = _coerce_int(out.get("buffer_size")) or DEFAULT_BUFFER_SIZE
+        if cur_buf < 512:
+            out["buffer_size"] = 512
+            notes.append("buffer size raised to 512 samples for Bluetooth stability")
+        in_name = _clean_device_name(out.get("input_device"), "None")
+        if in_name.lower() in ("default", out_name.lower()):
+            out["input_device"] = "None"
+            notes.append("input set to None to keep stereo Bluetooth playback")
+    return out, notes
 
 
 def engine_audio_args(

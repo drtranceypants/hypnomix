@@ -20,7 +20,23 @@
     plugins: null,        // plugin_list_available
     rateHz: 0,
   });
-  const PLAY_MS = 66, STOP_MS = 500, HIDDEN_MS = 2000, REFRESH_MS = 3000, DEV_PLAY_MS = 1000, DEV_STOP_MS = 3000;
+  const PLAY_MS = 25, STOP_MS = 120, HIDDEN_MS = 2000, REFRESH_MS = 3000, DEV_PLAY_MS = 1000, DEV_STOP_MS = 3000;
+  let trackById = new Map();
+  let trackMapSess = null;
+  function rebuildTrackMap() {
+    trackById = new Map();
+    trackMapSess = S.session;
+    if (!S.session) return;
+    for (const t of HX.allTracks()) {
+      if (t && t.id != null) trackById.set(t.id, t);
+    }
+  }
+  function fastTrack(id) {
+    if (trackMapSess !== S.session) rebuildTrackMap();
+    return trackById.get(id) || HX.track(id);
+  }
+  HX.on('session', rebuildTrackMap);
+  HX.on('session-light', rebuildTrackMap);
   const AUTO_PER_TICK = 4; // automation states read per refresh round (the selected track always)
   const SLICE = 16;       // tracks read per refresh round (the selected one always): a session of 200 tracks is read over about 40 s, not every 3 s
 
@@ -166,15 +182,25 @@
     ST.frames++; ST.last = now;
     ST.times.push(now); while (ST.times.length && now - ST.times[0] > 2000) ST.times.shift();
     L.rateHz = ST.times.length / 2;
-    (m.routes || []).forEach((rt) => {
-      const t = HX.track(rt.id);
-      if (!t) return;
+    const routes = m.routes || [];
+    const seen = new Set();
+    for (let i = 0; i < routes.length; i++) {
+      const rt = routes[i];
+      const t = fastTrack(rt.id);
+      if (!t) continue;
+      seen.add(t);
       t._mt = streamChans(rt); t._loud = loudOf(rt);
       applyStreamDevices(t, rt);
-    });
+    }
+    if (S.session) {
+      const trs = S.session.tracks || [];
+      for (let i = 0; i < trs.length; i++) { if (!seen.has(trs[i])) trs[i]._mt = null; }
+      const rets = S.session.returns || [];
+      for (let i = 0; i < rets.length; i++) { if (!seen.has(rets[i])) rets[i]._mt = null; }
+    }
     if (m.master) {
-      const t = HX.track(m.master.id) || S.session.master;
-      if (t) { t._mt = streamChans(m.master); t._loud = loudOf(m.master); applyStreamDevices(HX.track(m.master.id), m.master); }
+      const t = fastTrack(m.master.id) || S.session.master;
+      if (t) { t._mt = streamChans(m.master); t._loud = loudOf(m.master); applyStreamDevices(t, m.master); }
       L.master = loudOf(m.master);
     }
     /* the frame left the engine timeMs ago (same computer, same clock): count that as half a round trip */
@@ -254,18 +280,26 @@
   }
   function applyMeters(r) {
     if (!r) return;
-    (r.routes || []).forEach((rt) => { const t = HX.track(rt.id); if (t) t._mt = chans(rt); });
+    const routes = r.routes || [];
+    for (let i = 0; i < routes.length; i++) {
+      const rt = routes[i];
+      const t = fastTrack(rt.id);
+      if (t) t._mt = chans(rt);
+    }
     if (r.master && S.session.master) {
-      const m = HX.track(r.master.id) || S.session.master;
+      const m = fastTrack(r.master.id) || S.session.master;
       m._mt = chans(r.master);
     }
   }
-  /* rises at once, falls smoothly over about one poll interval; peak hold 1.6 s, then falls */
+  /* instant attack, ultra-snappy release (16 ms time constant — avoids double-smoothing the engine's own falloff) */
   L.frameMeters = function (dt, now) {
-    const k = Math.min(1, dt / 0.09);
-    for (const t of HX.allTracks()) {
-      const m = t.meter, x = t._mt;
-      if (!m) continue;
+    const sess = S.session;
+    if (!sess) return;
+    const stalled = ST.live && now - ST.last > 350;
+    const k = Math.min(1, dt / 0.016);
+    const stepTrack = (t) => {
+      if (!t || !t.meter) return;
+      const m = t.meter, x = stalled ? null : t._mt;
       const tl = x ? x.l : -120, tr = x ? x.r : -120;
       m.l = tl > m.l ? tl : m.l + (tl - m.l) * k;
       m.r = tr > m.r ? tr : m.r + (tr - m.r) * k;
@@ -273,10 +307,17 @@
         m.rmsL = m.rmsL == null || x.rl > m.rmsL ? x.rl : m.rmsL + (x.rl - m.rmsL) * k;
         m.rmsR = m.rmsR == null || x.rr > m.rmsR ? x.rr : m.rmsR + (x.rr - m.rmsR) * k;
       } else { m.rmsL = m.rmsR = null; }
-      const pk = Math.max(m.l, m.r);
-      if (pk >= m.pk) { m.pk = pk; m.pkT = now; } else if (now - m.pkT > 1600) m.pk = Math.max(pk, m.pk - 18 * dt);
-      if (x && Math.max(x.l, x.r) > -0.001) { m.clip = true; m.clipT = now; } // the current peak, not the engine's all-time max: a click clears it
-    }
+      const pk = m.l > m.r ? m.l : m.r;
+      if (pk >= m.pk) { m.pk = pk; m.pkT = now; } else if (now - m.pkT > 1400) m.pk = Math.max(pk, m.pk - 24 * dt);
+      if (m.pkL == null || m.l >= m.pkL) { m.pkL = m.l; m.pkLT = now; } else if (now - m.pkLT > 1400) m.pkL = Math.max(m.l, m.pkL - 24 * dt);
+      if (m.pkR == null || m.r >= m.pkR) { m.pkR = m.r; m.pkRT = now; } else if (now - m.pkRT > 1400) m.pkR = Math.max(m.r, m.pkR - 24 * dt);
+      if (x && (x.l > -0.001 || x.r > -0.001)) { m.clip = true; m.clipT = now; }
+    };
+    const trs = sess.tracks || [];
+    for (let i = 0; i < trs.length; i++) stepTrack(trs[i]);
+    const rets = sess.returns || [];
+    for (let i = 0; i < rets.length; i++) stepTrack(rets[i]);
+    if (sess.master) stepTrack(sess.master);
   };
 
   /* ── 2. reading the engine's state back ── */
@@ -319,9 +360,9 @@
   /* device indices moved (here or in another client): undo steps that point into this chain by position would
      now hit another plug-in, so drop them */
   function dropDevUndo(t) {
-    const hit = (e) => e.ops.some((o) => o.trackId === t.id && /^dev/.test(o.param));
+    const hit = (e) => Array.isArray(e.ops) && e.ops.some((o) => o.trackId === t.id && /^dev/.test(o.param));
     if (!S.history.some(hit) && !S.future.some(hit)) return;
-    S.history = S.history.map((e) => Object.assign(e, { ops: e.ops.filter((o) => !(o.trackId === t.id && /^dev/.test(o.param))) })).filter((e) => e.ops.length);
+    S.history = S.history.map((e) => (Array.isArray(e.ops) ? Object.assign(e, { ops: e.ops.filter((o) => !(o.trackId === t.id && /^dev/.test(o.param))) }) : e)).filter((e) => !Array.isArray(e.ops) || e.ops.length);
     S.future = [];
   }
   const devFrom = (p) => ({ id: 'p' + p.index + ':' + (p.displayName || p.name), name: p.displayName || p.name, kind: 'plugin', on: !!p.enabled, params: [], outs: [], real: true, index: p.index, post: !!p.postFader });
@@ -710,7 +751,7 @@
     } catch (e) { return HX.toast('Not deleted: ' + e.message, 3600); }
     const sess = S.session;
     sess.tracks = sess.tracks.filter((x) => x !== t); sess.returns = sess.returns.filter((x) => x !== t);
-    S.history = S.history.map((e) => Object.assign(e, { ops: e.ops.filter((o) => o.trackId !== t.id) })).filter((e) => e.ops.length);
+    S.history = S.history.map((e) => (Array.isArray(e.ops) ? Object.assign(e, { ops: e.ops.filter((o) => o.trackId !== t.id) }) : e)).filter((e) => !Array.isArray(e.ops) || e.ops.length);
     S.future = [];
     if (S.ui.trackId === t.id) S.ui.trackId = (sess.tracks[0] || sess.master).id;
     if (HX.buildScenes) S.scenes = HX.buildScenes(sess);

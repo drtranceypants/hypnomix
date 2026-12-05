@@ -474,7 +474,8 @@ class Reaper(unittest.TestCase):
             texts[daw] = f["fix"]
         self.assertIn("with stretch markers", texts["reaper"])
         self.assertNotIn("REAPER", texts["reaper"].split("(")[0])
-        self.assertIn("by hand in HypnoMix Studio", texts["ardour"])
+        self.assertIn("in HypnoMix Studio", texts["ardour"])
+        self.assertNotIn("by hand", texts["ardour"])      # Studio nudges are written, not left by hand
         self.assertIn("by hand in Live", texts["live"])
         for daw in ("ardour", "live"):
             self.assertNotIn("in REAPER", texts[daw])

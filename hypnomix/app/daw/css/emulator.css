@@ -1,0 +1,281 @@
+/* HypnoMix Studio · DAW Emulator Core Styles
+   Menu chrome, active status pill, context toolbar, and shared left-side track header
+   layout flip for PT-style & Logic-style emulator modes. */
+
+/* ── Top appbar Emulator menu button & dropdown ── */
+.emu-menu-btn {
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+.emu-menu-btn.on {
+  background: color-mix(in srgb, var(--acc) 16%, var(--bg3));
+  color: var(--acc);
+  border-color: color-mix(in srgb, var(--acc) 48%, var(--line2));
+}
+.emu-menu-pop {
+  min-width: 248px;
+}
+.emu-opt {
+  position: relative;
+}
+.emu-opt.on {
+  background: color-mix(in srgb, var(--acc) 15%, var(--bg3));
+  color: var(--acc);
+  font-weight: 600;
+}
+.emu-opt.on kbd {
+  color: var(--acc);
+}
+
+/* ── Footer status bar active emulator pill ── */
+.emu-status-pill {
+  order: 0;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: calc(20px * min(var(--ui-scale, 1), 1.42));
+  padding: 0 8px;
+  border-radius: 99px;
+  border: 1px solid color-mix(in srgb, var(--acc) 48%, var(--line2));
+  background: color-mix(in srgb, var(--acc) 14%, var(--bg2));
+  color: var(--acc);
+  font: 600 var(--fs-2xs, 11px)/1 var(--ui);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 90ms ease, border-color 90ms ease, color 90ms ease;
+}
+.emu-status-pill:hover {
+  background: color-mix(in srgb, var(--acc) 24%, var(--bg3));
+  border-color: var(--acc);
+}
+.emu-status-pill[hidden] {
+  display: none;
+}
+
+/* ── DAW Emulator secondary toolbar (top of #viewArrange / .main) ── */
+#emulatorToolbar.emu-toolbar {
+  display: none;
+  flex: none;
+  align-items: center;
+  min-height: calc(30px * min(var(--ui-scale, 1), 1.25));
+  padding: 4px 10px;
+  background: var(--bg1);
+  border-bottom: 1px solid var(--line);
+  color: var(--tx1);
+  font-size: var(--fs-xs, 11.5px);
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  z-index: 4;
+}
+#emulatorToolbar.emu-toolbar::-webkit-scrollbar {
+  display: none;
+}
+#emulatorToolbar.emu-toolbar[hidden] {
+  display: none !important;
+}
+
+:root[data-emulator="ableton"] .main,
+:root[data-emulator="pt"] .main,
+:root[data-emulator="logic"] .main {
+  display: flex;
+  flex-direction: column;
+}
+:root[data-emulator="ableton"] .main > .view,
+:root[data-emulator="pt"] .main > .view,
+:root[data-emulator="logic"] .main > .view {
+  position: relative;
+  inset: auto;
+  flex: 1 1 0;
+  min-height: 0;
+  width: 100%;
+}
+
+:root[data-emulator="ableton"] #emulatorToolbar.emu-toolbar,
+:root[data-emulator="pt"] #emulatorToolbar.emu-toolbar,
+:root[data-emulator="logic"] #emulatorToolbar.emu-toolbar {
+  display: flex;
+}
+
+.emu-bar-section {
+  display: none;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  flex-wrap: nowrap;
+}
+
+:root[data-emulator="ableton"] #emulatorToolbar .emu-bar-ableton,
+:root[data-emulator="pt"] #emulatorToolbar .emu-bar-pt,
+:root[data-emulator="logic"] #emulatorToolbar .emu-bar-logic {
+  display: flex;
+}
+
+.emu-bar-tag {
+  flex: none;
+  font: 700 10px/1 var(--mono);
+  letter-spacing: 0.08em;
+  padding: 3px 6px;
+  border-radius: var(--r1, 3px);
+  background: color-mix(in srgb, var(--acc) 16%, var(--bg2));
+  color: var(--acc);
+  border: 1px solid color-mix(in srgb, var(--acc) 40%, var(--line2));
+  user-select: none;
+}
+
+.emu-grp {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.emu-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--line2);
+  margin: 0 3px;
+  flex-shrink: 0;
+}
+
+.emu-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: calc(22px * min(var(--ui-scale, 1), 1.25));
+  padding: 0 7px;
+  border: 1px solid var(--line);
+  border-radius: var(--r2, 4px);
+  background: var(--bg2);
+  color: var(--tx1);
+  font: 600 var(--fs-2xs, 11px)/1 var(--ui);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 80ms ease, color 80ms ease, border-color 80ms ease;
+}
+.emu-btn:hover {
+  background: var(--bg4);
+  color: var(--tx0);
+  border-color: var(--line2);
+}
+.emu-btn.on,
+.emu-btn[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--acc) 18%, var(--bg3));
+  color: var(--acc);
+  border-color: color-mix(in srgb, var(--acc) 55%, var(--line2));
+}
+.emu-btn kbd {
+  font: 500 9.5px/1 var(--mono);
+  opacity: 0.72;
+}
+
+.emu-select {
+  height: calc(22px * min(var(--ui-scale, 1), 1.25));
+  padding: 0 6px;
+  border: 1px solid var(--line2);
+  border-radius: var(--r2, 4px);
+  background: var(--bg2);
+  color: var(--tx0);
+  font: 600 var(--fs-2xs, 11px)/1 var(--ui);
+  cursor: pointer;
+}
+.emu-select:focus-visible {
+  outline: 1px solid var(--acc);
+  outline-offset: 1px;
+}
+
+.emu-pt-counters {
+  margin-left: auto;
+  gap: 8px;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r2, 4px);
+  background: var(--bg0);
+}
+.emu-counter-main {
+  font: 700 12px/1 var(--mono);
+  color: var(--tx0);
+  letter-spacing: 0.04em;
+}
+.emu-counter-sub {
+  font: 500 11px/1 var(--mono);
+  color: var(--tx2);
+}
+
+.emu-abl-grid {
+  padding: 2px 7px;
+  border: 1px solid var(--line2);
+  border-radius: var(--r1, 3px);
+  background: var(--bg0);
+  color: var(--tx0);
+  font: 600 11px/1 var(--mono);
+  white-space: nowrap;
+}
+.emu-abl-hint {
+  margin-left: auto;
+  color: var(--tx2);
+  font-size: var(--fs-2xs, 11px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ── Shared Arrangement Track Header Flip: Right -> Left for PT-style & Logic-style ── */
+:root[data-emulator="pt"] .arr-top,
+:root[data-emulator="logic"] .arr-top {
+  grid-template-columns: var(--hdr-col) minmax(0, 1fr);
+}
+:root[data-emulator="pt"] .arr-top > div:first-child,
+:root[data-emulator="logic"] .arr-top > div:first-child {
+  grid-column: 2;
+}
+:root[data-emulator="pt"] .arr-top .arr-corner,
+:root[data-emulator="logic"] .arr-top .arr-corner {
+  grid-column: 1;
+  border-left: 0;
+  border-right: 1px solid var(--line);
+}
+
+:root[data-emulator="pt"] .arr-grid,
+:root[data-emulator="logic"] .arr-grid {
+  grid-template-columns: var(--hdr-col) minmax(0, 1fr);
+}
+:root[data-emulator="pt"] .arr-headers,
+:root[data-emulator="logic"] .arr-headers {
+  grid-column: 1;
+  grid-row: 1;
+  border-left: 0;
+  border-right: 1px solid var(--line);
+}
+:root[data-emulator="pt"] .arr-lanes,
+:root[data-emulator="logic"] .arr-lanes {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+:root[data-emulator="pt"] .arr-foot,
+:root[data-emulator="logic"] .arr-foot {
+  grid-template-columns: var(--hdr-col) minmax(0, 1fr);
+}
+:root[data-emulator="pt"] .arr-foot .hint,
+:root[data-emulator="logic"] .arr-foot .hint {
+  grid-column: 1;
+  grid-row: 1;
+  border-left: 0;
+  border-right: 1px solid var(--line);
+}
+:root[data-emulator="pt"] .arr-foot .arr-hscroll-wrap,
+:root[data-emulator="logic"] .arr-foot .arr-hscroll-wrap {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+:root[data-emulator="pt"] .th.sel::after,
+:root[data-emulator="logic"] .th.sel::after {
+  border-left: 0;
+  border-right: 1px solid var(--acc);
+}

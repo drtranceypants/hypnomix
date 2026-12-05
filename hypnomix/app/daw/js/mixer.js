@@ -378,7 +378,7 @@
     });
     const minStripW = () => {
       const sc = HX.getUiScaleValue ? HX.getUiScaleValue() : 1;
-      return Math.min(80, Math.round(64 * Math.min(1.25, Math.max(1, sc))));
+      return Math.min(72, Math.round(56 * Math.min(1.25, Math.max(1, sc))));
     };
     const minW = minStripW();
     const savedW = HX.prefs ? HX.prefs.get('mixStripW', null) : null;
@@ -601,7 +601,17 @@
       const cur = parseInt(widthSlider.value, 10) || curStripW;
       const gain = isPinch ? 0.55 : 0.22;
       const step = HX.clamp(Math.round(-raw * gain), -28, 28) || (raw < 0 ? 4 : -4);
+      let ptrX = 0, relX = 0;
+      const anchor = !!(mx && mx.getBoundingClientRect && mx.scrollWidth > 0);
+      if (anchor) {
+        const mr = mx.getBoundingClientRect();
+        ptrX = HX.clamp(e.clientX - mr.left, 0, mr.width);
+        relX = (mx.scrollLeft + ptrX) / Math.max(1, mx.scrollWidth);
+      }
       applyStripWidth(cur + step, true);
+      if (anchor && mx.scrollWidth > 0) {
+        mx.scrollLeft = Math.max(0, Math.min(mx.scrollWidth - mx.clientWidth, relX * mx.scrollWidth - ptrX));
+      }
     }, { passive: false });
     /* Safari / macOS WKWebView: two-finger trackpad pinch fires gesturestart / gesturechange / gestureend */
     let pinchLast = 1;
@@ -663,8 +673,13 @@
             type: 'button',
             'aria-expanded': String(expanded),
             'aria-label': (expanded ? 'Collapse ' : 'Expand ') + g.name + ' (' + memCount + ' tracks)',
-            'data-info': (expanded ? 'Collapse ' : 'Expand ') + g.name + ' (' + memCount + ' member tracks) in Mixer',
+            'data-info': (expanded ? 'Collapse ' : 'Expand ') + g.name + ' (' + memCount + ' tracks) · Right-click for group options / Delete group',
             onpointerdown: (e) => e.stopPropagation(),
+            oncontextmenu: (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              if (HX.groups && HX.groups.openMenu) HX.groups.openMenu(g, foldBtn);
+            },
             onclick: (e) => {
               e.stopPropagation();
               if (!mxGroupsOnly) {
@@ -683,7 +698,7 @@
               }
               render();
             },
-          }, (expanded ? '▾ ' : '▸ ') + memCount);
+          }, (expanded ? '▾' : '▸') + memCount);
           const sName = el.querySelector('.s-name');
           if (sName) sName.insertBefore(foldBtn, sName.firstChild);
         }
@@ -911,6 +926,14 @@
         !t.isMaster && { label: 'Delete Track', danger: true, run: () => HX.deleteTrack && HX.deleteTrack(t) },
       ], t.name + ' channel options');
     });
+    el.addEventListener('dblclick', (e) => {
+      if (e.target && e.target.closest && e.target.closest('button, input, select, .fader, .knob, .tog, .ins')) return;
+      HX.select(t.id);
+      const app = typeof document !== 'undefined' ? document.getElementById('app') : null;
+      if (app && app.classList.contains('bottom-min') && typeof HX.toggleBottom === 'function') HX.toggleBottom();
+      S.ui.bottom = 'devices';
+      HX.emit('bottom');
+    });
     bindReorder(name, el, t, group);
     // inserts: flexes to fill available space above Sends/Pan with dynamic paging
     const ins = h('div.s-sec.s-ins');
@@ -1091,23 +1114,17 @@
     r.ghost = h('div.ghost');
     r.fader = h('div.fader', { 'data-info': t.name + ' volume · drag, shift = fine, double-click = 0 dB' }, h('div.track'), r.ghost, r.cap);
     r.meter = h('canvas.meter');
-    const fw = h('div.fader-wrap', null, scale, r.fader, h('div', { style: { position: 'relative' } }, r.meter), faderScale);
-    el.append(fw);
-    HX.bindDrag(r.fader, () => ({ trackId: t.id, param: 'fader' }), { toPos: HX.dbToPos, fromPos: (p) => Math.round(HX.posToDb(p) * 10) / 10, get sens() { return 1 / Math.max(60, r.fader.clientHeight - 8); }, reset: 0, label: (o, v) => t.name + ' volume ' + HX.fmtDb(v) + ' dB' });
-    // foot
-    r.peak = h('div.peak', { 'data-info': 'Peak hold · click to reset', onclick: () => { t.meter.pk = -100; t.meter.pkT = 0; t.meter.pkL = -100; t.meter.pkR = -100; t.meter.pkLT = 0; t.meter.pkRT = 0; t.meter.clip = false; } }, '-∞');
-    r.vol = h('span.val', { 'data-info': 'Volume (dB)' });
-    HX.bindDrag(r.vol, () => ({ trackId: t.id, param: 'fader' }), { toPos: HX.dbToPos, fromPos: (p) => Math.round(HX.posToDb(p) * 10) / 10, sens: 0.004, reset: 0, label: (o, v) => t.name + ' volume ' + HX.fmtDb(v) + ' dB' });
-    const row = h('div.row');
+    // Track buttons (M / S / Arm / Freeze) and Crossfader A/B placed cleanly at the bottom below the fader/meter
+    const btnRow = h('div.s-foot-btns');
     let xfRow = null;
     if (!t.isMaster) {
       r.m = h('button.tog.m', { type: 'button', onclick: (e) => { e && e.stopPropagation && e.stopPropagation(); HX.edit({ trackId: t.id, param: 'mute' }, !t.mute, (t.mute ? 'Unmute ' : 'Mute ') + t.name); }, 'data-info': 'Mute', 'aria-label': 'Mute ' + t.name }, 'M');
       r.s = h('button.tog.s', { type: 'button', onclick: (e) => { e && e.stopPropagation && e.stopPropagation(); HX.soloTrack(t, !!(e && e.altKey)); }, 'data-info': 'Solo · Alt-click for exclusive solo', 'aria-label': 'Solo ' + t.name }, 'S');
-      row.append(r.m, r.s);
+      btnRow.append(r.m, r.s);
       if (!t.isReturn) {
         r.r = h('button.tog.r', { type: 'button', onclick: (e) => { e && e.stopPropagation && e.stopPropagation(); HX.edit({ trackId: t.id, param: 'arm' }, !t.arm, (t.arm ? 'Disarm ' : 'Arm ') + t.name); }, 'data-info': 'Record arm', 'aria-label': 'Record arm ' + t.name }, '●');
         r.frz = h('button.tog.frz', { type: 'button', onclick: (e) => { e && e.stopPropagation && e.stopPropagation(); HX.toggleFreeze(t); }, 'data-info': 'Freeze / unfreeze track', 'aria-label': (t.frozen ? 'Unfreeze ' : 'Freeze ') + t.name, 'aria-pressed': String(!!t.frozen) }, '❄');
-        row.append(r.r, r.frz);
+        btnRow.append(r.r, r.frz);
       }
       r.xfA = h('button.tog.xf-a', {
         type: 'button',
@@ -1119,7 +1136,7 @@
         onclick: (e) => { e && e.stopPropagation && e.stopPropagation(); const next = t.crossfadeAssign === 'B' ? null : 'B'; HX.edit({ trackId: t.id, param: 'crossfadeAssign' }, next, t.name + (next ? ' → Crossfader B' : ' unassigned from crossfader')); },
         'data-info': 'Assign ' + t.name + ' to crossfader B', 'aria-label': 'Crossfader B for ' + t.name, 'aria-pressed': String(t.crossfadeAssign === 'B'),
       }, 'B');
-      xfRow = h('div.row.xf-assign', null, r.xfA, r.xfB);
+      xfRow = h('div.s-foot-xf.xf-assign', null, r.xfA, r.xfB);
     } else {
       const curXf = S.session && S.session.crossfader != null ? S.session.crossfader : 0;
       r.xfSlider = h('input.xf-slider', {
@@ -1131,11 +1148,42 @@
         },
         ondblclick: () => HX.edit({ trackId: 'master', param: 'crossfader' }, 0, 'Crossfader C'),
       });
-      r.xfVal = h('span.mono.xf-val', null, fmtCrossfader(curXf));
+      r.xfVal = h('span.mono.xf-val', { hidden: true }, fmtCrossfader(curXf));
       xfRow = h('div.xf-master', null,
         h('div.xf-bar', null, h('span.xf-lbl', null, 'A'), r.xfSlider, h('span.xf-lbl', null, 'B')),
         r.xfVal);
     }
+    const fw = h('div.fader-wrap' + (t.isMaster ? '.master-fw' : ''), null, scale, r.fader, h('div', { style: { position: 'relative' } }, r.meter), faderScale);
+    el.append(fw);
+    HX.bindDrag(r.fader, () => ({ trackId: t.id, param: 'fader' }), { toPos: HX.dbToPos, fromPos: (p) => Math.round(HX.posToDb(p) * 10) / 10, get sens() { return 1 / Math.max(60, r.fader.clientHeight - 8); }, reset: 0, label: (o, v) => t.name + ' volume ' + HX.fmtDb(v) + ' dB' });
+    const onFaderCtx = (e) => {
+      if (e.target && e.target.closest && e.target.closest('button, input, select')) return;
+      e.preventDefault(); e.stopPropagation();
+      if (!HX.openContextMenu) return;
+      const isRb = HX.meterStyle === 'rainbow';
+      HX.openContextMenu(e.clientX, e.clientY, [
+        { header: t.name + ' · Fader & Meter' },
+        { label: 'Reset Fader to 0.0 dB', run: () => HX.edit({ trackId: t.id, param: 'fader' }, 0, t.name + ' volume 0.0 dB') },
+        { sep: true },
+        {
+          label: (isRb ? '✓ ' : '') + '🌈 Rainbow Sound Meter',
+          run: () => {
+            const next = HX.setMeterStyle ? HX.setMeterStyle(isRb ? 'classic' : 'rainbow') : 'classic';
+            if (HX.toast) HX.toast(next === 'rainbow' ? '🌈 Rainbow Sound Meter ON' : 'Classic Sound Meter ON', 1600);
+          },
+        },
+      ]);
+    };
+    fw.addEventListener('contextmenu', onFaderCtx);
+    r.fader.addEventListener('contextmenu', onFaderCtx);
+    r.meter.addEventListener('contextmenu', onFaderCtx);
+    // Compact foot: full-width track name, Peak & dB, M/S/Arm/Freeze + A/B buttons underneath, Monitor pills
+    r.footNameTxt = h('span.s-foot-name-txt', null, t.name);
+    r.footName = h('div.s-foot-name', { title: t.name, 'data-info': t.name }, h('span.num-id', null, String(num)), h('span.s-foot-dot'), r.footNameTxt);
+    r.peak = h('div.peak', { 'data-info': 'Peak hold · click to reset', onclick: () => { t.meter.pk = -100; t.meter.pkT = 0; t.meter.pkL = -100; t.meter.pkR = -100; t.meter.pkLT = 0; t.meter.pkRT = 0; t.meter.clip = false; } }, '-∞');
+    r.vol = h('span.val', { 'data-info': 'Volume (dB)' });
+    HX.bindDrag(r.vol, () => ({ trackId: t.id, param: 'fader' }), { toPos: HX.dbToPos, fromPos: (p) => Math.round(HX.posToDb(p) * 10) / 10, sens: 0.004, reset: 0, label: (o, v) => t.name + ' volume ' + HX.fmtDb(v) + ' dB' });
+    const readoutsRow = h('div.s-readouts', null, r.peak, r.vol);
     if (!t.isMaster) {
       const delayInp = h('input.delay-inp', {
         type: 'number', min: '-500', max: '500', step: '1',
@@ -1162,10 +1210,10 @@
         r.monPills.style.maxWidth = '100%';
       }
     }
-    if (!t.isReturn) {
-      r.latSlot = h('div.s-lat', { hidden: true, style: { display: 'none', justifyContent: 'center', minWidth: '0' } });
-    }
-    el.append(h('div.s-foot', null, r.peak, r.vol, r.latSlot || null, row, r.monPills || null, xfRow, r.delayRow || null, h('div.num-id', null, String(num))));
+    const monSlot = r.monPills || (t.isMaster ? xfRow : h('div.row.s-foot-spacer.s-foot-mon-spacer', { 'aria-hidden': 'true' }));
+    const btnsSlot = t.isMaster ? null : btnRow;
+    const xfSlot = t.isMaster ? null : xfRow;
+    el.append(h('div.s-foot', null, r.footName, readoutsRow, btnsSlot, xfSlot, monSlot, r.delayRow || null));
     if (HX.streamOut && HX.streamOut.isStreamBus(t)) HX.streamOut.mountStrip(t, el, r);
     HX.watchVisible(el);
     refs[t.id] = r; sync(t);
@@ -1197,6 +1245,8 @@
     const g = HX.preview && HX.preview.target(t.id, 'fader');
     r.ghost.classList.toggle('on', g != null);
     if (g != null) r.ghost.style.top = capTop(HX.dbToPos(g));
+    if (r.footNameTxt) setTextIfChanged(r.footNameTxt, t.name || '');
+    if (r.footName) setAttrIfChanged(r.footName, 'title', t.name || '');
     setTextIfChanged(r.vol, HX.fmtDb(t.faderDb));
     HX.markHeld(r.fader, { trackId: t.id, param: 'fader' }); HX.markHeld(r.vol, { trackId: t.id, param: 'fader' });
     HX.markHeld(r.pan, { trackId: t.id, param: 'pan' });
@@ -1312,18 +1362,24 @@
       const hh = r._mh || (r._mh = cv.clientHeight);
       visibleJobs.push({ r, t, cv, w, hh });
     }
+    const SILENT_METER = { l: -100, r: -100, pk: -100, pkL: -100, pkR: -100, clip: false };
     /* Pass 2: draw canvases and write changed DOM/style values only */
     for (let i = 0; i < visibleJobs.length; i++) {
       const { r, t, cv, w, hh } = visibleJobs[i];
+      const muted = !!t.mute;
+      const mData = muted ? SILENT_METER : t.meter;
       if (w > 0 && hh > 0) {
         let c = ctxs.get(cv);
         if (!c || cv._w !== w || cv._h !== hh) { c = HX.fitCanvas(cv, w, hh); ctxs.set(cv, c); cv._w = w; cv._h = hh; cv._ep = -1; }
-        HX.drawMeterIfChanged(cv, c, w, hh, t.meter);
+        HX.drawMeterIfChanged(cv, c, w, hh, mData);
       }
-      const pk = t.meter.pk;
-      const txt = pk < -70 ? '-∞' : (pk > 0 ? '+' : '') + pk.toFixed(1);
-      if (r.peak.textContent !== txt) r.peak.textContent = txt;
-      const clipped = pk > -0.1 || !!t.meter.clip;
+      const pk = muted ? -100 : t.meter.pk;
+      if (!r._pkT || now - r._pkT >= 90) {
+        r._pkT = now;
+        const txt = pk < -70 ? '-∞' : (pk > 0 ? '+' : '') + pk.toFixed(1);
+        if (r.peak.textContent !== txt) r.peak.textContent = txt;
+      }
+      const clipped = !muted && (pk > -0.1 || !!t.meter.clip);
       if (r._clipped !== clipped) { r._clipped = clipped; r.peak.classList.toggle('clip', clipped); }
       if (r.streamUpdate) r.streamUpdate(t);
     }

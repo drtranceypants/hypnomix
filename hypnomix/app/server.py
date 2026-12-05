@@ -2030,7 +2030,7 @@ def security_headers(nonce=None):
     site = "https://hypnomix.bradfieldenterprises.org"
     csp = "; ".join([
         "default-src 'self'", "object-src 'none'", "base-uri 'none'", "frame-ancestors 'none'", "form-action 'self'",
-        "connect-src 'self'", f"img-src 'self' data: {site}", f"media-src 'self' blob: {site}",
+        "connect-src 'self' ws://127.0.0.1:* ws://localhost:*", f"img-src 'self' data: {site}", f"media-src 'self' blob: {site}",
         "style-src 'self' 'unsafe-inline'", "script-src 'self'" + (f" 'nonce-{nonce}'" if nonce else ""),
         "script-src-attr 'none'"])             # no inline handlers (onclick=...) anywhere in the app: listeners only
     return {"X-Frame-Options": "DENY", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
