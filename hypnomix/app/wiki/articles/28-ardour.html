@@ -60,7 +60,9 @@ teaser: HypnoMix Studio is HypnoMix's own DAW, an optional add-on whose engine i
             <p><b>Aux send levels: read, named, not carried.</b> A send's level sits in the source strip's own
       plug-in record, encoded exactly like a fader, so the reader's fader curve decodes it unchanged. It was
       measured against the figures the program itself displayed in three A/B projects (-95, -12 and -6 dB) and a
-      fourth with two sends on one track (-6 and -24 dB): all four read back within 0.01 dB. What is NOT read is
+      fourth with two sends on one track (-6 and -24 dB): all four read back within 0.01 dB. A send turned all the way down reports as silent rather than as a
+      level, which is also what a send nobody has touched reads as &mdash; checked against a fifth project whose
+      knob was left where the program put it. What is NOT read is
       the bus each send feeds. The one byte that looks like the destination is the bus id plus one in those
       projects, but in a real 2021 song its values match none of that song's buses, and the rest of the strip's
       record holds no bus id at all. So the report names each send and its level on the track and nothing is

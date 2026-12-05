@@ -279,7 +279,8 @@ class Reader:
         <word> 40`. The level is encoded EXACTLY like a fader: the word is 8.24 fixed point, so
         `word / 2**24` is a fader position and `fader_gain` turns it into a level. Measured against the
         figures Logic itself displayed, on the sendlevel-A/B/C and twosend-B fixtures (version 13.0):
-        -95.0, -12.0, -6.0 and -24.0 all read back within 0.01 dB.
+        -95.0, -12.0, -6.0 and -24.0 all read back within 0.01 dB. A zero word is -inf (silence), which is
+        what an untouched new send holds -- NOT 0 dB; -95.0 is a knob that was moved, not the default.
 
         `<level>` is the integer part of the same word, so `level == word >> 24` by construction. That is
         used here as a validity gate, because the 13-byte run on its own is short and generic: a record
@@ -300,8 +301,11 @@ class Reader:
                 level, slot, word = m.group(1)[0], m.group(2)[0], _u32(m.group(3), 0)
                 if level != word >> 24:
                     continue
-                db = 0.0 if word == 0 else 40 * math.log10((word / 2 ** 24) / 90.0)
-                out.setdefault(r.index, []).append((slot, round(db, 1)))
+                # A zero word is a send pulled all the way down: silence, NOT 0 dB. Logic shows -inf for an
+                # untouched new send (measured on the busfive-B fixture, whose knob was never moved), so a
+                # zero here must not come back as unity -- that would report a silent send as full level.
+                db = -math.inf if word == 0 else round(40 * math.log10((word / 2 ** 24) / 90.0), 1)
+                out.setdefault(r.index, []).append((slot, db))
         return {i: sorted(v, key=lambda x: -x[1]) for i, v in out.items()}   # loudest first
 
     def plugins(self):
@@ -440,7 +444,8 @@ class Reader:
                 mine = sends.get(number - 1, [])
                 if mine:
                     sent += len(mine)
-                    levels = ", ".join(f"{db:+.1f} dB" for _, db in mine)
+                    levels = ", ".join("silent (-inf)" if db == -math.inf else f"{db:+.1f} dB"
+                                      for _, db in mine)
                     tr["notes"].append(f"{len(mine)} aux send(s) at {levels}: NOT carried -- the level is read "
                                        f"but which bus each one feeds is not, so nothing is sent here. Set these "
                                        f"up by hand against the original")

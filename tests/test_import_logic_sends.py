@@ -7,6 +7,7 @@ short and generic. Which bus a send feeds is NOT decoded: `<slot>` is the destin
 version 13.0 fixtures but matches no aux in a real 2021 project saved by a much older version, so the levels are
 nothing is routed. These checks pin the decode, the gate, and the fact that nothing is carried.
 """
+import math
 import os
 import struct
 import tempfile
@@ -73,6 +74,19 @@ class DecodeTest(Base):
         got = self.read(aucu(send(-6.0, slot=3), sub=0), aucu(send(-24.0, slot=4), sub=1))
         self.assertEqual(got[0], [(3, -6.0), (4, -24.0)])
 
+    def test_a_send_pulled_all_the_way_down_is_silence_and_not_zero_dB(self):
+        # The word is zero only when the send is fully down. Logic shows -inf there, and an untouched new send
+        # holds exactly that. Reading it as 0.0 would report a SILENT send at full level -- the worst direction
+        # to be wrong in, and what this reader did until the busfive-B fixture showed the zero word.
+        got = self.read(aucu(b"\x01\x00\x00\x00\x03\x00\x00\x00\x00\x00\x00\x00\x40"))
+        self.assertEqual(got[0], [(3, -math.inf)])
+
+    def test_the_quietest_real_level_is_still_far_above_silence(self):
+        # Guards the boundary: a level of 1/2**24 is not zero, so it must not be folded into -inf.
+        got = self.read(aucu(b"\x01\x00\x00\x00\x03\x00\x00\x00\x01\x00\x00\x00\x40"))
+        self.assertNotEqual(got[0][0][1], -math.inf)
+        self.assertLess(got[0][0][1], -200.0)
+
     def test_a_project_with_no_sends_reads_none(self):
         self.assertEqual(self.read(), {})
 
@@ -88,6 +102,12 @@ class ReportTest(Base):
         note = next(n for t in got["tracks"] for n in t["notes"] if "aux send" in n)
         self.assertIn("-12.0 dB", note)
         self.assertIn("NOT carried", note)
+
+    def test_a_silent_send_is_reported_as_silent_not_as_a_level(self):
+        note = next(n for t in self.read(aucu(b"\x01\x00\x00\x00\x03\x00\x00\x00\x00\x00\x00\x00\x40"))["tracks"]
+                    for n in t["notes"] if "aux send" in n)
+        self.assertIn("silent", note)
+        self.assertNotIn("+0.0 dB", note)
 
     def test_the_project_warns_that_the_song_will_sound_drier(self):
         got = self.read(aucu(send(-12.0)))
@@ -120,6 +140,24 @@ class FixtureTest(unittest.TestCase):
     def test_the_two_send_fixture_reads_both_levels_on_one_strip(self):
         got = import_logic.Reader(FIXTURES / "twosend-B.logicx").sends()
         self.assertEqual([db for _, db in got[0]], [-6.0, -24.0])
+
+    @need_fixtures
+    def test_an_untouched_new_send_reads_as_silence_in_the_real_package(self):
+        # busfive-B holds one send whose knob was never moved: the Mixer shows -inf and the word is zero.
+        # This is also why -95.0 is NOT the default -- that fixture's knob had been moved.
+        got = import_logic.Reader(FIXTURES / "busfive-B.logicx").sends()
+        self.assertEqual(got[0], [(6, -math.inf)])
+
+    @need_fixtures
+    def test_the_slot_byte_is_the_destination_bus_id_plus_one(self):
+        # Three buses, one non-adjacent, each read independently from the destination aux's own bus id at
+        # @0x5e: Bus 2 -> slot 3, Bus 3 -> slot 4, Bus 5 -> slot 6. A positional slot would read 3 every time.
+        for stem, strip_of_aux in (("auxsend-B", 7), ("twosend-B", 8), ("busfive-B", 7)):
+            with self.subTest(stem=stem):
+                r = import_logic.Reader(FIXTURES / f"{stem}.logicx")
+                bus = r.strips()[strip_of_aux]["src"]
+                slots = [slot for v in r.sends().values() for slot, _ in v]
+                self.assertIn(bus + 1, slots)
 
     @need_fixtures
     def test_a_project_with_no_send_has_no_send_shaped_record_at_all(self):
