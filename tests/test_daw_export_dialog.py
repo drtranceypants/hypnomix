@@ -288,15 +288,49 @@ class TestDawExportDialog(unittest.TestCase):
         self.assertTrue(res["masterPayload"]["args"]["path"].endswith("Midnight Pulse.flac"))
 
         self.assertEqual(res["allPayload"]["tool"], "stems_export")
-        self.assertEqual(res["allPayload"]["args"]["scope"], "all")
-        self.assertEqual(res["allPayload"]["args"]["track_ids"], ["t1", "t2", "t3"])
+        self.assertEqual(res["allPayload"]["meta"]["scope"], "all")
+        self.assertEqual(res["allPayload"]["args"]["tracks"], ["t1", "t2", "t3"])
         self.assertEqual(res["allPayload"]["args"]["dither"], "none")
         self.assertTrue(res["ditherDisabledOn32"])
 
         self.assertEqual(res["selPayload"]["tool"], "stems_export")
-        self.assertEqual(res["selPayload"]["args"]["scope"], "selected")
-        self.assertEqual(res["selPayload"]["args"]["track_ids"], ["t1", "t2"])
-        self.assertEqual(res["selPayload"]["args"]["format"], "mp3")
+        self.assertEqual(res["selPayload"]["meta"]["scope"], "selected")
+        self.assertEqual(res["selPayload"]["args"]["tracks"], ["t1", "t2"])
+
+        # Regression (v1.0.3 QA): the range must use the engine's plural names, or the
+        # engine ignores it and exports the whole song.
+        for key in ("masterPayload", "allPayload", "selPayload"):
+            args = res[key]["args"]
+            self.assertNotIn("start_sample", args)
+            self.assertNotIn("end_sample", args)
+            self.assertIsInstance(args["start_samples"], int)
+            self.assertGreater(args["end_samples"], args["start_samples"])
+        self.assertTrue(res["selPayload"]["args"]["folder"])
+        self.assertIn("{name}", res["selPayload"]["args"]["name_pattern"])
+
+    def test_payload_range_matches_engine_schema(self):
+        shape = json.loads((Path(__file__).parent / "data" / "engine_tools_shape.json").read_text())
+        props = {t["name"]: set(t["properties"]) for t in shape["tools"]}
+        res = _run_node(
+            _HARNESS.replace("__JS_DIR__", json.dumps(str(JS_DIR)))
+            + r"""
+            HX.exportDialog.open({ renderedTrack: 'master', sampleRate: 48000 });
+            const m = HX.exportDialog.buildPayload();
+            HX.exportDialog.close();
+            HX.exportDialog.open({ renderedTrack: 'all', sampleRate: 48000 });
+            const a = HX.exportDialog.buildPayload();
+            HX.exportDialog.close();
+            console.log(JSON.stringify({ m, a }));
+            """
+        )
+        for p in (res["m"], res["a"]):
+            for key in ("start_samples", "end_samples"):
+                self.assertIn(key, props[p["tool"]])
+                self.assertIn(key, p["args"])
+        # stems_export rejects unknown keys ("Unknown argument: directory"), so send only its schema's keys.
+        self.assertLessEqual(set(res["a"]["args"]), props["stems_export"])
+        for key in ("tracks", "folder"):
+            self.assertIn(key, res["a"]["args"])
 
     def test_demo_and_live_export_flows(self):
         res = _run_node(
