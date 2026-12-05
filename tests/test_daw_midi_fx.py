@@ -179,6 +179,49 @@ console.log(JSON.stringify({
         self.assertEqual(out["redonePitches"], [72, 76, 79])
         self.assertEqual(out["remainingFx"], 2)
 
+    def test_print_to_clip_writes_the_engine_region(self):
+        # QA v1.0.3: the print had no engine call, so the region re-read put the old notes back
+        out = _run_node(BASE_JS + """
+(async () => {
+  const clip = { id: '86746', name: 'Keys 1', kind: 'midi', real: true,
+    notes: [{ noteId: 17839, t: 0, len: 1, pitch: 60, vel: 80, channel: 1 }, { noteId: 17840, t: 1, len: 1, pitch: 62, vel: 90, channel: 1 }] };
+  const track = { id: 't1', name: 'Keys', kind: 'midi', real: true, clips: [clip], midiFx: [] };
+  global.HX.findClip = (id) => (id === clip.id ? { track, clip } : null);
+  const calls = [];
+  let loaded = 0;
+  global.HX.loadClipNotes = async () => { loaded++; };
+  global.HX.mcp = { connected: true, call: async (tool, args) => {
+    calls.push({ tool, args });
+    return { summary: {} };
+  } };
+  const ops = [];
+  global.HX.commit = (label, list) => { list.forEach((op) => { ops.push(op); global.HX.opHandlers[op.param].apply(op, op.after); }); };
+  MFX.addEffect(track, 'pitch', { semitones: 7 });
+  MFX.printToClip(track, clip);
+  const op = ops[0];
+  const h = global.HX.opHandlers.midiFxPrint;
+  await h.send(op, op.after);
+  // an empty clip (or one whose notes are not read yet) prints nothing: the engine's notes are never wiped
+  const empty = { id: '86747', name: 'Empty', kind: 'midi', real: true, notes: [] };
+  track.clips.push(empty);
+  const before = calls.length;
+  const emptyRes = MFX.printToClip(track, empty);
+  console.log(JSON.stringify({ undo: h.undo, calls, loaded, desc: h.call(op, op.after).tool, emptyRes, emptyCalls: calls.length - before, emptyOps: ops.length }));
+})();
+""")
+        self.assertEqual(out["undo"], "edit midi notes")   # one midi_note_edit = one engine undo step of that name
+        self.assertEqual(out["desc"], "midi_note_edit")
+        edit = [c for c in out["calls"] if c["tool"] == "midi_note_edit"]
+        self.assertEqual(len(edit), 1)
+        self.assertEqual(edit[0]["args"]["regionId"], "86746")
+        edits = edit[0]["args"]["edits"]
+        self.assertEqual(sorted(e["noteId"] for e in edits if e.get("delete")), [17839, 17840])
+        self.assertEqual([e["note"] for e in edits if e.get("add")], [67, 69])
+        self.assertEqual(out["loaded"], 1)
+        self.assertIsNone(out["emptyRes"])
+        self.assertEqual(out["emptyCalls"], 0)
+        self.assertEqual(out["emptyOps"], 1)
+
     def test_index_and_devices_integration(self):
         html = (ROOT / "index.html").read_text(encoding="utf-8")
         devices_js = (ROOT / "js/devices.js").read_text(encoding="utf-8")

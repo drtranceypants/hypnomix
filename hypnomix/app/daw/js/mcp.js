@@ -18,6 +18,14 @@
      Launching or stopping a clip or a scene plays, like the transport: it changes nothing that is saved. */
   const READS = /(_get_|_get$|_list|_status|_describe)|^(transport_|meters_|session_(get|save|export|list|quick_snapshot)|export_|plugin_editor_(state|open|close)$)|^(cue_launch|cue_stop|scene_launch|device_watch|device_unwatch|device_response|scene\/list|track_freeze_state|plugin_inline_display|midi_note_preview)$/;
 
+  /* tools the app's proxy (hypnomix/app/daw.py SLOW_TOOLS) waits on for 35 or 45 s: the page waits a little longer than
+     the proxy, so a bounce or a freeze that takes more than the usual 4 s is never shown as failed while the engine finishes it */
+  const SLOW_MS = {
+    track_remove: 40000, plugin_remove: 40000, comp_range: 40000,
+    group_create: 40000, group_add: 40000, group_remove: 40000, group_delete: 40000,
+    session_export_mix: 50000, stems_export: 50000, track_bounce: 50000, track_freeze: 50000,
+  };
+
   const mcp = (HX.mcp = {
     endpoint: viaProxy ? '/mcp' : DIRECT,
     connected: false,
@@ -82,7 +90,7 @@
       const t0 = performance.now();
       try {
         if (name === 'session_save' && HX.endAuditions) await HX.endAuditions('saving').catch(() => {});   // whoever saves: a tried value (Hear it) is put back first, never written into the file
-        const r = await mcp.rpc('tools/call', { name, arguments: args || {} }, false, opts && opts.timeoutMs);
+        const r = await mcp.rpc('tools/call', { name, arguments: args || {} }, false, (opts && opts.timeoutMs) || SLOW_MS[name]);
         if (!(opts && opts.quiet)) HX.log('mcp', name + ' ' + JSON.stringify(args || {}) + '  · ' + Math.round(performance.now() - t0) + ' ms');
         if (r && r.isError) throw new Error((r.content && r.content[0] && r.content[0].text) || 'tool error');
         if (!READS.test(name) && HX.markDirty) HX.markDirty();   // a change reached the engine: the session has unsaved edits (the app keeps the true count)
@@ -243,7 +251,7 @@
       case 'solo': return { tool: 'track_set_solo', args: { id: op.trackId, value: op.after } };
       case 'send': return { tool: 'track_set_send_level_db', args: { id: op.trackId, sendIndex: op.key, db: +op.after.toFixed(2) } };
       case 'sendPos': return { tool: 'track_set_send_position', args: { id: op.trackId, sendIndex: op.key, postFader: !!op.after } };
-      case 'frozen': return { tool: op.after ? 'track_freeze' : 'track_unfreeze', args: { id: op.trackId } };
+      case 'frozen': return { tool: op.after ? 'track_freeze' : 'track_unfreeze', args: { track_id: op.trackId } };
       case 'crossfadeAssign': return { tool: '(local)', args: { id: op.trackId, assign: op.after || null } };
       case 'crossfader': return { tool: '(local)', args: { value: +Number(op.after || 0).toFixed(3) } };
       case 'devOn': return { tool: 'plugin_set_enabled', args: { id: op.trackId, pluginIndex: opPluginIndex(op), enabled: op.after } };

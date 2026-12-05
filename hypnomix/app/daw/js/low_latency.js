@@ -750,6 +750,7 @@
     for (let i = 0; i < candidates.length; i++) {
       const t = candidates[i];
       if (t.frozen || state.frozenByLL.has(t.id)) continue;
+      if (t.kind === 'midi') continue;   // the engine freezes audio tracks only
 
       if (!o.skipRefresh && mcpConnected() && mcpHas('track_get_latency')) {
         await refreshTrackLatency(t);
@@ -760,7 +761,7 @@
 
       if (mcpConnected() && t.real) {
         try {
-          await HX.mcp.call('track_freeze', { id: t.id });
+          await HX.mcp.call('track_freeze', { track_id: t.id });
           if (HX.liveEngine && typeof HX.liveEngine.touch === 'function') {
             HX.liveEngine.touch(t.id);
           }
@@ -826,7 +827,7 @@
 
     if (mcpConnected() && isReal) {
       try {
-        await HX.mcp.call('track_unfreeze', { id: trackId });
+        await HX.mcp.call('track_unfreeze', { track_id: trackId });
         if (HX.liveEngine && typeof HX.liveEngine.touch === 'function') {
           HX.liveEngine.touch(trackId);
         }

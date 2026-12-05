@@ -224,8 +224,28 @@
 
   /* ── Op handler for reversible Capture MIDI clip creation via HX.commit ── */
   const H = (HX.opHandlers = HX.opHandlers || {});
+  /* the engine makes the captured clip a real MIDI region (engine undo steps "add midi region" + "import midi json"); the view then
+     reads the track's regions back (HX.afterEngineOps), so the clip survives every reload */
+  function captureCall(op, v) {
+    if (!v || !v.clip) return null;
+    const c = v.clip;
+    const st = getS();
+    const sess = (st && st.session) || {};
+    const spb = ((Number(sess.sampleRate) || 48000) * 60) / (Number(sess.tempo) || 120);
+    const b2s = HX.beatsToSamples || ((b) => Math.max(0, Math.round(b * spb)));
+    const toJson = HX.pianoRoll && HX.pianoRoll.notesToImportJson;
+    const midi = toJson ? toJson(c.notes || []) : {
+      ticks_per_quarter: 960, time_signature: '4/4', channel_base: 'one',
+      midi_events: (c.notes || []).map((n) => ({ bar: Math.floor(n.t / 4) + 1, b: 1 + (n.t % 4), n: n.pitch, v: n.vel, l: n.len, channel: n.channel || 1 })),
+    };
+    return {
+      tool: 'midi_note_import_json_to_new_region_samples',
+      args: { trackId: String(op.trackId), name: c.name || 'Captured MIDI', startSample: b2s(c.start), endSample: b2s(c.start + c.len), midi },
+    };
+  }
+
   H.midiClipCapture = {
-    undo: 'capture midi',
+    undo: ['import midi json', 'add midi region'],   // the engine's two steps for a new region with notes, last first
     get: (op) => {
       const t = trackById(op.trackId);
       if (!t || !t.clips) return null;
@@ -247,7 +267,20 @@
       if (HX.arrange) HX.arrange.dirty = true;
       if (HX.emit) { HX.emit('session'); HX.emit('select'); }
     },
-    call: () => null,
+    call: captureCall,
+    async send(op, v) {
+      const d = captureCall(op, v);
+      if (!d) return null;                                      // undo on the demo session: apply() already took it out
+      if (!HX.mcp || !HX.mcp.connected) { if (HX.log) HX.log('mock', d.tool + ' ' + JSON.stringify(d.args)); return null; }
+      const t = trackById(op.trackId);
+      if (!t || !t.real) { if (HX.log) HX.log('err', d.tool + ' skipped: mock track'); return null; }
+      const r = await HX.mcp.call(d.tool, d.args);
+      const rid = r && ((r.region && r.region.regionId) || r.regionId);
+      const st = getS();
+      if (rid && st && st.ui && st.ui.clipId === op.key) st.ui.clipId = String(rid);   // the engine's region stays selected after the re-read
+      return r;
+    },
+    tracks: (op) => [op.trackId],
   };
 
   /* ── Capture MIDI: convert rolling buffer -> new MIDI clip at playhead ── */
