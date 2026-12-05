@@ -106,7 +106,11 @@ can't touch your real ones.
 
 **Section toggles and sidebar.** The status bar has toggles for Top Bar, Library, Devices and AI. With Library, Devices and AI all off, every view fills the screen. The left sidebar has the tabs Files | Plugins | Controls (6 knobs, the Reverb bus, the Delay bus and the Master faders). The AI chat sits in the lower part of the sidebar with a draggable split, and a floating **✦ Ask AI** button is at the bottom right.
 
-**Transport and top-bar buttons.** Like Ableton Live: Automation Arm, Session Record, MIDI Overdub, Re-enable Automation, Back to Arrangement, a global launch quantisation, count-in, MIDI Map mode (`⌘M`, Live-style keymap) and Key Map mode (`⌥⌘K`).
+**Transport and top-bar buttons.** Like Ableton Live: Automation Arm, Session Record, MIDI Overdub, Re-enable Automation, Back to Arrangement, a global launch quantisation, count-in, MIDI Map mode (`⌘M`, Live-style keymap) and Key Map mode (`⌥⌘K`). The MIDI Map panel's **Push 3 Preset**
+(`HX.midiMap.applyPush3Preset`, `PUSH3_PRESET` in `daw/js/midi_map.js`) maps an Ableton Push 3 in User mode on MIDI
+channel 1: encoders CC 71–78 + Master 79, Tempo 14, Swing 15 (relative two's complement) → DJ Mode knobs; scene
+buttons CC 43…36 → scenes 1–8; pad rows notes 92–99 and 84–91 → scenes 1–16; Play CC 85, Record CC 86, Stop Clip CC 29
+(→ stop all clips, the new `stopAll` transport action). Loading it again replaces only its own ("Push 3 …") mappings.
 
 **Mixer and Arrange.** The mixer strips fill the screen (defaulting to collapsed Group Buses when groups exist). Each channel has 4 device slots, a 3-band channel EQ (HI, MID, LO) and Reverb and Delay sends. In Arrange, the Reverb and Delay return tracks are collapsed, and Master is pinned at the bottom.
 
