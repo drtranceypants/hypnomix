@@ -223,20 +223,15 @@ class TimeMap:
                 tm.notes.append(f"the project changes its time signature ({', '.join(f'{m} at {s:.1f} s' for s, m in moved[:3])}"
                                 f"{' ...' if len(moved) > 3 else ''}): every bar is read with the first one, {tm.meter[0]}/{tm.meter[1]}")
             return tm
-        den = 4
-        if proj.daw == "ardour" and getattr(proj, "native", None) is not None and hasattr(proj.native, "find"):
-            m = proj.native.find(".//Meter")                    # the project's tempo is already in quarter notes; the bar is not
-            try:
-                den = int(float(m.get("note-value") or m.get("note-type") or 4)) if m is not None else 4
-            except ValueError:
-                den = 4
-            den = den if den in (1, 2, 4, 8, 16, 32) else 4
-        per_bar = bpb or proj.beats_per_bar * 4.0 / den
+        num, den = (getattr(proj, "meter", None) or (4, 4))[:2]   # the project reader gives the first time signature
+        num = int(num) if float(num).is_integer() else num
+        den = int(den) if den in (1, 2, 4, 8, 16, 32) else 4
+        per_bar = bpb or proj.beats_per_bar                     # already in quarter notes (6/8: 3, 5/8: 2.5)
         tm = cls.constant(proj.tempo, 0.0, int(per_bar) if float(per_bar).is_integer() else per_bar)
-        tm.meter = (int(proj.beats_per_bar), den)
+        tm.meter = (num, den)
         if den != 4:
-            tm.notes.append(f"the session is in {proj.beats_per_bar}/{den}: its bars are {per_bar:g} quarter notes long and its tempo "
-                            f"is counted in quarter notes (as Ardour reports it)")
+            tm.notes.append(f"the session is in {num}/{den}: its bars are {per_bar:g} quarter notes long and its tempo "
+                            f"is counted in quarter notes")
         n = getattr(proj, "tempo_changes", 0) or 0
         name = {"reaper": "REAPER", "ardour": "Ardour"}.get(proj.daw, proj.daw)
         if n > 1:
