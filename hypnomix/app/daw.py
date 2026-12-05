@@ -190,6 +190,16 @@ def _pick_fallback_output(available):
     return cands[0]
 
 
+def _extract_opt_value(argv, flag):
+    """Return the value passed for `flag` in argv, or None."""
+    for i, a in enumerate(argv):
+        if a == flag and i + 1 < len(argv):
+            return argv[i + 1]
+        if a.startswith(flag + "="):
+            return a.split("=", 1)[1]
+    return None
+
+
 def _replace_device_arg(argv, flag, value):
     """Replace `--output-device` / `--input-device` in argv (or append it if absent)."""
     out = []
@@ -1680,6 +1690,13 @@ class Engine:
                     argv = _replace_device_arg(argv, "--output-device", self._override_output_device)
                 if getattr(self, "_override_input_device", None):
                     argv = _replace_device_arg(argv, "--input-device", self._override_input_device)
+                if sys.platform == "darwin":
+                    eff_out = _extract_opt_value(argv, "--output-device")
+                    if eff_out:
+                        bridge = daw_audio.ensure_coreaudio_output_bridge(eff_out)
+                        if bridge:
+                            argv = _replace_device_arg(argv, "--output-device", bridge)
+                            self._say(f'(CoreAudio Bluetooth bridge: "{eff_out}" → "{bridge}")')
             if self.new:                               # after "--" a name is a name, never an option
                 argv += ["--new"]
                 if len(self.new) > 2 and self.new[2]:
@@ -1796,6 +1813,10 @@ class Engine:
         try:
             self._stop(2.0, kill_wait=1.0)
         finally:
+            try:
+                daw_audio.destroy_coreaudio_output_bridge()
+            except Exception:
+                pass
             if got:
                 self._op.release()
 
