@@ -38,9 +38,9 @@ jobs:
       HAS_NOTARY: ${{ secrets.APPLE_APP_PASSWORD != '' }}
       HAS_SIGN_KEY: ${{ secrets.ENGINE_SIGN_KEY_PEM != '' }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Checkout engine source (r29 mac-arm64)
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: drtranceypants/hypnomix-daw
           ref: ${{ inputs.engine_ref }}
@@ -105,9 +105,9 @@ jobs:
       HAS_NOTARY: ${{ secrets.APPLE_APP_PASSWORD != '' }}
       HAS_SIGN_KEY: ${{ secrets.ENGINE_SIGN_KEY_PEM != '' }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Checkout engine source (r29 mac-intel)
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: drtranceypants/hypnomix-daw
           ref: ${{ inputs.engine_ref }}
@@ -171,9 +171,9 @@ jobs:
       HAS_WIN_CERT: ${{ secrets.WINDOWS_CERT_PFX != '' }}
       HAS_SIGN_KEY: ${{ secrets.ENGINE_SIGN_KEY_PEM != '' }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Checkout engine source (r29 windows-x64)
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: drtranceypants/hypnomix-daw
           ref: ${{ inputs.engine_ref }}
@@ -227,9 +227,9 @@ jobs:
       PLATFORM: linux-x86_64
       HAS_SIGN_KEY: ${{ secrets.ENGINE_SIGN_KEY_PEM != '' }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Checkout engine source (r29 linux-x86_64)
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: drtranceypants/hypnomix-daw
           ref: ${{ inputs.engine_ref }}
@@ -265,7 +265,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: engine-*
