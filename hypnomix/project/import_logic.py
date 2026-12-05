@@ -309,8 +309,9 @@ class Reader:
         return {i: sorted(v, key=lambda x: -x[1]) for i, v in out.items()}   # loudest first
 
     def plugins(self):
-        """Strip index -> its insert plug-ins, in insert order, each dict(name, vendor, kind, stock, preset) and, for a
-        third-party AU, au=codes and state=its class-info plist bytes. A plug-in record of a strip (AuCU, the strip's
+        """Strip index -> its insert plug-ins, in insert order, each dict(name, vendor, kind, stock, preset, params,
+        bypassed) and, for a third-party AU, au=codes and state=its class-info plist bytes. `params` is what the
+        plug-in's controls were set to (None when the record does not vouch for itself; see `plugin_params`). A plug-in record of a strip (AuCU, the strip's
         index in the header) starts with ?? 01 00 00 01 00 and holds its insert position (u16 @6); records starting
         otherwise are the strip's own settings (Smart Controls, the channel strip patch)."""
         out = {}
@@ -767,9 +768,11 @@ def plugin_identity(d):
 # read as rubbish (a Space Designer, a Chorus and an oversized Channel EQ in one 10.6.2 package, plus every
 # third-party AU, whose bytes there are the head of an XML property list).
 #
-# 0xc8 is a MEASURED constant in both versions read so far, not an offset into the payload: the payload itself starts
-# at 0xc0 on 13.0 and 0xac on 10.6.2. A payload-relative base would be 20 bytes out on one of them and the Channel
-# EQ's four-field band grid would not line up. It does line up in both.
+# The payload starts at 0xac in both versions read so far, and the controls begin 0x1c into it, at 0xc8. Version 13.0
+# then APPENDS a 20-byte trailer past the payload's declared end, and that trailer is not controls: it is where the
+# floats turn into things like -7.2e+29. So the count has to be bounded by the declared length and not by the end of
+# the record. Doing that also makes the two versions agree -- the Compressor reads the same 30 controls in both,
+# where taking the whole record made 13.0 look as though it had 35.
 LAYOUT_AT, PAYLOAD_LEN_AT, PAYLOAD_LEN_AGAIN_AT = 0x92, 0x98, 0xac
 PARAMS_AT = 0xc8
 BYPASS_AT = 0x70
@@ -796,7 +799,8 @@ def plugin_params(d, name):
         return None
     if (_u16(d, LAYOUT_AT), size) not in STOCK_LAYOUTS.get(name, ()):
         return None
-    n = (len(d) - PARAMS_AT) // 4
+    n = min(PAYLOAD_LEN_AGAIN_AT + size, len(d)) - PARAMS_AT       # never past what the record says it holds
+    n //= 4
     return [struct.unpack_from("<f", d, PARAMS_AT + 4 * i)[0] for i in range(n)] if n > 0 else None
 
 
@@ -818,12 +822,20 @@ def _gain_ports(p, notes):
             "Phase Invert L": 0, "Phase Invert R": 0, "DC Filter": 0, "Mute": 0, "Balance": 0.0, "Enable": 1}
 
 
-# Logic's Channel EQ is eight bands of four numbers each, from 0xc8: (on, frequency, gain or slope, Q). The two
-# outer bands are a high-pass and a low-pass and their third number is a SLOPE, not a gain -- which the chaneq A/B
-# pair proves rather than suggests. In that pair every band but one sits at Logic's flat default, and every gain
-# band reads exactly 0.0 there while the outer two read 2 and 4. The one band that was changed, the 1040 Hz band,
-# reads 6.0 and Logic displayed `+6.0 dB` at `1040 Hz`. So: bands 2 to 7 carry a gain, bands 1 and 8 carry a slope
-# as a multiple of 6 dB/oct. Reading the outer bands' number as dB would invent a 12 or 24 dB boost nobody dialled.
+# Logic's Channel EQ is eight bands of four numbers each, from 0xc8: (on, frequency, gain or slope, Q).
+#
+# CONFIRMED against what Logic displayed: the band grid itself, its frequency and its gain. The chaneq A/B pair
+# changed one band and it reads 6.0 at 1040.0, while Logic displayed `+6.0 dB` at `1040 Hz`.
+#
+# CONFIRMED by that pair's flat default: the outer two bands are a high-pass and a low-pass whose third number is
+# NOT a gain. Every gain band reads exactly 0.0 at the default while those two read 2 and 4, so reading them as dB
+# would invent a boost nobody dialled in.
+#
+# INFERRED, and the report says so: that the third number of those outer bands is 6 dB/oct per step. 2 and 4 fit
+# 12 and 24 dB/oct, which are the figures Logic offers -- but they would fit an index into Logic's list of slopes
+# just as well, which would make them 18 and 36. Nobody has read a slope off the program's own display yet.
+# INFERRED too: that the fourth number is Q. It sits where Q goes in the grid and its values look like Q
+# (0.71, 0.41, 1.1), but it has not been checked against a figure either.
 #
 # The fit onto ACE EQ is nearly one for one: Logic's low shelf is its Filter L, Logic's four middle bands are its
 # Filter 1 to 4, Logic's high shelf is its Filter H, and the outer two are its own High Pass and Low Pass.
@@ -863,7 +875,9 @@ def _eq_ports(p, notes):
             v[f"Bandwidth {n}"] = round(_in_range(AD.q_to_octaves(q), 0.1, 4.0,
                                                   f"Channel EQ band {n} width (Q {q:.2f})",
                                                   notes, "{:.2f} octaves"), 4)
-    notes.append("Channel EQ: the shelves' Q and the plug-in's own output gain are not carried")
+    notes.append("Channel EQ: the frequencies and gains are confirmed against the figures Logic showed; the band "
+                 "widths (from Q) and the cut slopes are INFERRED from where they sit in the record, not read off "
+                 "a figure -- check them by ear. The shelves' Q and the plug-in's own output gain are not carried")
     return v
 
 
@@ -934,8 +948,13 @@ METRONOME = "Klopfgeist"
 
 def carry_stock(x):
     """A built-in Logic plug-in from `plugins()` -> (what the import model carries, a note or None). A plug-in with a
-    stand-in becomes dict(uri, name, ports, active=False); one without stays its name, so the report still says it was
-    there. The metronome click becomes (None, None) and is dropped."""
+    stand-in becomes dict(uri, name, ports, active); one without stays its name, so the report still says it was
+    there. The metronome click becomes (None, None) and is dropped.
+
+    `ports` holds what Logic had the controls set to where those have been confirmed (STOCK_PORTS), and is empty
+    otherwise -- in which case the stand-in arrives at its defaults, as every stand-in once did. `active` is False
+    when the plug-in looks bypassed in Logic, and also for the plug-ins in STOCK_PARTIAL, whose settings are only
+    partly confirmed and which are therefore never switched on."""
     name = x["name"]
     if name == METRONOME:
         return None, None
@@ -950,10 +969,11 @@ def carry_stock(x):
         return (dict(uri=uri, name=label, ports={}, active=False),
                 f"{name}: {label} stands in for it, switched off and at its defaults -- Logic's own settings for a "
                 f"built-in plug-in are not read from this package")
-    # Logic had it bypassed, so it stays bypassed: its settings are carried, but it is not switched on. The bypass
-    # byte was measured on a third-party AU, so for a built-in plug-in it is an inference -- and one that can only
-    # make this more cautious, since reading it wrongly leaves the plug-in off, which is where stand-ins used to
-    # arrive anyway. Reading it the other way would switch on something the mix had muted.
+    # A plug-in that looks bypassed stays bypassed: its settings are carried, but it is not switched on. The bypass
+    # byte was measured on a THIRD-PARTY AU only (the bypass A/B pair used one), so for a built-in plug-in this is
+    # an inference and not a reading. It is a safe one in one direction only: taking a plug-in for bypassed leaves
+    # it off, which is where every stand-in used to arrive anyway, so a false positive costs nothing. The other way
+    # round would switch on something the mix had muted, which is why this is not inverted for convenience.
     off = x.get("bypassed", False) or name in STOCK_PARTIAL
     what = ("carried switched off, as it was in Logic" if x.get("bypassed")
             else "with the settings below" if name in STOCK_PARTIAL else "with its settings")

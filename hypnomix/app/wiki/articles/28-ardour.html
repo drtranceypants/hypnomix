@@ -72,15 +72,21 @@ teaser: HypnoMix Studio is HypnoMix's own DAW, an optional add-on whose engine i
       which is what rules out the records that used to read as nonsense. So a setting is only carried where the
       record vouches for itself <i>and</i> the figure has been checked against what Logic itself displayed. Today
       that is <b>Logic's Gain plug-in</b>, whose level reaches the Utility that stands in for it, and <b>Channel
-      EQ</b>, which comes across band by band. Both arrive <b>switched on</b>. Every other built-in still arrives
-      <b>switched off and at its defaults</b>, ready for you to dial in against the original, and the report says
-      so plug-in by plug-in.</p>
+      EQ</b>, which comes across band by band. Those two arrive <b>switched on</b>. The <b>Compressor</b> brings
+      its threshold and ratio but arrives <b>switched off on purpose</b> &mdash; see below for why. Every other
+      built-in arrives <b>switched off and at its defaults</b>, ready for you to dial in against the original.
+      Either way the report says, plug-in by plug-in, what it carried and what it could not.</p>
 
             <p><b>How the Channel EQ comes across.</b> It is eight bands of four numbers: on, frequency, gain, and
       Q. The two outer bands are a high-pass and a low-pass, and for those the third number is a <b>slope</b>
       rather than a gain &mdash; which the A/B pair settles rather than suggests, because at Logic's flat default
-      every gain band reads exactly zero while those two read 2 and 4 (that is, 12 and 24 dB per octave). Reading
-      them as decibels would have invented a boost nobody dialled in. The fit onto ACE EQ is almost one for one:
+      every gain band reads exactly zero while those two read 2 and 4. Reading them as decibels would have invented
+      a boost nobody dialled in. How steep those two mean is a different question, and one that has <i>not</i> been
+      settled: 2 and 4 are carried as 12 and 24 dB per octave, which are figures Logic offers, but they would fit a
+      position in Logic's list of slopes just as well and then mean 18 and 36. The band widths worked out from Q
+      are an inference of the same kind. The frequencies and gains are the parts checked against figures Logic
+      showed; the report says which is which, so trust those two and check the rest by ear. The fit onto ACE EQ is
+      almost one for one:
       Logic's low shelf becomes its Filter L, Logic's four middle bands its Filter 1 to 4 with their widths worked
       out from Q, Logic's high shelf its Filter H, and the outer two its own High Pass and Low Pass with their
       slopes. A band switched off in Logic stays switched off here. What is <b>not</b> carried: the two shelves' Q,
@@ -94,11 +100,18 @@ teaser: HypnoMix Studio is HypnoMix's own DAW, an optional add-on whose engine i
       there are <i>two</i> candidates for a gain &mdash; one never negative, one never positive &mdash; one of which
       is probably Make Up. Guessing wrong there by a few decibels would move the level of the whole track, which is
       worse than arriving bypassed. So you get the threshold and ratio already dialled in, the report tells you
-      which controls it could not carry, and the decision to switch it on stays yours. A plug-in Logic had bypassed stays
-      bypassed. A level the stand-in cannot reach is moved to the nearest it can and the report says that too.
-      Checked against the A/B projects for version 13.0 and read back off a 2021 project saved by 10.6.2, where the
-      same numbers sit at the same places. Expect the import to sound plainer than the original: this is a starting
-      point, not a copy.</p>
+      which controls it could not carry, and the decision to switch it on stays yours.</p>
+
+            <p><b>Two more things that apply to all of them.</b> A plug-in that looks bypassed in Logic is carried
+      bypassed: its settings come across but it does not switch on. That reading was measured on a third-party
+      plug-in rather than one of Logic's own, so for a built-in it is an inference &mdash; a cautious one, because
+      getting it wrong leaves a plug-in switched off, which is where stand-ins used to arrive anyway. And a value
+      the stand-in cannot reach is moved to the nearest it can, with a line in the report saying so.</p>
+
+            <p>All of this was checked against the A/B projects for version 13.0 and read back off a real 2021
+      project saved by 10.6.2, where the same numbers sit in the same places &mdash; 35 of that song's 50 built-in
+      plug-ins come across with Logic's own settings, where none of them used to. Expect the import to sound
+      plainer than the original even so: this is a starting point, not a copy.</p>
 
             <p><b>Aux send levels: read, named, not carried.</b> A send's level sits in the source strip's own
       plug-in record, encoded exactly like a fader, so the reader's fader curve decodes it unchanged. It was

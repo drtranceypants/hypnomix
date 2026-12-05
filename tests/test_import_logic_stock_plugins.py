@@ -1,8 +1,11 @@
 """import_logic: a .logicx insert record carries its own identity at fixed offsets -- the plug-in name (0x78, a
 12-byte field), the maker (0x84) and the AU type (0x88), both little-endian four-character codes. "EMAG" (Emagic,
 Logic's maker before Apple) marks one of Logic's own plug-ins. An engine plug-in stands in for one of Logic's
-effects, put in the same slot SWITCHED OFF and at its defaults, because where Logic keeps a built-in plug-in's
-settings is not read; the metronome click is dropped; anything with no stand-in stays a name."""
+effects, put in the same slot. What Logic had its controls set to IS read, from a plain f32 array at 0xc8, but only
+where the record vouches for itself (a payload length given twice, agreeing) and the figure has been confirmed
+against what Logic displayed: the Gain and the Channel EQ come across switched on, the Compressor brings its
+threshold and ratio but stays switched off because the rest of its array is unconfirmed, and every other built-in
+still arrives switched off at its defaults. The metronome click is dropped; anything with no stand-in stays a name."""
 import os
 import struct
 import tempfile
@@ -211,10 +214,17 @@ class FixtureNameTest(unittest.TestCase):
 EQ_LAYOUT = 81                                             # the Channel EQ's layout id, read off the fixtures
 
 
-def eq_rec(bands, **kw):
-    """A Channel EQ insert from eight (on, freq, gain-or-slope, Q) bands, declaring the length a real one declares."""
+EQ_SIZE = 236                                              # the payload length a real 10.6.2 Channel EQ declares
+EQ_FLOATS = (EQ_SIZE - 0x1c) // 4                          # 52: how many controls that payload actually holds
+
+
+def eq_rec(bands, size=EQ_SIZE, size_again=EQ_SIZE, pad=True, **kw):
+    """A Channel EQ insert from eight (on, freq, gain-or-slope, Q) bands, padded out to the number of controls a
+    real record of that declared length holds, so the declared length and the content agree as they do on disk."""
     vals = [v for b in bands for v in b]
-    return insert_params("Channel EQ", vals, EQ_LAYOUT, size=236, size_again=236, **kw)
+    if pad:
+        vals += [0.0] * (EQ_FLOATS - len(vals))
+    return insert_params("Channel EQ", vals, EQ_LAYOUT, size=size, size_again=size_again, **kw)
 
 
 FLAT = [(0, 20.0, 2.0, 0.71), (1, 75.0, 0.0, 1.0), (1, 100.0, 0.0, 0.6), (1, 250.0, 0.0, 0.3),
@@ -295,9 +305,14 @@ class GainSettingsTest(unittest.TestCase):
 COMP_LAYOUT = 15                                           # the Compressor's layout id, read off the fixtures
 
 
-def comp_rec(values, **kw):
-    """A Compressor insert, declaring the payload length a real one declares (148 in both versions read)."""
-    return insert_params("Compressor", values, COMP_LAYOUT, size=148, size_again=148, **kw)
+COMP_SIZE = 148                                            # the payload length a real Compressor declares, both versions
+COMP_FLOATS = (COMP_SIZE - 0x1c) // 4                      # 30
+
+
+def comp_rec(values, size=COMP_SIZE, size_again=COMP_SIZE, **kw):
+    """A Compressor insert, padded out to the 30 controls a real record of that declared length holds."""
+    values = list(values) + [0.0] * (COMP_FLOATS - len(values))
+    return insert_params("Compressor", values, COMP_LAYOUT, size=size, size_again=size_again, **kw)
 
 
 class ChannelEqSettingsTest(unittest.TestCase):
@@ -348,7 +363,9 @@ class ChannelEqSettingsTest(unittest.TestCase):
         self.assertNotIn("Gain 1", got["ports"])           # nothing carried from a band that was not in the sound
 
     def test_too_few_numbers_to_be_eight_bands_falls_back_to_defaults_switched_off(self):
-        got, note = self.carry(eq_rec(FLAT[:3]))
+        # The record declares the length a real Channel EQ declares, so the gate lets it through -- but it is cut
+        # short, so there are not eight bands in it. The mapper, not the gate, is what has to refuse this.
+        got, note = self.carry(eq_rec(FLAT[:3], pad=False))
         self.assertEqual(got["ports"], {})
         self.assertFalse(got["active"])
         self.assertIn("switched off", note)
@@ -362,14 +379,22 @@ class ChannelEqSettingsTest(unittest.TestCase):
         self.assertEqual((ports["Frequency 3"], ports["Gain 3"]), (1040.0, 6.0))
         self.assertEqual(ports["High Pass"], 0)            # Logic had the cuts off in that project
 
-    @need_fixtures
-    def test_the_oversized_channel_eq_records_are_left_alone(self):
+    def test_an_oversized_record_is_left_alone_rather_than_read_as_bands(self):
         # One 10.6.2 package holds Channel EQ records whose second copy of the payload length is 0. Those are the
-        # ones that used to read as denormal rubbish, and they must not reach the session as settings.
-        r = import_logic.Reader(FIXTURES / "chaneq-B.logicx")
-        for x in (x for xs in r.plugins().values() for x in xs):
-            if x["params"] is not None:
-                self.assertTrue(all(abs(v) < 1e6 for v in x["params"][:32]), x["name"])
+        # ones that read as denormal rubbish, and they must not reach the session dressed up as bands.
+        got, note = self.carry(eq_rec(FLAT, size_again=0))
+        self.assertEqual(got["ports"], {})
+        self.assertFalse(got["active"])
+        self.assertIn("switched off", note)
+
+    def test_the_controls_stop_where_the_record_says_they_do(self):
+        # Version 13.0 appends 20 bytes past the payload's declared end, and they are not controls: that is where
+        # the floats turn into things like -7.2e+29. Reading to the end of the record would take them for settings.
+        rec = bytearray(eq_rec(FLAT))
+        clean = import_logic.plugin_params(bytes(rec), "Channel EQ")
+        rec += struct.pack("<5f", -7.213e29, 1e30, -1483.0, 780.2, 0.0)
+        self.assertEqual(len(clean), EQ_FLOATS)
+        self.assertEqual(import_logic.plugin_params(bytes(rec), "Channel EQ"), clean)
 
 
 class CompressorSettingsTest(unittest.TestCase):
@@ -422,6 +447,54 @@ class CompressorSettingsTest(unittest.TestCase):
                 ports, active = (lambda d: (d[0]["ports"], d[0]["active"]))(import_logic.carry_stock(cs[0]))
                 self.assertEqual(ports, {"Threshold": -20.0, "Ratio": want})
                 self.assertFalse(active)
+
+
+class WrittenSessionTest(unittest.TestCase):
+    """The settings have to survive the whole import, not just `carry_stock`: read them back out of the session
+    file that gets written. These run against the real A/B packages."""
+
+    def convert(self, stem):
+        import tempfile
+        from hypnomix.project import import_project
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        f, rep, _ = import_project.convert(FIXTURES / f"{stem}.logicx", Path(td.name) / "out", log=lambda *a: None)
+        return ET.parse(f).getroot(), rep.read_text(encoding="utf-8")
+
+    def plug(self, root, uid):
+        return next(p for p in root.iter("Processor") if p.get("unique-id") == uid)
+
+    def ports(self, proc):
+        return {c.get("name"): c.get("value") for c in proc.iter() if c.get("name") and c.get("value") is not None}
+
+    @need_fixtures
+    def test_the_gain_reaches_the_written_session_switched_on(self):
+        root, report = self.convert("gainplug-B")
+        proc = self.plug(root, "urn:hypnomix:utility")
+        self.assertEqual(proc.get("active"), "1")
+        self.assertAlmostEqual(float(self.ports(proc)["Gain"]), 3.0, places=4)   # Logic showed `+3.0 dB`
+        self.assertIn("Hypnomix Utility", report)
+
+    @need_fixtures
+    def test_the_eq_band_reaches_the_written_session_switched_on(self):
+        root, report = self.convert("chaneq-B")
+        proc = self.plug(root, "urn:ardour:a-eq")
+        self.assertEqual(proc.get("active"), "1")
+        pv = self.ports(proc)
+        self.assertAlmostEqual(float(pv["Frequency 3"]), 1040.0, places=2)       # Logic showed `1040 Hz`
+        self.assertAlmostEqual(float(pv["Gain 3"]), 6.0, places=4)               # Logic showed `+6.0 dB`
+        self.assertEqual(float(pv["High Pass"]), 0.0)
+        self.assertIn("ACE EQ", report)
+
+    @need_fixtures
+    def test_the_compressor_reaches_the_written_session_switched_off(self):
+        root, report = self.convert("comp-B")
+        proc = self.plug(root, "urn:ardour:a-comp#stereo")
+        self.assertEqual(proc.get("active"), "0")                               # on purpose: see COMP_PARTIAL
+        pv = self.ports(proc)
+        self.assertAlmostEqual(float(pv["Ratio"]), 3.9, places=4)               # Logic showed `3.9:1`
+        self.assertAlmostEqual(float(pv["Threshold"]), -20.0, places=4)
+        self.assertIn("stays switched off", report)
 
 
 if __name__ == "__main__":
