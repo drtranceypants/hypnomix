@@ -217,7 +217,7 @@
     S.ui.followPaused = false;
     syncFollow();
   };
-  let root, topCv, lanesWrap, lanesCv, headers, ph, phTop, body, zoomSliderEl = null, hScrollEl = null, hdrRefs = {}, colors = {};
+  let root, topCv, lanesWrap, lanesCv, headers, ph, phTop, insEl, body, zoomSliderEl = null, hScrollEl = null, hdrRefs = {}, colors = {};
 
   HX.on('theme', readColors);
   function readColors() {
@@ -589,8 +589,9 @@
     root.append(arrTopEl);   /* topLeft first: code and tests find the ruler canvas by position; CSS grid puts the tools on row 1 */
     lanesCv = h('canvas');
     ph = h('div.playhead');
+    insEl = h('div.insert-marker');
     emptyHint = h('div.arr-empty', { role: 'status' }, 'No tracks yet: Add track, or drop audio files here');
-    lanesWrap = h('div.arr-lanes', null, lanesCv, ph, emptyHint);
+    lanesWrap = h('div.arr-lanes', null, lanesCv, insEl, ph, emptyHint);
     headers = h('div.arr-headers');
     body = h('div.arr-body', null, h('div.arr-grid', null, lanesWrap, headers));
     hScrollEl = null;
@@ -2191,7 +2192,8 @@
           lanesWrap.removeEventListener('pointercancel', upM);
           if (!draggingMarquee) {
             S.ui.timeSel = null;
-            HX.locate(snap(hit.beat));
+            S.ui.insertBeat = Math.max(0, snap(hit.beat));
+            A.dirty = true;
           }
         };
         lanesWrap.addEventListener('pointermove', mvM);
@@ -2230,7 +2232,7 @@
             });
           };
           up = () => {
-            if (!moved) { HX.select(row.t.id, c.id); HX.locate(snap(hit.beat)); return; }
+            if (!moved) { HX.select(row.t.id, c.id); S.ui.insertBeat = Math.max(0, snap(hit.beat)); A.dirty = true; return; }
             const ops = group.filter((g) => Math.abs(g.c.start - g.beforeStart) > 1e-9).map((g) => ({
               trackId: g.from.id, param: 'regionMove', key: g.c.id,
               before: { trackId: g.beforeTrackId, start: g.beforeStart },
@@ -2251,7 +2253,7 @@
         };
         up = () => {
           const cur = HX.findClip(c.id);
-          if (!moved) { HX.locate(snap(hit.beat)); return; }     // a click sets the playhead (where ⌘E splits)
+          if (!moved) { S.ui.insertBeat = Math.max(0, snap(hit.beat)); A.dirty = true; return; }     // single-click sets insert marker without jumping playhead
           const after = cur && { trackId: cur.track.id, start: c.start };
           if (after && (after.trackId !== before.trackId || Math.abs(after.start - before.start) > 1e-9))
             HX.commit('Move ' + c.name + (after.trackId !== before.trackId ? ' to ' + HX.track(after.trackId).name : ''), [Object.assign({}, op, { before, after })]);
@@ -2360,7 +2362,7 @@
           if (!draggingSel) {
             S.ui.timeSel = null;
             HX.select(row.t.id, c.id);
-            HX.locate(sn(hit.beat, e));
+            S.ui.insertBeat = Math.max(0, sn(hit.beat, e));
             A.dirty = true;
           }
         };
@@ -2391,6 +2393,11 @@
         return;
       }
       if (hit && hit.c && (hit.zone === 'fadeIn' || hit.zone === 'fadeOut' || hit.zone === 'fadeInCurve' || hit.zone === 'fadeOutCurve')) { A.fades.resetFade(hit.row.t.id, hit.c, hit.zone); return; }
+      if (hit && typeof hit.beat === 'number') {
+        const b = Math.max(0, snap(hit.beat));
+        S.ui.insertBeat = b;
+        HX.locate(b);
+      }
       if (S.ui.clipId) { S.ui.bottom = 'clip'; HX.emit('bottom'); }
     });
     function loopSelectionToClips(found) {
@@ -2683,9 +2690,10 @@
     }
     const f = S.ui.clipId && HX.findClip(S.ui.clipId);
     if (!f) { HX.toast('Select a clip to split'); return false; }
-    const at = HX.snapBeat(HX.pos()), c = f.clip;
+    const rawAt = (S.ui && typeof S.ui.insertBeat === 'number') ? S.ui.insertBeat : HX.pos();
+    const at = HX.snapBeat(rawAt), c = f.clip;
     if (at <= c.start + 1e-6 || at >= c.start + c.len - 1e-6) {
-      HX.toast('Put the playhead inside ' + c.name + ' to split it (click the clip where you want the cut)');
+      HX.toast('Click inside ' + c.name + ' where you want to split it, then press ⌘E');
       return false;
     }
     HX.commit('Split ' + c.name + ' at ' + HX.bbtStr(at), [{ trackId: f.track.id, param: 'regionSplit', key: c.id, before: Object.assign({}, c), after: at }]);
@@ -3188,6 +3196,16 @@
     if (ph._tx !== tx) {
       ph._tx = tx;
       ph.style.transform = phTop.style.transform = tx;
+    }
+    if (insEl) {
+      const ib = S.ui && typeof S.ui.insertBeat === 'number' ? S.ui.insertBeat : null;
+      const ix = ib != null ? X(ib) : -1;
+      const ivis = ib != null && ix >= 0 && ix <= w;
+      if (insEl._vis !== ivis) { insEl._vis = ivis; insEl.style.visibility = ivis ? '' : 'hidden'; }
+      if (ivis) {
+        const itx = 'translateX(' + ix.toFixed(2) + 'px)';
+        if (insEl._tx !== itx) { insEl._tx = itx; insEl.style.transform = itx; }
+      }
     }
     // header meters
     for (let i = 0; i < meterJobs.length; i++) {

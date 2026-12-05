@@ -12,11 +12,12 @@
   const SCHEME_KEY = 'hx_scheme';
 
   const THEMES = [
-    { id: 'dark',     label: 'Studio Dark',   light: false },
-    { id: 'midnight', label: 'Deep Midnight', light: false },
-    { id: 'slate',    label: 'Cool Slate',    light: false },
-    { id: 'light',    label: 'Daylight',      light: true  },
-    { id: 'paper',    label: 'Warm Paper',    light: true  },
+    { id: 'dark',            label: 'Studio Dark',     light: false },
+    { id: 'session-classic', label: 'Session Classic', light: false },
+    { id: 'midnight',        label: 'Deep Midnight',   light: false },
+    { id: 'slate',           label: 'Cool Slate',      light: false },
+    { id: 'light',           label: 'Daylight',        light: true  },
+    { id: 'paper',           label: 'Warm Paper',      light: true  },
   ];
 
   const SCHEMES = [

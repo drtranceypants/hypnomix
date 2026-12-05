@@ -968,7 +968,7 @@
       ? cb.clips
       : [{ clip: cb.clip, sourceTrackId: cb.sourceTrackId, sourceClipId: cb.sourceClipId, offset: 0, trimLeft: 0, srcLen: cb.clip.len }];
     const ts = activeTimeSel();
-    const at = Math.max(0, atBeat != null ? atBeat : (ts ? ts.start : (S.transport && typeof S.transport.pos === 'number' ? S.transport.pos : (HX.pos ? HX.pos() : 0))));
+    const at = Math.max(0, atBeat != null ? atBeat : (ts ? ts.start : (S.ui && typeof S.ui.insertBeat === 'number' ? S.ui.insertBeat : (S.transport && typeof S.transport.pos === 'number' ? S.transport.pos : (HX.pos ? HX.pos() : 0)))));
     const multiTrack = new Set(entries.map((e) => e.sourceTrackId)).size > 1;
     const ops = [];
     const newIds = [];

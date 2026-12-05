@@ -4454,12 +4454,17 @@
       case e.altKey && (e.code === 'Minus' || e.code === 'NumpadSubtract'): e.preventDefault(); HX.setView('arrange'); HX.trackHeights(-1); break;
       case k === '+' || k === '=': HX.zoomBy(HX.tv.ZOOM_STEP); break;
       case k === '-' || k === '_': HX.zoomBy(1 / HX.tv.ZOOM_STEP); break;
-      case (k === 'a' || k === 'A') && !e.altKey && !e.shiftKey && S.ui.view === 'arrange' && !!(HX.auto && HX.auto.setMode): {
+      case (k === 'a' || k === 'A') && !e.altKey && (e.shiftKey || S.ui.view === 'arrange') && !!(HX.auto && HX.auto.setMode): {
         e.preventDefault();
         if (e.repeat) break;
+        if (e.shiftKey && S.ui.view !== 'arrange') {
+          HX.setView('arrange');
+          HX.auto.setMode(true);
+          break;
+        }
         const prevMode = !!HX.auto.mode;
         HX.auto.setMode(!prevMode);
-        latchStart('a', () => { if (HX.auto && !!HX.auto.mode !== prevMode) HX.auto.setMode(prevMode); });
+        if (!e.shiftKey) latchStart('a', () => { if (HX.auto && !!HX.auto.mode !== prevMode) HX.auto.setMode(prevMode); });
         break;
       }
       case (k === 'r' || k === 'R') && S.ui.bottom === 'clip' && S.ui.clipId: HX.reverseClip && HX.reverseClip(S.ui.clipId); break;

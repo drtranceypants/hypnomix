@@ -283,9 +283,9 @@
       m._mt = chans(r.master);
     }
   }
-  /* instant attack, crisp PPM-style release (~45 ms time constant); stereo peak hold 1.4 s, then falls */
+  /* instant attack, ultra-snappy release (16 ms time constant — avoids double-smoothing the engine's own falloff) */
   L.frameMeters = function (dt, now) {
-    const k = Math.min(1, dt / 0.045);
+    const k = Math.min(1, dt / 0.016);
     const tracks = HX.allTracks();
     for (let i = 0; i < tracks.length; i++) {
       const t = tracks[i];
