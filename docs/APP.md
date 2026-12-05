@@ -533,7 +533,7 @@ a second click or Enter while a jump is still going is ignored, so a double clic
 `Vocal + Beat`, `Electronic`, `Podcast`) and **Save as Default Template** (persisted in `localStorage` under
 `hx_default_template`). **Collect All** (`#btnCollectAll`) calls `POST /api/daw/collect-all` when live (returning a mock
 summary in Demo mode), which invokes `collect_all_and_save(session_dir)` to copy external audio and `.sf2`/`.sfz` files
-into `session_dir/externals/` without overwriting existing files that have different hashes, repoint relative XML paths,
+into `session_dir/externals/` without overwriting existing files that have different hashes, repoint relative XML paths and the SoundFont URIs inside LV2 `plugins/<id>/<state-dir>/state.ttl` files,
 and return `{copied, already_local, missing}`.
 
 **Zoom and track heights** (`daw/js/trackview.js`, used by `arrange.js`). The sums live in `trackview.js` so they
