@@ -25,6 +25,14 @@
     group_create: 40000, group_add: 40000, group_remove: 40000, group_delete: 40000,
     session_export_mix: 50000, stems_export: 50000, track_bounce: 50000, track_freeze: 50000,
   };
+  /* a rename went through: the name at the top shows it at once, not only after the session is opened again */
+  function renamed(args) {
+    const n = args && typeof args.newName === 'string' ? args.newName.trim() : '';
+    if (!n || !HX.S || !HX.S.session) return;
+    HX.S.session.name = n;
+    const el = typeof document !== 'undefined' && document.getElementById ? document.getElementById('sessionName') : null;
+    if (el) el.textContent = n;
+  }
 
   const mcp = (HX.mcp = {
     endpoint: viaProxy ? '/mcp' : DIRECT,
@@ -94,6 +102,7 @@
         if (!(opts && opts.quiet)) HX.log('mcp', name + ' ' + JSON.stringify(args || {}) + '  · ' + Math.round(performance.now() - t0) + ' ms');
         if (r && r.isError) throw new Error((r.content && r.content[0] && r.content[0].text) || 'tool error');
         if (!READS.test(name) && HX.markDirty) HX.markDirty();   // a change reached the engine: the session has unsaved edits (the app keeps the true count)
+        if (name === 'session_rename') renamed(args);
         if (r && r.structuredContent !== undefined) return r.structuredContent;
         const txt = r && r.content && r.content[0] && r.content[0].text;
         try { return JSON.parse(txt); } catch (e) { return txt; }

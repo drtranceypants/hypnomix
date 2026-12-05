@@ -220,6 +220,19 @@ var AbortController = function () { this.signal = {}; this.abort = function () {
 """)
         self.assertEqual(out.strip(), "new_name must not contain / or a backslash|Snapshot name is too long (300 bytes; the limit is 255)")
 
+    def test_a_rename_shows_the_new_name_at_once(self):
+        out = run_with(self.PRE, ["mcp.js"], r"""
+var el = { textContent: 'Demo Song' };
+var document = { getElementById: function (id) { return id === 'sessionName' ? el : null; } };
+HX.S.session = { name: 'Demo Song' };
+(async function () {
+  reply = { jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: '{"ok":true}' }] } };
+  await HX.mcp.call('session_rename', { newName: 'Mégamix N°7 x y ' });
+  print(HX.S.session.name + '|' + el.textContent);
+})();
+""")
+        self.assertEqual(out.strip(), "Mégamix N°7 x y|Mégamix N°7 x y")
+
     def test_save_as_and_templates_show_the_error_text(self):
         root = Path(DW.__file__).parent / "daw" / "js"
         self.assertIn("HX.toast('Not saved: ' + e.message, 5000)", (root / "app.js").read_text(encoding="utf-8"))

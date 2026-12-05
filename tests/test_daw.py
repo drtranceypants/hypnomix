@@ -987,18 +987,30 @@ class EveryToolIsAChangeOrARead(unittest.TestCase):
         warp_status warp_set_options
         plugin_editor_state plugin_editor_open plugin_editor_close
         plugin_scan_status plugin_blocklist plugin_rescan device_watch device_unwatch device_response
+        link_get_state region_fx_list region_fx_get_description
         engine_get_latency track_get_latency scene_list vca_list midi_capture_status plugin_inline_display macro_list rack_list
         plugin_get_files io_list_hardware track_get_io track_freeze_state midi_map_list
         transport_set_click midi_note_preview session_list_templates session_save_template
     """.split())
 
+    NEWER_ENGINE_READS = frozenset({"link_get_state"})     # reads of an engine newer than the recorded tool list
+
     def test_the_read_list_is_exactly_this(self):
         self.assertEqual(DW.READ_ONLY_TOOLS, self.EXPECTED_READS)
+
+    def test_reading_link_state_on_page_load_leaves_the_session_saved(self):
+        # the page reads Ableton Link's state (sync.js) every time it loads: a reload must not mark the session unsaved
+        for name in ("link_get_state", "link/get_state", "region_fx_list"):
+            self.assertEqual(DW._events({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name}}), [], name)
+        for name in ("link_set_enabled", "link_set_tempo", "link_set_start_stop_sync", "region_fx_add"):
+            self.assertEqual(DW._events({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name}}),
+                             [(1, "change")], name)
 
     def test_every_engine_tool_is_one_or_the_other(self):
         shape = json.loads((Path(__file__).parent / "data" / "engine_tools_shape.json").read_text(encoding="utf-8"))["tools"]
         names = [t["name"] for t in shape]
-        self.assertTrue(self.EXPECTED_READS <= {n.replace("/", "_") for n in names}, sorted(self.EXPECTED_READS - {n.replace("/", "_") for n in names}))
+        known = {n.replace("/", "_") for n in names}
+        self.assertTrue(self.EXPECTED_READS - self.NEWER_ENGINE_READS <= known, sorted(self.EXPECTED_READS - self.NEWER_ENGINE_READS - known))
         for name in ("transport_set_count_in", "midi_note_edit", "region_reverse", "region_slip", "session_save_as"):
             self.assertEqual(DW._events({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name}}),
                              [(1, "change")], name)                  # batch D's edits mark the session unsaved
@@ -1013,6 +1025,35 @@ class EveryToolIsAChangeOrARead(unittest.TestCase):
             self.assertNotIn(name, self.EXPECTED_READS)               # ...and they count as changes
         self.assertEqual(DW._events({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
                                      "params": {"name": "a_tool_from_next_year"}}), [(2, "change")])
+
+
+class SessionPathAndLog(unittest.TestCase):
+    """Restart reopens a session renamed with a space at either end; a repeated engine log line is folded."""
+    def _engine(self, info):
+        e = DW.Engine(binary="/nonexistent")
+        e.mode, e.state = "engine", "running"
+        e._read_tool = lambda u, name, args: info if name == "session_get_info" else {}
+        return e
+
+    def test_a_trailing_space_in_the_name_is_kept_in_the_path(self):
+        with tempfile.TemporaryDirectory() as td, mock.patch.object(DW, "remember") as rem:
+            folder = str(Path(td) / "Mix x y ")
+            e = self._engine({"sessionFolder": folder, "snapshotName": "Mix x y "})
+            e._sync_session("http://127.0.0.1:1/mcp")
+            self.assertEqual(e.session, str(Path(folder) / "Mix x y .ardour"))
+            rem.assert_called_once_with(e.session)
+
+    def test_a_repeated_log_line_is_folded_with_a_count(self):
+        e = DW.Engine(binary="/nonexistent")
+        e._say("start-up line")
+        e._say("could not create the libwebsockets context")
+        for _ in range(60):
+            e._say("SMF::end write with for export = 0")
+        e._say("next")
+        e._say("SMF::end write with for export = 0")
+        self.assertEqual(e.log, ["start-up line", "could not create the libwebsockets context",
+                                 "SMF::end write with for export = 0  (repeated 60 times)", "next",
+                                 "SMF::end write with for export = 0"])
 
 
 class Unsaved(unittest.TestCase):
