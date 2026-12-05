@@ -208,6 +208,18 @@ class FixtureNameTest(unittest.TestCase):
         self.assertEqual([x["vendor"] for x in others], ["iZtp"])
         self.assertTrue(others[0]["name"] and others[0]["name"] != "Klopfgeist")
 
+EQ_LAYOUT = 81                                             # the Channel EQ's layout id, read off the fixtures
+
+
+def eq_rec(bands, **kw):
+    """A Channel EQ insert from eight (on, freq, gain-or-slope, Q) bands, declaring the length a real one declares."""
+    vals = [v for b in bands for v in b]
+    return insert_params("Channel EQ", vals, EQ_LAYOUT, size=236, size_again=236, **kw)
+
+
+FLAT = [(0, 20.0, 2.0, 0.71), (1, 75.0, 0.0, 1.0), (1, 100.0, 0.0, 0.6), (1, 250.0, 0.0, 0.3),
+        (1, 1040.0, 0.0, 0.41), (1, 2500.0, 0.0, 0.2), (1, 7500.0, 0.0, 1.0), (0, 20000.0, 4.0, 0.71)]
+
 
 class ParamsTest(unittest.TestCase):
     """What a built-in plug-in's controls were set to: a plain f32 array at 0xc8, vouched for only when the record
@@ -279,6 +291,78 @@ class GainSettingsTest(unittest.TestCase):
                 gains = [x for xs in r.plugins().values() for x in xs if x["name"] == "Gain"]
                 self.assertEqual([x["params"][0] for x in gains], [want])
                 self.assertEqual(import_logic.carry_stock(gains[0])[0]["ports"]["Gain"], want)
+
+
+class ChannelEqSettingsTest(unittest.TestCase):
+    """Eight bands of four numbers. The outer two are a high-pass and a low-pass whose third number is a SLOPE."""
+
+    def carry(self, rec):
+        ident = import_logic.plugin_identity(rec)
+        return import_logic.carry_au(dict(ident, name=ident["name"],
+                                          params=import_logic.plugin_params(rec, ident["name"]), bypassed=False))
+
+    def test_a_middle_bands_frequency_gain_and_width_reach_the_stand_in(self):
+        bands = list(FLAT)
+        bands[4] = (1, 1040.0, 6.0, 0.41)                  # the band the A/B pair changed
+        got, _ = self.carry(eq_rec(bands))
+        self.assertEqual(got["uri"], "urn:ardour:a-eq")
+        self.assertEqual(got["ports"]["Frequency 3"], 1040.0)
+        self.assertEqual(got["ports"]["Gain 3"], 6.0)
+        self.assertEqual(got["ports"]["Filter 3"], 1)
+        self.assertIn("Bandwidth 3", got["ports"])
+
+    def test_the_outer_bands_third_number_is_a_slope_and_never_a_gain(self):
+        # Reading it as dB would invent a 12 or 24 dB boost nobody dialled in. The flat default proves which it is:
+        # every gain band reads 0.0 there while these two read 2 and 4.
+        bands = list(FLAT)
+        bands[0] = (1, 80.0, 2.0, 0.71)
+        bands[7] = (1, 16800.0, 4.0, 0.51)
+        got, _ = self.carry(eq_rec(bands))
+        self.assertEqual(got["ports"]["High Pass"], 1)
+        self.assertEqual(got["ports"]["High Pass Frequency"], 80.0)
+        self.assertEqual(got["ports"]["High Pass Slope"], 12.0)        # 2 x 6 dB/oct
+        self.assertEqual(got["ports"]["Low Pass Slope"], 24.0)         # 4 x 6 dB/oct
+        self.assertNotIn("Gain H ", got["ports"])
+        for k in got["ports"]:
+            self.assertNotEqual(got["ports"].get(k), 2.0, f"{k} looks like a slope read as a gain")
+
+    def test_the_flat_default_carries_every_gain_at_zero_and_both_cuts_off(self):
+        got, _ = self.carry(eq_rec(FLAT))
+        self.assertEqual(got["ports"]["High Pass"], 0)
+        self.assertEqual(got["ports"]["Low Pass"], 0)
+        self.assertEqual([got["ports"][f"Gain {n}"] for n in (1, 2, 3, 4)], [0.0, 0.0, 0.0, 0.0])
+        self.assertEqual([got["ports"]["Gain L"], got["ports"]["Gain H"]], [0.0, 0.0])
+
+    def test_a_band_logic_had_switched_off_stays_switched_off(self):
+        bands = list(FLAT)
+        bands[2] = (0, 100.0, 5.0, 0.6)
+        got, _ = self.carry(eq_rec(bands))
+        self.assertEqual(got["ports"]["Filter 1"], 0)
+        self.assertNotIn("Gain 1", got["ports"])           # nothing carried from a band that was not in the sound
+
+    def test_too_few_numbers_to_be_eight_bands_falls_back_to_defaults_switched_off(self):
+        got, note = self.carry(eq_rec(FLAT[:3]))
+        self.assertEqual(got["ports"], {})
+        self.assertFalse(got["active"])
+        self.assertIn("switched off", note)
+
+    @need_fixtures
+    def test_the_real_package_reads_back_the_band_logic_displayed(self):
+        # The chaneq pair differs by one change: the 1040 Hz band's gain, which Logic showed as `+6.0 dB`.
+        r = import_logic.Reader(FIXTURES / "chaneq-B.logicx")
+        eqs = [x for xs in r.plugins().values() for x in xs if x["name"] == "Channel EQ"]
+        ports = import_logic.carry_stock(eqs[0])[0]["ports"]
+        self.assertEqual((ports["Frequency 3"], ports["Gain 3"]), (1040.0, 6.0))
+        self.assertEqual(ports["High Pass"], 0)            # Logic had the cuts off in that project
+
+    @need_fixtures
+    def test_the_oversized_channel_eq_records_are_left_alone(self):
+        # One 10.6.2 package holds Channel EQ records whose second copy of the payload length is 0. Those are the
+        # ones that used to read as denormal rubbish, and they must not reach the session as settings.
+        r = import_logic.Reader(FIXTURES / "chaneq-B.logicx")
+        for x in (x for xs in r.plugins().values() for x in xs):
+            if x["params"] is not None:
+                self.assertTrue(all(abs(v) < 1e6 for v in x["params"][:32]), x["name"])
 
 
 if __name__ == "__main__":

@@ -780,6 +780,7 @@ BYPASS_AT = 0x70
 # floats mean nothing at these offsets. Add a row only with a value confirmed against Logic's own display.
 STOCK_LAYOUTS = {
     "Gain": {(40, 64)},
+    "Channel EQ": {(81, 236), (81, 240)},   # 10.6.2 carries one control fewer than 13.0; the bands do not move
 }
 
 
@@ -816,10 +817,60 @@ def _gain_ports(p, notes):
             "Phase Invert L": 0, "Phase Invert R": 0, "DC Filter": 0, "Mute": 0, "Balance": 0.0, "Enable": 1}
 
 
+# Logic's Channel EQ is eight bands of four numbers each, from 0xc8: (on, frequency, gain or slope, Q). The two
+# outer bands are a high-pass and a low-pass and their third number is a SLOPE, not a gain -- which the chaneq A/B
+# pair proves rather than suggests. In that pair every band but one sits at Logic's flat default, and every gain
+# band reads exactly 0.0 there while the outer two read 2 and 4. The one band that was changed, the 1040 Hz band,
+# reads 6.0 and Logic displayed `+6.0 dB` at `1040 Hz`. So: bands 2 to 7 carry a gain, bands 1 and 8 carry a slope
+# as a multiple of 6 dB/oct. Reading the outer bands' number as dB would invent a 12 or 24 dB boost nobody dialled.
+#
+# The fit onto ACE EQ is nearly one for one: Logic's low shelf is its Filter L, Logic's four middle bands are its
+# Filter 1 to 4, Logic's high shelf is its Filter H, and the outer two are its own High Pass and Low Pass.
+EQ_BANDS = 8
+EQ_FIELDS = 4
+
+
+def _eq_ports(p, notes):
+    """Logic's Channel EQ -> ACE EQ's controls. A band Logic had switched off is left switched off here."""
+    from hypnomix.project import als_devices as AD
+    if len(p) < EQ_BANDS * EQ_FIELDS:
+        return None
+    bands = [tuple(p[i * EQ_FIELDS:(i + 1) * EQ_FIELDS]) for i in range(EQ_BANDS)]
+    # Logic's master gain has not been found in this array, so it is left alone rather than guessed at.
+    v = {"Master Gain": 0.0, "Enable": 1}
+    for word, (on, freq, order, _q) in (("High Pass", bands[0]), ("Low Pass", bands[7])):
+        v[word] = 1 if on else 0
+        if on:
+            v[f"{word} Frequency"] = round(_in_range(freq, 10.0, 20000.0, f"Channel EQ {word.lower()}",
+                                                     notes, "{:.0f} Hz"), 4)
+            v[f"{word} Slope"] = _in_range(6.0 * order, 12.0, 48.0, f"Channel EQ {word.lower()} slope",
+                                           notes, "{:.0f} dB/oct")
+    for key, (on, freq, gain, q) in (("L", bands[1]), ("H", bands[6])):
+        v[f"Filter {key}"] = 1 if on else 0
+        if on:
+            v[f"Frequency {key}"] = round(_in_range(freq, 20.0, 20000.0, f"Channel EQ shelf {key}",
+                                                    notes, "{:.0f} Hz"), 4)
+            v[f"Gain {key}"] = round(_in_range(gain, -20.0, 20.0, f"Channel EQ shelf {key} gain",
+                                               notes, "{:+.1f} dB"), 4)
+    for n, (on, freq, gain, q) in enumerate(bands[2:6], 1):
+        v[f"Filter {n}"] = 1 if on else 0
+        if on:
+            v[f"Frequency {n}"] = round(_in_range(freq, 20.0, 20000.0, f"Channel EQ band {n}",
+                                                  notes, "{:.0f} Hz"), 4)
+            v[f"Gain {n}"] = round(_in_range(gain, -20.0, 20.0, f"Channel EQ band {n} gain",
+                                             notes, "{:+.1f} dB"), 4)
+            v[f"Bandwidth {n}"] = round(_in_range(AD.q_to_octaves(q), 0.1, 4.0,
+                                                  f"Channel EQ band {n} width (Q {q:.2f})",
+                                                  notes, "{:.2f} octaves"), 4)
+    notes.append("Channel EQ: the shelves' Q and the plug-in's own output gain are not carried")
+    return v
+
+
 # How to turn a built-in plug-in's float array into the stand-in's controls. A plug-in with no entry here still gets
 # the right kind of plug-in in the right slot, switched off at its defaults -- just as every stand-in used to.
 STOCK_PORTS = {
     "Gain": _gain_ports,
+    "Channel EQ": _eq_ports,
 }
 
 
@@ -857,12 +908,12 @@ def carry_stock(x):
         return f"{name} (a Logic plug-in with no stand-in here)", None
     uri, label = hit
     params, to_ports = x.get("params"), STOCK_PORTS.get(name)
-    if not params or to_ports is None:
+    notes = []
+    ports = to_ports(params, notes) if params and to_ports is not None else None
+    if ports is None:                                       # no settings to carry, or fewer than the mapper needs
         return (dict(uri=uri, name=label, ports={}, active=False),
                 f"{name}: {label} stands in for it, switched off and at its defaults -- Logic's own settings for a "
                 f"built-in plug-in are not read from this package")
-    notes = []
-    ports = to_ports(params, notes)
     # Logic had it bypassed, so it stays bypassed: its settings are carried, but it is not switched on. The bypass
     # byte was measured on a third-party AU, so for a built-in plug-in it is an inference -- and one that can only
     # make this more cautious, since reading it wrongly leaves the plug-in off, which is where stand-ins used to
