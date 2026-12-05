@@ -14,10 +14,17 @@
     if (!sess) return sess;
     const pal = HX.RAINBOW_PALETTE;
     const tracks = Array.isArray(sess.tracks) ? sess.tracks : [];
+    if (!tracks.length || !pal || !pal.length) return sess;
     let ci = 0;
     tracks.forEach((t) => {
-      if (!t || t.isMaster || t.isReturn || t.kind === 'bus') return;
+      if (!t || t.isMaster || t.isReturn || t.kind === 'bus' || t.isGroup) return;
       t.color = pal[ci++ % pal.length];
+    });
+    /* a group bus takes its first track's colour (the track right under it), so grouping never shifts the others' */
+    tracks.forEach((t, i) => {
+      if (!t || !t.isGroup) return;
+      const next = tracks.slice(i + 1).find((x) => x && !x.isGroup && !x.isMaster && !x.isReturn);
+      if (next && next.color) t.color = next.color;
     });
     return sess;
   };
@@ -2389,7 +2396,7 @@
   }
 
   /* ── shared Ableton-style right-click context menu (used by Arrange, Session, Mixer & Devices) ── */
-  HX.STUDIO_COLORS = ['#d9967a', '#d4a373', '#c8b37c', '#93b39a', '#8eaab8', '#a9a0c4', '#b098f0', '#c88c9e', '#88a69e', '#9aa3ad'];
+  HX.STUDIO_COLORS = HX.RAINBOW_PALETTE;               // the colour menus offer the same wheel the tracks are coloured from
   let activeCtxMenu = null;
   HX.closeContextMenu = function () {
     if (!activeCtxMenu) return;

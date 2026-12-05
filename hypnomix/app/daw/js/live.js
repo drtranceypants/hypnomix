@@ -600,6 +600,10 @@
   function rememberColour(id, c) {
     try { const k = colourKey(); const m = JSON.parse(localStorage.getItem(k) || '{}'); m[id] = c; localStorage.setItem(k, JSON.stringify(m)); } catch (e) {}
   }
+  /* a colour the person picked for this track (Group's bus colour follows its first track only when there is none) */
+  L.rememberedColour = (id) => {
+    try { return JSON.parse(localStorage.getItem(colourKey()) || '{}')[id] || null; } catch (e) { return null; }
+  };
   function applyColours() {
     if (!S.session) return;
     const prev = new Map(HX.allTracks().map((t) => [t.id, t.color]));

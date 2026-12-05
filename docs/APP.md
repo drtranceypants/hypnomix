@@ -421,7 +421,11 @@ Drawing stops while the tab is hidden, and when stopped or on an engine without 
 Transport: play, stop, locate, loop (the range is set from the view first: `transport_loop_location_samples`; `⌘L` sets the loop range to the selected clip and switches looping on with `transport_loop_toggle` only if it was off) and
 record, with the loop range read from the session's markers. `⌘R` renames the selected track inline via `track_rename`. The shortcut help overlay (`?` or the **?** button) is built from one table in `daw/js/shortcuts.js` (`HX.SHORTCUTS`), grouped into Transport, Editing, Views, Browser, Assistant, Session, Piano roll, Automation, Clip envelope, Warp markers, History and Review; `Esc` closes it and restores focus. Its **Keymap preset** selector (`#keymapSel`, backed by `HX.keymaps`, `HX.getKeymap()`, `HX.setKeymap(id)` and persisted in `localStorage` under `hx_keymap`) switches between seven DAW keymaps — Ableton Live (default), Logic-style, PT-style, FL-style, REAPER, Steinberg-style and S1-style — dynamically updating both the overlay table and live keyboard dispatch. The time signature and track colours come from the
 saved session file (`POST /api/daw/meta`, `hypnomix/app/daw_meta.py`), since no MCP tool reports them; a colour set
-since the last save is remembered by the browser for that session.
+since the last save is remembered by the browser for that session. Tracks are first coloured from one 12-colour
+rainbow wheel (`HX.applyRainbowTrackColors`, the same copy in `daw/js/mock.js`, `store.js` and `app.js`): the tracks
+step through it in order, returns and plain buses keep their colour, and a group bus wears its first track's colour
+(it is not counted, so grouping never shifts the other tracks' colours; one you picked for the bus wins). The colour
+menus (`HX.STUDIO_COLORS`) offer the same wheel.
 
 **Plug-in panels and descriptions** (`hypnomix/app/daw_plugins.py`, `POST /api/daw/plugins {}` →
 `{what: {pluginId: {what, from}}, meta: {uniqueId: {by, klass, inline, params, presets}}}`). The engine's

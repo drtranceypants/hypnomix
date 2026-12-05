@@ -98,6 +98,7 @@
             s.tracks = s.tracks.filter((t) => t === b || !memberIds.has(t.id));
             const newBIdx = s.tracks.indexOf(b);
             if (newBIdx >= 0) s.tracks.splice(newBIdx + 1, 0, ...membersInOrder);
+            if (membersInOrder[0].color && !(HX.liveEngine && HX.liveEngine.rememberedColour && HX.liveEngine.rememberedColour(b.id))) b.color = membersInOrder[0].color;   // as applyRainbowTrackColors does
           }
         }
       }

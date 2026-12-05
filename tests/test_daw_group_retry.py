@@ -163,6 +163,7 @@ var groups = [];
 var opts = {};
 HX.S.session.returns.push(trk('bus1', 'Grp'));
 HX.S.session.returns[1].kind = 'bus';
+HX.S.session.returns[1].color = '#123456'; HX.S.session.tracks[0].color = '#e05a54';
 HX.mcp.connected = true;
 HX.mcp.has = function () { return true; };
 HX.liveEngine = HX.liveEngine || {};
@@ -176,13 +177,14 @@ HX.mcp.call = function (name, args, o) {
   return Promise.resolve({ group: groups[0] });
 };
 HX.groups.create(['a', 'c']).then(function () {
-  print(JSON.stringify({ order: HX.S.session.tracks.map(function (t) { return t.id; }), calls: calls, opts: opts }));
+  print(JSON.stringify({ order: HX.S.session.tracks.map(function (t) { return t.id; }), calls: calls, opts: opts, busColor: HX.track('bus1').color }));
 });
 """, self.FILES)
         self.assertEqual(r["order"], ["bus1", "a", "c", "b", "d"])
         self.assertIsNone(r["opts"]["group_create"])           # SLOW_MS (40 s) applies: never a shorter wait
         self.assertEqual(r["opts"]["group_list"]["timeoutMs"], 15000)
         self.assertIn("read:group_list", r["calls"])            # read again at once after the group is made
+        self.assertEqual(r["busColor"], "#e05a54")              # the bus wears its first track's colour
 
 
 if __name__ == "__main__":
