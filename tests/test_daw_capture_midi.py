@@ -274,6 +274,50 @@ console.log(JSON.stringify({
         self.assertIsNone(out["audioRes"])
         self.assertEqual(out["audioClips"], 0)
 
+    def test_capture_midi_makes_a_real_engine_region(self):
+        # QA v1.0.3: the op had no engine call, so the next region re-read (right after the commit) wiped the clip
+        out = _run_node(BASE_JS + """
+(async () => {
+  const K = HX.midiKbd;
+  K._setNowFn(() => 50000);
+  K.setEnabled(true);
+  K.noteOn('a', { now: 50000 });
+  K.noteOff('a', { now: 50500 });
+  K.noteOn('d', { now: 50500 });
+  K.noteOff('d', { now: 51000 });
+  HX.S.session.sampleRate = 48000;
+  const midiTrack = HX.track('t-midi');
+  midiTrack.real = true;
+  const calls = [];
+  HX.mcp.call = (tool, args) => { calls.push({ tool, args }); return Promise.resolve({ createdRegion: true, region: { regionId: '9001' } }); };
+  const clip = await HX.captureMidi.capture({ now: 51500 });
+  const op = HX.S.history[0].ops[0];
+  const h = HX.opHandlers.midiClipCapture;
+  const desc = h.call(op, op.after);
+  await h.send(op, op.after);
+  // a demo (mock) track is never sent
+  const before = calls.length;
+  midiTrack.real = false;
+  await h.send(op, op.after);
+  console.log(JSON.stringify({
+    undo: h.undo, desc, calls, clipId: HX.S.ui.clipId, mockSent: calls.length - before, clipStart: clip.start,
+    undoSends: h.call(op, op.before),
+  }));
+})();
+""")
+        self.assertEqual(out["undo"], ["import midi json", "add midi region"])   # the engine's own steps, last first (session_undo checks them)
+        self.assertEqual(len(out["calls"]), 1)
+        c = out["calls"][0]
+        self.assertEqual(c["tool"], "midi_note_import_json_to_new_region_samples")
+        self.assertEqual(c["args"]["trackId"], "t-midi")
+        self.assertEqual(c["args"]["startSample"], 8 * 24000)          # beat 8 at 120 bpm, 48 kHz
+        self.assertEqual(c["args"]["endSample"], (8 + 4) * 24000)
+        self.assertEqual([e["n"] for e in c["args"]["midi"]["midi_events"]], [48, 52])
+        self.assertEqual(out["desc"]["tool"], c["tool"])
+        self.assertEqual(out["clipId"], "9001")                        # the engine's region stays selected
+        self.assertEqual(out["mockSent"], 0)
+        self.assertIsNone(out["undoSends"])
+
     def test_capture_midi_never_mentions_hx_state(self):
         src = (ROOT / "js/capture_midi.js").read_text(encoding="utf-8")
         self.assertNotIn("HX.state", src)

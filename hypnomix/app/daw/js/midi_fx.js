@@ -424,8 +424,20 @@
   const H = (HX.opHandlers = HX.opHandlers || {});
   const findC = (id) => { const f = HX.findClip && HX.findClip(id); return f ? f.clip : null; };
 
+  /* the printed notes replace the region's notes in the engine with one midi_note_edit (delete + add in one engine
+     undo step, "edit midi notes"); the view then reads the region back, so the print survives every reload */
+  const noteEdit = (ids, notes) => ids.map((id) => ({ noteId: Number(id), delete: true })).concat((notes || []).map((n) => ({
+    add: true,
+    note: Math.max(0, Math.min(127, Math.round(n.pitch))),
+    startBeats: Math.max(0, Number(n.t) || 0),
+    lengthBeats: Math.max(1 / 64, Number(n.len) || 0.25),
+    velocity: Math.max(1, Math.min(127, Math.round(n.vel != null ? n.vel : 100))),
+    channel: typeof n.channel === 'number' ? Math.max(1, Math.min(16, Math.round(n.channel))) : 1,
+  })));
+  const engineIds = (notes) => (notes || []).map((n) => n.noteId).filter((id) => id != null && /^\d+$/.test(String(id)));
+
   H.midiFxPrint = {
-    undo: 'print midi fx',
+    undo: 'edit midi notes',
     get: (op) => {
       const c = findC(op.key);
       return c ? { notes: cloneNotes(c.notes || []) } : null;
@@ -437,6 +449,23 @@
       if (HX.arrange) HX.arrange.dirty = true;
       if (HX.emit) HX.emit('midiNotes', c.id);
     },
+    call: (op, v) => (v ? { tool: 'midi_note_edit', args: { regionId: op.key, edits: noteEdit(engineIds(op.before && op.before.notes), v.notes) } } : null),
+    async send(op, v) {
+      if (!v) return null;
+      const d = H.midiFxPrint.call(op, v);
+      if (!HX.mcp || !HX.mcp.connected) { if (HX.log) HX.log('mock', d.tool + ' ' + JSON.stringify(d.args)); return null; }
+      const c = findC(op.key);
+      if (!c || !c.real) { if (HX.log) HX.log('err', d.tool + ' skipped: mock clip'); return null; }
+      /* only the notes the print read (op.before) are replaced: a note the view never showed is never deleted */
+      const r = await HX.mcp.call('midi_note_edit', { regionId: op.key, edits: noteEdit(engineIds(op.before && op.before.notes), v.notes) });
+      if (HX.loadClipNotes) await HX.loadClipNotes(c);
+      return r;
+    },
+    done: async (op) => {
+      const c = findC(op.key);
+      if (c && c.real && HX.loadClipNotes) await HX.loadClipNotes(c);
+    },
+    tracks: (op) => [op.trackId],
   };
 
   function resolveTargetClip(track, clip) {
@@ -458,6 +487,10 @@
     const active = getTrackChain(track).filter((f) => f && f.enabled !== false);
     if (!active.length) return null;
     const beforeNotes = cloneNotes(target.notes || []);
+    if (!beforeNotes.length) {   // nothing to print (or the region's notes are still being read)
+      if (HX.toast) HX.toast(target.real && !target.notesLoaded ? 'The clip\'s notes are still loading; try again in a moment' : 'The clip has no notes to print', 2600);
+      return null;
+    }
     const afterNotes = processNoteChain(beforeNotes, active, opts);
     const label = 'Print MIDI FX (' + active.map((f) => f.name).join(' → ') + ') to ' + (target.name || target.id);
     const op = {

@@ -768,8 +768,19 @@
     },
     tracks: (op) => [op.trackId],
   };
+  /* the copies a Loop made (region_copy_to_sample at start + baseLen × i): Unloop removes them again */
+  async function loopCopyIds(op, prev) {
+    const rg = await HX.mcp.trackRegions(op.trackId);
+    const tol = Math.max(2, Math.round(spb() / 64));
+    const want = [];
+    for (let i = 1; i < (prev.repeats || 1); i++) want.push(b2s((prev.start || 0) + (prev.baseLen || 0) * i));
+    return ((rg && rg.regions) || []).filter((g) => g.regionId !== op.key && want.some((w) => Math.abs(Number(g.startSample) - w) <= tol)).map((g) => g.regionId);
+  }
   H.regionLoop = {
-    undo: 'copy region',
+    /* one engine step per copy made (Loop) or removed (Unloop) */
+    undo: (op, v) => (v && v.loop
+      ? Array(Math.max(1, Math.round(v.repeats || 2) - 1)).fill('copy region')
+      : Array(Math.max(1, Math.round((op.before && op.before.repeats) || 2) - 1)).fill('remove region')),
     /* before/after = { loop, baseLen, repeats, len, start } */
     get: (op) => {
       const c = findC(op.key);
@@ -786,10 +797,20 @@
       if (HX.arrange) HX.arrange.dirty = true;
     },
     call: (op, v) => {
+      if (v && !v.loop && op.before && op.before.loop) return { tool: 'region_remove', args: { regionId: op.key, trackId: op.trackId } };
       if (!v || !v.loop || !(v.repeats > 1)) return null;
       return { tool: 'region_copy_to_sample', args: { regionId: op.key, sample: b2s((v.start || 0) + (v.baseLen || 0)), trackId: op.trackId } };
     },
     async send(op, v) {
+      const prev = op.before;
+      if (v && !v.loop && prev && prev.loop && prev.repeats > 1) {   // Unloop: the copies go again
+        if (!HX.mcp.connected) { HX.log('mock', 'region_remove ×' + (prev.repeats - 1) + ' ' + JSON.stringify({ regionId: op.key, trackId: op.trackId })); return null; }
+        const c0 = findC(op.key);
+        if (c0 && !c0.real) { HX.log('err', 'region_remove skipped: mock clip'); return null; }
+        let last = null;
+        for (const id of await loopCopyIds(op, prev)) last = await HX.mcp.call('region_remove', { region_id: id });
+        return last;
+      }
       if (!v || !v.loop || !(v.repeats > 1)) return null;
       const c = findC(op.key);
       if (!HX.mcp.connected) {
@@ -1335,18 +1356,23 @@
     let done = 0, bad = null;
     for (const o of seq) {
       const h = H[o.param];
-      const want = typeof h.undo === 'function' ? h.undo(o, o.after) : h.undo;
-      let r;
-      try { r = await HX.mcp.call(tool, { count: 1 }); } catch (e) { bad = e.message; break; }
-      const moved = dir === 'undo' ? r.undoDepthAfter < r.undoDepthBefore : r.redoDepthAfter < r.redoDepthBefore;
-      const name = dir === 'undo' ? r.nextRedo : r.nextUndo;
-      if (!moved) { bad = 'the engine has nothing to ' + (dir === 'undo' ? 'undo' : 'redo'); break; }
-      if (want && String(name).toLowerCase() !== want) {
-        await HX.mcp.call(back, { count: 1 }).catch(() => {});
-        bad = 'the engine’s last step is “' + name + '”, not this edit';
-        break;
+      /* an op the engine keeps as several steps names them all, last step first (e.g. a new region and its notes) */
+      const w = typeof h.undo === 'function' ? h.undo(o, o.after) : h.undo;
+      const names = Array.isArray(w) ? (dir === 'undo' ? w : [...w].reverse()) : [w];
+      for (const want of names) {
+        let r;
+        try { r = await HX.mcp.call(tool, { count: 1 }); } catch (e) { bad = e.message; break; }
+        const moved = dir === 'undo' ? r.undoDepthAfter < r.undoDepthBefore : r.redoDepthAfter < r.redoDepthBefore;
+        const name = dir === 'undo' ? r.nextRedo : r.nextUndo;
+        if (!moved) { bad = 'the engine has nothing to ' + (dir === 'undo' ? 'undo' : 'redo'); break; }
+        if (want && String(name).toLowerCase() !== want) {
+          await HX.mcp.call(back, { count: 1 }).catch(() => {});
+          bad = 'the engine’s last step is “' + name + '”, not this edit';
+          break;
+        }
+        done++;
       }
-      done++;
+      if (bad) break;
     }
     if (bad && done) await HX.mcp.call(back, { count: done }).catch(() => {});
     /* an older engine does not report fades: the view puts the undone (or redone) lengths back itself

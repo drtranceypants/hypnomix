@@ -203,6 +203,63 @@ class TestClipCopyCutPasteAndLoop(unittest.TestCase):
         self.assertEqual(out["calls"][0]["args"]["sample"], 288000)
         self.assertEqual(out["calls"][1]["args"]["sample"], 480000)
 
+    def test_unloop_removes_the_engine_copies_the_loop_made(self):
+        # QA v1.0.3: Unloop sent nothing, so the copies Loop x3 made stayed in the engine
+        out = run_js(r"""
+        HX.mcp.connected = true;
+        HX.setClipLoop('r1', true, 3);
+        await new Promise((r) => setTimeout(r, 10));
+        calls.length = 0;
+        // the engine's regions after the loop: r1 at beat 4, its copies at beats 12 and 20, another clip at beat 40
+        HX.mcp.trackRegions = async function (id) {
+          calls.push({ tool: 'track_get_regions', args: { id: id } });
+          return { regions: [
+            { regionId: 'r1', startSample: 96000 }, { regionId: 'c1', startSample: 288000 },
+            { regionId: 'c2', startSample: 480000 }, { regionId: 'other', startSample: 960000 },
+          ] };
+        };
+        HX.setClipLoop('r1', false);
+        await new Promise((r) => setTimeout(r, 10));
+        var c = tAudio1.clips[0];
+        var undoName = HX.opHandlers.regionLoop.undo(commits[commits.length - 1].ops[0], commits[commits.length - 1].ops[0].after);
+        console.log(JSON.stringify({ calls, loop: c.loop, len: c.len, undoName }));
+        """)
+        self.assertFalse(out["loop"])
+        self.assertEqual(out["len"], 8)
+        removed = [c["args"]["region_id"] for c in out["calls"] if c["tool"] == "region_remove"]
+        self.assertEqual(removed, ["c1", "c2"])
+        self.assertEqual(out["undoName"], ["remove region", "remove region"])   # one engine step per removed copy
+
+    def test_engine_undo_takes_every_step_an_op_names(self):
+        # a Loop x3 is two engine steps ("copy region" twice), a captured clip two ("add midi region" + "import midi json"):
+        # one history entry undoes and redoes all of them, and a wrong step name puts back the ones already taken
+        out = run_js(r"""
+        HX.mcp.connected = true;
+        HX.refreshRegions = async function () {};
+        var stack = ['add midi region', 'import midi json'], redo = [];
+        HX.mcp.call = async function (tool, args) {
+          calls.push({ tool: tool, args: args });
+          if (tool === 'session_undo') { var n = stack.pop(); redo.push(n); return { undoDepthBefore: stack.length + 1, undoDepthAfter: stack.length, nextRedo: n }; }
+          if (tool === 'session_redo') { var m = redo.pop(); stack.push(m); return { redoDepthBefore: redo.length + 1, redoDepthAfter: redo.length, nextUndo: m }; }
+          return {};
+        };
+        HX.opHandlers.capTest = { undo: ['import midi json', 'add midi region'] };
+        var entry = { label: 'Capture', ops: [{ trackId: 't3', param: 'capTest', key: 'x', before: null, after: {} }] };
+        var u = await HX.engineUndo(entry, 'undo');
+        var afterUndo = stack.slice();
+        var r = await HX.engineUndo(entry, 'redo');
+        var afterRedo = stack.slice();
+        stack = ['copy region', 'import midi json']; redo = [];
+        var bad = await HX.engineUndo(entry, 'undo');
+        console.log(JSON.stringify({ u: u, r: r, afterUndo: afterUndo, afterRedo: afterRedo, bad: bad, afterBad: stack }));
+        """)
+        self.assertTrue(out["u"])
+        self.assertEqual(out["afterUndo"], [])
+        self.assertTrue(out["r"])
+        self.assertEqual(out["afterRedo"], ["add midi region", "import midi json"])
+        self.assertFalse(out["bad"])
+        self.assertEqual(out["afterBad"], ["copy region", "import midi json"])   # nothing left half undone
+
     def test_ui_shortcuts_and_docs_wired(self):
         arrange = (DAW / "js" / "arrange.js").read_text(encoding="utf-8")
         devices = (DAW / "js" / "devices.js").read_text(encoding="utf-8")

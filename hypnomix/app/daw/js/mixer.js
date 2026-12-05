@@ -199,6 +199,10 @@
   HX.toggleFreeze = function (t) {
     if (!t || t.isMaster || t.isReturn) return;
     const next = !t.frozen;
+    if (next && t.kind === 'midi') {   // the engine freezes audio tracks only: a MIDI track is bounced to audio instead
+      if (HX.toast) HX.toast('Only audio tracks can be frozen. Use Bounce Track in Place to turn ' + t.name + ' into audio.', 4200);
+      return;
+    }
     return HX.edit({ trackId: t.id, param: 'frozen' }, next, (next ? 'Freeze ' : 'Unfreeze ') + t.name);
   };
 

@@ -162,6 +162,18 @@ class TimeoutTable(unittest.TestCase):
         for n in ("tracks_list", "track_get_info", "session_list_snapshots", "track_remove_send", "track_freeze_state"):
             self.assertEqual(self.t(n), DW.RPC_TIMEOUT, n)
 
+    def test_the_page_waits_longer_than_the_proxy_on_every_slow_tool(self):
+        # a 9 s track_bounce used to fail at the page's 4 s default while the engine still wrote the file
+        import re
+        js = (Path(DW.ROOT) / "js" / "mcp.js").read_text(encoding="utf-8")
+        table = js[js.index("const SLOW_MS = {"):]
+        table = table[:table.index("};")]
+        page = {k: int(v) / 1000 for k, v in re.findall(r"(\w+): (\d+)", table)}
+        for name, proxy in DW.SLOW_TOOLS.items():
+            self.assertIn(name, page, name)
+            self.assertGreater(page[name], proxy, name)
+        self.assertIn("(opts && opts.timeoutMs) || SLOW_MS[name]", js)
+
     def test_a_batch_takes_its_slowest_member(self):
         raw = json.dumps([{"params": {"name": "tracks_list"}}, {"params": {"name": "track_remove"}}]).encode()
         self.assertEqual(DW.rpc_timeout(raw), 35.0)
