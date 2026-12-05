@@ -3589,7 +3589,7 @@ button { cursor: default; }
 .rv-fx-groupbar { padding-top: 2px; border-top: 1px solid var(--line); }
 
 /* ───────────── status ───────────── */
-footer.status, .status { display: flex; align-items: center; gap: var(--s3); padding: 0 12px 0 0 !important; font-size: calc(11.5px * min(var(--ui-scale), 1.38)); color: var(--tx2); min-width: 0; min-height: 30px; overflow: hidden; }
+footer.status, .status { display: flex; align-items: center; gap: var(--s3); padding: 0 12px 0 0 !important; font-size: calc(11.5px * min(var(--ui-scale), 1.38)); color: var(--tx2); min-width: 0; min-height: 30px; overflow: hidden; position: relative; } /* relative: the status bar's screen-reader-only labels (position: absolute) are clipped here instead of widening the page on narrow windows */
 .status .panel-toggles { order: 0; flex: 0 0 auto; }
 .status .info { display: none !important; }
 .status .mon-ctls { order: 2; margin-left: auto; flex: 0 0 auto; }
@@ -3741,6 +3741,7 @@ footer.status, .status { display: flex; align-items: center; gap: var(--s3); pad
   .topbar .views, .topbar .transport, .topbar .top-right { margin-left: 0; margin-right: 0; max-width: 100%; flex-wrap: wrap; }
   .assistant { max-height: 32px; overflow: hidden; }
   .assistant:focus-within { max-height: 42vh; }
+  .main { min-width: 0; }   /* the 360 px desktop floor would push a 320 px phone page sideways; the view clips instead */
   .status { gap: var(--s3); overflow: hidden; }
 }
 
@@ -4846,6 +4847,10 @@ html .app[data-view="review"].as-bottom-dock.as-solo-compact .assistant.as-compa
   order: 2;
   flex: none;
   margin-left: 0;
+}
+/* phone width: the message box gives up its 180 px floor so the bar fits instead of widening the page */
+@media (max-width: 600px) {
+  html .app[data-view="review"].as-bottom-dock.as-solo-compact .assistant.as-compact-bar .as-input { min-width: 0; }
 }
 .as-working-pill {
   font: 600 10.5px/1.2 var(--mono);
