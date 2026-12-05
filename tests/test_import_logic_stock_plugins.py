@@ -91,9 +91,17 @@ class CarryTest(unittest.TestCase):
         self.assertEqual(self.carry(import_logic.METRONOME), (None, None))
 
     def test_a_logic_effect_with_no_stand_in_stays_a_name(self):
-        got, note = self.carry("Exciter")
-        self.assertEqual(got, "Exciter (a Logic plug-in with no stand-in here)")
+        # SubBass synthesises an octave below what it is fed. Nothing here does that, and standing something else
+        # in would invent a sound the mix never had, so it keeps its name and the report says it was there.
+        got, note = self.carry("SubBass")
+        self.assertEqual(got, "SubBass (a Logic plug-in with no stand-in here)")
         self.assertIsNone(note)
+
+    def test_the_exciter_stands_in_as_the_saturator(self):
+        # Both make harmonics from the signal, so the chain keeps its shape. Like every stand-in it arrives off.
+        got, note = self.carry("Exciter")
+        self.assertEqual(got, dict(uri="urn:hypnomix:saturator", name="Hypnomix Saturator", ports={}, active=False))
+        self.assertIn("switched off", note)
 
     def test_a_third_party_instrument_that_is_missing_says_it_is_an_instrument(self):
         got, _ = import_logic.carry_au(dict(name="Equator2", stock=False, kind="aumu",
@@ -135,10 +143,10 @@ class SessionTest(unittest.TestCase):
         self.assertEqual([x for x in route if x.get("type") == "lv2"], [])
 
     def test_a_logic_effect_with_no_stand_in_is_named_in_the_report_not_put_in_the_chain(self):
-        root, report = self.build(insert("Exciter"))
+        root, report = self.build(insert("SubBass"))
         route = next(r for r in root.iter("Route") if r.get("name") == "Bass")
         self.assertEqual([x for x in route if x.get("type") == "lv2"], [])
-        self.assertIn("Exciter", report)
+        self.assertIn("SubBass", report)
 
     @need_fixtures
     def test_the_fixture_compressor_lands_as_an_inactive_ace_compressor_before_the_fader(self):

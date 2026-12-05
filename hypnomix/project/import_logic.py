@@ -771,6 +771,10 @@ STOCK_STAND_INS = {
     # "Space D" is Space Designer: its records hold the path of the .SDIR impulse response it loads. It is a
     # convolution reverb and the stand-in is not, so the stand-in is only the shape of the chain, nothing more.
     "Space D": ("urn:hypnomix:reverb", "HypnoMix Reverb"),
+    # Exciter adds harmonics above a crossover. The saturator is the same kind of thing -- it makes harmonics
+    # from the signal -- so it is the right shape of chain. It is not the same circuit, and like every other
+    # stand-in it arrives switched off at its defaults, so nothing is invented in the sound.
+    "Exciter": ("urn:hypnomix:saturator", "Hypnomix Saturator"),
     "Gain": ("urn:hypnomix:utility", "Hypnomix Utility"),
 }
 METRONOME = "Klopfgeist"
