@@ -43,7 +43,7 @@ class Work:
 
     def run(self, *extra):
         return subprocess.run([sys.executable, GEN, "--json", self.json, "--lua", self.lua, "--js", self.js, *extra],
-                              capture_output=True, text=True)
+                              capture_output=True, text=True, encoding="utf-8")
 
     def read(self, p):
         with open(p, encoding="utf-8") as f:
@@ -214,7 +214,7 @@ class GeneratorTests(unittest.TestCase):
 
     def test_the_committed_outputs_are_current(self):
         r = subprocess.run([sys.executable, GEN, "--js", os.path.join(ROOT, "hypnomix", "app", "daw", "js", "genre_data.js"),
-                            "--lua", self._lua_with_current_block()], capture_output=True, text=True)
+                            "--lua", self._lua_with_current_block()], capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(r.returncode, 0, r.stderr)
 
     def _lua_with_current_block(self):
@@ -241,7 +241,7 @@ class LuaParseTests(unittest.TestCase):
                     "  for _, p in ipairs(g.programs) do assert(p.bars > 0 and #p.lanes > 0)\n"
                     "    for _, l in ipairs(p.lanes) do assert(g.base[l.mod][l.key] ~= nil) end end end\n"
                     "print(n, np)\n")
-        r = subprocess.run([LUAJIT, probe], capture_output=True, text=True)
+        r = subprocess.run([LUAJIT, probe], capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(r.returncode, 0, r.stderr)
         n, np_ = map(int, r.stdout.split())
         self.assertEqual(n, len(load()["genres"]))
@@ -257,7 +257,7 @@ class JsParseTests(unittest.TestCase):
                   "vm.runInContext(fs.readFileSync(process.argv[1],'utf8'),sb);"
                   "const d=sb.HX.GENRE_DATA;console.log(JSON.stringify([d.length,d.every(g=>g.programs[0].name==='Static'),"
                   "d.every(g=>g.id&&g.name&&g.group&&g.blurb&&g.bus&&g.bpm.length===2)]));")
-        r = subprocess.run([NODE, "-e", script, w.js], capture_output=True, text=True)
+        r = subprocess.run([NODE, "-e", script, w.js], capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(r.returncode, 0, r.stderr)
         n, static_first, fields = json.loads(r.stdout)
         self.assertEqual(n, len(load()["genres"]))

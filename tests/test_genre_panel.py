@@ -49,7 +49,7 @@ class GenrePanelTests(unittest.TestCase):
         if not node:
             self.skipTest("node not installed")
         for name in ("genres.js", "dj.js"):
-            r = subprocess.run([node, "--check", str(JS / name)], capture_output=True, text=True)
+            r = subprocess.run([node, "--check", str(JS / name)], capture_output=True, text=True, encoding="utf-8")
             self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_css_font_floor(self):

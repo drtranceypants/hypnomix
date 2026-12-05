@@ -49,7 +49,7 @@
       type: 'button', role: 'menuitem', tabindex: '-1', title: title || null,
       class: isActive ? 'active' : '', onclick: () => pick(on),
     }, txt);
-    menu.append(mkItem('⚡ Dubstep Mode', () => setRackMode('dubstep'), rackMode === 'dubstep', 'Open Dubstep Mode (HypnoMix Dubstep FX rack)'));
+    menu.appendChild(mkItem('⚡ Dubstep Mode', () => setRackMode('dubstep'), rackMode === 'dubstep', 'Open Dubstep Mode (HypnoMix Dubstep FX rack)'));
     const groups = [];
     genreList().forEach(g => {
       const gn = g.group || 'Genres';
@@ -58,8 +58,8 @@
       grp.list.push(g);
     });
     groups.forEach(grp => {
-      menu.append(h('div.dj-genres-head', { role: 'presentation' }, grp.name));
-      grp.list.forEach(g => menu.append(mkItem(g.name, () => setRackMode('genre', g.id), rackMode === 'genre' && genreId === g.id, g.blurb || null)));
+      menu.appendChild(h('div.dj-genres-head', { role: 'presentation' }, grp.name));
+      grp.list.forEach(g => menu.appendChild(mkItem(g.name, () => setRackMode('genre', g.id), rackMode === 'genre' && genreId === g.id, g.blurb || null)));
     });
     btn.addEventListener('click', () => { if (menu.hidden) open(null); else close(false); });
     btn.addEventListener('keydown', (e) => {
@@ -77,7 +77,7 @@
       else if (e.key === 'End') { e.preventDefault(); it[it.length - 1].focus(); }
       else if (e.key === 'Tab') close(false);
     });
-    wrap.append(btn, menu);
+    wrap.appendChild(btn); wrap.appendChild(menu);
     return wrap;
   };
 

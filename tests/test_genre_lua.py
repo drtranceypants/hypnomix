@@ -64,7 +64,7 @@ class TestGenreLua(unittest.TestCase):
         cls.in_path = Path(cls.td.name) / "in.f32"
         cls.x.tofile(cls.in_path)
         import json
-        data = json.loads((REPO / "hypnomix" / "ardour" / "genres" / "genres.json").read_text())["genres"]
+        data = json.loads((REPO / "hypnomix" / "ardour" / "genres" / "genres.json").read_text(encoding="utf-8"))["genres"]
         cls.n_genres = len(data)
         cls.n_progs = [len(g["programs"]) for g in data]
         cls.cache = {}
@@ -78,7 +78,7 @@ class TestGenreLua(unittest.TestCase):
             return self.cache[params]
         out = Path(self.td.name) / ("out%d.f32" % len(self.cache))
         r = subprocess.run([LUAJIT, str(HARNESS), str(PLUGIN), str(self.in_path), str(out), str(sr), str(BPM), params],
-                           capture_output=True, text=True, timeout=120)
+                           capture_output=True, text=True, encoding="utf-8", timeout=120)
         self.assertEqual(r.returncode, 0, r.stderr)
         rt = float(r.stderr.strip().split("rt_factor=")[1].split()[0])
         y = np.fromfile(out, dtype="<f4").reshape(-1, 2)
@@ -86,7 +86,7 @@ class TestGenreLua(unittest.TestCase):
         return y, rt
 
     def test_file_parses(self):
-        r = subprocess.run([LUAJIT, "-bl", str(PLUGIN)], capture_output=True, text=True)
+        r = subprocess.run([LUAJIT, "-bl", str(PLUGIN)], capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_data_markers_present(self):
@@ -101,7 +101,7 @@ class TestGenreLua(unittest.TestCase):
         code = ("ardour = function() end; dofile(%r); "
                 "for i, p in ipairs(dsp_params()) do print(i - 1 .. '\\t' .. p.name .. '\\t' .. tostring(p.min) .. '\\t' "
                 ".. tostring(p.max) .. '\\t' .. tostring(p.default)) end") % str(PLUGIN)
-        r = subprocess.run([LUAJIT, "-e", code], capture_output=True, text=True)
+        r = subprocess.run([LUAJIT, "-e", code], capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(r.returncode, 0, r.stderr)
         rows = [ln.split("\t") for ln in r.stdout.strip().splitlines()]
         self.assertEqual(len(rows), 26)
@@ -168,7 +168,7 @@ class TestGenreLua(unittest.TestCase):
         out = Path(self.td.name) / "sil_out.f32"
         for g in range(self.n_genres):
             r = subprocess.run([LUAJIT, str(HARNESS), str(PLUGIN), str(sil), str(out), str(SR), str(BPM),
-                                "0=%d,1=2,2=1" % g], capture_output=True, text=True, timeout=60)
+                                "0=%d,1=2,2=1" % g], capture_output=True, text=True, encoding="utf-8", timeout=60)
             self.assertEqual(r.returncode, 0, r.stderr)
             y = np.fromfile(out, dtype="<f4")
             self.assertTrue(np.isfinite(y).all())
