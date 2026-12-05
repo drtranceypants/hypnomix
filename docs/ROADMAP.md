@@ -245,6 +245,8 @@ One line per area. Each command's own help (`hypnomix <command> -h`) and its wik
   `takes` (including `--comp-into SET.als` to write a comp track into a NEW Live set as clip edits on your own take
   clips with 10 ms crossfades moved off word-initial consonants; unit-tested on synthetic `.als` sets, not yet opened
   in Live or judged by ear), `soundcheck`.
+  `cliplevel` and `clipmatch --project` also work on REAPER projects and HypnoMix Studio sessions (same limits, a new
+  project file or snapshot, structure-checked; checked on synthetic projects only, not opened in the DAWs).
 - **Feel and variety:** `timing`, `tighten`, `tempomap`, `loops`, `breathe`, `variations`, `borrow`, `motion`, and
   `colour` (Live sets and REAPER projects; REAPER chains use stock JSFX, checked by unit tests and structure checks only; loading them in a running REAPER is still to do). `tighten` also reads REAPER projects and writes stretch markers into a new project (unit-tested on synthetic data only: a run in REAPER is still to do, and it is not judged by ear).
 - **Engineer and master:** `automix`, `balance`, `master`, `chain` (Live, REAPER, and with `--ardour` the HypnoMix Studio session), `rebalance`, `tonal`, `harsh`,
