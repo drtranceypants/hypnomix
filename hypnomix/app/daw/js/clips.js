@@ -6,7 +6,7 @@
   'use strict';
   const HX = window.HX, S = HX.S, h = HX.h;
   const COL = 118, SCN = 176;
-  let root, sgBar, scrollBox, grid, mix, strip, propsPanel, qbarEl = null, slotEls = {}, navEls = {}, mixRefs = {}, engine = false;
+  let root, sgBar, scrollBox, grid, mix, strip, propsPanel, qbarEl = null, slotEls = {}, sceneEls = {}, navEls = {}, mixRefs = {}, engine = false;
   let colMinW = COL, fixedColW = false;
   /* the keyboard: the grid is one Tab stop (a roving tabindex: the cell last focused holds it): the slots, each row's
      scene at its right and the stop buttons under them. Arrows move as the grid looks (left / right between tracks,
@@ -348,121 +348,560 @@
         render();
       },
     }, '+ Scene');
+    function bestClipForSection(clips, sec) {
+      if (!Array.isArray(clips) || !clips.length || !sec) return null;
+      const sStart = Number(sec.start) || 0;
+      const sEnd = Number(sec.end != null ? sec.end : (sStart + (Number(sec.len) || 16)));
+      const minOv = Math.min(0.5, Math.max(0.05, (sEnd - sStart) * 0.05));
+      let best = null, bestOv = 0;
+      for (let i = 0; i < clips.length; i++) {
+        const c = clips[i];
+        if (!c || c.muted) continue;
+        const cStart = Number(c.start) || 0;
+        const cEnd = cStart + Math.max(0.25, Number(c.len) || 4);
+        const ov = Math.min(cEnd, sEnd) - Math.max(cStart, sStart);
+        if (ov >= minOv && ov > bestOv) { best = c; bestOv = ov; }
+      }
+      if (best) return best;
+      for (let i = 0; i < clips.length; i++) {
+        const c = clips[i];
+        if (!c) continue;
+        const cStart = Number(c.start) || 0;
+        const cEnd = cStart + Math.max(0.25, Number(c.len) || 4);
+        const ov = Math.min(cEnd, sEnd) - Math.max(cStart, sStart);
+        if (ov >= minOv && ov > bestOv) { best = c; bestOv = ov; }
+      }
+      return best;
+    }
+    function clipSectionHint(name) {
+      const s = String(name || '').trim().toLowerCase();
+      if (!s) return null;
+      if (/\bpre[\s_-]*chor(?:us)?\b|\bpre[\s_-]*drop\b|\bbuild(?:[\s_-]*up)?\b|\briser\b/.test(s)) return 'Pre-Chorus';
+      if (/\bpost[\s_-]*chor(?:us)?\b|\bpost[\s_-]*drop\b/.test(s)) return 'Post-Chorus';
+      if (/\bchor(?:us)?\b|\bhook\b|\bdrop\b|\brefrain\b/.test(s)) return 'Chorus';
+      if (/\bintro\b/.test(s)) return 'Intro';
+      if (/\boutro\b|\bending\b/.test(s)) return 'Outro';
+      if (/\bbridge\b|\bbreak(?:down)?\b|\bmiddle\s*8\b|\binterlude\b|\bsolo\b/.test(s)) return 'Bridge';
+      if (/\bverse\b|\bv[1-9]\b/.test(s)) return 'Verse';
+      return null;
+    }
+    function normClipKey(name) {
+      return String(name || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    }
     function autoDetectSongSections(session, maxRows) {
       if (!session || !Array.isArray(session.tracks)) return [];
-      const activeTracks = session.tracks.filter((t) => t && !t.isMaster && !t.isReturn && !t.mute && Array.isArray(t.clips) && t.clips.length > 0);
-      if (!activeTracks.length) return [];
+      const cap = Math.max(2, Math.min(16, Number(maxRows) || 16));
+      const allWithClips = session.tracks.filter((t) => t && !t.isMaster && !t.isReturn && Array.isArray(t.clips) && t.clips.length > 0);
+      if (!allWithClips.length) return [];
+      const unmutedTracks = allWithClips.filter((t) => !t.mute);
+      const tracks = unmutedTracks.length ? unmutedTracks : allWithClips;
       let minStart = Infinity, maxEnd = 0;
-      activeTracks.forEach((t) => t.clips.forEach((c) => {
+      tracks.forEach((t) => t.clips.forEach((c) => {
         if (!c || c.muted) return;
         const st = Number(c.start) || 0;
-        const en = st + Math.max(1, Number(c.len) || 4);
+        const en = st + Math.max(0.25, Number(c.len) || 4);
         if (st < minStart) minStart = st;
         if (en > maxEnd) maxEnd = en;
       }));
+      if (!Number.isFinite(minStart) || maxEnd <= minStart) {
+        tracks.forEach((t) => t.clips.forEach((c) => {
+          if (!c) return;
+          const st = Number(c.start) || 0;
+          const en = st + Math.max(0.25, Number(c.len) || 4);
+          if (st < minStart) minStart = st;
+          if (en > maxEnd) maxEnd = en;
+        }));
+      }
       if (!Number.isFinite(minStart) || maxEnd <= minStart) return [];
       const totalBeats = maxEnd - minStart;
-      const stepBeats = totalBeats >= 256 ? 32 : totalBeats >= 96 ? 16 : 8;
+      // Separate segmented tracks from full-song single-stem tracks so full-song stems don't hide boundaries
+      const segTracks = tracks.filter((t) => {
+        const activeClips = t.clips.filter((c) => c && !c.muted);
+        const list = activeClips.length ? activeClips : t.clips;
+        if (list.length > 1) return true;
+        const c = list[0];
+        return c && (Number(c.len) || 0) < totalBeats * 0.8;
+      });
+      const analTracks = segTracks.length ? segTracks : tracks;
+      // Measure how many distinct clip names each track uses so tracks that change patterns carry higher weight
+      const trackDistinctNames = analTracks.map((t) => {
+        const s = new Set();
+        (t.clips || []).forEach((c) => { if (c && !c.muted) s.add(normClipKey(c.name || t.name)); });
+        return s.size;
+      });
+      const stepBeats = totalBeats >= 96 ? 16 : 8;
       const gridStart = Math.floor(minStart / stepBeats) * stepBeats;
+      const markers = Array.isArray(session.markers) ? session.markers : [];
       const blocks = [];
-      for (let b = gridStart; b < maxEnd; b += stepBeats) {
+      for (let b = gridStart; b < maxEnd - 0.5; b += stepBeats) {
         const bEnd = Math.min(maxEnd, b + stepBeats);
-        const present = [];
-        activeTracks.forEach((t, idx) => {
-          const hit = t.clips.some((c) => c && !c.muted && (Number(c.start) || 0) < bEnd && ((Number(c.start) || 0) + (Number(c.len) || 4)) > b);
-          if (hit) present.push(idx);
-        });
-        if (present.length > 0) blocks.push({ start: b, end: bEnd, count: present.length, sig: present.join(',') });
+        const secWin = { start: b, end: bEnd };
+        const activeSet = new Set();
+        const clipMap = {};
+        let hint = null, hintStarts = false, startsHere = 0;
+        for (let m = 0; m < markers.length; m++) {
+          const mk = markers[m];
+          if (mk && Math.abs((Number(mk.beat ?? mk.pos ?? 0)) - b) <= 1.5) {
+            const mh = clipSectionHint(mk.name || mk.label);
+            if (mh) { hint = mh; hintStarts = true; break; }
+          }
+        }
+        for (let ti = 0; ti < analTracks.length; ti++) {
+          const t = analTracks[ti];
+          const best = bestClipForSection(t.clips, secWin);
+          if (!best) continue;
+          activeSet.add(ti);
+          clipMap[ti] = normClipKey(best.name || t.name);
+          const cStart = Number(best.start) || 0;
+          const isStart = Math.abs(cStart - b) <= 1.5;
+          if (isStart) startsHere += 1;
+          const hLabel = clipSectionHint(best.name);
+          if (hLabel && (!hint || (isStart && !hintStarts))) {
+            hint = hLabel;
+            if (isStart) hintStarts = true;
+          }
+        }
+        if (activeSet.size > 0) {
+          blocks.push({ start: b, end: bEnd, activeSet, clipMap, hint, hintStarts, startsHere, energy: activeSet.size });
+        }
       }
       if (!blocks.length) return [];
-      const merged = [];
-      for (const blk of blocks) {
-        const prev = merged[merged.length - 1];
-        const densityClose = prev && Math.abs(prev.count - blk.count) <= Math.max(1, Math.round(activeTracks.length * 0.15));
-        if (prev && (prev.sig === blk.sig || densityClose) && (blk.end - prev.start) <= stepBeats * 2) {
+
+      function blockSim(a, b) {
+        let interW = 0, unionW = 0, sameNameW = 0, sharedNameW = 0;
+        const seen = new Set();
+        a.activeSet.forEach((k) => {
+          seen.add(k);
+          const w = trackDistinctNames[k] > 1 ? 2.5 : 1.0;
+          if (b.activeSet.has(k)) {
+            interW += w;
+            const nw = trackDistinctNames[k] > 1 ? 2.5 : 0.25;
+            sharedNameW += nw;
+            if (a.clipMap[k] && b.clipMap[k] && a.clipMap[k] === b.clipMap[k]) sameNameW += nw;
+          }
+        });
+        b.activeSet.forEach((k) => seen.add(k));
+        seen.forEach((k) => { unionW += (trackDistinctNames[k] > 1 ? 2.5 : 1.0); });
+        if (!unionW) return 0;
+        const jacc = interW / unionW;
+        const nameRatio = sharedNameW > 0 ? (sameNameW / sharedNameW) : 0;
+        return 0.45 * jacc + 0.55 * nameRatio;
+      }
+      function clipChangeRatio(a, b) {
+        let shared = 0, changed = 0;
+        a.activeSet.forEach((k) => {
+          if (b.activeSet.has(k)) {
+            const w = trackDistinctNames[k] > 1 ? 2.5 : 0.5;
+            shared += w;
+            if (a.clipMap[k] !== b.clipMap[k]) changed += w;
+          }
+        });
+        return shared ? (changed / shared) : 1;
+      }
+
+      // 1. Merge adjacent similar blocks into musical sections
+      const maxPhraseBeats = totalBeats >= 384 ? 64 : 32;
+      const sections = [];
+      for (let i = 0; i < blocks.length; i++) {
+        const blk = blocks[i];
+        const prev = sections[sections.length - 1];
+        if (!prev) {
+          sections.push({ start: blk.start, end: blk.end, blocks: [blk], hint: blk.hint, energy: blk.energy });
+          continue;
+        }
+        const lastBlk = prev.blocks[prev.blocks.length - 1];
+        const hintConflict = (blk.hint !== prev.hint) && (blk.hint || prev.hint);
+        const sim = blockSim(lastBlk, blk);
+        const chg = clipChangeRatio(lastBlk, blk);
+        const lenAfter = blk.end - prev.start;
+        const strongBoundary = blk.startsHere >= Math.max(3, Math.ceil(analTracks.length * 0.35)) && chg >= 0.25;
+        const canMerge = !hintConflict && !strongBoundary && sim >= 0.78 && chg < 0.35 && lenAfter <= maxPhraseBeats;
+        if (canMerge) {
           prev.end = blk.end;
-          prev.count = Math.max(prev.count, blk.count);
+          prev.blocks.push(blk);
+          prev.energy = Math.max(prev.energy, blk.energy);
+          if (!prev.hint && blk.hint) prev.hint = blk.hint;
         } else {
-          merged.push({ start: blk.start, end: blk.end, count: blk.count, sig: blk.sig });
+          sections.push({ start: blk.start, end: blk.end, blocks: [blk], hint: blk.hint, energy: blk.energy });
         }
       }
-      const cap = Math.max(2, Math.min(maxRows || 8, merged.length));
-      const picked = merged.slice(0, cap);
-      const maxCount = Math.max(...picked.map((p) => p.count), 1);
-      let verseIdx = 0, chorusIdx = 0;
-      return picked.map((p, i) => {
-        const ratio = p.count / maxCount;
-        let name;
-        if (i === 0 && ratio < 0.72) name = 'Intro';
-        else if (i === picked.length - 1 && picked.length >= 3 && ratio < 0.72) name = 'Outro';
-        else if (ratio >= 0.82) { chorusIdx += 1; name = chorusIdx > 1 ? `Drop / Chorus ${chorusIdx}` : 'Drop / Chorus'; }
-        else if (i > 0 && i < picked.length - 1 && ratio < 0.52) name = 'Break / Bridge';
-        else { verseIdx += 1; name = verseIdx > 1 ? `Verse ${verseIdx}` : 'Verse'; }
-        return { name, start: p.start, end: p.end, len: p.end - p.start };
-      });
-    }
-    const fillFromSongBtn = h('button.btn.ghost.sg-bar-btn', {
-      type: 'button',
-      title: 'Auto-find song sections from arrangement clips and add them as Session scenes',
-      'data-info': 'Auto-detect song sections (Intro, Verse, Drop/Chorus, Outro) and populate Session scenes',
-      onclick: async () => {
-        const s = S.session;
-        if (!s || !s.tracks || !s.tracks.length) return;
-        const maxRows = (engine && C() && C().rows) ? Math.min(8, C().rows) : 8;
-        let secs = (s.sections && s.sections.length >= 2) ? s.sections.slice(0, maxRows) : autoDetectSongSections(s, maxRows);
-        if (secs.length && (!s.sections || s.sections.length < 2)) {
-          s.sections = secs.slice();
-        }
-        if (engine && typeof HX.cueSetClip === 'function') {
-          fillFromSongBtn.disabled = true;
-          fillFromSongBtn.textContent = 'Finding…';
-          let filled = 0;
-          try {
-            const cols = C().columns();
-            for (let ri = 0; ri < secs.length; ri++) {
-              if (secs[ri] && secs[ri].name) sceneNames[ri] = secs[ri].name;
+
+      // Compute representative fingerprint for each section
+      function summarizeSection(sec) {
+        const freq = {};
+        const nameVotes = {};
+        sec.blocks.forEach((blk) => {
+          blk.activeSet.forEach((k) => {
+            freq[k] = (freq[k] || 0) + 1;
+            const nm = blk.clipMap[k];
+            if (nm) {
+              if (!nameVotes[k]) nameVotes[k] = {};
+              nameVotes[k][nm] = (nameVotes[k][nm] || 0) + 1;
             }
-            for (let ti = 0; ti < cols.length; ti++) {
-              const t = cols[ti];
-              const clips = (t && t.clips) || [];
+          });
+        });
+        const activeSet = new Set();
+        const clipMap = {};
+        const thresh = Math.max(1, Math.ceil(sec.blocks.length * 0.5));
+        Object.keys(freq).forEach((k) => {
+          if (freq[k] >= thresh) {
+            const ki = Number(k);
+            activeSet.add(ki);
+            const votes = nameVotes[k] || {};
+            let bestNm = '', bestCnt = 0;
+            Object.keys(votes).forEach((nm) => { if (votes[nm] > bestCnt) { bestNm = nm; bestCnt = votes[nm]; } });
+            clipMap[ki] = bestNm;
+          }
+        });
+        sec.activeSet = activeSet;
+        sec.clipMap = clipMap;
+        sec.energy = sec.blocks.reduce((acc, blk) => acc + blk.energy, 0) / Math.max(1, sec.blocks.length);
+      }
+      sections.forEach(summarizeSection);
+
+      // 2. If more sections than cap (16), merge the most similar adjacent pair iteratively so the whole song is covered
+      while (sections.length > cap) {
+        let bestIdx = -1, bestScore = -1;
+        for (let i = 0; i < sections.length - 1; i++) {
+          const a = sections[i], b = sections[i + 1];
+          const conflictPenalty = ((a.hint !== b.hint) && (a.hint || b.hint)) ? -1 : 0;
+          const sc = blockSim(a, b) + conflictPenalty;
+          if (sc > bestScore) { bestScore = sc; bestIdx = i; }
+        }
+        if (bestIdx < 0) break;
+        const a = sections[bestIdx], b = sections[bestIdx + 1];
+        a.end = b.end;
+        a.blocks = a.blocks.concat(b.blocks);
+        if (!a.hint && b.hint) a.hint = b.hint;
+        summarizeSection(a);
+        sections.splice(bestIdx + 1, 1);
+      }
+
+      // 3. Cluster repeating sections across the entire song (never mix explicit-hint sections with unlabeled ones)
+      const clusters = [];
+      for (let i = 0; i < sections.length; i++) {
+        const sec = sections[i];
+        let matched = -1, bestSim = 0;
+        for (let ci = 0; ci < clusters.length; ci++) {
+          const rep = sections[clusters[ci].members[0]];
+          if (sec.hint || rep.hint) {
+            if (sec.hint && rep.hint && sec.hint === rep.hint) { matched = ci; bestSim = 1; break; }
+            continue;
+          }
+          const sim = blockSim(rep, sec);
+          if (sim >= 0.68 && sim > bestSim) { matched = ci; bestSim = sim; }
+        }
+        if (matched >= 0) {
+          clusters[matched].members.push(i);
+          if (!clusters[matched].label && sec.hint) clusters[matched].label = sec.hint;
+          sec.cluster = matched;
+        } else {
+          const cid = clusters.length;
+          clusters.push({ id: cid, members: [i], label: sec.hint || null });
+          sec.cluster = cid;
+        }
+      }
+      // Compute average energy per cluster
+      clusters.forEach((cl) => {
+        cl.avgEnergy = cl.members.reduce((acc, idx) => acc + sections[idx].energy, 0) / Math.max(1, cl.members.length);
+      });
+      const peakEnergy = Math.max(...sections.map((s) => s.energy), 1);
+
+      // 4. Deduplicate repeating clusters into unique loopable scenes named Scene 1, Scene 2, ...
+      const picked = clusters.map((cl) => {
+        const bestSi = cl.members.reduce((best, idx) => {
+          const curLen = sections[idx].end - sections[idx].start;
+          const bestLen = sections[best].end - sections[best].start;
+          const curClean = (curLen === 16 || curLen === 32) ? 1 : 0;
+          const bestClean = (bestLen === 16 || bestLen === 32) ? 1 : 0;
+          if (curClean !== bestClean) return curClean > bestClean ? idx : best;
+          if (sections[idx].energy !== sections[best].energy) return sections[idx].energy > sections[best].energy ? idx : best;
+          return idx < best ? idx : best;
+        }, cl.members[0]);
+        const sec = sections[bestSi];
+        return { start: sec.start, end: sec.end, len: sec.end - sec.start, repeats: cl.members.length, loopable: true };
+      });
+      picked.sort((a, b) => a.start - b.start);
+      return picked.slice(0, cap).map((sec, i) => ({
+        name: `Scene ${i + 1}`,
+        start: sec.start,
+        end: sec.end,
+        len: sec.len,
+        bars: Math.max(2, Math.round(sec.len / 4)),
+        repeats: sec.repeats,
+        loopable: true,
+      }));
+    }
+    HX.autoDetectSongSections = autoDetectSongSections;
+    HX.bestClipForSection = bestClipForSection;
+    /* Clear every filled cue slot first so scenes from an earlier run never linger */
+    async function clearCueSlots() {
+      const clearJobs = [];
+      const curTracks = (C() && C().tracks) || {};
+      Object.keys(curTracks).forEach((tid) => {
+        const slots = (curTracks[tid] && curTracks[tid].slots) || {};
+        Object.keys(slots).forEach((rk) => {
+          const sl = slots[rk];
+          if (sl && !sl.empty) clearJobs.push({ tid, ri: Number(rk) });
+        });
+      });
+      if (!clearJobs.length) return 0;
+      let ci = 0;
+      const clearWorker = async () => {
+        while (ci < clearJobs.length) {
+          const j = clearJobs[ci++];
+          try { await HX.cueSetClip(j.tid, j.ri, { clear: true }); } catch (_) {}
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(4, clearJobs.length) }, clearWorker));
+      return clearJobs.length;
+    }
+    /* filled cue slots right now (Auto Scenes replaces them, so it asks first) */
+    function filledSlotCount() {
+      let n = 0;
+      const curTracks = (C() && C().tracks) || {};
+      Object.values(curTracks).forEach((t) => Object.values((t && t.slots) || {}).forEach((sl) => { if (sl && !sl.empty) n += 1; }));
+      return n;
+    }
+    /* /api/daw/auto-scenes-slice: scenes + arrangement_order + sample-accurate sliced clips (one WAV per track per scene,
+       every clip of a scene exactly bars*4 beats). {res} when it has clips, else {error} (said in the toast; the run
+       then falls back to the arrangement's own regions). */
+    async function fetchSlicedScenes(maxScenes, tempo) {
+      if (!(HX.api && HX.api.inApp)) return { error: '' };
+      try {
+        const res = await HX.api.post('/api/daw/auto-scenes-slice', { max_scenes: maxScenes, tempo }, { timeoutMs: 600000 });
+        if (res && Array.isArray(res.scenes) && res.scenes.length && Array.isArray(res.clips) && res.clips.length) return { res };
+        return { error: (res && res.error) || 'no audio to slice in this session' };
+      } catch (e) {
+        return { error: (e && e.body && e.body.error) || (e && e.message) || 'slicing failed' };
+      }
+    }
+    /* MIDI tracks are not rendered to audio: each scene gets the track's own region that best covers that section
+       (short regions only: a long MIDI region can overflow the engine's clip buffer) */
+    function midiRegionJobs(s, scenes) {
+      const jobs = [];
+      (s.tracks || []).forEach((t) => {
+        if (!t || t.kind !== 'midi' || t.isMaster || t.isReturn || t.mute || !Array.isArray(t.clips) || !t.clips.length) return;
+        scenes.forEach((sc, i) => {
+          const idx = Number.isFinite(Number(sc.index)) ? Number(sc.index) : i;
+          const sec = { start: Number(sc.start) || 0, end: sc.end != null ? Number(sc.end) : (Number(sc.start) || 0) + (Number(sc.len) || 16) };
+          const m = bestClipForSection(t.clips, sec);
+          if (m && m.id && (Number(m.len) || 0) <= 64) jobs.push({ tid: t.id, slot: idx, regionId: m.id });
+        });
+      });
+      return jobs;
+    }
+    async function loadSlicedScenes(res, s, onProgress) {
+      const scenes = res.scenes.slice(0, 16);
+      // 1. clear old slots, 2. name the scene rows, 3. remember the arrangement order + per-scene lengths
+      await clearCueSlots();
+      Object.keys(sceneNames).forEach((k) => { delete sceneNames[k]; });
+      const beatsByScene = {};
+      scenes.forEach((sc, i) => {
+        const idx = Number.isFinite(Number(sc.index)) ? Number(sc.index) : i;
+        sceneNames[idx] = sc.label || sc.name || `Scene ${idx + 1}`;
+        const b = Number(sc.beats) || (Number(sc.bars) > 0 ? Number(sc.bars) * 4 : 0) || Number(sc.len) || 0;
+        if (b > 0) beatsByScene[idx] = b;
+      });
+      S.sceneBeats = beatsByScene;
+      if (HX.autoSwitch) HX.autoSwitch.setOrder(res.arrangement_order);
+      else S.arrangementOrder = Array.isArray(res.arrangement_order) ? res.arrangement_order.map((e) => (e && typeof e === 'object' ? e.scene_index : e)) : null;
+      s.sections = scenes.slice();
+      if (C()) C().rows = Math.max(8, Math.min(16, scenes.length));
+      // 4. load every slice with its launch settings in the same cue_set_clip call
+      const jobs = [];
+      let skipped = 0;
+      for (const c of res.clips) {
+        const slot = Number.isFinite(Number(c.slot)) ? Number(c.slot) : Number(c.scene_index);
+        const file = c.file || c.path;
+        const wantId = c.track_id != null ? String(c.track_id) : c.trackId != null ? String(c.trackId) : '';
+        const wantName = String(c.track_name || '').toLowerCase();
+        const t = s.tracks.find((x) => x && wantId && String(x.id) === wantId) || s.tracks.find((x) => x && wantName && String(x.name || '').toLowerCase() === wantName);
+        const tid = t ? t.id : wantId;
+        if (!tid || !file || !Number.isFinite(slot) || slot < 0 || slot > 15) { skipped += 1; continue; }
+        jobs.push({ tid, slot, file, beats: Number(c.beats) || beatsByScene[slot], name: c.name });
+      }
+      midiRegionJobs(s, scenes).forEach((j) => { if (j.slot <= 15) jobs.push(j); });
+      let done = 0, cursor = 0, filled = 0;
+      const tracksFilled = new Set();
+      async function worker() {
+        while (cursor < jobs.length) {
+          const j = jobs[cursor++];
+          try {
+            const props = { launch_style: 'oneshot', follow_action: 'again', quantize: 'bar' };
+            if (j.beats > 0) props.beats = j.beats;
+            if (j.name) props.name = j.name;
+            await HX.cueSetClip(j.tid, j.slot, j.regionId ? { regionId: j.regionId, props } : { file: j.file, props });
+            filled += 1; tracksFilled.add(j.tid);
+          } catch (_) { skipped += 1; }
+          done += 1;
+          if (onProgress) onProgress(done, jobs.length);
+        }
+      }
+      await Promise.all(Array.from({ length: Math.min(4, Math.max(1, jobs.length)) }, worker));
+      // 5. rename the scene rows on the engine
+      if (HX.mcp && HX.mcp.has && HX.mcp.has('scene/rename')) {
+        for (const idx of Object.keys(sceneNames)) {
+          try { await HX.mcp.call('scene/rename', { index: Number(idx), name: sceneNames[idx] }); } catch (_) {}
+        }
+      }
+      if (C() && C().kick) C().kick();
+      return { scenes: scenes.length, filled, tracks: tracksFilled.size, skipped };
+    }
+    const fillFromSongBtn = h('button.btn.ghost.sg-bar-btn.sg-auto-scenes-btn', {
+      type: 'button',
+      title: 'Study the song (audio, vocals, repeating sections) and create unique loopable Scene 1, Scene 2… across every track with clips',
+      'data-info': 'Auto-detect unique song sections and populate loopable Session scenes for every track with clips',
+      onclick: () => HX.autoScenesRun(),
+    }, '✦ Auto Scenes');
+    let autoScenesBusy = false;
+    HX.autoScenesRun = async () => {
+      if (autoScenesBusy) return;
+      {
+        const s = S.session;
+        if (!s || !s.tracks || !s.tracks.length) { HX.toast && HX.toast('Auto Scenes: open a song with clips first', 3200); return; }
+        const maxRows = 12;
+        const tracksWithClips = s.tracks.filter((t) => t && !t.isMaster && !t.isReturn && Array.isArray(t.clips) && t.clips.length > 0);
+        if (engine && typeof HX.cueSetClip === 'function') {
+          if (HX.editBlocked && HX.editBlocked()) { HX.toast && HX.toast('Auto Scenes: ' + HX.editBlocked(), 3600); return; }
+          const already = filledSlotCount();
+          if (already && HX.confirm) {
+            const ok = await HX.confirm('Replace the Session clips?', 'Auto Scenes clears the ' + already + ' filled clip slot' + (already === 1 ? '' : 's')
+              + ' and fills new scenes from the song. Your Arrangement and its recordings are not changed.', 'Replace');
+            if (!ok) return;
+          }
+          autoScenesBusy = true;
+          fillFromSongBtn.disabled = true;
+          fillFromSongBtn.textContent = 'Listening…';
+          let filled = 0;
+          const tracksFilled = new Set();
+          try {
+            // 0. Sample-accurate sliced scenes (same bar length on every track) when the backend can slice the session
+            const sliced = await fetchSlicedScenes(maxRows, s.tempo || 120);
+            if (sliced.res) {
+              const r = await loadSlicedScenes(sliced.res, s, (d, n) => { fillFromSongBtn.textContent = `Filling ${d}/${n}…`; });
+              const stale = sliced.res.unsaved ? ' · sliced from the last save: save and run again to include newer edits' : '';
+              HX.toast && HX.toast(`Created ${r.scenes} scenes from the song's audio · ${r.filled} clips across ${r.tracks} tracks` + (r.skipped ? ` (${r.skipped} skipped)` : '') + stale, stale ? 6500 : 4000);
+              return;
+            }
+            const sliceWhy = sliced.error || '';
+            fillFromSongBtn.textContent = 'Scanning…';
+            // 1. Detect unique loopable scenes via backend audio+vocal+arrangement scanner (fallback to local JS)
+            let secs = [];
+            let analyzedAudio = false;
+            if (HX.api && HX.api.inApp) {
+              try {
+                const res = await HX.api.post('/api/daw/auto-scenes', {
+                  max_scenes: maxRows,
+                  tempo: s.tempo || 120,
+                  /* the arrangement as the page has it: used when the session file cannot be read (new / unsaved) */
+                  tracks: tracksWithClips.map((t) => ({ id: t.id, name: t.name, clips: (t.clips || []).map((c) => ({ id: c.id, name: c.name, start: c.start, len: c.len, muted: !!c.muted, sourceId: c.sourceId })) })),
+                }, { timeoutMs: 600000 });
+                if (res && Array.isArray(res.scenes) && res.scenes.length) {
+                  secs = res.scenes.slice(0, maxRows);
+                  analyzedAudio = !!res.analyzed_audio;
+                }
+              } catch (_) {}
+            }
+            if (!secs.length) secs = autoDetectSongSections(s, maxRows);
+            if (secs.length) s.sections = secs.slice();
+
+            // 2. Clear existing cue slots first so old scenes don't linger
+            fillFromSongBtn.textContent = 'Clearing…';
+            await clearCueSlots();
+
+            // 3. Set Scene 1, Scene 2, ... names and expand grid rows
+            Object.keys(sceneNames).forEach((k) => { delete sceneNames[k]; });
+            for (let ri = 0; ri < secs.length; ri++) {
+              sceneNames[ri] = (secs[ri] && secs[ri].name) || (`Scene ${ri + 1}`);
+            }
+            if (C() && secs.length) C().rows = Math.max(8, Math.min(16, secs.length));
+
+            // 4. Populate every track with clips and mark each loaded slot loopable (launch_style: 'repeat')
+            // Guard against Ardour's 8192-byte MIDITrigger MidiBuffer overflow: skip MIDI tracks that already have a (stem) audio track or long (>64 beat) MIDI regions
+            const audioNames = new Set(tracksWithClips.filter((t) => t.kind !== 'midi').map((t) => String(t.name || '').toLowerCase()));
+            const jobs = [];
+            for (let ti = 0; ti < tracksWithClips.length; ti++) {
+              const t = tracksWithClips[ti];
+              const clips = t.clips || [];
               if (!clips.length) continue;
+              const isMidi = t.kind === 'midi';
+              const hasStem = isMidi && audioNames.has(String(t.name || '').toLowerCase() + ' (stem)');
+              if (hasStem) continue;
               if (secs.length) {
                 for (let ri = 0; ri < secs.length; ri++) {
-                  const sec = secs[ri];
-                  const match = clips.find((c) => c && c.id && !c.muted && c.start < (sec.end ?? (sec.start + (sec.len || 16))) && (c.start + (c.len || 4)) > (sec.start || 0));
-                  if (match) {
-                    try { await HX.cueSetClip(t.id, ri, { regionId: match.id }); filled++; } catch (_) {}
-                  }
+                  const match = bestClipForSection(clips, secs[ri]);
+                  if (!match || !match.id) continue;
+                  if (isMidi && (Number(match.len) || 0) > 64) continue;
+                  jobs.push({ track: t, ri, clip: match });
                 }
               } else {
                 const sorted = clips.slice().sort((a, b) => (a.start || 0) - (b.start || 0));
                 for (let ri = 0; ri < Math.min(maxRows, sorted.length); ri++) {
                   const c = sorted[ri];
-                  if (c && c.name && !sceneNames[ri]) sceneNames[ri] = c.name;
-                  if (c && c.id) {
-                    try { await HX.cueSetClip(t.id, ri, { regionId: c.id }); filled++; } catch (_) {}
-                  }
+                  if (!sceneNames[ri]) sceneNames[ri] = `Scene ${ri + 1}`;
+                  if (!c || !c.id) continue;
+                  if (isMidi && (Number(c.len) || 0) > 64) continue;
+                  jobs.push({ track: t, ri, clip: c });
                 }
               }
             }
+            const canSetProps = !!(HX.mcp && HX.mcp.has && HX.mcp.has('cue_set_props'));
+            let done = 0;
+            const total = jobs.length;
+            const concurrency = 4;
+            let cursor = 0;
+            async function worker() {
+              while (cursor < jobs.length) {
+                const job = jobs[cursor++];
+                try {
+                  await HX.cueSetClip(job.track.id, job.ri, { regionId: job.clip.id });
+                  if (canSetProps) {
+                    try {
+                      await HX.mcp.call('cue_set_props', {
+                        track_id: job.track.id,
+                        slot: job.ri,
+                        launch_style: 'oneshot',
+                        follow_action: 'again',
+                        quantize: 'bar',
+                      });
+                    } catch (_) {}
+                  }
+                  filled += 1;
+                  tracksFilled.add(job.track.id);
+                } catch (_) {}
+                done += 1;
+                if (total > 0) fillFromSongBtn.textContent = `Filling ${done}/${total}…`;
+              }
+            }
+            await Promise.all(Array.from({ length: Math.min(concurrency, Math.max(1, total)) }, worker));
+            if (C() && C().kick) C().kick();
+            const why = sliceWhy ? ' (audio slices not made: ' + sliceWhy + '; the Arrangement regions were used)' : '';
             HX.toast && HX.toast(
-              secs.length
-                ? `Found ${secs.length} song sections and loaded ${filled} clips into scenes`
-                : (filled ? `Loaded ${filled} clips into Session scenes` : 'No arrangement regions found to load'),
-              3200
+              (secs.length
+                ? `Created ${secs.length} unique loopable scenes across ${tracksFilled.size} tracks (${filled} clips${analyzedAudio ? ' · audio + vocals analyzed' : ''})`
+                : (filled ? `Loaded ${filled} clips across ${tracksFilled.size} tracks` : 'No arrangement clips found to load')) + why,
+              why ? 6500 : 4000
             );
+          } catch (e) {
+            HX.toast && HX.toast('Auto Scenes stopped: ' + ((e && e.message) || e), 5200);
           } finally {
+            autoScenesBusy = false;
             fillFromSongBtn.disabled = false;
-            fillFromSongBtn.textContent = '✦ Auto Sections';
+            fillFromSongBtn.textContent = '✦ Auto Scenes';
             render();
           }
         } else {
+          if (!tracksWithClips.length) { HX.toast && HX.toast('Auto Scenes: no clips in the Arrangement to find sections in', 3200); return; }
+          const secs = autoDetectSongSections(s, maxRows);
           if (secs.length) {
-            S.scenes = secs.map((sec) => ({
-              name: sec.name,
+            s.sections = secs.slice();
+            S.scenes = secs.map((sec, idx) => ({
+              name: sec.name || (`Scene ${idx + 1}`),
               len: sec.len || 16,
+              loopable: true,
               slots: s.tracks.map((t) => {
-                const match = (t.clips || []).find((c) => c && !c.muted && c.start < sec.end && (c.start + (c.len || 4)) > sec.start);
+                const match = bestClipForSection(t && t.clips, sec);
                 return match ? { name: match.name || t.name, len: match.len || sec.len || 16, clipId: match.id } : null;
               }),
             }));
@@ -470,20 +909,264 @@
             HX.buildScenesFromSession();
           }
           render();
-          HX.toast && HX.toast(secs.length ? `Added ${secs.length} auto-detected song sections as scenes` : 'Loaded scenes from song sections', 2600);
+          HX.toast && HX.toast(secs.length ? `Created ${secs.length} unique loopable scenes across ${tracksWithClips.length} tracks` : 'Loaded scenes from song', 2800);
         }
-      },
-    }, '✦ Auto Sections');
+      }
+    };
     const stopAllBtn = h('button.btn.ghost.sg-bar-btn', {
-      type: 'button', 'data-info': 'Stop all playing clips',
-      onclick: () => { if (engine) HX.stopAllClips && HX.stopAllClips(); else Object.keys(S.launched).forEach(HX.stopTrackClip); },
+      type: 'button', 'data-info': 'Stop all playing clips (and Auto-Switch)',
+      onclick: () => {
+        if (HX.autoSwitch && HX.autoSwitch.active) HX.autoSwitch.stop();
+        if (engine) HX.stopAllClips && HX.stopAllClips(); else Object.keys(S.launched).forEach(HX.stopTrackClip);
+      },
     }, '■ Stop All');
+    /* ── Auto-Switch: plays the scenes in Arrangement View order, queuing each next scene just before the current one ends ── */
+    const autoSwitchBtn = h('button.btn.ghost.sg-bar-btn.sg-autoswitch-btn', {
+      type: 'button',
+      'aria-pressed': 'false',
+      title: 'Auto-switch scenes in Arrangement View order',
+      'data-info': 'Auto-switch scenes in Arrangement View order: each next scene is queued right before the current one ends, so it lands on the bar',
+      onclick: () => HX.autoSwitch.toggle(),
+    }, '\u21E2 Auto-Switch');
+    const AUTO_LEAD_BEATS = 1;
+    const AUTO_KEY = 'hx.autoSwitch.order';
+    const bpbNow = () => {
+      const m = S.session && S.session.meter;
+      const n = Array.isArray(m) ? Number(m[0]) : 4, d = Array.isArray(m) ? Number(m[1]) : 4;
+      return n > 0 && d > 0 ? (n * 4) / d : 4;
+    };
+    const sessionKey = () => String((S.session && (S.session.path || S.session.file || S.session.name)) || '');
+    const validRow = (n) => Number.isInteger(n) && n >= 0 && n <= 15;
+    /* arrangement_order entries are scene indices or {scene_index, bars, …}: -> {order: [row], beats: [beats|0]} */
+    function normalizeOrder(raw) {
+      const order = [], beats = [];
+      for (const e of Array.isArray(raw) ? raw : []) {
+        const idx = e && typeof e === 'object' ? (e.scene_index != null ? e.scene_index : e.scene != null ? e.scene : e.index) : e;
+        const n = Number(idx);
+        if (!validRow(n)) continue;
+        order.push(n);
+        beats.push(e && typeof e === 'object' && Number(e.bars) > 0 ? Number(e.bars) * bpbNow() : 0);
+      }
+      return { order, beats };
+    }
+    const AS = (HX.autoSwitch = {
+      active: false, order: [], cur: null, queued: null, lastBeat: null, armedStep: 0, _internal: false,
+      sceneName(idx) { return sceneNames[idx] || (S.scenes && S.scenes[idx] && S.scenes[idx].name) || ('Scene ' + (idx + 1)); },
+      filledScenes() {
+        const rows = new Set();
+        if (engine && C() && C().tracks) {
+          Object.values(C().tracks).forEach((t) => Object.keys((t && t.slots) || {}).forEach((k) => { if (!t.slots[k].empty) rows.add(Number(k)); }));
+        } else (S.scenes || []).forEach((sc, i) => { if (sc && (sc.slots || []).some(Boolean)) rows.add(i); });
+        return Array.from(rows).sort((a, b) => a - b);
+      },
+      /* the order that plays: the stored arrangement order, else every filled scene top to bottom */
+      effectiveOrder() { return this.order.length ? this.order : this.filledScenes(); },
+      sceneBeats(idx) {
+        const stored = S.sceneBeats && Number(S.sceneBeats[idx]);
+        if (stored > 0) return stored;
+        if (engine && C() && C().tracks) {
+          let b = 0;
+          Object.values(C().tracks).forEach((t) => { const sl = t && t.slots && t.slots[idx]; if (sl && !sl.empty && Number(sl.beats) > b) b = Number(sl.beats); });
+          if (b > 0) return b;
+        } else if (S.scenes && S.scenes[idx] && Number(S.scenes[idx].len) > 0) return Number(S.scenes[idx].len);
+        return 16;
+      },
+      stepBeats(step) {
+        const own = this.order.length ? this.stepOwn && this.stepOwn[step] : 0;
+        return own > 0 ? own : this.sceneBeats(this.effectiveOrder()[step]);
+      },
+      setOrder(raw) {
+        const n = normalizeOrder(raw);
+        this.order = n.order; this.stepOwn = n.beats;
+        S.arrangementOrder = n.order.length ? n.order.slice() : null;
+        try {
+          if (typeof localStorage !== 'undefined') localStorage.setItem(AUTO_KEY, JSON.stringify({ key: sessionKey(), order: n.order, beats: n.beats, sceneBeats: S.sceneBeats || {} }));
+        } catch (_) {}
+        if (this.active && this.cur) {
+          const step = this.effectiveOrder().indexOf(this.cur.scene);
+          if (step < 0) this.stop(); else { this.cur.step = step; this.queued = null; }
+        }
+        this._paint();
+        return this.order.slice();
+      },
+      restore() {
+        if (this.order.length) return;
+        try {
+          const j = typeof localStorage !== 'undefined' && JSON.parse(localStorage.getItem(AUTO_KEY) || 'null');
+          if (j && Array.isArray(j.order) && j.order.length && (!j.key || j.key === sessionKey())) {
+            this.order = j.order.filter(validRow); this.stepOwn = Array.isArray(j.beats) ? j.beats : [];
+            if (j.sceneBeats && !S.sceneBeats) S.sceneBeats = j.sceneBeats;
+            S.arrangementOrder = this.order.slice();
+          }
+        } catch (_) {}
+      },
+      _playing() { return !!((HX.T && HX.T.playing) || (C() && C().rolling)); },
+      _beat() { return typeof HX.pos === 'function' ? Math.max(0, Number(HX.pos()) || 0) : 0; },
+      /* when a scene launched now starts: the next bar line while rolling (the engine's quantize), at once when stopped */
+      _startFor(beat) {
+        if (!this._playing()) return beat;
+        const bpb = bpbNow();
+        return Math.ceil(beat / bpb + 1e-4) * bpb;
+      },
+      _enter(step, start) {
+        const scene = this.effectiveOrder()[step];
+        this.cur = { step, scene, start, end: start + this.stepBeats(step) };
+        this.queued = null; this.armedStep = step;
+        this._paint();
+      },
+      _launch(scene) {
+        this._internal = true;
+        try { return HX.launchScene && HX.launchScene(scene); } finally { this._internal = false; }
+      },
+      /* begin at the scene that is already playing (a manual launch), else at step 0 */
+      start(fromScene, atBeat) {
+        if (this.active && this.cur && fromScene == null) return;
+        this.restore();
+        const ord = this.effectiveOrder();
+        if (!ord.length) { HX.toast && HX.toast('Auto-Switch: no scenes to play yet \u2014 run \u2726 Auto Scenes first', 3200); this._paint(); return; }
+        this.active = true; this.lastBeat = null;
+        let scene = fromScene;
+        if (scene == null) {
+          const live = this._playingScene();
+          scene = live != null && ord.indexOf(live) >= 0 ? live : null;
+        }
+        const beat = atBeat != null ? atBeat : this._beat();
+        if (scene != null) {
+          const ix = Math.max(0, ord.indexOf(scene));
+          const elapsed = atBeat != null ? 0 : this._elapsedIn(scene);
+          this._enter(ix, Math.max(0, beat - elapsed));   // already playing: its start is the playhead minus how far into it we are
+        } else {
+          this._enter(0, this._startFor(beat));
+          this._launch(ord[0]);
+        }
+        this._paint();
+      },
+      stop() {
+        const was = this.active;
+        this.active = false; this.cur = null; this.queued = null; this.lastBeat = null; this.armedStep = 0;
+        if (was) this._paint();
+      },
+      toggle() { if (this.active) this.stop(); else this.start(); return this.active; },
+      /* beats already played of the scene that is playing (engine: the slot's position fraction; mock: since its start) */
+      _elapsedIn(scene) {
+        const beats = this.sceneBeats(scene);
+        if (engine && C() && C().tracks) {
+          for (const t of Object.values(C().tracks)) {
+            const sl = t && t.playingSlot >= 0 && t.slots && t.slots[t.playingSlot];
+            const f = sl && C().fraction ? C().fraction(sl) : null;
+            if (f != null && isFinite(f)) return f * beats;
+          }
+          return 0;
+        }
+        for (const k of Object.keys(S.launched || {})) {
+          const L = S.launched[k];
+          if (L && L.scene === scene && !L.queued && Number(L.len) > 0) return Math.max(0, (this._beat() - L.startBeat) % L.len);
+        }
+        return 0;
+      },
+      /* a scene row playing right now, if the engine/mock says so */
+      _playingScene() {
+        if (engine && C() && C().tracks) {
+          for (const t of Object.values(C().tracks)) if (t && t.playingSlot >= 0) return t.playingSlot;
+          return null;
+        }
+        for (const k of Object.keys(S.launched || {})) if (S.launched[k] && S.launched[k].scene != null && !S.launched[k].queued) return S.launched[k].scene;
+        return null;
+      },
+      /* a scene launched by hand while Auto-Switch is on: follow it (step = its place in the order) */
+      onLaunch(scene) {
+        if (!this.active || this._internal) return;
+        const ord = this.effectiveOrder();
+        const from = this.cur ? this.cur.step : 0;
+        let step = ord.indexOf(scene, from);
+        if (step < 0) step = ord.indexOf(scene);
+        if (step < 0) { this.stop(); return; }
+        this.lastBeat = null;
+        this._enter(step, this._startFor(this._beat()));
+      },
+      /* called every frame with the playhead beat; queues the next scene shortly before the current one ends */
+      tick(beat) {
+        const b = Number(beat);
+        if (!this.active || !this.cur || !Number.isFinite(b)) return false;
+        if (this.lastBeat != null && b < this.lastBeat - 1) {   /* the playhead jumped back (transport loop, locate): keep the position within the scene */
+          const shift = this.lastBeat - b;
+          this.cur.start -= shift; this.cur.end -= shift;
+          if (this.queued) { this.queued.start -= shift; this.queued.end -= shift; }
+        }
+        this.lastBeat = b;
+        let changed = false;
+        for (let guard = 0; guard < 64; guard++) {
+          if (this.queued && b >= this.queued.start - 0.02) { this.cur = this.queued; this.queued = null; this.armedStep = this.cur.step; changed = true; continue; }
+          if (this.queued || b < this.cur.end - AUTO_LEAD_BEATS) break;
+          const ord = this.effectiveOrder();
+          let next = this.cur.step + 1;
+          if (next >= ord.length) {
+            if (S.session && S.session.loop && S.session.loop.on) next = 0;
+            else {
+              if (b >= this.cur.end - 0.02) { this.stop(); if (HX.stopAllClips) HX.stopAllClips(); HX.toast && HX.toast('Auto-Switch: arrangement finished', 2200); return true; }
+              break;
+            }
+          }
+          this.queued = { step: next, scene: ord[next], start: this.cur.end, end: this.cur.end + this.stepBeats(next) };
+          this._launch(ord[next]);
+          changed = true;
+        }
+        if (changed) this._paint();
+        return changed;
+      },
+      label() {
+        if (!this.active) return '\u21E2 Auto-Switch';
+        if (!this.cur) return '\u21E2 Auto armed';
+        return '\u21E2 Auto ' + (this.cur.step + 1) + '/' + this.effectiveOrder().length + ' \u00b7 ' + this.sceneName(this.cur.scene);
+      },
+      decorate(el, idx) {
+        el.classList.toggle('auto-cur', !!(this.active && this.cur && this.cur.scene === idx));
+        el.classList.toggle('auto-next', !!(this.active && this.queued && this.queued.scene === idx));
+      },
+      _paint() {
+        autoSwitchBtn.classList.toggle('on', this.active);
+        autoSwitchBtn.setAttribute('aria-pressed', String(this.active));
+        autoSwitchBtn.textContent = this.label();
+        if (this.queued) autoSwitchBtn.setAttribute('title', 'Auto-switch scenes in Arrangement View order \u2014 next: ' + this.sceneName(this.queued.scene));
+        else autoSwitchBtn.setAttribute('title', 'Auto-switch scenes in Arrangement View order');
+        Object.keys(sceneEls).forEach((k) => this.decorate(sceneEls[k], Number(k)));
+      },
+    });
+    AS.restore();
+    /* a hand launch follows into the sequencer; Stop All (any route) cancels it; play after a stop re-arms from the same step */
+    ['launchScene', 'stopAllClips'].forEach((fnName) => {
+      const orig = HX[fnName];
+      if (typeof orig !== 'function' || orig._autoSwitchWrapped) return;
+      const wrapped = function (n) {
+        const out = orig.apply(this, arguments);
+        try { if (fnName === 'launchScene') HX.autoSwitch.onLaunch(n); else HX.autoSwitch.stop(); } catch (_) {}
+        return out;
+      };
+      wrapped._autoSwitchWrapped = true;
+      HX[fnName] = wrapped;
+    });
+    HX.onFrame((beat) => { if (AS.active) AS.tick(beat); });
+    let asWasPlaying = !!(HX.T && HX.T.playing);
+    HX.on('transport', () => {
+      const p = !!(HX.T && HX.T.playing);
+      if (p === asWasPlaying) return;
+      asWasPlaying = p;
+      if (!AS.active) return;
+      if (!p) { AS.cur = null; AS.queued = null; AS.lastBeat = null; AS._paint(); return; }   /* stopped: armed on the same step */
+      if (!AS.cur) {   /* playing again: start from the step it was on, unless a scene launch is already starting it */
+        const ord = AS.effectiveOrder();
+        const step = Math.min(AS.armedStep || 0, ord.length - 1);
+        if (step >= 0) { AS._enter(step, AS._beat()); AS._launch(ord[step]); }
+      }
+    });
+
     sgBar = h('div.sg-bar', null,
       h('div.hx-width-ctl', { role: 'group', 'aria-label': 'Session track width' }, h('span.hx-width-lbl', null, 'Track Width'), sesWidthSlider, sesWidthVal, sesWidthFitBtn),
-      h('div.mx-bar-grp', { role: 'group', 'aria-label': 'Session sections' }, sesMixBtn, sesKnobsBtn, sesRegionsBtn, fillFromSongBtn),
+      h('div.mx-bar-grp', { role: 'group', 'aria-label': 'Session sections' }, sesMixBtn, sesKnobsBtn, sesRegionsBtn, fillFromSongBtn, autoSwitchBtn),
       h('div.mx-bar-grp', { role: 'group', 'aria-label': 'Mute and solo reset' }, sesClearSolo, sesUnmuteAll),
       h('div.hx-bar-spacer', { 'aria-hidden': 'true' }),
       sesAddTrkBtn, captureSceneBtn, addSceneBtn, stopAllBtn);
+
     scrollBox = h('div.sg-scroll', null, grid);
     scrollBox.addEventListener('scroll', () => { if (mix) mix.scrollLeft = scrollBox.scrollLeft; }, { passive: true });
     if (root && root.addEventListener) root.addEventListener('wheel', (e) => {
@@ -654,7 +1337,7 @@
     grid.style.gridTemplateColumns = fixedColW
       ? ('repeat(' + tracks.length + ', ' + colMinW + 'px) ' + SCN + 'px')
       : ('repeat(' + tracks.length + ', minmax(' + colMinW + 'px, 1fr)) ' + SCN + 'px');
-    grid.innerHTML = ''; slotEls = {}; navEls = {};
+    grid.innerHTML = ''; slotEls = {}; sceneEls = {}; navEls = {};
     tracks.forEach((t) => {
       const colH = makeColHead(t, t.name + ' · click to select (shift-click a range, ⌘-click one more)');
       colH.addEventListener('contextmenu', (e) => {
@@ -750,6 +1433,7 @@
           S.scenes.length > 1 && { label: 'Delete Scene', danger: true, run: () => { S.scenes.splice(si, 1); render(); HX.toast('Deleted scene ' + sc.name); } },
         ], sc.name + ' scene options');
       });
+      sceneEls[si] = scn; if (HX.autoSwitch) HX.autoSwitch.decorate(scn, si);
       cell(scn, null, si, tracks.length, 'Launch scene ' + (si + 1) + ', ' + sc.name + ', ' + n + ' clip' + (n === 1 ? '' : 's'), 'scene:' + si);
       grid.append(scn);
     });
@@ -765,7 +1449,7 @@
     grid.style.gridTemplateColumns = fixedColW
       ? ('repeat(' + tracks.length + ', ' + colMinW + 'px) ' + SCN + 'px')
       : ('repeat(' + tracks.length + ', minmax(' + colMinW + 'px, 1fr)) ' + SCN + 'px');
-    grid.innerHTML = ''; slotEls = {}; navEls = {};
+    grid.innerHTML = ''; slotEls = {}; sceneEls = {}; navEls = {};
     tracks.forEach((t) => grid.append(makeColHead(t, t.name + ' · click to select, shift-click a range, ⌘-click one more (its regions show under the grid, to drag into a slot)')));
     grid.append(scenesHeaderCell());
     for (let n = 0; n < rows; n++) {
@@ -796,6 +1480,7 @@
         ondblclick: (e) => { e.stopPropagation(); editSceneName(scn, n, sName); },
         'data-info': 'Launch ' + sName + ' (' + filled + ' clips): every track’s clip in this row, on the bar · double-click to edit · keys 1–8',
       }, h('i.tri'), h('span.scene-name', null, sName), h('small', null, filled ? filled + '' : ''));
+      sceneEls[n] = scn; if (HX.autoSwitch) HX.autoSwitch.decorate(scn, n);
       cell(scn, null, n, tracks.length, 'Launch ' + (sceneNames[n] ? sName : ('scene ' + (n + 1))) + ', ' + filled + ' clip' + (filled === 1 ? '' : 's'), 'scene:' + n);
       grid.append(scn);
     }

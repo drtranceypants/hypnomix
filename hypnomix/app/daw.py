@@ -4040,6 +4040,61 @@ def handle_post(path, body):
         return _unsaved(body) or (200, ENGINE.restart())
     if path == "/api/daw/autosave":
         return autosave_handle(body)
+    if path in ("/api/daw/auto-scenes", "/api/daw/auto-scenes-slice"):
+        # unique song sections (+ arrangement_order); -slice also renders exact-length per-track WAVs per scene
+        # into <session>/interchange/auto_scenes/ (daw_scenes.slice_session_scenes) for cue_set_clip
+        from hypnomix.app import daw_scenes as DS
+        sp = _text(body, "session", required=False) or ENGINE.session or (str(last_session()) if last_session() else None)
+        try:
+            max_sc = max(2, min(16, int(body.get("max_scenes") or 12)))
+        except (TypeError, ValueError):
+            max_sc = 12
+        tempo = body.get("tempo") if isinstance(body.get("tempo"), (int, float)) else None
+        refresh = body.get("refresh") is True
+        tracks_in = body.get("tracks") if isinstance(body.get("tracks"), list) else None
+        if path == "/api/daw/auto-scenes-slice":
+            if not sp or not str(sp).lower().endswith(".ardour") or not Path(str(sp)).expanduser().is_file():
+                return 404, {"ok": False, "error": "no saved session to slice (save the session first)"}
+            scenes_in = body.get("scenes") if isinstance(body.get("scenes"), list) and body.get("scenes") else None
+            order_in = body.get("arrangement_order") if isinstance(body.get("arrangement_order"), list) else None
+            try:
+                res = DS.slice_session_scenes(sp, scenes=scenes_in, arrangement_order=order_in, tempo=tempo,
+                                              max_scenes=max_sc, refresh=refresh)
+            except Exception as e:
+                return 500, {"ok": False, "error": f"auto scene slicing failed: {type(e).__name__}: {e}"}
+            try:                                       # the slices come from the saved file: say when newer edits are not in them
+                res["unsaved"] = bool(ENGINE.unsaved()) and str(ENGINE.session or "") == str(sp)
+            except Exception:
+                pass
+            return (200 if res.get("ok") else 422), res
+        if sp and not refresh:
+            try:                                       # sections mapped by the last scan (same engine version only)
+                from hypnomix.app import dawreview as DR
+                from hypnomix.app import server as _SRV
+                from hypnomix.core import atomic
+                rd = DR.scan_folder(_SRV, Path(str(sp)))
+                meta = atomic.load_json(rd / "daw-session.json", {}, warn=False)
+                saved_secs = meta.get("song_sections") if isinstance(meta, dict) else None
+                spp = Path(str(sp)).expanduser()
+                fresh = (isinstance(meta, dict) and Path(str(meta.get("session") or "")).expanduser() == spp
+                         and float(meta.get("when") or 0) >= spp.stat().st_mtime - 1.0)
+                if fresh and isinstance(saved_secs, list) and len(saved_secs) >= 2 \
+                        and meta.get("song_sections_version") == DS.ENGINE_VERSION \
+                        and isinstance(meta.get("arrangement_order"), list):
+                    return 200, {
+                        "ok": True,
+                        "scenes": saved_secs[:max_sc],
+                        "arrangement_order": [o for o in meta["arrangement_order"]
+                                              if isinstance(o, dict) and int(o.get("scene_index", 0)) < max_sc],
+                        "tempo": meta.get("song_sections_tempo") or tempo or 120,
+                        "sample_rate": meta.get("song_sections_sample_rate"),
+                        "analyzed_audio": True,
+                        "source": "initial_scan",
+                    }
+            except Exception:
+                pass
+        return 200, DS.detect_unique_scenes(sp, tracks_payload=tracks_in, tempo=tempo, max_scenes=max_sc,
+                                            use_cache=not refresh)
     if path == "/api/daw/device-presets":
         return device_presets_handle(body)
     if path == "/api/daw/export-prepare":

@@ -2775,6 +2775,13 @@ button { cursor: default; }
 .sg-mix .cell.master-cell .sg-master-vol { width: 48px; max-width: 52px; height: auto; min-height: calc(16px * var(--ui-scale)); text-align: center; font-weight: 600; padding: 1px 3px; }
 .sg-mix .cell.master-cell .sg-m-meta { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; text-align: left; justify-content: flex-start; flex: 1; min-width: 0; }
 .sg-mix .cell.master-cell .sg-m-sub { font-size: 10.5px; color: var(--tx3); line-height: 1.25; margin-top: auto; }
+.sg-bar .sg-autoswitch-btn { max-width: calc(210px * var(--ui-scale)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sg-bar .sg-autoswitch-btn.on { background: color-mix(in srgb, var(--acc) 24%, var(--bg3)); color: var(--tx0); border-color: var(--acc); font-weight: 700; box-shadow: 0 0 8px color-mix(in srgb, var(--acc) 30%, transparent); }
+.scene.auto-cur { background: color-mix(in srgb, var(--ok) 22%, var(--bg1)); color: var(--tx0); box-shadow: inset 3px 0 0 var(--ok); }
+.scene.auto-cur .tri { border-left-color: var(--ok); }
+.scene.auto-next { box-shadow: inset 3px 0 0 var(--acc); color: var(--tx0); animation: hx-auto-next 0.9s ease-in-out infinite alternate; }
+@keyframes hx-auto-next { from { background: var(--bg1); } to { background: color-mix(in srgb, var(--acc) 22%, var(--bg1)); } }
+@media (prefers-reduced-motion: reduce) { .scene.auto-next { animation: none; background: color-mix(in srgb, var(--acc) 18%, var(--bg1)); } }
 /* Keep DJ Mode Session peek compact so 4+ scenes + faders always stay visible without scrolling */
 #djTrackDeck .sg .col-h,
 .app[data-view="dj"] .view-session .sg .col-h { height: 22px; font-size: var(--fs-xs); }
