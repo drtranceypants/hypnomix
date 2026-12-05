@@ -2052,7 +2052,10 @@
     return Math.max(108, (topH || 53) + mH);
   }
 
-  const inDj = () => !!(HX.S && HX.S.ui && HX.S.ui.view === 'dj');
+  /* DJ Mode is live in its own view and when docked under the Session view (its DJ Mode tab); the 1-8 pad keys and
+     hiding the Session cue strip belong to the DJ view alone (in Session, 1-8 launch scenes and the strip stays) */
+  const inDjView = () => !!(HX.S && HX.S.ui && HX.S.ui.view === 'dj');
+  const inDj = () => inDjView() || !!(HX.S && HX.S.ui && HX.S.ui.view === 'session' && HX.S.ui.sesBottomTab === 'dj');
 
   /* ── DJ Track Player & File Browser strip (`data-dj-peek="player"`) ── */
   const _recentCache = { loading: false, at: 0, recent: [], ableton: [] };
@@ -2645,7 +2648,7 @@
     if (typeof document === 'undefined' || !document.getElementById) return;
     const sesEl = document.getElementById('viewSession');
     if (!sesEl || !sesEl.querySelectorAll) return;
-    const hideCue = inDj();
+    const hideCue = inDjView();
     sesEl.querySelectorAll('.cue-strip, .cue-props').forEach((el) => {
       el.hidden = hideCue;
     });
@@ -5673,7 +5676,7 @@
       }
     });
     window.addEventListener('keydown', (e) => {
-      if (!inDj() || state.midiLearn || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (!inDjView() || state.midiLearn || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
       const tgt = e.target;
       if (tgt && (tgt.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/i.test(tgt.tagName || ''))) return;
       const pad = PADS.find((p) => p.key === e.key);
@@ -5711,11 +5714,12 @@
   /* "on enable": opening DJ Mode links the bus (adding the plug-in when it is missing); a new session or engine re-links */
   if (HX.onFrame) HX.onFrame(() => { if (inDj() && state.peek === 'player') updatePlayerFrame(); });
   if (HX.on) {
-    HX.on('view', (v) => {
-      syncSessionCueStripVisibility();
-      if (v !== 'dj') { releaseAllPads(); return; }
-      ensurePeekResizer();
-      focusMasterInArrangePeek();
+    /* entering DJ Mode, in its view or as the Session view's DJ Mode tab (clips.js): link the Entrancer and draw */
+    const activateDj = (docked) => {
+      if (!docked) {
+        ensurePeekResizer();
+        focusMasterInArrangePeek();
+      }
       if (state.peek === 'player') { renderPlayerHead(); renderPlayerBody(); updatePlayerFrame(); }
       const t = busTrack(state.bus);
       if (state.connected && t && t.id === link.trackId) {
@@ -5724,6 +5728,13 @@
         return;
       }
       syncEngine(true).then(() => { render(); pushState(true); });
+    };
+    HX.djActivate = () => { if (inDj()) activateDj(!inDjView()); };
+    HX.djDeactivate = () => { if (!inDj()) releaseAllPads(); };
+    HX.on('view', (v) => {
+      syncSessionCueStripVisibility();
+      if (v !== 'dj') { releaseAllPads(); return; }
+      activateDj(false);
     });
     HX.on('browser', () => { if (inDj() && state.peek === 'player' && state.playerTab === 'files') renderPlayerBody(); });
     HX.on('snapshots', () => { if (inDj() && state.peek === 'player' && state.playerTab === 'songs') renderPlayerBody(); });

@@ -598,11 +598,77 @@
       sesRO.observe(scrollBox);
       if (root) sesRO.observe(root);
     }
+    /* ── Bottom tab switcher: Mini-Mixer (default) vs DJ Mode ── */
+    S.ui.sesBottomTab = S.ui.sesBottomTab === 'dj' ? 'dj' : 'mixer';
+    const djDock = h('div.sg-dj-dock');
+    djDock.hidden = true;
+    let djHomeParent = null, djHomeNext = null;
+    const restoreDjHome = () => {
+      const viewDj = typeof document !== 'undefined' && document.getElementById ? document.getElementById('viewDj') : null;
+      if (viewDj && djDock.contains(viewDj) && djHomeParent) {
+        viewDj.classList.remove('dj-docked-in-session');
+        if (djHomeNext && djHomeNext.parentNode === djHomeParent) djHomeParent.insertBefore(viewDj, djHomeNext);
+        else djHomeParent.appendChild(viewDj);
+      }
+    };
+    const tabMixBtn = h('button.sg-btab.on', {
+      type: 'button', 'aria-pressed': 'true',
+      title: 'Show compact Mini-Mixer faders & knobs at the bottom of Session View',
+      onclick: () => setBottomTab('mixer'),
+    }, 'Mini-Mixer');
+    const tabDjBtn = h('button.sg-btab', {
+      type: 'button', 'aria-pressed': 'false',
+      title: 'Switch the Session bottom panel to DJ Mode (Entrancer EQ, Filter & FX)',
+      onclick: () => setBottomTab('dj'),
+    }, 'DJ Mode');
+    const bottomTabsBar = h('div.sg-bottom-tabs', { role: 'group', 'aria-label': 'Session bottom panel' }, tabMixBtn, tabDjBtn);
+    bottomTabsBar.hidden = !!(S.ui && S.ui.view && S.ui.view !== 'session');
+    function setBottomTab(which) {
+      const next = which === 'dj' ? 'dj' : 'mixer';
+      S.ui.sesBottomTab = next;
+      const isDj = next === 'dj';
+      tabMixBtn.classList.toggle('on', !isDj);
+      tabMixBtn.setAttribute('aria-pressed', String(!isDj));
+      tabDjBtn.classList.toggle('on', isDj);
+      tabDjBtn.setAttribute('aria-pressed', String(isDj));
+      root.classList.toggle('sg-bottom-dj', isDj);
+      mixResizer.hidden = isDj;
+      if (isDj) {
+        mix.hidden = true;
+        djDock.hidden = false;
+        const viewDj = typeof document !== 'undefined' && document.getElementById ? document.getElementById('viewDj') : null;
+        if (viewDj && !djDock.contains(viewDj)) {
+          djHomeParent = viewDj.parentNode;
+          djHomeNext = viewDj.nextSibling;
+          viewDj.classList.add('dj-docked-in-session');
+          djDock.appendChild(viewDj);
+        }
+        if (HX.djActivate) HX.djActivate(); else if (HX.renderDj) HX.renderDj();
+      } else {
+        if (HX.djDeactivate) HX.djDeactivate();
+        restoreDjHome();
+        djDock.hidden = true;
+        mix.hidden = false;
+      }
+      fitSceneRows();
+      syncMixScrollbar();
+    }
+    HX.setSessionBottomTab = setBottomTab;
+    /* DJ Mode lives in one element: give it back before any other view shows (the DJ view, or the Session peek inside
+       it, which then shows its mini-mixer); the tab choice is kept and comes back with the Session view */
+    HX.on('view', () => {
+      bottomTabsBar.hidden = !!(S.ui && S.ui.view !== 'session');
+      if (S.ui && S.ui.view !== 'session') {
+        restoreDjHome();
+        djDock.hidden = true; mix.hidden = false; mixResizer.hidden = false;
+        root.classList.remove('sg-bottom-dj');
+      } else if (S.ui && S.ui.sesBottomTab === 'dj') setBottomTab('dj');
+    });
     root._syncFitSlider = () => HX.fitSession({ auto: true });
     root._fitSceneRows = fitSceneRows;
     root._reclampMixHeight = reclampMixHeight;
     root._syncMixScrollbar = syncMixScrollbar;
-    root.append(sgBar, scrollBox, propsPanel, strip, mixResizer, mix);
+    root.append(sgBar, scrollBox, propsPanel, strip, mixResizer, mix, djDock, bottomTabsBar);
     if (HX.bindToolbarOverflow) HX.bindToolbarOverflow(sgBar, { keepFirst: 1, label: 'More' });
     render();
     if (HX.syncMuteSoloButtons) HX.syncMuteSoloButtons();

@@ -436,5 +436,69 @@ class GroupSlot(unittest.TestCase):
         self.assertIn("OK", proc.stdout)
 
 
+DJ_TAB_SCRIPT = PANEL_SCRIPT.split("(async () => {")[0] + r"""
+(async () => {
+  const detach = (n) => { if (n.parentNode) { const k = n.parentNode.children.indexOf(n); if (k >= 0) n.parentNode.children.splice(k, 1); } };
+  El.prototype.appendChild = function (n) { detach(n); this.append(n); return n; };
+  El.prototype.insertBefore = function (n, ref) { detach(n); n.parentNode = this; const k = this.children.indexOf(ref); this.children.splice(k < 0 ? this.children.length : k, 0, n); return n; };
+  Object.defineProperty(El.prototype, 'nextSibling', { get() { const p = this.parentNode; return p ? p.children[p.children.indexOf(this) + 1] || null : null; } });
+  const main = new El('div');
+  const viewDj = new El('section'); viewDj.classList.add('view-dj');
+  const after = new El('section');
+  main.append(viewSession, viewDj, after);
+  document.getElementById = (id) => (id === 'viewDj' ? viewDj : id === 'viewSession' ? viewSession : null);
+  ctx.requestAnimationFrame = () => 0;
+  const seen = [];
+  HX.djActivate = () => seen.push('on:' + HX.S.ui.sesBottomTab);
+  HX.djDeactivate = () => seen.push('off:' + HX.S.ui.sesBottomTab);
+  HX.mountSession();
+  const dock = viewSession.querySelectorAll('.sg-dj-dock')[0];
+  const mix = viewSession.querySelectorAll('.sg-mix')[0];
+  const tabs = viewSession.querySelectorAll('.sg-btab');
+  assert.strictEqual(tabs.length, 2);
+  assert.strictEqual(dock.hidden, true, 'the Mini-Mixer is the default');
+  tabs[1].click();
+  assert.strictEqual(viewDj.parentNode, dock, 'DJ Mode moves into the Session view');
+  assert.ok(viewDj.classList.contains('dj-docked-in-session'));
+  assert.strictEqual(dock.hidden, false);
+  assert.strictEqual(mix.hidden, true);
+  assert.strictEqual(tabs[1].getAttribute('aria-pressed'), 'true');
+  assert.strictEqual(seen.join(','), 'on:dj', 'DJ Mode is linked when its tab opens');
+  /* another view: DJ Mode goes home (before the next view), the tab choice is kept */
+  HX.S.ui.view = 'dj'; HX.emit('view', 'dj');
+  assert.strictEqual(viewDj.parentNode, main);
+  assert.strictEqual(main.children.indexOf(viewDj), 1, 'back in its own place');
+  assert.strictEqual(dock.hidden, true);
+  assert.strictEqual(mix.hidden, false, 'the Session peek in the DJ view shows its mini-mixer');
+  assert.strictEqual(viewSession.querySelectorAll('.sg-bottom-tabs')[0].hidden, true, 'no tabs outside the Session view');
+  HX.S.ui.view = 'session'; HX.emit('view', 'session');
+  assert.strictEqual(viewDj.parentNode, dock, 'back to Session: DJ Mode is docked again');
+  tabs[0].click();
+  assert.strictEqual(viewDj.parentNode, main);
+  assert.strictEqual(mix.hidden, false);
+  assert.strictEqual(HX.S.ui.sesBottomTab, 'mixer');
+  assert.strictEqual(seen.slice(-1)[0], 'off:mixer', 'pads are let go when the tab closes');
+  console.log('OK');
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+class SessionDjTab(unittest.TestCase):
+    def test_dj_mode_docks_under_the_session_view_and_goes_home(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node not on PATH")
+        proc = subprocess.run([node, "-e", DJ_TAB_SCRIPT, str(ROOT / "js" / "cues.js"), str(ROOT / "js" / "clips.js")],
+                              capture_output=True, text=True, encoding="utf-8", timeout=15)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("OK", proc.stdout)
+
+    def test_pad_keys_and_the_cue_strip_belong_to_the_dj_view_only(self):
+        src = (ROOT / "js" / "dj.js").read_text(encoding="utf-8")
+        self.assertIn("const hideCue = inDjView();", src)
+        self.assertIn("if (!inDjView() || state.midiLearn || e.repeat", src)
+        self.assertIn("HX.S.ui.view === 'session' && HX.S.ui.sesBottomTab === 'dj'", src)
+
+
 if __name__ == "__main__":
     unittest.main()

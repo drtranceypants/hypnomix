@@ -2776,6 +2776,15 @@ button { cursor: default; }
 .sg-mix .cell.master-cell .sg-master-vol { width: 48px; max-width: 52px; height: auto; min-height: calc(16px * var(--ui-scale)); text-align: center; font-weight: 600; padding: 1px 3px; }
 .sg-mix .cell.master-cell .sg-m-meta { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; text-align: left; justify-content: flex-start; flex: 1; min-width: 0; }
 .sg-mix .cell.master-cell .sg-m-sub { font-size: 10.5px; color: var(--tx3); line-height: 1.25; margin-top: auto; }
+.sg-bottom-tabs { flex: none; display: flex; align-items: center; gap: 4px; padding: 3px 8px; background: var(--bg0); border-top: 1px solid var(--line); }
+.sg-bottom-tabs .sg-btab { height: 22px; padding: 0 10px; border: 1px solid var(--line); border-radius: var(--r2); background: var(--bg1); color: var(--tx2); font-size: var(--fs-xs); font-weight: 600; cursor: pointer; }
+.sg-bottom-tabs .sg-btab:hover { color: var(--tx0); background: var(--bg2); }
+.sg-bottom-tabs .sg-btab.on { background: var(--bg3); color: var(--tx0); border-color: var(--acc); box-shadow: inset 0 -2px 0 var(--acc); }
+.sg-dj-dock { flex: none; height: clamp(220px, 42vh, 420px); min-height: 190px; background: var(--bg0); border-top: 1px solid var(--line); overflow: auto; display: flex; flex-direction: column; }
+.sg-dj-dock[hidden] { display: none !important; }
+.sg-dj-dock .view-dj.dj-docked-in-session { display: flex !important; flex: 1 1 auto; min-height: 0; position: static; height: 100%; overflow: auto; }
+.sg-dj-dock .view-dj.dj-docked-in-session #djTrackDeck,
+.sg-dj-dock .view-dj.dj-docked-in-session .dj-deck-resizer { display: none !important; }
 /* Keep DJ Mode Session peek compact so 4+ scenes + faders always stay visible without scrolling */
 #djTrackDeck .sg .col-h,
 .app[data-view="dj"] .view-session .sg .col-h { height: 22px; font-size: var(--fs-xs); }
