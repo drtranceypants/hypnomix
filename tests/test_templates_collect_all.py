@@ -340,7 +340,7 @@ class CollectAllLv2ExportLiveTest(unittest.TestCase):
             wav = td / "collected_export.wav"
             res = subprocess.run(
                 [EXPORT_RUN, "hypnomix9-export", "-o", str(wav), str(moved), "CollectSong"],
-                capture_output=True, text=True, timeout=60,
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
             )
             self.assertEqual(res.returncode, 0, res.stderr)
             self.assertGreater(TDKS._peak_db(wav), -30.0)
