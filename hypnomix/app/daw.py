@@ -157,6 +157,64 @@ def without_devices(args):
     return out
 
 
+_MISSING_DEV_RE = re.compile(
+    r'no\s+(output|input)\s+device\s+named\s+"([^"]+)"\s*\(available:\s*([^)]+)\)',
+    re.I,
+)
+_VIRTUAL_DEV_RE = re.compile(r"loopback|virtual|aggregate|multi-output|2ch|16ch|64ch", re.I)
+_PREF_OUT_RE = re.compile(r"speaker|headphone|built-?in|internal|line\s*out|external", re.I)
+
+
+def _parse_missing_device_error(err):
+    """Parse engine error `no (output|input) device named "X" (available: "A", "B", ...)`."""
+    m = _MISSING_DEV_RE.search(str(err or ""))
+    if not m:
+        return None
+    kind = m.group(1).lower()
+    missing = m.group(2)
+    avail = re.findall(r'"([^"]+)"', m.group(3))
+    return kind, missing, avail
+
+
+def _pick_fallback_output(available):
+    """Pick the best real output device from an engine `(available: ...)` list."""
+    cands = [d for d in (available or ()) if d and d.strip().lower() != "none"]
+    if not cands:
+        return ""
+    for d in cands:
+        if _PREF_OUT_RE.search(d) and not _VIRTUAL_DEV_RE.search(d):
+            return d
+    for d in cands:
+        if not _VIRTUAL_DEV_RE.search(d):
+            return d
+    return cands[0]
+
+
+def _replace_device_arg(argv, flag, value):
+    """Replace `--output-device` / `--input-device` in argv (or append it if absent)."""
+    out = []
+    i = 0
+    replaced = False
+    while i < len(argv):
+        a = argv[i]
+        if a == flag:
+            if not replaced:
+                out += [flag, value]
+                replaced = True
+            i += 2
+        elif a.startswith(flag + "="):
+            if not replaced:
+                out += [flag, value]
+                replaced = True
+            i += 1
+        else:
+            out.append(a)
+            i += 1
+    if not replaced:
+        out += [flag, value]
+    return out
+
+
 def default_output():
     """The Mac's default output device (System Settings → Sound → Output), or "" when it can't be read.
     The engine's CoreAudio backend otherwise takes the first device in its list, which may be a virtual one (a
@@ -1538,6 +1596,9 @@ class Engine:
         if _restart_gen is None:
             _clear_m4l_pause()
             self.hung_plugin, self.hung_at = False, 0.0   # a start the person asked for: the last hang is old news
+            self._device_fallback_tried = False
+            self._override_output_device = None
+            self._override_input_device = None
         try:
             with self._transition():
                 spawned = self._spawn(session, new, _restart_gen)
@@ -1615,6 +1676,10 @@ class Engine:
                 argv = base + without_devices(args) + ["-b", DUMMY]   # no sound; everything else works
             elif not self.dummy:
                 argv += audio_args(args)
+                if getattr(self, "_override_output_device", None):
+                    argv = _replace_device_arg(argv, "--output-device", self._override_output_device)
+                if getattr(self, "_override_input_device", None):
+                    argv = _replace_device_arg(argv, "--input-device", self._override_input_device)
             if self.new:                               # after "--" a name is a name, never an option
                 argv += ["--new"]
                 if len(self.new) > 2 and self.new[2]:
@@ -2102,7 +2167,35 @@ class Engine:
                 self.error = (f"the engine stopped unexpectedly (it exited by itself): press Start to open {name} again; "
                               "what was not saved before it stopped is not in the session file")
                 return
-            if (self._failed and self.state == "starting" and not self.dummy and NO_AUDIO.search(self._failed)
+            parsed_dev = (
+                _parse_missing_device_error(self._failed)
+                if (self._failed and self.state == "starting" and not self.dummy and not getattr(self, "_device_fallback_tried", False))
+                else None
+            )
+            if parsed_dev:
+                dev_kind, missing_name, avail_devs = parsed_dev
+                fb_out = _pick_fallback_output(avail_devs) if dev_kind == "output" else ""
+                if dev_kind == "output" and fb_out:
+                    self._device_fallback_tried = True
+                    self._override_output_device = fb_out
+                    self.notice = (f'Output device "{missing_name}" is not available, so HypnoMix automatically '
+                                   f'switched to "{fb_out}".')
+                    self._say(f'(output device "{missing_name}" unavailable: retrying with "{fb_out}")')
+                    self._failed = ""
+                    fallback = True
+                elif dev_kind == "input":
+                    self._device_fallback_tried = True
+                    self._override_input_device = "None"
+                    self.notice = (f'Input device "{missing_name}" is not available, so HypnoMix automatically '
+                                   'switched input to "None".')
+                    self._say(f'(input device "{missing_name}" unavailable: retrying with input "None")')
+                    self._failed = ""
+                    fallback = True
+                else:
+                    parsed_dev = None
+            if parsed_dev:
+                pass
+            elif (self._failed and self.state == "starting" and not self.dummy and NO_AUDIO.search(self._failed)
                     and not chose_backend(extra_args())):
                 # no audio device would start (none plugged in, or it is busy): once more on the Dummy backend
                 self.dummy = True
