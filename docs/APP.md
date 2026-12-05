@@ -594,15 +594,19 @@ On an engine that lists `region_set_follow_tempo` (and with the mock session, as
 adds three rows: **Warp** (not warped, heard as it plays, follows the tempo, rendered into files, from the region
 listing's `warped` / `warpEngine` / `followTempo` and `region_get_warp`), a **Follow tempo** button (a real button with
 `aria-pressed`, so Tab and Space reach it; `region_set_follow_tempo {region_id, on}`, engine undo step *follow tempo* /
-*stop following tempo*) and a **Mode** select (smooth, mixed, crisp; `region_set_warp_mode`, step *warp mode*; enabled
-for a region with a live warp or that follows the tempo). Both are heard at once (the engine stretches while it plays).
+*stop following tempo*) and a **Mode** select with Live's six names, each played by one engine mode: Beats = crisp,
+Tones = mixed, Texture / Complex / Complex Pro = smooth, Re-Pitch = repitch (engine 1.1.0: varispeed, the pitch follows
+the speed) (`region_set_warp_mode`, step *warp mode*; enabled for a region with a live warp or that follows the tempo).
+It is the only warp-mode control (the clip box's old second select is gone). The Live name is kept in
+`clip.abletonWarpMode` and `clip.warpMode` is only ever the engine's mode; a name with the same engine mode
+(Texture -> Complex) changes only the label, with no engine step, so undo never takes back an unrelated step. Both are heard at once (the engine stretches while it plays).
 A region whose warp is rendered into files is not switched here (the engine would make it two undo steps): the button
 says to ask the Assistant. After each change the page reads `region_get_warp` back; the live refresh compares
 `warpEngine` and `followTempo` too, so a change made elsewhere shows up. Tested with stand-ins
 (`tests/test_daw_warpctl.py`) and in a browser against a development build of the engine.
 
 **On-Clip Warp Markers UI & Warp Modes** (`daw/js/warp_ui.js`, extending `HX.warp` with hooks in `devices.js` and `arrange.js`).
-In the Clip Inspector for audio clips, adds a **Live Warp** toggle, Warp Mode selector (`Beats`, `Tones`, `Texture`, `Re-Pitch`, `Complex`, `Complex Pro` with `Formants %` and `Envelope` controls), and a yellow warp marker model (`clip.warpMarkers = [{ sourceBeat, targetBeat }]`) with `addMarker`, `moveMarker`, and `removeMarker` clamped monotonically so markers never cross. Every edit commits as a single reversible undo step via `HX.commit` (wired to `region_set_warp` when connected, local mock in Demo mode). Warped audio clips draw yellow warp marker flags on the Arrangement canvas (`HX.warp.drawArrangeFlags`). Tested in `tests/test_daw_warp_ui.py`.
+In the Clip Inspector for audio clips, adds a **Live Warp** toggle, **+ Marker**, Complex Pro's `Formants %` and `Envelope` (shown when the Mode is Complex Pro), and a yellow warp marker model (`clip.warpMarkers = [{ sourceBeat, targetBeat }]`) with `addMarker`, `moveMarker`, and `removeMarker` clamped monotonically so markers never cross. Every edit commits as a single reversible undo step via `HX.commit`: markers and the toggle send `region_set_warp {region_id, mode, anchors}` (the engine mode of the clip's Live name; `source_time` is seconds into the ORIGINAL file, the region's offset in it from `HX.warp.sourceOffset` added; no markers = an unmoved anchor at each end), turning warp off sends `region_clear_warp`, and the warp state is read back after each step (local mock in Demo mode). The mode is picked in the warp rows (`warpctl.js`); Formants and Envelope are kept with the clip but not sent (the engine has no such setting; Complex Pro plays with its smooth mode). Warped audio clips draw yellow warp marker flags on the Arrangement canvas (`HX.warp.drawArrangeFlags`). Tested in `tests/test_daw_warp_ui.py`.
 
 **Batch D controls** (`daw/js/batchd.js`, with small hooks in `app.js`, `arrange.js`, `devices.js`, `live.js` and `daw.py`).
 Each control shows only when the engine's `tools/list` has its tool (the mock session shows them all). Transport:

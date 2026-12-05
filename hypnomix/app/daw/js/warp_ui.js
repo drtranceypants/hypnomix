@@ -1,10 +1,15 @@
 /* HypnoMix · Ableton Live 12 On-Clip Warp Markers UI & Warp Modes (HX.warp).
    Extends HX.warp (js/warp.js) with:
-   - Warp toggle + Live 12 Warp Mode selector (Beats, Tones, Texture, Re-Pitch, Complex, Complex Pro
-     with Formants % and Envelope controls) in the Clip Inspector (devices.js).
+   - Warp toggle, + Marker and Complex Pro's Formants % and Envelope in the Clip Inspector (devices.js); the Live 12
+     Warp Mode (Beats, Tones, Texture, Re-Pitch, Complex, Complex Pro) is picked in the warp rows (js/warpctl.js).
    - Yellow warp marker model on clips (clip.warpMarkers = [{ sourceBeat, targetBeat }]):
      addMarker, moveMarker, removeMarker with monotonic clamping so markers never cross.
-   - Single reversible undo steps via HX.commit (wired to region_set_warp when connected, mock in Demo mode).
+   - Single reversible undo steps via HX.commit (wired to region_set_warp / region_clear_warp when connected, mock in
+     Demo mode). The anchors sent are seconds into the ORIGINAL file (the region's own offset in it added, from
+     HX.warp.sourceOffset) and the mode is the engine's (HX.warpctl.engineMode of the Live name).
+   - The Live mode name lives in clip.abletonWarpMode; clip.warpMode is only ever the engine's mode (js/warpctl.js
+     owns the one Mode select and its engine step). Formants / Envelope are kept with the clip for Complex Pro but
+     not sent: the engine plays Complex Pro with its smooth mode, and formants only matter when the pitch moves.
    - Yellow warp marker flags drawn on warped audio clips in Arrangement (arrange.js). */
 (function () {
   'use strict';
@@ -40,23 +45,47 @@
     }));
   }
 
+  /* the Live name this clip shows (clip.abletonWarpMode, kept in step with the engine's mode by js/warpctl.js) */
+  const liveName = (c) => (HX.warpctl && HX.warpctl.liveName ? HX.warpctl.liveName(c)
+    : (c && WARP_MODES.includes(c.abletonWarpMode) ? c.abletonWarpMode : 'Beats'));
+  const engineMode = (name) => (HX.warpctl && HX.warpctl.engineMode ? HX.warpctl.engineMode(name) : null) || 'smooth';
+
   function ensureWarpState(clip) {
     if (!clip) return null;
     if (typeof clip.warped !== 'boolean') clip.warped = false;
-    if (!WARP_MODES.includes(clip.warpMode)) clip.warpMode = 'Beats';
+    if (WARP_MODES.includes(clip.warpMode)) {           /* an older page kept the Live name here: move it */
+      clip.abletonWarpMode = clip.warpMode;
+      clip.warpMode = engineMode(clip.warpMode);
+    }
     if (typeof clip.warpFormants !== 'number' || !Number.isFinite(clip.warpFormants)) clip.warpFormants = 100;
     if (typeof clip.warpEnvelope !== 'number' || !Number.isFinite(clip.warpEnvelope)) clip.warpEnvelope = 128;
     if (!Array.isArray(clip.warpMarkers)) clip.warpMarkers = [];
     return clip;
   }
 
+  /* engine anchors: source_time is seconds into the ORIGINAL file (the region's offset in it plus the marker's beat
+     in the clip), timeline_time session seconds. No markers: an unmoved anchor at each end (warped, nothing moved) */
   function markersToAnchors(clip, markers) {
     const start = (clip && clip.start) || 0;
     const toSec = (b) => (HX.beatsToSec ? HX.beatsToSec(b) : b * 0.5);
-    return (markers || []).map((m) => ({
-      source_time: toSec(m.sourceBeat),
+    const off = (HX.warp && HX.warp.sourceOffset ? HX.warp.sourceOffset(clip) : 0) || 0;
+    const t0 = toSec(start);
+    const list = (markers || []).length ? markers
+      : [{ sourceBeat: 0, targetBeat: 0 }, { sourceBeat: (clip && clip.len) || 0, targetBeat: (clip && clip.len) || 0 }];
+    return list.map((m) => ({
+      source_time: Math.max(0, off + (toSec(start + m.sourceBeat) - t0)),
       timeline_time: toSec(start + m.targetBeat),
     }));
+  }
+  function warpCall(op, c, anchorsFrom) {
+    return { tool: 'region_set_warp', args: { region_id: op.key, mode: engineMode(liveName(c)), anchors: markersToAnchors(c, anchorsFrom) } };
+  }
+  /* after an engine step: the shared warp state read back (warp.js handles, warpctl rows) */
+  async function readBack(op, v, r) {
+    const id = (r && (r.regionId || r.region_id)) || op.key;
+    if (HX.warp && HX.warp.setCached) HX.warp.setCached(id, (r && r.anchors) || []);
+    const c = clipOf(id);
+    if (c && HX.warpctl && HX.warpctl.read) { c.warpRead = false; await HX.warpctl.read(c).catch(() => {}); if (HX.warpctl.sync) HX.warpctl.sync(c); }
   }
 
   function normalizeMarkers(list, clipLen) {
@@ -166,11 +195,16 @@
     ]);
   }
 
+  /* a Live name: through js/warpctl.js (the engine's region_set_warp_mode, one step) when the clip is warped live;
+     otherwise only the name the clip keeps (the engine mode follows when the clip is warped) */
   function setMode(clip, mode) {
     if (!clip || !WARP_MODES.includes(mode)) return;
     ensureWarpState(clip);
-    const before = clip.warpMode;
+    const before = liveName(clip);
     if (before === mode) return;
+    const f = HX.findClip && HX.findClip(clip.id);
+    if (HX.warpctl && HX.warpctl.setMode && f && (clip.warped || clip.followTempo || clip.warpEngine === 'live')
+        && clip.warpEngine !== 'render') { const r = HX.warpctl.setMode(f.track, clip, mode); syncInspector(clip); return r; }
     return HX.commit('Warp mode ' + mode + ': ' + (clip.name || clip.id), [
       { trackId: trackIdOf(clip), param: 'warpUiMode', key: clip.id, before, after: mode },
     ]);
@@ -204,46 +238,28 @@
     },
     call: (op, v) => {
       const c = clipOf(op.key);
-      return {
-        tool: 'region_set_warp',
-        args: {
-          region_id: op.key,
-          warped: !!v,
-          warp_mode: (c && c.warpMode) || 'Beats',
-          anchors: v && c ? markersToAnchors(c, c.warpMarkers) : [],
-        },
-      };
+      return v ? warpCall(op, c, c && c.warpMarkers) : { tool: 'region_clear_warp', args: { region_id: op.key } };
     },
+    done: readBack,
   };
 
+  /* the Live name of a clip that is not warped live (no engine step: the app's own history) */
   H.warpUiMode = {
-    undo: 'warp mode',
-    get: (op) => { const c = clipOf(op.key); return (c && c.warpMode) || 'Beats'; },
+    get: (op) => liveName(clipOf(op.key)),
     apply(op, v) {
       const c = clipOf(op.key);
       if (!c) return;
       ensureWarpState(c);
-      c.warpMode = WARP_MODES.includes(v) ? v : 'Beats';
+      c.abletonWarpMode = WARP_MODES.includes(v) ? v : 'Beats';
+      if (!c.real || !(HX.mcp && HX.mcp.connected)) c.warpMode = engineMode(c.abletonWarpMode);
       syncInspector(c);
+      if (HX.warpctl && HX.warpctl.sync) HX.warpctl.sync(c);
     },
-    call: (op, v) => {
-      const c = clipOf(op.key);
-      return {
-        tool: 'region_set_warp',
-        args: {
-          region_id: op.key,
-          warped: !!(c && c.warped),
-          warp_mode: v,
-          formants: c ? c.warpFormants : 100,
-          envelope: c ? c.warpEnvelope : 128,
-          anchors: c ? markersToAnchors(c, c.warpMarkers) : [],
-        },
-      };
-    },
+    call: () => null,
   };
 
+  /* kept with the clip (Live round trips); the engine has no formant or envelope setting: app history only */
   H.warpComplexPro = {
-    undo: 'Complex Pro parameters',
     get: (op) => {
       const c = clipOf(op.key);
       return { formants: (c && c.warpFormants) ?? 100, envelope: (c && c.warpEnvelope) ?? 128 };
@@ -256,20 +272,7 @@
       c.warpEnvelope = clampNum(v.envelope, 8, 256);
       syncInspector(c);
     },
-    call: (op, v) => {
-      const c = clipOf(op.key);
-      return {
-        tool: 'region_set_warp',
-        args: {
-          region_id: op.key,
-          warped: !!(c && c.warped),
-          warp_mode: (c && c.warpMode) || 'Complex Pro',
-          formants: v.formants,
-          envelope: v.envelope,
-          anchors: c ? markersToAnchors(c, c.warpMarkers) : [],
-        },
-      };
-    },
+    call: () => null,
   };
 
   H.warpMarkers = {
@@ -283,18 +286,8 @@
       if (HX.arrange) HX.arrange.dirty = true;
       syncInspector(c);
     },
-    call: (op, v) => {
-      const c = clipOf(op.key);
-      return {
-        tool: 'region_set_warp',
-        args: {
-          region_id: op.key,
-          warped: !!(c && c.warped),
-          warp_mode: (c && c.warpMode) || 'Beats',
-          anchors: markersToAnchors(c, v),
-        },
-      };
-    },
+    call: (op, v) => warpCall(op, clipOf(op.key), v),
+    done: readBack,
   };
 
   /* ── Clip Inspector UI (devices.js) ── */
@@ -306,9 +299,7 @@
     ui.toggle.textContent = c.warped ? 'Warp On' : 'Warp Off';
     ui.toggle.setAttribute('aria-pressed', c.warped ? 'true' : 'false');
     ui.toggle.classList.toggle('on', c.warped);
-    ui.modeSel.value = c.warpMode;
-    ui.modeSel.disabled = !c.warped;
-    const isComplexPro = c.warped && c.warpMode === 'Complex Pro';
+    const isComplexPro = c.warped && liveName(c) === 'Complex Pro';
     ui.cproBox.hidden = !isComplexPro;
     ui.formantsIn.value = String(c.warpFormants);
     ui.formantsVal.textContent = Math.round(c.warpFormants) + '%';
@@ -332,17 +323,14 @@
     ui = null;
     if (!c || c.kind !== 'audio') return [];
     ensureWarpState(c);
+    if (c.real && HX.warp && HX.warp.sourceOffset && HX.warp.sourceOffset(c) === null && HX.warp.readSourceOffset) HX.warp.readSourceOffset(c);
     const toggle = h('button.btn.ghost.warp-ui-toggle', {
       type: 'button',
       'aria-label': 'Warp clip',
       'data-info': 'Toggle clip warping (one undo step)',
       onclick: () => setWarped(c, !c.warped),
     });
-    const modeSel = h('select.warp-ui-mode', {
-      'aria-label': 'Clip warp mode',
-      'data-info': 'Ableton Live 12 warp algorithm: Beats, Tones, Texture, Re-Pitch, Complex, Complex Pro',
-      onchange: () => setMode(c, modeSel.value),
-    }, WARP_MODES.map((m) => h('option', { value: m, text: m })));
+    /* the mode is the one Mode select of the warp rows (js/warpctl.js); setMode() here goes through it */
 
     const formantsVal = h('span.warp-cpro-val', null, c.warpFormants + '%');
     const formantsIn = h('input.warp-cpro-formants', {
@@ -358,7 +346,8 @@
       oninput: () => { envelopeVal.textContent = envelopeIn.value; },
       onchange: () => setComplexProParams(c, { envelope: Number(envelopeIn.value) }),
     });
-    const cproBox = h('div.warp-complex-pro', { hidden: !(c.warped && c.warpMode === 'Complex Pro') },
+    const cproBox = h('div.warp-complex-pro', { hidden: !(c.warped && liveName(c) === 'Complex Pro'),
+      'data-info': 'Complex Pro · Formants and Envelope are kept with the clip; HypnoMix Studio plays Complex Pro with its smooth stretcher' },
       h('label', null, 'Formants ', formantsIn, ' ', formantsVal),
       h('label', null, 'Envelope ', envelopeIn, ' ', envelopeVal));
 
@@ -376,9 +365,9 @@
     }, '+ Marker');
 
     const ctrlWrap = h('div.warp-ui-controls', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px' } },
-      toggle, modeSel, addBtn, cproBox, markerList);
+      toggle, addBtn, cproBox, markerList);
 
-    ui = { clip: c, toggle, modeSel, cproBox, formantsIn, formantsVal, envelopeIn, envelopeVal, markerList };
+    ui = { clip: c, toggle, cproBox, formantsIn, formantsVal, envelopeIn, envelopeVal, markerList };
     syncInspector(c);
     return [h('span', null, 'Live Warp'), ctrlWrap];
   }
@@ -431,6 +420,8 @@
     setMode,
     setComplexProParams,
     inspectorRows,
+    syncInspector,
+    markersToAnchors,
     drawArrangeFlags,
   });
 })();

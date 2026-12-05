@@ -318,7 +318,8 @@ def _region(read, a):
 
 
 # A live warp's three modes (the engine's words for what each is for).
-WARP_MODES = {"smooth": "vocals, pads, mixes", "mixed": "guitars, keys, bass", "crisp": "drums"}
+WARP_MODES = {"smooth": "vocals, pads, mixes", "mixed": "guitars, keys, bass", "crisp": "drums",
+              "repitch": "varispeed: the pitch follows the speed, like Live's Re-Pitch"}
 
 
 def _warp(read, a):

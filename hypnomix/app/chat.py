@@ -1449,7 +1449,8 @@ def _automation_note():
     if live_warp:
         out += (" Warp (group regions): a region's warp is heard as it plays, no render to wait for. "
                 "daw_region_get_warp reads it; daw_region_set_warp_mode picks smooth (vocals, pads, mixes), mixed "
-                "(guitars, keys, bass) or crisp (drums); daw_region_set_follow_tempo makes a region follow the tempo map "
+                "(guitars, keys, bass), crisp (drums) or repitch (varispeed: the pitch follows the speed, Live's "
+                "Re-Pitch); daw_region_set_follow_tempo makes a region follow the tempo map "
                 "(nothing moves when it is switched on; later tempo changes stretch it); daw_region_bake_warp renders it "
                 "into new files (for sharing with older versions or other programs). Unmoved audio plays its original "
                 "samples. Never use warp or follow-tempo to force a played part onto the grid.")
