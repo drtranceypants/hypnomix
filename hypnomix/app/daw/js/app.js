@@ -2447,7 +2447,7 @@
     }, nodes);
     menu._prev = prev;
     menu._down = (ev) => { if (!menu.contains(ev.target)) HX.closeContextMenu(); };
-    menu._scroll = () => HX.closeContextMenu();
+    menu._scroll = (ev) => { if (!menu.contains(ev.target)) HX.closeContextMenu(); };   // the menu's own scroll (taller than the window) keeps it open
     menu._key = (ev) => {
       if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); HX.closeContextMenu(); return; }
       if (ev.key === 'Tab') { HX.closeContextMenu(); return; }

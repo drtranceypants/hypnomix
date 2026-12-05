@@ -223,6 +223,107 @@ class TestClipCopyCutPasteAndLoop(unittest.TestCase):
         self.assertIn("region_copy_to_sample", wiki)
         self.assertIn("region_copy_to_sample", app_md)
 
+    def test_paste_over_clip_undoes_every_engine_step(self):
+        """QA 1.0.3: a paste that carves the clip under it made 1 + N engine steps but undid one: 'last step is resize region'"""
+        out = run_js(r"""
+        // a simulated engine undo stack: every edit tool is one named step
+        var NAMES = { region_copy_to_sample: 'copy region', region_resize_samples: 'resize region', region_split: 'split region',
+                      region_remove: 'remove region', region_move_to_sample: 'move region' };
+        var undo = [], redo = [];
+        HX.mcp.connected = true;
+        HX.mcp.call = async function (tool, args) {
+          calls.push({ tool: tool, args: args });
+          if (NAMES[tool]) { undo.push(NAMES[tool]); redo = []; return tool === 'region_copy_to_sample' ? { regionId: 'new1' } : { ok: true }; }
+          if (tool === 'session_undo' || tool === 'session_redo') {
+            var from = tool === 'session_undo' ? undo : redo, to = tool === 'session_undo' ? redo : undo;
+            var ub = undo.length, rb = redo.length, e = from.pop();
+            if (e) to.push(e);
+            return { undoDepthBefore: ub, undoDepthAfter: undo.length, redoDepthBefore: rb, redoDepthAfter: redo.length,
+                     nextRedo: redo[redo.length - 1], nextUndo: undo[undo.length - 1] };
+          }
+          return { ok: true };
+        };
+        HX.refreshRegions = async function () {};
+        HX.S.ui.clipId = 'r1'; HX.S.ui.trackId = 't1';
+        HX.copyClip();
+        HX.S.ui.insertBeat = 8;                 // inside r1 (4..12): the paste trims r1's tail
+        HX.pasteClip('t1');
+        await new Promise((r) => setTimeout(r, 10));
+        var entry = commits[commits.length - 1];
+        var steps = entry.ops[0].engineSteps.slice();
+        var depth = undo.length;
+        var okUndo = await HX.engineUndo(entry, 'undo');
+        var afterUndo = undo.length;
+        var okRedo = await HX.engineUndo(entry, 'redo');
+        console.log(JSON.stringify({ steps, depth, okUndo, afterUndo, okRedo, afterRedo: undo.length, toasts }));
+        """)
+        self.assertEqual(out["steps"], ["copy region", "resize region"])
+        self.assertEqual(out["depth"], 2)
+        self.assertTrue(out["okUndo"], out["toasts"])
+        self.assertEqual(out["afterUndo"], 0)
+        self.assertTrue(out["okRedo"], out["toasts"])
+        self.assertEqual(out["afterRedo"], 2)
+
+    def test_hot_peaks_drawn_and_gain_read_before_peaks(self):
+        """QA 1.0.3: peaks above 4.0 were refused ('peaks out of range'); gain/fades waited behind the peak queue"""
+        out = run_js(r"""
+        HX.dbToGain = function (db) { return Math.pow(10, db / 20); };
+        HX.mcp.connected = true;
+        var release = null, hold = new Promise(function (r) { release = r; });
+        HX.mcp.call = async function (tool, args) {
+          calls.push({ tool: tool });
+          if (tool === 'region_get_info') return { audio: { gainDb: 2 }, fadeInSamples: 4800, fadeOutSamples: 9600 };
+          if (tool === 'region_get_peaks') { await hold; return { channelsInRegion: 1, npeaks: 3, channels: [{ peaks: [[-6, 6], [-0.5, 0.5], [-5.5, 5.2]] }] }; }
+          return { ok: true };
+        };
+        var c = { id: 'hot', name: 'Hot', kind: 'audio', real: true, start: 0, len: 2, lenS: 96000, gainDb: 0, fadeIn: 0, fadeOut: 0, peaks: new Float32Array(3), loading: true };
+        tAudio2.clips.push(c);
+        HX.loadClipPeaks(c);
+        await new Promise((r) => setTimeout(r, 10));
+        var early = { gainKnown: !!c.gainKnown, gainDb: c.gainDb };
+        release();
+        await new Promise((r) => setTimeout(r, 20));
+        console.log(JSON.stringify({ early, peakErr: c.peakErr || null, loading: c.loading, peak0: c.peaks[0] }));
+        """)
+        self.assertEqual(out["early"], {"gainKnown": True, "gainDb": 2})
+        self.assertIsNone(out["peakErr"])
+        self.assertFalse(out["loading"])
+        self.assertGreater(out["peak0"], 4)
+
+    def test_rename_clip_goes_to_the_engine_and_undoes_there(self):
+        """QA 1.0.3: Rename Clip only changed the page's name (lost on reload, not undoable)"""
+        out = run_js(r"""
+        var undo = [];
+        HX.mcp.connected = true;
+        HX.mcp.call = async function (tool, args) {
+          calls.push({ tool: tool, args: args });
+          if (tool === 'region/rename') { undo.push('rename region'); return { regionId: args.region_id, name: args.name, undoable: true }; }
+          if (tool === 'session_undo') { var ub = undo.length; undo.pop(); return { undoDepthBefore: ub, undoDepthAfter: undo.length, nextRedo: 'rename region' }; }
+          return { ok: true };
+        };
+        HX.refreshRegions = async function () {};
+        HX.commit('Rename', [{ trackId: 't1', param: 'regionRename', key: 'r1', before: 'Verse', after: 'Chorus' }]);
+        await new Promise((r) => setTimeout(r, 10));
+        var named = tAudio1.clips[0].name;
+        var ok = await HX.engineUndo(commits[0], 'undo');
+        console.log(JSON.stringify({ named, ok, call: calls[0], toasts }));
+        """)
+        self.assertEqual(out["named"], "Chorus")
+        self.assertEqual(out["call"], {"tool": "region/rename", "args": {"region_id": "r1", "name": "Chorus"}})
+        self.assertTrue(out["ok"], out["toasts"])
+        arrange = (DAW / "js" / "arrange.js").read_text(encoding="utf-8")
+        self.assertIn("HX.renameClip(c.id)", arrange)
+        self.assertIn("param: 'regionRename'", arrange)
+
+    def test_menu_paste_label_and_long_menu_scrolls(self):
+        arrange = (DAW / "js" / "arrange.js").read_text(encoding="utf-8")
+        css = (DAW / "css" / "app.css").read_text(encoding="utf-8")
+        self.assertIn("'Paste at Insert Marker'", arrange)
+        block = css[css.index(".hx-ctx-menu {"):]
+        block = block[: block.index("}")]
+        self.assertIn("max-height: calc(100vh - 16px)", block)
+        self.assertIn("overflow-y: auto", block)
+
 
 if __name__ == "__main__":
     unittest.main()

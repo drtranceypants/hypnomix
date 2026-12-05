@@ -1840,6 +1840,10 @@ class Security(unittest.TestCase):
             self.assertEqual(code, 400, body)
         self.assertEqual(DW.check_rpc(b'{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}'), "")
         self.assertEqual(DW.check_rpc(b'[{"jsonrpc": "2.0", "method": "notifications/initialized"}]'), "")
+        # the engine's slash-named tools (region/rename, scene/rename) pass; odd names still do not
+        self.assertEqual(DW.check_rpc(b'{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "region/rename", "arguments": {}}}'), "")
+        self.assertIn("tool's name", DW.check_rpc(b'{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "/x", "arguments": {}}}'))
+        self.assertIn("tool's name", DW.check_rpc(b'{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "a b", "arguments": {}}}'))
 
     def test_what_is_checked_is_what_is_sent(self):
         dup = [b'{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"meters_stream_info","name":"tracks_list"}}',

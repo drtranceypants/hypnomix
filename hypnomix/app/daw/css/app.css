@@ -3140,7 +3140,9 @@ button { cursor: default; }
   box-shadow: var(--shadow), 0 4px 20px rgba(0, 0, 0, .45);
   display: flex; flex-direction: column; gap: 1px; z-index: 150;
   overflow-x: hidden;
+  max-height: calc(100vh - 16px); overflow-y: auto; overscroll-behavior: contain;   /* a long clip menu in a short window scrolls */
 }
+.hx-ctx-menu > * { flex-shrink: 0; }
 .hx-ctx-menu .clip-menu-hdr {
   padding: 4px 9px 3px; font-size: 10.5px; font-weight: 700; text-transform: uppercase;
   letter-spacing: .06em; color: var(--tx3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
