@@ -87,11 +87,27 @@ const stTypeList = D => {
   const extra = (D.plugin_types || []).filter(t => !ST_PLUGIN_TYPES.includes(t));
   return ST_PLUGIN_TYPES.concat(extra);
 };
+// Does an item pass the search and the filters? anyType: leave the plug-in type out (the type pills count what each type would show).
+function stMatch(it, D, anyType) {
+  const words = ST.q.toLowerCase().split(/\s+/).filter(Boolean), ptype = stPluginType(it);
+  const hay = [it.name, it.vendor, it.about, it.kind, ptype, it.formats.join(' '), it.licence, (it.tags || []).join(' ')].join(' ').toLowerCase();
+  if (words.some(w => !hay.includes(w))) return false;
+  if (!anyType && ST.ptype && ptype !== ST.ptype) return false;
+  if (ST.kind && it.kind !== ST.kind) return false;
+  if (ST.fmt && !it.formats.includes(ST.fmt)) return false;
+  if (ST.lic === 'open' && !it.open_source || ST.lic === 'freeware' && it.open_source) return false;
+  if (ST.lic && !['open', 'freeware'].includes(ST.lic) && it.licence !== ST.lic) return false;
+  if (ST.mine && !((D.status || {})[it.id] || {}).installed) return false;
+  if (ST.mpe && !it.mpe) return false;
+  return true;
+}
+// How many items each type pill would show with the other filters as they are; '' is the All Types total.
 const stTypeCounts = D => {
-  const counts = {};
+  const counts = {'': 0};
   for (const it of (D.items || [])) {
+    if (!stMatch(it, D, true)) continue;
     const pt = stPluginType(it);
-    counts[pt] = (counts[pt] || 0) + 1;
+    counts[pt] = (counts[pt] || 0) + 1; counts['']++;
   }
   return counts;
 };
@@ -133,8 +149,8 @@ function storePillsHtml() {
   const D = ST.data;
   if (!D) return '';
   const counts = stTypeCounts(D);
-  const types = stTypeList(D).filter(t => counts[t]);
-  return `<button type="button" class="st-pill${!ST.ptype ? ' on' : ''}" data-stptype="">All Types (${D.items.length})</button>`
+  const types = stTypeList(D).filter(t => counts[t] || ST.ptype === t);
+  return `<button type="button" class="st-pill${!ST.ptype ? ' on' : ''}" data-stptype="">All Types (${counts['']})</button>`
     + types.map(t => `<button type="button" class="st-pill${ST.ptype === t ? ' on' : ''}" data-stptype="${esc(t)}">${esc(t)} (${counts[t] || 0})</button>`).join('');
 }
 
@@ -146,12 +162,12 @@ async function storeView() {
     <p class="note"><a href="#" data-wiki="store">How the store works</a></p></div>`;
   const test = D.targets.test_root ? `<div class="warn">Test mode (HYPNOMIX_STORE_ROOT): everything installs under <code>${esc(D.targets.test_root)}</code>, not into your Library.</div>` : '';
   const counts = stTypeCounts(D);
-  const ptypes = stTypeList(D).filter(t => counts[t]);
+  const ptypes = stTypeList(D).filter(t => D.items.some(it => stPluginType(it) === t));   // every type in the catalogue; the counts follow the filters
   return `<div class="store"><h1>Store</h1>
   <p class="sub">Free plug-ins, synths, instruments, drum kits and sample packs, downloaded from their publishers. Nothing downloaded is ever run: when a publisher only ships an installer, it opens for you to read and run.</p>${test}
   <div class="filters">
     <input type="search" id="stq" placeholder="Search: reverb, piano, tape, drums…" value="${esc(ST.q)}" aria-label="Search the store">
-    <select id="stptype" aria-label="Plugin type">${opt('', ST.ptype, `All Types (${D.items.length})`)}${ptypes.map(t => opt(t, ST.ptype, `${t} (${counts[t] || 0})`)).join('')}</select>
+    <select id="stptype" aria-label="Plugin type">${opt('', ST.ptype, `All Types (${counts['']})`)}${ptypes.map(t => opt(t, ST.ptype, `${t} (${counts[t] || 0})`)).join('')}</select>
     <select id="stsort" aria-label="Sort by">${ST_SORTS.map(([v, label]) => opt(v, ST.sort, label)).join('')}</select>
     <select id="stkind" aria-label="Kind">${opt('', ST.kind, 'Every kind')}${D.kinds.map(k => opt(k, ST.kind, k[0].toUpperCase() + k.slice(1))).join('')}</select>
     <select id="stfmt" aria-label="Format">${opt('', ST.fmt, 'Any format')}${D.formats.map(f => opt(f, ST.fmt)).join('')}</select>
@@ -168,20 +184,8 @@ async function storeView() {
 }
 
 function storeList() {
-  const D = ST.data, words = ST.q.toLowerCase().split(/\s+/).filter(Boolean);
-  const filtered = D.items.filter(it => {
-    const ptype = stPluginType(it);
-    const hay = [it.name, it.vendor, it.about, it.kind, ptype, it.formats.join(' '), it.licence, (it.tags || []).join(' ')].join(' ').toLowerCase();
-    if (words.some(w => !hay.includes(w))) return false;
-    if (ST.ptype && ptype !== ST.ptype) return false;
-    if (ST.kind && it.kind !== ST.kind) return false;
-    if (ST.fmt && !it.formats.includes(ST.fmt)) return false;
-    if (ST.lic === 'open' && !it.open_source || ST.lic === 'freeware' && it.open_source) return false;
-    if (ST.lic && !['open', 'freeware'].includes(ST.lic) && it.licence !== ST.lic) return false;
-    if (ST.mine && !(D.status[it.id] || {}).installed) return false;
-    if (ST.mpe && !it.mpe) return false;
-    return true;
-  });
+  const D = ST.data;
+  const filtered = D.items.filter(it => stMatch(it, D));
   const hits = stSortItems(filtered, D);
   let cardsHtml = '';
   if (!hits.length) {
@@ -258,7 +262,7 @@ function storeCard(it) {
     ${u.error ? `<dt>Updates</dt><dd>${esc(u.error)}</dd>` : u.latest ? `<dt>Newest</dt><dd>${esc(u.latest)}</dd>` : ''}</dl>` : '';
   return `<div class="it${s.installed ? ' inst' : ''}" id="st-${esc(it.id)}"><h3>${esc(it.name)} <small>${esc(it.vendor)}</small></h3>
     ${stStarsHtml(it)}
-    <div class="tags"><span class="tag ptype">${esc(stPluginType(it))}</span><span class="tag">${esc(it.kind)}</span><span class="tag ${it.open_source ? 'oss' : 'free'}">${it.open_source ? 'open source' : 'freeware'} · ${esc(it.licence)}</span>
+    <div class="tags"><span class="tag ptype">${esc(stPluginType(it))}</span><span class="tag">${esc(it.kind)}</span><span class="tag ${it.open_source ? 'oss' : 'free'}">${it.open_source ? 'open source' : 'freeware'}${String(it.licence || '').toLowerCase() === (it.open_source ? 'open source' : 'freeware') ? '' : ' · ' + esc(it.licence)}</span>
       <span class="tag">${esc(it.formats.join(' · '))}</span>${it.mpe ? (it.mpe_level === 'tool' ? '<span class="tag mpe" title="Not an instrument: a tool that works with MPE. Open Details to see what it does.">MPE tool</span>' : it.mpe_level === 'partial' ? '<span class="tag mpe partial" title="The maker only hints at MPE, or you build the MPE part yourself. Open Details to see what is known.">MPE (partial)</span>' : '<span class="tag mpe" title="The maker documents MPE (per-note pitch bend, pressure and slide). Open Details to see how it is switched on.">MPE</span>') : ''}${it.note ? '<span class="tag note" title="Read the note in Details before installing">note</span>' : ''}${it.verification === 'none' ? '<span class="tag free" title="No fingerprint to check this download against">not verified</span>' : ''}${inst}</div>
     <div>${esc(it.about)}</div>${more}${state}<div class="acts">${acts.join('')}</div></div>`;
 }
@@ -269,6 +273,10 @@ function storeDraw() {
   const p = document.getElementById('stpills');
   if (p && ST.data) p.innerHTML = storePillsHtml();
   const sel = document.getElementById('stptype');
+  if (sel && ST.data) {                    // its counts follow the filters too
+    const counts = stTypeCounts(ST.data);
+    for (const o of sel.options) o.textContent = `${o.value || 'All Types'} (${counts[o.value] || 0})`;
+  }
   if (sel && sel.value !== ST.ptype) sel.value = ST.ptype;
 }
 

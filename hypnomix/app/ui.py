@@ -253,9 +253,12 @@ document.addEventListener('click', e => { if (e.target.closest('#msgx')) showMsg
 __OVJS__
 function go(view, extra) {
   Object.assign(S, extra || {}); S.view = view; saveNav(); showMsg('');
-  if ((location.hash.startsWith('#tools/') && !(view === 'tools' && S.tool)) || (location.hash.startsWith('#wiki/') && view !== 'wiki')) {
-    try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
-  }
+  // Each tab has its own address (#prefs, #store …), so a reload stays on it and Back returns to the tab before. A tool's
+  // or an article's own address (#tools/<cmd>, #wiki/<id>) stays while that tab is open. Home has none outside the
+  // DAW-first mode (where an address with no tab goes to the DAW view), so teacher mode may still open on it.
+  const h = location.hash, deep = (h.startsWith('#tools/') && view === 'tools' && S.tool) || (h.startsWith('#wiki/') && view === 'wiki');
+  const want = !['home', 'prefs', 'chat', 'wiki', 'teach', 'live', 'tools', 'store'].includes(view) || (view === 'home' && !DAW_MODE) ? '' : '#' + view;
+  if (!deep && h !== want) { try { history.pushState(null, '', location.pathname + location.search + want); } catch (e) {} }
   render(); window.scrollTo(0, 0);
 }      // a notice belongs to the screen that raised it
 // Keep the keyboard where it was when a screen is drawn again: the control that had focus gets it back (same id, else same data- attribute).
@@ -306,12 +309,15 @@ function fromHash() {
     if (id && typeof wikiOpen === 'function') { if (S.view !== 'wiki' || W.id !== id) wikiOpen(id, true); return; }   // Back already drew it (popstate comes first)
     if (id) { go('wiki'); return; }
   }
-  if (v === 'setup') { const b = document.querySelector('button.tab[data-setup]'); if (b) b.click(); }
-  else if (['home', 'prefs', 'chat', 'wiki', 'teach', 'live', 'tools', 'store'].includes(v)) go(v, v === 'tools' ? {tool: null} : undefined);
-  else return;
-  try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* the address stays */ }
+  if (v === 'setup') {
+    const b = document.querySelector('button.tab[data-setup]'); if (b) b.click();
+    try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* the address stays */ }
+  }
+  else if (['home', 'prefs', 'chat', 'wiki', 'teach', 'live', 'tools', 'store'].includes(v)) go(v, v === 'tools' ? {tool: null} : undefined);   // go() keeps the tab's address
 }
 window.addEventListener('hashchange', fromHash);
+// Back to the page's first address (no tab named): Home, as a click on it would show
+window.addEventListener('popstate', () => { if (!location.hash && S.view !== 'home' && ['prefs', 'chat', 'wiki', 'teach', 'live', 'tools', 'store'].includes(S.view)) go('home'); });
 
 // The state is asked again every second or so. It says its `rev`; asked with it, an unchanged state costs a few bytes (no song rows again), and the asking slows down while nothing happens.
 let quiet = 0;                                              // asks in a row that found nothing new

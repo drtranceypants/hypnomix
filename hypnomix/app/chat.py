@@ -254,6 +254,9 @@ def budget_limit(c=None):
     return min(max(n, BUDGET_MIN), BUDGET_MAX)
 
 
+MODEL_MAX = 200                                      # the longest model name the settings keep
+
+
 def update_settings(body):
     c = load_conf()
     p = body.get("provider") or c.get("provider") or "anthropic"
@@ -269,6 +272,8 @@ def update_settings(body):
             # a saved key must never follow the address to a new host: it is forgotten, the person enters it again
             notice = (f"The {PROVIDERS[p]['label']} address changed, so its saved key was forgotten (it would otherwise "
                       "be sent to the new address). Enter the key again.")
+    if len(str(body.get("model") or "").strip()) > MODEL_MAX:      # a model name is a short id: a pasted page is refused, not saved
+        raise ValueError(f"That model name is too long (more than {MODEL_MAX} characters). Paste just the name, like gpt-oss-20b.")
     for field, store in (("model", "models"), ("base_url", "base_urls")):
         if field in body:
             c.setdefault(store, {})[p] = str(body[field]).strip()
@@ -320,7 +325,7 @@ def list_models(provider=None):
         found = [c["id"] for c in CP.detect_clis() if c["available"]]
         return found or list(CP.CLIS.keys())
     if not key:
-        raise ValueError(f"save a {d['label']} key first")
+        raise ValueError(f"Save {'an' if d['label'][:1].lower() in 'aeiou' else 'a'} {d['label']} key first.")
     if d["kind"] == "anthropic":
         import anthropic
         ids = [m.id for m in anthropic.Anthropic(api_key=key).models.list()]
@@ -2320,7 +2325,11 @@ def _friendly(e, label):
         return (f"{label} says too many requests (or no credit left). Wait a minute and try again."
                 + (f" ({why[:300]})" if why and not why.startswith("Error code") else ""))
     if n == "APIConnectionError":
-        return f"Can't reach {label}." + (" Is Ollama running?" if "Ollama" in label else " Check the internet connection.")
+        if "Ollama" in label:
+            return f"Can't reach {label}. Is Ollama running?"
+        if "LM Studio" in label:                   # a server on this computer too: the internet has nothing to do with it
+            return f"Can't reach {label}. Is LM Studio open, with Start server switched on in its Developer tab?"
+        return f"Can't reach {label}. Check the internet connection."
     if _busy(e):
         return (f"{label} is busy right now ({provider_error(e)[:200]}). Try again in a minute, or pick another model "
                 "in the settings.")

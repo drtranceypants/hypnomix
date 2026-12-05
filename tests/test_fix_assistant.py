@@ -697,6 +697,29 @@ class LocalModelName(Base):
         code, r = self._connect({"provider": "custom", "base_url": "https://models.example.com/v1", "key": "k-1234567", "model": ""})
         self.assertEqual((r["ok"], r["model"], CH.active()[2]), (True, "", ""))
 
+    def test_a_failed_test_keeps_the_ai_in_use_and_a_huge_model_name_is_refused(self):
+        """QA 1.0.3: a failed 'Test the connection' made LM Studio the Assistant's AI and saved a 500-character name."""
+        from hypnomix.app import setup as SU
+        CH.update_settings({"provider": "openai", "key": "sk-real-secret-12345678"})
+        with mock.patch.object(CH, "list_models", side_effect=ValueError("nope")):
+            code, r = SU.connect({"provider": "custom", "base_url": "http://localhost:1234/v1", "key": "lm-studio", "model": "mine"})
+        self.assertEqual((code, r["ok"], CH.active()[0]), (400, False, "openai"))
+        self.assertEqual(CH.load_conf()["models"]["custom"], "mine")      # kept for the next try
+        code, r = self._connect({"provider": "custom", "base_url": "http://localhost:1234/v1", "key": "lm-studio", "model": "x" * 500})
+        self.assertEqual((code, r["ok"]), (400, False))
+        self.assertIn("too long", r["error"])
+        self.assertNotIn("x" * 300, json.dumps(CH.load_conf()))
+        self.assertEqual(CH.active()[0], "openai")
+        with self.assertRaises(ValueError):
+            CH.update_settings({"provider": "custom", "model": "y" * (CH.MODEL_MAX + 1)})
+
+    def test_lm_studio_not_running_is_not_an_internet_problem(self):
+        e = type("APIConnectionError", (Exception,), {})("Connection error.")      # the openai library's, by name
+        msg = CH._friendly(e, "LM Studio")
+        self.assertNotIn("internet", msg)
+        self.assertIn("Start server", msg)
+        self.assertIn("internet", CH._friendly(e, "OpenAI"))
+
     def test_the_label_matches_what_happens(self):
         js = (REPO / "hypnomix/app/setup.js").read_text(encoding="utf-8")
         self.assertNotIn("empty = the loaded one", js)
