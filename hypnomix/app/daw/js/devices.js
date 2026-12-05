@@ -1985,6 +1985,7 @@
         syncOuts(d);
       }
     }
+    if (HX.samplerUI) HX.samplerUI.decorate(t, d, body);   /* Simpler/Sampler waveform & MPE panel: js/sampler_ui.js */
     if (HX.drumRack) HX.drumRack.decorate(t, d, body);     /* 16-pad GM drum rack: js/drum_rack.js */
     el.append(body);
     const scBar = buildSidechainBar(t, d, di);

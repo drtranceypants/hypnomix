@@ -814,6 +814,10 @@ In HypnoMix Studio, right-clicking an audio clip in the Arrangement or opening i
 
 Every conversion creates the new MIDI track and MIDI clip in one reversible `HX.commit` undo step.
 
+## Simpler and Sampler (Studio)
+
+HypnoMix Studio has two built-in instruments that play sound files: HypnoMix Simpler (one sample: Classic, One-Shot or Slice) and HypnoMix Sampler (MPE multi-sampler). Add them from the Browser's Instruments list. The device panel has a **Load sample** button (or drop a file or a Browser sound on it), the real waveform, start and end markers you drag (one undo step per drag), the loop region, slice lines and a mode selector. The sample is loaded with the engine's `plugin_set_file` and read back with `plugin_get_files` when the panel opens. The waveform outline comes from `POST /api/daw/sounds/peaks` (an absolute path to an audio file; read only). See the wiki article "HypnoMix Simpler and Sampler".
+
 ## The Live device (Max for Live)
 
 ```bash

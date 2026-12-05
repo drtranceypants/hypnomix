@@ -196,6 +196,10 @@
       { name: 'Podolski', cat: 'Synths · Virtual Analog', type: 'Freeware', sub: 'Freeware · VST3/AU/CLAP', vendor: 'u-he', license: 'freeware', storeId: 'podolski', foss: false },
       { name: 'Zebralette', cat: 'Synths · Hybrid & Wavetable', type: 'Freeware', sub: 'Freeware · VST3/AU/CLAP', vendor: 'u-he', license: 'freeware', storeId: 'zebralette', foss: false },
 
+      /* HypnoMix's own sample instruments (built into the engine) */
+      { name: 'HypnoMix Simpler', cat: 'Samplers & SFZ Players', type: 'Built-in', sub: 'HypnoMix · One-sample: Classic, One-Shot, Slice', vendor: 'HypnoMix', license: 'GPL-3.0', pluginId: 'lv2:urn:hypnomix:simpler', uniqueId: 'urn:hypnomix:simpler', pluginName: 'HypnoMix Simpler', foss: true },
+      { name: 'HypnoMix Sampler', cat: 'Samplers & SFZ Players', type: 'Built-in', sub: 'HypnoMix · MPE multi-sampler', vendor: 'HypnoMix', license: 'GPL-3.0', pluginId: 'lv2:urn:hypnomix:sampler', uniqueId: 'urn:hypnomix:sampler', pluginName: 'HypnoMix Sampler', foss: true },
+
       /* All 9 Instruments / Samplers / Drum Synths from catalogue.json */
       { name: 'Sfizioso Player', cat: 'Samplers & SFZ Players', type: 'Free / Open Source', sub: 'FOSS · AGPL-3.0 · MPE SFZ', vendor: 'Sfizioso project', license: 'AGPL-3.0', storeId: 'sfizioso-player', foss: true },
       { name: 'sfizz', cat: 'Samplers & SFZ Players', type: 'Free / Open Source', sub: 'FOSS · BSD-2 · SFZ Player', vendor: 'SFZTools', license: 'BSD-2-Clause', storeId: 'sfizz', foss: true },

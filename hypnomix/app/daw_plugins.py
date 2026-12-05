@@ -43,6 +43,8 @@ STOCK = {
     "AVL Drumkit MIDI Map": "drum note map", "DM10-mkII-Studio HiHat": "hi-hat note map",
     "Hypnomix Bass Mono": "bass mono-maker", "HypnoMix Entrancer": "hypnotic bus FX", "HypnoMix Turnaround": "phrase-end fills", "Hypnomix Main": "mastering meter", "Hypnomix Probe": "track meter",
     "Hypnomix Limiter": "peak limiter", "Hypnomix Saturator": "saturation", "Hypnomix Utility": "gain and width",
+    "HypnoMix Simpler": "one-sample instrument",
+    "HypnoMix Sampler": "MPE multi-sampler",
     "LTC Reader": "timecode reader", "Lua IR Capture": "impulse capture", "MIDI Note Mapper": "note remapper",
     "SinGen": "sine tone", "Voice/Level Activate": "level-triggered record",
 }
@@ -51,6 +53,8 @@ STOCK = {
 MPE_NOTES = {
     "ACE Fluid Synth": "MPE: per-note bend; pressure adds vibrato; slide only if the SoundFont uses it",
     "ACE Reasonable Synth": "not MPE: bend is fixed at 2 semitones; ignores pressure and slide",
+    "HypnoMix Simpler": "MPE: per-note pitch bend only; ignores pressure and slide",
+    "HypnoMix Sampler": "MPE: bend, pressure, slide, strike and lift -> filter, drive, LFO, FX",
 }
 
 # The Store catalogue's plug-ins (hypnomix/store/catalogue.json) and a few other open-source ones, by catalogue id: [(start of the plug-in's own name,
