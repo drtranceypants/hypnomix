@@ -2564,7 +2564,7 @@
           ? { label: 'Split at Selection Edges', kbd: '⌘E', run: () => splitAtSelectionOrPlayhead() }
           : (canSplitHere && { label: 'Split at ' + HX.bbtStr(atBeat), kbd: '⌘E', run: () => HX.commit('Split ' + c.name + ' at ' + HX.bbtStr(atBeat), [{ trackId: row.t.id, param: 'regionSplit', key: c.id, before: Object.assign({}, c), after: atBeat }]) }),
         { label: ts ? 'Consolidate Selection' : 'Consolidate', kbd: '⌘J', run: () => HX.consolidateClip && HX.consolidateClip(ts ? null : c.id) },
-        !multi && { label: 'Crop Clip', run: () => HX.cropClip && HX.cropClip(c.id) },
+        !multi && { label: ts ? 'Crop to Selection' : 'Crop Clip', run: () => HX.cropClip && HX.cropClip(c.id) },
         !multi && c.kind === 'midi' && { label: 'Quantize Notes', kbd: '⌘U', run: () => HX.quantizeSelectedClip && HX.quantizeSelectedClip() },
         { label: 'Loop Selection', kbd: '⌘L', run: () => HX.loopSelectedClips() },
         !multi && { label: c.loop ? 'Unloop Clip' : 'Loop Clip (×2)', run: () => HX.toggleClipLoop && HX.toggleClipLoop(c.id) },
@@ -2988,10 +2988,20 @@
     HX.commit('Rename ' + c.name + ' to ' + next.trim(), [{ trackId: f.track.id, param: 'regionRename', key: c.id, before: c.name, after: next.trim() }]);
     return true;
   };
+  /* Crop Clip: with a time selection over the clip, trim the clip to it (the same region trim as dragging its
+     edges: start and length only, same name, no new file, one undo step). Audio with no selection has nothing to crop to. */
   HX.cropClip = function (clipId) {
     const f = HX.findClip && HX.findClip(clipId || S.ui.clipId);
     if (!f) { HX.toast('Select a clip to crop'); return false; }
     const c = f.clip;
+    const ts = S.ui && S.ui.timeSel && S.ui.timeSel.end > S.ui.timeSel.start + 1e-6 ? S.ui.timeSel : null;
+    if (ts && (!ts.trackIds || !ts.trackIds.length || ts.trackIds.indexOf(f.track.id) >= 0)) {
+      const ns = Math.max(c.start, ts.start), ne = Math.min(c.start + c.len, ts.end);
+      if (ne - ns < 1 / 16) { HX.toast('The selection does not cover this clip'); return false; }
+      if (Math.abs(ns - c.start) < 1e-6 && Math.abs(ne - (c.start + c.len)) < 1e-6) { HX.toast(c.name + ' is already that length'); return false; }
+      return HX.commit('Crop ' + c.name, [{ trackId: f.track.id, param: 'regionTrim', key: c.id, before: { start: c.start, len: c.len }, after: { start: ns, len: ne - ns } }]);
+    }
+    if (c.kind !== 'midi') { HX.toast('Select a time range on the clip, then Crop Clip trims it to that range'); return false; }
     if (c.kind === 'midi' && Array.isArray(c.notes)) {
       const before = c.notes.map((n) => Object.assign({}, n));
       const kept = c.notes.filter((n) => n.t + n.len > 0 && n.t < c.len).map((n) => Object.assign({}, n, {
@@ -3005,7 +3015,7 @@
       HX.toast('Cropped MIDI clip ' + c.name + ' (' + kept.length + ' notes kept, ' + Math.max(0, before.length - kept.length) + ' trimmed)');
       return true;
     }
-    return HX.consolidateClip ? HX.consolidateClip(c.id) : false;
+    return false;
   };
   HX.quantizeSelectedClip = function () {
     const f = S.ui.clipId && HX.findClip && HX.findClip(S.ui.clipId);

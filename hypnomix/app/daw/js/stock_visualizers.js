@@ -311,7 +311,9 @@
     const uid = String(device.uid || device.pluginId || '').toLowerCase();
     const name = String(device.name || '').trim();
 
-    /* Entrancer / Turnaround first */
+    /* Turnaround has its own fill / loop timeline; the Entrancer keeps the washout panel */
+    if (/\bturnaround\b/i.test(name) || /turnaround/.test(uid)) return 'turnaround';
+    /* Entrancer first */
     if (kind === 'entrancer' || /\b(entrancer|turnaround)\b/i.test(name) || /entrancer|turnaround/.test(uid)) {
       return 'entrancer';
     }
@@ -3915,6 +3917,90 @@
     };
   }
 
+  /* ── 16a. The Turnaround timeline: a 16-bar strip with the loop region, where its fills land and a playhead ──
+     The fill windows follow the plug-in (hypnomix_turnaround.lua): a fill is the last Where steps (16 steps and 4 beats
+     to a bar there) of every Phrase, starting after Offset bars; with Grow on, every 2nd phrase's window is doubled and
+     every 4th quadrupled (never past 32 steps or the phrase). A preset other than Custom replaces Phrase, Where and
+     Grow with its own (HX.turnaround.PRESET_SETTINGS), so the strip follows the preset too. */
+  const TA_BARS = 16;
+  function turnaroundWindows(device, fromBar, bars) {
+    const pv = (n, dflt) => { const p = (device.params || []).find((q) => q.n === n); return p ? p.v : dflt; };
+    const pre = HX.turnaround && HX.turnaround.PRESET_SETTINGS && HX.turnaround.PRESET_SETTINGS[Math.round(pv('Preset', 0))];
+    const phrase = Math.max(1, Math.round(pre ? pre.phrase : pv('Phrase', 4)));
+    const where = Math.max(1, Math.round(pre ? pre.where : pv('Where', 8)));
+    const grow = pre ? pre.grow : pv('Grow (2x / 4x)', 1) >= 0.5;
+    const off = Math.max(0, Math.round(pv('Offset', 0)));
+    const windows = [];
+    for (let k = 0; k < 4096; k++) {
+      const endBar = off + (k + 1) * phrase;
+      if (endBar - phrase > fromBar + bars) break;
+      let steps = where, grown = 0;
+      if (grow && (k + 1) % 4 === 0) { steps *= 4; grown = 2; } else if (grow && (k + 1) % 2 === 0) { steps *= 2; grown = 1; }
+      steps = Math.min(steps, 32, phrase * 16);
+      const startBar = endBar - steps / 16;
+      if (endBar > fromBar && startBar < fromBar + bars) windows.push({ startBar, endBar, grown });
+    }
+    return { phrase, where, grow, windows };
+  }
+  function setupTurnaroundVisualizer(root, track, device) {
+    const tag = el('span.sv-tag.mono');
+    const cv = el('canvas.sv-canvas.sv-turnaround-canvas', { 'aria-label': device.name + ' fill timeline: ' + TA_BARS + ' bars, the loop region, where fills land and the playhead' });
+    root.append(el('div.sv-bar', null, el('span.sv-tag', null, 'TURNAROUND'), el('span.sv-spacer'), tag), el('div.sv-stage', null, cv));
+    let lastKey = '';
+    function draw() {
+      if (!cv.isConnected) return;
+      const sess = HX.S && HX.S.session;
+      const loop = sess && sess.loop && sess.loop.on && sess.loop.end > sess.loop.start ? sess.loop : null;
+      const playing = !!(HX.T && HX.T.playing);
+      const pos = typeof HX.pos === 'function' ? HX.pos() : 0, posBar = Math.max(0, pos) / 4;
+      const loopBar = loop ? Math.floor(loop.start / 4) : 0;
+      const inLoop = loop && pos >= loop.start && pos < loop.end;
+      const from = loop ? loopBar + (inLoop ? Math.floor((posBar - loopBar) / TA_BARS) * TA_BARS : 0) : Math.floor(posBar / TA_BARS) * TA_BARS;
+      const w = Math.max(88, Math.round(cv.clientWidth || 240)), h = Math.max(38, Math.round(cv.clientHeight || 110));
+      const key = [w, h, from, device.on, loop && loop.start, loop && loop.end, JSON.stringify(device.params), cssVar('--acc', ''), Math.round(pos * 20)].join('|');
+      if (key === lastKey) return;      // nothing moved: no repaint (the playhead repaints only while it moves)
+      lastKey = key;
+      const ctx = fitCanvas(cv, w, h);
+      if (!ctx) return;
+      const on = device.on !== false;
+      const acc = on ? cssVar('--acc', '#e0895d') : cssVar('--tx3', '#928d7d');
+      const ai = on ? cssVar('--ai', '#aa9ee0') : cssVar('--tx3', '#928d7d');
+      const grid = cssVar('--grid2', cssVar('--line', '#3a3a44')), tx3 = cssVar('--tx3', '#928d7d');
+      const X = (bar) => ((bar - from) / TA_BARS) * w;
+      const top = 16, bot = h - 13;
+      ctx.clearRect(0, 0, w, h);
+      if (loop) {
+        const x0 = Math.max(0, X(loop.start / 4)), x1 = Math.min(w, X(loop.end / 4));
+        if (x1 > x0) { ctx.fillStyle = acc; ctx.globalAlpha = 0.14; ctx.fillRect(x0, top, x1 - x0, bot - top); ctx.globalAlpha = 0.9; ctx.fillRect(x0, top, x1 - x0, 2); ctx.globalAlpha = 1; }
+      }
+      ctx.lineWidth = 1; ctx.strokeStyle = grid;
+      for (let b = 0; b <= TA_BARS; b++) {
+        const x = Math.round(X(from + b)) + 0.5, major = b % 4 === 0;
+        ctx.globalAlpha = major ? 1 : 0.5;
+        ctx.beginPath(); ctx.moveTo(x, major ? top - 3 : top); ctx.lineTo(x, bot); ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+      const fw = turnaroundWindows(device, from, TA_BARS);
+      ctx.fillStyle = ai;
+      fw.windows.forEach((win) => {
+        const x0 = Math.max(0, X(win.startBar)), x1 = Math.min(w, X(win.endBar));
+        if (x1 <= x0) return;
+        const hgt = (bot - top) * (0.5 + 0.25 * win.grown);
+        ctx.globalAlpha = 0.85; ctx.fillRect(x0, bot - hgt, Math.max(1.5, x1 - x0), hgt);
+      });
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = tx3; ctx.font = '9px ' + cssVar('--mono', 'monospace');
+      ctx.fillText('every ' + fw.phrase + ' bars · ' + fw.where + ' steps' + (fw.grow ? ' · grow' : ''), 4, 10);
+      [0, 4, 8, 12].forEach((b) => ctx.fillText(String(from + b + 1), X(from + b) + 2, h - 2));
+      if (pos >= from * 4 && pos <= (from + TA_BARS) * 4) {
+        const px = Math.round(X(posBar)) + 0.5;
+        ctx.fillStyle = acc; ctx.fillRect(px - 0.5, top - 3, 1.5, bot - top + 3);
+      }
+      tag.textContent = TA_BARS + ' BARS · ' + (from + 1) + '-' + (from + TA_BARS);
+    }
+    return { canvas: cv, draw, sync: () => { lastKey = ''; draw(); }, cleanup: () => {} };
+  }
+
   /* ── 16b. Popup-Only Universal Visualizers (De-esser, Instruments/Synths, Generic/AI Tools) ── */
   function classifyForPopup(device) {
     const base = classify(device);
@@ -4469,6 +4555,7 @@
       case 'mod': impl = setupModVisualizer(root, track, device, opts); break;
       case 'utility': impl = setupUtilityVisualizer(root, track, device, opts); break;
       case 'entrancer': impl = setupEntrancerVisualizer(root, track, device, opts); break;
+      case 'turnaround': impl = setupTurnaroundVisualizer(root, track, device, opts); break;
       case 'deess': impl = setupDeesserVisualizer(root, track, device, opts); break;
       case 'instrument': impl = setupInstrumentVisualizer(root, track, device, opts); break;
       case 'generic': impl = setupGenericPluginVisualizer(root, track, device, opts); break;
@@ -4509,6 +4596,7 @@
   HX.stockVis = {
     classify,
     classifyForPopup,
+    turnaroundWindows,
     mount,
     openExpandedEq,
     closeExpandedEq,

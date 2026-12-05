@@ -328,7 +328,7 @@ Every timing and tuning finding then starts at that amount: on the review page's
 your saved 50%"), in `fix` when a finding was approved without an amount, and in the before / after clips. Each
 finding's own slider still wins. 100 is the proposal as it is, which is already the gentle one (tuning: 35% of the
 way to the note, never more than 25 cents; timing: the tool's own largest move). An amount only scales that down:
-no slider can pass those limits. In the app, **Re-make the preview at this amount** builds that finding's before /
+no slider can pass those limits. Moving the slider on a fix you have not decided approves it at that amount; the card says so ("Approved at 60%") and screen readers hear it. In the app, **Re-make the preview at this amount** builds that finding's before /
 after clip again at the slider's value. The Live Review device and the REAPER review panel have an **Amount**
 button on fixes that can scale: each click steps 25, 50, 75, 100%. A vocal-stack timing finding (a double or
 harmony apart from the lead) is a by-hand item with no move of its own to scale: its amount is the **Tight** dial

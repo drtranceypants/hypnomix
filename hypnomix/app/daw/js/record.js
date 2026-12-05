@@ -453,8 +453,8 @@
         disabled: !R.ioReady('track_set_monitoring'),
         onchange: () => said(R.setMonitoring(t.id, monSel.value)),
       },
-        ['auto', 'input', 'disk'].map((m) => h('option', { value: m, selected: (t.monitor || 'auto') === m },
-          m === 'auto' ? 'Auto' : m === 'input' ? 'In' : 'Disk')));
+        ['input', 'auto', 'disk'].map((m) => h('option', { value: m, selected: (t.monitor || 'auto') === m },
+          m === 'auto' ? 'Auto' : m === 'input' ? 'In' : 'Off')));
       const chkBtn = h('button.btn.sm', { type: 'button', onclick: () => R.checkTrackLevel(t.id) }, 'Check level');
       const adv = R.advice[t.id] ? h('span.rec-advice', null, R.advice[t.id]) : null;
       list.append(h('div.rec-track-row', { style: { '--c': t.color } },

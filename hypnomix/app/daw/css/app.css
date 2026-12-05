@@ -3727,7 +3727,7 @@ footer.status, .status { display: flex; align-items: center; gap: var(--s3); pad
   :root { --browser-w: 0px; --dock-w: 0px; --bottom-h: 180px; }
   .app {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: var(--app-h) var(--top-h) minmax(0, 1fr) var(--bottom-h) auto max(30px, var(--status-h));
+    grid-template-rows: var(--app-h) var(--top-h) minmax(0, 1fr) var(--bottom-h) auto minmax(30px, auto);
     grid-template-areas:
       "appbar"
       "top"
@@ -3739,6 +3739,19 @@ footer.status, .status { display: flex; align-items: center; gap: var(--s3); pad
   .topbar > *:not(.brand) { flex-shrink: 1; min-width: 0; }
   .topbar .brand, .topbar .top-right { flex: 0 1 auto; }
   .topbar .views, .topbar .transport, .topbar .top-right { margin-left: 0; margin-right: 0; max-width: 100%; flex-wrap: wrap; }
+  .app.as-bottom-dock {      /* the wide-window dock layout puts the (empty on a phone) Library column beside the view and squeezes the view to nothing: one column again */
+    grid-template-columns: minmax(0, 1fr) !important;
+    grid-template-rows: var(--app-h) var(--top-h) minmax(0, 1fr) var(--bottom-h) minmax(30px, auto);
+    grid-template-areas: "appbar" "top" "main" "bot" "status";
+  }
+  .app.as-bottom-dock .sidecol { display: none; }
+  /* the Arrange tools row and the status bar wrap onto more lines instead of cutting controls off (nothing scrolls sideways) */
+  .arr-top .arr-tools.hx-single-row { flex-wrap: wrap !important; overflow: visible; row-gap: 4px; }
+  footer.status, .status { flex-wrap: wrap; height: auto; row-gap: 2px; padding: 2px 8px 2px 0 !important; }
+  .status .panel-toggles { flex: 1 1 100%; max-width: 100%; flex-wrap: wrap; height: auto; margin-right: 0; }
+  .status .status-loud { order: 3; flex: 0 1 auto; flex-wrap: wrap; }
+  #app footer.status .status-sel { flex: 1 1 100%; order: 6; }
+  .status .mon-ctls { margin-left: 0; }
   .assistant { max-height: 32px; overflow: hidden; }
   .assistant:focus-within { max-height: 42vh; }
   .main { min-width: 0; }   /* the 360 px desktop floor would push a 320 px phone page sideways; the view clips instead */

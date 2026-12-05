@@ -265,7 +265,8 @@ return {
   util3: C({ name: 'Stereo Scope', kind: 'plugin' }),
   ent1: C({ name: 'The Entrancer', kind: 'hx' }),
   ent2: C({ name: 'HypnoMix Entrancer', kind: 'plugin' }),
-  ent3: C({ name: 'Turnaround FX', kind: 'plugin' }),
+  ent3: C({ name: 'Entrancer FX', kind: 'plugin' }),
+  turn1: C({ name: 'HypnoMix Turnaround', kind: 'hx' }),
   unk1: C({ name: 'De-esser', kind: 'deess' }),
   unk2: C({ name: 'Electric Piano', kind: 'instrument', params: [{ n: 'Drive', v: 10 }, { n: 'Tremolo', v: 20 }] }),
   unk3: C({ name: 'Mystery Box', kind: 'plugin', params: [{ n: 'Mix', v: 50 }] }),
@@ -296,6 +297,7 @@ return {
             self.assertEqual(out[k], "utility", k)
         for k in ("ent1", "ent2", "ent3"):
             self.assertEqual(out[k], "entrancer", k)
+        self.assertEqual(out["turn1"], "turnaround")       # Turnaround has its own fill timeline, not the Entrancer's panel
         for k in ("unk1", "unk2", "unk3", "unk4"):
             self.assertIsNone(out[k], k)
 
