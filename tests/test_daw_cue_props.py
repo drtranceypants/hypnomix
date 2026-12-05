@@ -21,31 +21,7 @@ def _cue_set_props_schema():
     raise AssertionError("cue_set_props not found in engine_tools_shape.json")
 
 
-class CuePropsSchema(unittest.TestCase):
-    def test_clips_js_covers_every_cue_set_props_field_and_enum(self):
-        schema = _cue_set_props_schema()
-        props = schema["properties"]
-        clips_src = (ROOT / "js" / "clips.js").read_text(encoding="utf-8")
-        cues_src = (ROOT / "js" / "cues.js").read_text(encoding="utf-8")
-        self.assertIn("cue_set_props", cues_src)
-        for field in props:
-            if field in ("track_id", "slot"):
-                self.assertIn(field, cues_src)
-                continue
-            self.assertIn(f"'{field}'", clips_src, f"missing field {field} in clips.js")
-            if "enum" in props[field]:
-                for val in props[field]["enum"]:
-                    self.assertIn(f"'{val}'", clips_src, f"missing enum value {val} for {field}")
-
-
-class CuePropsPanel(unittest.TestCase):
-    def test_panel_renders_sends_and_guards_invalid_combinations(self):
-        node = shutil.which("node")
-        if not node:
-            self.skipTest("node not on PATH")
-        cues_js = str(ROOT / "js" / "cues.js")
-        clips_js = str(ROOT / "js" / "clips.js")
-        script = r"""
+PANEL_SCRIPT = r"""
 const fs = require('fs');
 const vm = require('vm');
 const assert = require('assert');
@@ -371,7 +347,91 @@ vm.runInContext(fs.readFileSync(process.argv[2], 'utf8'), ctx);
   console.log('OK');
 })().catch((e) => { console.error(e); process.exit(1); });
 """
+
+
+class CuePropsSchema(unittest.TestCase):
+    def test_clips_js_covers_every_cue_set_props_field_and_enum(self):
+        schema = _cue_set_props_schema()
+        props = schema["properties"]
+        clips_src = (ROOT / "js" / "clips.js").read_text(encoding="utf-8")
+        cues_src = (ROOT / "js" / "cues.js").read_text(encoding="utf-8")
+        self.assertIn("cue_set_props", cues_src)
+        for field in props:
+            if field in ("track_id", "slot"):
+                self.assertIn(field, cues_src)
+                continue
+            self.assertIn(f"'{field}'", clips_src, f"missing field {field} in clips.js")
+            if "enum" in props[field]:
+                for val in props[field]["enum"]:
+                    self.assertIn(f"'{val}'", clips_src, f"missing enum value {val} for {field}")
+
+
+class CuePropsPanel(unittest.TestCase):
+    def test_panel_renders_sends_and_guards_invalid_combinations(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node not on PATH")
+        cues_js = str(ROOT / "js" / "cues.js")
+        clips_js = str(ROOT / "js" / "clips.js")
+        script = PANEL_SCRIPT
         proc = subprocess.run([node, "-e", script, cues_js, clips_js], capture_output=True, text=True, encoding="utf-8", timeout=15)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("OK", proc.stdout)
+
+
+GROUP_SLOT_SCRIPT = PANEL_SCRIPT.split("(async () => {")[0] + r"""
+(async () => {
+  const S = HX.S;
+  S.session.tracks.push(
+    { id: 'g', name: 'Drums Bus', kind: 'bus', isGroup: true, color: '#aa5', real: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    { id: 't2', name: 'Snare', kind: 'audio', color: '#5aa', real: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} });
+  let folded = false;
+  const grp = { busId: 'g', members: [{ trackId: 't1' }, { trackId: 't2' }] };
+  HX.groups = { ofBus: (t) => (t && t.id === 'g' ? grp : null), hidden: (t) => folded && !!t && (t.id === 't1' || t.id === 't2') };
+  HX.mcp.has = (name) => ['cue_list', 'cue_launch', 'cue_stop', 'scene_launch', 'cue_set_clip'].includes(name);
+  HX.mountSession();
+  const slot = (n, name) => ({ slot: n, empty: false, name, regionId: 'r' + name, state: 'stopped' });
+  HX.cues.rows = 2;
+  HX.cues.tracks = {
+    t1: { playingSlot: -1, slots: { 0: slot(0, 'Kick') }, name: 'Drums', dataType: 'audio' },
+    t2: { playingSlot: -1, slots: { 0: slot(0, 'Snr') }, name: 'Snare', dataType: 'audio' },
+    g: { playingSlot: -1, slots: {}, name: 'Drums Bus', dataType: 'audio' },
+  };
+  HX.emit('cues-structure');
+  const grid = viewSession.querySelectorAll('.sg')[0];
+  assert.ok(/^repeat\(3, \d+px\) 176px$/.test(grid.style.gridTemplateColumns), 'columns are one fixed width, never stretched: ' + grid.style.gridTemplateColumns);
+  const gs = viewSession.querySelectorAll('.group-slot');
+  assert.strictEqual(gs.length, 1, 'only the row with member clips gets a group slot');
+  calls.length = 0;
+  gs[0].click();
+  await new Promise((r) => setImmediate(r));
+  assert.strictEqual(JSON.stringify(calls.filter((c) => c.name === 'cue_launch').map((c) => c.args)),
+    JSON.stringify([{ track_id: 't1', slot: 0 }, { track_id: 't2', slot: 0 }]), 'the group slot launches every member clip in its row');
+  const sceneCount = () => (/\((\d+) clips\)/.exec(viewSession.querySelectorAll('.scene')[0].getAttribute('data-info')) || [])[1];
+  assert.strictEqual(String(sceneCount()), '2', 'unfolded: members count their own clips once');
+  /* the empty group slot in row 2 stops the members, not the bus */
+  const empties = viewSession.querySelectorAll('.empty').filter((el) => /members/.test(el.getAttribute('data-info') || ''));
+  assert.strictEqual(empties.length, 1);
+  calls.length = 0;
+  empties[0].click();
+  await new Promise((r) => setImmediate(r));
+  assert.strictEqual(calls.filter((c) => c.name === 'cue_stop').map((c) => c.args.track_id).join(','), 't1,t2');
+  folded = true;
+  HX.cues.sig = 'x';
+  HX.emit('cues-structure');
+  assert.strictEqual(String(sceneCount()), '2', 'folded: the group slot counts the hidden members once');
+  console.log('OK');
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+class GroupSlot(unittest.TestCase):
+    def test_a_group_slot_launches_and_stops_its_members(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node not on PATH")
+        proc = subprocess.run([node, "-e", GROUP_SLOT_SCRIPT, str(ROOT / "js" / "cues.js"), str(ROOT / "js" / "clips.js")],
+                              capture_output=True, text=True, encoding="utf-8", timeout=15)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("OK", proc.stdout)
 
