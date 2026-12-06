@@ -79,7 +79,15 @@
   const VALID_ACTION = new Set(L.FOLLOW_ACTIONS.map((o) => o[0]));
 
   const ENGINE_STYLE_MAP = {
-    trigger: 'oneshot',
+    trigger: 'retrigger',
+    gate: 'gate',
+    toggle: 'toggle',
+    repeat: 'repeat',
+  };
+
+  const FROM_ENGINE_STYLE = {
+    oneshot: 'trigger',
+    retrigger: 'trigger',
     gate: 'gate',
     toggle: 'toggle',
     repeat: 'repeat',
@@ -188,6 +196,8 @@
     }
     const cs = HX.cues && typeof HX.cues.slot === 'function' ? HX.cues.slot(trackId, slot) : null;
     if (cs && cs.quantize === 'global') return 'global';
+    const dc = findDemoClip(trackId, slot);
+    if (dc && dc.launch && VALID_CLIP_QUANT.has(dc.launch.quantize)) return dc.launch.quantize;
     return 'global';
   };
 
@@ -357,14 +367,14 @@
     const c = L.normalizeClipConfig(cfg);
     const effQuant = c.quantize === 'global' ? L.getGlobalQuantize() : c.quantize;
     const props = {
-      launch_style: ENGINE_STYLE_MAP[c.mode] || 'oneshot',
+      launch_style: ENGINE_STYLE_MAP[c.mode] || 'retrigger',
       quantize: L.toEngineQuantize(effQuant),
-      legato: !!c.legato,
       follow_action: c.follow.enabled ? (ENGINE_ACTION_MAP[c.follow.actionA] || 'none') : 'none',
       follow_action2: c.follow.enabled ? (ENGINE_ACTION_MAP[c.follow.actionB] || 'none') : 'none',
       follow_probability: c.follow.chanceA,
       follow_length_bars: c.follow.bars,
     };
+    if (engineSupportsLegato !== false) props.legato = !!c.legato;
     return props;
   };
 
@@ -631,7 +641,373 @@
       h('span', null, 'Chance A / B'), h('span.launch-chance-wrap', null, faChance, faChanceVal),
     ];
   };
-  /* ── Global Quantization shortcuts (⌘6/7/8/9/0 = 1/16, 1/8, 1/4, 1 Bar, None) & .cue-props Global option ── */
+  /* ── Launch Modes (Trigger, Gate, Toggle, Repeat) & Legato — unified for Mouse, Keyboard & MIDI ── */
+  const slotModeOverrides = Object.create(null);
+  const slotLegato = Object.create(null);
+  const heldSlots = new Map();
+  let engineSupportsLegato = null;
+
+  function findDemoClip(trackId, slot) {
+    if (!S.scenes || !S.session || !Array.isArray(S.session.tracks)) return null;
+    const sc = S.scenes[slot];
+    if (!sc || !Array.isArray(sc.slots)) return null;
+    const ti = S.session.tracks.findIndex((t) => t && t.id === trackId);
+    if (ti < 0) return null;
+    const sl = sc.slots[ti];
+    if (!sl || !sl.clipId) return null;
+    const found = HX.findClip && HX.findClip(sl.clipId);
+    return found && found.clip ? found.clip : null;
+  }
+
+  L.getSlotLaunchMode = function (trackId, slot) {
+    const k = slotKey(trackId, slot);
+    if (HX.cues && typeof HX.cues.slot === 'function') {
+      const cs = HX.cues.slot(trackId, slot);
+      if (cs && !cs.empty) {
+        const raw = cs.launchStyle || cs.launch_style;
+        if (raw && FROM_ENGINE_STYLE[raw]) return FROM_ENGINE_STYLE[raw];
+      }
+    }
+    if (Object.prototype.hasOwnProperty.call(slotModeOverrides, k)) return slotModeOverrides[k];
+    const dc = findDemoClip(trackId, slot);
+    if (dc && dc.launch && VALID_MODE.has(dc.launch.mode)) return dc.launch.mode;
+    return 'trigger';
+  };
+
+  L.setSlotLaunchMode = async function (trackId, slot, mode) {
+    const norm = FROM_ENGINE_STYLE[mode] || (VALID_MODE.has(mode) ? mode : null);
+    if (!norm) return null;
+    slotModeOverrides[slotKey(trackId, slot)] = norm;
+    const engineStyle = ENGINE_STYLE_MAP[norm] || 'retrigger';
+    if (HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function' && (!HX.mcp.has || HX.mcp.has('cue_set_props'))) {
+      try {
+        const r = await HX.mcp.call('cue_set_props', { track_id: trackId, slot, launch_style: engineStyle }, { quiet: true });
+        const cs = HX.cues && typeof HX.cues.slot === 'function' ? HX.cues.slot(trackId, slot) : null;
+        if (cs) cs.launchStyle = engineStyle;
+        if (HX.emit) HX.emit('cues-structure');
+        return r;
+      } catch (_) { return null; }
+    }
+    const dc = findDemoClip(trackId, slot);
+    if (dc) {
+      dc.launch = Object.assign(L.getClipConfig(dc), { mode: norm });
+    }
+    return { mode: norm, launchStyle: engineStyle };
+  };
+
+  L.getSlotLegato = function (trackId, slot) {
+    const k = slotKey(trackId, slot);
+    if (Object.prototype.hasOwnProperty.call(slotLegato, k)) return !!slotLegato[k];
+    const cs = HX.cues && typeof HX.cues.slot === 'function' ? HX.cues.slot(trackId, slot) : null;
+    if (cs && typeof cs.legato === 'boolean') return cs.legato;
+    const dc = findDemoClip(trackId, slot);
+    if (dc && dc.launch) return !!dc.launch.legato;
+    return false;
+  };
+
+  L.setSlotLegato = async function (trackId, slot, on) {
+    const val = !!on;
+    const k = slotKey(trackId, slot);
+    slotLegato[k] = val;
+    if (S.session) {
+      S.session.clipLegato = Object.assign({}, S.session.clipLegato || {}, { [k]: val });
+    }
+    const cs = HX.cues && typeof HX.cues.slot === 'function' ? HX.cues.slot(trackId, slot) : null;
+    if (cs) cs.legato = val;
+    const dc = findDemoClip(trackId, slot);
+    if (dc) dc.launch = Object.assign(L.getClipConfig(dc), { legato: val });
+    if (HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function' && (!HX.mcp.has || HX.mcp.has('cue_set_props')) && engineSupportsLegato !== false) {
+      try {
+        await HX.mcp.call('cue_set_props', { track_id: trackId, slot, legato: val }, { quiet: true });
+        engineSupportsLegato = true;
+      } catch (e) {
+        if (/Nothing to set|legato/i.test(String((e && e.message) || ''))) {
+          engineSupportsLegato = false;
+        }
+      }
+    }
+    if (HX.emit) HX.emit('slot-legato', { trackId, slot, legato: val });
+    return val;
+  };
+
+  function repeatIntervalMs(trackId, slot) {
+    const effQ = L.getEffectiveQuantize(trackId, slot);
+    const q = effQ === 'none' ? 'sixteenth' : effQ;
+    const bpb = (S.session && S.session.timeSig && S.session.timeSig[0]) || 4;
+    const bpm = (S.session && S.session.tempo > 0) ? S.session.tempo : 120;
+    const beats = L.quantizeToBeats(q, bpb);
+    return Math.max(60, Math.round((beats * 60000) / bpm));
+  }
+
+  function isSlotActiveOnEngine(trackId, slot) {
+    const cs = HX.cues && typeof HX.cues.slot === 'function' ? HX.cues.slot(trackId, slot) : null;
+    if (!cs || cs.empty) return false;
+    return !!(cs.queued || cs.state === 'running' || cs.state === 'waiting_to_start' || cs.state === 'waiting_for_retrigger');
+  }
+
+  async function ensureTransportRolling() {
+    const rolling = !!(HX.cues && HX.cues.rolling) || !!(HX.T && HX.T.playing);
+    if (rolling) return;
+    if (typeof HX.play === 'function') HX.play();
+    else if (HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function' && (!HX.mcp.has || HX.mcp.has('transport_play'))) {
+      try { await HX.mcp.call('transport_play', {}, { quiet: true }); } catch (_) {}
+    }
+  }
+
+  async function sendCueUnbangOrStop(trackId, slot) {
+    const eng = !!(HX.cues && typeof HX.cues.available === 'function' ? HX.cues.available() : (HX.mcp && HX.mcp.connected));
+    if (!eng) {
+      if (typeof HX.stopTrackClip === 'function') HX.stopTrackClip(trackId);
+      return { stopped: true, mode: 'demo' };
+    }
+    const unbangTool = hasAdvertisedTool('cue_unbang')
+      ? 'cue_unbang'
+      : hasAdvertisedTool('cue_release')
+        ? 'cue_release'
+        : null;
+    if (unbangTool) {
+      try {
+        const r = await HX.mcp.call(unbangTool, { track_id: trackId, slot }, { quiet: true });
+        if (HX.cues && typeof HX.cues.kick === 'function') HX.cues.kick();
+        return r;
+      } catch (_) { /* fall through to cue_stop */ }
+    }
+    const effQ = L.getEffectiveQuantize(trackId, slot);
+    const now = effQ === 'none';
+    const r = await HX.mcp.call('cue_stop', { track_id: trackId, now }, { quiet: true });
+    if (HX.cues && typeof HX.cues.kick === 'function') HX.cues.kick();
+    return r;
+  }
+
+  async function fireEngineLaunch(trackId, slot, opts) {
+    const o = opts || {};
+    const args = { track_id: trackId, slot };
+    if (typeof o.velocity === 'number' && Number.isFinite(o.velocity)) {
+      args.velocity = Math.max(0, Math.min(1, o.velocity));
+    }
+    if (o.legato && engineSupportsLegato === true) args.legato = true;
+    const r = await HX.mcp.call('cue_launch', args, { quiet: true });
+    if (HX.cues && typeof HX.cues.kick === 'function') HX.cues.kick();
+    await ensureTransportRolling();
+    return r;
+  }
+
+  function fireDemoLaunchWithLegato(trackId, slot, legato) {
+    const prev = S.launched && S.launched[trackId] ? Object.assign({}, S.launched[trackId]) : null;
+    const beat = typeof HX.pos === 'function' ? HX.pos() : 0;
+    const res = typeof HX.launch === 'function' ? HX.launch(trackId, slot) : null;
+    if (legato && prev && prev.scene !== slot && S.launched && S.launched[trackId]) {
+      const cur = S.launched[trackId];
+      const prevLen = prev.len > 0 ? prev.len : 4;
+      const newLen = cur.len > 0 ? cur.len : 4;
+      const elapsed = Math.max(0, beat - (prev.startBeat || 0));
+      const phase = elapsed % prevLen;
+      cur.startBeat = beat - (phase % newLen);
+      cur.legatoFrom = prev.scene;
+      if (HX.emit) HX.emit('launch');
+    }
+    return res;
+  }
+
+  /* Unified press entry point for Mouse, Keyboard, and MIDI */
+  L.triggerSlotDown = async function (trackId, slot, opts) {
+    const o = opts || {};
+    const source = o.source || 'mouse';
+    const eng = !!(HX.cues && typeof HX.cues.available === 'function' ? HX.cues.available() : false);
+    const cs = eng && HX.cues && typeof HX.cues.slot === 'function' ? HX.cues.slot(trackId, slot) : null;
+    if (eng && (!cs || cs.empty)) {
+      if (typeof HX.stopTrackClip === 'function') return HX.stopTrackClip(trackId);
+      return null;
+    }
+
+    const mode = L.getSlotLaunchMode(trackId, slot);
+    const legato = L.getSlotLegato(trackId, slot);
+    const holdKey = source + '|' + slotKey(trackId, slot);
+
+    /* Ensure slot follows Global Launch Quantization if set to 'global' */
+    if (eng) await L.beforeSlotLaunch(trackId, slot);
+
+    if (mode === 'toggle') {
+      if (eng) {
+        /* If engine slot isn't set to 'toggle', stop manually when active; otherwise native toggle handles it */
+        if (cs && cs.launchStyle !== 'toggle' && isSlotActiveOnEngine(trackId, slot)) {
+          return sendCueUnbangOrStop(trackId, slot);
+        }
+        return fireEngineLaunch(trackId, slot, { velocity: o.velocity, legato });
+      }
+      if (S.launched && S.launched[trackId] && S.launched[trackId].scene === slot) {
+        if (typeof HX.stopTrackClip === 'function') HX.stopTrackClip(trackId);
+        return { toggled: 'off', trackId, slot };
+      }
+      return fireDemoLaunchWithLegato(trackId, slot, legato);
+    }
+
+    if (mode === 'trigger') {
+      if (eng) {
+        /* Spec 5.1: Trigger MUST re-trigger an already-playing clip from start, quantized.
+           Upgrade Ardour's default 'oneshot' (which ignores re-clicks) to 'retrigger'. */
+        if (cs && cs.launchStyle === 'oneshot' && (!HX.mcp.has || HX.mcp.has('cue_set_props'))) {
+          try {
+            await HX.mcp.call('cue_set_props', { track_id: trackId, slot, launch_style: 'retrigger' }, { quiet: true });
+            cs.launchStyle = 'retrigger';
+          } catch (_) {}
+        }
+        return fireEngineLaunch(trackId, slot, { velocity: o.velocity, legato });
+      }
+      return fireDemoLaunchWithLegato(trackId, slot, legato);
+    }
+
+    if (mode === 'gate') {
+      heldSlots.set(holdKey, { trackId, slot, mode: 'gate', source, timer: null });
+      if (eng) return fireEngineLaunch(trackId, slot, { velocity: o.velocity, legato });
+      return fireDemoLaunchWithLegato(trackId, slot, legato);
+    }
+
+    if (mode === 'repeat') {
+      const existing = heldSlots.get(holdKey);
+      if (existing && existing.timer) clearInterval(existing.timer);
+      const entry = { trackId, slot, mode: 'repeat', source, timer: null };
+      heldSlots.set(holdKey, entry);
+
+      const hasNativeUnbang = eng && (hasAdvertisedTool('cue_unbang') || hasAdvertisedTool('cue_release'));
+      if (eng) {
+        if (!hasNativeUnbang && cs && cs.launchStyle !== 'retrigger' && (!HX.mcp.has || HX.mcp.has('cue_set_props'))) {
+          try {
+            await HX.mcp.call('cue_set_props', { track_id: trackId, slot, launch_style: 'retrigger' }, { quiet: true });
+            cs.launchStyle = 'retrigger';
+          } catch (_) {}
+        }
+        const first = await fireEngineLaunch(trackId, slot, { velocity: o.velocity, legato });
+        if (!hasNativeUnbang && heldSlots.get(holdKey) === entry) {
+          const interval = repeatIntervalMs(trackId, slot);
+          entry.timer = setInterval(() => {
+            if (heldSlots.get(holdKey) !== entry) return;
+            fireEngineLaunch(trackId, slot, { velocity: o.velocity, legato }).catch(() => {});
+          }, interval);
+        }
+        return first;
+      }
+      const first = fireDemoLaunchWithLegato(trackId, slot, legato);
+      const interval = repeatIntervalMs(trackId, slot);
+      entry.timer = setInterval(() => {
+        if (heldSlots.get(holdKey) !== entry) return;
+        fireDemoLaunchWithLegato(trackId, slot, legato);
+      }, interval);
+      return first;
+    }
+
+    return eng ? fireEngineLaunch(trackId, slot, { velocity: o.velocity, legato }) : fireDemoLaunchWithLegato(trackId, slot, legato);
+  };
+
+  /* Unified release entry point for Mouse, Keyboard, and MIDI */
+  L.triggerSlotUp = async function (trackId, slot, opts) {
+    const o = opts || {};
+    const source = o.source || 'mouse';
+    const holdKey = source + '|' + slotKey(trackId, slot);
+    const entry = heldSlots.get(holdKey);
+    if (!entry) return null;
+    if (entry.timer) clearInterval(entry.timer);
+    heldSlots.delete(holdKey);
+
+    /* Keep playing if another source (e.g. a second held MIDI note) is still holding the same slot */
+    for (const other of heldSlots.values()) {
+      if (other.trackId === trackId && other.slot === slot) return null;
+    }
+    if (entry.mode === 'gate' || entry.mode === 'repeat') {
+      return sendCueUnbangOrStop(trackId, slot);
+    }
+    return null;
+  };
+
+  L.releaseAllHeldSlots = function () {
+    const entries = Array.from(heldSlots.values());
+    entries.forEach((e) => {
+      L.triggerSlotUp(e.trackId, e.slot, { source: e.source });
+    });
+  };
+
+  /* One-line hook for clips.js: bind mouse-down / mouse-up launch modes onto a clip slot or launch triangle */
+  let suppressClickKey = null;
+  let suppressClickAt = 0;
+
+  function parseSlotKey(key) {
+    if (!key || typeof key !== 'string') return null;
+    if (key.startsWith('scene:') || key.startsWith('stop:')) return null;
+    const i = key.lastIndexOf(':');
+    if (i <= 0) return null;
+    const tid = key.slice(0, i);
+    const n = Number(key.slice(i + 1));
+    if (!Number.isInteger(n) || n < 0) return null;
+    return { trackId: tid, slot: n };
+  }
+
+  function attachWindowMouseRelease(trackId, slot) {
+    if (typeof window === 'undefined' || !window.addEventListener) return;
+    const done = () => {
+      window.removeEventListener('pointerup', done, true);
+      window.removeEventListener('mouseup', done, true);
+      window.removeEventListener('pointercancel', done, true);
+      window.removeEventListener('blur', done, true);
+      L.triggerSlotUp(trackId, slot, { source: 'mouse' });
+    };
+    window.addEventListener('pointerup', done, true);
+    window.addEventListener('mouseup', done, true);
+    window.addEventListener('pointercancel', done, true);
+    window.addEventListener('blur', done, true);
+  }
+
+  L.bindSlotPointerEvents = function (el, trackId, slot) {
+    if (!el || el._hxLaunchPointerBound) return;
+    el._hxLaunchPointerBound = true;
+    if (el.dataset) el.dataset.hxLaunchBound = '1';
+    const onDown = (e) => {
+      if (e.button != null && e.button !== 0) return;
+      if (HX.midiMap && HX.midiMap.isMapMode && HX.midiMap.isMapMode()) return;
+      if (HX.keyMap && HX.keyMap.isMode && HX.keyMap.isMode()) return;
+      if (typeof HX.select === 'function') HX.select(trackId, 'cue:' + trackId + ':' + slot);
+      L.triggerSlotDown(trackId, slot, { source: 'mouse' });
+      attachWindowMouseRelease(trackId, slot);
+      suppressClickKey = slotKey(trackId, slot);
+      suppressClickAt = Date.now();
+    };
+    el.addEventListener('pointerdown', onDown);
+  };
+
+  /* Fallback capture-phase pointerdown/click handler on #viewSession when clips.js hasn't called bindSlotPointerEvents */
+  function handleSessionPointerDown(e) {
+    if (!e || (e.button != null && e.button !== 0)) return;
+    if (HX.midiMap && HX.midiMap.isMapMode && HX.midiMap.isMapMode()) return;
+    if (HX.keyMap && HX.keyMap.isMode && HX.keyMap.isMode()) return;
+    const tgt = e.target;
+    if (!tgt || typeof tgt.closest !== 'function') return;
+    if (tgt.closest('.cue-x, .cue-rec-btn')) return;
+    const slotEl = tgt.closest('#viewSession .slot.clip:not(.group-slot)');
+    if (!slotEl || (slotEl.dataset && slotEl.dataset.hxLaunchBound === '1')) return;
+    const parsed = parseSlotKey(slotEl.dataset && slotEl.dataset.key);
+    if (!parsed) return;
+    /* If clips.js separates clip name from launch triangle later, only auto-launch on .tri unless whole slot is still click-launched */
+    if (slotEl.dataset && slotEl.dataset.hxNameSelectOnly === '1' && !tgt.closest('.tri')) return;
+    if (typeof HX.select === 'function') HX.select(parsed.trackId, 'cue:' + parsed.trackId + ':' + parsed.slot);
+    L.triggerSlotDown(parsed.trackId, parsed.slot, { source: 'mouse' });
+    attachWindowMouseRelease(parsed.trackId, parsed.slot);
+    suppressClickKey = slotKey(parsed.trackId, parsed.slot);
+    suppressClickAt = Date.now();
+  }
+
+  function handleSessionClickSuppress(e) {
+    if (!suppressClickKey) return;
+    if (Date.now() - suppressClickAt > 1500) { suppressClickKey = null; return; }
+    const tgt = e && e.target;
+    if (!tgt || typeof tgt.closest !== 'function') return;
+    if (tgt.closest('.cue-x, .cue-rec-btn')) return;
+    const slotEl = tgt.closest('#viewSession .slot.clip:not(.group-slot)');
+    if (!slotEl || !slotEl.dataset || slotEl.dataset.key !== suppressClickKey) return;
+    suppressClickKey = null;
+    if (typeof e.stopPropagation === 'function') e.stopPropagation();
+    if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+  }
+
+  /* ── Global Quantization shortcuts (⌘6/7/8/9/0 = 1/16, 1/8, 1/4, 1 Bar, None) & .cue-props enhancements ── */
   function isTypingTarget(el) {
     if (!el) return false;
     const tag = el.tagName;
@@ -654,16 +1030,40 @@
       if (typeof HX.info === 'function') HX.info('Global Launch Quantization: ' + lbl);
       return true;
     }
+    /* Enter / Space on a focused clip slot uses unified Trigger/Gate/Toggle/Repeat/Legato */
+    if (!mod && !e.altKey && !e.shiftKey && (e.key === 'Enter' || e.key === ' ') && !e.repeat) {
+      const act = typeof document !== 'undefined' && document ? document.activeElement : null;
+      if (act && act.classList && act.classList.contains('slot') && act.classList.contains('clip') && !act.classList.contains('group-slot')) {
+        const parsed = parseSlotKey(act.dataset && act.dataset.key);
+        if (parsed) {
+          if (typeof e.preventDefault === 'function') e.preventDefault();
+          if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+          L.triggerSlotDown(parsed.trackId, parsed.slot, { source: 'kbd:' + e.key });
+          return true;
+        }
+      }
+    }
     return false;
   };
 
-  /* Enhance clips.js's #cuePropQuant select with Global (default) and 1/32 without editing clips.js */
+  L.handleGlobalKeyUp = function (e) {
+    if (!e) return false;
+    if (e.key === 'Enter' || e.key === ' ') {
+      const prefix = 'kbd:' + e.key + '|';
+      for (const [k, entry] of Array.from(heldSlots.entries())) {
+        if (k.startsWith(prefix)) {
+          L.triggerSlotUp(entry.trackId, entry.slot, { source: entry.source });
+        }
+      }
+    }
+    return false;
+  };
+
+  /* Enhance clips.js's .cue-props with Global quantize, 1/32, Trigger label, and Legato checkbox */
   L.enhanceCuePropsQuant = function (propsEl) {
     const doc = typeof document !== 'undefined' ? document : null;
     const root = propsEl || (doc && doc.querySelector ? doc.querySelector('.cue-props') : null);
     if (!root || !root.querySelector) return;
-    const sel = root.querySelector('#cuePropQuant');
-    if (!sel || sel._hxGlobalQuantBound) return;
     const cid = S.ui && S.ui.clipId ? String(S.ui.clipId) : '';
     if (!cid.startsWith('cue:')) return;
     const rest = cid.slice(4), idx = rest.lastIndexOf(':');
@@ -671,49 +1071,84 @@
     const tid = rest.slice(0, idx), n = Number(rest.slice(idx + 1));
     if (!Number.isFinite(n)) return;
 
-    if (doc && typeof doc.createElement === 'function') {
-      if (!sel.querySelector('option[value="global"]')) {
-        const gOpt = doc.createElement('option');
-        gOpt.value = 'global';
-        gOpt.textContent = 'Global (' + L.quantLabel(L.getGlobalQuantize()) + ')';
-        sel.insertBefore(gOpt, sel.firstChild);
+    const sel = root.querySelector('#cuePropQuant');
+    if (sel && !sel._hxGlobalQuantBound) {
+      if (doc && typeof doc.createElement === 'function') {
+        if (!sel.querySelector('option[value="global"]')) {
+          const gOpt = doc.createElement('option');
+          gOpt.value = 'global';
+          gOpt.textContent = 'Global (' + L.quantLabel(L.getGlobalQuantize()) + ')';
+          sel.insertBefore(gOpt, sel.firstChild);
+        }
+        if (!sel.querySelector('option[value="thirtysecond"]')) {
+          const tOpt = doc.createElement('option');
+          tOpt.value = 'thirtysecond';
+          tOpt.textContent = '1/32';
+          const sOpt = sel.querySelector('option[value="sixteenth"]');
+          if (sOpt) sel.insertBefore(tOpt, sOpt);
+          else sel.appendChild(tOpt);
+        }
       }
-      if (!sel.querySelector('option[value="thirtysecond"]')) {
-        const tOpt = doc.createElement('option');
-        tOpt.value = 'thirtysecond';
-        tOpt.textContent = '1/32';
-        const sOpt = sel.querySelector('option[value="sixteenth"]');
-        if (sOpt) sel.insertBefore(tOpt, sOpt);
-        else sel.appendChild(tOpt);
-      }
+      const curMode = L.getSlotQuantize(tid, n);
+      sel.value = curMode === 'global' ? 'global' : curMode;
+      sel._hxGlobalQuantBound = true;
+      sel.addEventListener('change', (ev) => {
+        if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
+        L.setSlotQuantize(tid, n, sel.value);
+      }, true);
     }
-    const curMode = L.getSlotQuantize(tid, n);
-    sel.value = curMode === 'global' ? 'global' : curMode;
-    sel._hxGlobalQuantBound = true;
-    sel.addEventListener('change', (ev) => {
-      if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
-      L.setSlotQuantize(tid, n, sel.value);
-    }, true);
+
+    const styleSel = root.querySelector('#cuePropStyle');
+    if (styleSel && !styleSel._hxStyleBound) {
+      const retrigOpt = styleSel.querySelector('option[value="retrigger"]');
+      if (retrigOpt) retrigOpt.textContent = 'Trigger (retrigger)';
+      styleSel._hxStyleBound = true;
+    }
+
+    const gridEl = root.querySelector('.cue-props-grid');
+    if (gridEl && doc && typeof doc.createElement === 'function' && !root.querySelector('#cuePropLegato')) {
+      const box = doc.createElement('div');
+      box.className = 'cue-prop';
+      box.setAttribute('data-info', 'Legato: new clip takes over the previous clip\'s play position on this track');
+      const lbl = doc.createElement('label');
+      lbl.setAttribute('for', 'cuePropLegato');
+      lbl.textContent = 'Legato';
+      const cb = doc.createElement('input');
+      cb.id = 'cuePropLegato';
+      cb.type = 'checkbox';
+      cb.setAttribute('data-prop', 'legato');
+      cb.checked = L.getSlotLegato(tid, n);
+      cb.addEventListener('change', () => L.setSlotLegato(tid, n, cb.checked));
+      box.appendChild(lbl);
+      box.appendChild(cb);
+      gridEl.appendChild(box);
+    }
   };
+  L.enhanceCueProps = L.enhanceCuePropsQuant;
 
   if (typeof document !== 'undefined' && document && typeof document.addEventListener === 'function') {
     document.addEventListener('keydown', L.handleGlobalKeyDown, true);
+    document.addEventListener('keyup', L.handleGlobalKeyUp, true);
+    document.addEventListener('pointerdown', handleSessionPointerDown, true);
+    document.addEventListener('click', handleSessionClickSuppress, true);
   }
   if (typeof HX.on === 'function') {
     HX.on('cues-structure', () => {
       if (globalQuantDirty) L.syncGlobalQuantizeToEngine(L.getGlobalQuantize());
-      if (typeof queueMicrotask === 'function') queueMicrotask(() => L.enhanceCuePropsQuant());
-      else L.enhanceCuePropsQuant();
+      if (typeof queueMicrotask === 'function') queueMicrotask(() => L.enhanceCueProps());
+      else L.enhanceCueProps();
     });
     HX.on('select', () => {
-      if (typeof queueMicrotask === 'function') queueMicrotask(() => L.enhanceCuePropsQuant());
-      else L.enhanceCuePropsQuant();
+      if (typeof queueMicrotask === 'function') queueMicrotask(() => L.enhanceCueProps());
+      else L.enhanceCueProps();
     });
     HX.on('session', () => {
       for (const k of Object.keys(slotQuantModes)) delete slotQuantModes[k];
-      if (S.session && S.session.clipQuantModes) {
-        Object.assign(slotQuantModes, S.session.clipQuantModes);
-      }
+      for (const k of Object.keys(slotModeOverrides)) delete slotModeOverrides[k];
+      for (const k of Object.keys(slotLegato)) delete slotLegato[k];
+      L.releaseAllHeldSlots();
+      if (S.session && S.session.clipQuantModes) Object.assign(slotQuantModes, S.session.clipQuantModes);
+      if (S.session && S.session.clipLegato) Object.assign(slotLegato, S.session.clipLegato);
       globalQuantDirty = false;
       L.syncGlobalUI();
     });

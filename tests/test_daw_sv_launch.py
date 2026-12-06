@@ -191,6 +191,162 @@ class TestGlobalLaunchQuantization(unittest.TestCase):
         wiki = WIKI_18.read_text(encoding="utf-8")
         self.assertIn("⌘6", wiki)
         self.assertIn("1/32", wiki)
+        self.assertIn("re-triggers the playing clip", wiki)
+
+
+class TestLaunchModesAndLegato(unittest.TestCase):
+    def test_trigger_upgrades_oneshot_to_retrigger_and_gate_stops_on_release(self):
+        out = _run_node(
+            f"""
+            const calls = [];
+            const slots = {{
+              0: {{ slot: 0, empty: false, launchStyle: 'oneshot', quantize: 'bar', state: 'running' }},
+              1: {{ slot: 1, empty: false, launchStyle: 'gate', quantize: 'none', state: 'stopped' }},
+              2: {{ slot: 2, empty: false, launchStyle: 'toggle', quantize: 'bar', state: 'running' }},
+            }};
+            global.window = {{
+              HX: {{
+                S: {{ session: {{ tempo: 120, timeSig: [4, 4] }}, ui: {{ view: 'session' }} }},
+                T: {{ playing: true }},
+                cues: {{
+                  rolling: true,
+                  available: () => true,
+                  tracks: {{ '312': {{ slots }} }},
+                  slot: (tid, n) => tid === '312' ? slots[n] : null,
+                  kick() {{}},
+                }},
+                mcp: {{
+                  connected: true,
+                  tools: ['cue_set_props', 'cue_launch', 'cue_stop'],
+                  has(name) {{ return this.tools.includes(name); }},
+                  async call(name, args) {{
+                    calls.push({{ name, args }});
+                    return {{ ok: true }};
+                  }},
+                }},
+              }},
+            }};
+            require({json.dumps(str(LAUNCH_JS))});
+            const L = window.HX.launch;
+            (async () => {{
+              /* Trigger on oneshot slot upgrades to retrigger then launches; up does nothing */
+              await L.triggerSlotDown('312', 0, {{ source: 'mouse' }});
+              await L.triggerSlotUp('312', 0, {{ source: 'mouse' }});
+              /* Gate on slot 1 with explicit quantize=none launches on down, stops with now:true on up */
+              await L.setSlotQuantize('312', 1, 'none');
+              await L.triggerSlotDown('312', 1, {{ source: 'key:a' }});
+              await L.triggerSlotUp('312', 1, {{ source: 'key:a' }});
+              /* Toggle on slot 2 launches (engine toggle handles it); up does nothing */
+              await L.triggerSlotDown('312', 2, {{ source: 'midi:m1' }});
+              await L.triggerSlotUp('312', 2, {{ source: 'midi:m1' }});
+              console.log(JSON.stringify({{ calls, style0: slots[0].launchStyle }}));
+            }})();
+            """
+        )
+        self.assertEqual(out["style0"], "retrigger")
+        names_args = [(c["name"], c["args"]) for c in out["calls"]]
+        self.assertIn(("cue_set_props", {"track_id": "312", "slot": 0, "launch_style": "retrigger"}), names_args)
+        self.assertIn(("cue_launch", {"track_id": "312", "slot": 0}), names_args)
+        self.assertIn(("cue_launch", {"track_id": "312", "slot": 1}), names_args)
+        self.assertIn(("cue_stop", {"track_id": "312", "now": True}), names_args)
+        self.assertIn(("cue_launch", {"track_id": "312", "slot": 2}), names_args)
+
+    def test_gate_uses_cue_unbang_when_engine_advertises_it(self):
+        out = _run_node(
+            f"""
+            const calls = [];
+            const slots = {{ 0: {{ slot: 0, empty: false, launchStyle: 'gate', quantize: 'bar', state: 'stopped' }} }};
+            global.window = {{
+              HX: {{
+                S: {{ session: {{ tempo: 120, timeSig: [4, 4] }}, ui: {{}} }},
+                T: {{ playing: true }},
+                cues: {{
+                  rolling: true,
+                  available: () => true,
+                  tracks: {{ '312': {{ slots }} }},
+                  slot: (tid, n) => slots[n],
+                  kick() {{}},
+                }},
+                mcp: {{
+                  connected: true,
+                  tools: ['cue_launch', 'cue_unbang', 'cue_stop', 'cue_set_props'],
+                  has(name) {{ return this.tools.includes(name); }},
+                  async call(name, args) {{ calls.push({{ name, args }}); return {{ ok: true }}; }},
+                }},
+              }},
+            }};
+            require({json.dumps(str(LAUNCH_JS))});
+            const L = window.HX.launch;
+            (async () => {{
+              await L.triggerSlotDown('312', 0, {{ source: 'midi:note60' }});
+              await L.triggerSlotUp('312', 0, {{ source: 'midi:note60' }});
+              console.log(JSON.stringify({{ calls }}));
+            }})();
+            """
+        )
+        self.assertEqual([c["name"] for c in out["calls"]], ["cue_launch", "cue_unbang"])
+        self.assertEqual(out["calls"][1]["args"], {"track_id": "312", "slot": 0})
+
+    def test_repeat_retriggers_while_held_and_legato_preserves_phase_in_demo(self):
+        out = _run_node(
+            f"""
+            let beat = 10.5;
+            const launched = {{}};
+            const launches = [];
+            const stops = [];
+            global.window = {{
+              HX: {{
+                S: {{
+                  session: {{ tempo: 240, timeSig: [4, 4], tracks: [{{ id: 't1', name: 'Drums' }}] }},
+                  scenes: [
+                    {{ slots: [{{ clipId: 'c0' }}] }},
+                    {{ slots: [{{ clipId: 'c1' }}] }},
+                  ],
+                  launched,
+                  ui: {{}},
+                }},
+                pos: () => beat,
+                findClip: (id) => {{
+                  if (id === 'c0') return {{ clip: {{ id: 'c0', launch: {{ mode: 'repeat', quantize: 'sixteenth', legato: false }} }} }};
+                  if (id === 'c1') return {{ clip: {{ id: 'c1', launch: {{ mode: 'trigger', quantize: 'none', legato: true }} }} }};
+                  return null;
+                }},
+                launch: (tid, n) => {{
+                  launches.push([tid, n]);
+                  launched[tid] = {{ scene: n, startBeat: beat, len: 4, queued: false }};
+                }},
+                stopTrackClip: (tid) => {{
+                  stops.push(tid);
+                  delete launched[tid];
+                }},
+              }},
+            }};
+            require({json.dumps(str(LAUNCH_JS))});
+            const L = window.HX.launch;
+            (async () => {{
+              await L.triggerSlotDown('t1', 0, {{ source: 'mouse' }});
+              await new Promise((r) => setTimeout(r, 190));
+              await L.triggerSlotUp('t1', 0, {{ source: 'mouse' }});
+              const repeatCount = launches.length;
+
+              /* Legato handoff from slot 0 (started at 8.0, now at 10.5 -> phase 2.5) to slot 1 */
+              launched['t1'] = {{ scene: 0, startBeat: 8.0, len: 4, queued: false }};
+              beat = 10.5;
+              await L.triggerSlotDown('t1', 1, {{ source: 'mouse' }});
+              console.log(JSON.stringify({{
+                repeatCount,
+                stops,
+                legatoStartBeat: launched['t1'].startBeat,
+                legatoFrom: launched['t1'].legatoFrom,
+              }}));
+            }})();
+            """
+        )
+        self.assertGreaterEqual(out["repeatCount"], 2)
+        self.assertEqual(out["stops"], ["t1"])
+        # Phase 2.5 preserved at beat 10.5 => startBeat == 8.0
+        self.assertAlmostEqual(out["legatoStartBeat"], 8.0)
+        self.assertEqual(out["legatoFrom"], 0)
 
 
 if __name__ == "__main__":
