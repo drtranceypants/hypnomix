@@ -77,6 +77,7 @@ _PLATFORM_ALIASES = {"mac-arm64": "darwin-arm64", "mac-intel": "darwin-x86_64", 
 _PLACE = {"darwin": "the Mac", "mac": "the Mac", "windows": "Windows", "linux": "Linux"}
 PUBLIC_KEY_PEM = ""                            # PEM public key for verifying detached archive signatures
 LOCK = threading.Lock()
+_START_LOCK = threading.Lock()
 JOB = {"status": "idle", "got": 0, "size": 0, "error": ""}      # idle | downloading | verifying | unpacking | checking | installing | done | error
 
 
@@ -434,9 +435,11 @@ def brief():
     try:
         s = state()
         return dict(available=s["available"], supported=s["supported"], beta=s["beta"], installed=s["installed"], version=s["version"], current=s["current"],
-                    needs_update=s["needs_update"], message=s["message"] if (s["needs_update"] or s["available"] or not s["supported"]) else "")
+                    needs_update=s["needs_update"], size_text=s["size_text"], job=s["job"], busy=s["busy"],
+                    message=s["message"] if (s["needs_update"] or s["available"] or not s["supported"]) else "")
     except Exception:
-        return dict(available=False, supported=False, beta=False, installed="", version="", current=False, needs_update=False, message="")
+        return dict(available=False, supported=False, beta=False, installed="", version="", current=False, needs_update=False,
+                    size_text="", job=dict(status="idle", got=0, size=0, error=""), busy=False, message="")
 
 
 # ---------------------------------------------------------------- the kit check (the same as packaging/mac/check_kit.sh)
@@ -680,17 +683,22 @@ def _swap(kit, final):
 
 def start_install():
     """The app's click: add it in the background -> state() with the job running. Nothing when one is already running."""
-    if JOB["status"] in _BUSY:
-        return state()
-    if not entry():
-        raise AddonError(unavailable_message())
-    JOB.update(status="downloading", got=0, size=entry()["size"], error="")
+    with _START_LOCK:
+        if JOB["status"] in _BUSY:
+            return state()
+        if LOCK.locked():
+            raise AddonError("HypnoMix Studio is being added or removed right now: wait for it to finish.")
+        e = entry()
+        if not e:
+            raise AddonError(unavailable_message())
+        JOB.update(status="downloading", got=0, size=e["size"], error="")
 
     def run():
         try:
             install()
-        except Exception:
-            pass                                                    # the page reads the job's error
+        except BaseException as exc:
+            if JOB["status"] in _BUSY:
+                JOB.update(status="error", error=str(exc) if isinstance(exc, AddonError) else f"adding HypnoMix Studio failed: {exc}")
     threading.Thread(target=run, daemon=True).start()
     return state()
 
@@ -708,7 +716,11 @@ def remove():
         except OSError:
             entries = []
         for p in entries:
-            if VERSION.fullmatch(p.name) or p.name.startswith((".incoming-", ".old-", RUNFILE)):
+            if VERSION.fullmatch(p.name):
+                if p.is_dir() and not p.is_symlink() and _is_active_version(p):
+                    continue
+                _rm(p)
+            elif p.name.startswith((".incoming-", ".old-", RUNFILE)):
                 _rm(p)
         try:
             root().rmdir()                                          # only when nothing else is in it
@@ -733,10 +745,12 @@ def _is_active_version(p):
                 d = json.loads(rf.read_text(encoding="utf-8"))
                 if isinstance(d, dict) and "pid" in d:
                     pid = d.get("pid")
-                    return isinstance(pid, int) and not isinstance(pid, bool) and 1 < pid < MAX_PID and _alive(pid)
+                    if isinstance(pid, int) and not isinstance(pid, bool) and 1 < pid < MAX_PID and _alive(pid):
+                        return True
+                else:
+                    return True
             except (OSError, ValueError):
-                pass
-            return True
+                return True
     except OSError:
         return True
     try:

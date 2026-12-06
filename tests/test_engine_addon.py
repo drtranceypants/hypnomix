@@ -402,6 +402,71 @@ class Adding(Base):
         EA.install(progress=lambda what, g, t: got.append((what, g, t)))
         self.assertTrue(got and got[-1][1] == got[-1][2] == len(self.good_bytes))
 
+    def test_start_install_while_lock_held_refuses_without_sticking_job(self):
+        self.publish()
+        with EA.LOCK:
+            with self.assertRaises(EA.AddonError) as cm:
+                EA.start_install()
+            self.assertIn("wait for it to finish", str(cm.exception))
+            st = EA.state()
+            self.assertFalse(st["busy"])
+            self.assertEqual(st["job"]["status"], "idle")
+            code, body = SU.engine_post("install", {})
+            self.assertEqual(code, 400)
+            self.assertIn("wait for it to finish", body["error"])
+            self.assertFalse(body["engine"]["busy"])
+            self.assertEqual(body["engine"]["job"]["status"], "idle")
+        # Once unlocked, start_install proceeds cleanly and duplicate calls while busy return state without error.
+        started = threading.Event()
+        release = threading.Event()
+        real_inner = EA._install
+
+        def slow_inner(progress, cancel):
+            started.set()
+            release.wait(5)
+            return real_inner(progress, cancel)
+
+        with mock.patch.object(EA, "_install", side_effect=slow_inner):
+            s1 = EA.start_install()
+            self.assertTrue(s1["busy"])
+            self.assertEqual(s1["job"]["status"], "downloading")
+            self.assertTrue(started.wait(5))
+            self.assertTrue(EA.LOCK.locked())
+            s2 = EA.start_install()
+            self.assertTrue(s2["busy"])
+            release.set()
+            for _ in range(100):
+                if not EA.state()["busy"]:
+                    break
+                time.sleep(0.05)
+        self.assertFalse(EA.state()["busy"])
+        self.assertEqual(EA.JOB["status"], "done")
+
+    def test_start_install_thread_exception_never_leaves_job_stuck_busy(self):
+        self.publish()
+        with mock.patch.object(EA, "install", side_effect=EA.AddonError("HypnoMix Studio is being added or removed right now: wait for it to finish.")):
+            EA.start_install()
+            for _ in range(100):
+                if not EA.state()["busy"]:
+                    break
+                time.sleep(0.05)
+        st = EA.state()
+        self.assertFalse(st["busy"])
+        self.assertEqual(st["job"]["status"], "error")
+        self.assertIn("wait for it to finish", st["job"]["error"])
+
+        EA.JOB.update(status="idle", got=0, size=0, error="")
+        with mock.patch.object(EA, "install", side_effect=RuntimeError("boom")):
+            EA.start_install()
+            for _ in range(100):
+                if not EA.state()["busy"]:
+                    break
+                time.sleep(0.05)
+        st = EA.state()
+        self.assertFalse(st["busy"])
+        self.assertEqual(st["job"]["status"], "error")
+        self.assertIn("boom", st["job"]["error"])
+
 
 class Removing(Base):
     def test_remove_deletes_every_version_and_the_folder(self):
@@ -457,11 +522,53 @@ class Removing(Base):
         outside = Path(self.td.name) / "precious"
         outside.mkdir()
         (outside / "keep.txt").write_text("keep", encoding="utf-8")
+        (outside / "LOCK").write_text("busy", encoding="utf-8")
         self.root.mkdir(parents=True)
         os.symlink(outside, self.root / "9.9.9")
         os.symlink(outside, self.root / ".incoming-link")
         EA.remove()
         self.assertTrue((outside / "keep.txt").exists())
+        self.assertTrue((outside / "LOCK").exists())
+
+    def test_remove_preserves_locked_and_active_version_folders_while_cleaning_idle_ones(self):
+        self.publish(version="2.0.0")
+        EA.install()
+        (self.root / "0.8.0").mkdir()
+        locked = self.root / "0.9.0"
+        locked.mkdir()
+        (locked / "LOCK").write_text("installing", encoding="utf-8")
+        dotlock = self.root / "0.9.1"
+        dotlock.mkdir()
+        (dotlock / ".lock").write_text("installing", encoding="utf-8")
+        installing = self.root / "0.9.2"
+        installing.mkdir()
+        (installing / ".installing").write_text("1", encoding="utf-8")
+        live_ver = self.root / "0.9.3"
+        live_ver.mkdir()
+        live = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True)
+        self.addCleanup(lambda: (live.kill(), live.wait()))
+        (live_ver / EA.RUNFILE).write_text(json.dumps({"pid": live.pid}), encoding="utf-8")
+        dead_ver = self.root / "0.9.4"
+        dead_ver.mkdir()
+        gone = subprocess.Popen([sys.executable, "-c", "pass"], start_new_session=True)
+        gone.wait()
+        (dead_ver / EA.RUNFILE).write_text(json.dumps({"pid": gone.pid}), encoding="utf-8")
+        (self.root / ".incoming-dead").mkdir()
+        (self.root / ".old-dead").mkdir()
+        (self.root / EA.RUNFILE).write_text(json.dumps({"pid": gone.pid, "program": str(self.root / "2.0.0" / "bin" / "hypnomix-engine")}), encoding="utf-8")
+
+        s = EA.remove()
+        self.assertFalse((self.root / "2.0.0").exists())
+        self.assertFalse((self.root / "0.8.0").exists())
+        self.assertFalse(dead_ver.exists())
+        self.assertFalse((self.root / ".incoming-dead").exists())
+        self.assertFalse((self.root / ".old-dead").exists())
+        self.assertFalse((self.root / EA.RUNFILE).exists())
+        self.assertTrue(locked.is_dir())
+        self.assertTrue(dotlock.is_dir())
+        self.assertTrue(installing.is_dir())
+        self.assertTrue(live_ver.is_dir())
+        self.assertNotIn("2.0.0", s["versions"])
 
 
 class Versions(Base):
@@ -643,11 +750,31 @@ class FindingIt(Base):
     def test_the_daw_state_carries_the_add_on_note(self):
         self.publish(version="1.0.0")
         EA.install()
-        self.publish(version="2.0.0")
+        self.publish(version="2.0.0", size=29298739)
         code, st = DW.handle_get("/api/daw/state", {}, "t")
         self.assertEqual(code, 200)
         self.assertTrue(st["addon"]["needs_update"])
         self.assertIn("2.0.0", st["addon"]["message"])
+        self.assertEqual(st["addon"]["size_text"], "29 MB")
+        self.assertEqual(st["addon"]["job"], dict(EA.JOB))
+        self.assertEqual(st["addon"]["job"]["status"], "done")
+        self.assertFalse(st["addon"]["busy"])
+
+        EA.JOB.update(status="downloading", got=123, size=29298739, error="")
+        b = EA.brief()
+        self.assertTrue(b["busy"])
+        self.assertEqual(b["size_text"], "29 MB")
+        self.assertEqual(b["job"], {"status": "downloading", "got": 123, "size": 29298739, "error": ""})
+        _, st2 = DW.handle_get("/api/daw/state", {}, "t")
+        self.assertTrue(st2["addon"]["busy"])
+        self.assertEqual(st2["addon"]["job"]["status"], "downloading")
+
+        with mock.patch.object(EA, "state", side_effect=RuntimeError("boom")):
+            fb = EA.brief()
+        self.assertFalse(fb["available"])
+        self.assertFalse(fb["busy"])
+        self.assertEqual(fb["size_text"], "")
+        self.assertEqual(fb["job"], {"status": "idle", "got": 0, "size": 0, "error": ""})
 
 
 class Shipped(unittest.TestCase):
@@ -776,6 +903,24 @@ class Shipped(unittest.TestCase):
             self.assertNotIn("30 MB", got["what"])
             self.assertEqual(got["minOs"], "Windows 10 or 11 (64-bit)")
             self.assertEqual(got["macOs"], "macOS 13 or later")
+
+    def test_f8_guides_and_wiki_sync_with_110(self):
+        root = Path(__file__).resolve().parent.parent
+        guide = (root / "docs" / "guides" / "09-setup-and-ai.md").read_text(encoding="utf-8")
+        self.assertNotIn("about 30 MB", guide)
+        self.assertNotIn("virus-scan", guide.lower())
+        self.assertNotIn("On an Intel Mac or on Windows it is **not available yet**", guide)
+        self.assertIn("29 MB", guide)
+        self.assertIn("95 MB", guide)
+        self.assertIn("SHA-256", guide)
+
+        setup_html = (root / "hypnomix" / "app" / "wiki" / "articles" / "18-setup.html").read_text(encoding="utf-8")
+        self.assertNotIn("about 30 MB", setup_html)
+        self.assertIn("about 29 MB on Apple silicon Mac or 95 MB on Windows (beta)", setup_html)
+
+        daw_html = (root / "hypnomix" / "app" / "wiki" / "articles" / "18-daw.html").read_text(encoding="utf-8")
+        self.assertNotIn("engine/0.1.0/", daw_html)
+        self.assertIn("checked when the engine is added, not again when it is started", daw_html)
 
 
 class Command(Base):
@@ -1494,10 +1639,6 @@ class PerPlatformAndSignature(Base):
                 self.assertEqual(str(ctx.exception), s["message"])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class BetaPlatforms(Base):
     """v1.1.0: the Intel Mac and Windows engines ship as a beta (untested on real hardware); the manifest marks them,
     and Setup and the DAW view say so. The oldest system each runs on comes from the manifest too."""
@@ -1550,3 +1691,7 @@ class BetaPlatforms(Base):
         js = (Path(EA.__file__).with_name("setup.js")).read_text(encoding="utf-8")
         self.assertIn("U.engine.beta", js)
         self.assertIn("U.engine.min_os", js)
+
+
+if __name__ == "__main__":
+    unittest.main()
