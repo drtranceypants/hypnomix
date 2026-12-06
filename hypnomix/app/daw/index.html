@@ -353,7 +353,7 @@
       <button class="tbtn" id="btnReenableAuto" type="button" aria-pressed="false" data-info="Re-enable Automation: restore automation lanes overridden by manual moves" aria-label="Re-enable Automation">↩</button>
       <button class="tbtn" id="btnBackToArr" type="button" aria-pressed="false" data-info="Back to Arrangement: return playback to Arrangement when Session clips override it" aria-label="Back to Arrangement">▤</button>
       <button class="tbtn on" id="btnGlobalFollow" type="button" aria-pressed="true" data-info="Enable Follow Actions: globally enable or bypass all clip and scene Follow Actions" aria-label="Enable Follow Actions">↳</button>
-      <select class="count-in" id="globalQuant" aria-label="Global launch quantisation" data-info="Global Launch Quantisation (clip launch timing · ⌘6 1/16, ⌘7 1/8, ⌘8 1/4, ⌘9 1 Bar, ⌘0 None)">
+      <select class="count-in" id="globalQuant" aria-label="Global launch quantisation" data-info="Global Launch Quantisation (clip launch timing · ⌥⇧6 1/16, ⌥⇧7 1/8, ⌥⇧8 1/4, ⌥⇧9 1 Bar, ⌥⇧0 None in Session view)">
         <option value="None">None</option><option value="8 Bars">8 Bars</option><option value="4 Bars">4 Bars</option><option value="2 Bars">2 Bars</option><option value="1 Bar" selected>1 Bar</option><option value="1/2">1/2</option><option value="1/4">1/4</option><option value="1/8">1/8</option><option value="1/16">1/16</option><option value="1/32">1/32</option>
       </select>
       <button class="tbtn" id="btnMidiMap" type="button" aria-pressed="false" data-info="MIDI Map Mode · ⌘M (map any fader, knob, or pad to a MIDI CC with Absolute/Relative encoder modes)" aria-label="MIDI Map Mode"><i class="midi-led" id="midiLed" aria-hidden="true"></i>MIDI</button>
@@ -487,6 +487,10 @@
 <script src="js/mpe.js"></script>
 <script src="js/cues.js"></script>
 <script src="js/launch.js"></script>
+<script src="js/launch_ui.js"></script>
+<script src="js/launch_modes.js"></script>
+<script src="js/follow_actions.js"></script>
+<script src="js/session_record.js"></script>
 <script src="js/clips.js"></script>
 <script src="js/streamout.js"></script>
 <script src="js/io_routing.js"></script>

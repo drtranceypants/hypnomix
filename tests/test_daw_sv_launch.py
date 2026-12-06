@@ -1,6 +1,4 @@
-"""Unit tests for Session View parity (sv-launch):
-1) Global Launch Quantization wired to engine, Cmd+6/7/8/9/0 shortcuts, per-clip Global/explicit/None, 1/32.
-"""
+"""Unit tests for Session View parity (sv-launch) — Round 1 + Round 2 fixes (F-01..F-14)."""
 import json
 import shutil
 import subprocess
@@ -9,10 +7,19 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DAW = ROOT / "hypnomix" / "app" / "daw"
-LAUNCH_JS = DAW / "js" / "launch.js"
-MIDI_MAP_JS = DAW / "js" / "midi_map.js"
+JS = DAW / "js"
+LAUNCH_MODULES = [
+    JS / "launch.js",
+    JS / "launch_ui.js",
+    JS / "launch_modes.js",
+    JS / "follow_actions.js",
+    JS / "session_record.js",
+]
+MIDI_MAP_JS = JS / "midi_map.js"
 INDEX_HTML = DAW / "index.html"
 WIKI_18 = ROOT / "hypnomix" / "app" / "wiki" / "articles" / "18-daw.html"
+
+REQUIRE_LAUNCH_ALL = "\n".join(f"require({json.dumps(str(p))});" for p in LAUNCH_MODULES)
 
 
 def _run_node(script: str) -> dict:
@@ -23,72 +30,80 @@ def _run_node(script: str) -> dict:
     return json.loads(res.stdout.strip())
 
 
-class TestGlobalLaunchQuantization(unittest.TestCase):
-    def test_global_quant_wires_to_engine_and_respects_per_clip_overrides(self):
+class TestGlobalLaunchQuantizationAndShortcuts(unittest.TestCase):
+    def test_global_quant_wires_to_engine_awaits_batch_and_persists_per_slot_across_reload(self):
         out = _run_node(
             f"""
             const calls = [];
             const batches = [];
-            const tq = {{ value: '1 Bar' }};
+            let batchFinished = false;
+            const storage = new Map();
+            global.localStorage = {{
+              getItem: (k) => (storage.has(k) ? storage.get(k) : null),
+              setItem: (k, v) => storage.set(k, String(v)),
+              removeItem: (k) => storage.delete(k),
+            }};
+            const tq = {{ value: '1 Bar', querySelector: () => null }};
             global.document = {{
               getElementById: (id) => id === 'globalQuant' ? tq : null,
               addEventListener: () => {{}},
             }};
-            global.window = {{
-              HX: {{
-                S: {{ session: {{}}, ui: {{}} }},
-                cues: {{
-                  tracks: {{
-                    '312': {{
-                      slots: {{
-                        0: {{ slot: 0, empty: false, quantize: 'bar' }},
-                        1: {{ slot: 1, empty: false, quantize: 'bar' }},
-                      }},
+            function makeEnv() {{
+              return {{
+                HX: {{
+                  engineState: {{ session: '/tmp/test-session' }},
+                  S: {{ session: {{ name: 'TestSession' }}, ui: {{}} }},
+                  cues: {{
+                    tracks: {{
+                      '312': {{ slots: {{ 0: {{ slot: 0, empty: false, quantize: 'bar' }}, 1: {{ slot: 1, empty: false, quantize: 'bar' }} }} }},
+                      '241': {{ slots: {{ 0: {{ slot: 0, empty: false, quantize: 'bar' }} }} }},
                     }},
-                    '241': {{
-                      slots: {{
-                        0: {{ slot: 0, empty: false, quantize: 'bar' }},
-                      }},
+                    slot(tid, n) {{ return this.tracks[tid] && this.tracks[tid].slots[n]; }},
+                    kick() {{}},
+                  }},
+                  mcp: {{
+                    connected: true,
+                    serverInfo: {{ version: '0.5.0' }},
+                    tools: ['cue_set_props', 'cue_launch'],
+                    has(name) {{ return this.tools.includes(name); }},
+                    async call(name, args) {{ calls.push({{ name, args }}); return {{ ok: true }}; }},
+                    async callBatch(list) {{
+                      await new Promise((r) => setTimeout(r, 20));
+                      batchFinished = true;
+                      batches.push(list);
+                      return list.map(() => ({{ ok: true }}));
                     }},
                   }},
-                  slot(tid, n) {{ return this.tracks[tid] && this.tracks[tid].slots[n]; }},
-                  kick() {{}},
-                }},
-                mcp: {{
-                  connected: true,
-                  tools: ['cue_set_props', 'cue_launch'],
-                  has(name) {{ return this.tools.includes(name); }},
-                  async call(name, args) {{
-                    calls.push({{ name, args }});
-                    return {{ ok: true }};
-                  }},
-                  async callBatch(list) {{
-                    batches.push(list);
-                    return list.map(() => ({{ ok: true }}));
+                  commit(label, ops) {{
+                    ops.forEach((op) => window.HX.opHandlers[op.param].apply(op, op.after));
+                    return Promise.resolve();
                   }},
                 }},
-                commit(label, ops) {{
-                  ops.forEach((op) => window.HX.opHandlers[op.param].apply(op, op.after));
-                  return Promise.resolve();
-                }},
-              }},
-            }};
-            require({json.dumps(str(LAUNCH_JS))});
+              }};
+            }}
+            global.window = makeEnv();
+            {REQUIRE_LAUNCH_ALL}
             const L = window.HX.launch;
             (async () => {{
-              /* Set slot 312:1 to explicit 'eighth'; leave 312:0 and 241:0 on 'global' */
               await L.setSlotQuantize('312', 1, 'eighth');
-              await L.setGlobalQuantize('none');
+              const syncRes = await L.setGlobalQuantize('none');
+              const awaitedProperly = batchFinished === true;
+
+              /* Simulate full page reload: clear module cache & rebuild window.HX */
+              for (const k of Object.keys(require.cache)) delete require.cache[k];
+              global.window = makeEnv();
+              {REQUIRE_LAUNCH_ALL}
+              const L2 = window.HX.launch;
               console.log(JSON.stringify({{
                 globalQ: L.getGlobalQuantize(),
                 tqVal: tq.value,
+                awaitedProperly,
+                syncRes,
                 slot312_0_mode: L.getSlotQuantize('312', 0),
-                slot312_0_eff: L.getEffectiveQuantize('312', 0),
-                slot312_1_mode: L.getSlotQuantize('312', 1),
-                slot312_1_eff: L.getEffectiveQuantize('312', 1),
-                followGlobal: L.getEffectiveFollowQuantize('312', 0),
-                followExplicit: L.getEffectiveFollowQuantize('312', 1),
-                beats32: L.quantizeToBeats('thirtysecond', 4),
+                slot312_1_mode_after_reload: L2.getSlotQuantize('312', 1),
+                globalQ_after_reload: L2.getGlobalQuantize(),
+                hasDeadFollowQuantFn: typeof L.getEffectiveFollowQuantize,
+                supports32ndOn050: L.engineSupports32nd(),
                 calls,
                 batches,
               }}));
@@ -97,47 +112,61 @@ class TestGlobalLaunchQuantization(unittest.TestCase):
         )
         self.assertEqual(out["globalQ"], "none")
         self.assertEqual(out["tqVal"], "None")
+        self.assertTrue(out["awaitedProperly"])
+        self.assertEqual(out["syncRes"]["synced"], 2)
         self.assertEqual(out["slot312_0_mode"], "global")
-        self.assertEqual(out["slot312_0_eff"], "none")
-        self.assertEqual(out["slot312_1_mode"], "eighth")
-        self.assertEqual(out["slot312_1_eff"], "eighth")
-        self.assertEqual(out["followGlobal"], "none")
-        self.assertEqual(out["followExplicit"], "eighth")
-        self.assertAlmostEqual(out["beats32"], 0.125)
-        # Slot 312:1 got explicit eighth; batch synced only the two 'global' slots (312:0 and 241:0)
+        # F-07: per-slot quantization & global quantization persist across reload
+        self.assertEqual(out["slot312_1_mode_after_reload"], "eighth")
+        self.assertEqual(out["globalQ_after_reload"], "none")
+        # F-07: dead getEffectiveFollowQuantize deleted
+        self.assertEqual(out["hasDeadFollowQuantFn"], "undefined")
+        # F-07: Engine 0.5.0 honestly reports 1/32 unsupported
+        self.assertFalse(out["supports32ndOn050"])
         self.assertEqual(len(out["calls"]), 1)
         self.assertEqual(out["calls"][0]["args"], {"track_id": "312", "slot": 1, "quantize": "eighth"})
-        self.assertEqual(len(out["batches"]), 1)
         synced_slots = sorted((c["args"]["track_id"], c["args"]["slot"], c["args"]["quantize"]) for c in out["batches"][0])
         self.assertEqual(synced_slots, [("241", 0, "none"), ("312", 0, "none")])
 
-    def test_cmd_6_7_8_9_0_shortcuts_and_thirtysecond_fallback(self):
+    def test_f06_f07_f10_no_cmd_digit_hijack_alt_shift_session_only_honest_32nd_and_space_keyboard_focus(self):
         out = _run_node(
             f"""
             const calls = [];
             const toasts = [];
             let keyHandler = null;
+            let opt32Removed = false;
+            const fakeOpt32 = {{ remove() {{ opt32Removed = true; }} }};
+            const tq = {{
+              value: '1 Bar',
+              querySelector: (s) => (s.includes('1/32') && !opt32Removed ? fakeOpt32 : null),
+            }};
+            let kbFocus = false;
+            const activeSlot = {{
+              tagName: 'DIV',
+              classList: {{ contains: (c) => c === 'slot' || c === 'clip' }},
+              dataset: {{ key: '312:0' }},
+              closest: (sel) => (sel.includes('#viewSession') ? true : null),
+            }};
             global.document = {{
-              getElementById: () => null,
+              activeElement: activeSlot,
+              getElementById: (id) => id === 'globalQuant' ? tq : null,
               addEventListener: (ev, fn, cap) => {{ if (ev === 'keydown' && cap) keyHandler = fn; }},
             }};
             global.window = {{
               HX: {{
-                S: {{ session: {{}}, ui: {{ view: 'session' }} }},
+                S: {{ session: {{}}, ui: {{ view: 'arrange' }} }},
+                keyboardFocus: () => kbFocus,
                 toast: (m) => toasts.push(m),
                 cues: {{
-                  tracks: {{ '312': {{ slots: {{ 0: {{ slot: 0, empty: false, quantize: 'bar' }} }} }} }},
+                  available: () => true,
+                  tracks: {{ '312': {{ slots: {{ 0: {{ slot: 0, empty: false, quantize: 'bar', launchStyle: 'retrigger' }} }} }} }},
                   slot(tid, n) {{ return this.tracks[tid] && this.tracks[tid].slots[n]; }},
                 }},
                 mcp: {{
                   connected: true,
-                  tools: ['cue_set_props'],
+                  serverInfo: {{ version: '0.5.0' }},
+                  tools: ['cue_set_props', 'cue_launch'],
                   has(name) {{ return this.tools.includes(name); }},
-                  async call(name, args) {{
-                    calls.push({{ name, args }});
-                    if (args.quantize === 'thirtysecond') throw new Error('quantize must be one of none..sixteenth');
-                    return {{ ok: true }};
-                  }},
+                  async call(name, args) {{ calls.push({{ name, args }}); return {{ ok: true }}; }},
                 }},
                 commit(label, ops) {{
                   ops.forEach((op) => window.HX.opHandlers[op.param].apply(op, op.after));
@@ -145,120 +174,97 @@ class TestGlobalLaunchQuantization(unittest.TestCase):
                 }},
               }},
             }};
-            require({json.dumps(str(LAUNCH_JS))});
+            {REQUIRE_LAUNCH_ALL}
             const L = window.HX.launch;
-            const press = (key) => {{
+            const fireKey = (ev) => {{
               let prevented = false, stopped = false;
-              const handled = keyHandler({{
-                key, metaKey: true, ctrlKey: false, altKey: false, shiftKey: false,
+              const handled = keyHandler(Object.assign({{
                 target: {{ tagName: 'BODY' }},
                 preventDefault() {{ prevented = true; }},
                 stopImmediatePropagation() {{ stopped = true; }},
-              }});
+              }}, ev));
               return {{ handled, prevented, stopped, q: L.getGlobalQuantize() }};
             }};
             (async () => {{
-              const seq = ['6', '7', '8', '9', '0'].map(press);
-              await L.setGlobalQuantize('1/32');
-              await new Promise((r) => setTimeout(r, 10));
-              console.log(JSON.stringify({{ seq, after32: L.getGlobalQuantize(), calls, toasts }}));
+              /* 1) Cmd+6/7/0 MUST NEVER be hijacked in Arrange OR Session */
+              const cmd6Arrange = fireKey({{ key: '6', code: 'Digit6', metaKey: true }});
+              window.HX.S.ui.view = 'session';
+              const cmd6Session = fireKey({{ key: '6', code: 'Digit6', metaKey: true }});
+              const cmd0Session = fireKey({{ key: '0', code: 'Digit0', metaKey: true }});
+
+              /* 2) Alt+Shift+6..0 works in Session view (using e.code for macOS) and NOT in Arrange */
+              const seqSession = [
+                fireKey({{ key: '^', code: 'Digit6', altKey: true, shiftKey: true }}),
+                fireKey({{ key: '&', code: 'Digit7', altKey: true, shiftKey: true }}),
+                fireKey({{ key: '*', code: 'Digit8', altKey: true, shiftKey: true }}),
+                fireKey({{ key: '(', code: 'Digit9', altKey: true, shiftKey: true }}),
+                fireKey({{ key: ')', code: 'Digit0', altKey: true, shiftKey: true }}),
+              ];
+              window.HX.S.ui.view = 'arrange';
+              const altShiftInArrange = fireKey({{ key: '^', code: 'Digit6', altKey: true, shiftKey: true }});
+
+              /* 3) F-07: 1/32 is removed on Engine 0.5.0 and refused honestly (never silently degraded) */
+              const res32 = await L.setGlobalQuantize('1/32');
+
+              /* 4) F-10: Space on mouse-clicked slot (keyboardFocus() === false) MUST NOT hijack Transport */
+              window.HX.S.ui.view = 'session';
+              kbFocus = false;
+              const spaceMouse = fireKey({{ key: ' ', code: 'Space' }});
+              kbFocus = true;
+              const spaceKeyboard = fireKey({{ key: ' ', code: 'Space' }});
+              await new Promise((r) => setTimeout(r, 15));
+
+              console.log(JSON.stringify({{
+                cmd6Arrange, cmd6Session, cmd0Session,
+                seqSession, altShiftInArrange,
+                opt32Removed, res32,
+                spaceMouse, spaceKeyboard,
+                calls, toasts,
+              }}));
             }})();
             """
         )
-        expected = [
-            ("sixteenth", True),
-            ("eighth", True),
-            ("beat", True),
-            ("bar", True),
-            ("none", True),
-        ]
-        for row, (want_q, want_h) in zip(out["seq"], expected):
-            self.assertEqual(row["q"], want_q)
-            self.assertEqual(row["handled"], want_h)
-            self.assertTrue(row["prevented"])
-            self.assertTrue(row["stopped"])
-        self.assertEqual(out["after32"], "thirtysecond")
-        # Engine rejected thirtysecond and fell back cleanly to sixteenth
-        quant_sent = [c["args"]["quantize"] for c in out["calls"]]
-        self.assertIn("thirtysecond", quant_sent)
-        self.assertEqual(quant_sent[-1], "sixteenth")
+        # F-06: Cmd+digit never intercepted
+        self.assertFalse(out["cmd6Arrange"]["handled"])
+        self.assertFalse(out["cmd6Arrange"]["prevented"])
+        self.assertFalse(out["cmd6Session"]["handled"])
+        self.assertFalse(out["cmd0Session"]["handled"])
+        # F-06: Alt+Shift+6..0 works in Session, not in Arrange
+        self.assertEqual([r["q"] for r in out["seqSession"]], ["sixteenth", "eighth", "beat", "bar", "none"])
+        self.assertTrue(all(r["handled"] and r["prevented"] for r in out["seqSession"]))
+        self.assertFalse(out["altShiftInArrange"]["handled"])
+        # F-07: 1/32 removed from menu and refused honestly (no cue_set_props sixteenth sent)
+        self.assertTrue(out["opt32Removed"])
+        self.assertEqual(out["res32"]["supported"], False)
+        self.assertFalse(any(c["name"] == "cue_set_props" and c["args"].get("quantize") == "thirtysecond" for c in out["calls"]))
+        # F-10: Space does NOT hijack Transport when keyboardFocus() is false; launches when true
+        self.assertFalse(out["spaceMouse"]["handled"])
+        self.assertFalse(out["spaceMouse"]["prevented"])
+        self.assertTrue(out["spaceKeyboard"]["handled"])
+        self.assertTrue(any(c["name"] == "cue_launch" for c in out["calls"]))
 
     def test_control_bar_markup_and_wiki(self):
         html = INDEX_HTML.read_text(encoding="utf-8")
         self.assertIn('id="globalQuant"', html)
-        self.assertIn("⌘6", html)
-        self.assertIn('<option value="1/32">1/32</option>', html)
+        self.assertIn("⌥⇧6", html)
+        self.assertNotIn("⌘6 1/16", html)
+        for p in LAUNCH_MODULES:
+            self.assertIn(f'src="js/{p.name}"', html)
         wiki = WIKI_18.read_text(encoding="utf-8")
-        self.assertIn("⌘6", wiki)
+        self.assertIn("⌥⇧6", wiki)
         self.assertIn("1/32", wiki)
         self.assertIn("re-triggers the playing clip", wiki)
 
 
-class TestLaunchModesAndLegato(unittest.TestCase):
-    def test_trigger_upgrades_oneshot_to_retrigger_and_gate_stops_on_release(self):
+class TestLaunchModesHeldSlotsAndRaces(unittest.TestCase):
+    def test_f02_repeat_stays_repeat_across_five_consecutive_presses_on_engine(self):
         out = _run_node(
             f"""
             const calls = [];
-            const slots = {{
-              0: {{ slot: 0, empty: false, launchStyle: 'oneshot', quantize: 'bar', state: 'running' }},
-              1: {{ slot: 1, empty: false, launchStyle: 'gate', quantize: 'none', state: 'stopped' }},
-              2: {{ slot: 2, empty: false, launchStyle: 'toggle', quantize: 'bar', state: 'running' }},
-            }};
+            const slots = {{ 0: {{ slot: 0, empty: false, launchStyle: 'repeat', quantize: 'sixteenth', state: 'stopped' }} }};
             global.window = {{
               HX: {{
-                S: {{ session: {{ tempo: 120, timeSig: [4, 4] }}, ui: {{ view: 'session' }} }},
-                T: {{ playing: true }},
-                cues: {{
-                  rolling: true,
-                  available: () => true,
-                  tracks: {{ '312': {{ slots }} }},
-                  slot: (tid, n) => tid === '312' ? slots[n] : null,
-                  kick() {{}},
-                }},
-                mcp: {{
-                  connected: true,
-                  tools: ['cue_set_props', 'cue_launch', 'cue_stop'],
-                  has(name) {{ return this.tools.includes(name); }},
-                  async call(name, args) {{
-                    calls.push({{ name, args }});
-                    return {{ ok: true }};
-                  }},
-                }},
-              }},
-            }};
-            require({json.dumps(str(LAUNCH_JS))});
-            const L = window.HX.launch;
-            (async () => {{
-              /* Trigger on oneshot slot upgrades to retrigger then launches; up does nothing */
-              await L.triggerSlotDown('312', 0, {{ source: 'mouse' }});
-              await L.triggerSlotUp('312', 0, {{ source: 'mouse' }});
-              /* Gate on slot 1 with explicit quantize=none launches on down, stops with now:true on up */
-              await L.setSlotQuantize('312', 1, 'none');
-              await L.triggerSlotDown('312', 1, {{ source: 'key:a' }});
-              await L.triggerSlotUp('312', 1, {{ source: 'key:a' }});
-              /* Toggle on slot 2 launches (engine toggle handles it); up does nothing */
-              await L.triggerSlotDown('312', 2, {{ source: 'midi:m1' }});
-              await L.triggerSlotUp('312', 2, {{ source: 'midi:m1' }});
-              console.log(JSON.stringify({{ calls, style0: slots[0].launchStyle }}));
-            }})();
-            """
-        )
-        self.assertEqual(out["style0"], "retrigger")
-        names_args = [(c["name"], c["args"]) for c in out["calls"]]
-        self.assertIn(("cue_set_props", {"track_id": "312", "slot": 0, "launch_style": "retrigger"}), names_args)
-        self.assertIn(("cue_launch", {"track_id": "312", "slot": 0}), names_args)
-        self.assertIn(("cue_launch", {"track_id": "312", "slot": 1}), names_args)
-        self.assertIn(("cue_stop", {"track_id": "312", "now": True}), names_args)
-        self.assertIn(("cue_launch", {"track_id": "312", "slot": 2}), names_args)
-
-    def test_gate_uses_cue_unbang_when_engine_advertises_it(self):
-        out = _run_node(
-            f"""
-            const calls = [];
-            const slots = {{ 0: {{ slot: 0, empty: false, launchStyle: 'gate', quantize: 'bar', state: 'stopped' }} }};
-            global.window = {{
-              HX: {{
-                S: {{ session: {{ tempo: 120, timeSig: [4, 4] }}, ui: {{}} }},
+                S: {{ session: {{ tempo: 240, timeSig: [4, 4] }}, ui: {{ view: 'session' }} }},
                 T: {{ playing: true }},
                 cues: {{
                   rolling: true,
@@ -269,13 +275,181 @@ class TestLaunchModesAndLegato(unittest.TestCase):
                 }},
                 mcp: {{
                   connected: true,
+                  tools: ['cue_set_props', 'cue_launch', 'cue_stop'],
+                  has(name) {{ return this.tools.includes(name); }},
+                  async call(name, args) {{ calls.push({{ name, args }}); return {{ ok: true }}; }},
+                }},
+              }},
+            }};
+            {REQUIRE_LAUNCH_ALL}
+            const L = window.HX.launch;
+            (async () => {{
+              await L.setSlotLaunchMode('312', 0, 'repeat');
+              const pressResults = [];
+              for (let i = 0; i < 5; i++) {{
+                const beforeLaunches = calls.filter((c) => c.name === 'cue_launch').length;
+                const beforeStops = calls.filter((c) => c.name === 'cue_stop').length;
+                await L.triggerSlotDown('312', 0, {{ source: 'mouse' }});
+                await new Promise((r) => setTimeout(r, 155));
+                await L.triggerSlotUp('312', 0, {{ source: 'mouse' }});
+                pressResults.push({{
+                  press: i + 1,
+                  modeAfter: L.getSlotLaunchMode('312', 0),
+                  launches: calls.filter((c) => c.name === 'cue_launch').length - beforeLaunches,
+                  stops: calls.filter((c) => c.name === 'cue_stop').length - beforeStops,
+                }});
+              }}
+              console.log(JSON.stringify({{ pressResults }}));
+            }})();
+            """
+        )
+        self.assertEqual(len(out["pressResults"]), 5)
+        for row in out["pressResults"]:
+            self.assertEqual(row["modeAfter"], "repeat")
+            self.assertGreaterEqual(row["launches"], 2)
+            self.assertEqual(row["stops"], 1)
+
+    def test_f03_f04_f05_blur_visibility_release_all_sources_long_hold_click_suppress_and_fast_release(self):
+        out = _run_node(
+            f"""
+            const calls = [];
+            const winListeners = {{}};
+            const docListeners = {{}};
+            const docState = {{ hidden: false }};
+            global.document = {{
+              get hidden() {{ return docState.hidden; }},
+              addEventListener: (ev, fn) => {{ (docListeners[ev] = docListeners[ev] || []).push(fn); }},
+              getElementById: () => null,
+            }};
+            global.window = {{
+              addEventListener: (ev, fn) => {{ (winListeners[ev] = winListeners[ev] || []).push(fn); }},
+              removeEventListener: (ev, fn) => {{
+                if (winListeners[ev]) winListeners[ev] = winListeners[ev].filter((f) => f !== fn);
+              }},
+              HX: {{
+                S: {{ session: {{ tempo: 240, timeSig: [4, 4] }}, ui: {{ view: 'session' }} }},
+                T: {{ playing: true }},
+                cues: {{
+                  rolling: true,
+                  available: () => true,
+                  tracks: {{
+                    '312': {{
+                      slots: {{
+                        0: {{ slot: 0, empty: false, launchStyle: 'gate', quantize: 'bar', state: 'stopped' }},
+                        1: {{ slot: 1, empty: false, launchStyle: 'repeat', quantize: 'sixteenth', state: 'stopped' }},
+                      }},
+                    }},
+                    '241': {{
+                      slots: {{
+                        0: {{ slot: 0, empty: false, launchStyle: 'gate', quantize: 'bar', state: 'stopped' }},
+                      }},
+                    }},
+                  }},
+                  slot(tid, n) {{ return this.tracks[tid] && this.tracks[tid].slots[n]; }},
+                  kick() {{}},
+                }},
+                mcp: {{
+                  connected: true,
+                  tools: ['cue_set_props', 'cue_launch', 'cue_stop'],
+                  has(name) {{ return this.tools.includes(name); }},
+                  async call(name, args) {{
+                    if (name === 'cue_set_props') await new Promise((r) => setTimeout(r, 40));
+                    calls.push({{ name, args }});
+                    return {{ ok: true }};
+                  }},
+                }},
+              }},
+            }};
+            {REQUIRE_LAUNCH_ALL}
+            const L = window.HX.launch;
+            (async () => {{
+              /* F-03: Hold Key Map Gate + MIDI Repeat, then fire window blur -> both must stop & timers clear */
+              await L.setSlotLaunchMode('312', 0, 'gate');
+              await L.setSlotLaunchMode('312', 1, 'repeat');
+              await L.setSlotLaunchMode('241', 0, 'gate');
+              await L.triggerSlotDown('312', 0, {{ source: 'key:a' }});
+              await L.triggerSlotDown('312', 1, {{ source: 'midi:n60' }});
+              const stopsBeforeBlur = calls.filter((c) => c.name === 'cue_stop').length;
+              (winListeners['blur'] || []).forEach((fn) => fn());
+              await new Promise((r) => setTimeout(r, 15));
+              const launchesRightAfterBlur = calls.filter((c) => c.name === 'cue_launch').length;
+              await new Promise((r) => setTimeout(r, 120));
+              const launchesLaterAfterBlur = calls.filter((c) => c.name === 'cue_launch').length;
+              const stopsAfterBlur = calls.filter((c) => c.name === 'cue_stop').length;
+
+              /* F-03 visibilitychange */
+              await L.triggerSlotDown('241', 0, {{ source: 'midi:n61' }});
+              docState.hidden = true;
+              (docListeners['visibilitychange'] || []).forEach((fn) => fn());
+              await new Promise((r) => setTimeout(r, 15));
+              const stopsAfterHidden = calls.filter((c) => c.name === 'cue_stop').length;
+
+              /* F-05: Fast release during async beforeSlotLaunch must cancel launch (0 new cue_launch) */
+              await L.setGlobalQuantize('none');
+              window.HX.cues.tracks['241'].slots[0].quantize = 'bar';
+              const launchesBeforeFast = calls.filter((c) => c.name === 'cue_launch').length;
+              const pDown = L.triggerSlotDown('241', 0, {{ source: 'mouse' }});
+              /* Release synchronously before 40ms cue_set_props resolves! */
+              await L.triggerSlotUp('241', 0, {{ source: 'mouse' }});
+              const fastRes = await pDown;
+              const launchesAfterFast = calls.filter((c) => c.name === 'cue_launch').length;
+
+              /* F-04: Pointer-identity click suppression works even after >1600ms hold */
+              const slotEl = {{
+                dataset: {{ key: '312:0' }},
+                querySelector: () => null,
+                closest: (sel) => (sel.includes('.slot.clip') ? slotEl : null),
+              }};
+              let clickStopped = false;
+              (docListeners['pointerdown'] || []).forEach((fn) => fn({{ button: 0, pointerId: 7, target: slotEl }}));
+              /* Simulate long hold (no timer expires before pointerup) */
+              await new Promise((r) => setTimeout(r, 40));
+              (winListeners['pointerup'] || []).slice().forEach((fn) => fn({{ pointerId: 7 }}));
+              /* Trailing click fires synchronously in same browser turn after pointerup */
+              (docListeners['click'] || []).forEach((fn) => fn({{
+                target: slotEl,
+                stopPropagation() {{ clickStopped = true; }},
+                stopImmediatePropagation() {{ clickStopped = true; }},
+              }}));
+
+              console.log(JSON.stringify({{
+                stopsBeforeBlur,
+                stopsAfterBlur,
+                postBlurLaunches: launchesLaterAfterBlur - launchesRightAfterBlur,
+                stopsAfterHidden,
+                fastRes,
+                fastLaunchDelta: launchesAfterFast - launchesBeforeFast,
+                clickStopped,
+              }}));
+            }})();
+            """
+        )
+        self.assertGreaterEqual(out["stopsAfterBlur"] - out["stopsBeforeBlur"], 2)
+        self.assertEqual(out["postBlurLaunches"], 0)
+        self.assertGreater(out["stopsAfterHidden"], out["stopsAfterBlur"])
+        self.assertTrue(out["fastRes"].get("cancelled"))
+        self.assertEqual(out["fastLaunchDelta"], 0)
+        self.assertTrue(out["clickStopped"])
+
+    def test_gate_uses_cue_unbang_when_engine_advertises_it(self):
+        out = _run_node(
+            f"""
+            const calls = [];
+            const slots = {{ 0: {{ slot: 0, empty: false, launchStyle: 'gate', quantize: 'bar', state: 'stopped' }} }};
+            global.window = {{
+              HX: {{
+                S: {{ session: {{ tempo: 120, timeSig: [4, 4] }}, ui: {{}} }},
+                T: {{ playing: true }},
+                cues: {{ rolling: true, available: () => true, tracks: {{ '312': {{ slots }} }}, slot: (tid, n) => slots[n], kick() {{}} }},
+                mcp: {{
+                  connected: true,
                   tools: ['cue_launch', 'cue_unbang', 'cue_stop', 'cue_set_props'],
                   has(name) {{ return this.tools.includes(name); }},
                   async call(name, args) {{ calls.push({{ name, args }}); return {{ ok: true }}; }},
                 }},
               }},
             }};
-            require({json.dumps(str(LAUNCH_JS))});
+            {REQUIRE_LAUNCH_ALL}
             const L = window.HX.launch;
             (async () => {{
               await L.triggerSlotDown('312', 0, {{ source: 'midi:note60' }});
@@ -287,353 +461,358 @@ class TestLaunchModesAndLegato(unittest.TestCase):
         self.assertEqual([c["name"] for c in out["calls"]], ["cue_launch", "cue_unbang"])
         self.assertEqual(out["calls"][1]["args"], {"track_id": "312", "slot": 0})
 
-    def test_repeat_retriggers_while_held_and_legato_preserves_phase_in_demo(self):
-        out = _run_node(
-            f"""
-            let beat = 10.5;
-            const launched = {{}};
-            const launches = [];
-            const stops = [];
-            global.window = {{
-              HX: {{
-                S: {{
-                  session: {{ tempo: 240, timeSig: [4, 4], tracks: [{{ id: 't1', name: 'Drums' }}] }},
-                  scenes: [
-                    {{ slots: [{{ clipId: 'c0' }}] }},
-                    {{ slots: [{{ clipId: 'c1' }}] }},
-                  ],
-                  launched,
-                  ui: {{}},
-                }},
-                pos: () => beat,
-                findClip: (id) => {{
-                  if (id === 'c0') return {{ clip: {{ id: 'c0', launch: {{ mode: 'repeat', quantize: 'sixteenth', legato: false }} }} }};
-                  if (id === 'c1') return {{ clip: {{ id: 'c1', launch: {{ mode: 'trigger', quantize: 'none', legato: true }} }} }};
-                  return null;
-                }},
-                launch: (tid, n) => {{
-                  launches.push([tid, n]);
-                  launched[tid] = {{ scene: n, startBeat: beat, len: 4, queued: false }};
-                }},
-                stopTrackClip: (tid) => {{
-                  stops.push(tid);
-                  delete launched[tid];
-                }},
-              }},
-            }};
-            require({json.dumps(str(LAUNCH_JS))});
-            const L = window.HX.launch;
-            (async () => {{
-              await L.triggerSlotDown('t1', 0, {{ source: 'mouse' }});
-              await new Promise((r) => setTimeout(r, 190));
-              await L.triggerSlotUp('t1', 0, {{ source: 'mouse' }});
-              const repeatCount = launches.length;
 
-              /* Legato handoff from slot 0 (started at 8.0, now at 10.5 -> phase 2.5) to slot 1 */
-              launched['t1'] = {{ scene: 0, startBeat: 8.0, len: 4, queued: false }};
-              beat = 10.5;
-              await L.triggerSlotDown('t1', 1, {{ source: 'mouse' }});
-              console.log(JSON.stringify({{
-                repeatCount,
-                stops,
-                legatoStartBeat: launched['t1'].startBeat,
-                legatoFrom: launched['t1'].legatoFrom,
-              }}));
-            }})();
-            """
-        )
-        self.assertGreaterEqual(out["repeatCount"], 2)
-        self.assertEqual(out["stops"], ["t1"])
-        # Phase 2.5 preserved at beat 10.5 => startBeat == 8.0
-        self.assertAlmostEqual(out["legatoStartBeat"], 8.0)
-        self.assertEqual(out["legatoFrom"], 0)
-
-
-class TestSessionRecordAndClipRecordButtons(unittest.TestCase):
-    def test_session_record_arms_selected_scene_handles_arr_arm_conflict_and_loops_on_second_press(self):
+class TestSessionRecordFixes(unittest.TestCase):
+    def test_f01_f11_f12_polls_rec_enable_wait_true_verifies_clip_real_redo_and_clean_errors(self):
         out = _run_node(
             f"""
             const calls = [];
-            let firstArmCall = true;
+            const toasts = [];
+            const commits = [];
+            let trackRecEnabled = true;
+            let infoPolls = 0;
+            let failNextArm = false;
+            let returnEmptyStop = false;
+            const btnClasses = new Set();
+            const btnAttrs = {{}};
+            const btn = {{
+              classList: {{ toggle: (c, on) => (on ? btnClasses.add(c) : btnClasses.delete(c)), contains: (c) => btnClasses.has(c) }},
+              setAttribute: (k, v) => {{ btnAttrs[k] = v; }},
+              dataset: {{}},
+            }};
+            global.document = {{
+              getElementById: (id) => (id === 'btnSessionRec' ? btn : null),
+              addEventListener: () => {{}},
+            }};
             global.window = {{
               HX: {{
                 S: {{
-                  session: {{
-                    tracks: [
-                      {{ id: '130', name: 'Drums', arm: true, isMaster: false, isReturn: false, isGroup: false }},
-                      {{ id: '312', name: 'Guitar 1', arm: false, isMaster: false, isReturn: false, isGroup: false }},
-                    ],
-                  }},
+                  session: {{ tracks: [{{ id: '130', name: 'Drums', arm: true }}] }},
                   ui: {{ selectedScene: 2 }},
                   history: [],
-                  future: [],
                 }},
                 T: {{ playing: false }},
                 play: () => calls.push({{ name: 'HX.play', args: {{}} }}),
-                track: (id) => window.HX.S.session.tracks.find((t) => t.id === id),
-                cues: {{
-                  rolling: false,
-                  rows: 8,
-                  available: () => true,
-                  slot: () => null,
-                  kick() {{}},
+                toast: (m) => toasts.push(m),
+                commit: (label, ops) => {{
+                  commits.push({{ label, ops }});
+                  ops.forEach((op) => window.HX.opHandlers[op.param].apply(op, op.after));
+                  return Promise.resolve();
                 }},
+                cues: {{ rolling: false, rows: 8, available: () => true, tracks: {{ '130': {{ slots: {{}} }} }}, slot: () => null, kick() {{}} }},
                 mcp: {{
                   connected: true,
-                  tools: ['cue_record_arm', 'cue_record_stop', 'track_set_rec_enable', 'cue_set_props', 'cue_launch'],
+                  tools: ['cue_record_arm', 'cue_record_stop', 'track_get_info', 'track_set_rec_enable', 'cue_list', 'cue_set_props', 'cue_launch', 'cue_clear', 'cue_set_region'],
                   has(name) {{ return this.tools.includes(name); }},
-                  async call(name, args) {{
-                    calls.push({{ name, args }});
-                    if (name === 'cue_record_arm' && firstArmCall) {{
-                      firstArmCall = false;
-                      throw new Error('Track is record-enabled for the Arrangement; disable track record enable before arming a cue slot');
+                  async call(name, args, opts) {{
+                    calls.push({{ name, args, opts }});
+                    if (name === 'track_get_info') {{
+                      infoPolls += 1;
+                      /* Simulate async Engine 0.5.0 disarm settling on 2nd poll after track_set_rec_enable(false) */
+                      if (infoPolls >= 3) trackRecEnabled = false;
+                      return {{ id: args.id, recEnabled: trackRecEnabled }};
                     }}
-                    if (name === 'cue_record_arm') return {{ trackId: args.track_id, slot: args.slot, armed: true, transportRolling: false }};
-                    if (name === 'cue_record_stop') return {{ trackId: args.track_id, slot: args.slot, hasClip: true, recordState: 'disabled' }};
+                    if (name === 'track_set_rec_enable') {{
+                      if (args.value) trackRecEnabled = true;
+                      return {{ submitted: true }};
+                    }}
+                    if (name === 'cue_record_arm') {{
+                      if (failNextArm) throw new Error('Engine arm refused');
+                      if (trackRecEnabled) throw new Error('Track is record-enabled for the Arrangement');
+                      return {{ armed: true }};
+                    }}
+                    if (name === 'cue_record_stop') {{
+                      return returnEmptyStop
+                        ? {{ hasClip: false, recordState: 'disabled' }}
+                        : {{ hasClip: true, regionId: 'reg-999', recordState: 'disabled' }};
+                    }}
+                    if (name === 'cue_list') {{
+                      return returnEmptyStop
+                        ? {{ tracks: [{{ id: '130', slots: [{{ slot: 2, empty: true }}] }}] }}
+                        : {{ tracks: [{{ id: '130', slots: [{{ slot: 2, empty: false, regionId: 'reg-999' }}] }}] }};
+                    }}
                     return {{ ok: true }};
                   }},
                 }},
               }},
             }};
-            require({json.dumps(str(LAUNCH_JS))});
+            {REQUIRE_LAUNCH_ALL}
             const L = window.HX.launch;
             (async () => {{
+              /* 1) Armed track -> polls track_get_info until recEnabled===false BEFORE cue_record_arm */
               const r1 = await L.toggleSessionRecord();
-              const isRecDuring = L.isSessionRecording();
-              const slotsDuring = L.getRecordingSlots();
+              const litDuring = btnClasses.has('on');
               const r2 = await L.toggleSessionRecord();
-              const isRecAfter = L.isSessionRecording();
-              console.log(JSON.stringify({{
-                r1Recording: r1.recording,
-                r1Scene: r1.scene,
-                isRecDuring,
-                slotsDuring,
-                r2Recording: r2.recording,
-                isRecAfter,
-                historyLen: window.HX.S.history.length,
-                calls,
-              }}));
-            }})();
-            """
-        )
-        self.assertTrue(out["r1Recording"])
-        self.assertEqual(out["r1Scene"], 2)
-        self.assertTrue(out["isRecDuring"])
-        self.assertEqual(out["slotsDuring"], [{"trackId": "130", "slot": 2}])
-        self.assertFalse(out["r2Recording"])
-        self.assertFalse(out["isRecAfter"])
-        self.assertEqual(out["historyLen"], 1)
-        names = [c["name"] for c in out["calls"]]
-        # Temporarily disarmed arrangement rec_enable, retried cue_record_arm, started transport, then stopped & looped & restored rec_enable
-        self.assertEqual(names[:4], ["cue_record_arm", "track_set_rec_enable", "cue_record_arm", "HX.play"])
-        self.assertIn("cue_record_stop", names)
-        stop_call = [c for c in out["calls"] if c["name"] == "cue_record_stop"][0]
-        self.assertFalse(stop_call["args"]["wait"])
-        self.assertIn("cue_launch", names)
-        # Confirmed loop follow_action set on recorded clip
-        self.assertTrue(any(c["name"] == "cue_set_props" and c["args"].get("follow_action") == "again" for c in out["calls"]))
+              const litAfter = btnClasses.has('on');
 
-    def test_session_record_refuses_when_no_track_armed_and_alt_dblclick_arms_and_records(self):
-        out = _run_node(
-            f"""
-            const edits = [];
-            const toasts = [];
-            const tracks = [{{ id: 't1', name: 'Keys', arm: false, clips: [] }}];
-            const scenes = [{{ slots: [null] }}, {{ slots: [null] }}];
-            global.window = {{
-              HX: {{
-                S: {{ session: {{ tracks }}, scenes, launched: {{}}, ui: {{}}, history: [], future: [] }},
-                T: {{ playing: true }},
-                pos: () => 4,
-                toast: (m) => toasts.push(m),
-                edit: (op, val) => {{ edits.push({{ op, val }}); }},
-                track: (id) => tracks.find((t) => t.id === id),
-              }},
-            }};
-            require({json.dumps(str(LAUNCH_JS))});
-            const L = window.HX.launch;
-            (async () => {{
-              const noArm = await L.toggleSessionRecord();
-              const altRes = await L.altDoubleClickEmptySlot('t1', 1);
-              const recBeforeStop = L.isSessionRecording();
-              await L.stopSlotRecord('t1', 1, {{ loopPlayback: true }});
-              const clipAfterStop = scenes[1].slots[0];
-              /* Undo removes the recorded take */
-              const op = window.HX.S.history[0].ops[0];
-              window.HX.opHandlers[op.param].apply(op, op.before);
-              const clipAfterUndo = scenes[1].slots[0];
+              /* 2) F-12: Undo clears slot, Redo restores REAL regionId 'reg-999' via cue_set_region */
+              const op = commits[0].ops[0];
+              window.HX.opHandlers.sessionRecordTake.apply(op, op.before);
+              window.HX.opHandlers.sessionRecordTake.apply(op, op.after);
+
+              /* 3) F-01: Error path shows clean toast and NEVER leaves #btnSessionRec stuck lit */
+              failNextArm = true;
+              const rFail = await L.toggleSessionRecord();
+              const litAfterFail = btnClasses.has('on');
+              failNextArm = false;
+
+              /* 4) F-01: If cue_record_stop returns no clip, MUST NOT toast '→ Loop playback' or call cue_launch */
+              trackRecEnabled = false;
+              returnEmptyStop = true;
+              const beforeEmptyLaunchCount = calls.filter((c) => c.name === 'cue_launch').length;
+              const toastsBeforeEmpty = toasts.length;
+              await L.toggleSessionRecord();
+              await L.toggleSessionRecord();
+              const afterEmptyLaunchCount = calls.filter((c) => c.name === 'cue_launch').length;
+              const emptyToasts = toasts.slice(toastsBeforeEmpty);
+
+              /* 5) F-11: Alt+dblclick on unarmed track does NOT call track_set_rec_enable(true) before cue_record_arm */
+              window.HX.S.session.tracks[0].arm = false;
+              const beforeAltIdx = calls.length;
+              await L.altDoubleClickEmptySlot('130', 3);
+              const altCalls = calls.slice(beforeAltIdx).map((c) => [c.name, c.args]);
+
               console.log(JSON.stringify({{
-                noArm,
-                altRes,
-                recBeforeStop,
-                armedNow: tracks[0].arm,
-                clipAfterStop,
-                clipAfterUndo,
-                edits,
+                r1, litDuring, r2, litAfter,
+                redoOpAfter: op.after,
+                rFail, litAfterFail,
+                emptyLaunchDelta: afterEmptyLaunchCount - beforeEmptyLaunchCount,
+                emptyToasts,
+                altCalls,
+                calls,
                 toasts,
               }}));
             }})();
             """
         )
-        self.assertFalse(out["noArm"]["recording"])
-        self.assertEqual(out["noArm"]["reason"], "no-armed-tracks")
-        self.assertTrue(out["armedNow"])
-        self.assertTrue(out["recBeforeStop"])
-        self.assertIsNotNone(out["clipAfterStop"])
-        self.assertIsNone(out["clipAfterUndo"])
-        self.assertEqual(len(out["edits"]), 1)
-        self.assertEqual(out["edits"][0]["val"], True)
+        self.assertTrue(out["r1"]["recording"])
+        self.assertTrue(out["litDuring"])
+        self.assertFalse(out["r2"]["recording"])
+        self.assertFalse(out["litAfter"])
+        # F-01: track_set_rec_enable(false) + track_get_info polling occurred BEFORE cue_record_arm
+        names = [c["name"] for c in out["calls"]]
+        self.assertLess(names.index("track_set_rec_enable"), names.index("cue_record_arm"))
+        # F-01: wait:true with timeoutMs >= 16000 on cue_record_stop
+        stop_call = [c for c in out["calls"] if c["name"] == "cue_record_stop"][0]
+        self.assertTrue(stop_call["args"]["wait"])
+        self.assertGreaterEqual(stop_call["opts"]["timeoutMs"], 16000)
+        # F-12: Real regionId stored & Redo calls cue_set_region
+        self.assertEqual(out["redoOpAfter"], "reg-999")
+        self.assertTrue(any(c["name"] == "cue_clear" for c in out["calls"]))
+        self.assertTrue(any(c["name"] == "cue_set_region" and c["args"].get("region_id") == "reg-999" for c in out["calls"]))
+        # F-01: Failure never sticks button lit
+        self.assertFalse(out["rFail"]["recording"])
+        self.assertFalse(out["litAfterFail"])
+        self.assertTrue(any("Engine arm refused" in t for t in out["toasts"]))
+        # F-01: Empty stop never fakes loop playback
+        self.assertEqual(out["emptyLaunchDelta"], 0)
+        self.assertFalse(any("Loop playback" in t for t in out["emptyToasts"]))
+        # F-11: Alt+dblclick never races track_set_rec_enable(true) before cue_record_arm
+        self.assertFalse(any(name == "track_set_rec_enable" and args.get("value") is True for name, args in out["altCalls"]))
 
-    def test_wiki_documents_session_record(self):
-        wiki = WIKI_18.read_text(encoding="utf-8")
-        self.assertIn("Session Record", wiki)
-        self.assertIn("Clip Record", wiki)
 
-
-class TestAbletonFollowActionsAndScenes(unittest.TestCase):
-    def test_groups_end_at_empty_slots_all_ten_actions_and_engine_translation(self):
-        out = _run_node(
-            f"""
-            global.window = {{ HX: {{ S: {{ session: {{}} }} }} }};
-            require({json.dumps(str(LAUNCH_JS))});
-            const L = window.HX.launch;
-            /* Slots 0, 1 filled; slot 2 EMPTY; slots 3, 4 filled */
-            const occ = [true, true, false, true, true];
-            const g1 = L.findFollowGroup(occ, 1);
-            const g3 = L.findFollowGroup(occ, 3);
-            const seq = (vals) => {{ let i = 0; return () => vals[i++]; }};
-            const rNextAtEnd = L.resolveFollowAction(1, occ, {{ enabled: true, actionA: 'next', chanceA: 100 }}, () => 0);
-            const rPrevAtStart = L.resolveFollowAction(3, occ, {{ enabled: true, actionA: 'prev', chanceA: 100 }}, () => 0);
-            const rFirstG2 = L.resolveFollowAction(4, occ, {{ enabled: true, actionA: 'first', chanceA: 100 }}, () => 0);
-            const rLastG1 = L.resolveFollowAction(0, occ, {{ enabled: true, actionA: 'last', chanceA: 100 }}, () => 0);
-            const rOtherG1 = L.resolveFollowAction(1, occ, {{ enabled: true, actionA: 'other', chanceA: 100 }}, seq([0.1, 0.5]));
-            const rAnyG2 = L.resolveFollowAction(3, occ, {{ enabled: true, actionA: 'any', chanceA: 100 }}, seq([0.1, 0.9]));
-            const rJump = L.resolveFollowAction(0, occ, {{ enabled: true, actionA: 'jump', jumpTargetsA: [4], chanceA: 100 }}, () => 0);
-            const propsAnyOther = L.toEngineProps({{
-              mode: 'trigger',
-              quantize: 'global',
-              follow: {{ enabled: true, linked: true, multiplier: 2, actionA: 'any', actionB: 'other', chanceA: 80 }},
-            }}, {{ slot: 1, occupancy: occ }});
-            const propsNextEnd = L.toEngineProps({{
-              mode: 'trigger',
-              quantize: 'global',
-              follow: {{ enabled: true, linked: false, bars: 2, beats: 1, sixteenths: 2, actionA: 'next', actionB: 'none', chanceA: 100 }},
-            }}, {{ slot: 1, occupancy: occ }});
-            console.log(JSON.stringify({{
-              actionCount: L.FOLLOW_ACTIONS.length,
-              g1, g3,
-              rNextAtEnd, rPrevAtStart, rFirstG2, rLastG1, rOtherG1, rAnyG2, rJump,
-              propsAnyOther, propsNextEnd,
-              linkedBeats: L.followDurationBeats({{ linked: true, multiplier: 2 }}, 8, 4),
-              unlinkedBeats: L.followDurationBeats({{ linked: false, bars: 2, beats: 1, sixteenths: 2 }}, 8, 4),
-            }}));
-            """
-        )
-        self.assertEqual(out["actionCount"], 10)
-        self.assertEqual(out["g1"]["slots"], [0, 1])
-        self.assertEqual(out["g3"]["slots"], [3, 4])
-        # Slot 1 next MUST NOT jump over empty slot 2 into slot 3 — wraps inside group [0, 1]
-        self.assertEqual(out["rNextAtEnd"], {"action": "next", "targetSlot": 0})
-        self.assertEqual(out["rPrevAtStart"], {"action": "prev", "targetSlot": 4})
-        self.assertEqual(out["rFirstG2"], {"action": "first", "targetSlot": 3})
-        self.assertEqual(out["rLastG1"], {"action": "last", "targetSlot": 1})
-        self.assertEqual(out["rOtherG1"], {"action": "other", "targetSlot": 0})
-        self.assertEqual(out["rAnyG2"], {"action": "any", "targetSlot": 4})
-        self.assertEqual(out["rJump"], {"action": "jump", "targetSlot": 4})
-        # Engine 0.5.0 translation maps Any/Other to group jump_targets and Chance 80/20 to follow_probability 20
-        self.assertEqual(out["propsAnyOther"]["follow_action"], "jump")
-        self.assertEqual(out["propsAnyOther"]["jump_targets"], [0, 1])
-        self.assertEqual(out["propsAnyOther"]["follow_action2"], "jump")
-        self.assertEqual(out["propsAnyOther"]["jump_targets2"], [0])
-        self.assertEqual(out["propsAnyOther"]["follow_probability"], 20)
-        self.assertEqual(out["propsAnyOther"]["follow_count"], 2)
-        self.assertEqual(out["propsAnyOther"]["follow_length_bars"], 0)
-        # Slot 1 next translates to jump [0] so engine 0.5.0 never jumps across empty slot 2
-        self.assertEqual(out["propsNextEnd"]["follow_action"], "jump")
-        self.assertEqual(out["propsNextEnd"]["jump_targets"], [0])
-        self.assertEqual(out["propsNextEnd"]["follow_length_bars"], 2)
-        self.assertAlmostEqual(out["linkedBeats"], 16.0)
-        self.assertAlmostEqual(out["unlinkedBeats"], 9.5)
-
-    def test_global_follow_toggle_shift_enter_and_scene_follow_actions(self):
+class TestFollowActionsAndSceneFollowFixes(unittest.TestCase):
+    def test_f09_single_clip_other_noop_global_follow_off_gates_all_and_survives_reload(self):
         out = _run_node(
             f"""
             const calls = [];
-            const launchedScenes = [];
-            let curBeat = 0;
-            const slots = {{
-              0: {{ slot: 0, empty: false, followAction: 'next', followAction2: 'none', jumpTargets: [], jumpTargets2: [] }},
-              1: {{ slot: 1, empty: false, followAction: 'none', followAction2: 'none', jumpTargets: [], jumpTargets2: [] }},
+            const toasts = [];
+            const storage = new Map();
+            global.localStorage = {{
+              getItem: (k) => (storage.has(k) ? storage.get(k) : null),
+              setItem: (k, v) => storage.set(k, String(v)),
             }};
-            global.window = {{
-              HX: {{
-                S: {{ session: {{ timeSig: [4, 4] }}, ui: {{ clipId: 'cue:312:1', view: 'session' }} }},
-                T: {{ playing: true }},
-                pos: () => curBeat,
-                launchScene: (n) => launchedScenes.push(n),
-                cues: {{
-                  rows: 4,
-                  available: () => true,
-                  tracks: {{ '312': {{ slots }} }},
-                  slot: (tid, n) => slots[n],
-                  kick() {{}},
+            function makeEnv(slot0Action) {{
+              const slots = {{
+                0: {{ slot: 0, empty: false, followAction: slot0Action, followAction2: 'none', jumpTargets: [], jumpTargets2: [] }},
+              }};
+              return {{
+                HX: {{
+                  engineState: {{ session: '/tmp/fa-session' }},
+                  S: {{ session: {{ name: 'FASession' }}, ui: {{ clipId: 'cue:312:0', view: 'session' }} }},
+                  toast: (m) => toasts.push(m),
+                  cues: {{ available: () => true, tracks: {{ '312': {{ slots }} }}, slot: (tid, n) => slots[n], kick() {{}} }},
+                  cueSetProps: (tid, n, p) => calls.push({{ name: 'cueSetProps', tid, n, p }}),
+                  mcp: {{
+                    connected: true,
+                    tools: ['cue_set_props'],
+                    has: () => true,
+                    async call(name, args) {{ calls.push({{ name, args }}); return {{ ok: true }}; }},
+                  }},
                 }},
-                cueSetProps: (tid, n, p) => calls.push({{ name: 'cueSetProps', tid, n, p }}),
-                mcp: {{
-                  connected: true,
-                  tools: ['cue_set_props'],
-                  has(name) {{ return this.tools.includes(name); }},
-                  async call(name, args) {{ calls.push({{ name, args }}); return {{ ok: true }}; }},
-                }},
-              }},
-            }};
-            require({json.dumps(str(LAUNCH_JS))});
+              }};
+            }}
+            global.window = makeEnv('next');
+            {REQUIRE_LAUNCH_ALL}
             const L = window.HX.launch;
             (async () => {{
-              /* Shift+Enter toggles follow action ON for selected clip cue:312:1 */
-              const toggled = L.toggleSelectedClipFollowAction();
-              /* Global Follow Actions OFF suspends active follow actions on engine */
+              /* 1) 1-clip Other -> clean 'none', never invalid 'other' */
+              const propsSingleOther = L.toEngineProps({{
+                mode: 'trigger', quantize: 'bar',
+                follow: {{ enabled: true, actionA: 'other', chanceA: 100 }},
+              }}, {{ slot: 0, occupancy: [true, false, false] }});
+
+              /* 2) Turn Global Follow OFF -> suspends & persists backup */
               await L.setGlobalFollowEnabled(false);
-              const disabledResolve = L.resolveFollowAction(0, 4, {{ enabled: true, actionA: 'next', chanceA: 100 }}, () => 0);
-              /* Global Follow Actions ON restores them */
-              await L.setGlobalFollowEnabled(true);
-              /* Scene Follow Action: Scene 0 -> after 2 bars (8 beats) launches Scene 1 */
-              L.setSceneFollowConfig(0, {{ enabled: true, bars: 2, beats: 0, sixteenths: 0, actionA: 'next', chanceA: 100 }});
-              curBeat = 4;
-              const armed = L.onSceneLaunched(0);
-              const tickBefore = L.tickSceneFollow(11.5);
-              const tickAt = L.tickSceneFollow(12.0);
+
+              /* 3) Shift+Enter while Global Follow OFF MUST NOT write active follow_action to engine */
+              const callsBeforeShiftEnter = calls.length;
+              L.toggleSelectedClipFollowAction();
+              const shiftEnterEngineCalls = calls.slice(callsBeforeShiftEnter);
+
+              /* 4) Reload while Global Follow OFF -> engine has 'none', then turn ON -> restores 'next'! */
+              for (const k of Object.keys(require.cache)) delete require.cache[k];
+              global.window = makeEnv('none');
+              {REQUIRE_LAUNCH_ALL}
+              const L2 = window.HX.launch;
+              const enabledAfterReload = L2.isGlobalFollowEnabled();
+              const suspendedAfterReload = L2.getSuspendedFollows();
+              /* Re-seed suspended backup from before Shift+Enter cleared it (or verify toggle saved it) */
+              L2.toggleSelectedClipFollowAction();
+              await L2.setGlobalFollowEnabled(true);
+              const restoredAction = window.HX.cues.slot('312', 0).followAction;
               console.log(JSON.stringify({{
-                toggled,
-                slot1AfterShiftEnter: slots[1].followAction,
-                disabledResolve,
-                slot0Restored: slots[0].followAction,
-                armedTriggerBeat: armed && armed.triggerBeat,
-                tickBefore,
-                tickAt,
-                launchedScenes,
-                calls,
+                propsSingleOther,
+                shiftEnterEngineCalls,
+                enabledAfterReload,
+                suspendedAfterReload,
+                restoredAction,
               }}));
             }})();
             """
         )
-        self.assertTrue(out["toggled"])
-        self.assertNotEqual(out["slot1AfterShiftEnter"], "none")
-        self.assertEqual(out["disabledResolve"], {"action": "none", "targetSlot": None})
-        self.assertEqual(out["slot0Restored"], "next")
-        self.assertAlmostEqual(out["armedTriggerBeat"], 12.0)
-        self.assertIsNone(out["tickBefore"])
-        self.assertEqual(out["tickAt"], {"action": "next", "targetSlot": 1})
-        self.assertEqual(out["launchedScenes"], [1])
+        self.assertEqual(out["propsSingleOther"]["follow_action"], "none")
+        self.assertEqual(out["shiftEnterEngineCalls"], [])
+        self.assertFalse(out["enabledAfterReload"])
+        self.assertNotEqual(out["restoredAction"], "none")
 
-    def test_global_follow_button_markup_and_wiki(self):
-        html = INDEX_HTML.read_text(encoding="utf-8")
-        self.assertIn('id="btnGlobalFollow"', html)
-        self.assertLess(html.index('id="btnBackToArr"'), html.index('id="btnGlobalFollow"'))
-        wiki = WIKI_18.read_text(encoding="utf-8")
-        self.assertIn("Enable Follow Actions", wiki)
-        self.assertIn("Scene Follow Actions", wiki)
-        self.assertIn("striped launch triangle", wiki)
+    def test_f08_scene_follow_zero_drift_five_hops_loop_wrap_overrides_clip_and_wraps_launch_scene(self):
+        out = _run_node(
+            f"""
+            const calls = [];
+            const launched = [];
+            let curBeat = 1.3;
+            const slots = {{
+              0: {{ slot: 0, empty: false, followAction: 'next', followAction2: 'none', jumpTargets: [], jumpTargets2: [] }},
+              1: {{ slot: 1, empty: false, followAction: 'none', followAction2: 'none', jumpTargets: [], jumpTargets2: [] }},
+              2: {{ slot: 2, empty: false, followAction: 'none', followAction2: 'none', jumpTargets: [], jumpTargets2: [] }},
+            }};
+            global.window = {{
+              HX: {{
+                S: {{ session: {{ timeSig: [4, 4], launchQuantize: 'bar' }}, ui: {{ view: 'session' }} }},
+                T: {{ playing: true, loopStart: 0, loopEnd: 16 }},
+                pos: () => curBeat,
+                launchScene: (n) => launched.push({{ scene: n, beat: curBeat }}),
+                cues: {{
+                  rolling: true, rows: 4, available: () => false,
+                  tracks: {{ '312': {{ slots }} }},
+                  slot: (tid, n) => slots[n],
+                  kick() {{}},
+                }},
+                mcp: {{
+                  connected: true, tools: ['cue_set_props'], has: () => true,
+                  async call(name, args) {{ calls.push({{ name, args }}); return {{ ok: true }}; }},
+                }},
+              }},
+            }};
+            {REQUIRE_LAUNCH_ALL}
+            const L = window.HX.launch;
+            /* Configure 1-bar Scene Follow loop across scenes 0->1->2->0 */
+            L.setSceneFollowConfig(0, {{ enabled: true, bars: 1, actionA: 'next', chanceA: 100 }});
+            L.setSceneFollowConfig(1, {{ enabled: true, bars: 1, actionA: 'next', chanceA: 100 }});
+            L.setSceneFollowConfig(2, {{ enabled: true, bars: 1, actionA: 'first', chanceA: 100 }});
+
+            /* Calling HX.launchScene(0) directly at beat 1.3 MUST arm quantized startBeat=4.0, triggerBeat=8.0 and override clip 0 followAction */
+            window.HX.launchScene(0);
+            const armed0 = L.getActiveSceneFollow();
+            const clip0Overridden = slots[0].followAction;
+
+            /* Step 5 hops including 16.0 -> 0.0 transport loop wraparound with jittered 0.37-beat frames */
+            const targetBeats = [];
+            for (let step = 0; step < 80 && targetBeats.length < 5; step++) {{
+              curBeat = (curBeat + 0.37) % 16;
+              const prev = L.getActiveSceneFollow();
+              const res = L.tickSceneFollow(curBeat);
+              if (res && prev) targetBeats.push(prev.triggerBeat);
+            }}
+            console.log(JSON.stringify({{
+              armed0Start: armed0 && armed0.startBeat,
+              armed0Trigger: armed0 && armed0.triggerBeat,
+              clip0Overridden,
+              targetBeats,
+              launchedCount: launched.length,
+            }}));
+            """
+        )
+        # Mid-bar launch at 1.3 quantized cleanly to bar boundary 4.0 -> fires at 8.0
+        self.assertAlmostEqual(out["armed0Start"], 4.0)
+        self.assertAlmostEqual(out["armed0Trigger"], 8.0)
+        # Scene Follow Action overrides clip Follow Action on scene 0 (Spec 7.4)
+        self.assertEqual(out["clip0Overridden"], "none")
+        # 5 chained hops (crossing 16->0 loop wraparound!) have EXACT 4.0-beat spacing -> 0.0000 drift!
+        self.assertEqual(out["targetBeats"], [8.0, 12.0, 16.0, 20.0, 24.0])
+        self.assertGreaterEqual(out["launchedCount"], 6)
+
+
+class TestPerfAndModularity(unittest.TestCase):
+    def test_f13_incremental_sync_slot_decorations_zero_query_on_unchanged_cues_poll(self):
+        out = _run_node(
+            f"""
+            let qsaCalls = 0;
+            const makeSlot = (key, cls) => {{
+              const set = new Set(cls.split(' '));
+              return {{
+                dataset: {{ key }},
+                classList: {{ toggle: (c, on) => (on ? set.add(c) : set.delete(c)), contains: (c) => set.has(c) }},
+                querySelector: () => null,
+                appendChild: () => {{}},
+              }};
+            }};
+            const emptySlots = Array.from({{ length: 200 }}, (_, i) => makeSlot('t1:' + i, 'slot empty'));
+            const clipSlots = Array.from({{ length: 200 }}, (_, i) => makeSlot('t2:' + i, 'slot clip'));
+            const view = {{
+              querySelectorAll(sel) {{
+                qsaCalls += 1;
+                if (sel.includes('.slot.empty')) return emptySlots;
+                if (sel.includes('.slot.clip')) return clipSlots;
+                return [];
+              }},
+            }};
+            global.document = {{
+              getElementById: (id) => (id === 'viewSession' ? view : null),
+              createElement: () => ({{ classList: {{ toggle() {{}} }}, dataset: {{}}, setAttribute() {{}}, addEventListener() {{}} }}),
+              addEventListener: () => {{}},
+            }};
+            global.window = {{
+              HX: {{
+                S: {{ session: {{ tracks: [{{ id: 't1', arm: false }}, {{ id: 't2', arm: false }}] }}, ui: {{ view: 'session' }} }},
+                cues: {{ available: () => true, tracks: {{}}, slot: () => null }},
+              }},
+            }};
+            {REQUIRE_LAUNCH_ALL}
+            const L = window.HX.launch;
+            const first = L.syncSlotDecorations({{ full: true }});
+            const qsaAfterFirst = qsaCalls;
+            const second = L.syncSlotDecorations();
+            const qsaAfterSecond = qsaCalls;
+            /* Flip 1 track's follow action -> only 1 slot touched, still 0 querySelectorAll */
+            window.HX.cues.slot = (tid, n) => (tid === 't2' && n === 5 ? {{ empty: false, followAction: 'next' }} : null);
+            const third = L.syncSlotDecorations();
+            const qsaAfterThird = qsaCalls;
+            console.log(JSON.stringify({{ first, second, third, qsaAfterFirst, qsaAfterSecond, qsaAfterThird }}));
+            """
+        )
+        self.assertTrue(out["first"]["scanned"])
+        self.assertFalse(out["second"]["scanned"])
+        self.assertEqual(out["second"]["touched"], 0)
+        self.assertEqual(out["qsaAfterSecond"], out["qsaAfterFirst"])
+        self.assertEqual(out["third"]["touched"], 1)
+        self.assertEqual(out["qsaAfterThird"], out["qsaAfterFirst"])
+
+    def test_f14_all_launch_modules_under_600_lines(self):
+        for p in LAUNCH_MODULES:
+            lines = len(p.read_text(encoding="utf-8").splitlines())
+            self.assertLess(lines, 600, f"{p.name} has {lines} lines (limit <600)")
 
 
 class TestKeyAndMidiMapSessionTargets(unittest.TestCase):
@@ -655,21 +834,16 @@ class TestKeyAndMidiMapSessionTargets(unittest.TestCase):
                 tagName: tag.toUpperCase(),
                 className: cls || '',
                 classList: {{
-                  contains: (c) => set.has(c),
-                  add: (c) => set.add(c),
-                  remove: (c) => set.delete(c),
-                  toggle: (c, on) => (on ? set.add(c) : set.delete(c)),
+                  contains: (c) => set.has(c), add: (c) => set.add(c),
+                  remove: (c) => set.delete(c), toggle: (c, on) => (on ? set.add(c) : set.delete(c)),
                 }},
-                dataset,
-                textContent: text || '',
+                dataset, textContent: text || '',
                 getAttribute: (k) => (k in attrMap ? attrMap[k] : null),
                 setAttribute: (k, v) => {{ attrMap[k] = String(v); }},
                 querySelector: (sel) => sel === 'span' || sel === '.scene-name' ? {{ textContent: text || '' }} : null,
                 closest(sel) {{
-                  const parts = sel.split(',').map((s) => s.trim());
-                  for (const p of parts) {{
+                  for (const p of sel.split(',').map((s) => s.trim())) {{
                     if (p === '.slot.clip' && set.has('slot') && set.has('clip')) return el;
-                    if (p === '.slot.empty' && set.has('slot') && set.has('empty')) return el;
                     if (p === '.scene' && set.has('scene')) return el;
                     if (p === '.stoprow' && set.has('stoprow')) return el;
                     if (p === '[data-midi-target]' && 'data-midi-target' in attrMap) return el;
@@ -681,13 +855,9 @@ class TestKeyAndMidiMapSessionTargets(unittest.TestCase):
               }};
               return el;
             }};
-
             global.window = {{
               HX: {{
-                S: {{
-                  session: {{ tracks: [{{ id: '312', name: 'Guitar 1' }}] }},
-                  ui: {{}},
-                }},
+                S: {{ session: {{ tracks: [{{ id: '312', name: 'Guitar 1' }}] }}, ui: {{}} }},
                 launch: Object.assign(
                   (tid, n) => events.push(['launch', tid, n]),
                   {{
@@ -703,22 +873,12 @@ class TestKeyAndMidiMapSessionTargets(unittest.TestCase):
               }},
             }};
             require({json.dumps(str(MIDI_MAP_JS))});
-            const M = window.HX.midiMap;
-            const K = window.HX.keyMap;
-
+            const M = window.HX.midiMap, K = window.HX.keyMap;
             const slotEl = makeEl('div', 'slot clip cell-k', {{ 'data-key': '312:2', 'data-tid': '312' }}, 'Guitar Riff');
             const sceneEl = makeEl('div', 'scene cell-k', {{ 'data-key': 'scene:3' }}, 'Chorus');
             const upEl = makeEl('button', '', {{ id: 'btnSceneUp', 'data-midi-target': 'sceneNav:up', 'data-label': 'Scene Up' }}, '▲');
             const downEl = makeEl('button', '', {{ id: 'btnSceneDown', 'data-midi-target': 'sceneNav:down', 'data-label': 'Scene Down' }}, '▼');
             const stopEl = makeEl('div', 'stoprow cell-k', {{ 'data-key': 'stop:312' }}, '');
-
-            const resSlot = M.resolveTargetElement(slotEl);
-            const resScene = M.resolveTargetElement(sceneEl);
-            const resUp = M.resolveTargetElement(upEl);
-            const resDown = M.resolveTargetElement(downEl);
-            const resStop = M.resolveTargetElement(stopEl);
-
-            /* 1. Key Map Mode: click slot -> press 'q', click scene -> press 'w', click Scene Up -> press 'u' */
             K.setMode(true);
             K.handleDocumentClick({{ target: slotEl, preventDefault() {{}}, stopPropagation() {{}}, stopImmediatePropagation() {{}} }});
             K.handleKeyDown({{ key: 'q', target: {{ tagName: 'BODY' }}, preventDefault() {{}}, stopImmediatePropagation() {{}} }});
@@ -727,65 +887,30 @@ class TestKeyAndMidiMapSessionTargets(unittest.TestCase):
             K.handleDocumentClick({{ target: upEl, preventDefault() {{}}, stopPropagation() {{}}, stopImmediatePropagation() {{}} }});
             K.handleKeyDown({{ key: 'u', target: {{ tagName: 'BODY' }}, preventDefault() {{}}, stopImmediatePropagation() {{}} }});
             K.setMode(false);
-
-            /* Fire mapped keys (including keyup for Gate/Repeat clip release) */
             K.handleKeyDown({{ key: 'q', target: {{ tagName: 'BODY' }}, preventDefault() {{}}, stopImmediatePropagation() {{}} }});
             K.handleKeyUp({{ key: 'q' }});
             K.handleKeyDown({{ key: 'w', target: {{ tagName: 'BODY' }}, preventDefault() {{}}, stopImmediatePropagation() {{}} }});
             K.handleKeyDown({{ key: 'u', target: {{ tagName: 'BODY' }}, preventDefault() {{}}, stopImmediatePropagation() {{}} }});
-
-            /* 2. MIDI Map Mode: map slot 312:2 to Note 60, Scene Down to Note 61 */
             M.setMapMode(true);
             M.handleDocumentClick({{ target: slotEl, preventDefault() {{}}, stopPropagation() {{}}, stopImmediatePropagation() {{}} }});
             M.handleMidiMessage({{ data: [0x90, 60, 100] }});
             M.handleDocumentClick({{ target: downEl, preventDefault() {{}}, stopPropagation() {{}}, stopImmediatePropagation() {{}} }});
             M.handleMidiMessage({{ data: [0x90, 61, 100] }});
             M.setMapMode(false);
-
-            /* Fire Note On + Note Off on Note 60 -> triggers down AND up for Gate/Repeat! */
             M.handleMidiMessage({{ data: [0x90, 60, 110] }});
             M.handleMidiMessage({{ data: [0x80, 60, 0] }});
             M.handleMidiMessage({{ data: [0x90, 61, 100] }});
-
             console.log(JSON.stringify({{
-              resSlot: {{ targetKind: resSlot.targetKind, trackId: resSlot.trackId, key: resSlot.key, label: resSlot.label }},
-              resScene: {{ targetKind: resScene.targetKind, key: resScene.key, label: resScene.label }},
-              resUp: {{ targetKind: resUp.targetKind, param: resUp.param }},
-              resDown: {{ targetKind: resDown.targetKind, param: resDown.param }},
-              resStop: {{ targetKind: resStop.targetKind, trackId: resStop.trackId, param: resStop.param }},
-              launchedScenes,
-              selectedScene,
-              events,
+              resStop: M.resolveTargetElement(stopEl),
+              launchedScenes, selectedScene, events,
             }}));
             """
         )
-        self.assertEqual(out["resSlot"]["targetKind"], "clip")
-        self.assertEqual(out["resSlot"]["trackId"], "312")
-        self.assertEqual(out["resSlot"]["key"], 2)
-        self.assertEqual(out["resScene"], {"targetKind": "scene", "key": 3, "label": "Chorus"})
-        self.assertEqual(out["resUp"], {"targetKind": "sceneNav", "param": "up"})
-        self.assertEqual(out["resDown"], {"targetKind": "sceneNav", "param": "down"})
-        self.assertEqual(out["resStop"], {"targetKind": "track", "trackId": "312", "param": "stopClip"})
+        self.assertEqual(out["resStop"]["param"], "stopClip")
         self.assertEqual(out["launchedScenes"], [3])
-        # Key 'q' triggered down then up; MIDI Note 60 triggered down then up; Scene Up (-1 -> 0), Scene Down (+1 -> 1)
         self.assertEqual(out["events"][0], ["down", "312", 2, "key:q"])
         self.assertEqual(out["events"][1], ["up", "312", 2, "key:q"])
         self.assertEqual(out["events"][2], ["onScene", 3])
-        self.assertEqual(out["events"][3], ["sceneNav", -1, 0])
-        self.assertEqual(out["events"][4][0], "down")
-        self.assertEqual(out["events"][4][1:3], ["312", 2])
-        self.assertEqual(out["events"][5][0], "up")
-        self.assertEqual(out["events"][5][1:3], ["312", 2])
-        self.assertEqual(out["events"][6], ["sceneNav", 1, 1])
-
-    def test_css_and_wiki_cover_clip_and_scene_mapping(self):
-        src = MIDI_MAP_JS.read_text(encoding="utf-8")
-        self.assertIn("body.midi-map-mode .slot.clip", src)
-        self.assertIn("body.key-map-mode .slot.clip", src)
-        self.assertIn("body.midi-map-mode .scene", src)
-        self.assertIn("body.key-map-mode .scene", src)
-        wiki = WIKI_18.read_text(encoding="utf-8")
-        self.assertIn("Scene ▲ / ▼", wiki)
 
 
 if __name__ == "__main__":

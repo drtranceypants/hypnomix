@@ -1,0 +1,460 @@
+/* HypnoMix · Session View Selected Scene Navigation & Session Record:
+   - Selected Scene Up/Down/Launch
+   - Session Record (#btnSessionRec), armed empty-slot Clip Record buttons & Alt+dblclick
+   - Safely awaits track_set_rec_enable(false) via track_get_info polling before cue_record_arm (fixes F-01 & F-11)
+   - Async wait:true stop with "finishing…" feedback, cue_list clip verification before loop playback & real regionId Redo (fixes F-01 & F-12) */
+(function () {
+  'use strict';
+  const HX = window.HX || (window.HX = {});
+  const L = HX.launch;
+  if (!L || !L._internal) return;
+  const I = L._internal;
+  const S = I.S;
+  const H = (HX.opHandlers = HX.opHandlers || {});
+
+  /* ── Selected Scene Tracking ── */
+  let selectedSceneIdx = (S.ui && Number.isInteger(S.ui.selectedScene)) ? S.ui.selectedScene : 0;
+
+  L.getSelectedScene = function () {
+    const max = Math.max(0, I.totalSceneRows() - 1);
+    return Math.max(0, Math.min(max, selectedSceneIdx));
+  };
+
+  L.setSelectedScene = function (idx) {
+    const max = Math.max(0, I.totalSceneRows() - 1);
+    selectedSceneIdx = Math.max(0, Math.min(max, Math.floor(Number(idx) || 0)));
+    if (S.ui) S.ui.selectedScene = selectedSceneIdx;
+    if (typeof L.syncSlotDecorations === 'function') L.syncSlotDecorations();
+    if (HX.emit) HX.emit('selected-scene', selectedSceneIdx);
+    return selectedSceneIdx;
+  };
+
+  L.moveSelectedScene = function (delta) {
+    const next = L.setSelectedScene(L.getSelectedScene() + (delta < 0 ? -1 : 1));
+    if (typeof HX.info === 'function') HX.info('Selected Scene ' + (next + 1));
+    return next;
+  };
+
+  L.launchSelectedScene = function () {
+    const idx = L.getSelectedScene();
+    if (typeof HX.launchScene === 'function') HX.launchScene(idx);
+    else if (typeof L.onSceneLaunched === 'function') L.onSceneLaunched(idx);
+    return idx;
+  };
+
+  /* ── Session Record State & Helpers ── */
+  const activeRecordingSlots = new Map(); /* slotKey -> { trackId, slot, startedAt, prevTrackRecEnabled, finishing } */
+  let sessionRecFinishing = false;
+
+  function sleepMs(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  function formatErrorSentence(err, fallback) {
+    const raw = String((err && err.message) || err || fallback || 'Session Record failed.').replace(/\s+/g, ' ').trim();
+    if (!raw) return fallback || 'Session Record failed.';
+    const first = raw.split(/(?<=[.!?])\s+/)[0].slice(0, 140);
+    return /[.!?]$/.test(first) ? first : (first + '.');
+  }
+
+  function hasEngineRecordingSlot() {
+    if (!(HX.cues && HX.cues.tracks)) return false;
+    for (const tid of Object.keys(HX.cues.tracks)) {
+      const tr = HX.cues.tracks[tid];
+      if (!tr || !tr.slots) continue;
+      for (const sk of Object.keys(tr.slots)) {
+        const s = tr.slots[sk];
+        if (s && (s.recording || s.recordState === 'recording' || s.recordState === 'armed')) return true;
+      }
+    }
+    return false;
+  }
+
+  L.isSlotRecording = function (trackId, slot) {
+    return activeRecordingSlots.has(I.slotKey(trackId, slot));
+  };
+
+  L.isSessionRecordActive = function () {
+    return activeRecordingSlots.size > 0 || hasEngineRecordingSlot();
+  };
+  L.isSessionRecording = L.isSessionRecordActive;
+  L.getRecordingSlots = function () {
+    return Array.from(activeRecordingSlots.values()).map((it) => ({ trackId: it.trackId, slot: it.slot }));
+  };
+
+  /* Button state is ALWAYS derived from actual/engine recording state — never stuck lit on failed arm! */
+  function syncSessionRecordButton() {
+    const active = L.isSessionRecordActive();
+    if (S.ui) S.ui.sessionRec = active;
+    const doc = typeof document !== 'undefined' ? document : null;
+    if (!doc || typeof doc.getElementById !== 'function') return;
+    const btn = doc.getElementById('btnSessionRec');
+    if (!btn) return;
+    if (btn.classList) {
+      btn.classList.toggle('on', active);
+      btn.classList.toggle('rec', active);
+      btn.classList.toggle('finishing', sessionRecFinishing);
+    }
+    btn.setAttribute('aria-pressed', String(active));
+    btn.setAttribute('aria-busy', String(sessionRecFinishing));
+    if (btn.dataset) btn.dataset.status = sessionRecFinishing ? 'finishing' : (active ? 'recording' : 'idle');
+  }
+
+  function armedTrackIds() {
+    const out = [];
+    const tracks = (S.session && Array.isArray(S.session.tracks)) ? S.session.tracks : [];
+    for (let i = 0; i < tracks.length; i++) {
+      const t = tracks[i];
+      if (t && t.arm) out.push(t.id);
+    }
+    if (!out.length && HX.cues && HX.cues.tracks) {
+      for (const tid of Object.keys(HX.cues.tracks)) {
+        const ct = HX.cues.tracks[tid];
+        if (ct && (ct.armed || ct.recEnabled)) out.push(tid);
+      }
+    }
+    return out;
+  }
+
+  function findFirstEmptySlotOnTrack(trackId, preferredSlot) {
+    const rows = I.totalSceneRows();
+    const isOccupied = (n) => {
+      if (HX.cues && typeof HX.cues.slot === 'function' && HX.cues.available && HX.cues.available()) {
+        const s = HX.cues.slot(trackId, n);
+        return !!(s && !s.empty);
+      }
+      return !!I.findDemoClip(trackId, n);
+    };
+    if (Number.isInteger(preferredSlot) && preferredSlot >= 0 && preferredSlot < rows && !isOccupied(preferredSlot)) return preferredSlot;
+    for (let i = 0; i < rows; i++) if (!isOccupied(i)) return i;
+    return Number.isInteger(preferredSlot) ? preferredSlot : 0;
+  }
+
+  /* Engine 0.5.0's track_set_rec_enable is async (submitted:true). Poll track_get_info until recEnabled === false before cue_record_arm! */
+  async function ensureTrackDisarmedForCueRecord(trackId) {
+    if (!(HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function')) return { wasEnabled: false };
+    let wasEnabled = false;
+    const canInfo = !HX.mcp.has || HX.mcp.has('track_get_info');
+    if (canInfo) {
+      try {
+        const info = await HX.mcp.call('track_get_info', { id: trackId }, { quiet: true });
+        if (info && (info.recEnabled || info.rec_enabled || info.armed)) wasEnabled = true;
+      } catch (_) {}
+    } else {
+      const t = S.session && Array.isArray(S.session.tracks) ? S.session.tracks.find((x) => x && x.id === trackId) : null;
+      wasEnabled = !!(t && t.arm);
+    }
+    if (!wasEnabled) return { wasEnabled: false };
+    if (HX.mcp.has && !HX.mcp.has('track_set_rec_enable')) return { wasEnabled: true };
+
+    await HX.mcp.call('track_set_rec_enable', { id: trackId, value: false }, { quiet: true });
+    if (canInfo) {
+      const deadline = Date.now() + 1500;
+      while (Date.now() < deadline) {
+        try {
+          const info = await HX.mcp.call('track_get_info', { id: trackId }, { quiet: true });
+          if (info && !info.recEnabled && !info.rec_enabled && !info.armed) return { wasEnabled: true, disarmed: true };
+        } catch (_) { break; }
+        await sleepMs(25);
+      }
+    }
+    return { wasEnabled: true, disarmed: true };
+  }
+
+  async function restoreTrackRecEnable(trackId, wasEnabled) {
+    if (!wasEnabled) return;
+    if (!(HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function')) return;
+    if (HX.mcp.has && !HX.mcp.has('track_set_rec_enable')) return;
+    try { await HX.mcp.call('track_set_rec_enable', { id: trackId, value: true }, { quiet: true }); } catch (_) {}
+  }
+
+  /* Verify the recorded clip actually landed in cue_list and resolve its real regionId (fixes F-01 & F-12) */
+  async function verifyRecordedSlotClip(trackId, slot, stopRes) {
+    let regionId = stopRes && (stopRes.regionId || stopRes.region_id || stopRes.id) || null;
+    let hasClip = !!(stopRes && (stopRes.hasClip || stopRes.has_clip || regionId));
+
+    if (HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function' && (!HX.mcp.has || HX.mcp.has('cue_list'))) {
+      for (let attempt = 0; attempt < 4; attempt++) {
+        try {
+          const cl = await HX.mcp.call('cue_list', {}, { quiet: true });
+          const tracks = (cl && Array.isArray(cl.tracks)) ? cl.tracks : [];
+          const tr = tracks.find((t) => String(t.id) === String(trackId));
+          const sl = tr && Array.isArray(tr.slots) ? tr.slots.find((s) => Number(s.slot) === Number(slot)) : null;
+          if (sl && !sl.empty) {
+            hasClip = true;
+            if (!regionId && (sl.regionId || sl.region_id)) regionId = sl.regionId || sl.region_id;
+            break;
+          }
+        } catch (_) { break; }
+        if (attempt < 3) await sleepMs(80);
+      }
+    }
+
+    if (hasClip && !regionId && HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function' && (!HX.mcp.has || HX.mcp.has('track_get_regions'))) {
+      try {
+        const regs = await HX.mcp.call('track_get_regions', { id: trackId }, { quiet: true });
+        const list = Array.isArray(regs) ? regs : (regs && Array.isArray(regs.regions) ? regs.regions : []);
+        const last = list.length ? list[list.length - 1] : null;
+        if (last) regionId = last.regionId || last.region_id || last.id || null;
+      } catch (_) {}
+    }
+
+    return { hasClip, regionId };
+  }
+
+  /* ── Store Undo/Redo handler for recorded Session takes (real regionId -> working Redo, fixes F-12) ── */
+  H.sessionRecordTake = {
+    storeOwned: true,
+    undo: 'Session Record take',
+    get: (op) => {
+      if (op.demoSlot) {
+        const sc = S.scenes && S.scenes[op.slot];
+        return sc && sc.slots ? sc.slots[op.trackIdx] || null : null;
+      }
+      return HX.cues && HX.cues.slot && HX.cues.slot(op.trackId, op.slot) && !HX.cues.slot(op.trackId, op.slot).empty ? op.after : null;
+    },
+    apply(op, v) {
+      if (op && op._skipInitialApply && v) { op._skipInitialApply = false; return; }
+      if (op.demoSlot && S.scenes && S.scenes[op.slot] && Array.isArray(S.scenes[op.slot].slots)) {
+        S.scenes[op.slot].slots[op.trackIdx] = v || null;
+        if (typeof L.syncSlotDecorations === 'function') L.syncSlotDecorations({ full: true });
+        return;
+      }
+      if (!(HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function')) return;
+      if (!v) {
+        if (!HX.mcp.has || HX.mcp.has('cue_clear')) {
+          HX.mcp.call('cue_clear', { track_id: op.trackId, slot: op.slot }, { quiet: true })
+            .then(() => { if (HX.cues && HX.cues.kick) HX.cues.kick(); })
+            .catch(() => {});
+        }
+      } else if (typeof v === 'string' && v !== 'recorded' && (!HX.mcp.has || HX.mcp.has('cue_set_region'))) {
+        HX.mcp.call('cue_set_region', { track_id: op.trackId, slot: op.slot, region_id: v }, { quiet: true })
+          .then(() => { if (HX.cues && HX.cues.kick) HX.cues.kick(); })
+          .catch(() => {});
+      }
+    },
+  };
+
+  /* ── Start Recording Into a Slot (never lights #btnSessionRec until cue_record_arm succeeds!) ── */
+  L.startSlotRecord = async function (trackId, slot, opts) {
+    const o = opts || {};
+    const k = I.slotKey(trackId, slot);
+    const eng = !!(HX.cues && typeof HX.cues.available === 'function' ? HX.cues.available() : (HX.mcp && HX.mcp.connected));
+
+    if (!eng) {
+      activeRecordingSlots.set(k, { trackId, slot, startedAt: Date.now(), prevTrackRecEnabled: false, finishing: false });
+      syncSessionRecordButton();
+      if (typeof L.syncSlotDecorations === 'function') L.syncSlotDecorations();
+      if (typeof I.ensureTransportRolling === 'function') await I.ensureTransportRolling();
+      if (typeof HX.toast === 'function') HX.toast('Session Record armed on slot ' + (slot + 1), 1600);
+      return { recording: true, mode: 'demo', trackId, slot };
+    }
+
+    if (HX.mcp.has && !HX.mcp.has('cue_record_arm')) {
+      if (typeof HX.toast === 'function') HX.toast('This engine build does not support Session clip recording.', 2600);
+      return { recording: false, unsupported: true };
+    }
+
+    let wasEnabled = false;
+    try {
+      const disarm = await ensureTrackDisarmedForCueRecord(trackId);
+      wasEnabled = !!disarm.wasEnabled;
+      const quant = L.toEngineQuantize(L.getEffectiveQuantize(trackId, slot)) || 'bar';
+      const args = { track_id: trackId, slot, quantize: quant };
+      if (o.overdub) args.overdub = true;
+      await HX.mcp.call('cue_record_arm', args, { quiet: true });
+
+      /* Only mark active & light button AFTER cue_record_arm succeeds! */
+      activeRecordingSlots.set(k, { trackId, slot, startedAt: Date.now(), prevTrackRecEnabled: wasEnabled, finishing: false });
+      const cs = HX.cues && typeof HX.cues.slot === 'function' ? HX.cues.slot(trackId, slot) : null;
+      if (cs) cs.recording = true;
+      if (HX.cues && typeof HX.cues.kick === 'function') HX.cues.kick();
+      if (typeof I.ensureTransportRolling === 'function') await I.ensureTransportRolling();
+      syncSessionRecordButton();
+      if (typeof L.syncSlotDecorations === 'function') L.syncSlotDecorations();
+      if (typeof HX.toast === 'function') HX.toast('Recording into slot ' + (slot + 1) + ' — press again to loop', 2000);
+      return { recording: true, trackId, slot };
+    } catch (err) {
+      await restoreTrackRecEnable(trackId, wasEnabled);
+      activeRecordingSlots.delete(k);
+      syncSessionRecordButton();
+      if (typeof L.syncSlotDecorations === 'function') L.syncSlotDecorations();
+      const msg = formatErrorSentence(err, 'Could not start Session Record on slot ' + (slot + 1) + '.');
+      if (typeof HX.toast === 'function') HX.toast(msg, 3200);
+      return { recording: false, error: msg };
+    }
+  };
+
+  /* ── Stop Recording Into a Slot (wait:true async + "finishing…" + cue_list clip verification!) ── */
+  L.stopSlotRecord = async function (trackId, slot, opts) {
+    const o = opts || {};
+    const k = I.slotKey(trackId, slot);
+    const entry = activeRecordingSlots.get(k);
+    const eng = !!(HX.cues && typeof HX.cues.available === 'function' ? HX.cues.available() : (HX.mcp && HX.mcp.connected));
+
+    if (!eng) {
+      activeRecordingSlots.delete(k);
+      if (S.scenes && S.scenes[slot] && Array.isArray(S.scenes[slot].slots) && S.session && Array.isArray(S.session.tracks)) {
+        const ti = S.session.tracks.findIndex((t) => t && t.id === trackId);
+        if (ti >= 0) {
+          const clipObj = { clipId: 'rec:' + trackId + ':' + slot + ':' + Date.now(), name: 'Rec ' + (slot + 1) };
+          S.scenes[slot].slots[ti] = clipObj;
+          const op = { trackId, param: 'sessionRecordTake', slot, trackIdx: ti, demoSlot: true, before: null, after: clipObj, _skipInitialApply: true };
+          if (typeof HX.commit === 'function') await HX.commit('Session Record take', [op]);
+          else if (Array.isArray(S.history)) S.history.push({ label: 'Session Record take', ops: [op] });
+        }
+      }
+      syncSessionRecordButton();
+      if (typeof L.syncSlotDecorations === 'function') L.syncSlotDecorations();
+      if (!o.stopPlayback && typeof HX.launch === 'function') HX.launch(trackId, slot);
+      if (typeof HX.toast === 'function') HX.toast('Session Record → Loop playback', 1800);
+      return { stopped: true, captured: true, mode: 'demo', trackId, slot };
+    }
+
+    sessionRecFinishing = true;
+    if (entry) entry.finishing = true;
+    syncSessionRecordButton();
+    if (typeof HX.toast === 'function') HX.toast('Finishing Session Record…', 1800);
+
+    try {
+      let stopRes = null;
+      if (!HX.mcp.has || HX.mcp.has('cue_record_stop')) {
+        stopRes = await HX.mcp.call(
+          'cue_record_stop',
+          { track_id: trackId, slot, stop_transport: !!o.stopTransport, wait: true },
+          { quiet: true, timeoutMs: 16000 },
+        );
+      }
+
+      const verified = await verifyRecordedSlotClip(trackId, slot, stopRes);
+      if (HX.cues && typeof HX.cues.kick === 'function') HX.cues.kick();
+
+      if (!verified.hasClip) {
+        if (typeof HX.toast === 'function') HX.toast('Session Record stopped — no clip was captured yet.', 2600);
+        return { stopped: true, captured: false, trackId, slot, stopRes };
+      }
+
+      if (!o.stopPlayback) {
+        if (!HX.mcp.has || HX.mcp.has('cue_set_props')) {
+          try { await HX.mcp.call('cue_set_props', { track_id: trackId, slot, follow_action: 'again' }, { quiet: true }); } catch (_) {}
+        }
+        if (!HX.mcp.has || HX.mcp.has('cue_launch')) {
+          try { await HX.mcp.call('cue_launch', { track_id: trackId, slot }, { quiet: true }); } catch (_) {}
+        }
+        if (HX.cues && typeof HX.cues.kick === 'function') HX.cues.kick();
+      }
+
+      if (verified.regionId && typeof HX.commit === 'function') {
+        try {
+          await HX.commit('Session Record take', [{ trackId, param: 'sessionRecordTake', slot, before: null, after: String(verified.regionId), _skipInitialApply: true }]);
+        } catch (_) {}
+      }
+
+      if (typeof HX.toast === 'function') HX.toast('Session Record → Loop playback', 2000);
+      return { stopped: true, captured: true, regionId: verified.regionId, trackId, slot, stopRes };
+    } catch (err) {
+      const msg = formatErrorSentence(err, 'Could not finish Session Record.');
+      if (typeof HX.toast === 'function') HX.toast(msg, 3200);
+      return { stopped: false, captured: false, error: msg };
+    } finally {
+      activeRecordingSlots.delete(k);
+      const cs = HX.cues && typeof HX.cues.slot === 'function' ? HX.cues.slot(trackId, slot) : null;
+      if (cs) cs.recording = false;
+      if (entry && entry.prevTrackRecEnabled) await restoreTrackRecEnable(trackId, true);
+      sessionRecFinishing = false;
+      syncSessionRecordButton();
+      if (typeof L.syncSlotDecorations === 'function') L.syncSlotDecorations();
+    }
+  };
+
+  /* ── Global Session Record Button (#btnSessionRec) ── */
+  L.toggleSessionRecord = async function () {
+    try {
+      if (sessionRecFinishing) return { recording: false, finishing: true };
+      if (activeRecordingSlots.size > 0) {
+        const items = Array.from(activeRecordingSlots.values());
+        const results = await Promise.all(items.map((it) => L.stopSlotRecord(it.trackId, it.slot)));
+        return { recording: false, stopped: true, results };
+      }
+      const armed = armedTrackIds();
+      if (!armed.length) {
+        syncSessionRecordButton();
+        if (typeof HX.toast === 'function') HX.toast('Arm a track first to start Session Record.', 2200);
+        return { recording: false, reason: 'no-armed-tracks' };
+      }
+      const sel = L.getSelectedScene();
+      const results = await Promise.all(armed.map((tid) => L.startSlotRecord(tid, findFirstEmptySlotOnTrack(tid, sel))));
+      syncSessionRecordButton();
+      return { recording: results.some((r) => r && r.recording), scene: sel, results };
+    } catch (err) {
+      syncSessionRecordButton();
+      const msg = formatErrorSentence(err, 'Session Record error.');
+      if (typeof HX.toast === 'function') HX.toast(msg, 3000);
+      return { recording: false, error: msg };
+    }
+  };
+
+  /* ── Alt+Double-Click on Empty Slot: set UI arm flag without racing track_set_rec_enable(true) (fixes F-11) ── */
+  L.altDoubleClickEmptySlot = async function (trackId, slot) {
+    try {
+      const tracks = S.session && Array.isArray(S.session.tracks) ? S.session.tracks : [];
+      const t = tracks.find((x) => x && x.id === trackId);
+      if (t && !t.arm) {
+        t.arm = true;
+        if (typeof L.syncSlotDecorations === 'function') L.syncSlotDecorations();
+      }
+      return await L.startSlotRecord(trackId, slot);
+    } catch (err) {
+      const msg = formatErrorSentence(err, 'Could not start clip recording.');
+      if (typeof HX.toast === 'function') HX.toast(msg, 3000);
+      return { recording: false, error: msg };
+    }
+  };
+
+  function handleSessionRecordClick(e) {
+    const tgt = e && e.target;
+    if (!tgt || typeof tgt.closest !== 'function') return;
+    if (tgt.closest('#btnSessionRec')) {
+      if ((HX.midiMap && HX.midiMap.isMapMode && HX.midiMap.isMapMode()) || (HX.keyMap && HX.keyMap.isMode && HX.keyMap.isMode())) return;
+      if (typeof e.preventDefault === 'function') e.preventDefault();
+      if (typeof e.stopPropagation === 'function') e.stopPropagation();
+      if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+      L.toggleSessionRecord().catch(() => {});
+      return;
+    }
+    const recBtn = tgt.closest('.cue-rec-btn');
+    if (recBtn && recBtn.dataset) {
+      const tid = recBtn.dataset.trackId, n = Number(recBtn.dataset.slot);
+      if (tid && Number.isInteger(n)) {
+        if (typeof e.preventDefault === 'function') e.preventDefault();
+        if (typeof e.stopPropagation === 'function') e.stopPropagation();
+        if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+        const op = activeRecordingSlots.has(I.slotKey(tid, n)) ? L.stopSlotRecord(tid, n) : L.startSlotRecord(tid, n);
+        op.catch(() => {});
+      }
+    }
+  }
+
+  function handleSessionEmptyDblClick(e) {
+    if (!e || !e.altKey) return;
+    const tgt = e.target;
+    if (!tgt || typeof tgt.closest !== 'function') return;
+    const slotEl = tgt.closest('#viewSession .slot.empty:not(.group-slot)');
+    if (!slotEl) return;
+    const parsed = I.parseSlotKey(slotEl.dataset && slotEl.dataset.key);
+    if (!parsed) return;
+    if (typeof e.preventDefault === 'function') e.preventDefault();
+    if (typeof e.stopPropagation === 'function') e.stopPropagation();
+    if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+    L.altDoubleClickEmptySlot(parsed.trackId, parsed.slot).catch(() => {});
+  }
+
+  if (typeof document !== 'undefined' && document && typeof document.addEventListener === 'function') {
+    document.addEventListener('click', handleSessionRecordClick, true);
+    document.addEventListener('dblclick', handleSessionEmptyDblClick, true);
+  }
+  if (typeof HX.on === 'function') {
+    HX.on('cues', () => { if (!sessionRecFinishing) syncSessionRecordButton(); });
+    HX.on('session', () => { activeRecordingSlots.clear(); sessionRecFinishing = false; syncSessionRecordButton(); });
+  }
+})();
