@@ -4019,7 +4019,8 @@ body:has(#hxMappingPanel:not([hidden])) .toast { top: calc(var(--app-h, 28px) + 
   .topbar .views.seg button { flex: 1 1 auto; min-width: 0; padding: 0 4px; font-size: 11px; height: 26px; }
   .topbar .transport, .topbar .top-right { margin-left: 0; margin-right: 0; max-width: 100%; flex-wrap: wrap; }
   .topbar .transport { padding-top: 4px; gap: 4px; justify-content: flex-start; }
-  .topbar .tr-island-lcd, .topbar .transport > .sep { display: none; }
+  .topbar .tr-island-lcd .field.pos, .topbar .transport > .sep { display: none; }
+  .topbar .tr-island-lcd { padding: 0; border: 0; background: transparent; box-shadow: none; }
   .app.as-bottom-dock {      /* the wide-window dock layout puts the (empty on a phone) Library column beside the view and squeezes the view to nothing: one column again */
     grid-template-columns: minmax(0, 1fr) !important;
     grid-template-rows: var(--app-h) max-content minmax(0, 1fr) var(--bottom-h) minmax(30px, auto);
@@ -4111,6 +4112,30 @@ body:has(#hxMappingPanel:not([hidden])) .toast { top: calc(var(--app-h, 28px) + 
   .mx-bar .hx-width-ctl { flex: 0 1 auto; min-width: 0; max-width: 100%; gap: 4px; padding: 0 5px; }
   .mx-bar .hx-width-slider { width: clamp(44px, 15vw, 68px); min-width: 40px; }
   .mx-bar .hx-width-val { min-width: 28px; }
+  /* Phone mixer strips stay compact even when .mx clientHeight sits just above mixer.js's 540px mx-short threshold */
+  .view-mixer .strip .s-name { height: calc(22px * min(1.25, var(--ui-scale))); padding: 0 5px; }
+  .view-mixer .strip .s-ins { padding: 2px 4px; gap: 2px; min-height: var(--ins-h, auto); max-height: calc(74px * min(1.2, var(--ui-scale))); }
+  .view-mixer .strip .ins { height: calc(15px * min(1.2, var(--ui-scale))); line-height: calc(13px * min(1.2, var(--ui-scale))); }
+  .view-mixer .strip .ins-pager { height: calc(15px * min(1.2, var(--ui-scale))); }
+  .view-mixer .strip .s-sends { padding: 3px 5px; gap: 2px; }
+  .view-mixer .strip .s-sends .knob.sm { width: calc(15px * min(1.2, var(--ui-scale))); height: calc(15px * min(1.2, var(--ui-scale))); }
+  .view-mixer .strip .cue-sec { margin-top: 0; padding: 3px 5px; gap: 2px; }
+  .view-mixer .strip .cue-mode-btn,
+  .view-mixer .strip .cue-out-sel,
+  .view-mixer .strip .cue-click-btn,
+  .view-mixer .strip .cue-mute-btn,
+  .view-mixer .strip .cue-vol-val { padding: 1px 3px; font-size: 10.5px; }
+  .view-mixer .strip .fader-wrap { flex: 1 1 58px; padding: 4px 4px; min-height: 58px; }
+  .view-mixer .strip .fader .cap { height: 20px; margin-top: -10px; }
+  .view-mixer .strip .s-foot { padding: 3px 4px; gap: 2px; }
+  .view-mixer .strip .s-foot-name { height: 17px; }
+  .view-mixer .strip .s-foot .val,
+  .view-mixer .strip .s-readouts .val { height: 17px; min-height: 17px; line-height: 15px; }
+  .view-mixer .strip .peak { height: 16px; min-height: 16px; line-height: 14px; }
+  .view-mixer .strip .s-foot-btns .tog,
+  .view-mixer .strip .s-foot-xf .tog,
+  .view-mixer .strip .s-foot .row { height: 17px; }
+  .view-mixer .strip .mon-pills { height: 17px; }
   .app.as-bottom-dock .sidecol { display: none; }
   #app.app.as-bottom-dock .sidecol { display: none !important; }
   #app #appNav.appbar,
@@ -4167,7 +4192,7 @@ body:has(#hxMappingPanel:not([hidden])) .toast { top: calc(var(--app-h, 28px) + 
   .main { min-height: 0; }
   .bottom-row { min-height: 0; overflow: hidden; }
   .app:not(.bottom-min):not([data-view="review"]) .devices { min-height: 0; }
-  .status .status-loud, .status .status-report, #app footer.status .status-sel, #app footer.status #engineStatus { display: none; }
+  .status .status-report, #app footer.status .status-sel, #app footer.status #engineStatus { display: none; }
   .status { gap: var(--s3); overflow: hidden; }
 }
 
