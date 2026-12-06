@@ -111,6 +111,12 @@ const HX = {
   },
 };
 
+const sessStore = new Map();
+const sessionStorage = {
+  getItem: (k) => (sessStore.has(k) ? sessStore.get(k) : null),
+  setItem: (k, v) => sessStore.set(k, String(v)),
+  removeItem: (k) => sessStore.delete(k),
+};
 const ctx = {
   window: null,
   HX,
@@ -118,6 +124,7 @@ const ctx = {
   calls,
   logs,
   toasts,
+  sessionStorage,
   performance: { now: () => nowMs },
   setNow: (v) => { nowMs = v; },
   requestAnimationFrame: () => 1,
@@ -182,9 +189,13 @@ class TestSessionTransport(unittest.TestCase):
         self.assertTrue(r["demoRes"]["playing"])
         self.assertEqual(r["demoRes"]["calls"], [])
 
-    def test_back_to_arrangement_lights_only_when_session_differs_and_keeps_transport_rolling(self):
+    def test_back_to_arrangement_lights_only_when_session_differs_survives_reload_and_ignores_stale_polls(self):
         script = (HARNESS % json.dumps(str(ROOT))) + r"""
 (async () => {
+  /* Verify app.js actually wires #btnBackToArr to HX.backToArrangement */
+  const appSrc = fs.readFileSync(path.join(ROOT, 'js/app.js'), 'utf8');
+  const appWired = /bindToggle\('btnBackToArr'[\s\S]*?HX\.backToArrangement\(\)/.test(appSrc);
+
   const btn = els['#btnBackToArr'];
   HX.cues.syncBackToArr();
   const initialOn = btn.classList.contains('on');
@@ -195,26 +206,90 @@ class TestSessionTransport(unittest.TestCase):
   HX.emit('transport');
   const arrangePlayOn = btn.classList.contains('on');
 
-  /* Launch a Session clip: Back to Arrangement lights ON */
+  /* Launching an empty scene while stopped does NOT light Back to Arrangement */
+  HX.T.playing = false;
   HX.cues.tracks = {
     t1: { playingSlot: -1, slots: { 0: { slot: 0, state: 'stopped', name: 'Drums 1' } } },
     t2: { playingSlot: -1, slots: { 0: { slot: 0, state: 'stopped', name: 'Gtr 1' } } },
   };
+  await HX.launchScene(5); /* row 5 is completely empty */
+  const emptySceneOn = btn.classList.contains('on');
+
+  /* Launch a Session clip while rolling: Back to Arrangement lights ON */
+  HX.T.playing = true; HX.T.anchorBeat = 4; HX.T.anchorT = 1000;
   await HX.launch('t1', 0);
+  HX.cues.apply({
+    sample: 96000, sampleRate: 48000, rolling: true, scenes: 8,
+    tracks: [
+      { trackId: 't1', playingSlot: 0, slots: [{ slot: 0, state: 'running', name: 'Drums 1' }] },
+      { trackId: 't2', playingSlot: -1, slots: [{ slot: 0, state: 'stopped', name: 'Gtr 1' }] },
+    ],
+  }, HX.cues._seq());
   const afterLaunchOn = btn.classList.contains('on');
   const afterLaunchPressed = btn.getAttribute('aria-pressed');
 
-  /* Stop the Session clip while rolling: track still differs from Arrangement so button stays ON */
-  await HX.stopTrackClip('t1');
-  const afterStopClipOn = btn.classList.contains('on');
+  /* Capture sequence BEFORE backToArrangement to simulate an in-flight stale cue_list poll */
+  const stalePollSeq = HX.cues._seq();
 
-  /* Click Back to Arrangement: clears overrides, stops clips immediately, NEVER stops transport */
+  /* Click Back to Arrangement while clip is playing: MUST turn OFF immediately (no stuck .on!),
+     NEVER stop transport, and ignore stale cue_list reply from before the click! */
   calls.length = 0;
   await HX.backToArrangement();
-  const afterBtaOn = btn.classList.contains('on');
-  const afterBtaPressed = btn.getAttribute('aria-pressed');
-  const afterBtaPlaying = HX.T.playing;
-  const btaCalls = calls.slice();
+  const rightAfterBta = {
+    on: btn.classList.contains('on'),
+    pressed: btn.getAttribute('aria-pressed'),
+    hasActive: HX.cues.hasActive(),
+    playing: HX.T.playing,
+    calls: calls.slice(),
+  };
+
+  /* Stale in-flight poll with playingSlot: 0 arrives late -> MUST BE IGNORED */
+  HX.cues.apply({
+    sample: 100000, sampleRate: 48000, rolling: true, scenes: 8,
+    tracks: [
+      { trackId: 't1', playingSlot: 0, slots: [{ slot: 0, state: 'running', name: 'Drums 1' }] },
+      { trackId: 't2', playingSlot: -1, slots: [{ slot: 0, state: 'stopped', name: 'Gtr 1' }] },
+    ],
+  }, stalePollSeq);
+  const afterStalePollOn = btn.classList.contains('on');
+
+  /* Real post-BTA stopped poll arrives -> still OFF */
+  HX.cues.apply({
+    sample: 104000, sampleRate: 48000, rolling: true, scenes: 8,
+    tracks: [
+      { trackId: 't1', playingSlot: -1, slots: [{ slot: 0, state: 'stopped', name: 'Drums 1' }] },
+      { trackId: 't2', playingSlot: -1, slots: [{ slot: 0, state: 'stopped', name: 'Gtr 1' }] },
+    ],
+  }, HX.cues._seq());
+  const afterRealStoppedOn = btn.classList.contains('on');
+
+  /* Reload survival test: launch t1:0, stop t1 while rolling, reload cues.js sharing sessionStorage */
+  await HX.launch('t1', 0);
+  await HX.stopTrackClip('t1');
+  const beforeReloadOn = btn.classList.contains('on');
+
+  /* Reload cues.js (fresh memory state, same sessionStorage) */
+  loadJs('js/cues.js');
+  HX.cues.apply({
+    sample: 120000, sampleRate: 48000, rolling: true, scenes: 8,
+    tracks: [
+      { trackId: 't1', playingSlot: -1, slots: [{ slot: 0, state: 'stopped', name: 'Drums 1' }] },
+      { trackId: 't2', playingSlot: -1, slots: [{ slot: 0, state: 'stopped', name: 'Gtr 1' }] },
+    ],
+  });
+  const afterReloadOn = btn.classList.contains('on');
+
+  /* Click Back to Arrangement -> reload again -> stays OFF */
+  await HX.backToArrangement();
+  loadJs('js/cues.js');
+  HX.cues.apply({
+    sample: 128000, sampleRate: 48000, rolling: true, scenes: 8,
+    tracks: [
+      { trackId: 't1', playingSlot: -1, slots: [{ slot: 0, state: 'stopped', name: 'Drums 1' }] },
+      { trackId: 't2', playingSlot: -1, slots: [{ slot: 0, state: 'stopped', name: 'Gtr 1' }] },
+    ],
+  });
+  const afterBtaAndReloadOn = btn.classList.contains('on');
 
   /* Dedicated engine back-to-arrangement tool is preferred when available */
   HX.mcp.tools.push('session_back_to_arrangement');
@@ -226,24 +301,32 @@ class TestSessionTransport(unittest.TestCase):
   const finalOn = btn.classList.contains('on');
 
   console.log(JSON.stringify({
-    initialOn, initialPressed, arrangePlayOn,
-    afterLaunchOn, afterLaunchPressed, afterStopClipOn,
-    afterBtaOn, afterBtaPressed, afterBtaPlaying, btaCalls,
+    appWired, initialOn, initialPressed, arrangePlayOn, emptySceneOn,
+    afterLaunchOn, afterLaunchPressed, rightAfterBta,
+    afterStalePollOn, afterRealStoppedOn,
+    beforeReloadOn, afterReloadOn, afterBtaAndReloadOn,
     relit, dedicatedCalls, finalOn,
   }));
 })();
 """
         r = _run_node(script)
+        self.assertTrue(r["appWired"])
         self.assertFalse(r["initialOn"])
         self.assertEqual(r["initialPressed"], "false")
         self.assertFalse(r["arrangePlayOn"])
+        self.assertFalse(r["emptySceneOn"])
         self.assertTrue(r["afterLaunchOn"])
         self.assertEqual(r["afterLaunchPressed"], "true")
-        self.assertTrue(r["afterStopClipOn"])
-        self.assertFalse(r["afterBtaOn"])
-        self.assertEqual(r["afterBtaPressed"], "false")
-        self.assertTrue(r["afterBtaPlaying"])
-        self.assertEqual(r["btaCalls"], [["cue_stop", {"now": True}]])
+        self.assertFalse(r["rightAfterBta"]["on"])
+        self.assertEqual(r["rightAfterBta"]["pressed"], "false")
+        self.assertFalse(r["rightAfterBta"]["hasActive"])
+        self.assertTrue(r["rightAfterBta"]["playing"])
+        self.assertEqual(r["rightAfterBta"]["calls"], [["cue_stop", {"now": True}]])
+        self.assertFalse(r["afterStalePollOn"])
+        self.assertFalse(r["afterRealStoppedOn"])
+        self.assertTrue(r["beforeReloadOn"])
+        self.assertTrue(r["afterReloadOn"])
+        self.assertFalse(r["afterBtaAndReloadOn"])
         self.assertTrue(r["relit"])
         self.assertEqual(r["dedicatedCalls"], [["session_back_to_arrangement", {}]])
         self.assertFalse(r["finalOn"])
