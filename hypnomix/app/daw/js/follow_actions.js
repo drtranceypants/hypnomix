@@ -16,6 +16,8 @@
   const rememberedClipFollow = Object.create(null);
   let activeSceneFollow = null;
   let internalSceneChain = false;
+  let launchSceneHooked = false;
+  let sawSceneLaunchEvent = false;
 
   function persistFollowState() {
     const sfCopy = S.session && S.session.sceneFollowActions ? Object.assign({}, S.session.sceneFollowActions) : {};
@@ -68,7 +70,8 @@
     return true;
   }
 
-  /* Recompute group-bounded jump_targets when track clip occupancy changes (F-09) */
+  /* Recompute group-bounded jump_targets when track clip occupancy changes (F-09),
+     NEVER clobbering slots currently overridden by a Scene Follow Action (R2-05). */
   async function recomputeGroupFollowTargets() {
     if (!I.state.globalFollowEnabled || !(HX.cues && HX.cues.tracks)) return;
     const keys = Object.keys(userSlotFollows);
@@ -76,6 +79,7 @@
     const calls = [];
     for (let i = 0; i < keys.length; i++) {
       const k = keys[i];
+      if (sceneOverriddenClipFollows[k]) continue;
       const parsed = I.parseSlotKey(k);
       if (!parsed) continue;
       const cs = HX.cues.slot && HX.cues.slot(parsed.trackId, parsed.slot);
@@ -106,6 +110,26 @@
         }
       }
       if (changed) calls.push({ name: 'cue_set_props', args });
+    }
+    if (calls.length) await batchCueProps(calls);
+  }
+
+  /* Apply Scene Follow overrides last after cues-structure refreshes so Spec 7.4 holds (R2-05) */
+  async function reassertSceneOverrides() {
+    if (!activeSceneFollow || !(HX.cues && HX.cues.tracks)) return;
+    const keys = Object.keys(sceneOverriddenClipFollows);
+    if (!keys.length) return;
+    const calls = [];
+    for (let i = 0; i < keys.length; i++) {
+      const saved = sceneOverriddenClipFollows[keys[i]];
+      const cs = HX.cues.slot && HX.cues.slot(saved.trackId, saved.slot);
+      if (!cs || cs.empty) continue;
+      const fa1 = cs.followAction || cs.follow_action || 'none';
+      const fa2 = cs.followAction2 || cs.follow_action2 || 'none';
+      if (fa1 !== 'none' || fa2 !== 'none') {
+        calls.push({ name: 'cue_set_props', args: { track_id: saved.trackId, slot: saved.slot, follow_action: 'none', follow_action2: 'none' } });
+        cs.followAction = 'none'; cs.followAction2 = 'none';
+      }
     }
     if (calls.length) await batchCueProps(calls);
   }
@@ -473,21 +497,27 @@
       internalSceneChain = true;
       try { HX.launchScene(res.targetSlot); } finally { internalSceneChain = false; }
       L.onSceneLaunched(res.targetSlot, { exactStartBeat: cur.triggerBeat, beat, overshootBeats, prevLeadBeats: cur.leadBeats });
+    } else {
+      /* 'none' or unresolved action cleanly restores overridden clip Follow Actions (R2-12) */
+      restoreSceneOverriddenClips();
     }
     if (HX.emit) HX.emit('scene-follow-fired', { from: cur.sceneIdx, targetBeat: cur.triggerBeat, result: res });
     return res;
   };
 
+  /* Idempotent single-hook wrapper + HX.on('scene-launched') subscriber (R2-06: exactly one onSceneLaunched per launch) */
   function wrapLaunchScene() {
-    if (typeof HX.launchScene !== 'function' || HX.launchScene._hxSceneFollowWrapped) return;
+    if (launchSceneHooked || typeof HX.launchScene !== 'function' || HX.launchScene._hxSceneFollowWrapped) return;
     const prev = HX.launchScene;
     const wrapped = function (n) {
+      sawSceneLaunchEvent = false;
       const r = prev.apply(this, arguments);
-      if (!internalSceneChain) L.onSceneLaunched(n);
+      if (!internalSceneChain && !sawSceneLaunchEvent) L.onSceneLaunched(n);
       return r;
     };
     wrapped._hxSceneFollowWrapped = true;
     HX.launchScene = wrapped;
+    launchSceneHooked = true;
   }
   wrapLaunchScene();
 
@@ -515,9 +545,15 @@
     document.addEventListener('click', handleGlobalFollowClick, true);
   }
   if (typeof HX.on === 'function') {
+    HX.on('scene-launched', (payload) => {
+      const idx = typeof payload === 'number' ? payload : (payload && (payload.scene != null ? payload.scene : payload.idx));
+      if (!Number.isFinite(Number(idx))) return;
+      sawSceneLaunchEvent = true;
+      if (!internalSceneChain) L.onSceneLaunched(Number(idx));
+    });
     HX.on('session', () => { activeSceneFollow = null; if (L.closeSceneFollowPopover) L.closeSceneFollowPopover(); hydrateFollowState(); wrapLaunchScene(); });
     HX.on('live', () => { hydrateFollowState(); wrapLaunchScene(); });
-    HX.on('cues-structure', () => { recomputeGroupFollowTargets(); });
+    HX.on('cues-structure', async () => { await recomputeGroupFollowTargets(); await reassertSceneOverrides(); });
     HX.on('transport', () => {
       if (HX.T && !HX.T.playing && activeSceneFollow) { activeSceneFollow = null; restoreSceneOverriddenClips(); }
     });

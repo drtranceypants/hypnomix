@@ -1034,6 +1034,108 @@ class TestFollowActionsAndSceneFollowFixes(unittest.TestCase):
         self.assertEqual(out["targetBeats"], [8.0, 12.0, 16.0, 20.0, 24.0])
         self.assertGreaterEqual(out["launchedCount"], 6)
 
+    def test_r2_05_06_12_scene_override_survives_cues_structure_single_hook_and_none_clears(self):
+        out = _run_node(
+            f"""
+            const calls = [];
+            const listeners = {{}};
+            const slots = {{
+              0: {{ slot: 0, empty: false, followAction: 'jump', followAction2: 'none', jumpTargets: [1], jumpTargets2: [] }},
+              1: {{ slot: 1, empty: false, followAction: 'none', followAction2: 'none', jumpTargets: [], jumpTargets2: [] }},
+            }};
+            let curBeat = 0;
+            const fakeSel = {{
+              value: 'next',
+              _handlers: [],
+              querySelector: () => ({{ value: 'jump' }}),
+              addEventListener(ev, fn) {{ this._handlers.push(fn); }},
+              insertBefore() {{}},
+              appendChild() {{}},
+            }};
+            global.window = {{
+              HX: {{
+                S: {{ session: {{ timeSig: [4, 4], launchQuantize: 'bar' }}, ui: {{ clipId: 'cue:23271:0', view: 'session' }} }},
+                T: {{ playing: true }},
+                pos: () => curBeat,
+                on: (ev, fn) => {{ (listeners[ev] = listeners[ev] || []).push(fn); }},
+                emit: (ev, data) => {{ (listeners[ev] || []).forEach((fn) => fn(data)); }},
+                launchScene: (n) => calls.push({{ name: 'baseLaunchScene', n }}),
+                cues: {{
+                  rolling: true, rows: 4, available: () => true,
+                  tracks: {{ '23271': {{ slots }} }},
+                  slot: (tid, n) => slots[n],
+                  kick() {{}},
+                }},
+                cueSetProps: (tid, n, p) => {{
+                  calls.push({{ name: 'cueSetProps', tid, n, p }});
+                  if (p.follow_action) slots[n].followAction = p.follow_action;
+                  if (p.jump_targets) slots[n].jumpTargets = p.jump_targets;
+                }},
+                mcp: {{
+                  connected: true, tools: ['cue_set_props'], has: () => true,
+                  async call(name, args) {{ calls.push({{ name, args }}); return {{ ok: true }}; }},
+                }},
+              }},
+            }};
+            {REQUIRE_LAUNCH_ALL}
+            const L = window.HX.launch;
+            /* Simulate clips.js wrapping HX.launchScene after follow_actions.js AND emitting 'live' */
+            const origWrap = window.HX.launchScene;
+            const clipsWrap = function(n) {{ return origWrap.apply(this, arguments); }};
+            clipsWrap._autoSwitchWrapped = true;
+            window.HX.launchScene = clipsWrap;
+            window.HX.emit('live');
+
+            let onSceneCount = 0;
+            const origOnScene = L.onSceneLaunched;
+            L.onSceneLaunched = function(n, opts) {{
+              onSceneCount += 1;
+              return origOnScene.apply(this, arguments);
+            }};
+
+            /* Populate userSlotFollows['23271:0'] = 'next' via .cue-props handler */
+            L._enhanceCuePropsFollow({{ querySelector: (s) => (s === '#cuePropFollow' ? fakeSel : null) }}, '23271', 0);
+            fakeSel._handlers.forEach((fn) => fn({{ stopImmediatePropagation() {{}} }}));
+
+            /* R2-05 + R2-06: Enable Scene 0 follow (actionA='none' so R2-12 tests 'none' clear too; first use actionA='next', chanceA=0 -> resolves 'none') */
+            L.setSceneFollowConfig(0, {{ enabled: true, bars: 1, actionA: 'next', actionB: 'none', chanceA: 0 }});
+            window.HX.launchScene(0);
+            /* Trigger cues-structure while Scene 0 follow is active -> MUST keep slot 0 suppressed to 'none'! */
+            (async () => {{
+              window.HX.emit('cues-structure');
+              await new Promise((r) => setTimeout(r, 15));
+              const slot0DuringSceneFollow = slots[0].followAction;
+
+              /* R2-12: Let Scene 0 follow fire with action='none' -> MUST restore slot 0 back to 'jump'! */
+              curBeat = 4.1;
+              const res = L.tickSceneFollow(curBeat);
+              await new Promise((r) => setTimeout(r, 15));
+              const slot0AfterNoneFire = slots[0].followAction;
+
+              /* Also test HX.emit('scene-launched', 1) directly fires exactly once */
+              const beforeEvent = onSceneCount;
+              window.HX.emit('scene-launched', {{ scene: 1 }});
+              const afterEvent = onSceneCount;
+
+              console.log(JSON.stringify({{
+                onSceneCountForOneLaunch: beforeEvent,
+                eventDelta: afterEvent - beforeEvent,
+                slot0DuringSceneFollow,
+                res,
+                slot0AfterNoneFire,
+              }}));
+            }})();
+            """
+        )
+        # R2-06: exactly ONE onSceneLaunched per HX.launchScene even after clips.js wrap + live event
+        self.assertEqual(out["onSceneCountForOneLaunch"], 1)
+        self.assertEqual(out["eventDelta"], 1)
+        # R2-05: cues-structure MUST NOT un-override clip Follow Action on active Scene Follow row
+        self.assertEqual(out["slot0DuringSceneFollow"], "none")
+        # R2-12: resolving to 'none' cleanly restores overridden clip Follow Action
+        self.assertEqual(out["res"]["action"], "none")
+        self.assertEqual(out["slot0AfterNoneFire"], "jump")
+
 
 class TestPerfAndModularity(unittest.TestCase):
     def test_f13_incremental_sync_slot_decorations_zero_query_on_unchanged_cues_poll(self):
@@ -1191,7 +1293,7 @@ class TestKeyAndMidiMapSessionTargets(unittest.TestCase):
         self.assertEqual(out["launchedScenes"], [3])
         self.assertEqual(out["events"][0], ["down", "312", 2, "key:q"])
         self.assertEqual(out["events"][1], ["up", "312", 2, "key:q"])
-        self.assertEqual(out["events"][2], ["onScene", 3])
+        self.assertEqual(out["events"][2], ["sceneNav", -1, 0])
 
 
 if __name__ == "__main__":

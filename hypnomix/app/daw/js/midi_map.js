@@ -1051,7 +1051,7 @@
       if (!isPress) return { applied: false };
       const idx = b.key != null ? Number(b.key) : Number(b.param);
       if (typeof HX.launchScene === 'function' && isFinite(idx)) HX.launchScene(idx);
-      if (HX.launch && typeof HX.launch.onSceneLaunched === 'function' && isFinite(idx)) HX.launch.onSceneLaunched(idx);
+      else if (HX.launch && typeof HX.launch.onSceneLaunched === 'function' && isFinite(idx)) HX.launch.onSceneLaunched(idx);
       return { applied: true, scene: idx };
     }
 
@@ -2382,7 +2382,7 @@
     if (b.targetKind === 'scene') {
       const idx = b.paramKey != null ? Number(b.paramKey) : Number(b.param);
       if (typeof HX.launchScene === 'function' && isFinite(idx)) HX.launchScene(idx);
-      if (HX.launch && typeof HX.launch.onSceneLaunched === 'function' && isFinite(idx)) HX.launch.onSceneLaunched(idx);
+      else if (HX.launch && typeof HX.launch.onSceneLaunched === 'function' && isFinite(idx)) HX.launch.onSceneLaunched(idx);
       return true;
     }
     if (b.targetKind === 'sceneNav') {
