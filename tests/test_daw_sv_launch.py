@@ -3662,9 +3662,27 @@ class TestRound7Fixes(unittest.TestCase):
                 slots: Object.values(overrideSlots || engineSlots).filter((s) => s && !s.empty).map((s) => Object.assign({{}}, s)),
               }}],
             }});
-            const applyCueListToUi = (r) => {{
+            const applyCueListToUi = (r, pollStartGen) => {{
               const tr = r && r.tracks && r.tracks[0];
               if (!tr) return;
+              const ge = typeof window.HX.gridEditActive === 'function' ? window.HX.gridEditActive() : {{ gen: 0, inFlight: 0 }};
+              const preserveStructure = ge.inFlight > 0 || (pollStartGen != null && pollStartGen !== ge.gen);
+              window.HX.cues.rolling = !!r.rolling;
+              window.HX.cues.sample = r.sample || 0;
+              window.HX.cues.tracks['312'].playingSlot = tr.playingSlot;
+              if (preserveStructure) {{
+                const bySlot = {{}};
+                (tr.slots || []).forEach((s) => {{ bySlot[s.slot] = s; }});
+                for (const rk of Object.keys(uiSlots)) {{
+                  const live = bySlot[+rk];
+                  if (live && uiSlots[rk]) {{
+                    uiSlots[rk].state = live.state;
+                    uiSlots[rk].queued = !!live.queued;
+                    if (live.positionFraction != null) uiSlots[rk].positionFraction = live.positionFraction;
+                  }}
+                }}
+                return;
+              }}
               for (const k of Object.keys(uiSlots)) delete uiSlots[k];
               (tr.slots || []).forEach((s) => {{ uiSlots[s.slot] = Object.assign({{}}, s); }});
             }};
@@ -3672,6 +3690,19 @@ class TestRound7Fixes(unittest.TestCase):
             let kickCount = 0;
             let restoreOrderViolations = 0;
             let inStorm = false;
+            const origMcpCall = async (name, args) => {{
+              if (name === 'cue_list') {{
+                const snap = cloneEngineCueList();
+                await new Promise((r) => setTimeout(r, 4));
+                return snap;
+              }}
+              if (name === 'cue_set_props' && engineSlots[args.slot]) {{
+                if (args.quantize !== undefined) engineSlots[args.slot].quantize = args.quantize;
+                if (args.launch_style !== undefined) engineSlots[args.slot].launchStyle = args.launch_style;
+                if (args.follow_action !== undefined) engineSlots[args.slot].followAction = args.follow_action;
+              }}
+              return {{ ok: true }};
+            }};
             const window = {{
               addEventListener: () => {{}}, removeEventListener: () => {{}},
               HX: {{
@@ -3705,26 +3736,14 @@ class TestRound7Fixes(unittest.TestCase):
                   if (pendingStalePayload) {{
                     const stale = pendingStalePayload;
                     pendingStalePayload = null;
-                    window.HX.cues.apply(stale);
+                    window.HX.cues.apply(stale.payload, stale.startGen);
                   }}
                   return {{ ok: true }};
                 }},
                 mcp: {{
                   connected: true,
                   has: (t) => ['cue_set_props', 'cue_launch', 'cue_stop', 'cue_list'].includes(t),
-                  call: async (name, args) => {{
-                    if (name === 'cue_list') {{
-                      const snap = cloneEngineCueList();
-                      await new Promise((r) => setTimeout(r, 4));
-                      return snap;
-                    }}
-                    if (name === 'cue_set_props' && engineSlots[args.slot]) {{
-                      if (args.quantize !== undefined) engineSlots[args.slot].quantize = args.quantize;
-                      if (args.launch_style !== undefined) engineSlots[args.slot].launchStyle = args.launch_style;
-                      if (args.follow_action !== undefined) engineSlots[args.slot].followAction = args.follow_action;
-                    }}
-                    return {{ ok: true }};
-                  }},
+                  call: origMcpCall,
                 }},
                 backToArrangement: async () => ({{ ok: true }}),
                 select: () => {{}}, launch: () => {{}}, launchScene: () => {{}}, stopTrackClip: () => {{}},
@@ -3751,8 +3770,13 @@ class TestRound7Fixes(unittest.TestCase):
             window.HX.mountSession();
             (async () => {{
               const L = window.HX.launch;
+              const hasGridEditActive = typeof window.HX.gridEditActive === 'function';
+              const mcpCallUnwrapped = window.HX.mcp.call === origMcpCall;
+              const cuesApplyUnwrapped = window.HX.cues.apply === applyCueListToUi;
+              const curGen = () => (typeof window.HX.gridEditActive === 'function' ? window.HX.gridEditActive().gen : 0);
               window.HX.cueSources = {{ '312:0': {{ sourceRegionId: 'src_r0', triggerRegionId: 'r0' }} }};
               /* 1) Start an in-flight cue_list poll with stale quantize='bar' while setSlotQuantize('eighth') runs */
+              const pollGenBeforeQuant = curGen();
               const stalePollBeforeQuant = window.HX.mcp.call('cue_list', {{}}, {{ quiet: true }});
               await L.setSlotQuantize('312', 0, 'eighth');
               await L.setSlotLaunchMode('312', 0, 'gate');
@@ -3761,17 +3785,16 @@ class TestRound7Fixes(unittest.TestCase):
               await L.setSlotLaunchMode('312', 1, 'toggle');
               const kicksAfterPropEdits = kickCount;
               L.setSceneFollowConfig(1, {{ enabled: true, bars: 2, actionA: 'next', chanceA: 100 }});
-              /* Even if a closure-local cues.js apply() receives stalePollBeforeQuant, guarded cue_list must synthesize current local quantize */
-              const staleRes = await stalePollBeforeQuant;
-              const staleResSlot0Q = staleRes && staleRes.tracks && staleRes.tracks[0] && staleRes.tracks[0].slots.find((s) => s.slot === 0).quantize;
-              window.HX.cues.apply(staleRes);
+              /* cues.js honours HX.gridEditActive() so stale poll preserves local quantize='eighth' */
+              window.HX.cues.apply(await stalePollBeforeQuant, pollGenBeforeQuant);
+              const ui0QAfterStalePoll = uiSlots[0] && uiSlots[0].quantize;
               /* Also simulate a direct stale 'bar' overwrite on uiSlots[0] to test effectiveSlotForSnapshot */
               uiSlots[0].quantize = 'bar';
               const baselineMaps = L._captureLaunchMaps();
 
               /* 2) Run 10 mixed grid edits with interleaved stale polls */
               const doEdit = async (fn) => {{
-                pendingStalePayload = cloneEngineCueList();
+                pendingStalePayload = {{ payload: cloneEngineCueList(), startGen: curGen() }};
                 await fn();
               }};
               await doEdit(() => window.HX.moveOrCopySlot('312', 0, '312', 4, false));
@@ -3794,36 +3817,43 @@ class TestRound7Fixes(unittest.TestCase):
                 const e = S.history.pop();
                 if (!e) return;
                 S.future.push(e);
+                const startGen = curGen();
                 const racingPoll = window.HX.mcp.call('cue_list', {{}}, {{ quiet: true }});
-                pendingStalePayload = cloneEngineCueList();
+                pendingStalePayload = {{ payload: cloneEngineCueList(), startGen }};
                 await e.undo();
-                window.HX.cues.apply(await racingPoll);
+                window.HX.cues.apply(await racingPoll, startGen);
               }};
               const redoOne = async () => {{
                 const e = S.future.pop();
                 if (!e) return;
                 S.history.push(e);
+                const startGen = curGen();
                 const racingPoll = window.HX.mcp.call('cue_list', {{}}, {{ quiet: true }});
-                pendingStalePayload = cloneEngineCueList();
+                pendingStalePayload = {{ payload: cloneEngineCueList(), startGen }};
                 await e.redo();
-                window.HX.cues.apply(await racingPoll);
+                window.HX.cues.apply(await racingPoll, startGen);
               }};
               for (let i = 0; i < 10; i++) await undoOne();
               for (let i = 0; i < 10; i++) await redoOne();
               for (let i = 0; i < 10; i++) await undoOne();
               inStorm = false;
               /* Final fresh poll after storm settles */
+              const finalGen = curGen();
               const fresh = await window.HX.mcp.call('cue_list', {{}}, {{ quiet: true }});
-              window.HX.cues.apply(fresh);
+              window.HX.cues.apply(fresh, finalGen);
 
               const finalMaps = L._captureLaunchMaps();
               const filledEngineRows = Object.keys(engineSlots).map(Number).sort((a, b) => a - b);
               const filledUiRows = Object.keys(uiSlots).map(Number).sort((a, b) => a - b);
               console.log(JSON.stringify({{
+                hasGridEditActive,
+                mcpCallUnwrapped,
+                cuesApplyUnwrapped,
+                gridEditActiveEnd: hasGridEditActive ? window.HX.gridEditActive() : null,
                 historyLen: S.history.length,
                 futureLen: S.future.length,
                 kicksAfterPropEdits,
-                staleResSlot0Q,
+                ui0QAfterStalePoll,
                 restoreOrderViolations,
                 filledEngineRows,
                 filledUiRows,
@@ -3838,10 +3868,15 @@ class TestRound7Fixes(unittest.TestCase):
             }})();
             """
         )
+        self.assertTrue(out["hasGridEditActive"])
+        self.assertTrue(out["mcpCallUnwrapped"])
+        self.assertTrue(out["cuesApplyUnwrapped"])
+        self.assertEqual(out["gridEditActiveEnd"]["inFlight"], 0)
+        self.assertGreater(out["gridEditActiveEnd"]["gen"], 0)
         self.assertEqual(out["historyLen"], 0)
         self.assertEqual(out["futureLen"], 10)
         self.assertGreaterEqual(out["kicksAfterPropEdits"], 4)
-        self.assertEqual(out["staleResSlot0Q"], "eighth")
+        self.assertEqual(out["ui0QAfterStalePoll"], "eighth")
         self.assertEqual(out["restoreOrderViolations"], 0)
         self.assertEqual(out["filledEngineRows"], [0, 1])
         self.assertEqual(out["filledUiRows"], [0, 1])
@@ -3850,6 +3885,926 @@ class TestRound7Fixes(unittest.TestCase):
         self.assertEqual(out["eng1"], {"q": "sixteenth", "ls": "toggle", "fa": "none", "r": "r1"})
         self.assertEqual(out["ui1"], out["eng1"])
         self.assertTrue(out["mapsMatch"], f"finalMaps={out['finalMaps']} != baselineMaps={out['baselineMaps']}")
+
+
+class TestRound8Fixes(unittest.TestCase):
+    """Round 8 regressions: replace global cue_list guard with HX.gridEditActive(),
+    enqueueCueEdit 10s watchdog (R7-4), and per-track BTA Scene Follow (R7-7)."""
+
+    def test_r7_1_launch_during_grid_edit_keeps_correct_arrangement_record_region(self):
+        out = _run_node(
+            f"""
+            const listeners = {{}};
+            const mkEl = (tag, cls) => {{
+              const set = new Set((cls || '').split(/\\s+/).filter(Boolean));
+              const ds = {{}}, kids = [];
+              const el = {{
+                tagName: String(tag || 'div').toUpperCase(), dataset: ds, children: kids, kids,
+                style: {{ setProperty: () => {{}}, removeProperty: () => {{}} }}, tabIndex: -1,
+                classList: {{
+                  add: (...cs) => cs.forEach((c) => set.add(c)),
+                  remove: (...cs) => cs.forEach((c) => set.delete(c)),
+                  toggle: (c, f) => (f === undefined ? (set.has(c) ? (set.delete(c), false) : (set.add(c), true)) : (f ? (set.add(c), true) : (set.delete(c), false))),
+                  contains: (c) => set.has(c),
+                }},
+                setAttribute: (k, v) => {{ if (k.startsWith('data-')) ds[k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase())] = String(v); }},
+                getAttribute: () => null,
+                append: (...ns) => ns.forEach((n) => {{ if (n && typeof n === 'object') {{ n.parentNode = el; kids.push(n); }} }}),
+                appendChild: (n) => {{ if (n && typeof n === 'object') {{ n.parentNode = el; kids.push(n); }} return n; }},
+                replaceChildren: (...ns) => {{ kids.length = 0; el.append(...ns); }},
+                addEventListener: () => {{}}, removeEventListener: () => {{}},
+                querySelector: () => null, querySelectorAll: () => [],
+                closest: () => null, contains: () => false, focus: () => {{}},
+              }};
+              return el;
+            }};
+            const viewEl = mkEl('div', ''), gridEl = mkEl('div', 'sg'), stripEl = mkEl('div', ''), qbarWrap = mkEl('div', '');
+            viewEl.append(gridEl, stripEl, qbarWrap);
+            const S = {{
+              session: {{
+                id: 'r7-1-s', tempo: 120, meter: [4, 4], sampleRate: 48000,
+                master: {{ id: 'master', name: 'Master', color: '#e0895d', vol: 0, pan: 0 }},
+                tracks: [
+                  {{ id: '23271', name: 'Lead', kind: 'audio', color: '#8cbe68', vol: 0, pan: 0, clips: [] }},
+                  {{ id: '312', name: 'Drums', kind: 'audio', color: '#e0895d', vol: 0, pan: 0, clips: [] }},
+                ],
+              }},
+              scenes: [], launched: {{}}, history: [], future: [],
+              ui: {{ view: 'session', selectedTrackId: '23271', clipId: null }},
+            }};
+            const h = (tagSpec, attrs, ...children) => {{
+              const parts = String(tagSpec || 'div').split('.');
+              const el = mkEl(parts[0] || 'div', parts.slice(1).join(' '));
+              const flat = (arr) => arr.forEach((c) => (Array.isArray(c) ? flat(c) : (c && typeof c === 'object' && el.appendChild(c))));
+              flat(children);
+              return el;
+            }};
+            /* Simulated live engine state */
+            const engineState = {{
+              rolling: true, sample: 48000, sampleRate: 48000, scenes: 8,
+              tracks: {{
+                '23271': {{
+                  trackId: '23271', name: 'Lead', dataType: 'audio', playingSlot: -1,
+                  slots: {{
+                    0: {{ slot: 0, empty: false, name: 'Lead A', regionId: 'la', beats: 4, quantize: 'none', launchStyle: 'retrigger', state: 'stopped', queued: false, positionFraction: 0 }},
+                    1: {{ slot: 1, empty: false, name: 'Lead B', regionId: 'lb', beats: 4, quantize: 'none', launchStyle: 'retrigger', state: 'stopped', queued: false, positionFraction: 0 }},
+                  }},
+                }},
+                '312': {{
+                  trackId: '312', name: 'Drums', dataType: 'audio', playingSlot: -1,
+                  slots: {{
+                    2: {{ slot: 2, empty: false, name: 'Beat', regionId: 'dr2', beats: 4, quantize: 'bar', launchStyle: 'retrigger', state: 'stopped', queued: false, positionFraction: 0 }},
+                  }},
+                }},
+              }},
+            }};
+            const uiTracks = JSON.parse(JSON.stringify(engineState.tracks));
+            const cloneCueList = () => ({{
+              rolling: engineState.rolling, sample: engineState.sample, sampleRate: engineState.sampleRate, scenes: 8,
+              tracks: Object.keys(engineState.tracks).map((tid) => ({{
+                trackId: tid, name: engineState.tracks[tid].name, dataType: 'audio',
+                playingSlot: engineState.tracks[tid].playingSlot,
+                slots: Object.values(engineState.tracks[tid].slots).map((s) => Object.assign({{}}, s)),
+              }})),
+            }});
+            /* Arrangement Record tracker fed by cues.js-style structural-only poll merge */
+            const arrRec = {{ active: null, completed: [] }};
+            const trackArrRec = (r, tracks) => {{
+              const tr = tracks['23271'];
+              const pSlot = tr ? tr.playingSlot : -1;
+              if (pSlot >= 0) {{
+                if (!arrRec.active) {{
+                  arrRec.active = {{ slot: pSlot, startSample: r.sample }};
+                }} else if (arrRec.active.slot !== pSlot) {{
+                  arrRec.completed.push({{ slot: arrRec.active.slot, startSample: arrRec.active.startSample, endSample: r.sample }});
+                  arrRec.active = {{ slot: pSlot, startSample: r.sample }};
+                }}
+              }} else if (arrRec.active) {{
+                arrRec.completed.push({{ slot: arrRec.active.slot, startSample: arrRec.active.startSample, endSample: r.sample }});
+                arrRec.active = null;
+              }}
+            }};
+            const applyWithGridEditHook = (r, pollStartGen) => {{
+              const ge = typeof window.HX.gridEditActive === 'function' ? window.HX.gridEditActive() : {{ gen: 0, inFlight: 0 }};
+              const preserveStructure = ge.inFlight > 0 || (pollStartGen != null && pollStartGen !== ge.gen);
+              window.HX.cues.rolling = !!r.rolling;
+              window.HX.cues.sample = r.sample || 0;
+              for (const rt of (r.tracks || [])) {{
+                const curTr = uiTracks[rt.trackId];
+                if (!curTr) continue;
+                curTr.playingSlot = rt.playingSlot;
+                if (preserveStructure) {{
+                  const bySlot = {{}};
+                  (rt.slots || []).forEach((s) => {{ bySlot[s.slot] = s; }});
+                  for (const rk of Object.keys(curTr.slots)) {{
+                    const live = bySlot[+rk];
+                    if (live && curTr.slots[rk]) {{
+                      curTr.slots[rk].state = live.state;
+                      curTr.slots[rk].queued = !!live.queued;
+                      curTr.slots[rk].positionFraction = live.positionFraction || 0;
+                    }}
+                  }}
+                }} else {{
+                  curTr.slots = {{}};
+                  (rt.slots || []).forEach((s) => {{ curTr.slots[s.slot] = Object.assign({{}}, s); }});
+                }}
+              }}
+              trackArrRec(r, uiTracks);
+            }};
+            let releaseEditRpc = null;
+            const window = {{
+              addEventListener: () => {{}}, removeEventListener: () => {{}},
+              HX: {{
+                S, h, T: {{ playing: true, rec: true }}, pos: () => 2,
+                $: (sel) => (sel === '#viewSession' ? viewEl : sel === '#sesGrid' ? gridEl : sel === '#sesStrip' ? stripEl : sel === '#sesBar' ? qbarWrap : null),
+                prefs: {{ get: (_, d) => d, set: () => {{}} }},
+                cues: {{
+                  available: () => true, rolling: true, rows: 8, sr: 48000, sample: 48000,
+                  columns: () => S.session.tracks,
+                  tracks: uiTracks,
+                  slot: (tid, n) => (uiTracks[tid] && uiTracks[tid].slots[n]) || null,
+                  apply: applyWithGridEditHook,
+                  kick: () => {{}},
+                }},
+                cueSetClip: async (tid, n, src) => {{
+                  if (tid === '312' && n === 3 && !src.clear) {{
+                    await new Promise((r) => {{ releaseEditRpc = r; }});
+                  }}
+                  if (src && src.clear) delete engineState.tracks[tid].slots[n];
+                  else engineState.tracks[tid].slots[n] = {{ slot: n, empty: false, name: (src.props && src.props.name) || 'Beat', regionId: src.regionId || 'dr2', beats: 4, quantize: 'bar', launchStyle: 'retrigger', state: 'stopped', queued: false, positionFraction: 0 }};
+                  return {{ ok: true }};
+                }},
+                mcp: {{
+                  connected: true,
+                  has: (t) => ['cue_set_props', 'cue_launch', 'cue_stop', 'cue_list'].includes(t),
+                  call: async (name) => (name === 'cue_list' ? cloneCueList() : {{ ok: true }}),
+                }},
+                backToArrangement: async () => ({{ ok: true }}),
+                select: () => {{}}, launch: () => {{}}, launchScene: () => {{}}, stopTrackClip: () => {{}},
+                on: (ev, fn) => {{ (listeners[ev] = listeners[ev] || []).push(fn); }},
+                emit: (ev, p) => {{ (listeners[ev] || []).forEach((fn) => fn(p)); }},
+                onFrame: () => {{}}, bindDrag: () => {{}}, meterDb: () => -60,
+                isTrackSelected: () => false,
+                track: (id) => S.session.tracks.find((t) => t.id === id) || null,
+                fmtDb: () => '0.0', fmtPan: () => 'C', dbToY: () => 0.5, yToDb: () => 0, markHeld: () => {{}},
+                toast: () => {{}}, info: () => {{}},
+              }},
+              localStorage: {{ getItem: () => null, setItem: () => {{}} }},
+            }};
+            global.window = window; global.localStorage = window.localStorage;
+            global.document = {{
+              head: {{ appendChild: () => {{}} }},
+              body: mkEl('body', ''), documentElement: mkEl('html', ''),
+              getElementById: (id) => (id === 'viewSession' ? viewEl : id === 'sesGrid' ? gridEl : null),
+              querySelector: () => null, querySelectorAll: () => [],
+              createElement: (tag) => mkEl(tag, ''), addEventListener: () => {{}},
+            }};
+            {REQUIRE_LAUNCH_ALL}
+            require({json.dumps(str(JS / "clips.js"))});
+            window.HX.mountSession();
+            (async () => {{
+              const pollOnce = async () => {{
+                const startGen = typeof window.HX.gridEditActive === 'function' ? window.HX.gridEditActive().gen : 0;
+                const r = await window.HX.mcp.call('cue_list', {{}}, {{ quiet: true }});
+                applyWithGridEditHook(r, startGen);
+                return r;
+              }};
+              /* Start a grid edit on track 312 that stays in flight while track 23271 launches & hands over */
+              const editP = window.HX.moveOrCopySlot('312', 2, '312', 3, false);
+              await new Promise((r) => setTimeout(r, 15));
+              const activeDuringEdit = typeof window.HX.gridEditActive === 'function' ? window.HX.gridEditActive() : null;
+              /* Launch 23271:0 while edit is in flight */
+              engineState.sample = 96000;
+              engineState.tracks['23271'].playingSlot = 0;
+              engineState.tracks['23271'].slots[0].state = 'running';
+              engineState.tracks['23271'].slots[0].positionFraction = 0.25;
+              const poll1 = await pollOnce();
+              /* Advance sample mid-edit */
+              engineState.sample = 120000;
+              engineState.tracks['23271'].slots[0].positionFraction = 0.50;
+              await pollOnce();
+              /* Handover 23271:0 -> 23271:1 while edit is STILL in flight */
+              engineState.sample = 144000;
+              engineState.tracks['23271'].playingSlot = 1;
+              engineState.tracks['23271'].slots[0].state = 'stopped';
+              engineState.tracks['23271'].slots[1].state = 'running';
+              engineState.tracks['23271'].slots[1].positionFraction = 0.10;
+              const poll2 = await pollOnce();
+              /* Finish edit, stop 23271 */
+              releaseEditRpc();
+              await editP;
+              engineState.sample = 192000;
+              engineState.tracks['23271'].playingSlot = -1;
+              engineState.tracks['23271'].slots[1].state = 'stopped';
+              await pollOnce();
+              console.log(JSON.stringify({{
+                activeDuringEdit,
+                poll1Synthesized: !!(poll1 && poll1._hxStaleCueList),
+                poll1Playing23271: poll1.tracks.find((t) => t.trackId === '23271').playingSlot,
+                poll2Playing23271: poll2.tracks.find((t) => t.trackId === '23271').playingSlot,
+                regions: arrRec.completed,
+                movedSlot3Exists: !!(uiTracks['312'].slots[3] && !uiTracks['312'].slots[3].empty),
+                oldSlot2Cleared: !uiTracks['312'].slots[2],
+              }}));
+            }})();
+            """
+        )
+        self.assertIsNotNone(out["activeDuringEdit"])
+        self.assertGreater(out["activeDuringEdit"]["inFlight"], 0)
+        self.assertFalse(out["poll1Synthesized"])
+        self.assertEqual(out["poll1Playing23271"], 0)
+        self.assertEqual(out["poll2Playing23271"], 1)
+        self.assertEqual(
+            out["regions"],
+            [
+                {"slot": 0, "startSample": 96000, "endSample": 144000},
+                {"slot": 1, "startSample": 144000, "endSample": 192000},
+            ],
+        )
+        self.assertTrue(out["movedSlot3Exists"])
+        self.assertTrue(out["oldSlot2Cleared"])
+
+    def test_r7_2_session_record_verify_works_during_grid_edit(self):
+        out = _run_node(
+            f"""
+            const listeners = {{}};
+            const mkEl = (tag, cls) => {{
+              const set = new Set((cls || '').split(/\\s+/).filter(Boolean));
+              const ds = {{}}, kids = [];
+              const el = {{
+                tagName: String(tag || 'div').toUpperCase(), dataset: ds, children: kids, kids,
+                style: {{ setProperty: () => {{}}, removeProperty: () => {{}} }}, tabIndex: -1,
+                classList: {{
+                  add: (...cs) => cs.forEach((c) => set.add(c)),
+                  remove: (...cs) => cs.forEach((c) => set.delete(c)),
+                  toggle: (c, f) => (f === undefined ? (set.has(c) ? (set.delete(c), false) : (set.add(c), true)) : (f ? (set.add(c), true) : (set.delete(c), false))),
+                  contains: (c) => set.has(c),
+                }},
+                setAttribute: (k, v) => {{ if (k.startsWith('data-')) ds[k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase())] = String(v); }},
+                getAttribute: () => null,
+                append: (...ns) => ns.forEach((n) => {{ if (n && typeof n === 'object') {{ n.parentNode = el; kids.push(n); }} }}),
+                appendChild: (n) => {{ if (n && typeof n === 'object') {{ n.parentNode = el; kids.push(n); }} return n; }},
+                replaceChildren: (...ns) => {{ kids.length = 0; el.append(...ns); }},
+                addEventListener: () => {{}}, removeEventListener: () => {{}},
+                querySelector: () => null, querySelectorAll: () => [],
+                closest: () => null, contains: () => false, focus: () => {{}},
+              }};
+              return el;
+            }};
+            const viewEl = mkEl('div', ''), gridEl = mkEl('div', 'sg'), stripEl = mkEl('div', ''), qbarWrap = mkEl('div', '');
+            viewEl.append(gridEl, stripEl, qbarWrap);
+            const S = {{
+              session: {{
+                id: 'r7-2-s', tempo: 120, meter: [4, 4], sampleRate: 48000,
+                master: {{ id: 'master', name: 'Master', color: '#e0895d', vol: 0, pan: 0 }},
+                tracks: [
+                  {{ id: '23271', name: 'Lead', kind: 'audio', color: '#8cbe68', vol: 0, pan: 0, arm: true, clips: [] }},
+                  {{ id: '312', name: 'Drums', kind: 'audio', color: '#e0895d', vol: 0, pan: 0, clips: [] }},
+                ],
+              }},
+              scenes: [], launched: {{}}, history: [], future: [],
+              ui: {{ view: 'session', selectedTrackId: '23271', clipId: null }},
+            }};
+            const h = (tagSpec, attrs, ...children) => {{
+              const parts = String(tagSpec || 'div').split('.');
+              const el = mkEl(parts[0] || 'div', parts.slice(1).join(' '));
+              const flat = (arr) => arr.forEach((c) => (Array.isArray(c) ? flat(c) : (c && typeof c === 'object' && el.appendChild(c))));
+              flat(children);
+              return el;
+            }};
+            /* Local UI cache for 23271:0 is still empty, while real engine cue_list has the newly recorded take */
+            const uiTracks = {{
+              '23271': {{ trackId: '23271', name: 'Lead', dataType: 'audio', playingSlot: -1, slots: {{}} }},
+              '312': {{ trackId: '312', name: 'Drums', dataType: 'audio', playingSlot: -1, slots: {{ 0: {{ slot: 0, empty: false, name: 'D0', regionId: 'd0', beats: 4, quantize: 'bar', launchStyle: 'retrigger', state: 'stopped' }} }} }},
+            }};
+            let releaseEditRpc = null;
+            const window = {{
+              addEventListener: () => {{}}, removeEventListener: () => {{}},
+              HX: {{
+                S, h, T: {{ playing: true }}, pos: () => 4, H: {{}},
+                $: (sel) => (sel === '#viewSession' ? viewEl : sel === '#sesGrid' ? gridEl : sel === '#sesStrip' ? stripEl : sel === '#sesBar' ? qbarWrap : null),
+                prefs: {{ get: (_, d) => d, set: () => {{}} }},
+                cues: {{
+                  available: () => true, rolling: true, rows: 8, sr: 48000, sample: 96000,
+                  columns: () => S.session.tracks,
+                  tracks: uiTracks,
+                  slot: (tid, n) => (uiTracks[tid] && uiTracks[tid].slots[n]) || null,
+                  apply: () => {{}},
+                  kick: () => {{}},
+                }},
+                cueSetClip: async (tid, n, src) => {{
+                  if (tid === '312' && n === 2 && !src.clear) {{
+                    await new Promise((r) => {{ releaseEditRpc = r; }});
+                  }}
+                  return {{ ok: true }};
+                }},
+                mcp: {{
+                  connected: true,
+                  has: (t) => ['cue_list', 'cue_record_stop', 'cue_record_arm', 'cue_launch', 'cue_stop', 'cue_set_props'].includes(t),
+                  call: async (name) => {{
+                    if (name === 'cue_record_stop') return {{ ok: true, recordState: 'disabled' }};
+                    if (name === 'cue_list') {{
+                      return {{
+                        rolling: true, sample: 96000, sampleRate: 48000, scenes: 8,
+                        tracks: [
+                          {{ trackId: '23271', name: 'Lead', dataType: 'audio', playingSlot: -1, slots: [{{ slot: 0, empty: false, name: 'Take 1', regionId: 'rec_r1', recordState: 'disabled', state: 'stopped' }}] }},
+                          {{ trackId: '312', name: 'Drums', dataType: 'audio', playingSlot: -1, slots: [] }},
+                        ],
+                      }};
+                    }}
+                    return {{ ok: true }};
+                  }},
+                }},
+                backToArrangement: async () => ({{ ok: true }}),
+                select: () => {{}}, launch: async () => ({{ ok: true }}), launchScene: () => {{}}, stopTrackClip: () => {{}},
+                on: (ev, fn) => {{ (listeners[ev] = listeners[ev] || []).push(fn); }},
+                emit: (ev, p) => {{ (listeners[ev] || []).forEach((fn) => fn(p)); }},
+                onFrame: () => {{}}, bindDrag: () => {{}}, meterDb: () => -60,
+                isTrackSelected: () => false,
+                track: (id) => S.session.tracks.find((t) => t.id === id) || null,
+                fmtDb: () => '0.0', fmtPan: () => 'C', dbToY: () => 0.5, yToDb: () => 0, markHeld: () => {{}},
+                toast: () => {{}}, info: () => {{}},
+              }},
+              localStorage: {{ getItem: () => null, setItem: () => {{}} }},
+            }};
+            global.window = window; global.localStorage = window.localStorage;
+            global.document = {{
+              head: {{ appendChild: () => {{}} }},
+              body: mkEl('body', ''), documentElement: mkEl('html', ''),
+              getElementById: (id) => (id === 'viewSession' ? viewEl : id === 'sesGrid' ? gridEl : null),
+              querySelector: () => null, querySelectorAll: () => [],
+              createElement: (tag) => mkEl(tag, ''), addEventListener: () => {{}},
+            }};
+            {REQUIRE_LAUNCH_ALL}
+            require({json.dumps(str(JS / "clips.js"))});
+            window.HX.mountSession();
+            (async () => {{
+              /* Begin a grid edit on 312 so gridEditInFlight > 0 */
+              const editP = window.HX.moveOrCopySlot('312', 0, '312', 2, false);
+              await new Promise((r) => setTimeout(r, 15));
+              /* Trigger stopSlotRecord on 23271:0 while the grid edit is in flight */
+              const inFlightDuringStop = typeof window.HX.gridEditActive === 'function' ? window.HX.gridEditActive().inFlight : 0;
+              await window.HX.launch.startSlotRecord('23271', 0);
+              const stopRes = await window.HX.launch.stopSlotRecord('23271', 0, {{ pollIntervalMs: 10, pollTimeoutMs: 250 }});
+              releaseEditRpc();
+              await editP;
+              console.log(JSON.stringify({{
+                inFlightDuringStop,
+                captured: !!(stopRes && stopRes.captured),
+                regionId: stopRes && stopRes.regionId,
+                verified: !!(stopRes && stopRes.captured && stopRes.regionId === 'rec_r1'),
+              }}));
+            }})();
+            """
+        )
+        self.assertGreater(out["inFlightDuringStop"], 0)
+        self.assertTrue(out["captured"], f"session_record verify failed during grid edit: {out}")
+        self.assertEqual(out["regionId"], "rec_r1")
+        self.assertTrue(out["verified"])
+
+    def test_r7_3_playing_lights_update_during_1400ms_grid_edit(self):
+        out = _run_node(
+            f"""
+            const listeners = {{}};
+            const mkEl = (tag, cls) => {{
+              const set = new Set((cls || '').split(/\\s+/).filter(Boolean));
+              const ds = {{}}, kids = [];
+              const el = {{
+                tagName: String(tag || 'div').toUpperCase(), dataset: ds, children: kids, kids,
+                style: {{ setProperty: () => {{}}, removeProperty: () => {{}} }}, tabIndex: -1,
+                classList: {{
+                  add: (...cs) => cs.forEach((c) => set.add(c)),
+                  remove: (...cs) => cs.forEach((c) => set.delete(c)),
+                  toggle: (c, f) => (f === undefined ? (set.has(c) ? (set.delete(c), false) : (set.add(c), true)) : (f ? (set.add(c), true) : (set.delete(c), false))),
+                  contains: (c) => set.has(c),
+                }},
+                setAttribute: (k, v) => {{
+                  if (k.startsWith('data-')) ds[k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase())] = String(v);
+                }},
+                getAttribute: (k) => (k.startsWith('data-') ? ds[k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase())] || null : null),
+                append: (...ns) => ns.forEach((n) => {{ if (n && typeof n === 'object') {{ n.parentNode = el; kids.push(n); }} }}),
+                appendChild: (n) => {{ if (n && typeof n === 'object') {{ n.parentNode = el; kids.push(n); }} return n; }},
+                replaceChildren: (...ns) => {{ kids.length = 0; el.append(...ns); }},
+                addEventListener: () => {{}}, removeEventListener: () => {{}},
+                querySelector: (sel) => {{
+                  const m = /^\\[data-key="([^"]+)"\\]$/.exec(sel);
+                  if (!m) return null;
+                  const walk = (n) => {{
+                    if (n.dataset && n.dataset.key === m[1]) return n;
+                    for (const k of (n.kids || [])) {{ const f = walk(k); if (f) return f; }}
+                    return null;
+                  }};
+                  return walk(el);
+                }},
+                querySelectorAll: () => [],
+                closest: () => null, contains: () => false, focus: () => {{}},
+              }};
+              return el;
+            }};
+            const viewEl = mkEl('div', '');
+            const S = {{
+              session: {{
+                id: 'r7-3-s', tempo: 120, meter: [4, 4], sampleRate: 48000,
+                master: {{ id: 'master', name: 'Master', color: '#e0895d', vol: 0, pan: 0 }},
+                tracks: [
+                  {{ id: 'A', name: 'Track A', kind: 'audio', color: '#e0895d', vol: 0, pan: 0, clips: [] }},
+                  {{ id: 'B', name: 'Track B', kind: 'audio', color: '#8cbe68', vol: 0, pan: 0, clips: [] }},
+                  {{ id: 'C', name: 'Track C', kind: 'audio', color: '#5ea1e0', vol: 0, pan: 0, clips: [] }},
+                  {{ id: 'D', name: 'Track D', kind: 'audio', color: '#c97ee0', vol: 0, pan: 0, clips: [] }},
+                ],
+              }},
+              scenes: [], launched: {{}}, history: [], future: [],
+              ui: {{ view: 'session', selectedTrackId: 'A', clipId: null }},
+            }};
+            const h = (tagSpec, attrs, ...children) => {{
+              const parts = String(tagSpec || 'div').split('.');
+              const el = mkEl(parts[0] || 'div', parts.slice(1).join(' '));
+              if (attrs && typeof attrs === 'object' && !Array.isArray(attrs) && !attrs.tagName) {{
+                for (const [k, v] of Object.entries(attrs)) {{
+                  if (k === 'dataset' && v && typeof v === 'object') Object.assign(el.dataset, v);
+                  else if (k.startsWith('data-')) el.setAttribute(k, v);
+                }}
+              }} else if (attrs !== undefined) {{
+                children = [attrs, ...children];
+              }}
+              const flat = (arr) => arr.forEach((c) => (Array.isArray(c) ? flat(c) : (c && typeof c === 'object' && el.appendChild(c))));
+              flat(children);
+              return el;
+            }};
+            const engineTracks = {{
+              A: {{ trackId: 'A', name: 'Track A', dataType: 'audio', playingSlot: -1, slots: {{ 0: {{ slot: 0, empty: false, name: 'A0', regionId: 'a0', beats: 4, state: 'stopped', queued: false, positionFraction: 0 }} }} }},
+              B: {{ trackId: 'B', name: 'Track B', dataType: 'audio', playingSlot: 0, slots: {{ 0: {{ slot: 0, empty: false, name: 'B0', regionId: 'b0', beats: 4, state: 'running', queued: false, positionFraction: 0.2 }} }} }},
+              C: {{ trackId: 'C', name: 'Track C', dataType: 'audio', playingSlot: 0, slots: {{ 0: {{ slot: 0, empty: false, name: 'C0', regionId: 'c0', beats: 4, state: 'running', queued: false, positionFraction: 0.10 }} }} }},
+              D: {{ trackId: 'D', name: 'Track D', dataType: 'audio', playingSlot: -1, slots: {{ 0: {{ slot: 0, empty: false, name: 'D0', regionId: 'd0', beats: 4, quantize: 'bar', state: 'stopped', queued: false, positionFraction: 0 }} }} }},
+            }};
+            const uiTracks = JSON.parse(JSON.stringify(engineTracks));
+            const cloneCueList = () => ({{
+              rolling: true, sample: 96000, sampleRate: 48000, scenes: 4,
+              tracks: Object.keys(engineTracks).map((tid) => ({{
+                trackId: tid, name: engineTracks[tid].name, dataType: 'audio',
+                playingSlot: engineTracks[tid].playingSlot,
+                slots: Object.values(engineTracks[tid].slots).map((s) => Object.assign({{}}, s)),
+              }})),
+            }});
+            const applyWithHook = (r, pollStartGen) => {{
+              const ge = typeof window.HX.gridEditActive === 'function' ? window.HX.gridEditActive() : {{ gen: 0, inFlight: 0 }};
+              const preserveStructure = ge.inFlight > 0 || (pollStartGen != null && pollStartGen !== ge.gen);
+              for (const rt of (r.tracks || [])) {{
+                const cur = uiTracks[rt.trackId];
+                if (!cur) continue;
+                cur.playingSlot = rt.playingSlot;
+                if (preserveStructure) {{
+                  const bySlot = {{}};
+                  (rt.slots || []).forEach((s) => {{ bySlot[s.slot] = s; }});
+                  for (const rk of Object.keys(cur.slots)) {{
+                    const live = bySlot[+rk];
+                    if (live && cur.slots[rk]) {{
+                      cur.slots[rk].state = live.state;
+                      cur.slots[rk].queued = !!live.queued;
+                      cur.slots[rk].positionFraction = live.positionFraction || 0;
+                    }}
+                  }}
+                }} else {{
+                  cur.slots = {{}};
+                  (rt.slots || []).forEach((s) => {{ cur.slots[s.slot] = Object.assign({{}}, s); }});
+                }}
+              }}
+              window.HX.emit('cues');
+            }};
+            const window = {{
+              addEventListener: () => {{}}, removeEventListener: () => {{}},
+              HX: {{
+                S, h, T: {{ playing: true }}, pos: () => 4,
+                $: (sel) => (sel === '#viewSession' ? viewEl : null),
+                prefs: {{ get: (_, d) => d, set: () => {{}} }},
+                cues: {{
+                  available: () => true, rolling: true, rows: 4, sr: 48000, sample: 96000,
+                  columns: () => S.session.tracks,
+                  tracks: uiTracks,
+                  slot: (tid, n) => (uiTracks[tid] && uiTracks[tid].slots[n]) || null,
+                  apply: applyWithHook,
+                  kick: () => {{}},
+                }},
+                cueSetClip: async (tid, n, src) => {{
+                  if (tid === 'D' && n === 2 && !src.clear) await new Promise((r) => setTimeout(r, 1400));
+                  if (src && src.clear) delete engineTracks[tid].slots[n];
+                  else engineTracks[tid].slots[n] = {{ slot: n, empty: false, name: 'D0', regionId: 'd0', beats: 4, quantize: 'bar', state: 'stopped', queued: false, positionFraction: 0 }};
+                  return {{ ok: true }};
+                }},
+                mcp: {{
+                  connected: true,
+                  has: (t) => ['cue_list', 'cue_set_props', 'cue_launch', 'cue_stop'].includes(t),
+                  call: async (name) => (name === 'cue_list' ? cloneCueList() : {{ ok: true }}),
+                }},
+                backToArrangement: async () => ({{ ok: true }}),
+                select: () => {{}}, launch: () => {{}}, launchScene: () => {{}}, stopTrackClip: () => {{}},
+                on: (ev, fn) => {{ (listeners[ev] = listeners[ev] || []).push(fn); }},
+                emit: (ev, p) => {{ (listeners[ev] || []).forEach((fn) => fn(p)); }},
+                onFrame: () => {{}}, bindDrag: () => {{}}, meterDb: () => -60,
+                isTrackSelected: () => false,
+                track: (id) => S.session.tracks.find((t) => t.id === id) || null,
+                fmtDb: () => '0.0', fmtPan: () => 'C', dbToY: () => 0.5, yToDb: () => 0, markHeld: () => {{}},
+                toast: () => {{}}, info: () => {{}},
+              }},
+              localStorage: {{ getItem: () => null, setItem: () => {{}} }},
+            }};
+            global.window = window; global.localStorage = window.localStorage;
+            global.document = {{
+              head: {{ appendChild: () => {{}} }},
+              body: mkEl('body', ''), documentElement: mkEl('html', ''),
+              getElementById: (id) => (id === 'viewSession' ? viewEl : null),
+              querySelector: () => null, querySelectorAll: () => [],
+              createElement: (tag) => mkEl(tag, ''), addEventListener: () => {{}},
+            }};
+            {REQUIRE_LAUNCH_ALL}
+            require({json.dumps(str(JS / "clips.js"))});
+            window.HX.mountSession();
+            (async () => {{
+              const pollOnce = async () => {{
+                const startGen = typeof window.HX.gridEditActive === 'function' ? window.HX.gridEditActive().gen : 0;
+                const r = await window.HX.mcp.call('cue_list', {{}}, {{ quiet: true }});
+                applyWithHook(r, startGen);
+              }};
+              const isPlayingDom = (key) => {{
+                const el = viewEl.querySelector('[data-key="' + key + '"]');
+                return !!(el && el.classList.contains('playing'));
+              }};
+              const editP = window.HX.moveOrCopySlot('D', 0, 'D', 2, false);
+              await new Promise((r) => setTimeout(r, 150));
+              const inFlightMid1 = typeof window.HX.gridEditActive === 'function' ? window.HX.gridEditActive().inFlight : 0;
+              /* Mid-edit: launch A:0, stop B:0, advance C:0 positionFraction across 3 polls while 1.4s edit is STILL in flight */
+              engineTracks.A.playingSlot = 0; engineTracks.A.slots[0].state = 'running';
+              engineTracks.B.playingSlot = -1; engineTracks.B.slots[0].state = 'stopped';
+              engineTracks.C.slots[0].positionFraction = 0.35;
+              await pollOnce();
+              const snap1 = {{ aDom: isPlayingDom('A:0'), bDom: isPlayingDom('B:0'), cFrac: uiTracks.C.slots[0].positionFraction }};
+
+              await new Promise((r) => setTimeout(r, 350));
+              engineTracks.C.slots[0].positionFraction = 0.60;
+              await pollOnce();
+              const snap2 = {{ aDom: isPlayingDom('A:0'), bDom: isPlayingDom('B:0'), cFrac: uiTracks.C.slots[0].positionFraction }};
+
+              await new Promise((r) => setTimeout(r, 350));
+              const inFlightMid3 = typeof window.HX.gridEditActive === 'function' ? window.HX.gridEditActive().inFlight : 0;
+              engineTracks.C.slots[0].positionFraction = 0.85;
+              await pollOnce();
+              const snap3 = {{ aDom: isPlayingDom('A:0'), bDom: isPlayingDom('B:0'), cFrac: uiTracks.C.slots[0].positionFraction }};
+
+              await editP;
+              console.log(JSON.stringify({{ inFlightMid1, inFlightMid3, snap1, snap2, snap3 }}));
+            }})();
+            """
+        )
+        self.assertGreater(out["inFlightMid1"], 0)
+        self.assertGreater(out["inFlightMid3"], 0)
+        self.assertTrue(out["snap1"]["aDom"], "Track A playing light must turn ON during 1.4 s grid edit")
+        self.assertFalse(out["snap1"]["bDom"], "Track B playing light must turn OFF during 1.4 s grid edit")
+        self.assertAlmostEqual(out["snap1"]["cFrac"], 0.35)
+        self.assertAlmostEqual(out["snap2"]["cFrac"], 0.60)
+        self.assertAlmostEqual(out["snap3"]["cFrac"], 0.85)
+
+    def test_r7_4_enqueue_cue_edit_watchdog_timeout_resyncs_and_ignores_late_reply(self):
+        out = _run_node(
+            f"""
+            const listeners = {{}};
+            const toasts = [];
+            const mkEl = (tag, cls) => {{
+              const set = new Set((cls || '').split(/\\s+/).filter(Boolean));
+              const ds = {{}}, kids = [];
+              const el = {{
+                tagName: String(tag || 'div').toUpperCase(), dataset: ds, children: kids, kids,
+                style: {{ setProperty: () => {{}}, removeProperty: () => {{}} }}, tabIndex: -1,
+                classList: {{
+                  add: (...cs) => cs.forEach((c) => set.add(c)),
+                  remove: (...cs) => cs.forEach((c) => set.delete(c)),
+                  toggle: (c, f) => (f === undefined ? (set.has(c) ? (set.delete(c), false) : (set.add(c), true)) : (f ? (set.add(c), true) : (set.delete(c), false))),
+                  contains: (c) => set.has(c),
+                }},
+                setAttribute: (k, v) => {{ if (k.startsWith('data-')) ds[k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase())] = String(v); }},
+                getAttribute: () => null,
+                append: (...ns) => ns.forEach((n) => {{ if (n && typeof n === 'object') {{ n.parentNode = el; kids.push(n); }} }}),
+                appendChild: (n) => {{ if (n && typeof n === 'object') {{ n.parentNode = el; kids.push(n); }} return n; }},
+                replaceChildren: (...ns) => {{ kids.length = 0; el.append(...ns); }},
+                addEventListener: () => {{}}, removeEventListener: () => {{}},
+                querySelector: () => null, querySelectorAll: () => [],
+                closest: () => null, contains: () => false, focus: () => {{}},
+              }};
+              return el;
+            }};
+            const viewEl = mkEl('div', ''), gridEl = mkEl('div', 'sg'), stripEl = mkEl('div', ''), qbarWrap = mkEl('div', '');
+            viewEl.append(gridEl, stripEl, qbarWrap);
+            const S = {{
+              session: {{
+                id: 'r7-4-s', tempo: 120, meter: [4, 4], sampleRate: 48000,
+                master: {{ id: 'master', name: 'Master', color: '#e0895d', vol: 0, pan: 0 }},
+                tracks: [{{ id: '312', name: 'Drums', kind: 'audio', color: '#e0895d', vol: 0, pan: 0, clips: [] }}],
+              }},
+              scenes: [], launched: {{}}, history: [], future: [],
+              ui: {{ view: 'session', selectedTrackId: '312', clipId: null }},
+            }};
+            const h = (tagSpec, attrs, ...children) => {{
+              const parts = String(tagSpec || 'div').split('.');
+              const el = mkEl(parts[0] || 'div', parts.slice(1).join(' '));
+              const flat = (arr) => arr.forEach((c) => (Array.isArray(c) ? flat(c) : (c && typeof c === 'object' && el.appendChild(c))));
+              flat(children);
+              return el;
+            }};
+            const engineSlots = {{
+              0: {{ slot: 0, empty: false, name: 'S0', regionId: 'r0', beats: 4, quantize: 'bar', launchStyle: 'retrigger', state: 'stopped' }},
+              1: {{ slot: 1, empty: false, name: 'S1', regionId: 'r1', beats: 4, quantize: 'bar', launchStyle: 'retrigger', state: 'stopped' }},
+            }};
+            const uiSlots = {{
+              0: Object.assign({{}}, engineSlots[0]),
+              1: Object.assign({{}}, engineSlots[1]),
+            }};
+            let releaseHang = null;
+            let clearedSlot0Calls = 0;
+            let resyncCueListCalls = 0;
+            let applyCalls = 0;
+            const window = {{
+              addEventListener: () => {{}}, removeEventListener: () => {{}},
+              HX: {{
+                S, h, T: {{ playing: false }}, pos: () => 0,
+                $: (sel) => (sel === '#viewSession' ? viewEl : sel === '#sesGrid' ? gridEl : sel === '#sesStrip' ? stripEl : sel === '#sesBar' ? qbarWrap : null),
+                prefs: {{ get: (_, d) => d, set: () => {{}} }},
+                cues: {{
+                  available: () => true, rolling: false, rows: 8, sr: 48000, sample: 0,
+                  columns: () => S.session.tracks,
+                  tracks: {{ '312': {{ trackId: '312', name: 'Drums', dataType: 'audio', playingSlot: -1, slots: uiSlots }} }},
+                  slot: (tid, n) => (tid === '312' ? uiSlots[n] || null : null),
+                  apply: (r) => {{
+                    applyCalls++;
+                    const tr = r && r.tracks && r.tracks[0];
+                    if (!tr) return;
+                    for (const k of Object.keys(uiSlots)) delete uiSlots[k];
+                    (tr.slots || []).forEach((s) => {{ uiSlots[s.slot] = Object.assign({{}}, s); }});
+                  }},
+                  kick: () => {{}},
+                }},
+                cueSetClip: async (tid, n, src) => {{
+                  if (tid === '312' && n === 3 && !src.clear) {{
+                    /* Hanging RPC that resolves late (after watchdog timeout) */
+                    await new Promise((r) => {{ releaseHang = r; }});
+                    return {{ ok: true }};
+                  }}
+                  if (tid === '312' && n === 0 && src && src.clear) {{
+                    clearedSlot0Calls++;
+                    delete engineSlots[0];
+                    return {{ ok: true }};
+                  }}
+                  if (src && src.clear) {{ delete engineSlots[n]; return {{ ok: true }}; }}
+                  engineSlots[n] = {{ slot: n, empty: false, name: (src.props && src.props.name) || 'S1', regionId: src.regionId || 'r1', beats: 4, quantize: 'bar', launchStyle: 'retrigger', state: 'stopped' }};
+                  return {{ ok: true }};
+                }},
+                mcp: {{
+                  connected: true,
+                  has: (t) => ['cue_list', 'cue_set_props', 'cue_launch', 'cue_stop'].includes(t),
+                  call: async (name) => {{
+                    if (name === 'cue_list') {{
+                      resyncCueListCalls++;
+                      return {{
+                        rolling: false, sample: 0, sampleRate: 48000, scenes: 8,
+                        tracks: [{{ trackId: '312', name: 'Drums', dataType: 'audio', playingSlot: -1, slots: Object.values(engineSlots).map((s) => Object.assign({{}}, s)) }}],
+                      }};
+                    }}
+                    return {{ ok: true }};
+                  }},
+                }},
+                backToArrangement: async () => ({{ ok: true }}),
+                select: () => {{}}, launch: () => {{}}, launchScene: () => {{}}, stopTrackClip: () => {{}},
+                on: (ev, fn) => {{ (listeners[ev] = listeners[ev] || []).push(fn); }},
+                emit: (ev, p) => {{ (listeners[ev] || []).forEach((fn) => fn(p)); }},
+                onFrame: () => {{}}, bindDrag: () => {{}}, meterDb: () => -60,
+                isTrackSelected: () => false,
+                track: (id) => S.session.tracks.find((t) => t.id === id) || null,
+                fmtDb: () => '0.0', fmtPan: () => 'C', dbToY: () => 0.5, yToDb: () => 0, markHeld: () => {{}},
+                toast: (msg) => {{ toasts.push(String(msg)); }}, info: () => {{}},
+              }},
+              localStorage: {{ getItem: () => null, setItem: () => {{}} }},
+            }};
+            global.window = window; global.localStorage = window.localStorage;
+            global.document = {{
+              head: {{ appendChild: () => {{}} }},
+              body: mkEl('body', ''), documentElement: mkEl('html', ''),
+              getElementById: (id) => (id === 'viewSession' ? viewEl : id === 'sesGrid' ? gridEl : null),
+              querySelector: () => null, querySelectorAll: () => [],
+              createElement: (tag) => mkEl(tag, ''), addEventListener: () => {{}},
+            }};
+            {REQUIRE_LAUNCH_ALL}
+            require({json.dumps(str(JS / "clips.js"))});
+            window.HX.mountSession();
+            (async () => {{
+              const defaultTimeoutMs = window.HX.CUE_EDIT_TIMEOUT_MS;
+              window.HX._cueEditTimeoutMs = 80;
+              /* 1) Queue hung edit (0 -> 3) and a follow-up healthy edit (1 -> 4) */
+              const hungP = window.HX.moveOrCopySlot('312', 0, '312', 3, false);
+              const nextP = window.HX.moveOrCopySlot('312', 1, '312', 4, false);
+              /* Guard against the test itself hanging if watchdog is missing */
+              const outcome = await Promise.race([
+                Promise.all([hungP, nextP]).then(([r1, r2]) => ({{ completed: true, r1, r2 }})),
+                new Promise((r) => setTimeout(() => r({{ completed: false }}), 300)),
+              ]);
+              const activeAfterQueue = window.HX.gridEditActive();
+              const resyncCallsAfterTimeout = resyncCueListCalls;
+              const toastsAfterTimeout = toasts.slice();
+              /* 2) Now let the hung RPC finally reply LATE and verify it NEVER applies */
+              if (releaseHang) releaseHang();
+              await new Promise((r) => setTimeout(r, 40));
+              console.log(JSON.stringify({{
+                defaultTimeoutMs,
+                outcome,
+                activeAfterQueue,
+                activeAfterLateReply: window.HX.gridEditActive(),
+                resyncCallsAfterTimeout,
+                applyCalls,
+                toastsAfterTimeout,
+                toastsAfterLateReply: toasts.slice(),
+                clearedSlot0Calls,
+                slot0StillPresent: !!(uiSlots[0] && uiSlots[0].regionId === 'r0'),
+                slot3Empty: !uiSlots[3],
+                slot4Moved: !!(uiSlots[4] && uiSlots[4].regionId === 'r1'),
+                historyLabels: S.history.map((e) => e.label),
+              }}));
+            }})();
+            """
+        )
+        self.assertEqual(out["defaultTimeoutMs"], 10000)
+        self.assertTrue(out["outcome"]["completed"], "Watchdog must release hung edit and unblock queued edits")
+        self.assertFalse(out["outcome"]["r1"])
+        self.assertTrue(out["outcome"]["r2"])
+        self.assertEqual(out["activeAfterQueue"]["inFlight"], 0)
+        self.assertEqual(out["activeAfterLateReply"]["inFlight"], 0)
+        self.assertGreaterEqual(out["resyncCallsAfterTimeout"], 1)
+        self.assertGreaterEqual(out["applyCalls"], 1)
+        self.assertIn("Couldn't finish that edit — the engine didn't answer", out["toastsAfterTimeout"])
+        self.assertEqual(out["toastsAfterLateReply"], out["toastsAfterTimeout"], "Late reply must not emit extra error toasts")
+        self.assertEqual(out["clearedSlot0Calls"], 0, "Late reply must NEVER send follow-up RPCs after timeout")
+        self.assertTrue(out["slot0StillPresent"], "Late reply must NEVER clobber slot 0 after timeout")
+        self.assertTrue(out["slot3Empty"], "Late reply must NEVER write slot 3 after timeout")
+        self.assertTrue(out["slot4Moved"], "Queued edit behind timed-out edit must succeed")
+        self.assertEqual(len(out["historyLabels"]), 1)
+        self.assertIn("slot 5", out["historyLabels"][0])
+
+    def test_r7_7_per_track_bta_keeps_scene_follow_alive_while_other_tracks_play(self):
+        out = _run_node(
+            f"""
+            const listeners = {{}};
+            const propCalls = [];
+            const launchedScenes = [];
+            const S = {{
+              session: {{
+                id: 'r7-7-s', tempo: 120, meter: [4, 4], sampleRate: 48000,
+                tracks: [
+                  {{ id: '23271', name: 'Lead', kind: 'audio', clips: [] }},
+                  {{ id: '130', name: 'Bass', kind: 'midi', clips: [] }},
+                  {{ id: '312', name: 'Drums', kind: 'audio', clips: [] }},
+                ],
+                sceneFollowActions: {{}},
+              }},
+              scenes: [
+                {{ name: 'S1', len: 4, slots: [{{ name: 'A' }}, {{ name: 'B' }}, {{ name: 'C' }}] }},
+                {{ name: 'S2', len: 4, slots: [{{ name: 'A2' }}, {{ name: 'B2' }}, {{ name: 'C2' }}] }},
+              ],
+              launched: {{}},
+              ui: {{ view: 'session', selectedTrackId: '23271' }},
+            }};
+            let engineAvailable = true;
+            const tracks = {{
+              '23271': {{
+                trackId: '23271', playingSlot: 0,
+                slots: {{
+                  0: {{ slot: 0, empty: false, name: 'L0', beats: 4, state: 'running', followAction: 'again', followAction2: 'none' }},
+                  1: {{ slot: 1, empty: false, name: 'L1', beats: 4, state: 'stopped', followAction: 'none', followAction2: 'none' }},
+                }},
+              }},
+              '130': {{
+                trackId: '130', playingSlot: 0,
+                slots: {{
+                  0: {{ slot: 0, empty: false, name: 'B0', beats: 4, state: 'running', followAction: 'next', followAction2: 'none' }},
+                  1: {{ slot: 1, empty: false, name: 'B1', beats: 4, state: 'stopped', followAction: 'none', followAction2: 'none' }},
+                }},
+              }},
+              '312': {{
+                trackId: '312', playingSlot: 2,
+                slots: {{
+                  2: {{ slot: 2, empty: false, name: 'D2', beats: 4, state: 'running', followAction: 'none', followAction2: 'none' }},
+                }},
+              }},
+            }};
+            const window = {{
+              addEventListener: () => {{}}, removeEventListener: () => {{}},
+              HX: {{
+                S, T: {{ playing: true }}, pos: () => 0,
+                prefs: {{ get: (_, d) => d, set: () => {{}} }},
+                cues: {{
+                  available: () => engineAvailable, rolling: true, rows: 4, sr: 48000, sample: 0,
+                  tracks,
+                  slot: (tid, n) => (tracks[tid] && tracks[tid].slots[n]) || null,
+                  overridden: new Set(['23271', '130', '312']),
+                  kick: () => {{}},
+                }},
+                mcp: {{
+                  connected: true,
+                  has: (t) => ['cue_set_props', 'cue_launch', 'cue_stop'].includes(t),
+                  call: async (name, args) => {{
+                    if (name === 'cue_set_props') propCalls.push(JSON.parse(JSON.stringify(args)));
+                    return {{ ok: true }};
+                  }},
+                  callBatch: async (calls) => {{
+                    calls.forEach((c) => {{ if (c.name === 'cue_set_props') propCalls.push(JSON.parse(JSON.stringify(c.args))); }});
+                    return {{ ok: true }};
+                  }},
+                }},
+                backToArrangement: async () => ({{ ok: true }}),
+                launchScene: (idx) => {{ launchedScenes.push(idx); }},
+                stopAllClips: () => {{}},
+                on: (ev, fn) => {{ (listeners[ev] = listeners[ev] || []).push(fn); }},
+                emit: (ev, p) => {{ (listeners[ev] || []).forEach((fn) => fn(p)); }},
+                onFrame: () => {{}}, toast: () => {{}}, info: () => {{}},
+              }},
+              localStorage: {{ getItem: () => null, setItem: () => {{}} }},
+            }};
+            global.window = window; global.localStorage = window.localStorage;
+            global.document = {{
+              getElementById: () => null, querySelector: () => null, querySelectorAll: () => [],
+              addEventListener: () => {{}},
+            }};
+            {REQUIRE_LAUNCH_ALL}
+            (async () => {{
+              const L = window.HX.launch;
+              L.setSceneFollowConfig(0, {{ enabled: true, bars: 1, actionA: 'next', chanceA: 100 }});
+
+              /* 1) Engine mode: Scene 0 playing on 23271 & 130; per-track BTA on 23271 keeps Scene Follow alive */
+              L.onSceneLaunched(0, {{ beat: 0 }});
+              propCalls.length = 0;
+              tracks['23271'].playingSlot = -1;
+              tracks['23271'].slots[0].state = 'stopped';
+              window.HX.cues.overridden.delete('23271');
+              window.HX.emit('back-to-arrangement', {{ rolling: true, demo: false, trackId: '23271' }});
+              await new Promise((r) => setTimeout(r, 10));
+              const activeAfterFirstTrackBta = L.getActiveSceneFollow();
+              const restored23271 = propCalls.some((c) => c.track_id === '23271' && c.slot === 0 && c.follow_action === 'again');
+              const restored130Early = propCalls.some((c) => c.track_id === '130' && c.slot === 0 && c.follow_action === 'next');
+              /* Scene Follow still fires onto Scene 1 while track 130 plays Scene 0 */
+              L.tickSceneFollow(4.1);
+              const firedAfterSingleBta = launchedScenes.slice();
+
+              /* 2) Engine mode: only track 130 playing Scene 0 (track 312 plays Scene 2, a DIFFERENT scene);
+                    per-track BTA on 130 leaves NO track playing Scene 0 -> cancels Scene Follow */
+              tracks['130'].playingSlot = 0;
+              tracks['130'].slots[0].state = 'running';
+              tracks['130'].slots[0].followAction = 'next';
+              L.onSceneLaunched(0, {{ beat: 4 }});
+              propCalls.length = 0;
+              tracks['130'].playingSlot = -1;
+              tracks['130'].slots[0].state = 'stopped';
+              window.HX.cues.overridden.delete('130');
+              window.HX.emit('back-to-arrangement', {{ rolling: true, demo: false, trackId: '130' }});
+              await new Promise((r) => setTimeout(r, 10));
+              const activeAfterLastSceneTrackBta = L.getActiveSceneFollow();
+              const restored130OnCancel = propCalls.some((c) => c.track_id === '130' && c.slot === 0 && c.follow_action === 'next');
+
+              /* 3) Global BTA (no trackId) always cancels Scene Follow even while tracks are playing */
+              tracks['130'].playingSlot = 0;
+              tracks['130'].slots[0].state = 'running';
+              L.onSceneLaunched(0, {{ beat: 8 }});
+              window.HX.emit('back-to-arrangement', {{ rolling: true, demo: false }});
+              const activeAfterGlobalBta = L.getActiveSceneFollow();
+
+              /* 4) Demo mode: 2 tracks launched on Scene 0; BTA emits BEFORE S.launched[tid] is deleted (matching cues.js:1650) */
+              engineAvailable = false;
+              S.launched = {{ '23271': {{ scene: 0, startBeat: 0, len: 4 }}, '130': {{ scene: 0, startBeat: 0, len: 4 }} }};
+              L.onSceneLaunched(0, {{ beat: 0 }});
+              window.HX.emit('back-to-arrangement', {{ rolling: true, demo: true, trackId: '23271' }});
+              delete S.launched['23271'];
+              const demoActiveAfterFirstBta = L.getActiveSceneFollow();
+              window.HX.emit('back-to-arrangement', {{ rolling: true, demo: true, trackId: '130' }});
+              delete S.launched['130'];
+              const demoActiveAfterLastBta = L.getActiveSceneFollow();
+
+              console.log(JSON.stringify({{
+                activeAfterFirstTrackBta: activeAfterFirstTrackBta ? activeAfterFirstTrackBta.sceneIdx : null,
+                restored23271,
+                restored130Early,
+                firedAfterSingleBta,
+                activeAfterLastSceneTrackBta,
+                restored130OnCancel,
+                activeAfterGlobalBta,
+                demoActiveAfterFirstBta: demoActiveAfterFirstBta ? demoActiveAfterFirstBta.sceneIdx : null,
+                demoActiveAfterLastBta,
+              }}));
+            }})();
+            """
+        )
+        self.assertEqual(out["activeAfterFirstTrackBta"], 0, "Per-track BTA must keep Scene Follow active while track 130 still plays Scene 0")
+        self.assertTrue(out["restored23271"], "Per-track BTA must restore suppressed clip follow action for returned track")
+        self.assertFalse(out["restored130Early"], "Per-track BTA must NOT restore suppressed clip follow action for still-playing track")
+        self.assertEqual(out["firedAfterSingleBta"], [1], "Scene Follow chain must still fire to Scene 1")
+        self.assertIsNone(out["activeAfterLastSceneTrackBta"], "Cancelling the last track playing Scene 0 must cancel Scene Follow even if another track plays Scene 2")
+        self.assertTrue(out["restored130OnCancel"])
+        self.assertIsNone(out["activeAfterGlobalBta"])
+        self.assertEqual(out["demoActiveAfterFirstBta"], 0)
+        self.assertIsNone(out["demoActiveAfterLastBta"])
 
 
 if __name__ == "__main__":

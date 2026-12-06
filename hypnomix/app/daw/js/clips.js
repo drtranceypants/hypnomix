@@ -32,89 +32,78 @@
   let sceneOpBusy = false;
   let activeSlotDrag = null;
   let engineCannotCancelSwitch = false;
+  const CUE_EDIT_TIMEOUT_MS = 10000;
+  HX.CUE_EDIT_TIMEOUT_MS = CUE_EDIT_TIMEOUT_MS;
   let cueEditQueue = Promise.resolve();
   let gridEditGen = 0;
   let gridEditInFlight = 0;
-  function synthesizeLocalCueList(rawRes) {
-    const c = HX.cues;
-    const trks = (c && c.tracks) || {};
-    const outTracks = [];
-    const rawMap = {};
-    if (rawRes && Array.isArray(rawRes.tracks)) {
-      for (let i = 0; i < rawRes.tracks.length; i++) {
-        const rt = rawRes.tracks[i];
-        if (rt && rt.trackId != null) rawMap[String(rt.trackId)] = rt;
-      }
-    }
-    for (const tid in trks) {
-      const tr = trks[tid];
-      if (!tr) continue;
-      const rt = rawMap[String(tid)];
-      const slotList = [];
-      const sls = tr.slots || {};
-      for (const rk in sls) {
-        const s = sls[rk];
-        if (s && !s.empty) slotList.push(Object.assign({}, s, { slot: +rk }));
-      }
-      outTracks.push({
-        trackId: tr.trackId != null ? tr.trackId : tid,
-        name: tr.name != null ? tr.name : (rt && rt.name) || '',
-        dataType: tr.dataType != null ? tr.dataType : (rt && rt.dataType) || 'audio',
-        playingSlot: typeof tr.playingSlot === 'number' ? tr.playingSlot : -1,
-        slots: slotList,
-      });
-    }
-    const synth = Object.assign({}, rawRes && typeof rawRes === 'object' ? rawRes : {}, {
-      rolling: rawRes && rawRes.rolling != null ? !!rawRes.rolling : !!(c && c.rolling),
-      sample: rawRes && typeof rawRes.sample === 'number' ? rawRes.sample : ((c && c.sample) || 0),
-      sampleRate: (rawRes && rawRes.sampleRate) || (c && c.sr) || (S.session && S.session.sampleRate) || 48000,
-      scenes: Math.max(8, (c && c.rows) || 8, (rawRes && rawRes.scenes) || 8),
-      tracks: outTracks,
-    });
-    try { Object.defineProperty(synth, '_hxStaleCueList', { value: true, enumerable: false }); } catch (_) {}
-    return synth;
-  }
-  function wrapCueListPollGuard() {
-    if (HX.mcp && typeof HX.mcp.call === 'function' && !HX.mcp.call._hxGridPollGuarded) {
-      const origCall = HX.mcp.call;
-      const guardedCall = async function (name, args, opts) {
-        if (name === 'cue_list' && !(opts && opts._allowDuringGridEdit)) {
-          const startGen = gridEditGen;
-          const res = await origCall.apply(this, arguments);
-          if (gridEditInFlight > 0 || startGen !== gridEditGen) {
-            return synthesizeLocalCueList(res);
-          }
-          return res;
-        }
-        return origCall.apply(this, arguments);
-      };
-      guardedCall._hxGridPollGuarded = true;
-      HX.mcp.call = guardedCall;
-    }
-    if (HX.cues && typeof HX.cues.apply === 'function' && !HX.cues.apply._hxGridPollGuarded) {
-      const origApply = HX.cues.apply;
-      const guardedApply = function (r) {
-        if (gridEditInFlight > 0 || (r && r._hxStaleCueList)) return;
-        return origApply.apply(this, arguments);
-      };
-      guardedApply._hxGridPollGuarded = true;
-      HX.cues.apply = guardedApply;
-    }
-  }
-  HX.bumpGridEditGen = () => { wrapCueListPollGuard(); return ++gridEditGen; };
+  let nextCueEditId = 0;
+  HX.bumpGridEditGen = () => ++gridEditGen;
   HX.getGridEditGen = () => gridEditGen;
-  wrapCueListPollGuard();
+  HX.gridEditActive = () => ({ gen: gridEditGen, inFlight: gridEditInFlight });
+  function makeEditTimedOutError() {
+    const e = new Error('Cue edit timed out');
+    e._hxEditTimedOut = true;
+    return e;
+  }
+  function assertEditAlive(tok) {
+    if (tok && tok.timedOut) throw makeEditTimedOutError();
+  }
+  function resyncGridFromCueList(capMs) {
+    if (!(HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function') || (HX.mcp.has && !HX.mcp.has('cue_list'))) {
+      if (HX.cues && typeof HX.cues.kick === 'function') HX.cues.kick();
+      return Promise.resolve(null);
+    }
+    const syncGen = gridEditGen;
+    const p = HX.mcp.call('cue_list', {}, { quiet: true }).then((res) => {
+      if (res && gridEditInFlight === 0 && syncGen === gridEditGen) {
+        if (HX.cues && typeof HX.cues.apply === 'function') HX.cues.apply(res);
+        if (typeof render === 'function' && root) render();
+      }
+      if (HX.cues && typeof HX.cues.kick === 'function') HX.cues.kick();
+      return res;
+    }).catch(() => {
+      if (HX.cues && typeof HX.cues.kick === 'function') HX.cues.kick();
+      return null;
+    });
+    const waitCap = Math.max(50, Math.min(2000, Number(capMs) || 2000));
+    return Promise.race([p, new Promise((r) => setTimeout(() => r(null), waitCap))]);
+  }
   function enqueueCueEdit(fn) {
-    wrapCueListPollGuard();
     gridEditGen++;
     const run = async () => {
+      const tok = { id: ++nextCueEditId, timedOut: false };
+      const timeoutMs = (typeof HX._cueEditTimeoutMs === 'number' && HX._cueEditTimeoutMs > 0)
+        ? HX._cueEditTimeoutMs : CUE_EDIT_TIMEOUT_MS;
       gridEditInFlight++;
       gridEditGen++;
-      try {
-        return await fn();
-      } finally {
+      let released = false;
+      const release = () => {
+        if (released) return;
+        released = true;
         gridEditInFlight = Math.max(0, gridEditInFlight - 1);
         gridEditGen++;
+      };
+      let timer = null;
+      const workP = Promise.resolve().then(() => fn(tok));
+      /* Swallow late rejection if fn throws _hxEditTimedOut after watchdog already settled */
+      workP.catch(() => {});
+      const timeoutP = new Promise((resolve) => {
+        timer = setTimeout(async () => {
+          tok.timedOut = true;
+          release();
+          sceneOpBusy = false;
+          if (HX.launch && typeof HX.launch._setSceneOpBusy === 'function') HX.launch._setSceneOpBusy(false);
+          if (HX.toast) HX.toast("Couldn't finish that edit — the engine didn't answer", 4000);
+          await resyncGridFromCueList(Math.min(timeoutMs, 2000));
+          resolve(false);
+        }, timeoutMs);
+      });
+      try {
+        return await Promise.race([workP, timeoutP]);
+      } finally {
+        if (timer) { clearTimeout(timer); timer = null; }
+        release();
       }
     };
     const p = cueEditQueue.then(run, run);
@@ -128,8 +117,8 @@
       ops: [],
       source: 'you',
       t: Date.now(),
-      undo: () => enqueueCueEdit(undoFn),
-      redo: () => enqueueCueEdit(redoFn),
+      undo: () => enqueueCueEdit((tok) => undoFn(tok)),
+      redo: () => enqueueCueEdit((tok) => redoFn(tok)),
     });
     S.future = [];
     if (HX.emit) HX.emit('history');
@@ -265,7 +254,8 @@
     }
     if (dirty) saveGridState();
   }
-  async function applyEmptyStopButton(tid, n, noStop) {
+  async function applyEmptyStopButton(tid, n, noStop, tok) {
+    assertEditAlive(tok);
     const key = tid + ':' + n;
     if (noStop) noStopSlots.add(key);
     else noStopSlots.delete(key);
@@ -279,6 +269,7 @@
     }
     if (engine && HX.mcp && HX.mcp.has && HX.mcp.has('cue_set_props')) {
       try { await HX.mcp.call('cue_set_props', { track_id: tid, slot: n, cue_isolated: !!noStop }); } catch (_) {}
+      assertEditAlive(tok);
     }
     render();
     return true;
@@ -288,11 +279,12 @@
     const prev = noStopSlots.has(key);
     const next = !!noStop;
     if (prev === next) return false;
-    await enqueueCueEdit(() => applyEmptyStopButton(tid, n, next));
+    const ok = await enqueueCueEdit((tok) => applyEmptyStopButton(tid, n, next, tok));
+    if (ok === false) return false;
     if (!(opts && opts.noUndo)) {
       const t = HX.track ? HX.track(tid) : null;
       const lbl = (next ? 'Remove' : 'Add') + ' Stop Button (' + (t ? t.name : tid) + ' · Slot ' + (n + 1) + ')';
-      pushGridUndo(lbl, () => applyEmptyStopButton(tid, n, prev), () => applyEmptyStopButton(tid, n, next));
+      pushGridUndo(lbl, (tok) => applyEmptyStopButton(tid, n, prev, tok), (tok) => applyEmptyStopButton(tid, n, next, tok));
     }
     return true;
   }
@@ -682,26 +674,33 @@
     if (sl) { sl.state = 'stopped'; sl.queued = false; }
     return true;
   }
-  async function applySlotSpec(tid, slot, spec) {
+  async function applySlotSpec(tid, slot, spec, tok) {
+    assertEditAlive(tok);
     await stopSlotIfLive(tid, slot);
+    assertEditAlive(tok);
     await HX.cueSetClip(tid, slot, spec);
+    assertEditAlive(tok);
     if (!spec.clear && spec.jumpProps && HX.mcp && HX.mcp.has && HX.mcp.has('cue_set_props')) {
       await HX.mcp.call('cue_set_props', Object.assign({ track_id: tid, slot }, spec.jumpProps));
+      assertEditAlive(tok);
     }
   }
-  async function runSlotBatch(jobs) {
+  async function runSlotBatch(jobs, tok) {
     if (!jobs.length) return;
     /* Strict FIFO serialization: never issue parallel cue_set_clip calls to the engine */
     for (let i = 0; i < jobs.length; i++) {
+      assertEditAlive(tok);
       const j = jobs[i];
-      try { await applySlotSpec(j.tid, j.slot, j.src); } catch (_) {}
+      try { await applySlotSpec(j.tid, j.slot, j.src, tok); } catch (e) { if (e && e._hxEditTimedOut) throw e; }
+      assertEditAlive(tok);
     }
   }
-  async function remapAllJumpTargets(rowMapFn, skipKeysSet) {
+  async function remapAllJumpTargets(rowMapFn, skipKeysSet, tok) {
     const trks = (C() && C().tracks) || {};
     for (const tid in trks) {
       const slots = (trks[tid] && trks[tid].slots) || {};
       for (const rk in slots) {
+        assertEditAlive(tok);
         const row = +rk;
         const s = slots[rk];
         if (!s || s.empty) continue;
@@ -727,6 +726,7 @@
         }
         if (HX.mcp && HX.mcp.has && HX.mcp.has('cue_set_props')) {
           try { await HX.mcp.call('cue_set_props', Object.assign({ track_id: tid, slot: row }, jp)); } catch (_) {}
+          assertEditAlive(tok);
         }
       }
     }
@@ -783,8 +783,9 @@
     if (!s || s.empty) return '';
     return JSON.stringify([s.regionId || '', s.file || '', s.name || '', prop(s, 'followAction', 'follow_action', ''), prop(s, 'jumpTargets', 'jump_targets', []), prop(s, 'followAction2', 'follow_action2', ''), prop(s, 'jumpTargets2', 'jump_targets2', []), prop(s, 'launchStyle', 'launch_style', ''), prop(s, 'quantize', 'quantize', ''), prop(s, 'gainDb', 'gain_db', 0), prop(s, 'cueIsolated', 'cue_isolated', false)]);
   }
-  async function restoreEngineGridSnapshot(snap, rowMapFn) {
+  async function restoreEngineGridSnapshot(snap, rowMapFn, tok) {
     if (!snap) return;
+    assertEditAlive(tok);
     /* Restore cueSources, launchMaps, and local slot sets BEFORE computing slotSourceSpec so
        effectiveSlotForSnapshot and sourceRegionId resolution read the target snapshot's state (R6-4). */
     HX.cueSources = Object.assign({}, snap.cueSources || {});
@@ -818,7 +819,8 @@
         }
       }
     }
-    await runSlotBatch(jobs);
+    await runSlotBatch(jobs, tok);
+    assertEditAlive(tok);
     /* Synchronously re-assert deterministic local post-restore slots so no interleaved poll can drift UI cache */
     for (let i = 0; i < expectedSlots.length; i++) {
       const e = expectedSlots[i];
@@ -830,7 +832,8 @@
     else delete S.sceneBeats;
     minEngineRows = snap.minEngineRows || 0;
     if (C()) C().rows = snap.rows || 8;
-    await persistSceneNamesRange(0, Math.min(15, Math.max(engineRowsCount() - 1, Object.keys(sceneNames).reduce((a, b) => Math.max(a, +b), 0))));
+    await persistSceneNamesRange(0, Math.min(15, Math.max(engineRowsCount() - 1, Object.keys(sceneNames).reduce((a, b) => Math.max(a, +b), 0))), tok);
+    assertEditAlive(tok);
     saveGridState();
     if (C() && C().kick) C().kick();
     render();
@@ -885,11 +888,13 @@
     }
     return last;
   }
-  async function persistSceneNamesRange(lo, hi) {
+  async function persistSceneNamesRange(lo, hi, tok) {
     if (!(HX.mcp && HX.mcp.has && HX.mcp.has('scene/rename'))) return;
     for (let i = lo; i <= hi; i++) {
+      assertEditAlive(tok);
       const nm = sceneNames[i] || ('Scene ' + (i + 1));
       try { await HX.mcp.call('scene/rename', { index: i, name: nm }); } catch (_) {}
+      assertEditAlive(tok);
     }
   }
   function isAutoSceneName(nm) { return !nm || /^Scene\s+\d+$/i.test(String(nm).trim()); }
@@ -937,7 +942,7 @@
       return true;
     }
     if (HX.editBlocked && HX.editBlocked()) { HX.toast && HX.toast(HX.editBlocked(), 3600); return false; }
-    return enqueueCueEdit(async () => {
+    return enqueueCueEdit(async (tok) => {
       const src = C().slot(srcTid, srcRow);
       const spec = slotSourceSpec(src, null, srcTid, srcRow);
       if (!spec) { HX.toast && HX.toast('Cannot move this clip slot (missing source region/file)', 3200); return false; }
@@ -955,23 +960,29 @@
       try {
         /* 1. Stop destination first if it is currently playing or queued (prevents engine 0.5.0 deadlock/timeout) */
         await stopSlotIfLive(dstTid, dstRow);
+        assertEditAlive(tok);
         /* 2. If moving a playing clip, stop source before modifying its trigger */
         if (!copy) srcWasPlaying = await stopSlotIfLive(srcTid, srcRow);
+        assertEditAlive(tok);
         /* 3. Set destination clip + jump properties */
         let dstWritten = false;
         try {
-          await applySlotSpec(dstTid, dstRow, spec);
+          await applySlotSpec(dstTid, dstRow, spec, tok);
           dstWritten = true;
         } catch (setErr) {
+          if (setErr && setErr._hxEditTimedOut) throw setErr;
+          assertEditAlive(tok);
           /* Verify via fresh cue_list whether destination actually accepted the clip before giving up */
           try {
-            const check = await HX.mcp.call('cue_list', {}, { quiet: true, _allowDuringGridEdit: true });
+            const check = await HX.mcp.call('cue_list', {}, { quiet: true });
+            assertEditAlive(tok);
             const cTr = check && Array.isArray(check.tracks) && check.tracks.find((x) => x && x.trackId === dstTid);
             const cSl = cTr && Array.isArray(cTr.slots) && cTr.slots.find((x) => x && x.slot === dstRow && !x.empty);
             if (cSl && (cSl.name === srcClone.name || cSl.regionId === srcClone.regionId)) dstWritten = true;
-          } catch (_) {}
+          } catch (chkErr) { if (chkErr && chkErr._hxEditTimedOut) throw chkErr; }
           if (!dstWritten) throw setErr;
         }
+        assertEditAlive(tok);
         localSetEngineSlot(dstTid, dstRow, srcClone);
         noStopSlots.delete(dstKey);
         if (prevDeactSrc) deactivatedSlots.add(dstKey);
@@ -980,6 +991,7 @@
         /* 4. If moving, ALWAYS clear source so no duplicate is ever left behind */
         if (!copy) {
           await HX.cueSetClip(srcTid, srcRow, { clear: true });
+          assertEditAlive(tok);
           localSetEngineSlot(srcTid, srcRow, null);
           deactivatedSlots.delete(srcKey);
           if (HX.cueSources) delete HX.cueSources[srcKey];
@@ -987,8 +999,10 @@
         /* 5. Re-launch moved clip if it was playing on the same track */
         if (!copy && srcWasPlaying && srcTid === dstTid && HX.mcp && HX.mcp.has && HX.mcp.has('cue_launch')) {
           try { await HX.mcp.call('cue_launch', { track_id: dstTid, slot: dstRow }); } catch (_) {}
+          assertEditAlive(tok);
         }
         if (HX.launch && typeof HX.launch._onSlotsMoved === 'function') await HX.launch._onSlotsMoved([{ srcTid, srcRow, dstTid, dstRow }], !!copy, moveSnap);
+        assertEditAlive(tok);
         localSetEngineSlot(dstTid, dstRow, srcClone);
         if (!copy) localSetEngineSlot(srcTid, srcRow, null);
         const afterLaunchMaps = HX.launch && typeof HX.launch._captureLaunchMaps === 'function' ? HX.launch._captureLaunchMaps() : null;
@@ -996,7 +1010,8 @@
         if (C() && C().kick) C().kick();
         render();
         const label = (copy ? 'Copy ' : 'Move ') + (srcClone.name || 'clip') + ' to slot ' + (dstRow + 1);
-        pushGridUndo(label, async () => {
+        pushGridUndo(label, async (utok) => {
+          assertEditAlive(utok);
           if (HX.launch && typeof HX.launch._restoreLaunchMaps === 'function') HX.launch._restoreLaunchMaps(beforeLaunchMaps);
           if (!copy) {
             if (prevDeactSrc) deactivatedSlots.add(srcKey); else deactivatedSlots.delete(srcKey);
@@ -1007,15 +1022,17 @@
           if (prevDstMeta) { HX.cueSources = HX.cueSources || {}; HX.cueSources[dstKey] = Object.assign({}, prevDstMeta); }
           else if (HX.cueSources) delete HX.cueSources[dstKey];
           await stopSlotIfLive(dstTid, dstRow);
+          assertEditAlive(utok);
           if (!copy) {
-            await applySlotSpec(srcTid, srcRow, spec);
+            await applySlotSpec(srcTid, srcRow, spec, utok);
             localSetEngineSlot(srcTid, srcRow, srcClone);
           }
           if (dstPrevSpec) {
-            await applySlotSpec(dstTid, dstRow, dstPrevSpec);
+            await applySlotSpec(dstTid, dstRow, dstPrevSpec, utok);
             localSetEngineSlot(dstTid, dstRow, dstPrev);
           } else {
             await HX.cueSetClip(dstTid, dstRow, { clear: true });
+            assertEditAlive(utok);
             localSetEngineSlot(dstTid, dstRow, null);
           }
           if (!copy) localSetEngineSlot(srcTid, srcRow, srcClone);
@@ -1023,7 +1040,8 @@
           saveGridState();
           if (C() && C().kick) C().kick();
           render();
-        }, async () => {
+        }, async (utok) => {
+          assertEditAlive(utok);
           if (HX.launch && typeof HX.launch._restoreLaunchMaps === 'function') HX.launch._restoreLaunchMaps(afterLaunchMaps);
           noStopSlots.delete(dstKey);
           if (prevDeactSrc) deactivatedSlots.add(dstKey); else deactivatedSlots.delete(dstKey);
@@ -1033,11 +1051,14 @@
             if (HX.cueSources) delete HX.cueSources[srcKey];
           }
           await stopSlotIfLive(dstTid, dstRow);
+          assertEditAlive(utok);
           if (!copy) await stopSlotIfLive(srcTid, srcRow);
-          await applySlotSpec(dstTid, dstRow, spec);
+          assertEditAlive(utok);
+          await applySlotSpec(dstTid, dstRow, spec, utok);
           localSetEngineSlot(dstTid, dstRow, srcClone);
           if (!copy) {
             await HX.cueSetClip(srcTid, srcRow, { clear: true });
+            assertEditAlive(utok);
             localSetEngineSlot(srcTid, srcRow, null);
           }
           localSetEngineSlot(dstTid, dstRow, srcClone);
@@ -1049,6 +1070,7 @@
         HX.toast && HX.toast((copy ? 'Copied ' : 'Moved ') + (srcClone.name || 'clip') + ' to slot ' + (dstRow + 1), 2200);
         return true;
       } catch (err) {
+        if (err && err._hxEditTimedOut) return false;
         HX.toast && HX.toast('Slot drag failed: ' + ((err && err.message) || err), 3600);
         return false;
       }
@@ -1157,7 +1179,7 @@
       return true;
     }
     if (HX.editBlocked && HX.editBlocked()) { HX.toast && HX.toast(HX.editBlocked(), 3600); return false; }
-    return enqueueCueEdit(async () => {
+    return enqueueCueEdit(async (tok) => {
       const beforeSnap = captureEngineGridSnapshot();
       const moveSnap = HX.launch && typeof HX.launch._snapshotSlotMoves === 'function' ? HX.launch._snapshotSlotMoves(plan) : null;
       const entries = [];
@@ -1184,13 +1206,16 @@
       try {
         /* 1. Stop any live destination slots (and source slots if moving) first */
         for (let i = 0; i < entries.length; i++) {
+          assertEditAlive(tok);
           await stopSlotIfLive(entries[i].dstTid, entries[i].dstRow);
+          assertEditAlive(tok);
           if (!copy) await stopSlotIfLive(entries[i].srcTid, entries[i].srcRow);
+          assertEditAlive(tok);
         }
         /* 2. Write all destination slots sequentially */
         for (let i = 0; i < entries.length; i++) {
           const e = entries[i];
-          await applySlotSpec(e.dstTid, e.dstRow, e.spec);
+          await applySlotSpec(e.dstTid, e.dstRow, e.spec, tok);
           localSetEngineSlot(e.dstTid, e.dstRow, e.srcClone);
           noStopSlots.delete(e.dstKey);
           if (e.wasDeact) deactivatedSlots.add(e.dstKey); else deactivatedSlots.delete(e.dstKey);
@@ -1201,7 +1226,9 @@
           for (let i = 0; i < entries.length; i++) {
             const e = entries[i];
             if (dstKeySet.has(e.srcKey)) continue;
+            assertEditAlive(tok);
             await HX.cueSetClip(e.srcTid, e.srcRow, { clear: true });
+            assertEditAlive(tok);
             localSetEngineSlot(e.srcTid, e.srcRow, null);
             deactivatedSlots.delete(e.srcKey);
             if (HX.cueSources) delete HX.cueSources[e.srcKey];
@@ -1215,6 +1242,7 @@
           C().rows = Math.min(16, Math.max(C().rows || 8, maxDstRow + 1));
         }
         if (HX.launch && typeof HX.launch._onSlotsMoved === 'function') await HX.launch._onSlotsMoved(plan, !!copy, moveSnap);
+        assertEditAlive(tok);
         /* Re-assert deterministic local post-move state synchronously before capturing afterSnap so a
            racing 150ms cue_list poll cannot re-populate cleared source slots and duplicate them on Redo (R5-3) */
         for (let i = 0; i < entries.length; i++) localSetEngineSlot(entries[i].dstTid, entries[i].dstRow, entries[i].srcClone);
@@ -1226,13 +1254,14 @@
         saveGridState();
         const afterSnap = captureEngineGridSnapshot();
         pushGridUndo((copy ? 'Copy ' : 'Move ') + entries.length + ' clips',
-          () => restoreEngineGridSnapshot(beforeSnap),
-          () => restoreEngineGridSnapshot(afterSnap));
+          (utok) => restoreEngineGridSnapshot(beforeSnap, null, utok),
+          (utok) => restoreEngineGridSnapshot(afterSnap, null, utok));
         if (C() && C().kick) C().kick();
         render();
         HX.toast && HX.toast((copy ? 'Copied ' : 'Moved ') + entries.length + ' clips', 2200);
         return true;
       } catch (err) {
+        if (err && err._hxEditTimedOut) return false;
         HX.toast && HX.toast('Multi-clip drag failed: ' + ((err && err.message) || err), 3600);
         return false;
       }
@@ -1247,7 +1276,8 @@
       localSetEngineSlot(e.tid, e.slot, e.obj || null);
     }
   }
-  async function shiftEngineRowsDown(fromRow, totalRows) {
+  async function shiftEngineRowsDown(fromRow, totalRows, tok) {
+    assertEditAlive(tok);
     const trks = (C() && C().tracks) || {};
     const tids = Object.keys(trks);
     const mapRow = (r) => (r >= fromRow ? (r + 1 < 16 ? r + 1 : -1) : r);
@@ -1300,10 +1330,13 @@
     remapSetRowKeys(deactivatedSlots, mapRow);
     remapSetRowKeys(noStopSlots, mapRow);
     remapSourcesRowKeys(mapRow);
-    await runSlotBatch(jobs);
+    await runSlotBatch(jobs, tok);
+    assertEditAlive(tok);
     applyExpectedLocalSlots(expectedLocal);
-    await remapAllJumpTargets(mapRow, writtenKeys);
-    await persistSceneNamesRange(fromRow, totalRows);
+    await remapAllJumpTargets(mapRow, writtenKeys, tok);
+    assertEditAlive(tok);
+    await persistSceneNamesRange(fromRow, totalRows, tok);
+    assertEditAlive(tok);
     saveGridState();
     return expectedLocal;
   }
@@ -1329,7 +1362,7 @@
     }
     if (sceneOpBusy) return false;
     if (HX.editBlocked && HX.editBlocked()) { HX.toast && HX.toast(HX.editBlocked(), 3600); return false; }
-    return enqueueCueEdit(async () => {
+    return enqueueCueEdit(async (tok) => {
       const curRows = engineRowsCount();
       const lastFilled = engineLastFilledRow();
       const ins = afterIdx != null ? Math.max(0, Math.min(curRows, afterIdx + 1)) : (focusedSceneRow() != null ? Math.min(curRows, focusedSceneRow() + 1) : curRows);
@@ -1347,23 +1380,29 @@
         const mapIns = (r) => (r >= ins ? (r + 1 < 16 ? r + 1 : -1) : r);
         let shiftedExpected = null;
         if (ins <= lastFilled) {
-          shiftedExpected = await shiftEngineRowsDown(ins, lastFilled + 1);
+          shiftedExpected = await shiftEngineRowsDown(ins, lastFilled + 1, tok);
         } else {
-          await remapAllJumpTargets(mapIns, null);
+          await remapAllJumpTargets(mapIns, null, tok);
         }
+        assertEditAlive(tok);
         if (HX.launch && typeof HX.launch._remapSceneRows === 'function') HX.launch._remapSceneRows(mapIns);
         applyExpectedLocalSlots(shiftedExpected);
         const afterSnap = captureEngineGridSnapshot();
         const mapInsUndo = (r) => (r === ins ? -1 : r > ins ? r - 1 : r);
-        pushGridUndo('Insert Scene ' + (ins + 1), () => restoreEngineGridSnapshot(beforeSnap, mapInsUndo), () => restoreEngineGridSnapshot(afterSnap, mapIns));
+        pushGridUndo('Insert Scene ' + (ins + 1), (utok) => restoreEngineGridSnapshot(beforeSnap, mapInsUndo, utok), (utok) => restoreEngineGridSnapshot(afterSnap, mapIns, utok));
         focusKey = 'scene:' + ins;
         if (C() && C().kick) C().kick();
         render();
         HX.toast && HX.toast('Inserted Scene ' + (ins + 1), 2200);
         return true;
+      } catch (err) {
+        if (err && err._hxEditTimedOut) return false;
+        throw err;
       } finally {
-        sceneOpBusy = false;
-        if (HX.launch && typeof HX.launch._setSceneOpBusy === 'function') HX.launch._setSceneOpBusy(false);
+        if (!tok || !tok.timedOut) {
+          sceneOpBusy = false;
+          if (HX.launch && typeof HX.launch._setSceneOpBusy === 'function') HX.launch._setSceneOpBusy(false);
+        }
       }
     });
   };
@@ -1397,7 +1436,7 @@
     }
     if (sceneOpBusy) return false;
     if (HX.editBlocked && HX.editBlocked()) { HX.toast && HX.toast(HX.editBlocked(), 3600); return false; }
-    return enqueueCueEdit(async () => {
+    return enqueueCueEdit(async (tok) => {
       const running = [];
       const trks = (C() && C().tracks) || {};
       for (const tid in trks) {
@@ -1437,7 +1476,8 @@
         minEngineRows = nextRows;
         if (C()) C().rows = nextRows;
         const mapRow = (r) => (r >= ins ? (r + 1 < 16 ? r + 1 : -1) : r);
-        const shiftedExpected = ins <= lastFilled ? await shiftEngineRowsDown(ins, lastFilled + 1) : null;
+        const shiftedExpected = ins <= lastFilled ? await shiftEngineRowsDown(ins, lastFilled + 1, tok) : null;
+        assertEditAlive(tok);
         const capturedExpected = [];
         const jobs = running.map((item) => {
           const mappedObj = cloneSlotObj(item.slotObj, mapRow);
@@ -1446,25 +1486,32 @@
           capturedExpected.push({ tid: item.tid, slot: ins, obj: mappedObj });
           return { tid: item.tid, slot: ins, src: mappedSpec };
         });
-        await runSlotBatch(jobs);
+        await runSlotBatch(jobs, tok);
+        assertEditAlive(tok);
         sceneNames[ins] = 'Captured ' + (ins + 1);
-        await persistSceneNamesRange(ins, ins);
+        await persistSceneNamesRange(ins, ins, tok);
+        assertEditAlive(tok);
         if (HX.launch && typeof HX.launch._remapSceneRows === 'function') HX.launch._remapSceneRows(mapRow);
         applyExpectedLocalSlots(shiftedExpected);
         applyExpectedLocalSlots(capturedExpected);
         saveGridState();
         const afterSnap = captureEngineGridSnapshot();
         const mapCapUndo = (r) => (r === ins ? -1 : r > ins ? r - 1 : r);
-        pushGridUndo('Capture Scene ' + (ins + 1), () => restoreEngineGridSnapshot(beforeSnap, mapCapUndo), () => restoreEngineGridSnapshot(afterSnap, mapRow));
+        pushGridUndo('Capture Scene ' + (ins + 1), (utok) => restoreEngineGridSnapshot(beforeSnap, mapCapUndo, utok), (utok) => restoreEngineGridSnapshot(afterSnap, mapRow, utok));
         focusKey = 'scene:' + ins;
         if (typeof HX.launchScene === 'function') HX.launchScene(ins);
         if (C() && C().kick) C().kick();
         render();
         HX.toast && HX.toast('Captured ' + running.length + ' playing clip' + (running.length === 1 ? '' : 's') + ' into Scene ' + (ins + 1), 2600);
         return true;
+      } catch (err) {
+        if (err && err._hxEditTimedOut) return false;
+        throw err;
       } finally {
-        sceneOpBusy = false;
-        if (HX.launch && typeof HX.launch._setSceneOpBusy === 'function') HX.launch._setSceneOpBusy(false);
+        if (!tok || !tok.timedOut) {
+          sceneOpBusy = false;
+          if (HX.launch && typeof HX.launch._setSceneOpBusy === 'function') HX.launch._setSceneOpBusy(false);
+        }
       }
     });
   };
@@ -1500,7 +1547,7 @@
     }
     if (sceneOpBusy) return false;
     if (HX.editBlocked && HX.editBlocked()) { HX.toast && HX.toast(HX.editBlocked(), 3600); return false; }
-    return enqueueCueEdit(async () => {
+    return enqueueCueEdit(async (tok) => {
       const lastFilled = engineLastFilledRow();
       const curRows = engineRowsCount();
       const dst = idx + 1;
@@ -1531,7 +1578,8 @@
         const nextRows = Math.min(16, Math.max(curRows, dst + 1, lastFilled + (dst <= lastFilled ? 2 : 1)));
         minEngineRows = nextRows;
         if (C()) C().rows = nextRows;
-        const shiftedExpected = dst <= lastFilled ? await shiftEngineRowsDown(dst, lastFilled + 1) : null;
+        const shiftedExpected = dst <= lastFilled ? await shiftEngineRowsDown(dst, lastFilled + 1, tok) : null;
+        assertEditAlive(tok);
         const dupExpected = [];
         const jobs = srcRowSlots.map((item) => {
           localSetEngineSlot(item.tid, dst, item.slotObj);
@@ -1541,25 +1589,32 @@
           return { tid: item.tid, slot: dst, src: item.spec };
         });
         srcNoStopTids.forEach((tid) => noStopSlots.add(tid + ':' + dst));
-        await runSlotBatch(jobs);
+        await runSlotBatch(jobs, tok);
+        assertEditAlive(tok);
         const srcName = sceneNames[idx] || ('Scene ' + (idx + 1));
         sceneNames[dst] = srcName + ' (Copy)';
-        await persistSceneNamesRange(dst, dst);
+        await persistSceneNamesRange(dst, dst, tok);
+        assertEditAlive(tok);
         if (HX.launch && typeof HX.launch._remapSceneRows === 'function') HX.launch._remapSceneRows(mapRow, { from: idx, to: dst });
         applyExpectedLocalSlots(shiftedExpected);
         applyExpectedLocalSlots(dupExpected);
         saveGridState();
         const afterSnap = captureEngineGridSnapshot();
         const mapDupUndo = (r) => (r === dst ? -1 : r > dst ? r - 1 : r);
-        pushGridUndo('Duplicate ' + srcName, () => restoreEngineGridSnapshot(beforeSnap, mapDupUndo), () => restoreEngineGridSnapshot(afterSnap, mapRow));
+        pushGridUndo('Duplicate ' + srcName, (utok) => restoreEngineGridSnapshot(beforeSnap, mapDupUndo, utok), (utok) => restoreEngineGridSnapshot(afterSnap, mapRow, utok));
         focusKey = 'scene:' + dst;
         if (C() && C().kick) C().kick();
         render();
         HX.toast && HX.toast('Duplicated ' + srcName, 2200);
         return true;
+      } catch (err) {
+        if (err && err._hxEditTimedOut) return false;
+        throw err;
       } finally {
-        sceneOpBusy = false;
-        if (HX.launch && typeof HX.launch._setSceneOpBusy === 'function') HX.launch._setSceneOpBusy(false);
+        if (!tok || !tok.timedOut) {
+          sceneOpBusy = false;
+          if (HX.launch && typeof HX.launch._setSceneOpBusy === 'function') HX.launch._setSceneOpBusy(false);
+        }
       }
     });
   };
@@ -1590,7 +1645,7 @@
     }
     if (sceneOpBusy) return false;
     if (HX.editBlocked && HX.editBlocked()) { HX.toast && HX.toast(HX.editBlocked(), 3600); return false; }
-    return enqueueCueEdit(async () => {
+    return enqueueCueEdit(async (tok) => {
       const curRows = engineRowsCount();
       const lastFilled = engineLastFilledRow();
       const hi = Math.max(idx, lastFilled);
@@ -1647,25 +1702,33 @@
         remapSetRowKeys(deactivatedSlots, mapRow);
         remapSetRowKeys(noStopSlots, mapRow);
         remapSourcesRowKeys(mapRow);
-        await runSlotBatch(jobs);
+        await runSlotBatch(jobs, tok);
+        assertEditAlive(tok);
         applyExpectedLocalSlots(expectedLocal);
-        await remapAllJumpTargets(mapRow, writtenKeys);
-        await persistSceneNamesRange(idx, hi);
+        await remapAllJumpTargets(mapRow, writtenKeys, tok);
+        assertEditAlive(tok);
+        await persistSceneNamesRange(idx, hi, tok);
+        assertEditAlive(tok);
         if (HX.launch && typeof HX.launch._remapSceneRows === 'function') HX.launch._remapSceneRows(mapRow);
         applyExpectedLocalSlots(expectedLocal);
         if (minEngineRows > 8) minEngineRows = Math.max(8, curRows - 1);
         saveGridState();
         const afterSnap = captureEngineGridSnapshot();
         const mapDelUndo = (r) => (r >= idx ? (r + 1 < 16 ? r + 1 : -1) : r);
-        pushGridUndo('Delete Scene ' + (idx + 1), () => restoreEngineGridSnapshot(beforeSnap, mapDelUndo), () => restoreEngineGridSnapshot(afterSnap, mapRow));
+        pushGridUndo('Delete Scene ' + (idx + 1), (utok) => restoreEngineGridSnapshot(beforeSnap, mapDelUndo, utok), (utok) => restoreEngineGridSnapshot(afterSnap, mapRow, utok));
         focusKey = 'scene:' + Math.max(0, Math.min(idx, engineRowsCount() - 1));
         if (C() && C().kick) C().kick();
         render();
         HX.toast && HX.toast('Deleted Scene ' + (idx + 1), 2200);
         return true;
+      } catch (err) {
+        if (err && err._hxEditTimedOut) return false;
+        throw err;
       } finally {
-        sceneOpBusy = false;
-        if (HX.launch && typeof HX.launch._setSceneOpBusy === 'function') HX.launch._setSceneOpBusy(false);
+        if (!tok || !tok.timedOut) {
+          sceneOpBusy = false;
+          if (HX.launch && typeof HX.launch._setSceneOpBusy === 'function') HX.launch._setSceneOpBusy(false);
+        }
       }
     });
   };
@@ -1701,7 +1764,7 @@
     if (f < 0 || f >= maxRows || t < 0 || t >= maxRows) return false;
     if (sceneOpBusy) return false;
     if (HX.editBlocked && HX.editBlocked()) { HX.toast && HX.toast(HX.editBlocked(), 3600); return false; }
-    return enqueueCueEdit(async () => {
+    return enqueueCueEdit(async (tok) => {
       sceneOpBusy = true;
       if (HX.launch && typeof HX.launch._setSceneOpBusy === 'function') HX.launch._setSceneOpBusy(true);
       try {
@@ -1759,24 +1822,32 @@
         remapSetRowKeys(deactivatedSlots, mapRow);
         remapSetRowKeys(noStopSlots, mapRow);
         remapSourcesRowKeys(mapRow);
-        await runSlotBatch(jobs);
+        await runSlotBatch(jobs, tok);
+        assertEditAlive(tok);
         applyExpectedLocalSlots(expectedLocal);
-        await remapAllJumpTargets(mapRow, writtenKeys);
-        await persistSceneNamesRange(lo, hi);
+        await remapAllJumpTargets(mapRow, writtenKeys, tok);
+        assertEditAlive(tok);
+        await persistSceneNamesRange(lo, hi, tok);
+        assertEditAlive(tok);
         if (HX.launch && typeof HX.launch._remapSceneRows === 'function') HX.launch._remapSceneRows(mapRow);
         applyExpectedLocalSlots(expectedLocal);
         saveGridState();
         const afterSnap = captureEngineGridSnapshot();
         const mapReoUndo = (r) => (r === t ? f : (t < f && r > t && r <= f) ? r - 1 : (f < t && r >= f && r < t) ? r + 1 : r);
-        pushGridUndo('Reorder Scene ' + (f + 1) + ' → ' + (t + 1), () => restoreEngineGridSnapshot(beforeSnap, mapReoUndo), () => restoreEngineGridSnapshot(afterSnap, mapRow));
+        pushGridUndo('Reorder Scene ' + (f + 1) + ' → ' + (t + 1), (utok) => restoreEngineGridSnapshot(beforeSnap, mapReoUndo, utok), (utok) => restoreEngineGridSnapshot(afterSnap, mapRow, utok));
         focusKey = 'scene:' + t;
         if (C() && C().kick) C().kick();
         render();
         HX.toast && HX.toast('Moved scene to row ' + (t + 1), 1800);
         return true;
+      } catch (err) {
+        if (err && err._hxEditTimedOut) return false;
+        throw err;
       } finally {
-        sceneOpBusy = false;
-        if (HX.launch && typeof HX.launch._setSceneOpBusy === 'function') HX.launch._setSceneOpBusy(false);
+        if (!tok || !tok.timedOut) {
+          sceneOpBusy = false;
+          if (HX.launch && typeof HX.launch._setSceneOpBusy === 'function') HX.launch._setSceneOpBusy(false);
+        }
       }
     });
   };
@@ -1831,12 +1902,13 @@
       HX.toast && HX.toast(cancelled ? ('Cancelled queued launch of ' + sName) : (sName + ' is not queued'), 2200);
       return cancelled > 0;
     }
-    return enqueueCueEdit(async () => {
+    return enqueueCueEdit(async (tok) => {
       const hasSceneCancel = !!(HX.mcp && HX.mcp.has && HX.mcp.has('scene_cancel'));
       const hasCueCancel = !!(HX.mcp && HX.mcp.has && HX.mcp.has('cue_cancel'));
       const waitStopTrackIds = new Set();
       if (hasSceneCancel) {
         try { await HX.mcp.call('scene_cancel', { scene: idx }); } catch (_) {}
+        assertEditAlive(tok);
       } else {
         const trks = (C() && C().tracks) || {};
         const targets = [];
@@ -1859,6 +1931,7 @@
           return false;
         }
         for (let i = 0; i < targets.length; i++) {
+          assertEditAlive(tok);
           const item = targets[i];
           if (hasCueCancel) {
             try { await HX.mcp.call('cue_cancel', { track_id: item.tid, slot: item.kind === 'stop' ? item.playingSlot : idx }); } catch (_) {}
@@ -1871,6 +1944,7 @@
           } else if (!item.otherRunning && HX.mcp && HX.mcp.has && HX.mcp.has('cue_stop')) {
             try { await HX.mcp.call('cue_stop', { track_id: item.tid, now: true }); } catch (_) {}
           }
+          assertEditAlive(tok);
         }
       }
       /* Verify via fresh cue_list read-back — NEVER toast "Cancelled" unless engine confirms zero slots remain queued or waiting_to_stop */
@@ -1878,7 +1952,8 @@
       let verifiedByEngine = false;
       if (HX.mcp && HX.mcp.has && HX.mcp.has('cue_list')) {
         try {
-          const fresh = await HX.mcp.call('cue_list', {}, { quiet: true, _allowDuringGridEdit: true });
+          const fresh = await HX.mcp.call('cue_list', {}, { quiet: true });
+          assertEditAlive(tok);
           if (fresh && Array.isArray(fresh.tracks)) {
             verifiedByEngine = true;
             for (let ti = 0; ti < fresh.tracks.length; ti++) {
@@ -1893,8 +1968,9 @@
               }
             }
           }
-        } catch (_) {}
+        } catch (err) { if (err && err._hxEditTimedOut) return false; }
       }
+      assertEditAlive(tok);
       if (C() && C().kick) C().kick();
       if (verifiedByEngine && stillQueued > 0) {
         if (!hasSceneCancel && !hasCueCancel) engineCannotCancelSwitch = true;
@@ -1918,8 +1994,9 @@
       return true;
     });
   };
-  async function applyDeactivateKeys(keys, nextDeact) {
+  async function applyDeactivateKeys(keys, nextDeact, tok) {
     for (let ki = 0; ki < keys.length; ki++) {
+      assertEditAlive(tok);
       const k = keys[ki];
       const i = k.lastIndexOf(':');
       const tid = k.slice(0, i), row = +k.slice(i + 1);
@@ -1930,7 +2007,9 @@
         const s = C().slot(tid, row);
         if (s && !s.empty) {
           if (HX.cueSetProps) await HX.cueSetProps(tid, row, { cue_isolated: nextDeact });
+          assertEditAlive(tok);
           if (nextDeact && isSlotPlayingState(s.state) && HX.stopTrackClip) await HX.stopTrackClip(tid);
+          assertEditAlive(tok);
         }
       } else {
         const allTracks = (S.session && S.session.tracks) || [];
@@ -1940,6 +2019,7 @@
         if (nextDeact && S.launched && S.launched[tid] && S.launched[tid].scene === row && HX.stopTrackClip) HX.stopTrackClip(tid);
       }
     }
+    assertEditAlive(tok);
     saveGridState();
     syncLaunch();
   }
@@ -1971,12 +2051,13 @@
     const prevStates = keys.map((k) => ({ k, was: deactivatedSlots.has(k) }));
     const allDeact = keys.every((k) => deactivatedSlots.has(k));
     const nextDeact = !allDeact;
-    await enqueueCueEdit(() => applyDeactivateKeys(keys, nextDeact));
+    const ok = await enqueueCueEdit((tok) => applyDeactivateKeys(keys, nextDeact, tok));
+    if (ok === false) return false;
     pushGridUndo((nextDeact ? 'Deactivate ' : 'Activate ') + keys.length + ' clip' + (keys.length === 1 ? '' : 's'),
-      async () => {
-        for (const it of prevStates) await applyDeactivateKeys([it.k], it.was);
+      async (tok) => {
+        for (const it of prevStates) await applyDeactivateKeys([it.k], it.was, tok);
       },
-      () => applyDeactivateKeys(keys, nextDeact));
+      (tok) => applyDeactivateKeys(keys, nextDeact, tok));
     HX.toast && HX.toast((nextDeact ? 'Deactivated ' : 'Activated ') + keys.length + ' clip' + (keys.length === 1 ? '' : 's'), 2000);
     return true;
   };
@@ -2025,7 +2106,6 @@
   }
 
   HX.mountSession = function () {
-    wrapCueListPollGuard();
     wrapCueSetClipSourceTracker();
     loadGridState();
     root = HX.$('#viewSession');
