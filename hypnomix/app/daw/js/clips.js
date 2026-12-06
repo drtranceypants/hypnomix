@@ -221,18 +221,20 @@
       const v = HX.settings.get('record_warp_launch', 'select_next_scene_on_launch', undefined);
       if (typeof v === 'boolean') return v;
     }
-    return !!(HX.prefs && typeof HX.prefs.get === 'function' && HX.prefs.get('selectNextSceneOnLaunch', false));
+    if (HX.prefs && typeof HX.prefs.get === 'function') {
+      const p = HX.prefs.get('selectNextSceneOnLaunch', undefined);
+      if (typeof p === 'boolean') return p;
+    }
+    return true;
   };
   HX.getSelectNextSceneOnLaunch = selectNextSceneOnLaunch;
   HX.setSelectNextSceneOnLaunch = function (on) {
     const v = !!on;
     if (HX.prefs && typeof HX.prefs.set === 'function') HX.prefs.set('selectNextSceneOnLaunch', v);
-    if (HX.settings && typeof HX.settings.set === 'function') {
-      try { HX.settings.set('record_warp_launch', 'select_next_scene_on_launch', v); } catch (_) {}
-    }
     return v;
   };
-  let selectedSceneIdx = null;
+  let selectedSceneIdx = (S.ui && Number.isInteger(S.ui.selectedScene)) ? S.ui.selectedScene : 0;
+  let syncingSelectedScene = false;
   function sceneNameForIndex(n) {
     const idx = Number(n);
     if (!Number.isInteger(idx) || idx < 0) return '';
@@ -248,11 +250,12 @@
     if (!maxR) return null;
     const next = Math.max(0, Math.min(maxR - 1, Number(idx) || 0));
     selectedSceneIdx = next;
+    if (S.ui) S.ui.selectedScene = next;
     Object.keys(sceneEls).forEach((k) => {
       if (sceneEls[k]) sceneEls[k].classList.toggle('sel', Number(k) === next);
     });
     const key = 'scene:' + next;
-    if (navEls[key]) {
+    if (!(opts && opts.fromEvent) && navEls[key]) {
       const hadGridFocus = !!(grid && typeof document !== 'undefined' && document.activeElement && grid.contains(document.activeElement));
       focusKey = key;
       rove();
@@ -260,10 +263,24 @@
         try { navEls[key].focus({ preventScroll: true }); } catch (_) {}
       }
     }
+    if (!syncingSelectedScene && !(opts && opts.fromEvent) && HX.launch && typeof HX.launch.setSelectedScene === 'function') {
+      const curL = typeof HX.launch.getSelectedScene === 'function' ? HX.launch.getSelectedScene() : null;
+      if (curL !== next) {
+        syncingSelectedScene = true;
+        try { HX.launch.setSelectedScene(next); } finally { syncingSelectedScene = false; }
+      }
+    }
     return next;
   }
   HX.getSelectedScene = () => selectedSceneIdx;
   HX.selectSceneRow = selectSceneRow;
+  if (HX.on) {
+    HX.on('selected-scene', (idx) => {
+      if (syncingSelectedScene) return;
+      if (!Number.isFinite(Number(idx))) return;
+      selectSceneRow(Number(idx), { fromEvent: true });
+    });
+  }
   const makeBatch = (parent) => (typeof document !== 'undefined' && typeof document.createDocumentFragment === 'function' && typeof Node !== 'undefined' ? document.createDocumentFragment() : parent);
   const flushBatch = (parent, batch) => { if (batch && batch !== parent) parent.append(batch); };
 
@@ -1854,6 +1871,24 @@
     grid.setAttribute('aria-label', 'Clip slots: arrow keys move, Enter or Space launches, Delete clears');
     grid.addEventListener('keydown', slotKey);
     grid.addEventListener('focusin', (e) => { const el = e.target.closest && e.target.closest('.cell-k'); if (el && el.dataset.key) { focusKey = el.dataset.key; rove(); } });
+    if (typeof MutationObserver === 'function') {
+      try {
+        const gridBtnObs = new MutationObserver((muts) => {
+          for (let i = 0; i < muts.length; i++) {
+            const added = muts[i].addedNodes;
+            if (!added || !added.length) continue;
+            for (let j = 0; j < added.length; j++) {
+              const nd = added[j];
+              if (!nd || !nd.parentNode) continue;
+              if (String(nd.tagName || '').toUpperCase() === 'BUTTON' && nd.parentNode.classList && nd.parentNode.classList.contains('cell-k')) {
+                if (nd.tabIndex !== -1) { nd.tabIndex = -1; if (nd.setAttribute) nd.setAttribute('tabindex', '-1'); }
+              }
+            }
+          }
+        });
+        gridBtnObs.observe(grid, { childList: true, subtree: true });
+      } catch (_) {}
+    }
     qbarEl = HX.launch && HX.launch.mountGlobalBar ? HX.launch.mountGlobalBar() : null;
     const MIN_SES_COL_W = 64;
     const savedColW = HX.prefs ? HX.prefs.get('sesColW', null) : null;
@@ -2828,9 +2863,10 @@
             const viaFollow = Boolean((opts && opts.viaFollow) || (HX.autoSwitch && HX.autoSwitch._internal));
             if (HX.emit) HX.emit('scene-launched', { scene: sceneIdx, quantize, viaFollow });
             if (HX.autoSwitch) HX.autoSwitch.onLaunch(sceneIdx);
-            if (selectNextSceneOnLaunch() && !viaFollow) {
-              const maxR = totalSceneRows();
-              if (maxR > 0) selectSceneRow(Math.min(sceneIdx + 1, maxR - 1));
+            const maxR = totalSceneRows();
+            if (maxR > 0) {
+              if (selectNextSceneOnLaunch() && !viaFollow) selectSceneRow(Math.min(sceneIdx + 1, maxR - 1));
+              else selectSceneRow(sceneIdx);
             }
           } else if (HX.autoSwitch) {
             HX.autoSwitch.stop();
@@ -3714,7 +3750,7 @@
     return m + ':' + (r < 10 ? '0' : '') + r;
   }
   function isSlotPlayingState(st) {
-    return st === 'running' || st === 'waiting_to_stop' || st === 'waiting_to_switch' || st === 'stopping';
+    return st === 'running' || st === 'waiting_to_stop' || st === 'waiting_to_switch' || st === 'stopping' || st === 'waiting_for_retrigger';
   }
   function isSlotQueuedState(s) {
     const st = s && s.state;
@@ -3901,11 +3937,29 @@
     el.tabIndex = -1;
     (cells[row] || (cells[row] = []))[col] = el;
   }
+  /* Keep inner helper buttons (launch triangle, clear x, scene-fa-btn, cue-rec-btn) out of Tab order
+     so the grid body preserves strictly one roving Tab stop (R2-6). */
+  function keepInnerButtonsOutOfTabOrder(cellEl) {
+    if (!cellEl) return;
+    const kids = cellEl.children || cellEl.kids;
+    if (!kids) return;
+    for (let i = 0; i < kids.length; i++) {
+      const ch = kids[i];
+      if (!ch) continue;
+      if (String(ch.tagName || ch.tag || '').toUpperCase() === 'BUTTON' && ch.tabIndex !== -1) {
+        ch.tabIndex = -1;
+        if (ch.setAttribute) ch.setAttribute('tabindex', '-1');
+      }
+    }
+  }
   /* one slot holds the Tab stop: the one last focused, else the first */
   function rove() {
     let keep = focusKey && navEls[focusKey];
     if (!keep) { keep = cells[0] && cells[0][0]; focusKey = keep ? keep.dataset.key : null; }
-    for (const k in navEls) navEls[k].tabIndex = navEls[k] === keep ? 0 : -1;
+    for (const k in navEls) {
+      navEls[k].tabIndex = navEls[k] === keep ? 0 : -1;
+      keepInnerButtonsOutOfTabOrder(navEls[k]);
+    }
   }
   /* a region chip picked by keyboard (or a click): Enter on a slot puts it there, the same call as a drop */
   function setPick(p) {
@@ -3916,7 +3970,12 @@
     for (let r = 0; r < cells.length; r++) { const c = (cells[r] || []).indexOf(el); if (c >= 0) return [r, c]; }
     return null;
   }
+  function inMapMode() {
+    return !!((HX.keyMap && typeof HX.keyMap.isMode === 'function' && HX.keyMap.isMode())
+      || (HX.midiMap && typeof HX.midiMap.isMapMode === 'function' && HX.midiMap.isMapMode()));
+  }
   function slotKey(e) {
+    if (inMapMode()) return;
     const el = e.target;
     if (!el.classList || !el.classList.contains('cell-k') || e.altKey || e.metaKey) return;
     const k = e.key;
@@ -4258,6 +4317,7 @@
     for (const si in sceneEls) {
       sceneEls[si].classList.toggle('playing', !!(scenePlayCounts[si] > 0));
       sceneEls[si].classList.toggle('queued', !!(sceneQueuedCounts[si] > 0));
+      keepInnerButtonsOutOfTabOrder(sceneEls[si]);
     }
   }
 
@@ -4279,12 +4339,14 @@
       const playing = !!(s && !s.empty && isSlotPlayingState(s.state));
       const queued = !!(s && !s.empty && isSlotQueuedState(s));
       const stopping = !!(s && !s.empty && (s.state === 'waiting_to_stop' || s.state === 'waiting_to_switch'));
-      const recording = !!(s && !s.empty && isSlotRecordingState(s));
+      const recording = !hasErr && (!!(s && !s.empty && isSlotRecordingState(s))
+        || !!(HX.launch && typeof HX.launch.isSlotRecording === 'function' && HX.launch.isSlotRecording(m.tid, m.row)));
       m.el.classList.toggle('playing', playing);
       m.el.classList.toggle('queued', queued);
       m.el.classList.toggle('stopping', stopping);
       m.el.classList.toggle('recording', recording);
       m.el.classList.toggle('sel', S.ui.clipId === 'cue:' + k || selectedSlots.has(k));
+      keepInnerButtonsOutOfTabOrder(m.el);
       if (playing) {
         liveKeys.add(k);
         const pMeta = slotStaticMeta(m.tid, m.row, s);
@@ -4453,6 +4515,7 @@
     for (const rn in sceneEls) {
       sceneEls[rn].classList.toggle('playing', !!(scenePlayCounts[rn] > 0));
       sceneEls[rn].classList.toggle('queued', !!(sceneQueuedCounts[rn] > 0));
+      keepInnerButtonsOutOfTabOrder(sceneEls[rn]);
     }
   }
 
@@ -4462,6 +4525,7 @@
       if (e.altKey || e.metaKey) return;
       if (HX.modalOpen && HX.modalOpen()) return;
       if (HX.noEngineScreen && HX.noEngineScreen()) return;
+      if (inMapMode()) return;
       const act = document.activeElement;
       if (act && grid.contains(act)) return; /* handled directly by grid's slotKey */
       const tag = act && act.tagName ? String(act.tagName).toUpperCase() : '';

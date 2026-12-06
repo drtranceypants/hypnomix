@@ -1737,17 +1737,20 @@ class TestRound3MultiSelectDragAndGridParity(unittest.TestCase):
   HX.mountSession();
   HX.renameScene(0, 'Chorus 128 BPM 3/4');
 
-  /* Direct API / keyboard 1-8 call to HX.launchScene(0) must apply tempo & meter once */
+  /* Direct API / keyboard 1-8 call to HX.launchScene(0) must apply tempo & meter once;
+     Select Next Scene on Launch defaults ON per Spec §3.4 so launching Scene 0 advances selection to Scene 1. */
   const defaultNext = HX.getSelectNextSceneOnLaunch();
   HX.launchScene(0);
-  const afterOff = {
+  const afterDefault = {
     bpmCalls: bpmCalls.slice(),
     meterCalls: meterCalls.slice(),
     launchCalls: launchCalls.slice(),
     selectedScene: HX.getSelectedScene(),
+    s1HasSel: viewSession.querySelector('[data-key="scene:1"]').classList.contains('sel'),
+    s1TabIndex: viewSession.querySelector('[data-key="scene:1"]').tabIndex,
   };
 
-  /* Scene context menu exposes Select Next Scene on Launch toggle */
+  /* Scene context menu exposes Select Next Scene on Launch toggle (initially checked: true) */
   const s0 = viewSession.querySelector('[data-key="scene:0"]');
   s0.dispatch('contextmenu', { clientX: 10, clientY: 10 });
   const toggleItem = (lastMenu || []).find((it) => it && it.label === 'Select Next Scene on Launch');
@@ -1755,11 +1758,12 @@ class TestRound3MultiSelectDragAndGridParity(unittest.TestCase):
   if (toggleItem) toggleItem.run();
   const enabledAfterToggle = HX.getSelectNextSceneOnLaunch();
 
-  /* Now launching Scene 0 advances selection to Scene 1; launching Scene 1 advances to Scene 2 */
+  /* With Select Next Scene OFF, launching Scene 0 keeps selection on Scene 0 */
   HX.launchScene(0);
-  const selAfter0 = HX.getSelectedScene();
-  const s1HasSel = viewSession.querySelector('[data-key="scene:1"]').classList.contains('sel');
-  const s1TabIndex = viewSession.querySelector('[data-key="scene:1"]').tabIndex;
+  const selWhenOff = HX.getSelectedScene();
+
+  /* Toggle back ON: launching Scene 1 advances to Scene 2 and Scene 3 clamps at 3 */
+  HX.setSelectNextSceneOnLaunch(true);
   HX.launchScene(1);
   const selAfter1 = HX.getSelectedScene();
   HX.launchScene(3);
@@ -1771,21 +1775,21 @@ class TestRound3MultiSelectDragAndGridParity(unittest.TestCase):
   const clickMeterCount = meterCalls.length;
 
   console.log(JSON.stringify({
-    defaultNext, afterOff, menuCheckedBefore, enabledAfterToggle,
-    selAfter0, s1HasSel, s1TabIndex, selAfter1, selAfterLast, clickBpmCount, clickMeterCount,
+    defaultNext, afterDefault, menuCheckedBefore, enabledAfterToggle,
+    selWhenOff, selAfter1, selAfterLast, clickBpmCount, clickMeterCount,
   }));
 })();
 """)
-        self.assertFalse(out["defaultNext"])
-        self.assertEqual(out["afterOff"]["bpmCalls"], [128])
-        self.assertEqual(out["afterOff"]["meterCalls"], ["3/4"])
-        self.assertEqual(out["afterOff"]["launchCalls"], [0])
-        self.assertIsNone(out["afterOff"]["selectedScene"])
-        self.assertFalse(out["menuCheckedBefore"])
-        self.assertTrue(out["enabledAfterToggle"])
-        self.assertEqual(out["selAfter0"], 1)
-        self.assertTrue(out["s1HasSel"])
-        self.assertEqual(out["s1TabIndex"], 0)
+        self.assertTrue(out["defaultNext"])
+        self.assertEqual(out["afterDefault"]["bpmCalls"], [128])
+        self.assertEqual(out["afterDefault"]["meterCalls"], ["3/4"])
+        self.assertEqual(out["afterDefault"]["launchCalls"], [0])
+        self.assertEqual(out["afterDefault"]["selectedScene"], 1)
+        self.assertTrue(out["afterDefault"]["s1HasSel"])
+        self.assertEqual(out["afterDefault"]["s1TabIndex"], 0)
+        self.assertTrue(out["menuCheckedBefore"])
+        self.assertFalse(out["enabledAfterToggle"])
+        self.assertEqual(out["selWhenOff"], 0)
         self.assertEqual(out["selAfter1"], 2)
         self.assertEqual(out["selAfterLast"], 3)
         self.assertEqual(out["clickBpmCount"], 1, "Scene click must apply BPM header once via unified HX.launchScene")
@@ -1937,6 +1941,336 @@ class TestRound3MultiSelectDragAndGridParity(unittest.TestCase):
         self.assertEqual(out["afterApiDefault"][2], {"scene": 1, "quantize": "1/2", "viaFollow": False})
         self.assertEqual(len(out["afterApiFollow"]), 4)
         self.assertEqual(out["afterApiFollow"][3], {"scene": 3, "quantize": "4bars", "viaFollow": True})
+
+
+class TestRound4MergedReviewFixes(unittest.TestCase):
+    def test_m04_waiting_for_retrigger_treated_as_playing_and_queued_in_clips(self):
+        """M-04 (clips.js): waiting_for_retrigger must light slot .playing, .queued, column header, Track Status, and progress."""
+        out = run_node(self, BASE_DOM + r"""
+(async () => {
+  HX.S.ui.view = 'session';
+  HX.S.session = {
+    name: 'Retrigger', tempo: 120, sampleRate: 48000, returns: [],
+    master: { id: 'm', name: 'Master', color: '#888', faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    tracks: [
+      { id: 't1', name: 'Guitar', color: '#f59e0b', kind: 'audio', clips: [{ id: 'r1', name: 'Guitar A', real: true, kind: 'audio', start: 0, len: 8 }], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    ],
+  };
+  const cueTracks = {
+    t1: {
+      trackId: 't1', playingSlot: 0,
+      slots: {
+        0: { slot: 0, name: 'Guitar A', state: 'waiting_for_retrigger', launchStyle: 'retrigger', beats: 8, progress: 0.25, empty: false },
+      },
+    },
+  };
+  HX.cues = {
+    available: () => true,
+    rows: 2,
+    rolling: true,
+    columns: () => HX.S.session.tracks,
+    tracks: cueTracks,
+    slot: (tid, n) => (cueTracks[tid] && cueTracks[tid].slots && cueTracks[tid].slots[n]) || null,
+    kick: () => {},
+  };
+  HX.mountSession();
+  HX.emit('cues');
+  const slot0 = viewSession.querySelector('[data-key="t1:0"]');
+  const colH = viewSession.querySelector('[data-tid="t1"]');
+  const stopT1 = viewSession.querySelector('[data-key="stop:t1"]');
+  const stopAll = viewSession.querySelector('[data-key="stop:all"]');
+  const scene0 = viewSession.querySelector('[data-key="scene:0"]');
+  console.log(JSON.stringify({
+    slotPlaying: slot0.classList.contains('playing'),
+    slotQueued: slot0.classList.contains('queued'),
+    progWidth: slot0.querySelector('.prog').style.width,
+    colPlaying: colH.classList.contains('playing'),
+    stopPlaying: stopT1.classList.contains('playing'),
+    stopAllTxt: stopAll.querySelector('.tstat-all-cnt').textContent,
+    scenePlaying: scene0.classList.contains('playing'),
+  }));
+})();
+""")
+        self.assertTrue(out["slotPlaying"], "waiting_for_retrigger must set .playing on slot")
+        self.assertTrue(out["slotQueued"], "waiting_for_retrigger must also keep .queued on slot")
+        self.assertEqual(out["progWidth"], "25.00%")
+        self.assertTrue(out["colPlaying"], "Column header must light .playing during waiting_for_retrigger")
+        self.assertTrue(out["stopPlaying"], "Track Status must light .playing during waiting_for_retrigger")
+        self.assertEqual(out["stopAllTxt"], "1 playing")
+        self.assertTrue(out["scenePlaying"], "Scene 0 must stay .playing during waiting_for_retrigger")
+
+
+    def test_m05_cues_tick_preserves_recording_class_on_recording_empty_slot(self):
+        """M-05: 150ms cues poll in clips.js must not wipe .recording off a recording empty slot."""
+        out = run_node(self, BASE_DOM + r"""
+(async () => {
+  let recActive = true;
+  HX.launch = { isSlotRecording: (tid, slot) => recActive && String(tid) === 't1' && Number(slot) === 1 };
+  HX.S.ui.view = 'session';
+  HX.S.session = {
+    name: 'RecEmpty', tempo: 120, sampleRate: 48000, returns: [],
+    master: { id: 'm', name: 'Master', color: '#888', faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    tracks: [
+      { id: 't1', name: 'Guitar', color: '#f59e0b', kind: 'audio', arm: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    ],
+  };
+  const cueTracks = { t1: { trackId: 't1', playingSlot: -1, slots: {} } };
+  HX.cues = {
+    available: () => true,
+    rows: 2,
+    rolling: true,
+    columns: () => HX.S.session.tracks,
+    tracks: cueTracks,
+    slot: (tid, n) => (cueTracks[tid] && cueTracks[tid].slots && cueTracks[tid].slots[n]) || null,
+    kick: () => {},
+  };
+  HX.mountSession();
+  const emptySlot = viewSession.querySelector('[data-key="t1:1"]');
+  /* Simulate launch_ui.js adding .recording at t=0ms, followed by clips.js cues poll at t=150ms */
+  emptySlot.classList.add('recording');
+  HX.emit('cues');
+  const duringRec = emptySlot.classList.contains('recording');
+  /* Once recording stops, cues poll must clear .recording cleanly */
+  recActive = false;
+  HX.emit('cues');
+  const afterStop = emptySlot.classList.contains('recording');
+  console.log(JSON.stringify({ duringRec, afterStop }));
+})();
+""")
+        self.assertTrue(out["duringRec"], "cues tick must preserve .recording on an actively recording empty slot")
+        self.assertFalse(out["afterStop"], "cues tick must clear .recording once recording stops")
+
+
+    def test_m13_slot_key_ignores_keys_during_key_map_and_midi_map_modes(self):
+        """M-13 (clips.js): slotKey must ignore Enter, Space, 0, Arrows, Delete while Key Map or MIDI Map mode is active."""
+        out = run_node(self, BASE_DOM + r"""
+(async () => {
+  let keyMapOn = false, midiMapOn = false;
+  HX.keyMap = { isMode: () => keyMapOn };
+  HX.midiMap = { isMapMode: () => midiMapOn };
+  const launched = [];
+  HX.launch = (tid, n) => launched.push(tid + ':' + n);
+  HX.S.ui.view = 'session';
+  HX.S.session = {
+    name: 'MapMode', tempo: 120, sampleRate: 48000, returns: [],
+    master: { id: 'm', name: 'Master', color: '#888', faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    tracks: [
+      { id: 't1', name: 'Drums', color: '#f59e0b', kind: 'audio', clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    ],
+  };
+  const cueTracks = {
+    t1: { trackId: 't1', playingSlot: -1, slots: { 0: { slot: 0, name: 'Loop A', state: 'stopped', empty: false } } },
+  };
+  HX.cues = {
+    available: () => true,
+    rows: 2,
+    columns: () => HX.S.session.tracks,
+    tracks: cueTracks,
+    slot: (tid, n) => (cueTracks[tid] && cueTracks[tid].slots && cueTracks[tid].slots[n]) || null,
+    kick: () => {},
+  };
+  HX.mountSession();
+  const slot0 = viewSession.querySelector('[data-key="t1:0"]');
+  slot0.focus();
+
+  /* Key Map mode ON: Enter, 0, ArrowDown must not launch, deactivate, or preventDefault */
+  keyMapOn = true;
+  const kmEnter = slot0.dispatch('keydown', { key: 'Enter' });
+  const kmZero = slot0.dispatch('keydown', { key: '0' });
+  const kmDown = slot0.dispatch('keydown', { key: 'ArrowDown' });
+  const afterKeyMap = {
+    launched: launched.slice(),
+    deact: slot0.classList.contains('deactivated'),
+    enterPrevented: !!kmEnter.defaultPrevented,
+    zeroPrevented: !!kmZero.defaultPrevented,
+    downPrevented: !!kmDown.defaultPrevented,
+  };
+
+  /* MIDI Map mode ON: Enter must also be ignored */
+  keyMapOn = false; midiMapOn = true;
+  const mmEnter = slot0.dispatch('keydown', { key: 'Enter' });
+  const afterMidiMap = {
+    launched: launched.slice(),
+    enterPrevented: !!mmEnter.defaultPrevented,
+  };
+
+  /* Both map modes OFF: Enter launches normally */
+  midiMapOn = false;
+  const normalEnter = slot0.dispatch('keydown', { key: 'Enter' });
+  const afterNormal = {
+    launched: launched.slice(),
+    enterPrevented: !!normalEnter.defaultPrevented,
+  };
+
+  console.log(JSON.stringify({ afterKeyMap, afterMidiMap, afterNormal }));
+})();
+""")
+        self.assertEqual(out["afterKeyMap"]["launched"], [], "Enter in Key Map mode must not launch clip")
+        self.assertFalse(out["afterKeyMap"]["deact"], "0 in Key Map mode must not deactivate clip")
+        self.assertFalse(out["afterKeyMap"]["enterPrevented"])
+        self.assertFalse(out["afterKeyMap"]["zeroPrevented"])
+        self.assertFalse(out["afterKeyMap"]["downPrevented"])
+        self.assertEqual(out["afterMidiMap"]["launched"], [], "Enter in MIDI Map mode must not launch clip")
+        self.assertFalse(out["afterMidiMap"]["enterPrevented"])
+        self.assertEqual(out["afterNormal"]["launched"], ["t1:0"])
+        self.assertTrue(out["afterNormal"]["enterPrevented"])
+
+
+    def test_r2_4_playing_and_queued_triangles_set_high_contrast_current_color_for_follow_stripes(self):
+        """R2-4 (PARTIAL -> FIXED): .slot.clip.playing/queued/recording .tri and .scene.playing .tri set explicit color so has-follow currentColor stripes stay >= 3:1 (not 1.01:1 dark-on-black)."""
+        css = CSS.read_text(encoding="utf-8")
+        m_play = re.search(r"\.slot\.clip\.playing\s+\.tri\s*\{([^}]*)\}", css)
+        m_queue = re.search(r"\.slot\.clip\.queued\s+\.tri\s*\{([^}]*)\}", css)
+        m_rec = re.search(r"\.slot\.clip\.recording\s+\.tri\s*\{([^}]*)\}", css)
+        m_scn = re.search(r"\.scene\.playing\s+\.tri\s*\{([^}]*)\}", css)
+        self.assertIsNotNone(m_play)
+        self.assertIsNotNone(m_queue)
+        self.assertIsNotNone(m_rec)
+        self.assertIsNotNone(m_scn)
+        self.assertRegex(m_play.group(1), r"(?:^|;)\s*color:\s*#38e56e\b", ".slot.clip.playing .tri must set color: #38e56e for currentColor stripes")
+        self.assertRegex(m_queue.group(1), r"(?:^|;)\s*color:\s*#38e56e\b", ".slot.clip.queued .tri must set color: #38e56e for currentColor stripes")
+        self.assertRegex(m_rec.group(1), r"(?:^|;)\s*color:\s*#ff5566\b", ".slot.clip.recording .tri must set color: #ff5566 for currentColor stripes")
+        self.assertRegex(m_scn.group(1), r"(?:^|;)\s*color:\s*var\(--sg-play\)", ".scene.playing .tri must set color: var(--sg-play) for currentColor stripes")
+
+
+    def test_r2_6_grid_keeps_single_tab_stop_when_child_buttons_injected_into_scene_cells(self):
+        """R2-6 (PARTIAL -> FIXED): Dynamically injected buttons inside .scene / .slot gridcells must stay tabIndex=-1 so the grid keeps a single Tab stop."""
+        out = run_node(self, BASE_DOM + r"""
+(async () => {
+  HX.S.ui.view = 'session';
+  HX.S.session = {
+    name: 'RoveGuard', tempo: 120, sampleRate: 48000, returns: [],
+    master: { id: 'm', name: 'Master', color: '#888', faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    tracks: [
+      { id: 't1', name: 'Drums', color: '#f59e0b', kind: 'audio', arm: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    ],
+  };
+  const cueTracks = {
+    t1: { trackId: 't1', playingSlot: -1, slots: { 0: { slot: 0, name: 'Loop A', state: 'stopped', empty: false } } },
+  };
+  HX.cues = {
+    available: () => true,
+    rows: 2,
+    columns: () => HX.S.session.tracks,
+    tracks: cueTracks,
+    slot: (tid, n) => (cueTracks[tid] && cueTracks[tid].slots && cueTracks[tid].slots[n]) || null,
+    kick: () => {},
+  };
+  HX.mountSession();
+  const grid = viewSession.querySelector('.sg-grid');
+  /* Simulate launch_ui.js injecting focusable .scene-fa-btn (tabIndex 0) into .scene and .cue-rec-btn into .slot.empty */
+  const s0 = grid.querySelector('[data-key="scene:0"]');
+  const faBtn = document.createElement('button');
+  faBtn.classList.add('scene-fa-btn');
+  faBtn.tabIndex = 0;
+  s0.append(faBtn);
+  const e1 = grid.querySelector('[data-key="t1:1"]');
+  const recBtn = document.createElement('button');
+  recBtn.classList.add('cue-rec-btn');
+  recBtn.tabIndex = 0;
+  e1.append(recBtn);
+
+  HX.emit('cues');
+
+  const cellTabStops = grid.querySelectorAll('.cell-k').filter((el) => el.tabIndex === 0).map((el) => el.dataset.key);
+  const innerFocusableBtns = grid.querySelectorAll('.cell-k').reduce((acc, el) => acc + el.querySelectorAll('button').filter((b) => b.tabIndex >= 0).length, 0);
+  console.log(JSON.stringify({
+    cellTabStops,
+    innerFocusableBtns,
+    faTabIndex: faBtn.tabIndex,
+    recTabIndex: recBtn.tabIndex,
+  }));
+})();
+""")
+        self.assertEqual(out["cellTabStops"], ["t1:0"], "Grid body must keep exactly one roving Tab stop")
+        self.assertEqual(out["innerFocusableBtns"], 0, "No button inside a .cell-k gridcell may have tabIndex >= 0")
+        self.assertEqual(out["faTabIndex"], -1)
+        self.assertEqual(out["recTabIndex"], -1)
+
+
+    def test_r2_7_select_next_scene_defaults_on_and_stays_synced_with_launch_selected_scene(self):
+        """R2-7 / M-11 (PARTIAL -> FIXED): Select Next Scene on Launch defaults ON and stays synced with HX.launch.setSelectedScene."""
+        out = run_node(self, BASE_DOM + r"""
+(async () => {
+  const prefStore = {};
+  HX.prefs = { get: (k, d) => (k in prefStore ? prefStore[k] : d), set: (k, v) => { prefStore[k] = v; } };
+  let launchSel = 0;
+  HX.launch = {
+    getGlobalQuantize: () => '1bar',
+    getSelectedScene: () => launchSel,
+    setSelectedScene: (idx) => {
+      launchSel = Math.max(0, Math.min(3, Math.floor(Number(idx) || 0)));
+      HX.S.ui.selectedScene = launchSel;
+      HX.emit('selected-scene', launchSel);
+      return launchSel;
+    },
+  };
+  /* Simulate follow_actions.js listening to 'scene-launched' and calling setSelectedScene(scene) */
+  HX.on('scene-launched', (ev) => { HX.launch.setSelectedScene(ev.scene); });
+  HX.launchScene = () => {};
+  HX.S.ui.view = 'session';
+  HX.S.session = {
+    name: 'SelSync', tempo: 120, sampleRate: 48000, returns: [],
+    master: { id: 'm', name: 'Master', color: '#888', faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    tracks: [
+      { id: 't1', name: 'Drums', color: '#f59e0b', kind: 'audio', clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    ],
+  };
+  const cueTracks = {
+    t1: { trackId: 't1', playingSlot: -1, slots: { 0: { slot: 0, name: 'Loop A', state: 'stopped', empty: false } } },
+  };
+  HX.cues = {
+    available: () => true,
+    rows: 4,
+    columns: () => HX.S.session.tracks,
+    tracks: cueTracks,
+    slot: (tid, n) => (cueTracks[tid] && cueTracks[tid].slots && cueTracks[tid].slots[n]) || null,
+    kick: () => {},
+  };
+  HX.mountSession();
+
+  const defaultOn = HX.getSelectNextSceneOnLaunch();
+  /* Launching Scene 0 with default ON must advance BOTH clips.js and HX.launch to Scene 1 */
+  HX.launchScene(0);
+  const afterLaunch0 = {
+    gridSel: HX.getSelectedScene(),
+    launchSel: HX.launch.getSelectedScene(),
+    uiSel: HX.S.ui.selectedScene,
+    domSelKeys: viewSession.querySelectorAll('.scene').filter((s) => s.classList.contains('sel')).map((s) => s.dataset.key),
+  };
+
+  /* External Scene Down via session_record.js emits 'selected-scene' -> clips.js must follow */
+  HX.launch.setSelectedScene(2);
+  const afterExt2 = {
+    gridSel: HX.getSelectedScene(),
+    launchSel: HX.launch.getSelectedScene(),
+    domSelKeys: viewSession.querySelectorAll('.scene').filter((s) => s.classList.contains('sel')).map((s) => s.dataset.key),
+  };
+
+  /* Turning Select Next Scene OFF keeps both synced on launched scene 0 */
+  HX.setSelectNextSceneOnLaunch(false);
+  HX.launchScene(0);
+  const afterOff0 = {
+    prefVal: HX.getSelectNextSceneOnLaunch(),
+    gridSel: HX.getSelectedScene(),
+    launchSel: HX.launch.getSelectedScene(),
+    domSelKeys: viewSession.querySelectorAll('.scene').filter((s) => s.classList.contains('sel')).map((s) => s.dataset.key),
+  };
+
+  console.log(JSON.stringify({ defaultOn, afterLaunch0, afterExt2, afterOff0 }));
+})();
+""")
+        self.assertTrue(out["defaultOn"], "Spec §3.4: Select Next Scene on Launch must default ON")
+        self.assertEqual(out["afterLaunch0"]["gridSel"], 1)
+        self.assertEqual(out["afterLaunch0"]["launchSel"], 1, "clips.js and session_record.js must agree on selected scene 1")
+        self.assertEqual(out["afterLaunch0"]["uiSel"], 1)
+        self.assertEqual(out["afterLaunch0"]["domSelKeys"], ["scene:1"])
+        self.assertEqual(out["afterExt2"]["gridSel"], 2)
+        self.assertEqual(out["afterExt2"]["domSelKeys"], ["scene:2"])
+        self.assertFalse(out["afterOff0"]["prefVal"])
+        self.assertEqual(out["afterOff0"]["gridSel"], 0)
+        self.assertEqual(out["afterOff0"]["launchSel"], 0)
+        self.assertEqual(out["afterOff0"]["domSelKeys"], ["scene:0"])
 
 
 if __name__ == "__main__":
