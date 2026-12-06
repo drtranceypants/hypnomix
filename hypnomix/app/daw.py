@@ -6,7 +6,7 @@
 
 The engine is HypnoMix Studio's audio engine (headless) with its MCP surface. The app finds it:
 
-  1. HYPNOMIX_ENGINE, or "engine" in daw.json in the HypnoMix home (~/.hypnomix, or HYPNOMIX_HOME): the path of a `hypnomix-engine` program
+  1. HYPNOMIX_ENGINE (or HYPNOMIX_ENGINE_BIN), or "engine" in daw.json in the HypnoMix home (~/.hypnomix, or HYPNOMIX_HOME): the path of a `hypnomix-engine` program
   2. the add-on: <HypnoMix home>/engine/<the version engine_addon.json names>/bin/hypnomix-engine, put there from Setup
      (hypnomix/app/engine_addon.py: fetched once, on a click, checked against a SHA-256 before it is used). There is one
      app for everyone; the engine is not inside it
@@ -99,7 +99,7 @@ def _conf():
 def candidates():
     """Where the engine program is looked for, in order."""
     out = []
-    env = os.environ.get("HYPNOMIX_ENGINE") or _conf().get("engine")
+    env = os.environ.get("HYPNOMIX_ENGINE") or os.environ.get("HYPNOMIX_ENGINE_BIN") or _conf().get("engine")
     if env:
         out.append(Path(env).expanduser())
     try:
@@ -1632,6 +1632,7 @@ class Engine:
 
     def __init__(self, binary=None, attach_url=None):
         self._binary = binary                      # None: look it up each time (it may be installed later)
+        self._last_binary = None                   # last engine binary we spawned: fallback on restart if lookup flickers
         self.attach_url = attach_url or os.environ.get("HYPNOMIX_ENGINE_URL") or ATTACH_URL
         self.lock = threading.RLock()
         self._op = threading.Lock()                # held while a process is stopped and the next one started: one at a time
@@ -1676,7 +1677,14 @@ class Engine:
 
     # ---------------------------------------------------------------- where
     def binary(self):
-        return Path(self._binary) if self._binary else find_engine()
+        if self._binary:
+            return Path(self._binary)
+        found = find_engine()
+        if found is not None:
+            return found
+        if self._last_binary and Path(self._last_binary).is_file():
+            return Path(self._last_binary)
+        return None
 
     def url(self):
         if self.mode == "engine" and self.port:
@@ -1828,6 +1836,7 @@ class Engine:
                 self.state, self.error, self.mode = "failed", f"could not start {b.name}: {e}", None
                 return None
             self.started = time.time()
+            self._last_binary = Path(b)
             self._gen += 1
             self._want = port
             gen, proc = self._gen, self.proc

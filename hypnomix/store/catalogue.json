@@ -2662,82 +2662,6 @@
       "reviews": 105
     },
     {
-      "id": "spitfire-labs",
-      "name": "Spitfire LABS",
-      "kind": "instrument",
-      "category": "instrument",
-      "tags": [
-        "instrument",
-        "piano",
-        "strings",
-        "orchestral",
-        "sampler"
-      ],
-      "daws": [
-        "Ableton Live",
-        "REAPER",
-        "HypnoMix Studio"
-      ],
-      "vendor": "Spitfire Audio",
-      "licence": "freeware",
-      "open_source": false,
-      "formats": [
-        "VST3",
-        "AU"
-      ],
-      "macos_arm64": true,
-      "homepage": "https://labs.spitfireaudio.com/",
-      "about": "Free collection of expressive sampled instruments including Soft Piano, Strings, Choir, Drums, and ambient textures.",
-      "source": {
-        "type": "page",
-        "note": "Download the free LABS player and free packs from labs.spitfireaudio.com."
-      },
-      "method": "page",
-      "size": "250 MB",
-      "plugin_type": "Instrument & Sampler",
-      "rating": 4.9,
-      "popularity": 97,
-      "reviews": 4150
-    },
-    {
-      "id": "decent-sampler",
-      "name": "Decent Sampler",
-      "kind": "instrument",
-      "category": "instrument",
-      "tags": [
-        "instrument",
-        "sampler",
-        "pianobook",
-        "samples"
-      ],
-      "daws": [
-        "Ableton Live",
-        "REAPER",
-        "HypnoMix Studio"
-      ],
-      "vendor": "Decent Samples",
-      "licence": "freeware",
-      "open_source": false,
-      "formats": [
-        "VST3",
-        "AU",
-        "CLAP"
-      ],
-      "macos_arm64": true,
-      "homepage": "https://www.decentsamples.com/product/decent-sampler-plugin/",
-      "about": "Free sample player for hundreds of community-created Pianobook and Decent Samples instruments.",
-      "source": {
-        "type": "page",
-        "note": "Download from decentsamples.com (free; works with Pianobook libraries)."
-      },
-      "method": "page",
-      "size": "120 MB",
-      "plugin_type": "Instrument & Sampler",
-      "rating": 4.8,
-      "popularity": 93,
-      "reviews": 2950
-    },
-    {
       "id": "sitala",
       "name": "Sitala",
       "kind": "instrument",
@@ -2772,82 +2696,8 @@
       "plugin_type": "Drum Machine & Kits",
       "rating": 4.7,
       "popularity": 86,
-      "reviews": 1610
-    },
-    {
-      "id": "avl-drumkits",
-      "name": "AVL Drumkits",
-      "kind": "drum kit",
-      "category": "drum kit",
-      "tags": [
-        "drums",
-        "acoustic",
-        "lv2",
-        "samples"
-      ],
-      "daws": [
-        "REAPER",
-        "HypnoMix Studio"
-      ],
-      "vendor": "x42 / AV Linux",
-      "licence": "GPL-2.0",
-      "open_source": true,
-      "formats": [
-        "LV2",
-        "WAV"
-      ],
-      "macos_arm64": true,
-      "homepage": "https://x42-plugins.com/x42/x42-avldrumkits",
-      "about": "Open-source Black Pearl and Red Zeppelin acoustic drum kits with multi-velocity samples and General MIDI mapping.",
-      "source": {
-        "type": "page",
-        "note": "Download source or kits from x42-plugins.com/x42/x42-avldrumkits."
-      },
-      "method": "page",
-      "size": "180 MB",
-      "plugin_type": "Drum Machine & Kits",
-      "rating": 4.5,
-      "popularity": 75,
-      "reviews": 660
-    },
-    {
-      "id": "pianobook-library",
-      "name": "Pianobook Community Instruments",
-      "kind": "sfz instrument",
-      "category": "sfz instrument",
-      "tags": [
-        "sfz",
-        "piano",
-        "strings",
-        "instrument",
-        "samples"
-      ],
-      "daws": [
-        "Ableton Live",
-        "REAPER",
-        "HypnoMix Studio"
-      ],
-      "vendor": "Pianobook Community",
-      "licence": "CC-BY-4.0",
-      "open_source": true,
-      "formats": [
-        "SFZ",
-        "WAV"
-      ],
-      "macos_arm64": true,
-      "homepage": "https://www.pianobook.co.uk/",
-      "about": "Hundreds of free community-sampled pianos, strings, pads, and acoustic instruments in SFZ and Decent Sampler formats.",
-      "credit": "Pianobook Community contributors (CC-BY-4.0; check individual instrument pages for creator credit).",
-      "source": {
-        "type": "page",
-        "note": "Browse and download free SFZ and Decent Sampler packs at pianobook.co.uk."
-      },
-      "method": "page",
-      "size": "500 MB",
-      "plugin_type": "Instrument & Sampler",
-      "rating": 4.7,
-      "popularity": 85,
-      "reviews": 1460
+      "reviews": 1610,
+      "note": "Sitala 1.0 is the free version and downloads without an account; the maker sells version 2 separately."
     },
     {
       "id": "tal-noisemaker",
@@ -2996,42 +2846,6 @@
       "rating": 4.7,
       "popularity": 85,
       "reviews": 1490
-    },
-    {
-      "id": "orilriver",
-      "name": "OrilRiver",
-      "kind": "effect",
-      "category": "mixing",
-      "tags": [
-        "reverb",
-        "mixing",
-        "room"
-      ],
-      "daws": [
-        "Ableton Live",
-        "REAPER",
-        "HypnoMix Studio"
-      ],
-      "vendor": "Denis Tihanov",
-      "licence": "freeware",
-      "open_source": false,
-      "formats": [
-        "VST3",
-        "AU"
-      ],
-      "macos_arm64": true,
-      "homepage": "https://www.kvraudio.com/product/orilriver-by-denis-tihanov",
-      "about": "Algorithmic stereo reverb simulating small rooms to grand halls with 12 early reflection patterns and 3-band EQ.",
-      "source": {
-        "type": "page",
-        "note": "Download free macOS build from the KVR Audio OrilRiver page."
-      },
-      "method": "page",
-      "size": "20 MB",
-      "plugin_type": "Reverb & Space",
-      "rating": 4.6,
-      "popularity": 83,
-      "reviews": 1380
     },
     {
       "id": "ott",
@@ -3217,7 +3031,8 @@
       "plugin_type": "Analyzer & Utility",
       "rating": 4.9,
       "popularity": 95,
-      "reviews": 3640
+      "reviews": 3640,
+      "note": "The free edition downloads without an account; the maker sells a paid Pro edition on the same page."
     },
     {
       "id": "loudmax",
@@ -3235,7 +3050,7 @@
         "REAPER",
         "HypnoMix Studio"
       ],
-      "vendor": "Thomas Mundt",
+      "vendor": "LoudMax project",
       "licence": "freeware",
       "open_source": false,
       "formats": [
@@ -3282,7 +3097,7 @@
       ],
       "macos_arm64": true,
       "homepage": "https://tal-software.com/products/tal-chorus-lx",
-      "about": "Classic two-mode stereo analog chorus modeled after the Roland Juno-60 chorus circuit.",
+      "about": "Classic two-mode stereo analog chorus modelled on a vintage 1980s polysynth chorus circuit.",
       "source": {
         "type": "page",
         "note": "Download free macOS installer from tal-software.com/products/tal-chorus-lx."
@@ -3332,85 +3147,6 @@
       "rating": 4.5,
       "popularity": 78,
       "reviews": 890
-    },
-    {
-      "id": "melda-mfreefx-bundle",
-      "name": "Melda MFreeFXBundle",
-      "kind": "effect",
-      "category": "mixing",
-      "tags": [
-        "bundle",
-        "eq",
-        "compressor",
-        "analyzer",
-        "mixing",
-        "effect"
-      ],
-      "daws": [
-        "Ableton Live",
-        "REAPER",
-        "HypnoMix Studio"
-      ],
-      "vendor": "MeldaProduction",
-      "licence": "freeware",
-      "open_source": false,
-      "formats": [
-        "VST3",
-        "AU"
-      ],
-      "macos_arm64": true,
-      "homepage": "https://www.meldaproduction.com/MFreeFXBundle",
-      "about": "37 free mixing and creative effects including MEqualizer, MCompressor, MAnalyzer, MAutoPitch, and MConvolutionEZ.",
-      "source": {
-        "type": "page",
-        "note": "Download free macOS bundle installer from meldaproduction.com/MFreeFXBundle."
-      },
-      "method": "page",
-      "size": "400 MB",
-      "plugin_type": "Multi-FX & Modular",
-      "rating": 4.6,
-      "popularity": 87,
-      "reviews": 1850
-    },
-    {
-      "id": "kilohearts-essentials",
-      "name": "Kilohearts Essentials",
-      "kind": "effect",
-      "category": "effect",
-      "tags": [
-        "bundle",
-        "eq",
-        "delay",
-        "reverb",
-        "transient",
-        "effect",
-        "mixing"
-      ],
-      "daws": [
-        "Ableton Live",
-        "REAPER",
-        "HypnoMix Studio"
-      ],
-      "vendor": "Kilohearts",
-      "licence": "freeware",
-      "open_source": false,
-      "formats": [
-        "VST3",
-        "AU"
-      ],
-      "macos_arm64": true,
-      "homepage": "https://kilohearts.com/products/kilohearts_essentials",
-      "about": "Over 30 clean, lightweight utility and creative effects including 3-Band EQ, Transient Shaper, Chorus, Delay, and Reverb.",
-      "source": {
-        "type": "page",
-        "note": "Download free via Kilohearts Installer at kilohearts.com/products/kilohearts_essentials."
-      },
-      "method": "page",
-      "size": "150 MB",
-      "plugin_type": "Multi-FX & Modular",
-      "rating": 4.8,
-      "popularity": 92,
-      "reviews": 2740
     },
     {
       "id": "tdr-molotok",
@@ -3485,338 +3221,6 @@
       "rating": 4.7,
       "popularity": 83,
       "reviews": 1120
-    },
-    {
-      "id": "freesound-cc0-packs",
-      "name": "Freesound CC0 Sample Packs",
-      "kind": "sample pack",
-      "category": "sample pack",
-      "tags": [
-        "samples",
-        "soundpack",
-        "cc0",
-        "foley",
-        "one-shots"
-      ],
-      "daws": [
-        "Ableton Live",
-        "REAPER",
-        "HypnoMix Studio"
-      ],
-      "vendor": "Freesound Community",
-      "licence": "CC0-1.0",
-      "open_source": true,
-      "formats": [
-        "WAV",
-        "FLAC"
-      ],
-      "macos_arm64": true,
-      "homepage": "https://freesound.org/browse/tags/cc0/",
-      "about": "Public-domain CC0 field recordings, percussion hits, synth one-shots, and ambient textures ready for any DAW.",
-      "source": {
-        "type": "page",
-        "note": "Browse and download CC0-licensed packs at freesound.org."
-      },
-      "method": "page",
-      "size": "500 MB",
-      "plugin_type": "Sample Pack & Loops",
-      "rating": 4.7,
-      "popularity": 88,
-      "reviews": 1940
-    },
-    {
-      "id": "musopen-classical-samples",
-      "name": "Musopen Public Domain Recordings",
-      "kind": "sample pack",
-      "category": "clips",
-      "tags": [
-        "clips",
-        "samples",
-        "orchestral",
-        "piano",
-        "cc0"
-      ],
-      "daws": [
-        "Ableton Live",
-        "REAPER",
-        "HypnoMix Studio"
-      ],
-      "vendor": "Musopen",
-      "licence": "CC0-1.0",
-      "open_source": true,
-      "formats": [
-        "WAV",
-        "FLAC"
-      ],
-      "macos_arm64": true,
-      "homepage": "https://musopen.org/music/",
-      "about": "Royalty-free public-domain orchestral, chamber, piano, and solo instrument recordings for sampling and audio clips.",
-      "source": {
-        "type": "page",
-        "note": "Download public-domain audio recordings from musopen.org/music/."
-      },
-      "method": "page",
-      "size": "500 MB",
-      "plugin_type": "Sample Pack & Loops",
-      "rating": 4.5,
-      "popularity": 75,
-      "reviews": 690
-    },
-    {
-      "id": "sampleradar-free-packs",
-      "name": "SampleRadar Free Sample Packs",
-      "kind": "sample pack",
-      "category": "loops",
-      "tags": [
-        "loops",
-        "samples",
-        "soundpack",
-        "drums",
-        "breaks"
-      ],
-      "daws": [
-        "Ableton Live",
-        "REAPER",
-        "HypnoMix Studio"
-      ],
-      "vendor": "MusicRadar",
-      "licence": "freeware",
-      "open_source": false,
-      "formats": [
-        "WAV"
-      ],
-      "macos_arm64": true,
-      "homepage": "https://www.musicradar.com/news/tech/free-music-samples-royalty-free-loops-hits-and-multis-to-download",
-      "about": "Over 70,000 royalty-free WAV loops, drum breaks, synth riffs, and one-shot sample packs curated by MusicRadar.",
-      "source": {
-        "type": "page",
-        "note": "Browse and download individual ZIP packs from MusicRadar SampleRadar."
-      },
-      "method": "page",
-      "size": "400 MB",
-      "plugin_type": "Sample Pack & Loops",
-      "rating": 4.5,
-      "popularity": 80,
-      "reviews": 1060
-    },
-    {
-      "id": "99sounds-free-packs",
-      "name": "99Sounds Free Sound Libraries",
-      "kind": "sample pack",
-      "category": "sample pack",
-      "tags": [
-        "samples",
-        "soundpack",
-        "drums",
-        "cinematic",
-        "foley"
-      ],
-      "daws": [
-        "Ableton Live",
-        "REAPER",
-        "HypnoMix Studio"
-      ],
-      "vendor": "99Sounds",
-      "licence": "freeware",
-      "open_source": false,
-      "formats": [
-        "WAV"
-      ],
-      "macos_arm64": true,
-      "homepage": "https://99sounds.org/free-sound-effects/",
-      "about": "Curated royalty-free drum kits, cinematic atmospheres, foley hits, and percussion libraries in 24-bit WAV.",
-      "source": {
-        "type": "page",
-        "note": "Download free royalty-free packs from 99sounds.org."
-      },
-      "method": "page",
-      "size": "350 MB",
-      "plugin_type": "Sample Pack & Loops",
-      "rating": 4.5,
-      "popularity": 79,
-      "reviews": 980
-    },
-    {
-      "id": "bpb-free-sample-packs",
-      "name": "Bedroom Producers Blog Free Packs",
-      "kind": "sample pack",
-      "category": "sample pack",
-      "tags": [
-        "samples",
-        "soundpack",
-        "drums",
-        "vintage",
-        "one-shots"
-      ],
-      "daws": [
-        "Ableton Live",
-        "REAPER",
-        "HypnoMix Studio"
-      ],
-      "vendor": "Bedroom Producers Blog",
-      "licence": "freeware",
-      "open_source": false,
-      "formats": [
-        "WAV"
-      ],
-      "macos_arm64": true,
-      "homepage": "https://bedroomproducersblog.com/free-samples/",
-      "about": "Free vintage drum machines, cassette loops, analog synth one-shots, and percussion libraries curated by BPB.",
-      "source": {
-        "type": "page",
-        "note": "Download free WAV packs from bedroomproducersblog.com/free-samples/."
-      },
-      "method": "page",
-      "size": "300 MB",
-      "plugin_type": "Sample Pack & Loops",
-      "rating": 4.6,
-      "popularity": 82,
-      "reviews": 1210
-    },
-    {
-      "id": "cymatics-free-packs",
-      "name": "Cymatics Free Sample Packs",
-      "kind": "sample pack",
-      "category": "loops",
-      "tags": [
-        "loops",
-        "samples",
-        "soundpack",
-        "drums",
-        "clips"
-      ],
-      "daws": [
-        "Ableton Live",
-        "REAPER",
-        "HypnoMix Studio"
-      ],
-      "vendor": "Cymatics",
-      "licence": "freeware",
-      "open_source": false,
-      "formats": [
-        "WAV"
-      ],
-      "macos_arm64": true,
-      "homepage": "https://cymatics.fm/pages/free-download-vault",
-      "about": "Royalty-free hip-hop, lo-fi, EDM, and trap melody loops, 808s, drum hits, and vocal chops.",
-      "source": {
-        "type": "page",
-        "note": "Download free packs from the Cymatics Free Download Vault."
-      },
-      "method": "page",
-      "size": "500 MB",
-      "plugin_type": "Sample Pack & Loops",
-      "rating": 4.4,
-      "popularity": 84,
-      "reviews": 1420
-    },
-    {
-      "id": "ableton-free-packs",
-      "name": "Ableton Free Packs",
-      "kind": "sample pack",
-      "category": "clips",
-      "tags": [
-        "clips",
-        "loops",
-        "soundpack",
-        "drums",
-        "ableton"
-      ],
-      "daws": [
-        "Ableton Live"
-      ],
-      "vendor": "Ableton",
-      "licence": "freeware",
-      "open_source": false,
-      "formats": [
-        "WAV"
-      ],
-      "macos_arm64": true,
-      "homepage": "https://www.ableton.com/en/packs/#?item_type=free",
-      "about": "Official free Ableton Live Packs including drums, instruments, loops, and creative audio/MIDI clips.",
-      "source": {
-        "type": "page",
-        "note": "Download free Packs directly from ableton.com/en/packs/."
-      },
-      "method": "page",
-      "size": "500 MB",
-      "plugin_type": "Sample Pack & Loops",
-      "rating": 4.7,
-      "popularity": 87,
-      "reviews": 1820
-    },
-    {
-      "id": "reaper-stash-jsfx",
-      "name": "REAPER Stash & JSFX Packs",
-      "kind": "sample pack",
-      "category": "clips",
-      "tags": [
-        "clips",
-        "reaper",
-        "jsfx",
-        "templates",
-        "samples"
-      ],
-      "daws": [
-        "REAPER"
-      ],
-      "vendor": "REAPER Community",
-      "licence": "CC0-1.0",
-      "open_source": true,
-      "formats": [
-        "WAV"
-      ],
-      "macos_arm64": true,
-      "homepage": "https://stash.reaper.fm/",
-      "about": "Community-shared JSFX effects, drum maps, project templates, and free audio clips on REAPER Stash.",
-      "source": {
-        "type": "page",
-        "note": "Browse and download community packs at stash.reaper.fm."
-      },
-      "method": "page",
-      "size": "50 MB",
-      "plugin_type": "Sample Pack & Loops",
-      "rating": 4.4,
-      "popularity": 74,
-      "reviews": 640
-    },
-    {
-      "id": "converse-rubber-tracks",
-      "name": "Converse Rubber Tracks Sample Library",
-      "kind": "sample pack",
-      "category": "loops",
-      "tags": [
-        "loops",
-        "samples",
-        "drums",
-        "guitar",
-        "stems",
-        "cc0"
-      ],
-      "daws": [
-        "Ableton Live",
-        "REAPER",
-        "HypnoMix Studio"
-      ],
-      "vendor": "Converse Rubber Tracks",
-      "licence": "CC0-1.0",
-      "open_source": true,
-      "formats": [
-        "WAV"
-      ],
-      "macos_arm64": true,
-      "homepage": "https://archive.org/details/converse-rubber-tracks-sample-library",
-      "about": "Studio-recorded live drums, guitars, bass, vocals, and instrument loops released royalty-free for music production.",
-      "source": {
-        "type": "page",
-        "note": "Download WAV stems and loops from the Internet Archive mirror."
-      },
-      "method": "page",
-      "size": "1 GB",
-      "plugin_type": "Sample Pack & Loops",
-      "rating": 4.6,
-      "popularity": 81,
-      "reviews": 1140
     },
     {
       "id": "drumgroovepro",
@@ -4006,6 +3410,7 @@
         "note": "Download the open-source Vitalium build (VST3/LV2) from DISTRHO-Ports on GitHub."
       },
       "method": "page",
+      "note": "The GPL-3.0 licence covers this community build of the plug-in; the original synth it is built from is a separate product with its own terms.",
       "size": "45 MB",
       "rating": 4.8,
       "popularity": 92,

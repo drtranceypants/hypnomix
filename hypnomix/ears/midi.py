@@ -59,6 +59,31 @@ def to_live(notes, track, slot, bpm):
     live.close()
 
 
+def transcribe(audio, bpm=120, onset=0.5, frame=0.3, min_ms=80, fmin=None, fmax=None):
+    """Transcribe an audio file to notes with Basic Pitch: returns (midi, sorted_notes)."""
+    try:
+        from basic_pitch.inference import predict
+        from basic_pitch import ICASSP_2022_MODEL_PATH
+    except ImportError as e:
+        from hypnomix.extras import hint
+        raise ImportError(f"audio to MIDI: {hint('ml')}") from e
+    _, midi, notes = predict(str(audio), ICASSP_2022_MODEL_PATH, onset_threshold=onset, frame_threshold=frame,
+                             minimum_note_length=min_ms, minimum_frequency=fmin, maximum_frequency=fmax,
+                             midi_tempo=bpm or 120)
+    return midi, sorted(notes, key=lambda n: n[0])
+
+
+def transcribe_array(y, sr, bpm=120, onset=0.5, frame=0.3, min_ms=80, fmin=None, fmax=None):
+    """Transcribe a mono numpy audio array to notes: returns sorted [(start_s, end_s, pitch, amp, ...)]."""
+    import tempfile
+    import soundfile as sf
+    with tempfile.TemporaryDirectory() as td:
+        wav = Path(td) / "part.wav"
+        sf.write(str(wav), np.asarray(y, dtype=np.float32), int(sr))
+        _, notes = transcribe(wav, bpm=bpm, onset=onset, frame=frame, min_ms=min_ms, fmin=fmin, fmax=fmax)
+    return notes
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("audio")
@@ -72,17 +97,12 @@ def main():
     a = ap.parse_args()
 
     try:
-        from basic_pitch.inference import predict
-        from basic_pitch import ICASSP_2022_MODEL_PATH
-    except ImportError:
-        from hypnomix.extras import hint
-        sys.exit(f"audio to MIDI: {hint('ml')}")
-    _, midi, notes = predict(a.audio, ICASSP_2022_MODEL_PATH, onset_threshold=a.onset, frame_threshold=a.frame,
-                             minimum_note_length=a.min_ms, minimum_frequency=a.fmin, maximum_frequency=a.fmax,
-                             midi_tempo=a.bpm or 120)
+        midi, notes = transcribe(a.audio, bpm=a.bpm or 120, onset=a.onset, frame=a.frame,
+                                 min_ms=a.min_ms, fmin=a.fmin, fmax=a.fmax)
+    except ImportError as e:
+        sys.exit(str(e))
     if not notes:
         raise SystemExit("no notes found — try a lower --onset/--frame")
-    notes = sorted(notes, key=lambda n: n[0])
     out = out_at(a.out, "midi"); out.mkdir(parents=True, exist_ok=True)
     mid = out / (Path(a.audio).stem + ".mid")
     midi.write(str(mid))

@@ -186,7 +186,7 @@ The tours are data (`daw/js/tours.js`), the engine is `daw/js/tour.js`, the look
 
 **The engine.** Underneath is the HypnoMix engine: the DAW's audio engine (with no window), which the app
 starts, watches and stops (`hypnomix/app/daw.py`). It is a separate program under its own licence (next paragraph).
-It looks for the `hypnomix-engine` program in this order: `HYPNOMIX_ENGINE` (or `"engine"` in
+It looks for the `hypnomix-engine` program in this order: `HYPNOMIX_ENGINE` or `HYPNOMIX_ENGINE_BIN` (or `"engine"` in
 `~/.hypnomix/daw.json`); the add-on, `engine/<version>/bin/hypnomix-engine` in the HypnoMix folder (`~/.hypnomix`, or the
 folder `HYPNOMIX_HOME` names), for the version the app's manifest names (else the newest other one on disk, which is kept
 until the new one has run once); inside the app, `Hypnomix.app/Contents/Resources/engine/bin/hypnomix-engine` (a test
@@ -560,7 +560,7 @@ a second click or Enter while a jump is still going is ignored, so a double clic
 `Vocal + Beat`, `Electronic`, `Podcast`) and **Save as Default Template** (persisted in `localStorage` under
 `hx_default_template`). **Collect All** (`#btnCollectAll`) calls `POST /api/daw/collect-all` when live (returning a mock
 summary in Demo mode), which invokes `collect_all_and_save(session_dir)` to copy external audio and `.sf2`/`.sfz` files
-into `session_dir/externals/` without overwriting existing files that have different hashes, repoint relative XML paths,
+into `session_dir/externals/` without overwriting existing files that have different hashes, repoint relative XML paths and the SoundFont URIs inside LV2 `plugins/<id>/<state-dir>/state.ttl` files,
 and return `{copied, already_local, missing}`.
 
 **Zoom and track heights** (`daw/js/trackview.js`, used by `arrange.js`). The sums live in `trackview.js` so they
@@ -794,7 +794,7 @@ cut). On the demo song, Review's findings are scripted.
 | `HYPNOMIX_INSPECT` | set to `1` to enable Safari Web Inspector on the macOS app's `WKWebView` |
 | `HYPNOMIX_TEST_DIR` | opt-in directory path for the macOS app's local `WKWebView` automated test harness (`tools/test_mac_app.py`); inactive when unset |
 | `HYPNOMIX_DAW` | `1` is the same as `--daw`: open the DAW view first (a developer's switch; it does not find an engine) |
-| `HYPNOMIX_ENGINE` | the `hypnomix-engine` program to run (also `"engine"` in `daw.json`) |
+| `HYPNOMIX_ENGINE` (or `HYPNOMIX_ENGINE_BIN`) | the `hypnomix-engine` program to run (also `"engine"` in `daw.json`) |
 | `HYPNOMIX_ENGINE_ARGS` | extra arguments for the engine (also `"args"` in `daw.json`), such as `-b "None (Dummy)"` |
 | `HYPNOMIX_ENGINE_SRC` | developers only: the folder of a source build of the engine, run with its own environment script (nothing is guessed when it is not set) |
 | `HYPNOMIX_ENGINE_URL` | the MCP address to attach to when no engine program is found (default `http://127.0.0.1:4820/mcp`) |

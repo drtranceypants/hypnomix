@@ -50,11 +50,11 @@ CHAPTER = dict(id="words", levels=("101", "az"), title="The words and the screen
                        "Press **?** (or Actions → Show action list) and type a few words to find any command by name."]}),
   dict(id="screen-ardour", title="A tour of HypnoMix Studio's screen", daws=("ardour",),
        say=["HypnoMix Studio has two main windows: the **Editor** (the timeline, with tracks top to bottom) and the **Mixer** "
-            "(Alt+M switches between them). A song is a *session*: a folder with the session file and every recording."],
+            "(Control+M switches between them; Alt+M on Windows or Linux). A song is a *session*: a folder with the session file and every recording."],
        terms=[["Region", "a piece of recording on a track."], ["Bus", "a track with no recordings of its own, that other tracks feed: used for groups and effects."],
               ["Strip", "one track's column in the Mixer: input, plug-ins, pan, fader."]],
        how={"ardour": ["Start HypnoMix Studio, choose your audio interface in the Audio/MIDI Setup window, and make a new session.",
-                       "Track → Add Track, Bus or VCA… adds tracks.", "Alt+M shows the Mixer; Alt+E goes back to the Editor."]}),
+                       "Track → Add Track, Bus or VCA… adds tracks.", "Control+M shows the Mixer; press it again to go back to the Editor (Alt+M on Windows or Linux)."]}),
   dict(id="signal", title="Where the sound goes", daws=ALL,
        say=["Sound travels one way: **interface input → track → its effects, left to right → its fader → the master → your "
             "speakers** (and, when you export, a file).",

@@ -13,7 +13,7 @@ CHAPTER = dict(id="mix", levels=("101", "az"), title="Mixing, one effect at a ti
                  ["Master peaks", "about -6 dBFS", "headroom for mastering"]],
        how={"live": ["The track faders and pan knobs are in the Mixer section (View → Mixer)."],
             "reaper": ["Each track's volume and pan knobs are on the track, and in the mixer (Ctrl+M / Cmd+M)."],
-            "ardour": ["The faders and pan are in the Mixer window (Alt+M)."]}),
+            "ardour": ["The faders and pan are in the Mixer window (Control+M)."]}),
   dict(id="eq", title="EQ: shape the tone", daws=ALL,
        say=["An **equaliser** turns some frequencies up or down: the low thump, the middle body, the high air. Use it to "
             "remove what you don't need and to make each part sit in its own space.",

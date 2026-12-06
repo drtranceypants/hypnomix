@@ -144,12 +144,17 @@ class ColourReaper(unittest.TestCase):
         self.assertEqual(self.rpp.read_bytes(), self.orig_bytes)
 
     def test_unsupported_project_refused_in_one_sentence(self):
-        p = self.dir / "Song.ardour"
+        p = self.dir / "Song.ptx"
         p.write_text("<Session/>", encoding="utf-8")
         code, txt = hx("colour", p)
         self.assertEqual(code, 2, txt)
         lines = [l for l in txt.strip().splitlines() if l.strip()]
         self.assertEqual(len(lines), 1, txt)
+
+    def test_double_family_is_live_only(self):
+        code, txt = self.run_colour("--block", "8", "--no-clips", "--family", "double")
+        self.assertEqual(code, 1, txt)
+        self.assertIn("Live sets only", txt)
 
     def test_apply_refuses_a_non_rpp_output_name(self):
         out = self.dir / "Song (colour).als"

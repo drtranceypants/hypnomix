@@ -556,20 +556,38 @@ def backup_track_playlist(p, track, suffix=" (Before Fix)"):
                 before_name=bak_name, after_name=orig_name)
 
 
-def _stripped(root, automation=False, tempo=False, timing=False, backups=False):
+def _stripped(root, automation=False, tempo=False, timing=False, backups=False, added_tracks=None):
     """A copy of the session with everything an edit may change taken out: what is left must be identical.
     automation: a route's processor automation lists (their events and state: ardour_automation's writers);
     tempo: the tempo points (the meters and BBT markers stay);
     timing: region positions (when timing nudges were written);
-    backups: added '(Before Fix)' in-session backup playlists."""
+    backups: added '(Before Fix)' in-session backup playlists;
+    added_tracks: names of newly added tracks (their Route and Playlist, id-counter, and PresentationInfo order shifts)."""
     r = copy.deepcopy(root)
     r.attrib.pop("name", None)
-    if backups:
+    added = set(added_tracks or ())
+    if backups or added:
         r.attrib.pop("id-counter", None)
+    if backups:
         pls = r.find("Playlists")
         if pls is not None:
             for pl in list(pls.findall("Playlist")):
                 if (pl.get("name") or "").endswith(" (Before Fix)"):
+                    pls.remove(pl)
+    if added:
+        routes = r.find("Routes")
+        if routes is not None:
+            for rt in list(routes):
+                if rt.tag == "Route" and rt.get("name") in added:
+                    routes.remove(rt)
+            for rt in routes.findall("Route"):
+                pi = rt.find("PresentationInfo")
+                if pi is not None:
+                    pi.attrib.pop("order", None)
+        pls = r.find("Playlists")
+        if pls is not None:
+            for pl in list(pls):
+                if pl.tag == "Playlist" and pl.get("name") in added:
                     pls.remove(pl)
     if timing:
         for rg in r.iter("Region"):
@@ -682,14 +700,25 @@ def _source_errors(p):
     return errs
 
 
-def _model_diff(a, b, music_moves=False, timing_moves=False):
+def _model_diff(a, b, music_moves=False, timing_moves=False, added_tracks=None):
     """-> (structure errors, [changes]) between two loaded projects with the same layout. music_moves: a region placed
-    in music time may move (a new tempo map)."""
+    in music time may move (a new tempo map); added_tracks: names of newly added tracks allowed in b."""
     errs, changes = [], []
+    added = set(added_tracks or ())
+    b_tracks = [t for t in b.tracks if t.name not in added]
+    if added:
+        b_names = {t.name for t in b.tracks}
+        missing = sorted(added - b_names)
+        if missing:
+            errs.append(f"expected added track(s) missing: {', '.join(missing)}")
+        for t in b.tracks:
+            if t.name in added:
+                changes.append(f"{t.name}: added colour track (switched off, {len(t.clips)} region(s), "
+                               f"{len(t.devices)} plug-in(s))")
     if [(t.name, t.kind, t.parent.name if t.parent else None) for t in a.tracks] != \
-            [(t.name, t.kind, t.parent.name if t.parent else None) for t in b.tracks]:
-        return ["tracks, their order or their folders changed"], []
-    for x, y in zip(a.tracks, b.tracks):
+            [(t.name, t.kind, t.parent.name if t.parent else None) for t in b_tracks]:
+        return errs + ["tracks, their order or their folders changed"], changes
+    for x, y in zip(a.tracks, b_tracks):
         if len(x.clips) != len(y.clips):
             errs.append(f"{x.name}: region count changed ({len(x.clips)} to {len(y.clips)})")
             continue
@@ -733,20 +762,22 @@ def _model_diff(a, b, music_moves=False, timing_moves=False):
     return errs, changes
 
 
-def check(src, out, automation=False, tempo=False, timing=False, backups=False):
+def check(src, out, automation=False, tempo=False, timing=False, backups=False, added_tracks=None):
     """Structure check of the written session against the original: [errors]. It must read back; ids stay
     unique; fade and envelope times are well-formed; regions stay inside their files; and nothing outside what an
     approved edit may change differs (tracks, folders, regions, positions, lengths, plug-ins, routing).
     automation=True also allows new route automation (its points must be well-formed); tempo=True a new tempo map
     (regions in music time then move with the bars, as they play; audio-time regions must not move);
-    timing=True allows region timing nudges; backups=True allows '(Before Fix)' backup playlists."""
+    timing=True allows region timing nudges; backups=True allows '(Before Fix)' backup playlists;
+    added_tracks: names of newly added tracks allowed in out."""
     from hypnomix import project as PJ
     errs = []
     try:
         a, b = PJ.load(src), PJ.load(out)
     except (Exception, SystemExit) as e:
         return [f"the new session does not read back ({e})"]
-    where = _same(_stripped(a.native, automation, tempo, timing, backups), _stripped(b.native, automation, tempo, timing, backups))
+    where = _same(_stripped(a.native, automation, tempo, timing, backups, added_tracks),
+                  _stripped(b.native, automation, tempo, timing, backups, added_tracks))
     if where:
         errs.append("something outside the approved edits differs (" + where[0] + ")")
     new = set(_problems(b, b.native)) - set(_problems(a, a.native))
@@ -754,7 +785,7 @@ def check(src, out, automation=False, tempo=False, timing=False, backups=False):
     if automation:
         errs += _automation_problems(b.native)
     errs += sorted(set(_source_errors(b)) - set(_source_errors(a)))
-    e2, _ = _model_diff(a, b, music_moves=tempo, timing_moves=timing)
+    e2, _ = _model_diff(a, b, music_moves=tempo, timing_moves=timing, added_tracks=added_tracks)
     errs += e2
     return errs
 
@@ -783,9 +814,9 @@ def _automation_problems(root):
     return errs
 
 
-def diff(src, out, timing=False):
+def diff(src, out, timing=False, added_tracks=None):
     """What changed between the original and the written session, as the reader sees it: [one line each]."""
     from hypnomix import project as PJ
     a, b = PJ.load(src), PJ.load(out)
-    _, changes = _model_diff(a, b, timing_moves=timing)
+    _, changes = _model_diff(a, b, timing_moves=timing, added_tracks=added_tracks)
     return changes + MP.style_changes(a.native, b.native)

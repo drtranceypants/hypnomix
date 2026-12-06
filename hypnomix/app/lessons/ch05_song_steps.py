@@ -74,7 +74,7 @@ STEPS = [
            "reaper": ["Move the edit cursor to the start of a section and press **M** to add a marker (or Insert → Marker).",
                       "Double-click the marker in the ruler, type its name, and click OK.",
                       "For a whole section, drag across it in the ruler to select its time and use Insert → Region from time selection; double-click the region to name it. View → Region/Marker Manager lists them all."],
-           "ardour": ["Window → Locations (Alt+L) opens the Locations window, where you can add and name markers.",
+           "ardour": ["Window → Locations (Control+L; Alt+L on Windows or Linux) opens the Locations window, where you can add and name markers.",
                       "You can also add a marker from the ruler's right-click menu at the playhead, and rename it by double-clicking it."]},
       settings=[["Intro", "2-8 bars", "long enough to set the groove, short enough to keep the listener"],
                 ["Verse", "8 or 16 bars", "gives the story room"],

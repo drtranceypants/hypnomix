@@ -71,7 +71,7 @@ STEPS = [
            "reaper": ["Select a loud item and press **F2** (Item properties), then lower its **Volume**, or drag the item's volume handle down (the line at the top of the item).",
                       "Watch each track's meter while the loudest part plays: the peak number is shown on the track.",
                       "Keep the **Master** fader at 0 dB and check its peak meter."],
-           "ardour": ["Use the **trim** knob at the top of each mixer strip (Alt+M for the Mixer) to set the level going into the plug-ins.",
+           "ardour": ["Use the **trim** knob at the top of each mixer strip (Control+M for the Mixer) to set the level going into the plug-ins.",
                       "Watch each strip's peak display while the loudest part plays, and keep the master fader at 0 dB."]},
       listen="Turn each plug-in on and off and check the level does not jump. Then play the loudest part of the song and look at "
              "the master's peak: it should sit near -6 dBFS with no red.",
@@ -107,7 +107,7 @@ STEPS = [
            "reaper": ["Bypass the FX on every track (the FX button, then bypass the chain), or work before you add any.",
                       "Open the Mixer (Ctrl+M / Cmd+M), pull every fader down, then bring them up one at a time.",
                       "For the mono check, put a mono-sum tool on the master track's FX chain and switch it off afterwards."],
-           "ardour": ["Open the Mixer (Alt+M), pull every fader down and bring them up one at a time, with plug-ins bypassed.",
+           "ardour": ["Open the Mixer (Control+M), pull every fader down and bring them up one at a time, with plug-ins bypassed.",
                       "For the mono check, use a mono-sum tool on the master bus, or your monitor's mono switch if you have one."]},
       listen="Play the chorus quietly. You should hear every part you care about and the main one clearly. If a part only shows when you "
              "turn the volume up, raise it a little.",
@@ -148,7 +148,7 @@ STEPS = [
                     "Drag it left or right, or double-click it to return to centre."],
            "reaper": ["The pan knob is on each track's control panel and in the Mixer (Ctrl+M / Cmd+M).",
                       "Drag it, or double-click it to reset to centre."],
-           "ardour": ["The pan control is in each strip of the Mixer (Alt+M), below the plug-in box.",
+           "ardour": ["The pan control is in each strip of the Mixer (Control+M), below the plug-in box.",
                       "Drag it left or right to place the sound."]},
       listen="Close your eyes and picture where each part sits. You should be able to point to each one, and the middle should still feel clear. "
              "Then check in mono: nothing should vanish.",

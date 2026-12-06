@@ -51,7 +51,6 @@
     sounds: [
       /* All 14 FOSS SFZ Instruments from hypnomix/store/catalogue.json */
       { name: 'Salamander Grand Piano V3', cat: 'Keys & Pianos', type: 'Free / Open Source', sub: 'FOSS · SFZ · CC-BY-3.0', vendor: 'FreePats', license: 'CC-BY-3.0', storeId: 'salamander-grand-piano', foss: true },
-      { name: 'Pianobook Community Instruments', cat: 'Keys & Pianos', type: 'Free / Open Source', sub: 'FOSS · SFZ · CC-BY-4.0', vendor: 'Pianobook Community', license: 'CC-BY-4.0', storeId: 'pianobook-library', foss: true },
       { name: 'VSCO 2 Community Edition', cat: 'Strings & Orchestral', type: 'Free / Open Source', sub: 'FOSS · SFZ · CC0', vendor: 'Versilian Studios', license: 'CC0-1.0', storeId: 'vsco2-ce', foss: true },
       { name: 'String Cyborgs', cat: 'Strings & Orchestral', type: 'Free / Open Source', sub: 'FOSS · SFZ · CC0', vendor: 'Karoryfer Samples', license: 'CC0-1.0', storeId: 'string-cyborgs', foss: true },
       { name: 'Horse Pulse', cat: 'Strings & Orchestral', type: 'Free / Open Source', sub: 'FOSS · SFZ · CC0', vendor: 'Karoryfer Samples', license: 'CC0-1.0', storeId: 'horse-pulse', foss: true },
@@ -144,7 +143,6 @@
       { name: 'Unruly Drums', cat: 'Acoustic Kits', type: 'Free / Open Source', sub: 'FOSS · SFZ · CC0', vendor: 'Karoryfer Samples', license: 'CC0-1.0', storeId: 'unruly-drums', foss: true },
       { name: 'Frankensnare', cat: 'Acoustic Kits', type: 'Free / Open Source', sub: 'FOSS · SFZ · CC0', vendor: 'Karoryfer Samples', license: 'CC0-1.0', storeId: 'frankensnare', foss: true },
       { name: 'The Hat With The Phat', cat: 'Acoustic Kits', type: 'Free / Open Source', sub: 'FOSS · SFZ · CC0', vendor: 'Karoryfer Samples', license: 'CC0-1.0', storeId: 'the-hat-with-the-phat', foss: true },
-      { name: 'AVL Drumkits (Full LV2 Suite)', cat: 'Acoustic Kits', type: 'Free / Open Source', sub: 'FOSS · LV2 · GPL-2.0', vendor: 'x42 / AV Linux', license: 'GPL-2.0', storeId: 'avl-drumkits', foss: true },
       { name: 'FreePats Synthesizer Percussion', cat: 'Electronic Kits', type: 'Free / Open Source', sub: 'FOSS · SFZ · CC0', vendor: 'FreePats', license: 'CC0-1.0', storeId: 'freepats-synthesizer-percussion', foss: true },
       { name: 'FreePats World Percussion', cat: 'Latin & Afro Percussion', type: 'Free / Open Source', sub: 'FOSS · SFZ · CC0', vendor: 'FreePats', license: 'CC0-1.0', storeId: 'freepats-world-percussion', foss: true },
       { name: 'Gogodze Phu Vol I', cat: 'Latin & Afro Percussion', type: 'Free / Open Source', sub: 'FOSS · SFZ · CC0', vendor: 'Karoryfer Samples', license: 'CC0-1.0', storeId: 'gogodze-phu', foss: true },
@@ -205,8 +203,6 @@
       { name: 'sfizz', cat: 'Samplers & SFZ Players', type: 'Free / Open Source', sub: 'FOSS · BSD-2 · SFZ Player', vendor: 'SFZTools', license: 'BSD-2-Clause', storeId: 'sfizz', foss: true },
       { name: 'Shortcircuit XT (beta)', cat: 'Samplers & SFZ Players', type: 'Free / Open Source', sub: 'FOSS · AGPL-3.0 · Multi-Zone', vendor: 'Surge Synth Team', license: 'AGPL-3.0', storeId: 'shortcircuit-xt', foss: true },
       { name: 'plugdata', cat: 'Synths · Physical & Modular', type: 'Free / Open Source', sub: 'FOSS · GPL-3.0 · Pure Data', vendor: 'plugdata team', license: 'GPL-3.0', storeId: 'plugdata', foss: true },
-      { name: 'Decent Sampler', cat: 'Samplers & SFZ Players', type: 'Freeware', sub: 'Freeware · VST3/AU/CLAP', vendor: 'Decent Samples', license: 'freeware', storeId: 'decent-sampler', foss: false },
-      { name: 'Spitfire LABS', cat: 'Samplers & SFZ Players', type: 'Freeware', sub: 'Freeware · Orchestral & Keys', vendor: 'Spitfire Audio', license: 'freeware', storeId: 'spitfire-labs', foss: false },
       { name: 'ChowKick', cat: 'Drum Synths & Percussion', type: 'Free / Open Source', sub: 'FOSS · BSD-3 · Kick Synth', vendor: 'Chowdhury DSP', license: 'BSD-3-Clause', storeId: 'chowkick', foss: true },
       { name: 'Membrum', cat: 'Drum Synths & Percussion', type: 'Free / Open Source', sub: 'FOSS · MIT · 32-Pad Drum Synth', vendor: 'Krate Audio', license: 'MIT', storeId: 'membrum', foss: true },
       { name: 'Sitala', cat: 'Drum Synths & Percussion', type: 'Freeware', sub: 'Freeware · 16-Pad Drum Sampler', vendor: 'Decomposer', license: 'freeware', storeId: 'sitala', foss: false },
@@ -310,7 +306,6 @@
       /* Reverbs & Convolvers */
       { name: 'Dragonfly Reverb', cat: 'Reverbs & Convolvers', type: 'Free / Open Source', sub: 'FOSS · GPL-3.0 · Hall/Room/Plate', vendor: 'Dragonfly Reverb project', license: 'GPL-3.0', storeId: 'dragonfly-reverb', foss: true },
       { name: 'REEV-R', cat: 'Reverbs & Convolvers', type: 'Free / Open Source', sub: 'FOSS · GPL-3.0 · Mod Convolution', vendor: 'tilr', license: 'GPL-3.0', storeId: 'reevr', foss: true },
-      { name: 'OrilRiver', cat: 'Reverbs & Convolvers', type: 'Freeware', sub: 'Freeware · Algorithmic Verb', vendor: 'Denis Tihanov', license: 'freeware', storeId: 'orilriver', foss: false },
       { name: 'Dragonfly Plate Reverb', cat: 'Reverbs & Convolvers', type: 'Free / Open Source', sub: 'FOSS · GPL-3.0 · Vocal Plate', vendor: 'Dragonfly Reverb project', license: 'GPL-3.0', foss: true },
       { name: 'LSP Impulse Responses', cat: 'Reverbs & Convolvers', type: 'Free / Open Source', sub: 'FOSS · LGPL-3.0 · IR Convolver', vendor: 'LSP Project', license: 'LGPL-3.0', foss: true },
 
@@ -342,8 +337,6 @@
       { name: 'Guitarix Tube Amp', cat: 'Amp Sims & Cab IRs', type: 'Free / Open Source', sub: 'FOSS · GPL-2.0 · Guitar & Cab', vendor: 'Guitarix Team', license: 'GPL-2.0', foss: true },
 
       /* Stereo, Spatial & Multi-FX */
-      { name: 'Kilohearts Essentials', cat: 'Stereo & Multi-FX', type: 'Freeware', sub: 'Freeware · 30+ Snapins', vendor: 'Kilohearts', license: 'freeware', storeId: 'kilohearts-essentials', foss: false },
-      { name: 'Melda MFreeFXBundle', cat: 'Stereo & Multi-FX', type: 'Freeware', sub: 'Freeware · 37 Mix & FX Tools', vendor: 'MeldaProduction', license: 'freeware', storeId: 'melda-mfreefx-bundle', foss: false },
       { name: 'Surge XT Effects', cat: 'Stereo & Multi-FX', type: 'Free / Open Source', sub: 'FOSS · GPL-3.0 · Multi-FX Bank', vendor: 'Surge Synth Team', license: 'GPL-3.0', foss: true },
       { name: 'Ildaeil', cat: 'Stereo & Multi-FX', type: 'Free / Open Source', sub: 'FOSS · GPL-2.0 · Mini-Host', vendor: 'DISTRHO', license: 'GPL-2.0', storeId: 'ildaeil', foss: true },
       { name: 'PaulXStretch', cat: 'Stereo & Multi-FX', type: 'Free / Open Source', sub: 'FOSS · GPL-3.0 · Extreme Stretch', vendor: 'Xenakios / Nasca', license: 'GPL-3.0', foss: true },
@@ -458,7 +451,6 @@
       { name: 'TDR Kotelnikov', cat: 'Freeware · Mix & Master', type: 'Freeware', sub: 'Freeware · VST3/AU', vendor: 'Tokyo Dawn Labs', license: 'freeware', foss: false },
       { name: 'TDR Prism', cat: 'Freeware · Mix & Master', type: 'Freeware', sub: 'Freeware · VST3/AU', vendor: 'Tokyo Dawn Labs', license: 'freeware', storeId: 'tdr-prism', foss: false },
       { name: 'LoudMax', cat: 'Freeware · Mix & Master', type: 'Freeware', sub: 'Freeware · VST3/AU', vendor: 'Thomas Mundt', license: 'freeware', storeId: 'loudmax', foss: false },
-      { name: 'OrilRiver', cat: 'Freeware · Mix & Master', type: 'Freeware', sub: 'Freeware · VST3/AU', vendor: 'Denis Tihanov', license: 'freeware', storeId: 'orilriver', foss: false },
     ],
 
     /* ── 7. HYNOMIX TOOLS (Target: 20+) ─────────────────────────────────────── */
@@ -562,21 +554,12 @@
       { name: 'Tom Cascade Fill · 1 Bar', cat: 'Transitions', type: 'Audio Clip', sub: 'Audio · 1 bar', foss: true },
 
       /* Clip Packs from hypnomix/store/catalogue.json */
-      { name: 'Musopen Public Domain Recordings', cat: 'FOSS Clip Packs', type: 'Free / Open Source', sub: 'FOSS · CC0 · Orchestral', vendor: 'Musopen', license: 'CC0-1.0', storeId: 'musopen-classical-samples', foss: true },
-      { name: 'Ableton Free Packs', cat: 'FOSS Clip Packs', type: 'Freeware', sub: 'Freeware · Loops & Clips', vendor: 'Ableton', license: 'freeware', storeId: 'ableton-free-packs', foss: false },
-      { name: 'REAPER Stash & JSFX Packs', cat: 'FOSS Clip Packs', type: 'Free / Open Source', sub: 'FOSS · CC0 · Clips & Maps', vendor: 'REAPER Community', license: 'CC0-1.0', storeId: 'reaper-stash-jsfx', foss: true },
     ],
 
     /* ── 10. SAMPLES (Target: 45-60+) ───────────────────────────────────────── */
     samples: [
       /* 7 FOSS & Free Sample / Loop Packs from hypnomix/store/catalogue.json */
       { name: 'Versilian Community Sample Library (VCSL)', cat: 'FOSS Sample Packs', type: 'Sample Pack', sub: 'FOSS · CC0 · WAV/SFZ', vendor: 'Versilian Studios', license: 'CC0-1.0', storeId: 'vcsl', foss: true },
-      { name: 'Freesound CC0 Sample Packs', cat: 'FOSS Sample Packs', type: 'Sample Pack', sub: 'FOSS · CC0 · Foley & Hits', vendor: 'Freesound Community', license: 'CC0-1.0', storeId: 'freesound-cc0-packs', foss: true },
-      { name: 'Converse Rubber Tracks Sample Library', cat: 'FOSS Sample Packs', type: 'Sample Pack', sub: 'FOSS · CC0 · Studio Stems', vendor: 'Converse Rubber Tracks', license: 'CC0-1.0', storeId: 'converse-rubber-tracks', foss: true },
-      { name: 'SampleRadar Free Sample Packs', cat: 'FOSS Sample Packs', type: 'Sample Pack', sub: 'Freeware · 70k+ WAV Loops', vendor: 'MusicRadar', license: 'freeware', storeId: 'sampleradar-free-packs', foss: false },
-      { name: 'Cymatics Free Sample Packs', cat: 'FOSS Sample Packs', type: 'Sample Pack', sub: 'Freeware · Lo-Fi/Trap/EDM', vendor: 'Cymatics', license: 'freeware', storeId: 'cymatics-free-packs', foss: false },
-      { name: '99Sounds Free Sound Libraries', cat: 'FOSS Sample Packs', type: 'Sample Pack', sub: 'Freeware · Drums & Foley', vendor: '99Sounds', license: 'freeware', storeId: '99sounds-free-packs', foss: false },
-      { name: 'Bedroom Producers Blog Free Packs', cat: 'FOSS Sample Packs', type: 'Sample Pack', sub: 'Freeware · Vintage Drums', vendor: 'Bedroom Producers Blog', license: 'freeware', storeId: 'bpb-free-sample-packs', foss: false },
 
       /* Kicks */
       { name: 'kick_909_punch.wav', cat: 'Kicks', type: 'One-Shot', sub: 'Kick · 909', foss: true },

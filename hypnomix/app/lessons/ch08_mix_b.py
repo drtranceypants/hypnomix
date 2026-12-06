@@ -246,7 +246,7 @@ STEPS = [
                 ["Flanger / phaser Dry/Wet", "20-50%", "the sweep appears only in the mix of dry and wet"],
                 ["Tremolo rate", "3-7 Hz or synced to a note value", "synced to the beat, it becomes a rhythmic pulse"],
                 ["Tremolo depth", "10-40%", "a gentle pulse; 100% chops the sound on and off"]],
-      how={"live": ["Audio Effects → **Chorus-Ensemble** (choose a mode, set Rate and Amount, keep Dry/Wet low), **Phaser-Flanger** (choose Phaser or Flanger mode; set Rate and Amount) or **Auto Pan-Tremolo** (switch its **Mode** between Panning and Tremolo in Live 12.4+; earlier versions call it Auto Pan).",
+      how={"live": ["Audio Effects → **Chorus-Ensemble** (choose a mode, set Rate and Amount, keep Dry/Wet low), **Phaser-Flanger** (choose Phaser or Flanger mode; set Rate and Amount) or **Auto Pan-Tremolo** (switch its **Mode** between Panning and Tremolo in Live 12.3+; earlier versions call it Auto Pan).",
                     "Which of these you have depends on your edition: Intro includes fewer devices."],
            "reaper": ["REAPER's own JS chorus, flanger and tremolo effects: in the FX browser, type **chorus**, **flang** or **tremolo** in the search box and add one of the 'JS:' entries.",
                       "Set a low rate and a small depth, and mix the effect in with its wet/dry control."],

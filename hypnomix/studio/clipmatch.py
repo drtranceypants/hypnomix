@@ -2,13 +2,17 @@
 """Even out clips on one track that were recorded on different days, with different preamp gain or
 a different mic position: same loudness, same tone, so the part sounds like one performance.
 
-Two ways in:
-  Files:  hypnomix clipmatch take1.wav take2.wav … [--ref take1.wav] [--tone 0.7] [--out DIR]
-          → loudness- and tone-matched copies plus a table of what changed.
-  Live:   hypnomix clipmatch --als SET.als --track "Lead Vox" [--ref 3] [--apply]
-          → reads every audio clip on that track from the set, measures the part of the file each clip
-            actually plays, and (with --apply) sets each clip's Clip Gain in the open Live set through
-            AbletonOSC. Tone differences are reported as EQ Eight moves, and --render writes matched copies.
+Three ways in:
+  Files:    hypnomix clipmatch take1.wav take2.wav … [--ref take1.wav] [--tone 0.7] [--out DIR]
+            → loudness- and tone-matched copies plus a table of what changed.
+  Live:     hypnomix clipmatch --als SET.als --track "Lead Vox" [--ref 3] [--apply]
+            → reads every audio clip on that track from the set, measures the part of the file each clip
+              actually plays, and (with --apply) sets each clip's Clip Gain in the open Live set through
+              AbletonOSC. Tone differences are reported as EQ Eight moves, and --render writes matched copies.
+  Project:  hypnomix clipmatch --project SONG.rpp --track "Lead Vox" [--ref 3] [--apply NEW.rpp]
+            → works on REAPER (.rpp) and HypnoMix Studio (.ardour) projects using rendered clips; with
+              --apply NEW writes the matching item volume / region gain into a new project file (never
+              touching clips under item-volume automation).
 
 Loudness is measured only while the clip is sounding (silence between phrases doesn't count).
 Tone: the average spectrum is compared with the reference after removing loudness; the difference is
@@ -146,19 +150,117 @@ def set_clip_gain_db(live, tid, idx, target_db):
     return r[-1]
 
 
+def project_clips(proj_path, track_name):
+    """Load a .rpp or .ardour project and return (project, track, [(clip, label, seg, automated)], sr)."""
+    from hypnomix import project as PJ
+    from hypnomix.project.model import render_clip
+    from hypnomix.session.cliplevel_project import has_item_volume_automation
+    p = PJ.load(proj_path)
+    if p.daw not in ("reaper", "ardour"):
+        sys.exit(f"{Path(proj_path).name}: --project takes a REAPER (.rpp) or HypnoMix Studio (.ardour) project")
+    t = p.track(track_name)
+    if t is None:
+        names = [x.name for x in p.audio_tracks()]
+        sys.exit(f"audio track {track_name!r} not found; audio tracks: {names}")
+    sr = p.sample_rate or 44100
+    warn = []
+    out = []
+    for c in sorted(t.clips, key=lambda x: x.start):
+        if c.muted or c.kind != "audio":
+            continue
+        seg = render_clip(c, sr, warn, t.name)
+        if seg is None:
+            continue
+        if seg.ndim == 1:
+            seg = seg[:, None]                    # (samples, channels), as analyse / apply_fir expect
+        bar = p.bar(c.start)
+        label = f"{len(out) + 1}. {c.name or Path(c.path).stem} @ bar {bar:.0f}"
+        out.append((c, label, seg, has_item_volume_automation(c, p.daw)))
+    return p, t, out, sr
+
+
+def apply_project(src, out, p, items, rows):
+    """Write matched item volume / region gain into a NEW .rpp or .ardour file and run the structure check."""
+    from hypnomix import project as PJ
+    src = Path(src)
+    if src.is_dir():
+        resolved = PJ.ardour_session(src)
+        if resolved is None:
+            sys.exit(2)
+        src = resolved
+    out = Path(out)
+    if out.resolve() == src.resolve():
+        print("refusing to overwrite the project; give a new file name", file=sys.stderr)
+        sys.exit(2)
+    if out.resolve().parent != src.resolve().parent:
+        print(f"write the new project in the same folder as the original ({src.resolve().parent})", file=sys.stderr)
+        sys.exit(2)
+    if p.daw == "reaper":
+        from hypnomix.project import rpp_edit as E
+        write_gain = E.item_volume
+    else:
+        from hypnomix.project import ardour_edit as E
+        write_gain = E.region_gain
+    lines = []
+    for r, (c, label, _, automated) in zip(rows, items):
+        if r.get("skip") or r.get("ref"):
+            continue
+        if automated:
+            lines.append(f"- {label}: left alone (has item-volume automation)")
+            continue
+        cur = 20 * np.log10(max(abs(c.level), 1e-9))
+        gain_db = float(np.clip(r["gain"], -24.0, 24.0))
+        write_gain(c, gain_db)
+        new_db = 20 * np.log10(max(abs(c.level), 1e-9))
+        lines.append(f"- {label}: clip gain {cur:+.1f} → {new_db:+.1f} dB")
+    E.save(p, out)
+    errs = E.check(src, out)
+    if errs:
+        try:
+            out.unlink()
+        except OSError:
+            pass
+        print(f"{out.name}: structure check failed: {'; '.join(errs)}", file=sys.stderr)
+        sys.exit(2)
+    return lines
+
+
 def main():
     ap = argparse.ArgumentParser(prog="hypnomix clipmatch", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("files", nargs="*")
-    ap.add_argument("--ref", help="reference clip: a file name (files mode) or clip number (Live mode, 1 = first)")
+    ap.add_argument("--ref", help="reference clip: a file name (files mode) or clip number (Live/project mode, 1 = first)")
     ap.add_argument("--tone", type=float, default=0.7, help="how much of the tone difference to correct (0 = loudness only)")
-    ap.add_argument("--als"); ap.add_argument("--track")
-    ap.add_argument("--apply", action="store_true", help="Live mode: set the Clip Gains in the open set")
-    ap.add_argument("--render", action="store_true", help="Live mode: also write matched copies of each clip")
+    ap.add_argument("--als"); ap.add_argument("--project"); ap.add_argument("--track")
+    ap.add_argument("--apply", nargs="?", const=True, default=None, metavar="NEW",
+                    help="Live mode: set Clip Gains in the open set; project mode: write matching gains to NEW")
+    ap.add_argument("--render", action="store_true", help="Live/project mode: also write matched copies of each clip")
     ap.add_argument("--out")
     a = ap.parse_args()
     od = out_at(a.out, "clipmatch")
 
-    if a.als:
+    if a.project:
+        if not a.track:
+            sys.exit("--project needs --track")
+        p, t, items, sr = project_clips(a.project, a.track)
+        if not items:
+            sys.exit(f"no audio clips on {t.name}")
+        clips = [(label, seg) for _, label, seg, _ in items]
+        ref = int(a.ref) - 1 if a.ref else None
+        rows, ref = analyse(clips, sr, ref, a.tone)
+        md = [f"# Clip match: {t.name} ({len(rows)} clips)", "", *table(rows)]
+        if a.apply is not None:
+            if a.apply is True:
+                print("--project --apply needs a new file name (never overwrites the original)", file=sys.stderr)
+                sys.exit(2)
+            lines = apply_project(a.project, a.apply, p, items, rows)
+            md += ["", f"## Applied to {Path(a.apply).name}", *lines]
+        if a.render:
+            for r, (label, y) in zip(rows, clips):
+                z = y * dsp.undb(r["gain"])
+                if r["fir"] is not None:
+                    z = dsp.apply_fir(z, r["fir"])
+                dsp.save(od / f"{label.replace('/', '-')} (matched).wav", z, sr, 24)
+    elif a.als:
         if not a.track:
             sys.exit("--als needs --track")
         cl, tempo, tname = als_clips(a.als, a.track)
