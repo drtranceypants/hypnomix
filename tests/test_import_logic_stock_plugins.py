@@ -430,7 +430,7 @@ AUTO_GAIN, AUTO_RELEASE = import_logic.COMP_AUTO_GAIN, import_logic.COMP_AUTO_RE
 def comp_values(threshold=-20.0, ratio=3.9, attack=15.0, release=51.0, makeup=0.0, knee=0.7,
                 auto_gain=0.0, auto_release=1.0):
     """The Compressor controls by name, laid out at the indices they were read at on a real record."""
-    v = [0.0] * (AUTO_RELEASE + 1)
+    v = list(import_logic.COMP_DEFAULTS)
     v[0], v[1], v[2], v[3], v[4], v[5] = threshold, ratio, attack, release, makeup, knee
     v[AUTO_GAIN], v[AUTO_RELEASE] = auto_gain, auto_release
     return v
@@ -481,11 +481,28 @@ class CompressorSettingsTest(unittest.TestCase):
 
     def test_a_record_too_short_to_reach_auto_gain_carries_nothing(self):
         # Without Auto Gain there is no way to tell whether the make-up knob is the whole make-up, so the record
-        # must not be read as settings at all.
-        got, note = self.carry(comp_rec([-20.0, 3.9, 15.0], size=0x1c + 4 * 3, size_again=0x1c + 4 * 3))
+        # must not be read as settings at all. The declared length stays the real one so that the layout gate
+        # lets the record through and it is the mapper's own length guard being tested, not that gate.
+        got, note = self.carry(comp_rec([-20.0, 3.9, 15.0])[:import_logic.PARAMS_AT + 4 * 3])
         self.assertEqual(got["ports"], {})
         self.assertFalse(got["active"])
         self.assertIn("at its defaults", note)
+
+    def test_a_control_this_reader_cannot_name_keeps_it_switched_off(self):
+        # Index 11 runs down to -9 on a real song and has not been identified; if it is an output gain, switching
+        # on would land the track at the wrong level. Anything moved off Logic's default that cannot be named
+        # fails closed.
+        values = comp_values(auto_gain=0.0)
+        values[11] = -9.0
+        got, note = self.carry(comp_rec(values))
+        self.assertFalse(got["active"])
+        self.assertEqual(got["ports"]["Threshold"], -20.0)   # the settings still come across
+        self.assertIn("cannot name", note)
+
+    def test_a_control_this_reader_does_name_does_not_keep_it_switched_off(self):
+        # The guard must key on the UNDECODED floats only, or moving the ratio would switch the plug-in off.
+        got, _ = self.carry(comp_rec(comp_values(ratio=3.7, attack=18.5, makeup=6.5, auto_gain=0.0)))
+        self.assertTrue(got["active"])
 
     def test_a_setting_the_stand_in_cannot_reach_is_clamped(self):
         got, note = self.carry(comp_rec(comp_values(threshold=-90.0, ratio=30.0)))

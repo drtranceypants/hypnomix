@@ -894,18 +894,33 @@ def _eq_ports(p, notes):
 # dial's 0..1 -- but no figure was read off the display for it, so it is an inference and it is NOT carried: the
 # stand-in's own knee runs 0..8 and passing a 0..1 number through would be a different setting, not the same one.
 #
-# AUTO GAIN is why this plug-in still does not switch itself on. At "-12 dB" Logic adds its own make-up on top of
-# the knob to reach a target level, and how much it adds depends on the signal -- there is no figure in the record
-# to carry. So the settings come across and the stand-in is switched ON only where Auto Gain reads Off, where the
-# make-up knob IS the whole make-up. On the 2021 song this fires on 1 of 18 Compressors; the other 17 arrive with
-# every figure filled in and switched off, and the report says that Auto Gain is the reason.
+# AUTO GAIN is why this plug-in still does not switch itself on. At "-12 dB" Logic adds make-up of its own on top
+# of the knob, and HOW MUCH has not been worked out -- the button's own value is all that has been read, not the
+# gain it stands for. So the settings come across and the stand-in is switched ON only where Auto Gain reads Off,
+# where the make-up knob IS the whole make-up. On the 2021 song this fires on 1 of 18 Compressors; the other 17
+# arrive with every figure filled in and switched off, and the report says that Auto Gain is the reason.
+#
+# Auto Gain is not the only level control in this record that has not been decoded: a real song moves the ones at
+# indices 11 (down to -9), 24 (off 100) and others, any of which could be an output gain or a mix. So switching on
+# also requires every float this reader cannot name to still read what Logic's own default record holds. That is a
+# fail-closed gate: a Compressor somebody turned down 9 dB stays off rather than arriving 9 dB too loud. The one
+# Compressor in the 2021 song that switches on passes it with nothing to spare -- none of its undecoded floats has
+# moved at all.
 #
 # The circuit type (Platinum Digital, Studio VCA, ...) has not been located and the stand-in has no equivalent.
 COMP_AUTO_GAIN, COMP_AUTO_RELEASE = 7, 13
 
-COMP_PARTIAL = ("Logic was compensating the level itself (AUTO GAIN), which depends on the signal and is not a "
-                "figure in the file, so this stays switched off: switching it on would carry the compression "
-                "without the make-up Logic was adding with it, and the track would come out quieter")
+# Logic's own Platinum Digital default, read off `comp-A` (13.0). The 2021 song's records agree with it at every
+# index nobody touched, which is what makes it usable as the "untouched" reading for 10.6.2 as well.
+COMP_DEFAULTS = (-20.0, 2.1, 15.0, 51.0, 0.0, 0.7, 1.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0,
+                 0.0, 0.0, 7040.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 100.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+COMP_DECODED = frozenset({0, 1, 2, 3, 4, 5, COMP_AUTO_GAIN, COMP_AUTO_RELEASE})
+
+COMP_PARTIAL = ("Logic was adding make-up of its own (AUTO GAIN) and how much has not been worked out, so this "
+                "stays switched off: switching it on would carry the compression without the make-up that went "
+                "with it, and the track would come out quieter")
+COMP_UNKNOWN = ("a control this reader cannot name has been moved away from Logic's default, and one of those is "
+                "an output level, so this stays switched off rather than risk arriving at the wrong level")
 
 
 def _comp_ports(p, notes):
@@ -922,6 +937,9 @@ def _comp_ports(p, notes):
          "Auto Release": auto_release, "Enable": 1}
     if p[COMP_AUTO_GAIN]:
         notes.append(COMP_PARTIAL)
+        return v, False
+    if any(i not in COMP_DECODED and i < len(p) and p[i] != d for i, d in enumerate(COMP_DEFAULTS)):
+        notes.append(COMP_UNKNOWN)
         return v, False
     notes.append("the knee and the circuit type are not carried -- the knee because Logic's dial runs "
                  "0 to 1 and the stand-in's runs 0 to 8, the circuit type because the stand-in has none")
