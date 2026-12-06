@@ -1690,10 +1690,18 @@ function makeTab(name) {
       locate: async (s) => { tabCalls.push(['transport_locate_sample', { sample: s }]); return {}; },
     },
   };
+  const tabChannels = [];
+  class TabBroadcastChannel extends MockBroadcastChannel {
+    constructor(chName) { super(chName); tabChannels.push(this); }
+  }
   const ctx = {
-    window: null, HX, els, localStorage: sharedLocalStorage, BroadcastChannel: MockBroadcastChannel,
+    window: null, HX, els, localStorage: sharedLocalStorage, BroadcastChannel: TabBroadcastChannel,
     addEventListener: (t, fn) => ((winListeners[t] = winListeners[t] || []).push(fn)),
     dispatchWin: (t) => (winListeners[t] || []).forEach((fn) => fn({})),
+    closeTab: () => {
+      (winListeners.beforeunload || []).forEach((fn) => fn({}));
+      for (const ch of tabChannels) ch.close();
+    },
     performance: { now: () => nowMs },
     setNow: (v) => { nowMs = v; },
     requestAnimationFrame: () => 1,
@@ -2096,6 +2104,1396 @@ function bootTab(enginePid) {
         self.assertEqual(r["pathBCaps"], [{"track_id": "t2", "slot": 0, "at_sample": 1920000}])
         self.assertEqual(r["pathBResizes"], [{"regionId": "r2", "startSample": 1920000, "endSample": 2040000}])
         self.assertEqual(r["pathCCaps"], 0)
+
+
+    def test_launch_from_stopped_outside_loop_uses_engine_start_sample_not_preroll_playhead(self):
+        script = (HARNESS % json.dumps(str(ROOT))) + r"""
+(async () => {
+  let nextReg = 1;
+  HX.refreshRegions = async () => {};
+  ctx._onMcp = (name, args) => {
+    if (name === 'cue_capture_to_arrangement') {
+      return { trackId: args.track_id, slot: args.slot, regionId: 'r' + (nextReg++), startSample: args.at_sample, lengthSamples: 384000 };
+    }
+    return { resized: true };
+  };
+  HX.cues.apply({
+    sample: 0, sampleRate: 48000, rolling: false, scenes: 8,
+    tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: -1, slots: [
+      { slot: 0, name: 'Gtr 1', state: 'stopped', quantize: 'bar', lengthSeconds: 8.0, beats: 16, followAction: 'again' },
+    ] }],
+  });
+
+  /* (1) Stopped BEFORE loop [40..48] (at beat 0 = 0 samples), Loop ON, Rec ON */
+  HX.S.session.loop = { on: true, start: 40, end: 48 }; /* 960000 .. 1152000 */
+  HX.liveEngine.loop = async (on) => {
+    calls.push(['live_loop', { on: !!on }]);
+    return { transport: { rolling: true, sample: 960000 } };
+  };
+  await HX.locate(0);
+  HX.toggleRec();
+  nowMs = 1000;
+  await HX.launch('t2', 0);
+  const launchSampleBefore = HX.cues.arrRec.active.t2 && HX.cues.arrRec.active.t2.launchSample;
+  nowMs = 2000; /* +1s -> beat 42 = 1008000 */
+  HX.cues.apply({
+    sample: 1008000, sampleRate: 48000, rolling: true, scenes: 8,
+    tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: 0, slots: [
+      { slot: 0, name: 'Gtr 1', state: 'running', quantize: 'bar', lengthSeconds: 8.0, beats: 16, positionFraction: 0.125, followAction: 'again' },
+    ] }],
+  }, HX.cues._seq());
+  HX.mcp.stop = async () => { calls.push(['transport_stop', {}]); return { sample: 1008000, rolling: false }; };
+  await HX.stop();
+  const capsBeforeLoop = calls.filter((c) => c[0] === 'cue_capture_to_arrangement').map((c) => c[1]);
+  const resizesBeforeLoop = calls.filter((c) => c[0] === 'region_resize_samples').map((c) => c[1]);
+
+  /* (2) Stopped AFTER loop.end (at beat 60 = 1440000), Loop ON, Rec ON, launchScene(0) */
+  calls.length = 0;
+  await HX.locate(60);
+  nowMs = 3000;
+  await HX.launchScene(0);
+  const launchSampleAfter = HX.cues.arrRec.active.t2 && HX.cues.arrRec.active.t2.launchSample;
+  nowMs = 4000;
+  HX.cues.apply({
+    sample: 1008000, sampleRate: 48000, rolling: true, scenes: 8,
+    tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: 0, slots: [
+      { slot: 0, name: 'Gtr 1', state: 'running', quantize: 'bar', lengthSeconds: 8.0, beats: 16, positionFraction: 0.125, followAction: 'again' },
+    ] }],
+  }, HX.cues._seq());
+  await HX.stop();
+  const capsAfterLoop = calls.filter((c) => c[0] === 'cue_capture_to_arrangement').map((c) => c[1]);
+
+  /* (3) Loop OFF, stopped at beat 0, engine transport_play reports actual start at sample 96000 (beat 4) */
+  calls.length = 0;
+  HX.S.session.loop.on = false;
+  HX.mcp.play = async () => { calls.push(['transport_play', {}]); return { sample: 96000, rolling: true }; };
+  await HX.locate(0);
+  nowMs = 5000;
+  await HX.launch('t2', 0);
+  const launchSampleFromPlayRes = HX.cues.arrRec.active.t2 && HX.cues.arrRec.active.t2.launchSample;
+  HX.mcp.stop = async () => { calls.push(['transport_stop', {}]); return { sample: 144000, rolling: false }; };
+  nowMs = 6000;
+  await HX.stop();
+  const capsFromPlayRes = calls.filter((c) => c[0] === 'cue_capture_to_arrangement').map((c) => c[1]);
+
+  console.log(JSON.stringify({
+    launchSampleBefore, capsBeforeLoop, resizesBeforeLoop,
+    launchSampleAfter, capsAfterLoop,
+    launchSampleFromPlayRes, capsFromPlayRes,
+  }));
+})();
+"""
+        r = _run_node(script)
+        self.assertEqual(r["launchSampleBefore"], 960000)
+        self.assertEqual(r["capsBeforeLoop"], [{"track_id": "t2", "slot": 0, "at_sample": 960000}])
+        self.assertEqual(r["resizesBeforeLoop"], [{"regionId": "r1", "startSample": 960000, "endSample": 1008000}])
+        self.assertEqual(r["launchSampleAfter"], 960000)
+        self.assertEqual(r["capsAfterLoop"], [{"track_id": "t2", "slot": 0, "at_sample": 960000}])
+        self.assertEqual(r["launchSampleFromPlayRes"], 96000)
+        self.assertEqual(r["capsFromPlayRes"], [{"track_id": "t2", "slot": 0, "at_sample": 96000}])
+
+
+    def test_queued_launch_wraps_expected_start_to_loop_start_and_resolves_unknown_midi_length(self):
+        script = (HARNESS % json.dumps(str(ROOT))) + r"""
+loadJs('js/timemap.js');
+loadJs('js/tempogrid.js');
+(async () => {
+  let nextReg = 1;
+  HX.refreshRegions = async () => {};
+  ctx._onMcp = (name, args) => {
+    if (name === 'cue_capture_to_arrangement') {
+      return { trackId: args.track_id, slot: args.slot, regionId: 'r' + (nextReg++), startSample: args.at_sample, lengthSamples: 192000 };
+    }
+    return { resized: true };
+  };
+  /* 1-bar loop [56..60] = 1344000..1440000 at 120 BPM / 48 kHz */
+  HX.S.session.loop = { on: true, start: 56, end: 60 };
+  HX.cues.apply({
+    sample: 1380000, sampleRate: 48000, rolling: true, scenes: 8,
+    tracks: [
+      /* MIDI slot has NO lengthSeconds, NO lengthSamples, NO beats, and an orphaned trigger regionId (exact engine 0.5.0 shape!) */
+      { trackId: 't1', name: 'Drums', dataType: 'midi', playingSlot: -1, slots: [
+        { slot: 0, name: 'Drums (Live clip 3)', regionId: 'cloned-trigger-99', state: 'stopped', quantize: 'bar', followAction: 'again' },
+      ] },
+      { trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: -1, slots: [
+        { slot: 0, name: 'Gtr 1', state: 'stopped', quantize: 'bar', lengthSeconds: 4.0, beats: 8, followAction: 'again' },
+      ] },
+    ],
+  });
+  HX.T.playing = true; HX.T.anchorBeat = 57.5; HX.T.anchorT = 1000;
+  nowMs = 1000;
+  HX.toggleRec();
+  /* Launch Scene 0 mid-bar -> both queued with expectedStartSample = 1440000 (= loop.end) */
+  await HX.launchScene(0);
+  const queuedBeforeWrap = {
+    t1: HX.cues.arrRec.queued.t1 && HX.cues.arrRec.queued.t1.expectedStartSample,
+    t2: HX.cues.arrRec.queued.t2 && HX.cues.arrRec.queued.t2.expectedStartSample,
+  };
+  /* Poll before wrap sets lastPollSample = 1428000 (beat 59.5) */
+  HX.cues.apply({
+    sample: 1428000, sampleRate: 48000, rolling: true, scenes: 8,
+    tracks: [
+      { trackId: 't1', name: 'Drums', dataType: 'midi', playingSlot: 0, slots: [
+        { slot: 0, name: 'Drums (Live clip 3)', regionId: 'cloned-trigger-99', state: 'waiting_to_start', quantize: 'bar', positionFraction: 0, followAction: 'again' },
+      ] },
+      { trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: 0, slots: [
+        { slot: 0, name: 'Gtr 1', state: 'waiting_to_start', quantize: 'bar', lengthSeconds: 4.0, beats: 8, positionFraction: 0, followAction: 'again' },
+      ] },
+    ],
+  }, HX.cues._seq());
+  /* Transport wraps past 1440000 -> 1344000 and enters running at 1368000 (beat 57) */
+  nowMs = 2250;
+  HX.T.anchorBeat = 57; HX.T.anchorT = 2250;
+  HX.cues.apply({
+    sample: 1368000, sampleRate: 48000, rolling: true, scenes: 8,
+    tracks: [
+      { trackId: 't1', name: 'Drums', dataType: 'midi', playingSlot: 0, slots: [
+        { slot: 0, name: 'Drums (Live clip 3)', regionId: 'cloned-trigger-99', state: 'running', quantize: 'bar', positionFraction: 0.125, followAction: 'again' },
+      ] },
+      { trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: 0, slots: [
+        { slot: 0, name: 'Gtr 1', state: 'running', quantize: 'bar', lengthSeconds: 4.0, beats: 8, positionFraction: 0.125, followAction: 'again' },
+      ] },
+    ],
+  }, HX.cues._seq());
+  const activeAfterWrap = {
+    t1: HX.cues.arrRec.active.t1 && HX.cues.arrRec.active.t1.launchSample,
+    t2: HX.cues.arrRec.active.t2 && HX.cues.arrRec.active.t2.launchSample,
+  };
+  /* Toggle Loop OFF mid-pass, then Stop at beat 58 (1392000 < 1440000) -> MUST keep BOTH MIDI t1 and Audio t2! */
+  HX.toggleLoop();
+  nowMs = 2750;
+  HX.mcp.stop = async () => { calls.push(['transport_stop', {}]); return { sample: 1392000, rolling: false }; };
+  await HX.stop();
+  const captures = calls.filter((c) => c[0] === 'cue_capture_to_arrangement').map((c) => c[1]);
+  const resizes = calls.filter((c) => c[0] === 'region_resize_samples').map((c) => c[1]);
+
+  /* Also verify source-region name fallback in store + lengthBeats fallback through tempo map */
+  HX.S.session.tracks[0].clips.push({ id: 'orig-midi-clip', name: 'Drums (Live clip 3)', kind: 'midi', start: 0, len: 8, lenS: 192000 });
+  HX.T.playing = false; HX.T.stopBeat = 0; HX.S.session.loop.on = false;
+  HX.cues.apply({
+    sample: 0, sampleRate: 48000, rolling: false, scenes: 8,
+    tracks: [
+      { trackId: 't1', name: 'Drums', dataType: 'midi', playingSlot: -1, slots: [
+        { slot: 0, name: 'Drums (Live clip 3)', regionId: 'cloned-trigger-99', state: 'stopped', quantize: 'bar', followAction: 'again' },
+        { slot: 1, name: 'Unmatched MIDI', regionId: 'cloned-other', state: 'stopped', quantize: 'bar', lengthBeats: 6, followAction: 'again' },
+      ] },
+    ],
+  });
+  await HX.launch('t1', 0);
+  const resolvedFromStoreLen = HX.cues.arrRec.active.t1 && HX.cues.arrRec.active.t1.clipLenSamples;
+  await HX.stop();
+  await HX.locate(0);
+  await HX.launch('t1', 1);
+  const resolvedFromLengthBeats = HX.cues.arrRec.active.t1 && HX.cues.arrRec.active.t1.clipLenSamples;
+  await HX.stop();
+
+  console.log(JSON.stringify({ queuedBeforeWrap, activeAfterWrap, captures, resizes, resolvedFromStoreLen, resolvedFromLengthBeats }));
+})();
+"""
+        r = _run_node(script)
+        self.assertEqual(r["queuedBeforeWrap"], {"t1": 1440000, "t2": 1440000})
+        self.assertEqual(r["activeAfterWrap"], {"t1": 1344000, "t2": 1344000})
+        t1_caps = [c for c in r["captures"] if c["track_id"] == "t1"]
+        t2_caps = [c for c in r["captures"] if c["track_id"] == "t2"]
+        self.assertEqual(t1_caps, [{"track_id": "t1", "slot": 0, "at_sample": 1344000}])
+        self.assertEqual(t2_caps, [{"track_id": "t2", "slot": 0, "at_sample": 1344000}])
+        self.assertEqual(r["resolvedFromStoreLen"], 192000)
+        self.assertEqual(r["resolvedFromLengthBeats"], 144000)
+
+
+    def test_leader_failover_on_close_and_5s_heartbeat_starvation_preserves_recording(self):
+        script = r"""
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const ROOT = %s;
+
+const sharedLocal = new Map();
+const sharedLocalStorage = {
+  getItem: (k) => (sharedLocal.has(k) ? sharedLocal.get(k) : null),
+  setItem: (k, v) => sharedLocal.set(k, String(v)),
+  removeItem: (k) => sharedLocal.delete(k),
+};
+const channels = new Map();
+class MockBroadcastChannel {
+  constructor(name) {
+    this.name = name;
+    this.onmessage = null;
+    if (!channels.has(name)) channels.set(name, new Set());
+    channels.get(name).add(this);
+  }
+  postMessage(data) {
+    const copy = JSON.parse(JSON.stringify(data));
+    for (const ch of (channels.get(this.name) || [])) {
+      if (ch !== this && typeof ch.onmessage === 'function') ch.onmessage({ data: copy });
+    }
+  }
+  close() { const s = channels.get(this.name); if (s) s.delete(this); }
+}
+
+let nextReg = 1;
+const allCaptures = [];
+
+function makeTab(name, view) {
+  class ClassList {
+    constructor() { this._s = new Set(); }
+    add(...cs) { cs.filter(Boolean).forEach((c) => this._s.add(c)); }
+    remove(...cs) { cs.forEach((c) => this._s.delete(c)); }
+    toggle(c, f) { const on = f === undefined ? !this._s.has(c) : !!f; if (on) this._s.add(c); else this._s.delete(c); return on; }
+    contains(c) { return this._s.has(c); }
+  }
+  class El {
+    constructor(id) { this.id = id; this.attributes = {}; this.classList = new ClassList(); }
+    setAttribute(k, v) { this.attributes[k] = String(v); }
+    getAttribute(k) { return this.attributes[k] !== undefined ? this.attributes[k] : null; }
+  }
+  const els = { '#btnBackToArr': new El('btnBackToArr'), '#btnPlay': new El('btnPlay'), '#btnStop': new El('btnStop'), '#btnRec': new El('btnRec') };
+  const evs = {};
+  const winListeners = {};
+  const scheduledTimeouts = [];
+  let nowMs = 1000;
+  let fakeEpoch = Date.now();
+  const HX = {
+    $: (s) => els[s] || null, $$: (s) => (els[s] ? [els[s]] : []),
+    on: (e, fn) => ((evs[e] = evs[e] || []).push(fn)),
+    emit: (e, d) => (evs[e] || []).forEach((fn) => fn(d)),
+    clamp: (v, a, b) => Math.max(a, Math.min(b, v)),
+    log: () => {}, toast: () => {}, info: () => {},
+    exportBusy: () => false, exportRefused: () => false,
+    enginePid: 7070,
+    engineSessionPath: '/tmp/FailoverSong',
+    refreshRegions: async () => {},
+    liveEngine: { kick: () => {}, rec: async () => {}, loop: async () => ({}) },
+    mcp: {
+      connected: true,
+      tools: ['cue_list', 'cue_launch', 'cue_stop', 'cue_capture_to_arrangement', 'region_resize_samples', 'track_get_regions', 'session_undo', 'session_redo', 'transport_play', 'transport_stop', 'transport_locate_sample'],
+      has: (n) => HX.mcp.tools.includes(n),
+      call: async (fn, args) => {
+        if (fn === 'cue_capture_to_arrangement') {
+          allCaptures.push([name, args]);
+          return { trackId: args.track_id, slot: args.slot, regionId: 'r' + (nextReg++), startSample: args.at_sample, lengthSamples: 384000 };
+        }
+        return { resized: true };
+      },
+      play: async () => ({}),
+      stop: async () => ({ sample: 2160000, rolling: false }),
+      locate: async () => ({}),
+    },
+  };
+  const FakeDate = function (...a) { return a.length ? new Date(...a) : new Date(fakeEpoch); };
+  FakeDate.now = () => fakeEpoch;
+  const tabChannels = [];
+  class TabBroadcastChannel extends MockBroadcastChannel {
+    constructor(chName) { super(chName); tabChannels.push(this); }
+  }
+  const ctx = {
+    window: null, HX, els, localStorage: sharedLocalStorage, BroadcastChannel: TabBroadcastChannel,
+    addEventListener: (t, fn) => ((winListeners[t] = winListeners[t] || []).push(fn)),
+    dispatchWin: (t) => (winListeners[t] || []).forEach((fn) => fn({})),
+    closeTab: () => {
+      (winListeners.beforeunload || []).forEach((fn) => fn({}));
+      for (const ch of tabChannels) ch.close();
+    },
+    performance: { now: () => nowMs },
+    setNow: (v) => { nowMs = v; },
+    advanceEpoch: (ms) => { fakeEpoch += ms; },
+    scheduledTimeouts,
+    requestAnimationFrame: () => 1,
+    setTimeout: (fn, ms) => { scheduledTimeouts.push({ fn, ms }); return scheduledTimeouts.length; },
+    clearTimeout: () => {},
+    setInterval: () => 1, clearInterval: () => {},
+    console, JSON, Math, Number, String, Array, Object, Boolean, Promise, Set, Map, RegExp, Date: FakeDate, Error, isFinite, parseFloat, parseInt,
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  const load = (rel) => vm.runInContext(fs.readFileSync(path.join(ROOT, rel), 'utf8'), ctx, { filename: rel });
+  load('js/store.js');
+  HX.S.ui.view = view || 'session';
+  HX.S.session = {
+    name: 'FailoverSong', path: '/tmp/FailoverSong', tempo: 120, meter: [4, 4], sig: [4, 4], sampleRate: 48000, lengthBeats: 64,
+    loop: { on: false, start: 0, end: 16 },
+    tracks: [{ id: 't2', name: 'Guitar', kind: 'audio', real: true, clips: [], sends: [], devices: [], meter: { l: -120, r: -120, pk: -120 } }],
+    returns: [],
+    master: { id: 'M', name: 'Master', isMaster: true, faderDb: 0, sends: [], devices: [], clips: [], meter: { l: -120, r: -120, pk: -120 } },
+  };
+  load('js/transport.js');
+  load('js/cues.js');
+  return { ctx, HX, els, scheduledTimeouts };
+}
+
+const initCues = () => ({
+  sample: 1920000, sampleRate: 48000, rolling: false, scenes: 8,
+  tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: -1, slots: [
+    { slot: 0, name: 'Gtr 1', state: 'stopped', quantize: 'bar', lengthSeconds: 8.0, beats: 16, followAction: 'again' },
+  ] }],
+});
+const runningCues = () => ({
+  sample: 2016000, sampleRate: 48000, rolling: true, scenes: 8,
+  tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: 0, slots: [
+    { slot: 0, name: 'Gtr 1', state: 'running', quantize: 'bar', lengthSeconds: 8.0, beats: 16, positionFraction: 0.25, followAction: 'again' },
+  ] }],
+});
+
+(async () => {
+  /* Scenario A: Leader tab1 records mid-take and closes; follower tab2 (in Arrange view) takes over and captures take! */
+  const t1 = makeTab('tab1', 'session');
+  const t2 = makeTab('tab2', 'arrange');
+  t1.HX.cues.apply(initCues());
+  t2.HX.cues.apply(initCues());
+  await t1.HX.locate(80);
+  t1.HX.toggleRec();
+  await t1.HX.launch('t2', 0);
+  t1.HX.cues.apply(runningCues(), t1.HX.cues._seq());
+  t2.scheduledTimeouts.length = 0;
+  /* tab1 closes mid-record! */
+  t1.ctx.closeTab();
+  const t2KickedOnFailover = t2.scheduledTimeouts.length > 0;
+  /* tab2 polls cue_list and then user hits Stop in tab2 */
+  t2.HX.cues.apply(runningCues(), t2.HX.cues._seq());
+  const scenAState = { isLeader: t2.HX.tabLeader.isLeader(), rec: t2.HX.T.rec, launchSample: t2.HX.cues.arrRec.active.t2 && t2.HX.cues.arrRec.active.t2.launchSample };
+  await t2.HX.stop();
+  const scenACaps = allCaptures.splice(0, allCaptures.length);
+
+  /* Scenario B: tab2 was PREVIOUSLY leader (hydratedArrRec=true), tab3 steals leadership, records, then closes;
+     tab2 regains leadership and MUST re-hydrate persisted take! */
+  const t3 = makeTab('tab3', 'session');
+  t3.HX.cues.apply(initCues());
+  t2.HX.T.rec = false;
+  await t3.HX.locate(80);
+  t3.HX.toggleRec(); /* steals leadership from t2 */
+  await t3.HX.launch('t2', 0);
+  t3.HX.cues.apply(runningCues(), t3.HX.cues._seq());
+  t3.ctx.closeTab();
+  t2.HX.cues.apply(runningCues(), t2.HX.cues._seq());
+  const scenBState = { isLeader: t2.HX.tabLeader.isLeader(), rec: t2.HX.T.rec, launchSample: t2.HX.cues.arrRec.active.t2 && t2.HX.cues.arrRec.active.t2.launchSample };
+  await t2.HX.stop();
+  const scenBCaps = allCaptures.splice(0, allCaptures.length);
+
+  /* Scenario C: Leader heartbeat starved for 5s mid-record -> follower t4 steals leadership, t2 persists before demotion,
+     t4 hydrates and captures take on Stop (ZERO lost takes, ZERO duplicates)! */
+  const t4 = makeTab('tab4', 'arrange');
+  t4.HX.cues.apply(initCues());
+  t2.HX.T.rec = false;
+  await t2.HX.locate(80);
+  t2.HX.toggleRec();
+  await t2.HX.launch('t2', 0);
+  t2.HX.cues.apply(runningCues(), t2.HX.cues._seq());
+  /* Starve t2's heartbeat for 5000ms (> 3500ms TTL) and run t4's heartbeat */
+  t4.ctx.advanceEpoch(5000);
+  t4.HX.tabLeader._heartbeat();
+  t4.HX.cues.apply(runningCues(), t4.HX.cues._seq());
+  const scenCState = {
+    t2Leader: t2.HX.tabLeader.isLeader(),
+    t4Leader: t4.HX.tabLeader.isLeader(),
+    t4Rec: t4.HX.T.rec,
+    t4LaunchSample: t4.HX.cues.arrRec.active.t2 && t4.HX.cues.arrRec.active.t2.launchSample,
+  };
+  await t4.HX.stop();
+  const scenCCaps = allCaptures.splice(0, allCaptures.length);
+
+  /* Scenario D: Instant Stop in new leader BEFORE cue_list poll runs still hydrates and captures take */
+  t2.HX.T.rec = false;
+  t4.HX.T.rec = false;
+  await t4.HX.locate(80);
+  t4.HX.toggleRec();
+  await t4.HX.launch('t2', 0);
+  t4.HX.cues.apply(runningCues(), t4.HX.cues._seq());
+  t4.ctx.closeTab();
+  /* t2 is now leader, user clicks Stop IMMEDIATELY without waiting for cue_list poll */
+  await t2.HX.stop();
+  const scenDCaps = allCaptures.splice(0, allCaptures.length);
+
+  console.log(JSON.stringify({ t2KickedOnFailover, scenAState, scenACaps, scenBState, scenBCaps, scenCState, scenCCaps, scenDCaps }));
+})();
+""" % json.dumps(str(ROOT))
+        r = _run_node(script)
+        # Scenario A
+        self.assertTrue(r["t2KickedOnFailover"])
+        self.assertEqual(r["scenAState"], {"isLeader": True, "rec": True, "launchSample": 1920000})
+        self.assertEqual(r["scenACaps"], [["tab2", {"track_id": "t2", "slot": 0, "at_sample": 1920000}]])
+        # Scenario B
+        self.assertEqual(r["scenBState"], {"isLeader": True, "rec": True, "launchSample": 1920000})
+        self.assertEqual(r["scenBCaps"], [["tab2", {"track_id": "t2", "slot": 0, "at_sample": 1920000}]])
+        # Scenario C (5s heartbeat starvation)
+        self.assertFalse(r["scenCState"]["t2Leader"])
+        self.assertTrue(r["scenCState"]["t4Leader"])
+        self.assertTrue(r["scenCState"]["t4Rec"])
+        self.assertEqual(r["scenCState"]["t4LaunchSample"], 1920000)
+        self.assertEqual(r["scenCCaps"], [["tab4", {"track_id": "t2", "slot": 0, "at_sample": 1920000}]])
+        # Scenario D (instant Stop right after failover before next cue_list poll)
+        self.assertEqual(r["scenDCaps"], [["tab2", {"track_id": "t2", "slot": 0, "at_sample": 1920000}]])
+
+    def test_quota_exceeded_or_unwritable_local_storage_keeps_single_tab_as_leader_and_uses_broadcast_channel(self):
+        script = r"""
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const ROOT = %s;
+
+const channels = new Map();
+class MockBroadcastChannel {
+  constructor(name) {
+    this.name = name;
+    this.onmessage = null;
+    if (!channels.has(name)) channels.set(name, new Set());
+    channels.get(name).add(this);
+  }
+  postMessage(data) {
+    const copy = JSON.parse(JSON.stringify(data));
+    for (const ch of (channels.get(this.name) || [])) {
+      if (ch !== this && typeof ch.onmessage === 'function') ch.onmessage({ data: copy });
+    }
+  }
+  close() { const s = channels.get(this.name); if (s) s.delete(this); }
+}
+
+function makeTab(name, opts) {
+  const evs = {};
+  const winListeners = {};
+  const tabChannels = [];
+  const captures = [];
+  let stopCalls = 0;
+  let nowMs = 1000;
+  class TabBC extends MockBroadcastChannel {
+    constructor(n) { super(n); tabChannels.push(this); }
+  }
+  const HX = {
+    $: () => null, $$: () => [],
+    on: (e, fn) => ((evs[e] = evs[e] || []).push(fn)),
+    emit: (e, d) => (evs[e] || []).forEach((fn) => fn(d)),
+    clamp: (v, a, b) => Math.max(a, Math.min(b, v)),
+    log: () => {}, toast: () => {}, info: () => {},
+    exportBusy: () => false, exportRefused: () => false,
+    enginePid: 8080, engineSessionPath: '/tmp/QuotaSong',
+    refreshRegions: async () => {},
+    liveEngine: { kick: () => {}, rec: async () => {}, loop: async () => ({}) },
+    mcp: {
+      connected: true,
+      tools: ['cue_list', 'cue_launch', 'cue_stop', 'cue_capture_to_arrangement', 'region_resize_samples', 'track_get_regions', 'transport_play', 'transport_stop', 'transport_locate_sample'],
+      has: (n) => HX.mcp.tools.includes(n),
+      call: async (fn, args) => {
+        if (fn === 'cue_capture_to_arrangement') {
+          captures.push(args);
+          return { trackId: args.track_id, slot: args.slot, regionId: 'r1', startSample: args.at_sample, lengthSamples: 384000 };
+        }
+        return { resized: true };
+      },
+      play: async () => ({}),
+      stop: async () => { stopCalls++; return { sample: 2160000, rolling: false }; },
+      locate: async () => ({}),
+    },
+  };
+  const ctx = {
+    window: null, HX,
+    localStorage: opts.localStorage,
+    BroadcastChannel: opts.useBC ? TabBC : undefined,
+    addEventListener: (t, fn) => ((winListeners[t] = winListeners[t] || []).push(fn)),
+    closeTab: () => {
+      (winListeners.beforeunload || []).forEach((fn) => fn({}));
+      for (const ch of tabChannels) ch.close();
+    },
+    performance: { now: () => nowMs },
+    setNow: (v) => { nowMs = v; },
+    requestAnimationFrame: () => 1,
+    setTimeout: () => 1, clearTimeout: () => {},
+    setInterval: () => 1, clearInterval: () => {},
+    console, JSON, Math, Number, String, Array, Object, Boolean, Promise, Set, Map, RegExp, Date, Error, isFinite, parseFloat, parseInt,
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  const load = (rel) => vm.runInContext(fs.readFileSync(path.join(ROOT, rel), 'utf8'), ctx, { filename: rel });
+  load('js/store.js');
+  HX.S.ui.view = 'session';
+  HX.S.session = {
+    name: 'QuotaSong', path: '/tmp/QuotaSong', tempo: 120, meter: [4, 4], sig: [4, 4], sampleRate: 48000, lengthBeats: 64,
+    loop: { on: false, start: 0, end: 16 },
+    tracks: [{ id: 't2', name: 'Guitar', kind: 'audio', real: true, clips: [], sends: [], devices: [], meter: { l: -120, r: -120, pk: -120 } }],
+    returns: [],
+    master: { id: 'M', name: 'Master', isMaster: true, faderDb: 0, sends: [], devices: [], clips: [], meter: { l: -120, r: -120, pk: -120 } },
+  };
+  load('js/transport.js');
+  load('js/cues.js');
+  return { ctx, HX, captures, getStopCalls: () => stopCalls };
+}
+
+const quotaLS = {
+  getItem: () => null,
+  setItem: () => { const e = new Error('QuotaExceededError'); e.name = 'QuotaExceededError'; throw e; },
+  removeItem: () => { const e = new Error('QuotaExceededError'); e.name = 'QuotaExceededError'; throw e; },
+};
+const securityLS = {
+  getItem: () => { throw new Error('SecurityError'); },
+  setItem: () => { throw new Error('SecurityError'); },
+  removeItem: () => { throw new Error('SecurityError'); },
+};
+
+const initCues = () => ({
+  sample: 1920000, sampleRate: 48000, rolling: false, scenes: 8,
+  tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: -1, slots: [
+    { slot: 0, name: 'Gtr 1', state: 'stopped', quantize: 'bar', lengthSeconds: 8.0, beats: 16, followAction: 'again' },
+  ] }],
+});
+const runningCues = () => ({
+  sample: 2016000, sampleRate: 48000, rolling: true, scenes: 8,
+  tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: 0, slots: [
+    { slot: 0, name: 'Gtr 1', state: 'running', quantize: 'bar', lengthSeconds: 8.0, beats: 16, positionFraction: 0.25, followAction: 'again' },
+  ] }],
+});
+
+(async () => {
+  /* Case A: Single tab with QuotaExceededError stays leader, records clip, and stops at plain song end */
+  const a = makeTab('A', { localStorage: quotaLS, useBC: false });
+  const aInitLeader = a.HX.tabLeader.isLeader();
+  a.HX.tabLeader._heartbeat();
+  const aAfterHbLeader = a.HX.tabLeader.isLeader();
+  a.HX.cues.apply(initCues());
+  await a.HX.locate(80);
+  a.HX.toggleRec();
+  await a.HX.launch('t2', 0);
+  a.ctx.setNow(3000);
+  a.HX.cues.apply(runningCues(), a.HX.cues._seq());
+  await a.HX.stop();
+  const aCaptures = a.captures.slice();
+  /* Plain Arrangement stop at song end works */
+  a.HX.T.rec = false;
+  a.HX.cues.apply({ sample: 0, sampleRate: 48000, rolling: false, scenes: 8, tracks: [{ trackId: 't2', playingSlot: -1, slots: [] }] });
+  const endLen = a.HX.S.session.lengthBeats;
+  a.HX.T.playing = true; a.HX.T.anchorBeat = endLen - 4; a.HX.T.anchorT = 3000;
+  a.ctx.setNow(6000); /* +6 beats -> endLen + 2 >= endLen */
+  const aEndPos = a.HX.pos();
+  const aEndStopped = !a.HX.T.playing;
+
+  /* Case B: Two tabs with QuotaExceededError coordinate via BroadcastChannel */
+  const b1 = makeTab('B1', { localStorage: quotaLS, useBC: true });
+  const b2 = makeTab('B2', { localStorage: quotaLS, useBC: true });
+  const bAfterBoot = { b1: b1.HX.tabLeader.isLeader(), b2: b2.HX.tabLeader.isLeader() };
+  b1.HX.tabLeader.claim(true);
+  const bAfterB1Claim = { b1: b1.HX.tabLeader.isLeader(), b2: b2.HX.tabLeader.isLeader() };
+  b1.ctx.closeTab();
+  const bAfterB1Close = { b2: b2.HX.tabLeader.isLeader() };
+  b2.ctx.closeTab();
+
+  /* Case C: SecurityError on all localStorage methods, no BroadcastChannel */
+  const c = makeTab('C', { localStorage: securityLS, useBC: false });
+  const cLeader = c.HX.tabLeader.isLeader();
+  c.HX.tabLeader._heartbeat();
+  const cLeaderAfterHb = c.HX.tabLeader.isLeader();
+
+  console.log(JSON.stringify({ aInitLeader, aAfterHbLeader, aCaptures, endLen, aEndPos, aEndStopped, bAfterBoot, bAfterB1Claim, bAfterB1Close, cLeader, cLeaderAfterHb }));
+})();
+""" % json.dumps(str(ROOT))
+        r = _run_node(script)
+        # Case A
+        self.assertTrue(r["aInitLeader"])
+        self.assertTrue(r["aAfterHbLeader"])
+        self.assertEqual(r["aCaptures"], [{"track_id": "t2", "slot": 0, "at_sample": 1920000}])
+        self.assertEqual(r["aEndPos"], r["endLen"])
+        self.assertTrue(r["aEndStopped"])
+        # Case B: BroadcastChannel coordinates leadership with exactly one leader
+        self.assertNotEqual(r["bAfterBoot"]["b1"], r["bAfterBoot"]["b2"])
+        self.assertEqual(r["bAfterB1Claim"], {"b1": True, "b2": False})
+        self.assertEqual(r["bAfterB1Close"], {"b2": True})
+        # Case C: SecurityError single-tab fallback
+        self.assertTrue(r["cLeader"])
+        self.assertTrue(r["cLeaderAfterHb"])
+
+    def test_persisted_arrrec_enforces_12h_ttl_position_guard_and_prunes_stale_keys(self):
+        script = r"""
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const ROOT = %s;
+
+function makeEnv(initialEntries, nowEpoch) {
+  const store = new Map(Object.entries(initialEntries || {}));
+  const localStorage = {
+    get length() { return store.size; },
+    key: (i) => Array.from(store.keys())[i] || null,
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+  };
+  const evs = {};
+  const logs = [];
+  const captures = [];
+  const FakeDate = function (...a) { return a.length ? new Date(...a) : new Date(nowEpoch); };
+  FakeDate.now = () => nowEpoch;
+  const HX = {
+    $: () => null, $$: () => [],
+    on: (e, fn) => ((evs[e] = evs[e] || []).push(fn)),
+    emit: (e, d) => (evs[e] || []).forEach((fn) => fn(d)),
+    clamp: (v, a, b) => Math.max(a, Math.min(b, v)),
+    log: (lvl, msg) => logs.push([lvl, msg]),
+    toast: () => {}, info: () => {},
+    exportBusy: () => false, exportRefused: () => false,
+    enginePid: 7070, engineSessionPath: '/tmp/TtlSong',
+    refreshRegions: async () => {},
+    liveEngine: { kick: () => {}, rec: async () => {}, loop: async () => ({}) },
+    mcp: {
+      connected: true,
+      tools: ['cue_list', 'cue_launch', 'cue_stop', 'cue_capture_to_arrangement', 'region_resize_samples', 'track_get_regions', 'transport_play', 'transport_stop', 'transport_locate_sample'],
+      has: (n) => HX.mcp.tools.includes(n),
+      call: async (fn, args) => {
+        if (fn === 'cue_capture_to_arrangement') {
+          captures.push(args);
+          return { trackId: args.track_id, slot: args.slot, regionId: 'r1', startSample: args.at_sample, lengthSamples: 384000 };
+        }
+        return { resized: true };
+      },
+      play: async () => ({}),
+      stop: async () => ({}),
+      locate: async () => ({}),
+    },
+  };
+  const ctx = {
+    window: null, HX, localStorage,
+    addEventListener: () => {},
+    performance: { now: () => 1000 },
+    requestAnimationFrame: () => 1,
+    setTimeout: () => 1, clearTimeout: () => {},
+    setInterval: () => 1, clearInterval: () => {},
+    console, JSON, Math, Number, String, Array, Object, Boolean, Promise, Set, Map, RegExp, Date: FakeDate, Error, isFinite, parseFloat, parseInt,
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  const load = (rel) => vm.runInContext(fs.readFileSync(path.join(ROOT, rel), 'utf8'), ctx, { filename: rel });
+  load('js/store.js');
+  HX.log = (lvl, msg) => logs.push([lvl, msg]);
+  HX.S.ui.view = 'session';
+  HX.S.session = {
+    name: 'TtlSong', path: '/tmp/TtlSong', tempo: 120, meter: [4, 4], sig: [4, 4], sampleRate: 48000, lengthBeats: 64,
+    loop: { on: false, start: 0, end: 16 },
+    tracks: [{ id: 't2', name: 'Guitar', kind: 'audio', real: true, clips: [], sends: [], devices: [], meter: { l: -120, r: -120, pk: -120 } }],
+    returns: [],
+    master: { id: 'M', name: 'Master', isMaster: true, faderDb: 0, sends: [], devices: [], clips: [], meter: { l: -120, r: -120, pk: -120 } },
+  };
+  load('js/transport.js');
+  load('js/cues.js');
+  return { HX, store, logs, captures };
+}
+
+const NOW = 1770000000000;
+const KEY = 'hx_sv_arrrec_v1:/tmp/TtlSong:7070';
+const makePayload = (savedAt, extra) => JSON.stringify(Object.assign({
+  version: 1,
+  savedAt,
+  sessionPath: '/tmp/TtlSong',
+  enginePid: '7070',
+  recEnabled: true,
+  active: {
+    t2: { id: 'tab-x:1', trackId: 't2', slot: 0, launchSample: 1920000, clipLenSamples: 384000, looping: true, name: 'Gtr 1', closed: false, lastFrac: 0.25 },
+  },
+  completed: [],
+  stoppingAt: {},
+  lastPollSample: 2016000,
+}, extra || {}));
+
+const stoppedAfter = {
+  sample: 2040000, sampleRate: 48000, rolling: false, scenes: 8,
+  tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: -1, slots: [
+    { slot: 0, name: 'Gtr 1', state: 'stopped', quantize: 'bar', lengthSeconds: 8.0, beats: 16, followAction: 'again' },
+  ] }],
+};
+const stoppedRewound = {
+  sample: 0, sampleRate: 48000, rolling: false, scenes: 8,
+  tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: -1, slots: [
+    { slot: 0, name: 'Gtr 1', state: 'stopped', quantize: 'bar', lengthSeconds: 8.0, beats: 16, followAction: 'again' },
+  ] }],
+};
+
+(async () => {
+  /* Case A: savedAt > 12h old -> discarded (log line, no region, key removed) */
+  const a = makeEnv({ [KEY]: makePayload(NOW - 13 * 3600 * 1000) }, NOW);
+  a.HX.cues.apply(stoppedAfter);
+  await new Promise((r) => setTimeout(r, 20));
+
+  /* Case B: savedAt < 12h, but engine stopped/rewound BEFORE launchSample (0 < 1920000) -> discarded */
+  const b = makeEnv({ [KEY]: makePayload(NOW - 60 * 1000) }, NOW);
+  b.HX.cues.apply(stoppedRewound);
+  await new Promise((r) => setTimeout(r, 20));
+
+  /* Case C: savedAt 11h old, same session & pid, engine stopped AFTER launchSample -> kept and flushed! */
+  const c = makeEnv({ [KEY]: makePayload(NOW - 11 * 3600 * 1000) }, NOW);
+  c.HX.cues.apply(stoppedAfter);
+  await new Promise((r) => setTimeout(r, 20));
+
+  /* Case D: Stale keys from other PIDs and other sessions pruned on load, while current keys & unrelated keys stay */
+  const d = makeEnv({
+    'hx_sv_arrrec_v1:/tmp/OtherSong:7070': makePayload(NOW - 1000),
+    'hx_sv_arrrec_v1:/tmp/TtlSong:9999': makePayload(NOW - 1000),
+    'hx_sv_bta_v1:/tmp/OtherSong:7070': '["t2"]',
+    'hx_sv_bta_v1:/tmp/TtlSong:9999': '["t2"]',
+    'hx_sv_bta_v1:/tmp/TtlSong:7070': '["t2"]',
+    'hx_user_pref': 'keep-me',
+  }, NOW);
+  d.HX.cues.apply(stoppedAfter);
+  await new Promise((r) => setTimeout(r, 20));
+
+  /* Case E: Unconnected Demo boot (loadMock emits 'session' with enginePid=undefined) MUST NOT prune live persisted records! */
+  const e = makeEnv({
+    [KEY]: makePayload(NOW - 1000),
+    'hx_sv_bta_v1:/tmp/TtlSong:7070': '["t2"]',
+    'hx_sv_arrrec_v1:/tmp/OtherSong:9999': makePayload(NOW - 1000),
+  }, NOW);
+  e.HX.mcp.connected = false;
+  e.HX.enginePid = undefined;
+  e.HX.engineSessionPath = undefined;
+  e.HX.S.session = { name: 'Demo', tempo: 120, meter: [4, 4], sig: [4, 4], sampleRate: 48000, lengthBeats: 64, loop: { on: false, start: 0, end: 16 }, tracks: [], returns: [], master: { id: 'M', isMaster: true } };
+  e.HX.emit('session');
+  const eKeySurvivedDemoBoot = e.store.has(KEY);
+  /* Once connected with real enginePid & sessionPath, active key survives and stale other-pid key is pruned */
+  e.HX.mcp.connected = true;
+  e.HX.enginePid = 7070;
+  e.HX.engineSessionPath = '/tmp/TtlSong';
+  e.HX.S.session.path = '/tmp/TtlSong';
+  e.HX.cues.apply(stoppedAfter);
+  await new Promise((r) => setTimeout(r, 20));
+
+  console.log(JSON.stringify({
+    aCaps: a.captures, aKeyLeft: a.store.has(KEY), aLogs: a.logs,
+    bCaps: b.captures, bKeyLeft: b.store.has(KEY), bLogs: b.logs,
+    cCaps: c.captures,
+    dKeys: Array.from(d.store.keys()).sort(),
+    eKeySurvivedDemoBoot,
+    eCaps: e.captures,
+    eKeys: Array.from(e.store.keys()).sort(),
+  }));
+})();
+""" % json.dumps(str(ROOT))
+        r = _run_node(script)
+        # Case A: >12h expired -> discarded with log line, 0 regions
+        self.assertEqual(r["aCaps"], [])
+        self.assertFalse(r["aKeyLeft"])
+        self.assertTrue(len(r["aLogs"]) >= 1)
+        # Case B: engine rewound before launchSample -> discarded with log line, 0 regions
+        self.assertEqual(r["bCaps"], [])
+        self.assertFalse(r["bKeyLeft"])
+        self.assertTrue(len(r["bLogs"]) >= 1)
+        # Case C: 11h old + stopped after launchSample -> resumed & flushed
+        self.assertEqual(r["cCaps"], [{"track_id": "t2", "slot": 0, "at_sample": 1920000}])
+        # Case D: stale other-session / other-pid keys pruned, active + unrelated keys kept
+        self.assertNotIn("hx_sv_arrrec_v1:/tmp/OtherSong:7070", r["dKeys"])
+        self.assertNotIn("hx_sv_arrrec_v1:/tmp/TtlSong:9999", r["dKeys"])
+        self.assertNotIn("hx_sv_bta_v1:/tmp/OtherSong:7070", r["dKeys"])
+        self.assertNotIn("hx_sv_bta_v1:/tmp/TtlSong:9999", r["dKeys"])
+        self.assertIn("hx_sv_bta_v1:/tmp/TtlSong:7070", r["dKeys"])
+        self.assertIn("hx_user_pref", r["dKeys"])
+        # Case E: Unconnected Demo boot does not prune active key; real connect resumes & prunes stale key
+        self.assertTrue(r["eKeySurvivedDemoBoot"])
+        self.assertEqual(r["eCaps"], [{"track_id": "t2", "slot": 0, "at_sample": 1920000}])
+        self.assertNotIn("hx_sv_arrrec_v1:/tmp/OtherSong:9999", r["eKeys"])
+
+    def test_simultaneous_leader_claims_on_broadcast_channel_never_leave_zero_leaders(self):
+        script = r"""
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const ROOT = %s;
+
+/* Deferred BroadcastChannel queue so two tabs can claim concurrently before either receives the other's message */
+function makeDeferredBC() {
+  const peers = new Set();
+  const queue = [];
+  class DeferredBC {
+    constructor() { this.onmessage = null; peers.add(this); }
+    postMessage(data) {
+      const copy = JSON.parse(JSON.stringify(data));
+      queue.push({ from: this, data: copy });
+    }
+    close() { peers.delete(this); }
+  }
+  function flushAll() {
+    while (queue.length) {
+      const item = queue.shift();
+      for (const p of peers) {
+        if (p !== item.from && typeof p.onmessage === 'function') p.onmessage({ data: item.data });
+      }
+    }
+  }
+  return { DeferredBC, flushAll };
+}
+
+function makeTab(localStorage, BC, fixedNow) {
+  const evs = {};
+  const HX = {
+    $: () => null, $$: () => [],
+    on: (e, fn) => ((evs[e] = evs[e] || []).push(fn)),
+    emit: (e, d) => (evs[e] || []).forEach((fn) => fn(d)),
+    clamp: (v, a, b) => Math.max(a, Math.min(b, v)),
+    log: () => {}, toast: () => {}, info: () => {},
+    exportBusy: () => false, exportRefused: () => false,
+    liveEngine: { kick: () => {}, rec: async () => {}, loop: async () => ({}) },
+    mcp: { connected: false, tools: [], has: () => false },
+  };
+  const FakeDate = function (...a) { return a.length ? new Date(...a) : new Date(fixedNow); };
+  FakeDate.now = () => fixedNow;
+  const ctx = {
+    window: null, HX, localStorage, BroadcastChannel: BC,
+    addEventListener: () => {},
+    performance: { now: () => 1000 },
+    requestAnimationFrame: () => 1,
+    setTimeout: () => 1, clearTimeout: () => {},
+    setInterval: () => 1, clearInterval: () => {},
+    console, JSON, Math, Number, String, Array, Object, Boolean, Promise, Set, Map, RegExp, Date: FakeDate, Error, isFinite, parseFloat, parseInt,
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  const load = (rel) => vm.runInContext(fs.readFileSync(path.join(ROOT, rel), 'utf8'), ctx, { filename: rel });
+  load('js/store.js');
+  HX.S.session = { name: 'Race', tempo: 120, meter: [4, 4], sig: [4, 4], sampleRate: 48000, lengthBeats: 64, loop: { on: false, start: 0, end: 16 }, tracks: [], returns: [], master: { id: 'M', isMaster: true, faderDb: 0, sends: [], devices: [], clips: [], meter: { l: -120, r: -120, pk: -120 } } };
+  load('js/transport.js');
+  return HX;
+}
+
+/* Case 1: Writable localStorage + simultaneous BroadcastChannel 'leader' claims */
+const sharedMap = new Map();
+const sharedLS = {
+  getItem: (k) => (sharedMap.has(k) ? sharedMap.get(k) : null),
+  setItem: (k, v) => sharedMap.set(k, String(v)),
+  removeItem: (k) => sharedMap.delete(k),
+};
+const bc1 = makeDeferredBC();
+const t1 = makeTab(sharedLS, bc1.DeferredBC, 1770000001000);
+const t2 = makeTab(sharedLS, bc1.DeferredBC, 1770000001000);
+bc1.flushAll();
+t1.tabLeader.claim(true);
+t2.tabLeader.claim(true); /* both claim before either delivers 'leader' */
+bc1.flushAll();
+const case1Leaders = [t1.tabLeader.isLeader(), t2.tabLeader.isLeader()];
+
+/* Case 2: Unwritable localStorage (BroadcastChannel-only) + simultaneous claims at identical timestamp */
+const quotaLS = { getItem: () => null, setItem: () => { throw new Error('QuotaExceededError'); }, removeItem: () => {} };
+const bc2 = makeDeferredBC();
+const u1 = makeTab(quotaLS, bc2.DeferredBC, 1770000002000);
+const u2 = makeTab(quotaLS, bc2.DeferredBC, 1770000002000);
+bc2.flushAll();
+u1.tabLeader.claim(true);
+u2.tabLeader.claim(true);
+bc2.flushAll();
+const case2Leaders = [u1.tabLeader.isLeader(), u2.tabLeader.isLeader()];
+
+console.log(JSON.stringify({ case1Leaders, case2Leaders }));
+""" % json.dumps(str(ROOT))
+        r = _run_node(script)
+        # Exactly one leader must survive in both cases (never [False, False] and never [True, True])
+        self.assertEqual(r["case1Leaders"].count(True), 1)
+        self.assertEqual(r["case2Leaders"].count(True), 1)
+
+    def test_waiting_for_retrigger_counts_as_active_and_queued_for_arrangement_record_capture(self):
+        script = r"""
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const ROOT = %s;
+
+const captures = [];
+const resizes = [];
+const evs = {};
+let nextReg = 1;
+const HX = {
+  $: () => null, $$: () => [],
+  on: (e, fn) => ((evs[e] = evs[e] || []).push(fn)),
+  emit: (e, d) => (evs[e] || []).forEach((fn) => fn(d)),
+  clamp: (v, a, b) => Math.max(a, Math.min(b, v)),
+  log: () => {}, toast: () => {}, info: () => {},
+  exportBusy: () => false, exportRefused: () => false,
+  enginePid: 4040, engineSessionPath: '/tmp/M04Song',
+  refreshRegions: async () => {},
+  liveEngine: { kick: () => {}, rec: async () => {}, loop: async () => ({}) },
+  mcp: {
+    connected: true,
+    tools: ['cue_list', 'cue_launch', 'cue_stop', 'scene_launch', 'cue_capture_to_arrangement', 'region_resize_samples', 'track_get_regions', 'transport_play', 'transport_stop', 'transport_locate_sample'],
+    has: (n) => HX.mcp.tools.includes(n),
+    call: async (fn, args) => {
+      if (fn === 'cue_capture_to_arrangement') {
+        captures.push(args);
+        return { trackId: args.track_id, slot: args.slot, regionId: 'r' + (nextReg++), startSample: args.at_sample, lengthSamples: 108679 };
+      }
+      if (fn === 'region_resize_samples') {
+        resizes.push(args);
+        return { resized: true };
+      }
+      return { ok: true };
+    },
+    play: async () => ({ sample: 0, rolling: true }),
+    stop: async () => ({ sample: 217358, rolling: false }),
+    locate: async () => ({}),
+  },
+};
+let nowMs = 1000;
+const ctx = {
+  window: null,
+  document: { querySelector: () => null, querySelectorAll: () => [], addEventListener: () => {} },
+  HX,
+  addEventListener: () => {},
+  performance: { now: () => nowMs },
+  requestAnimationFrame: () => 1,
+  setTimeout: () => 1, clearTimeout: () => {},
+  setInterval: () => 1, clearInterval: () => {},
+  console, JSON, Math, Number, String, Array, Object, Boolean, Promise, Set, Map, RegExp, Date, Error, isFinite, parseFloat, parseInt,
+};
+ctx.window = ctx;
+vm.createContext(ctx);
+const load = (rel) => vm.runInContext(fs.readFileSync(path.join(ROOT, rel), 'utf8'), ctx, { filename: rel });
+load('js/store.js');
+HX.S.ui.view = 'session';
+HX.S.session = {
+  name: 'M04Song', path: '/tmp/M04Song', tempo: 106, meter: [4, 4], sig: [4, 4], sampleRate: 48000, lengthBeats: 64,
+  loop: { on: false, start: 0, end: 16 },
+  tracks: [{ id: '23271', name: 'Guitar', kind: 'audio', real: true, clips: [], sends: [], devices: [], meter: { l: -120, r: -120, pk: -120 } }],
+  returns: [],
+  master: { id: 'M', name: 'Master', isMaster: true, faderDb: 0, sends: [], devices: [], clips: [], meter: { l: -120, r: -120, pk: -120 } },
+};
+load('js/transport.js');
+load('js/cues.js');
+
+/* Exact M-04 scenario: Scene 0 clip upgraded to launchStyle='retrigger' plays in state='waiting_for_retrigger' across bar 1,
+   then Scene 1 follow-action starts slot 1 at bar 2 (sample 108679), then stops at bar 3 (sample 217358). */
+const stoppedSnap = {
+  sample: 0, sampleRate: 48000, rolling: false, scenes: 8,
+  tracks: [{ trackId: '23271', name: 'Guitar', dataType: 'audio', playingSlot: -1, slots: [
+    { slot: 0, name: 'Guitar A', state: 'stopped', launchStyle: 'retrigger', quantize: 'bar', lengthSeconds: 2.2641458, beats: 4, followAction: 'none' },
+    { slot: 1, name: 'Guitar B', state: 'stopped', launchStyle: 'retrigger', quantize: 'bar', lengthSeconds: 2.2641458, beats: 4, followAction: 'none' },
+  ] }],
+};
+const bar1RetrigPoll = {
+  sample: 36000, sampleRate: 48000, rolling: true, scenes: 8,
+  tracks: [{ trackId: '23271', name: 'Guitar', dataType: 'audio', playingSlot: 0, slots: [
+    { slot: 0, name: 'Guitar A', state: 'waiting_for_retrigger', launchStyle: 'retrigger', quantize: 'bar', lengthSeconds: 2.2641458, beats: 4, positionFraction: 0.33, followAction: 'none' },
+    { slot: 1, name: 'Guitar B', state: 'stopped', launchStyle: 'retrigger', quantize: 'bar', lengthSeconds: 2.2641458, beats: 4, followAction: 'none' },
+  ] }],
+};
+const bar2Slot1RetrigPoll = {
+  sample: 144679, sampleRate: 48000, rolling: true, scenes: 8,
+  tracks: [{ trackId: '23271', name: 'Guitar', dataType: 'audio', playingSlot: 1, slots: [
+    { slot: 0, name: 'Guitar A', state: 'stopped', launchStyle: 'retrigger', quantize: 'bar', lengthSeconds: 2.2641458, beats: 4, followAction: 'none' },
+    { slot: 1, name: 'Guitar B', state: 'waiting_for_retrigger', launchStyle: 'retrigger', quantize: 'bar', lengthSeconds: 2.2641458, beats: 4, positionFraction: 0.33, followAction: 'none' },
+  ] }],
+};
+
+(async () => {
+  HX.cues.apply(stoppedSnap);
+  await HX.locate(0);
+  HX.toggleRec();
+  await HX.launchScene(0);
+  nowMs = 1750;
+  HX.cues.apply(bar1RetrigPoll, HX.cues._seq());
+  const activeAfterPoll0 = HX.cues.arrRec.active['23271'] ? { slot: HX.cues.arrRec.active['23271'].slot, launchSample: HX.cues.arrRec.active['23271'].launchSample } : null;
+  /* Scene Follow switches to slot 1 (which also enters waiting_for_retrigger!) */
+  nowMs = 4014;
+  HX.cues.apply(bar2Slot1RetrigPoll, HX.cues._seq());
+  const activeAfterBar2 = HX.cues.arrRec.active['23271'] ? { slot: HX.cues.arrRec.active['23271'].slot, launchSample: HX.cues.arrRec.active['23271'].launchSample } : null;
+  nowMs = 5528;
+  await HX.stop();
+
+  console.log(JSON.stringify({ activeAfterPoll0, activeAfterBar2, captures }));
+})();
+""" % json.dumps(str(ROOT))
+        r = _run_node(script)
+        self.assertEqual(r["activeAfterPoll0"], {"slot": 0, "launchSample": 0})
+        self.assertEqual(r["activeAfterBar2"], {"slot": 1, "launchSample": 108679})
+        self.assertEqual(r["captures"], [
+            {"track_id": "23271", "slot": 0, "at_sample": 0},
+            {"track_id": "23271", "slot": 1, "at_sample": 108679},
+        ])
+
+    def test_m09_multitab_session_record_clears_follower_btn_and_arr_rec_captures_loop_playback(self):
+        script = r"""
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const ROOT = %s;
+
+const sharedLocal = new Map();
+const sharedLocalStorage = {
+  get length() { return sharedLocal.size; },
+  key: (i) => Array.from(sharedLocal.keys())[i] || null,
+  getItem: (k) => (sharedLocal.has(k) ? sharedLocal.get(k) : null),
+  setItem: (k, v) => sharedLocal.set(k, String(v)),
+  removeItem: (k) => sharedLocal.delete(k),
+};
+const channels = new Map();
+class MockBroadcastChannel {
+  constructor(name) {
+    this.name = name;
+    this.onmessage = null;
+    if (!channels.has(name)) channels.set(name, new Set());
+    channels.get(name).add(this);
+  }
+  postMessage(data) {
+    const copy = JSON.parse(JSON.stringify(data));
+    for (const ch of (channels.get(this.name) || [])) {
+      if (ch !== this && typeof ch.onmessage === 'function') ch.onmessage({ data: copy });
+    }
+  }
+  close() { const s = channels.get(this.name); if (s) s.delete(this); }
+}
+
+const captures = [];
+let recordedSlotInEngine = null;
+let engineSample = 108679;
+let engineRolling = true;
+
+function makeTab(name) {
+  class ClassList {
+    constructor() { this._s = new Set(); }
+    add(...cs) { cs.filter(Boolean).forEach((c) => this._s.add(c)); }
+    remove(...cs) { cs.forEach((c) => this._s.delete(c)); }
+    toggle(c, f) { const on = f === undefined ? !this._s.has(c) : !!f; if (on) this._s.add(c); else this._s.delete(c); return on; }
+    contains(c) { return this._s.has(c); }
+  }
+  class El {
+    constructor(id) { this.id = id; this.attributes = {}; this.dataset = {}; this.classList = new ClassList(); }
+    setAttribute(k, v) { this.attributes[k] = String(v); }
+    getAttribute(k) { return this.attributes[k] !== undefined ? this.attributes[k] : null; }
+  }
+  const btnSessionRec = new El('btnSessionRec');
+  const els = { '#btnBackToArr': new El('btnBackToArr'), '#btnSessionRec': btnSessionRec };
+  const evs = {};
+  const winListeners = {};
+  let nowMs = 1000;
+  const HX = {
+    $: (s) => els[s] || null, $$: (s) => (els[s] ? [els[s]] : []),
+    on: (e, fn) => ((evs[e] = evs[e] || []).push(fn)),
+    emit: (e, d) => (evs[e] || []).forEach((fn) => fn(d)),
+    clamp: (v, a, b) => Math.max(a, Math.min(b, v)),
+    log: () => {}, toast: () => {}, info: () => {},
+    exportBusy: () => false, exportRefused: () => false,
+    enginePid: 9090, engineSessionPath: '/tmp/M09Song',
+    refreshRegions: async () => {},
+    commit: async () => {},
+    liveEngine: { kick: () => {}, rec: async () => {}, loop: async () => ({}) },
+    mcp: {
+      connected: true,
+      tools: [
+        'cue_list', 'cue_launch', 'cue_stop', 'cue_set_props', 'cue_record_arm', 'cue_record_stop',
+        'cue_capture_to_arrangement', 'region_resize_samples', 'track_get_regions', 'track_get_info',
+        'track_set_rec_enable', 'transport_play', 'transport_stop', 'transport_locate_sample',
+      ],
+      has: (n) => HX.mcp.tools.includes(n),
+      call: async (fn, args) => {
+        if (fn === 'track_get_info') return { recEnabled: false };
+        if (fn === 'track_set_rec_enable') return { ok: true };
+        if (fn === 'cue_record_arm') return { ok: true };
+        if (fn === 'cue_record_stop') {
+          recordedSlotInEngine = { slot: args.slot, regionId: 'recReg-' + args.slot, name: 'RecTake', state: 'stopped', quantize: 'bar', lengthSeconds: 2.2641458, beats: 4, followAction: 'again', recordState: 'disabled' };
+          return { hasClip: true, regionId: 'recReg-' + args.slot, recordState: 'disabled' };
+        }
+        if (fn === 'cue_list') {
+          const slots = recordedSlotInEngine ? [Object.assign({}, recordedSlotInEngine)] : [];
+          return { sample: engineSample, sampleRate: 48000, rolling: engineRolling, scenes: 8, tracks: [{ trackId: '23271', name: 'Guitar', dataType: 'audio', playingSlot: -1, slots }] };
+        }
+        if (fn === 'cue_set_props') {
+          if (recordedSlotInEngine && args.follow_action) recordedSlotInEngine.followAction = args.follow_action;
+          return { ok: true };
+        }
+        if (fn === 'cue_launch') return { ok: true };
+        if (fn === 'cue_capture_to_arrangement') {
+          captures.push([name, args]);
+          return { trackId: args.track_id, slot: args.slot, regionId: 'arrReg-1', startSample: args.at_sample, lengthSamples: 108679 };
+        }
+        if (fn === 'region_resize_samples') return { resized: true };
+        return { ok: true };
+      },
+      play: async () => ({ sample: engineSample, rolling: true }),
+      stop: async () => ({ sample: engineSample + 108679, rolling: false }),
+      locate: async () => ({}),
+    },
+  };
+  const doc = {
+    getElementById: (id) => (id === 'btnSessionRec' ? btnSessionRec : null),
+    querySelector: (s) => els[s] || null,
+    querySelectorAll: () => [],
+    addEventListener: () => {},
+  };
+  const ctx = {
+    window: null, document: doc, HX, localStorage: sharedLocalStorage, BroadcastChannel: MockBroadcastChannel,
+    addEventListener: (t, fn) => ((winListeners[t] = winListeners[t] || []).push(fn)),
+    performance: { now: () => nowMs },
+    setNow: (v) => { nowMs = v; },
+    requestAnimationFrame: () => 1,
+    setTimeout: (fn, ms) => { if (ms <= 50) fn(); return 1; }, clearTimeout: () => {},
+    setInterval: () => 1, clearInterval: () => {},
+    console, JSON, Math, Number, String, Array, Object, Boolean, Promise, Set, Map, RegExp, Date, Error, isFinite, parseFloat, parseInt,
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  const load = (rel) => vm.runInContext(fs.readFileSync(path.join(ROOT, rel), 'utf8'), ctx, { filename: rel });
+  load('js/store.js');
+  HX.S.ui.view = 'session';
+  HX.S.session = {
+    name: 'M09Song', path: '/tmp/M09Song', tempo: 106, meter: [4, 4], sig: [4, 4], sampleRate: 48000, lengthBeats: 64,
+    loop: { on: false, start: 0, end: 16 },
+    tracks: [{ id: '23271', name: 'Guitar', kind: 'audio', real: true, arm: true, clips: [], sends: [], devices: [], meter: { l: -120, r: -120, pk: -120 } }],
+    returns: [],
+    master: { id: 'M', name: 'Master', isMaster: true, faderDb: 0, sends: [], devices: [], clips: [], meter: { l: -120, r: -120, pk: -120 } },
+  };
+  load('js/transport.js');
+  load('js/cues.js');
+  load('js/launch.js');
+  load('js/session_record.js');
+  return { ctx, HX, btnSessionRec };
+}
+
+(async () => {
+  /* Part A: Multi-tab Session Record — follower starts on slot 6, leader stops -> follower #btnSessionRec MUST clear! */
+  const t1 = makeTab('tab1');
+  const t2 = makeTab('tab2');
+  const emptyCues = { sample: 0, sampleRate: 48000, rolling: false, scenes: 8, tracks: [{ trackId: '23271', name: 'Guitar', dataType: 'audio', playingSlot: -1, slots: [] }] };
+  t1.HX.cues.apply(emptyCues);
+  t2.HX.cues.apply(emptyCues);
+
+  await t2.HX.launch.startSlotRecord('23271', 6);
+  t1.HX.cues.apply({ sample: 24000, sampleRate: 48000, rolling: true, scenes: 8, tracks: [{ trackId: '23271', name: 'Guitar', dataType: 'audio', playingSlot: -1, slots: [] }] });
+  const duringRec = {
+    t1Active: t1.HX.launch.isSessionRecordActive(),
+    t1Lit: t1.btnSessionRec.classList.contains('on'),
+    t2Active: t2.HX.launch.isSessionRecordActive(),
+    t2Lit: t2.btnSessionRec.classList.contains('on'),
+  };
+
+  /* Leader tab1 stops Session Record! */
+  await t1.HX.launch.toggleSessionRecord();
+  /* Also simulate a cues poll on follower tab2 */
+  t2.HX.cues.apply({ sample: 120000, sampleRate: 48000, rolling: true, scenes: 8, tracks: [{ trackId: '23271', name: 'Guitar', dataType: 'audio', playingSlot: 6, slots: [Object.assign({}, recordedSlotInEngine, { state: 'running' })] }] });
+  const afterStop = {
+    t1Active: t1.HX.launch.isSessionRecordActive(),
+    t1Lit: t1.btnSessionRec.classList.contains('on'),
+    t2Active: t2.HX.launch.isSessionRecordActive(),
+    t2Lit: t2.btnSessionRec.classList.contains('on'),
+    t2Aria: t2.btnSessionRec.getAttribute('aria-pressed'),
+  };
+
+  /* Part B: Session Record while Arrangement Record ON -> loop playback MUST capture into Arrangement! */
+  recordedSlotInEngine = null;
+  engineSample = 108679;
+  t1.HX.T.playing = true; t1.HX.T.anchorBeat = 4; t1.HX.T.anchorT = 1000;
+  t1.HX.toggleRec();
+  await t1.HX.launch.startSlotRecord('23271', 5);
+  await t1.HX.launch.stopSlotRecord('23271', 5, { pollIntervalMs: 10 });
+  const queuedOrActiveAfterStopRec = !!(t1.HX.cues.arrRec.queued['23271'] || t1.HX.cues.arrRec.active['23271']);
+  /* Engine confirms slot 5 playing at bar 2 (sample 160000), then Stop at bar 3 (sample 217358) */
+  t1.ctx.setNow(2100);
+  t1.HX.cues.apply({
+    sample: 160000, sampleRate: 48000, rolling: true, scenes: 8,
+    tracks: [{ trackId: '23271', name: 'Guitar', dataType: 'audio', playingSlot: 5, slots: [
+      Object.assign({}, recordedSlotInEngine, { state: 'running', positionFraction: 0.47 }),
+    ] }],
+  }, t1.HX.cues._seq());
+  const activeMidLoop = t1.HX.cues.arrRec.active['23271'] ? t1.HX.cues.arrRec.active['23271'].slot : null;
+  t1.ctx.setNow(3400);
+  await t1.HX.stop();
+
+  console.log(JSON.stringify({ duringRec, afterStop, queuedOrActiveAfterStopRec, activeMidLoop, captures }));
+})();
+""" % json.dumps(str(ROOT))
+        r = _run_node(script)
+        # Part A: both lit during rec, BOTH cleared after leader stops
+        self.assertTrue(r["duringRec"]["t1Lit"])
+        self.assertTrue(r["duringRec"]["t2Lit"])
+        self.assertFalse(r["afterStop"]["t1Active"])
+        self.assertFalse(r["afterStop"]["t1Lit"])
+        self.assertFalse(r["afterStop"]["t2Active"])
+        self.assertFalse(r["afterStop"]["t2Lit"])
+        self.assertEqual(r["afterStop"]["t2Aria"], "false")
+        # Part B: Session Record -> Loop playback during Arrangement Record captures region
+        self.assertTrue(r["queuedOrActiveAfterStopRec"])
+        self.assertEqual(r["activeMidLoop"], 5)
+        self.assertEqual(len(r["captures"]), 1)
+        self.assertEqual(r["captures"][0][1]["slot"], 5)
+
+    def test_m12_meters_1_to_99_scene_tempo_during_arr_rec_preserves_bar1_and_start_playback_with_rec(self):
+        script = r"""
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const ROOT = %s;
+
+let startWithRecSetting = true;
+const evs = {};
+const toasts = [];
+let playCalls = 0;
+const HX = {
+  $: () => null, $$: () => [],
+  on: (e, fn) => ((evs[e] = evs[e] || []).push(fn)),
+  emit: (e, d) => (evs[e] || []).forEach((fn) => fn(d)),
+  clamp: (v, a, b) => Math.max(a, Math.min(b, v)),
+  log: () => {},
+  toast: (m) => toasts.push(String(m)),
+  info: () => {},
+  exportBusy: () => false, exportRefused: () => false,
+  settings: {
+    get: (sec, key) => (sec === 'record_warp_launch' && key === 'start_playback_with_rec' ? startWithRecSetting : undefined),
+  },
+  liveEngine: { kick: () => {}, rec: async () => {}, loop: async () => ({}) },
+  mcp: {
+    connected: true,
+    tools: ['tempo_get_map', 'tempo_set_points', 'tempo_set_meter', 'transport_play', 'transport_stop', 'transport_locate_sample'],
+    has: (n) => HX.mcp.tools.includes(n),
+    call: async () => ({}),
+    play: async () => { playCalls++; return { sample: 0, rolling: true }; },
+    stop: async () => ({ sample: 0, rolling: false }),
+    locate: async () => ({}),
+  },
+};
+const ctx = {
+  window: null,
+  document: { querySelector: () => null, querySelectorAll: () => [], addEventListener: () => {} },
+  HX,
+  addEventListener: () => {},
+  performance: { now: () => 1000 },
+  requestAnimationFrame: () => 1,
+  setTimeout: () => 1, clearTimeout: () => {},
+  setInterval: () => 1, clearInterval: () => {},
+  console, JSON, Math, Number, String, Array, Object, Boolean, Promise, Set, Map, RegExp, Date, Error, isFinite, parseFloat, parseInt,
+};
+ctx.window = ctx;
+vm.createContext(ctx);
+const load = (rel) => vm.runInContext(fs.readFileSync(path.join(ROOT, rel), 'utf8'), ctx, { filename: rel });
+load('js/util.js');
+load('js/mock.js');
+load('js/store.js');
+HX.S.session = {
+  name: 'M12Song', path: '/tmp/M12Song', tempo: 106, meter: [4, 4], sig: [4, 4], sampleRate: 48000, lengthBeats: 64,
+  loop: { on: false, start: 0, end: 16 },
+  tracks: [], returns: [],
+  master: { id: 'M', name: 'Master', isMaster: true, faderDb: 0, sends: [], devices: [], clips: [], meter: { l: -120, r: -120, pk: -120 } },
+};
+const eng = HX.makeMockTempoEngine({ bpm: 106 });
+HX.mcp.call = (n, a) => eng.call(n, a);
+load('js/transport.js');
+
+(async () => {
+  /* 1) Meter parsing & setMeter: accept 1..99 / {1,2,4,8,16}, reject 100/4 and 4/32 */
+  const m40 = await HX.tempo.setMeter('40/4');
+  const m99 = await HX.tempo.setMeter('99/16');
+  const m100 = await HX.tempo.setMeter('100/4');
+  const m32den = await HX.tempo.setMeter('4/32');
+  await HX.tempo.setMeter('4/4');
+
+  /* 2) Scene tempo during Arrangement Record at bar 5 MUST NOT overwrite bar 1|1|0 */
+  startWithRecSetting = false;
+  await HX.locate(16); /* bar 5 beat 1 in 4/4 */
+  HX.toggleRec();
+  const playingWhenPrefOff = HX.T.playing;
+  const setBpmOk = await HX.tempo.setBpm(132);
+  const temposAfter = eng.tempos.map((t) => ({ bar: t.bbt.bar, beat: t.bbt.beat, bpm: t.bpm }));
+  HX.toggleRec(); /* rec off */
+
+  /* 3) start_playback_with_rec = true starts playback immediately when global Record is engaged */
+  startWithRecSetting = true;
+  HX.T.playing = false;
+  playCalls = 0;
+  HX.toggleRec();
+  const playingWhenPrefOn = HX.T.playing;
+  const playCallsWhenPrefOn = playCalls;
+
+  console.log(JSON.stringify({ m40, m99, m100, m32den, playingWhenPrefOff, setBpmOk, temposAfter, playingWhenPrefOn, playCallsWhenPrefOn }));
+})();
+""" % json.dumps(str(ROOT))
+        r = _run_node(script)
+        # 1) Meters 1..99 / {1,2,4,8,16}
+        self.assertTrue(r["m40"])
+        self.assertTrue(r["m99"])
+        self.assertFalse(r["m100"])
+        self.assertFalse(r["m32den"])
+        # 2) Scene tempo during Arrangement Record writes bar 5 without overwriting bar 1|1|0
+        self.assertFalse(r["playingWhenPrefOff"])
+        self.assertTrue(r["setBpmOk"])
+        self.assertEqual(r["temposAfter"], [
+            {"bar": 1, "beat": 1, "bpm": 106},
+            {"bar": 5, "beat": 1, "bpm": 132},
+        ])
+        # 3) start_playback_with_rec = true begins transport playback immediately on toggleRec()
+        self.assertTrue(r["playingWhenPrefOn"])
+        self.assertEqual(r["playCallsWhenPrefOn"], 1)
+
+    def test_back_to_arrangement_emits_event_in_engine_demo_and_multitab_sync(self):
+        script = r"""
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const ROOT = %s;
+
+const sharedLocal = new Map();
+const sharedLS = {
+  getItem: (k) => (sharedLocal.has(k) ? sharedLocal.get(k) : null),
+  setItem: (k, v) => sharedLocal.set(k, String(v)),
+  removeItem: (k) => sharedLocal.delete(k),
+};
+const channels = new Map();
+class MockBC {
+  constructor(name) { this.name = name; this.onmessage = null; if (!channels.has(name)) channels.set(name, new Set()); channels.get(name).add(this); }
+  postMessage(data) { const c = JSON.parse(JSON.stringify(data)); for (const ch of (channels.get(this.name) || [])) if (ch !== this && ch.onmessage) ch.onmessage({ data: c }); }
+  close() { const s = channels.get(this.name); if (s) s.delete(this); }
+}
+
+function makeTab(connected) {
+  const evs = {};
+  const btaEvents = [];
+  const HX = {
+    $: () => null, $$: () => [],
+    on: (e, fn) => ((evs[e] = evs[e] || []).push(fn)),
+    emit: (e, d) => (evs[e] || []).forEach((fn) => fn(d)),
+    clamp: (v, a, b) => Math.max(a, Math.min(b, v)),
+    log: () => {}, toast: () => {}, info: () => {},
+    exportBusy: () => false, exportRefused: () => false,
+    enginePid: 5151, engineSessionPath: '/tmp/BtaEvSong',
+    liveEngine: { kick: () => {}, rec: async () => {}, loop: async () => ({}) },
+    mcp: {
+      connected,
+      tools: connected ? ['cue_list', 'cue_launch', 'cue_stop'] : [],
+      has: (n) => connected && ['cue_list', 'cue_launch', 'cue_stop'].includes(n),
+      call: async () => ({ ok: true }),
+      play: async () => ({}),
+      stop: async () => ({}),
+      locate: async () => ({}),
+    },
+  };
+  const ctx = {
+    window: null, HX, localStorage: sharedLS, BroadcastChannel: MockBC,
+    addEventListener: () => {},
+    performance: { now: () => 1000 },
+    requestAnimationFrame: () => 1,
+    setTimeout: () => 1, clearTimeout: () => {},
+    setInterval: () => 1, clearInterval: () => {},
+    console, JSON, Math, Number, String, Array, Object, Boolean, Promise, Set, Map, RegExp, Date, Error, isFinite, parseFloat, parseInt,
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  const load = (rel) => vm.runInContext(fs.readFileSync(path.join(ROOT, rel), 'utf8'), ctx, { filename: rel });
+  load('js/store.js');
+  HX.S.session = { name: 'BtaEvSong', path: '/tmp/BtaEvSong', tempo: 120, meter: [4, 4], sig: [4, 4], sampleRate: 48000, lengthBeats: 64, loop: { on: false, start: 0, end: 16 }, tracks: [], returns: [], master: { id: 'M', isMaster: true, faderDb: 0, sends: [], devices: [], clips: [], meter: { l: -120, r: -120, pk: -120 } } };
+  load('js/transport.js');
+  load('js/cues.js');
+  HX.on('back-to-arrangement', (payload) => btaEvents.push(payload));
+  return { HX, btaEvents };
+}
+
+(async () => {
+  /* 1) Engine mode + multi-tab sync */
+  const t1 = makeTab(true);
+  const t2 = makeTab(true);
+  t1.HX.T.playing = true;
+  await t1.HX.backToArrangement();
+
+  /* 2) Demo mode */
+  const demo = makeTab(false);
+  demo.HX.T.playing = true;
+  await demo.HX.backToArrangement();
+
+  console.log(JSON.stringify({ t1: t1.btaEvents, t2: t2.btaEvents, demo: demo.btaEvents }));
+})();
+""" % json.dumps(str(ROOT))
+        r = _run_node(script)
+        self.assertEqual(len(r["t1"]), 1)
+        self.assertTrue(r["t1"][0]["rolling"])
+        self.assertFalse(r["t1"][0]["demo"])
+        self.assertEqual(len(r["t2"]), 1)
+        self.assertTrue(r["t2"][0]["fromSync"])
+        self.assertEqual(len(r["demo"]), 1)
+        self.assertTrue(r["demo"][0]["rolling"])
+        self.assertTrue(r["demo"][0]["demo"])
 
 
 if __name__ == "__main__":
