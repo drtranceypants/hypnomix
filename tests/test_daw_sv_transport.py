@@ -1402,5 +1402,94 @@ loadJs('js/tempogrid.js');
         self.assertEqual(r["meterAfter"], 3)
 
 
+    def test_launch_generation_ignores_stale_rolling_false_poll_during_from_stopped_launch(self):
+        script = (HARNESS % json.dumps(str(ROOT))) + r"""
+(async () => {
+  let nextReg = 1;
+  let releaseScene = null;
+  HX.refreshRegions = async () => {};
+  ctx._onMcp = (name, args) => {
+    if (name === 'scene_launch') {
+      return new Promise((res) => { releaseScene = () => res({ ok: true }); });
+    }
+    if (name === 'cue_capture_to_arrangement') {
+      return { trackId: args.track_id, slot: args.slot, regionId: 'r' + (nextReg++), startSample: args.at_sample, lengthSamples: 192000 };
+    }
+    return { resized: true };
+  };
+  HX.cues.apply({
+    sample: 0, sampleRate: 48000, rolling: false, scenes: 8,
+    tracks: [
+      { trackId: 't1', name: 'Drums', dataType: 'midi', playingSlot: -1, slots: [
+        { slot: 0, name: 'Drums 1', state: 'stopped', quantize: 'bar', lengthSeconds: 4.0, beats: 8, followAction: 'again' },
+      ] },
+      { trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: -1, slots: [
+        { slot: 0, name: 'Gtr 1', state: 'stopped', quantize: 'bar', lengthSeconds: 4.0, beats: 8, followAction: 'again' },
+      ] },
+    ],
+  });
+  HX.T.playing = false; HX.T.stopBeat = 0; HX.cues.rolling = false;
+  HX.toggleRec();
+  nowMs = 1000;
+  const preSeq = HX.cues._seq();
+  const launchP = HX.launchScene(0);
+  const midSeq = HX.cues._seq();
+
+  /* Stale rolling:false poll arrives WHILE scene_launch RPC is still in flight (before ensureRolling runs!) */
+  HX.cues.apply({
+    sample: 0, sampleRate: 48000, rolling: false, scenes: 8,
+    tracks: [
+      { trackId: 't1', name: 'Drums', dataType: 'midi', playingSlot: -1, slots: [
+        { slot: 0, name: 'Drums 1', state: 'stopped', quantize: 'bar', lengthSeconds: 4.0, beats: 8, followAction: 'again' },
+      ] },
+      { trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: -1, slots: [
+        { slot: 0, name: 'Gtr 1', state: 'stopped', quantize: 'bar', lengthSeconds: 4.0, beats: 8, followAction: 'again' },
+      ] },
+    ],
+  }, midSeq);
+  const duringRpc = {
+    activeKeys: Object.keys(HX.cues.arrRec.active).sort(),
+    closedCount: HX.cues.arrRec.closedIds.size,
+  };
+
+  /* Finish scene_launch -> ensureRolling() starts playback */
+  releaseScene();
+  await launchP;
+
+  /* Another stale rolling:false poll whose request was issued BEFORE launch completed arrives right after */
+  HX.cues.apply({
+    sample: 0, sampleRate: 48000, rolling: false, scenes: 8,
+    tracks: [
+      { trackId: 't1', name: 'Drums', dataType: 'midi', playingSlot: -1, slots: [
+        { slot: 0, name: 'Drums 1', state: 'stopped', quantize: 'bar', lengthSeconds: 4.0, beats: 8, followAction: 'again' },
+      ] },
+      { trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: -1, slots: [
+        { slot: 0, name: 'Gtr 1', state: 'stopped', quantize: 'bar', lengthSeconds: 4.0, beats: 8, followAction: 'again' },
+      ] },
+    ],
+  }, preSeq);
+  const afterStalePre = {
+    playing: HX.T.playing,
+    activeKeys: Object.keys(HX.cues.arrRec.active).sort(),
+    closedCount: HX.cues.arrRec.closedIds.size,
+  };
+
+  /* Roll to beat 4 and stop -> BOTH tracks must be captured! */
+  nowMs = 3000;
+  HX.mcp.stop = async () => { calls.push(['transport_stop', {}]); return { sample: 96000, rolling: false }; };
+  await HX.stop();
+  const captures = calls.filter((c) => c[0] === 'cue_capture_to_arrangement').map((c) => c[1]);
+  console.log(JSON.stringify({ duringRpc, afterStalePre, captures }));
+})();
+"""
+        r = _run_node(script)
+        self.assertEqual(r["duringRpc"]["activeKeys"], ["t1", "t2"])
+        self.assertEqual(r["duringRpc"]["closedCount"], 0)
+        self.assertTrue(r["afterStalePre"]["playing"])
+        self.assertEqual(r["afterStalePre"]["activeKeys"], ["t1", "t2"])
+        self.assertEqual(r["afterStalePre"]["closedCount"], 0)
+        self.assertEqual(len(r["captures"]), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

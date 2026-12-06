@@ -39,8 +39,10 @@
 
   let cmdSeq = 0, btaSeq = 0, stopSeq = 0, nextLaunchId = 1, hydratedBta = false;
   let pendingLaunchSeq = 0, lastAppliedPollSeq = 0;
+  let launchGen = 0, launchInFlight = 0, launchCompletedGen = 0, launchDoneSeq = 0;
   C._seq = () => cmdSeq;
-  C.hasPending = () => pendingLaunchSeq > lastAppliedPollSeq || Object.keys(rec.queued).length > 0;
+  C._launchGen = () => ({ gen: launchGen, inFlight: launchInFlight, doneGen: launchCompletedGen, doneSeq: launchDoneSeq });
+  C.hasPending = () => launchInFlight > 0 || pendingLaunchSeq > lastAppliedPollSeq || Object.keys(rec.queued).length > 0;
   C.clearPending = () => { pendingLaunchSeq = 0; };
   function btaStorageKey() {
     const sess = S.session;
@@ -87,11 +89,12 @@
     if (inflight) return schedule();
     inflight = true;
     const pollSeq = cmdSeq;
+    const pollDoneGen = launchCompletedGen;
     try {
       const r = await HX.mcp.call('cue_list', {}, { quiet: true });
       failures = 0;
       const was = C.error; C.error = '';
-      if (pollSeq >= btaSeq) apply(r, pollSeq);
+      if (pollSeq >= btaSeq) apply(r, pollSeq, pollDoneGen);
       if (was) HX.emit('cues-error', '');
     } catch (e) {
       if (++failures === 3) HX.log('err', 'cue_list · ' + e.message);
@@ -416,11 +419,17 @@
       name: (slotObj && slotObj.name) || '',
     };
   }
-  function trackArrRecordingFromCues(r, tracks, pollSeq) {
+  function trackArrRecordingFromCues(r, tracks, pollSeq, pollDoneGen) {
     if (C.hasEngineArrRec()) return;
     if (pollSeq != null && pollSeq < stopSeq) return; // stale poll started before stop / rec-off / BTA: never reopen
     const nowSample = (r && typeof r.sample === 'number') ? r.sample : viewBeatToSample(curBeat());
     const rSr = (r && r.sampleRate) || recSr();
+    /* Ignore any rolling:false poll whose request was issued before the latest launch generation completed */
+    if (r && !r.rolling) {
+      if (launchInFlight > 0) return;
+      if (pollDoneGen != null && pollDoneGen < launchGen) return;
+      if (pollSeq != null && pollSeq < launchDoneSeq) return;
+    }
     const recActive = !!(HX.T && HX.T.rec && HX.T.playing && r && r.rolling);
     if (!recActive) {
       if (Object.keys(rec.active).length) {
@@ -927,7 +936,7 @@
   };
   C.apply = apply;
 
-  function apply(r, pollSeq) {
+  function apply(r, pollSeq, pollDoneGen) {
     if (pollSeq != null && pollSeq < btaSeq) return;
     if (pollSeq != null) {
       lastAppliedPollSeq = Math.max(lastAppliedPollSeq, pollSeq);
@@ -977,7 +986,7 @@
     saveOverridden();
     C.tracks = tracks; C.sample = r.sample || 0; C.rolling = !!r.rolling; C.sr = r.sampleRate || S.session.sampleRate; C.at = performance.now();
     C.rows = Math.max(8, Math.min(r.scenes || 16, maxRow + 2));
-    trackArrRecordingFromCues(r, tracks, pollSeq);
+    trackArrRecordingFromCues(r, tracks, pollSeq, pollDoneGen);
     C.syncBackToArr();
     /* what the grid shows (names, filled slots, rows, launch settings) vs what only its lights show (states) */
     const sig = C.rows + '|' + Object.keys(tracks).map((id) => id + ':' + Object.values(tracks[id].slots).map((s) => [s.slot, s.name, s.regionId, s.launchStyle, s.quantize, s.followAction, s.followAction2, s.followProbability, s.followCount, s.useFollowLength && s.followLength ? s.followLength.bars : 0, s.gainDb, s.stretchable, s.tempo, s.beats, s.cueIsolated, (s.jumpTargets || []).join('.'), (s.jumpTargets2 || []).join('.')].join('/')).join(',')).join(';');
@@ -1016,6 +1025,8 @@
     if (!slotObj) return HX.stopTrackClip(trackId);
     const fromStopped = !(HX.T && HX.T.playing) && !C.rolling;
     const atSample = viewBeatToSample(curBeat());
+    const myGen = ++launchGen;
+    launchInFlight++;
     cmdSeq++;
     pendingLaunchSeq = cmdSeq;
     if (HX.T && HX.T.rec && !C.hasEngineArrRec()) {
@@ -1024,9 +1035,15 @@
     C.overridden.add(String(trackId));
     saveOverridden();
     C.syncBackToArr();
-    const r = await call('cue_launch', { track_id: trackId, slot: n }, 'Launch');
-    await ensureRolling();
-    return r;
+    try {
+      const r = await call('cue_launch', { track_id: trackId, slot: n }, 'Launch');
+      await ensureRolling();
+      return r;
+    } finally {
+      launchInFlight = Math.max(0, launchInFlight - 1);
+      launchCompletedGen = Math.max(launchCompletedGen, myGen);
+      launchDoneSeq = ++cmdSeq;
+    }
   };
   HX.launchScene = async function (n) {
     if (!C.available()) {
@@ -1043,6 +1060,8 @@
       C.syncBackToArr();
       return r;
     }
+    const myGen = ++launchGen;
+    launchInFlight++;
     cmdSeq++;
     const fromStopped = !(HX.T && HX.T.playing) && !C.rolling;
     const atSample = viewBeatToSample(curBeat());
@@ -1073,9 +1092,15 @@
     if (launchedAny) pendingLaunchSeq = cmdSeq;
     saveOverridden();
     C.syncBackToArr();
-    const r = await call('scene_launch', { scene: n }, 'Scene');
-    await ensureRolling();
-    return r;
+    try {
+      const r = await call('scene_launch', { scene: n }, 'Scene');
+      await ensureRolling();
+      return r;
+    } finally {
+      launchInFlight = Math.max(0, launchInFlight - 1);
+      launchCompletedGen = Math.max(launchCompletedGen, myGen);
+      launchDoneSeq = ++cmdSeq;
+    }
   };
   HX.stopTrackClip = function (trackId) {
     const tid = String(trackId);
@@ -1307,7 +1332,7 @@
   };
 
   HX.on('view', () => schedule(S.ui.view === 'session' ? 0 : null));
-  HX.on('session', () => { C.sig = ''; hydratedBta = false; pendingLaunchSeq = 0; lastAppliedPollSeq = 0; C.overridden.clear(); C._engineDiffers = null; slotLenCache.clear(); rec.active = {}; rec.queued = {}; rec.stoppingAt = {}; rec.completed = []; rec.closedIds.clear(); rec.lastStopIds = []; rec.lastPollSample = null; C.syncBackToArr(); schedule(0); });
+  HX.on('session', () => { C.sig = ''; hydratedBta = false; pendingLaunchSeq = 0; lastAppliedPollSeq = 0; launchInFlight = 0; launchDoneSeq = 0; C.overridden.clear(); C._engineDiffers = null; slotLenCache.clear(); rec.active = {}; rec.queued = {}; rec.stoppingAt = {}; rec.completed = []; rec.closedIds.clear(); rec.lastStopIds = []; rec.lastPollSample = null; C.syncBackToArr(); schedule(0); });
   HX.on('live', () => { C.syncBackToArr(); schedule(0); });
   HX.on('launch', () => C.syncBackToArr());
   /* play / stop: read soon (the slots follow the transport); only when it changes, and only where the grid shows */
