@@ -371,6 +371,58 @@ class TestDawExportDialog(unittest.TestCase):
         self.assertIn("session_export_mix", res["liveCalls"])
         self.assertIn("export_status", res["liveCalls"])
 
+    def test_quick_export_double_click_does_not_close_overlay_via_backdrop(self):
+        res = _run_node(
+            _HARNESS.replace("__JS_DIR__", json.dumps(str(JS_DIR)))
+            + r"""
+            let fakeNow = 1000;
+            Date.now = () => fakeNow;
+
+            HX.exportDialog.open();
+            const overlay = HX.$('#exportOverlay');
+            const dlg = overlay.querySelector('.export-dlg');
+            const openInitial = HX.exportDialog.isOpen();
+
+            // Click 2 from double-clicking #btnQuickExport lands on backdrop <350ms after open
+            fakeNow = 1080;
+            overlay.dispatch('pointerdown', { target: overlay });
+            overlay.dispatch('mousedown', { target: overlay });
+            overlay.dispatch('click', { target: overlay });
+            const openAfterDoubleClick = HX.exportDialog.isOpen();
+
+            // Stray backdrop click without fresh pointerdown/mousedown does not close even after 350ms
+            fakeNow = 1500;
+            overlay.dispatch('click', { target: overlay });
+            const openAfterClickWithoutDown = HX.exportDialog.isOpen();
+
+            // Drag starting inside dialog and releasing on backdrop does not close
+            fakeNow = 1600;
+            overlay.dispatch('pointerdown', { target: dlg });
+            overlay.dispatch('click', { target: overlay });
+            const openAfterDragOut = HX.exportDialog.isOpen();
+
+            // Genuine backdrop click >=350ms after open closes cleanly
+            fakeNow = 1700;
+            overlay.dispatch('pointerdown', { target: overlay });
+            overlay.dispatch('mousedown', { target: overlay });
+            overlay.dispatch('click', { target: overlay });
+            const openAfterRealBackdropClick = HX.exportDialog.isOpen();
+
+            console.log(JSON.stringify({
+              openInitial,
+              openAfterDoubleClick,
+              openAfterClickWithoutDown,
+              openAfterDragOut,
+              openAfterRealBackdropClick,
+            }));
+            """
+        )
+        self.assertTrue(res["openInitial"])
+        self.assertTrue(res["openAfterDoubleClick"])
+        self.assertTrue(res["openAfterClickWithoutDown"])
+        self.assertTrue(res["openAfterDragOut"])
+        self.assertFalse(res["openAfterRealBackdropClick"])
+
 
 if __name__ == "__main__":
     unittest.main()

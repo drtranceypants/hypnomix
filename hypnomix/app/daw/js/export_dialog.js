@@ -30,6 +30,8 @@
   let demoTimer = null;
   let unsubExport = null;
   let els = null;
+  let openedAt = 0;
+  let backdropDown = false;
 
   function beatsPerBar() {
     const s = HX.S && HX.S.session;
@@ -395,6 +397,8 @@
     if (!o || o.hidden) return;
     clearTimers();
     running = false;
+    backdropDown = false;
+    o.onclick = null;
     o.hidden = true;
     els = null;
     const back = prevFocus;
@@ -578,7 +582,22 @@
     o.replaceChildren(dialog);
     o.hidden = false;
 
-    o.onclick = (e) => { if (e.target === o && !running) close(); };
+    openedAt = Date.now();
+    backdropDown = false;
+    if (!o._hxBackdropBound) {
+      o._hxBackdropBound = true;
+      const onBackdropDown = (e) => {
+        if (!e || e.target !== o) { backdropDown = false; return; }
+        backdropDown = (Date.now() - openedAt) >= 350;
+      };
+      o.addEventListener('pointerdown', onBackdropDown);
+      o.addEventListener('mousedown', onBackdropDown);
+    }
+    o.onclick = (e) => {
+      const ok = backdropDown && e && e.target === o && !running && (Date.now() - openedAt) >= 350;
+      backdropDown = false;
+      if (ok) close();
+    };
     o.onkeydown = (e) => {
       if (e.key === 'Escape') {
         e.preventDefault();
