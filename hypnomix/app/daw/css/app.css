@@ -5529,6 +5529,30 @@ html .app.as-floating > .assistant .as-float-resize {
   align-items: center;
 }
 #rvListenerModels.rv-model-groups::-webkit-scrollbar { display: none; }
+@media (max-width: 720px) {
+  #app #rvGoogleListener.rv-listener-bar,
+  #app #rvGoogleListener.rv-listener-bar.rv-listener-dense {
+    flex-wrap: wrap !important;
+    row-gap: 4px;
+    max-width: 100%;
+    min-width: 0;
+  }
+  #app #rvListenerModels.rv-model-groups,
+  #app #rvListenerModels.rv-model-groups.rv-model-inline {
+    flex: 1 1 100%;
+    max-width: 100%;
+    min-width: 0;
+  }
+  #app #rvGoogleListener .rv-model-sep {
+    display: none;
+  }
+  #app #rvGoogleListener .rv-listener-ctls {
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+    max-width: 100%;
+    margin-left: 0;
+  }
+}
 .rv-mchip-cloud.flagship {
   border-color: color-mix(in srgb, #6fa3f5 52%, var(--line2));
 }

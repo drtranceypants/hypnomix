@@ -100,6 +100,21 @@ class ResponsiveAndEngineNoticeLayoutTests(unittest.TestCase):
         self.assertRegex(phone, r"\.help\s+\.cols\s*\{\s*grid-template-columns:\s*1fr;")
         self.assertIn("#app .bottom-row { flex-direction: column;", phone)
         self.assertNotIn("overflow-x: auto", phone)
+        # Mobile @media (max-width: 720px) wraps #rvGoogleListener cleanly without clipping .rv-listener-ctls
+        narrow_blocks = []
+        for m in re.finditer(r"@media\s*\(max-width:\s*720px\)\s*\{", app):
+            i, depth = m.end(), 1
+            while depth and i < len(app):
+                depth += {"{": 1, "}": -1}.get(app[i], 0)
+                i += 1
+            narrow_blocks.append(app[m.start():i])
+        narrow = "\n".join(narrow_blocks)
+        self.assertIn("#app #rvGoogleListener.rv-listener-bar.rv-listener-dense", narrow)
+        self.assertIn("flex-wrap: wrap !important;", narrow)
+        self.assertIn("#app #rvListenerModels.rv-model-groups.rv-model-inline", narrow)
+        self.assertIn("flex: 1 1 100%;", narrow)
+        self.assertIn("#app #rvGoogleListener .rv-listener-ctls", narrow)
+        self.assertIn("margin-left: 0;", narrow)
 
     def test_phone_tablet_desktop_layout_in_real_browser(self):
         import tempfile
@@ -144,6 +159,21 @@ runCase('phone_390', 390, 844, async (d, w, h) => {
     await wait(120);
     var sec = d.querySelector('.view-' + v);
     res.views[v] = { mainW: rect(d.getElementById('main')).w, viewW: rect(sec).w, viewH: rect(sec).h, docSw: d.documentElement.scrollWidth };
+    if (v === 'review') {
+      var rvBar = d.getElementById('rvGoogleListener');
+      var rvWiki = d.getElementById('btnListenerWiki');
+      var rvCtls = rvBar ? rvBar.querySelector('.rv-listener-ctls') : null;
+      var rvBarRect = rect(rvBar), rvWikiRect = rect(rvWiki), rvCtlsRect = rect(rvCtls);
+      res.review = {
+        hasBar: !!rvBar,
+        sw: rvBar ? rvBar.scrollWidth : 0,
+        cw: rvBar ? rvBar.clientWidth : 0,
+        flexWrap: rvBar ? getComputedStyle(rvBar).flexWrap : '',
+        ctlsMarginLeft: rvCtls ? getComputedStyle(rvCtls).marginLeft : '',
+        wikiClipped: !!(rvBarRect && rvWikiRect && (rvWikiRect.r > rvBarRect.r + 0.5 || rvWikiRect.x < rvBarRect.x - 0.5)),
+        ctlsClipped: !!(rvBarRect && rvCtlsRect && rvCtlsRect.r > rvBarRect.r + 0.5),
+      };
+    }
     if (v === 'dj') {
       var df = d.querySelector('#viewDj .dj-faders-row'), db = d.querySelector('#viewDj .dj-bar');
       res.dj = { viewSw: sec.scrollWidth, viewCw: sec.clientWidth, dfSw: df.scrollWidth, dfCw: df.clientWidth, dbSw: db.scrollWidth, dbCw: db.clientWidth };
@@ -157,6 +187,13 @@ runCase('phone_390', 390, 844, async (d, w, h) => {
 });
 
 runCase('tablet_1024', 1024, 700, async (d, w, h) => {
+  var rv1024 = null;
+  d.querySelector('#viewTabs [data-view="review"]').click();
+  await wait(120);
+  var rvBar1024 = d.getElementById('rvGoogleListener');
+  if (rvBar1024) {
+    rv1024 = { sw: rvBar1024.scrollWidth, cw: rvBar1024.clientWidth, flexWrap: getComputedStyle(rvBar1024).flexWrap };
+  }
   d.querySelector('#viewTabs [data-view="dj"]').click();
   await wait(150);
   var df = d.querySelector('#viewDj .dj-faders-row');
@@ -175,7 +212,7 @@ runCase('tablet_1024', 1024, 700, async (d, w, h) => {
     await wait(40);
     popB = rect(pop).b;
   }
-  return { dfSw: df.scrollWidth, dfCw: df.clientWidth, djClipped, popB, vh: h };
+  return { dfSw: df.scrollWidth, dfCw: df.clientWidth, djClipped, popB, vh: h, rv: rv1024 };
 });
 
 runCase('desktop_1440', 1440, 900, async (d, w, h) => {
@@ -197,7 +234,11 @@ runCase('desktop_1440', 1440, 900, async (d, w, h) => {
     await wait(40);
     popB = rect(pop).b;
   }
-  return { noticeOv, popB, vh: h };
+  d.querySelector('#viewTabs [data-view="review"]').click();
+  await wait(120);
+  var rvBar1440 = d.getElementById('rvGoogleListener');
+  var rv1440 = rvBar1440 ? { sw: rvBar1440.scrollWidth, cw: rvBar1440.clientWidth, flexWrap: getComputedStyle(rvBar1440).flexWrap } : null;
+  return { noticeOv, popB, vh: h, rv: rv1440 };
 });
 </script></body>""" % json.dumps(src)
         with tempfile.TemporaryDirectory() as t:
@@ -224,18 +265,29 @@ runCase('desktop_1440', 1440, 900, async (d, w, h) => {
             self.assertGreaterEqual(metrics["viewW"], 380, f"390px view-{v} collapsed")
             self.assertGreater(metrics["viewH"], 100, f"390px view-{v} zero height")
             self.assertLessEqual(metrics["docSw"], 390, f"390px page horizontal overflow in {v}")
+        self.assertTrue(ph["review"]["hasBar"], "390px #rvGoogleListener missing in Review view")
+        self.assertEqual(ph["review"]["flexWrap"], "wrap", "390px #rvGoogleListener did not wrap")
+        self.assertLessEqual(ph["review"]["sw"], ph["review"]["cw"] + 1, "390px #rvGoogleListener horizontal overflow")
+        self.assertFalse(ph["review"]["wikiClipped"], "390px #btnListenerWiki clipped outside #rvGoogleListener")
+        self.assertFalse(ph["review"]["ctlsClipped"], "390px .rv-listener-ctls clipped outside #rvGoogleListener")
         self.assertLessEqual(ph["dj"]["viewSw"], ph["dj"]["viewCw"] + 1, "390px #viewDj horizontal overflow")
         self.assertLessEqual(ph["dj"]["dbSw"], ph["dj"]["dbCw"] + 1, "390px .dj-bar horizontal overflow")
         self.assertLessEqual(ph["dj"]["dfSw"], ph["dj"]["dfCw"] + 1, "390px .dj-faders-row horizontal overflow")
         self.assertEqual(ph["help"]["cols"], 1, "390px Help modal did not stack to 1 column")
         self.assertLessEqual(ph["help"]["sw"], ph["help"]["cw"] + 1, "390px Help modal overflowed")
         tb = out["tablet_1024"]
+        self.assertIsNotNone(tb["rv"], "1024px #rvGoogleListener missing")
+        self.assertEqual(tb["rv"]["flexWrap"], "nowrap", "1024px #rvGoogleListener should stay single-row")
+        self.assertLessEqual(tb["rv"]["sw"], tb["rv"]["cw"] + 1, "1024px #rvGoogleListener overflowed")
         self.assertLessEqual(tb["dfSw"], tb["dfCw"] + 1, "1024px .dj-faders-row overflowed")
         self.assertEqual(tb["djClipped"], [], "1024px DJ buttons clipped")
         self.assertLessEqual(tb["popB"], tb["vh"] - 8, "1024px .connect-pop crowded viewport bottom")
         dt = out["desktop_1440"]
         self.assertFalse(dt["noticeOv"], "1440px #engineNotice overlapped Arrange toolbar")
         self.assertLessEqual(dt["popB"], dt["vh"] - 8, "1440px .connect-pop crowded viewport bottom")
+        self.assertIsNotNone(dt["rv"], "1440px #rvGoogleListener missing")
+        self.assertEqual(dt["rv"]["flexWrap"], "nowrap", "1440px #rvGoogleListener should stay single-row")
+        self.assertLessEqual(dt["rv"]["sw"], dt["rv"]["cw"] + 1, "1440px #rvGoogleListener overflowed")
 
 
 if __name__ == "__main__":
