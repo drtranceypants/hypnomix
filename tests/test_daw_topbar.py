@@ -86,7 +86,12 @@ class TopBarLoudness(unittest.TestCase):
     def test_no_width_rule_touches_the_loudness_readouts(self):
         for css_file in sorted((ROOT / "css").glob("*.css")):
             for block in media_blocks(css_file.read_text(encoding="utf-8")):
-                self.assertNotRegex(block, r"loud", f"{css_file.name}: a width rule for the loudness readout")
+                # the phone layout may let the loudness group wrap (1.0.4's status bar); no width rule may
+                # size the readouts themselves, or the numbers jump about at a breakpoint
+                for sel, body in re.findall(r"([^{}]*loud[^{}]*)\{([^}]*)\}", block):
+                    self.assertNotRegex(body, r"(?:^|[;\s])(?:min-|max-)?width\s*:|font-size\s*:",
+                                        f"{css_file.name}: a width rule for the loudness readout ({sel.strip()})")
+                    self.assertNotRegex(sel, r"#loud|\.num", f"{css_file.name}: a width rule for a loudness number ({sel.strip()})")
 
     def test_loudness_slots_and_status_order_stay_pinned(self):
         app = read("css/app.css")

@@ -16,6 +16,9 @@ STORE_OSS_ALIASES = {
     "mt_power_drumkit": "drskit",
     "ample_bass_p_lite": "black-and-blue-basses",
     "ample_guitar_m_lite": "vcsl",
+    # dropped from the store in its 1.0.4 clean-up (store rules): the store's open equivalents
+    "decent_sampler": "sfizz",
+    "avl_drumkits": "drumgizmo",
 }
 
 

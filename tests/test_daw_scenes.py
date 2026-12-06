@@ -3,7 +3,7 @@
 Every clip of a scene must have the exact same sample length (round(bars * 4 * 60 / tempo * sr)) and start at the
 same arrangement beat, silent tracks are left out of a scene, repeated sections collapse into one scene, and the
 arrangement order points every section of the song back at its scene. A fake project (tracks + render) stands in
-for an Ardour session, so no engine and no real audio are needed.
+for a HypnoMix Studio session, so no engine and no real audio are needed.
 """
 import json
 import math
@@ -343,7 +343,7 @@ class VariantAndTailTest(unittest.TestCase):
 
 
 class StereoTest(unittest.TestCase):
-    """A stereo Ardour region (one mono file per channel) slices to a 2-channel WAV that keeps L and R apart."""
+    """A stereo Studio region (one mono file per channel) slices to a 2-channel WAV that keeps L and R apart."""
 
     def test_stereo_region_renders_two_channels(self):
         import soundfile as sf

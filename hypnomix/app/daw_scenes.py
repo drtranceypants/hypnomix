@@ -810,7 +810,7 @@ def detect_unique_scenes(
 
 
 def render_track_channels(proj, t, sr: int, length_s: float, warn: list) -> np.ndarray:
-    """A track's regions as heard, float32: (n,) for mono regions, (n, 2) when its regions are stereo (an Ardour
+    """A track's regions as heard, float32: (n,) for mono regions, (n, 2) when its regions are stereo (a Studio
     stereo region plays one mono file per channel: source-0 = left, source-1 = right), so the slice keeps width."""
     import copy
     import types

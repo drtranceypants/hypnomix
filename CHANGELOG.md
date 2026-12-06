@@ -5,7 +5,7 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## [1.1.0] - 2026-12-05
 
-HypnoMix Studio gets engine 0.5.0: new record formats, MIDI controller lanes, live warping, Simpler and Sampler, and stems as FLAC or MP3. Auto Scenes, the Create tools and a DJ tab in the Session view are new. A QA pass fixed 49 bugs.
+HypnoMix Studio gets engine 0.5.0: new record formats, MIDI controller lanes, live warping, Simpler and Sampler, and stems as FLAC or MP3. Auto Scenes, the Workshop and a DJ tab in the Session view are new. A QA pass fixed 49 bugs.
 
 ### Added
 
@@ -16,7 +16,8 @@ HypnoMix Studio gets engine 0.5.0: new record formats, MIDI controller lanes, li
 - Stems export as FLAC or MP3, as well as WAV.
 - Switch the audio device while the engine runs, when the engine supports it. No restart needed.
 - Auto Scenes. Studio finds the song's sections and slices them into Session scenes you can launch.
-- The Create tools: 18 commands and a Create tab that make new parts, textures and spaces from your own song, by rule.
+- The Workshop: tools and a Workshop tab that make new parts, textures and spaces from your own song, by rule. Its Sampler card plays a kept part (or a .mid file) on a sound made from a short recording.
+- Studio's generative view is now called Compose (✦ Compose, ⌘7).
 - A DJ Mode tab under the Session view's clip grid.
 - A fill timeline for HypnoMix Turnaround.
 - `colour` works on HypnoMix Studio sessions. `colour double` adds an instrument doubling a line in Live sets.

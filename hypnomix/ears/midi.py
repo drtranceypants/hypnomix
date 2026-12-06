@@ -77,7 +77,7 @@ def transcribe_array(y, sr, bpm=120, onset=0.5, frame=0.3, min_ms=80, fmin=None,
     """Transcribe a mono numpy audio array to notes: returns sorted [(start_s, end_s, pitch, amp, ...)]."""
     import tempfile
     import soundfile as sf
-    with tempfile.TemporaryDirectory() as td:
+    with tempfile.TemporaryDirectory(prefix="hypnomix-midi-") as td:
         wav = Path(td) / "part.wav"
         sf.write(str(wav), np.asarray(y, dtype=np.float32), int(sr))
         _, notes = transcribe(wav, bpm=bpm, onset=onset, frame=frame, min_ms=min_ms, fmin=fmin, fmax=fmax)
