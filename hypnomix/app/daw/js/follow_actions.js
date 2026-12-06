@@ -18,6 +18,7 @@
   let internalSceneChain = false;
   let launchSceneHooked = false;
   let sawSceneLaunchEvent = false;
+  let handledByWrapper = null;
 
   function persistFollowState() {
     const sfCopy = S.session && S.session.sceneFollowActions ? Object.assign({}, S.session.sceneFollowActions) : {};
@@ -515,7 +516,14 @@
     const wrapped = function (n) {
       sawSceneLaunchEvent = false;
       const r = prev.apply(this, arguments);
-      if (!internalSceneChain && !sawSceneLaunchEvent) L.onSceneLaunched(n);
+      if (!internalSceneChain && !sawSceneLaunchEvent) {
+        L.onSceneLaunched(n);
+        /* clips.js's mountSession wrapper sits OUTSIDE this one and emits 'scene-launched' after we
+           return; mark this launch handled so the subscriber does not run it a second time. */
+        handledByWrapper = Number(n);
+        const clear = () => { handledByWrapper = null; };
+        if (typeof queueMicrotask === 'function') queueMicrotask(clear); else Promise.resolve().then(clear);
+      }
       return r;
     };
     wrapped._hxSceneFollowWrapped = true;
@@ -575,6 +583,7 @@
       const idx = typeof payload === 'number' ? payload : (payload && (payload.scene != null ? payload.scene : payload.idx));
       if (!Number.isFinite(Number(idx))) return;
       sawSceneLaunchEvent = true;
+      if (handledByWrapper === Number(idx)) { handledByWrapper = null; return; }
       if (!internalSceneChain) L.onSceneLaunched(Number(idx));
     });
     HX.on('session', () => { activeSceneFollow = null; if (L.closeSceneFollowPopover) L.closeSceneFollowPopover(); hydrateFollowState(); wrapLaunchScene(); });

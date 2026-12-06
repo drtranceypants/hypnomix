@@ -1221,7 +1221,12 @@ class TestFollowActionsAndSceneFollowFixes(unittest.TestCase):
             const L = window.HX.launch;
             /* Simulate clips.js wrapping HX.launchScene after follow_actions.js AND emitting 'live' */
             const origWrap = window.HX.launchScene;
-            const clipsWrap = function(n) {{ return origWrap.apply(this, arguments); }};
+            /* Like the real clips.js mountSession wrapper: emits 'scene-launched' AFTER the inner launch returns */
+            const clipsWrap = function(n) {{
+              const out = origWrap.apply(this, arguments);
+              window.HX.emit('scene-launched', {{ scene: Number(n), quantize: '1bar', viaFollow: false }});
+              return out;
+            }};
             clipsWrap._autoSwitchWrapped = true;
             window.HX.launchScene = clipsWrap;
             window.HX.emit('live');
