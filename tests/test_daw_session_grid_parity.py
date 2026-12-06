@@ -1737,17 +1737,20 @@ class TestRound3MultiSelectDragAndGridParity(unittest.TestCase):
   HX.mountSession();
   HX.renameScene(0, 'Chorus 128 BPM 3/4');
 
-  /* Direct API / keyboard 1-8 call to HX.launchScene(0) must apply tempo & meter once */
+  /* Direct API / keyboard 1-8 call to HX.launchScene(0) must apply tempo & meter once;
+     Select Next Scene on Launch defaults ON per Spec §3.4 so launching Scene 0 advances selection to Scene 1. */
   const defaultNext = HX.getSelectNextSceneOnLaunch();
   HX.launchScene(0);
-  const afterOff = {
+  const afterDefault = {
     bpmCalls: bpmCalls.slice(),
     meterCalls: meterCalls.slice(),
     launchCalls: launchCalls.slice(),
     selectedScene: HX.getSelectedScene(),
+    s1HasSel: viewSession.querySelector('[data-key="scene:1"]').classList.contains('sel'),
+    s1TabIndex: viewSession.querySelector('[data-key="scene:1"]').tabIndex,
   };
 
-  /* Scene context menu exposes Select Next Scene on Launch toggle */
+  /* Scene context menu exposes Select Next Scene on Launch toggle (initially checked: true) */
   const s0 = viewSession.querySelector('[data-key="scene:0"]');
   s0.dispatch('contextmenu', { clientX: 10, clientY: 10 });
   const toggleItem = (lastMenu || []).find((it) => it && it.label === 'Select Next Scene on Launch');
@@ -1755,11 +1758,12 @@ class TestRound3MultiSelectDragAndGridParity(unittest.TestCase):
   if (toggleItem) toggleItem.run();
   const enabledAfterToggle = HX.getSelectNextSceneOnLaunch();
 
-  /* Now launching Scene 0 advances selection to Scene 1; launching Scene 1 advances to Scene 2 */
+  /* With Select Next Scene OFF, launching Scene 0 keeps selection on Scene 0 */
   HX.launchScene(0);
-  const selAfter0 = HX.getSelectedScene();
-  const s1HasSel = viewSession.querySelector('[data-key="scene:1"]').classList.contains('sel');
-  const s1TabIndex = viewSession.querySelector('[data-key="scene:1"]').tabIndex;
+  const selWhenOff = HX.getSelectedScene();
+
+  /* Toggle back ON: launching Scene 1 advances to Scene 2 and Scene 3 clamps at 3 */
+  HX.setSelectNextSceneOnLaunch(true);
   HX.launchScene(1);
   const selAfter1 = HX.getSelectedScene();
   HX.launchScene(3);
@@ -1771,21 +1775,21 @@ class TestRound3MultiSelectDragAndGridParity(unittest.TestCase):
   const clickMeterCount = meterCalls.length;
 
   console.log(JSON.stringify({
-    defaultNext, afterOff, menuCheckedBefore, enabledAfterToggle,
-    selAfter0, s1HasSel, s1TabIndex, selAfter1, selAfterLast, clickBpmCount, clickMeterCount,
+    defaultNext, afterDefault, menuCheckedBefore, enabledAfterToggle,
+    selWhenOff, selAfter1, selAfterLast, clickBpmCount, clickMeterCount,
   }));
 })();
 """)
-        self.assertFalse(out["defaultNext"])
-        self.assertEqual(out["afterOff"]["bpmCalls"], [128])
-        self.assertEqual(out["afterOff"]["meterCalls"], ["3/4"])
-        self.assertEqual(out["afterOff"]["launchCalls"], [0])
-        self.assertIsNone(out["afterOff"]["selectedScene"])
-        self.assertFalse(out["menuCheckedBefore"])
-        self.assertTrue(out["enabledAfterToggle"])
-        self.assertEqual(out["selAfter0"], 1)
-        self.assertTrue(out["s1HasSel"])
-        self.assertEqual(out["s1TabIndex"], 0)
+        self.assertTrue(out["defaultNext"])
+        self.assertEqual(out["afterDefault"]["bpmCalls"], [128])
+        self.assertEqual(out["afterDefault"]["meterCalls"], ["3/4"])
+        self.assertEqual(out["afterDefault"]["launchCalls"], [0])
+        self.assertEqual(out["afterDefault"]["selectedScene"], 1)
+        self.assertTrue(out["afterDefault"]["s1HasSel"])
+        self.assertEqual(out["afterDefault"]["s1TabIndex"], 0)
+        self.assertTrue(out["menuCheckedBefore"])
+        self.assertFalse(out["enabledAfterToggle"])
+        self.assertEqual(out["selWhenOff"], 0)
         self.assertEqual(out["selAfter1"], 2)
         self.assertEqual(out["selAfterLast"], 3)
         self.assertEqual(out["clickBpmCount"], 1, "Scene click must apply BPM header once via unified HX.launchScene")
@@ -2182,6 +2186,91 @@ class TestRound4MergedReviewFixes(unittest.TestCase):
         self.assertEqual(out["innerFocusableBtns"], 0, "No button inside a .cell-k gridcell may have tabIndex >= 0")
         self.assertEqual(out["faTabIndex"], -1)
         self.assertEqual(out["recTabIndex"], -1)
+
+
+    def test_r2_7_select_next_scene_defaults_on_and_stays_synced_with_launch_selected_scene(self):
+        """R2-7 / M-11 (PARTIAL -> FIXED): Select Next Scene on Launch defaults ON and stays synced with HX.launch.setSelectedScene."""
+        out = run_node(self, BASE_DOM + r"""
+(async () => {
+  const prefStore = {};
+  HX.prefs = { get: (k, d) => (k in prefStore ? prefStore[k] : d), set: (k, v) => { prefStore[k] = v; } };
+  let launchSel = 0;
+  HX.launch = {
+    getGlobalQuantize: () => '1bar',
+    getSelectedScene: () => launchSel,
+    setSelectedScene: (idx) => {
+      launchSel = Math.max(0, Math.min(3, Math.floor(Number(idx) || 0)));
+      HX.S.ui.selectedScene = launchSel;
+      HX.emit('selected-scene', launchSel);
+      return launchSel;
+    },
+  };
+  /* Simulate follow_actions.js listening to 'scene-launched' and calling setSelectedScene(scene) */
+  HX.on('scene-launched', (ev) => { HX.launch.setSelectedScene(ev.scene); });
+  HX.launchScene = () => {};
+  HX.S.ui.view = 'session';
+  HX.S.session = {
+    name: 'SelSync', tempo: 120, sampleRate: 48000, returns: [],
+    master: { id: 'm', name: 'Master', color: '#888', faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    tracks: [
+      { id: 't1', name: 'Drums', color: '#f59e0b', kind: 'audio', clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    ],
+  };
+  const cueTracks = {
+    t1: { trackId: 't1', playingSlot: -1, slots: { 0: { slot: 0, name: 'Loop A', state: 'stopped', empty: false } } },
+  };
+  HX.cues = {
+    available: () => true,
+    rows: 4,
+    columns: () => HX.S.session.tracks,
+    tracks: cueTracks,
+    slot: (tid, n) => (cueTracks[tid] && cueTracks[tid].slots && cueTracks[tid].slots[n]) || null,
+    kick: () => {},
+  };
+  HX.mountSession();
+
+  const defaultOn = HX.getSelectNextSceneOnLaunch();
+  /* Launching Scene 0 with default ON must advance BOTH clips.js and HX.launch to Scene 1 */
+  HX.launchScene(0);
+  const afterLaunch0 = {
+    gridSel: HX.getSelectedScene(),
+    launchSel: HX.launch.getSelectedScene(),
+    uiSel: HX.S.ui.selectedScene,
+    domSelKeys: viewSession.querySelectorAll('.scene').filter((s) => s.classList.contains('sel')).map((s) => s.dataset.key),
+  };
+
+  /* External Scene Down via session_record.js emits 'selected-scene' -> clips.js must follow */
+  HX.launch.setSelectedScene(2);
+  const afterExt2 = {
+    gridSel: HX.getSelectedScene(),
+    launchSel: HX.launch.getSelectedScene(),
+    domSelKeys: viewSession.querySelectorAll('.scene').filter((s) => s.classList.contains('sel')).map((s) => s.dataset.key),
+  };
+
+  /* Turning Select Next Scene OFF keeps both synced on launched scene 0 */
+  HX.setSelectNextSceneOnLaunch(false);
+  HX.launchScene(0);
+  const afterOff0 = {
+    prefVal: HX.getSelectNextSceneOnLaunch(),
+    gridSel: HX.getSelectedScene(),
+    launchSel: HX.launch.getSelectedScene(),
+    domSelKeys: viewSession.querySelectorAll('.scene').filter((s) => s.classList.contains('sel')).map((s) => s.dataset.key),
+  };
+
+  console.log(JSON.stringify({ defaultOn, afterLaunch0, afterExt2, afterOff0 }));
+})();
+""")
+        self.assertTrue(out["defaultOn"], "Spec §3.4: Select Next Scene on Launch must default ON")
+        self.assertEqual(out["afterLaunch0"]["gridSel"], 1)
+        self.assertEqual(out["afterLaunch0"]["launchSel"], 1, "clips.js and session_record.js must agree on selected scene 1")
+        self.assertEqual(out["afterLaunch0"]["uiSel"], 1)
+        self.assertEqual(out["afterLaunch0"]["domSelKeys"], ["scene:1"])
+        self.assertEqual(out["afterExt2"]["gridSel"], 2)
+        self.assertEqual(out["afterExt2"]["domSelKeys"], ["scene:2"])
+        self.assertFalse(out["afterOff0"]["prefVal"])
+        self.assertEqual(out["afterOff0"]["gridSel"], 0)
+        self.assertEqual(out["afterOff0"]["launchSel"], 0)
+        self.assertEqual(out["afterOff0"]["domSelKeys"], ["scene:0"])
 
 
 if __name__ == "__main__":

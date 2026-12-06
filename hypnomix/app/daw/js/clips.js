@@ -221,18 +221,20 @@
       const v = HX.settings.get('record_warp_launch', 'select_next_scene_on_launch', undefined);
       if (typeof v === 'boolean') return v;
     }
-    return !!(HX.prefs && typeof HX.prefs.get === 'function' && HX.prefs.get('selectNextSceneOnLaunch', false));
+    if (HX.prefs && typeof HX.prefs.get === 'function') {
+      const p = HX.prefs.get('selectNextSceneOnLaunch', undefined);
+      if (typeof p === 'boolean') return p;
+    }
+    return true;
   };
   HX.getSelectNextSceneOnLaunch = selectNextSceneOnLaunch;
   HX.setSelectNextSceneOnLaunch = function (on) {
     const v = !!on;
     if (HX.prefs && typeof HX.prefs.set === 'function') HX.prefs.set('selectNextSceneOnLaunch', v);
-    if (HX.settings && typeof HX.settings.set === 'function') {
-      try { HX.settings.set('record_warp_launch', 'select_next_scene_on_launch', v); } catch (_) {}
-    }
     return v;
   };
-  let selectedSceneIdx = null;
+  let selectedSceneIdx = (S.ui && Number.isInteger(S.ui.selectedScene)) ? S.ui.selectedScene : 0;
+  let syncingSelectedScene = false;
   function sceneNameForIndex(n) {
     const idx = Number(n);
     if (!Number.isInteger(idx) || idx < 0) return '';
@@ -248,11 +250,12 @@
     if (!maxR) return null;
     const next = Math.max(0, Math.min(maxR - 1, Number(idx) || 0));
     selectedSceneIdx = next;
+    if (S.ui) S.ui.selectedScene = next;
     Object.keys(sceneEls).forEach((k) => {
       if (sceneEls[k]) sceneEls[k].classList.toggle('sel', Number(k) === next);
     });
     const key = 'scene:' + next;
-    if (navEls[key]) {
+    if (!(opts && opts.fromEvent) && navEls[key]) {
       const hadGridFocus = !!(grid && typeof document !== 'undefined' && document.activeElement && grid.contains(document.activeElement));
       focusKey = key;
       rove();
@@ -260,10 +263,24 @@
         try { navEls[key].focus({ preventScroll: true }); } catch (_) {}
       }
     }
+    if (!syncingSelectedScene && !(opts && opts.fromEvent) && HX.launch && typeof HX.launch.setSelectedScene === 'function') {
+      const curL = typeof HX.launch.getSelectedScene === 'function' ? HX.launch.getSelectedScene() : null;
+      if (curL !== next) {
+        syncingSelectedScene = true;
+        try { HX.launch.setSelectedScene(next); } finally { syncingSelectedScene = false; }
+      }
+    }
     return next;
   }
   HX.getSelectedScene = () => selectedSceneIdx;
   HX.selectSceneRow = selectSceneRow;
+  if (HX.on) {
+    HX.on('selected-scene', (idx) => {
+      if (syncingSelectedScene) return;
+      if (!Number.isFinite(Number(idx))) return;
+      selectSceneRow(Number(idx), { fromEvent: true });
+    });
+  }
   const makeBatch = (parent) => (typeof document !== 'undefined' && typeof document.createDocumentFragment === 'function' && typeof Node !== 'undefined' ? document.createDocumentFragment() : parent);
   const flushBatch = (parent, batch) => { if (batch && batch !== parent) parent.append(batch); };
 
@@ -2846,9 +2863,10 @@
             const viaFollow = Boolean((opts && opts.viaFollow) || (HX.autoSwitch && HX.autoSwitch._internal));
             if (HX.emit) HX.emit('scene-launched', { scene: sceneIdx, quantize, viaFollow });
             if (HX.autoSwitch) HX.autoSwitch.onLaunch(sceneIdx);
-            if (selectNextSceneOnLaunch() && !viaFollow) {
-              const maxR = totalSceneRows();
-              if (maxR > 0) selectSceneRow(Math.min(sceneIdx + 1, maxR - 1));
+            const maxR = totalSceneRows();
+            if (maxR > 0) {
+              if (selectNextSceneOnLaunch() && !viaFollow) selectSceneRow(Math.min(sceneIdx + 1, maxR - 1));
+              else selectSceneRow(sceneIdx);
             }
           } else if (HX.autoSwitch) {
             HX.autoSwitch.stop();
