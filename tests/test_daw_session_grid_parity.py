@@ -2129,5 +2129,60 @@ class TestRound4MergedReviewFixes(unittest.TestCase):
         self.assertRegex(m_scn.group(1), r"(?:^|;)\s*color:\s*var\(--sg-play\)", ".scene.playing .tri must set color: var(--sg-play) for currentColor stripes")
 
 
+    def test_r2_6_grid_keeps_single_tab_stop_when_child_buttons_injected_into_scene_cells(self):
+        """R2-6 (PARTIAL -> FIXED): Dynamically injected buttons inside .scene / .slot gridcells must stay tabIndex=-1 so the grid keeps a single Tab stop."""
+        out = run_node(self, BASE_DOM + r"""
+(async () => {
+  HX.S.ui.view = 'session';
+  HX.S.session = {
+    name: 'RoveGuard', tempo: 120, sampleRate: 48000, returns: [],
+    master: { id: 'm', name: 'Master', color: '#888', faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    tracks: [
+      { id: 't1', name: 'Drums', color: '#f59e0b', kind: 'audio', arm: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    ],
+  };
+  const cueTracks = {
+    t1: { trackId: 't1', playingSlot: -1, slots: { 0: { slot: 0, name: 'Loop A', state: 'stopped', empty: false } } },
+  };
+  HX.cues = {
+    available: () => true,
+    rows: 2,
+    columns: () => HX.S.session.tracks,
+    tracks: cueTracks,
+    slot: (tid, n) => (cueTracks[tid] && cueTracks[tid].slots && cueTracks[tid].slots[n]) || null,
+    kick: () => {},
+  };
+  HX.mountSession();
+  const grid = viewSession.querySelector('.sg-grid');
+  /* Simulate launch_ui.js injecting focusable .scene-fa-btn (tabIndex 0) into .scene and .cue-rec-btn into .slot.empty */
+  const s0 = grid.querySelector('[data-key="scene:0"]');
+  const faBtn = document.createElement('button');
+  faBtn.classList.add('scene-fa-btn');
+  faBtn.tabIndex = 0;
+  s0.append(faBtn);
+  const e1 = grid.querySelector('[data-key="t1:1"]');
+  const recBtn = document.createElement('button');
+  recBtn.classList.add('cue-rec-btn');
+  recBtn.tabIndex = 0;
+  e1.append(recBtn);
+
+  HX.emit('cues');
+
+  const cellTabStops = grid.querySelectorAll('.cell-k').filter((el) => el.tabIndex === 0).map((el) => el.dataset.key);
+  const innerFocusableBtns = grid.querySelectorAll('.cell-k').reduce((acc, el) => acc + el.querySelectorAll('button').filter((b) => b.tabIndex >= 0).length, 0);
+  console.log(JSON.stringify({
+    cellTabStops,
+    innerFocusableBtns,
+    faTabIndex: faBtn.tabIndex,
+    recTabIndex: recBtn.tabIndex,
+  }));
+})();
+""")
+        self.assertEqual(out["cellTabStops"], ["t1:0"], "Grid body must keep exactly one roving Tab stop")
+        self.assertEqual(out["innerFocusableBtns"], 0, "No button inside a .cell-k gridcell may have tabIndex >= 0")
+        self.assertEqual(out["faTabIndex"], -1)
+        self.assertEqual(out["recTabIndex"], -1)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1854,6 +1854,24 @@
     grid.setAttribute('aria-label', 'Clip slots: arrow keys move, Enter or Space launches, Delete clears');
     grid.addEventListener('keydown', slotKey);
     grid.addEventListener('focusin', (e) => { const el = e.target.closest && e.target.closest('.cell-k'); if (el && el.dataset.key) { focusKey = el.dataset.key; rove(); } });
+    if (typeof MutationObserver === 'function') {
+      try {
+        const gridBtnObs = new MutationObserver((muts) => {
+          for (let i = 0; i < muts.length; i++) {
+            const added = muts[i].addedNodes;
+            if (!added || !added.length) continue;
+            for (let j = 0; j < added.length; j++) {
+              const nd = added[j];
+              if (!nd || !nd.parentNode) continue;
+              if (String(nd.tagName || '').toUpperCase() === 'BUTTON' && nd.parentNode.classList && nd.parentNode.classList.contains('cell-k')) {
+                if (nd.tabIndex !== -1) { nd.tabIndex = -1; if (nd.setAttribute) nd.setAttribute('tabindex', '-1'); }
+              }
+            }
+          }
+        });
+        gridBtnObs.observe(grid, { childList: true, subtree: true });
+      } catch (_) {}
+    }
     qbarEl = HX.launch && HX.launch.mountGlobalBar ? HX.launch.mountGlobalBar() : null;
     const MIN_SES_COL_W = 64;
     const savedColW = HX.prefs ? HX.prefs.get('sesColW', null) : null;
@@ -3901,11 +3919,29 @@
     el.tabIndex = -1;
     (cells[row] || (cells[row] = []))[col] = el;
   }
+  /* Keep inner helper buttons (launch triangle, clear x, scene-fa-btn, cue-rec-btn) out of Tab order
+     so the grid body preserves strictly one roving Tab stop (R2-6). */
+  function keepInnerButtonsOutOfTabOrder(cellEl) {
+    if (!cellEl) return;
+    const kids = cellEl.children || cellEl.kids;
+    if (!kids) return;
+    for (let i = 0; i < kids.length; i++) {
+      const ch = kids[i];
+      if (!ch) continue;
+      if (String(ch.tagName || ch.tag || '').toUpperCase() === 'BUTTON' && ch.tabIndex !== -1) {
+        ch.tabIndex = -1;
+        if (ch.setAttribute) ch.setAttribute('tabindex', '-1');
+      }
+    }
+  }
   /* one slot holds the Tab stop: the one last focused, else the first */
   function rove() {
     let keep = focusKey && navEls[focusKey];
     if (!keep) { keep = cells[0] && cells[0][0]; focusKey = keep ? keep.dataset.key : null; }
-    for (const k in navEls) navEls[k].tabIndex = navEls[k] === keep ? 0 : -1;
+    for (const k in navEls) {
+      navEls[k].tabIndex = navEls[k] === keep ? 0 : -1;
+      keepInnerButtonsOutOfTabOrder(navEls[k]);
+    }
   }
   /* a region chip picked by keyboard (or a click): Enter on a slot puts it there, the same call as a drop */
   function setPick(p) {
@@ -4263,6 +4299,7 @@
     for (const si in sceneEls) {
       sceneEls[si].classList.toggle('playing', !!(scenePlayCounts[si] > 0));
       sceneEls[si].classList.toggle('queued', !!(sceneQueuedCounts[si] > 0));
+      keepInnerButtonsOutOfTabOrder(sceneEls[si]);
     }
   }
 
@@ -4291,6 +4328,7 @@
       m.el.classList.toggle('stopping', stopping);
       m.el.classList.toggle('recording', recording);
       m.el.classList.toggle('sel', S.ui.clipId === 'cue:' + k || selectedSlots.has(k));
+      keepInnerButtonsOutOfTabOrder(m.el);
       if (playing) {
         liveKeys.add(k);
         const pMeta = slotStaticMeta(m.tid, m.row, s);
@@ -4459,6 +4497,7 @@
     for (const rn in sceneEls) {
       sceneEls[rn].classList.toggle('playing', !!(scenePlayCounts[rn] > 0));
       sceneEls[rn].classList.toggle('queued', !!(sceneQueuedCounts[rn] > 0));
+      keepInnerButtonsOutOfTabOrder(sceneEls[rn]);
     }
   }
 
