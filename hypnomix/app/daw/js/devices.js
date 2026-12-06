@@ -1347,6 +1347,7 @@
 
     const saveWinPresetBtn = h('button.btn', {
       type: 'button',
+      'data-win-preset-btn': '1',
       title: 'Save current settings as a custom-titled preset for ' + d.name,
       onclick: (e) => {
         e.stopPropagation();
@@ -1593,6 +1594,25 @@
     return Array.isArray(d.params) && d.params.some((p) => p && /sidechain/i.test(p.n || ''));
   }
 
+  function hasAudioOutputTrack(x) {
+    if (!x) return false;
+    if (x.hasAudio === false || x.audioOutputs === 0 || x.nAudioOut === 0) return false;
+    if (x.kind === 'midi') {
+      if (x.hasAudio === true || (typeof x.audioOutputs === 'number' && x.audioOutputs > 0) || (typeof x.nAudioOut === 'number' && x.nAudioOut > 0)) {
+        return true;
+      }
+      const devs = Array.isArray(x.devices) ? x.devices : [];
+      const hasInst = devs.some((dev) => {
+        if (!dev || dev.on === false) return false;
+        if (dev.isInstrument || deviceCategory(dev) === 'inst') return true;
+        const meta = pluginCatalogMeta(dev);
+        return !!(meta && meta.isInstrument);
+      });
+      if (!hasInst) return false;
+    }
+    return true;
+  }
+
   function sidechainCandidates(t) {
     const own = HX.groups && typeof HX.groups.ofMember === 'function' ? HX.groups.ofMember(t) : null;
     const raw = (S && S.session && Array.isArray(S.session.tracks) && S.session.tracks.length)
@@ -1607,6 +1627,7 @@
       if (String(x.id) === String(t.id) || x.isMaster) return;
       if (own && String(own.busId) === String(x.id)) return;
       if (t.real && d_isLiveSession() && !x.real) return;
+      if (!hasAudioOutputTrack(x)) return;
       out.push(x);
     });
     return out;
@@ -1614,6 +1635,118 @@
 
   function d_isLiveSession() {
     return !!(HX.mcp && HX.mcp.connected);
+  }
+
+  function findScSwitchParamIndex(d) {
+    if (!d || !Array.isArray(d.params)) return -1;
+    return d.params.findIndex((p) => p && /^sidechain(\s+(enable|active|on|listen|key))?$/i.test(String(p.n || '').trim()) && p.min === 0 && p.max === 1);
+  }
+
+  function syncScSwitchOnDevice(d, di, nextVal) {
+    const scPi = findScSwitchParamIndex(d);
+    if (scPi < 0) return;
+    d.params[scPi].v = nextVal ? 1 : 0;
+    knobRefs.filter((k) => k.di === di && k.pi === scPi).forEach((k) => k.sync());
+  }
+
+  function syncDeviceSidechainRow(di, d) {
+    const el = findDeviceCard(di);
+    const row = el && el.querySelector ? el.querySelector('.dev-sc-row') : null;
+    if (row && typeof row._sync === 'function') row._sync();
+    else if (d && typeof d._scSync === 'function') d._scSync();
+  }
+
+  if (HX.opHandlers || typeof HX.commit === 'function' || typeof HX.edit === 'function') {
+    HX.opHandlers = HX.opHandlers || {};
+    HX.opHandlers.devSidechain = {
+      storeOwned: true,
+      get: (op) => {
+        const tr = HX.track && HX.track(op.trackId);
+        const dev = tr && Array.isArray(tr.devices) ? tr.devices[op.key] : null;
+        return (dev && dev.sidechainSourceId != null) ? String(dev.sidechainSourceId) : '';
+      },
+      apply: (op, v) => {
+        const tr = HX.track && HX.track(op.trackId);
+        const dev = tr && Array.isArray(tr.devices) ? tr.devices[op.key] : null;
+        if (!dev) return;
+        const nextId = v ? String(v) : '';
+        dev._scGen = (dev._scGen || 0) + 1;
+        dev.sidechainSourceId = nextId;
+        dev.sidechainOn = !!nextId;
+        if (nextId) {
+          dev._lastScSourceId = nextId;
+          const src = HX.track && HX.track(nextId);
+          if (src && src.name) dev._sidechainSourceName = src.name;
+        } else if (op && op.failed && op._prevLast !== undefined) {
+          dev._lastScSourceId = op._prevLast;
+          dev._sidechainSourceName = op._prevName;
+        }
+        syncScSwitchOnDevice(dev, op.key, nextId ? 1 : 0);
+        syncDeviceSidechainRow(op.key, dev);
+      },
+      send: async (op, value) => {
+        const tr = HX.track && HX.track(op.trackId);
+        const dev = tr && Array.isArray(tr.devices) ? tr.devices[op.key] : null;
+        const nextId = value ? String(value) : '';
+        const pIdx = op.pluginIndex != null ? op.pluginIndex : (dev && dev.index != null ? dev.index : op.key);
+        const liveOk = !!(HX.mcp && HX.mcp.connected && dev && dev.real && tr && !tr.isMaster && pIdx != null);
+        if (!liveOk) {
+          if (HX.log) {
+            HX.log('mock', 'plugin_set_sidechain ' + JSON.stringify({
+              track_id: String(op.trackId),
+              plugin_index: pIdx,
+              source_track_id: nextId || 'none',
+            }));
+          }
+          return { ok: true };
+        }
+        try {
+          const r = await HX.mcp.call('plugin_set_sidechain', {
+            track_id: String(op.trackId),
+            plugin_index: pIdx,
+            source_track_id: nextId || 'none',
+          });
+          if (r && r.sidechain && HX.sidechain && HX.sidechain.info) {
+            HX.sidechain.info.set(tr.id + '|' + pIdx, r.sidechain);
+          }
+          if (r && r.sidechain && r.sidechain.switch && dev) {
+            dev.sidechainOn = !!r.sidechain.switch.on;
+            syncDeviceSidechainRow(op.key, dev);
+          }
+          if (dev && dev.real && HX.loadDeviceParams && dev.loaded) {
+            HX.loadDeviceParams(tr, dev);
+          }
+          return r;
+        } catch (err) {
+          if (dev) {
+            dev._lastScSourceId = op._prevLast;
+            dev._sidechainSourceName = op._prevName;
+          }
+          if (dev && dev.real && HX.loadDeviceParams && dev.loaded) {
+            HX.loadDeviceParams(tr, dev);
+          }
+          const e = new Error('Sidechain routing failed: ' + ((err && err.message) || err));
+          e.plain = true;
+          e.cause = err;
+          throw e;
+        }
+      },
+    };
+  }
+  if (HX.describeOp) {
+    const describePrevSc = HX.describeOp;
+    HX.describeOp = function (op) {
+      if (op && op.param === 'devSidechain') {
+        const tr = HX.track && HX.track(op.trackId);
+        const dev = tr && Array.isArray(tr.devices) ? tr.devices[op.key] : null;
+        const pIdx = op.pluginIndex != null ? op.pluginIndex : (dev && dev.index != null ? dev.index : op.key);
+        return {
+          tool: 'plugin_set_sidechain',
+          args: { track_id: String(op.trackId), plugin_index: pIdx, source_track_id: op.after || 'none' },
+        };
+      }
+      return describePrevSc(op);
+    };
   }
 
   function buildSidechainBar(t, d, di) {
@@ -1662,32 +1795,79 @@
     }
 
     function syncScSwitchParam(nextVal) {
-      if (!Array.isArray(d.params)) return;
-      const scPi = d.params.findIndex((p) => p && /^sidechain(\s+(enable|active|on|listen|key))?$/i.test(String(p.n || '').trim()) && p.min === 0 && p.max === 1);
-      if (scPi < 0) return;
-      d.params[scPi].v = nextVal ? 1 : 0;
-      knobRefs.filter((k) => k.di === di && k.pi === scPi).forEach((k) => k.sync());
+      syncScSwitchOnDevice(d, di, nextVal);
     }
 
+    function syncBar() {
+      const cur = d.sidechainSourceId != null ? String(d.sidechainSourceId) : '';
+      const opts = sel.options ? Array.from(sel.options) : (sel.children || sel.kids || []);
+      if (cur && !opts.some((o) => o && String(o.value) === cur)) {
+        sel.append(h('option', { value: cur }, d._sidechainSourceName || cur));
+      }
+      sel.value = cur;
+      syncPill();
+    }
+    row._sync = syncBar;
+    d._scSync = syncBar;
+
     function applySource(val) {
+      const prevId = d.sidechainSourceId != null ? String(d.sidechainSourceId) : '';
+      const prevOn = !!d.sidechainOn;
+      const prevLast = d._lastScSourceId;
+      const prevName = d._sidechainSourceName;
       const nextId = val ? String(val) : '';
-      if (d.sidechainSourceId) d._lastScSourceId = String(d.sidechainSourceId);
+      if (nextId === prevId) return;
+
+      const srcTrack = nextId
+        ? (candidates.find((x) => String(x.id) === nextId) || (HX.track && HX.track(nextId)) || null)
+        : null;
+      const opts = sel.options ? Array.from(sel.options) : (sel.children || sel.kids || []);
+      const matchedOpt = opts.find((o) => o && String(o.value) === nextId);
+      const optText = (sel.options && sel.selectedIndex >= 0 && sel.options[sel.selectedIndex])
+        ? sel.options[sel.selectedIndex].textContent
+        : (matchedOpt ? matchedOpt.textContent : '');
+      const srcName = srcTrack ? srcTrack.name : (optText || nextId);
+      const msg = nextId
+        ? ('Sidechain of ' + d.name + ' fed by ' + srcName)
+        : ('Sidechain of ' + d.name + ' set to internal');
+
+      const liveOk = !!(HX.mcp && HX.mcp.connected && d.real && !t.isMaster && d.index != null);
+      const canOp = !!(HX.opHandlers && HX.opHandlers.devSidechain && (typeof HX.edit === 'function' || typeof HX.commit === 'function'));
+
+      if (canOp) {
+        if (nextId && srcName) d._sidechainSourceName = srcName;
+        const op = {
+          trackId: t.id,
+          param: 'devSidechain',
+          key: di,
+          before: prevId,
+          after: nextId,
+          _prevLast: prevLast,
+          _prevName: prevName,
+        };
+        if (d.real) op.pluginIndex = d.index;
+        const p = typeof HX.commit === 'function'
+          ? HX.commit(msg, [op])
+          : HX.edit(op, nextId, msg);
+        if (!liveOk) {
+          if (HX.toast) HX.toast(msg);
+        } else if (p && typeof p.then === 'function') {
+          p.then(() => {
+            if (!op.failed && HX.toast) HX.toast(msg);
+          });
+        }
+        return;
+      }
+
       if (nextId) d._lastScSourceId = nextId;
+      if (nextId && srcName) d._sidechainSourceName = srcName;
+      d._scGen = (d._scGen || 0) + 1;
       d.sidechainSourceId = nextId;
       d.sidechainOn = !!nextId;
       sel.value = nextId;
       syncPill();
       syncScSwitchParam(nextId ? 1 : 0);
 
-      const srcTrack = nextId
-        ? (candidates.find((x) => String(x.id) === nextId) || (HX.track && HX.track(nextId)) || null)
-        : null;
-      const srcName = srcTrack
-        ? srcTrack.name
-        : (sel.options && sel.selectedIndex >= 0 ? sel.options[sel.selectedIndex].textContent : nextId);
-      if (nextId && srcName) d._sidechainSourceName = srcName;
-
-      const liveOk = !!(HX.mcp && HX.mcp.connected && d.real && !t.isMaster && d.index != null);
       if (liveOk) {
         HX.mcp.call('plugin_set_sidechain', {
           track_id: String(t.id),
@@ -1697,21 +1877,32 @@
           if (r && r.sidechain && HX.sidechain && HX.sidechain.info) {
             HX.sidechain.info.set(t.id + '|' + d.index, r.sidechain);
           }
+          if (r && r.sidechain && r.sidechain.switch) {
+            d.sidechainOn = !!r.sidechain.switch.on;
+            syncPill();
+          }
           if (d.real && HX.loadDeviceParams && d.loaded) HX.loadDeviceParams(t, d);
+          if (HX.toast) HX.toast(msg);
         }).catch((err) => {
+          d.sidechainSourceId = prevId;
+          d.sidechainOn = prevOn;
+          d._lastScSourceId = prevLast;
+          d._sidechainSourceName = prevName;
+          sel.value = prevId;
+          syncPill();
+          syncScSwitchParam(prevId ? 1 : 0);
+          if (d.real && HX.loadDeviceParams && d.loaded) HX.loadDeviceParams(t, d);
           if (HX.toast) HX.toast('Sidechain routing failed: ' + ((err && err.message) || err));
         });
-      } else if (HX.log) {
-        HX.log('mock', 'plugin_set_sidechain ' + JSON.stringify({
-          track_id: String(t.id),
-          plugin_index: d.index != null ? d.index : di,
-          source_track_id: nextId || 'none',
-        }));
-      }
-      if (HX.toast) {
-        HX.toast(nextId
-          ? ('Sidechain of ' + d.name + ' fed by ' + srcName)
-          : ('Sidechain of ' + d.name + ' set to internal'));
+      } else {
+        if (HX.log) {
+          HX.log('mock', 'plugin_set_sidechain ' + JSON.stringify({
+            track_id: String(t.id),
+            plugin_index: d.index != null ? d.index : di,
+            source_track_id: nextId || 'none',
+          }));
+        }
+        if (HX.toast) HX.toast(msg);
       }
     }
 
@@ -1734,6 +1925,7 @@
     const canFetchLive = !!(HX.mcp && HX.mcp.connected && d.real && !t.isMaster && d.index != null && (!HX.mcp.has || HX.mcp.has('plugin_get_sidechain')));
     if (canFetchLive && !d._scLoaded && !d._scLoading) {
       d._scLoading = true;
+      const fetchGen = d._scGen || 0;
       HX.mcp.call('plugin_get_sidechain', {
         track_id: String(t.id),
         plugin_index: d.index,
@@ -1749,6 +1941,7 @@
           row.hidden = true;
           return;
         }
+        if ((d._scGen || 0) !== fetchGen) return;
         const src = sc && Array.isArray(sc.sources) && sc.sources[0] ? sc.sources[0] : null;
         const fetchedId = src && src.trackId != null ? String(src.trackId) : '';
         const fetchedName = src && src.name ? String(src.name) : '';
@@ -1756,7 +1949,8 @@
         if (fetchedId) {
           d._lastScSourceId = fetchedId;
           if (fetchedName) d._sidechainSourceName = fetchedName;
-          const exists = Array.from(sel.options || []).some((o) => o.value === fetchedId);
+          const opts = sel.options ? Array.from(sel.options) : (sel.children || sel.kids || []);
+          const exists = opts.some((o) => o && o.value === fetchedId);
           if (!exists) sel.append(h('option', { value: fetchedId }, fetchedName || fetchedId));
         }
         d.sidechainOn = !!(sc && sc.switch ? sc.switch.on : fetchedId);
@@ -1814,6 +2008,7 @@
     const savedCount = userPresetsFor(d).length;
     const pre = h('button.dev-pre', {
       type: 'button',
+      'data-preset-btn': String(di),
       'aria-label': 'Presets of ' + d.name,
       'data-info': d.name + ' · save custom-titled presets or load saved / factory presets' + (hasDef ? ' and default settings' : ''),
       onclick: (e) => { e.stopPropagation(); presetMenu(t, d, e.currentTarget); },
@@ -2304,14 +2499,121 @@
     reload: loadUserPresetsFromServer,
   };
 
+  function treeContains(rootEl, target) {
+    if (!rootEl || !target) return false;
+    if (rootEl === target) return true;
+    const list = rootEl.children && rootEl.children.length ? rootEl.children : (rootEl.kids || []);
+    for (let i = 0; i < list.length; i++) {
+      if (treeContains(list[i], target)) return true;
+    }
+    return false;
+  }
+
+  function rectIsUsable(r) {
+    return !!(r && (r.width > 0 || r.height > 0 || r.left > 0 || r.top > 0 || r.bottom > 0));
+  }
+
+  function readAnchorRect(el) {
+    if (!el || typeof el.getBoundingClientRect !== 'function') return null;
+    const r = el.getBoundingClientRect();
+    if (!rectIsUsable(r)) return null;
+    return {
+      left: r.left,
+      top: r.top,
+      bottom: r.bottom || (r.top + (r.height || 24)),
+      width: r.width || 0,
+      height: r.height || 0,
+    };
+  }
+
+  function isLivePresetElement(el) {
+    if (!el) return false;
+    if (el.isConnected === false) return false;
+    const isWinBtn = !!(el.getAttribute && el.getAttribute('data-win-preset-btn') === '1');
+    if (isWinBtn) {
+      return !!(openDeviceModal && openDeviceModal.el && openDeviceModal.el.isConnected !== false && treeContains(openDeviceModal.el, el));
+    }
+    if (chain) {
+      if (treeContains(chain, el)) return true;
+      if (el.classList && (el.classList.contains('dev-pre') || el.classList.contains('dev-t') || el.classList.contains('dev-presets-btn'))) {
+        return false;
+      }
+      if (el.getAttribute && el.getAttribute('data-preset-btn') != null) return false;
+    }
+    if (typeof document !== 'undefined' && document.body && typeof document.body.contains === 'function') {
+      return document.body.contains(el);
+    }
+    return true;
+  }
+
+  function resolvePresetAnchor(t, d, anchor) {
+    if (isLivePresetElement(anchor)) return anchor;
+    const wantModal = !!(anchor && ((anchor.getAttribute && anchor.getAttribute('data-win-preset-btn') === '1') || (anchor.dataset && anchor.dataset.winPresetBtn === '1')));
+    if (wantModal && openDeviceModal && openDeviceModal.el && openDeviceModal.el.isConnected !== false && openDeviceModal.d === d) {
+      const mEl = openDeviceModal.el;
+      let winBtn = null;
+      if (mEl.querySelector) {
+        try { winBtn = mEl.querySelector('[data-win-preset-btn]'); } catch (_) {}
+      }
+      if (!winBtn && mEl.querySelectorAll) {
+        const btns = mEl.querySelectorAll('button');
+        for (let i = 0; i < btns.length; i++) {
+          const b = btns[i];
+          if ((b.getAttribute && b.getAttribute('data-win-preset-btn') === '1') || (b.dataset && b.dataset.winPresetBtn === '1')) {
+            winBtn = b;
+            break;
+          }
+        }
+      }
+      if (winBtn && winBtn.isConnected !== false) return winBtn;
+    }
+    const devs = t && Array.isArray(t.devices) ? t.devices : [];
+    let di = devs.indexOf(d);
+    if (di < 0 && d && d.id != null) di = devs.findIndex((x) => x && x.id === d.id);
+    const card = findDeviceCard(di);
+    if (card && card.isConnected !== false) {
+      const wantTitle = !!(anchor && anchor.classList && anchor.classList.contains('dev-t'));
+      const findInCard = (pred) => {
+        if (!card.querySelectorAll) return null;
+        const els = card.querySelectorAll('button, div, span');
+        for (let i = 0; i < els.length; i++) {
+          if (pred(els[i]) && els[i].isConnected !== false) return els[i];
+        }
+        return null;
+      };
+      if (wantTitle) {
+        const tEl = (card.querySelector && card.querySelector('.dev-t')) || findInCard((x) => x.classList && x.classList.contains('dev-t'));
+        if (tEl && tEl.isConnected !== false) return tEl;
+      }
+      let btn = null;
+      if (card.querySelector) {
+        try { btn = card.querySelector('[data-preset-btn], .dev-pre, .dev-presets-btn'); } catch (_) {}
+      }
+      if (!btn) {
+        btn = findInCard((x) => (x.getAttribute && x.getAttribute('data-preset-btn') != null) || (x.classList && (x.classList.contains('dev-pre') || x.classList.contains('dev-presets-btn'))));
+      }
+      if (btn && btn.isConnected !== false) return btn;
+      const tEl = (card.querySelector && card.querySelector('.dev-t')) || findInCard((x) => x.classList && x.classList.contains('dev-t'));
+      if (tEl && tEl.isConnected !== false) return tEl;
+      return card;
+    }
+    return anchor;
+  }
+
   /* Presets: user custom-titled presets + the plug-in's own presets and its declared defaults */
   function presetMenu(t, d, anchor, opts) {
     closePick();
     const o = opts || {};
+    const liveAnchor = resolvePresetAnchor(t, d, anchor);
+    const measuredRect = readAnchorRect(liveAnchor);
+    const r = measuredRect || o._fallbackRect || { left: 24, top: 240, bottom: 260 };
+    const reopen = (extra) => {
+      const nextOpts = Object.assign({}, extra || {}, { _fallbackRect: r });
+      presetMenu(t, d, resolvePresetAnchor(t, d, liveAnchor), nextOpts);
+    };
     if (d.real && !d.loaded && HX.loadDeviceParams) {
-      HX.loadDeviceParams(t, d).then(() => { if (pick) presetMenu(t, d, anchor, o); });
+      HX.loadDeviceParams(t, d).then(() => { if (pick) reopen(o); });
     }
-    const r = anchor && anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : { left: 24, top: 240, bottom: 260 };
     const wrap = h('div.pre-menu-wrap');
     const saveRow = h('div.pre-save-row', { hidden: !o.openSave });
     const titleInp = h('input.pre-save-inp', {
@@ -2327,7 +2629,7 @@
         const rec = await saveUserPreset(t, d, val);
         if (HX.toast) HX.toast('Saved preset "' + rec.title + '" for ' + d.name, 2400);
         if (typeof o.onSaved === 'function') o.onSaved(rec);
-        presetMenu(t, d, anchor);
+        reopen();
       } catch (err) {
         if (HX.toast) HX.toast(err.message || 'Could not save preset', 2600);
       }
@@ -2378,13 +2680,13 @@
                 if (!rinp.value.trim()) return;
                 await renameUserPreset(d, upr.id, rinp.value.trim());
                 if (HX.toast) HX.toast('Renamed preset to "' + rinp.value.trim() + '"', 2000);
-                presetMenu(t, d, anchor);
+                reopen();
               },
             }, 'OK');
             rinp.addEventListener('keydown', (ke) => {
               ke.stopPropagation();
               if (ke.key === 'Enter') { ke.preventDefault(); rgo.click(); }
-              else if (ke.key === 'Escape') { ke.preventDefault(); presetMenu(t, d, anchor); }
+              else if (ke.key === 'Escape') { ke.preventDefault(); reopen(); }
             });
             itemRow.append(rinp, rgo);
             setTimeout(() => { rinp.focus(); rinp.select && rinp.select(); }, 0);
@@ -2398,7 +2700,7 @@
             ev.stopPropagation();
             await deleteUserPreset(d, upr.id);
             if (HX.toast) HX.toast('Deleted preset "' + upr.title + '"', 2000);
-            presetMenu(t, d, anchor);
+            reopen();
           },
         }, '×');
         itemRow.append(mainBtn, h('div.pre-user-acts', null, renBtn, delBtn));
@@ -3611,8 +3913,20 @@
   function findDeviceCard(di) {
     if (!chain) return null;
     if (chain.querySelector) {
-      const hit = chain.querySelector('.dev[data-di="' + di + '"]');
-      if (hit) return hit;
+      try {
+        const hit = chain.querySelector('.dev[data-di="' + di + '"]');
+        if (hit) return hit;
+      } catch (_) {}
+    }
+    if (chain.querySelectorAll) {
+      try {
+        const cards = chain.querySelectorAll('.dev');
+        for (let i = 0; i < cards.length; i++) {
+          const c = cards[i];
+          const attr = c.getAttribute ? c.getAttribute('data-di') : (c.dataset && c.dataset.di);
+          if (String(attr) === String(di)) return c;
+        }
+      } catch (_) {}
     }
     return (chain.children && chain.children[di]) || null;
   }
@@ -3679,6 +3993,10 @@
       } else if (!HX.dragging) {
         render();
       }
+    } else if (op.param === 'devSidechain') {
+      const t = HX.track && HX.track(op.trackId);
+      const d = t && t.devices && t.devices[op.key];
+      syncDeviceSidechainRow(op.key, d);
     }
     else if (op.param === 'clipGain' && S.ui.bottom === 'clip' && HX._clipGainEl) {
       const f = HX.findClip(op.key); if (f) { HX._clipGainEl.textContent = HX.fmtDb(f.clip.gainDb, true) + ' dB'; drawClipDetail(chain.querySelector('canvas'), f.track, f.clip); }

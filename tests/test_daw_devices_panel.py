@@ -102,5 +102,342 @@ class RackLayout(unittest.TestCase):
         self.assertIn("h('span.label', { title: p.n }, name)", read("js/devices.js"))
 
 
+class PresetAnchorAndSidechain(unittest.TestCase):
+    def test_mix05_preset_menu_re_resolves_live_anchor_after_save_rename_delete(self):
+        r = run_js(
+            self,
+            r"""
+var innerWidth = 1280, innerHeight = 800;
+var requestAnimationFrame = function () {};
+var _origSetAttr = El.prototype.setAttribute;
+El.prototype.setAttribute = function (k, v) {
+  _origSetAttr.call(this, k, v);
+  if (k === 'value') this.value = String(v);
+};
+var _origH = HX.h;
+HX.h = function (sel, attrs) {
+  var el = _origH.apply(HX, arguments);
+  if (attrs && attrs.style) Object.assign(el.style, attrs.style);
+  return el;
+};
+El.prototype.remove = function () {
+  if (this.parent) {
+    var arr = this.parent.kids || [];
+    var idx = arr.indexOf(this);
+    if (idx >= 0) arr.splice(idx, 1);
+  }
+  this.parent = null;
+};
+function checkSubtree(root, target) {
+  if (!root || !target) return false;
+  if (root === target) return true;
+  var kids = root.kids || [];
+  for (var i = 0; i < kids.length; i++) {
+    if (checkSubtree(kids[i], target)) return true;
+  }
+  return false;
+}
+Object.defineProperty(El.prototype, 'isConnected', {
+  get: function () { return checkSubtree(document.body, this); },
+  configurable: true,
+});
+El.prototype.getBoundingClientRect = function () {
+  if (!this.isConnected) return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 };
+  if (this.cls && this.cls.indexOf('dev-pre') >= 0) {
+    return { left: 420, top: 680, right: 484, bottom: 700, width: 64, height: 20 };
+  }
+  return { left: 100, top: 650, right: 300, bottom: 780, width: 200, height: 130 };
+};
+var devEl = document.createElement('div'); devEl.id = 'devices';
+var devSub = document.createElement('span'); devSub.id = 'devSub';
+document.body.append(devEl);
+HX.$ = function (s) { return s === '#devices' ? devEl : s === '#devSub' ? devSub : null; };
+HX.$$ = function (s, root) { return (root || devEl).querySelectorAll(s); };
+HX.clamp = function (v, a, b) { return Math.max(a, Math.min(b, v)); };
+HX.fitCanvas = function () { return { clearRect: function () {}, beginPath: function () {}, moveTo: function () {}, lineTo: function () {}, stroke: function () {}, fill: function () {}, closePath: function () {}, fillText: function () {}, setLineDash: function () {} }; };
+HX.css = function () { return '#aaa'; };
+HX.prefs = { get: function (k, d) { return d; }, set: function () {} };
+HX.liveEngine = {};
+HX.mcp = { connected: false, tools: [], has: function () { return false; } };
+HX.api = { inApp: false };
+"""
+            + "\n"
+            + (Path(APP / "js" / "store.js").read_text(encoding="utf-8"))
+            + "\n"
+            + (Path(APP / "js" / "mock.js").read_text(encoding="utf-8"))
+            + "\n"
+            + (Path(APP / "js" / "devices.js").read_text(encoding="utf-8"))
+            + "\n"
+            + TRACKS
+            + r"""
+HX.S.ui = { bottom: 'devices', trackId: 'a' };
+HX.track('a').devices.push({
+  id: 'd1', name: 'ACE EQ', kind: 'eq', on: true,
+  params: [{ n: 'Low', v: 2, min: -12, max: 12, unit: 'dB', def: 0 }],
+});
+HX.select('a');
+HX.mountDevices();
+
+var preBtn0 = devEl.all(function (el) { return el.cls.indexOf('dev-pre') >= 0; })[0];
+preBtn0.fire('click', {});
+var pickOpen = document.body.all(function (el) { return el.cls.indexOf('hx-preset-pick') >= 0; })[0];
+var origPreEl = preBtn0;
+
+// Save a preset via menu UI -> calls saveUserPreset -> render() detaches preBtn0!
+var saveInp = pickOpen.all(function (el) { return el.cls.indexOf('pre-save-inp') >= 0; })[0];
+var saveGo = pickOpen.all(function (el) { return el.cls.indexOf('pre-save-go') >= 0; })[0];
+saveInp.value = 'Warm Vocal';
+saveGo.fire('click', {});
+
+Promise.resolve().then(function () {}).then(function () {}).then(function () {
+  var detachedRect = origPreEl.getBoundingClientRect();
+  var pickAfterSave = document.body.all(function (el) { return el.cls.indexOf('hx-preset-pick') >= 0; })[0];
+  var preBtn1 = devEl.all(function (el) { return el.cls.indexOf('dev-pre') >= 0; })[0];
+  var styleAfterSave = Object.assign({}, pickAfterSave.style);
+
+  // Rename preset -> calls renameUserPreset -> render() detaches preBtn1!
+  var renBtn = pickAfterSave.all(function (el) { return el.cls.indexOf('pre-act-btn') >= 0 && el.cls.indexOf('danger') < 0; })[0];
+  renBtn.fire('click', {});
+  var rInp = pickAfterSave.all(function (el) { return el.cls.indexOf('pre-save-inp') >= 0 && el.value === 'Warm Vocal'; })[0];
+  var rGo = pickAfterSave.all(function (el) { return el.cls.indexOf('pre-save-go') >= 0 && el.kids.some(function (k) { return k.text === 'OK'; }); })[0];
+  rInp.value = 'Bright Vocal';
+  rGo.fire('click', {});
+
+  return Promise.resolve().then(function () {}).then(function () {}).then(function () {
+    var pickAfterRename = document.body.all(function (el) { return el.cls.indexOf('hx-preset-pick') >= 0; })[0];
+    var styleAfterRename = Object.assign({}, pickAfterRename.style);
+
+    // Delete preset -> calls deleteUserPreset -> render() detaches preBtn2!
+    var delBtn = pickAfterRename.all(function (el) { return el.cls.indexOf('pre-act-btn') >= 0 && el.cls.indexOf('danger') >= 0; })[0];
+    delBtn.fire('click', {});
+
+    return Promise.resolve().then(function () {}).then(function () {}).then(function () {
+      var pickAfterDelete = document.body.all(function (el) { return el.cls.indexOf('hx-preset-pick') >= 0; })[0];
+      var styleAfterDelete = Object.assign({}, pickAfterDelete.style);
+      print(JSON.stringify({
+        origDetached: !origPreEl.isConnected,
+        detachedLeft: detachedRect.left,
+        sameButtonObject: origPreEl === preBtn1,
+        saveLeft: styleAfterSave.left,
+        saveBottom: styleAfterSave.bottom,
+        saveTop: styleAfterSave.top || null,
+        renameLeft: styleAfterRename.left,
+        renameBottom: styleAfterRename.bottom,
+        renameTop: styleAfterRename.top || null,
+        deleteLeft: styleAfterDelete.left,
+        deleteBottom: styleAfterDelete.bottom,
+        deleteTop: styleAfterDelete.top || null,
+      }));
+    });
+  });
+});
+""",
+            [],
+        )
+        self.assertTrue(r["origDetached"])
+        self.assertEqual(r["detachedLeft"], 0)
+        self.assertFalse(r["sameButtonObject"])
+        for action in ("save", "rename", "delete"):
+            self.assertEqual(r[action + "Left"], "420px", action)
+            self.assertIsNotNone(r[action + "Bottom"], action)
+            self.assertIsNone(r[action + "Top"], action)
+
+    def test_mix06_sidechain_filters_pure_midi_commits_undo_and_rolls_back_on_error(self):
+        # Part 1: with store.js (HX.opHandlers + HX.commit/undo)
+        r = run_js(
+            self,
+            r"""
+var requestAnimationFrame = function () {};
+var devEl = document.createElement('div'); devEl.id = 'devices';
+var devSub = document.createElement('span'); devSub.id = 'devSub';
+document.body.append(devEl);
+HX.$ = function (s) { return s === '#devices' ? devEl : s === '#devSub' ? devSub : null; };
+HX.$$ = function (s, root) { return (root || devEl).querySelectorAll(s); };
+HX.clamp = function (v, a, b) { return Math.max(a, Math.min(b, v)); };
+HX.fitCanvas = function () { return { clearRect: function () {}, beginPath: function () {}, moveTo: function () {}, lineTo: function () {}, stroke: function () {}, fill: function () {}, closePath: function () {}, fillText: function () {}, setLineDash: function () {} }; };
+HX.css = function () { return '#aaa'; };
+HX.prefs = { get: function (k, d) { return d; }, set: function () {} };
+var scCalls = [];
+var rejectNext = false;
+HX.mcp = {
+  connected: true,
+  tools: ['plugin_set_sidechain', 'plugin_get_sidechain'],
+  has: function (n) { return this.tools.indexOf(n) >= 0; },
+  call: function (name, args) {
+    scCalls.push({ name: name, args: args, rejected: rejectNext });
+    if (name === 'plugin_get_sidechain') {
+      return Promise.resolve({ sidechains: [{ canSidechain: true, switch: { on: false, label: 'Sidechain' }, sources: [] }] });
+    }
+    if (name === 'plugin_set_sidechain' && rejectNext) {
+      return Promise.reject(new Error('The source has no audio to send'));
+    }
+    return Promise.resolve({ ok: true, sidechain: { canSidechain: true, switch: { on: args.source_track_id !== 'none', label: 'Sidechain' }, sources: args.source_track_id !== 'none' ? [{ trackId: args.source_track_id }] : [] } });
+  },
+};
+HX.liveEngine = { touch: function () {}, afterChange: function () {}, ref: function () { return null; }, send: function () {} };
+"""
+            + "\n"
+            + (Path(APP / "js" / "store.js").read_text(encoding="utf-8"))
+            + "\n"
+            + (Path(APP / "js" / "devices.js").read_text(encoding="utf-8"))
+            + r"""
+var vox = { id: 't1', name: 'Vox', kind: 'audio', real: true, clips: [], sends: [], devices: [
+  { id: 'c1', name: 'ACE Compressor', kind: 'comp', on: true, real: true, index: 0, loaded: true, params: [{ n: 'Sidechain', v: 0, min: 0, max: 1 }] }
+] };
+var drums = { id: 't2', name: 'Drums', kind: 'audio', real: true, clips: [], sends: [], devices: [] };
+var pureMidi = { id: 'm1', name: 'MIDI Click', kind: 'midi', real: true, clips: [], sends: [], devices: [] };
+var synthMidi = { id: 'm2', name: 'Synth Keys', kind: 'midi', real: true, clips: [], sends: [], devices: [
+  { id: 's1', name: 'ACE Fluid Synth', kind: 'plugin', on: true, real: true, index: 0, params: [] }
+] };
+HX.S.session = { tracks: [vox, drums, pureMidi, synthMidi], returns: [], master: { id: 'm', name: 'Master', isMaster: true, clips: [], devices: [], sends: [] } };
+HX.S.ui.trackId = 't1';
+HX.S.ui.bottom = 'devices';
+HX.mountDevices();
+
+var sel = devEl.all(function (el) { return el.cls.indexOf('dev-sc-sel') >= 0; })[0];
+var pill = devEl.all(function (el) { return el.cls.indexOf('dev-sc-pill') >= 0; })[0];
+var optVals = sel.kids.map(function (o) { return o.attrs.value; });
+
+function waitIdle() {
+  var n = 0;
+  return new Promise(function (ok) {
+    (function step() {
+      if (!HX.editBusy() || ++n > 50) ok();
+      else Promise.resolve().then(step);
+    })();
+  });
+}
+
+// 1. Valid selection -> HX.commit / S.history undoable entry
+sel.value = 't2';
+sel.fire('change', {});
+waitIdle().then(function () {
+  var histLenAfterValid = HX.S.history.length;
+  var histLabel = HX.S.history[0] && HX.S.history[0].label;
+  var devAfterValid = { src: vox.devices[0].sidechainSourceId, on: vox.devices[0].sidechainOn, pillOn: pill.cls.indexOf('on') >= 0, sw: vox.devices[0].params[0].v };
+
+  // 2. Failing selection -> rolls back UI & state to 't2', keeps history clean
+  rejectNext = true;
+  sel.value = 'm2';
+  sel.fire('change', {});
+  return waitIdle().then(function () {
+    var afterFail = {
+      src: vox.devices[0].sidechainSourceId,
+      on: vox.devices[0].sidechainOn,
+      selVal: sel.value,
+      pillOn: pill.cls.indexOf('on') >= 0,
+      sw: vox.devices[0].params[0].v,
+      histLen: HX.S.history.length,
+    };
+
+    // 3. Undo restores '' and calls plugin_set_sidechain('none')
+    rejectNext = false;
+    return HX.undo().then(function () {
+      var afterUndo = {
+        src: vox.devices[0].sidechainSourceId,
+        on: vox.devices[0].sidechainOn,
+        selVal: sel.value,
+        pillOn: pill.cls.indexOf('on') >= 0,
+        sw: vox.devices[0].params[0].v,
+        histLen: HX.S.history.length,
+        futLen: HX.S.future.length,
+      };
+      print(JSON.stringify({
+        optVals: optVals,
+        histLenAfterValid: histLenAfterValid,
+        histLabel: histLabel,
+        devAfterValid: devAfterValid,
+        afterFail: afterFail,
+        afterUndo: afterUndo,
+        scCalls: scCalls,
+        toasts: toasts,
+      }));
+    });
+  });
+});
+""",
+            [],
+        )
+        # Pure MIDI track 'm1' excluded; audio 't2' and synth-equipped 'm2' included
+        self.assertEqual(r["optVals"], ["", "t2", "m2"])
+        self.assertEqual(r["histLenAfterValid"], 1)
+        self.assertIn("Drums", r["histLabel"])
+        self.assertEqual(r["devAfterValid"], {"src": "t2", "on": True, "pillOn": True, "sw": 1})
+        # Rolled back cleanly to 't2' on error without adding failed undo step
+        self.assertEqual(r["afterFail"], {"src": "t2", "on": True, "selVal": "t2", "pillOn": True, "sw": 1, "histLen": 1})
+        self.assertTrue(any("no audio to send" in t for t in r["toasts"]), r["toasts"])
+        # Undo restored '' (internal) and sent 'none'
+        self.assertEqual(r["afterUndo"], {"src": "", "on": False, "selVal": "", "pillOn": False, "sw": 0, "histLen": 0, "futLen": 1})
+        set_calls = [c for c in r["scCalls"] if c["name"] == "plugin_set_sidechain"]
+        self.assertEqual(set_calls[-1]["args"]["source_track_id"], "none")
+
+        # Part 2: Fallback path without store.js / HX.opHandlers
+        r2 = run_js(
+            self,
+            r"""
+var requestAnimationFrame = function () {};
+var devEl = document.createElement('div'); devEl.id = 'devices';
+var devSub = document.createElement('span'); devSub.id = 'devSub';
+document.body.append(devEl);
+HX.$ = function (s) { return s === '#devices' ? devEl : s === '#devSub' ? devSub : null; };
+HX.$$ = function (s, root) { return (root || devEl).querySelectorAll(s); };
+HX.clamp = function (v, a, b) { return Math.max(a, Math.min(b, v)); };
+HX.fitCanvas = function () { return { clearRect: function () {}, beginPath: function () {}, moveTo: function () {}, lineTo: function () {}, stroke: function () {}, fill: function () {}, closePath: function () {}, fillText: function () {}, setLineDash: function () {} }; };
+HX.css = function () { return '#aaa'; };
+HX.prefs = { get: function (k, d) { return d; }, set: function () {} };
+var loadCalls = 0;
+HX.loadDeviceParams = function () { loadCalls++; };
+HX.liveEngine = {};
+HX.mcp = {
+  connected: true,
+  tools: ['plugin_set_sidechain'],
+  has: function (n) { return this.tools.indexOf(n) >= 0; },
+  call: function (name) {
+    if (name === 'plugin_set_sidechain') return Promise.reject(new Error('The source has no audio to send'));
+    return Promise.resolve({});
+  },
+};
+HX.S = { ui: { bottom: 'devices', trackId: 't1' }, session: null };
+"""
+            + "\n"
+            + (Path(APP / "js" / "devices.js").read_text(encoding="utf-8"))
+            + r"""
+var vox = { id: 't1', name: 'Vox', kind: 'audio', real: true, clips: [], sends: [], devices: [
+  { id: 'c1', name: 'ACE Compressor', kind: 'comp', on: true, real: true, index: 0, loaded: true, params: [{ n: 'Sidechain', v: 0, min: 0, max: 1 }] }
+] };
+var badTrack = { id: 't2', name: 'Broken', kind: 'audio', real: true, clips: [], sends: [], devices: [] };
+HX.S.session = { tracks: [vox, badTrack], returns: [], master: { id: 'm', name: 'Master', isMaster: true, clips: [], devices: [], sends: [] } };
+HX.track = function (id) { return HX.S.session.tracks.find(function (x) { return x.id === id; }); };
+HX.allTracks = function () { return HX.S.session.tracks; };
+HX.mountDevices();
+var sel = devEl.all(function (el) { return el.cls.indexOf('dev-sc-sel') >= 0; })[0];
+var pill = devEl.all(function (el) { return el.cls.indexOf('dev-sc-pill') >= 0; })[0];
+sel.value = 't2';
+sel.fire('change', {});
+Promise.resolve().then(function () {}).then(function () {
+  print(JSON.stringify({
+    hasOpHandlers: !!HX.opHandlers,
+    src: vox.devices[0].sidechainSourceId,
+    on: vox.devices[0].sidechainOn,
+    selVal: sel.value,
+    pillOn: pill.cls.indexOf('on') >= 0,
+    sw: vox.devices[0].params[0].v,
+    loadCalls: loadCalls,
+    toasts: toasts,
+  }));
+});
+""",
+            [],
+        )
+        self.assertFalse(r2["hasOpHandlers"])
+        self.assertEqual(r2["src"], "")
+        self.assertFalse(r2["on"])
+        self.assertEqual(r2["selVal"], "")
+        self.assertFalse(r2["pillOn"])
+        self.assertEqual(r2["sw"], 0)
+        self.assertEqual(r2["loadCalls"], 1)
+        self.assertTrue(any("no audio to send" in t for t in r2["toasts"]))
+
+
 if __name__ == "__main__":
     unittest.main()
