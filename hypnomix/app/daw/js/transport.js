@@ -78,6 +78,7 @@
   }
   function resignLeader() {
     const was = isLeaderFlag;
+    if (was) HX.emit('tab-before-resign');
     setLeaderState(false);
     if (hasLS()) {
       const cur = readLeaderLock();
@@ -126,6 +127,8 @@
     if (T.rec) return true;
     if (HX.cues && typeof HX.cues.hasActive === 'function' && HX.cues.hasActive()) return true;
     if (HX.cues && typeof HX.cues.hasPending === 'function' && HX.cues.hasPending()) return true;
+    if (HX.cues && typeof HX.cues.hasPersistedArrRec === 'function' && HX.cues.hasPersistedArrRec()) return true;
+    if (HX.cues && HX.cues.available && HX.cues.available() && typeof HX.cues.isHydrated === 'function' && !HX.cues.isHydrated()) return true;
     if (S.launched && Object.keys(S.launched).length > 0) return true;
     return false;
   }
@@ -141,6 +144,8 @@
     }
     if (b >= S.session.lengthBeats) {
       if (keepRollingPastEnd()) return b;
+      /* Never stop a rolling engine that was already past song end (e.g. page reload mid-session/mid-record) */
+      if (T.anchorBeat >= S.session.lengthBeats) return b;
       /* Follower tabs never stop the transport past song end: only the elected leader owns the past-end policy */
       if (HX.tabLeader && !HX.tabLeader.isLeader()) return b;
       T.playing = false; T.stopBeat = S.session.lengthBeats; T.lastStop = performance.now();

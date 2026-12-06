@@ -1793,5 +1793,192 @@ function bootTab(enginePid) {
         self.assertTrue(r["afterEngineTrackOverride"])
 
 
+    def test_reload_mid_record_never_stops_rolling_engine_and_resumes_or_closes_persisted_take(self):
+        script = r"""
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const ROOT = %s;
+
+const sharedLocal = new Map();
+const sharedLocalStorage = {
+  getItem: (k) => (sharedLocal.has(k) ? sharedLocal.get(k) : null),
+  setItem: (k, v) => sharedLocal.set(k, String(v)),
+  removeItem: (k) => sharedLocal.delete(k),
+};
+
+let nextReg = 1;
+function bootTab(enginePid) {
+  class ClassList {
+    constructor() { this._s = new Set(); }
+    add(...cs) { cs.filter(Boolean).forEach((c) => this._s.add(c)); }
+    remove(...cs) { cs.forEach((c) => this._s.delete(c)); }
+    toggle(c, f) { const on = f === undefined ? !this._s.has(c) : !!f; if (on) this._s.add(c); else this._s.delete(c); return on; }
+    contains(c) { return this._s.has(c); }
+  }
+  class El {
+    constructor(id) { this.id = id; this.attributes = {}; this.classList = new ClassList(); }
+    setAttribute(k, v) { this.attributes[k] = String(v); }
+    getAttribute(k) { return this.attributes[k] !== undefined ? this.attributes[k] : null; }
+  }
+  const els = { '#btnBackToArr': new El('btnBackToArr'), '#btnPlay': new El('btnPlay'), '#btnStop': new El('btnStop'), '#btnRec': new El('btnRec') };
+  const evs = {};
+  const winListeners = {};
+  const tabCalls = [];
+  let nowMs = 1000;
+  const HX = {
+    $: (s) => els[s] || null, $$: (s) => (els[s] ? [els[s]] : []),
+    on: (e, fn) => ((evs[e] = evs[e] || []).push(fn)),
+    emit: (e, d) => (evs[e] || []).forEach((fn) => fn(d)),
+    clamp: (v, a, b) => Math.max(a, Math.min(b, v)),
+    log: () => {}, toast: () => {}, info: () => {},
+    exportBusy: () => false, exportRefused: () => false,
+    enginePid,
+    engineSessionPath: '/tmp/DemoSong',
+    refreshRegions: async () => {},
+    liveEngine: { kick: () => {}, rec: async () => {}, loop: async () => ({}) },
+    mcp: {
+      connected: true,
+      tools: ['cue_list', 'cue_launch', 'cue_stop', 'cue_capture_to_arrangement', 'region_resize_samples', 'track_get_regions', 'session_undo', 'session_redo', 'transport_play', 'transport_stop', 'transport_locate_sample', 'transport_get_state'],
+      has: (n) => HX.mcp.tools.includes(n),
+      call: async (fn, args) => {
+        tabCalls.push([fn, args || {}]);
+        if (fn === 'cue_capture_to_arrangement') return { trackId: args.track_id, slot: args.slot, regionId: 'r' + (nextReg++), startSample: args.at_sample, lengthSamples: 384000 };
+        return { resized: true };
+      },
+      play: async () => { tabCalls.push(['transport_play', {}]); return {}; },
+      stop: async () => { tabCalls.push(['transport_stop', {}]); return { sample: 2160000, rolling: false }; },
+      locate: async (s) => { tabCalls.push(['transport_locate_sample', { sample: s }]); return {}; },
+    },
+  };
+  const ctx = {
+    window: null, HX, els, localStorage: sharedLocalStorage,
+    addEventListener: (t, fn) => ((winListeners[t] = winListeners[t] || []).push(fn)),
+    dispatchWin: (t) => (winListeners[t] || []).forEach((fn) => fn({})),
+    performance: { now: () => nowMs },
+    setNow: (v) => { nowMs = v; },
+    requestAnimationFrame: () => 1,
+    setTimeout: () => 1, clearTimeout: () => {}, setInterval: () => 1, clearInterval: () => {},
+    console, JSON, Math, Number, String, Array, Object, Boolean, Promise, Set, Map, RegExp, Date, Error, isFinite, parseFloat, parseInt,
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  const load = (rel) => vm.runInContext(fs.readFileSync(path.join(ROOT, rel), 'utf8'), ctx, { filename: rel });
+  load('js/store.js');
+  HX.S.session = {
+    name: 'Demo', path: '/tmp/DemoSong', tempo: 120, meter: [4, 4], sig: [4, 4], sampleRate: 48000, lengthBeats: 64,
+    loop: { on: false, start: 0, end: 16 },
+    tracks: [{ id: 't2', name: 'Guitar', kind: 'audio', real: true, clips: [], sends: [], devices: [], meter: { l: -120, r: -120, pk: -120 } }],
+    returns: [],
+    master: { id: 'M', name: 'Master', isMaster: true, faderDb: 0, sends: [], devices: [], clips: [], meter: { l: -120, r: -120, pk: -120 } },
+  };
+  load('js/transport.js');
+  load('js/cues.js');
+  return { ctx, HX, els, tabCalls };
+}
+
+(async () => {
+  /* Path A: Start recording past song end (beat 80 = 1920000), reload while engine is STILL rolling at beat 86 (2064000) */
+  const t1 = bootTab(5555);
+  t1.HX.cues.apply({
+    sample: 1920000, sampleRate: 48000, rolling: false, scenes: 8,
+    tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: -1, slots: [
+      { slot: 0, name: 'Gtr 1', state: 'stopped', quantize: 'bar', lengthSeconds: 8.0, beats: 16, followAction: 'again' },
+    ] }],
+  });
+  await t1.HX.locate(80);
+  t1.HX.toggleRec();
+  await t1.HX.launch('t2', 0);
+  t1.ctx.setNow(3000);
+  t1.HX.cues.apply({
+    sample: 2016000, sampleRate: 48000, rolling: true, scenes: 8,
+    tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: 0, slots: [
+      { slot: 0, name: 'Gtr 1', state: 'running', quantize: 'bar', lengthSeconds: 8.0, beats: 16, positionFraction: 0.25, followAction: 'again' },
+    ] }],
+  }, t1.HX.cues._seq());
+  /* Reload! */
+  t1.ctx.dispatchWin('beforeunload');
+
+  const t2 = bootTab(5555);
+  /* Simulate meter-frame arriving on load BEFORE cue_list: engine already rolling at beat 86 > lengthBeats=64 */
+  t2.HX.T.playing = true; t2.HX.T.anchorBeat = 86; t2.HX.T.anchorT = 1000;
+  t2.ctx.setNow(1100);
+  const posOnLoadBeforeCueList = t2.HX.pos();
+  const stopOnLoadBeforeCueList = t2.tabCalls.filter((c) => c[0] === 'transport_stop').length;
+
+  /* Now cue_list arrives showing t2:0 still running at 2064000 -> MUST resume with original launchSample 1920000! */
+  t2.HX.cues.apply({
+    sample: 2064000, sampleRate: 48000, rolling: true, scenes: 8,
+    tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: 0, slots: [
+      { slot: 0, name: 'Gtr 1', state: 'running', quantize: 'bar', lengthSeconds: 8.0, beats: 16, positionFraction: 0.375, followAction: 'again' },
+    ] }],
+  }, t2.HX.cues._seq());
+  const resumedState = {
+    rec: t2.HX.T.rec,
+    playing: t2.HX.T.playing,
+    launchSample: t2.HX.cues.arrRec.active.t2 && t2.HX.cues.arrRec.active.t2.launchSample,
+  };
+  /* User stops at beat 90 (2160000) -> full take [1920000..2160000] captured! */
+  t2.ctx.setNow(3000);
+  await t2.HX.stop();
+  const pathACaps = t2.tabCalls.filter((c) => c[0] === 'cue_capture_to_arrangement').map((c) => c[1]);
+  const pathAResizes = t2.tabCalls.filter((c) => c[0] === 'region_resize_samples').map((c) => c[1]);
+
+  /* Path B: Start recording, reload AFTER engine stopped at 2040000 (cannot resume) -> closes at 2040000 so take is kept! */
+  t2.HX.T.rec = false;
+  await t2.HX.locate(80);
+  t2.HX.toggleRec();
+  await t2.HX.launch('t2', 0);
+  t2.HX.cues.apply({
+    sample: 2016000, sampleRate: 48000, rolling: true, scenes: 8,
+    tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: 0, slots: [
+      { slot: 0, name: 'Gtr 1', state: 'running', quantize: 'bar', lengthSeconds: 8.0, beats: 16, positionFraction: 0.25, followAction: 'again' },
+    ] }],
+  }, t2.HX.cues._seq());
+  t2.ctx.dispatchWin('beforeunload');
+
+  const t3 = bootTab(5555);
+  t3.HX.cues.apply({
+    sample: 2040000, sampleRate: 48000, rolling: false, scenes: 8,
+    tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: -1, slots: [
+      { slot: 0, name: 'Gtr 1', state: 'stopped', quantize: 'bar', lengthSeconds: 8.0, beats: 16, followAction: 'again' },
+    ] }],
+  }, t3.HX.cues._seq());
+  if (t3.HX.cues.arrRec.flushing) await t3.HX.cues.arrRec.flushing;
+  const pathBCaps = t3.tabCalls.filter((c) => c[0] === 'cue_capture_to_arrangement').map((c) => c[1]);
+  const pathBResizes = t3.tabCalls.filter((c) => c[0] === 'region_resize_samples').map((c) => c[1]);
+
+  /* Path C: New engine pid (9999) ignores stale records from pid 5555 */
+  t3.HX.T.rec = false;
+  await t3.HX.locate(80);
+  t3.HX.toggleRec();
+  await t3.HX.launch('t2', 0);
+  t3.ctx.dispatchWin('beforeunload');
+  const t4 = bootTab(9999);
+  t4.HX.cues.apply({
+    sample: 2040000, sampleRate: 48000, rolling: false, scenes: 8,
+    tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: -1, slots: [
+      { slot: 0, name: 'Gtr 1', state: 'stopped', quantize: 'bar', lengthSeconds: 8.0, beats: 16, followAction: 'again' },
+    ] }],
+  }, t4.HX.cues._seq());
+  if (t4.HX.cues.arrRec.flushing) await t4.HX.cues.arrRec.flushing;
+  const pathCCaps = t4.tabCalls.filter((c) => c[0] === 'cue_capture_to_arrangement').length;
+
+  console.log(JSON.stringify({ posOnLoadBeforeCueList, stopOnLoadBeforeCueList, resumedState, pathACaps, pathAResizes, pathBCaps, pathBResizes, pathCCaps }));
+})();
+""" % json.dumps(str(ROOT))
+        r = _run_node(script)
+        self.assertGreater(r["posOnLoadBeforeCueList"], 86)
+        self.assertEqual(r["stopOnLoadBeforeCueList"], 0)
+        self.assertTrue(r["resumedState"]["rec"])
+        self.assertTrue(r["resumedState"]["playing"])
+        self.assertEqual(r["resumedState"]["launchSample"], 1920000)
+        self.assertEqual(r["pathACaps"], [{"track_id": "t2", "slot": 0, "at_sample": 1920000}])
+        self.assertEqual(r["pathAResizes"], [{"regionId": "r1", "startSample": 1920000, "endSample": 2160000}])
+        self.assertEqual(r["pathBCaps"], [{"track_id": "t2", "slot": 0, "at_sample": 1920000}])
+        self.assertEqual(r["pathBResizes"], [{"regionId": "r2", "startSample": 1920000, "endSample": 2040000}])
+        self.assertEqual(r["pathCCaps"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()
