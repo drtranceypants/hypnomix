@@ -3,6 +3,43 @@
 All notable changes to HypnoMix are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the version numbers follow [Semantic Versioning](https://semver.org/).
 
+## [1.1.0] - 2026-12-05
+
+HypnoMix Studio gets engine 0.5.0: new record formats, MIDI controller lanes, live warping, Simpler and Sampler, and stems as FLAC or MP3. Auto Scenes, the Create tools and a DJ tab in the Session view are new. A QA pass fixed 49 bugs.
+
+### Added
+
+- Engine 0.5.0 in HypnoMix Studio. Record takes as WAV, AIFF or FLAC at 16, 24 or 32-bit float, with or without short fades.
+- MIDI controller lanes. Pitch bend, slide and pressure lanes write real MIDI controllers. Duplicating notes copies their lanes.
+- Live warping. Pick a warp mode by Live's names, including Re-Pitch, which you hear as varispeed. Tempo changes follow the warp.
+- HypnoMix Simpler and Sampler. Load a sample from the Browser, see its waveform, set start and end, and choose a mode.
+- Stems export as FLAC or MP3, as well as WAV.
+- Switch the audio device while the engine runs, when the engine supports it. No restart needed.
+- Auto Scenes. Studio finds the song's sections and slices them into Session scenes you can launch.
+- The Create tools: 18 commands and a Create tab that make new parts, textures and spaces from your own song, by rule.
+- A DJ Mode tab under the Session view's clip grid.
+- A fill timeline for HypnoMix Turnaround.
+- `colour` works on HypnoMix Studio sessions. `colour double` adds an instrument doubling a line in Live sets.
+- `cliplevel` and `clipmatch --project` work on REAPER projects and HypnoMix Studio sessions.
+- Autosave in Studio, an Ableton Push 3 preset in the MIDI Map panel, and rainbow track colours. A group bus wears its first track's colour.
+- Studio engines for Windows x64 and Intel Macs (BETA).
+
+### Changed
+
+- HypnoMix Studio needs macOS 13 or later on Apple silicon. Intel Mac and Windows Studio engines are BETA.
+- Monitoring reads In, Auto and Off everywhere. Crop Clip trims only.
+- A group's tracks sit together under its bus.
+- The Store drops entries that broke its rules. Browser entries for removed Store items are gone too.
+- DJ Mode adds The Entrancer to the bus only when you turn DJ Mode on, never on page load.
+
+### Fixed
+
+- 49 bugs from the 1.0.3 QA pass, across clip editing, the Session view, DJ Mode, review and the web app.
+- A session opens clean: it is not marked unsaved just by opening it.
+- Discarded or saved work no longer comes back from a recovery copy.
+- Enter in a dialog's text box presses its OK button.
+- The phone layout's status bar wraps instead of running off the screen.
+
 ## [1.0.3] - 2026-12-05
 
 Intel Mac installers are back alongside Apple silicon and Windows, plus Bluetooth CoreAudio support, DAW Emulator modes, 12 distinct themes, lower-latency meters, multi-instrument pitch review sub-options, and Arrange/Mixer workflow upgrades.
