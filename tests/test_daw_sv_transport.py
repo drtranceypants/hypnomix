@@ -1304,5 +1304,103 @@ loadJs('js/tempogrid.js');
         self.assertEqual(r["stateScene"]["stopCalls"], 0)
 
 
+    def test_mid_capture_bpm_and_meter_change_reloads_grid_and_snaps_to_new_bars(self):
+        script = (HARNESS % json.dumps(str(ROOT))) + r"""
+loadJs('js/timemap.js');
+loadJs('js/tempogrid.js');
+(async () => {
+  let nextReg = 1;
+  HX.refreshRegions = async () => {};
+  HX.mcp.tools.push('tempo_get_map', 'tempo_set_points', 'tempo_set_meter');
+  let engineMap = {
+    tempos: [{ beat: 0, bpm: 100, bpmEnd: 100, ramped: false }],
+    meters: [{ bar: 1, divisionsPerBar: 4, noteValue: 4 }],
+  };
+  ctx._onMcp = (name, args) => {
+    if (name === 'tempo_get_map') return JSON.parse(JSON.stringify(engineMap));
+    if (name === 'tempo_set_points') {
+      const pt = args.points && args.points[0];
+      if (pt) engineMap.tempos = [{ beat: 0, bpm: pt.bpm, bpmEnd: pt.bpm, ramped: false }];
+      return { ok: true };
+    }
+    if (name === 'tempo_set_meter') {
+      engineMap.meters = [{ bar: args.bar || 1, divisionsPerBar: args.divisions_per_bar, noteValue: args.note_value }];
+      return { ok: true };
+    }
+    if (name === 'cue_capture_to_arrangement') {
+      return { trackId: args.track_id, slot: args.slot, regionId: 'r' + (nextReg++), startSample: args.at_sample, lengthSamples: 192000 };
+    }
+    return { resized: true };
+  };
+  HX.S.session.tempo = 100;
+  await HX.grid.load();
+  const gridBefore = HX.grid.get().bpmAt(25);
+
+  /* Start rolling at bar 5 (100 BPM: 16 beats = 9.6s = 460800 samples) */
+  HX.cues.apply({
+    sample: 460800, sampleRate: 48000, rolling: false, scenes: 8,
+    tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: -1, slots: [
+      { slot: 0, name: 'Gtr 1', state: 'stopped', quantize: 'bar', lengthSeconds: 4.8, beats: 8, followAction: 'again' },
+      { slot: 1, name: 'Gtr 2', state: 'stopped', quantize: 'bar', lengthSeconds: 4.8, beats: 8, followAction: 'again' },
+    ] }],
+  });
+  await HX.locate(16); /* 9.6s */
+  HX.toggleRec();
+  nowMs = 1000;
+  await HX.launch('t2', 0);
+  /* Advance 0.4s -> 10.0s (480000 samples) */
+  nowMs = 1400;
+  HX.cues.apply({
+    sample: 480000, sampleRate: 48000, rolling: true, scenes: 8,
+    tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: 0, slots: [
+      { slot: 0, name: 'Gtr 1', state: 'running', quantize: 'bar', lengthSeconds: 4.8, beats: 8, positionFraction: 0.08, followAction: 'again' },
+      { slot: 1, name: 'Gtr 2', state: 'stopped', quantize: 'bar', lengthSeconds: 4.8, beats: 8, followAction: 'again' },
+    ] }],
+  }, HX.cues._seq());
+
+  /* Mid-capture BPM change 100 -> 150 via HX.tempo.setBpm(150)! */
+  const secBefore = HX.beatsToSec(HX.pos());
+  await HX.tempo.setBpm(150);
+  const gridAfterBpm = HX.grid.get().bpmAt(25);
+  const secAfter = HX.beatsToSec(HX.pos());
+
+  /* At 150 BPM, 4/4 bar = 1.6s (76800 samples): bar 7 = 9.6s (460800), bar 8 = 11.2s (537600).
+     Launch slot 1 at 10.1s (484800) -> MUST snap to bar 8 = 537600 (NOT stale 100-BPM 576000)! */
+  nowMs = 1500; /* +0.1s -> 10.1s */
+  await HX.launch('t2', 1);
+  const queuedExpected = HX.cues.arrRec.queued.t2 && HX.cues.arrRec.queued.t2.expectedStartSample;
+  /* Confirm slot 1 running at 11.3s (542400) */
+  nowMs = 2700;
+  HX.cues.apply({
+    sample: 542400, sampleRate: 48000, rolling: true, scenes: 8,
+    tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: 1, slots: [
+      { slot: 0, name: 'Gtr 1', state: 'stopped', quantize: 'bar', lengthSeconds: 4.8, beats: 8, followAction: 'again' },
+      { slot: 1, name: 'Gtr 2', state: 'running', quantize: 'bar', lengthSeconds: 3.2, beats: 8, positionFraction: 0.03, followAction: 'again' },
+    ] }],
+  }, HX.cues._seq());
+  nowMs = 3400; /* 12.0s = 576000 */
+  HX.mcp.stop = async () => { calls.push(['transport_stop', {}]); return { sample: 576000, rolling: false }; };
+  await HX.stop();
+  const captures = calls.filter((c) => c[0] === 'cue_capture_to_arrangement').map((c) => c[1]);
+
+  /* Meter change via HX.tempo.setMeter('3/4') also reloads HX.grid immediately */
+  await HX.tempo.setMeter('3/4', 1);
+  const meterAfter = HX.grid.get().meterAtBar(1).divisionsPerBar;
+
+  console.log(JSON.stringify({ gridBefore, gridAfterBpm, secBefore, secAfter, queuedExpected, captures, meterAfter }));
+})();
+"""
+        r = _run_node(script)
+        self.assertEqual(r["gridBefore"], 100)
+        self.assertEqual(r["gridAfterBpm"], 150)
+        self.assertAlmostEqual(r["secAfter"], r["secBefore"], places=2)
+        self.assertEqual(r["queuedExpected"], 537600)
+        self.assertEqual(r["captures"], [
+            {"track_id": "t2", "slot": 0, "at_sample": 460800},
+            {"track_id": "t2", "slot": 1, "at_sample": 537600},
+        ])
+        self.assertEqual(r["meterAfter"], 3)
+
+
 if __name__ == "__main__":
     unittest.main()

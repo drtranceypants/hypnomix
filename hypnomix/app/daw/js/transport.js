@@ -574,12 +574,35 @@
   }
 
   function applyLocalBpm(bpm) {
-    const beat = HX.pos();
+    const oldBpm = (S.session && S.session.tempo) || 120;
+    const pos = HX.pos();
+    const sec = (pos * 60) / oldBpm;
     S.session.tempo = bpm;
-    if (T.playing) { T.anchorBeat = beat; T.anchorT = performance.now(); }
+    const newBeat = (sec * bpm) / 60;
+    if (T.playing) { T.anchorBeat = newBeat; T.anchorT = performance.now(); }
+    else { T.stopBeat = newBeat; T.anchorBeat = newBeat; }
     const el = HX.$ && HX.$('#tempo');
     if (el) el.textContent = bpm.toFixed(2);
   }
+  async function reloadTempoGrid() {
+    if (HX.grid) {
+      if (HX.mcp && HX.mcp.connected && typeof HX.grid.load === 'function') {
+        try { await HX.grid.load(); } catch (_) {}
+      } else if (typeof HX.grid.set === 'function') {
+        HX.grid.set(null);
+      }
+    }
+    HX.emit('tempo-change', { tempo: S.session && S.session.tempo, meter: S.session && S.session.meter });
+  }
+  let tempoSyncPending = false;
+  HX.on('meter-frame', (m) => {
+    if (!m || typeof m.tempoBpm !== 'number' || !isFinite(m.tempoBpm) || !S.session || tempoSyncPending) return;
+    if (Math.abs(m.tempoBpm - S.session.tempo) > 0.005) {
+      tempoSyncPending = true;
+      applyLocalBpm(Math.round(m.tempoBpm * 100) / 100);
+      reloadTempoGrid().finally(() => { tempoSyncPending = false; });
+    }
+  });
 
   /* a live preview (drag or tap) remembers the tempo it started from, so a refused edit goes back to it */
   let previewBase = null;
@@ -617,6 +640,7 @@
       previewBase = null;
       if (!HX.mcp.connected) {
         applyLocalBpm(bpm);
+        await reloadTempoGrid();
         if (HX.sync && HX.sync.state && HX.sync.state.linkEnabled && HX.sync.canLinkTempo()) {
           HX.sync.setLinkTempo(bpm).catch(() => {});
         }
@@ -657,6 +681,7 @@
         if (HX.sync && HX.sync.state && HX.sync.state.linkEnabled && HX.sync.canLinkTempo()) {
           HX.sync.setLinkTempo(bpm).catch(() => {});
         }
+        await reloadTempoGrid();
         if (HX.auto && HX.auto.tempo && HX.auto.tempo.shown) HX.auto.loadTempo().catch(() => {});
         return true;
       } catch (e) {
@@ -677,6 +702,7 @@
       const bar = barOverride != null ? barOverride : 1;
       if (!HX.mcp.connected) {
         applyLocalMeter(num, den);
+        await reloadTempoGrid();
         HX.log('mock', 'tempo_set_meter ' + JSON.stringify({ bar, divisions_per_bar: num, note_value: den }));
         return true;
       }
@@ -689,6 +715,7 @@
       try {
         await HX.mcp.call('tempo_set_meter', { bar, divisions_per_bar: num, note_value: den });
         if (bar === 1) applyLocalMeter(num, den);
+        await reloadTempoGrid();
         if (bar > 1) HX.toast('Time signature set to ' + num + ' / ' + den + ' at bar ' + bar, 3000);
         return true;
       } catch (e) {
