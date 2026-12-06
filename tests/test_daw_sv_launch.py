@@ -801,7 +801,11 @@ class TestSessionRecordFixes(unittest.TestCase):
                     if (name === 'cue_record_arm') return {{ armed: true }};
                     if (name === 'cue_record_stop') {{ currentSlotRegion = nextTakeId; return {{ hasClip: true, regionId: nextTakeId, recordState: 'disabled' }}; }}
                     if (name === 'cue_list') return {{ tracks: [{{ trackId: '23271', slots: currentSlotRegion ? [{{ slot: 5, empty: false, regionId: currentSlotRegion }}] : [] }}] }};
-                    if (name === 'cue_set_clip') {{ currentSlotRegion = args.clear ? null : args.region_id; return {{ ok: true }}; }}
+                    if (name === 'cue_set_clip') {{
+                      /* Simulate Ardour cue_set_clip creating a transient clone regionId inside the cue box while original reg-take-1 stays in RegionFactory */
+                      currentSlotRegion = args.clear ? null : (args.region_id === 'reg-take-1' ? 'reg-clone-1' : args.region_id);
+                      return {{ ok: true, regionId: currentSlotRegion }};
+                    }}
                     return {{ ok: true }};
                   }},
                 }},
@@ -875,10 +879,10 @@ class TestSessionRecordFixes(unittest.TestCase):
         # Initial commit must not redundantly call cue_set_clip
         self.assertEqual(out["callsAfterTake1"], 0)
         self.assertIsNone(out["afterUndo1"])
-        self.assertEqual(out["afterRedo1"], "reg-take-1")
+        self.assertEqual(out["afterRedo1"], "reg-clone-1")
         self.assertEqual(out["afterTake2"], "reg-take-2")
-        # Undo of Take 2 restores Take 1 (not null!)
-        self.assertEqual(out["afterUndo2"], "reg-take-1")
+        # Undo of Take 2 restores Take 1 via persistent RegionFactory ID 'reg-take-1' (not transient clone 'reg-clone-1'!)
+        self.assertEqual(out["afterUndo2"], "reg-clone-1")
         self.assertFalse(out["sessionRecTakeHasUndoProp"])
         self.assertFalse(out["globalQuantHasUndoProp"])
         self.assertEqual(out["setClipCalls"], [

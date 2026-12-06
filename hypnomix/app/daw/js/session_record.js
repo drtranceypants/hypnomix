@@ -43,7 +43,8 @@
   };
 
   /* ── Session Record State & Helpers ── */
-  const activeRecordingSlots = new Map(); /* slotKey -> { trackId, slot, startedAt, prevTrackRecEnabled, finishing } */
+  const activeRecordingSlots = new Map(); /* slotKey -> { trackId, slot, startedAt, prevTrackRecEnabled, prevRegionId, finishing } */
+  const slotSourceRegion = Object.create(null); /* slotKey -> persistent RegionFactory ID (survives Ardour cue-clone IDs on Redo/overwrite) */
   let sessionRecFinishing = false;
 
   function sleepMs(ms) {
@@ -298,6 +299,9 @@
         return { ok: true };
       }
       if (!(HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function')) return { ok: true };
+      const k = I.slotKey(op.trackId, op.slot);
+      if (v) slotSourceRegion[k] = String(v);
+      else delete slotSourceRegion[k];
       if (typeof HX.cueSetClip === 'function') {
         return HX.cueSetClip(op.trackId, op.slot, v ? { regionId: String(v) } : { clear: true });
       }
@@ -343,7 +347,9 @@
 
     let wasEnabled = false;
     const prevCs = HX.cues && typeof HX.cues.slot === 'function' ? HX.cues.slot(trackId, slot) : null;
-    const prevRegionId = prevCs && !prevCs.empty && (prevCs.regionId || prevCs.region_id) ? String(prevCs.regionId || prevCs.region_id) : null;
+    const csRid = prevCs && !prevCs.empty && (prevCs.regionId || prevCs.region_id) ? String(prevCs.regionId || prevCs.region_id) : null;
+    const prevRegionId = (csRid && slotSourceRegion[k]) ? slotSourceRegion[k] : csRid;
+    const prevSlotDisplayRid = csRid;
     try {
       const disarm = await ensureTrackDisarmedForCueRecord(trackId);
       wasEnabled = !!disarm.wasEnabled;
@@ -353,7 +359,7 @@
       await HX.mcp.call('cue_record_arm', args, { quiet: true });
 
       /* Only mark active & light button AFTER cue_record_arm succeeds! */
-      activeRecordingSlots.set(k, { trackId, slot, startedAt: Date.now(), prevTrackRecEnabled: wasEnabled, prevRegionId, finishing: false });
+      activeRecordingSlots.set(k, { trackId, slot, startedAt: Date.now(), prevTrackRecEnabled: wasEnabled, prevRegionId, prevSlotDisplayRid, finishing: false });
       persistRecordingSlots();
       const cs = HX.cues && typeof HX.cues.slot === 'function' ? HX.cues.slot(trackId, slot) : null;
       if (cs) cs.recording = true;
@@ -417,8 +423,8 @@
         );
       }
 
-      const prevRid = entry && entry.prevRegionId ? String(entry.prevRegionId) : null;
-      const verified = await verifyRecordedSlotClip(trackId, slot, stopRes, prevRid, o);
+      const prevDisplayRid = entry && (entry.prevSlotDisplayRid || entry.prevRegionId) ? String(entry.prevSlotDisplayRid || entry.prevRegionId) : null;
+      const verified = await verifyRecordedSlotClip(trackId, slot, stopRes, prevDisplayRid, o);
       if (HX.cues && typeof HX.cues.kick === 'function') HX.cues.kick();
 
       if (!verified.hasClip) {
@@ -436,6 +442,7 @@
         if (HX.cues && typeof HX.cues.kick === 'function') HX.cues.kick();
       }
 
+      if (verified.regionId) slotSourceRegion[k] = String(verified.regionId);
       if (verified.regionId && typeof HX.commit === 'function') {
         const beforeVal = entry && entry.prevRegionId ? String(entry.prevRegionId) : null;
         try {
