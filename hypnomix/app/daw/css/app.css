@@ -1240,6 +1240,10 @@ button { cursor: default; }
 .tog.xf-a.on { background: var(--acc); border-color: var(--acc); color: #121212; }
 .tog.xf-b.on { background: #5aa8ff; border-color: #5aa8ff; color: #04121f; }
 .tog.tk.on { background: var(--acc); border-color: var(--acc); color: #121212; }
+.tog.bta.on { background: var(--acc); border-color: var(--acc); color: var(--acc-ink); }
+[data-theme="session-classic"] .tog.bta.on { background: #8a4500; border-color: var(--line2); color: #ffffff; }
+[data-theme="session-mid-dark"] .tog.bta.on { background: #ff9e1b; border-color: #121212; color: #121212; }
+.tog.bta:focus-visible { outline: 2px solid var(--focus, var(--acc)); outline-offset: 1px; }
 .tog.act { width: 20px; }
 .tog.act.off { background: transparent; color: var(--tx3); }
 .val {

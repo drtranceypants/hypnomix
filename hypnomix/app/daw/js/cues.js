@@ -19,6 +19,18 @@
     }
     return !!(S.launched && Object.keys(S.launched).length > 0);
   };
+  C.isTrackOverridden = function (trackId) {
+    if (trackId == null) return false;
+    const tid = String(trackId);
+    if (C.overridden.has(tid)) return true;
+    if (C.available()) {
+      const t = C.tracks && C.tracks[tid];
+      if (!t) return false;
+      if (t.playingSlot >= 0) return true;
+      return Object.values(t.slots || {}).some((s) => s && (s.state !== 'stopped' || s.queued));
+    }
+    return !!(S.launched && (S.launched[tid] || S.launched[trackId]));
+  };
   C.sessionDiffers = function () {
     if (C.available()) {
       if (C._engineDiffers === true) return true;
@@ -34,10 +46,12 @@
       el.classList.toggle('on', differs);
       el.setAttribute('aria-pressed', String(differs));
     }
+    HX.emit('bta-state', { differs });
     return differs;
   };
 
   let cmdSeq = 0, btaSeq = 0, stopSeq = 0, nextLaunchId = 1, hydratedBta = false, hydratedArrRec = false;
+  let trackBtaSeq = {};
   const launchUidPrefix = (HX.tabLeader && HX.tabLeader.id) ? (HX.tabLeader.id + ':') : ('tab-' + Math.random().toString(36).slice(2, 8) + ':');
   const allocLaunchId = () => launchUidPrefix + (nextLaunchId++);
   let pendingLaunchSeq = 0, lastAppliedPollSeq = 0;
@@ -91,7 +105,7 @@
       }
     } catch (_) {}
   }
-  function saveOverridden(broadcastOp) {
+  function saveOverridden(broadcastOp, trackId) {
     if (!C.available()) return;
     const k = btaCacheKey();
     const list = Array.from(C.overridden);
@@ -102,7 +116,9 @@
       }
     } catch (_) {}
     if (broadcastOp && HX.tabLeader && HX.tabLeader.broadcast) {
-      HX.tabLeader.broadcast({ type: 'bta-sync', key: k, op: broadcastOp, ids: list });
+      const msg = { type: 'bta-sync', key: k, op: broadcastOp, ids: list };
+      if (trackId != null) msg.trackId = String(trackId);
+      HX.tabLeader.broadcast(msg);
     }
   }
   function loadOverridden(tracks) {
@@ -123,10 +139,23 @@
     if (msg.key && k && msg.key !== k) return;
     if (msg.op === 'clear') {
       btaSeq = ++cmdSeq;
+      trackBtaSeq = {};
       C.overridden.clear();
+      C._engineDiffers = false;
       clearLocalActiveSlots();
       C.syncBackToArr();
+      HX.emit('cues');
       HX.emit('back-to-arrangement', { rolling: !!(HX.T && HX.T.playing), demo: !C.available(), fromSync: true });
+      return;
+    } else if (msg.op === 'clear-track' && msg.trackId != null) {
+      const tid = String(msg.trackId);
+      trackBtaSeq[tid] = ++cmdSeq;
+      C.overridden.delete(tid);
+      clearLocalTrackSlots(tid);
+      if (C.overridden.size === 0 && !C.hasActive()) C._engineDiffers = false;
+      C.syncBackToArr();
+      HX.emit('cues');
+      HX.emit('back-to-arrangement', { rolling: !!(HX.T && HX.T.playing), demo: !C.available(), trackId: tid, fromSync: true });
       return;
     } else if (Array.isArray(msg.ids)) {
       C.overridden.clear();
@@ -302,15 +331,17 @@
       if (C.hasPersistedArrRec()) C.kick();
     }
   });
-  function clearLocalActiveSlots() {
-    for (const tid of Object.keys(C.tracks || {})) {
-      const tr = C.tracks[tid];
-      if (!tr) continue;
-      tr.playingSlot = -1;
-      for (const s of Object.values(tr.slots || {})) {
-        if (s) { s.state = 'stopped'; s.queued = false; }
-      }
+  function clearLocalTrackSlots(trackId) {
+    const tid = String(trackId);
+    const tr = C.tracks && C.tracks[tid];
+    if (!tr) return;
+    tr.playingSlot = -1;
+    for (const s of Object.values(tr.slots || {})) {
+      if (s) { s.state = 'stopped'; s.queued = false; }
     }
+  }
+  function clearLocalActiveSlots() {
+    for (const tid of Object.keys(C.tracks || {})) clearLocalTrackSlots(tid);
   }
 
   let inflight = false, timer = 0, failures = 0;
@@ -1266,37 +1297,62 @@
     let maxRow = -1;
     if (r && Array.isArray(r.overriddenTrackIds)) {
       C.overridden.clear();
-      for (const oid of r.overriddenTrackIds) C.overridden.add(String(oid));
+      for (const oid of r.overriddenTrackIds) {
+        const sOid = String(oid);
+        if (pollSeq != null && trackBtaSeq[sOid] && pollSeq < trackBtaSeq[sOid]) continue;
+        C.overridden.add(sOid);
+      }
     }
-    const hasTopBool = !!(r && (typeof r.backToArrangement === 'boolean' || typeof r.sessionDiffers === 'boolean' || Array.isArray(r.overriddenTrackIds)));
+    const hasTopBool = !!(r && (
+      typeof r.backToArrangement === 'boolean' ||
+      typeof r.sessionDiffers === 'boolean' ||
+      typeof r.sessionDiffersFromArrangement === 'boolean' ||
+      Array.isArray(r.overriddenTrackIds)
+    ));
     if (r && typeof r.backToArrangement === 'boolean') {
       C._engineDiffers = r.backToArrangement;
       if (!r.backToArrangement) C.overridden.clear();
     } else if (r && typeof r.sessionDiffers === 'boolean') {
       C._engineDiffers = r.sessionDiffers;
       if (!r.sessionDiffers) C.overridden.clear();
+    } else if (r && typeof r.sessionDiffersFromArrangement === 'boolean') {
+      C._engineDiffers = r.sessionDiffersFromArrangement;
+      if (!r.sessionDiffersFromArrangement) C.overridden.clear();
     } else {
       C._engineDiffers = null;
     }
     let hasPerTrackBool = false;
     let anyActiveNow = false;
+    let suppressedStaleTrack = false;
     for (const t of (r && r.tracks) || []) {
+      const tid = String(t.trackId);
+      const staleTrackBta = !!(pollSeq != null && trackBtaSeq[tid] && pollSeq < trackBtaSeq[tid]);
       const slots = {};
       const explicitTrackOverride = typeof t.sessionOverride === 'boolean' ? t.sessionOverride
         : typeof t.leftArrangement === 'boolean' ? t.leftArrangement
+        : typeof t.cueOverridesDisk === 'boolean' ? t.cueOverridesDisk
         : typeof t.backToArrangement === 'boolean' ? t.backToArrangement
         : typeof t.cueOverride === 'boolean' ? t.cueOverride : null;
       if (explicitTrackOverride !== null) hasPerTrackBool = true;
-      let active = t.playingSlot >= 0;
+      let active = !staleTrackBta && t.playingSlot >= 0;
       for (const s of t.slots || []) {
-        slots[s.slot] = s;
+        const slotCopy = staleTrackBta ? Object.assign({}, s, { state: 'stopped', queued: false }) : s;
+        slots[s.slot] = slotCopy;
         maxRow = Math.max(maxRow, s.slot);
-        if (s.state !== 'stopped' || s.queued) active = true;
+        if (!staleTrackBta && (s.state !== 'stopped' || s.queued)) active = true;
       }
-      if (active) anyActiveNow = true;
-      if (explicitTrackOverride === true || active) C.overridden.add(String(t.trackId));
-      else if (explicitTrackOverride === false && !active) C.overridden.delete(String(t.trackId));
-      tracks[t.trackId] = { playingSlot: t.playingSlot, slots, name: t.name, dataType: t.dataType };
+      if (staleTrackBta) {
+        suppressedStaleTrack = true;
+        C.overridden.delete(tid);
+      } else {
+        if (active) anyActiveNow = true;
+        if (explicitTrackOverride === true || active) C.overridden.add(tid);
+        else if (explicitTrackOverride === false && !active) C.overridden.delete(tid);
+      }
+      tracks[t.trackId] = { playingSlot: staleTrackBta ? -1 : t.playingSlot, slots, name: t.name, dataType: t.dataType };
+    }
+    if (suppressedStaleTrack && !anyActiveNow && C.overridden.size === 0) {
+      C._engineDiffers = false;
     }
     pruneStaleStorageKeys();
     if (!hydratedBta) {
@@ -1393,7 +1449,8 @@
       const r = mock.launch(trackId, n, hasExtra ? extra : undefined);
       const L = S.launched && S.launched[trackId];
       if (L) {
-        C.overridden.add(String(trackId));
+        delete trackBtaSeq[String(trackId)];
+    C.overridden.add(String(trackId));
         if (HX.T && HX.T.rec) openActiveRecord(trackId, n, viewBeatToSample(L.startBeat), { lengthSeconds: b2sSec(L.len || 4), loop: true });
       } else {
         if (HX.T && HX.T.playing) C.overridden.add(String(trackId));
@@ -1415,6 +1472,7 @@
     if (HX.T && HX.T.rec && !C.hasEngineArrRec()) {
       recordLaunchEvent(trackId, n, atSample, fromStopped, slotObj);
     }
+    delete trackBtaSeq[String(trackId)];
     C.overridden.add(String(trackId));
     saveOverridden('set');
     C.syncBackToArr();
@@ -1466,6 +1524,7 @@
       const slotObj = tr.slots && tr.slots[n];
       if (slotObj) {
         launchedTids.push(tid);
+        delete trackBtaSeq[String(tid)];
         C.overridden.add(String(tid));
         if (HX.T && HX.T.rec && !C.hasEngineArrRec()) {
           recordLaunchEvent(tid, n, atSample, fromStopped, slotObj);
@@ -1572,27 +1631,94 @@
     C.kick();
     return res;
   };
-  HX.backToArrangement = async function () {
+  HX.backToArrangement = async function (trackId) {
+    const singleTrack = trackId != null && String(trackId) !== '';
+    const isDemo = !C.available();
+    const rolling = !!(HX.T && HX.T.playing);
+
+    if (singleTrack) {
+      const tid = String(trackId);
+      const hadTrackRec = !C.hasEngineArrRec() && (!!rec.active[tid] || rec.completed.some((seg) => seg && seg.trackId === tid));
+      if (rec.active[tid]) closeActiveRecord(tid, viewBeatToSample(curBeat()));
+      delete rec.queued[tid];
+      delete rec.stoppingAt[tid];
+      trackBtaSeq[tid] = ++cmdSeq;
+      C.overridden.delete(tid);
+      clearLocalTrackSlots(tid);
+      if (C.overridden.size === 0 && !C.hasActive()) C._engineDiffers = false;
+      saveOverridden('clear-track', tid);
+      HX.emit('back-to-arrangement', { rolling, demo: isDemo, trackId: tid });
+      if (isDemo) {
+        if (S.launched) {
+          delete S.launched[tid];
+          delete S.launched[trackId];
+        }
+        C.syncBackToArr();
+        HX.emit('launch');
+        HX.emit('cues');
+        if (hadTrackRec) await C.flushArrangementRec();
+        return { ok: true, rolling, trackId: tid };
+      }
+      C.syncBackToArr();
+      const btaTool = ['cue_back_to_arrangement', 'session_back_to_arrangement', 'back_to_arrangement'].find((n) => HX.mcp && HX.mcp.has && HX.mcp.has(n));
+      let res = null;
+      let fellBackGlobal = false;
+      if (btaTool) {
+        if (HX.exportBusy && HX.exportBusy()) { HX.transportBusy && HX.transportBusy(); return null; }
+        try {
+          res = await HX.mcp.call(btaTool, { track_id: tid });
+        } catch (e) {
+          if (HX.exportRefused && HX.exportRefused(e)) return null;
+          if (HX.mcp && HX.mcp.has && HX.mcp.has('cue_stop')) {
+            res = await call('cue_stop', { track_id: tid, now: true }, 'Back to Arrangement');
+          } else {
+            fellBackGlobal = true;
+            res = await call(btaTool, {}, 'Back to Arrangement');
+          }
+        }
+      } else {
+        res = await call('cue_stop', { track_id: tid, now: true }, 'Back to Arrangement');
+      }
+      if (fellBackGlobal) {
+        btaSeq = ++cmdSeq;
+        trackBtaSeq = {};
+        C.overridden.clear();
+        C._engineDiffers = false;
+        clearLocalActiveSlots();
+      } else {
+        trackBtaSeq[tid] = ++cmdSeq;
+        C.overridden.delete(tid);
+        clearLocalTrackSlots(tid);
+        if (C.overridden.size === 0 && !C.hasActive()) C._engineDiffers = false;
+      }
+      saveOverridden();
+      C.syncBackToArr();
+      HX.emit('cues');
+      if (hadTrackRec) await C.flushArrangementRec();
+      C.kick();
+      return res;
+    }
+
     const hadRec = !C.hasEngineArrRec() && (Object.keys(rec.active).length > 0 || rec.completed.length > 0);
     if (hadRec || Object.keys(rec.queued).length > 0) closeAllActiveRecords(viewBeatToSample(curBeat()));
     btaSeq = ++cmdSeq;
+    trackBtaSeq = {};
     pendingLaunchSeq = 0;
     C.overridden.clear();
     C._engineDiffers = false;
     clearLocalActiveSlots();
     saveOverridden('clear');
-    const isDemo = !C.available();
-    HX.emit('back-to-arrangement', { rolling: !!(HX.T && HX.T.playing), demo: isDemo });
+    HX.emit('back-to-arrangement', { rolling, demo: isDemo });
     if (isDemo) {
       Object.keys(S.launched || {}).forEach((tid) => { delete S.launched[tid]; });
       C.syncBackToArr();
       HX.emit('launch');
       HX.emit('cues');
       if (hadRec) await C.flushArrangementRec();
-      return { ok: true, rolling: !!(HX.T && HX.T.playing) };
+      return { ok: true, rolling };
     }
     C.syncBackToArr();
-    const btaTool = ['session_back_to_arrangement', 'cue_back_to_arrangement', 'back_to_arrangement'].find((n) => HX.mcp && HX.mcp.has && HX.mcp.has(n));
+    const btaTool = ['cue_back_to_arrangement', 'session_back_to_arrangement', 'back_to_arrangement'].find((n) => HX.mcp && HX.mcp.has && HX.mcp.has(n));
     let res = null;
     if (btaTool) {
       res = await call(btaTool, {}, 'Back to Arrangement');
@@ -1600,6 +1726,7 @@
       res = await call('cue_stop', { now: true }, 'Back to Arrangement');
     }
     btaSeq = ++cmdSeq;
+    trackBtaSeq = {};
     pendingLaunchSeq = 0;
     C.overridden.clear();
     C._engineDiffers = false;
@@ -1742,7 +1869,7 @@
   };
 
   HX.on('view', () => schedule(S.ui.view === 'session' ? 0 : null));
-  HX.on('session', () => { C.sig = ''; prunedStorageKey = ''; hydratedBta = false; hydratedArrRec = false; pendingLaunchSeq = 0; lastAppliedPollSeq = 0; launchInFlight = 0; launchDoneSeq = 0; C.overridden.clear(); C._engineDiffers = null; slotLenCache.clear(); rec.active = {}; rec.queued = {}; rec.stoppingAt = {}; rec.completed = []; rec.closedIds.clear(); rec.lastStopIds = []; rec.lastPollSample = null; pruneStaleStorageKeys(); C.syncBackToArr(); schedule(0); });
+  HX.on('session', () => { C.sig = ''; prunedStorageKey = ''; hydratedBta = false; hydratedArrRec = false; pendingLaunchSeq = 0; lastAppliedPollSeq = 0; launchInFlight = 0; launchDoneSeq = 0; trackBtaSeq = {}; C.overridden.clear(); C._engineDiffers = null; slotLenCache.clear(); rec.active = {}; rec.queued = {}; rec.stoppingAt = {}; rec.completed = []; rec.closedIds.clear(); rec.lastStopIds = []; rec.lastPollSample = null; pruneStaleStorageKeys(); C.syncBackToArr(); schedule(0); });
   HX.on('live', () => { C.syncBackToArr(); schedule(0); });
   HX.on('launch', () => C.syncBackToArr());
   /* play / stop: read soon (the slots follow the transport); only when it changes, and only where the grid shows */
