@@ -67,29 +67,58 @@
     catch (e) { if (!(HX.exportRefused && HX.exportRefused(e))) HX.toast((label || name) + ': ' + e.message, 3600); C.kick(); return null; }
   }
 
-  HX.launch = function (trackId, n) {
+  async function ensureRolling() {
+    if (!C.rolling && !(HX.T && HX.T.playing)) {
+      if (typeof HX.play === 'function') HX.play();
+      else if (HX.mcp && HX.mcp.has && HX.mcp.has('transport_play')) {
+        try { await HX.mcp.call('transport_play', {}); } catch (_) {}
+      }
+    }
+  }
+  HX.launch = async function (trackId, n) {
     if (!C.available()) return mock.launch(trackId, n);
     if (!C.slot(trackId, n)) return HX.stopTrackClip(trackId);
-    return call('cue_launch', { track_id: trackId, slot: n }, 'Launch');
+    const r = await call('cue_launch', { track_id: trackId, slot: n }, 'Launch');
+    await ensureRolling();
+    return r;
   };
-  HX.launchScene = function (n) {
+  HX.launchScene = async function (n) {
     if (!C.available()) return mock.launchScene(n);
-    return call('scene_launch', { scene: n }, 'Scene');
+    const r = await call('scene_launch', { scene: n }, 'Scene');
+    await ensureRolling();
+    return r;
   };
   HX.stopTrackClip = function (trackId) {
     if (!C.available()) return mock.stopTrackClip(trackId);
     return call('cue_stop', { track_id: trackId }, 'Stop');
   };
-  HX.stopAllClips = function () {
+  HX.stopAllClips = async function () {
     if (!C.available()) return Object.keys(S.launched).forEach(mock.stopTrackClip);
-    return call('cue_stop', {}, 'Stop all');
+    const res = await call('cue_stop', { now: true }, 'Stop all');
+    const extras = [];
+    for (const tid of Object.keys(C.tracks || {})) {
+      const tr = C.tracks[tid];
+      if (!tr) continue;
+      const active = tr.playingSlot >= 0 || Object.values(tr.slots || {}).some((s) => s && s.state && s.state !== 'stopped');
+      if (active) extras.push(HX.mcp.call('cue_stop', { track_id: tid, now: true }).catch(() => {}));
+    }
+    if (extras.length) await Promise.all(extras);
+    if ((C.rolling || (HX.T && HX.T.playing)) && HX.mcp.has && HX.mcp.has('transport_stop')) {
+      try { await HX.mcp.call('transport_stop', {}); } catch (_) {}
+    }
+    C.kick();
+    return res;
   };
 
-  /* src: {regionId} | {file} | {clear:true}. The engine answers when the clip is in the slot (it loads it first). */
+  /* src: {regionId} | {file} | {clear:true}. The engine answers when the clip is in the slot (it loads it first).
+     src.props (optional, with a clip, never with clear): launch settings sent in the same call, in cue_set_clip's own
+     field names (beats, name, launch_style, quantize, follow_action…), so one call loads a sample-accurate scene clip. */
+  const SET_CLIP_PROPS = ['name', 'beats', 'launch_style', 'quantize', 'follow_action', 'follow_action2', 'follow_probability', 'follow_count', 'follow_length_bars', 'gain_db', 'stretchable', 'tempo', 'cue_isolated'];
   HX.cueSetClip = async function (trackId, n, src) {
     if (!C.available()) throw new Error('clips go into slots on the engine (connect first)');
     if (HX.editBlocked && HX.editBlocked()) throw new Error(HX.editBlocked());
     const args = Object.assign({ track_id: trackId, slot: n }, src.regionId ? { region_id: src.regionId } : src.file ? { file: src.file } : { clear: true });
+    if (!args.clear && src.props) for (const k of SET_CLIP_PROPS) if (src.props[k] != null) args[k] = src.props[k];
     const M = HX.mcp;
     if (!M._longCalls) M._baseTimeout = M.timeoutMs;
     M._longCalls = (M._longCalls || 0) + 1; M.timeoutMs = 90000;

@@ -500,5 +500,290 @@ class SessionDjTab(unittest.TestCase):
         self.assertIn("HX.S.ui.view === 'session' && HX.S.ui.sesBottomTab === 'dj'", src)
 
 
+AUTO_SWITCH_SCRIPT = PANEL_SCRIPT.split("const listeners = {};")[0] + r"""
+const listeners = {};
+const calls = [];
+const apiCalls = [];
+const mockLaunches = [];
+let beat = 0;
+const filled = {};   /* what cue_list reports: trackId -> { slot -> state } */
+const T = { playing: false };
+
+const HX = {
+  S: {
+    ui: { view: 'session', trackId: '10', clipId: null },
+    session: {
+      tempo: 106, sampleRate: 48000, meter: [4, 4], loop: { on: false },
+      tracks: [
+        { id: '10', name: 'Drums', kind: 'audio', color: '#c8b37c', real: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+        { id: '11', name: 'Bass', kind: 'audio', color: '#7cc8b3', real: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+      ],
+      master: { id: 'm', name: 'Master', faderDb: 0, meter: {} },
+    },
+    scenes: [], launched: {},
+  },
+  T,
+  pos: () => beat,
+  play() { T.playing = true; HX.emit('transport'); },
+  $: (sel, root) => (root ? root.querySelector(sel) : document.querySelector(sel)),
+  $$: (sel, root) => (root ? root.querySelectorAll(sel) : []),
+  h(spec, attrs, ...children) {
+    const parts = spec.split('.');
+    const el = new El(parts[0]);
+    for (let i = 1; i < parts.length; i++) el.classList.add(parts[i]);
+    if (attrs) {
+      for (const [k, v] of Object.entries(attrs)) {
+        if (k === 'style' && typeof v === 'object') Object.assign(el.style, v);
+        else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2), v);
+        else el.setAttribute(k, v);
+      }
+    }
+    el.append(...children);
+    return el;
+  },
+  on(ev, fn) { (listeners[ev] || (listeners[ev] = [])).push(fn); },
+  emit(ev, data) { for (const fn of (listeners[ev] || [])) fn(data); },
+  onFrame() {},
+  track: (id) => HX.S.session.tracks.find((t) => t.id === id),
+  isTrackSelected: (id) => HX.S.ui.trackId === id,
+  select(tid, cid) { HX.S.ui.trackId = tid; HX.S.ui.clipId = cid || null; HX.emit('select'); },
+  bindDrag() {}, markHeld() {}, fmtDb: (v) => String(v), fmtPan: (v) => String(v),
+  toast(m) { toasts.push(m); }, log() {},
+  launchScene(i) { mockLaunches.push(i); },
+  stopTrackClip() {},
+  async confirm(title, body, ok) { confirms.push({ title, body, ok }); return confirmAnswer; },
+  api: {
+    inApp: true,
+    async post(url, body) {
+      apiCalls.push({ url, body });
+      if (sliceFail && url === '/api/daw/auto-scenes-slice') { const e = new Error('HTTP 404'); e.body = { error: sliceFail }; throw e; }
+      return {
+        ok: true,
+        scenes: [
+          { index: 0, name: 'Intro', label: 'Intro (8b)', bars: 8, len: 32 },
+          { index: 1, name: 'Verse 1', label: 'Verse 1 (4b)', bars: 4, len: 16 },
+          { index: 2, name: 'Chorus', label: 'Chorus (4b)', bars: 4, len: 16 },
+        ],
+        arrangement_order: [
+          { step: 0, scene_index: 0, bars: 8 }, { step: 1, scene_index: 1, bars: 4 },
+          { step: 2, scene_index: 2, bars: 4 }, { step: 3, scene_index: 1, bars: 4 },
+        ],
+        clips: [
+          { track_id: '10', track_name: 'Drums', scene_index: 0, slot: 0, file: '/tmp/s/intro_drums.wav', beats: 32, name: 'Intro · Drums' },
+          { track_id: '11', track_name: 'Bass', scene_index: 0, slot: 0, file: '/tmp/s/intro_bass.wav', beats: 32, name: 'Intro · Bass' },
+          { track_id: '10', track_name: 'Drums', scene_index: 1, slot: 1, file: '/tmp/s/verse_drums.wav', beats: 16, name: 'Verse 1 · Drums' },
+          { track_id: 'zzz', track_name: 'bass', scene_index: 2, slot: 2, file: '/tmp/s/chorus_bass.wav', beats: 16, name: 'Chorus · Bass' },
+        ],
+      };
+    },
+  },
+  mcp: {
+    connected: true,
+    has: (name) => ['cue_list', 'cue_set_props', 'cue_launch', 'cue_stop', 'scene_launch', 'cue_set_clip', 'scene/rename', 'transport_stop'].includes(name),
+    async call(name, args) {
+      calls.push({ name, args });
+      if (name === 'cue_list') {
+        return { scenes: 8, sample: 0, rolling: false, sampleRate: 48000, tracks: Object.keys(filled).map((tid) => ({ trackId: tid, name: tid, dataType: 'audio', playingSlot: -1, slots: Object.values(filled[tid]) })) };
+      }
+      return {};
+    },
+  },
+};
+const toasts = [];
+const confirms = [];
+let confirmAnswer = true;
+let sliceFail = null;
+const ctx = {
+  window: { HX }, HX, document, performance: { now: () => Date.now() },
+  setTimeout: () => 1, clearTimeout: () => {},
+  WeakMap, Set, Map, Array, Object, Number, String, Boolean, Math, Date, JSON,
+};
+ctx.window = ctx;
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), ctx);
+vm.runInContext(fs.readFileSync(process.argv[2], 'utf8'), ctx);
+
+const plain = (x) => JSON.parse(JSON.stringify(x));
+const restart = () => { AS.stop(); T.playing = false; beat = 0; AS.start(); };
+const flush = () => new Promise((r) => setImmediate(r));
+const sceneLaunches = () => calls.filter((c) => c.name === 'scene_launch').map((c) => c.args.scene);
+function find(root, cls) { return root.querySelector('.' + cls); }
+
+let AS;
+(async () => {
+  HX.mountSession();
+  AS = HX.autoSwitch;
+  assert(AS, 'HX.autoSwitch is exposed');
+  for (const fn of ['toggle', 'start', 'stop', 'setOrder']) assert.strictEqual(typeof AS[fn], 'function', fn + '() exposed');
+  assert.strictEqual(AS.active, false);
+  const swBtn = find(viewSession, 'sg-autoswitch-btn');
+  assert(swBtn, 'Auto-Switch button is in the Session toolbar');
+  assert.strictEqual(swBtn.textContent, '\u21E2 Auto-Switch');
+  assert.strictEqual(swBtn.getAttribute('title'), 'Auto-switch scenes in Arrangement View order');
+  const autoBtn = find(viewSession, 'sg-auto-scenes-btn');
+  assert(autoBtn && autoBtn.textContent === '\u2726 Auto Scenes');
+  /* it sits right beside Auto Scenes */
+  const kids = autoBtn.parentNode.children;
+  assert.strictEqual(kids[kids.indexOf(autoBtn) + 1], swBtn, 'Auto-Switch is next to Auto Scenes');
+
+  /* ---------- Auto Scenes loads the sliced clips ---------- */
+  filled['10'] = { 5: { slot: 5, empty: false, name: 'stale', regionId: 'old' } };
+  HX.cues.tracks = { '10': { playingSlot: -1, slots: { 5: { slot: 5, empty: false, name: 'stale' } }, name: 'Drums', dataType: 'audio' } };
+  calls.length = 0;
+  /* filled slots: it asks first, and a No changes nothing */
+  confirmAnswer = false;
+  autoBtn.click();
+  for (let i = 0; i < 5; i++) await flush();
+  assert.strictEqual(confirms.length, 1, 'asks before replacing filled slots');
+  assert(/1 filled clip slot\b/.test(confirms[0].body), confirms[0].body);
+  assert.strictEqual(apiCalls.length, 0, 'No: nothing is sliced');
+  assert.strictEqual(calls.filter((c) => c.name === 'cue_set_clip').length, 0, 'No: no slot is touched');
+  confirmAnswer = true;
+  autoBtn.click();
+  for (let i = 0; i < 100 && calls.filter((c) => c.name === 'scene/rename').length < 3; i++) await flush();
+  assert.strictEqual(confirms.length, 2);
+  assert.strictEqual(apiCalls[0].url, '/api/daw/auto-scenes-slice', 'slice endpoint is asked first');
+  assert.strictEqual(apiCalls.length, 1, 'one request: a detection-only call is not made when slicing worked');
+  const sets = calls.filter((c) => c.name === 'cue_set_clip').map((c) => c.args);
+  assert.deepStrictEqual(plain(sets[0]), { track_id: '10', slot: 5, clear: true }, 'old slots are cleared before anything is loaded');
+  const loads = sets.filter((a) => a.file);
+  assert.strictEqual(loads.length, 4, 'every sliced clip is loaded');
+  assert.strictEqual(sets.indexOf(loads[0]), 1, 'loads come after the clear');
+  const want = (tid, slot, file, beats, name) => ({ track_id: tid, slot, file, beats, name, launch_style: 'oneshot', follow_action: 'again', quantize: 'bar' });
+  const has = (a) => assert(loads.some((l) => JSON.stringify(Object.entries(l).sort()) === JSON.stringify(Object.entries(a).sort())), 'missing load ' + JSON.stringify(a));
+  has(want('10', 0, '/tmp/s/intro_drums.wav', 32, 'Intro \u00b7 Drums'));
+  has(want('11', 0, '/tmp/s/intro_bass.wav', 32, 'Intro \u00b7 Bass'));
+  has(want('10', 1, '/tmp/s/verse_drums.wav', 16, 'Verse 1 \u00b7 Drums'));
+  has(want('11', 2, '/tmp/s/chorus_bass.wav', 16, 'Chorus \u00b7 Bass'));   /* unknown track id: matched by track_name */
+  assert.deepStrictEqual(plain(calls.filter((c) => c.name === 'scene/rename').map((c) => c.args)),
+    [{ index: 0, name: 'Intro (8b)' }, { index: 1, name: 'Verse 1 (4b)' }, { index: 2, name: 'Chorus (4b)' }]);
+  assert.strictEqual(calls.filter((c) => c.name === 'cue_set_props').length, 0, 'launch settings go in the cue_set_clip call itself');
+  assert.deepStrictEqual(plain(HX.S.arrangementOrder), [0, 1, 2, 1], 'arrangement order is stored');
+  assert.strictEqual(autoBtn.textContent, '\u2726 Auto Scenes', 'button label is restored');
+
+  /* slicing refused (no saved session): falls back to the arrangement and says why, plainly */
+  sliceFail = 'no saved session to slice (save the session first)';
+  const savedCueTracks = HX.cues.tracks; HX.cues.tracks = {}; apiCalls.length = 0; toasts.length = 0;
+  autoBtn.click();
+  for (let i = 0; i < 100 && !toasts.length; i++) await flush();
+  assert.deepStrictEqual(apiCalls.map((c) => c.url), ['/api/daw/auto-scenes-slice', '/api/daw/auto-scenes'], JSON.stringify(toasts));
+  assert(Array.isArray(apiCalls[1].body.tracks), 'the fallback sends the page arrangement');
+  assert(toasts.some((t) => /audio slices not made: no saved session to slice \(save the session first\)/.test(t)), JSON.stringify(toasts));
+  assert.strictEqual(autoBtn.disabled, false);
+  sliceFail = null; HX.cues.tracks = savedCueTracks;
+  { /* run the sliced load again so the scene names below are the sliced ones */
+    const renames = () => calls.filter((c) => c.name === 'scene/rename').length;
+    const before = renames();
+    autoBtn.click();
+    for (let i = 0; i < 100 && renames() < before + 3; i++) await flush();
+    for (let i = 0; i < 5; i++) await flush();
+  }
+
+  /* ---------- Auto-Switch walks the arrangement order ---------- */
+  assert.deepStrictEqual(plain(AS.setOrder(HX.S.arrangementOrder)), [0, 1, 2, 1]);
+  calls.length = 0; beat = 0;
+  swBtn.click();   /* toggle on, nothing playing: scene of step 0 launches */
+  await flush(); await flush();
+  assert.strictEqual(AS.active, true);
+  assert.strictEqual(swBtn.getAttribute('aria-pressed'), 'true');
+  assert.deepStrictEqual(sceneLaunches(), [0]);
+  assert.strictEqual(swBtn.textContent, '\u21E2 Auto 1/4 \u00b7 Intro (8b)');
+  AS.tick(10); AS.tick(30.9);
+  assert.deepStrictEqual(sceneLaunches(), [0], 'nothing is queued before the last beat');
+  AS.tick(31);
+  assert.deepStrictEqual(sceneLaunches(), [0, 1], 'next scene is launched 1 beat before the end (lands on the bar)');
+  assert.strictEqual(swBtn.textContent, '\u21E2 Auto 1/4 \u00b7 Intro (8b)', 'still the current scene until the bar');
+  assert.strictEqual(AS.queued.scene, 1);
+  AS.tick(31.5);
+  assert.deepStrictEqual(sceneLaunches(), [0, 1], 'queued once');
+  AS.tick(32.02);
+  assert.strictEqual(swBtn.textContent, '\u21E2 Auto 2/4 \u00b7 Verse 1 (4b)');
+  AS.tick(47); AS.tick(48.01);
+  assert.deepStrictEqual(sceneLaunches(), [0, 1, 2]);
+  assert.strictEqual(swBtn.textContent, '\u21E2 Auto 3/4 \u00b7 Chorus (4b)');
+  AS.tick(63); AS.tick(64.01);
+  assert.deepStrictEqual(sceneLaunches(), [0, 1, 2, 1], 'a repeated scene is launched again in order');
+  assert.strictEqual(swBtn.textContent, '\u21E2 Auto 4/4 \u00b7 Verse 1 (4b)');
+  AS.tick(79.5);
+  assert.strictEqual(AS.active, true, 'the last section plays to its end');
+  assert.strictEqual(sceneLaunches().length, 4);
+  calls.length = 0;
+  AS.tick(80);
+  assert.strictEqual(AS.active, false, 'stops when the final section finishes');
+  assert(calls.some((c) => c.name === 'cue_stop' && c.args.now === true), 'clips are stopped at the end');
+  assert.strictEqual(swBtn.textContent, '\u21E2 Auto-Switch');
+  assert.strictEqual(swBtn.getAttribute('aria-pressed'), 'false');
+
+  /* transport loop on: wraps to step 0 instead of stopping */
+  HX.S.session.loop.on = true; calls.length = 0; restart();
+  AS.tick(31); AS.tick(32.01); AS.tick(47); AS.tick(48.01); AS.tick(63); AS.tick(64.01);
+  calls.length = 0; AS.tick(79);
+  assert.deepStrictEqual(sceneLaunches(), [0], 'loop: step 0 is queued after the last step');
+  AS.tick(80.01);
+  assert.strictEqual(AS.cur.step, 0); assert.strictEqual(AS.active, true);
+  HX.S.session.loop.on = false;
+
+  /* a hand launch while Auto-Switch is on re-syncs the step; the sequencer's own launches do not */
+  restart();
+  await HX.launchScene(2);
+  assert.strictEqual(AS.cur.step, 2, 'a manual launch moves Auto-Switch to that scene');
+  AS.tick(AS.cur.end - 1);
+  assert.strictEqual(AS.cur.step, 2, 'its own launch does not move the current step');
+  assert.strictEqual(AS.queued.step, 3);
+
+  /* Stop All cancels at once, from the button and from HX.stopAllClips */
+  restart(); assert.strictEqual(AS.active, true);
+  await HX.stopAllClips();
+  assert.strictEqual(AS.active, false, 'HX.stopAllClips cancels Auto-Switch');
+  restart(); AS.toggle();
+  assert.strictEqual(AS.active, false, 'toggling off cancels');
+
+  /* no stored order: falls back to every filled scene, top to bottom */
+  AS.setOrder([]);
+  assert.strictEqual(HX.S.arrangementOrder, null);
+  HX.cues.tracks = { '10': { playingSlot: -1, slots: { 0: { slot: 0, empty: false, beats: 16 }, 1: { slot: 1, empty: false, beats: 16 }, 3: { slot: 3, empty: false, beats: 16 } } } };
+  HX.S.sceneBeats = {};
+  calls.length = 0; restart();
+  assert.deepStrictEqual(plain(AS.effectiveOrder()), [0, 1, 3]);
+  AS.tick(15); AS.tick(16.01); AS.tick(31); AS.tick(32.01);
+  assert.deepStrictEqual(sceneLaunches(), [0, 1, 3]);
+  AS.stop();
+
+  /* offline / mock session: same progression through the mock launcher */
+  HX.mcp.connected = false;
+  HX.S.scenes = [
+    { name: 'A', len: 8, slots: [{ clipId: 'c1' }, null] },
+    { name: 'B', len: 16, slots: [{ clipId: 'c2' }, null] },
+  ];
+  HX.emit('cues');   /* the grid goes back to the mock session */
+  AS.setOrder([1, 0]);
+  mockLaunches.length = 0; restart();
+  assert.deepStrictEqual(mockLaunches, [1]);
+  AS.tick(14); AS.tick(15);
+  assert.deepStrictEqual(mockLaunches, [1, 0], 'mock: next scene queued 1 beat before 16');
+  AS.tick(16.01); AS.tick(22.9);
+  assert.strictEqual(AS.cur.step, 1);
+  AS.tick(23.1); assert.strictEqual(AS.active, true);
+  AS.tick(24);
+  assert.strictEqual(AS.active, false, 'mock: stops after the last section (8 beats)');
+
+  console.log('OK');
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+class AutoScenesAndAutoSwitch(unittest.TestCase):
+    def test_sliced_auto_scenes_and_arrangement_order_switching(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node not on PATH")
+        proc = subprocess.run(
+            [node, "-e", AUTO_SWITCH_SCRIPT, str(ROOT / "js" / "cues.js"), str(ROOT / "js" / "clips.js")],
+            capture_output=True, text=True, encoding="utf-8", timeout=20,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("OK", proc.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

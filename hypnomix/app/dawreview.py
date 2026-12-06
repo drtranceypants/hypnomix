@@ -279,6 +279,27 @@ _VALID_PITCH_ROLES = frozenset(("vocals", "strings", "brass", "guitar", "bass", 
 _VALID_TIMING_ROLES = frozenset(("drums", "bass", "melodic", "vocals", "all"))
 
 
+def _map_song_sections(session, meta, say=None):
+    """Store the song's unique sections for Auto Scenes in the scan's daw-session.json: song_sections (the unique
+    scenes), arrangement_order (every section in playback order -> scene_index), song_sections_tempo /
+    _sample_rate / _version (daw_scenes.ENGINE_VERSION: an older map is not trusted). Never fails the scan."""
+    try:
+        from hypnomix.app import daw_scenes as DS
+        sc_res = DS.detect_unique_scenes(session, max_scenes=12)
+        if sc_res and sc_res.get("scenes"):
+            meta["song_sections"] = sc_res["scenes"]
+            meta["arrangement_order"] = sc_res.get("arrangement_order") or []
+            meta["song_sections_tempo"] = sc_res.get("tempo")
+            meta["song_sections_sample_rate"] = sc_res.get("sample_rate")
+            meta["song_sections_version"] = DS.ENGINE_VERSION
+            if say:
+                say(f"mapped {len(sc_res['scenes'])} unique song sections "
+                    f"({len(meta['arrangement_order'])} in arrangement order) for Auto Scenes")
+    except Exception:
+        pass
+    return meta
+
+
 def start_scan(srv, save=True, only=None, options=None):
     """Start the scan job. A session with unsaved changes is saved first when `save` (the route passes only the
     person's explicit "save": true; the Assistant's scan_session passes the default, after its card, which says it saves,
@@ -334,6 +355,7 @@ def start_scan(srv, save=True, only=None, options=None):
             say(clip_warn)
         from hypnomix.core import atomic
         meta = dict(session=str(session), mix=str(mix), when=time.time(), scan_mode="mastering")
+        _map_song_sections(session, meta, say)
         if clip_warn:
             meta["clip_warning"] = clip_warn
             meta["bounce_clipped"] = "clipped copy" in clip_warn

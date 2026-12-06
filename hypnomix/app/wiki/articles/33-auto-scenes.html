@@ -1,0 +1,72 @@
+<!--
+title: Auto Scenes: the song's sections as Session scenes
+sub: HypnoMix Studio listens to your song, finds its distinct sections and fills the Session view with one scene per section, every clip the same length
+group: DAW: HypnoMix Studio
+teaser: Click Auto Scenes in the Session view and HypnoMix Studio listens to the saved song (every track's level, the chords and the vocal's rhythm), finds the Intro, Verses, Choruses, Bridge and Outro, keeps each repeat once, and fills one scene per section with sample-exact slices of every track. Auto-Switch then plays the scenes in the song's own order.
+-->
+<div class="prose paper">
+  <p class="lead">Auto Scenes turns a finished arrangement into a Session view you can perform from. One click finds the song's distinct sections, cuts every track at the same bar lines, and puts each section on its own scene row, so a scene launch plays the vocals and the instruments of that section together and in time.</p>
+</div>
+
+<h3 class="sub-h">How to use it</h3>
+<div class="prose paper">
+  <ol>
+    <li>Open the song in HypnoMix Studio and <b>save it</b> (⌘S). Auto Scenes reads the saved session file, so edits you have not saved are not in the slices; when the session has unsaved changes the message at the end says so.</li>
+    <li>Press <b>Tab</b> (or click <b>Session</b>) and click <b>✦ Auto Scenes</b> in the Session toolbar.</li>
+    <li>If any clip slots are already filled, it asks first: <b>Replace</b> clears those slots and fills new scenes, <b>Cancel</b> leaves everything as it is. Your Arrangement and its recordings are never changed.</li>
+    <li>The button shows its progress (<b>Listening…</b>, then <b>Filling 12/136…</b>). A four-minute song with 25 tracks takes about half a minute; a second run on the same saved session is quicker, because the slices are kept.</li>
+    <li>Click a scene to launch it (keys <code>1</code>–<code>8</code> for the first eight). The transport starts if it was stopped, and the scene starts on the next bar.</li>
+  </ol>
+</div>
+
+<h3 class="sub-h">What it listens to</h3>
+<div class="prose paper">
+  <p>Every audio track you can hear (not muted, not under a muted folder) is rendered once from its regions and measured bar by bar:</p>
+  <div class="tablewrap"><table>
+    <tr><th>Measure</th><th>What it tells</th></tr>
+    <tr><td>Each track's level per bar</td><td>Which parts play where: the drums coming in, the strings dropping out</td></tr>
+    <tr><td>Chords (12-note chroma of the instruments)</td><td>Whether two sections share the same progression</td></tr>
+    <tr><td>The vocal's syllable rhythm (16th-note grid)</td><td>Whether two sections share the same lyric phrasing, so a Verse and a Chorus over the same chords stay apart</td></tr>
+    <tr><td>Where many regions start on the same bar, and where the singing starts or stops</td><td>Likely section boundaries</td></tr>
+  </table></div>
+  <p>Sections that repeat (Chorus 1, Chorus 2, …) become <b>one</b> scene. Each scene is named from where it falls and how it sounds: <b>Intro</b>, <b>Verse 1</b>, <b>Pre-Chorus</b>, <b>Chorus</b>, <b>Post-Chorus</b>, <b>Bridge</b>, <b>Outro</b>, with its length in bars, for example <b>Chorus (8b)</b>. A section that repeats with a different ending gets its own scene (<b>Chorus (End)</b>). Up to 12 scenes are made.</p>
+  <p>A track named like a vocal (Vox, Lead, Harmony, BGV, Choir…) counts as the singing, unless it plays through the whole song (a pad or drone with a vocal name) or its name says it is an instrument (Strings inside a Vocals folder stays an instrument).</p>
+</div>
+
+<h3 class="sub-h">What goes in the slots</h3>
+<div class="prose paper">
+  <ul>
+    <li><b>Audio tracks:</b> one new WAV per track per scene, cut at the exact sample where the section starts. Every clip of a scene has exactly the same length (bars × beats per bar at the song's tempo), so all the parts stay locked together however long the scene loops. Each clip gets a 5 ms fade at both edges so it does not click. A track that is silent in a section is left out of that scene.</li>
+    <li><b>MIDI tracks:</b> the track's own region that best covers the section goes in (short regions only: a region longer than 16 bars is left out, as the engine's clip player cannot hold it).</li>
+    <li>Each clip loops (<b>Again</b> follow action) and launches on the bar.</li>
+  </ul>
+  <p>The audio is <b>not</b> moved, stretched or quantised: the slices are your takes exactly as they play in the Arrangement, with every push and pull of the performance kept. Only the start and end of each clip are placed on the section's bar lines.</p>
+  <p>The slices are written to <code>interchange/auto_scenes/</code> inside the session folder (<code>scene_01/</code>, <code>scene_02/</code>, … plus a <code>manifest.json</code>). A new run replaces the slices of the previous run, and only those. Save the session to keep the clips in their slots.</p>
+</div>
+
+<h3 class="sub-h">Auto-Switch: play the song from the scenes</h3>
+<div class="prose paper">
+  <p>Auto Scenes also remembers the song's order: every section in playback order, pointing at the scene it repeats (Intro, Verse 1, Chorus, Verse 2, Chorus, Bridge, Chorus, Outro…). Click <b>⇢ Auto-Switch</b> beside Auto Scenes and the Session view plays the scenes in that order, launching each next scene one beat before the current one ends so it lands on the bar. The button shows where you are (<b>Auto 4/24 · Pre-Chorus (8b)</b>); the playing scene is lit green and the next one pulses.</p>
+  <ul>
+    <li>Launch any scene by hand while Auto-Switch is on and it carries on from there.</li>
+    <li>With the transport loop on, it starts again from the first section at the end; otherwise it stops after the last one.</li>
+    <li><b>■ Stop All</b> (or clicking Auto-Switch again) stops it. Stopping the transport keeps its place; play again continues from that section.</li>
+    <li>Without Auto Scenes run first, Auto-Switch plays the filled scenes from top to bottom.</li>
+  </ul>
+</div>
+
+<h3 class="sub-h">When it cannot slice</h3>
+<div class="prose paper">
+  <p>If the session has never been saved, or its audio cannot be read, Auto Scenes says why and falls back to the Arrangement's own regions: it finds the sections from the region layout and puts the region that best covers each section into each scene (these clips keep their region lengths, so they are not all the same length). In Demo mode (no engine) it builds scenes from the demo song the same way.</p>
+  <p>A Mastering Scan (<b>Review</b>) also stores the song's sections with the scan; this fallback uses that map while it is newer than the saved session, instead of listening again.</p>
+</div>
+
+<h3 class="sub-h">Limits</h3>
+<div class="prose paper">
+  <ul>
+    <li>One tempo and one time signature for the whole song (the session's first); a song with tempo changes is cut on the first tempo's grid.</li>
+    <li>MIDI tracks are not rendered, so their clips are regions, not exact-length slices.</li>
+    <li>Plug-ins and automation are not in the slices: they are the regions' audio, and the track's own plug-ins play on top as usual.</li>
+    <li>It is checked on the engine's silent test backend; how the scenes sound has not been checked by ear.</li>
+  </ul>
+</div>
