@@ -818,8 +818,8 @@ def _gain_ports(p, notes):
     """Logic's Gain -> the Utility's controls. Parameter 0 is the gain in dB: the gainplug A/B pair moved it from
     0.0 to 3.0 and Logic showed `+3.0 dB`. The rest of the Utility is left where it sits, so only the gain carries."""
     db = _in_range(p[0], -70.0, 35.0, "Gain", notes, "{:+.1f} dB")
-    return {"Gain": round(db, 4), "Width": 100.0, "Mono": 0, "Bass Mono": 0, "Bass Mono Frequency": 120.0,
-            "Phase Invert L": 0, "Phase Invert R": 0, "DC Filter": 0, "Mute": 0, "Balance": 0.0, "Enable": 1}
+    return ({"Gain": round(db, 4), "Width": 100.0, "Mono": 0, "Bass Mono": 0, "Bass Mono Frequency": 120.0,
+             "Phase Invert L": 0, "Phase Invert R": 0, "DC Filter": 0, "Mute": 0, "Balance": 0.0, "Enable": 1}, True)
 
 
 # Logic's Channel EQ is eight bands of four numbers each, from 0xc8: (on, frequency, gain or slope, Q).
@@ -875,44 +875,57 @@ def _eq_ports(p, notes):
             v[f"Bandwidth {n}"] = round(_in_range(AD.q_to_octaves(q), 0.1, 4.0,
                                                   f"Channel EQ band {n} width (Q {q:.2f})",
                                                   notes, "{:.2f} octaves"), 4)
-    notes.append("Channel EQ: the frequencies and gains are confirmed against the figures Logic showed; the band "
-                 "widths (from Q) and the cut slopes are INFERRED from where they sit in the record, not read off "
-                 "a figure -- check them by ear. The shelves' Q and the plug-in's own output gain are not carried")
-    return v
+    notes.append("Channel EQ: every band's switch, frequency, gain, Q and cut slope was read off the plug-in's own "
+                 "window and matches the figures Logic showed. Turning a Q into a bandwidth in octaves still "
+                 "assumes Logic means Q the usual way. The plug-in's own output gain is not carried")
+    return v, True
 
 
 # Logic's Compressor: parameter 0 is the threshold in dB and parameter 1 the ratio. Both are confirmed -- the comp
 # A/B pair moves the ratio from 2.1 to 3.9 and Logic displayed `3.9:1` (it snaps a typed 4 to 3.9), and the
 # threshold reads -20.0 in both halves, which is the figure Logic showed for the Platinum Digital default.
 #
-# NOTHING ELSE here is confirmed, and this one is NOT switched on because of it. Parameters 2 and 3 read 15 and 51
-# at the default and 18.5 and 190 elsewhere, which looks like attack and release in ms but has never been checked
-# against the program. Worse, there are TWO candidates for a gain: parameter 4 is never negative (up to 11.5 across
-# a real project) and parameter 11 is never positive (down to -9). One of them is probably Make Up and the other
-# something like auto gain, and guessing wrong by 11 dB would be far worse than arriving bypassed -- a compressor
-# switched on with a made-up make-up gain changes the level of the whole track. Parameter 7 (0 or 2) looks like the
-# circuit type, which the stand-in has no equivalent for at all.
+# Parameters 2, 3, 4, 7 and 13 were then read off the plug-in's own window on a scratch copy (Logic 13.0): one
+# knob moved at a time, the figure Logic displayed noted, the package saved and the float compared. Attack 15 ->
+# 59.0 ms at +0xd0, release 51 -> 180.0 ms at +0xd4, make up 0 -> 6.5 dB at +0xd8 -- all three in the plug-in's own
+# units, no scaling. Parameter 7 at +0xe4 is AUTO GAIN, not the circuit type: it reads 2 at the default, which is
+# the "-12 dB" button Logic lights, and 0 with that row set to Off. Parameter 13 at +0xfc is the release AUTO
+# button, 1 at the default and 0 switched off. Parameter 5 went 0.7 -> 0.1 in the same pair, which fits the knee
+# dial's 0..1 -- but no figure was read off the display for it, so it is an inference and it is NOT carried: the
+# stand-in's own knee runs 0..8 and passing a 0..1 number through would be a different setting, not the same one.
 #
-# So the threshold and the ratio are carried, the stand-in arrives SWITCHED OFF as it always did, and the report
-# says which controls were not carried. Confirm attack, release and the gain against the program -- one A/B pair
-# each, or its own plug-in window read through the accessibility layer -- and this can be switched on.
-COMP_PARTIAL = ("attack, release, knee, make-up gain and the circuit type are NOT carried, so it stays switched "
-                "off: only Logic's threshold and ratio are confirmed, and switching on a compressor with a guessed "
-                "make-up gain would change the level of the whole track")
+# AUTO GAIN is why this plug-in still does not switch itself on. At "-12 dB" Logic adds its own make-up on top of
+# the knob to reach a target level, and how much it adds depends on the signal -- there is no figure in the record
+# to carry. So the settings come across and the stand-in is switched ON only where Auto Gain reads Off, where the
+# make-up knob IS the whole make-up. On the 2021 song this fires on 1 of 18 Compressors; the other 17 arrive with
+# every figure filled in and switched off, and the report says that Auto Gain is the reason.
+#
+# The circuit type (Platinum Digital, Studio VCA, ...) has not been located and the stand-in has no equivalent.
+COMP_AUTO_GAIN, COMP_AUTO_RELEASE = 7, 13
+
+COMP_PARTIAL = ("Logic was compensating the level itself (AUTO GAIN), which depends on the signal and is not a "
+                "figure in the file, so this stays switched off: switching it on would carry the compression "
+                "without the make-up Logic was adding with it, and the track would come out quieter")
 
 
 def _comp_ports(p, notes):
-    """Logic's Compressor -> the two controls that are confirmed. The caller leaves this stand-in switched off."""
-    if len(p) < 2:
+    """Logic's Compressor -> ACE Compressor's controls. Returns (ports, may_switch_on): the settings are carried
+    either way, but the caller only switches the stand-in on when Logic was not compensating the level itself."""
+    if len(p) <= COMP_AUTO_RELEASE:
         return None
-    notes.append(f"Compressor: {COMP_PARTIAL}")
-    return {"Threshold": round(_in_range(p[0], -60.0, 0.0, "Compressor threshold", notes, "{:.1f} dB"), 4),
-            "Ratio": round(_in_range(p[1], 1.0, 20.0, "Compressor ratio", notes, "{:g}:1"), 4)}
-
-
-# Plug-ins whose settings are only PARTLY confirmed: what is confirmed is carried, but the stand-in is never
-# switched on, because the controls that are missing would change the sound as much as the ones that are there.
-STOCK_PARTIAL = frozenset({"Compressor"})
+    auto_release = 1 if p[COMP_AUTO_RELEASE] else 0
+    v = {"Threshold": round(_in_range(p[0], -60.0, 0.0, "Compressor threshold", notes, "{:.1f} dB"), 4),
+         "Ratio": round(_in_range(p[1], 1.0, 20.0, "Compressor ratio", notes, "{:g}:1"), 4),
+         "Attack": round(_in_range(p[2], 0.1, 100.0, "Compressor attack", notes, "{:g} ms"), 4),
+         "Release": round(_in_range(p[3], 1.0, 2000.0, "Compressor release", notes, "{:g} ms"), 4),
+         "Makeup": round(_in_range(p[4], 0.0, 30.0, "Compressor make-up gain", notes, "{:+.1f} dB"), 4),
+         "Auto Release": auto_release, "Enable": 1}
+    if p[COMP_AUTO_GAIN]:
+        notes.append(COMP_PARTIAL)
+        return v, False
+    notes.append("the knee and the circuit type are not carried -- the knee because Logic's dial runs "
+                 "0 to 1 and the stand-in's runs 0 to 8, the circuit type because the stand-in has none")
+    return v, True
 
 
 # How to turn a built-in plug-in's float array into the stand-in's controls. A plug-in with no entry here still gets
@@ -953,8 +966,8 @@ def carry_stock(x):
 
     `ports` holds what Logic had the controls set to where those have been confirmed (STOCK_PORTS), and is empty
     otherwise -- in which case the stand-in arrives at its defaults, as every stand-in once did. `active` is False
-    when the plug-in looks bypassed in Logic, and also for the plug-ins in STOCK_PARTIAL, whose settings are only
-    partly confirmed and which are therefore never switched on."""
+    when the plug-in looks bypassed in Logic, and when its mapper says the settings alone do not reproduce what
+    Logic was doing -- the Compressor under Auto Gain, where Logic was adding make-up of its own."""
     name = x["name"]
     if name == METRONOME:
         return None, None
@@ -964,19 +977,19 @@ def carry_stock(x):
     uri, label = hit
     params, to_ports = x.get("params"), STOCK_PORTS.get(name)
     notes = []
-    ports = to_ports(params, notes) if params and to_ports is not None else None
-    if ports is None:                                       # no settings to carry, or fewer than the mapper needs
+    carried = to_ports(params, notes) if params and to_ports is not None else None
+    if carried is None:                                     # no settings to carry, or fewer than the mapper needs
         return (dict(uri=uri, name=label, ports={}, active=False),
                 f"{name}: {label} stands in for it, switched off and at its defaults -- Logic's own settings for a "
                 f"built-in plug-in are not read from this package")
+    ports, may_switch_on = carried
     # A plug-in that looks bypassed stays bypassed: its settings are carried, but it is not switched on. The bypass
-    # byte was measured on a THIRD-PARTY AU only (the bypass A/B pair used one), so for a built-in plug-in this is
-    # an inference and not a reading. It is a safe one in one direction only: taking a plug-in for bypassed leaves
-    # it off, which is where every stand-in used to arrive anyway, so a false positive costs nothing. The other way
-    # round would switch on something the mix had muted, which is why this is not inverted for convenience.
-    off = x.get("bypassed", False) or name in STOCK_PARTIAL
+    # byte at +0x70 was first measured on a third-party AU and has since been measured on an Apple plug-in too (the
+    # Compressor, switched off with its own power button on a scratch copy), so for a built-in this is now a
+    # reading and no longer an inference.
+    off = x.get("bypassed", False) or not may_switch_on
     what = ("carried switched off, as it was in Logic" if x.get("bypassed")
-            else "with the settings below" if name in STOCK_PARTIAL else "with its settings")
+            else "with the settings below" if not may_switch_on else "with its settings")
     return (dict(uri=uri, name=label, ports=ports, active=not off),
             "; ".join([f"{name}: {label} stands in for it, {what}"] + notes))
 

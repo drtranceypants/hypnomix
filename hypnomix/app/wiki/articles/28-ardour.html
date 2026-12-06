@@ -81,36 +81,43 @@ teaser: HypnoMix Studio is HypnoMix's own DAW, an optional add-on whose engine i
       Q. The two outer bands are a high-pass and a low-pass, and for those the third number is a <b>slope</b>
       rather than a gain &mdash; which the A/B pair settles rather than suggests, because at Logic's flat default
       every gain band reads exactly zero while those two read 2 and 4. Reading them as decibels would have invented
-      a boost nobody dialled in. How steep those two mean is a different question, and one that has <i>not</i> been
-      settled: 2 and 4 are carried as 12 and 24 dB per octave, which are figures Logic offers, but they would fit a
-      position in Logic's list of slopes just as well and then mean 18 and 36. The band widths worked out from Q
-      are an inference of the same kind. The frequencies and gains are the parts checked against figures Logic
-      showed; the report says which is which, so trust those two and check the rest by ear. The fit onto ACE EQ is
-      almost one for one:
+      a boost nobody dialled in. All of it has since been read straight off the plug-in's own window on a scratch
+      copy, field by field, and every one of the thirty-two numbers matched: the slope is six times the stored
+      number, so 2 and 4 are 12 and 24 dB per octave. That was worth pinning down, because a table of Logic's
+      slopes would have fitted those two readings just as well; pushing the high-pass to the top of its range
+      settled it, where the window read 48 and the number read 8. The Q column matched the window too. The fit onto
+      ACE EQ is almost one for one:
       Logic's low shelf becomes its Filter L, Logic's four middle bands its Filter 1 to 4 with their widths worked
       out from Q, Logic's high shelf its Filter H, and the outer two its own High Pass and Low Pass with their
       slopes. A band switched off in Logic stays switched off here. What is <b>not</b> carried: the two shelves' Q,
       which ACE EQ has no control for, and the plug-in's own output gain, which has not been found in the record
-      and so is left alone rather than guessed at.</p>
+      and so is left alone rather than guessed at. One assumption is left in the middle bands: their widths are
+      worked out from Q, which takes Logic to mean Q the usual way. Check those by ear.</p>
 
-            <p><b>The Compressor is the case for stopping half way.</b> Its threshold and ratio are carried, and
-      they are the two that have been checked against the program: the A/B pair moved the ratio from 2.1 to 3.9 and
-      Logic showed <code>3.9:1</code>, snapping a typed 4 down to it. But it still arrives <b>switched off</b>, on
-      purpose. What sits beside them in the record looks like attack and release and has never been checked, and
-      there are <i>two</i> candidates for a gain &mdash; one never negative, one never positive &mdash; one of which
-      is probably Make Up. Guessing wrong there by a few decibels would move the level of the whole track, which is
-      worse than arriving bypassed. So you get the threshold and ratio already dialled in, the report tells you
-      which controls it could not carry, and the decision to switch it on stays yours.</p>
+            <p><b>The Compressor carries everything and still waits for you.</b> Threshold, ratio, attack,
+      release and make-up were all read off the plug-in's own window on a scratch copy, one knob at a time, and all
+      five come across in Logic's own units. What decides whether it switches on is a button rather than a knob:
+      <b>Auto Gain</b>. Logic sets it to &minus;12&nbsp;dB by default, and at that setting Logic adds make-up of its
+      own on top of the knob, enough to reach a target level &mdash; how much depends on the signal, and there is no
+      figure in the file to carry. So when Auto Gain is off, the make-up knob <i>is</i> the whole make-up and the
+      stand-in switches on with everything dialled in. When it is not, every setting still comes across, the
+      plug-in arrives switched off, and the report says Auto Gain is why. On the 2021 song that is one compressor
+      switched on and seventeen waiting, which is the honest split rather than a disappointing one: switching those
+      seventeen on would apply the compression without the make-up that went with it, and the track would come out
+      quieter than it was. Two controls are still not carried &mdash; the knee, because Logic's dial runs 0 to 1
+      and the stand-in's runs 0 to 8, so the same number would mean a different setting; and the circuit type
+      (Platinum Digital, Studio VCA and the rest), which the stand-in has no equivalent for at all.</p>
 
             <p><b>Two more things that apply to all of them.</b> A plug-in that looks bypassed in Logic is carried
-      bypassed: its settings come across but it does not switch on. That reading was measured on a third-party
-      plug-in rather than one of Logic's own, so for a built-in it is an inference &mdash; a cautious one, because
-      getting it wrong leaves a plug-in switched off, which is where stand-ins used to arrive anyway. And a value
+      bypassed: its settings come across but it does not switch on. That reading was first measured on a
+      third-party plug-in and has since been measured on one of Logic's own, by clicking the Compressor's power
+      button on a scratch copy, so for a built-in it is now a reading rather than an inference. And a value
       the stand-in cannot reach is moved to the nearest it can, with a line in the report saying so.</p>
 
             <p>All of this was checked against the A/B projects for version 13.0 and read back off a real 2021
       project saved by 10.6.2, where the same numbers sit in the same places &mdash; 35 of that song's 50 built-in
-      plug-ins come across with Logic's own settings, where none of them used to. Expect the import to sound
+      plug-ins come across with Logic's own settings, where none of them used to, and 18 of those arrive
+      switched on. Expect the import to sound
       plainer than the original even so: this is a starting point, not a copy.</p>
 
             <p><b>Aux send levels: read, named, not carried.</b> A send's level sits in the source strip's own

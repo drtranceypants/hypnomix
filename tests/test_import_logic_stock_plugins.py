@@ -397,44 +397,100 @@ class ChannelEqSettingsTest(unittest.TestCase):
         self.assertEqual(import_logic.plugin_params(bytes(rec), "Channel EQ"), clean)
 
 
+class ChannelEqAgainstTheWindowTest(unittest.TestCase):
+    """The Channel EQ's own window was read on a scratch copy, field by field, against the floats in the package."""
+
+    @need_fixtures
+    def test_every_field_matches_what_the_plug_in_window_showed(self):
+        # chaneq-A at Logic's default. The window showed, band by band: 20 Hz / 12 dB/Oct / 0.71 (Low Cut, off),
+        # 75 / 0.0 / 1.00, 100 / 0.0 / 0.60, 250 / 0.0 / 0.30, 1040 / 0.0 / 0.41, 2500 / 0.0 / 0.20,
+        # 7500 / 0.0 / 1.00, 20000 Hz / 24 dB/Oct / 0.71 (High Cut, off).
+        want = [(0, 20.0, 2.0, 0.71), (1, 75.0, 0.0, 1.0), (1, 100.0, 0.0, 0.6), (1, 250.0, 0.0, 0.3),
+                (1, 1040.0, 0.0, 0.41), (1, 2500.0, 0.0, 0.2), (1, 7500.0, 0.0, 1.0), (0, 20000.0, 4.0, 0.71)]
+        r = import_logic.Reader(FIXTURES / "chaneq-A.logicx")
+        eq = [x for xs in r.plugins().values() for x in xs if x["name"] == "Channel EQ"][0]
+        got = [tuple(round(f, 4) for f in eq["params"][i * 4:(i + 1) * 4]) for i in range(8)]
+        self.assertEqual(got, [tuple(float(f) for f in b) for b in want])
+
+    @need_fixtures
+    def test_the_slope_is_six_times_the_stored_number(self):
+        # Two points could not separate `6 x n` from a table that happens to agree low down, so the Low Cut was
+        # pushed to the top of its range: the window read 48 dB/Oct and the float read 8.
+        r = import_logic.Reader(FIXTURES / "chaneqslope-B.logicx")
+        eq = [x for xs in r.plugins().values() for x in xs if x["name"] == "Channel EQ"][0]
+        on, _freq, order, _q = eq["params"][0:4]
+        self.assertEqual((on, order), (1.0, 8.0))           # switching Low Cut on also flipped field 1 to 1
+        model, _ = import_logic.carry_stock(eq)
+        self.assertEqual(model["ports"]["High Pass Slope"], 48.0)
+
+
+AUTO_GAIN, AUTO_RELEASE = import_logic.COMP_AUTO_GAIN, import_logic.COMP_AUTO_RELEASE
+
+
+def comp_values(threshold=-20.0, ratio=3.9, attack=15.0, release=51.0, makeup=0.0, knee=0.7,
+                auto_gain=0.0, auto_release=1.0):
+    """The Compressor controls by name, laid out at the indices they were read at on a real record."""
+    v = [0.0] * (AUTO_RELEASE + 1)
+    v[0], v[1], v[2], v[3], v[4], v[5] = threshold, ratio, attack, release, makeup, knee
+    v[AUTO_GAIN], v[AUTO_RELEASE] = auto_gain, auto_release
+    return v
+
+
 class CompressorSettingsTest(unittest.TestCase):
-    """Only the threshold and the ratio are confirmed against what Logic displayed, so the stand-in keeps arriving
-    switched off: the controls that are missing would move the level as much as the ones that are there."""
+    """Threshold, ratio, attack, release and make-up all came off the plug-in's own window. What decides whether the
+    stand-in switches on is AUTO GAIN: with it set, Logic was adding make-up of its own that the file does not
+    record, so the settings are carried but the plug-in stays off."""
 
     def carry(self, rec):
         ident = import_logic.plugin_identity(rec)
         return import_logic.carry_au(dict(ident, name=ident["name"],
                                           params=import_logic.plugin_params(rec, ident["name"]), bypassed=False))
 
-    def test_the_threshold_and_ratio_reach_the_stand_in(self):
-        got, _ = self.carry(comp_rec([-20.0, 3.9, 15.0, 51.0, 0.0, 0.7]))
+    def test_every_confirmed_control_reaches_the_stand_in(self):
+        got, _ = self.carry(comp_rec(comp_values(threshold=-22.5, ratio=3.7, attack=18.5, release=190.0,
+                                                 makeup=6.5)))
         self.assertEqual(got["uri"], "urn:ardour:a-comp#stereo")
-        self.assertEqual(got["ports"], {"Threshold": -20.0, "Ratio": 3.9})
+        self.assertEqual(got["ports"], {"Threshold": -22.5, "Ratio": 3.7, "Attack": 18.5, "Release": 190.0,
+                                        "Makeup": 6.5, "Auto Release": 1, "Enable": 1})
 
-    def test_it_is_never_switched_on_however_well_the_record_reads(self):
-        # The guard that matters. There are two candidates for a gain in this array -- one never negative, one never
-        # positive -- and switching a compressor on with the wrong one would move the level of the whole track.
-        got, note = self.carry(comp_rec([-20.0, 3.9, 15.0, 51.0, 11.5, 0.7]))
+    def test_it_switches_on_when_logic_was_not_compensating_the_level(self):
+        got, _ = self.carry(comp_rec(comp_values(auto_gain=0.0)))
+        self.assertTrue(got["active"])
+
+    def test_auto_gain_keeps_it_switched_off_with_its_settings_still_carried(self):
+        # The guard that matters. Logic's own default is the "-12 dB" button, so this is the common case: the
+        # make-up Logic was adding depends on the signal and is nowhere in the file.
+        got, note = self.carry(comp_rec(comp_values(makeup=11.5, auto_gain=2.0)))
         self.assertFalse(got["active"])
+        self.assertEqual(got["ports"]["Makeup"], 11.5)
         self.assertIn("stays switched off", note)
-        self.assertIn("make-up", note)
+        self.assertIn("AUTO GAIN", note)
 
-    def test_the_controls_that_are_not_carried_are_named_in_the_report(self):
-        _, note = self.carry(comp_rec([-20.0, 3.9, 15.0, 51.0]))
-        for word in ("attack", "release", "make-up gain", "circuit type"):
-            self.assertIn(word, note)
+    def test_the_release_auto_button_carries(self):
+        for stored, want in ((1.0, 1), (0.0, 0)):
+            with self.subTest(stored=stored):
+                got, _ = self.carry(comp_rec(comp_values(auto_release=stored)))
+                self.assertEqual(got["ports"]["Auto Release"], want)
 
-    def test_nothing_but_the_two_confirmed_controls_is_carried(self):
-        # Attack 18.5 and release 190 are in the array and look right, but they have never been checked against the
-        # program, so they must not reach the session dressed up as settings.
-        got, _ = self.carry(comp_rec([-22.5, 3.7, 18.5, 190.0, 0.0, 1.0]))
-        self.assertNotIn("Attack", got["ports"])
-        self.assertNotIn("Release", got["ports"])
-        self.assertNotIn("Makeup", got["ports"])
+    def test_the_knee_is_not_carried_because_the_two_dials_do_not_agree(self):
+        # Logic's knee dial runs 0 to 1 and the stand-in's runs 0 to 8, so passing the number straight through
+        # would be a different setting wearing the same name.
+        got, note = self.carry(comp_rec(comp_values(knee=0.1)))
+        self.assertNotIn("Knee", got["ports"])
+        self.assertIn("knee", note)
 
-    def test_a_threshold_the_stand_in_cannot_reach_is_clamped(self):
-        got, note = self.carry(comp_rec([-90.0, 3.9]))
+    def test_a_record_too_short_to_reach_auto_gain_carries_nothing(self):
+        # Without Auto Gain there is no way to tell whether the make-up knob is the whole make-up, so the record
+        # must not be read as settings at all.
+        got, note = self.carry(comp_rec([-20.0, 3.9, 15.0], size=0x1c + 4 * 3, size_again=0x1c + 4 * 3))
+        self.assertEqual(got["ports"], {})
+        self.assertFalse(got["active"])
+        self.assertIn("at its defaults", note)
+
+    def test_a_setting_the_stand_in_cannot_reach_is_clamped(self):
+        got, note = self.carry(comp_rec(comp_values(threshold=-90.0, ratio=30.0)))
         self.assertEqual(got["ports"]["Threshold"], -60.0)
+        self.assertEqual(got["ports"]["Ratio"], 20.0)
         self.assertIn("outside the stand-in's range", note)
 
     @need_fixtures
@@ -444,9 +500,43 @@ class CompressorSettingsTest(unittest.TestCase):
             with self.subTest(stem=stem):
                 r = import_logic.Reader(FIXTURES / f"{stem}.logicx")
                 cs = [x for xs in r.plugins().values() for x in xs if x["name"] == "Compressor"]
-                ports, active = (lambda d: (d[0]["ports"], d[0]["active"]))(import_logic.carry_stock(cs[0]))
-                self.assertEqual(ports, {"Threshold": -20.0, "Ratio": want})
-                self.assertFalse(active)
+                model, _ = import_logic.carry_stock(cs[0])
+                self.assertEqual(model["ports"]["Ratio"], want)
+                self.assertEqual(model["ports"]["Threshold"], -20.0)
+                self.assertFalse(model["active"])           # Logic's default is Auto Gain "-12 dB"
+
+    @need_fixtures
+    def test_the_real_pairs_read_back_the_figures_the_plug_in_window_showed(self):
+        # Each of these was one knob or button moved on a scratch copy, with the figure Logic displayed noted.
+        for stem, want in (("comp2byp-B", {"Attack": 59.0, "Release": 180.0, "Makeup": 6.5}),
+                           ("compauto-B", {"Attack": 15.0, "Release": 51.0, "Makeup": 0.0}),
+                           ("comprel-B", {"Auto Release": 0})):
+            with self.subTest(stem=stem):
+                r = import_logic.Reader(FIXTURES / f"{stem}.logicx")
+                cs = [x for xs in r.plugins().values() for x in xs if x["name"] == "Compressor"]
+                model, _ = import_logic.carry_stock(cs[0])
+                for port, value in want.items():
+                    self.assertEqual(model["ports"][port], value)
+
+    @need_fixtures
+    def test_auto_gain_off_is_what_lets_the_real_record_switch_on(self):
+        # compauto-B differs from comp-A by one button: AUTO GAIN set to Off. Nothing else moved.
+        on = import_logic.Reader(FIXTURES / "compauto-B.logicx")
+        off = import_logic.Reader(FIXTURES / "comp-A.logicx")
+        got = []
+        for r in (on, off):
+            cs = [x for xs in r.plugins().values() for x in xs if x["name"] == "Compressor"]
+            got.append(import_logic.carry_stock(cs[0])[0]["active"])
+        self.assertEqual(got, [True, False])
+
+    @need_fixtures
+    def test_a_stock_plug_in_switched_off_in_logic_arrives_switched_off(self):
+        # comp2byp-B had the Compressor's own power button clicked: this is the bypass byte read on an APPLE
+        # plug-in, which it had only ever been measured on a third-party AU before.
+        r = import_logic.Reader(FIXTURES / "comp2byp-B.logicx")
+        cs = [x for xs in r.plugins().values() for x in xs if x["name"] == "Compressor"]
+        self.assertTrue(cs[0]["bypassed"])
+        self.assertFalse(import_logic.carry_stock(cs[0])[0]["active"])
 
 
 class WrittenSessionTest(unittest.TestCase):
