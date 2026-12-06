@@ -708,12 +708,32 @@ class TestSessionTransport(unittest.TestCase):
   });
 
   /* (a) Cancelled quantized launch: start rolling, enable Rec, launch mid-bar (queued for bar 2 = beat 4),
-     immediately cancel via stopTrackClip, roll past bar 2 to beat 8, turn Rec OFF -> MUST write 0 regions */
+     immediately cancel via stopTrackClip (even if engine briefly reports waiting_to_stop until bar 2),
+     roll past bar 2 to beat 8, turn Rec OFF -> MUST write 0 regions */
   HX.T.playing = true; HX.T.anchorBeat = 1; HX.T.anchorT = 1000;
   HX.toggleRec();
   nowMs = 1500; /* beat 2 */
   await HX.launch('t2', 0); /* queued for bar 2 = beat 4 */
+  HX.cues.apply({
+    sample: 48000, sampleRate: 48000, rolling: true, scenes: 8,
+    tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: 0, slots: [
+      { slot: 0, name: 'Gtr 1', state: 'waiting_to_start', quantize: 'bar', lengthSeconds: 4.0, beats: 8, positionFraction: 0, followAction: 'again' },
+    ] }],
+  }, HX.cues._seq());
   await HX.stopTrackClip('t2'); /* cancelled! */
+  /* Engine 0.5.0 may report waiting_to_stop until bar 2 after cancelling a queued clip: MUST NOT open a phantom record! */
+  HX.cues.apply({
+    sample: 36000, sampleRate: 48000, rolling: true, scenes: 8,
+    tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: 0, slots: [
+      { slot: 0, name: 'Gtr 1', state: 'waiting_to_stop', quantize: 'bar', lengthSeconds: 4.0, beats: 8, positionFraction: 0, followAction: 'again' },
+    ] }],
+  }, HX.cues._seq());
+  HX.cues.apply({
+    sample: 100000, sampleRate: 48000, rolling: true, scenes: 8,
+    tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: -1, slots: [
+      { slot: 0, name: 'Gtr 1', state: 'stopped', quantize: 'bar', lengthSeconds: 4.0, beats: 8, followAction: 'again' },
+    ] }],
+  }, HX.cues._seq());
   nowMs = 4500; /* beat 8 */
   HX.toggleRec();
   if (HX.cues.arrRec.flushing) await HX.cues.arrRec.flushing;

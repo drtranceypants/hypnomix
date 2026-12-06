@@ -384,12 +384,13 @@
       const pSlot = tr.playingSlot;
       const s = pSlot >= 0 ? tr.slots[pSlot] : null;
       const isPlayingNow = !!(s && (s.state === 'running' || s.state === 'waiting_to_stop' || s.state === 'waiting_to_switch'));
+      const canOpenNew = !!(s && (s.state === 'running' || s.state === 'waiting_to_switch'));
       const q = rec.queued[tid];
       const act = rec.active[tid];
 
       if (isPlayingNow) {
         /* 1. Queued re-trigger of the same slot: wait for boundary / wrap, then close old and open new */
-        if (q && q.isRetrigger && q.slot === pSlot && (pollSeq == null || pollSeq >= q.queuedAtSeq)) {
+        if (q && q.isRetrigger && q.slot === pSlot && canOpenNew && (pollSeq == null || pollSeq >= q.queuedAtSeq)) {
           const frac = s.positionFraction;
           const wrapped = act && frac != null && act.lastFrac >= 0 && frac + 0.05 < act.lastFrac;
           const pastBoundary = nowSample >= q.expectedStartSample - tolSamples && s.state !== 'waiting_for_retrigger';
@@ -398,7 +399,7 @@
             delete rec.queued[tid];
             openActiveRecord(tid, pSlot, retriggerAt, s, q.id);
           }
-        } else if (q && !q.isRetrigger && q.slot === pSlot && (pollSeq == null || pollSeq >= q.queuedAtSeq)) {
+        } else if (q && !q.isRetrigger && q.slot === pSlot && canOpenNew && (pollSeq == null || pollSeq >= q.queuedAtSeq)) {
           /* 2. Queued switch / new clip launch confirmed running */
           const lenSec = slotLenSecAt(s, nowSample, tid, pSlot);
           let startSample = q.expectedStartSample;
@@ -412,8 +413,8 @@
           }
           delete rec.queued[tid];
           openActiveRecord(tid, pSlot, startSample, s, q.id);
-        } else if (!act || act.slot !== pSlot) {
-          /* 3. Clip started via follow-action or external trigger (no local queue entry) */
+        } else if (canOpenNew && (!act || act.slot !== pSlot)) {
+          /* 3. Clip started via follow-action or external trigger (no local queue entry); never open from waiting_to_stop alone */
           const lenSec = slotLenSecAt(s, nowSample, tid, pSlot);
           let startSample = nowSample;
           if (s.positionFraction != null && lenSec > 0 && s.positionFraction >= 0) {
@@ -1012,20 +1013,22 @@
       return r;
     }
     cmdSeq++;
+    const tr = C.tracks && C.tracks[trackId];
+    const hasRunningSlot = !!(tr && Object.values(tr.slots || {}).some((s) => s && (s.state === 'running' || s.state === 'waiting_to_switch')));
+    const hadQueuedOnly = !hasRunningSlot && !rec.active[tid] && (!!rec.queued[tid] || !!(tr && Object.values(tr.slots || {}).some((s) => s && (s.state === 'waiting_to_start' || s.queued))));
     /* Cancelling a queued launch deletes it immediately so it writes 0 regions */
     delete rec.queued[tid];
     if (HX.T && HX.T.rec && rec.active[tid] && !C.hasEngineArrRec()) {
       const actSlot = C.slot(tid, rec.active[tid].slot);
       rec.stoppingAt[tid] = snapSampleToQuant(viewBeatToSample(curBeat()), actSlot && actSlot.quantize, 'ceil');
     }
-    const tr = C.tracks && C.tracks[trackId];
     const wasActive = !!(tr && (tr.playingSlot >= 0 || Object.values(tr.slots || {}).some((s) => s && (s.state !== 'stopped' || s.queued))));
     if (wasActive || (HX.T && HX.T.playing) || C.rolling) {
       C.overridden.add(tid);
       saveOverridden();
       C.syncBackToArr();
     }
-    return call('cue_stop', { track_id: trackId }, 'Stop');
+    return call('cue_stop', hadQueuedOnly ? { track_id: trackId, now: true } : { track_id: trackId }, 'Stop');
   };
   HX.stopAllClips = async function (opts) {
     const now = !!(opts && opts.now);
