@@ -2085,8 +2085,15 @@ class Writer:
                         raw, w_sr = sf.read(str(wav_p), dtype="float32", always_2d=True)
                         s1 = (end_f + 1) if end_f is not None else len(raw)
                         snd = DK._slice_resample_f32(raw, w_sr, self.sr, off_f, s1, semi_tot)
-                        if snd is not None and snd.ndim == 1:
-                            snd = np.stack([snd, snd], axis=1)
+                        if snd is not None:
+                            if snd.ndim == 1:
+                                snd = np.stack([snd, snd], axis=1)
+                            elif snd.shape[1] == 0:
+                                snd = None
+                            elif snd.shape[1] == 1:
+                                snd = np.stack([snd[:, 0], snd[:, 0]], axis=1)
+                            elif snd.shape[1] > 2:
+                                snd = snd[:, :2]
                     except Exception:
                         snd = None
                     wav_cache[ckey] = snd

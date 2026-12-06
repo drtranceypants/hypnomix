@@ -1276,6 +1276,66 @@ class DrumSamplerParityAndDryMidiStems(unittest.TestCase):
         ):
             self.assertIn(opcode, sfz_txt)
 
+    def test_mono_and_multichannel_drum_samples_render_dry_stem_without_index_error(self):
+        from unittest import mock
+        from hypnomix.project import ardour, drum_kit, als2ardour as X
+        td = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, td, ignore_errors=True)
+
+        t = np.arange(int(SR * 0.25)) / SR
+        mono_kick = td / "mono_kick.wav"
+        quad_snare = td / "quad_snare.wav"
+        sf.write(mono_kick, (0.6 * np.sin(2 * np.pi * 70 * t)).astype(np.float32), SR)
+        snare_sig = (0.5 * np.sin(2 * np.pi * 210 * t)).astype(np.float32)
+        sf.write(quad_snare, np.stack([snare_sig, snare_sig, snare_sig * 0.2, snare_sig * 0.2], axis=1), SR)
+        self.assertEqual(sf.info(str(mono_kick)).channels, 1)
+        self.assertEqual(sf.info(str(quad_snare)).channels, 4)
+
+        drum_xml = (
+            f'<MidiTrack Id="83"><Name><EffectiveName Value="Mono Kit"/></Name><Color Value="12"/>'
+            f'<TrackGroupId Value="-1"/><AutomationEnvelopes><Envelopes/></AutomationEnvelopes><DeviceChain>'
+            f'<MidiOutputRouting><Target Value="MidiOut/None"/></MidiOutputRouting>{_mixer(830)}'
+            f'<MainSequencer><ClipTimeable><ArrangerAutomation><Events>'
+            f'<MidiClip Id="831" Time="0"><CurrentStart Value="0"/><CurrentEnd Value="4"/>'
+            f'<Loop><LoopStart Value="0"/><LoopEnd Value="4"/><StartRelative Value="0"/><LoopOn Value="false"/></Loop>'
+            f'<Name Value="Beat"/><Disabled Value="false"/><Notes><KeyTracks>'
+            f'<KeyTrack Id="0"><Notes><MidiNoteEvent Time="0" Duration="0.5" Velocity="110" NoteId="1"/></Notes><MidiKey Value="36"/></KeyTrack>'
+            f'<KeyTrack Id="1"><Notes><MidiNoteEvent Time="2" Duration="0.5" Velocity="110" NoteId="2"/></Notes><MidiKey Value="38"/></KeyTrack>'
+            f'</KeyTracks></Notes></MidiClip></Events></ArrangerAutomation></ClipTimeable></MainSequencer>'
+            f'<DeviceChain><Devices><DrumGroupDevice Id="832"><On><Manual Value="true"/></On><Branches>'
+            f'<DrumBranch><Name><EffectiveName Value="Kick"/></Name><BranchInfo><ReceivingNote Value="92"/><ChokeGroup Value="0"/></BranchInfo>'
+            f'<MixerDevice><Speaker><Manual Value="true"/></Speaker><Volume><Manual Value="1.0"/></Volume><Panorama><Manual Value="-0.5"/></Panorama></MixerDevice>'
+            f'<DeviceChain><MidiToAudioDeviceChain><Devices><OriginalSimpler Id="1"><On><Manual Value="true"/></On>'
+            f'<Player><MultiSampleMap><SampleParts><MultiSamplePart><Name Value="Kick"/>'
+            f'<SampleRef><FileRef><Path Value="{mono_kick}"/><RelativePath Value="mono_kick.wav"/></FileRef></SampleRef>'
+            f'</MultiSamplePart></SampleParts></MultiSampleMap></Player></OriginalSimpler></Devices></MidiToAudioDeviceChain></DeviceChain></DrumBranch>'
+            f'<DrumBranch><Name><EffectiveName Value="Snare"/></Name><BranchInfo><ReceivingNote Value="90"/><ChokeGroup Value="0"/></BranchInfo>'
+            f'<MixerDevice><Speaker><Manual Value="true"/></Speaker><Volume><Manual Value="1.0"/></Volume><Panorama><Manual Value="0.0"/></Panorama></MixerDevice>'
+            f'<DeviceChain><MidiToAudioDeviceChain><Devices><OriginalSimpler Id="2"><On><Manual Value="true"/></On>'
+            f'<Player><MultiSampleMap><SampleParts><MultiSamplePart><Name Value="Snare"/>'
+            f'<SampleRef><FileRef><Path Value="{quad_snare}"/><RelativePath Value="quad_snare.wav"/></FileRef></SampleRef>'
+            f'</MultiSamplePart></SampleParts></MultiSampleMap></Player></OriginalSimpler></Devices></MidiToAudioDeviceChain></DeviceChain></DrumBranch>'
+            f'</Branches></DrumGroupDevice></Devices></DeviceChain></DeviceChain></MidiTrack>'
+        )
+        als = make_set(td, extra=drum_xml)
+        with mock.patch.object(drum_kit, "sfizz_available", return_value=True):
+            f, _rep, _w = X.convert(als, td / "OutMono", log=lambda *a: None, dry_midi_stems=True)
+        sess = ardour.read(f)
+        stem_tr = sess.track("Mono Kit (Stem)")
+        self.assertIsNotNone(stem_tr)
+        self.assertGreaterEqual(len(stem_tr.clips), 1)
+        tk = stem_tr.clips[0].take
+        self.assertEqual(len(tk.extra_paths), 1)
+        yl, _ = sf.read(str(tk.path), dtype="float32")
+        yr, _ = sf.read(str(tk.extra_paths[0]), dtype="float32")
+        k0, k1 = int(0.02 * SR), int(0.20 * SR)
+        s0, s1 = int(1.02 * SR), int(1.20 * SR)
+        rms = lambda arr: math.sqrt(float(np.mean(arr ** 2)))
+        self.assertGreater(rms(yl[k0:k1]), 0.05)
+        self.assertGreater(rms(yl[k0:k1]), rms(yr[k0:k1]) * 1.5)
+        self.assertGreater(rms(yl[s0:s1]), 0.05)
+        self.assertGreater(rms(yr[s0:s1]), 0.05)
+
     def test_encrypted_able_drum_kit_defaults_to_muted_midi_unmuted_stem_and_slices_stem_hits(self):
         from unittest import mock
         from hypnomix.project import ardour, drum_kit, import_project
