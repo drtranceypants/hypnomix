@@ -494,15 +494,19 @@ class TestSessionRecordFixes(unittest.TestCase):
                 T: {{ playing: false }},
                 play: () => calls.push({{ name: 'HX.play', args: {{}} }}),
                 toast: (m) => toasts.push(m),
-                commit: (label, ops) => {{
+                commit: async (label, ops) => {{
                   commits.push({{ label, ops }});
-                  ops.forEach((op) => window.HX.opHandlers[op.param].apply(op, op.after));
-                  return Promise.resolve();
+                  for (const op of ops) {{
+                    const hd = window.HX.opHandlers[op.param];
+                    if (hd && hd.apply) hd.apply(op, op.after);
+                    if (hd && hd.send) await hd.send(op, op.after);
+                    else throw new Error('missing send() would call (local)');
+                  }}
                 }},
                 cues: {{ rolling: false, rows: 8, available: () => true, tracks: {{ '130': {{ slots: {{}} }} }}, slot: () => null, kick() {{}} }},
                 mcp: {{
                   connected: true,
-                  tools: ['cue_record_arm', 'cue_record_stop', 'track_get_info', 'track_set_rec_enable', 'cue_list', 'cue_set_props', 'cue_launch', 'cue_clear', 'cue_set_region'],
+                  tools: ['cue_record_arm', 'cue_record_stop', 'track_get_info', 'track_set_rec_enable', 'cue_list', 'cue_set_props', 'cue_launch', 'cue_set_clip'],
                   has(name) {{ return this.tools.includes(name); }},
                   async call(name, args, opts) {{
                     calls.push({{ name, args, opts }});
@@ -545,10 +549,10 @@ class TestSessionRecordFixes(unittest.TestCase):
               const r2 = await L.toggleSessionRecord();
               const litAfter = btnClasses.has('on');
 
-              /* 2) F-12: Undo clears slot, Redo restores REAL regionId 'reg-999' via cue_set_region */
+              /* 2) F-12 / R2-01: Undo clears slot via cue_set_clip(clear:true), Redo restores REAL regionId 'reg-999' via cue_set_clip(region_id) */
               const op = commits[0].ops[0];
-              window.HX.opHandlers.sessionRecordTake.apply(op, op.before);
-              window.HX.opHandlers.sessionRecordTake.apply(op, op.after);
+              await window.HX.opHandlers.sessionRecordTake.send(op, op.before);
+              await window.HX.opHandlers.sessionRecordTake.send(op, op.after);
 
               /* 3) F-01: Error path shows clean toast and NEVER leaves #btnSessionRec stuck lit */
               failNextArm = true;
@@ -596,10 +600,10 @@ class TestSessionRecordFixes(unittest.TestCase):
         stop_call = [c for c in out["calls"] if c["name"] == "cue_record_stop"][0]
         self.assertTrue(stop_call["args"]["wait"])
         self.assertGreaterEqual(stop_call["opts"]["timeoutMs"], 16000)
-        # F-12: Real regionId stored & Redo calls cue_set_region
+        # F-12 / R2-01: Real regionId stored & Undo/Redo use Engine 0.5.0 cue_set_clip
         self.assertEqual(out["redoOpAfter"], "reg-999")
-        self.assertTrue(any(c["name"] == "cue_clear" for c in out["calls"]))
-        self.assertTrue(any(c["name"] == "cue_set_region" and c["args"].get("region_id") == "reg-999" for c in out["calls"]))
+        self.assertTrue(any(c["name"] == "cue_set_clip" and c["args"].get("clear") is True for c in out["calls"]))
+        self.assertTrue(any(c["name"] == "cue_set_clip" and c["args"].get("region_id") == "reg-999" for c in out["calls"]))
         # F-01: Failure never sticks button lit
         self.assertFalse(out["rFail"]["recording"])
         self.assertFalse(out["litAfterFail"])
@@ -649,6 +653,116 @@ class TestSessionRecordFixes(unittest.TestCase):
         self.assertTrue(out["stop"]["captured"])
         self.assertEqual(out["stop"]["regionId"], "86787")
         self.assertEqual(out["cueListCalls"], 1)
+
+    def test_r2_01_session_record_commit_undo_redo_and_second_take_via_cue_set_clip(self):
+        out = _run_node(
+            f"""
+            const calls = [];
+            const history = [];
+            const future = [];
+            let currentSlotRegion = null;
+            let nextTakeId = 'reg-take-1';
+            global.window = {{
+              HX: {{
+                S: {{ session: {{ tracks: [{{ id: '23271', name: 'Loops', arm: true }}] }}, ui: {{ selectedScene: 5 }}, history, future }},
+                T: {{ playing: true }},
+                cues: {{
+                  rolling: true, rows: 8, available: () => true,
+                  tracks: {{ '23271': {{ slots: {{}} }} }},
+                  slot: (tid, n) => (tid === '23271' && n === 5 && currentSlotRegion ? {{ slot: 5, empty: false, regionId: currentSlotRegion }} : null),
+                  kick() {{}},
+                }},
+                mcp: {{
+                  connected: true,
+                  /* Exact Engine 0.5.0 tool set: cue_set_clip exists, NO cue_clear / cue_set_region */
+                  tools: ['cue_record_arm', 'cue_record_stop', 'track_get_info', 'cue_list', 'cue_set_props', 'cue_launch', 'cue_set_clip'],
+                  has(name) {{ return this.tools.includes(name); }},
+                  async call(name, args) {{
+                    calls.push({{ name, args }});
+                    if (name === 'track_get_info') return {{ id: args.id, recEnabled: false }};
+                    if (name === 'cue_record_arm') return {{ armed: true }};
+                    if (name === 'cue_record_stop') {{ currentSlotRegion = nextTakeId; return {{ hasClip: true, regionId: nextTakeId, recordState: 'disabled' }}; }}
+                    if (name === 'cue_list') return {{ tracks: [{{ trackId: '23271', slots: currentSlotRegion ? [{{ slot: 5, empty: false, regionId: currentSlotRegion }}] : [] }}] }};
+                    if (name === 'cue_set_clip') {{ currentSlotRegion = args.clear ? null : args.region_id; return {{ ok: true }}; }}
+                    return {{ ok: true }};
+                  }},
+                }},
+                /* Simulate real store.js commit/undo/redo contract: MUST use hd.send(), else throws on (local) */
+                async commit(label, ops) {{
+                  const entry = {{ label, ops }};
+                  history.push(entry);
+                  future.length = 0;
+                  for (const op of ops) {{
+                    const hd = window.HX.opHandlers[op.param];
+                    if (hd && hd.apply) hd.apply(op, op.after);
+                    if (hd && hd.send) await hd.send(op, op.after);
+                    else throw new Error('(local) not allowed on real engine');
+                  }}
+                }},
+                async undo() {{
+                  const entry = history.pop();
+                  if (!entry) return;
+                  future.push(entry);
+                  for (const op of entry.ops) {{
+                    const hd = window.HX.opHandlers[op.param];
+                    if (hd && hd.apply) hd.apply(op, op.before);
+                    await hd.send(op, op.before);
+                  }}
+                }},
+                async redo() {{
+                  const entry = future.pop();
+                  if (!entry) return;
+                  history.push(entry);
+                  for (const op of entry.ops) {{
+                    const hd = window.HX.opHandlers[op.param];
+                    if (hd && hd.apply) hd.apply(op, op.after);
+                    await hd.send(op, op.after);
+                  }}
+                }},
+              }},
+            }};
+            {REQUIRE_LAUNCH_ALL}
+            const L = window.HX.launch;
+            (async () => {{
+              /* Take 1 into empty slot 5 -> Undo clears -> Redo restores take 1 */
+              await L.startSlotRecord('23271', 5);
+              await L.stopSlotRecord('23271', 5);
+              const afterTake1 = currentSlotRegion;
+              const callsAfterTake1 = calls.filter((c) => c.name === 'cue_set_clip').length;
+              await window.HX.undo();
+              const afterUndo1 = currentSlotRegion;
+              await window.HX.redo();
+              const afterRedo1 = currentSlotRegion;
+
+              /* Take 2 into same occupied slot 5 -> before MUST be reg-take-1 -> Undo restores take 1! */
+              nextTakeId = 'reg-take-2';
+              await L.startSlotRecord('23271', 5);
+              await L.stopSlotRecord('23271', 5);
+              const afterTake2 = currentSlotRegion;
+              await window.HX.undo();
+              const afterUndo2 = currentSlotRegion;
+
+              console.log(JSON.stringify({{
+                afterTake1, callsAfterTake1, afterUndo1, afterRedo1, afterTake2, afterUndo2,
+                historyLen: history.length,
+                setClipCalls: calls.filter((c) => c.name === 'cue_set_clip').map((c) => c.args),
+              }}));
+            }})();
+            """
+        )
+        self.assertEqual(out["afterTake1"], "reg-take-1")
+        # Initial commit must not redundantly call cue_set_clip
+        self.assertEqual(out["callsAfterTake1"], 0)
+        self.assertIsNone(out["afterUndo1"])
+        self.assertEqual(out["afterRedo1"], "reg-take-1")
+        self.assertEqual(out["afterTake2"], "reg-take-2")
+        # Undo of Take 2 restores Take 1 (not null!)
+        self.assertEqual(out["afterUndo2"], "reg-take-1")
+        self.assertEqual(out["setClipCalls"], [
+            {"track_id": "23271", "slot": 5, "clear": True},
+            {"track_id": "23271", "slot": 5, "region_id": "reg-take-1"},
+            {"track_id": "23271", "slot": 5, "region_id": "reg-take-1"},
+        ])
 
 
 class TestFollowActionsAndSceneFollowFixes(unittest.TestCase):
