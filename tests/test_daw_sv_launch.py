@@ -349,5 +349,144 @@ class TestLaunchModesAndLegato(unittest.TestCase):
         self.assertEqual(out["legatoFrom"], 0)
 
 
+class TestSessionRecordAndClipRecordButtons(unittest.TestCase):
+    def test_session_record_arms_selected_scene_handles_arr_arm_conflict_and_loops_on_second_press(self):
+        out = _run_node(
+            f"""
+            const calls = [];
+            let firstArmCall = true;
+            global.window = {{
+              HX: {{
+                S: {{
+                  session: {{
+                    tracks: [
+                      {{ id: '130', name: 'Drums', arm: true, isMaster: false, isReturn: false, isGroup: false }},
+                      {{ id: '312', name: 'Guitar 1', arm: false, isMaster: false, isReturn: false, isGroup: false }},
+                    ],
+                  }},
+                  ui: {{ selectedScene: 2 }},
+                  history: [],
+                  future: [],
+                }},
+                T: {{ playing: false }},
+                play: () => calls.push({{ name: 'HX.play', args: {{}} }}),
+                track: (id) => window.HX.S.session.tracks.find((t) => t.id === id),
+                cues: {{
+                  rolling: false,
+                  rows: 8,
+                  available: () => true,
+                  slot: () => null,
+                  kick() {{}},
+                }},
+                mcp: {{
+                  connected: true,
+                  tools: ['cue_record_arm', 'cue_record_stop', 'track_set_rec_enable', 'cue_set_props', 'cue_launch'],
+                  has(name) {{ return this.tools.includes(name); }},
+                  async call(name, args) {{
+                    calls.push({{ name, args }});
+                    if (name === 'cue_record_arm' && firstArmCall) {{
+                      firstArmCall = false;
+                      throw new Error('Track is record-enabled for the Arrangement; disable track record enable before arming a cue slot');
+                    }}
+                    if (name === 'cue_record_arm') return {{ trackId: args.track_id, slot: args.slot, armed: true, transportRolling: false }};
+                    if (name === 'cue_record_stop') return {{ trackId: args.track_id, slot: args.slot, hasClip: true, recordState: 'disabled' }};
+                    return {{ ok: true }};
+                  }},
+                }},
+              }},
+            }};
+            require({json.dumps(str(LAUNCH_JS))});
+            const L = window.HX.launch;
+            (async () => {{
+              const r1 = await L.toggleSessionRecord();
+              const isRecDuring = L.isSessionRecording();
+              const slotsDuring = L.getRecordingSlots();
+              const r2 = await L.toggleSessionRecord();
+              const isRecAfter = L.isSessionRecording();
+              console.log(JSON.stringify({{
+                r1Recording: r1.recording,
+                r1Scene: r1.scene,
+                isRecDuring,
+                slotsDuring,
+                r2Recording: r2.recording,
+                isRecAfter,
+                historyLen: window.HX.S.history.length,
+                calls,
+              }}));
+            }})();
+            """
+        )
+        self.assertTrue(out["r1Recording"])
+        self.assertEqual(out["r1Scene"], 2)
+        self.assertTrue(out["isRecDuring"])
+        self.assertEqual(out["slotsDuring"], [{"trackId": "130", "slot": 2}])
+        self.assertFalse(out["r2Recording"])
+        self.assertFalse(out["isRecAfter"])
+        self.assertEqual(out["historyLen"], 1)
+        names = [c["name"] for c in out["calls"]]
+        # Temporarily disarmed arrangement rec_enable, retried cue_record_arm, started transport, then stopped & looped & restored rec_enable
+        self.assertEqual(names[:4], ["cue_record_arm", "track_set_rec_enable", "cue_record_arm", "HX.play"])
+        self.assertIn("cue_record_stop", names)
+        self.assertIn("cue_launch", names)
+        # Confirmed loop follow_action set on recorded clip
+        self.assertTrue(any(c["name"] == "cue_set_props" and c["args"].get("follow_action") == "again" for c in out["calls"]))
+
+    def test_session_record_refuses_when_no_track_armed_and_alt_dblclick_arms_and_records(self):
+        out = _run_node(
+            f"""
+            const edits = [];
+            const toasts = [];
+            const tracks = [{{ id: 't1', name: 'Keys', arm: false, clips: [] }}];
+            const scenes = [{{ slots: [null] }}, {{ slots: [null] }}];
+            global.window = {{
+              HX: {{
+                S: {{ session: {{ tracks }}, scenes, launched: {{}}, ui: {{}}, history: [], future: [] }},
+                T: {{ playing: true }},
+                pos: () => 4,
+                toast: (m) => toasts.push(m),
+                edit: (op, val) => {{ edits.push({{ op, val }}); }},
+                track: (id) => tracks.find((t) => t.id === id),
+              }},
+            }};
+            require({json.dumps(str(LAUNCH_JS))});
+            const L = window.HX.launch;
+            (async () => {{
+              const noArm = await L.toggleSessionRecord();
+              const altRes = await L.altDoubleClickEmptySlot('t1', 1);
+              const recBeforeStop = L.isSessionRecording();
+              await L.stopSlotRecord('t1', 1, {{ loopPlayback: true }});
+              const clipAfterStop = scenes[1].slots[0];
+              /* Undo removes the recorded take */
+              const op = window.HX.S.history[0].ops[0];
+              window.HX.opHandlers[op.param].apply(op, op.before);
+              const clipAfterUndo = scenes[1].slots[0];
+              console.log(JSON.stringify({{
+                noArm,
+                altRes,
+                recBeforeStop,
+                armedNow: tracks[0].arm,
+                clipAfterStop,
+                clipAfterUndo,
+                edits,
+                toasts,
+              }}));
+            }})();
+            """
+        )
+        self.assertFalse(out["noArm"]["recording"])
+        self.assertEqual(out["noArm"]["reason"], "no-armed-tracks")
+        self.assertTrue(out["armedNow"])
+        self.assertTrue(out["recBeforeStop"])
+        self.assertIsNotNone(out["clipAfterStop"])
+        self.assertIsNone(out["clipAfterUndo"])
+        self.assertEqual(len(out["edits"]), 1)
+        self.assertEqual(out["edits"][0]["val"], True)
+
+    def test_wiki_documents_session_record(self):
+        wiki = WIKI_18.read_text(encoding="utf-8")
+        self.assertIn("Session Record", wiki)
+        self.assertIn("Clip Record", wiki)
+
+
 if __name__ == "__main__":
     unittest.main()

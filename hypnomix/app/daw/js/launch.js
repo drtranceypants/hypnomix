@@ -1126,31 +1126,478 @@
   };
   L.enhanceCueProps = L.enhanceCuePropsQuant;
 
+  /* ── Session Record (#btnSessionRec), Armed Clip Record Buttons, Alt+Double-Click & Selected Scene ── */
+  let sessionRecActive = false;
+  const recordingSlots = new Map(); /* slotKey -> { trackId, slot, restoredArm } */
+  const restoreTrackArm = Object.create(null);
+
+  function totalSceneRows() {
+    if (HX.cues && typeof HX.cues.available === 'function' && HX.cues.available()) {
+      return Math.max(1, Number(HX.cues.rows) || 8);
+    }
+    if (Array.isArray(S.scenes) && S.scenes.length) return S.scenes.length;
+    return 8;
+  }
+
+  L.getSelectedScene = function () {
+    const maxIdx = Math.max(0, totalSceneRows() - 1);
+    if (S.ui && Number.isInteger(S.ui.selectedScene)) {
+      return Math.max(0, Math.min(maxIdx, S.ui.selectedScene));
+    }
+    if (S.ui && typeof S.ui.clipId === 'string' && S.ui.clipId.startsWith('cue:')) {
+      const i = S.ui.clipId.lastIndexOf(':');
+      const n = Number(S.ui.clipId.slice(i + 1));
+      if (Number.isInteger(n) && n >= 0) return Math.min(maxIdx, n);
+    }
+    return 0;
+  };
+
+  L.setSelectedScene = function (idx) {
+    const maxIdx = Math.max(0, totalSceneRows() - 1);
+    const next = Math.max(0, Math.min(maxIdx, Math.floor(Number(idx) || 0)));
+    if (S.ui) S.ui.selectedScene = next;
+    if (typeof document !== 'undefined' && document && document.querySelectorAll) {
+      document.querySelectorAll('#viewSession .scene').forEach((el) => {
+        const k = el.dataset && el.dataset.key;
+        const n = k && k.startsWith('scene:') ? Number(k.slice(6)) : NaN;
+        if (el.classList) el.classList.toggle('sel-scene', n === next);
+      });
+    }
+    if (HX.emit) HX.emit('scene-select', next);
+    return next;
+  };
+
+  L.moveSelectedScene = function (delta) {
+    return L.setSelectedScene(L.getSelectedScene() + (Number(delta) || 0));
+  };
+
+  L.launchSelectedScene = function () {
+    const idx = L.getSelectedScene();
+    if (typeof HX.launchScene === 'function') return HX.launchScene(idx);
+    return null;
+  };
+
+  function ensureLaunchStyles() {
+    if (typeof document === 'undefined' || !document || !document.head || typeof document.createElement !== 'function') return;
+    if (typeof document.getElementById === 'function' && document.getElementById('hxSvLaunchStyles')) return;
+    const style = document.createElement('style');
+    style.id = 'hxSvLaunchStyles';
+    style.textContent = [
+      '#viewSession .slot.empty.armed-empty::before { display: none !important; }',
+      '#viewSession .slot.empty.armed-empty { position: relative; }',
+      '.cue-rec-btn { position: absolute; left: 6px; top: 50%; transform: translateY(-50%); width: 14px; height: 14px; padding: 0; border-radius: 50%; border: 1.5px solid #e5484d; background: rgba(229, 72, 77, 0.14); color: #e5484d; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; font-size: 8px; line-height: 1; z-index: 3; }',
+      '.cue-rec-btn:hover { background: rgba(229, 72, 77, 0.32); }',
+      '.cue-rec-btn.recording, #viewSession .slot.recording .cue-rec-btn { background: #e5484d; color: #fff; box-shadow: 0 0 0 2px rgba(229, 72, 77, 0.35); }',
+      '#viewSession .slot.recording { border-color: #e5484d !important; background: rgba(229, 72, 77, 0.18) !important; }',
+      '#viewSession .slot.recording .tri { color: #ff3b30 !important; border-left-color: #ff3b30 !important; filter: drop-shadow(0 0 3px rgba(255, 59, 48, 0.7)); }',
+      '#viewSession .slot.clip.has-follow .tri, #viewSession .scene.has-follow .tri { background-image: repeating-linear-gradient(-45deg, currentColor 0px, currentColor 2px, transparent 2px, transparent 4px); -webkit-mask-image: linear-gradient(#000, #000); mask-image: linear-gradient(#000, #000); clip-path: polygon(0 0, 100% 50%, 0 100%); width: 10px; height: 10px; border: none !important; display: inline-block; }',
+      '#viewSession .scene.sel-scene { box-shadow: inset 0 0 0 1.5px var(--acc, #e0895d); }',
+      '.sg-scene-nav { display: inline-flex; align-items: center; gap: 2px; margin-left: 4px; }',
+      '.sg-scene-nav button { background: rgba(255,255,255,0.06); color: inherit; border: 1px solid var(--line, #2e3440); border-radius: 3px; padding: 0 4px; font-size: 10px; line-height: 16px; cursor: pointer; }',
+      '.sg-scene-nav button:hover { background: rgba(255,255,255,0.14); }',
+      '#btnGlobalFollow.on { color: var(--acc, #e0895d); }',
+    ].join('\n');
+    if (typeof document.head.appendChild === 'function') document.head.appendChild(style);
+  }
+
+  function syncSessionRecButton() {
+    const active = sessionRecActive || recordingSlots.size > 0;
+    if (S.ui) S.ui.sessionRec = active;
+    if (typeof document !== 'undefined' && document && typeof document.getElementById === 'function') {
+      const btn = document.getElementById('btnSessionRec');
+      if (btn && btn.classList) {
+        btn.classList.toggle('on', active);
+        btn.setAttribute('aria-pressed', String(active));
+      }
+    }
+  }
+
+  function recordUndoableTake(trackId, slot, prevRegionId) {
+    if (!S || !Array.isArray(S.history)) return;
+    const t = typeof HX.track === 'function' ? HX.track(trackId) : null;
+    S.history.push({
+      label: 'Session record take: ' + (t ? t.name : trackId) + ' slot ' + (slot + 1),
+      ops: [{ trackId, param: 'sessionRecordTake', key: slot, before: prevRegionId || null, after: 'recorded' }],
+      source: 'you',
+      t: Date.now(),
+    });
+    S.future = [];
+    if (HX.emit) HX.emit('history');
+  }
+
+  H.sessionRecordTake = {
+    storeOwned: true,
+    undo: 'session record take',
+    get: (op) => op.after,
+    apply(op, val) {
+      if (val == null) {
+        /* Undo removes the last recorded take */
+        if (HX.cues && typeof HX.cues.available === 'function' && HX.cues.available() && typeof HX.cueSetClip === 'function') {
+          HX.cueSetClip(op.trackId, op.key, { clear: true }).catch(() => {});
+        } else if (Array.isArray(S.scenes) && S.scenes[op.key] && S.session && Array.isArray(S.session.tracks)) {
+          const ti = S.session.tracks.findIndex((t) => t && t.id === op.trackId);
+          if (ti >= 0) S.scenes[op.key].slots[ti] = null;
+          if (S.launched && S.launched[op.trackId] && S.launched[op.trackId].scene === op.key) delete S.launched[op.trackId];
+          if (HX.emit) HX.emit('launch');
+        }
+      } else if (typeof val === 'string' && val !== 'recorded' && HX.cues && HX.cues.available && HX.cues.available() && typeof HX.cueSetClip === 'function') {
+        HX.cueSetClip(op.trackId, op.key, { regionId: val }).catch(() => {});
+      }
+    },
+  };
+
+  L.isSessionRecording = function () {
+    return sessionRecActive || recordingSlots.size > 0;
+  };
+
+  L.getRecordingSlots = function () {
+    return Array.from(recordingSlots.values()).map((r) => ({ trackId: r.trackId, slot: r.slot }));
+  };
+
+  L.startSlotRecord = async function (trackId, slot, opts) {
+    const o = opts || {};
+    const k = slotKey(trackId, slot);
+    const startTransport = o.startTransport !== false;
+    const eng = !!(HX.cues && typeof HX.cues.available === 'function' ? HX.cues.available() : false);
+    const prevSlot = eng && HX.cues && typeof HX.cues.slot === 'function' ? HX.cues.slot(trackId, slot) : null;
+    const prevRegionId = prevSlot && !prevSlot.empty ? (prevSlot.regionId || null) : null;
+
+    if (eng && HX.mcp && HX.mcp.connected && (!HX.mcp.has || HX.mcp.has('cue_record_arm'))) {
+      const armArgs = { track_id: trackId, slot, start_transport: startTransport };
+      if (typeof o.bars === 'number' && o.bars >= 0) armArgs.bars = o.bars;
+      let res = null;
+      try {
+        res = await HX.mcp.call('cue_record_arm', armArgs, { quiet: true });
+      } catch (e) {
+        const msg = String((e && e.message) || '');
+        if (/record-enabled for the Arrangement|disable track record enable/i.test(msg) && (!HX.mcp.has || HX.mcp.has('track_set_rec_enable'))) {
+          restoreTrackArm[trackId] = true;
+          await HX.mcp.call('track_set_rec_enable', { id: trackId, value: false }, { quiet: true });
+          res = await HX.mcp.call('cue_record_arm', armArgs, { quiet: true });
+        } else {
+          if (typeof HX.toast === 'function') HX.toast('Session Record: ' + msg, 3200);
+          return null;
+        }
+      }
+      recordingSlots.set(k, { trackId, slot, prevRegionId });
+      if (startTransport && (!res || !res.transportRolling)) {
+        await ensureTransportRolling();
+      }
+      if (HX.cues && typeof HX.cues.kick === 'function') HX.cues.kick();
+      syncSessionRecButton();
+      L.syncSlotDecorations();
+      if (HX.emit) HX.emit('session-record', { active: true, trackId, slot });
+      return res;
+    }
+
+    /* Demo mode recording */
+    recordingSlots.set(k, { trackId, slot, prevRegionId });
+    if (S.launched) {
+      S.launched[trackId] = { scene: slot, recording: true, startBeat: typeof HX.pos === 'function' ? HX.pos() : 0, len: 4, queued: false };
+    }
+    if (startTransport) await ensureTransportRolling();
+    syncSessionRecButton();
+    L.syncSlotDecorations();
+    if (HX.emit) {
+      HX.emit('launch');
+      HX.emit('session-record', { active: true, trackId, slot });
+    }
+    return { trackId, slot, recording: true, mode: 'demo' };
+  };
+
+  L.stopSlotRecord = async function (trackId, slot, opts) {
+    const o = opts || {};
+    const loopPlayback = o.loopPlayback !== false;
+    const k = slotKey(trackId, slot);
+    const rec = recordingSlots.get(k) || { trackId, slot, prevRegionId: null };
+    recordingSlots.delete(k);
+    if (recordingSlots.size === 0) sessionRecActive = false;
+
+    const eng = !!(HX.cues && typeof HX.cues.available === 'function' ? HX.cues.available() : false);
+    if (eng && HX.mcp && HX.mcp.connected && (!HX.mcp.has || HX.mcp.has('cue_record_stop'))) {
+      let res = null;
+      try {
+        res = await HX.mcp.call('cue_record_stop', {
+          track_id: trackId,
+          slot,
+          stop_transport: false,
+          wait: true,
+        }, { quiet: true });
+      } catch (e) {
+        if (typeof HX.toast === 'function') HX.toast('Stop Session Record: ' + String((e && e.message) || e), 3200);
+      }
+      if (restoreTrackArm[trackId]) {
+        delete restoreTrackArm[trackId];
+        if (!HX.mcp.has || HX.mcp.has('track_set_rec_enable')) {
+          HX.mcp.call('track_set_rec_enable', { id: trackId, value: true }, { quiet: true }).catch(() => {});
+        }
+      }
+      recordUndoableTake(trackId, slot, rec.prevRegionId);
+      if (loopPlayback && (!res || res.hasClip !== false)) {
+        try {
+          if (!HX.mcp.has || HX.mcp.has('cue_set_props')) {
+            await HX.mcp.call('cue_set_props', { track_id: trackId, slot, follow_action: 'again' }, { quiet: true });
+          }
+          await HX.mcp.call('cue_launch', { track_id: trackId, slot }, { quiet: true });
+        } catch (_) {}
+      }
+      if (HX.cues && typeof HX.cues.kick === 'function') HX.cues.kick();
+      syncSessionRecButton();
+      L.syncSlotDecorations();
+      if (HX.emit) HX.emit('session-record', { active: L.isSessionRecording(), trackId, slot, looping: loopPlayback });
+      return res;
+    }
+
+    /* Demo mode: commit recorded clip and continue in loop playback */
+    if (Array.isArray(S.scenes) && S.scenes[slot] && S.session && Array.isArray(S.session.tracks)) {
+      const ti = S.session.tracks.findIndex((t) => t && t.id === trackId);
+      if (ti >= 0) {
+        const t = S.session.tracks[ti];
+        const cid = 'rec-' + trackId + '-' + slot + '-' + Date.now().toString(36);
+        const newClip = { id: cid, name: (t.name || 'Clip') + ' Rec', start: 0, len: 4, slotIdx: slot };
+        if (Array.isArray(t.clips)) t.clips.push(newClip);
+        S.scenes[slot].slots[ti] = { clipId: cid, name: newClip.name };
+      }
+    }
+    recordUndoableTake(trackId, slot, rec.prevRegionId);
+    if (S.launched && S.launched[trackId] && S.launched[trackId].scene === slot) {
+      if (loopPlayback) S.launched[trackId].recording = false;
+      else delete S.launched[trackId];
+    }
+    syncSessionRecButton();
+    L.syncSlotDecorations();
+    if (HX.emit) {
+      HX.emit('launch');
+      HX.emit('session-record', { active: L.isSessionRecording(), trackId, slot, looping: loopPlayback });
+    }
+    return { trackId, slot, looping: loopPlayback, mode: 'demo' };
+  };
+
+  L.toggleSessionRecord = async function () {
+    if (L.isSessionRecording()) {
+      const active = L.getRecordingSlots();
+      sessionRecActive = false;
+      syncSessionRecButton();
+      const results = [];
+      for (let i = 0; i < active.length; i++) {
+        results.push(await L.stopSlotRecord(active[i].trackId, active[i].slot, { loopPlayback: true }));
+      }
+      if (typeof HX.info === 'function') HX.info('Session Record OFF — playing recorded clips in loop');
+      if (typeof HX.toast === 'function') HX.toast('Session Record → Loop playback', 1800);
+      return { recording: false, results };
+    }
+
+    const armedTracks = ((S.session && S.session.tracks) || []).filter(
+      (t) => t && t.arm && !t.isMaster && !t.isReturn && !t.isGroup
+    );
+    if (!armedTracks.length) {
+      sessionRecActive = false;
+      syncSessionRecButton();
+      if (typeof HX.toast === 'function') HX.toast('Arm at least one track (R) before Session Record', 2400);
+      if (typeof HX.info === 'function') HX.info('Session Record needs an armed track');
+      return { recording: false, reason: 'no-armed-tracks' };
+    }
+
+    const sceneIdx = L.getSelectedScene();
+    sessionRecActive = true;
+    syncSessionRecButton();
+    const results = [];
+    for (let i = 0; i < armedTracks.length; i++) {
+      results.push(await L.startSlotRecord(armedTracks[i].id, sceneIdx, { startTransport: i === armedTracks.length - 1 }));
+    }
+    if (typeof HX.info === 'function') HX.info('Session Record ON — recording into Scene ' + (sceneIdx + 1));
+    return { recording: true, scene: sceneIdx, results };
+  };
+
+  /* Spec 11.2: Alt/Option double-click an empty slot: new clip, arm, launch */
+  L.altDoubleClickEmptySlot = async function (trackId, slot) {
+    const t = typeof HX.track === 'function'
+      ? HX.track(trackId)
+      : ((S.session && S.session.tracks) || []).find((x) => x && x.id === trackId);
+    if (t && !t.arm) {
+      t.arm = true;
+      if (typeof HX.edit === 'function') {
+        HX.edit({ trackId, param: 'arm' }, true, 'Arm ' + (t.name || trackId));
+      }
+    }
+    L.setSelectedScene(slot);
+    const res = await L.startSlotRecord(trackId, slot, { startTransport: true, createClip: true });
+    if (typeof HX.toast === 'function') {
+      HX.toast('Recording new clip into ' + (t ? t.name : trackId) + ' · Slot ' + (slot + 1), 2200);
+    }
+    return res;
+  };
+
+  /* Sync armed empty slot Clip Record buttons, .recording state, and Follow Action stripes onto the Session grid */
+  L.syncSlotDecorations = function () {
+    if (typeof document === 'undefined' || !document || typeof document.querySelectorAll !== 'function') return;
+    ensureLaunchStyles();
+    const view = document.getElementById ? document.getElementById('viewSession') : null;
+    if (!view) return;
+
+    const tracksById = Object.create(null);
+    ((S.session && S.session.tracks) || []).forEach((t) => { if (t) tracksById[t.id] = t; });
+
+    /* Empty slots: show Clip Record button when track is armed */
+    const empties = view.querySelectorAll('.slot.empty');
+    for (let i = 0; i < empties.length; i++) {
+      const el = empties[i];
+      const parsed = parseSlotKey(el.dataset && el.dataset.key);
+      if (!parsed) continue;
+      const t = tracksById[parsed.trackId];
+      const armed = !!(t && t.arm && !t.isGroup);
+      const isRec = recordingSlots.has(slotKey(parsed.trackId, parsed.slot));
+      if (el.classList) {
+        el.classList.toggle('armed-empty', armed);
+        el.classList.toggle('recording', isRec);
+      }
+      let btn = el.querySelector ? el.querySelector('.cue-rec-btn') : null;
+      if (armed) {
+        if (!btn && typeof document.createElement === 'function') {
+          btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'cue-rec-btn';
+          btn.textContent = '●';
+          btn.setAttribute('aria-label', 'Record into ' + (t.name || parsed.trackId) + ' slot ' + (parsed.slot + 1));
+          btn.setAttribute('data-info', 'Clip Record: click to record into ' + (t.name || parsed.trackId) + ' slot ' + (parsed.slot + 1) + ' (click again for loop playback)');
+          btn.addEventListener('click', (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            ev.stopImmediatePropagation();
+            if (recordingSlots.has(slotKey(parsed.trackId, parsed.slot))) {
+              L.stopSlotRecord(parsed.trackId, parsed.slot, { loopPlayback: true });
+            } else {
+              L.setSelectedScene(parsed.slot);
+              L.startSlotRecord(parsed.trackId, parsed.slot, { startTransport: true });
+            }
+          });
+          el.appendChild(btn);
+        }
+        if (btn && btn.classList) btn.classList.toggle('recording', isRec);
+      } else if (btn && typeof btn.remove === 'function') {
+        btn.remove();
+      }
+    }
+
+    /* Filled clip slots: recording state + follow action stripe */
+    const clips = view.querySelectorAll('.slot.clip:not(.group-slot)');
+    for (let i = 0; i < clips.length; i++) {
+      const el = clips[i];
+      const parsed = parseSlotKey(el.dataset && el.dataset.key);
+      if (!parsed) continue;
+      const k = slotKey(parsed.trackId, parsed.slot);
+      const cs = HX.cues && typeof HX.cues.slot === 'function' ? HX.cues.slot(parsed.trackId, parsed.slot) : null;
+      const isRec = recordingSlots.has(k) || !!(cs && (cs.recording || cs.recordState === 'recording'));
+      if (el.classList) el.classList.toggle('recording', isRec);
+    }
+
+    /* Highlight selected scene */
+    const selSc = L.getSelectedScene();
+    const scenes = view.querySelectorAll('.scene');
+    for (let i = 0; i < scenes.length; i++) {
+      const scEl = scenes[i];
+      const sk = scEl.dataset && scEl.dataset.key;
+      const idx = sk && sk.startsWith('scene:') ? Number(sk.slice(6)) : NaN;
+      if (scEl.classList) scEl.classList.toggle('sel-scene', idx === selSc);
+    }
+  };
+
+  function handleSessionRecClick(e) {
+    const tgt = e && e.target;
+    if (!tgt || typeof tgt.closest !== 'function') return;
+    const btn = tgt.closest('#btnSessionRec');
+    if (!btn) return;
+    if (HX.midiMap && HX.midiMap.isMapMode && HX.midiMap.isMapMode()) return;
+    if (HX.keyMap && HX.keyMap.isMode && HX.keyMap.isMode()) return;
+    if (typeof e.preventDefault === 'function') e.preventDefault();
+    if (typeof e.stopPropagation === 'function') e.stopPropagation();
+    if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+    L.toggleSessionRecord();
+  }
+
+  function handleEmptySlotAltClick(e) {
+    if (!e || !e.altKey) return;
+    const tgt = e.target;
+    if (!tgt || typeof tgt.closest !== 'function') return;
+    const emptyEl = tgt.closest('#viewSession .slot.empty');
+    if (!emptyEl) return;
+    /* Prevent single-click stop firing during Alt+double-click */
+    if (typeof e.preventDefault === 'function') e.preventDefault();
+    if (typeof e.stopPropagation === 'function') e.stopPropagation();
+    if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+  }
+
+  function handleEmptySlotAltDblClick(e) {
+    if (!e || !e.altKey) return;
+    const tgt = e.target;
+    if (!tgt || typeof tgt.closest !== 'function') return;
+    const emptyEl = tgt.closest('#viewSession .slot.empty');
+    if (!emptyEl) return;
+    const parsed = parseSlotKey(emptyEl.dataset && emptyEl.dataset.key);
+    if (!parsed) return;
+    if (typeof e.preventDefault === 'function') e.preventDefault();
+    if (typeof e.stopPropagation === 'function') e.stopPropagation();
+    if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+    L.altDoubleClickEmptySlot(parsed.trackId, parsed.slot);
+  }
+
+  function trackSelectedSceneFromClick(e) {
+    const tgt = e && e.target;
+    if (!tgt || typeof tgt.closest !== 'function') return;
+    const scEl = tgt.closest('#viewSession .scene');
+    if (scEl && scEl.dataset && scEl.dataset.key && scEl.dataset.key.startsWith('scene:')) {
+      const idx = Number(scEl.dataset.key.slice(6));
+      if (Number.isInteger(idx) && idx >= 0) L.setSelectedScene(idx);
+      return;
+    }
+    const slEl = tgt.closest('#viewSession .slot');
+    if (slEl && slEl.dataset && slEl.dataset.key) {
+      const parsed = parseSlotKey(slEl.dataset.key);
+      if (parsed) L.setSelectedScene(parsed.slot);
+    }
+  }
+
   if (typeof document !== 'undefined' && document && typeof document.addEventListener === 'function') {
     document.addEventListener('keydown', L.handleGlobalKeyDown, true);
     document.addEventListener('keyup', L.handleGlobalKeyUp, true);
     document.addEventListener('pointerdown', handleSessionPointerDown, true);
+    document.addEventListener('click', handleSessionRecClick, true);
+    document.addEventListener('click', handleEmptySlotAltClick, true);
+    document.addEventListener('click', trackSelectedSceneFromClick, true);
     document.addEventListener('click', handleSessionClickSuppress, true);
+    document.addEventListener('dblclick', handleEmptySlotAltDblClick, true);
   }
+  const scheduleDecorate = () => {
+    if (typeof queueMicrotask === 'function') queueMicrotask(() => L.syncSlotDecorations());
+    else L.syncSlotDecorations();
+  };
   if (typeof HX.on === 'function') {
     HX.on('cues-structure', () => {
       if (globalQuantDirty) L.syncGlobalQuantizeToEngine(L.getGlobalQuantize());
-      if (typeof queueMicrotask === 'function') queueMicrotask(() => L.enhanceCueProps());
-      else L.enhanceCueProps();
+      if (typeof queueMicrotask === 'function') queueMicrotask(() => { L.enhanceCueProps(); L.syncSlotDecorations(); });
+      else { L.enhanceCueProps(); L.syncSlotDecorations(); }
     });
+    HX.on('cues', scheduleDecorate);
+    HX.on('launch', scheduleDecorate);
+    HX.on('view', scheduleDecorate);
+    HX.on('param', (op) => { if (op && op.param === 'arm') scheduleDecorate(); });
     HX.on('select', () => {
-      if (typeof queueMicrotask === 'function') queueMicrotask(() => L.enhanceCueProps());
-      else L.enhanceCueProps();
+      if (typeof queueMicrotask === 'function') queueMicrotask(() => { L.enhanceCueProps(); L.syncSlotDecorations(); });
+      else { L.enhanceCueProps(); L.syncSlotDecorations(); }
     });
     HX.on('session', () => {
       for (const k of Object.keys(slotQuantModes)) delete slotQuantModes[k];
       for (const k of Object.keys(slotModeOverrides)) delete slotModeOverrides[k];
       for (const k of Object.keys(slotLegato)) delete slotLegato[k];
+      recordingSlots.clear();
+      sessionRecActive = false;
+      syncSessionRecButton();
       L.releaseAllHeldSlots();
       if (S.session && S.session.clipQuantModes) Object.assign(slotQuantModes, S.session.clipQuantModes);
       if (S.session && S.session.clipLegato) Object.assign(slotLegato, S.session.clipLegato);
       globalQuantDirty = false;
       L.syncGlobalUI();
+      scheduleDecorate();
     });
   }
 })();
