@@ -3697,6 +3697,134 @@ function makeEnv(connected) {
         self.assertTrue(r["demoLegato"]["legato"])
         self.assertAlmostEqual(r["demoLegato"]["phaseOffset"], 1.5, places=3)
 
+    def test_spd_bug_a_play_with_locate_sets_grace_before_awaits_and_survives_20hz_ws_frames(self):
+        script = r"""
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const ROOT = %s;
+
+let nowMs = 5000;
+const evs = {};
+let locateResolvers = [];
+let playResolvers = [];
+let playCalls = 0;
+let stopCalls = 0;
+let graceAtEmit = null;
+
+const HX = {
+  $: () => null, $$: () => [],
+  on: (e, fn) => ((evs[e] = evs[e] || []).push(fn)),
+  emit: (e, d) => (evs[e] || []).forEach((fn) => fn(d)),
+  clamp: (v, a, b) => Math.max(a, Math.min(b, v)),
+  log: () => {}, toast: () => {}, info: () => {},
+  exportBusy: () => false, exportRefused: () => false,
+  liveEngine: { kick: () => {}, rec: async () => {}, loop: async () => ({}) },
+  mcp: {
+    connected: true,
+    tools: ['transport_play', 'transport_stop', 'transport_locate_sample'],
+    has: (n) => HX.mcp.tools.includes(n),
+    call: async () => ({}),
+    locate: () => new Promise((resolve) => locateResolvers.push(() => resolve({ ok: true }))),
+    play: () => { playCalls++; return new Promise((resolve) => playResolvers.push(() => resolve({ rolling: true }))); },
+    stop: async () => { stopCalls++; return { rolling: false }; },
+  },
+};
+const ctx = {
+  window: null, HX,
+  addEventListener: () => {},
+  performance: { now: () => nowMs },
+  requestAnimationFrame: () => 1,
+  setTimeout: () => 1, clearTimeout: () => {},
+  setInterval: () => 1, clearInterval: () => {},
+  console, JSON, Math, Number, String, Array, Object, Boolean, Promise, Set, Map, RegExp, Date, Error, isFinite, parseFloat, parseInt,
+};
+ctx.window = ctx;
+vm.createContext(ctx);
+const load = (rel) => vm.runInContext(fs.readFileSync(path.join(ROOT, rel), 'utf8'), ctx, { filename: rel });
+load('js/store.js');
+HX.S.session = {
+  name: 'SpdBugA', tempo: 120, meter: [4, 4], sig: [4, 4], sampleRate: 48000, lengthBeats: 64,
+  loop: { on: false, start: 8, end: 16 },
+  tracks: [], returns: [],
+  master: { id: 'M', name: 'Master', isMaster: true, faderDb: 0, sends: [], devices: [], clips: [], meter: { l: -120, r: -120, pk: -120 } },
+};
+load('js/transport.js');
+
+/* Mirror live.js applyTransport(rolling, sample) WS 20 Hz meter-frame handler */
+function wsMeterFrame(rolling, sample) {
+  const T = HX.T;
+  if (nowMs < T.graceUntil && rolling !== T.playing) return;
+  if (rolling !== T.playing) {
+    T.playing = rolling;
+    if (!rolling) T.stopBeat = sample / 48000 * 2;
+    HX.emit('transport');
+  }
+}
+
+HX.on('transport', () => {
+  if (graceAtEmit === null && HX.T.playing) graceAtEmit = HX.T.graceUntil;
+});
+
+(async () => {
+  /* 1) 5/5 plays with fromBeat locate under 20 Hz (every 50 ms) WS rolling:false frames during locate & play */
+  let playsSucceeded = 0;
+  for (let i = 0; i < 5; i++) {
+    HX.T.playing = false;
+    HX.T.graceUntil = 0;
+    const beforeCalls = playCalls;
+    const p = HX.play(16);
+    /* Simulate 20 Hz WS rolling:false frames arriving during locate (4 frames = 200ms on runs 0..3; 34 frames = 1700ms slow locate on run 4) */
+    const framesDuringLocate = (i === 4) ? 34 : 4;
+    for (let f = 0; f < framesDuringLocate; f++) {
+      nowMs += 50;
+      wsMeterFrame(false, 0);
+    }
+    const playingMidLocate = HX.T.playing;
+    /* Complete locate */
+    const locDone = locateResolvers.shift();
+    if (locDone) locDone();
+    await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+    /* Simulate 10 more 20 Hz WS rolling:false frames (500ms) arriving while transport_play RPC is still in flight
+       (on run 4, total elapsed is 1700 + 500 = 2200 ms > 2000 ms, verifying grace is refreshed after locate!) */
+    for (let f = 0; f < 10; f++) {
+      nowMs += 50;
+      wsMeterFrame(false, 384000);
+    }
+    const playingMidPlay = HX.T.playing;
+    const playDone = playResolvers.shift();
+    if (playDone) playDone();
+    await p;
+    if (playingMidLocate && playingMidPlay && HX.T.playing && playCalls === beforeCalls + 1) playsSucceeded++;
+  }
+
+  /* 2) Rapid Play(16) -> Stop while locate is still pending MUST cancel the stale transport_play */
+  HX.T.playing = false;
+  HX.T.graceUntil = 0;
+  const playCallsBeforeCancel = playCalls;
+  const pPlay = HX.play(16);
+  const pStop = HX.stop();
+  const locDone2 = locateResolvers.shift();
+  if (locDone2) locDone2();
+  await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+  while (playResolvers.length) playResolvers.shift()();
+  await Promise.all([pPlay, pStop]);
+  const playCallsAfterCancel = playCalls - playCallsBeforeCancel;
+
+  console.log(JSON.stringify({
+    graceSetBeforeEmit: graceAtEmit != null && graceAtEmit >= 7000,
+    playsSucceeded,
+    playCallsAfterCancel,
+    playingAfterCancel: HX.T.playing,
+  }));
+})();
+""" % json.dumps(str(ROOT))
+        r = _run_node(script)
+        self.assertTrue(r["graceSetBeforeEmit"])
+        self.assertEqual(r["playsSucceeded"], 5)
+        self.assertEqual(r["playCallsAfterCancel"], 0)
+        self.assertFalse(r["playingAfterCancel"])
+
 
 if __name__ == "__main__":
     unittest.main()
