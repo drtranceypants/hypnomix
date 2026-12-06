@@ -315,6 +315,61 @@ console.log(JSON.stringify(out));
         self.assertEqual(r["plainUnc"], "\\\\nas\\shared\\snare.wav")
         self.assertEqual(r["plainWin"], "C:\\foo\\bar.wav")
 
+    def test_sm06_active_mode_button_has_distinct_styling(self):
+        """SM-06: Active Simpler mode button (.on / aria-pressed=true) gets distinct accent styling."""
+        r = run_js(self, r"""
+var m = mkDev('HypnoMix Simpler', true), body = new El('div');
+var wrap = HX.samplerUI.decorate(m.t, m.d, body);
+var btns = findAll(wrap, function (e) { return e.tagName === 'button' && e.textContent !== 'Load sample'; });
+var initial = btns.map(function (b) {
+  return { text: b.textContent, on: b.classList.contains('on'), pressed: b.attrs['aria-pressed'], bg: b.style.background, color: b.style.color };
+});
+/* Switch mode to Slice (2) */
+HX.edit = function (op, v) { m.d.params[0].v = v; };
+btns[2].ev.click();
+var afterSlice = btns.map(function (b) {
+  return { text: b.textContent, on: b.classList.contains('on'), pressed: b.attrs['aria-pressed'], bg: b.style.background, color: b.style.color };
+});
+console.log(JSON.stringify({ initial: initial, afterSlice: afterSlice }));
+""")
+        self.assertTrue(r["initial"][0]["on"])
+        self.assertEqual(r["initial"][0]["pressed"], "true")
+        self.assertFalse(r["initial"][1]["on"])
+        self.assertNotEqual(r["initial"][0]["bg"], r["initial"][1]["bg"])
+        self.assertNotEqual(r["initial"][0]["color"], r["initial"][1]["color"])
+        self.assertFalse(r["afterSlice"][0]["on"])
+        self.assertTrue(r["afterSlice"][2]["on"])
+        self.assertEqual(r["afterSlice"][2]["pressed"], "true")
+        self.assertNotEqual(r["afterSlice"][2]["bg"], r["afterSlice"][0]["bg"])
+
+    def test_sm07_responsive_layout_and_marker_drag_when_narrow(self):
+        """SM-07: wrap minWidth=0, cv width=100%/maxWidth=360px, loadBtn flexShrink=0, and responsive marker drag."""
+        r = run_js(self, r"""
+var m = mkDev('HypnoMix Simpler', true), body = new El('div');
+var wrap = HX.samplerUI.decorate(m.t, m.d, body);
+var cv = findAll(wrap, function (e) { return e.tagName === 'canvas'; })[0];
+var loadBtn = findAll(wrap, function (e) { return e.tagName === 'button' && e.textContent === 'Load sample'; })[0];
+/* Simulate narrow container (width=200 instead of 360) and drag End marker from 0.9 (180px) to right edge (200px) */
+cv.getBoundingClientRect = function () { return { left: 0, top: 0, width: 200, height: 84 }; };
+var endP = m.d.params[2];
+HX.live = function (op, v) { LIVE.push([op, v]); endP.v = v; };
+cv.ev.pointerdown({ clientX: 180, pointerId: 1, preventDefault: function () {} });
+cv.ev.pointermove({ clientX: 200 });
+cv.ev.pointerup({});
+console.log(JSON.stringify({
+  wrapMinWidth: wrap.style.minWidth,
+  cvWidth: cv.style.width,
+  cvMaxWidth: cv.style.maxWidth,
+  loadBtnShrink: loadBtn.style.flexShrink,
+  endAfter: COMMITS[0][1][0].after,
+}));
+""")
+        self.assertEqual(r["wrapMinWidth"], "0")
+        self.assertEqual(r["cvWidth"], "100%")
+        self.assertEqual(r["cvMaxWidth"], "360px")
+        self.assertEqual(r["loadBtnShrink"], "0")
+        self.assertAlmostEqual(r["endAfter"], 1.0, places=4)
+
 
 class CatalogTests(unittest.TestCase):
     def test_browser_and_mock_list_both_instruments(self):

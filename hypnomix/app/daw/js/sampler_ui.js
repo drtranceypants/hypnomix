@@ -189,16 +189,47 @@
     if (d.samplePath) await loadPeaks(d, d.samplePath, redraw); else redraw();
   }
 
+  function ensureSamplerStyles() {
+    if (typeof document === 'undefined' || !document.head || typeof document.createElement !== 'function') return;
+    if (document.getElementById && document.getElementById('hxSamplerStyles')) return;
+    const stEl = document.createElement('style');
+    stEl.id = 'hxSamplerStyles';
+    stEl.textContent = [
+      '.hx-sampler-panel { min-width: 0; max-width: 100%; box-sizing: border-box; }',
+      '.hx-sampler-panel button { background: var(--bg2, #27272d); color: var(--tx1, #d4d4d8); border: 1px solid var(--line2, #3a3a44); border-radius: 4px; padding: 2px 8px; font-size: 11px; font-weight: 500; cursor: pointer; }',
+      '.hx-sampler-panel button:hover { border-color: var(--acc, #e0895d); color: var(--tx0, #f4f4f5); }',
+      '.hx-sampler-panel button.on { background: var(--acc, #e0895d); border-color: var(--acc, #e0895d); color: var(--acc-ink, #140d02); font-weight: 600; }',
+    ].join('\n');
+    document.head.appendChild(stEl);
+  }
+
+  function syncModeBtn(b, on) {
+    if (!b) return;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+    if (b.style) {
+      b.style.background = on ? 'var(--acc, #e0895d)' : 'var(--bg2, #27272d)';
+      b.style.borderColor = on ? 'var(--acc, #e0895d)' : 'var(--line2, #3a3a44)';
+      b.style.color = on ? 'var(--acc-ink, #140d02)' : 'var(--tx1, #d4d4d8)';
+      b.style.fontWeight = on ? '600' : '500';
+    }
+  }
+
   function decorate(t, d, body) {
     const simp = isSimpler(d), samp = isSampler(d);
     if (!t || !body || (!simp && !samp)) return null;
+    ensureSamplerStyles();
 
     const nameEl = h('span', { style: { flex: '1', minWidth: '0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: '12px' } },
       d.samplePath ? baseName(d.samplePath) : 'No sample');
-    const loadBtn = h('button', { type: 'button', 'data-info': 'Choose an audio file for ' + d.name + ' (or drop one on the waveform)' }, 'Load sample');
+    const loadBtn = h('button', {
+      type: 'button',
+      style: { flexShrink: '0', whiteSpace: 'nowrap', padding: '2px 8px', borderRadius: '4px', border: '1px solid var(--line2, #3a3a44)', background: 'var(--bg2, #27272d)', color: 'var(--tx0, #f4f4f5)', fontSize: '11px', cursor: 'pointer' },
+      'data-info': 'Choose an audio file for ' + d.name + ' (or drop one on the waveform)',
+    }, 'Load sample');
     const cv = h('canvas', {
       width: W, height: H,
-      style: { width: W + 'px', height: H + 'px', borderRadius: '4px', display: 'block', touchAction: 'none', cursor: 'ew-resize' },
+      style: { width: '100%', maxWidth: W + 'px', height: H + 'px', borderRadius: '4px', display: 'block', touchAction: 'none', cursor: 'ew-resize' },
       'data-info': d.name + ' · drag the two markers to set where the sample starts and ends · drop an audio file to load it',
     });
     const note = h('div', { style: { fontSize: '11px', color: 'var(--tx2, #aeb8cc)' } });
@@ -208,13 +239,20 @@
       note.textContent = s.err ? s.err
         : simp && L.mode === 2 ? 'Slices play from ' + noteName(val(d, 'Slice Base Note', 36)) + ' upward, one note each (' + L.slices.length + ' slices)'
           : '';
-      if (modeBtns) modeBtns.forEach((b, i) => { b.classList.toggle('on', i === L.mode); b.setAttribute('aria-pressed', String(i === L.mode)); });
+      if (modeBtns) modeBtns.forEach((b, i) => syncModeBtn(b, i === L.mode));
     };
 
     let modeBtns = null, modeRow = null;
     if (simp) {
+      const initMode = layout(d).mode;
       modeBtns = MODES.map((label, i) => {
-        const b = h('button', { type: 'button', 'aria-pressed': 'false', 'data-info': d.name + ' · mode: ' + label }, label);
+        const b = h('button', {
+          type: 'button',
+          'aria-pressed': String(i === initMode),
+          'data-info': d.name + ' · mode: ' + label,
+          style: { padding: '2px 8px', borderRadius: '4px', border: '1px solid var(--line2, #3a3a44)', background: 'var(--bg2, #27272d)', color: 'var(--tx1, #d4d4d8)', fontSize: '11px', fontWeight: '500', cursor: 'pointer' },
+        }, label);
+        syncModeBtn(b, i === initMode);
         b.addEventListener('click', () => {
           const f = find(d, 'Mode');
           if (f && HX.edit) HX.edit(opFor(t, d, f.pi), i, t.name + ' · ' + d.name + ' mode ' + label);
@@ -222,7 +260,7 @@
         });
         return b;
       });
-      modeRow = h('div', { style: { display: 'flex', gap: '4px' } }, ...modeBtns);
+      modeRow = h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '4px', minWidth: '0' } }, ...modeBtns);
     }
 
     /* markers: drag the one nearest the pointer; the value follows live, one undo step on release */
@@ -269,7 +307,7 @@
       await setSample(t, d, p, redraw, nameEl);
     });
 
-    const wrap = h('div.hx-sampler-panel', { style: { display: 'flex', flexDirection: 'column', gap: '6px', padding: '6px 0', borderTop: '1px solid var(--bd, #2a3140)' } });
+    const wrap = h('div.hx-sampler-panel', { style: { display: 'flex', flexDirection: 'column', gap: '6px', width: '100%', minWidth: '0', maxWidth: '100%', padding: '6px 0', borderTop: '1px solid var(--bd, #2a3140)' } });
     wrap.addEventListener('dragover', (e) => { if (e.preventDefault) e.preventDefault(); if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'; });
     wrap.addEventListener('drop', async (e) => {
       if (e.preventDefault) e.preventDefault();
@@ -278,16 +316,16 @@
       try { p = await droppedPath(e.dataTransfer); } catch (err) { toast('Not loaded: ' + err.message, 4200); return; }
       if (p) await setSample(t, d, p, redraw, nameEl);
     });
-    wrap.append(h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px' } }, nameEl, loadBtn));
+    wrap.append(h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', minWidth: '0' } }, nameEl, loadBtn));
     if (modeRow) wrap.append(modeRow);
     wrap.append(cv, note);
 
     if (samp) {
       const mcv = h('canvas', { width: 110, height: 46, style: { width: '110px', height: '46px', borderRadius: '4px', flexShrink: '0' }, 'data-info': 'Pressure response: the curve and deadzone settings, drawn roughly' });
       const bend = val(d, 'MPE Bend Range', 48);
-      wrap.append(h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', fontSize: '11px', color: 'var(--tx2, #aeb8cc)' } },
+      wrap.append(h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', minWidth: '0', flexWrap: 'wrap', fontSize: '11px', color: 'var(--tx2, #aeb8cc)' } },
         mcv,
-        h('div', null,
+        h('div', { style: { minWidth: '0', flex: '1 1 120px' } },
           h('b', { style: { color: '#ff9d5c' } }, 'MPE'),
           h('div', null, 'Bend ±' + Math.round(bend) + ' st · pressure · slide · strike · lift'),
           h('div', { style: { opacity: '0.8' } }, 'Each one can drive filter, drive, LFO or effects'))));
