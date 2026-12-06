@@ -97,7 +97,7 @@
         timer = setTimeout(onTimeout, timeoutMs);
       };
       tok.touch = resetTimer;
-      const timeoutP = new Promise((resolve) => {
+      const timeoutP = new Promise((_, reject) => {
         onTimeout = async () => {
           timer = null;
           if (tok.timedOut || released) return;
@@ -107,7 +107,7 @@
           if (HX.launch && typeof HX.launch._setSceneOpBusy === 'function') HX.launch._setSceneOpBusy(false);
           if (HX.toast) HX.toast("Couldn't finish that edit — the engine didn't answer", 4000);
           await resyncGridFromCueList(Math.min(timeoutMs, 2000));
-          resolve(false);
+          reject(makeEditTimedOutError());
         };
         resetTimer();
       });
@@ -2393,11 +2393,11 @@
     const captureSceneBtn = h('button.btn.ghost.sg-bar-btn', {
       type: 'button', title: 'Capture currently playing clips into a new scene row',
       'data-info': 'Capture and Insert Scene from currently playing clips',
-      onclick: () => HX.captureAndInsertScene(),
+      onclick: () => Promise.resolve(HX.captureAndInsertScene()).catch(() => {}),
     }, 'Capture Scene');
     const addSceneBtn = h('button.btn.ghost.sg-bar-btn', {
       type: 'button', 'data-info': 'Insert a new empty scene row below the selection',
-      onclick: () => HX.insertScene(),
+      onclick: () => Promise.resolve(HX.insertScene()).catch(() => {}),
     }, '+ Scene');
     function bestClipForSection(clips, sec) {
       if (!Array.isArray(clips) || !clips.length || !sec) return null;
@@ -3562,7 +3562,7 @@
       if (fromRaw === '') return;
       e.preventDefault();
       const fromIdx = Number(fromRaw);
-      if (Number.isInteger(fromIdx) && fromIdx !== idx) HX.reorderScene(fromIdx, idx);
+      if (Number.isInteger(fromIdx) && fromIdx !== idx) Promise.resolve(HX.reorderScene(fromIdx, idx)).catch(() => {});
     });
     scn.addEventListener('contextmenu', (e) => {
       e.preventDefault();
@@ -3573,21 +3573,21 @@
       const items = [
         { header: sName },
         { label: 'Launch Scene', run: () => HX.launchScene(idx) },
-        { label: 'Cancel Scene Launch', disabled: cancelDisabled, run: () => HX.cancelSceneLaunch(idx) },
+        { label: 'Cancel Scene Launch', disabled: cancelDisabled, run: () => Promise.resolve(HX.cancelSceneLaunch(idx)).catch(() => {}) },
         { label: 'Select Next Scene on Launch', checked: selectNextSceneOnLaunch(), run: () => {
           const on = HX.setSelectNextSceneOnLaunch(!selectNextSceneOnLaunch());
           HX.toast && HX.toast('Select Next Scene on Launch: ' + (on ? 'On' : 'Off'), 2200);
         } },
         { sep: true },
         { label: 'Rename Scene…', run: () => editSceneName(scn, idx, sName) },
-        { label: 'Insert Scene', run: () => HX.insertScene(idx) },
-        { label: 'Capture and Insert Scene', run: () => HX.captureAndInsertScene(idx) },
-        { label: 'Duplicate Scene', kbd: '⌘D', run: () => HX.duplicateScene(idx) },
+        { label: 'Insert Scene', run: () => Promise.resolve(HX.insertScene(idx)).catch(() => {}) },
+        { label: 'Capture and Insert Scene', run: () => Promise.resolve(HX.captureAndInsertScene(idx)).catch(() => {}) },
+        { label: 'Duplicate Scene', kbd: '⌘D', run: () => Promise.resolve(HX.duplicateScene(idx)).catch(() => {}) },
         { sep: true },
-        idx > 0 && { label: 'Move Scene Up', kbd: '⌃↑', run: () => HX.reorderScene(idx, idx - 1) },
-        idx < totalRows - 1 && { label: 'Move Scene Down', kbd: '⌃↓', run: () => HX.reorderScene(idx, idx + 1) },
+        idx > 0 && { label: 'Move Scene Up', kbd: '⌃↑', run: () => Promise.resolve(HX.reorderScene(idx, idx - 1)).catch(() => {}) },
+        idx < totalRows - 1 && { label: 'Move Scene Down', kbd: '⌃↓', run: () => Promise.resolve(HX.reorderScene(idx, idx + 1)).catch(() => {}) },
         { sep: true },
-        totalRows > 1 && { label: 'Delete Scene', danger: true, run: () => HX.deleteScene(idx) },
+        totalRows > 1 && { label: 'Delete Scene', danger: true, run: () => Promise.resolve(HX.deleteScene(idx)).catch(() => {}) },
       ].filter(Boolean);
       HX.openContextMenu(e.clientX, e.clientY, items, sName + ' scene options');
     });
@@ -3812,10 +3812,10 @@
               { header: s.name || (t.name + ' · Slot ' + (n + 1)) },
               { label: 'Launch Clip', run: launchEng },
               { label: 'Stop Track', run: () => HX.stopTrackClip && HX.stopTrackClip(t.id) },
-              { label: deactivatedSlots.has(key) ? 'Activate Clip' : 'Deactivate Clip', kbd: '0', run: () => HX.toggleDeactivateSelectedSlots() },
+              { label: deactivatedSlots.has(key) ? 'Activate Clip' : 'Deactivate Clip', kbd: '0', run: () => Promise.resolve(HX.toggleDeactivateSelectedSlots()).catch(() => {}) },
               { sep: true },
               { label: 'Show in Clip View', run: () => openBottomClipView(true) },
-              n + 1 < 16 && { label: 'Duplicate to Next Scene', run: () => HX.moveOrCopySlot(t.id, n, t.id, n + 1, true) },
+              n + 1 < 16 && { label: 'Duplicate to Next Scene', run: () => Promise.resolve(HX.moveOrCopySlot(t.id, n, t.id, n + 1, true)).catch(() => {}) },
               { sep: true },
               { label: 'Clear Slot', kbd: '⌫', danger: true, run: () => HX.cueClear(t.id, n) },
             ].filter(Boolean), (s.name || 'Clip') + ' slot actions');
@@ -3855,7 +3855,7 @@
               HX.openContextMenu(e.clientX, e.clientY, [
                 { header: t.name + ' · Slot ' + (n + 1) },
                 { label: 'Stop Track', run: () => HX.stopTrackClip && HX.stopTrackClip(t.id) },
-                { label: isIsoEmpty ? 'Add Stop Button' : 'Remove Stop Button', run: () => setEmptyStopButton(t.id, n, !isIsoEmpty) },
+                { label: isIsoEmpty ? 'Add Stop Button' : 'Remove Stop Button', run: () => Promise.resolve(setEmptyStopButton(t.id, n, !isIsoEmpty)).catch(() => {}) },
               ], 'Empty slot actions');
             });
           }
@@ -4334,7 +4334,7 @@
             const dst = k === 'ArrowUp' ? rIdx - 1 : rIdx + 1;
             if (dst >= 0 && dst < maxR) {
               e.preventDefault(); e.stopPropagation();
-              HX.reorderScene(rIdx, dst);
+              Promise.resolve(HX.reorderScene(rIdx, dst)).catch(() => {});
             }
           }
         }

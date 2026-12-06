@@ -2610,7 +2610,7 @@ class TestRound5Fixes(unittest.TestCase):
                 launch: () => {{}}, launchScene: () => {{}}, stopTrackClip: () => {{}},
                 on: (ev, fn) => {{ (listeners[ev] = listeners[ev] || []).push(fn); }},
                 emit: (ev, p) => {{ (listeners[ev] || []).forEach((fn) => fn(p)); }},
-                onFrame: () => {{}}, bindDrag: () => {{}}, meterDb: () => -60,
+                onFrame: () => {{}}, bindDrag: () => {{}}, dragY: () => {{}}, meterDb: () => -60,
                 isTrackSelected: (id) => S.ui.selectedTrackId === id,
                 track: (id) => S.session.tracks.find((t) => t.id === id) || null,
                 fmtDb: () => '0.0', fmtPan: () => 'C', dbToY: () => 0.5, yToDb: () => 0, markHeld: () => {{}},
@@ -2768,7 +2768,7 @@ class TestRound5Fixes(unittest.TestCase):
                 select: () => {{}}, launch: () => {{}}, launchScene: () => {{}}, stopTrackClip: () => {{}},
                 on: (ev, fn) => {{ (listeners[ev] = listeners[ev] || []).push(fn); }},
                 emit: (ev, p) => {{ (listeners[ev] || []).forEach((fn) => fn(p)); }},
-                onFrame: () => {{}}, bindDrag: () => {{}}, meterDb: () => -60,
+                onFrame: () => {{}}, bindDrag: () => {{}}, dragY: () => {{}}, meterDb: () => -60,
                 isTrackSelected: () => false,
                 track: (id) => S.session.tracks.find((t) => t.id === id) || null,
                 fmtDb: () => '0.0', fmtPan: () => 'C', dbToY: () => 0.5, yToDb: () => 0, markHeld: () => {{}},
@@ -3050,7 +3050,7 @@ class TestRound6Fixes(unittest.TestCase):
                 stopTrackClip: () => {{}},
                 on: (ev, fn) => {{ (listeners[ev] = listeners[ev] || []).push(fn); }},
                 emit: (ev, p) => {{ (listeners[ev] || []).forEach((fn) => fn(p)); }},
-                onFrame: () => {{}}, bindDrag: () => {{}}, meterDb: () => -60,
+                onFrame: () => {{}}, bindDrag: () => {{}}, dragY: () => {{}}, meterDb: () => -60,
                 isTrackSelected: () => false,
                 track: (id) => S.session.tracks.find((t) => t.id === id) || null,
                 fmtDb: () => '0.0', fmtPan: () => 'C', dbToY: () => 0.5, yToDb: () => 0, markHeld: () => {{}},
@@ -3196,7 +3196,7 @@ class TestRound6Fixes(unittest.TestCase):
                 select: () => {{}}, launch: () => {{}}, launchScene: () => {{}}, stopTrackClip: () => {{}},
                 on: (ev, fn) => {{ (listeners[ev] = listeners[ev] || []).push(fn); }},
                 emit: (ev, p) => {{ (listeners[ev] || []).forEach((fn) => fn(p)); }},
-                onFrame: () => {{}}, bindDrag: () => {{}}, meterDb: () => -60,
+                onFrame: () => {{}}, bindDrag: () => {{}}, dragY: () => {{}}, meterDb: () => -60,
                 isTrackSelected: () => false,
                 track: (id) => S.session.tracks.find((t) => t.id === id) || null,
                 fmtDb: () => '0.0', fmtPan: () => 'C', dbToY: () => 0.5, yToDb: () => 0, markHeld: () => {{}},
@@ -3349,7 +3349,7 @@ class TestRound6Fixes(unittest.TestCase):
                 select: () => {{}}, launch: () => {{}}, launchScene: () => {{}}, stopTrackClip: () => {{}},
                 on: (ev, fn) => {{ (listeners[ev] = listeners[ev] || []).push(fn); }},
                 emit: (ev, p) => {{ (listeners[ev] || []).forEach((fn) => fn(p)); }},
-                onFrame: () => {{}}, bindDrag: () => {{}}, meterDb: () => -60,
+                onFrame: () => {{}}, bindDrag: () => {{}}, dragY: () => {{}}, meterDb: () => -60,
                 isTrackSelected: () => false,
                 track: (id) => S.session.tracks.find((t) => t.id === id) || null,
                 fmtDb: () => '0.0', fmtPan: () => 'C', dbToY: () => 0.5, yToDb: () => 0, markHeld: () => {{}},
@@ -3530,7 +3530,7 @@ class TestRound7Fixes(unittest.TestCase):
                 stopTrackClip: () => {{}},
                 on: (ev, fn) => {{ (listeners[ev] = listeners[ev] || []).push(fn); }},
                 emit: (ev, p) => {{ (listeners[ev] || []).forEach((fn) => fn(p)); }},
-                onFrame: () => {{}}, bindDrag: () => {{}}, meterDb: () => -60,
+                onFrame: () => {{}}, bindDrag: () => {{}}, dragY: () => {{}}, meterDb: () => -60,
                 isTrackSelected: () => false,
                 track: (id) => S.session.tracks.find((t) => t.id === id) || null,
                 fmtDb: () => '0.0', fmtPan: () => 'C', dbToY: () => 0.5, yToDb: () => 0, markHeld: () => {{}},
@@ -3749,7 +3749,7 @@ class TestRound7Fixes(unittest.TestCase):
                 select: () => {{}}, launch: () => {{}}, launchScene: () => {{}}, stopTrackClip: () => {{}},
                 on: (ev, fn) => {{ (listeners[ev] = listeners[ev] || []).push(fn); }},
                 emit: (ev, p) => {{ (listeners[ev] || []).forEach((fn) => fn(p)); }},
-                onFrame: () => {{}}, bindDrag: () => {{}}, meterDb: () => -60,
+                onFrame: () => {{}}, bindDrag: () => {{}}, dragY: () => {{}}, meterDb: () => -60,
                 isTrackSelected: () => false,
                 track: (id) => S.session.tracks.find((t) => t.id === id) || null,
                 fmtDb: () => '0.0', fmtPan: () => 'C', dbToY: () => 0.5, yToDb: () => 0, markHeld: () => {{}},
@@ -4043,7 +4043,7 @@ class TestRound8Fixes(unittest.TestCase):
                 select: () => {{}}, launch: () => {{}}, launchScene: () => {{}}, stopTrackClip: () => {{}},
                 on: (ev, fn) => {{ (listeners[ev] = listeners[ev] || []).push(fn); }},
                 emit: (ev, p) => {{ (listeners[ev] || []).forEach((fn) => fn(p)); }},
-                onFrame: () => {{}}, bindDrag: () => {{}}, meterDb: () => -60,
+                onFrame: () => {{}}, bindDrag: () => {{}}, dragY: () => {{}}, meterDb: () => -60,
                 isTrackSelected: () => false,
                 track: (id) => S.session.tracks.find((t) => t.id === id) || null,
                 fmtDb: () => '0.0', fmtPan: () => 'C', dbToY: () => 0.5, yToDb: () => 0, markHeld: () => {{}},
@@ -4219,7 +4219,7 @@ class TestRound8Fixes(unittest.TestCase):
                 select: () => {{}}, launch: async () => ({{ ok: true }}), launchScene: () => {{}}, stopTrackClip: () => {{}},
                 on: (ev, fn) => {{ (listeners[ev] = listeners[ev] || []).push(fn); }},
                 emit: (ev, p) => {{ (listeners[ev] || []).forEach((fn) => fn(p)); }},
-                onFrame: () => {{}}, bindDrag: () => {{}}, meterDb: () => -60,
+                onFrame: () => {{}}, bindDrag: () => {{}}, dragY: () => {{}}, meterDb: () => -60,
                 isTrackSelected: () => false,
                 track: (id) => S.session.tracks.find((t) => t.id === id) || null,
                 fmtDb: () => '0.0', fmtPan: () => 'C', dbToY: () => 0.5, yToDb: () => 0, markHeld: () => {{}},
@@ -4400,7 +4400,7 @@ class TestRound8Fixes(unittest.TestCase):
                 select: () => {{}}, launch: () => {{}}, launchScene: () => {{}}, stopTrackClip: () => {{}},
                 on: (ev, fn) => {{ (listeners[ev] = listeners[ev] || []).push(fn); }},
                 emit: (ev, p) => {{ (listeners[ev] || []).forEach((fn) => fn(p)); }},
-                onFrame: () => {{}}, bindDrag: () => {{}}, meterDb: () => -60,
+                onFrame: () => {{}}, bindDrag: () => {{}}, dragY: () => {{}}, meterDb: () => -60,
                 isTrackSelected: () => false,
                 track: (id) => S.session.tracks.find((t) => t.id === id) || null,
                 fmtDb: () => '0.0', fmtPan: () => 'C', dbToY: () => 0.5, yToDb: () => 0, markHeld: () => {{}},
@@ -4574,7 +4574,7 @@ class TestRound8Fixes(unittest.TestCase):
                 select: () => {{}}, launch: () => {{}}, launchScene: () => {{}}, stopTrackClip: () => {{}},
                 on: (ev, fn) => {{ (listeners[ev] = listeners[ev] || []).push(fn); }},
                 emit: (ev, p) => {{ (listeners[ev] || []).forEach((fn) => fn(p)); }},
-                onFrame: () => {{}}, bindDrag: () => {{}}, meterDb: () => -60,
+                onFrame: () => {{}}, bindDrag: () => {{}}, dragY: () => {{}}, meterDb: () => -60,
                 isTrackSelected: () => false,
                 track: (id) => S.session.tracks.find((t) => t.id === id) || null,
                 fmtDb: () => '0.0', fmtPan: () => 'C', dbToY: () => 0.5, yToDb: () => 0, markHeld: () => {{}},
@@ -4597,7 +4597,10 @@ class TestRound8Fixes(unittest.TestCase):
               const defaultTimeoutMs = window.HX.CUE_EDIT_TIMEOUT_MS;
               window.HX._cueEditTimeoutMs = 80;
               /* 1) Queue hung edit (0 -> 3) and a follow-up healthy edit (1 -> 4) */
-              const hungP = window.HX.moveOrCopySlot('312', 0, '312', 3, false);
+              const hungP = window.HX.moveOrCopySlot('312', 0, '312', 3, false).then(
+                (v) => ({{ rejected: false, val: v }}),
+                (e) => ({{ rejected: true, timedOut: !!(e && e._hxEditTimedOut) }})
+              );
               const nextP = window.HX.moveOrCopySlot('312', 1, '312', 4, false);
               /* Guard against the test itself hanging if watchdog is missing */
               const outcome = await Promise.race([
@@ -4630,7 +4633,7 @@ class TestRound8Fixes(unittest.TestCase):
         )
         self.assertEqual(out["defaultTimeoutMs"], 10000)
         self.assertTrue(out["outcome"]["completed"], "Watchdog must release hung edit and unblock queued edits")
-        self.assertFalse(out["outcome"]["r1"])
+        self.assertEqual(out["outcome"]["r1"], {"rejected": True, "timedOut": True})
         self.assertTrue(out["outcome"]["r2"])
         self.assertEqual(out["activeAfterQueue"]["inFlight"], 0)
         self.assertEqual(out["activeAfterLateReply"]["inFlight"], 0)
@@ -4944,7 +4947,7 @@ class TestRound9Fixes(unittest.TestCase):
                 select: () => {{}}, launch: () => {{}}, launchScene: () => {{}}, stopTrackClip: () => {{}},
                 on: (ev, fn) => {{ (listeners[ev] = listeners[ev] || []).push(fn); }},
                 emit: (ev, p) => {{ (listeners[ev] || []).forEach((fn) => fn(p)); }},
-                onFrame: () => {{}}, bindDrag: () => {{}}, meterDb: () => -60,
+                onFrame: () => {{}}, bindDrag: () => {{}}, dragY: () => {{}}, meterDb: () => -60,
                 isTrackSelected: () => false,
                 track: (id) => S.session.tracks.find((t) => t.id === id) || null,
                 fmtDb: () => '0.0', fmtPan: () => 'C', dbToY: () => 0.5, yToDb: () => 0, markHeld: () => {{}},
@@ -5010,6 +5013,185 @@ class TestRound9Fixes(unittest.TestCase):
         self.assertTrue(out["hangTimedOut"])
         self.assertGreaterEqual(out["hangElapsed"], 10000)
         self.assertEqual(out["timeoutToastsAfterHang"], 1)
+
+    def test_r8_2_timed_out_edit_undo_redo_reject_and_preserve_history(self):
+        out = _run_node(
+            f"""
+            const listeners = {{}};
+            const toasts = [];
+            const mkEl = (tag, cls) => {{
+              const set = new Set((cls || '').split(/\\s+/).filter(Boolean));
+              const ds = {{}}, kids = [];
+              const el = {{
+                tagName: String(tag || 'div').toUpperCase(), dataset: ds, children: kids, kids,
+                style: {{ setProperty: () => {{}}, removeProperty: () => {{}} }}, tabIndex: -1,
+                classList: {{
+                  add: (...cs) => cs.forEach((c) => set.add(c)),
+                  remove: (...cs) => cs.forEach((c) => set.delete(c)),
+                  toggle: (c, f) => (f === undefined ? (set.has(c) ? (set.delete(c), false) : (set.add(c), true)) : (f ? (set.add(c), true) : (set.delete(c), false))),
+                  contains: (c) => set.has(c),
+                }},
+                setAttribute: (k, v) => {{ if (k.startsWith('data-')) ds[k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase())] = String(v); }},
+                getAttribute: () => null,
+                append: (...ns) => ns.forEach((n) => {{ if (n && typeof n === 'object') {{ n.parentNode = el; kids.push(n); }} }}),
+                appendChild: (n) => {{ if (n && typeof n === 'object') {{ n.parentNode = el; kids.push(n); }} return n; }},
+                replaceChildren: (...ns) => {{ kids.length = 0; el.append(...ns); }},
+                addEventListener: () => {{}}, removeEventListener: () => {{}},
+                querySelector: () => null, querySelectorAll: () => [],
+                closest: () => null, contains: () => false, focus: () => {{}},
+              }};
+              return el;
+            }};
+            const viewEl = mkEl('div', ''), gridEl = mkEl('div', 'sg'), stripEl = mkEl('div', ''), qbarWrap = mkEl('div', '');
+            viewEl.append(gridEl, stripEl, qbarWrap);
+            const h = (tagSpec, attrs, ...children) => {{
+              const parts = String(tagSpec || 'div').split('.');
+              const el = mkEl(parts[0] || 'div', parts.slice(1).join(' '));
+              const flat = (arr) => arr.forEach((c) => (Array.isArray(c) ? flat(c) : (c && typeof c === 'object' && el.appendChild(c))));
+              flat(children);
+              return el;
+            }};
+            const engineSlots = {{
+              0: {{ slot: 0, empty: false, name: 'Drums 1', regionId: 'r0', beats: 4, quantize: 'bar', launchStyle: 'retrigger', state: 'stopped' }},
+            }};
+            const uiSlots = {{ 0: Object.assign({{}}, engineSlots[0]) }};
+            let hangCueSetClip = false;
+            const window = {{
+              addEventListener: () => {{}}, removeEventListener: () => {{}},
+              HX: {{
+                h, T: {{ playing: false }}, pos: () => 0,
+                $: (sel) => (sel === '#viewSession' ? viewEl : sel === '#sesGrid' ? gridEl : sel === '#sesStrip' ? stripEl : sel === '#sesBar' ? qbarWrap : null),
+                prefs: {{ get: (_, d) => d, set: () => {{}} }},
+                cues: {{
+                  available: () => true, rolling: false, rows: 8, sr: 48000, sample: 0,
+                  columns: () => window.HX.S.session.tracks,
+                  tracks: {{ '130': {{ trackId: '130', name: 'Drums', dataType: 'audio', playingSlot: -1, slots: uiSlots }} }},
+                  slot: (tid, n) => (tid === '130' ? uiSlots[n] || null : null),
+                  apply: (r) => {{
+                    const tr = r && r.tracks && r.tracks[0];
+                    if (!tr) return;
+                    for (const k of Object.keys(uiSlots)) delete uiSlots[k];
+                    (tr.slots || []).forEach((s) => {{ uiSlots[s.slot] = Object.assign({{}}, s); }});
+                  }},
+                  kick: () => {{}},
+                }},
+                cueSetClip: async (tid, n, src) => {{
+                  if (hangCueSetClip) return new Promise(() => {{}});
+                  if (src && src.clear) {{ delete engineSlots[n]; return {{ ok: true }}; }}
+                  engineSlots[n] = {{ slot: n, empty: false, name: (src.props && src.props.name) || 'Drums 1', regionId: src.regionId || 'r0', beats: 4, quantize: 'bar', launchStyle: 'retrigger', state: 'stopped' }};
+                  return {{ ok: true }};
+                }},
+                mcp: {{
+                  connected: true,
+                  has: (t) => ['cue_list', 'cue_set_props', 'cue_launch', 'cue_stop'].includes(t),
+                  call: async (name) => {{
+                    if (name === 'cue_list') {{
+                      return {{
+                        rolling: false, sample: 0, sampleRate: 48000, scenes: 8,
+                        tracks: [{{ trackId: '130', name: 'Drums', dataType: 'audio', playingSlot: -1, slots: Object.values(engineSlots).map((s) => Object.assign({{}}, s)) }}],
+                      }};
+                    }}
+                    return {{ ok: true }};
+                  }},
+                }},
+                backToArrangement: async () => ({{ ok: true }}),
+                select: () => {{}}, launch: () => {{}}, launchScene: () => {{}}, stopTrackClip: () => {{}},
+                on: (ev, fn) => {{ (listeners[ev] = listeners[ev] || []).push(fn); }},
+                emit: (ev, p) => {{ (listeners[ev] || []).forEach((fn) => fn(p)); }},
+                onFrame: () => {{}}, bindDrag: () => {{}}, dragY: () => {{}}, meterDb: () => -60,
+                isTrackSelected: () => false,
+                fmtDb: () => '0.0', fmtPan: () => 'C', dbToY: () => 0.5, yToDb: () => 0, markHeld: () => {{}},
+                toast: (msg) => {{ toasts.push(String(msg)); }}, info: () => {{}}, log: () => {{}},
+              }},
+              localStorage: {{ getItem: () => null, setItem: () => {{}} }},
+            }};
+            global.window = window; global.localStorage = window.localStorage;
+            global.document = {{
+              head: {{ appendChild: () => {{}} }},
+              body: mkEl('body', ''), documentElement: mkEl('html', ''),
+              getElementById: (id) => (id === 'viewSession' ? viewEl : id === 'sesGrid' ? gridEl : null),
+              querySelector: () => null, querySelectorAll: () => [],
+              createElement: (tag) => mkEl(tag, ''), addEventListener: () => {{}},
+            }};
+            require({json.dumps(str(JS / "store.js"))});
+            window.HX.S.session = {{
+              id: 'r8-2-s', tempo: 120, meter: [4, 4], sampleRate: 48000,
+              master: {{ id: 'master', name: 'Master', color: '#e0895d', vol: 0, pan: 0 }},
+              tracks: [{{ id: '130', name: 'Drums', kind: 'audio', color: '#e0895d', vol: 0, pan: 0, clips: [] }}],
+              returns: [],
+            }};
+            window.HX.S.ui.view = 'session';
+            {REQUIRE_LAUNCH_ALL}
+            require({json.dumps(str(JS / "clips.js"))});
+            window.HX.mountSession();
+            (async () => {{
+              window.HX._cueEditTimeoutMs = 60;
+              let undoneCount = 0, redoneCount = 0;
+              window.HX.on('undone', () => {{ undoneCount++; }});
+              window.HX.on('redone', () => {{ redoneCount++; }});
+
+              /* 1) Timed-out forward edit MUST reject with _hxEditTimedOut */
+              hangCueSetClip = true;
+              toasts.length = 0;
+              let fwdRejected = false, fwdTimedOutFlag = false;
+              try {{
+                await window.HX.moveOrCopySlot('130', 0, '130', 3, true);
+              }} catch (err) {{
+                fwdRejected = true;
+                fwdTimedOutFlag = !!(err && err._hxEditTimedOut);
+              }}
+              const fwdToasts = toasts.slice();
+
+              /* 2) Valid copy pushes 1 history entry */
+              hangCueSetClip = false;
+              await window.HX.moveOrCopySlot('130', 0, '130', 5, true);
+              const histBeforeUndo = window.HX.S.history.length;
+
+              /* 3) Timed-out HX.undo() MUST leave S.history/S.future untouched, skip 'undone' & "Undo:" toast */
+              hangCueSetClip = true;
+              toasts.length = 0;
+              await window.HX.undo();
+              const afterTimedOutUndo = {{
+                histLen: window.HX.S.history.length,
+                futLen: window.HX.S.future.length,
+                undoneCount,
+                toasts: toasts.slice(),
+                slot5StillPresent: !!engineSlots[5],
+              }};
+
+              /* 4) Let Undo succeed, then time out HX.redo() */
+              hangCueSetClip = false;
+              await window.HX.undo();
+              hangCueSetClip = true;
+              toasts.length = 0;
+              await window.HX.redo();
+              const afterTimedOutRedo = {{
+                histLen: window.HX.S.history.length,
+                futLen: window.HX.S.future.length,
+                redoneCount,
+                toasts: toasts.slice(),
+              }};
+
+              console.log(JSON.stringify({{
+                fwdRejected, fwdTimedOutFlag, fwdToasts,
+                histBeforeUndo, afterTimedOutUndo, afterTimedOutRedo,
+              }}));
+            }})();
+            """
+        )
+        self.assertTrue(out["fwdRejected"], "Timed-out edit must REJECT, not resolve false")
+        self.assertTrue(out["fwdTimedOutFlag"])
+        self.assertIn("Couldn't finish that edit — the engine didn't answer", out["fwdToasts"])
+        self.assertEqual(out["histBeforeUndo"], 1)
+        self.assertEqual(out["afterTimedOutUndo"]["histLen"], 1, "Timed-out undo must leave S.history untouched")
+        self.assertEqual(out["afterTimedOutUndo"]["futLen"], 0, "Timed-out undo must leave S.future untouched")
+        self.assertEqual(out["afterTimedOutUndo"]["undoneCount"], 0, "Timed-out undo must NOT emit 'undone'")
+        self.assertEqual(out["afterTimedOutUndo"]["toasts"], ["Couldn't finish that edit — the engine didn't answer"])
+        self.assertTrue(out["afterTimedOutUndo"]["slot5StillPresent"])
+        self.assertEqual(out["afterTimedOutRedo"]["histLen"], 0, "Timed-out redo must leave S.history untouched")
+        self.assertEqual(out["afterTimedOutRedo"]["futLen"], 1, "Timed-out redo must leave S.future untouched")
+        self.assertEqual(out["afterTimedOutRedo"]["redoneCount"], 0, "Timed-out redo must NOT emit 'redone'")
+        self.assertEqual(out["afterTimedOutRedo"]["toasts"], ["Couldn't finish that edit — the engine didn't answer"])
 
 
 if __name__ == "__main__":

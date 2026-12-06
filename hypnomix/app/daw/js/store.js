@@ -486,7 +486,7 @@
       } catch (err) {
         S.history.push(h);
         HX.emit('history');
-        HX.toast('Undo failed: ' + (err && err.message ? err.message : err), 3600);
+        if (!(err && err._hxEditTimedOut)) HX.toast('Undo failed: ' + (err && err.message ? err.message : err), 3600);
         return;
       }
       S.future.push(h);
@@ -509,7 +509,7 @@
       } catch (err) {
         S.future.push(h);
         HX.emit('history');
-        HX.toast('Redo failed: ' + (err && err.message ? err.message : err), 3600);
+        if (!(err && err._hxEditTimedOut)) HX.toast('Redo failed: ' + (err && err.message ? err.message : err), 3600);
         return;
       }
       S.history.push(h);
