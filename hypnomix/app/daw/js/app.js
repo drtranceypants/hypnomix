@@ -3497,12 +3497,29 @@
     setConn(null, idleLabel());
     HX.$('#sessionName').textContent = S.session.name;
   }
+  function syncEngineIdentity(st) {
+    if (!st) return;
+    if (st.pid != null) HX.enginePid = st.pid;
+    if (st.session) {
+      HX.engineSessionPath = st.session;
+      if (S.session) S.session.path = st.session;
+    }
+  }
   /* Connected: the page reads the session and drives the engine through the app (POST /mcp). */
   async function connectNow() {
     setConn('busy', 'Connecting…');
     HX.mcp._starting = false;                      // the app says the engine is up: calls go through again (a poll may have seen "starting")
+    if (HX.api && HX.api.inApp && (!HX.enginePid || !HX.engineSessionPath)) {
+      try {
+        const st = HX.engineState || await HX.api.get('/api/daw/state');
+        if (st) { HX.engineState = st; syncEngineIdentity(st); }
+      } catch (_) {}
+    } else if (HX.engineState) {
+      syncEngineIdentity(HX.engineState);
+    }
     await HX.mcp.connect();
     await HX.loadFromEngine();
+    if (HX.engineSessionPath && S.session) S.session.path = HX.engineSessionPath;
     HX.userMock = false; HX.dirty = false; dirtyAt = performance.now();
     setMode('engine');
     setConn('on', 'Engine'); HX.startPoll();
@@ -4235,6 +4252,7 @@
     try {
       const st = await HX.api.get('/api/daw/state');
       HX.engineState = st;
+      syncEngineIdentity(st);
       if (st.autosave) {
         if (typeof st.autosave.interval_sec === 'number') autosaveSec = st.autosave.interval_sec;
         if (st.autosave.recovery_available) showRecoveryBanner(st.autosave);

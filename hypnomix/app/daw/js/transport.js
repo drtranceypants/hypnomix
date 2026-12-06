@@ -12,6 +12,112 @@
   const bumpGrace = (ms) => { T.graceUntil = Math.max(T.graceUntil || 0, performance.now() + ms); };
   const sent = () => { bumpGrace(600); if (HX.liveEngine) HX.liveEngine.kick(); };
 
+  /* ── Multi-tab leader election (BroadcastChannel + localStorage heartbeat lock) ──
+     Exactly one tab owns Session->Arrangement capture and the past-end transport stop policy;
+     followers never write regions or call transport_stop at song end. */
+  const LEADER_KEY = 'hx_daw_leader_v1';
+  const LEADER_HB_MS = 1000;
+  const LEADER_TTL_MS = 3500;
+  const tabId = 'tab-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+  let isLeaderFlag = true;
+  let leaderChan = null;
+  function hasLS() {
+    try { return typeof localStorage !== 'undefined' && localStorage && typeof localStorage.getItem === 'function'; }
+    catch (_) { return false; }
+  }
+  function readLeaderLock() {
+    if (!hasLS()) return null;
+    try {
+      const raw = localStorage.getItem(LEADER_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch (_) { return null; }
+  }
+  function writeLeaderLock(ts) {
+    if (!hasLS()) return false;
+    try { localStorage.setItem(LEADER_KEY, JSON.stringify({ id: tabId, ts })); return true; }
+    catch (_) { return false; }
+  }
+  function setLeaderState(next) {
+    const prev = isLeaderFlag;
+    isLeaderFlag = !!next;
+    if (prev !== isLeaderFlag) HX.emit('tab-leader', isLeaderFlag);
+  }
+  function postLeaderMsg(msg) {
+    if (!leaderChan) return;
+    try { leaderChan.postMessage(Object.assign({ id: tabId, ts: Date.now() }, msg)); } catch (_) {}
+  }
+  function claimLeader(force) {
+    if (!hasLS()) { setLeaderState(true); return true; }
+    const now = Date.now();
+    const cur = readLeaderLock();
+    const expired = !cur || !cur.id || (now - (cur.ts || 0) > LEADER_TTL_MS);
+    if (force || expired || cur.id === tabId) {
+      writeLeaderLock(now);
+      const check = readLeaderLock();
+      const won = !!(check && check.id === tabId);
+      setLeaderState(won);
+      if (won) postLeaderMsg({ type: 'leader' });
+      return won;
+    }
+    setLeaderState(false);
+    return false;
+  }
+  function leaderHeartbeat() {
+    if (!hasLS()) return;
+    const now = Date.now();
+    const cur = readLeaderLock();
+    if (isLeaderFlag) {
+      if (cur && cur.id && cur.id !== tabId && (now - (cur.ts || 0) <= LEADER_TTL_MS)) {
+        setLeaderState(false);
+      } else {
+        writeLeaderLock(now);
+      }
+    } else if (!cur || !cur.id || (now - (cur.ts || 0) > LEADER_TTL_MS)) {
+      claimLeader(false);
+    }
+  }
+  function resignLeader() {
+    const was = isLeaderFlag;
+    setLeaderState(false);
+    if (hasLS()) {
+      const cur = readLeaderLock();
+      if (cur && cur.id === tabId) {
+        try { localStorage.removeItem(LEADER_KEY); } catch (_) {}
+      }
+    }
+    if (was) postLeaderMsg({ type: 'resign' });
+  }
+  if (typeof BroadcastChannel === 'function') {
+    try {
+      leaderChan = new BroadcastChannel('hx-daw-leader');
+      leaderChan.onmessage = (ev) => {
+        const msg = ev && ev.data;
+        if (!msg || msg.id === tabId) return;
+        if (msg.type === 'leader') setLeaderState(false);
+        else if (msg.type === 'resign') claimLeader(false);
+        else if (msg.type === 'bta-sync') HX.emit('bta-sync', msg);
+      };
+    } catch (_) { leaderChan = null; }
+  }
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('storage', (ev) => {
+      if (!ev || ev.key !== LEADER_KEY) return;
+      leaderHeartbeat();
+    });
+    window.addEventListener('beforeunload', resignLeader);
+    window.addEventListener('pagehide', resignLeader);
+  }
+  claimLeader(false);
+  if (typeof setInterval === 'function') setInterval(leaderHeartbeat, LEADER_HB_MS);
+  HX.tabLeader = {
+    id: tabId,
+    isLeader: () => isLeaderFlag,
+    claim: claimLeader,
+    resign: resignLeader,
+    broadcast: postLeaderMsg,
+    _heartbeat: leaderHeartbeat,
+  };
+
   function barBeats() {
     const m = (S.session && (S.session.meter || S.session.sig)) || [4, 4];
     return Math.max(1, (m[0] || 4) * (4 / (m[1] || 4)));
@@ -35,6 +141,8 @@
     }
     if (b >= S.session.lengthBeats) {
       if (keepRollingPastEnd()) return b;
+      /* Follower tabs never stop the transport past song end: only the elected leader owns the past-end policy */
+      if (HX.tabLeader && !HX.tabLeader.isLeader()) return b;
       T.playing = false; T.stopBeat = S.session.lengthBeats; T.lastStop = performance.now();
       setTimeout(() => HX.emit('transport'));
       /* plain Arrangement playback stops at the song end (engine does not stop by itself) */
@@ -228,6 +336,7 @@
   HX.toggleRec = function () {
     if (busy()) return;
     T.rec = !T.rec; HX.emit('transport');
+    if (T.rec && HX.tabLeader && HX.tabLeader.claim) HX.tabLeader.claim(true);
     if (HX.cues && HX.cues.onRecChange) HX.cues.onRecChange(T.rec);
     if (HX.mcp.connected) HX.liveEngine.rec(T.rec);
     else HX.log('mock', 'transport_set_record_enable {"enabled":' + T.rec + '}');
