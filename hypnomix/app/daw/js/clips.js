@@ -19,10 +19,15 @@
      focusKey ('trackId:row', 'scene:row', 'stop:trackId', 'stop:all') survives a redraw. */
   let cells = [], focusKey = null, pick = null;
   const selectedSlots = new Set();
+  const deactivatedSlots = new Set();
   let selSlotAnchor = null;
+  let minEngineRows = 0;
+  let sceneOpBusy = false;
   const live = () => !!(HX.cues && HX.cues.available());
   const sceneNames = {};
   const selectOnLaunch = () => !(HX.settings && typeof HX.settings.get === 'function' && HX.settings.get('record_warp_launch', 'select_on_launch', true) === false);
+  const makeBatch = (parent) => (typeof document !== 'undefined' && typeof document.createDocumentFragment === 'function' && typeof Node !== 'undefined' ? document.createDocumentFragment() : parent);
+  const flushBatch = (parent, batch) => { if (batch && batch !== parent) parent.append(batch); };
 
   function findClipViewChain() {
     const dev = HX.$ && HX.$('#devices');
@@ -104,10 +109,10 @@
       const v = parseFloat(bm[1]);
       if (isFinite(v) && v >= 20 && v <= 999) bpm = Math.round(v * 100) / 100;
     }
-    const mm = str.match(/\b(\d{1,2})\s*\/\s*(1|2|4|8|16|32)\b/);
+    const mm = str.match(/\b(\d{1,2})\s*\/\s*(1|2|4|8|16)\b/);
     if (mm) {
       const a = parseInt(mm[1], 10), b = parseInt(mm[2], 10);
-      if (a >= 1 && a <= 32) { num = a; den = b; meter = a + '/' + b; }
+      if (a >= 1 && a <= 99) { num = a; den = b; meter = a + '/' + b; }
     }
     return { bpm, meter, num, den };
   };
@@ -138,12 +143,583 @@
     if (!trimmed) return false;
     if (live()) {
       sceneNames[idx] = trimmed;
+      if (HX.mcp && HX.mcp.has && HX.mcp.has('scene/rename')) {
+        try { HX.mcp.call('scene/rename', { index: Number(idx), name: trimmed }).catch(() => {}); } catch (_) {}
+      }
     } else if (S.scenes && S.scenes[idx]) {
       S.scenes[idx].name = trimmed;
     } else {
       return false;
     }
     render();
+    return true;
+  };
+
+  /* ── Live-style grid & scene editing helpers (work in both Engine and Demo modes) ── */
+  function focusedSceneRow() {
+    if (!focusKey) return null;
+    if (focusKey.startsWith('scene:')) return +focusKey.slice(6);
+    if (!focusKey.startsWith('stop:')) {
+      const i = focusKey.lastIndexOf(':');
+      if (i >= 0) { const n = +focusKey.slice(i + 1); if (Number.isInteger(n) && n >= 0) return n; }
+    }
+    return null;
+  }
+  function extractSlotProps(s) {
+    if (!s) return {};
+    const out = {};
+    if (s.name) out.name = s.name;
+    const ls = prop(s, 'launchStyle', 'launch_style', null); if (ls) out.launch_style = ls;
+    const q = prop(s, 'quantize', 'quantize', null); if (q) out.quantize = q;
+    const fa = prop(s, 'followAction', 'follow_action', null); if (fa && fa !== 'jump') out.follow_action = fa;
+    const fa2 = prop(s, 'followAction2', 'follow_action2', null); if (fa2 && fa2 !== 'jump') out.follow_action2 = fa2;
+    const fp = prop(s, 'followProbability', 'follow_probability', null); if (fp != null && fa && fa !== 'none' && fa2 && fa2 !== 'none') out.follow_probability = fp;
+    const fc = prop(s, 'followCount', 'follow_count', null); if (fc != null && fc > 0) out.follow_count = fc;
+    const fl = prop(s, 'followLengthBars', 'follow_length_bars', s.useFollowLength && s.followLength ? s.followLength.bars : null);
+    if (fl != null && fl > 0) out.follow_length_bars = fl;
+    const g = prop(s, 'gainDb', 'gain_db', null); if (g != null) out.gain_db = g;
+    const st = prop(s, 'stretchable', 'stretchable', null); if (st != null) out.stretchable = !!st;
+    const tp = prop(s, 'tempo', 'tempo', null); if (st && tp != null && tp > 0) out.tempo = tp;
+    const bt = prop(s, 'beats', 'beats', null); if (bt != null && bt > 0) out.beats = bt;
+    const iso = prop(s, 'cueIsolated', 'cue_isolated', null); if (iso != null) out.cue_isolated = !!iso;
+    return out;
+  }
+  function slotSourceSpec(s) {
+    if (!s || s.empty) return null;
+    const props = extractSlotProps(s);
+    if (s.regionId) return { regionId: s.regionId, props };
+    const f = s.file || s.path || s.sourcePath;
+    if (f) return { file: f, props };
+    return null;
+  }
+  async function runSlotBatch(jobs) {
+    if (!jobs.length) return;
+    let cur = 0;
+    const worker = async () => {
+      while (cur < jobs.length) {
+        const j = jobs[cur++];
+        try { await HX.cueSetClip(j.tid, j.slot, j.src); } catch (_) {}
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(4, jobs.length) }, worker));
+  }
+  function engineRowsCount() {
+    return Math.min(16, Math.max(inDjHost() ? 4 : 1, (C() && C().rows) || 0, minEngineRows));
+  }
+  function engineLastFilledRow() {
+    let last = -1;
+    const trks = (C() && C().tracks) || {};
+    for (const tid in trks) {
+      const slots = (trks[tid] && trks[tid].slots) || {};
+      for (const rk in slots) {
+        if (slots[rk] && !slots[rk].empty) last = Math.max(last, +rk);
+      }
+    }
+    return last;
+  }
+  async function persistSceneNamesRange(lo, hi) {
+    if (!(HX.mcp && HX.mcp.has && HX.mcp.has('scene/rename'))) return;
+    for (let i = lo; i <= hi; i++) {
+      const nm = sceneNames[i] || ('Scene ' + (i + 1));
+      try { await HX.mcp.call('scene/rename', { index: i, name: nm }); } catch (_) {}
+    }
+  }
+  function isAutoSceneName(nm) { return !nm || /^Scene\s+\d+$/i.test(String(nm).trim()); }
+  function localSetEngineSlot(tid, n, srcSlot) {
+    const trks = (C() && C().tracks) || (C().tracks = {});
+    if (!trks[tid]) trks[tid] = { playingSlot: -1, slots: {} };
+    if (!srcSlot) {
+      delete trks[tid].slots[n];
+    } else {
+      trks[tid].slots[n] = Object.assign({}, srcSlot, { slot: n, empty: false, state: 'stopped', queued: false });
+    }
+  }
+  async function moveOrCopySlot(srcTid, srcRow, dstTid, dstRow, copy) {
+    if (srcTid === dstTid && srcRow === dstRow) return false;
+    if (!engine) {
+      const allTracks = (S.session && S.session.tracks) || [];
+      const srcTi = allTracks.findIndex((t) => t && t.id === srcTid);
+      const dstTi = allTracks.findIndex((t) => t && t.id === dstTid);
+      if (srcTi < 0 || dstTi < 0 || !S.scenes || !S.scenes[srcRow] || !S.scenes[dstRow]) return false;
+      const src = S.scenes[srcRow].slots[srcTi];
+      if (!src) return false;
+      S.scenes[dstRow].slots[dstTi] = Object.assign({}, src);
+      if (!copy) {
+        S.scenes[srcRow].slots[srcTi] = null;
+        if (S.launched && S.launched[srcTid] && S.launched[srcTid].scene === srcRow) {
+          if (srcTid === dstTid) S.launched[srcTid].scene = dstRow;
+        }
+      }
+      render();
+      HX.toast && HX.toast((copy ? 'Copied ' : 'Moved ') + src.name + ' to slot ' + (dstRow + 1), 2000);
+      return true;
+    }
+    if (HX.editBlocked && HX.editBlocked()) { HX.toast && HX.toast(HX.editBlocked(), 3600); return false; }
+    const src = C().slot(srcTid, srcRow);
+    const spec = slotSourceSpec(src);
+    if (!spec) { HX.toast && HX.toast('Cannot move this clip slot (missing source region/file)', 3200); return false; }
+    try {
+      await HX.cueSetClip(dstTid, dstRow, spec);
+      localSetEngineSlot(dstTid, dstRow, src);
+      if (!copy) {
+        await HX.cueSetClip(srcTid, srcRow, { clear: true });
+        localSetEngineSlot(srcTid, srcRow, null);
+      }
+      if (C() && C().kick) C().kick();
+      render();
+      HX.toast && HX.toast((copy ? 'Copied ' : 'Moved ') + (src.name || 'clip') + ' to slot ' + (dstRow + 1), 2200);
+      return true;
+    } catch (err) {
+      HX.toast && HX.toast('Slot drag failed: ' + ((err && err.message) || err), 3600);
+      return false;
+    }
+  }
+  async function shiftEngineRowsDown(fromRow, totalRows) {
+    const trks = (C() && C().tracks) || {};
+    const tids = Object.keys(trks);
+    const snap = {};
+    for (let r = fromRow; r < totalRows; r++) {
+      snap[r] = {};
+      for (const tid of tids) {
+        const s = trks[tid] && trks[tid].slots && trks[tid].slots[r];
+        if (s && !s.empty) snap[r][tid] = Object.assign({}, s);
+      }
+    }
+    const jobs = [];
+    for (let r = totalRows - 1; r >= fromRow; r--) {
+      const dstRow = r + 1;
+      for (const tid of tids) {
+        const prev = snap[r][tid];
+        const existingAtDst = trks[tid] && trks[tid].slots && trks[tid].slots[dstRow];
+        if (prev) {
+          const spec = slotSourceSpec(prev);
+          if (spec) { jobs.push({ tid, slot: dstRow, src: spec }); localSetEngineSlot(tid, dstRow, prev); }
+        } else if (existingAtDst && !existingAtDst.empty) {
+          jobs.push({ tid, slot: dstRow, src: { clear: true } });
+          localSetEngineSlot(tid, dstRow, null);
+        }
+      }
+      const oldName = sceneNames[r];
+      if (oldName && !isAutoSceneName(oldName)) sceneNames[dstRow] = oldName;
+      else delete sceneNames[dstRow];
+      if (S.sceneBeats) {
+        if (S.sceneBeats[r] != null) S.sceneBeats[dstRow] = S.sceneBeats[r];
+        else delete S.sceneBeats[dstRow];
+      }
+    }
+    /* clear the inserted row */
+    for (const tid of tids) {
+      if (snap[fromRow] && snap[fromRow][tid]) {
+        jobs.push({ tid, slot: fromRow, src: { clear: true } });
+        localSetEngineSlot(tid, fromRow, null);
+      }
+    }
+    delete sceneNames[fromRow];
+    if (S.sceneBeats) delete S.sceneBeats[fromRow];
+    await runSlotBatch(jobs);
+    await persistSceneNamesRange(fromRow, totalRows);
+  }
+  HX.insertScene = async function (afterIdx) {
+    if (!engine) {
+      if (!S.scenes) return false;
+      const ins = afterIdx != null ? Math.max(0, Math.min(S.scenes.length, afterIdx + 1)) : (focusedSceneRow() != null ? Math.min(S.scenes.length, focusedSceneRow() + 1) : S.scenes.length);
+      S.scenes.splice(ins, 0, { name: 'Scene ' + (ins + 1), len: 16, slots: S.session.tracks.map(() => null) });
+      for (const tid in S.launched) { if (S.launched[tid] && S.launched[tid].scene >= ins) S.launched[tid].scene += 1; }
+      focusKey = 'scene:' + ins;
+      render();
+      HX.toast && HX.toast('Inserted Scene ' + (ins + 1), 2000);
+      return true;
+    }
+    if (sceneOpBusy) return false;
+    if (HX.editBlocked && HX.editBlocked()) { HX.toast && HX.toast(HX.editBlocked(), 3600); return false; }
+    const curRows = engineRowsCount();
+    const lastFilled = engineLastFilledRow();
+    const ins = afterIdx != null ? Math.max(0, Math.min(curRows, afterIdx + 1)) : (focusedSceneRow() != null ? Math.min(curRows, focusedSceneRow() + 1) : curRows);
+    if (ins >= 16 || (lastFilled >= 15 && ins <= lastFilled)) {
+      HX.toast && HX.toast('All 16 engine scene rows are full; clear the last row first', 3400);
+      return false;
+    }
+    sceneOpBusy = true;
+    try {
+      const nextRows = Math.min(16, Math.max(curRows + (ins <= lastFilled || curRows < 16 ? 1 : 0), ins + 1));
+      minEngineRows = nextRows;
+      if (C()) C().rows = nextRows;
+      if (ins <= lastFilled) {
+        await shiftEngineRowsDown(ins, lastFilled + 1);
+      }
+      focusKey = 'scene:' + ins;
+      if (C() && C().kick) C().kick();
+      render();
+      HX.toast && HX.toast('Inserted Scene ' + (ins + 1), 2200);
+      return true;
+    } finally {
+      sceneOpBusy = false;
+    }
+  };
+  HX.captureAndInsertScene = async function (afterIdx) {
+    if (!engine) {
+      if (!S.scenes) return false;
+      const any = S.launched && Object.keys(S.launched).length > 0;
+      if (!any) { HX.toast && HX.toast('No playing clips to capture — launch one or more clips first', 2800); return false; }
+      const ins = afterIdx != null ? Math.max(0, Math.min(S.scenes.length, afterIdx + 1)) : (focusedSceneRow() != null ? Math.min(S.scenes.length, focusedSceneRow() + 1) : S.scenes.length);
+      const slots = S.session.tracks.map((t, ti) => {
+        const L = S.launched && S.launched[t.id];
+        const src = L && S.scenes[L.scene] && S.scenes[L.scene].slots[ti];
+        return src ? Object.assign({}, src) : null;
+      });
+      S.scenes.splice(ins, 0, { name: 'Captured ' + (ins + 1), len: 16, slots });
+      for (const tid in S.launched) {
+        const L = S.launched[tid];
+        if (!L) continue;
+        L.scene = ins; /* seamless handoff: keeps startBeat so there is zero audible gap */
+      }
+      focusKey = 'scene:' + ins;
+      render();
+      HX.toast && HX.toast('Captured playing clips into Scene ' + (ins + 1), 2200);
+      return true;
+    }
+    if (sceneOpBusy) return false;
+    if (HX.editBlocked && HX.editBlocked()) { HX.toast && HX.toast(HX.editBlocked(), 3600); return false; }
+    const running = [];
+    const trks = (C() && C().tracks) || {};
+    for (const tid in trks) {
+      const tr = trks[tid];
+      if (!tr || !tr.slots) continue;
+      let found = null;
+      if (tr.playingSlot >= 0 && tr.slots[tr.playingSlot] && !tr.slots[tr.playingSlot].empty) {
+        found = tr.slots[tr.playingSlot];
+      } else {
+        for (const rk in tr.slots) {
+          const sl = tr.slots[rk];
+          if (sl && !sl.empty && isSlotPlayingState(sl.state)) { found = sl; break; }
+        }
+      }
+      if (found) {
+        const spec = slotSourceSpec(found);
+        if (spec) running.push({ tid, slotObj: found, spec });
+      }
+    }
+    if (!running.length) {
+      HX.toast && HX.toast('No playing clips to capture — launch one or more clips first', 2800);
+      return false;
+    }
+    const curRows = engineRowsCount();
+    const lastFilled = engineLastFilledRow();
+    const ins = afterIdx != null ? Math.max(0, Math.min(curRows, afterIdx + 1)) : Math.min(15, Math.max(lastFilled + 1, focusedSceneRow() != null ? focusedSceneRow() + 1 : lastFilled + 1));
+    if (ins >= 16 || (lastFilled >= 15 && ins <= lastFilled)) {
+      HX.toast && HX.toast('All 16 engine scene rows are full; clear a row before capturing', 3400);
+      return false;
+    }
+    sceneOpBusy = true;
+    try {
+      const nextRows = Math.min(16, Math.max(curRows, ins + 1, lastFilled + (ins <= lastFilled ? 2 : 1)));
+      minEngineRows = nextRows;
+      if (C()) C().rows = nextRows;
+      if (ins <= lastFilled) await shiftEngineRowsDown(ins, lastFilled + 1);
+      const jobs = running.map((item) => {
+        localSetEngineSlot(item.tid, ins, item.slotObj);
+        return { tid: item.tid, slot: ins, src: item.spec };
+      });
+      await runSlotBatch(jobs);
+      sceneNames[ins] = 'Captured ' + (ins + 1);
+      await persistSceneNamesRange(ins, ins);
+      focusKey = 'scene:' + ins;
+      if (typeof HX.launchScene === 'function') HX.launchScene(ins);
+      if (C() && C().kick) C().kick();
+      render();
+      HX.toast && HX.toast('Captured ' + running.length + ' playing clip' + (running.length === 1 ? '' : 's') + ' into Scene ' + (ins + 1), 2600);
+      return true;
+    } finally {
+      sceneOpBusy = false;
+    }
+  };
+  HX.duplicateScene = async function (idx) {
+    if (!engine) {
+      if (!S.scenes || !S.scenes[idx]) return false;
+      const sc = S.scenes[idx];
+      S.scenes.splice(idx + 1, 0, { name: sc.name + ' (Copy)', len: sc.len, slots: sc.slots.map((x) => (x ? Object.assign({}, x) : null)) });
+      for (const tid in S.launched) { if (S.launched[tid] && S.launched[tid].scene > idx) S.launched[tid].scene += 1; }
+      focusKey = 'scene:' + (idx + 1);
+      render();
+      HX.toast && HX.toast('Duplicated scene ' + sc.name, 2200);
+      return true;
+    }
+    if (sceneOpBusy) return false;
+    if (HX.editBlocked && HX.editBlocked()) { HX.toast && HX.toast(HX.editBlocked(), 3600); return false; }
+    const lastFilled = engineLastFilledRow();
+    const curRows = engineRowsCount();
+    const dst = idx + 1;
+    if (dst >= 16 || (lastFilled >= 15 && dst <= lastFilled)) {
+      HX.toast && HX.toast('All 16 engine scene rows are full; cannot duplicate scene', 3400);
+      return false;
+    }
+    sceneOpBusy = true;
+    try {
+      const trks = (C() && C().tracks) || {};
+      const srcRowSlots = [];
+      for (const tid in trks) {
+        const s = trks[tid] && trks[tid].slots && trks[tid].slots[idx];
+        const spec = slotSourceSpec(s);
+        if (spec) srcRowSlots.push({ tid, slotObj: Object.assign({}, s), spec });
+      }
+      const nextRows = Math.min(16, Math.max(curRows, dst + 1, lastFilled + (dst <= lastFilled ? 2 : 1)));
+      minEngineRows = nextRows;
+      if (C()) C().rows = nextRows;
+      if (dst <= lastFilled) await shiftEngineRowsDown(dst, lastFilled + 1);
+      const jobs = srcRowSlots.map((item) => {
+        localSetEngineSlot(item.tid, dst, item.slotObj);
+        return { tid: item.tid, slot: dst, src: item.spec };
+      });
+      await runSlotBatch(jobs);
+      const srcName = sceneNames[idx] || ('Scene ' + (idx + 1));
+      sceneNames[dst] = srcName + ' (Copy)';
+      await persistSceneNamesRange(dst, dst);
+      focusKey = 'scene:' + dst;
+      if (C() && C().kick) C().kick();
+      render();
+      HX.toast && HX.toast('Duplicated ' + srcName, 2200);
+      return true;
+    } finally {
+      sceneOpBusy = false;
+    }
+  };
+  HX.deleteScene = async function (idx) {
+    if (!engine) {
+      if (!S.scenes || S.scenes.length <= 1 || !S.scenes[idx]) return false;
+      const nm = S.scenes[idx].name;
+      S.scenes.splice(idx, 1);
+      for (const tid in S.launched) {
+        const L = S.launched[tid];
+        if (!L) continue;
+        if (L.scene === idx) delete S.launched[tid];
+        else if (L.scene > idx) L.scene -= 1;
+      }
+      focusKey = 'scene:' + Math.min(idx, S.scenes.length - 1);
+      render();
+      HX.toast && HX.toast('Deleted scene ' + nm, 2200);
+      return true;
+    }
+    if (sceneOpBusy) return false;
+    if (HX.editBlocked && HX.editBlocked()) { HX.toast && HX.toast(HX.editBlocked(), 3600); return false; }
+    const curRows = engineRowsCount();
+    const lastFilled = engineLastFilledRow();
+    const hi = Math.max(idx, lastFilled);
+    sceneOpBusy = true;
+    try {
+      const trks = (C() && C().tracks) || {};
+      const tids = Object.keys(trks);
+      const snap = {};
+      for (let r = idx; r <= hi; r++) {
+        snap[r] = {};
+        for (const tid of tids) {
+          const s = trks[tid] && trks[tid].slots && trks[tid].slots[r];
+          if (s && !s.empty) snap[r][tid] = Object.assign({}, s);
+        }
+      }
+      const jobs = [];
+      for (let r = idx; r < hi; r++) {
+        for (const tid of tids) {
+          const next = snap[r + 1] && snap[r + 1][tid];
+          if (next) {
+            const spec = slotSourceSpec(next);
+            if (spec) { jobs.push({ tid, slot: r, src: spec }); localSetEngineSlot(tid, r, next); }
+          } else if (snap[r] && snap[r][tid]) {
+            jobs.push({ tid, slot: r, src: { clear: true } });
+            localSetEngineSlot(tid, r, null);
+          }
+        }
+        const nextName = sceneNames[r + 1];
+        if (nextName && !isAutoSceneName(nextName)) sceneNames[r] = nextName;
+        else delete sceneNames[r];
+        if (S.sceneBeats) {
+          if (S.sceneBeats[r + 1] != null) S.sceneBeats[r] = S.sceneBeats[r + 1];
+          else delete S.sceneBeats[r];
+        }
+      }
+      for (const tid of tids) {
+        if (snap[hi] && snap[hi][tid]) {
+          jobs.push({ tid, slot: hi, src: { clear: true } });
+          localSetEngineSlot(tid, hi, null);
+        }
+      }
+      delete sceneNames[hi];
+      if (S.sceneBeats) delete S.sceneBeats[hi];
+      await runSlotBatch(jobs);
+      await persistSceneNamesRange(idx, hi);
+      if (minEngineRows > 8) minEngineRows = Math.max(8, curRows - 1);
+      focusKey = 'scene:' + Math.max(0, Math.min(idx, engineRowsCount() - 1));
+      if (C() && C().kick) C().kick();
+      render();
+      HX.toast && HX.toast('Deleted Scene ' + (idx + 1), 2200);
+      return true;
+    } finally {
+      sceneOpBusy = false;
+    }
+  };
+  HX.reorderScene = async function (fromIdx, toIdx) {
+    const f = Number(fromIdx), t = Number(toIdx);
+    if (!Number.isInteger(f) || !Number.isInteger(t) || f === t) return false;
+    if (!engine) {
+      if (!S.scenes || f < 0 || f >= S.scenes.length || t < 0 || t >= S.scenes.length) return false;
+      const [moved] = S.scenes.splice(f, 1);
+      S.scenes.splice(t, 0, moved);
+      for (const tid in S.launched) {
+        const L = S.launched[tid];
+        if (!L) continue;
+        if (L.scene === f) L.scene = t;
+        else if (f < t && L.scene > f && L.scene <= t) L.scene -= 1;
+        else if (t < f && L.scene >= t && L.scene < f) L.scene += 1;
+      }
+      focusKey = 'scene:' + t;
+      render();
+      HX.toast && HX.toast('Moved scene to row ' + (t + 1), 1800);
+      return true;
+    }
+    const maxRows = engineRowsCount();
+    if (f < 0 || f >= maxRows || t < 0 || t >= maxRows) return false;
+    if (sceneOpBusy) return false;
+    if (HX.editBlocked && HX.editBlocked()) { HX.toast && HX.toast(HX.editBlocked(), 3600); return false; }
+    sceneOpBusy = true;
+    try {
+      const lo = Math.min(f, t), hi = Math.max(f, t);
+      const trks = (C() && C().tracks) || {};
+      const tids = Object.keys(trks);
+      const order = [];
+      for (let r = lo; r <= hi; r++) order.push(r);
+      const [mv] = order.splice(f - lo, 1);
+      order.splice(t - lo, 0, mv);
+      const snapSlots = {}, snapNames = {}, snapBeats = {};
+      for (let r = lo; r <= hi; r++) {
+        snapSlots[r] = {};
+        for (const tid of tids) {
+          const s = trks[tid] && trks[tid].slots && trks[tid].slots[r];
+          if (s && !s.empty) snapSlots[r][tid] = Object.assign({}, s);
+        }
+        snapNames[r] = sceneNames[r];
+        snapBeats[r] = S.sceneBeats ? S.sceneBeats[r] : undefined;
+      }
+      const jobs = [];
+      for (let i = 0; i < order.length; i++) {
+        const dstRow = lo + i, srcRow = order[i];
+        const nm = snapNames[srcRow];
+        if (nm && !isAutoSceneName(nm)) sceneNames[dstRow] = nm;
+        else delete sceneNames[dstRow];
+        if (S.sceneBeats) {
+          if (snapBeats[srcRow] != null) S.sceneBeats[dstRow] = snapBeats[srcRow];
+          else delete S.sceneBeats[dstRow];
+        }
+        for (const tid of tids) {
+          const want = snapSlots[srcRow][tid] || null;
+          const had = snapSlots[dstRow][tid] || null;
+          if (want) {
+            const spec = slotSourceSpec(want);
+            if (spec) { jobs.push({ tid, slot: dstRow, src: spec }); localSetEngineSlot(tid, dstRow, want); }
+          } else if (had) {
+            jobs.push({ tid, slot: dstRow, src: { clear: true } });
+            localSetEngineSlot(tid, dstRow, null);
+          }
+        }
+      }
+      await runSlotBatch(jobs);
+      await persistSceneNamesRange(lo, hi);
+      focusKey = 'scene:' + t;
+      if (C() && C().kick) C().kick();
+      render();
+      HX.toast && HX.toast('Moved scene to row ' + (t + 1), 1800);
+      return true;
+    } finally {
+      sceneOpBusy = false;
+    }
+  };
+  HX.cancelSceneLaunch = async function (idx) {
+    const sName = sceneNames[idx] || (S.scenes && S.scenes[idx] && S.scenes[idx].name) || ('Scene ' + (idx + 1));
+    if (!engine) {
+      let cancelled = 0;
+      for (const tid in S.launched) {
+        if (S.launched[tid] && S.launched[tid].scene === idx && S.launched[tid].queued) {
+          delete S.launched[tid];
+          cancelled += 1;
+        }
+      }
+      if (HX.emit) HX.emit('launch');
+      HX.toast && HX.toast(cancelled ? ('Cancelled queued launch of ' + sName) : (sName + ' is not queued'), 2200);
+      return cancelled > 0;
+    }
+    if (HX.mcp && HX.mcp.has && HX.mcp.has('scene_cancel')) {
+      try { await HX.mcp.call('scene_cancel', { scene: idx }); C().kick && C().kick(); HX.toast && HX.toast('Cancelled launch of ' + sName, 2200); return true; } catch (_) {}
+    }
+    const trks = (C() && C().tracks) || {};
+    const calls = [];
+    for (const tid in trks) {
+      const tr = trks[tid];
+      const s = tr && tr.slots && tr.slots[idx];
+      if (!s || s.empty || !isSlotQueuedState(s)) continue;
+      const otherRunning = tr.playingSlot >= 0 && tr.playingSlot !== idx;
+      if (HX.mcp && HX.mcp.has && HX.mcp.has('cue_cancel')) {
+        calls.push(HX.mcp.call('cue_cancel', { track_id: tid, slot: idx }).catch(() => {}));
+      } else if (HX.mcp && HX.mcp.has && HX.mcp.has('cue_stop')) {
+        calls.push(HX.mcp.call('cue_stop', otherRunning ? { track_id: tid } : { track_id: tid, now: true }).catch(() => {}));
+      }
+      s.queued = false;
+      if (s.state === 'waiting_to_start') s.state = 'stopped';
+    }
+    if (calls.length) await Promise.all(calls);
+    if (C() && C().kick) C().kick();
+    syncLaunch();
+    HX.toast && HX.toast(calls.length ? ('Cancelled queued launch of ' + sName) : (sName + ' is not queued'), 2200);
+    return calls.length > 0;
+  };
+  HX.toggleDeactivateSelectedSlots = async function () {
+    const keys = [];
+    if (selectedSlots.size > 0) {
+      selectedSlots.forEach((k) => {
+        const el = slotEls[k];
+        if (el && el.classList.contains('clip') && !el.classList.contains('group-slot')) keys.push(k);
+      });
+    }
+    if (!keys.length && S.ui && typeof S.ui.clipId === 'string' && S.ui.clipId.startsWith('cue:')) {
+      const k = S.ui.clipId.slice(4);
+      const el = slotEls[k];
+      if (el && el.classList.contains('clip') && !el.classList.contains('group-slot')) keys.push(k);
+    }
+    if (!keys.length && focusKey && slotEls[focusKey] && slotEls[focusKey].classList.contains('clip') && !slotEls[focusKey].classList.contains('group-slot')) {
+      keys.push(focusKey);
+    }
+    if (!keys.length) {
+      /* No clip slot selected: toggle track mute on selected track (Ableton Live 0 key) */
+      const t = S.ui && S.ui.trackId ? HX.track(S.ui.trackId) : null;
+      if (t && !t.isMaster && HX.edit) {
+        HX.edit({ trackId: t.id, param: 'mute' }, !t.mute, (t.mute ? 'Activate ' : 'Deactivate ') + t.name);
+        return true;
+      }
+      return false;
+    }
+    const allDeact = keys.every((k) => deactivatedSlots.has(k));
+    const nextDeact = !allDeact;
+    const ops = [];
+    for (const k of keys) {
+      const i = k.lastIndexOf(':');
+      const tid = k.slice(0, i), row = +k.slice(i + 1);
+      if (nextDeact) deactivatedSlots.add(k);
+      else deactivatedSlots.delete(k);
+      if (slotEls[k]) slotEls[k].classList.toggle('deactivated', nextDeact);
+      if (engine) {
+        const s = C().slot(tid, row);
+        if (s && !s.empty) {
+          if (HX.cueSetProps) ops.push(HX.cueSetProps(tid, row, { cue_isolated: nextDeact }));
+          if (nextDeact && isSlotPlayingState(s.state) && HX.stopTrackClip) ops.push(HX.stopTrackClip(tid));
+        }
+      } else {
+        const allTracks = (S.session && S.session.tracks) || [];
+        const ti = allTracks.findIndex((t) => t && t.id === tid);
+        const sc = S.scenes && S.scenes[row];
+        if (sc && sc.slots && sc.slots[ti]) sc.slots[ti].deactivated = nextDeact;
+        if (nextDeact && S.launched && S.launched[tid] && S.launched[tid].scene === row && HX.stopTrackClip) HX.stopTrackClip(tid);
+      }
+    }
+    if (ops.length) await Promise.all(ops);
+    syncLaunch();
+    HX.toast && HX.toast((nextDeact ? 'Deactivated ' : 'Activated ') + keys.length + ' clip' + (keys.length === 1 ? '' : 's'), 2000);
     return true;
   };
 
@@ -402,27 +978,11 @@
     const captureSceneBtn = h('button.btn.ghost.sg-bar-btn', {
       type: 'button', title: 'Capture currently playing clips into a new scene row',
       'data-info': 'Capture and Insert Scene from currently playing clips',
-      onclick: () => {
-        if (engine) { HX.toast && HX.toast('Capture Scene works in Demo mode only for now: with the engine on, scene rows follow its cue slots.', 3600); return; }
-        if (!S.scenes) return;
-        const slots = S.session.tracks.map((t, ti) => {
-          const L = S.launched && S.launched[t.id];
-          const src = L && S.scenes[L.scene] && S.scenes[L.scene].slots[ti];
-          return src ? Object.assign({}, src) : null;
-        });
-        S.scenes.push({ name: 'Captured ' + (S.scenes.length + 1), len: 16, slots });
-        render();
-        HX.toast && HX.toast('Captured playing clips into new scene', 2200);
-      },
+      onclick: () => HX.captureAndInsertScene(),
     }, 'Capture Scene');
     const addSceneBtn = h('button.btn.ghost.sg-bar-btn', {
-      type: 'button', 'data-info': 'Insert a new empty scene row at the bottom of Session View',
-      onclick: () => {
-        if (engine) { HX.toast && HX.toast('+ Scene works in Demo mode only for now: with the engine on, scene rows follow its cue slots (a row opens below the last filled one).', 3600); return; }
-        if (!S.scenes) return;
-        S.scenes.push({ name: 'Scene ' + (S.scenes.length + 1), len: 16, slots: S.session.tracks.map(() => null) });
-        render();
-      },
+      type: 'button', 'data-info': 'Insert a new empty scene row below the selection',
+      onclick: () => HX.insertScene(),
     }, '+ Scene');
     function bestClipForSection(clips, sec) {
       if (!Array.isArray(clips) || !clips.length || !sec) return null;
@@ -1471,6 +2031,102 @@
     return el;
   }
 
+  function bindSlotDrop(el, t, row, tracks, ti) {
+    el.addEventListener('dragover', (e) => {
+      if (dragOk(e, t)) {
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = e.altKey ? 'copy' : 'move';
+        el.classList.add('drop');
+      }
+    });
+    el.addEventListener('dragleave', () => el.classList.toggle('drop', false));
+    el.addEventListener('drop', async (e) => {
+      e.preventDefault();
+      el.classList.toggle('drop', false);
+      const rawSlot = e.dataTransfer && e.dataTransfer.getData ? e.dataTransfer.getData('application/x-hx-cue-slot') : '';
+      if (rawSlot) {
+        try {
+          const parsed = JSON.parse(rawSlot);
+          if (parsed && parsed.trackId != null && Number.isInteger(parsed.slot)) {
+            await moveOrCopySlot(parsed.trackId, parsed.slot, t.id, row, !!e.altKey);
+          }
+        } catch (_) {}
+        return;
+      }
+      if (!engine) return;
+      /* Cmd/Ctrl-drag multiple audio files spreads them across consecutive tracks starting at ti */
+      const files = e.dataTransfer && e.dataTransfer.files;
+      if ((e.metaKey || e.ctrlKey) && files && files.length > 1 && HX.uploadForImport && HX.cueSetClip) {
+        let placed = 0;
+        for (let fi = 0; fi < files.length; fi++) {
+          const targetT = tracks[ti + fi];
+          if (!targetT || targetT.kind !== 'audio') continue;
+          try {
+            const up = await HX.uploadForImport(files[fi]);
+            await HX.cueSetClip(targetT.id, row, { file: up.path });
+            placed += 1;
+          } catch (_) {}
+        }
+        if (placed) HX.toast && HX.toast('Spread ' + placed + ' files across tracks in Scene ' + (row + 1), 2600);
+        return;
+      }
+      if (HX.cueDrop) HX.cueDrop(t.id, row, e);
+    });
+  }
+  function bindSceneDragAndMenu(scn, idx, sName, totalRows) {
+    scn.setAttribute('draggable', 'true');
+    scn.addEventListener('dragstart', (e) => {
+      if (e.dataTransfer) {
+        e.dataTransfer.setData('application/x-hx-scene', String(idx));
+        e.dataTransfer.effectAllowed = 'move';
+      }
+      scn.classList.add('dragging');
+    });
+    scn.addEventListener('dragend', () => {
+      scn.classList.remove('dragging');
+      Object.values(sceneEls).forEach((el) => el.classList.remove('drop-before', 'drop-after'));
+    });
+    scn.addEventListener('dragover', (e) => {
+      const ty = Array.from((e.dataTransfer && e.dataTransfer.types) || []);
+      if (!ty.includes('application/x-hx-scene')) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+      const rect = scn.getBoundingClientRect ? scn.getBoundingClientRect() : null;
+      const before = rect ? (e.clientY < rect.top + rect.height / 2) : true;
+      scn.classList.toggle('drop-before', before);
+      scn.classList.toggle('drop-after', !before);
+    });
+    scn.addEventListener('dragleave', () => scn.classList.remove('drop-before', 'drop-after'));
+    scn.addEventListener('drop', (e) => {
+      const fromRaw = e.dataTransfer && e.dataTransfer.getData ? e.dataTransfer.getData('application/x-hx-scene') : '';
+      scn.classList.remove('drop-before', 'drop-after');
+      if (fromRaw === '') return;
+      e.preventDefault();
+      const fromIdx = Number(fromRaw);
+      if (Number.isInteger(fromIdx) && fromIdx !== idx) HX.reorderScene(fromIdx, idx);
+    });
+    scn.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      if (!HX.openContextMenu) return;
+      const items = [
+        { header: sName },
+        { label: 'Launch Scene', run: () => { HX.applySceneHeader(sName); HX.launchScene(idx); } },
+        { label: 'Cancel Scene Launch', run: () => HX.cancelSceneLaunch(idx) },
+        { sep: true },
+        { label: 'Rename Scene…', run: () => editSceneName(scn, idx, sName) },
+        { label: 'Insert Scene', run: () => HX.insertScene(idx) },
+        { label: 'Capture and Insert Scene', run: () => HX.captureAndInsertScene(idx) },
+        { label: 'Duplicate Scene', kbd: '⌘D', run: () => HX.duplicateScene(idx) },
+        { sep: true },
+        idx > 0 && { label: 'Move Scene Up', kbd: '⌃↑', run: () => HX.reorderScene(idx, idx - 1) },
+        idx < totalRows - 1 && { label: 'Move Scene Down', kbd: '⌃↓', run: () => HX.reorderScene(idx, idx + 1) },
+        { sep: true },
+        totalRows > 1 && { label: 'Delete Scene', danger: true, run: () => HX.deleteScene(idx) },
+      ].filter(Boolean);
+      HX.openContextMenu(e.clientX, e.clientY, items, sName + ' scene options');
+    });
+  }
+
   function draw() {
     cells = [];
     engine = live();
@@ -1481,6 +2137,7 @@
     const tracks = allTracks.filter((t) => !(HX.groups && HX.groups.hidden && HX.groups.hidden(t)));
     grid.style.gridTemplateColumns = colTemplate(tracks.length);
     grid.innerHTML = ''; slotEls = {}; slotMeta = {}; colHeadEls = {}; statusRefs = {}; sceneEls = {}; navEls = {};
+    const frag = makeBatch(grid);
     tracks.forEach((t) => {
       const colH = makeColHead(t, t.name + ' · click to select (shift-click a range, ⌘-click one more)');
       colH.addEventListener('contextmenu', (e) => {
@@ -1500,9 +2157,9 @@
           { label: 'Delete Track', danger: true, run: () => HX.deleteTrack && HX.deleteTrack(t) },
         ], t.name + ' options');
       });
-      grid.append(colH);
+      frag.append(colH);
     });
-    grid.append(scenesHeaderCell());
+    frag.append(scenesHeaderCell());
     const baseScenes = Array.isArray(S.scenes) ? S.scenes : [];
     const minScenes = inDjHost() ? 4 : 0;
     const sceneList = baseScenes.length >= minScenes
@@ -1518,11 +2175,14 @@
         const origIdx = allTracks.indexOf(t);
         const s = sc.slots[origIdx >= 0 ? origIdx : ti];
         const slotIdx = origIdx >= 0 ? origIdx : ti;
+        const key = t.id + ':' + si;
         let el;
         if (s) {
+          const isDeact = !!(s.deactivated || deactivatedSlots.has(key));
           const launchDemo = () => {
+            if (s.deactivated || deactivatedSlots.has(key)) { HX.toast && HX.toast('Clip is deactivated — press 0 to activate', 2000); return; }
             if (selectOnLaunch()) selectSlotCell(el, t.id, si, s.clipId, { openClipView: false });
-            else { focusKey = t.id + ':' + si; rove(); }
+            else { focusKey = key; rove(); }
             HX.launch(t.id, si);
           };
           const launchBtn = h('button.slot-launch', {
@@ -1531,10 +2191,19 @@
             onclick: (e) => { e.stopPropagation(); launchDemo(); },
           }, h('i.tri'));
           const progEl = h('i.prog');
-          el = h('div.slot.clip', { style: { '--c': t.color }, 'data-info': s.name + ' · click triangle or Enter to launch, click name to select in Clip View · ' + sc.name },
+          el = h('div.slot.clip' + (isDeact ? '.deactivated' : ''), { draggable: 'true', style: { '--c': t.color }, 'data-info': s.name + ' · click triangle or Enter to launch, click name to select in Clip View, drag to move · ' + sc.name },
             launchBtn, h('span.slot-name', null, s.name), progEl);
           el._prog = progEl;
           el._launch = launchDemo;
+          el.addEventListener('dragstart', (e) => {
+            if (e.dataTransfer) {
+              e.dataTransfer.setData('application/x-hx-cue-slot', JSON.stringify({ trackId: t.id, slot: si }));
+              e.dataTransfer.setData('text/plain', s.name || '');
+              e.dataTransfer.effectAllowed = 'copyMove';
+            }
+            el.classList.add('dragging');
+          });
+          el.addEventListener('dragend', () => el.classList.remove('dragging'));
           el.addEventListener('click', (e) => {
             selectSlotCell(el, t.id, si, s.clipId, { shiftKey: !!e.shiftKey, modKey: !!(e.metaKey || e.ctrlKey), openClipView: true });
           });
@@ -1548,8 +2217,9 @@
             selectSlotCell(el, t.id, si, s.clipId, { openClipView: false });
             HX.openContextMenu(e.clientX, e.clientY, [
               { header: s.name },
-              { label: 'Launch Clip', run: () => HX.launch(t.id, si) },
+              { label: 'Launch Clip', run: launchDemo },
               { label: 'Stop Track', run: () => HX.stopTrackClip && HX.stopTrackClip(t.id) },
+              { label: (s.deactivated || deactivatedSlots.has(key)) ? 'Activate Clip' : 'Deactivate Clip', kbd: '0', run: () => HX.toggleDeactivateSelectedSlots() },
               { sep: true },
               { label: 'Show Clip in Bottom Bar', run: () => openBottomClipView(true) },
               { label: 'Rename Slot…', run: () => { const next = typeof prompt === 'function' ? prompt('Rename clip:', s.name) : null; if (next && next.trim()) { s.name = next.trim(); render(); } } },
@@ -1562,7 +2232,7 @@
           const stopDemo = () => { HX.select(t.id); HX.stopTrackClip(t.id); };
           el = h('div.slot.empty', { 'data-info': 'Empty slot · click to stop this track\'s clip' });
           el._launch = stopDemo;
-          el.addEventListener('click', () => { focusKey = t.id + ':' + si; rove(); if (el.focus) el.focus({ preventScroll: true }); stopDemo(); });
+          el.addEventListener('click', () => { focusKey = key; rove(); if (el.focus) el.focus({ preventScroll: true }); stopDemo(); });
           el.addEventListener('contextmenu', (e) => {
             e.preventDefault();
             if (!HX.openContextMenu) return;
@@ -1574,36 +2244,26 @@
             ], 'Empty slot actions');
           });
         }
+        bindSlotDrop(el, t, si, tracks, ti);
         cell(el, t, si, ti, t.name + ', slot ' + (si + 1) + ' (' + sc.name + '), ' + (s ? s.name : 'empty'));
-        slotEls[t.id + ':' + si] = el;
-        slotMeta[t.id + ':' + si] = { el, prog: el._prog || null, tid: t.id, row: si, isGroup: false };
-        grid.append(el);
+        slotEls[key] = el;
+        slotMeta[key] = { el, prog: el._prog || null, tid: t.id, row: si, isGroup: false };
+        frag.append(el);
       });
       const n = sc.slots.filter(Boolean).length;
       const hdrMeta = HX.parseSceneHeader(sc.name);
       const scn = h('div.scene' + (hdrMeta.bpm != null || hdrMeta.meter != null ? '.has-tempo' : ''), {
-        onclick: () => HX.launchScene(si),
+        onclick: () => { HX.applySceneHeader(sc.name); HX.launchScene(si); },
         ondblclick: (e) => { e.stopPropagation(); editSceneName(scn, si, sc.name); },
-        'data-info': 'Launch scene “' + sc.name + '” (' + n + ' clips) · double-click to edit name/tempo/meter · keys 1–8',
+        'data-info': 'Launch scene “' + sc.name + '” (' + n + ' clips) · drag to reorder · double-click to edit name/tempo/meter · keys 1–8',
       }, h('i.tri'), h('span.scene-name', null, sc.name), h('small', null, (sc.len / 4) + ' bars'));
-      scn.addEventListener('contextmenu', (e) => {
-        e.preventDefault();
-        if (!HX.openContextMenu) return;
-        HX.openContextMenu(e.clientX, e.clientY, [
-          { header: sc.name },
-          { label: 'Launch Scene', run: () => HX.launchScene(si) },
-          { label: 'Rename Scene…', run: () => editSceneName(scn, si, sc.name) },
-          { label: 'Duplicate Scene', kbd: '⌘D', run: () => { S.scenes.splice(si + 1, 0, { name: sc.name + ' (Copy)', len: sc.len, slots: sc.slots.map((x) => (x ? Object.assign({}, x) : null)) }); render(); HX.toast('Duplicated scene ' + sc.name); } },
-          { label: 'Insert Empty Scene', run: () => { S.scenes.splice(si + 1, 0, { name: 'Scene ' + (S.scenes.length + 1), len: 16, slots: tracks.map(() => null) }); render(); } },
-          { sep: true },
-          S.scenes.length > 1 && { label: 'Delete Scene', danger: true, run: () => { S.scenes.splice(si, 1); render(); HX.toast('Deleted scene ' + sc.name); } },
-        ], sc.name + ' scene options');
-      });
+      bindSceneDragAndMenu(scn, si, sc.name, sceneList.length);
       sceneEls[si] = scn; if (HX.autoSwitch) HX.autoSwitch.decorate(scn, si);
       cell(scn, null, si, tracks.length, 'Launch scene ' + (si + 1) + ', ' + sc.name + ', ' + n + ' clip' + (n === 1 ? '' : 's'), 'scene:' + si);
-      grid.append(scn);
+      frag.append(scn);
     });
-    stopRow(tracks, sceneList.length, () => Object.keys(S.launched).forEach(HX.stopTrackClip));
+    stopRow(tracks, sceneList.length, () => Object.keys(S.launched).forEach(HX.stopTrackClip), '', frag);
+    flushBatch(grid, frag);
     renderMix(tracks);
     syncLaunch();
   }
@@ -1611,11 +2271,12 @@
   /* ── the engine's cue slots ── */
   const C = () => HX.cues;
   function renderEngine() {
-    const tracks = C().columns(), rows = Math.max(inDjHost() ? 4 : 1, C().rows || 0);
+    const tracks = C().columns(), rows = engineRowsCount();
     grid.style.gridTemplateColumns = colTemplate(tracks.length);
     grid.innerHTML = ''; slotEls = {}; slotMeta = {}; colHeadEls = {}; statusRefs = {}; sceneEls = {}; navEls = {};
-    tracks.forEach((t) => grid.append(makeColHead(t, t.name + ' · click to select, shift-click a range, ⌘-click one more (its regions show under the grid, to drag into a slot)')));
-    grid.append(scenesHeaderCell());
+    const frag = makeBatch(grid);
+    tracks.forEach((t) => frag.append(makeColHead(t, t.name + ' · click to select, shift-click a range, ⌘-click one more (its regions show under the grid, to drag into a slot)')));
+    frag.append(scenesHeaderCell());
     for (let n = 0; n < rows; n++) {
       let filled = 0;
       tracks.forEach((t, ti) => {
@@ -1624,13 +2285,16 @@
         const grpMemSlots = grp
           ? (grp.members || []).map((m) => ({ tid: m.trackId, sl: C().slot(m.trackId, n) })).filter((x) => x.sl && !x.sl.empty)
           : [];
+        const key = t.id + ':' + n;
         let el;
         if (s && !s.empty) {
           filled++;
-          const cueId = 'cue:' + t.id + ':' + n;
+          const cueId = 'cue:' + key;
+          const isDeact = deactivatedSlots.has(key);
           const launchEng = () => {
+            if (deactivatedSlots.has(key)) { HX.toast && HX.toast('Clip is deactivated — press 0 to activate', 2000); return; }
             if (selectOnLaunch()) selectSlotCell(el, t.id, n, cueId, { openClipView: false });
-            else { focusKey = t.id + ':' + n; rove(); }
+            else { focusKey = key; rove(); }
             HX.launch(t.id, n);
           };
           const launchBtn = h('button.slot-launch', {
@@ -1641,16 +2305,41 @@
           const x = h('button.cue-x', { tabindex: '-1', 'aria-label': 'Clear the slot of ' + t.name, 'data-info': 'Clear this slot (the clip goes; the Arrangement is not touched) · Delete on the focused slot', onclick: (e) => { e.stopPropagation(); HX.cueClear(t.id, n); } }, '×');
           const hasFa = prop(s, 'followAction', 'follow_action', 'none') !== 'none';
           const progEl = h('i.prog');
-          el = h('div.slot.clip' + (hasFa ? '.has-follow' : ''), { style: { '--c': t.color }, 'data-info': slotInfo(s) },
+          el = h('div.slot.clip' + (hasFa ? '.has-follow' : '') + (isDeact ? '.deactivated' : ''), { draggable: 'true', style: { '--c': t.color }, 'data-info': slotInfo(s) },
             launchBtn, h('span.slot-name', null, s.name), x, progEl);
           el._prog = progEl;
           el._launch = launchEng;
+          el.addEventListener('dragstart', (e) => {
+            if (e.dataTransfer) {
+              e.dataTransfer.setData('application/x-hx-cue-slot', JSON.stringify({ trackId: t.id, slot: n }));
+              e.dataTransfer.setData('text/plain', s.name || '');
+              e.dataTransfer.effectAllowed = 'copyMove';
+            }
+            el.classList.add('dragging');
+          });
+          el.addEventListener('dragend', () => el.classList.remove('dragging'));
           el.addEventListener('click', (e) => {
             selectSlotCell(el, t.id, n, cueId, { shiftKey: !!e.shiftKey, modKey: !!(e.metaKey || e.ctrlKey), openClipView: true });
           });
           el.addEventListener('dblclick', (e) => {
             if (e.target && e.target.closest && e.target.closest('.slot-launch, .cue-x')) return;
             selectSlotCell(el, t.id, n, cueId, { openClipView: true, forceExpand: true });
+          });
+          el.addEventListener('contextmenu', (e) => {
+            e.preventDefault();
+            if (!HX.openContextMenu) return;
+            selectSlotCell(el, t.id, n, cueId, { openClipView: false });
+            HX.openContextMenu(e.clientX, e.clientY, [
+              { header: s.name || (t.name + ' · Slot ' + (n + 1)) },
+              { label: 'Launch Clip', run: launchEng },
+              { label: 'Stop Track', run: () => HX.stopTrackClip && HX.stopTrackClip(t.id) },
+              { label: deactivatedSlots.has(key) ? 'Activate Clip' : 'Deactivate Clip', kbd: '0', run: () => HX.toggleDeactivateSelectedSlots() },
+              { sep: true },
+              { label: 'Show in Clip View', run: () => openBottomClipView(true) },
+              n + 1 < 16 && { label: 'Duplicate to Next Scene', run: () => moveOrCopySlot(t.id, n, t.id, n + 1, true) },
+              { sep: true },
+              { label: 'Clear Slot', kbd: '⌫', danger: true, run: () => HX.cueClear(t.id, n) },
+            ].filter(Boolean), (s.name || 'Clip') + ' slot actions');
           });
         } else if (grpMemSlots.length > 0) {
           /* a member shown in its own column already counts its clip; a folded group's members count here */
@@ -1673,35 +2362,47 @@
           const isArmedEmpty = !!(t.arm && !grp && !isIsoEmpty);
           el = h('div.slot.empty' + (isIsoEmpty ? '.no-stop' : '') + (isArmedEmpty ? '.armed' : ''), { 'data-info': grp ? ('Empty slot · click to stop the clips of ' + t.name + '’s members · drop a region or an audio file here') : isArmedEmpty ? ('Armed empty slot on ' + t.name + ' · clip record ready') : isIsoEmpty ? ('Empty slot (stop button removed · scenes do not stop ' + t.name + ')') : ('Empty slot · click to stop ' + t.name + '’s clip · drop a region or an audio file here') });
           el._launch = stopEng;
-          el.addEventListener('click', () => { focusKey = t.id + ':' + n; rove(); if (el.focus) el.focus({ preventScroll: true }); stopEng(); });
+          el.addEventListener('click', () => { focusKey = key; rove(); if (el.focus) el.focus({ preventScroll: true }); stopEng(); });
+          if (!grp) {
+            el.addEventListener('contextmenu', (e) => {
+              e.preventDefault();
+              if (!HX.openContextMenu) return;
+              HX.select(t.id);
+              HX.openContextMenu(e.clientX, e.clientY, [
+                { header: t.name + ' · Slot ' + (n + 1) },
+                { label: 'Stop Track', run: () => HX.stopTrackClip && HX.stopTrackClip(t.id) },
+                { label: isIsoEmpty ? 'Add Stop Button' : 'Remove Stop Button', run: () => HX.cueSetProps && HX.cueSetProps(t.id, n, { cue_isolated: !isIsoEmpty }) },
+              ], 'Empty slot actions');
+            });
+          }
         }
         cell(el, t, n, ti, t.name + ', slot ' + (n + 1) + ', ' + (s && !s.empty ? s.name
           : grpMemSlots.length ? ('group, launches ' + grpMemSlots.length + ' member clip' + (grpMemSlots.length === 1 ? '' : 's')) : 'empty'));
-        el.addEventListener('dragover', (e) => { if (dragOk(e, t)) { e.preventDefault(); el.classList.add('drop'); } });
-        el.addEventListener('dragleave', () => el.classList.toggle('drop', false));
-        el.addEventListener('drop', (e) => { e.preventDefault(); el.classList.toggle('drop', false); HX.cueDrop(t.id, n, e); });
-        slotEls[t.id + ':' + n] = el;
-        slotMeta[t.id + ':' + n] = { el, prog: el._prog || null, tid: t.id, row: n, isGroup: !!grp, grp };
-        grid.append(el);
+        if (!grp) bindSlotDrop(el, t, n, tracks, ti);
+        slotEls[key] = el;
+        slotMeta[key] = { el, prog: el._prog || null, tid: t.id, row: n, isGroup: !!grp, grp };
+        frag.append(el);
       });
       const sName = sceneNames[n] || ('Scene ' + (n + 1));
       const hdrMeta = HX.parseSceneHeader(sName);
       const scn = h('div.scene' + (hdrMeta.bpm != null || hdrMeta.meter != null ? '.has-tempo' : ''), {
         onclick: () => { HX.applySceneHeader(sName); HX.launchScene(n); },
         ondblclick: (e) => { e.stopPropagation(); editSceneName(scn, n, sName); },
-        'data-info': 'Launch ' + sName + ' (' + filled + ' clips): every track’s clip in this row, on the bar · double-click to edit · keys 1–8',
+        'data-info': 'Launch ' + sName + ' (' + filled + ' clips): every track’s clip in this row, on the bar · drag to reorder · double-click to edit · keys 1–8',
       }, h('i.tri'), h('span.scene-name', null, sName), h('small', null, filled ? filled + '' : ''));
+      bindSceneDragAndMenu(scn, n, sName, rows);
       sceneEls[n] = scn; if (HX.autoSwitch) HX.autoSwitch.decorate(scn, n);
       cell(scn, null, n, tracks.length, 'Launch ' + (sceneNames[n] ? sName : ('scene ' + (n + 1))) + ', ' + filled + ' clip' + (filled === 1 ? '' : 's'), 'scene:' + n);
-      grid.append(scn);
+      frag.append(scn);
     }
-    stopRow(tracks, rows, () => HX.stopAllClips(), ' (on the bar)');
+    stopRow(tracks, rows, () => HX.stopAllClips(), ' (on the bar)', frag);
+    flushBatch(grid, frag);
     renderMix(tracks);
     renderStrip();
     renderProps();
     syncLaunch();
   }
-  const dragOk = (e, t) => { const ty = Array.from(e.dataTransfer.types || []); return ty.includes('application/x-hx-region') || (ty.includes('Files') && t.kind === 'audio'); };
+  const dragOk = (e, t) => { const ty = Array.from((e.dataTransfer && e.dataTransfer.types) || []); return ty.includes('application/x-hx-cue-slot') || ty.includes('application/x-hx-region') || (ty.includes('Files') && t.kind === 'audio'); };
   const quantWords = (q) => ({ none: 'at once', bar: 'on the next bar', '2bars': 'on the next 2 bars', '4bars': 'on the next 4 bars', '8bars': 'on the next 8 bars', half: 'on the next half bar', beat: 'on the next beat', eighth: 'on the next eighth', sixteenth: 'on the next sixteenth' })[q] || 'quantised';
   const styleWords = (st) => ({ oneshot: 'one-shot', retrigger: 'retrigger', gate: 'gate', toggle: 'toggle', repeat: 'repeat' })[st] || '';
   const loopWords = (s) => {
@@ -1908,20 +2609,7 @@
     const st = s && s.state;
     return st === 'recording' || !!(s && (s.recording || s.recordState === 'recording'));
   }
-  function slotPlaybackInfo(tid, n, s, beat) {
-    if (!engine) {
-      const L = S.launched && S.launched[tid];
-      if (!L || L.queued || L.scene !== n) return null;
-      const lenB = Math.max(0.25, Number(L.len) || 16);
-      const b = Number.isFinite(Number(beat)) ? Number(beat) : (typeof HX.pos === 'function' ? Number(HX.pos()) || 0 : 0);
-      const elapsedB = Math.max(0, b - (Number(L.startBeat) || 0));
-      const fraction = ((elapsedB % lenB) / lenB + 1) % 1;
-      const playCount = Math.floor(elapsedB / lenB) + 1;
-      const tempo = (S.session && Number(S.session.tempo)) || 120;
-      const lengthSec = (lenB * 60) / tempo;
-      return { fraction, lengthSec, lengthBeats: lenB, remainingSec: Math.max(0, lengthSec * (1 - fraction)), looping: true, playCount };
-    }
-    if (!s || s.empty || !isSlotPlayingState(s.state)) return null;
+  function slotStaticMeta(tid, n, s) {
     const tempo = (S.session && Number(S.session.tempo)) || 120;
     const t = HX.track ? HX.track(tid) : null;
     const reg = s.regionId && t && Array.isArray(t.clips) ? t.clips.find((c) => c && c.id === s.regionId) : null;
@@ -1936,8 +2624,26 @@
     const fa = prop(s, 'followAction', 'follow_action', 'none');
     const ls = prop(s, 'launchStyle', 'launch_style', 'oneshot');
     const looping = s.looping !== undefined ? !!s.looping : (s.loop !== undefined ? !!s.loop : (fa === 'again' || ls === 'repeat' || (fa === 'none' && ls !== 'oneshot')));
+    return { lengthBeats: Math.round(lengthBeats * 100) / 100, lengthSec, looping };
+  }
+  function slotPlaybackInfo(tid, n, s, beat, nowOverride, preMeta) {
+    if (!engine) {
+      const L = S.launched && S.launched[tid];
+      if (!L || L.queued || L.scene !== n) return null;
+      const lenB = Math.max(0.25, Number(L.len) || 16);
+      const b = Number.isFinite(Number(beat)) ? Number(beat) : (typeof HX.pos === 'function' ? Number(HX.pos()) || 0 : 0);
+      const elapsedB = Math.max(0, b - (Number(L.startBeat) || 0));
+      const fraction = ((elapsedB % lenB) / lenB + 1) % 1;
+      const playCount = Math.floor(elapsedB / lenB) + 1;
+      const tempo = (S.session && Number(S.session.tempo)) || 120;
+      const lengthSec = (lenB * 60) / tempo;
+      return { fraction, lengthSec, lengthBeats: lenB, remainingSec: Math.max(0, lengthSec * (1 - fraction)), looping: true, playCount };
+    }
+    if (!s || s.empty || !isSlotPlayingState(s.state)) return null;
+    const meta = preMeta || slotStaticMeta(tid, n, s);
+    const { lengthBeats, lengthSec, looping } = meta;
     const key = tid + ':' + n;
-    const now = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+    const now = nowOverride != null ? nowOverride : (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
     let ps = slotPlayState[key];
     if (!ps) { ps = { startedAt: now, lastFrac: null, count: 1 }; slotPlayState[key] = ps; }
     let fraction = (C() && typeof C().fraction === 'function') ? C().fraction(s) : null;
@@ -1965,7 +2671,7 @@
       playCount = ps.count;
     }
     const remainingSec = Math.max(0, lengthSec * (1 - fraction));
-    return { fraction, lengthSec, lengthBeats: Math.round(lengthBeats * 100) / 100, remainingSec, looping, playCount };
+    return { fraction, lengthSec, lengthBeats, remainingSec, looping, playCount };
   }
   function paintStatusRef(ref, info) {
     if (!ref) return;
@@ -2007,7 +2713,8 @@
   }
 
   /* the stop buttons & Ableton-style Track Status fields under the grid: one per track, and Stop all under the scenes */
-  function stopRow(tracks, row, stopAll, when) {
+  function stopRow(tracks, row, stopAll, when, target) {
+    const out = target || grid;
     tracks.forEach((t, ti) => {
       const isGrp = !!(t.isGroup || (HX.groups && HX.groups.ofBus && HX.groups.ofBus(t)));
       const stopSq = h('b.stop-sq');
@@ -2027,7 +2734,7 @@
       el._launch = stopFn;
       cell(el, null, row, ti, 'Stop the clip of ' + t.name, 'stop:' + t.id);
       statusRefs[t.id] = { cell: el, stopSq, info: infoEl, cnt: cntEl, pie: pieEl, len: lenEl, bar: barEl, barFill, rem: remEl, isGroup: isGrp, _active: false, _mode: '' };
-      grid.append(el);
+      out.append(el);
     });
     const allSq = h('b.stop-sq');
     const allBadge = h('span.tstat-all-cnt');
@@ -2035,7 +2742,7 @@
     all._launch = stopAll;
     cell(all, null, row, tracks.length, 'Stop all clips', 'stop:all');
     statusRefs.__all = { cell: all, stopSq: allSq, badge: allBadge, _cnt: -1 };
-    grid.append(all);
+    out.append(all);
   }
   function cell(el, t, row, col, label, key) {
     el.dataset.key = key || t.id + ':' + row;
@@ -2065,13 +2772,36 @@
   }
   function slotKey(e) {
     const el = e.target;
-    if (!el.classList || !el.classList.contains('cell-k') || e.altKey || e.metaKey || e.ctrlKey) return;
+    if (!el.classList || !el.classList.contains('cell-k') || e.altKey || e.metaKey) return;
     const k = e.key;
+    /* Ctrl+ArrowUp / Ctrl+ArrowDown reorders the focused scene (Live 12 Spec 12.2) */
+    if (e.ctrlKey) {
+      if ((k === 'ArrowUp' || k === 'ArrowDown') && !e.repeat) {
+        const atCtrl = where(el);
+        if (atCtrl) {
+          const rIdx = atCtrl[0];
+          const maxR = engine ? engineRowsCount() : (S.scenes ? S.scenes.length : 0);
+          if (rIdx >= 0 && rIdx < maxR) {
+            const dst = k === 'ArrowUp' ? rIdx - 1 : rIdx + 1;
+            if (dst >= 0 && dst < maxR) {
+              e.preventDefault(); e.stopPropagation();
+              HX.reorderScene(rIdx, dst);
+            }
+          }
+        }
+      }
+      return;
+    }
     /* Space launches only when the user Tabbed into the grid; after a mouse click, Space stays play/pause transport.
-       Arrows, Home/End/PageUp/PageDown, Enter, Delete/Backspace and Escape always work on the focused grid cell. */
+       Arrows, Home/End/PageUp/PageDown, Enter, 0, Delete/Backspace and Escape always work on the focused grid cell. */
     if (k === ' ' && HX.keyboardFocus && !HX.keyboardFocus()) return;
     const at = where(el); if (!at) return;
     let r = at[0], c = at[1];
+    if (k === '0' && !e.repeat) {
+      e.preventDefault(); e.stopPropagation();
+      HX.toggleDeactivateSelectedSlots();
+      return;
+    }
     if (k === 'Escape' && pick) { e.preventDefault(); e.stopPropagation(); setPick(null); HX.toast('Let go of the region'); return; }
     if (k === 'Enter' && pick && el.classList.contains('slot') && engine) {
       e.preventDefault(); e.stopPropagation();
@@ -2195,6 +2925,7 @@
 
   function renderMix(tracks) {
     mix.innerHTML = ''; mixRefs = {};
+    const mfrag = makeBatch(mix);
     tracks.forEach((t) => {
       const r = {};
       const revSend = findSend(t, /reverb|hall|room|plate|verb/i, 0);
@@ -2262,7 +2993,7 @@
         onpointerdown: (e) => { if (!e.target.closest || !e.target.closest('button')) HX.selectPress(e, t.id); },
       }, faderRow);
       r.cell = cellEl;
-      mix.append(cellEl);
+      mfrag.append(cellEl);
       mixRefs[t.id] = r; sync(t);
     });
     const m = S.session.master;
@@ -2273,7 +3004,7 @@
       vol: h('span.val.sg-master-vol'),
     };
     HX.bindDrag(r.vol, () => ({ trackId: m.id, param: 'fader' }), { toPos: HX.dbToPos, fromPos: (p) => Math.round(HX.posToDb(p) * 10) / 10, sens: 0.004, reset: 0, label: (o, v) => 'Master volume ' + HX.fmtDb(v) + ' dB' });
-    mix.append(h('div.cell.master-cell', {
+    mfrag.append(h('div.cell.master-cell', {
       style: { width: SCN + 'px', flexBasis: SCN + 'px' },
       'data-info': 'Master output · double-click to open Master device chain',
       onclick: () => { if (S.session && S.session.master && HX.select) HX.select(S.session.master.id); },
@@ -2288,6 +3019,7 @@
           r.vol,
           h('span.sg-m-sub', null, 'Out 1/2')),
         h('div.sg-fader-stage', null, r.meter, r.fader))));
+    flushBatch(mix, mfrag);
     mixRefs[m.id] = r; sync(m);
     if (scrollBox) mix.scrollLeft = scrollBox.scrollLeft;
     if (root && root._syncMixScrollbar) root._syncMixScrollbar();
@@ -2409,10 +3141,11 @@
       m.el.classList.toggle('sel', S.ui.clipId === 'cue:' + k || selectedSlots.has(k));
       if (playing) {
         liveKeys.add(k);
-        activeSlotMap[m.tid] = { row: m.row, slot: s };
+        const pMeta = slotStaticMeta(m.tid, m.row, s);
+        activeSlotMap[m.tid] = { row: m.row, slot: s, pMeta };
         scenePlayCounts[m.row] = (scenePlayCounts[m.row] || 0) + 1;
-        playingSlotKeys.push({ key: k, tid: m.tid, row: m.row, srcTid: m.tid });
-        const info = slotPlaybackInfo(m.tid, m.row, s);
+        playingSlotKeys.push({ key: k, tid: m.tid, row: m.row, srcTid: m.tid, pMeta });
+        const info = slotPlaybackInfo(m.tid, m.row, s, null, null, pMeta);
         if (info && m.prog) {
           const nw = (info.fraction * 100).toFixed(2) + '%';
           if (m.prog._pw !== nw) { m.prog._pw = nw; m.prog.style.width = nw; }
@@ -2455,9 +3188,11 @@
       m.el.classList.toggle('stopping', anyStop);
       m.el.classList.toggle('sel', selectedSlots.has(k));
       if (anyPlay && firstPlay) {
+        const gMeta = slotStaticMeta(firstPlay.tid, firstPlay.row, firstPlay.slot);
+        firstPlay.pMeta = gMeta;
         if (!groupPlayingSrc[m.tid]) groupPlayingSrc[m.tid] = firstPlay;
-        playingSlotKeys.push({ key: k, tid: m.tid, row: m.row, srcTid: firstPlay.tid });
-        const info = slotPlaybackInfo(firstPlay.tid, firstPlay.row, firstPlay.slot);
+        playingSlotKeys.push({ key: k, tid: m.tid, row: m.row, srcTid: firstPlay.tid, pMeta: gMeta });
+        const info = slotPlaybackInfo(firstPlay.tid, firstPlay.row, firstPlay.slot, null, null, gMeta);
         if (info && m.prog) {
           const nw = (info.fraction * 100).toFixed(2) + '%';
           if (m.prog._pw !== nw) { m.prog._pw = nw; m.prog.style.width = nw; }
@@ -2498,8 +3233,9 @@
       if (ref.isGroup) {
         const gsrc = groupPlayingSrc[tid];
         if (gsrc) {
-          playingStatusTids.push({ tid, srcTid: gsrc.tid, row: gsrc.row });
-          paintStatusRef(ref, slotPlaybackInfo(gsrc.tid, gsrc.row, gsrc.slot));
+          const pMeta = gsrc.pMeta || slotStaticMeta(gsrc.tid, gsrc.row, gsrc.slot);
+          playingStatusTids.push({ tid, srcTid: gsrc.tid, row: gsrc.row, pMeta });
+          paintStatusRef(ref, slotPlaybackInfo(gsrc.tid, gsrc.row, gsrc.slot, null, null, pMeta));
         } else {
           paintStatusRef(ref, null);
         }
@@ -2508,8 +3244,8 @@
         const act = activeSlotMap[tid];
         if (act) {
           totalPlaying += 1;
-          playingStatusTids.push({ tid, srcTid: tid, row: act.row });
-          paintStatusRef(ref, slotPlaybackInfo(tid, act.row, act.slot));
+          playingStatusTids.push({ tid, srcTid: tid, row: act.row, pMeta: act.pMeta });
+          paintStatusRef(ref, slotPlaybackInfo(tid, act.row, act.slot, null, null, act.pMeta));
         } else {
           paintStatusRef(ref, null);
         }
@@ -2543,7 +3279,7 @@
   if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
     document.addEventListener('keydown', (e) => {
       if (!grid || !S.ui || S.ui.view !== 'session') return;
-      if (e.altKey || e.metaKey || e.ctrlKey) return;
+      if (e.altKey || e.metaKey) return;
       if (HX.modalOpen && HX.modalOpen()) return;
       const act = document.activeElement;
       if (act && grid.contains(act)) return; /* handled directly by grid's slotKey */
@@ -2551,7 +3287,8 @@
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (act && act.isContentEditable)) return;
       if (act && act.closest && act.closest('#devices, .cue-props, .modal, .menu-pop, .top-pop')) return;
       const k = e.key;
-      if (k !== 'Enter' && k !== 'ArrowUp' && k !== 'ArrowDown' && k !== 'ArrowLeft' && k !== 'ArrowRight') return;
+      if (e.ctrlKey && k !== 'ArrowUp' && k !== 'ArrowDown') return;
+      if (k !== '0' && k !== 'Enter' && k !== 'ArrowUp' && k !== 'ArrowDown' && k !== 'ArrowLeft' && k !== 'ArrowRight') return;
       const target = (focusKey && navEls[focusKey]) || (cells[0] && cells[0][0]);
       if (!target) return;
       slotKey({
@@ -2619,13 +3356,20 @@
       const mh = cv._mhCached || (cv._mhCached = Math.max(22, Math.round(cv.clientHeight || 64)));
       meterJobs.push({ cv, mw, mh, m: t.mute ? { l: -100, r: -100, pk: -100, pkL: -100, pkR: -100, clip: false } : t.meter });
     }
-    /* O(active) per-frame updates: only update actively playing slots and track status indicators (zero DOM queries or rebuilds) */
+    /* O(active) per-frame updates: compute each active slot's info ONCE per frame and update both .prog and .tstat (zero DOM queries or rebuilds) */
+    const frameNow = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+    const frameInfoCache = {};
     for (let pi = 0; pi < playingSlotKeys.length; pi++) {
       const item = playingSlotKeys[pi];
       const meta = slotMeta[item.key];
       if (!meta || !meta.prog) continue;
-      const s = engine ? C().slot(item.srcTid, item.row) : null;
-      const info = slotPlaybackInfo(item.srcTid, item.row, s, beat);
+      const srcKey = item.srcTid + ':' + item.row;
+      let info = frameInfoCache[srcKey];
+      if (info === undefined) {
+        const s = engine ? C().slot(item.srcTid, item.row) : null;
+        info = slotPlaybackInfo(item.srcTid, item.row, s, beat, frameNow, item.pMeta);
+        frameInfoCache[srcKey] = info;
+      }
       const nextW = info ? (info.fraction * 100).toFixed(2) + '%' : '0';
       if (meta.prog._pw !== nextW) { meta.prog._pw = nextW; meta.prog.style.width = nextW; }
     }
@@ -2633,8 +3377,14 @@
       const item = playingStatusTids[si];
       const ref = statusRefs[item.tid];
       if (!ref) continue;
-      const s = engine ? C().slot(item.srcTid, item.row) : null;
-      paintStatusRef(ref, slotPlaybackInfo(item.srcTid, item.row, s, beat));
+      const srcKey = item.srcTid + ':' + item.row;
+      let info = frameInfoCache[srcKey];
+      if (info === undefined) {
+        const s = engine ? C().slot(item.srcTid, item.row) : null;
+        info = slotPlaybackInfo(item.srcTid, item.row, s, beat, frameNow, item.pMeta);
+        frameInfoCache[srcKey] = info;
+      }
+      paintStatusRef(ref, info);
     }
     for (let i = 0; i < meterJobs.length; i++) {
       const { cv, mw, mh, m } = meterJobs[i];

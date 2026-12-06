@@ -67,11 +67,13 @@ class GlobalLaunchQuantizeTests(unittest.TestCase):
 
 
 class SceneButtonsEngineModeTests(unittest.TestCase):
-    def test_engine_mode_explains_instead_of_silent_return(self):
+    def test_scene_buttons_wire_to_engine_and_demo_helpers(self):
         src = read("clips.js")
         self.assertNotIn("if (!S.scenes || engine) return;", src)
-        self.assertIn("Capture Scene works in Demo mode only for now", src)
-        self.assertIn("+ Scene works in Demo mode only for now", src)
+        self.assertNotIn("Capture Scene works in Demo mode only for now", src)
+        self.assertNotIn("+ Scene works in Demo mode only for now", src)
+        self.assertIn("HX.captureAndInsertScene", src)
+        self.assertIn("HX.insertScene", src)
 
 
 class MidiClockSettingsTests(unittest.TestCase):

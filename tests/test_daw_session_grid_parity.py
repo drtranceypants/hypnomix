@@ -240,7 +240,7 @@ const ctx = {
   window: null,
   HX,
   document,
-  performance: { now: () => 1000 },
+  performance: { now: () => Date.now() },
   setTimeout: () => 1,
   clearTimeout: () => {},
   requestAnimationFrame: () => 0,
@@ -417,6 +417,7 @@ class TestSessionPlaybackVisualsAndTrackStatus(unittest.TestCase):
   };
   const grp = { busId: 'g1', name: 'Guitars', folded: false, members: [{ trackId: 'a1' }] };
   HX.groups = { ofBus: (t) => (t && t.id === 'g1' ? grp : null), ofMember: (t) => (t && t.id === 'a1' ? grp : null), hidden: () => false };
+  ctx.performance.now = () => 1000;
   HX.cues.rows = 4;
   HX.cues.rolling = true;
   HX.cues.at = 1000;
@@ -505,6 +506,204 @@ class TestSessionPlaybackVisualsAndTrackStatus(unittest.TestCase):
         self.assertRegex(css, r"\.stoprow\.queued-stop b\s*\{[^}]*animation:\s*blink")
         self.assertRegex(css, r"\.sg \.col-h\.playing\s*\{")
         self.assertRegex(css, r"\.stoprow \.tstat-pie\s*\{[^}]*conic-gradient")
+
+
+class TestSessionGridEditingAndPerformance(unittest.TestCase):
+    def test_drag_clips_reorder_scenes_insert_capture_context_menu_and_key0_in_engine_mode(self):
+        out = run_node(self, BASE_DOM + r"""
+(async () => {
+  HX.S.ui.view = 'session';
+  HX.S.session = {
+    name: 'Test', tempo: 120, sampleRate: 48000,
+    tracks: [
+      { id: 't1', name: 'Drums', kind: 'audio', color: '#c8b37c', real: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+      { id: 't2', name: 'Bass', kind: 'audio', color: '#7cc8b3', real: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    ],
+    returns: [],
+    master: { id: 'm', name: 'Master', isMaster: true, faderDb: 0, meter: {} },
+  };
+  let openedMenu = null;
+  HX.openContextMenu = (x, y, items, label) => { openedMenu = { items: items.filter((i) => i && i.label).map((i) => i.label), label }; };
+  HX.cues.rows = 8;
+  HX.cues.rolling = true;
+  HX.cues.tracks = {
+    t1: { playingSlot: 0, dataType: 'audio', slots: {
+      0: { slot: 0, empty: false, name: 'Drum A', regionId: 'r1', state: 'running', launchStyle: 'retrigger', quantize: 'bar', followAction: 'again', gainDb: -1 },
+      1: { slot: 1, empty: false, name: 'Drum B', regionId: 'r2', state: 'waiting_to_start', queued: true, launchStyle: 'retrigger', quantize: 'bar', followAction: 'again' },
+    } },
+    t2: { playingSlot: 0, dataType: 'audio', slots: {
+      0: { slot: 0, empty: false, name: 'Bass A', regionId: 'r3', state: 'running', launchStyle: 'retrigger', quantize: 'bar', followAction: 'again' },
+    } },
+  };
+  HX.mountSession();
+
+  /* 1. Scene header bounds (1..99 / 1,2,4,8,16) + rename persistence */
+  const hOk = HX.parseSceneHeader('Fast 999 BPM 99/16');
+  const hBad = HX.parseSceneHeader('Bad 120 BPM 4/32');
+  mcpCalls.length = 0;
+  HX.renameScene(0, 'Chorus 128 BPM 4/4');
+  const renameCalls = mcpCalls.filter((c) => c.name === 'scene/rename');
+
+  /* 2. Drag clip t1:0 -> t2:2 during playback (never stops transport) */
+  const s0 = viewSession.querySelector('[data-key="t1:0"]');
+  const dst = viewSession.querySelector('[data-key="t2:2"]');
+  const dragStore = {};
+  const dt = {
+    types: ['application/x-hx-cue-slot'],
+    setData: (k, v) => { dragStore[k] = v; },
+    getData: (k) => dragStore[k] || '',
+  };
+  mcpCalls.length = 0;
+  s0.dispatch('dragstart', { dataTransfer: dt });
+  dst.dispatch('drop', { dataTransfer: dt, altKey: false });
+  await new Promise((r) => setImmediate(r));
+  const dragCalls = mcpCalls.map((c) => ({ name: c.name, args: c.args }));
+  const stoppedTransport = mcpCalls.some((c) => c.name === 'transport_stop');
+
+  /* 3. Scene right-click menu in engine mode has all required actions */
+  const scn1 = viewSession.querySelector('[data-key="scene:1"]');
+  scn1.dispatch('contextmenu', { clientX: 100, clientY: 100 });
+  const sceneMenuLabels = openedMenu ? openedMenu.items : [];
+
+  /* 4. Cancel queued scene launch on row 1 */
+  mcpCalls.length = 0;
+  await HX.cancelSceneLaunch(1);
+  const cancelCalls = mcpCalls.filter((c) => c.name === 'cue_stop');
+
+  /* 5. Insert Scene below row 0 in engine mode */
+  mcpCalls.length = 0;
+  const rowsBeforeInsert = viewSession.querySelectorAll('.scene').length;
+  await HX.insertScene(0);
+  const rowsAfterInsert = viewSession.querySelectorAll('.scene').length;
+
+  /* 6. Capture and Insert Scene from running clips in engine mode */
+  HX.cues.tracks.t2.playingSlot = 0;
+  HX.cues.tracks.t2.slots[0] = { slot: 0, empty: false, name: 'Bass A', regionId: 'r3', state: 'running', launchStyle: 'retrigger', quantize: 'bar', followAction: 'again' };
+  mcpCalls.length = 0;
+  const capOk = await HX.captureAndInsertScene();
+  const capSetClips = mcpCalls.filter((c) => c.name === 'cue_set_clip');
+  const capLaunch = mcpCalls.filter((c) => c.name === 'scene_launch');
+
+  /* 7. Drag scene 0 -> 1 to reorder */
+  const scn0 = viewSession.querySelector('[data-key="scene:0"]');
+  const scnTarget = viewSession.querySelector('[data-key="scene:1"]');
+  const sdt = {
+    types: ['application/x-hx-scene'],
+    _d: {},
+    setData(k, v) { this._d[k] = v; },
+    getData(k) { return this._d[k] || ''; },
+  };
+  mcpCalls.length = 0;
+  scn0.dispatch('dragstart', { dataTransfer: sdt });
+  scnTarget.dispatch('drop', { dataTransfer: sdt });
+  await new Promise((r) => setImmediate(r));
+  const reorderRenames = mcpCalls.filter((c) => c.name === 'scene/rename').length;
+
+  /* 8. Key 0 deactivates selected clip slot */
+  HX.cues.tracks.t2.slots[0] = { slot: 0, empty: false, name: 'Bass A', regionId: 'r3', state: 'running' };
+  HX.emit('cues-structure');
+  const clipEl = viewSession.querySelector('[data-key="t2:0"]');
+  clipEl.querySelector('.slot-name').click();
+  mcpCalls.length = 0;
+  clipEl.dispatch('keydown', { key: '0' });
+  await new Promise((r) => setImmediate(r));
+  const deactClass = viewSession.querySelector('[data-key="t2:0"]').classList.contains('deactivated');
+  const deactProps = mcpCalls.filter((c) => c.name === 'cue_set_props' && c.args.cue_isolated === true);
+  const deactStop = mcpCalls.filter((c) => c.name === 'cue_stop' && c.args.track_id === 't2');
+
+  console.log(JSON.stringify({
+    hOk, hBad, renameCalls,
+    s0Draggable: s0.draggable,
+    scnDraggable: scn0.draggable,
+    dragCalls, stoppedTransport,
+    sceneMenuLabels,
+    cancelCount: cancelCalls.length,
+    rowsBeforeInsert, rowsAfterInsert,
+    capOk, capSetClipsCount: capSetClips.length, capLaunchCount: capLaunch.length,
+    reorderRenames,
+    deactClass, deactPropsCount: deactProps.length, deactStopCount: deactStop.length,
+  }));
+})();
+""")
+        self.assertEqual(out["hOk"], {"bpm": 999, "meter": "99/16", "num": 99, "den": 16})
+        self.assertIsNone(out["hBad"]["meter"], "Denominator 32 must be rejected")
+        self.assertEqual(out["renameCalls"], [{"name": "scene/rename", "args": {"index": 0, "name": "Chorus 128 BPM 4/4"}}])
+        self.assertTrue(out["s0Draggable"], "Filled clip slot must be draggable")
+        self.assertTrue(out["scnDraggable"], "Scene row must be draggable")
+        self.assertFalse(out["stoppedTransport"], "Dragging clips during playback must NOT stop transport")
+        self.assertTrue(any(c["name"] == "cue_set_clip" and c["args"].get("track_id") == "t2" and c["args"].get("slot") == 2 for c in out["dragCalls"]))
+        self.assertTrue(any(c["name"] == "cue_set_clip" and c["args"].get("track_id") == "t1" and c["args"].get("slot") == 0 and c["args"].get("clear") is True for c in out["dragCalls"]))
+        for req in ("Launch Scene", "Cancel Scene Launch", "Rename Scene…", "Insert Scene", "Capture and Insert Scene", "Duplicate Scene", "Delete Scene"):
+            self.assertIn(req, out["sceneMenuLabels"])
+        self.assertGreaterEqual(out["cancelCount"], 1)
+        self.assertEqual(out["rowsAfterInsert"], out["rowsBeforeInsert"] + 1)
+        self.assertTrue(out["capOk"])
+        self.assertGreaterEqual(out["capSetClipsCount"], 1)
+        self.assertGreaterEqual(out["capLaunchCount"], 1)
+        self.assertGreaterEqual(out["reorderRenames"], 1)
+        self.assertTrue(out["deactClass"])
+        self.assertGreaterEqual(out["deactPropsCount"], 1)
+        self.assertGreaterEqual(out["deactStopCount"], 1)
+
+    def test_50_tracks_x_16_scenes_render_and_zero_per_frame_dom_rebuilds(self):
+        out = run_node(self, BASE_DOM + r"""
+(async () => {
+  const N_TRACKS = 50, N_SCENES = 16;
+  const tracks = [];
+  const cueTracks = {};
+  for (let ti = 0; ti < N_TRACKS; ti++) {
+    const id = 't' + ti;
+    tracks.push({ id, name: 'Track ' + (ti + 1), kind: ti % 5 === 0 ? 'midi' : 'audio', color: '#6b9', real: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} });
+    const slots = {};
+    for (let si = 0; si < N_SCENES; si++) {
+      slots[si] = {
+        slot: si, empty: false, name: 'Clip ' + (ti + 1) + '-' + (si + 1), regionId: 'r_' + ti + '_' + si,
+        state: si === 0 ? 'running' : 'stopped',
+        positionFraction: si === 0 ? 0.2 : 0,
+        lengthSeconds: 8, beats: 16, launchStyle: 'retrigger', quantize: 'bar', followAction: 'again',
+      };
+    }
+    cueTracks[id] = { playingSlot: 0, dataType: ti % 5 === 0 ? 'midi' : 'audio', slots };
+  }
+  HX.S.ui.view = 'session';
+  HX.S.session = { name: 'Bench50x16', tempo: 120, sampleRate: 48000, tracks, returns: [], master: { id: 'm', name: 'Master', isMaster: true, faderDb: 0, meter: {} } };
+  HX.cues.rows = N_SCENES;
+  HX.cues.rolling = true;
+  HX.cues.at = Date.now();
+  HX.cues.tracks = cueTracks;
+
+  let created = 0;
+  const origCreate = document.createElement;
+  document.createElement = (tag) => { created += 1; return origCreate(tag); };
+
+  const t0 = performance.now();
+  HX.mountSession();
+  const renderMs = performance.now() - t0;
+  const nodesOnMount = created;
+  const slotCount = viewSession.querySelectorAll('.slot').length;
+
+  /* 60 animation frames: must create ZERO DOM elements and stay fast */
+  created = 0;
+  const tf0 = performance.now();
+  for (let f = 0; f < 60; f++) HX.tickFrame(f * 0.25);
+  const sixtyFramesMs = performance.now() - tf0;
+  const nodesDuring60Frames = created;
+
+  console.log(JSON.stringify({
+    slotCount,
+    nodesOnMount,
+    renderMs: +renderMs.toFixed(2),
+    sixtyFramesMs: +sixtyFramesMs.toFixed(2),
+    perFrameMs: +(sixtyFramesMs / 60).toFixed(3),
+    nodesDuring60Frames,
+  }));
+})();
+""")
+        self.assertEqual(out["slotCount"], 800, "50 tracks x 16 scenes = 800 slots")
+        self.assertEqual(out["nodesDuring60Frames"], 0, "onFrame must NEVER create DOM nodes")
+        self.assertLess(out["renderMs"], 250.0, f"50x16 render took {out['renderMs']} ms")
+        self.assertLess(out["sixtyFramesMs"], 150.0, f"60 frames took {out['sixtyFramesMs']} ms")
+        print(f"\n[BENCH 50x16] renderMs={out['renderMs']}ms, 60framesMs={out['sixtyFramesMs']}ms (perFrame={out['perFrameMs']}ms), nodesDuring60Frames={out['nodesDuring60Frames']}")
 
 
 if __name__ == "__main__":
