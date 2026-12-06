@@ -44,6 +44,13 @@
   HX.bumpGridEditGen = () => ++gridEditGen;
   HX.getGridEditGen = () => gridEditGen;
   HX.gridEditActive = () => ({ gen: gridEditGen, inFlight: gridEditInFlight });
+  HX.gridEditIdle = async () => {
+    while (true) {
+      const q = cueEditQueue;
+      await q.catch(() => {});
+      if (q === cueEditQueue && gridEditInFlight === 0) break;
+    }
+  };
   function makeEditTimedOutError() {
     const e = new Error('Cue edit timed out');
     e._hxEditTimedOut = true;

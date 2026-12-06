@@ -5892,6 +5892,170 @@ class TestRound10Fixes(unittest.TestCase):
         self.assertEqual(out["regionsSrcMismatch"], ["ga", "gb", "gc", "gd"])
         self.assertIn("That slot changed in another window", out["toastsB3"])
 
+    def test_r9_2_undo_and_redo_during_in_flight_edit_wait_before_popping(self):
+        out = _run_node(
+            f"""
+            const listeners = {{}};
+            const toasts = [];
+            const mkEl = (tag, cls) => {{
+              const set = new Set((cls || '').split(/\\s+/).filter(Boolean));
+              const ds = {{}}, kids = [];
+              const el = {{
+                tagName: String(tag || 'div').toUpperCase(), dataset: ds, children: kids, kids,
+                style: {{ setProperty: () => {{}}, removeProperty: () => {{}} }}, tabIndex: -1,
+                classList: {{
+                  add: (...cs) => cs.forEach((c) => set.add(c)),
+                  remove: (...cs) => cs.forEach((c) => set.delete(c)),
+                  toggle: (c, f) => (f === undefined ? (set.has(c) ? (set.delete(c), false) : (set.add(c), true)) : (f ? (set.add(c), true) : (set.delete(c), false))),
+                  contains: (c) => set.has(c),
+                }},
+                setAttribute: (k, v) => {{ if (k.startsWith('data-')) ds[k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase())] = String(v); }},
+                getAttribute: () => null,
+                append: (...ns) => ns.forEach((n) => {{ if (n && typeof n === 'object') {{ n.parentNode = el; kids.push(n); }} }}),
+                appendChild: (n) => {{ if (n && typeof n === 'object') {{ n.parentNode = el; kids.push(n); }} return n; }},
+                replaceChildren: (...ns) => {{ kids.length = 0; el.append(...ns); }},
+                addEventListener: () => {{}}, removeEventListener: () => {{}},
+                querySelector: () => null, querySelectorAll: () => [],
+                closest: () => null, contains: () => false, focus: () => {{}},
+              }};
+              return el;
+            }};
+            const viewEl = mkEl('div', ''), gridEl = mkEl('div', 'sg'), stripEl = mkEl('div', ''), qbarWrap = mkEl('div', '');
+            viewEl.append(gridEl, stripEl, qbarWrap);
+            const h = (tagSpec, attrs, ...children) => {{
+              const parts = String(tagSpec || 'div').split('.');
+              const el = mkEl(parts[0] || 'div', parts.slice(1).join(' '));
+              const flat = (arr) => arr.forEach((c) => (Array.isArray(c) ? flat(c) : (c && typeof c === 'object' && el.appendChild(c))));
+              flat(children);
+              return el;
+            }};
+            const engineSlots = {{
+              0: {{ slot: 0, empty: false, name: 'Guitar A', regionId: 'ga', beats: 4, quantize: 'bar', launchStyle: 'retrigger', state: 'stopped' }},
+              1: {{ slot: 1, empty: false, name: 'Guitar B', regionId: 'gb', beats: 4, quantize: 'bar', launchStyle: 'retrigger', state: 'stopped' }},
+              2: {{ slot: 2, empty: false, name: 'Guitar C', regionId: 'gc', beats: 4, quantize: 'bar', launchStyle: 'retrigger', state: 'stopped' }},
+              3: {{ slot: 3, empty: false, name: 'Guitar D', regionId: 'gd', beats: 4, quantize: 'bar', launchStyle: 'retrigger', state: 'stopped' }},
+            }};
+            const uiSlots = JSON.parse(JSON.stringify(engineSlots));
+            let slowDelayMs = 0;
+            const window = {{
+              addEventListener: () => {{}}, removeEventListener: () => {{}},
+              HX: {{
+                h, T: {{ playing: false }}, pos: () => 0,
+                $: (sel) => (sel === '#viewSession' ? viewEl : sel === '#sesGrid' ? gridEl : sel === '#sesStrip' ? stripEl : sel === '#sesBar' ? qbarWrap : null),
+                prefs: {{ get: (_, d) => d, set: () => {{}} }},
+                cues: {{
+                  available: () => true, rolling: false, rows: 8, sr: 48000, sample: 0,
+                  columns: () => window.HX.S.session.tracks,
+                  tracks: {{ '23271': {{ trackId: '23271', name: 'Guitar', dataType: 'audio', playingSlot: -1, slots: uiSlots }} }},
+                  slot: (tid, n) => (tid === '23271' ? uiSlots[n] || null : null),
+                  apply: (r) => {{
+                    const tr = r && r.tracks && r.tracks[0];
+                    if (!tr) return;
+                    for (const k of Object.keys(uiSlots)) delete uiSlots[k];
+                    (tr.slots || []).forEach((s) => {{ if (!s.empty) uiSlots[s.slot] = Object.assign({{}}, s); }});
+                  }},
+                  kick: () => {{}},
+                }},
+                cueSetClip: async (tid, n, src) => {{
+                  if (slowDelayMs > 0) await new Promise((r) => setTimeout(r, slowDelayMs));
+                  if (src && src.clear) {{ delete engineSlots[n]; return {{ ok: true }}; }}
+                  engineSlots[n] = {{ slot: n, empty: false, name: (src.props && src.props.name) || 'Guitar A', regionId: src.regionId || 'ga', beats: 4, quantize: 'bar', launchStyle: 'retrigger', state: 'stopped' }};
+                  return {{ ok: true }};
+                }},
+                mcp: {{
+                  connected: true,
+                  has: (t) => ['cue_list', 'cue_set_props', 'cue_launch', 'cue_stop'].includes(t),
+                  call: async (name) => {{
+                    if (name === 'cue_list') {{
+                      return {{
+                        rolling: false, sample: 0, sampleRate: 48000, scenes: 8,
+                        tracks: [{{ trackId: '23271', name: 'Guitar', dataType: 'audio', playingSlot: -1, slots: Object.values(engineSlots).map((s) => Object.assign({{}}, s)) }}],
+                      }};
+                    }}
+                    return {{ ok: true }};
+                  }},
+                }},
+                backToArrangement: async () => ({{ ok: true }}),
+                select: () => {{}}, launch: () => {{}}, launchScene: () => {{}}, stopTrackClip: () => {{}},
+                on: (ev, fn) => {{ (listeners[ev] = listeners[ev] || []).push(fn); }},
+                emit: (ev, p) => {{ (listeners[ev] || []).forEach((fn) => fn(p)); }},
+                onFrame: () => {{}}, bindDrag: () => {{}}, dragY: () => {{}}, meterDb: () => -60,
+                isTrackSelected: () => false,
+                fmtDb: () => '0.0', fmtPan: () => 'C', dbToY: () => 0.5, yToDb: () => 0, markHeld: () => {{}},
+                toast: (msg) => {{ toasts.push(String(msg)); }}, info: () => {{}}, log: () => {{}},
+              }},
+              localStorage: {{ getItem: () => null, setItem: () => {{}} }},
+            }};
+            global.window = window; global.localStorage = window.localStorage;
+            global.document = {{
+              head: {{ appendChild: () => {{}} }},
+              body: mkEl('body', ''), documentElement: mkEl('html', ''),
+              getElementById: (id) => (id === 'viewSession' ? viewEl : id === 'sesGrid' ? gridEl : null),
+              querySelector: () => null, querySelectorAll: () => [],
+              createElement: (tag) => mkEl(tag, ''), addEventListener: () => {{}},
+            }};
+            require({json.dumps(str(JS / "store.js"))});
+            window.HX.S.session = {{
+              id: 'r9-2-s', name: 'r9-2-s', tempo: 120, meter: [4, 4], sampleRate: 48000,
+              master: {{ id: 'master', name: 'Master', color: '#e0895d', vol: 0, pan: 0 }},
+              tracks: [{{ id: '23271', name: 'Guitar', kind: 'audio', color: '#e0895d', vol: 0, pan: 0, clips: [] }}],
+              returns: [],
+            }};
+            window.HX.S.ui.view = 'session';
+            {REQUIRE_LAUNCH_ALL}
+            require({json.dumps(str(JS / "clips.js"))});
+            window.HX.mountSession();
+            (async () => {{
+              /* 1) Edit 1 lands cleanly on S.history */
+              await window.HX.insertScene(3);
+              /* 2) Start slow Edit 2 (Copy 0 -> 6, 120 ms RPC) */
+              slowDelayMs = 120;
+              const edit2P = window.HX.moveOrCopySlot('23271', 0, '23271', 6, true);
+              await new Promise((r) => setTimeout(r, 30));
+              const inFlightWhenUndoPressed = window.HX.gridEditActive().inFlight;
+              /* 3) Press Undo mid-flight: MUST wait for Edit 2 to finish, then undo Edit 2 (NOT Edit 1!) */
+              const undoP = window.HX.undo();
+              await Promise.all([edit2P, undoP]);
+              const afterMidFlightUndo = {{
+                engRows: Object.keys(engineSlots).map(Number).sort((a, b) => a - b),
+                uiRows: Object.keys(uiSlots).map(Number).sort((a, b) => a - b),
+                historyLabels: window.HX.S.history.map((e) => e.label),
+                futureLabels: window.HX.S.future.map((e) => e.label),
+              }};
+
+              /* 4) Now trigger slow Edit 3 (Copy 0 -> 5), press Redo mid-flight:
+                    Edit 3 clears S.future, so Redo after Edit 3 lands must see empty S.future and NOT replay stale Edit 2 */
+              const edit3P = window.HX.moveOrCopySlot('23271', 0, '23271', 5, true);
+              await new Promise((r) => setTimeout(r, 30));
+              const redoP = window.HX.redo();
+              await Promise.all([edit3P, redoP]);
+              const afterMidFlightRedo = {{
+                engRows: Object.keys(engineSlots).map(Number).sort((a, b) => a - b),
+                uiRows: Object.keys(uiSlots).map(Number).sort((a, b) => a - b),
+                historyLabels: window.HX.S.history.map((e) => e.label),
+                futureLabels: window.HX.S.future.map((e) => e.label),
+              }};
+
+              console.log(JSON.stringify({{
+                hasGridEditIdle: typeof window.HX.gridEditIdle === 'function',
+                inFlightWhenUndoPressed,
+                afterMidFlightUndo,
+                afterMidFlightRedo,
+              }}));
+            }})();
+            """
+        )
+        self.assertTrue(out["hasGridEditIdle"])
+        self.assertGreater(out["inFlightWhenUndoPressed"], 0)
+        self.assertEqual(out["afterMidFlightUndo"]["engRows"], [0, 1, 2, 3])
+        self.assertEqual(out["afterMidFlightUndo"]["uiRows"], [0, 1, 2, 3])
+        self.assertEqual(out["afterMidFlightUndo"]["historyLabels"], ["Insert Scene 5"])
+        self.assertEqual(out["afterMidFlightUndo"]["futureLabels"], ["Copy Guitar A to slot 7"])
+        self.assertEqual(out["afterMidFlightRedo"]["engRows"], [0, 1, 2, 3, 5])
+        self.assertEqual(out["afterMidFlightRedo"]["uiRows"], [0, 1, 2, 3, 5])
+        self.assertEqual(out["afterMidFlightRedo"]["historyLabels"], ["Insert Scene 5", "Copy Guitar A to slot 6"])
+        self.assertEqual(out["afterMidFlightRedo"]["futureLabels"], [])
+
 
 if __name__ == "__main__":
     unittest.main()
