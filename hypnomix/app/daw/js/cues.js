@@ -92,20 +92,13 @@
     if (!C.available()) return mock.stopTrackClip(trackId);
     return call('cue_stop', { track_id: trackId }, 'Stop');
   };
-  HX.stopAllClips = async function () {
-    if (!C.available()) return Object.keys(S.launched).forEach(mock.stopTrackClip);
-    const res = await call('cue_stop', { now: true }, 'Stop all');
-    const extras = [];
-    for (const tid of Object.keys(C.tracks || {})) {
-      const tr = C.tracks[tid];
-      if (!tr) continue;
-      const active = tr.playingSlot >= 0 || Object.values(tr.slots || {}).some((s) => s && s.state && s.state !== 'stopped');
-      if (active) extras.push(HX.mcp.call('cue_stop', { track_id: tid, now: true }).catch(() => {}));
+  HX.stopAllClips = async function (opts) {
+    const now = !!(opts && opts.now);
+    if (!C.available()) {
+      Object.keys(S.launched).forEach(mock.stopTrackClip);
+      return;
     }
-    if (extras.length) await Promise.all(extras);
-    if ((C.rolling || (HX.T && HX.T.playing)) && HX.mcp.has && HX.mcp.has('transport_stop')) {
-      try { await HX.mcp.call('transport_stop', {}); } catch (_) {}
-    }
+    const res = await call('cue_stop', { now }, 'Stop all');
     C.kick();
     return res;
   };
