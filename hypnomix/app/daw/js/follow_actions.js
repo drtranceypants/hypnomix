@@ -205,6 +205,8 @@
   };
   L._onSlotsMoved = (moves, copy, snap) => applySlotMoves(moves, !!copy, snap);
   L._getUnsuppressedSlotFollow = (tid, slot) => { const s = sceneOverriddenClipFollows[I.slotKey(tid, slot)]; return s ? Object.assign({}, s) : null; };
+  let sceneOpBusyFlag = false;
+  L._setSceneOpBusy = (b) => { sceneOpBusyFlag = !!b; };
   function remapSceneRows(mapRow, copyFromTo) {
     if (typeof mapRow !== 'function') return;
     if (S.session && S.session.sceneFollowActions) {
@@ -220,13 +222,24 @@
       if (copyFromTo && nextSf[copyFromTo.from]) nextSf[copyFromTo.to] = Object.assign({}, nextSf[copyFromTo.from]);
       S.session.sceneFollowActions = nextSf;
     }
-    if (activeSceneFollow) {
-      const nr = mapRow(activeSceneFollow.sceneIdx);
-      if (!Number.isInteger(nr) || nr < 0) cancelActiveSceneFollow(); else activeSceneFollow.sceneIdx = nr;
-    }
+    /* Remap & prune per-slot maps BEFORE cancelling a deleted activeSceneFollow so deleted rows are never restored onto shifted clips (R5-2) */
     if (typeof I.remapSlotKeyMap === 'function') [sceneOverriddenClipFollows, suspendedEngineFollows, userSlotFollows, rememberedClipFollow].forEach((m) => I.remapSlotKeyMap(m, mapRow, copyFromTo));
     if (typeof I.remapQuantMaps === 'function') I.remapQuantMaps(mapRow, copyFromTo);
     if (typeof I.remapModeMaps === 'function') I.remapModeMaps(mapRow, copyFromTo);
+    if (activeSceneFollow) {
+      const nr = mapRow(activeSceneFollow.sceneIdx);
+      if (!Number.isInteger(nr) || nr < 0) cancelActiveSceneFollow();
+      else {
+        activeSceneFollow.sceneIdx = nr;
+        if (S.session && S.session.sceneFollowActions && S.session.sceneFollowActions[nr]) activeSceneFollow.cfg = L.getSceneFollowConfig(nr);
+        else if (activeSceneFollow.cfg) {
+          const c = Object.assign({}, activeSceneFollow.cfg);
+          if (Array.isArray(c.jumpTargetsA)) c.jumpTargetsA = c.jumpTargetsA.map(mapRow).filter((x) => Number.isInteger(x) && x >= 0);
+          if (Array.isArray(c.jumpTargetsB)) c.jumpTargetsB = c.jumpTargetsB.map(mapRow).filter((x) => Number.isInteger(x) && x >= 0);
+          activeSceneFollow.cfg = c;
+        }
+      }
+    }
     persistFollowState();
     if (typeof L.syncSlotDecorations === 'function') L.syncSlotDecorations();
     if (HX.emit) HX.emit('scene-follow', { remapped: true });
@@ -391,7 +404,7 @@
   };
 
   L.tickSceneFollow = function (beat) {
-    if (!activeSceneFollow || !I.state.globalFollowEnabled) return null;
+    if (sceneOpBusyFlag || !activeSceneFollow || !I.state.globalFollowEnabled) return null;
     if (HX.T && !HX.T.playing) return null;
     if (typeof beat !== 'number' || !Number.isFinite(beat)) return null;
 
@@ -530,24 +543,17 @@
     if (!tgt || typeof tgt.closest !== 'function') return;
     if (tgt.closest('#btnGlobalFollow')) {
       if ((HX.midiMap && HX.midiMap.isMapMode && HX.midiMap.isMapMode()) || (HX.keyMap && HX.keyMap.isMode && HX.keyMap.isMode())) return;
-      if (typeof e.preventDefault === 'function') e.preventDefault();
-      if (typeof e.stopPropagation === 'function') e.stopPropagation();
-      if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+      if (e.preventDefault) e.preventDefault(); if (e.stopPropagation) e.stopPropagation(); if (e.stopImmediatePropagation) e.stopImmediatePropagation();
       L.toggleGlobalFollowEnabled(); return;
     }
     if (typeof document !== 'undefined' && document && document.getElementById && document.getElementById('hxSceneFollowPopover') && !tgt.closest('#hxSceneFollowPopover, .scene-fa-btn') && typeof L.closeSceneFollowPopover === 'function') L.closeSceneFollowPopover();
   }
-
-  /* Demo mode Follow Action runner (SVA-01: runs live on HX.onFrame, respecting empty-slot Follow Action groups) */
   L.tickDemoFollowActions = function (beat, rng) {
-    if (!I.state.globalFollowEnabled || !S.launched || (HX.T && !HX.T.playing)) return [];
-    if (HX.cues && typeof HX.cues.available === 'function' && HX.cues.available()) return [];
-    if (typeof beat !== 'number' || !Number.isFinite(beat)) return [];
+    if (!I.state.globalFollowEnabled || !S.launched || (HX.T && !HX.T.playing) || (HX.cues && HX.cues.available && HX.cues.available()) || typeof beat !== 'number' || !Number.isFinite(beat)) return [];
     const bpb = beatsPerBar(), fired = [];
     for (const tid of Object.keys(S.launched)) {
       const entry = S.launched[tid];
-      if (!entry || entry.queued || entry._followDone) continue;
-      if (activeSceneFollow && activeSceneFollow.sceneIdx === entry.scene) continue;
+      if (!entry || entry.queued || entry._followDone || (activeSceneFollow && activeSceneFollow.sceneIdx === entry.scene)) continue;
       const dc = I.findDemoClip(tid, entry.scene) || (entry.clipId && HX.findClip && HX.findClip(entry.clipId) && HX.findClip(entry.clipId).clip);
       if (!dc) continue;
       const cfg = L.getClipConfig(dc);
@@ -556,10 +562,8 @@
       if (beat < dueBeat - 1e-6) continue;
       const res = L.resolveFollowAction(entry.scene, I.getTrackSlotOccupancy(tid), cfg, rng);
       if (res.action === 'stop') { if (typeof HX.stopTrackClip === 'function') HX.stopTrackClip(tid); }
-      else if (res.targetSlot != null && typeof HX.launch === 'function') {
-        HX.launch(tid, res.targetSlot);
-        if (S.launched[tid]) { S.launched[tid].queued = false; S.launched[tid].startBeat = dueBeat; }
-      } else { entry._followDone = true; }
+      else if (res.targetSlot != null && typeof HX.launch === 'function') { HX.launch(tid, res.targetSlot); if (S.launched[tid]) { S.launched[tid].queued = false; S.launched[tid].startBeat = dueBeat; } }
+      else entry._followDone = true;
       fired.push({ trackId: tid, from: entry.scene, result: res, dueBeat });
     }
     return fired;

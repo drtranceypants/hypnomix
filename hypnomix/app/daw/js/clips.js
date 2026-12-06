@@ -1181,6 +1181,7 @@
         return false;
       }
       sceneOpBusy = true;
+      if (HX.launch && typeof HX.launch._setSceneOpBusy === 'function') HX.launch._setSceneOpBusy(true);
       try {
         const beforeSnap = captureEngineGridSnapshot();
         const nextRows = Math.min(16, Math.max(curRows + (ins <= lastFilled || curRows < 16 ? 1 : 0), ins + 1));
@@ -1202,6 +1203,7 @@
         return true;
       } finally {
         sceneOpBusy = false;
+        if (HX.launch && typeof HX.launch._setSceneOpBusy === 'function') HX.launch._setSceneOpBusy(false);
       }
     });
   };
@@ -1265,6 +1267,7 @@
         return false;
       }
       sceneOpBusy = true;
+      if (HX.launch && typeof HX.launch._setSceneOpBusy === 'function') HX.launch._setSceneOpBusy(true);
       try {
         const beforeSnap = captureEngineGridSnapshot();
         const nextRows = Math.min(16, Math.max(curRows, ins + 1, lastFilled + (ins <= lastFilled ? 2 : 1)));
@@ -1293,6 +1296,7 @@
         return true;
       } finally {
         sceneOpBusy = false;
+        if (HX.launch && typeof HX.launch._setSceneOpBusy === 'function') HX.launch._setSceneOpBusy(false);
       }
     });
   };
@@ -1336,6 +1340,7 @@
         return false;
       }
       sceneOpBusy = true;
+      if (HX.launch && typeof HX.launch._setSceneOpBusy === 'function') HX.launch._setSceneOpBusy(true);
       try {
         const beforeSnap = captureEngineGridSnapshot();
         const trks = (C() && C().tracks) || {};
@@ -1379,6 +1384,7 @@
         return true;
       } finally {
         sceneOpBusy = false;
+        if (HX.launch && typeof HX.launch._setSceneOpBusy === 'function') HX.launch._setSceneOpBusy(false);
       }
     });
   };
@@ -1413,6 +1419,7 @@
       const lastFilled = engineLastFilledRow();
       const hi = Math.max(idx, lastFilled);
       sceneOpBusy = true;
+      if (HX.launch && typeof HX.launch._setSceneOpBusy === 'function') HX.launch._setSceneOpBusy(true);
       try {
         const beforeSnap = captureEngineGridSnapshot();
         const trks = (C() && C().tracks) || {};
@@ -1476,6 +1483,7 @@
         return true;
       } finally {
         sceneOpBusy = false;
+        if (HX.launch && typeof HX.launch._setSceneOpBusy === 'function') HX.launch._setSceneOpBusy(false);
       }
     });
   };
@@ -1511,6 +1519,7 @@
     if (HX.editBlocked && HX.editBlocked()) { HX.toast && HX.toast(HX.editBlocked(), 3600); return false; }
     return enqueueCueEdit(async () => {
       sceneOpBusy = true;
+      if (HX.launch && typeof HX.launch._setSceneOpBusy === 'function') HX.launch._setSceneOpBusy(true);
       try {
         const beforeSnap = captureEngineGridSnapshot();
         const lo = Math.min(f, t), hi = Math.max(f, t);
@@ -1577,6 +1586,7 @@
         return true;
       } finally {
         sceneOpBusy = false;
+        if (HX.launch && typeof HX.launch._setSceneOpBusy === 'function') HX.launch._setSceneOpBusy(false);
       }
     });
   };

@@ -2958,6 +2958,157 @@ class TestRound6Fixes(unittest.TestCase):
         self.assertEqual(out["slotState"], "stopped")
         self.assertEqual(out["addedRegionCount"], 1)
 
+    def test_r5_2_delete_active_and_above_scene_follow_preserves_shifted_follow_and_remaps_live_cfg(self):
+        out = _run_node(
+            f"""
+            const listeners = {{}}, mcpCalls = [], launchedScenes = [];
+            const mkEl = (tag, cls) => {{
+              const set = new Set((cls || '').split(/\\s+/).filter(Boolean));
+              const ds = {{}}, kids = [];
+              const el = {{
+                tagName: String(tag || 'div').toUpperCase(),
+                dataset: ds, children: kids, kids,
+                style: {{ setProperty: () => {{}}, removeProperty: () => {{}} }},
+                tabIndex: -1,
+                classList: {{
+                  add: (...cs) => cs.forEach((c) => set.add(c)),
+                  remove: (...cs) => cs.forEach((c) => set.delete(c)),
+                  toggle: (c, f) => (f === undefined ? (set.has(c) ? (set.delete(c), false) : (set.add(c), true)) : (f ? (set.add(c), true) : (set.delete(c), false))),
+                  contains: (c) => set.has(c),
+                }},
+                setAttribute: (k, v) => {{ if (k.startsWith('data-')) ds[k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase())] = String(v); }},
+                getAttribute: () => null,
+                append: (...ns) => ns.forEach((n) => {{ if (n && typeof n === 'object') {{ n.parentNode = el; kids.push(n); }} }}),
+                appendChild: (n) => {{ if (n && typeof n === 'object') {{ n.parentNode = el; kids.push(n); }} return n; }},
+                replaceChildren: (...ns) => {{ kids.length = 0; el.append(...ns); }},
+                addEventListener: () => {{}}, removeEventListener: () => {{}},
+                querySelector: () => null, querySelectorAll: () => [],
+                closest: () => null, contains: () => false, focus: () => {{}},
+              }};
+              return el;
+            }};
+            const viewEl = mkEl('div', ''), gridEl = mkEl('div', 'sg'), stripEl = mkEl('div', ''), qbarWrap = mkEl('div', '');
+            viewEl.append(gridEl, stripEl, qbarWrap);
+            const slots = {{
+              0: {{ slot: 0, empty: false, name: 'S0', regionId: 'r0', beats: 4, followAction: 'again', followAction2: 'none', state: 'stopped' }},
+              1: {{ slot: 1, empty: false, name: 'S1', regionId: 'r1', beats: 4, followAction: 'none', followAction2: 'none', state: 'stopped' }},
+              2: {{ slot: 2, empty: false, name: 'S2', regionId: 'r2', beats: 4, followAction: 'none', followAction2: 'none', state: 'stopped' }},
+              3: {{ slot: 3, empty: false, name: 'S3', regionId: 'r3', beats: 4, followAction: 'none', followAction2: 'none', state: 'stopped' }},
+            }};
+            const S = {{
+              session: {{
+                id: 'r5-2-s', tempo: 120, meter: [4, 4],
+                master: {{ id: 'master', name: 'Master', color: '#e0895d', vol: 0, pan: 0 }},
+                tracks: [{{ id: '312', name: 'Drums', kind: 'audio', color: '#e0895d', vol: 0, pan: 0, clips: [] }}],
+              }},
+              scenes: [], launched: {{}}, history: [], future: [],
+              ui: {{ view: 'session', selectedTrackId: '312', clipId: null }},
+            }};
+            const h = (tagSpec, attrs, ...children) => {{
+              const parts = String(tagSpec || 'div').split('.');
+              const el = mkEl(parts[0] || 'div', parts.slice(1).join(' '));
+              const flat = (arr) => arr.forEach((c) => (Array.isArray(c) ? flat(c) : (c && typeof c === 'object' && el.appendChild(c))));
+              flat(children);
+              return el;
+            }};
+            const window = {{
+              addEventListener: () => {{}}, removeEventListener: () => {{}},
+              HX: {{
+                S, h, T: {{ playing: true }}, pos: () => 0,
+                $: (sel) => (sel === '#viewSession' ? viewEl : sel === '#sesGrid' ? gridEl : sel === '#sesStrip' ? stripEl : sel === '#sesBar' ? qbarWrap : null),
+                prefs: {{ get: (_, d) => d, set: () => {{}} }},
+                cues: {{
+                  available: () => true, rolling: true, rows: 8,
+                  columns: () => S.session.tracks,
+                  tracks: {{ '312': {{ trackId: '312', playingSlot: -1, slots }} }},
+                  slot: (tid, n) => (tid === '312' ? slots[n] || null : null),
+                  kick: () => {{}},
+                }},
+                cueSetClip: async (tid, n, src) => {{
+                  if (src && src.clear) {{ delete slots[n]; return {{ ok: true }}; }}
+                  const p = src.props || {{}};
+                  slots[n] = Object.assign({{
+                    slot: n, empty: false, name: p.name || 'Clip', regionId: src.regionId || 'r', beats: 4,
+                    followAction: p.follow_action || 'none', followAction2: p.follow_action2 || 'none',
+                  }}, p);
+                  return {{ ok: true }};
+                }},
+                mcp: {{
+                  connected: true,
+                  has: (t) => ['cue_set_props', 'cue_launch', 'cue_stop'].includes(t),
+                  call: async (name, args) => {{
+                    mcpCalls.push({{ name, args }});
+                    if (name === 'cue_set_props' && slots[args.slot]) {{
+                      if (args.follow_action !== undefined) slots[args.slot].followAction = args.follow_action;
+                    }}
+                    return {{ ok: true }};
+                  }},
+                }},
+                backToArrangement: async () => ({{ ok: true }}),
+                select: () => {{}}, launch: () => {{}},
+                launchScene: (n) => launchedScenes.push(n),
+                stopTrackClip: () => {{}},
+                on: (ev, fn) => {{ (listeners[ev] = listeners[ev] || []).push(fn); }},
+                emit: (ev, p) => {{ (listeners[ev] || []).forEach((fn) => fn(p)); }},
+                onFrame: () => {{}}, bindDrag: () => {{}}, meterDb: () => -60,
+                isTrackSelected: () => false,
+                track: (id) => S.session.tracks.find((t) => t.id === id) || null,
+                fmtDb: () => '0.0', fmtPan: () => 'C', dbToY: () => 0.5, yToDb: () => 0, markHeld: () => {{}},
+                toast: () => {{}}, info: () => {{}},
+              }},
+              localStorage: {{ getItem: () => null, setItem: () => {{}} }},
+            }};
+            global.window = window; global.localStorage = window.localStorage;
+            global.document = {{
+              head: {{ appendChild: () => {{}} }},
+              body: mkEl('body', ''), documentElement: mkEl('html', ''),
+              getElementById: (id) => (id === 'viewSession' ? viewEl : id === 'sesGrid' ? gridEl : null),
+              querySelector: () => null, querySelectorAll: () => [],
+              createElement: (tag) => mkEl(tag, ''), addEventListener: () => {{}},
+            }};
+            {REQUIRE_LAUNCH_ALL}
+            require({json.dumps(str(JS / "clips.js"))});
+            window.HX.mountSession();
+            (async () => {{
+              const L = window.HX.launch;
+              /* Case 1: Delete active Scene Follow row 0; shifted Scene 1 at row 0 MUST keep 'none' (NOT deleted Scene 0's 'again') */
+              L.setSceneFollowConfig(0, {{ enabled: true, bars: 2, actionA: 'next', chanceA: 100 }});
+              L.onSceneLaunched(0, {{ beat: 0 }});
+              const callsBeforeDel0 = mcpCalls.length;
+              await window.HX.deleteScene(0);
+              const badRestoresOnRow0 = mcpCalls.slice(callsBeforeDel0).filter((c) => c.name === 'cue_set_props' && c.args.slot === 0 && c.args.follow_action === 'again');
+              const case1 = {{
+                activeSf: L.getActiveSceneFollow(),
+                row0Region: slots[0] && slots[0].regionId,
+                row0Follow: slots[0] && slots[0].followAction,
+                badRestoresOnRow0,
+              }};
+              /* Case 2: Delete row 0 ABOVE active Scene Follow row 1 (jumpTargetsA:[2], jumpTargetsB:[3]) -> live cfg remaps to [1]/[2] */
+              L.setSceneFollowConfig(1, {{ enabled: true, bars: 2, actionA: 'jump', jumpTargetsA: [2], actionB: 'jump', jumpTargetsB: [3], chanceA: 100 }});
+              L.onSceneLaunched(1, {{ beat: 0 }});
+              await window.HX.deleteScene(0);
+              const activeAfterDelAbove = L.getActiveSceneFollow();
+              launchedScenes.length = 0;
+              L.tickSceneFollow(8);
+              console.log(JSON.stringify({{
+                case1,
+                activeSceneIdx: activeAfterDelAbove && activeAfterDelAbove.sceneIdx,
+                liveJumpA: activeAfterDelAbove && activeAfterDelAbove.cfg && activeAfterDelAbove.cfg.jumpTargetsA,
+                liveJumpB: activeAfterDelAbove && activeAfterDelAbove.cfg && activeAfterDelAbove.cfg.jumpTargetsB,
+                launchedScenes,
+              }}));
+            }})();
+            """
+        )
+        self.assertIsNone(out["case1"]["activeSf"])
+        self.assertEqual(out["case1"]["row0Region"], "r1")
+        self.assertEqual(out["case1"]["row0Follow"], "none")
+        self.assertEqual(out["case1"]["badRestoresOnRow0"], [])
+        self.assertEqual(out["activeSceneIdx"], 0)
+        self.assertEqual(out["liveJumpA"], [1])
+        self.assertEqual(out["liveJumpB"], [2])
+        self.assertEqual(out["launchedScenes"], [1])
+
 
 if __name__ == "__main__":
     unittest.main()
