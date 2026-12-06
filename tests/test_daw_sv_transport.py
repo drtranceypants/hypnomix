@@ -248,10 +248,13 @@ class TestSessionTransport(unittest.TestCase):
         self.assertEqual(r["dedicatedCalls"], [["session_back_to_arrangement", {}]])
         self.assertFalse(r["finalOn"])
 
-    def test_launch_clip_and_scene_from_stopped_starts_transport_without_loop_jump(self):
+    def test_launch_clip_and_scene_from_stopped_starts_transport_without_loop_or_insert_jump(self):
         script = (HARNESS % json.dumps(str(ROOT))) + r"""
 (async () => {
-  /* Loop is ON at 8..16, playhead at 24, stopped: launching a Session clip starts from 24 (no loop jump) */
+  /* Loop is ON at 8..16 AND insertBeat is 4 (in arrange host), playhead at 24, stopped:
+     launching a Session clip MUST start from 24 (neither loop.start nor insertBeat) */
+  HX.S.ui.view = 'arrange';
+  HX.S.ui.insertBeat = 4;
   HX.S.session.loop = { on: true, start: 8, end: 16 };
   HX.T.playing = false; HX.T.stopBeat = 24; HX.cues.rolling = false;
   HX.cues.tracks = {
@@ -261,7 +264,7 @@ class TestSessionTransport(unittest.TestCase):
   await HX.launch('t1', 0);
   const clipStart = { playing: HX.T.playing, anchor: HX.T.anchorBeat, calls: calls.slice() };
 
-  /* Scene launch from stopped starts transport too */
+  /* Scene launch from stopped starts transport from current playhead without jumping to insertBeat or loop.start */
   calls.length = 0;
   HX.T.playing = false; HX.T.stopBeat = 32; HX.cues.rolling = false;
   await HX.launchScene(0);
@@ -295,43 +298,84 @@ class TestSessionTransport(unittest.TestCase):
         self.assertEqual(r["demoScene"]["t1"]["startBeat"], 12)
         self.assertEqual(r["demoScene"]["t2"]["startBeat"], 12)
 
-    def test_double_stop_returns_to_1_1_1_and_serializes_after_engine_stop(self):
+    def test_double_stop_serializes_cue_stop_transport_stop_locate_and_preserves_grace_window(self):
         script = (HARNESS % json.dumps(str(ROOT))) + r"""
 (async () => {
-  /* Make transport_stop resolve asynchronously so we prove the 2nd stop's locate(0) waits for stop to finish */
   const order = [];
-  let releaseStop = null;
-  HX.mcp.stop = () => {
-    order.push('stop_sent');
-    return new Promise((res) => { releaseStop = () => { order.push('stop_done'); res({}); }; });
+  const gates = {};
+  const gate = (name) => new Promise((res) => { gates[name] = () => { order.push(name + '_done'); res({}); }; });
+
+  /* Active Session clip on t1 so double-stop exercises cue_stop -> transport_stop -> locate(0) */
+  HX.cues.tracks = {
+    t1: { playingSlot: 0, slots: { 0: { slot: 0, state: 'running', name: 'Drums 1' } } },
   };
-  HX.mcp.locate = async (sample) => {
-    order.push('locate_' + sample);
+  ctx._onMcp = (name, args) => {
+    if (name === 'cue_stop') {
+      order.push('cue_stop_sent:' + !!args.now);
+      /* Simulate engine stopping triggers so cue_stop clears active state */
+      HX.cues.tracks.t1.playingSlot = -1;
+      HX.cues.tracks.t1.slots[0].state = 'stopped';
+      return gate('cue_stop');
+    }
     return {};
   };
+  HX.mcp.stop = () => { order.push('stop_sent'); return gate('stop'); };
+  HX.mcp.locate = (sample) => { order.push('locate_' + sample + '_sent'); return gate('locate'); };
+  HX.mcp.play = () => { order.push('play_sent'); return Promise.resolve({}); };
+
   HX.T.playing = true; HX.T.anchorBeat = 20; HX.T.anchorT = 1000;
   nowMs = 2000; /* beat 22 */
   const p1 = HX.stop();
   const afterFirst = { playing: HX.T.playing, pos: HX.pos(), order: order.slice() };
-  /* Second stop arrives immediately while engine stop is still in flight */
-  HX.stop();
-  const whileInFlight = { playing: HX.T.playing, pos: HX.pos(), order: order.slice() };
-  releaseStop();
-  await p1;
-  await Promise.resolve();
-  await Promise.resolve();
-  console.log(JSON.stringify({ afterFirst, whileInFlight, finalPos: HX.pos(), finalOrder: order }));
+
+  /* Rapid second stop while cue_stop is still in flight; also advance clock 100ms so locate's graceUntil is 4100 */
+  nowMs = 2100;
+  const p2 = HX.stop();
+  const graceBeforeResolve = HX.T.graceUntil; /* 2100 + 2000 = 4100 */
+  const whileCueStopInFlight = order.slice();
+
+  const flushMicro = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
+
+  /* Release cue_stop -> transport_stop starts next (NOT locate yet!) */
+  gates.cue_stop();
+  await flushMicro();
+  const whileStopInFlight = order.slice();
+
+  /* Release transport_stop -> sent() runs at nowMs=2150; MUST NOT shorten graceUntil from 4100 down to 2750! */
+  nowMs = 2150;
+  gates.stop();
+  await flushMicro();
+  const graceAfterStopSent = HX.T.graceUntil;
+  const whileLocateInFlight = order.slice();
+
+  /* Queue HX.play() while locate(0) is still in flight -> must wait for locate(0) to finish! */
+  const p3 = HX.play();
+  const beforeLocateDone = order.slice();
+  gates.locate();
+  await Promise.all([p1, p2, p3]);
+  console.log(JSON.stringify({
+    afterFirst, whileCueStopInFlight, whileStopInFlight, whileLocateInFlight,
+    beforeLocateDone, finalOrder: order, graceBeforeResolve, graceAfterStopSent,
+  }));
 })();
 """
         r = _run_node(script)
         self.assertFalse(r["afterFirst"]["playing"])
         self.assertEqual(r["afterFirst"]["pos"], 22)
-        self.assertEqual(r["afterFirst"]["order"], ["stop_sent"])
-        self.assertEqual(r["whileInFlight"]["pos"], 0)
-        # locate_0 must NOT have been sent before stop_done
-        self.assertEqual(r["whileInFlight"]["order"], ["stop_sent"])
-        self.assertEqual(r["finalPos"], 0)
-        self.assertEqual(r["finalOrder"], ["stop_sent", "stop_done", "locate_0"])
+        self.assertEqual(r["whileCueStopInFlight"], ["cue_stop_sent:true"])
+        self.assertEqual(r["whileStopInFlight"], ["cue_stop_sent:true", "cue_stop_done", "stop_sent"])
+        self.assertEqual(
+            r["whileLocateInFlight"],
+            ["cue_stop_sent:true", "cue_stop_done", "stop_sent", "stop_done", "locate_0_sent"],
+        )
+        # sent() must NOT shrink graceUntil below the 2000ms window set for locate
+        self.assertGreaterEqual(r["graceAfterStopSent"], r["graceBeforeResolve"])
+        # HX.play() waits behind in-flight locate(0)
+        self.assertNotIn("play_sent", r["beforeLocateDone"])
+        self.assertEqual(
+            r["finalOrder"],
+            ["cue_stop_sent:true", "cue_stop_done", "stop_sent", "stop_done", "locate_0_sent", "locate_done", "play_sent"],
+        )
 
     def test_session_to_arrangement_recording_past_song_end_trims_and_loops(self):
         script = (HARNESS % json.dumps(str(ROOT))) + r"""
