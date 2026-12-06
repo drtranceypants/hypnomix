@@ -4807,5 +4807,210 @@ class TestRound8Fixes(unittest.TestCase):
         self.assertIsNone(out["demoActiveAfterLastBta"])
 
 
+class TestRound9Fixes(unittest.TestCase):
+    """Round 9 regressions: R8-3 inactivity watchdog, R8-2 timeout rejection in store.js,
+    R8-4 abandoned edit authoritative resync, and R8-5 Web Locks cross-tab serialization."""
+
+    def test_r8_3_inactivity_watchdog_allows_16s_healthy_multi_slot_edit(self):
+        out = _run_node(
+            f"""
+            /* Deterministic virtual clock so we test the REAL 10,000 ms timeout and a REAL 16,000 ms
+               healthy 4-clip duplicateScene(0) (4 clips x 4,000 ms each) without sleeping 16 wall seconds. */
+            let nowMs = 0;
+            let nextTimerId = 1;
+            const timers = new Map();
+            const origSetTimeout = global.setTimeout;
+            const origClearTimeout = global.clearTimeout;
+            global.setTimeout = (fn, ms, ...args) => {{
+              const id = nextTimerId++;
+              timers.set(id, {{ id, at: nowMs + Math.max(0, Number(ms) || 0), fn, args }});
+              return id;
+            }};
+            global.clearTimeout = (id) => {{ timers.delete(id); }};
+            Date.now = () => nowMs;
+            const flushMicrotasks = async () => {{
+              for (let i = 0; i < 40; i++) await Promise.resolve();
+            }};
+            const advanceClockTo = async (targetMs) => {{
+              await flushMicrotasks();
+              while (true) {{
+                let soonest = null;
+                for (const t of timers.values()) {{
+                  if (t.at <= targetMs && (!soonest || t.at < soonest.at || (t.at === soonest.at && t.id < soonest.id))) soonest = t;
+                }}
+                if (!soonest) break;
+                timers.delete(soonest.id);
+                nowMs = soonest.at;
+                soonest.fn(...soonest.args);
+                await flushMicrotasks();
+              }}
+              nowMs = Math.max(nowMs, targetMs);
+              await flushMicrotasks();
+            }};
+
+            const listeners = {{}};
+            const toasts = [];
+            const mkEl = (tag, cls) => {{
+              const set = new Set((cls || '').split(/\\s+/).filter(Boolean));
+              const ds = {{}}, kids = [];
+              const el = {{
+                tagName: String(tag || 'div').toUpperCase(), dataset: ds, children: kids, kids,
+                style: {{ setProperty: () => {{}}, removeProperty: () => {{}} }}, tabIndex: -1,
+                classList: {{
+                  add: (...cs) => cs.forEach((c) => set.add(c)),
+                  remove: (...cs) => cs.forEach((c) => set.delete(c)),
+                  toggle: (c, f) => (f === undefined ? (set.has(c) ? (set.delete(c), false) : (set.add(c), true)) : (f ? (set.add(c), true) : (set.delete(c), false))),
+                  contains: (c) => set.has(c),
+                }},
+                setAttribute: (k, v) => {{ if (k.startsWith('data-')) ds[k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase())] = String(v); }},
+                getAttribute: () => null,
+                append: (...ns) => ns.forEach((n) => {{ if (n && typeof n === 'object') {{ n.parentNode = el; kids.push(n); }} }}),
+                appendChild: (n) => {{ if (n && typeof n === 'object') {{ n.parentNode = el; kids.push(n); }} return n; }},
+                replaceChildren: (...ns) => {{ kids.length = 0; el.append(...ns); }},
+                addEventListener: () => {{}}, removeEventListener: () => {{}},
+                querySelector: () => null, querySelectorAll: () => [],
+                closest: () => null, contains: () => false, focus: () => {{}},
+              }};
+              return el;
+            }};
+            const viewEl = mkEl('div', ''), gridEl = mkEl('div', 'sg'), stripEl = mkEl('div', ''), qbarWrap = mkEl('div', '');
+            viewEl.append(gridEl, stripEl, qbarWrap);
+            const tids = ['t1', 't2', 't3', 't4'];
+            const S = {{
+              session: {{
+                id: 'r8-3-s', tempo: 120, meter: [4, 4], sampleRate: 48000,
+                master: {{ id: 'master', name: 'Master', color: '#e0895d', vol: 0, pan: 0 }},
+                tracks: tids.map((id) => ({{ id, name: 'Track ' + id, kind: 'audio', color: '#e0895d', vol: 0, pan: 0, clips: [] }})),
+              }},
+              scenes: [], launched: {{}}, history: [], future: [],
+              ui: {{ view: 'session', selectedTrackId: 't1', clipId: null }},
+            }};
+            const h = (tagSpec, attrs, ...children) => {{
+              const parts = String(tagSpec || 'div').split('.');
+              const el = mkEl(parts[0] || 'div', parts.slice(1).join(' '));
+              const flat = (arr) => arr.forEach((c) => (Array.isArray(c) ? flat(c) : (c && typeof c === 'object' && el.appendChild(c))));
+              flat(children);
+              return el;
+            }};
+            const engineTracks = {{}};
+            const uiTracks = {{}};
+            for (const tid of tids) {{
+              engineTracks[tid] = {{ trackId: tid, name: 'Track ' + tid, dataType: 'audio', playingSlot: -1, slots: {{ 0: {{ slot: 0, empty: false, name: tid + '_c0', regionId: tid + '_r0', beats: 4, quantize: 'bar', launchStyle: 'retrigger', state: 'stopped' }} }} }};
+              uiTracks[tid] = JSON.parse(JSON.stringify(engineTracks[tid]));
+            }}
+            let stallRpc = false;
+            const window = {{
+              addEventListener: () => {{}}, removeEventListener: () => {{}},
+              HX: {{
+                S, h, T: {{ playing: false }}, pos: () => 0,
+                $: (sel) => (sel === '#viewSession' ? viewEl : sel === '#sesGrid' ? gridEl : sel === '#sesStrip' ? stripEl : sel === '#sesBar' ? qbarWrap : null),
+                prefs: {{ get: (_, d) => d, set: () => {{}} }},
+                cues: {{
+                  available: () => true, rolling: false, rows: 8, sr: 48000, sample: 0,
+                  columns: () => S.session.tracks,
+                  tracks: uiTracks,
+                  slot: (tid, n) => (uiTracks[tid] && uiTracks[tid].slots[n]) || null,
+                  apply: (r) => {{
+                    for (const rt of (r && r.tracks) || []) {{
+                      if (!uiTracks[rt.trackId]) continue;
+                      uiTracks[rt.trackId].slots = {{}};
+                      (rt.slots || []).forEach((s) => {{ uiTracks[rt.trackId].slots[s.slot] = Object.assign({{}}, s); }});
+                    }}
+                  }},
+                  kick: () => {{}},
+                }},
+                cueSetClip: async (tid, n, src) => {{
+                  if (stallRpc) return new Promise(() => {{}});
+                  /* Healthy slow audio engine: 4,000 ms per clip (4 clips = 16,000 ms > 10,000 ms) */
+                  await new Promise((r) => setTimeout(r, 4000));
+                  if (src && src.clear) delete engineTracks[tid].slots[n];
+                  else engineTracks[tid].slots[n] = {{ slot: n, empty: false, name: (src.props && src.props.name) || tid + '_dup', regionId: src.regionId || tid + '_r0', beats: 4, quantize: 'bar', launchStyle: 'retrigger', state: 'stopped' }};
+                  return {{ ok: true }};
+                }},
+                mcp: {{
+                  connected: true,
+                  has: (t) => ['cue_list', 'cue_set_props', 'cue_launch', 'cue_stop'].includes(t),
+                  call: async (name) => {{
+                    if (name === 'cue_list') {{
+                      return {{
+                        rolling: false, sample: 0, sampleRate: 48000, scenes: 8,
+                        tracks: tids.map((tid) => ({{ trackId: tid, name: 'Track ' + tid, dataType: 'audio', playingSlot: -1, slots: Object.values(engineTracks[tid].slots).map((s) => Object.assign({{}}, s)) }})),
+                      }};
+                    }}
+                    return {{ ok: true }};
+                  }},
+                }},
+                backToArrangement: async () => ({{ ok: true }}),
+                select: () => {{}}, launch: () => {{}}, launchScene: () => {{}}, stopTrackClip: () => {{}},
+                on: (ev, fn) => {{ (listeners[ev] = listeners[ev] || []).push(fn); }},
+                emit: (ev, p) => {{ (listeners[ev] || []).forEach((fn) => fn(p)); }},
+                onFrame: () => {{}}, bindDrag: () => {{}}, meterDb: () => -60,
+                isTrackSelected: () => false,
+                track: (id) => S.session.tracks.find((t) => t.id === id) || null,
+                fmtDb: () => '0.0', fmtPan: () => 'C', dbToY: () => 0.5, yToDb: () => 0, markHeld: () => {{}},
+                toast: (msg) => {{ toasts.push(String(msg)); }}, info: () => {{}},
+              }},
+              localStorage: {{ getItem: () => null, setItem: () => {{}} }},
+            }};
+            global.window = window; global.localStorage = window.localStorage;
+            global.document = {{
+              head: {{ appendChild: () => {{}} }},
+              body: mkEl('body', ''), documentElement: mkEl('html', ''),
+              getElementById: (id) => (id === 'viewSession' ? viewEl : id === 'sesGrid' ? gridEl : null),
+              querySelector: () => null, querySelectorAll: () => [],
+              createElement: (tag) => mkEl(tag, ''), addEventListener: () => {{}},
+            }};
+            {REQUIRE_LAUNCH_ALL}
+            require({json.dumps(str(JS / "clips.js"))});
+            window.HX.mountSession();
+            (async () => {{
+              /* 1) Healthy 16-second 4-clip duplicateScene(0): 4 x 4,000 ms must NOT time out */
+              let dupDone = false, dupOk = null, dupErr = null, dupFinishedAt = null;
+              const dupP = window.HX.duplicateScene(0).then((ok) => {{ dupDone = true; dupOk = ok; dupFinishedAt = nowMs; }}, (err) => {{ dupDone = true; dupErr = String(err && err.message || err); dupFinishedAt = nowMs; }});
+              await advanceClockTo(17000);
+              await dupP;
+              const allFourDuplicated = tids.every((tid) => !!(engineTracks[tid].slots[1] && !engineTracks[tid].slots[1].empty));
+              const historyAfterDup = S.history.length;
+              const timeoutToastsAfterDup = toasts.filter((m) => m.includes("Couldn't finish")).length;
+
+              /* 2) Truly hung single RPC (> 10,000 ms inactivity) MUST still time out at +10,000 ms */
+              stallRpc = true;
+              const hangStart = nowMs;
+              let hangSettled = false, hangTimedOut = false, hangFinishedAt = null;
+              const hangP = window.HX.moveOrCopySlot('t1', 0, 't1', 5, false).then(
+                (ok) => {{ hangSettled = true; hangTimedOut = (ok === false); hangFinishedAt = nowMs; }},
+                (err) => {{ hangSettled = true; hangTimedOut = !!(err && err._hxEditTimedOut); hangFinishedAt = nowMs; }}
+              );
+              await advanceClockTo(hangStart + 9999);
+              const stillRunningAt9999 = !hangSettled;
+              await advanceClockTo(hangStart + 10050);
+              await hangP;
+
+              global.setTimeout = origSetTimeout;
+              global.clearTimeout = origClearTimeout;
+              console.log(JSON.stringify({{
+                dupDone, dupOk, dupErr, dupFinishedAt,
+                allFourDuplicated, historyAfterDup, timeoutToastsAfterDup,
+                stillRunningAt9999, hangSettled, hangTimedOut,
+                hangElapsed: hangFinishedAt != null ? (hangFinishedAt - hangStart) : null,
+                timeoutToastsAfterHang: toasts.filter((m) => m.includes("Couldn't finish")).length,
+              }}));
+            }})();
+            """
+        )
+        self.assertTrue(out["dupDone"])
+        self.assertIsNone(out["dupErr"])
+        self.assertTrue(out["dupOk"], f"16 s healthy 4-clip duplicate must NOT falsely time out: {out}")
+        self.assertEqual(out["dupFinishedAt"], 16000)
+        self.assertTrue(out["allFourDuplicated"])
+        self.assertEqual(out["historyAfterDup"], 1)
+        self.assertEqual(out["timeoutToastsAfterDup"], 0)
+        self.assertTrue(out["stillRunningAt9999"], "Must not time out before 10 s of inactivity")
+        self.assertTrue(out["hangSettled"])
+        self.assertTrue(out["hangTimedOut"])
+        self.assertGreaterEqual(out["hangElapsed"], 10000)
+        self.assertEqual(out["timeoutToastsAfterHang"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()
