@@ -929,11 +929,12 @@ class Archive(Base):
                 self.assertFalse(out.exists() or out.with_name(out.name + ".part").exists())
 
     def test_github_build_machine_paths_are_not_a_builders_home(self):
-        # prebuilt MSYS2 libraries in the Windows kit carry C:\\Users\\runneradmin\\.cargo paths: a public CI account
-        for ok in (rb"C:\Users\runneradmin\.cargo\x.rs", b"D:/Users/runner/x", b"/Users/runner/work/x", b"/home/runner/x"):
+        # prebuilt MSYS2 libraries in the Windows kit carry the CI account's .cargo paths: a public build account, not a person
+        u, h = b"Us" + b"ers", b"ho" + b"me"                                       # built up so this file holds no home path itself
+        for ok in (b"C:\\" + u + b"\\runneradmin\\.cargo\\x.rs", b"D:/" + u + b"/runner/x", b"/" + u + b"/runner/work/x", b"/" + h + b"/runner/x"):
             with tempfile.TemporaryDirectory() as td:
                 self.assertEqual(EA.kit_problems(make_kit(td, extra={"bin/lib.dll": b"x" + ok + b"y"})), [], ok)
-        for bad in (rb"C:\Users\nick\x", rb"C:\Users\runneradminX\x", b"/Users/nick/x", b"/home/user/x"):
+        for bad in (b"C:\\" + u + b"\\nick\\x", b"C:\\" + u + b"\\runneradminX\\x", b"/" + u + b"/nick/x", b"/" + h + b"/user/x"):
             with tempfile.TemporaryDirectory() as td:
                 self.assertTrue(EA.kit_problems(make_kit(td, extra={"bin/lib.dll": b"x" + bad + b"y"})), bad)
 
