@@ -3022,7 +3022,9 @@ const HX = {
 };
 let nowMs = 1000;
 const ctx = {
-  window: null, HX,
+  window: null,
+  document: { querySelector: () => null, querySelectorAll: () => [], addEventListener: () => {} },
+  HX,
   addEventListener: () => {},
   performance: { now: () => nowMs },
   requestAnimationFrame: () => 1,
@@ -3299,6 +3301,112 @@ function makeTab(name) {
         self.assertEqual(r["activeMidLoop"], 5)
         self.assertEqual(len(r["captures"]), 1)
         self.assertEqual(r["captures"][0][1]["slot"], 5)
+
+    def test_m12_meters_1_to_99_scene_tempo_during_arr_rec_preserves_bar1_and_start_playback_with_rec(self):
+        script = r"""
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const ROOT = %s;
+
+let startWithRecSetting = true;
+const evs = {};
+const toasts = [];
+let playCalls = 0;
+const HX = {
+  $: () => null, $$: () => [],
+  on: (e, fn) => ((evs[e] = evs[e] || []).push(fn)),
+  emit: (e, d) => (evs[e] || []).forEach((fn) => fn(d)),
+  clamp: (v, a, b) => Math.max(a, Math.min(b, v)),
+  log: () => {},
+  toast: (m) => toasts.push(String(m)),
+  info: () => {},
+  exportBusy: () => false, exportRefused: () => false,
+  settings: {
+    get: (sec, key) => (sec === 'record_warp_launch' && key === 'start_playback_with_rec' ? startWithRecSetting : undefined),
+  },
+  liveEngine: { kick: () => {}, rec: async () => {}, loop: async () => ({}) },
+  mcp: {
+    connected: true,
+    tools: ['tempo_get_map', 'tempo_set_points', 'tempo_set_meter', 'transport_play', 'transport_stop', 'transport_locate_sample'],
+    has: (n) => HX.mcp.tools.includes(n),
+    call: async () => ({}),
+    play: async () => { playCalls++; return { sample: 0, rolling: true }; },
+    stop: async () => ({ sample: 0, rolling: false }),
+    locate: async () => ({}),
+  },
+};
+const ctx = {
+  window: null,
+  document: { querySelector: () => null, querySelectorAll: () => [], addEventListener: () => {} },
+  HX,
+  addEventListener: () => {},
+  performance: { now: () => 1000 },
+  requestAnimationFrame: () => 1,
+  setTimeout: () => 1, clearTimeout: () => {},
+  setInterval: () => 1, clearInterval: () => {},
+  console, JSON, Math, Number, String, Array, Object, Boolean, Promise, Set, Map, RegExp, Date, Error, isFinite, parseFloat, parseInt,
+};
+ctx.window = ctx;
+vm.createContext(ctx);
+const load = (rel) => vm.runInContext(fs.readFileSync(path.join(ROOT, rel), 'utf8'), ctx, { filename: rel });
+load('js/util.js');
+load('js/mock.js');
+load('js/store.js');
+HX.S.session = {
+  name: 'M12Song', path: '/tmp/M12Song', tempo: 106, meter: [4, 4], sig: [4, 4], sampleRate: 48000, lengthBeats: 64,
+  loop: { on: false, start: 0, end: 16 },
+  tracks: [], returns: [],
+  master: { id: 'M', name: 'Master', isMaster: true, faderDb: 0, sends: [], devices: [], clips: [], meter: { l: -120, r: -120, pk: -120 } },
+};
+const eng = HX.makeMockTempoEngine({ bpm: 106 });
+HX.mcp.call = (n, a) => eng.call(n, a);
+load('js/transport.js');
+
+(async () => {
+  /* 1) Meter parsing & setMeter: accept 1..99 / {1,2,4,8,16}, reject 100/4 and 4/32 */
+  const m40 = await HX.tempo.setMeter('40/4');
+  const m99 = await HX.tempo.setMeter('99/16');
+  const m100 = await HX.tempo.setMeter('100/4');
+  const m32den = await HX.tempo.setMeter('4/32');
+  await HX.tempo.setMeter('4/4');
+
+  /* 2) Scene tempo during Arrangement Record at bar 5 MUST NOT overwrite bar 1|1|0 */
+  startWithRecSetting = false;
+  await HX.locate(16); /* bar 5 beat 1 in 4/4 */
+  HX.toggleRec();
+  const playingWhenPrefOff = HX.T.playing;
+  const setBpmOk = await HX.tempo.setBpm(132);
+  const temposAfter = eng.tempos.map((t) => ({ bar: t.bbt.bar, beat: t.bbt.beat, bpm: t.bpm }));
+  HX.toggleRec(); /* rec off */
+
+  /* 3) start_playback_with_rec = true starts playback immediately when global Record is engaged */
+  startWithRecSetting = true;
+  HX.T.playing = false;
+  playCalls = 0;
+  HX.toggleRec();
+  const playingWhenPrefOn = HX.T.playing;
+  const playCallsWhenPrefOn = playCalls;
+
+  console.log(JSON.stringify({ m40, m99, m100, m32den, playingWhenPrefOff, setBpmOk, temposAfter, playingWhenPrefOn, playCallsWhenPrefOn }));
+})();
+""" % json.dumps(str(ROOT))
+        r = _run_node(script)
+        # 1) Meters 1..99 / {1,2,4,8,16}
+        self.assertTrue(r["m40"])
+        self.assertTrue(r["m99"])
+        self.assertFalse(r["m100"])
+        self.assertFalse(r["m32den"])
+        # 2) Scene tempo during Arrangement Record writes bar 5 without overwriting bar 1|1|0
+        self.assertFalse(r["playingWhenPrefOff"])
+        self.assertTrue(r["setBpmOk"])
+        self.assertEqual(r["temposAfter"], [
+            {"bar": 1, "beat": 1, "bpm": 106},
+            {"bar": 5, "beat": 1, "bpm": 132},
+        ])
+        # 3) start_playback_with_rec = true begins transport playback immediately on toggleRec()
+        self.assertTrue(r["playingWhenPrefOn"])
+        self.assertEqual(r["playCallsWhenPrefOn"], 1)
 
 
 if __name__ == "__main__":

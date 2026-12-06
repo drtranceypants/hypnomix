@@ -246,9 +246,10 @@ const res = {
   high: await HX.tempo.setBpm(1000),
   nan: await HX.tempo.setBpm('fast'),
   badMeter1: await HX.tempo.setMeter('0/4'),
-  badMeter2: await HX.tempo.setMeter('33/4'),
+  badMeter2: await HX.tempo.setMeter('100/4'),
   badMeter3: await HX.tempo.setMeter('4/3'),
-  badMeter4: await HX.tempo.setMeter('nope'),
+  badMeter4: await HX.tempo.setMeter('4/32'),
+  badMeter5: await HX.tempo.setMeter('nope'),
 };
 console.log(JSON.stringify({ res, callCount: eng.calls.length, toasts }));
 """)

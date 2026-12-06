@@ -381,13 +381,17 @@
     HX.toast('Loop: ' + c.name);
     return true;
   };
-  HX.toggleRec = function () {
+  HX.toggleRec = function (opts) {
     if (busy()) return;
     T.rec = !T.rec; HX.emit('transport');
     if (T.rec && HX.tabLeader && HX.tabLeader.claim) HX.tabLeader.claim(true);
     if (HX.cues && HX.cues.onRecChange) HX.cues.onRecChange(T.rec);
     if (HX.mcp.connected) HX.liveEngine.rec(T.rec);
     else HX.log('mock', 'transport_set_record_enable {"enabled":' + T.rec + '}');
+    const startWithRec = !(opts && opts.noPlay) && HX.settings && typeof HX.settings.get === 'function' && HX.settings.get('record_warp_launch', 'start_playback_with_rec') === true;
+    if (T.rec && !T.playing && startWithRec && typeof HX.play === 'function') {
+      HX.play();
+    }
   };
   HX.setPunch = async function (patch) {
     if (busy()) return null;
@@ -705,7 +709,7 @@
 
   /* ── tempo, tap tempo and time signature editing (kept in its own block for clean merges) ── */
   const MIN_BPM = 20, MAX_BPM = 999, TAP_RESET_MS = 2000, TAP_MIN = 4, TAP_MAX = 8;
-  const VALID_NOTE_VALUES = [1, 2, 4, 8, 16, 32];
+  const VALID_NOTE_VALUES = [1, 2, 4, 8, 16];
   let tapTimes = [], tapTimer = null, tapPendingBpm = null, tapFlashTimer = null;
 
   function parseBpm(raw) {
@@ -718,7 +722,7 @@
     const m = String(raw || '').trim().match(/^(\d+)\s*\/\s*(\d+)$/);
     if (!m) return null;
     const num = parseInt(m[1], 10), den = parseInt(m[2], 10);
-    if (!Number.isInteger(num) || num < 1 || num > 32) return null;
+    if (!Number.isInteger(num) || num < 1 || num > 99) return null;
     if (!VALID_NOTE_VALUES.includes(den)) return null;
     return [num, den];
   }
@@ -729,6 +733,22 @@
     const bar = Math.floor(pos / barLen) + 1;
     const beat = Math.floor(((pos % barLen) / q) * 100) / 100 + 1;
     return { bar, beat };
+  }
+
+  function playheadWholeBarBeat(refBpm) {
+    const bpm = refBpm || (S.session && S.session.tempo) || 120;
+    const secs = Math.max(0, HX.pos()) * 60 / bpm;
+    const tm = HX.grid && typeof HX.grid.get === 'function' ? HX.grid.get() : null;
+    if (tm && typeof tm.secToBeat === 'function' && typeof tm.beatToBar === 'function' && typeof tm.barToBeat === 'function' && typeof tm.meterAtBar === 'function') {
+      const mb = Math.max(0, tm.secToBeat(secs));
+      const bar = Math.max(1, Math.floor(tm.beatToBar(mb) + 1e-7));
+      const m = tm.meterAtBar(bar);
+      const beatQ = 4 / (m.den || 4);
+      const beat = Math.max(1, Math.min(m.num || 4, Math.floor((mb - tm.barToBeat(bar)) / beatQ + 1e-6) + 1));
+      return { bar, beat };
+    }
+    const pb = playheadBarBeat();
+    return { bar: Math.max(1, pb.bar), beat: Math.max(1, Math.floor(pb.beat)) };
   }
 
   function applyLocalBpm(bpm) {
@@ -787,7 +807,7 @@
     previewBpm,
     endPreview: () => { previewBase = null; },
 
-    async setBpm(raw) {
+    async setBpm(raw, opts) {
       const bpm = parseBpm(raw);
       if (bpm === null) {
         HX.toast('Tempo must be between ' + MIN_BPM + ' and ' + MAX_BPM + ' BPM', 3000);
@@ -817,7 +837,16 @@
           const map = await HX.mcp.call('tempo_get_map', {}, { quiet: true });
           pts = (map && Array.isArray(map.tempos)) ? map.tempos : [];
         }
-        if (pts.length > 1) {
+        const recordAtPlayhead = !!(T.rec || (opts && opts.atPlayhead));
+        const curBB = recordAtPlayhead ? playheadWholeBarBeat(before) : null;
+        if (recordAtPlayhead && curBB && (curBB.bar > 1 || curBB.beat > 1)) {
+          /* Arrangement Record: write a tempo change at the playhead bar/beat without overwriting bar 1|1|0 */
+          await HX.mcp.call('tempo_set_points', {
+            points: [{ bar: curBB.bar, beat: curBB.beat, bpm }],
+            mode: 'replace-range',
+          });
+          applyLocalBpm(bpm);
+        } else if (pts.length > 1) {
           /* the tempo point in effect at the playhead (the playhead's seconds at the tempo before the preview), changed
              where it is: a replace-range with no range touches only that beat, so every other point stays */
           const secs = Math.max(0, HX.pos()) * 60 / before;
@@ -852,12 +881,12 @@
     async setMeter(raw, barOverride) {
       const m = parseMeter(raw);
       if (!m) {
-        HX.toast('Time signature must be like 4/4 (1–32 beats, note value 1, 2, 4, 8, 16 or 32)', 3600);
+        HX.toast('Time signature must be like 4/4 (1–99 beats, note value 1, 2, 4, 8 or 16)', 3600);
         return false;
       }
       const [num, den] = m;
-      /* the transport's field is the song's meter: it sets bar 1 (the page counts one meter for the whole song) */
-      const bar = barOverride != null ? barOverride : 1;
+      /* the transport's field sets bar 1 normally, or the playhead bar while Arrangement Record is active */
+      const bar = barOverride != null ? barOverride : (T.rec ? playheadWholeBarBeat().bar : 1);
       if (!HX.mcp.connected) {
         applyLocalMeter(num, den);
         await reloadTempoGrid();
