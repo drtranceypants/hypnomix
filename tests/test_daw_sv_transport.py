@@ -2185,5 +2185,113 @@ function bootTab(enginePid) {
         self.assertEqual(r["capsFromPlayRes"], [{"track_id": "t2", "slot": 0, "at_sample": 96000}])
 
 
+    def test_queued_launch_wraps_expected_start_to_loop_start_and_resolves_unknown_midi_length(self):
+        script = (HARNESS % json.dumps(str(ROOT))) + r"""
+loadJs('js/timemap.js');
+loadJs('js/tempogrid.js');
+(async () => {
+  let nextReg = 1;
+  HX.refreshRegions = async () => {};
+  ctx._onMcp = (name, args) => {
+    if (name === 'cue_capture_to_arrangement') {
+      return { trackId: args.track_id, slot: args.slot, regionId: 'r' + (nextReg++), startSample: args.at_sample, lengthSamples: 192000 };
+    }
+    return { resized: true };
+  };
+  /* 1-bar loop [56..60] = 1344000..1440000 at 120 BPM / 48 kHz */
+  HX.S.session.loop = { on: true, start: 56, end: 60 };
+  HX.cues.apply({
+    sample: 1380000, sampleRate: 48000, rolling: true, scenes: 8,
+    tracks: [
+      /* MIDI slot has NO lengthSeconds, NO lengthSamples, NO beats, and an orphaned trigger regionId (exact engine 0.5.0 shape!) */
+      { trackId: 't1', name: 'Drums', dataType: 'midi', playingSlot: -1, slots: [
+        { slot: 0, name: 'Drums (Live clip 3)', regionId: 'cloned-trigger-99', state: 'stopped', quantize: 'bar', followAction: 'again' },
+      ] },
+      { trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: -1, slots: [
+        { slot: 0, name: 'Gtr 1', state: 'stopped', quantize: 'bar', lengthSeconds: 4.0, beats: 8, followAction: 'again' },
+      ] },
+    ],
+  });
+  HX.T.playing = true; HX.T.anchorBeat = 57.5; HX.T.anchorT = 1000;
+  nowMs = 1000;
+  HX.toggleRec();
+  /* Launch Scene 0 mid-bar -> both queued with expectedStartSample = 1440000 (= loop.end) */
+  await HX.launchScene(0);
+  const queuedBeforeWrap = {
+    t1: HX.cues.arrRec.queued.t1 && HX.cues.arrRec.queued.t1.expectedStartSample,
+    t2: HX.cues.arrRec.queued.t2 && HX.cues.arrRec.queued.t2.expectedStartSample,
+  };
+  /* Poll before wrap sets lastPollSample = 1428000 (beat 59.5) */
+  HX.cues.apply({
+    sample: 1428000, sampleRate: 48000, rolling: true, scenes: 8,
+    tracks: [
+      { trackId: 't1', name: 'Drums', dataType: 'midi', playingSlot: 0, slots: [
+        { slot: 0, name: 'Drums (Live clip 3)', regionId: 'cloned-trigger-99', state: 'waiting_to_start', quantize: 'bar', positionFraction: 0, followAction: 'again' },
+      ] },
+      { trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: 0, slots: [
+        { slot: 0, name: 'Gtr 1', state: 'waiting_to_start', quantize: 'bar', lengthSeconds: 4.0, beats: 8, positionFraction: 0, followAction: 'again' },
+      ] },
+    ],
+  }, HX.cues._seq());
+  /* Transport wraps past 1440000 -> 1344000 and enters running at 1368000 (beat 57) */
+  nowMs = 2250;
+  HX.T.anchorBeat = 57; HX.T.anchorT = 2250;
+  HX.cues.apply({
+    sample: 1368000, sampleRate: 48000, rolling: true, scenes: 8,
+    tracks: [
+      { trackId: 't1', name: 'Drums', dataType: 'midi', playingSlot: 0, slots: [
+        { slot: 0, name: 'Drums (Live clip 3)', regionId: 'cloned-trigger-99', state: 'running', quantize: 'bar', positionFraction: 0.125, followAction: 'again' },
+      ] },
+      { trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: 0, slots: [
+        { slot: 0, name: 'Gtr 1', state: 'running', quantize: 'bar', lengthSeconds: 4.0, beats: 8, positionFraction: 0.125, followAction: 'again' },
+      ] },
+    ],
+  }, HX.cues._seq());
+  const activeAfterWrap = {
+    t1: HX.cues.arrRec.active.t1 && HX.cues.arrRec.active.t1.launchSample,
+    t2: HX.cues.arrRec.active.t2 && HX.cues.arrRec.active.t2.launchSample,
+  };
+  /* Toggle Loop OFF mid-pass, then Stop at beat 58 (1392000 < 1440000) -> MUST keep BOTH MIDI t1 and Audio t2! */
+  HX.toggleLoop();
+  nowMs = 2750;
+  HX.mcp.stop = async () => { calls.push(['transport_stop', {}]); return { sample: 1392000, rolling: false }; };
+  await HX.stop();
+  const captures = calls.filter((c) => c[0] === 'cue_capture_to_arrangement').map((c) => c[1]);
+  const resizes = calls.filter((c) => c[0] === 'region_resize_samples').map((c) => c[1]);
+
+  /* Also verify source-region name fallback in store + lengthBeats fallback through tempo map */
+  HX.S.session.tracks[0].clips.push({ id: 'orig-midi-clip', name: 'Drums (Live clip 3)', kind: 'midi', start: 0, len: 8, lenS: 192000 });
+  HX.T.playing = false; HX.T.stopBeat = 0; HX.S.session.loop.on = false;
+  HX.cues.apply({
+    sample: 0, sampleRate: 48000, rolling: false, scenes: 8,
+    tracks: [
+      { trackId: 't1', name: 'Drums', dataType: 'midi', playingSlot: -1, slots: [
+        { slot: 0, name: 'Drums (Live clip 3)', regionId: 'cloned-trigger-99', state: 'stopped', quantize: 'bar', followAction: 'again' },
+        { slot: 1, name: 'Unmatched MIDI', regionId: 'cloned-other', state: 'stopped', quantize: 'bar', lengthBeats: 6, followAction: 'again' },
+      ] },
+    ],
+  });
+  await HX.launch('t1', 0);
+  const resolvedFromStoreLen = HX.cues.arrRec.active.t1 && HX.cues.arrRec.active.t1.clipLenSamples;
+  await HX.stop();
+  await HX.locate(0);
+  await HX.launch('t1', 1);
+  const resolvedFromLengthBeats = HX.cues.arrRec.active.t1 && HX.cues.arrRec.active.t1.clipLenSamples;
+  await HX.stop();
+
+  console.log(JSON.stringify({ queuedBeforeWrap, activeAfterWrap, captures, resizes, resolvedFromStoreLen, resolvedFromLengthBeats }));
+})();
+"""
+        r = _run_node(script)
+        self.assertEqual(r["queuedBeforeWrap"], {"t1": 1440000, "t2": 1440000})
+        self.assertEqual(r["activeAfterWrap"], {"t1": 1344000, "t2": 1344000})
+        t1_caps = [c for c in r["captures"] if c["track_id"] == "t1"]
+        t2_caps = [c for c in r["captures"] if c["track_id"] == "t2"]
+        self.assertEqual(t1_caps, [{"track_id": "t1", "slot": 0, "at_sample": 1344000}])
+        self.assertEqual(t2_caps, [{"track_id": "t2", "slot": 0, "at_sample": 1344000}])
+        self.assertEqual(r["resolvedFromStoreLen"], 192000)
+        self.assertEqual(r["resolvedFromLengthBeats"], 144000)
+
+
 if __name__ == "__main__":
     unittest.main()

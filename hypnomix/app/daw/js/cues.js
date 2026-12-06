@@ -383,20 +383,31 @@
     if (!s) return 0;
     if (s.lengthSeconds > 0) return s.lengthSeconds;
     if (s.lengthSamples > 0) return s.lengthSamples / recSr();
-    if (s.beats > 0) {
+    const slotBeats = s.beats > 0 ? s.beats : (s.lengthBeats > 0 ? s.lengthBeats : 0);
+    if (slotBeats > 0) {
       const tm = getTm();
       if (tm && typeof tm.beatToSec === 'function') {
         const mb0 = sampleToMusicBeat(atSample != null ? atSample : viewBeatToSample(curBeat()));
-        const dt = tm.beatToSec(mb0 + s.beats) - tm.beatToSec(mb0);
+        const dt = tm.beatToSec(mb0 + slotBeats) - tm.beatToSec(mb0);
         if (dt > 0) return dt;
       }
-      if (S.session && S.session.tempo > 0) return (s.beats * 60) / S.session.tempo;
+      if (S.session && S.session.tempo > 0) return (slotBeats * 60) / S.session.tempo;
     }
     if (s.regionId && typeof HX.findClip === 'function') {
       const f = HX.findClip(s.regionId);
       if (f && f.clip) {
         if (f.clip.lenS > 0) return f.clip.lenS / recSr();
         if (f.clip.len > 0) return b2sSec(f.clip.len);
+      }
+    }
+    /* Engine 0.5.0 clones MIDI trigger regions with a fresh regionId not in Arrangement playlists:
+       resolve the source region length by name on the track in S.session.tracks. */
+    if (trackId != null && s.name && typeof HX.track === 'function') {
+      const tr = HX.track(String(trackId));
+      const clips = tr && Array.isArray(tr.clips) ? tr.clips : null;
+      if (clips && clips.length) {
+        const exact = clips.find((c) => c && c.name === s.name && (c.lenS > 0 || c.len > 0));
+        if (exact) return exact.lenS > 0 ? exact.lenS / recSr() : b2sSec(exact.len);
       }
     }
     if (trackId != null && slotIdx != null) {
@@ -428,6 +439,14 @@
     return end > start ? { start, end } : null;
   }
   function handleLoopWrap(lpStart, lpEnd) {
+    const tol = Math.round(recSr() * 0.05);
+    /* Move any queued expectedStartSample at/past loop.end to loop.start on wrap */
+    for (const qTid of Object.keys(rec.queued)) {
+      const q = rec.queued[qTid];
+      if (q && q.expectedStartSample >= lpEnd - tol) {
+        q.expectedStartSample = lpStart;
+      }
+    }
     const openTids = Object.keys(rec.active);
     if (!openTids.length) return;
     for (const tid of openTids) {
@@ -627,13 +646,20 @@
           /* 2. Queued switch / new clip launch confirmed running */
           const lenSec = slotLenSecAt(s, nowSample, tid, pSlot);
           let startSample = q.expectedStartSample;
+          if (lp && startSample >= lp.end - tolSamples && nowSample < lp.end - tolSamples) {
+            startSample = lp.start;
+          }
           if (s.positionFraction != null && lenSec > 0 && s.positionFraction >= 0) {
             const est = Math.max(0, Math.round(nowSample - s.positionFraction * lenSec * rSr));
-            if (q.fromStopped && Math.abs(est - q.queuedAtSample) < Math.abs(est - q.expectedStartSample) && Math.abs(est - q.queuedAtSample) <= rSr * 0.5) {
+            if (q.fromStopped && Math.abs(est - q.queuedAtSample) < Math.abs(est - startSample) && Math.abs(est - q.queuedAtSample) <= rSr * 0.5) {
               startSample = q.queuedAtSample;
-            } else if (Math.abs(est - q.expectedStartSample) > rSr * 0.5) {
+            } else if (Math.abs(est - startSample) > rSr * 0.5) {
               startSample = snapSampleToQuant(est, s.quantize, 'nearest');
             }
+          } else if (startSample > nowSample + tolSamples) {
+            /* Unknown clip length (e.g. MIDI on 0.5.0): never open with launchSample ahead of nowSample */
+            const snapped = snapSampleToQuant(nowSample, s.quantize, 'nearest');
+            startSample = snapped <= nowSample + tolSamples ? snapped : nowSample;
           }
           delete rec.queued[tid];
           openActiveRecord(tid, pSlot, startSample, s, q.id);
