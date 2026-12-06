@@ -415,6 +415,8 @@
         btn = doc.createElement('button');
         btn.type = 'button';
         btn.className = 'cue-rec-btn';
+        btn.tabIndex = -1;
+        btn.setAttribute('tabindex', '-1');
         btn.setAttribute('aria-label', 'Record into slot ' + (item.slot + 1));
         btn.setAttribute('title', 'Record into slot ' + (item.slot + 1) + ' (click to start / click again to loop)');
         btn.dataset.trackId = item.trackId;
@@ -464,6 +466,8 @@
         const faBtn = doc.createElement('button');
         faBtn.type = 'button';
         faBtn.className = 'scene-fa-btn';
+        faBtn.tabIndex = -1;
+        faBtn.setAttribute('tabindex', '-1');
         faBtn.dataset.sceneIdx = String(idx);
         faBtn.setAttribute('aria-label', 'Scene ' + (idx + 1) + ' Follow Action');
         faBtn.setAttribute('title', 'Scene ' + (idx + 1) + ' Follow Action');

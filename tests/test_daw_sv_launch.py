@@ -2243,6 +2243,73 @@ class TestMergedReviewR4Fixes(unittest.TestCase):
         self.assertEqual(out["uiSel"], [False, False, True])
         self.assertEqual(out["emittedWhenOff"], [])
 
+    def test_m13_injected_scene_fa_and_cue_rec_buttons_have_tabindex_minus_one(self):
+        out = _run_node(
+            f"""
+            const created = [];
+            const mkBtn = () => {{
+              const attrs = {{}};
+              const el = {{
+                type: '', className: '', tabIndex: 0, dataset: {{}}, textContent: '',
+                classList: {{ toggle: () => {{}} }},
+                setAttribute: (k, v) => {{ attrs[k] = String(v); }},
+                getAttribute: (k) => attrs[k] || null,
+                addEventListener: () => {{}},
+              }};
+              created.push(el);
+              return el;
+            }};
+            const emptySlot = {{
+              dataset: {{ key: '312:0' }},
+              classList: {{ toggle: () => {{}} }},
+              querySelector: () => null,
+              appendChild: () => {{}},
+            }};
+            const sceneCell = {{
+              dataset: {{ key: 'scene:0' }},
+              classList: {{ toggle: () => {{}} }},
+              querySelector: () => null,
+              appendChild: () => {{}},
+            }};
+            const viewEl = {{
+              querySelectorAll: (sel) => {{
+                if (sel.includes('.slot.empty')) return [emptySlot];
+                if (sel.includes('.scene')) return [sceneCell];
+                return [];
+              }},
+            }};
+            const window = {{
+              HX: {{
+                S: {{ session: {{ id: 'm13-s', tracks: [{{ id: '312', arm: true }}] }}, ui: {{ view: 'session' }} }},
+                track: (id) => (id === '312' ? {{ id: '312', rec: true }} : null),
+                on: () => {{}}, emit: () => {{}},
+              }},
+              localStorage: {{ getItem: () => null, setItem: () => {{}} }},
+            }};
+            global.window = window; global.localStorage = window.localStorage;
+            global.document = {{
+              head: {{ appendChild: () => {{}} }},
+              getElementById: (id) => (id === 'viewSession' ? viewEl : null),
+              createElement: (tag) => (tag === 'button' ? mkBtn() : {{ id: '', textContent: '' }}),
+            }};
+            require({json.dumps(str(JS / "launch.js"))});
+            require({json.dumps(str(JS / "launch_ui.js"))});
+            window.HX.launch.syncSlotDecorations({{ full: true }});
+            console.log(JSON.stringify(created.map((b) => ({{
+              cls: b.className,
+              tabIndex: b.tabIndex,
+              attr: b.getAttribute('tabindex'),
+            }}))));
+            """
+        )
+        by_cls = {item["cls"]: item for item in out}
+        self.assertIn("scene-fa-btn", by_cls)
+        self.assertIn("cue-rec-btn", by_cls)
+        self.assertEqual(by_cls["scene-fa-btn"]["tabIndex"], -1)
+        self.assertEqual(by_cls["scene-fa-btn"]["attr"], "-1")
+        self.assertEqual(by_cls["cue-rec-btn"]["tabIndex"], -1)
+        self.assertEqual(by_cls["cue-rec-btn"]["attr"], "-1")
+
 
 if __name__ == "__main__":
     unittest.main()
