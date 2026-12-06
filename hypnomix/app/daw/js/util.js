@@ -71,11 +71,41 @@
   /* event bus */
   const subs = {};
   HX.on = (ev, fn) => { (subs[ev] = subs[ev] || []).push(fn); return () => (subs[ev] = subs[ev].filter((f) => f !== fn)); };
+  const isFocusableEl = (el) => {
+    if (!el || el.disabled || el.hidden) return false;
+    if (el.closest && el.closest('[hidden]')) return false;
+    if (el.getAttribute && el.getAttribute('tabindex') === '-1') return false;
+    const tag = String(el.tagName || el.tag || '').toUpperCase();
+    const isNative = tag === 'BUTTON' || tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || tag === 'A';
+    if (isNative) {
+      if (tag === 'A' && el.getAttribute && el.getAttribute('href') == null && el.href == null) return false;
+      return typeof el.tabIndex !== 'number' || el.tabIndex >= 0 || el.tag != null;
+    }
+    if (typeof el.tabIndex === 'number') return el.tabIndex >= 0;
+    const ti = el.getAttribute && el.getAttribute('tabindex');
+    return ti != null && Number(ti) >= 0;
+  };
+  const docHasFocusable = () => {
+    const root = typeof document !== 'undefined' ? (document.body || document.documentElement) : null;
+    const qa = (typeof document !== 'undefined' && typeof document.querySelectorAll === 'function' && ((s) => document.querySelectorAll(s)))
+      || (root && typeof root.querySelectorAll === 'function' && ((s) => root.querySelectorAll(s)));
+    if (!qa) return false;
+    const sels = ['a', 'button', 'input', 'select', 'textarea', '.cell-k', '[tabindex]'];
+    for (let i = 0; i < sels.length; i++) {
+      let list;
+      try { list = qa(sels[i]); } catch (_) { list = null; }
+      if (!list) continue;
+      for (let j = 0; j < list.length; j++) {
+        if (isFocusableEl(list[j])) return true;
+      }
+    }
+    return false;
+  };
   HX.tabTogglesView = (el, popOpen) => {
     if (popOpen) return false;
-    if (!el || el === document.body || el === document.documentElement) return true;
-    const tag = String(el.tagName || '').toUpperCase();
-    if (tag === 'CANVAS') return true;
+    if (!el || el === document.body || el === document.documentElement) return !docHasFocusable();
+    const tag = String(el.tagName || el.tag || '').toUpperCase();
+    if (tag === 'CANVAS') return !(typeof el.tabIndex === 'number' && el.tabIndex >= 0);
     return !!(el.dataset && el.dataset.tabSurface);
   };
   /* a crash autosave waits while the transport plays or records, unless the engine has session_autosave (0.4.0: safe during playback) */

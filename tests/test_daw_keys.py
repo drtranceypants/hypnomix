@@ -343,5 +343,147 @@ print(JSON.stringify(out));
         self.assertIn("preselect || HX.selectedTrackIds()", (JS / "groups.js").read_text(encoding="utf-8"))
 
 
+class TabFocusNavigation(unittest.TestCase):
+    def test_tab_walks_controls_and_clip_slots_without_trapping_on_body(self):
+        app_src = (JS / "app.js").read_text(encoding="utf-8")
+        start_idx = app_src.index("  const typing = () =>")
+        end_idx = app_src.index("  HX.on('engine'")
+        key_block = app_src[start_idx:end_idx]
+
+        tab_setup = r"""
+document.documentElement = new El('html'); document.documentElement.tagName = 'HTML';
+document.body.tagName = 'BODY';
+window.addEventListener = window.addEventListener || function () {};
+var viewEl = new El('div'); viewEl.id = 'viewSession'; document.body.append(viewEl);
+var origMatches = matches;
+function matchWithId(n, sel) {
+  return sel.split(',').some(function (s) {
+    s = s.trim();
+    if (s[0] === '#') return n.id === s.slice(1);
+    if (s[0] === '.') return n.cls && n.cls.indexOf(s.slice(1)) >= 0;
+    return (n.tagName || n.tag || '').toUpperCase() === s.toUpperCase();
+  });
+}
+El.prototype.querySelectorAll = function (sel) { return this.all(function (k) { return matchWithId(k, sel); }); };
+El.prototype.querySelector = function (sel) { return this.all(function (k) { return matchWithId(k, sel); })[0] || null; };
+document.querySelectorAll = function (sel) { return document.body.querySelectorAll(sel); };
+document.querySelector = function (sel) { return document.body.querySelector(sel); };
+"""
+        files = ["util.js", "shortcuts.js", "store.js", "clips.js"]
+        body = TRACKS + ENGINE_CUES + r"""
+HX.S.ui = HX.S.ui || { view: 'arrange', trackId: 'a' };
+HX.pos = function () { return 0; };
+HX.noEngineScreen = function () { return false; };
+HX.setView = function (v) { HX.S.ui.view = v; };
+HX.toggleSessionArrange = function () { HX.setView(HX.S.ui.view === 'session' ? 'arrange' : 'session'); };
+var S = HX.S;
+var app = { classList: { toggle: function () {}, remove: function () {}, contains: function () { return false; } } };
+var pop = null;
+function trapTab() {}
+function closePop() {}
+""" + key_block + r"""
+var btnPlay = new El('button'); btnPlay.id = 'btnPlay'; btnPlay.tagName = 'BUTTON'; btnPlay.tabIndex = 0;
+document.body.append(btnPlay);
+HX.$ = function (s) { return s === '#viewSession' ? viewEl : document.querySelector(s); };
+HX.mountSession();
+var grid = viewEl.querySelector('.sg');
+var firstSlot = grid.all(function (k) { return k.cls && k.cls.indexOf('slot') >= 0 && k.tabIndex === 0; })[0];
+var rawCanvas = new El('canvas'); rawCanvas.tagName = 'CANVAS';
+var specCanvas = new El('canvas'); specCanvas.tagName = 'CANVAS'; specCanvas.setAttribute('tabindex', '0');
+var surface = new El('div'); surface.tagName = 'DIV'; surface.dataset.tabSurface = '1';
+
+function fireDocKey(key, extra) {
+  var tgt = document.activeElement || document.body;
+  var e = Object.assign({
+    key: key, code: key === 'Tab' ? 'Tab' : '',
+    metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, repeat: false,
+    target: tgt, defaultPrevented: false,
+    preventDefault: function () { this.defaultPrevented = true; },
+    stopPropagation: function () {},
+  }, extra || {});
+  (docL.keydown || []).forEach(function (fn) { fn(e); });
+  return e;
+}
+
+var out = {};
+out.toggles = {
+  bodyWithControls: HX.tabTogglesView(document.body, false),
+  htmlWithControls: HX.tabTogglesView(document.documentElement, false),
+  button: HX.tabTogglesView(btnPlay, false),
+  slot: HX.tabTogglesView(firstSlot, false),
+  rawCanvas: HX.tabTogglesView(rawCanvas, false),
+  rawCanvasPop: HX.tabTogglesView(rawCanvas, true),
+  focusableCanvas: HX.tabTogglesView(specCanvas, false),
+  tabSurface: HX.tabTogglesView(surface, false),
+  tabSurfacePop: HX.tabTogglesView(surface, true),
+};
+
+/* 1. Tab on BODY in Arrange or Session never calls preventDefault or ping-pongs views */
+HX.S.ui.view = 'arrange';
+document.activeElement = document.body;
+var eBodyArr = fireDocKey('Tab');
+out.bodyArr = { prevented: eBodyArr.defaultPrevented, view: HX.S.ui.view };
+
+HX.S.ui.view = 'session';
+document.activeElement = document.body;
+var eBodySes = fireDocKey('Tab');
+out.bodySes = { prevented: eBodySes.defaultPrevented, view: HX.S.ui.view };
+
+/* 2. Tab on a button or a clip slot is never hijacked by act('switchView') */
+btnPlay.focus();
+var eBtn = fireDocKey('Tab');
+out.btnTab = { prevented: eBtn.defaultPrevented, view: HX.S.ui.view, kbdFocus: HX.keyboardFocus() };
+
+firstSlot.focus();
+var eSlot = fireDocKey('Tab');
+out.slotTab = { prevented: eSlot.defaultPrevented, view: HX.S.ui.view };
+
+specCanvas.focus();
+var eSpec = fireDocKey('Tab');
+out.specTab = { prevented: eSpec.defaultPrevented, view: HX.S.ui.view };
+
+/* 3. Alt+Tab still switches Arrange <-> Session from any control, and Tab on [data-tab-surface] still works */
+btnPlay.focus();
+var eAlt1 = fireDocKey('Tab', { altKey: true });
+var viewAfterAlt1 = HX.S.ui.view;
+var eAlt2 = fireDocKey('Tab', { altKey: true });
+var viewAfterAlt2 = HX.S.ui.view;
+out.altTab = { p1: eAlt1.defaultPrevented, v1: viewAfterAlt1, p2: eAlt2.defaultPrevented, v2: viewAfterAlt2 };
+
+surface.focus();
+var eSurf = fireDocKey('Tab');
+out.surfaceTab = { prevented: eSurf.defaultPrevented, view: HX.S.ui.view };
+
+print(JSON.stringify(out));
+"""
+        cmd = _jscheck.need_runner(self)
+        src = FAKE_DOM + tab_setup + "".join((JS / f).read_text(encoding="utf-8") + "\n" for f in files) + body
+        with tempfile.TemporaryDirectory() as td:
+            f = Path(td) / "t_tab.js"
+            f.write_text(src, encoding="utf-8")
+            proc = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=60, encoding="utf-8")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        r = json.loads(proc.stdout.strip().splitlines()[-1])
+
+        self.assertEqual(r["toggles"], {
+            "bodyWithControls": False,
+            "htmlWithControls": False,
+            "button": False,
+            "slot": False,
+            "rawCanvas": True,
+            "rawCanvasPop": False,
+            "focusableCanvas": False,
+            "tabSurface": True,
+            "tabSurfacePop": False,
+        })
+        self.assertEqual(r["bodyArr"], {"prevented": False, "view": "arrange"})
+        self.assertEqual(r["bodySes"], {"prevented": False, "view": "session"})
+        self.assertEqual(r["btnTab"], {"prevented": False, "view": "session", "kbdFocus": True})
+        self.assertEqual(r["slotTab"], {"prevented": False, "view": "session"})
+        self.assertEqual(r["specTab"], {"prevented": False, "view": "session"})
+        self.assertEqual(r["altTab"], {"p1": True, "v1": "arrange", "p2": True, "v2": "session"})
+        self.assertEqual(r["surfaceTab"], {"prevented": True, "view": "arrange"})
+
+
 if __name__ == "__main__":
     unittest.main()

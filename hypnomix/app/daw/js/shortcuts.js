@@ -248,6 +248,10 @@
     const km = HX.keymaps[activeKeymap] || HX.keymaps[DEFAULT_KEYMAP];
     const spec = km && km.actions && km.actions[action];
     if (!spec || !spec.binds) return false;
+    if (action === 'switchView' && e && e.key === 'Tab' && !e.altKey && !e.shiftKey && !e.metaKey && !e.ctrlKey && e.target) {
+      const target = (typeof document !== 'undefined' && document.activeElement) ? document.activeElement : e.target;
+      if (HX.tabTogglesView && !HX.tabTogglesView(target, !!(HX.modalOpen && HX.modalOpen()))) return false;
+    }
     for (let i = 0; i < spec.binds.length; i++) {
       if (HX.matchKeyToken(e, spec.binds[i])) return true;
     }
