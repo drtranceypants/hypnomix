@@ -1596,7 +1596,9 @@
       if (availH < 40) return;
       const djHost = inDjHost();
       const sesW = (root && root.clientWidth) || (typeof window !== 'undefined' && Number(window.innerWidth)) || 0;
+      const sesH = (root && root.clientHeight) || 0;
       const isPhone = sesW > 0 && sesW <= 600;
+      const compactH = sesH > 0 && sesH <= 420;
       const sc = HX.getUiScaleValue ? HX.getUiScaleValue() : 1;
       const hdrEl = grid.querySelector && grid.querySelector('.col-h');
       const stpEl = grid.querySelector && grid.querySelector('.stoprow');
@@ -1606,7 +1608,7 @@
       const fallbackScenes = engine ? Math.max(djHost ? 4 : 1, (C() && C().rows) || 1) : Math.max(djHost ? 4 : 1, (S.scenes && S.scenes.length) || 1);
       const sceneCount = Math.max(djHost ? 4 : 1, domScenes || fallbackScenes);
       const gaps = sceneCount + 1;
-      const minRowH = djHost ? 20 : isPhone ? 22 : Math.round(24 * Math.min(1.35, Math.max(0.95, sc)));
+      const minRowH = djHost ? 20 : isPhone ? 22 : compactH ? 24 : Math.round(24 * Math.min(1.35, Math.max(0.95, sc)));
       const maxRowH = djHost ? 68 : isPhone ? 44 : 140;
       const rawRowH = Math.floor((availH - hdrH - stpH - gaps - 1) / sceneCount);
       const rowH = HX.clamp(rawRowH, minRowH, maxRowH);
@@ -1624,7 +1626,7 @@
       else syncFitSlider();
       fitSceneRows();
       syncMixScrollbar();
-      if (sgBar && sgBar._hxOverflow && typeof sgBar._hxOverflow.reflow === 'function') sgBar._hxOverflow.reflow();
+      if (sgBar && sgBar._hxOverflow && typeof sgBar._hxOverflow.reflow === 'function') sgBar._hxOverflow.reflow(true);
     };
     const sesWidthSlider = h('input.hx-width-slider#sesWidthSlider', {
       type: 'range', min: String(MIN_SES_COL_W), max: '320', step: '2', value: String(colMinW),

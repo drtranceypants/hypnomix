@@ -3902,13 +3902,19 @@ button.cue-chip { border: 0; font: inherit; font-size: var(--fs-s); line-height:
 @media (max-height: 760px) {
   .view-session .sg-bar { padding: 2px var(--s3); }
   .view-session .sg-scroll { min-height: 112px; }
-  .view-session .sg-mix { height: var(--sg-mix-h, 88px); min-height: 68px; }
+  .view-session .sg .col-h { height: 24px; }
+  .view-session .stoprow { height: 21px; }
+  .view-session .sg-mix { height: var(--sg-mix-h, 76px); min-height: 62px; }
   .view-session .sg-bottom-tabs { padding: 2px 6px; }
 }
 @media (max-width: 600px) {
-  .view-session .sg-bar { flex-wrap: nowrap; overflow: hidden; gap: 3px 4px; padding: 2px 6px; }
-  .view-session .sg-bar .hx-width-lbl { display: none; }
-  .view-session .sg-bar .hx-width-slider { width: 52px; }
+  .view-session .sg-bar { flex-wrap: nowrap; overflow: hidden; gap: 2px 4px; padding: 2px 4px; }
+  .view-session .sg-bar .hx-width-ctl { gap: 3px; }
+  .view-session .sg-bar .hx-width-lbl,
+  .view-session .sg-bar .hx-width-val { display: none; }
+  .view-session .sg-bar .hx-width-slider { width: 44px; }
+  .view-session .sg-bar .sg-bar-btn,
+  .view-session .sg-bar .hx-more-btn { padding: 0 5px; font-size: 11px; }
   .view-session .sg-scroll { min-height: 108px; }
   .view-session .sg .col-h { height: 22px; padding: 0 4px; font-size: 11px; }
   .view-session .sg .col-h.col-h-scenes { padding: 0 4px; gap: 3px; }

@@ -1216,6 +1216,8 @@ class TestRound2DockingContrastA11yAndLayout(unittest.TestCase):
         self.assertRegex(css, r"\.slot\.clip\.has-follow\s+\.slot-launch::after\s*\{[^}]*left:\s*50%;[^}]*transform:\s*translate\(-50%,\s*-50%\)")
         # F2: Sibling .cue-props-host layout inside .devices.has-cue-props
         self.assertIn(".devices.has-cue-props > .cue-props-host", css)
+        # F6: Phone toolbar hides .hx-width-val so .sg-bar never overflows horizontally at 390px
+        self.assertIn(".view-session .sg-bar .hx-width-val", css)
 
 
 if __name__ == "__main__":
