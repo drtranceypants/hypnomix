@@ -5933,6 +5933,151 @@ function snap(sample, rolling, playingSlot, s0State, s1State, s1Queued, s1Frac =
         self.assertEqual(caps[1]["end_sample"], 144000)
         self.assertEqual(r["qNewerAfterOlderReject"], 3, "late rejection of older launch must not drop newer queued entry")
 
+    def test_r9_4d_empty_slot_scene_launch_checks_target_cue_isolated_and_clears_stopping_at_on_reject(self):
+        """R9-4(d): Empty-slot scene_launch must check cueIsolated on target slot n (not actSlot),
+        and must clear/restore rec.stoppingAt if scene_launch rejects."""
+        script = r"""
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const root = __ROOT__;
+
+function makeEnv(rejectScene) {
+  let nowMs = 1000;
+  const bus = {};
+  const HX = {
+    S: {
+      session: {
+        name: 'R94dTest', path: '/tmp/r94d', tempo: 120, meter: [4, 4], sampleRate: 48000, lengthBeats: 64,
+        tracks: [
+          { id: '312', name: 'Synth', kind: 'audio', real: true, clips: [] },
+          { id: '130', name: 'Drums', kind: 'midi', real: true, clips: [] },
+        ],
+        returns: [], master: { id: 'm', name: 'Master', isMaster: true },
+      },
+      ui: { view: 'session', backToArr: false },
+      history: [], future: [], launched: {},
+    },
+    T: { playing: false, rec: false, sessionRec: false, beat: 0, anchorBeat: 0, anchorT: 1000 },
+    engineSessionPath: '/tmp/r94d',
+    enginePid: 94401,
+    mcp: {
+      connected: true,
+      has: (n) => ['cue_list', 'cue_launch', 'scene_launch', 'cue_stop', 'transport_play', 'transport_stop', 'transport_locate_sample'].includes(n),
+      call: async (name, args) => {
+        if (name === 'scene_launch' && rejectScene) throw new Error('scene_launch rejected');
+        if (name === 'transport_play') return { ok: true, sample: Math.round((HX.T.beat / 2) * 48000) };
+        return { ok: true };
+      },
+    },
+    tabLeader: { id: 'tab-r94d', isLeader: () => true, claim: () => true, broadcast: () => {} },
+    $: () => null,
+    on: (ev, fn) => { (bus[ev] = bus[ev] || []).push(fn); },
+    emit: (ev, d) => { (bus[ev] || []).forEach((fn) => fn(d)); },
+    track: (id) => HX.S.session.tracks.find((t) => t.id === String(id)),
+    pos: () => HX.T.beat,
+    serial: (fn) => fn(),
+    toast: () => {}, log: () => {},
+    play: async () => { HX.T.playing = true; HX.T.anchorBeat = HX.T.beat; HX.T.anchorT = nowMs; return { ok: true, sample: Math.round((HX.T.beat / 2) * 48000) }; },
+  };
+  const ctx = vm.createContext({
+    window: null, document: { getElementById: () => null, querySelector: () => null },
+    HX, performance: { now: () => nowMs },
+    setTimeout: () => 1, clearTimeout: () => {},
+    localStorage: { length: 0, key: () => null, getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    console,
+  });
+  ctx.window = ctx;
+  vm.runInContext(fs.readFileSync(path.join(root, 'js/cues.js'), 'utf8'), ctx);
+  return HX;
+}
+
+const initSnap = {
+  sample: 0, sampleRate: 48000, rolling: false, scenes: 8,
+  tracks: [
+    {
+      trackId: '312', name: 'Synth', dataType: 'audio', playingSlot: -1,
+      slots: [
+        { slot: 0, name: 'Pad', empty: false, state: 'stopped', quantize: 'bar', cueIsolated: false, lengthSeconds: 4.0, beats: 8 },
+        /* Target empty slot 5 has Stop Button removed (cueIsolated: true) */
+        { slot: 5, name: '', empty: true, state: 'stopped', quantize: 'bar', cueIsolated: true },
+      ],
+    },
+    {
+      trackId: '130', name: 'Drums', dataType: 'midi', playingSlot: -1,
+      slots: [
+        /* Active slot 0 has cueIsolated: true, while empty target slot 5 is NOT isolated (normal Stop button) */
+        { slot: 0, name: 'Beat', empty: false, state: 'stopped', quantize: 'bar', cueIsolated: true, lengthSeconds: 4.0, beats: 8 },
+        { slot: 5, name: '', empty: true, state: 'stopped', quantize: 'bar', cueIsolated: false },
+      ],
+    },
+  ],
+};
+
+const runningBothSnap = {
+  sample: 12000, sampleRate: 48000, rolling: true, scenes: 8,
+  tracks: [
+    {
+      trackId: '312', name: 'Synth', dataType: 'audio', playingSlot: 0,
+      slots: [
+        { slot: 0, name: 'Pad', empty: false, state: 'running', quantize: 'bar', cueIsolated: false, lengthSeconds: 4.0, beats: 8, positionFraction: 12000 / 192000 },
+        { slot: 5, name: '', empty: true, state: 'stopped', quantize: 'bar', cueIsolated: true },
+      ],
+    },
+    {
+      trackId: '130', name: 'Drums', dataType: 'midi', playingSlot: 0,
+      slots: [
+        { slot: 0, name: 'Beat', empty: false, state: 'running', quantize: 'bar', cueIsolated: true, lengthSeconds: 4.0, beats: 8, positionFraction: 12000 / 192000 },
+        { slot: 5, name: '', empty: true, state: 'stopped', quantize: 'bar', cueIsolated: false },
+      ],
+    },
+  ],
+};
+
+(async () => {
+  /* A: Accepted scene_launch(5):
+     - track 312 target slot 5 is empty + cueIsolated:true -> MUST NOT set stoppingAt['312'] or queue slot 5
+     - track 130 target slot 5 is empty + cueIsolated:false (even though actSlot 0 has cueIsolated:true) -> MUST set stoppingAt['130'] */
+  const HA = makeEnv(false);
+  HA.T.playing = false; HA.T.rec = true; HA.T.beat = 0;
+  HA.cues.apply(initSnap, HA.cues._seq(), HA.cues._launchGen().doneGen);
+  await HA.launchScene(0);
+  HA.T.beat = 0.5;
+  HA.cues.apply(runningBothSnap, HA.cues._seq(), HA.cues._launchGen().doneGen);
+  HA.T.beat = 1.0; // sample 24000, mid-bar 1
+  await HA.launchScene(5);
+  const resAccepted = {
+    stoppingAt: Object.assign({}, HA.cues.arrRec.stoppingAt),
+    queued: Object.keys(HA.cues.arrRec.queued),
+  };
+
+  /* B: Rejected scene_launch(5): MUST clear rec.stoppingAt['130'] that it set */
+  const HB = makeEnv(true);
+  HB.T.playing = false; HB.T.rec = true; HB.T.beat = 0;
+  HB.cues.apply(initSnap, HB.cues._seq(), HB.cues._launchGen().doneGen);
+  await HB.launch('312', 0);
+  await HB.launch('130', 0);
+  HB.T.beat = 0.5;
+  HB.cues.apply(runningBothSnap, HB.cues._seq(), HB.cues._launchGen().doneGen);
+  HB.T.beat = 1.0;
+  await HB.launchScene(5);
+  const resRejected = {
+    stoppingAt: Object.assign({}, HB.cues.arrRec.stoppingAt),
+    queued: Object.keys(HB.cues.arrRec.queued),
+  };
+
+  console.log(JSON.stringify({ resAccepted, resRejected }));
+})();
+""".replace("__ROOT__", json.dumps(str(ROOT)))
+        r = _run_node(script)
+        # Accepted scene 5: 312 untouched (target slot 5 cueIsolated: true), 130 scheduled to stop at bar 2 (96000)
+        self.assertNotIn("312", r["resAccepted"]["stoppingAt"], r["resAccepted"])
+        self.assertEqual(r["resAccepted"]["queued"], [], "empty isolated target slot must not be queued as a clip launch")
+        self.assertEqual(r["resAccepted"]["stoppingAt"].get("130"), 96000, r["resAccepted"])
+        # Rejected scene 5: stoppingAt cleared cleanly
+        self.assertEqual(r["resRejected"]["stoppingAt"], {}, "rejected scene_launch must clear rec.stoppingAt it set")
+        self.assertEqual(r["resRejected"]["queued"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

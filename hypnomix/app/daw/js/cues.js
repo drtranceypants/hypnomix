@@ -1684,10 +1684,13 @@
     const loopOnFromStopped = !!(fromStopped && S.session && S.session.loop && S.session.loop.on);
     const atSample = resolveFromStoppedAtSample(viewBeatToSample(curBeat()), loopOnFromStopped);
     const launchedTids = [];
+    const prevStoppingByTid = {};
+    const clearedQueuedByTid = {};
     for (const tid of Object.keys(C.tracks || {})) {
       const tr = C.tracks[tid];
       if (!tr) continue;
-      const slotObj = tr.slots && tr.slots[n];
+      const rawTarget = tr.slots && tr.slots[n];
+      const slotObj = rawTarget && !rawTarget.empty ? rawTarget : null;
       if (slotObj) {
         launchedTids.push(tid);
         delete trackBtaSeq[String(tid)];
@@ -1697,18 +1700,48 @@
           recordLaunchEvent(tid, n, atSample, fromStopped, slotObj);
         }
       } else if (tr.playingSlot >= 0 || rec.active[tid] || rec.queued[tid]) {
+        const targetIsolated = !!(
+          (rawTarget && (rawTarget.cueIsolated || rawTarget.cue_isolated)) ||
+          (typeof HX.isEmptySlotNoStop === 'function' && HX.isEmptySlotNoStop(tid, n)) ||
+          (typeof document !== 'undefined' && document && typeof document.querySelector === 'function' && (() => {
+            try {
+              const el = document.querySelector('.slot.no-stop[data-track="' + String(tid).replace(/"/g, '\\"') + '"][data-slot="' + n + '"]');
+              return !!el;
+            } catch (_) { return false; }
+          })())
+        );
+        if (targetIsolated) continue;
         if (tr.playingSlot >= 0) C.overridden.add(String(tid));
         if (HX.T && HX.T.rec && !C.hasEngineArrRec()) {
-          delete rec.queued[tid];
+          if (rec.queued[tid]) {
+            clearedQueuedByTid[tid] = rec.queued[tid];
+            delete rec.queued[tid];
+          }
           if (rec.active[tid]) {
+            prevStoppingByTid[tid] = Object.prototype.hasOwnProperty.call(rec.stoppingAt, tid) ? rec.stoppingAt[tid] : undefined;
             const actSlot = C.slot(tid, rec.active[tid].slot);
-            if (!(actSlot && actSlot.cueIsolated)) {
-              rec.stoppingAt[tid] = snapSampleToQuant(atSample, actSlot && actSlot.quantize, 'ceil');
-            }
+            rec.stoppingAt[tid] = snapSampleToQuant(atSample, actSlot && actSlot.quantize, 'ceil');
           }
         }
       }
     }
+    const rollbackSceneLaunch = () => {
+      dropQueuedForFailedLaunch(launchedTids, n, myQueuedSeq);
+      let changed = false;
+      for (const tid of Object.keys(prevStoppingByTid)) {
+        const prevVal = prevStoppingByTid[tid];
+        if (prevVal === undefined) delete rec.stoppingAt[tid];
+        else rec.stoppingAt[tid] = prevVal;
+        changed = true;
+      }
+      for (const tid of Object.keys(clearedQueuedByTid)) {
+        if (!rec.queued[tid]) {
+          rec.queued[tid] = clearedQueuedByTid[tid];
+          changed = true;
+        }
+      }
+      if (changed) saveArrRecState();
+    };
     if (launchedTids.length) pendingLaunchSeq = cmdSeq;
     saveOverridden('set');
     C.syncBackToArr();
@@ -1719,14 +1752,14 @@
         if (fromStopped && HX.T && HX.T.rec && !C.hasEngineArrRec()) reconcileFromStoppedLaunch(launchedTids, playRes, true);
       }
       const r = await call('scene_launch', { scene: n }, 'Scene');
-      if (!r) dropQueuedForFailedLaunch(launchedTids, n, myQueuedSeq);
+      if (!r) rollbackSceneLaunch();
       if (!loopOnFromStopped) {
         playRes = await ensureRolling();
         if (fromStopped && HX.T && HX.T.rec && !C.hasEngineArrRec()) reconcileFromStoppedLaunch(launchedTids, playRes, false);
       }
       return r;
     } catch (err) {
-      dropQueuedForFailedLaunch(launchedTids, n, myQueuedSeq);
+      rollbackSceneLaunch();
       throw err;
     } finally {
       launchInFlight = Math.max(0, launchInFlight - 1);
