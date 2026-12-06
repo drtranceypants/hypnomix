@@ -10,47 +10,35 @@
   const I = L._internal;
   const S = I.S;
 
-  const suspendedEngineFollows = Object.create(null);
-  const sceneOverriddenClipFollows = Object.create(null);
-  const userSlotFollows = Object.create(null); /* logical action per slot for group-target recomputation */
-  const rememberedClipFollow = Object.create(null);
+  const suspendedEngineFollows = Object.create(null), sceneOverriddenClipFollows = Object.create(null);
+  const userSlotFollows = Object.create(null), rememberedClipFollow = Object.create(null);
   let activeSceneFollow = null, internalSceneChain = false, launchSceneHooked = false, sawSceneLaunchEvent = false, handledByWrapper = null, sawBtaEvent = false;
 
   function persistFollowState() {
-    const sfCopy = S.session && S.session.sceneFollowActions ? Object.assign({}, S.session.sceneFollowActions) : {};
     I.writePersistedSession({
       globalFollowEnabled: !!I.state.globalFollowEnabled,
       suspendedEngineFollows: Object.assign({}, suspendedEngineFollows),
       sceneOverriddenClipFollows: Object.assign({}, sceneOverriddenClipFollows),
       userSlotFollows: Object.assign({}, userSlotFollows),
-      sceneFollowActions: sfCopy,
+      sceneFollowActions: S.session && S.session.sceneFollowActions ? Object.assign({}, S.session.sceneFollowActions) : {},
     });
   }
-
   function syncGlobalFollowButton() {
     const on = !!I.state.globalFollowEnabled;
     if (S.ui) S.ui.globalFollow = on;
     const btn = typeof document !== 'undefined' && document && document.getElementById ? document.getElementById('btnGlobalFollow') : null;
     if (btn && btn.classList) { btn.classList.toggle('on', on); btn.setAttribute('aria-pressed', String(on)); }
   }
-
   function hydrateFollowState() {
-    for (const k of Object.keys(suspendedEngineFollows)) delete suspendedEngineFollows[k];
-    for (const k of Object.keys(sceneOverriddenClipFollows)) delete sceneOverriddenClipFollows[k];
-    for (const k of Object.keys(userSlotFollows)) delete userSlotFollows[k];
+    [suspendedEngineFollows, sceneOverriddenClipFollows, userSlotFollows].forEach((m) => { for (const k of Object.keys(m)) delete m[k]; });
     const saved = I.readPersistedSession();
     I.state.globalFollowEnabled = saved.globalFollowEnabled !== undefined ? !!saved.globalFollowEnabled : true;
     if (saved.suspendedEngineFollows && typeof saved.suspendedEngineFollows === 'object') Object.assign(suspendedEngineFollows, saved.suspendedEngineFollows);
     if (saved.sceneOverriddenClipFollows && typeof saved.sceneOverriddenClipFollows === 'object') Object.assign(sceneOverriddenClipFollows, saved.sceneOverriddenClipFollows);
     if (saved.userSlotFollows && typeof saved.userSlotFollows === 'object') Object.assign(userSlotFollows, saved.userSlotFollows);
-    if (saved.sceneFollowActions && typeof saved.sceneFollowActions === 'object' && S.session) {
-      S.session.sceneFollowActions = Object.assign({}, saved.sceneFollowActions, S.session.sceneFollowActions || {});
-    }
+    if (saved.sceneFollowActions && typeof saved.sceneFollowActions === 'object' && S.session) S.session.sceneFollowActions = Object.assign({}, saved.sceneFollowActions, S.session.sceneFollowActions || {});
     syncGlobalFollowButton();
-    /* Reload mid-chain: restore any persisted Scene Follow overrides so clip follows are never wiped (R2-08) */
-    if (!activeSceneFollow && Object.keys(sceneOverriddenClipFollows).length && HX.mcp && HX.mcp.connected) {
-      restoreSceneOverriddenClips();
-    }
+    if (!activeSceneFollow && Object.keys(sceneOverriddenClipFollows).length && HX.mcp && HX.mcp.connected) restoreSceneOverriddenClips();
   }
 
   async function batchCueProps(calls) {
@@ -127,7 +115,7 @@
   function captureAndClearSlotFollow(map, tid, n, s, calls) {
     const fa1 = s.followAction || s.follow_action || 'none', fa2 = s.followAction2 || s.follow_action2 || 'none';
     if (fa1 === 'none' && fa2 === 'none') return;
-    map[I.slotKey(tid, n)] = { trackId: tid, slot: n, follow_action: fa1, follow_action2: fa2, jump_targets: s.jumpTargets || s.jump_targets || [], jump_targets2: s.jumpTargets2 || s.jump_targets2 || [] };
+    map[I.slotKey(tid, n)] = { trackId: tid, slot: n, regionId: s.regionId || null, file: s.file || null, follow_action: fa1, follow_action2: fa2, jump_targets: s.jumpTargets || s.jump_targets || [], jump_targets2: s.jumpTargets2 || s.jump_targets2 || [] };
     calls.push({ name: 'cue_set_props', args: { track_id: tid, slot: n, follow_action: 'none', follow_action2: 'none' } });
     s.followAction = 'none'; s.followAction2 = 'none';
   }
@@ -208,70 +196,42 @@
     delete userSlotFollows[k][field];
     if (!Object.keys(userSlotFollows[k]).length) delete userSlotFollows[k];
   }
+  async function applyMovedOverride(srcKey, dstTid, dstRow, copy, saved) {
+    const dstKey = I.slotKey(dstTid, dstRow), dr = Number(dstRow);
+    if (typeof I.moveSlotKeyMap === 'function') I.moveSlotKeyMap(userSlotFollows, srcKey, dstKey, copy);
+    if (typeof I.moveQuantSlot === 'function') I.moveQuantSlot(srcKey, dstKey, copy);
+    if (typeof I.moveModeSlot === 'function') I.moveModeSlot(srcKey, dstKey, copy);
+    if (!saved) return;
+    if (!copy && srcKey !== dstKey) delete sceneOverriddenClipFollows[srcKey];
+    const dstSaved = Object.assign({}, saved, { trackId: dstTid, slot: dr });
+    if (activeSceneFollow && dr === activeSceneFollow.sceneIdx) sceneOverriddenClipFollows[dstKey] = dstSaved;
+    else await batchCueProps([buildRestoreCall(dstSaved)]);
+    persistFollowState();
+  }
+  function remapSceneReorder(f, t) {
+    const mapRow = (r) => (r === f ? t : (f < t && r > f && r <= t) ? r - 1 : (t < f && r >= t && r < f) ? r + 1 : r);
+    if (S.session && S.session.sceneFollowActions) {
+      const nextSf = {};
+      for (const k of Object.keys(S.session.sceneFollowActions)) {
+        const nk = mapRow(Number(k)), v = Object.assign({}, S.session.sceneFollowActions[k]);
+        if (Array.isArray(v.jumpTargetsA)) v.jumpTargetsA = v.jumpTargetsA.map(mapRow);
+        if (Array.isArray(v.jumpTargetsB)) v.jumpTargetsB = v.jumpTargetsB.map(mapRow);
+        nextSf[nk] = v;
+      }
+      S.session.sceneFollowActions = nextSf;
+    }
+    if (activeSceneFollow) activeSceneFollow.sceneIdx = mapRow(activeSceneFollow.sceneIdx);
+    if (typeof I.remapSlotKeyMap === 'function') {
+      [sceneOverriddenClipFollows, suspendedEngineFollows, userSlotFollows, rememberedClipFollow].forEach((m) => I.remapSlotKeyMap(m, mapRow));
+    }
+    if (typeof I.remapQuantMaps === 'function') I.remapQuantMaps(mapRow);
+    if (typeof I.remapModeMaps === 'function') I.remapModeMaps(mapRow);
+    persistFollowState();
+    if (typeof L.syncSlotDecorations === 'function') L.syncSlotDecorations();
+    if (HX.emit) HX.emit('scene-follow', { reordered: [f, t] });
+  }
 
-  /* Safe .cue-props follow wiring: rejected 1-clip Other is never saved; preserves logical action display (R2-11) */
-  L._enhanceCuePropsFollow = function (root, tid, n) {
-    const doc = typeof document !== 'undefined' ? document : null;
-    const k = I.slotKey(tid, n);
-    const wireFollowSelect = (selId, field, targetsField) => {
-      const fSel = root.querySelector('#' + selId);
-      if (!fSel) return;
-      if (!fSel._hxAnyOtherBound) {
-        if (doc && typeof doc.createElement === 'function') {
-          const jumpOpt = fSel.querySelector('option[value="jump"]');
-          if (!fSel.querySelector('option[value="any"]')) {
-            const oAny = doc.createElement('option'); oAny.value = 'any'; oAny.textContent = 'Any (in group)';
-            if (jumpOpt) fSel.insertBefore(oAny, jumpOpt); else fSel.appendChild(oAny);
-          }
-          if (!fSel.querySelector('option[value="other"]')) {
-            const oOther = doc.createElement('option'); oOther.value = 'other'; oOther.textContent = 'Other (in group)';
-            if (jumpOpt) fSel.insertBefore(oOther, jumpOpt); else fSel.appendChild(oOther);
-          }
-        }
-        fSel._hxAnyOtherBound = true;
-        fSel.addEventListener('change', (ev) => {
-          const val = fSel.value;
-          const tr = I.translateFollowActionForEngine(val, n, tid);
-          if (tr.singleClipOther) {
-            if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
-            clearUserSlotFollow(k, field);
-            fSel.value = 'none';
-            if (I.state.globalFollowEnabled && typeof HX.cueSetProps === 'function') HX.cueSetProps(tid, n, { [field]: 'none' });
-            persistFollowState();
-            if (typeof HX.toast === 'function') HX.toast('Other requires at least 2 clips in the group — set to None', 2200);
-            return;
-          }
-          const isGroupAction = (val === 'any' || val === 'other' || val === 'next' || val === 'prev' || val === 'first' || val === 'last');
-          if (isGroupAction) userSlotFollows[k] = Object.assign({}, userSlotFollows[k] || {}, { [field]: val });
-          else clearUserSlotFollow(k, field);
-          if (!I.state.globalFollowEnabled) {
-            if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
-            const prev = suspendedEngineFollows[k] || { trackId: tid, slot: n, follow_action: 'none', follow_action2: 'none', jump_targets: [], jump_targets2: [] };
-            prev[field] = tr.action;
-            if (tr.targets && tr.targets.length) prev[targetsField] = tr.targets;
-            suspendedEngineFollows[k] = prev;
-            persistFollowState();
-            if (typeof HX.toast === 'function') HX.toast('Follow Action saved (Global Follow Actions is OFF)', 1800);
-            return;
-          }
-          persistFollowState();
-          if (isGroupAction) {
-            if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
-            const payload = { [field]: tr.action };
-            if (tr.action === 'jump' && tr.targets && tr.targets.length) payload[targetsField] = tr.targets;
-            if (typeof HX.cueSetProps === 'function') HX.cueSetProps(tid, n, payload);
-          }
-        }, true);
-      }
-      /* Keep logical group action displayed instead of flipping to 'jump' on cue_list re-render (R2-11) */
-      const logical = userSlotFollows[k] && userSlotFollows[k][field];
-      if (logical && (fSel.value === 'jump' || !I.state.globalFollowEnabled) && fSel.querySelector && fSel.querySelector('option[value="' + logical + '"]')) {
-        fSel.value = logical;
-      }
-    };
-    wireFollowSelect('cuePropFollow', 'follow_action', 'jump_targets');
-    wireFollowSelect('cuePropFollow2', 'follow_action2', 'jump_targets2');
-  };
+  I.followStore = { userSlotFollows, suspendedEngineFollows, clearUserSlotFollow, persistFollowState };
 
   /* Shift+Enter toggles Follow Actions on selected Session clip (gated by Global Follow OFF) */
   L.toggleSelectedClipFollowAction = function () {
@@ -524,7 +484,51 @@
     const wrapped = function () { sawBtaEvent = false; const r = prev.apply(this, arguments); if (!sawBtaEvent) cancelActiveSceneFollow(); return r; };
     wrapped._hxSceneFollowWrapped = true; HX.backToArrangement = wrapped;
   }
-  wrapLaunchScene(); wrapBackToArrangement();
+  let inMoveHook = false;
+  function wrapGridOps() {
+    if (typeof HX.moveOrCopySlot === 'function' && !HX.moveOrCopySlot._hxFollowWrapped) {
+      const prevMove = HX.moveOrCopySlot;
+      const wrappedMove = async function (srcTid, srcRow, dstTid, dstRow, copy) {
+        const srcKey = I.slotKey(srcTid, srcRow), saved = sceneOverriddenClipFollows[srcKey] ? Object.assign({}, sceneOverriddenClipFollows[srcKey]) : null;
+        inMoveHook = true;
+        try {
+          const ok = await prevMove.apply(this, arguments);
+          if (ok !== false) await applyMovedOverride(srcKey, dstTid, dstRow, !!copy, saved);
+          return ok;
+        } finally { inMoveHook = false; }
+      };
+      wrappedMove._hxFollowWrapped = true; HX.moveOrCopySlot = wrappedMove;
+    }
+    if (typeof HX.cueSetClip === 'function' && !HX.cueSetClip._hxFollowWrapped) {
+      const prevSet = HX.cueSetClip;
+      const wrappedSet = async function (tid, n, src) {
+        const res = await prevSet.apply(this, arguments);
+        if (!inMoveHook && src) {
+          const k = I.slotKey(tid, n);
+          if (src.clear) { if (sceneOverriddenClipFollows[k]) { delete sceneOverriddenClipFollows[k]; persistFollowState(); } }
+          else if (src.regionId || src.file) {
+            const matchKey = Object.keys(sceneOverriddenClipFollows).find((ok) => {
+              const s = sceneOverriddenClipFollows[ok];
+              return ok !== k && ((src.regionId && s.regionId === src.regionId) || (src.file && s.file === src.file));
+            });
+            if (matchKey) await applyMovedOverride(matchKey, tid, n, true, Object.assign({}, sceneOverriddenClipFollows[matchKey]));
+          }
+        }
+        return res;
+      };
+      wrappedSet._hxFollowWrapped = true; HX.cueSetClip = wrappedSet;
+    }
+    if (typeof HX.reorderScene === 'function' && !HX.reorderScene._hxFollowWrapped) {
+      const prevReo = HX.reorderScene;
+      const wrappedReo = async function (fromIdx, toIdx) {
+        const f = Number(fromIdx), t = Number(toIdx), ok = await prevReo.apply(this, arguments);
+        if (ok && Number.isInteger(f) && Number.isInteger(t) && f !== t) remapSceneReorder(f, t);
+        return ok;
+      };
+      wrappedReo._hxFollowWrapped = true; HX.reorderScene = wrappedReo;
+    }
+  }
+  wrapLaunchScene(); wrapBackToArrangement(); wrapGridOps();
 
   function handleGlobalFollowClick(e) {
     const tgt = e && e.target;
@@ -534,8 +538,7 @@
       if (typeof e.preventDefault === 'function') e.preventDefault();
       if (typeof e.stopPropagation === 'function') e.stopPropagation();
       if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
-      L.toggleGlobalFollowEnabled();
-      return;
+      L.toggleGlobalFollowEnabled(); return;
     }
     if (typeof document !== 'undefined' && document && document.getElementById && document.getElementById('hxSceneFollowPopover') && !tgt.closest('#hxSceneFollowPopover, .scene-fa-btn') && typeof L.closeSceneFollowPopover === 'function') L.closeSceneFollowPopover();
   }
@@ -569,21 +572,22 @@
 
   hydrateFollowState();
   if (typeof HX.onFrame === 'function') HX.onFrame((beat) => { L.tickSceneFollow(beat); L.tickDemoFollowActions(beat); });
-  if (typeof document !== 'undefined' && document && typeof document.addEventListener === 'function') {
-    document.addEventListener('click', handleGlobalFollowClick, true);
-  }
+  if (typeof document !== 'undefined' && document && typeof document.addEventListener === 'function') document.addEventListener('click', handleGlobalFollowClick, true);
   if (typeof HX.on === 'function') {
+    const rehook = () => { wrapLaunchScene(); wrapBackToArrangement(); wrapGridOps(); };
     HX.on('scene-launched', (payload) => {
       const idx = typeof payload === 'number' ? payload : (payload && (payload.scene != null ? payload.scene : payload.idx));
       if (!Number.isFinite(Number(idx))) return;
       sawSceneLaunchEvent = true;
       if (handledByWrapper === Number(idx)) { handledByWrapper = null; return; }
-      if (!internalSceneChain) L.onSceneLaunched(Number(idx));
+      if (!internalSceneChain) L.onSceneLaunched(Number(idx), payload && typeof payload === 'object' ? payload : undefined);
     });
     HX.on('back-to-arrangement', () => { sawBtaEvent = true; cancelActiveSceneFollow(); });
-    HX.on('session', () => { activeSceneFollow = null; if (L.closeSceneFollowPopover) L.closeSceneFollowPopover(); hydrateFollowState(); wrapLaunchScene(); wrapBackToArrangement(); });
-    HX.on('live', () => { hydrateFollowState(); wrapLaunchScene(); wrapBackToArrangement(); });
+    HX.on('session', () => { activeSceneFollow = null; if (L.closeSceneFollowPopover) L.closeSceneFollowPopover(); hydrateFollowState(); rehook(); });
+    HX.on('live', () => { hydrateFollowState(); rehook(); });
+    HX.on('view', () => wrapGridOps());
     HX.on('cues-structure', async () => {
+      wrapGridOps();
       if (!activeSceneFollow && Object.keys(sceneOverriddenClipFollows).length && HX.mcp && HX.mcp.connected) await restoreSceneOverriddenClips();
       await recomputeGroupFollowTargets(); await reassertSceneOverrides();
     });

@@ -547,10 +547,37 @@
     if (typeof L.syncQuantOptionsUI === 'function') L.syncQuantOptionsUI(); else L.syncGlobalUI();
   }
 
+  function remapSlotKeyMap(map, mapRow) {
+    const next = Object.create(null);
+    for (const k of Object.keys(map)) {
+      const p = parseSlotKey(k);
+      if (!p) continue;
+      const nr = mapRow(p.slot), val = map[k];
+      if (val && typeof val === 'object') {
+        const c = Object.assign({}, val);
+        if ('slot' in c) c.slot = nr;
+        if (Array.isArray(c.jump_targets)) c.jump_targets = c.jump_targets.map(mapRow);
+        if (Array.isArray(c.jump_targets2)) c.jump_targets2 = c.jump_targets2.map(mapRow);
+        next[slotKey(p.trackId, nr)] = c;
+      } else next[slotKey(p.trackId, nr)] = val;
+    }
+    for (const k of Object.keys(map)) delete map[k];
+    Object.assign(map, next);
+  }
+  function moveSlotKeyMap(map, srcKey, dstKey, copy) {
+    if (!Object.prototype.hasOwnProperty.call(map, srcKey)) { delete map[dstKey]; return; }
+    const val = map[srcKey];
+    map[dstKey] = (val && typeof val === 'object') ? Object.assign({}, val) : val;
+    if (!copy && srcKey !== dstKey) delete map[srcKey];
+  }
+  function remapQuantMaps(mapRow) { remapSlotKeyMap(slotQuantModes, mapRow); persistQuantState(); }
+  function moveQuantSlot(srcKey, dstKey, copy) { moveSlotKeyMap(slotQuantModes, srcKey, dstKey, copy); persistQuantState(); }
+
   L._internal = {
     S, VALID_QUANT, VALID_CLIP_QUANT, VALID_MODE, VALID_ACTION, ENGINE_STYLE_MAP, FROM_ENGINE_STYLE, ENGINE_ACTION_MAP,
     state, slotKey, parseSlotKey, hasAdvertisedTool, readPersistedSession, writePersistedSession, normJumpTargets,
     findDemoClip, totalSceneRows, translateFollowActionForEngine, getTrackSlotOccupancy,
+    remapSlotKeyMap, moveSlotKeyMap, remapQuantMaps, moveQuantSlot,
   };
 
   hydrateQuantState();

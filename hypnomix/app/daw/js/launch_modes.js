@@ -521,6 +521,12 @@
   L.enhanceCuePropsQuant = L.enhanceCueProps;
 
   I.ensureTransportRolling = ensureTransportRolling;
+  I.remapModeMaps = function (mapRow) {
+    if (typeof I.remapSlotKeyMap === 'function') { I.remapSlotKeyMap(userSlotModes, mapRow); I.remapSlotKeyMap(slotLegato, mapRow); persistModeState(); }
+  };
+  I.moveModeSlot = function (srcKey, dstKey, copy) {
+    if (typeof I.moveSlotKeyMap === 'function') { I.moveSlotKeyMap(userSlotModes, srcKey, dstKey, copy); I.moveSlotKeyMap(slotLegato, srcKey, dstKey, copy); persistModeState(); }
+  };
   hydrateModeState();
 
   /* Global release listeners (fixes F-03: Mouse, Keyboard, Key Map & MIDI all release on focus/visibility loss) */

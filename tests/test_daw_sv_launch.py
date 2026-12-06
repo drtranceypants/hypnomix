@@ -2065,6 +2065,88 @@ class TestMergedReviewR4Fixes(unittest.TestCase):
         self.assertEqual(out["sceneEvents"][0]["scene"], 1)
         self.assertIs(out["sceneEvents"][0]["viaFollow"], True)
 
+    def test_m10_drag_during_scene_follow_and_scene_reorder_remap(self):
+        out = _run_node(
+            f"""
+            const calls = [], listeners = {{}};
+            const slots = {{
+              0: {{ slot: 0, empty: false, beats: 4, regionId: 'r1', followAction: 'jump', jumpTargets: [3], followAction2: 'none' }},
+              2: null,
+            }};
+            const window = {{
+              HX: {{
+                S: {{ session: {{ id: 'm10-s', tempo: 120, meter: [4, 4] }}, ui: {{ view: 'session' }} }},
+                T: {{ playing: true }},
+                pos: () => 0,
+                launchScene: () => {{}},
+                backToArrangement: async () => ({{ ok: true }}),
+                moveOrCopySlot: async (srcTid, srcRow, dstTid, dstRow, copy) => {{
+                  const s = slots[srcRow];
+                  slots[dstRow] = Object.assign({{}}, s, {{ slot: dstRow }});
+                  if (!copy) slots[srcRow] = null;
+                  return true;
+                }},
+                reorderScene: async (f, t) => true,
+                cues: {{
+                  available: () => true,
+                  rolling: true,
+                  tracks: {{ '312': {{ slots }} }},
+                  slot: (tid, n) => (tid === '312' ? slots[n] || null : null),
+                  kick: () => {{}},
+                }},
+                mcp: {{
+                  connected: true,
+                  has: (t) => t === 'cue_set_props',
+                  call: async (name, args) => {{ calls.push({{ name, args }}); return {{ ok: true }}; }},
+                }},
+                on: (ev, fn) => {{ (listeners[ev] = listeners[ev] || []).push(fn); }},
+                emit: (ev, p) => {{ (listeners[ev] || []).forEach((fn) => fn(p)); }},
+              }},
+              localStorage: {{ getItem: () => null, setItem: () => {{}} }},
+            }};
+            global.window = window; global.localStorage = window.localStorage;
+            require({json.dumps(str(JS / "launch.js"))});
+            require({json.dumps(str(JS / "launch_modes.js"))});
+            require({json.dumps(str(JS / "follow_actions.js"))});
+            (async () => {{
+              const L = window.HX.launch;
+              L.setSlotQuantize('312', 0, 'eighth');
+              L.setSceneFollowConfig(0, {{ enabled: true, bars: 2, actionA: 'jump', jumpTargetsA: [2], chanceA: 100 }});
+              L.setSceneFollowConfig(2, {{ enabled: true, bars: 4, actionA: 'stop', chanceA: 100 }});
+              /* Start Scene Follow on row 0 -> suppresses 312:0 */
+              L.onSceneLaunched(0, {{ beat: 0 }});
+              const suppressedFa = slots[0].followAction;
+              /* 1) Drag clip 312:0 -> 312:2 during active Scene Follow */
+              await window.HX.moveOrCopySlot('312', 0, '312', 2, false);
+              const dstFaAfterMove = slots[2] && slots[2].followAction;
+              const callsBeforeCancel = calls.length;
+              /* Cancel Scene Follow: MUST NOT write restore back to emptied slot 0 */
+              await window.HX.backToArrangement();
+              const restoresToEmptySrc = calls.slice(callsBeforeCancel).filter((c) => c.args && c.args.slot === 0);
+              /* 2) Start Scene Follow on row 0 again, then reorder scene 0 -> 2 */
+              L.onSceneLaunched(0, {{ beat: 0 }});
+              await window.HX.reorderScene(0, 2);
+              const activeAfterReorder = L.getActiveSceneFollow();
+              const cfgAt2 = L.getSceneFollowConfig(2);
+              const cfgAt1 = L.getSceneFollowConfig(1);
+              const qAt1 = L.getSlotQuantize('312', 1); /* clip moved to row 2 earlier, then row 2 shifted -> row 1 */
+              console.log(JSON.stringify({{
+                suppressedFa, dstFaAfterMove, restoresToEmptySrc,
+                activeSceneIdxAfterReorder: activeAfterReorder && activeAfterReorder.sceneIdx,
+                cfgAt2, cfgAt1, qAt1,
+              }}));
+            }})();
+            """
+        )
+        self.assertEqual(out["suppressedFa"], "none")
+        self.assertEqual(out["dstFaAfterMove"], "jump")
+        self.assertEqual(out["restoresToEmptySrc"], [])
+        self.assertEqual(out["activeSceneIdxAfterReorder"], 2)
+        self.assertEqual(out["cfgAt2"]["actionA"], "jump")
+        self.assertEqual(out["cfgAt2"]["jumpTargetsA"], [1])
+        self.assertEqual(out["cfgAt1"]["actionA"], "stop")
+        self.assertEqual(out["qAt1"], "eighth")
+
 
 if __name__ == "__main__":
     unittest.main()
