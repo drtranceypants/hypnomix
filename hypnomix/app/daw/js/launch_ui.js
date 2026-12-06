@@ -31,7 +31,7 @@
     const host = globalBarEl.parentElement || globalBarEl;
     const hostW = (host && host.getBoundingClientRect ? host.getBoundingClientRect().width : 0) || (host && host.clientWidth) || 0;
     const vw = (typeof window !== 'undefined' && window.innerWidth) || 0;
-    globalBarEl.classList.toggle('is-compact', (vw > 0 && vw <= 1024) || (hostW > 0 && hostW < 188));
+    globalBarEl.classList.toggle('is-compact', (vw > 0 && vw <= 1024) || (hostW > 0 && hostW < 164));
   };
   const closeQuantMenu = () => {
     if (quantPopoverEl && typeof quantPopoverEl.remove === 'function') quantPopoverEl.remove();
@@ -109,7 +109,7 @@
       '#viewSession .scene.has-follow.playing .tri, #viewSession .scene.has-follow.queued .tri { background-image: repeating-linear-gradient(-45deg, var(--sg-play, #38e56e) 0px, var(--sg-play, #38e56e) 2px, transparent 2px, transparent 4px); }',
       '#viewSession .scene.sel-scene { box-shadow: inset 0 0 0 1.5px var(--acc, #e0895d); }',
       '.sg-scene-nav { display: inline-flex; align-items: center; gap: 2px; margin-left: 4px; }',
-      '.sg-scene-nav button { background: rgba(255,255,255,0.06); color: inherit; border: 1px solid var(--line, #2e3440); border-radius: 3px; padding: 0 4px; font-size: 10px; line-height: 16px; cursor: pointer; }',
+      '.sg-scene-nav button { background: rgba(255,255,255,0.06); color: inherit; border: 1px solid var(--line, #2e3440); border-radius: 3px; min-width: 24px; min-height: 24px; display: inline-flex; align-items: center; justify-content: center; padding: 0; font-size: 11px; line-height: 1; cursor: pointer; }',
       '.sg-scene-nav button:hover { background: rgba(255,255,255,0.14); }',
       '.scene-fa-btn { margin-left: auto; background: transparent; border: 1px solid transparent; color: inherit; opacity: 0.6; font-size: 10px; padding: 0 3px; border-radius: 3px; cursor: pointer; line-height: 14px; }',
       '.scene-fa-btn:hover, #viewSession .scene.has-follow .scene-fa-btn { opacity: 1; border-color: rgba(255,255,255,0.2); color: var(--acc, #e0895d); }',
