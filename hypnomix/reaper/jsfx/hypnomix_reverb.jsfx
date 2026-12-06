@@ -1,0 +1,314 @@
+desc:HypnoMix Reverb (a feedback delay network: size, decay, pre-delay, damping, low cut, modulation, width, freeze)
+//tags: reverb hypnomix
+//author: hypnomix
+// The same controls and starting values as the hall of `hypnomix reverb` (the offline tool), as a live effect. Made by
+// rule: no model, no sample, no impulse response. Mix is the one starting value that differs: the offline tool writes the
+// reverb alone (100), a live insert starts at 50 (equal power) so the dry sound stays.
+//
+// How it works: eight delay lines of different lengths feed each other through an orthogonal mixing matrix (a fast
+// orthogonal transform made of sums and differences), so no energy is made or lost in the mixing. Each line has its own loss: a gain that sets the
+// decay time, and a one-pole low-pass that makes the highs die sooner (Damping, at the Damping frequency). Each loop's gain
+// is always below 1. Three all-pass stages per side smear the input (Diffusion), a pre-delay comes first, eight early
+// reflections per side (fixed times that grow with Size) are added to the tail, the line lengths move slowly (Modulation),
+// and the output goes through a width control and a low cut and high cut. The level of the
+// reverb is set so its tail has about the loudness of the sound that goes in (Level moves it). Freeze fades the input
+// out and lets the tail circulate with almost no loss (0.9999 a pass), so the tail is held as a pad; the output is
+// soft-clipped, so no slider setting can run away.
+//
+// Memory, bounded: 8 lines of 0.3 s, a pre-delay of 0.5 s (and room for the early reflections) on each side and six short all-pass buffers: about 3.7 x the
+// sample rate in slots (180 thousand at 48 kHz, 710 thousand at 192 kHz), and under 300 slots of tables and filter state.
+// Zero latency. Nothing here was judged by ear.
+
+slider1:size=50<0,100,1>Size (% small room to large hall)
+slider2:decay=2.2<0.1,60,0.1>Decay (seconds to fall 60 dB)
+slider3:predelay=20<0,500,1>Pre-delay (ms)
+slider4:damping=50<0,100,1>Damping (% highs die sooner)
+slider5:damphz=5000<1500,12000,100>Damping frequency (Hz)
+slider6:locut=120<20,1000,10>Low cut (Hz)
+slider7:hicut=16000<2000,20000,500>High cut (Hz)
+slider8:modu=50<0,100,1>Modulation (%)
+slider9:diff=75<0,100,1>Diffusion (%)
+slider10:width=100<0,150,1>Width (%)
+slider11:freeze=0<0,1,1{off,on: hold the tail}>Freeze
+slider12:early=30<0,100,1>Early reflections (%)
+slider13:level=0<-30,12,0.5>Reverb level (dB)
+slider14:mix=50<0,100,1>Mix (% reverb, equal power)
+
+in_pin:left input
+in_pin:right input
+out_pin:left output
+out_pin:right output
+
+@init
+twopi = 2 * $pi;
+lb = floor(0.3 * srate) + 32;            // each delay line
+pbl = floor(0.6 * srate) + 16;           // each pre-delay buffer (0.5 s of pre-delay and up to 0.1 s of early reflections)
+apmax = floor(0.015 * srate) + 8;        // each all-pass buffer
+mp = 0;
+function alloc(n) local(r) ( r = mp; mp += n; r; );
+lbase = alloc(8 * lb);
+pdl = alloc(pbl); pdr = alloc(pbl);
+apbuf = alloc(6 * apmax);
+zst = alloc(8); mph = alloc(8); mrate = alloc(8); mdep = alloc(8); lcur = alloc(8); ltgt = alloc(8);
+an = alloc(8); gn = alloc(8); vv = alloc(8);
+rjit = alloc(8); rdep = alloc(8); rrat = alloc(8);
+er_t = alloc(8); er_u = alloc(8); eltm = alloc(8); elgn = alloc(8); ertm = alloc(8); ergn = alloc(8);
+sa = alloc(8); sb = alloc(8); oa = alloc(8); ob = alloc(8);
+apb = alloc(6); apl = alloc(6); api = alloc(6);
+hpl = alloc(9); hpr = alloc(9); lpl = alloc(9); lpr = alloc(9);
+memset(0, 0, mp);
+// fixed tables: no random numbers anywhere, so the same input always gives the same output
+rjit[0] = 1.03; rjit[1] = 0.97; rjit[2] = 1.04; rjit[3] = 0.96; rjit[4] = 1.02; rjit[5] = 0.985; rjit[6] = 1.05; rjit[7] = 0.95;
+rdep[0] = 0.64; rdep[1] = 0.21; rdep[2] = 0.88; rdep[3] = 0.33; rdep[4] = 0.79; rdep[5] = 0.52; rdep[6] = 0.17; rdep[7] = 0.95;
+er_u[0] = 0.2; er_u[1] = 0.7; er_u[2] = 0.45; er_u[3] = 0.9; er_u[4] = 0.1; er_u[5] = 0.6; er_u[6] = 0.35; er_u[7] = 0.8;
+er_t[0] = 1; er_t[1] = -1; er_t[2] = 1; er_t[3] = 1; er_t[4] = -1; er_t[5] = 1; er_t[6] = -1; er_t[7] = -1;
+rrat[0] = 0.13; rrat[1] = 0.71; rrat[2] = 0.38; rrat[3] = 0.92; rrat[4] = 0.55; rrat[5] = 0.07; rrat[6] = 0.84; rrat[7] = 0.46;
+// input patterns (each sums to 2, and they are uncorrelated) and output patterns (the same)
+sa[0] = 1; sa[1] = 1; sa[2] = 1; sa[3] = -1; sa[4] = 1; sa[5] = -1; sa[6] = -1; sa[7] = 1;
+sb[0] = 1; sb[1] = -1; sb[2] = 1; sb[3] = 1; sb[4] = -1; sb[5] = -1; sb[6] = 1; sb[7] = 1;
+oa[0] = 1; oa[1] = -1; oa[2] = 1; oa[3] = 1; oa[4] = 1; oa[5] = -1; oa[6] = 1; oa[7] = -1;
+ob[0] = 1; ob[1] = -1; ob[2] = -1; ob[3] = -1; ob[4] = 1; ob[5] = 1; ob[6] = 1; ob[7] = 1;
+// all-pass stages: left 4.3 7.1 11.3 ms, right 4.9 7.9 12.1 ms
+apl[0] = floor(0.0043 * srate); apl[1] = floor(0.0071 * srate); apl[2] = floor(0.0113 * srate);
+apl[3] = floor(0.0049 * srate); apl[4] = floor(0.0079 * srate); apl[5] = floor(0.0121 * srate);
+k_ = 0;
+while (k_ < 6) ( apb[k_] = apbuf + k_ * apmax; api[k_] = 0; k_ += 1; );
+k_ = 0;
+while (k_ < 8) (
+  mph[k_] = twopi * k_ / 8 + 0.3;
+  mrate[k_] = (0.35 + 0.65 * rrat[k_]) * twopi / srate;
+  k_ += 1;
+);
+wi = 0; pwi = 0;
+first = 1;
+pd_cur = 0; pd_tgt = 0;
+frz = 0; frz_t = 0; afz = 0.02; gfz = 0.9999;
+apg = 0.45; comp = 1; wd = 1; lev_g = 1;
+dgs = 1; wgs = 0;
+
+function dn(x) ( abs(x) < 0.000000000000000001 ? 0 : x; );
+
+// the wet signal never reaches full scale: it is left alone up to 0.9, then bent smoothly so that it stays under 1
+function wsc(x) local(a, u) (
+  a = abs(x);
+  a > 0.9 ? ( u = a - 0.9; a = 0.9 + 0.1 * u / (0.1 + u); x < 0 ? -a : a; ) : x;
+);
+
+// the loop's own limiter: linear to 2, then a smooth bend to 4 (it only acts if something has already gone wrong)
+function lsc(x) local(a) (
+  a = abs(x);
+  a > 2 ? ( a = 2 + 2 * (a - 2) / (2 + (a - 2)); x < 0 ? -a : a; ) : x;
+);
+
+function bqset(st, fc, hp) local(w, cs, al, a0, c0, c1, c2) (
+  w = twopi * min(fc, 0.45 * srate) / srate;
+  cs = cos(w); al = sin(w) / 1.4142135623730951;
+  a0 = 1 + al;
+  hp ? (
+    c0 = (1 + cs) / 2; c1 = -(1 + cs); c2 = c0;
+  ) : (
+    c0 = (1 - cs) / 2; c1 = 1 - cs; c2 = c0;
+  );
+  st[0] = c0 / a0; st[1] = c1 / a0; st[2] = c2 / a0;
+  st[3] = -2 * cs / a0; st[4] = (1 - al) / a0;
+);
+function bqrun(st, x) local(y) (
+  y = st[0] * x + st[5];
+  st[5] = dn(st[1] * x - st[3] * y + st[6]);
+  st[6] = dn(st[2] * x - st[4] * y);
+  y;
+);
+
+// a linear read of a circular buffer, dly samples behind the write position (dly of 1 or more)
+function lrd(base, bl, wpos, dly) local(p, ix, fr, ip) (
+  p = wpos - dly;
+  p < 0 ? (p += bl);
+  ix = floor(p); fr = p - ix;
+  ix >= bl ? (ix -= bl);
+  ip = ix + 1; ip >= bl ? (ip -= bl);
+  base[ix] + (base[ip] - base[ix]) * fr;
+);
+
+// a cubic (4-point) read of a circular buffer: it loses less of the highs than a linear one at a fractional delay (dly of 3 or more)
+function crd(base, bl, wpos, dly) local(p, ix, fr, im, ip, ip2, ym, y0, y1, y2, c1, c2, c3) (
+  p = wpos - dly;
+  p < 0 ? (p += bl);
+  ix = floor(p); fr = p - ix;
+  ix >= bl ? (ix -= bl);
+  im = ix - 1; im < 0 ? (im += bl);
+  ip = ix + 1; ip >= bl ? (ip -= bl);
+  ip2 = ix + 2; ip2 >= bl ? (ip2 -= bl);
+  ym = base[im]; y0 = base[ix]; y1 = base[ip]; y2 = base[ip2];
+  c1 = 0.5 * (y1 - ym);
+  c2 = ym - 2.5 * y0 + 2 * y1 - 0.5 * y2;
+  c3 = 0.5 * (y2 - ym) + 1.5 * (y0 - y1);
+  ((c3 * fr + c2) * fr + c1) * fr + y0;
+);
+
+// an all-pass stage k
+function apass(k, x) local(bs, ln, ix, bo, v) (
+  bs = apb[k]; ln = apl[k]; ix = api[k];
+  bo = bs[ix];
+  v = x - apg * bo;
+  bs[ix] = dn(v);
+  ix += 1; ix >= ln ? (ix = 0);
+  api[k] = ix;
+  bo + apg * v;
+);
+
+// the in-place 8-point orthogonal transform of sums and differences (not scaled)
+function wht8(v) local(h, ix, jx, xa, xb) (
+  h = 1;
+  while (h < 8) (
+    ix = 0;
+    while (ix < 8) (
+      jx = ix;
+      while (jx < ix + h) (
+        xa = v[jx]; xb = v[jx + h];
+        v[jx] = xa + xb; v[jx + h] = xa - xb;
+        jx += 1;
+      );
+      ix += 2 * h;
+    );
+    h *= 2;
+  );
+);
+
+// the magnitude of a one-pole low-pass (unity at DC) with pole a, at the angle w
+function lpmag(a, w) ( (1 - a) / sqrt(1 - 2 * a * cos(w) + a * a); );
+
+// the pole that makes the loop's gain at whi (an angle) k times its gain at 1 kHz: found by bisection, at most 0.97
+function findalpha(k, whi) local(lo, hi, md, it, wm) (
+  wm = twopi * 1000 / srate;
+  lo = 0; hi = 0.97;
+  lpmag(hi, whi) / lpmag(hi, wm) >= k ? hi : (
+    it = 0;
+    while (it < 24) (
+      md = 0.5 * (lo + hi);
+      lpmag(md, whi) / lpmag(md, wm) > k ? (lo = md) : (hi = md);
+      it += 1;
+    );
+    0.5 * (lo + hi);
+  );
+);
+
+@slider
+sz = size / 100;
+lo_len = (25 + 75 * sz) * 0.001 * srate;                 // the shortest line
+t60 = max(decay, 0.1) * 1.045;                           // 4.5 percent longer: the read at a fractional delay costs a little of the highs, so the tail measures as asked
+thf = t60 * (1 - 0.9 * damping / 100);                   // the time the highs at the damping frequency take to fall 60 dB
+whi = twopi * min(damphz, 0.45 * srate) / srate;
+gsq = 0;
+k_ = 0;
+while (k_ < 8) (
+  ln_ = lo_len * (2.6 ^ (k_ / 7)) * rjit[k_];
+  ltgt[k_] = ln_;
+  gmid = 10 ^ (-3 * ln_ / (t60 * srate));                // the loop's gain around 1 kHz
+  kk = 10 ^ (-3 * ln_ * (1 / thf - 1 / t60) / srate);    // how much less the highs keep
+  alp = findalpha(kk, whi);
+  an[k_] = alp;
+  gn[k_] = min(gmid / lpmag(alp, twopi * 1000 / srate), 0.9999);    // always below 1
+  gsq += gmid * gmid;
+  mdep[k_] = modu / 100 * (2.5 + 3.5 * rdep[k_]) * srate / 44100;
+  k_ += 1;
+);
+// the tail's loudness is matched to the input's: its energy is about 1 / (8 (1 - mean of the loop gains squared))
+comp = 1.05 * sqrt(8 * max(1 - gsq / 8, 0.0001));       // 1.05: set from a measurement of the effect itself (the tail's energy then lands within 1.5 dB of the input's)
+pd_tgt = min(predelay, 500) * 0.001 * srate;
+apg = 0.6 * diff / 100;
+// the early reflections: times grow with Size; the right side's are a little later; the energy is half of Early
+k_ = 0; esl = 0; esr = 0;
+while (k_ < 8) (
+  eltm[k_] = (4 + (10 + 70 * sz) * ((k_ + er_u[k_]) / 8) ^ 1.2) * 0.001 * srate;
+  ertm[k_] = (eltm[k_] * 1.07 + 0.003 * srate);
+  elgn[k_] = exp(-eltm[k_] / srate * 1000 / (20 + 40 * sz));
+  ergn[k_] = exp(-ertm[k_] / srate * 1000 / (20 + 40 * sz));
+  esl += elgn[k_] * elgn[k_]; esr += ergn[k_] * ergn[k_];
+  k_ += 1;
+);
+k_ = 0;
+while (k_ < 8) (
+  elgn[k_] = er_t[k_] * elgn[k_] / sqrt(esl) * sqrt(0.5 * early / 100);
+  ergn[k_] = er_t[k_] * ergn[k_] / sqrt(esr) * sqrt(0.5 * early / 100);
+  k_ += 1;
+);
+wd = width / 100;
+frz_t = freeze >= 0.5 ? 1 : 0;
+lev_g = 10 ^ (level / 20);
+bqset(hpl, locut, 1); bqset(hpr, locut, 1);
+bqset(lpl, hicut, 0); bqset(lpr, hicut, 0);
+mx_t = mix / 100;
+dry_t = cos(mx_t * $pi / 2);
+wet_t = sin(mx_t * $pi / 2);
+smc = 1 - exp(-1 / (0.01 * srate));
+lcf = 1 / (0.1 * srate);
+frzcf = 1 - exp(-1 / (0.04 * srate));
+
+@block
+first ? (
+  k_ = 0;
+  while (k_ < 8) ( lcur[k_] = ltgt[k_]; k_ += 1; );
+  pd_cur = pd_tgt;
+  dgs = dry_t; wgs = wet_t;
+  first = 0;
+);
+
+@sample
+xl = spl0; xr = spl1;
+// the pre-delay (it glides when the slider moves)
+pdl[pwi] = xl; pdr[pwi] = xr;
+pdd = (pd_tgt - pd_cur) * lcf;
+pdd > 0.25 ? (pdd = 0.25);
+pdd < -0.25 ? (pdd = -0.25);
+pd_cur += pdd;
+ql = lrd(pdl, pbl, pwi, pd_cur + 2);
+qr = lrd(pdr, pbl, pwi, pd_cur + 2);
+pwi += 1; pwi >= pbl ? (pwi = 0);
+// freeze closes the input
+frz += (frz_t - frz) * frzcf;
+fin = max(0, 1 - frz * 1.0001);
+ql *= fin; qr *= fin;
+ql = apass(0, apass(1, apass(2, ql)));
+qr = apass(3, apass(4, apass(5, qr)));
+// read the eight lines, damp them, tap the output
+ii = 0; ol = 0; orr = 0;
+while (ii < 8) (
+  ph = mph[ii] + mrate[ii]; ph > twopi ? (ph -= twopi); mph[ii] = ph;
+  lc = lcur[ii];
+  ls = (ltgt[ii] - lc) * lcf;
+  ls > 0.25 ? (ls = 0.25);
+  ls < -0.25 ? (ls = -0.25);
+  lc += ls; lcur[ii] = lc;
+  rd = crd(lbase + ii * lb, lb, wi, lc + mdep[ii] * sin(ph));
+  ol += oa[ii] * rd; orr += ob[ii] * rd;
+  lalp = an[ii] + frz * (afz - an[ii]);
+  lgn = gn[ii] + frz * (gfz - gn[ii]);
+  zz = (1 - lalp) * rd + lalp * zst[ii];
+  zst[ii] = dn(zz);
+  vv[ii] = lgn * zz;
+  ii += 1;
+);
+wht8(vv);
+// write the mixed lines back, with the input added
+ii = 0;
+while (ii < 8) (
+  wa = lbase + ii * lb + wi;
+  wa[0] = dn(lsc((sa[ii] * ql + sb[ii] * qr) * 0.25 + vv[ii] * 0.35355339059327373));
+  ii += 1;
+);
+wi += 1; wi >= lb ? (wi = 0);
+// the output: the tail and the early reflections, then width, then the low cut and high cut
+wl = ol * 0.35355339059327373; wr = orr * 0.35355339059327373;
+ii = 0;
+while (ii < 8) (
+  wl += elgn[ii] * lrd(pdl, pbl, pwi, pd_cur + 2 + eltm[ii]);
+  wr += ergn[ii] * lrd(pdr, pbl, pwi, pd_cur + 2 + ertm[ii]);
+  ii += 1;
+);
+mm = 0.5 * (wl + wr); ss = 0.5 * (wl - wr) * wd;
+wl = bqrun(lpl, bqrun(hpl, mm + ss));
+wr = bqrun(lpr, bqrun(hpr, mm - ss));
+dgs += (dry_t - dgs) * smc;
+wgs += (wet_t - wgs) * smc;
+spl0 = xl * dgs + wsc(wl * comp * lev_g) * wgs;
+spl1 = xr * dgs + wsc(wr * comp * lev_g) * wgs;

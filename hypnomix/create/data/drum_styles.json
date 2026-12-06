@@ -1,0 +1,644 @@
+{
+ "_help": [
+  "Drum styles written for hypnomix by hand, as plain data. Nothing here was copied from a recording or a library.",
+  "Each piece has a pattern: one character per step of the bar. '|' and spaces are only for reading and are ignored.",
+  "A character is a weight: '.' never, 1 to 8 a growing chance, 9 always (an anchor: the backbone of the style).",
+  "'step' is how many twelfths of a beat one character lasts (3 = a sixteenth, 4 = a triplet eighth, 6 = an eighth).",
+  "'meter' is [beats, note value]; the pattern covers exactly one bar of it. 'backbeat' names the piece whose 9s are the style's backbeat.",
+  "'gates' is [lowest, highest] section energy a piece plays in (above the style's defaults); 'ghost' is a pattern of quiet extra snare notes."
+ ],
+ "styles": [
+  {
+   "id": "straight rock",
+   "desc": "kick on one and three, snare on two and four, steady eighth hats; the plain beat most songs start from",
+   "meter": [
+    4,
+    4
+   ],
+   "step": 3,
+   "swingable": true,
+   "swing": 0.5,
+   "tempo": [
+    90,
+    150
+   ],
+   "backbeat": "snare",
+   "patterns": {
+    "kick": "9...|2...|8.4.|2...",
+    "snare": "....|9...|....|9...",
+    "hat": "9191|9191|9191|9191",
+    "open_hat": "....|....|....|..2."
+   },
+   "ghost": "...3|.2.2|...3|.2.2",
+   "vel": {
+    "kick": 100,
+    "snare": 104,
+    "hat": 74,
+    "open_hat": 80
+   },
+   "kit": [
+    "kick",
+    "snare",
+    "hat",
+    "open_hat",
+    "toms",
+    "crash"
+   ],
+   "fill_step": 3
+  },
+  {
+   "id": "half-time",
+   "desc": "the snare waits for beat three, so the bar feels half as fast; roomy and heavy",
+   "meter": [
+    4,
+    4
+   ],
+   "step": 3,
+   "swingable": true,
+   "swing": 0.5,
+   "tempo": [
+    60,
+    100
+   ],
+   "backbeat": "snare",
+   "patterns": {
+    "kick": "9...|....|..6.|3.2.",
+    "snare": "....|....|9...|....",
+    "hat": "9191|9191|9191|9191",
+    "open_hat": "....|....|....|..2."
+   },
+   "ghost": "...2|..1.|...3|.2..",
+   "vel": {
+    "kick": 104,
+    "snare": 108,
+    "hat": 70,
+    "open_hat": 78
+   },
+   "kit": [
+    "kick",
+    "snare",
+    "hat",
+    "open_hat",
+    "toms",
+    "crash"
+   ],
+   "fill_step": 3
+  },
+  {
+   "id": "four on the floor",
+   "desc": "the kick on every beat, claps on two and four, open hats on the off-beats; made for dancing",
+   "meter": [
+    4,
+    4
+   ],
+   "step": 3,
+   "swingable": true,
+   "swing": 0.5,
+   "tempo": [
+    112,
+    135
+   ],
+   "backbeat": "clap",
+   "patterns": {
+    "kick": "9...|9...|9...|9...",
+    "clap": "....|9...|....|9...",
+    "hat": ".3.3|.3.3|.3.3|.3.3",
+    "open_hat": "..9.|..9.|..9.|..9."
+   },
+   "ghost": "",
+   "vel": {
+    "kick": 108,
+    "clap": 96,
+    "hat": 62,
+    "open_hat": 82,
+    "snare": 90
+   },
+   "gates": {
+    "clap": [
+     0.35,
+     1.01
+    ],
+    "open_hat": [
+     0.4,
+     1.01
+    ]
+   },
+   "kit": [
+    "kick",
+    "clap",
+    "snare",
+    "hat",
+    "open_hat",
+    "toms",
+    "crash"
+   ],
+   "fill_step": 3
+  },
+  {
+   "id": "boom bap",
+   "desc": "a lazy swung eighth grid with a heavy kick and a hard backbeat; the kick lands in the gaps",
+   "meter": [
+    4,
+    4
+   ],
+   "step": 3,
+   "swingable": true,
+   "swing": 0.58,
+   "tempo": [
+    78,
+    100
+   ],
+   "backbeat": "snare",
+   "patterns": {
+    "kick": "9...|...3|6.4.|...2",
+    "snare": "....|9...|....|9...",
+    "hat": "9.9.|9.9.|9.9.|9.9.",
+    "open_hat": "....|....|....|..2."
+   },
+   "ghost": "..2.|....|...3|.1..",
+   "vel": {
+    "kick": 106,
+    "snare": 100,
+    "hat": 66,
+    "open_hat": 76
+   },
+   "kit": [
+    "kick",
+    "snare",
+    "hat",
+    "open_hat",
+    "toms",
+    "crash"
+   ],
+   "fill_step": 3
+  },
+  {
+   "id": "shuffle",
+   "desc": "every beat split in three, the middle note left out: a rolling triplet swing; hats become a ride when the song opens up",
+   "meter": [
+    4,
+    4
+   ],
+   "step": 4,
+   "swingable": false,
+   "swing": 0.667,
+   "tempo": [
+    80,
+    130
+   ],
+   "backbeat": "snare",
+   "patterns": {
+    "kick": "9..|...|8.2|...",
+    "snare": "...|9..|...|9..",
+    "hat": "9.9|9.9|9.9|9.9",
+    "ride": "9.9|9.9|9.9|9.9"
+   },
+   "ghost": "..2|...|..2|.2.",
+   "vel": {
+    "kick": 98,
+    "snare": 100,
+    "hat": 72,
+    "ride": 78
+   },
+   "gates": {
+    "hat": [
+     0.0,
+     0.6
+    ],
+    "ride": [
+     0.6,
+     1.01
+    ]
+   },
+   "kit": [
+    "kick",
+    "snare",
+    "hat",
+    "ride",
+    "toms",
+    "crash"
+   ],
+   "fill_step": 4
+  },
+  {
+   "id": "funk sixteenths",
+   "desc": "sixteenth-note hats that never stop, a syncopated kick and many quiet snare notes between the backbeats",
+   "meter": [
+    4,
+    4
+   ],
+   "step": 3,
+   "swingable": true,
+   "swing": 0.5,
+   "tempo": [
+    90,
+    115
+   ],
+   "backbeat": "snare",
+   "patterns": {
+    "kick": "9..2|..5.|.2.5|..2.",
+    "snare": "....|9..2|.3..|9.2.",
+    "hat": "9898|9898|9898|9898",
+    "open_hat": "....|....|....|..4."
+   },
+   "ghost": "..5.|.5.5|.4.5|.5.3",
+   "vel": {
+    "kick": 100,
+    "snare": 100,
+    "hat": 68,
+    "open_hat": 80
+   },
+   "kit": [
+    "kick",
+    "snare",
+    "hat",
+    "open_hat",
+    "toms",
+    "crash"
+   ],
+   "fill_step": 3
+  },
+  {
+   "id": "train beat",
+   "desc": "a driving snare that chugs on the eighths with accents on two and four, the kick on every beat",
+   "meter": [
+    4,
+    4
+   ],
+   "step": 3,
+   "swingable": true,
+   "swing": 0.5,
+   "tempo": [
+    110,
+    160
+   ],
+   "backbeat": "snare",
+   "patterns": {
+    "kick": "9...|8...|9...|8...",
+    "snare": "8.8.|9.83|8.8.|9.83"
+   },
+   "ghost": "",
+   "vel": {
+    "kick": 92,
+    "snare": 84
+   },
+   "kit": [
+    "kick",
+    "snare",
+    "toms",
+    "crash"
+   ],
+   "fill_step": 3
+  },
+  {
+   "id": "ballad",
+   "desc": "slow and soft: a gentle kick, a side-stick on two and four, light eighth hats",
+   "meter": [
+    4,
+    4
+   ],
+   "step": 3,
+   "swingable": true,
+   "swing": 0.5,
+   "tempo": [
+    50,
+    80
+   ],
+   "backbeat": "rim",
+   "patterns": {
+    "kick": "9...|....|6.3.|....",
+    "rim": "....|9...|....|9...",
+    "hat": "9.9.|9.9.|9.9.|9.9."
+   },
+   "ghost": "",
+   "vel": {
+    "kick": 78,
+    "rim": 72,
+    "hat": 56,
+    "snare": 76
+   },
+   "kit": [
+    "kick",
+    "rim",
+    "snare",
+    "hat",
+    "toms",
+    "crash"
+   ],
+   "fill_step": 3
+  },
+  {
+   "id": "waltz",
+   "desc": "three beats to the bar: the kick on one, light snare on two and three, eighth hats",
+   "meter": [
+    3,
+    4
+   ],
+   "step": 3,
+   "swingable": true,
+   "swing": 0.5,
+   "tempo": [
+    90,
+    180
+   ],
+   "backbeat": "snare",
+   "patterns": {
+    "kick": "9...|....|..2.",
+    "snare": "....|8...|9...",
+    "hat": "9.9.|9.9.|9.9."
+   },
+   "ghost": "...2|....|.2..",
+   "vel": {
+    "kick": 96,
+    "snare": 82,
+    "hat": 66
+   },
+   "kit": [
+    "kick",
+    "snare",
+    "hat",
+    "toms",
+    "crash"
+   ],
+   "fill_step": 3
+  },
+  {
+   "id": "six-eight",
+   "desc": "two big pulses a bar, each split in three eighths: the kick on the first, the snare on the second",
+   "meter": [
+    6,
+    8
+   ],
+   "step": 3,
+   "swingable": false,
+   "swing": 0.5,
+   "tempo": [
+    60,
+    100
+   ],
+   "backbeat": "snare",
+   "patterns": {
+    "kick": "9.....|3.5...",
+    "snare": "......|9.....",
+    "hat": "9.9.9.|9.9.9."
+   },
+   "ghost": "....3.|....3.",
+   "vel": {
+    "kick": 98,
+    "snare": 98,
+    "hat": 68
+   },
+   "kit": [
+    "kick",
+    "snare",
+    "hat",
+    "toms",
+    "crash"
+   ],
+   "fill_step": 3
+  },
+  {
+   "id": "five-four",
+   "desc": "five beats to the bar, felt as three and two: the kick on one and four, the snare ends each group",
+   "meter": [
+    5,
+    4
+   ],
+   "step": 3,
+   "swingable": true,
+   "swing": 0.5,
+   "tempo": [
+    100,
+    200
+   ],
+   "backbeat": "snare",
+   "patterns": {
+    "kick": "9...|....|..3.|8...|..2.",
+    "snare": "....|....|9...|....|9...",
+    "hat": "9.9.|9.9.|9.9.|9.9.|9.9."
+   },
+   "ghost": "...2|...2|....|...2|....",
+   "vel": {
+    "kick": 100,
+    "snare": 100,
+    "hat": 70
+   },
+   "kit": [
+    "kick",
+    "snare",
+    "hat",
+    "toms",
+    "crash"
+   ],
+   "fill_step": 3
+  },
+  {
+   "id": "seven-eight",
+   "desc": "seven eighths to the bar, felt as two, two and three: the kick on one and on the long group, the snare on the second group",
+   "meter": [
+    7,
+    8
+   ],
+   "step": 3,
+   "swingable": false,
+   "swing": 0.5,
+   "tempo": [
+    120,
+    200
+   ],
+   "backbeat": "snare",
+   "patterns": {
+    "kick": "9...|..2.|8.....",
+    "snare": "....|9...|......",
+    "hat": "9.9.|9.9.|9.9.9."
+   },
+   "ghost": "..2.|...2|..2...",
+   "vel": {
+    "kick": 100,
+    "snare": 102,
+    "hat": 70
+   },
+   "kit": [
+    "kick",
+    "snare",
+    "hat",
+    "toms",
+    "crash"
+   ],
+   "fill_step": 3
+  },
+  {
+   "id": "brushes-style sparse",
+   "desc": "very quiet and open: a soft kick, a whispering snare sweep on the eighths, the foot hat on two and four",
+   "meter": [
+    4,
+    4
+   ],
+   "step": 3,
+   "swingable": true,
+   "swing": 0.5,
+   "tempo": [
+    60,
+    120
+   ],
+   "backbeat": "pedal_hat",
+   "patterns": {
+    "kick": "9...|....|5...|....",
+    "snare": "7.5.|7.5.|7.5.|7.5.",
+    "pedal_hat": "....|9...|....|9..."
+   },
+   "ghost": "",
+   "vel": {
+    "kick": 66,
+    "snare": 38,
+    "pedal_hat": 60,
+    "rim": 56
+   },
+   "gates": {
+    "snare": [
+     0.2,
+     1.01
+    ],
+    "kick": [
+     0.25,
+     1.01
+    ]
+   },
+   "kit": [
+    "kick",
+    "snare",
+    "pedal_hat",
+    "rim",
+    "toms",
+    "crash"
+   ],
+   "fill_step": 3
+  },
+  {
+   "id": "pop claps",
+   "desc": "a plain kick, claps on two and four, a shaker running on the sixteenths and eighth hats",
+   "meter": [
+    4,
+    4
+   ],
+   "step": 3,
+   "swingable": true,
+   "swing": 0.5,
+   "tempo": [
+    100,
+    128
+   ],
+   "backbeat": "clap",
+   "patterns": {
+    "kick": "9...|..2.|9...|..3.",
+    "clap": "....|9...|....|9...",
+    "hat": "9.9.|9.9.|9.9.|9.9.",
+    "shaker": "6969|6969|6969|6969"
+   },
+   "ghost": "",
+   "vel": {
+    "kick": 100,
+    "clap": 96,
+    "hat": 66,
+    "shaker": 50,
+    "snare": 88
+   },
+   "gates": {
+    "clap": [
+     0.35,
+     1.01
+    ],
+    "shaker": [
+     0.25,
+     1.01
+    ]
+   },
+   "kit": [
+    "kick",
+    "clap",
+    "snare",
+    "hat",
+    "shaker",
+    "toms",
+    "crash"
+   ],
+   "fill_step": 3
+  },
+  {
+   "id": "slow twelve-eight",
+   "desc": "four pulses a bar, each split in three: a slow, heavy swing in twelve eighths; the snare on the second and fourth pulse",
+   "meter": [
+    12,
+    8
+   ],
+   "step": 6,
+   "swingable": false,
+   "swing": 0.5,
+   "tempo": [
+    48,
+    72
+   ],
+   "backbeat": "snare",
+   "patterns": {
+    "kick": "9..|...|6..|.2.",
+    "snare": "...|9..|...|9..",
+    "hat": "989|989|989|989"
+   },
+   "ghost": "..2|...|..2|...",
+   "vel": {
+    "kick": 96,
+    "snare": 96,
+    "hat": 64
+   },
+   "kit": [
+    "kick",
+    "snare",
+    "hat",
+    "toms",
+    "crash"
+   ],
+   "fill_step": 3
+  },
+  {
+   "id": "driving eighths",
+   "desc": "fast and forward: the kick pushes on the eighths, the snare hits two and four, a ride keeps the eighths going",
+   "meter": [
+    4,
+    4
+   ],
+   "step": 3,
+   "swingable": true,
+   "swing": 0.5,
+   "tempo": [
+    150,
+    200
+   ],
+   "backbeat": "snare",
+   "patterns": {
+    "kick": "9.5.|..5.|8.5.|..5.",
+    "snare": "....|9...|....|9...",
+    "ride": "9.9.|9.9.|9.9.|9.9."
+   },
+   "ghost": "",
+   "vel": {
+    "kick": 108,
+    "snare": 110,
+    "ride": 84
+   },
+   "gates": {
+    "ride": [
+     0.0,
+     1.01
+    ]
+   },
+   "kit": [
+    "kick",
+    "snare",
+    "ride",
+    "toms",
+    "crash"
+   ],
+   "fill_step": 3
+  }
+ ]
+}

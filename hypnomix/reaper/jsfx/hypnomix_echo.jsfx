@@ -1,0 +1,194 @@
+desc:HypnoMix Echo (a delay set in note values of the host tempo, with filters, saturation, tape wobble, ping-pong and ducking)
+//tags: delay echo hypnomix
+//author: hypnomix
+// The same controls and starting values as `hypnomix echo` (the offline tool), as a live effect. Made by rule: no model,
+// no sample. Mix is the one starting value that differs: the offline tool writes the repeats alone (100), a live insert
+// starts at 50 (equal power) so the dry sound stays.
+//
+// Memory, bounded: two circular buffers of 5.25 seconds (10.5 x sample rate slots in all: about 504 thousand at 48 kHz, 2.0 million
+// at 192 kHz) and under 100 slots of filter state. Nothing else is allocated.
+//
+// How it works: the repeats go round a loop. Each pass the signal is soft-limited, saturated (Saturation), high-passed
+// (Low cut) and low-passed (High cut), so every repeat is darker and thinner than the last. The loop's gain is Feedback,
+// at most 95 percent, and a soft limiter sits in the loop as a second guard, so no slider setting can make it grow.
+// The delay time is the note value at the host tempo (a time over 5 seconds is halved until it fits). When the tempo or the
+// note changes the delay glides (it never jumps), like a tape. Wow and flutter move the delay time with a few steady sines: no random
+// drift. Ducking pushes the repeats down while the dry sound plays, judged against its own loud passages.
+// Zero latency. Nothing here was judged by ear.
+
+slider1:note=7<0,14,1{1/1,1/2 dotted,1/2,1/2 triplet,1/4 dotted,1/4,1/4 triplet,1/8 dotted,1/8,1/8 triplet,1/16 dotted,1/16,1/16 triplet,1/32,free time (use the next slider)}>Note value
+slider2:free_ms=350<1,5000,1>Free time (ms)
+slider3:fb=40<0,95,1>Feedback (%)
+slider4:pp=0<0,100,1>Ping-pong (%)
+slider5:locut=150<20,1000,1>Low cut in the loop (Hz)
+slider6:hicut=5000<500,20000,100>High cut in the loop (Hz)
+slider7:drive=0<0,100,1>Saturation in the loop (%)
+slider8:wow=0<0,100,1>Wow (%)
+slider9:flut=0<0,100,1>Flutter (%)
+slider10:wowhz=0.8<0.2,3,0.05>Wow rate (Hz)
+slider11:fluthz=8.5<4,14,0.5>Flutter rate (Hz)
+slider12:duck=0<0,24,0.5>Duck under the dry sound (dB)
+slider13:duckatk=10<1,500,1>Duck attack (ms)
+slider14:duckrel=300<10,3000,10>Duck release (ms)
+slider15:level=0<-30,12,0.5>Repeats level (dB)
+slider16:mix=50<0,100,1>Mix (% repeats, equal power)
+
+in_pin:left input
+in_pin:right input
+out_pin:left output
+out_pin:right output
+
+@init
+twopi = 2 * $pi;
+maxd = floor(5.25 * srate);              // the longest delay, in samples (5 seconds plus room for the wobble)
+blen = maxd + 32;                        // length of each circular buffer
+bufl = 0; bufr = blen;                   // the left and right buffers
+fst = 2 * blen;                          // filter state: four filters of 9 slots
+hpl = fst; hpr = fst + 9; lpl = fst + 18; lpr = fst + 27;
+bt = fst + 36;                           // the note values in quarter-note beats
+memtop = bt + 16;
+memset(0, 0, memtop);
+bt[0] = 4; bt[1] = 3; bt[2] = 2; bt[3] = 4 / 3; bt[4] = 1.5; bt[5] = 1; bt[6] = 2 / 3;
+bt[7] = 0.75; bt[8] = 0.5; bt[9] = 1 / 3; bt[10] = 0.375; bt[11] = 0.25; bt[12] = 1 / 6; bt[13] = 0.125;
+wi = 0;                                  // write position
+first = 1;                               // the first block sets the delay without a glide
+d_cur = 0; d_tgt = 0; bpm = 120; halved = 0;
+awsm = 0; afsm = 0;                      // wobble depths, smoothed
+phw1 = 0; phw2 = 1.9; phf1 = 4.2; phf2 = 2.6;
+env = 0; refl = 0.0001; gd_now = 1;
+dgs = 1; wgs = 0;                        // dry and wet gains, smoothed
+
+// anything this small is flushed to zero (no denormals in the loop)
+function dn(x) ( abs(x) < 0.000000000000000001 ? 0 : x; );
+
+// the wet signal never reaches full scale: it is left alone up to 0.9, then bent smoothly so that it stays under 1
+function wsc(x) local(a, u) (
+  a = abs(x);
+  a > 0.9 ? ( u = a - 0.9; a = 0.9 + 0.1 * u / (0.1 + u); x < 0 ? -a : a; ) : x;
+);
+
+// the loop's own limiter: linear to 1, then a smooth bend to 2
+function lsc(x) local(a) (
+  a = abs(x);
+  a > 1 ? ( a = 1 + (a - 1) / (1 + (a - 1)); x < 0 ? -a : a; ) : x;
+);
+
+// a 2nd-order maximally flat filter, coefficients in st[0..4], state in st[5..6]
+function bqset(st, fc, hp) local(w, cs, al, a0, c0, c1, c2) (
+  w = twopi * min(fc, 0.45 * srate) / srate;
+  cs = cos(w); al = sin(w) / 1.4142135623730951;
+  a0 = 1 + al;
+  hp ? (
+    c0 = (1 + cs) / 2; c1 = -(1 + cs); c2 = c0;
+  ) : (
+    c0 = (1 - cs) / 2; c1 = 1 - cs; c2 = c0;
+  );
+  st[0] = c0 / a0; st[1] = c1 / a0; st[2] = c2 / a0;
+  st[3] = -2 * cs / a0; st[4] = (1 - al) / a0;
+);
+function bqrun(st, x) local(y) (
+  y = st[0] * x + st[5];
+  st[5] = dn(st[1] * x - st[3] * y + st[6]);
+  st[6] = dn(st[2] * x - st[4] * y);
+  y;
+);
+
+// a cubic (4-point) read of a circular buffer, dly samples behind the write position (dly of 4 or more)
+function hrd(base, dly) local(p, ix, fr, im, ip, ip2, ym, y0, y1, y2, c1, c2, c3) (
+  p = wi - dly;
+  p < 0 ? (p += blen);
+  ix = floor(p); fr = p - ix;
+  im = ix - 1; im < 0 ? (im += blen);
+  ip = ix + 1; ip >= blen ? (ip -= blen);
+  ip2 = ix + 2; ip2 >= blen ? (ip2 -= blen);
+  ym = base[im]; y0 = base[ix]; y1 = base[ip]; y2 = base[ip2];
+  c1 = 0.5 * (y1 - ym);
+  c2 = ym - 2.5 * y0 + 2 * y1 - 0.5 * y2;
+  c3 = 0.5 * (y2 - ym) + 1.5 * (y0 - y1);
+  ((c3 * fr + c2) * fr + c1) * fr + y0;
+);
+
+@slider
+g_fb = min(fb, 95) / 100;                // the loop gain: never above 0.95
+ppx = pp / 100;
+satk = 4 * drive / 100;
+bqset(hpl, locut, 1); bqset(hpr, locut, 1);
+bqset(lpl, hicut, 0); bqset(lpr, hicut, 0);
+// the wobble depths in samples: wow 100 percent is about 8 cents of pitch, flutter 100 percent about 6 cents
+aw_t = wow > 0 ? (2 ^ (8 * wow / 100 / 1200) - 1) / (twopi * wowhz) * srate : 0;
+af_t = flut > 0 ? (2 ^ (6 * flut / 100 / 1200) - 1) / (twopi * fluthz) * srate : 0;
+modmax = aw_t + af_t;
+wow_inc = twopi * wowhz / srate;
+flut_inc = twopi * fluthz / srate;
+duck_ca = exp(-1 / (max(duckatk, 0.5) * 0.001 * srate));
+duck_cr = exp(-1 / (max(duckrel, 0.5) * 0.001 * srate));
+lev_g = 10 ^ (level / 20);
+mx_t = mix / 100;
+dry_t = cos(mx_t * $pi / 2);
+wet_t = sin(mx_t * $pi / 2);
+smc = 1 - exp(-1 / (0.01 * srate));      // a 10 ms smoothing of the gains
+dcf = 1 / (0.12 * srate);                // the delay glides with a 120 ms time constant
+ref_dec = exp(-1 / (20 * srate));        // the ducking reference forgets over about 20 seconds
+
+@block
+bpm = tempo >= 10 ? tempo : 120;          // the host tempo (120 when the host does not say)
+dt = note >= 14 ? free_ms * 0.001 * srate : bt[floor(note)] * 60 / bpm * srate;
+dt = min(dt, 1000000000);
+halved = 0;
+while (dt > maxd - modmax - 16) ( dt *= 0.5; halved += 1; );
+dt < modmax + 8 ? (dt = modmax + 8);
+d_tgt = dt;
+first ? ( d_cur = d_tgt; dgs = dry_t; wgs = wet_t; first = 0; );
+
+@sample
+xl = spl0; xr = spl1;
+// the delay time glides to its target (at most a quarter of the speed of the sound going in: a 25 percent pitch change)
+dd = (d_tgt - d_cur) * dcf;
+dd > 0.25 ? (dd = 0.25);
+dd < -0.25 ? (dd = -0.25);
+d_cur += dd;
+// tape wobble: each a sum of two steady sines
+awsm += (aw_t - awsm) * smc;
+afsm += (af_t - afsm) * smc;
+phw1 += wow_inc; phw1 > twopi ? (phw1 -= twopi);
+phw2 += wow_inc * 1.37; phw2 > twopi ? (phw2 -= twopi);
+phf1 += flut_inc; phf1 > twopi ? (phf1 -= twopi);
+phf2 += flut_inc * 1.61; phf2 > twopi ? (phf2 -= twopi);
+wob = awsm * (sin(phw1) + 0.45 * sin(phw2)) / 1.45 + afsm * (sin(phf1) + 0.4 * sin(phf2)) / 1.4;
+dly = min(max(d_cur + wob, 4), maxd - 4);
+// what comes out of the delay, then the loop's limiter, saturation and filters
+rl = lsc(hrd(bufl, dly)); rr = lsc(hrd(bufr, dly));
+rl = rl / (1 + satk * abs(rl));
+rr = rr / (1 + satk * abs(rr));
+wl = bqrun(lpl, bqrun(hpl, rl));
+wr = bqrun(lpr, bqrun(hpr, rr));
+// the send: the left side leans on the left so the first repeat starts the bounce
+mono = 0.5 * (xl + xr);
+ul = (1 - ppx) * xl + ppx * mono;
+ur = (1 - ppx) * xr;
+bufl[wi] = dn(ul + g_fb * ((1 - ppx) * wl + ppx * wr));
+bufr[wi] = dn(ur + g_fb * ((1 - ppx) * wr + ppx * wl));
+wi += 1; wi >= blen ? (wi = 0);
+// ducking: the repeats go down by up to `duck` dB while the dry sound is loud
+duck > 0 ? (
+  ev = max(abs(xl), abs(xr));
+  env = ev > env ? duck_ca * env + (1 - duck_ca) * ev : duck_cr * env + (1 - duck_cr) * ev;
+  env = dn(env);
+  refl = max(max(env, 0.0001), refl * ref_dec);
+  gd_now = 10 ^ (-duck * min(max((20 * log10(max(env, 0.000000001) / refl) + 30) / 30, 0), 1) / 20);
+) : (
+  gd_now = 1; env = 0;
+);
+dgs += (dry_t - dgs) * smc;
+wgs += (wet_t - wgs) * smc;
+spl0 = xl * dgs + wsc(wl * lev_g * gd_now) * wgs;
+spl1 = xr * dgs + wsc(wr * lev_g * gd_now) * wgs;
+
+@gfx 360 64
+gfx_set(0.12, 0.10, 0.09, 1); gfx_rect(0, 0, gfx_w, gfx_h);
+gfx_set(0.85, 0.8, 0.72, 1);
+gfx_x = 8; gfx_y = 8;
+sprintf(#msg, "Delay %.1f ms at %.1f BPM", d_cur * 1000 / srate, bpm);
+gfx_drawstr(#msg);
+gfx_x = 8; gfx_y = 28;
+halved > 0 ? gfx_drawstr("That time is over 5 seconds: it was halved to fit") : gfx_drawstr("Repeats follow the host tempo");

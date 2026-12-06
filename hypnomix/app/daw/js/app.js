@@ -2206,7 +2206,7 @@
       const appNav = HX.$('#appNav');
       if (appNav) {
         appNav.addEventListener('click', (ev) => {
-          const a = ev.target && ev.target.closest ? ev.target.closest('a[href^="/#"]') : null;
+          const a = ev.target && ev.target.closest ? ev.target.closest('a[href^="/#"]:not([data-full])') : null;   // data-full: a whole page, not an overlay
           if (!a || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button !== 0) return;
           ev.preventDefault();
           ev.stopImmediatePropagation();

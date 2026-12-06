@@ -1,0 +1,31 @@
+<!--
+title: Giving a made part your players' feel
+sub: humanise · swing, habit and a little jitter taken from your own song, never a quantise
+group: Create
+teaser: Take a MIDI part made by rule and give it the feel measured from your recording: the song's swing, each instrument's habit at each slot, a little white jitter no bigger than your players' own, and the accent pattern scaled by the section. You get takes to choose from and a note-by-note log of what moved by how much.
+-->
+<div class="prose paper">
+      <p>A part made by a rule sits exactly on the grid, and that is what makes it sound made by a rule. <code>humanise</code> moves it, a little, the way your own players move: the snare a few milliseconds behind, the hats ahead, the off-beat eighths swung to the song's swing, the downbeat a touch harder than the weak beats. Everything it uses was measured from your recording by <code>feel</code>.</p>
+    </div>
+    <div class="term" data-label="humanise"><pre><span class="p">$</span> hypnomix humanise part.mid --sheet sheet.json                   # print what would change, write nothing
+<span class="p">$</span> hypnomix humanise part.mid --sheet sheet.json --out takes --takes 4
+<span class="p">$</span> hypnomix humanise drums.mid --profile feel.json --feel 1 --seed 3
+<span class="p">$</span> hypnomix humanise bass.mid --sheet sheet.json --role keys       # use the keys' feel for this bass part</pre></div>
+    <p class="lead">For every note it adds three small things to the start, and each one is a number you can read in the log.</p>
+    <ol>
+      <li><b>Swing.</b> The notes are pulled onto the song's swing (where its off-beat eighth falls), by the amount you ask. An instrument with a measured swing of its own keeps it; one nobody measured takes the song's swing (the one the sheet's feel holds), so a part made for a song whose drums swing is not left straight; its habit and its jitter stay at the stated defaults. A part already swung should be given <code>--swing 0</code>.</li>
+      <li><b>The habit.</b> The measured offset of that instrument at that slot of the beat, times the amount you ask.</li>
+      <li><b>A little white jitter.</b> Independent random draws, one per start (the notes of a chord start together and move together, so a chord is not smeared into a strum), with a standard deviation that is a share of how loose that instrument really was in the song, and never more than 8 ms. It is white on purpose: no slow wander, no drift, nothing that follows the note before. The same seed gives the same notes; a different seed or take gives different jitter.</li>
+    </ol>
+    <p>Velocities keep your part's own level and accents. Each note is scaled by the measured accent of its slot (the instrument's velocity there over its own average, so a ghost note stays a ghost note and a backbeat stays a backbeat) and by how hard the section plays (the sheet's energy for that bar, against the part's own average), with a little spread. Where a slot was never measured the note keeps its own velocity, and a loudness read from audio is used only for its shape, never as a MIDI velocity. Note lengths are kept; a pitched note that now runs into the next one of its pitch is cut where that one starts. A drum part is split by the drum note (kick, snare, hat, other); a pitched part uses its own role (bass, keys, pad, lead, voice), or <code>--role</code>.</p>
+    <ul>
+      <li><code>--feel X</code> is the master amount, from 0 to 1.5 (default 0.7). <b>0 changes nothing at all.</b> 1 is the song's measured feel. Above 1 the swing and the habit are exaggerated further; the jitter and the velocity change stop growing at 1.</li>
+      <li><code>--swing X</code> (0 to 1.5, default 1) how much of the song's swing to put on top of that (0 leaves the notes straight, 1 puts the off-beat eighth where the song's is, times <code>--feel</code>; never past a swing of 0.8); <code>--jitter X</code> (0 to 1, default 0.6) what share of the song's own scatter to add; <code>--velocity X</code> (0 to 1, default 1) how far velocities move to the pattern.</li>
+      <li><code>--preset gentle</code>, <code>measured</code> or <code>loose</code> sets those together; anything you type yourself wins.</li>
+      <li><code>--verbose</code> prints every note's move in the report as well (the list <code>--out</code> writes to the change log).</li>
+      <li><code>--takes N</code> (default 1) makes N takes with different jitter; <code>--lock 3,4</code> keeps those bars from the previous run in the same <code>--out</code> folder.</li>
+    </ul>
+    <p><b>Where nothing was measured</b> for an instrument (the sheet has no feel for it, or you gave none), small stated defaults are used: every offset 0, the song's swing (straight when the sheet holds none), 3 ms of jitter, a velocity spread of 8. The report says so for each instrument, so you are never told a feel was applied when it was not.</p>
+    <p><b>What it writes.</b> With no <code>--out</code>, nothing: it prints a summary per instrument and the largest moves. With <code>--out DIR</code> it makes <code>DIR/humanise-1/</code> with <code>take-1.mid</code> (and <code>take-2.mid</code> ...), <code>take-1-changes.txt</code> (every note: its bar and beat, what the swing, the habit and the jitter each moved it by, and its velocity before and after), a <code>.prov.json</code> beside each, and <code>manifest.json</code>. Your input file is never changed. A note at the very start cannot move earlier than bar 1, beat 1, and the log says when that happens. Notes past the sheet's last bar are given the last bar's energy, and the report says how many there are and from which bar.</p>
+    <p><b>Your own playing is not touched.</b> Parts you recorded are never quantised and never pulled onto a grid; <code>humanise</code> is for the parts the Create tools make, and it adds feel, it does not remove any. It takes less than a hundredth of a second for 32 bars of a full arrangement.</p>
+    <p><b>Measured, not heard:</b> the log shows the arithmetic: the mean offset of the notes equals the measured habit, the jitter is within the song's own, the same seed gives the same notes. Whether it feels right is for your ears: try the takes against your own drums and keep what you like. See also <code>feel</code>, which measures what this applies.</p>

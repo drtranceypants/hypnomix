@@ -43,17 +43,18 @@ function chatItem(it) {
         : `<span class="note">${esc(chatOutcome(it))}</span>`}</div>`;
   }
   if (it.kind === 'ask') {
-    const live = C.pending && C.pending.id === it.id, hear = it.what === 'listen', budget = it.what === 'budget',
+    const live = C.pending && C.pending.id === it.id, hear = it.what === 'listen', budget = it.what === 'budget', part = it.what === 'part',
       opts = it.options || [], sent = it.answer && it.answer !== 'declined' && it.answer !== 'expired';
     const title = budget ? 'The assistant has used a lot on this message:' : hear ? 'The assistant wants to listen to your song:'
-      : 'The assistant wants to run this command:';
+      : part ? 'The assistant wants to make a part for your song:' : 'The assistant wants to run this command:';
     const yes = opts.length ? opts.map(o => `<button class="primary" data-chatchoice="${esc(it.id)}" data-value="${esc(o.value)}">${esc(o.label)}</button>`).join(' ')
-      : `<button class="primary" data-chatok="${esc(it.id)}">${budget ? 'Keep going' : hear ? 'Send it' : 'Run it'}</button>`;
+      : `<button class="primary" data-chatok="${esc(it.id)}">${budget ? 'Keep going' : hear ? 'Send it' : part ? 'Make it' : 'Run it'}</button>`;
     const help = budget ? 'Each message has a token allowance (in the settings above). Keep going gives it another one.'
       : hear ? 'Only this song leaves the computer, as a reduced mono copy, and only to the listening service you chose. The cost is an estimate.'
+      : part ? 'Made by rule, no AI model: it writes new files only, in the folder shown, and changes nothing of your song or session.'
       : 'If it writes a set, it is a new one next to the original. Save and close the set in Live first.';
-    const done = it.answer === 'expired' ? 'Expired unanswered: nothing was ' + (hear ? 'sent.' : budget ? 'continued.' : 'run.')
-      : budget ? (sent ? 'You said keep going.' : 'Stopped.') : sent ? (hear ? 'You sent it.' : 'You ran it.') : (hear ? 'Not sent.' : 'Not run.');
+    const done = it.answer === 'expired' ? 'Expired unanswered: nothing was ' + (hear ? 'sent.' : budget ? 'continued.' : part ? 'made.' : 'run.')
+      : budget ? (sent ? 'You said keep going.' : 'Stopped.') : sent ? (hear ? 'You sent it.' : part ? 'You made it.' : 'You ran it.') : (hear ? 'Not sent.' : part ? 'Not made.' : 'Not run.');
     return `<div class="card ask"><b>${title}</b><pre>${esc(it.text)}</pre>
       ${live ? `${yes} <button data-chatno="${esc(it.id)}">${budget ? 'Stop here' : "Don't"}</button> <span class="note">${help}</span>`
         : `<span class="note">${done}</span>`}</div>`;
