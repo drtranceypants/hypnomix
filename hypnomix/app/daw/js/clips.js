@@ -2813,7 +2813,9 @@
           const sName = sceneNameForIndex(sceneIdx);
           if (sName) HX.applySceneHeader(sName);
         }
-        const out = orig.apply(this, arguments);
+        let out;
+        HX._sceneHeaderApplied = fnName === 'launchScene' ? sceneIdx : null;
+        try { out = orig.apply(this, arguments); } finally { HX._sceneHeaderApplied = null; }
         try {
           if (fnName === 'launchScene') {
             const quantize = (opts && opts.quantize != null)
