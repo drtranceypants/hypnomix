@@ -2693,23 +2693,36 @@ button { cursor: default; }
 }
 .launch-q-sel:hover, .launch-q-sel:focus-visible { border-color: var(--acc); outline: none; }
 .sg .col-h i { width: 4px; height: 12px; border-radius: 1px; flex: none; }
+.sg .col-h .col-h-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sg .col-h .col-h-play { display: none; width: 7px; height: 7px; border-radius: 50%; background: #38e56e; box-shadow: 0 0 6px rgba(56, 229, 110, 0.85); flex: none; margin-left: auto; }
+.sg .col-h.playing { box-shadow: 0 -2px 0 #38e56e inset; background: color-mix(in srgb, #38e56e 12%, var(--bg1)); }
+.sg .col-h.playing .col-h-play { display: block; }
+.sg .col-h.queued .col-h-play { display: block; animation: blink .28s steps(2) infinite; }
 .sg .col-h.sel { box-shadow: 0 -2px 0 var(--acc) inset; }
+.sg .col-h.sel.playing { box-shadow: 0 -2px 0 #38e56e inset, 0 2px 0 var(--acc) inset; }
 .slot { border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); position: relative; display: flex; align-items: center; padding: 0 var(--s3); gap: var(--s3); background: var(--bg0); min-width: 0; overflow: hidden; }
-.slot.empty::before { content: ""; width: 7px; height: 7px; border: 1px solid var(--line2); border-radius: 1px; margin-left: 2px; }
+.slot.empty::before { content: ""; width: 7px; height: 7px; border: 1px solid var(--line2); border-radius: 1px; margin-left: 2px; flex: none; }
 .slot.empty:hover::before { border-color: var(--tx2); }
+.slot.empty.no-stop::before { display: none; }
+.slot.empty.armed::before { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid #ff4455; background: rgba(255, 68, 85, 0.28); }
+.slot.empty.armed:hover::before { background: rgba(255, 68, 85, 0.65); border-color: #ff6674; }
 .slot.clip { background: color-mix(in srgb, var(--c) 82%, #000); color: var(--clip-tx); font-weight: 600; }
+.slot.clip.group-slot { background: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--c) 46%, #000), color-mix(in srgb, var(--c) 46%, #000) 5px, color-mix(in srgb, var(--c) 34%, #000) 5px, color-mix(in srgb, var(--c) 34%, #000) 10px); }
 [data-theme="light"] .slot.clip { background: var(--c); }
+[data-theme="light"] .slot.clip.group-slot { background: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--c) 68%, #fff), color-mix(in srgb, var(--c) 68%, #fff) 5px, color-mix(in srgb, var(--c) 50%, #fff) 5px, color-mix(in srgb, var(--c) 50%, #fff) 10px); }
 .slot.clip:hover { filter: brightness(1.08); }
-.slot.clip .slot-launch { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 100%; margin: 0 -2px 0 -4px; padding: 0; border: 0; background: transparent; cursor: pointer; color: inherit; }
+.slot.clip .slot-launch { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 100%; margin: 0 -2px 0 -4px; padding: 0; border: 0; background: transparent; cursor: pointer; color: inherit; position: relative; }
 .slot.clip .slot-launch:hover .tri { transform: scale(1.15); }
 .slot.clip .tri { width: 0; height: 0; border-left: 7px solid rgba(0,0,0,.6); border-top: 4.5px solid transparent; border-bottom: 4.5px solid transparent; flex: none; transition: transform 80ms ease; }
+.slot.clip.has-follow .slot-launch::after { content: ""; position: absolute; left: 4px; top: 50%; width: 7px; height: 9px; transform: translateY(-50%); clip-path: polygon(0 0, 100% 50%, 0 100%); background: repeating-linear-gradient(-45deg, rgba(255,255,255,.55) 0 1.5px, transparent 1.5px 3.5px); pointer-events: none; }
 .slot.clip .slot-name,
 .slot.clip span { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: clamp(10.5px, var(--fs-s), 14px); cursor: pointer; }
-.slot.clip.playing { box-shadow: 0 0 0 1px var(--tx0) inset; }
-.slot.clip.playing .tri { border-left-color: #0b2d16; animation: blink .5s steps(2) infinite; }
-.slot.clip.queued .tri { animation: blink .25s steps(2) infinite; }
-@keyframes blink { 50% { opacity: .25; } }
-.slot .prog { position: absolute; left: 0; bottom: 0; height: 2px; background: rgba(0,0,0,.55); width: 0; }
+.slot.clip.playing { box-shadow: inset 0 0 0 1.5px #38e56e, inset 3px 0 0 #38e56e; }
+.slot.clip.playing .tri { border-left-color: #38e56e; filter: drop-shadow(0 0 3px rgba(56, 229, 110, 0.9)); animation: none; }
+.slot.clip.queued .tri { border-left-color: #38e56e; filter: drop-shadow(0 0 3px rgba(56, 229, 110, 0.85)); animation: blink .28s steps(2) infinite; }
+.slot.clip.recording .tri { border-left-color: #ff4455; filter: drop-shadow(0 0 4px rgba(255, 68, 85, 0.9)); animation: none; }
+@keyframes blink { 50% { opacity: .2; } }
+.slot .prog { position: absolute; left: 0; bottom: 0; height: 3px; background: #38e56e; box-shadow: 0 0 5px rgba(56, 229, 110, 0.65); width: 0; pointer-events: none; }
 .slot.sel { outline: 1px solid var(--acc); outline-offset: -1px; }
 /* the focused slot (keyboard): a 2 px ring in the text colour with a band of the page colour inside it, so it reads on
    every clip colour and in both themes, and is never mistaken for the selected slot's thin amber line */
@@ -2719,11 +2732,43 @@ button { cursor: default; }
 .scene .scene-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .scene .tri { width: 0; height: 0; border-left: 7px solid var(--tx2); border-top: 4.5px solid transparent; border-bottom: 4.5px solid transparent; flex: none; }
 .scene:hover { background: var(--bg2); color: var(--tx0); }
-.scene:hover .tri { border-left-color: var(--ok); }
+.scene:hover .tri { border-left-color: #38e56e; }
+.scene.playing { background: color-mix(in srgb, #38e56e 15%, var(--bg1)); color: var(--tx0); box-shadow: inset 2px 0 0 #38e56e; }
+.scene.playing .tri { border-left-color: #38e56e; filter: drop-shadow(0 0 3px rgba(56, 229, 110, 0.85)); }
+.scene.queued .tri { border-left-color: #38e56e; animation: blink .28s steps(2) infinite; }
+.scene.has-tempo { background: color-mix(in srgb, var(--acc) 16%, var(--bg1)); }
+.scene.has-tempo .tri { border-left-color: var(--acc); }
+.scene.has-tempo.playing .tri { border-left-color: #38e56e; }
 .scene small { color: var(--tx3); margin-left: auto; font-family: var(--mono); font-size: clamp(10.5px, var(--fs-xs), 12.5px); flex-shrink: 0; }
-.stoprow { border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); background: var(--bg1); display: grid; place-items: center; height: 24px; }
-.stoprow b { width: 8px; height: 8px; background: var(--tx3); border-radius: 1px; }
+.stoprow { border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); background: var(--bg1); display: flex; align-items: center; justify-content: center; gap: 5px; height: 24px; padding: 0 5px; min-width: 0; overflow: hidden; cursor: pointer; }
+.stoprow b { width: 8px; height: 8px; background: var(--tx3); border-radius: 1px; flex: none; }
 .stoprow:hover b { background: var(--tx0); }
+.stoprow.queued-stop b { background: #38e56e; animation: blink .28s steps(2) infinite; }
+.stoprow.playing { justify-content: flex-start; background: color-mix(in srgb, #38e56e 10%, var(--bg1)); }
+.stoprow.playing b { background: var(--tx1); }
+.stoprow .tstat-info { display: none; align-items: center; justify-content: center; gap: 4px; flex: 1 1 auto; min-width: 0; font: 600 10px/1 var(--mono); color: var(--tx0); }
+.stoprow.playing .tstat-info { display: inline-flex; }
+.stoprow .tstat-cnt, .stoprow .tstat-len, .stoprow .tstat-rem { white-space: nowrap; flex: none; font-variant-numeric: tabular-nums; }
+.stoprow .tstat-cnt { color: #38e56e; }
+.stoprow .tstat-len { color: var(--tx2); }
+.stoprow .tstat-pie { width: 13px; height: 13px; border-radius: 50%; flex: none; background: conic-gradient(#38e56e var(--pie-deg, 0deg), rgba(255, 255, 255, 0.16) 0); box-shadow: inset 0 0 0 1px rgba(56, 229, 110, 0.45); }
+[data-theme="light"] .stoprow .tstat-pie { background: conic-gradient(#1f9d4c var(--pie-deg, 0deg), rgba(0, 0, 0, 0.14) 0); }
+.stoprow .tstat-bar { flex: 1 1 28px; min-width: 18px; height: 6px; border-radius: 2px; background: rgba(255, 255, 255, 0.14); overflow: hidden; position: relative; }
+[data-theme="light"] .stoprow .tstat-bar { background: rgba(0, 0, 0, 0.14); }
+.stoprow .tstat-bar-fill { display: block; height: 100%; width: 0; background: #38e56e; }
+.stoprow .tstat-info[data-mode="loop"] .tstat-bar,
+.stoprow .tstat-info[data-mode="loop"] .tstat-rem { display: none; }
+.stoprow .tstat-info[data-mode="oneshot"] .tstat-cnt,
+.stoprow .tstat-info[data-mode="oneshot"] .tstat-pie,
+.stoprow .tstat-info[data-mode="oneshot"] .tstat-len { display: none; }
+.stoprow .tstat-info[data-mode="group"] .tstat-cnt,
+.stoprow .tstat-info[data-mode="group"] .tstat-len,
+.stoprow .tstat-info[data-mode="group"] .tstat-bar,
+.stoprow .tstat-info[data-mode="group"] .tstat-rem { display: none; }
+.stoprow.stoprow-all { position: sticky; right: 0; z-index: 1; border-left: 1px solid var(--line2); }
+.stoprow.stoprow-all.has-playing { background: color-mix(in srgb, #38e56e 12%, var(--bg1)); }
+.stoprow.stoprow-all .tstat-all-cnt { font: 600 10.5px/1 var(--mono); color: #38e56e; white-space: nowrap; }
+.stoprow.stoprow-all .tstat-all-cnt:empty { display: none; }
 .sg-mix-resizer {
   flex: none; height: 5px; background: var(--bg0); border-top: 1px solid var(--line2);
   cursor: ns-resize; position: relative; touch-action: none; z-index: 3;
@@ -3867,7 +3912,7 @@ button.cue-chip { border: 0; font: inherit; font-size: var(--fs-s); line-height:
 .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 /* less motion asked for: the slots' lights hold still (playing, queued and stopping are also in each slot's name) */
 @media (prefers-reduced-motion: reduce) {
-  .slot.clip.playing .tri, .slot.clip.queued .tri, .slot.clip.stopping .tri { animation: none !important; }
+  .slot.clip.playing .tri, .slot.clip.queued .tri, .slot.clip.stopping .tri, .stoprow.queued-stop b, .scene.queued .tri, .sg .col-h.queued .col-h-play { animation: none !important; }
   .slot.clip.queued .tri { opacity: .45; }
 }
 

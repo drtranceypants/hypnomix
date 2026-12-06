@@ -206,7 +206,9 @@ const HX = {
   },
   on(ev, fn) { (listeners[ev] || (listeners[ev] = [])).push(fn); },
   emit(ev, data) { for (const fn of (listeners[ev] || [])) fn(data); },
-  onFrame() {},
+  _frameFns: [],
+  onFrame(fn) { this._frameFns.push(fn); },
+  tickFrame(beat) { this._frameFns.forEach((f) => f(beat)); },
   clamp: (v, lo, hi) => Math.max(lo, Math.min(hi, v)),
   bindDrag() {},
   dragY() {},
@@ -395,6 +397,114 @@ class TestSessionClipViewAndSelection(unittest.TestCase):
         self.assertRegex(css, r"\.dev-chain\s+\.cue-props\.cue-props-docked\s*\{")
         self.assertIn("@media (max-height: 760px)", css)
         self.assertIn("@media (max-width: 600px)", css)
+
+
+class TestSessionPlaybackVisualsAndTrackStatus(unittest.TestCase):
+    def test_audio_midi_group_headers_status_and_queued_states(self):
+        out = run_node(self, BASE_DOM + r"""
+(async () => {
+  HX.S.ui.view = 'session';
+  HX.S.session = {
+    name: 'Test', tempo: 120, sampleRate: 48000,
+    tracks: [
+      { id: 'g1', name: 'Guitars', kind: 'bus', isGroup: true, color: '#aa6', real: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+      { id: 'a1', name: 'Guitar 1', kind: 'audio', color: '#6b9', real: true, clips: [{ id: 'ra1', len: 16 }], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+      { id: 'm1', name: 'Drums', kind: 'midi', color: '#c87', real: true, arm: true, clips: [{ id: 'rm1', len: 8 }], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+      { id: 'o1', name: 'Vox Shot', kind: 'audio', color: '#a7c', real: true, clips: [{ id: 'ro1', len: 8 }], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    ],
+    returns: [],
+    master: { id: 'm', name: 'Master', isMaster: true, faderDb: 0, meter: {} },
+  };
+  const grp = { busId: 'g1', name: 'Guitars', folded: false, members: [{ trackId: 'a1' }] };
+  HX.groups = { ofBus: (t) => (t && t.id === 'g1' ? grp : null), ofMember: (t) => (t && t.id === 'a1' ? grp : null), hidden: () => false };
+  HX.cues.rows = 4;
+  HX.cues.rolling = true;
+  HX.cues.at = 1000;
+  HX.cues.tracks = {
+    g1: { playingSlot: -1, dataType: 'audio', slots: {} },
+    a1: { playingSlot: 0, dataType: 'audio', slots: {
+      0: { slot: 0, empty: false, name: 'Gtr Loop', regionId: 'ra1', state: 'running', positionFraction: 0.25, lengthSeconds: 8, beats: 16, launchStyle: 'oneshot', followAction: 'again' },
+      1: { slot: 1, empty: false, name: 'Gtr Next', regionId: 'ra2', state: 'waiting_to_start', queued: true, launchStyle: 'oneshot', followAction: 'again' },
+    } },
+    m1: { playingSlot: 0, dataType: 'midi', slots: {
+      /* MIDI slot intentionally omits lengthSeconds to verify fallback progress animation! */
+      0: { slot: 0, empty: false, name: 'Drum Beat', regionId: 'rm1', state: 'running', positionFraction: 0.4, launchStyle: 'oneshot', followAction: 'again' },
+    } },
+    o1: { playingSlot: 0, dataType: 'audio', slots: {
+      0: { slot: 0, empty: false, name: 'Vox Hit', regionId: 'ro1', state: 'waiting_to_stop', positionFraction: 0.5, lengthSeconds: 4, beats: 8, launchStyle: 'oneshot', followAction: 'stop' },
+    } },
+  };
+  HX.mountSession();
+  HX.renameScene(0, 'Chorus 128 BPM 4/4');
+  HX.tickFrame(1);
+
+  const colG = viewSession.querySelector('[data-tid="g1"]');
+  const colA = viewSession.querySelector('[data-tid="a1"]');
+  const colM = viewSession.querySelector('[data-tid="m1"]');
+  const colO = viewSession.querySelector('[data-tid="o1"]');
+  const grpSlot0 = viewSession.querySelector('[data-key="g1:0"]');
+  const audioSlot0 = viewSession.querySelector('[data-key="a1:0"]');
+  const audioSlot1 = viewSession.querySelector('[data-key="a1:1"]');
+  const midiSlot0 = viewSession.querySelector('[data-key="m1:0"]');
+  const midiEmpty1 = viewSession.querySelector('[data-key="m1:1"]');
+  const stG = viewSession.querySelector('[data-key="stop:g1"]');
+  const stA = viewSession.querySelector('[data-key="stop:a1"]');
+  const stM = viewSession.querySelector('[data-key="stop:m1"]');
+  const stO = viewSession.querySelector('[data-key="stop:o1"]');
+  const stAll = viewSession.querySelector('[data-key="stop:all"]');
+  const scn0 = viewSession.querySelector('[data-key="scene:0"]');
+  const scn1 = viewSession.querySelector('[data-key="scene:1"]');
+
+  console.log(JSON.stringify({
+    headersPlaying: [colG.classList.contains('playing'), colA.classList.contains('playing'), colM.classList.contains('playing'), colO.classList.contains('playing')],
+    grpSlotPlaying: grpSlot0.classList.contains('playing'),
+    grpSlotProg: grpSlot0.querySelector('.prog').style.width,
+    audioPlaying: audioSlot0.classList.contains('playing'),
+    audioHasFollow: audioSlot0.classList.contains('has-follow'),
+    audioProg: audioSlot0.querySelector('.prog').style.width,
+    audioQueued: audioSlot1.classList.contains('queued'),
+    midiPlaying: midiSlot0.classList.contains('playing'),
+    midiProg: midiSlot0.querySelector('.prog').style.width,
+    midiEmptyArmed: midiEmpty1.classList.contains('armed'),
+    statusAudio: { playing: stA.classList.contains('playing'), mode: stA.querySelector('.tstat-info').dataset.mode, cnt: stA.querySelector('.tstat-cnt').textContent, len: stA.querySelector('.tstat-len').textContent, pieDeg: stA.querySelector('.tstat-pie').style['--pie-deg'] },
+    statusMidi: { playing: stM.classList.contains('playing'), mode: stM.querySelector('.tstat-info').dataset.mode, len: stM.querySelector('.tstat-len').textContent, pieDeg: stM.querySelector('.tstat-pie').style['--pie-deg'] },
+    statusOneShot: { playing: stO.classList.contains('playing'), queuedStop: stO.classList.contains('queued-stop'), mode: stO.querySelector('.tstat-info').dataset.mode, barW: stO.querySelector('.tstat-bar-fill').style.width, rem: stO.querySelector('.tstat-rem').textContent },
+    statusGroup: { playing: stG.classList.contains('playing'), mode: stG.querySelector('.tstat-info').dataset.mode, pieDeg: stG.querySelector('.tstat-pie').style['--pie-deg'] },
+    stopAllBadge: stAll.querySelector('.tstat-all-cnt').textContent,
+    scn0Flags: { playing: scn0.classList.contains('playing'), hasTempo: scn0.classList.contains('has-tempo') },
+    scn1Queued: scn1.classList.contains('queued'),
+  }));
+})();
+""")
+        self.assertEqual(out["headersPlaying"], [True, True, True, True], "Every playing track header (audio, MIDI, one-shot, group) must light up")
+        self.assertTrue(out["grpSlotPlaying"], "Group slot must light up when child plays")
+        self.assertEqual(out["grpSlotProg"], "25.00%")
+        self.assertTrue(out["audioPlaying"])
+        self.assertTrue(out["audioHasFollow"])
+        self.assertEqual(out["audioProg"], "25.00%")
+        self.assertTrue(out["audioQueued"])
+        self.assertTrue(out["midiPlaying"])
+        self.assertEqual(out["midiProg"], "40.00%", "MIDI clip progress must animate even without lengthSeconds")
+        self.assertTrue(out["midiEmptyArmed"], "Armed track empty slot must show Clip Record state")
+        self.assertEqual(out["statusAudio"], {"playing": True, "mode": "loop", "cnt": "1", "len": "16", "pieDeg": "90.0deg"})
+        self.assertEqual(out["statusMidi"]["playing"], True)
+        self.assertEqual(out["statusMidi"]["mode"], "loop")
+        self.assertEqual(out["statusMidi"]["len"], "8")
+        self.assertEqual(out["statusMidi"]["pieDeg"], "144.0deg")
+        self.assertEqual(out["statusOneShot"], {"playing": True, "queuedStop": True, "mode": "oneshot", "barW": "50.0%", "rem": "0:02"})
+        self.assertEqual(out["statusGroup"], {"playing": True, "mode": "group", "pieDeg": "90.0deg"})
+        self.assertEqual(out["stopAllBadge"], "3 playing")
+        self.assertEqual(out["scn0Flags"], {"playing": True, "hasTempo": True})
+        self.assertTrue(out["scn1Queued"])
+
+    def test_css_playing_green_not_dark_and_queued_blinks(self):
+        css = CSS.read_text(encoding="utf-8")
+        self.assertNotIn("#0b2d16", css, "Old dark #0b2d16 playing triangle colour must be removed")
+        self.assertRegex(css, r"\.slot\.clip\.playing \.tri\s*\{[^}]*border-left-color:\s*#38e56e[^}]*animation:\s*none")
+        self.assertRegex(css, r"\.slot\.clip\.queued \.tri\s*\{[^}]*animation:\s*blink")
+        self.assertRegex(css, r"\.stoprow\.queued-stop b\s*\{[^}]*animation:\s*blink")
+        self.assertRegex(css, r"\.sg \.col-h\.playing\s*\{")
+        self.assertRegex(css, r"\.stoprow \.tstat-pie\s*\{[^}]*conic-gradient")
 
 
 if __name__ == "__main__":

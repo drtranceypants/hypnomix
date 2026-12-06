@@ -6,7 +6,9 @@
   'use strict';
   const HX = window.HX, S = HX.S, h = HX.h;
   const COL = 118, SCN = 176;
-  let root, sgBar, scrollBox, grid, mix, strip, propsPanel, qbarEl = null, slotEls = {}, sceneEls = {}, navEls = {}, mixRefs = {}, engine = false;
+  let root, sgBar, scrollBox, grid, mix, strip, propsPanel, qbarEl = null, slotEls = {}, slotMeta = {}, colHeadEls = {}, statusRefs = {}, sceneEls = {}, navEls = {}, mixRefs = {}, engine = false;
+  let playingSlotKeys = [], playingStatusTids = [];
+  const slotPlayState = {};
   let colMinW = COL, fixedColW = false;
   const colTemplate = (n) => ('repeat(' + n + ', ' + colMinW + 'px) ' + SCN + 'px');
   /* the keyboard: the grid is one Tab stop (a roving tabindex: the cell last focused holds it): the slots, each row's
@@ -1464,7 +1466,9 @@
       'aria-label': (grp.folded ? 'Unfold ' : 'Fold ') + grp.name,
       onclick: (e) => { e.stopPropagation(); HX.groups.toggleFold(grp); },
     }, grp.folded ? '▸' : '▾') : null;
-    return h(cls, { 'data-tid': t.id, onclick: (e) => HX.selectClick(e, t.id), 'data-info': infoText }, foldBtn, h('i', { style: { background: t.color } }), t.name);
+    const el = h(cls, { 'data-tid': t.id, onclick: (e) => HX.selectClick(e, t.id), 'data-info': infoText }, foldBtn, h('i', { style: { background: t.color } }), h('span.col-h-name', null, t.name), h('i.col-h-play', { 'aria-hidden': 'true' }));
+    colHeadEls[t.id] = el;
+    return el;
   }
 
   function draw() {
@@ -1476,7 +1480,7 @@
     const allTracks = S.session.tracks;
     const tracks = allTracks.filter((t) => !(HX.groups && HX.groups.hidden && HX.groups.hidden(t)));
     grid.style.gridTemplateColumns = colTemplate(tracks.length);
-    grid.innerHTML = ''; slotEls = {}; sceneEls = {}; navEls = {};
+    grid.innerHTML = ''; slotEls = {}; slotMeta = {}; colHeadEls = {}; statusRefs = {}; sceneEls = {}; navEls = {};
     tracks.forEach((t) => {
       const colH = makeColHead(t, t.name + ' · click to select (shift-click a range, ⌘-click one more)');
       colH.addEventListener('contextmenu', (e) => {
@@ -1526,8 +1530,10 @@
             'data-info': 'Launch ' + s.name + ' (quantised)',
             onclick: (e) => { e.stopPropagation(); launchDemo(); },
           }, h('i.tri'));
+          const progEl = h('i.prog');
           el = h('div.slot.clip', { style: { '--c': t.color }, 'data-info': s.name + ' · click triangle or Enter to launch, click name to select in Clip View · ' + sc.name },
-            launchBtn, h('span.slot-name', null, s.name), h('i.prog'));
+            launchBtn, h('span.slot-name', null, s.name), progEl);
+          el._prog = progEl;
           el._launch = launchDemo;
           el.addEventListener('click', (e) => {
             selectSlotCell(el, t.id, si, s.clipId, { shiftKey: !!e.shiftKey, modKey: !!(e.metaKey || e.ctrlKey), openClipView: true });
@@ -1570,10 +1576,12 @@
         }
         cell(el, t, si, ti, t.name + ', slot ' + (si + 1) + ' (' + sc.name + '), ' + (s ? s.name : 'empty'));
         slotEls[t.id + ':' + si] = el;
+        slotMeta[t.id + ':' + si] = { el, prog: el._prog || null, tid: t.id, row: si, isGroup: false };
         grid.append(el);
       });
       const n = sc.slots.filter(Boolean).length;
-      const scn = h('div.scene', {
+      const hdrMeta = HX.parseSceneHeader(sc.name);
+      const scn = h('div.scene' + (hdrMeta.bpm != null || hdrMeta.meter != null ? '.has-tempo' : ''), {
         onclick: () => HX.launchScene(si),
         ondblclick: (e) => { e.stopPropagation(); editSceneName(scn, si, sc.name); },
         'data-info': 'Launch scene “' + sc.name + '” (' + n + ' clips) · double-click to edit name/tempo/meter · keys 1–8',
@@ -1605,7 +1613,7 @@
   function renderEngine() {
     const tracks = C().columns(), rows = Math.max(inDjHost() ? 4 : 1, C().rows || 0);
     grid.style.gridTemplateColumns = colTemplate(tracks.length);
-    grid.innerHTML = ''; slotEls = {}; sceneEls = {}; navEls = {};
+    grid.innerHTML = ''; slotEls = {}; slotMeta = {}; colHeadEls = {}; statusRefs = {}; sceneEls = {}; navEls = {};
     tracks.forEach((t) => grid.append(makeColHead(t, t.name + ' · click to select, shift-click a range, ⌘-click one more (its regions show under the grid, to drag into a slot)')));
     grid.append(scenesHeaderCell());
     for (let n = 0; n < rows; n++) {
@@ -1631,8 +1639,11 @@
             onclick: (e) => { e.stopPropagation(); launchEng(); },
           }, h('i.tri'));
           const x = h('button.cue-x', { tabindex: '-1', 'aria-label': 'Clear the slot of ' + t.name, 'data-info': 'Clear this slot (the clip goes; the Arrangement is not touched) · Delete on the focused slot', onclick: (e) => { e.stopPropagation(); HX.cueClear(t.id, n); } }, '×');
-          el = h('div.slot.clip', { style: { '--c': t.color }, 'data-info': slotInfo(s) },
-            launchBtn, h('span.slot-name', null, s.name), x, h('i.prog'));
+          const hasFa = prop(s, 'followAction', 'follow_action', 'none') !== 'none';
+          const progEl = h('i.prog');
+          el = h('div.slot.clip' + (hasFa ? '.has-follow' : ''), { style: { '--c': t.color }, 'data-info': slotInfo(s) },
+            launchBtn, h('span.slot-name', null, s.name), x, progEl);
+          el._prog = progEl;
           el._launch = launchEng;
           el.addEventListener('click', (e) => {
             selectSlotCell(el, t.id, n, cueId, { shiftKey: !!e.shiftKey, modKey: !!(e.metaKey || e.ctrlKey), openClipView: true });
@@ -1650,13 +1661,17 @@
             type: 'button', tabindex: '-1', 'aria-label': 'Launch ' + t.name + ' group scene ' + (n + 1),
             onclick: (e) => { e.stopPropagation(); launchGrp(); },
           }, h('i.tri'));
+          const progEl = h('i.prog');
           el = h('div.slot.clip.group-slot', { style: { '--c': t.color }, 'data-info': t.name + ' group · click to launch all ' + grpMemSlots.length + ' member clip(s) in Scene ' + (n + 1) },
-            launchBtn, h('span.slot-name', null, lbl), h('i.prog'));
+            launchBtn, h('span.slot-name', null, lbl), progEl);
+          el._prog = progEl;
           el._launch = launchGrp;
           el.addEventListener('click', launchGrp);
         } else {
           const stopEng = () => { HX.select(t.id); if (grp) (grp.members || []).forEach((m) => HX.stopTrackClip(m.trackId)); else HX.stopTrackClip(t.id); };
-          el = h('div.slot.empty', { 'data-info': grp ? ('Empty slot · click to stop the clips of ' + t.name + '’s members · drop a region or an audio file here') : ('Empty slot · click to stop ' + t.name + '’s clip · drop a region or an audio file here') });
+          const isIsoEmpty = !!(s && prop(s, 'cueIsolated', 'cue_isolated', false));
+          const isArmedEmpty = !!(t.arm && !grp && !isIsoEmpty);
+          el = h('div.slot.empty' + (isIsoEmpty ? '.no-stop' : '') + (isArmedEmpty ? '.armed' : ''), { 'data-info': grp ? ('Empty slot · click to stop the clips of ' + t.name + '’s members · drop a region or an audio file here') : isArmedEmpty ? ('Armed empty slot on ' + t.name + ' · clip record ready') : isIsoEmpty ? ('Empty slot (stop button removed · scenes do not stop ' + t.name + ')') : ('Empty slot · click to stop ' + t.name + '’s clip · drop a region or an audio file here') });
           el._launch = stopEng;
           el.addEventListener('click', () => { focusKey = t.id + ':' + n; rove(); if (el.focus) el.focus({ preventScroll: true }); stopEng(); });
         }
@@ -1666,10 +1681,12 @@
         el.addEventListener('dragleave', () => el.classList.toggle('drop', false));
         el.addEventListener('drop', (e) => { e.preventDefault(); el.classList.toggle('drop', false); HX.cueDrop(t.id, n, e); });
         slotEls[t.id + ':' + n] = el;
+        slotMeta[t.id + ':' + n] = { el, prog: el._prog || null, tid: t.id, row: n, isGroup: !!grp, grp };
         grid.append(el);
       });
       const sName = sceneNames[n] || ('Scene ' + (n + 1));
-      const scn = h('div.scene', {
+      const hdrMeta = HX.parseSceneHeader(sName);
+      const scn = h('div.scene' + (hdrMeta.bpm != null || hdrMeta.meter != null ? '.has-tempo' : ''), {
         onclick: () => { HX.applySceneHeader(sName); HX.launchScene(n); },
         ondblclick: (e) => { e.stopPropagation(); editSceneName(scn, n, sName); },
         'data-info': 'Launch ' + sName + ' (' + filled + ' clips): every track’s clip in this row, on the bar · double-click to edit · keys 1–8',
@@ -1874,15 +1891,150 @@
     }
   }
 
-  /* the stop buttons under the grid: one per track, and Stop all under the scenes */
+  function fmtRemTime(sec) {
+    const s = Math.max(0, Math.ceil(Number(sec) || 0));
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return m + ':' + (r < 10 ? '0' : '') + r;
+  }
+  function isSlotPlayingState(st) {
+    return st === 'running' || st === 'waiting_to_stop' || st === 'waiting_to_switch' || st === 'stopping';
+  }
+  function isSlotQueuedState(s) {
+    const st = s && s.state;
+    return !!(s && s.queued) || st === 'waiting_to_start' || st === 'waiting_for_retrigger';
+  }
+  function isSlotRecordingState(s) {
+    const st = s && s.state;
+    return st === 'recording' || !!(s && (s.recording || s.recordState === 'recording'));
+  }
+  function slotPlaybackInfo(tid, n, s, beat) {
+    if (!engine) {
+      const L = S.launched && S.launched[tid];
+      if (!L || L.queued || L.scene !== n) return null;
+      const lenB = Math.max(0.25, Number(L.len) || 16);
+      const b = Number.isFinite(Number(beat)) ? Number(beat) : (typeof HX.pos === 'function' ? Number(HX.pos()) || 0 : 0);
+      const elapsedB = Math.max(0, b - (Number(L.startBeat) || 0));
+      const fraction = ((elapsedB % lenB) / lenB + 1) % 1;
+      const playCount = Math.floor(elapsedB / lenB) + 1;
+      const tempo = (S.session && Number(S.session.tempo)) || 120;
+      const lengthSec = (lenB * 60) / tempo;
+      return { fraction, lengthSec, lengthBeats: lenB, remainingSec: Math.max(0, lengthSec * (1 - fraction)), looping: true, playCount };
+    }
+    if (!s || s.empty || !isSlotPlayingState(s.state)) return null;
+    const tempo = (S.session && Number(S.session.tempo)) || 120;
+    const t = HX.track ? HX.track(tid) : null;
+    const reg = s.regionId && t && Array.isArray(t.clips) ? t.clips.find((c) => c && c.id === s.regionId) : null;
+    let lengthBeats = Number(s.beats) > 0 ? Number(s.beats)
+      : Number(s.lengthBeats) > 0 ? Number(s.lengthBeats)
+      : (reg && Number(reg.len) > 0) ? Number(reg.len)
+      : Number(s.lengthSeconds) > 0 ? Number(s.lengthSeconds) * (tempo / 60)
+      : (S.sceneBeats && Number(S.sceneBeats[n]) > 0) ? Number(S.sceneBeats[n])
+      : 4;
+    if (!Number.isFinite(lengthBeats) || lengthBeats <= 0) lengthBeats = 4;
+    const lengthSec = Number(s.lengthSeconds) > 0 ? Number(s.lengthSeconds) : (lengthBeats * 60) / tempo;
+    const fa = prop(s, 'followAction', 'follow_action', 'none');
+    const ls = prop(s, 'launchStyle', 'launch_style', 'oneshot');
+    const looping = s.looping !== undefined ? !!s.looping : (s.loop !== undefined ? !!s.loop : (fa === 'again' || ls === 'repeat' || (fa === 'none' && ls !== 'oneshot')));
+    const key = tid + ':' + n;
+    const now = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+    let ps = slotPlayState[key];
+    if (!ps) { ps = { startedAt: now, lastFrac: null, count: 1 }; slotPlayState[key] = ps; }
+    let fraction = (C() && typeof C().fraction === 'function') ? C().fraction(s) : null;
+    if (fraction == null || !Number.isFinite(fraction)) {
+      const rawPos = s.progress != null && Number.isFinite(Number(s.progress))
+        ? Number(s.progress)
+        : (s.positionFraction != null && Number.isFinite(Number(s.positionFraction)) ? Number(s.positionFraction) : null);
+      const rolling = !!(C() && !C().error && (C().rolling || (HX.T && HX.T.playing)));
+      if (rawPos != null) {
+        const dt = (rolling && C().at) ? Math.max(0, (now - C().at) / 1000) : 0;
+        const f = rawPos + (lengthSec > 0 ? dt / lengthSec : 0);
+        fraction = looping ? ((f % 1) + 1) % 1 : Math.min(1, Math.max(0, f));
+      } else {
+        const dt = Math.max(0, (now - ps.startedAt) / 1000);
+        const f = lengthSec > 0 ? dt / lengthSec : 0;
+        fraction = looping ? ((f % 1) + 1) % 1 : Math.min(1, Math.max(0, f));
+      }
+    }
+    let playCount;
+    if (Number(s.playCount) > 0) playCount = Math.floor(Number(s.playCount));
+    else if (Number(s.loopCount) > 0) playCount = Math.floor(Number(s.loopCount));
+    else {
+      if (ps.lastFrac != null && fraction < ps.lastFrac - 0.35) ps.count += 1;
+      ps.lastFrac = fraction;
+      playCount = ps.count;
+    }
+    const remainingSec = Math.max(0, lengthSec * (1 - fraction));
+    return { fraction, lengthSec, lengthBeats: Math.round(lengthBeats * 100) / 100, remainingSec, looping, playCount };
+  }
+  function paintStatusRef(ref, info) {
+    if (!ref) return;
+    if (!info) {
+      if (ref._active) {
+        ref._active = false;
+        ref.cell.classList.remove('playing', 'group-playing');
+        if (ref.info && ref.info.dataset) ref.info.dataset.mode = '';
+      }
+      return;
+    }
+    const mode = ref.isGroup ? 'group' : (info.looping ? 'loop' : 'oneshot');
+    if (!ref._active || ref._mode !== mode) {
+      ref._active = true;
+      ref._mode = mode;
+      ref.cell.classList.add('playing');
+      ref.cell.classList.toggle('group-playing', !!ref.isGroup);
+      if (ref.info && ref.info.dataset) ref.info.dataset.mode = mode;
+    }
+    const frac = Math.max(0, Math.min(1, Number(info.fraction) || 0));
+    if (mode === 'loop' || mode === 'group') {
+      const deg = (frac * 360).toFixed(1) + 'deg';
+      if (ref._deg !== deg && ref.pie && ref.pie.style && ref.pie.style.setProperty) {
+        ref._deg = deg;
+        ref.pie.style.setProperty('--pie-deg', deg);
+      }
+      if (mode === 'loop') {
+        const cntTxt = String(info.playCount || 1);
+        if (ref._cnt !== cntTxt && ref.cnt) { ref._cnt = cntTxt; ref.cnt.textContent = cntTxt; }
+        const lenTxt = String(Math.round(info.lengthBeats || 4));
+        if (ref._len !== lenTxt && ref.len) { ref._len = lenTxt; ref.len.textContent = lenTxt; }
+      }
+    } else {
+      const pct = (frac * 100).toFixed(1) + '%';
+      if (ref._bw !== pct && ref.barFill && ref.barFill.style) { ref._bw = pct; ref.barFill.style.width = pct; }
+      const remTxt = fmtRemTime(info.remainingSec);
+      if (ref._rem !== remTxt && ref.rem) { ref._rem = remTxt; ref.rem.textContent = remTxt; }
+    }
+  }
+
+  /* the stop buttons & Ableton-style Track Status fields under the grid: one per track, and Stop all under the scenes */
   function stopRow(tracks, row, stopAll, when) {
     tracks.forEach((t, ti) => {
-      const el = h('div.stoprow', { onclick: () => HX.stopTrackClip(t.id), 'data-info': 'Stop ' + t.name + ' clip' + (when || '') }, h('b'));
+      const isGrp = !!(t.isGroup || (HX.groups && HX.groups.ofBus && HX.groups.ofBus(t)));
+      const stopSq = h('b.stop-sq');
+      const cntEl = h('span.tstat-cnt');
+      const pieEl = h('i.tstat-pie');
+      const lenEl = h('span.tstat-len');
+      const barFill = h('i.tstat-bar-fill');
+      const barEl = h('span.tstat-bar', null, barFill);
+      const remEl = h('span.tstat-rem');
+      const infoEl = h('span.tstat-info', { 'aria-hidden': 'true' }, cntEl, pieEl, lenEl, barEl, remEl);
+      const stopFn = () => {
+        const grp = HX.groups && HX.groups.ofBus && HX.groups.ofBus(t);
+        if (grp && Array.isArray(grp.members) && grp.members.length) grp.members.forEach((m) => HX.stopTrackClip(m.trackId));
+        else HX.stopTrackClip(t.id);
+      };
+      const el = h('div.stoprow.tstat', { onclick: stopFn, 'data-info': 'Track status & stop ' + t.name + ' clip' + (when || '') }, stopSq, infoEl);
+      el._launch = stopFn;
       cell(el, null, row, ti, 'Stop the clip of ' + t.name, 'stop:' + t.id);
+      statusRefs[t.id] = { cell: el, stopSq, info: infoEl, cnt: cntEl, pie: pieEl, len: lenEl, bar: barEl, barFill, rem: remEl, isGroup: isGrp, _active: false, _mode: '' };
       grid.append(el);
     });
-    const all = h('div.stoprow', { onclick: stopAll, 'data-info': 'Stop all clips' + (when || '') }, h('b'));
+    const allSq = h('b.stop-sq');
+    const allBadge = h('span.tstat-all-cnt');
+    const all = h('div.stoprow.tstat.stoprow-all', { onclick: stopAll, 'data-info': 'Stop all clips' + (when || '') }, allSq, allBadge);
+    all._launch = stopAll;
     cell(all, null, row, tracks.length, 'Stop all clips', 'stop:all');
+    statusRefs.__all = { cell: all, stopSq: allSq, badge: allBadge, _cnt: -1 };
     grid.append(all);
   }
   function cell(el, t, row, col, label, key) {
@@ -2171,29 +2323,221 @@
 
   function syncLaunch() {
     if (engine) return syncEngine();
-    Object.values(slotEls).forEach((el) => el.classList.remove('playing', 'queued', 'sel'));
+    playingSlotKeys = [];
+    playingStatusTids = [];
+    const playTracks = new Set(), queuedTracks = new Set();
+    const scenePlayCounts = {}, sceneQueuedCounts = {};
+    for (const k in slotEls) {
+      const el = slotEls[k];
+      el.classList.remove('playing', 'queued', 'stopping', 'recording', 'sel');
+      const meta = slotMeta[k];
+      if (meta && meta.prog && meta.prog._pw && meta.prog._pw !== '0') { meta.prog._pw = '0'; meta.prog.style.width = '0'; }
+    }
+    const beat = typeof HX.pos === 'function' ? Number(HX.pos()) || 0 : 0;
     for (const tid in S.launched) {
-      const L = S.launched[tid], el = slotEls[tid + ':' + L.scene];
+      const L = S.launched[tid], key = tid + ':' + L.scene, el = slotEls[key];
       if (el) el.classList.add(L.queued ? 'queued' : 'playing');
+      if (L.queued) {
+        queuedTracks.add(tid);
+        sceneQueuedCounts[L.scene] = (sceneQueuedCounts[L.scene] || 0) + 1;
+      } else {
+        playTracks.add(tid);
+        scenePlayCounts[L.scene] = (scenePlayCounts[L.scene] || 0) + 1;
+        playingSlotKeys.push({ key, tid, row: L.scene, srcTid: tid });
+        playingStatusTids.push({ tid, srcTid: tid, row: L.scene });
+        const info = slotPlaybackInfo(tid, L.scene, null, beat);
+        const meta = slotMeta[key];
+        if (info && meta && meta.prog) {
+          const nw = (info.fraction * 100).toFixed(2) + '%';
+          meta.prog._pw = nw; meta.prog.style.width = nw;
+        }
+        paintStatusRef(statusRefs[tid], info);
+      }
+    }
+    for (const tid in statusRefs) {
+      if (tid === '__all') continue;
+      if (!playTracks.has(tid)) paintStatusRef(statusRefs[tid], null);
+      statusRefs[tid].cell.classList.remove('queued-stop');
+    }
+    if (statusRefs.__all) {
+      const cnt = playTracks.size;
+      statusRefs.__all.cell.classList.toggle('has-playing', cnt > 0);
+      if (statusRefs.__all._cnt !== cnt) {
+        statusRefs.__all._cnt = cnt;
+        statusRefs.__all.badge.textContent = cnt > 0 ? cnt + ' playing' : '';
+      }
     }
     S.scenes.forEach((sc, si) => S.session.tracks.forEach((t, ti) => { const k = t.id + ':' + si, el = slotEls[k]; if (el && ((sc.slots[ti] && sc.slots[ti].clipId === S.ui.clipId) || selectedSlots.has(k))) el.classList.add('sel'); }));
-    Object.values(slotEls).forEach(speak);
-    HX.$$('.col-h[data-tid]', grid).forEach((el) => el.classList.toggle('sel', HX.isTrackSelected(el.dataset.tid)));
-    HX.$$('.trk-cell[data-tid]', mix).forEach((el) => el.classList.toggle('sel', HX.isTrackSelected(el.dataset.tid)));
+    for (const k in slotEls) speak(slotEls[k]);
+    for (const tid in colHeadEls) {
+      const el = colHeadEls[tid];
+      el.classList.toggle('sel', HX.isTrackSelected(tid));
+      el.classList.toggle('playing', playTracks.has(tid));
+      el.classList.toggle('queued', queuedTracks.has(tid));
+    }
+    for (const id in mixRefs) {
+      if (mixRefs[id] && mixRefs[id].cell) mixRefs[id].cell.classList.toggle('sel', HX.isTrackSelected(id));
+    }
+    for (const si in sceneEls) {
+      sceneEls[si].classList.toggle('playing', !!(scenePlayCounts[si] > 0));
+      sceneEls[si].classList.toggle('queued', !!(sceneQueuedCounts[si] > 0));
+    }
   }
 
   function syncEngine() {
-    for (const k in slotEls) {
-      const el = slotEls[k], i = k.lastIndexOf(':'), s = C().slot(k.slice(0, i), +k.slice(i + 1));
-      const st = s && s.state;
-      el.classList.toggle('playing', st === 'running' || st === 'waiting_to_stop' || st === 'waiting_to_switch' || st === 'stopping');
-      el.classList.toggle('queued', !!(s && s.queued) || st === 'waiting_to_start' || st === 'waiting_for_retrigger');
-      el.classList.toggle('stopping', st === 'waiting_to_stop' || st === 'waiting_to_switch');
-      el.classList.toggle('sel', S.ui.clipId === 'cue:' + k || selectedSlots.has(k));
-      speak(el);
+    playingSlotKeys = [];
+    playingStatusTids = [];
+    const activeSlotMap = {};     /* tid -> { row, slot } */
+    const queuedTrackSet = new Set();
+    const stoppingTrackSet = new Set();
+    const scenePlayCounts = {}, sceneQueuedCounts = {};
+    const liveKeys = new Set();
+
+    /* First pass: collect real track playback states */
+    for (const k in slotMeta) {
+      const m = slotMeta[k];
+      if (m.isGroup) continue;
+      const s = C().slot(m.tid, m.row);
+      const playing = !!(s && !s.empty && isSlotPlayingState(s.state));
+      const queued = !!(s && !s.empty && isSlotQueuedState(s));
+      const stopping = !!(s && !s.empty && (s.state === 'waiting_to_stop' || s.state === 'waiting_to_switch'));
+      const recording = !!(s && !s.empty && isSlotRecordingState(s));
+      m.el.classList.toggle('playing', playing);
+      m.el.classList.toggle('queued', queued);
+      m.el.classList.toggle('stopping', stopping);
+      m.el.classList.toggle('recording', recording);
+      m.el.classList.toggle('sel', S.ui.clipId === 'cue:' + k || selectedSlots.has(k));
+      if (playing) {
+        liveKeys.add(k);
+        activeSlotMap[m.tid] = { row: m.row, slot: s };
+        scenePlayCounts[m.row] = (scenePlayCounts[m.row] || 0) + 1;
+        playingSlotKeys.push({ key: k, tid: m.tid, row: m.row, srcTid: m.tid });
+        const info = slotPlaybackInfo(m.tid, m.row, s);
+        if (info && m.prog) {
+          const nw = (info.fraction * 100).toFixed(2) + '%';
+          if (m.prog._pw !== nw) { m.prog._pw = nw; m.prog.style.width = nw; }
+        }
+      } else if (m.prog && m.prog._pw && m.prog._pw !== '0') {
+        m.prog._pw = '0'; m.prog.style.width = '0';
+      }
+      if (queued) {
+        queuedTrackSet.add(m.tid);
+        sceneQueuedCounts[m.row] = (sceneQueuedCounts[m.row] || 0) + 1;
+      }
+      if (s && s.state === 'waiting_to_stop') stoppingTrackSet.add(m.tid);
+      speak(m.el);
     }
-    HX.$$('.col-h[data-tid]', grid).forEach((el) => el.classList.toggle('sel', HX.isTrackSelected(el.dataset.tid)));
-    HX.$$('.trk-cell[data-tid]', mix).forEach((el) => el.classList.toggle('sel', HX.isTrackSelected(el.dataset.tid)));
+
+    /* Clean play-count state for slots no longer playing */
+    for (const k in slotPlayState) {
+      if (!liveKeys.has(k)) delete slotPlayState[k];
+    }
+
+    /* Second pass: update Group slots (reflecting children playing/queued/stopping even when folded) */
+    const groupPlayingSrc = {};   /* gid -> { tid, row, slot } */
+    const groupQueuedSet = new Set();
+    const groupStoppingSet = new Set();
+    for (const k in slotMeta) {
+      const m = slotMeta[k];
+      if (!m.isGroup || !m.grp) continue;
+      let anyPlay = false, anyQueue = false, anyStop = false, firstPlay = null;
+      const members = m.grp.members || [];
+      for (let mi = 0; mi < members.length; mi++) {
+        const mtid = members[mi].trackId;
+        const ms = C().slot(mtid, m.row);
+        if (!ms || ms.empty) continue;
+        if (isSlotPlayingState(ms.state)) { anyPlay = true; if (!firstPlay) firstPlay = { tid: mtid, row: m.row, slot: ms }; }
+        if (isSlotQueuedState(ms)) anyQueue = true;
+        if (ms.state === 'waiting_to_stop' || ms.state === 'waiting_to_switch') anyStop = true;
+      }
+      m.el.classList.toggle('playing', anyPlay);
+      m.el.classList.toggle('queued', anyQueue);
+      m.el.classList.toggle('stopping', anyStop);
+      m.el.classList.toggle('sel', selectedSlots.has(k));
+      if (anyPlay && firstPlay) {
+        if (!groupPlayingSrc[m.tid]) groupPlayingSrc[m.tid] = firstPlay;
+        playingSlotKeys.push({ key: k, tid: m.tid, row: m.row, srcTid: firstPlay.tid });
+        const info = slotPlaybackInfo(firstPlay.tid, firstPlay.row, firstPlay.slot);
+        if (info && m.prog) {
+          const nw = (info.fraction * 100).toFixed(2) + '%';
+          if (m.prog._pw !== nw) { m.prog._pw = nw; m.prog.style.width = nw; }
+        }
+      } else if (m.prog && m.prog._pw && m.prog._pw !== '0') {
+        m.prog._pw = '0'; m.prog.style.width = '0';
+      }
+      if (anyQueue) groupQueuedSet.add(m.tid);
+      if (anyStop) groupStoppingSet.add(m.tid);
+      speak(m.el);
+    }
+
+    /* Also check folded groups whose members play in any row */
+    for (const tid in colHeadEls) {
+      const t = HX.track ? HX.track(tid) : null;
+      const grp = t && t.isGroup && HX.groups && HX.groups.ofBus ? HX.groups.ofBus(t) : null;
+      if (grp && !groupPlayingSrc[tid]) {
+        for (const mem of (grp.members || [])) {
+          const mt = C().tracks && C().tracks[mem.trackId];
+          if (!mt || !mt.slots) continue;
+          for (const rk in mt.slots) {
+            const ms = mt.slots[rk];
+            if (ms && !ms.empty && isSlotPlayingState(ms.state)) {
+              groupPlayingSrc[tid] = { tid: mem.trackId, row: +rk, slot: ms };
+              break;
+            }
+          }
+          if (groupPlayingSrc[tid]) break;
+        }
+      }
+    }
+
+    /* Update track headers, Track Status indicators, mini-mixer selection, and scene lights */
+    let totalPlaying = 0;
+    for (const tid in statusRefs) {
+      if (tid === '__all') continue;
+      const ref = statusRefs[tid];
+      if (ref.isGroup) {
+        const gsrc = groupPlayingSrc[tid];
+        if (gsrc) {
+          playingStatusTids.push({ tid, srcTid: gsrc.tid, row: gsrc.row });
+          paintStatusRef(ref, slotPlaybackInfo(gsrc.tid, gsrc.row, gsrc.slot));
+        } else {
+          paintStatusRef(ref, null);
+        }
+        ref.cell.classList.toggle('queued-stop', groupStoppingSet.has(tid));
+      } else {
+        const act = activeSlotMap[tid];
+        if (act) {
+          totalPlaying += 1;
+          playingStatusTids.push({ tid, srcTid: tid, row: act.row });
+          paintStatusRef(ref, slotPlaybackInfo(tid, act.row, act.slot));
+        } else {
+          paintStatusRef(ref, null);
+        }
+        ref.cell.classList.toggle('queued-stop', stoppingTrackSet.has(tid));
+      }
+    }
+    if (statusRefs.__all) {
+      statusRefs.__all.cell.classList.toggle('has-playing', totalPlaying > 0);
+      if (statusRefs.__all._cnt !== totalPlaying) {
+        statusRefs.__all._cnt = totalPlaying;
+        statusRefs.__all.badge.textContent = totalPlaying > 0 ? totalPlaying + ' playing' : '';
+      }
+    }
+    for (const tid in colHeadEls) {
+      const el = colHeadEls[tid];
+      const isPlay = !!(activeSlotMap[tid] || groupPlayingSrc[tid]);
+      const isQueue = queuedTrackSet.has(tid) || groupQueuedSet.has(tid);
+      el.classList.toggle('sel', HX.isTrackSelected(tid));
+      el.classList.toggle('playing', isPlay);
+      el.classList.toggle('queued', isQueue);
+    }
+    for (const id in mixRefs) {
+      if (mixRefs[id] && mixRefs[id].cell) mixRefs[id].cell.classList.toggle('sel', HX.isTrackSelected(id));
+    }
+    for (const rn in sceneEls) {
+      sceneEls[rn].classList.toggle('playing', !!(scenePlayCounts[rn] > 0));
+      sceneEls[rn].classList.toggle('queued', !!(sceneQueuedCounts[rn] > 0));
+    }
   }
 
   if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
@@ -2227,7 +2571,19 @@
   HX.on('launch', () => grid && syncLaunch());
   HX.on('select', () => { if (!grid) return; syncLaunch(); if (engine) { renderStrip(); renderProps(); } });
   HX.on('bottom', () => { if (grid && engine) { renderProps(); scheduleDockProps(); } });
-  HX.on('param', (op) => { const t = HX.track(op.trackId); t && sync(t); });
+  HX.on('param', (op) => {
+    const t = HX.track(op.trackId);
+    if (!t) return;
+    sync(t);
+    if (op.param === 'arm' && grid) {
+      for (const k in slotMeta) {
+        const m = slotMeta[k];
+        if (m.tid === t.id && !m.isGroup && m.el.classList.contains('empty')) {
+          m.el.classList.toggle('armed', !!(t.arm && !m.el.classList.contains('no-stop')));
+        }
+      }
+    }
+  });
   HX.on('session', () => root && render());
   HX.on('session-light', () => root && render());
   HX.on('live', () => root && live() !== engine && render());
@@ -2263,21 +2619,22 @@
       const mh = cv._mhCached || (cv._mhCached = Math.max(22, Math.round(cv.clientHeight || 64)));
       meterJobs.push({ cv, mw, mh, m: t.mute ? { l: -100, r: -100, pk: -100, pkL: -100, pkR: -100, clip: false } : t.meter });
     }
-    if (engine) {
-      for (const k in slotEls) {
-        const i = k.lastIndexOf(':'), s = C().slot(k.slice(0, i), +k.slice(i + 1)), bar = slotEls[k].lastChild;
-        const f = s && !s.empty ? C().fraction(s) : null;
-        if (bar && bar.classList.contains('prog')) {
-          const nextW = f == null ? '0' : (f * 100).toFixed(2) + '%';
-          if (bar._pw !== nextW) { bar._pw = nextW; bar.style.width = nextW; }
-        }
-      }
-    } else for (const tid in S.launched) {
-      const L = S.launched[tid], el = slotEls[tid + ':' + L.scene];
-      if (!el || L.queued) continue;
-      const p = ((beat - L.startBeat) % L.len) / L.len;
-      const nextW = (p * 100).toFixed(2) + '%';
-      if (el.lastChild._pw !== nextW) { el.lastChild._pw = nextW; el.lastChild.style.width = nextW; }
+    /* O(active) per-frame updates: only update actively playing slots and track status indicators (zero DOM queries or rebuilds) */
+    for (let pi = 0; pi < playingSlotKeys.length; pi++) {
+      const item = playingSlotKeys[pi];
+      const meta = slotMeta[item.key];
+      if (!meta || !meta.prog) continue;
+      const s = engine ? C().slot(item.srcTid, item.row) : null;
+      const info = slotPlaybackInfo(item.srcTid, item.row, s, beat);
+      const nextW = info ? (info.fraction * 100).toFixed(2) + '%' : '0';
+      if (meta.prog._pw !== nextW) { meta.prog._pw = nextW; meta.prog.style.width = nextW; }
+    }
+    for (let si = 0; si < playingStatusTids.length; si++) {
+      const item = playingStatusTids[si];
+      const ref = statusRefs[item.tid];
+      if (!ref) continue;
+      const s = engine ? C().slot(item.srcTid, item.row) : null;
+      paintStatusRef(ref, slotPlaybackInfo(item.srcTid, item.row, s, beat));
     }
     for (let i = 0; i < meterJobs.length; i++) {
       const { cv, mw, mh, m } = meterJobs[i];
