@@ -371,6 +371,193 @@ function runTimers(filterFn) {
         self.assertGreaterEqual(res["afterRestart"]["transportEmits"], 1)
         self.assertEqual(res["afterCancel"], {"starting": False, "playing": True, "transportEmits": 0})
 
+    def test_ws_meter_grace_window_and_slow_fallback_when_open(self):
+        res = _run_node(
+            self._live_harness()
+            + r"""
+            (async () => {
+              const els = {
+                '#loudField': { hidden: true },
+                '#loudStatus': { hidden: true },
+                '#loudM': { textContent: '' },
+                '#loudS': { textContent: '' },
+                '#loudTP': { textContent: '' },
+                '#loudC': { textContent: '' },
+              };
+              HX.$ = (sel) => els[sel] || null;
+              HX.T.playing = true;
+              rpcImpl = async () => ({ structuredContent: { rolling: HX.T.playing, sample: 48000, jobs: [] } });
+
+              HX.liveEngine.start();
+              await flush();
+
+              // Connect open WS and push a meter frame with LUFS data at t=1000
+              const ws = wsInstances[0];
+              ws.readyState = 1;
+              nowMs = 1000;
+              ws.onmessage({
+                data: JSON.stringify({
+                  type: 'meters',
+                  routes: [],
+                  master: { id: 'm', peakDb: [-6, -6], rmsDb: [-12, -12], momentaryLufs: -14.0, shortTermLufs: -14.2, integratedLufs: -14.5, truePeakDb: -1.1, maxTruePeakDb: -1.0, correlation: 0.9 },
+                  rolling: true,
+                  sample: 48000,
+                  timeMs: Date.now(),
+                }),
+              });
+
+              // Fire the initial 25ms tick timer so tick enters streamFresh() branch
+              rpcCalls.length = 0;
+              nowMs = 1025;
+              runTimers((t) => t.ms === 25);
+              await flush();
+
+              // Across 2400ms since ST.last (t=1000 -> t=3400), streamFresh holds with 0 HTTP meters_get calls
+              for (const t of [1500, 2000, 2500, 3000, 3400]) {
+                nowMs = t;
+                runTimers((tm) => tm.ms === 500);
+                await flush();
+              }
+              const metersDuringGrace = rpcCalls.filter((n) => n === 'meters_get').length;
+              const loudHiddenDuringGrace = els['#loudField'].hidden;
+              const masterDuringGrace = !!HX.liveEngine.master;
+
+              // Past 2500ms quiet (t=3600) while WS is still open: one fallback poll, scheduled >= 500ms (not 25ms)
+              nowMs = 3600;
+              const beforeStaleLen = scheduled.length;
+              runTimers((tm) => tm.ms === 500);
+              await flush();
+              const metersAfterStale = rpcCalls.filter((n) => n === 'meters_get').length;
+              const staleTickDelays = scheduled.slice(beforeStaleLen).filter((tm) => tm.ms > 0 && tm.ms < 1000).map((tm) => tm.ms);
+              const loudHiddenWhileOpenStale = els['#loudField'].hidden;
+              const masterWhileOpenStale = !!HX.liveEngine.master;
+
+              // After ws.onclose(), loudness clears and fast PLAY_MS (25ms) cadence resumes
+              nowMs = 4500;
+              const beforeCloseLen = scheduled.length;
+              ws.readyState = 3;
+              ws.onclose();
+              await flush();
+              const closeTickDelays = scheduled.slice(beforeCloseLen).filter((tm) => tm.ms > 0 && tm.ms < 1000).map((tm) => tm.ms);
+              const loudHiddenAfterClose = els['#loudField'].hidden;
+              const masterAfterClose = HX.liveEngine.master;
+
+              // When stopped, fast cadence switches cleanly to STOP_MS (120ms)
+              HX.T.playing = false;
+              const beforeStopLen = scheduled.length;
+              runTimers((tm) => tm.ms === 25);
+              await flush();
+              const stoppedTickDelays = scheduled.slice(beforeStopLen).filter((tm) => tm.ms > 0 && tm.ms < 1000).map((tm) => tm.ms);
+
+              console.log(JSON.stringify({
+                metersDuringGrace,
+                loudHiddenDuringGrace,
+                masterDuringGrace,
+                metersAfterStale,
+                staleTickDelays,
+                loudHiddenWhileOpenStale,
+                masterWhileOpenStale,
+                closeTickDelays,
+                loudHiddenAfterClose,
+                masterAfterClose,
+                stoppedTickDelays,
+              }));
+            })();
+            """
+        )
+        self.assertEqual(res["metersDuringGrace"], 0)
+        self.assertFalse(res["loudHiddenDuringGrace"])
+        self.assertTrue(res["masterDuringGrace"])
+        self.assertEqual(res["metersAfterStale"], 1)
+        self.assertEqual(res["staleTickDelays"], [500])
+        self.assertFalse(res["loudHiddenWhileOpenStale"])
+        self.assertTrue(res["masterWhileOpenStale"])
+        self.assertEqual(res["closeTickDelays"], [25])
+        self.assertTrue(res["loudHiddenAfterClose"])
+        self.assertIsNone(res["masterAfterClose"])
+        self.assertEqual(res["stoppedTickDelays"], [120])
+
+    def test_read_all_auto_bounded_concurrency_stopped_vs_playing(self):
+        res = _run_node(
+            self._live_harness()
+            + r"""
+            (async () => {
+              HX.mcp.tools.push('automation_list');
+              const tracks = Array.from({ length: 10 }, (_, i) => ({ id: 't' + i, real: true }));
+              const autoSet = {};
+              HX.allTracks = () => tracks;
+              HX.track = (id) => tracks.find((t) => t.id === id) || null;
+              HX.setAuto = (id, st) => { autoSet[id] = st; };
+
+              let concurrent = 0, maxConcurrent = 0, totalAuto = 0;
+              const pendingAuto = [];
+              rpcImpl = async (m, p) => {
+                if (p && p.name === 'automation_list') {
+                  totalAuto++;
+                  concurrent++;
+                  if (concurrent > maxConcurrent) maxConcurrent = concurrent;
+                  await new Promise((resolve) => pendingAuto.push(resolve));
+                  concurrent--;
+                  return { structuredContent: { controls: [{ control: 'fader', state: 'manual' }] } };
+                }
+                return { structuredContent: { rolling: HX.T.playing, sample: 0, jobs: [] } };
+              };
+
+              const drainAuto = async () => {
+                while (pendingAuto.length) {
+                  const batch = pendingAuto.splice(0, pendingAuto.length);
+                  batch.forEach((r) => r());
+                  await flush();
+                }
+              };
+
+              // 1. Stopped: runs up to 4 workers concurrently across 10 tracks
+              HX.T.playing = false;
+              HX.liveEngine.start();
+              await flush();
+              runTimers((t) => t.ms === 0);
+              await flush();
+              const initialInFlightStopped = pendingAuto.length;
+              await drainAuto();
+              const stopped = {
+                initialInFlight: initialInFlightStopped,
+                maxConcurrent,
+                totalAuto,
+                autoCount: Object.keys(autoSet).length,
+              };
+
+              // 2. Playing: caps concurrency at 1 worker across 10 tracks
+              concurrent = 0; maxConcurrent = 0; totalAuto = 0;
+              for (const k of Object.keys(autoSet)) delete autoSet[k];
+              HX.T.playing = true;
+              HX.emit('session');
+              await flush();
+              runTimers((t) => t.ms === 0);
+              await flush();
+              const initialInFlightPlaying = pendingAuto.length;
+              await drainAuto();
+              const playing = {
+                initialInFlight: initialInFlightPlaying,
+                maxConcurrent,
+                totalAuto,
+                autoCount: Object.keys(autoSet).length,
+              };
+
+              console.log(JSON.stringify({ stopped, playing }));
+            })();
+            """
+        )
+        self.assertEqual(res["stopped"]["initialInFlight"], 4)
+        self.assertGreater(res["stopped"]["maxConcurrent"], 1)
+        self.assertLessEqual(res["stopped"]["maxConcurrent"], 4)
+        self.assertEqual(res["stopped"]["totalAuto"], 10)
+        self.assertEqual(res["stopped"]["autoCount"], 10)
+
+        self.assertEqual(res["playing"]["initialInFlight"], 1)
+        self.assertEqual(res["playing"]["maxConcurrent"], 1)
+        self.assertEqual(res["playing"]["totalAuto"], 10)
+        self.assertEqual(res["playing"]["autoCount"], 10)
+
 
 if __name__ == "__main__":
     unittest.main()

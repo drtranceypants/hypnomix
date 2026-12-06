@@ -155,14 +155,16 @@
     const now = performance.now();
     ticks.push(now); while (ticks.length && now - ticks[0] > 2000) ticks.shift();
     L.rateHz = ticks.length / 2;
-    const every = isPollPaused() ? Math.min(15000, 1000 * Math.pow(2, Math.min(pauseTries++, 4))) : document.hidden ? HIDDEN_MS : fails ? 1000 : T.playing ? PLAY_MS : STOP_MS;   // a hidden tab asks rarely
+    let every = isPollPaused() ? Math.min(15000, 1000 * Math.pow(2, Math.min(pauseTries++, 4))) : document.hidden ? HIDDEN_MS : fails ? 1000 : T.playing ? PLAY_MS : STOP_MS;   // a hidden tab asks rarely
+    if (streamOpen()) every = Math.max(every, 500);
     timer = setTimeout(() => tick(g), soon ? 0 : Math.max(0, every - (now - t0)));
   }
 
   /* ── 1b. the meter stream ── */
   const ST = (L.stream = { ws: null, live: false, frames: 0, last: 0, hello: null, layout: null, tries: 0, times: [] });
   let stTimer = null, loudT = 0, expAskedAt = 0;
-  const streamFresh = () => ST.live && performance.now() - ST.last < 1000;
+  const streamFresh = () => ST.live && performance.now() - ST.last < 2500;
+  const streamOpen = () => !!(ST.ws && ST.ws.readyState === 1 && ST.live);
   L.openStream = function () {
     clearTimeout(stTimer);
     if (!L.on || !HX.api.inApp || HX.mcp.endpoint !== '/mcp' || typeof WebSocket !== 'function') return;
@@ -428,7 +430,23 @@
     if (autoPass) { autoAgain = true; return; }
     autoPass = true;
     const g = gen;
-    try { for (const t of HX.allTracks()) { if (g !== gen || !L.on) return; try { await L.readAuto(t); } catch (e) {} } }
+    try {
+      const tracks = HX.allTracks() || [];
+      const workers = Math.min(tracks.length, (typeof T !== 'undefined' && T && T.playing) ? 1 : 4);
+      if (workers <= 1) {
+        for (const t of tracks) { if (g !== gen || !L.on) return; try { await L.readAuto(t); } catch (e) {} }
+      } else {
+        let idx = 0;
+        const worker = async () => {
+          while (idx < tracks.length) {
+            if (g !== gen || !L.on) return;
+            const t = tracks[idx++];
+            try { await L.readAuto(t); } catch (e) {}
+          }
+        };
+        await Promise.all(Array.from({ length: workers }, worker));
+      }
+    }
     finally { autoPass = false; if (autoAgain && g === gen && L.on) { autoAgain = false; setTimeout(readAllAuto, 0); } else autoAgain = false; }
   }
   HX.on('session', () => { if (L.on && HX.mcp.connected) setTimeout(readAllAuto, 0); });
