@@ -11,7 +11,7 @@
   const H = (HX.opHandlers = HX.opHandlers || {});
 
   /* Preserve callable HX.launch(trackId, n) from transport.js / cues.js while attaching the HX.launch API */
-  const L = typeof HX.launch === 'function' ? HX.launch : (HX.launch = function () {});
+  const L = typeof HX.launch === 'function' ? HX.launch : (HX.launch = Object.assign(function () {}, { _hxLaunchStub: true }));
 
   L.QUANT_OPTIONS = [
     ['none', 'None'], ['8bars', '8 Bars'], ['4bars', '4 Bars'], ['2bars', '2 Bars'],

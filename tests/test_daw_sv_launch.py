@@ -1700,5 +1700,76 @@ class TestKeyAndMidiMapSessionTargets(unittest.TestCase):
         self.assertIn("top: 86px !important", src)
 
 
+class TestMergedReviewR4Fixes(unittest.TestCase):
+    """Round 4 merged-branch adversarial review fixes (M-01, M-02, M-03, M-06, M-07, M-08, M-10, M-11, M-13)."""
+
+    def test_m01_launch_modes_routes_through_cues_launch_and_stop(self):
+        out = _run_node(
+            f"""
+            const calls = [], hxLaunches = [], hxStops = [], playCalls = [];
+            const slotObj = {{ slot: 0, empty: false, quantize: 'bar', launchStyle: 'retrigger', state: 'stopped' }};
+            const window = {{
+              HX: {{
+                S: {{ session: {{ id: 'm01-s', tempo: 120, meter: [4, 4] }}, ui: {{ view: 'session' }} }},
+                T: {{ playing: false, rec: true }},
+                play: (pos, opts) => playCalls.push({{ pos, opts }}),
+                launch: async (tid, n) => {{
+                  hxLaunches.push([tid, n]);
+                  calls.push({{ name: 'cue_launch', args: {{ track_id: tid, slot: n }} }});
+                  return {{ ok: true, viaCues: true }};
+                }},
+                stopTrackClip: async (tid) => {{
+                  hxStops.push(tid);
+                  calls.push({{ name: 'cue_stop', args: {{ track_id: tid }} }});
+                  return {{ ok: true, viaCues: true }};
+                }},
+                cues: {{
+                  available: () => true,
+                  rolling: false,
+                  tracks: {{ '312': {{ slots: {{ 0: slotObj }} }} }},
+                  slot: (tid, n) => (tid === '312' && n === 0 ? slotObj : null),
+                  kick: () => {{}},
+                }},
+                mcp: {{
+                  connected: true,
+                  has: (t) => ['cue_launch', 'cue_stop', 'cue_set_props'].includes(t),
+                  call: async (name, args) => {{ calls.push({{ name, args, direct: true }}); return {{ ok: true }}; }},
+                }},
+                on: () => {{}}, emit: () => {{}},
+              }},
+              localStorage: {{ getItem: () => null, setItem: () => {{}} }},
+            }};
+            global.window = window; global.localStorage = window.localStorage;
+            require({json.dumps(str(JS / "launch.js"))});
+            require({json.dumps(str(JS / "launch_modes.js"))});
+            (async () => {{
+              const L = window.HX.launch;
+              await L.triggerSlotDown('312', 0, {{ source: 'mouse' }});
+              await L.setSlotLaunchMode('312', 0, 'gate');
+              await L.triggerSlotDown('312', 0, {{ source: 'mouse' }});
+              await L.triggerSlotUp('312', 0, {{ source: 'mouse' }});
+              await L.setSlotLaunchMode('312', 0, 'toggle');
+              slotObj.state = 'running';
+              slotObj.launchStyle = 'retrigger';
+              await L.triggerSlotDown('312', 0, {{ source: 'mouse' }});
+              /* Fallback ensureTransportRolling passes {{ fromSession: true }} */
+              await L._internal.ensureTransportRolling();
+              console.log(JSON.stringify({{
+                hxLaunches,
+                hxStops,
+                directLaunches: calls.filter((c) => c.direct && c.name === 'cue_launch').length,
+                directStops: calls.filter((c) => c.direct && c.name === 'cue_stop').length,
+                playCalls,
+              }}));
+            }})();
+            """
+        )
+        self.assertEqual(out["hxLaunches"], [["312", 0], ["312", 0]])
+        self.assertEqual(out["hxStops"], ["312", "312"])
+        self.assertEqual(out["directLaunches"], 0)
+        self.assertEqual(out["directStops"], 0)
+        self.assertTrue(out["playCalls"] and out["playCalls"][0]["opts"].get("fromSession") is True)
+
+
 if __name__ == "__main__":
     unittest.main()

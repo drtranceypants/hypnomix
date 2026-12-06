@@ -112,7 +112,7 @@
 
   async function ensureTransportRolling() {
     if ((HX.cues && HX.cues.rolling) || (HX.T && HX.T.playing)) return;
-    if (typeof HX.play === 'function') HX.play();
+    if (typeof HX.play === 'function') HX.play(undefined, { fromSession: true });
     else if (HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function' && (!HX.mcp.has || HX.mcp.has('transport_play'))) {
       try { await HX.mcp.call('transport_play', {}, { quiet: true }); } catch (_) {}
     }
@@ -132,15 +132,28 @@
         return r;
       } catch (_) {}
     }
-    const r = await HX.mcp.call('cue_stop', { track_id: trackId, now: L.getEffectiveQuantize(trackId, slot) === 'none' }, { quiet: true });
+    const stopNow = L.getEffectiveQuantize(trackId, slot) === 'none';
+    if (typeof HX.stopTrackClip === 'function') {
+      const r = await HX.stopTrackClip(trackId, stopNow ? { now: true } : undefined);
+      if (HX.cues && typeof HX.cues.kick === 'function') HX.cues.kick();
+      return r;
+    }
+    const r = await HX.mcp.call('cue_stop', { track_id: trackId, now: stopNow }, { quiet: true });
     if (HX.cues && typeof HX.cues.kick === 'function') HX.cues.kick();
     return r;
   }
 
   async function fireEngineLaunch(trackId, slot, opts) {
-    const o = opts || {}, args = { track_id: trackId, slot };
-    if (typeof o.velocity === 'number' && Number.isFinite(o.velocity)) args.velocity = Math.max(0, Math.min(1, o.velocity));
-    if (o.legato && I.state.engineSupportsLegato === true) args.legato = true;
+    const o = opts || {}, extra = {};
+    if (typeof o.velocity === 'number' && Number.isFinite(o.velocity)) extra.velocity = Math.max(0, Math.min(1, o.velocity));
+    if (o.legato && I.state.engineSupportsLegato === true) extra.legato = true;
+    /* Route through cues.js HX.launch so Arrangement Record capture, Back to Arrangement & fromSession play all fire (M-01) */
+    if (typeof HX.launch === 'function' && !HX.launch._hxLaunchStub) {
+      const r = await HX.launch(trackId, slot, Object.keys(extra).length ? extra : undefined);
+      if (HX.cues && typeof HX.cues.kick === 'function') HX.cues.kick();
+      return r;
+    }
+    const args = Object.assign({ track_id: trackId, slot }, extra);
     const r = await HX.mcp.call('cue_launch', args, { quiet: true });
     if (HX.cues && typeof HX.cues.kick === 'function') HX.cues.kick();
     await ensureTransportRolling();
