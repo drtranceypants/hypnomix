@@ -596,10 +596,10 @@ class TestSessionRecordFixes(unittest.TestCase):
         # F-01: track_set_rec_enable(false) + track_get_info polling occurred BEFORE cue_record_arm
         names = [c["name"] for c in out["calls"]]
         self.assertLess(names.index("track_set_rec_enable"), names.index("cue_record_arm"))
-        # F-01: wait:true with timeoutMs >= 16000 on cue_record_stop
+        # F-01 / R2-03: non-blocking wait:false on cue_record_stop with 35s timeout matching daw.py SLOW_TOOLS
         stop_call = [c for c in out["calls"] if c["name"] == "cue_record_stop"][0]
-        self.assertTrue(stop_call["args"]["wait"])
-        self.assertGreaterEqual(stop_call["opts"]["timeoutMs"], 16000)
+        self.assertFalse(stop_call["args"]["wait"])
+        self.assertGreaterEqual(stop_call["opts"]["timeoutMs"], 35000)
         # F-12 / R2-01: Real regionId stored & Undo/Redo use Engine 0.5.0 cue_set_clip
         self.assertEqual(out["redoOpAfter"], "reg-999")
         self.assertTrue(any(c["name"] == "cue_set_clip" and c["args"].get("clear") is True for c in out["calls"]))
@@ -763,6 +763,66 @@ class TestSessionRecordFixes(unittest.TestCase):
             {"track_id": "23271", "slot": 5, "region_id": "reg-take-1"},
             {"track_id": "23271", "slot": 5, "region_id": "reg-take-1"},
         ])
+
+    def test_r2_03_slow_tools_includes_cue_record_stop_and_stop_polls_cue_list_without_blocking(self):
+        daw_py = (ROOT / "hypnomix" / "app" / "daw.py").read_text(encoding="utf-8")
+        self.assertIn('"cue_record_stop": SLOW_TOOL_TIMEOUT', daw_py)
+        out = _run_node(
+            f"""
+            let cueListCount = 0;
+            let metersAnsweredDuringStop = 0;
+            let stopArgs = null;
+            let stopOpts = null;
+            global.window = {{
+              HX: {{
+                S: {{ session: {{ tracks: [{{ id: '23271', name: 'Loops', arm: true }}] }}, ui: {{ selectedScene: 6 }}, history: [] }},
+                T: {{ playing: true }},
+                cues: {{ rolling: true, rows: 8, available: () => true, tracks: {{ '23271': {{ slots: {{}} }} }}, slot: () => null, kick() {{}} }},
+                mcp: {{
+                  connected: true,
+                  tools: ['cue_record_arm', 'cue_record_stop', 'track_get_info', 'cue_list', 'cue_set_props', 'cue_launch', 'meters_get'],
+                  has(name) {{ return this.tools.includes(name); }},
+                  async call(name, args, opts) {{
+                    if (name === 'track_get_info') return {{ id: args.id, recEnabled: false }};
+                    if (name === 'cue_record_arm') return {{ armed: true }};
+                    if (name === 'cue_record_stop') {{
+                      stopArgs = args; stopOpts = opts;
+                      /* Engine returns immediately with wait:false while bar-boundary capture is still finishing */
+                      return {{ hasClip: false, recordState: 'recording' }};
+                    }}
+                    if (name === 'meters_get') {{ metersAnsweredDuringStop += 1; return {{ ok: true }}; }}
+                    if (name === 'cue_list') {{
+                      cueListCount += 1;
+                      /* Clip appears on the 3rd poll (simulating bar boundary landing after ~450ms) */
+                      if (cueListCount >= 3) {{
+                        return {{ tracks: [{{ trackId: '23271', slots: [{{ slot: 6, empty: false, regionId: '86827', recordState: 'disabled' }}] }}] }};
+                      }}
+                      return {{ tracks: [{{ trackId: '23271', slots: [] }}] }};
+                    }}
+                    return {{ ok: true }};
+                  }},
+                }},
+              }},
+            }};
+            {REQUIRE_LAUNCH_ALL}
+            const L = window.HX.launch;
+            (async () => {{
+              await L.startSlotRecord('23271', 6);
+              const stopPromise = L.stopSlotRecord('23271', 6, {{ pollIntervalMs: 30, pollTimeoutMs: 1000 }});
+              /* Concurrent meters_get calls resolve immediately while stopSlotRecord polls cue_list */
+              await window.HX.mcp.call('meters_get', {{}});
+              await window.HX.mcp.call('meters_get', {{}});
+              const stop = await stopPromise;
+              console.log(JSON.stringify({{ stopArgs, stopOpts, stop, cueListCount, metersAnsweredDuringStop }}));
+            }})();
+            """
+        )
+        self.assertFalse(out["stopArgs"]["wait"])
+        self.assertGreaterEqual(out["stopOpts"]["timeoutMs"], 35000)
+        self.assertTrue(out["stop"]["captured"])
+        self.assertEqual(out["stop"]["regionId"], "86827")
+        self.assertEqual(out["cueListCount"], 3)
+        self.assertEqual(out["metersAnsweredDuringStop"], 2)
 
 
 class TestFollowActionsAndSceneFollowFixes(unittest.TestCase):

@@ -168,25 +168,44 @@
     try { await HX.mcp.call('track_set_rec_enable', { id: trackId, value: true }, { quiet: true }); } catch (_) {}
   }
 
-  /* Verify the recorded clip actually landed in cue_list and resolve its real regionId (fixes F-01 & F-12) */
-  async function verifyRecordedSlotClip(trackId, slot, stopRes) {
-    let regionId = stopRes && (stopRes.regionId || stopRes.region_id || stopRes.id) || null;
-    let hasClip = !!(stopRes && (stopRes.hasClip || stopRes.has_clip || regionId));
+  /* Non-blocking cue_list poll (<= 8 s, 150 ms interval) so MCP stays responsive during bar-boundary finalization (R2-02, R2-03) */
+  async function verifyRecordedSlotClip(trackId, slot, stopRes, prevRegionId, opts) {
+    const o = opts || {};
+    const intervalMs = Math.max(10, Number(o.pollIntervalMs) || 150);
+    const maxWaitMs = Math.max(intervalMs, Number(o.pollTimeoutMs) || 8000);
+    const stopRid = stopRes && (stopRes.regionId || stopRes.region_id || stopRes.id) ? String(stopRes.regionId || stopRes.region_id || stopRes.id) : null;
+    const isNewRegion = (rid) => !!(rid && (!prevRegionId || String(rid) !== String(prevRegionId)));
+    const stopImmediateDone = !!(stopRes && stopRes.recordState === 'disabled');
+    let regionId = isNewRegion(stopRid) ? stopRid : null;
+    let hasClip = !!(stopRes && (stopRes.hasClip || stopRes.has_clip) && (!prevRegionId || isNewRegion(stopRid)));
 
     if (HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function' && (!HX.mcp.has || HX.mcp.has('cue_list'))) {
-      for (let attempt = 0; attempt < 4; attempt++) {
+      const deadline = Date.now() + (stopImmediateDone ? Math.min(maxWaitMs, intervalMs * 3) : maxWaitMs);
+      let seenActiveInCueList = false;
+      for (let attempt = 0; ; attempt++) {
         try {
           const cl = await HX.mcp.call('cue_list', {}, { quiet: true });
           const tracks = (cl && Array.isArray(cl.tracks)) ? cl.tracks : [];
           const tr = tracks.find((t) => t && String(t.trackId != null ? t.trackId : t.id) === String(trackId));
           const sl = tr && Array.isArray(tr.slots) ? tr.slots.find((s) => Number(s.slot) === Number(slot)) : null;
+          if (sl && (sl.recording || sl.recordState === 'recording' || sl.recordState === 'armed')) {
+            seenActiveInCueList = true;
+          }
           if (sl && !sl.empty) {
-            hasClip = true;
-            if (!regionId && (sl.regionId || sl.region_id)) regionId = sl.regionId || sl.region_id;
+            const slRid = sl.regionId || sl.region_id ? String(sl.regionId || sl.region_id) : null;
+            const notRec = sl.recordState !== 'recording' && sl.recordState !== 'armed';
+            if (notRec && (!prevRegionId || isNewRegion(slRid))) {
+              hasClip = true;
+              if (slRid) regionId = slRid;
+              break;
+            }
+          } else if (seenActiveInCueList && (!sl || sl.recordState === 'disabled')) {
             break;
           }
         } catch (_) { break; }
-        if (attempt < 3) await sleepMs(80);
+        if (hasClip && regionId && stopImmediateDone) break;
+        if (Date.now() >= deadline) break;
+        await sleepMs(intervalMs);
       }
     }
 
@@ -336,14 +355,16 @@
     try {
       let stopRes = null;
       if (!HX.mcp.has || HX.mcp.has('cue_record_stop')) {
+        /* Use wait:false so Engine 0.5.0 MCP never stalls meters_get/cue_list; poll cue_list (<=8s, 150ms) below (R2-03) */
         stopRes = await HX.mcp.call(
           'cue_record_stop',
-          { track_id: trackId, slot, stop_transport: !!o.stopTransport, wait: true },
-          { quiet: true, timeoutMs: 16000 },
+          { track_id: trackId, slot, stop_transport: !!o.stopTransport, wait: false },
+          { quiet: true, timeoutMs: 35000 },
         );
       }
 
-      const verified = await verifyRecordedSlotClip(trackId, slot, stopRes);
+      const prevRid = entry && entry.prevRegionId ? String(entry.prevRegionId) : null;
+      const verified = await verifyRecordedSlotClip(trackId, slot, stopRes, prevRid, o);
       if (HX.cues && typeof HX.cues.kick === 'function') HX.cues.kick();
 
       if (!verified.hasClip) {
