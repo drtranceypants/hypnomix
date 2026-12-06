@@ -312,6 +312,12 @@ def main(argv=None):
     if args.shard:
         files = shard_of(files, args.shard, w)
     if not files:
+        # --changed and --shard can legitimately select nothing (no test touched the change; an empty
+        # shard). An explicit --only that matched nothing is a typo, and exiting 0 on it lets a mistyped
+        # pattern pass as a green run, so that one case is an error.
+        if args.only and not args.shard:
+            log(f"fasttest: --only matched no test files: {' '.join(args.only)}")
+            return 1
         log("fasttest: no test files selected")
         return 0
     extra_serial = {Path(s).name for s in args.serial}
