@@ -1683,6 +1683,7 @@
       '.hx-map-badge { position: absolute; top: -7px; right: -4px; z-index: 40; pointer-events: none; font: 700 9px/1.2 ui-monospace, Menlo, monospace; padding: 1px 4px; border-radius: 3px; background: #2674e8; color: #fff; box-shadow: 0 1px 3px rgba(0,0,0,0.5); white-space: nowrap; }',
       'body.key-map-mode .hx-map-badge { background: #d97706; }',
       '.hx-map-panel { position: fixed; left: 14px; bottom: 44px; z-index: 950; width: min(680px, calc(100vw - 28px)); max-height: min(380px, 52vh); display: flex; flex-direction: column; background: var(--panel, #191c22); color: var(--text, #e8ecf2); border: 1px solid var(--line, #2e3440); border-radius: 10px; box-shadow: 0 14px 36px rgba(0,0,0,0.55); font: 12px/1.35 system-ui, -apple-system, sans-serif; overflow: hidden; }',
+      'body.midi-map-mode #toast, body.key-map-mode #toast, body.midi-map-mode .toast, body.key-map-mode .toast { bottom: auto !important; top: 86px !important; z-index: 1000; }',
       '.hx-map-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; background: rgba(255,255,255,0.03); border-bottom: 1px solid var(--line, #2e3440); }',
       '.hx-map-panel-title { font-weight: 700; font-size: 12px; letter-spacing: 0.02em; }',
       '.hx-map-panel-status { font-size: 11px; color: var(--muted, #9aa4b2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',

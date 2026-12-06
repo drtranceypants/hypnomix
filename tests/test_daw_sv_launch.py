@@ -1576,6 +1576,13 @@ class TestKeyAndMidiMapSessionTargets(unittest.TestCase):
         self.assertEqual(out["events"][1], ["up", "312", 2, "key:q"])
         self.assertEqual(out["events"][2], ["sceneNav", -1, 0])
 
+    def test_r2_13_sva09_mapping_toast_positioned_above_panel(self):
+        src = MIDI_MAP_JS.read_text(encoding="utf-8")
+        self.assertIn("body.midi-map-mode #toast", src)
+        self.assertIn("body.key-map-mode #toast", src)
+        self.assertIn("bottom: auto !important", src)
+        self.assertIn("top: 86px !important", src)
+
 
 if __name__ == "__main__":
     unittest.main()
