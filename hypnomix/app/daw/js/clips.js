@@ -34,7 +34,9 @@
   let activeSlotDrag = null;
   let engineCannotCancelSwitch = false;
   const CUE_EDIT_TIMEOUT_MS = 10000;
+  const ABANDON_RESYNC_MAX_MS = 30000;
   HX.CUE_EDIT_TIMEOUT_MS = CUE_EDIT_TIMEOUT_MS;
+  HX.ABANDON_RESYNC_MAX_MS = ABANDON_RESYNC_MAX_MS;
   let cueEditQueue = Promise.resolve();
   let gridEditGen = 0;
   let gridEditInFlight = 0;
@@ -54,16 +56,133 @@
     assertEditAlive(tok);
     if (tok && typeof tok.touch === 'function') tok.touch();
   }
-  function resyncGridFromCueList(capMs) {
+  function captureCurrentSlotsByKey() {
+    const out = {};
+    const trks = (HX.cues && HX.cues.tracks) || {};
+    for (const tid in trks) {
+      const sls = (trks[tid] && trks[tid].slots) || {};
+      for (const rk in sls) {
+        const s = sls[rk];
+        if (s && !s.empty) {
+          out[tid + ':' + rk] = { regionId: s.regionId || '', file: s.file || s.path || s.sourcePath || '', name: s.name || '' };
+        }
+      }
+    }
+    return out;
+  }
+  function applyAuthoritativeEngineResync(res, prevSlotsByKey, preEditMeta) {
+    if (!res || typeof res !== 'object') return;
+    if (HX.cues && typeof HX.cues.apply === 'function') {
+      HX.cues.apply(res);
+    } else if (HX.cues && Array.isArray(res.tracks)) {
+      const nextTrks = {};
+      for (let i = 0; i < res.tracks.length; i++) {
+        const rt = res.tracks[i];
+        if (!rt || rt.trackId == null) continue;
+        const slMap = {};
+        for (const s of (rt.slots || [])) if (s && !s.empty) slMap[s.slot] = Object.assign({}, s);
+        nextTrks[rt.trackId] = { trackId: rt.trackId, name: rt.name, dataType: rt.dataType, playingSlot: rt.playingSlot, slots: slMap };
+      }
+      HX.cues.tracks = nextTrks;
+    }
+    const engByKey = {};
+    let maxFilled = -1;
+    noStopSlots.clear();
+    deactivatedSlots.clear();
+    for (const rt of (res.tracks || [])) {
+      if (!rt || rt.trackId == null) continue;
+      const tid = String(rt.trackId);
+      for (const s of (rt.slots || [])) {
+        if (!s || s.slot == null) continue;
+        const k = tid + ':' + s.slot;
+        if (s.empty) {
+          if (s.cueIsolated || s.cue_isolated) noStopSlots.add(k);
+        } else {
+          engByKey[k] = s;
+          if (+s.slot > maxFilled) maxFilled = +s.slot;
+          if (s.cueIsolated || s.cue_isolated || s.deactivated) deactivatedSlots.add(k);
+        }
+      }
+    }
+    if (res.sceneNames && typeof res.sceneNames === 'object') {
+      Object.keys(sceneNames).forEach((k) => { delete sceneNames[k]; });
+      Object.keys(res.sceneNames).forEach((k) => { if (res.sceneNames[k]) sceneNames[k] = String(res.sceneNames[k]); });
+    } else if (preEditMeta && preEditMeta.sceneNames) {
+      Object.keys(sceneNames).forEach((k) => { delete sceneNames[k]; });
+      Object.keys(preEditMeta.sceneNames).forEach((k) => { sceneNames[k] = preEditMeta.sceneNames[k]; });
+    }
+    if (preEditMeta && preEditMeta.sceneBeats !== undefined) {
+      if (preEditMeta.sceneBeats) S.sceneBeats = Object.assign({}, preEditMeta.sceneBeats);
+      else delete S.sceneBeats;
+    }
+    minEngineRows = Math.min(16, Math.max(8, maxFilled + 1));
+    if (HX.cues) HX.cues.rows = Math.max(8, Math.min(res.scenes || 16, Math.max(maxFilled + 2, 8)));
+    if (HX.cueSources) {
+      for (const k of Object.keys(HX.cueSources)) {
+        const es = engByKey[k];
+        const meta = HX.cueSources[k];
+        if (!es || (es.regionId && meta && meta.triggerRegionId && meta.triggerRegionId !== es.regionId && meta.sourceRegionId !== es.regionId)) {
+          delete HX.cueSources[k];
+        }
+      }
+    }
+    try { syncCueSourcesFromEngine(); } catch (_) {}
+    if (HX.launch && typeof HX.launch._captureLaunchMaps === 'function' && typeof HX.launch._restoreLaunchMaps === 'function') {
+      const maps = HX.launch._captureLaunchMaps();
+      const qMap = maps.quant || (maps.quant = {});
+      const mObj = maps.mode || (maps.mode = { modes: {}, legato: {} });
+      const modesMap = mObj.modes || (mObj.modes = {});
+      const legMap = mObj.legato || (mObj.legato = {});
+      const uFollow = maps.userFollow || (maps.userFollow = {});
+      const ovFollow = maps.overridden || (maps.overridden = {});
+      const suFollow = maps.suspended || (maps.suspended = {});
+      const remFollow = maps.remembered || (maps.remembered = {});
+      const allKeys = new Set([
+        ...Object.keys(engByKey), ...Object.keys(qMap), ...Object.keys(modesMap),
+        ...Object.keys(legMap), ...Object.keys(uFollow), ...Object.keys(ovFollow),
+        ...Object.keys(suFollow), ...Object.keys(remFollow),
+      ]);
+      for (const k of allKeys) {
+        const es = engByKey[k] || null;
+        const prev = (prevSlotsByKey && prevSlotsByKey[k]) || null;
+        const esFile = es ? (es.file || es.path || es.sourcePath || '') : '';
+        const mismatch = !es || !prev || (es.regionId || '') !== (prev.regionId || '') || esFile !== (prev.file || '') || (es.name || '') !== (prev.name || '');
+        if (!es) {
+          delete qMap[k]; delete modesMap[k]; delete legMap[k];
+          delete uFollow[k]; delete ovFollow[k]; delete suFollow[k]; delete remFollow[k];
+        } else if (mismatch) {
+          delete qMap[k]; delete modesMap[k]; delete legMap[k];
+          delete uFollow[k]; delete ovFollow[k]; delete suFollow[k]; delete remFollow[k];
+          if (es.quantize && es.quantize !== 'global' && es.quantize !== 'bar' && typeof HX.launch.toQuantKey === 'function') {
+            const qk = HX.launch.toQuantKey(es.quantize);
+            if (qk) qMap[k] = qk;
+          }
+          const ls = es.launchStyle || es.launch_style;
+          if (ls === 'gate' || ls === 'toggle' || ls === 'repeat') modesMap[k] = ls;
+          if (es.legato === true) legMap[k] = true;
+        }
+      }
+      HX.launch._restoreLaunchMaps(maps);
+    }
+    saveGridState();
+    if (HX.cues && typeof HX.cues.kick === 'function') HX.cues.kick();
+    if (typeof render === 'function' && root) render();
+  }
+  function resyncGridFromCueList(capMs, opts) {
+    const o = opts || {};
     if (!(HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function') || (HX.mcp.has && !HX.mcp.has('cue_list'))) {
       if (HX.cues && typeof HX.cues.kick === 'function') HX.cues.kick();
       return Promise.resolve(null);
     }
     const syncGen = gridEditGen;
     const p = HX.mcp.call('cue_list', {}, { quiet: true }).then((res) => {
-      if (res && gridEditInFlight === 0 && syncGen === gridEditGen) {
-        if (HX.cues && typeof HX.cues.apply === 'function') HX.cues.apply(res);
-        if (typeof render === 'function' && root) render();
+      if (res && gridEditInFlight === 0 && (o.authoritative || syncGen === gridEditGen)) {
+        if (o.authoritative) {
+          applyAuthoritativeEngineResync(res, o.prevSlotsByKey, o.preEditMeta);
+        } else {
+          if (HX.cues && typeof HX.cues.apply === 'function') HX.cues.apply(res);
+          if (typeof render === 'function' && root) render();
+        }
       }
       if (HX.cues && typeof HX.cues.kick === 'function') HX.cues.kick();
       return res;
@@ -72,14 +191,43 @@
       return null;
     });
     const waitCap = Math.max(50, Math.min(2000, Number(capMs) || 2000));
-    return Promise.race([p, new Promise((r) => setTimeout(() => r(null), waitCap))]);
+    let capTimer = null;
+    const capP = new Promise((r) => { capTimer = setTimeout(() => r(null), waitCap); });
+    return Promise.race([p, capP]).finally(() => { if (capTimer) { clearTimeout(capTimer); capTimer = null; } });
+  }
+  function scheduleAbandonResync(workP, preEditMeta) {
+    const maxMs = (typeof HX._abandonResyncMaxMs === 'number' && HX._abandonResyncMaxMs > 0)
+      ? HX._abandonResyncMaxMs : ABANDON_RESYNC_MAX_MS;
+    let fallbackTimer = null;
+    const triggerResync = () => {
+      const runNow = () => {
+        if (gridEditInFlight > 0) return cueEditQueue.then(runNow, runNow);
+        return resyncGridFromCueList(2000, { authoritative: true, prevSlotsByKey: captureCurrentSlotsByKey(), preEditMeta });
+      };
+      return runNow();
+    };
+    const onLateSettle = () => {
+      if (fallbackTimer) { clearTimeout(fallbackTimer); fallbackTimer = null; }
+      triggerResync();
+    };
+    fallbackTimer = setTimeout(() => {
+      fallbackTimer = null;
+      triggerResync();
+    }, maxMs);
+    if (fallbackTimer && typeof fallbackTimer.unref === 'function') fallbackTimer.unref();
+    workP.then(onLateSettle, onLateSettle);
   }
   function enqueueCueEdit(fn) {
     gridEditGen++;
     const run = async () => {
-      const tok = { id: ++nextCueEditId, timedOut: false, touch: null };
+      const tok = { id: ++nextCueEditId, timedOut: false, abandoned: false, touch: null };
       const timeoutMs = (typeof HX._cueEditTimeoutMs === 'number' && HX._cueEditTimeoutMs > 0)
         ? HX._cueEditTimeoutMs : CUE_EDIT_TIMEOUT_MS;
+      const preEditMeta = {
+        sceneNames: Object.assign({}, sceneNames),
+        sceneBeats: S.sceneBeats ? Object.assign({}, S.sceneBeats) : null,
+        slotsByKey: captureCurrentSlotsByKey(),
+      };
       gridEditInFlight++;
       gridEditGen++;
       let released = false;
@@ -97,21 +245,24 @@
         timer = setTimeout(onTimeout, timeoutMs);
       };
       tok.touch = resetTimer;
+      let workP = null;
       const timeoutP = new Promise((_, reject) => {
         onTimeout = async () => {
           timer = null;
           if (tok.timedOut || released) return;
           tok.timedOut = true;
+          tok.abandoned = true;
           release();
           sceneOpBusy = false;
           if (HX.launch && typeof HX.launch._setSceneOpBusy === 'function') HX.launch._setSceneOpBusy(false);
           if (HX.toast) HX.toast("Couldn't finish that edit — the engine didn't answer", 4000);
-          await resyncGridFromCueList(Math.min(timeoutMs, 2000));
+          await resyncGridFromCueList(Math.min(timeoutMs, 2000), { authoritative: true, prevSlotsByKey: preEditMeta.slotsByKey, preEditMeta });
+          if (workP) scheduleAbandonResync(workP, preEditMeta);
           reject(makeEditTimedOutError());
         };
         resetTimer();
       });
-      const workP = Promise.resolve().then(() => fn(tok));
+      workP = Promise.resolve().then(() => fn(tok));
       /* Swallow late rejection if fn throws _hxEditTimedOut after watchdog already settled */
       workP.catch(() => {});
       try {
