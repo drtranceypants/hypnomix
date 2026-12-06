@@ -3784,6 +3784,8 @@ def _arranger_build_scenes(tracks_out, rows):
 
 
 ARRANGER_KEEP_RUNS = 3
+ARRANGER_DEFAULT_MAX_TRACKS = 6
+ARRANGER_MAX_AUDIO_TRACKS = 8
 
 
 def _run_loopset_json(
@@ -3840,8 +3842,9 @@ def _run_loopset_json(
     else:
         return None
     from hypnomix.core import tools
+    scan_timeout = 45 if (stems_dir and not set_path) else 180
     proc = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                          timeout=180, stdin=subprocess.DEVNULL, **tools.no_window_kwargs())
+                          timeout=scan_timeout, stdin=subprocess.DEVNULL, **tools.no_window_kwargs())
     if proc.returncode != 0:
         err = (proc.stderr or proc.stdout or "").strip()
         if "unrecognized arguments" in err and ("--json" in err or "--rows" in err):
@@ -4042,8 +4045,35 @@ def _stems_loopset_to_arranger(raw, stem_tracks, *, origin_bar, bpb, bars, per_t
     }
 
 
-def _scan_studio_session(tracks_in, *, bars, per_track, rows, tempo, bpb, seed, tempo_given, bpb_given):
-    """Read ENGINE.session read-only, bounce selected audio tracks under HypnoMix/arranger/<ts>/stems,
+def _track_audio_duration(track):
+    """Total unmuted positive-length audio clip duration (seconds) on a Studio track."""
+    total = 0.0
+    for c in track.clips:
+        tk = c.take
+        if not c.muted and tk is not None and tk.kind == "audio" and tk.path is not None and float(c.length or 0.0) > 0.0:
+            total += float(c.length or 0.0)
+    return total
+
+
+def _arranger_track_rank_key(pair):
+    """Prioritize drum/rhythm anchors, bass, vocals/leads, then keys/guitars, longest duration first."""
+    orig_idx, item = pair
+    low = item["name"].lower()
+    if any(w in low for w in ("drum", "kick", "snare", "perc", "beat", "kit")):
+        bucket = 0
+    elif any(w in low for w in ("bass", "808", "sub")):
+        bucket = 1
+    elif any(w in low for w in ("vocal", "vox", "lead", "hook", "melody")):
+        bucket = 2
+    elif any(w in low for w in ("key", "synth", "piano", "guitar", "pad", "chord", "string")):
+        bucket = 3
+    else:
+        bucket = 4
+    return (bucket, -_track_audio_duration(item["track"]), orig_idx)
+
+
+def _scan_studio_session(tracks_in, *, bars, per_track, rows, tempo, bpb, seed, tempo_given, bpb_given, session_path=None):
+    """Read `session_path` (or ENGINE.session) read-only, bounce selected audio tracks under HypnoMix/arranger/<ts>/stems,
     run loopset --out .../loops --json, remove intermediate stems/, and map rendered loop files back to session bars.
     Returns (raw_dict_or_None, warnings_list). Never writes the session and never raises."""
     import math
@@ -4051,22 +4081,31 @@ def _scan_studio_session(tracks_in, *, bars, per_track, rows, tempo, bpb, seed, 
     from hypnomix.project import ardour as AR
 
     warnings = []
-    ref = session_ref()
-    if not ref:
-        warnings.append("no Studio session open; showing preview windows")
-        return None, warnings
-    try:
-        snap = snapshot(ref)
-    except ValueError as e:
-        warnings.append(f"could not locate Studio session ({e}); showing preview windows")
-        return None, warnings
+    if session_path is not None:
+        snap = Path(session_path)
+    else:
+        ref = session_ref()
+        if not ref:
+            warnings.append("no Studio session open; showing preview windows")
+            return None, warnings
+        try:
+            snap = snapshot(ref)
+        except ValueError as e:
+            warnings.append(f"could not locate Studio session ({e}); showing preview windows")
+            return None, warnings
     try:
         proj = AR.read(snap)
     except (Exception, SystemExit) as e:
         warnings.append(f"could not read Studio session ({e}); showing preview windows")
         return None, warnings
 
-    if ENGINE.dirty or ENGINE.edirty:
+    same_as_engine = session_path is None
+    if not same_as_engine and ENGINE.session:
+        try:
+            same_as_engine = Path(str(ENGINE.session)).expanduser().resolve() == snap.resolve()
+        except OSError:
+            same_as_engine = str(ENGINE.session) == str(snap)
+    if same_as_engine and (ENGINE.dirty or ENGINE.edirty):
         warnings.append("Scanned the last saved version; save to include recent edits.")
 
     eff_tempo = tempo if tempo_given else (float(proj.tempo) if 20.0 <= float(proj.tempo or 0) <= 400.0 else tempo)
@@ -4144,6 +4183,22 @@ def _scan_studio_session(tracks_in, *, bars, per_track, rows, tempo, bpb, seed, 
     if not selected_audio:
         warnings.append("no audio tracks available to scan; showing preview windows")
         return None, warnings
+
+    active_audio = [item for item in selected_audio if _track_audio_duration(item["track"]) > 0.0]
+    if not active_audio:
+        warnings.append("selected tracks have no audio regions in the saved session; showing preview windows")
+        return None, warnings
+
+    cap = ARRANGER_MAX_AUDIO_TRACKS if tracks_in else ARRANGER_DEFAULT_MAX_TRACKS
+    if len(active_audio) > cap:
+        total_audio_tracks = len(active_audio)
+        ranked = sorted(enumerate(active_audio), key=_arranger_track_rank_key)[:cap]
+        keep_indices = {orig_idx for orig_idx, _ in ranked}
+        active_audio = [item for orig_idx, item in enumerate(active_audio) if orig_idx in keep_indices]
+        warnings.append(
+            f"Scanned top {len(active_audio)} of {total_audio_tracks} audio tracks ({', '.join(x['name'] for x in active_audio)}); select specific tracks in Arranger to scan others."
+        )
+    selected_audio = active_audio
 
     # Compute shared session-bar-aligned span across all unmuted audio regions on selected tracks
     min_start = None
@@ -4487,6 +4542,11 @@ def arranger_post(body):
     if sections_in is not None and not isinstance(sections_in, list):
         return 400, {"error": "sections must be a list"}
 
+    session_arg = body.get("session")
+    if session_arg is not None and not isinstance(session_arg, str):
+        return 400, {"error": "session must be a string path"}
+    session_text = session_arg.strip() if isinstance(session_arg, str) else ""
+
     set_path = body.get("set_path") or body.get("set")
     stems_dir = body.get("stems_dir")
     demo = bool(body.get("demo"))
@@ -4498,6 +4558,8 @@ def arranger_post(body):
     if not demo and (set_path or stems_dir):
         if set_path and not Path(str(set_path)).is_file():
             return 404, {"error": f"set not found: {set_path}"}
+        if set_path and Path(str(set_path)).suffix.lower() != ".als":
+            return 400, {"error": f"set_path must be an Ableton Live .als file (got {Path(str(set_path)).name!r}); pass Studio sessions with 'session'"}
         if stems_dir and not Path(str(stems_dir)).is_dir():
             return 404, {"error": f"stems folder not found: {stems_dir}"}
         try:
@@ -4532,6 +4594,14 @@ def arranger_post(body):
         except Exception as e:
             return 500, {"error": f"arranger scan failed: {e}"}
     elif not demo:
+        explicit_snap = None
+        if session_text:
+            try:
+                explicit_snap = snapshot(session_text)
+            except ValueError:
+                return 404, {"error": f"session not found: {session_text}"}
+            if not explicit_snap.is_file():
+                return 404, {"error": f"session not found: {session_text}"}
         try:
             raw, sess_warnings = _scan_studio_session(
                 tracks_in,
@@ -4543,6 +4613,7 @@ def arranger_post(body):
                 seed=seed,
                 tempo_given=tempo_given,
                 bpb_given=bpb_given,
+                session_path=explicit_snap,
             )
             warnings.extend(sess_warnings)
             if raw is not None:

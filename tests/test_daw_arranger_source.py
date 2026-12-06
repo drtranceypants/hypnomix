@@ -1,5 +1,6 @@
 """Isolated tests for Studio Arranger real take scanning (POST /api/daw/arranger via ENGINE.session)."""
 import os
+import subprocess
 import tempfile
 import time
 import unittest
@@ -624,6 +625,104 @@ class ArrangerStudioSourceTests(unittest.TestCase):
             self.assertEqual(code2, 200)
             self.assertEqual(res2["source"], "loopset")
             self.assertIn(expected, res2["warnings"])
+
+    def test_explicit_session_arg_and_track_cap_and_timeout_cleanup(self):
+        sr = 44100
+        bpm = 120.0
+        bpb = 4
+        with tempfile.TemporaryDirectory(prefix="hx-arranger-ch09-") as td:
+            sdir = Path(td) / "BigSession"
+            audio_dir = sdir / "interchange" / "BigSession" / "audiofiles"
+            audio_dir.mkdir(parents=True, exist_ok=True)
+            _make_drums_wav(audio_dir / "take.wav", sr, 8, bpm=bpm, bpb=bpb)
+
+            names = [
+                "Drums", "Bass", "Lead Vocal", "Keys", "Synth Pad", "Guitar",
+                "Percussion", "FX Riser", "Ambience", "Empty Audio",
+            ]
+            sources = [{"id": "s1", "name": "take.wav", "type": "audio"}]
+            tracks = []
+            for idx, nm in enumerate(names):
+                regs = [] if nm == "Empty Audio" else [{
+                    "name": f"{nm} Take",
+                    "start": 0.0,
+                    "length": 16.0 - idx * 0.25,
+                    "offset": 0.0,
+                    "sources": ["s1"],
+                }]
+                tracks.append({"id": str(700 + idx), "name": nm, "kind": "audio", "regions": regs})
+
+            snap = _write_studio_session(
+                sdir,
+                "BigSession",
+                sr=sr,
+                bpm=bpm,
+                bpb=bpb,
+                sources=sources,
+                tracks=tracks,
+            )
+            DW.ENGINE.session = "/some/other/session.ardour"
+            DW.ENGINE.new = None
+
+            seen_stems = []
+
+            def fake_loopset_json(**kwargs):
+                stems = sorted(p.name for p in Path(kwargs["stems_dir"]).glob("*.wav"))
+                seen_stems.extend(stems)
+                return {
+                    "tempo": bpm,
+                    "bpb": bpb,
+                    "stems": [Path(n).stem for n in stems],
+                    "picks": [{
+                        "stem": Path(stems[0]).stem,
+                        "rank": 1,
+                        "part": "Chorus",
+                        "bar": 1,
+                        "bars": 4,
+                        "score": 0.9,
+                        "seam": 0.9,
+                        "tune_score": 0.9,
+                        "timing_score": 0.9,
+                        "files": {Path(stems[0]).stem: str(Path(kwargs["stems_dir"]).parent / "loops" / "x.wav")},
+                    }],
+                }
+
+            with mock.patch.object(DW, "_run_loopset_json", side_effect=fake_loopset_json), \
+                    mock.patch.object(DW.ENGINE, "dirty", True):
+                code, res = DW.handle_post("/api/daw/arranger", {
+                    "session": str(snap),
+                    "bars": [2, 4],
+                    "per_track": 2,
+                })
+            self.assertEqual(code, 200)
+            self.assertEqual(res["source"], "loopset")
+            self.assertEqual(len(seen_stems), DW.ARRANGER_DEFAULT_MAX_TRACKS)
+            self.assertTrue(any("Scanned top 6 of 9 audio tracks" in w for w in res["warnings"]), res["warnings"])
+            self.assertFalse(
+                any("Scanned the last saved version" in w for w in res["warnings"]),
+                "dirty warning belongs to active ENGINE.session only",
+            )
+
+            # TimeoutExpired inside _run_loopset_json cleans up run_dir and returns 200 stub cleanly
+            def boom_timeout(**kwargs):
+                raise subprocess.TimeoutExpired(cmd="loopset", timeout=45)
+
+            arranger_root = sdir / "HypnoMix" / "arranger"
+            for child in list(arranger_root.iterdir()):
+                if child.is_dir():
+                    import shutil
+                    shutil.rmtree(child, ignore_errors=True)
+            with mock.patch.object(DW, "_run_loopset_json", side_effect=boom_timeout):
+                code_t, res_t = DW.handle_post("/api/daw/arranger", {
+                    "session": str(snap),
+                    "bars": [2, 4],
+                    "per_track": 2,
+                })
+            self.assertEqual(code_t, 200)
+            self.assertEqual(res_t["source"], "studio-stub")
+            self.assertTrue(any("timed out" in w for w in res_t["warnings"]), res_t["warnings"])
+            remaining = [p for p in arranger_root.iterdir() if p.is_dir()] if arranger_root.is_dir() else []
+            self.assertEqual(remaining, [])
 
 
 if __name__ == "__main__":

@@ -285,6 +285,16 @@ class ArrangerBackendTests(unittest.TestCase):
         self.assertEqual(DW.handle_post("/api/daw/arranger", {"rows": 99})[0], 400)
         self.assertEqual(DW.handle_post("/api/daw/arranger", {"tempo": 10})[0], 400)
         self.assertEqual(DW.handle_post("/api/daw/arranger", {"set_path": "/nonexistent/song.als"})[0], 404)
+        self.assertEqual(DW.handle_post("/api/daw/arranger", {"session": 123})[0], 400)
+        code_missing, res_missing = DW.handle_post("/api/daw/arranger", {"session": "/nonexistent/x.ardour"})
+        self.assertEqual(code_missing, 404)
+        self.assertIn("session not found", res_missing["error"])
+        with tempfile.TemporaryDirectory() as td:
+            bad_set = Path(td) / "Song.ardour"
+            bad_set.write_text("<Session/>", encoding="utf-8")
+            code_bad, res_bad = DW.handle_post("/api/daw/arranger", {"set_path": str(bad_set)})
+        self.assertEqual(code_bad, 400)
+        self.assertIn(".als", res_bad["error"])
 
     def test_post_arranger_uses_loopset_json_when_available_and_falls_back_when_absent(self):
         fake_loopset = {

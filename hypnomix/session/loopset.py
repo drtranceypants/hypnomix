@@ -211,7 +211,8 @@ def analyse(stems, sr, bpm, down, bpb, track_name=None, groove_tmpl=None, tune_r
             pitch[k] = (np.zeros(0, dtype=np.float64), np.zeros(0, dtype=np.float64))
             tune_refs[k] = 0.0
             continue
-        ob = SP.audio_onsets_beats(mono[k], sr, down, spb)
+        mf = SP._resample_feat(mono[k], sr)
+        ob = SP.audio_onsets_beats(mf, SP.SR_FEAT, down, spb)
         onsets[k] = ob
         grooves[k] = groove_tmpl if (groove_tmpl is not None and len(names) == 1) else SP.groove_template(ob, bpb)
         eff_name = track_name if (track_name is not None and len(names) == 1) else k
@@ -219,7 +220,7 @@ def analyse(stems, sr, bpm, down, bpb, track_name=None, groove_tmpl=None, tune_r
             pitch[k] = (np.zeros(0, dtype=np.float64), np.zeros(0, dtype=np.float64))
             tune_refs[k] = 0.0
         else:
-            pf = pitch_frames if (pitch_frames is not None and len(names) == 1) else SP.audio_pitch_frames(mono[k], sr)
+            pf = pitch_frames if (pitch_frames is not None and len(names) == 1) else SP.audio_pitch_frames(mf, SP.SR_FEAT)
             pitch[k] = pf
             tune_refs[k] = float(tune_ref) if (tune_ref is not None and len(names) == 1) else SP.tune_reference(pf[1])
 

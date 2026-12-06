@@ -38,6 +38,18 @@ def _norm_vec(v):
     return v / n if n > 1e-12 else np.zeros_like(v)
 
 
+def _resample_feat(mono, sr):
+    """Mono float32 resample to SR_FEAT for bar features, onsets, and pitch frames (no-op when already SR_FEAT)."""
+    m = np.asarray(mono, dtype=np.float32)
+    if m.ndim > 1:
+        m = m.mean(axis=1)
+    sr_i = int(sr)
+    if sr_i == SR_FEAT or len(m) == 0:
+        return m
+    import librosa
+    return librosa.resample(m, orig_sr=sr_i, target_sr=SR_FEAT)
+
+
 def _bar_chroma_fft(seg, sr):
     if len(seg) < 64:
         return np.zeros(12, dtype=np.float64)
@@ -82,7 +94,7 @@ def bar_features_audio(mono, sr, bpm, downbeat, bpb, nbars=None):
     # Resample once to SR_FEAT for fast chroma + MFCC computation
     try:
         import librosa
-        y = librosa.resample(m, orig_sr=sr, target_sr=SR_FEAT) if sr != SR_FEAT else m
+        y = _resample_feat(m, sr)
         hop = 512
         n_fft = 2048
         if len(y) >= n_fft:
@@ -376,7 +388,7 @@ def audio_onsets_beats(mono, sr, downbeat, spb):
         return np.zeros(0, dtype=np.float64)
     try:
         import librosa
-        y = librosa.resample(m, orig_sr=sr, target_sr=SR_FEAT) if sr != SR_FEAT else m
+        y = _resample_feat(m, sr)
         env = librosa.onset.onset_strength(y=y, sr=SR_FEAT, hop_length=HOP_ONSET)
         if not len(env) or float(env.max()) <= 1e-6:
             return np.zeros(0, dtype=np.float64)
@@ -483,7 +495,7 @@ def audio_pitch_frames(mono, sr):
 
     try:
         import librosa
-        y = librosa.resample(m, orig_sr=sr, target_sr=SR_FEAT) if sr != SR_FEAT else m
+        y = _resample_feat(m, sr)
         n_fft = min(NFFT_PITCH, max(1024, 1 << int(math.floor(math.log2(max(len(y), 1024))))))
         S = np.abs(librosa.stft(y, n_fft=n_fft, hop_length=HOP_PITCH, center=True))
         sr_u = SR_FEAT
