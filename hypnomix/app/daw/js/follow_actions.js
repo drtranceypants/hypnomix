@@ -362,7 +362,27 @@
     return true;
   };
 
-  /* ── Drift-Free Quantized Scene Follow Actions ── */
+  /* ── Drift-Free Tempo-Map-Aware Quantized Scene Follow Actions ── */
+  function currentBpm(beat) {
+    if (typeof HX.bpmAt === 'function' && Number.isFinite(beat)) {
+      const b = Number(HX.bpmAt(beat));
+      if (b > 0) return b;
+    }
+    return (S.session && S.session.tempo > 0) ? Number(S.session.tempo) : 120;
+  }
+
+  function getSceneName(idx) {
+    if (typeof HX.getSceneName === 'function') {
+      const n = HX.getSceneName(idx);
+      if (n) return String(n);
+    }
+    if (typeof document !== 'undefined' && document && typeof document.querySelector === 'function') {
+      const el = document.querySelector('#viewSession .scene[data-key="scene:' + idx + '"] .scene-name');
+      if (el && el.textContent) return el.textContent.trim();
+    }
+    return S.scenes && S.scenes[idx] && S.scenes[idx].name ? String(S.scenes[idx].name) : '';
+  }
+
   function beatsPerBar() {
     const m = (S.session && (S.session.meter || S.session.timeSig)) || [4, 4];
     return Math.max(1, (m[0] || 4) * (4 / (m[1] || 4)));
@@ -461,9 +481,11 @@
       : Math.max(0, fireAtBeat - curBeat);
 
     suppressClipFollowsForScene(idx);
+    const nowMs = (typeof performance !== 'undefined' && performance && typeof performance.now === 'function') ? performance.now() : Date.now();
+    const curSample = (eng && HX.cues && HX.cues.sample > 0) ? HX.cues.sample : null;
     activeSceneFollow = {
       sceneIdx: idx, startBeat, triggerBeat, fireAtBeat, leadBeats,
-      remainingBeats, lastBeat: curBeat, cfg,
+      remainingBeats, lastBeat: curBeat, lastBpm: currentBpm(curBeat), lastSample: curSample, lastNowMs: nowMs, cfg,
     };
     return activeSceneFollow;
   };
@@ -474,15 +496,30 @@
     if (typeof beat !== 'number' || !Number.isFinite(beat)) return null;
 
     const cur = activeSceneFollow, bpb = beatsPerBar();
+    const bpm = currentBpm(beat);
+    const nowMs = (typeof performance !== 'undefined' && performance && typeof performance.now === 'function') ? performance.now() : Date.now();
+    const eng = !!(HX.cues && typeof HX.cues.available === 'function' && HX.cues.available());
+    const curSample = (eng && HX.cues.sample > 0) ? HX.cues.sample : null;
     let delta = 0;
-    if (beat >= cur.lastBeat) delta = beat - cur.lastBeat;
-    else if (cur.lastBeat - beat > 0.5) {
+    if (cur.lastBpm && Math.abs(bpm - cur.lastBpm) > 1e-3) {
+      /* Tempo changed: beat was rescaled by new BPM — integrate elapsed musical beats via sample/wall time (R2-07) */
+      const sr = (HX.cues && HX.cues.sr) || (S.session && S.session.sampleRate) || 48000;
+      const dtSec = (curSample != null && cur.lastSample != null && curSample >= cur.lastSample)
+        ? ((curSample - cur.lastSample) / sr)
+        : Math.max(0, Math.min(0.25, (nowMs - (cur.lastNowMs || nowMs)) / 1000));
+      delta = (dtSec * bpm) / 60;
+      cur.lastBpm = bpm;
+    } else if (beat >= cur.lastBeat) {
+      delta = beat - cur.lastBeat;
+    } else if (cur.lastBeat - beat > 0.5) {
       const loopStart = (HX.T && typeof HX.T.loopStart === 'number') ? HX.T.loopStart : 0;
       const loopEnd = (HX.T && typeof HX.T.loopEnd === 'number' && HX.T.loopEnd > loopStart)
         ? HX.T.loopEnd : Math.max(cur.lastBeat, Math.ceil(cur.lastBeat / bpb) * bpb);
       delta = Math.max(0, (loopEnd - cur.lastBeat) + Math.max(0, beat - loopStart));
     }
     cur.lastBeat = beat;
+    cur.lastSample = curSample;
+    cur.lastNowMs = nowMs;
     cur.remainingBeats -= delta;
     if (cur.remainingBeats > 1e-6) return null;
 
@@ -494,6 +531,8 @@
       restoreSceneOverriddenClips();
       if (typeof HX.stopAllClips === 'function') HX.stopAllClips();
     } else if (res.targetSlot != null && typeof HX.launchScene === 'function') {
+      const nextName = getSceneName(res.targetSlot);
+      if (nextName && typeof HX.applySceneHeader === 'function') HX.applySceneHeader(nextName);
       internalSceneChain = true;
       try { HX.launchScene(res.targetSlot); } finally { internalSceneChain = false; }
       L.onSceneLaunched(res.targetSlot, { exactStartBeat: cur.triggerBeat, beat, overshootBeats, prevLeadBeats: cur.leadBeats });

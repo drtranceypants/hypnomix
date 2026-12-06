@@ -1136,6 +1136,65 @@ class TestFollowActionsAndSceneFollowFixes(unittest.TestCase):
         self.assertEqual(out["res"]["action"], "none")
         self.assertEqual(out["slot0AfterNoneFire"], "jump")
 
+    def test_r2_07_scene_follow_tempo_up_tempo_down_and_chained_scene_tempo_header(self):
+        out = _run_node(
+            f"""
+            const launched = [];
+            let curBeat = 20.0;
+            const session = {{ tempo: 106, timeSig: [4, 4], launchQuantize: 'bar' }};
+            const scenes = [
+              {{ name: 'Intro 106 BPM', slots: [{{ clipId: 'c0' }}] }},
+              {{ name: 'Chorus 140 BPM', slots: [{{ clipId: 'c1' }}] }},
+            ];
+            global.window = {{
+              HX: {{
+                S: {{ session, scenes, ui: {{ view: 'session' }} }},
+                T: {{ playing: true }},
+                pos: () => curBeat,
+                applySceneHeader: (name) => {{
+                  const m = String(name || '').match(/(\\d+)\\s*bpm/i);
+                  if (m) session.tempo = Number(m[1]);
+                }},
+                launchScene: (n) => launched.push({{ scene: n, tempo: session.tempo }}),
+              }},
+            }};
+            {REQUIRE_LAUNCH_ALL}
+            const L = window.HX.launch;
+            L.setSceneFollowConfig(0, {{ enabled: true, bars: 2, actionA: 'next', chanceA: 100 }});
+            /* 1) Tempo jump UP: 106 -> 160 BPM causes beat jump 20.0 -> 30.19; MUST NOT fire early */
+            L.onSceneLaunched(0, {{ beat: 20.0 }});
+            session.tempo = 160;
+            const firedOnJumpUp = L.tickSceneFollow(30.19);
+            const remAfterUp = L.getActiveSceneFollow().remainingBeats;
+
+            /* 2) Tempo jump DOWN: 160 -> 80 BPM causes beat drop 30.19 -> 15.09; MUST NOT fire early */
+            session.tempo = 80;
+            const firedOnJumpDown = L.tickSceneFollow(15.09);
+            const remAfterDown = L.getActiveSceneFollow().remainingBeats;
+
+            /* 3) Advance the remaining ~8 beats at 80 BPM -> fires and chains Scene 1 ('Chorus 140 BPM') -> applies 140 BPM! */
+            let firedAtEnd = null;
+            for (let i = 1; i <= 16 && !firedAtEnd; i++) {{
+              curBeat = 15.09 + i * 0.55;
+              firedAtEnd = L.tickSceneFollow(curBeat);
+            }}
+            console.log(JSON.stringify({{
+              firedOnJumpUp, remAfterUp,
+              firedOnJumpDown, remAfterDown,
+              firedAtEnd,
+              tempoAfterChain: session.tempo,
+              launched,
+            }}));
+            """
+        )
+        self.assertIsNone(out["firedOnJumpUp"])
+        self.assertGreater(out["remAfterUp"], 7.0)
+        self.assertIsNone(out["firedOnJumpDown"])
+        self.assertGreater(out["remAfterDown"], 6.5)
+        self.assertEqual(out["firedAtEnd"], {"action": "next", "targetSlot": 1})
+        self.assertEqual(out["tempoAfterChain"], 140)
+        self.assertEqual(out["launched"][-1], {"scene": 1, "tempo": 140})
+
 
 class TestPerfAndModularity(unittest.TestCase):
     def test_f13_incremental_sync_slot_decorations_zero_query_on_unchanged_cues_poll(self):
