@@ -116,6 +116,22 @@ class ResponsiveAndEngineNoticeLayoutTests(unittest.TestCase):
         self.assertIn("#app #rvGoogleListener .rv-listener-ctls", narrow)
         self.assertIn("margin-left: 0;", narrow)
 
+        # Batch 3 layout/responsive rules (BUG-UI-01/02, SM-05/11/12, MIX-07/SL-04, MIX-11/13, AS-08)
+        live_css = (DAW / "css" / "live.css").read_text(encoding="utf-8")
+        self.assertIn(".gen-sidebar[hidden] { display: none !important; }", app)
+        self.assertIn("#app#app.app.gen-open.as-bottom-dock", phone)
+        self.assertIn("#app#app.app.gen-open:not(.as-bottom-dock)", phone)
+        self.assertIn(".mx-bar, .mx-bar.hx-single-row { flex-wrap: wrap !important;", phone)
+        self.assertRegex(app, r"#app\s+#rvGoogleListener\.rv-listener-bar\.rv-listener-dense\s*\{[^}]*flex:\s*none;")
+        self.assertRegex(app, r"\.br-item\s+\.br-name\s*\{[^}]*flex:\s*1 1 auto;\s*min-width:\s*0;")
+        self.assertRegex(app, r"\.pr-tool-panel\s+input\[type=\"number\"\]\s*,\s*\.pr-tool-panel\s+select\s*\{[^}]*min-width:\s*72px;")
+        self.assertRegex(app, r"\.strip\s*\{[^}]*overflow-x:\s*clip;")
+        self.assertNotRegex(app, r"\.strip\s*\{[^}]*overflow-x:\s*hidden;\s*overflow-y:\s*visible;")
+        self.assertIn("body:has(#midiMapBanner:not([hidden]), #keyMapBanner:not([hidden])) .toast", app)
+        self.assertIn(".strip:focus-within .s-del", live_css)
+        self.assertIn(".strip .s-del:focus-visible", live_css)
+        self.assertRegex(app, r"\.dev\s*\{[^}]*max-width:\s*min\(460px,\s*100%\);")
+
     def test_phone_tablet_desktop_layout_in_real_browser(self):
         import tempfile
         chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
@@ -288,6 +304,438 @@ runCase('desktop_1440', 1440, 900, async (d, w, h) => {
         self.assertIsNotNone(dt["rv"], "1440px #rvGoogleListener missing")
         self.assertEqual(dt["rv"]["flexWrap"], "nowrap", "1440px #rvGoogleListener should stay single-row")
         self.assertLessEqual(dt["rv"]["sw"], dt["rv"]["cw"] + 1, "1440px #rvGoogleListener overflowed")
+
+    def test_batch3_layout_regressions_in_real_browser(self):
+        import tempfile
+        chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+        if not Path(chrome).is_file():
+            self.skipTest("Google Chrome is not installed")
+        src = (DAW / "index.html").resolve().as_uri()
+        harness = r"""<!doctype html><meta charset="utf-8"><body style="margin:0"><script>
+var SRC = __SRC__;
+function rect(el) { if (!el) return null; var r = el.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height, r: r.right, b: r.bottom }; }
+function ov(a, b) { return !!(a && b && a.w > 0 && a.h > 0 && b.w > 0 && b.h > 0 && a.x < b.r - 0.5 && b.x < a.r - 0.5 && a.y < b.b - 0.5 && b.y < a.b - 0.5); }
+function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
+async function waitReady(win) {
+  for (var i = 0; i < 30; i++) {
+    if (win.HX && win.HX.S && win.HX.S.session && win.HX.S.session.tracks && win.HX.S.session.tracks.length) break;
+    await wait(100);
+  }
+  await wait(120);
+}
+async function checkReview(d) {
+  d.querySelector('#viewTabs [data-view="review"]').click();
+  await wait(100);
+  var res = {};
+  for (var theme of ['dark', 'light']) {
+    d.documentElement.dataset.theme = theme;
+    await wait(40);
+    var bar = d.getElementById('rvGoogleListener');
+    var models = d.getElementById('rvListenerModels');
+    var emptyH = d.querySelector('#viewReview .rv-empty h3') || d.querySelector('#viewReview .rv-empty');
+    var barR = rect(bar), modR = rect(models), emptyR = rect(emptyH);
+    var clippedChips = models ? [...models.querySelectorAll('.rv-mchip')]
+      .filter(ch => {
+        var r = rect(ch);
+        return r && modR && (r.r > modR.r + 0.5 || r.x < modR.x - 0.5 || ch.scrollWidth > ch.clientWidth + 1);
+      })
+      .map(ch => ch.textContent.trim()) : ['missing_models'];
+    res[theme] = {
+      hasBar: !!bar,
+      h: barR ? barR.h : 0,
+      sw: bar ? bar.scrollWidth : 0,
+      cw: bar ? bar.clientWidth : 0,
+      modSw: models ? models.scrollWidth : 0,
+      modCw: models ? models.clientWidth : 0,
+      clippedChips: clippedChips,
+      ovEmpty: ov(barR, emptyR),
+    };
+  }
+  d.documentElement.dataset.theme = 'dark';
+  await wait(20);
+  return res;
+}
+function checkCue(d) {
+  var master = d.querySelector('.strip.master');
+  var vol = d.querySelector('.strip.master .cue-vol-val');
+  var clk = d.querySelector('.strip.master .cue-click-btn');
+  return {
+    masterW: master ? rect(master).w : 0,
+    volSw: vol ? vol.scrollWidth : 0,
+    volCw: vol ? vol.clientWidth : 0,
+    clkSw: clk ? clk.scrollWidth : 0,
+    clkCw: clk ? clk.clientWidth : 0,
+  };
+}
+async function withFrame(w, h, fn) {
+  var f = document.createElement('iframe');
+  f.style.cssText = 'position:fixed;left:0;top:0;border:0;width:' + w + 'px;height:' + h + 'px';
+  await new Promise((resolve) => { f.onload = resolve; f.src = SRC; document.body.appendChild(f); });
+  var res;
+  try {
+    await waitReady(f.contentWindow);
+    res = await fn(f.contentWindow, f.contentDocument, w, h);
+  } catch (e) {
+    res = { err: String(e && e.stack ? e.stack : e) };
+  }
+  f.remove();
+  return res;
+}
+(async function runAll() {
+  var out = {};
+  out.phone_390 = await withFrame(390, 844, async (win, d, w, h) => {
+    var rv = await checkReview(d);
+    d.querySelector('#viewTabs [data-view="arrange"]').click();
+    await wait(60);
+    var app = d.getElementById('app');
+    var genEl = d.getElementById('genSidebar');
+    genEl.innerHTML = '<div style="padding:8px;min-height:300px">Generative AI Studio Panel Content</div>';
+    var genCases = {};
+    for (var bot of [true, false]) {
+      if (win.HX && win.HX.toggleAssistantBottomDock) win.HX.toggleAssistantBottomDock(bot, true);
+      app.classList.add('gen-open');
+      genEl.hidden = false;
+      await wait(60);
+      var appbarR = rect(d.getElementById('appNav'));
+      var topR = rect(d.querySelector('.topbar'));
+      var gR = rect(genEl);
+      var mainR = rect(d.getElementById('main'));
+      var cols = getComputedStyle(app).gridTemplateColumns.trim().split(/\s+/);
+      genCases[bot ? 'with_bot' : 'no_bot'] = {
+        cols: cols.length,
+        docSw: d.documentElement.scrollWidth,
+        appbarW: appbarR ? appbarR.w : 0,
+        topW: topR ? topR.w : 0,
+        mainH: mainR ? mainR.h : 0,
+        ovAppbar: ov(appbarR, gR),
+        ovTop: ov(topR, gR),
+        genW: gR ? gR.w : 0,
+        genH: gR ? gR.h : 0,
+        genR: gR ? gR.r : 999,
+        genSw: genEl.scrollWidth,
+        genCw: genEl.clientWidth,
+      };
+    }
+    app.classList.remove('gen-open');
+    genEl.hidden = true;
+    if (win.HX && win.HX.toggleAssistantBottomDock) win.HX.toggleAssistantBottomDock(true, true);
+    d.querySelector('#viewTabs [data-view="mixer"]').click();
+    await wait(120);
+    var mxBar = d.querySelector('.mx-bar');
+    var moreBtn = mxBar ? mxBar.querySelector('.hx-more-btn') : null;
+    var mx = d.querySelector('.mx');
+    var mxR = rect(mx);
+    var firstFoot = d.querySelector('.strip .s-foot');
+    var footR = rect(firstFoot);
+    var cue = checkCue(d);
+    return {
+      rv: rv,
+      gen: genCases,
+      mxBarSw: mxBar ? mxBar.scrollWidth : 0,
+      mxBarCw: mxBar ? mxBar.clientWidth : 0,
+      moreR: moreBtn ? rect(moreBtn).r : 0,
+      mxSh: mx ? mx.scrollHeight : 0,
+      mxCh: mx ? mx.clientHeight : 0,
+      footB: footR ? footR.b : 999,
+      mxB: mxR ? mxR.b : 0,
+      cue: cue,
+    };
+  });
+
+  out.tablet_1024 = await withFrame(1024, 700, async (win, d, w, h) => {
+    var rv = await checkReview(d);
+    d.querySelector('#viewTabs [data-view="arrange"]').click();
+    await wait(80);
+    async function measureArrTools() {
+      var tools = d.querySelector('.arr-top .arr-tools');
+      var arrBtn = d.getElementById('arrangerBtn');
+      var more = tools ? tools.querySelector('.hx-more-btn') : null;
+      var tR = rect(tools), bR = rect(arrBtn), mR = rect(more);
+      return {
+        sw: tools ? tools.scrollWidth : 0,
+        cw: tools ? tools.clientWidth : 0,
+        toolsR: tR ? tR.r : 0,
+        arrBtnW: bR ? bR.w : 0,
+        arrBtnR: bR ? bR.r : 9999,
+        moreR: mR ? mR.r : 0,
+      };
+    }
+    var arrClosed = await measureArrTools();
+    var arrBtn = d.getElementById('arrangerBtn');
+    if (arrBtn) arrBtn.click();
+    await wait(80);
+    var arrOpen = await measureArrTools();
+    if (arrBtn) arrBtn.click();
+    await wait(40);
+    d.querySelector('#viewTabs [data-view="mixer"]').click();
+    await wait(120);
+    var strip = d.querySelector('.strip');
+    var stripCs = strip ? getComputedStyle(strip) : null;
+    var mx = d.querySelector('.mx');
+    var mxRow = mx ? mx.querySelector('.mx-row') : null;
+    var sName = strip ? strip.querySelector('.s-name') : null;
+    var naturalPad = mxRow ? mxRow.style.paddingBottom : '';
+    if (mx && mxRow && mx.scrollHeight <= mx.clientHeight + 80) mxRow.style.paddingBottom = '260px';
+    await wait(20);
+    var y0 = rect(sName).y;
+    if (mx) mx.scrollTop = 140;
+    await wait(20);
+    var y1 = rect(sName).y;
+    var scrollPos = mx ? mx.scrollTop : 0;
+    if (mx) mx.scrollTop = 0;
+    if (mxRow) mxRow.style.paddingBottom = naturalPad;
+    var cue = checkCue(d);
+    return {
+      rv: rv,
+      arrClosed: arrClosed,
+      arrOpen: arrOpen,
+      overflowX: stripCs ? stripCs.overflowX : '',
+      overflowY: stripCs ? stripCs.overflowY : '',
+      scrollPos: scrollPos,
+      stickyDiff: Math.abs(y1 - y0),
+      cue: cue,
+    };
+  });
+
+  out.desktop_1440 = await withFrame(1440, 900, async (win, d, w, h) => {
+    var rv = await checkReview(d);
+    d.querySelector('#viewTabs [data-view="arrange"]').click();
+    await wait(80);
+    var zeroNames = [];
+    var checkedBr = 0;
+    for (var i = 0; ; i++) {
+      var cats = [...d.querySelectorAll('.br-cat:not(.br-scan-daws):not(button)')]
+        .filter(el => (el.textContent || '').trim().indexOf('Store') !== 0);
+      if (i >= cats.length) break;
+      cats[i].click();
+      await wait(50);
+      d.querySelectorAll('.br-popout .br-item .br-name').forEach(el => {
+        checkedBr++;
+        var r = rect(el);
+        if (!r || r.w < 20) zeroNames.push({ text: el.textContent.trim(), w: r ? r.w : 0 });
+      });
+    }
+    var activeCat = d.querySelector('.br-cat.open');
+    if (activeCat) activeCat.click();
+    await wait(30);
+
+    d.getElementById('btnMidiMap').click();
+    await wait(80);
+    win.HX.toast('Mapping overlay verification toast', 4000);
+    await wait(40);
+    var toastEl = d.getElementById('toast');
+    var bannerEl = d.getElementById('midiMapBanner');
+    var panelEl = d.getElementById('hxMappingPanel');
+    var toastR = rect(toastEl), bannerR = rect(bannerEl), panelR = rect(panelEl);
+    var btnOverlaps = panelEl ? [...panelEl.querySelectorAll('.hx-map-btn')].filter(b => ov(toastR, rect(b))).length : 0;
+    var midiToast = {
+      visible: !!(toastEl && !toastEl.hidden),
+      hasPanel: !!panelEl,
+      hasBanner: !!bannerEl,
+      ovBanner: ov(toastR, bannerR),
+      ovPanel: ov(toastR, panelR),
+      ovBannerPanel: ov(bannerR, panelR),
+      ovPanelBtns: btnOverlaps,
+    };
+    d.getElementById('btnMidiMap').click();
+    await wait(40);
+    var fakeKeyBanner = d.createElement('div');
+    fakeKeyBanner.id = 'keyMapBanner';
+    fakeKeyBanner.className = 'key-map-banner';
+    fakeKeyBanner.style.cssText = 'position:fixed;left:50%;bottom:54px;transform:translateX(-50%);padding:6px 14px;z-index:950';
+    fakeKeyBanner.textContent = 'Key Map Active';
+    d.body.appendChild(fakeKeyBanner);
+    win.HX.toast('Key banner toast check', 4000);
+    await wait(40);
+    var keyToastOv = ov(rect(toastEl), rect(fakeKeyBanner));
+    fakeKeyBanner.remove();
+
+    d.querySelector('#viewTabs [data-view="arrange"]').click();
+    await wait(60);
+    var tracks = win.HX.S.session.tracks || [];
+    var midiTrack = tracks.find(t => (t.clips || []).some(c => Array.isArray(c.notes)));
+    var midiClip = midiTrack ? midiTrack.clips.find(c => Array.isArray(c.notes)) : null;
+    if (midiTrack && midiClip) {
+      win.HX.S.ui.trackId = midiTrack.id;
+      win.HX.S.ui.clipId = midiClip.id;
+      win.HX.S.ui.bottom = 'clip';
+      win.HX.emit('sel');
+      win.HX.emit('bottom');
+      await wait(120);
+      var tSel = d.querySelector('.pr-tools-sel');
+      if (tSel) {
+        tSel.value = 'ornament';
+        tSel.dispatchEvent(new Event('change', { bubbles: true }));
+        await wait(60);
+      }
+    }
+    var prInputs = [...d.querySelectorAll('.pr-tool-panel input[type="number"]')].map(inp => ({
+      w: rect(inp).w, sw: inp.scrollWidth, cw: inp.clientWidth,
+    }));
+    var scaleSel = d.querySelector('.pr-scale-sel');
+    var scaleSelW = scaleSel ? rect(scaleSel).w : 0;
+
+    win.HX.S.ui.bottom = 'dev';
+    var devTrack = tracks.find(t => !t.isMaster && Array.isArray(t.devices) && t.devices.length) || tracks[0];
+    if (devTrack) {
+      win.HX.S.ui.trackId = devTrack.id;
+      win.HX.emit('sel');
+    }
+    win.HX.emit('bottom');
+    await wait(100);
+    var devs = [...d.querySelectorAll('.dev-chain .dev:not(.drum-rack-dev)')]
+      .filter(el => !el.querySelector('.drum-rack'))
+      .map(el => {
+        var b = el.querySelector('.dev-b');
+        return {
+          title: (el.querySelector('.dev-t b') || {}).textContent || '',
+          w: rect(el).w,
+          bSw: b ? b.scrollWidth : 0,
+          bCw: b ? b.clientWidth : 0,
+        };
+      });
+
+    d.querySelector('#viewTabs [data-view="mixer"]').click();
+    await wait(120);
+    var mx = d.querySelector('.mx');
+    var foot = d.querySelector('.strip .s-foot');
+    var delBtn = d.querySelector('.strip .s-del');
+    if (delBtn) delBtn.focus();
+    await wait(30);
+    var delCs = delBtn ? getComputedStyle(delBtn) : null;
+    return {
+      rv: rv,
+      checkedBr: checkedBr,
+      zeroNames: zeroNames,
+      midiToast: midiToast,
+      keyToastOv: keyToastOv,
+      prInputs: prInputs,
+      scaleSelW: scaleSelW,
+      devs: devs,
+      mxSh: mx ? mx.scrollHeight : 0,
+      mxCh: mx ? mx.clientHeight : 0,
+      footB: foot ? rect(foot).b : 999,
+      mxB: mx ? rect(mx).b : 0,
+      delOpacity: delCs ? delCs.opacity : '',
+      delPointer: delCs ? delCs.pointerEvents : '',
+    };
+  });
+
+  var p = document.createElement('pre');
+  p.id = 'OUT';
+  p.textContent = JSON.stringify(out);
+  document.body.appendChild(p);
+})();
+</script></body>""".replace("__SRC__", json.dumps(src))
+        with tempfile.TemporaryDirectory() as t:
+            page = Path(t) / "harness_batch3.html"
+            page.write_text(harness, encoding="utf-8")
+            p = subprocess.run(
+                [
+                    chrome,
+                    "--headless=new",
+                    "--disable-gpu",
+                    "--no-first-run",
+                    "--no-default-browser-check",
+                    "--use-mock-keychain",
+                    "--password-store=basic",
+                    "--user-data-dir=" + str(Path(t) / "prof"),
+                    "--window-size=1600,1000",
+                    "--virtual-time-budget=15000",
+                    "--allow-file-access-from-files",
+                    "--dump-dom",
+                    page.as_uri(),
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=90,
+            )
+        m = re.search(r'<pre id="OUT">([^<]*)</pre>', p.stdout)
+        self.assertIsNotNone(m, f"headless Chrome gave no measurement (rc={p.returncode}, err={p.stderr[-400:]})")
+        out = json.loads(m.group(1))
+
+        # BUG-UI-01 across 390x844, 1024x700, 1440x900 in dark & light themes
+        for vp_key in ("phone_390", "tablet_1024", "desktop_1440"):
+            vp = out[vp_key]
+            self.assertNotIn("err", vp, f"{vp_key} threw JS error: {vp.get('err')}")
+            for theme in ("dark", "light"):
+                rv = vp["rv"][theme]
+                self.assertTrue(rv["hasBar"], f"{vp_key} {theme} #rvGoogleListener missing")
+                self.assertGreater(rv["h"], 20, f"{vp_key} {theme} #rvGoogleListener collapsed ({rv['h']}px)")
+                self.assertLessEqual(rv["sw"], rv["cw"] + 1, f"{vp_key} {theme} #rvGoogleListener overflowed")
+                self.assertLessEqual(rv["modSw"], rv["modCw"] + 1, f"{vp_key} {theme} #rvListenerModels overflowed")
+                self.assertEqual(rv["clippedChips"], [], f"{vp_key} {theme} listener chips clipped")
+                self.assertFalse(rv["ovEmpty"], f"{vp_key} {theme} #rvGoogleListener overlapped .rv-empty")
+
+        # BUG-UI-02 at 390x844 with & without .as-bottom-dock
+        ph = out["phone_390"]
+        for mode_key, g in ph["gen"].items():
+            self.assertEqual(g["cols"], 1, f"390px gen-open ({mode_key}) created implicit columns")
+            self.assertLessEqual(g["docSw"], 390, f"390px gen-open ({mode_key}) overflowed document")
+            self.assertGreaterEqual(g["appbarW"], 380, f"390px gen-open ({mode_key}) crushed appbar")
+            self.assertGreaterEqual(g["topW"], 380, f"390px gen-open ({mode_key}) crushed topbar")
+            self.assertFalse(g["ovAppbar"], f"390px gen-open ({mode_key}) #genSidebar overlapped appbar")
+            self.assertFalse(g["ovTop"], f"390px gen-open ({mode_key}) #genSidebar overlapped topbar")
+            self.assertGreaterEqual(g["genW"], 380, f"390px gen-open ({mode_key}) #genSidebar clipped horizontally")
+            self.assertGreaterEqual(g["genH"], 120, f"390px gen-open ({mode_key}) #genSidebar collapsed vertically")
+            self.assertLessEqual(g["genH"], 241, f"390px gen-open ({mode_key}) #genSidebar exceeded mobile max-height cap")
+            self.assertGreaterEqual(g["mainH"], 120, f"390px gen-open ({mode_key}) #main collapsed vertically")
+            self.assertLessEqual(g["genR"], 390.5, f"390px gen-open ({mode_key}) #genSidebar extended off right")
+            self.assertLessEqual(g["genSw"], g["genCw"] + 1, f"390px gen-open ({mode_key}) #genSidebar overflowed")
+
+        # MIX-07 & MIX-11 at 390x844
+        self.assertLessEqual(ph["mxBarSw"], ph["mxBarCw"] + 1, "390px .mx-bar overflowed")
+        if ph["moreR"]:
+            self.assertLessEqual(ph["moreR"], 390.5, "390px .mx-bar More button clipped right edge")
+        self.assertLessEqual(ph["mxSh"], ph["mxCh"] + 1, "390px .mx scrolled unexpectedly")
+        self.assertLessEqual(ph["footB"], ph["mxB"] + 1, "390px .s-foot clipped off bottom")
+        self.assertGreaterEqual(ph["cue"]["masterW"], 85, "390px .strip.master too narrow")
+        self.assertLessEqual(ph["cue"]["volSw"], ph["cue"]["volCw"] + 1, "390px .cue-vol-val clipped")
+        self.assertLessEqual(ph["cue"]["clkSw"], ph["cue"]["clkCw"] + 1, "390px .cue-click-btn clipped")
+
+        # AS-08, MIX-07/SL-04 sticky, MIX-11 at 1024x700
+        tb = out["tablet_1024"]
+        for label, arr in (("closed", tb["arrClosed"]), ("arranger_open", tb["arrOpen"])):
+            self.assertLessEqual(arr["sw"], arr["cw"] + 1, f"1024px .arr-tools ({label}) overflowed")
+            self.assertGreater(arr["arrBtnW"], 40, f"1024px #arrangerBtn ({label}) missing")
+            self.assertLessEqual(arr["arrBtnR"], arr["toolsR"] + 0.5, f"1024px #arrangerBtn ({label}) clipped outside .arr-tools")
+            if arr["moreR"]:
+                self.assertLessEqual(arr["moreR"], arr["toolsR"] + 0.5, f"1024px .hx-more-btn ({label}) clipped outside .arr-tools")
+        self.assertEqual(tb["overflowX"], "clip", "1024px .strip overflow-x should be clip for sticky header")
+        self.assertEqual(tb["overflowY"], "visible", "1024px .strip overflow-y should be visible")
+        self.assertGreaterEqual(tb["scrollPos"], 100, "1024px .mx did not scroll during sticky check")
+        self.assertLessEqual(tb["stickyDiff"], 1.0, "1024px .s-name did not stay sticky when .mx scrolled")
+        self.assertGreaterEqual(tb["cue"]["masterW"], 85, "1024px .strip.master too narrow")
+        self.assertLessEqual(tb["cue"]["volSw"], tb["cue"]["volCw"] + 1, "1024px .cue-vol-val clipped")
+        self.assertLessEqual(tb["cue"]["clkSw"], tb["cue"]["clkCw"] + 1, "1024px .cue-click-btn clipped")
+
+        # SM-05, SM-11, SM-12, MIX-07, MIX-13 at 1440x900
+        dt = out["desktop_1440"]
+        self.assertGreater(dt["checkedBr"], 0, "1440px browser categories yielded no items")
+        self.assertEqual(dt["zeroNames"], [], f"1440px browser .br-name crushed: {dt['zeroNames']}")
+        mt = dt["midiToast"]
+        self.assertTrue(mt["visible"], "1440px #toast missing in MIDI Map mode")
+        self.assertTrue(mt["hasPanel"], "1440px #hxMappingPanel missing")
+        self.assertTrue(mt["hasBanner"], "1440px #midiMapBanner missing")
+        self.assertFalse(mt["ovBanner"], "1440px #toast overlapped #midiMapBanner")
+        self.assertFalse(mt["ovPanel"], "1440px #toast overlapped #hxMappingPanel")
+        self.assertFalse(mt["ovBannerPanel"], "1440px #midiMapBanner overlapped #hxMappingPanel")
+        self.assertEqual(mt["ovPanelBtns"], 0, "1440px #toast overlapped mapping panel buttons")
+        self.assertFalse(dt["keyToastOv"], "1440px #toast overlapped #keyMapBanner")
+        self.assertGreater(len(dt["prInputs"]), 0, "1440px Piano Roll ornament inputs missing")
+        for inp in dt["prInputs"]:
+            self.assertGreaterEqual(inp["w"], 68, f"1440px Piano Roll numeric input too narrow: {inp}")
+            self.assertLessEqual(inp["sw"], inp["cw"] + 1, f"1440px Piano Roll numeric input clipped: {inp}")
+        self.assertGreaterEqual(dt["scaleSelW"], 120, "1440px .pr-scale-sel too narrow")
+        self.assertGreater(len(dt["devs"]), 0, "1440px device cards missing")
+        for dev in dt["devs"]:
+            self.assertLessEqual(dev["w"], 460.5, f"1440px device card exceeded 460px cap: {dev}")
+            self.assertLessEqual(dev["bSw"], dev["bCw"] + 1, f"1440px device body overflowed: {dev}")
+        self.assertLessEqual(dt["mxSh"], dt["mxCh"] + 1, "1440px .mx scrolled unexpectedly")
+        self.assertLessEqual(dt["footB"], dt["mxB"] + 1, "1440px .s-foot clipped off bottom")
+        self.assertEqual(dt["delOpacity"], "1", "focused .strip .s-del did not become visible")
+        self.assertEqual(dt["delPointer"], "auto", "focused .strip .s-del not pointer-interactive")
 
 
 if __name__ == "__main__":
