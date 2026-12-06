@@ -1220,5 +1220,122 @@ class TestRound2DockingContrastA11yAndLayout(unittest.TestCase):
         self.assertIn(".view-session .sg-bar .hx-width-val", css)
 
 
+class TestRound3LayoutBoundingAndNarrowStacking(unittest.TestCase):
+    def test_mix_bounds_never_clips_bottom_tabs_and_narrow_devices_stacks_without_zero_height_chain(self):
+        out = run_node(self, BASE_DOM + r"""
+(async () => {
+  HX.S.ui.view = 'session';
+  HX.S.session = {
+    name: 'LayoutTest', tempo: 120, sampleRate: 48000,
+    tracks: [
+      { id: 't1', name: 'Drums', kind: 'audio', color: '#e05a54', real: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    ],
+    returns: [],
+    master: { id: 'm', name: 'Master', isMaster: true, faderDb: 0, meter: {} },
+  };
+  HX.cues.rows = 8;
+  HX.cues.tracks = { t1: { playingSlot: -1, dataType: 'audio', slots: {} } };
+  HX.mountSession();
+  const sgBar = viewSession.querySelector('.sg-bar');
+  const mixRes = viewSession.querySelector('.sg-mix-resizer');
+  const tabs = viewSession.querySelector('.sg-bottom-tabs');
+  /* Simulate 1024x700 (#viewSession height = 234px, width = 743px) */
+  viewSession.clientWidth = 743;
+  viewSession.clientHeight = 234;
+  sgBar.offsetHeight = 28;
+  mixRes.offsetHeight = 4;
+  tabs.offsetHeight = 24;
+  const [min1024, max1024] = viewSession._mixBounds();
+  const total1024 = 28 + 112 + 4 + max1024 + 24;
+  /* Simulate 390x844 (#viewSession height = 217px, width = 390px) */
+  viewSession.clientWidth = 390;
+  viewSession.clientHeight = 217;
+  sgBar.offsetHeight = 26;
+  mixRes.offsetHeight = 4;
+  tabs.offsetHeight = 23;
+  const [min390, max390] = viewSession._mixBounds();
+  const total390 = 26 + 108 + 4 + max390 + 23;
+  console.log(JSON.stringify({ min1024, max1024, total1024, min390, max390, total390 }));
+})();
+""")
+        self.assertLessEqual(out["total1024"], 234, f"1024x700 vertical budget {out['total1024']} exceeds 234px (would clip tabs/mixer)")
+        self.assertGreaterEqual(out["max1024"], 46)
+        self.assertLessEqual(out["total390"], 217, f"390x844 vertical budget {out['total390']} exceeds 217px (would clip tabs/mixer)")
+        self.assertGreaterEqual(out["max390"], 42)
+        css = CSS.read_text(encoding="utf-8")
+        self.assertRegex(
+            css,
+            r"@media\s*\(max-width:\s*768px\)\s*\{[\s\S]*?\.devices\.has-cue-props\s*>\s*\.dev-chain\s*\{[^}]*min-height:\s*88px",
+            "Narrow viewports (<=768px) must stack .dev-chain with non-zero min-height so Clip View is never crushed to 0px",
+        )
+        self.assertNotIn("grid-template-rows: auto minmax(0, 1fr) auto;", css, "Old broken 3-row auto grid must be removed")
+
+    def test_real_browser_layout_bounding_boxes_five_viewports(self):
+        import os
+        qa_url = os.environ.get("HYPNOMIX_QA_URL", "").strip()
+        if not qa_url:
+            self.skipTest("Set HYPNOMIX_QA_URL to run real-browser Playwright bounding-box verification")
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            self.skipTest("playwright not installed in unit-test venv")
+        viewports = [
+            ("1440x900", 1440, 900),
+            ("1280x800", 1280, 800),
+            ("1024x700", 1024, 700),
+            ("768x1024", 768, 1024),
+            ("390x844", 390, 844),
+        ]
+        with sync_playwright() as p:
+            browser = p.chromium.launch(channel="chrome", headless=True)
+            page = browser.new_context(viewport={"width": 1440, "height": 900}).new_page()
+            page.goto(qa_url, wait_until="domcontentloaded", timeout=60000)
+            page.wait_for_function("() => window.HX && HX.cues && HX.cues.available() && HX.S && HX.S.session && HX.S.session.tracks.length > 0", timeout=60000)
+            page.evaluate(r"""() => {
+              document.querySelectorAll('[inert]').forEach((el) => el.removeAttribute('inert'));
+              document.querySelectorAll('.tour-offer button, .modal button').forEach((b) => { if (/not now|dismiss|close|skip/i.test(b.textContent || '')) b.click(); });
+              document.querySelectorAll('.modal, .setup-wizard, [role="dialog"], .tour-offer').forEach((m) => { m.hidden = true; });
+              HX.setView ? HX.setView('session') : (HX.S.ui.view = 'session', HX.emit('view', 'session'));
+            }""")
+            page.wait_for_selector("#viewSession .sg-grid .slot.clip", timeout=15000)
+            page.evaluate("() => { const n = document.querySelector('#viewSession .slot.clip:not(.group-slot) .slot-name'); if (n) n.click(); }")
+            for label, vw, vh in viewports:
+                page.set_viewport_size({"width": vw, "height": vh})
+                page.wait_for_timeout(450)
+                page.evaluate("() => HX.fitSession && HX.fitSession({ auto: true })")
+                page.wait_for_timeout(350)
+                m = page.evaluate(r"""() => {
+                  const vs = document.querySelector('#viewSession').getBoundingClientRect();
+                  const dv = document.querySelector('#devices').getBoundingClientRect();
+                  const tabs = document.querySelector('#viewSession .sg-bottom-tabs').getBoundingClientRect();
+                  const mix = document.querySelector('#viewSession .sg-mix').getBoundingClientRect();
+                  const ms = document.querySelector('#viewSession .sg-mix .sg-togs')?.getBoundingClientRect();
+                  const bar = document.querySelector('#viewSession .sg-bar');
+                  const chain = document.querySelector('#devices > .dev-chain').getBoundingClientRect();
+                  const host = document.querySelector('#devices > .cue-props-host').getBoundingClientRect();
+                  return {
+                    overlapPx: Math.max(0, Math.round(vs.bottom - dv.top)),
+                    tabsClippedPx: Math.max(0, Math.round(tabs.bottom - vs.bottom)),
+                    mixClippedPx: Math.max(0, Math.round(mix.bottom - vs.bottom)),
+                    msClippedPx: ms ? Math.max(0, Math.round(ms.bottom - mix.bottom)) : 0,
+                    sgBarOverflowX: bar.scrollWidth > bar.clientWidth + 1,
+                    pageOverflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
+                    chainH: Math.round(chain.height),
+                    hostH: Math.round(host.height),
+                    chainHostOverlap: Math.max(0, Math.round(Math.min(chain.bottom, host.bottom) - Math.max(chain.top, host.top))) * Math.max(0, Math.round(Math.min(chain.right, host.right) - Math.max(chain.left, host.left))),
+                  };
+                }""")
+                self.assertEqual(m["overlapPx"], 0, f"{label}: #viewSession overlaps #devices: {m}")
+                self.assertEqual(m["tabsClippedPx"], 0, f"{label}: .sg-bottom-tabs clipped: {m}")
+                self.assertEqual(m["mixClippedPx"], 0, f"{label}: .sg-mix clipped: {m}")
+                self.assertEqual(m["msClippedPx"], 0, f"{label}: M/S buttons clipped: {m}")
+                self.assertFalse(m["sgBarOverflowX"], f"{label}: .sg-bar overflows horizontally: {m}")
+                self.assertFalse(m["pageOverflowX"], f"{label}: page overflows horizontally: {m}")
+                self.assertGreaterEqual(m["chainH"], 72, f"{label}: .dev-chain crushed: {m}")
+                self.assertGreaterEqual(m["hostH"], 64, f"{label}: .cue-props-host crushed: {m}")
+                self.assertEqual(m["chainHostOverlap"], 0, f"{label}: .dev-chain and .cue-props-host overlap: {m}")
+            browser.close()
+
+
 if __name__ == "__main__":
     unittest.main()

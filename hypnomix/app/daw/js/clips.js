@@ -1473,6 +1473,7 @@
     strip = h('div.cue-strip');
     propsPanel = h('div.cue-props', { role: 'region', 'aria-label': 'Selected cue slot settings' });
     propsPanel.hidden = true;
+    let mixResizer = null, bottomTabsBar = null;
     const mixBounds = () => {
       const sc = HX.getUiScaleValue ? HX.getUiScaleValue() : 1;
       const djHost = inDjHost();
@@ -1484,18 +1485,19 @@
         const maxH = sesH > 0 ? Math.max(56, Math.min(260, Math.floor(sesH - 110))) : 140;
         return [minH, Math.max(minH, maxH)];
       }
-      if (isPhone) {
-        const minH = 44;
-        const maxH = sesH > 0 ? Math.max(48, Math.min(96, Math.floor(sesH * 0.26))) : 56;
-        return [minH, Math.max(minH, maxH)];
-      }
-      const compactH = sesH > 0 && sesH <= 420;
-      const minH = compactH ? 68 : Math.round(96 * Math.min(1.2, Math.max(0.95, sc)));
-      const barH = (sgBar && sgBar.offsetHeight) || 34;
+      const barH = (sgBar && sgBar.offsetHeight) || (isPhone ? 26 : 30);
       const stripH = (strip && !strip.hidden && strip.offsetHeight) || 0;
-      const minScenesH = compactH ? 112 : 120;
-      const maxH = sesH > 0 ? Math.max(minH + 16, Math.floor(sesH - barH - stripH - minScenesH)) : 420;
-      return [minH, Math.max(minH, maxH)];
+      const resizerH = (mixResizer && !mixResizer.hidden && mixResizer.offsetHeight) || 4;
+      const tabsH = (bottomTabsBar && !bottomTabsBar.hidden && bottomTabsBar.offsetHeight) || (isPhone ? 23 : 26);
+      const compactH = sesH > 0 && sesH <= 320;
+      const minScenesH = isPhone ? 108 : compactH ? 112 : 120;
+      const minH = isPhone ? 42 : compactH ? 46 : Math.round(96 * Math.min(1.2, Math.max(0.95, sc)));
+      if (sesH <= 0) return [minH, isPhone ? 56 : 420];
+      const avail = Math.floor(sesH - barH - stripH - resizerH - tabsH - minScenesH);
+      const cap = isPhone ? Math.min(88, avail) : avail;
+      const effMin = Math.min(minH, Math.max(40, cap));
+      const maxH = Math.max(effMin, cap);
+      return [effMin, maxH];
     };
     const applyMixHeight = (rawH, save) => {
       if (!root || !root.style || !root.style.setProperty) return null;
@@ -1515,14 +1517,15 @@
         else if (root.style.removeProperty) root.style.removeProperty('--sg-mix-h');
         return;
       }
-      const cur = Number.isFinite(curProp) && curProp > 0 ? curProp : (saved != null ? Number(saved) : NaN);
-      if (Number.isFinite(cur) && cur > 0) {
-        applyMixHeight(cur, false);
-      } else if (mix.getBoundingClientRect) {
-        const [, maxH] = mixBounds();
-        const curH = mix.getBoundingClientRect().height || 0;
-        if (curH > maxH) applyMixHeight(maxH, false);
+      if (saved != null && Number.isFinite(Number(saved)) && Number(saved) > 0) {
+        applyMixHeight(Number(saved), false);
+        return;
       }
+      /* No saved user height: clear inline override first so CSS media rules apply, then clamp only if taller than maxH */
+      if (root.style.removeProperty) root.style.removeProperty('--sg-mix-h');
+      const [, maxH] = mixBounds();
+      const curH = mix.getBoundingClientRect ? (mix.getBoundingClientRect().height || 0) : 0;
+      if (curH > maxH) applyMixHeight(maxH, false);
     };
     const syncMixScrollbar = () => {
       if (!mix || !scrollBox || !mix.style) return;
@@ -1598,17 +1601,17 @@
       const sesW = (root && root.clientWidth) || (typeof window !== 'undefined' && Number(window.innerWidth)) || 0;
       const sesH = (root && root.clientHeight) || 0;
       const isPhone = sesW > 0 && sesW <= 600;
-      const compactH = sesH > 0 && sesH <= 420;
+      const compactH = sesH > 0 && sesH <= 320;
       const sc = HX.getUiScaleValue ? HX.getUiScaleValue() : 1;
       const hdrEl = grid.querySelector && grid.querySelector('.col-h');
       const stpEl = grid.querySelector && grid.querySelector('.stoprow');
-      const hdrH = (hdrEl && hdrEl.offsetHeight) || (djHost ? 20 : isPhone ? 22 : 24);
-      const stpH = (stpEl && stpEl.offsetHeight) || (djHost ? 18 : isPhone ? 20 : 22);
+      const hdrH = (hdrEl && hdrEl.offsetHeight) || (djHost ? 20 : isPhone || compactH ? 22 : 24);
+      const stpH = (stpEl && stpEl.offsetHeight) || (djHost ? 18 : isPhone || compactH ? 20 : 22);
       const domScenes = grid.querySelectorAll ? grid.querySelectorAll('.scene').length : 0;
       const fallbackScenes = engine ? Math.max(djHost ? 4 : 1, (C() && C().rows) || 1) : Math.max(djHost ? 4 : 1, (S.scenes && S.scenes.length) || 1);
       const sceneCount = Math.max(djHost ? 4 : 1, domScenes || fallbackScenes);
       const gaps = sceneCount + 1;
-      const minRowH = djHost ? 20 : isPhone ? 22 : compactH ? 24 : Math.round(24 * Math.min(1.35, Math.max(0.95, sc)));
+      const minRowH = djHost ? 20 : (isPhone || compactH) ? 22 : Math.round(24 * Math.min(1.35, Math.max(0.95, sc)));
       const maxRowH = djHost ? 68 : isPhone ? 44 : 140;
       const rawRowH = Math.floor((availH - hdrH - stpH - gaps - 1) / sceneCount);
       const rowH = HX.clamp(rawRowH, minRowH, maxRowH);
@@ -2583,7 +2586,7 @@
     if (savedMixH != null && !inDjHost()) {
       syncMixPill(savedMixH <= mixBounds()[0] + 4);
     }
-    const mixResizer = h('div.sg-mix-resizer', {
+    mixResizer = h('div.sg-mix-resizer', {
       role: 'separator',
       'aria-orientation': 'horizontal',
       'aria-label': 'Resize Session mixer height',
@@ -2658,7 +2661,7 @@
       title: 'Switch the Session bottom panel to DJ Mode (Entrancer EQ, Filter & FX)',
       onclick: () => setBottomTab('dj'),
     }, 'DJ Mode');
-    const bottomTabsBar = h('div.sg-bottom-tabs', { role: 'group', 'aria-label': 'Session bottom panel' }, tabMixBtn, tabDjBtn);
+    bottomTabsBar = h('div.sg-bottom-tabs', { role: 'group', 'aria-label': 'Session bottom panel' }, tabMixBtn, tabDjBtn);
     bottomTabsBar.hidden = !!(S.ui && S.ui.view && S.ui.view !== 'session');
     function setBottomTab(which) {
       const next = which === 'dj' ? 'dj' : 'mixer';
@@ -2704,6 +2707,7 @@
     root._syncFitSlider = () => HX.fitSession({ auto: true });
     root._fitSceneRows = fitSceneRows;
     root._reclampMixHeight = reclampMixHeight;
+    root._mixBounds = mixBounds;
     root._syncMixScrollbar = syncMixScrollbar;
     if (findDevicesRoot()) {
       root.append(sgBar, scrollBox, strip, mixResizer, mix, djDock, bottomTabsBar);
