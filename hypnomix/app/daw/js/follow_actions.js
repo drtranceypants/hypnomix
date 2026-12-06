@@ -477,11 +477,13 @@
       restoreSceneOverriddenClips();
       if (typeof HX.stopAllClips === 'function') HX.stopAllClips();
     } else if (res.targetSlot != null && typeof HX.launchScene === 'function') {
-      const nextName = getSceneName(res.targetSlot);
-      if (nextName && typeof HX.applySceneHeader === 'function') HX.applySceneHeader(nextName);
+      if (!HX.launchScene._sessionLaunchWrapped) {
+        const nextName = getSceneName(res.targetSlot);
+        if (nextName && typeof HX.applySceneHeader === 'function') HX.applySceneHeader(nextName);
+      }
       internalSceneChain = true;
-      try { HX.launchScene(res.targetSlot); } finally { internalSceneChain = false; }
-      L.onSceneLaunched(res.targetSlot, { exactStartBeat: cur.triggerBeat, beat, overshootBeats, prevLeadBeats: cur.leadBeats });
+      try { HX.launchScene(res.targetSlot, { viaFollow: true }); } finally { internalSceneChain = false; }
+      L.onSceneLaunched(res.targetSlot, { exactStartBeat: cur.triggerBeat, beat, overshootBeats, prevLeadBeats: cur.leadBeats, viaFollow: true });
     } else {
       /* 'none' or unresolved action cleanly restores overridden clip Follow Actions (R2-12) */
       restoreSceneOverriddenClips();
@@ -508,6 +510,7 @@
       return r;
     };
     wrapped._hxSceneFollowWrapped = true;
+    if (prev._sessionLaunchWrapped) wrapped._sessionLaunchWrapped = true;
     HX.launchScene = wrapped;
     launchSceneHooked = true;
   }

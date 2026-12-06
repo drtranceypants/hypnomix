@@ -2014,6 +2014,57 @@ class TestMergedReviewR4Fixes(unittest.TestCase):
         self.assertEqual(out["selectsAfterOn"], [["312", "cue:312:0"]])
         self.assertEqual(len(out["launches"]), 3)
 
+    def test_m08_scene_follow_applies_header_once_and_emits_via_follow(self):
+        out = _run_node(
+            f"""
+            const headerCalls = [], sceneEvents = [], launchCalls = [], listeners = {{}};
+            const sceneNames = {{ 0: 'Intro 120 BPM', 1: 'Drop 138 BPM 3/4' }};
+            const window = {{
+              HX: {{
+                S: {{ session: {{ id: 'm08-s', tempo: 120, meter: [4, 4] }}, ui: {{ view: 'session' }} }},
+                T: {{ playing: true }},
+                pos: () => 0,
+                getSceneName: (idx) => sceneNames[idx] || '',
+                applySceneHeader: (name) => headerCalls.push(name),
+                launchScene: (n) => launchCalls.push(n),
+                cues: {{ available: () => false }},
+                on: (ev, fn) => {{ (listeners[ev] = listeners[ev] || []).push(fn); }},
+                emit: (ev, p) => {{
+                  if (ev === 'scene-launched') sceneEvents.push(p);
+                  (listeners[ev] || []).forEach((fn) => fn(p));
+                }},
+              }},
+              localStorage: {{ getItem: () => null, setItem: () => {{}} }},
+            }};
+            global.window = window; global.localStorage = window.localStorage;
+            require({json.dumps(str(JS / "launch.js"))});
+            require({json.dumps(str(JS / "follow_actions.js"))});
+            /* Simulate clips.js mountSession wrapper sitting outside follow_actions.js */
+            const prevLaunch = window.HX.launchScene;
+            const clipsWrapped = function (n, opts) {{
+              const nm = window.HX.getSceneName(n);
+              if (nm) window.HX.applySceneHeader(nm);
+              const r = prevLaunch.apply(this, arguments);
+              window.HX.emit('scene-launched', {{ scene: n, viaFollow: Boolean(opts && opts.viaFollow) }});
+              return r;
+            }};
+            clipsWrapped._sessionLaunchWrapped = true;
+            window.HX.launchScene = clipsWrapped;
+
+            const L = window.HX.launch;
+            L.setSceneFollowConfig(0, {{ enabled: true, bars: 1, actionA: 'next', chanceA: 100 }});
+            window.HX.launchScene(0);
+            headerCalls.length = 0;
+            sceneEvents.length = 0;
+            L.tickSceneFollow(4);
+            console.log(JSON.stringify({{ headerCalls, sceneEvents }}));
+            """
+        )
+        self.assertEqual(out["headerCalls"], ["Drop 138 BPM 3/4"])
+        self.assertEqual(len(out["sceneEvents"]), 1)
+        self.assertEqual(out["sceneEvents"][0]["scene"], 1)
+        self.assertIs(out["sceneEvents"][0]["viaFollow"], True)
+
 
 if __name__ == "__main__":
     unittest.main()
