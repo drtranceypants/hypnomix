@@ -74,11 +74,7 @@ FAST_RPC_TIMEOUT = 4.5
 FAST_RPC_TOOLS = frozenset({
     "meters_get", "transport_get_state", "export_status", "link_get_state",
     "engine_get_latency", "midi_monitor_get", "midi_capture_status",
-    "plugin_scan_status", "device_watch", "device_unwatch",
-    "transport_play", "transport_stop", "transport_goto_start", "transport_goto_end",
-    "transport_locate_bbt", "transport_locate_sample",
-    "transport_next_marker", "transport_prev_marker", "transport_set_speed",
-    "cue_launch", "cue_stop", "scene_launch",
+    "plugin_scan_status",
 })
 # Tools the engine itself waits on for up to 30 s (its UI-thread hand-off), and the ones that first let queued changes
 # settle for up to 10 s: the app waits a little longer than the engine, so it never reports a failure for work that
@@ -6187,8 +6183,9 @@ def check_rpc(raw):
 def rpc_timeout(raw):
     """Import blocks until every file is copied: give it minutes, not the usual seconds. A clip put into a cue slot
     (cue_set_clip) is copied and loaded before the engine answers: up to a minute and a half. The tools in SLOW_TOOLS
-    get a little longer than the engine's own 30 s wait; fast poll/transport calls get FAST_RPC_TIMEOUT (4.5 s) so dead-
-    engine browser polls unblock promptly; every other read/write keeps RPC_TIMEOUT."""
+    get a little longer than the engine's own 30 s wait; pure read-only polls in FAST_RPC_TOOLS get FAST_RPC_TIMEOUT
+    (4.5 s) so dead-engine browser polls unblock promptly; transport, launch, arm, and other calls keep RPC_TIMEOUT
+    (8.0 s) so 5 s engine stop waits succeed cleanly."""
     raw = raw or b""
     if isinstance(raw, (dict, list)):
         raw = json.dumps(raw).encode()

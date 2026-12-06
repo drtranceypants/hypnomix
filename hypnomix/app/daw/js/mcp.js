@@ -18,9 +18,13 @@
      Launching or stopping a clip or a scene plays, like the transport: it changes nothing that is saved. */
   const READS = /(_get_|_get$|_list|_status|_describe)|^(transport_|meters_|session_(get|save|export|list|quick_snapshot)|export_|plugin_editor_(state|open|close)$)|^(cue_launch|cue_stop|scene_launch|device_watch|device_unwatch|device_response|scene\/list|track_freeze_state|plugin_inline_display|midi_note_preview)$/;
 
-  /* tools the app's proxy (hypnomix/app/daw.py SLOW_TOOLS) waits on for 35 or 45 s: the page waits a little longer than
-     the proxy, so a bounce or a freeze that takes more than the usual 4 s is never shown as failed while the engine finishes it */
+  /* tools the app's proxy (hypnomix/app/daw.py RPC_TIMEOUT / SLOW_TOOLS) waits 8 s, 35 s, or 45 s on: the page waits a
+     little longer than the proxy, so a 5 s stop wait on play/launch/arm or a bounce is never aborted early in JS */
   const SLOW_MS = {
+    transport_play: 9000, transport_loop_toggle: 9000, transport_stop: 9000,
+    cue_launch: 9000, cue_stop: 9000, scene_launch: 9000,
+    track_set_rec_enable: 9000, transport_set_record_enable: 9000,
+    cue_record_arm: 9000, cue_record_stop: 9000,
     track_remove: 40000, plugin_remove: 40000, comp_range: 40000,
     group_create: 40000, group_add: 40000, group_remove: 40000, group_delete: 40000,
     session_export_mix: 50000, stems_export: 50000, track_bounce: 50000, track_freeze: 50000,
@@ -100,7 +104,7 @@
       if (locatingWhilePlaying) HX._locatingUntil = Math.max(HX._locatingUntil || 0, t0 + 800);
       try {
         if (name === 'session_save' && HX.endAuditions) await HX.endAuditions('saving').catch(() => {});   // whoever saves: a tried value (Hear it) is put back first, never written into the file
-        const r = await mcp.rpc('tools/call', { name, arguments: args || {} }, false, (opts && opts.timeoutMs) || SLOW_MS[name]);
+        const r = await mcp.rpc('tools/call', { name, arguments: args || {} }, false, (opts && opts.timeoutMs) || SLOW_MS[name] || SLOW_MS[String(name).replace(/\//g, '_')]);
         if (!(opts && opts.quiet)) HX.log('mcp', name + ' ' + JSON.stringify(args || {}) + '  · ' + Math.round(performance.now() - t0) + ' ms');
         if (r && r.isError) throw new Error((r.content && r.content[0] && r.content[0].text) || 'tool error');
         if (!READS.test(name) && HX.markDirty) HX.markDirty();   // a change reached the engine: the session has unsaved edits (the app keeps the true count)
@@ -134,8 +138,14 @@
           if (!READS.test(c.name)) anyWrite = true;
           return { jsonrpc: '2.0', id: ++mcp._id, method: 'tools/call', params: { name: c.name, arguments: c.args || {} } };
         });
+        let chunkLimit = (opts && opts.timeoutMs) || mcp.timeoutMs;
+        for (let ci = 0; ci < chunk.length; ci++) {
+          const cname = String(chunk[ci].name || '');
+          const ms = SLOW_MS[cname] || SLOW_MS[cname.replace(/\//g, '_')];
+          if (ms > chunkLimit) chunkLimit = ms;
+        }
         const ctl = new AbortController();
-        const timer = setTimeout(() => ctl.abort(), mcp.timeoutMs);
+        const timer = setTimeout(() => ctl.abort(), chunkLimit);
         const t0 = performance.now();
         let res;
         try {
@@ -148,7 +158,7 @@
             signal: ctl.signal,
           });
         } catch (e) {
-          throw new Error(e.name === 'AbortError' ? 'timed out after ' + mcp.timeoutMs + ' ms' : 'cannot reach ' + mcp.endpoint);
+          throw new Error(e.name === 'AbortError' ? 'timed out after ' + chunkLimit + ' ms' : 'cannot reach ' + mcp.endpoint);
         } finally {
           clearTimeout(timer);
         }

@@ -1,9 +1,14 @@
 """Regression tests for read-only session folders, ENOSPC atomicity, Windows paths, proxy timeouts, and Arranger speed."""
 import errno
+import http.server
 import json
 import os
 import shutil
+import socketserver
+import subprocess
+import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -435,8 +440,67 @@ class WindowsPathTests(unittest.TestCase):
             self.assertEqual(DW.check_upload(good, 1024), expect)
 
 
+def _make_delayed_mcp_server(delay_sec=0.0, release_event=None):
+    """Spin up a lightweight loopback MCP HTTP/1.1 test server that records POST bodies cleanly."""
+
+    class _Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
+        daemon_threads = True
+        allow_reuse_address = True
+
+        def server_bind(self):
+            http.server.HTTPServer.server_bind(self)
+            self.server_name, self.server_port = self.server_address[:2]
+
+        def handle_error(self, request, client_address):
+            if isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionResetError)):
+                return
+            super().handle_error(request, client_address)
+
+    lock = threading.Lock()
+    received = []
+
+    class _Handler(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            n = int(self.headers.get("Content-Length") or 0)
+            body = self.rfile.read(n)
+            msg = json.loads(body or b"{}")
+            with lock:
+                received.append(msg)
+            if release_event is not None:
+                release_event.wait(timeout=10.0)
+            elif delay_sec > 0:
+                time.sleep(delay_sec)
+            req_id = msg.get("id", 1) if isinstance(msg, dict) else 1
+            reply = json.dumps({
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {"structuredContent": {"launched": True, "trackId": "10", "slot": 0}},
+            }).encode("utf-8")
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(reply)))
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.wfile.write(reply)
+                self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            self.close_connection = True
+
+    srv = _Server(("127.0.0.1", 0), _Handler)
+    th = threading.Thread(target=srv.serve_forever, daemon=True)
+    th.start()
+    return srv, received
+
+
 class ProxyTimeoutAlignmentTests(unittest.TestCase):
-    """SL-05: fast browser polls get 4.5s timeout while open/save/export/device/plugin calls keep >= 8.0s."""
+    """SL-05 & engine stop-wait parity: pure read polls get 4.5s, stop-waiting play/launch/arm get >= 6.5s (8.0s)."""
 
     @staticmethod
     def _t(name):
@@ -445,7 +509,7 @@ class ProxyTimeoutAlignmentTests(unittest.TestCase):
     def test_sl05_fast_poll_controls_vs_normal_and_slow_calls(self):
         for tool in (
             "meters_get", "transport_get_state", "export_status", "link_get_state",
-            "engine_get_latency", "transport_play", "transport_stop", "cue_launch", "scene_launch",
+            "engine_get_latency", "midi_monitor_get", "midi_capture_status", "plugin_scan_status",
         ):
             t = self._t(tool)
             self.assertGreaterEqual(t, 4.0, tool)
@@ -455,15 +519,160 @@ class ProxyTimeoutAlignmentTests(unittest.TestCase):
                       {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "transport_get_state", "arguments": {}}}]
         self.assertEqual(DW.rpc_timeout(fast_batch), DW.FAST_RPC_TIMEOUT)
 
+        # Tools that can wait up to 5s on a pending engine stop must receive >= 6.5s (RPC_TIMEOUT = 8.0s).
         for tool in (
+            "transport_play", "transport_stop", "transport_loop_toggle",
+            "cue_launch", "cue_stop", "scene_launch",
+            "track_set_rec_enable", "transport_set_record_enable",
+            "cue_record_arm", "cue_record_stop",
+            "cue/launch", "scene/launch", "transport/play",
             "session_open", "session_save", "audio_set_device", "plugin_scan", "plugin_load",
             "cue_list", "tracks_list",
         ):
+            self.assertGreaterEqual(self._t(tool), 6.5, tool)
             self.assertGreaterEqual(self._t(tool), DW.RPC_TIMEOUT, tool)
         self.assertGreater(self._t("session_export_mix"), DW.RPC_TIMEOUT)
 
-        mixed_batch = [fast_batch[0], {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "session_save", "arguments": {}}}]
-        self.assertEqual(DW.rpc_timeout(mixed_batch), DW.RPC_TIMEOUT)
+        for mixed in (
+            [fast_batch[0], {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "session_save", "arguments": {}}}],
+            [fast_batch[0], {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "cue_launch", "arguments": {"track_id": "10", "slot": 0}}}],
+        ):
+            self.assertEqual(DW.rpc_timeout(mixed), DW.RPC_TIMEOUT)
+
+    def test_cue_launch_after_5_2s_succeeds_with_no_retry(self):
+        srv, received = _make_delayed_mcp_server(delay_sec=5.2)
+
+        def cleanup():
+            srv.shutdown()
+            srv.server_close()
+            conns = getattr(DW._mcp_conn_pool, "conns", None)
+            if conns:
+                for k, c in list(conns.items()):
+                    if k[1] == srv.server_port:
+                        conns.pop(k, None)
+                        try:
+                            c.close()
+                        except Exception:
+                            pass
+
+        self.addCleanup(cleanup)
+
+        eng = DW.Engine()
+        msg = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+               "params": {"name": "cue_launch", "arguments": {"track_id": "10", "slot": 0}}}
+        with mock.patch.object(eng, "url", return_value=f"http://127.0.0.1:{srv.server_port}/mcp"):
+            t0 = time.monotonic()
+            code, raw = eng.rpc(msg, DW.rpc_timeout(msg))
+            dt = time.monotonic() - t0
+
+        self.assertEqual(code, 200, f"expected 200 after 5.2s cue_launch, got {code}: {raw!r}")
+        self.assertGreaterEqual(dt, 5.1)
+        reply = json.loads(raw)
+        self.assertTrue(reply["result"]["structuredContent"]["launched"])
+        self.assertEqual(len(received), 1, f"expected single cue_launch attempt, got {len(received)}")
+
+    def test_timed_out_launch_or_play_never_retries_in_engine_or_mcp_js(self):
+        release = threading.Event()
+        srv, received = _make_delayed_mcp_server(release_event=release)
+
+        def cleanup():
+            release.set()
+            srv.shutdown()
+            srv.server_close()
+            conns = getattr(DW._mcp_conn_pool, "conns", None)
+            if conns:
+                for k, c in list(conns.items()):
+                    if k[1] == srv.server_port:
+                        conns.pop(k, None)
+                        try:
+                            c.close()
+                        except Exception:
+                            pass
+
+        self.addCleanup(cleanup)
+
+        eng = DW.Engine()
+        cue_msg = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                   "params": {"name": "cue_launch", "arguments": {"track_id": "10", "slot": 0}}}
+        play_msg = {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                    "params": {"name": "transport_play", "arguments": {}}}
+        with mock.patch.object(eng, "url", return_value=f"http://127.0.0.1:{srv.server_port}/mcp"):
+            code1, _ = eng.rpc(cue_msg, timeout=0.15)
+            self.assertEqual(code1, 502)
+            self.assertEqual(len(received), 1)
+
+            code2, _ = eng.rpc(play_msg, timeout=0.15)
+            self.assertEqual(code2, 502)
+            self.assertEqual(len(received), 2)
+
+        mcp_js = (Path(DW.ROOT) / "js" / "mcp.js").read_text(encoding="utf-8")
+        probe = f"""
+const fs = require('fs');
+global.window = {{ HX: {{ log() {{}}, emit() {{}}, markDirty() {{}} }}, HX_TOKEN: 'tok', HX_VERSION: '1.1.0' }};
+global.location = {{ protocol: 'http:', port: '8791' }};
+const origSetTimeout = global.setTimeout;
+const delays = [];
+global.setTimeout = (fn, ms, ...rest) => {{ delays.push(ms); return origSetTimeout(fn, ms, ...rest); }};
+let fetchCalls = 0;
+let mode = 'ok';
+global.fetch = async (url, init) => {{
+  fetchCalls++;
+  if (mode === 'abort') {{
+    const e = new Error('The operation was aborted');
+    e.name = 'AbortError';
+    throw e;
+  }}
+  const parsed = JSON.parse(init.body);
+  const mkRes = (id) => ({{ jsonrpc: '2.0', id, result: {{ structuredContent: {{ ok: true }} }} }});
+  const body = Array.isArray(parsed) ? JSON.stringify(parsed.map((m) => mkRes(m.id))) : JSON.stringify(mkRes(parsed.id));
+  return {{ ok: true, status: 200, text: async () => body }};
+}};
+eval(fs.readFileSync({json.dumps(str(Path(DW.ROOT) / 'js' / 'mcp.js'))}, 'utf-8'));
+(async () => {{
+  const HX = window.HX;
+  const tools = [
+    'cue_launch', 'scene_launch', 'transport_play', 'transport_stop',
+    'track_set_rec_enable', 'transport_set_record_enable', 'cue_record_arm',
+    'cue/launch', 'meters_get', 'transport_get_state'
+  ];
+  const toolDelays = {{}};
+  for (const name of tools) {{
+    delays.length = 0;
+    await HX.mcp.call(name, {{}}, {{ quiet: true }});
+    toolDelays[name] = delays[0];
+  }}
+  delays.length = 0;
+  await HX.mcp.callBatch([{{ name: 'transport_get_state', args: {{}} }}, {{ name: 'cue_launch', args: {{}} }}], {{ quiet: true }});
+  toolDelays.batch_cue_launch = delays[0];
+
+  mode = 'abort';
+  fetchCalls = 0;
+  const errors = [];
+  for (const name of ['cue_launch', 'transport_play']) {{
+    try {{
+      await HX.mcp.call(name, {{}}, {{ quiet: true }});
+    }} catch (e) {{
+      errors.push(e.message);
+    }}
+  }}
+  console.log(JSON.stringify({{ toolDelays, fetchCallsAfterTwoAborts: fetchCalls, errors }}));
+}})().catch((e) => {{ console.error(e); process.exit(1); }});
+"""
+        proc = subprocess.run(["node", "-e", probe], capture_output=True, text=True, encoding="utf-8", timeout=30)
+        self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
+        out = json.loads(proc.stdout.strip().splitlines()[-1])
+        for tool in ("cue_launch", "scene_launch", "transport_play", "transport_stop",
+                     "track_set_rec_enable", "transport_set_record_enable", "cue_record_arm",
+                     "cue/launch", "batch_cue_launch"):
+            self.assertGreaterEqual(out["toolDelays"][tool], 9000, tool)
+        for poll_tool in ("meters_get", "transport_get_state"):
+            self.assertEqual(out["toolDelays"][poll_tool], 4000, poll_tool)
+        self.assertEqual(out["fetchCallsAfterTwoAborts"], 2)
+        self.assertEqual(len(out["errors"]), 2)
+        self.assertIn("timed out after 9000 ms", out["errors"][0])
+        self.assertIn("timed out after 9000 ms", out["errors"][1])
+        # Keep static check anchor reference alive in case mcp.js changes.
+        self.assertIn("SLOW_MS", mcp_js)
 
 
 class ArrangerSpeedParityTests(unittest.TestCase):
