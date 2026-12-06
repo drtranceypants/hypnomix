@@ -152,26 +152,18 @@
     if (HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function') {
       const gTool = I.hasAdvertisedTool('session_set_follow_actions_enabled') ? 'session_set_follow_actions_enabled'
         : I.hasAdvertisedTool('cue_set_follow_actions_enabled') ? 'cue_set_follow_actions_enabled' : null;
-      if (gTool) {
-        try { await HX.mcp.call(gTool, { enabled: next }, { quiet: true }); } catch (_) {}
-      } else {
+      if (gTool) { try { await HX.mcp.call(gTool, { enabled: next }, { quiet: true }); } catch (_) {} }
+      else {
         const calls = [];
         if (!next && HX.cues && HX.cues.tracks) {
           for (const tid of Object.keys(HX.cues.tracks)) {
             const tr = HX.cues.tracks[tid];
             if (!tr || !tr.slots) continue;
-            for (const sk of Object.keys(tr.slots)) {
-              const s = tr.slots[sk];
-              if (s && !s.empty) captureAndClearSlotFollow(suspendedEngineFollows, tid, Number(s.slot != null ? s.slot : sk), s, calls);
-            }
+            for (const sk of Object.keys(tr.slots)) { const s = tr.slots[sk]; if (s && !s.empty) captureAndClearSlotFollow(suspendedEngineFollows, tid, Number(s.slot != null ? s.slot : sk), s, calls); }
           }
           persistFollowState();
         } else if (next) {
-          for (const k of Object.keys(suspendedEngineFollows)) {
-            const saved = suspendedEngineFollows[k];
-            delete suspendedEngineFollows[k];
-            calls.push(buildRestoreCall(saved));
-          }
+          for (const k of Object.keys(suspendedEngineFollows)) { const saved = suspendedEngineFollows[k]; delete suspendedEngineFollows[k]; calls.push(buildRestoreCall(saved)); }
         }
         if (calls.length) await batchCueProps(calls);
       }
@@ -183,15 +175,9 @@
     if (typeof HX.info === 'function') HX.info('Global Follow Actions ' + (I.state.globalFollowEnabled ? 'ON' : 'OFF'));
     return I.state.globalFollowEnabled;
   };
-
-  L.toggleGlobalFollowEnabled = function () { return L.setGlobalFollowEnabled(!I.state.globalFollowEnabled); };
-  L.getSuspendedFollows = function () { return Object.assign({}, suspendedEngineFollows); };
-
-  function clearUserSlotFollow(k, field) {
-    if (!userSlotFollows[k]) return;
-    delete userSlotFollows[k][field];
-    if (!Object.keys(userSlotFollows[k]).length) delete userSlotFollows[k];
-  }
+  L.toggleGlobalFollowEnabled = () => L.setGlobalFollowEnabled(!I.state.globalFollowEnabled);
+  L.getSuspendedFollows = () => Object.assign({}, suspendedEngineFollows);
+  function clearUserSlotFollow(k, field) { if (userSlotFollows[k]) { delete userSlotFollows[k][field]; if (!Object.keys(userSlotFollows[k]).length) delete userSlotFollows[k]; } }
   async function applySlotMoves(moves, copy, savedMap) {
     if (!Array.isArray(moves) || !moves.length) return;
     if (typeof I.batchMoveSlotKeyMap === 'function') I.batchMoveSlotKeyMap(userSlotFollows, moves, copy);
@@ -218,28 +204,35 @@
     return out;
   };
   L._onSlotsMoved = (moves, copy, snap) => applySlotMoves(moves, !!copy, snap);
-  function remapSceneReorder(f, t) {
-    const mapRow = (r) => (r === f ? t : (f < t && r > f && r <= t) ? r - 1 : (t < f && r >= t && r < f) ? r + 1 : r);
+  L._getUnsuppressedSlotFollow = (tid, slot) => { const s = sceneOverriddenClipFollows[I.slotKey(tid, slot)]; return s ? Object.assign({}, s) : null; };
+  function remapSceneRows(mapRow, copyFromTo) {
+    if (typeof mapRow !== 'function') return;
     if (S.session && S.session.sceneFollowActions) {
       const nextSf = {};
       for (const k of Object.keys(S.session.sceneFollowActions)) {
-        const nk = mapRow(Number(k)), v = Object.assign({}, S.session.sceneFollowActions[k]);
-        if (Array.isArray(v.jumpTargetsA)) v.jumpTargetsA = v.jumpTargetsA.map(mapRow);
-        if (Array.isArray(v.jumpTargetsB)) v.jumpTargetsB = v.jumpTargetsB.map(mapRow);
+        const nk = mapRow(Number(k));
+        if (!Number.isInteger(nk) || nk < 0) continue;
+        const v = Object.assign({}, S.session.sceneFollowActions[k]);
+        if (Array.isArray(v.jumpTargetsA)) v.jumpTargetsA = v.jumpTargetsA.map(mapRow).filter((x) => Number.isInteger(x) && x >= 0);
+        if (Array.isArray(v.jumpTargetsB)) v.jumpTargetsB = v.jumpTargetsB.map(mapRow).filter((x) => Number.isInteger(x) && x >= 0);
         nextSf[nk] = v;
       }
+      if (copyFromTo && nextSf[copyFromTo.from]) nextSf[copyFromTo.to] = Object.assign({}, nextSf[copyFromTo.from]);
       S.session.sceneFollowActions = nextSf;
     }
-    if (activeSceneFollow) activeSceneFollow.sceneIdx = mapRow(activeSceneFollow.sceneIdx);
-    if (typeof I.remapSlotKeyMap === 'function') {
-      [sceneOverriddenClipFollows, suspendedEngineFollows, userSlotFollows, rememberedClipFollow].forEach((m) => I.remapSlotKeyMap(m, mapRow));
+    if (activeSceneFollow) {
+      const nr = mapRow(activeSceneFollow.sceneIdx);
+      if (!Number.isInteger(nr) || nr < 0) cancelActiveSceneFollow(); else activeSceneFollow.sceneIdx = nr;
     }
-    if (typeof I.remapQuantMaps === 'function') I.remapQuantMaps(mapRow);
-    if (typeof I.remapModeMaps === 'function') I.remapModeMaps(mapRow);
+    if (typeof I.remapSlotKeyMap === 'function') [sceneOverriddenClipFollows, suspendedEngineFollows, userSlotFollows, rememberedClipFollow].forEach((m) => I.remapSlotKeyMap(m, mapRow, copyFromTo));
+    if (typeof I.remapQuantMaps === 'function') I.remapQuantMaps(mapRow, copyFromTo);
+    if (typeof I.remapModeMaps === 'function') I.remapModeMaps(mapRow, copyFromTo);
     persistFollowState();
     if (typeof L.syncSlotDecorations === 'function') L.syncSlotDecorations();
-    if (HX.emit) HX.emit('scene-follow', { reordered: [f, t] });
+    if (HX.emit) HX.emit('scene-follow', { remapped: true });
   }
+  L._remapSceneRows = remapSceneRows;
+  function remapSceneReorder(f, t) { remapSceneRows((r) => (r === f ? t : (f < t && r > f && r <= t) ? r - 1 : (t < f && r >= t && r < f) ? r + 1 : r)); }
 
   I.followStore = { userSlotFollows, suspendedEngineFollows, clearUserSlotFollow, persistFollowState };
 

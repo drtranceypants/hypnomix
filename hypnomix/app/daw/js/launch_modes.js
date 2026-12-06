@@ -529,8 +529,8 @@
   L.enhanceCuePropsQuant = L.enhanceCueProps;
 
   I.ensureTransportRolling = ensureTransportRolling;
-  I.remapModeMaps = function (mapRow) {
-    if (typeof I.remapSlotKeyMap === 'function') { I.remapSlotKeyMap(userSlotModes, mapRow); I.remapSlotKeyMap(slotLegato, mapRow); persistModeState(); }
+  I.remapModeMaps = function (mapRow, copyFromTo) {
+    if (typeof I.remapSlotKeyMap === 'function') { I.remapSlotKeyMap(userSlotModes, mapRow, copyFromTo); I.remapSlotKeyMap(slotLegato, mapRow, copyFromTo); persistModeState(); }
   };
   I.batchMoveModeSlots = function (moves, copy) {
     if (typeof I.batchMoveSlotKeyMap === 'function') { I.batchMoveSlotKeyMap(userSlotModes, moves, copy); I.batchMoveSlotKeyMap(slotLegato, moves, copy); persistModeState(); }

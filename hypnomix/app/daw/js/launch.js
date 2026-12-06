@@ -547,35 +547,38 @@
     if (typeof L.syncQuantOptionsUI === 'function') L.syncQuantOptionsUI(); else L.syncGlobalUI();
   }
 
-  function remapSlotKeyMap(map, mapRow) {
+  function remapSlotKeyMap(map, mapRow, copyFromTo) {
     const next = Object.create(null);
     for (const k of Object.keys(map)) {
       const p = parseSlotKey(k);
       if (!p) continue;
       const nr = mapRow(p.slot), val = map[k];
+      if (!Number.isInteger(nr) || nr < 0) continue;
       if (val && typeof val === 'object') {
         const c = Object.assign({}, val);
         if ('slot' in c) c.slot = nr;
-        if (Array.isArray(c.jump_targets)) c.jump_targets = c.jump_targets.map(mapRow);
-        if (Array.isArray(c.jump_targets2)) c.jump_targets2 = c.jump_targets2.map(mapRow);
+        if (Array.isArray(c.jump_targets)) c.jump_targets = c.jump_targets.map(mapRow).filter((x) => Number.isInteger(x) && x >= 0);
+        if (Array.isArray(c.jump_targets2)) c.jump_targets2 = c.jump_targets2.map(mapRow).filter((x) => Number.isInteger(x) && x >= 0);
         next[slotKey(p.trackId, nr)] = c;
       } else next[slotKey(p.trackId, nr)] = val;
+    }
+    if (copyFromTo) {
+      for (const k of Object.keys(next)) {
+        const p = parseSlotKey(k);
+        if (!p || p.slot !== copyFromTo.from) continue;
+        const v = next[k];
+        next[slotKey(p.trackId, copyFromTo.to)] = (v && typeof v === 'object') ? Object.assign({}, v, 'slot' in v ? { slot: copyFromTo.to } : {}) : v;
+      }
     }
     for (const k of Object.keys(map)) delete map[k];
     Object.assign(map, next);
   }
   function batchMoveSlotKeyMap(map, moves, copy) {
-    const snaps = (moves || []).map((m) => {
-      const sk = slotKey(m.srcTid, m.srcRow), dk = slotKey(m.dstTid, m.dstRow);
-      return { sk, dk, has: Object.prototype.hasOwnProperty.call(map, sk), val: map[sk] };
-    });
+    const snaps = (moves || []).map((m) => { const sk = slotKey(m.srcTid, m.srcRow), dk = slotKey(m.dstTid, m.dstRow); return { sk, dk, has: Object.prototype.hasOwnProperty.call(map, sk), val: map[sk] }; });
     if (!copy) snaps.forEach((s) => { delete map[s.sk]; });
-    snaps.forEach((s) => {
-      if (s.has) map[s.dk] = (s.val && typeof s.val === 'object') ? Object.assign({}, s.val) : s.val;
-      else delete map[s.dk];
-    });
+    snaps.forEach((s) => { if (s.has) map[s.dk] = (s.val && typeof s.val === 'object') ? Object.assign({}, s.val) : s.val; else delete map[s.dk]; });
   }
-  function remapQuantMaps(mapRow) { remapSlotKeyMap(slotQuantModes, mapRow); persistQuantState(); }
+  function remapQuantMaps(mapRow, copyFromTo) { remapSlotKeyMap(slotQuantModes, mapRow, copyFromTo); persistQuantState(); }
   function batchMoveQuantSlots(moves, copy) { batchMoveSlotKeyMap(slotQuantModes, moves, copy); persistQuantState(); }
 
   L._internal = {

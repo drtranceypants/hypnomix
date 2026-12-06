@@ -541,14 +541,31 @@
     }
     return copy;
   }
+  function effectiveSlotForSnapshot(s, tid, slotIdx) {
+    if (!s || s.empty || tid == null || slotIdx == null) return s;
+    const real = HX.launch && typeof HX.launch._getUnsuppressedSlotFollow === 'function'
+      ? HX.launch._getUnsuppressedSlotFollow(tid, slotIdx) : null;
+    if (!real) return s;
+    return Object.assign({}, s, {
+      followAction: real.follow_action,
+      follow_action: real.follow_action,
+      followAction2: real.follow_action2 || 'none',
+      follow_action2: real.follow_action2 || 'none',
+      jumpTargets: real.jump_targets || [],
+      jump_targets: real.jump_targets || [],
+      jumpTargets2: real.jump_targets2 || [],
+      jump_targets2: real.jump_targets2 || [],
+    });
+  }
   function slotSourceSpec(s, rowMapFn, tid, slotIdx) {
     if (!s || s.empty) return null;
-    const props = extractSlotProps(s);
-    const jumpProps = extractJumpProps(s, rowMapFn);
+    const eff = effectiveSlotForSnapshot(s, tid, slotIdx);
+    const props = extractSlotProps(eff);
+    const jumpProps = extractJumpProps(eff, rowMapFn);
     const srcMeta = (tid != null && slotIdx != null && HX.cueSources && HX.cueSources[tid + ':' + slotIdx]) || null;
     const srcRid = (srcMeta && srcMeta.sourceRegionId) || null;
-    if (s.regionId) return { regionId: s.regionId, sourceRegionId: srcRid || s.regionId, props, jumpProps };
-    const f = s.file || s.path || s.sourcePath;
+    if (eff.regionId) return { regionId: eff.regionId, sourceRegionId: srcRid || eff.regionId, props, jumpProps };
+    const f = eff.file || eff.path || eff.sourcePath;
     if (f) return { file: f, props, jumpProps };
     return null;
   }
@@ -644,13 +661,14 @@
       const sls = (trks[tid] && trks[tid].slots) || {};
       for (const rk in sls) {
         const s = sls[rk];
-        if (s && !s.empty) slots[tid][+rk] = cloneSlotObj(s);
+        if (s && !s.empty) slots[tid][+rk] = cloneSlotObj(effectiveSlotForSnapshot(s, tid, +rk));
       }
     }
     return {
       slots,
       sceneNames: Object.assign({}, sceneNames),
       sceneBeats: S.sceneBeats ? Object.assign({}, S.sceneBeats) : null,
+      sceneFollowActions: S.session && S.session.sceneFollowActions ? JSON.parse(JSON.stringify(S.session.sceneFollowActions)) : null,
       deactivated: Array.from(deactivatedSlots),
       noStop: Array.from(noStopSlots),
       cueSources: Object.assign({}, HX.cueSources || {}),
@@ -686,6 +704,10 @@
     Object.keys(snap.sceneNames || {}).forEach((k) => { sceneNames[k] = snap.sceneNames[k]; });
     if (snap.sceneBeats) S.sceneBeats = Object.assign({}, snap.sceneBeats);
     else delete S.sceneBeats;
+    if (S.session) {
+      if (snap.sceneFollowActions) S.session.sceneFollowActions = JSON.parse(JSON.stringify(snap.sceneFollowActions));
+      else delete S.session.sceneFollowActions;
+    }
     deactivatedSlots.clear();
     (snap.deactivated || []).forEach((k) => deactivatedSlots.add(k));
     noStopSlots.clear();
@@ -708,6 +730,7 @@
       deactivated: Array.from(deactivatedSlots),
       noStop: Array.from(noStopSlots),
       sceneNames: Object.assign({}, sceneNames),
+      sceneFollowActions: S.session && S.session.sceneFollowActions ? JSON.parse(JSON.stringify(S.session.sceneFollowActions)) : null,
     };
   }
   function restoreDemoGridSnapshot(snap) {
@@ -723,6 +746,10 @@
     (snap.noStop || []).forEach((k) => noStopSlots.add(k));
     Object.keys(sceneNames).forEach((k) => { delete sceneNames[k]; });
     Object.keys(snap.sceneNames || {}).forEach((k) => { sceneNames[k] = snap.sceneNames[k]; });
+    if (S.session) {
+      if (snap.sceneFollowActions) S.session.sceneFollowActions = JSON.parse(JSON.stringify(snap.sceneFollowActions));
+      else delete S.session.sceneFollowActions;
+    }
     saveGridState();
     render();
   }
@@ -793,8 +820,8 @@
       const src = C().slot(srcTid, srcRow);
       const spec = slotSourceSpec(src, null, srcTid, srcRow);
       if (!spec) { HX.toast && HX.toast('Cannot move this clip slot (missing source region/file)', 3200); return false; }
-      const srcClone = cloneSlotObj(src);
-      const dstPrev = cloneSlotObj(C().slot(dstTid, dstRow));
+      const srcClone = cloneSlotObj(effectiveSlotForSnapshot(src, srcTid, srcRow));
+      const dstPrev = cloneSlotObj(effectiveSlotForSnapshot(C().slot(dstTid, dstRow), dstTid, dstRow));
       const dstPrevSpec = dstPrev ? slotSourceSpec(dstPrev, null, dstTid, dstRow) : null;
       const srcKey = srcTid + ':' + srcRow, dstKey = dstTid + ':' + dstRow;
       const prevDeactSrc = deactivatedSlots.has(srcKey), prevDeactDst = deactivatedSlots.has(dstKey);
@@ -861,6 +888,7 @@
           if (prevNoStopDst) noStopSlots.add(dstKey); else noStopSlots.delete(dstKey);
           if (prevDstMeta) { HX.cueSources = HX.cueSources || {}; HX.cueSources[dstKey] = Object.assign({}, prevDstMeta); }
           else if (HX.cueSources) delete HX.cueSources[dstKey];
+          if (!copy && HX.launch && typeof HX.launch._onSlotsMoved === 'function') await HX.launch._onSlotsMoved([{ srcTid: dstTid, srcRow: dstRow, dstTid: srcTid, dstRow: srcRow }], false);
           saveGridState();
           if (C() && C().kick) C().kick();
           render();
@@ -878,6 +906,7 @@
             deactivatedSlots.delete(srcKey);
             if (HX.cueSources) delete HX.cueSources[srcKey];
           }
+          if (HX.launch && typeof HX.launch._onSlotsMoved === 'function') await HX.launch._onSlotsMoved([{ srcTid, srcRow, dstTid, dstRow }], !!copy);
           saveGridState();
           if (C() && C().kick) C().kick();
           render();
@@ -1132,6 +1161,7 @@
       const mapDemoIns = (r) => (r >= ins ? r + 1 : r);
       remapSetRowKeys(deactivatedSlots, mapDemoIns);
       remapSetRowKeys(noStopSlots, mapDemoIns);
+      if (HX.launch && typeof HX.launch._remapSceneRows === 'function') HX.launch._remapSceneRows(mapDemoIns);
       saveGridState();
       const afterSnap = captureDemoGridSnapshot();
       pushGridUndo('Insert Scene ' + (ins + 1), () => restoreDemoGridSnapshot(beforeSnap), () => restoreDemoGridSnapshot(afterSnap));
@@ -1156,11 +1186,13 @@
         const nextRows = Math.min(16, Math.max(curRows + (ins <= lastFilled || curRows < 16 ? 1 : 0), ins + 1));
         minEngineRows = nextRows;
         if (C()) C().rows = nextRows;
+        const mapIns = (r) => (r >= ins ? (r + 1 < 16 ? r + 1 : -1) : r);
         if (ins <= lastFilled) {
           await shiftEngineRowsDown(ins, lastFilled + 1);
         } else {
-          await remapAllJumpTargets((r) => (r >= ins ? (r + 1 < 16 ? r + 1 : -1) : r), null);
+          await remapAllJumpTargets(mapIns, null);
         }
+        if (HX.launch && typeof HX.launch._remapSceneRows === 'function') HX.launch._remapSceneRows(mapIns);
         const afterSnap = captureEngineGridSnapshot();
         pushGridUndo('Insert Scene ' + (ins + 1), () => restoreEngineGridSnapshot(beforeSnap), () => restoreEngineGridSnapshot(afterSnap));
         focusKey = 'scene:' + ins;
@@ -1191,6 +1223,7 @@
         if (!L) continue;
         L.scene = ins; /* seamless handoff: keeps startBeat so there is zero audible gap */
       }
+      if (HX.launch && typeof HX.launch._remapSceneRows === 'function') HX.launch._remapSceneRows((r) => (r >= ins ? r + 1 : r));
       const afterSnap = captureDemoGridSnapshot();
       pushGridUndo('Capture Scene ' + (ins + 1), () => restoreDemoGridSnapshot(beforeSnap), () => restoreDemoGridSnapshot(afterSnap));
       focusKey = 'scene:' + ins;
@@ -1248,6 +1281,7 @@
         await runSlotBatch(jobs);
         sceneNames[ins] = 'Captured ' + (ins + 1);
         await persistSceneNamesRange(ins, ins);
+        if (HX.launch && typeof HX.launch._remapSceneRows === 'function') HX.launch._remapSceneRows(mapRow);
         saveGridState();
         const afterSnap = captureEngineGridSnapshot();
         pushGridUndo('Capture Scene ' + (ins + 1), () => restoreEngineGridSnapshot(beforeSnap), () => restoreEngineGridSnapshot(afterSnap));
@@ -1282,6 +1316,7 @@
       remapSetRowKeys(noStopSlots, mapDemoDup);
       srcDeactTids.forEach((tid) => deactivatedSlots.add(tid + ':' + dstDemo));
       srcNoStopTids.forEach((tid) => noStopSlots.add(tid + ':' + dstDemo));
+      if (HX.launch && typeof HX.launch._remapSceneRows === 'function') HX.launch._remapSceneRows(mapDemoDup, { from: idx, to: dstDemo });
       saveGridState();
       const afterSnap = captureDemoGridSnapshot();
       pushGridUndo('Duplicate ' + sc.name, () => restoreDemoGridSnapshot(beforeSnap), () => restoreDemoGridSnapshot(afterSnap));
@@ -1333,6 +1368,7 @@
         const srcName = sceneNames[idx] || ('Scene ' + (idx + 1));
         sceneNames[dst] = srcName + ' (Copy)';
         await persistSceneNamesRange(dst, dst);
+        if (HX.launch && typeof HX.launch._remapSceneRows === 'function') HX.launch._remapSceneRows(mapRow, { from: idx, to: dst });
         saveGridState();
         const afterSnap = captureEngineGridSnapshot();
         pushGridUndo('Duplicate ' + srcName, () => restoreEngineGridSnapshot(beforeSnap), () => restoreEngineGridSnapshot(afterSnap));
@@ -1361,6 +1397,7 @@
       const mapDemoDel = (r) => (r === idx ? -1 : r > idx ? r - 1 : r);
       remapSetRowKeys(deactivatedSlots, mapDemoDel);
       remapSetRowKeys(noStopSlots, mapDemoDel);
+      if (HX.launch && typeof HX.launch._remapSceneRows === 'function') HX.launch._remapSceneRows(mapDemoDel);
       saveGridState();
       const afterSnap = captureDemoGridSnapshot();
       pushGridUndo('Delete ' + nm, () => restoreDemoGridSnapshot(beforeSnap), () => restoreDemoGridSnapshot(afterSnap));
@@ -1427,6 +1464,7 @@
         await runSlotBatch(jobs);
         await remapAllJumpTargets(mapRow, writtenKeys);
         await persistSceneNamesRange(idx, hi);
+        if (HX.launch && typeof HX.launch._remapSceneRows === 'function') HX.launch._remapSceneRows(mapRow);
         if (minEngineRows > 8) minEngineRows = Math.max(8, curRows - 1);
         saveGridState();
         const afterSnap = captureEngineGridSnapshot();
