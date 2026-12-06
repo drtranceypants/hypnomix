@@ -224,52 +224,71 @@
   L.toggleGlobalFollowEnabled = function () { return L.setGlobalFollowEnabled(!I.state.globalFollowEnabled); };
   L.getSuspendedFollows = function () { return Object.assign({}, suspendedEngineFollows); };
 
-  /* Safe .cue-props follow wiring: 1-clip Other -> clean 'none'; Global Follow OFF gates all writes */
+  function clearUserSlotFollow(k, field) {
+    if (!userSlotFollows[k]) return;
+    delete userSlotFollows[k][field];
+    if (!Object.keys(userSlotFollows[k]).length) delete userSlotFollows[k];
+  }
+
+  /* Safe .cue-props follow wiring: rejected 1-clip Other is never saved; preserves logical action display (R2-11) */
   L._enhanceCuePropsFollow = function (root, tid, n) {
     const doc = typeof document !== 'undefined' ? document : null;
+    const k = I.slotKey(tid, n);
     const wireFollowSelect = (selId, field, targetsField) => {
       const fSel = root.querySelector('#' + selId);
-      if (!fSel || fSel._hxAnyOtherBound) return;
-      if (doc && typeof doc.createElement === 'function') {
-        const jumpOpt = fSel.querySelector('option[value="jump"]');
-        if (!fSel.querySelector('option[value="any"]')) {
-          const oAny = doc.createElement('option'); oAny.value = 'any'; oAny.textContent = 'Any (in group)';
-          if (jumpOpt) fSel.insertBefore(oAny, jumpOpt); else fSel.appendChild(oAny);
+      if (!fSel) return;
+      if (!fSel._hxAnyOtherBound) {
+        if (doc && typeof doc.createElement === 'function') {
+          const jumpOpt = fSel.querySelector('option[value="jump"]');
+          if (!fSel.querySelector('option[value="any"]')) {
+            const oAny = doc.createElement('option'); oAny.value = 'any'; oAny.textContent = 'Any (in group)';
+            if (jumpOpt) fSel.insertBefore(oAny, jumpOpt); else fSel.appendChild(oAny);
+          }
+          if (!fSel.querySelector('option[value="other"]')) {
+            const oOther = doc.createElement('option'); oOther.value = 'other'; oOther.textContent = 'Other (in group)';
+            if (jumpOpt) fSel.insertBefore(oOther, jumpOpt); else fSel.appendChild(oOther);
+          }
         }
-        if (!fSel.querySelector('option[value="other"]')) {
-          const oOther = doc.createElement('option'); oOther.value = 'other'; oOther.textContent = 'Other (in group)';
-          if (jumpOpt) fSel.insertBefore(oOther, jumpOpt); else fSel.appendChild(oOther);
-        }
-      }
-      fSel._hxAnyOtherBound = true;
-      fSel.addEventListener('change', (ev) => {
-        const val = fSel.value, k = I.slotKey(tid, n);
-        userSlotFollows[k] = Object.assign({}, userSlotFollows[k] || {}, { [field]: val });
-        const tr = I.translateFollowActionForEngine(val, n, tid);
-        if (!I.state.globalFollowEnabled) {
-          if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
-          const prev = suspendedEngineFollows[k] || { trackId: tid, slot: n, follow_action: 'none', follow_action2: 'none', jump_targets: [], jump_targets2: [] };
-          prev[field] = tr.action;
-          if (tr.targets && tr.targets.length) prev[targetsField] = tr.targets;
-          suspendedEngineFollows[k] = prev;
-          persistFollowState();
-          if (typeof HX.toast === 'function') HX.toast('Follow Action saved (Global Follow Actions is OFF)', 1800);
-          return;
-        }
-        if (val === 'any' || val === 'other' || val === 'next' || val === 'prev' || val === 'first' || val === 'last') {
-          if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
-          persistFollowState();
+        fSel._hxAnyOtherBound = true;
+        fSel.addEventListener('change', (ev) => {
+          const val = fSel.value;
+          const tr = I.translateFollowActionForEngine(val, n, tid);
           if (tr.singleClipOther) {
+            if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
+            clearUserSlotFollow(k, field);
             fSel.value = 'none';
-            if (typeof HX.cueSetProps === 'function') HX.cueSetProps(tid, n, { [field]: 'none' });
+            if (I.state.globalFollowEnabled && typeof HX.cueSetProps === 'function') HX.cueSetProps(tid, n, { [field]: 'none' });
+            persistFollowState();
             if (typeof HX.toast === 'function') HX.toast('Other requires at least 2 clips in the group — set to None', 2200);
             return;
           }
-          const payload = { [field]: tr.action };
-          if (tr.action === 'jump' && tr.targets && tr.targets.length) payload[targetsField] = tr.targets;
-          if (typeof HX.cueSetProps === 'function') HX.cueSetProps(tid, n, payload);
-        }
-      }, true);
+          const isGroupAction = (val === 'any' || val === 'other' || val === 'next' || val === 'prev' || val === 'first' || val === 'last');
+          if (isGroupAction) userSlotFollows[k] = Object.assign({}, userSlotFollows[k] || {}, { [field]: val });
+          else clearUserSlotFollow(k, field);
+          if (!I.state.globalFollowEnabled) {
+            if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
+            const prev = suspendedEngineFollows[k] || { trackId: tid, slot: n, follow_action: 'none', follow_action2: 'none', jump_targets: [], jump_targets2: [] };
+            prev[field] = tr.action;
+            if (tr.targets && tr.targets.length) prev[targetsField] = tr.targets;
+            suspendedEngineFollows[k] = prev;
+            persistFollowState();
+            if (typeof HX.toast === 'function') HX.toast('Follow Action saved (Global Follow Actions is OFF)', 1800);
+            return;
+          }
+          persistFollowState();
+          if (isGroupAction) {
+            if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
+            const payload = { [field]: tr.action };
+            if (tr.action === 'jump' && tr.targets && tr.targets.length) payload[targetsField] = tr.targets;
+            if (typeof HX.cueSetProps === 'function') HX.cueSetProps(tid, n, payload);
+          }
+        }, true);
+      }
+      /* Keep logical group action displayed instead of flipping to 'jump' on cue_list re-render (R2-11) */
+      const logical = userSlotFollows[k] && userSlotFollows[k][field];
+      if (logical && (fSel.value === 'jump' || !I.state.globalFollowEnabled) && fSel.querySelector && fSel.querySelector('option[value="' + logical + '"]')) {
+        fSel.value = logical;
+      }
     };
     wireFollowSelect('cuePropFollow', 'follow_action', 'jump_targets');
     wireFollowSelect('cuePropFollow2', 'follow_action2', 'jump_targets2');

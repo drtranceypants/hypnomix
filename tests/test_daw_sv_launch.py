@@ -1018,6 +1018,84 @@ class TestFollowActionsAndSceneFollowFixes(unittest.TestCase):
         self.assertFalse(out["enabledAfterReload"])
         self.assertNotEqual(out["restoredAction"], "none")
 
+    def test_r2_11_rejected_single_clip_other_not_saved_and_logical_action_preserved_in_cue_props(self):
+        out = _run_node(
+            f"""
+            const storage = new Map();
+            const listeners = {{}};
+            global.localStorage = {{
+              getItem: (k) => (storage.has(k) ? storage.get(k) : null),
+              setItem: (k, v) => storage.set(k, String(v)),
+            }};
+            /* Slots 0,1 = 2-clip group; slot 2 = empty; slot 3 = isolated 1-clip group */
+            const slots = {{
+              0: {{ slot: 0, empty: false, followAction: 'none', followAction2: 'none', jumpTargets: [], jumpTargets2: [] }},
+              1: {{ slot: 1, empty: false, followAction: 'none', followAction2: 'none', jumpTargets: [], jumpTargets2: [] }},
+              3: {{ slot: 3, empty: false, followAction: 'none', followAction2: 'none', jumpTargets: [], jumpTargets2: [] }},
+            }};
+            const makeSelect = (initialVal) => {{
+              const opts = new Set(['none', 'stop', 'again', 'next', 'prev', 'first', 'last', 'any', 'other', 'jump']);
+              const sel = {{
+                value: initialVal,
+                _handlers: [],
+                querySelector: (s) => {{
+                  const m = s.match(/value="([^"]+)"/);
+                  return m && opts.has(m[1]) ? {{ value: m[1] }} : null;
+                }},
+                addEventListener(ev, fn) {{ this._handlers.push(fn); }},
+                insertBefore() {{}},
+                appendChild() {{}},
+              }};
+              return sel;
+            }};
+            global.window = {{
+              HX: {{
+                engineState: {{ session: '/tmp/r211' }},
+                S: {{ session: {{ name: 'R211' }}, ui: {{ clipId: 'cue:23271:3', view: 'session' }} }},
+                on: (ev, fn) => {{ (listeners[ev] = listeners[ev] || []).push(fn); }},
+                emit: (ev, data) => {{ (listeners[ev] || []).forEach((fn) => fn(data)); }},
+                cues: {{ available: () => true, tracks: {{ '23271': {{ slots }} }}, slot: (tid, n) => slots[n], kick() {{}} }},
+                cueSetProps: (tid, n, p) => {{ if (p.follow_action) slots[n].followAction = p.follow_action; }},
+                mcp: {{ connected: true, tools: ['cue_set_props'], has: () => true, async call() {{ return {{ ok: true }}; }} }},
+              }},
+            }};
+            {REQUIRE_LAUNCH_ALL}
+            const L = window.HX.launch;
+            (async () => {{
+              /* 1) Pick 'other' on isolated 1-clip slot 3 -> rejected, MUST NOT be saved in userSlotFollows */
+              const sel3 = makeSelect('other');
+              L._enhanceCuePropsFollow({{ querySelector: (s) => (s === '#cuePropFollow' ? sel3 : null) }}, '23271', 3);
+              sel3._handlers.forEach((fn) => fn({{ stopImmediatePropagation() {{}} }}));
+              const storedAfterReject = JSON.parse(storage.get('hx.launch:/tmp/r211') || '{{}}');
+
+              /* 2) Later set slot 3 to 'stop' and trigger cues-structure -> MUST stay 'stop' (not overwritten to 'none') */
+              slots[3].followAction = 'stop';
+              window.HX.emit('cues-structure');
+              await new Promise((r) => setTimeout(r, 15));
+              const slot3AfterRefresh = slots[3].followAction;
+
+              /* 3) Pick 'next' on 2-clip group slot 0 -> engine has 'jump', re-rendered dropdown stays 'next'! */
+              const sel0 = makeSelect('next');
+              L._enhanceCuePropsFollow({{ querySelector: (s) => (s === '#cuePropFollow' ? sel0 : null) }}, '23271', 0);
+              sel0._handlers.forEach((fn) => fn({{ stopImmediatePropagation() {{}} }}));
+              /* Simulate clips.js re-rendering #cuePropFollow with engine's 'jump' */
+              const sel0Rerendered = makeSelect('jump');
+              L._enhanceCuePropsFollow({{ querySelector: (s) => (s === '#cuePropFollow' ? sel0Rerendered : null) }}, '23271', 0);
+
+              console.log(JSON.stringify({{
+                sel3ValAfterReject: sel3.value,
+                userSlotFollowsAfterReject: storedAfterReject.userSlotFollows || {{}},
+                slot3AfterRefresh,
+                sel0RerenderedValue: sel0Rerendered.value,
+              }}));
+            }})();
+            """
+        )
+        self.assertEqual(out["sel3ValAfterReject"], "none")
+        self.assertNotIn("23271:3", out["userSlotFollowsAfterReject"])
+        self.assertEqual(out["slot3AfterRefresh"], "stop")
+        self.assertEqual(out["sel0RerenderedValue"], "next")
+
     def test_f08_scene_follow_zero_drift_five_hops_loop_wrap_overrides_clip_and_wraps_launch_scene(self):
         out = _run_node(
             f"""
