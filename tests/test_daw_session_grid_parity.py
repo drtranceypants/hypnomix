@@ -3054,5 +3054,70 @@ class TestR105FocusPreservedOnRotation(unittest.TestCase):
                 browser.close()
 
 
+class TestR106MoreMenuNeverOverlapsAnchor(unittest.TestCase):
+    """R10-6: positionTopMenu clamps left/maxWidth before measuring height and never overlaps its anchor button at 320x568, 390x844, 768x1024."""
+
+    APP_JS = JS / "app.js"
+
+    def test_r10_6_position_top_menu_measures_height_after_clamping_left(self):
+        app_js = self.APP_JS.read_text(encoding="utf-8")
+        start = app_js.index("const positionTopMenu =")
+        end = app_js.index("const repositionOpenTopMenus =", start)
+        block = app_js[start:end]
+        left_assign = block.index("m.pop.style.left = left + 'px'")
+        height_read = block.find("getBoundingClientRect()", left_assign)
+        self.assertGreater(height_read, left_assign, "R10-6: positionTopMenu must re-measure height AFTER clamping left/maxWidth")
+        self.assertIn("availBelow", block, "R10-6: positionTopMenu must compute availBelow/availAbove so popover never overlaps anchor")
+
+    def test_r10_6_live_no_anchor_overlap_at_320_390_768(self):
+        import os
+        qa_url = os.environ.get("HYPNOMIX_QA_URL", "").strip()
+        if not qa_url:
+            self.skipTest("Set HYPNOMIX_QA_URL for live Chrome R10-6 verification")
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as p:
+            browser = p.chromium.launch(channel="chrome", headless=True)
+            try:
+                for vw, vh in ((320, 568), (390, 844), (768, 1024)):
+                    ctx = browser.new_context(viewport={"width": vw, "height": vh}, has_touch=(vw <= 600))
+                    page = ctx.new_page()
+                    page.goto(qa_url, wait_until="domcontentloaded", timeout=60000)
+                    page.wait_for_function("() => window.HX && HX.S && HX.S.session && HX.S.session.tracks && HX.S.session.tracks.length > 0", timeout=60000)
+                    page.evaluate(r"""() => {
+                      document.querySelectorAll('[inert]').forEach((el) => el.removeAttribute('inert'));
+                      document.querySelectorAll('.tour-offer button, .modal button').forEach((b) => { if (/not now|dismiss|close|skip/i.test(b.textContent || '')) b.click(); });
+                      document.querySelectorAll('.modal, .setup-wizard, [role="dialog"], .tour-offer').forEach((m) => { m.hidden = true; });
+                      HX.setView ? HX.setView('session') : (HX.S.ui.view = 'session', HX.emit('view', 'session'));
+                    }""")
+                    page.wait_for_timeout(400)
+                    page.evaluate("() => { const b = document.getElementById('btnTransportMore'); if (b) b.click(); }")
+                    page.wait_for_timeout(200)
+                    m = page.evaluate(r"""() => {
+                      const pop = document.getElementById('transportPop');
+                      const btn = document.getElementById('btnTransportMore');
+                      const pr = pop.getBoundingClientRect();
+                      const br = btn.getBoundingClientRect();
+                      const overlapY = Math.min(pr.bottom, br.bottom) - Math.max(pr.top, br.top);
+                      const overlapX = Math.min(pr.right, br.right) - Math.max(pr.left, br.left);
+                      return {
+                        vw: window.innerWidth, vh: window.innerHeight,
+                        open: !pop.hidden,
+                        pop: { l: Math.round(pr.left), r: Math.round(pr.right), t: Math.round(pr.top), b: Math.round(pr.bottom), h: Math.round(pr.height) },
+                        btn: { l: Math.round(br.left), r: Math.round(br.right), t: Math.round(br.top), b: Math.round(br.bottom) },
+                        overlapsAnchor: overlapX > 0.5 && overlapY > 0.5,
+                      };
+                    }""")
+                    ctx.close()
+                    tag = f"{vw}x{vh}"
+                    self.assertTrue(m["open"], f"{tag}: #transportPop not open: {m}")
+                    self.assertGreaterEqual(m["pop"]["l"], 0, f"{tag}: #transportPop clipped left: {m}")
+                    self.assertLessEqual(m["pop"]["r"], vw + 1, f"{tag}: #transportPop clipped right: {m}")
+                    self.assertGreaterEqual(m["pop"]["t"], 0, f"{tag}: #transportPop clipped top: {m}")
+                    self.assertLessEqual(m["pop"]["b"], vh + 1, f"{tag}: #transportPop clipped bottom: {m}")
+                    self.assertFalse(m["overlapsAnchor"], f"{tag}: #transportPop overlaps More button: {m}")
+            finally:
+                browser.close()
+
+
 if __name__ == "__main__":
     unittest.main()

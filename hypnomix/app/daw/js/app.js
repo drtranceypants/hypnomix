@@ -797,29 +797,39 @@
     const vw = window.innerWidth || 1280;
     const vh = window.innerHeight || 800;
     const inMorePop = !!(m.pop.closest && m.pop.closest('.hx-more-pop'));
+    /* Clamp maxWidth and left first at unconstrained left=8px so flex-wrap menus don't inflate height before clamping */
     m.pop.style.position = 'fixed';
-    m.pop.style.top = Math.round(r.bottom + 4) + 'px';
     m.pop.style.bottom = 'auto';
-    m.pop.style.left = Math.round(r.left) + 'px';
     m.pop.style.right = 'auto';
+    m.pop.style.left = '8px';
+    m.pop.style.top = '12px';
     m.pop.style.maxWidth = Math.max(160, vw - 16) + 'px';
-    m.pop.style.maxHeight = Math.max(160, vh - 24) + 'px';
+    m.pop.style.maxHeight = Math.max(120, vh - 24) + 'px';
     m.pop.style.overflowY = 'auto';
     m.pop.style.zIndex = inMorePop ? '920' : '80';
-    const pr = m.pop.getBoundingClientRect();
+    const prW = m.pop.getBoundingClientRect();
     let left = Math.round(r.left);
-    if (left + pr.width > vw - 8) left = Math.round(vw - pr.width - 8);
+    if (left + prW.width > vw - 8) left = Math.round(vw - prW.width - 8);
     if (left < 8) left = 8;
     m.pop.style.left = left + 'px';
-    let top = Math.round(r.bottom + 4);
-    if (top + pr.height > vh - 12) {
-      if (r.top - pr.height - 4 >= 12) {
-        top = Math.round(r.top - pr.height - 4);
-      } else {
-        top = Math.max(12, Math.round(vh - pr.height - 12));
-      }
+    /* Re-measure height at the final clamped left/maxWidth, then place strictly below or above anchor (never overlapping) */
+    const pr = m.pop.getBoundingClientRect();
+    const availBelow = Math.max(0, Math.floor(vh - r.bottom - 12));
+    const availAbove = Math.max(0, Math.floor(r.top - 12));
+    let top;
+    if (pr.height <= availBelow - 4) {
+      top = Math.round(r.bottom + 4);
+    } else if (pr.height <= availAbove - 4) {
+      top = Math.round(r.top - pr.height - 4);
+    } else if (availBelow >= availAbove) {
+      top = Math.round(r.bottom + 4);
+      m.pop.style.maxHeight = Math.max(80, availBelow - 4) + 'px';
+    } else {
+      const capH = Math.max(80, availAbove - 4);
+      m.pop.style.maxHeight = capH + 'px';
+      const pr2 = m.pop.getBoundingClientRect();
+      top = Math.max(8, Math.round(r.top - Math.min(pr2.height, capH) - 4));
     }
-    if (top < 12) top = 12;
     m.pop.style.top = top + 'px';
   };
   const repositionOpenTopMenus = () => {
