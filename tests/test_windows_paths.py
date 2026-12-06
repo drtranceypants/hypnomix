@@ -266,6 +266,34 @@ console.log(JSON.stringify(inputs.map(barePath)));
                 with self.assertRaises(SI.StoreError):
                     SI.unpack(tp, root / f"out_tar_{idx}")
 
+    def test_r_b3_9_safe_link_treats_backslashes_in_member_name_as_literal_on_posix(self):
+        with mock.patch.object(SI.os, "name", "posix"):
+            self.assertFalse(SI._safe_link(r"a\b\link", "../../escape"))
+            self.assertFalse(SI._safe_link(r"a\b\link", "../escape"))
+            self.assertFalse(SI._safe_link(r"sub/a\b", "../../escape"))
+            self.assertTrue(SI._safe_link(r"sub/a\b", "../ok"))
+            self.assertTrue(SI._safe_link(r"a\b\link", "sibling"))
+            for bad_tgt in (r"\Windows\System32\evil.dll", r"C:\Windows\evil.dll", "C:relative.dll", r"..\out"):
+                self.assertFalse(SI._safe_link(r"a\b\link", bad_tgt))
+
+            with tempfile.TemporaryDirectory() as td:
+                tp = Path(td) / "posix_backslash_link.tar.gz"
+                with tarfile.open(tp, "w:gz") as tf:
+                    ti = tarfile.TarInfo(r"a\b\link")
+                    ti.type = tarfile.SYMTYPE
+                    ti.linkname = "../../escape"
+                    tf.addfile(ti)
+                # Pre-extraction validation must reject before _check_links or extraction runs
+                with mock.patch.object(SI, "_check_links", side_effect=AssertionError("escaped past pre-check")):
+                    with self.assertRaises(SI.StoreError):
+                        SI.unpack(tp, Path(td) / "out")
+
+        with mock.patch.object(SI.os, "name", "nt"):
+            self.assertTrue(SI._safe_link(r"a\b\link", "../../inside"))
+            self.assertFalse(SI._safe_link(r"a\b\link", "../../../escape"))
+            for bad_tgt in (r"\Windows\System32\evil.dll", r"C:\Windows\evil.dll", "C:relative.dll", r"..\out"):
+                self.assertFalse(SI._safe_link(r"a\b\link", bad_tgt))
+
 
 if __name__ == "__main__":
     unittest.main()

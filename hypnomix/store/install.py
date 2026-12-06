@@ -401,7 +401,7 @@ def _safe_name(name):
 def _safe_link(name, target):
     if not target or "\\" in target or target.startswith("/") or re.match(r"^[A-Za-z]:", target):
         return False
-    norm_name = name.replace("\\", "/")
+    norm_name = name.replace("\\", "/") if os.name == "nt" else name
     joined = posixpath.normpath(posixpath.join(posixpath.dirname(norm_name), target))
     return not (joined == ".." or joined.startswith("../") or posixpath.isabs(joined) or os.path.isabs(joined))
 
