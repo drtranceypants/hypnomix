@@ -88,14 +88,23 @@
     '#btnPlay',
     '#btnStop',
     '#btnRec',
+    '#btnSessionRec',
+    '#btnBackToArr',
+    '#btnGlobalFollow',
     '#btnLoop',
     '#btnTap',
     '#btnMetro',
     '#btnStart',
     '#btnLowLatency',
+    '#btnSceneUp',
+    '#btnSceneDown',
     '.dj-knob',
     '[data-learn]',
     '.knob',
+    '.slot.clip',
+    '.slot.empty',
+    '.stoprow',
+    '.scene',
     '[data-scene]',
     '.scene-btn',
     '.sc-launch',
@@ -377,6 +386,7 @@
   }
 
   function defaultModeForBinding(type, target) {
+    if (target && target.targetKind === 'clip') return 'momentary';
     if (type === 'note') return 'toggle';
     return isContinuousTarget(target) ? 'abs' : 'toggle';
   }
@@ -912,6 +922,15 @@
         return typeof HX.stopAllClips === 'function' ? HX.stopAllClips() : (typeof HX.stop === 'function' ? HX.stop() : null);
       case 'rec':
         return typeof HX.toggleRec === 'function' ? HX.toggleRec() : null;
+      case 'sessionRec':
+        return HX.launch && typeof HX.launch.toggleSessionRecord === 'function' ? HX.launch.toggleSessionRecord() : null;
+      case 'globalFollow':
+        return HX.launch && typeof HX.launch.toggleGlobalFollowEnabled === 'function' ? HX.launch.toggleGlobalFollowEnabled() : null;
+      case 'backToArr': {
+        const b = typeof document !== 'undefined' && document && document.getElementById ? document.getElementById('btnBackToArr') : null;
+        if (b && typeof b.click === 'function') b.click();
+        return null;
+      }
       case 'loop':
         return typeof HX.toggleLoop === 'function' ? HX.toggleLoop() : null;
       case 'tap':
@@ -948,7 +967,40 @@
     return next;
   }
 
-  function applyDiscreteAction(b, isPress, isToggleMode) {
+  function dispatchSceneNav(param) {
+    if (param === 'up') {
+      return HX.launch && typeof HX.launch.moveSelectedScene === 'function' ? HX.launch.moveSelectedScene(-1) : null;
+    }
+    if (param === 'down') {
+      return HX.launch && typeof HX.launch.moveSelectedScene === 'function' ? HX.launch.moveSelectedScene(1) : null;
+    }
+    if (param === 'launch') {
+      return HX.launch && typeof HX.launch.launchSelectedScene === 'function' ? HX.launch.launchSelectedScene() : null;
+    }
+    return null;
+  }
+
+  function applyDiscreteAction(b, isPress, isToggleMode, extra) {
+    if (b.targetKind === 'clip') {
+      const slotIdx = b.key != null ? Number(b.key) : Number(b.paramKey);
+      if (!isFinite(slotIdx)) return { applied: false };
+      if (isPress) {
+        if (HX.launch && typeof HX.launch.triggerSlotDown === 'function') {
+          HX.launch.triggerSlotDown(b.trackId, slotIdx, {
+            source: 'midi:' + b.id,
+            velocity: extra && typeof extra.velocity === 'number' ? extra.velocity : 1,
+          });
+        } else if (typeof HX.launch === 'function') {
+          HX.launch(b.trackId, slotIdx);
+        }
+        return { applied: true, clip: [b.trackId, slotIdx], pressed: true };
+      }
+      if (HX.launch && typeof HX.launch.triggerSlotUp === 'function') {
+        HX.launch.triggerSlotUp(b.trackId, slotIdx, { source: 'midi:' + b.id });
+      }
+      return { applied: true, clip: [b.trackId, slotIdx], pressed: false };
+    }
+
     if (isToggleMode && !isPress) return { applied: false };
 
     /* Button/Note mapped to a continuous target -> flip or hold between rangeMin and rangeMax */
@@ -989,11 +1041,24 @@
       return { applied: true, triggered: b.param };
     }
 
+    if (b.targetKind === 'track' && b.param === 'stopClip') {
+      if (!isPress) return { applied: false };
+      if (typeof HX.stopTrackClip === 'function') HX.stopTrackClip(b.trackId);
+      return { applied: true, stoppedTrack: b.trackId };
+    }
+
     if (b.targetKind === 'scene') {
       if (!isPress) return { applied: false };
       const idx = b.key != null ? Number(b.key) : Number(b.param);
       if (typeof HX.launchScene === 'function' && isFinite(idx)) HX.launchScene(idx);
+      else if (HX.launch && typeof HX.launch.onSceneLaunched === 'function' && isFinite(idx)) HX.launch.onSceneLaunched(idx);
       return { applied: true, scene: idx };
+    }
+
+    if (b.targetKind === 'sceneNav') {
+      if (!isPress) return { applied: false };
+      const nextScene = dispatchSceneNav(b.param);
+      return { applied: true, sceneNav: b.param, selectedScene: nextScene };
     }
 
     if (b.targetKind === 'action' && b.param === 'lowLatency') {
@@ -1030,6 +1095,18 @@
 
     /* 1. Toggle / Momentary modes (or Note bindings, or discrete targets on CC) */
     if (mode === 'toggle' || mode === 'momentary' || msgType === 'note' || !continuous) {
+      if (b.targetKind === 'clip') {
+        if (msgType === 'note') {
+          const threshold = typeof b.velThreshold === 'number' ? b.velThreshold : 1;
+          const pressed = !isNoteOff && rawVal >= threshold;
+          return applyDiscreteAction(b, pressed, false, { velocity: rawVal / 127 });
+        }
+        const high = rawVal >= 64;
+        const wasHigh = !!ccButtonPressed.get(b.id);
+        ccButtonPressed.set(b.id, high);
+        if (high === wasHigh) return { applied: false };
+        return applyDiscreteAction(b, high, false, { velocity: rawVal / 127 });
+      }
       const isToggleMode = mode === 'toggle' || (mode !== 'momentary' && msgType === 'note');
       if (msgType === 'note') {
         const threshold = typeof b.velThreshold === 'number' ? b.velThreshold : 1;
@@ -1231,7 +1308,7 @@
         const results = [];
         for (let i = 0; i < matches.length; i++) {
           const b = matches[i];
-          if (isNoteOff && b.mode !== 'momentary') continue;
+          if (isNoteOff && b.mode !== 'momentary' && b.targetKind !== 'clip') continue;
           results.push(dispatchBindingValue(b, 'note', d2, { isNoteOff }));
         }
         if (results.length) return { dispatched: results };
@@ -1336,11 +1413,16 @@
       ['#btnPlay', 'transport', 'play', 'Transport Play'],
       ['#btnStop', 'transport', 'stop', 'Transport Stop'],
       ['#btnRec', 'transport', 'rec', 'Transport Record'],
+      ['#btnSessionRec', 'transport', 'sessionRec', 'Session Record'],
+      ['#btnBackToArr', 'transport', 'backToArr', 'Back to Arrangement'],
+      ['#btnGlobalFollow', 'transport', 'globalFollow', 'Enable Follow Actions'],
       ['#btnLoop', 'transport', 'loop', 'Transport Loop'],
       ['#btnTap', 'transport', 'tap', 'Tap Tempo'],
       ['#btnMetro', 'transport', 'metro', 'Metronome'],
       ['#btnStart', 'transport', 'start', 'Go to Start'],
       ['#btnLowLatency', 'action', 'lowLatency', 'Low Latency Monitoring'],
+      ['#btnSceneUp', 'sceneNav', 'up', 'Scene Up'],
+      ['#btnSceneDown', 'sceneNav', 'down', 'Scene Down'],
     ];
     for (let i = 0; i < transportMap.length; i++) {
       const [sel, targetKind, param, label] = transportMap[i];
@@ -1498,16 +1580,86 @@
       };
     }
 
-    /* 6. Scene launch buttons */
-    const sceneBtn = closest('[data-scene], .scene-btn, .sc-launch');
+    /* 6. Session clip slots (.slot.clip / .slot.empty with data-key="<trackId>:<slotIdx>") */
+    const slotEl = closest('.slot.clip, .slot.empty');
+    if (slotEl) {
+      const dKey = (slotEl.dataset && slotEl.dataset.key) || (typeof slotEl.getAttribute === 'function' ? slotEl.getAttribute('data-key') : '') || '';
+      const ci = dKey.lastIndexOf(':');
+      if (ci > 0) {
+        const trackId = dKey.slice(0, ci);
+        const slotIdx = Number(dKey.slice(ci + 1));
+        if (Number.isInteger(slotIdx) && slotIdx >= 0) {
+          const t = findTrack(trackId);
+          const nameEl = typeof slotEl.querySelector === 'function' ? slotEl.querySelector('span') : null;
+          const clipName = nameEl && nameEl.textContent ? nameEl.textContent.trim() : '';
+          return {
+            targetKind: 'clip',
+            trackId,
+            param: 'clip',
+            key: slotIdx,
+            label: (t ? t.name : trackId) + ' · Slot ' + (slotIdx + 1) + (clipName ? ' (' + clipName + ')' : ''),
+            min: 0,
+            max: 1,
+            mode: 'momentary',
+            el: slotEl,
+          };
+        }
+      }
+    }
+
+    /* 7. Track Stop / Stop All buttons (.stoprow) */
+    const stopEl = closest('.stoprow');
+    if (stopEl) {
+      const dKey = (stopEl.dataset && stopEl.dataset.key) || (typeof stopEl.getAttribute === 'function' ? stopEl.getAttribute('data-key') : '') || '';
+      if (dKey === 'stop:all') {
+        return {
+          targetKind: 'transport',
+          trackId: null,
+          param: 'stopAll',
+          label: 'Stop All Clips',
+          min: 0,
+          max: 1,
+          el: stopEl,
+        };
+      }
+      if (dKey.startsWith('stop:')) {
+        const trackId = dKey.slice(5);
+        const t = findTrack(trackId);
+        return {
+          targetKind: 'track',
+          trackId,
+          param: 'stopClip',
+          label: (t ? t.name : trackId) + ' Stop Clip',
+          min: 0,
+          max: 1,
+          el: stopEl,
+        };
+      }
+    }
+
+    /* 8. Scene launch buttons (.scene with data-key="scene:<idx>", [data-scene], .scene-btn, .sc-launch) */
+    const sceneBtn = closest('.scene, [data-scene], .scene-btn, .sc-launch');
     if (sceneBtn) {
-      const idx = Number(sceneBtn.getAttribute && sceneBtn.getAttribute('data-scene')) || 0;
+      let idx = NaN;
+      if (typeof sceneBtn.getAttribute === 'function') {
+        const ds = sceneBtn.getAttribute('data-scene');
+        if (ds != null && ds !== '') idx = Number(ds);
+        if (!Number.isFinite(idx)) {
+          const dk = (sceneBtn.dataset && sceneBtn.dataset.key) || sceneBtn.getAttribute('data-key') || '';
+          if (dk.startsWith('scene:')) idx = Number(dk.slice(6));
+        }
+      } else if (sceneBtn.dataset && sceneBtn.dataset.key && sceneBtn.dataset.key.startsWith('scene:')) {
+        idx = Number(sceneBtn.dataset.key.slice(6));
+      }
+      if (!Number.isFinite(idx) || idx < 0) idx = 0;
+      const nameEl = typeof sceneBtn.querySelector === 'function' ? sceneBtn.querySelector('.scene-name') : null;
+      const scName = nameEl && nameEl.textContent ? nameEl.textContent.trim() : ('Scene ' + (idx + 1));
       return {
         targetKind: 'scene',
         trackId: null,
         param: 'scene',
         key: idx,
-        label: 'Scene ' + (idx + 1),
+        label: scName,
         min: 0,
         max: 1,
         el: sceneBtn,
@@ -1524,13 +1676,14 @@
     const style = document.createElement('style');
     style.id = 'hxMidiMapStyles';
     style.textContent = [
-      'body.midi-map-mode .strip .fader, body.midi-map-mode .strip .tog, body.midi-map-mode .strip .knob, body.midi-map-mode #btnPlay, body.midi-map-mode #btnStop, body.midi-map-mode #btnRec, body.midi-map-mode #btnLoop, body.midi-map-mode #btnTap, body.midi-map-mode #btnMetro, body.midi-map-mode .dj-knob, body.midi-map-mode .knob, body.midi-map-mode [data-midi-target], body.midi-map-mode [data-scene] { outline: 1.5px solid rgba(72, 160, 255, 0.72); background-color: rgba(56, 132, 244, 0.16); cursor: crosshair !important; position: relative; }',
-      'body.key-map-mode .strip .tog, body.key-map-mode #btnPlay, body.key-map-mode #btnStop, body.key-map-mode #btnRec, body.key-map-mode #btnLoop, body.key-map-mode #btnTap, body.key-map-mode #btnMetro, body.key-map-mode #btnLowLatency, body.key-map-mode [data-midi-target], body.key-map-mode [data-scene], body.key-map-mode .scene-btn { outline: 1.5px solid rgba(255, 168, 52, 0.78); background-color: rgba(255, 152, 32, 0.16); cursor: crosshair !important; position: relative; }',
+      'body.midi-map-mode .strip .fader, body.midi-map-mode .strip .tog, body.midi-map-mode .strip .knob, body.midi-map-mode #btnPlay, body.midi-map-mode #btnStop, body.midi-map-mode #btnRec, body.midi-map-mode #btnSessionRec, body.midi-map-mode #btnBackToArr, body.midi-map-mode #btnGlobalFollow, body.midi-map-mode #btnLoop, body.midi-map-mode #btnTap, body.midi-map-mode #btnMetro, body.midi-map-mode #btnSceneUp, body.midi-map-mode #btnSceneDown, body.midi-map-mode .dj-knob, body.midi-map-mode .knob, body.midi-map-mode [data-midi-target], body.midi-map-mode [data-scene], body.midi-map-mode .scene, body.midi-map-mode .slot.clip, body.midi-map-mode .slot.empty, body.midi-map-mode .stoprow { outline: 1.5px solid rgba(72, 160, 255, 0.72); background-color: rgba(56, 132, 244, 0.16); cursor: crosshair !important; position: relative; }',
+      'body.key-map-mode .strip .tog, body.key-map-mode #btnPlay, body.key-map-mode #btnStop, body.key-map-mode #btnRec, body.key-map-mode #btnSessionRec, body.key-map-mode #btnBackToArr, body.key-map-mode #btnGlobalFollow, body.key-map-mode #btnLoop, body.key-map-mode #btnTap, body.key-map-mode #btnMetro, body.key-map-mode #btnLowLatency, body.key-map-mode #btnSceneUp, body.key-map-mode #btnSceneDown, body.key-map-mode [data-midi-target], body.key-map-mode [data-scene], body.key-map-mode .scene, body.key-map-mode .scene-btn, body.key-map-mode .slot.clip, body.key-map-mode .slot.empty, body.key-map-mode .stoprow { outline: 1.5px solid rgba(255, 168, 52, 0.78); background-color: rgba(255, 152, 32, 0.16); cursor: crosshair !important; position: relative; }',
       '.midi-learn-armed { outline: 2px solid #4aa8ff !important; box-shadow: 0 0 0 3px rgba(74, 168, 255, 0.35); }',
       '.key-learn-armed { outline: 2px solid #ffa93a !important; box-shadow: 0 0 0 3px rgba(255, 169, 58, 0.35); }',
       '.hx-map-badge { position: absolute; top: -7px; right: -4px; z-index: 40; pointer-events: none; font: 700 9px/1.2 ui-monospace, Menlo, monospace; padding: 1px 4px; border-radius: 3px; background: #2674e8; color: #fff; box-shadow: 0 1px 3px rgba(0,0,0,0.5); white-space: nowrap; }',
       'body.key-map-mode .hx-map-badge { background: #d97706; }',
       '.hx-map-panel { position: fixed; left: 14px; bottom: 44px; z-index: 950; width: min(680px, calc(100vw - 28px)); max-height: min(380px, 52vh); display: flex; flex-direction: column; background: var(--panel, #191c22); color: var(--text, #e8ecf2); border: 1px solid var(--line, #2e3440); border-radius: 10px; box-shadow: 0 14px 36px rgba(0,0,0,0.55); font: 12px/1.35 system-ui, -apple-system, sans-serif; overflow: hidden; }',
+      'body.midi-map-mode #toast, body.key-map-mode #toast, body.midi-map-mode .toast, body.key-map-mode .toast { bottom: auto !important; top: 86px !important; z-index: 1000; }',
       '.hx-map-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; background: rgba(255,255,255,0.03); border-bottom: 1px solid var(--line, #2e3440); }',
       '.hx-map-panel-title { font-weight: 700; font-size: 12px; letter-spacing: 0.02em; }',
       '.hx-map-panel-status { font-size: 11px; color: var(--muted, #9aa4b2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
@@ -1824,6 +1977,26 @@
     foot.appendChild(leftGrp);
 
     const rightGrp = makeDomEl('div', { className: 'hx-map-foot-grp' });
+    rightGrp.appendChild(makeDomEl('button', {
+      className: 'hx-map-btn hx-map-scene-up',
+      attrs: { type: 'button', title: 'Map Scene Up navigation' },
+      on: {
+        click() {
+          const tgt = { targetKind: 'sceneNav', trackId: null, param: 'up', label: 'Scene Up', min: 0, max: 1 };
+          if (isMidi) armMidiLearn(tgt); else armKeyLearn(tgt);
+        },
+      },
+    }, 'Scene ▲'));
+    rightGrp.appendChild(makeDomEl('button', {
+      className: 'hx-map-btn hx-map-scene-down',
+      attrs: { type: 'button', title: 'Map Scene Down navigation' },
+      on: {
+        click() {
+          const tgt = { targetKind: 'sceneNav', trackId: null, param: 'down', label: 'Scene Down', min: 0, max: 1 };
+          if (isMidi) armMidiLearn(tgt); else armKeyLearn(tgt);
+        },
+      },
+    }, 'Scene ▼'));
     if (isMidi) {
       rightGrp.appendChild(makeDomEl('button', {
         className: 'hx-map-btn hx-map-push3',
@@ -2177,8 +2350,22 @@
 
   function dispatchKeyBinding(b) {
     if (!b) return false;
+    if (b.targetKind === 'clip') {
+      const slotIdx = b.paramKey != null ? Number(b.paramKey) : Number(b.param);
+      if (!isFinite(slotIdx)) return false;
+      if (HX.launch && typeof HX.launch.triggerSlotDown === 'function') {
+        HX.launch.triggerSlotDown(b.trackId, slotIdx, { source: 'key:' + b.key });
+      } else if (typeof HX.launch === 'function') {
+        HX.launch(b.trackId, slotIdx);
+      }
+      return true;
+    }
     if (b.targetKind === 'transport') {
       dispatchTransportAction(b.param);
+      return true;
+    }
+    if (b.targetKind === 'track' && b.param === 'stopClip') {
+      if (typeof HX.stopTrackClip === 'function') HX.stopTrackClip(b.trackId);
       return true;
     }
     if (b.targetKind === 'track' && (b.param === 'mute' || b.param === 'solo' || b.param === 'arm')) {
@@ -2196,6 +2383,11 @@
     if (b.targetKind === 'scene') {
       const idx = b.paramKey != null ? Number(b.paramKey) : Number(b.param);
       if (typeof HX.launchScene === 'function' && isFinite(idx)) HX.launchScene(idx);
+      else if (HX.launch && typeof HX.launch.onSceneLaunched === 'function' && isFinite(idx)) HX.launch.onSceneLaunched(idx);
+      return true;
+    }
+    if (b.targetKind === 'sceneNav') {
+      dispatchSceneNav(b.param);
       return true;
     }
     if (b.targetKind === 'action' && b.param === 'lowLatency') {
@@ -2298,9 +2490,28 @@
     return true;
   }
 
+  function handleKeyUp(e) {
+    if (!e || keyMapMode || midiMapMode) return false;
+    const norm = normalizeKeyName(e.key);
+    if (!norm) return false;
+    const binding = keyBindings.find((b) => b.key === norm);
+    if (!binding || binding.targetKind !== 'clip') return false;
+    const slotIdx = binding.paramKey != null ? Number(binding.paramKey) : Number(binding.param);
+    if (isFinite(slotIdx) && HX.launch && typeof HX.launch.triggerSlotUp === 'function') {
+      HX.launch.triggerSlotUp(binding.trackId, slotIdx, { source: 'key:' + binding.key });
+      return true;
+    }
+    return false;
+  }
+
   if (typeof document !== 'undefined' && document && typeof document.addEventListener === 'function') {
     document.addEventListener('click', handleDocumentClick, true);
     document.addEventListener('keydown', handleKeyDown, true);
+    document.addEventListener('keyup', handleKeyUp, true);
+  }
+  if (typeof HX.on === 'function') {
+    HX.on('cues-structure', () => { if (midiMapMode || keyMapMode) syncMappedBadges(); });
+    HX.on('view', () => { if (midiMapMode || keyMapMode) syncMappedBadges(); });
   }
 
   /* ── Ableton Push 3 Preset (Scenes 1–16 + DJ Mode Knobs + Transport) ──
@@ -2425,6 +2636,7 @@
     renderMappingPanel: () => renderMappingPanel('key'),
     syncMappedBadges,
     handleKeyDown,
+    handleKeyUp,
     handleDocumentClick,
     dispatchBinding: dispatchKeyBinding,
     _reloadFromStorage: reloadFromStorage,

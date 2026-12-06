@@ -51,14 +51,14 @@ class GlobalLaunchQuantizeTests(unittest.TestCase):
             console.log(JSON.stringify(r));
             """
         )
-        self.assertEqual(out["keys"], ["bar", "beat", "8bars", "sixteenth", "none", "beat", None])
+        self.assertEqual(out["keys"], ["bar", "beat", "8bars", "thirtysecond", "none", "beat", None])
         self.assertEqual(out["afterLabel"], "beat")
         self.assertEqual(out["tqAfterLabel"], "1/4")
         self.assertEqual(out["afterKey"], "8bars")
         self.assertEqual(out["tqAfterKey"], "8 Bars")
-        self.assertEqual(out["after32"], "sixteenth")
+        self.assertEqual(out["after32"], "thirtysecond")
         self.assertEqual(out["tqAfter32"], "1/32")
-        self.assertEqual(out["afterJunk"], "sixteenth")
+        self.assertEqual(out["afterJunk"], "thirtysecond")
 
     def test_settings_default_calls_the_real_setter(self):
         src = read("settings.js")
