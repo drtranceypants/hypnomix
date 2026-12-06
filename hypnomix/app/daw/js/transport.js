@@ -443,14 +443,28 @@
   requestAnimationFrame(frame);
 
   /* ── session clip launches, quantized to the next bar ── */
-  HX.launch = function (trackId, sceneIdx) {
+  HX.launch = function (trackId, sceneIdx, opts) {
     const sc = S.scenes[sceneIdx];
     const slot = sc && sc.slots[S.session.tracks.findIndex((t) => t.id === trackId)];
     if (!slot) { delete S.launched[trackId]; HX.emit('launch'); return; }
     const bar = barBeats();
-    if (!T.playing) { S.launched[trackId] = { scene: sceneIdx, clipId: slot.clipId, startBeat: T.stopBeat, len: slot.len }; HX.play(undefined, { fromSession: true }); }
-    else S.launched[trackId] = { scene: sceneIdx, clipId: slot.clipId, startBeat: Math.ceil(HX.pos() / bar + 0.0001) * bar, len: slot.len, queued: true };
-    HX.log('mock', 'clip launch ' + JSON.stringify({ track: HX.track(trackId).name, scene: sc.name }) + ' (no MCP tool for cues yet)');
+    const prev = S.launched[trackId];
+    const extra = {};
+    if (opts && typeof opts === 'object') {
+      if (typeof opts.velocity === 'number' && Number.isFinite(opts.velocity)) {
+        extra.velocity = Math.max(0, Math.min(1, opts.velocity));
+      }
+      if (opts.legato === true) {
+        extra.legato = true;
+        if (T.playing && prev && typeof prev.startBeat === 'number') {
+          const elapsed = Math.max(0, HX.pos() - prev.startBeat);
+          extra.phaseOffset = elapsed % Math.max(0.25, slot.len || 4);
+        }
+      }
+    }
+    if (!T.playing) { S.launched[trackId] = Object.assign({ scene: sceneIdx, clipId: slot.clipId, startBeat: T.stopBeat, len: slot.len }, extra); HX.play(undefined, { fromSession: true }); }
+    else S.launched[trackId] = Object.assign({ scene: sceneIdx, clipId: slot.clipId, startBeat: Math.ceil(HX.pos() / bar + 0.0001) * bar, len: slot.len, queued: true }, extra);
+    HX.log('mock', 'clip launch ' + JSON.stringify(Object.assign({ track: HX.track(trackId).name, scene: sc.name }, extra)) + ' (no MCP tool for cues yet)');
     HX.emit('launch');
   };
   HX.launchScene = function (i) {

@@ -1366,9 +1366,17 @@
     }
     return null;
   }
-  HX.launch = async function (trackId, n) {
+  HX.launch = async function (trackId, n, opts) {
+    const extra = {};
+    if (opts && typeof opts === 'object') {
+      if (typeof opts.velocity === 'number' && Number.isFinite(opts.velocity)) {
+        extra.velocity = Math.max(0, Math.min(1, opts.velocity));
+      }
+      if (opts.legato === true) extra.legato = true;
+    }
+    const hasExtra = Object.keys(extra).length > 0;
     if (!C.available()) {
-      const r = mock.launch(trackId, n);
+      const r = mock.launch(trackId, n, hasExtra ? extra : undefined);
       const L = S.launched && S.launched[trackId];
       if (L) {
         C.overridden.add(String(trackId));
@@ -1402,7 +1410,8 @@
         playRes = await ensureRolling();
         if (fromStopped && HX.T && HX.T.rec && !C.hasEngineArrRec()) reconcileFromStoppedLaunch([trackId], playRes, true);
       }
-      const r = await call('cue_launch', { track_id: trackId, slot: n }, 'Launch');
+      const launchArgs = hasExtra ? Object.assign({ track_id: trackId, slot: n }, extra) : { track_id: trackId, slot: n };
+      const r = await call('cue_launch', launchArgs, 'Launch');
       if (!loopOnFromStopped) {
         playRes = await ensureRolling();
         if (fromStopped && HX.T && HX.T.rec && !C.hasEngineArrRec()) reconcileFromStoppedLaunch([trackId], playRes, false);

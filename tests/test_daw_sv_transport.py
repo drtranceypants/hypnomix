@@ -3600,6 +3600,103 @@ const runningSnap = () => ({
         self.assertEqual(r["stopQuantCall"], ["cue_stop", {"track_id": "23271"}])
         self.assertEqual(r["stoppingAtAfterQuant"], 96000)
 
+    def test_r4_4_launch_forwards_velocity_and_legato_opts_to_engine_and_demo(self):
+        script = r"""
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const ROOT = %s;
+
+function makeEnv(connected) {
+  const mcpCalls = [];
+  const evs = {};
+  let nowMs = 1000;
+  const HX = {
+    $: () => null, $$: () => [],
+    on: (e, fn) => ((evs[e] = evs[e] || []).push(fn)),
+    emit: (e, d) => (evs[e] || []).forEach((fn) => fn(d)),
+    clamp: (v, a, b) => Math.max(a, Math.min(b, v)),
+    log: () => {}, toast: () => {}, info: () => {},
+    exportBusy: () => false, exportRefused: () => false,
+    enginePid: 6262, engineSessionPath: '/tmp/R44Song',
+    liveEngine: { kick: () => {}, rec: async () => {}, loop: async () => ({}) },
+    mcp: {
+      connected,
+      tools: connected ? ['cue_list', 'cue_launch', 'cue_stop', 'transport_play', 'transport_stop'] : [],
+      has: (n) => connected && ['cue_list', 'cue_launch', 'cue_stop', 'transport_play', 'transport_stop'].includes(n),
+      call: async (fn, args) => { mcpCalls.push([fn, args]); return { ok: true }; },
+      play: async () => ({ sample: 0, rolling: true }),
+      stop: async () => ({ sample: 0, rolling: false }),
+      locate: async () => ({}),
+    },
+  };
+  const ctx = {
+    window: null, HX,
+    addEventListener: () => {},
+    performance: { now: () => nowMs },
+    setNow: (v) => { nowMs = v; },
+    requestAnimationFrame: () => 1,
+    setTimeout: () => 1, clearTimeout: () => {},
+    setInterval: () => 1, clearInterval: () => {},
+    console, JSON, Math, Number, String, Array, Object, Boolean, Promise, Set, Map, RegExp, Date, Error, isFinite, parseFloat, parseInt,
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  const load = (rel) => vm.runInContext(fs.readFileSync(path.join(ROOT, rel), 'utf8'), ctx, { filename: rel });
+  load('js/store.js');
+  HX.S.ui.view = 'session';
+  HX.S.session = {
+    name: 'R44Song', path: '/tmp/R44Song', tempo: 120, meter: [4, 4], sig: [4, 4], sampleRate: 48000, lengthBeats: 64,
+    loop: { on: false, start: 0, end: 16 },
+    tracks: [{ id: '23271', name: 'Guitar', kind: 'audio', real: true, clips: [], sends: [], devices: [], meter: { l: -120, r: -120, pk: -120 } }],
+    returns: [],
+    master: { id: 'M', name: 'Master', isMaster: true, faderDb: 0, sends: [], devices: [], clips: [], meter: { l: -120, r: -120, pk: -120 } },
+  };
+  HX.S.scenes = [
+    { name: 'Scene 1', slots: [{ clipId: 'c0', len: 4 }] },
+    { name: 'Scene 2', slots: [{ clipId: 'c1', len: 4 }] },
+  ];
+  load('js/transport.js');
+  load('js/cues.js');
+  return { ctx, HX, mcpCalls };
+}
+
+(async () => {
+  /* 1) Engine mode: velocity & legato forwarded to cue_launch (velocity clamped 0..1; no spurious keys when omitted) */
+  const eng = makeEnv(true);
+  eng.HX.cues.apply({
+    sample: 0, sampleRate: 48000, rolling: false, scenes: 8,
+    tracks: [{ trackId: '23271', name: 'Guitar', dataType: 'audio', playingSlot: -1, slots: [
+      { slot: 0, name: 'Gtr 1', state: 'stopped', quantize: 'bar', lengthSeconds: 4.0, beats: 8 },
+    ] }],
+  });
+  await eng.HX.launch('23271', 0, { velocity: 0.75, legato: true });
+  const engCallBoth = eng.mcpCalls.filter((c) => c[0] === 'cue_launch').pop();
+  await eng.HX.launch('23271', 0, { velocity: 1.5 });
+  const engCallClamped = eng.mcpCalls.filter((c) => c[0] === 'cue_launch').pop();
+  await eng.HX.launch('23271', 0);
+  const engCallPlain = eng.mcpCalls.filter((c) => c[0] === 'cue_launch').pop();
+
+  /* 2) Demo mode: velocity & legato forwarded to mock.launch and preserved on S.launched[trackId] */
+  const demo = makeEnv(false);
+  await demo.HX.launch('23271', 0, { velocity: 0.6 });
+  const demoFirst = Object.assign({}, demo.HX.S.launched['23271']);
+  demo.ctx.setNow(1750); /* +1.5 beats at 120 BPM */
+  await demo.HX.launch('23271', 1, { velocity: 0.8, legato: true });
+  const demoLegato = Object.assign({}, demo.HX.S.launched['23271']);
+
+  console.log(JSON.stringify({ engCallBoth, engCallClamped, engCallPlain, demoFirst, demoLegato }));
+})();
+""" % json.dumps(str(ROOT))
+        r = _run_node(script)
+        self.assertEqual(r["engCallBoth"], ["cue_launch", {"track_id": "23271", "slot": 0, "velocity": 0.75, "legato": True}])
+        self.assertEqual(r["engCallClamped"], ["cue_launch", {"track_id": "23271", "slot": 0, "velocity": 1}])
+        self.assertEqual(r["engCallPlain"], ["cue_launch", {"track_id": "23271", "slot": 0}])
+        self.assertEqual(r["demoFirst"]["velocity"], 0.6)
+        self.assertEqual(r["demoLegato"]["velocity"], 0.8)
+        self.assertTrue(r["demoLegato"]["legato"])
+        self.assertAlmostEqual(r["demoLegato"]["phaseOffset"], 1.5, places=3)
+
 
 if __name__ == "__main__":
     unittest.main()
