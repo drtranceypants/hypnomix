@@ -491,6 +491,48 @@ class TestSessionTransport(unittest.TestCase):
         self.assertEqual(r["captures"], [{"track_id": "t2", "slot": 0, "at_sample": 192000}])
         self.assertEqual(r["resizes"], [{"regionId": "r1", "startSample": 192000, "endSample": 384000}])
 
+    def test_session_to_arrangement_midi_capture_never_loops_backwards_on_stale_start_sample(self):
+        script = (HARNESS % json.dumps(str(ROOT))) + r"""
+(async () => {
+  let nextReg = 1;
+  HX.refreshRegions = async () => {};
+  ctx._onMcp = (name, args) => {
+    if (name === 'cue_capture_to_arrangement') {
+      /* Simulate Ardour MIDI region reporting an earlier startSample than at_sample */
+      return { trackId: args.track_id, slot: args.slot, regionId: 'm' + (nextReg++), startSample: 1738302, lengthSamples: 866603 };
+    }
+    return {};
+  };
+  HX.cues.apply({
+    sample: 23311698, sampleRate: 48000, rolling: false, scenes: 8,
+    tracks: [{ trackId: 't1', name: 'Drums', dataType: 'midi', playingSlot: -1, slots: [
+      { slot: 0, name: 'Drums 1', state: 'stopped', quantize: 'bar', beats: 32, followAction: 'again' },
+    ] }],
+  });
+  HX.locate(72);
+  HX.toggleRec();
+  await HX.launch('t1', 0);
+  nowMs = 1250;
+  HX.cues.apply({
+    sample: 1740000, sampleRate: 48000, rolling: true, scenes: 8,
+    tracks: [{ trackId: 't1', name: 'Drums', dataType: 'midi', playingSlot: 0, slots: [
+      { slot: 0, name: 'Drums 1', state: 'running', quantize: 'bar', beats: 32, positionFraction: 0.01, followAction: 'again' },
+    ] }],
+  });
+  nowMs = 3000; /* 4 beats played (< 32 beats) */
+  const res = await HX.stop();
+  const captures = calls.filter((c) => c[0] === 'cue_capture_to_arrangement').map((c) => c[1]);
+  const resizes = calls.filter((c) => c[0] === 'region_resize_samples').map((c) => c[1]);
+  console.log(JSON.stringify({ written: res.written, captures, resizes }));
+})();
+"""
+        r = _run_node(script)
+        self.assertEqual(r["written"], 1)
+        self.assertEqual(len(r["captures"]), 1)
+        self.assertEqual(r["captures"][0]["at_sample"], 1728000)
+        self.assertEqual(len(r["resizes"]), 1)
+        self.assertEqual(r["resizes"][0]["startSample"], 1728000)
+
 
 if __name__ == "__main__":
     unittest.main()

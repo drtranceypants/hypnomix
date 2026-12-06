@@ -344,14 +344,14 @@
           if (!res || !res.regionId) break;
           written++;
           writtenTracks.add(seg.trackId);
-          const gotStart = typeof res.startSample === 'number' ? res.startSample : Math.round(pos);
-          const gotLen = typeof res.lengthSamples === 'number' ? res.lengthSamples : seg.clipLenSamples;
-          const gotEnd = gotStart + gotLen;
-          if (canResize && gotLen > 0 && gotEnd > targetEnd + tol && targetEnd > gotStart) {
+          const reqStart = Math.round(pos);
+          const gotLen = typeof res.lengthSamples === 'number' && res.lengthSamples > 0 ? res.lengthSamples : seg.clipLenSamples;
+          const gotEnd = reqStart + gotLen;
+          if (canResize && gotLen > 0 && gotEnd > targetEnd + tol && targetEnd > reqStart) {
             try {
               await HX.mcp.call('region_resize_samples', {
                 regionId: res.regionId,
-                startSample: gotStart,
+                startSample: reqStart,
                 endSample: Math.round(targetEnd),
               });
             } catch (_) {}
@@ -360,7 +360,9 @@
           }
           maxEndBeat = Math.max(maxEndBeat, sampleToBeat(gotEnd));
           if (!gotLen || gotLen <= 0 || !seg.looping) break;
-          pos = gotEnd;
+          const nextPos = reqStart + gotLen;
+          if (nextPos <= pos) break;
+          pos = nextPos;
         }
       }
       const tids = Array.from(writtenTracks);
