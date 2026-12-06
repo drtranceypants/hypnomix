@@ -3408,6 +3408,93 @@ load('js/transport.js');
         self.assertTrue(r["playingWhenPrefOn"])
         self.assertEqual(r["playCallsWhenPrefOn"], 1)
 
+    def test_back_to_arrangement_emits_event_in_engine_demo_and_multitab_sync(self):
+        script = r"""
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const ROOT = %s;
+
+const sharedLocal = new Map();
+const sharedLS = {
+  getItem: (k) => (sharedLocal.has(k) ? sharedLocal.get(k) : null),
+  setItem: (k, v) => sharedLocal.set(k, String(v)),
+  removeItem: (k) => sharedLocal.delete(k),
+};
+const channels = new Map();
+class MockBC {
+  constructor(name) { this.name = name; this.onmessage = null; if (!channels.has(name)) channels.set(name, new Set()); channels.get(name).add(this); }
+  postMessage(data) { const c = JSON.parse(JSON.stringify(data)); for (const ch of (channels.get(this.name) || [])) if (ch !== this && ch.onmessage) ch.onmessage({ data: c }); }
+  close() { const s = channels.get(this.name); if (s) s.delete(this); }
+}
+
+function makeTab(connected) {
+  const evs = {};
+  const btaEvents = [];
+  const HX = {
+    $: () => null, $$: () => [],
+    on: (e, fn) => ((evs[e] = evs[e] || []).push(fn)),
+    emit: (e, d) => (evs[e] || []).forEach((fn) => fn(d)),
+    clamp: (v, a, b) => Math.max(a, Math.min(b, v)),
+    log: () => {}, toast: () => {}, info: () => {},
+    exportBusy: () => false, exportRefused: () => false,
+    enginePid: 5151, engineSessionPath: '/tmp/BtaEvSong',
+    liveEngine: { kick: () => {}, rec: async () => {}, loop: async () => ({}) },
+    mcp: {
+      connected,
+      tools: connected ? ['cue_list', 'cue_launch', 'cue_stop'] : [],
+      has: (n) => connected && ['cue_list', 'cue_launch', 'cue_stop'].includes(n),
+      call: async () => ({ ok: true }),
+      play: async () => ({}),
+      stop: async () => ({}),
+      locate: async () => ({}),
+    },
+  };
+  const ctx = {
+    window: null, HX, localStorage: sharedLS, BroadcastChannel: MockBC,
+    addEventListener: () => {},
+    performance: { now: () => 1000 },
+    requestAnimationFrame: () => 1,
+    setTimeout: () => 1, clearTimeout: () => {},
+    setInterval: () => 1, clearInterval: () => {},
+    console, JSON, Math, Number, String, Array, Object, Boolean, Promise, Set, Map, RegExp, Date, Error, isFinite, parseFloat, parseInt,
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  const load = (rel) => vm.runInContext(fs.readFileSync(path.join(ROOT, rel), 'utf8'), ctx, { filename: rel });
+  load('js/store.js');
+  HX.S.session = { name: 'BtaEvSong', path: '/tmp/BtaEvSong', tempo: 120, meter: [4, 4], sig: [4, 4], sampleRate: 48000, lengthBeats: 64, loop: { on: false, start: 0, end: 16 }, tracks: [], returns: [], master: { id: 'M', isMaster: true, faderDb: 0, sends: [], devices: [], clips: [], meter: { l: -120, r: -120, pk: -120 } } };
+  load('js/transport.js');
+  load('js/cues.js');
+  HX.on('back-to-arrangement', (payload) => btaEvents.push(payload));
+  return { HX, btaEvents };
+}
+
+(async () => {
+  /* 1) Engine mode + multi-tab sync */
+  const t1 = makeTab(true);
+  const t2 = makeTab(true);
+  t1.HX.T.playing = true;
+  await t1.HX.backToArrangement();
+
+  /* 2) Demo mode */
+  const demo = makeTab(false);
+  demo.HX.T.playing = true;
+  await demo.HX.backToArrangement();
+
+  console.log(JSON.stringify({ t1: t1.btaEvents, t2: t2.btaEvents, demo: demo.btaEvents }));
+})();
+""" % json.dumps(str(ROOT))
+        r = _run_node(script)
+        self.assertEqual(len(r["t1"]), 1)
+        self.assertTrue(r["t1"][0]["rolling"])
+        self.assertFalse(r["t1"][0]["demo"])
+        self.assertEqual(len(r["t2"]), 1)
+        self.assertTrue(r["t2"][0]["fromSync"])
+        self.assertEqual(len(r["demo"]), 1)
+        self.assertTrue(r["demo"][0]["rolling"])
+        self.assertTrue(r["demo"][0]["demo"])
+
 
 if __name__ == "__main__":
     unittest.main()

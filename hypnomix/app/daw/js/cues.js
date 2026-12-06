@@ -125,6 +125,9 @@
       btaSeq = ++cmdSeq;
       C.overridden.clear();
       clearLocalActiveSlots();
+      C.syncBackToArr();
+      HX.emit('back-to-arrangement', { rolling: !!(HX.T && HX.T.playing), demo: !C.available(), fromSync: true });
+      return;
     } else if (Array.isArray(msg.ids)) {
       C.overridden.clear();
       for (const id of msg.ids) C.overridden.add(String(id));
@@ -1549,7 +1552,9 @@
     C._engineDiffers = false;
     clearLocalActiveSlots();
     saveOverridden('clear');
-    if (!C.available()) {
+    const isDemo = !C.available();
+    HX.emit('back-to-arrangement', { rolling: !!(HX.T && HX.T.playing), demo: isDemo });
+    if (isDemo) {
       Object.keys(S.launched || {}).forEach((tid) => { delete S.launched[tid]; });
       C.syncBackToArr();
       HX.emit('launch');
@@ -1570,7 +1575,7 @@
     C.overridden.clear();
     C._engineDiffers = false;
     clearLocalActiveSlots();
-    saveOverridden('clear');
+    saveOverridden();
     C.syncBackToArr();
     HX.emit('cues');
     if (hadRec) await C.flushArrangementRec();
