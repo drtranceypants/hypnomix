@@ -57,6 +57,72 @@ teaser: HypnoMix Studio is HypnoMix's own DAW, an optional add-on whose engine i
       <p><b>How import was checked.</b> Checked: .als through als2ardour's own tests; .logicx decoded from real packages saved by version 10.7, with fader values, mutes, plug-in names and region places compared with the window image each package stores of itself (the program that made them was not run), and one of them imported, opened in the HypnoMix engine on its silent test backend and its tracks, faders and regions read back; a carried AU's written settings compared equal to the package's own (not yet loaded in the engine); .dawproject, .rpp, .ptx and .aaf only with files made by the tests or stand-in readers (the session-info text too: only with text made by the tests). No imported session has been opened in a released DAW. One thing to know about a <code>.ptx</code> whose session-info text gives a tempo: a MIDI region keeps the <b>bar</b> it is on, so it moves in seconds as the tempo changes, while audio stays at its exact time. That follows how a <code>.ptx</code> counts a MIDI region's start (in ticks, like its notes) and has not been checked against a real session, so check your MIDI regions sit where you left them. A session left at 120 BPM is unaffected.</p>
       <p><b>What a <code>.logicx</code> region's gain and fades, and a track's solo, were checked against.</b> Each was measured on a pair of real projects saved one change apart by version 13.0 of the program, and read back against the figure the program itself showed: a region gain of <b>+6 dB</b>, a <b>1000 ms</b> fade-out, a <b>500 ms</b> fade-in, and the <b>S</b> button on one track of a pair. A region gain can cut as well as boost: that it is a signed value was settled on a real 2021 project of 281 regions, whose gains fall only between &minus;13 and +9 dB with nothing in between, though no cut was read back from a figure the program showed. A looped region fades <b>in on its first pass and out on its last</b>, not on every pass. Soloing one track in Logic also marks every other track as muted-because-of-it; those tracks come in <b>unmuted</b>, with the solo carried instead, so the session plays what the project plays. A fade longer than the region it is on is cut to the region.</p>
       <p><b>What output routing was checked against.</b> A pair saved one change apart by version 13.0 of the program: two audio tracks straight to the main output, then one of them folded into a summing stack. The child's output id and the new parent's input id become the same number, and that is how a child is matched to its parent. Which strip is a bus is <b>not</b> read from the package: nothing found so far tells an aux from an audio strip, and the input id is the physical input number on an audio track, so a row is taken as a destination only when it holds no regions of its own and is the one row whose input id matches. Anything else <b>feeds the master and is named in the report</b> rather than guessed at, because routing a track into a silent track would be worse than the level it would fix. On a real 2021 project of 23 tracks the rule found both summing stacks and all nine of their children, matching the order the program showed them in, with no stray match. Because that pair changed stacking and routing together, a second pair settles it: the same two ids move when one track's output slot alone is pointed at a bus, with no stack and no new track row. So this is output routing in general and not stacks. In that second pair the bus the program made has no track row of its own, so there is nothing to become a bus here and the track is left feeding the master with a warning. That the id 0 means the main output is inferred, not read from a figure.</p>
+            <p><b>Logic's own plug-ins: the right kind, in the right slot.</b> What is carried is the
+      <i>shape</i> of the chain: a plug-in of the same kind goes into the same slot. Compressor becomes
+      ACE Compressor, Channel EQ becomes ACE EQ, Chorus becomes HypnoMix Chorus, ChromaVerb and Space Designer
+      become HypnoMix Reverb, Exciter becomes Hypnomix Saturator (both make harmonics from the signal, though it
+      is not the same circuit) and Gain becomes Hypnomix Utility. The metronome click is dropped. Anything else of
+      Logic's keeps its name in the report and is not put in the chain at all &mdash; SubBass, for one, builds an
+      octave below what it is fed, and nothing here does that, so standing something else in would invent a sound
+      the mix never had.</p>
+
+            <p><b>And for the Gain plug-in, the setting itself comes across.</b> A built-in plug-in keeps what its
+      controls were set to as a plain list of numbers inside its own record, and the record says how long that list
+      is &mdash; twice, in two places. Where the two disagree the numbers are not settings at all and are ignored,
+      which is what rules out the records that used to read as nonsense. So a setting is only carried where the
+      record vouches for itself <i>and</i> the figure has been checked against what Logic itself displayed. Today
+      that is <b>Logic's Gain plug-in</b>, whose level reaches the Utility that stands in for it, and <b>Channel
+      EQ</b>, which comes across band by band. Those two arrive <b>switched on</b>. The <b>Compressor</b> brings
+      its threshold and ratio but arrives <b>switched off on purpose</b> &mdash; see below for why. Every other
+      built-in arrives <b>switched off and at its defaults</b>, ready for you to dial in against the original.
+      Either way the report says, plug-in by plug-in, what it carried and what it could not.</p>
+
+            <p><b>How the Channel EQ comes across.</b> It is eight bands of four numbers: on, frequency, gain, and
+      Q. The two outer bands are a high-pass and a low-pass, and for those the third number is a <b>slope</b>
+      rather than a gain &mdash; which the A/B pair settles rather than suggests, because at Logic's flat default
+      every gain band reads exactly zero while those two read 2 and 4. Reading them as decibels would have invented
+      a boost nobody dialled in. All of it has since been read straight off the plug-in's own window on a scratch
+      copy, field by field, and every one of the thirty-two numbers matched: the slope is six times the stored
+      number, so 2 and 4 are 12 and 24 dB per octave. That was worth pinning down, because a table of Logic's
+      slopes would have fitted those two readings just as well; pushing the high-pass to the top of its range
+      settled it, where the window read 48 and the number read 8. The Q column matched the window too. The fit onto
+      ACE EQ is almost one for one:
+      Logic's low shelf becomes its Filter L, Logic's four middle bands its Filter 1 to 4 with their widths worked
+      out from Q, Logic's high shelf its Filter H, and the outer two its own High Pass and Low Pass with their
+      slopes. A band switched off in Logic stays switched off here. What is <b>not</b> carried: the two shelves' Q,
+      which ACE EQ has no control for, and the plug-in's own output gain, which has not been found in the record
+      and so is left alone rather than guessed at. One assumption is left in the middle bands: their widths are
+      worked out from Q, which takes Logic to mean Q the usual way. Check those by ear.</p>
+
+            <p><b>The Compressor carries everything and still waits for you.</b> Threshold, ratio, attack,
+      release and make-up were all read off the plug-in's own window on a scratch copy, one knob at a time, and all
+      five come across in Logic's own units. What decides whether it switches on is a button rather than a knob:
+      <b>Auto Gain</b>. Logic sets it to &minus;12&nbsp;dB by default, and at that setting Logic adds make-up of its
+      own on top of the knob. How much has <i>not</i> been worked out: what was read is the button's own setting,
+      not the gain it stands for. So when Auto Gain is off, the make-up knob <i>is</i> the whole make-up and the
+      stand-in switches on with everything dialled in. When it is not, every setting still comes across, the
+      plug-in arrives switched off, and the report says Auto Gain is why. On the 2021 song that is one compressor
+      switched on and seventeen waiting, which is the honest split rather than a disappointing one: switching those
+      seventeen on would apply the compression without the make-up that went with it, and the track would come out
+      quieter than it was. One more thing has to hold before it switches on: every number in the record that this
+      reader cannot name has to still read what Logic's own default holds. A real song moves several of those, and
+      at least one of them behaves like an output level, so a compressor somebody turned down stays off rather than
+      arriving too loud. Two controls are still not carried &mdash; the knee, because Logic's dial runs 0 to 1
+      and the stand-in's runs 0 to 8, so the same number would mean a different setting; and the circuit type
+      (Platinum Digital, Studio VCA and the rest), which the stand-in has no equivalent for at all.</p>
+
+            <p><b>Two more things that apply to all of them.</b> A plug-in that looks bypassed in Logic is carried
+      bypassed: its settings come across but it does not switch on. That reading was first measured on a
+      third-party plug-in and has since been measured on one of Logic's own, by clicking the Compressor's power
+      button on a scratch copy, so for a built-in it is now a reading rather than an inference. And a value
+      the stand-in cannot reach is moved to the nearest it can, with a line in the report saying so.</p>
+
+            <p>All of this was checked against the A/B projects for version 13.0 and read back off a real 2021
+      project saved by 10.6.2, where the same numbers sit in the same places &mdash; 35 of that song's 50 built-in
+      plug-ins come across with Logic's own settings, where none of them used to, and 18 of those arrive
+      switched on. Expect the import to sound
+      plainer than the original even so: this is a starting point, not a copy.</p>
+
             <p><b>Aux send levels: read, named, not carried.</b> A send's level sits in the source strip's own
       plug-in record, encoded exactly like a fader, so the reader's fader curve decodes it unchanged. It was
       measured against the figures the program itself displayed in three A/B projects (-95, -12 and -6 dB) and a

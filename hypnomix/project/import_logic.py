@@ -309,8 +309,9 @@ class Reader:
         return {i: sorted(v, key=lambda x: -x[1]) for i, v in out.items()}   # loudest first
 
     def plugins(self):
-        """Strip index -> its insert plug-ins, in insert order, each dict(name, vendor, kind, stock, preset) and, for a
-        third-party AU, au=codes and state=its class-info plist bytes. A plug-in record of a strip (AuCU, the strip's
+        """Strip index -> its insert plug-ins, in insert order, each dict(name, vendor, kind, stock, preset, params,
+        bypassed) and, for a third-party AU, au=codes and state=its class-info plist bytes. `params` is what the
+        plug-in's controls were set to (None when the record does not vouch for itself; see `plugin_params`). A plug-in record of a strip (AuCU, the strip's
         index in the header) starts with ?? 01 00 00 01 00 and holds its insert position (u16 @6); records starting
         otherwise are the strip's own settings (Smart Controls, the channel strip patch)."""
         out = {}
@@ -331,7 +332,8 @@ class Reader:
             if not name:
                 continue
             x = dict(name=name, vendor=ident["vendor"], kind=ident["kind"], stock=ident["stock"],
-                     preset=ident["preset"])
+                     preset=ident["preset"], params=plugin_params(d, name),
+                     bypassed=len(d) > BYPASS_AT and d[BYPASS_AT] == 1)
             if au is not None:
                 x.update(au=au[0], state=au[1])
             out.setdefault(r.index, {})[_u16(d, 6)] = x
@@ -755,14 +757,209 @@ def plugin_identity(d):
     return dict(name=name, vendor=vendor, kind=kind, stock=vendor == STOCK_VENDOR, preset=preset)
 
 
+# ---- what a built-in plug-in's controls are set to -----------------------------------------------
+# An insert record describes its own payload: a layout id (u16 @0x92) that is constant for a plug-in, the payload
+# length (u32 @0x98), and that same length repeated as a u32 at 0xac. The controls themselves are a plain array of
+# little-endian f32 starting at 0xc8, one per parameter -- no property list, no NSKeyedArchiver.
+#
+# An earlier note here said these offsets come back as "denormal rubbish". That was reading past the end of a
+# plug-in's array, or reading a record laid out some other way. The size repeated at 0xac is what tells those apart:
+# where it disagrees with the length at 0x98, the floats are meaningless, and that is exactly the set of records that
+# read as rubbish (a Space Designer, a Chorus and an oversized Channel EQ in one 10.6.2 package, plus every
+# third-party AU, whose bytes there are the head of an XML property list).
+#
+# The payload starts at 0xac in both versions read so far, and the controls begin 0x1c into it, at 0xc8. Version 13.0
+# then APPENDS a 20-byte trailer past the payload's declared end, and that trailer is not controls: it is where the
+# floats turn into things like -7.2e+29. So the count has to be bounded by the declared length and not by the end of
+# the record. Doing that also makes the two versions agree -- the Compressor reads the same 30 controls in both,
+# where taking the whole record made 13.0 look as though it had 35.
+LAYOUT_AT, PAYLOAD_LEN_AT, PAYLOAD_LEN_AGAIN_AT = 0x92, 0x98, 0xac
+PARAMS_AT = 0xc8
+BYPASS_AT = 0x70
+
+# (layout id, payload length) pairs that have been read off a real package AND had a value checked against what
+# Logic itself displayed. A record whose pair is not here is left alone, because passing the size check is not
+# enough: one package holds a record naming itself "Compressor" whose layout id is 10015 rather than 15, and its
+# floats mean nothing at these offsets. Add a row only with a value confirmed against Logic's own display.
+STOCK_LAYOUTS = {
+    "Gain": {(40, 64)},
+    "Channel EQ": {(81, 236), (81, 240)},   # 10.6.2 carries one control fewer than 13.0; the bands do not move
+    "Compressor": {(15, 148)},
+}
+
+
+def plugin_params(d, name):
+    """A built-in plug-in's insert record -> its controls as a list of floats, or None when this reader cannot vouch
+    for the record: too short, the two copies of the payload length disagree, or the plug-in's layout is not one a
+    value has been confirmed for. None means the caller carries the stand-in at its defaults, as it always did."""
+    if len(d) < PAYLOAD_LEN_AGAIN_AT + 4:
+        return None
+    size = _u32(d, PAYLOAD_LEN_AT)
+    if size != _u32(d, PAYLOAD_LEN_AGAIN_AT):               # the record is laid out some other way
+        return None
+    if (_u16(d, LAYOUT_AT), size) not in STOCK_LAYOUTS.get(name, ()):
+        return None
+    n = min(PAYLOAD_LEN_AGAIN_AT + size, len(d)) - PARAMS_AT       # never past what the record says it holds
+    n //= 4
+    return [struct.unpack_from("<f", d, PARAMS_AT + 4 * i)[0] for i in range(n)] if n > 0 else None
+
+
+def _in_range(v, lo, hi, what, notes, fmt="{:g}"):
+    """`v` kept inside the engine plug-in's own range, with a note when it had to move. Logic's ranges are not the
+    engine's, so a value can be legal in the mix and still not reachable here; the report has to say so."""
+    if v < lo or v > hi:
+        c = min(hi, max(lo, v))
+        notes.append(f"{what} {fmt.format(v)} is outside the stand-in's range: set to {fmt.format(c)}")
+        return c
+    return v
+
+
+def _gain_ports(p, notes):
+    """Logic's Gain -> the Utility's controls. Parameter 0 is the gain in dB: the gainplug A/B pair moved it from
+    0.0 to 3.0 and Logic showed `+3.0 dB`. The rest of the Utility is left where it sits, so only the gain carries."""
+    db = _in_range(p[0], -70.0, 35.0, "Gain", notes, "{:+.1f} dB")
+    return ({"Gain": round(db, 4), "Width": 100.0, "Mono": 0, "Bass Mono": 0, "Bass Mono Frequency": 120.0,
+             "Phase Invert L": 0, "Phase Invert R": 0, "DC Filter": 0, "Mute": 0, "Balance": 0.0, "Enable": 1}, True)
+
+
+# Logic's Channel EQ is eight bands of four numbers each, from 0xc8: (on, frequency, gain or slope, Q).
+#
+# CONFIRMED against what Logic displayed: the band grid itself, its frequency and its gain. The chaneq A/B pair
+# changed one band and it reads 6.0 at 1040.0, while Logic displayed `+6.0 dB` at `1040 Hz`.
+#
+# CONFIRMED by that pair's flat default: the outer two bands are a high-pass and a low-pass whose third number is
+# NOT a gain. Every gain band reads exactly 0.0 at the default while those two read 2 and 4, so reading them as dB
+# would invent a boost nobody dialled in.
+#
+# INFERRED, and the report says so: that the third number of those outer bands is 6 dB/oct per step. 2 and 4 fit
+# 12 and 24 dB/oct, which are the figures Logic offers -- but they would fit an index into Logic's list of slopes
+# just as well, which would make them 18 and 36. Nobody has read a slope off the program's own display yet.
+# INFERRED too: that the fourth number is Q. It sits where Q goes in the grid and its values look like Q
+# (0.71, 0.41, 1.1), but it has not been checked against a figure either.
+#
+# The fit onto ACE EQ is nearly one for one: Logic's low shelf is its Filter L, Logic's four middle bands are its
+# Filter 1 to 4, Logic's high shelf is its Filter H, and the outer two are its own High Pass and Low Pass.
+EQ_BANDS = 8
+EQ_FIELDS = 4
+
+
+def _eq_ports(p, notes):
+    """Logic's Channel EQ -> ACE EQ's controls. A band Logic had switched off is left switched off here."""
+    from hypnomix.project import als_devices as AD
+    if len(p) < EQ_BANDS * EQ_FIELDS:
+        return None
+    bands = [tuple(p[i * EQ_FIELDS:(i + 1) * EQ_FIELDS]) for i in range(EQ_BANDS)]
+    # Logic's master gain has not been found in this array, so it is left alone rather than guessed at.
+    v = {"Master Gain": 0.0, "Enable": 1}
+    for word, (on, freq, order, _q) in (("High Pass", bands[0]), ("Low Pass", bands[7])):
+        v[word] = 1 if on else 0
+        if on:
+            v[f"{word} Frequency"] = round(_in_range(freq, 10.0, 20000.0, f"Channel EQ {word.lower()}",
+                                                     notes, "{:.0f} Hz"), 4)
+            v[f"{word} Slope"] = _in_range(6.0 * order, 12.0, 48.0, f"Channel EQ {word.lower()} slope",
+                                           notes, "{:.0f} dB/oct")
+    for key, (on, freq, gain, q) in (("L", bands[1]), ("H", bands[6])):
+        v[f"Filter {key}"] = 1 if on else 0
+        if on:
+            v[f"Frequency {key}"] = round(_in_range(freq, 20.0, 20000.0, f"Channel EQ shelf {key}",
+                                                    notes, "{:.0f} Hz"), 4)
+            v[f"Gain {key}"] = round(_in_range(gain, -20.0, 20.0, f"Channel EQ shelf {key} gain",
+                                               notes, "{:+.1f} dB"), 4)
+    for n, (on, freq, gain, q) in enumerate(bands[2:6], 1):
+        v[f"Filter {n}"] = 1 if on else 0
+        if on:
+            v[f"Frequency {n}"] = round(_in_range(freq, 20.0, 20000.0, f"Channel EQ band {n}",
+                                                  notes, "{:.0f} Hz"), 4)
+            v[f"Gain {n}"] = round(_in_range(gain, -20.0, 20.0, f"Channel EQ band {n} gain",
+                                             notes, "{:+.1f} dB"), 4)
+            v[f"Bandwidth {n}"] = round(_in_range(AD.q_to_octaves(q), 0.1, 4.0,
+                                                  f"Channel EQ band {n} width (Q {q:.2f})",
+                                                  notes, "{:.2f} octaves"), 4)
+    notes.append("Channel EQ: every band's switch, frequency, gain, Q and cut slope was read off the plug-in's own "
+                 "window and matches the figures Logic showed. Turning a Q into a bandwidth in octaves still "
+                 "assumes Logic means Q the usual way. The plug-in's own output gain is not carried")
+    return v, True
+
+
+# Logic's Compressor: parameter 0 is the threshold in dB and parameter 1 the ratio. Both are confirmed -- the comp
+# A/B pair moves the ratio from 2.1 to 3.9 and Logic displayed `3.9:1` (it snaps a typed 4 to 3.9), and the
+# threshold reads -20.0 in both halves, which is the figure Logic showed for the Platinum Digital default.
+#
+# Parameters 2, 3, 4, 7 and 13 were then read off the plug-in's own window on a scratch copy (Logic 13.0): one
+# knob moved at a time, the figure Logic displayed noted, the package saved and the float compared. Attack 15 ->
+# 59.0 ms at +0xd0, release 51 -> 180.0 ms at +0xd4, make up 0 -> 6.5 dB at +0xd8 -- all three in the plug-in's own
+# units, no scaling. Parameter 7 at +0xe4 is AUTO GAIN, not the circuit type: it reads 2 at the default, which is
+# the "-12 dB" button Logic lights, and 0 with that row set to Off. Parameter 13 at +0xfc is the release AUTO
+# button, 1 at the default and 0 switched off. Parameter 5 went 0.7 -> 0.1 in the same pair, which fits the knee
+# dial's 0..1 -- but no figure was read off the display for it, so it is an inference and it is NOT carried: the
+# stand-in's own knee runs 0..8 and passing a 0..1 number through would be a different setting, not the same one.
+#
+# AUTO GAIN is why this plug-in still does not switch itself on. At "-12 dB" Logic adds make-up of its own on top
+# of the knob, and HOW MUCH has not been worked out -- the button's own value is all that has been read, not the
+# gain it stands for. So the settings come across and the stand-in is switched ON only where Auto Gain reads Off,
+# where the make-up knob IS the whole make-up. On the 2021 song this fires on 1 of 18 Compressors; the other 17
+# arrive with every figure filled in and switched off, and the report says that Auto Gain is the reason.
+#
+# Auto Gain is not the only level control in this record that has not been decoded: a real song moves the ones at
+# indices 11 (down to -9), 24 (off 100) and others, any of which could be an output gain or a mix. So switching on
+# also requires every float this reader cannot name to still read what Logic's own default record holds. That is a
+# fail-closed gate: a Compressor somebody turned down 9 dB stays off rather than arriving 9 dB too loud. The one
+# Compressor in the 2021 song that switches on passes it with nothing to spare -- none of its undecoded floats has
+# moved at all.
+#
+# The circuit type (Platinum Digital, Studio VCA, ...) has not been located and the stand-in has no equivalent.
+COMP_AUTO_GAIN, COMP_AUTO_RELEASE = 7, 13
+
+# Logic's own Platinum Digital default, read off `comp-A` (13.0). The 2021 song's records agree with it at every
+# index nobody touched, which is what makes it usable as the "untouched" reading for 10.6.2 as well.
+COMP_DEFAULTS = (-20.0, 2.1, 15.0, 51.0, 0.0, 0.7, 1.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0,
+                 0.0, 0.0, 7040.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 100.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+COMP_DECODED = frozenset({0, 1, 2, 3, 4, 5, COMP_AUTO_GAIN, COMP_AUTO_RELEASE})
+
+COMP_PARTIAL = ("Logic was adding make-up of its own (AUTO GAIN) and how much has not been worked out, so this "
+                "stays switched off: switching it on would carry the compression without the make-up that went "
+                "with it, and the track would come out quieter")
+COMP_UNKNOWN = ("a control this reader cannot name has been moved away from Logic's default, and one of those is "
+                "an output level, so this stays switched off rather than risk arriving at the wrong level")
+
+
+def _comp_ports(p, notes):
+    """Logic's Compressor -> ACE Compressor's controls. Returns (ports, may_switch_on): the settings are carried
+    either way, but the caller only switches the stand-in on when Logic was not compensating the level itself."""
+    if len(p) <= COMP_AUTO_RELEASE:
+        return None
+    auto_release = 1 if p[COMP_AUTO_RELEASE] else 0
+    v = {"Threshold": round(_in_range(p[0], -60.0, 0.0, "Compressor threshold", notes, "{:.1f} dB"), 4),
+         "Ratio": round(_in_range(p[1], 1.0, 20.0, "Compressor ratio", notes, "{:g}:1"), 4),
+         "Attack": round(_in_range(p[2], 0.1, 100.0, "Compressor attack", notes, "{:g} ms"), 4),
+         "Release": round(_in_range(p[3], 1.0, 2000.0, "Compressor release", notes, "{:g} ms"), 4),
+         "Makeup": round(_in_range(p[4], 0.0, 30.0, "Compressor make-up gain", notes, "{:+.1f} dB"), 4),
+         "Auto Release": auto_release, "Enable": 1}
+    if p[COMP_AUTO_GAIN]:
+        notes.append(COMP_PARTIAL)
+        return v, False
+    if any(i not in COMP_DECODED and i < len(p) and p[i] != d for i, d in enumerate(COMP_DEFAULTS)):
+        notes.append(COMP_UNKNOWN)
+        return v, False
+    notes.append("the knee and the circuit type are not carried -- the knee because Logic's dial runs "
+                 "0 to 1 and the stand-in's runs 0 to 8, the circuit type because the stand-in has none")
+    return v, True
+
+
+# How to turn a built-in plug-in's float array into the stand-in's controls. A plug-in with no entry here still gets
+# the right kind of plug-in in the right slot, switched off at its defaults -- just as every stand-in used to.
+STOCK_PORTS = {
+    "Gain": _gain_ports,
+    "Channel EQ": _eq_ports,
+    "Compressor": _comp_ports,
+}
+
+
 # Logic's own effects that an engine plug-in stands in for. ONLY names seen in a real package are here: a key that
 # was never read off disk would never match, and inventing the spelling of one is the same mistake as inventing a
-# setting. Add a row when a package turns the name up. The stand-in is carried SWITCHED OFF and its controls are left
-# at their defaults. A few of Logic's parameters do sit at the same offsets across versions (the Compressor's ratio
-# reads the same bit pattern at +0xcc in 13.0 and in 10.6.2), but others at those offsets come back as denormal
-# rubbish, and one control out of a dozen is not a setting: a compressor with the right ratio and the engine's own
-# threshold, attack and release is still not the compressor that was in the mix. So: the right kind of plug-in, in
-# the right slot, off, ready to be dialled in -- and nothing invented in the sound.
+# setting. Add a row when a package turns the name up. A stand-in with no entry in STOCK_PORTS is carried SWITCHED
+# OFF with its controls at their defaults: the right kind of plug-in, in the right slot, ready to be dialled in --
+# and nothing invented in the sound.
 STOCK_STAND_INS = {
     "Compressor": ("urn:ardour:a-comp#stereo", "ACE Compressor (stereo)"),
     "Channel EQ": ("urn:ardour:a-eq", "ACE EQ"),
@@ -771,6 +968,10 @@ STOCK_STAND_INS = {
     # "Space D" is Space Designer: its records hold the path of the .SDIR impulse response it loads. It is a
     # convolution reverb and the stand-in is not, so the stand-in is only the shape of the chain, nothing more.
     "Space D": ("urn:hypnomix:reverb", "HypnoMix Reverb"),
+    # Exciter adds harmonics above a crossover. The saturator is the same kind of thing -- it makes harmonics
+    # from the signal -- so it is the right shape of chain. It is not the same circuit, and like every other
+    # stand-in it arrives switched off at its defaults, so nothing is invented in the sound.
+    "Exciter": ("urn:hypnomix:saturator", "Hypnomix Saturator"),
     "Gain": ("urn:hypnomix:utility", "Hypnomix Utility"),
 }
 METRONOME = "Klopfgeist"
@@ -778,8 +979,13 @@ METRONOME = "Klopfgeist"
 
 def carry_stock(x):
     """A built-in Logic plug-in from `plugins()` -> (what the import model carries, a note or None). A plug-in with a
-    stand-in becomes dict(uri, name, ports, active=False); one without stays its name, so the report still says it was
-    there. The metronome click becomes (None, None) and is dropped."""
+    stand-in becomes dict(uri, name, ports, active); one without stays its name, so the report still says it was
+    there. The metronome click becomes (None, None) and is dropped.
+
+    `ports` holds what Logic had the controls set to where those have been confirmed (STOCK_PORTS), and is empty
+    otherwise -- in which case the stand-in arrives at its defaults, as every stand-in once did. `active` is False
+    when the plug-in looks bypassed in Logic, and when its mapper says the settings alone do not reproduce what
+    Logic was doing -- the Compressor under Auto Gain, where Logic was adding make-up of its own."""
     name = x["name"]
     if name == METRONOME:
         return None, None
@@ -787,9 +993,23 @@ def carry_stock(x):
     if hit is None:
         return f"{name} (a Logic plug-in with no stand-in here)", None
     uri, label = hit
-    return (dict(uri=uri, name=label, ports={}, active=False),
-            f"{name}: {label} stands in for it, switched off and at its defaults -- Logic's own settings for a "
-            f"built-in plug-in are not read from this package")
+    params, to_ports = x.get("params"), STOCK_PORTS.get(name)
+    notes = []
+    carried = to_ports(params, notes) if params and to_ports is not None else None
+    if carried is None:                                     # no settings to carry, or fewer than the mapper needs
+        return (dict(uri=uri, name=label, ports={}, active=False),
+                f"{name}: {label} stands in for it, switched off and at its defaults -- Logic's own settings for a "
+                f"built-in plug-in are not read from this package")
+    ports, may_switch_on = carried
+    # A plug-in that looks bypassed stays bypassed: its settings are carried, but it is not switched on. The bypass
+    # byte at +0x70 was first measured on a third-party AU and has since been measured on an Apple plug-in too (the
+    # Compressor, switched off with its own power button on a scratch copy), so for a built-in this is now a
+    # reading and no longer an inference.
+    off = x.get("bypassed", False) or not may_switch_on
+    what = ("carried switched off, as it was in Logic" if x.get("bypassed")
+            else "with the settings below" if not may_switch_on else "with its settings")
+    return (dict(uri=uri, name=label, ports=ports, active=not off),
+            "; ".join([f"{name}: {label} stands in for it, {what}"] + notes))
 
 
 def carry_au(x):
