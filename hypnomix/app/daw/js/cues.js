@@ -1366,9 +1366,17 @@
     }
     return null;
   }
-  HX.launch = async function (trackId, n) {
+  HX.launch = async function (trackId, n, opts) {
+    const extra = {};
+    if (opts && typeof opts === 'object') {
+      if (typeof opts.velocity === 'number' && Number.isFinite(opts.velocity)) {
+        extra.velocity = Math.max(0, Math.min(1, opts.velocity));
+      }
+      if (opts.legato === true) extra.legato = true;
+    }
+    const hasExtra = Object.keys(extra).length > 0;
     if (!C.available()) {
-      const r = mock.launch(trackId, n);
+      const r = mock.launch(trackId, n, hasExtra ? extra : undefined);
       const L = S.launched && S.launched[trackId];
       if (L) {
         C.overridden.add(String(trackId));
@@ -1402,7 +1410,8 @@
         playRes = await ensureRolling();
         if (fromStopped && HX.T && HX.T.rec && !C.hasEngineArrRec()) reconcileFromStoppedLaunch([trackId], playRes, true);
       }
-      const r = await call('cue_launch', { track_id: trackId, slot: n }, 'Launch');
+      const launchArgs = hasExtra ? Object.assign({ track_id: trackId, slot: n }, extra) : { track_id: trackId, slot: n };
+      const r = await call('cue_launch', launchArgs, 'Launch');
       if (!loopOnFromStopped) {
         playRes = await ensureRolling();
         if (fromStopped && HX.T && HX.T.rec && !C.hasEngineArrRec()) reconcileFromStoppedLaunch([trackId], playRes, false);
@@ -1481,11 +1490,12 @@
       launchDoneSeq = ++cmdSeq;
     }
   };
-  HX.stopTrackClip = function (trackId) {
+  HX.stopTrackClip = function (trackId, opts) {
     const tid = String(trackId);
+    const now = !!(opts && opts.now);
     if (!C.available()) {
       const wasLaunched = !!(S.launched && S.launched[trackId]);
-      const r = mock.stopTrackClip(trackId);
+      const r = mock.stopTrackClip(trackId, opts);
       if (wasLaunched || (HX.T && HX.T.playing)) C.overridden.add(tid);
       if (HX.T && HX.T.rec) closeActiveRecord(tid, viewBeatToSample(curBeat()));
       C.syncBackToArr();
@@ -1498,8 +1508,13 @@
     /* Cancelling a queued launch deletes it immediately so it writes 0 regions */
     delete rec.queued[tid];
     if (HX.T && HX.T.rec && rec.active[tid] && !C.hasEngineArrRec()) {
-      const actSlot = C.slot(tid, rec.active[tid].slot);
-      rec.stoppingAt[tid] = snapSampleToQuant(viewBeatToSample(curBeat()), actSlot && actSlot.quantize, 'ceil');
+      const nowSample = viewBeatToSample(curBeat());
+      if (now) {
+        closeActiveRecord(tid, nowSample);
+      } else {
+        const actSlot = C.slot(tid, rec.active[tid].slot);
+        rec.stoppingAt[tid] = snapSampleToQuant(nowSample, actSlot && actSlot.quantize, 'ceil');
+      }
     }
     const wasActive = !!(tr && (tr.playingSlot >= 0 || Object.values(tr.slots || {}).some((s) => s && (s.state !== 'stopped' || s.queued))));
     if (wasActive || (HX.T && HX.T.playing) || C.rolling) {
@@ -1507,7 +1522,7 @@
       saveOverridden('set');
       C.syncBackToArr();
     }
-    return call('cue_stop', hadQueuedOnly ? { track_id: trackId, now: true } : { track_id: trackId }, 'Stop');
+    return call('cue_stop', (now || hadQueuedOnly) ? { track_id: trackId, now: true } : { track_id: trackId }, 'Stop');
   };
   HX.stopAllClips = async function (opts) {
     const now = !!(opts && opts.now);

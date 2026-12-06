@@ -3495,6 +3495,336 @@ function makeTab(connected) {
         self.assertTrue(r["demo"][0]["rolling"])
         self.assertTrue(r["demo"][0]["demo"])
 
+    def test_r4_1_stop_track_clip_honors_opts_now_immediate_stop(self):
+        script = r"""
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const ROOT = %s;
+
+const mcpCalls = [];
+const evs = {};
+let nowMs = 1000;
+const HX = {
+  $: () => null, $$: () => [],
+  on: (e, fn) => ((evs[e] = evs[e] || []).push(fn)),
+  emit: (e, d) => (evs[e] || []).forEach((fn) => fn(d)),
+  clamp: (v, a, b) => Math.max(a, Math.min(b, v)),
+  log: () => {}, toast: () => {}, info: () => {},
+  exportBusy: () => false, exportRefused: () => false,
+  enginePid: 6161, engineSessionPath: '/tmp/R41Song',
+  refreshRegions: async () => {},
+  liveEngine: { kick: () => {}, rec: async () => {}, loop: async () => ({}) },
+  mcp: {
+    connected: true,
+    tools: ['cue_list', 'cue_launch', 'cue_stop', 'cue_capture_to_arrangement', 'region_resize_samples', 'track_get_regions', 'transport_play', 'transport_stop', 'transport_locate_sample'],
+    has: (n) => HX.mcp.tools.includes(n),
+    call: async (fn, args) => {
+      mcpCalls.push([fn, args]);
+      if (fn === 'cue_capture_to_arrangement') {
+        return { trackId: args.track_id, slot: args.slot, regionId: 'r1', startSample: args.at_sample, lengthSamples: 96000 };
+      }
+      return { ok: true };
+    },
+    play: async () => ({ sample: 0, rolling: true }),
+    stop: async () => ({ sample: 48000, rolling: false }),
+    locate: async () => ({}),
+  },
+};
+const ctx = {
+  window: null, HX,
+  addEventListener: () => {},
+  performance: { now: () => nowMs },
+  requestAnimationFrame: () => 1,
+  setTimeout: () => 1, clearTimeout: () => {},
+  setInterval: () => 1, clearInterval: () => {},
+  console, JSON, Math, Number, String, Array, Object, Boolean, Promise, Set, Map, RegExp, Date, Error, isFinite, parseFloat, parseInt,
+};
+ctx.window = ctx;
+vm.createContext(ctx);
+const load = (rel) => vm.runInContext(fs.readFileSync(path.join(ROOT, rel), 'utf8'), ctx, { filename: rel });
+load('js/store.js');
+HX.S.ui.view = 'session';
+HX.S.session = {
+  name: 'R41Song', path: '/tmp/R41Song', tempo: 120, meter: [4, 4], sig: [4, 4], sampleRate: 48000, lengthBeats: 64,
+  loop: { on: false, start: 0, end: 16 },
+  tracks: [{ id: '23271', name: 'Guitar', kind: 'audio', real: true, clips: [], sends: [], devices: [], meter: { l: -120, r: -120, pk: -120 } }],
+  returns: [],
+  master: { id: 'M', name: 'Master', isMaster: true, faderDb: 0, sends: [], devices: [], clips: [], meter: { l: -120, r: -120, pk: -120 } },
+};
+load('js/transport.js');
+load('js/cues.js');
+
+const runningSnap = () => ({
+  sample: 24000, sampleRate: 48000, rolling: true, scenes: 8,
+  tracks: [{ trackId: '23271', name: 'Guitar', dataType: 'audio', playingSlot: 0, slots: [
+    { slot: 0, name: 'Gtr 1', state: 'running', quantize: 'bar', lengthSeconds: 4.0, beats: 8, positionFraction: 0.125, followAction: 'again' },
+  ] }],
+});
+
+(async () => {
+  /* 1) Running clip + Arrangement Record ON: stopTrackClip(tid, { now: true }) MUST pass now:true to cue_stop AND close rec.active immediately at curBeat (beat 1 = 24000), NOT snap stoppingAt to next bar (96000) */
+  HX.cues.apply({ sample: 0, sampleRate: 48000, rolling: false, scenes: 8, tracks: [{ trackId: '23271', name: 'Guitar', dataType: 'audio', playingSlot: -1, slots: [{ slot: 0, name: 'Gtr 1', state: 'stopped', quantize: 'bar', lengthSeconds: 4.0, beats: 8, followAction: 'again' }] }] });
+  await HX.locate(0);
+  HX.toggleRec();
+  await HX.launch('23271', 0);
+  nowMs = 1500; /* +1 beat at 120 BPM = 24000 samples (mid-bar) */
+  HX.cues.apply(runningSnap(), HX.cues._seq());
+  mcpCalls.length = 0;
+  await HX.stopTrackClip('23271', { now: true });
+  const stopNowCall = mcpCalls.find((c) => c[0] === 'cue_stop');
+  const activeAfterNow = Object.keys(HX.cues.arrRec.active);
+  const stoppingAtAfterNow = HX.cues.arrRec.stoppingAt['23271'];
+  const completedAfterNow = HX.cues.arrRec.completed.map((s) => ({ startSample: s.startSample, endSample: s.endSample }));
+
+  /* 2) Running clip WITHOUT opts.now still sends quantized cue_stop (no now:true) and sets stoppingAt to next bar (96000) */
+  HX.cues.arrRec.completed.length = 0;
+  nowMs = 1000;
+  HX.T.anchorBeat = 0; HX.T.anchorT = 1000; HX.T.playing = true;
+  await HX.launch('23271', 0);
+  nowMs = 1500;
+  HX.cues.apply(runningSnap(), HX.cues._seq());
+  mcpCalls.length = 0;
+  await HX.stopTrackClip('23271');
+  const stopQuantCall = mcpCalls.find((c) => c[0] === 'cue_stop');
+  const stoppingAtAfterQuant = HX.cues.arrRec.stoppingAt['23271'];
+
+  console.log(JSON.stringify({ stopNowCall, activeAfterNow, stoppingAtAfterNow, completedAfterNow, stopQuantCall, stoppingAtAfterQuant }));
+})();
+""" % json.dumps(str(ROOT))
+        r = _run_node(script)
+        self.assertEqual(r["stopNowCall"], ["cue_stop", {"track_id": "23271", "now": True}])
+        self.assertEqual(r["activeAfterNow"], [])
+        self.assertIsNone(r.get("stoppingAtAfterNow"))
+        self.assertEqual(r["completedAfterNow"], [{"startSample": 0, "endSample": 24000}])
+        self.assertEqual(r["stopQuantCall"], ["cue_stop", {"track_id": "23271"}])
+        self.assertEqual(r["stoppingAtAfterQuant"], 96000)
+
+    def test_r4_4_launch_forwards_velocity_and_legato_opts_to_engine_and_demo(self):
+        script = r"""
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const ROOT = %s;
+
+function makeEnv(connected) {
+  const mcpCalls = [];
+  const evs = {};
+  let nowMs = 1000;
+  const HX = {
+    $: () => null, $$: () => [],
+    on: (e, fn) => ((evs[e] = evs[e] || []).push(fn)),
+    emit: (e, d) => (evs[e] || []).forEach((fn) => fn(d)),
+    clamp: (v, a, b) => Math.max(a, Math.min(b, v)),
+    log: () => {}, toast: () => {}, info: () => {},
+    exportBusy: () => false, exportRefused: () => false,
+    enginePid: 6262, engineSessionPath: '/tmp/R44Song',
+    liveEngine: { kick: () => {}, rec: async () => {}, loop: async () => ({}) },
+    mcp: {
+      connected,
+      tools: connected ? ['cue_list', 'cue_launch', 'cue_stop', 'transport_play', 'transport_stop'] : [],
+      has: (n) => connected && ['cue_list', 'cue_launch', 'cue_stop', 'transport_play', 'transport_stop'].includes(n),
+      call: async (fn, args) => { mcpCalls.push([fn, args]); return { ok: true }; },
+      play: async () => ({ sample: 0, rolling: true }),
+      stop: async () => ({ sample: 0, rolling: false }),
+      locate: async () => ({}),
+    },
+  };
+  const ctx = {
+    window: null, HX,
+    addEventListener: () => {},
+    performance: { now: () => nowMs },
+    setNow: (v) => { nowMs = v; },
+    requestAnimationFrame: () => 1,
+    setTimeout: () => 1, clearTimeout: () => {},
+    setInterval: () => 1, clearInterval: () => {},
+    console, JSON, Math, Number, String, Array, Object, Boolean, Promise, Set, Map, RegExp, Date, Error, isFinite, parseFloat, parseInt,
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  const load = (rel) => vm.runInContext(fs.readFileSync(path.join(ROOT, rel), 'utf8'), ctx, { filename: rel });
+  load('js/store.js');
+  HX.S.ui.view = 'session';
+  HX.S.session = {
+    name: 'R44Song', path: '/tmp/R44Song', tempo: 120, meter: [4, 4], sig: [4, 4], sampleRate: 48000, lengthBeats: 64,
+    loop: { on: false, start: 0, end: 16 },
+    tracks: [{ id: '23271', name: 'Guitar', kind: 'audio', real: true, clips: [], sends: [], devices: [], meter: { l: -120, r: -120, pk: -120 } }],
+    returns: [],
+    master: { id: 'M', name: 'Master', isMaster: true, faderDb: 0, sends: [], devices: [], clips: [], meter: { l: -120, r: -120, pk: -120 } },
+  };
+  HX.S.scenes = [
+    { name: 'Scene 1', slots: [{ clipId: 'c0', len: 4 }] },
+    { name: 'Scene 2', slots: [{ clipId: 'c1', len: 4 }] },
+  ];
+  load('js/transport.js');
+  load('js/cues.js');
+  return { ctx, HX, mcpCalls };
+}
+
+(async () => {
+  /* 1) Engine mode: velocity & legato forwarded to cue_launch (velocity clamped 0..1; no spurious keys when omitted) */
+  const eng = makeEnv(true);
+  eng.HX.cues.apply({
+    sample: 0, sampleRate: 48000, rolling: false, scenes: 8,
+    tracks: [{ trackId: '23271', name: 'Guitar', dataType: 'audio', playingSlot: -1, slots: [
+      { slot: 0, name: 'Gtr 1', state: 'stopped', quantize: 'bar', lengthSeconds: 4.0, beats: 8 },
+    ] }],
+  });
+  await eng.HX.launch('23271', 0, { velocity: 0.75, legato: true });
+  const engCallBoth = eng.mcpCalls.filter((c) => c[0] === 'cue_launch').pop();
+  await eng.HX.launch('23271', 0, { velocity: 1.5 });
+  const engCallClamped = eng.mcpCalls.filter((c) => c[0] === 'cue_launch').pop();
+  await eng.HX.launch('23271', 0);
+  const engCallPlain = eng.mcpCalls.filter((c) => c[0] === 'cue_launch').pop();
+
+  /* 2) Demo mode: velocity & legato forwarded to mock.launch and preserved on S.launched[trackId] */
+  const demo = makeEnv(false);
+  await demo.HX.launch('23271', 0, { velocity: 0.6 });
+  const demoFirst = Object.assign({}, demo.HX.S.launched['23271']);
+  demo.ctx.setNow(1750); /* +1.5 beats at 120 BPM */
+  await demo.HX.launch('23271', 1, { velocity: 0.8, legato: true });
+  const demoLegato = Object.assign({}, demo.HX.S.launched['23271']);
+
+  console.log(JSON.stringify({ engCallBoth, engCallClamped, engCallPlain, demoFirst, demoLegato }));
+})();
+""" % json.dumps(str(ROOT))
+        r = _run_node(script)
+        self.assertEqual(r["engCallBoth"], ["cue_launch", {"track_id": "23271", "slot": 0, "velocity": 0.75, "legato": True}])
+        self.assertEqual(r["engCallClamped"], ["cue_launch", {"track_id": "23271", "slot": 0, "velocity": 1}])
+        self.assertEqual(r["engCallPlain"], ["cue_launch", {"track_id": "23271", "slot": 0}])
+        self.assertEqual(r["demoFirst"]["velocity"], 0.6)
+        self.assertEqual(r["demoLegato"]["velocity"], 0.8)
+        self.assertTrue(r["demoLegato"]["legato"])
+        self.assertAlmostEqual(r["demoLegato"]["phaseOffset"], 1.5, places=3)
+
+    def test_spd_bug_a_play_with_locate_sets_grace_before_awaits_and_survives_20hz_ws_frames(self):
+        script = r"""
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const ROOT = %s;
+
+let nowMs = 5000;
+const evs = {};
+let locateResolvers = [];
+let playResolvers = [];
+let playCalls = 0;
+let stopCalls = 0;
+let graceAtEmit = null;
+
+const HX = {
+  $: () => null, $$: () => [],
+  on: (e, fn) => ((evs[e] = evs[e] || []).push(fn)),
+  emit: (e, d) => (evs[e] || []).forEach((fn) => fn(d)),
+  clamp: (v, a, b) => Math.max(a, Math.min(b, v)),
+  log: () => {}, toast: () => {}, info: () => {},
+  exportBusy: () => false, exportRefused: () => false,
+  liveEngine: { kick: () => {}, rec: async () => {}, loop: async () => ({}) },
+  mcp: {
+    connected: true,
+    tools: ['transport_play', 'transport_stop', 'transport_locate_sample'],
+    has: (n) => HX.mcp.tools.includes(n),
+    call: async () => ({}),
+    locate: () => new Promise((resolve) => locateResolvers.push(() => resolve({ ok: true }))),
+    play: () => { playCalls++; return new Promise((resolve) => playResolvers.push(() => resolve({ rolling: true }))); },
+    stop: async () => { stopCalls++; return { rolling: false }; },
+  },
+};
+const ctx = {
+  window: null, HX,
+  addEventListener: () => {},
+  performance: { now: () => nowMs },
+  requestAnimationFrame: () => 1,
+  setTimeout: () => 1, clearTimeout: () => {},
+  setInterval: () => 1, clearInterval: () => {},
+  console, JSON, Math, Number, String, Array, Object, Boolean, Promise, Set, Map, RegExp, Date, Error, isFinite, parseFloat, parseInt,
+};
+ctx.window = ctx;
+vm.createContext(ctx);
+const load = (rel) => vm.runInContext(fs.readFileSync(path.join(ROOT, rel), 'utf8'), ctx, { filename: rel });
+load('js/store.js');
+HX.S.session = {
+  name: 'SpdBugA', tempo: 120, meter: [4, 4], sig: [4, 4], sampleRate: 48000, lengthBeats: 64,
+  loop: { on: false, start: 8, end: 16 },
+  tracks: [], returns: [],
+  master: { id: 'M', name: 'Master', isMaster: true, faderDb: 0, sends: [], devices: [], clips: [], meter: { l: -120, r: -120, pk: -120 } },
+};
+load('js/transport.js');
+
+/* Mirror live.js applyTransport(rolling, sample) WS 20 Hz meter-frame handler */
+function wsMeterFrame(rolling, sample) {
+  const T = HX.T;
+  if (nowMs < T.graceUntil && rolling !== T.playing) return;
+  if (rolling !== T.playing) {
+    T.playing = rolling;
+    if (!rolling) T.stopBeat = sample / 48000 * 2;
+    HX.emit('transport');
+  }
+}
+
+HX.on('transport', () => {
+  if (graceAtEmit === null && HX.T.playing) graceAtEmit = HX.T.graceUntil;
+});
+
+(async () => {
+  /* 1) 5/5 plays with fromBeat locate under 20 Hz (every 50 ms) WS rolling:false frames during locate & play */
+  let playsSucceeded = 0;
+  for (let i = 0; i < 5; i++) {
+    HX.T.playing = false;
+    HX.T.graceUntil = 0;
+    const beforeCalls = playCalls;
+    const p = HX.play(16);
+    /* Simulate 20 Hz WS rolling:false frames arriving during locate (4 frames = 200ms on runs 0..3; 34 frames = 1700ms slow locate on run 4) */
+    const framesDuringLocate = (i === 4) ? 34 : 4;
+    for (let f = 0; f < framesDuringLocate; f++) {
+      nowMs += 50;
+      wsMeterFrame(false, 0);
+    }
+    const playingMidLocate = HX.T.playing;
+    /* Complete locate */
+    const locDone = locateResolvers.shift();
+    if (locDone) locDone();
+    await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+    /* Simulate 10 more 20 Hz WS rolling:false frames (500ms) arriving while transport_play RPC is still in flight
+       (on run 4, total elapsed is 1700 + 500 = 2200 ms > 2000 ms, verifying grace is refreshed after locate!) */
+    for (let f = 0; f < 10; f++) {
+      nowMs += 50;
+      wsMeterFrame(false, 384000);
+    }
+    const playingMidPlay = HX.T.playing;
+    const playDone = playResolvers.shift();
+    if (playDone) playDone();
+    await p;
+    if (playingMidLocate && playingMidPlay && HX.T.playing && playCalls === beforeCalls + 1) playsSucceeded++;
+  }
+
+  /* 2) Rapid Play(16) -> Stop while locate is still pending MUST cancel the stale transport_play */
+  HX.T.playing = false;
+  HX.T.graceUntil = 0;
+  const playCallsBeforeCancel = playCalls;
+  const pPlay = HX.play(16);
+  const pStop = HX.stop();
+  const locDone2 = locateResolvers.shift();
+  if (locDone2) locDone2();
+  await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+  while (playResolvers.length) playResolvers.shift()();
+  await Promise.all([pPlay, pStop]);
+  const playCallsAfterCancel = playCalls - playCallsBeforeCancel;
+
+  console.log(JSON.stringify({
+    graceSetBeforeEmit: graceAtEmit != null && graceAtEmit >= 7000,
+    playsSucceeded,
+    playCallsAfterCancel,
+    playingAfterCancel: HX.T.playing,
+  }));
+})();
+""" % json.dumps(str(ROOT))
+        r = _run_node(script)
+        self.assertTrue(r["graceSetBeforeEmit"])
+        self.assertEqual(r["playsSucceeded"], 5)
+        self.assertEqual(r["playCallsAfterCancel"], 0)
+        self.assertFalse(r["playingAfterCancel"])
+
 
 if __name__ == "__main__":
     unittest.main()
