@@ -1319,7 +1319,29 @@ loadJs('js/tempogrid.js');
   const fastWrapCaps = calls.filter((c) => c[0] === 'cue_capture_to_arrangement').map((c) => c[1]);
   const fastWrapResizes = calls.filter((c) => c[0] === 'region_resize_samples').map((c) => c[1]);
 
-  console.log(JSON.stringify({ fromSessionLoopCalls, wrapCaps, wrapResizes, fastWrapCaps, fastWrapResizes }));
+  /* (4) Launched AT loop.start (960000), rolls to 1140000, wraps to 972000 (> launchSample, < lastPollSample!),
+     and stops BEFORE next cue_list poll: MUST STILL preserve pass 1 [960000..1152000] AND pass 2 [960000..972000]! */
+  calls.length = 0;
+  HX.T.playing = false; HX.T.stopBeat = 40; HX.cues.rolling = false;
+  nowMs = 9000;
+  await HX.launch('t2', 0);
+  nowMs = 12750; /* beat 47.5 = 1140000 */
+  HX.cues.apply({
+    sample: 1140000, sampleRate: 48000, rolling: true, scenes: 8,
+    tracks: [
+      { trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: 0, slots: [
+        { slot: 0, name: 'Gtr 1', state: 'running', quantize: 'bar', lengthSeconds: 8.0, beats: 16, positionFraction: 0.468, followAction: 'again' },
+      ] },
+    ],
+  }, HX.cues._seq());
+  nowMs = 13250; /* wrapped to beat 40.5 = 972000 (> launchSample 960000, < lastPollSample 1140000) */
+  HX.T.anchorBeat = 40.5; HX.T.anchorT = 13250;
+  HX.mcp.stop = async () => { calls.push(['transport_stop', {}]); return { sample: 972000, rolling: false }; };
+  await HX.stop();
+  const loopStartWrapCaps = calls.filter((c) => c[0] === 'cue_capture_to_arrangement').map((c) => c[1]);
+  const loopStartWrapResizes = calls.filter((c) => c[0] === 'region_resize_samples').map((c) => c[1]);
+
+  console.log(JSON.stringify({ fromSessionLoopCalls, wrapCaps, wrapResizes, fastWrapCaps, fastWrapResizes, loopStartWrapCaps, loopStartWrapResizes }));
 })();
 """
         r = _run_node(script)
@@ -1337,6 +1359,12 @@ loadJs('js/tempogrid.js');
         self.assertEqual(
             [(x["startSample"], x["endSample"]) for x in r["fastWrapResizes"]],
             [(1056000, 1152000), (960000, 984000)],
+        )
+        # Launch at loop.start + fast wrap before poll: pass 1 [960000..1152000] + pass 2 [960000..972000] both kept!
+        self.assertEqual([c["at_sample"] for c in r["loopStartWrapCaps"]], [960000, 960000])
+        self.assertEqual(
+            [(x["startSample"], x["endSample"]) for x in r["loopStartWrapResizes"]],
+            [(960000, 1152000), (960000, 972000)],
         )
 
 

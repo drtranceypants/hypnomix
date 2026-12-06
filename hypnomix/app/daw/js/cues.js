@@ -512,24 +512,30 @@
     const punch = currentPunchBounds();
     const baseStart = seg.recStartSample != null ? Math.max(seg.launchSample, seg.recStartSample) : seg.launchSample;
     const lp = activeLoopBounds();
+    const prevSample = (opts && opts.prevPollSample != null) ? opts.prevPollSample : rec.lastPollSample;
+    const wrapTol = Math.round(recSr() * 0.1);
+    const wrappedBeforeClose = !!(lp && !(opts && opts.pinnedEnd) && (endRounded < seg.launchSample || (prevSample != null && endRounded < prevSample - wrapTol)));
     /* If transport wrapped across the loop boundary right before Stop (before a poll observed the wrap),
        never drop the take: close pass 1 at loop.end and also emit pass 2 from loop.start to endRounded. */
-    if (lp && endRounded < seg.launchSample) {
+    if (wrappedBeforeClose) {
       const pass1 = pushCompletedSegment(seg, tid, seg.launchSample, baseStart, lp.end, punch, true);
       const pass2Seg = Object.assign({}, seg, { id: nextLaunchId++ });
       const pass2 = pushCompletedSegment(pass2Seg, tid, lp.start, lp.start, endRounded, punch, false);
       return pass2 || pass1;
     }
     const rawEnd = Math.max(seg.launchSample, endRounded);
-    return pushCompletedSegment(seg, tid, seg.launchSample, baseStart, rawEnd, punch, !!(opts && opts.pinnedEnd));
+    const done = pushCompletedSegment(seg, tid, seg.launchSample, baseStart, rawEnd, punch, !!(opts && opts.pinnedEnd));
+    if (done && prevSample != null) done.prevPollSample = prevSample;
+    return done;
   }
   function closeAllActiveRecords(endSample) {
     stopSeq = ++cmdSeq;
+    const prevPoll = rec.lastPollSample;
     rec.lastPollSample = null;
     const end = Math.max(0, Math.round(endSample));
     const closed = [];
     Object.keys(rec.active).forEach((tid) => {
-      const done = closeActiveRecord(tid, end);
+      const done = closeActiveRecord(tid, end, { prevPollSample: prevPoll });
       if (done && !done.pinnedEnd) closed.push(done.id);
     });
     /* Pending quantized launches that never started playing are discarded (zero phantom clips). */
@@ -722,10 +728,12 @@
     const minSamples = Math.round(recSr() * 0.02);
     const lp = activeLoopBounds();
     const engRounded = Math.max(0, Math.round(engSample));
+    const wrapTol = Math.round(recSr() * 0.1);
     for (let i = rec.completed.length - 1; i >= 0; i--) {
       const seg = rec.completed[i];
       if (!ids.has(seg.id) || seg.pinnedEnd) continue;
-      if (lp && engRounded < seg.startSample) {
+      const wrappedBeforeStop = !!(lp && (engRounded < seg.startSample || (seg.prevPollSample != null && engRounded < seg.prevPollSample - wrapTol)));
+      if (wrappedBeforeStop) {
         /* Engine wrapped past loop.end right before stop: preserve pass 1 up to loop.end and emit pass 2 from loop.start */
         seg.endSample = seg.punchOutSample != null ? Math.min(lp.end, seg.punchOutSample) : lp.end;
         seg.pinnedEnd = true;
@@ -1197,9 +1205,11 @@
     C.overridden.add(String(trackId));
     saveOverridden('set');
     C.syncBackToArr();
+    const loopOnFromStopped = !!(fromStopped && S.session && S.session.loop && S.session.loop.on);
     try {
+      if (loopOnFromStopped) await ensureRolling();
       const r = await call('cue_launch', { track_id: trackId, slot: n }, 'Launch');
-      await ensureRolling();
+      if (!loopOnFromStopped) await ensureRolling();
       return r;
     } finally {
       launchInFlight = Math.max(0, launchInFlight - 1);
@@ -1255,9 +1265,11 @@
     if (launchedAny) pendingLaunchSeq = cmdSeq;
     saveOverridden('set');
     C.syncBackToArr();
+    const loopOnFromStopped = !!(fromStopped && S.session && S.session.loop && S.session.loop.on);
     try {
+      if (loopOnFromStopped) await ensureRolling();
       const r = await call('scene_launch', { scene: n }, 'Scene');
-      await ensureRolling();
+      if (!loopOnFromStopped) await ensureRolling();
       return r;
     } finally {
       launchInFlight = Math.max(0, launchInFlight - 1);

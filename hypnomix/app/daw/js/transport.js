@@ -91,6 +91,7 @@
   if (typeof BroadcastChannel === 'function') {
     try {
       leaderChan = new BroadcastChannel('hx-daw-leader');
+      if (typeof leaderChan.unref === 'function') leaderChan.unref();
       leaderChan.onmessage = (ev) => {
         const msg = ev && ev.data;
         if (!msg || msg.id === tabId) return;
@@ -109,7 +110,10 @@
     window.addEventListener('pagehide', resignLeader);
   }
   claimLeader(false);
-  if (typeof setInterval === 'function') setInterval(leaderHeartbeat, LEADER_HB_MS);
+  if (typeof setInterval === 'function') {
+    const hb = setInterval(leaderHeartbeat, LEADER_HB_MS);
+    if (hb && typeof hb.unref === 'function') hb.unref();
+  }
   HX.tabLeader = {
     id: tabId,
     isLeader: () => isLeaderFlag,
@@ -140,7 +144,7 @@
     if (L.on && T.anchorBeat < L.end && b >= L.end) {
       b = L.start + ((b - L.start) % (L.end - L.start));
       T.anchorBeat = b; T.anchorT = performance.now();
-      if (HX.cues && typeof HX.cues.onLoopWrap === 'function') HX.cues.onLoopWrap(L.start, L.end);
+      if (!HX.mcp.connected && HX.cues && typeof HX.cues.onLoopWrap === 'function') HX.cues.onLoopWrap(L.start, L.end);
     }
     if (b >= S.session.lengthBeats) {
       if (keepRollingPastEnd()) return b;
