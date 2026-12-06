@@ -217,60 +217,100 @@
     if (fallbackTimer && typeof fallbackTimer.unref === 'function') fallbackTimer.unref();
     workP.then(onLateSettle, onLateSettle);
   }
+  let inGridEditLock = false;
+  async function refreshCueListBeforeLockedEdit(timeoutMs) {
+    if (!(HX.cues && typeof HX.cues.available === 'function' && HX.cues.available())) return false;
+    if (!(HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function') || (HX.mcp.has && !HX.mcp.has('cue_list'))) return false;
+    const beforeSlots = captureCurrentSlotsByKey();
+    const cap = Math.max(50, Math.min(timeoutMs || CUE_EDIT_TIMEOUT_MS, 5000));
+    let tmr = null;
+    try {
+      const res = await Promise.race([
+        HX.mcp.call('cue_list', {}, { quiet: true }),
+        new Promise((r) => { tmr = setTimeout(() => r(null), cap); }),
+      ]);
+      if (res && typeof res === 'object' && HX.cues && typeof HX.cues.apply === 'function') {
+        HX.cues.apply(res);
+        try { syncCueSourcesFromEngine(); } catch (_) {}
+        const afterSlots = captureCurrentSlotsByKey();
+        return JSON.stringify(beforeSlots) !== JSON.stringify(afterSlots);
+      }
+    } catch (_) {
+    } finally {
+      if (tmr) { clearTimeout(tmr); tmr = null; }
+    }
+    return false;
+  }
   function enqueueCueEdit(fn) {
     gridEditGen++;
     const run = async () => {
-      const tok = { id: ++nextCueEditId, timedOut: false, abandoned: false, touch: null };
       const timeoutMs = (typeof HX._cueEditTimeoutMs === 'number' && HX._cueEditTimeoutMs > 0)
         ? HX._cueEditTimeoutMs : CUE_EDIT_TIMEOUT_MS;
-      const preEditMeta = {
-        sceneNames: Object.assign({}, sceneNames),
-        sceneBeats: S.sceneBeats ? Object.assign({}, S.sceneBeats) : null,
-        slotsByKey: captureCurrentSlotsByKey(),
-      };
-      gridEditInFlight++;
-      gridEditGen++;
-      let released = false;
-      const release = () => {
-        if (released) return;
-        released = true;
-        gridEditInFlight = Math.max(0, gridEditInFlight - 1);
-        gridEditGen++;
-      };
-      let timer = null;
-      let onTimeout = null;
-      const resetTimer = () => {
-        if (tok.timedOut || released || !onTimeout) return;
-        if (timer) clearTimeout(timer);
-        timer = setTimeout(onTimeout, timeoutMs);
-      };
-      tok.touch = resetTimer;
-      let workP = null;
-      const timeoutP = new Promise((_, reject) => {
-        onTimeout = async () => {
-          timer = null;
-          if (tok.timedOut || released) return;
-          tok.timedOut = true;
-          tok.abandoned = true;
-          release();
-          sceneOpBusy = false;
-          if (HX.launch && typeof HX.launch._setSceneOpBusy === 'function') HX.launch._setSceneOpBusy(false);
-          if (HX.toast) HX.toast("Couldn't finish that edit — the engine didn't answer", 4000);
-          await resyncGridFromCueList(Math.min(timeoutMs, 2000), { authoritative: true, prevSlotsByKey: preEditMeta.slotsByKey, preEditMeta });
-          if (workP) scheduleAbandonResync(workP, preEditMeta);
-          reject(makeEditTimedOutError());
+      const executeBody = async (crossTabChanged) => {
+        const tok = { id: ++nextCueEditId, timedOut: false, abandoned: false, crossTabChanged: !!crossTabChanged, touch: null };
+        const preEditMeta = {
+          sceneNames: Object.assign({}, sceneNames),
+          sceneBeats: S.sceneBeats ? Object.assign({}, S.sceneBeats) : null,
+          slotsByKey: captureCurrentSlotsByKey(),
         };
-        resetTimer();
-      });
-      workP = Promise.resolve().then(() => fn(tok));
-      /* Swallow late rejection if fn throws _hxEditTimedOut after watchdog already settled */
-      workP.catch(() => {});
-      try {
-        return await Promise.race([workP, timeoutP]);
-      } finally {
-        if (timer) { clearTimeout(timer); timer = null; }
-        release();
+        gridEditInFlight++;
+        gridEditGen++;
+        let released = false;
+        const release = () => {
+          if (released) return;
+          released = true;
+          gridEditInFlight = Math.max(0, gridEditInFlight - 1);
+          gridEditGen++;
+        };
+        let timer = null;
+        let onTimeout = null;
+        const resetTimer = () => {
+          if (tok.timedOut || released || !onTimeout) return;
+          if (timer) clearTimeout(timer);
+          timer = setTimeout(onTimeout, timeoutMs);
+        };
+        tok.touch = resetTimer;
+        let workP = null;
+        const timeoutP = new Promise((_, reject) => {
+          onTimeout = async () => {
+            timer = null;
+            if (tok.timedOut || released) return;
+            tok.timedOut = true;
+            tok.abandoned = true;
+            release();
+            sceneOpBusy = false;
+            if (HX.launch && typeof HX.launch._setSceneOpBusy === 'function') HX.launch._setSceneOpBusy(false);
+            if (HX.toast) HX.toast("Couldn't finish that edit — the engine didn't answer", 4000);
+            await resyncGridFromCueList(Math.min(timeoutMs, 2000), { authoritative: true, prevSlotsByKey: preEditMeta.slotsByKey, preEditMeta });
+            if (workP) scheduleAbandonResync(workP, preEditMeta);
+            reject(makeEditTimedOutError());
+          };
+          resetTimer();
+        });
+        workP = Promise.resolve().then(() => fn(tok));
+        /* Swallow late rejection if fn throws _hxEditTimedOut after watchdog already settled */
+        workP.catch(() => {});
+        try {
+          return await Promise.race([workP, timeoutP]);
+        } finally {
+          if (timer) { clearTimeout(timer); timer = null; }
+          release();
+        }
+      };
+      const locks = (!inGridEditLock && typeof navigator !== 'undefined' && navigator && navigator.locks && typeof navigator.locks.request === 'function')
+        ? navigator.locks : null;
+      if (locks) {
+        return locks.request('hx-grid-edit', async () => {
+          inGridEditLock = true;
+          try {
+            const crossTabChanged = await refreshCueListBeforeLockedEdit(timeoutMs);
+            return await executeBody(crossTabChanged);
+          } finally {
+            inGridEditLock = false;
+          }
+        });
       }
+      return executeBody(false);
     };
     const p = cueEditQueue.then(run, run);
     cueEditQueue = p.catch(() => {});
@@ -1112,7 +1152,15 @@
       return true;
     }
     if (HX.editBlocked && HX.editBlocked()) { HX.toast && HX.toast(HX.editBlocked(), 3600); return false; }
+    const dstEmptyAtRequest = !(C().slot(dstTid, dstRow) && !C().slot(dstTid, dstRow).empty);
     return enqueueCueEdit(async (tok) => {
+      if (tok && tok.crossTabChanged && dstEmptyAtRequest) {
+        const nowDst = C().slot(dstTid, dstRow);
+        if (nowDst && !nowDst.empty) {
+          HX.toast && HX.toast('Target slot changed in another tab — drop cancelled', 2600);
+          return false;
+        }
+      }
       const src = C().slot(srcTid, srcRow);
       const spec = slotSourceSpec(src, null, srcTid, srcRow);
       if (!spec) { HX.toast && HX.toast('Cannot move this clip slot (missing source region/file)', 3200); return false; }
@@ -1349,7 +1397,20 @@
       return true;
     }
     if (HX.editBlocked && HX.editBlocked()) { HX.toast && HX.toast(HX.editBlocked(), 3600); return false; }
+    const emptyDstKeysAtRequest = new Set(plan.filter((p) => !(C().slot(p.dstTid, p.dstRow) && !C().slot(p.dstTid, p.dstRow).empty)).map((p) => p.dstTid + ':' + p.dstRow));
     return enqueueCueEdit(async (tok) => {
+      if (tok && tok.crossTabChanged && emptyDstKeysAtRequest.size) {
+        for (let i = 0; i < plan.length; i++) {
+          const p = plan[i];
+          if (emptyDstKeysAtRequest.has(p.dstTid + ':' + p.dstRow)) {
+            const nowDst = C().slot(p.dstTid, p.dstRow);
+            if (nowDst && !nowDst.empty) {
+              HX.toast && HX.toast('Target slot changed in another tab — drop cancelled', 2600);
+              return false;
+            }
+          }
+        }
+      }
       const beforeSnap = captureEngineGridSnapshot();
       const moveSnap = HX.launch && typeof HX.launch._snapshotSlotMoves === 'function' ? HX.launch._snapshotSlotMoves(plan) : null;
       const entries = [];

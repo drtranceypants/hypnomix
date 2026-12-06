@@ -5431,6 +5431,228 @@ class TestRound9Fixes(unittest.TestCase):
         self.assertFalse(out["domSlot4HasNoStop"], "DOM must not keep stale .no-stop after timeout resync")
         self.assertTrue(out["fallbackResyncFired"], "30 s max fallback resync must fire when late RPC never settles")
 
+    def test_r8_5_two_tabs_serialize_edits_via_web_locks_without_losing_clips(self):
+        out = _run_node(
+            f"""
+            const fs = require('fs');
+            const vm = require('vm');
+            const clipsSrc = fs.readFileSync({json.dumps(str(JS / "clips.js"))}, 'utf8');
+
+            /* Shared exclusive Web Locks mock across Tab A and Tab B */
+            const lockQueues = new Map();
+            const lockNamesUsed = [];
+            let activeLockHolders = 0;
+            let maxLockHolders = 0;
+            const sharedLocks = {{
+              request: (name, optsOrCb, maybeCb) => {{
+                const cb = typeof optsOrCb === 'function' ? optsOrCb : maybeCb;
+                lockNamesUsed.push(name);
+                const prev = lockQueues.get(name) || Promise.resolve();
+                let releaseNext;
+                const gate = new Promise((r) => {{ releaseNext = r; }});
+                lockQueues.set(name, prev.then(() => gate));
+                return prev.then(async () => {{
+                  activeLockHolders++;
+                  if (activeLockHolders > maxLockHolders) maxLockHolders = activeLockHolders;
+                  try {{
+                    return await cb({{ name, mode: 'exclusive' }});
+                  }} finally {{
+                    activeLockHolders--;
+                    releaseNext();
+                  }}
+                }});
+              }},
+            }};
+
+            /* Shared simulated Engine state */
+            const engineSlots = {{}};
+            const resetEngine = () => {{
+              for (const k of Object.keys(engineSlots)) delete engineSlots[k];
+              engineSlots[0] = {{ slot: 0, empty: false, name: 'Guitar A', regionId: 'ga', beats: 4, quantize: 'bar', launchStyle: 'retrigger', state: 'stopped' }};
+              engineSlots[1] = {{ slot: 1, empty: false, name: 'Guitar B', regionId: 'gb', beats: 4, quantize: 'bar', launchStyle: 'retrigger', state: 'stopped' }};
+              engineSlots[2] = {{ slot: 2, empty: false, name: 'Guitar C', regionId: 'gc', beats: 4, quantize: 'bar', launchStyle: 'retrigger', state: 'stopped' }};
+              engineSlots[3] = {{ slot: 3, empty: false, name: 'Guitar D', regionId: 'gd', beats: 4, quantize: 'bar', launchStyle: 'retrigger', state: 'stopped' }};
+            }};
+            let concurrentRpcCount = 0;
+            let maxConcurrentRpcs = 0;
+            const makeTab = (tabId, withWebLocks) => {{
+              const listeners = {{}};
+              const mkEl = (tag, cls) => {{
+                const set = new Set((cls || '').split(/\\s+/).filter(Boolean));
+                const ds = {{}}, kids = [];
+                const el = {{
+                  tagName: String(tag || 'div').toUpperCase(), dataset: ds, children: kids, kids,
+                  style: {{ setProperty: () => {{}}, removeProperty: () => {{}} }}, tabIndex: -1,
+                  classList: {{
+                    add: (...cs) => cs.forEach((c) => set.add(c)),
+                    remove: (...cs) => cs.forEach((c) => set.delete(c)),
+                    toggle: (c, f) => (f === undefined ? (set.has(c) ? (set.delete(c), false) : (set.add(c), true)) : (f ? (set.add(c), true) : (set.delete(c), false))),
+                    contains: (c) => set.has(c),
+                  }},
+                  setAttribute: (k, v) => {{ if (k.startsWith('data-')) ds[k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase())] = String(v); }},
+                  getAttribute: () => null,
+                  append: (...ns) => ns.forEach((n) => {{ if (n && typeof n === 'object') {{ n.parentNode = el; kids.push(n); }} }}),
+                  appendChild: (n) => {{ if (n && typeof n === 'object') {{ n.parentNode = el; kids.push(n); }} return n; }},
+                  replaceChildren: (...ns) => {{ kids.length = 0; el.append(...ns); }},
+                  addEventListener: () => {{}}, removeEventListener: () => {{}},
+                  querySelector: () => null, querySelectorAll: () => [],
+                  closest: () => null, contains: () => false, focus: () => {{}},
+                }};
+                return el;
+              }};
+              const viewEl = mkEl('div', ''), gridEl = mkEl('div', 'sg'), stripEl = mkEl('div', ''), qbarWrap = mkEl('div', '');
+              viewEl.append(gridEl, stripEl, qbarWrap);
+              const uiSlots = {{}};
+              const syncUiFromEngine = () => {{
+                for (const k of Object.keys(uiSlots)) delete uiSlots[k];
+                for (const k of Object.keys(engineSlots)) uiSlots[k] = Object.assign({{}}, engineSlots[k]);
+              }};
+              syncUiFromEngine();
+              const S = {{
+                session: {{
+                  id: 'r8-5-s', name: 'r8-5-s', tempo: 120, meter: [4, 4], sampleRate: 48000,
+                  master: {{ id: 'master', name: 'Master', color: '#e0895d', vol: 0, pan: 0 }},
+                  tracks: [{{ id: '23271', name: 'Guitar', kind: 'audio', color: '#e0895d', vol: 0, pan: 0, clips: [] }}],
+                  returns: [],
+                }},
+                scenes: [], launched: {{}}, history: [], future: [],
+                ui: {{ view: 'session', selectedTrackId: '23271', clipId: null }},
+              }};
+              const h = (tagSpec, attrs, ...children) => {{
+                const parts = String(tagSpec || 'div').split('.');
+                const el = mkEl(parts[0] || 'div', parts.slice(1).join(' '));
+                const flat = (arr) => arr.forEach((c) => (Array.isArray(c) ? flat(c) : (c && typeof c === 'object' && el.appendChild(c))));
+                flat(children);
+                return el;
+              }};
+              const tabCueListReads = [];
+              const HX = {{
+                S, h, T: {{ playing: false }}, pos: () => 0,
+                $: (sel) => (sel === '#viewSession' ? viewEl : sel === '#sesGrid' ? gridEl : sel === '#sesStrip' ? stripEl : sel === '#sesBar' ? qbarWrap : null),
+                prefs: {{ get: (_, d) => d, set: () => {{}} }},
+                cues: {{
+                  available: () => true, rolling: false, rows: 8, sr: 48000, sample: 0,
+                  columns: () => S.session.tracks,
+                  tracks: {{ '23271': {{ trackId: '23271', name: 'Guitar', dataType: 'audio', playingSlot: -1, slots: uiSlots }} }},
+                  slot: (tid, n) => (tid === '23271' ? uiSlots[n] || null : null),
+                  apply: (r) => {{
+                    const tr = r && r.tracks && r.tracks[0];
+                    if (!tr) return;
+                    for (const k of Object.keys(uiSlots)) delete uiSlots[k];
+                    (tr.slots || []).forEach((s) => {{ if (!s.empty) uiSlots[s.slot] = Object.assign({{}}, s); }});
+                  }},
+                  kick: () => {{}},
+                }},
+                cueSetClip: async (tid, n, src) => {{
+                  concurrentRpcCount++;
+                  if (concurrentRpcCount > maxConcurrentRpcs) maxConcurrentRpcs = concurrentRpcCount;
+                  await new Promise((r) => setTimeout(r, 12));
+                  try {{
+                    if (src && src.clear) {{ delete engineSlots[n]; return {{ ok: true }}; }}
+                    engineSlots[n] = {{ slot: n, empty: false, name: (src.props && src.props.name) || 'Clip', regionId: src.regionId || 'r', beats: 4, quantize: 'bar', launchStyle: 'retrigger', state: 'stopped' }};
+                    return {{ ok: true }};
+                  }} finally {{
+                    concurrentRpcCount--;
+                  }}
+                }},
+                mcp: {{
+                  connected: true,
+                  has: (t) => ['cue_list', 'cue_set_props', 'cue_launch', 'cue_stop'].includes(t),
+                  call: async (name) => {{
+                    if (name === 'cue_list') {{
+                      tabCueListReads.push(tabId);
+                      return {{
+                        rolling: false, sample: 0, sampleRate: 48000, scenes: 8,
+                        tracks: [{{ trackId: '23271', name: 'Guitar', dataType: 'audio', playingSlot: -1, slots: Object.values(engineSlots).map((s) => Object.assign({{}}, s)) }}],
+                      }};
+                    }}
+                    return {{ ok: true }};
+                  }},
+                }},
+                backToArrangement: async () => ({{ ok: true }}),
+                select: () => {{}}, launch: () => {{}}, launchScene: () => {{}}, stopTrackClip: () => {{}},
+                on: (ev, fn) => {{ (listeners[ev] = listeners[ev] || []).push(fn); }},
+                emit: (ev, p) => {{ (listeners[ev] || []).forEach((fn) => fn(p)); }},
+                onFrame: () => {{}}, bindDrag: () => {{}}, dragY: () => {{}}, meterDb: () => -60,
+                isTrackSelected: () => false,
+                track: (id) => S.session.tracks.find((t) => t.id === id) || null,
+                fmtDb: () => '0.0', fmtPan: () => 'C', dbToY: () => 0.5, yToDb: () => 0, markHeld: () => {{}},
+                toast: () => {{}}, info: () => {{}},
+              }};
+              const win = {{ addEventListener: () => {{}}, removeEventListener: () => {{}}, HX, localStorage: {{ getItem: () => null, setItem: () => {{}} }} }};
+              const doc = {{
+                head: {{ appendChild: () => {{}} }},
+                body: mkEl('body', ''), documentElement: mkEl('html', ''),
+                getElementById: (id) => (id === 'viewSession' ? viewEl : id === 'sesGrid' ? gridEl : null),
+                querySelector: () => null, querySelectorAll: () => [],
+                createElement: (tag) => mkEl(tag, ''), addEventListener: () => {{}},
+              }};
+              const ctx = vm.createContext({{
+                window: win, document: doc, localStorage: win.localStorage,
+                navigator: withWebLocks ? {{ locks: sharedLocks }} : {{}},
+                setTimeout, clearTimeout, Promise, Object, Array, Set, Map, Number, String, Boolean, JSON, Math, Date, Error, RegExp, console,
+              }});
+              vm.runInContext(clipsSrc, ctx);
+              HX.mountSession();
+              return {{ HX, uiSlots, syncUiFromEngine, tabCueListReads }};
+            }};
+
+            (async () => {{
+              /* Scenario 1 (Exact Hunt D2): Tab A insertScene(0) + Tab B moveOrCopySlot(0->4) concurrently */
+              resetEngine();
+              const tabA = makeTab('A', true);
+              const tabB = makeTab('B', true);
+              await Promise.all([
+                tabA.HX.insertScene(0),
+                tabB.HX.moveOrCopySlot('23271', 0, '23271', 4, false),
+              ]);
+              const s1Regions = Object.values(engineSlots).map((s) => s.regionId).sort();
+              const s1MaxConc = maxConcurrentRpcs;
+
+              /* Scenario 2: Tab A insertScene(0) + Tab B moveOrCopySlot(2->6) concurrently (both apply!) */
+              resetEngine();
+              tabA.syncUiFromEngine(); tabB.syncUiFromEngine();
+              maxConcurrentRpcs = 0;
+              await Promise.all([
+                tabA.HX.insertScene(0),
+                tabB.HX.moveOrCopySlot('23271', 2, '23271', 6, false),
+              ]);
+              const s2Regions = Object.values(engineSlots).map((s) => s.regionId).sort();
+              const s2MaxConc = maxConcurrentRpcs;
+              const tabBReadCueListBeforeEdit = tabB.tabCueListReads.length > 0;
+
+              /* Scenario 3: Fallback when navigator.locks is missing (in-tab queue still serializes!) */
+              resetEngine();
+              maxConcurrentRpcs = 0;
+              const tabC = makeTab('C', false);
+              await Promise.all([
+                tabC.HX.insertScene(0),
+                tabC.HX.moveOrCopySlot('23271', 1, '23271', 6, false),
+              ]);
+              const s3Regions = Object.values(engineSlots).map((s) => s.regionId).sort();
+              const s3MaxConc = maxConcurrentRpcs;
+
+              console.log(JSON.stringify({{
+                lockNamesUsed: Array.from(new Set(lockNamesUsed)),
+                maxLockHolders,
+                s1Regions, s1MaxConc,
+                s2Regions, s2MaxConc,
+                tabBReadCueListBeforeEdit,
+                s3Regions, s3MaxConc,
+              }}));
+            }})();
+            """
+        )
+        self.assertEqual(out["lockNamesUsed"], ["hx-grid-edit"])
+        self.assertEqual(out["maxLockHolders"], 1)
+        self.assertEqual(out["s1MaxConc"], 1, "Two tabs must never execute cue_set_clip concurrently")
+        self.assertEqual(out["s1Regions"], ["ga", "gb", "gc", "gd"], "Hunt D2 concurrent two-tab edit must lose ZERO clips")
+        self.assertEqual(out["s2MaxConc"], 1)
+        self.assertEqual(out["s2Regions"], ["ga", "gb", "gc", "gd"], "Concurrent two-tab edits that both apply must lose ZERO clips")
+        self.assertTrue(out["tabBReadCueListBeforeEdit"], "Tab B must re-read cue_list after acquiring lock")
+        self.assertEqual(out["s3MaxConc"], 1, "Fallback in-tab queue must still serialize when navigator.locks is missing")
+        self.assertEqual(out["s3Regions"], ["ga", "gb", "gc", "gd"])
+
 
 if __name__ == "__main__":
     unittest.main()
