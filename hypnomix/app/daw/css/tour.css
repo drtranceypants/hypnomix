@@ -112,7 +112,7 @@
   .topbar .session-name { max-width: 14ch; }
 }
 @media (max-width: 960px) {
-  .app { --top-h: auto; }
+  .app { --top-h: 104px; }
   .topbar { flex-wrap: wrap; flex-direction: row; row-gap: 4px; padding-block: 4px; }
   .topbar .topbar-row1 { flex-wrap: wrap !important; row-gap: 4px; }
   .topbar .transport { flex-wrap: wrap; justify-content: flex-start; row-gap: 4px; }
@@ -127,7 +127,7 @@
 }
 @media (max-width: 600px) {
   .tour-offer { left: 8px; right: 8px; bottom: calc(var(--status-h, 22px) + 40px); width: auto; }
-  .app { --top-h: auto; }                                /* phone: the wrapped top bar sets its own height, so controls are never cut off */
+  .app { --top-h: auto; }                                  /* phone: the wrapped top bar sets its own height, so controls are never cut off */
   .topbar .transport { flex-wrap: wrap; }
   .noeng { top: calc(var(--app-h) + 151px); }            /* live.css sums --top-h for this overlay, which does not work with auto */
 }
