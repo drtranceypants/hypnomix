@@ -2,15 +2,24 @@
 
 These run on macOS (and Windows) by faking os.name / sys.platform where needed.
 """
+import io
 import json
 import os
+import shutil
+import stat
+import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
-from pathlib import Path
+import zipfile
+from pathlib import Path, PureWindowsPath
 from unittest import mock
 
 from hypnomix.app import engine_addon as EA
+from hypnomix.app import server as SV
+from hypnomix.app import ui as UI
+from hypnomix.store import install as SI
 from hypnomix.workflow import scan as SC
 
 
@@ -168,6 +177,94 @@ class TestStudioUnavailableFallback(unittest.TestCase):
         app_js = (Path(__file__).resolve().parents[1] / "hypnomix" / "app" / "daw" / "js" / "app.js").read_text(encoding="utf-8")
         self.assertIn("st.studio_supported === false", app_js)
         self.assertIn("Open Standalone", app_js)
+
+
+class TestFileUrlAndStoreLinkSecurity(unittest.TestCase):
+    def test_bug_win_02_bare_path_and_ui_barePath_decode_file_urls_consistently(self):
+        cases = [
+            ("file:///a/B%20C/s.als", "/a/B C/s.als"),
+            ("FILE:///a/B%20C/s.als", "/a/B C/s.als"),
+            ("file:///C:/Music/s.rpp", "C:/Music/s.rpp"),
+            ("FILE:///C:/Music/My%20Song.rpp", "C:/Music/My Song.rpp"),
+            ("file:///C%3A/Music/My%20Song.rpp", "C:/Music/My Song.rpp"),
+            ("file://localhost/C:/Music/My%20Song.rpp", "C:/Music/My Song.rpp"),
+            ("FILE://LOCALHOST/C:/Music/My%20Song.rpp", "C:/Music/My Song.rpp"),
+            ("file://localhost/a/B%20C/s.als", "/a/B C/s.als"),
+            ("file://C:/Music/My%20Song.rpp", "C:/Music/My Song.rpp"),
+            ("file://server/share/My%20Song/s.als", "//server/share/My Song/s.als"),
+            ("FILE://server/share/My%20Song/s.als", "//server/share/My Song/s.als"),
+            ("file:////server/share/My%20Song/s.als", "//server/share/My Song/s.als"),
+            ("file://///server/share/My%20Song/s.als", "//server/share/My Song/s.als"),
+            ('"file://localhost/C:/Music/My%20Song.rpp"', "C:/Music/My Song.rpp"),
+            ("file:///C:/Music/100%ZZ.rpp", "C:/Music/100%ZZ.rpp"),
+        ]
+        for raw, expected in cases:
+            with self.subTest(raw=raw):
+                got = SV.bare_path(raw)
+                self.assertEqual(got, expected)
+                if raw.lower().startswith("file://server/") or raw.lower().startswith("file:////"):
+                    self.assertEqual(PureWindowsPath(got), PureWindowsPath(r"\\server\share\My Song\s.als"))
+                elif "C:" in expected:
+                    self.assertEqual(PureWindowsPath(got), PureWindowsPath(expected))
+
+        node = shutil.which("node")
+        if node:
+            page = UI.PAGE
+            start = page.index("const barePath = ")
+            end = page.index("// An error or a notice", start)
+            bare_js = page[start:end]
+            payload = json.dumps([raw for raw, _ in cases])
+            script = f"""
+{bare_js}
+const inputs = {payload};
+console.log(JSON.stringify(inputs.map(barePath)));
+"""
+            proc = subprocess.run([node, "-e", script], capture_output=True, text=True, encoding="utf-8", check=True)
+            js_results = json.loads(proc.stdout.strip())
+            self.assertEqual(js_results, [expected for _, expected in cases])
+
+    def test_bug_win_06_store_safe_link_rejects_windows_backslashes_and_drive_letters(self):
+        bad_targets = [
+            r"\\server\share\evil.dll",
+            r"\Windows\System32\evil.dll",
+            r"C:\Windows\System32\evil.dll",
+            "C:/Windows/System32/evil.dll",
+            "C:relative.dll",
+            "d:nested\\evil.dll",
+            r"..\outside.txt",
+            r"sub\..\..\outside.txt",
+            "/etc/passwd",
+            "../../../etc/passwd",
+            "",
+        ]
+        for tgt in bad_targets:
+            with self.subTest(target=tgt):
+                self.assertFalse(SI._safe_link("Foo.vst3/Contents/link", tgt))
+
+        self.assertTrue(SI._safe_link("Foo.vst3/Contents/MacOS/Foo", "../Resources/libfoo.dylib"))
+        self.assertTrue(SI._safe_link("Foo.vst3/Contents/link", "sibling"))
+        self.assertTrue(SI._safe_link("Foo.vst3/Contents/self", "."))
+
+        # End-to-end unpack rejects archives containing backslash or drive-letter symlink targets
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            for idx, tgt in enumerate((r"\\server\share\evil.dll", r"C:\Windows\evil.dll", "C:relative.dll")):
+                zp = root / f"bad_{idx}.zip"
+                with zipfile.ZipFile(zp, "w") as zf:
+                    info = zipfile.ZipInfo("Foo.vst3/Contents/evil")
+                    info.external_attr = (stat.S_IFLNK | 0o777) << 16
+                    zf.writestr(info, tgt)
+                with self.assertRaises(SI.StoreError):
+                    SI.unpack(zp, root / f"out_zip_{idx}")
+
+                tp = root / f"bad_{idx}.tar.gz"
+                with tarfile.open(tp, "w:gz") as tf:
+                    ti = tarfile.TarInfo("Foo.vst3/Contents/evil")
+                    ti.type = tarfile.SYMTYPE
+                    ti.linkname = tgt
+                    tf.addfile(ti)
+                with self.assertRaises(SI.StoreError):
+                    SI.unpack(tp, root / f"out_tar_{idx}")
 
 
 if __name__ == "__main__":

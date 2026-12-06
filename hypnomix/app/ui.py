@@ -237,6 +237,19 @@ const barePath = v => {
   let s = String(v == null ? '' : v).trim();
   const pairs = {'"': '"', "'": "'", '“': '”', '‘': '’'};
   if (s.length >= 2 && pairs[s[0]] === s[s.length - 1]) s = s.slice(1, -1).trim();
+  if (/^file:\/\//i.test(s)) {
+    let rest = s.slice(7);
+    const low = rest.toLowerCase();
+    if (low === 'localhost' || low.startsWith('localhost/') || low.startsWith('localhost\\')) {
+      rest = rest.slice(9) || '/';
+    } else if (rest.startsWith('//') || rest.startsWith('\\\\')) {
+      rest = '//' + rest.replace(/^[/\\]+/, '');
+    } else if (!rest.startsWith('/') && !rest.startsWith('\\') && !/^[A-Za-z](?::|%3[Aa])(?:[\\/]|$)/.test(rest) && rest) {
+      rest = '//' + rest;
+    }
+    s = rest.replace(/(?:%[0-9a-fA-F]{2})+/g, m => { try { return decodeURIComponent(m); } catch (_) { return m; } });
+    if (/^[/\\][A-Za-z]:(?:[\\/]|$)/.test(s)) s = s.slice(1);
+  }
   return s;
 };
 // An error or a notice is shown in the page, where a screen reader reads it too: never in a pop-up that takes the page away.

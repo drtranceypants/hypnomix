@@ -32,6 +32,7 @@ import hashlib
 import http.client
 import json
 import os
+import posixpath
 import re
 import shutil
 import stat
@@ -398,10 +399,11 @@ def _safe_name(name):
 
 
 def _safe_link(name, target):
-    if target.startswith("/"):
+    if not target or "\\" in target or target.startswith("/") or re.match(r"^[A-Za-z]:", target):
         return False
-    joined = os.path.normpath(os.path.join(os.path.dirname(name), target))
-    return not (joined.startswith("..") or os.path.isabs(joined))
+    norm_name = name.replace("\\", "/")
+    joined = posixpath.normpath(posixpath.join(posixpath.dirname(norm_name), target))
+    return not (joined == ".." or joined.startswith("../") or posixpath.isabs(joined) or os.path.isabs(joined))
 
 
 def archive_kind(name):

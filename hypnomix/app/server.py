@@ -1855,8 +1855,20 @@ def bare_path(raw):
         s = s[1:-1].strip()
     if s.lower().startswith("file://"):
         from urllib.parse import unquote
-        s = unquote(s[7:])
-        if re.match(r"^/[A-Za-z]:[\\/]", s):
+        rest = s[7:]
+        low = rest.lower()
+        if low == "localhost" or low.startswith(("localhost/", "localhost\\")):
+            rest = rest[9:] or "/"
+        elif rest.startswith(("//", "\\\\")):
+            rest = "//" + rest.lstrip("/\\")
+        elif rest.startswith(("/", "\\")):
+            pass
+        elif re.match(r"^[A-Za-z](?::|%3[Aa])(?:[\\/]|$)", rest):
+            pass
+        elif rest:
+            rest = "//" + rest
+        s = unquote(rest)
+        if re.match(r"^[/\\][A-Za-z]:(?:[\\/]|$)", s):
             s = s[1:]                                    # file:///C:/Music/Song.rpp
     return s
 
