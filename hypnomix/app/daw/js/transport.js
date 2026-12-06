@@ -267,7 +267,7 @@
   };
   HX.stop = async function () {
     if (busy()) return;
-    ++playSeq;
+    const seq = ++playSeq;
     if (!T.playing) {
       // second stop returns to 1.1.1 and ensures the whole Set is stopped (Live-style): cue_stop -> transport_stop -> locate(0)
       if (S.launched && Object.keys(S.launched).length) {
@@ -282,11 +282,12 @@
         return;
       }
       return queueTransport(async () => {
+        if (!HX.mcp.connected) return null;
         if (HX.cues && HX.cues.available && HX.cues.available() && HX.cues.hasActive && HX.cues.hasActive()) {
           try { await HX.stopAllClips({ now: true }); } catch (_) {}
         }
         bumpGrace(2000);
-        try { const r = await HX.mcp.locate(0); sent(r); return r; } catch (e) { refused(e); }
+        try { const r = await HX.mcp.locate(0); sent(r); return r; } catch (e) { if (seq === playSeq) refused(e); }
       });
     }
     const wasRec = T.rec;
@@ -300,6 +301,7 @@
     HX.emit('transport'); HX.emit('launch');
     if (HX.mcp.connected) {
       return queueTransport(async () => {
+        if (!HX.mcp.connected) return null;
         if (hadActiveCues) {
           try { await HX.stopAllClips({ now: true }); } catch (_) {}
         }
@@ -310,7 +312,7 @@
           sent(stopRes);
           if (wasRec && HX.refreshRegions) setTimeout(() => HX.refreshRegions(HX.allTracks().filter((t) => t.arm && t.real).map((t) => t.id)), 300);
         } catch (e) {
-          refused(e);
+          if (seq === playSeq) refused(e);
         }
         if (hasArrRec && HX.cues && HX.cues.flushArrangementRec) {
           const engSample = stopRes && typeof stopRes.sample === 'number' ? stopRes.sample : null;

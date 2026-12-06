@@ -151,7 +151,8 @@ later(function () {
         ls = r["afterLoopStop"]
         self.assertTrue(ls["playingMid"])
         self.assertFalse(ls["playingAfterStop"])
-        self.assertEqual(ls["callsBeforeResolve"], ["locate:192000", "stop:"])
+        # queueTransport serialises stop after the in-flight locate finishes (never concurrently before resolve)
+        self.assertEqual(ls["callsBeforeResolve"], ["locate:192000"])
         self.assertFalse(ls["playingAfterLocate"])
         self.assertEqual(ls["callsAfterLocate"], ["locate:192000", "stop:"])
 
@@ -268,6 +269,98 @@ flush(function () {
         self.assertEqual(r["case3"]["callsBefore"], ["stop"])
         self.assertEqual(r["case3"]["callsAfter"], ["stop", "locate:192000", "loopRange", "loopToggle:true"])
         self.assertTrue(r["case3"]["playing"])
+
+    def test_stop_while_play_locate_pending_serializes_stop_after_locate_even_on_locate_error_or_double_stop(self):
+        r = run_js(self, TRACKS + ENGINE + r"""
+HX.S.session.sampleRate = 48000;
+HX.S.session.loop.on = true;
+HX.T.stopBeat = 40;
+HX.exportRefused = function (e) { return !!(e && /-32003/.test(e.message)); };
+
+function flush(cb) {
+  var n = 12;
+  (function step() {
+    if (--n <= 0) cb();
+    else Promise.resolve().then(step);
+  })();
+}
+
+/* Case 1: Stop pressed while Play's locate rejects -> transport_stop MUST still run after locate settles, never play/loop */
+var locReject = null;
+HX.mcp.locate = function (sample) {
+  calls.push('locate:' + sample);
+  return new Promise(function (_, reject) { locReject = reject; });
+};
+HX.play();
+HX.stop();
+var c1Before = calls.slice();
+locReject(new Error('locate failed'));
+flush(function () {
+  var case1 = { before: c1Before, after: calls.slice(), playing: HX.T.playing };
+
+  /* Case 2: Double-stop while Play's locate is pending -> locate -> stop -> locate:0, never play/loop */
+  calls = [];
+  var locResolvers = [];
+  HX.mcp.locate = function (sample) {
+    calls.push('locate:' + sample);
+    return new Promise(function (resolve) { locResolvers.push(resolve); });
+  };
+  HX.play();
+  HX.stop();
+  HX.stop();
+  var c2Before = calls.slice();
+  locResolvers[0]({});
+  flush(function () {
+    var c2AfterFirst = calls.slice();
+    if (locResolvers[1]) locResolvers[1]({});
+    flush(function () {
+      var case2 = { before: c2Before, afterFirst: c2AfterFirst, afterAll: calls.slice(), playing: HX.T.playing };
+
+      /* Case 3: Play(8) -> Stop (stop rejects with -32003) -> Play(24): superseded stop error must NOT clear Play(24)'s playing/graceUntil */
+      calls = [];
+      locResolvers = [];
+      var stopReject = null;
+      HX.mcp.stop = function () {
+        calls.push('stop:');
+        return new Promise(function (_, reject) { stopReject = reject; });
+      };
+      now = 500;
+      HX.play(8);
+      HX.stop();
+      HX.play(24);
+      locResolvers[0]({});
+      flush(function () {
+        stopReject(new Error('-32003 export busy'));
+        flush(function () {
+          var midGrace = HX.T.graceUntil;
+          var midPlaying = HX.T.playing;
+          if (locResolvers[1]) locResolvers[1]({});
+          flush(function () {
+            print(JSON.stringify({
+              case1: case1,
+              case2: case2,
+              case3: { midGrace: midGrace, midPlaying: midPlaying, playing: HX.T.playing, calls: calls.slice() },
+            }));
+          });
+        });
+      });
+    });
+  });
+});
+""", self.FILES)
+        self.assertEqual(r["case1"]["before"], ["locate:192000"])
+        self.assertEqual(r["case1"]["after"], ["locate:192000", "stop:"])
+        self.assertFalse(r["case1"]["playing"])
+
+        self.assertEqual(r["case2"]["before"], ["locate:192000"])
+        self.assertEqual(r["case2"]["afterFirst"], ["locate:192000", "stop:", "locate:0"])
+        self.assertEqual(r["case2"]["afterAll"], ["locate:192000", "stop:", "locate:0"])
+        self.assertFalse(r["case2"]["playing"])
+
+        self.assertTrue(r["case3"]["midPlaying"], r["case3"])
+        self.assertGreater(r["case3"]["midGrace"], 500, r["case3"])
+        self.assertTrue(r["case3"]["playing"], r["case3"])
+        self.assertEqual(r["case3"]["calls"], ["locate:192000", "stop:", "locate:576000", "L.loop:true"])
 
 
 class EndOfTheSong(unittest.TestCase):
