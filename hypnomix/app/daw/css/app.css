@@ -2667,7 +2667,7 @@ button { cursor: default; }
 .arr-zoom .hx-width-slider { width: clamp(64px, calc(76px * var(--ui-scale)), 104px); margin: 0 2px; }
 
 /* ───────────── session clip grid ───────────── */
-.view-session { flex-direction: column; overflow: hidden; }
+.view-session { position: relative; flex-direction: column; overflow: hidden; }
 .sg-bar { flex: none; display: flex; flex-wrap: nowrap; align-items: center; gap: var(--s2) var(--s3); padding: 4px var(--s4); background: var(--bg1); border-bottom: 1px solid var(--line); min-width: 0; }
 .sg-bar .sg-bar-btn { height: calc(22px * var(--ui-scale)); min-height: calc(22px * var(--ui-scale)); padding: 0 7px; font-size: var(--fs-xs); flex-shrink: 0; }
 .view-session.sg-hide-mix .sg-mix,
@@ -2677,7 +2677,9 @@ button { cursor: default; }
 #djTrackDeck .sg-bar { display: none; }
 #djTrackDeck .cue-strip,
 .app[data-view="dj"] .cue-strip { display: none !important; }
-.sg-scroll { flex: 1 1 0; min-height: 0; overflow: auto; background: var(--bg0); }
+.sg-scroll { flex: 1 1 0; min-height: 120px; overflow: auto; background: var(--bg0); }
+#djTrackDeck .sg-scroll,
+.app[data-view="dj"] .view-session .sg-scroll { min-height: 0; }
 .sg, .sg-grid { display: grid; grid-auto-rows: var(--sg-row-h, 28px); min-width: 100%; width: max-content; position: relative; }
 .sg .col-h { position: sticky; top: 0; z-index: 2; background: var(--bg1); border-bottom: 1px solid var(--line); border-right: 1px solid var(--line); padding: 0 var(--s4); display: flex; align-items: center; gap: var(--s3); height: clamp(28px, calc(26px * var(--chrome-scale)), 38px); font-weight: 600; font-size: clamp(11px, var(--fs-s), 14px); color: var(--tx0); white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .sg .col-h.col-h-scenes { position: sticky; right: 0; top: 0; z-index: 4; justify-content: space-between; gap: 6px; padding: 0 6px; color: var(--tx2); background: var(--bg1); border-left: 1px solid var(--line); overflow: hidden; }
@@ -2698,8 +2700,11 @@ button { cursor: default; }
 .slot.clip { background: color-mix(in srgb, var(--c) 82%, #000); color: var(--clip-tx); font-weight: 600; }
 [data-theme="light"] .slot.clip { background: var(--c); }
 .slot.clip:hover { filter: brightness(1.08); }
-.slot.clip .tri { width: 0; height: 0; border-left: 7px solid rgba(0,0,0,.6); border-top: 4.5px solid transparent; border-bottom: 4.5px solid transparent; flex: none; }
-.slot.clip span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: clamp(10.5px, var(--fs-s), 14px); }
+.slot.clip .slot-launch { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 100%; margin: 0 -2px 0 -4px; padding: 0; border: 0; background: transparent; cursor: pointer; color: inherit; }
+.slot.clip .slot-launch:hover .tri { transform: scale(1.15); }
+.slot.clip .tri { width: 0; height: 0; border-left: 7px solid rgba(0,0,0,.6); border-top: 4.5px solid transparent; border-bottom: 4.5px solid transparent; flex: none; transition: transform 80ms ease; }
+.slot.clip .slot-name,
+.slot.clip span { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: clamp(10.5px, var(--fs-s), 14px); cursor: pointer; }
 .slot.clip.playing { box-shadow: 0 0 0 1px var(--tx0) inset; }
 .slot.clip.playing .tri { border-left-color: #0b2d16; animation: blink .5s steps(2) infinite; }
 .slot.clip.queued .tri { animation: blink .25s steps(2) infinite; }
@@ -3817,9 +3822,24 @@ footer.status, .status { display: flex; align-items: center; gap: var(--s3); pad
 button.cue-chip { border: 0; font: inherit; font-size: var(--fs-s); line-height: 1.4; }
 .cue-chip[aria-pressed="true"] { outline: 2px solid var(--tx0); outline-offset: 1px; }
 .cue-chip:focus-visible { outline: 2px solid var(--tx0); outline-offset: 1px; }
-/* selected cue slot launch settings panel (js/clips.js), matching .clipd .props */
-.cue-props { flex: none; display: flex; flex-direction: column; gap: var(--s3); padding: var(--s3) var(--s4); background: var(--bg0); border-top: 1px solid var(--line); }
+/* selected cue slot launch settings panel (js/clips.js): docked inside bottom Clip View so it never squeezes .sg-scroll */
+.cue-props { flex: none; display: flex; flex-direction: column; gap: var(--s3); padding: var(--s3) var(--s4); background: var(--bg0); border-top: 1px solid var(--line); box-sizing: border-box; }
 .cue-props[hidden] { display: none; }
+.view-session > .cue-props { position: absolute; left: 0; right: 0; bottom: 0; z-index: 12; max-height: 45%; overflow: auto; box-shadow: 0 -4px 16px rgba(0,0,0,.45); }
+.dev-chain .cue-props.cue-props-docked { flex: 0 0 clamp(256px, 32%, 380px); min-width: 240px; max-width: 100%; height: 100%; overflow: auto; border-top: 0; border-left: 1px solid var(--line); background: var(--bg1); }
+@media (max-height: 760px) {
+  .view-session .sg-bar { padding: 2px var(--s3); }
+  .view-session .sg-scroll { min-height: 112px; }
+  .view-session .sg-mix { height: var(--sg-mix-h, 96px); min-height: 76px; }
+  .view-session .sg-bottom-tabs { padding: 2px 6px; }
+}
+@media (max-width: 600px) {
+  .view-session .sg-bar { flex-wrap: wrap; gap: 3px 6px; padding: 3px 6px; }
+  .view-session .sg-scroll { min-height: 140px; }
+  .view-session .sg-mix { height: var(--sg-mix-h, 92px); min-height: 72px; }
+  .view-session .sg-mix .cell.master-cell { flex: 0 0 124px; width: 124px !important; }
+  .dev-chain .cue-props.cue-props-docked { flex: 1 1 100%; min-width: 0; height: auto; border-left: 0; border-top: 1px solid var(--line); }
+}
 .cue-props-head { display: flex; align-items: center; gap: var(--s3); font-weight: 600; color: var(--tx0); font-size: var(--fs-s); }
 .cue-props-head i { width: 4px; height: 12px; border-radius: 1px; flex: none; }
 .cue-props-head small { color: var(--tx3); font-weight: 400; font-family: var(--mono); }

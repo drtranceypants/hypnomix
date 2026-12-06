@@ -16,8 +16,82 @@
      Enter, then Enter on a slot puts it there (as a drop does; Esc lets go). cells[row][col] is the grid as shown;
      focusKey ('trackId:row', 'scene:row', 'stop:trackId', 'stop:all') survives a redraw. */
   let cells = [], focusKey = null, pick = null;
+  const selectedSlots = new Set();
+  let selSlotAnchor = null;
   const live = () => !!(HX.cues && HX.cues.available());
   const sceneNames = {};
+  const selectOnLaunch = () => !(HX.settings && typeof HX.settings.get === 'function' && HX.settings.get('record_warp_launch', 'select_on_launch', true) === false);
+
+  function findClipViewChain() {
+    const dev = HX.$ && HX.$('#devices');
+    return (dev && typeof dev.querySelector === 'function' && dev.querySelector('.dev-chain')) || null;
+  }
+  function openBottomClipView(forceExpand) {
+    if (forceExpand) {
+      const app = HX.$ && HX.$('#app');
+      if (app && app.classList && app.classList.contains('bottom-min') && typeof HX.toggleBottom === 'function') HX.toggleBottom();
+    }
+    if (S.ui && S.ui.bottom !== 'clip') {
+      S.ui.bottom = 'clip';
+      if (HX.emit) HX.emit('bottom');
+    }
+  }
+  function dockPropsPanel() {
+    if (!propsPanel) return;
+    const devChain = findClipViewChain();
+    if (devChain) {
+      const show = !propsPanel.hidden && S.ui && S.ui.bottom === 'clip';
+      if (show) {
+        propsPanel.classList.add('cue-props-docked');
+        if (propsPanel.parentNode !== devChain) devChain.append(propsPanel);
+      } else {
+        propsPanel.classList.remove('cue-props-docked');
+        if (propsPanel.parentNode === devChain && typeof propsPanel.remove === 'function') propsPanel.remove();
+      }
+    } else {
+      propsPanel.classList.remove('cue-props-docked');
+      if (root && propsPanel.parentNode !== root) root.append(propsPanel);
+    }
+  }
+  function scheduleDockProps() {
+    dockPropsPanel();
+    if (typeof Promise === 'function') Promise.resolve().then(dockPropsPanel);
+  }
+  function selectSlotCell(el, tid, row, clipId, opts) {
+    const o = opts || {};
+    const key = tid + ':' + row;
+    if (o.modKey) {
+      if (selectedSlots.has(key)) selectedSlots.delete(key);
+      else selectedSlots.add(key);
+      selSlotAnchor = { tid, row };
+    } else if (o.shiftKey && selSlotAnchor) {
+      const tracks = engine ? C().columns() : S.session.tracks.filter((t) => !(HX.groups && HX.groups.hidden && HX.groups.hidden(t)));
+      const aCol = tracks.findIndex((t) => t.id === selSlotAnchor.tid);
+      const bCol = tracks.findIndex((t) => t.id === tid);
+      if (aCol >= 0 && bCol >= 0) {
+        selectedSlots.clear();
+        const c0 = Math.min(aCol, bCol), c1 = Math.max(aCol, bCol);
+        const r0 = Math.min(selSlotAnchor.row, row), r1 = Math.max(selSlotAnchor.row, row);
+        for (let rr = r0; rr <= r1; rr++) {
+          for (let cc = c0; cc <= c1; cc++) {
+            selectedSlots.add(tracks[cc].id + ':' + rr);
+          }
+        }
+      } else {
+        selectedSlots.clear();
+        selectedSlots.add(key);
+      }
+    } else {
+      selectedSlots.clear();
+      selectedSlots.add(key);
+      selSlotAnchor = { tid, row };
+    }
+    focusKey = key;
+    rove();
+    if (el && typeof el.focus === 'function') el.focus({ preventScroll: true });
+    if (HX.select) HX.select(tid, clipId || null);
+    if (o.openClipView && clipId) openBottomClipView(!!o.forceExpand);
+  }
 
   /* ── Scene tempo & time signature headers (e.g. "Chorus 128 BPM 4/4") ── */
   HX.parseSceneHeader = function (name) {
@@ -1351,7 +1425,8 @@
     root._fitSceneRows = fitSceneRows;
     root._reclampMixHeight = reclampMixHeight;
     root._syncMixScrollbar = syncMixScrollbar;
-    root.append(sgBar, scrollBox, propsPanel, strip, mixResizer, mix, djDock, bottomTabsBar);
+    if (findClipViewChain()) root.append(sgBar, scrollBox, strip, mixResizer, mix, djDock, bottomTabsBar);
+    else root.append(sgBar, scrollBox, propsPanel, strip, mixResizer, mix, djDock, bottomTabsBar);
     if (HX.bindToolbarOverflow) HX.bindToolbarOverflow(sgBar, { keepFirst: 1, label: 'More' });
     render();
     if (HX.syncMuteSoloButtons) HX.syncMuteSoloButtons();
@@ -1441,19 +1516,36 @@
         const slotIdx = origIdx >= 0 ? origIdx : ti;
         let el;
         if (s) {
-          el = h('div.slot.clip', { style: { '--c': t.color }, 'data-info': s.name + ' · click or Enter to launch (quantised to the next bar) · ' + sc.name },
-            h('i.tri'), h('span', null, s.name), h('i.prog'));
-          el.addEventListener('click', () => { HX.select(t.id, s.clipId); HX.launch(t.id, si); });
+          const launchDemo = () => {
+            if (selectOnLaunch()) selectSlotCell(el, t.id, si, s.clipId, { openClipView: false });
+            else { focusKey = t.id + ':' + si; rove(); }
+            HX.launch(t.id, si);
+          };
+          const launchBtn = h('button.slot-launch', {
+            type: 'button', tabindex: '-1', 'aria-label': 'Launch ' + s.name,
+            'data-info': 'Launch ' + s.name + ' (quantised)',
+            onclick: (e) => { e.stopPropagation(); launchDemo(); },
+          }, h('i.tri'));
+          el = h('div.slot.clip', { style: { '--c': t.color }, 'data-info': s.name + ' · click triangle or Enter to launch, click name to select in Clip View · ' + sc.name },
+            launchBtn, h('span.slot-name', null, s.name), h('i.prog'));
+          el._launch = launchDemo;
+          el.addEventListener('click', (e) => {
+            selectSlotCell(el, t.id, si, s.clipId, { shiftKey: !!e.shiftKey, modKey: !!(e.metaKey || e.ctrlKey), openClipView: true });
+          });
+          el.addEventListener('dblclick', (e) => {
+            if (e.target && e.target.closest && e.target.closest('.slot-launch')) return;
+            selectSlotCell(el, t.id, si, s.clipId, { openClipView: true, forceExpand: true });
+          });
           el.addEventListener('contextmenu', (e) => {
             e.preventDefault();
             if (!HX.openContextMenu) return;
-            HX.select(t.id, s.clipId);
+            selectSlotCell(el, t.id, si, s.clipId, { openClipView: false });
             HX.openContextMenu(e.clientX, e.clientY, [
               { header: s.name },
               { label: 'Launch Clip', run: () => HX.launch(t.id, si) },
               { label: 'Stop Track', run: () => HX.stopTrackClip && HX.stopTrackClip(t.id) },
               { sep: true },
-              { label: 'Show Clip in Bottom Bar', run: () => { const app = HX.$('#app'); if (app && app.classList.contains('bottom-min') && HX.toggleBottom) HX.toggleBottom(); S.ui.bottom = 'clip'; HX.emit('bottom'); } },
+              { label: 'Show Clip in Bottom Bar', run: () => openBottomClipView(true) },
               { label: 'Rename Slot…', run: () => { const next = typeof prompt === 'function' ? prompt('Rename clip:', s.name) : null; if (next && next.trim()) { s.name = next.trim(); render(); } } },
               { label: 'Duplicate to Next Scene', run: () => { if (S.scenes[si + 1]) { S.scenes[si + 1].slots[slotIdx] = Object.assign({}, s); render(); HX.toast('Duplicated ' + s.name); } else HX.toast('No scene below'); } },
               { sep: true },
@@ -1461,8 +1553,10 @@
             ], s.name + ' slot actions');
           });
         } else {
+          const stopDemo = () => { HX.select(t.id); HX.stopTrackClip(t.id); };
           el = h('div.slot.empty', { 'data-info': 'Empty slot · click to stop this track\'s clip' });
-          el.addEventListener('click', () => { HX.select(t.id); HX.stopTrackClip(t.id); });
+          el._launch = stopDemo;
+          el.addEventListener('click', () => { focusKey = t.id + ':' + si; rove(); if (el.focus) el.focus({ preventScroll: true }); stopDemo(); });
           el.addEventListener('contextmenu', (e) => {
             e.preventDefault();
             if (!HX.openContextMenu) return;
@@ -1525,20 +1619,46 @@
         let el;
         if (s && !s.empty) {
           filled++;
+          const cueId = 'cue:' + t.id + ':' + n;
+          const launchEng = () => {
+            if (selectOnLaunch()) selectSlotCell(el, t.id, n, cueId, { openClipView: false });
+            else { focusKey = t.id + ':' + n; rove(); }
+            HX.launch(t.id, n);
+          };
+          const launchBtn = h('button.slot-launch', {
+            type: 'button', tabindex: '-1', 'aria-label': 'Launch ' + s.name,
+            'data-info': 'Launch ' + s.name + ' (' + quantWords(s.quantize) + ')',
+            onclick: (e) => { e.stopPropagation(); launchEng(); },
+          }, h('i.tri'));
           const x = h('button.cue-x', { tabindex: '-1', 'aria-label': 'Clear the slot of ' + t.name, 'data-info': 'Clear this slot (the clip goes; the Arrangement is not touched) · Delete on the focused slot', onclick: (e) => { e.stopPropagation(); HX.cueClear(t.id, n); } }, '×');
           el = h('div.slot.clip', { style: { '--c': t.color }, 'data-info': slotInfo(s) },
-            h('i.tri'), h('span', null, s.name), x, h('i.prog'));
-          el.addEventListener('click', () => { HX.select(t.id, 'cue:' + t.id + ':' + n); HX.launch(t.id, n); });
+            launchBtn, h('span.slot-name', null, s.name), x, h('i.prog'));
+          el._launch = launchEng;
+          el.addEventListener('click', (e) => {
+            selectSlotCell(el, t.id, n, cueId, { shiftKey: !!e.shiftKey, modKey: !!(e.metaKey || e.ctrlKey), openClipView: true });
+          });
+          el.addEventListener('dblclick', (e) => {
+            if (e.target && e.target.closest && e.target.closest('.slot-launch, .cue-x')) return;
+            selectSlotCell(el, t.id, n, cueId, { openClipView: true, forceExpand: true });
+          });
         } else if (grpMemSlots.length > 0) {
           /* a member shown in its own column already counts its clip; a folded group's members count here */
           filled += grpMemSlots.filter((m) => HX.groups.hidden && HX.groups.hidden(HX.track(m.tid))).length;
           const lbl = grpMemSlots.length === 1 ? grpMemSlots[0].sl.name : (grpMemSlots.length + ' clips');
+          const launchGrp = () => { HX.select(t.id); grpMemSlots.forEach((m) => HX.launch(m.tid, n)); };
+          const launchBtn = h('button.slot-launch', {
+            type: 'button', tabindex: '-1', 'aria-label': 'Launch ' + t.name + ' group scene ' + (n + 1),
+            onclick: (e) => { e.stopPropagation(); launchGrp(); },
+          }, h('i.tri'));
           el = h('div.slot.clip.group-slot', { style: { '--c': t.color }, 'data-info': t.name + ' group · click to launch all ' + grpMemSlots.length + ' member clip(s) in Scene ' + (n + 1) },
-            h('i.tri'), h('span', null, lbl), h('i.prog'));
-          el.addEventListener('click', () => { HX.select(t.id); grpMemSlots.forEach((m) => HX.launch(m.tid, n)); });
+            launchBtn, h('span.slot-name', null, lbl), h('i.prog'));
+          el._launch = launchGrp;
+          el.addEventListener('click', launchGrp);
         } else {
+          const stopEng = () => { HX.select(t.id); if (grp) (grp.members || []).forEach((m) => HX.stopTrackClip(m.trackId)); else HX.stopTrackClip(t.id); };
           el = h('div.slot.empty', { 'data-info': grp ? ('Empty slot · click to stop the clips of ' + t.name + '’s members · drop a region or an audio file here') : ('Empty slot · click to stop ' + t.name + '’s clip · drop a region or an audio file here') });
-          el.addEventListener('click', () => { HX.select(t.id); if (grp) (grp.members || []).forEach((m) => HX.stopTrackClip(m.trackId)); else HX.stopTrackClip(t.id); });
+          el._launch = stopEng;
+          el.addEventListener('click', () => { focusKey = t.id + ':' + n; rove(); if (el.focus) el.focus({ preventScroll: true }); stopEng(); });
         }
         cell(el, t, n, ti, t.name + ', slot ' + (n + 1) + ', ' + (s && !s.empty ? s.name
           : grpMemSlots.length ? ('group, launches ' + grpMemSlots.length + ' member clip' + (grpMemSlots.length === 1 ? '' : 's')) : 'empty'));
@@ -1610,7 +1730,7 @@
     /* a rebuild keeps the keyboard where it was: the control with the same id, or the same jump button */
     const keep = had ? (act.id || (act.parentNode && act.parentNode.dataset && act.parentNode.dataset.prop ? act.parentNode.dataset.prop + ':' + act.textContent : '')) : '';
     const sel = selectedCue();
-    if (!sel) { propsPanel.hidden = true; propsPanel.innerHTML = ''; return; }
+    if (!sel) { propsPanel.hidden = true; propsPanel.innerHTML = ''; dockPropsPanel(); return; }
     const { tid, n, slot: s, track: t } = sel;
     propsPanel.hidden = false;
     propsPanel.innerHTML = '';
@@ -1742,6 +1862,7 @@
     gridEl.append(wrap('cuePropIso', 'Isolate from scenes', isoCb, 'Keep this slot from being triggered or stopped by scenes'));
 
     propsPanel.append(head, gridEl);
+    scheduleDockProps();
     if (keep) {
       const ci = keep.indexOf(':');
       let to = ci < 0 ? propsPanel.querySelector('#' + keep) : null;
@@ -1794,8 +1915,9 @@
     const el = e.target;
     if (!el.classList || !el.classList.contains('cell-k') || e.altKey || e.metaKey || e.ctrlKey) return;
     const k = e.key;
-    /* a slot the mouse just clicked: Space still plays, arrows still move; Delete and Backspace clear it too */
-    if (HX.keyboardFocus && !HX.keyboardFocus() && k !== 'Delete' && k !== 'Backspace') return;
+    /* Space launches only when the user Tabbed into the grid; after a mouse click, Space stays play/pause transport.
+       Arrows, Home/End/PageUp/PageDown, Enter, Delete/Backspace and Escape always work on the focused grid cell. */
+    if (k === ' ' && HX.keyboardFocus && !HX.keyboardFocus()) return;
     const at = where(el); if (!at) return;
     let r = at[0], c = at[1];
     if (k === 'Escape' && pick) { e.preventDefault(); e.stopPropagation(); setPick(null); HX.toast('Let go of the region'); return; }
@@ -1809,7 +1931,10 @@
     }
     if (k === 'Enter' || k === ' ') {
       e.preventDefault(); e.stopPropagation();
-      if (!e.repeat) el.click();                       /* the same as a click: launch, stop the track on an empty slot, a scene, a stop button */
+      if (!e.repeat) {
+        if (typeof el._launch === 'function') el._launch();
+        else el.click();
+      }
       return;
     }
     if (k === 'Delete' || k === 'Backspace') {
@@ -1835,8 +1960,20 @@
     if (to && to !== el) {
       focusKey = to.dataset.key; rove(); to.focus(); to.scrollIntoView({ block: 'nearest', inline: 'nearest' });
       if (to.dataset.tid && HX.select) {
-        if (engine && to.classList.contains('clip')) HX.select(to.dataset.tid, 'cue:' + to.dataset.key);
-        else if (to.dataset.tid !== S.ui.trackId) HX.select(to.dataset.tid);
+        const key = to.dataset.key;
+        if (!e.shiftKey) selectedSlots.clear();
+        selectedSlots.add(key);
+        if (engine && to.classList.contains('clip') && !to.classList.contains('group-slot')) {
+          HX.select(to.dataset.tid, 'cue:' + key);
+        } else if (!engine && to.classList.contains('clip')) {
+          const rIdx = +key.slice(key.lastIndexOf(':') + 1);
+          const allTracks = S.session && S.session.tracks ? S.session.tracks : [];
+          const ti = allTracks.findIndex((tr) => tr && tr.id === to.dataset.tid);
+          const dSlot = S.scenes && S.scenes[rIdx] && S.scenes[rIdx].slots && S.scenes[rIdx].slots[ti];
+          HX.select(to.dataset.tid, dSlot ? dSlot.clipId : null);
+        } else if (to.dataset.tid !== S.ui.trackId) {
+          HX.select(to.dataset.tid);
+        }
       }
     }
   }
@@ -2039,7 +2176,7 @@
       const L = S.launched[tid], el = slotEls[tid + ':' + L.scene];
       if (el) el.classList.add(L.queued ? 'queued' : 'playing');
     }
-    S.scenes.forEach((sc, si) => S.session.tracks.forEach((t, ti) => { const el = slotEls[t.id + ':' + si]; if (sc.slots[ti] && sc.slots[ti].clipId === S.ui.clipId && el) el.classList.add('sel'); }));
+    S.scenes.forEach((sc, si) => S.session.tracks.forEach((t, ti) => { const k = t.id + ':' + si, el = slotEls[k]; if (el && ((sc.slots[ti] && sc.slots[ti].clipId === S.ui.clipId) || selectedSlots.has(k))) el.classList.add('sel'); }));
     Object.values(slotEls).forEach(speak);
     HX.$$('.col-h[data-tid]', grid).forEach((el) => el.classList.toggle('sel', HX.isTrackSelected(el.dataset.tid)));
     HX.$$('.trk-cell[data-tid]', mix).forEach((el) => el.classList.toggle('sel', HX.isTrackSelected(el.dataset.tid)));
@@ -2052,15 +2189,44 @@
       el.classList.toggle('playing', st === 'running' || st === 'waiting_to_stop' || st === 'waiting_to_switch' || st === 'stopping');
       el.classList.toggle('queued', !!(s && s.queued) || st === 'waiting_to_start' || st === 'waiting_for_retrigger');
       el.classList.toggle('stopping', st === 'waiting_to_stop' || st === 'waiting_to_switch');
-      el.classList.toggle('sel', S.ui.clipId === 'cue:' + k);
+      el.classList.toggle('sel', S.ui.clipId === 'cue:' + k || selectedSlots.has(k));
       speak(el);
     }
     HX.$$('.col-h[data-tid]', grid).forEach((el) => el.classList.toggle('sel', HX.isTrackSelected(el.dataset.tid)));
     HX.$$('.trk-cell[data-tid]', mix).forEach((el) => el.classList.toggle('sel', HX.isTrackSelected(el.dataset.tid)));
   }
 
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('keydown', (e) => {
+      if (!grid || !S.ui || S.ui.view !== 'session') return;
+      if (e.altKey || e.metaKey || e.ctrlKey) return;
+      if (HX.modalOpen && HX.modalOpen()) return;
+      const act = document.activeElement;
+      if (act && grid.contains(act)) return; /* handled directly by grid's slotKey */
+      const tag = act && act.tagName ? String(act.tagName).toUpperCase() : '';
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (act && act.isContentEditable)) return;
+      if (act && act.closest && act.closest('#devices, .cue-props, .modal, .menu-pop, .top-pop')) return;
+      const k = e.key;
+      if (k !== 'Enter' && k !== 'ArrowUp' && k !== 'ArrowDown' && k !== 'ArrowLeft' && k !== 'ArrowRight') return;
+      const target = (focusKey && navEls[focusKey]) || (cells[0] && cells[0][0]);
+      if (!target) return;
+      slotKey({
+        target,
+        key: k,
+        shiftKey: !!e.shiftKey,
+        altKey: !!e.altKey,
+        metaKey: !!e.metaKey,
+        ctrlKey: !!e.ctrlKey,
+        repeat: !!e.repeat,
+        preventDefault: () => e.preventDefault(),
+        stopPropagation: () => { e.stopPropagation(); if (e.stopImmediatePropagation) e.stopImmediatePropagation(); },
+      });
+    });
+  }
+
   HX.on('launch', () => grid && syncLaunch());
   HX.on('select', () => { if (!grid) return; syncLaunch(); if (engine) { renderStrip(); renderProps(); } });
+  HX.on('bottom', () => { if (grid && engine) { renderProps(); scheduleDockProps(); } });
   HX.on('param', (op) => { const t = HX.track(op.trackId); t && sync(t); });
   HX.on('session', () => root && render());
   HX.on('session-light', () => root && render());

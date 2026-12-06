@@ -34,8 +34,65 @@
     sess.returns.forEach((t, i) => t && !trackIdxMap.has(t.id) && trackIdxMap.set(t.id, ['returns', i]));
     return trackAt(sess, id);
   };
+  const cueClipCache = new Map();
+  const CUE_STYLE_TO_MODE = { oneshot: 'trigger', retrigger: 'trigger', gate: 'gate', toggle: 'toggle', repeat: 'repeat' };
+  function findCueClip(clipId) {
+    if (typeof clipId !== 'string' || !clipId.startsWith('cue:')) return null;
+    const rest = clipId.slice(4), i = rest.lastIndexOf(':');
+    if (i < 0) return null;
+    const tid = rest.slice(0, i), slotIdx = +rest.slice(i + 1);
+    if (!Number.isInteger(slotIdx) || slotIdx < 0) return null;
+    const t = HX.track(tid);
+    const s = HX.cues && typeof HX.cues.slot === 'function' ? HX.cues.slot(tid, slotIdx) : null;
+    if (!t || !s || s.empty) { cueClipCache.delete(clipId); return null; }
+    const reg = s.regionId && Array.isArray(t.clips) ? t.clips.find((c) => c && c.id === s.regionId) : null;
+    const cTrack = HX.cues && HX.cues.tracks && HX.cues.tracks[tid];
+    const kind = (t.kind === 'midi' || (cTrack && cTrack.dataType === 'midi')) ? 'midi' : ((reg && reg.kind) || 'audio');
+    const tempo = (S.session && Number(S.session.tempo)) || 120;
+    const len = Number(s.beats) > 0
+      ? Number(s.beats)
+      : (Number(s.lengthSeconds) > 0
+        ? Math.round(((Number(s.lengthSeconds) * tempo) / 60) * 100) / 100
+        : (reg && Number(reg.len) > 0 ? Number(reg.len) : 16));
+    let proxy = cueClipCache.get(clipId);
+    if (!proxy) { proxy = { id: clipId }; cueClipCache.set(clipId, proxy); }
+    proxy.isCue = true;
+    proxy.real = false;
+    proxy.slotIdx = slotIdx;
+    proxy.trackId = tid;
+    proxy.regionId = s.regionId || null;
+    proxy.name = s.name || (reg && reg.name) || (t.name + ' · Slot ' + (slotIdx + 1));
+    proxy.kind = kind;
+    proxy.start = reg && typeof reg.start === 'number' ? reg.start : 0;
+    proxy.len = len;
+    proxy.gainDb = typeof s.gainDb === 'number' ? s.gainDb : (typeof s.gain_db === 'number' ? s.gain_db : 0);
+    proxy.fadeIn = reg && typeof reg.fadeIn === 'number' ? reg.fadeIn : 0;
+    proxy.fadeOut = reg && typeof reg.fadeOut === 'number' ? reg.fadeOut : 0;
+    proxy.peaks = reg && reg.peaks ? reg.peaks : (proxy.peaks || null);
+    if (kind === 'midi') proxy.notes = reg && Array.isArray(reg.notes) ? reg.notes : (Array.isArray(proxy.notes) ? proxy.notes : []);
+    proxy.loop = (s.followAction || s.follow_action) === 'again';
+    proxy.warped = !!s.stretchable;
+    proxy.source = 'Session Slot ' + (slotIdx + 1) + (s.regionId ? ' · region ' + s.regionId : '');
+    const fa1 = s.followAction || s.follow_action || 'none';
+    const fa2 = s.followAction2 || s.follow_action2 || 'none';
+    const fBars = Number(s.followLengthBars || (s.useFollowLength && s.followLength && s.followLength.bars) || 1) || 1;
+    proxy.launch = {
+      mode: CUE_STYLE_TO_MODE[s.launchStyle || s.launch_style] || 'trigger',
+      quantize: s.quantize || 'global',
+      legato: !!s.legato,
+      follow: {
+        enabled: fa1 !== 'none',
+        bars: Math.max(1, Math.min(64, Math.round(fBars))),
+        actionA: fa1 === 'jump' ? 'any' : fa1,
+        actionB: fa2 === 'jump' ? 'any' : fa2,
+        chanceA: typeof s.followProbability === 'number' ? Math.max(0, Math.min(100, Math.round(s.followProbability))) : 100,
+      },
+    };
+    return { track: t, clip: proxy };
+  }
   HX.findClip = (clipId) => {
-    for (const t of HX.allTracks()) { const c = t.clips.find((c) => c.id === clipId); if (c) return { track: t, clip: c }; }
+    if (typeof clipId === 'string' && clipId.startsWith('cue:')) return findCueClip(clipId);
+    for (const t of HX.allTracks()) { const c = (t.clips || []).find((c) => c.id === clipId); if (c) return { track: t, clip: c }; }
     return (HX.takes && HX.takes.findClip(clipId)) || null;   // a region on a take lane (js/takes.js)
   };
   HX.trackByName = (name) => HX.allTracks().find((t) => t.name.toLowerCase() === String(name).toLowerCase());
@@ -95,6 +152,14 @@
     if (hd && hd.send) return hd.send(op, value);
     const x = HX.liveEngine && HX.liveEngine.send(op, value); // colour and track order (live.js)
     if (x !== undefined) return x;
+    if (op.param === 'clipGain' && typeof op.key === 'string' && op.key.startsWith('cue:')) {
+      const hit = HX.findClip(op.key);
+      if (hit && hit.clip && hit.clip.isCue && HX.cueSetProps) {
+        return HX.cueSetProps(hit.track.id, hit.clip.slotIdx, { gain_db: value });
+      }
+      if (!HX.mcp.connected) HX.log('mock', 'cue_set_props ' + JSON.stringify({ key: op.key, gain_db: value }));
+      return;
+    }
     const d = HX.describeOp(Object.assign({}, op, { after: value }));
     if (op.param === 'arm') {
       if (HX.mcp.connected) return HX.mcp.setRecEnable(op.trackId, value);
