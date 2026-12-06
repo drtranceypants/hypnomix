@@ -751,6 +751,7 @@
     }
     /* Quantized launches and same-track None-quantize handovers/retriggers wait in rec.queued until
        cue_list confirms after the launch RPC settles, so rejected retriggers never split the active take. */
+    const prevQueued = rec.queued[tid] || null;
     rec.queued[tid] = {
       id: allocLaunchId(),
       trackId: tid,
@@ -763,6 +764,7 @@
       isRetrigger,
       isHandover,
       missedPolls: 0,
+      prevQueued,
       clipLenSamples: lenSec > 0 ? Math.round(lenSec * recSr()) : 0,
       looping: isLoopingSlot(slotObj),
       name: (slotObj && slotObj.name) || '',
@@ -770,16 +772,29 @@
     saveArrRecState();
   }
   function dropQueuedForFailedLaunch(trackIds, slot, queuedSeq) {
-    let dropped = false;
+    let changed = false;
     for (const rawTid of trackIds) {
       const tid = String(rawTid);
       const q = rec.queued[tid];
-      if (q && q.slot === slot && (queuedSeq == null || q.queuedAtSeq === queuedSeq)) {
-        delete rec.queued[tid];
-        dropped = true;
+      if (!q) continue;
+      if (q.slot === slot && (queuedSeq == null || q.queuedAtSeq === queuedSeq)) {
+        let fallback = q.prevQueued || null;
+        while (fallback && fallback._failed) fallback = fallback.prevQueued || null;
+        if (fallback) rec.queued[tid] = fallback;
+        else delete rec.queued[tid];
+        changed = true;
+      } else if (queuedSeq != null) {
+        let cur = q.prevQueued;
+        while (cur) {
+          if (cur.slot === slot && cur.queuedAtSeq === queuedSeq) {
+            cur._failed = true;
+            break;
+          }
+          cur = cur.prevQueued;
+        }
       }
     }
-    if (dropped) saveArrRecState();
+    if (changed) saveArrRecState();
   }
   function resolveStoppedEndSample(tr, tid, act, nowSample, tolSamples, rSr) {
     const stopTarget = rec.stoppingAt[tid];

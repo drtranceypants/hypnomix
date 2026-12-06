@@ -5764,6 +5764,175 @@ function snap(sample, rolling, playingSlot, frac = 0) {
         self.assertEqual(acc[1]["at_sample"], 28800)
         self.assertEqual(acc[1]["end_sample"], 57600)
 
+    def test_r9_4c_rejected_second_handover_preserves_first_queued_handover(self):
+        """R9-4(c): A rejected second handover must not wipe an already-queued first handover,
+        and a late-rejecting older launch must never drop a newer queued entry."""
+        script = r"""
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const root = __ROOT__;
+
+function makeEnv() {
+  let nowMs = 1000;
+  const captures = [];
+  let nextRegionId = 1;
+  let slot2Mode = 'reject';
+  let deferredSlot2Reject = null;
+  const bus = {};
+  const HX = {
+    S: {
+      session: {
+        name: 'R94cTest', path: '/tmp/r94c', tempo: 120, meter: [4, 4], sampleRate: 48000, lengthBeats: 64,
+        tracks: [{ id: '23271', name: 'Loops', kind: 'audio', real: true, clips: [] }],
+        returns: [], master: { id: 'm', name: 'Master', isMaster: true },
+      },
+      ui: { view: 'session', backToArr: false },
+      history: [], future: [], launched: {},
+    },
+    T: { playing: false, rec: false, sessionRec: false, beat: 0, anchorBeat: 0, anchorT: 1000 },
+    engineSessionPath: '/tmp/r94c',
+    enginePid: 94301,
+    mcp: {
+      connected: true,
+      has: (n) => ['cue_list', 'cue_launch', 'cue_stop', 'transport_play', 'transport_stop', 'transport_locate_sample', 'cue_capture_to_arrangement', 'region_resize_samples', 'session_undo', 'session_redo'].includes(n),
+      call: async (name, args) => {
+        if (name === 'cue_launch') {
+          if (args && args.slot === 2 && slot2Mode === 'reject') throw new Error('slot 2 rejected');
+          if (args && args.slot === 2 && slot2Mode === 'defer-reject') {
+            await new Promise((_, reject) => { deferredSlot2Reject = () => reject(new Error('late slot 2 reject')); });
+          }
+          return { ok: true };
+        }
+        if (name === 'cue_stop') return { ok: true };
+        if (name === 'transport_play') return { ok: true, sample: Math.round((HX.T.beat / 2) * 48000) };
+        if (name === 'transport_stop') return { ok: true, sample: Math.round((HX.T.beat / 2) * 48000) };
+        if (name === 'transport_locate_sample') return { ok: true, sample: args.sample || 0 };
+        if (name === 'cue_capture_to_arrangement') {
+          const id = 'r' + (nextRegionId++);
+          captures.push({ id, track_id: args.track_id, slot: args.slot, at_sample: args.at_sample, end_sample: args.at_sample + 192000 });
+          return { ok: true, regionId: id, lengthSamples: 192000 };
+        }
+        if (name === 'region_resize_samples') {
+          const rid = args.region_id || args.regionId;
+          const c = captures.find((x) => x.id === rid);
+          if (c) {
+            const s = args.start_sample != null ? args.start_sample : args.startSample;
+            const e = args.end_sample != null ? args.end_sample : args.endSample;
+            if (s != null) c.at_sample = s;
+            if (e != null) c.end_sample = e;
+          }
+          return { ok: true };
+        }
+        return { ok: true };
+      },
+    },
+    tabLeader: { id: 'tab-r94c', isLeader: () => true, claim: () => true, broadcast: () => {} },
+    $: () => null,
+    on: (ev, fn) => { (bus[ev] = bus[ev] || []).push(fn); },
+    emit: (ev, d) => { (bus[ev] || []).forEach((fn) => fn(d)); },
+    track: (id) => HX.S.session.tracks.find((t) => t.id === String(id)),
+    pos: () => HX.T.beat,
+    serial: (fn) => fn(),
+    toast: () => {}, log: () => {},
+    play: async () => { HX.T.playing = true; HX.T.anchorBeat = HX.T.beat; HX.T.anchorT = nowMs; return { ok: true, sample: Math.round((HX.T.beat / 2) * 48000) }; },
+    stop: async () => {
+      const endBeat = HX.T.beat;
+      HX.T.playing = false;
+      HX.cues.captureStopForArrRec(endBeat);
+      await HX.cues.flushArrangementRec();
+      return { ok: true, sample: Math.round((endBeat / 2) * 48000) };
+    },
+  };
+  const ctx = vm.createContext({
+    window: null, document: { getElementById: () => null, querySelector: () => null },
+    HX, performance: { now: () => nowMs },
+    setTimeout: () => 1, clearTimeout: () => {},
+    localStorage: { length: 0, key: () => null, getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    console,
+  });
+  ctx.window = ctx;
+  vm.runInContext(fs.readFileSync(path.join(root, 'js/cues.js'), 'utf8'), ctx);
+  return {
+    HX,
+    setSlot2Mode: (m) => { slot2Mode = m; },
+    rejectSlot2: () => deferredSlot2Reject && deferredSlot2Reject(),
+    getCaps: () => captures.slice().sort((a, b) => a.at_sample - b.at_sample || a.slot - b.slot),
+  };
+}
+
+function snap(sample, rolling, playingSlot, s0State, s1State, s1Queued, s1Frac = 0) {
+  return {
+    sample, sampleRate: 48000, rolling, scenes: 8,
+    tracks: [{
+      trackId: '23271', name: 'Loops', dataType: 'audio', playingSlot,
+      slots: [
+        { slot: 0, name: 'Loop A', state: s0State, queued: false, quantize: 'bar', lengthSeconds: 4.0, beats: 8, positionFraction: playingSlot === 0 ? sample / 192000 : 0, followAction: 'again' },
+        { slot: 1, name: 'Loop B', state: s1State, queued: !!s1Queued, quantize: 'bar', lengthSeconds: 4.0, beats: 8, positionFraction: s1Frac, followAction: 'again' },
+        { slot: 2, name: 'Loop C', state: 'stopped', queued: false, quantize: 'bar', lengthSeconds: 4.0, beats: 8, positionFraction: 0, followAction: 'again' },
+        { slot: 3, name: 'Loop D', state: 'stopped', queued: false, quantize: 'bar', lengthSeconds: 4.0, beats: 8, positionFraction: 0, followAction: 'again' },
+      ],
+    }],
+  };
+}
+
+(async () => {
+  /* A: Slot 1 queued -> slot 2 handover rejects -> slot 1 stays queued & captures cleanly at bar 2 (96000) */
+  const envA = makeEnv();
+  const HA = envA.HX;
+  HA.T.playing = false; HA.T.rec = true; HA.T.beat = 0;
+  HA.cues.apply(snap(0, false, -1, 'stopped', 'stopped', false), HA.cues._seq(), HA.cues._launchGen().doneGen);
+  await HA.launch('23271', 0);
+  HA.T.beat = (24000 / 48000) * 2;
+  HA.cues.apply(snap(24000, true, 0, 'running', 'stopped', false), HA.cues._seq(), HA.cues._launchGen().doneGen);
+
+  /* Queue first handover to slot 1 (bar 2 = 96000) */
+  HA.T.beat = (36000 / 48000) * 2;
+  await HA.launch('23271', 1);
+  const q1BeforeReject = HA.cues.arrRec.queued['23271'] ? { slot: HA.cues.arrRec.queued['23271'].slot, seq: HA.cues.arrRec.queued['23271'].queuedAtSeq } : null;
+
+  /* Attempt second handover to slot 2, which rejects */
+  HA.T.beat = (48000 / 48000) * 2;
+  await HA.launch('23271', 2);
+  const q1AfterReject = HA.cues.arrRec.queued['23271'] ? { slot: HA.cues.arrRec.queued['23271'].slot, seq: HA.cues.arrRec.queued['23271'].queuedAtSeq } : null;
+
+  /* Bar 2 arrives: slot 1 starts playing at 96000, stops at 144000 */
+  HA.T.beat = (103200 / 48000) * 2;
+  HA.cues.apply(snap(103200, true, 1, 'stopped', 'running', false, (103200 - 96000) / 192000), HA.cues._seq(), HA.cues._launchGen().doneGen);
+  HA.T.beat = (144000 / 48000) * 2;
+  await HA.stop();
+
+  /* B: Older launch (slot 2) rejects AFTER a newer launch (slot 3) is queued -> never drops newer entry */
+  const envB = makeEnv();
+  const HB = envB.HX;
+  envB.setSlot2Mode('defer-reject');
+  HB.T.playing = false; HB.T.rec = true; HB.T.beat = 0;
+  HB.cues.apply(snap(0, false, -1, 'stopped', 'stopped', false), HB.cues._seq(), HB.cues._launchGen().doneGen);
+  await HB.launch('23271', 0);
+  HB.T.beat = (24000 / 48000) * 2;
+  const p2 = HB.launch('23271', 2);
+  HB.T.beat = (36000 / 48000) * 2;
+  await HB.launch('23271', 3);
+  envB.rejectSlot2();
+  await p2;
+  const qNewerAfterOlderReject = HB.cues.arrRec.queued['23271'] ? HB.cues.arrRec.queued['23271'].slot : null;
+
+  console.log(JSON.stringify({ q1BeforeReject, q1AfterReject, capsA: envA.getCaps(), qNewerAfterOlderReject }));
+})();
+""".replace("__ROOT__", json.dumps(str(ROOT)))
+        r = _run_node(script)
+        self.assertEqual(r["q1BeforeReject"]["slot"], 1)
+        self.assertEqual(r["q1AfterReject"], r["q1BeforeReject"], "rejected second handover must preserve first queued handover")
+        caps = r["capsA"]
+        self.assertEqual(len(caps), 2, caps)
+        self.assertEqual(caps[0]["slot"], 0)
+        self.assertEqual(caps[0]["at_sample"], 0)
+        self.assertEqual(caps[0]["end_sample"], 96000)
+        self.assertEqual(caps[1]["slot"], 1)
+        self.assertEqual(caps[1]["at_sample"], 96000)
+        self.assertEqual(caps[1]["end_sample"], 144000)
+        self.assertEqual(r["qNewerAfterOlderReject"], 3, "late rejection of older launch must not drop newer queued entry")
+
 
 if __name__ == "__main__":
     unittest.main()
