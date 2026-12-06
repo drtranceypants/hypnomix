@@ -738,6 +738,78 @@ console.log(JSON.stringify({
         self.assertEqual(out["afterUndoUnloop"], [{"id": "r1", "len": 8, "loop": True, "repeats": 2}])
         self.assertEqual(out["afterRedoUnloop"], [{"id": "r1", "len": 4, "loop": False, "repeats": 1}])
 
+    def test_r_b3_6_reverse_undo_redo_preserves_reversed_lineage(self):
+        out = run_node(self, node_harness(r"""
+const spb = 24000;
+let revSeq = 1;
+let regs = [{ regionId: 'r1', name: 'Vocal', type: 'audio', startSample: 0, lengthSamples: 4 * spb }];
+let undo = [], redo = [];
+const cloneRegs = () => regs.map((r) => Object.assign({}, r));
+HX.S.session = {
+  name: 'Demo', tempo: 120, sampleRate: 48000, lengthBeats: 32,
+  tracks: [{ id: 't1', name: 'A', kind: 'audio', real: true, clips: [{ id: 'r1', name: 'Vocal', kind: 'audio', real: true, start: 0, len: 4, pos: 0, lenS: 4 * spb, reversed: false }], devices: [], sends: [] }],
+  returns: [], master: { id: 'm', isMaster: true, clips: [], devices: [], sends: [] }, locators: [], sections: [], loop: { on: false, start: 0, end: 4 },
+};
+HX.mcp.connected = true;
+HX.mcp.tools = ['region_reverse', 'region_get_info', 'track_get_regions', 'session_undo', 'session_redo'];
+HX.mcp.has = (t) => HX.mcp.tools.includes(t);
+HX.mcp.trackRegions = async () => ({ regions: cloneRegs() });
+HX.mcp.call = async (tool) => {
+  if (tool === 'region_get_info') return { gainDb: 0, fadeInSamples: 64, fadeOutSamples: 64 };
+  if (tool === 'region_reverse') {
+    undo.push({ n: 'reverse region', s: cloneRegs() }); redo = [];
+    const nid = 'r' + (++revSeq);
+    regs = [{ regionId: nid, name: 'Vocal', type: 'audio', startSample: 0, lengthSamples: 4 * spb }];
+    return { newRegionId: nid };
+  }
+  if (tool === 'session_undo') {
+    const x = undo.pop(); redo.push({ n: x.n, s: cloneRegs() }); regs = x.s;
+    return { undoDepthBefore: undo.length + 1, undoDepthAfter: undo.length, nextRedo: x.n };
+  }
+  if (tool === 'session_redo') {
+    const x = redo.pop(); undo.push({ n: x.n, s: cloneRegs() }); regs = x.s;
+    return { redoDepthBefore: redo.length + 1, redoDepthAfter: redo.length, nextUndo: x.n };
+  }
+  return {};
+};
+const t = HX.S.session.tracks[0];
+const clipSnap = () => ({ id: t.clips[0].id, reversed: t.clips[0].reversed });
+
+await HX.reverseClip('r1');
+const afterRev1 = clipSnap();
+
+await HX.undo();
+const afterUndo1 = clipSnap();
+
+await HX.redo();
+const afterRedo1 = clipSnap();
+
+await HX.undo();
+const afterUndo2 = clipSnap();
+
+await HX.redo();
+await HX.reverseClip('r2');
+const afterRev2 = clipSnap();
+
+await HX.undo();
+const afterUndoRev2 = clipSnap();
+
+await HX.redo();
+const afterRedoRev2 = clipSnap();
+
+console.log(JSON.stringify({
+  afterRev1, afterUndo1, afterRedo1, afterUndo2,
+  afterRev2, afterUndoRev2, afterRedoRev2,
+}));
+""", "util.js", "timemap.js", "store.js", "regions.js", "batchd.js"))
+        self.assertEqual(out["afterRev1"], {"id": "r2", "reversed": True})
+        self.assertEqual(out["afterUndo1"], {"id": "r1", "reversed": False})
+        self.assertEqual(out["afterRedo1"], {"id": "r2", "reversed": True})
+        self.assertEqual(out["afterUndo2"], {"id": "r1", "reversed": False})
+        self.assertEqual(out["afterRev2"], {"id": "r3", "reversed": False})
+        self.assertEqual(out["afterUndoRev2"], {"id": "r2", "reversed": True})
+        self.assertEqual(out["afterRedoRev2"], {"id": "r3", "reversed": False})
+
 
 if __name__ == "__main__":
     unittest.main()

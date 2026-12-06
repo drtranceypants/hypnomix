@@ -64,27 +64,33 @@
   HX._recordReverseLineage = function (op, targetReversed, newRegionId) {
     const rev = !!targetReversed;
     const oldId = op && op.key;
-    const newId = (newRegionId && String(newRegionId)) || oldId;
-    if (oldId && newId && newId !== oldId) {
-      revIdMap.delete(oldId);
-      revIdMap.set(newId, rev);
-      op._reversedNewId = newId;
-      const f = HX.findClip && (HX.findClip(oldId) || HX.findClip(newId));
+    const explicitNewId = newRegionId ? String(newRegionId) : null;
+    const knownNewId = op && op._reversedNewId ? String(op._reversedNewId) : null;
+    const isRedoKnown = !!(op && !explicitNewId && knownNewId && knownNewId !== oldId && rev === !!op.after);
+    const targetId = explicitNewId || (isRedoKnown ? knownNewId : oldId);
+    const prevId = (targetId && oldId && targetId !== oldId)
+      ? oldId
+      : (knownNewId && oldId && knownNewId !== oldId ? knownNewId : oldId);
+    if (prevId && targetId && targetId !== prevId) {
+      revIdMap.delete(prevId);
+      revIdMap.set(targetId, rev);
+      if (explicitNewId && explicitNewId !== oldId) op._reversedNewId = explicitNewId;
+      const f = HX.findClip && (HX.findClip(prevId) || HX.findClip(targetId));
       if (f && f.clip) {
-        f.clip.id = newId;
+        f.clip.id = targetId;
         f.clip.reversed = rev;
-        if (S.ui.clipId === oldId) S.ui.clipId = newId;
+        if (S.ui.clipId === prevId) S.ui.clipId = targetId;
       }
       if (op.trackId) {
         revPendingByTrack.set(op.trackId, {
-          prevId: oldId, newId, targetReversed: rev, ts: Date.now(),
+          prevId, newId: targetId, targetReversed: rev, ts: Date.now(),
         });
       }
     } else if (oldId) {
       revIdMap.set(oldId, rev);
       if (op._reversedNewId && op._reversedNewId !== oldId) revIdMap.delete(op._reversedNewId);
     }
-    const cur = findC(newId || oldId);
+    const cur = findC(targetId || oldId);
     if (cur) { cur.reversed = rev; if (HX.arrange) HX.arrange.dirty = true; }
   };
 

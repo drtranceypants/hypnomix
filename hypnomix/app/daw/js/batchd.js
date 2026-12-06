@@ -232,17 +232,26 @@
     call: (op) => ({ tool: 'region_reverse', args: { region_id: op.key } }),
     done(op, v, res) {
       const newId = res && (res.newRegionId || res.new_region_id || res.regionId || res.region_id || res.id);
+      const effectiveNewId = newId || (!res && op && op._reversedNewId && !!v === !!op.after ? op._reversedNewId : null);
       if (typeof HX._recordReverseLineage === 'function') {
-        HX._recordReverseLineage(op, !!v, newId);
-      } else if (newId && newId !== op.key) {
+        HX._recordReverseLineage(op, !!v, effectiveNewId);
+      } else if (effectiveNewId && effectiveNewId !== op.key) {
         const c = findC(op.key);
         if (c) {
-          c.id = newId;
+          c.id = effectiveNewId;
           c.reversed = !!v;
-          if (HX.S && HX.S.ui && HX.S.ui.clipId === op.key) HX.S.ui.clipId = newId;
+          if (HX.S && HX.S.ui && HX.S.ui.clipId === op.key) HX.S.ui.clipId = effectiveNewId;
           if (HX.arrange) HX.arrange.dirty = true;
         }
-        op._reversedNewId = newId;
+        op._reversedNewId = effectiveNewId;
+      } else if (!res && op && op._reversedNewId && !!v === !!op.before) {
+        const c = findC(op._reversedNewId) || findC(op.key);
+        if (c) {
+          c.id = op.key;
+          c.reversed = !!v;
+          if (HX.S && HX.S.ui && HX.S.ui.clipId === op._reversedNewId) HX.S.ui.clipId = op.key;
+          if (HX.arrange) HX.arrange.dirty = true;
+        }
       }
     },
   };
