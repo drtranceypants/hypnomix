@@ -908,6 +908,8 @@
         return null;
       case 'stop':
         return typeof HX.stop === 'function' ? HX.stop() : null;
+      case 'stopAll':
+        return typeof HX.stopAllClips === 'function' ? HX.stopAllClips() : (typeof HX.stop === 'function' ? HX.stop() : null);
       case 'rec':
         return typeof HX.toggleRec === 'function' ? HX.toggleRec() : null;
       case 'loop':
@@ -1822,6 +1824,17 @@
     foot.appendChild(leftGrp);
 
     const rightGrp = makeDomEl('div', { className: 'hx-map-foot-grp' });
+    if (isMidi) {
+      rightGrp.appendChild(makeDomEl('button', {
+        className: 'hx-map-btn hx-map-push3',
+        attrs: { type: 'button', title: 'Load Ableton Push 3 preset: 8 top encoders → DJ Mode knobs, Scene buttons & top 2 pad rows → Scenes 1–16, Play/Rec/Stop All' },
+        on: {
+          click() {
+            applyPush3Preset();
+          },
+        },
+      }, 'Push 3 Preset'));
+    }
     rightGrp.appendChild(makeDomEl('button', {
       className: 'hx-map-btn hx-map-clear',
       attrs: { type: 'button' },
@@ -2290,12 +2303,72 @@
     document.addEventListener('keydown', handleKeyDown, true);
   }
 
+  /* ── Ableton Push 3 Preset (Scenes 1–16 + DJ Mode Knobs + Transport) ──
+     Push 3 (like Push 2) sends these only in its User mode (the User button), on MIDI channel 1 (ch 0 here: the
+     channel is status & 0x0f). The 8 track encoders are CC 71–78, Master 79, Tempo 14, Swing 15, all relative two's
+     complement; the right-hand scene buttons are CC 43 (top) down to CC 36; the 8×8 pads are notes 36–99 with the top
+     row 92–99; Play 85, Record 86, Stop Clip 29. Loading it again replaces only its own mappings (label "Push 3 …");
+     mappings of your own on the same controls are kept and counted in the message. */
+  const PUSH3_PRESET = [
+    /* 8 Top Encoders (CC 71–78, relative 2's complement) → DJ Mode performance knobs */
+    { type: 'cc', ch: 0, num: 71, targetKind: 'dj', param: 'filter_pos', label: 'Push 3 Enc 1 · DJ Filter Sweep', min: -1, max: 1, mode: 'rel_twos', sensitivity: 1.0 },
+    { type: 'cc', ch: 0, num: 72, targetKind: 'dj', param: 'filter_res', label: 'Push 3 Enc 2 · DJ Filter Res', min: 0, max: 1, mode: 'rel_twos', sensitivity: 1.0 },
+    { type: 'cc', ch: 0, num: 73, targetKind: 'dj', param: 'washout',    label: 'Push 3 Enc 3 · DJ Washout',    min: 0, max: 1, mode: 'rel_twos', sensitivity: 1.0 },
+    { type: 'cc', ch: 0, num: 74, targetKind: 'dj', param: 'reverb_mix', label: 'Push 3 Enc 4 · DJ Reverb Mix', min: 0, max: 1, mode: 'rel_twos', sensitivity: 1.0 },
+    { type: 'cc', ch: 0, num: 75, targetKind: 'dj', param: 'delay_mix',  label: 'Push 3 Enc 5 · DJ Delay Mix',  min: 0, max: 1, mode: 'rel_twos', sensitivity: 1.0 },
+    { type: 'cc', ch: 0, num: 76, targetKind: 'dj', param: 'pump_depth', label: 'Push 3 Enc 6 · DJ Pump Depth', min: 0, max: 1, mode: 'rel_twos', sensitivity: 1.0 },
+    { type: 'cc', ch: 0, num: 77, targetKind: 'dj', param: 'saturation', label: 'Push 3 Enc 7 · DJ Saturation', min: 0, max: 1, mode: 'rel_twos', sensitivity: 1.0 },
+    { type: 'cc', ch: 0, num: 78, targetKind: 'dj', param: 'trance',     label: 'Push 3 Enc 8 · DJ Trance FX',  min: 0, max: 1, mode: 'rel_twos', sensitivity: 1.0 },
+    /* Master, Tempo & Swing Encoders → DJ Dry/Wet, Warmth, Gate Depth */
+    { type: 'cc', ch: 0, num: 79, targetKind: 'dj', param: 'mix',        label: 'Push 3 Master · DJ Dry/Wet',   min: 0, max: 1, mode: 'rel_twos', sensitivity: 1.0 },
+    { type: 'cc', ch: 0, num: 14, targetKind: 'dj', param: 'warmth',     label: 'Push 3 Tempo · DJ Warmth',     min: 0, max: 1, mode: 'rel_twos', sensitivity: 1.0 },
+    { type: 'cc', ch: 0, num: 15, targetKind: 'dj', param: 'gate_depth', label: 'Push 3 Swing · DJ Gate Depth', min: 0, max: 1, mode: 'rel_twos', sensitivity: 1.0 },
+    /* Right-side Scene Launch buttons (CC 43 down to CC 36) → Scenes 1–8 */
+    { type: 'cc', ch: 0, num: 43, targetKind: 'scene', param: '0', key: 0, label: 'Push 3 Scene 1 (1/4)',  mode: 'toggle' },
+    { type: 'cc', ch: 0, num: 42, targetKind: 'scene', param: '1', key: 1, label: 'Push 3 Scene 2 (1/4T)', mode: 'toggle' },
+    { type: 'cc', ch: 0, num: 41, targetKind: 'scene', param: '2', key: 2, label: 'Push 3 Scene 3 (1/8)',  mode: 'toggle' },
+    { type: 'cc', ch: 0, num: 40, targetKind: 'scene', param: '3', key: 3, label: 'Push 3 Scene 4 (1/8T)', mode: 'toggle' },
+    { type: 'cc', ch: 0, num: 39, targetKind: 'scene', param: '4', key: 4, label: 'Push 3 Scene 5 (1/16)', mode: 'toggle' },
+    { type: 'cc', ch: 0, num: 38, targetKind: 'scene', param: '5', key: 5, label: 'Push 3 Scene 6 (1/16T)',mode: 'toggle' },
+    { type: 'cc', ch: 0, num: 37, targetKind: 'scene', param: '6', key: 6, label: 'Push 3 Scene 7 (1/32)', mode: 'toggle' },
+    { type: 'cc', ch: 0, num: 36, targetKind: 'scene', param: '7', key: 7, label: 'Push 3 Scene 8 (1/32T)',mode: 'toggle' },
+    /* Top 2 rows of 8×8 Pads (Notes 92–99 & 84–91) → Scenes 1–16 */
+    ...Array.from({ length: 8 }, (_, i) => ({ type: 'note', ch: 0, num: 92 + i, targetKind: 'scene', param: String(i), key: i, label: 'Push 3 Pad Row 1 · Scene ' + (i + 1), mode: 'toggle' })),
+    ...Array.from({ length: 8 }, (_, i) => ({ type: 'note', ch: 0, num: 84 + i, targetKind: 'scene', param: String(8 + i), key: 8 + i, label: 'Push 3 Pad Row 2 · Scene ' + (9 + i), mode: 'toggle' })),
+    /* Transport buttons: Play (CC 85), Record (CC 86), Stop Clip (CC 29) */
+    { type: 'cc', ch: 0, num: 85, targetKind: 'transport', param: 'play',    label: 'Push 3 Play',     mode: 'toggle' },
+    { type: 'cc', ch: 0, num: 86, targetKind: 'transport', param: 'rec',     label: 'Push 3 Record',   mode: 'toggle' },
+    { type: 'cc', ch: 0, num: 29, targetKind: 'transport', param: 'stopAll', label: 'Push 3 Stop All', mode: 'toggle' },
+  ];
+
+  function applyPush3Preset(opts) {
+    const replace = !opts || opts.replace !== false;
+    if (replace) {
+      midiBindings = midiBindings.filter((b) => !String((b && b.label) || '').startsWith('Push 3 '));
+    }
+    const claimed = new Set(PUSH3_PRESET.map((p) => p.type + ':' + p.ch + ':' + p.num));
+    const shared = midiBindings.filter((b) => claimed.has(b.type + ':' + b.ch + ':' + b.num)
+      && !String((b && b.label) || '').startsWith('Push 3 ')).length;
+    PUSH3_PRESET.forEach((spec) => {
+      addMidiBinding(Object.assign({}, spec));
+    });
+    saveMidiBindings();
+    if (midiMapMode) renderMappingPanel('midi');
+    syncMappedBadges();
+    toast('Loaded Ableton Push 3 preset (Scenes 1–16 + DJ Mode knobs + Transport): put Push 3 in User mode'
+      + (shared ? '. ' + shared + ' of your own mapping' + (shared === 1 ? '' : 's') + ' share these controls and still work' : ''), 4600);
+    info('Push 3 preset active: Encoders 1–8 → DJ knobs, Scene buttons & top 2 pad rows → Scenes 1–16, Play/Rec/Stop All');
+    return midiBindings.slice();
+  }
+
   /* ── Public API ── */
   HX.midiMap = {
     CONTROL_SURFACES,
     TAKEOVER_MODES,
     MAPPING_MODES,
     SURFACE_SLOT_COUNT,
+    PUSH3_PRESET,
+    applyPush3Preset,
     STORAGE_KEYS: {
       ports: STORAGE_PORTS,
       surfaces: STORAGE_SURFACES,

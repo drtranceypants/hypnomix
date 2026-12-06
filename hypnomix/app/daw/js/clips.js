@@ -8,6 +8,7 @@
   const COL = 118, SCN = 176;
   let root, sgBar, scrollBox, grid, mix, strip, propsPanel, qbarEl = null, slotEls = {}, navEls = {}, mixRefs = {}, engine = false;
   let colMinW = COL, fixedColW = false;
+  const colTemplate = (n) => ('repeat(' + n + ', ' + colMinW + 'px) ' + SCN + 'px');
   /* the keyboard: the grid is one Tab stop (a roving tabindex: the cell last focused holds it): the slots, each row's
      scene at its right and the stop buttons under them. Arrows move as the grid looks (left / right between tracks,
      up / down between slots), Enter or Space is a click, Delete or Backspace is the slot's ×; moving onto a track's
@@ -181,46 +182,45 @@
     grid.addEventListener('keydown', slotKey);
     grid.addEventListener('focusin', (e) => { const el = e.target.closest && e.target.closest('.cell-k'); if (el && el.dataset.key) { focusKey = el.dataset.key; rove(); } });
     qbarEl = HX.launch && HX.launch.mountGlobalBar ? HX.launch.mountGlobalBar() : null;
-    const MIN_SES_COL_W = 84;
+    const MIN_SES_COL_W = 64;
     const savedColW = HX.prefs ? HX.prefs.get('sesColW', null) : null;
-    fixedColW = !!(savedColW && savedColW >= 68 && savedColW <= 320);
+    fixedColW = !!(savedColW && savedColW >= MIN_SES_COL_W && savedColW <= 320);
     colMinW = fixedColW ? Math.max(MIN_SES_COL_W, Math.round(savedColW)) : COL;
     if (root.style && root.style.setProperty) root.style.setProperty('--sg-col-w', colMinW + 'px');
     root.classList.toggle('fixed-w', fixedColW);
     const sesWidthVal = h('span.hx-width-val', null, colMinW + 'px');
-    const colTemplate = (n) => (fixedColW
-      ? ('repeat(' + n + ', ' + colMinW + 'px) ' + SCN + 'px')
-      : ('repeat(' + n + ', minmax(' + colMinW + 'px, 1fr)) ' + SCN + 'px'));
     const fitTrackWidth = () => {
       const tracks = engine ? C().columns() : S.session.tracks;
       const n = Math.max(1, (tracks && tracks.length) || 1);
       const avail = (scrollBox && scrollBox.clientWidth) || (root && root.clientWidth) || 0;
-      if (avail <= SCN + MIN_SES_COL_W) return COL;
-      return Math.max(MIN_SES_COL_W, Math.min(320, Math.floor((avail - SCN) / n)));
+      if (avail <= SCN + MIN_SES_COL_W) return MIN_SES_COL_W;
+      return Math.max(MIN_SES_COL_W, Math.min(220, Math.floor((avail - SCN) / n)));
     };
     const syncFitSlider = () => {
       if (fixedColW) return;
       const fw = fitTrackWidth();
+      colMinW = fw;
+      if (root.style && root.style.setProperty) root.style.setProperty('--sg-col-w', fw + 'px');
+      const tracks = engine ? C().columns() : S.session.tracks;
+      if (grid && tracks) grid.style.gridTemplateColumns = colTemplate(tracks.length);
       sesWidthSlider.value = String(fw);
       sesWidthVal.textContent = fw + 'px';
     };
     const applyColW = (w, save, useFixed) => {
-      colMinW = Math.max(MIN_SES_COL_W, Math.min(320, Math.round(w) || COL));
       fixedColW = !!useFixed;
+      colMinW = fixedColW
+        ? Math.max(MIN_SES_COL_W, Math.min(320, Math.round(w) || COL))
+        : fitTrackWidth();
       root.classList.toggle('fixed-w', fixedColW);
       if (root.style && root.style.setProperty) root.style.setProperty('--sg-col-w', colMinW + 'px');
       const tracks = engine ? C().columns() : S.session.tracks;
       if (grid && tracks) grid.style.gridTemplateColumns = colTemplate(tracks.length);
-      if (fixedColW) {
-        sesWidthSlider.value = String(colMinW);
-        sesWidthVal.textContent = colMinW + 'px';
-      } else {
-        syncFitSlider();
-      }
+      sesWidthSlider.value = String(colMinW);
+      sesWidthVal.textContent = colMinW + 'px';
       syncMixScrollbar();
-      if (save && HX.prefs) HX.prefs.set('sesColW', colMinW);
+      if (save && HX.prefs) HX.prefs.set('sesColW', fixedColW ? colMinW : null);
     };
-    const resetSesWidth = () => { applyColW(COL, false, false); if (HX.prefs) HX.prefs.set('sesColW', null); };
+    const resetSesWidth = () => { applyColW(fitTrackWidth(), false, false); if (HX.prefs) HX.prefs.set('sesColW', null); };
     const fitSceneRows = () => {
       if (!grid || !scrollBox || !scrollBox.clientHeight) return;
       const availH = scrollBox.clientHeight;
@@ -257,7 +257,7 @@
     const sesWidthSlider = h('input.hx-width-slider#sesWidthSlider', {
       type: 'range', min: String(MIN_SES_COL_W), max: '320', step: '2', value: String(colMinW),
       'aria-label': 'Session track width',
-      title: 'Drag to narrow or widen Session track columns (84px–320px) · double-click or click Fit to fill window',
+      title: 'Drag to narrow or widen Session track columns (64px–320px) · double-click or click Fit to fill window',
       'data-info': 'Narrow or widen Session View columns (84px–320px) · double-click or click Fit to fill window',
       oninput: (e) => applyColW(parseInt(e.target.value, 10), true, true),
       ondblclick: () => HX.fitSession(),
@@ -598,11 +598,77 @@
       sesRO.observe(scrollBox);
       if (root) sesRO.observe(root);
     }
+    /* ── Bottom tab switcher: Mini-Mixer (default) vs DJ Mode ── */
+    S.ui.sesBottomTab = S.ui.sesBottomTab === 'dj' ? 'dj' : 'mixer';
+    const djDock = h('div.sg-dj-dock');
+    djDock.hidden = true;
+    let djHomeParent = null, djHomeNext = null;
+    const restoreDjHome = () => {
+      const viewDj = typeof document !== 'undefined' && document.getElementById ? document.getElementById('viewDj') : null;
+      if (viewDj && djDock.contains(viewDj) && djHomeParent) {
+        viewDj.classList.remove('dj-docked-in-session');
+        if (djHomeNext && djHomeNext.parentNode === djHomeParent) djHomeParent.insertBefore(viewDj, djHomeNext);
+        else djHomeParent.appendChild(viewDj);
+      }
+    };
+    const tabMixBtn = h('button.sg-btab.on', {
+      type: 'button', 'aria-pressed': 'true',
+      title: 'Show compact Mini-Mixer faders & knobs at the bottom of Session View',
+      onclick: () => setBottomTab('mixer'),
+    }, 'Mini-Mixer');
+    const tabDjBtn = h('button.sg-btab', {
+      type: 'button', 'aria-pressed': 'false',
+      title: 'Switch the Session bottom panel to DJ Mode (Entrancer EQ, Filter & FX)',
+      onclick: () => setBottomTab('dj'),
+    }, 'DJ Mode');
+    const bottomTabsBar = h('div.sg-bottom-tabs', { role: 'group', 'aria-label': 'Session bottom panel' }, tabMixBtn, tabDjBtn);
+    bottomTabsBar.hidden = !!(S.ui && S.ui.view && S.ui.view !== 'session');
+    function setBottomTab(which) {
+      const next = which === 'dj' ? 'dj' : 'mixer';
+      S.ui.sesBottomTab = next;
+      const isDj = next === 'dj';
+      tabMixBtn.classList.toggle('on', !isDj);
+      tabMixBtn.setAttribute('aria-pressed', String(!isDj));
+      tabDjBtn.classList.toggle('on', isDj);
+      tabDjBtn.setAttribute('aria-pressed', String(isDj));
+      root.classList.toggle('sg-bottom-dj', isDj);
+      mixResizer.hidden = isDj;
+      if (isDj) {
+        mix.hidden = true;
+        djDock.hidden = false;
+        const viewDj = typeof document !== 'undefined' && document.getElementById ? document.getElementById('viewDj') : null;
+        if (viewDj && !djDock.contains(viewDj)) {
+          djHomeParent = viewDj.parentNode;
+          djHomeNext = viewDj.nextSibling;
+          viewDj.classList.add('dj-docked-in-session');
+          djDock.appendChild(viewDj);
+        }
+        if (HX.djActivate) HX.djActivate(); else if (HX.renderDj) HX.renderDj();
+      } else {
+        if (HX.djDeactivate) HX.djDeactivate();
+        restoreDjHome();
+        djDock.hidden = true;
+        mix.hidden = false;
+      }
+      fitSceneRows();
+      syncMixScrollbar();
+    }
+    HX.setSessionBottomTab = setBottomTab;
+    /* DJ Mode lives in one element: give it back before any other view shows (the DJ view, or the Session peek inside
+       it, which then shows its mini-mixer); the tab choice is kept and comes back with the Session view */
+    HX.on('view', () => {
+      bottomTabsBar.hidden = !!(S.ui && S.ui.view !== 'session');
+      if (S.ui && S.ui.view !== 'session') {
+        restoreDjHome();
+        djDock.hidden = true; mix.hidden = false; mixResizer.hidden = false;
+        root.classList.remove('sg-bottom-dj');
+      } else if (S.ui && S.ui.sesBottomTab === 'dj') setBottomTab('dj');
+    });
     root._syncFitSlider = () => HX.fitSession({ auto: true });
     root._fitSceneRows = fitSceneRows;
     root._reclampMixHeight = reclampMixHeight;
     root._syncMixScrollbar = syncMixScrollbar;
-    root.append(sgBar, scrollBox, propsPanel, strip, mixResizer, mix);
+    root.append(sgBar, scrollBox, propsPanel, strip, mixResizer, mix, djDock, bottomTabsBar);
     if (HX.bindToolbarOverflow) HX.bindToolbarOverflow(sgBar, { keepFirst: 1, label: 'More' });
     render();
     if (HX.syncMuteSoloButtons) HX.syncMuteSoloButtons();
@@ -651,9 +717,7 @@
     if (engine) return renderEngine();
     const allTracks = S.session.tracks;
     const tracks = allTracks.filter((t) => !(HX.groups && HX.groups.hidden && HX.groups.hidden(t)));
-    grid.style.gridTemplateColumns = fixedColW
-      ? ('repeat(' + tracks.length + ', ' + colMinW + 'px) ' + SCN + 'px')
-      : ('repeat(' + tracks.length + ', minmax(' + colMinW + 'px, 1fr)) ' + SCN + 'px');
+    grid.style.gridTemplateColumns = colTemplate(tracks.length);
     grid.innerHTML = ''; slotEls = {}; navEls = {};
     tracks.forEach((t) => {
       const colH = makeColHead(t, t.name + ' · click to select (shift-click a range, ⌘-click one more)');
@@ -762,9 +826,7 @@
   const C = () => HX.cues;
   function renderEngine() {
     const tracks = C().columns(), rows = Math.max(inDjHost() ? 4 : 1, C().rows || 0);
-    grid.style.gridTemplateColumns = fixedColW
-      ? ('repeat(' + tracks.length + ', ' + colMinW + 'px) ' + SCN + 'px')
-      : ('repeat(' + tracks.length + ', minmax(' + colMinW + 'px, 1fr)) ' + SCN + 'px');
+    grid.style.gridTemplateColumns = colTemplate(tracks.length);
     grid.innerHTML = ''; slotEls = {}; navEls = {};
     tracks.forEach((t) => grid.append(makeColHead(t, t.name + ' · click to select, shift-click a range, ⌘-click one more (its regions show under the grid, to drag into a slot)')));
     grid.append(scenesHeaderCell());
@@ -772,6 +834,10 @@
       let filled = 0;
       tracks.forEach((t, ti) => {
         const s = C().slot(t.id, n);
+        const grp = t.isGroup && HX.groups && HX.groups.ofBus ? HX.groups.ofBus(t) : null;
+        const grpMemSlots = grp
+          ? (grp.members || []).map((m) => ({ tid: m.trackId, sl: C().slot(m.trackId, n) })).filter((x) => x.sl && !x.sl.empty)
+          : [];
         let el;
         if (s && !s.empty) {
           filled++;
@@ -779,11 +845,19 @@
           el = h('div.slot.clip', { style: { '--c': t.color }, 'data-info': slotInfo(s) },
             h('i.tri'), h('span', null, s.name), x, h('i.prog'));
           el.addEventListener('click', () => { HX.select(t.id, 'cue:' + t.id + ':' + n); HX.launch(t.id, n); });
+        } else if (grpMemSlots.length > 0) {
+          /* a member shown in its own column already counts its clip; a folded group's members count here */
+          filled += grpMemSlots.filter((m) => HX.groups.hidden && HX.groups.hidden(HX.track(m.tid))).length;
+          const lbl = grpMemSlots.length === 1 ? grpMemSlots[0].sl.name : (grpMemSlots.length + ' clips');
+          el = h('div.slot.clip.group-slot', { style: { '--c': t.color }, 'data-info': t.name + ' group · click to launch all ' + grpMemSlots.length + ' member clip(s) in Scene ' + (n + 1) },
+            h('i.tri'), h('span', null, lbl), h('i.prog'));
+          el.addEventListener('click', () => { HX.select(t.id); grpMemSlots.forEach((m) => HX.launch(m.tid, n)); });
         } else {
-          el = h('div.slot.empty', { 'data-info': 'Empty slot · click to stop ' + t.name + '’s clip · drop a region or an audio file here' });
-          el.addEventListener('click', () => { HX.select(t.id); HX.stopTrackClip(t.id); });
+          el = h('div.slot.empty', { 'data-info': grp ? ('Empty slot · click to stop the clips of ' + t.name + '’s members · drop a region or an audio file here') : ('Empty slot · click to stop ' + t.name + '’s clip · drop a region or an audio file here') });
+          el.addEventListener('click', () => { HX.select(t.id); if (grp) (grp.members || []).forEach((m) => HX.stopTrackClip(m.trackId)); else HX.stopTrackClip(t.id); });
         }
-        cell(el, t, n, ti, t.name + ', slot ' + (n + 1) + ', ' + (s && !s.empty ? s.name : 'empty'));
+        cell(el, t, n, ti, t.name + ', slot ' + (n + 1) + ', ' + (s && !s.empty ? s.name
+          : grpMemSlots.length ? ('group, launches ' + grpMemSlots.length + ' member clip' + (grpMemSlots.length === 1 ? '' : 's')) : 'empty'));
         el.addEventListener('dragover', (e) => { if (dragOk(e, t)) { e.preventDefault(); el.classList.add('drop'); } });
         el.addEventListener('dragleave', () => el.classList.toggle('drop', false));
         el.addEventListener('drop', (e) => { e.preventDefault(); el.classList.toggle('drop', false); HX.cueDrop(t.id, n, e); });
@@ -1203,8 +1277,10 @@
       HX.bindDrag(r.pan, () => ({ trackId: t.id, param: 'pan' }), { min: -1, max: 1, sens: 0.01, step: 0.02, reset: 0, label: (o, v) => t.name + ' pan ' + HX.fmtPan(v) });
 
       const faderRow = h('div.sg-fader-row', null,
-        h('div.sg-ctl-col', null, r.vol, r.pan, h('div.sg-togs', null, r.m, r.s)),
-        knobsRow,
+        h('div.sg-ctl-col', null,
+          h('div.sg-top-reads', null, r.vol, r.pan),
+          knobsRow,
+          h('div.sg-togs', null, r.m, r.s)),
         h('div.sg-fader-stage', null, r.meter, r.fader));
 
       const cellEl = h('div.cell.trk-cell' + (HX.isTrackSelected(t.id) ? '.sel' : ''), {

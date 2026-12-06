@@ -95,7 +95,11 @@
     { id: 'generative', label: 'Generative Music',  fullTitle: 'Generative Music Mode',    icon: '✦',  desc: 'Discrete opt-in AI composition view (Create tab & + AI Part generator) and model engines' },
   ];
 
-  const RESTART_AUDIO_KEYS = ['backend', 'input_device', 'output_device', 'sample_rate', 'buffer_size'];
+  /* the driver always needs a restart; devices, sample rate and buffer switch live when the engine can
+     (when the engine lists audio_set_device), and need a restart with an engine without it */
+  const LIVE_SWAP_AUDIO_KEYS = ['input_device', 'output_device', 'sample_rate', 'buffer_size'];
+  const canSwapLive = () => !!(HX.mcp && HX.mcp.connected && typeof HX.mcp.has === 'function' && HX.mcp.has('audio_set_device'));
+  const restartAudioKeys = () => (canSwapLive() ? ['backend'] : ['backend'].concat(LIVE_SWAP_AUDIO_KEYS));
   const DEFAULT_BACKENDS = ['CoreAudio', 'JACK', 'PortAudio', 'None (Dummy)'];
   const DEFAULT_SAMPLE_RATES = [44100, 48000, 88200, 96000];
   const DEFAULT_BUFFER_SIZES = [32, 64, 128, 256, 512, 1024, 2048];
@@ -473,11 +477,18 @@
     );
   }
 
+  function isAudioLiveSwapNeeded() {
+    if (!canSwapLive()) return false;
+    const cur = state.settings.audio;
+    const app = state.appliedAudio || cur;
+    return LIVE_SWAP_AUDIO_KEYS.some((k) => String(cur[k]) !== String(app[k]));
+  }
+
   function isAudioRestartNeeded() {
     if (state.serverRestartRequired) return true;
     const cur = state.settings.audio;
     const app = state.appliedAudio || cur;
-    return RESTART_AUDIO_KEYS.some((k) => String(cur[k]) !== String(app[k]));
+    return restartAudioKeys().some((k) => String(cur[k]) !== String(app[k]));
   }
 
   /* ── Backend API helpers (/api/daw/audio) ── */
@@ -561,8 +572,16 @@
     }
     const payload = clone(patch);
     if (options.restart !== undefined) payload.restart = !!options.restart;
+    if (options.live_swap !== undefined) payload.live_swap = !!options.live_swap;
     try {
-      const res = await HX.api.post('/api/daw/audio', payload);
+      const res = (options.restart && !options.live_swap && typeof HX.guardedPost === 'function')
+        ? await HX.guardedPost(
+            '/api/daw/audio',
+            payload,
+            'Applying these audio settings restarts the engine and reopens the session from its saved file.'
+          )
+        : await HX.api.post('/api/daw/audio', payload);
+      if (res === null) return null;   /* user cancelled Save/Discard prompt */
       if (res && typeof res === 'object') {
         if (res.settings) {
           state.settings = mergeSettings(state.settings, res.settings);
@@ -614,12 +633,13 @@
 
   async function applyAudio(forceRestart) {
     const needRestart = forceRestart === true || isAudioRestartNeeded();
+    const needLiveSwap = !needRestart && isAudioLiveSwapNeeded();
     state.applyingAudio = true;
     renderBody();
     try {
       const res = await postSettingsPatch(
         { audio: clone(state.settings.audio) },
-        { restart: needRestart }
+        { restart: needRestart, live_swap: needLiveSwap }
       );
       if (res !== null) {
         state.appliedAudio = clone(state.settings.audio);
@@ -628,9 +648,11 @@
           ? ' (' + res.adjustments.join('; ') + ')' : '';
         if (res.engine_error) {
           toast('Audio device error: ' + res.engine_error + adj, 5200);
+        } else if (res.swapped_live) {
+          toast('Audio device switched live (' + (state.settings.audio.output_device || 'Default') + ')' + adj + '.', 3000);
         } else {
           toast(
-            (needRestart
+            (res.restarted
               ? 'Audio settings saved & engine restarted'
               : 'Audio settings saved') + adj + '.',
             adj ? 4200 : 2600
@@ -1042,14 +1064,20 @@
           title: 'Audio Input Device',
           desc: 'Hardware or virtual input for recording tracks',
           keywords: 'microphone interface input device',
-          control: makeSelect('stInputDev', inputOpts, a.input_device, 'Audio Input Device', (v) => setAudioDraft('input_device', v, false)),
+          control: makeSelect('stInputDev', inputOpts, a.input_device, 'Audio Input Device', (v) => {
+            setAudioDraft('input_device', v, false);
+            if (canSwapLive()) applyAudio(false);      // switched at once; an older engine waits for Apply & Restart
+          }),
         }),
         makeRow({
           tabLabel: 'Audio', sectionTitle: 'Audio Device',
           title: 'Audio Output Device',
-          desc: 'Primary main stereo monitor output',
+          desc: 'Primary main stereo monitor output (switches at once, without a restart, when the engine can)',
           keywords: 'speakers interface output device',
-          control: makeSelect('stOutputDev', outputOpts, a.output_device, 'Audio Output Device', (v) => setAudioDraft('output_device', v, false)),
+          control: makeSelect('stOutputDev', outputOpts, a.output_device, 'Audio Output Device', (v) => {
+            setAudioDraft('output_device', v, false);
+            if (canSwapLive()) applyAudio(false);
+          }),
         }),
         makeRow({
           tabLabel: 'Audio', sectionTitle: 'Audio Device',
@@ -1210,26 +1238,31 @@
       'test tone sine oscillator audio check speakers headphones frequency level'
     );
 
+    const needLiveSwap = !needRestart && isAudioLiveSwapNeeded();
     const applyBar = h(
-      'div.st-apply-bar' + (needRestart ? '.needs-restart' : ''),
-      { id: 'stAudioApplyBar', 'data-search': 'apply restart engine audio save' },
+      'div.st-apply-bar' + ((needRestart || needLiveSwap) ? '.needs-restart' : ''),
+      { id: 'stAudioApplyBar', 'data-search': 'apply restart engine audio save live swap' },
       h(
         'div.st-apply-note',
         null,
         needRestart
-          ? 'Driver, device, sample rate, or buffer changed — apply and restart the engine to activate.'
-          : 'Audio engine settings are in sync. Non-driver tweaks save automatically.'
+          ? (canSwapLive() ? 'Audio driver changed — apply and restart the engine to activate.'
+            : 'Driver, device, sample rate or buffer changed — apply and restart the engine to activate.')
+          : (needLiveSwap
+            ? 'Sample rate or buffer changed — apply live, without restarting your session.'
+            : (canSwapLive() ? 'Audio devices switch live, without a restart. All settings are in sync.'
+              : 'Audio engine settings are in sync. Non-driver tweaks save automatically.'))
       ),
       h(
-        'button.st-btn#stApplyAudio' + (needRestart ? '.primary' : ''),
+        'button.st-btn#stApplyAudio' + ((needRestart || needLiveSwap) ? '.primary' : ''),
         {
           type: 'button',
           disabled: state.applyingAudio,
           onclick: () => applyAudio(needRestart),
         },
         state.applyingAudio
-          ? 'Applying…'
-          : (needRestart ? 'Apply & Restart Engine' : 'Save Audio Settings')
+          ? (needRestart ? 'Applying…' : 'Switching…')
+          : (needRestart ? 'Apply & Restart Engine' : (needLiveSwap ? 'Apply Live' : 'Save Audio Settings'))
       )
     );
 

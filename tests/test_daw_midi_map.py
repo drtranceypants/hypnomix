@@ -1319,5 +1319,45 @@ console.log(JSON.stringify({
         self.assertTrue(out["invalidTakeoverThrew"])
 
 
+    def test_push3_preset_channel_one_scenes_encoders_transport(self):
+        out = _run_node(
+            _base_harness(with_dom=True, with_midi=False)
+            + """
+const M = HX.midiMap;
+const port = { id: 'in-p3', name: 'Ableton Push 3 User Port' };
+const scenes = [];
+HX.launchScene = (n) => scenes.push(n);
+HX.stopAllClips = () => HX.transportCalls.push('stopAll');
+HX.djState = HX.djState || {};
+HX.djState.filter_pos = 0; HX.djState.washout = 0;
+M.addBinding({ type: 'cc', ch: 0, num: 85, targetKind: 'transport', param: 'metro', label: 'Mine', mode: 'toggle' });
+M.applyPush3Preset();
+const n1 = M.listBindings().filter((b) => b.label.startsWith('Push 3 ')).length;
+M.applyPush3Preset();                                  // again: replaces its own, never doubles
+const all = M.listBindings();
+const n2 = all.filter((b) => b.label.startsWith('Push 3 ')).length;
+const send = (s, d1, d2) => M.handleMidiMessage({ data: new Uint8Array([s, d1, d2]) }, port);
+send(0xb0, 43, 127);                                   // top scene button, channel 1 -> scene 1
+send(0x90, 92, 100);                                   // pad top row first -> scene 1
+send(0x90, 84, 100);                                   // pad second row first -> scene 9
+send(0xb1, 43, 127);                                   // channel 2: not Push 3 -> nothing
+send(0xb0, 73, 5); send(0xb0, 73, 5);                  // encoder 3 up (two's complement) -> washout rises
+const wUp = HX.djState.washout;
+send(0xb0, 73, 123);                                   // -5 -> back down
+send(0xb0, 29, 127);                                   // Stop Clip -> stop all clips
+console.log(JSON.stringify({ n1, n2, chans: Array.from(new Set(all.filter((b) => b.label.startsWith('Push 3 ')).map((b) => b.ch))),
+  mine: all.some((b) => b.label === 'Mine'), scenes, wUp, wDown: HX.djState.washout, calls: HX.transportCalls }));
+"""
+        )
+        self.assertEqual(out["n1"], 38)
+        self.assertEqual(out["n2"], 38)
+        self.assertEqual(out["chans"], [0])                 # MIDI channel 1 (status & 0x0f == 0)
+        self.assertTrue(out["mine"])                       # a mapping of your own on Play stays
+        self.assertEqual(out["scenes"], [0, 0, 8])
+        self.assertGreater(out["wUp"], 0)
+        self.assertLess(out["wDown"], out["wUp"])
+        self.assertIn("stopAll", out["calls"])
+
+
 if __name__ == "__main__":
     unittest.main()

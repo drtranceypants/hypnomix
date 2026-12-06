@@ -156,5 +156,36 @@ HX.groups.create(['a', 'b']).then(function () {
         self.assertIn("Drums", r["toasts"][-1])
 
 
+    def test_members_sit_together_under_the_bus_and_slow_calls_keep_40s(self):
+        r = run_js(self, HARNESS + r"""
+/* a group of Drums (a) and Keys (c): Bass (b) between them must not look grouped */
+var groups = [];
+var opts = {};
+HX.S.session.returns.push(trk('bus1', 'Grp'));
+HX.S.session.returns[1].kind = 'bus';
+HX.S.session.returns[1].color = '#123456'; HX.S.session.tracks[0].color = '#e05a54';
+HX.mcp.connected = true;
+HX.mcp.has = function () { return true; };
+HX.liveEngine = HX.liveEngine || {};
+HX.liveEngine.quiet = function (name) { calls.push('read:' + name); return Promise.resolve({ groups: groups.slice() }); };
+HX.mcp.call = function (name, args, o) {
+  calls.push(name); opts[name] = o || null;
+  if (name === 'group_create') {
+    if (!groups.length) { groups.push({ groupId: 'G1', name: args.name, busId: 'bus1', members: [{ trackId: 'a' }, { trackId: 'c' }] }); return Promise.reject(new Error('timed out')); }
+  }
+  if (name === 'group_list') return Promise.resolve({ groups: groups.slice() });
+  return Promise.resolve({ group: groups[0] });
+};
+HX.groups.create(['a', 'c']).then(function () {
+  print(JSON.stringify({ order: HX.S.session.tracks.map(function (t) { return t.id; }), calls: calls, opts: opts, busColor: HX.track('bus1').color }));
+});
+""", self.FILES)
+        self.assertEqual(r["order"], ["bus1", "a", "c", "b", "d"])
+        self.assertIsNone(r["opts"]["group_create"])           # SLOW_MS (40 s) applies: never a shorter wait
+        self.assertEqual(r["opts"]["group_list"]["timeoutMs"], 15000)
+        self.assertIn("read:group_list", r["calls"])            # read again at once after the group is made
+        self.assertEqual(r["busColor"], "#e05a54")              # the bus wears its first track's colour
+
+
 if __name__ == "__main__":
     unittest.main()

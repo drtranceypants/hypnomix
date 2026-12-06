@@ -12,20 +12,24 @@
     '#6488dc', '#8578de', '#ab75da', '#cf72b2',
   ];
   HX.STUDIO_COLORS = HX.RAINBOW_PALETTE;
+  /* rainbow track colours (one canonical copy here, mock.js and store.js; mock.js loads first): the tracks in order step
+     through the 12-colour wheel, returns and plain buses keep theirs, a group bus takes its first track's colour */
   HX.applyRainbowTrackColors = function (sess) {
+    if (!sess) return sess;
     const pal = HX.RAINBOW_PALETTE;
-    const trks = sess && Array.isArray(sess.tracks) ? sess.tracks : [];
-    const n = trks.length;
-    if (!n || !pal || !pal.length) return sess;
-    for (let i = 0; i < n; i++) {
-      const t = trks[i];
-      if (!t || t.isMaster) continue;
-      let idx = 0;
-      if (n === 1) idx = 0;
-      else if (n <= pal.length) idx = Math.round((i * (pal.length - 1)) / (n - 1));
-      else idx = Math.min(pal.length - 1, Math.floor((i * pal.length) / n));
-      t.color = pal[idx];
-    }
+    const tracks = Array.isArray(sess.tracks) ? sess.tracks : [];
+    if (!tracks.length || !pal || !pal.length) return sess;
+    let ci = 0;
+    tracks.forEach((t) => {
+      if (!t || t.isMaster || t.isReturn || t.kind === 'bus' || t.isGroup) return;
+      t.color = pal[ci++ % pal.length];
+    });
+    /* a group bus takes its first track's colour (the track right under it), so grouping never shifts the others' */
+    tracks.forEach((t, i) => {
+      if (!t || !t.isGroup) return;
+      const next = tracks.slice(i + 1).find((x) => x && !x.isGroup && !x.isMaster && !x.isReturn);
+      if (next && next.color) t.color = next.color;
+    });
     return sess;
   };
 

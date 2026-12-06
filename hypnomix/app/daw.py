@@ -694,15 +694,16 @@ def autosave_path_for(session_path):
 
 
 def autosave_clear(session_path=None):
-    """Remove any stale .autosave.ardour once the main session has been saved or discarded."""
+    """Remove the app's .autosave.ardour and the engine's .pending recovery copy once the main session has been saved
+    or its unsaved work discarded: neither may bring that work back on the next start."""
     sp = session_path or ENGINE.session or (str(last_session()) if last_session() else None)
-    ap = autosave_path_for(sp)
-    if ap is not None:
-        try:
-            if ap.is_file():
-                ap.unlink()
-        except OSError:
-            pass
+    for p in (autosave_path_for(sp), pending_path_for(sp)):
+        if p is not None:
+            try:
+                if p.is_file():
+                    p.unlink()
+            except OSError:
+                pass
 
 
 def pending_path_for(session_path):
@@ -715,7 +716,8 @@ def recovery_choice(session_path):
     """Which copy of unsaved work wins when both the engine's recovery copy (.pending) and the app's autosave exist:
     "pending" (the engine loads it by itself on its next start), "autosave" (the app offers it), or None. The newest
     valid copy wins: the autosave only beats the .pending when it is more than 2 s newer. A copy that is not valid
-    XML, or older than the saved file, is not a copy."""
+    XML, or not more than 2 s newer than the saved file, is not a copy (a .pending left from before the last save
+    must never load over it: see set_aside_stale_pending)."""
     ap = autosave_path_for(session_path)
     pp = pending_path_for(session_path)
     if ap is None or pp is None:
@@ -727,10 +729,28 @@ def recovery_choice(session_path):
         p_mt = pp.stat().st_mtime if autosave_file_ok(pp) else 0.0
     except OSError:
         return None
-    a_ok, p_ok = a_mt > m_mt + 2.0, p_mt >= m_mt - 2.0 and p_mt > 0
+    a_ok, p_ok = a_mt > m_mt + 2.0, p_mt > m_mt + 2.0
     if p_ok and not (a_ok and a_mt > p_mt + 2.0):
         return "pending"
     return "autosave" if a_ok else None
+
+
+def set_aside_stale_pending(session_path):
+    """A valid .pending that is not newer than the saved file is from before the last save: the engine would load it by
+    itself over the saved work, so it is renamed to <Stem>.pending.stale (kept, never deleted) before a start. Returns
+    the new path or None."""
+    pp = pending_path_for(session_path)
+    if pp is None or not pp.is_file():
+        return None
+    main = pp.parent / (pp.name[:-len(".pending")] + ".ardour")
+    try:
+        if not main.is_file() or not autosave_file_ok(pp) or pp.stat().st_mtime > main.stat().st_mtime + 2.0:
+            return None
+        dst = pp.parent / (pp.name + ".stale")
+        os.replace(str(pp), str(dst))
+        return dst
+    except OSError:
+        return None
 
 
 EXIT_CAUSES = {3: "The audio device was disconnected.", 4: "The audio device changed its sample rate.",
@@ -919,6 +939,12 @@ def autosave_handle(body):
                 auto_p.unlink()
             except OSError as e:
                 return 500, {"error": f"could not remove autosave file: {e}"}
+        pp = pending_path_for(main_p) if main_p else None
+        if pp is not None and not getattr(ENGINE, "_pending_loaded", False):
+            try:                                       # the engine's copy of the same discarded work must not load next start
+                pp.unlink(missing_ok=True)             # (unless this engine already loaded it: then it is the open work)
+            except OSError:
+                pass
         ENGINE._autosave_live = False
         return 200, {"ok": True, "discarded": True, **autosave_info(sp)}
 
@@ -1419,7 +1445,8 @@ def is_engine(url, timeout=1.5):
 # The record format (engine 0.5.0): Settings -> Record is the app's own setting, sent on every open and when it changes
 # (Engine.restore_record_format); the engine leaves a clean session clean for it, so it never makes the session unsaved.
 READ_ONLY_TOOLS = frozenset("""
-    hello_world session_get_info session_list_snapshots session_quick_snapshot session_export_mix export_status
+    hello_world session_get_info session_list_snapshots session_quick_snapshot session_autosave session_export_mix export_status
+    audio_get_device audio_set_device
     meters_get markers_list midi_note_get_json midi_note_list plugin_get_description plugin_list_available
     region_get_info region_get_peaks region_get_warp track_get_fader track_get_info track_get_regions tracks_list
     transport_get_state transport_play transport_stop transport_goto_start transport_goto_end transport_locate_bbt
@@ -1733,6 +1760,8 @@ class Engine:
                 pp = pending_path_for(self.session)    # the newest valid copy wins: the older .pending must not load over the autosave
                 if pp is not None:
                     pp.unlink(missing_ok=True)
+            elif choice is None and self.session and not self.new:
+                set_aside_stale_pending(self.session)  # from before the last save: never loaded over the saved file
             elif choice == "pending":
                 self._pending_expected = True          # decided after READY, by what this engine can do (see _check_pending)
             if cause_note is not None:
@@ -1901,6 +1930,8 @@ class Engine:
                 return self.status()
             self._stopping = True
             p = self.proc
+            clean_sess = self.session if (self.mode == "engine" and self.session and not self.dirty and not self.edirty
+                                          and not self._pending_expected and not self._pending_loaded) else None
         if p and p.poll() is None:
             self._signal(p, signal.SIGTERM)            # its own process group (start_new_session): it and what it started
             try:
@@ -1923,6 +1954,8 @@ class Engine:
             if self.proc is p:                         # (not a newer one: only the process that was signalled is let go)
                 self.proc, self.mode, self.port, self.state = None, None, None, "stopped"
                 self._clean()
+        if clean_sess:
+            autosave_clear(clean_sess)                 # stopped with nothing unsaved: an old sidecar must not offer stale work
         return self.status()
 
     @staticmethod
@@ -1944,7 +1977,10 @@ class Engine:
         _clear_m4l_pause()
         with self._transition():
             self._stop()
-            self.dummy, self.notice = False, ""        # Restart tries the audio device again
+            self.dummy, self.notice = False, ""        # Restart tries the chosen audio device again,
+            self._device_fallback_tried = False        # not the one an earlier missing-device fallback picked
+            self._override_output_device = None
+            self._override_input_device = None
             sess = last_session() if (self.session is None and self.new is None) else None
             spawned = self._spawn(session=sess)
         return self._await(spawned, True)
@@ -2418,6 +2454,11 @@ class Engine:
             bad = _failed_ids(code, raw)
             if bad is not True and not bad:
                 self._sync_session(url)
+                if any(kind == "save" for _, kind in _events(payload)):   # saved through the proxy (the page, a script):
+                    with self.lock:                                       # as Engine.save does
+                        self._pending_expected = self._pending_loaded = False
+                        self._autosave_live = False
+                    autosave_clear(self.session)
         if code == 200:
             self._remember_click(payload, raw)
         if self._meters_wanted and self.dirty:
@@ -2975,7 +3016,11 @@ def _unsaved(body):
     """None when the request may go on, else the answer: stop, restart, open and new would lose work the person has not
     saved (HTTP 409 {"error": "unsaved", "dirty": true}) unless the body says "discard": true, or "save": true (save
     first: a save that fails is the answer, and nothing is lost)."""
-    if not ENGINE.unsaved() or body.get("discard") is True:
+    if body.get("discard") is True:
+        if ENGINE.unsaved():                           # the person chose to throw this work away: its recovery copies go too
+            autosave_clear(ENGINE.session)
+        return None
+    if not ENGINE.unsaved():
         return None
     if body.get("save") is True:
         try:
@@ -4074,6 +4119,79 @@ def arranger_post(body):
     )
 
 
+AUDIO_SWAP_TOOL = "audio_set_device"
+
+
+def audio_live_swap(audio_cfg):
+    """Switch the running engine's audio devices, sample rate and buffer without a restart (engines that list
+    audio_set_device {output_device, input_device, sample_rate, buffer_size}). Only for an engine this app started
+    (never an attached window). The output is resolved as at start: "Default" is the Mac's default output, and a
+    Bluetooth one goes through the CoreAudio bridge; "Default"/"None" input is "None" where the backend lists it.
+    Returns (swapped, error, missing): missing True when the engine has no such tool, or cannot make this change live
+    (the caller restarts instead, or says so)."""
+    if not (ENGINE.mode == "engine" and ENGINE.state == "running" and ENGINE.connected()):
+        return False, "", True
+    try:
+        names = {t.get("name") for t in (ENGINE.tools() or []) if isinstance(t, dict)}
+    except Exception:
+        names = set()
+    if AUDIO_SWAP_TOOL not in names:
+        return False, "", True
+    cfg = audio_cfg if isinstance(audio_cfg, dict) else {}
+    args = {}
+    out_dev = str(cfg.get("output_device") or "").strip()
+    if out_dev.lower() in ("", "default"):
+        out_dev = str(default_output() or "").strip()
+    if out_dev:
+        if sys.platform == "darwin":
+            try:
+                out_dev = daw_audio.ensure_coreaudio_output_bridge(out_dev) or out_dev
+            except Exception:
+                pass
+        args["output_device"] = out_dev
+    in_dev = str(cfg.get("input_device") or "").strip()
+    if in_dev.lower() not in ("", "default", "none"):
+        args["input_device"] = in_dev
+    else:
+        # "no input": the engine's schema says 'None', but a backend that does not list it refuses it (the dummy
+        # backend does), so ask first: listed -> 'None'; not listed and no input open -> leave the input alone;
+        # not listed while an input is open -> it cannot be closed live, so the caller restarts instead
+        cur = None
+        try:
+            got = ENGINE.call("tools/call", {"name": "audio_get_device", "arguments": {}}, timeout=8) or {}
+            cur = json.loads(_tool_text(got) or "null") if not got.get("isError") else None
+        except Exception:
+            cur = None
+        ins = cur.get("inputDevices") if isinstance(cur, dict) else None
+        if not isinstance(ins, list) or "None" in ins:
+            args["input_device"] = "None"
+        elif str(cur.get("inputDevice") or "").strip():
+            return False, "the open input cannot be closed while the engine runs", True
+    try:
+        if cfg.get("sample_rate"):
+            args["sample_rate"] = int(cfg["sample_rate"])
+        if cfg.get("buffer_size"):
+            args["buffer_size"] = int(cfg["buffer_size"])
+    except (TypeError, ValueError):
+        pass
+    try:
+        res = ENGINE.call("tools/call", {"name": AUDIO_SWAP_TOOL, "arguments": args}, timeout=25) or {}
+    except Exception as e:
+        return False, str(e) or "the engine did not answer the device switch", False
+    if res.get("isError"):
+        txt = _tool_text(res)
+        if _NO_TOOL.search(txt or ""):
+            return False, "", True
+        return False, txt or "the engine refused the audio device", False
+    with ENGINE.lock:
+        ENGINE._device_fallback_tried = False          # the chosen device is the one in use now: no fallback override
+        ENGINE._override_output_device = None
+        ENGINE._override_input_device = None
+        if ENGINE.notice and "automatically switched" in ENGINE.notice:
+            ENGINE.notice = ""
+    return True, "", False
+
+
 def handle_post(path, body):
     """The POST routes (the server has checked the page's token); each field is checked before the engine is touched."""
     if path in ("/api/daw/start", "/api/daw/engine/start"):
@@ -4233,12 +4351,23 @@ def handle_post(path, body):
             patch["audio"] = adj_audio
         saved = daw_audio.save_studio_settings(patch)
         restarted = False
+        swapped_live = False
         engine_error = ""
         record_format = None
         rec_patch = patch.get("record_warp_launch")
         if isinstance(rec_patch, dict) and any(k in rec_patch for k in ("file_type", "bit_depth", "create_fades")) \
                 and body.get("restart") is not True and ENGINE.state == "running":
             record_format = ENGINE.restore_record_format(saved if isinstance(saved, dict) else None)
+        if body.get("live_swap") is True and isinstance(patch.get("audio"), dict):
+            swapped_live, engine_error, missing = audio_live_swap(daw_audio.load_studio_settings().get("audio", {}))
+            if missing and body.get("restart") is not True:
+                engine_error = ((engine_error + ": use Apply & Restart Engine") if engine_error else
+                                ("this engine cannot switch the audio device while it runs (it has no audio_set_device): "
+                                 "use Apply & Restart Engine"))
+            elif missing:
+                engine_error = ""                      # the restart asked for makes the change
+            elif not missing:
+                body = dict(body, restart=False)       # switched (or the engine refused the device): never restart as well
         if body.get("restart") is True and ENGINE.state in ("running", "failed"):
             guard = _unsaved(body)
             if guard is not None:
@@ -4256,6 +4385,7 @@ def handle_post(path, body):
             "ok": not bool(engine_error),
             "state": st,
             "restarted": restarted,
+            "swapped_live": swapped_live,
             "adjustments": adjustments,
             "engine_error": engine_error,
             "record_format": record_format,

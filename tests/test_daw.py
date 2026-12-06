@@ -978,7 +978,8 @@ class EveryToolIsAChangeOrARead(unittest.TestCase):
         ab_list cue_launch cue_list cue_stop export_status group_list hello_world markers_list meters_get
         meters_stream_info midi_note_get_json midi_note_list playlist_list plugin_get_description plugin_get_sidechain
         plugin_list_available region_get_info region_get_peaks region_get_warp scene_launch session_export_mix
-        session_get_card session_get_info session_list_snapshots session_quick_snapshot take_list track_bounce
+        session_get_card session_get_info session_list_snapshots session_quick_snapshot session_autosave take_list track_bounce
+        audio_get_device audio_set_device
         track_get_fader track_get_info track_get_regions tracks_list transport_get_state transport_goto_end
         transport_goto_start transport_locate_bbt transport_locate_sample transport_next_marker transport_play
         transport_prev_marker transport_set_speed transport_stop
@@ -994,7 +995,8 @@ class EveryToolIsAChangeOrARead(unittest.TestCase):
         session_get_record_format session_set_record_format midi_cc_list
     """.split())
 
-    NEWER_ENGINE_READS = frozenset({"link_get_state", "midi_cc_list", "session_get_record_format", "session_set_record_format"})     # reads of an engine newer than the recorded tool list
+    NEWER_ENGINE_READS = frozenset({"link_get_state", "midi_cc_list", "session_get_record_format", "session_set_record_format",
+                                    "session_autosave", "audio_get_device", "audio_set_device"})   # reads of an engine newer than the recorded tool list
 
     def test_the_read_list_is_exactly_this(self):
         self.assertEqual(DW.READ_ONLY_TOOLS, self.EXPECTED_READS)

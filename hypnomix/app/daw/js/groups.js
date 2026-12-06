@@ -78,14 +78,30 @@
     for (const t of HX.allTracks()) { if (t.isGroup && !G.byBus.has(t.id)) { t.isGroup = false; if (t.kind === 'bus') { s.tracks = s.tracks.filter((x) => x !== t); s.returns.push(t); t.isReturn = true; } } }
     for (const g of groups) {
       if (!g.busId) continue;
+      const memberIds = new Set((g.members || []).map((m) => m.trackId));
       const i = s.returns.findIndex((t) => t.id === g.busId);
       if (i >= 0) {
         const [b] = s.returns.splice(i, 1);
-        const j = s.tracks.findIndex((t) => (g.members || []).some((m) => m.trackId === t.id));
+        const j = s.tracks.findIndex((t) => memberIds.has(t.id));
         s.tracks.splice(j < 0 ? s.tracks.length : j, 0, b);
       }
       const b = HX.track(g.busId);
-      if (b) { b.isGroup = true; b.isReturn = false; }
+      if (b) {
+        b.isGroup = true;
+        b.isReturn = false;
+        /* the member tracks sit together right under their group bus, in their own order (in this view: the engine's
+           order is left alone, as the bus's place is), so a track between two members never looks grouped */
+        const bIdx = s.tracks.indexOf(b);
+        if (bIdx >= 0 && memberIds.size > 0) {
+          const membersInOrder = s.tracks.filter((t) => t !== b && memberIds.has(t.id));
+          if (membersInOrder.length > 0) {
+            s.tracks = s.tracks.filter((t) => t === b || !memberIds.has(t.id));
+            const newBIdx = s.tracks.indexOf(b);
+            if (newBIdx >= 0) s.tracks.splice(newBIdx + 1, 0, ...membersInOrder);
+            if (membersInOrder[0].color && !(HX.liveEngine && HX.liveEngine.rememberedColour && HX.liveEngine.rememberedColour(b.id))) b.color = membersInOrder[0].color;   // as applyRainbowTrackColors does
+          }
+        }
+      }
     }
   }
   const signature = (groups) => JSON.stringify(groups.map((g) => [g.groupId, g.name, g.busId, g.folded, !!g.gain, !!g.relative, !!g.mute, !!g.solo, (g.members || []).map((m) => m.trackId)]));
@@ -415,11 +431,13 @@
     if (!ids.length) return HX.toast('Tick at least one track');
     const gName = name.value.trim() || 'Group';
     let r, groupedIds = ids, skipped = [];
+    /* group_create / group_add / group_delete already wait 40 s (SLOW_MS in mcp.js); the check after a failure waits
+       15 s for group_list, since the engine can still be busy making the group that "timed out" */
     try { r = await HX.mcp.call('group_create', { name: gName, track_ids: ids }); }
     catch (e) {
       let existing = null, sameName = false;
       try {
-        const gl = await HX.mcp.call('group_list', {}, { quiet: true });
+        const gl = await HX.mcp.call('group_list', {}, { quiet: true, timeoutMs: 15000 });
         const want = new Set(ids);
         for (const g of (gl && gl.groups) || []) {
           if (!g || g.name !== gName) continue;
@@ -452,7 +470,11 @@
     const skipNote = skipped.length ? ' (' + skipped.length + ' track' + (skipped.length > 1 ? 's' : '') + ' could not be grouped)' : '';
     HX.toast('Grouped ' + groupedIds.length + ' track' + (groupedIds.length > 1 ? 's' : '') + ' as ' + made + skipNote);
     /* the group is made (and the engine cannot undo it): a failed read of the session is said as that, not as "Not grouped" */
-    try { await HX.loadFromEngine(); }
+    try {
+      await HX.loadFromEngine();
+      sig = '';
+      await G.read();                                  // the new group's header shows now, not on the next 3 s read
+    }
     catch (e) { HX.toast('Grouped as ' + made + ', but the view could not read the session again: ' + e.message + ' (it tries again in a few seconds)', 5200); }
   };
 
