@@ -286,8 +286,8 @@ One line per area. Each command's own help (`hypnomix <command> -h`) and its wik
   `chain master --ardour` (the mastering chain built in the open HypnoMix Studio session), and
   `chain strips --ardour` / `--session` (channel strips with ACE EQ, ACE Compressor, gentle ACE Expander on noisy vocals and drums, and HypnoMix Utility, plus tempo-synced ACE Delay and ACE Reverb with an ACE EQ low cut on return buses, into a new snapshot or over MCP; checked by unit tests on generated sessions and a stand-in MCP server, not yet opened in a released DAW or judged by ear).
 - **DAW mode, for Apple-silicon Macs first:** `app --daw` runs the HypnoMix engine (the DAW's audio engine, a separate program) and
-  drives its open session from the DAW view and the Assistant. It is an add-on added from Setup; the first engine (0.1.0) is
-  for Apple-silicon Macs only, and there is none for Intel Macs or Windows yet.
+  drives its open session from the DAW view and the Assistant. It is an add-on added from Setup; the engine (0.5.0) is
+  for Apple-silicon Macs, with a beta for Intel Macs and Windows.
 - **Previews:** `ab` builds before and after pairs for clips, tuning, timing nudges, masking cuts and changes to nine
   of Live's stock devices (labelled as a model of the device; Saturator, Delay and Reverb are simple approximations,
   checked by unit tests on synthetic signals and fixtures, not yet judged by ear), and for REAPER `.rpp` projects (clip fixes, repaired
@@ -359,9 +359,9 @@ decisions, the same "new files only". What HypnoMix cannot change in a DAW becom
    hand, and on Windows; an MPE clip played on a controller after the glide fix; and take lanes, cue slots, the A/B
    session and the meters on real audio hardware, judged by ear.
 2. **`colour --family double` beyond Live:** the instrument doubling a line (from `midi`) is written into Live sets only; REAPER and HypnoMix Studio sessions come later.
-3. **HypnoMix Studio, hands-on:** DAW mode needs the engine add-on, whose first version (0.1.0) is for Apple-silicon Macs
-   only. With it, the app drives the open HypnoMix Studio session (regions, mixer, plug-ins, the review loop) and
-   `chain --ardour` builds both mastering and mix chains there (ACE EQ, compressor, expander, delay, reverb, effects buses and sends); next is opening it on more real songs. Intel Macs are no longer built: v1.0.0 is the last Intel Mac installer.
+3. **HypnoMix Studio, hands-on:** Done in 1.1.0 (beta): Studio engines for Intel Macs and Windows x64. DAW mode needs the engine add-on. Its engine (0.5.0) is for Apple-silicon Macs,
+   with the beta for Intel Macs and Windows. With it, the app drives the open HypnoMix Studio session (regions, mixer, plug-ins, the review loop) and
+   `chain --ardour` builds both mastering and mix chains there (ACE EQ, compressor, expander, delay, reverb, effects buses and sends); next is opening it on more real songs. Intel Macs get the normal installer (macOS 11 or later), and HypnoMix Studio on Intel is beta.
 4. **Windows parity, checked on Windows:** releases ship for Mac and Windows. The Windows file and folder choosers and
    loopback capture (WASAPI) are built; trying them on a real Windows desktop with real audio hardware
    is next.
@@ -399,7 +399,7 @@ decisions, the same "new files only". What HypnoMix cannot change in a DAW becom
 |---|---|---|---|
 | Ableton Live | yes (`.als`) | yes: a new `.als` | yes (AbletonOSC, the Max for Live devices) |
 | REAPER | yes (`.rpp`) | yes: a new `.rpp` | yes: through the bridge |
-| HypnoMix Studio | yes (`.ardour`) | yes: a new `.ardour` snapshot (not yet opened in a released DAW) | yes, in DAW mode: the open HypnoMix Studio session (an add-on; Apple-silicon Macs only so far) |
+| HypnoMix Studio | yes (`.ardour`) | yes: a new `.ardour` snapshot (not yet opened in a released DAW) | yes, in DAW mode: the open HypnoMix Studio session (an add-on; Apple-silicon Macs, and beta on Intel Macs and Windows) |
 | A commercial DAW with a session-info text export | yes: session-info `.txt` (read-only; tested on hand-made exports only) | audio folders only today | later |
 | A commercial DAW with a closed binary project | audio folders only today (there is no reader for it) | audio folders only today | later (a control surface) |
 

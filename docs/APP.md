@@ -291,8 +291,7 @@ until `--yes`. The Assistant may run `engine` and `engine status` unasked; anyth
 on its silent test backend (no sound). Nobody has yet run it with a real sound card (so playback through a real output
 device, and recording through a real input, are untested), clicked through the native **File** menu and its panels in
 the built app, added the engine from the published archive on an installed app, signed and notarised the engine (the
-Developer ID build has not been tried), used MPE with a real MPE controller, or run any of it on an Intel Mac (there is no
-Intel engine). Read the sentences about sound and the File menu in this section as what the code is
+Developer ID build has not been tried), used MPE with a real MPE controller, or run any of it on an Intel Mac (its beta engine has not been tried there). Read the sentences about sound and the File menu in this section as what the code is
 written to do. Round 2 (take lanes and comping, groups and sidechains, the meter stream, the Session view's cue slots, the A/B session, and the `--engine` / `--cues` forms of `tidy`, `order`, `duck`, `loops` and `variations`) was tested against stand-in engines in the unit tests and against a development build of the engine on its silent test backend with a made-up session. Not verified: the meter stream inside the Mac app's own window (a same-origin WebSocket under the page's `connect-src 'self'`; if that window refuses it, the meters fall back to polling) and its reconnect after an engine restart, any of it on Windows or with real audio hardware, and anything by ear (comp crossfades, cue launches, the A/B level match, the duck and sidechain settings).
 
 **The browser never talks to the engine directly.** The page sends its MCP calls (JSON-RPC 2.0) to the app,

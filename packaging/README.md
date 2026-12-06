@@ -18,11 +18,10 @@ Output lands in `packaging/dist/` (ignored by git). Both Mac architectures build
 There is **one app and one installer** for everyone (the three files above). HypnoMix Studio, HypnoMix's own DAW built on
 Ardour, a free open-source DAW, is not inside them. Its engine is published as an archive of its own for each platform
 and added from Setup (**Add HypnoMix Studio**, on a click), or with `hypnomix engine install --yes`, only when the person
-wants it: someone who keeps their own DAW never downloads it. The first archive, engine **0.1.0**, is published on the
-HypnoMix release page for **Apple-silicon Macs only** (`mac-arm64`), and the manifest shipped in the app,
+wants it: someone who keeps their own DAW never downloads it. The archives, engine **0.5.0**, are published on the
+HypnoMix release page for **Apple-silicon Macs** (`mac-arm64`, macOS 13 or later) and as **beta** builds for **Intel Macs** (`mac-intel`, macOS 11 or later) and **Windows 10/11** (`windows-x64`), and the manifest shipped in the app,
 `hypnomix/app/engine_addon.json`, names its address, size and SHA-256. Nothing in the workflows builds or publishes the
-engine: the archive is built and uploaded by hand (below). There is no engine for Intel Macs (`mac-intel`), Windows or
-Linux yet: there the manifest names no archive, the app says "HypnoMix Studio is not available for <place> yet" and
+engine: the archive is built and uploaded by hand (below). There is no engine for Linux yet: there the manifest names no archive, the app says "HypnoMix Studio is not available for <place> yet" and
 downloads nothing.
 
 **Licence.** The engine is a separate program under the GNU General Public License (version 2 or later), a rebranded
@@ -106,7 +105,7 @@ the updater, the Assistant):
   silent test backend and on CoreAudio with a virtual loopback device; the DAW view connected to it in a browser; in a
   test copy of the app, File listed its three items and Open Session… opened its chooser.
 - Not verified yet: the download itself from the release page (it can only run once the release is public), playing through a real sound card and recording from an input (the silent backend and a virtual loopback device have been run), choosing a session through the native File menu's chooser inside the installed app,
-  signing and notarising the engine, Intel Macs (there is no Intel engine), and MPE with real MPE controllers (the
+  signing and notarising the engine, Intel Macs (the Intel engine is beta and was not tried), and MPE with real MPE controllers (the
   engine's MPE passed its automated tests only).
 - Signing: every Mach-O inside the app (Python, its packages, ffmpeg) is signed innermost first, then the app;
   `codesign --verify --deep --strict` must pass, ad hoc or with a Developer ID. The engine's own Mach-O files are signed
@@ -176,7 +175,7 @@ Unsigned installers work, but macOS Gatekeeper and Windows SmartScreen ask peopl
 The app opens its **guided setup** (`hypnomix/app/setup.py` + `setup.js`): how you want to work (the app alone, an
 AI key, a local model, or a desktop AI app such as Claude Code), which DAW you use (Ableton Live, REAPER, HypnoMix Studio or
 something else: choosing HypnoMix Studio shows what the add-on is and an **Add HypnoMix Studio** button on an Apple-silicon
-Mac, or, where no archive is published for the computer (Intel Macs, Windows), says it is not available there yet and
+Mac (and on an Intel Mac or Windows, marked beta), or, where no archive is published for the computer (Linux), says it is not available there yet and
 remembers the choice; nothing is downloaded without that click), the provider and key, a connection test, the
 Ableton Live connection (`hypnomix install`, on a click), and for desktop AI apps a `hypnomix` command plus an
 agent folder. On Windows the installer's "Set up Ableton Live" box also runs `hypnomix install`.
