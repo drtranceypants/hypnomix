@@ -344,6 +344,42 @@
     for (const tid of Object.keys(C.tracks || {})) clearLocalTrackSlots(tid);
   }
 
+  function readGridEditState() {
+    if (typeof HX.gridEditActive !== 'function') return null;
+    try {
+      const st = HX.gridEditActive();
+      if (!st || typeof st !== 'object') return null;
+      return { gen: st.gen || 0, inFlight: !!st.inFlight };
+    } catch (_) {
+      return null;
+    }
+  }
+  const LIVE_SLOT_PLAYBACK_KEYS = ['position', 'positionFraction', 'positionSeconds', 'remainingSeconds'];
+  function mergeGridEditSlots(prevSlots, engSlots, staleTrackBta) {
+    const merged = {};
+    for (const key of Object.keys(prevSlots || {})) {
+      const prev = prevSlots[key];
+      if (!prev) continue;
+      const next = Object.assign({}, prev);
+      const slotIdx = prev.slot != null ? prev.slot : key;
+      const es = engSlots[slotIdx];
+      if (staleTrackBta || !es) {
+        next.state = 'stopped';
+        next.queued = false;
+        for (const pk of LIVE_SLOT_PLAYBACK_KEYS) delete next[pk];
+      } else {
+        next.state = es.state != null ? es.state : 'stopped';
+        next.queued = !!es.queued;
+        for (const pk of LIVE_SLOT_PLAYBACK_KEYS) {
+          if (es[pk] !== undefined) next[pk] = es[pk];
+          else delete next[pk];
+        }
+      }
+      merged[key] = next;
+    }
+    return merged;
+  }
+
   let inflight = false, timer = 0, failures = 0;
   async function poll() {
     timer = 0;
@@ -352,11 +388,19 @@
     inflight = true;
     const pollSeq = cmdSeq;
     const pollDoneGen = launchCompletedGen;
+    const gridAtStart = readGridEditState();
+    const pollGridGen = gridAtStart ? gridAtStart.gen : null;
     try {
       const r = await HX.mcp.call('cue_list', {}, { quiet: true });
       failures = 0;
       const was = C.error; C.error = '';
-      if (pollSeq >= btaSeq) apply(r, pollSeq, pollDoneGen);
+      const gridNow = readGridEditState();
+      const preserveStructure = !!(
+        (gridAtStart && gridAtStart.inFlight) ||
+        (gridNow && gridNow.inFlight) ||
+        (gridNow && pollGridGen != null && gridNow.gen !== pollGridGen)
+      );
+      if (pollSeq >= btaSeq) apply(r, pollSeq, pollDoneGen, { preserveStructure, pollGridGen });
       if (was) HX.emit('cues-error', '');
     } catch (e) {
       if (++failures === 3) HX.log('err', 'cue_list · ' + e.message);
@@ -836,7 +880,7 @@
         if (stopTarget != null && nowSample >= stopTarget - tolSamples && nowSample <= stopTarget + rSr * 1.5) {
           endSample = stopTarget;
         } else {
-          const prevSlot = C.slot(tid, act.slot);
+          const prevSlot = (tr && tr.slots && tr.slots[act.slot]) || C.slot(tid, act.slot);
           const snapped = snapSampleToQuant(nowSample, prevSlot && prevSlot.quantize, 'nearest');
           if (Math.abs(snapped - nowSample) <= rSr * 0.45) endSample = snapped;
         }
@@ -1287,13 +1331,19 @@
   };
   C.apply = apply;
 
-  function apply(r, pollSeq, pollDoneGen) {
+  function apply(r, pollSeq, pollDoneGen, opts) {
     if (pollSeq != null && pollSeq < btaSeq) return;
     if (pollSeq != null) {
       lastAppliedPollSeq = Math.max(lastAppliedPollSeq, pollSeq);
       if (pendingLaunchSeq > 0 && lastAppliedPollSeq >= pendingLaunchSeq) pendingLaunchSeq = 0;
     }
+    const gridNow = readGridEditState();
+    const preserveStructure = (opts && typeof opts.preserveStructure === 'boolean')
+      ? opts.preserveStructure
+      : !!(gridNow && (gridNow.inFlight || (opts && opts.pollGridGen != null && gridNow.gen !== opts.pollGridGen)));
+    const prevTracks = C.tracks || {};
     const tracks = {};
+    const engineTracks = {};
     let maxRow = -1;
     if (r && Array.isArray(r.overriddenTrackIds)) {
       C.overridden.clear();
@@ -1349,7 +1399,19 @@
         if (explicitTrackOverride === true || active) C.overridden.add(tid);
         else if (explicitTrackOverride === false && !active) C.overridden.delete(tid);
       }
-      tracks[t.trackId] = { playingSlot: staleTrackBta ? -1 : t.playingSlot, slots, name: t.name, dataType: t.dataType };
+      const engPlayingSlot = staleTrackBta ? -1 : t.playingSlot;
+      engineTracks[t.trackId] = { playingSlot: engPlayingSlot, slots, name: t.name, dataType: t.dataType };
+      if (preserveStructure && Object.prototype.hasOwnProperty.call(prevTracks, t.trackId) && prevTracks[t.trackId]) {
+        const prevTr = prevTracks[t.trackId];
+        tracks[t.trackId] = {
+          playingSlot: engPlayingSlot,
+          slots: mergeGridEditSlots(prevTr.slots, slots, staleTrackBta),
+          name: prevTr.name != null ? prevTr.name : t.name,
+          dataType: prevTr.dataType != null ? prevTr.dataType : t.dataType,
+        };
+      } else {
+        tracks[t.trackId] = engineTracks[t.trackId];
+      }
     }
     if (suppressedStaleTrack && !anyActiveNow && C.overridden.size === 0) {
       C._engineDiffers = false;
@@ -1360,18 +1422,20 @@
       if (!hasTopBool && !hasPerTrackBool) {
         /* Engine 0.5.0 lacks explicit BTA booleans in cue_list: restore engine-instance-scoped
            (sessionPath + enginePid) state regardless of sample === 0 so reload at 1.1.1 preserves BTA. */
-        for (const id of loadOverridden(tracks)) C.overridden.add(String(id));
+        for (const id of loadOverridden(engineTracks)) C.overridden.add(String(id));
       }
     }
     if (!hasTopBool && !hasPerTrackBool) saveOverridden();
     C.tracks = tracks; C.sample = r.sample || 0; C.rolling = !!r.rolling; C.sr = r.sampleRate || S.session.sampleRate; C.at = performance.now();
-    C.rows = Math.max(8, Math.min(r.scenes || 16, maxRow + 2));
-    hydratePersistedArrRec(r, tracks);
-    trackArrRecordingFromCues(r, tracks, pollSeq, pollDoneGen);
+    if (!preserveStructure || !C.rows) {
+      C.rows = Math.max(8, Math.min(r.scenes || 16, maxRow + 2));
+    }
+    hydratePersistedArrRec(r, engineTracks);
+    trackArrRecordingFromCues(r, engineTracks, pollSeq, pollDoneGen);
     C.syncBackToArr();
     /* what the grid shows (names, filled slots, rows, launch settings) vs what only its lights show (states) */
     const sig = C.rows + '|' + Object.keys(tracks).map((id) => id + ':' + Object.values(tracks[id].slots).map((s) => [s.slot, s.name, s.regionId, s.launchStyle, s.quantize, s.followAction, s.followAction2, s.followProbability, s.followCount, s.useFollowLength && s.followLength ? s.followLength.bars : 0, s.gainDb, s.stretchable, s.tempo, s.beats, s.cueIsolated, (s.jumpTargets || []).join('.'), (s.jumpTargets2 || []).join('.')].join('/')).join(',')).join(';');
-    if (sig !== C.sig) { C.sig = sig; HX.emit('cues-structure'); } else HX.emit('cues');
+    if (!preserveStructure && sig !== C.sig) { C.sig = sig; HX.emit('cues-structure'); } else HX.emit('cues');
   }
 
   async function call(name, args, label) {

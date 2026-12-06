@@ -4244,6 +4244,284 @@ function bootEnv(opts) {
         wiki = (ROOT.parent / "wiki/articles/18-daw.html").read_text(encoding="utf-8")
         self.assertRegex(wiki, r"Back to Arrangement[^<]{0,260}track header")
 
+    def test_r7_1_grid_edit_hook_preserves_local_content_and_feeds_live_playback_to_arr_rec(self):
+        """R7-1: When HX.gridEditActive() is present and inFlight or gen changed during a cue_list
+        poll, cues.js preserves local slot content/props (filled/empty, source, name, quantize,
+        launchStyle, legato, follow) while applying live engine playingSlot/state/queued/position/
+        positionFraction/rolling/sample, and always feeds real engine playing state to
+        trackArrRecordingFromCues."""
+        script = r"""
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const root = %s;
+
+function makeClassList() {
+  const s = new Set();
+  return {
+    add: (c) => s.add(c),
+    remove: (c) => s.delete(c),
+    toggle: (c, f) => { if (f === undefined) { if (s.has(c)) s.delete(c); else s.add(c); } else if (f) s.add(c); else s.delete(c); },
+    contains: (c) => s.has(c),
+  };
+}
+
+let nowMs = 1000;
+let gridState = { gen: 1, inFlight: false };
+let pendingCueListResolve = null;
+let cueListQueue = [];
+const captures = [];
+let nextRegionId = 1;
+const events = [];
+let scheduledPoll = null;
+const bus = {};
+
+const HX = {
+  S: {
+    session: {
+      name: 'R71Test', path: '/tmp/r71', tempo: 120, bpm: 120, meter: [4, 4], sampleRate: 48000, lengthBeats: 32,
+      tracks: [{ id: '23271', name: 'Loops', kind: 'audio', real: true, clips: [] }],
+      returns: [], master: { id: 'm', name: 'Master', isMaster: true },
+    },
+    ui: { view: 'session', backToArr: false },
+    history: [], future: [], launched: {},
+  },
+  T: { playing: false, rec: false, sessionRec: false, beat: 0, anchorBeat: 0, anchorT: 1000 },
+  engineSessionPath: '/tmp/r71',
+  enginePid: 71001,
+  gridEditActive: () => ({ gen: gridState.gen, inFlight: gridState.inFlight }),
+  mcp: {
+    connected: true,
+    has: (n) => ['cue_list', 'cue_launch', 'cue_stop', 'transport_play', 'transport_stop', 'transport_locate_sample', 'cue_capture_to_arrangement', 'region_resize_samples', 'session_undo', 'session_redo'].includes(n),
+    call: async (name, args) => {
+      if (name === 'cue_list') {
+        if (cueListQueue.length) {
+          const item = cueListQueue.shift();
+          if (item.deferred) {
+            return await new Promise((resolve) => { pendingCueListResolve = () => resolve(item.res); });
+          }
+          return item.res;
+        }
+        return { sample: 0, sampleRate: 48000, rolling: false, scenes: 8, tracks: [] };
+      }
+      if (name === 'transport_play') return { ok: true, sample: Math.round(((nowMs - 1000) / 1000) * 48000) };
+      if (name === 'transport_stop') return { ok: true, sample: Math.round(((nowMs - 1000) / 1000) * 48000) };
+      if (name === 'transport_locate_sample') return { ok: true, sample: args.sample || 0 };
+      if (name === 'cue_launch') return { ok: true };
+      if (name === 'cue_stop') return { ok: true };
+      if (name === 'cue_capture_to_arrangement') {
+        const id = 'r' + (nextRegionId++);
+        captures.push({ id, track_id: args.track_id, slot: args.slot, at_sample: args.at_sample, end_sample: args.at_sample + 192000 });
+        return { ok: true, regionId: id, lengthSamples: 192000 };
+      }
+      if (name === 'region_resize_samples') {
+        const rid = args.region_id || args.regionId;
+        const c = captures.find((x) => x.id === rid);
+        if (c) {
+          const s = args.start_sample != null ? args.start_sample : args.startSample;
+          const e = args.end_sample != null ? args.end_sample : args.endSample;
+          if (s != null) c.at_sample = s;
+          if (e != null) c.end_sample = e;
+        }
+        return { ok: true };
+      }
+      return { ok: true };
+    },
+  },
+  tabLeader: { id: 'tab-r71', isLeader: () => true, claim: () => true, broadcast: () => {} },
+  $: () => null,
+  on: (ev, fn) => { (bus[ev] = bus[ev] || []).push(fn); },
+  emit: (ev, d) => { events.push(ev); (bus[ev] || []).forEach((fn) => fn(d)); },
+  track: (id) => HX.S.session.tracks.find((t) => t.id === String(id)),
+  pos: () => HX.T.beat,
+  serial: (fn) => fn(),
+  toast: () => {}, log: () => {},
+  play: async () => { HX.T.playing = true; HX.T.anchorBeat = HX.T.beat; HX.T.anchorT = nowMs; return { ok: true, sample: Math.round((HX.T.beat / 2) * 48000) }; },
+  stop: async () => {
+    const endBeat = ((nowMs - 1000) / 1000) * 2;
+    const endSample = Math.round(((nowMs - 1000) / 1000) * 48000);
+    HX.T.beat = endBeat;
+    HX.T.playing = false;
+    HX.cues.captureStopForArrRec(endBeat);
+    await HX.cues.flushArrangementRec();
+    return { ok: true, sample: endSample };
+  },
+};
+
+const ctx = vm.createContext({
+  window: null, document: { getElementById: () => null, querySelector: () => null },
+  HX, performance: { now: () => nowMs },
+  setTimeout: (fn) => { scheduledPoll = fn; return 1; },
+  clearTimeout: () => {},
+  localStorage: { length: 0, key: () => null, getItem: () => null, setItem: () => {}, removeItem: () => {} },
+  console,
+});
+ctx.window = ctx;
+vm.runInContext(fs.readFileSync(path.join(root, 'js/cues.js'), 'utf8'), ctx);
+
+async function runPollWith(res, deferred = false) {
+  cueListQueue.push({ res, deferred });
+  const fn = scheduledPoll;
+  scheduledPoll = null;
+  const p = fn();
+  if (!deferred) await p;
+  return p;
+}
+
+(async () => {
+  /* Initial engine state with slots 0, 1, 2 */
+  await runPollWith({
+    sample: 0, sampleRate: 48000, rolling: false, scenes: 8,
+    tracks: [{ trackId: '23271', name: 'Loops', dataType: 'audio', playingSlot: -1, slots: [
+      { slot: 0, name: 'Old A', source: '/a.wav', regionId: 'regA', state: 'stopped', quantize: 'bar', launchStyle: 'trigger', legato: false, followAction: 'none', lengthSeconds: 4.0, beats: 8 },
+      { slot: 1, name: 'Loop B', source: '/b.wav', regionId: 'regB', state: 'stopped', quantize: 'none', launchStyle: 'trigger', legato: false, followAction: 'again', lengthSeconds: 4.0, beats: 8 },
+      { slot: 2, name: 'ToDelete', source: '/c.wav', regionId: 'regC', state: 'stopped', quantize: 'bar', launchStyle: 'trigger', legato: false, followAction: 'none', lengthSeconds: 2.0, beats: 4 },
+    ] }],
+  });
+
+  /* Simulate optimistic local grid edit in flight: edit slot 0 props, delete slot 2, add slot 3 */
+  gridState = { gen: 2, inFlight: true };
+  const localSlots = HX.cues.tracks['23271'].slots;
+  localSlots[0] = Object.assign({}, localSlots[0], {
+    name: 'Edited A', source: '/a_new.wav', quantize: 'none', launchStyle: 'gate', legato: true, followAction: 'next',
+  });
+  delete localSlots[2];
+  localSlots[3] = { slot: 3, name: 'Inserted D', source: '/d.wav', state: 'stopped', quantize: 'eighth', launchStyle: 'toggle', legato: false, followAction: 'none' };
+
+  events.length = 0;
+  /* Stale engine poll returns OLD content/props (Old A, slot 2 still present, slot 3 missing)
+     AND LIVE playback state (playingSlot: 1 running at 0.35, sample: 48000, rolling: true) */
+  await runPollWith({
+    sample: 48000, sampleRate: 48000, rolling: true, scenes: 8,
+    tracks: [{ trackId: '23271', name: 'Loops', dataType: 'audio', playingSlot: 1, slots: [
+      { slot: 0, name: 'Old A', source: '/a.wav', regionId: 'regA', state: 'stopped', queued: true, quantize: 'bar', launchStyle: 'trigger', legato: false, followAction: 'none', lengthSeconds: 4.0, beats: 8 },
+      { slot: 1, name: 'Loop B', source: '/b.wav', regionId: 'regB', state: 'running', queued: false, position: 16800, positionFraction: 0.35, quantize: 'none', launchStyle: 'trigger', legato: false, followAction: 'again', lengthSeconds: 4.0, beats: 8 },
+      { slot: 2, name: 'ToDelete', source: '/c.wav', regionId: 'regC', state: 'stopped', quantize: 'bar', launchStyle: 'trigger', legato: false, followAction: 'none', lengthSeconds: 2.0, beats: 4 },
+    ] }],
+  });
+
+  const duringInFlight = {
+    playingSlot: HX.cues.tracks['23271'].playingSlot,
+    rolling: HX.cues.rolling,
+    sample: HX.cues.sample,
+    slot0: Object.assign({}, HX.cues.tracks['23271'].slots[0]),
+    slot1: Object.assign({}, HX.cues.tracks['23271'].slots[1]),
+    hasSlot2: Object.prototype.hasOwnProperty.call(HX.cues.tracks['23271'].slots, 2),
+    hasSlot3: Object.prototype.hasOwnProperty.call(HX.cues.tracks['23271'].slots, 3),
+    slot3Name: HX.cues.tracks['23271'].slots[3] && HX.cues.tracks['23271'].slots[3].name,
+    emittedStructure: events.includes('cues-structure'),
+    emittedCues: events.includes('cues'),
+  };
+
+  /* Now test gen changing mid-poll while inFlight is false at both start and end */
+  gridState = { gen: 3, inFlight: false };
+  const midPollP = runPollWith({
+    sample: 60000, sampleRate: 48000, rolling: true, scenes: 8,
+    tracks: [{ trackId: '23271', name: 'Loops', dataType: 'audio', playingSlot: 0, slots: [
+      { slot: 0, name: 'Old A', source: '/a.wav', state: 'running', position: 12000, positionFraction: 0.25, quantize: 'bar', launchStyle: 'trigger', legato: false, followAction: 'none', lengthSeconds: 4.0, beats: 8 },
+      { slot: 1, name: 'Loop B', source: '/b.wav', state: 'stopped', quantize: 'none', launchStyle: 'trigger', legato: false, followAction: 'again', lengthSeconds: 4.0, beats: 8 },
+    ] }],
+  }, true);
+  /* Gen bumps while poll is in flight; local slot 0 renamed to 'Gen4 A' */
+  gridState = { gen: 4, inFlight: false };
+  HX.cues.tracks['23271'].slots[0].name = 'Gen4 A';
+  pendingCueListResolve();
+  await midPollP;
+
+  const afterGenBump = {
+    playingSlot: HX.cues.tracks['23271'].playingSlot,
+    sample: HX.cues.sample,
+    slot0Name: HX.cues.tracks['23271'].slots[0].name,
+    slot0State: HX.cues.tracks['23271'].slots[0].state,
+    slot0Frac: HX.cues.tracks['23271'].slots[0].positionFraction,
+  };
+
+  /* R7-1 Arrangement Record handover during a long (>1s) in-flight grid edit */
+  HX.cues.tracks['23271'].slots[0].quantize = 'none';
+  HX.cues.tracks['23271'].slots[1].quantize = 'none';
+  gridState = { gen: 5, inFlight: false };
+  nowMs = 1000;
+  HX.T.beat = 0; HX.T.playing = false; HX.T.rec = true;
+  await HX.launch('23271', 0);
+  nowMs = 1300;
+  await runPollWith({
+    sample: 14400, sampleRate: 48000, rolling: true, scenes: 8,
+    tracks: [{ trackId: '23271', name: 'Loops', dataType: 'audio', playingSlot: 0, slots: [
+      { slot: 0, name: 'Gen4 A', state: 'running', quantize: 'none', lengthSeconds: 4.0, beats: 8, positionFraction: 14400 / 192000, followAction: 'again' },
+      { slot: 1, name: 'Loop B', state: 'stopped', quantize: 'none', lengthSeconds: 4.0, beats: 8, followAction: 'again' },
+    ] }],
+  });
+
+  /* Begin a long grid edit while handing over slot 0 -> slot 1 at 0.6s (28800 samples) */
+  gridState = { gen: 6, inFlight: true };
+  nowMs = 1600;
+  HX.T.beat = 1.2;
+  await HX.launch('23271', 1);
+  /* Engine confirms slot 1 running at 0.8s and 1.3s (beyond 500ms outgoingHandover) while edit is STILL in flight */
+  nowMs = 1800;
+  await runPollWith({
+    sample: 38400, sampleRate: 48000, rolling: true, scenes: 8,
+    tracks: [{ trackId: '23271', name: 'Loops', dataType: 'audio', playingSlot: 1, slots: [
+      { slot: 0, name: 'Old A', state: 'stopped', quantize: 'none', lengthSeconds: 4.0, beats: 8, followAction: 'again' },
+      { slot: 1, name: 'Loop B', state: 'running', quantize: 'none', lengthSeconds: 4.0, beats: 8, positionFraction: (38400 - 28800) / 192000, followAction: 'again' },
+    ] }],
+  });
+  nowMs = 2300;
+  await runPollWith({
+    sample: 62400, sampleRate: 48000, rolling: true, scenes: 8,
+    tracks: [{ trackId: '23271', name: 'Loops', dataType: 'audio', playingSlot: 1, slots: [
+      { slot: 0, name: 'Old A', state: 'stopped', quantize: 'none', lengthSeconds: 4.0, beats: 8, followAction: 'again' },
+      { slot: 1, name: 'Loop B', state: 'running', quantize: 'none', lengthSeconds: 4.0, beats: 8, positionFraction: (62400 - 28800) / 192000, followAction: 'again' },
+    ] }],
+  });
+  nowMs = 2600;
+  await HX.stop();
+
+  console.log(JSON.stringify({ duringInFlight, afterGenBump, captures }));
+})();
+""" % json.dumps(str(ROOT))
+        r = _run_node(script)
+        d = r["duringInFlight"]
+        self.assertEqual(d["playingSlot"], 1)
+        self.assertTrue(d["rolling"])
+        self.assertEqual(d["sample"], 48000)
+        # Slot 0 kept all local content & props while taking live queued state
+        self.assertEqual(d["slot0"]["name"], "Edited A")
+        self.assertEqual(d["slot0"]["source"], "/a_new.wav")
+        self.assertEqual(d["slot0"]["quantize"], "none")
+        self.assertEqual(d["slot0"]["launchStyle"], "gate")
+        self.assertTrue(d["slot0"]["legato"])
+        self.assertEqual(d["slot0"]["followAction"], "next")
+        self.assertTrue(d["slot0"]["queued"])
+        # Slot 1 got live engine playback state
+        self.assertEqual(d["slot1"]["state"], "running")
+        self.assertEqual(d["slot1"]["position"], 16800)
+        self.assertAlmostEqual(d["slot1"]["positionFraction"], 0.35)
+        # Local deletions/insertions preserved
+        self.assertFalse(d["hasSlot2"])
+        self.assertTrue(d["hasSlot3"])
+        self.assertEqual(d["slot3Name"], "Inserted D")
+        self.assertTrue(d["emittedCues"])
+
+        # Gen changed mid-poll also preserved local props while applying live playback
+        g = r["afterGenBump"]
+        self.assertEqual(g["playingSlot"], 0)
+        self.assertEqual(g["sample"], 60000)
+        self.assertEqual(g["slot0Name"], "Gen4 A")
+        self.assertEqual(g["slot0State"], "running")
+        self.assertAlmostEqual(g["slot0Frac"], 0.25)
+
+        # Arrangement Record handover during in-flight grid edit wrote exactly 2 non-overlapping regions
+        caps = sorted(r["captures"], key=lambda c: (c["at_sample"], c["slot"]))
+        self.assertEqual(len(caps), 2, caps)
+        self.assertEqual(caps[0]["slot"], 0)
+        self.assertEqual(caps[1]["slot"], 1)
+        self.assertEqual(caps[0]["at_sample"], 0)
+        self.assertEqual(caps[0]["end_sample"], 28800)
+        self.assertEqual(caps[1]["at_sample"], 28800)
+        self.assertEqual(caps[1]["end_sample"], 76800)
+        self.assertLessEqual(caps[0]["end_sample"], caps[1]["at_sample"])
+
 
 if __name__ == "__main__":
     unittest.main()
