@@ -182,6 +182,72 @@ class TestSessionTransport(unittest.TestCase):
         self.assertTrue(r["demoRes"]["playing"])
         self.assertEqual(r["demoRes"]["calls"], [])
 
+    def test_back_to_arrangement_lights_only_when_session_differs_and_keeps_transport_rolling(self):
+        script = (HARNESS % json.dumps(str(ROOT))) + r"""
+(async () => {
+  const btn = els['#btnBackToArr'];
+  HX.cues.syncBackToArr();
+  const initialOn = btn.classList.contains('on');
+  const initialPressed = btn.getAttribute('aria-pressed');
+
+  /* Plain Arrangement playback: Back to Arrangement stays OFF */
+  HX.T.playing = true; HX.T.anchorBeat = 4; HX.T.anchorT = 1000;
+  HX.emit('transport');
+  const arrangePlayOn = btn.classList.contains('on');
+
+  /* Launch a Session clip: Back to Arrangement lights ON */
+  HX.cues.tracks = {
+    t1: { playingSlot: -1, slots: { 0: { slot: 0, state: 'stopped', name: 'Drums 1' } } },
+    t2: { playingSlot: -1, slots: { 0: { slot: 0, state: 'stopped', name: 'Gtr 1' } } },
+  };
+  await HX.launch('t1', 0);
+  const afterLaunchOn = btn.classList.contains('on');
+  const afterLaunchPressed = btn.getAttribute('aria-pressed');
+
+  /* Stop the Session clip while rolling: track still differs from Arrangement so button stays ON */
+  await HX.stopTrackClip('t1');
+  const afterStopClipOn = btn.classList.contains('on');
+
+  /* Click Back to Arrangement: clears overrides, stops clips immediately, NEVER stops transport */
+  calls.length = 0;
+  await HX.backToArrangement();
+  const afterBtaOn = btn.classList.contains('on');
+  const afterBtaPressed = btn.getAttribute('aria-pressed');
+  const afterBtaPlaying = HX.T.playing;
+  const btaCalls = calls.slice();
+
+  /* Dedicated engine back-to-arrangement tool is preferred when available */
+  HX.mcp.tools.push('session_back_to_arrangement');
+  await HX.launch('t2', 0);
+  const relit = btn.classList.contains('on');
+  calls.length = 0;
+  await HX.backToArrangement();
+  const dedicatedCalls = calls.slice();
+  const finalOn = btn.classList.contains('on');
+
+  console.log(JSON.stringify({
+    initialOn, initialPressed, arrangePlayOn,
+    afterLaunchOn, afterLaunchPressed, afterStopClipOn,
+    afterBtaOn, afterBtaPressed, afterBtaPlaying, btaCalls,
+    relit, dedicatedCalls, finalOn,
+  }));
+})();
+"""
+        r = _run_node(script)
+        self.assertFalse(r["initialOn"])
+        self.assertEqual(r["initialPressed"], "false")
+        self.assertFalse(r["arrangePlayOn"])
+        self.assertTrue(r["afterLaunchOn"])
+        self.assertEqual(r["afterLaunchPressed"], "true")
+        self.assertTrue(r["afterStopClipOn"])
+        self.assertFalse(r["afterBtaOn"])
+        self.assertEqual(r["afterBtaPressed"], "false")
+        self.assertTrue(r["afterBtaPlaying"])
+        self.assertEqual(r["btaCalls"], [["cue_stop", {"now": True}]])
+        self.assertTrue(r["relit"])
+        self.assertEqual(r["dedicatedCalls"], [["session_back_to_arrangement", {}]])
+        self.assertFalse(r["finalOn"])
+
 
 if __name__ == "__main__":
     unittest.main()

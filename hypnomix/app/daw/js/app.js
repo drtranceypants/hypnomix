@@ -242,11 +242,14 @@
   bindToggle('btnSessionRec', 'sessionRec', 'Session Record ON — overdub into Session clips', 'Session Record OFF');
   bindToggle('btnOverdub', 'overdub', 'MIDI Arrangement Overdub ON', 'MIDI Arrangement Overdub OFF');
   bindToggle('btnBackToArr', 'backToArr', 'Back to Arrangement — arrangement playback resumed', 'Back to Arrangement', (el) => {
-    S.ui.backToArr = false;
-    el.classList.remove('on');
-    el.setAttribute('aria-pressed', 'false');
-    if (HX.stopAllClips) HX.stopAllClips();
-    HX.info('Back to Arrangement — stopped Session clip overrides');
+    if (HX.backToArrangement) {
+      HX.backToArrangement();
+    } else {
+      S.ui.backToArr = false;
+      el.classList.remove('on');
+      el.setAttribute('aria-pressed', 'false');
+    }
+    HX.info('Back to Arrangement — returned tracks to Arrangement playback');
     HX.toast && HX.toast('Back to Arrangement');
   });
   bindToggle('btnReenableAuto', 'reenableAuto', 'Re-enabled overridden automation lanes', 'Re-enable Automation', (el) => {
@@ -2810,6 +2813,7 @@
     HX.$('#btnMetro').classList.toggle('on', T.metro);
     if (btnPunchIn) { btnPunchIn.classList.toggle('on', !!T.punchIn); btnPunchIn.setAttribute('aria-pressed', String(!!T.punchIn)); }
     if (btnPunchOut) { btnPunchOut.classList.toggle('on', !!T.punchOut); btnPunchOut.setAttribute('aria-pressed', String(!!T.punchOut)); }
+    if (HX.cues && HX.cues.syncBackToArr) HX.cues.syncBackToArr();
   };
   HX.on('transport', syncTransport);
   /* an export holds the engine's transport (live.js): the buttons are disabled and say why */

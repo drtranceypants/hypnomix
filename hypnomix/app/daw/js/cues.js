@@ -7,12 +7,35 @@
 (function () {
   'use strict';
   const HX = window.HX, S = HX.S;
-  const C = (HX.cues = { tracks: {}, rows: 8, sample: 0, rolling: false, at: 0, sig: '', error: '' });
+  const C = (HX.cues = { tracks: {}, rows: 8, sample: 0, rolling: false, at: 0, sig: '', error: '', overridden: new Set(), _engineDiffers: null });
   const mock = { launch: HX.launch, launchScene: HX.launchScene, stopTrackClip: HX.stopTrackClip };
 
   C.available = () => !!(HX.mcp.connected && HX.mcp.has('cue_list'));
   C.slot = (trackId, n) => { const t = C.tracks[trackId]; return t && t.slots[n]; };
   C.columns = () => S.session.tracks.filter((t) => t.real && (t.kind === 'audio' || t.kind === 'midi' || t.isGroup) && !t.isMaster && !t.isReturn && !(HX.groups && HX.groups.hidden && HX.groups.hidden(t)));
+  C.hasActive = function () {
+    if (C.available()) {
+      return Object.values(C.tracks || {}).some((t) => t && (t.playingSlot >= 0 || Object.values(t.slots || {}).some((s) => s && (s.state !== 'stopped' || s.queued))));
+    }
+    return !!(S.launched && Object.keys(S.launched).length > 0);
+  };
+  C.sessionDiffers = function () {
+    if (C.available()) {
+      if (C._engineDiffers === true) return true;
+      return C.hasActive() || C.overridden.size > 0;
+    }
+    return C.hasActive() || C.overridden.size > 0;
+  };
+  C.syncBackToArr = function () {
+    const differs = C.sessionDiffers();
+    if (S.ui) S.ui.backToArr = differs;
+    const el = HX.$ && HX.$('#btnBackToArr');
+    if (el) {
+      el.classList.toggle('on', differs);
+      el.setAttribute('aria-pressed', String(differs));
+    }
+    return differs;
+  };
 
   let inflight = false, timer = 0, failures = 0;
   async function poll() {
@@ -38,7 +61,8 @@
   let due = 0;
   function schedule(ms) {
     const view = S.ui.view === 'session';
-    if (ms == null && !view) { if (timer) clearTimeout(timer); timer = 0; return; }   /* another view: no polling (a launch, a session or the view coming back reads again) */
+    const keepPolling = view || C.hasActive() || !!(HX.T && HX.T.rec && HX.T.playing);
+    if (ms == null && !keepPolling) { if (timer) clearTimeout(timer); timer = 0; return; }   /* another view with no active clips: no polling */
     const wait = ms != null ? ms : !C.available() ? 2000 : busy() ? 150 : 600, at = performance.now() + wait;
     if (timer && due <= at) return;
     if (timer) clearTimeout(timer);
@@ -49,13 +73,29 @@
   function apply(r) {
     const tracks = {};
     let maxRow = -1;
+    if (r && typeof r.backToArrangement === 'boolean') {
+      C._engineDiffers = r.backToArrangement;
+      if (!r.backToArrangement) C.overridden.clear();
+    } else if (r && typeof r.sessionDiffers === 'boolean') {
+      C._engineDiffers = r.sessionDiffers;
+      if (!r.sessionDiffers) C.overridden.clear();
+    } else {
+      C._engineDiffers = null;
+    }
     for (const t of (r && r.tracks) || []) {
       const slots = {};
-      for (const s of t.slots || []) { slots[s.slot] = s; maxRow = Math.max(maxRow, s.slot); }
+      let active = t.playingSlot >= 0 || !!t.sessionOverride || !!t.backToArrangement;
+      for (const s of t.slots || []) {
+        slots[s.slot] = s;
+        maxRow = Math.max(maxRow, s.slot);
+        if (s.state !== 'stopped' || s.queued) active = true;
+      }
+      if (active) C.overridden.add(String(t.trackId));
       tracks[t.trackId] = { playingSlot: t.playingSlot, slots, name: t.name, dataType: t.dataType };
     }
     C.tracks = tracks; C.sample = r.sample || 0; C.rolling = !!r.rolling; C.sr = r.sampleRate || S.session.sampleRate; C.at = performance.now();
     C.rows = Math.max(8, Math.min(r.scenes || 16, maxRow + 2));
+    C.syncBackToArr();
     /* what the grid shows (names, filled slots, rows, launch settings) vs what only its lights show (states) */
     const sig = C.rows + '|' + Object.keys(tracks).map((id) => id + ':' + Object.values(tracks[id].slots).map((s) => [s.slot, s.name, s.regionId, s.launchStyle, s.quantize, s.followAction, s.followAction2, s.followProbability, s.followCount, s.useFollowLength && s.followLength ? s.followLength.bars : 0, s.gainDb, s.stretchable, s.tempo, s.beats, s.cueIsolated, (s.jumpTargets || []).join('.'), (s.jumpTargets2 || []).join('.')].join('/')).join(',')).join(';');
     if (sig !== C.sig) { C.sig = sig; HX.emit('cues-structure'); } else HX.emit('cues');
@@ -76,29 +116,93 @@
     }
   }
   HX.launch = async function (trackId, n) {
-    if (!C.available()) return mock.launch(trackId, n);
+    if (!C.available()) {
+      const r = mock.launch(trackId, n);
+      if (S.launched && S.launched[trackId]) C.overridden.add(String(trackId));
+      else if (HX.T && HX.T.playing) C.overridden.add(String(trackId));
+      C.syncBackToArr();
+      return r;
+    }
     if (!C.slot(trackId, n)) return HX.stopTrackClip(trackId);
+    C.overridden.add(String(trackId));
+    C.syncBackToArr();
     const r = await call('cue_launch', { track_id: trackId, slot: n }, 'Launch');
     await ensureRolling();
     return r;
   };
   HX.launchScene = async function (n) {
-    if (!C.available()) return mock.launchScene(n);
+    if (!C.available()) {
+      const r = mock.launchScene(n);
+      Object.keys(S.launched || {}).forEach((tid) => C.overridden.add(String(tid)));
+      C.syncBackToArr();
+      return r;
+    }
+    let marked = false;
+    for (const tid of Object.keys(C.tracks || {})) {
+      const tr = C.tracks[tid];
+      if (!tr) continue;
+      if ((tr.slots && tr.slots[n]) || tr.playingSlot >= 0) { C.overridden.add(String(tid)); marked = true; }
+    }
+    if (!marked) C.overridden.add('__scene:' + n);
+    C.syncBackToArr();
     const r = await call('scene_launch', { scene: n }, 'Scene');
     await ensureRolling();
     return r;
   };
   HX.stopTrackClip = function (trackId) {
-    if (!C.available()) return mock.stopTrackClip(trackId);
+    if (!C.available()) {
+      const wasLaunched = !!(S.launched && S.launched[trackId]);
+      const r = mock.stopTrackClip(trackId);
+      if (wasLaunched || (HX.T && HX.T.playing)) C.overridden.add(String(trackId));
+      C.syncBackToArr();
+      return r;
+    }
+    const tr = C.tracks && C.tracks[trackId];
+    const wasActive = !!(tr && (tr.playingSlot >= 0 || Object.values(tr.slots || {}).some((s) => s && (s.state !== 'stopped' || s.queued))));
+    if (wasActive || (HX.T && HX.T.playing) || C.rolling) {
+      C.overridden.add(String(trackId));
+      C.syncBackToArr();
+    }
     return call('cue_stop', { track_id: trackId }, 'Stop');
   };
   HX.stopAllClips = async function (opts) {
     const now = !!(opts && opts.now);
     if (!C.available()) {
-      Object.keys(S.launched).forEach(mock.stopTrackClip);
+      const activeIds = Object.keys(S.launched || {});
+      activeIds.forEach((tid) => {
+        if (HX.T && HX.T.playing) C.overridden.add(String(tid));
+        mock.stopTrackClip(tid);
+      });
+      C.syncBackToArr();
       return;
     }
     const res = await call('cue_stop', { now }, 'Stop all');
+    C.syncBackToArr();
+    C.kick();
+    return res;
+  };
+  HX.backToArrangement = async function () {
+    C.overridden.clear();
+    C._engineDiffers = false;
+    if (!C.available()) {
+      Object.keys(S.launched || {}).forEach((tid) => { delete S.launched[tid]; });
+      C.syncBackToArr();
+      HX.emit('launch');
+      HX.emit('cues');
+      return { ok: true, rolling: !!(HX.T && HX.T.playing) };
+    }
+    C.syncBackToArr();
+    const btaTool = ['session_back_to_arrangement', 'cue_back_to_arrangement', 'back_to_arrangement'].find((n) => HX.mcp && HX.mcp.has && HX.mcp.has(n));
+    let res = null;
+    if (btaTool) {
+      res = await call(btaTool, {}, 'Back to Arrangement');
+    } else {
+      res = await call('cue_stop', { now: true }, 'Back to Arrangement');
+    }
+    C.overridden.clear();
+    C._engineDiffers = false;
+    C.syncBackToArr();
+    HX.emit('cues');
     C.kick();
     return res;
   };
@@ -213,15 +317,17 @@
 
   /* where a playing clip is, between polls: the engine's fraction, moved on by the wall clock */
   C.fraction = function (s) {
-    if (s.positionFraction == null || !s.lengthSeconds) return null;
+    const lenSec = s.lengthSeconds || (s.beats && S.session && S.session.tempo ? (s.beats * 60) / S.session.tempo : 0);
+    if (s.positionFraction == null || !lenSec) return null;
     const run = !C.error && C.rolling && (s.state === 'running' || s.state === 'waiting_to_stop' || s.state === 'waiting_to_switch');
-    const f = s.positionFraction + (run ? (performance.now() - C.at) / 1000 / s.lengthSeconds : 0);
+    const f = s.positionFraction + (run ? (performance.now() - C.at) / 1000 / lenSec : 0);
     return f - Math.floor(f);
   };
 
   HX.on('view', () => schedule(S.ui.view === 'session' ? 0 : null));
-  HX.on('session', () => { C.sig = ''; schedule(0); });
-  HX.on('live', () => schedule(0));
+  HX.on('session', () => { C.sig = ''; C.overridden.clear(); C._engineDiffers = null; C.syncBackToArr(); schedule(0); });
+  HX.on('live', () => { C.syncBackToArr(); schedule(0); });
+  HX.on('launch', () => C.syncBackToArr());
   /* play / stop: read soon (the slots follow the transport); only when it changes, and only where the grid shows */
   let wasPlaying = null, kickedAt = -1e9;
   HX.on('transport', () => {
