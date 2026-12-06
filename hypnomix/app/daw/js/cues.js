@@ -1788,12 +1788,14 @@
           recordLaunchEvent(tid, n, atSample, fromStopped, slotObj);
         }
       } else if (tr.playingSlot >= 0 || rec.active[tid] || rec.queued[tid]) {
+        const slotKey = String(tid) + ':' + n;
         const targetIsolated = !!(
           (rawTarget && (rawTarget.cueIsolated || rawTarget.cue_isolated)) ||
           (typeof HX.isEmptySlotNoStop === 'function' && HX.isEmptySlotNoStop(tid, n)) ||
+          (S && S.noStopSlots && (typeof S.noStopSlots.has === 'function' ? S.noStopSlots.has(slotKey) : !!S.noStopSlots[slotKey])) ||
           (typeof document !== 'undefined' && document && typeof document.querySelector === 'function' && (() => {
             try {
-              const el = document.querySelector('.slot.no-stop[data-track="' + String(tid).replace(/"/g, '\\"') + '"][data-slot="' + n + '"]');
+              const el = document.querySelector('.slot.no-stop[data-key="' + String(tid).replace(/"/g, '\\"') + ':' + n + '"]');
               return !!el;
             } catch (_) { return false; }
           })())

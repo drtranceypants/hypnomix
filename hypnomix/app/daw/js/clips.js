@@ -646,6 +646,7 @@
     return true;
   }
   HX.setEmptyStopButton = setEmptyStopButton;
+  HX.isEmptySlotNoStop = (tid, n) => noStopSlots.has(String(tid) + ':' + n);
   const selectOnLaunch = () => !(HX.settings && typeof HX.settings.get === 'function' && HX.settings.get('record_warp_launch', 'select_on_launch', true) === false);
   const selectNextSceneOnLaunch = () => {
     if (HX.settings && typeof HX.settings.get === 'function') {

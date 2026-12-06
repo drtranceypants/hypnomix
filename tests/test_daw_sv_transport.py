@@ -6720,6 +6720,268 @@ function makeSnap(sample, play130, play23) {
         self.assertTrue(r["c2StillPolling"])
         self.assertTrue(r["c2StoppedPolling"])
 
+    def test_r10_4_empty_slot_scene_launch_isolated_when_engine_omits_empty_slots(self):
+        """R10-4: On Engine 0.5.0, cue_list omits empty slots. clips.js must export
+        HX.isEmptySlotNoStop, and cues.js launchScene must detect no-stop empty slots via
+        app state (HX.isEmptySlotNoStop) and fall back to the real DOM selector
+        .slot.no-stop[data-key="tid:slot"], never setting rec.stoppingAt on isolated slots."""
+        script = r"""
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const root = __ROOT__;
+
+function runCuesScenario(mode) {
+  let scheduledPoll = null;
+  let nextPollSnap = null;
+  const queriedSelectors = [];
+  const bus = {};
+  const noStopSet = new Set(['23271:5']);
+  const HX = {
+    S: {
+      session: {
+        name: 'R104Test', path: '/tmp/r104', tempo: 120, meter: [4, 4], sampleRate: 48000, lengthBeats: 32,
+        tracks: [
+          { id: '130', name: 'Drums', kind: 'midi', real: true, clips: [] },
+          { id: '23271', name: 'Loops', kind: 'audio', real: true, clips: [] },
+        ],
+        returns: [], master: { id: 'm', name: 'Master', isMaster: true },
+      },
+      ui: { view: 'arrange', backToArr: false },
+      history: [], future: [], launched: {},
+    },
+    T: { playing: true, rec: true, sessionRec: false, beat: 2, anchorBeat: 2, anchorT: 1000 },
+    engineSessionPath: '/tmp/r104',
+    enginePid: 10401,
+    mcp: {
+      connected: true,
+      has: (n) => ['cue_list', 'cue_launch', 'scene_launch', 'cue_stop', 'transport_play'].includes(n),
+      call: async (name) => {
+        if (name === 'cue_list') return nextPollSnap;
+        return { ok: true };
+      },
+    },
+    tabLeader: { id: 'tab-r104', isLeader: () => true, claim: () => true, broadcast: () => {} },
+    $: () => null,
+    on: (ev, fn) => { (bus[ev] = bus[ev] || []).push(fn); },
+    emit: (ev, d) => { (bus[ev] || []).forEach((fn) => fn(d)); },
+    track: (id) => HX.S.session.tracks.find((t) => t.id === String(id)),
+    pos: () => HX.T.beat,
+    toast: () => {}, log: () => {},
+  };
+  if (mode === 'appState') {
+    HX.isEmptySlotNoStop = (tid, n) => noStopSet.has(String(tid) + ':' + n);
+  }
+  const doc = {
+    getElementById: () => null,
+    querySelector: (sel) => {
+      queriedSelectors.push(sel);
+      if (mode === 'domFallback' && sel === '.slot.no-stop[data-key="23271:5"]') {
+        return { dataset: { key: '23271:5' } };
+      }
+      return null;
+    },
+  };
+  const ctx = vm.createContext({
+    window: null, document: doc, HX,
+    performance: { now: () => 1000 },
+    setTimeout: (fn) => { scheduledPoll = fn; return 1; },
+    clearTimeout: () => {},
+    localStorage: { length: 0, key: () => null, getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    console,
+  });
+  ctx.window = ctx;
+  vm.runInContext(fs.readFileSync(path.join(root, 'js/cues.js'), 'utf8'), ctx);
+  return {
+    HX, queriedSelectors,
+    poll: async (snap) => { nextPollSnap = snap; const fn = scheduledPoll; scheduledPoll = null; await fn(); },
+  };
+}
+
+/* Engine 0.5.0 cue_list omits empty slots completely (only slot 0 is present, NO slot 5) */
+const snapEngine050 = {
+  sample: 48000, sampleRate: 48000, rolling: true, scenes: 8,
+  tracks: [
+    { trackId: '130', name: 'Drums', dataType: 'midi', playingSlot: 0,
+      slots: [{ slot: 0, name: 'Beat', state: 'running', quantize: 'bar', lengthSeconds: 4.0, beats: 8 }] },
+    { trackId: '23271', name: 'Loops', dataType: 'audio', playingSlot: 0,
+      slots: [{ slot: 0, name: 'Loop', state: 'running', quantize: 'bar', lengthSeconds: 4.0, beats: 8 }] },
+  ],
+};
+
+/* Also verify real clips.js exports HX.isEmptySlotNoStop backed by noStopSlots */
+function checkRealClipsExport() {
+  const src = fs.readFileSync(path.join(root, 'js/clips.js'), 'utf8');
+  const bus = {};
+  const byId = {};
+  const makeEl = (tagSpec) => {
+    const parts = String(tagSpec || 'div').split('.');
+    const head = parts[0].split('#');
+    const tag = (head[0] || 'div').toUpperCase();
+    const cls = new Set(parts.slice(1).filter(Boolean));
+    const attrs = {};
+    const el = {
+      tagName: tag,
+      id: head[1] || '',
+      style: { setProperty: () => {} },
+      dataset: {},
+      children: [],
+      hidden: false,
+      innerHTML: '',
+      textContent: '',
+      classList: {
+        add: (...a) => a.forEach((c) => cls.add(c)),
+        remove: (...a) => a.forEach((c) => cls.delete(c)),
+        toggle: (c, f) => { if (f === undefined) { if (cls.has(c)) cls.delete(c); else cls.add(c); } else if (f) cls.add(c); else cls.delete(c); },
+        contains: (c) => cls.has(c),
+      },
+      setAttribute: (k, v) => { attrs[k] = String(v); },
+      getAttribute: (k) => (Object.prototype.hasOwnProperty.call(attrs, k) ? attrs[k] : null),
+      removeAttribute: (k) => { delete attrs[k]; },
+      append: (...kids) => { kids.forEach((k) => { if (k && typeof k === 'object') { k.parentNode = el; el.children.push(k); } }); },
+      appendChild: (k) => { if (k && typeof k === 'object') { k.parentNode = el; el.children.push(k); } return k; },
+      replaceChildren: (...kids) => { el.children = []; el.append(...kids); },
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      contains: () => false,
+      closest: () => null,
+      focus: () => {},
+      getBoundingClientRect: () => ({ width: 800, height: 600, top: 0, left: 0, right: 800, bottom: 600 }),
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    };
+    if (el.id) byId[el.id] = el;
+    return el;
+  };
+  const h = (tagSpec, props, ...kids) => {
+    const el = makeEl(tagSpec);
+    if (props && typeof props === 'object') {
+      for (const [k, v] of Object.entries(props)) {
+        if (k === 'id') { el.id = v; byId[v] = el; }
+        else if (k === 'class' || k === 'className') String(v).split(/\s+/).filter(Boolean).forEach((c) => el.classList.add(c));
+        else el.setAttribute(k, v);
+      }
+    }
+    kids.flat().forEach((k) => { if (k && typeof k === 'object') el.appendChild(k); });
+    return el;
+  };
+  const viewSession = makeEl('div#viewSession');
+  const HX = {
+    S: {
+      session: {
+        name: 'ClipsExport', path: '/tmp/r104c', tempo: 120, meter: [4, 4], sampleRate: 48000, lengthBeats: 32,
+        tracks: [{ id: '23271', name: 'Loops', kind: 'audio', real: true, color: '#61afef', clips: [], sends: [], devices: [] }],
+        returns: [], master: { id: 'm', name: 'Master', isMaster: true, clips: [], sends: [], devices: [] },
+      },
+      scenes: Array.from({ length: 8 }, (_, i) => ({ name: 'Scene ' + (i + 1), slots: [] })),
+      ui: { view: 'session', selectedScene: 0 },
+      history: [], future: [], launched: {},
+    },
+    T: { playing: false, rec: false, beat: 0 },
+    cues: {
+      available: () => true,
+      tracks: { '23271': { playingSlot: -1, slots: { 0: { slot: 0, name: 'Loop', state: 'stopped' } } } },
+      rows: 8, columns: () => HX.S.session.tracks, kick: () => {}, slot: (tid, n) => HX.cues.tracks[tid] && HX.cues.tracks[tid].slots[n],
+    },
+    mcp: { connected: true, has: () => true, call: async () => ({ ok: true }) },
+    h,
+    $: (sel) => (sel && sel[0] === '#' ? (byId[sel.slice(1)] || null) : null),
+    on: (ev, fn) => { (bus[ev] = bus[ev] || []).push(fn); },
+    emit: (ev, d) => { (bus[ev] || []).forEach((fn) => fn(d)); },
+    track: (id) => HX.S.session.tracks.find((t) => t.id === String(id)),
+    onFrame: () => {},
+    bindDrag: () => {},
+    isTrackSelected: () => false,
+    fmtDb: (v) => String(v),
+    fmtPan: (v) => String(v),
+    markHeld: () => {},
+    dbToFader: () => 0.5,
+    faderToDb: () => 0,
+    editBlocked: () => '',
+    toast: () => {}, log: () => {},
+  };
+  const doc = {
+    getElementById: (id) => byId[id] || null,
+    querySelector: (sel) => (sel && sel[0] === '#' ? (byId[sel.slice(1)] || null) : null),
+    querySelectorAll: () => [],
+    createDocumentFragment: () => makeEl('frag'),
+    addEventListener: () => {},
+    body: makeEl('body'),
+    activeElement: null,
+  };
+  doc.body.appendChild(viewSession);
+  const ctx = vm.createContext({
+    window: null, document: doc, HX,
+    performance: { now: () => 1000 },
+    setTimeout: () => 1, clearTimeout: () => {},
+    requestAnimationFrame: () => 1, cancelAnimationFrame: () => {},
+    ResizeObserver: class { observe() {} disconnect() {} },
+    localStorage: { length: 0, key: () => null, getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    navigator: {}, console,
+  });
+  ctx.window = ctx;
+  vm.runInContext(src, ctx);
+  HX.mountSession();
+  return { HX };
+}
+
+(async () => {
+  /* 1. Real clips.js export test */
+  const clipsEnv = checkRealClipsExport();
+  const hasExport = typeof clipsEnv.HX.isEmptySlotNoStop === 'function';
+  let beforeSet = null, afterSetTrue = null, otherTrack = null, afterSetFalse = null;
+  if (hasExport) {
+    beforeSet = clipsEnv.HX.isEmptySlotNoStop('23271', 5);
+    await clipsEnv.HX.setEmptyStopButton('23271', 5, true, { noUndo: true });
+    afterSetTrue = clipsEnv.HX.isEmptySlotNoStop('23271', 5);
+    otherTrack = clipsEnv.HX.isEmptySlotNoStop('130', 5);
+    await clipsEnv.HX.setEmptyStopButton('23271', 5, false, { noUndo: true });
+    afterSetFalse = clipsEnv.HX.isEmptySlotNoStop('23271', 5);
+  }
+
+  /* 2. cues.js app-state check when Engine 0.5.0 omits empty slots (no DOM!) */
+  const appEnv = runCuesScenario('appState');
+  await appEnv.poll(snapEngine050);
+  await appEnv.HX.launchScene(5);
+  const appRes = {
+    stopping23271: appEnv.HX.cues.arrRec.stoppingAt['23271'],
+    stopping130: appEnv.HX.cues.arrRec.stoppingAt['130'],
+    queriedCount: appEnv.queriedSelectors.length,
+  };
+
+  /* 3. cues.js DOM last-resort fallback using real data-key selector */
+  const domEnv = runCuesScenario('domFallback');
+  await domEnv.poll(snapEngine050);
+  await domEnv.HX.launchScene(5);
+  const domRes = {
+    stopping23271: domEnv.HX.cues.arrRec.stoppingAt['23271'],
+    stopping130: domEnv.HX.cues.arrRec.stoppingAt['130'],
+    queriedSelectors: domEnv.queriedSelectors,
+  };
+
+  console.log(JSON.stringify({
+    clipsExport: { hasExport, beforeSet, afterSetTrue, otherTrack, afterSetFalse },
+    appRes, domRes,
+  }));
+})();
+""".replace("__ROOT__", json.dumps(str(ROOT)))
+        r = _run_node(script)
+        ce = r["clipsExport"]
+        self.assertTrue(ce["hasExport"], f"clips.js must export HX.isEmptySlotNoStop: {ce}")
+        self.assertFalse(ce["beforeSet"])
+        self.assertTrue(ce["afterSetTrue"])
+        self.assertFalse(ce["otherTrack"])
+        self.assertFalse(ce["afterSetFalse"])
+        # App-state detection works even when Engine 0.5.0 omits empty slots & no DOM exists
+        self.assertNotIn("stopping23271", r["appRes"], r["appRes"])
+        self.assertIsNotNone(r["appRes"].get("stopping130"), r["appRes"])
+        self.assertGreater(r["appRes"]["stopping130"], 0)
+        # DOM fallback uses real data-key selector (not dead data-track/data-slot)
+        self.assertNotIn("stopping23271", r["domRes"], r["domRes"])
+        self.assertIsNotNone(r["domRes"].get("stopping130"), r["domRes"])
+        self.assertIn('.slot.no-stop[data-key="23271:5"]', r["domRes"]["queriedSelectors"])
+        self.assertFalse(any("[data-track=" in s for s in r["domRes"]["queriedSelectors"]), r["domRes"]["queriedSelectors"])
+
 
 if __name__ == "__main__":
     unittest.main()
