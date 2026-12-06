@@ -488,6 +488,10 @@ class Versions(Base):
         self.assertEqual(DW.find_engine(), v2 / "bin" / "hypnomix-engine")         # the new one is found first
         self.assertEqual(EA.note_ran(v1 / "bin" / "hypnomix-engine"), [])            # the OLD one running removes nothing
         self.assertTrue(v1.is_dir())
+        older_app = dict(EA.manifest(), engine="1.0.0")                            # an OLDER copy of the app opened again
+        with mock.patch.object(EA, "manifest", lambda: older_app):
+            self.assertEqual(EA.note_ran(v1 / "bin" / "hypnomix-engine"), [])        # never removes the newer engine
+        self.assertTrue(v2.is_dir())
         self.assertEqual(EA.note_ran(v2 / "bin" / "hypnomix-engine"), ["1.0.0"])    # the new one reached READY
         self.assertFalse(v1.exists())
         self.assertTrue(v2.is_dir())

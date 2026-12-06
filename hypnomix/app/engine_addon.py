@@ -709,7 +709,8 @@ def remove():
 
 def note_ran(prog):
     """The engine at prog reached READY. When it is the version this app names, the older versions are removed: they were
-    kept only until the new one had run once. Returns the versions removed. Never raises."""
+    kept only until the new one had run once; a NEWER version (added by a newer app) is never removed. Returns the versions
+    removed. Never raises."""
     try:
         r, q = os.path.realpath(root()), os.path.realpath(str(prog))
         if not q.startswith(r + os.sep):
@@ -720,7 +721,10 @@ def note_ran(prog):
         gone = []
         if ver == manifest()["engine"]:
             for p in root().iterdir():
-                if p.name != ver and VERSION.fullmatch(p.name) and p.is_dir() and not p.is_symlink():
+                # only OLDER versions: a newer one belongs to a newer app (someone who opened an older copy of HypnoMix
+                # must not lose the engine the newer app added)
+                if (p.name != ver and VERSION.fullmatch(p.name) and _vkey(p.name) < _vkey(ver) and p.is_dir()
+                        and not p.is_symlink()):
                     _rm(p)
                     gone.append(p.name)
         return gone

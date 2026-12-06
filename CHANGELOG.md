@@ -35,6 +35,7 @@ HypnoMix Studio gets engine 0.5.0: new record formats, MIDI controller lanes, li
 
 ### Fixed
 
+- Opening an older copy of HypnoMix no longer deletes a newer HypnoMix Studio engine. It removes only older engines.
 - 49 bugs from the 1.0.3 QA pass, across clip editing, the Session view, DJ Mode, review and the web app.
 - A session opens clean: it is not marked unsaved just by opening it.
 - Discarded or saved work no longer comes back from a recovery copy.
