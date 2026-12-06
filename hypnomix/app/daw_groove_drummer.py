@@ -34,7 +34,7 @@ def _session_folder(session: str | Path | None = None) -> Path | None:
     if not session:
         return None
     p = Path(str(session)).expanduser()
-    sdir = p.parent if (p.suffix == ".ardour" or p.is_file()) else p
+    sdir = p.parent if (p.suffix.lower() == ".ardour" or p.is_file()) else p
     return sdir if sdir.is_dir() else None
 
 

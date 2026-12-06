@@ -52,7 +52,7 @@ stops or restarts that window, and opening a session is done in its own window.
 The browser talks to the engine only through the app (POST /mcp, same origin, the page's token), and the
 Assistant uses the engine's own tools through the same path, asking before anything that changes the session.
 """
-import contextlib, http.client, json, math, os, re, secrets, shlex, shutil, signal, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request
+import concurrent.futures, contextlib, errno, hashlib, http.client, io, json, math, os, re, secrets, shlex, shutil, signal, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -70,6 +70,16 @@ MAX_RESTARTS = 3                 # within RESTART_WINDOW seconds; then it stays 
 RESTART_WINDOW = 60.0
 READY_TIMEOUT = 120.0            # a big session can take a while to load
 RPC_TIMEOUT = 8.0
+FAST_RPC_TIMEOUT = 4.5
+FAST_RPC_TOOLS = frozenset({
+    "meters_get", "transport_get_state", "export_status", "link_get_state",
+    "engine_get_latency", "midi_monitor_get", "midi_capture_status",
+    "plugin_scan_status", "device_watch", "device_unwatch",
+    "transport_play", "transport_stop", "transport_goto_start", "transport_goto_end",
+    "transport_locate_bbt", "transport_locate_sample",
+    "transport_next_marker", "transport_prev_marker", "transport_set_speed",
+    "cue_launch", "cue_stop", "scene_launch",
+})
 # Tools the engine itself waits on for up to 30 s (its UI-thread hand-off), and the ones that first let queued changes
 # settle for up to 10 s: the app waits a little longer than the engine, so it never reports a failure for work that
 # then completes (and a retry never does it twice).
@@ -85,6 +95,73 @@ SLOW_TOOLS = {
 AUTOSAVE_TOOLS = ("session_autosave", "session_quick_snapshot")   # tried in this order, once per engine connection
 ENGINE_DIRTY_TTL = 2.0         # how old the engine's own unsaved flag may be (the page polls GET /api/daw/state; Stop and quit read it too)
 ENGINE_DIRTY_TIMEOUT = 3.0     # how long a look at it may take (an engine busy exporting keeps the last answer)
+
+_PERM_ERRNOS = frozenset(e for e in (errno.EACCES, errno.EPERM, getattr(errno, "EROFS", None)) if e is not None)
+_SPACE_ERRNOS = frozenset(e for e in (errno.ENOSPC, getattr(errno, "EDQUOT", None)) if e is not None)
+
+
+def _is_permission_disk_error(exc):
+    if isinstance(exc, PermissionError):
+        return True
+    if getattr(exc, "errno", None) in _PERM_ERRNOS:
+        return True
+    if getattr(exc, "winerror", None) in (5, 19):
+        return True
+    if getattr(exc.__class__, "__name__", "") == "LibsndfileError":
+        msg = str(exc or "").lower()
+        return any(t in msg for t in ("permission denied", "read-only", "read only", "access is denied"))
+    return False
+
+
+def _is_space_disk_error(exc):
+    if getattr(exc, "errno", None) in _SPACE_ERRNOS:
+        return True
+    if getattr(exc, "winerror", None) in (39, 112):
+        return True
+    if getattr(exc.__class__, "__name__", "") == "LibsndfileError":
+        msg = str(exc or "").lower()
+        return any(t in msg for t in ("no space", "disk full"))
+    return False
+
+
+def _disk_error_response(exc, action, default_code=500, extra=None):
+    """Map PermissionError/EROFS/ENOSPC to clean HTTP 403/507 plain-English errors."""
+    detail = getattr(exc, "strerror", None) or str(exc) or type(exc).__name__
+    if _is_permission_disk_error(exc):
+        code = 403
+        msg = f"Cannot {action}: the folder or file is read-only or permission was denied ({detail})."
+    elif _is_space_disk_error(exc):
+        code = 507
+        msg = f"Cannot {action}: there is no free space left on the disk ({detail})."
+    else:
+        code = default_code
+        msg = f"Could not {action}: {detail}"
+    payload = {"error": msg}
+    if isinstance(extra, dict):
+        payload = {**extra, **payload}
+    return code, payload
+
+
+def _norm_session_key(path):
+    """Normalize a session file path for cache keys and cross-platform equality checks."""
+    if not path:
+        return ""
+    p = Path(str(path)).expanduser()
+    try:
+        p = p.resolve()
+    except OSError:
+        p = p.absolute()
+    return os.path.normcase(str(p))
+
+
+def _probe_dir_writable(folder_p):
+    """Verify actual write+unlink permission inside an existing folder (raises PermissionError/OSError if read-only)."""
+    fd, tmp_name = tempfile.mkstemp(prefix=".hx-probe-", suffix=".tmp", dir=str(folder_p))
+    os.close(fd)
+    try:
+        os.unlink(tmp_name)
+    except OSError:
+        pass
 
 
 def conf_path():
@@ -820,6 +897,16 @@ def autosave_write(main_p, auto_p):
     known = probe[1]
     if known == "none":
         return {"saved": False, "reason": "engine_cannot_autosave"}
+    parent = Path(auto_p).parent
+    if parent.is_dir():
+        try:
+            _probe_dir_writable(parent)
+        except OSError as e:
+            if _is_permission_disk_error(e):
+                return {"saved": False, "reason": "read_only"}
+            if _is_space_disk_error(e):
+                return {"saved": False, "reason": "disk_full"}
+            return {"saved": False, "reason": "autosave_failed"}
     tools = [known] if known else list(AUTOSAVE_TOOLS)
     missing = 0
     failed = False
@@ -832,8 +919,13 @@ def autosave_write(main_p, auto_p):
         except Exception as e:
             txt, is_err = str(e), True
         if is_err:
-            if "-32003" in txt or "export" in txt.lower():
+            low_txt = txt.lower()
+            if "-32003" in txt or "export" in low_txt:
                 return {"saved": False, "reason": "exporting"}
+            if any(tok in low_txt for tok in ("permission denied", "read-only", "read only", "eacces", "erofs")):
+                return {"saved": False, "reason": "read_only"}
+            if any(tok in low_txt for tok in ("no space", "disk full", "enospc")):
+                return {"saved": False, "reason": "disk_full"}
             if _NO_TOOL.search(txt):
                 missing += 1
             else:
@@ -853,7 +945,11 @@ def autosave_write(main_p, auto_p):
                 os.replace(str(written), str(auto_p))
                 for extra in (str(written) + ".bak", str(written) + ".pending"):
                     Path(extra).unlink(missing_ok=True)
-            except OSError:
+            except OSError as e:
+                if _is_permission_disk_error(e):
+                    return {"saved": False, "reason": "read_only"}
+                if _is_space_disk_error(e):
+                    return {"saved": False, "reason": "disk_full"}
                 failed = True
                 continue
         if not autosave_file_ok(auto_p):
@@ -950,8 +1046,11 @@ def autosave_handle(body):
         c["autosave_sec"] = sec
         if isinstance(c.get("studio_settings"), dict):
             c["studio_settings"]["autosave_sec"] = sec
-        conf_path().parent.mkdir(parents=True, exist_ok=True)
-        atomic.write_json(conf_path(), c)
+        try:
+            conf_path().parent.mkdir(parents=True, exist_ok=True)
+            atomic.write_json(conf_path(), c)
+        except OSError as e:
+            return _disk_error_response(e, "save autosave settings", extra={"ok": False})
         return 200, {"ok": True, **autosave_info()}
 
     sp = _text(body, "session", required=False) or ENGINE.session or (str(last_session()) if last_session() else None)
@@ -965,34 +1064,47 @@ def autosave_handle(body):
             try:
                 auto_p.unlink()
             except OSError as e:
-                return 500, {"error": f"could not remove autosave file: {e}"}
+                return _disk_error_response(e, "remove autosave file", extra={"ok": False})
         pp = pending_path_for(main_p) if main_p else None
-        if pp is not None and not getattr(ENGINE, "_pending_loaded", False):
+        if pp is not None and not getattr(ENGINE, "_pending_loaded", False) and pp.is_file():
             try:                                       # the engine's copy of the same discarded work must not load next start
                 pp.unlink(missing_ok=True)             # (unless this engine already loaded it: then it is the open work)
-            except OSError:
-                pass
+            except OSError as e:
+                return _disk_error_response(e, "remove pending recovery file", extra={"ok": False})
         ENGINE._autosave_live = False
         return 200, {"ok": True, "discarded": True, **autosave_info(sp)}
 
     if action == "recover":
         if not main_p or not auto_p or not auto_p.is_file():
             return 404, {"error": "no autosave recovery file is available"}
+        backup_tmp = None
+        tmp = None
         try:
             if main_p.is_file():
                 backup = main_p.parent / f"{main_p.stem}.pre-recover.ardour"
-                shutil.copy2(str(main_p), str(backup))
+                backup_tmp = main_p.parent / f".{backup.name}.{secrets.token_hex(4)}.tmp"
+                shutil.copy2(str(main_p), str(backup_tmp))
+                os.replace(str(backup_tmp), str(backup))
+                backup_tmp = None
             data = auto_p.read_bytes()
             tmp = main_p.parent / f".{main_p.name}.{secrets.token_hex(4)}.tmp"
             tmp.write_bytes(data)
             os.replace(str(tmp), str(main_p))
+            tmp = None
             auto_p.unlink(missing_ok=True)
             pp = pending_path_for(main_p)
             if pp is not None:
                 pp.unlink(missing_ok=True)         # the engine's older recovery copy is superseded: it must not load over this
             ENGINE._autosave_live = False
         except OSError as e:
-            return 500, {"error": f"could not restore autosave file: {e}"}
+            return _disk_error_response(e, "restore autosave file", extra={"ok": False})
+        finally:
+            for leftover in (backup_tmp, tmp):
+                if leftover is not None:
+                    try:
+                        leftover.unlink(missing_ok=True)
+                    except OSError:
+                        pass
         if ENGINE.mode == "engine" and ENGINE.session:
             ENGINE.open(str(main_p))
         return 200, {"ok": True, "recovered": True, "path": str(main_p), "state": ENGINE.status(), **autosave_info(str(main_p))}
@@ -1201,7 +1313,11 @@ def export_prepare_handle(body):
             cand = Path.home() / cand
         folder_p = cand.resolve()
     _fits(folder_p)
-    folder_p.mkdir(parents=True, exist_ok=True)
+    try:
+        folder_p.mkdir(parents=True, exist_ok=True)
+        _probe_dir_writable(folder_p)
+    except OSError as e:
+        return _disk_error_response(e, f"export into {folder_p}", extra={"ok": False})
 
     raw_name = (_text(body, "name", required=False) or "Untitled").strip()
     safe_stem = re.sub(r'[\\/:*?"<>|]+', "_", raw_name).strip() or "Untitled"
@@ -1223,7 +1339,10 @@ def export_prepare_handle(body):
     if mode in ("all", "selected") and fmt != "wav":
         # the engine writes stems as WAV: into a hidden folder of their own, encoded into the chosen folder afterwards
         tmp = folder_p / f".stems-{secrets.token_hex(4)}"
-        tmp.mkdir()
+        try:
+            tmp.mkdir()
+        except OSError as e:
+            return _disk_error_response(e, f"create stems folder in {folder_p}", extra={"ok": False})
         stems_folder = str(tmp)
     return 200, {
         "stems_folder": stems_folder,
@@ -1389,9 +1508,12 @@ def snapshot(path):
     try:
         p = Path(str(path)).expanduser().absolute()      # the engine runs in the session's folder: a relative path would not be found
         if p.is_dir():
-            snaps = sorted(p.glob("*.ardour"))
-            p = next((s for s in snaps if s.stem == p.name), snaps[0] if snaps else p)
-        if p.suffix != ".ardour" or not p.is_file():
+            snaps = sorted(c for c in p.iterdir() if c.is_file() and c.suffix.lower() == ".ardour")
+            p = next(
+                (s for s in snaps if s.stem == p.name),
+                next((s for s in snaps if s.stem.lower() == p.name.lower()), snaps[0] if snaps else p),
+            )
+        if p.suffix.lower() != ".ardour" or not p.is_file():
             raise ValueError(f"not a HypnoMix Studio session: {p}")
     except (OSError, RuntimeError) as e:                        # a name too long for the disk, a home that cannot be found
         raise ValueError(f"not a usable session path ({getattr(e, 'strerror', None) or e})") from None
@@ -2539,7 +2661,7 @@ class Engine:
         candidate = None
         if isinstance(raw, str) and raw.strip():
             p = Path(raw)
-            if p.suffix == ".ardour":
+            if p.suffix.lower() == ".ardour":
                 candidate = str(p)
             elif p.is_dir():
                 try:
@@ -2903,7 +3025,7 @@ class Engine:
         """The open session's folder, or None when no session is known."""
         if self.session:
             p = Path(self.session)
-            return p.parent if p.is_file() or p.suffix == ".ardour" else p
+            return p.parent if p.is_file() or p.suffix.lower() == ".ardour" else p
         if self.new:
             return Path(self.new[0]) / self.new[1]
         return None
@@ -3213,6 +3335,7 @@ def click_read(session_dir):
 
 def click_write(session_dir, updates):
     """Merge valid click fields into <session_dir>/.hypnomix-click.json (best effort; never breaks a call)."""
+    from hypnomix.core import atomic
     clean = _click_clean(updates)
     if not clean:
         return {}
@@ -3222,7 +3345,7 @@ def click_write(session_dir, updates):
             return {}
         cur = click_read(d)
         cur.update(clean)
-        (d / CLICK_FILE).write_text(json.dumps(cur, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        atomic.write_json(d / CLICK_FILE, cur, indent=2, sort_keys=True)
         return cur
     except OSError:
         return {}
@@ -3803,57 +3926,45 @@ def _run_loopset_json(
     downbeat=None,
     variations=None,
 ):
-    """Invoke `hypnomix.session.loopset --json`. Returns parsed JSON dict, or None if `--json` is not yet supported."""
-    argv = [sys.executable, "-m", "hypnomix.session.loopset"]
-    if set_path:
-        argv += [
-            "--takes", str(set_path),
-            "--per-track", str(per_track),
-            "--bars", ",".join(str(b) for b in bars),
-            "--rows", str(rows),
-            "--seed", str(seed),
-            "--bpb", str(bpb),
-            "--json",
-        ]
-        if track_names:
-            argv += ["--tracks", ",".join(str(t) for t in track_names)]
-        if out_dir:
-            argv += ["--out", str(out_dir)]
-        if variations is not None:
-            argv += ["--variations", str(variations)]
-    elif stems_dir:
-        argv += [
-            str(stems_dir),
-            "--bars", *[str(b) for b in bars],
-            "--top", str(per_track),
-            "--rows", str(rows),
-            "--seed", str(seed),
-            "--bpb", str(bpb),
-            "--json",
-        ]
-        if out_dir:
-            argv += ["--out", str(out_dir)]
-        if bpm is not None:
-            argv += ["--bpm", str(bpm)]
-        if downbeat is not None:
-            argv += ["--downbeat", str(downbeat)]
-        if variations is not None:
-            argv += ["--variations", str(variations)]
-    else:
+    """Run `hypnomix.session.loopset` in-process and return its JSON summary dict."""
+    if not set_path and not stems_dir:
         return None
-    from hypnomix.core import tools
-    scan_timeout = 45 if (stems_dir and not set_path) else 180
-    proc = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                          timeout=scan_timeout, stdin=subprocess.DEVNULL, **tools.no_window_kwargs())
-    if proc.returncode != 0:
-        err = (proc.stderr or proc.stdout or "").strip()
-        if "unrecognized arguments" in err and ("--json" in err or "--rows" in err):
-            return None
-        raise RuntimeError(err or f"loopset exited with code {proc.returncode}")
-    out = (proc.stdout or "").strip()
-    if not out:
+    from hypnomix.session import loopset as LS
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            if set_path:
+                res, _ = LS.run_takes(
+                    set_path,
+                    tracks=list(track_names) if track_names else None,
+                    per_track=int(per_track),
+                    bars=tuple(int(b) for b in bars),
+                    variations=3 if variations is None else int(variations),
+                    seed=int(seed),
+                    out=out_dir,
+                    rows=int(rows),
+                    log=lambda *_: None,
+                )
+            else:
+                res, _ = LS.run(
+                    stems_dir,
+                    bpm=bpm,
+                    downbeat=downbeat,
+                    bars=tuple(int(b) for b in bars),
+                    top=int(per_track),
+                    variations=4 if variations is None else int(variations),
+                    out=out_dir,
+                    seed=int(seed),
+                    bpb=int(bpb),
+                    rows=int(rows),
+                    log=lambda *_: None,
+                )
+    except SystemExit as e:
+        raise RuntimeError(str(e) or "loopset exited")
+    if not isinstance(res, dict):
         return None
-    return json.loads(out)
+    payload = dict(res)
+    payload.setdefault("applied", None)
+    return payload
 
 
 def _arranger_safe_stem(name, idx):
@@ -4072,8 +4183,39 @@ def _arranger_track_rank_key(pair):
     return (bucket, -_track_audio_duration(item["track"]), orig_idx)
 
 
+def _arranger_scratch_root(snap):
+    """Writable fallback scratch root under cache_root (or temp) for read-only Studio sessions."""
+    from hypnomix.core import atomic
+    key = hashlib.sha1(_norm_session_key(snap).encode("utf-8", "replace")).hexdigest()[:12]
+    try:
+        root = atomic.cache_root() / "arranger" / key
+        root.mkdir(parents=True, exist_ok=True)
+        _probe_dir_writable(root)
+        return root
+    except OSError:
+        base = Path(tempfile.gettempdir()) / "hypnomix-arranger" / key
+        base.mkdir(parents=True, exist_ok=True)
+        _probe_dir_writable(base)
+        return base
+
+
+def _arranger_prepare_run_dir(arranger_root):
+    base_ts = time.strftime("%Y%m%d-%H%M%S") + f"-{int(time.time() * 1000) % 1000:03d}"
+    run_dir = arranger_root / base_ts
+    suffix = 1
+    while run_dir.exists():
+        run_dir = arranger_root / f"{base_ts}-{suffix}"
+        suffix += 1
+    stems_dir = run_dir / "stems"
+    loops_dir = run_dir / "loops"
+    stems_dir.mkdir(parents=True, exist_ok=True)
+    _probe_dir_writable(stems_dir)
+    return run_dir, stems_dir, loops_dir
+
+
 def _scan_studio_session(tracks_in, *, bars, per_track, rows, tempo, bpb, seed, tempo_given, bpb_given, session_path=None):
-    """Read `session_path` (or ENGINE.session) read-only, bounce selected audio tracks under HypnoMix/arranger/<ts>/stems,
+    """Read `session_path` (or ENGINE.session) read-only, bounce selected audio tracks under HypnoMix/arranger/<ts>/stems
+    (or a writable cache_root scratch folder if the session folder is read-only),
     run loopset --out .../loops --json, remove intermediate stems/, and map rendered loop files back to session bars.
     Returns (raw_dict_or_None, warnings_list). Never writes the session and never raises."""
     import math
@@ -4225,39 +4367,50 @@ def _scan_studio_session(tracks_in, *, bars, per_track, rows, tempo, bpb, seed, 
     n_frames = max(1, int(math.ceil(span_s * sr)) + 2)
 
     arranger_root = snap.parent / "HypnoMix" / "arranger"
-    base_ts = time.strftime("%Y%m%d-%H%M%S") + f"-{int(time.time() * 1000) % 1000:03d}"
-    run_dir = arranger_root / base_ts
-    suffix = 1
-    while run_dir.exists():
-        run_dir = arranger_root / f"{base_ts}-{suffix}"
-        suffix += 1
-    stems_dir = run_dir / "stems"
-    loops_dir = run_dir / "loops"
     try:
-        stems_dir.mkdir(parents=True, exist_ok=True)
+        run_dir, stems_dir, loops_dir = _arranger_prepare_run_dir(arranger_root)
     except OSError as e:
-        warnings.append(f"could not create arranger folder ({e}); showing preview windows")
-        return None, warnings
+        if _is_permission_disk_error(e):
+            try:
+                arranger_root = _arranger_scratch_root(snap)
+                run_dir, stems_dir, loops_dir = _arranger_prepare_run_dir(arranger_root)
+            except OSError as e2:
+                warnings.append(f"could not create arranger folder ({e2}); showing preview windows")
+                return None, warnings
+        else:
+            warnings.append(f"could not create arranger folder ({e}); showing preview windows")
+            return None, warnings
 
-    stem_tracks = []
-    for idx, item in enumerate(selected_audio):
-        buf, count = _arranger_bounce_track(item["track"], origin_s, n_frames, sr, warnings)
+    def _bounce_and_write(idx, item):
+        local_warn = []
+        buf, count = _arranger_bounce_track(item["track"], origin_s, n_frames, sr, local_warn)
         if buf is None or count == 0:
-            continue
+            return None, local_warn
         stem_key = _arranger_safe_stem(item["name"], idx)
         wav_path = stems_dir / f"{stem_key}.wav"
         try:
             sf.write(str(wav_path), buf, sr, subtype="FLOAT")
         except Exception as e:
-            warnings.append(f"{item['name']}: could not bounce stem ({e})")
-            continue
-        stem_tracks.append({
+            local_warn.append(f"{item['name']}: could not bounce stem ({e})")
+            return None, local_warn
+        return {
             "stem": stem_key,
             "id": item["id"],
             "name": item["name"],
             "clips": item["clips"],
             "takes": item["takes"],
-        })
+        }, local_warn
+
+    stem_tracks = []
+    if len(selected_audio) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(selected_audio))) as ex:
+            results = list(ex.map(lambda pair: _bounce_and_write(pair[0], pair[1]), enumerate(selected_audio)))
+    else:
+        results = [_bounce_and_write(idx, item) for idx, item in enumerate(selected_audio)]
+    for meta, local_warn in results:
+        warnings.extend(local_warn)
+        if meta is not None:
+            stem_tracks.append(meta)
 
     if not stem_tracks:
         shutil.rmtree(run_dir, ignore_errors=True)
@@ -4771,17 +4924,36 @@ def handle_post(path, body):
         target = _text(body, "session", required=False) or session_ref()
         if not target:
             return 404, {"error": "no session open"}
+        save_warning = None
         if ENGINE.connected() and body.get("save", True) is not False:
             try:
-                ENGINE.save()
+                was_dirty = bool(ENGINE.unsaved())
             except Exception:
-                pass
+                was_dirty = bool(ENGINE.dirty or ENGINE.edirty)
+            try:
+                ENGINE.save()
+            except OSError as e:
+                return _disk_error_response(e, "save the session before collecting external files", extra={"ok": False})
+            except RuntimeError as e:
+                msg = str(e)
+                low = msg.lower()
+                if any(tok in low for tok in ("permission", "read-only", "read only", "eacces", "erofs", "denied")):
+                    return 403, {"ok": False, "error": f"Cannot save the session before collecting files: {msg}"}
+                if any(tok in low for tok in ("no space", "disk full", "enospc")):
+                    return 507, {"ok": False, "error": f"Cannot save the session before collecting files: {msg}"}
+                if was_dirty:
+                    return 409, {"ok": False, "error": f"Could not save the session before collecting files ({msg}); save first or pass save=false."}
+                save_warning = f"Could not save before Collect All ({msg}); collected from the last saved session file."
         try:
             summary = collect_all_and_save(target)
         except (FileNotFoundError, ValueError) as e:
             return 404, {"error": str(e)}
+        except OSError as e:
+            return _disk_error_response(e, "collect external files into the session folder", extra={"ok": False})
         except Exception as e:
             return 500, {"error": f"collect all failed: {e}"}
+        if save_warning:
+            summary = dict(summary, warnings=list(summary.get("warnings") or []) + [save_warning])
         return 200, {"ok": True, **summary}
     if path == "/api/daw/stop":
         return _unsaved(body) or (200, ENGINE.stop())
@@ -4847,9 +5019,11 @@ def handle_post(path, body):
                 res = DS.slice_session_scenes(sp, scenes=scenes_in, arrangement_order=order_in, tempo=tempo,
                                               max_scenes=max_sc, refresh=refresh)
             except Exception as e:
+                if _is_permission_disk_error(e) or _is_space_disk_error(e):
+                    return _disk_error_response(e, "slice scenes into the session folder", extra={"ok": False})
                 return 500, {"ok": False, "error": f"auto scene slicing failed: {type(e).__name__}: {e}"}
             try:                                       # the slices come from the saved file: say when newer edits are not in them
-                res["unsaved"] = bool(ENGINE.unsaved()) and str(ENGINE.session or "") == str(sp)
+                res["unsaved"] = bool(ENGINE.unsaved()) and _same_session_path(ENGINE.session, sp)
             except Exception:
                 pass
             return (200 if res.get("ok") else 422), res
@@ -4865,7 +5039,9 @@ def handle_post(path, body):
                 meta = atomic.load_json(rd / "daw-session.json", {}, warn=False)
                 saved_secs = meta.get("song_sections") if isinstance(meta, dict) else None
                 spp = Path(str(sp)).expanduser()
-                fresh = (isinstance(meta, dict) and Path(str(meta.get("session") or "")).expanduser() == spp
+                meta_sess = meta.get("session") if isinstance(meta, dict) else ""
+                fresh = (isinstance(meta, dict) and bool(meta_sess)
+                         and _norm_session_key(meta_sess) == _norm_session_key(spp)
                          and float(meta.get("when") or 0) >= spp.stat().st_mtime - 1.0)
                 if fresh and isinstance(saved_secs, list) and len(saved_secs) >= 2 \
                         and meta.get("song_sections_version") == DS.ENGINE_VERSION \
@@ -5683,9 +5859,11 @@ def external_projects_handle(body):
         items = _load_external_projects_raw()
         kept = []
         removed = 0
+        t_norm = _norm_session_key(target_path) if target_path else ""
         for it in items:
             match_id = bool(target_id and it.get("id") == target_id)
-            match_path = bool(target_path and target_path in (it.get("path"), it.get("source_path"), it.get("external_path")))
+            cands = (it.get("path"), it.get("source_path"), it.get("external_path"))
+            match_path = bool(target_path and (target_path in cands or any(_norm_session_key(c) == t_norm for c in cands if c)))
             if match_id or match_path:
                 _cleanup_external_entry(it, ext_dir)
                 removed += 1
@@ -5854,10 +6032,29 @@ def tidy_uploads(root=None):
             pass
 
 
+_WIN_RESERVED_STEMS = frozenset({
+    "CON", "PRN", "AUX", "NUL",
+    *(f"COM{i}" for i in range(1, 10)),
+    *(f"LPT{i}" for i in range(1, 10)),
+})
+
+
 def check_upload(name, length):
     """The name an upload is saved as, or ValueError (checked before a byte of it is read)."""
-    name = Path(str(name or "").replace("\\", "/")).name.strip()
-    if not name or name.startswith(".") or len(name) > 255 or "\x00" in name or Path(name).suffix.lower() not in UPLOAD_TYPES:
+    raw = str(name or "").strip()
+    if re.match(r"^[A-Za-z]:(?![\\/])", raw):
+        raise ValueError("drop an audio file with a valid filename (drive-relative paths are not allowed)")
+    name = raw.replace("\\", "/").rsplit("/", 1)[-1].strip()
+    stem_head = name.split(".", 1)[0].rstrip(" ").upper()
+    if (
+        not name
+        or name.startswith(".")
+        or len(name) > 255
+        or "\x00" in name
+        or ":" in name
+        or stem_head in _WIN_RESERVED_STEMS
+        or Path(name).suffix.lower() not in UPLOAD_TYPES
+    ):
         raise ValueError("drop an audio file (wav, aiff, flac, mp3, ogg, caf, w64)")
     if length <= 0 or length > UPLOAD_MAX:
         raise ValueError("the file is empty or larger than 4 GB" if length else "the file is empty")
@@ -5973,7 +6170,8 @@ def check_rpc(raw):
 def rpc_timeout(raw):
     """Import blocks until every file is copied: give it minutes, not the usual seconds. A clip put into a cue slot
     (cue_set_clip) is copied and loaded before the engine answers: up to a minute and a half. The tools in SLOW_TOOLS
-    get a little longer than the engine's own 30 s wait; every read keeps RPC_TIMEOUT."""
+    get a little longer than the engine's own 30 s wait; fast poll/transport calls get FAST_RPC_TIMEOUT (4.5 s) so dead-
+    engine browser polls unblock promptly; every other read/write keeps RPC_TIMEOUT."""
     raw = raw or b""
     if isinstance(raw, (dict, list)):
         raw = json.dumps(raw).encode()
@@ -5984,13 +6182,25 @@ def rpc_timeout(raw):
         msgs = json.loads(raw)
     except (ValueError, TypeError):
         msgs = None
-    for m in (msgs if isinstance(msgs, list) else [msgs]):
+    msg_list = msgs if isinstance(msgs, list) else ([msgs] if isinstance(msgs, dict) else [])
+    tool_names = []
+    all_fast_tools = bool(msg_list)
+    for m in msg_list:
         pr = m.get("params") if isinstance(m, dict) else None
         name = pr.get("name") if isinstance(pr, dict) else None
         if isinstance(name, str):
-            wait = max(wait, SLOW_TOOLS.get(name.replace("/", "_"), RPC_TIMEOUT))
+            norm = name.replace("/", "_")
+            tool_names.append(norm)
+            wait = max(wait, SLOW_TOOLS.get(norm, RPC_TIMEOUT))
+            if norm not in FAST_RPC_TOOLS:
+                all_fast_tools = False
+        else:
+            all_fast_tools = False
     if b"cue_set_clip" in raw:
         wait = max(wait, 90.0)
+        all_fast_tools = False
+    if all_fast_tools and tool_names and wait == RPC_TIMEOUT:
+        return FAST_RPC_TIMEOUT
     return wait
 
 

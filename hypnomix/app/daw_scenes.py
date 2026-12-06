@@ -24,6 +24,8 @@ import json
 import math
 import os
 import re
+import tempfile
+import threading
 import time
 import xml.etree.ElementTree as ET
 import zlib
@@ -749,9 +751,18 @@ def auto_dir(session_path: str | Path) -> Path:
     return Path(session_path).expanduser().parent.joinpath(*AUTO_DIR)
 
 
+def _norm_session_str(session_path: Path) -> str:
+    p = Path(session_path).expanduser()
+    try:
+        p = p.resolve()
+    except OSError:
+        p = p.absolute()
+    return os.path.normcase(str(p))
+
+
 def _session_key(session_path: Path) -> dict[str, Any]:
     st = session_path.stat()
-    return {"session": str(session_path), "mtime_ns": st.st_mtime_ns, "size": st.st_size, "version": ENGINE_VERSION}
+    return {"session": _norm_session_str(session_path), "mtime_ns": st.st_mtime_ns, "size": st.st_size, "version": ENGINE_VERSION}
 
 
 def _load_manifest(session_path: Path) -> dict[str, Any] | None:
@@ -765,9 +776,15 @@ def _load_manifest(session_path: Path) -> dict[str, Any] | None:
 
 def _write_json(path: Path, data: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + f".{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
-    os.replace(tmp, path)
+    tmp = path.with_suffix(path.suffix + f".{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
+        os.replace(tmp, path)
+    finally:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 # ====================================================================== public API
@@ -900,6 +917,13 @@ def slice_session_scenes(
         return {"ok": False, "error": "no scenes found in this session", "scenes": [], "arrangement_order": [],
                 "clips": []}
 
+    out.mkdir(parents=True, exist_ok=True)
+    fd, probe_name = tempfile.mkstemp(prefix=".slice-probe-", suffix=".tmp", dir=str(out))
+    os.close(fd)
+    try:
+        os.unlink(probe_name)
+    except OSError:
+        pass
     # remove the previous run's slices (only files this module wrote, listed in its manifest)
     old = _load_manifest(sp) if not out_dir else None
     if old:
@@ -910,7 +934,6 @@ def slice_session_scenes(
                     f.unlink()
             except Exception:
                 pass
-    out.mkdir(parents=True, exist_ok=True)
 
     plan = []
     for s in scenes:
@@ -946,7 +969,15 @@ def slice_session_scenes(
                 continue
             seg = apply_edge_fades(seg, sr, fade_ms)
             f = d / f"{file_names[id(t)]}.wav"
-            sf.write(str(f), seg, sr, subtype="FLOAT")
+            tmp_wav = d / f".{file_names[id(t)]}.{os.getpid()}.{threading.get_ident()}.tmp.wav"
+            try:
+                sf.write(str(tmp_wav), seg, sr, subtype="FLOAT")
+                os.replace(tmp_wav, f)
+            finally:
+                try:
+                    tmp_wav.unlink(missing_ok=True)
+                except OSError:
+                    pass
             clips.append({
                 "track_id": str(t.route_id),
                 "track_name": t.name,

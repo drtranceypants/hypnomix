@@ -88,6 +88,21 @@ def _resolve_external(session_dir: Path, raw: str) -> Path:
     return (session_dir / p).resolve()
 
 
+def _copy_file_atomic(src: Path, dest: Path) -> None:
+    """Copy `src` to `dest` via a temp file in `dest.parent` so partial copies never survive failures."""
+    from hypnomix.core import atomic
+    fd, tmp_name = tempfile.mkstemp(prefix=".collect-", suffix=".tmp", dir=str(dest.parent))
+    os.close(fd)
+    try:
+        shutil.copy2(src, tmp_name)
+        atomic.replace(tmp_name, dest)
+    finally:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+
+
 def _copy_to_externals(src: Path, externals_dir: Path) -> Path:
     """Copy `src` into `externals_dir` without overwriting a different file."""
     externals_dir.mkdir(parents=True, exist_ok=True)
@@ -95,17 +110,7 @@ def _copy_to_externals(src: Path, externals_dir: Path) -> Path:
     src_hash = _sha256(src_resolved)
     dest = externals_dir / src.name
     if dest.is_symlink() and dest.exists() and dest.resolve() == src_resolved:
-        fd, tmp_name = tempfile.mkstemp(prefix=".collect-", suffix=".tmp", dir=str(externals_dir))
-        os.close(fd)
-        try:
-            shutil.copy2(src_resolved, tmp_name)
-            os.replace(tmp_name, dest)
-        except Exception:
-            try:
-                os.unlink(tmp_name)
-            except OSError:
-                pass
-            raise
+        _copy_file_atomic(src_resolved, dest)
         return dest
     if dest.exists() or dest.is_symlink():
         if not dest.is_symlink() and dest.is_file() and _sha256(dest) == src_hash:
@@ -121,7 +126,7 @@ def _copy_to_externals(src: Path, externals_dir: Path) -> Path:
             cand = externals_dir / f"{stem}-{short}-{n}{suffix}"
             n += 1
         dest = cand
-    shutil.copy2(src_resolved, dest)
+    _copy_file_atomic(src_resolved, dest)
     return dest
 
 
@@ -132,26 +137,29 @@ def _atomic_write_xml(tree: ET.ElementTree, target: Path) -> None:
         with os.fdopen(fd, "wb") as f:
             tree.write(f, encoding="UTF-8", xml_declaration=True)
         atomic.replace(tmp_name, target)
-    except Exception:
+    finally:
         try:
             os.unlink(tmp_name)
         except OSError:
             pass
-        raise
+
+
+def _atomic_write_bytes(data: bytes, target: Path) -> None:
+    from hypnomix.core import atomic
+    fd, tmp_name = tempfile.mkstemp(prefix=".collect-", suffix=".tmp", dir=str(target.parent))
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        atomic.replace(tmp_name, target)
+    finally:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
 
 
 def _atomic_write_text(text: str, target: Path) -> None:
-    fd, tmp_name = tempfile.mkstemp(prefix=".collect-", suffix=".tmp", dir=str(target.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(text)
-        os.replace(tmp_name, target)
-    except Exception:
-        try:
-            os.unlink(tmp_name)
-        except OSError:
-            pass
-        raise
+    _atomic_write_bytes(text.encode("utf-8"), target)
 
 
 def _ttl_uri_to_path(uri: str, state_dir_path: Path) -> tuple[Path, bool] | None:
@@ -313,6 +321,7 @@ def collect_all_and_save(session_dir: str | Path) -> dict:
                 changed = True
 
         # 3. LV2 plugin state files (`plugins/<id>/<state-dir>/state.ttl`)
+        pending_ttls: list[tuple[Path, str, bytes]] = []
         for proc_el in root.iter("Processor"):
             proc_id = (proc_el.get("id") or "").strip()
             if not proc_id:
@@ -332,7 +341,8 @@ def collect_all_and_save(session_dir: str | Path) -> dict:
                     continue
                 seen_state_ttls.add(ttl_key)
 
-                ttl_text = state_ttl.read_text(encoding="utf-8")
+                orig_bytes = state_ttl.read_bytes()
+                ttl_text = orig_bytes.decode("utf-8")
                 ttl_changed = False
 
                 def _replace_sf2(m: re.Match[str]) -> str:
@@ -346,10 +356,25 @@ def collect_all_and_save(session_dir: str | Path) -> dict:
 
                 new_ttl = _TTL_SF2_RE.sub(_replace_sf2, ttl_text)
                 if ttl_changed:
-                    _atomic_write_text(new_ttl, state_ttl)
+                    pending_ttls.append((state_ttl, new_ttl, orig_bytes))
 
-        if changed:
-            _atomic_write_xml(tree, af)
+        written_ttls: list[tuple[Path, bytes]] = []
+        try:
+            for state_ttl, new_ttl, orig_bytes in pending_ttls:
+                _atomic_write_text(new_ttl, state_ttl)
+                written_ttls.append((state_ttl, orig_bytes))
+            if changed:
+                _atomic_write_xml(tree, af)
+        except BaseException:
+            for state_ttl, orig_bytes in reversed(written_ttls):
+                try:
+                    _atomic_write_bytes(orig_bytes, state_ttl)
+                except OSError:
+                    try:
+                        state_ttl.write_bytes(orig_bytes)
+                    except OSError:
+                        pass
+            raise
 
     return {
         "session_dir": str(root_dir),
