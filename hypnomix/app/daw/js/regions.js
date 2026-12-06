@@ -551,9 +551,13 @@
 
   /* after loadFromEngine: fetch every region's gain and coarse peaks in the background */
   let keep = null;                          // id → clip of the session before, when it is read again for new tracks
+  const isHoldingRegion = (rid) => !!(HX.timeOps && typeof HX.timeOps.isHoldingRegion === 'function' && HX.timeOps.isHoldingRegion(rid));
   HX.on('session', () => {
     if (!keep) { sessionGen++; P.clear(); coarse.length = 0; infoQ.length = 0; noteQ.length = 0; }
     if (!HX.mcp.connected) { keep = null; return; }
+    HX.allTracks().forEach((t) => {
+      if (t && Array.isArray(t.clips)) t.clips = t.clips.filter((c) => c && !isHoldingRegion(c.id));
+    });
     HX.allTracks().forEach((t) => (t && t.clips || []).forEach((c) => {
       const o = keep && keep.get(c.id);
       if (o && o.reversed) c.reversed = true;
@@ -627,7 +631,7 @@
     for (const id of new Set(trackIds || [])) {
       const t = HX.track(id); if (!t || !t.real) continue;
       let rg; try { rg = await HX.mcp.trackRegions(id); } catch (e) { continue; }
-      const rgList = rg.regions || [];
+      const rgList = ((rg && rg.regions) || []).filter((g) => g && !isHoldingRegion(g.regionId));
       const old = new Map(t.clips.map((c) => [c.id, c]));
       const ids = new Set(rgList.map((g) => g.regionId));
       const trackGone = t.clips.filter((c) => !ids.has(c.id));

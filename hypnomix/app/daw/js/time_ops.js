@@ -7,6 +7,7 @@
   const HX = window.HX, S = HX.S, h = HX.h;
   const MIN_CLIP_BEATS = 1 / 128;
   let seq = 0;
+  const holdingIds = new Set();
 
   const nonMasterTracks = () => (S.session && S.session.tracks ? S.session.tracks : [])
     .filter((t) => t && !t.isMaster && !t.isReturn);
@@ -109,6 +110,22 @@
     return maxEnd;
   }
 
+  function computeHoldBaseBeat(tracksMap) {
+    let maxEnd = (S.session && S.session.lengthBeats) || 64;
+    const scan = (list) => {
+      for (const c of (list || [])) {
+        if (!c) continue;
+        const end = (c.start || 0) + (c.len || 0);
+        if (end > maxEnd) maxEnd = end;
+      }
+    };
+    if (tracksMap) {
+      for (const tid of Object.keys(tracksMap)) scan(tracksMap[tid]);
+    }
+    for (const t of nonMasterTracks()) scan(t.clips);
+    return Math.max(4096, Math.ceil(maxEnd / 64) * 64 + 1024);
+  }
+
   function applySnapshot(snap) {
     if (!snap || !snap.tracks) return;
     for (const t of nonMasterTracks()) {
@@ -181,9 +198,13 @@
     const bEps = sampleEps();
     const minLen = Math.max(bEps, MIN_CLIP_BEATS);
     op.engineSteps = [];
+    const rollbackFns = [];
     const step = async (tool, args) => {
       const r = await HX.mcp.call(tool, args);
-      const uName = (r && typeof r.undoStep === 'string' && r.undoStep.toLowerCase()) || STEP_NAMES[tool] || null;
+      const defaultName = tool === 'region_mute'
+        ? ((args && args.muted) ? 'mute region' : 'unmute region')
+        : (STEP_NAMES[tool] || null);
+      const uName = (r && typeof r.undoStep === 'string' && r.undoStep.toLowerCase()) || defaultName;
       op.engineSteps.push(uName);
       return r;
     };
@@ -299,7 +320,63 @@
     try {
       if (plan.kind === 'insert') {
         await runInsertLive(plan.at, plan.dur);
-      } else if (plan.kind === 'delete' || plan.kind === 'cut') {
+      } else if (plan.kind === 'delete') {
+        await runDeleteLive(plan.start, plan.end);
+      } else if (plan.kind === 'cut') {
+        op._clearedHolds = [];
+        for (const hid of Array.from(holdingIds)) {
+          await step('region_remove', { region_id: hid });
+          holdingIds.delete(hid);
+          op._clearedHolds.push(hid);
+          rollbackFns.push(() => holdingIds.add(hid));
+        }
+        const cbTracks = plan.clipSources || {};
+        let holdCursor = computeHoldBaseBeat(op.before && op.before.tracks);
+        op._heldEntries = [];
+        for (const tid of Object.keys(cbTracks)) {
+          if (!isRealTrack(tid)) continue;
+          const entries = cbTracks[tid] || [];
+          if (!entries.some((p) => p && p.real && p.srcId)) continue;
+          const knownIds = await trackRegionIds(tid);
+          for (const hid of holdingIds) knownIds.add(hid);
+          for (const p of entries) {
+            if (!p || !p.real || !p.srcId) continue;
+            const holdBeat = holdCursor;
+            holdCursor += Math.ceil(Math.max(1, p.srcLen || ((p.trimLeft || 0) + (p.len || 0)))) + 4;
+            const holdSample = b2s(holdBeat);
+            const rc = await step('region_copy_to_sample', { regionId: p.srcId, sample: holdSample, trackId: tid });
+            let holdId = (rc && (rc.regionId || rc.region_id || rc.id)) || null;
+            if (!holdId) holdId = await findNewRegionId(tid, knownIds, holdSample);
+            if (!holdId) throw new Error('could not stage cut clip for paste: ' + p.srcId);
+            knownIds.add(holdId);
+            if (p.isSlice) {
+              await step('region_resize_samples', {
+                regionId: holdId,
+                startSample: b2s(holdBeat + (p.trimLeft || 0)),
+                endSample: b2s(holdBeat + (p.trimLeft || 0) + p.len),
+              });
+            }
+            let mutedIt = false;
+            if (!p.origMuted && hasTool('region_mute')) {
+              await step('region_mute', { region_id: holdId, muted: true });
+              mutedIt = true;
+            }
+            const prevHoldId = p.holdId;
+            const prevConsumed = p.holdConsumed;
+            const prevMuted = p.holdMuted;
+            p.holdId = holdId;
+            p.holdConsumed = false;
+            p.holdMuted = mutedIt;
+            holdingIds.add(holdId);
+            op._heldEntries.push({ p, holdId });
+            rollbackFns.push(() => {
+              holdingIds.delete(holdId);
+              p.holdId = prevHoldId;
+              p.holdConsumed = prevConsumed;
+              p.holdMuted = prevMuted;
+            });
+          }
+        }
         await runDeleteLive(plan.start, plan.end);
       } else if (plan.kind === 'duplicate') {
         await runInsertLive(plan.end, plan.dur);
@@ -318,17 +395,78 @@
           }
         }
       } else if (plan.kind === 'paste') {
-        await runInsertLive(plan.at, plan.dur);
         const cbTracks = plan.clipSources || {};
+        const beforeTracks = (op.before && op.before.tracks) || {};
+        let holdCursor = computeHoldBaseBeat(beforeTracks);
+        const tempHoldByEntry = new Map();
+        op._movedHolds = [];
+        op._tempHolds = [];
         for (const tid of Object.keys(cbTracks)) {
           if (!isRealTrack(tid)) continue;
-          for (const p of cbTracks[tid]) {
-            if (!p || !p.real || !p.srcId) continue;
-            await copyPieceLive(tid, p.srcId, plan.at + p.offset, p.trimLeft || 0, p.len, !!p.isSlice);
+          const bClips = beforeTracks[tid] || [];
+          let knownIds = null;
+          for (const p of (cbTracks[tid] || [])) {
+            if (!p || !p.real || !p.holdConsumed || !p.pastedId) continue;
+            const straddles = bClips.some((c) => c && c.id === p.pastedId && c.start < plan.at - bEps && (c.start + c.len) > plan.at + bEps);
+            if (!straddles) continue;
+            if (!knownIds) {
+              knownIds = await trackRegionIds(tid);
+              for (const hid of holdingIds) knownIds.add(hid);
+            }
+            const holdBeat = holdCursor;
+            holdCursor += Math.ceil(Math.max(1, p.len || 1)) + 4;
+            const holdSample = b2s(holdBeat);
+            const rc = await step('region_copy_to_sample', { regionId: p.pastedId, sample: holdSample, trackId: tid });
+            let tempId = (rc && (rc.regionId || rc.region_id || rc.id)) || null;
+            if (!tempId) tempId = await findNewRegionId(tid, knownIds, holdSample);
+            if (tempId) {
+              knownIds.add(tempId);
+              tempHoldByEntry.set(p, tempId);
+              holdingIds.add(tempId);
+              op._tempHolds.push({ holdId: tempId });
+              rollbackFns.push(() => holdingIds.delete(tempId));
+            }
+          }
+        }
+        await runInsertLive(plan.at, plan.dur);
+        for (const tid of Object.keys(cbTracks)) {
+          if (!isRealTrack(tid)) continue;
+          for (const p of (cbTracks[tid] || [])) {
+            if (!p || !p.real) continue;
+            const targetBeat = plan.at + (p.offset || 0);
+            const targetSample = b2s(targetBeat);
+            if (p.holdId && !p.holdConsumed) {
+              await step('region_move_to_sample', { regionId: p.holdId, sample: targetSample });
+              if (p.holdMuted && hasTool('region_mute')) {
+                await step('region_mute', { region_id: p.holdId, muted: false });
+              }
+              const prevConsumed = p.holdConsumed;
+              const prevPasted = p.pastedId;
+              holdingIds.delete(p.holdId);
+              p.holdConsumed = true;
+              p.pastedId = p.holdId;
+              op._movedHolds.push({ p, holdId: p.holdId });
+              rollbackFns.push(() => {
+                p.holdConsumed = prevConsumed;
+                p.pastedId = prevPasted;
+                holdingIds.add(p.holdId);
+              });
+            } else if (tempHoldByEntry.has(p)) {
+              const tempId = tempHoldByEntry.get(p);
+              await step('region_move_to_sample', { regionId: tempId, sample: targetSample });
+              holdingIds.delete(tempId);
+            } else if (p.holdConsumed && p.pastedId) {
+              await copyPieceLive(tid, p.pastedId, targetBeat, 0, p.len, false);
+            } else if (p.srcId) {
+              await copyPieceLive(tid, p.srcId, targetBeat, p.trimLeft || 0, p.len, !!p.isSlice);
+            }
           }
         }
       }
     } catch (err) {
+      for (let i = rollbackFns.length - 1; i >= 0; i--) {
+        try { rollbackFns[i](); } catch (_) {}
+      }
       for (let i = op.engineSteps.length - 1; i >= 0; i--) {
         await HX.mcp.call('session_undo', { count: 1 }).catch(() => {});
       }
@@ -345,6 +483,40 @@
     get: () => snapshotTracks(),
     apply: (_op, v) => applySnapshot(v),
     send: (op, value) => sendTimeOpLive(op, value),
+    done(op, value) {
+      const isUndo = (value === op.before);
+      if (Array.isArray(op._heldEntries)) {
+        for (const { p, holdId } of op._heldEntries) {
+          if (isUndo) {
+            holdingIds.delete(holdId);
+            p.holdConsumed = false;
+          } else {
+            holdingIds.add(holdId);
+            p.holdConsumed = false;
+          }
+        }
+      }
+      if (Array.isArray(op._clearedHolds)) {
+        for (const hid of op._clearedHolds) {
+          if (isUndo) holdingIds.add(hid);
+          else holdingIds.delete(hid);
+        }
+      }
+      if (Array.isArray(op._movedHolds)) {
+        for (const { p, holdId } of op._movedHolds) {
+          if (isUndo) {
+            p.holdConsumed = false;
+            holdingIds.add(holdId);
+          } else {
+            p.holdConsumed = true;
+            holdingIds.delete(holdId);
+          }
+        }
+      }
+      if (Array.isArray(op._tempHolds)) {
+        for (const { holdId } of op._tempHolds) holdingIds.delete(holdId);
+      }
+    },
   };
 
   function getRange() {
@@ -461,6 +633,7 @@
   const T = (HX.timeOps = {
     clipboard: null,
     getRange,
+    isHoldingRegion: (id) => holdingIds.has(id),
 
     insertSilence(customRange) {
       const r = requireRange(customRange);
@@ -514,13 +687,22 @@
           if (e - s <= minLen) continue;
           const trimLeft = s - c.start;
           const isSlice = trimLeft > bEps || e < cEnd - bEps;
-          list.push({ srcId: c.id, real: !!c.real, offset: s - r.start, trimLeft, len: e - s, isSlice });
+          list.push({
+            srcId: c.id,
+            real: !!c.real,
+            offset: s - r.start,
+            trimLeft,
+            len: e - s,
+            srcLen: c.len,
+            origMuted: !!c.muted,
+            isSlice,
+          });
         }
         clipSources[id] = list;
       }
       T.clipboard = { dur, tracks: extractRange(before.tracks, r.start, r.end), clipSources };
       const next = rippleDeleteRange(before.tracks, r.start, r.end);
-      commitTime('Cut time (' + fmtRange(r) + ')', 'cutTime', before, next, { kind: 'cut', start: r.start, end: r.end, dur });
+      commitTime('Cut time (' + fmtRange(r) + ')', 'cutTime', before, next, { kind: 'cut', start: r.start, end: r.end, dur, clipSources });
       return true;
     },
 

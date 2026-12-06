@@ -323,5 +323,344 @@ console.log(JSON.stringify({ items, afterClose }));
         self.assertEqual(res["afterClose"], 0)
 
 
+_LIVE_HARNESS = r"""
+const fs = require('fs');
+const vm = require('vm');
+const path = require('path');
+
+const JS_DIR = __JS_DIR__;
+function makeEl(tag) {
+  const el = {
+    nodeType: 1,
+    tagName: String(tag || 'div').toUpperCase(),
+    id: '', hidden: false, disabled: false, tabIndex: 0, textContent: '', isContentEditable: false,
+    dataset: {}, style: {}, attrs: {}, children: [], parentNode: null, _listeners: {},
+    classList: { _set: new Set(), add(...cs) { cs.forEach((c) => this._set.add(c)); }, remove() {}, toggle() { return false; }, contains() { return false; } },
+    setAttribute(k, v) { this.attrs[k] = String(v); if (k === 'id') this.id = String(v); },
+    getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; },
+    append(...nodes) { for (const n of nodes) if (n) this.children.push(n); },
+    remove() {},
+    contains(t) { return t === this; },
+    addEventListener(ev, fn) { (this._listeners[ev] = this._listeners[ev] || []).push(fn); },
+    focus() {},
+    getBoundingClientRect() { return { left: 100, top: 40, bottom: 64, right: 160, width: 60, height: 24 }; },
+    querySelector() { return null; },
+    querySelectorAll() { return []; },
+  };
+  return el;
+}
+const body = makeEl('body');
+global.document = {
+  body, activeElement: body, documentElement: { dataset: { theme: 'dark' } },
+  createElement: (tag) => makeEl(tag), createTextNode: (t) => ({ nodeType: 3, textContent: String(t) }),
+  querySelector: () => null, querySelectorAll: () => [], addEventListener() {},
+};
+global.window = global;
+global.location = { protocol: 'http:', port: '4820', hostname: '127.0.0.1', href: 'http://127.0.0.1:4820/daw/' };
+global.innerWidth = 1280;
+global.localStorage = { _d: {}, getItem(k) { return this._d[k] ?? null; }, setItem(k, v) { this._d[k] = String(v); } };
+global.matchMedia = () => ({ matches: false });
+global.requestAnimationFrame = () => 1;
+global.cancelAnimationFrame = () => {};
+global.performance = { now: () => Date.now() };
+function load(name) {
+  vm.runInThisContext(fs.readFileSync(path.join(JS_DIR, name), 'utf8'), { filename: name });
+}
+load('util.js');
+load('timemap.js');
+load('mock.js');
+load('mcp.js');
+load('store.js');
+load('regions.js');
+load('time_ops.js');
+
+const toasts = [];
+HX.toast = (msg) => toasts.push(msg);
+HX.modalOpen = () => false;
+HX.arrange = { dirty: false };
+HX.pos = () => 0;
+
+function makeLiveEngine(initRegs) {
+  const spb = 24000;
+  let seq = 100;
+  let regs = initRegs.map((r) => Object.assign({ sourceOffset: 0, muted: false }, r));
+  let undoStack = [];
+  let redoStack = [];
+  const snapRegs = () => regs.map((r) => Object.assign({}, r));
+  const pushStep = (name) => { undoStack.push({ n: name, s: snapRegs() }); redoStack = []; };
+
+  HX.mcp.connected = true;
+  HX.mcp.tools = [
+    'region_remove', 'region_split', 'region_move_to_sample',
+    'region_copy_to_sample', 'region_resize_samples', 'region_mute',
+    'region_get_info', 'track_get_regions', 'session_undo', 'session_redo',
+  ];
+  HX.mcp.has = (t) => HX.mcp.tools.includes(t);
+  HX.mcp.trackRegions = async (tid) => ({
+    regions: regs.filter((r) => r.trackId === tid).map((r) => Object.assign({}, r)),
+  });
+  HX.mcp.call = async (tool, args) => {
+    if (tool === 'region_get_info') {
+      const r = regs.find((x) => x.regionId === (args.regionId || args.region_id));
+      return r ? { gainDb: 0, fadeInSamples: 64, fadeOutSamples: 64, muted: !!r.muted } : { gainDb: 0 };
+    }
+    if (tool === 'region_get_peaks') return { peaks: [0, 0] };
+    if (tool === 'region_remove') {
+      const id = args.region_id || args.regionId;
+      const i = regs.findIndex((x) => x.regionId === id);
+      if (i < 0) throw new Error('region not found: ' + id);
+      pushStep('remove region');
+      regs.splice(i, 1);
+      return { undoStep: 'remove region' };
+    }
+    if (tool === 'region_copy_to_sample') {
+      const srcId = args.regionId || args.region_id;
+      const s = regs.find((x) => x.regionId === srcId);
+      if (!s) throw new Error('region not found: ' + srcId);
+      pushStep('copy region');
+      const newId = 'r_' + (++seq);
+      regs.push(Object.assign({}, s, {
+        regionId: newId,
+        trackId: args.trackId || s.trackId,
+        startSample: args.sample,
+      }));
+      return { regionId: newId, undoStep: 'copy region' };
+    }
+    if (tool === 'region_move_to_sample') {
+      const id = args.regionId || args.region_id;
+      const r = regs.find((x) => x.regionId === id);
+      if (!r) throw new Error('region not found: ' + id);
+      pushStep('move region');
+      r.startSample = args.sample;
+      return { regionId: r.regionId, undoStep: 'move region' };
+    }
+    if (tool === 'region_resize_samples') {
+      const id = args.regionId || args.region_id;
+      const r = regs.find((x) => x.regionId === id);
+      if (!r) throw new Error('region not found: ' + id);
+      const newLen = args.endSample - args.startSample;
+      if (newLen <= 0 || args.startSample < r.startSample || args.endSample > r.startSample + r.lengthSamples) {
+        throw new Error('resize out of bounds: ' + id);
+      }
+      pushStep('resize region');
+      const deltaStart = args.startSample - r.startSample;
+      r.sourceOffset += deltaStart;
+      r.startSample = args.startSample;
+      r.lengthSamples = newLen;
+      return { regionId: r.regionId, undoStep: 'resize region' };
+    }
+    if (tool === 'region_split') {
+      const id = args.regionId || args.region_id;
+      const r = regs.find((x) => x.regionId === id);
+      if (!r) throw new Error('region not found: ' + id);
+      const at = args.sample;
+      if (at <= r.startSample || at >= r.startSample + r.lengthSamples) throw new Error('split outside region');
+      pushStep('split region');
+      const origEnd = r.startSample + r.lengthSamples;
+      const leftLen = at - r.startSample;
+      const rightId = 'r_' + (++seq);
+      const right = Object.assign({}, r, {
+        regionId: rightId,
+        startSample: at,
+        lengthSamples: origEnd - at,
+        sourceOffset: r.sourceOffset + leftLen,
+      });
+      r.lengthSamples = leftLen;
+      regs.push(right);
+      return { leftRegionId: r.regionId, rightRegionId: rightId, undoStep: 'split region' };
+    }
+    if (tool === 'region_mute') {
+      const id = args.region_id || args.regionId;
+      const r = regs.find((x) => x.regionId === id);
+      if (!r) throw new Error('region not found: ' + id);
+      const label = args.muted ? 'mute region' : 'unmute region';
+      pushStep(label);
+      r.muted = !!args.muted;
+      return { muted: r.muted, undoStep: label };
+    }
+    if (tool === 'session_undo') {
+      if (!undoStack.length) return { undoDepthBefore: 0, undoDepthAfter: 0 };
+      const before = undoStack.length;
+      const x = undoStack.pop();
+      redoStack.push({ n: x.n, s: snapRegs() });
+      regs = x.s;
+      return { undoDepthBefore: before, undoDepthAfter: undoStack.length, nextRedo: x.n };
+    }
+    if (tool === 'session_redo') {
+      if (!redoStack.length) return { redoDepthBefore: 0, redoDepthAfter: 0 };
+      const before = redoStack.length;
+      const x = redoStack.pop();
+      undoStack.push({ n: x.n, s: snapRegs() });
+      regs = x.s;
+      return { redoDepthBefore: before, redoDepthAfter: redoStack.length, nextUndo: x.n };
+    }
+    return {};
+  };
+  return {
+    spb,
+    getRegs: () => regs.slice().sort((a, b) => a.startSample - b.startSample).map((r) => ({
+      id: r.regionId,
+      start: r.startSample / spb,
+      len: r.lengthSamples / spb,
+      srcOff: r.sourceOffset / spb,
+      muted: !!r.muted,
+      source: r.sourceName,
+    })),
+    uiClips: (tid) => HX.track(tid).clips.slice().sort((a, b) => a.start - b.start).map((c) => ({
+      id: c.id, start: c.start, len: c.len, muted: !!c.muted,
+    })),
+  };
+}
+
+(async () => {
+__BODY__
+})().catch((e) => { console.error(e && e.stack ? e.stack : String(e)); process.exit(1); });
+"""
+
+
+def _exec_live(body: str) -> dict:
+    script = _LIVE_HARNESS.replace("__JS_DIR__", json.dumps(str(JS_DIR))).replace("__BODY__", body)
+    return _run_node(script)
+
+
+class TestDawTimeOpsLiveEngine(unittest.TestCase):
+    def test_r_b3_3_live_cut_then_paste_and_double_undo_redo_full_clips(self):
+        res = _exec_live(r"""
+const spb = 24000;
+const eng = makeLiveEngine([
+  { regionId: 'r1', trackId: 't1', name: 'Beat', type: 'audio', sourceName: 'beat.wav', startSample: 4 * spb, lengthSamples: 4 * spb, sourceOffset: 0 },
+  { regionId: 'r2', trackId: 't1', name: 'Fill', type: 'audio', sourceName: 'fill.wav', startSample: 12 * spb, lengthSamples: 4 * spb, sourceOffset: 0 },
+]);
+HX.S.session = {
+  name: 'LiveDemo', tempo: 120, sampleRate: 48000, lengthBeats: 32,
+  tracks: [{
+    id: 't1', name: 'Drums', kind: 'audio', real: true,
+    clips: [
+      { id: 'r1', name: 'Beat', kind: 'audio', real: true, source: 'beat.wav', start: 4, len: 4, pos: 4 * spb, lenS: 4 * spb },
+      { id: 'r2', name: 'Fill', kind: 'audio', real: true, source: 'fill.wav', start: 12, len: 4, pos: 12 * spb, lenS: 4 * spb },
+    ],
+  }],
+  returns: [], master: { id: 'm', isMaster: true, clips: [] },
+};
+const orig = eng.getRegs();
+HX.timeOps.cutTime({ start: 4, end: 8 });
+await new Promise((r) => setTimeout(r, 40));
+const uiAfterCut = eng.uiClips('t1');
+const lenBeatsAfterCut = HX.S.session.lengthBeats;
+
+HX.timeOps.pasteTime(12);
+await new Promise((r) => setTimeout(r, 40));
+const opToasts = toasts.slice();
+const afterPasteRegs = eng.getRegs();
+const afterPasteUi = eng.uiClips('t1');
+
+await HX.undo(); // Undo Paste Time
+const afterUndoPasteRegs = eng.getRegs();
+const afterUndoPasteUi = eng.uiClips('t1');
+
+await HX.undo(); // Undo Cut Time
+const afterUndoCutRegs = eng.getRegs();
+const afterUndoCutUi = eng.uiClips('t1');
+
+await HX.redo(); // Redo Cut Time
+const afterRedoCutUi = eng.uiClips('t1');
+
+await HX.redo(); // Redo Paste Time
+const afterRedoPasteRegs = eng.getRegs();
+const afterRedoPasteUi = eng.uiClips('t1');
+const badToasts = toasts.filter((m) => !/^(Undo|Redo): /.test(m));
+
+console.log(JSON.stringify({
+  orig, opToasts, badToasts, uiAfterCut, lenBeatsAfterCut,
+  afterPasteRegs, afterPasteUi,
+  afterUndoPasteRegs, afterUndoPasteUi,
+  afterUndoCutRegs, afterUndoCutUi,
+  afterRedoCutUi,
+  afterRedoPasteRegs, afterRedoPasteUi,
+}));
+""")
+        self.assertEqual(res["opToasts"], [])
+        self.assertEqual(res["badToasts"], [])
+        self.assertEqual(res["lenBeatsAfterCut"], 32)
+        self.assertEqual(len(res["uiAfterCut"]), 1)
+        self.assertEqual(res["uiAfterCut"][0]["start"], 8)
+        self.assertEqual(len(res["afterPasteRegs"]), 2)
+        self.assertEqual(
+            [(r["start"], r["len"], r["srcOff"], r["muted"], r["source"]) for r in res["afterPasteRegs"]],
+            [(8, 4, 0, False, "fill.wav"), (12, 4, 0, False, "beat.wav")],
+        )
+        self.assertEqual(len(res["afterPasteUi"]), 2)
+        self.assertEqual(len(res["afterUndoPasteUi"]), 1)
+        self.assertEqual(res["afterUndoPasteUi"][0]["start"], 8)
+        self.assertEqual(res["afterUndoCutRegs"], res["orig"])
+        self.assertEqual([(c["id"], c["start"], c["len"]) for c in res["afterUndoCutUi"]], [("r1", 4, 4), ("r2", 12, 4)])
+        self.assertEqual(len(res["afterRedoCutUi"]), 1)
+        self.assertEqual(
+            [(r["start"], r["len"], r["srcOff"], r["muted"], r["source"]) for r in res["afterRedoPasteRegs"]],
+            [(8, 4, 0, False, "fill.wav"), (12, 4, 0, False, "beat.wav")],
+        )
+        self.assertEqual(len(res["afterRedoPasteUi"]), 2)
+
+    def test_r_b3_3_live_cut_then_paste_spanning_clip_and_double_paste(self):
+        res = _exec_live(r"""
+const spb = 24000;
+const eng = makeLiveEngine([
+  { regionId: 'r_span', trackId: 't1', name: 'LongLoop', type: 'audio', sourceName: 'long.wav', startSample: 0, lengthSamples: 12 * spb, sourceOffset: 0 },
+]);
+HX.S.session = {
+  name: 'SpanDemo', tempo: 120, sampleRate: 48000, lengthBeats: 32,
+  tracks: [{
+    id: 't1', name: 'Vox', kind: 'audio', real: true,
+    clips: [
+      { id: 'r_span', name: 'LongLoop', kind: 'audio', real: true, source: 'long.wav', start: 0, len: 12, pos: 0, lenS: 12 * spb },
+    ],
+  }],
+  returns: [], master: { id: 'm', isMaster: true, clips: [] },
+};
+const orig = eng.getRegs();
+HX.timeOps.cutTime({ start: 4, end: 8 });
+await new Promise((r) => setTimeout(r, 40));
+const uiAfterCut = eng.uiClips('t1');
+
+// First Paste Time at beat 4 restores the middle [4, 8] slice (srcOff=4, len=4)
+HX.timeOps.pasteTime(4);
+await new Promise((r) => setTimeout(r, 40));
+const afterFirstPaste = eng.getRegs();
+const afterFirstPasteUi = eng.uiClips('t1');
+
+// Second Paste Time from same cut clipboard at beat 16
+HX.timeOps.pasteTime(16);
+await new Promise((r) => setTimeout(r, 40));
+const opToasts = toasts.slice();
+const afterSecondPaste = eng.getRegs();
+
+// Undo all 3 steps back to the exact original single 12-beat region
+await HX.undo();
+await HX.undo();
+await HX.undo();
+const badToasts = toasts.filter((m) => !/^(Undo|Redo): /.test(m));
+const afterUndoAllRegs = eng.getRegs();
+const afterUndoAllUi = eng.uiClips('t1');
+
+console.log(JSON.stringify({
+  orig, opToasts, badToasts, uiAfterCut, afterFirstPaste, afterFirstPasteUi, afterSecondPaste, afterUndoAllRegs, afterUndoAllUi,
+}));
+""")
+        self.assertEqual(res["opToasts"], [])
+        self.assertEqual(res["badToasts"], [])
+        self.assertEqual([(c["start"], c["len"]) for c in res["uiAfterCut"]], [(0, 4), (4, 4)])
+        self.assertEqual(
+            [(r["start"], r["len"], r["srcOff"], r["muted"]) for r in res["afterFirstPaste"]],
+            [(0, 4, 0, False), (4, 4, 4, False), (8, 4, 8, False)],
+        )
+        self.assertEqual(len(res["afterFirstPasteUi"]), 3)
+        self.assertEqual(
+            [(r["start"], r["len"], r["srcOff"], r["muted"]) for r in res["afterSecondPaste"]],
+            [(0, 4, 0, False), (4, 4, 4, False), (8, 4, 8, False), (16, 4, 4, False)],
+        )
+        self.assertEqual(res["afterUndoAllRegs"], res["orig"])
+        self.assertEqual([(c["start"], c["len"]) for c in res["afterUndoAllUi"]], [(0, 12)])
+
+
 if __name__ == "__main__":
     unittest.main()
