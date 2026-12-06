@@ -659,6 +659,85 @@ console.log(JSON.stringify({ importLabel, winBouncePath: bWin.path, uncBouncePat
         gs_js = (JS / "gen_sidebar.js").read_text(encoding="utf-8")
         self.assertIn(".replace(/[\\\\/][^\\\\/]+\\.ardour$/i, '')", gs_js)
 
+    def test_r_b3_5_loop_redo_and_unloop_undo_reabsorb_engine_copies(self):
+        out = run_node(self, node_harness(r"""
+const spb = 24000;
+let seq = 1;
+let regs = [{ regionId: 'r1', name: 'Beat', type: 'audio', sourceName: 'beat.wav', startSample: 0, lengthSamples: 4 * spb }];
+let undo = [], redo = [];
+const cloneRegs = () => regs.map((r) => Object.assign({}, r));
+HX.S.session = {
+  name: 'Demo', tempo: 120, sampleRate: 48000, lengthBeats: 32,
+  tracks: [{ id: 't1', name: 'A', kind: 'audio', real: true, clips: [{ id: 'r1', name: 'Beat', kind: 'audio', source: 'beat.wav', real: true, start: 0, len: 4, pos: 0, lenS: 4 * spb }], devices: [], sends: [] }],
+  returns: [], master: { id: 'm', isMaster: true, devices: [], sends: [] }, locators: [], sections: [], loop: { on: false, start: 0, end: 4 },
+};
+HX.mcp.connected = true;
+HX.mcp.tools = ['region_copy_to_sample', 'region_remove', 'region_get_info', 'track_get_regions', 'session_undo', 'session_redo'];
+HX.mcp.has = (t) => HX.mcp.tools.includes(t);
+HX.mcp.trackRegions = async () => ({ regions: cloneRegs() });
+HX.mcp.call = async (tool, args) => {
+  if (tool === 'region_get_info') return { gainDb: 0, fadeInSamples: 64, fadeOutSamples: 64 };
+  if (tool === 'region_copy_to_sample') {
+    undo.push({ n: 'copy region', s: cloneRegs() }); redo = [];
+    const newId = 'r' + (++seq);
+    regs.push({ regionId: newId, name: 'Beat.' + (seq - 1), type: 'audio', sourceName: 'beat.wav', startSample: args.sample, lengthSamples: 4 * spb });
+    return { regionId: newId, undoStep: 'copy region' };
+  }
+  if (tool === 'region_remove') {
+    undo.push({ n: 'remove region', s: cloneRegs() }); redo = [];
+    regs = regs.filter((r) => r.regionId !== (args.region_id || args.regionId));
+    return { undoStep: 'remove region' };
+  }
+  if (tool === 'session_undo') {
+    const x = undo.pop(); redo.push({ n: x.n, s: cloneRegs() }); regs = x.s;
+    return { undoDepthBefore: undo.length + 1, undoDepthAfter: undo.length, nextRedo: x.n };
+  }
+  if (tool === 'session_redo') {
+    const x = redo.pop(); undo.push({ n: x.n, s: cloneRegs() }); regs = x.s;
+    return { redoDepthBefore: redo.length + 1, redoDepthAfter: redo.length, nextUndo: x.n };
+  }
+  return {};
+};
+const t = HX.S.session.tracks[0];
+const snap = () => t.clips.map((c) => ({ id: c.id, len: c.len, loop: !!c.loop, repeats: c.loopRepeats || 1 }));
+
+HX.setClipLoop('r1', true, 2);
+await new Promise((r) => setTimeout(r, 40));
+const afterLoop = snap();
+
+await HX.undo();
+const afterUndoLoop = snap();
+
+await HX.redo();
+const afterRedoLoop = snap();
+
+await HX.undo();
+const afterUndoLoop2 = snap();
+
+await HX.redo();
+HX.setClipLoop('r1', false);
+await new Promise((r) => setTimeout(r, 40));
+const afterUnloop = snap();
+
+await HX.undo();
+const afterUndoUnloop = snap();
+
+await HX.redo();
+const afterRedoUnloop = snap();
+
+console.log(JSON.stringify({
+  afterLoop, afterUndoLoop, afterRedoLoop, afterUndoLoop2,
+  afterUnloop, afterUndoUnloop, afterRedoUnloop,
+}));
+""", "util.js", "timemap.js", "store.js", "regions.js"))
+        self.assertEqual(out["afterLoop"], [{"id": "r1", "len": 8, "loop": True, "repeats": 2}])
+        self.assertEqual(out["afterUndoLoop"], [{"id": "r1", "len": 4, "loop": False, "repeats": 1}])
+        self.assertEqual(out["afterRedoLoop"], [{"id": "r1", "len": 8, "loop": True, "repeats": 2}])
+        self.assertEqual(out["afterUndoLoop2"], [{"id": "r1", "len": 4, "loop": False, "repeats": 1}])
+        self.assertEqual(out["afterUnloop"], [{"id": "r1", "len": 4, "loop": False, "repeats": 1}])
+        self.assertEqual(out["afterUndoUnloop"], [{"id": "r1", "len": 8, "loop": True, "repeats": 2}])
+        self.assertEqual(out["afterRedoUnloop"], [{"id": "r1", "len": 4, "loop": False, "repeats": 1}])
+
 
 if __name__ == "__main__":
     unittest.main()

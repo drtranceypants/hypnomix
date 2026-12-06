@@ -1292,6 +1292,7 @@
         let last = null;
         op.engineSteps = [];
         const copyList = await loopCopyIds(op, prev);
+        prev._copyIds = copyList.slice();
         for (const id of copyList) last = await stepCall(op, 'region_remove', { region_id: id });
         loopMemo.delete(op.key);
         if (c0) delete c0._loopCopyIds;
@@ -1360,6 +1361,38 @@
         copyIds: madeIds.slice(),
       });
       return last;
+    },
+    done(op, v) {
+      const c = findC(op.key);
+      if (v && v.loop && (v.repeats || 1) > 1) {
+        const baseLen = v.baseLen || (c && (c.loopBaseLen || c.len)) || 4;
+        const repeats = Math.max(2, Math.round(v.repeats || 2));
+        const copyIds = Array.isArray(v._copyIds) ? v._copyIds.slice() : [];
+        loopMemo.set(op.key, {
+          trackId: op.trackId,
+          baseLen,
+          baseLenS: b2s(baseLen),
+          repeats,
+          source: (c && c.source) || '',
+          copyIds,
+        });
+        if (c) {
+          c.loop = true;
+          c.loopBaseLen = baseLen;
+          c.loopRepeats = repeats;
+          c.len = v.len != null ? v.len : baseLen * repeats;
+          if (copyIds.length) c._loopCopyIds = copyIds.slice();
+        }
+      } else {
+        loopMemo.delete(op.key);
+        if (c) {
+          c.loop = false;
+          c.loopRepeats = 1;
+          delete c._loopCopyIds;
+          if (v && v.len != null) c.len = v.len;
+        }
+      }
+      if (HX.arrange) HX.arrange.dirty = true;
     },
     tracks: (op) => [op.trackId],
   };
