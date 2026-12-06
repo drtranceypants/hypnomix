@@ -67,8 +67,12 @@
     return ek ? 'hx_sv_bta_v1:' + ek : '';
   }
   function pruneStaleStorageKeys() {
-    const ek = engineInstanceKey();
-    if (!ek || prunedStorageKey === ek) return;
+    /* Only prune once connected with real engine identity (never during unconnected/demo boot before enginePid is known) */
+    if (!C.available() || HX.enginePid == null || String(HX.enginePid) === '0') return;
+    const sp = HX.engineSessionPath || (S.session && S.session.path) || '';
+    if (!sp) return;
+    const ek = sp + ':' + String(HX.enginePid);
+    if (prunedStorageKey === ek) return;
     prunedStorageKey = ek;
     try {
       if (typeof localStorage === 'undefined' || !localStorage || typeof localStorage.length !== 'number' || typeof localStorage.key !== 'function') return;

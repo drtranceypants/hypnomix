@@ -2829,11 +2829,34 @@ const stoppedRewound = {
   d.HX.cues.apply(stoppedAfter);
   await new Promise((r) => setTimeout(r, 20));
 
+  /* Case E: Unconnected Demo boot (loadMock emits 'session' with enginePid=undefined) MUST NOT prune live persisted records! */
+  const e = makeEnv({
+    [KEY]: makePayload(NOW - 1000),
+    'hx_sv_bta_v1:/tmp/TtlSong:7070': '["t2"]',
+    'hx_sv_arrrec_v1:/tmp/OtherSong:9999': makePayload(NOW - 1000),
+  }, NOW);
+  e.HX.mcp.connected = false;
+  e.HX.enginePid = undefined;
+  e.HX.engineSessionPath = undefined;
+  e.HX.S.session = { name: 'Demo', tempo: 120, meter: [4, 4], sig: [4, 4], sampleRate: 48000, lengthBeats: 64, loop: { on: false, start: 0, end: 16 }, tracks: [], returns: [], master: { id: 'M', isMaster: true } };
+  e.HX.emit('session');
+  const eKeySurvivedDemoBoot = e.store.has(KEY);
+  /* Once connected with real enginePid & sessionPath, active key survives and stale other-pid key is pruned */
+  e.HX.mcp.connected = true;
+  e.HX.enginePid = 7070;
+  e.HX.engineSessionPath = '/tmp/TtlSong';
+  e.HX.S.session.path = '/tmp/TtlSong';
+  e.HX.cues.apply(stoppedAfter);
+  await new Promise((r) => setTimeout(r, 20));
+
   console.log(JSON.stringify({
     aCaps: a.captures, aKeyLeft: a.store.has(KEY), aLogs: a.logs,
     bCaps: b.captures, bKeyLeft: b.store.has(KEY), bLogs: b.logs,
     cCaps: c.captures,
     dKeys: Array.from(d.store.keys()).sort(),
+    eKeySurvivedDemoBoot,
+    eCaps: e.captures,
+    eKeys: Array.from(e.store.keys()).sort(),
   }));
 })();
 """ % json.dumps(str(ROOT))
@@ -2855,6 +2878,10 @@ const stoppedRewound = {
         self.assertNotIn("hx_sv_bta_v1:/tmp/TtlSong:9999", r["dKeys"])
         self.assertIn("hx_sv_bta_v1:/tmp/TtlSong:7070", r["dKeys"])
         self.assertIn("hx_user_pref", r["dKeys"])
+        # Case E: Unconnected Demo boot does not prune active key; real connect resumes & prunes stale key
+        self.assertTrue(r["eKeySurvivedDemoBoot"])
+        self.assertEqual(r["eCaps"], [{"track_id": "t2", "slot": 0, "at_sample": 1920000}])
+        self.assertNotIn("hx_sv_arrrec_v1:/tmp/OtherSong:9999", r["eKeys"])
 
     def test_simultaneous_leader_claims_on_broadcast_channel_never_leave_zero_leaders(self):
         script = r"""
