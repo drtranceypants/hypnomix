@@ -3,9 +3,19 @@
 All notable changes to HypnoMix are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the version numbers follow [Semantic Versioning](https://semver.org/).
 
-## [1.1.0] - 2026-12-05
+## [1.1.0] - 2026-12-06
 
 HypnoMix Studio gets engine 0.5.0: new record formats, MIDI controller lanes, live warping, Simpler and Sampler, and stems as FLAC or MP3. Auto Scenes, the Workshop and a DJ tab in the Session view are new. A QA pass fixed 49 bugs.
+
+The Session view now works like Live's: clicks during playback launch on the quantise boundary, every playing track lights up, a track keeps its Arrangement until you launch one of its clips, and Arrangement Record captures a Session performance. An overnight break-it pass hardened the app and engine against freezes and crashes.
+
+### Session view and reliability
+
+- Launching, stopping and scenes follow Live's timing during playback, with every playing track, group and scene shown as playing.
+- Back to Arrangement and Arrangement Record behave as in Live, including per-track handover and record across loops.
+- Stopping takes about 50 ms. Undo, edits and transport stay responsive and recover by themselves when the engine is slow.
+- Edits from two open tabs no longer overwrite each other.
+- The engine no longer crashes on quit after reopening a session, or when recording starts.
 
 ### Added
 
