@@ -35,77 +35,10 @@
   let cueEditQueue = Promise.resolve();
   let gridEditGen = 0;
   let gridEditInFlight = 0;
-  function synthesizeLocalCueList(rawRes) {
-    const c = HX.cues;
-    const trks = (c && c.tracks) || {};
-    const outTracks = [];
-    const rawMap = {};
-    if (rawRes && Array.isArray(rawRes.tracks)) {
-      for (let i = 0; i < rawRes.tracks.length; i++) {
-        const rt = rawRes.tracks[i];
-        if (rt && rt.trackId != null) rawMap[String(rt.trackId)] = rt;
-      }
-    }
-    for (const tid in trks) {
-      const tr = trks[tid];
-      if (!tr) continue;
-      const rt = rawMap[String(tid)];
-      const slotList = [];
-      const sls = tr.slots || {};
-      for (const rk in sls) {
-        const s = sls[rk];
-        if (s && !s.empty) slotList.push(Object.assign({}, s, { slot: +rk }));
-      }
-      outTracks.push({
-        trackId: tr.trackId != null ? tr.trackId : tid,
-        name: tr.name != null ? tr.name : (rt && rt.name) || '',
-        dataType: tr.dataType != null ? tr.dataType : (rt && rt.dataType) || 'audio',
-        playingSlot: typeof tr.playingSlot === 'number' ? tr.playingSlot : -1,
-        slots: slotList,
-      });
-    }
-    const synth = Object.assign({}, rawRes && typeof rawRes === 'object' ? rawRes : {}, {
-      rolling: rawRes && rawRes.rolling != null ? !!rawRes.rolling : !!(c && c.rolling),
-      sample: rawRes && typeof rawRes.sample === 'number' ? rawRes.sample : ((c && c.sample) || 0),
-      sampleRate: (rawRes && rawRes.sampleRate) || (c && c.sr) || (S.session && S.session.sampleRate) || 48000,
-      scenes: Math.max(8, (c && c.rows) || 8, (rawRes && rawRes.scenes) || 8),
-      tracks: outTracks,
-    });
-    try { Object.defineProperty(synth, '_hxStaleCueList', { value: true, enumerable: false }); } catch (_) {}
-    return synth;
-  }
-  function wrapCueListPollGuard() {
-    if (HX.mcp && typeof HX.mcp.call === 'function' && !HX.mcp.call._hxGridPollGuarded) {
-      const origCall = HX.mcp.call;
-      const guardedCall = async function (name, args, opts) {
-        if (name === 'cue_list' && !(opts && opts._allowDuringGridEdit)) {
-          const startGen = gridEditGen;
-          const res = await origCall.apply(this, arguments);
-          if (gridEditInFlight > 0 || startGen !== gridEditGen) {
-            return synthesizeLocalCueList(res);
-          }
-          return res;
-        }
-        return origCall.apply(this, arguments);
-      };
-      guardedCall._hxGridPollGuarded = true;
-      HX.mcp.call = guardedCall;
-    }
-    if (HX.cues && typeof HX.cues.apply === 'function' && !HX.cues.apply._hxGridPollGuarded) {
-      const origApply = HX.cues.apply;
-      const guardedApply = function (r) {
-        if (gridEditInFlight > 0 || (r && r._hxStaleCueList)) return;
-        return origApply.apply(this, arguments);
-      };
-      guardedApply._hxGridPollGuarded = true;
-      HX.cues.apply = guardedApply;
-    }
-  }
-  HX.bumpGridEditGen = () => { wrapCueListPollGuard(); return ++gridEditGen; };
+  HX.bumpGridEditGen = () => ++gridEditGen;
   HX.getGridEditGen = () => gridEditGen;
-  wrapCueListPollGuard();
+  HX.gridEditActive = () => ({ gen: gridEditGen, inFlight: gridEditInFlight });
   function enqueueCueEdit(fn) {
-    wrapCueListPollGuard();
     gridEditGen++;
     const run = async () => {
       gridEditInFlight++;
@@ -965,7 +898,7 @@
         } catch (setErr) {
           /* Verify via fresh cue_list whether destination actually accepted the clip before giving up */
           try {
-            const check = await HX.mcp.call('cue_list', {}, { quiet: true, _allowDuringGridEdit: true });
+            const check = await HX.mcp.call('cue_list', {}, { quiet: true });
             const cTr = check && Array.isArray(check.tracks) && check.tracks.find((x) => x && x.trackId === dstTid);
             const cSl = cTr && Array.isArray(cTr.slots) && cTr.slots.find((x) => x && x.slot === dstRow && !x.empty);
             if (cSl && (cSl.name === srcClone.name || cSl.regionId === srcClone.regionId)) dstWritten = true;
@@ -1878,7 +1811,7 @@
       let verifiedByEngine = false;
       if (HX.mcp && HX.mcp.has && HX.mcp.has('cue_list')) {
         try {
-          const fresh = await HX.mcp.call('cue_list', {}, { quiet: true, _allowDuringGridEdit: true });
+          const fresh = await HX.mcp.call('cue_list', {}, { quiet: true });
           if (fresh && Array.isArray(fresh.tracks)) {
             verifiedByEngine = true;
             for (let ti = 0; ti < fresh.tracks.length; ti++) {
@@ -2025,7 +1958,6 @@
   }
 
   HX.mountSession = function () {
-    wrapCueListPollGuard();
     wrapCueSetClipSourceTracker();
     loadGridState();
     root = HX.$('#viewSession');
