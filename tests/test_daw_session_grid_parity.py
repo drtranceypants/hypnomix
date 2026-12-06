@@ -1996,5 +1996,46 @@ class TestRound4MergedReviewFixes(unittest.TestCase):
         self.assertTrue(out["scenePlaying"], "Scene 0 must stay .playing during waiting_for_retrigger")
 
 
+    def test_m05_cues_tick_preserves_recording_class_on_recording_empty_slot(self):
+        """M-05: 150ms cues poll in clips.js must not wipe .recording off a recording empty slot."""
+        out = run_node(self, BASE_DOM + r"""
+(async () => {
+  let recActive = true;
+  HX.launch = { isSlotRecording: (tid, slot) => recActive && String(tid) === 't1' && Number(slot) === 1 };
+  HX.S.ui.view = 'session';
+  HX.S.session = {
+    name: 'RecEmpty', tempo: 120, sampleRate: 48000, returns: [],
+    master: { id: 'm', name: 'Master', color: '#888', faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    tracks: [
+      { id: 't1', name: 'Guitar', color: '#f59e0b', kind: 'audio', arm: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    ],
+  };
+  const cueTracks = { t1: { trackId: 't1', playingSlot: -1, slots: {} } };
+  HX.cues = {
+    available: () => true,
+    rows: 2,
+    rolling: true,
+    columns: () => HX.S.session.tracks,
+    tracks: cueTracks,
+    slot: (tid, n) => (cueTracks[tid] && cueTracks[tid].slots && cueTracks[tid].slots[n]) || null,
+    kick: () => {},
+  };
+  HX.mountSession();
+  const emptySlot = viewSession.querySelector('[data-key="t1:1"]');
+  /* Simulate launch_ui.js adding .recording at t=0ms, followed by clips.js cues poll at t=150ms */
+  emptySlot.classList.add('recording');
+  HX.emit('cues');
+  const duringRec = emptySlot.classList.contains('recording');
+  /* Once recording stops, cues poll must clear .recording cleanly */
+  recActive = false;
+  HX.emit('cues');
+  const afterStop = emptySlot.classList.contains('recording');
+  console.log(JSON.stringify({ duringRec, afterStop }));
+})();
+""")
+        self.assertTrue(out["duringRec"], "cues tick must preserve .recording on an actively recording empty slot")
+        self.assertFalse(out["afterStop"], "cues tick must clear .recording once recording stops")
+
+
 if __name__ == "__main__":
     unittest.main()

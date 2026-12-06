@@ -4279,7 +4279,8 @@
       const playing = !!(s && !s.empty && isSlotPlayingState(s.state));
       const queued = !!(s && !s.empty && isSlotQueuedState(s));
       const stopping = !!(s && !s.empty && (s.state === 'waiting_to_stop' || s.state === 'waiting_to_switch'));
-      const recording = !!(s && !s.empty && isSlotRecordingState(s));
+      const recording = !hasErr && (!!(s && !s.empty && isSlotRecordingState(s))
+        || !!(HX.launch && typeof HX.launch.isSlotRecording === 'function' && HX.launch.isSlotRecording(m.tid, m.row)));
       m.el.classList.toggle('playing', playing);
       m.el.classList.toggle('queued', queued);
       m.el.classList.toggle('stopping', stopping);
