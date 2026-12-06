@@ -466,7 +466,7 @@
   let due = 0;
   function schedule(ms) {
     const view = S.ui.view === 'session';
-    const keepPolling = view || rawEngineActive || hasPendingBtaStop() || C.hasActive() || C.hasPending() || C.hasPersistedArrRec() || Object.keys(rec.active).length > 0 || Object.keys(rec.queued).length > 0;
+    const keepPolling = view || C.hasActive() || C.hasPending() || rawEngineActive || hasPendingBtaStop() || C.hasPersistedArrRec() || Object.keys(rec.active).length > 0 || Object.keys(rec.queued).length > 0;
     if (ms == null && !keepPolling) { if (timer) clearTimeout(timer); timer = 0; return; }   /* another view with no active clips: no polling */
     const wait = ms != null ? ms : !C.available() ? 2000 : busy() ? 150 : 600, at = performance.now() + wait;
     if (timer && due <= at) return;
