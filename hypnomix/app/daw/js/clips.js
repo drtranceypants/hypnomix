@@ -41,9 +41,17 @@
   let gridEditGen = 0;
   let gridEditInFlight = 0;
   let nextCueEditId = 0;
-  HX.bumpGridEditGen = () => ++gridEditGen;
+  const metaFieldGen = { sceneNames: 0, sceneBeats: 0, launchMaps: 0 };
+  HX.bumpGridEditGen = () => { metaFieldGen.launchMaps++; return ++gridEditGen; };
   HX.getGridEditGen = () => gridEditGen;
   HX.gridEditActive = () => ({ gen: gridEditGen, inFlight: gridEditInFlight });
+  HX.gridEditIdle = async () => {
+    while (true) {
+      const q = cueEditQueue;
+      await q.catch(() => {});
+      if (q === cueEditQueue && gridEditInFlight === 0) break;
+    }
+  };
   function makeEditTimedOutError() {
     const e = new Error('Cue edit timed out');
     e._hxEditTimedOut = true;
@@ -70,7 +78,7 @@
     }
     return out;
   }
-  function applyAuthoritativeEngineResync(res, prevSlotsByKey, preEditMeta) {
+  function applyAuthoritativeEngineResync(res, prevSlotsByKey, preEditMeta, resyncMetaGen) {
     if (!res || typeof res !== 'object') return;
     if (HX.cues && typeof HX.cues.apply === 'function') {
       HX.cues.apply(res);
@@ -104,14 +112,16 @@
         }
       }
     }
-    if (res.sceneNames && typeof res.sceneNames === 'object') {
+    const refNamesGen = preEditMeta && preEditMeta.gen ? preEditMeta.gen.sceneNames : (resyncMetaGen ? resyncMetaGen.sceneNames : null);
+    const namesUnchanged = refNamesGen == null || metaFieldGen.sceneNames === refNamesGen;
+    if (res.sceneNames && typeof res.sceneNames === 'object' && namesUnchanged) {
       Object.keys(sceneNames).forEach((k) => { delete sceneNames[k]; });
       Object.keys(res.sceneNames).forEach((k) => { if (res.sceneNames[k]) sceneNames[k] = String(res.sceneNames[k]); });
-    } else if (preEditMeta && preEditMeta.sceneNames) {
+    } else if (preEditMeta && preEditMeta.touched && preEditMeta.touched.sceneNames && namesUnchanged && JSON.stringify(sceneNames) === preEditMeta.afterEdit.sceneNames) {
       Object.keys(sceneNames).forEach((k) => { delete sceneNames[k]; });
-      Object.keys(preEditMeta.sceneNames).forEach((k) => { sceneNames[k] = preEditMeta.sceneNames[k]; });
+      Object.keys(preEditMeta.sceneNames || {}).forEach((k) => { sceneNames[k] = preEditMeta.sceneNames[k]; });
     }
-    if (preEditMeta && preEditMeta.sceneBeats !== undefined) {
+    if (preEditMeta && preEditMeta.touched && preEditMeta.touched.sceneBeats && metaFieldGen.sceneBeats === preEditMeta.gen.sceneBeats && JSON.stringify(S.sceneBeats || null) === preEditMeta.afterEdit.sceneBeats) {
       if (preEditMeta.sceneBeats) S.sceneBeats = Object.assign({}, preEditMeta.sceneBeats);
       else delete S.sceneBeats;
     }
@@ -128,6 +138,9 @@
     }
     try { syncCueSourcesFromEngine(); } catch (_) {}
     if (HX.launch && typeof HX.launch._captureLaunchMaps === 'function' && typeof HX.launch._restoreLaunchMaps === 'function') {
+      if (preEditMeta && preEditMeta.touched && preEditMeta.touched.launchMaps && preEditMeta.launchMaps && metaFieldGen.launchMaps === preEditMeta.gen.launchMaps) {
+        HX.launch._restoreLaunchMaps(preEditMeta.launchMaps);
+      }
       const maps = HX.launch._captureLaunchMaps();
       const qMap = maps.quant || (maps.quant = {});
       const mObj = maps.mode || (maps.mode = { modes: {}, legato: {} });
@@ -178,7 +191,7 @@
     const p = HX.mcp.call('cue_list', {}, { quiet: true }).then((res) => {
       if (res && gridEditInFlight === 0 && (o.authoritative || syncGen === gridEditGen)) {
         if (o.authoritative) {
-          applyAuthoritativeEngineResync(res, o.prevSlotsByKey, o.preEditMeta);
+          applyAuthoritativeEngineResync(res, o.prevSlotsByKey, syncGen === gridEditGen ? o.preEditMeta : null, o.resyncMetaGen || null);
         } else {
           if (HX.cues && typeof HX.cues.apply === 'function') HX.cues.apply(res);
           if (typeof render === 'function' && root) render();
@@ -195,14 +208,14 @@
     const capP = new Promise((r) => { capTimer = setTimeout(() => r(null), waitCap); });
     return Promise.race([p, capP]).finally(() => { if (capTimer) { clearTimeout(capTimer); capTimer = null; } });
   }
-  function scheduleAbandonResync(workP, preEditMeta) {
+  function scheduleAbandonResync(workP, resyncMetaGen) {
     const maxMs = (typeof HX._abandonResyncMaxMs === 'number' && HX._abandonResyncMaxMs > 0)
       ? HX._abandonResyncMaxMs : ABANDON_RESYNC_MAX_MS;
     let fallbackTimer = null;
     const triggerResync = () => {
       const runNow = () => {
         if (gridEditInFlight > 0) return cueEditQueue.then(runNow, runNow);
-        return resyncGridFromCueList(2000, { authoritative: true, prevSlotsByKey: captureCurrentSlotsByKey(), preEditMeta });
+        return resyncGridFromCueList(2000, { authoritative: true, prevSlotsByKey: captureCurrentSlotsByKey(), preEditMeta: null, resyncMetaGen: resyncMetaGen || null });
       };
       return runNow();
     };
@@ -218,10 +231,101 @@
     workP.then(onLateSettle, onLateSettle);
   }
   let inGridEditLock = false;
-  async function refreshCueListBeforeLockedEdit(timeoutMs) {
-    if (!(HX.cues && typeof HX.cues.available === 'function' && HX.cues.available())) return false;
-    if (!(HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function') || (HX.mcp.has && !HX.mcp.has('cue_list'))) return false;
-    const beforeSlots = captureCurrentSlotsByKey();
+  let sawOtherTabGridLock = false;
+  const GRID_LOCK_KEY = 'hx.gridEditLock';
+  const GRID_LOCK_TTL_MS = 12000;
+  const TAB_LOCK_ID = 'hxtab-' + Math.random().toString(36).slice(2) + '-' + Date.now();
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('storage', (ev) => {
+      if (!ev || ev.key !== GRID_LOCK_KEY || !ev.newValue) return;
+      try {
+        const p = JSON.parse(ev.newValue);
+        if (p && p.owner && p.owner !== TAB_LOCK_ID) sawOtherTabGridLock = true;
+      } catch (_) {}
+    });
+  }
+  function readStorageLock() {
+    try {
+      if (typeof localStorage === 'undefined' || !localStorage || typeof localStorage.getItem !== 'function') return null;
+      const raw = localStorage.getItem(GRID_LOCK_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object' || !parsed.owner) return null;
+      if (typeof parsed.expiresAt === 'number' && parsed.expiresAt <= Date.now()) return null;
+      return parsed;
+    } catch (_) { return null; }
+  }
+  async function withLocalStorageGridLock(workFn) {
+    let hasRealStorage = false;
+    try {
+      hasRealStorage = typeof localStorage !== 'undefined' && !!localStorage
+        && typeof localStorage.getItem === 'function' && typeof localStorage.setItem === 'function';
+    } catch (_) { hasRealStorage = false; }
+    if (!hasRealStorage) return workFn(false);
+    const waitDeadline = Date.now() + GRID_LOCK_TTL_MS * 2;
+    let acquired = false;
+    let waited = false;
+    while (Date.now() < waitDeadline) {
+      const cur = readStorageLock();
+      if (!cur || cur.owner === TAB_LOCK_ID) {
+        const lease = JSON.stringify({ owner: TAB_LOCK_ID, expiresAt: Date.now() + GRID_LOCK_TTL_MS });
+        try { localStorage.setItem(GRID_LOCK_KEY, lease); } catch (_) { break; }
+        const verify = readStorageLock();
+        /* If localStorage is a no-op stub (returns null) or we own it, proceed */
+        if (!verify || verify.owner === TAB_LOCK_ID) { acquired = !!verify; break; }
+        waited = true;
+      } else {
+        waited = true;
+      }
+      await new Promise((resolve) => {
+        let done = false;
+        let tmr = null;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          if (tmr) { clearTimeout(tmr); tmr = null; }
+          if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+            window.removeEventListener('storage', onStorage);
+          }
+          resolve();
+        };
+        const onStorage = (ev) => { if (!ev || ev.key === GRID_LOCK_KEY) finish(); };
+        if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+          window.addEventListener('storage', onStorage);
+        }
+        tmr = setTimeout(finish, 20);
+      });
+    }
+    let renewTimer = null;
+    if (acquired && typeof setInterval === 'function') {
+      renewTimer = setInterval(() => {
+        const cur = readStorageLock();
+        if (cur && cur.owner === TAB_LOCK_ID) {
+          try { localStorage.setItem(GRID_LOCK_KEY, JSON.stringify({ owner: TAB_LOCK_ID, expiresAt: Date.now() + GRID_LOCK_TTL_MS })); } catch (_) {}
+        }
+      }, 4000);
+      if (renewTimer && typeof renewTimer.unref === 'function') renewTimer.unref();
+    }
+    const shouldApplyLocal = waited || sawOtherTabGridLock;
+    if (shouldApplyLocal) sawOtherTabGridLock = false;
+    try {
+      return await workFn(shouldApplyLocal);
+    } finally {
+      if (renewTimer) { clearInterval(renewTimer); renewTimer = null; }
+      if (acquired) {
+        const cur = readStorageLock();
+        if (cur && cur.owner === TAB_LOCK_ID) {
+          try {
+            if (typeof localStorage.removeItem === 'function') localStorage.removeItem(GRID_LOCK_KEY);
+            else localStorage.setItem(GRID_LOCK_KEY, '');
+          } catch (_) {}
+        }
+      }
+    }
+  }
+  async function readFreshEngineCueList(timeoutMs, applyToLocal) {
+    if (!(HX.cues && typeof HX.cues.available === 'function' && HX.cues.available())) return null;
+    if (!(HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function') || (HX.mcp.has && !HX.mcp.has('cue_list'))) return null;
     const cap = Math.max(50, Math.min(timeoutMs || CUE_EDIT_TIMEOUT_MS, 5000));
     let tmr = null;
     try {
@@ -229,29 +333,75 @@
         HX.mcp.call('cue_list', {}, { quiet: true }),
         new Promise((r) => { tmr = setTimeout(() => r(null), cap); }),
       ]);
-      if (res && typeof res === 'object' && HX.cues && typeof HX.cues.apply === 'function') {
-        HX.cues.apply(res);
-        try { syncCueSourcesFromEngine(); } catch (_) {}
-        const afterSlots = captureCurrentSlotsByKey();
-        return JSON.stringify(beforeSlots) !== JSON.stringify(afterSlots);
+      if (res && Array.isArray(res.tracks)) {
+        const engMap = {};
+        for (const rt of res.tracks) {
+          if (!rt || rt.trackId == null) continue;
+          const tid = String(rt.trackId);
+          for (const s of (rt.slots || [])) {
+            if (s && !s.empty && s.slot != null) engMap[tid + ':' + s.slot] = Object.assign({}, s);
+          }
+        }
+        if (applyToLocal && HX.cues && typeof HX.cues.apply === 'function') {
+          HX.cues.apply(res);
+          try { syncCueSourcesFromEngine(); } catch (_) {}
+        }
+        return engMap;
       }
     } catch (_) {
     } finally {
       if (tmr) { clearTimeout(tmr); tmr = null; }
     }
-    return false;
+    return null;
   }
-  function enqueueCueEdit(fn) {
+  function slotIdentitySnap(s) {
+    if (!s || s.empty) return null;
+    return { regionId: s.regionId || '', file: s.file || s.path || s.sourcePath || '', name: s.name || '' };
+  }
+  function slotIdentityMatches(reqSnap, engSlot) {
+    if (!reqSnap) return true;
+    if (!engSlot || engSlot.empty) return false;
+    if (reqSnap.regionId && engSlot.regionId && engSlot.regionId !== reqSnap.regionId) return false;
+    const ef = engSlot.file || engSlot.path || engSlot.sourcePath || '';
+    if (reqSnap.file && ef && ef !== reqSnap.file) return false;
+    if (reqSnap.name && engSlot.name && engSlot.name !== reqSnap.name) return false;
+    return true;
+  }
+  function authoritativeSlotForCheck(tok, tid, row) {
+    if (tok && tok.freshEngineSlots) return tok.freshEngineSlots[String(tid) + ':' + row] || null;
+    return C() && typeof C().slot === 'function' ? C().slot(tid, row) : null;
+  }
+  function enqueueCueEdit(fn, opts) {
+    const o = opts || {};
     gridEditGen++;
     const run = async () => {
       const timeoutMs = (typeof HX._cueEditTimeoutMs === 'number' && HX._cueEditTimeoutMs > 0)
         ? HX._cueEditTimeoutMs : CUE_EDIT_TIMEOUT_MS;
-      const executeBody = async (crossTabChanged) => {
-        const tok = { id: ++nextCueEditId, timedOut: false, abandoned: false, crossTabChanged: !!crossTabChanged, touch: null };
+      const executeBody = async (freshEngineSlots) => {
         const preEditMeta = {
           sceneNames: Object.assign({}, sceneNames),
           sceneBeats: S.sceneBeats ? Object.assign({}, S.sceneBeats) : null,
+          launchMaps: (HX.launch && typeof HX.launch._captureLaunchMaps === 'function') ? HX.launch._captureLaunchMaps() : null,
           slotsByKey: captureCurrentSlotsByKey(),
+          gen: {
+            sceneNames: metaFieldGen.sceneNames,
+            sceneBeats: metaFieldGen.sceneBeats,
+            launchMaps: metaFieldGen.launchMaps,
+          },
+          touched: { sceneNames: false, sceneBeats: false, launchMaps: false },
+          afterEdit: { sceneNames: null, sceneBeats: null },
+        };
+        const tok = {
+          id: ++nextCueEditId, timedOut: false, abandoned: false,
+          freshEngineSlots: freshEngineSlots || null, touch: null,
+          markMetaTouch: (field) => {
+            if (!preEditMeta.touched || !(field in preEditMeta.touched)) return;
+            metaFieldGen[field]++;
+            preEditMeta.touched[field] = true;
+            preEditMeta.gen[field] = metaFieldGen[field];
+            if (field === 'sceneNames') preEditMeta.afterEdit.sceneNames = JSON.stringify(sceneNames);
+            else if (field === 'sceneBeats') preEditMeta.afterEdit.sceneBeats = JSON.stringify(S.sceneBeats || null);
+          },
         };
         gridEditInFlight++;
         gridEditGen++;
@@ -282,7 +432,7 @@
             if (HX.launch && typeof HX.launch._setSceneOpBusy === 'function') HX.launch._setSceneOpBusy(false);
             if (HX.toast) HX.toast("Couldn't finish that edit — the engine didn't answer", 4000);
             await resyncGridFromCueList(Math.min(timeoutMs, 2000), { authoritative: true, prevSlotsByKey: preEditMeta.slotsByKey, preEditMeta });
-            if (workP) scheduleAbandonResync(workP, preEditMeta);
+            if (workP) scheduleAbandonResync(workP, { sceneNames: metaFieldGen.sceneNames });
             reject(makeEditTimedOutError());
           };
           resetTimer();
@@ -297,20 +447,20 @@
           release();
         }
       };
+      const runInsideLock = async (hasCrossTabLock) => {
+        inGridEditLock = true;
+        try {
+          const freshEngineSlots = o.skipPreRefresh ? null : await readFreshEngineCueList(timeoutMs, !!hasCrossTabLock);
+          return await executeBody(freshEngineSlots);
+        } finally {
+          inGridEditLock = false;
+        }
+      };
       const locks = (!inGridEditLock && typeof navigator !== 'undefined' && navigator && navigator.locks && typeof navigator.locks.request === 'function')
         ? navigator.locks : null;
-      if (locks) {
-        return locks.request('hx-grid-edit', async () => {
-          inGridEditLock = true;
-          try {
-            const crossTabChanged = await refreshCueListBeforeLockedEdit(timeoutMs);
-            return await executeBody(crossTabChanged);
-          } finally {
-            inGridEditLock = false;
-          }
-        });
-      }
-      return executeBody(false);
+      if (locks) return locks.request('hx-grid-edit', () => runInsideLock(true));
+      if (!inGridEditLock) return withLocalStorageGridLock((acquired) => runInsideLock(acquired));
+      return executeBody(null);
     };
     const p = cueEditQueue.then(run, run);
     cueEditQueue = p.catch(() => {});
@@ -709,6 +859,7 @@
     if (live()) {
       if (!trimmed || isAutoSceneName(trimmed)) delete sceneNames[idx];
       else sceneNames[idx] = trimmed;
+      metaFieldGen.sceneNames++;
       saveGridState();
       if (HX.mcp && HX.mcp.has && HX.mcp.has('scene/rename')) {
         try { HX.mcp.call('scene/rename', { index: Number(idx), name: trimmed || ('Scene ' + (idx + 1)) }).catch(() => {}); } catch (_) {}
@@ -717,6 +868,7 @@
       S.scenes[idx].name = trimmed || ('Scene ' + (idx + 1));
       if (!trimmed || isAutoSceneName(trimmed)) delete sceneNames[idx];
       else sceneNames[idx] = trimmed;
+      metaFieldGen.sceneNames++;
       saveGridState();
     } else {
       return false;
@@ -1001,6 +1153,7 @@
     HX.cueSources = Object.assign({}, snap.cueSources || {});
     if (snap.launchMaps && HX.launch && typeof HX.launch._restoreLaunchMaps === 'function') {
       HX.launch._restoreLaunchMaps(snap.launchMaps, rowMapFn);
+      if (tok && tok.markMetaTouch) tok.markMetaTouch('launchMaps');
     } else if (S.session) {
       if (snap.sceneFollowActions) S.session.sceneFollowActions = JSON.parse(JSON.stringify(snap.sceneFollowActions));
       else delete S.session.sceneFollowActions;
@@ -1038,8 +1191,10 @@
     }
     Object.keys(sceneNames).forEach((k) => { delete sceneNames[k]; });
     Object.keys(snap.sceneNames || {}).forEach((k) => { sceneNames[k] = snap.sceneNames[k]; });
+    if (tok && tok.markMetaTouch) tok.markMetaTouch('sceneNames');
     if (snap.sceneBeats) S.sceneBeats = Object.assign({}, snap.sceneBeats);
     else delete S.sceneBeats;
+    if (tok && tok.markMetaTouch) tok.markMetaTouch('sceneBeats');
     minEngineRows = snap.minEngineRows || 0;
     if (C()) C().rows = snap.rows || 8;
     await persistSceneNamesRange(0, Math.min(15, Math.max(engineRowsCount() - 1, Object.keys(sceneNames).reduce((a, b) => Math.max(a, +b), 0))), tok);
@@ -1075,8 +1230,10 @@
     (snap.noStop || []).forEach((k) => noStopSlots.add(k));
     Object.keys(sceneNames).forEach((k) => { delete sceneNames[k]; });
     Object.keys(snap.sceneNames || {}).forEach((k) => { sceneNames[k] = snap.sceneNames[k]; });
+    metaFieldGen.sceneNames++;
     if (snap.launchMaps && HX.launch && typeof HX.launch._restoreLaunchMaps === 'function') {
       HX.launch._restoreLaunchMaps(snap.launchMaps, rowMapFn);
+      metaFieldGen.launchMaps++;
     } else if (S.session) {
       if (snap.sceneFollowActions) S.session.sceneFollowActions = JSON.parse(JSON.stringify(snap.sceneFollowActions));
       else delete S.session.sceneFollowActions;
@@ -1152,14 +1309,15 @@
       return true;
     }
     if (HX.editBlocked && HX.editBlocked()) { HX.toast && HX.toast(HX.editBlocked(), 3600); return false; }
-    const dstEmptyAtRequest = !(C().slot(dstTid, dstRow) && !C().slot(dstTid, dstRow).empty);
+    /* Snapshot source & target slots immutably at request time before waiting for the cross-tab lock (R9-1) */
+    const reqSrcSnap = slotIdentitySnap(C().slot(srcTid, srcRow));
+    const reqDstEmpty = !slotIdentitySnap(C().slot(dstTid, dstRow));
     return enqueueCueEdit(async (tok) => {
-      if (tok && tok.crossTabChanged && dstEmptyAtRequest) {
-        const nowDst = C().slot(dstTid, dstRow);
-        if (nowDst && !nowDst.empty) {
-          HX.toast && HX.toast('Target slot changed in another tab — drop cancelled', 2600);
-          return false;
-        }
+      const engDst = authoritativeSlotForCheck(tok, dstTid, dstRow);
+      const engSrc = authoritativeSlotForCheck(tok, srcTid, srcRow);
+      if ((reqDstEmpty && engDst && !engDst.empty) || (reqSrcSnap && !slotIdentityMatches(reqSrcSnap, engSrc))) {
+        HX.toast && HX.toast('That slot changed in another window', 2800);
+        return false;
       }
       const src = C().slot(srcTid, srcRow);
       const spec = slotSourceSpec(src, null, srcTid, srcRow);
@@ -1220,7 +1378,7 @@
           try { await HX.mcp.call('cue_launch', { track_id: dstTid, slot: dstRow }); } catch (_) {}
           touchEdit(tok);
         }
-        if (HX.launch && typeof HX.launch._onSlotsMoved === 'function') { touchEdit(tok); await HX.launch._onSlotsMoved([{ srcTid, srcRow, dstTid, dstRow }], !!copy, moveSnap); }
+        if (HX.launch && typeof HX.launch._onSlotsMoved === 'function') { touchEdit(tok); await HX.launch._onSlotsMoved([{ srcTid, srcRow, dstTid, dstRow }], !!copy, moveSnap); if (tok && tok.markMetaTouch) tok.markMetaTouch('launchMaps'); }
         touchEdit(tok);
         localSetEngineSlot(dstTid, dstRow, srcClone);
         if (!copy) localSetEngineSlot(srcTid, srcRow, null);
@@ -1231,7 +1389,7 @@
         const label = (copy ? 'Copy ' : 'Move ') + (srcClone.name || 'clip') + ' to slot ' + (dstRow + 1);
         pushGridUndo(label, async (utok) => {
           assertEditAlive(utok);
-          if (HX.launch && typeof HX.launch._restoreLaunchMaps === 'function') HX.launch._restoreLaunchMaps(beforeLaunchMaps);
+          if (HX.launch && typeof HX.launch._restoreLaunchMaps === 'function') { HX.launch._restoreLaunchMaps(beforeLaunchMaps); if (utok && utok.markMetaTouch) utok.markMetaTouch('launchMaps'); }
           if (!copy) {
             if (prevDeactSrc) deactivatedSlots.add(srcKey); else deactivatedSlots.delete(srcKey);
             if (prevSrcMeta) { HX.cueSources = HX.cueSources || {}; HX.cueSources[srcKey] = Object.assign({}, prevSrcMeta); }
@@ -1261,7 +1419,7 @@
           render();
         }, async (utok) => {
           touchEdit(utok);
-          if (HX.launch && typeof HX.launch._restoreLaunchMaps === 'function') HX.launch._restoreLaunchMaps(afterLaunchMaps);
+          if (HX.launch && typeof HX.launch._restoreLaunchMaps === 'function') { HX.launch._restoreLaunchMaps(afterLaunchMaps); if (utok && utok.markMetaTouch) utok.markMetaTouch('launchMaps'); }
           noStopSlots.delete(dstKey);
           if (prevDeactSrc) deactivatedSlots.add(dstKey); else deactivatedSlots.delete(dstKey);
           if (prevSrcMeta) { HX.cueSources = HX.cueSources || {}; HX.cueSources[dstKey] = Object.assign({}, prevSrcMeta); }
@@ -1397,18 +1555,22 @@
       return true;
     }
     if (HX.editBlocked && HX.editBlocked()) { HX.toast && HX.toast(HX.editBlocked(), 3600); return false; }
-    const emptyDstKeysAtRequest = new Set(plan.filter((p) => !(C().slot(p.dstTid, p.dstRow) && !C().slot(p.dstTid, p.dstRow).empty)).map((p) => p.dstTid + ':' + p.dstRow));
+    const reqSrcSnaps = plan.map((p) => ({ tid: p.srcTid, row: p.srcRow, snap: slotIdentitySnap(C().slot(p.srcTid, p.srcRow)) }));
+    const reqEmptyDsts = plan.filter((p) => !slotIdentitySnap(C().slot(p.dstTid, p.dstRow))).map((p) => ({ tid: p.dstTid, row: p.dstRow }));
     return enqueueCueEdit(async (tok) => {
-      if (tok && tok.crossTabChanged && emptyDstKeysAtRequest.size) {
-        for (let i = 0; i < plan.length; i++) {
-          const p = plan[i];
-          if (emptyDstKeysAtRequest.has(p.dstTid + ':' + p.dstRow)) {
-            const nowDst = C().slot(p.dstTid, p.dstRow);
-            if (nowDst && !nowDst.empty) {
-              HX.toast && HX.toast('Target slot changed in another tab — drop cancelled', 2600);
-              return false;
-            }
-          }
+      for (let i = 0; i < reqEmptyDsts.length; i++) {
+        const d = reqEmptyDsts[i];
+        const engDst = authoritativeSlotForCheck(tok, d.tid, d.row);
+        if (engDst && !engDst.empty) {
+          HX.toast && HX.toast('That slot changed in another window', 2800);
+          return false;
+        }
+      }
+      for (let i = 0; i < reqSrcSnaps.length; i++) {
+        const s = reqSrcSnaps[i];
+        if (s.snap && !slotIdentityMatches(s.snap, authoritativeSlotForCheck(tok, s.tid, s.row))) {
+          HX.toast && HX.toast('That slot changed in another window', 2800);
+          return false;
         }
       }
       const beforeSnap = captureEngineGridSnapshot();
@@ -1469,7 +1631,7 @@
           minEngineRows = Math.min(16, Math.max(minEngineRows, maxDstRow + 1));
           C().rows = Math.min(16, Math.max(C().rows || 8, maxDstRow + 1));
         }
-        if (HX.launch && typeof HX.launch._onSlotsMoved === 'function') { touchEdit(tok); await HX.launch._onSlotsMoved(plan, !!copy, moveSnap); }
+        if (HX.launch && typeof HX.launch._onSlotsMoved === 'function') { touchEdit(tok); await HX.launch._onSlotsMoved(plan, !!copy, moveSnap); if (tok && tok.markMetaTouch) tok.markMetaTouch('launchMaps'); }
         touchEdit(tok);
         /* Re-assert deterministic local post-move state synchronously before capturing afterSnap so a
            racing 150ms cue_list poll cannot re-populate cleared source slots and duplicate them on Redo (R5-3) */
@@ -1555,6 +1717,7 @@
     }
     delete sceneNames[fromRow];
     if (S.sceneBeats) delete S.sceneBeats[fromRow];
+    if (tok && tok.markMetaTouch) { tok.markMetaTouch('sceneNames'); if (S.sceneBeats) tok.markMetaTouch('sceneBeats'); }
     remapSetRowKeys(deactivatedSlots, mapRow);
     remapSetRowKeys(noStopSlots, mapRow);
     remapSourcesRowKeys(mapRow);
@@ -1613,7 +1776,7 @@
           await remapAllJumpTargets(mapIns, null, tok);
         }
         assertEditAlive(tok);
-        if (HX.launch && typeof HX.launch._remapSceneRows === 'function') HX.launch._remapSceneRows(mapIns);
+        if (HX.launch && typeof HX.launch._remapSceneRows === 'function') { HX.launch._remapSceneRows(mapIns); if (tok && tok.markMetaTouch) tok.markMetaTouch('launchMaps'); }
         applyExpectedLocalSlots(shiftedExpected);
         const afterSnap = captureEngineGridSnapshot();
         const mapInsUndo = (r) => (r === ins ? -1 : r > ins ? r - 1 : r);
@@ -1717,9 +1880,10 @@
         await runSlotBatch(jobs, tok);
         assertEditAlive(tok);
         sceneNames[ins] = 'Captured ' + (ins + 1);
+        if (tok && tok.markMetaTouch) tok.markMetaTouch('sceneNames');
         await persistSceneNamesRange(ins, ins, tok);
         assertEditAlive(tok);
-        if (HX.launch && typeof HX.launch._remapSceneRows === 'function') HX.launch._remapSceneRows(mapRow);
+        if (HX.launch && typeof HX.launch._remapSceneRows === 'function') { HX.launch._remapSceneRows(mapRow); if (tok && tok.markMetaTouch) tok.markMetaTouch('launchMaps'); }
         applyExpectedLocalSlots(shiftedExpected);
         applyExpectedLocalSlots(capturedExpected);
         saveGridState();
@@ -1821,9 +1985,10 @@
         assertEditAlive(tok);
         const srcName = sceneNames[idx] || ('Scene ' + (idx + 1));
         sceneNames[dst] = srcName + ' (Copy)';
+        if (tok && tok.markMetaTouch) tok.markMetaTouch('sceneNames');
         await persistSceneNamesRange(dst, dst, tok);
         assertEditAlive(tok);
-        if (HX.launch && typeof HX.launch._remapSceneRows === 'function') HX.launch._remapSceneRows(mapRow, { from: idx, to: dst });
+        if (HX.launch && typeof HX.launch._remapSceneRows === 'function') { HX.launch._remapSceneRows(mapRow, { from: idx, to: dst }); if (tok && tok.markMetaTouch) tok.markMetaTouch('launchMaps'); }
         applyExpectedLocalSlots(shiftedExpected);
         applyExpectedLocalSlots(dupExpected);
         saveGridState();
@@ -1927,6 +2092,7 @@
         }
         delete sceneNames[hi];
         if (S.sceneBeats) delete S.sceneBeats[hi];
+        if (tok && tok.markMetaTouch) { tok.markMetaTouch('sceneNames'); if (S.sceneBeats) tok.markMetaTouch('sceneBeats'); }
         remapSetRowKeys(deactivatedSlots, mapRow);
         remapSetRowKeys(noStopSlots, mapRow);
         remapSourcesRowKeys(mapRow);
@@ -1937,7 +2103,7 @@
         assertEditAlive(tok);
         await persistSceneNamesRange(idx, hi, tok);
         assertEditAlive(tok);
-        if (HX.launch && typeof HX.launch._remapSceneRows === 'function') HX.launch._remapSceneRows(mapRow);
+        if (HX.launch && typeof HX.launch._remapSceneRows === 'function') { HX.launch._remapSceneRows(mapRow); if (tok && tok.markMetaTouch) tok.markMetaTouch('launchMaps'); }
         applyExpectedLocalSlots(expectedLocal);
         if (minEngineRows > 8) minEngineRows = Math.max(8, curRows - 1);
         saveGridState();
@@ -2047,6 +2213,7 @@
             }
           }
         }
+        if (tok && tok.markMetaTouch) { tok.markMetaTouch('sceneNames'); if (S.sceneBeats) tok.markMetaTouch('sceneBeats'); }
         remapSetRowKeys(deactivatedSlots, mapRow);
         remapSetRowKeys(noStopSlots, mapRow);
         remapSourcesRowKeys(mapRow);
@@ -2057,7 +2224,7 @@
         assertEditAlive(tok);
         await persistSceneNamesRange(lo, hi, tok);
         assertEditAlive(tok);
-        if (HX.launch && typeof HX.launch._remapSceneRows === 'function') HX.launch._remapSceneRows(mapRow);
+        if (HX.launch && typeof HX.launch._remapSceneRows === 'function') { HX.launch._remapSceneRows(mapRow); if (tok && tok.markMetaTouch) tok.markMetaTouch('launchMaps'); }
         applyExpectedLocalSlots(expectedLocal);
         saveGridState();
         const afterSnap = captureEngineGridSnapshot();
@@ -2222,7 +2389,7 @@
       syncLaunch();
       HX.toast && HX.toast('Cancelled queued launch of ' + sName, 2200);
       return true;
-    });
+    }, { skipPreRefresh: true });
   };
   async function applyDeactivateKeys(keys, nextDeact, tok) {
     for (let ki = 0; ki < keys.length; ki++) {
@@ -3903,7 +4070,7 @@
               { header: s.name },
               { label: 'Launch Clip', run: launchDemo },
               { label: 'Stop Track', run: () => HX.stopTrackClip && HX.stopTrackClip(t.id) },
-              { label: (s.deactivated || deactivatedSlots.has(key)) ? 'Activate Clip' : 'Deactivate Clip', kbd: '0', run: () => HX.toggleDeactivateSelectedSlots() },
+              { label: (s.deactivated || deactivatedSlots.has(key)) ? 'Activate Clip' : 'Deactivate Clip', kbd: '0', run: () => Promise.resolve(HX.toggleDeactivateSelectedSlots()).catch(() => {}) },
               { sep: true },
               { label: 'Show Clip in Bottom Bar', run: () => openBottomClipView(true) },
               { label: 'Rename Slot…', run: () => { const next = typeof prompt === 'function' ? prompt('Rename clip:', s.name) : null; if (next && next.trim()) { s.name = next.trim(); render(); } } },
@@ -4560,7 +4727,7 @@
     let r = at[0], c = at[1];
     if (k === '0' && !e.repeat) {
       e.preventDefault(); e.stopPropagation();
-      HX.toggleDeactivateSelectedSlots();
+      Promise.resolve(HX.toggleDeactivateSelectedSlots()).catch(() => {});
       return;
     }
     if (k === 'Escape' && pick) { e.preventDefault(); e.stopPropagation(); setPick(null); HX.toast('Let go of the region'); return; }
@@ -5107,6 +5274,10 @@
   }
 
   HX.on('launch', () => grid && syncLaunch());
+  HX.on('slot-quant', () => { metaFieldGen.launchMaps++; });
+  HX.on('slot-legato', () => { metaFieldGen.launchMaps++; });
+  HX.on('clip-launch', () => { metaFieldGen.launchMaps++; });
+  HX.on('scene-follow', (ev) => { if (ev && (ev.restored || ev.remapped)) return; metaFieldGen.launchMaps++; });
   HX.on('select', () => { if (!grid) return; syncLaunch(); if (engine) { renderStrip(); renderProps(); } });
   HX.on('bottom', () => { if (grid && engine) { renderProps(); scheduleDockProps(); } });
   HX.on('theme', () => { if (grid && engine) { renderProps(); scheduleDockProps(); } });

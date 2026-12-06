@@ -478,6 +478,8 @@
   }
   HX.undo = () => serial(async () => {
     if (HX.editBlocked()) return HX.toast(HX.editBlocked(), 3600);
+    if (typeof HX.gridEditIdle === 'function') await HX.gridEditIdle();
+    if (HX.editBlocked()) return HX.toast(HX.editBlocked(), 3600);
     const h = S.history.pop();
     if (!h) return HX.toast('Nothing to undo');
     if (typeof h.undo === 'function') {
@@ -500,6 +502,8 @@
     if (S.future.includes(h)) HX.emit('undone', h);    // taken back (the guided tours listen for it)
   });
   HX.redo = () => serial(async () => {
+    if (HX.editBlocked()) return HX.toast(HX.editBlocked(), 3600);
+    if (typeof HX.gridEditIdle === 'function') await HX.gridEditIdle();
     if (HX.editBlocked()) return HX.toast(HX.editBlocked(), 3600);
     const h = S.future.pop();
     if (!h) return HX.toast('Nothing to redo');
