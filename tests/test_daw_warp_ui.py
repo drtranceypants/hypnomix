@@ -585,6 +585,111 @@ function cCnt() { return markerListEl.children.length; }
         self.assertEqual(res["s2"], {"handles": 2, "markers": 2, "chips": 2, "mock": 2})
         self.assertEqual(res["s3"], {"handles": 0, "markers": 0, "chips": 0, "warped": False, "mock": 0})
 
+    def test_r_b3_4_clear_warp_undo_restores_cached_anchors_and_clip_markers(self):
+        """R-B3-4: Undoing Clear warp must restore cached anchors and Clip Inspector markers (not wipe to [])."""
+        from tests import _jscheck
+        cmd = _jscheck.need_runner(self)
+        src = (
+            """
+var window = (typeof globalThis !== 'undefined') ? globalThis : this;
+globalThis.localStorage = { getItem: function () { return null; }, setItem: function () {} };
+globalThis.requestAnimationFrame = function (f) { setTimeout(f, 0); };
+var document = {
+  createElement: function (tag) {
+    return {
+      nodeType: 1, tagName: String(tag || 'div').toUpperCase(), kids: [], children: [], attrs: {}, dataset: {},
+      style: { setProperty: function (k, v) { this[k] = v; } }, hidden: false, disabled: false, value: '',
+      classList: { _s: new Set(), add: function () {}, remove: function () {}, toggle: function () {}, contains: function () { return false; } },
+      addEventListener: function () {}, removeEventListener: function () {}, setAttribute: function () {}, getAttribute: function () { return null; },
+      append: function () {}, focus: function () {},
+    };
+  },
+  createTextNode: function (s) { return { nodeType: 3, textContent: String(s) }; },
+  querySelector: function () { return null; },
+  querySelectorAll: function () { return []; }
+};
+globalThis.document = document;
+var spb = 24000;
+var engAnchors = [{ source_time: 0.5, timeline_time: 0.5 }, { source_time: 1.5, timeline_time: 1.7 }];
+var engFollow = true;
+var undo = [], redo = [];
+var subs = {};
+var HX = window.HX = {
+  on: function (e, f) { (subs[e] = subs[e] || []).push(f); },
+  emit: function (e, d) { (subs[e] || []).forEach(function (f) { f(d); }); },
+  toast: function () {}, arrange: { dirty: false }, PEAK_RES: 16, dbToGain: function () { return 1; },
+  hash: function () { return 1; }, clamp: function (v, a, b) { return v < a ? a : v > b ? b : v; },
+  modalOpen: function () { return false; },
+  mcp: {
+    connected: true,
+    tools: ['region_get_warp', 'region_set_warp', 'region_clear_warp', 'region_get_info', 'track_get_regions', 'session_undo', 'session_redo'],
+    has: function (t) { return this.tools.indexOf(t) >= 0; },
+    trackRegions: function () {
+      return Promise.resolve({ regions: [{ regionId: 'r1', name: 'C', type: 'audio', startSample: 0, lengthSamples: 4 * spb, warped: engAnchors.length > 0, followTempo: engFollow }] });
+    },
+    call: function (tool) {
+      if (tool === 'region_get_info') return Promise.resolve({ gainDb: 0 });
+      if (tool === 'region_get_warp') return Promise.resolve({ regionId: 'r1', warped: engAnchors.length > 0, anchors: engAnchors.slice() });
+      if (tool === 'region_clear_warp') {
+        undo.push({ n: 'clear region warp', a: engAnchors.slice(), f: engFollow });
+        redo = [];
+        engAnchors = [];
+        engFollow = false;
+        return Promise.resolve({ regionId: 'r1', anchors: [] });
+      }
+      if (tool === 'session_undo') {
+        var u = undo.pop();
+        redo.push({ n: u.n, a: engAnchors.slice(), f: engFollow });
+        engAnchors = u.a;
+        engFollow = u.f;
+        return Promise.resolve({ undoDepthBefore: undo.length + 1, undoDepthAfter: undo.length, nextRedo: u.n });
+      }
+      if (tool === 'session_redo') {
+        var r = redo.pop();
+        undo.push({ n: r.n, a: engAnchors.slice(), f: engFollow });
+        engAnchors = r.a;
+        engFollow = r.f;
+        return Promise.resolve({ redoDepthBefore: redo.length + 1, redoDepthAfter: redo.length, nextUndo: r.n });
+      }
+      return Promise.resolve({});
+    },
+  },
+};
+"""
+            + "".join((DAW / "js" / f).read_text(encoding="utf-8") + "\n"
+                      for f in ("util.js", "store.js", "regions.js", "warp.js", "warpctl.js", "warp_ui.js"))
+            + r"""
+HX.toast = function () {};
+HX.S.session = {
+  name: 'Demo', tempo: 120, sampleRate: 48000, lengthBeats: 32,
+  tracks: [{ id: 't1', name: 'G', kind: 'audio', real: true, clips: [{ id: 'r1', name: 'C', kind: 'audio', real: true, start: 0, len: 4, pos: 0, lenS: 4 * spb, warped: true, followTempo: true, warpMarkers: [] }] }],
+  returns: [], master: { id: 'm', isMaster: true, clips: [] },
+};
+(async function () {
+  var t = HX.S.session.tracks[0], c = t.clips[0];
+  HX.warp.setCached('r1', engAnchors);
+  var initial = { cached: HX.warp.getCached('r1').anchors.length, markers: c.warpMarkers.length, warped: !!c.warped };
+  await HX.warp.commitClear(t, c);
+  var afterClear = { cached: HX.warp.getCached('r1').anchors.length, markers: c.warpMarkers.length, warped: !!c.warped, follow: !!c.followTempo };
+  await HX.undo();
+  var afterUndo = { eng: engAnchors.length, cached: HX.warp.getCached('r1').anchors.length, markers: c.warpMarkers.length, warped: !!c.warped };
+  await HX.redo();
+  var afterRedo = { eng: engAnchors.length, cached: HX.warp.getCached('r1').anchors.length, markers: c.warpMarkers.length, warped: !!c.warped };
+  console.log(JSON.stringify({ initial: initial, afterClear: afterClear, afterUndo: afterUndo, afterRedo: afterRedo }));
+})().catch(function (e) { console.error(e); process.exit(1); });
+"""
+        )
+        with tempfile.TemporaryDirectory() as td:
+            f = Path(td) / "t.js"
+            f.write_text(src, encoding="utf-8")
+            r = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=60, encoding="utf-8")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        res = json.loads(r.stdout.strip().splitlines()[-1])
+        self.assertEqual(res["initial"], {"cached": 2, "markers": 2, "warped": True})
+        self.assertEqual(res["afterClear"], {"cached": 0, "markers": 0, "warped": False, "follow": False})
+        self.assertEqual(res["afterUndo"], {"eng": 2, "cached": 2, "markers": 2, "warped": True})
+        self.assertEqual(res["afterRedo"], {"eng": 0, "cached": 0, "markers": 0, "warped": False})
+
 
 if __name__ == "__main__":
     unittest.main()

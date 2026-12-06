@@ -250,13 +250,20 @@
       args: { region_id: op.key },
     }),
     done(op, v, r) {
-      const nextId = (r && (r.regionId || r.region_id)) || op.key;
+      const anchors = (r && Array.isArray(r.anchors)) ? r.anchors : (Array.isArray(v) ? v : []);
+      const clearing = !anchors.length;
+      if (r && (r.regionId || r.region_id) && (r.regionId || r.region_id) !== op.key) {
+        op._clearNewId = r.regionId || r.region_id;
+      }
+      const nextId = (r && (r.regionId || r.region_id)) || (clearing && op._clearNewId) || op.key;
+      const prevId = clearing ? op.key : (op._clearNewId || op.key);
       pendingCommitClips.delete(op.key);
       pendingCommitClips.delete(nextId);
-      migrateClipRefs(op.key, nextId);
-      setCached(nextId, [], { clearFollow: true });
+      if (prevId !== nextId) migrateClipRefs(prevId, nextId);
+      const opts = clearing ? { clearFollow: true } : undefined;
+      setCached(nextId, anchors, opts);
       if (nextId !== op.key && HX.warp && typeof HX.warp._syncClipFromAnchors === 'function') {
-        HX.warp._syncClipFromAnchors(op.key, [], { clearFollow: true });
+        HX.warp._syncClipFromAnchors(op.key, anchors, opts);
       }
     },
   };
