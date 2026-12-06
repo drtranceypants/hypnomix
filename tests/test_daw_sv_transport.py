@@ -6233,6 +6233,221 @@ function snap(sample, s23271Running) {
         self.assertTrue(r["afterRelaunchBeforeStop"]["overridden23271"], "explicit relaunch after BTA must clear guard")
         self.assertEqual(r["afterRelaunchBeforeStop"]["playingSlot23271"], 0)
 
+    def test_r9_7_followup_pending_stop_clears_on_bta_reject_cross_tab_launch_and_safety_timeout(self):
+        """R9-7 follow-up: trackBtaPendingStop must never hide a genuinely playing track:
+        (a) BTA RPC rejection -> track stays shown as playing
+        (b) Cross-tab relaunch (clip or scene) at +100ms -> track shown as playing
+        (c) Engine still running at +2s with no local launch -> safety net clears pending and shows playing."""
+        script = r"""
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const root = __ROOT__;
+
+function makeClassList() {
+  const s = new Set();
+  return {
+    add: (c) => s.add(c),
+    remove: (c) => s.delete(c),
+    toggle: (c, f) => { if (f === undefined) { if (s.has(c)) s.delete(c); else s.add(c); } else if (f) s.add(c); else s.delete(c); },
+    contains: (c) => s.has(c),
+  };
+}
+
+function makeTab(opts) {
+  let scheduledPoll = null;
+  let nextPollSnap = null;
+  const bus = {};
+  const broadcasts = [];
+  const btnBta = { id: 'btnBackToArr', classList: makeClassList(), setAttribute: () => {}, getAttribute: () => null };
+  const tools = new Set(opts.tools || ['cue_list', 'cue_launch', 'scene_launch', 'cue_stop']);
+  const HX = {
+    S: {
+      session: {
+        name: 'R97FTest', path: '/tmp/r97f', tempo: 120, meter: [4, 4], sampleRate: 48000, lengthBeats: 32,
+        tracks: [
+          { id: '130', name: 'Drums', kind: 'midi', real: true, clips: [] },
+          { id: '23271', name: 'Loops', kind: 'audio', real: true, clips: [] },
+        ],
+        returns: [], master: { id: 'm', name: 'Master', isMaster: true },
+      },
+      ui: { view: 'session', backToArr: false },
+      history: [], future: [], launched: {},
+    },
+    T: { playing: true, rec: false, sessionRec: false, beat: 4, anchorBeat: 4, anchorT: 1000 },
+    engineSessionPath: '/tmp/r97f',
+    enginePid: 97101,
+    mcp: {
+      connected: true,
+      has: (n) => tools.has(n),
+      call: async (name) => {
+        if (name === 'cue_list') return nextPollSnap;
+        if (opts.rejectBta && (name === 'cue_stop' || name === 'cue_back_to_arrangement')) {
+          throw new Error(name + ' failed');
+        }
+        if (name === 'cue_stop' || name === 'cue_back_to_arrangement') {
+          opts.advance(7);
+          return { ok: true };
+        }
+        return { ok: true };
+      },
+    },
+    tabLeader: {
+      id: opts.tabId || 'tab-1',
+      isLeader: () => opts.isLeader !== false,
+      broadcast: (msg) => {
+        broadcasts.push(msg);
+        if (opts.onBroadcast) opts.onBroadcast(msg);
+      },
+    },
+    $: (sel) => (sel === '#btnBackToArr' ? btnBta : null),
+    on: (ev, fn) => { (bus[ev] = bus[ev] || []).push(fn); },
+    emit: (ev, d) => { (bus[ev] || []).forEach((fn) => fn(d)); },
+    track: (id) => HX.S.session.tracks.find((t) => t.id === String(id)),
+    toast: () => {}, log: () => {},
+  };
+  const DateProxy = Object.assign(function (...a) { return new Date(...a); }, { now: () => opts.clock() });
+  const ctx = vm.createContext({
+    window: null, document: { getElementById: () => null, querySelector: () => null },
+    HX, Date: DateProxy, performance: { now: () => opts.clock() },
+    setTimeout: (fn) => { scheduledPoll = fn; return 1; },
+    clearTimeout: () => {},
+    localStorage: { length: 0, key: () => null, getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    console,
+  });
+  ctx.window = ctx;
+  vm.runInContext(fs.readFileSync(path.join(root, 'js/cues.js'), 'utf8'), ctx);
+  return {
+    HX, broadcasts,
+    poll: async (snap) => { nextPollSnap = snap; const fn = scheduledPoll; scheduledPoll = null; await fn(); },
+  };
+}
+
+function snap(sample, s23271Running) {
+  return {
+    sample, sampleRate: 48000, rolling: true, scenes: 8,
+    tracks: [
+      { trackId: '130', name: 'Drums', dataType: 'midi', playingSlot: 0, slots: [{ slot: 0, name: 'Beat', state: 'running', quantize: 'bar' }] },
+      { trackId: '23271', name: 'Loops', dataType: 'audio', playingSlot: s23271Running ? 0 : -1,
+        slots: [{ slot: 0, name: 'Loop', state: s23271Running ? 'running' : 'stopped', quantize: 'bar' }] },
+    ],
+  };
+}
+
+(async () => {
+  /* (a) BTA rejected (cue_stop fails) -> track stays shown as playing, no clear-track broadcast */
+  let nowA = 1000;
+  const tabA = makeTab({ rejectBta: true, clock: () => nowA, advance: (d) => { nowA += d; } });
+  await tabA.poll(snap(96000, true));
+  const btaResA = await tabA.HX.backToArrangement('23271');
+  nowA = 1050;
+  await tabA.poll(snap(98400, true));
+  const resReject = {
+    btaRes: btaResA,
+    clearBroadcasts: tabA.broadcasts.filter((m) => m && m.op === 'clear-track').length,
+    playingSlot: tabA.HX.cues.tracks['23271'].playingSlot,
+    slotState: tabA.HX.cues.tracks['23271'].slots[0].state,
+    overridden: tabA.HX.cues.isTrackOverridden('23271'),
+  };
+
+  /* (a2) BTA with cue_back_to_arrangement + fallback cue_stop both rejected -> stays playing */
+  let nowA2 = 1000;
+  const tabA2 = makeTab({
+    tools: ['cue_list', 'cue_launch', 'cue_stop', 'cue_back_to_arrangement'],
+    rejectBta: true, clock: () => nowA2, advance: (d) => { nowA2 += d; },
+  });
+  await tabA2.poll(snap(96000, true));
+  await tabA2.HX.backToArrangement('23271');
+  nowA2 = 1050;
+  await tabA2.poll(snap(98400, true));
+  const resRejectFallback = {
+    playingSlot: tabA2.HX.cues.tracks['23271'].playingSlot,
+    slotState: tabA2.HX.cues.tracks['23271'].slots[0].state,
+    overridden: tabA2.HX.cues.isTrackOverridden('23271'),
+  };
+
+  /* (b1) Cross-tab clip relaunch at +100ms -> Tab 1 shows playing */
+  let nowB = 1000;
+  let tabB1 = null, tabB2 = null;
+  tabB1 = makeTab({ tabId: 'b1', isLeader: true, clock: () => nowB, advance: (d) => { nowB += d; }, onBroadcast: (m) => tabB2 && tabB2.HX.emit('bta-sync', m) });
+  tabB2 = makeTab({ tabId: 'b2', isLeader: false, clock: () => nowB, advance: (d) => { nowB += d; }, onBroadcast: (m) => tabB1 && tabB1.HX.emit('bta-sync', m) });
+  await tabB1.poll(snap(96000, true));
+  await tabB2.poll(snap(96000, true));
+  await tabB1.HX.backToArrangement('23271'); // completes at 1007
+  nowB = 1100; // +100ms: Tab 2 launches 23271
+  await tabB2.HX.launch('23271', 0);
+  nowB = 1120;
+  await tabB1.poll(snap(101760, true));
+  const resCrossTabClip = {
+    playingSlot: tabB1.HX.cues.tracks['23271'].playingSlot,
+    slotState: tabB1.HX.cues.tracks['23271'].slots[0].state,
+    overridden: tabB1.HX.cues.isTrackOverridden('23271'),
+  };
+
+  /* (b2) Cross-tab scene relaunch at +100ms -> Tab 1 shows playing */
+  let nowB2 = 1000;
+  let tabS1 = null, tabS2 = null;
+  tabS1 = makeTab({ tabId: 's1', isLeader: true, clock: () => nowB2, advance: (d) => { nowB2 += d; }, onBroadcast: (m) => tabS2 && tabS2.HX.emit('bta-sync', m) });
+  tabS2 = makeTab({ tabId: 's2', isLeader: false, clock: () => nowB2, advance: (d) => { nowB2 += d; }, onBroadcast: (m) => tabS1 && tabS1.HX.emit('bta-sync', m) });
+  await tabS1.poll(snap(96000, true));
+  await tabS2.poll(snap(96000, true));
+  await tabS1.HX.backToArrangement('23271');
+  nowB2 = 1100;
+  await tabS2.HX.launchScene(0);
+  nowB2 = 1120;
+  await tabS1.poll(snap(101760, true));
+  const resCrossTabScene = {
+    playingSlot: tabS1.HX.cues.tracks['23271'].playingSlot,
+    slotState: tabS1.HX.cues.tracks['23271'].slots[0].state,
+    overridden: tabS1.HX.cues.isTrackOverridden('23271'),
+  };
+
+  /* (c) Engine still running at +2s with no local launch (follow-action / MIDI restart) -> shown as playing */
+  let nowC = 1000;
+  const tabC = makeTab({ clock: () => nowC, advance: (d) => { nowC += d; } });
+  await tabC.poll(snap(96000, true));
+  await tabC.HX.backToArrangement('23271'); // completes at 1007
+  nowC = 1051;
+  await tabC.poll(snap(98448, true));
+  const at51ms = {
+    playingSlot: tabC.HX.cues.tracks['23271'].playingSlot,
+    overridden: tabC.HX.cues.isTrackOverridden('23271'),
+  };
+  nowC = 3007; // +2.0s after BTA
+  await tabC.poll(snap(192336, true));
+  const at2000ms = {
+    playingSlot: tabC.HX.cues.tracks['23271'].playingSlot,
+    slotState: tabC.HX.cues.tracks['23271'].slots[0].state,
+    overridden: tabC.HX.cues.isTrackOverridden('23271'),
+  };
+
+  console.log(JSON.stringify({ resReject, resRejectFallback, resCrossTabClip, resCrossTabScene, at51ms, at2000ms }));
+})();
+""".replace("__ROOT__", json.dumps(str(ROOT)))
+        r = _run_node(script)
+        # (a) BTA rejected
+        self.assertIsNone(r["resReject"]["btaRes"])
+        self.assertEqual(r["resReject"]["clearBroadcasts"], 0)
+        self.assertEqual(r["resReject"]["playingSlot"], 0, r["resReject"])
+        self.assertEqual(r["resReject"]["slotState"], "running", r["resReject"])
+        self.assertTrue(r["resReject"]["overridden"], r["resReject"])
+        self.assertEqual(r["resRejectFallback"]["playingSlot"], 0, r["resRejectFallback"])
+        self.assertEqual(r["resRejectFallback"]["slotState"], "running", r["resRejectFallback"])
+        self.assertTrue(r["resRejectFallback"]["overridden"], r["resRejectFallback"])
+        # (b) Cross-tab relaunch at +100ms
+        self.assertEqual(r["resCrossTabClip"]["playingSlot"], 0, r["resCrossTabClip"])
+        self.assertEqual(r["resCrossTabClip"]["slotState"], "running", r["resCrossTabClip"])
+        self.assertTrue(r["resCrossTabClip"]["overridden"], r["resCrossTabClip"])
+        self.assertEqual(r["resCrossTabScene"]["playingSlot"], 0, r["resCrossTabScene"])
+        self.assertEqual(r["resCrossTabScene"]["slotState"], "running", r["resCrossTabScene"])
+        self.assertTrue(r["resCrossTabScene"]["overridden"], r["resCrossTabScene"])
+        # (c) Engine still running at +2s with no local launch
+        self.assertEqual(r["at51ms"]["playingSlot"], -1)
+        self.assertFalse(r["at51ms"]["overridden"])
+        self.assertEqual(r["at2000ms"]["playingSlot"], 0, r["at2000ms"])
+        self.assertEqual(r["at2000ms"]["slotState"], "running", r["at2000ms"])
+        self.assertTrue(r["at2000ms"]["overridden"], r["at2000ms"])
+
 
 if __name__ == "__main__":
     unittest.main()
