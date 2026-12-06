@@ -114,7 +114,7 @@
       browserItem: made('#browser .br-item:not(.folder)', 'js/browser.js', 'renderItems', "h('div.br-item'"),
 
       reviewPane: markup('#viewReview', 'id="viewReview"'),
-      scanStart: made('#viewReview .rv-empty .btn.ai', 'js/review.js', 'render', "'Scan session'"),
+      scanStart: made('#viewReview .rv-empty .btn.ai', 'js/review.js', 'render', "'⚡ Initial / Quick Scan'"),
       scanConfirm: made('#viewReview .rv-empty .rv-actions .btn.primary', 'js/review.js', 'render', "'Save and scan '"),
       scanning: made('#viewReview .rv-empty:has(.scanbar)', 'js/review.js', 'render', "h('div.scanbar'"),
       findings: made('#viewReview .rv-list', 'js/review.js', 'render', "h('div.rv-list')"),

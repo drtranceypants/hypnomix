@@ -63,7 +63,9 @@ class GroupDialogByKeyboard(unittest.TestCase):
     def test_group_errors_say_what_happened(self):
         g = read("groups.js")
         self.assertIn("but the view could not read the session again", g)
-        self.assertIn("'aria-label': 'Ungroup ' + g.name", g)
+        # since 1.0.3 Ungroup is in the group's right-click options menu (and Shift-Cmd-G), not a button on the header
+        self.assertIn("h('button.grp-pop-un', { onclick: () => { G.closeMenu(); G.ungroup(g); } }, 'Ungroup…')", g)
+        self.assertIn("'aria-label': 'Group ' + g.name + ' options'", g)
         self.assertIn("if (!G.available()) return HX.toast('Groups need the engine", g)
 
 

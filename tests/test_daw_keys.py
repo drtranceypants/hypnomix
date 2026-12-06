@@ -169,6 +169,7 @@ print(JSON.stringify(out));
         r = run_js(self, TRACKS + ENGINE_CUES + r"""
 HX.track = function (id) { return HX.S.session.tracks.filter(function (t) { return t.id === id; })[0]; };
 HX.S.session.tracks[1].clips = [{ id: 'rg1', name: 'Bass riff', real: true, kind: 'audio' }];
+HX.prefs = { get: function (k, d) { return k === 'sesShowRegions' ? true : d; }, set: function () {} };   /* the Regions tray is off by default */
 HX.mountSession();
 """ + GRID + r"""
 var out = {};
@@ -217,6 +218,7 @@ HX.S.session.tracks[1].clips = [{ id: 'rg1', name: 'Bass riff', real: true, kind
 var puts = []; HX.cuePut = function (tid, n, rid) { puts.push(tid + ' ' + n + ' ' + rid); };
 HX.stopAllClips = function () { calls.push('stop all'); };
 HX.track = function (id) { return HX.S.session.tracks.filter(function (t) { return t.id === id; })[0]; };
+HX.prefs = { get: function (k, d) { return k === 'sesShowRegions' ? true : d; }, set: function () {} };   /* the Regions tray is off by default */
 HX.mountSession();
 """ + GRID + r"""
 function cellK(key) { return grid.all(function (k) { return k.dataset.key === key; })[0]; }
