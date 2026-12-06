@@ -2311,5 +2311,203 @@ class TestMergedReviewR4Fixes(unittest.TestCase):
         self.assertEqual(by_cls["cue-rec-btn"]["attr"], "-1")
 
 
+class TestRound5Fixes(unittest.TestCase):
+    """Round 5 fixes for R4-2, R4-3, and R4-5 from neon-review-sv-merged-r2-report.md."""
+
+    def test_r4_2_single_selected_scene_source_of_truth_index_html_order(self):
+        out = _run_node(
+            f"""
+            const listeners = {{}}, docListeners = {{}};
+            const mkEl = (tag, cls, attrs) => {{
+              const set = new Set((cls || '').split(/\\s+/).filter(Boolean));
+              const ds = {{}};
+              const kids = [];
+              const el = {{
+                tagName: String(tag || 'div').toUpperCase(),
+                dataset: ds,
+                children: kids,
+                kids,
+                style: {{ setProperty: () => {{}}, removeProperty: () => {{}} }},
+                tabIndex: -1,
+                classList: {{
+                  add: (...cs) => cs.forEach((c) => set.add(c)),
+                  remove: (...cs) => cs.forEach((c) => set.delete(c)),
+                  toggle: (c, f) => (f === undefined ? (set.has(c) ? (set.delete(c), false) : (set.add(c), true)) : (f ? (set.add(c), true) : (set.delete(c), false))),
+                  contains: (c) => set.has(c),
+                }},
+                setAttribute: (k, v) => {{
+                  if (k.startsWith('data-')) ds[k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase())] = String(v);
+                  if (k === 'tabindex') el.tabIndex = Number(v);
+                }},
+                getAttribute: () => null,
+                append: (...ns) => ns.forEach((n) => {{ if (n && typeof n === 'object') {{ n.parentNode = el; kids.push(n); }} }}),
+                appendChild: (n) => {{ if (n && typeof n === 'object') {{ n.parentNode = el; kids.push(n); }} return n; }},
+                replaceChildren: (...ns) => {{ kids.length = 0; el.append(...ns); }},
+                addEventListener: () => {{}},
+                removeEventListener: () => {{}},
+                querySelector: (sel) => {{
+                  const all = el.querySelectorAll(sel);
+                  return all.length ? all[0] : null;
+                }},
+                querySelectorAll: (sel) => {{
+                  const want = sel.includes('.scene') ? 'scene'
+                    : sel.includes('.slot-launch') ? 'slot-launch'
+                    : sel.includes('.scene-fa-btn') ? 'scene-fa-btn'
+                    : sel.includes('.slot.clip') ? 'clip'
+                    : sel.includes('.slot.empty') ? 'empty'
+                    : null;
+                  if (!want) return [];
+                  const res = [];
+                  const walk = (node) => {{
+                    for (const ch of (node.children || [])) {{
+                      if (ch.classList && ch.classList.contains(want)) res.push(ch);
+                      walk(ch);
+                    }}
+                  }};
+                  walk(el);
+                  return res;
+                }},
+                closest: (sel) => {{
+                  let cur = el;
+                  while (cur) {{
+                    if (sel.includes('.slot-launch') && cur.classList && cur.classList.contains('slot-launch')) return cur;
+                    if (sel.includes('.slot.clip') && cur.classList && cur.classList.contains('slot') && cur.classList.contains('clip')) return cur;
+                    cur = cur.parentNode || null;
+                  }}
+                  return null;
+                }},
+                contains: () => false,
+                focus: () => {{}},
+              }};
+              for (const [k, v] of Object.entries(attrs || {{}})) el.setAttribute(k, v);
+              return el;
+            }};
+            const viewEl = mkEl('div', '', {{ id: 'viewSession' }});
+            const gridEl = mkEl('div', 'sg', {{ id: 'sesGrid' }});
+            const stripEl = mkEl('div', '', {{ id: 'sesStrip' }});
+            const qbarWrap = mkEl('div', '', {{ id: 'sesBar' }});
+            viewEl.append(gridEl, stripEl, qbarWrap);
+            const prefsStore = {{}};
+            const S = {{
+              session: {{
+                id: 'r4-2-s', tempo: 120, meter: [4, 4],
+                master: {{ id: 'master', name: 'Master', color: '#e0895d', vol: 0, pan: 0 }},
+                tracks: [{{ id: '312', name: 'Drums', kind: 'audio', color: '#e0895d', vol: 0, pan: 0, clips: [] }}],
+              }},
+              scenes: [
+                {{ name: 'Scene 1', slots: [{{ id: 'c0', name: 'A', len: 4 }}] }},
+                {{ name: 'Scene 2', slots: [{{ id: 'c1', name: 'B', len: 4 }}] }},
+                {{ name: 'Scene 3', slots: [{{ id: 'c2', name: 'C', len: 4 }}] }},
+                {{ name: 'Scene 4', slots: [{{ id: 'c3', name: 'D', len: 4 }}] }},
+              ],
+              launched: {{}},
+              ui: {{ view: 'session', selectedTrackId: '312', clipId: null }},
+            }};
+            const h = (tagSpec, attrs, ...children) => {{
+              const parts = String(tagSpec || 'div').split('.');
+              const tag = parts[0] || 'div';
+              const cls = parts.slice(1).join(' ');
+              const el = mkEl(tag, cls, {{}});
+              if (attrs && typeof attrs === 'object') {{
+                for (const [k, v] of Object.entries(attrs)) {{
+                  if (k === 'className' || k === 'class') String(v).split(/\\s+/).filter(Boolean).forEach((c) => el.classList.add(c));
+                  else if (k === 'dataset' && v && typeof v === 'object') Object.assign(el.dataset, v);
+                  else if (k.startsWith('data-') || k === 'id' || k === 'tabindex' || k === 'role') el.setAttribute(k, v);
+                }}
+              }}
+              const flat = (arr) => arr.forEach((c) => {{
+                if (Array.isArray(c)) flat(c);
+                else if (c && typeof c === 'object') el.appendChild(c);
+              }});
+              flat(children);
+              return el;
+            }};
+            const window = {{
+              addEventListener: () => {{}}, removeEventListener: () => {{}},
+              HX: {{
+                S, h, T: {{ playing: false }},
+                $: (sel) => (sel === '#viewSession' ? viewEl : sel === '#sesGrid' ? gridEl : sel === '#sesStrip' ? stripEl : sel === '#sesBar' ? qbarWrap : null),
+                prefs: {{ get: (k, d) => (k in prefsStore ? prefsStore[k] : d), set: (k, v) => {{ prefsStore[k] = v; }} }},
+                cues: {{ available: () => false, tracks: {{}}, slot: () => null, kick: () => {{}} }},
+                mcp: {{ connected: false, has: () => false }},
+                select: (tid, cid) => {{ S.ui.selectedTrackId = tid; S.ui.clipId = cid; }},
+                launch: () => {{}},
+                launchScene: () => {{}},
+                stopTrackClip: () => {{}},
+                on: (ev, fn) => {{ (listeners[ev] = listeners[ev] || []).push(fn); }},
+                emit: (ev, p) => {{ (listeners[ev] || []).forEach((fn) => fn(p)); }},
+                onFrame: () => {{}},
+                bindDrag: () => {{}},
+                meterDb: () => -60,
+                isTrackSelected: (id) => S.ui.selectedTrackId === id,
+                track: (id) => S.session.tracks.find((t) => t.id === id) || null,
+                fmtDb: () => '0.0', fmtPan: () => 'C', dbToY: () => 0.5, yToDb: () => 0, markHeld: () => {{}},
+                toast: () => {{}}, info: () => {{}},
+              }},
+              localStorage: {{ getItem: () => null, setItem: () => {{}} }},
+            }};
+            global.window = window; global.localStorage = window.localStorage;
+            global.document = {{
+              head: {{ appendChild: () => {{}} }},
+              body: mkEl('body', '', {{}}),
+              documentElement: mkEl('html', '', {{}}),
+              getElementById: (id) => (id === 'viewSession' ? viewEl : id === 'sesGrid' ? gridEl : null),
+              querySelector: () => null,
+              querySelectorAll: (sel) => viewEl.querySelectorAll(sel),
+              createElement: (tag) => mkEl(tag, '', {{}}),
+              addEventListener: (ev, fn) => {{ (docListeners[ev] = docListeners[ev] || []).push(fn); }},
+            }};
+            /* Exact index.html load order: launch* BEFORE clips.js */
+            {REQUIRE_LAUNCH_ALL}
+            require({json.dumps(str(JS / "clips.js"))});
+            window.HX.mountSession();
+            const L = window.HX.launch;
+            L.syncSlotDecorations({{ full: true }});
+            const snap = () => {{
+              const scenes = viewEl.querySelectorAll('.scene');
+              return {{
+                gridSel: window.HX.getSelectedScene(),
+                launchSel: L.getSelectedScene(),
+                domSel: scenes.filter((s) => s.classList.contains('sel')).map((s) => s.dataset.key),
+                domSelScene: scenes.filter((s) => s.classList.contains('sel-scene')).map((s) => s.dataset.key),
+              }};
+            }};
+            L.moveSelectedScene(1);
+            const afterDown1 = snap();
+            L.moveSelectedScene(1);
+            const afterDown2 = snap();
+            L.moveSelectedScene(-1);
+            const afterUp1 = snap();
+            /* Click .slot-launch on row 2 */
+            const slot2 = viewEl.querySelectorAll('.slot.clip').find((s) => s.dataset.key === '312:2');
+            const launchBtn2 = slot2.querySelector('.slot-launch');
+            (docListeners.pointerdown || []).forEach((fn) => fn({{ button: 0, pointerId: 1, target: launchBtn2 }}));
+            const afterSlotLaunch2 = snap();
+            /* Scene Down right after .slot-launch on row 2 MUST advance to row 3 */
+            L.moveSelectedScene(1);
+            const afterDownFromSlot2 = snap();
+            /* Grid selectSceneRow(0) updates both */
+            window.HX.selectSceneRow(0);
+            const afterGridSelect0 = snap();
+            console.log(JSON.stringify({{
+              afterDown1, afterDown2, afterUp1, afterSlotLaunch2, afterDownFromSlot2, afterGridSelect0,
+            }}));
+            """
+        )
+        for label, expected in [
+            ("afterDown1", 1),
+            ("afterDown2", 2),
+            ("afterUp1", 1),
+            ("afterSlotLaunch2", 2),
+            ("afterDownFromSlot2", 3),
+            ("afterGridSelect0", 0),
+        ]:
+            s = out[label]
+            self.assertEqual(s["gridSel"], expected, f"{label} gridSel")
+            self.assertEqual(s["launchSel"], expected, f"{label} launchSel")
+            self.assertEqual(s["domSel"], [f"scene:{expected}"], f"{label} domSel")
+            self.assertEqual(s["domSelScene"], [f"scene:{expected}"], f"{label} domSelScene")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -233,8 +233,13 @@
     if (HX.prefs && typeof HX.prefs.set === 'function') HX.prefs.set('selectNextSceneOnLaunch', v);
     return v;
   };
-  let selectedSceneIdx = (S.ui && Number.isInteger(S.ui.selectedScene)) ? S.ui.selectedScene : 0;
+  let fallbackSelectedScene = (S.ui && Number.isInteger(S.ui.selectedScene)) ? S.ui.selectedScene : 0;
   let syncingSelectedScene = false;
+  function currentSelectedScene() {
+    const maxR = totalSceneRows();
+    const raw = (S.ui && Number.isInteger(S.ui.selectedScene)) ? S.ui.selectedScene : fallbackSelectedScene;
+    return maxR > 0 ? Math.max(0, Math.min(maxR - 1, raw)) : Math.max(0, raw);
+  }
   function sceneNameForIndex(n) {
     const idx = Number(n);
     if (!Number.isInteger(idx) || idx < 0) return '';
@@ -249,7 +254,7 @@
     const maxR = totalSceneRows();
     if (!maxR) return null;
     const next = Math.max(0, Math.min(maxR - 1, Number(idx) || 0));
-    selectedSceneIdx = next;
+    fallbackSelectedScene = next;
     if (S.ui) S.ui.selectedScene = next;
     Object.keys(sceneEls).forEach((k) => {
       if (sceneEls[k]) sceneEls[k].classList.toggle('sel', Number(k) === next);
@@ -264,15 +269,12 @@
       }
     }
     if (!syncingSelectedScene && !(opts && opts.fromEvent) && HX.launch && typeof HX.launch.setSelectedScene === 'function') {
-      const curL = typeof HX.launch.getSelectedScene === 'function' ? HX.launch.getSelectedScene() : null;
-      if (curL !== next) {
-        syncingSelectedScene = true;
-        try { HX.launch.setSelectedScene(next); } finally { syncingSelectedScene = false; }
-      }
+      syncingSelectedScene = true;
+      try { HX.launch.setSelectedScene(next); } finally { syncingSelectedScene = false; }
     }
     return next;
   }
-  HX.getSelectedScene = () => selectedSceneIdx;
+  HX.getSelectedScene = currentSelectedScene;
   HX.selectSceneRow = selectSceneRow;
   if (HX.on) {
     HX.on('selected-scene', (idx) => {
@@ -3380,7 +3382,7 @@
       });
       const n = sc.slots.filter(Boolean).length;
       const hdrMeta = HX.parseSceneHeader(sc.name);
-      const scn = h('div.scene' + (hdrMeta.bpm != null || hdrMeta.meter != null ? '.has-tempo' : '') + (selectedSceneIdx === si ? '.sel' : ''), {
+      const scn = h('div.scene' + (hdrMeta.bpm != null || hdrMeta.meter != null ? '.has-tempo' : '') + (currentSelectedScene() === si ? '.sel' : ''), {
         onclick: () => HX.launchScene(si),
         ondblclick: (e) => { e.stopPropagation(); editSceneName(scn, si, sc.name); },
         'data-info': 'Launch scene “' + sc.name + '” (' + n + ' clips) · drag to reorder · double-click to edit name/tempo/meter · keys 1–8',
@@ -3525,7 +3527,7 @@
       });
       const sName = sceneNames[n] || ('Scene ' + (n + 1));
       const hdrMeta = HX.parseSceneHeader(sName);
-      const scn = h('div.scene' + (hdrMeta.bpm != null || hdrMeta.meter != null ? '.has-tempo' : '') + (selectedSceneIdx === n ? '.sel' : ''), {
+      const scn = h('div.scene' + (hdrMeta.bpm != null || hdrMeta.meter != null ? '.has-tempo' : '') + (currentSelectedScene() === n ? '.sel' : ''), {
         onclick: () => HX.launchScene(n),
         ondblclick: (e) => { e.stopPropagation(); editSceneName(scn, n, sName); },
         'data-info': 'Launch ' + sName + ' (' + filled + ' clips): every track’s clip in this row, on the bar · drag to reorder · double-click to edit · keys 1–8',

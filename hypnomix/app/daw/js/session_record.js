@@ -12,21 +12,21 @@
   const S = I.S;
   const H = (HX.opHandlers = HX.opHandlers || {});
 
-  /* ── Selected Scene Tracking ── */
-  let selectedSceneIdx = (S.ui && Number.isInteger(S.ui.selectedScene)) ? S.ui.selectedScene : 0;
-
+  /* ── Selected Scene Tracking (single source of truth: S.ui.selectedScene) ── */
+  let fallbackSelectedScene = (S.ui && Number.isInteger(S.ui.selectedScene)) ? S.ui.selectedScene : 0;
+  function clampSceneIdx(idx) {
+    return Math.max(0, Math.min(Math.max(0, I.totalSceneRows() - 1), Math.floor(Number(idx) || 0)));
+  }
   L.getSelectedScene = function () {
-    const max = Math.max(0, I.totalSceneRows() - 1);
-    return Math.max(0, Math.min(max, selectedSceneIdx));
+    return clampSceneIdx(S.ui && Number.isInteger(S.ui.selectedScene) ? S.ui.selectedScene : fallbackSelectedScene);
   };
-
   L.setSelectedScene = function (idx) {
-    const max = Math.max(0, I.totalSceneRows() - 1);
-    selectedSceneIdx = Math.max(0, Math.min(max, Math.floor(Number(idx) || 0)));
-    if (S.ui) S.ui.selectedScene = selectedSceneIdx;
+    const next = clampSceneIdx(idx);
+    fallbackSelectedScene = next;
+    if (S.ui) S.ui.selectedScene = next;
     if (typeof L.syncSlotDecorations === 'function') L.syncSlotDecorations();
-    if (HX.emit) HX.emit('selected-scene', selectedSceneIdx);
-    return selectedSceneIdx;
+    if (HX.emit) HX.emit('selected-scene', next);
+    return next;
   };
 
   L.moveSelectedScene = function (delta) {
@@ -585,6 +585,7 @@
     HX.on('cues', () => { if (!sessionRecFinishing) { hydrateRecordingSlots(); syncSessionRecordButton(); } });
     HX.on('live', () => { if (!sessionRecFinishing) hydrateRecordingSlots(); });
     HX.on('session-rec-sync', (msg) => { if (!sessionRecFinishing && msg && Array.isArray(msg.slots)) hydrateRecordingSlots(msg.slots); });
+    HX.on('selected-scene', (idx) => { if (Number.isFinite(Number(idx))) { const n = clampSceneIdx(idx); fallbackSelectedScene = n; if (S.ui) S.ui.selectedScene = n; } });
     HX.on('session', () => { activeRecordingSlots.clear(); sessionRecFinishing = false; hydrateRecordingSlots(); });
   }
 })();

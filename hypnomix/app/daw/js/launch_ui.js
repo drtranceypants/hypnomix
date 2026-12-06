@@ -567,7 +567,10 @@
     });
     HX.on('track', () => L.syncSlotDecorations());
     HX.on('scene-follow', () => L.syncSlotDecorations());
-    HX.on('selected-scene', () => L.syncSlotDecorations());
+    HX.on('selected-scene', (idx) => {
+      if (S.ui && Number.isFinite(Number(idx))) S.ui.selectedScene = Math.max(0, Math.floor(Number(idx)));
+      L.syncSlotDecorations();
+    });
     HX.on('global-follow', () => L.syncSlotDecorations());
   }
 })();

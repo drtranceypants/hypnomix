@@ -347,7 +347,8 @@
       }
       if (shouldSelectOnLaunch() && typeof HX.select === 'function') {
         HX.select(trackId, 'cue:' + trackId + ':' + slot);
-        if (typeof HX.emit === 'function') HX.emit('selected-scene', Number(slot));
+        if (typeof L.setSelectedScene === 'function') L.setSelectedScene(Number(slot));
+        else if (typeof HX.emit === 'function') HX.emit('selected-scene', Number(slot));
       }
       armClickSuppress(I.slotKey(trackId, slot), e.pointerId);
       const token = pendingClickSuppress;
@@ -375,7 +376,8 @@
     }
     if (shouldSelectOnLaunch() && typeof HX.select === 'function') {
       HX.select(parsed.trackId, 'cue:' + parsed.trackId + ':' + parsed.slot);
-      if (typeof HX.emit === 'function') HX.emit('selected-scene', Number(parsed.slot));
+      if (typeof L.setSelectedScene === 'function') L.setSelectedScene(Number(parsed.slot));
+      else if (typeof HX.emit === 'function') HX.emit('selected-scene', Number(parsed.slot));
     }
     armClickSuppress(I.slotKey(parsed.trackId, parsed.slot), e.pointerId);
     const token = pendingClickSuppress;
