@@ -248,12 +248,15 @@
     if (!(HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function') || (HX.mcp.has && !HX.mcp.has('cue_set_props'))) return null;
     const wireQ = quantKey === 'global' && engineSupportsGlobalQuant === true ? 'global' : L.toEngineQuantize(quantKey);
     if (!wireQ) { notify32ndUnsupported(false); return { supported: false, reason: 'thirtysecond-unsupported' }; }
+    if (typeof HX.bumpGridEditGen === 'function') HX.bumpGridEditGen();
     try {
       const r = await HX.mcp.call('cue_set_props', { track_id: trackId, slot, quantize: wireQ }, { quiet: true });
       if (wireQ === 'thirtysecond') engineSupports32nd = true;
       if (wireQ === 'global') engineSupportsGlobalQuant = true;
       const cs = HX.cues && typeof HX.cues.slot === 'function' ? HX.cues.slot(trackId, slot) : null;
       if (cs) cs.quantize = wireQ;
+      if (typeof HX.bumpGridEditGen === 'function') HX.bumpGridEditGen();
+      if (HX.cues && typeof HX.cues.kick === 'function') HX.cues.kick();
       return r;
     } catch (e) {
       const msg = String((e && e.message) || '');

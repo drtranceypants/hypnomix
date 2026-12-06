@@ -3599,6 +3599,258 @@ class TestRound7Fixes(unittest.TestCase):
         self.assertEqual(out["afterReoUndo"], {"idx": 1, "jumpA": [2]})
         self.assertEqual(out["afterReoRedo"], {"idx": 2, "jumpA": [1]})
 
+    def test_r6_4_30_step_undo_redo_storm_with_interleaved_cue_list_polls_no_drift(self):
+        out = _run_node(
+            f"""
+            const listeners = {{}};
+            const mkEl = (tag, cls) => {{
+              const set = new Set((cls || '').split(/\\s+/).filter(Boolean));
+              const ds = {{}}, kids = [];
+              const el = {{
+                tagName: String(tag || 'div').toUpperCase(),
+                dataset: ds, children: kids, kids,
+                style: {{ setProperty: () => {{}}, removeProperty: () => {{}} }},
+                tabIndex: -1,
+                classList: {{
+                  add: (...cs) => cs.forEach((c) => set.add(c)),
+                  remove: (...cs) => cs.forEach((c) => set.delete(c)),
+                  toggle: (c, f) => (f === undefined ? (set.has(c) ? (set.delete(c), false) : (set.add(c), true)) : (f ? (set.add(c), true) : (set.delete(c), false))),
+                  contains: (c) => set.has(c),
+                }},
+                setAttribute: (k, v) => {{ if (k.startsWith('data-')) ds[k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase())] = String(v); }},
+                getAttribute: () => null,
+                append: (...ns) => ns.forEach((n) => {{ if (n && typeof n === 'object') {{ n.parentNode = el; kids.push(n); }} }}),
+                appendChild: (n) => {{ if (n && typeof n === 'object') {{ n.parentNode = el; kids.push(n); }} return n; }},
+                replaceChildren: (...ns) => {{ kids.length = 0; el.append(...ns); }},
+                addEventListener: () => {{}}, removeEventListener: () => {{}},
+                querySelector: () => null, querySelectorAll: () => [],
+                closest: () => null, contains: () => false, focus: () => {{}},
+              }};
+              return el;
+            }};
+            const viewEl = mkEl('div', ''), gridEl = mkEl('div', 'sg'), stripEl = mkEl('div', ''), qbarWrap = mkEl('div', '');
+            viewEl.append(gridEl, stripEl, qbarWrap);
+            /* Simulated engine truth vs UI cache (cues.tracks) */
+            const engineSlots = {{
+              0: {{ slot: 0, empty: false, name: 'S0', regionId: 'r0', beats: 4, quantize: 'bar', launchStyle: 'retrigger', followAction: 'again', followAction2: 'none', state: 'stopped' }},
+              1: {{ slot: 1, empty: false, name: 'S1', regionId: 'r1', beats: 4, quantize: 'bar', launchStyle: 'retrigger', followAction: 'none', followAction2: 'none', state: 'stopped' }},
+            }};
+            const uiSlots = {{
+              0: Object.assign({{}}, engineSlots[0]),
+              1: Object.assign({{}}, engineSlots[1]),
+            }};
+            const S = {{
+              session: {{
+                id: 'r6-4-s', tempo: 120, meter: [4, 4],
+                master: {{ id: 'master', name: 'Master', color: '#e0895d', vol: 0, pan: 0 }},
+                tracks: [{{ id: '312', name: 'Drums', kind: 'audio', color: '#e0895d', vol: 0, pan: 0, clips: [] }}],
+              }},
+              scenes: [], launched: {{}}, history: [], future: [],
+              ui: {{ view: 'session', selectedTrackId: '312', clipId: null }},
+            }};
+            const h = (tagSpec, attrs, ...children) => {{
+              const parts = String(tagSpec || 'div').split('.');
+              const el = mkEl(parts[0] || 'div', parts.slice(1).join(' '));
+              const flat = (arr) => arr.forEach((c) => (Array.isArray(c) ? flat(c) : (c && typeof c === 'object' && el.appendChild(c))));
+              flat(children);
+              return el;
+            }};
+            const cloneEngineCueList = (overrideSlots) => ({{
+              rolling: false, sample: 0, sampleRate: 48000, scenes: 8,
+              tracks: [{{
+                trackId: '312', name: 'Drums', dataType: 'audio', playingSlot: -1,
+                slots: Object.values(overrideSlots || engineSlots).filter((s) => s && !s.empty).map((s) => Object.assign({{}}, s)),
+              }}],
+            }});
+            const applyCueListToUi = (r) => {{
+              const tr = r && r.tracks && r.tracks[0];
+              if (!tr) return;
+              for (const k of Object.keys(uiSlots)) delete uiSlots[k];
+              (tr.slots || []).forEach((s) => {{ uiSlots[s.slot] = Object.assign({{}}, s); }});
+            }};
+            let pendingStalePayload = null;
+            let kickCount = 0;
+            let restoreOrderViolations = 0;
+            let inStorm = false;
+            const window = {{
+              addEventListener: () => {{}}, removeEventListener: () => {{}},
+              HX: {{
+                S, h, T: {{ playing: false }}, pos: () => 0,
+                $: (sel) => (sel === '#viewSession' ? viewEl : sel === '#sesGrid' ? gridEl : sel === '#sesStrip' ? stripEl : sel === '#sesBar' ? qbarWrap : null),
+                prefs: {{ get: (_, d) => d, set: () => {{}} }},
+                cues: {{
+                  available: () => true, rolling: false, rows: 8, sr: 48000, sample: 0,
+                  columns: () => S.session.tracks,
+                  tracks: {{ '312': {{ trackId: '312', name: 'Drums', dataType: 'audio', playingSlot: -1, slots: uiSlots }} }},
+                  slot: (tid, n) => (tid === '312' ? uiSlots[n] || null : null),
+                  apply: applyCueListToUi,
+                  kick: () => {{ kickCount++; }},
+                }},
+                cueSetClip: async (tid, n, src) => {{
+                  if (inStorm && src && !src.clear && src.regionId === 'r0') {{
+                    /* launchMaps & cueSources must already be restored BEFORE slotSourceSpec / cueSetClip runs */
+                    if (window.HX.launch.getSlotQuantize(tid, n) !== 'eighth') restoreOrderViolations++;
+                    const csMeta = window.HX.cueSources && window.HX.cueSources[tid + ':' + n];
+                    if (!csMeta || csMeta.sourceRegionId !== 'src_r0') restoreOrderViolations++;
+                  }}
+                  await new Promise((r) => setTimeout(r, 1));
+                  if (src && src.clear) {{ delete engineSlots[n]; return {{ ok: true }}; }}
+                  const p = src.props || {{}};
+                  engineSlots[n] = {{
+                    slot: n, empty: false, name: p.name || 'Clip', regionId: src.regionId || 'r', beats: p.beats || 4,
+                    quantize: p.quantize || 'bar', launchStyle: p.launch_style || 'retrigger',
+                    followAction: p.follow_action || 'none', followAction2: p.follow_action2 || 'none', state: 'stopped',
+                  }};
+                  /* Interleave a stale cue_list poll mid-edit / mid-restore */
+                  if (pendingStalePayload) {{
+                    const stale = pendingStalePayload;
+                    pendingStalePayload = null;
+                    window.HX.cues.apply(stale);
+                  }}
+                  return {{ ok: true }};
+                }},
+                mcp: {{
+                  connected: true,
+                  has: (t) => ['cue_set_props', 'cue_launch', 'cue_stop', 'cue_list'].includes(t),
+                  call: async (name, args) => {{
+                    if (name === 'cue_list') {{
+                      const snap = cloneEngineCueList();
+                      await new Promise((r) => setTimeout(r, 4));
+                      return snap;
+                    }}
+                    if (name === 'cue_set_props' && engineSlots[args.slot]) {{
+                      if (args.quantize !== undefined) engineSlots[args.slot].quantize = args.quantize;
+                      if (args.launch_style !== undefined) engineSlots[args.slot].launchStyle = args.launch_style;
+                      if (args.follow_action !== undefined) engineSlots[args.slot].followAction = args.follow_action;
+                    }}
+                    return {{ ok: true }};
+                  }},
+                }},
+                backToArrangement: async () => ({{ ok: true }}),
+                select: () => {{}}, launch: () => {{}}, launchScene: () => {{}}, stopTrackClip: () => {{}},
+                on: (ev, fn) => {{ (listeners[ev] = listeners[ev] || []).push(fn); }},
+                emit: (ev, p) => {{ (listeners[ev] || []).forEach((fn) => fn(p)); }},
+                onFrame: () => {{}}, bindDrag: () => {{}}, meterDb: () => -60,
+                isTrackSelected: () => false,
+                track: (id) => S.session.tracks.find((t) => t.id === id) || null,
+                fmtDb: () => '0.0', fmtPan: () => 'C', dbToY: () => 0.5, yToDb: () => 0, markHeld: () => {{}},
+                toast: () => {{}}, info: () => {{}},
+              }},
+              localStorage: {{ getItem: () => null, setItem: () => {{}} }},
+            }};
+            global.window = window; global.localStorage = window.localStorage;
+            global.document = {{
+              head: {{ appendChild: () => {{}} }},
+              body: mkEl('body', ''), documentElement: mkEl('html', ''),
+              getElementById: (id) => (id === 'viewSession' ? viewEl : id === 'sesGrid' ? gridEl : null),
+              querySelector: () => null, querySelectorAll: () => [],
+              createElement: (tag) => mkEl(tag, ''), addEventListener: () => {{}},
+            }};
+            {REQUIRE_LAUNCH_ALL}
+            require({json.dumps(str(JS / "clips.js"))});
+            window.HX.mountSession();
+            (async () => {{
+              const L = window.HX.launch;
+              window.HX.cueSources = {{ '312:0': {{ sourceRegionId: 'src_r0', triggerRegionId: 'r0' }} }};
+              /* 1) Start an in-flight cue_list poll with stale quantize='bar' while setSlotQuantize('eighth') runs */
+              const stalePollBeforeQuant = window.HX.mcp.call('cue_list', {{}}, {{ quiet: true }});
+              await L.setSlotQuantize('312', 0, 'eighth');
+              await L.setSlotLaunchMode('312', 0, 'gate');
+              await L.setSlotLegato('312', 0, true);
+              await L.setSlotQuantize('312', 1, 'sixteenth');
+              await L.setSlotLaunchMode('312', 1, 'toggle');
+              const kicksAfterPropEdits = kickCount;
+              L.setSceneFollowConfig(1, {{ enabled: true, bars: 2, actionA: 'next', chanceA: 100 }});
+              /* Even if a closure-local cues.js apply() receives stalePollBeforeQuant, guarded cue_list must synthesize current local quantize */
+              const staleRes = await stalePollBeforeQuant;
+              const staleResSlot0Q = staleRes && staleRes.tracks && staleRes.tracks[0] && staleRes.tracks[0].slots.find((s) => s.slot === 0).quantize;
+              window.HX.cues.apply(staleRes);
+              /* Also simulate a direct stale 'bar' overwrite on uiSlots[0] to test effectiveSlotForSnapshot */
+              uiSlots[0].quantize = 'bar';
+              const baselineMaps = L._captureLaunchMaps();
+
+              /* 2) Run 10 mixed grid edits with interleaved stale polls */
+              const doEdit = async (fn) => {{
+                pendingStalePayload = cloneEngineCueList();
+                await fn();
+              }};
+              await doEdit(() => window.HX.moveOrCopySlot('312', 0, '312', 4, false));
+              await doEdit(() => window.HX.moveOrCopySlot('312', 4, '312', 5, true));
+              await doEdit(() => window.HX.insertScene(0));
+              await doEdit(() => window.HX.duplicateScene(2));
+              await doEdit(() => window.HX.reorderScene(2, 4));
+              await doEdit(() => window.HX.deleteScene(0));
+              await doEdit(() => window.HX.moveOrCopySlotSelection('312', 5, [
+                {{ trackId: '312', slot: 5, kind: 'audio' }},
+                {{ trackId: '312', slot: 6, kind: 'audio' }},
+              ], '312', 2, false));
+              await doEdit(() => window.HX.insertScene(1));
+              await doEdit(() => window.HX.reorderScene(1, 3));
+              await doEdit(() => window.HX.deleteScene(3));
+
+              /* 3) 30-step Undo/Redo storm (10x Undo -> 10x Redo -> 10x Undo) with interleaved stale cue_list polls */
+              inStorm = true;
+              const undoOne = async () => {{
+                const e = S.history.pop();
+                if (!e) return;
+                S.future.push(e);
+                const racingPoll = window.HX.mcp.call('cue_list', {{}}, {{ quiet: true }});
+                pendingStalePayload = cloneEngineCueList();
+                await e.undo();
+                window.HX.cues.apply(await racingPoll);
+              }};
+              const redoOne = async () => {{
+                const e = S.future.pop();
+                if (!e) return;
+                S.history.push(e);
+                const racingPoll = window.HX.mcp.call('cue_list', {{}}, {{ quiet: true }});
+                pendingStalePayload = cloneEngineCueList();
+                await e.redo();
+                window.HX.cues.apply(await racingPoll);
+              }};
+              for (let i = 0; i < 10; i++) await undoOne();
+              for (let i = 0; i < 10; i++) await redoOne();
+              for (let i = 0; i < 10; i++) await undoOne();
+              inStorm = false;
+              /* Final fresh poll after storm settles */
+              const fresh = await window.HX.mcp.call('cue_list', {{}}, {{ quiet: true }});
+              window.HX.cues.apply(fresh);
+
+              const finalMaps = L._captureLaunchMaps();
+              const filledEngineRows = Object.keys(engineSlots).map(Number).sort((a, b) => a - b);
+              const filledUiRows = Object.keys(uiSlots).map(Number).sort((a, b) => a - b);
+              console.log(JSON.stringify({{
+                historyLen: S.history.length,
+                futureLen: S.future.length,
+                kicksAfterPropEdits,
+                staleResSlot0Q,
+                restoreOrderViolations,
+                filledEngineRows,
+                filledUiRows,
+                eng0: engineSlots[0] && {{ q: engineSlots[0].quantize, ls: engineSlots[0].launchStyle, fa: engineSlots[0].followAction, r: engineSlots[0].regionId }},
+                ui0: uiSlots[0] && {{ q: uiSlots[0].quantize, ls: uiSlots[0].launchStyle, fa: uiSlots[0].followAction, r: uiSlots[0].regionId }},
+                eng1: engineSlots[1] && {{ q: engineSlots[1].quantize, ls: engineSlots[1].launchStyle, fa: engineSlots[1].followAction, r: engineSlots[1].regionId }},
+                ui1: uiSlots[1] && {{ q: uiSlots[1].quantize, ls: uiSlots[1].launchStyle, fa: uiSlots[1].followAction, r: uiSlots[1].regionId }},
+                mapsMatch: JSON.stringify(finalMaps) === JSON.stringify(baselineMaps),
+                finalMaps,
+                baselineMaps,
+              }}));
+            }})();
+            """
+        )
+        self.assertEqual(out["historyLen"], 0)
+        self.assertEqual(out["futureLen"], 10)
+        self.assertGreaterEqual(out["kicksAfterPropEdits"], 4)
+        self.assertEqual(out["staleResSlot0Q"], "eighth")
+        self.assertEqual(out["restoreOrderViolations"], 0)
+        self.assertEqual(out["filledEngineRows"], [0, 1])
+        self.assertEqual(out["filledUiRows"], [0, 1])
+        self.assertEqual(out["eng0"], {"q": "eighth", "ls": "gate", "fa": "again", "r": "r0"})
+        self.assertEqual(out["ui0"], out["eng0"])
+        self.assertEqual(out["eng1"], {"q": "sixteenth", "ls": "toggle", "fa": "none", "r": "r1"})
+        self.assertEqual(out["ui1"], out["eng1"])
+        self.assertTrue(out["mapsMatch"], f"finalMaps={out['finalMaps']} != baselineMaps={out['baselineMaps']}")
+
 
 if __name__ == "__main__":
     unittest.main()

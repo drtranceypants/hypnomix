@@ -34,6 +34,11 @@
     if (S.session && S.session.clipLegato) Object.assign(slotLegato, S.session.clipLegato);
   }
 
+  L._getExplicitSlotMode = function (trackId, slot) {
+    const k = I.slotKey(trackId, slot);
+    return Object.prototype.hasOwnProperty.call(userSlotModes, k) && I.VALID_MODE.has(userSlotModes[k]) ? userSlotModes[k] : null;
+  };
+
   /* User's stored mode ALWAYS takes priority over engine launchStyle (Repeat stays Repeat forever) */
   L.getSlotLaunchMode = function (trackId, slot) {
     const k = I.slotKey(trackId, slot);
@@ -57,10 +62,13 @@
     const dc = I.findDemoClip(trackId, slot);
     if (dc) dc.launch = Object.assign(L.getClipConfig(dc), { mode: norm });
     if (HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function' && (!HX.mcp.has || HX.mcp.has('cue_set_props'))) {
+      if (typeof HX.bumpGridEditGen === 'function') HX.bumpGridEditGen();
       try {
         const r = await HX.mcp.call('cue_set_props', { track_id: trackId, slot, launch_style: engineStyle }, { quiet: true });
         const cs = HX.cues && typeof HX.cues.slot === 'function' ? HX.cues.slot(trackId, slot) : null;
         if (cs) cs.launchStyle = engineStyle;
+        if (typeof HX.bumpGridEditGen === 'function') HX.bumpGridEditGen();
+        if (HX.cues && typeof HX.cues.kick === 'function') HX.cues.kick();
         if (HX.emit) HX.emit('cues-structure');
         return r;
       } catch (_) { return null; }
