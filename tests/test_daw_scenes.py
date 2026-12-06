@@ -155,6 +155,17 @@ class SliceTest(unittest.TestCase):
                 self.assertTrue(Path(c["file"]).parent.name.startswith("scene_"))
             self.assertEqual(len({sf.info(c["file"]).frames for c in clips}), 1)
 
+    def test_a_crafted_manifest_cannot_delete_files_outside_auto_scenes(self):
+        victim = self.dir / "victim.wav"
+        victim.write_bytes(b"keep me")
+        auto = self.dir / "auto_scenes"
+        (auto / "scene_01").mkdir(parents=True)
+        (auto / "manifest.json").write_text(json.dumps(
+            {"clips": [{"file": str(auto / "scene_01" / ".." / ".." / "victim.wav")}]}), encoding="utf-8")
+        res = DS.slice_session_scenes(self.session, scenes=self.scenes(), refresh=True)
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(victim.read_bytes(), b"keep me")
+
     def test_slices_start_on_the_scene_beat(self):
         import soundfile as sf
         res = DS.slice_session_scenes(self.session, scenes=self.scenes())

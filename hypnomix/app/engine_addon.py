@@ -250,7 +250,10 @@ def program(ver):
 
 
 def _vkey(v):
-    return tuple(int(x) for x in re.findall(r"[0-9]+", v))
+    """Sort key for an engine version: 0.5.0-rc1 < 0.5.0 < 0.5.1 (a prerelease sorts before its final)."""
+    base, _, pre = str(v).partition("-")
+    nums = tuple(int(x) for x in re.findall(r"[0-9]+", base))
+    return (nums, 0 if pre else 1, tuple(int(x) for x in re.findall(r"[0-9]+", pre)))
 
 
 def installed_versions():
@@ -438,7 +441,9 @@ NOTICE_TESTS = (re.compile(r"general public licen[sc]e", re.I),
 # GitHub's build machines (runner, runneradmin) are public accounts, not a person's: prebuilt third-party libraries
 # (MSYS2's rav1e and librsvg, for instance) carry their source paths, so they are not a builder's home.
 HOME_PATH = re.compile(rb"/Users/(?!Shared/|runner/|runneradmin/)[A-Za-z0-9._-]+/")
-HOME_PATH_WIN = re.compile(rb"[A-Za-z]:[/\\]Users[/\\](?!Public[/\\]|runneradmin[/\\]|runner[/\\])[A-Za-z0-9._-]+[/\\]")
+_SEP = rb"(?:\\\\|[/\\])"  # one separator: /, \ or an escaped \\ (as in C strings and JSON)
+HOME_PATH_WIN = re.compile(rb"(?i)[a-z]:" + _SEP + rb"users" + _SEP + rb"(?!(?:public|runneradmin|runner)" + _SEP + rb")"
+                           rb"[a-z0-9._ -]+" + _SEP)
 HOME_PATH_LINUX = re.compile(rb"/home/(?!runner/|runneradmin/)[A-Za-z0-9._-]+/")
 NO_LICENCE = "the engine kit has no licence text: COPYING (the GNU General Public License) must be at the top of the kit"
 NO_NOTICE = ("the engine kit has no source notice: SOURCE.txt must say the licence (GNU General Public License, version 2 or "
@@ -453,7 +458,7 @@ def _builder_strings():
     try:
         import getpass
         u = getpass.getuser()
-        if len(u) >= 5:
+        if len(u) >= 5 and u.lower() not in ("runner", "runneradmin"):  # GitHub's build accounts (see HOME_PATH)
             out.append(re.compile(rb"(?<![A-Za-z0-9_])" + re.escape(u.encode()) + rb"(?![A-Za-z0-9_])"))
     except Exception:
         pass

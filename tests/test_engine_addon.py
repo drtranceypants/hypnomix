@@ -497,6 +497,11 @@ class Versions(Base):
         self.assertTrue(v2.is_dir())
         self.assertEqual(EA.state()["versions"], ["2.0.0"])
 
+    def test_a_prerelease_sorts_before_its_final_version(self):
+        order = ["0.4.9", "0.5.0-rc1", "0.5.0-rc2", "0.5.0", "0.5.1", "0.10.0", "1.0.0"]
+        self.assertEqual(sorted(reversed(order), key=EA._vkey), order)
+        self.assertLess(EA._vkey("0.5.0-rc1"), EA._vkey("0.5.0"))      # a final 0.5.0 is never removed by its own rc
+
     def test_a_program_outside_the_add_on_folder_removes_nothing(self):
         self.publish()
         EA.install()
@@ -938,7 +943,8 @@ class Archive(Base):
         for ok in (b"C:\\" + u + b"\\runneradmin\\.cargo\\x.rs", b"D:/" + u + b"/runner/x", b"/" + u + b"/runner/work/x", b"/" + h + b"/runner/x"):
             with tempfile.TemporaryDirectory() as td:
                 self.assertEqual(EA.kit_problems(make_kit(td, extra={"bin/lib.dll": b"x" + ok + b"y"})), [], ok)
-        for bad in (b"C:\\" + u + b"\\nick\\x", b"C:\\" + u + b"\\runneradminX\\x", b"/" + u + b"/nick/x", b"/" + h + b"/user/x"):
+        for bad in (b"c:\\" + u.lower() + b"\\nick\\x", b"C:\\" + u + b"\\Jo Smith\\x", b"C:\\\\" + u + b"\\\\nick\\\\x",
+                    b"C:\\" + u + b"\\nick\\x", b"C:\\" + u + b"\\runneradminX\\x", b"/" + u + b"/nick/x", b"/" + h + b"/user/x"):
             with tempfile.TemporaryDirectory() as td:
                 self.assertTrue(EA.kit_problems(make_kit(td, extra={"bin/lib.dll": b"x" + bad + b"y"})), bad)
 

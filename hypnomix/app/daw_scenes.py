@@ -905,8 +905,8 @@ def slice_session_scenes(
     if old:
         for c in old.get("clips") or []:
             try:
-                f = Path(c["file"])
-                if f.is_file() and out in f.parents:
+                f = Path(c["file"]).resolve()
+                if f.is_file() and out.resolve() in f.parents:
                     f.unlink()
             except Exception:
                 pass
