@@ -211,19 +211,26 @@ document.addEventListener('click', async e => {
       const s = $('#csaved'); if (s) s.textContent = C.models.length + ' models: pick one in the Model box'; }
     else if (b.id === 'creset') { await post('/api/chat/reset', {}); C.draft = ''; await chatPoll(true); }
     else if (b.id === 'csend') { const t = $('#ctext').value.trim(); if (!t) return; C.draft = ''; $('#ctext').value = '';
-      await post('/api/chat/send', {text: t}); await chatPoll(); }
-    else if (b.id === 'cstop') { C.stopping = true; chatDraw(); await post('/api/chat/stop', {}); }
+      try { await post('/api/chat/send', {text: t}); } catch (err) { C.draft = t; if ($('#ctext')) $('#ctext').value = t; throw err; }
+      await chatPoll(); }
+    else if (b.id === 'cstop') { C.stopping = true; chatDraw();
+      try { await post('/api/chat/stop', {}); }
+      catch (err) { C.stopping = false; b.disabled = false; if (b.textContent === 'Stopping…') b.textContent = 'Stop'; chatDraw(); throw err; } }
     else if (b.dataset.chatok) { b.disabled = true;     // one click, one answer; the card's digest says which call this approves
-      await post('/api/chat/answer', {id: b.dataset.chatok, ok: true, digest: b.dataset.digest || (C.pending && C.pending.id === b.dataset.chatok ? C.pending.digest : undefined) || undefined}); await chatPoll(); }
+      try { await post('/api/chat/answer', {id: b.dataset.chatok, ok: true, digest: b.dataset.digest || (C.pending && C.pending.id === b.dataset.chatok ? C.pending.digest : undefined) || undefined}); }
+      catch (err) { b.disabled = false; chatDraw(); throw err; }
+      await chatPoll(); }
     else if (b.dataset.chatchoice) { await post('/api/chat/answer', {id: b.dataset.chatchoice, ok: true, choice: b.dataset.value}); await chatPoll(); }
     else if (b.dataset.cagain) { if (!C.busy) { await post('/api/chat/send', {text: b.dataset.cagain}); await chatPoll(); } }
     else if (b.dataset.chatno) { await post('/api/chat/answer', {id: b.dataset.chatno, ok: false}); await chatPoll(); }
     else if (b.dataset.cpick) { const r = await post('/api/pick', {kind: b.dataset.cpick}); if (r.path) {
       const t = $('#ctext'); t.value = (t.value + ' "' + r.path + '"').trim(); C.draft = t.value; t.focus(); } }
-  } catch (err) { alert(err.message); }
+  } catch (err) { (typeof showMsg === 'function' ? showMsg : alert)((err && err.message) || String(err)); }
 });
 document.addEventListener('change', e => { if (S.view === 'chat' && e.target.id === 'clisten') {
-  post('/api/chat/settings', {listen_provider: e.target.value}).then(s => { C.settings = s; C.lmodels = []; C.lopen = true; chatDraw(); }); } });
+  post('/api/chat/settings', {listen_provider: e.target.value})
+    .then(s => { C.settings = s; C.lmodels = []; C.lopen = true; chatDraw(); })
+    .catch(err => { chatDraw(); (typeof showMsg === 'function' ? showMsg : alert)((err && err.message) || 'Could not update listener setting.'); }); } });
 document.addEventListener('change', e => { if (S.view === 'chat' && e.target.id === 'cprov') {
   C.draftProv = e.target.value; C.models = []; C.open = true; chatDraw(); } });
 document.addEventListener('keydown', e => { if (S.view === 'chat' && e.target.id === 'ctext' && e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {

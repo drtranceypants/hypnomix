@@ -3,7 +3,8 @@
 // macOS only for now (on another system the tab says so). A download nobody can verify is installed only after a second,
 // plain-words confirmation (unverified: true); a running install can be cancelled.
 // Uses the page's own helpers: $, esc, get, post, go, S.
-const ST = {data: null, q: '', ptype: '', kind: '', fmt: '', lic: '', sort: 'best', mine: false, mpe: false, open: {}, updates: {}, checking: false, timer: null};
+const ST = {data: null, q: '', ptype: '', kind: '', fmt: '', lic: '', sort: 'best', mine: false, mpe: false, open: {}, updates: {}, checking: false, timer: null, pollFails: 0, pollErr: '', updateErr: ''};
+const ST_POLL_FAIL_MAX = 3;
 
 const ST_PLUGIN_TYPES = [
   'Reverb & Space', 'Delay & Echo', 'Distortion & Saturation', 'Compressor & Dynamics',
@@ -143,7 +144,11 @@ function stStarsHtml(it) {
     + `<span class="st-score">${score.toFixed(1)}</span><span class="st-pop-badge ${tierCls}">${esc(tier)}</span>${yours}</div>`;
 }
 
-async function storeLoad() { ST.data = await get('/api/store/state'); return ST.data; }
+async function storeLoad() {
+  ST.data = await get('/api/store/state');
+  ST.pollFails = 0; ST.pollErr = ''; ST.updateErr = '';
+  return ST.data;
+}
 
 function storePillsHtml() {
   const D = ST.data;
@@ -205,7 +210,11 @@ function storeList() {
   } else {
     cardsHtml = hits.map(storeCard).join('');
   }
-  return `<p class="count">${hits.length} of ${D.items.length}</p><div class="grid">${cardsHtml}</div>`;
+  const errs = [
+    ST.pollErr ? `<div class="msg err" id="stpollerr" role="alert">${esc(ST.pollErr)}</div>` : '',
+    ST.updateErr ? `<div class="msg err" id="stupderr" role="alert">${esc(ST.updateErr)}</div>` : '',
+  ].join('');
+  return `${errs}<p class="count">${hits.length} of ${D.items.length}</p><div class="grid">${cardsHtml}</div>`;
 }
 
 function storeCard(it) {
@@ -281,8 +290,31 @@ function storeDraw() {
 }
 
 async function storePoll() {
-  if (S.view !== 'store') { ST.timer = null; return; }
-  try { const r = await get('/api/store/jobs'); ST.data.jobs = r.jobs; ST.data.status = r.status; } catch (e) { /* the app restarted */ }
+  ST.timer = null;
+  if (S.view !== 'store') return;
+  try {
+    const r = await get('/api/store/jobs');
+    if (ST.data) { ST.data.jobs = r.jobs; ST.data.status = r.status; }
+    ST.pollFails = 0;
+    ST.pollErr = '';
+  } catch (e) {
+    ST.pollFails = (ST.pollFails || 0) + 1;
+    if (ST.pollFails >= ST_POLL_FAIL_MAX) {
+      const msg = (e && e.message) || 'Could not reach HypnoMix.';
+      ST.pollErr = 'Connection lost while checking store progress (' + msg + '). Check that HypnoMix is running and try again.';
+      if (ST.data && ST.data.jobs) {
+        for (const j of Object.values(ST.data.jobs)) {
+          if (j && !j.ended) {
+            j.ended = Date.now() / 1000;
+            j.error = 'Lost connection while checking progress: ' + msg;
+          }
+        }
+      }
+      if (typeof showMsg === 'function') showMsg(ST.pollErr);
+      storeDraw();
+      return;
+    }
+  }
   storeDraw();
   ST.timer = stRunning() ? setTimeout(storePoll, 700) : null;
 }
@@ -319,22 +351,43 @@ document.addEventListener('click', async e => {
     else if (d.stinst) {
       if (d.replace && !confirm('Replace what is already there? The old copies are moved to the store\'s trash folder, not deleted now; Disk care clears that trash after 60 days.')) return;
       if (d.unverified && !confirm('NOT VERIFIED.\n\nThis download has no fingerprint from its publisher to be checked against, so HypnoMix cannot tell whether the file is the one the publisher released. If it is an installer package, it will run with administrator rights once you click through Apple\'s Installer.\n\nInstall it anyway?')) return;
+      ST.pollFails = 0; ST.pollErr = '';
       await post('/api/store/install', {id: d.stinst, replace: !!d.replace, unverified: !!d.unverified}); await storePoll(); storeWatch();
-    } else if (d.stcancel) { await post('/api/store/cancel', {id: d.stcancel}); await storePoll();
+    } else if (d.stcancel) { ST.pollFails = 0; ST.pollErr = ''; await post('/api/store/cancel', {id: d.stcancel}); await storePoll();
     } else if (d.stun) {
       const s = ST.data.status[d.stun] || {};
       const msg = s.method === 'pkg' ? 'Forget this item? The kept installer is deleted. What the publisher\'s installer put on your Mac stays: remove that with their instructions.'
         : `Uninstall? This removes exactly what the store installed:\n\n${(s.paths || []).join('\n')}`;
       if (!confirm(msg)) return;
+      ST.pollFails = 0; ST.pollErr = '';
       await post('/api/store/uninstall', {id: d.stun}); await storePoll(); storeWatch();
     } else if (d.stpkg) { const r = await post('/api/store/open-installer', {id: d.stpkg}); if (!r.opened) alert('Could not open it here: find it in the Details.'); }
     else if (d.streveal) await post('/api/store/reveal', {path: d.streveal});
     else if (d.stforget) { await post('/api/store/forget', {id: d.stforget}); delete ST.data.jobs[d.stforget]; storeDraw(); }
     else if (b.id === 'stupd') {
       ST.checking = true; b.disabled = true; b.textContent = 'Checking…';
-      try { ST.updates = await get('/api/store/updates'); } finally { ST.checking = false; b.disabled = false; b.textContent = 'Check for updates'; }
-      const n = Object.values(ST.updates).filter(u => u.update).length;
-      b.textContent = n ? `${n} update${n === 1 ? '' : 's'}` : 'Up to date';
+      try {
+        ST.updates = await get('/api/store/updates');
+        const vals = Object.values(ST.updates || {});
+        const n = vals.filter(u => u && u.update).length;
+        const errs = vals.filter(u => u && u.error);
+        if (errs.length) {
+          const sample = String(errs[0].error || 'offline or unreachable');
+          ST.updateErr = n
+            ? `Found ${n} update${n === 1 ? '' : 's'}, but could not check ${errs.length} item${errs.length === 1 ? '' : 's'} (offline or unreachable): ${sample}`
+            : `Could not check for updates (${errs.length} item${errs.length === 1 ? '' : 's'} offline or unreachable): ${sample}`;
+          b.textContent = n ? `${n} update${n === 1 ? '' : 's'} (${errs.length} failed)` : 'Update check failed';
+          if (typeof showMsg === 'function') showMsg(ST.updateErr, 'hint');
+        } else {
+          ST.updateErr = '';
+          b.textContent = n ? `${n} update${n === 1 ? '' : 's'}` : 'Up to date';
+        }
+      } catch (err) {
+        ST.updateErr = 'Could not check for updates: ' + ((err && err.message) || 'network error');
+        b.textContent = 'Update check failed';
+        storeDraw();
+        throw err;
+      } finally { ST.checking = false; b.disabled = false; }
       storeDraw();
     }
   } catch (err) { alert(err.message); }
