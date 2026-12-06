@@ -1770,6 +1770,71 @@ class TestMergedReviewR4Fixes(unittest.TestCase):
         self.assertEqual(out["directStops"], 0)
         self.assertTrue(out["playCalls"] and out["playCalls"][0]["opts"].get("fromSession") is True)
 
+    def test_m02_back_to_arrangement_cancels_scene_follow_and_restores_clips(self):
+        out = _run_node(
+            f"""
+            const calls = [], listeners = {{}}, launched = [];
+            const slot0 = {{ slot: 0, empty: false, beats: 4, followAction: 'next', followAction2: 'none', jumpTargets: [] }};
+            const window = {{
+              HX: {{
+                S: {{ session: {{ id: 'm02-s', tempo: 120, meter: [4, 4] }}, ui: {{ view: 'session' }} }},
+                T: {{ playing: true }},
+                pos: () => 0,
+                launchScene: (n) => launched.push(n),
+                backToArrangement: async () => {{ return {{ ok: true }}; }},
+                cues: {{
+                  available: () => true,
+                  rolling: true,
+                  tracks: {{ '312': {{ slots: {{ 0: slot0 }} }} }},
+                  slot: (tid, n) => (tid === '312' && n === 0 ? slot0 : null),
+                  kick: () => {{}},
+                }},
+                mcp: {{
+                  connected: true,
+                  has: (t) => t === 'cue_set_props',
+                  call: async (name, args) => {{ calls.push({{ name, args }}); return {{ ok: true }}; }},
+                }},
+                on: (ev, fn) => {{ (listeners[ev] = listeners[ev] || []).push(fn); }},
+                emit: (ev, p) => {{ (listeners[ev] || []).forEach((fn) => fn(p)); }},
+              }},
+              localStorage: {{ getItem: () => null, setItem: () => {{}} }},
+            }};
+            global.window = window; global.localStorage = window.localStorage;
+            require({json.dumps(str(JS / "launch.js"))});
+            require({json.dumps(str(JS / "follow_actions.js"))});
+            (async () => {{
+              const L = window.HX.launch;
+              L.setSceneFollowConfig(0, {{ enabled: true, bars: 1, actionA: 'next', chanceA: 100 }});
+              /* Path 1: HX.backToArrangement() cancels activeSceneFollow and restores clip follow */
+              L.onSceneLaunched(0, {{ beat: 0 }});
+              const activeBeforeBta = !!L.getActiveSceneFollow();
+              const faSuppressed = slot0.followAction;
+              await window.HX.backToArrangement();
+              const activeAfterBta = !!L.getActiveSceneFollow();
+              const faAfterBta = slot0.followAction;
+              /* Ticking past beat 4 MUST NOT launch scene 1 */
+              L.tickSceneFollow(6);
+              const launchedAfterBta = launched.slice();
+              /* Path 2: 'back-to-arrangement' event alone also cancels & restores */
+              L.onSceneLaunched(0, {{ beat: 8 }});
+              window.HX.emit('back-to-arrangement', {{}});
+              const activeAfterEv = !!L.getActiveSceneFollow();
+              const faAfterEv = slot0.followAction;
+              console.log(JSON.stringify({{
+                activeBeforeBta, faSuppressed, activeAfterBta, faAfterBta,
+                launchedAfterBta, activeAfterEv, faAfterEv,
+              }}));
+            }})();
+            """
+        )
+        self.assertTrue(out["activeBeforeBta"])
+        self.assertEqual(out["faSuppressed"], "none")
+        self.assertFalse(out["activeAfterBta"])
+        self.assertEqual(out["faAfterBta"], "next")
+        self.assertEqual(out["launchedAfterBta"], [])
+        self.assertFalse(out["activeAfterEv"])
+        self.assertEqual(out["faAfterEv"], "next")
+
 
 if __name__ == "__main__":
     unittest.main()

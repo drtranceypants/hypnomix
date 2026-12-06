@@ -14,11 +14,7 @@
   const sceneOverriddenClipFollows = Object.create(null);
   const userSlotFollows = Object.create(null); /* logical action per slot for group-target recomputation */
   const rememberedClipFollow = Object.create(null);
-  let activeSceneFollow = null;
-  let internalSceneChain = false;
-  let launchSceneHooked = false;
-  let sawSceneLaunchEvent = false;
-  let handledByWrapper = null;
+  let activeSceneFollow = null, internalSceneChain = false, launchSceneHooked = false, sawSceneLaunchEvent = false, handledByWrapper = null, sawBtaEvent = false;
 
   function persistFollowState() {
     const sfCopy = S.session && S.session.sceneFollowActions ? Object.assign({}, S.session.sceneFollowActions) : {};
@@ -67,11 +63,7 @@
     } catch (_) {}
   }
 
-  function arraysEqual(a, b) {
-    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
-    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
-    return true;
-  }
+  function arraysEqual(a, b) { return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => v === b[i]); }
 
   /* Recompute group-bounded jump_targets when track clip occupancy changes (F-09),
      NEVER clobbering slots currently overridden by a Scene Follow Action (R2-05). */
@@ -338,36 +330,25 @@
 
   /* ── Drift-Free Tempo-Map-Aware Quantized Scene Follow Actions ── */
   function currentBpm(beat) {
-    if (typeof HX.bpmAt === 'function' && Number.isFinite(beat)) {
-      const b = Number(HX.bpmAt(beat));
-      if (b > 0) return b;
-    }
-    return (S.session && S.session.tempo > 0) ? Number(S.session.tempo) : 120;
+    const b = (typeof HX.bpmAt === 'function' && Number.isFinite(beat)) ? Number(HX.bpmAt(beat)) : 0;
+    return b > 0 ? b : ((S.session && S.session.tempo > 0) ? Number(S.session.tempo) : 120);
   }
-
   function getSceneName(idx) {
-    if (typeof HX.getSceneName === 'function') {
-      const n = HX.getSceneName(idx);
-      if (n) return String(n);
-    }
+    if (typeof HX.getSceneName === 'function') { const n = HX.getSceneName(idx); if (n) return String(n); }
     if (typeof document !== 'undefined' && document && typeof document.querySelector === 'function') {
       const el = document.querySelector('#viewSession .scene[data-key="scene:' + idx + '"] .scene-name');
       if (el && el.textContent) return el.textContent.trim();
     }
     return S.scenes && S.scenes[idx] && S.scenes[idx].name ? String(S.scenes[idx].name) : '';
   }
-
   function beatsPerBar() {
     const m = (S.session && (S.session.meter || S.session.timeSig)) || [4, 4];
     return Math.max(1, (m[0] || 4) * (4 / (m[1] || 4)));
   }
-
   function actualTransportBeat() {
     if (HX.cues && typeof HX.cues.available === 'function' && HX.cues.available() && HX.cues.sample > 0) {
-      const sr = HX.cues.sr || (S.session && S.session.sampleRate) || 48000;
-      const sec = HX.cues.sample / sr;
-      if (typeof HX.secToBeats === 'function') return HX.secToBeats(sec);
-      return (sec * ((S.session && S.session.tempo > 0) ? S.session.tempo : 120)) / 60;
+      const sec = HX.cues.sample / (HX.cues.sr || (S.session && S.session.sampleRate) || 48000);
+      return typeof HX.secToBeats === 'function' ? HX.secToBeats(sec) : (sec * ((S.session && S.session.tempo > 0) ? S.session.tempo : 120)) / 60;
     }
     return typeof HX.pos === 'function' ? HX.pos() : 0;
   }
@@ -530,7 +511,17 @@
     HX.launchScene = wrapped;
     launchSceneHooked = true;
   }
-  wrapLaunchScene();
+  function cancelActiveSceneFollow() {
+    if (!activeSceneFollow && !Object.keys(sceneOverriddenClipFollows).length) return;
+    activeSceneFollow = null; restoreSceneOverriddenClips();
+  }
+  function wrapBackToArrangement() {
+    if (typeof HX.backToArrangement !== 'function' || HX.backToArrangement._hxSceneFollowWrapped) return;
+    const prev = HX.backToArrangement;
+    const wrapped = function () { sawBtaEvent = false; const r = prev.apply(this, arguments); if (!sawBtaEvent) cancelActiveSceneFollow(); return r; };
+    wrapped._hxSceneFollowWrapped = true; HX.backToArrangement = wrapped;
+  }
+  wrapLaunchScene(); wrapBackToArrangement();
 
   function handleGlobalFollowClick(e) {
     const tgt = e && e.target;
@@ -586,12 +577,13 @@
       if (handledByWrapper === Number(idx)) { handledByWrapper = null; return; }
       if (!internalSceneChain) L.onSceneLaunched(Number(idx));
     });
-    HX.on('session', () => { activeSceneFollow = null; if (L.closeSceneFollowPopover) L.closeSceneFollowPopover(); hydrateFollowState(); wrapLaunchScene(); });
-    HX.on('live', () => { hydrateFollowState(); wrapLaunchScene(); });
+    HX.on('back-to-arrangement', () => { sawBtaEvent = true; cancelActiveSceneFollow(); });
+    HX.on('session', () => { activeSceneFollow = null; if (L.closeSceneFollowPopover) L.closeSceneFollowPopover(); hydrateFollowState(); wrapLaunchScene(); wrapBackToArrangement(); });
+    HX.on('live', () => { hydrateFollowState(); wrapLaunchScene(); wrapBackToArrangement(); });
     HX.on('cues-structure', async () => {
       if (!activeSceneFollow && Object.keys(sceneOverriddenClipFollows).length && HX.mcp && HX.mcp.connected) await restoreSceneOverriddenClips();
       await recomputeGroupFollowTargets(); await reassertSceneOverrides();
     });
-    HX.on('transport', () => { if (HX.T && !HX.T.playing && activeSceneFollow) { activeSceneFollow = null; restoreSceneOverriddenClips(); } });
+    HX.on('transport', () => { if (HX.T && !HX.T.playing && activeSceneFollow) cancelActiveSceneFollow(); });
   }
 })();
