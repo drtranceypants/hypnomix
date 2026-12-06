@@ -5607,6 +5607,163 @@ function snap(sample, rolling, playingSlot, s0State, s1State, frac0, frac1, s1Qu
         self.assertEqual(caps[1]["end_sample"], r["stopSample"])
         self.assertEqual(caps[1]["at_sample"] - caps[0]["end_sample"], 0)
 
+    def test_r9_4b_rejected_none_retrigger_leaves_active_take_as_one_region(self):
+        """R9-4(b): A rejected None-quantize retrigger on an active slot must NOT split the active
+        take into two regions; a successful None-quantize retrigger still splits cleanly."""
+        script = r"""
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const root = __ROOT__;
+
+function makeEnv(rejectRetrigger) {
+  let nowMs = 1000;
+  const captures = [];
+  let nextRegionId = 1;
+  let launchCount = 0;
+  let pendingReject = null;
+  const bus = {};
+  const HX = {
+    S: {
+      session: {
+        name: 'R94bTest', path: '/tmp/r94b', tempo: 120, meter: [4, 4], sampleRate: 48000, lengthBeats: 64,
+        tracks: [{ id: '23271', name: 'Loops', kind: 'audio', real: true, clips: [] }],
+        returns: [], master: { id: 'm', name: 'Master', isMaster: true },
+      },
+      ui: { view: 'session', backToArr: false },
+      history: [], future: [], launched: {},
+    },
+    T: { playing: false, rec: false, sessionRec: false, beat: 0, anchorBeat: 0, anchorT: 1000 },
+    engineSessionPath: '/tmp/r94b',
+    enginePid: 94201,
+    mcp: {
+      connected: true,
+      has: (n) => ['cue_list', 'cue_launch', 'cue_stop', 'transport_play', 'transport_stop', 'transport_locate_sample', 'cue_capture_to_arrangement', 'region_resize_samples', 'session_undo', 'session_redo'].includes(n),
+      call: async (name, args) => {
+        if (name === 'cue_launch') {
+          launchCount++;
+          if (rejectRetrigger && launchCount === 2) {
+            await new Promise((_, reject) => { pendingReject = () => reject(new Error('retrigger rejected')); });
+          }
+          return { ok: true };
+        }
+        if (name === 'cue_stop') return { ok: true };
+        if (name === 'transport_play') return { ok: true, sample: Math.round((HX.T.beat / 2) * 48000) };
+        if (name === 'transport_stop') return { ok: true, sample: Math.round((HX.T.beat / 2) * 48000) };
+        if (name === 'transport_locate_sample') return { ok: true, sample: args.sample || 0 };
+        if (name === 'cue_capture_to_arrangement') {
+          const id = 'r' + (nextRegionId++);
+          captures.push({ id, track_id: args.track_id, slot: args.slot, at_sample: args.at_sample, end_sample: args.at_sample + 192000 });
+          return { ok: true, regionId: id, lengthSamples: 192000 };
+        }
+        if (name === 'region_resize_samples') {
+          const rid = args.region_id || args.regionId;
+          const c = captures.find((x) => x.id === rid);
+          if (c) {
+            const s = args.start_sample != null ? args.start_sample : args.startSample;
+            const e = args.end_sample != null ? args.end_sample : args.endSample;
+            if (s != null) c.at_sample = s;
+            if (e != null) c.end_sample = e;
+          }
+          return { ok: true };
+        }
+        return { ok: true };
+      },
+    },
+    tabLeader: { id: 'tab-r94b', isLeader: () => true, claim: () => true, broadcast: () => {} },
+    $: () => null,
+    on: (ev, fn) => { (bus[ev] = bus[ev] || []).push(fn); },
+    emit: (ev, d) => { (bus[ev] || []).forEach((fn) => fn(d)); },
+    track: (id) => HX.S.session.tracks.find((t) => t.id === String(id)),
+    pos: () => HX.T.beat,
+    serial: (fn) => fn(),
+    toast: () => {}, log: () => {},
+    play: async () => { HX.T.playing = true; HX.T.anchorBeat = HX.T.beat; HX.T.anchorT = nowMs; return { ok: true, sample: Math.round((HX.T.beat / 2) * 48000) }; },
+    stop: async () => {
+      const endBeat = HX.T.beat;
+      HX.T.playing = false;
+      HX.cues.captureStopForArrRec(endBeat);
+      await HX.cues.flushArrangementRec();
+      return { ok: true, sample: Math.round((endBeat / 2) * 48000) };
+    },
+  };
+  const ctx = vm.createContext({
+    window: null, document: { getElementById: () => null, querySelector: () => null },
+    HX, performance: { now: () => nowMs },
+    setTimeout: () => 1, clearTimeout: () => {},
+    localStorage: { length: 0, key: () => null, getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    console,
+  });
+  ctx.window = ctx;
+  vm.runInContext(fs.readFileSync(path.join(root, 'js/cues.js'), 'utf8'), ctx);
+  return { HX, getCaps: () => captures.slice().sort((a, b) => a.at_sample - b.at_sample), triggerReject: () => pendingReject && pendingReject() };
+}
+
+function snap(sample, rolling, playingSlot, frac = 0) {
+  return {
+    sample, sampleRate: 48000, rolling, scenes: 8,
+    tracks: [{
+      trackId: '23271', name: 'Loops', dataType: 'audio', playingSlot,
+      slots: [
+        { slot: 0, name: 'Loop A', state: playingSlot === 0 ? 'running' : 'stopped', queued: false, quantize: 'none', lengthSeconds: 4.0, beats: 8, positionFraction: frac, followAction: 'again' },
+      ],
+    }],
+  };
+}
+
+(async () => {
+  /* A: Rejected None retrigger (with an in-flight poll before rejection) -> 1 unbroken region */
+  const envA = makeEnv(true);
+  const HA = envA.HX;
+  HA.T.playing = false; HA.T.rec = true; HA.T.beat = 0;
+  HA.cues.apply(snap(0, false, -1), HA.cues._seq(), HA.cues._launchGen().doneGen);
+  await HA.launch('23271', 0);
+  HA.T.beat = (14400 / 48000) * 2;
+  HA.cues.apply(snap(14400, true, 0, 14400 / 192000), HA.cues._seq(), HA.cues._launchGen().doneGen);
+
+  HA.T.beat = (28800 / 48000) * 2;
+  const retrigP = HA.launch('23271', 0);
+  /* Poll arrives while retrigger RPC is still in flight */
+  HA.cues.apply(snap(30000, true, 0, 30000 / 192000), HA.cues._seq(), HA.cues._launchGen().doneGen);
+  envA.triggerReject();
+  await retrigP;
+
+  HA.T.beat = (48000 / 48000) * 2;
+  HA.cues.apply(snap(48000, true, 0, 48000 / 192000), HA.cues._seq(), HA.cues._launchGen().doneGen);
+  HA.T.beat = (57600 / 48000) * 2;
+  await HA.stop();
+
+  /* B: Accepted None retrigger -> 2 contiguous regions */
+  const envB = makeEnv(false);
+  const HB = envB.HX;
+  HB.T.playing = false; HB.T.rec = true; HB.T.beat = 0;
+  HB.cues.apply(snap(0, false, -1), HB.cues._seq(), HB.cues._launchGen().doneGen);
+  await HB.launch('23271', 0);
+  HB.T.beat = (14400 / 48000) * 2;
+  HB.cues.apply(snap(14400, true, 0, 14400 / 192000), HB.cues._seq(), HB.cues._launchGen().doneGen);
+  HB.T.beat = (28800 / 48000) * 2;
+  await HB.launch('23271', 0);
+  HB.T.beat = (36000 / 48000) * 2;
+  HB.cues.apply(snap(36000, true, 0, (36000 - 28800) / 192000), HB.cues._seq(), HB.cues._launchGen().doneGen);
+  HB.T.beat = (57600 / 48000) * 2;
+  await HB.stop();
+
+  console.log(JSON.stringify({ rejectedCaps: envA.getCaps(), acceptedCaps: envB.getCaps() }));
+})();
+""".replace("__ROOT__", json.dumps(str(ROOT)))
+        r = _run_node(script)
+        rej = r["rejectedCaps"]
+        self.assertEqual(len(rej), 1, f"rejected None retrigger must leave 1 unbroken region: {rej}")
+        self.assertEqual(rej[0]["at_sample"], 0)
+        self.assertEqual(rej[0]["end_sample"], 57600)
+
+        acc = r["acceptedCaps"]
+        self.assertEqual(len(acc), 2, f"accepted None retrigger should split into 2 regions: {acc}")
+        self.assertEqual(acc[0]["at_sample"], 0)
+        self.assertEqual(acc[0]["end_sample"], 28800)
+        self.assertEqual(acc[1]["at_sample"], 28800)
+        self.assertEqual(acc[1]["end_sample"], 57600)
+
 
 if __name__ == "__main__":
     unittest.main()

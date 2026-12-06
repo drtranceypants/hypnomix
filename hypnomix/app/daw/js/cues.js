@@ -739,7 +739,8 @@
     const onGridNow = Math.abs(expectedStart - atRounded) <= Math.round(recSr() * 0.02);
     const prevSlot = rec.active[tid] ? rec.active[tid].slot : null;
     const isHandover = prevSlot != null && prevSlot !== slot;
-    if ((qCode === 'none' && !isHandover) || (fromStopped && onGridNow)) {
+    const isRetrigger = prevSlot != null && prevSlot === slot;
+    if ((qCode === 'none' && !isHandover && !isRetrigger) || (fromStopped && onGridNow)) {
       delete rec.queued[tid];
       const launchAt = qCode === 'none' ? atRounded : expectedStart;
       openActiveRecord(tid, slot, launchAt, slotObj, null, {
@@ -748,10 +749,8 @@
       });
       return;
     }
-    const isRetrigger = !!(rec.active[tid] && rec.active[tid].slot === slot);
-    /* Quantized launches and same-track None-quantize handovers wait in rec.queued until
-       cue_list confirms the incoming slot is playing, so the outgoing take stays open until
-       the engine actually switches (even across multi-bar waiting_to_switch holds). */
+    /* Quantized launches and same-track None-quantize handovers/retriggers wait in rec.queued until
+       cue_list confirms after the launch RPC settles, so rejected retriggers never split the active take. */
     rec.queued[tid] = {
       id: allocLaunchId(),
       trackId: tid,
@@ -861,13 +860,20 @@
       const noneHandoverPending = !!(q && q.isHandover && q.quantize === 'none');
 
       if (isPlayingNow) {
-        /* 1. Queued re-trigger of the same slot: wait for boundary / wrap, then close old and open new */
-        if (q && q.isRetrigger && q.slot === pSlot && canOpenNew && (pollSeq == null || pollSeq >= q.queuedAtSeq)) {
+        /* 1. Queued re-trigger of the same slot: wait for boundary / wrap (and settled RPC for None), then close old and open new */
+        if (q && q.isRetrigger && q.slot === pSlot && canOpenNew && !(q.quantize === 'none' && launchPending) && (pollSeq == null || pollSeq >= q.queuedAtSeq)) {
           const frac = s.positionFraction;
           const wrapped = act && frac != null && act.lastFrac >= 0 && frac + 0.05 < act.lastFrac;
           const pastBoundary = nowSample >= q.expectedStartSample - tolSamples && s.state !== 'waiting_for_retrigger';
           if (wrapped || pastBoundary) {
-            const retriggerAt = q.expectedStartSample;
+            let retriggerAt = q.expectedStartSample;
+            if (q.quantize === 'none') {
+              const lenSec = slotLenSecAt(s, nowSample, tid, pSlot);
+              if (s.positionFraction != null && lenSec > 0 && s.positionFraction >= 0) {
+                const est = Math.max(0, Math.round(nowSample - s.positionFraction * lenSec * rSr));
+                retriggerAt = act ? Math.max(act.launchSample, Math.min(nowSample, est)) : Math.min(nowSample, est);
+              }
+            }
             delete rec.queued[tid];
             openActiveRecord(tid, pSlot, retriggerAt, s, q.id);
           }
