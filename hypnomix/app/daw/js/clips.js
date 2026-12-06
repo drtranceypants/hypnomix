@@ -1788,11 +1788,15 @@
       const stripH = (strip && !strip.hidden && strip.offsetHeight) || 0;
       const resizerH = (mixResizer && !mixResizer.hidden && mixResizer.offsetHeight) || 4;
       const tabsH = (bottomTabsBar && !bottomTabsBar.hidden && bottomTabsBar.offsetHeight) || (isPhone ? 23 : 26);
-      const compactH = sesH > 0 && sesH <= 320;
+      const compactH = sesH > 0 && sesH <= 340;
       const minScenesH = isPhone ? 108 : compactH ? 112 : 120;
+      const csMin = (typeof getComputedStyle === 'function' && scrollBox)
+        ? (parseFloat(getComputedStyle(scrollBox).minHeight) || 0)
+        : 0;
+      const effMinScenes = Math.max(minScenesH, Math.ceil(csMin));
       const minH = isPhone ? 42 : compactH ? 46 : Math.round(96 * Math.min(1.2, Math.max(0.95, sc)));
       if (sesH <= 0) return [minH, isPhone ? 56 : 420];
-      const avail = Math.floor(sesH - barH - stripH - resizerH - tabsH - minScenesH);
+      const avail = Math.floor(sesH - barH - stripH - resizerH - tabsH - effMinScenes);
       const cap = isPhone ? Math.min(88, avail) : avail;
       const effMin = Math.min(minH, Math.max(40, cap));
       const maxH = Math.max(effMin, cap);
@@ -1806,7 +1810,15 @@
       if (save && HX.prefs) HX.prefs.set('sesMixH', nextH);
       return nextH;
     };
+    const syncResponsiveClasses = () => {
+      if (!root || !root.classList) return;
+      const sesH = (root.clientHeight || (root.getBoundingClientRect ? root.getBoundingClientRect().height : 0) || 0);
+      const sesW = (root.clientWidth || (root.getBoundingClientRect ? root.getBoundingClientRect().width : 0) || 0);
+      root.classList.toggle('sg-compact-h', !inDjHost() && sesH > 0 && sesH <= 340);
+      root.classList.toggle('sg-narrow-w', !inDjHost() && sesW > 0 && sesW <= 640);
+    };
     const reclampMixHeight = () => {
+      syncResponsiveClasses();
       if (!root || !root.style || !mix || root.classList.contains('sg-hide-mix')) return;
       const djHost = inDjHost();
       const saved = HX.prefs ? HX.prefs.get('sesMixH', null) : null;

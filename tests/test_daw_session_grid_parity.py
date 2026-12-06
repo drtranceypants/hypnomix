@@ -1270,6 +1270,8 @@ class TestRound3LayoutBoundingAndNarrowStacking(unittest.TestCase):
             r"@media\s*\(max-width:\s*768px\)\s*\{[\s\S]*?\.devices\.has-cue-props\s*>\s*\.dev-chain\s*\{[^}]*min-height:\s*88px",
             "Narrow viewports (<=768px) must stack .dev-chain with non-zero min-height so Clip View is never crushed to 0px",
         )
+        self.assertIn(".view-session.sg-compact-h .sg-scroll { min-height: 84px; }", css)
+        self.assertIn(".view-session.sg-narrow-w .sg-bar .hx-width-lbl,", css)
         self.assertNotIn("grid-template-rows: auto minmax(0, 1fr) auto;", css, "Old broken 3-row auto grid must be removed")
 
     def test_real_browser_layout_bounding_boxes_five_viewports(self):

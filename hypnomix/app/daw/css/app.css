@@ -3923,6 +3923,29 @@ button.cue-chip { border: 0; font: inherit; font-size: var(--fs-s); line-height:
   .devices.has-cue-props > .dev-chain { flex: 1 1 55%; min-height: 88px; min-width: 0; overflow: auto; }
   .devices.has-cue-props > .cue-props-host { flex: 0 1 45%; min-height: 76px; max-height: 45%; min-width: 0; overflow: auto; border-left: 0; border-top: 1px solid var(--line); }
 }
+.view-session.sg-compact-h .sg-bar { padding: 2px var(--s3); }
+.view-session.sg-compact-h .sg-bar .sg-bar-btn { height: 22px; min-height: 22px; font-size: 11px; }
+.view-session.sg-compact-h .sg-scroll { min-height: 84px; }
+.view-session.sg-compact-h .sg .col-h { height: 22px; }
+.view-session.sg-compact-h .stoprow { height: 20px; }
+.view-session.sg-compact-h .sg-mix-resizer { height: 4px; }
+.view-session.sg-compact-h .sg-mix { height: var(--sg-mix-h, 76px); min-height: 46px; }
+.view-session.sg-compact-h .sg-mix .cell { padding: 2px 4px; }
+.view-session.sg-compact-h .sg-mix .sg-fader-row { height: 100%; min-height: 36px; }
+.view-session.sg-compact-h .sg-mix .sg-knobs,
+.view-session.sg-compact-h .sg-mix .sg-pan-read,
+.view-session.sg-compact-h .sg-mix .cell.master-cell .sg-m-sub { display: none; }
+.view-session.sg-compact-h .sg-mix .sg-ctl-col .val { min-height: 14px; padding: 0 2px; }
+.view-session.sg-compact-h .sg-mix .sg-togs .tog { width: 15px; height: 14px; font-size: 10.5px; }
+.view-session.sg-compact-h .sg-bottom-tabs { padding: 2px 6px; }
+.view-session.sg-compact-h .sg-bottom-tabs .sg-btab { min-height: 18px; padding: 1px 8px; font-size: 11px; }
+.view-session.sg-narrow-w .sg-bar { flex-wrap: nowrap; overflow: hidden; gap: 2px 4px; padding: 2px 4px; }
+.view-session.sg-narrow-w .sg-bar .hx-width-ctl { gap: 3px; }
+.view-session.sg-narrow-w .sg-bar .hx-width-lbl,
+.view-session.sg-narrow-w .sg-bar .hx-width-val { display: none; }
+.view-session.sg-narrow-w .sg-bar .hx-width-slider { width: 44px; }
+.view-session.sg-narrow-w .sg-bar .sg-bar-btn,
+.view-session.sg-narrow-w .sg-bar .hx-more-btn { height: 21px; min-height: 21px; padding: 0 5px; font-size: 11px; }
 @media (max-height: 760px) {
   .view-session .sg-bar { padding: 2px var(--s3); }
   .view-session .sg-bar .sg-bar-btn { height: 22px; min-height: 22px; font-size: 11px; }
