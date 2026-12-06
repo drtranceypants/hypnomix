@@ -6437,5 +6437,540 @@ class TestRound10Fixes(unittest.TestCase):
         self.assertEqual(uncaught, [], f"Uncaught fire-and-forget enqueueCueEdit callers: {uncaught}")
 
 
+class TestRound11Fixes(unittest.TestCase):
+    """Round 11 regressions: R10-1 Lamport fast mutex over two localStorage keys +
+    refuse on deadline + whole-grid signature belt-and-braces; R10-3 HX.historyIdle()
+    preventing HX.undo/HX.redo from popping a mixer edit before its forward RPC runs."""
+
+    def test_r10_1_lamport_localstorage_mutex_and_grid_signature_no_loss_and_deadline(self):
+        out = _run_node(
+            f"""
+            const fs = require('fs');
+            const vm = require('vm');
+            const clipsSrc = fs.readFileSync({json.dumps(str(JS / "clips.js"))}, 'utf8');
+
+            /* Realistic multi-process localStorage simulator:
+               Each tab sees its own writes synchronously in its local cache,
+               while writes propagate to the shared backing store & other tabs after 1-4ms IPC delay. */
+            function makeMultiTabStorage(ipcDelayFn) {{
+              const backing = Object.create(null);
+              const tabs = [];
+              return {{
+                reset() {{
+                  for (const k of Object.keys(backing)) delete backing[k];
+                  for (const t of tabs) for (const k of Object.keys(t.cache)) delete t.cache[k];
+                }},
+                backing,
+                forTab(tabName) {{
+                  const cache = Object.create(null);
+                  const listeners = [];
+                  const tabRec = {{ tabName, cache, listeners }};
+                  tabs.push(tabRec);
+                  const schedulePropagate = (key, val) => {{
+                    const d = ipcDelayFn();
+                    setTimeout(() => {{
+                      const oldVal = Object.prototype.hasOwnProperty.call(backing, key) ? backing[key] : null;
+                      if (val === null) delete backing[key];
+                      else backing[key] = val;
+                      for (const other of tabs) {{
+                        if (val === null) delete other.cache[key];
+                        else other.cache[key] = val;
+                        if (other !== tabRec) {{
+                          const ev = {{ key, oldValue: oldVal, newValue: val }};
+                          other.listeners.slice().forEach((fn) => {{ try {{ fn(ev); }} catch (_) {{}} }});
+                        }}
+                      }}
+                    }}, d);
+                  }};
+                  return {{
+                    storage: {{
+                      getItem: (k) => (Object.prototype.hasOwnProperty.call(cache, k) ? cache[k] : null),
+                      setItem: (k, v) => {{
+                        const s = String(v);
+                        cache[k] = s;
+                        schedulePropagate(k, s);
+                      }},
+                      removeItem: (k) => {{
+                        delete cache[k];
+                        schedulePropagate(k, null);
+                      }},
+                    }},
+                    addStorageListener: (fn) => listeners.push(fn),
+                    removeStorageListener: (fn) => {{
+                      const i = listeners.indexOf(fn);
+                      if (i >= 0) listeners.splice(i, 1);
+                    }},
+                  }};
+                }},
+              }};
+            }}
+
+            let seed = 1337;
+            const rand = () => {{ seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; }};
+
+            const engineSlots = {{}};
+            const resetEngine = () => {{
+              for (const k of Object.keys(engineSlots)) delete engineSlots[k];
+              engineSlots[0] = {{ slot: 0, empty: false, name: 'Guitar A', regionId: 'ga', beats: 4, quantize: 'bar', launchStyle: 'retrigger', state: 'stopped' }};
+              engineSlots[1] = {{ slot: 1, empty: false, name: 'Guitar B', regionId: 'gb', beats: 4, quantize: 'bar', launchStyle: 'retrigger', state: 'stopped' }};
+              engineSlots[2] = {{ slot: 2, empty: false, name: 'Guitar C', regionId: 'gc', beats: 4, quantize: 'bar', launchStyle: 'retrigger', state: 'stopped' }};
+              engineSlots[3] = {{ slot: 3, empty: false, name: 'Guitar D', regionId: 'gd', beats: 4, quantize: 'bar', launchStyle: 'retrigger', state: 'stopped' }};
+            }};
+            let activeRpcs = 0, maxConcurrentRpcs = 0;
+            let totalEngineWrites = 0;
+
+            const makeMkEl = () => (tag, cls) => {{
+              const set = new Set((cls || '').split(/\\s+/).filter(Boolean));
+              const ds = {{}}, kids = [];
+              const el = {{
+                tagName: String(tag || 'div').toUpperCase(), dataset: ds, children: kids, kids,
+                style: {{ setProperty: () => {{}}, removeProperty: () => {{}} }}, tabIndex: -1,
+                classList: {{
+                  add: (...cs) => cs.forEach((c) => set.add(c)),
+                  remove: (...cs) => cs.forEach((c) => set.delete(c)),
+                  toggle: (c, f) => (f === undefined ? (set.has(c) ? (set.delete(c), false) : (set.add(c), true)) : (f ? (set.add(c), true) : (set.delete(c), false))),
+                  contains: (c) => set.has(c),
+                }},
+                setAttribute: (k, v) => {{ if (k.startsWith('data-')) ds[k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase())] = String(v); }},
+                getAttribute: () => null,
+                append: (...ns) => ns.forEach((n) => {{ if (n && typeof n === 'object') {{ n.parentNode = el; kids.push(n); }} }}),
+                appendChild: (n) => {{ if (n && typeof n === 'object') {{ n.parentNode = el; kids.push(n); }} return n; }},
+                replaceChildren: (...ns) => {{ kids.length = 0; el.append(...ns); }},
+                addEventListener: () => {{}}, removeEventListener: () => {{}},
+                querySelector: () => null, querySelectorAll: () => [],
+                closest: () => null, contains: () => false, focus: () => {{}},
+              }};
+              return el;
+            }};
+
+            const multiLs = makeMultiTabStorage(() => 1 + Math.floor(rand() * 3));
+
+            const makeTab = (label) => {{
+              const mkEl = makeMkEl();
+              const viewEl = mkEl('div', ''), gridEl = mkEl('div', 'sg'), stripEl = mkEl('div', ''), qbarWrap = mkEl('div', '');
+              viewEl.append(gridEl, stripEl, qbarWrap);
+              const uiSlots = JSON.parse(JSON.stringify(engineSlots));
+              const syncUi = () => {{
+                for (const k of Object.keys(uiSlots)) delete uiSlots[k];
+                for (const [k, v] of Object.entries(engineSlots)) uiSlots[k] = Object.assign({{}}, v);
+              }};
+              const toasts = [];
+              const tabLs = multiLs.forTab(label);
+              const S = {{
+                session: {{
+                  id: 'r10-1-' + label, tempo: 120, meter: [4, 4], sampleRate: 48000,
+                  master: {{ id: 'master', name: 'Master', color: '#e0895d', vol: 0, pan: 0 }},
+                  tracks: [{{ id: '23271', name: 'Guitar', kind: 'audio', color: '#e0895d', vol: 0, pan: 0, clips: [] }}],
+                }},
+                scenes: [], launched: {{}}, history: [], future: [],
+                ui: {{ view: 'session', selectedTrackId: '23271', clipId: null }},
+              }};
+              const h = (tagSpec, attrs, ...children) => {{
+                const parts = String(tagSpec || 'div').split('.');
+                const el = mkEl(parts[0] || 'div', parts.slice(1).join(' '));
+                const flat = (arr) => arr.forEach((c) => (Array.isArray(c) ? flat(c) : (c && typeof c === 'object' && el.appendChild(c))));
+                flat(children);
+                return el;
+              }};
+              const HX = {{
+                S, h, T: {{ playing: false }}, pos: () => 0,
+                $: (sel) => (sel === '#viewSession' ? viewEl : sel === '#sesGrid' ? gridEl : sel === '#sesStrip' ? stripEl : sel === '#sesBar' ? qbarWrap : null),
+                prefs: {{ get: (_, d) => d, set: () => {{}} }},
+                cues: {{
+                  available: () => true, rolling: false, rows: 8, sr: 48000, sample: 0,
+                  columns: () => S.session.tracks,
+                  tracks: {{ '23271': {{ trackId: '23271', name: 'Guitar', dataType: 'audio', playingSlot: -1, slots: uiSlots }} }},
+                  slot: (tid, n) => (tid === '23271' ? uiSlots[n] || null : null),
+                  apply: (r) => {{
+                    const tr = r && r.tracks && r.tracks[0];
+                    if (!tr) return;
+                    for (const k of Object.keys(uiSlots)) delete uiSlots[k];
+                    (tr.slots || []).forEach((s) => {{ if (!s.empty) uiSlots[s.slot] = Object.assign({{}}, s); }});
+                  }},
+                  kick: () => {{}},
+                }},
+                cueSetClip: async (tid, n, src) => {{
+                  activeRpcs++;
+                  totalEngineWrites++;
+                  if (activeRpcs > maxConcurrentRpcs) maxConcurrentRpcs = activeRpcs;
+                  await new Promise((r) => setTimeout(r, 3 + Math.floor(rand() * 4)));
+                  if (src && src.clear) delete engineSlots[n];
+                  else engineSlots[n] = {{ slot: n, empty: false, name: (src.props && src.props.name) || 'Clip', regionId: src.regionId || 'unknown', beats: 4, quantize: 'bar', launchStyle: 'retrigger', state: 'stopped' }};
+                  activeRpcs--;
+                  return {{ ok: true }};
+                }},
+                mcp: {{
+                  connected: true,
+                  has: (t) => ['cue_list', 'cue_set_props', 'cue_launch', 'cue_stop'].includes(t),
+                  call: async (name) => {{
+                    if (name === 'cue_list') {{
+                      await new Promise((r) => setTimeout(r, 1));
+                      return {{
+                        rolling: false, sample: 0, sampleRate: 48000, scenes: 8,
+                        tracks: [{{ trackId: '23271', name: 'Guitar', dataType: 'audio', playingSlot: -1, slots: Object.values(engineSlots).map((s) => Object.assign({{}}, s)) }}],
+                      }};
+                    }}
+                    return {{ ok: true }};
+                  }},
+                }},
+                backToArrangement: async () => ({{ ok: true }}),
+                select: () => {{}}, launch: () => {{}}, launchScene: () => {{}}, stopTrackClip: () => {{}},
+                on: () => {{}}, emit: () => {{}}, onFrame: () => {{}}, bindDrag: () => {{}}, dragY: () => {{}},
+                meterDb: () => -60, isTrackSelected: () => false,
+                track: (id) => S.session.tracks.find((t) => t.id === id) || null,
+                fmtDb: () => '0.0', fmtPan: () => 'C', dbToY: () => 0.5, yToDb: () => 0, markHeld: () => {{}},
+                toast: (msg) => {{ toasts.push(String(msg)); }}, info: () => {{}},
+              }};
+              const win = {{
+                HX,
+                addEventListener: (ev, fn) => {{ if (ev === 'storage') tabLs.addStorageListener(fn); }},
+                removeEventListener: (ev, fn) => {{ if (ev === 'storage') tabLs.removeStorageListener(fn); }},
+                localStorage: tabLs.storage,
+              }};
+              const doc = {{
+                head: {{ appendChild: () => {{}} }},
+                body: mkEl('body', ''), documentElement: mkEl('html', ''),
+                getElementById: (id) => (id === 'viewSession' ? viewEl : id === 'sesGrid' ? gridEl : null),
+                querySelector: () => null, querySelectorAll: () => [],
+                createElement: (tag) => mkEl(tag, ''), addEventListener: () => {{}},
+              }};
+              const ctx = vm.createContext({{
+                window: win, document: doc, localStorage: tabLs.storage,
+                navigator: {{}}, /* NO navigator.locks! */
+                setTimeout, clearTimeout, setInterval, clearInterval, Promise, Object, Array, Set, Map, Number, String, Boolean, JSON, Math, Date, Error, RegExp, console,
+              }});
+              vm.runInContext(clipsSrc, ctx);
+              HX.mountSession();
+              HX._gridLockSettleMs = 12;
+              return {{ HX, uiSlots, toasts, syncUi, storage: tabLs.storage }};
+            }};
+
+            (async () => {{
+              resetEngine();
+              const tabA = makeTab('A');
+              const tabB = makeTab('B');
+              const TRIALS = 20;
+              const stats = {{
+                s1: {{ trials: 0, lostClips: 0, concurrent: 0, bothOk: 0 }},
+                s2: {{ trials: 0, doubleOverwrite: 0, neitherOk: 0, concurrent: 0 }},
+                s3: {{ trials: 0, bothOk: 0, concurrent: 0, corrupted: 0 }},
+                s4: {{ trials: 0, lostClips: 0, concurrent: 0, bothOk: 0 }},
+                s5: {{ trials: 0, lostClips: 0, concurrent: 0, bothOk: 0 }},
+              }};
+
+              const prepTrial = async () => {{
+                await new Promise((r) => setTimeout(r, 8));
+                multiLs.reset();
+                resetEngine();
+                tabA.syncUi(); tabB.syncUi();
+                tabA.toasts.length = 0; tabB.toasts.length = 0;
+                maxConcurrentRpcs = 0;
+              }};
+
+              /* Scenario 1: insertScene(0) vs moveOrCopySlot(0 -> 4, move) */
+              for (let i = 0; i < TRIALS; i++) {{
+                await prepTrial();
+                const [rA, rB] = await Promise.all([
+                  tabA.HX.insertScene(0),
+                  tabB.HX.moveOrCopySlot('23271', 0, '23271', 4, false),
+                ]);
+                stats.s1.trials++;
+                const regs = Object.values(engineSlots).map((s) => s.regionId).sort();
+                if (JSON.stringify(regs) !== JSON.stringify(['ga', 'gb', 'gc', 'gd'])) stats.s1.lostClips++;
+                if (maxConcurrentRpcs > 1) stats.s1.concurrent++;
+                if (rA && rB) stats.s1.bothOk++;
+              }}
+
+              /* Scenario 2: two copies targeting the SAME empty slot 4 */
+              for (let i = 0; i < TRIALS; i++) {{
+                await prepTrial();
+                const [rA, rB] = await Promise.all([
+                  tabA.HX.moveOrCopySlot('23271', 0, '23271', 4, true),
+                  tabB.HX.moveOrCopySlot('23271', 1, '23271', 4, true),
+                ]);
+                stats.s2.trials++;
+                if (rA && rB) stats.s2.doubleOverwrite++;
+                if (!rA && !rB) stats.s2.neitherOk++;
+                if (maxConcurrentRpcs > 1) stats.s2.concurrent++;
+              }}
+
+              /* Scenario 3: deleteScene(1) vs duplicateScene(0) */
+              for (let i = 0; i < TRIALS; i++) {{
+                await prepTrial();
+                const [rA, rB] = await Promise.all([
+                  tabA.HX.deleteScene(1),
+                  tabB.HX.duplicateScene(0),
+                ]);
+                stats.s3.trials++;
+                if (rA && rB) stats.s3.bothOk++;
+                if (maxConcurrentRpcs > 1) stats.s3.concurrent++;
+                const regs = Object.values(engineSlots).map((s) => s.regionId).sort();
+                const validDel = JSON.stringify(regs) === JSON.stringify(['ga', 'gc', 'gd']);
+                const validDup = JSON.stringify(regs) === JSON.stringify(['ga', 'ga', 'gb', 'gc', 'gd']);
+                if (!validDel && !validDup) stats.s3.corrupted++;
+              }}
+
+              /* Scenario 4: insertScene(0) vs multi-slot move (0,1 -> 4,5) */
+              for (let i = 0; i < TRIALS; i++) {{
+                await prepTrial();
+                const [rA, rB] = await Promise.all([
+                  tabA.HX.insertScene(0),
+                  tabB.HX.moveOrCopySlotSelection('23271', 0, [{{ trackId: '23271', slot: 0 }}, {{ trackId: '23271', slot: 1 }}], '23271', 4, false),
+                ]);
+                stats.s4.trials++;
+                const regs = Object.values(engineSlots).map((s) => s.regionId).sort();
+                if (JSON.stringify(regs) !== JSON.stringify(['ga', 'gb', 'gc', 'gd'])) stats.s4.lostClips++;
+                if (maxConcurrentRpcs > 1) stats.s4.concurrent++;
+                if (rA && rB) stats.s4.bothOk++;
+              }}
+
+              /* Scenario 5: duplicateScene(0) vs reorderScene(0, 2) */
+              for (let i = 0; i < TRIALS; i++) {{
+                await prepTrial();
+                const [rA, rB] = await Promise.all([
+                  tabA.HX.duplicateScene(0),
+                  tabB.HX.reorderScene(0, 2),
+                ]);
+                stats.s5.trials++;
+                const regs = Object.values(engineSlots).map((s) => s.regionId).sort();
+                const validDup = JSON.stringify(regs) === JSON.stringify(['ga', 'ga', 'gb', 'gc', 'gd']);
+                const validReo = JSON.stringify(regs) === JSON.stringify(['ga', 'gb', 'gc', 'gd']);
+                if (!validDup && !validReo) stats.s5.lostClips++;
+                if (maxConcurrentRpcs > 1) stats.s5.concurrent++;
+                if (rA && rB) stats.s5.bothOk++;
+              }}
+
+              /* Deadline test: active lock held by another tab past waitDeadline MUST refuse, never run unlocked */
+              await prepTrial();
+              tabB.HX._gridLockWaitMs = 90;
+              const liveLease = JSON.stringify({{ owner: 'external-other-tab', expiresAt: Date.now() + 60000 }});
+              multiLs.backing['hx.gridEditLock'] = liveLease;
+              tabB.storage.setItem('hx.gridEditLock', liveLease);
+              await new Promise((r) => setTimeout(r, 8));
+              const writesBeforeDeadline = totalEngineWrites;
+              const deadlineMoveRes = await tabB.HX.moveOrCopySlot('23271', 0, '23271', 4, true);
+              const deadlineInsertRes = await tabB.HX.insertScene(0);
+              const writesDuringDeadline = totalEngineWrites - writesBeforeDeadline;
+              const deadlineToasts = tabB.toasts.slice();
+
+              console.log(JSON.stringify({{
+                stats,
+                deadlineMoveRes,
+                deadlineInsertRes,
+                writesDuringDeadline,
+                deadlineToasts,
+              }}));
+            }})();
+            """
+        )
+        for key in ("s1", "s2", "s3", "s4", "s5"):
+            self.assertEqual(out["stats"][key]["trials"], 20, f"{key} trials")
+            self.assertEqual(out["stats"][key]["concurrent"], 0, f"{key} overlapped RPCs: {out['stats'][key]}")
+        self.assertEqual(out["stats"]["s1"]["lostClips"], 0, f"s1: {out['stats']['s1']}")
+        self.assertEqual(out["stats"]["s1"]["bothOk"], 0, f"s1: {out['stats']['s1']}")
+        self.assertEqual(out["stats"]["s2"]["doubleOverwrite"], 0, f"s2: {out['stats']['s2']}")
+        self.assertEqual(out["stats"]["s2"]["neitherOk"], 0, f"s2: {out['stats']['s2']}")
+        self.assertEqual(out["stats"]["s3"]["bothOk"], 0, f"s3: {out['stats']['s3']}")
+        self.assertEqual(out["stats"]["s3"]["corrupted"], 0, f"s3: {out['stats']['s3']}")
+        self.assertEqual(out["stats"]["s4"]["lostClips"], 0, f"s4: {out['stats']['s4']}")
+        self.assertEqual(out["stats"]["s4"]["bothOk"], 0, f"s4: {out['stats']['s4']}")
+        self.assertEqual(out["stats"]["s5"]["lostClips"], 0, f"s5: {out['stats']['s5']}")
+        self.assertEqual(out["stats"]["s5"]["bothOk"], 0, f"s5: {out['stats']['s5']}")
+        self.assertFalse(out["deadlineMoveRes"], "Lock deadline expiry must refuse move, never run unlocked")
+        self.assertFalse(out["deadlineInsertRes"], "Lock deadline expiry must refuse insertScene, never run unlocked")
+        self.assertEqual(out["writesDuringDeadline"], 0, "Refused edit on lock deadline must send 0 engine writes")
+        self.assertTrue(
+            any("Another window is editing" in t for t in out["deadlineToasts"]),
+            f"Expected refusal toast, got {out['deadlineToasts']}",
+        )
+
+    def test_r10_3_undo_and_redo_wait_for_in_flight_mixer_forward_rpc(self):
+        out = _run_node(
+            f"""
+            const listeners = {{}};
+            const toasts = [];
+            const mkEl = (tag, cls) => {{
+              const set = new Set((cls || '').split(/\\s+/).filter(Boolean));
+              const ds = {{}}, kids = [];
+              const el = {{
+                tagName: String(tag || 'div').toUpperCase(), dataset: ds, children: kids, kids,
+                style: {{ setProperty: () => {{}}, removeProperty: () => {{}} }}, tabIndex: -1,
+                classList: {{
+                  add: (...cs) => cs.forEach((c) => set.add(c)),
+                  remove: (...cs) => cs.forEach((c) => set.delete(c)),
+                  toggle: (c, f) => (f === undefined ? (set.has(c) ? (set.delete(c), false) : (set.add(c), true)) : (f ? (set.add(c), true) : (set.delete(c), false))),
+                  contains: (c) => set.has(c),
+                }},
+                setAttribute: (k, v) => {{ if (k.startsWith('data-')) ds[k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase())] = String(v); }},
+                getAttribute: () => null,
+                append: (...ns) => ns.forEach((n) => {{ if (n && typeof n === 'object') {{ n.parentNode = el; kids.push(n); }} }}),
+                appendChild: (n) => {{ if (n && typeof n === 'object') {{ n.parentNode = el; kids.push(n); }} return n; }},
+                replaceChildren: (...ns) => {{ kids.length = 0; el.append(...ns); }},
+                addEventListener: () => {{}}, removeEventListener: () => {{}},
+                querySelector: () => null, querySelectorAll: () => [],
+                closest: () => null, contains: () => false, focus: () => {{}},
+              }};
+              return el;
+            }};
+            const viewEl = mkEl('div', ''), gridEl = mkEl('div', 'sg'), stripEl = mkEl('div', ''), qbarWrap = mkEl('div', '');
+            viewEl.append(gridEl, stripEl, qbarWrap);
+            const h = (tagSpec, attrs, ...children) => {{
+              const parts = String(tagSpec || 'div').split('.');
+              const el = mkEl(parts[0] || 'div', parts.slice(1).join(' '));
+              const flat = (arr) => arr.forEach((c) => (Array.isArray(c) ? flat(c) : (c && typeof c === 'object' && el.appendChild(c))));
+              flat(children);
+              return el;
+            }};
+            const engineSlots = {{
+              0: {{ slot: 0, empty: false, name: 'Guitar A', regionId: 'ga', beats: 4, quantize: 'bar', launchStyle: 'retrigger', state: 'stopped' }},
+              1: {{ slot: 1, empty: false, name: 'Guitar B', regionId: 'gb', beats: 4, quantize: 'bar', launchStyle: 'retrigger', state: 'stopped' }},
+            }};
+            const uiSlots = JSON.parse(JSON.stringify(engineSlots));
+            let slowCueDelayMs = 0;
+            let muteRpcDelayMs = 20;
+            let engineMute = false;
+            const muteRpcs = [];
+            const window = {{
+              addEventListener: () => {{}}, removeEventListener: () => {{}},
+              HX: {{
+                h, T: {{ playing: false }}, pos: () => 0,
+                $: (sel) => (sel === '#viewSession' ? viewEl : sel === '#sesGrid' ? gridEl : sel === '#sesStrip' ? stripEl : sel === '#sesBar' ? qbarWrap : null),
+                prefs: {{ get: (_, d) => d, set: () => {{}} }},
+                cues: {{
+                  available: () => true, rolling: false, rows: 8, sr: 48000, sample: 0,
+                  columns: () => window.HX.S.session.tracks,
+                  tracks: {{ '23271': {{ trackId: '23271', name: 'Guitar', dataType: 'audio', playingSlot: -1, slots: uiSlots }} }},
+                  slot: (tid, n) => (tid === '23271' ? uiSlots[n] || null : null),
+                  apply: (r) => {{
+                    const tr = r && r.tracks && r.tracks[0];
+                    if (!tr) return;
+                    for (const k of Object.keys(uiSlots)) delete uiSlots[k];
+                    (tr.slots || []).forEach((s) => {{ if (!s.empty) uiSlots[s.slot] = Object.assign({{}}, s); }});
+                  }},
+                  kick: () => {{}},
+                }},
+                cueSetClip: async (tid, n, src) => {{
+                  if (slowCueDelayMs > 0) await new Promise((r) => setTimeout(r, slowCueDelayMs));
+                  if (src && src.clear) {{ delete engineSlots[n]; return {{ ok: true }}; }}
+                  engineSlots[n] = {{ slot: n, empty: false, name: (src.props && src.props.name) || 'Clip', regionId: src.regionId || ('r' + n), beats: 4, quantize: 'bar', launchStyle: 'retrigger', state: 'stopped' }};
+                  return {{ ok: true }};
+                }},
+                mcp: {{
+                  connected: true,
+                  has: (t) => ['cue_list', 'cue_set_props', 'cue_launch', 'cue_stop', 'track_set_mute'].includes(t),
+                  call: async (name, args) => {{
+                    if (name === 'track_set_mute') {{
+                      await new Promise((r) => setTimeout(r, muteRpcDelayMs));
+                      engineMute = !!(args && args.value);
+                      muteRpcs.push(engineMute);
+                      return {{ ok: true }};
+                    }}
+                    if (name === 'cue_list') {{
+                      return {{
+                        rolling: false, sample: 0, sampleRate: 48000, scenes: 8,
+                        tracks: [{{ trackId: '23271', name: 'Guitar', dataType: 'audio', playingSlot: -1, slots: Object.values(engineSlots).map((s) => Object.assign({{}}, s)) }}],
+                      }};
+                    }}
+                    return {{ ok: true }};
+                  }},
+                }},
+                backToArrangement: async () => ({{ ok: true }}),
+                describeOp: (op) => ({{ tool: 'track_set_' + op.param, args: {{ id: op.trackId, value: op.after }} }}),
+                select: () => {{}}, launch: () => {{}}, launchScene: () => {{}}, stopTrackClip: () => {{}},
+                on: (ev, fn) => {{ (listeners[ev] = listeners[ev] || []).push(fn); }},
+                emit: (ev, p) => {{ (listeners[ev] || []).forEach((fn) => fn(p)); }},
+                onFrame: () => {{}}, bindDrag: () => {{}}, dragY: () => {{}}, meterDb: () => -60,
+                isTrackSelected: () => false,
+                fmtDb: () => '0.0', fmtPan: () => 'C', dbToY: () => 0.5, yToDb: () => 0, markHeld: () => {{}},
+                toast: (msg) => {{ toasts.push(String(msg)); }}, info: () => {{}}, log: () => {{}},
+              }},
+              localStorage: {{ getItem: () => null, setItem: () => {{}} }},
+            }};
+            global.window = window; global.localStorage = window.localStorage;
+            global.document = {{
+              head: {{ appendChild: () => {{}} }},
+              body: mkEl('body', ''), documentElement: mkEl('html', ''),
+              getElementById: (id) => (id === 'viewSession' ? viewEl : id === 'sesGrid' ? gridEl : null),
+              querySelector: () => null, querySelectorAll: () => [],
+              createElement: (tag) => mkEl(tag, ''), addEventListener: () => {{}},
+            }};
+            require({json.dumps(str(JS / "store.js"))});
+            window.HX.S.session = {{
+              id: 'r10-3-s', name: 'r10-3-s', tempo: 120, meter: [4, 4], sampleRate: 48000,
+              master: {{ id: 'master', name: 'Master', color: '#e0895d', vol: 0, pan: 0 }},
+              tracks: [{{ id: '23271', name: 'Guitar', kind: 'audio', color: '#e0895d', vol: 0, pan: 0, mute: false, solo: false, real: true, clips: [] }}],
+              returns: [],
+            }};
+            window.HX.S.ui.view = 'session';
+            {REQUIRE_LAUNCH_ALL}
+            require({json.dumps(str(JS / "clips.js"))});
+            window.HX.mountSession();
+            (async () => {{
+              /* Part 1: Exact reviewer repro (probe_r8_part4 r9_2d_mixer_interleave_mute):
+                 Edit 1 on S.history -> Grid Edit 2 hangs past timeout -> HX.undo() during wait ->
+                 HX.edit(mute=true) during wait -> forward mute MUST hit engine BEFORE undo unmute */
+              window.HX._cueEditTimeoutMs = 140;
+              window.HX._abandonResyncMaxMs = 5000;
+              await window.HX.insertScene(3);
+
+              slowCueDelayMs = 400; /* hangs past 140ms timeout */
+              const gridEdit2P = window.HX.moveOrCopySlot('23271', 1, '23271', 5, true).catch(() => false);
+              await new Promise((r) => setTimeout(r, 25));
+              const undoP = window.HX.undo();
+              await new Promise((r) => setTimeout(r, 25));
+              const muteP = window.HX.edit({{ trackId: '23271', param: 'mute' }}, true, 'Mute Guitar');
+              await Promise.all([gridEdit2P, undoP, muteP]);
+
+              const part1 = {{
+                hasHistoryIdle: typeof window.HX.historyIdle === 'function',
+                muteRpcs: muteRpcs.slice(),
+                engineMute,
+                uiMute: window.HX.track('23271').mute,
+                historyLabels: window.HX.S.history.map((e) => e.label),
+                futureLabels: window.HX.S.future.map((e) => e.label),
+              }};
+
+              /* Part 2: Slow forward mixer RPC (120ms) outlives slow grid edit (60ms) while HX.undo() waits */
+              await new Promise((r) => setTimeout(r, 320)); /* let abandoned Part 1 cueSetClip settle */
+              delete engineSlots[5]; delete uiSlots[5];
+              muteRpcs.length = 0;
+              engineMute = false;
+              window.HX.track('23271').mute = false;
+              window.HX._cueEditTimeoutMs = 5000;
+              slowCueDelayMs = 60;
+              muteRpcDelayMs = 120;
+              const gridEdit3P = window.HX.moveOrCopySlot('23271', 0, '23271', 6, true);
+              await new Promise((r) => setTimeout(r, 15));
+              const undo2P = window.HX.undo();
+              await new Promise((r) => setTimeout(r, 15));
+              const mute2P = window.HX.edit({{ trackId: '23271', param: 'mute' }}, true, 'Mute Guitar 2');
+              await Promise.all([gridEdit3P, undo2P, mute2P]);
+              const part2 = {{
+                muteRpcs: muteRpcs.slice(),
+                engineMute,
+                uiMute: window.HX.track('23271').mute,
+                futureLabels: window.HX.S.future.map((e) => e.label),
+              }};
+
+              console.log(JSON.stringify({{ part1, part2 }}));
+            }})();
+            """
+        )
+        self.assertEqual(out["part1"]["muteRpcs"], [True, False], f"Expected forward mute BEFORE undo unmute, got {out['part1']['muteRpcs']}")
+        self.assertTrue(out["part1"]["hasHistoryIdle"], "store.js must expose HX.historyIdle()")
+        self.assertFalse(out["part1"]["engineMute"], "Final engine mute must be false after undo")
+        self.assertFalse(out["part1"]["uiMute"], "Final UI mute must match engine (false)")
+        self.assertEqual(out["part1"]["futureLabels"], ["Mute Guitar"])
+        self.assertEqual(out["part1"]["historyLabels"], ["Insert Scene 5"])
+        self.assertEqual(out["part2"]["muteRpcs"][0], True, f"Forward mute must hit engine first: {out['part2']['muteRpcs']}")
+        if out["part2"]["futureLabels"] == ["Mute Guitar 2"]:
+            self.assertEqual(out["part2"]["muteRpcs"], [True, False])
+            self.assertFalse(out["part2"]["engineMute"])
+            self.assertFalse(out["part2"]["uiMute"])
+        else:
+            # Grid Edit 3 finished after mute pushed -> undo undid Grid Edit 3, mute stayed applied on both engine and UI
+            self.assertEqual(out["part2"]["engineMute"], out["part2"]["uiMute"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -997,13 +997,15 @@ class TestRound2SerializedEditsUndoJumpAndCancel(unittest.TestCase):
   HX.mcp.call = async (name, args) => {
     if (name === 'cue_set_props') propsCalls.push(JSON.parse(JSON.stringify(args)));
     if (name === 'cue_list') {
+      const sls = Object.values((HX.cues.tracks.t1 && HX.cues.tracks.t1.slots) || {})
+        .filter((s) => s && !s.empty)
+        .map((s) => (s.slot === 1
+          ? Object.assign({}, s, { state: engineRefusesCancel ? 'waiting_to_start' : 'stopped', queued: engineRefusesCancel })
+          : Object.assign({}, s)));
       return {
         tracks: [{
           trackId: 't1', playingSlot: 0,
-          slots: [
-            { slot: 0, empty: false, name: 'A', state: 'running' },
-            { slot: 1, empty: false, name: 'B', state: engineRefusesCancel ? 'waiting_to_start' : 'stopped', queued: engineRefusesCancel },
-          ],
+          slots: sls,
         }],
       };
     }

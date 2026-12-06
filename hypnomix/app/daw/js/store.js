@@ -323,6 +323,8 @@
   /* commit = record in history (+ send). ops carry before/after. */
   /* engine calls of commits, undos and redos run one after another (an undo never overtakes the edit it undoes) */
   let chain = Promise.resolve(), inflight = 0;
+  const forwardCommits = new Set();
+  const isGridBusy = () => !!(typeof HX.gridEditActive === 'function' && HX.gridEditActive().inFlight > 0);
   const serial = (fn) => {
     inflight++;
     const run = () => Promise.resolve().then(fn).finally(() => { inflight--; });
@@ -330,6 +332,17 @@
   };
   HX.serial = serial;                                  // js/live.js runs a plug-in add / remove in this queue, so an undo waits for it
   HX.editBusy = () => inflight > 0;                    // an edit, undo or redo is still on its way to the engine
+  HX.historyIdle = async () => {
+    for (let guard = 0; guard < 32; guard++) {
+      const pending = Array.from(forwardCommits);
+      if (pending.length) {
+        await Promise.all(pending.map((p) => p.catch(() => {})));
+        continue;
+      }
+      if (typeof HX.gridEditIdle === 'function') await HX.gridEditIdle();
+      if (forwardCommits.size === 0 && !isGridBusy()) break;
+    }
+  };
   HX.commit = function (label, ops, source) {
     ops = ops.filter((o) => o.before !== o.after);
     if (!ops.length) return Promise.resolve();
@@ -371,7 +384,7 @@
     S.future = [];
     HX.emit('history');
     HX.emit('edit', entry);                            // one change made (the guided tours listen for it)
-    return serial(async () => {
+    const commitP = serial(async () => {
       if (releasePromises.length) await Promise.all(releasePromises);
       for (const o of ops) {
         try {
@@ -393,6 +406,9 @@
       if (HX.liveEngine) HX.liveEngine.afterChange(ops.filter((o) => !viaEngine(o))); // read the engine's mixer state back (refused ops too: it puts the real value back)
       if (HX.afterEngineOps && HX.mcp.connected) { try { await HX.afterEngineOps(entry.ops); } catch (e) { HX.log('err', 'refresh · ' + e.message); } }
     });
+    forwardCommits.add(commitP);
+    commitP.finally(() => { forwardCommits.delete(commitP); });
+    return commitP;
   };
   HX.edit = function (op, after, label) {
     const before = op.before !== undefined ? op.before : HX.getVal(op);
@@ -476,56 +492,50 @@
     HX.emit('history');
     if (!bad.length) HX.toast((dir === 'undo' ? 'Undo: ' : 'Redo: ') + h.label);
   }
-  HX.undo = () => serial(async () => {
-    if (HX.editBlocked()) return HX.toast(HX.editBlocked(), 3600);
-    if (typeof HX.gridEditIdle === 'function') await HX.gridEditIdle();
-    if (HX.editBlocked()) return HX.toast(HX.editBlocked(), 3600);
-    const h = S.history.pop();
-    if (!h) return HX.toast('Nothing to undo');
-    if (typeof h.undo === 'function') {
-      try {
-        await h.undo();
-      } catch (err) {
-        S.history.push(h);
-        HX.emit('history');
-        if (!(err && err._hxEditTimedOut)) HX.toast('Undo failed: ' + (err && err.message ? err.message : err), 3600);
-        return;
-      }
-      S.future.push(h);
-      HX.emit('history');
-      HX.emit('undone', h);
-      HX.toast('Undo: ' + h.label);
-      return;
+  async function runHistoryStep(dir) {
+    const isUndo = dir === 'undo';
+    for (let attempt = 0; attempt < 16; attempt++) {
+      if (HX.editBlocked()) return HX.toast(HX.editBlocked(), 3600);
+      await HX.historyIdle();
+      if (HX.editBlocked()) return HX.toast(HX.editBlocked(), 3600);
+      const gridGenBefore = typeof HX.getGridEditGen === 'function' ? HX.getGridEditGen() : 0;
+      let retry = false;
+      const res = await serial(async () => {
+        if (HX.editBlocked()) return HX.toast(HX.editBlocked(), 3600);
+        if (forwardCommits.size > 0 || isGridBusy()
+            || (typeof HX.getGridEditGen === 'function' && HX.getGridEditGen() !== gridGenBefore)) {
+          retry = true;
+          return;
+        }
+        const stack = isUndo ? S.history : S.future;
+        const other = isUndo ? S.future : S.history;
+        const h = stack.pop();
+        if (!h) return HX.toast(isUndo ? 'Nothing to undo' : 'Nothing to redo');
+        const customFn = isUndo ? h.undo : h.redo;
+        if (typeof customFn === 'function') {
+          try {
+            await customFn();
+          } catch (err) {
+            stack.push(h);
+            HX.emit('history');
+            if (!(err && err._hxEditTimedOut)) HX.toast((isUndo ? 'Undo' : 'Redo') + ' failed: ' + (err && err.message ? err.message : err), 3600);
+            return;
+          }
+          other.push(h);
+          HX.emit('history');
+          HX.emit(isUndo ? 'undone' : 'redone', h);
+          HX.toast((isUndo ? 'Undo: ' : 'Redo: ') + h.label);
+          return;
+        }
+        if (h.ops.some(viaEngine) && !(await HX.engineUndo(h, dir))) { stack.push(h); HX.emit('history'); return; }
+        await step(h, dir);
+        if (other.includes(h)) HX.emit(isUndo ? 'undone' : 'redone', h);    // taken back (the guided tours listen for it)
+      });
+      if (!retry) return res;
     }
-    if (h.ops.some(viaEngine) && !(await HX.engineUndo(h, 'undo'))) { S.history.push(h); HX.emit('history'); return; }
-    await step(h, 'undo');
-    if (S.future.includes(h)) HX.emit('undone', h);    // taken back (the guided tours listen for it)
-  });
-  HX.redo = () => serial(async () => {
-    if (HX.editBlocked()) return HX.toast(HX.editBlocked(), 3600);
-    if (typeof HX.gridEditIdle === 'function') await HX.gridEditIdle();
-    if (HX.editBlocked()) return HX.toast(HX.editBlocked(), 3600);
-    const h = S.future.pop();
-    if (!h) return HX.toast('Nothing to redo');
-    if (typeof h.redo === 'function') {
-      try {
-        await h.redo();
-      } catch (err) {
-        S.future.push(h);
-        HX.emit('history');
-        if (!(err && err._hxEditTimedOut)) HX.toast('Redo failed: ' + (err && err.message ? err.message : err), 3600);
-        return;
-      }
-      S.history.push(h);
-      HX.emit('history');
-      HX.emit('redone', h);
-      HX.toast('Redo: ' + h.label);
-      return;
-    }
-    if (h.ops.some(viaEngine) && !(await HX.engineUndo(h, 'redo'))) { S.future.push(h); HX.emit('history'); return; }
-    await step(h, 'redo');
-    if (S.history.includes(h)) HX.emit('redone', h);
-  });
+  }
+  HX.undo = () => runHistoryStep('undo');
+  HX.redo = () => runHistoryStep('redo');
 
   HX.select = function (trackId, clipId) {
     if (trackId) { S.ui.trackId = trackId; S.ui.trackSel = [trackId]; S.ui.selAnchor = trackId; }
