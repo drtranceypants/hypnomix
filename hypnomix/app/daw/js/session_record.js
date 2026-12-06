@@ -44,7 +44,7 @@
 
   /* ── Session Record State & Helpers ── */
   const activeRecordingSlots = new Map(); /* slotKey -> { trackId, slot, startedAt, prevTrackRecEnabled, prevRegionId, finishing } */
-  const slotSourceRegion = Object.create(null); /* slotKey -> persistent RegionFactory ID (survives Ardour cue-clone IDs on Redo/overwrite) */
+  const slotSourceRegion = Object.create(null); /* slotKey -> persistent RegionFactory ID (survives the engine's cue-clone IDs on Redo/overwrite) */
   let sessionRecFinishing = false;
 
   function sleepMs(ms) {
@@ -291,7 +291,7 @@
   }
 
   /* ── Store Undo/Redo handler for recorded Session takes via real Engine 0.5.0 cue_set_clip + send() (R2-01 / F-12).
-     NOTE: Do NOT set `undo:` property — regions.js:HX.engineUndoOp checks `H[param].undo !== undefined` and would route to Ardour's arrangement session_undo! ── */
+     NOTE: Do NOT set `undo:` property — regions.js:HX.engineUndoOp checks `H[param].undo !== undefined` and would route to the engine's arrangement session_undo! ── */
   H.sessionRecordTake = {
     storeOwned: true,
     get: (op) => {

@@ -1,6 +1,6 @@
 /* Hypnomix · state, edits, undo, and the engine adapter (mock ⇄ MCP).
    Every change is an "op": { trackId, param, key, before, after }. A history entry is a list of ops.
-   Undo re-sends the "before" values, so it works the same against the mock and against Ardour. */
+   Undo re-sends the "before" values, so it works the same against the mock and against the engine. */
 (function () {
   'use strict';
   const HX = window.HX;

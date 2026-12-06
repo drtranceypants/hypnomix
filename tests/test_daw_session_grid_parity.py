@@ -2462,7 +2462,7 @@ class TestR65ResponsiveStopAndQuantLayout(unittest.TestCase):
 """
         proc = subprocess.run(
             ["node", "-e", body, str(JS / "store.js"), str(JS / "cues.js"), str(JS / "clips.js"), str(self.LAUNCH_JS), str(self.LAUNCH_UI_JS)],
-            capture_output=True, text=True, timeout=30,
+            capture_output=True, text=True, encoding="utf-8", timeout=30,
         )
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         out = json.loads(proc.stdout.strip().splitlines()[-1])

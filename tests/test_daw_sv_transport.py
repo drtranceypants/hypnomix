@@ -897,7 +897,7 @@ class TestSessionTransport(unittest.TestCase):
         self.assertTrue(r["playing"])
         self.assertFalse(r["rec"])
         # Clip MUST be placed at launch sample 96000 (beat 4), then head-trimmed to 192000 (beat 8) & tail-trimmed to 384000 (beat 16)
-        # so Ardour's region->trim_to sets sourceStartSamples = 96000 (4 beats), preserving exact phase!
+        # so the engine's region->trim_to sets sourceStartSamples = 96000 (4 beats), preserving exact phase!
         self.assertEqual(r["captures"], [{"track_id": "t2", "slot": 0, "at_sample": 96000}])
         self.assertEqual(r["resizes"], [{"regionId": "r1", "startSample": 192000, "endSample": 384000}])
 
@@ -1001,7 +1001,7 @@ loadJs('js/tempogrid.js');
   ctx._onMcp = (name, args) => {
     if (name === 'cue_capture_to_arrangement') {
       capCount++;
-      /* Ardour 0.5.0 MIDI bug: returns orphaned regionId and stale earlier startSample=0 (< at_sample!) */
+      /* Engine 0.5.0 MIDI bug: returns orphaned regionId and stale earlier startSample=0 (< at_sample!) */
       return { trackId: args.track_id, slot: args.slot, regionId: 'orphan-' + capCount, startSample: 0, lengthSamples: 96000 };
     }
     if (name === 'track_get_regions') {
@@ -4664,7 +4664,7 @@ const makeSnap = (sample, rolling, playingSlot, startSample = 0) => ({
     if (launchResolver) { const fn = launchResolver; launchResolver = null; fn(); }
     await launchP;
 
-    /* On every odd trial, also inject a post-RPC transient playingSlot:-1 poll before Ardour confirms slot 1 */
+    /* On every odd trial, also inject a post-RPC transient playingSlot:-1 poll before the engine confirms slot 1 */
     if (trial % 2 === 1) {
       HX.cues.apply(makeSnap(handoverSample + 3600, true, -1, baseSample), HX.cues._seq(), HX.cues._launchGen().doneGen);
     }
