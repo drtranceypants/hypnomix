@@ -95,6 +95,7 @@
     }
     const wasRec = T.rec;
     T.stopBeat = HX.pos(); T.playing = false; T.lastStop = performance.now();
+    const hasArrRec = !!(HX.cues && HX.cues.captureStopForArrRec && HX.cues.captureStopForArrRec(T.stopBeat));
     Object.keys(S.launched).forEach((k) => delete S.launched[k]);
     HX.emit('transport'); HX.emit('launch');
     if (HX.mcp.connected) {
@@ -106,9 +107,15 @@
       pendingStop = p;
       p.then(() => { if (pendingStop === p) pendingStop = null; }, () => { if (pendingStop === p) pendingStop = null; });
       T.graceUntil = performance.now() + 2000;
+      if (hasArrRec && HX.cues && HX.cues.flushArrangementRec) {
+        return p.then(() => HX.cues.flushArrangementRec(), () => HX.cues.flushArrangementRec());
+      }
       return p;
     }
-    else HX.log('mock', 'transport_stop {}');
+    HX.log('mock', 'transport_stop {}');
+    if (hasArrRec && HX.cues && HX.cues.flushArrangementRec) {
+      return HX.cues.flushArrangementRec();
+    }
   };
   HX.toggle = () => (T.playing ? HX.stop() : HX.play());
   /* the engine is gone (or stopped answering): the view stops where it was, it does not keep playing by itself */
@@ -177,6 +184,7 @@
   HX.toggleRec = function () {
     if (busy()) return;
     T.rec = !T.rec; HX.emit('transport');
+    if (HX.cues && HX.cues.onRecChange) HX.cues.onRecChange(T.rec);
     if (HX.mcp.connected) HX.liveEngine.rec(T.rec);
     else HX.log('mock', 'transport_set_record_enable {"enabled":' + T.rec + '}');
   };
