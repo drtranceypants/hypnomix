@@ -23,6 +23,11 @@
 
   const isConnected = () => !!(HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function');
   const hasTool = (name) => isConnected() && (typeof HX.mcp.has !== 'function' || !!HX.mcp.has(name));
+  const hasDeclaredTool = (name) => {
+    if (!isConnected()) return false;
+    if (Array.isArray(HX.mcp.tools)) return HX.mcp.tools.includes(name);
+    return typeof HX.mcp.has === 'function' && !!HX.mcp.has(name);
+  };
 
   function parseAudioInputs(res) {
     const raw = Array.isArray(res)
@@ -304,6 +309,61 @@
     return null;
   }
 
+  async function getTrackIo(t) {
+    if (!t || !isConnected() || !t.real || !hasDeclaredTool('track_get_io')) return null;
+    try {
+      return await HX.mcp.call('track_get_io', { track_id: String(t.id) }, { quiet: true });
+    } catch (e) {
+      return null;
+    }
+  }
+
+  async function disconnectAllAudioInputs(t, ioSnap) {
+    if (!isConnected() || !t || !t.real) return;
+    if (!hasTool('track_disconnect_input')) {
+      if (HX.toast) HX.toast('This engine does not expose track_disconnect_input', 3400);
+      return;
+    }
+    const io = ioSnap || await getTrackIo(t);
+    const inputs = io && Array.isArray(io.inputs) ? io.inputs : null;
+    const chCount = inputs ? inputs.length : Math.max(2, Number(t.inputChannels) || 2);
+    for (let ch = 0; ch < chCount; ch++) {
+      if (inputs && (!Array.isArray(inputs[ch]) || inputs[ch].length === 0)) continue;
+      await HX.mcp.call('track_disconnect_input', {
+        track_id: String(t.id),
+        channel: ch,
+      }).catch((e) => { HX.log && HX.log('err', 'track_disconnect_input ch' + ch + ' · ' + e.message); });
+    }
+    if (hasDeclaredTool('track_get_io')) {
+      const afterIo = await getTrackIo(t);
+      const afterInputs = afterIo && Array.isArray(afterIo.inputs) ? afterIo.inputs : null;
+      if (afterInputs) {
+        for (let ch = 0; ch < afterInputs.length; ch++) {
+          const ports = Array.isArray(afterInputs[ch]) ? afterInputs[ch] : [];
+          for (const p of ports) {
+            if (!p) continue;
+            await HX.mcp.call('track_disconnect_input', {
+              track_id: String(t.id),
+              channel: ch,
+              port: String(p),
+            }).catch(() => {});
+          }
+        }
+      }
+    }
+  }
+
+  function detectClientPrefix(io) {
+    const allPorts = []
+      .concat(...((io && io.inputs) || []))
+      .concat(...((io && io.outputs) || []));
+    for (const p of allPorts) {
+      const match = /^([^:/]+:)[^/]+\/(?:audio_in|audio_out) \d+$/.exec(String(p || ''));
+      if (match) return match[1];
+    }
+    return CLIENT_PREFIX;
+  }
+
   async function applyEngineRouting(t, before, after) {
     if (!t) return;
     const prevTo = (before && before.audioTo) || 'master';
@@ -347,43 +407,144 @@
       if (nextFrom.startsWith('port:')) {
         const port = nextFrom.slice(5);
         t.input = port;
-        if (connected && (!HX.mcp.has || HX.mcp.has('track_connect_input'))) {
-          await HX.mcp.call('track_connect_input', {
-            track_id: String(t.id),
-            port,
-            exclusive: true,
-          }).catch((e) => { HX.log && HX.log('err', 'track_connect_input · ' + e.message); });
+        if (connected) {
+          if (hasTool('track_connect_input')) {
+            const io = await getTrackIo(t);
+            const inputs = io && Array.isArray(io.inputs) ? io.inputs : null;
+            const chCount = inputs ? inputs.length : Math.max(2, Number(t.inputChannels) || 2);
+            if (hasTool('track_disconnect_input')) {
+              for (let ch = 1; ch < chCount; ch++) {
+                if (inputs && (!Array.isArray(inputs[ch]) || inputs[ch].length === 0)) continue;
+                await HX.mcp.call('track_disconnect_input', {
+                  track_id: String(t.id),
+                  channel: ch,
+                }).catch(() => {});
+              }
+            }
+            await HX.mcp.call('track_connect_input', {
+              track_id: String(t.id),
+              channel: 0,
+              port,
+              exclusive: true,
+            }).catch((e) => {
+              HX.log && HX.log('err', 'track_connect_input · ' + e.message);
+              if (HX.toast) HX.toast('Input routing failed: ' + e.message, 3600);
+            });
+          } else if (HX.toast) {
+            HX.toast('This engine does not expose track_connect_input', 3400);
+          }
         } else if (HX.log) {
-          HX.log('mock', 'track_connect_input ' + JSON.stringify({ track_id: String(t.id), port, exclusive: true }));
+          HX.log('mock', 'track_connect_input ' + JSON.stringify({ track_id: String(t.id), channel: 0, port, exclusive: true }));
         }
       } else if (nextFrom === 'none') {
         t.input = '';
-        if (connected && (!HX.mcp.has || HX.mcp.has('track_disconnect_input'))) {
-          await HX.mcp.call('track_disconnect_input', {
-            track_id: String(t.id),
-          }).catch((e) => { HX.log && HX.log('err', 'track_disconnect_input · ' + e.message); });
+        if (connected) {
+          await disconnectAllAudioInputs(t);
         } else if (HX.log) {
-          HX.log('mock', 'track_disconnect_input ' + JSON.stringify({ track_id: String(t.id) }));
+          HX.log('mock', 'track_disconnect_input ' + JSON.stringify({ track_id: String(t.id), channel: 'all' }));
         }
       } else if (nextFrom === 'default') {
-        const firstHw = hwAudioInputs[0] && hwAudioInputs[0].port;
-        if (firstHw && connected && (!HX.mcp.has || HX.mcp.has('track_connect_input'))) {
-          t.input = firstHw;
-          await HX.mcp.call('track_connect_input', {
-            track_id: String(t.id),
-            port: firstHw,
-            exclusive: true,
-          }).catch((e) => { HX.log && HX.log('err', 'track_connect_input · ' + e.message); });
+        if (connected) {
+          if (!hwAudioHydrated && hasDeclaredTool('io_list_hardware')) {
+            await IO.refreshHardwareInputs();
+          }
+          const firstHw = hwAudioInputs[0] && hwAudioInputs[0].port;
+          const secondHw = hwAudioInputs[1] && hwAudioInputs[1].port;
+          if (firstHw && hasTool('track_connect_input')) {
+            const io = await getTrackIo(t);
+            const inputs = io && Array.isArray(io.inputs) ? io.inputs : null;
+            const chCount = inputs ? inputs.length : Math.max(2, Number(t.inputChannels) || 2);
+            t.input = firstHw;
+            await HX.mcp.call('track_connect_input', {
+              track_id: String(t.id),
+              channel: 0,
+              port: firstHw,
+              exclusive: true,
+            }).catch((e) => { HX.log && HX.log('err', 'track_connect_input · ' + e.message); });
+            if (chCount >= 2 && secondHw) {
+              await HX.mcp.call('track_connect_input', {
+                track_id: String(t.id),
+                channel: 1,
+                port: secondHw,
+                exclusive: true,
+              }).catch(() => {});
+            } else if (chCount >= 2 && hasTool('track_disconnect_input')) {
+              await HX.mcp.call('track_disconnect_input', {
+                track_id: String(t.id),
+                channel: 1,
+              }).catch(() => {});
+            }
+            if (chCount > 2 && hasTool('track_disconnect_input')) {
+              for (let ch = 2; ch < chCount; ch++) {
+                await HX.mcp.call('track_disconnect_input', { track_id: String(t.id), channel: ch }).catch(() => {});
+              }
+            }
+          } else if (hasTool('track_connect_input')) {
+            if (HX.toast) HX.toast('No hardware audio input ports detected', 3200);
+          } else if (HX.toast) {
+            HX.toast('This engine does not expose track_connect_input', 3400);
+          }
+        } else if (HX.log) {
+          HX.log('mock', 'io_routing_source ' + JSON.stringify({ route_id: t.id, audioFrom: nextFrom }));
+        }
+      } else if (nextFrom === 'resampling') {
+        if (connected) {
+          const io = await getTrackIo(t);
+          await disconnectAllAudioInputs(t, io);
+          t.input = '';
+          const loopbackPorts = hwAudioInputs
+            .map((p) => p && p.port)
+            .filter((p) => p && /(resample|loopback|master.*out)/i.test(p));
+          let routed = false;
+          let errMsg = '';
+          if (hasTool('track_connect_input')) {
+            let candPorts = loopbackPorts.slice(0, 2);
+            if (!candPorts.length && S.session && S.session.master && nextTo !== 'master') {
+              const m = S.session.master;
+              const mName = m.name || 'Master';
+              const prefix = detectClientPrefix(io);
+              candPorts = [prefix + mName + '/audio_out 1', prefix + mName + '/audio_out 2'];
+            }
+            if (candPorts.length) {
+              try {
+                await HX.mcp.call('track_connect_input', {
+                  track_id: String(t.id),
+                  channel: 0,
+                  port: candPorts[0],
+                  exclusive: true,
+                });
+                if (candPorts[1]) {
+                  await HX.mcp.call('track_connect_input', {
+                    track_id: String(t.id),
+                    channel: 1,
+                    port: candPorts[1],
+                    exclusive: true,
+                  }).catch(() => {});
+                }
+                t.input = candPorts[0];
+                routed = true;
+              } catch (e) {
+                errMsg = (e && e.message) || String(e);
+                await disconnectAllAudioInputs(t);
+              }
+            }
+          }
+          if (!routed) {
+            const reason = nextTo === 'master'
+              ? 'Resampling requires Audio To set to Sends Only (or a non-master bus) or a hardware loopback port; inputs disconnected.'
+              : (errMsg
+                ? ('Resampling unavailable on this engine (' + errMsg + '); inputs disconnected.')
+                : 'No resampling loopback port available on this engine; hardware inputs disconnected.');
+            t.ioRouting = Object.assign(defaultState(t), after, { audioFrom: 'none' });
+            HX.emit('io-routing', t);
+            if (HX.log) HX.log('err', 'resampling · ' + reason);
+            if (HX.toast) HX.toast(reason, 4200);
+          }
         } else if (HX.log) {
           HX.log('mock', 'io_routing_source ' + JSON.stringify({ route_id: t.id, audioFrom: nextFrom }));
         }
       } else {
-        if (prevFrom.startsWith('port:') && connected && (!HX.mcp.has || HX.mcp.has('track_disconnect_input'))) {
-          await HX.mcp.call('track_disconnect_input', {
-            track_id: String(t.id),
-            port: prevFrom.slice(5),
-          }).catch(() => {});
-        }
+        if (connected) await disconnectAllAudioInputs(t);
         if (HX.log) {
           HX.log('mock', 'io_routing_source ' + JSON.stringify({ route_id: t.id, audioFrom: nextFrom }));
         }
@@ -400,7 +561,10 @@
             track_id: String(t.id),
             port,
             exclusive: true,
-          }).catch((e) => { HX.log && HX.log('err', 'midi_track_connect_input · ' + e.message); });
+          }).catch((e) => {
+            HX.log && HX.log('err', 'midi_track_connect_input · ' + e.message);
+            if (HX.toast) HX.toast('MIDI input routing failed: ' + e.message, 3600);
+          });
         } else if (HX.log) {
           HX.log('mock', 'midi_track_connect_input ' + JSON.stringify({ track_id: String(t.id), port, exclusive: true }));
         }
@@ -412,6 +576,9 @@
         } else if (HX.log) {
           HX.log('mock', 'midi_track_disconnect_input ' + JSON.stringify({ track_id: String(t.id) }));
         }
+        if (connected && prevMidiFrom === 'computer-kbd' && hasDeclaredTool('midi_virtual_route')) {
+          await HX.mcp.call('midi_virtual_route', { track_id: '' }).catch(() => {});
+        }
       } else if (nextMidiFrom === 'computer-kbd') {
         if (connected && (!HX.mcp.has || HX.mcp.has('midi_virtual_route'))) {
           await HX.mcp.call('midi_virtual_route', {
@@ -420,6 +587,99 @@
         } else if (HX.log) {
           HX.log('mock', 'midi_virtual_route ' + JSON.stringify({ track_id: String(t.id) }));
         }
+      } else if (nextMidiFrom === 'all') {
+        if (connected) {
+          if (!hwMidiHydrated && (hasDeclaredTool('midi_ports_list') || hasDeclaredTool('midi_list_ports'))) {
+            await IO.refreshMidiInputs();
+          }
+          if (hwMidiInputs.length && hasTool('midi_track_connect_input')) {
+            for (let i = 0; i < hwMidiInputs.length; i++) {
+              await HX.mcp.call('midi_track_connect_input', {
+                track_id: String(t.id),
+                port: hwMidiInputs[i].port,
+                exclusive: i === 0,
+              }).catch(() => {});
+            }
+          }
+        } else if (HX.log) {
+          HX.log('mock', 'midi_track_connect_input ' + JSON.stringify({ track_id: String(t.id), port: 'all' }));
+        }
+      } else if (nextMidiFrom.startsWith('track:')) {
+        const srcTrack = HX.track && HX.track(nextMidiFrom.slice(6));
+        if (connected && srcTrack && hasTool('midi_track_connect_input')) {
+          const io = await getTrackIo(t);
+          const port = detectClientPrefix(io) + srcTrack.name + '/midi_out 1';
+          await HX.mcp.call('midi_track_connect_input', {
+            track_id: String(t.id),
+            port,
+            exclusive: true,
+          }).catch((e) => {
+            HX.log && HX.log('err', 'midi_track_connect_input · ' + e.message);
+            if (HX.toast) HX.toast('Track-to-track MIDI input is not available on this engine: ' + e.message, 3600);
+          });
+        } else if (HX.log) {
+          HX.log('mock', 'midi_track_connect_input ' + JSON.stringify({ track_id: String(t.id), fromTrack: nextMidiFrom.slice(6) }));
+        }
+      }
+    }
+
+    const prevMidiTo = (before && before.midiTo) || 'none';
+    const nextMidiTo = (after && after.midiTo) || 'none';
+    if (nextMidiTo !== prevMidiTo) {
+      if (connected) {
+        if (nextMidiTo === 'none') {
+          if (hasDeclaredTool('midi_track_disconnect_output')) {
+            await HX.mcp.call('midi_track_disconnect_output', {
+              track_id: String(t.id),
+            }).catch((e) => {
+              HX.log && HX.log('err', 'midi_track_disconnect_output · ' + e.message);
+              if (HX.toast) HX.toast('MIDI output routing failed: ' + e.message, 3600);
+            });
+          } else {
+            const msg = 'Live MIDI output routing is not exposed by this engine (track MIDI feeds its own instrument chain).';
+            if (HX.log) HX.log('info', 'midi_to · ' + msg);
+            if (HX.toast) HX.toast(msg, 3600);
+          }
+        } else if (hasDeclaredTool('midi_track_connect_output')) {
+          await HX.mcp.call('midi_track_connect_output', {
+            track_id: String(t.id),
+            target: nextMidiTo,
+          }).catch((e) => {
+            HX.log && HX.log('err', 'midi_track_connect_output · ' + e.message);
+            if (HX.toast) HX.toast('MIDI output routing failed: ' + e.message, 3600);
+          });
+        } else {
+          const targetTrack = nextMidiTo.startsWith('track:') ? (HX.track && HX.track(nextMidiTo.slice(6))) : null;
+          const targetName = targetTrack ? targetTrack.name : nextMidiTo;
+          const msg = 'Live MIDI To (' + targetName + ') is not exposed by this engine; use an instrument plug-in on this track or a MIDI send.';
+          if (HX.log) HX.log('info', 'midi_to · ' + msg);
+          if (HX.toast) HX.toast(msg, 3600);
+        }
+      } else if (HX.log) {
+        HX.log('mock', 'midi_track_set_output ' + JSON.stringify({ track_id: String(t.id), midiTo: nextMidiTo }));
+      }
+    }
+
+    const prevMidiCh = (before && before.midiChannel) || 'all';
+    const nextMidiCh = (after && after.midiChannel) || 'all';
+    if (nextMidiCh !== prevMidiCh) {
+      if (connected) {
+        if (hasDeclaredTool('midi_track_set_channel')) {
+          await HX.mcp.call('midi_track_set_channel', {
+            track_id: String(t.id),
+            channel: nextMidiCh === 'all' ? 'all' : Number(nextMidiCh),
+          }).catch((e) => {
+            HX.log && HX.log('err', 'midi_track_set_channel · ' + e.message);
+            if (HX.toast) HX.toast('MIDI channel routing failed: ' + e.message, 3600);
+          });
+        } else {
+          const chLbl = nextMidiCh === 'all' ? 'All' : ('Ch ' + nextMidiCh);
+          const msg = 'Per-track MIDI channel routing (' + chLbl + ') is not exposed by this engine; set note channels in the Piano Roll or MPE settings.';
+          if (HX.log) HX.log('info', 'midi_channel · ' + msg);
+          if (HX.toast) HX.toast(msg, 3600);
+        }
+      } else if (HX.log) {
+        HX.log('mock', 'midi_track_set_channel ' + JSON.stringify({ track_id: String(t.id), channel: nextMidiCh }));
       }
     }
   }
@@ -445,10 +705,10 @@
       const after = op.after || {};
       if (after.audioFrom && after.audioFrom !== before.audioFrom) {
         if (after.audioFrom.startsWith('port:')) {
-          return { tool: 'track_connect_input', args: { track_id: String(op.trackId), port: after.audioFrom.slice(5), exclusive: true } };
+          return { tool: 'track_connect_input', args: { track_id: String(op.trackId), channel: 0, port: after.audioFrom.slice(5), exclusive: true } };
         }
         if (after.audioFrom === 'none') {
-          return { tool: 'track_disconnect_input', args: { track_id: String(op.trackId) } };
+          return { tool: 'track_disconnect_input', args: { track_id: String(op.trackId), channel: 0 } };
         }
       }
       if (after.midiFrom && after.midiFrom !== before.midiFrom) {
@@ -458,6 +718,12 @@
         if (after.midiFrom === 'none') {
           return { tool: 'midi_track_disconnect_input', args: { track_id: String(op.trackId) } };
         }
+      }
+      if (after.midiTo && after.midiTo !== before.midiTo) {
+        return { tool: 'midi_track_set_output', args: { track_id: String(op.trackId), midiTo: after.midiTo } };
+      }
+      if (after.midiChannel && after.midiChannel !== before.midiChannel) {
+        return { tool: 'midi_track_set_channel', args: { track_id: String(op.trackId), channel: after.midiChannel } };
       }
       if (after.audioTo === 'sends-only') {
         return { tool: 'route_disconnect_output', args: { route_id: op.trackId, target: 'sends-only' } };
