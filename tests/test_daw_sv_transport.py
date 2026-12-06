@@ -6078,6 +6078,161 @@ const runningBothSnap = {
         self.assertEqual(r["resRejected"]["stoppingAt"], {}, "rejected scene_launch must clear rec.stoppingAt it set")
         self.assertEqual(r["resRejected"]["queued"], [])
 
+    def test_r9_7_per_track_bta_ignores_post_bta_running_poll_until_engine_reports_stopped_or_relaunch(self):
+        """R9-7: After per-track Back to Arrangement, ignore engine 'running' for that track (keyed
+        on engine state, not a timer) until either the engine reports the slot stopped or a new
+        launch on that track is sent after the BTA."""
+        script = r"""
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const root = __ROOT__;
+
+function makeClassList() {
+  const s = new Set();
+  return {
+    add: (c) => s.add(c),
+    remove: (c) => s.delete(c),
+    toggle: (c, f) => { if (f === undefined) { if (s.has(c)) s.delete(c); else s.add(c); } else if (f) s.add(c); else s.delete(c); },
+    contains: (c) => s.has(c),
+  };
+}
+
+function makeEnv() {
+  let now = 1000;
+  let scheduledPoll = null;
+  let nextPollSnap = null;
+  const bus = {};
+  const btnBta = { id: 'btnBackToArr', classList: makeClassList(), setAttribute: () => {}, getAttribute: () => null };
+  const HX = {
+    S: {
+      session: {
+        name: 'R97Test', path: '/tmp/r97', tempo: 120, meter: [4, 4], sampleRate: 48000, lengthBeats: 32,
+        tracks: [
+          { id: '130', name: 'Drums', kind: 'midi', real: true, clips: [] },
+          { id: '23271', name: 'Loops', kind: 'audio', real: true, clips: [] },
+          { id: '312', name: 'Synth', kind: 'audio', real: true, clips: [] },
+        ],
+        returns: [], master: { id: 'm', name: 'Master', isMaster: true },
+      },
+      ui: { view: 'session', backToArr: false },
+      history: [], future: [], launched: {},
+    },
+    T: { playing: true, rec: false, sessionRec: false, beat: 4, anchorBeat: 4, anchorT: 1000 },
+    engineSessionPath: '/tmp/r97',
+    enginePid: 97001,
+    mcp: {
+      connected: true,
+      has: (n) => ['cue_list', 'cue_launch', 'cue_stop'].includes(n),
+      call: async (name) => {
+        if (name === 'cue_list') return nextPollSnap;
+        if (name === 'cue_stop') { now += 7; return { ok: true }; }
+        return { ok: true };
+      },
+    },
+    tabLeader: { id: 'tab-r97', isLeader: () => true, broadcast: () => {} },
+    $: (sel) => (sel === '#btnBackToArr' ? btnBta : null),
+    on: (ev, fn) => { (bus[ev] = bus[ev] || []).push(fn); },
+    emit: (ev, d) => { (bus[ev] || []).forEach((fn) => fn(d)); },
+    track: (id) => HX.S.session.tracks.find((t) => t.id === String(id)),
+    toast: () => {}, log: () => {},
+  };
+  const DateProxy = Object.assign(function (...a) { return new Date(...a); }, { now: () => now });
+  const ctx = vm.createContext({
+    window: null, document: { getElementById: () => null, querySelector: () => null },
+    HX, Date: DateProxy, performance: { now: () => now },
+    setTimeout: (fn) => { scheduledPoll = fn; return 1; },
+    clearTimeout: () => {},
+    localStorage: { length: 0, key: () => null, getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    console,
+  });
+  ctx.window = ctx;
+  vm.runInContext(fs.readFileSync(path.join(root, 'js/cues.js'), 'utf8'), ctx);
+  return {
+    HX,
+    setNow: (v) => { now = v; },
+    poll: async (snap) => { nextPollSnap = snap; const fn = scheduledPoll; scheduledPoll = null; await fn(); },
+  };
+}
+
+function snap(sample, s23271Running) {
+  return {
+    sample, sampleRate: 48000, rolling: true, scenes: 8,
+    tracks: [
+      { trackId: '130', name: 'Drums', dataType: 'midi', playingSlot: 0, slots: [{ slot: 0, name: 'Beat', state: 'running', quantize: 'bar' }] },
+      { trackId: '23271', name: 'Loops', dataType: 'audio', playingSlot: s23271Running ? 0 : -1,
+        slots: [{ slot: 0, name: 'Loop', state: s23271Running ? 'running' : 'stopped', quantize: 'bar' }] },
+      { trackId: '312', name: 'Synth', dataType: 'audio', playingSlot: 0, slots: [{ slot: 0, name: 'Pad', state: 'running', quantize: 'bar' }] },
+    ],
+  };
+}
+
+(async () => {
+  /* A: Engine keeps reporting 'running' at 51ms (and even 400ms, proving engine-state not timer), then 'stopped' */
+  const envA = makeEnv();
+  await envA.poll(snap(96000, true));
+  envA.setNow(1000);
+  await envA.HX.backToArrangement('23271'); // finishes at 1007ms
+
+  /* 51ms after BTA (kicked poll started AFTER trackBtaAt): engine still reports 23271 running */
+  envA.setNow(1051);
+  await envA.poll(snap(98448, true));
+  const at51ms = {
+    overridden23271: envA.HX.cues.isTrackOverridden('23271'),
+    overridden: Array.from(envA.HX.cues.overridden).sort(),
+  };
+
+  /* Still running at 400ms (proving keyed on engine state, not a short timer) */
+  envA.setNow(1400);
+  await envA.poll(snap(115200, true));
+  const at400ms = {
+    overridden23271: envA.HX.cues.isTrackOverridden('23271'),
+    overridden: Array.from(envA.HX.cues.overridden).sort(),
+  };
+
+  /* Engine finally reports 23271 stopped at 1500ms */
+  envA.setNow(1500);
+  await envA.poll(snap(120000, false));
+  const afterStopped = {
+    overridden23271: envA.HX.cues.isTrackOverridden('23271'),
+    overridden: Array.from(envA.HX.cues.overridden).sort(),
+  };
+
+  /* Later genuine playback after stopped was observed DOES override 23271 again */
+  envA.setNow(1800);
+  await envA.poll(snap(134400, true));
+  const afterLaterPlay = {
+    overridden23271: envA.HX.cues.isTrackOverridden('23271'),
+  };
+
+  /* B: New launch on '23271' right after BTA (before 'stopped' was ever polled) clears the guard */
+  const envB = makeEnv();
+  await envB.poll(snap(96000, true));
+  envB.setNow(1000);
+  await envB.HX.backToArrangement('23271');
+  envB.setNow(1030);
+  await envB.HX.launch('23271', 0);
+  envB.setNow(1080);
+  await envB.poll(snap(99840, true));
+  const afterRelaunchBeforeStop = {
+    overridden23271: envB.HX.cues.isTrackOverridden('23271'),
+    playingSlot23271: envB.HX.cues.tracks['23271'].playingSlot,
+  };
+
+  console.log(JSON.stringify({ at51ms, at400ms, afterStopped, afterLaterPlay, afterRelaunchBeforeStop }));
+})();
+""".replace("__ROOT__", json.dumps(str(ROOT)))
+        r = _run_node(script)
+        self.assertFalse(r["at51ms"]["overridden23271"], f"51ms post-BTA running poll must not re-override: {r['at51ms']}")
+        self.assertEqual(r["at51ms"]["overridden"], ["130", "312"])
+        self.assertFalse(r["at400ms"]["overridden23271"], f"400ms running poll before stopped must not re-override: {r['at400ms']}")
+        self.assertEqual(r["at400ms"]["overridden"], ["130", "312"])
+        self.assertFalse(r["afterStopped"]["overridden23271"])
+        self.assertEqual(r["afterStopped"]["overridden"], ["130", "312"])
+        self.assertTrue(r["afterLaterPlay"]["overridden23271"], "new running clip after stopped confirmed should override again")
+        self.assertTrue(r["afterRelaunchBeforeStop"]["overridden23271"], "explicit relaunch after BTA must clear guard")
+        self.assertEqual(r["afterRelaunchBeforeStop"]["playingSlot23271"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()
