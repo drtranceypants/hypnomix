@@ -6448,6 +6448,540 @@ function snap(sample, s23271Running) {
         self.assertEqual(r["at2000ms"]["slotState"], "running", r["at2000ms"])
         self.assertTrue(r["at2000ms"]["overridden"], r["at2000ms"])
 
+    def test_r10_2_bta_launch_race_unrelated_bta_sync_and_arrange_view_polling(self):
+        """R10-2: (a) BTA<->launch race (single-tab, slot-specific pending, two-tab) must never
+        hide a genuinely playing clip; (b) unrelated-track bta-sync 'set' must only touch
+        msg.trackIds; (c) pending-suppressed clips must keep polling at 150ms in Arrange View."""
+        script = r"""
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const root = __ROOT__;
+
+function makeClassList() {
+  const s = new Set();
+  return {
+    add: (c) => s.add(c),
+    remove: (c) => s.delete(c),
+    toggle: (c, f) => { if (f === undefined) { if (s.has(c)) s.delete(c); else s.add(c); } else if (f) s.add(c); else s.delete(c); },
+    contains: (c) => s.has(c),
+  };
+}
+
+function makeTab(opts) {
+  let scheduledPoll = null;
+  let scheduledWait = null;
+  let nextPollSnap = null;
+  let pendingBtaResolve = null;
+  const bus = {};
+  const broadcasts = [];
+  const btnBta = { id: 'btnBackToArr', classList: makeClassList(), setAttribute: () => {}, getAttribute: () => null };
+  const HX = {
+    S: {
+      session: {
+        name: 'R102Test', path: '/tmp/r102', tempo: 120, meter: [4, 4], sampleRate: 48000, lengthBeats: 32,
+        tracks: [
+          { id: '130', name: 'Drums', kind: 'midi', real: true, clips: [] },
+          { id: '23271', name: 'Loops', kind: 'audio', real: true, clips: [] },
+        ],
+        returns: [], master: { id: 'm', name: 'Master', isMaster: true },
+      },
+      ui: { view: 'session', backToArr: false },
+      history: [], future: [], launched: {},
+    },
+    T: { playing: true, rec: false, sessionRec: false, beat: 4, anchorBeat: 4, anchorT: 1000 },
+    engineSessionPath: '/tmp/r102',
+    enginePid: 10201,
+    mcp: {
+      connected: true,
+      has: (n) => ['cue_list', 'cue_launch', 'scene_launch', 'cue_stop'].includes(n),
+      call: async (name) => {
+        if (name === 'cue_list') return nextPollSnap;
+        if (name === 'cue_stop') {
+          if (opts.deferBta) {
+            return await new Promise((resolve) => { pendingBtaResolve = () => resolve({ ok: true }); });
+          }
+          if (opts.advance) opts.advance(7);
+          return { ok: true };
+        }
+        if (name === 'cue_launch') return { ok: true };
+        return { ok: true };
+      },
+    },
+    tabLeader: {
+      id: opts.tabId || 'tab-1',
+      isLeader: () => opts.isLeader !== false,
+      broadcast: (msg) => {
+        broadcasts.push(msg);
+        if (opts.onBroadcast) opts.onBroadcast(msg);
+      },
+    },
+    $: (sel) => (sel === '#btnBackToArr' ? btnBta : null),
+    on: (ev, fn) => { (bus[ev] = bus[ev] || []).push(fn); },
+    emit: (ev, d) => { (bus[ev] || []).forEach((fn) => fn(d)); },
+    track: (id) => HX.S.session.tracks.find((t) => t.id === String(id)),
+    toast: () => {}, log: () => {},
+  };
+  const DateProxy = Object.assign(function (...a) { return new Date(...a); }, { now: () => opts.clock() });
+  const ctx = vm.createContext({
+    window: null, document: { getElementById: () => null, querySelector: () => null },
+    HX, Date: DateProxy, performance: { now: () => opts.clock() },
+    setTimeout: (fn, ms) => { scheduledPoll = fn; scheduledWait = ms; return 1; },
+    clearTimeout: () => { scheduledPoll = null; scheduledWait = null; },
+    localStorage: { length: 0, key: () => null, getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    console,
+  });
+  ctx.window = ctx;
+  vm.runInContext(fs.readFileSync(path.join(root, 'js/cues.js'), 'utf8'), ctx);
+  return {
+    HX, broadcasts, btnBta,
+    hasScheduledPoll: () => typeof scheduledPoll === 'function',
+    getScheduledWait: () => scheduledWait,
+    resolveBta: () => { const fn = pendingBtaResolve; pendingBtaResolve = null; if (fn) fn(); },
+    poll: async (snap) => { nextPollSnap = snap; const fn = scheduledPoll; scheduledPoll = null; scheduledWait = null; await fn(); },
+  };
+}
+
+function makeSnap(sample, play130, play23) {
+  return {
+    sample, sampleRate: 48000, rolling: true, scenes: 8,
+    tracks: [
+      { trackId: '130', name: 'Drums', dataType: 'midi', playingSlot: play130,
+        slots: [{ slot: 0, name: 'Beat', state: play130 === 0 ? 'running' : 'stopped', quantize: 'none' }] },
+      { trackId: '23271', name: 'Loops', dataType: 'audio', playingSlot: play23,
+        slots: [
+          { slot: 0, name: 'Loop 0', state: play23 === 0 ? 'running' : 'stopped', quantize: 'none' },
+          { slot: 1, name: 'Loop 1', state: play23 === 1 ? 'running' : 'stopped', quantize: 'none' },
+        ] },
+    ],
+  };
+}
+
+(async () => {
+  /* (a1) Single-tab BTA <-> launch race: launch(23271, 1) while BTA cue_stop is in flight */
+  let now1 = 1000;
+  const t1 = makeTab({ deferBta: true, clock: () => now1 });
+  await t1.poll(makeSnap(96000, -1, 0));
+  const btaP = t1.HX.backToArrangement('23271');
+  now1 = 1060;
+  await t1.HX.launch('23271', 1);
+  now1 = 1180;
+  t1.resolveBta();
+  await btaP;
+  now1 = 1220;
+  await t1.poll(makeSnap(106560, -1, 1));
+  const a1 = {
+    playingSlot: t1.HX.cues.tracks['23271'].playingSlot,
+    slot1State: t1.HX.cues.tracks['23271'].slots[1].state,
+    overridden: t1.HX.cues.isTrackOverridden('23271'),
+    clearTrackBroadcasts: t1.broadcasts.filter((m) => m && m.op === 'clear-track').length,
+  };
+
+  /* (a2) Slot-specific pending: BTA stopped slot 0 -> slot 0 still suppressed at +50ms,
+     but engine reporting DIFFERENT slot 1 at +100ms is shown IMMEDIATELY (not hidden for 1.5s) */
+  let now2 = 1000;
+  const t2 = makeTab({ clock: () => now2, advance: (d) => { now2 += d; } });
+  await t2.poll(makeSnap(96000, -1, 0));
+  await t2.HX.backToArrangement('23271'); // completes at 1007 with btaSlot=0
+  now2 = 1057;
+  await t2.poll(makeSnap(98736, -1, 0));
+  const a2SameSlot = {
+    playingSlot: t2.HX.cues.tracks['23271'].playingSlot,
+    overridden: t2.HX.cues.isTrackOverridden('23271'),
+  };
+  now2 = 1107; // +100ms: different slot 1 is now playing on engine (e.g. MIDI/follow-action)
+  await t2.poll(makeSnap(101136, -1, 1));
+  const a2DiffSlot = {
+    playingSlot: t2.HX.cues.tracks['23271'].playingSlot,
+    slot1State: t2.HX.cues.tracks['23271'].slots[1].state,
+    overridden: t2.HX.cues.isTrackOverridden('23271'),
+  };
+
+  /* (a3) Two-tab concurrent BTA <-> launch race + stale cross-tab clear-track */
+  let now3 = 1000;
+  let tabA = null, tabB = null;
+  tabA = makeTab({ tabId: 'tabA', deferBta: true, clock: () => now3, onBroadcast: (m) => tabB && tabB.HX.emit('bta-sync', m) });
+  tabB = makeTab({ tabId: 'tabB', clock: () => now3, onBroadcast: (m) => tabA && tabA.HX.emit('bta-sync', m) });
+  await tabA.poll(makeSnap(96000, -1, 0));
+  await tabB.poll(makeSnap(96000, -1, 0));
+  const btaA = tabA.HX.backToArrangement('23271'); // started at 1000
+  now3 = 1060;
+  await tabB.HX.launch('23271', 1); // broadcasts 'set' for 23271 to tabA
+  now3 = 1180;
+  tabA.resolveBta();
+  await btaA;
+  now3 = 1220;
+  await tabA.poll(makeSnap(106560, -1, 1));
+  await tabB.poll(makeSnap(106560, -1, 1));
+  /* Also inject an out-of-order earlier clear-track directly into tabB */
+  tabB.HX.emit('bta-sync', { type: 'bta-sync', op: 'clear-track', trackId: '23271', slot: 0, startedAt: 1000, at: 1180, ids: [] });
+  now3 = 1260;
+  await tabB.poll(makeSnap(108480, -1, 1));
+  const a3 = {
+    tabAPlaying: tabA.HX.cues.tracks['23271'].playingSlot,
+    tabAOverridden: tabA.HX.cues.isTrackOverridden('23271'),
+    tabBPlaying: tabB.HX.cues.tracks['23271'].playingSlot,
+    tabBOverridden: tabB.HX.cues.isTrackOverridden('23271'),
+  };
+
+  /* (b) Unrelated-track bta-sync 'set' must NOT wipe 23271 pending-stop or re-add 23271 to overridden */
+  let nowB = 1000;
+  const tabU = makeTab({ clock: () => nowB, advance: (d) => { nowB += d; } });
+  await tabU.poll(makeSnap(96000, 0, 0));
+  await tabU.HX.backToArrangement('23271'); // 130 still overridden; 23271 pending-stopped
+  nowB = 1050;
+  /* Simulate Tab B launching unrelated track 130 before receiving clear-track for 23271 */
+  tabU.HX.emit('bta-sync', { type: 'bta-sync', op: 'set', ids: ['130', '23271'], trackIds: ['130'], at: 1050 });
+  nowB = 1080;
+  /* Engine still reports stale 23271:0 running at +73ms -> pending-stop for 23271 must STILL suppress it */
+  await tabU.poll(makeSnap(99840, 0, 0));
+  const bRes = {
+    overridden130: tabU.HX.cues.isTrackOverridden('130'),
+    overridden23271: tabU.HX.cues.isTrackOverridden('23271'),
+    playing23271: tabU.HX.cues.tracks['23271'].playingSlot,
+  };
+
+  /* (c) Arrange View polling: pending-suppressed clip must keep polling at 150ms in Arrange View
+     until either the safety net expires OR engine reports stopped */
+  let nowC = 1000;
+  const tabArr = makeTab({ clock: () => nowC, advance: (d) => { nowC += d; } });
+  await tabArr.poll(makeSnap(96000, -1, 0));
+  await tabArr.HX.backToArrangement('23271'); // completes at 1007; only playing track
+  tabArr.HX.S.ui.view = 'arrange';
+  tabArr.HX.emit('view');
+  nowC = 1057;
+  /* Poll at +50ms while in Arrange View: engine still reports 23271:0 running (suppressed) */
+  await tabArr.poll(makeSnap(98736, -1, 0));
+  const cWhilePending = {
+    playingSlot: tabArr.HX.cues.tracks['23271'].playingSlot,
+    btaLit: tabArr.btnBta.classList.contains('on'),
+    hasPoll: tabArr.hasScheduledPoll(),
+    waitMs: tabArr.getScheduledWait(),
+  };
+  /* Advance past 1.5s safety net in Arrange View -> scheduled poll runs and recovers playing clip */
+  nowC = 2600;
+  await tabArr.poll(makeSnap(172800, -1, 0));
+  const cAfterSafetyNet = {
+    playingSlot: tabArr.HX.cues.tracks['23271'].playingSlot,
+    overridden: tabArr.HX.cues.isTrackOverridden('23271'),
+    btaLit: tabArr.btnBta.classList.contains('on'),
+    hasPoll: tabArr.hasScheduledPoll(),
+    waitMs: tabArr.getScheduledWait(),
+  };
+
+  /* (c2) Clean stop in Arrange View: once engine reports stopped, Arrange View stops polling */
+  let nowC2 = 1000;
+  const tabArr2 = makeTab({ clock: () => nowC2, advance: (d) => { nowC2 += d; } });
+  await tabArr2.poll(makeSnap(96000, -1, 0));
+  await tabArr2.HX.backToArrangement('23271');
+  tabArr2.HX.S.ui.view = 'arrange';
+  tabArr2.HX.emit('view');
+  nowC2 = 1057;
+  await tabArr2.poll(makeSnap(98736, -1, 0));
+  const c2StillPolling = tabArr2.hasScheduledPoll();
+  nowC2 = 1210;
+  await tabArr2.poll(makeSnap(106080, -1, -1));
+  const c2StoppedPolling = !tabArr2.hasScheduledPoll();
+
+  console.log(JSON.stringify({ a1, a2SameSlot, a2DiffSlot, a3, bRes, cWhilePending, cAfterSafetyNet, c2StillPolling, c2StoppedPolling }));
+})();
+""".replace("__ROOT__", json.dumps(str(ROOT)))
+        r = _run_node(script)
+        # (a1) Single-tab BTA <-> launch race
+        self.assertEqual(r["a1"]["playingSlot"], 1, r["a1"])
+        self.assertEqual(r["a1"]["slot1State"], "running", r["a1"])
+        self.assertTrue(r["a1"]["overridden"], r["a1"])
+        self.assertEqual(r["a1"]["clearTrackBroadcasts"], 0, r["a1"])
+        # (a2) Slot-specific pending
+        self.assertEqual(r["a2SameSlot"]["playingSlot"], -1, r["a2SameSlot"])
+        self.assertFalse(r["a2SameSlot"]["overridden"], r["a2SameSlot"])
+        self.assertEqual(r["a2DiffSlot"]["playingSlot"], 1, r["a2DiffSlot"])
+        self.assertEqual(r["a2DiffSlot"]["slot1State"], "running", r["a2DiffSlot"])
+        self.assertTrue(r["a2DiffSlot"]["overridden"], r["a2DiffSlot"])
+        # (a3) Two-tab concurrent BTA <-> launch + stale clear-track
+        self.assertEqual(r["a3"]["tabAPlaying"], 1, r["a3"])
+        self.assertTrue(r["a3"]["tabAOverridden"], r["a3"])
+        self.assertEqual(r["a3"]["tabBPlaying"], 1, r["a3"])
+        self.assertTrue(r["a3"]["tabBOverridden"], r["a3"])
+        # (b) Unrelated-track bta-sync 'set'
+        self.assertTrue(r["bRes"]["overridden130"], r["bRes"])
+        self.assertFalse(r["bRes"]["overridden23271"], r["bRes"])
+        self.assertEqual(r["bRes"]["playing23271"], -1, r["bRes"])
+        # (c) Arrange View keeps polling at 150ms while pending-suppressed, then recovers or stops cleanly
+        self.assertEqual(r["cWhilePending"]["playingSlot"], -1, r["cWhilePending"])
+        self.assertFalse(r["cWhilePending"]["btaLit"], r["cWhilePending"])
+        self.assertTrue(r["cWhilePending"]["hasPoll"], r["cWhilePending"])
+        self.assertEqual(r["cWhilePending"]["waitMs"], 150, r["cWhilePending"])
+        self.assertEqual(r["cAfterSafetyNet"]["playingSlot"], 0, r["cAfterSafetyNet"])
+        self.assertTrue(r["cAfterSafetyNet"]["overridden"], r["cAfterSafetyNet"])
+        self.assertTrue(r["cAfterSafetyNet"]["btaLit"], r["cAfterSafetyNet"])
+        self.assertTrue(r["cAfterSafetyNet"]["hasPoll"], r["cAfterSafetyNet"])
+        self.assertEqual(r["cAfterSafetyNet"]["waitMs"], 150, r["cAfterSafetyNet"])
+        self.assertTrue(r["c2StillPolling"])
+        self.assertTrue(r["c2StoppedPolling"])
+
+    def test_r10_4_empty_slot_scene_launch_isolated_when_engine_omits_empty_slots(self):
+        """R10-4: On Engine 0.5.0, cue_list omits empty slots. clips.js must export
+        HX.isEmptySlotNoStop, and cues.js launchScene must detect no-stop empty slots via
+        app state (HX.isEmptySlotNoStop) and fall back to the real DOM selector
+        .slot.no-stop[data-key="tid:slot"], never setting rec.stoppingAt on isolated slots."""
+        script = r"""
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const root = __ROOT__;
+
+function runCuesScenario(mode) {
+  let scheduledPoll = null;
+  let nextPollSnap = null;
+  const queriedSelectors = [];
+  const bus = {};
+  const noStopSet = new Set(['23271:5']);
+  const HX = {
+    S: {
+      session: {
+        name: 'R104Test', path: '/tmp/r104', tempo: 120, meter: [4, 4], sampleRate: 48000, lengthBeats: 32,
+        tracks: [
+          { id: '130', name: 'Drums', kind: 'midi', real: true, clips: [] },
+          { id: '23271', name: 'Loops', kind: 'audio', real: true, clips: [] },
+        ],
+        returns: [], master: { id: 'm', name: 'Master', isMaster: true },
+      },
+      ui: { view: 'arrange', backToArr: false },
+      history: [], future: [], launched: {},
+    },
+    T: { playing: true, rec: true, sessionRec: false, beat: 2, anchorBeat: 2, anchorT: 1000 },
+    engineSessionPath: '/tmp/r104',
+    enginePid: 10401,
+    mcp: {
+      connected: true,
+      has: (n) => ['cue_list', 'cue_launch', 'scene_launch', 'cue_stop', 'transport_play'].includes(n),
+      call: async (name) => {
+        if (name === 'cue_list') return nextPollSnap;
+        return { ok: true };
+      },
+    },
+    tabLeader: { id: 'tab-r104', isLeader: () => true, claim: () => true, broadcast: () => {} },
+    $: () => null,
+    on: (ev, fn) => { (bus[ev] = bus[ev] || []).push(fn); },
+    emit: (ev, d) => { (bus[ev] || []).forEach((fn) => fn(d)); },
+    track: (id) => HX.S.session.tracks.find((t) => t.id === String(id)),
+    pos: () => HX.T.beat,
+    toast: () => {}, log: () => {},
+  };
+  if (mode === 'appState') {
+    HX.isEmptySlotNoStop = (tid, n) => noStopSet.has(String(tid) + ':' + n);
+  }
+  const doc = {
+    getElementById: () => null,
+    querySelector: (sel) => {
+      queriedSelectors.push(sel);
+      if (mode === 'domFallback' && sel === '.slot.no-stop[data-key="23271:5"]') {
+        return { dataset: { key: '23271:5' } };
+      }
+      return null;
+    },
+  };
+  const ctx = vm.createContext({
+    window: null, document: doc, HX,
+    performance: { now: () => 1000 },
+    setTimeout: (fn) => { scheduledPoll = fn; return 1; },
+    clearTimeout: () => {},
+    localStorage: { length: 0, key: () => null, getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    console,
+  });
+  ctx.window = ctx;
+  vm.runInContext(fs.readFileSync(path.join(root, 'js/cues.js'), 'utf8'), ctx);
+  return {
+    HX, queriedSelectors,
+    poll: async (snap) => { nextPollSnap = snap; const fn = scheduledPoll; scheduledPoll = null; await fn(); },
+  };
+}
+
+/* Engine 0.5.0 cue_list omits empty slots completely (only slot 0 is present, NO slot 5) */
+const snapEngine050 = {
+  sample: 48000, sampleRate: 48000, rolling: true, scenes: 8,
+  tracks: [
+    { trackId: '130', name: 'Drums', dataType: 'midi', playingSlot: 0,
+      slots: [{ slot: 0, name: 'Beat', state: 'running', quantize: 'bar', lengthSeconds: 4.0, beats: 8 }] },
+    { trackId: '23271', name: 'Loops', dataType: 'audio', playingSlot: 0,
+      slots: [{ slot: 0, name: 'Loop', state: 'running', quantize: 'bar', lengthSeconds: 4.0, beats: 8 }] },
+  ],
+};
+
+/* Also verify real clips.js exports HX.isEmptySlotNoStop backed by noStopSlots */
+function checkRealClipsExport() {
+  const src = fs.readFileSync(path.join(root, 'js/clips.js'), 'utf8');
+  const bus = {};
+  const byId = {};
+  const makeEl = (tagSpec) => {
+    const parts = String(tagSpec || 'div').split('.');
+    const head = parts[0].split('#');
+    const tag = (head[0] || 'div').toUpperCase();
+    const cls = new Set(parts.slice(1).filter(Boolean));
+    const attrs = {};
+    const el = {
+      tagName: tag,
+      id: head[1] || '',
+      style: { setProperty: () => {} },
+      dataset: {},
+      children: [],
+      hidden: false,
+      innerHTML: '',
+      textContent: '',
+      classList: {
+        add: (...a) => a.forEach((c) => cls.add(c)),
+        remove: (...a) => a.forEach((c) => cls.delete(c)),
+        toggle: (c, f) => { if (f === undefined) { if (cls.has(c)) cls.delete(c); else cls.add(c); } else if (f) cls.add(c); else cls.delete(c); },
+        contains: (c) => cls.has(c),
+      },
+      setAttribute: (k, v) => { attrs[k] = String(v); },
+      getAttribute: (k) => (Object.prototype.hasOwnProperty.call(attrs, k) ? attrs[k] : null),
+      removeAttribute: (k) => { delete attrs[k]; },
+      append: (...kids) => { kids.forEach((k) => { if (k && typeof k === 'object') { k.parentNode = el; el.children.push(k); } }); },
+      appendChild: (k) => { if (k && typeof k === 'object') { k.parentNode = el; el.children.push(k); } return k; },
+      replaceChildren: (...kids) => { el.children = []; el.append(...kids); },
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      contains: () => false,
+      closest: () => null,
+      focus: () => {},
+      getBoundingClientRect: () => ({ width: 800, height: 600, top: 0, left: 0, right: 800, bottom: 600 }),
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    };
+    if (el.id) byId[el.id] = el;
+    return el;
+  };
+  const h = (tagSpec, props, ...kids) => {
+    const el = makeEl(tagSpec);
+    if (props && typeof props === 'object') {
+      for (const [k, v] of Object.entries(props)) {
+        if (k === 'id') { el.id = v; byId[v] = el; }
+        else if (k === 'class' || k === 'className') String(v).split(/\s+/).filter(Boolean).forEach((c) => el.classList.add(c));
+        else el.setAttribute(k, v);
+      }
+    }
+    kids.flat().forEach((k) => { if (k && typeof k === 'object') el.appendChild(k); });
+    return el;
+  };
+  const viewSession = makeEl('div#viewSession');
+  const HX = {
+    S: {
+      session: {
+        name: 'ClipsExport', path: '/tmp/r104c', tempo: 120, meter: [4, 4], sampleRate: 48000, lengthBeats: 32,
+        tracks: [{ id: '23271', name: 'Loops', kind: 'audio', real: true, color: '#61afef', clips: [], sends: [], devices: [] }],
+        returns: [], master: { id: 'm', name: 'Master', isMaster: true, clips: [], sends: [], devices: [] },
+      },
+      scenes: Array.from({ length: 8 }, (_, i) => ({ name: 'Scene ' + (i + 1), slots: [] })),
+      ui: { view: 'session', selectedScene: 0 },
+      history: [], future: [], launched: {},
+    },
+    T: { playing: false, rec: false, beat: 0 },
+    cues: {
+      available: () => true,
+      tracks: { '23271': { playingSlot: -1, slots: { 0: { slot: 0, name: 'Loop', state: 'stopped' } } } },
+      rows: 8, columns: () => HX.S.session.tracks, kick: () => {}, slot: (tid, n) => HX.cues.tracks[tid] && HX.cues.tracks[tid].slots[n],
+    },
+    mcp: { connected: true, has: () => true, call: async () => ({ ok: true }) },
+    h,
+    $: (sel) => (sel && sel[0] === '#' ? (byId[sel.slice(1)] || null) : null),
+    on: (ev, fn) => { (bus[ev] = bus[ev] || []).push(fn); },
+    emit: (ev, d) => { (bus[ev] || []).forEach((fn) => fn(d)); },
+    track: (id) => HX.S.session.tracks.find((t) => t.id === String(id)),
+    onFrame: () => {},
+    bindDrag: () => {},
+    isTrackSelected: () => false,
+    fmtDb: (v) => String(v),
+    fmtPan: (v) => String(v),
+    markHeld: () => {},
+    dbToFader: () => 0.5,
+    faderToDb: () => 0,
+    editBlocked: () => '',
+    toast: () => {}, log: () => {},
+  };
+  const doc = {
+    getElementById: (id) => byId[id] || null,
+    querySelector: (sel) => (sel && sel[0] === '#' ? (byId[sel.slice(1)] || null) : null),
+    querySelectorAll: () => [],
+    createDocumentFragment: () => makeEl('frag'),
+    addEventListener: () => {},
+    body: makeEl('body'),
+    activeElement: null,
+  };
+  doc.body.appendChild(viewSession);
+  const ctx = vm.createContext({
+    window: null, document: doc, HX,
+    performance: { now: () => 1000 },
+    setTimeout: () => 1, clearTimeout: () => {},
+    requestAnimationFrame: () => 1, cancelAnimationFrame: () => {},
+    ResizeObserver: class { observe() {} disconnect() {} },
+    localStorage: { length: 0, key: () => null, getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    navigator: {}, console,
+  });
+  ctx.window = ctx;
+  vm.runInContext(src, ctx);
+  HX.mountSession();
+  return { HX };
+}
+
+(async () => {
+  /* 1. Real clips.js export test */
+  const clipsEnv = checkRealClipsExport();
+  const hasExport = typeof clipsEnv.HX.isEmptySlotNoStop === 'function';
+  let beforeSet = null, afterSetTrue = null, otherTrack = null, afterSetFalse = null;
+  if (hasExport) {
+    beforeSet = clipsEnv.HX.isEmptySlotNoStop('23271', 5);
+    await clipsEnv.HX.setEmptyStopButton('23271', 5, true, { noUndo: true });
+    afterSetTrue = clipsEnv.HX.isEmptySlotNoStop('23271', 5);
+    otherTrack = clipsEnv.HX.isEmptySlotNoStop('130', 5);
+    await clipsEnv.HX.setEmptyStopButton('23271', 5, false, { noUndo: true });
+    afterSetFalse = clipsEnv.HX.isEmptySlotNoStop('23271', 5);
+  }
+
+  /* 2. cues.js app-state check when Engine 0.5.0 omits empty slots (no DOM!) */
+  const appEnv = runCuesScenario('appState');
+  await appEnv.poll(snapEngine050);
+  await appEnv.HX.launchScene(5);
+  const appRes = {
+    stopping23271: appEnv.HX.cues.arrRec.stoppingAt['23271'],
+    stopping130: appEnv.HX.cues.arrRec.stoppingAt['130'],
+    queriedCount: appEnv.queriedSelectors.length,
+  };
+
+  /* 3. cues.js DOM last-resort fallback using real data-key selector */
+  const domEnv = runCuesScenario('domFallback');
+  await domEnv.poll(snapEngine050);
+  await domEnv.HX.launchScene(5);
+  const domRes = {
+    stopping23271: domEnv.HX.cues.arrRec.stoppingAt['23271'],
+    stopping130: domEnv.HX.cues.arrRec.stoppingAt['130'],
+    queriedSelectors: domEnv.queriedSelectors,
+  };
+
+  console.log(JSON.stringify({
+    clipsExport: { hasExport, beforeSet, afterSetTrue, otherTrack, afterSetFalse },
+    appRes, domRes,
+  }));
+})();
+""".replace("__ROOT__", json.dumps(str(ROOT)))
+        r = _run_node(script)
+        ce = r["clipsExport"]
+        self.assertTrue(ce["hasExport"], f"clips.js must export HX.isEmptySlotNoStop: {ce}")
+        self.assertFalse(ce["beforeSet"])
+        self.assertTrue(ce["afterSetTrue"])
+        self.assertFalse(ce["otherTrack"])
+        self.assertFalse(ce["afterSetFalse"])
+        # App-state detection works even when Engine 0.5.0 omits empty slots & no DOM exists
+        self.assertNotIn("stopping23271", r["appRes"], r["appRes"])
+        self.assertIsNotNone(r["appRes"].get("stopping130"), r["appRes"])
+        self.assertGreater(r["appRes"]["stopping130"], 0)
+        # DOM fallback uses real data-key selector (not dead data-track/data-slot)
+        self.assertNotIn("stopping23271", r["domRes"], r["domRes"])
+        self.assertIsNotNone(r["domRes"].get("stopping130"), r["domRes"])
+        self.assertIn('.slot.no-stop[data-key="23271:5"]', r["domRes"]["queriedSelectors"])
+        self.assertFalse(any("[data-track=" in s for s in r["domRes"]["queriedSelectors"]), r["domRes"]["queriedSelectors"])
+
 
 if __name__ == "__main__":
     unittest.main()
