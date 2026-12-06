@@ -1790,5 +1790,76 @@ class TestRound3MultiSelectDragAndGridParity(unittest.TestCase):
         self.assertEqual(out["clickMeterCount"], 1, "Scene click must apply meter header once via unified HX.launchScene")
 
 
+    def test_save_grid_state_never_clobbers_unloaded_session_on_early_cues_structure(self):
+        """R2-8: Early cues-structure for a new session hydrates before saving and never overwrites localStorage."""
+        out = run_node(self, BASE_DOM + r"""
+(async () => {
+  /* Pre-seed Session B's persisted state in localStorage */
+  localStorage.setItem('hx.sessionGrid./tmp/SessionB', JSON.stringify({
+    sceneNames: { '0': 'Drop 132 BPM 4/4' },
+    deactivated: ['t1:0'],
+    noStop: ['t1:1'],
+    cueSources: {},
+  }));
+
+  HX.S.ui.view = 'session';
+  HX.S.session = {
+    name: 'SessionA', path: '/tmp/SessionA', tempo: 120, sampleRate: 48000, returns: [],
+    master: { id: 'm', name: 'Master', color: '#888', faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    tracks: [
+      { id: 't1', name: 'Drums', color: '#f59e0b', kind: 'audio', clips: [{ id: 'regB', name: 'Beat B', real: true, kind: 'audio', start: 0, len: 16 }], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    ],
+  };
+  const cueTracks = {
+    t1: { trackId: 't1', playingSlot: -1, slots: { 0: { slot: 0, name: 'Beat B', state: 'stopped', empty: false, regionId: 'trigB' } } },
+  };
+  HX.cues = {
+    available: () => true,
+    rows: 2,
+    columns: () => HX.S.session.tracks,
+    tracks: cueTracks,
+    slot: (tid, n) => (cueTracks[tid] && cueTracks[tid].slots && cueTracks[tid].slots[n]) || null,
+    kick: () => {},
+  };
+  HX.mountSession();
+  HX.renameScene(0, 'SessionA Intro');
+
+  /* Switch S.session.path to Session B WITHOUT firing 'session' yet, and fire 'cues-structure' */
+  HX.S.session.name = 'SessionB';
+  HX.S.session.path = '/tmp/SessionB';
+  HX.emit('cues-structure');
+
+  const storedB = JSON.parse(localStorage.getItem('hx.sessionGrid./tmp/SessionB'));
+  const storedA = JSON.parse(localStorage.getItem('hx.sessionGrid./tmp/SessionA'));
+  const s0Text = viewSession.querySelector('[data-key="scene:0"]').querySelector('.scene-name').textContent;
+  const slot0Deact = viewSession.querySelector('[data-key="t1:0"]').classList.contains('deactivated');
+  const slot1NoStop = viewSession.querySelector('[data-key="t1:1"]').classList.contains('no-stop');
+
+  /* Also verify switching to an unloaded Session C and calling setEmptyStopButton does NOT clobber Session C before load */
+  localStorage.setItem('hx.sessionGrid./tmp/SessionC', JSON.stringify({
+    sceneNames: { '0': 'Protected C' },
+    deactivated: [],
+    noStop: [],
+    cueSources: {},
+  }));
+  HX.S.session.name = 'SessionC';
+  HX.S.session.path = '/tmp/SessionC';
+  await HX.setEmptyStopButton('t1', 1, false, { noUndo: true });
+  const storedC = JSON.parse(localStorage.getItem('hx.sessionGrid./tmp/SessionC'));
+
+  console.log(JSON.stringify({ storedA, storedB, storedC, s0Text, slot0Deact, slot1NoStop }));
+})();
+""")
+        self.assertEqual(out["storedA"]["sceneNames"].get("0"), "SessionA Intro")
+        self.assertEqual(out["storedB"]["sceneNames"].get("0"), "Drop 132 BPM 4/4", "Session B scene names must not be clobbered by Session A")
+        self.assertIn("t1:0", out["storedB"]["deactivated"])
+        self.assertIn("t1:1", out["storedB"]["noStop"])
+        self.assertEqual(out["storedB"]["cueSources"].get("t1:0", {}).get("sourceRegionId"), "regB")
+        self.assertEqual(out["s0Text"], "Drop 132 BPM 4/4")
+        self.assertTrue(out["slot0Deact"])
+        self.assertTrue(out["slot1NoStop"])
+        self.assertEqual(out["storedC"]["sceneNames"].get("0"), "Protected C", "saveGridState guard must refuse overwriting unloaded Session C")
+
+
 if __name__ == "__main__":
     unittest.main()

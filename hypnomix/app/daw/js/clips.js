@@ -63,6 +63,7 @@
     try {
       if (typeof localStorage === 'undefined') return;
       const key = gridSessionKey();
+      if (loadedGridKey !== key) return;
       const payload = {
         sceneNames: Object.assign({}, sceneNames),
         deactivated: Array.from(deactivatedSlots),
@@ -146,6 +147,7 @@
   }
   wrapCueSetClipSourceTracker();
   function syncCueSourcesFromEngine() {
+    loadGridState();
     const trks = (C() && C().tracks) || {};
     HX.cueSources = HX.cueSources || {};
     let dirty = false;
