@@ -2112,5 +2112,22 @@ class TestRound4MergedReviewFixes(unittest.TestCase):
         self.assertTrue(out["afterNormal"]["enterPrevented"])
 
 
+    def test_r2_4_playing_and_queued_triangles_set_high_contrast_current_color_for_follow_stripes(self):
+        """R2-4 (PARTIAL -> FIXED): .slot.clip.playing/queued/recording .tri and .scene.playing .tri set explicit color so has-follow currentColor stripes stay >= 3:1 (not 1.01:1 dark-on-black)."""
+        css = CSS.read_text(encoding="utf-8")
+        m_play = re.search(r"\.slot\.clip\.playing\s+\.tri\s*\{([^}]*)\}", css)
+        m_queue = re.search(r"\.slot\.clip\.queued\s+\.tri\s*\{([^}]*)\}", css)
+        m_rec = re.search(r"\.slot\.clip\.recording\s+\.tri\s*\{([^}]*)\}", css)
+        m_scn = re.search(r"\.scene\.playing\s+\.tri\s*\{([^}]*)\}", css)
+        self.assertIsNotNone(m_play)
+        self.assertIsNotNone(m_queue)
+        self.assertIsNotNone(m_rec)
+        self.assertIsNotNone(m_scn)
+        self.assertRegex(m_play.group(1), r"(?:^|;)\s*color:\s*#38e56e\b", ".slot.clip.playing .tri must set color: #38e56e for currentColor stripes")
+        self.assertRegex(m_queue.group(1), r"(?:^|;)\s*color:\s*#38e56e\b", ".slot.clip.queued .tri must set color: #38e56e for currentColor stripes")
+        self.assertRegex(m_rec.group(1), r"(?:^|;)\s*color:\s*#ff5566\b", ".slot.clip.recording .tri must set color: #ff5566 for currentColor stripes")
+        self.assertRegex(m_scn.group(1), r"(?:^|;)\s*color:\s*var\(--sg-play\)", ".scene.playing .tri must set color: var(--sg-play) for currentColor stripes")
+
+
 if __name__ == "__main__":
     unittest.main()
