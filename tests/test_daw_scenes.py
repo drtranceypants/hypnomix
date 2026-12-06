@@ -140,7 +140,7 @@ class SliceTest(unittest.TestCase):
         import soundfile as sf
         res = DS.slice_session_scenes(self.session, scenes=self.scenes())
         self.assertTrue(res["ok"], res)
-        self.assertEqual(res["out_dir"], str(self.dir / "interchange" / "auto_scenes"))
+        self.assertEqual(res["out_dir"], str(self.dir / "auto_scenes"))
         for sc in res["scenes"]:
             want = DS.scene_sample_len(sc["bars"], TEMPO, SR)
             clips = [c for c in res["clips"] if c["scene_index"] == sc["index"]]
@@ -186,12 +186,14 @@ class SliceTest(unittest.TestCase):
 
     def test_manifest_and_rerun_replaces_old_slices(self):
         res = DS.slice_session_scenes(self.session, scenes=self.scenes())
-        mf = json.loads((self.dir / "interchange" / "auto_scenes" / "manifest.json").read_text(encoding="utf-8"))
+        mf = json.loads((self.dir / "auto_scenes" / "manifest.json").read_text(encoding="utf-8"))
         self.assertEqual(len(mf["clips"]), len(res["clips"]))
         res2 = DS.slice_session_scenes(self.session, scenes=self.scenes()[:1])
-        files = sorted(p.name for p in (self.dir / "interchange" / "auto_scenes").rglob("*.wav"))
+        files = sorted(p.name for p in (self.dir / "auto_scenes").rglob("*.wav"))
         self.assertEqual(len(files), len(res2["clips"]))
         self.assertEqual(self.session.read_text(encoding="utf-8"), "<Session/>")      # the session itself is never touched
+        # the engine refuses a session whose interchange/ holds any folder besides <session>/ ("tainted")
+        self.assertFalse((self.dir / "interchange" / "auto_scenes").exists())
 
 
 def synthetic_features(plan, n_tracks=6):

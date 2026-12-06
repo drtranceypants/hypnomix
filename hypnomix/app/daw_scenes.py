@@ -11,12 +11,12 @@ Two jobs:
    (region boundaries and source ids) sent by the page.
 
 2. `slice_session_scenes` renders, for every scene, an exact `[start_sample, start_sample + n)` WAV of every
-   heard audio track into `<session_dir>/interchange/auto_scenes/scene_XX/<track>.wav`. Every clip of a scene has
+   heard audio track into `<session_dir>/auto_scenes/scene_XX/<track>.wav`. Every clip of a scene has
    the SAME sample length, `round(bars * beats_per_bar * 60 / tempo * sr)`, and starts at the SAME arrangement
    beat, so vocals and instruments stay locked when the scene is launched from cue slots (the old way loaded whole
    regions: a 203-bar drum stem started at bar 1 while the vocal regions started at bar 49). 5 ms edge fades stop
    clicks; tracks that are silent inside a scene are left out of that scene. Nothing in the session is changed:
-   the slices are new files, written only under `interchange/auto_scenes/`.
+   the slices are new files, written only under `auto_scenes/`.
 """
 from __future__ import annotations
 
@@ -38,7 +38,9 @@ STRONG_VOCAL_RE = re.compile(r"vox|vocal|voc\b|harmon|choir|bgv|adlib|ad-lib|lyr
 INSTRUMENT_RE = re.compile(r"string|guitar|gtr|pad|synth|drum|kit|bass|sub\b|keys|piano|organ|riser|\bfx\b|perc|"
                            r"808|snare|kick|hat|cymbal|brass|horn|violin|cello|orch|pluck|arp|wobble", re.I)
 STEM_AUDIO_EXTS = {".wav", ".aif", ".aiff", ".flac", ".ogg", ".mp3", ".m4a"}
-AUTO_DIR = ("interchange", "auto_scenes")
+# Not under interchange/: the engine refuses to open a session whose interchange/ holds a folder besides
+# <session>/ ("The session's interchange dir is tainted"), so the slices sit next to the session file.
+AUTO_DIR = ("auto_scenes",)
 MANIFEST = "manifest.json"
 ENGINE_VERSION = 4                       # bump when detection / slicing output changes (invalidates the cache)
 

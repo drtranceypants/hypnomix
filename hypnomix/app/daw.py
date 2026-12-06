@@ -272,7 +272,7 @@ _ABLETON_BACKUP_RE = re.compile(r"\[\d{4}-\d{2}-\d{2}\s+\d{6}\]\.als$", re.I)
 _DISCOVER_SKIP_DIRS = {
     "backup", "backups", "session file backups", "library", "node_modules", ".git", ".venv", "__pycache__",
     "ableton factory packs", "factory packs", "core library", "user library",
-    "peaks", "interchange", "trash",
+    "peaks", "interchange", "trash", "auto_scenes",
 }
 _DAW_PROJECT_SPECS = {
     ".als": (".als Set", True, False),
@@ -640,7 +640,7 @@ def recent_sessions(limit=20, include_discovered_imports=None):
             try:
                 if ent.is_file(follow_symlinks=False) and kp.suffix.lower() == ".ardour" and not _is_autosave_or_backup(kp):
                     ardours.append(kp)
-                elif ent.is_dir(follow_symlinks=False) and ent.name.lower() not in ("backup", "peaks", "interchange", "export", "dead"):
+                elif ent.is_dir(follow_symlinks=False) and ent.name.lower() not in ("backup", "peaks", "interchange", "export", "dead", "auto_scenes"):
                     subdirs.append(kp)
             except OSError:
                 continue
@@ -4273,7 +4273,7 @@ def handle_post(path, body):
         return autosave_handle(body)
     if path in ("/api/daw/auto-scenes", "/api/daw/auto-scenes-slice"):
         # unique song sections (+ arrangement_order); -slice also renders exact-length per-track WAVs per scene
-        # into <session>/interchange/auto_scenes/ (daw_scenes.slice_session_scenes) for cue_set_clip
+        # into <session folder>/auto_scenes/ (daw_scenes.slice_session_scenes) for cue_set_clip
         from hypnomix.app import daw_scenes as DS
         sp = _text(body, "session", required=False) or ENGINE.session or (str(last_session()) if last_session() else None)
         try:
