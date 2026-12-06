@@ -3121,5 +3121,73 @@ class TestR106MoreMenuNeverOverlapsAnchor(unittest.TestCase):
                 browser.close()
 
 
+class TestR115NoFocusStealOnBlur(unittest.TestCase):
+    """R11-5: syncTransportOverflow restores prevFocus only when focus was actually lost (body/null/documentElement/disconnected), never stealing focus moved by a blur handler or user."""
+
+    APP_JS = JS / "app.js"
+
+    def test_r11_5_restores_only_when_focus_actually_lost(self):
+        app_js = self.APP_JS.read_text(encoding="utf-8")
+        start = app_js.index("const syncTransportOverflow =")
+        end = app_js.index("HX.syncTransportOverflow =", start)
+        block = app_js[start:end]
+        self.assertNotIn("document.activeElement !== prevFocus", block, "R11-5: must not restore whenever activeElement !== prevFocus")
+        self.assertIn("document.body", block, "R11-5: must check whether activeElement dropped to document.body/null/disconnected")
+        self.assertIn("document.documentElement", block, "R11-5: must also treat documentElement as lost focus")
+        self.assertIn("!curActive.isConnected", block, "R11-5: must also treat disconnected activeElement as lost focus")
+
+    def test_r11_5_live_blur_handler_focus_not_stolen_on_rotation(self):
+        import os
+        qa_url = os.environ.get("HYPNOMIX_QA_URL", "").strip()
+        if not qa_url:
+            self.skipTest("Set HYPNOMIX_QA_URL for live Chrome R11-5 verification")
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as p:
+            browser = p.chromium.launch(channel="chrome", headless=True)
+            try:
+                ctx = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True)
+                page = ctx.new_page()
+                page.goto(qa_url, wait_until="domcontentloaded", timeout=60000)
+                page.wait_for_function("() => window.HX && HX.S && HX.S.session && HX.S.session.tracks && HX.S.session.tracks.length > 0", timeout=60000)
+                page.evaluate(r"""() => {
+                  document.querySelectorAll('[inert]').forEach((el) => el.removeAttribute('inert'));
+                  document.querySelectorAll('.tour-offer button, .modal button').forEach((b) => { if (/not now|dismiss|close|skip/i.test(b.textContent || '')) b.click(); });
+                  document.querySelectorAll('.modal, .setup-wizard, [role="dialog"], .tour-offer').forEach((m) => { m.hidden = true; });
+                  HX.setView ? HX.setView('session') : (HX.S.ui.view = 'session', HX.emit('view', 'session'));
+                }""")
+                page.wait_for_timeout(400)
+                page.evaluate("() => { const b = document.getElementById('btnTransportMore'); if (b) b.click(); }")
+                page.wait_for_timeout(200)
+                before = page.evaluate(r"""() => {
+                  const inp = document.createElement('input');
+                  inp.id = 'r115ExtInput';
+                  inp.type = 'text';
+                  inp.style.cssText = 'position:fixed;left:4px;bottom:4px;z-index:9999;width:80px;height:24px;';
+                  document.body.appendChild(inp);
+                  window.__r115BlurFired = false;
+                  const rec = document.getElementById('btnSessionRec');
+                  rec.focus();
+                  rec.addEventListener('blur', () => {
+                    window.__r115BlurFired = true;
+                    inp.focus();
+                  }, { once: true });
+                  return {
+                    activeBefore: document.activeElement && document.activeElement.id,
+                    popHidden: document.getElementById('transportPop').hidden,
+                    recParent: rec.parentElement && rec.parentElement.className,
+                  };
+                }""")
+                self.assertEqual(before["activeBefore"], "btnSessionRec", f"R11-5: failed to focus #btnSessionRec before rotation: {before}")
+                page.set_viewport_size({"width": 844, "height": 390})
+                page.evaluate("() => window.dispatchEvent(new Event('orientationchange'))")
+                page.wait_for_timeout(350)
+                m = page.evaluate("() => ({ blurFired: !!window.__r115BlurFired, activeId: document.activeElement && document.activeElement.id, recParentAfter: document.getElementById('btnSessionRec').parentElement.id })")
+                ctx.close()
+            finally:
+                browser.close()
+        self.assertTrue(m["blurFired"], f"R11-5: expected blur handler to fire on reparenting #btnSessionRec: {m}")
+        self.assertEqual(m["activeId"], "r115ExtInput", f"R11-5: syncTransportOverflow stole focus back from blur handler target: {m}")
+
+
 if __name__ == "__main__":
     unittest.main()

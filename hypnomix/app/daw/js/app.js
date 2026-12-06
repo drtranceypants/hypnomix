@@ -2821,7 +2821,9 @@
           if (!popEl.hidden) repositionOpenTopMenus();
         } finally {
           syncing = false;
-          if (prevFocus && prevFocus.isConnected && typeof document !== 'undefined' && document.activeElement !== prevFocus && typeof prevFocus.focus === 'function') {
+          const curActive = typeof document !== 'undefined' ? document.activeElement : null;
+          const focusLost = !curActive || curActive === document.body || curActive === document.documentElement || !curActive.isConnected;
+          if (prevFocus && prevFocus.isConnected && focusLost && typeof prevFocus.focus === 'function') {
             const inHidden = !!(prevFocus.hidden || (prevFocus.closest && prevFocus.closest('[hidden]')));
             const csFocus = typeof getComputedStyle === 'function' ? getComputedStyle(prevFocus) : null;
             if (!inHidden && (!csFocus || (csFocus.display !== 'none' && csFocus.visibility !== 'hidden'))) {
