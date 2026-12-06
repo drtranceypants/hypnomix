@@ -2852,5 +2852,112 @@ class TestRound5Fixes(unittest.TestCase):
         self.assertIsNone(out["activeAfterDeletingActiveRow"])
 
 
+class TestRound6Fixes(unittest.TestCase):
+    """Round 6 fixes for R5-1, R5-2, R5-3, and R5-4 from neon-review-sv-merged-r3-report.md."""
+
+    def test_r5_1_toggle_none_quant_stops_immediately_and_records_single_region(self):
+        out = _run_node(
+            f"""
+            const calls = [], listeners = {{}}, addedRegions = [];
+            let curBeatPos = 0;
+            const slotObj = {{
+              slot: 0, empty: false, name: 'ToggleClip', regionId: 'r0',
+              quantize: 'none', launchStyle: 'toggle', state: 'stopped', queued: false, beats: 4,
+            }};
+            const S = {{
+              session: {{
+                id: 'r5-1-s', tempo: 120, meter: [4, 4], sampleRate: 48000,
+                tracks: [{{ id: '312', name: 'Drums', kind: 'audio', clips: [] }}],
+              }},
+              scenes: [], launched: {{}}, history: [], future: [],
+              ui: {{ view: 'session', selectedTrackId: '312' }},
+            }};
+            const window = {{
+              addEventListener: () => {{}}, removeEventListener: () => {{}},
+              HX: {{
+                S, T: {{ playing: true, rec: false }},
+                pos: () => curBeatPos,
+                track: (id) => S.session.tracks.find((t) => t.id === id) || null,
+                beatsToSec: (b) => b * 0.5,
+                secToBeats: (s) => s * 2,
+                play: () => {{}},
+                refresh: async () => {{}},
+                refreshRegions: async () => {{}},
+                toast: () => {{}}, info: () => {{}},
+                mcp: {{
+                  connected: true,
+                  has: (t) => ['cue_launch', 'cue_stop', 'cue_set_props', 'cue_list', 'cue_capture_to_arrangement'].includes(t),
+                  call: async (name, args) => {{
+                    calls.push({{ name, args }});
+                    if (name === 'cue_launch') {{ slotObj.state = 'running'; return {{ ok: true }}; }}
+                    if (name === 'cue_stop') {{ slotObj.state = 'stopped'; return {{ ok: true }}; }}
+                    if (name === 'cue_list') {{
+                      return {{
+                        rolling: true, sample: Math.round(curBeatPos * 24000), sampleRate: 48000, scenes: 8,
+                        tracks: [{{ trackId: '312', name: 'Drums', dataType: 'audio', playingSlot: slotObj.state === 'running' ? 0 : -1, slots: [Object.assign({{}}, slotObj)] }}],
+                      }};
+                    }}
+                    if (name === 'cue_capture_to_arrangement') {{ addedRegions.push(args); return {{ ok: true, regionId: 'new-' + addedRegions.length }}; }}
+                    return {{ ok: true }};
+                  }},
+                }},
+                on: (ev, fn) => {{ (listeners[ev] = listeners[ev] || []).push(fn); }},
+                emit: (ev, p) => {{ (listeners[ev] || []).forEach((fn) => fn(p)); }},
+                onFrame: () => {{}},
+              }},
+              localStorage: {{ getItem: () => null, setItem: () => {{}}, removeItem: () => {{}} }},
+            }};
+            global.window = window; global.localStorage = window.localStorage;
+            require({json.dumps(str(JS / "cues.js"))});
+            require({json.dumps(str(JS / "launch.js"))});
+            require({json.dumps(str(JS / "launch_modes.js"))});
+            (async () => {{
+              const L = window.HX.launch;
+              const pushState = () => window.HX.cues.apply({{
+                rolling: true, sample: Math.round(curBeatPos * 24000), sampleRate: 48000, scenes: 8,
+                tracks: [{{ trackId: '312', name: 'Drums', dataType: 'audio', playingSlot: slotObj.state === 'running' ? 0 : -1, slots: [Object.assign({{}}, slotObj)] }}],
+              }});
+              pushState();
+              await L.setSlotQuantize('312', 0, 'none');
+              await L.setSlotLaunchMode('312', 0, 'toggle');
+              slotObj.launchStyle = 'toggle';
+              slotObj.quantize = 'none';
+              pushState();
+              /* Engage Arrangement Record cleanly */
+              window.HX.T.rec = true;
+              window.HX.cues.onRecChange(true);
+              /* Toggle ON at beat 0 */
+              curBeatPos = 0;
+              await L.triggerSlotDown('312', 0, {{ source: 'mouse' }});
+              pushState();
+              /* Advance to beat 1.5 and Toggle OFF */
+              curBeatPos = 1.5;
+              await L.triggerSlotDown('312', 0, {{ source: 'mouse' }});
+              pushState();
+              /* Advance to beat 3 and stop Arrangement Record */
+              curBeatPos = 3.0;
+              window.HX.cues.captureStopForArrRec(3.0);
+              window.HX.T.playing = false;
+              window.HX.T.rec = false;
+              await window.HX.cues.flushArrangementRec();
+              const launches = calls.filter((c) => c.name === 'cue_launch');
+              const stops = calls.filter((c) => c.name === 'cue_stop');
+              console.log(JSON.stringify({{
+                launchCount: launches.length,
+                stops,
+                slotState: slotObj.state,
+                addedRegionCount: addedRegions.length,
+              }}));
+              process.exit(0);
+            }})();
+            """
+        )
+        self.assertEqual(out["launchCount"], 1)
+        self.assertEqual(len(out["stops"]), 1)
+        self.assertIs(out["stops"][0]["args"].get("now"), True)
+        self.assertEqual(out["slotState"], "stopped")
+        self.assertEqual(out["addedRegionCount"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()

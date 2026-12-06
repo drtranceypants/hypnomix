@@ -218,7 +218,7 @@
 
     if (mode === 'toggle') {
       if (eng) {
-        if (cs && cs.launchStyle !== 'toggle' && isSlotActiveOnEngine(trackId, slot)) return sendCueUnbangOrStop(trackId, slot);
+        if (isSlotActiveOnEngine(trackId, slot)) return sendCueUnbangOrStop(trackId, slot);
         return fireEngineLaunch(trackId, slot, { velocity: o.velocity, legato });
       }
       if (S.launched && S.launched[trackId] && S.launched[trackId].scene === slot) {
