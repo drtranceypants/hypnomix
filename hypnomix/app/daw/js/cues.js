@@ -234,7 +234,7 @@
       const tr = tracks && tracks[tid];
       const s = tr && tr.slots && tr.slots[seg.slot];
       const slotStillPlaying = !!(r && r.rolling && tr && tr.playingSlot === seg.slot && s &&
-        (s.state === 'running' || s.state === 'waiting_to_stop' || s.state === 'waiting_to_switch'));
+        (s.state === 'running' || s.state === 'waiting_to_stop' || s.state === 'waiting_to_switch' || s.state === 'waiting_for_retrigger'));
       if (slotStillPlaying) {
         rec.active[tid] = Object.assign({}, seg, { closed: false });
         if (saved.stoppingAt && saved.stoppingAt[tid] != null) rec.stoppingAt[tid] = saved.stoppingAt[tid];
@@ -707,8 +707,8 @@
       const tr = tracks[tid];
       const pSlot = tr.playingSlot;
       const s = pSlot >= 0 ? tr.slots[pSlot] : null;
-      const isPlayingNow = !!(s && (s.state === 'running' || s.state === 'waiting_to_stop' || s.state === 'waiting_to_switch'));
-      const canOpenNew = !!(s && (s.state === 'running' || s.state === 'waiting_to_switch'));
+      const isPlayingNow = !!(s && (s.state === 'running' || s.state === 'waiting_to_stop' || s.state === 'waiting_to_switch' || s.state === 'waiting_for_retrigger'));
+      const canOpenNew = !!(s && (s.state === 'running' || s.state === 'waiting_to_switch' || s.state === 'waiting_for_retrigger'));
       const q = rec.queued[tid];
       const act = rec.active[tid];
 
@@ -811,7 +811,7 @@
             const tr = C.tracks[tid];
             if (!tr || tr.playingSlot < 0) continue;
             const s = tr.slots && tr.slots[tr.playingSlot];
-            if (s && (s.state === 'running' || s.state === 'waiting_to_stop' || s.state === 'waiting_to_switch')) {
+            if (s && (s.state === 'running' || s.state === 'waiting_to_stop' || s.state === 'waiting_to_switch' || s.state === 'waiting_for_retrigger')) {
               const lenSec = slotLenSecAt(s, at, tid, tr.playingSlot);
               /* Punching Rec ON mid-clip: keep clip's real launch phase so Punch-In head trim aligns if needed */
               const phaseStart = (s.positionFraction != null && lenSec > 0) ? Math.max(0, Math.round(at - s.positionFraction * lenSec * recSr())) : at;
@@ -1490,7 +1490,7 @@
     }
     cmdSeq++;
     const tr = C.tracks && C.tracks[trackId];
-    const hasRunningSlot = !!(tr && Object.values(tr.slots || {}).some((s) => s && (s.state === 'running' || s.state === 'waiting_to_switch')));
+    const hasRunningSlot = !!(tr && Object.values(tr.slots || {}).some((s) => s && (s.state === 'running' || s.state === 'waiting_to_switch' || s.state === 'waiting_for_retrigger')));
     const hadQueuedOnly = !hasRunningSlot && !rec.active[tid] && (!!rec.queued[tid] || !!(tr && Object.values(tr.slots || {}).some((s) => s && (s.state === 'waiting_to_start' || s.queued))));
     /* Cancelling a queued launch deletes it immediately so it writes 0 regions */
     delete rec.queued[tid];

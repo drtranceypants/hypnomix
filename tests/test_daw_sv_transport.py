@@ -2979,6 +2979,122 @@ console.log(JSON.stringify({ case1Leaders, case2Leaders }));
         self.assertEqual(r["case1Leaders"].count(True), 1)
         self.assertEqual(r["case2Leaders"].count(True), 1)
 
+    def test_waiting_for_retrigger_counts_as_active_and_queued_for_arrangement_record_capture(self):
+        script = r"""
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const ROOT = %s;
+
+const captures = [];
+const resizes = [];
+const evs = {};
+let nextReg = 1;
+const HX = {
+  $: () => null, $$: () => [],
+  on: (e, fn) => ((evs[e] = evs[e] || []).push(fn)),
+  emit: (e, d) => (evs[e] || []).forEach((fn) => fn(d)),
+  clamp: (v, a, b) => Math.max(a, Math.min(b, v)),
+  log: () => {}, toast: () => {}, info: () => {},
+  exportBusy: () => false, exportRefused: () => false,
+  enginePid: 4040, engineSessionPath: '/tmp/M04Song',
+  refreshRegions: async () => {},
+  liveEngine: { kick: () => {}, rec: async () => {}, loop: async () => ({}) },
+  mcp: {
+    connected: true,
+    tools: ['cue_list', 'cue_launch', 'cue_stop', 'scene_launch', 'cue_capture_to_arrangement', 'region_resize_samples', 'track_get_regions', 'transport_play', 'transport_stop', 'transport_locate_sample'],
+    has: (n) => HX.mcp.tools.includes(n),
+    call: async (fn, args) => {
+      if (fn === 'cue_capture_to_arrangement') {
+        captures.push(args);
+        return { trackId: args.track_id, slot: args.slot, regionId: 'r' + (nextReg++), startSample: args.at_sample, lengthSamples: 108679 };
+      }
+      if (fn === 'region_resize_samples') {
+        resizes.push(args);
+        return { resized: true };
+      }
+      return { ok: true };
+    },
+    play: async () => ({ sample: 0, rolling: true }),
+    stop: async () => ({ sample: 217358, rolling: false }),
+    locate: async () => ({}),
+  },
+};
+let nowMs = 1000;
+const ctx = {
+  window: null, HX,
+  addEventListener: () => {},
+  performance: { now: () => nowMs },
+  requestAnimationFrame: () => 1,
+  setTimeout: () => 1, clearTimeout: () => {},
+  setInterval: () => 1, clearInterval: () => {},
+  console, JSON, Math, Number, String, Array, Object, Boolean, Promise, Set, Map, RegExp, Date, Error, isFinite, parseFloat, parseInt,
+};
+ctx.window = ctx;
+vm.createContext(ctx);
+const load = (rel) => vm.runInContext(fs.readFileSync(path.join(ROOT, rel), 'utf8'), ctx, { filename: rel });
+load('js/store.js');
+HX.S.ui.view = 'session';
+HX.S.session = {
+  name: 'M04Song', path: '/tmp/M04Song', tempo: 106, meter: [4, 4], sig: [4, 4], sampleRate: 48000, lengthBeats: 64,
+  loop: { on: false, start: 0, end: 16 },
+  tracks: [{ id: '23271', name: 'Guitar', kind: 'audio', real: true, clips: [], sends: [], devices: [], meter: { l: -120, r: -120, pk: -120 } }],
+  returns: [],
+  master: { id: 'M', name: 'Master', isMaster: true, faderDb: 0, sends: [], devices: [], clips: [], meter: { l: -120, r: -120, pk: -120 } },
+};
+load('js/transport.js');
+load('js/cues.js');
+
+/* Exact M-04 scenario: Scene 0 clip upgraded to launchStyle='retrigger' plays in state='waiting_for_retrigger' across bar 1,
+   then Scene 1 follow-action starts slot 1 at bar 2 (sample 108679), then stops at bar 3 (sample 217358). */
+const stoppedSnap = {
+  sample: 0, sampleRate: 48000, rolling: false, scenes: 8,
+  tracks: [{ trackId: '23271', name: 'Guitar', dataType: 'audio', playingSlot: -1, slots: [
+    { slot: 0, name: 'Guitar A', state: 'stopped', launchStyle: 'retrigger', quantize: 'bar', lengthSeconds: 2.2641458, beats: 4, followAction: 'none' },
+    { slot: 1, name: 'Guitar B', state: 'stopped', launchStyle: 'retrigger', quantize: 'bar', lengthSeconds: 2.2641458, beats: 4, followAction: 'none' },
+  ] }],
+};
+const bar1RetrigPoll = {
+  sample: 36000, sampleRate: 48000, rolling: true, scenes: 8,
+  tracks: [{ trackId: '23271', name: 'Guitar', dataType: 'audio', playingSlot: 0, slots: [
+    { slot: 0, name: 'Guitar A', state: 'waiting_for_retrigger', launchStyle: 'retrigger', quantize: 'bar', lengthSeconds: 2.2641458, beats: 4, positionFraction: 0.33, followAction: 'none' },
+    { slot: 1, name: 'Guitar B', state: 'stopped', launchStyle: 'retrigger', quantize: 'bar', lengthSeconds: 2.2641458, beats: 4, followAction: 'none' },
+  ] }],
+};
+const bar2Slot1RetrigPoll = {
+  sample: 144679, sampleRate: 48000, rolling: true, scenes: 8,
+  tracks: [{ trackId: '23271', name: 'Guitar', dataType: 'audio', playingSlot: 1, slots: [
+    { slot: 0, name: 'Guitar A', state: 'stopped', launchStyle: 'retrigger', quantize: 'bar', lengthSeconds: 2.2641458, beats: 4, followAction: 'none' },
+    { slot: 1, name: 'Guitar B', state: 'waiting_for_retrigger', launchStyle: 'retrigger', quantize: 'bar', lengthSeconds: 2.2641458, beats: 4, positionFraction: 0.33, followAction: 'none' },
+  ] }],
+};
+
+(async () => {
+  HX.cues.apply(stoppedSnap);
+  await HX.locate(0);
+  HX.toggleRec();
+  await HX.launchScene(0);
+  nowMs = 1750;
+  HX.cues.apply(bar1RetrigPoll, HX.cues._seq());
+  const activeAfterPoll0 = HX.cues.arrRec.active['23271'] ? { slot: HX.cues.arrRec.active['23271'].slot, launchSample: HX.cues.arrRec.active['23271'].launchSample } : null;
+  /* Scene Follow switches to slot 1 (which also enters waiting_for_retrigger!) */
+  nowMs = 4014;
+  HX.cues.apply(bar2Slot1RetrigPoll, HX.cues._seq());
+  const activeAfterBar2 = HX.cues.arrRec.active['23271'] ? { slot: HX.cues.arrRec.active['23271'].slot, launchSample: HX.cues.arrRec.active['23271'].launchSample } : null;
+  nowMs = 5528;
+  await HX.stop();
+
+  console.log(JSON.stringify({ activeAfterPoll0, activeAfterBar2, captures }));
+})();
+""" % json.dumps(str(ROOT))
+        r = _run_node(script)
+        self.assertEqual(r["activeAfterPoll0"], {"slot": 0, "launchSample": 0})
+        self.assertEqual(r["activeAfterBar2"], {"slot": 1, "launchSample": 108679})
+        self.assertEqual(r["captures"], [
+            {"track_id": "23271", "slot": 0, "at_sample": 0},
+            {"track_id": "23271", "slot": 1, "at_sample": 108679},
+        ])
+
 
 if __name__ == "__main__":
     unittest.main()
