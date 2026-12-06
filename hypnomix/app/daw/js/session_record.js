@@ -100,6 +100,7 @@
     const saved = I.readPersistedSession();
     const list = Array.isArray(saved.activeRecordingSlots) ? saved.activeRecordingSlots : [];
     const rolling = !!(HX.cues && HX.cues.rolling) || !!(HX.T && HX.T.playing);
+    const hasLiveCuePoll = !!(HX.cues && HX.cues.available && HX.cues.available() && Number(HX.cues.at) > 0);
     let pruned = false;
     for (let i = 0; i < list.length; i++) {
       const it = list[i];
@@ -107,8 +108,8 @@
       const k = I.slotKey(it.trackId, Number(it.slot));
       if (activeRecordingSlots.has(k)) continue;
       const cs = HX.cues && typeof HX.cues.slot === 'function' ? HX.cues.slot(it.trackId, Number(it.slot)) : null;
-      const alreadyCaptured = !!(cs && !cs.empty && (!it.prevRegionId || String(cs.regionId || '') !== String(it.prevRegionId)) && cs.recordState !== 'recording' && cs.recordState !== 'armed');
-      const engineConnectedStopped = !!(HX.cues && HX.cues.available && HX.cues.available() && !rolling && (!cs || (cs.recordState !== 'recording' && cs.recordState !== 'armed')));
+      const alreadyCaptured = !!(hasLiveCuePoll && cs && !cs.empty && (!it.prevRegionId || String(cs.regionId || '') !== String(it.prevRegionId)) && cs.recordState !== 'recording' && cs.recordState !== 'armed');
+      const engineConnectedStopped = !!(hasLiveCuePoll && !rolling && (!cs || (cs.recordState !== 'recording' && cs.recordState !== 'armed')));
       if (alreadyCaptured || engineConnectedStopped) { pruned = true; continue; }
       activeRecordingSlots.set(k, {
         trackId: String(it.trackId), slot: Number(it.slot), startedAt: it.startedAt || Date.now(),

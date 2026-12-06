@@ -1390,12 +1390,23 @@ class TestFollowActionsAndSceneFollowFixes(unittest.TestCase):
               await L.startSlotRecord('23271', 4);
               const beforeReloadSlot5 = window.HX.cues.slot('23271', 5).followAction;
 
-              /* Simulate full page reload while transport is still rolling and engine has slot 5 at 'none' */
+              /* Simulate full page reload: first 'live' fires BEFORE first cue_list poll (cues.at===0, rolling===false),
+                 then cue_list arrives with rolling===true — persisted recording slot MUST survive! */
               for (const k of Object.keys(require.cache)) delete require.cache[k];
               btnClasses.clear();
-              global.window = makeEnv('none', true, null);
+              const env2 = makeEnv('none', false, null);
+              env2.HX.cues.at = 0;
+              const evHandlers = {{}};
+              env2.HX.on = (ev, fn) => {{ (evHandlers[ev] = evHandlers[ev] || []).push(fn); }};
+              global.window = env2;
               {REQUIRE_LAUNCH_ALL}
               const L2 = window.HX.launch;
+              (evHandlers['live'] || []).forEach((fn) => fn());
+              /* Now first cue_list poll arrives with transport still rolling */
+              env2.HX.cues.at = 100;
+              env2.HX.cues.rolling = true;
+              env2.HX.T.playing = true;
+              (evHandlers['cues'] || []).forEach((fn) => fn());
               await new Promise((r) => setTimeout(r, 20));
               const slot5RestoredAfterReload = window.HX.cues.slot('23271', 5).followAction;
               const recActiveAfterReload = L2.isSessionRecordActive();
