@@ -4522,6 +4522,186 @@ async function runPollWith(res, deferred = false) {
         self.assertEqual(caps[1]["end_sample"], 76800)
         self.assertLessEqual(caps[0]["end_sample"], caps[1]["at_sample"])
 
+    def test_r7_6_none_quantize_handover_20_consecutive_trials_no_overlap(self):
+        """R7-6: The stop branch in trackArrRecordingFromCues must guard against !launchPending
+        (and settling handovers) so a transient playingSlot:-1 poll during None-quantize handover
+        cannot close the newly opened record and cause overlapping regions across 20/20 trials."""
+        script = r"""
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const root = __ROOT__;
+
+let nowMs = 1000;
+let launchResolver = null;
+let deferNextLaunch = false;
+let captures = [];
+let nextRegionId = 1;
+const bus = {};
+
+const HX = {
+  S: {
+    session: {
+      name: 'R76Test', path: '/tmp/r76', tempo: 120, meter: [4, 4], sampleRate: 48000, lengthBeats: 64,
+      tracks: [{ id: '23271', name: 'Loops', kind: 'audio', real: true, clips: [] }],
+      returns: [], master: { id: 'm', name: 'Master', isMaster: true },
+    },
+    ui: { view: 'session', backToArr: false },
+    history: [], future: [], launched: {},
+  },
+  T: { playing: false, rec: false, sessionRec: false, beat: 0, anchorBeat: 0, anchorT: 1000 },
+  engineSessionPath: '/tmp/r76',
+  enginePid: 76001,
+  mcp: {
+    connected: true,
+    has: (n) => ['cue_list', 'cue_launch', 'cue_stop', 'transport_play', 'transport_stop', 'transport_locate_sample', 'cue_capture_to_arrangement', 'region_resize_samples', 'session_undo', 'session_redo'].includes(n),
+    call: async (name, args) => {
+      if (name === 'cue_launch') {
+        if (deferNextLaunch) {
+          deferNextLaunch = false;
+          await new Promise((resolve) => { launchResolver = resolve; });
+        }
+        return { ok: true };
+      }
+      if (name === 'cue_stop') return { ok: true };
+      if (name === 'transport_play') return { ok: true, sample: Math.round((HX.T.beat / 2) * 48000) };
+      if (name === 'transport_stop') return { ok: true, sample: Math.round((HX.T.beat / 2) * 48000) };
+      if (name === 'transport_locate_sample') return { ok: true, sample: args.sample || 0 };
+      if (name === 'cue_capture_to_arrangement') {
+        const id = 'r' + (nextRegionId++);
+        captures.push({ id, track_id: args.track_id, slot: args.slot, at_sample: args.at_sample, end_sample: args.at_sample + 192000 });
+        return { ok: true, regionId: id, lengthSamples: 192000 };
+      }
+      if (name === 'region_resize_samples') {
+        const rid = args.region_id || args.regionId;
+        const c = captures.find((x) => x.id === rid);
+        if (c) {
+          const s = args.start_sample != null ? args.start_sample : args.startSample;
+          const e = args.end_sample != null ? args.end_sample : args.endSample;
+          if (s != null) c.at_sample = s;
+          if (e != null) c.end_sample = e;
+        }
+        return { ok: true };
+      }
+      return { ok: true };
+    },
+  },
+  tabLeader: { id: 'tab-r76', isLeader: () => true, claim: () => true, broadcast: () => {} },
+  $: () => null,
+  on: (ev, fn) => { (bus[ev] = bus[ev] || []).push(fn); },
+  emit: (ev, d) => { (bus[ev] || []).forEach((fn) => fn(d)); },
+  track: (id) => HX.S.session.tracks.find((t) => t.id === String(id)),
+  pos: () => HX.T.beat,
+  serial: (fn) => fn(),
+  toast: () => {}, log: () => {},
+  play: async () => { HX.T.playing = true; HX.T.anchorBeat = HX.T.beat; HX.T.anchorT = nowMs; return { ok: true, sample: Math.round((HX.T.beat / 2) * 48000) }; },
+  stop: async () => {
+    const endBeat = HX.T.beat;
+    HX.T.playing = false;
+    HX.cues.captureStopForArrRec(endBeat);
+    await HX.cues.flushArrangementRec();
+    return { ok: true, sample: Math.round((endBeat / 2) * 48000) };
+  },
+};
+
+const ctx = vm.createContext({
+  window: null, document: { getElementById: () => null, querySelector: () => null },
+  HX, performance: { now: () => nowMs },
+  setTimeout: () => 1, clearTimeout: () => {},
+  localStorage: { length: 0, key: () => null, getItem: () => null, setItem: () => {}, removeItem: () => {} },
+  console,
+});
+ctx.window = ctx;
+vm.runInContext(fs.readFileSync(path.join(root, 'js/cues.js'), 'utf8'), ctx);
+
+const makeSnap = (sample, rolling, playingSlot, startSample = 0) => ({
+  sample, sampleRate: 48000, rolling, scenes: 8,
+  tracks: [{
+    trackId: '23271', name: 'Loops', dataType: 'audio', playingSlot,
+    slots: [
+      { slot: 0, name: 'Loop A', state: playingSlot === 0 ? 'running' : 'stopped', quantize: 'none', lengthSeconds: 4.0, beats: 8,
+        positionFraction: playingSlot === 0 ? Math.max(0, (sample - startSample) / 192000) : 0, followAction: 'again' },
+      { slot: 1, name: 'Loop B', state: playingSlot === 1 ? 'running' : 'stopped', quantize: 'none', lengthSeconds: 4.0, beats: 8,
+        positionFraction: playingSlot === 1 ? Math.max(0, (sample - startSample) / 192000) : 0, followAction: 'again' },
+    ],
+  }],
+});
+
+(async () => {
+  const trialResults = [];
+  for (let trial = 0; trial < 20; trial++) {
+    captures = [];
+    const baseBeat = trial * 8;
+    const baseSample = Math.round((baseBeat / 2) * 48000);
+    const handoverOffsetSamples = 24000 + (trial % 5) * 2400; // 0.50s .. 0.70s
+    const stopOffsetSamples = handoverOffsetSamples + 38400;  // +0.80s after handover
+    const handoverSample = baseSample + handoverOffsetSamples;
+    const stopSample = baseSample + stopOffsetSamples;
+
+    HX.T.playing = false;
+    HX.T.rec = true;
+    HX.T.beat = baseBeat;
+    HX.cues.apply(makeSnap(baseSample, false, -1, baseSample), HX.cues._seq(), HX.cues._launchGen().doneGen);
+
+    /* Launch slot 0 (None quantize) */
+    await HX.launch('23271', 0);
+    const midS0 = baseSample + 12000;
+    HX.T.beat = (midS0 / 48000) * 2;
+    HX.cues.apply(makeSnap(midS0, true, 0, baseSample), HX.cues._seq(), HX.cues._launchGen().doneGen);
+
+    /* Hand over to slot 1 (None quantize) with transient playingSlot:-1 poll while launchPending */
+    const preSeq = HX.cues._seq();
+    const preGen = HX.cues._launchGen().doneGen;
+    HX.T.beat = (handoverSample / 48000) * 2;
+    deferNextLaunch = true;
+    const launchP = HX.launch('23271', 1);
+
+    /* Transient playingSlot:-1 poll arrives while launch is in flight */
+    HX.cues.apply(makeSnap(handoverSample + 1200, true, -1, baseSample), preSeq, preGen);
+    /* Stale pre-switch playingSlot:0 poll arrives while launch is still in flight */
+    HX.cues.apply(makeSnap(handoverSample + 2400, true, 0, baseSample), preSeq, preGen);
+
+    if (launchResolver) { const fn = launchResolver; launchResolver = null; fn(); }
+    await launchP;
+
+    /* On every odd trial, also inject a post-RPC transient playingSlot:-1 poll before Ardour confirms slot 1 */
+    if (trial % 2 === 1) {
+      HX.cues.apply(makeSnap(handoverSample + 3600, true, -1, baseSample), HX.cues._seq(), HX.cues._launchGen().doneGen);
+    }
+
+    /* Engine confirms slot 1 running, then Stop */
+    const midS1 = handoverSample + 14400;
+    HX.T.beat = (midS1 / 48000) * 2;
+    HX.cues.apply(makeSnap(midS1, true, 1, handoverSample), HX.cues._seq(), HX.cues._launchGen().doneGen);
+
+    HX.T.beat = (stopSample / 48000) * 2;
+    await HX.stop();
+
+    const sorted = captures.slice().sort((a, b) => a.at_sample - b.at_sample || a.slot - b.slot);
+    trialResults.push({
+      trial,
+      count: sorted.length,
+      slots: sorted.map((c) => c.slot),
+      gap: sorted.length === 2 ? (sorted[1].at_sample - sorted[0].end_sample) : null,
+      expectedHandover: handoverSample,
+      expectedStop: stopSample,
+      caps: sorted,
+    });
+  }
+  console.log(JSON.stringify({ trialResults }));
+})();
+""".replace("__ROOT__", json.dumps(str(ROOT)))
+        r = _run_node(script)
+        self.assertEqual(len(r["trialResults"]), 20)
+        for tr in r["trialResults"]:
+            self.assertEqual(tr["count"], 2, f"trial {tr['trial']}: {tr['caps']}")
+            self.assertEqual(tr["slots"], [0, 1], f"trial {tr['trial']}: {tr['caps']}")
+            self.assertGreaterEqual(tr["gap"], 0, f"trial {tr['trial']} overlap: {tr['caps']}")
+            self.assertEqual(tr["gap"], 0, f"trial {tr['trial']} non-contiguous: {tr['caps']}")
+            self.assertEqual(tr["caps"][0]["end_sample"], tr["expectedHandover"])
+            self.assertEqual(tr["caps"][1]["at_sample"], tr["expectedHandover"])
+            self.assertEqual(tr["caps"][1]["end_sample"], tr["expectedStop"])
+
 
 if __name__ == "__main__":
     unittest.main()

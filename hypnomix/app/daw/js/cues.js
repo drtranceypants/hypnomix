@@ -799,7 +799,8 @@
       const canOpenNew = !!(s && (s.state === 'running' || s.state === 'waiting_to_switch' || s.state === 'waiting_for_retrigger'));
       const q = rec.queued[tid];
       const act = rec.active[tid];
-      const outgoingHandover = !!(act && !act.confirmedByPoll && act.prevSlot != null && act.prevSlot === pSlot && nowSample <= act.launchSample + Math.round(rSr * 0.5));
+      const handoverSettling = !!(act && !act.confirmedByPoll && act.prevSlot != null && rec.stoppingAt[tid] == null && nowSample <= act.launchSample + Math.round(rSr * 0.5));
+      const outgoingHandover = !!(handoverSettling && act.prevSlot === pSlot);
 
       if (isPlayingNow) {
         /* 1. Queued re-trigger of the same slot: wait for boundary / wrap, then close old and open new */
@@ -873,7 +874,7 @@
           }
           if (s.positionFraction != null) cur.lastFrac = s.positionFraction;
         }
-      } else if (act && !(s && s.state === 'waiting_to_start' && pSlot === act.slot)) {
+      } else if (act && !launchPending && !handoverSettling && !(s && s.state === 'waiting_to_start' && pSlot === act.slot)) {
         /* Track stopped playing: snap cleanly to recorded quantized stop boundary when within 1.5s */
         let endSample = nowSample;
         const stopTarget = rec.stoppingAt[tid];
