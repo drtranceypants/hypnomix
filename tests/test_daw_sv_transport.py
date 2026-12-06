@@ -2098,5 +2098,92 @@ function bootTab(enginePid) {
         self.assertEqual(r["pathCCaps"], 0)
 
 
+    def test_launch_from_stopped_outside_loop_uses_engine_start_sample_not_preroll_playhead(self):
+        script = (HARNESS % json.dumps(str(ROOT))) + r"""
+(async () => {
+  let nextReg = 1;
+  HX.refreshRegions = async () => {};
+  ctx._onMcp = (name, args) => {
+    if (name === 'cue_capture_to_arrangement') {
+      return { trackId: args.track_id, slot: args.slot, regionId: 'r' + (nextReg++), startSample: args.at_sample, lengthSamples: 384000 };
+    }
+    return { resized: true };
+  };
+  HX.cues.apply({
+    sample: 0, sampleRate: 48000, rolling: false, scenes: 8,
+    tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: -1, slots: [
+      { slot: 0, name: 'Gtr 1', state: 'stopped', quantize: 'bar', lengthSeconds: 8.0, beats: 16, followAction: 'again' },
+    ] }],
+  });
+
+  /* (1) Stopped BEFORE loop [40..48] (at beat 0 = 0 samples), Loop ON, Rec ON */
+  HX.S.session.loop = { on: true, start: 40, end: 48 }; /* 960000 .. 1152000 */
+  HX.liveEngine.loop = async (on) => {
+    calls.push(['live_loop', { on: !!on }]);
+    return { transport: { rolling: true, sample: 960000 } };
+  };
+  await HX.locate(0);
+  HX.toggleRec();
+  nowMs = 1000;
+  await HX.launch('t2', 0);
+  const launchSampleBefore = HX.cues.arrRec.active.t2 && HX.cues.arrRec.active.t2.launchSample;
+  nowMs = 2000; /* +1s -> beat 42 = 1008000 */
+  HX.cues.apply({
+    sample: 1008000, sampleRate: 48000, rolling: true, scenes: 8,
+    tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: 0, slots: [
+      { slot: 0, name: 'Gtr 1', state: 'running', quantize: 'bar', lengthSeconds: 8.0, beats: 16, positionFraction: 0.125, followAction: 'again' },
+    ] }],
+  }, HX.cues._seq());
+  HX.mcp.stop = async () => { calls.push(['transport_stop', {}]); return { sample: 1008000, rolling: false }; };
+  await HX.stop();
+  const capsBeforeLoop = calls.filter((c) => c[0] === 'cue_capture_to_arrangement').map((c) => c[1]);
+  const resizesBeforeLoop = calls.filter((c) => c[0] === 'region_resize_samples').map((c) => c[1]);
+
+  /* (2) Stopped AFTER loop.end (at beat 60 = 1440000), Loop ON, Rec ON, launchScene(0) */
+  calls.length = 0;
+  await HX.locate(60);
+  nowMs = 3000;
+  await HX.launchScene(0);
+  const launchSampleAfter = HX.cues.arrRec.active.t2 && HX.cues.arrRec.active.t2.launchSample;
+  nowMs = 4000;
+  HX.cues.apply({
+    sample: 1008000, sampleRate: 48000, rolling: true, scenes: 8,
+    tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: 0, slots: [
+      { slot: 0, name: 'Gtr 1', state: 'running', quantize: 'bar', lengthSeconds: 8.0, beats: 16, positionFraction: 0.125, followAction: 'again' },
+    ] }],
+  }, HX.cues._seq());
+  await HX.stop();
+  const capsAfterLoop = calls.filter((c) => c[0] === 'cue_capture_to_arrangement').map((c) => c[1]);
+
+  /* (3) Loop OFF, stopped at beat 0, engine transport_play reports actual start at sample 96000 (beat 4) */
+  calls.length = 0;
+  HX.S.session.loop.on = false;
+  HX.mcp.play = async () => { calls.push(['transport_play', {}]); return { sample: 96000, rolling: true }; };
+  await HX.locate(0);
+  nowMs = 5000;
+  await HX.launch('t2', 0);
+  const launchSampleFromPlayRes = HX.cues.arrRec.active.t2 && HX.cues.arrRec.active.t2.launchSample;
+  HX.mcp.stop = async () => { calls.push(['transport_stop', {}]); return { sample: 144000, rolling: false }; };
+  nowMs = 6000;
+  await HX.stop();
+  const capsFromPlayRes = calls.filter((c) => c[0] === 'cue_capture_to_arrangement').map((c) => c[1]);
+
+  console.log(JSON.stringify({
+    launchSampleBefore, capsBeforeLoop, resizesBeforeLoop,
+    launchSampleAfter, capsAfterLoop,
+    launchSampleFromPlayRes, capsFromPlayRes,
+  }));
+})();
+"""
+        r = _run_node(script)
+        self.assertEqual(r["launchSampleBefore"], 960000)
+        self.assertEqual(r["capsBeforeLoop"], [{"track_id": "t2", "slot": 0, "at_sample": 960000}])
+        self.assertEqual(r["resizesBeforeLoop"], [{"regionId": "r1", "startSample": 960000, "endSample": 1008000}])
+        self.assertEqual(r["launchSampleAfter"], 960000)
+        self.assertEqual(r["capsAfterLoop"], [{"track_id": "t2", "slot": 0, "at_sample": 960000}])
+        self.assertEqual(r["launchSampleFromPlayRes"], 96000)
+        self.assertEqual(r["capsFromPlayRes"], [{"track_id": "t2", "slot": 0, "at_sample": 96000}])
+
+
 if __name__ == "__main__":
     unittest.main()

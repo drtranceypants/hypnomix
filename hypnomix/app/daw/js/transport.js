@@ -200,6 +200,8 @@
     } else if (!fromSession && lp && lp.on && Number.isFinite(lp.start)) {
       T.stopBeat = lp.start;
       locateTarget = lp.start;
+    } else if (fromSession && lp && lp.on && Number.isFinite(lp.start) && (T.stopBeat < lp.start || (Number.isFinite(lp.end) && lp.end > lp.start && T.stopBeat >= lp.end))) {
+      T.stopBeat = lp.start;
     }
     T.anchorBeat = T.stopBeat; T.anchorT = performance.now(); T.playing = true; T.trim = 0;
     HX.emit('transport');
