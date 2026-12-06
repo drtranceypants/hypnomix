@@ -39,6 +39,7 @@
     if (HX.liveEngine) HX.liveEngine.kick();
   };
   let playSeq = 0;
+  let inFlightStart = null, inFlightStop = null;
   HX.play = async function (fromBeat) {
     if (busy()) return;
     const seq = ++playSeq;
@@ -59,21 +60,33 @@
     T.anchorBeat = T.stopBeat; T.anchorT = performance.now(); T.playing = true; T.trim = 0;
     HX.emit('transport');
     if (HX.mcp.connected) {
+      if (inFlightStop || inFlightStart) {
+        const pending = [];
+        if (inFlightStop) pending.push(inFlightStop);
+        if (inFlightStart) pending.push(inFlightStart);
+        await Promise.all(pending.map((p) => p.catch(() => {})));
+        if (seq !== playSeq || !T.playing || !HX.mcp.connected) return;
+      }
       if (locateTarget != null && S.session && S.session.sampleRate) {
         const sample = Math.round(HX.beatsToSec(locateTarget) * S.session.sampleRate);
         try { await HX.mcp.locate(sample); } catch (_) {}
       }
       if (seq !== playSeq || !T.playing || !HX.mcp.connected) return;
-      if (lp && lp.on && HX.liveEngine && HX.liveEngine.loop) {
-        HX.liveEngine.loop(true).then(sent);
-      } else HX.mcp.play().then(sent, refused);
       T.graceUntil = performance.now() + 2000;
+      let startP;
+      if (lp && lp.on && HX.liveEngine && HX.liveEngine.loop) {
+        startP = Promise.resolve(HX.liveEngine.loop(true)).then(() => { if (seq === playSeq && T.playing) sent(); }, (e) => { if (seq === playSeq) refused(e); });
+      } else {
+        startP = Promise.resolve(HX.mcp.play()).then((r) => { if (seq === playSeq && T.playing) sent(r); }, (e) => { if (seq === playSeq) refused(e); });
+      }
+      const trackedStart = startP.finally(() => { if (inFlightStart === trackedStart) inFlightStart = null; });
+      inFlightStart = trackedStart;
     }
     else HX.log('mock', 'transport_play {}');
   };
   HX.stop = async function () {
     if (busy()) return;
-    ++playSeq;
+    const seq = ++playSeq;
     if (!T.playing) {
       // second stop returns to the start (Live-style)
       HX.locate(0);
@@ -84,9 +97,16 @@
     Object.keys(S.launched).forEach((k) => delete S.launched[k]);
     HX.emit('transport'); HX.emit('launch');
     if (HX.mcp.connected) {
-      /* a take was being recorded: the engine writes its region as it stops, so the armed tracks are read again after a moment (not on the next 3 s refresh) */
-      HX.mcp.stop().then((r) => { sent(r); if (wasRec && HX.refreshRegions) setTimeout(() => HX.refreshRegions(HX.allTracks().filter((t) => t.arm && t.real).map((t) => t.id)), 300); }, refused);
       T.graceUntil = performance.now() + 2000;
+      if (inFlightStart) {
+        const prevStart = inFlightStart;
+        try { await prevStart; } catch (_) {}
+        if (seq !== playSeq || T.playing || !HX.mcp.connected) return;
+      }
+      /* a take was being recorded: the engine writes its region as it stops, so the armed tracks are read again after a moment (not on the next 3 s refresh) */
+      const stopP = Promise.resolve(HX.mcp.stop()).then((r) => { sent(r); if (wasRec && HX.refreshRegions) setTimeout(() => HX.refreshRegions(HX.allTracks().filter((t) => t.arm && t.real).map((t) => t.id)), 300); }, refused);
+      const trackedStop = stopP.finally(() => { if (inFlightStop === trackedStop) inFlightStop = null; });
+      inFlightStop = trackedStop;
     }
     else HX.log('mock', 'transport_stop {}');
   };
@@ -95,7 +115,7 @@
   HX.freezeTransport = function () {
     ++playSeq;
     if (!T.playing) return;
-    T.stopBeat = HX.pos(); T.playing = false; T.trim = 0;
+    T.stopBeat = HX.pos(); T.playing = false; T.lastStop = performance.now(); T.trim = 0;
     Object.keys(S.launched).forEach((k) => delete S.launched[k]);
     HX.emit('transport'); HX.emit('launch');
   };

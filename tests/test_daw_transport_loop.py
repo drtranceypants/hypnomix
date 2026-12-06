@@ -169,6 +169,106 @@ later(function () {
         self.assertEqual(r["afterSecondLocate"]["anchorBeat"], 24)
         self.assertEqual(r["afterSecondLocate"]["calls"], ["locate:192000", "stop:", "locate:576000", "L.loop:true"])
 
+    def test_rapid_stop_during_loop_range_or_loop_toggle_serializes_cleanly(self):
+        live = (JS / "live.js").read_text(encoding="utf-8")
+        self.assertIn("if (stopGuard && (!T.playing || T.lastStop !== stopAt)) return", live)
+        r = run_js(self, TRACKS + ENGINE + r"""
+HX.S.session.sampleRate = 48000;
+HX.S.session.loop.on = true;
+HX.T.stopBeat = 40;
+HX.T.lastStop = 0;
+
+/* Realistic L.loop that waits on loopRange and loopToggle */
+var pendingRange = [], pendingToggle = [], pendingStop = [];
+HX.mcp.loopRange = function () { calls.push('loopRange'); return new Promise(function (res) { pendingRange.push(res); }); };
+HX.mcp.loopToggle = function (on) { calls.push('loopToggle:' + on); return new Promise(function (res) { pendingToggle.push(res); }); };
+HX.mcp.stop = function () { calls.push('stop'); return new Promise(function (res) { pendingStop.push(res); }); };
+HX.liveEngine.loop = async function (on, rangeOnly) {
+  var stopGuard = !rangeOnly && !!on;
+  var stopAt = HX.T.lastStop;
+  if (on) await HX.mcp.loopRange(0, 100);
+  if (rangeOnly) return;
+  if (stopGuard && (!HX.T.playing || HX.T.lastStop !== stopAt)) return;
+  await HX.mcp.loopToggle(on);
+  HX.T.graceUntil = performance.now() + 500;
+};
+
+function flush(cb) {
+  var n = 20;
+  (function step() {
+    if (--n <= 0) cb();
+    else Promise.resolve().then(step);
+  })();
+}
+
+/* Case 1: Stop arrives while loopRange is in flight -> loopToggle must NOT be sent, stop sent once range settles */
+HX.toggle();
+flush(function () {
+  now = 75;
+  HX.toggle();
+  var beforeRangeSettles = calls.slice();
+  pendingRange[0]({});
+  flush(function () {
+    pendingStop[0]({});
+    flush(function () {
+      var case1 = { callsBefore: beforeRangeSettles, callsAfter: calls.slice(), playing: HX.T.playing };
+
+      /* Case 2: Stop arrives while loopToggle is already in flight -> stop MUST wait until loopToggle resolves */
+      calls = []; pendingRange = []; pendingToggle = []; pendingStop = [];
+      HX.toggle();
+      flush(function () {
+        pendingRange[0]({});
+        flush(function () {
+          now = 150;
+          HX.toggle();
+          var beforeToggleSettles = calls.slice();
+          pendingToggle[0]({});
+          flush(function () {
+            pendingStop[0]({});
+            flush(function () {
+              var case2 = { callsBefore: beforeToggleSettles, callsAfter: calls.slice(), playing: HX.T.playing };
+
+              /* Case 3: Starting from playing, double-click Stop -> Play waits for in-flight stop before locating */
+              calls = []; pendingRange = []; pendingToggle = []; pendingStop = [];
+              HX.T.playing = true; HX.T.anchorBeat = 8;
+              HX.toggle();
+              now = 225;
+              HX.toggle();
+              var beforeStopSettles = calls.slice();
+              pendingStop[0]({});
+              flush(function () {
+                pendingRange[0]({});
+                flush(function () {
+                  pendingToggle[0]({});
+                  flush(function () {
+                    print(JSON.stringify({
+                      case1: case1,
+                      case2: case2,
+                      case3: { callsBefore: beforeStopSettles, callsAfter: calls.slice(), playing: HX.T.playing },
+                    }));
+                  });
+                });
+              });
+            });
+          });
+        });
+      });
+    });
+  });
+});
+""", self.FILES)
+        self.assertEqual(r["case1"]["callsBefore"], ["locate:192000", "loopRange"])
+        self.assertEqual(r["case1"]["callsAfter"], ["locate:192000", "loopRange", "stop"])
+        self.assertFalse(r["case1"]["playing"])
+
+        self.assertEqual(r["case2"]["callsBefore"], ["locate:192000", "loopRange", "loopToggle:true"])
+        self.assertEqual(r["case2"]["callsAfter"], ["locate:192000", "loopRange", "loopToggle:true", "stop"])
+        self.assertFalse(r["case2"]["playing"])
+
+        self.assertEqual(r["case3"]["callsBefore"], ["stop"])
+        self.assertEqual(r["case3"]["callsAfter"], ["stop", "locate:192000", "loopRange", "loopToggle:true"])
+        self.assertTrue(r["case3"]["playing"])
+
 
 class EndOfTheSong(unittest.TestCase):
     def test_the_engine_is_stopped_when_the_playhead_reaches_the_end(self):

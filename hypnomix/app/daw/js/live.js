@@ -764,9 +764,12 @@
   /* ── 4. transport commands with read-back ── */
   L.loop = async function (on, rangeOnly) {
     const sr = S.session.sampleRate, lp = S.session.loop;
+    const stopGuard = !rangeOnly && !!on;
+    const stopAt = T.lastStop;
     try {
       if (on) await HX.mcp.loopRange(HX.beatsToSec(lp.start) * sr, HX.beatsToSec(lp.end) * sr);
       if (rangeOnly) return;                 // stopped: the engine's loop switch would start playback (HX.toggleLoop)
+      if (stopGuard && (!T.playing || T.lastStop !== stopAt)) return;   // stopped while loopRange was in flight
       /* the reply's playLoop is the state *before* the request (the engine applies it on its process thread),
          so it is not read back here: the button shows what was asked */
       await HX.mcp.loopToggle(on);
