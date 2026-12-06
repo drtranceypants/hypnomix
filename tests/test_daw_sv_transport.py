@@ -1059,5 +1059,57 @@ loadJs('js/tempogrid.js');
         self.assertEqual(r["appCaptureCount"], 0)
 
 
+    def test_midbar_launch_from_stopped_waits_for_running_without_phantom_sliver(self):
+        script = (HARNESS % json.dumps(str(ROOT))) + r"""
+(async () => {
+  let nextReg = 1;
+  HX.refreshRegions = async () => {};
+  ctx._onMcp = (name, args) => {
+    if (name === 'cue_capture_to_arrangement') {
+      return { trackId: args.track_id, slot: args.slot, regionId: 'r' + (nextReg++), startSample: args.at_sample, lengthSamples: 192000 };
+    }
+    return { resized: true };
+  };
+  HX.cues.apply({
+    sample: 48000, sampleRate: 48000, rolling: false, scenes: 8,
+    tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: -1, slots: [
+      { slot: 0, name: 'Gtr 1', state: 'stopped', quantize: 'bar', lengthSeconds: 4.0, beats: 8, followAction: 'again' },
+    ] }],
+  });
+  /* Stopped mid-bar at beat 2 (48000 samples); launch bar-quantized clip while Rec is ON */
+  HX.locate(2);
+  HX.toggleRec();
+  await HX.launch('t2', 0);
+  /* Engine rolls, but slot is waiting_to_start until bar 2 (beat 4 = 96000) */
+  nowMs = 1100;
+  HX.cues.apply({
+    sample: 52800, sampleRate: 48000, rolling: true, scenes: 8,
+    tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: 0, slots: [
+      { slot: 0, name: 'Gtr 1', state: 'waiting_to_start', quantize: 'bar', lengthSeconds: 4.0, beats: 8, positionFraction: 0, followAction: 'again' },
+    ] }],
+  }, HX.cues._seq());
+  const compDuringWait = HX.cues.arrRec.completed.length;
+  /* Bar 2 (beat 4 = 96000): clip enters running */
+  nowMs = 2200;
+  HX.cues.apply({
+    sample: 105600, sampleRate: 48000, rolling: true, scenes: 8,
+    tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: 0, slots: [
+      { slot: 0, name: 'Gtr 1', state: 'running', quantize: 'bar', lengthSeconds: 4.0, beats: 8, positionFraction: 0.05, followAction: 'again' },
+    ] }],
+  }, HX.cues._seq());
+  /* Stop at beat 6 (144000) */
+  nowMs = 3000;
+  await HX.stop();
+  const captures = calls.filter((c) => c[0] === 'cue_capture_to_arrangement').map((c) => c[1]);
+  const resizes = calls.filter((c) => c[0] === 'region_resize_samples').map((c) => c[1]);
+  console.log(JSON.stringify({ compDuringWait, captures, resizes }));
+})();
+"""
+        r = _run_node(script)
+        self.assertEqual(r["compDuringWait"], 0)
+        self.assertEqual(r["captures"], [{"track_id": "t2", "slot": 0, "at_sample": 96000}])
+        self.assertEqual(r["resizes"], [{"regionId": "r1", "startSample": 96000, "endSample": 144000}])
+
+
 if __name__ == "__main__":
     unittest.main()

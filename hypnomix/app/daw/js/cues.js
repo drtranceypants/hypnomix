@@ -339,20 +339,25 @@
     delete rec.stoppingAt[tid];
     const qCode = resolveQuant(slotObj && slotObj.quantize);
     const lenSec = slotLenSecAt(slotObj, atSample, tid, slot);
-    if (fromStopped || qCode === 'none') {
+    const atRounded = Math.max(0, Math.round(atSample));
+    const expectedStart = qCode === 'none' ? atRounded : snapSampleToQuant(atRounded, slotObj && slotObj.quantize, 'ceil');
+    const onGridNow = Math.abs(expectedStart - atRounded) <= Math.round(recSr() * 0.02);
+    if (qCode === 'none' || (fromStopped && onGridNow)) {
       delete rec.queued[tid];
-      openActiveRecord(tid, slot, atSample, slotObj);
+      openActiveRecord(tid, slot, qCode === 'none' ? atRounded : expectedStart, slotObj);
       return;
     }
-    const expectedStart = snapSampleToQuant(atSample, slotObj && slotObj.quantize, 'ceil');
     const isRetrigger = !!(rec.active[tid] && rec.active[tid].slot === slot);
+    /* Quantized launch not on a boundary (including mid-bar launch from stopped) waits in rec.queued
+       until cue_list confirms state === 'running', preventing phantom slivers during waiting_to_start. */
     rec.queued[tid] = {
       id: nextLaunchId++,
       trackId: tid,
       slot,
       queuedAtSeq: cmdSeq,
-      queuedAtSample: Math.max(0, Math.round(atSample)),
+      queuedAtSample: atRounded,
       expectedStartSample: expectedStart,
+      fromStopped: !!fromStopped,
       quantize: qCode,
       isRetrigger,
       clipLenSamples: lenSec > 0 ? Math.round(lenSec * recSr()) : 0,
@@ -399,7 +404,9 @@
           let startSample = q.expectedStartSample;
           if (s.positionFraction != null && lenSec > 0 && s.positionFraction >= 0) {
             const est = Math.max(0, Math.round(nowSample - s.positionFraction * lenSec * rSr));
-            if (Math.abs(est - q.expectedStartSample) > rSr * 0.5) {
+            if (q.fromStopped && Math.abs(est - q.queuedAtSample) < Math.abs(est - q.expectedStartSample) && Math.abs(est - q.queuedAtSample) <= rSr * 0.5) {
+              startSample = q.queuedAtSample;
+            } else if (Math.abs(est - q.expectedStartSample) > rSr * 0.5) {
               startSample = snapSampleToQuant(est, s.quantize, 'nearest');
             }
           }
@@ -426,7 +433,7 @@
           }
           if (s.positionFraction != null) cur.lastFrac = s.positionFraction;
         }
-      } else if (act) {
+      } else if (act && !(s && s.state === 'waiting_to_start' && pSlot === act.slot)) {
         /* Track stopped playing: snap cleanly to recorded quantized stop boundary when within 1.5s */
         let endSample = nowSample;
         const stopTarget = rec.stoppingAt[tid];
