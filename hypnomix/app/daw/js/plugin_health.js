@@ -7,6 +7,7 @@
   const STORAGE_KEY = 'hx_plugin_health_kept_off_v1';
   const HANG_RE = /hung|watchdog/i;
   const HUNG_KEY = 'hx_plugin_health_hung_seen_v1';   /* the app's hung_at last acted on: a reload does not ask again */
+  const SAFE_LOAD_KEY = 'hx_plugin_health_safe_load_seen_v1';
   const RESCAN_FORMATS = ['vst3', 'au', 'vst', 'lv2'];  /* the formats plugin_rescan takes (others: rescan them all) */
 
   function loadKeptOff() {
@@ -47,6 +48,28 @@
     try {
       if (typeof localStorage !== 'undefined') localStorage.setItem(HUNG_KEY, String(v));
       if (HX && HX.prefs && typeof HX.prefs.set === 'function') HX.prefs.set('pluginHealthHungSeen', String(v));
+    } catch (e) {}
+  }
+  let safeLoadSeenMem = '';
+  function loadSafeSeen() {
+    try {
+      if (HX && HX.prefs && typeof HX.prefs.get === 'function') {
+        const p = HX.prefs.get('pluginHealthSafeLoadSeen', '');
+        if (p) return String(p);
+      }
+      const ls = (typeof localStorage !== 'undefined' && localStorage.getItem(SAFE_LOAD_KEY)) || '';
+      return ls || safeLoadSeenMem;
+    } catch (e) { return safeLoadSeenMem; }
+  }
+  function saveSafeSeen(v) {
+    const val = String(v || '');
+    safeLoadSeenMem = val;
+    try {
+      if (typeof localStorage !== 'undefined') {
+        if (val) localStorage.setItem(SAFE_LOAD_KEY, val);
+        else if (typeof localStorage.removeItem === 'function') localStorage.removeItem(SAFE_LOAD_KEY);
+      }
+      if (HX && HX.prefs && typeof HX.prefs.set === 'function') HX.prefs.set('pluginHealthSafeLoadSeen', val);
     } catch (e) {}
   }
   function basename(p) {
@@ -113,6 +136,217 @@
   const seen = loadKeptOff();
   const showing = new Set();   /* kind:id whose dialog is open now */
   let running = null;          /* the check under way, if any */
+  let safeDialogOpen = false;
+  let missingWarnedKey = '';
+  let missingWarnedSession = '';
+
+  function safeLoadEpisodeKey(st) {
+    if (!st) return '';
+    const sess = String(st.session || '(session)');
+    const stamp = st.load_crashed_at ? String(st.load_crashed_at) : '';
+    const tier = st.safe_mode_tier != null ? String(st.safe_mode_tier) : (st.safe_mode_active ? '1' : '0');
+    return (stamp ? (sess + '@' + stamp) : sess) + ':t' + tier;
+  }
+
+  function nodeText(el) {
+    if (!el) return '';
+    if (typeof el.textContent === 'string' && el.textContent) return el.textContent.trim();
+    if (Array.isArray(el.kids)) return el.kids.map((k) => (k && k.text) || '').join('').trim();
+    return '';
+  }
+
+  function findNoEngineBtns() {
+    if (typeof document !== 'undefined') {
+      if (typeof document.getElementById === 'function') {
+        const el = document.getElementById('noEngineBtns');
+        if (el) return el;
+      }
+      if (document.body && typeof document.body.querySelector === 'function') {
+        const el = document.body.querySelector('#noEngineBtns');
+        if (el) return el;
+      }
+      if (document.body && typeof document.body.all === 'function') {
+        const el = document.body.all((k) => k && (k.id === 'noEngineBtns' || (k.attrs && k.attrs.id === 'noEngineBtns')))[0];
+        if (el) return el;
+      }
+    }
+    return (HX.$ && HX.$('#noEngineBtns')) || null;
+  }
+
+  function findSafeBtn(btns) {
+    if (!btns) return null;
+    const kids = Array.from(btns.children || btns.kids || []);
+    return kids.find((k) => k && (
+      k.id === 'btnOpenSafeNoEngine' ||
+      (k.attrs && k.attrs.id === 'btnOpenSafeNoEngine') ||
+      (k.classList && k.classList.contains('hx-open-safe-btn'))
+    )) || null;
+  }
+
+  async function openSafeSession() {
+    if (!(HX.api && typeof HX.api.post === 'function')) return null;
+    try {
+      const res = await HX.api.post('/api/daw/open-safe', {});
+      const count = res && Array.isArray(res.removed) ? res.removed.length : 0;
+      const modeVerb = (res && res.mode === 'strip') ? 'removed' : 'turned off so you can re-enable them one at a time';
+      const msg = count
+        ? 'Opening safe copy with ' + count + ' plug-in' + (count === 1 ? '' : 's') + ' ' + modeVerb + ' (original untouched)\u2026'
+        : 'Opening safe copy with plug-ins off (original untouched)\u2026';
+      HX.toast && HX.toast(msg, 5000);
+      return res;
+    } catch (e) {
+      HX.toast && HX.toast('Could not open with plug-ins off: ' + ((e && e.message) || 'error'), 6000);
+      return null;
+    }
+  }
+
+  async function retrySessionLoad() {
+    if (!(HX.api && typeof HX.api.post === 'function')) return null;
+    try {
+      const res = await HX.api.post('/api/daw/restart', {});
+      HX.toast && HX.toast('Trying to start the engine again\u2026', 3200);
+      return res;
+    } catch (e) {
+      HX.toast && HX.toast('Could not restart engine: ' + ((e && e.message) || 'error'), 6000);
+      return null;
+    }
+  }
+
+  function syncNoEngineSafeButton(st) {
+    const btns = findNoEngineBtns();
+    if (!btns) return;
+    const want = !!(st && st.safe_mode_available);
+    const existing = findSafeBtn(btns);
+    if (!want) {
+      if (existing) {
+        if (typeof existing.remove === 'function') existing.remove();
+        else if (typeof btns.removeChild === 'function') btns.removeChild(existing);
+        else if (Array.isArray(btns.kids)) {
+          const idx = btns.kids.indexOf(existing);
+          if (idx >= 0) btns.kids.splice(idx, 1);
+        }
+      }
+      return;
+    }
+    if (existing) return;
+    let safeBtn = null;
+    if (typeof HX.h === 'function') {
+      safeBtn = HX.h('button.btn.primary.hx-open-safe-btn#btnOpenSafeNoEngine', {
+        type: 'button',
+        onclick: () => openSafeSession(),
+      }, 'Open with plug-ins off');
+    } else if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+      safeBtn = document.createElement('button');
+      safeBtn.id = 'btnOpenSafeNoEngine';
+      safeBtn.className = 'btn primary hx-open-safe-btn';
+      safeBtn.type = 'button';
+      safeBtn.textContent = 'Open with plug-ins off';
+      safeBtn.addEventListener('click', () => openSafeSession());
+    }
+    if (!safeBtn) return;
+    const kids = Array.from(btns.children || btns.kids || []);
+    const startBtn = kids.find((k) => nodeText(k) === 'Start the engine');
+    if (startBtn && typeof btns.insertBefore === 'function') {
+      btns.insertBefore(safeBtn, startBtn.nextSibling || null);
+    } else if (startBtn && Array.isArray(btns.kids)) {
+      const idx = btns.kids.indexOf(startBtn);
+      safeBtn.parent = btns;
+      btns.kids.splice(idx + 1, 0, safeBtn);
+    } else if (typeof btns.append === 'function') {
+      btns.append(safeBtn);
+    }
+  }
+
+  async function handleSafeLoadPrompt(st) {
+    if (!st) return null;
+    if (!st.load_crashed) {
+      if ('load_crashed' in st) saveSafeSeen('');
+      return null;
+    }
+    if (!st.safe_mode_available) return null;
+    const key = safeLoadEpisodeKey(st);
+    if (!key || key === loadSafeSeen() || safeDialogOpen) return null;
+    safeDialogOpen = true;
+    saveSafeSeen(key);
+    try {
+      const sessName = basename(st.session || '');
+      const rawPlug = String(st.crashed_plugin || '').trim();
+      const plugName = rawPlug ? friendlyName({ id: rawPlug, name: rawPlug }) : '';
+      const title = 'Plug-in crash prevented session load';
+      const lead = plugName
+        ? ('Plug-in "' + plugName + '" may have crashed while loading ' + (sessName || 'this session') + ' (marked in your local crash report).')
+        : ('A plug-in may have crashed while loading ' + (sessName || 'this session') + '.');
+      const actionDesc = (st.safe_mode_active || (st.safe_mode_tier || 0) >= 1)
+        ? 'Your original session file is untouched. Opening with plug-ins off again will remove crashing third-party plug-ins from the safe copy so the session can load.'
+        : 'Your original session file is untouched. Open with every plug-in deactivated so the session loads and you can re-enable them one at a time, or try loading again.';
+      const body = [lead, actionDesc];
+      if (typeof HX.dialog === 'function') {
+        const choice = await HX.dialog({
+          title,
+          body,
+          cancel: 'cancel',
+          buttons: [
+            { label: 'Keep closed', value: 'cancel' },
+            { label: 'Try again', value: 'retry' },
+            { label: 'Open with plug-ins off', value: 'safe', kind: 'primary', focus: true },
+          ],
+        });
+        if (choice === 'safe') return await openSafeSession();
+        if (choice === 'retry') return await retrySessionLoad();
+        return choice;
+      }
+      if (typeof HX.showEngineNotice === 'function') {
+        const extra = (typeof HX.h === 'function')
+          ? [
+              HX.h('button.btn.sm.primary', { type: 'button', onclick: () => openSafeSession() }, 'Open with plug-ins off'),
+              HX.h('button.btn.sm', { type: 'button', onclick: () => retrySessionLoad() }, 'Try again'),
+            ]
+          : [];
+        HX.showEngineNotice(body.join(' '), extra);
+      }
+      HX.toast && HX.toast(title + ': ' + body.join(' '), 8000, {
+        action: { label: 'Open with plug-ins off', onClick: () => openSafeSession() },
+      });
+      return 'toast';
+    } finally {
+      safeDialogOpen = false;
+    }
+  }
+
+  function formatMissingMediaMessage(missing) {
+    const list = Array.isArray(missing) ? missing.filter(Boolean) : [];
+    const n = list.length;
+    if (!n) return '';
+    const sample = list.slice(0, 3).map(basename).join(', ');
+    const more = n > 3 ? ' (+' + (n - 3) + ' more)' : '';
+    return n === 1
+      ? '1 audio file referenced by this session is missing (' + sample + '). Tracks using it may play silent.'
+      : n + ' audio files referenced by this session are missing (' + sample + more + '). Tracks using them may play silent.';
+  }
+
+  function handleMissingMediaWarning(st) {
+    const list = (st && Array.isArray(st.missing_media)) ? st.missing_media.filter(Boolean) : [];
+    const sess = String((st && st.session) || '');
+    if (!list.length) {
+      if (st && ('missing_media' in st || (sess && missingWarnedSession && sess !== missingWarnedSession))) {
+        missingWarnedKey = '';
+        missingWarnedSession = '';
+      }
+      return null;
+    }
+    const key = sess + '|' + list.join(',');
+    if (key === missingWarnedKey) return null;
+    missingWarnedKey = key;
+    missingWarnedSession = sess;
+    const msg = formatMissingMediaMessage(list);
+    if (typeof HX.toast === 'function') {
+      HX.toast(msg, 8000);
+    } else if (typeof HX.showEngineNotice === 'function') {
+      HX.showEngineNotice(msg);
+    }
+    HX.log && HX.log('err', msg);
+    return msg;
+  }
   const PH = (HX.pluginHealth = {
     hungPlugin: false,
     seen,
@@ -155,6 +389,10 @@
     formatStoppedMessage() {
       return 'The engine stopped unexpectedly: press Start (top right) to open the session again. Changes you had not saved may be lost with it, and the undo history is dropped when the session is read again.';
     },
+    formatMissingMediaMessage,
+    openSafeSession,
+    retrySessionLoad,
+    syncNoEngineSafeButton,
     async tryAgain(item) {
       const id = item.id || item.name;
       const kind = item.kind || item.status;
@@ -283,5 +521,8 @@
       if (HX.mcp && HX.mcp.connected) PH.check();
     }
     PH._hungUp = up;
+    syncNoEngineSafeButton(st);
+    handleSafeLoadPrompt(st);
+    handleMissingMediaWarning(st);
   });
 })();

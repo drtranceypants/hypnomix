@@ -53,6 +53,7 @@ The browser talks to the engine only through the app (POST /mcp, same origin, th
 Assistant uses the engine's own tools through the same path, asking before anything that changes the session.
 """
 import contextlib, json, math, os, re, secrets, shlex, shutil, signal, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from hypnomix.core import loopback
@@ -865,6 +866,21 @@ def autosave_write(main_p, auto_p):
     return {"saved": False, "reason": "autosave_failed"}
 
 
+def _same_session_path(a, b):
+    if not a or not b:
+        return False
+    try:
+        pa = Path(str(a)).expanduser()
+        pb = Path(str(b)).expanduser()
+        if pa.is_dir():
+            pa = snapshot(pa)
+        if pb.is_dir():
+            pb = snapshot(pb)
+        return pa.resolve(strict=False) == pb.resolve(strict=False)
+    except (ValueError, OSError):
+        return str(a) == str(b)
+
+
 def autosave_info(session_path=None):
     """Current crash-autosave configuration and recovery status (stat-only, zero engine calls)."""
     interval_sec = autosave_interval_sec()
@@ -893,13 +909,23 @@ def autosave_info(session_path=None):
                 recovery_available = True      # (not when the engine loads its own newer .pending copy: one offer, never two)
         except OSError:
             pass
+    rec_note = str(getattr(ENGINE, "_recovery_notice", "") or "")
+    rec_sess = getattr(ENGINE, "_recovery_session", None)
+    if not recovery_available or not rec_note:
+        note = ""
+    elif rec_sess and (main_p is None or not _same_session_path(rec_sess, main_p)):
+        note = ""
+    elif rec_sess is None and session_path is not None and ENGINE.session and main_p is not None and not _same_session_path(ENGINE.session, main_p):
+        note = ""
+    else:
+        note = rec_note
     return {
         "interval_sec": interval_sec,
         "recovery_available": recovery_available,
         "recovery_path": str(auto_p) if (auto_p and auto_p.is_file()) else "",
         "recovery_mtime": recovery_mtime,
         "session_path": str(main_p) if main_p else "",
-        "note": str(getattr(ENGINE, "_recovery_notice", "") or "") if recovery_available else "",
+        "note": note,
         "last_saved_at": float(getattr(ENGINE, "_last_autosave_at", 0.0) or 0.0),
         "unavailable": bool((getattr(ENGINE, "_autosave_probe", None) or ("", ""))[1] == "none"),
     }
@@ -1623,6 +1649,222 @@ def engine_env():
     return out
 
 
+_THIRD_PARTY_PLUGIN_TYPES = frozenset({
+    "au", "audiounit", "vst3", "vst", "lxvst", "macvst", "mac-vst", "windows-vst",
+})
+_PLUGIN_PROCESSOR_TYPES = _THIRD_PARTY_PLUGIN_TYPES | frozenset({
+    "lv2", "ladspa", "luaproc",
+})
+_CRASH_PLUGIN_PATTERNS = (
+    re.compile(r"HYPNOMIX WATCHDOG:\s*plug-?in\s+'([^']+)'", re.IGNORECASE),
+    re.compile(r"Watchdog:\s*plug-?in\s+'([^']+)'", re.IGNORECASE),
+    re.compile(r"Plug-?in\s+'([^']+)'\s+crashed engine", re.IGNORECASE),
+    re.compile(r"plugin_loading(?:\.\d+)?\.marker[^\n]*?loading\s+([^\s]+)", re.IGNORECASE),
+)
+MISSING_MEDIA_MAX = 50
+
+
+def _detect_crashed_plugin(log_lines, env_map=None):
+    """Best-effort identification of the plug-in that crashed the engine from log lines or stale load markers."""
+    for line in reversed(log_lines or ()):
+        s = str(line or "")
+        for rx in _CRASH_PLUGIN_PATTERNS:
+            m = rx.search(s)
+            if m:
+                val = m.group(1).strip()
+                if val:
+                    return val
+    cfg_roots = []
+    if env_map is None:
+        env_map = engine_env()
+    for key in ("HYPNOMIX_ENGINE_CONFIG", "XDG_CONFIG_HOME"):
+        val = (env_map or {}).get(key)
+        if val:
+            p = Path(val)
+            cfg_roots.append(p)
+            cfg_roots.append(p / "hypnomix-engine")
+    for cfg in cfg_roots:
+        if not cfg.is_dir():
+            continue
+        try:
+            markers = sorted(cfg.glob("plugin_loading*.marker"), key=lambda x: x.stat().st_mtime, reverse=True)
+            for mk in markers:
+                txt = mk.read_text(encoding="utf-8", errors="replace").strip()
+                if txt.startswith("loading "):
+                    cand = txt[len("loading "):].strip()
+                    if cand:
+                        return cand
+        except OSError:
+            pass
+    return ""
+
+
+def _valid_ardour_file(session_path):
+    if not session_path:
+        return False
+    try:
+        p = Path(str(session_path)).expanduser()
+        return p.suffix.lower() == ".ardour" and autosave_file_ok(p)
+    except (OSError, ValueError):
+        return False
+
+
+def write_safe_snapshot(session_path, strip_ids=None, mode="deactivate"):
+    """Write a safe copy of `session_path` beside the original.
+    - mode="deactivate" (default): marks every plug-in <Processor> inactive (`active="0"`) so the user can
+      re-enable plug-ins one at a time while preserving settings, removing only explicitly matched `strip_ids`.
+    - mode="strip": removes third-party plug-in <Processor> elements (used as automatic second-stage fallback if
+      loading even a deactivated plug-in DLL crashes) while keeping internal processors untouched.
+    Never modifies the original .ardour file and never overwrites an existing safe snapshot.
+    Returns (safe_path, affected_names)."""
+    if not session_path:
+        raise ValueError("no session path provided")
+    p = Path(str(session_path)).expanduser()
+    if p.is_dir():
+        p = snapshot(p)
+    if p.suffix.lower() != ".ardour" or not p.is_file():
+        raise ValueError(f"not a HypnoMix Studio session: {p}")
+    try:
+        tree = ET.parse(p)
+    except (ET.ParseError, OSError, UnicodeDecodeError) as e:
+        raise ValueError(f"could not read session XML ({p.name}): {e}") from e
+    root = tree.getroot()
+    if root is None or root.tag != "Session":
+        raise ValueError(f"invalid session XML ({p.name}): expected <Session> root")
+
+    strip_set = {str(x).strip().lower() for x in (strip_ids or ()) if str(x).strip()}
+    affected_names = []
+
+    def _transform(el):
+        for child in list(el):
+            if child.tag == "Processor":
+                ptype = (child.get("type") or "").strip().lower()
+                if ptype in _PLUGIN_PROCESSOR_TYPES:
+                    pname = (child.get("name") or "").strip() or (child.get("unique-id") or "").strip() or ptype
+                    uid = (child.get("unique-id") or "").strip()
+                    matched_strip = bool(strip_set and (pname.lower() in strip_set or (uid and uid.lower() in strip_set)))
+                    if matched_strip or (mode == "strip" and ptype in _THIRD_PARTY_PLUGIN_TYPES):
+                        affected_names.append(pname)
+                        el.remove(child)
+                        continue
+                    child.set("active", "0")
+                    affected_names.append(pname)
+            _transform(child)
+
+    _transform(root)
+
+    base_stem = f"{p.stem} (Safe - Plug-ins Off)"
+    cand = p.parent / f"{base_stem}.ardour"
+    idx = 2
+    while cand.exists():
+        cand = p.parent / f"{base_stem} ({idx}).ardour"
+        idx += 1
+
+    root.set("name", cand.stem)
+    tmp = cand.with_name(f".{cand.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
+    try:
+        tree.write(str(tmp), encoding="UTF-8", xml_declaration=True)
+        os.replace(str(tmp), str(cand))
+    except BaseException:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    return cand, affected_names
+
+
+def find_missing_media(session_path, limit=MISSING_MEDIA_MAX):
+    """Fast stat-only check of audio <Source> entries in an .ardour session against interchange/<name>/audiofiles/
+    and session-local media folders. Returns deduplicated missing filenames (capped at `limit`)."""
+    if not session_path:
+        return []
+    try:
+        p = Path(str(session_path)).expanduser()
+        if p.is_dir():
+            try:
+                p = snapshot(p)
+            except ValueError:
+                return []
+        if p.suffix.lower() != ".ardour" or not p.is_file():
+            return []
+    except (OSError, ValueError):
+        return []
+
+    try:
+        tree = ET.parse(p)
+        root = tree.getroot()
+    except (ET.ParseError, OSError, UnicodeDecodeError):
+        return []
+    if root is None:
+        return []
+
+    sources_el = root.find("Sources")
+    if sources_el is None:
+        return []
+
+    session_dir = p.parent
+    search_dirs = []
+    inter = session_dir / "interchange"
+    if inter.is_dir():
+        try:
+            for sub in sorted(inter.iterdir()):
+                if sub.is_dir():
+                    af = sub / "audiofiles"
+                    if af.is_dir():
+                        search_dirs.append(af)
+        except OSError:
+            pass
+    for extra in (session_dir / "externals", session_dir / "sounds", session_dir / "audiofiles", session_dir):
+        if extra.is_dir():
+            search_dirs.append(extra)
+
+    missing = []
+    seen = set()
+    for src in sources_el.findall("Source"):
+        typ = (src.get("type") or "audio").strip().lower()
+        if typ != "audio":
+            continue
+        name = (src.get("name") or "").strip()
+        origin = (src.get("origin") or "").strip()
+        if not name:
+            continue
+        found = False
+        for cand in (name, origin):
+            if not cand:
+                continue
+            norm = cand.replace("\\", "/")
+            cp = Path(norm)
+            try:
+                if cp.is_absolute():
+                    if cp.is_file():
+                        found = True
+                        break
+                elif (session_dir / cp).is_file():
+                    found = True
+                    break
+            except OSError:
+                pass
+        if not found:
+            rel_name = Path(name.replace("\\", "/"))
+            if not rel_name.is_absolute():
+                for d in search_dirs:
+                    try:
+                        if (d / rel_name).is_file() or (d / rel_name.name).is_file():
+                            found = True
+                            break
+                    except OSError:
+                        pass
+        if not found:
+            display = Path(name.replace("\\", "/")).name or name
+            if display not in seen:
+                seen.add(display)
+                missing.append(display)
+                if len(missing) >= limit:
+                    break
+    return missing
+
+
 class Busy(RuntimeError):
     """Another start, stop, restart or open is in progress (HTTP 409)."""
 
@@ -1672,8 +1914,16 @@ class Engine:
         self._pending_loaded = False               # ... and this engine does (it has session_autosave): the unsaved badge stays on
         self._exit_line = None                     # (exit code, signal) the engine said on stderr before it stopped
         self._recovery_notice = ""                  # the restart note, cleared by the next Save like LOST_NOTICE
+        self._recovery_session = None               # session path that _recovery_notice applies to
         self._last_exit = None                     # plain cause of the last stop by itself, shown after the restart
         self._drained = threading.Event()          # set when the engine's stderr has been read to its end
+        self.load_crashed = False                  # True when the engine crashed before reaching READY
+        self.load_crashed_at = 0.0
+        self.crashed_plugin = ""                   # plug-in blamed for a load crash / watchdog hang when known
+        self.safe_mode_active = False              # True when running on a safe snapshot created by open-safe
+        self._safe_mode_tier = 0                   # 0 = normal, 1 = deactivated plugins (active="0"), 2 = stripped fallback
+        self._safe_snapshot_path = None
+        self._last_crash_reported_at = 0.0
 
     # ---------------------------------------------------------------- where
     def binary(self):
@@ -1746,6 +1996,7 @@ class Engine:
                     raise RuntimeError(f"the engine is running on {Path(self.session or '').name or 'another session'}: "
                                        "use Open to change the session")
                 return None
+            prev_session, prev_new = self.session, self.new
             if session is not None or new is not None:   # only a start that spawns changes what a restart would reopen
                 self.session, self.new = (str(session) if session else None), (tuple(new) if new else None)
             if not self.session and not self.new:      # the engine needs a session to run: wait for New / Open
@@ -1758,8 +2009,22 @@ class Engine:
             choice = recovery_choice(self.session) if (self.session and not self.new) else None
             cause_note, self._last_exit = (self._last_exit if _restart_gen is not None else None), None
             self._exit_line, self._drained = None, threading.Event()
-            if _restart_gen is None and (session is not None or new is not None) and self.notice in (LOST_NOTICE, self._recovery_notice):
-                self.notice = ""                       # another session was opened on purpose: the note is about the old one
+            if _restart_gen is None and (session is not None or new is not None):
+                if self.session != prev_session or self.new != prev_new:
+                    self.notice = ""                   # another session was opened on purpose: clear notices from the old one
+                    self._recovery_notice = ""
+                    self._recovery_session = None
+                    self.load_crashed = False
+                    self.load_crashed_at = 0.0
+                    self.crashed_plugin = ""
+                    if not (self._safe_snapshot_path and self.session == self._safe_snapshot_path):
+                        self.safe_mode_active = False
+                        self._safe_mode_tier = 0
+                        self._safe_snapshot_path = None
+                elif self.notice in (LOST_NOTICE, self._recovery_notice) or self.notice.startswith("Could not open "):
+                    self.notice = ""
+                    self._recovery_notice = ""
+                    self._recovery_session = None
             self._clean()                              # a session just loaded has nothing unsaved
             self._autosave_live = False                # any older .autosave.ardour from a prior run is eligible for recovery check
             self._autosave_probe = None                # a new process: find the autosave tool again
@@ -1783,9 +2048,11 @@ class Engine:
                 if note:
                     self.notice = note
                 self._recovery_notice = note if choice is not None else ""
+                self._recovery_session = self.session if self._recovery_notice else None
             elif lost and choice != "autosave":
                 self.notice = LOST_NOTICE if choice is None else restart_notice("", choice, lost)
                 self._recovery_notice = self.notice if choice is not None else ""
+                self._recovery_session = self.session if self._recovery_notice else None
             args = extra_args()
             port = free_port()
             base = [str(b), "--port", str(port), "--parent-pid", str(os.getpid())]         # stops if the app dies
@@ -1915,7 +2182,11 @@ class Engine:
 
     def stop(self, timeout=8.0):
         with self._transition():
-            return self._stop(timeout)
+            self._stop(timeout)
+            with self.lock:
+                self.safe_mode_active = False
+                self._safe_snapshot_path = None
+            return self.status()
 
     def shutdown(self):
         """The app is quitting: stop the engine whether or not another request is in the middle of something. It is
@@ -1940,7 +2211,8 @@ class Engine:
             self._stopping = True
             p = self.proc
             clean_sess = self.session if (self.mode == "engine" and self.session and not self.dirty and not self.edirty
-                                          and not self._pending_expected and not self._pending_loaded) else None
+                                          and not self._pending_expected and not self._pending_loaded
+                                          and not self.load_crashed) else None
         if p and p.poll() is None:
             self._signal(p, signal.SIGTERM)            # its own process group (start_new_session): it and what it started
             try:
@@ -1987,6 +2259,8 @@ class Engine:
         with self._transition():
             self._stop()
             self.dummy, self.notice = False, ""        # Restart tries the chosen audio device again,
+            self._recovery_notice = ""
+            self._recovery_session = None
             self._device_fallback_tried = False        # not the one an earlier missing-device fallback picked
             self._override_output_device = None
             self._override_input_device = None
@@ -2142,6 +2416,8 @@ class Engine:
             rn = getattr(self, "_recovery_notice", "")
             if self.notice == LOST_NOTICE or (rn and self.notice == rn):
                 self.notice = ""
+            self._recovery_notice = ""
+            self._recovery_session = None
             self._pending_expected = self._pending_loaded = False      # saved: the engine removes its recovery copy
             self._autosave_live = False
         autosave_clear(self.session)
@@ -2181,6 +2457,8 @@ class Engine:
             return
         with self.lock:
             if self.session != candidate:
+                if self._recovery_session == self.session:
+                    self._recovery_session = candidate
                 self.session, self.new = candidate, None
         remember(candidate)
 
@@ -2273,6 +2551,11 @@ class Engine:
                         continue                       # only the first READY (or ERROR) of this process counts
                     if m and int(m.group(1)) == self._want:   # the port it was told to use, nothing else
                         self.port, self.state = int(m.group(1)), "running"
+                        if not self.safe_mode_active:
+                            self.load_crashed = False
+                            self.load_crashed_at = 0.0
+                            self.crashed_plugin = ""
+                            self._safe_mode_tier = 0
                         ran = proc.args[0] if isinstance(proc.args, (list, tuple)) and proc.args else None
                         b = re.search(r'backend="([^"]*)"', line)
                         self.backend = b.group(1) if b else ""
@@ -2317,9 +2600,11 @@ class Engine:
                 return
             if self._stopping or _PAUSED_FOR_M4L:
                 return
+            was_starting = (self.state == "starting")
+            has_crash_line = bool(self._exit_line and self._exit_line[1])
             self._say(f"(the engine stopped: exit code {code})")
             self.port, self.proc = None, None
-            if code == 0 and not self._failed:        # it ended by itself, without the app asking: say so, keep the session
+            if code == 0 and not self._failed and not has_crash_line:        # it ended by itself, without the app asking: say so, keep the session
                 self.state, self.mode = "exited", None
                 name = Path(self.session).name if self.session else (self.new[1] if self.new else "the session")
                 self.error = (f"the engine stopped unexpectedly (it exited by itself): press Start to open {name} again; "
@@ -2372,25 +2657,68 @@ class Engine:
         if fallback:
             self.start(wait=False, _restart_gen=gen)
             return
+        crash_report_args = None
         with self.lock:
             if gen != self._gen or self._stopping or _PAUSED_FOR_M4L:     # stopped, paused for M4L, or opened elsewhere in the meantime
                 return
+            detected_plug = _detect_crashed_plugin(self.log)
+            if detected_plug:
+                self.crashed_plugin = detected_plug
+            if was_starting:
+                self.load_crashed = True
+                self.load_crashed_at = max(round(time.time(), 3), round(self.load_crashed_at + 0.001, 3))
             now = time.time()
             self.restarts = [t for t in self.restarts if now - t < RESTART_WINDOW]
+            line_code, line_sig = self._exit_line or (None, None)
+            cause_text = exit_cause(code, line_code, line_sig)
             if len(self.restarts) >= MAX_RESTARTS:
                 self.state, self.mode = "failed", None
                 self.error = (f"the engine stopped {MAX_RESTARTS + 1} times within a minute (last exit code {code}); "
                               "it was not started again: see its log")
-                return
-            self.restarts.append(now)
-            self.state = "crashed"
-            line_code, line_sig = self._exit_line or (None, None)
-            self._last_exit = exit_cause(code, line_code, line_sig)
-            if code == 75:
-                self.hung_plugin, self.hung_at = True, round(time.time(), 3)
-                self.error = "a plug-in hung the audio thread (exit code 75); starting the engine again on the same session"
+                if was_starting or self.crashed_plugin or code == 75:
+                    crash_report_args = (
+                        "engine-load-crash" if was_starting else "engine-crash",
+                        f"{self.error} ({cause_text})",
+                        self.crashed_plugin,
+                        Path(self.session).name if self.session else "",
+                        code,
+                    )
+                    self._last_crash_reported_at = now
+                # Write the crash record after releasing self.lock below
             else:
-                self.error = f"the engine stopped (exit code {code}); starting it again on the same session"
+                self.restarts.append(now)
+                self.state = "crashed"
+                self._last_exit = cause_text
+                if code == 75:
+                    self.hung_plugin, self.hung_at = True, round(now, 3)
+                    self.error = "a plug-in hung the audio thread (exit code 75); starting the engine again on the same session"
+                else:
+                    self.error = f"the engine stopped (exit code {code}); starting it again on the same session"
+                if (was_starting or self.crashed_plugin or code == 75) and (now - self._last_crash_reported_at > 5.0):
+                    crash_report_args = (
+                        "engine-load-crash" if was_starting else "engine-crash",
+                        f"{self.error} ({cause_text})",
+                        self.crashed_plugin,
+                        Path(self.session).name if self.session else "",
+                        code,
+                    )
+                    self._last_crash_reported_at = now
+        if crash_report_args is not None:
+            cmd_name, err_msg, c_plug, sess_name, ec = crash_report_args
+            try:
+                from hypnomix.core import report as _R
+                extra = {"exit_code": int(ec)}
+                if c_plug:
+                    extra["crashed_plugin"] = c_plug
+                if sess_name:
+                    extra["session_name"] = sess_name
+                _R.write_crash("daw", cmd_name, exc=RuntimeError(err_msg), extra=extra)
+            except Exception:
+                pass
+            if len(self.restarts) >= MAX_RESTARTS and self.state == "failed":
+                return
+        elif self.state == "failed":
+            return
         self.start(wait=False, _restart_gen=gen)
 
     # ---------------------------------------------------------------- talking to it
@@ -2698,16 +3026,30 @@ class Engine:
             if b and self.mode is None and self.error.startswith("no engine program found"):
                 self.error = ""                           # HypnoMix Studio was added since that was said: it is no longer true
             pid = self.proc.pid if self.proc and self.proc.poll() is None else None
-            return dict(state=self.state, mode=self.mode, connected=self.connected(), url=self.url(),
-                        binary=str(b) if b else None, attach_url=self.attach_url, pid=pid, port=self.port,
-                        session=self.session, new=list(self.new) if self.new else None, error=self.error,
-                        restarts=len([t for t in self.restarts if time.time() - t < RESTART_WINDOW]),
-                        backend=self.backend if pid else "", dummy=self.dummy, notice=self.notice,
-                        hung_plugin=self.hung_plugin, hung_at=self.hung_at if self.hung_plugin else 0,
-                        paused_for_m4l=bool(_PAUSED_FOR_M4L),
-                        dirty=bool((self.dirty or self._pending_expected or (self.edirty and self.mode == "engine"))
-                                   and self.state in ("running", "attached")),
-                        log=self.log[-40:], uptime=round(time.time() - self.started, 1) if pid else 0)
+            sess = self.session
+            running_sess = sess if (self.state == "running" and sess) else None
+            load_crashed = bool(self.load_crashed)
+            load_crashed_at = self.load_crashed_at if load_crashed else 0
+            crashed_plug = str(self.crashed_plugin or "")
+            safe_active = bool(self.safe_mode_active)
+            safe_tier = int(getattr(self, "_safe_mode_tier", 0) or 0)
+            out = dict(state=self.state, mode=self.mode, connected=self.connected(), url=self.url(),
+                       binary=str(b) if b else None, attach_url=self.attach_url, pid=pid, port=self.port,
+                       session=sess, new=list(self.new) if self.new else None, error=self.error,
+                       restarts=len([t for t in self.restarts if time.time() - t < RESTART_WINDOW]),
+                       backend=self.backend if pid else "", dummy=self.dummy, notice=self.notice,
+                       hung_plugin=self.hung_plugin, hung_at=self.hung_at if self.hung_plugin else 0,
+                       load_crashed=load_crashed, load_crashed_at=load_crashed_at,
+                       crashed_plugin=crashed_plug,
+                       safe_mode_active=safe_active,
+                       safe_mode_tier=safe_tier,
+                       paused_for_m4l=bool(_PAUSED_FOR_M4L),
+                       dirty=bool((self.dirty or self._pending_expected or (self.edirty and self.mode == "engine"))
+                                  and self.state in ("running", "attached")),
+                       log=self.log[-40:], uptime=round(time.time() - self.started, 1) if pid else 0)
+        out["safe_mode_available"] = bool(load_crashed and (not safe_active or safe_tier < 2) and _valid_ardour_file(sess))
+        out["missing_media"] = find_missing_media(running_sess) if running_sess else []
+        return out
 
 
 def _calls_tool(payload, tool):
@@ -4277,6 +4619,42 @@ def handle_post(path, body):
         return _unsaved(body) or (200, ENGINE.stop())
     if path == "/api/daw/restart":
         return _unsaved(body) or (200, ENGINE.restart())
+    if path == "/api/daw/open-safe":
+        if not isinstance(body, dict):
+            raise ValueError("body must be a JSON object")
+        raw_target = _text(body, "session", required=False) or _text(body, "path", required=False) or ENGINE.session
+        if not raw_target:
+            return 400, {"error": "no session to open with plug-ins off"}
+        target_session = snapshot(raw_target)
+        mode = "strip" if (ENGINE.safe_mode_active or getattr(ENGINE, "_safe_mode_tier", 0) >= 1) else "deactivate"
+        c_plug = str(getattr(ENGINE, "crashed_plugin", "") or "")
+        strip_ids = [c_plug] if c_plug else None
+        safe_path, affected_names = write_safe_snapshot(target_session, strip_ids=strip_ids, mode=mode)
+        _clear_m4l_pause()
+        with ENGINE._transition():
+            ENGINE._stop()
+            with ENGINE.lock:
+                ENGINE.restarts.clear()
+                ENGINE.load_crashed = False
+                ENGINE.load_crashed_at = 0.0
+                ENGINE.error = ""
+                ENGINE.notice = ""
+                ENGINE._recovery_notice = ""
+                ENGINE._recovery_session = None
+                ENGINE.session = str(safe_path)
+                ENGINE.new = None
+                ENGINE._safe_snapshot_path = str(safe_path)
+                ENGINE.safe_mode_active = True
+                ENGINE._safe_mode_tier = 2 if mode == "strip" else 1
+        ENGINE.start(session=safe_path, wait=False)
+        return 200, {
+            "ok": True,
+            "session": str(safe_path),
+            "mode": mode,
+            "removed": affected_names,
+            "deactivated": affected_names if mode == "deactivate" else [],
+            "crashed_plugin": c_plug,
+        }
     if path == "/api/daw/autosave":
         return autosave_handle(body)
     if path in ("/api/daw/auto-scenes", "/api/daw/auto-scenes-slice"):

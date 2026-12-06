@@ -240,5 +240,132 @@ class PageRecoveryAndStateTest(unittest.TestCase):
         self.assertIn("st.state === 'crashed'", app_js)
 
 
+class NoticeAndRecoverySessionIsolationTest(unittest.TestCase):
+    """Stale self.notice and _recovery_notice must never leak across sessions or survive Engine.save()."""
+
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory(prefix="hypnomix-notice-")
+        self.addCleanup(self.td.cleanup)
+        self.dir = Path(self.td.name)
+        self.home = self.dir / "hm"
+        self.home.mkdir()
+        self.env = mock.patch.dict(os.environ, {"HYPNOMIX_HOME": str(self.home)})
+        self.env.start()
+        self.addCleanup(self.env.stop)
+
+    def _make_session(self, name, body="<Session/>"):
+        d = self.dir / name
+        d.mkdir(exist_ok=True)
+        p = d / f"{name}.ardour"
+        p.write_text(body, encoding="utf-8")
+        return p
+
+    def test_switching_sessions_clears_fallback_notice_and_recovery_notice(self):
+        import io
+        sess_a = self._make_session("SongA")
+        sess_b = self._make_session("SongB")
+
+        eng = daw.Engine(binary="/nonexistent/hypnomix-engine")
+        eng.session = str(sess_a)
+        eng.mode = "engine"
+        eng.state = "running"
+        eng.notice = "Could not open TruncatedSong.ardour (bad xml): SongA.ardour is open again."
+        eng._recovery_notice = "The engine hit a fatal error. Your newest autosave can be restored."
+        eng._recovery_session = str(sess_a)
+
+        with mock.patch("hypnomix.app.daw.subprocess.Popen") as mp, \
+             mock.patch("hypnomix.app.daw.threading.Thread"):
+            mp.return_value.pid = 7777
+            mp.return_value.poll.return_value = None
+            mp.return_value.stdout = io.StringIO("")
+            mp.return_value.stderr = io.StringIO("")
+            eng._spawn(session=sess_b)
+
+        self.assertEqual(eng.session, str(sess_b))
+        self.assertEqual(eng.notice, "")
+        self.assertEqual(eng._recovery_notice, "")
+        self.assertIsNone(eng._recovery_session)
+
+    def test_new_session_and_start_other_session_clear_stale_notices(self):
+        import io
+        sess_a = self._make_session("SongA")
+        sess_b = self._make_session("SongB")
+        eng = daw.Engine(binary="/nonexistent/hypnomix-engine")
+        eng.session = str(sess_a)
+        eng.notice = "Could not open TruncatedSong.ardour: SongA.ardour is open again."
+        eng._recovery_notice = "Crash autosave note from SongA"
+        eng._recovery_session = str(sess_a)
+
+        with mock.patch("hypnomix.app.daw.subprocess.Popen") as mp, \
+             mock.patch("hypnomix.app.daw.threading.Thread"):
+            mp.return_value.pid = 8888
+            mp.return_value.poll.return_value = None
+            mp.return_value.stdout = io.StringIO("")
+            mp.return_value.stderr = io.StringIO("")
+            eng.start(session=sess_b, wait=False)
+
+        self.assertEqual(eng.notice, "")
+        self.assertEqual(eng._recovery_notice, "")
+        self.assertIsNone(eng._recovery_session)
+
+        eng.notice = "Could not open Other.ardour"
+        eng._recovery_notice = "Another old note"
+        eng._recovery_session = str(sess_b)
+        with mock.patch("hypnomix.app.daw.subprocess.Popen") as mp, \
+             mock.patch("hypnomix.app.daw.threading.Thread"), \
+             mock.patch.object(eng, "_await", side_effect=lambda s, w: eng.status()):
+            mp.return_value.pid = 9999
+            mp.return_value.poll.return_value = None
+            mp.return_value.stdout = io.StringIO("")
+            mp.return_value.stderr = io.StringIO("")
+            eng.new_session(str(self.dir), "FreshSong")
+
+        self.assertEqual(eng.notice, "")
+        self.assertEqual(eng._recovery_notice, "")
+        self.assertIsNone(eng._recovery_session)
+
+    def test_save_clears_recovery_notice_and_autosave_info_scopes_note_to_session(self):
+        import time
+        sess_a = self._make_session("SongA")
+        sess_b = self._make_session("SongB")
+        auto_b = self.dir / "SongB" / "SongB.autosave.ardour"
+        os.utime(sess_b, (time.time() - 100, time.time() - 100))
+        auto_b.write_text('<?xml version="1.0"?><Session/>', encoding="utf-8")
+
+        eng = daw.Engine(binary="/nonexistent/hypnomix-engine")
+        eng.mode = "engine"
+        eng.state = "running"
+        eng.port = 49999
+        eng.session = str(sess_a)
+        eng._recovery_notice = "The engine crashed (signal 11). Restore Unsaved Changes."
+        eng._recovery_session = str(sess_a)
+        eng.notice = eng._recovery_notice
+
+        with mock.patch.object(daw, "ENGINE", eng):
+            # Asking autosave_info for SongB must NOT leak SongA's recovery notice
+            info_b = daw.autosave_info(str(sess_b))
+            self.assertTrue(info_b["recovery_available"])
+            self.assertEqual(info_b["note"], "")
+
+            # Asking autosave_info for SongA when SongA has a newer autosave includes its note
+            auto_a = self.dir / "SongA" / "SongA.autosave.ardour"
+            os.utime(sess_a, (time.time() - 100, time.time() - 100))
+            auto_a.write_text('<?xml version="1.0"?><Session/>', encoding="utf-8")
+            info_a = daw.autosave_info(str(sess_a))
+            self.assertTrue(info_a["recovery_available"])
+            self.assertEqual(info_a["note"], eng._recovery_notice)
+
+        def fake_post(url, payload, timeout=8.0):
+            msg = json.loads(payload) if isinstance(payload, (bytes, str)) else payload
+            return 200, json.dumps({"jsonrpc": "2.0", "id": msg.get("id"), "result": {"structuredContent": {"ok": True}}}).encode()
+
+        with mock.patch.object(daw, "post_json", side_effect=fake_post), mock.patch.object(daw, "ENGINE", eng):
+            eng.save()
+
+        self.assertEqual(eng.notice, "")
+        self.assertEqual(eng._recovery_notice, "")
+        self.assertIsNone(eng._recovery_session)
+
+
 if __name__ == "__main__":
     unittest.main()

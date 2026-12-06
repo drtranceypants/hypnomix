@@ -797,6 +797,10 @@ def crash_text(rec):
              f"- HypnoMix {rec.get('version', '')}, {rec.get('install', '')}, {rec.get('computer', '')}, Python {rec.get('python', '')}",
              f"- Options given (values hidden): {' '.join(rec.get('options') or []) or 'none'}",
              f"- Error: {rec.get('exception', '')}: {rec.get('message', '')}"]
+    if rec.get("crashed_plugin"):
+        lines.append(f"- Crashed plug-in: {rec['crashed_plugin']}")
+    if rec.get("session_name"):
+        lines.append(f"- Session: {rec['session_name']}")
     if rec.get("cause"):
         lines.append(f"- Caused by: {rec['cause']}")
     if rec.get("page"):
