@@ -24,7 +24,16 @@
     ['beat', '1/4'],
     ['eighth', '1/8'],
     ['sixteenth', '1/16'],
+    ['thirtysecond', '1/32'],
   ];
+
+  L.QUANT_SHORTCUTS = {
+    '6': 'sixteenth',
+    '7': 'eighth',
+    '8': 'beat',
+    '9': 'bar',
+    '0': 'none',
+  };
 
   L.CLIP_QUANT_OPTIONS = [['global', 'Global'], ...L.QUANT_OPTIONS];
 
@@ -100,6 +109,7 @@
       case 'beat': return 1;
       case 'eighth': return 0.5;
       case 'sixteenth': return 0.25;
+      case 'thirtysecond': return 0.125;
       default: return bpb;
     }
   };
@@ -131,26 +141,212 @@
   };
 
   /* The transport select (#globalQuant) and Settings use labels ('1 Bar', '1/4', '1/32');
-     the store uses keys ('bar', 'beat'). Map either to a key so all three controls share one value. */
+     the store uses keys ('bar', 'beat', 'thirtysecond'). Map either to a key so all three controls share one value. */
   L.toQuantKey = function (q) {
     if (VALID_QUANT.has(q)) return q;
-    if (q === '1/32') return 'sixteenth';
-    const opt = L.QUANT_OPTIONS.find((o) => o[1] === q);
+    const raw = String(q || '').trim();
+    if (raw === '1/32' || raw.toLowerCase() === 'thirtysecond' || raw === '32nd') return 'thirtysecond';
+    const low = raw.toLowerCase();
+    const opt = L.QUANT_OPTIONS.find((o) => o[1] === raw || o[1].toLowerCase() === low);
     return opt ? opt[0] : null;
+  };
+
+  L.quantLabel = function (q) {
+    if (q === 'global') return 'Global (' + L.quantLabel(L.getGlobalQuantize()) + ')';
+    const opt = L.QUANT_OPTIONS.find((o) => o[0] === q);
+    return opt ? opt[1] : String(q || '1 Bar');
+  };
+
+  /* Per-slot quantization override registry (default: 'global').
+     Slots set to 'global' follow Global Launch Quantization; explicit values stay independent. */
+  const slotQuantModes = Object.create(null);
+  let engineSupports32nd = null;
+  let engineSupportsGlobalQuant = null;
+  let globalQuantDirty = false;
+
+  function slotKey(trackId, slot) {
+    return String(trackId) + ':' + String(slot);
+  }
+
+  function hasAdvertisedTool(name) {
+    if (!(HX.mcp && HX.mcp.connected)) return false;
+    const tools = HX.mcp.tools;
+    if (Array.isArray(tools) && tools.length > 0) return tools.includes(name);
+    return typeof HX.mcp.has === 'function' ? !!HX.mcp.has(name) : false;
+  }
+
+  L.toEngineQuantize = function (q) {
+    const key = q === 'global' ? L.getGlobalQuantize() : (L.toQuantKey(q) || L.DEFAULT_GLOBAL_QUANT);
+    if (key === 'thirtysecond' && engineSupports32nd === false) return 'sixteenth';
+    return key;
+  };
+
+  L.getSlotQuantize = function (trackId, slot) {
+    const k = slotKey(trackId, slot);
+    if (Object.prototype.hasOwnProperty.call(slotQuantModes, k)) {
+      return slotQuantModes[k];
+    }
+    const cs = HX.cues && typeof HX.cues.slot === 'function' ? HX.cues.slot(trackId, slot) : null;
+    if (cs && cs.quantize === 'global') return 'global';
+    return 'global';
+  };
+
+  L.getEffectiveQuantize = function (trackId, slot) {
+    const q = L.getSlotQuantize(trackId, slot);
+    return q === 'global' ? L.getGlobalQuantize() : q;
+  };
+
+  /* Spec 4.3: Follow Actions ignore Global quantization, but respect explicit per-clip quantization. */
+  L.getEffectiveFollowQuantize = function (trackId, slot, cfg) {
+    const explicit = cfg && VALID_CLIP_QUANT.has(cfg.quantize) ? cfg.quantize : L.getSlotQuantize(trackId, slot);
+    return explicit === 'global' ? 'none' : explicit;
+  };
+
+  async function sendSlotQuantizeToEngine(trackId, slot, quantKey) {
+    if (!(HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function')) return null;
+    if (HX.mcp.has && !HX.mcp.has('cue_set_props')) return null;
+    let wireQ = quantKey === 'global' && engineSupportsGlobalQuant === true
+      ? 'global'
+      : L.toEngineQuantize(quantKey);
+    try {
+      const r = await HX.mcp.call('cue_set_props', { track_id: trackId, slot, quantize: wireQ }, { quiet: true });
+      if (wireQ === 'thirtysecond') engineSupports32nd = true;
+      if (wireQ === 'global') engineSupportsGlobalQuant = true;
+      const cs = HX.cues && typeof HX.cues.slot === 'function' ? HX.cues.slot(trackId, slot) : null;
+      if (cs) cs.quantize = wireQ;
+      return r;
+    } catch (e) {
+      const msg = String((e && e.message) || '');
+      if (wireQ === 'thirtysecond' && /quantize|thirtysecond/i.test(msg)) {
+        engineSupports32nd = false;
+        wireQ = 'sixteenth';
+        try {
+          const r2 = await HX.mcp.call('cue_set_props', { track_id: trackId, slot, quantize: wireQ }, { quiet: true });
+          const cs = HX.cues && typeof HX.cues.slot === 'function' ? HX.cues.slot(trackId, slot) : null;
+          if (cs) cs.quantize = wireQ;
+          return r2;
+        } catch (_) { return null; }
+      }
+      if (wireQ === 'global' && /quantize|global/i.test(msg)) {
+        engineSupportsGlobalQuant = false;
+        return sendSlotQuantizeToEngine(trackId, slot, L.getGlobalQuantize());
+      }
+      return null;
+    }
+  }
+
+  L.setSlotQuantize = async function (trackId, slot, quant) {
+    const q = quant === 'global' ? 'global' : L.toQuantKey(quant);
+    if (!q) return null;
+    slotQuantModes[slotKey(trackId, slot)] = q;
+    if (S.session) {
+      S.session.clipQuantModes = Object.assign({}, S.session.clipQuantModes || {}, { [slotKey(trackId, slot)]: q });
+    }
+    const r = await sendSlotQuantizeToEngine(trackId, slot, q);
+    if (HX.emit) HX.emit('slot-quant', { trackId, slot, quantize: q, effective: L.getEffectiveQuantize(trackId, slot) });
+    return r;
+  };
+
+  /* Push Global Launch Quantization to the engine:
+     1) If the engine advertises a dedicated global quantize MCP tool, call it.
+     2) Also batch-update every filled cue slot whose per-clip quantize is 'global' (leaving explicit overrides untouched). */
+  L.syncGlobalQuantizeToEngine = async function (q) {
+    const key = L.toQuantKey(q) || L.getGlobalQuantize();
+    if (!(HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function')) return { synced: 0 };
+    let wireQ = L.toEngineQuantize(key);
+
+    /* 1. Dedicated engine tool if sv-engine provides one */
+    const globalTool = hasAdvertisedTool('cue_set_global_quantize')
+      ? 'cue_set_global_quantize'
+      : hasAdvertisedTool('session_set_launch_quantize')
+        ? 'session_set_launch_quantize'
+        : hasAdvertisedTool('session_set_global_quantize')
+          ? 'session_set_global_quantize'
+          : null;
+    if (globalTool) {
+      try {
+        await HX.mcp.call(globalTool, { quantize: wireQ }, { quiet: true });
+        if (wireQ === 'thirtysecond') engineSupports32nd = true;
+      } catch (e) {
+        if (wireQ === 'thirtysecond' && /quantize|thirtysecond/i.test(String((e && e.message) || ''))) {
+          engineSupports32nd = false;
+          wireQ = 'sixteenth';
+          try { await HX.mcp.call(globalTool, { quantize: wireQ }, { quiet: true }); } catch (_) {}
+        }
+      }
+    }
+
+    /* 2. Sync all filled cue slots that are set to 'global' */
+    const cues = HX.cues;
+    if (!cues || !cues.tracks || (HX.mcp.has && !HX.mcp.has('cue_set_props'))) {
+      return { synced: 0, quantize: wireQ };
+    }
+    const calls = [];
+    const touched = [];
+    for (const tid of Object.keys(cues.tracks)) {
+      const tr = cues.tracks[tid];
+      if (!tr || !tr.slots) continue;
+      for (const sk of Object.keys(tr.slots)) {
+        const s = tr.slots[sk];
+        if (!s || s.empty) continue;
+        const n = Number(s.slot != null ? s.slot : sk);
+        if (L.getSlotQuantize(tid, n) !== 'global') continue;
+        if (s.quantize === wireQ) continue;
+        calls.push({ name: 'cue_set_props', args: { track_id: tid, slot: n, quantize: wireQ } });
+        touched.push({ tid, n, s });
+      }
+    }
+    if (!calls.length) return { synced: 0, quantize: wireQ };
+    try {
+      if (typeof HX.mcp.callBatch === 'function' && calls.length > 1) {
+        await HX.mcp.callBatch(calls, { quiet: true });
+      } else {
+        for (let i = 0; i < calls.length; i++) {
+          await HX.mcp.call(calls[i].name, calls[i].args, { quiet: true });
+        }
+      }
+      if (wireQ === 'thirtysecond') engineSupports32nd = true;
+      for (let i = 0; i < touched.length; i++) touched[i].s.quantize = wireQ;
+      if (typeof cues.kick === 'function') cues.kick();
+      return { synced: touched.length, quantize: wireQ };
+    } catch (e) {
+      if (wireQ === 'thirtysecond' && /quantize|thirtysecond/i.test(String((e && e.message) || ''))) {
+        engineSupports32nd = false;
+        return L.syncGlobalQuantizeToEngine('sixteenth');
+      }
+      return { synced: 0, error: String((e && e.message) || e) };
+    }
+  };
+
+  /* Hook for cues.js / clips.js: call before launching a slot so any newly populated 'global' slot matches Global Quant */
+  L.beforeSlotLaunch = async function (trackId, slot) {
+    if (!(HX.mcp && HX.mcp.connected && HX.cues && typeof HX.cues.slot === 'function')) return;
+    if (L.getSlotQuantize(trackId, slot) !== 'global') return;
+    const cs = HX.cues.slot(trackId, slot);
+    if (!cs || cs.empty) return;
+    const want = L.toEngineQuantize(L.getGlobalQuantize());
+    if (cs.quantize !== want) {
+      await sendSlotQuantizeToEngine(trackId, slot, 'global');
+    }
   };
 
   L.setGlobalQuantize = function (q) {
     q = L.toQuantKey(q);
     if (!q) return Promise.resolve();
     const before = L.getGlobalQuantize();
-    if (before === q) return Promise.resolve();
+    globalQuantDirty = true;
+    if (before === q) {
+      L.syncGlobalUI();
+      return L.syncGlobalQuantizeToEngine(q);
+    }
     const labelOpt = L.QUANT_OPTIONS.find((o) => o[0] === q);
     const label = 'Global Launch Quantization: ' + (labelOpt ? labelOpt[1] : q);
     if (typeof HX.commit === 'function') {
       return HX.commit(label, [{ trackId: null, param: 'globalLaunchQuant', before, after: q }]);
     }
     if (S.session) S.session.launchQuantize = q;
-    return Promise.resolve();
+    L.syncGlobalUI();
+    return L.syncGlobalQuantizeToEngine(q);
   };
 
   L.getClipConfig = function (clip) {
@@ -162,7 +358,7 @@
     const effQuant = c.quantize === 'global' ? L.getGlobalQuantize() : c.quantize;
     const props = {
       launch_style: ENGINE_STYLE_MAP[c.mode] || 'oneshot',
-      quantize: effQuant,
+      quantize: L.toEngineQuantize(effQuant),
       legato: !!c.legato,
       follow_action: c.follow.enabled ? (ENGINE_ACTION_MAP[c.follow.actionA] || 'none') : 'none',
       follow_action2: c.follow.enabled ? (ENGINE_ACTION_MAP[c.follow.actionB] || 'none') : 'none',
@@ -251,13 +447,21 @@
   let globalSelEl = null;
   L.syncGlobalUI = function () {
     const q = L.getGlobalQuantize();
+    const opt = L.QUANT_OPTIONS.find((o) => o[0] === q);
+    const lbl = opt ? opt[1] : '1 Bar';
     if (globalSelEl) globalSelEl.value = q;
-    /* keep the transport select in step (leave '1/32' alone: it already maps to this key) */
     const doc = typeof document !== 'undefined' ? document : null;
     const tq = doc && doc.getElementById ? doc.getElementById('globalQuant') : null;
     if (tq && L.toQuantKey(tq.value) !== q) {
-      const opt = L.QUANT_OPTIONS.find((o) => o[0] === q);
-      if (opt) tq.value = opt[1];
+      tq.value = lbl;
+    }
+    if (S.ui) S.ui.globalQuant = lbl;
+    /* Update any open per-clip Global option label in .cue-props */
+    if (doc && doc.getElementById) {
+      const cpq = doc.getElementById('cuePropQuant');
+      if (cpq && cpq.options && cpq.options.length && cpq.options[0].value === 'global') {
+        cpq.options[0].textContent = 'Global (' + lbl + ')';
+      }
     }
   };
 
@@ -266,9 +470,12 @@
     undo: 'global launch quantization',
     get: () => L.getGlobalQuantize(),
     apply(op, v) {
-      if (S.session) S.session.launchQuantize = VALID_QUANT.has(v) ? v : L.DEFAULT_GLOBAL_QUANT;
+      const next = VALID_QUANT.has(v) ? v : L.DEFAULT_GLOBAL_QUANT;
+      if (S.session) S.session.launchQuantize = next;
+      globalQuantDirty = true;
       L.syncGlobalUI();
-      if (HX.emit) HX.emit('launch-quant', L.getGlobalQuantize());
+      L.syncGlobalQuantizeToEngine(next);
+      if (HX.emit) HX.emit('launch-quant', next);
     },
   };
 
@@ -424,4 +631,91 @@
       h('span', null, 'Chance A / B'), h('span.launch-chance-wrap', null, faChance, faChanceVal),
     ];
   };
+  /* ── Global Quantization shortcuts (⌘6/7/8/9/0 = 1/16, 1/8, 1/4, 1 Bar, None) & .cue-props Global option ── */
+  function isTypingTarget(el) {
+    if (!el) return false;
+    const tag = el.tagName;
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || !!el.isContentEditable;
+  }
+
+  L.handleGlobalKeyDown = function (e) {
+    if (!e) return false;
+    if (HX.noEngineScreen && HX.noEngineScreen()) return false;
+    if (HX.modalOpen && HX.modalOpen()) return false;
+    if (isTypingTarget(e.target)) return false;
+    const mod = !!(e.metaKey || e.ctrlKey);
+    if (mod && !e.altKey && !e.shiftKey && Object.prototype.hasOwnProperty.call(L.QUANT_SHORTCUTS, e.key)) {
+      const targetQ = L.QUANT_SHORTCUTS[e.key];
+      if (typeof e.preventDefault === 'function') e.preventDefault();
+      if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+      L.setGlobalQuantize(targetQ);
+      const lbl = L.quantLabel(targetQ);
+      if (typeof HX.toast === 'function') HX.toast('Global Launch Quantization: ' + lbl, 1400);
+      if (typeof HX.info === 'function') HX.info('Global Launch Quantization: ' + lbl);
+      return true;
+    }
+    return false;
+  };
+
+  /* Enhance clips.js's #cuePropQuant select with Global (default) and 1/32 without editing clips.js */
+  L.enhanceCuePropsQuant = function (propsEl) {
+    const doc = typeof document !== 'undefined' ? document : null;
+    const root = propsEl || (doc && doc.querySelector ? doc.querySelector('.cue-props') : null);
+    if (!root || !root.querySelector) return;
+    const sel = root.querySelector('#cuePropQuant');
+    if (!sel || sel._hxGlobalQuantBound) return;
+    const cid = S.ui && S.ui.clipId ? String(S.ui.clipId) : '';
+    if (!cid.startsWith('cue:')) return;
+    const rest = cid.slice(4), idx = rest.lastIndexOf(':');
+    if (idx < 0) return;
+    const tid = rest.slice(0, idx), n = Number(rest.slice(idx + 1));
+    if (!Number.isFinite(n)) return;
+
+    if (doc && typeof doc.createElement === 'function') {
+      if (!sel.querySelector('option[value="global"]')) {
+        const gOpt = doc.createElement('option');
+        gOpt.value = 'global';
+        gOpt.textContent = 'Global (' + L.quantLabel(L.getGlobalQuantize()) + ')';
+        sel.insertBefore(gOpt, sel.firstChild);
+      }
+      if (!sel.querySelector('option[value="thirtysecond"]')) {
+        const tOpt = doc.createElement('option');
+        tOpt.value = 'thirtysecond';
+        tOpt.textContent = '1/32';
+        const sOpt = sel.querySelector('option[value="sixteenth"]');
+        if (sOpt) sel.insertBefore(tOpt, sOpt);
+        else sel.appendChild(tOpt);
+      }
+    }
+    const curMode = L.getSlotQuantize(tid, n);
+    sel.value = curMode === 'global' ? 'global' : curMode;
+    sel._hxGlobalQuantBound = true;
+    sel.addEventListener('change', (ev) => {
+      if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
+      L.setSlotQuantize(tid, n, sel.value);
+    }, true);
+  };
+
+  if (typeof document !== 'undefined' && document && typeof document.addEventListener === 'function') {
+    document.addEventListener('keydown', L.handleGlobalKeyDown, true);
+  }
+  if (typeof HX.on === 'function') {
+    HX.on('cues-structure', () => {
+      if (globalQuantDirty) L.syncGlobalQuantizeToEngine(L.getGlobalQuantize());
+      if (typeof queueMicrotask === 'function') queueMicrotask(() => L.enhanceCuePropsQuant());
+      else L.enhanceCuePropsQuant();
+    });
+    HX.on('select', () => {
+      if (typeof queueMicrotask === 'function') queueMicrotask(() => L.enhanceCuePropsQuant());
+      else L.enhanceCuePropsQuant();
+    });
+    HX.on('session', () => {
+      for (const k of Object.keys(slotQuantModes)) delete slotQuantModes[k];
+      if (S.session && S.session.clipQuantModes) {
+        Object.assign(slotQuantModes, S.session.clipQuantModes);
+      }
+      globalQuantDirty = false;
+      L.syncGlobalUI();
+    });
+  }
 })();

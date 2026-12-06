@@ -61,7 +61,7 @@ class TestDawFollowActionsRuntime(unittest.TestCase):
         self.assertEqual(out["defaultQuant"], "bar")
         self.assertEqual(
             out["quantLabels"],
-            ["None", "8 Bars", "4 Bars", "2 Bars", "1 Bar", "1/2", "1/4", "1/8", "1/16"],
+            ["None", "8 Bars", "4 Bars", "2 Bars", "1 Bar", "1/2", "1/4", "1/8", "1/16", "1/32"],
         )
         self.assertEqual(out["modes"], ["Trigger", "Gate", "Toggle", "Repeat"])
         self.assertEqual(
