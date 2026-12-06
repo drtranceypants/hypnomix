@@ -37,8 +37,8 @@ set they write, and can be previewed without opening Live. Nothing here snaps a 
   loops" (a new one, or the empty slots of one already there) in the session the engine has open, over MCP
   (`cue_set_clip`): looping, launched on the bar, stretched to the session tempo from their length in beats (bars
   times the session's own beats per bar; a session whose bar is not a whole number of quarter notes, or whose
-  meter changes, needs `--bpb`). While any slot of a track holds a clip (launched or not), that track's
-  Arrangement does not play, which is why they never go on the take's own track. `--engine URL` (else
+  meter changes, needs `--bpb`). They go on a track of their own so launching
+  one never takes the take's own track out of its Arrangement. `--engine URL` (else
   `HYPNOMIX_ENGINE_URL`, else 127.0.0.1:4820). With a session file, the engine must have that very file open (a
   same-named copy in another folder is refused); a loop that finds no empty slot makes it exit 1. HypnoMix then
   shows the session as unsaved: save it to keep the clips. `--cues` needs the HypnoMix Studio (beta) engine add-on

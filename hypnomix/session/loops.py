@@ -21,8 +21,8 @@ take's track: warped to the set's tempo, looping, named. Launch them one after a
 to compare; drag the one you like into the Arrangement. The Arrangement itself is not changed.
 
 With --cues, the loops go into the cue slots (the Session view) of the session open in the HypnoMix engine, on a
-track "<Track> loops" right after the take's track (made new, or the empty slots of one already there; while a
-track's slot holds a clip, that track's Arrangement does not play, so never on the take's own track): looping,
+track "<Track> loops" right after the take's track (made new, or the empty slots of one already there; never on the take's own
+track, so launching a loop does not take that track out of its Arrangement): looping,
 launched on the bar, at the session's tempo. With a HypnoMix Studio session (.ardour) the take is the --track's region
 (--clip N for another one); it must be the session the engine has open. --engine URL, else HYPNOMIX_ENGINE_URL, else
 a HypnoMix Studio window on 127.0.0.1:4820. HypnoMix sees the change (the session shows as unsaved, and Stop, Open, New
