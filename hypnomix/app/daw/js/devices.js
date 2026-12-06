@@ -1985,6 +1985,7 @@
         syncOuts(d);
       }
     }
+    if (HX.samplerUI) HX.samplerUI.decorate(t, d, body);   /* Simpler/Sampler waveform & MPE panel: js/sampler_ui.js */
     if (HX.drumRack) HX.drumRack.decorate(t, d, body);     /* 16-pad GM drum rack: js/drum_rack.js */
     el.append(body);
     const scBar = buildSidechainBar(t, d, di);
@@ -3047,9 +3048,6 @@
         drawClipDetail(cv, t, c);
       },
     });
-    const ABLETON_WARP_MODES = ['Beats', 'Tones', 'Texture', 'Re-Pitch', 'Complex', 'Complex Pro'];
-    const warpEngineModeMap = { Beats: 'crisp', Tones: 'mixed', Texture: 'mixed', 'Re-Pitch': 'mixed', Complex: 'smooth', 'Complex Pro': 'smooth' };
-    const defaultAbletonMode = c.abletonWarpMode || (c.warpMode === 'crisp' ? 'Beats' : c.warpMode === 'mixed' ? 'Tones' : 'Complex Pro');
     const warpOn = !!(c.warped || c.followTempo || c.warpEngine === 'live');
     const warpToggleBtn = h('button.btn.sm.clip-warp-btn#clipWarpBtn' + (warpOn ? '.on' : ''), {
       type: 'button',
@@ -3064,20 +3062,7 @@
         render();
       },
     }, warpOn ? 'Warp On' : 'Warp');
-    const warpModeSel = h('select.clip-sel#clipWarpMode', {
-      'aria-label': 'Ableton warp mode',
-      'data-info': 'Audio time-stretch algorithm: Beats (drums), Tones (melodic), Texture (pads), Re-Pitch, Complex, Complex Pro',
-      onchange: (e) => {
-        const m = e.target.value;
-        c.abletonWarpMode = m;
-        const engMode = warpEngineModeMap[m] || 'smooth';
-        if (HX.warpctl && HX.warpctl.setMode && (c.warped || c.followTempo || c.warpEngine === 'live')) {
-          HX.warpctl.setMode(t, c, engMode);
-        } else {
-          c.warpMode = engMode;
-        }
-      },
-    }, ...ABLETON_WARP_MODES.map((m) => h('option', { value: m, selected: defaultAbletonMode === m ? 'selected' : null }, m)));
+    /* the warp mode (Live's six names) is in the warp rows below, from js/warpctl.js: one select, synced with the engine */
     const fadeInMs = Math.round(HX.beatsToSec(c.fadeIn || 0) * 1000);
     const fadeOutMs = Math.round(HX.beatsToSec(c.fadeOut || 0) * 1000);
     const maxFadeInMs = Math.max(0, Math.round(HX.beatsToSec(Math.max(0, c.len - (c.fadeOut || 0))) * 1000));
@@ -3204,8 +3189,7 @@
           loopRepInp,
           h('small.clip-rep-lbl', null, loopOn ? ('×' + ((loopBase * loopReps) / 4).toFixed(1) + 'b') : '×')) : null,
         c.kind === 'audio' ? h('div.clip-box-row.clip-warp-row', null,
-          warpToggleBtn,
-          warpModeSel) : null),
+          warpToggleBtn) : null),
       h('div.clip-box.clip-grid2', null,
         c.kind === 'audio' ? h('div.clip-field.clip-field-stack', null, h('span.clip-lbl', null, 'Transpose'), h('span.clip-unit-in', null, pitchInp, h('small', null, 'st'))) : null,
         c.kind === 'audio' ? h('div.clip-field.clip-field-stack', null, h('span.clip-lbl', null, 'Detune'), h('span.clip-unit-in', null, detuneInp, h('small', null, 'ct'))) : null,

@@ -2309,7 +2309,7 @@ class LiveWarp(unittest.TestCase):
         self.assertTrue(set(self.NEW) <= set(self.names))
         sch = {t["name"]: t["inputSchema"] for t in self.tools}
         self.assertEqual(sch["region_set_warp"]["properties"]["engine"]["enum"], ["live", "render"])
-        self.assertEqual(sch["region_set_warp"]["properties"]["mode"]["enum"], ["smooth", "mixed", "crisp"])
+        self.assertEqual(sch["region_set_warp"]["properties"]["mode"]["enum"], ["smooth", "mixed", "crisp", "repitch"])
         self.assertEqual(sch["region_set_warp_mode"]["required"], ["region_id", "mode"])
         self.assertIn("realtime", sch["track_bounce"]["properties"])
 

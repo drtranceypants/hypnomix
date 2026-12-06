@@ -228,12 +228,23 @@
     noteQ.push({ c, waiters: [] }); pumpNotes();
   }
   HX.rereadNotes = rereadNotes;
+  /* the notes' expression lanes (Pitch Bend, Slide = CC 74, Pressure) are the region's MIDI controllers on their channels */
+  async function readExpression(c) {
+    const M = HX.prMpeMulti;
+    if (!M || !M.applyEngineLists || !HX.mcp.tools.includes('midi_cc_list') || !c.notes || !c.notes.length) return;
+    try {
+      const r = await HX.mcp.call('midi_cc_list', { region_id: c.id, controllers: [74], include_bend: true, include_pressure: true }, { quiet: true });
+      const f = HX.findClip && HX.findClip(c.id);
+      const range = HX.pianoRoll && HX.pianoRoll.bendRangeFor && f ? HX.pianoRoll.bendRangeFor(f.track.id) : 48;
+      M.applyEngineLists(c.notes, r, range);
+    } catch (e) { HX.log('err', 'expression of ' + c.name + ' · ' + e.message); }
+  }
   function pumpNotes() {
     while (noteBusy < 2 && noteQ.length) {
       const q = noteQ.shift(), c = q.c;
       noteBusy++;
       HX.mcp.call('midi_note_list', { regionId: c.id }, { quiet: true })
-        .then((r) => { c.notes = HX.notesFromEngine(r, c.len); c.notesLoaded = true; c.noteErr = null; c.notesAt = Date.now(); })
+        .then((r) => { c.notes = HX.notesFromEngine(r, c.len); c.notesLoaded = true; c.noteErr = null; c.notesAt = Date.now(); return readExpression(c); })
         .catch((e) => { c.noteErr = e.message; HX.log('err', 'notes of ' + c.name + ' · ' + e.message); })
         .finally(() => { c.loading = false; noteBusy--; HX.arrange.dirty = true; HX.emit('peaks', c.id); HX.emit('midiNotes', c.id); q.waiters.forEach((w) => w(c.notes)); pumpNotes(); });
     }

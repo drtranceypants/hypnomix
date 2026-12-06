@@ -1,8 +1,10 @@
 """Ableton Live 12 On-Clip Warp Markers UI & Warp Modes (js/warp_ui.js, HX.warp):
-- Warp toggle + Warp Mode selector (Beats, Tones, Texture, Re-Pitch, Complex, Complex Pro with Formants % and Envelope).
+- Warp toggle, + Marker and Complex Pro's Formants % and Envelope; the Live mode name (Beats ... Complex Pro) goes
+  through js/warpctl.js (one select, each name played by one engine mode, Re-Pitch = repitch).
 - Yellow warp marker model (clip.warpMarkers = [{ sourceBeat, targetBeat }]), addMarker, moveMarker, removeMarker
   clamped monotonically so markers never cross.
-- Single reversible undo steps via HX.commit, wired to region_set_warp when connected.
+- Single reversible undo steps via HX.commit, wired to region_set_warp (valid args: mode is the engine's, anchors are
+  seconds into the original file) and region_clear_warp when connected.
 - Yellow warp marker flags drawn on warped audio clips in Arrangement (arrange.js)."""
 import json
 import subprocess
@@ -81,7 +83,8 @@ HX.undoLast = function () {
 def run_js(case, body):
     from tests import _jscheck
     cmd = _jscheck.need_runner(case)
-    src = STANDINS + (DAW / "js" / "warp_ui.js").read_text(encoding="utf-8") + "\n" + body
+    src = (STANDINS + (DAW / "js" / "warpctl.js").read_text(encoding="utf-8") + "\n"
+           + (DAW / "js" / "warp_ui.js").read_text(encoding="utf-8") + "\n" + body)
     with tempfile.TemporaryDirectory() as td:
         f = Path(td) / "t.js"
         f.write_text(src, encoding="utf-8")
@@ -108,23 +111,66 @@ class TestDawWarpUi(unittest.TestCase):
         var c = CLIPS.c1 = { id: 'c1', name: 'Vox', kind: 'audio', start: 0, len: 8 };
         var rows = HX.warp.inspectorRows({ id: 't1' }, c);
         var wrap = rows[1];
-        var toggle = wrap.kids[0], modeSel = wrap.kids[1], cproBox = wrap.kids[3];
-        var modes = modeSel.kids.map(function (o) { return o.attrs.value; });
+        var toggle = wrap.kids[0], cproBox = wrap.kids[2];
+        var selects = wrap.kids.filter(function (k) { return k.tagName === 'select'; }).length;
         var beforeHidden = cproBox.hidden;
         HX.warp.setWarped(c, true);
         HX.warp.setMode(c, 'Complex Pro');
         var afterHidden = cproBox.hidden;
         HX.warp.setComplexProParams(c, { formants: 65, envelope: 180 });
-        var state = { formants: c.warpFormants, envelope: c.warpEnvelope, mode: c.warpMode, warped: c.warped };
+        var cpro = HX.commits[HX.commits.length - 1].ops[0];
+        var state = { formants: c.warpFormants, envelope: c.warpEnvelope, name: HX.warpctl.liveName(c), mode: c.warpMode || 'smooth', warped: c.warped, commits: HX.commits.length };
         HX.undoLast();
         var afterUndo = { formants: c.warpFormants, envelope: c.warpEnvelope };
-        console.log(JSON.stringify({ modes: modes, beforeHidden: beforeHidden, afterHidden: afterHidden, state: state, afterUndo: afterUndo }));
+        HX.warp.setMode(c, 'Re-Pitch');
+        var rp = HX.commits[HX.commits.length - 1];
+        console.log(JSON.stringify({ selects: selects, beforeHidden: beforeHidden, afterHidden: afterHidden, state: state, afterUndo: afterUndo,
+          cproCall: HX.opHandlers.warpComplexPro.call(cpro, cpro.after), cproEngineUndo: HX.opHandlers.warpComplexPro.undo === undefined,
+          rp: { label: rp.label, param: rp.ops[0].param, after: rp.ops[0].after, liveAfter: rp.ops[0].liveAfter,
+                call: HX.opHandlers.regionWarpMode.call(rp.ops[0], 'repitch') },
+          rpState: { name: c.abletonWarpMode, mode: c.warpMode, shown: HX.warpctl.liveName(c) } }));
         """)
-        self.assertEqual(res["modes"], ["Beats", "Tones", "Texture", "Re-Pitch", "Complex", "Complex Pro"])
+        self.assertEqual(res["selects"], 0)                     # the one Mode select is warpctl's
         self.assertTrue(res["beforeHidden"])
         self.assertFalse(res["afterHidden"])
-        self.assertEqual(res["state"], {"formants": 65, "envelope": 180, "mode": "Complex Pro", "warped": True})
+        # Complex Pro is the engine's smooth mode, as the clip already was: only the name changes, no engine step
+        self.assertEqual(res["state"], {"formants": 65, "envelope": 180, "name": "Complex Pro", "mode": "smooth", "warped": True, "commits": 2})
         self.assertEqual(res["afterUndo"], {"formants": 100, "envelope": 128})
+        self.assertIsNone(res["cproCall"])                     # formants are not sent: the engine has none
+        self.assertTrue(res["cproEngineUndo"])
+        self.assertEqual(res["rp"]["param"], "regionWarpMode")
+        self.assertEqual((res["rp"]["after"], res["rp"]["liveAfter"]), ("repitch", "Re-Pitch"))
+        self.assertEqual(res["rp"]["call"], {"tool": "region_set_warp_mode", "args": {"region_id": "c1", "mode": "repitch"}})
+        self.assertEqual(res["rpState"], {"name": "Re-Pitch", "mode": "repitch", "shown": "Re-Pitch"})
+
+    def test_engine_args_are_valid_region_set_warp_and_clear(self):
+        res = run_js(self, r"""
+        HX.mcp.connected = true; HX.mcp.tools = ['region_set_warp', 'region_clear_warp', 'region_set_follow_tempo'];
+        /* the region starts 10 s into its file (warp.js reads that from take_list) */
+        HX.warp.sourceOffset = function () { return 10; };
+        var c = CLIPS['42'] = { id: '42', name: 'Gtr', kind: 'audio', real: true, start: 4, len: 8, warped: true,
+          warpMode: 'mixed', warpEngine: 'live', warpMarkers: [{ sourceBeat: 2, targetBeat: 2.5 }, { sourceBeat: 6, targetBeat: 6 }] };
+        var set = HX.opHandlers.warpMarkers.call({ key: '42' }, c.warpMarkers);
+        var on = HX.opHandlers.warpToggle.call({ key: '42' }, true);
+        var off = HX.opHandlers.warpToggle.call({ key: '42' }, false);
+        c.warpMarkers = [];
+        var bare = HX.opHandlers.warpToggle.call({ key: '42' }, true);
+        var old = CLIPS['43'] = { id: '43', kind: 'audio', warpMode: 'Beats' };
+        HX.warp.ensureWarpState(old);
+        console.log(JSON.stringify({ set: set, on: on, off: off, bare: bare, old: { name: old.abletonWarpMode, mode: old.warpMode } }));
+        """)
+        a = res["set"]["args"]
+        self.assertEqual(res["set"]["tool"], "region_set_warp")
+        self.assertEqual(sorted(a), ["anchors", "mode", "region_id"])          # only what the engine takes
+        self.assertEqual(a["mode"], "mixed")                                     # Tones -> mixed
+        # beats at 120 BPM (0.5 s): source = 10 s + 2 beats = 11 s, timeline = (4 + 2.5) beats = 3.25 s
+        self.assertEqual(a["anchors"][0], {"source_time": 11.0, "timeline_time": 3.25})
+        self.assertEqual(a["anchors"][1], {"source_time": 13.0, "timeline_time": 5.0})
+        self.assertEqual(res["on"]["tool"], "region_set_warp")
+        self.assertEqual(res["off"], {"tool": "region_clear_warp", "args": {"region_id": "42"}})
+        # warping a clip with no markers: an unmoved anchor at each end (warped, nothing moved)
+        self.assertEqual(res["bare"]["args"]["anchors"], [{"source_time": 10.0, "timeline_time": 2.0}, {"source_time": 14.0, "timeline_time": 6.0}])
+        self.assertEqual(res["old"], {"name": "Beats", "mode": "crisp"})
 
     def test_monotonic_markers_and_reversible_undo(self):
         res = run_js(self, r"""

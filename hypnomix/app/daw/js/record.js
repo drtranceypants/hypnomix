@@ -61,6 +61,26 @@
   }
   R.callTool = callTool;
   /* like the other engine-dependent features: on a real engine the I/O controls show only when its tools/list has them */
+  /* the Record tab's note: the format takes are really written in. Settings -> Record's File Type, Bit Depth and Create Fades
+     reach an engine that has session_set_record_format (0.5.0); an older engine records in the session's own format */
+  R.recordFormatText = () => {
+    const get = (k) => (HX.settings && typeof HX.settings.get === 'function' ? HX.settings.get('record_warp_launch', k) : undefined);
+    const applied = !!(HX.mcp && HX.mcp.connected && (HX.mcp.has ? HX.mcp.has('session_set_record_format')
+      : (Array.isArray(HX.mcp.tools) && HX.mcp.tools.includes('session_set_record_format'))));
+    if (!applied) {
+      return 'Takes are recorded in the session\u2019s own file format (32-bit float WAV in a new session) with short edge fades. ' +
+        'File Type, Bit Depth and Create Fades in Settings need HypnoMix Studio engine 0.5.0.';
+    }
+    const ft = ['wav', 'aiff', 'flac'].includes(get('file_type')) ? get('file_type') : 'wav';
+    let bd = [16, 24, 32].includes(Number(get('bit_depth'))) ? Number(get('bit_depth')) : 24;
+    const flacFloat = ft === 'flac' && bd === 32;
+    if (flacFloat) bd = 24;
+    const fades = get('create_fades') !== false;
+    return 'Takes are recorded as ' + (bd === 32 ? '32-bit float' : bd + '-bit') + ' ' + ft.toUpperCase() +
+      (flacFloat ? ' (FLAC has no 32-bit float)' : '') +
+      (fades ? ', with short fades at the clip edges' : ', with no fades at the clip edges') +
+      '. Change it in Settings \u2192 Record.';
+  };
   R.ioReady = (...names) => !(HX.mcp && HX.mcp.connected) || names.every((n) => HX.mcp.has ? HX.mcp.has(n) : true);
   const NO_IO = 'This engine has no input routing tools yet: arm tracks and set inputs in the Mixer, or update the engine';
   /* a refused click says why (and redraws, so a select shows what the track really has) instead of failing silently */
@@ -375,9 +395,7 @@
       llBtn,
       cueCtl,
       h('button.btn', { type: 'button', onclick: () => R.clearAllClips() }, 'Clear clips'));
-    const defaultsNote = h('div.rec-defaults', null,
-      'Takes are recorded in the session\u2019s own file format (32-bit float WAV in a new session) with short edge fades. ' +
-      'File Type, Bit Depth and Create Fades in Settings are not applied by the engine yet.');
+    const defaultsNote = h('div.rec-defaults', null, R.recordFormatText());
     wrap.append(clockBox, actions, defaultsNote);
     if (HX.bindToolbarOverflow) {
       HX.bindToolbarOverflow(clockControls, { keepFirst: 2, label: 'More' });
@@ -495,6 +513,7 @@
   HX.on('param', (op) => { if (root && (op.param === 'arm' || op.param === 'monitor')) render(); });
   HX.on('cue-monitor', () => { if (root) render(); });
   HX.on('low-latency', () => { if (root) render(); });
+  HX.on('recordFormat', () => { if (root) render(); });   // Settings -> Record changed: the note says the new format
 
   HX.onFrame((beat, dt, now) => {
     if (S.ui.view !== 'record' || !root) return;

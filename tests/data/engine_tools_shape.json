@@ -2102,7 +2102,8 @@
      "enum": [
       "smooth",
       "mixed",
-      "crisp"
+      "crisp",
+      "repitch"
      ],
      "desc_len": 148
     },
@@ -2156,7 +2157,8 @@
      "enum": [
       "smooth",
       "mixed",
-      "crisp"
+      "crisp",
+      "repitch"
      ],
      "desc_len": 33
     }
@@ -2179,7 +2181,8 @@
      "enum": [
       "smooth",
       "mixed",
-      "crisp"
+      "crisp",
+      "repitch"
      ]
     }
    },

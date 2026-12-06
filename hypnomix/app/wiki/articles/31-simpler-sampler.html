@@ -1,0 +1,43 @@
+<!--
+title: HypnoMix Simpler and Sampler
+sub: Two built-in instruments that play your own sound files · HypnoMix Studio
+group: Tools
+teaser: HypnoMix Simpler plays one sample on the keyboard: pitched like a keyboard, as a one-shot, or cut into slices that sit on consecutive notes. HypnoMix Sampler is the MPE multi-sampler. Add either from the Browser, load a file, see its waveform and set where it starts and ends.
+-->
+<div class="prose paper">
+<p>HypnoMix Studio has two built-in instruments that play sound files. <b>HypnoMix Simpler</b> plays one sample. <b>HypnoMix Sampler</b> is the MPE multi-sampler. This page is about loading a sample and the Simpler's controls.</p>
+
+<h3>Add one and load a sample</h3>
+<ol>
+<li>Select a MIDI track.</li>
+<li>Open the <b>Browser</b>, go to <b>Instruments</b>, and double-click <b>HypnoMix Simpler</b> or <b>HypnoMix Sampler</b>.</li>
+<li>In the device panel, press <b>Load sample</b> and choose an audio file. Or drag a sound from the Browser, or a file from your desktop, onto the waveform.</li>
+</ol>
+<p>The panel shows the file name and the real waveform of the file. Loading a sample is a change to the session, so Save lights up. Open the session again later and the panel shows the same sample. Demo mode keeps the file name on the device, so you can try the panel without the engine.</p>
+
+<h3>Start and end</h3>
+<p>Two blue markers sit on the waveform. Drag them to set where the sound starts and ends. One drag is one undo step. The Start and End knobs move with the markers.</p>
+
+<h3>The three modes (Simpler)</h3>
+<div class="tablewrap"><table>
+<tr><th>Mode</th><th>What it does</th></tr>
+<tr><td>Classic</td><td>The sample is a pitched instrument. <b>Root Note</b> is the key that plays it at its own pitch. Other keys play it higher or lower. With <b>Loop</b> on, the part between the markers repeats while you hold the key, and the waveform shades it green.</td></tr>
+<tr><td>One-Shot</td><td>A key plays the sample from start to end, once, even if you let go early.</td></tr>
+<tr><td>Slice</td><td>The part between the markers is cut into equal slices. <b>Slice Count</b> sets how many. The first slice plays on the note set by <b>Slice Base Note</b>, the next one on the note above it, and so on upward. Slice lines show on the waveform. The panel names the first note.</td></tr>
+</table></div>
+
+<h3>Shaping the sound</h3>
+<ul>
+<li><b>Attack, Decay, Sustain, Release</b>: how a note fades in, falls to its held level, and fades out after you let go.</li>
+<li><b>Filter</b>: a type (off, low-pass, band-pass, high-pass, notch), a cutoff and a resonance.</li>
+<li><b>Glide</b>: how long a new note takes to slide from the last pitch.</li>
+<li><b>Voices</b>: how many notes can sound at once.</li>
+<li><b>Gain</b>: the level of the whole instrument.</li>
+</ul>
+
+<h3>MPE</h3>
+<p>The Simpler follows each note's own pitch bend (up to 96 semitones, set by <b>MPE Bend Range</b>). It ignores pressure and slide. The Sampler follows bend, pressure and slide, and also the strike and lift of each note. Each of those can steer the filter, drive, LFO or effects. The Sampler panel shows the bend range and a small picture of the pressure curve. The picture is rough.</p>
+
+<h3>Limits</h3>
+<p>The waveform is drawn from files up to twenty minutes long. The Studio engine has to be running to load a sample into a real session. Nothing here has been judged by ear yet.</p>
+</div>

@@ -16,7 +16,7 @@ Also `plugins_on_disk()`: the names of the VST3 / Audio Unit / CLAP / LV2 bundle
 Caps: a folder walk stops at MAX_FILES files and MAX_DEPTH levels and never follows a link; a preview reads at most
 PREVIEW_S seconds and is turned down to PREVIEW_PEAK; a render is at most MAX_BARS bars and MAX_RENDER_S seconds.
 
-The routes (POST, so the page's token is checked by the server): /api/daw/sounds/list, /preview, /place, /settings.
+The routes (POST, so the page's token is checked by the server): /api/daw/sounds/list, /preview, /place, /peaks, /settings.
 """
 import io
 import struct
@@ -1071,6 +1071,44 @@ def preview(item_id, bpm=120.0, session=None):
     return _wav16(y, rate)
 
 
+PEAKS_MAX_S = 1200            # a waveform is drawn for a file up to twenty minutes long
+PEAKS_WIDTH = (16, 4096)
+
+
+def peaks(path, width=600):
+    """The outline of one audio file (the Simpler / Sampler panel draws it): {name, path, seconds, rate, channels,
+    peaks: [[low, high], ...]} with `width` pairs, each the lowest and highest sample (both channels folded together) in
+    its share of the file. Only reads: the path must be an absolute path to an existing audio file."""
+    import soundfile as sf
+    raw = str(path or "")
+    if not raw or "\x00" in raw or len(raw) > 4096:
+        raise ValueError("no file given")
+    f = Path(raw).expanduser()
+    if not f.is_absolute() or not f.is_file() or f.suffix.lower() not in AUDIO:
+        raise ValueError("that is not an audio file")
+    try:
+        width = int(width)
+    except (TypeError, ValueError):
+        width = 600
+    width = max(PEAKS_WIDTH[0], min(PEAKS_WIDTH[1], width))
+    try:
+        with sf.SoundFile(str(f)) as sfile:
+            rate, frames, ch = sfile.samplerate, sfile.frames, sfile.channels
+            if not (1000 <= rate <= 768000) or ch > 64 or frames <= 0:
+                raise ValueError("that file cannot be drawn")
+            if frames / rate > PEAKS_MAX_S:
+                raise ValueError("that file is too long to draw")
+            out = []
+            for i in range(width):
+                a, b = frames * i // width, max(frames * (i + 1) // width, frames * i // width + 1)
+                sfile.seek(a)
+                y = sfile.read(min(b, frames) - a, dtype="float32", always_2d=True)
+                out.append([round(float(y.min()), 4), round(float(y.max()), 4)] if y.size else [0.0, 0.0])
+    except (RuntimeError, OSError) as e:
+        raise ValueError("that file cannot be read here (%s)" % (str(e).split("\n")[0][:80] or "unknown format"))
+    return dict(name=f.name, path=str(f), seconds=round(frames / rate, 3), rate=rate, channels=ch, peaks=out)
+
+
 def _out_folder():
     from hypnomix.app import daw as DW
     root = DW.upload_dir()                                    # the same waiting room as dropped files: tidied after a day
@@ -1220,6 +1258,8 @@ def handle_post(path, body, session=None):
             return 200, preview(str(body.get("id") or ""), body.get("bpm", 120), session), "audio/wav"
         if path == "/api/daw/sounds/place":
             return 200, place(str(body.get("id") or ""), body.get("bpm", 120), body.get("bars"), session, body.get("rate"))
+        if path == "/api/daw/sounds/peaks":
+            return 200, peaks(body.get("path"), body.get("width", 600))
         if path == "/api/daw/sounds/kit":
             return 200, kit_file(body.get("id") or None)
         if path == "/api/daw/sounds/settings":

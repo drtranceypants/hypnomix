@@ -1019,6 +1019,12 @@
     { pluginId: 'vst3:eq-1', uniqueId: 'vst3-eq-1', name: 'Linear Phase EQ', format: 'VST3', type: 'VST3', category: 'EQ', maker: 'FreeFX', isEffect: true, isInstrument: false, status: 'ok' },
     { pluginId: 'vst3:del-1', uniqueId: 'vst3-del-1', name: 'BBD Delay', format: 'VST3', type: 'VST3', category: 'Delay', maker: 'FreeFX', isEffect: true, isInstrument: false, status: 'ok' },
     { pluginId: 'vst3:inst-1', uniqueId: 'vst3-inst-1', name: 'Poly Synth', format: 'VST3', type: 'VST3', category: 'Instrument', maker: 'FreeFX', isEffect: false, isInstrument: true, status: 'ok' },
+    { pluginId: 'lv2:urn:hypnomix:simpler', uniqueId: 'urn:hypnomix:simpler', name: 'HypnoMix Simpler', format: 'LV2', type: 'LV2', category: 'Instrument', maker: 'HypnoMix', isEffect: false, isInstrument: true, status: 'ok',
+      params: [P('Mode', 0, 0, 2, '', { menu: true, points: [{ value: 0, label: 'Classic' }, { value: 1, label: 'One-Shot' }, { value: 2, label: 'Slice' }] }), P('Start', 0, 0, 1), P('End', 1, 0, 1), P('Loop', 0, 0, 1, '', { toggle: true }),
+        P('Attack', 0.002, 0, 10, 's'), P('Decay', 0.2, 0, 10, 's'), P('Sustain', 1, 0, 1), P('Release', 0.05, 0, 10, 's'), P('Slice Count', 8, 2, 64, '', { step: 1 }), P('Slice Base Note', 36, 0, 127, '', { step: 1 }), P('Gain', 0, -60, 24, 'dB')] },
+    { pluginId: 'lv2:urn:hypnomix:sampler', uniqueId: 'urn:hypnomix:sampler', name: 'HypnoMix Sampler', format: 'LV2', type: 'LV2', category: 'Instrument', maker: 'HypnoMix', isEffect: false, isInstrument: true, status: 'ok',
+      params: [P('Start', 0, 0, 1), P('End', 1, 0, 1), P('Loop', 0, 0, 1, '', { toggle: true }), P('Attack', 0.002, 0, 10, 's'), P('Release', 0.05, 0, 10, 's'), P('Gain', 0, -60, 24, 'dB'),
+        P('MPE Bend Range', 48, 1, 96, 'st', { step: 1 }), P('MPE Pressure Curve', 0, -1, 1), P('MPE Deadzone', 0, 0, 0.25)] },
     { pluginId: 'vst3:blk-1', uniqueId: 'vst3-blk-1', name: 'Unstable Limiter', format: 'VST3', type: 'VST3', category: 'Dynamics', maker: 'OldWare', isEffect: true, isInstrument: false, status: 'blocklisted', reason: 'Blocklisted: validation failed' },
     { pluginId: 'lv2:comp-1', uniqueId: 'lv2-comp-1', name: 'LSP Compressor Stereo', format: 'LV2', type: 'LV2', category: 'Dynamics', maker: 'LSP', isEffect: true, isInstrument: false, status: 'ok' },
     { pluginId: 'lv2:eq-1', uniqueId: 'lv2-eq-1', name: 'x42 Dynamic EQ', format: 'LV2', type: 'LV2', category: 'EQ', maker: 'x42', isEffect: true, isInstrument: false, status: 'ok' },
@@ -1080,7 +1086,7 @@
         if (p && (p.status === 'failed' || p.status === 'blocklisted')) return Promise.reject(new Error(p.reason || 'Plug-in cannot be loaded'));
         const nm = p ? p.name : (args.name || args.pluginId || 'Plug-in');
         const kind = /EQ/i.test(nm) ? 'eq' : /Comp/i.test(nm) ? 'comp' : /Reverb/i.test(nm) ? 'reverb' : /Delay/i.test(nm) ? 'delay' : 'hx';
-        const d = { id: 'd' + Date.now(), name: nm, kind, on: args.enabled !== false, params: [{ n: 'Amount', v: 50, min: 0, max: 100, unit: '%' }, { n: 'Mix', v: 100, min: 0, max: 100, unit: '%' }] };
+        const d = { id: 'd' + Date.now(), name: nm, kind, on: args.enabled !== false, params: p && p.params ? p.params.map((q) => Object.assign({}, q)) : [{ n: 'Amount', v: 50, min: 0, max: 100, unit: '%' }, { n: 'Mix', v: 100, min: 0, max: 100, unit: '%' }] };
         if (typeof args.position === 'number' && args.position >= 0 && args.position <= t.devices.length) t.devices.splice(args.position, 0, d);
         else t.devices.push(d);
         return Promise.resolve({ ok: true, pluginIndex: t.devices.indexOf(d), name: d.name });

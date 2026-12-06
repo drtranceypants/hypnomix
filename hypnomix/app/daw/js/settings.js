@@ -588,6 +588,20 @@
     }
   }
 
+  /* Settings -> Record's File Type, Bit Depth and Create Fades reach the engine (session_set_record_format, engine 0.5.0):
+     the app sends them when they change and on every load; the engine's answer can adjust them (FLAC has no 32-bit float) */
+  function recFormatApplied() {
+    return !!(HX.mcp && HX.mcp.connected && Array.isArray(HX.mcp.tools) && HX.mcp.tools.includes('session_set_record_format'));
+  }
+  function recordFormatPatch(key, value) {
+    return Promise.resolve(patchField('record_warp_launch', key, value)).then((res) => {
+      const rf = res && res.record_format;
+      if (rf && rf.note) toast(rf.note, 4200);
+      if (HX.emit) HX.emit('recordFormat', rf || null);
+      return res;
+    });
+  }
+
   function patchField(section, key, value, opts) {
     if (!state.settings[section]) state.settings[section] = {};
     state.settings[section][key] = value;
@@ -1989,24 +2003,28 @@
         makeRow({
           tabLabel: 'Record & Launch', sectionTitle: 'Record',
           title: 'File Type',
-          desc: 'Saved only: the engine does not apply it yet. Takes use the session\u2019s own format (32-bit float WAV in a new session)',
+          desc: recFormatApplied()
+            ? 'The file new takes are recorded in. FLAC has no 32-bit float: FLAC takes at 32-bit are 24-bit'
+            : 'Saved only: this engine does not apply it (HypnoMix Studio engine 0.5.0 does). Takes use the session\u2019s own format (32-bit float WAV in a new session)',
           keywords: 'record file type wav aiff flac',
           control: makeSeg(
             [{ value: 'wav', label: 'WAV' }, { value: 'aiff', label: 'AIFF' }, { value: 'flac', label: 'FLAC' }],
             r.file_type,
-            (v) => { patchField('record_warp_launch', 'file_type', v); renderBody(); },
+            (v) => { recordFormatPatch('file_type', v); renderBody(); },
             'Recording File Type'
           ),
         }),
         makeRow({
           tabLabel: 'Record & Launch', sectionTitle: 'Record',
           title: 'Bit Depth',
-          desc: 'Saved only: the engine does not apply it yet, so takes are 32-bit float in a new session',
+          desc: recFormatApplied()
+            ? 'The bit depth new takes are recorded at (32-bit float keeps the most headroom)'
+            : 'Saved only: this engine does not apply it (HypnoMix Studio engine 0.5.0 does), so takes are 32-bit float in a new session',
           keywords: 'bit depth 16 24 32 float',
           control: makeSeg(
             [{ value: 16, label: '16-bit' }, { value: 24, label: '24-bit' }, { value: 32, label: '32-bit float' }],
             r.bit_depth,
-            (v) => { patchField('record_warp_launch', 'bit_depth', Number(v)); renderBody(); },
+            (v) => { recordFormatPatch('bit_depth', Number(v)); renderBody(); },
             'Bit Depth'
           ),
         }),
@@ -2100,10 +2118,12 @@
         makeRow({
           tabLabel: 'Record & Launch', sectionTitle: 'Warp / Fades',
           title: 'Create Fades on Clip Edges',
-          desc: 'Saved only: the engine does not apply it yet and always puts short de-click fades on recorded clips',
+          desc: recFormatApplied()
+            ? 'Recorded clips get short de-click fades at their edges (off: the take keeps its edges as recorded)'
+            : 'Saved only: this engine does not apply it (HypnoMix Studio engine 0.5.0 does) and always puts short de-click fades on recorded clips',
           keywords: 'create fades clip edges declick',
           control: makeSwitch('stCreateFades', r.create_fades, 'Create Fades on Clip Edges', (v) => {
-            patchField('record_warp_launch', 'create_fades', v);
+            recordFormatPatch('create_fades', v);
           }),
         }),
       ],

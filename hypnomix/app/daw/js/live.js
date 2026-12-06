@@ -1051,7 +1051,7 @@
       const name = (p) => p.name;
       const fx = all.filter((p) => p.isEffect && !p.isInstrument && !isHx(p)).map(name).sort();
       const inst = all.filter((p) => p.isInstrument).map(name).sort();
-      const hx = all.filter(isHx).map(name).sort();
+      const hx = all.filter((p) => isHx(p) && !p.isInstrument).map(name).sort();   // HypnoMix's instruments (Simpler, Sampler) are listed under Instruments
       B.items.afx = mergeBuiltin(mockItems.afx, fx);
       if (HX.midiFx && Array.isArray(HX.midiFx.CATALOG)) {
         B.items.mfx = HX.midiFx.CATALOG.map((d) => ({ name: d.name, midiFxType: d.type, cat: 'MIDI FX', type: 'Built-in', sub: 'MIDI FX' }));

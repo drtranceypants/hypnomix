@@ -75,7 +75,7 @@ var c = CLIPS.r1 = { id: 'r1', name: 'Lead', kind: 'audio', real: false };
 var v0 = view(HX.warpctl.rows({ id: 't1' }, c));
 v0.el.ev.click();
 var v1 = view([].concat(HX.warpctl.rows({ id: 't1' }, c)));
-v1.sel.value = 'crisp'; v1.sel.ev.change();
+v1.sel.value = 'Beats'; v1.sel.ev.change();
 var midi = HX.warpctl.rows({ id: 't1' }, { id: 'm', kind: 'midi' });
 print(JSON.stringify({ v0: clean(v0), v1: clean(v1), commits: HX.commits, mode: c.warpMode, midi: midi.length }));
 """)
@@ -84,12 +84,12 @@ print(JSON.stringify({ v0: clean(v0), v1: clean(v1), commits: HX.commits, mode: 
         self.assertEqual((v0["tag"], v0["type"]), ("button", "button"))       # a real button: Tab and Space reach it
         self.assertEqual((v0["pressed"], v0["text"], v0["followOff"], v0["modeOff"]), ("false", "Off", False, True))
         self.assertEqual(v0["state"], "not warped")
-        self.assertEqual(v0["modes"], ["smooth", "mixed", "crisp"])
+        self.assertEqual(v0["modes"], ["Beats", "Tones", "Texture", "Re-Pitch", "Complex", "Complex Pro"])
         self.assertEqual((v1["pressed"], v1["text"], v1["on"], v1["modeOff"]), ("true", "On", True, False))
         self.assertEqual(v1["state"], "follows the tempo")
         self.assertEqual(r["commits"], [
             {"label": "Follow tempo: Lead", "ops": [{"param": "regionFollow", "key": "r1", "before": False, "after": True}]},
-            {"label": "Warp mode crisp: Lead", "ops": [{"param": "regionWarpMode", "key": "r1", "before": "smooth", "after": "crisp"}]}])
+            {"label": "Warp mode Beats: Lead", "ops": [{"param": "regionWarpMode", "key": "r1", "before": "smooth", "after": "crisp"}]}])
         self.assertEqual(r["mode"], "crisp")
         self.assertEqual(r["midi"], 0)
 
@@ -142,6 +142,33 @@ HX.warpctl.read(c).then(function () { print(JSON.stringify({ called: HX.called, 
         self.assertEqual(r["called"], ["region_get_warp", {"region_id": "r4"}])
         self.assertEqual((r["c"]["warpEngine"], r["c"]["warpMode"], r["c"]["followTempo"]), ("live", "mixed", True))
         self.assertEqual(r["state"], "follows the tempo · clip 96 BPM")
+
+
+class LiveNames(unittest.TestCase):
+    def test_live_names_map_to_engine_modes_and_same_mode_is_only_a_label(self):
+        r = run_js(self, r"""
+var c = CLIPS.r5 = { id: 'r5', name: 'Pad', kind: 'audio', real: false, warped: true, warpEngine: 'live', warpMode: 'smooth' };
+var W = HX.warpctl, map = {}, raw = [];
+HX.commit = (function (inner) { return function (label, ops) { raw.push(ops[0]); return inner(label, ops); }; })(HX.commit);
+W.LIVE.forEach(function (m) { map[m[0]] = W.engineMode(m[0]); });
+var shown0 = W.liveName(c);
+W.setMode({ id: 't1' }, c, 'Texture');          // smooth -> smooth: the name only
+var n1 = HX.commits.length, shown1 = W.liveName(c);
+W.setMode({ id: 't1' }, c, 'Re-Pitch');
+var rp = HX.commits[HX.commits.length - 1];
+H = HX.opHandlers.regionWarpMode;
+H.apply(raw[raw.length - 1], 'smooth');                    // undo puts the name back too
+var undone = W.liveName(c);
+print(JSON.stringify({ map: map, shown0: shown0, n1: n1, shown1: shown1, rp: rp, undone: undone, bad: W.setMode({ id: 't1' }, c, 'Warble') === undefined }));
+""")
+        self.assertEqual(r["map"], {"Beats": "crisp", "Tones": "mixed", "Texture": "smooth", "Re-Pitch": "repitch",
+                                    "Complex": "smooth", "Complex Pro": "smooth"})
+        self.assertEqual(r["shown0"], "Complex Pro")
+        self.assertEqual((r["n1"], r["shown1"]), (0, "Texture"))
+        self.assertEqual(r["rp"]["label"], "Warp mode Re-Pitch: Pad")
+        self.assertEqual(r["rp"]["ops"][0]["after"], "repitch")
+        self.assertEqual(r["undone"], "Texture")
+        self.assertTrue(r["bad"])
 
 
 class Wiring(unittest.TestCase):

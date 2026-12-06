@@ -1563,6 +1563,9 @@
     let ix = here ? here.index : null;
     let fresh = false;
     let existingDesc = null;
+    /* the plug-in goes on the bus (or is replaced) only once DJ Mode is used: DJ: ON, or an explicit add.
+       Opening a session or the DJ view only links to one that is already there, so nothing is edited on load */
+    const mayAdd = !!state.djEnabled || !!(opts && opts.add);
 
     /* Check if an already-mounted HypnoMix Entrancer has a stale Lua uniqueId and hot-upgrade it */
     if (ix != null && mcpHas('plugin_get_description')) {
@@ -1574,7 +1577,7 @@
         return false;
       }
       const existingUid = (here && here.uniqueId) || (existingDesc && existingDesc.plugin && existingDesc.plugin.uniqueId) || null;
-      if (existingUid && p.uniqueId && existingUid !== p.uniqueId && !(HX.editBlocked && HX.editBlocked()) && mcpHas('plugin_remove')) {
+      if (mayAdd && existingUid && p.uniqueId && existingUid !== p.uniqueId && !(HX.editBlocked && HX.editBlocked()) && mcpHas('plugin_remove')) {
         const savedParams = ((existingDesc && existingDesc.parameters) || []).filter((q) => q && q.isInput !== false && q.isOutput !== true);
         const byIx = new Map(savedParams.map((q) => [q.index, q.currentValue]));
         ENGINE_MAP.forEach(([key, pi, , from]) => {
@@ -1604,6 +1607,10 @@
       }
     }
 
+    if (ix == null && !mayAdd) {
+      unlink('DJ Mode adds ' + ENTRANCER_NAME + ' to ' + t.name + ' when you turn it on (DJ: ON)');
+      return false;
+    }
     if (ix == null) {
       if (HX.editBlocked && HX.editBlocked()) { unlink(HX.editBlocked()); return false; }
       let a;
@@ -1626,7 +1633,9 @@
 
     link.trackId = t.id; link.pluginIndex = ix; link.paramCount = fresh ? 36 : null; link.sent = {}; link.reason = '';
     state.connected = true;
-    if (!state.djEnabled && mcpHas('plugin_set_enabled')) {
+    /* already off (a saved session): switching it off again would count as an edit and mark a just-opened session unsaved */
+    const alreadyOff = !fresh && here && (here.active === false || here.enabled === false);
+    if (!state.djEnabled && !alreadyOff && mcpHas('plugin_set_enabled')) {
       try { await HX.mcp.call('plugin_set_enabled', { id: t.id, pluginIndex: ix, enabled: false }); } catch (_) {}
     }
     if (!fresh && existingDesc) {
@@ -5790,16 +5799,14 @@
       applyClampedPeekHeight();
       if (state.peek === 'arrange') focusMasterInArrangePeek();
     });
-    /* Pre-mount HypnoMix Entrancer quietly on session load when stopped so clicking DJ tab mid-song is instant and clickless */
+    /* a session load never adds HypnoMix Entrancer (owner's choice): it goes on the bus when DJ Mode is used
+       (DJ: ON); outside the DJ view nothing is linked, inside it only an Entrancer already on the bus is */
     HX.on('session', () => {
       syncSessionCueStripVisibility();
       const t = busTrack(state.bus);
       if (state.connected && t && t.id === link.trackId) return;
       if (!inDj()) {
         if (state.connected) unlink('');
-        if (!(HX.T && HX.T.playing) && state.bus === 'master' && t && mcpOn()) {
-          syncEngine(true, { quiet: true }).then(() => pushState(true)).catch(() => {});
-        }
         return;
       }
       syncEngine(true).then(() => { render(); pushState(true); });
