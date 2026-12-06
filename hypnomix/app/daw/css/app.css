@@ -4019,7 +4019,8 @@ body:has(#hxMappingPanel:not([hidden])) .toast { top: calc(var(--app-h, 28px) + 
   .topbar .views.seg button { flex: 1 1 auto; min-width: 0; padding: 0 4px; font-size: 11px; height: 26px; }
   .topbar .transport, .topbar .top-right { margin-left: 0; margin-right: 0; max-width: 100%; flex-wrap: wrap; }
   .topbar .transport { padding-top: 4px; gap: 4px; justify-content: flex-start; }
-  .topbar .tr-island-lcd, .topbar .transport > .sep { display: none; }
+  .topbar .tr-island-lcd .field.pos, .topbar .transport > .sep { display: none; }
+  .topbar .tr-island-lcd { padding: 0; border: 0; background: transparent; box-shadow: none; }
   .app.as-bottom-dock {      /* the wide-window dock layout puts the (empty on a phone) Library column beside the view and squeezes the view to nothing: one column again */
     grid-template-columns: minmax(0, 1fr) !important;
     grid-template-rows: var(--app-h) max-content minmax(0, 1fr) var(--bottom-h) minmax(30px, auto);
