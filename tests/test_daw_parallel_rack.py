@@ -170,6 +170,102 @@ print(JSON.stringify({ supported: HX.racks.isSupported(t), calls: calls }));
         names = [c[0] for c in out["calls"]]
         self.assertEqual(names, ["track_set_mute", "track_set_solo", "track_set_send_level_db", "track_set_pan"])
 
+    def test_engine_050_rack_tools_hydrate_create_set_and_delete(self):
+        out = run_rack_js(self, r"""
+var calls = [];
+var tools = ['rack_create', 'rack_list', 'rack_set', 'rack_delete'];
+HX.mcp = {
+  connected: true,
+  has: function (n) { return tools.indexOf(n) >= 0; },
+  call: function (n, args) {
+    calls.push([n, args]);
+    if (n === 'rack_list') {
+      return Promise.resolve({
+        racks: [
+          { rack_id: 'rk_1', track_id: '42', name: 'Dry', enabled: true, plugin_indices: [0] },
+          { rack_id: 'rk_2', track_id: '42', name: 'Wet Crush', enabled: false, plugin_indices: [1] }
+        ]
+      });
+    }
+    if (n === 'rack_create') {
+      return Promise.resolve({ rack_id: 'rk_3' });
+    }
+    return Promise.resolve({ ok: true });
+  }
+};
+var t = { id: '42', name: 'Vox', real: true, devices: [{ real: true, index: 0 }, { real: true, index: 1 }] };
+HX.racks.hydrateTrack(t).then(function () {
+  var hydrated = t.rack.chains.map(function (c) { return [c.id, c.name, c.mute]; });
+  var added = HX.racks.addChain(t, 'Air', { pluginIndices: [1] });
+  return added._creatingPromise.then(function () {
+    var addedRackId = added.rackId;
+    HX.racks.setMute(t, 'rk_1', true);
+    HX.racks.setSolo(t, 'rk_2', true);
+    HX.racks.setGainDb(t, added.id, -60);
+    HX.racks.setPan(t, added.id, 0.5);
+    HX.racks.removeChain(t, added.id);
+    return Promise.resolve();
+  }).then(function () {
+    print(JSON.stringify({
+      supported: HX.racks.isSupported(t),
+      hasEngine: HX.racks.hasEngineRackTools(),
+      hasLegacy: HX.racks.hasLegacyRackTools(),
+      hydrated: hydrated,
+      calls: calls
+    }));
+  });
+});
+""")
+        self.assertTrue(out["supported"])
+        self.assertTrue(out["hasEngine"])
+        self.assertFalse(out["hasLegacy"])
+        self.assertEqual(out["hydrated"], [["rk_1", "Dry", False], ["rk_2", "Wet Crush", True]])
+        names = [c[0] for c in out["calls"]]
+        self.assertEqual(names[0], "rack_list")
+        self.assertIn("rack_create", names)
+        self.assertIn("rack_set", names)
+        self.assertIn("rack_delete", names)
+        create_call = next(c[1] for c in out["calls"] if c[0] == "rack_create")
+        self.assertEqual(create_call, {"track_id": "42", "name": "Air", "plugin_indices": [1]})
+        delete_call = next(c[1] for c in out["calls"] if c[0] == "rack_delete")
+        self.assertEqual(delete_call, {"rack_id": "rk_3", "keep_plugins": True, "confirm": True})
+        set_calls = [c[1] for c in out["calls"] if c[0] == "rack_set"]
+        self.assertTrue(all(set(sc.keys()) == {"rack_id", "enabled"} for sc in set_calls), set_calls)
+
+    def test_rack_create_failure_rolls_back_local_chain(self):
+        out = run_rack_js(self, r"""
+var toasts = [];
+var renders = 0;
+HX.toast = function (m) { toasts.push(m); };
+HX.renderDevices = function () { renders++; };
+HX.mcp = {
+  connected: true,
+  has: function (n) { return n === 'rack_create' || n === 'rack_list'; },
+  call: function (n) {
+    if (n === 'rack_create') return Promise.reject(new Error('Need at least one plugin'));
+    return Promise.resolve({ racks: [] });
+  }
+};
+var t = { id: '42', name: 'Vox', real: true, devices: [] };
+HX.racks.ensure(t);
+var beforeLen = t.rack.chains.length;
+var added = HX.racks.addChain(t, 'Fail');
+added._creatingPromise.then(function () {
+  print(JSON.stringify({
+    beforeLen: beforeLen,
+    afterLen: t.rack.chains.length,
+    names: t.rack.chains.map(function (c) { return c.name; }),
+    toasts: toasts,
+    renders: renders
+  }));
+});
+""")
+        self.assertEqual(out["beforeLen"], 2)
+        self.assertEqual(out["afterLen"], 2)
+        self.assertEqual(out["names"], ["Dry", "Wet"])
+        self.assertTrue(any("Need at least one plugin" in t for t in out["toasts"]))
+        self.assertGreaterEqual(out["renders"], 2)
+
 
 if __name__ == "__main__":
     unittest.main()
