@@ -1672,12 +1672,13 @@ from hypnomix.app import picker as PICKER
 from hypnomix.app.picker import PickUnavailable
 
 
-PICK_KINDS = ("set", "song", "audio", "folder")
+PICK_KINDS = ("set", "song", "audio", "midi", "folder")
 _PICK_SPECS = {
     "set": ("Choose a Live set", [("Live set", ("als",))]),
     "song": ("Choose a Live set, REAPER project or HypnoMix Studio session",
              [("Live set, REAPER project or HypnoMix Studio session", ("als", "rpp", "ardour"))]),
     "audio": ("Choose an audio file", [("Audio", ("wav", "aif", "aiff", "flac", "mp3", "m4a"))]),
+    "midi": ("Choose a .mid file", [("MIDI", ("mid", "midi"))]),
 }
 
 

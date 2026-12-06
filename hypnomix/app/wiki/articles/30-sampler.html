@@ -11,6 +11,7 @@ teaser: Give it a short clip of your own audio and a MIDI part. It finds the cli
 <span class="p">$</span> hypnomix sampler NOTE.wav --midi take-1.mid --sheet sheet.json    # what it would play
 <span class="p">$</span> hypnomix sampler NOTE.wav --midi take-1.mid --sheet sheet.json --out takes
 <span class="p">$</span> hypnomix sampler HIT.wav --clip-kind hit --midi drums.mid --only-pitch 36 --out takes   # a kick part, the hit as it is</pre></div>
+    <p>In the app it has a <b>Sampler</b> card on the Workshop tab (Create): choose the recording to make the instrument from (the song's own, a part you kept as a sketch, or an audio file) and the part to play on it (one of your kept Drums, Bass, Pad and other parts, or a .mid file). The app chooses the files itself and writes the takes into its own folder; until a part is chosen the card says so and has no Make button.</p>
     <p class="lead">What it does with the clip, in order, and what it tells you about each step before it writes anything.</p>
     <ul>
       <li><b>Finds the pitch.</b> It tracks the clip's pitch with HypnoMix's own tracker and then refines it on the audio itself. A clip with one steady pitch is "pitched"; a chord, noise or a drum hit is not, and plays from middle C unless you say what note it is with <code>--root</code> (a note name such as A3 or a MIDI number). Every note is then made at its exact pitch (A = 440 Hz, moved by <code>--tuning-cents</code> if your song sits off it), so a clip that was a little flat plays in tune.</li>

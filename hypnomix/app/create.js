@@ -3,7 +3,7 @@
 // No inline handlers anywhere: every control carries data-cr="action:argument" (or data-cr-in="field") and the listeners are
 // delegated below. Every piece of text from the server goes through esc().
 const CR = {st: null, slug: LS.get('hx.create.song', ''), card: '', mode: '', par: {}, vals: {}, preset: {}, seed: 1, ntakes: 4,
-  src: {kind: 'song', take: '', path: ''}, sel: '', now: null, editBar: 0, barText: '', aside: {}, open: {}, audio: null, timer: 0,
+  src: {kind: 'song', take: '', path: ''}, part: {kind: 'part', take: '', path: ''}, sel: '', now: null, editBar: 0, barText: '', aside: {}, open: {}, audio: null, timer: 0,
   landTo: 'files', recipe: '', sets: {}, running: false, other: false, since: 0, refocus: false, lost: false, focus: null, watch: false, draft: false, hearBars: '', lockBars: {}, tab: '',
   form: {name: '', tempo: '100', meter: '4/4', key: 'A minor', chords: 'Am F C G', form: 'intro 4, verse 8, chorus 8'},
   read: {source: '', mix: '', name: '', bpm: '', key: '', meter: ''}, fix: {kb: '', kt: '', sb: '', sn: ''}, again: {bpm: '', key: '', meter: ''}};
@@ -341,6 +341,20 @@ function crSourceHTML(song, mode, need) {
     ${CR.src.kind === 'file' ? `<div class="f"><label for="cr-srcp">File</label><input id="cr-srcp" data-cr-in="srcpath" placeholder="the path of an audio file" value="${esc(CR.src.path)}"><button data-cr="pick:audio:srcpath">Choose…</button></div>` : ''}`;
 }
 
+// The part a Sampler plays: one of the song's kept parts that has notes, or a .mid file. '' when it is chosen, else the reason Make waits.
+function crPartHTML(song, mode) {
+  if (!mode.part) return {html: '', why: ''};
+  const kept = song.kept.filter(id => song.takes[id].mid && !song.takes[id].each);
+  const opts = kept.map(id => ['part:' + id, (song.takes[id].label || song.takes[id].title) + ' (a kept part)']);
+  opts.push(['file', 'A .mid file…']);
+  const key = CR.part.kind === 'part' ? 'part:' + CR.part.take : 'file';
+  const cur = opts.find(o => o[0] === key) ? key : opts[0][0];
+  if (cur !== key) { const [k, t] = cur.split(':'); CR.part = {kind: k, take: t || '', path: CR.part.path}; }
+  const why = CR.part.kind === 'file' ? (CR.part.path.trim() ? '' : 'Keep a Drums, Bass, Pad... part first, or choose a .mid file to play on the sound.') : '';
+  return {why, html: `<div class="f"><label for="cr-part">Play the part</label><select id="cr-part" data-cr-in="partsel">${opts.map(o => `<option value="${esc(o[0])}" ${o[0] === cur ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select></div>
+    ${CR.part.kind === 'file' ? `<div class="f"><label for="cr-partp">File</label><input id="cr-partp" data-cr-in="partpath" placeholder="the path of a .mid file" value="${esc(CR.part.path)}"><button data-cr="pick:midi:partpath">Choose…</button></div>` : ''}`};
+}
+
 function crRecipe(song, sh, mode, pp) {
   const rs = pp.recipes || [];
   if (!rs.length) return '<p class="note">This build has no recipes.</p>';
@@ -400,10 +414,10 @@ function crAdd(song, sh) {
       const presets = pp.presets.length ? `<div class="note" style="margin-top:10px">Starting points <span class="note">(anything you set yourself wins)</span></div><div class="chips">${pp.presets.map(x =>
         `<button class="${CR.preset[mode.cmd] === x.name ? 'on' : ''}" data-cr="preset:${esc(x.name)}" title="${esc(x.desc)}">${esc(x.name.replace(/-/g, ' '))}</button>`).join('')}</div>` : '';
       const help = (pp.help || '').split('\n\n').map(h => `<p class="note" style="margin:4px 0">${esc(h)}</p>`).join('');
-      const src = crSourceHTML(song, mode);
-      body = `${help}${src}${presets}<div style="margin-top:8px">${main.map(p => crParamRow(mode.cmd, p)).join('')}</div>
+      const src = crSourceHTML(song, mode), pt = crPartHTML(song, mode);
+      body = `${help}${src}${pt.html}${presets}<div style="margin-top:8px">${main.map(p => crParamRow(mode.cmd, p)).join('')}</div>
         ${more.length ? `<details><summary>More controls (${more.length})</summary>${more.map(p => crParamRow(mode.cmd, p)).join('')}</details>` : ''}
-        ${crNoSource(src) ? '' : crMakeRow(sh)}`;
+        ${crNoSource(src) ? '' : pt.why ? `<p class="note">${esc(pt.why)}</p>` : crMakeRow(sh)}`;
     }
     panel = `<div class="card" style="margin-top:12px"><h3 style="margin:0 0 4px">${esc(card.title)}</h3>${tabs}${body}</div>`;
   }
@@ -547,6 +561,7 @@ async function crMake() {
   const rr = mode.special === 'recipe' ? (((CR.par[mode.cmd] || {}).recipes || []).find(x => x.name === CR.recipe) || {input: {kind: 'any'}}) : null;
   const hasSrc = rr ? rr.input.kind !== 'none' : !!mode.src;
   if (hasSrc) body.source = CR.src.kind === 'part' ? {kind: 'part', take: CR.src.take} : CR.src.kind === 'file' ? {kind: 'file', path: CR.src.path} : CR.src.kind === 'none' ? {kind: 'none'} : {kind: 'song'};
+  if (mode.part) body.part = CR.part.kind === 'file' ? {kind: 'file', path: CR.part.path} : {kind: 'part', take: CR.part.take};
   CR.lost = false;
   await post('/api/create/make', body);
   CR.watch = true; CR.seed = CR.seed + 1; await render();
@@ -569,7 +584,7 @@ async function crAct(b) {
     }
     if (act === 'pick') {
       const [kind, field] = arg.split(':'); const r = await post('/api/pick', {kind});
-      if (r.path) { if (field === 'srcpath') CR.src.path = r.path; else CR.read[field] = r.path; return render(); }
+      if (r.path) { if (field === 'srcpath') CR.src.path = r.path; else if (field === 'partpath') CR.part.path = r.path; else CR.read[field] = r.path; return render(); }
       return;
     }
     if (act === 'use') { const x = ((S.state && S.state.scans) || []).filter(s => s.source)[+arg]; if (x) { CR.read.source = x.source; CR.read.name = ''; render(); } return; }
@@ -639,6 +654,7 @@ document.addEventListener('input', e => {
   else if (f === 'barText') CR.barText = t.value;
   else if (f.startsWith('landto:')) { CR.landTo = f.slice(7); CR.focus = crWhere(t); render(); }
   else if (f === 'srcpath') CR.src.path = t.value;
+  else if (f === 'partpath') CR.part.path = t.value;
   else if (f === 'ntakes') { CR.ntakes = Math.max(1, Math.min(8, parseInt(t.value, 10) || 1)); const mk = document.querySelector('[data-cr="make:"]'); if (mk) mk.textContent = crMakeLabel(); }
   else if (f === 'seed') CR.seed = Math.max(1, parseInt(t.value, 10) || 1);
   else if (f === 'hearBars') CR.hearBars = t.value.trim();
@@ -666,6 +682,10 @@ document.addEventListener('change', e => {
   const t = e.target;
   if (t.dataset && t.dataset.crIn === 'srcsel') {
     const [k, take] = t.value.split(':'); CR.src = {kind: k, take: take || '', path: CR.src.path}; CR.focus = crWhere(t); render();
+  }
+  if (t.dataset && t.dataset.crIn === 'partpath') { CR.part.path = t.value; CR.focus = crWhere(t); render(); }
+  if (t.dataset && t.dataset.crIn === 'partsel') {
+    const [k, take] = t.value.split(':'); CR.part = {kind: k, take: take || '', path: CR.part.path}; CR.focus = crWhere(t); render();
   }
 });
 
