@@ -873,7 +873,7 @@
     });
     items.push({ sep: true });
     items.push({ label: 'Show Automated Parameters Only', run: () => A.showAutomatedOnly(t.id) });
-    items.push({ label: 'Add Sub-Lane (+)', run: () => A.addSubLane(t.id) });
+    if (!t.isMaster) items.push({ label: 'Add Sub-Lane (+)', run: () => A.addSubLane(t.id) });
     HX.openContextMenu(x, y, items, 'Choose automation parameter for ' + t.name);
   };
 
@@ -919,9 +919,10 @@
         'data-info': 'Mode · Off: the control stays where it is · Read: plays the points · Touch: plays them until you move the control while rolling · Latch: like Touch, and keeps writing · Write: records every move while rolling',
         onpointerdown: (e) => e.stopPropagation(), onkeydown: (e) => e.stopPropagation(), onclick: (e) => e.stopPropagation(),
         onchange: (e) => { e.stopPropagation(); Promise.resolve(A.setState(t, r.control, e.target.value)).then((p) => { if (!p) A.refreshHeaders(); }); } },
-        ...MODES.map((m) => h('option', { value: m[0] }, m[1])));
+        ...(t.isMaster ? MODES.slice(0, 2) : MODES).map((m) => h('option', { value: m[0] }, m[1])));
       st.value = MODES.some((m) => m[0] === lane.state) ? lane.state : 'manual';
-      const sh = HX.autoShapes ? h('select.auto-shape', { 'aria-label': 'Insert automation shape on ' + info.name + ' of ' + t.name,
+      const readOnlyMaster = !!(t.isMaster && busRefusal(t.id, r.control));
+      const sh = (!t.isMaster && HX.autoShapes) ? h('select.auto-shape', { 'aria-label': 'Insert automation shape on ' + info.name + ' of ' + t.name,
         'data-info': 'Insert an automation shape (S-Curve, Ramp, Sine, Triangle, Square, Saw, Duck Pump, Random Steps) over the selection or loop in one undo step',
         onpointerdown: (e) => e.stopPropagation(), onkeydown: (e) => e.stopPropagation(), onclick: (e) => e.stopPropagation(),
         onchange: (e) => {
@@ -932,15 +933,16 @@
         } },
         h('option', { value: '' }, 'Shape…'),
         ...(HX.autoShapes.MENU_SHAPES || HX.autoShapes.SHAPES).map((s) => h('option', { value: s }, HX.autoShapes.LABELS[s] || s))) : null;
-      const addSub = h('button.auto-add-sub', { type: 'button', title: 'Add automation sub-lane', 'aria-label': 'Add automation sub-lane for ' + t.name,
+      const addSub = !t.isMaster ? h('button.auto-add-sub', { type: 'button', title: 'Add automation sub-lane', 'aria-label': 'Add automation sub-lane for ' + t.name,
         'data-info': 'Add another automation sub-lane under ' + t.name,
-        onpointerdown: (e) => e.stopPropagation(), onclick: (e) => { e.stopPropagation(); A.addSubLane(t.id); } }, '+');
+        onpointerdown: (e) => e.stopPropagation(), onclick: (e) => { e.stopPropagation(); A.addSubLane(t.id); } }, '+') : null;
       const hide = h('button.auto-hide', { type: 'button', 'aria-label': 'Hide the ' + info.name + ' lane of ' + t.name, 'data-info': 'Hide this lane (the automation stays)',
         onpointerdown: (e) => e.stopPropagation(), onclick: (e) => { e.stopPropagation(); setShown(t, shownOf(t).filter((c) => c !== r.control)); } }, '×');
       const n = lane.points.length;
       const curveTag = style === 'scurve' ? 'S-curves' : style === 'step' ? 'Step' : 'Linear';
       const sub = (sel ? 'point ' + (A.sel.i + 1) + ': ' + fmt(info, sel.v) + ' at ' + sel.t.toFixed(2) + ' s' : n + ' point' + (n === 1 ? '' : 's'))
         + (isLevel(r.control) || style !== 'linear' ? ' · ' + curveTag : '')
+        + (readOnlyMaster ? ' · read-only' : '')
         + (lane.overridden ? ' · overridden' : '')
         + (lane.recorded ? ' · ' + lane.recorded + ' recorded' : '');
       const titleBtn = h('b.auto-param-name', {
@@ -1530,6 +1532,12 @@
     const t = ctx.track, control = ctx.control;
     const info = ensureControl(t, control), lane = laneOf(t, control);
     if (!info || !lane) return [];
+    if (t.isMaster && busRefusal(t.id, control)) {
+      return [
+        { header: t.name + ' · ' + info.name + ' (read-only)' },
+        { label: 'Hide Lane', run: () => setShown(t, shownOf(t).filter((c) => c !== control)) },
+      ];
+    }
     const sec = typeof ctx.sec === 'number' ? ctx.sec : HX.beatsToSec(HX.pos());
     const ptIdx = typeof ctx.pointIdx === 'number' ? ctx.pointIdx : -1;
     const seg = ctx.seg || null;
@@ -1761,6 +1769,8 @@
     const activeRS = A.rangeSel && A.rangeSel.trackId === t.id && A.rangeSel.control === control
       && clickSecRaw >= A.rangeSel.startSec && clickSecRaw <= A.rangeSel.endSec ? A.rangeSel : null;
     if (activeRS) {
+      const whyRs = busRefusal(t.id, control);
+      if (t.isMaster && whyRs) { HX.toast(whyRs, 5200); return; }
       const startY = e.clientY;
       const baseV = lineAt(lane, info, (activeRS.startSec + activeRS.endSec) / 2, control);
       const basePos = toPos(info, baseV != null ? baseV : 0);
@@ -1846,6 +1856,8 @@
       lanesWrap.removeEventListener('pointermove', mv); lanesWrap.removeEventListener('pointerup', up); lanesWrap.removeEventListener('pointercancel', up);
       const d = A.drag; A.drag = null; HX.arrange.dirty = true;
       if (gesture === 'seg-drag' && d && Math.abs(d.delta) > 1e-6) {
+        const whySeg = busRefusal(t.id, control);
+        if (t.isMaster && whySeg) { HX.toast(whySeg, 5200); A.refreshHeaders(); return; }
         A.dragTimeRange(t, control, segUnder.a.t, segUnder.b.t, { delta: d.delta });
         return;
       }
@@ -1853,6 +1865,8 @@
       /* Plain click without drag */
       A.rangeSel = null;
       if (nearCurve && (A.mode || lane.points.length > 0)) {
+        const whyClick = busRefusal(t.id, control);
+        if (t.isMaster && whyClick) { HX.toast(whyClick, 5200); A.refreshHeaders(); return; }
         lastInserted = { at: Date.now(), trackId: t.id, control, sec: startSec };
         A.add(t, control, startSec, { freeRange: true });
       } else {
@@ -1869,6 +1883,8 @@
     const t = hit.row.t, control = hit.row.control;
     const lane = laneOf(t, control);
     const sec = HX.beatsToSec(Math.max(0, hit.beat));
+    const whyDbl = t.isMaster ? busRefusal(t.id, control) : '';
+    if (whyDbl) { HX.toast(whyDbl, 5200); return true; }
     /* Alt + double-click on a segment resets its curve tension to default (0) */
     if (e && e.altKey && lane && lane.points.length >= 2) {
       const an = anchors(control, lane.points);
@@ -2344,9 +2360,445 @@
   }
   wireDom();
 
+  /* ── Master fade-out detection, conflict warning, view & lift helpers ── */
+  const MASTER_SILENCE_DB = -40;
+  const MASTER_GAIN_CONTROLS = ['gain', 'fader', 'volume'];
+  let masterLoadP = {};
+  let masterLoadAttempted = {};
+  let lastMasterWarn = { key: '', at: 0 };
+
+  const getMasterTrack = () => (S && S.session && S.session.master)
+    || (HX.allTracks && HX.allTracks().find((t) => t && t.isMaster))
+    || null;
+  const isSilentVal = (v) => v === null
+    || (typeof v === 'number' && !Number.isNaN(v) && v <= MASTER_SILENCE_DB)
+    || (typeof v === 'string' && /^-?\s*(inf|∞)/i.test(v));
+  const numVal = (v) => (typeof v === 'number' && !Number.isNaN(v) ? v : null);
+  const normPoint = (p) => {
+    if (!p || typeof p !== 'object') return null;
+    const t = typeof p.t === 'number' ? p.t : (typeof p.time === 'number' ? p.time : NaN);
+    const v = p.v !== undefined ? p.v : p.value;
+    if (!Number.isFinite(t)) return null;
+    return { t, v, tension: p.tension, sampled: !!p.sampled };
+  };
+  const secToViewBeat = (sec) => {
+    if (typeof HX.secToBeats === 'function') return HX.secToBeats(sec);
+    const bpm = (S && S.session && S.session.tempo) || 120;
+    return (sec * bpm) / 60;
+  };
+  const beatToBarNum = (beat, sec) => {
+    if (HX.grid && typeof HX.grid.get === 'function') {
+      try {
+        const tm = HX.grid.get();
+        if (tm && typeof tm.secToBeat === 'function' && typeof tm.beatToBar === 'function') {
+          const mb = typeof sec === 'number' ? tm.secToBeat(sec) : (HX.grid.music ? HX.grid.music(beat) : beat);
+          return Math.max(1, Math.floor(tm.beatToBar(Math.max(0, mb) + 1e-3)));
+        }
+      } catch (e) {}
+    }
+    const meter = (S && S.session && S.session.meter) || [4, 4];
+    const barQ = (meter[0] || 4) * (4 / (meter[1] || 4));
+    return Math.max(1, Math.floor((Math.max(0, beat) + 1e-3) / (barQ || 4)) + 1);
+  };
+  const formatFadeDb = (v) => (v == null || v <= -120 ? '-∞' : typeof HX.fmtDb === 'function' ? HX.fmtDb(v, true) : (Math.round(v * 10) / 10).toFixed(1)) + ' dB';
+
+  function hasMasterGainLoaded(master) {
+    const d = master && A.data[master.id];
+    if (!d || !d.lanes) return false;
+    return MASTER_GAIN_CONTROLS.some((c) => !!d.lanes[c]);
+  }
+
+  A.loadTrack = async function (trackId) {
+    const t = HX.track && HX.track(trackId);
+    if (!t) return null;
+    if (!A.data[trackId]) await A.load(trackId);
+    const d = A.data[trackId];
+    if (!d) return null;
+    if (HX.mcp && HX.mcp.connected && available()) {
+      const existing = (d.controls || []).find((c) => MASTER_GAIN_CONTROLS.includes(c.control));
+      const ctl = existing ? existing.control : 'gain';
+      if (!d.lanes[ctl]) {
+        try { await A.loadLane(trackId, ctl); } catch (e) { HX.log && HX.log('err', 'automation_get · ' + e.message); }
+      }
+    }
+    return A.data[trackId] || null;
+  };
+
+  function triggerMasterLazyLoad(master) {
+    if (!master || !master.id || !HX.mcp || !HX.mcp.connected || !available()) return null;
+    if (HX.mcp.tools && !HX.mcp.tools.includes('automation_get')) return null;
+    if (masterLoadP[master.id]) return masterLoadP[master.id];
+    if (masterLoadAttempted[master.id]) return null;
+    masterLoadAttempted[master.id] = true;
+    const p = A.loadTrack(master.id)
+      .catch(() => null)
+      .finally(() => { if (masterLoadP[master.id] === p) delete masterLoadP[master.id]; });
+    masterLoadP[master.id] = p;
+    return p;
+  }
+
+  function busFadeCandidateTracks(targetTrackId) {
+    const master = getMasterTrack();
+    const out = [];
+    if (master && master.id) out.push(master);
+    const all = (HX.allTracks && HX.allTracks()) || [];
+    const targetTrk = targetTrackId && HX.track ? HX.track(targetTrackId) : null;
+    const targetGrp = targetTrk && HX.groups && HX.groups.ofMember ? HX.groups.ofMember(targetTrk) : null;
+    for (const t of all) {
+      if (!t || !t.id || t.isMaster) continue;
+      const isBus = !!(t.isReturn || t.isBus || t.isGroup || t.kind === 'bus' || t.kind === 'group');
+      if (!isBus) continue;
+      if (targetTrackId) {
+        if (t.id === targetTrackId) { out.push(t); continue; }
+        if ((t.isGroup || t.kind === 'group') && targetGrp && targetGrp.busId === t.id) { out.push(t); continue; }
+        continue;
+      }
+      out.push(t);
+    }
+    return out;
+  }
+
+  function findFadeoutOnTrack(trk) {
+    if (!trk || !trk.id) return null;
+    const d = A.data[trk.id];
+    if (!d || !d.lanes) return null;
+    for (const ctl of MASTER_GAIN_CONTROLS) {
+      const lane = d.lanes[ctl];
+      if (!plays(lane) || !Array.isArray(lane.points) || lane.points.length < 2) continue;
+      const pts = lane.points.map(normPoint).filter(Boolean).sort((a, b) => a.t - b.t);
+      if (pts.length < 2) continue;
+      if (!isSilentVal(pts[pts.length - 1].v)) continue;
+      let silentIdx = pts.length - 1;
+      while (silentIdx > 0 && isSilentVal(pts[silentIdx - 1].v)) silentIdx--;
+      if (silentIdx === 0) continue;
+      let hasAudibleBefore = false;
+      for (let k = 0; k < silentIdx; k++) {
+        const kv = numVal(pts[k].v);
+        if (kv != null && kv > MASTER_SILENCE_DB) { hasAudibleBefore = true; break; }
+      }
+      if (!hasAudibleBefore) continue;
+      let fadeStartIdx = silentIdx - 1;
+      while (fadeStartIdx > 0) {
+        const prevV = numVal(pts[fadeStartIdx - 1].v), curV = numVal(pts[fadeStartIdx].v);
+        if (prevV != null && curV != null && prevV > curV + 1e-6) fadeStartIdx--;
+        else break;
+      }
+      let fadeEndIdx = silentIdx;
+      const tailV = numVal(pts[pts.length - 1].v);
+      while (fadeEndIdx + 1 < pts.length) {
+        const cur = pts[fadeEndIdx], nxt = pts[fadeEndIdx + 1];
+        const curN = numVal(cur.v), nxtN = numVal(nxt.v);
+        if (tailV === null) {
+          if (curN != null && nxtN === null && (nxt.sampled || nxt.t - cur.t <= 1.0)) fadeEndIdx++;
+          else break;
+        } else if (curN != null && curN > tailV + 1e-3 && nxtN != null && nxtN < curN - 1e-4 && (nxt.sampled || nxt.t - cur.t <= 1.0)) {
+          fadeEndIdx++;
+        } else {
+          break;
+        }
+      }
+      const fadeSec = pts[fadeEndIdx].t;
+      const fadeStartSec = pts[fadeStartIdx].t;
+      const style = laneCurveStyle(lane, ctl);
+      const prevPt = pts[silentIdx - 1], silPt = pts[silentIdx];
+      let reachSilentSec = silPt.t;
+      if (prevPt.v != null && silPt.v != null && prevPt.v > MASTER_SILENCE_DB && silPt.v <= MASTER_SILENCE_DB && silPt.t > prevPt.t) {
+        if (style === 'step') {
+          reachSilentSec = silPt.t;
+        } else {
+          let lo = prevPt.t, hi = silPt.t;
+          for (let it = 0; it < 18; it++) {
+            const mid = (lo + hi) / 2;
+            const mv = evalSegment(prevPt, silPt, mid, style, prevPt.tension);
+            if (mv > MASTER_SILENCE_DB) lo = mid;
+            else hi = mid;
+          }
+          reachSilentSec = hi;
+        }
+      }
+      const fadeBeat = secToViewBeat(fadeSec);
+      const fadeStartBeat = secToViewBeat(fadeStartSec);
+      const reachSilentBeat = secToViewBeat(reachSilentSec);
+      const fadeBar = beatToBarNum(fadeBeat, fadeSec);
+      const endDb = numVal(pts[pts.length - 1].v);
+      const preDb = numVal(pts[fadeStartIdx].v);
+      return {
+        fadeBar,
+        fadeBeat,
+        fadeSec,
+        fadeStartBeat,
+        fadeStartSec,
+        fadeStartIdx,
+        fadeEndIdx,
+        reachSilentSec,
+        reachSilentBeat,
+        preDb,
+        endDb,
+        trackId: trk.id,
+        trackName: trk.isMaster ? 'Master' : (trk.name || 'Bus'),
+        isMaster: !!trk.isMaster,
+        control: ctl,
+      };
+    }
+    return null;
+  }
+
+  function findMasterFadeout(targetTrackId) {
+    let best = null;
+    for (const trk of busFadeCandidateTracks(targetTrackId)) {
+      const f = findFadeoutOnTrack(trk);
+      if (!f) continue;
+      if (!best || f.fadeBeat < best.fadeBeat - 1e-4) best = f;
+    }
+    return best;
+  }
+  A.findMasterFadeout = findMasterFadeout;
+  A.findMasterFadeoutBeat = function (targetTrackId) {
+    const fade = findMasterFadeout(targetTrackId);
+    return fade ? fade.fadeBeat : null;
+  };
+
+  A.checkMasterFadeoutConflict = function (startBeat, endBeat, opts) {
+    if (typeof startBeat !== 'number' || !Number.isFinite(startBeat)) return null;
+    const sBeat = Math.max(0, startBeat);
+    const hasEnd = typeof endBeat === 'number' && Number.isFinite(endBeat);
+    const eBeat = hasEnd ? Math.max(sBeat, endBeat) : sBeat;
+    const targetTrackId = opts && opts.trackId ? opts.trackId : null;
+    const master = getMasterTrack();
+    if (master && master.id && !hasMasterGainLoaded(master)) triggerMasterLazyLoad(master);
+    const fade = findMasterFadeout(targetTrackId);
+    if (!fade) return null;
+    const endsAfterFade = eBeat > fade.fadeBeat + 0.05;
+    const startsAtOrAfterFade = sBeat >= fade.fadeBeat - 0.05 && (hasEnd ? eBeat > fade.reachSilentBeat + 1e-4 : true);
+    if (!endsAfterFade && !startsAtOrAfterFade) return null;
+    return {
+      fadeBar: fade.fadeBar,
+      fadeBeat: fade.fadeBeat,
+      fadeSec: fade.fadeSec,
+      endDb: fade.endDb,
+      trackId: fade.trackId,
+      trackName: fade.trackName,
+      isMaster: fade.isMaster,
+      control: fade.control,
+      fadeStartBeat: fade.fadeStartBeat,
+      fadeStartSec: fade.fadeStartSec,
+      preDb: fade.preDb,
+      startBeat: sBeat,
+      endBeat: eBeat,
+    };
+  };
+
+  function formatMasterFadeMsg(info) {
+    const dbStr = formatFadeDb(info.endDb);
+    const label = info.isMaster === false && info.trackName ? (info.trackName + ' bus') : 'Master';
+    return {
+      toast: 'Heads up: content placed after ' + label + ' fade-out at bar ' + info.fadeBar + ' (' + dbStr + ') — it will play silent until that fade is adjusted.',
+      info: 'Heads up: ' + label + ' fades to ' + dbStr + ' at bar ' + info.fadeBar + ' — content after bar ' + info.fadeBar + ' will play silent until that fade is adjusted.',
+    };
+  }
+
+  A.showMasterFadeout = function (control, trackId) {
+    const master = (trackId && HX.track && HX.track(trackId)) || getMasterTrack();
+    if (!master) return false;
+    const fade = findFadeoutOnTrack(master) || findMasterFadeout(master.id);
+    const ctl = control || (fade && fade.control) || 'gain';
+    ensureControl(master, ctl);
+    const cur = shownOf(master).slice();
+    if (!cur.includes(ctl)) {
+      cur.push(ctl);
+      setShown(master, cur);
+    } else {
+      HX.renderArrangeHeaders && HX.renderArrangeHeaders();
+    }
+    if (HX.mcp && HX.mcp.connected && master.real) {
+      A.loadTrack(master.id).then(() => A.refreshHeaders()).catch(() => {});
+    }
+    if (HX.arrange) HX.arrange.dirty = true;
+    if (master.isMaster && typeof HX.scrollArrangeToMaster === 'function') HX.scrollArrangeToMaster();
+    if (fade && typeof HX.scrollToBeat === 'function') HX.scrollToBeat(Math.max(0, fade.fadeBeat - 8));
+    return true;
+  };
+
+  A.warnIfAfterMasterFadeout = function (startBeat, lenBeats, opts) {
+    if (typeof startBeat !== 'number' || !Number.isFinite(startBeat)) return null;
+    const hasLen = typeof lenBeats === 'number' && Number.isFinite(lenBeats);
+    const endBeat = hasLen ? startBeat + Math.max(0, lenBeats) : undefined;
+    const conflict = A.checkMasterFadeoutConflict(startBeat, endBeat, opts);
+    if (!conflict) {
+      const master = getMasterTrack();
+      if (master && !(opts && opts._fromAsync) && HX.mcp && HX.mcp.connected && !hasMasterGainLoaded(master)) {
+        const p = triggerMasterLazyLoad(master);
+        if (p && typeof p.then === 'function') {
+          p.then(() => {
+            if (hasMasterGainLoaded(master)) {
+              A.warnIfAfterMasterFadeout(startBeat, lenBeats, Object.assign({}, opts, { _fromAsync: true }));
+            }
+          }).catch(() => {});
+        }
+      }
+      return null;
+    }
+    const key = conflict.trackId + '|' + conflict.control + '|' + Math.round(conflict.fadeBeat * 100) + '|' + Math.round(conflict.startBeat * 100) + '|' + Math.round(conflict.endBeat * 100);
+    const now = Date.now();
+    if (opts && opts.dedupe && lastMasterWarn.key === key && (now - lastMasterWarn.at) < 250) {
+      return conflict;
+    }
+    lastMasterWarn = { key, at: now };
+    const msg = formatMasterFadeMsg(conflict);
+    const refused = !!busRefusal(conflict.trackId, conflict.control);
+    const actionLabel = refused
+      ? (conflict.isMaster === false ? 'Show bus fade-out' : 'Show Master fade-out')
+      : 'Move fade to the new end';
+    if (HX.toast && !(opts && opts.silentToast)) {
+      HX.toast(msg.toast, 6500, {
+        action: {
+          label: actionLabel,
+          onClick: () => (refused
+            ? A.showMasterFadeout(conflict.control, conflict.trackId)
+            : A.liftMasterFadeout(conflict.endBeat, conflict.trackId)),
+        },
+      });
+    }
+    if (HX.info && !(opts && opts.silentToast)) HX.info(msg.info);
+    if (HX.emit && !(opts && opts.silentEmit)) HX.emit('master-fadeout-warning', conflict);
+    return conflict;
+  };
+
+  A.liftMasterFadeout = async function (targetEndBeat, trackId) {
+    const targetTrk = trackId && HX.track ? HX.track(trackId) : null;
+    const fade = (targetTrk && findFadeoutOnTrack(targetTrk)) || findMasterFadeout(trackId);
+    if (!fade) return null;
+    const master = (fade.trackId && HX.track && HX.track(fade.trackId)) || getMasterTrack();
+    const control = fade.control;
+    const lane = master && laneOf(master, control);
+    const info = master && infoOf(master, control);
+    if (!master || !lane || !lane.points || !lane.points.length) return null;
+    const why = busRefusal(master.id, control);
+    if (why) {
+      A.showMasterFadeout(control, master.id);
+      if (HX.toast) HX.toast((fade.trackName || 'Master') + ' fader automation cannot be edited in Studio (' + why + ') — adjust or bypass the fade-out in HypnoMix Studio.', 6500);
+      return { ok: false, blocked: true, reason: why, shown: true, fade };
+    }
+    const pts = lane.points.map(normPoint).filter(Boolean).sort((a, b) => a.t - b.t);
+    const prePt = pts[fade.fadeStartIdx];
+    const preLevel = prePt && typeof prePt.v === 'number' && prePt.v > MASTER_SILENCE_DB ? prePt.v : 0;
+    const keepHead = pts.slice(0, fade.fadeStartIdx + 1).map((p) => ({ t: p.t, v: p.v }));
+    const fadeDur = Math.max(0.5, fade.fadeSec - fade.fadeStartSec);
+    let newPts;
+    let label;
+    if (typeof targetEndBeat === 'number' && Number.isFinite(targetEndBeat)) {
+      const targetSec = Math.max(fade.fadeSec + 0.5, typeof HX.beatsToSec === 'function' ? HX.beatsToSec(targetEndBeat) : (targetEndBeat * 60) / ((S && S.session && S.session.tempo) || 120));
+      const endVal = typeof fade.endDb === 'number' ? fade.endDb : -70;
+      newPts = keepHead.concat([
+        { t: Math.round(targetSec * 1e4) / 1e4, v: preLevel },
+        { t: Math.round((targetSec + fadeDur) * 1e4) / 1e4, v: endVal },
+      ]);
+      label = 'Extend Master fade-out past bar ' + beatToBarNum(targetEndBeat);
+    } else {
+      const lastT = Math.max(fade.fadeSec, pts[pts.length - 1].t);
+      newPts = keepHead.length ? keepHead.concat([{ t: Math.round(lastT * 1e4) / 1e4, v: preLevel }]) : [{ t: 0, v: preLevel }, { t: Math.round(lastT * 1e4) / 1e4, v: preLevel }];
+      label = 'Lift Master fade-out to ' + formatFadeDb(preLevel);
+    }
+    const uniq = newPts.filter((p, idx) => idx === 0 || p.t > newPts[idx - 1].t + 1e-6);
+    const style = laneCurveStyle(lane, control);
+    const call = {
+      tool: 'automation_write',
+      args: {
+        track_id: master.id,
+        control,
+        points: uniq.map((p) => ({ time: Math.round(p.t * 1e4) / 1e4, value: p.v })),
+        mode: 'replace-all',
+        curve: style === 'scurve' ? 's_curve' : style,
+        guard: false,
+      },
+    };
+    await A.write(master, control, call, label, { freeRange: true });
+    const stillSilent = findMasterFadeout();
+    const rolledBack = !!stillSilent && (typeof targetEndBeat === 'number' ? Math.abs(stillSilent.fadeBeat - fade.fadeBeat) < 0.05 : true);
+    if (rolledBack) {
+      A.showMasterFadeout(control);
+      return { ok: false, blocked: true, shown: true, fade: stillSilent };
+    }
+    if (HX.toast) {
+      const labelName = fade.trackName || 'Master';
+      HX.toast(typeof targetEndBeat === 'number'
+        ? ('Moved ' + labelName + ' fade-out past bar ' + beatToBarNum(targetEndBeat))
+        : ('Lifted ' + labelName + ' fade-out to ' + formatFadeDb(preLevel)), 3600);
+    }
+    return { ok: true, control, points: uniq, info };
+  };
+  A.extendMasterFadeout = A.liftMasterFadeout;
+
+  A.checkMasterFadeoutOnSave = function (opts) {
+    if (!S || !S.session) return null;
+    const master = getMasterTrack();
+    if (master && master.id && !(opts && opts._fromAsync) && HX.mcp && HX.mcp.connected && !hasMasterGainLoaded(master)) {
+      const p = triggerMasterLazyLoad(master);
+      if (p && typeof p.then === 'function') {
+        return p.then(() => (hasMasterGainLoaded(master) ? A.checkMasterFadeoutOnSave({ _fromAsync: true }) : null)).catch(() => null);
+      }
+    }
+    const all = (HX.allTracks && HX.allTracks()) || [];
+    for (const busTrk of busFadeCandidateTracks()) {
+      const fade = findFadeoutOnTrack(busTrk);
+      if (!fade) continue;
+      const isGrp = !!(busTrk.isGroup || busTrk.kind === 'group');
+      let minS = Infinity, maxE = -Infinity, hitTrackId = null;
+      for (const trk of all) {
+        if (!trk || trk.isMaster || trk.isReturn) continue;
+        if (isGrp) {
+          const g = HX.groups && HX.groups.ofMember ? HX.groups.ofMember(trk) : null;
+          if (!g || g.busId !== busTrk.id) continue;
+        }
+        for (const c of (trk.clips || [])) {
+          const cs = c.start || 0, ce = cs + (c.len || 0);
+          if (ce > fade.fadeBeat + 0.05) {
+            minS = Math.min(minS, cs);
+            maxE = Math.max(maxE, ce);
+            if (!hitTrackId) hitTrackId = trk.id;
+          }
+        }
+      }
+      if (Number.isFinite(minS) && maxE > minS) {
+        return A.warnIfAfterMasterFadeout(minS, maxE - minS, { trackId: hitTrackId || busTrk.id });
+      }
+    }
+    return null;
+  };
+  HX.on('saved', () => A.checkMasterFadeoutOnSave());
+
+  HX.on('edit', (entry) => {
+    if (!entry || !Array.isArray(entry.ops)) return;
+    for (const op of entry.ops) {
+      if (!op || op.param !== 'timeTracks' || !op.after || !op.after.tracks) continue;
+      if (op.key !== 'duplicateTime' && op.key !== 'insertSilence' && op.key !== 'pasteTime') continue;
+      const beforeTracks = (op.before && op.before.tracks) || {};
+      let beforeMaxEnd = 0;
+      for (const tid of Object.keys(beforeTracks)) {
+        for (const c of (beforeTracks[tid] || [])) {
+          beforeMaxEnd = Math.max(beforeMaxEnd, (c.start || 0) + (c.len || 0));
+        }
+      }
+      let minS = Infinity, maxE = -Infinity;
+      for (const tid of Object.keys(op.after.tracks)) {
+        for (const c of (op.after.tracks[tid] || [])) {
+          const cs = c.start || 0, ce = cs + (c.len || 0);
+          if (ce > beforeMaxEnd + 1e-4) {
+            minS = Math.min(minS, cs);
+            maxE = Math.max(maxE, ce);
+          }
+        }
+      }
+      if (maxE > minS && Number.isFinite(minS)) {
+        A.warnIfAfterMasterFadeout(minS, maxE - minS, { dedupe: true });
+      }
+    }
+  });
+
   HX.on('session', () => {
     wireDom();
     A.data = {}; A.sel = null; A.drag = null; A.rangeSel = null; A._recBuffer = {}; A._lastRows = [];
+    masterLoadP = {}; masterLoadAttempted = {}; lastMasterWarn = { key: '', at: 0 };
     A.mode = false; A.tempo.points = []; A.tempo.loaded = false;
     A.syncMode();
     if (!S.session) return;
@@ -2362,6 +2814,9 @@
     }
     if (!available()) { HX.allTracks().forEach((t) => (t.autoShown = [])); return; }
     A.reloadShown().catch((e) => HX.log('err', 'automation · ' + e.message));
+    if (S.session.master && S.session.master.real && HX.mcp.tools && HX.mcp.tools.includes('automation_get')) {
+      triggerMasterLazyLoad(S.session.master);
+    }
   });
   HX.on('assistant', (x) => { if (x && x.what === 'answered' && x.how === 'approved' && HX.mcp.connected) setTimeout(() => A.reloadShown().catch(() => {}), 400); });
 })();

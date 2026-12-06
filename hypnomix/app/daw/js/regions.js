@@ -326,40 +326,65 @@
     keep = null;
   });
 
+  function warnMasterFade(startBeat, lenBeats, opts) {
+    if (HX.auto && typeof HX.auto.warnIfAfterMasterFadeout === 'function') {
+      return HX.auto.warnIfAfterMasterFadeout(startBeat, lenBeats, opts);
+    }
+    return null;
+  }
+
   /* ── re-read tracks' regions from the engine (after an edit, undo or redo): the engine is the truth ── */
-  HX.refreshRegions = async function (trackIds) {
+  HX.refreshRegions = async function (trackIds, opts) {
     if (!HX.mcp.connected) return;
     const sr = S.session.sampleRate, bpm = S.session.tempo, sel = S.ui.clipId;
     let selTrack = null, selStart = null;
     const fs = sel && HX.findClip(sel); if (fs) { selTrack = fs.track.id; selStart = fs.clip.start; }
+    const skipFadeCheck = !!(opts && (opts.fromEngineOp || opts.fromUndo));
+    const prevSongEnd = skipFadeCheck ? 0 : HX.allTracks().reduce((m, trk) => (trk && !trk.isMaster && !trk.isReturn
+      ? (trk.clips || []).reduce((m2, c) => Math.max(m2, (c.start || 0) + (c.len || 0)), m)
+      : m), 0);
+    let newMinStart = Infinity, newMaxEnd = -Infinity;
     const gone = [];                       // regions no longer there (a split's source): new ones at the same edge keep its fades
-    for (const id of new Set(trackIds)) {
+    for (const id of new Set(trackIds || [])) {
       const t = HX.track(id); if (!t || !t.real) continue;
       let rg; try { rg = await HX.mcp.trackRegions(id); } catch (e) { continue; }
       const old = new Map(t.clips.map((c) => [c.id, c]));
       const ids = new Set((rg.regions || []).map((g) => g.regionId));
+      const trackGone = t.clips.filter((c) => !ids.has(c.id));
       gone.push(...t.clips.filter((c) => c.real && c.pos != null && !ids.has(c.id)));
       t.clips = (rg.regions || []).map((g) => {
         const o = old.get(g.regionId), n = HX.regionToClip(g, sr, bpm);
         if (o && o.kind === n.kind) {
+          const prevEnd = (o.start || 0) + (o.len || 0);
           /* a move keeps the content; a trim changes the length (and a front trim the start in the source) */
           const content = o.lenS !== g.lengthSamples || !!o.offS;
           if (o.warped !== n.warped || o.warpEngine !== n.warpEngine || o.followTempo !== n.followTempo) o.warpRead = false;
           Object.assign(o, { name: n.name, start: n.start, len: n.len, muted: n.muted, pos: n.pos, lenS: n.lenS, warped: n.warped, warpEngine: n.warpEngine, followTempo: n.followTempo }, n.source ? { source: n.source } : {});
           if (content) { o.offS = 0; P.drop(o.id); if (o.kind === 'audio') { o.peaks = n.peaks; o.pres = n.pres; o.loading = true; loadClip(o); } else loadNotes(o); }
           else rereadNotes(o);                                                            // another client's note edits show up too (at most every few seconds; audio is skipped)
+          if (!skipFadeCheck && (o.start + o.len) > Math.max(prevEnd, prevSongEnd) + 1e-4) {
+            newMinStart = Math.min(newMinStart, o.start);
+            newMaxEnd = Math.max(newMaxEnd, o.start + o.len);
+          }
           return o;
         }
         if (!n.fadesKnown && n.kind === 'audio') {      // a split: the left part keeps the fade-in, the right the fade-out
           const a = gone.find((c) => c.pos === n.pos), b = gone.find((c) => c.pos + c.lenS === n.pos + n.lenS);
           if (a || b) { if (a) n.fadeIn = Math.min(a.fadeIn, n.len); if (b) n.fadeOut = Math.min(b.fadeOut, n.len); n.fadesKnown = true; rememberFades(n); }
         }
+        if (!skipFadeCheck) {
+          const fromSplit = trackGone.some((gc) => n.start >= (gc.start || 0) - 1e-4 && (n.start + n.len) <= (gc.start || 0) + (gc.len || 0) + 1e-4);
+          if (!fromSplit || (n.start + n.len) > prevSongEnd + 1e-4) {
+            newMinStart = Math.min(newMinStart, n.start);
+            newMaxEnd = Math.max(newMaxEnd, n.start + n.len);
+          }
+        }
         P.drop(n.id); loadClip(n);
         return n;
       });
     }
     /* gains: an undo or redo may have changed them (and a split's halves carry the gain of the region they came from) */
-    for (const id of new Set(trackIds)) { const t = HX.track(id); if (t) for (const c of t.clips) if (c.real && c.kind === 'audio') await readGain(c).catch(() => {}); }
+    for (const id of new Set(trackIds || [])) { const t = HX.track(id); if (t) for (const c of t.clips) if (c.real && c.kind === 'audio') await readGain(c).catch(() => {}); }
     /* the selected region may have a new id (split, a move to another track, undo): keep the one at its place */
     if (sel && !HX.findClip(sel) && selTrack) {
       const t = HX.track(selTrack);
@@ -371,6 +396,9 @@
     if (last + 8 > S.session.lengthBeats) S.session.lengthBeats = Math.ceil(last / 4) * 4 + 16;
     HX.arrange.dirty = true;
     HX.emit('regions', trackIds);
+    if (!skipFadeCheck && Number.isFinite(newMinStart) && newMaxEnd > newMinStart) {
+      warnMasterFade(newMinStart, newMaxEnd - newMinStart);
+    }
   };
 
   /* ── the region ops ──
@@ -1107,6 +1135,9 @@
       ops
     );
     if (HX.setSelectedClips && newIds.length) HX.setSelectedClips(newIds);
+    const minStart = Math.min(...ops.map((o) => o.after.start));
+    const maxEnd = Math.max(...ops.map((o) => o.after.start + o.after.clip.len));
+    warnMasterFade(minStart, Math.max(0, maxEnd - minStart));
     return true;
   };
   HX.duplicateTimeSelection = function () {
@@ -1149,6 +1180,7 @@
       before,
       after,
     }]);
+    if (nextOn && after.len > before.len) warnMasterFade(c.start, after.len);
     return true;
   };
   HX.toggleClipLoop = function (clipId) {
@@ -1384,7 +1416,7 @@
     const rops = ops.filter((o) => HX.engineUndoOp(o) && o.param !== 'clipGain');
     if (!rops.length) return;
     if (rops.some((o) => o.param === 'regionImport')) return reloadKeepingHistory();
-    return HX.refreshRegions(opTracks(rops));
+    return HX.refreshRegions(opTracks(rops), { fromEngineOp: true });
   };
 
   /* the engine does not undo track creation: the tracks an import made are removed again when the undo left them empty */
@@ -1439,7 +1471,7 @@
     if (!bad) for (const o of seq) if (o.param === 'regionEnvelope') HX.setLocal(o, dir === 'undo' ? o.before : o.after);
     if (!bad) for (const o of seq) if (H[o.param].done) await H[o.param].done(o, dir === 'undo' ? o.before : o.after);   // a refused step changed nothing: the caches keep what they had
     if (eops.some((o) => o.param === 'regionImport')) { await reloadKeepingHistory(); if (!bad && dir === 'undo') await dropImportTracks(eops); }
-    else await HX.refreshRegions(opTracks(eops));
+    else await HX.refreshRegions(opTracks(eops), { fromUndo: true });
     if (bad) { HX.toast('Not ' + (dir === 'undo' ? 'undone' : 'redone') + ': ' + bad, 4200); HX.log('err', tool + ' · ' + bad); return false; }
     return true;
   };
@@ -1486,6 +1518,7 @@
     if (t && t.real && t.kind === 'audio') { args.mode = 'to_track'; args.track_id = t.id; }
     else args.mode = 'new_tracks';
     const before = new Set(HX.allTracks().map((t) => t.id));
+    const beforeClipIds = new Set(HX.allTracks().flatMap((trk) => (trk.clips || []).map((c) => c.id)));
     /* the engine copies the files before it answers: minutes, not seconds (counted, so two imports at once
        put the usual timeout back only when both are done) */
     const M = HX.mcp;
@@ -1500,6 +1533,29 @@
       S.history.push({ label: 'Import ' + paths.map((p) => p.split('/').pop()).join(', '), ops: [op], source: 'you', t: Date.now() });
       S.future = [];
       HX.emit('history');
+      if (!(opts && opts.deferFadeoutWarn)) {
+        let minS = Infinity, maxE = -Infinity;
+        for (const trk of HX.allTracks()) {
+          if (!trk || trk.isMaster || trk.isReturn) continue;
+          for (const c of (trk.clips || [])) {
+            if (!beforeClipIds.has(c.id)) {
+              minS = Math.min(minS, c.start || 0);
+              maxE = Math.max(maxE, (c.start || 0) + (c.len || 0));
+            }
+          }
+        }
+        if (Number.isFinite(minS) && maxE > minS) {
+          const w = warnMasterFade(minS, maxE - minS);
+          if (w && typeof setTimeout === 'function' && typeof document !== 'undefined' && HX.$) {
+            setTimeout(() => {
+              const el = HX.$('#toast');
+              if (el && (el.hidden || !/Master fade-out/i.test(el.textContent || ''))) {
+                warnMasterFade(minS, maxE - minS, { silentEmit: true });
+              }
+            }, 0);
+          }
+        }
+      }
     }
     return r;
   };

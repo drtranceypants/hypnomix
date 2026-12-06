@@ -34,6 +34,7 @@
     return showOverview;
   };
   const A = (HX.arrange = { dirty: true });
+  const warnMasterFade = (startBeat, lenBeats, opts) => (HX.auto && typeof HX.auto.warnIfAfterMasterFadeout === 'function' ? HX.auto.warnIfAfterMasterFadeout(startBeat, lenBeats, opts) : null);
   let fadeDrag = null;
   /* On-clip Ableton-style fade-in / fade-out handle math, hit-testing, clamping, and double-click reset. */
   A.fades = {
@@ -280,6 +281,7 @@
     });
     const mh = masterRowHeight(S.session.master);
     out.push({ t: S.session.master, y, hgt: mh }); y += mh;
+    lanes(S.session.master);
     out.total = y;
     return out;
   };
@@ -858,6 +860,7 @@
       headers.append(header(t, 'return')); lanes(t);
     });
     headers.append(header(S.session.master, 'master'));
+    lanes(S.session.master);
     restoreHeaderFocus(hadFocus);
     if (emptyHint) emptyHint.hidden = S.session.tracks.length > 0;
     syncTempo();
@@ -2325,7 +2328,15 @@
               before: { trackId: g.beforeTrackId, start: g.beforeStart },
               after: { trackId: g.from.id, start: g.c.start },
             }));
-            if (ops.length) HX.commit('Move ' + ops.length + ' clips', ops);
+            if (ops.length) {
+              HX.commit('Move ' + ops.length + ' clips', ops);
+              const minS = Math.min(...ops.map((o) => o.after.start));
+              const maxE = Math.max(...ops.map((o) => {
+                const fc = HX.findClip && HX.findClip(o.key);
+                return o.after.start + (fc && fc.clip ? fc.clip.len : 0);
+              }));
+              warnMasterFade(minS, Math.max(0, maxE - minS));
+            }
           };
         } else {
         const grabOff = hit.beat - c.start, from = row.t, before = { trackId: from.id, start: c.start };
@@ -2342,8 +2353,10 @@
           const cur = HX.findClip(c.id);
           if (!moved) { S.ui.insertBeat = Math.max(0, snap(hit.beat)); A.dirty = true; return; }     // single-click sets insert marker without jumping playhead
           const after = cur && { trackId: cur.track.id, start: c.start };
-          if (after && (after.trackId !== before.trackId || Math.abs(after.start - before.start) > 1e-9))
+          if (after && (after.trackId !== before.trackId || Math.abs(after.start - before.start) > 1e-9)) {
             HX.commit('Move ' + c.name + (after.trackId !== before.trackId ? ' to ' + HX.track(after.trackId).name : ''), [Object.assign({}, op, { before, after })]);
+            warnMasterFade(after.start, c.len);
+          }
         };
         }
       } else if (zone === 'trimL' || zone === 'trimR') {
@@ -2356,7 +2369,12 @@
           if (zone === 'trimL') { const ns = HX.clamp(sn(bx(ev), ev), Math.max(0, srcStart), end - minLen); HX.setLocal(op, { start: ns, len: end - ns }); }
           else { const ne = HX.clamp(sn(bx(ev), ev), c.start + minLen, srcEnd); HX.setLocal(op, { start: c.start, len: ne - c.start }); }
         };
-        up = () => { if (moved && (c.start !== before.start || c.len !== before.len)) HX.commit('Trim ' + c.name, [Object.assign({}, op, { before, after: { start: c.start, len: c.len } })]); };
+        up = () => {
+          if (moved && (c.start !== before.start || c.len !== before.len)) {
+            HX.commit('Trim ' + c.name, [Object.assign({}, op, { before, after: { start: c.start, len: c.len } })]);
+            if (c.start + c.len > before.start + before.len + 1e-9) warnMasterFade(c.start, c.len);
+          }
+        };
       } else if (zone === 'fadeIn' || zone === 'fadeOut') {
         const before = { fin: c.fadeIn || 0, fout: c.fadeOut || 0, shapeIn: c.fadeInShape, shapeOut: c.fadeOutShape };
         const op = { trackId: row.t.id, param: 'regionFades', key: c.id };
@@ -2632,6 +2650,7 @@
             HX.emit('bottom');
             A.dirty = true;
             HX.toast('Inserted MIDI clip at ' + HX.bbtStr(at));
+            warnMasterFade(at, len);
           },
         },
         t.kind === 'audio' && !t.isReturn && !t.isMaster && { label: 'Import Audio Here…', run: () => openImport && openImport() },
@@ -2867,13 +2886,15 @@
       const c = found[0].clip, t = found[0].track;
       const newId = c.id + '.dup' + (++dupSeq);
       const start = c.start + c.len;
-      return HX.commit('Duplicate ' + c.name, [{
+      const res = HX.commit('Duplicate ' + c.name, [{
         trackId: t.id,
         param: 'regionDuplicate',
         key: c.id,
         before: null,
         after: { id: newId, start, len: c.len, clip: Object.assign({}, c) },
       }]);
+      warnMasterFade(start, c.len);
+      return res;
     }
     const minStart = Math.min(...found.map((f) => f.clip.start));
     const maxEnd = Math.max(...found.map((f) => f.clip.start + f.clip.len));
@@ -2892,6 +2913,9 @@
     });
     const res = HX.commit('Duplicate ' + found.length + ' clips', ops);
     if (HX.setSelectedClips && newIds.length) HX.setSelectedClips(newIds);
+    const dupMin = Math.min(...ops.map((o) => o.after.start));
+    const dupMax = Math.max(...ops.map((o) => o.after.start + o.after.len));
+    warnMasterFade(dupMin, Math.max(0, dupMax - dupMin));
     return res;
   };
   HX.consolidateClip = function (clipId) {
@@ -2941,6 +2965,7 @@
     HX.commit('Nudge ' + c.name + (dir < 0 ? ' left' : ' right'), [
       { trackId: f.track.id, param: 'regionMove', key: c.id, before: { trackId: f.track.id, start: c.start }, after: { trackId: f.track.id, start: nextStart } },
     ]);
+    if (dir > 0) warnMasterFade(nextStart, c.len);
     return true;
   }
   A.nudgeSelectedClip = nudgeSelectedClip;
@@ -2974,6 +2999,7 @@
     HX.emit('bottom');
     A.dirty = true;
     HX.toast('Inserted ' + len.toFixed(1).replace(/\.0$/, '') + '-beat MIDI clip on ' + t.name);
+    warnMasterFade(start, len);
     return true;
   };
   /* Rename Clip: the engine's region keeps the name (saved with the session, one undo step); an engine without
@@ -3192,6 +3218,19 @@
   }
   /* files from a drop or from the Choose files button: MIDI is turned away (the engine imports audio only), the rest is
      sent to the app and then imported from there; returns the engine's answer, or null when nothing was sent */
+  function warnImportedAfterMasterFade(beforeIds) {
+    let minS = Infinity, maxE = -Infinity;
+    for (const trk of (HX.allTracks ? HX.allTracks() : [])) {
+      if (!trk || trk.isMaster || trk.isReturn) continue;
+      for (const c of (trk.clips || [])) {
+        if (!beforeIds.has(c.id)) {
+          minS = Math.min(minS, c.start || 0);
+          maxE = Math.max(maxE, (c.start || 0) + (c.len || 0));
+        }
+      }
+    }
+    if (Number.isFinite(minS) && maxE > minS) warnMasterFade(minS, maxE - minS);
+  }
   async function importFiles(list, opts) {
     const mid = list.find((f) => HX.isMidiFile(f.name));
     if (mid) { HX.toast(HX.midiRefusal(mid.name), 4200); list = list.filter((f) => !HX.isMidiFile(f.name)); if (!list.length) return null; }
@@ -3201,9 +3240,11 @@
         const up = await HX.uploadForImport(f, (p) => HX.toast('Sending ' + f.name + ' to the app · ' + Math.round(p * 100) + '%' + (list.length > 1 ? ' (' + (i + 1) + ' of ' + list.length + ')' : ''), 4000));
         paths.push(up.path);
       }
+      const beforeIds = new Set((HX.allTracks ? HX.allTracks() : []).flatMap((trk) => (trk.clips || []).map((c) => c.id)));
       HX.toast('Importing ' + list.map((f) => f.name).join(', ') + '…', 60000);
-      const r = await HX.importAudio(paths, opts);
+      const r = await HX.importAudio(paths, Object.assign({}, opts, { deferFadeoutWarn: true }));
       reportImport(r);
+      if (r && r.imported && r.imported.length) warnImportedAfterMasterFade(beforeIds);
       return r;
     } catch (err) { HX.toast('Import failed: ' + HX.cleanEngineError(err.message), 4200); HX.log('err', 'import · ' + err.message); return null; }
   }
@@ -3257,9 +3298,10 @@
       if (!HX.mcp.connected) { err.textContent = 'Importing needs the engine: connect first'; return; }
       go.disabled = true; go.textContent = 'Importing…';
       try {
-        const res = await HX.importAudio(paths, { trackId: where.value === 'onto' && onto ? onto.id : null, beat: HX.pos() });
+        const beforeIds = new Set((HX.allTracks ? HX.allTracks() : []).flatMap((trk) => (trk.clips || []).map((c) => c.id)));
+        const res = await HX.importAudio(paths, { trackId: where.value === 'onto' && onto ? onto.id : null, beat: HX.pos(), deferFadeoutWarn: true });
         reportImport(res);
-        if (res && res.imported && res.imported.length) close();
+        if (res && res.imported && res.imported.length) { warnImportedAfterMasterFade(beforeIds); close(); }
         else err.textContent = 'Nothing imported' + (res && res.failed && res.failed.length ? ': ' + HX.cleanEngineError(res.failed[0].error || res.failed[0].reason || JSON.stringify(res.failed[0])) : '');
       } catch (e) { err.textContent = HX.cleanEngineError(e.message); }
       finally { go.disabled = false; go.textContent = 'Import'; }
