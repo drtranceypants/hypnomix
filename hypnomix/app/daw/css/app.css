@@ -2699,7 +2699,13 @@ button { cursor: default; }
 #djTrackDeck .sg-scroll,
 .app[data-view="dj"] .view-session .sg-scroll { min-height: 0; }
 .sg, .sg-grid { display: grid; grid-auto-rows: var(--sg-row-h, 28px); min-width: 100%; width: max-content; position: relative; }
-.sg .col-h { position: sticky; top: 0; z-index: 2; background: var(--bg1); border-bottom: 1px solid var(--line); border-right: 1px solid var(--line); padding: 0 var(--s4); display: flex; align-items: center; gap: var(--s3); height: clamp(28px, calc(26px * var(--chrome-scale)), 38px); font-weight: 600; font-size: clamp(11px, var(--fs-s), 14px); color: var(--tx0); white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.sg .sg-row { display: contents; }
+.sg .col-h { position: sticky; top: 0; z-index: 2; background: var(--bg1); border-bottom: 1px solid var(--line); border-right: 1px solid var(--line); padding: 0 var(--s4); display: flex; align-items: center; gap: var(--s2); height: clamp(28px, calc(26px * var(--chrome-scale)), 38px); font-weight: 600; font-size: clamp(11px, var(--fs-s), 14px); color: var(--tx0); white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.sg .col-h .grp-fold { flex: none; display: inline-flex; align-items: center; justify-content: center; border: 0; background: transparent; color: var(--tx2); padding: 0 2px; line-height: 1; font-size: 11px; cursor: pointer; border-radius: var(--r1); }
+.sg .col-h .grp-fold:hover { color: var(--tx0); background: var(--bg3); }
+.sg .col-h .grp-fold:focus-visible { outline: 2px solid var(--tx0); outline-offset: -1px; }
+.sg .col-h-sel { flex: 1 1 auto; min-width: 0; height: 100%; display: flex; align-items: center; gap: var(--s3); padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; overflow: hidden; }
+.sg .col-h-sel:focus-visible { outline: 2px solid var(--tx0); outline-offset: -2px; border-radius: var(--r1); }
 .sg .col-h.col-h-scenes { position: sticky; right: 0; top: 0; z-index: 4; justify-content: space-between; gap: 6px; padding: 0 6px; color: var(--tx2); background: var(--bg1); border-left: 1px solid var(--line); overflow: hidden; }
 .sg .col-h-scenes-lbl { font-size: clamp(10.5px, var(--fs-xs), 13px); font-weight: 600; color: var(--tx2); flex-shrink: 0; }
 .sg-qbar { display: inline-flex; align-items: center; gap: 4px; min-width: 0; flex-shrink: 1; }

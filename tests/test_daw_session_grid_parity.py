@@ -1146,7 +1146,7 @@ class TestRound2DockingContrastA11yAndLayout(unittest.TestCase):
   await Promise.resolve();
   const survivedTheme = !!(host && !host.hidden && host.querySelector('.cue-props'));
 
-  /* F13: Zero nested interactive buttons inside role="button", accessible column headers & Track Status */
+  /* F13 / R2-6: Valid ARIA grid -> row -> columnheader/gridcell & zero nested interactive controls */
   const allButtons = viewSession.querySelectorAll('.cell-k').filter((el) => el.getAttribute('role') === 'button');
   const nestedInteractive = allButtons.filter((el) => el.querySelectorAll('button').length > 0).length;
   const filledSlotRole = viewSession.querySelector('[data-key="t1:0"]').getAttribute('role');
@@ -1154,7 +1154,8 @@ class TestRound2DockingContrastA11yAndLayout(unittest.TestCase):
   const colHead = viewSession.querySelector('[data-tid="t2"]');
   const colHeadRole = colHead.getAttribute('role');
   const colHeadTabIndex = colHead.tabIndex;
-  colHead.dispatch('keydown', { key: 'Enter' });
+  const colHeadSelBtn = colHead.querySelector('.col-h-sel');
+  colHeadSelBtn.click();
   const selectedAfterHeaderKey = HX.S.ui.trackId;
   const tstatInfoHidden = viewSession.querySelector('[data-key="stop:t1"]').querySelector('.tstat-info').getAttribute('aria-hidden');
   const stopT1Desc = viewSession.querySelector('[data-key="stop:t1"]').getAttribute('aria-describedby');
@@ -1187,9 +1188,9 @@ class TestRound2DockingContrastA11yAndLayout(unittest.TestCase):
         self.assertTrue(out["survivedTheme"], ".cue-props-host must survive theme changes")
         self.assertEqual(out["nestedInteractive"], 0, "No role=button may contain a nested <button>")
         self.assertEqual(out["filledSlotRole"], "gridcell")
-        self.assertEqual(out["emptySlotRole"], "button")
+        self.assertEqual(out["emptySlotRole"], "gridcell")
         self.assertEqual(out["colHeadRole"], "columnheader")
-        self.assertEqual(out["colHeadTabIndex"], 0)
+        self.assertEqual(out["colHeadTabIndex"], -1)
         self.assertEqual(out["selectedAfterHeaderKey"], "t2")
         self.assertIsNone(out["tstatInfoHidden"], ".tstat-info must not be aria-hidden")
         self.assertEqual(out["stopT1Desc"], "tstat-sr-t1")
@@ -1626,6 +1627,78 @@ class TestRound3MultiSelectDragAndGridParity(unittest.TestCase):
         self.assertTrue(out["resCleared"])
         self.assertTrue(any("Cancelled" in t for t in out["okToasts"]))
         self.assertEqual(out["localT1StateAfterOk"], "running")
+
+
+    def test_aria_grid_row_hierarchy_and_non_nested_group_column_headers(self):
+        """R2-6: role=grid -> role=row -> role=columnheader/gridcell with sibling group header buttons."""
+        out = run_node(self, BASE_DOM + r"""
+(async () => {
+  const grp = { id: 'g1', busId: 'g1', name: 'Drums', folded: false, members: [{ trackId: 't1' }] };
+  HX.S.ui.view = 'session';
+  HX.S.session = {
+    name: 'AriaGrid', tempo: 120, sampleRate: 48000, returns: [],
+    master: { id: 'm', name: 'Master', color: '#888', faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    tracks: [
+      { id: 'g1', name: 'Drums', color: '#45b7d1', kind: 'audio', isGroup: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+      { id: 't1', name: 'Kick', color: '#f59e0b', kind: 'audio', clips: [{ id: 'r1', name: 'Kick 1', real: true, kind: 'audio', start: 0, len: 16 }], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    ],
+  };
+  HX.groups = {
+    ofBus: (t) => (t && t.id === 'g1' ? grp : null),
+    ofMember: (t) => (t && t.id === 't1' ? grp : null),
+    hidden: () => false,
+    toggleFold: (g) => { g.folded = !g.folded; },
+  };
+  const cueTracks = {
+    t1: {
+      trackId: 't1', playingSlot: -1,
+      slots: { 0: { slot: 0, name: 'Kick 1', state: 'stopped', empty: false } },
+    },
+  };
+  HX.cues = {
+    available: () => true,
+    columns: () => HX.S.session.tracks,
+    tracks: cueTracks,
+    slot: (tid, n) => (cueTracks[tid] && cueTracks[tid].slots && cueTracks[tid].slots[n]) || null,
+    kick: () => {},
+  };
+  HX.mountSession();
+  const grid = viewSession.querySelector('.sg-grid');
+  const gridRole = grid.getAttribute('role');
+  const rows = grid.querySelectorAll('.sg-row');
+  const allRowsHaveRole = rows.length >= 3 && rows.every((r) => r.getAttribute('role') === 'row' && r.parentNode === grid);
+  const gridcells = grid.querySelectorAll('.cell-k');
+  const allGridcellsValid = gridcells.length > 0 && gridcells.every((c) => c.getAttribute('role') === 'gridcell' && c.parentNode && c.parentNode.getAttribute('role') === 'row');
+  const colHeads = grid.querySelectorAll('.col-h');
+  const allColHeadsValid = colHeads.length === 3 && colHeads.every((c) => c.getAttribute('role') === 'columnheader' && c.tabIndex < 0 && c.parentNode && c.parentNode.getAttribute('role') === 'row');
+  const grpHead = grid.querySelector('[data-tid="g1"]');
+  const foldBtn = grpHead.querySelector('.grp-fold');
+  const selBtn = grpHead.querySelector('.col-h-sel');
+  const siblingButtons = !!(foldBtn && selBtn && foldBtn.parentNode === grpHead && selBtn.parentNode === grpHead && foldBtn.tagName === 'BUTTON' && selBtn.tagName === 'BUTTON');
+  const nestedInFold = foldBtn ? foldBtn.querySelectorAll('button').length : -1;
+  const nestedInSel = selBtn ? selBtn.querySelectorAll('button').length : -1;
+  const interactiveWithNestedBtn = colHeads.filter((c) => c.tabIndex >= 0 && c.querySelectorAll('button').length > 0).length;
+  foldBtn.click();
+  const foldedAfterClick = grp.folded;
+  selBtn.click();
+  const selectedAfterClick = HX.S.ui.trackId;
+  console.log(JSON.stringify({
+    gridRole, allRowsHaveRole, allGridcellsValid, allColHeadsValid,
+    siblingButtons, nestedInFold, nestedInSel, interactiveWithNestedBtn,
+    foldedAfterClick, selectedAfterClick,
+  }));
+})();
+""")
+        self.assertEqual(out["gridRole"], "grid")
+        self.assertTrue(out["allRowsHaveRole"], "Header, scene, and stop rows must be role=row inside role=grid")
+        self.assertTrue(out["allGridcellsValid"], "Every cell-k must have role=gridcell inside a role=row parent")
+        self.assertTrue(out["allColHeadsValid"], "Every columnheader must be non-focusable inside a role=row parent")
+        self.assertTrue(out["siblingButtons"], "Group columnheader must contain sibling <button.grp-fold> and <button.col-h-sel>")
+        self.assertEqual(out["nestedInFold"], 0)
+        self.assertEqual(out["nestedInSel"], 0)
+        self.assertEqual(out["interactiveWithNestedBtn"], 0)
+        self.assertTrue(out["foldedAfterClick"])
+        self.assertEqual(out["selectedAfterClick"], "g1")
 
 
 if __name__ == "__main__":

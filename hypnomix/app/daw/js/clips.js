@@ -1788,7 +1788,7 @@
     /* plain keys stay in the panel (Space, Enter and the arrows answer its controls, not the transport); Escape and
        the app's ⌘ / Ctrl shortcuts (save, views, assistant) still reach the page */
     propsPanel.addEventListener('keydown', (e) => { if (e.key !== 'Escape' && !e.metaKey && !e.ctrlKey) e.stopPropagation(); });
-    grid.setAttribute('role', 'group');
+    grid.setAttribute('role', 'grid');
     grid.setAttribute('aria-label', 'Clip slots: arrow keys move, Enter or Space launches, Delete clears');
     grid.addEventListener('keydown', slotKey);
     grid.addEventListener('focusin', (e) => { const el = e.target.closest && e.target.closest('.cell-k'); if (el && el.dataset.key) { focusKey = el.dataset.key; rove(); } });
@@ -2975,7 +2975,7 @@
   }
 
   function scenesHeaderCell() {
-    return h('div.col-h.col-h-scenes', null,
+    return h('div.col-h.col-h-scenes', { role: 'columnheader' },
       qbarEl,
       h('span.col-h-scenes-lbl', null, 'Scenes'));
   }
@@ -2996,25 +2996,20 @@
     const cls = 'div.col-h' + (S.ui.trackId === t.id ? '.sel' : '') + (grp ? '.col-group.is-group' : '') + (memGrp ? '.col-member' : '');
     const foldBtn = grp ? h('button.grp-fold', {
       type: 'button',
-      tabindex: '-1',
       'aria-expanded': String(!grp.folded),
       'aria-label': (grp.folded ? 'Unfold ' : 'Fold ') + grp.name,
       onclick: (e) => { e.stopPropagation(); HX.groups.toggleFold(grp); },
     }, grp.folded ? '▸' : '▾') : null;
+    const selBtn = h('button.col-h-sel', {
+      type: 'button',
+      'aria-label': 'Select ' + t.name + ' track',
+      'data-info': infoText,
+      onclick: (e) => HX.selectClick(e, t.id),
+    }, h('i', { style: { background: t.color } }), h('span.col-h-name', null, t.name), h('i.col-h-play', { 'aria-hidden': 'true' }));
     const el = h(cls, {
       'data-tid': t.id,
       role: 'columnheader',
-      tabindex: '0',
-      'aria-label': t.name + ' track column',
-      onclick: (e) => HX.selectClick(e, t.id),
-      onkeydown: (e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault(); e.stopPropagation();
-          HX.selectClick(e, t.id);
-        }
-      },
-      'data-info': infoText,
-    }, foldBtn, h('i', { style: { background: t.color } }), h('span.col-h-name', null, t.name), h('i.col-h-play', { 'aria-hidden': 'true' }));
+    }, foldBtn, selBtn);
     colHeadEls[t.id] = el;
     return el;
   }
@@ -3135,6 +3130,7 @@
     grid.style.gridTemplateColumns = colTemplate(tracks.length);
     grid.innerHTML = ''; slotEls = {}; slotMeta = {}; colHeadEls = {}; statusRefs = {}; sceneEls = {}; navEls = {};
     const frag = makeBatch(grid);
+    const hdrRow = h('div.sg-row', { role: 'row' });
     tracks.forEach((t) => {
       const colH = makeColHead(t, t.name + ' · click to select (shift-click a range, ⌘-click one more)');
       colH.addEventListener('contextmenu', (e) => {
@@ -3154,9 +3150,10 @@
           { label: 'Delete Track', danger: true, run: () => HX.deleteTrack && HX.deleteTrack(t) },
         ], t.name + ' options');
       });
-      frag.append(colH);
+      hdrRow.append(colH);
     });
-    frag.append(scenesHeaderCell());
+    hdrRow.append(scenesHeaderCell());
+    frag.append(hdrRow);
     const baseScenes = Array.isArray(S.scenes) ? S.scenes : [];
     const minScenes = inDjHost() ? 4 : 0;
     const sceneList = baseScenes.length >= minScenes
@@ -3168,6 +3165,7 @@
           _virtual: true,
         })));
     sceneList.forEach((sc, si) => {
+      const rowEl = h('div.sg-row', { role: 'row' });
       tracks.forEach((t, ti) => {
         const origIdx = allTracks.indexOf(t);
         const s = sc.slots[origIdx >= 0 ? origIdx : ti];
@@ -3247,7 +3245,7 @@
         cell(el, t, si, ti, t.name + ', slot ' + (si + 1) + ' (' + sc.name + '), ' + (s ? s.name : 'empty'));
         slotEls[key] = el;
         slotMeta[key] = { el, prog: el._prog || null, tid: t.id, row: si, isGroup: false };
-        frag.append(el);
+        rowEl.append(el);
       });
       const n = sc.slots.filter(Boolean).length;
       const hdrMeta = HX.parseSceneHeader(sc.name);
@@ -3259,7 +3257,8 @@
       bindSceneDragAndMenu(scn, si, sc.name, sceneList.length);
       sceneEls[si] = scn; if (HX.autoSwitch) HX.autoSwitch.decorate(scn, si);
       cell(scn, null, si, tracks.length, 'Launch scene ' + (si + 1) + ', ' + sc.name + ', ' + n + ' clip' + (n === 1 ? '' : 's'), 'scene:' + si);
-      frag.append(scn);
+      rowEl.append(scn);
+      frag.append(rowEl);
     });
     stopRow(tracks, sceneList.length, () => Object.keys(S.launched).forEach(HX.stopTrackClip), '', frag);
     flushBatch(grid, frag);
@@ -3275,10 +3274,13 @@
     grid.style.gridTemplateColumns = colTemplate(tracks.length);
     grid.innerHTML = ''; slotEls = {}; slotMeta = {}; colHeadEls = {}; statusRefs = {}; sceneEls = {}; navEls = {};
     const frag = makeBatch(grid);
-    tracks.forEach((t) => frag.append(makeColHead(t, t.name + ' · click to select, shift-click a range, ⌘-click one more (its regions show under the grid, to drag into a slot)')));
-    frag.append(scenesHeaderCell());
+    const hdrRow = h('div.sg-row', { role: 'row' });
+    tracks.forEach((t) => hdrRow.append(makeColHead(t, t.name + ' · click to select, shift-click a range, ⌘-click one more (its regions show under the grid, to drag into a slot)')));
+    hdrRow.append(scenesHeaderCell());
+    frag.append(hdrRow);
     for (let n = 0; n < rows; n++) {
       let filled = 0;
+      const rowEl = h('div.sg-row', { role: 'row' });
       tracks.forEach((t, ti) => {
         const s = C().slot(t.id, n);
         const grp = t.isGroup && HX.groups && HX.groups.ofBus ? HX.groups.ofBus(t) : null;
@@ -3388,7 +3390,7 @@
         if (!grp) bindSlotDrop(el, t, n, tracks, ti);
         slotEls[key] = el;
         slotMeta[key] = { el, prog: el._prog || null, tid: t.id, row: n, isGroup: !!grp, grp };
-        frag.append(el);
+        rowEl.append(el);
       });
       const sName = sceneNames[n] || ('Scene ' + (n + 1));
       const hdrMeta = HX.parseSceneHeader(sName);
@@ -3400,7 +3402,8 @@
       bindSceneDragAndMenu(scn, n, sName, rows);
       sceneEls[n] = scn; if (HX.autoSwitch) HX.autoSwitch.decorate(scn, n);
       cell(scn, null, n, tracks.length, 'Launch ' + (sceneNames[n] ? sName : ('scene ' + (n + 1))) + ', ' + filled + ' clip' + (filled === 1 ? '' : 's'), 'scene:' + n);
-      frag.append(scn);
+      rowEl.append(scn);
+      frag.append(rowEl);
     }
     stopRow(tracks, rows, () => HX.stopAllClips(), ' (on the bar)', frag);
     flushBatch(grid, frag);
@@ -3759,6 +3762,7 @@
   /* the stop buttons & Ableton-style Track Status fields under the grid: one per track, and Stop all under the scenes */
   function stopRow(tracks, row, stopAll, when, target) {
     const out = target || grid;
+    const rowEl = h('div.sg-row', { role: 'row' });
     tracks.forEach((t, ti) => {
       const isGrp = !!(t.isGroup || (HX.groups && HX.groups.ofBus && HX.groups.ofBus(t)));
       const stopSq = h('b.stop-sq', { 'aria-hidden': 'true' });
@@ -3780,7 +3784,7 @@
       el._launch = stopFn;
       cell(el, null, row, ti, 'Stop the clip of ' + t.name, 'stop:' + t.id);
       statusRefs[t.id] = { cell: el, stopSq, info: infoEl, cnt: cntEl, pie: pieEl, len: lenEl, bar: barEl, barFill, rem: remEl, sr: srEl, isGroup: isGrp, _active: false, _mode: '', _aria: '' };
-      out.append(el);
+      rowEl.append(el);
     });
     const allSq = h('b.stop-sq', { 'aria-hidden': 'true' });
     const allBadge = h('span.tstat-all-cnt', { id: 'tstat-all-sr' });
@@ -3788,7 +3792,8 @@
     all._launch = stopAll;
     cell(all, null, row, tracks.length, 'Stop all clips', 'stop:all');
     statusRefs.__all = { cell: all, stopSq: allSq, badge: allBadge, _cnt: -1 };
-    out.append(all);
+    rowEl.append(all);
+    out.append(rowEl);
   }
   function cell(el, t, row, col, label, key) {
     el.dataset.key = key || t.id + ':' + row;
@@ -3796,7 +3801,7 @@
     el.classList.add('cell-k');
     navEls[el.dataset.key] = el;
     el.dataset.label = label;
-    el.setAttribute('role', el.classList.contains('clip') ? 'gridcell' : 'button');
+    el.setAttribute('role', 'gridcell');
     el.setAttribute('aria-label', label);
     el.tabIndex = -1;
     (cells[row] || (cells[row] = []))[col] = el;

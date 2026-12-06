@@ -124,7 +124,7 @@ HX.mountSession();
 """ + GRID + r"""
 var out = { n: slots_().length, firstStops: stops(), group: grid.attrs.role, gridName: grid.attrs['aria-label'] };
 out.labels = [slot('a:0').attrs['aria-label'], slot('b:2').attrs['aria-label'], slot('a:1').attrs['aria-label']];
-out.roles = slots_().every(function (s) { return s.attrs.role === (s.cls.indexOf('clip') >= 0 ? 'gridcell' : 'button'); });
+out.roles = slots_().every(function (s) { return s.attrs.role === 'gridcell'; });
 out.xOutOfTab = slot('a:0').querySelector('.cue-x').tabIndex;
 slot('a:0').focus();
 var moves = [];
@@ -152,7 +152,7 @@ print(JSON.stringify(out));
 """, self.FILES)
         self.assertEqual(r["n"], 9)
         self.assertEqual(r["firstStops"], ["a:0"])
-        self.assertEqual(r["group"], "group")
+        self.assertEqual(r["group"], "grid")
         self.assertIn("arrow keys", r["gridName"])
         self.assertEqual(r["labels"], ["Drums, slot 1, Loop A", "Bass, slot 3, empty", "Drums, slot 2, Loop B, playing"])
         self.assertTrue(r["roles"])
@@ -240,7 +240,7 @@ calls = []; key('Enter');                                     /* Enter on a slot
 out.puts = puts; out.afterPut = calls;
 print(JSON.stringify(out));
 """, self.FILES)
-        self.assertEqual(r["names"], [["button", "Launch scene 1, 2 clips", -1], ["button", "Stop the clip of Drums", -1], ["button", "Stop all clips", -1]])
+        self.assertEqual(r["names"], [["gridcell", "Launch scene 1, 2 clips", -1], ["gridcell", "Stop the clip of Drums", -1], ["gridcell", "Stop all clips", -1]])
         self.assertEqual(r["calls"], ["scene 0", "stop b", "stop all"])
         self.assertEqual(r["selected"], "b")
         self.assertEqual(r["chip"][0], "button")
