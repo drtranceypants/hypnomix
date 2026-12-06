@@ -242,11 +242,14 @@
   bindToggle('btnSessionRec', 'sessionRec', 'Session Record ON — overdub into Session clips', 'Session Record OFF');
   bindToggle('btnOverdub', 'overdub', 'MIDI Arrangement Overdub ON', 'MIDI Arrangement Overdub OFF');
   bindToggle('btnBackToArr', 'backToArr', 'Back to Arrangement — arrangement playback resumed', 'Back to Arrangement', (el) => {
-    S.ui.backToArr = false;
-    el.classList.remove('on');
-    el.setAttribute('aria-pressed', 'false');
-    if (HX.stopAllClips) HX.stopAllClips();
-    HX.info('Back to Arrangement — stopped Session clip overrides');
+    if (HX.backToArrangement) {
+      HX.backToArrangement();
+    } else {
+      S.ui.backToArr = false;
+      el.classList.remove('on');
+      el.setAttribute('aria-pressed', 'false');
+    }
+    HX.info('Back to Arrangement — returned tracks to Arrangement playback');
     HX.toast && HX.toast('Back to Arrangement');
   });
   bindToggle('btnReenableAuto', 'reenableAuto', 'Re-enabled overridden automation lanes', 'Re-enable Automation', (el) => {
@@ -2810,6 +2813,7 @@
     HX.$('#btnMetro').classList.toggle('on', T.metro);
     if (btnPunchIn) { btnPunchIn.classList.toggle('on', !!T.punchIn); btnPunchIn.setAttribute('aria-pressed', String(!!T.punchIn)); }
     if (btnPunchOut) { btnPunchOut.classList.toggle('on', !!T.punchOut); btnPunchOut.setAttribute('aria-pressed', String(!!T.punchOut)); }
+    if (HX.cues && HX.cues.syncBackToArr) HX.cues.syncBackToArr();
   };
   HX.on('transport', syncTransport);
   /* an export holds the engine's transport (live.js): the buttons are disabled and say why */
@@ -3493,15 +3497,59 @@
     setConn(null, idleLabel());
     HX.$('#sessionName').textContent = S.session.name;
   }
+  function syncEngineIdentity(st) {
+    if (!st) return;
+    if (st.pid != null) HX.enginePid = st.pid;
+    if (st.session) {
+      HX.engineSessionPath = st.session;
+      if (S.session) S.session.path = st.session;
+    }
+  }
   /* Connected: the page reads the session and drives the engine through the app (POST /mcp). */
   async function connectNow() {
     setConn('busy', 'Connecting…');
     HX.mcp._starting = false;                      // the app says the engine is up: calls go through again (a poll may have seen "starting")
+    if (HX.api && HX.api.inApp && (!HX.enginePid || !HX.engineSessionPath)) {
+      try {
+        const st = HX.engineState || await HX.api.get('/api/daw/state');
+        if (st) { HX.engineState = st; syncEngineIdentity(st); }
+      } catch (_) {}
+    } else if (HX.engineState) {
+      syncEngineIdentity(HX.engineState);
+    }
     await HX.mcp.connect();
     await HX.loadFromEngine();
+    if (HX.engineSessionPath && S.session) S.session.path = HX.engineSessionPath;
+    /* Hydrate live transport state (rolling, sample, recordEnabled, punch, loop) before polling starts
+       so reloading the page mid-record never loses Rec state or stops a rolling engine. */
+    if (HX.mcp && HX.mcp.has && HX.mcp.has('transport_get_state')) {
+      try {
+        const ts = await HX.mcp.call('transport_get_state', {}, { quiet: true });
+        if (ts && S.session) {
+          const sr = S.session.sampleRate || 48000;
+          const beat = typeof ts.sample === 'number' ? HX.secToBeats(ts.sample / sr) : HX.T.stopBeat;
+          if (typeof ts.recordEnabled === 'boolean') HX.T.rec = ts.recordEnabled;
+          if (typeof ts.punchIn === 'boolean') HX.T.punchIn = ts.punchIn;
+          if (typeof ts.punchOut === 'boolean') HX.T.punchOut = ts.punchOut;
+          if (S.session.loop && typeof ts.playLoop === 'boolean') S.session.loop.on = ts.playLoop;
+          if (ts.rolling) {
+            HX.T.playing = true;
+            HX.T.anchorBeat = beat;
+            HX.T.anchorT = performance.now();
+            HX.T.trim = 0;
+          } else if (typeof ts.sample === 'number') {
+            HX.T.playing = false;
+            HX.T.stopBeat = beat;
+            HX.T.anchorBeat = beat;
+          }
+          HX.emit('transport');
+        }
+      } catch (_) {}
+    }
     HX.userMock = false; HX.dirty = false; dirtyAt = performance.now();
     setMode('engine');
     setConn('on', 'Engine'); HX.startPoll();
+    if (HX.cues && HX.cues.kick) HX.cues.kick();
     HX.$('#sessionName').textContent = S.session.name;
     if (HX.refreshSnapshots) HX.refreshSnapshots().catch(() => {});
     HX.toast('Connected to ' + S.session.name);
@@ -4231,6 +4279,7 @@
     try {
       const st = await HX.api.get('/api/daw/state');
       HX.engineState = st;
+      syncEngineIdentity(st);
       if (st.autosave) {
         if (typeof st.autosave.interval_sec === 'number') autosaveSec = st.autosave.interval_sec;
         if (st.autosave.recovery_available) showRecoveryBanner(st.autosave);

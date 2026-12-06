@@ -8,8 +8,134 @@
   /* batchd.js loads first and keeps click/count-in state on HX.T: extend that object, never replace it, or the toolbar,
      the engine and Settings would each read a different count-in */
   const T = (HX.T = Object.assign(HX.T || {}, { playing: false, rec: false, metro: false, punchIn: false, punchOut: false, anchorBeat: 0, anchorT: 0, stopBeat: 0, lastStop: 0, graceUntil: 0, trim: 0, speed: 1 }));
-  /* after a command, the engine's next replies may still show the old state for a moment */
-  const sent = () => { T.graceUntil = performance.now() + 600; if (HX.liveEngine) HX.liveEngine.kick(); };
+  /* after a command, the engine's next replies may still show the old state for a moment; never shorten an existing longer grace window */
+  const bumpGrace = (ms) => { T.graceUntil = Math.max(T.graceUntil || 0, performance.now() + ms); };
+  const sent = () => { bumpGrace(600); if (HX.liveEngine) HX.liveEngine.kick(); };
+
+  /* ── Multi-tab leader election (BroadcastChannel + localStorage heartbeat lock) ──
+     Exactly one tab owns Session->Arrangement capture and the past-end transport stop policy;
+     followers never write regions or call transport_stop at song end. */
+  const LEADER_KEY = 'hx_daw_leader_v1';
+  const LEADER_HB_MS = 1000;
+  const LEADER_TTL_MS = 3500;
+  const tabId = 'tab-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+  let isLeaderFlag = true;
+  let leaderChan = null;
+  function hasLS() {
+    try { return typeof localStorage !== 'undefined' && localStorage && typeof localStorage.getItem === 'function'; }
+    catch (_) { return false; }
+  }
+  function readLeaderLock() {
+    if (!hasLS()) return null;
+    try {
+      const raw = localStorage.getItem(LEADER_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch (_) { return null; }
+  }
+  function writeLeaderLock(ts) {
+    if (!hasLS()) return false;
+    try { localStorage.setItem(LEADER_KEY, JSON.stringify({ id: tabId, ts })); return true; }
+    catch (_) { return false; }
+  }
+  function setLeaderState(next) {
+    const prev = isLeaderFlag;
+    isLeaderFlag = !!next;
+    if (prev !== isLeaderFlag) HX.emit('tab-leader', isLeaderFlag);
+  }
+  function postLeaderMsg(msg) {
+    if (!leaderChan) return;
+    try { leaderChan.postMessage(Object.assign({ id: tabId, ts: Date.now() }, msg)); } catch (_) {}
+  }
+  function claimLeader(force) {
+    if (!hasLS()) { setLeaderState(true); return true; }
+    const now = Date.now();
+    const cur = readLeaderLock();
+    const expired = !cur || !cur.id || (now - (cur.ts || 0) > LEADER_TTL_MS);
+    if (force || expired || cur.id === tabId) {
+      writeLeaderLock(now);
+      const check = readLeaderLock();
+      const won = !!(check && check.id === tabId);
+      setLeaderState(won);
+      if (won) postLeaderMsg({ type: 'leader' });
+      return won;
+    }
+    setLeaderState(false);
+    return false;
+  }
+  function leaderHeartbeat() {
+    if (!hasLS()) return;
+    const now = Date.now();
+    const cur = readLeaderLock();
+    if (isLeaderFlag) {
+      if (cur && cur.id && cur.id !== tabId && (now - (cur.ts || 0) <= LEADER_TTL_MS)) {
+        setLeaderState(false);
+      } else {
+        writeLeaderLock(now);
+      }
+    } else if (!cur || !cur.id || (now - (cur.ts || 0) > LEADER_TTL_MS)) {
+      claimLeader(false);
+    }
+  }
+  function resignLeader() {
+    const was = isLeaderFlag;
+    if (was) HX.emit('tab-before-resign');
+    setLeaderState(false);
+    if (hasLS()) {
+      const cur = readLeaderLock();
+      if (cur && cur.id === tabId) {
+        try { localStorage.removeItem(LEADER_KEY); } catch (_) {}
+      }
+    }
+    if (was) postLeaderMsg({ type: 'resign' });
+  }
+  if (typeof BroadcastChannel === 'function') {
+    try {
+      leaderChan = new BroadcastChannel('hx-daw-leader');
+      if (typeof leaderChan.unref === 'function') leaderChan.unref();
+      leaderChan.onmessage = (ev) => {
+        const msg = ev && ev.data;
+        if (!msg || msg.id === tabId) return;
+        if (msg.type === 'leader') setLeaderState(false);
+        else if (msg.type === 'resign') claimLeader(false);
+        else if (msg.type === 'bta-sync') HX.emit('bta-sync', msg);
+      };
+    } catch (_) { leaderChan = null; }
+  }
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('storage', (ev) => {
+      if (!ev || ev.key !== LEADER_KEY) return;
+      leaderHeartbeat();
+    });
+    window.addEventListener('beforeunload', resignLeader);
+    window.addEventListener('pagehide', resignLeader);
+  }
+  claimLeader(false);
+  if (typeof setInterval === 'function') {
+    const hb = setInterval(leaderHeartbeat, LEADER_HB_MS);
+    if (hb && typeof hb.unref === 'function') hb.unref();
+  }
+  HX.tabLeader = {
+    id: tabId,
+    isLeader: () => isLeaderFlag,
+    claim: claimLeader,
+    resign: resignLeader,
+    broadcast: postLeaderMsg,
+    _heartbeat: leaderHeartbeat,
+  };
+
+  function barBeats() {
+    const m = (S.session && (S.session.meter || S.session.sig)) || [4, 4];
+    return Math.max(1, (m[0] || 4) * (4 / (m[1] || 4)));
+  }
+  function keepRollingPastEnd() {
+    if (T.rec) return true;
+    if (HX.cues && typeof HX.cues.hasActive === 'function' && HX.cues.hasActive()) return true;
+    if (HX.cues && typeof HX.cues.hasPending === 'function' && HX.cues.hasPending()) return true;
+    if (HX.cues && typeof HX.cues.hasPersistedArrRec === 'function' && HX.cues.hasPersistedArrRec()) return true;
+    if (HX.cues && HX.cues.available && HX.cues.available() && typeof HX.cues.isHydrated === 'function' && !HX.cues.isHydrated()) return true;
+    if (S.launched && Object.keys(S.launched).length > 0) return true;
+    return false;
+  }
 
   HX.pos = function () {
     if (!T.playing) return T.stopBeat;
@@ -18,12 +144,18 @@
     if (L.on && T.anchorBeat < L.end && b >= L.end) {
       b = L.start + ((b - L.start) % (L.end - L.start));
       T.anchorBeat = b; T.anchorT = performance.now();
+      if (!HX.mcp.connected && HX.cues && typeof HX.cues.onLoopWrap === 'function') HX.cues.onLoopWrap(L.start, L.end);
     }
     if (b >= S.session.lengthBeats) {
+      if (keepRollingPastEnd()) return b;
+      /* Never stop a rolling engine that was already past song end (e.g. page reload mid-session/mid-record) */
+      if (T.anchorBeat >= S.session.lengthBeats) return b;
+      /* Follower tabs never stop the transport past song end: only the elected leader owns the past-end policy */
+      if (HX.tabLeader && !HX.tabLeader.isLeader()) return b;
       T.playing = false; T.stopBeat = S.session.lengthBeats; T.lastStop = performance.now();
       setTimeout(() => HX.emit('transport'));
-      /* the engine does not stop at the end by itself: without this it rolls on, silently, while the view says stopped */
-      if (HX.mcp.connected) { T.graceUntil = performance.now() + 2000; HX.mcp.stop().then(sent, refused); }
+      /* plain Arrangement playback stops at the song end (engine does not stop by itself) */
+      if (HX.mcp.connected) { T.graceUntil = Math.max(T.graceUntil || 0, performance.now() + 2000); HX.mcp.stop().then(sent, refused); }
       return T.stopBeat;
     }
     return b;
@@ -38,11 +170,26 @@
     else if (!/-32003/.test(e.message)) HX.toast(e.message);
     if (HX.liveEngine) HX.liveEngine.kick();
   };
-  HX.play = async function (fromBeat) {
+  let transportChain = Promise.resolve();
+  let transportBusy = 0;
+  function queueTransport(fn) {
+    const run = () => {
+      try { return Promise.resolve(fn()); }
+      catch (e) { return Promise.reject(e); }
+    };
+    const p = transportBusy === 0 ? run() : transportChain.then(run, run);
+    transportBusy++;
+    const done = () => { transportBusy = Math.max(0, transportBusy - 1); };
+    transportChain = p.then(done, done);
+    return p;
+  }
+
+  HX.play = async function (fromBeat, opts) {
     if (busy()) return;
+    const fromSession = !!(opts && opts.fromSession);
     const lp = S.session && S.session.loop;
     const inArrangeHost = S.ui && (S.ui.view === 'arrange' || (S.ui.view === 'dj' && (!HX.djState || HX.djState.peek === 'arrange')));
-    const hasInsert = inArrangeHost && typeof S.ui.insertBeat === 'number' && Number.isFinite(S.ui.insertBeat);
+    const hasInsert = !fromSession && inArrangeHost && typeof S.ui.insertBeat === 'number' && Number.isFinite(S.ui.insertBeat);
     let locateTarget = null;
     if (fromBeat != null) {
       T.stopBeat = fromBeat;
@@ -50,41 +197,86 @@
     } else if (hasInsert) {
       T.stopBeat = S.ui.insertBeat;
       locateTarget = S.ui.insertBeat;
-    } else if (lp && lp.on && Number.isFinite(lp.start)) {
+    } else if (!fromSession && lp && lp.on && Number.isFinite(lp.start)) {
       T.stopBeat = lp.start;
       locateTarget = lp.start;
     }
     T.anchorBeat = T.stopBeat; T.anchorT = performance.now(); T.playing = true; T.trim = 0;
     HX.emit('transport');
     if (HX.mcp.connected) {
-      if (locateTarget != null && S.session && S.session.sampleRate) {
-        const sample = Math.round(HX.beatsToSec(locateTarget) * S.session.sampleRate);
-        try { await HX.mcp.locate(sample); } catch (_) {}
-      }
-      if (lp && lp.on && HX.liveEngine && HX.liveEngine.loop) {
-        HX.liveEngine.loop(true).then(sent);
-      } else HX.mcp.play().then(sent, refused);
-      T.graceUntil = performance.now() + 2000;
+      bumpGrace(2000);
+      return queueTransport(async () => {
+        bumpGrace(2000);
+        if (locateTarget != null && S.session && S.session.sampleRate) {
+          const sample = Math.round(HX.beatsToSec(locateTarget) * S.session.sampleRate);
+          try { await HX.mcp.locate(sample); } catch (_) {}
+        }
+        if (lp && lp.on && HX.liveEngine && HX.liveEngine.loop) {
+          try { const r = await HX.liveEngine.loop(true); sent(r); return r; } catch (e) { refused(e); }
+        } else {
+          try { const r = await HX.mcp.play(); sent(r); return r; } catch (e) { refused(e); }
+        }
+      });
     }
     else HX.log('mock', 'transport_play {}');
   };
   HX.stop = async function () {
     if (busy()) return;
     if (!T.playing) {
-      // second stop returns to the start (Live-style)
-      HX.locate(0);
-      return;
+      // second stop returns to 1.1.1 and ensures the whole Set is stopped (Live-style): cue_stop -> transport_stop -> locate(0)
+      if (S.launched && Object.keys(S.launched).length) {
+        Object.keys(S.launched).forEach((k) => delete S.launched[k]);
+        HX.emit('launch');
+      }
+      T.stopBeat = 0; T.anchorBeat = 0; T.anchorT = performance.now(); T.trim = 0;
+      HX.emit('transport');
+      if (!HX.mcp.connected) {
+        HX.log('mock', 'transport_locate_sample {"sample":0}');
+        return;
+      }
+      bumpGrace(2000);
+      return queueTransport(async () => {
+        if (HX.cues && HX.cues.available && HX.cues.available() && HX.cues.hasActive && HX.cues.hasActive()) {
+          try { await HX.stopAllClips({ now: true }); } catch (_) {}
+        }
+        bumpGrace(2000);
+        try { const r = await HX.mcp.locate(0); sent(r); return r; } catch (e) { refused(e); }
+      });
     }
     const wasRec = T.rec;
-    T.stopBeat = HX.pos(); T.playing = false; T.lastStop = performance.now();
+    const stopBeat = HX.pos();
+    T.stopBeat = stopBeat; T.playing = false; T.lastStop = performance.now();
+    const hadActiveCues = !!(HX.mcp.connected && HX.cues && HX.cues.available && HX.cues.available() && ((HX.cues.hasActive && HX.cues.hasActive()) || (HX.cues.hasPending && HX.cues.hasPending())));
+    if (HX.cues && HX.cues.clearPending) HX.cues.clearPending();
+    const hasArrRec = !!(HX.cues && HX.cues.captureStopForArrRec && HX.cues.captureStopForArrRec(stopBeat));
     Object.keys(S.launched).forEach((k) => delete S.launched[k]);
     HX.emit('transport'); HX.emit('launch');
     if (HX.mcp.connected) {
-      /* a take was being recorded: the engine writes its region as it stops, so the armed tracks are read again after a moment (not on the next 3 s refresh) */
-      HX.mcp.stop().then((r) => { sent(r); if (wasRec && HX.refreshRegions) setTimeout(() => HX.refreshRegions(HX.allTracks().filter((t) => t.arm && t.real).map((t) => t.id)), 300); }, refused);
-      T.graceUntil = performance.now() + 2000;
+      bumpGrace(2000);
+      return queueTransport(async () => {
+        if (hadActiveCues) {
+          try { await HX.stopAllClips({ now: true }); } catch (_) {}
+        }
+        let stopRes = null;
+        try {
+          stopRes = await HX.mcp.stop();
+          sent(stopRes);
+          if (wasRec && HX.refreshRegions) setTimeout(() => HX.refreshRegions(HX.allTracks().filter((t) => t.arm && t.real).map((t) => t.id)), 300);
+        } catch (e) {
+          refused(e);
+        }
+        if (hasArrRec && HX.cues && HX.cues.flushArrangementRec) {
+          const engSample = stopRes && typeof stopRes.sample === 'number' ? stopRes.sample : null;
+          if (engSample != null && HX.cues.updateStopSampleForArrRec) HX.cues.updateStopSampleForArrRec(engSample);
+          return await HX.cues.flushArrangementRec();
+        }
+        return stopRes;
+      });
     }
-    else HX.log('mock', 'transport_stop {}');
+    HX.log('mock', 'transport_stop {}');
+    if (hasArrRec && HX.cues && HX.cues.flushArrangementRec) {
+      return HX.cues.flushArrangementRec();
+    }
   };
   HX.toggle = () => (T.playing ? HX.stop() : HX.play());
   /* the engine is gone (or stopped answering): the view stops where it was, it does not keep playing by itself */
@@ -96,12 +288,18 @@
   };
   HX.locate = function (beat, quiet) {
     if (!quiet && busy()) return;
-    beat = HX.clamp(beat, 0, S.session.lengthBeats);
+    beat = Math.max(0, Number.isFinite(+beat) ? +beat : 0);
     T.stopBeat = beat; T.anchorBeat = beat; T.anchorT = performance.now(); T.trim = 0;
     HX.emit('transport');
     const sample = Math.round(HX.beatsToSec(beat) * S.session.sampleRate);
     if (quiet) return;
-    if (HX.mcp.connected) { T.graceUntil = performance.now() + 2000; HX.mcp.locate(sample).then(sent, refused); }
+    if (HX.mcp.connected) {
+      bumpGrace(2000);
+      return queueTransport(async () => {
+        bumpGrace(2000);
+        try { const r = await HX.mcp.locate(sample); sent(r); return r; } catch (e) { refused(e); }
+      });
+    }
     else HX.log('mock', 'transport_locate_sample {"sample":' + sample + '}');
   };
   HX.toggleLoop = function () {
@@ -147,6 +345,8 @@
   HX.toggleRec = function () {
     if (busy()) return;
     T.rec = !T.rec; HX.emit('transport');
+    if (T.rec && HX.tabLeader && HX.tabLeader.claim) HX.tabLeader.claim(true);
+    if (HX.cues && HX.cues.onRecChange) HX.cues.onRecChange(T.rec);
     if (HX.mcp.connected) HX.liveEngine.rec(T.rec);
     else HX.log('mock', 'transport_set_record_enable {"enabled":' + T.rec + '}');
   };
@@ -204,15 +404,29 @@
     const sc = S.scenes[sceneIdx];
     const slot = sc && sc.slots[S.session.tracks.findIndex((t) => t.id === trackId)];
     if (!slot) { delete S.launched[trackId]; HX.emit('launch'); return; }
-    if (!T.playing) { S.launched[trackId] = { scene: sceneIdx, clipId: slot.clipId, startBeat: T.stopBeat, len: slot.len }; HX.play(); }
-    else S.launched[trackId] = { scene: sceneIdx, clipId: slot.clipId, startBeat: Math.ceil(HX.pos() / 4 + 0.0001) * 4, len: slot.len, queued: true };
+    const bar = barBeats();
+    if (!T.playing) { S.launched[trackId] = { scene: sceneIdx, clipId: slot.clipId, startBeat: T.stopBeat, len: slot.len }; HX.play(undefined, { fromSession: true }); }
+    else S.launched[trackId] = { scene: sceneIdx, clipId: slot.clipId, startBeat: Math.ceil(HX.pos() / bar + 0.0001) * bar, len: slot.len, queued: true };
     HX.log('mock', 'clip launch ' + JSON.stringify({ track: HX.track(trackId).name, scene: sc.name }) + ' (no MCP tool for cues yet)');
     HX.emit('launch');
   };
   HX.launchScene = function (i) {
     const sc = S.scenes && S.scenes[i];
     if (sc && sc.name && HX.applySceneHeader) HX.applySceneHeader(sc.name);
-    S.session.tracks.forEach((t) => HX.launch(t.id, i));
+    const wasPlaying = T.playing;
+    const bar = barBeats();
+    const startBeat = wasPlaying ? Math.ceil(HX.pos() / bar + 0.0001) * bar : T.stopBeat;
+    let launchedAny = false;
+    S.session.tracks.forEach((t, idx) => {
+      const slot = sc && sc.slots[idx];
+      if (!slot) { delete S.launched[t.id]; return; }
+      S.launched[t.id] = wasPlaying
+        ? { scene: i, clipId: slot.clipId, startBeat, len: slot.len, queued: true }
+        : { scene: i, clipId: slot.clipId, startBeat, len: slot.len };
+      launchedAny = true;
+    });
+    if (!wasPlaying && (launchedAny || sc)) HX.play(undefined, { fromSession: true });
+    HX.emit('launch');
   };
   HX.stopTrackClip = function (trackId) { delete S.launched[trackId]; HX.emit('launch'); };
   function quantizeLaunches(beat) {
@@ -478,12 +692,35 @@
   }
 
   function applyLocalBpm(bpm) {
-    const beat = HX.pos();
+    const oldBpm = (S.session && S.session.tempo) || 120;
+    const pos = HX.pos();
+    const sec = (pos * 60) / oldBpm;
     S.session.tempo = bpm;
-    if (T.playing) { T.anchorBeat = beat; T.anchorT = performance.now(); }
+    const newBeat = (sec * bpm) / 60;
+    if (T.playing) { T.anchorBeat = newBeat; T.anchorT = performance.now(); }
+    else { T.stopBeat = newBeat; T.anchorBeat = newBeat; }
     const el = HX.$ && HX.$('#tempo');
     if (el) el.textContent = bpm.toFixed(2);
   }
+  async function reloadTempoGrid() {
+    if (HX.grid) {
+      if (HX.mcp && HX.mcp.connected && typeof HX.grid.load === 'function') {
+        try { await HX.grid.load(); } catch (_) {}
+      } else if (typeof HX.grid.set === 'function') {
+        HX.grid.set(null);
+      }
+    }
+    HX.emit('tempo-change', { tempo: S.session && S.session.tempo, meter: S.session && S.session.meter });
+  }
+  let tempoSyncPending = false;
+  HX.on('meter-frame', (m) => {
+    if (!m || typeof m.tempoBpm !== 'number' || !isFinite(m.tempoBpm) || !S.session || tempoSyncPending) return;
+    if (Math.abs(m.tempoBpm - S.session.tempo) > 0.005) {
+      tempoSyncPending = true;
+      applyLocalBpm(Math.round(m.tempoBpm * 100) / 100);
+      reloadTempoGrid().finally(() => { tempoSyncPending = false; });
+    }
+  });
 
   /* a live preview (drag or tap) remembers the tempo it started from, so a refused edit goes back to it */
   let previewBase = null;
@@ -521,6 +758,7 @@
       previewBase = null;
       if (!HX.mcp.connected) {
         applyLocalBpm(bpm);
+        await reloadTempoGrid();
         if (HX.sync && HX.sync.state && HX.sync.state.linkEnabled && HX.sync.canLinkTempo()) {
           HX.sync.setLinkTempo(bpm).catch(() => {});
         }
@@ -561,6 +799,7 @@
         if (HX.sync && HX.sync.state && HX.sync.state.linkEnabled && HX.sync.canLinkTempo()) {
           HX.sync.setLinkTempo(bpm).catch(() => {});
         }
+        await reloadTempoGrid();
         if (HX.auto && HX.auto.tempo && HX.auto.tempo.shown) HX.auto.loadTempo().catch(() => {});
         return true;
       } catch (e) {
@@ -581,6 +820,7 @@
       const bar = barOverride != null ? barOverride : 1;
       if (!HX.mcp.connected) {
         applyLocalMeter(num, den);
+        await reloadTempoGrid();
         HX.log('mock', 'tempo_set_meter ' + JSON.stringify({ bar, divisions_per_bar: num, note_value: den }));
         return true;
       }
@@ -593,6 +833,7 @@
       try {
         await HX.mcp.call('tempo_set_meter', { bar, divisions_per_bar: num, note_value: den });
         if (bar === 1) applyLocalMeter(num, den);
+        await reloadTempoGrid();
         if (bar > 1) HX.toast('Time signature set to ' + num + ' / ' + den + ' at bar ' + bar, 3000);
         return true;
       } catch (e) {

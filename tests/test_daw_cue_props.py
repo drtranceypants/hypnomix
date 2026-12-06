@@ -710,7 +710,8 @@ let AS;
   calls.length = 0;
   AS.tick(80);
   assert.strictEqual(AS.active, false, 'stops when the final section finishes');
-  assert(calls.some((c) => c.name === 'cue_stop' && c.args.now === true), 'clips are stopped at the end');
+  assert(calls.some((c) => c.name === 'cue_stop' && c.args.now === false), 'clips are stopped quantized at the end');
+  assert(!calls.some((c) => c.name === 'transport_stop'), 'Stop All Clips keeps the transport rolling');
   assert.strictEqual(swBtn.textContent, '\u21E2 Auto-Switch');
   assert.strictEqual(swBtn.getAttribute('aria-pressed'), 'false');
 
