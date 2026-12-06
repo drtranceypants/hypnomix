@@ -4925,6 +4925,223 @@ async function runScenario(tools) {
             self.assertTrue(sc["tab2AfterCleanPoll"]["overridden130"])
             self.assertTrue(sc["tab2AfterRelaunch"]["overridden23271"])
 
+    def test_r8_1_waiting_to_switch_hold_and_handover_durations_engine_state_driven(self):
+        """R8-1: Key Arrangement Record handover logic strictly on engine state (no 500ms timer):
+        - 1.4s waiting_to_switch hold across a bar (even at None quantize) never reopens/backdates slot 0
+        - incoming take opens at the sample engine first reports it playing; outgoing closes at that same sample
+        - slot 1 playing 0.2s, 0.6s, 1.5s, and 4.0s before Stop each yields exactly 2 contiguous regions (0 overlap)
+        - an open take on a slot the engine reports stopped closes at lastSeenPlayingSample and never reopens."""
+        script = r"""
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const root = __ROOT__;
+
+function makeEnv() {
+  let nowMs = 1000;
+  let captures = [];
+  let nextRegionId = 1;
+  const bus = {};
+  const HX = {
+    S: {
+      session: {
+        name: 'R81Test', path: '/tmp/r81', tempo: 120, meter: [4, 4], sampleRate: 48000, lengthBeats: 128,
+        tracks: [{ id: '23271', name: 'Loops', kind: 'audio', real: true, clips: [] }],
+        returns: [], master: { id: 'm', name: 'Master', isMaster: true },
+      },
+      ui: { view: 'session', backToArr: false },
+      history: [], future: [], launched: {},
+    },
+    T: { playing: false, rec: false, sessionRec: false, beat: 0, anchorBeat: 0, anchorT: 1000 },
+    engineSessionPath: '/tmp/r81',
+    enginePid: 81001,
+    mcp: {
+      connected: true,
+      has: (n) => ['cue_list', 'cue_launch', 'cue_stop', 'transport_play', 'transport_stop', 'transport_locate_sample', 'cue_capture_to_arrangement', 'region_resize_samples', 'session_undo', 'session_redo'].includes(n),
+      call: async (name, args) => {
+        if (name === 'cue_launch' || name === 'cue_stop') return { ok: true };
+        if (name === 'transport_play') return { ok: true, sample: Math.round((HX.T.beat / 2) * 48000) };
+        if (name === 'transport_stop') return { ok: true, sample: Math.round((HX.T.beat / 2) * 48000) };
+        if (name === 'transport_locate_sample') return { ok: true, sample: args.sample || 0 };
+        if (name === 'cue_capture_to_arrangement') {
+          const id = 'r' + (nextRegionId++);
+          /* 8.0 s clip (384000 samples) so even a 4.0 s play produces 1 region per take */
+          captures.push({ id, track_id: args.track_id, slot: args.slot, at_sample: args.at_sample, end_sample: args.at_sample + 384000 });
+          return { ok: true, regionId: id, lengthSamples: 384000 };
+        }
+        if (name === 'region_resize_samples') {
+          const rid = args.region_id || args.regionId;
+          const c = captures.find((x) => x.id === rid);
+          if (c) {
+            const s = args.start_sample != null ? args.start_sample : args.startSample;
+            const e = args.end_sample != null ? args.end_sample : args.endSample;
+            if (s != null) c.at_sample = s;
+            if (e != null) c.end_sample = e;
+          }
+          return { ok: true };
+        }
+        return { ok: true };
+      },
+    },
+    tabLeader: { id: 'tab-r81', isLeader: () => true, claim: () => true, broadcast: () => {} },
+    $: () => null,
+    on: (ev, fn) => { (bus[ev] = bus[ev] || []).push(fn); },
+    emit: (ev, d) => { (bus[ev] || []).forEach((fn) => fn(d)); },
+    track: (id) => HX.S.session.tracks.find((t) => t.id === String(id)),
+    pos: () => HX.T.beat,
+    serial: (fn) => fn(),
+    toast: () => {}, log: () => {},
+    play: async () => { HX.T.playing = true; HX.T.anchorBeat = HX.T.beat; HX.T.anchorT = nowMs; return { ok: true, sample: Math.round((HX.T.beat / 2) * 48000) }; },
+    stop: async () => {
+      const endBeat = HX.T.beat;
+      HX.T.playing = false;
+      HX.cues.captureStopForArrRec(endBeat);
+      await HX.cues.flushArrangementRec();
+      return { ok: true, sample: Math.round((endBeat / 2) * 48000) };
+    },
+  };
+  const ctx = vm.createContext({
+    window: null, document: { getElementById: () => null, querySelector: () => null },
+    HX, performance: { now: () => nowMs },
+    setTimeout: () => 1, clearTimeout: () => {},
+    localStorage: { length: 0, key: () => null, getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    console,
+  });
+  ctx.window = ctx;
+  vm.runInContext(fs.readFileSync(path.join(root, 'js/cues.js'), 'utf8'), ctx);
+  return {
+    HX,
+    getCaptures: () => captures.slice().sort((a, b) => a.at_sample - b.at_sample || a.slot - b.slot),
+    clearCaptures: () => { captures = []; },
+  };
+}
+
+function snap(sample, rolling, playingSlot, s0State, s1State, opts = {}) {
+  const s0Frac = opts.s0Frac != null ? opts.s0Frac : 0;
+  const s1Frac = opts.s1Frac != null ? opts.s1Frac : 0;
+  return {
+    sample, sampleRate: 48000, rolling, scenes: 8,
+    tracks: [{
+      trackId: '23271', name: 'Loops', dataType: 'audio', playingSlot,
+      slots: [
+        { slot: 0, name: 'Loop A', state: s0State, queued: !!opts.s0Queued, quantize: 'none', lengthSeconds: 8.0, beats: 16, positionFraction: s0Frac, followAction: 'again' },
+        { slot: 1, name: 'Loop B', state: s1State, queued: !!opts.s1Queued, quantize: 'none', lengthSeconds: 8.0, beats: 16, positionFraction: s1Frac, followAction: 'again' },
+      ],
+    }],
+  };
+}
+
+async function runHandoverCase(holdSec, slot1DurSec) {
+  const env = makeEnv();
+  const { HX } = env;
+  const SR = 48000;
+  const launch1Sample = Math.round(0.6 * SR);                    // 28800
+  const switchSample = Math.round((0.6 + holdSec) * SR);         // e.g. 96000 for 1.4s hold
+  const stopSample = Math.round((0.6 + holdSec + slot1DurSec) * SR);
+
+  HX.T.playing = false;
+  HX.T.rec = true;
+  HX.T.beat = 0;
+  HX.cues.apply(snap(0, false, -1, 'stopped', 'stopped'), HX.cues._seq(), HX.cues._launchGen().doneGen);
+
+  /* Launch slot 0 (None quantize) */
+  await HX.launch('23271', 0);
+  for (const t of [0.15, 0.30, 0.45]) {
+    const sm = Math.round(t * SR);
+    HX.T.beat = (sm / SR) * 2;
+    HX.cues.apply(snap(sm, true, 0, 'running', 'stopped', { s0Frac: sm / 384000 }), HX.cues._seq(), HX.cues._launchGen().doneGen);
+  }
+
+  /* Launch slot 1 (None quantize) at 0.6s */
+  HX.T.beat = (launch1Sample / SR) * 2;
+  await HX.launch('23271', 1);
+
+  /* Simulate Engine 0.5.0 holding outgoing slot 0 in waiting_to_switch across the holdSec window (e.g. 1.4s across bar) */
+  for (let sm = launch1Sample + 7200; sm < switchSample; sm += 7200) {
+    HX.T.beat = (sm / SR) * 2;
+    HX.cues.apply(
+      snap(sm, true, 0, 'waiting_to_switch', 'waiting_to_start', { s0Frac: sm / 384000, s1Queued: true }),
+      HX.cues._seq(), HX.cues._launchGen().doneGen
+    );
+  }
+
+  /* Engine switches to slot 1 at switchSample; poll every 150ms (7200 samples) until Stop */
+  const firstPollAfterSwitch = Math.min(stopSample - 2400, switchSample + 4800);
+  for (let sm = firstPollAfterSwitch; sm < stopSample; sm += 7200) {
+    HX.T.beat = (sm / SR) * 2;
+    HX.cues.apply(
+      snap(sm, true, 1, 'stopped', 'running', { s1Frac: Math.max(0, (sm - switchSample) / 384000) }),
+      HX.cues._seq(), HX.cues._launchGen().doneGen
+    );
+  }
+
+  HX.T.beat = (stopSample / SR) * 2;
+  await HX.stop();
+
+  const caps = env.getCaptures();
+  return { holdSec, slot1DurSec, switchSample, stopSample, caps };
+}
+
+async function runStoppedTakeCase() {
+  /* Open take on slot 0 -> confirmed playing at 14400 & 28800 -> engine reports stopped at 38400 & 48000 -> Stop at 57600 */
+  const env = makeEnv();
+  const { HX } = env;
+  const SR = 48000;
+  HX.T.playing = false;
+  HX.T.rec = true;
+  HX.T.beat = 0;
+  HX.cues.apply(snap(0, false, -1, 'stopped', 'stopped'), HX.cues._seq(), HX.cues._launchGen().doneGen);
+  await HX.launch('23271', 0);
+  HX.T.beat = (14400 / SR) * 2;
+  HX.cues.apply(snap(14400, true, 0, 'running', 'stopped', { s0Frac: 14400 / 384000 }), HX.cues._seq(), HX.cues._launchGen().doneGen);
+  HX.T.beat = (28800 / SR) * 2;
+  HX.cues.apply(snap(28800, true, 0, 'running', 'stopped', { s0Frac: 28800 / 384000 }), HX.cues._seq(), HX.cues._launchGen().doneGen);
+  /* Engine now reports slot 0 stopped at 38400 and stays stopped at 48000 */
+  HX.T.beat = (38400 / SR) * 2;
+  HX.cues.apply(snap(38400, true, -1, 'stopped', 'stopped'), HX.cues._seq(), HX.cues._launchGen().doneGen);
+  const activeAfterStopped = Object.keys(HX.cues.arrRec.active);
+  HX.T.beat = (48000 / SR) * 2;
+  HX.cues.apply(snap(48000, true, -1, 'stopped', 'stopped'), HX.cues._seq(), HX.cues._launchGen().doneGen);
+  HX.T.beat = (57600 / SR) * 2;
+  await HX.stop();
+  return { activeAfterStopped, caps: env.getCaptures() };
+}
+
+(async () => {
+  const cases = [];
+  /* 1.4s waiting_to_switch hold across a bar + slot 1 playing 0.2s, 0.6s, 1.5s, 4.0s */
+  for (const dur of [0.2, 0.6, 1.5, 4.0]) {
+    cases.push(await runHandoverCase(1.4, dur));
+  }
+  /* Immediate handover (0s hold) + slot 1 playing 0.2s, 0.6s, 1.5s, 4.0s */
+  for (const dur of [0.2, 0.6, 1.5, 4.0]) {
+    cases.push(await runHandoverCase(0, dur));
+  }
+  const stoppedCase = await runStoppedTakeCase();
+  console.log(JSON.stringify({ cases, stoppedCase }));
+})();
+""".replace("__ROOT__", json.dumps(str(ROOT)))
+        r = _run_node(script)
+        for c in r["cases"]:
+            label = f"hold={c['holdSec']}s dur={c['slot1DurSec']}s"
+            caps = c["caps"]
+            self.assertEqual(len(caps), 2, f"{label}: expected 2 regions, got {caps}")
+            self.assertEqual(caps[0]["slot"], 0, f"{label}: {caps}")
+            self.assertEqual(caps[1]["slot"], 1, f"{label}: {caps}")
+            self.assertEqual(caps[0]["at_sample"], 0, f"{label}: {caps}")
+            self.assertEqual(caps[0]["end_sample"], c["switchSample"], f"{label}: outgoing must close at switch sample {caps}")
+            self.assertEqual(caps[1]["at_sample"], c["switchSample"], f"{label}: incoming must open at switch sample {caps}")
+            self.assertEqual(caps[1]["end_sample"], c["stopSample"], f"{label}: {caps}")
+            self.assertEqual(caps[1]["at_sample"] - caps[0]["end_sample"], 0, f"{label}: gap/overlap {caps}")
+
+        # Stopped take closed at last sample seen playing (28800) and never reopened
+        sc = r["stoppedCase"]
+        self.assertEqual(sc["activeAfterStopped"], [])
+        self.assertEqual(len(sc["caps"]), 1, sc["caps"])
+        self.assertEqual(sc["caps"][0]["slot"], 0)
+        self.assertEqual(sc["caps"][0]["at_sample"], 0)
+        self.assertEqual(sc["caps"][0]["end_sample"], 28800)
+
 
 if __name__ == "__main__":
     unittest.main()

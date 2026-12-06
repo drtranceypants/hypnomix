@@ -652,6 +652,7 @@
       name: (slotObj && slotObj.name) || '',
       closed: false,
       lastFrac: -1,
+      lastSeenPlayingSample: start,
     }, extra || {});
     saveArrRecState();
     return rec.active[tid];
@@ -737,19 +738,20 @@
     const expectedStart = qCode === 'none' ? atRounded : snapSampleToQuant(atRounded, slotObj && slotObj.quantize, 'ceil');
     const onGridNow = Math.abs(expectedStart - atRounded) <= Math.round(recSr() * 0.02);
     const prevSlot = rec.active[tid] ? rec.active[tid].slot : null;
-    if (qCode === 'none' || (fromStopped && onGridNow)) {
+    const isHandover = prevSlot != null && prevSlot !== slot;
+    if ((qCode === 'none' && !isHandover) || (fromStopped && onGridNow)) {
       delete rec.queued[tid];
       const launchAt = qCode === 'none' ? atRounded : expectedStart;
       openActiveRecord(tid, slot, launchAt, slotObj, null, {
         fromStopped: !!fromStopped,
-        confirmedByPoll: !fromStopped && (prevSlot == null || prevSlot === slot),
-        prevSlot: (prevSlot != null && prevSlot !== slot) ? prevSlot : null,
+        confirmedByPoll: !fromStopped,
       });
       return;
     }
     const isRetrigger = !!(rec.active[tid] && rec.active[tid].slot === slot);
-    /* Quantized launch not on a boundary (including mid-bar launch from stopped) waits in rec.queued
-       until cue_list confirms state === 'running', preventing phantom slivers during waiting_to_start. */
+    /* Quantized launches and same-track None-quantize handovers wait in rec.queued until
+       cue_list confirms the incoming slot is playing, so the outgoing take stays open until
+       the engine actually switches (even across multi-bar waiting_to_switch holds). */
     rec.queued[tid] = {
       id: allocLaunchId(),
       trackId: tid,
@@ -760,6 +762,7 @@
       fromStopped: !!fromStopped,
       quantize: qCode,
       isRetrigger,
+      isHandover,
       clipLenSamples: lenSec > 0 ? Math.round(lenSec * recSr()) : 0,
       looping: isLoopingSlot(slotObj),
       name: (slotObj && slotObj.name) || '',
@@ -801,11 +804,12 @@
       const pSlot = tr.playingSlot;
       const s = pSlot >= 0 ? tr.slots[pSlot] : null;
       const isPlayingNow = !!(s && (s.state === 'running' || s.state === 'waiting_to_stop' || s.state === 'waiting_to_switch' || s.state === 'waiting_for_retrigger'));
-      const canOpenNew = !!(s && (s.state === 'running' || s.state === 'waiting_to_switch' || s.state === 'waiting_for_retrigger'));
+      const isOutgoingState = !!(s && (s.state === 'waiting_to_switch' || s.state === 'waiting_to_stop'));
+      const canOpenNew = !!(s && (s.state === 'running' || s.state === 'waiting_for_retrigger'));
+      const hasQueuedSlotOnTrack = Object.values(tr.slots || {}).some((sl) => sl && (sl.queued || sl.state === 'waiting_to_start'));
       const q = rec.queued[tid];
       const act = rec.active[tid];
-      const handoverSettling = !!(act && !act.confirmedByPoll && act.prevSlot != null && rec.stoppingAt[tid] == null && nowSample <= act.launchSample + Math.round(rSr * 0.5));
-      const outgoingHandover = !!(handoverSettling && act.prevSlot === pSlot);
+      const noneHandoverPending = !!(q && q.isHandover && q.quantize === 'none');
 
       if (isPlayingNow) {
         /* 1. Queued re-trigger of the same slot: wait for boundary / wrap, then close old and open new */
@@ -819,13 +823,20 @@
             openActiveRecord(tid, pSlot, retriggerAt, s, q.id);
           }
         } else if (q && !q.isRetrigger && q.slot === pSlot && canOpenNew && (pollSeq == null || pollSeq >= q.queuedAtSeq)) {
-          /* 2. Queued switch / new clip launch confirmed running */
+          /* 2. Queued switch / new clip launch confirmed playing: open incoming and close outgoing at the same sample */
           const lenSec = slotLenSecAt(s, nowSample, tid, pSlot);
           let startSample = q.expectedStartSample;
           if (lp && startSample >= lp.end - tolSamples && nowSample < lp.end - tolSamples) {
             startSample = lp.start;
           }
-          if (s.positionFraction != null && lenSec > 0 && s.positionFraction >= 0) {
+          if (q.quantize === 'none') {
+            if (s.positionFraction != null && lenSec > 0 && s.positionFraction >= 0) {
+              const est = Math.max(0, Math.round(nowSample - s.positionFraction * lenSec * rSr));
+              startSample = act ? Math.max(act.launchSample, Math.min(nowSample, est)) : Math.min(nowSample, est);
+            } else {
+              startSample = nowSample;
+            }
+          } else if (s.positionFraction != null && lenSec > 0 && s.positionFraction >= 0) {
             const est = Math.max(0, Math.round(nowSample - s.positionFraction * lenSec * rSr));
             if (q.fromStopped && Math.abs(est - q.queuedAtSample) < Math.abs(est - startSample) && Math.abs(est - q.queuedAtSample) <= rSr * 0.5) {
               startSample = q.queuedAtSample;
@@ -839,9 +850,9 @@
           }
           delete rec.queued[tid];
           openActiveRecord(tid, pSlot, startSample, s, q.id);
-        } else if (canOpenNew && !launchPending && !outgoingHandover && (!act || act.slot !== pSlot)) {
-          /* 3. Clip started via follow-action or external trigger (no local queue entry); never open from waiting_to_stop alone,
-                and never reopen the outgoing slot from a stale/pre-switch poll while a None-quantize handover is settling. */
+        } else if (canOpenNew && !launchPending && !isOutgoingState && !hasQueuedSlotOnTrack && !q && (!act || act.slot !== pSlot)) {
+          /* 3. Clip started via follow-action or external trigger (no local queue entry);
+                never reopen or backdate while the outgoing slot is waiting_to_switch / waiting_to_stop or any slot is queued. */
           const lenSec = slotLenSecAt(s, nowSample, tid, pSlot);
           let startSample = nowSample;
           if (s.positionFraction != null && lenSec > 0 && s.positionFraction >= 0) {
@@ -852,12 +863,12 @@
           }
           openActiveRecord(tid, pSlot, startSample, s);
         }
-        /* Keep clipLenSamples and lastFrac up to date on active record; reconcile provisional fromStopped launchSample from cue_list */
+        /* Keep clipLenSamples, lastFrac, and lastSeenPlayingSample up to date on active record */
         const cur = rec.active[tid];
         if (cur && cur.slot === pSlot) {
           const wasConfirmed = !!cur.confirmedByPoll;
           cur.confirmedByPoll = true;
-          if (cur.prevSlot != null) cur.prevSlot = null;
+          cur.lastSeenPlayingSample = nowSample;
           if (cur.fromStopped && !wasConfirmed) {
             if (lp && (cur.launchSample < lp.start - tolSamples || cur.launchSample >= lp.end) && nowSample >= lp.start - tolSamples && nowSample < lp.end) {
               cur.launchSample = lp.start;
@@ -878,13 +889,23 @@
             if (lenSec > 0) cur.clipLenSamples = Math.round(lenSec * rSr);
           }
           if (s.positionFraction != null) cur.lastFrac = s.positionFraction;
+        } else if (cur && cur.slot !== pSlot && !launchPending && !noneHandoverPending) {
+          const curSlotObj = tr.slots && tr.slots[cur.slot];
+          if (!curSlotObj || curSlotObj.state === 'stopped') {
+            const endAt = (cur.confirmedByPoll && cur.lastSeenPlayingSample != null)
+              ? Math.max(cur.launchSample, cur.lastSeenPlayingSample)
+              : nowSample;
+            closeActiveRecord(tid, endAt);
+          }
         }
-      } else if (act && !launchPending && !handoverSettling && !(s && s.state === 'waiting_to_start' && pSlot === act.slot)) {
-        /* Track stopped playing: snap cleanly to recorded quantized stop boundary when within 1.5s */
+      } else if (act && !launchPending && !noneHandoverPending && !(s && s.state === 'waiting_to_start' && pSlot === act.slot)) {
+        /* Track stopped playing: close open take at explicit stop boundary or the last sample it was seen playing */
         let endSample = nowSample;
         const stopTarget = rec.stoppingAt[tid];
         if (stopTarget != null && nowSample >= stopTarget - tolSamples && nowSample <= stopTarget + rSr * 1.5) {
           endSample = stopTarget;
+        } else if (act.confirmedByPoll && act.lastSeenPlayingSample != null) {
+          endSample = Math.max(act.launchSample, act.lastSeenPlayingSample);
         } else {
           const prevSlot = (tr && tr.slots && tr.slots[act.slot]) || C.slot(tid, act.slot);
           const snapped = snapSampleToQuant(nowSample, prevSlot && prevSlot.quantize, 'nearest');
