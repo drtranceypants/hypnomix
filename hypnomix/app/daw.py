@@ -2556,7 +2556,13 @@ class Engine:
 
     def _ensure_macos_au_scanned(self):
         """On macOS with a real audio backend, auto-scan AU/VST3/LV2 once if the engine's AU cache is still empty."""
-        if sys.platform != "darwin" or not self.connected() or self.dummy or getattr(self, "_au_scan_checked", False):
+        if (
+            sys.platform != "darwin"
+            or not self.connected()
+            or self.dummy
+            or "dummy" in (self.backend or "").lower()
+            or getattr(self, "_au_scan_checked", False)
+        ):
             return False
         self._au_scan_checked = True
         try:

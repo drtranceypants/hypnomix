@@ -388,5 +388,28 @@ HX.pluginHealth.check().then(function () { print(JSON.stringify(HX.MOCK_PLUGIN_H
         self.assertEqual(r, {"force": True})
 
 
+class DummyBackendSkipsAutoAuScan(unittest.TestCase):
+    """Explicit Dummy backend (-b 'None (Dummy)') must skip background AU/VST3/LV2 plugin scans just like self.dummy."""
+
+    def test_dummy_backend_skips_ensure_macos_au_scanned(self):
+        import sys
+        from unittest import mock
+        from hypnomix.app.daw import Engine
+
+        eng = Engine(binary="/nonexistent/engine")
+        eng.state = "running"
+        eng.mode = "engine"
+        eng.port = 49999
+        eng.dummy = False
+        eng.backend = "None (Dummy)"
+
+        called = []
+        eng._read_tool = lambda u, t, a: called.append(t) or {}
+        with mock.patch.object(sys, "platform", "darwin"):
+            ran = eng._ensure_macos_au_scanned()
+        self.assertFalse(ran)
+        self.assertEqual(called, [])
+
+
 if __name__ == "__main__":
     unittest.main()
