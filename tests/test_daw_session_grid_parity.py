@@ -2682,8 +2682,9 @@ class TestR86TopbarPhoneNoOverlapNoClip(unittest.TestCase):
                 r"\.topbar\s+\.topbar-row1\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)",
                 f"width={width}: .topbar-row1 at <=600px must use 1-column grid so side slots never clip topbar More",
             )
-            # Secondary transport controls collapse into existing #transportPop More menu on narrow phones
-            self.assertIn("tr-demoted-row", launch_ui, "launch_ui.js must collapse secondary transport controls into #transportPop .tr-demoted-row on narrow phones")
+            # Secondary transport controls collapse into existing #transportPop More menu on narrow phones (owned by app.js)
+            app_js = (JS / "app.js").read_text(encoding="utf-8")
+            self.assertIn("tr-demoted-row", app_js, "app.js must own #transportPop .tr-demoted-row on narrow phones")
 
     def _assert_r86_live(self, width: int, height: int, coarse: bool):
         import os
@@ -2805,6 +2806,102 @@ class TestR86TopbarPhoneNoOverlapNoClip(unittest.TestCase):
         self._assert_r86_static(768)
         self._assert_r86_live(768, 1024, coarse=False)
         self._assert_r86_live(768, 1024, coarse=True)
+
+
+class TestR93PhoneTransportZeroThrash(unittest.TestCase):
+    """R9-3: single-owner idempotent syncTransportOverflow at <=480px (0 mutations over 3s idle with playback+meters rolling, focus on #btnSessionRec survives 3s)."""
+
+    APP_JS = JS / "app.js"
+    LAUNCH_UI_JS = JS / "launch_ui.js"
+
+    def test_r9_3_single_owner_idempotent_no_meter_tick_observer(self):
+        app_js = self.APP_JS.read_text(encoding="utf-8")
+        launch_ui = self.LAUNCH_UI_JS.read_text(encoding="utf-8")
+
+        # 1. launch_ui.js must no longer fight app.js with phoneTrObs / syncPhoneTransport
+        self.assertNotIn("phoneTrObs", launch_ui, "R9-3: remove phoneTrObs from launch_ui.js")
+        self.assertNotIn("syncPhoneTransport", launch_ui, "R9-3: remove syncPhoneTransport from launch_ui.js")
+
+        # 2. app.js syncTransportOverflow owns <=480 phone mode directly and listens to orientationchange
+        start = app_js.index("const syncTransportOverflow =")
+        end = app_js.index("/* ── transport bar ── */", start)
+        block = app_js[start:end]
+        self.assertRegex(block, r"<=\s*480", "R9-3: syncTransportOverflow must handle <=480px phone mode directly")
+        self.assertIn("orientationchange", block, "R9-3: syncTransportOverflow must hook orientationchange")
+        # Must NOT observe characterData or subtree on #loudField (meter ticks)
+        self.assertNotIn("characterData: true", block, "R9-3: #loudField observer must not fire on meter characterData ticks")
+        self.assertNotIn("subtree: true", block, "R9-3: #loudField observer must not fire on meter subtree ticks")
+
+    def test_r9_3_live_zero_mutations_and_focus_survives_3s_rolling(self):
+        import os
+        qa_url = os.environ.get("HYPNOMIX_QA_URL", "").strip()
+        if not qa_url:
+            self.skipTest("Set HYPNOMIX_QA_URL for live Chrome R9-3 verification")
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as p:
+            browser = p.chromium.launch(channel="chrome", headless=True)
+            try:
+                ctx = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True)
+                page = ctx.new_page()
+                page.goto(qa_url, wait_until="domcontentloaded", timeout=60000)
+                page.wait_for_function("() => window.HX && HX.S && HX.S.session && HX.S.session.tracks && HX.S.session.tracks.length > 0", timeout=60000)
+                page.evaluate(r"""() => {
+                  document.querySelectorAll('[inert]').forEach((el) => el.removeAttribute('inert'));
+                  document.querySelectorAll('.tour-offer button, .modal button').forEach((b) => { if (/not now|dismiss|close|skip/i.test(b.textContent || '')) b.click(); });
+                  document.querySelectorAll('.modal, .setup-wizard, [role="dialog"], .tour-offer').forEach((m) => { m.hidden = true; });
+                  HX.setView ? HX.setView('session') : (HX.S.ui.view = 'session', HX.emit('view', 'session'));
+                }""")
+                page.wait_for_timeout(400)
+                # Start playback so meters and transport are actively rolling
+                page.evaluate("() => { const b = document.getElementById('btnPlay'); if (b) b.click(); }")
+                page.wait_for_timeout(600)
+                # Open More ▾ menu and focus #btnSessionRec inside #transportPop
+                m = page.evaluate(r"""() => new Promise((resolve) => {
+                  const moreBtn = document.getElementById('btnTransportMore');
+                  const tr = document.getElementById('transport');
+                  const pop = document.getElementById('transportPop');
+                  const extras = document.getElementById('transportExtras');
+                  if (moreBtn && pop && pop.hidden) moreBtn.click();
+                  const recBtn = document.getElementById('btnSessionRec');
+                  if (recBtn) recBtn.focus();
+                  const focusedStart = document.activeElement && document.activeElement.id;
+                  const demotedStart = document.querySelectorAll('#transportPop .tr-demoted-row > *').length;
+                  let trMuts = 0, popMuts = 0;
+                  const obsTr = new MutationObserver((list) => { trMuts += list.length; });
+                  const obsPop = new MutationObserver((list) => { popMuts += list.length; });
+                  obsTr.observe(tr, { childList: true });
+                  if (extras) obsTr.observe(extras, { childList: true });
+                  obsPop.observe(pop, { childList: true });
+                  pop.querySelectorAll('.top-pop-row').forEach((r) => obsPop.observe(r, { childList: true }));
+                  setTimeout(() => {
+                    obsTr.disconnect();
+                    obsPop.disconnect();
+                    resolve({
+                      rolling: !!((HX.S && HX.S.playing) || (HX.cues && HX.cues.rolling) || (document.getElementById('btnPlay') && document.getElementById('btnPlay').classList.contains('on'))),
+                      focusedStart,
+                      focusedEnd: document.activeElement && document.activeElement.id,
+                      activeTagEnd: document.activeElement && document.activeElement.tagName,
+                      popOpenEnd: !!(pop && !pop.hidden),
+                      demotedStart,
+                      demotedEnd: document.querySelectorAll('#transportPop .tr-demoted-row > *').length,
+                      trMuts,
+                      popMuts,
+                    });
+                  }, 3000);
+                })""")
+                # Stop playback cleanly
+                page.evaluate("() => { const b = document.getElementById('btnStop'); if (b) b.click(); }")
+                ctx.close()
+            finally:
+                browser.close()
+
+        self.assertTrue(m["rolling"], f"Expected playback rolling during 3s idle window: {m}")
+        self.assertEqual(m["focusedStart"], "btnSessionRec", f"Could not focus #btnSessionRec initially: {m}")
+        self.assertGreater(m["demotedStart"], 0, f"Expected secondary controls demoted into #transportPop at 390px: {m}")
+        self.assertEqual(m["trMuts"], 0, f"R9-3: #transport mutated during 3s idle: {m}")
+        self.assertEqual(m["popMuts"], 0, f"R9-3: #transportPop mutated during 3s idle: {m}")
+        self.assertEqual(m["focusedEnd"], "btnSessionRec", f"R9-3: focus on #btnSessionRec did not survive 3s: {m}")
+        self.assertTrue(m["popOpenEnd"], f"R9-3: #transportPop unexpectedly closed: {m}")
 
 
 if __name__ == "__main__":
