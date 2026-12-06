@@ -12,8 +12,9 @@
   let colMinW = COL, fixedColW = false;
   function sceneColWidth() {
     const w = (scrollBox && scrollBox.clientWidth) || (root && root.clientWidth) || (typeof window !== 'undefined' && Number(window.innerWidth)) || 0;
-    if (w > 0 && w <= 460) return 108;
-    if (w > 0 && w <= 760) return 140;
+    const coarse = typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+    if (w > 0 && w <= 600) return 160;
+    if (w > 0 && w <= 760) return coarse ? 160 : 140;
     return SCN;
   }
   const colTemplate = (n) => ('repeat(' + n + ', ' + colMinW + 'px) ' + sceneColWidth() + 'px');

@@ -1198,8 +1198,8 @@ class TestRound2DockingContrastA11yAndLayout(unittest.TestCase):
         self.assertIn("16 beats", out["stopT1Sr"])
         self.assertEqual(out["stopAllDesc"], "tstat-all-sr")
         self.assertEqual(out["stopAllTxt"], "1 playing")
-        self.assertTrue(out["phoneCols"].endswith(" 108px"), f"Phone scene column should be 108px, got {out['phoneCols']}")
-        self.assertEqual(out["phoneScnVar"], "108px")
+        self.assertTrue(out["phoneCols"].endswith(" 160px"), f"Phone scene column should be 160px, got {out['phoneCols']}")
+        self.assertEqual(out["phoneScnVar"], "160px")
         self.assertTrue(out["deskCols"].endswith(" 176px"), f"Desktop scene column should be 176px, got {out['deskCols']}")
         self.assertEqual(out["deskScnVar"], "176px")
 
@@ -2471,6 +2471,175 @@ class TestR65ResponsiveStopAndQuantLayout(unittest.TestCase):
         self.assertIn("1/16", out["menuLabels"])
         self.assertEqual(out["afterPick"], {"quant": "8bars", "selVal": "8bars", "btnText": "8 Bars ▾", "popClosed": True})
         self.assertEqual(out["afterApi"], {"btnText": "1/16 ▾", "selVal": "sixteenth"})
+
+
+class TestR78TouchTargetsAndZeroClipping(unittest.TestCase):
+    """R7-8: >=44x44 touch targets at <=600px & coarse pointers, >=24x24 (WCAG 2.5.8) elsewhere, zero clipping of Create / More at 320, 390, 768."""
+
+    TOUR_CSS = CSS.parent / "tour.css"
+    LAUNCH_UI_JS = JS / "launch_ui.js"
+
+    def _active_css(self, css_text: str, width: int, coarse: bool = False) -> str:
+        out = []
+        i = 0
+        n = len(css_text)
+        while i < n:
+            m = re.search(r"@media\s*([^{]+)\{", css_text[i:])
+            if not m:
+                out.append(css_text[i:])
+                break
+            out.append(css_text[i : i + m.start()])
+            cond = m.group(1)
+            j = i + m.end()
+            depth = 1
+            while j < n and depth > 0:
+                if css_text[j] == "{":
+                    depth += 1
+                elif css_text[j] == "}":
+                    depth -= 1
+                j += 1
+            body = css_text[i + m.end() : j - 1]
+            # Evaluate comma-separated media query list (OR across branches, AND within branch)
+            matched_any = False
+            for branch in cond.split(","):
+                b = branch.strip()
+                if not b or "prefers-reduced-motion" in b or "max-height" in b or "min-height" in b:
+                    continue
+                ok = True
+                if "pointer: coarse" in b and not coarse:
+                    ok = False
+                if "pointer: fine" in b and coarse:
+                    ok = False
+                for mw in re.finditer(r"max-width:\s*(\d+)px", b):
+                    if width > int(mw.group(1)):
+                        ok = False
+                for mn in re.finditer(r"min-width:\s*(\d+)px", b):
+                    if width < int(mn.group(1)):
+                        ok = False
+                if ok:
+                    matched_any = True
+                    break
+            if matched_any:
+                out.append(body)
+            i = j
+        return "\n".join(out)
+
+    def _max_dim(self, css_text: str, selector_pat: str, prop: str) -> int:
+        vals = []
+        for m in re.finditer(selector_pat + r"[^{]*\{([^}]*)\}", css_text):
+            for pm in re.finditer(r"(?:^|;|\s)" + prop + r":\s*(\d+)px", m.group(1)):
+                vals.append(int(pm.group(1)))
+        return max(vals) if vals else 0
+
+    def _assert_r78_at_width(self, width: int, height: int, coarse: bool = False):
+        app_css = self._active_css(CSS.read_text(encoding="utf-8"), width, coarse=coarse)
+        tour_css = self._active_css(self.TOUR_CSS.read_text(encoding="utf-8"), width, coarse=coarse)
+        combined = app_css + "\n" + tour_css
+        min_px = 44 if (width <= 600 or coarse) else 24
+
+        # 1. Touch target minimums for #globalLaunchQuantBtn, #btnSceneUp/#btnSceneDown, and Session toolbar buttons
+        self.assertGreaterEqual(self._max_dim(combined, r"\.launch-q-btn", "min-width"), min_px, f"width={width} coarse={coarse}: .launch-q-btn min-width < {min_px}")
+        self.assertGreaterEqual(self._max_dim(combined, r"\.launch-q-btn", "min-height"), min_px, f"width={width} coarse={coarse}: .launch-q-btn min-height < {min_px}")
+        self.assertGreaterEqual(self._max_dim(combined, r"\.sg-scene-nav\s+button", "min-width"), min_px, f"width={width} coarse={coarse}: .sg-scene-nav button min-width < {min_px}")
+        self.assertGreaterEqual(self._max_dim(combined, r"\.sg-scene-nav\s+button", "min-height"), min_px, f"width={width} coarse={coarse}: .sg-scene-nav button min-height < {min_px}")
+        self.assertGreaterEqual(self._max_dim(combined, r"\.sg-bar-btn", "min-width"), min_px, f"width={width} coarse={coarse}: .sg-bar-btn min-width < {min_px}")
+        self.assertGreaterEqual(self._max_dim(combined, r"\.sg-bar-btn", "min-height"), min_px, f"width={width} coarse={coarse}: .sg-bar-btn min-height < {min_px}")
+        self.assertGreaterEqual(self._max_dim(combined, r"\.hx-more-btn", "min-width"), min_px, f"width={width} coarse={coarse}: .hx-more-btn min-width < {min_px}")
+        self.assertGreaterEqual(self._max_dim(combined, r"\.hx-more-btn", "min-height"), min_px, f"width={width} coarse={coarse}: .hx-more-btn min-height < {min_px}")
+
+        # 2. Preserve 4cdc13cf: --top-h stays 104px at 601-960px (auto only at <=600px)
+        tour_raw = self.TOUR_CSS.read_text(encoding="utf-8")
+        self.assertRegex(tour_raw, r"@media\s*\(max-width:\s*960px\)\s*\{\s*\.app\s*\{\s*--top-h:\s*104px;")
+
+        # 3. Phone appbar compacts brand + links so "Create ▾" never clips to "Creat"
+        if width <= 600:
+            self.assertRegex(combined, r"\.appbar\s+\.appbar-brand\s*\{[^}]*max-width:\s*18px")
+            self.assertRegex(combined, r"\.sg-bar\s+\.gd-topbtn\s*\{[^}]*max-width:")
+
+        # 4. Desktop (1440px) must NOT be forced into compact mode by hostW < 188
+        launch_ui = self.LAUNCH_UI_JS.read_text(encoding="utf-8")
+        self.assertNotIn("hostW < 188", launch_ui, "Desktop 1440px (176px scene col) must not be forced into .is-compact")
+
+        # 5. Live headless Chrome check when HYPNOMIX_QA_URL is set
+        import os
+        qa_url = os.environ.get("HYPNOMIX_QA_URL", "").strip()
+        if qa_url:
+            from playwright.sync_api import sync_playwright
+            with sync_playwright() as p:
+                browser = p.chromium.launch(channel="chrome", headless=True)
+                ctx = browser.new_context(viewport={"width": width, "height": height}, has_touch=coarse)
+                page = ctx.new_page()
+                if coarse:
+                    cdp = ctx.new_cdp_session(page)
+                    cdp.send("Emulation.setEmulatedMedia", {"features": [{"name": "pointer", "value": "coarse"}]})
+                page.goto(qa_url, wait_until="domcontentloaded", timeout=60000)
+                page.wait_for_function("() => window.HX && HX.S && HX.S.session && HX.S.session.tracks && HX.S.session.tracks.length > 0", timeout=60000)
+                page.evaluate(r"""() => {
+                  document.querySelectorAll('[inert]').forEach((el) => el.removeAttribute('inert'));
+                  document.querySelectorAll('.tour-offer button, .modal button').forEach((b) => { if (/not now|dismiss|close|skip/i.test(b.textContent || '')) b.click(); });
+                  document.querySelectorAll('.modal, .setup-wizard, [role="dialog"], .tour-offer').forEach((m) => { m.hidden = true; });
+                  HX.setView ? HX.setView('session') : (HX.S.ui.view = 'session', HX.emit('view', 'session'));
+                }""")
+                page.wait_for_timeout(400)
+                page.evaluate("() => HX.fitSession && HX.fitSession({ auto: true })")
+                page.wait_for_timeout(300)
+                m = page.evaluate(r"""() => {
+                  const iw = window.innerWidth;
+                  const rect = (el) => {
+                    if (!el) return null;
+                    const r = el.getBoundingClientRect();
+                    return { w: Math.round(r.width * 10) / 10, h: Math.round(r.height * 10) / 10, left: Math.round(r.left * 10) / 10, right: Math.round(r.right * 10) / 10 };
+                  };
+                  const qBtn = document.getElementById('globalLaunchQuantBtn');
+                  const up = document.getElementById('btnSceneUp');
+                  const dn = document.getElementById('btnSceneDown');
+                  const createBtn = document.getElementById('btnCreateMenu');
+                  const sgBar = document.querySelector('#viewSession .sg-bar');
+                  const moreBtn = sgBar ? sgBar.querySelector('.hx-more-btn') : null;
+                  const visBarBtns = sgBar ? Array.from(sgBar.querySelectorAll('button')).filter((b) => {
+                    const r = b.getBoundingClientRect();
+                    return r.width > 0 && r.height > 0 && !b.closest('[hidden]');
+                  }).map((b) => ({ txt: (b.textContent || '').trim().slice(0, 20), w: Math.round(b.getBoundingClientRect().width), h: Math.round(b.getBoundingClientRect().height), right: Math.round(b.getBoundingClientRect().right) })) : [];
+                  return {
+                    iw,
+                    overflowPx: Math.max(0, document.documentElement.scrollWidth - iw),
+                    qBtn: rect(qBtn),
+                    up: rect(up),
+                    dn: rect(dn),
+                    createBtn: rect(createBtn),
+                    sgBarRight: sgBar ? Math.round(sgBar.getBoundingClientRect().right) : null,
+                    sgBarOverflow: sgBar ? (sgBar.scrollWidth > sgBar.clientWidth + 1) : false,
+                    moreBtn: rect(moreBtn),
+                    visBarBtns,
+                  };
+                }""")
+                browser.close()
+                self.assertEqual(m["overflowPx"], 0, f"{width}px: page scrolled sideways: {m}")
+                self.assertGreaterEqual(m["qBtn"]["w"], min_px, f"{width}px: #globalLaunchQuantBtn w < {min_px}: {m}")
+                self.assertGreaterEqual(m["qBtn"]["h"], min_px, f"{width}px: #globalLaunchQuantBtn h < {min_px}: {m}")
+                self.assertGreaterEqual(m["up"]["w"], min_px, f"{width}px: #btnSceneUp w < {min_px}: {m}")
+                self.assertGreaterEqual(m["up"]["h"], min_px, f"{width}px: #btnSceneUp h < {min_px}: {m}")
+                self.assertGreaterEqual(m["dn"]["w"], min_px, f"{width}px: #btnSceneDown w < {min_px}: {m}")
+                self.assertGreaterEqual(m["dn"]["h"], min_px, f"{width}px: #btnSceneDown h < {min_px}: {m}")
+                self.assertLessEqual(m["dn"]["right"], width + 1, f"{width}px: #btnSceneDown clipped right: {m}")
+                self.assertLessEqual(m["createBtn"]["right"], width + 1, f"{width}px: Create button clipped right: {m}")
+                self.assertFalse(m["sgBarOverflow"], f"{width}px: .sg-bar overflows horizontally: {m}")
+                if m["moreBtn"] and m["moreBtn"]["w"] > 0:
+                    self.assertLessEqual(m["moreBtn"]["right"], width + 1, f"{width}px: More button clipped right: {m}")
+                for b in m["visBarBtns"]:
+                    self.assertGreaterEqual(b["w"], min_px, f"{width}px: toolbar button {b} width < {min_px}")
+                    self.assertGreaterEqual(b["h"], min_px, f"{width}px: toolbar button {b} height < {min_px}")
+                    self.assertLessEqual(b["right"], width + 1, f"{width}px: toolbar button {b} clipped right")
+
+    def test_r7_8_width_320_touch_targets_and_zero_clipping(self):
+        self._assert_r78_at_width(320, 568, coarse=False)
+
+    def test_r7_8_width_390_touch_targets_and_zero_clipping(self):
+        self._assert_r78_at_width(390, 844, coarse=False)
+
+    def test_r7_8_width_768_fine_and_coarse_touch_targets(self):
+        self._assert_r78_at_width(768, 1024, coarse=False)
+        self._assert_r78_at_width(768, 1024, coarse=True)
 
 
 if __name__ == "__main__":
