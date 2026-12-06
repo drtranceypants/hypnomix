@@ -52,6 +52,7 @@
 
   let cmdSeq = 0, btaSeq = 0, stopSeq = 0, nextLaunchId = 1, hydratedBta = false, hydratedArrRec = false;
   let trackBtaSeq = {};
+  let trackBtaAt = {};
   const launchUidPrefix = (HX.tabLeader && HX.tabLeader.id) ? (HX.tabLeader.id + ':') : ('tab-' + Math.random().toString(36).slice(2, 8) + ':');
   const allocLaunchId = () => launchUidPrefix + (nextLaunchId++);
   let pendingLaunchSeq = 0, lastAppliedPollSeq = 0;
@@ -116,7 +117,7 @@
       }
     } catch (_) {}
     if (broadcastOp && HX.tabLeader && HX.tabLeader.broadcast) {
-      const msg = { type: 'bta-sync', key: k, op: broadcastOp, ids: list };
+      const msg = { type: 'bta-sync', key: k, op: broadcastOp, ids: list, seq: cmdSeq, at: Date.now() };
       if (trackId != null) msg.trackId = String(trackId);
       HX.tabLeader.broadcast(msg);
     }
@@ -140,6 +141,7 @@
     if (msg.op === 'clear') {
       btaSeq = ++cmdSeq;
       trackBtaSeq = {};
+      trackBtaAt = {};
       C.overridden.clear();
       C._engineDiffers = false;
       clearLocalActiveSlots();
@@ -150,6 +152,8 @@
     } else if (msg.op === 'clear-track' && msg.trackId != null) {
       const tid = String(msg.trackId);
       trackBtaSeq[tid] = ++cmdSeq;
+      const broadcastAt = (typeof msg.at === 'number' && isFinite(msg.at)) ? msg.at : Date.now();
+      trackBtaAt[tid] = Math.max(trackBtaAt[tid] || 0, broadcastAt, Date.now());
       C.overridden.delete(tid);
       clearLocalTrackSlots(tid);
       if (C.overridden.size === 0 && !C.hasActive()) C._engineDiffers = false;
@@ -388,6 +392,7 @@
     inflight = true;
     const pollSeq = cmdSeq;
     const pollDoneGen = launchCompletedGen;
+    const pollStartMs = Date.now();
     const gridAtStart = readGridEditState();
     const pollGridGen = gridAtStart ? gridAtStart.gen : null;
     try {
@@ -400,7 +405,7 @@
         (gridNow && gridNow.inFlight) ||
         (gridNow && pollGridGen != null && gridNow.gen !== pollGridGen)
       );
-      if (pollSeq >= btaSeq) apply(r, pollSeq, pollDoneGen, { preserveStructure, pollGridGen });
+      if (pollSeq >= btaSeq) apply(r, pollSeq, pollDoneGen, { preserveStructure, pollGridGen, pollStartMs });
       if (was) HX.emit('cues-error', '');
     } catch (e) {
       if (++failures === 3) HX.log('err', 'cue_list · ' + e.message);
@@ -1342,6 +1347,11 @@
     const preserveStructure = (opts && typeof opts.preserveStructure === 'boolean')
       ? opts.preserveStructure
       : !!(gridNow && (gridNow.inFlight || (opts && opts.pollGridGen != null && gridNow.gen !== opts.pollGridGen)));
+    const pollStartMs = (opts && typeof opts.pollStartMs === 'number' && isFinite(opts.pollStartMs)) ? opts.pollStartMs : null;
+    const isStaleTrackBta = (tid) => !!(
+      (pollSeq != null && trackBtaSeq[tid] && pollSeq < trackBtaSeq[tid]) ||
+      (pollStartMs != null && trackBtaAt[tid] && pollStartMs < trackBtaAt[tid])
+    );
     const prevTracks = C.tracks || {};
     const tracks = {};
     const engineTracks = {};
@@ -1350,7 +1360,7 @@
       C.overridden.clear();
       for (const oid of r.overriddenTrackIds) {
         const sOid = String(oid);
-        if (pollSeq != null && trackBtaSeq[sOid] && pollSeq < trackBtaSeq[sOid]) continue;
+        if (isStaleTrackBta(sOid)) continue;
         C.overridden.add(sOid);
       }
     }
@@ -1377,7 +1387,7 @@
     let suppressedStaleTrack = false;
     for (const t of (r && r.tracks) || []) {
       const tid = String(t.trackId);
-      const staleTrackBta = !!(pollSeq != null && trackBtaSeq[tid] && pollSeq < trackBtaSeq[tid]);
+      const staleTrackBta = isStaleTrackBta(tid);
       const slots = {};
       const explicitTrackOverride = typeof t.sessionOverride === 'boolean' ? t.sessionOverride
         : typeof t.leftArrangement === 'boolean' ? t.leftArrangement
@@ -1515,6 +1525,7 @@
       const L = S.launched && S.launched[trackId];
       if (L) {
         delete trackBtaSeq[String(trackId)];
+    delete trackBtaAt[String(trackId)];
     C.overridden.add(String(trackId));
         if (HX.T && HX.T.rec) openActiveRecord(trackId, n, viewBeatToSample(L.startBeat), { lengthSeconds: b2sSec(L.len || 4), loop: true });
       } else {
@@ -1538,6 +1549,7 @@
       recordLaunchEvent(trackId, n, atSample, fromStopped, slotObj);
     }
     delete trackBtaSeq[String(trackId)];
+    delete trackBtaAt[String(trackId)];
     C.overridden.add(String(trackId));
     saveOverridden('set');
     C.syncBackToArr();
@@ -1590,6 +1602,7 @@
       if (slotObj) {
         launchedTids.push(tid);
         delete trackBtaSeq[String(tid)];
+        delete trackBtaAt[String(tid)];
         C.overridden.add(String(tid));
         if (HX.T && HX.T.rec && !C.hasEngineArrRec()) {
           recordLaunchEvent(tid, n, atSample, fromStopped, slotObj);
@@ -1708,10 +1721,11 @@
       delete rec.queued[tid];
       delete rec.stoppingAt[tid];
       trackBtaSeq[tid] = ++cmdSeq;
+      trackBtaAt[tid] = Math.max(trackBtaAt[tid] || 0, Date.now());
       C.overridden.delete(tid);
       clearLocalTrackSlots(tid);
       if (C.overridden.size === 0 && !C.hasActive()) C._engineDiffers = false;
-      saveOverridden('clear-track', tid);
+      saveOverridden();
       HX.emit('back-to-arrangement', { rolling, demo: isDemo, trackId: tid });
       if (isDemo) {
         if (S.launched) {
@@ -1747,16 +1761,19 @@
       if (fellBackGlobal) {
         btaSeq = ++cmdSeq;
         trackBtaSeq = {};
+        trackBtaAt = {};
         C.overridden.clear();
         C._engineDiffers = false;
         clearLocalActiveSlots();
+        saveOverridden('clear');
       } else {
         trackBtaSeq[tid] = ++cmdSeq;
+        trackBtaAt[tid] = Math.max(trackBtaAt[tid] || 0, Date.now());
         C.overridden.delete(tid);
         clearLocalTrackSlots(tid);
         if (C.overridden.size === 0 && !C.hasActive()) C._engineDiffers = false;
+        saveOverridden('clear-track', tid);
       }
-      saveOverridden();
       C.syncBackToArr();
       HX.emit('cues');
       if (hadTrackRec) await C.flushArrangementRec();
@@ -1768,6 +1785,7 @@
     if (hadRec || Object.keys(rec.queued).length > 0) closeAllActiveRecords(viewBeatToSample(curBeat()));
     btaSeq = ++cmdSeq;
     trackBtaSeq = {};
+    trackBtaAt = {};
     pendingLaunchSeq = 0;
     C.overridden.clear();
     C._engineDiffers = false;
@@ -1792,6 +1810,7 @@
     }
     btaSeq = ++cmdSeq;
     trackBtaSeq = {};
+    trackBtaAt = {};
     pendingLaunchSeq = 0;
     C.overridden.clear();
     C._engineDiffers = false;
@@ -1934,7 +1953,7 @@
   };
 
   HX.on('view', () => schedule(S.ui.view === 'session' ? 0 : null));
-  HX.on('session', () => { C.sig = ''; prunedStorageKey = ''; hydratedBta = false; hydratedArrRec = false; pendingLaunchSeq = 0; lastAppliedPollSeq = 0; launchInFlight = 0; launchDoneSeq = 0; trackBtaSeq = {}; C.overridden.clear(); C._engineDiffers = null; slotLenCache.clear(); rec.active = {}; rec.queued = {}; rec.stoppingAt = {}; rec.completed = []; rec.closedIds.clear(); rec.lastStopIds = []; rec.lastPollSample = null; pruneStaleStorageKeys(); C.syncBackToArr(); schedule(0); });
+  HX.on('session', () => { C.sig = ''; prunedStorageKey = ''; hydratedBta = false; hydratedArrRec = false; pendingLaunchSeq = 0; lastAppliedPollSeq = 0; launchInFlight = 0; launchDoneSeq = 0; trackBtaSeq = {}; trackBtaAt = {}; C.overridden.clear(); C._engineDiffers = null; slotLenCache.clear(); rec.active = {}; rec.queued = {}; rec.stoppingAt = {}; rec.completed = []; rec.closedIds.clear(); rec.lastStopIds = []; rec.lastPollSample = null; pruneStaleStorageKeys(); C.syncBackToArr(); schedule(0); });
   HX.on('live', () => { C.syncBackToArr(); schedule(0); });
   HX.on('launch', () => C.syncBackToArr());
   /* play / stop: read soon (the slots follow the transport); only when it changes, and only where the grid shows */

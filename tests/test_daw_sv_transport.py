@@ -4702,6 +4702,229 @@ const makeSnap = (sample, rolling, playingSlot, startSample = 0) => ({
             self.assertEqual(tr["caps"][1]["at_sample"], tr["expectedHandover"])
             self.assertEqual(tr["caps"][1]["end_sample"], tr["expectedStop"])
 
+    def test_r7_5_two_tab_per_track_bta_broadcasts_after_rpc_and_ignores_pre_broadcast_polls(self):
+        """R7-5: Per-track Back to Arrangement broadcasts 'clear-track' (carrying seq & time) ONLY
+        after cue_stop or cue_back_to_arrangement resolves, and the receiving tab ignores any
+        cue_list poll started before that broadcast for that track so it never re-adds the override."""
+        script = r"""
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const root = __ROOT__;
+
+function makeClassList() {
+  const s = new Set();
+  return {
+    add: (c) => s.add(c),
+    remove: (c) => s.delete(c),
+    toggle: (c, f) => { if (f === undefined) { if (s.has(c)) s.delete(c); else s.add(c); } else if (f) s.add(c); else s.delete(c); },
+    contains: (c) => s.has(c),
+  };
+}
+function makeBtn(id) {
+  const attrs = {};
+  return { id, classList: makeClassList(), setAttribute: (k, v) => { attrs[k] = String(v); }, getAttribute: (k) => attrs[k] || null };
+}
+
+function makeTab(opts) {
+  const bus = {};
+  const broadcasts = [];
+  const btnBta = makeBtn('btnBackToArr');
+  const storage = opts.sharedStorage;
+  const tools = new Set(opts.tools);
+  let scheduledPoll = null;
+  let pendingPollResolve = null;
+  let nextPollResponse = null;
+  let deferPoll = false;
+  let rpcResolve = null;
+  const HX = {
+    S: {
+      session: {
+        name: 'R75Test', path: '/tmp/r75', tempo: 120, meter: [4, 4], sampleRate: 48000, lengthBeats: 32,
+        tracks: [
+          { id: '130', name: 'Drums', kind: 'midi', real: true, clips: [] },
+          { id: '23271', name: 'Loops', kind: 'audio', real: true, clips: [] },
+        ],
+        returns: [], master: { id: 'm', name: 'Master', isMaster: true },
+      },
+      ui: { view: 'session', backToArr: false },
+      history: [], future: [], launched: {},
+    },
+    T: { playing: true, rec: false, sessionRec: false, beat: 4, anchorBeat: 4, anchorT: 1000 },
+    engineSessionPath: '/tmp/r75',
+    enginePid: 75001,
+    mcp: {
+      connected: true,
+      has: (n) => tools.has(n),
+      call: async (name, args) => {
+        if (name === 'cue_list') {
+          const snap = nextPollResponse;
+          if (deferPoll) {
+            deferPoll = false;
+            return await new Promise((resolve) => { pendingPollResolve = () => resolve(snap); });
+          }
+          return snap;
+        }
+        if ((name === 'cue_stop' || name === 'cue_back_to_arrangement') && opts.deferRpc) {
+          return await new Promise((resolve) => { rpcResolve = () => resolve({ ok: true }); });
+        }
+        return { ok: true };
+      },
+    },
+    tabLeader: {
+      id: opts.tabId,
+      isLeader: () => opts.isLeader,
+      broadcast: (msg) => broadcasts.push(msg),
+    },
+    $: (sel) => (sel === '#btnBackToArr' ? btnBta : null),
+    on: (ev, fn) => { (bus[ev] = bus[ev] || []).push(fn); },
+    emit: (ev, d) => { (bus[ev] || []).forEach((fn) => fn(d)); },
+    track: (id) => HX.S.session.tracks.find((t) => t.id === String(id)),
+    toast: () => {}, log: () => {},
+  };
+  const DateProxy = Object.assign(function (...a) { return new Date(...a); }, { now: () => opts.clock() });
+  const ctx = vm.createContext({
+    window: null, document: { getElementById: () => null, querySelector: () => null },
+    HX, Date: DateProxy, performance: { now: () => opts.clock() },
+    setTimeout: (fn) => { scheduledPoll = fn; return 1; },
+    clearTimeout: () => {},
+    localStorage: {
+      get length() { return Object.keys(storage).length; },
+      key: (i) => Object.keys(storage)[i] || null,
+      getItem: (k) => (k in storage ? storage[k] : null),
+      setItem: (k, v) => { storage[k] = String(v); },
+      removeItem: (k) => { delete storage[k]; },
+    },
+    console,
+  });
+  ctx.window = ctx;
+  vm.runInContext(fs.readFileSync(path.join(root, 'js/cues.js'), 'utf8'), ctx);
+  return {
+    HX, broadcasts, btnBta,
+    resolveRpc: () => { if (rpcResolve) { const fn = rpcResolve; rpcResolve = null; fn(); } },
+    startPoll: (snap, defer) => {
+      nextPollResponse = snap;
+      deferPoll = !!defer;
+      const fn = scheduledPoll;
+      scheduledPoll = null;
+      return fn();
+    },
+    resolvePoll: () => { if (pendingPollResolve) { const fn = pendingPollResolve; pendingPollResolve = null; fn(); } },
+  };
+}
+
+const bothPlaying = {
+  sample: 96000, sampleRate: 48000, rolling: true, scenes: 8,
+  tracks: [
+    { trackId: '130', name: 'Drums', dataType: 'midi', playingSlot: 0,
+      slots: [{ slot: 0, name: 'Beat', state: 'running', quantize: 'bar', lengthSeconds: 2.0 }] },
+    { trackId: '23271', name: 'Loops', dataType: 'audio', playingSlot: 0,
+      slots: [{ slot: 0, name: 'Loop', state: 'running', quantize: 'bar', lengthSeconds: 2.0 }] },
+  ],
+};
+const only130Playing = {
+  sample: 108000, sampleRate: 48000, rolling: true, scenes: 8,
+  tracks: [
+    { trackId: '130', name: 'Drums', dataType: 'midi', playingSlot: 0,
+      slots: [{ slot: 0, name: 'Beat', state: 'running', quantize: 'bar', lengthSeconds: 2.0 }] },
+    { trackId: '23271', name: 'Loops', dataType: 'audio', playingSlot: -1,
+      slots: [{ slot: 0, name: 'Loop', state: 'stopped', quantize: 'bar', lengthSeconds: 2.0 }] },
+  ],
+};
+
+async function runScenario(tools) {
+  let now = 5000;
+  const sharedStorage = {};
+  const tab1 = makeTab({ tabId: 'tab-1', isLeader: true, tools, deferRpc: true, sharedStorage, clock: () => now });
+  const tab2 = makeTab({ tabId: 'tab-2', isLeader: false, tools, deferRpc: false, sharedStorage, clock: () => now });
+
+  await tab1.startPoll(bothPlaying, false);
+  await tab2.startPoll(bothPlaying, false);
+
+  /* Tab 1 clicks per-track BTA on '23271' — RPC is STILL IN FLIGHT */
+  now = 5100;
+  const btaP = tab1.HX.backToArrangement('23271');
+  const clearBeforeResolve = tab1.broadcasts.filter((m) => m && m.op === 'clear-track');
+
+  /* While Tab 1's RPC is still in flight (now=5120), Tab 2 starts a poll that hits Engine mid-stop
+     and will return stale bothPlaying (23271 still playingSlot: 0)! */
+  now = 5120;
+  const tab2StalePollP = tab2.startPoll(bothPlaying, true);
+
+  /* Engine finishes cue_stop / cue_back_to_arrangement at now=5200 */
+  now = 5200;
+  tab1.resolveRpc();
+  await btaP;
+  const clearAfterResolve = tab1.broadcasts.filter((m) => m && m.op === 'clear-track');
+  const syncMsg = clearAfterResolve[clearAfterResolve.length - 1] || null;
+
+  /* Tab 2 receives Tab 1's post-RPC 'clear-track' broadcast at now=5210 */
+  now = 5210;
+  if (syncMsg) tab2.HX.emit('bta-sync', syncMsg);
+
+  /* Now Tab 2's pre-broadcast poll resolves with stale 23271 playingSlot: 0! */
+  now = 5230;
+  tab2.resolvePoll();
+  await tab2StalePollP;
+  const tab2AfterStalePoll = {
+    overridden23271: tab2.HX.cues.isTrackOverridden('23271'),
+    overridden130: tab2.HX.cues.isTrackOverridden('130'),
+    globalOn: tab2.btnBta.classList.contains('on'),
+  };
+
+  /* Also verify a fresh poll started AFTER the broadcast with 23271 stopped stays clean,
+     and a subsequent real re-launch on 23271 DOES override 23271 again */
+  now = 5350;
+  await tab2.startPoll(only130Playing, false);
+  const tab2AfterCleanPoll = {
+    overridden23271: tab2.HX.cues.isTrackOverridden('23271'),
+    overridden130: tab2.HX.cues.isTrackOverridden('130'),
+  };
+  now = 6000;
+  await tab2.startPoll(bothPlaying, false);
+  const tab2AfterRelaunch = {
+    overridden23271: tab2.HX.cues.isTrackOverridden('23271'),
+    overridden130: tab2.HX.cues.isTrackOverridden('130'),
+  };
+
+  return {
+    clearBeforeResolveCount: clearBeforeResolve.length,
+    clearAfterResolveCount: clearAfterResolve.length,
+    syncMsg,
+    tab2AfterStalePoll,
+    tab2AfterCleanPoll,
+    tab2AfterRelaunch,
+  };
+}
+
+(async () => {
+  const engine050 = await runScenario(['cue_list', 'cue_launch', 'cue_stop']);
+  const enginePerTrack = await runScenario(['cue_list', 'cue_launch', 'cue_stop', 'cue_back_to_arrangement']);
+  console.log(JSON.stringify({ engine050, enginePerTrack }));
+})();
+""".replace("__ROOT__", json.dumps(str(ROOT)))
+        r = _run_node(script)
+        for label in ("engine050", "enginePerTrack"):
+            sc = r[label]
+            # Broadcast must NOT fire before cue_stop / cue_back_to_arrangement resolves
+            self.assertEqual(sc["clearBeforeResolveCount"], 0, f"{label}: broadcasted before RPC resolved")
+            # Broadcast MUST fire after RPC resolves, carrying seq and timestamp
+            self.assertEqual(sc["clearAfterResolveCount"], 1, f"{label}: missing post-RPC clear-track broadcast")
+            msg = sc["syncMsg"]
+            self.assertEqual(msg["trackId"], "23271")
+            self.assertIsInstance(msg.get("seq"), int)
+            self.assertGreater(msg["seq"], 0)
+            self.assertIsInstance(msg.get("at"), (int, float))
+            self.assertGreaterEqual(msg["at"], 5200)
+            # Tab 2's pre-broadcast poll must NOT re-add '23271'
+            self.assertFalse(sc["tab2AfterStalePoll"]["overridden23271"], f"{label}: stale poll re-added 23271")
+            self.assertTrue(sc["tab2AfterStalePoll"]["overridden130"], f"{label}: 130 should stay overridden")
+            self.assertTrue(sc["tab2AfterStalePoll"]["globalOn"], f"{label}: global BTA should stay lit")
+            # Clean poll keeps 23271 cleared; later genuine relaunch restores override
+            self.assertFalse(sc["tab2AfterCleanPoll"]["overridden23271"])
+            self.assertTrue(sc["tab2AfterCleanPoll"]["overridden130"])
+            self.assertTrue(sc["tab2AfterRelaunch"]["overridden23271"])
+
 
 if __name__ == "__main__":
     unittest.main()
