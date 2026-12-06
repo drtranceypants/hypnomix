@@ -885,9 +885,11 @@ class TestSessionRecordFixes(unittest.TestCase):
         self.assertEqual(out["afterUndo2"], "reg-clone-1")
         self.assertFalse(out["sessionRecTakeHasUndoProp"])
         self.assertFalse(out["globalQuantHasUndoProp"])
+        # Undo 1 clears; Redo 1 loads Take 1 into empty slot; Undo 2 pre-clears occupied Take 2 slot then restores Take 1!
         self.assertEqual(out["setClipCalls"], [
             {"track_id": "23271", "slot": 5, "clear": True},
             {"track_id": "23271", "slot": 5, "region_id": "reg-take-1"},
+            {"track_id": "23271", "slot": 5, "clear": True},
             {"track_id": "23271", "slot": 5, "region_id": "reg-take-1"},
         ])
 

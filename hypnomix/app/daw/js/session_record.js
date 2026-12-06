@@ -300,28 +300,37 @@
       }
       if (!(HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function')) return { ok: true };
       const k = I.slotKey(op.trackId, op.slot);
-      if (v) slotSourceRegion[k] = String(v);
-      else delete slotSourceRegion[k];
-      if (typeof HX.cueSetClip === 'function') {
-        return HX.cueSetClip(op.trackId, op.slot, v ? { regionId: String(v) } : { clear: true });
+      const runSet = async (rid) => {
+        if (typeof HX.cueSetClip === 'function') {
+          return HX.cueSetClip(op.trackId, op.slot, rid ? { regionId: String(rid) } : { clear: true });
+        }
+        if (!HX.mcp.has || HX.mcp.has('cue_set_clip')) {
+          const args = Object.assign({ track_id: op.trackId, slot: op.slot }, rid ? { region_id: String(rid) } : { clear: true });
+          const r = await HX.mcp.call('cue_set_clip', args, { quiet: true, timeoutMs: 35000 });
+          if (HX.cues && HX.cues.kick) HX.cues.kick();
+          return r;
+        }
+        if (!rid && HX.mcp.has && HX.mcp.has('cue_clear')) {
+          const r = await HX.mcp.call('cue_clear', { track_id: op.trackId, slot: op.slot }, { quiet: true });
+          if (HX.cues && HX.cues.kick) HX.cues.kick();
+          return r;
+        }
+        if (typeof rid === 'string' && rid !== 'recorded' && HX.mcp.has && HX.mcp.has('cue_set_region')) {
+          const r = await HX.mcp.call('cue_set_region', { track_id: op.trackId, slot: op.slot, region_id: rid }, { quiet: true });
+          if (HX.cues && HX.cues.kick) HX.cues.kick();
+          return r;
+        }
+        return { ok: true };
+      };
+      if (v) {
+        /* Engine 0.5.0 cue_set_clip can stall when overwriting a playing/occupied slot; clear first when occupied */
+        const cs = HX.cues && typeof HX.cues.slot === 'function' ? HX.cues.slot(op.trackId, op.slot) : null;
+        if (cs && !cs.empty) await runSet(null);
+        slotSourceRegion[k] = String(v);
+        return runSet(String(v));
       }
-      if (!HX.mcp.has || HX.mcp.has('cue_set_clip')) {
-        const args = Object.assign({ track_id: op.trackId, slot: op.slot }, v ? { region_id: String(v) } : { clear: true });
-        const r = await HX.mcp.call('cue_set_clip', args, { quiet: true, timeoutMs: 35000 });
-        if (HX.cues && HX.cues.kick) HX.cues.kick();
-        return r;
-      }
-      if (!v && HX.mcp.has && HX.mcp.has('cue_clear')) {
-        const r = await HX.mcp.call('cue_clear', { track_id: op.trackId, slot: op.slot }, { quiet: true });
-        if (HX.cues && HX.cues.kick) HX.cues.kick();
-        return r;
-      }
-      if (typeof v === 'string' && v !== 'recorded' && HX.mcp.has && HX.mcp.has('cue_set_region')) {
-        const r = await HX.mcp.call('cue_set_region', { track_id: op.trackId, slot: op.slot, region_id: v }, { quiet: true });
-        if (HX.cues && HX.cues.kick) HX.cues.kick();
-        return r;
-      }
-      return { ok: true };
+      delete slotSourceRegion[k];
+      return runSet(null);
     },
   };
 
