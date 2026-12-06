@@ -227,11 +227,56 @@
     return HX.edit({ trackId: t.id, param: 'frozen' }, next, (next ? 'Freeze ' : 'Unfreeze ') + t.name);
   };
 
+  if (!HX.resolveSessionExportPath) {
+    const isAbsExportPath = (p) => /^(?:\/|[A-Za-z]:[\\/]|\\\\[^\\/]+[\\/])/.test(String(p || '').trim());
+    const extractSessionDir = (raw) => {
+      const s = String(raw || '').trim();
+      if (!s || /^~/.test(s)) return '';
+      if (/\.ardour$/i.test(s)) return s.replace(/[\\/][^\\/]+$/, '');
+      return s.replace(/[\\/]+$/, '');
+    };
+    const joinExportPath = (base, ...parts) => {
+      const b = String(base || '').replace(/[\\/]+$/, '');
+      const sep = (b.includes('\\') && (!b.includes('/') || /^[A-Za-z]:\\|^\\\\/.test(b))) ? '\\' : '/';
+      let out = b;
+      for (const pt of parts) {
+        const clean = String(pt || '').replace(/^[\\/]+|[\\/]+$/g, '');
+        if (clean) out += sep + clean;
+      }
+      return out;
+    };
+    HX.resolveSessionExportPath = async function (fileName) {
+      const sess = S.session;
+      if (sess && sess.exportDir && isAbsExportPath(sess.exportDir)) {
+        return joinExportPath(sess.exportDir, fileName);
+      }
+      let dir = extractSessionDir(sess && (sess.dir || sess.folder || sess.path || sess.sessionPath));
+      if (!dir && HX.api && typeof HX.api.get === 'function') {
+        const st = await HX.api.get('/api/daw/state').catch(() => null);
+        dir = extractSessionDir(st && (st.sessionDir || st.session_dir || st.dir || st.session || st.sessionPath));
+      }
+      if (!dir && HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function') {
+        const info = await HX.mcp.call('session_get_info', {}, { quiet: true }).catch(() => null);
+        dir = extractSessionDir(info && (info.sessionDir || info.session_dir || info.dir || info.folder || info.sessionPath || info.session_path || info.path || info.file));
+      }
+      if (dir && isAbsExportPath(dir)) {
+        if (sess && !sess.dir) sess.dir = dir;
+        return joinExportPath(dir, 'export', fileName);
+      }
+      if (HX.api && HX.api.inApp && typeof HX.api.post === 'function') {
+        const def = await HX.api.post('/api/daw/export-prepare', { action: 'default' }).catch(() => null);
+        if (def && def.folder && isAbsExportPath(def.folder)) {
+          return joinExportPath(def.folder, fileName);
+        }
+      }
+      return '';
+    };
+  }
   HX.bounceTrackInPlace = async function (t, opts) {
     if (!t || t.isMaster || t.isReturn) return null;
     const sess = S.session;
     const sr = (sess && Number(sess.sampleRate)) || 48000;
-    const bpm = (sess && Number(sess.bpm)) || 120;
+    const bpm = (sess && Number(sess.tempo || sess.bpm)) || 120;
     const toSec = (beats) => (typeof HX.beatsToSec === 'function' ? HX.beatsToSec(beats) : (beats * 60) / bpm);
     const clips = Array.isArray(t.clips) ? t.clips : [];
     let startBeats = 0;
@@ -245,11 +290,22 @@
     const endSamples = Math.max(startSamples + 1, Math.round((endBeats > startBeats ? toSec(endBeats) : fallbackSec) * sr));
     const safeName = String(t.name || t.id || 'track').trim().replace(/[^\w.-]+/g, '_') || 'track';
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-    const baseDir = (sess && (sess.exportDir || sess.dir))
-      ? String(sess.exportDir || sess.dir).replace(/\/+$/, '')
-      : '~/Music/HypnoMix Exports';
     const suffix = opts && opts.flatten ? '_flat_' : '_bounce_';
-    const outPath = baseDir + '/' + safeName + suffix + stamp + '.wav';
+    const fileName = safeName + suffix + stamp + '.wav';
+    let outPath = await HX.resolveSessionExportPath(fileName);
+    const isLive = !!(HX.mcp && HX.mcp.connected && t.real);
+    if (!outPath) {
+      if (isLive) {
+        const msg = 'Cannot resolve an absolute export path because the session folder is unknown';
+        HX.toast && HX.toast('Bounce failed: ' + msg, 4000);
+        throw new Error(msg);
+      }
+      const fallbackBase = (sess && (sess.exportDir || sess.dir || sess.folder))
+        ? String(sess.exportDir || sess.dir || sess.folder).replace(/[\\/]+$/, '')
+        : '~/Music/HypnoMix Exports';
+      const sep = (fallbackBase.includes('\\') && (!fallbackBase.includes('/') || /^[A-Za-z]:\\|^\\\\/.test(fallbackBase))) ? '\\' : '/';
+      outPath = fallbackBase + sep + fileName;
+    }
     const args = {
       track_id: String(t.id),
       path: outPath,
@@ -973,7 +1029,14 @@
     // sends + pan (fixed-position block pinned right above the fader across all strips)
     const sp = h('div.s-sec.s-sends');
     r.sends = [];
-    const sessionReturns = (S.session && Array.isArray(S.session.returns)) ? S.session.returns : [];
+    const isStreamBusRet = (ret) => !!(ret && (
+      (HX.streamOut && typeof HX.streamOut.isStreamBus === 'function' && HX.streamOut.isStreamBus(ret))
+      || (!ret.isMaster && (ret.isStream || ((ret.isReturn || ret.kind === 'bus') && /^Stream( \d+)?$/i.test(String(ret.name || '').trim()))))
+    ));
+    const allReturns = (S.session && Array.isArray(S.session.returns)) ? S.session.returns : [];
+    const streamBuses = allReturns.filter(isStreamBusRet);
+    const streamBusIds = new Set(streamBuses.map((b) => b.id).filter(Boolean));
+    const sessionReturns = allReturns.filter((ret) => !isStreamBusRet(ret));
     const buildSendRow = (s, letter, retBus) => {
       const lbls = formatSendLabels(s ? s.name : retBus.name, letter);
       const isVirtual = !s;
@@ -1091,7 +1154,15 @@
       sp.append(rowTop, rowBot);
       r.sends.push({ k, v, setSendValText, pos, rowTop, rowBot, get index() { return activeSend ? activeSend.index : null; }, retId: retBus ? retBus.id : null, retName: retBus ? retBus.name : (s ? s.name : '') });
     };
-    const visibleSends = (t.sends || []).filter((s) => !(HX.isInternalSidechainSend && HX.isInternalSidechainSend(s, sessionReturns)));
+    const visibleSends = (t.sends || []).filter((s) => {
+      if (HX.isInternalSidechainSend && HX.isInternalSidechainSend(s, sessionReturns)) return false;
+      if (!t.isMaster && !t.isReturn && streamBuses.length) {
+        if (s.targetId && streamBusIds.has(s.targetId)) return false;
+        const tName = String((s.targetRouteName != null ? s.targetRouteName : s.name) || '').trim();
+        if (/^Stream( \d+)?$/i.test(tName)) return false;
+      }
+      return true;
+    });
     if (!t.isMaster && !t.isReturn && sessionReturns.length) {
       const used = new Set();
       sessionReturns.forEach((ret, ri) => {

@@ -23,7 +23,7 @@
 
   function isStreamBus(t) {
     /* a bus only: never a track someone named "Stream" */
-    return !!(t && !t.isMaster && (t.isStream || (t.isReturn && /^Stream( \d+)?$/.test(t.name))));
+    return !!(t && !t.isMaster && (t.isStream || ((t.isReturn || t.kind === 'bus') && /^Stream( \d+)?$/i.test(String(t.name || '').trim()))));
   }
 
   function findBus() {

@@ -224,9 +224,27 @@
   const findC = (id) => { const f = HX.findClip && HX.findClip(id); return f ? f.clip : null; };
   H.regionReverse = {
     undo: 'reverse region',
-    get: (op) => { const c = findC(op.key); return !!(c && c.reversed); },
-    apply(op, v) { const c = findC(op.key); if (c) { c.reversed = !!v; if (HX.arrange) HX.arrange.dirty = true; } },
+    get: (op) => { const c = findC(op.key) || (op._reversedNewId && findC(op._reversedNewId)); return !!(c && c.reversed); },
+    apply(op, v) {
+      const c = findC(op.key) || (op._reversedNewId && findC(op._reversedNewId));
+      if (c) { c.reversed = !!v; if (HX.arrange) HX.arrange.dirty = true; }
+    },
     call: (op) => ({ tool: 'region_reverse', args: { region_id: op.key } }),
+    done(op, v, res) {
+      const newId = res && (res.newRegionId || res.new_region_id || res.regionId || res.region_id || res.id);
+      if (typeof HX._recordReverseLineage === 'function') {
+        HX._recordReverseLineage(op, !!v, newId);
+      } else if (newId && newId !== op.key) {
+        const c = findC(op.key);
+        if (c) {
+          c.id = newId;
+          c.reversed = !!v;
+          if (HX.S && HX.S.ui && HX.S.ui.clipId === op.key) HX.S.ui.clipId = newId;
+          if (HX.arrange) HX.arrange.dirty = true;
+        }
+        op._reversedNewId = newId;
+      }
+    },
   };
   H.regionSlip = {
     undo: 'slip region',

@@ -939,7 +939,7 @@
 
     const harmonic_paths = primary_harmonic_paths.length ? primary_harmonic_paths : fallback_harmonic_paths;
     const harmonic_midi_notes = primary_midi_notes.length ? primary_midi_notes : fallback_midi_notes;
-    const session_dir = String(sess.dir || sess.folder || sess.path || '').replace(/\/[^/]+\.ardour$/i, '');
+    const session_dir = String(sess.dir || sess.folder || sess.path || '').replace(/[\\/][^\\/]+\.ardour$/i, '');
     return { harmonic_paths, drum_paths, vocal_paths, harmonic_midi_notes, drum_midi_notes, bpm, session_dir };
   }
 

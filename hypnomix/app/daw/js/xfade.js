@@ -153,18 +153,29 @@
     for (const p of pairs) {
       const pt = handleXY(p, row, X);
       if (pt.x < -12 || pt.x > w + 12) continue;
-      const span = Math.min(p.left.fadeOut || 0, p.right.fadeIn || 0) * S.ui.zoom;
-      if (span > 2) {
-        const x0 = p.overlap > 0 ? X(p.right.start) : X(p.center) - span;
-        const x1 = p.overlap > 0 ? X(p.left.start + p.left.len) : X(p.center) + span;
-        ctx.save();
-        ctx.strokeStyle = colors['--acc'];
-        ctx.lineWidth = 1.2;
-        ctx.beginPath();
-        ctx.moveTo(x0, by); ctx.lineTo(x1, by + bh);
-        ctx.moveTo(x0, by + bh); ctx.lineTo(x1, by);
-        ctx.stroke();
-        ctx.restore();
+      const leftFade = Math.min(p.left.len || 0, Math.max(0, p.left.fadeOut || 0));
+      const rightFade = Math.min(p.right.len || 0, Math.max(0, p.right.fadeIn || 0));
+      const minFadePx = Math.min(leftFade, rightFade) * S.ui.zoom;
+      if (minFadePx > 2) {
+        const lEnd = p.left.start + p.left.len;
+        const rEnd = p.right.start + p.right.len;
+        const b0 = p.overlap > 0
+          ? Math.max(p.left.start, p.right.start)
+          : Math.max(p.left.start, p.center - leftFade);
+        const b1 = p.overlap > 0
+          ? Math.min(lEnd, p.right.start + Math.max(p.overlap, rightFade, leftFade))
+          : Math.min(rEnd, p.center + rightFade);
+        const x0 = X(b0), x1 = X(b1);
+        if (x1 - x0 > 2) {
+          ctx.save();
+          ctx.strokeStyle = colors['--acc'];
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.moveTo(x0, by); ctx.lineTo(x1, by + bh);
+          ctx.moveTo(x0, by + bh); ctx.lineTo(x1, by);
+          ctx.stroke();
+          ctx.restore();
+        }
       }
       /* diamond handle at the seam */
       ctx.save();

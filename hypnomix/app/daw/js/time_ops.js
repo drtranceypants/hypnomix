@@ -5,7 +5,7 @@
 (function () {
   'use strict';
   const HX = window.HX, S = HX.S, h = HX.h;
-  const EPS = 1e-6;
+  const MIN_CLIP_BEATS = 1 / 128;
   let seq = 0;
 
   const nonMasterTracks = () => (S.session && S.session.tracks ? S.session.tracks : [])
@@ -16,6 +16,10 @@
     const bpm = (S.session && (S.session.tempo || S.session.bpm)) || 120;
     return (60 / bpm) * sr;
   }
+  function sampleEps() {
+    return Math.max(1e-4, 2 / spb());
+  }
+  const b2s = (b) => Math.max(0, Math.round((Number(b) || 0) * spb()));
 
   function cloneClip(c) {
     const out = Object.assign({}, c);
@@ -31,18 +35,20 @@
   }
 
   function sliceClip(c, a, b, needFreshId) {
+    const bEps = sampleEps();
+    const minLen = Math.max(bEps, MIN_CLIP_BEATS);
     const cStart = c.start, cEnd = c.start + c.len;
     const s = Math.max(cStart, a);
     const e = Math.min(cEnd, b);
     const newLen = e - s;
-    if (newLen <= EPS) return null;
+    if (newLen <= minLen) return null;
     const delta = s - cStart;
     const out = cloneClip(c);
-    const isTrimmed = delta > EPS || e < cEnd - EPS;
+    const isTrimmed = delta > bEps || e < cEnd - bEps;
     if (needFreshId || isTrimmed) out.id = freshId(c.id);
     out.start = s;
     out.len = newLen;
-    if (delta > EPS) {
+    if (delta > bEps) {
       out.offs = (c.offs || 0) + delta;
       if (c.offS != null) out.offS = (c.offS || 0) + delta * spb();
       if (c.pos != null) out.pos = c.pos + Math.round(delta * spb());
@@ -55,10 +61,10 @@
       const dKey = c.notes.length && c.notes[0].d !== undefined ? 'd' : 'len';
       out.notes = c.notes.reduce((acc, n) => {
         const ns = n[nKey], nd = n[dKey], ne = ns + nd;
-        if (ne <= delta + EPS || ns >= delta + newLen - EPS) return acc;
+        if (ne <= delta + bEps || ns >= delta + newLen - bEps) return acc;
         const cs = Math.max(ns, delta) - delta;
         const ce = Math.min(ne, delta + newLen) - delta;
-        if (ce - cs <= EPS) return acc;
+        if (ce - cs <= bEps) return acc;
         const copy = Object.assign({}, n);
         copy[nKey] = cs;
         copy[dKey] = ce - cs;
@@ -117,31 +123,247 @@
     HX.emit('clips');
   }
 
+  const STEP_NAMES = {
+    region_split: 'split region',
+    region_move_to_sample: 'move region',
+    region_copy_to_sample: 'copy region',
+    region_resize_samples: 'resize region',
+    region_remove: 'remove region',
+  };
+  function hasTool(name) {
+    if (!HX.mcp) return false;
+    if (typeof HX.mcp.has === 'function') return !!HX.mcp.has(name);
+    return Array.isArray(HX.mcp.tools) && HX.mcp.tools.includes(name);
+  }
+  async function trackRegionIds(trackId) {
+    const out = new Set();
+    try {
+      const rg = (HX.mcp && typeof HX.mcp.trackRegions === 'function')
+        ? await HX.mcp.trackRegions(trackId)
+        : await HX.mcp.call('track_get_regions', { track_id: trackId }, { quiet: true });
+      for (const g of ((rg && (rg.regions || rg)) || [])) {
+        const id = g && (g.regionId || g.region_id || g.id);
+        if (id) out.add(id);
+      }
+    } catch (_) {}
+    return out;
+  }
+  async function findNewRegionId(trackId, excludeIds, targetSample, fallbackStartIds) {
+    try {
+      const rg = (HX.mcp && typeof HX.mcp.trackRegions === 'function')
+        ? await HX.mcp.trackRegions(trackId)
+        : await HX.mcp.call('track_get_regions', { track_id: trackId }, { quiet: true });
+      let best = null, bestDist = Infinity;
+      for (const g of ((rg && (rg.regions || rg)) || [])) {
+        const id = g && (g.regionId || g.region_id || g.id);
+        if (!id || (excludeIds && excludeIds.has(id)) || (fallbackStartIds && fallbackStartIds.has(id))) continue;
+        const pos = Number(g.startSample != null ? g.startSample : (g.positionSamples != null ? g.positionSamples : g.position || 0));
+        const d = Math.abs(pos - targetSample);
+        if (d < bestDist) { bestDist = d; best = id; }
+      }
+      return best;
+    } catch (_) { return null; }
+  }
+  async function sendTimeOpLive(op, value) {
+    if (!HX.mcp || !HX.mcp.connected) {
+      HX.log && HX.log('mock', 'time_op ' + (op.key || 'edit'));
+      return Promise.resolve();
+    }
+    if (value === op.before) {
+      const count = Array.isArray(op.engineSteps) ? op.engineSteps.length : 0;
+      for (let i = 0; i < count; i++) {
+        await HX.mcp.call('session_undo', { count: 1 }).catch(() => {});
+      }
+      return null;
+    }
+    const plan = op.plan;
+    if (!plan) return null;
+    const bEps = sampleEps();
+    const minLen = Math.max(bEps, MIN_CLIP_BEATS);
+    op.engineSteps = [];
+    const step = async (tool, args) => {
+      const r = await HX.mcp.call(tool, args);
+      const uName = (r && typeof r.undoStep === 'string' && r.undoStep.toLowerCase()) || STEP_NAMES[tool] || null;
+      op.engineSteps.push(uName);
+      return r;
+    };
+    const isRealTrack = (tid) => {
+      const t = HX.track && HX.track(tid);
+      return !!(t && t.real);
+    };
+    const runInsertLive = async (at, dur) => {
+      if (hasTool('session_insert_time')) {
+        await step('session_insert_time', { start_samples: b2s(at), length_samples: b2s(dur) });
+        return;
+      }
+      const beforeTracks = (op.before && op.before.tracks) || {};
+      for (const tid of Object.keys(beforeTracks)) {
+        if (!isRealTrack(tid)) continue;
+        const clips = (beforeTracks[tid] || []).filter((c) => c && c.real);
+        if (!clips.length) continue;
+        const knownIds = await trackRegionIds(tid);
+        const toMove = [];
+        for (const c of clips) {
+          const cEnd = c.start + c.len;
+          if (cEnd <= at + bEps) continue;
+          if (c.start >= at - bEps) {
+            toMove.push({ id: c.id, sample: b2s(c.start + dur), orig: c.start });
+          } else {
+            const leftLen = at - c.start, rightLen = cEnd - at;
+            if (rightLen <= minLen) continue;
+            if (leftLen <= minLen) {
+              toMove.push({ id: c.id, sample: b2s(at + dur), orig: c.start });
+            } else {
+              knownIds.add(c.id);
+              const rs = await step('region_split', { regionId: c.id, sample: b2s(at) });
+              let rightId = (rs && (rs.rightRegionId || rs.right_region_id || (Array.isArray(rs.regions) && rs.regions[1] && (rs.regions[1].regionId || rs.regions[1].id)))) || null;
+              if (!rightId) rightId = await findNewRegionId(tid, knownIds, b2s(at));
+              if (rightId) {
+                knownIds.add(rightId);
+                toMove.push({ id: rightId, sample: b2s(at + dur), orig: at });
+              }
+            }
+          }
+        }
+        toMove.sort((a, b) => b.orig - a.orig);
+        for (const m of toMove) {
+          await step('region_move_to_sample', { regionId: m.id, sample: m.sample });
+        }
+      }
+    };
+    const runDeleteLive = async (start, end) => {
+      if (hasTool('session_delete_time')) {
+        await step('session_delete_time', { start_samples: b2s(start), end_samples: b2s(end) });
+        return;
+      }
+      const dur = end - start;
+      const beforeTracks = (op.before && op.before.tracks) || {};
+      for (const tid of Object.keys(beforeTracks)) {
+        if (!isRealTrack(tid)) continue;
+        const clips = (beforeTracks[tid] || []).filter((c) => c && c.real);
+        if (!clips.length) continue;
+        const knownIds = await trackRegionIds(tid);
+        const toMove = [];
+        for (const c of clips) {
+          const cEnd = c.start + c.len;
+          if (cEnd <= start + bEps) continue;
+          if (c.start >= end - bEps) {
+            toMove.push({ id: c.id, sample: b2s(Math.max(0, c.start - dur)), orig: c.start });
+            continue;
+          }
+          if (c.start >= start - bEps && cEnd <= end + bEps) {
+            await step('region_remove', { region_id: c.id });
+            continue;
+          }
+          const hasLeft = (start - c.start) > minLen;
+          const hasRight = (cEnd - end) > minLen;
+          if (!hasLeft && !hasRight) {
+            await step('region_remove', { region_id: c.id });
+          } else if (hasLeft && !hasRight) {
+            await step('region_resize_samples', { regionId: c.id, startSample: b2s(c.start), endSample: b2s(start) });
+          } else if (!hasLeft && hasRight) {
+            await step('region_resize_samples', { regionId: c.id, startSample: b2s(end), endSample: b2s(cEnd) });
+            toMove.push({ id: c.id, sample: b2s(start), orig: end });
+          } else {
+            knownIds.add(c.id);
+            const rs = await step('region_split', { regionId: c.id, sample: b2s(start) });
+            let rightId = (rs && (rs.rightRegionId || rs.right_region_id || (Array.isArray(rs.regions) && rs.regions[1] && (rs.regions[1].regionId || rs.regions[1].id)))) || null;
+            if (!rightId) rightId = await findNewRegionId(tid, knownIds, b2s(start));
+            if (rightId) {
+              knownIds.add(rightId);
+              await step('region_resize_samples', { regionId: rightId, startSample: b2s(end), endSample: b2s(cEnd) });
+              toMove.push({ id: rightId, sample: b2s(start), orig: end });
+            }
+          }
+        }
+        toMove.sort((a, b) => a.orig - b.orig);
+        for (const m of toMove) {
+          await step('region_move_to_sample', { regionId: m.id, sample: m.sample });
+        }
+      }
+    };
+    const copyPieceLive = async (tid, srcId, targetStart, trimLeft, keepLen, isSlice) => {
+      const knownIds = isSlice ? await trackRegionIds(tid) : null;
+      const targetSample = b2s(targetStart);
+      const rc = await step('region_copy_to_sample', { regionId: srcId, sample: targetSample, trackId: tid });
+      if (!isSlice) return;
+      let newId = (rc && (rc.regionId || rc.region_id || rc.id)) || null;
+      if (!newId) newId = await findNewRegionId(tid, knownIds, targetSample);
+      if (newId) {
+        await step('region_resize_samples', { regionId: newId, startSample: b2s(targetStart + trimLeft), endSample: b2s(targetStart + trimLeft + keepLen) });
+        if (trimLeft > bEps) {
+          await step('region_move_to_sample', { regionId: newId, sample: targetSample });
+        }
+      }
+    };
+    try {
+      if (plan.kind === 'insert') {
+        await runInsertLive(plan.at, plan.dur);
+      } else if (plan.kind === 'delete' || plan.kind === 'cut') {
+        await runDeleteLive(plan.start, plan.end);
+      } else if (plan.kind === 'duplicate') {
+        await runInsertLive(plan.end, plan.dur);
+        const beforeTracks = (op.before && op.before.tracks) || {};
+        for (const tid of Object.keys(beforeTracks)) {
+          if (!isRealTrack(tid)) continue;
+          for (const c of (beforeTracks[tid] || [])) {
+            if (!c || !c.real) continue;
+            const cEnd = c.start + c.len;
+            const s = Math.max(c.start, plan.start);
+            const e = Math.min(cEnd, plan.end);
+            if (e - s <= minLen) continue;
+            const trimLeft = s - c.start;
+            const isSlice = trimLeft > bEps || e < cEnd - bEps;
+            await copyPieceLive(tid, c.id, plan.end + (s - plan.start), trimLeft, e - s, isSlice);
+          }
+        }
+      } else if (plan.kind === 'paste') {
+        await runInsertLive(plan.at, plan.dur);
+        const cbTracks = plan.clipSources || {};
+        for (const tid of Object.keys(cbTracks)) {
+          if (!isRealTrack(tid)) continue;
+          for (const p of cbTracks[tid]) {
+            if (!p || !p.real || !p.srcId) continue;
+            await copyPieceLive(tid, p.srcId, plan.at + p.offset, p.trimLeft || 0, p.len, !!p.isSlice);
+          }
+        }
+      }
+    } catch (err) {
+      for (let i = op.engineSteps.length - 1; i >= 0; i--) {
+        await HX.mcp.call('session_undo', { count: 1 }).catch(() => {});
+      }
+      op.engineSteps = [];
+      throw err;
+    }
+    return null;
+  }
+
   HX.opHandlers = HX.opHandlers || {};
   HX.opHandlers.timeTracks = {
+    undo: null,
+    tracks: () => nonMasterTracks().map((t) => t.id),
     get: () => snapshotTracks(),
     apply: (_op, v) => applySnapshot(v),
-    send: (op) => {
-      HX.log('mock', 'time_op ' + (op.key || 'edit'));
-      return Promise.resolve();
-    },
+    send: (op, value) => sendTimeOpLive(op, value),
   };
 
   function getRange() {
+    const bEps = sampleEps();
     const lp = S.session && S.session.loop;
-    if (lp && lp.on && lp.end > lp.start + EPS) {
+    if (lp && lp.on && lp.end > lp.start + bEps) {
       return { start: lp.start, end: lp.end, source: 'loop' };
     }
     const f = S.ui && S.ui.clipId && HX.findClip && HX.findClip(S.ui.clipId);
-    if (f && f.clip && f.clip.len > EPS) {
+    if (f && f.clip && f.clip.len > bEps) {
       return { start: f.clip.start, end: f.clip.start + f.clip.len, source: 'clip' };
     }
     return null;
   }
 
   function requireRange(custom) {
+    const bEps = sampleEps();
     const r = custom || getRange();
-    if (!r || !(r.end > r.start + EPS)) {
+    if (!r || !(r.end > r.start + bEps)) {
       if (HX.toast) HX.toast('Turn on Loop or select a clip to define a time range');
       return null;
     }
@@ -149,14 +371,15 @@
   }
 
   function rippleInsertGap(tracksMap, at, dur) {
+    const bEps = sampleEps();
     const next = {};
     for (const id of Object.keys(tracksMap)) {
       const out = [];
       for (const c of tracksMap[id]) {
         const cEnd = c.start + c.len;
-        if (cEnd <= at + EPS) {
+        if (cEnd <= at + bEps) {
           out.push(cloneClip(c));
-        } else if (c.start >= at - EPS) {
+        } else if (c.start >= at - bEps) {
           out.push(shiftClip(c, dur, false));
         } else {
           const left = sliceClip(c, c.start, at, true);
@@ -172,24 +395,25 @@
   }
 
   function rippleDeleteRange(tracksMap, start, end) {
+    const bEps = sampleEps();
     const dur = end - start;
     const next = {};
     for (const id of Object.keys(tracksMap)) {
       const out = [];
       for (const c of tracksMap[id]) {
         const cEnd = c.start + c.len;
-        if (cEnd <= start + EPS) {
+        if (cEnd <= start + bEps) {
           out.push(cloneClip(c));
-        } else if (c.start >= end - EPS) {
+        } else if (c.start >= end - bEps) {
           out.push(shiftClip(c, -dur, false));
-        } else if (c.start >= start - EPS && cEnd <= end + EPS) {
+        } else if (c.start >= start - bEps && cEnd <= end + bEps) {
           /* completely inside deleted range: drop */
         } else {
-          if (c.start < start - EPS) {
+          if (c.start < start - bEps) {
             const left = sliceClip(c, c.start, start, true);
             if (left) out.push(left);
           }
-          if (cEnd > end + EPS) {
+          if (cEnd > end + bEps) {
             const right = sliceClip(c, end, cEnd, true);
             if (right) out.push(shiftClip(right, -dur, false));
           }
@@ -202,12 +426,13 @@
   }
 
   function extractRange(tracksMap, start, end) {
+    const bEps = sampleEps();
     const extracted = {};
     for (const id of Object.keys(tracksMap)) {
       const out = [];
       for (const c of tracksMap[id]) {
         const cEnd = c.start + c.len;
-        if (cEnd <= start + EPS || c.start >= end - EPS) continue;
+        if (cEnd <= start + bEps || c.start >= end - bEps) continue;
         const piece = sliceClip(c, start, end, true);
         if (piece) {
           piece.start = Math.max(0, piece.start - start);
@@ -224,13 +449,13 @@
     return r.start + '–' + r.end;
   }
 
-  function commitTime(label, key, before, nextTracks) {
+  function commitTime(label, key, before, nextTracks, plan) {
     const after = {
       tracks: nextTracks,
       lengthBeats: computeMaxEnd(nextTracks, before.lengthBeats),
       clipId: before.clipId,
     };
-    return HX.commit(label, [{ trackId: '', param: 'timeTracks', key, before, after }]);
+    return HX.commit(label, [{ trackId: '', param: 'timeTracks', key, before, after, plan }]);
   }
 
   const T = (HX.timeOps = {
@@ -243,7 +468,7 @@
       const before = snapshotTracks();
       const dur = r.end - r.start;
       const next = rippleInsertGap(before.tracks, r.start, dur);
-      commitTime('Insert silence (' + fmtRange(r) + ')', 'insertSilence', before, next);
+      commitTime('Insert silence (' + fmtRange(r) + ')', 'insertSilence', before, next, { kind: 'insert', at: r.start, dur });
       return true;
     },
 
@@ -260,7 +485,7 @@
         }
         next[id].sort((a, b) => a.start - b.start);
       }
-      commitTime('Duplicate time (' + fmtRange(r) + ')', 'duplicateTime', before, next);
+      commitTime('Duplicate time (' + fmtRange(r) + ')', 'duplicateTime', before, next, { kind: 'duplicate', start: r.start, end: r.end, dur });
       return true;
     },
 
@@ -269,23 +494,39 @@
       if (!r) return false;
       const before = snapshotTracks();
       const next = rippleDeleteRange(before.tracks, r.start, r.end);
-      commitTime('Delete time (' + fmtRange(r) + ')', 'deleteTime', before, next);
+      commitTime('Delete time (' + fmtRange(r) + ')', 'deleteTime', before, next, { kind: 'delete', start: r.start, end: r.end, dur: r.end - r.start });
       return true;
     },
 
     cutTime(customRange) {
+      const bEps = sampleEps();
+      const minLen = Math.max(bEps, MIN_CLIP_BEATS);
       const r = requireRange(customRange);
       if (!r) return false;
       const before = snapshotTracks();
       const dur = r.end - r.start;
-      T.clipboard = { dur, tracks: extractRange(before.tracks, r.start, r.end) };
+      const clipSources = {};
+      for (const id of Object.keys(before.tracks)) {
+        const list = [];
+        for (const c of before.tracks[id]) {
+          const cEnd = c.start + c.len;
+          const s = Math.max(c.start, r.start), e = Math.min(cEnd, r.end);
+          if (e - s <= minLen) continue;
+          const trimLeft = s - c.start;
+          const isSlice = trimLeft > bEps || e < cEnd - bEps;
+          list.push({ srcId: c.id, real: !!c.real, offset: s - r.start, trimLeft, len: e - s, isSlice });
+        }
+        clipSources[id] = list;
+      }
+      T.clipboard = { dur, tracks: extractRange(before.tracks, r.start, r.end), clipSources };
       const next = rippleDeleteRange(before.tracks, r.start, r.end);
-      commitTime('Cut time (' + fmtRange(r) + ')', 'cutTime', before, next);
+      commitTime('Cut time (' + fmtRange(r) + ')', 'cutTime', before, next, { kind: 'cut', start: r.start, end: r.end, dur });
       return true;
     },
 
     pasteTime(atBeat) {
-      if (!T.clipboard || !(T.clipboard.dur > EPS)) {
+      const bEps = sampleEps();
+      if (!T.clipboard || !(T.clipboard.dur > bEps)) {
         if (HX.toast) HX.toast('Time clipboard is empty (use ⇧⌘X Cut Time first)');
         return false;
       }
@@ -304,7 +545,7 @@
         next[id].sort((a, b) => a.start - b.start);
       }
       const label = 'Paste time at ' + (HX.bbtStr ? HX.bbtStr(at) : at);
-      commitTime(label, 'pasteTime', before, next);
+      commitTime(label, 'pasteTime', before, next, { kind: 'paste', at, dur, clipSources: T.clipboard.clipSources || null });
       return true;
     },
   });

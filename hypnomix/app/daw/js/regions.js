@@ -18,13 +18,75 @@
      set remembered in this browser, per session and region, as a fallback. Ardour's default is 64 samples. */
   const FADE_KEY = 'hx.fades';
   const fadeMemo = (() => { try { return JSON.parse(localStorage.getItem(FADE_KEY) || '{}'); } catch (e) { return {}; } })();
-  const fadeKey = (rid) => (S.session ? S.session.name : '') + '|' + rid;
-  let engineFades = false;                  // set once region_get_info has reported fades: no browser memory then
+  const fadeSessId = (sessionName) => (sessionName != null ? sessionName : (S.session && (S.session.path || S.session.dir || S.session.name)) || '');
+  const fadeKey = (rid, sessionName) => fadeSessId(sessionName) + '|' + rid;
+  const legacyFadeKey = (rid, sessionName) => (sessionName != null ? sessionName : (S.session && S.session.name) || '') + '|' + rid;
+  function readFadeMemo(rid, sessionName) {
+    const k1 = fadeKey(rid, sessionName);
+    const k2 = legacyFadeKey(rid, sessionName);
+    const raw = fadeMemo[k1] || (k2 !== k1 ? fadeMemo[k2] : null);
+    if (!raw) return null;
+    if (Array.isArray(raw)) {
+      return { finS: Number(raw[0]) || 0, foutS: Number(raw[1]) || 0, shapeIn: raw[2] || null, shapeOut: raw[3] || null };
+    }
+    if (typeof raw === 'object') {
+      return {
+        finS: raw.finS != null ? Number(raw.finS) : null,
+        foutS: raw.foutS != null ? Number(raw.foutS) : null,
+        shapeIn: raw.shapeIn || null,
+        shapeOut: raw.shapeOut || null,
+      };
+    }
+    return null;
+  }
+  let engineFades = false;                  // engine fade lengths take priority when present, while fade shapes remain cached per session
   function rememberFades(c) {
-    if (!c.real || engineFades) return;
-    fadeMemo[fadeKey(c.id)] = [Math.round(b2s(c.fadeIn)), Math.round(b2s(c.fadeOut))];
+    if (!c || !c.real) return;
+    const hasShape = !!(c.fadeInShape || c.fadeOutShape);
+    if (engineFades && !hasShape && !fadeMemo[fadeKey(c.id)]) return;
+    const prev = readFadeMemo(c.id) || {};
+    const entry = {
+      finS: engineFades && prev.finS != null ? prev.finS : Math.round(b2s(c.fadeIn || 0)),
+      foutS: engineFades && prev.foutS != null ? prev.foutS : Math.round(b2s(c.fadeOut || 0)),
+      shapeIn: c.fadeInShape !== undefined ? (c.fadeInShape || null) : (prev.shapeIn || null),
+      shapeOut: c.fadeOutShape !== undefined ? (c.fadeOutShape || null) : (prev.shapeOut || null),
+    };
+    fadeMemo[fadeKey(c.id)] = entry;
+    const lk = legacyFadeKey(c.id);
+    if (lk !== fadeKey(c.id)) fadeMemo[lk] = entry;
     try { localStorage.setItem(FADE_KEY, JSON.stringify(fadeMemo)); } catch (e) {}
   }
+
+  /* persistent loop & reverse lineage across refreshRegions / reloadKeepingHistory */
+  const loopMemo = new Map();               // primary regionId -> { trackId, baseLen, baseLenS, repeats, source, copyIds }
+  const revIdMap = new Map();               // regionId -> boolean (true if reversed, false if unreversed)
+  const revPendingByTrack = new Map();      // trackId -> { prevId, newId, targetReversed, pos, lenS, fadeIn, fadeOut, fadeInShape, fadeOutShape, pitch, detune, gainDb, ts }
+  HX._recordReverseLineage = function (op, targetReversed, newRegionId) {
+    const rev = !!targetReversed;
+    const oldId = op && op.key;
+    const newId = (newRegionId && String(newRegionId)) || oldId;
+    if (oldId && newId && newId !== oldId) {
+      revIdMap.delete(oldId);
+      revIdMap.set(newId, rev);
+      op._reversedNewId = newId;
+      const f = HX.findClip && (HX.findClip(oldId) || HX.findClip(newId));
+      if (f && f.clip) {
+        f.clip.id = newId;
+        f.clip.reversed = rev;
+        if (S.ui.clipId === oldId) S.ui.clipId = newId;
+      }
+      if (op.trackId) {
+        revPendingByTrack.set(op.trackId, {
+          prevId: oldId, newId, targetReversed: rev, ts: Date.now(),
+        });
+      }
+    } else if (oldId) {
+      revIdMap.set(oldId, rev);
+      if (op._reversedNewId && op._reversedNewId !== oldId) revIdMap.delete(op._reversedNewId);
+    }
+    const cur = findC(newId || oldId);
+    if (cur) { cur.reversed = rev; if (HX.arrange) HX.arrange.dirty = true; }
+  };
 
   const COARSE_MAX = 24000;                 // points in one region's coarse array (96 KB)
   HX.COARSE_MAX = COARSE_MAX;
@@ -33,13 +95,17 @@
   const baseName = (s) => (typeof s === 'string' ? s.split(/[\\/]/).pop() : '');   // the file's name, not where it lives
   HX.regionToClip = function (g, sr, bpm, sessionName) {
     const sb = (sr * 60) / bpm, start = g.startSample / sb, len = Math.max(1 / 64, g.lengthSamples / sb);
-    const memo = fadeMemo[(sessionName != null ? sessionName : S.session ? S.session.name : '') + '|' + g.regionId];
+    const memo = readFadeMemo(g.regionId, sessionName);
+    const hasLengths = !!(memo && memo.finS != null && memo.foutS != null);
     const c = {
       id: g.regionId, name: g.name, start, len, gainDb: 0, kind: g.type === 'midi' ? 'midi' : 'audio', seed: HX.hash(g.regionId),
       source: baseName(g.sourceName), real: true, muted: !!g.muted, pos: g.startSample, lenS: g.lengthSamples, offS: 0,
-      fadeIn: (memo ? memo[0] : 64) / sb, fadeOut: (memo ? memo[1] : 64) / sb, fadesKnown: !!memo,
+      fadeIn: (hasLengths ? memo.finS : 64) / sb, fadeOut: (hasLengths ? memo.foutS : 64) / sb, fadesKnown: hasLengths,
       warped: !!g.warped, warpEngine: g.warpEngine || null, followTempo: !!g.followTempo,   /* live warp (js/warpctl.js) */
     };
+    if (memo && memo.shapeIn) c.fadeInShape = memo.shapeIn;
+    if (memo && memo.shapeOut) c.fadeOutShape = memo.shapeOut;
+    if (revIdMap.has(g.regionId)) c.reversed = !!revIdMap.get(g.regionId);
     if (c.kind === 'midi') { c.notes = []; c.notesLoaded = false; }
     else {
       /* the coarse pass is a fallback while finer tiles load, and what the clip detail reads: a long region gets fewer points a
@@ -428,6 +494,13 @@
       /* a switched-off fade plays as none */
       const fin = info.fadeInActive === false ? 0 : s2b(info.fadeInSamples), fout = info.fadeOutActive === false ? 0 : s2b(info.fadeOutSamples);
       c.fadesKnown = true; c.fadesFromEngine = true; c.envelopeActive = !!info.envelopeActive;
+      const memo = readFadeMemo(c.id);
+      if (memo) {
+        if (!c.fadeInShape && memo.shapeIn) c.fadeInShape = memo.shapeIn;
+        if (!c.fadeOutShape && memo.shapeOut) c.fadeOutShape = memo.shapeOut;
+      }
+      if (info.fadeInShape && !c.fadeInShape) c.fadeInShape = info.fadeInShape;
+      if (info.fadeOutShape && !c.fadeOutShape) c.fadeOutShape = info.fadeOutShape;
       if (Math.abs(fin - c.fadeIn) > 1e-9 || Math.abs(fout - c.fadeOut) > 1e-9) {
         c.fadeIn = fin; c.fadeOut = fout; markArrangeDirty();
         if (f) HX.emit('param', { trackId: f.track.id, param: 'regionFades', key: c.id });
@@ -486,10 +559,50 @@
     if (!HX.mcp.connected) { keep = null; return; }
     HX.allTracks().forEach((t) => (t && t.clips || []).forEach((c) => {
       const o = keep && keep.get(c.id);
+      if (o && o.reversed) c.reversed = true;
+      if (o && o.fadeInShape && !c.fadeInShape) c.fadeInShape = o.fadeInShape;
+      if (o && o.fadeOutShape && !c.fadeOutShape) c.fadeOutShape = o.fadeOutShape;
       if (o && o.lenS === c.lenS && o.kind === 'midi' && c.kind === 'midi' && !o.loading && !o.noteErr) { c.notes = o.notes; c.notesAt = o.notesAt; rereadNotes(c); }
       else if (o && o.lenS === c.lenS && o.kind === c.kind && !o.loading && o.peaks) Object.assign(c, { peaks: o.peaks, pres: o.pres, loading: false, gainDb: o.gainDb, gainKnown: o.gainKnown, peakErr: o.peakErr, fx: o.fx, fxCount: o.fxCount, _fxAsked: o._fxAsked });
       else enqueueClip(c);
     }));
+    /* re-absorb paired engine loop copies after reloadKeepingHistory() */
+    for (const t of HX.allTracks()) {
+      if (!t || !t.clips || !t.clips.length) continue;
+      const regs = t.clips;
+      const absorbed = new Set();
+      for (const c of regs) {
+        const lm = loopMemo.get(c.id);
+        const oldC = keep && keep.get(c.id);
+        const wantsLoop = (oldC && oldC.loop && (oldC.loopRepeats || 1) > 1) ? { baseLen: oldC.loopBaseLen || c.len, repeats: oldC.loopRepeats, copyIds: oldC._loopCopyIds || [] } : lm;
+        if (!wantsLoop || absorbed.has(c.id)) continue;
+        const baseLen = wantsLoop.baseLen || c.len;
+        const tolBeats = Math.max(0.05, s2b(64));
+        const matched = [];
+        for (let i = 1; i < (wantsLoop.repeats || 2); i++) {
+          const wantStart = c.start + baseLen * i;
+          const knownId = wantsLoop.copyIds && wantsLoop.copyIds[i - 1];
+          const hit = regs.find((x) => x.id !== c.id && !absorbed.has(x.id)
+            && ((knownId && x.id === knownId)
+              || (Math.abs(x.start - wantStart) <= tolBeats && Math.abs(x.len - baseLen) <= tolBeats && (!c.source || !x.source || x.source === c.source))));
+          if (!hit) break;
+          matched.push(hit.id);
+        }
+        if (matched.length) {
+          matched.forEach((cid) => absorbed.add(cid));
+          c.loop = true;
+          c.loopBaseLen = baseLen;
+          c.loopRepeats = 1 + matched.length;
+          c.len = baseLen * c.loopRepeats;
+          c._loopCopyIds = matched;
+        } else {
+          c.loop = false;
+          c.loopRepeats = 1;
+          loopMemo.delete(c.id);
+        }
+      }
+      if (absorbed.size) t.clips = regs.filter((x) => !absorbed.has(x.id));
+    }
     keep = null;
     pumpInfo();
     pumpCoarse();
@@ -517,18 +630,82 @@
     for (const id of new Set(trackIds || [])) {
       const t = HX.track(id); if (!t || !t.real) continue;
       let rg; try { rg = await HX.mcp.trackRegions(id); } catch (e) { continue; }
+      const rgList = rg.regions || [];
       const old = new Map(t.clips.map((c) => [c.id, c]));
-      const ids = new Set((rg.regions || []).map((g) => g.regionId));
+      const ids = new Set(rgList.map((g) => g.regionId));
       const trackGone = t.clips.filter((c) => !ids.has(c.id));
       gone.push(...t.clips.filter((c) => c.real && c.pos != null && !ids.has(c.id)));
-      t.clips = (rg.regions || []).map((g) => {
+
+      /* Reconcile paired loop copies against primary looped clips / loopMemo so Loop Clip retains N× visual span */
+      const absorbedLoopCopies = new Set();
+      const loopMetaByPrimary = new Map();
+      const tolBeats = Math.max(0.05, s2b(64));
+      for (const g of rgList) {
+        const o = old.get(g.regionId);
+        const lm = loopMemo.get(g.regionId);
+        const hasLoop = (o && o.loop && (o.loopRepeats || 1) > 1) || (lm && (lm.repeats || 1) > 1);
+        if (!hasLoop) continue;
+        const primStart = g.startSample / spb();
+        const primLen = Math.max(1 / 64, g.lengthSamples / spb());
+        const baseLen = (o && o.loopBaseLen) || (lm && lm.baseLen) || primLen;
+        const targetRepeats = (o && o.loop && o.loopRepeats) || (lm && lm.repeats) || 2;
+        const knownIds = (o && o._loopCopyIds) || (lm && lm.copyIds) || [];
+        const src = baseName(g.sourceName) || (o && o.source) || (lm && lm.source) || '';
+        const matchedIds = [];
+        for (let i = 1; i < targetRepeats; i++) {
+          const wantStart = primStart + baseLen * i;
+          const knownId = knownIds[i - 1];
+          const copyG = rgList.find((x) => x.regionId !== g.regionId && !absorbedLoopCopies.has(x.regionId)
+            && ((knownId && x.regionId === knownId)
+              || (Math.abs(x.startSample / spb() - wantStart) <= tolBeats
+                && Math.abs(Math.max(1 / 64, x.lengthSamples / spb()) - baseLen) <= tolBeats
+                && (!src || !x.sourceName || baseName(x.sourceName) === src))));
+          if (!copyG) break;
+          matchedIds.push(copyG.regionId);
+        }
+        if (matchedIds.length) {
+          matchedIds.forEach((cid) => absorbedLoopCopies.add(cid));
+          loopMetaByPrimary.set(g.regionId, {
+            baseLen,
+            repeats: 1 + matchedIds.length,
+            len: baseLen * (1 + matchedIds.length),
+            copyIds: matchedIds,
+          });
+          loopMemo.set(g.regionId, {
+            trackId: id,
+            baseLen,
+            baseLenS: b2s(baseLen),
+            repeats: 1 + matchedIds.length,
+            source: src,
+            copyIds: matchedIds,
+          });
+        } else {
+          loopMemo.delete(g.regionId);
+          if (o) { o.loop = false; o.loopRepeats = 1; delete o._loopCopyIds; }
+        }
+      }
+
+      const pendingRev = revPendingByTrack.get(id);
+      t.clips = rgList.filter((g) => !absorbedLoopCopies.has(g.regionId)).map((g) => {
         const o = old.get(g.regionId), n = HX.regionToClip(g, sr, bpm);
+        const lmInfo = loopMetaByPrimary.get(g.regionId);
         if (o && o.kind === n.kind) {
           const prevEnd = (o.start || 0) + (o.len || 0);
           /* a move keeps the content; a trim changes the length (and a front trim the start in the source) */
           const content = o.lenS !== g.lengthSamples || !!o.offS;
           if (o.warped !== n.warped || o.warpEngine !== n.warpEngine || o.followTempo !== n.followTempo) o.warpRead = false;
-          Object.assign(o, { name: n.name, start: n.start, len: n.len, muted: n.muted, pos: n.pos, lenS: n.lenS, warped: n.warped, warpEngine: n.warpEngine, followTempo: n.followTempo }, n.source ? { source: n.source } : {});
+          if (n.fadeInShape && !o.fadeInShape) o.fadeInShape = n.fadeInShape;
+          if (n.fadeOutShape && !o.fadeOutShape) o.fadeOutShape = n.fadeOutShape;
+          if (revIdMap.has(g.regionId)) o.reversed = !!revIdMap.get(g.regionId);
+          Object.assign(o, {
+            name: n.name, start: n.start, len: lmInfo ? lmInfo.len : n.len, muted: n.muted, pos: n.pos, lenS: n.lenS,
+            warped: n.warped, warpEngine: n.warpEngine, followTempo: n.followTempo,
+          }, n.source ? { source: n.source } : {});
+          if (lmInfo) {
+            o.loop = true; o.loopBaseLen = lmInfo.baseLen; o.loopRepeats = lmInfo.repeats; o._loopCopyIds = lmInfo.copyIds;
+          } else if (o.loop) {
+            o.loop = false; o.loopRepeats = 1; delete o._loopCopyIds;
+          }
           if (content) { o.offS = 0; P.drop(o.id); if (o.kind === 'audio') { o.peaks = n.peaks; o.pres = n.pres; o.loading = true; enqueueClip(o); } else loadNotes(o); }
           else rereadNotes(o);                                                            // another client's note edits show up too (at most every few seconds; audio is skipped)
           if (!skipFadeCheck && (o.start + o.len) > Math.max(prevEnd, prevSongEnd) + 1e-4) {
@@ -537,9 +714,39 @@
           }
           return o;
         }
+        /* reversed replacement region lineage: carry reversed flag, fade shapes, pitch/detune when engine swaps regionId */
+        if (n.kind === 'audio') {
+          let revHit = gone.find((gc) => gc._revPending && gc._revPending.until >= Date.now()
+            && Math.abs((gc.pos || 0) - n.pos) <= 4 && Math.abs((gc.lenS || 0) - n.lenS) <= 4);
+          if (!revHit && pendingRev && pendingRev.ts + 15000 >= Date.now() && (!pendingRev.newId || pendingRev.newId === n.id)) {
+            revHit = gone.find((gc) => gc.id === pendingRev.prevId || (Math.abs((gc.pos || 0) - n.pos) <= 4 && Math.abs((gc.lenS || 0) - n.lenS) <= 4));
+          }
+          if (revIdMap.has(n.id)) {
+            n.reversed = !!revIdMap.get(n.id);
+          } else if (revHit) {
+            const revVal = revHit._revPending ? !!revHit._revPending.target : !!pendingRev.targetReversed;
+            n.reversed = revVal;
+            revIdMap.set(n.id, revVal);
+            if (!n.fadeInShape && revHit.fadeInShape) n.fadeInShape = revHit.fadeInShape;
+            if (!n.fadeOutShape && revHit.fadeOutShape) n.fadeOutShape = revHit.fadeOutShape;
+            if (typeof revHit.pitch === 'number') n.pitch = revHit.pitch;
+            if (typeof revHit.detune === 'number') n.detune = revHit.detune;
+            if (revHit.fadesKnown && !n.fadesKnown) { n.fadeIn = revHit.fadeIn; n.fadeOut = revHit.fadeOut; n.fadesKnown = true; }
+            if (n.fadeInShape || n.fadeOutShape) rememberFades(n);
+          }
+        }
+        if (lmInfo) {
+          n.loop = true; n.loopBaseLen = lmInfo.baseLen; n.loopRepeats = lmInfo.repeats; n.len = lmInfo.len; n._loopCopyIds = lmInfo.copyIds;
+        }
         if (!n.fadesKnown && n.kind === 'audio') {      // a split: the left part keeps the fade-in, the right the fade-out
           const a = gone.find((c) => c.pos === n.pos), b = gone.find((c) => c.pos + c.lenS === n.pos + n.lenS);
-          if (a || b) { if (a) n.fadeIn = Math.min(a.fadeIn, n.len); if (b) n.fadeOut = Math.min(b.fadeOut, n.len); n.fadesKnown = true; rememberFades(n); }
+          if (a || b) {
+            if (a) { n.fadeIn = Math.min(a.fadeIn, n.len); if (a.fadeInShape && !n.fadeInShape) n.fadeInShape = a.fadeInShape; }
+            if (b) { n.fadeOut = Math.min(b.fadeOut, n.len); if (b.fadeOutShape && !n.fadeOutShape) n.fadeOutShape = b.fadeOutShape; }
+            n.fadesKnown = true; rememberFades(n);
+          }
+        } else if (n.fadeInShape || n.fadeOutShape) {
+          rememberFades(n);
         }
         if (!skipFadeCheck) {
           const fromSplit = trackGone.some((gc) => n.start >= (gc.start || 0) - 1e-4 && (n.start + n.len) <= (gc.start || 0) + (gc.len || 0) + 1e-4);
@@ -551,6 +758,7 @@
         P.drop(n.id); enqueueClip(n);
         return n;
       });
+      if (pendingRev && pendingRev.ts + 15000 >= Date.now()) revPendingByTrack.delete(id);
     }
     /* gains: an undo or redo may have changed them (and a split's halves carry the gain of the region they came from) */
     for (const id of new Set(trackIds || [])) { const t = HX.track(id); if (t) for (const c of t.clips) if (c.real && c.kind === 'audio') await readGain(c).catch(() => {}); }
@@ -563,9 +771,9 @@
     }
     pumpInfo();
     pumpCoarse();
-    const last = HX.allTracks().reduce((m, t) => t.clips.reduce((m2, c) => Math.max(m2, c.start + c.len), m), 0);
+    const last = HX.allTracks().reduce((m, t) => ((t && t.clips) || []).reduce((m2, c) => Math.max(m2, c.start + c.len), m), 0);
     if (last + 8 > S.session.lengthBeats) S.session.lengthBeats = Math.ceil(last / 4) * 4 + 16;
-    HX.arrange.dirty = true;
+    if (HX.arrange) HX.arrange.dirty = true;
     HX.emit('regions', trackIds);
     if (!skipFadeCheck && Number.isFinite(newMinStart) && newMaxEnd > newMinStart) {
       warnMasterFade(newMinStart, newMaxEnd - newMinStart);
@@ -1014,10 +1222,18 @@
   /* the copies a Loop made (region_copy_to_sample at start + baseLen × i): Unloop removes them again */
   async function loopCopyIds(op, prev) {
     const rg = await HX.mcp.trackRegions(op.trackId);
+    const regions = (rg && rg.regions) || [];
+    const known = (prev && Array.isArray(prev._copyIds) && prev._copyIds.length)
+      ? prev._copyIds
+      : ((loopMemo.get(op.key) && loopMemo.get(op.key).copyIds) || []);
+    if (known.length) {
+      const present = regions.filter((g) => g.regionId !== op.key && known.includes(g.regionId)).map((g) => g.regionId);
+      if (present.length) return present;
+    }
     const tol = Math.max(2, Math.round(spb() / 64));
     const want = [];
     for (let i = 1; i < (prev.repeats || 1); i++) want.push(b2s((prev.start || 0) + (prev.baseLen || 0) * i));
-    return ((rg && rg.regions) || []).filter((g) => g.regionId !== op.key && want.some((w) => Math.abs(Number(g.startSample) - w) <= tol)).map((g) => g.regionId);
+    return regions.filter((g) => g.regionId !== op.key && want.some((w) => Math.abs(Number(g.startSample) - w) <= tol)).map((g) => g.regionId);
   }
   /* a clip's name: the engine's region/rename (one undo step, "rename region"), so it is saved with the session */
   H.regionRename = {
@@ -1037,7 +1253,7 @@
       const c = findC(op.key);
       if (!c) return null;
       const baseLen = c.loopBaseLen || c.len;
-      return { loop: !!c.loop, baseLen, repeats: c.loop ? (c.loopRepeats || 2) : 1, len: c.len, start: c.start };
+      return { loop: !!c.loop, baseLen, repeats: c.loop ? (c.loopRepeats || 2) : 1, len: c.len, start: c.start, _copyIds: c._loopCopyIds ? c._loopCopyIds.slice() : undefined };
     },
     apply(op, v) {
       const c = findC(op.key); if (!c || !v) return;
@@ -1045,6 +1261,20 @@
       c.loopBaseLen = v.baseLen || c.loopBaseLen || c.len;
       c.loopRepeats = v.loop ? Math.max(2, Math.round(v.repeats || 2)) : 1;
       c.len = v.len != null ? v.len : (c.loop ? c.loopBaseLen * c.loopRepeats : c.loopBaseLen);
+      if (!c.loop) {
+        delete c._loopCopyIds;
+        loopMemo.delete(c.id);
+      } else {
+        if (Array.isArray(v._copyIds)) c._loopCopyIds = v._copyIds.slice();
+        loopMemo.set(c.id, {
+          trackId: op.trackId,
+          baseLen: c.loopBaseLen,
+          baseLenS: b2s(c.loopBaseLen),
+          repeats: c.loopRepeats,
+          source: c.source || '',
+          copyIds: (c._loopCopyIds || []).slice(),
+        });
+      }
       if (HX.arrange) HX.arrange.dirty = true;
     },
     call: (op, v) => {
@@ -1060,22 +1290,74 @@
         if (c0 && !c0.real) { HX.log('err', 'region_remove skipped: mock clip'); return null; }
         let last = null;
         op.engineSteps = [];
-        for (const id of await loopCopyIds(op, prev)) last = await stepCall(op, 'region_remove', { region_id: id });
+        const copyList = await loopCopyIds(op, prev);
+        for (const id of copyList) last = await stepCall(op, 'region_remove', { region_id: id });
+        loopMemo.delete(op.key);
+        if (c0) delete c0._loopCopyIds;
         return last;
       }
       if (!v || !v.loop || !(v.repeats > 1)) return null;
       const c = findC(op.key);
+      const prevReps = (prev && prev.loop && prev.repeats > 1) ? prev.repeats : 1;
       if (!HX.mcp.connected) {
-        HX.log('mock', 'region_copy_to_sample ×' + (v.repeats - 1) + ' ' + JSON.stringify({ regionId: op.key, trackId: op.trackId }));
+        const deltaCount = Math.max(1, Math.abs(v.repeats - prevReps));
+        HX.log('mock', (v.repeats < prevReps ? 'region_remove ×' : 'region_copy_to_sample ×') + deltaCount + ' ' + JSON.stringify({ regionId: op.key, trackId: op.trackId }));
         return null;
       }
       if (c && !c.real) { HX.log('err', 'region_copy_to_sample skipped: mock clip'); return null; }
       let last = null;
       op.engineSteps = [];
-      for (let i = 1; i < v.repeats; i++) {
-        const at = (v.start || 0) + (v.baseLen || 0) * i;
-        last = await stepCall(op, 'region_copy_to_sample', { regionId: op.key, sample: b2s(at), trackId: op.trackId });
+      if (v.repeats < prevReps) {
+        const ids = await loopCopyIds(op, prev);
+        const dropCount = prevReps - v.repeats;
+        for (const id of ids.slice(-dropCount)) last = await stepCall(op, 'region_remove', { region_id: id });
+        const keptIds = ids.slice(0, Math.max(0, ids.length - dropCount));
+        v._copyIds = keptIds;
+        if (c) c._loopCopyIds = keptIds.slice();
+        const lm = loopMemo.get(op.key) || { trackId: op.trackId, baseLen: v.baseLen, baseLenS: b2s(v.baseLen), source: (c && c.source) || '' };
+        lm.repeats = v.repeats;
+        lm.copyIds = keptIds.slice();
+        loopMemo.set(op.key, lm);
+        return last;
       }
+      const existingIds = (c && Array.isArray(c._loopCopyIds) ? c._loopCopyIds.slice() : []);
+      const seenIds = new Set();
+      let preRg = null;
+      try {
+        if (typeof HX.mcp.trackRegions === 'function') {
+          preRg = await HX.mcp.trackRegions(op.trackId);
+          ((preRg && preRg.regions) || []).forEach((g) => { if (g && g.regionId) seenIds.add(g.regionId); });
+        }
+      } catch (_) {}
+      const madeIds = existingIds.slice();
+      for (let i = prevReps; i < v.repeats; i++) {
+        const at = (v.start || 0) + (v.baseLen || 0) * i;
+        const targetSample = b2s(at);
+        last = await stepCall(op, 'region_copy_to_sample', { regionId: op.key, sample: targetSample, trackId: op.trackId });
+        let newId = (last && (last.regionId || last.region_id || last.id)) || null;
+        if (!newId && preRg && typeof HX.mcp.trackRegions === 'function') {
+          try {
+            const curRg = await HX.mcp.trackRegions(op.trackId);
+            const tol = Math.max(4, Math.round(spb() / 64));
+            const found = ((curRg && curRg.regions) || []).find((g) => g && g.regionId && g.regionId !== op.key && !seenIds.has(g.regionId) && Math.abs(Number(g.startSample) - targetSample) <= tol);
+            if (found) newId = found.regionId;
+          } catch (_) {}
+        }
+        if (newId) {
+          seenIds.add(newId);
+          madeIds.push(newId);
+        }
+      }
+      v._copyIds = madeIds.slice();
+      if (c) c._loopCopyIds = madeIds.slice();
+      loopMemo.set(op.key, {
+        trackId: op.trackId,
+        baseLen: v.baseLen,
+        baseLenS: b2s(v.baseLen),
+        repeats: v.repeats,
+        source: (c && c.source) || '',
+        copyIds: madeIds.slice(),
+      });
       return last;
     },
     tracks: (op) => [op.trackId],
@@ -1341,7 +1623,18 @@
     const baseLen = c.loopBaseLen || c.len;
     const nextOn = !!on;
     const nextRepeats = nextOn ? HX.clamp(Math.round(Number(repeats) || c.loopRepeats || 2), 2, 32) : 1;
-    const before = { loop: !!c.loop, baseLen, repeats: c.loop ? (c.loopRepeats || 2) : 1, len: c.len, start: c.start };
+    if (nextOn) {
+      const spanStart = c.start + baseLen;
+      const spanEnd = c.start + baseLen * nextRepeats;
+      const ownCopies = new Set(c._loopCopyIds || []);
+      const blocker = (t.clips || []).find((x) => x && x.id !== c.id && !ownCopies.has(x.id)
+        && (x.start + x.len) > spanStart + 1e-4 && x.start < spanEnd - 1e-4);
+      if (blocker) {
+        HX.toast && HX.toast('Cannot loop ' + c.name + ': overlaps "' + (blocker.name || 'next clip') + '"', 3200);
+        return false;
+      }
+    }
+    const before = { loop: !!c.loop, baseLen, repeats: c.loop ? (c.loopRepeats || 2) : 1, len: c.len, start: c.start, _copyIds: c._loopCopyIds ? c._loopCopyIds.slice() : undefined };
     const after = { loop: nextOn, baseLen, repeats: nextRepeats, len: nextOn ? baseLen * nextRepeats : baseLen, start: c.start };
     if (before.loop === after.loop && before.repeats === after.repeats && Math.abs(before.len - after.len) < 1e-6) return false;
     HX.commit(nextOn ? ('Loop ' + c.name + ' ×' + nextRepeats) : ('Unloop ' + c.name), [{
@@ -1361,13 +1654,77 @@
   };
   /* clip gain keeps store.js's own get/set and region_set_gain_db; here it only gains engine undo */
   H.clipGain = { undo: 'set region gain', storeOwned: true };
+  function fallbackWarpAnchors(c) {
+    const rid = c && c.id;
+    if (rid && HX.warp && HX.warp.getCached) {
+      const cached = HX.warp.getCached(rid);
+      if (cached && Array.isArray(cached.anchors) && cached.anchors.length) {
+        return cached.anchors.map((a) => ({
+          source_time: Number(a.source_time),
+          timeline_time: Number(a.timeline_time),
+        }));
+      }
+    }
+    const bpm = (S.session && S.session.tempo) || 120;
+    const b2sec = (b) => (HX.beatsToSec ? HX.beatsToSec(b) : (Number(b) || 0) * (60 / bpm));
+    if (!c) return [{ source_time: 0, timeline_time: 0 }, { source_time: 1, timeline_time: 1 }];
+    let srcOff = null;
+    if (HX.warp && HX.warp.sourceOffset) srcOff = HX.warp.sourceOffset(c);
+    if (srcOff == null || !Number.isFinite(srcOff)) {
+      const sr = (S.session && S.session.sampleRate) || 48000;
+      srcOff = (typeof c.offS === 'number' && c.offS > 0) ? (c.offS / sr)
+        : (typeof c.offs === 'number' && c.offs > 0 ? b2sec(c.offs) : 0);
+    }
+    const startSec = b2sec(c.start || 0);
+    const durSec = Math.max(0.01, b2sec(c.len || 0));
+    return [
+      { source_time: srcOff, timeline_time: startSec },
+      { source_time: srcOff + durSec, timeline_time: startSec + durSec },
+    ];
+  }
   function pitchCall(regionId, pitch, detune) {
-    const args = { region_id: regionId, semitones: pitch, cents: detune };
-    if (!HX.mcp.connected) return { tool: 'region_set_pitch', args };
+    const baseArgs = { region_id: regionId, semitones: pitch, cents: detune };
+    if (!HX.mcp.connected) return { tool: 'region_set_pitch', args: baseArgs };
     const tools = HX.mcp.tools || [];
-    if (tools.includes('region_set_pitch')) return { tool: 'region_set_pitch', args };
-    if (tools.includes('region_set_warp')) return { tool: 'region_set_warp', args };
+    if (tools.includes('region_set_pitch')) return { tool: 'region_set_pitch', args: baseArgs };
+    if (tools.includes('region_set_warp')) {
+      const c = findC(regionId);
+      const mode = (c && c.warpMode)
+        || (HX.warpctl && c && c.abletonWarpMode && HX.warpctl.engineMode && HX.warpctl.engineMode(c.abletonWarpMode))
+        || 'smooth';
+      return {
+        tool: 'region_set_warp',
+        args: {
+          region_id: regionId,
+          semitones: pitch,
+          cents: detune,
+          anchors: fallbackWarpAnchors(c),
+          mode,
+        },
+      };
+    }
     return null;
+  }
+  async function sendPitchOrDetune(op, v, isDetune) {
+    const c = findC(op.key);
+    const d0 = isDetune ? H.clipDetune.call(op, v) : H.clipPitch.call(op, v);
+    if (!d0) return null;
+    if (!HX.mcp.connected) { HX.log('mock', d0.tool + ' ' + JSON.stringify(d0.args)); return null; }
+    if (c && !c.real) { HX.log('err', d0.tool + ' skipped: mock clip'); return null; }
+    if (d0.tool === 'region_set_warp' && c && HX.warp) {
+      const cached = HX.warp.getCached && HX.warp.getCached(c.id);
+      if (HX.warp.load && !(cached && cached.anchors && cached.anchors.length)) {
+        await HX.warp.load(c).catch(() => {});
+      } else if (HX.warp.readSourceOffset && HX.warp.sourceOffset && HX.warp.sourceOffset(c) == null) {
+        await HX.warp.readSourceOffset(c).catch(() => {});
+      }
+    }
+    const d = isDetune ? H.clipDetune.call(op, v) : H.clipPitch.call(op, v);
+    const r = await HX.mcp.call(d.tool, d.args);
+    if (d.tool === 'region_set_warp' && r && Array.isArray(r.anchors) && c && HX.warp && HX.warp.setCached) {
+      HX.warp.setCached(r.regionId || c.id, r.anchors);
+    }
+    return r;
   }
   H.clipPitch = {
     get: (op) => { const c = findC(op.key); return (c && typeof c.pitch === 'number') ? c.pitch : 0; },
@@ -1380,6 +1737,7 @@
       const c = findC(op.key);
       return pitchCall(op.key, HX.clamp(Math.round(Number(v) || 0), -48, 48), (c && c.detune) || 0);
     },
+    send: (op, v) => sendPitchOrDetune(op, v, false),
   };
   H.clipDetune = {
     get: (op) => { const c = findC(op.key); return (c && typeof c.detune === 'number') ? c.detune : 0; },
@@ -1392,6 +1750,7 @@
       const c = findC(op.key);
       return pitchCall(op.key, (c && c.pitch) || 0, HX.clamp(Math.round(Number(v) || 0), -50, 50));
     },
+    send: (op, v) => sendPitchOrDetune(op, v, true),
   };
   HX.reverseClip = function (clipId) {
     const f = HX.findClip && HX.findClip(clipId);
@@ -1559,7 +1918,9 @@
 
   HX.isRegionOp = (op) => !!H[op.param] && !H[op.param].storeOwned;
   /* an op whose undo is the engine's own (session_undo), not re-sending the "before" value */
-  HX.engineUndoOp = (op) => HX.mcp.connected && !!H[op.param] && (H[op.param].undo !== undefined) && (op.param !== 'clipGain' || !!(findC(op.key) || {}).real);
+  HX.engineUndoOp = (op) => HX.mcp.connected && !!H[op.param] && (H[op.param].undo !== undefined)
+    && (op.param !== 'clipGain' || !!(findC(op.key) || {}).real)
+    && (op.param !== 'timeTracks' || (Array.isArray(op.engineSteps) && op.engineSteps.length > 0));
   HX.describeRegionOp = function (op) {
     const h = H[op.param]; if (!h || h.storeOwned) return null;
     const d = h.call && h.call(op, op.after);
@@ -1573,6 +1934,9 @@
     if (!HX.mcp.connected) { HX.log('mock', d.tool + ' ' + JSON.stringify(d.args)); return null; }
     const c = findC(op.key);
     if (c && !c.real) { HX.log('err', d.tool + ' skipped: mock clip'); return null; }
+    if (op.param === 'regionReverse' && c) {
+      c._revPending = { target: !!value, until: Date.now() + 15000 };
+    }
     const r = await HX.mcp.call(d.tool, d.args);
     if (h.done) await h.done(op, value, r);                  // read back what the engine did (an automation lane: js/automation.js)
     if (op.param === 'regionFades' && r && r.fadeIn) {       // the engine's own fade lengths (it keeps at least 64 samples)
@@ -1635,9 +1999,20 @@
       done++;
     }
     if (bad && done) await HX.mcp.call(back, { count: done }).catch(() => {});
-    /* an older engine does not report fades: the view puts the undone (or redone) lengths back itself
-       (a newer one's are read back by refreshRegions below, with region_get_info) */
-    if (!bad && !engineFades) for (const o of seq) if (o.param === 'regionFades') H.regionFades.apply(o, dir === 'undo' ? o.before : o.after);
+    /* an older engine does not report fades: the view puts the undone (or redone) lengths back itself;
+       custom fade shapes are always restored from op history because region_get_info does not carry shapes */
+    if (!bad) for (const o of seq) if (o.param === 'regionFades') {
+      const val = dir === 'undo' ? o.before : o.after;
+      if (!engineFades) H.regionFades.apply(o, val);
+      else if (val) {
+        const c = findC(o.key);
+        if (c) {
+          if (val.shapeIn !== undefined) c.fadeInShape = val.shapeIn;
+          if (val.shapeOut !== undefined) c.fadeOutShape = val.shapeOut;
+          rememberFades(c);
+        }
+      }
+    }
     /* no engine tool reads envelope points back: the view puts the undone (or redone) line back itself */
     if (!bad) for (const o of seq) if (o.param === 'regionEnvelope') HX.setLocal(o, dir === 'undo' ? o.before : o.after);
     if (!bad) for (const o of seq) if (H[o.param].done) await H[o.param].done(o, dir === 'undo' ? o.before : o.after);   // a refused step changed nothing: the caches keep what they had
@@ -1647,15 +2022,75 @@
     return true;
   };
 
+  /* Serialize loadFromEngine and preserve S.history / S.future during reloadKeepingHistory and post-trackAdd poll window */
+  let rawLoadFromEngine = HX.loadFromEngine;
+  let loadQueue = Promise.resolve();
+  let loadInflight = null;
+  let reloadKeepDepth = 0;
+  let preserveHistoryUntil = 0;
+  HX.preserveHistoryWindow = function (ms) {
+    preserveHistoryUntil = Math.max(preserveHistoryUntil, Date.now() + (Number(ms) || 3500));
+  };
+  async function runGuardedLoad() {
+    if (typeof rawLoadFromEngine !== 'function') return S.session;
+    const preserveNow = () => reloadKeepDepth > 0 || Date.now() < preserveHistoryUntil || (HX.editBusy && HX.editBusy());
+    const histRef = S.history, futRef = S.future;
+    const z = S.ui && S.ui.zoom, sx = S.ui && S.ui.scrollX, tid = S.ui && S.ui.trackId;
+    if (preserveNow() && !keep) {
+      keep = new Map(HX.allTracks().flatMap((t) => (t.clips || []).map((c) => [c.id, c])));
+    }
+    try {
+      return await rawLoadFromEngine.apply(HX, arguments);
+    } finally {
+      keep = null;
+      if (preserveNow()) {
+        if (Array.isArray(histRef)) S.history = histRef;
+        if (Array.isArray(futRef)) S.future = futRef;
+        if (S.ui) {
+          if (z != null) S.ui.zoom = z;
+          if (sx != null) S.ui.scrollX = sx;
+          if (tid && HX.track && HX.track(tid)) S.ui.trackId = tid;
+        }
+        HX.emit && HX.emit('history');
+        HX.emit && HX.emit('select');
+      }
+    }
+  }
+  function guardedLoadFromEngine() {
+    const args = arguments;
+    const p = loadQueue.then(() => runGuardedLoad.apply(null, args), () => runGuardedLoad.apply(null, args));
+    loadQueue = p.catch(() => {});
+    loadInflight = p;
+    return p.finally(() => { if (loadInflight === p) loadInflight = null; });
+  }
+  if (HX.loadFromEngine) {
+    Object.defineProperty(HX, 'loadFromEngine', {
+      configurable: true,
+      enumerable: true,
+      get() { return guardedLoadFromEngine; },
+      set(fn) { rawLoadFromEngine = fn; },
+    });
+  }
+  const wrapHistoryAction = (orig) => function () {
+    if (typeof orig !== 'function') return Promise.resolve();
+    if (!loadInflight) return orig.apply(this, arguments);
+    const args = arguments;
+    return loadInflight.catch(() => {}).then(() => orig.apply(HX, args));
+  };
+  if (typeof HX.undo === 'function') HX.undo = wrapHistoryAction(HX.undo);
+  if (typeof HX.redo === 'function') HX.redo = wrapHistoryAction(HX.redo);
+
   /* new tracks (an import) need the session read again; keep the history and the view where they are */
   HX.reloadKeepingHistory = () => reloadKeepingHistory();   // js/arrange.js reads the tracks again after its own Add track
   async function reloadKeepingHistory() {
     const hist = S.history, fut = S.future, z = S.ui.zoom, sx = S.ui.scrollX, tid = S.ui.trackId;
-    keep = new Map(HX.allTracks().flatMap((t) => t.clips.map((c) => [c.id, c])));   // the regions already read keep their peaks
-    try { await HX.loadFromEngine(); } finally { keep = null; }
+    HX.preserveHistoryWindow(3500);
+    keep = new Map(HX.allTracks().flatMap((t) => ((t && t.clips) || []).map((c) => [c.id, c])));   // the regions already read keep their peaks
+    reloadKeepDepth++;
+    try { await HX.loadFromEngine(); } finally { reloadKeepDepth--; keep = null; }
     S.history = hist; S.future = fut;
     S.ui.zoom = z; S.ui.scrollX = sx; if (HX.track(tid)) S.ui.trackId = tid;
-    HX.arrange.dirty = true;
+    if (HX.arrange) HX.arrange.dirty = true;
     HX.emit('history'); HX.emit('select');
   }
 
@@ -1701,7 +2136,7 @@
       await reloadKeepingHistory();
       const fresh = HX.allTracks().filter((t) => !before.has(t.id)).map((t) => t.id);
       const op = { trackId: t ? t.id : (fresh[0] || ''), param: 'regionImport', key: paths.join('\n'), before: null, after: { paths, trackIds: fresh, mode: args.mode } };
-      S.history.push({ label: 'Import ' + paths.map((p) => p.split('/').pop()).join(', '), ops: [op], source: 'you', t: Date.now() });
+      S.history.push({ label: 'Import ' + paths.map((p) => p.split(/[\\/]/).pop()).join(', '), ops: [op], source: 'you', t: Date.now() });
       S.future = [];
       HX.emit('history');
       if (!(opts && opts.deferFadeoutWarn)) {

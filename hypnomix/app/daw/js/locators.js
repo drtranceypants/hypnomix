@@ -57,30 +57,103 @@
     if (HX.log) HX.log('mock', tool + ' ' + JSON.stringify(args));
   }
 
-  async function sendAdd(loc) {
+  function syncLocationId(locKey, locationId, op, v) {
+    const cur = findById(locKey);
+    if (cur) { cur.locationId = locationId; cur.real = true; }
+    if (v && typeof v === 'object') { v.locationId = locationId; v.real = true; }
+    if (op) {
+      if (op.after && typeof op.after === 'object') { op.after.locationId = locationId; op.after.real = true; }
+      if (op.before && typeof op.before === 'object' && op.before.id === locKey) { op.before.locationId = locationId; op.before.real = true; }
+    }
+    const stacks = [].concat(S.history || [], S.future || []);
+    for (const entry of stacks) {
+      for (const o of (entry && entry.ops) || []) {
+        if (!o || o.key !== locKey) continue;
+        if (o.after && typeof o.after === 'object') { o.after.locationId = locationId; o.after.real = true; }
+        if (o.before && typeof o.before === 'object') { o.before.locationId = locationId; o.before.real = true; }
+      }
+    }
+  }
+
+  function findLocationId(op, loc) {
+    if (loc && loc.locationId != null) return loc.locationId;
+    if (op) {
+      const cur = findById(op.key);
+      if (cur && cur.locationId != null) return cur.locationId;
+      if (op.after && typeof op.after === 'object' && op.after.locationId != null) return op.after.locationId;
+      if (op.before && typeof op.before === 'object' && op.before.locationId != null) return op.before.locationId;
+      const stacks = [].concat(S.history || [], S.future || []);
+      for (const entry of stacks) {
+        for (const o of (entry && entry.ops) || []) {
+          if (!o || o.key !== op.key) continue;
+          if (o.after && typeof o.after === 'object' && o.after.locationId != null) return o.after.locationId;
+          if (o.before && typeof o.before === 'object' && o.before.locationId != null) return o.before.locationId;
+        }
+      }
+    }
+    return null;
+  }
+
+  function matchesSectionForLocator(sec, loc) {
+    if (!sec || !loc) return false;
+    if (sec.locatorId && loc.id && sec.locatorId === loc.id) return true;
+    if (Math.abs(Number(sec.start) - Number(loc.beat)) > 1e-4) return false;
+    const secName = String(sec.name || '').trim();
+    const locName = String(loc.name || '').trim();
+    if (!secName || !locName) return !!loc.autoSection;
+    if (secName === locName) return true;
+    if (sec.scale && locName === secName + ' (' + sec.scale + ')') return true;
+    if (loc.autoSection && locName.replace(/\s*\([^)]*\)\s*$/, '').trim() === secName) return true;
+    return false;
+  }
+
+  async function sendAdd(loc, op) {
     const args = { name: loc.name, sample: beatToSample(loc.beat) };
     if (!HX.mcp || !HX.mcp.connected) { logMock('markers_add', args); return; }
     if (!hasTool('markers_add')) return;
     const res = await HX.mcp.call('markers_add', args);
-    const cur = findById(loc.id);
-    if (cur && res && res.locationId != null) {
-      cur.locationId = res.locationId;
-      cur.real = true;
+    if (res && res.locationId != null) {
+      syncLocationId(loc.id, res.locationId, op, loc);
     }
     return res;
   }
 
-  async function sendDelete(loc) {
-    if (!loc) return;
+  async function markerMissingInEngine(locationId, name) {
+    if (!hasTool('markers_list')) return false;
+    try {
+      const ml = await HX.mcp.call('markers_list', {}, { quiet: true });
+      const list = (ml && (ml.markers || ml.locations || ml)) || [];
+      if (!Array.isArray(list)) return false;
+      return !list.some((m) => (locationId != null && m.locationId === locationId) || (name && m.name === name));
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async function sendDelete(loc, op) {
+    if (!loc && !op) return;
+    const cur = op ? findById(op.key) : null;
+    const targetName = (cur && cur.name) || (loc && loc.name) || '';
     if (!HX.mcp || !HX.mcp.connected) {
-      logMock('markers_delete_by_name', { name: loc.name });
+      logMock('markers_delete_by_name', { name: targetName });
       return;
     }
-    if (loc.locationId != null && hasTool('markers_delete_by_location_id')) {
-      return HX.mcp.call('markers_delete_by_location_id', { locationId: loc.locationId });
+    const lid = findLocationId(op, loc);
+    if (lid != null && hasTool('markers_delete_by_location_id')) {
+      try {
+        return await HX.mcp.call('markers_delete_by_location_id', { locationId: lid });
+      } catch (err) {
+        if (await markerMissingInEngine(lid, targetName)) return null;
+        throw err;
+      }
     }
     if (hasTool('markers_delete_by_name')) {
-      return HX.mcp.call('markers_delete_by_name', { name: loc.name });
+      try {
+        return await HX.mcp.call('markers_delete_by_name', { name: targetName });
+      } catch (err) {
+        if (await markerMissingInEngine(null, targetName)) return null;
+        throw err;
+      }
     }
   }
 
@@ -91,8 +164,9 @@
       logMock('markers_rename_by_name', { name: oldName, newName });
       return;
     }
-    if (loc && loc.locationId != null && hasTool('markers_rename_by_location_id')) {
-      return HX.mcp.call('markers_rename_by_location_id', { locationId: loc.locationId, newName });
+    const lid = findLocationId(op, loc);
+    if (lid != null && hasTool('markers_rename_by_location_id')) {
+      return HX.mcp.call('markers_rename_by_location_id', { locationId: lid, newName });
     }
     if (hasTool('markers_rename_by_name')) {
       return HX.mcp.call('markers_rename_by_name', { name: oldName, newName });
@@ -117,7 +191,7 @@
       }
       touchArrange();
     },
-    send: (op, v) => (v ? sendAdd(v) : sendDelete(op.after)),
+    send: (op, v) => (v ? sendAdd(v, op) : sendDelete(op.after, op)),
   };
 
   handlers.locatorRename = {
@@ -140,12 +214,29 @@
         if (idx >= 0) list[idx] = copy;
         else list.push(copy);
         sortLocators(list);
-      } else if (idx >= 0) {
-        list.splice(idx, 1);
+        if (Array.isArray(op._removedSections) && op._removedSections.length) {
+          if (!Array.isArray(S.session.sections)) S.session.sections = [];
+          for (const sec of op._removedSections) {
+            if (!S.session.sections.some((x) => x.name === sec.name && Math.abs(x.start - sec.start) <= 1e-4)) {
+              S.session.sections.push(Object.assign({}, sec));
+            }
+          }
+          S.session.sections.sort((a, b) => a.start - b.start);
+        }
+      } else {
+        const removedLoc = idx >= 0 ? list[idx] : (op.before || { id: op.key });
+        if (idx >= 0) list.splice(idx, 1);
+        if (S.session && Array.isArray(S.session.sections) && removedLoc) {
+          const goneSecs = S.session.sections.filter((sec) => matchesSectionForLocator(sec, removedLoc));
+          if (goneSecs.length) {
+            op._removedSections = goneSecs.map((sec) => Object.assign({}, sec));
+            S.session.sections = S.session.sections.filter((sec) => !matchesSectionForLocator(sec, removedLoc));
+          }
+        }
       }
       touchArrange();
     },
-    send: (op, v) => (v ? sendAdd(v) : sendDelete(op.before)),
+    send: (op, v) => (v ? sendAdd(v, op) : sendDelete(op.before, op)),
   };
 
   /* ── context menu for right-click on a ruler flag ── */

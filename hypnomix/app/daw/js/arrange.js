@@ -456,14 +456,28 @@
         HX.log && HX.log('mock', (v ? (op.key === 'bus' ? 'buses_add ' : 'tracks_add ') : 'track_remove ') + JSON.stringify(v || op.after));
         return;
       }
+      if (HX.preserveHistoryWindow) HX.preserveHistoryWindow(4000);
       if (v) {
+        const beforeIds = new Set((HX.allTracks ? HX.allTracks() : (S.session && S.session.tracks) || []).map((t) => t && t.id).filter(Boolean));
         const res = op.key === 'bus'
           ? await HX.mcp.call('buses_add', { type: 'audio', count: 1, inputChannels: 2, outputChannels: 2 })
           : await HX.mcp.call('tracks_add', { type: op.key, count: 1 });
-        const made = res && res.created && res.created.routes && res.created.routes[0];
-        const id = res && (res.id || (res.ids && res.ids[0]) || (made && made.id));
+        const made = res && ((res.created && res.created.routes && res.created.routes[0]) || (res.created && res.created.route) || res.route || res.bus || res.track);
+        let id = res && (res.id || res.trackId || res.track_id || res.routeId || res.route_id || (res.ids && res.ids[0]) || (made && (made.id || made.routeId || made.route_id)));
         if (id) v.id = id;
         await rereadTracks(id);
+        if (!id || !(HX.track && HX.track(id))) {
+          const all = HX.allTracks ? HX.allTracks() : ((S.session && S.session.tracks) || []);
+          const wantKind = op.key === 'bus' ? 'bus' : (op.key === 'midi' ? 'midi' : 'audio');
+          const added = all.filter((t) => t && t.id && !beforeIds.has(t.id));
+          const found = added.find((t) => t.kind === wantKind || (op.key === 'bus' && t.isReturn)) || added[added.length - 1];
+          if (found) {
+            id = found.id;
+            v.id = id;
+            if (op.after && typeof op.after === 'object') op.after.id = id;
+            if (HX.select) HX.select(id);
+          }
+        }
       } else if (op.after && op.after.id) {
         /* the undo removes only the empty track it made: one with clips on it now is kept, and the undo stays */
         const t = HX.track(op.after.id);
@@ -752,6 +766,51 @@
       if (badge) r.latSlot.append(badge);
     }
   }
+  if (!HX.resolveSessionExportPath) {
+    const isAbsExportPath = (p) => /^(?:\/|[A-Za-z]:[\\/]|\\\\[^\\/]+[\\/])/.test(String(p || '').trim());
+    const extractSessionDir = (raw) => {
+      const s = String(raw || '').trim();
+      if (!s || /^~/.test(s)) return '';
+      if (/\.ardour$/i.test(s)) return s.replace(/[\\/][^\\/]+$/, '');
+      return s.replace(/[\\/]+$/, '');
+    };
+    const joinExportPath = (base, ...parts) => {
+      const b = String(base || '').replace(/[\\/]+$/, '');
+      const sep = (b.includes('\\') && (!b.includes('/') || /^[A-Za-z]:\\|^\\\\/.test(b))) ? '\\' : '/';
+      let out = b;
+      for (const pt of parts) {
+        const clean = String(pt || '').replace(/^[\\/]+|[\\/]+$/g, '');
+        if (clean) out += sep + clean;
+      }
+      return out;
+    };
+    HX.resolveSessionExportPath = async function (fileName) {
+      const sess = S.session;
+      if (sess && sess.exportDir && isAbsExportPath(sess.exportDir)) {
+        return joinExportPath(sess.exportDir, fileName);
+      }
+      let dir = extractSessionDir(sess && (sess.dir || sess.folder || sess.path || sess.sessionPath));
+      if (!dir && HX.api && typeof HX.api.get === 'function') {
+        const st = await HX.api.get('/api/daw/state').catch(() => null);
+        dir = extractSessionDir(st && (st.sessionDir || st.session_dir || st.dir || st.session || st.sessionPath));
+      }
+      if (!dir && HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function') {
+        const info = await HX.mcp.call('session_get_info', {}, { quiet: true }).catch(() => null);
+        dir = extractSessionDir(info && (info.sessionDir || info.session_dir || info.dir || info.folder || info.sessionPath || info.session_path || info.path || info.file));
+      }
+      if (dir && isAbsExportPath(dir)) {
+        if (sess && !sess.dir) sess.dir = dir;
+        return joinExportPath(dir, 'export', fileName);
+      }
+      if (HX.api && HX.api.inApp && typeof HX.api.post === 'function') {
+        const def = await HX.api.post('/api/daw/export-prepare', { action: 'default' }).catch(() => null);
+        if (def && def.folder && isAbsExportPath(def.folder)) {
+          return joinExportPath(def.folder, fileName);
+        }
+      }
+      return '';
+    };
+  }
   async function bounceTrack(t) {
     if (!t || t.isMaster || t.isReturn) return false;
     const why = HX.editBlocked && HX.editBlocked();
@@ -767,12 +826,17 @@
     const endSamples = Math.max(startSamples + sr, Math.round((endBeat * 60 / bpm) * sr));
     const safeName = String(t.name || t.id || 'track').replace(/[^\w.-]+/g, '_');
     const args = { track_id: t.id, start_samples: startSamples, end_samples: endSamples, bit_depth: 24, wait_ms: 60000 };
-    const dir = S.session && (S.session.dir || (S.session.path && String(S.session.path).replace(/[\\/][^\\/]+$/, '')));
-    if (dir) args.path = dir.replace(/[\\/]+$/, '') + '/export/' + safeName + '-bounce-' + Date.now() + '.wav';
+    const resolvedPath = await HX.resolveSessionExportPath(safeName + '-bounce-' + Date.now() + '.wav');
+    if (resolvedPath) args.path = resolvedPath;
     if (!HX.mcp || !HX.mcp.connected || !t.real) {
       HX.log && HX.log('mock', 'track_bounce ' + JSON.stringify(args));
       HX.toast && HX.toast('Flattened / Bounced ' + t.name + ' (demo)');
       return true;
+    }
+    if (!args.path) {
+      HX.toast && HX.toast('Bounce failed: session export folder is unknown', 4200);
+      HX.log && HX.log('err', 'track_bounce · missing session directory for export path');
+      return false;
     }
     HX.toast && HX.toast('Bouncing ' + t.name + '…', 60000);
     try {
@@ -3016,32 +3080,80 @@
   };
   /* Crop Clip: with a time selection over the clip, trim the clip to it (the same region trim as dragging its
      edges: start and length only, same name, no new file, one undo step). Audio with no selection has nothing to crop to. */
+  HX.opHandlers.midiNotes = HX.opHandlers.midiNotes || {
+    undo: 'edit midi notes',
+    get: (op) => {
+      const f = HX.findClip && HX.findClip(op.key);
+      return f && f.clip ? { notes: (f.clip.notes || []).map((n) => Object.assign({}, n)), edits: [] } : null;
+    },
+    apply(op, v) {
+      const f = HX.findClip && HX.findClip(op.key);
+      if (!f || !f.clip || !v) return;
+      f.clip.notes = (v.notes || []).map((n) => Object.assign({}, n));
+      if (v.offs !== undefined) f.clip.offs = v.offs;
+      A.dirty = true;
+      HX.emit && HX.emit('midiNotes', f.clip.id);
+    },
+    call: (op, v) => (v && v.edits && v.edits.length ? { tool: 'midi_note_edit', args: { regionId: op.key, edits: v.edits } } : null),
+    send: async (op, v) => {
+      const d = HX.opHandlers.midiNotes.call(op, v);
+      if (!d) return null;
+      if (!HX.mcp || !HX.mcp.connected) { HX.log && HX.log('mock', d.tool + ' ' + JSON.stringify(d.args)); return null; }
+      return HX.mcp.call(d.tool, d.args);
+    },
+  };
   HX.cropClip = function (clipId) {
     const f = HX.findClip && HX.findClip(clipId || S.ui.clipId);
     if (!f) { HX.toast('Select a clip to crop'); return false; }
     const c = f.clip;
     const ts = S.ui && S.ui.timeSel && S.ui.timeSel.end > S.ui.timeSel.start + 1e-6 ? S.ui.timeSel : null;
+    let commitLabel = null, commitOps = null, afterMsg = '';
     if (ts && (!ts.trackIds || !ts.trackIds.length || ts.trackIds.indexOf(f.track.id) >= 0)) {
       const ns = Math.max(c.start, ts.start), ne = Math.min(c.start + c.len, ts.end);
       if (ne - ns < 1 / 16) { HX.toast('The selection does not cover this clip'); return false; }
       if (Math.abs(ns - c.start) < 1e-6 && Math.abs(ne - (c.start + c.len)) < 1e-6) { HX.toast(c.name + ' is already that length'); return false; }
-      return HX.commit('Crop ' + c.name, [{ trackId: f.track.id, param: 'regionTrim', key: c.id, before: { start: c.start, len: c.len }, after: { start: ns, len: ne - ns } }]);
-    }
-    if (c.kind !== 'midi') { HX.toast('Select a time range on the clip, then Crop Clip trims it to that range'); return false; }
-    if (c.kind === 'midi' && Array.isArray(c.notes)) {
+      commitLabel = 'Crop ' + c.name;
+      commitOps = [{ trackId: f.track.id, param: 'regionTrim', key: c.id, before: { start: c.start, len: c.len }, after: { start: ns, len: ne - ns } }];
+    } else if (c.kind !== 'midi') {
+      HX.toast('Select a time range on the clip, then Crop Clip trims it to that range');
+      return false;
+    } else if (Array.isArray(c.notes)) {
       const before = c.notes.map((n) => Object.assign({}, n));
-      const kept = c.notes.filter((n) => n.t + n.len > 0 && n.t < c.len).map((n) => Object.assign({}, n, {
-        t: Math.max(0, n.t),
-        len: Math.max(0.0625, Math.min(c.len, n.t + n.len) - Math.max(0, n.t)),
-      }));
-      c.notes = kept;
-      c.offs = 0;
-      A.dirty = true;
-      HX.emit('select');
-      HX.toast('Cropped MIDI clip ' + c.name + ' (' + kept.length + ' notes kept, ' + Math.max(0, before.length - kept.length) + ' trimmed)');
-      return true;
+      const kept = [];
+      const edits = [];
+      let anyMovedOrTrimmed = false;
+      for (const n of before) {
+        if (n.t + n.len <= 0 || n.t >= c.len) {
+          if (n.noteId != null && n.noteId !== '') edits.push({ noteId: String(n.noteId), delete: true });
+          anyMovedOrTrimmed = true;
+          continue;
+        }
+        const nt = Math.max(0, n.t);
+        const nlen = Math.max(0.0625, Math.min(c.len, n.t + n.len) - nt);
+        kept.push(Object.assign({}, n, { t: nt, len: nlen }));
+        if (Math.abs(nt - n.t) > 1e-6 || Math.abs(nlen - n.len) > 1e-6) {
+          anyMovedOrTrimmed = true;
+          if (n.noteId != null && n.noteId !== '') {
+            const ed = { noteId: String(n.noteId) };
+            if (Math.abs(nt - n.t) > 1e-6) ed.startBeats = nt;
+            if (Math.abs(nlen - n.len) > 1e-6) ed.lengthBeats = nlen;
+            edits.push(ed);
+          }
+        }
+      }
+      if (!anyMovedOrTrimmed) {
+        HX.toast(c.name + ' is already cropped to its bounds');
+        return false;
+      }
+      commitLabel = 'Crop ' + c.name;
+      commitOps = [{ trackId: f.track.id, param: 'midiNotes', key: c.id, before: { notes: before, edits: [], offs: c.offs || 0 }, after: { notes: kept, edits, offs: 0 } }];
+      afterMsg = 'Cropped MIDI clip ' + c.name + ' (' + kept.length + ' notes kept, ' + Math.max(0, before.length - kept.length) + ' trimmed)';
+    } else {
+      return false;
     }
-    return false;
+    const res = HX.commit(commitLabel, commitOps);
+    if (afterMsg) { c.offs = 0; A.dirty = true; HX.emit('select'); HX.toast(afterMsg); }
+    return res;
   };
   HX.quantizeSelectedClip = function () {
     const f = S.ui.clipId && HX.findClip && HX.findClip(S.ui.clipId);
@@ -3291,8 +3403,8 @@
       err.textContent = '';
       const paths = ta.value.split('\n').map((p) => p.trim().replace(/^['"]|['"]$/g, '').replace(/\\ /g, ' ')).filter(Boolean);
       if (!paths.length) { err.textContent = 'Paste at least one path'; return; }
-      const rel = paths.find((p) => !p.startsWith('/') && !/^[A-Za-z]:[\\/]/.test(p));
-      if (rel) { err.textContent = 'Use full paths (starting with /): ' + rel; return; }
+      const rel = paths.find((p) => !/^(?:\/|[A-Za-z]:[\\/]|\\\\[^\\/]+[\\/])/.test(p));
+      if (rel) { err.textContent = 'Use full paths (/, C:\\..., or \\\\server\\share\\...): ' + rel; return; }
       const mid = paths.find((p) => HX.isMidiFile(p));
       if (mid) { err.textContent = HX.midiRefusal(mid); return; }
       if (!HX.mcp.connected) { err.textContent = 'Importing needs the engine: connect first'; return; }
