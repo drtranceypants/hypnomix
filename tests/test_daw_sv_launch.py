@@ -1195,6 +1195,99 @@ class TestFollowActionsAndSceneFollowFixes(unittest.TestCase):
         self.assertEqual(out["tempoAfterChain"], 140)
         self.assertEqual(out["launched"][-1], {"scene": 1, "tempo": 140})
 
+    def test_r2_08_09_reload_restores_scene_overridden_follows_and_resumes_session_record(self):
+        out = _run_node(
+            f"""
+            const storage = new Map();
+            global.localStorage = {{
+              getItem: (k) => (storage.has(k) ? storage.get(k) : null),
+              setItem: (k, v) => storage.set(k, String(v)),
+            }};
+            const calls = [];
+            const btnClasses = new Set();
+            const btn = {{
+              classList: {{ toggle: (c, on) => (on ? btnClasses.add(c) : btnClasses.delete(c)), contains: (c) => btnClasses.has(c) }},
+              setAttribute() {{}},
+              dataset: {{}},
+            }};
+            global.document = {{ getElementById: (id) => (id === 'btnSessionRec' ? btn : null), addEventListener: () => {{}} }};
+            function makeEnv(slot5Action, rolling, recState4) {{
+              const slots = {{
+                4: recState4 ? {{ slot: 4, empty: true, recordState: recState4 }} : null,
+                5: {{ slot: 5, empty: false, followAction: slot5Action, followAction2: 'none', jumpTargets: [], jumpTargets2: [] }},
+              }};
+              return {{
+                HX: {{
+                  engineState: {{ session: '/tmp/r20809' }},
+                  S: {{ session: {{ name: 'R20809', tracks: [{{ id: '23271', arm: true }}] }}, ui: {{ view: 'session' }} }},
+                  T: {{ playing: rolling }},
+                  pos: () => 4.0,
+                  launchScene: () => {{}},
+                  cues: {{
+                    rolling, rows: 8, available: () => true,
+                    tracks: {{ '23271': {{ slots }} }},
+                    slot: (tid, n) => slots[n],
+                    kick() {{}},
+                  }},
+                  mcp: {{
+                    connected: true,
+                    tools: ['cue_set_props', 'cue_record_arm', 'cue_record_stop', 'track_get_info', 'cue_list', 'cue_launch'],
+                    has: () => true,
+                    async call(name, args) {{
+                      calls.push({{ name, args }});
+                      if (name === 'track_get_info') return {{ id: args.id, recEnabled: false }};
+                      if (name === 'cue_record_arm') return {{ armed: true }};
+                      if (name === 'cue_record_stop') return {{ hasClip: true, regionId: 'reg-r209', recordState: 'disabled' }};
+                      if (name === 'cue_list') return {{ tracks: [{{ trackId: '23271', slots: [{{ slot: 4, empty: false, regionId: 'reg-r209' }}] }}] }};
+                      return {{ ok: true }};
+                    }},
+                  }},
+                }},
+              }};
+            }}
+            global.window = makeEnv('again', true, null);
+            {REQUIRE_LAUNCH_ALL}
+            const L = window.HX.launch;
+            (async () => {{
+              /* R2-08: Suppress slot 5 via Scene 5 follow, then reload mid-chain */
+              L.setSceneFollowConfig(5, {{ enabled: true, bars: 4, actionA: 'prev', chanceA: 100 }});
+              L.onSceneLaunched(5);
+              /* R2-09: Also start Session Record on slot 4, then reload mid-record */
+              await L.startSlotRecord('23271', 4);
+              const beforeReloadSlot5 = window.HX.cues.slot('23271', 5).followAction;
+
+              /* Simulate full page reload while transport is still rolling and engine has slot 5 at 'none' */
+              for (const k of Object.keys(require.cache)) delete require.cache[k];
+              btnClasses.clear();
+              global.window = makeEnv('none', true, null);
+              {REQUIRE_LAUNCH_ALL}
+              const L2 = window.HX.launch;
+              await new Promise((r) => setTimeout(r, 20));
+              const slot5RestoredAfterReload = window.HX.cues.slot('23271', 5).followAction;
+              const recActiveAfterReload = L2.isSessionRecordActive();
+              const btnLitAfterReload = btnClasses.has('on');
+              /* Clicking #btnSessionRec after reload MUST stop slot 4 recording cleanly! */
+              const stopAfterReload = await L2.toggleSessionRecord();
+
+              console.log(JSON.stringify({{
+                beforeReloadSlot5,
+                slot5RestoredAfterReload,
+                recActiveAfterReload,
+                btnLitAfterReload,
+                stopAfterReload,
+              }}));
+            }})();
+            """
+        )
+        # R2-08: slot 5 was overridden to 'none' during Scene 5, and restored to 'again' on reload!
+        self.assertEqual(out["beforeReloadSlot5"], "none")
+        self.assertEqual(out["slot5RestoredAfterReload"], "again")
+        # R2-09: reload mid-record preserves active state + lit button and toggleSessionRecord stops it!
+        self.assertTrue(out["recActiveAfterReload"])
+        self.assertTrue(out["btnLitAfterReload"])
+        self.assertTrue(out["stopAfterReload"]["stopped"])
+        self.assertEqual(out["stopAfterReload"]["results"][0]["regionId"], "reg-r209")
+
 
 class TestPerfAndModularity(unittest.TestCase):
     def test_f13_incremental_sync_slot_decorations_zero_query_on_unchanged_cues_poll(self):

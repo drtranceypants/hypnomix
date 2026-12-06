@@ -24,6 +24,7 @@
     I.writePersistedSession({
       globalFollowEnabled: !!I.state.globalFollowEnabled,
       suspendedEngineFollows: Object.assign({}, suspendedEngineFollows),
+      sceneOverriddenClipFollows: Object.assign({}, sceneOverriddenClipFollows),
       userSlotFollows: Object.assign({}, userSlotFollows),
       sceneFollowActions: sfCopy,
     });
@@ -32,26 +33,27 @@
   function syncGlobalFollowButton() {
     const on = !!I.state.globalFollowEnabled;
     if (S.ui) S.ui.globalFollow = on;
-    if (typeof document !== 'undefined' && document && typeof document.getElementById === 'function') {
-      const btn = document.getElementById('btnGlobalFollow');
-      if (btn && btn.classList) {
-        btn.classList.toggle('on', on);
-        btn.setAttribute('aria-pressed', String(on));
-      }
-    }
+    const btn = typeof document !== 'undefined' && document && document.getElementById ? document.getElementById('btnGlobalFollow') : null;
+    if (btn && btn.classList) { btn.classList.toggle('on', on); btn.setAttribute('aria-pressed', String(on)); }
   }
 
   function hydrateFollowState() {
     for (const k of Object.keys(suspendedEngineFollows)) delete suspendedEngineFollows[k];
+    for (const k of Object.keys(sceneOverriddenClipFollows)) delete sceneOverriddenClipFollows[k];
     for (const k of Object.keys(userSlotFollows)) delete userSlotFollows[k];
     const saved = I.readPersistedSession();
     I.state.globalFollowEnabled = saved.globalFollowEnabled !== undefined ? !!saved.globalFollowEnabled : true;
     if (saved.suspendedEngineFollows && typeof saved.suspendedEngineFollows === 'object') Object.assign(suspendedEngineFollows, saved.suspendedEngineFollows);
+    if (saved.sceneOverriddenClipFollows && typeof saved.sceneOverriddenClipFollows === 'object') Object.assign(sceneOverriddenClipFollows, saved.sceneOverriddenClipFollows);
     if (saved.userSlotFollows && typeof saved.userSlotFollows === 'object') Object.assign(userSlotFollows, saved.userSlotFollows);
     if (saved.sceneFollowActions && typeof saved.sceneFollowActions === 'object' && S.session) {
       S.session.sceneFollowActions = Object.assign({}, saved.sceneFollowActions, S.session.sceneFollowActions || {});
     }
     syncGlobalFollowButton();
+    /* Reload mid-chain: restore any persisted Scene Follow overrides so clip follows are never wiped (R2-08) */
+    if (!activeSceneFollow && Object.keys(sceneOverriddenClipFollows).length && HX.mcp && HX.mcp.connected) {
+      restoreSceneOverriddenClips();
+    }
   }
 
   async function batchCueProps(calls) {
@@ -134,7 +136,23 @@
     if (calls.length) await batchCueProps(calls);
   }
 
-  /* Restore clip Follow Actions temporarily suppressed by a Scene Follow Action */
+  function buildRestoreCall(saved) {
+    const args = { track_id: saved.trackId, slot: saved.slot, follow_action: saved.follow_action, follow_action2: saved.follow_action2 || 'none' };
+    if (saved.follow_action === 'jump' && saved.jump_targets && saved.jump_targets.length) args.jump_targets = saved.jump_targets;
+    if (saved.follow_action2 === 'jump' && saved.jump_targets2 && saved.jump_targets2.length) args.jump_targets2 = saved.jump_targets2;
+    const cs = HX.cues && typeof HX.cues.slot === 'function' ? HX.cues.slot(saved.trackId, saved.slot) : null;
+    if (cs) { cs.followAction = saved.follow_action; cs.followAction2 = saved.follow_action2 || 'none'; }
+    return { name: 'cue_set_props', args };
+  }
+
+  function captureAndClearSlotFollow(map, tid, n, s, calls) {
+    const fa1 = s.followAction || s.follow_action || 'none', fa2 = s.followAction2 || s.follow_action2 || 'none';
+    if (fa1 === 'none' && fa2 === 'none') return;
+    map[I.slotKey(tid, n)] = { trackId: tid, slot: n, follow_action: fa1, follow_action2: fa2, jump_targets: s.jumpTargets || s.jump_targets || [], jump_targets2: s.jumpTargets2 || s.jump_targets2 || [] };
+    calls.push({ name: 'cue_set_props', args: { track_id: tid, slot: n, follow_action: 'none', follow_action2: 'none' } });
+    s.followAction = 'none'; s.followAction2 = 'none';
+  }
+
   async function restoreSceneOverriddenClips() {
     const keys = Object.keys(sceneOverriddenClipFollows);
     if (!keys.length) return;
@@ -143,35 +161,21 @@
       const k = keys[i], saved = sceneOverriddenClipFollows[k];
       delete sceneOverriddenClipFollows[k];
       if (!I.state.globalFollowEnabled) { suspendedEngineFollows[k] = saved; continue; }
-      const args = { track_id: saved.trackId, slot: saved.slot, follow_action: saved.follow_action, follow_action2: saved.follow_action2 || 'none' };
-      if (saved.follow_action === 'jump' && saved.jump_targets && saved.jump_targets.length) args.jump_targets = saved.jump_targets;
-      if (saved.follow_action2 === 'jump' && saved.jump_targets2 && saved.jump_targets2.length) args.jump_targets2 = saved.jump_targets2;
-      calls.push({ name: 'cue_set_props', args });
-      const cs = HX.cues && typeof HX.cues.slot === 'function' ? HX.cues.slot(saved.trackId, saved.slot) : null;
-      if (cs) { cs.followAction = saved.follow_action; cs.followAction2 = saved.follow_action2 || 'none'; }
+      calls.push(buildRestoreCall(saved));
     }
     if (calls.length) await batchCueProps(calls);
+    persistFollowState();
   }
 
-  /* Suppress clip Follow Actions on row `sceneIdx` so the Scene Follow Action overrides them (Spec 7.4) */
+  /* Suppress clip Follow Actions on row `sceneIdx` so the Scene Follow Action overrides them (Spec 7.4, R2-08 persisted) */
   async function suppressClipFollowsForScene(sceneIdx) {
     if (!(HX.cues && HX.cues.tracks)) return;
     const calls = [];
     for (const tid of Object.keys(HX.cues.tracks)) {
-      const tr = HX.cues.tracks[tid];
-      const s = tr && tr.slots && tr.slots[sceneIdx];
-      if (!s || s.empty) continue;
-      const fa1 = s.followAction || s.follow_action || 'none';
-      const fa2 = s.followAction2 || s.follow_action2 || 'none';
-      if (fa1 === 'none' && fa2 === 'none') continue;
-      sceneOverriddenClipFollows[I.slotKey(tid, sceneIdx)] = {
-        trackId: tid, slot: sceneIdx, follow_action: fa1, follow_action2: fa2,
-        jump_targets: s.jumpTargets || s.jump_targets || [], jump_targets2: s.jumpTargets2 || s.jump_targets2 || [],
-      };
-      calls.push({ name: 'cue_set_props', args: { track_id: tid, slot: sceneIdx, follow_action: 'none', follow_action2: 'none' } });
-      s.followAction = 'none'; s.followAction2 = 'none';
+      const tr = HX.cues.tracks[tid], s = tr && tr.slots && tr.slots[sceneIdx];
+      if (s && !s.empty) captureAndClearSlotFollow(sceneOverriddenClipFollows, tid, sceneIdx, s, calls);
     }
-    if (calls.length) await batchCueProps(calls);
+    if (calls.length) { persistFollowState(); await batchCueProps(calls); }
   }
 
   /* Global Enable Follow Actions toggle: runtime gate that NEVER wipes saved follow actions across reload */
@@ -182,8 +186,7 @@
     if (!next) { activeSceneFollow = null; await restoreSceneOverriddenClips(); }
     syncGlobalFollowButton();
 
-    const eng = !!(HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function');
-    if (eng) {
+    if (HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function') {
       const gTool = I.hasAdvertisedTool('session_set_follow_actions_enabled') ? 'session_set_follow_actions_enabled'
         : I.hasAdvertisedTool('cue_set_follow_actions_enabled') ? 'cue_set_follow_actions_enabled' : null;
       if (gTool) {
@@ -196,32 +199,15 @@
             if (!tr || !tr.slots) continue;
             for (const sk of Object.keys(tr.slots)) {
               const s = tr.slots[sk];
-              if (!s || s.empty) continue;
-              const fa1 = s.followAction || s.follow_action || 'none';
-              const fa2 = s.followAction2 || s.follow_action2 || 'none';
-              if (fa1 !== 'none' || fa2 !== 'none') {
-                const n = Number(s.slot != null ? s.slot : sk);
-                suspendedEngineFollows[I.slotKey(tid, n)] = {
-                  trackId: tid, slot: n, follow_action: fa1, follow_action2: fa2,
-                  jump_targets: s.jumpTargets || s.jump_targets || [], jump_targets2: s.jumpTargets2 || s.jump_targets2 || [],
-                };
-                calls.push({ name: 'cue_set_props', args: { track_id: tid, slot: n, follow_action: 'none', follow_action2: 'none' } });
-                s.followAction = 'none'; s.followAction2 = 'none';
-              }
+              if (s && !s.empty) captureAndClearSlotFollow(suspendedEngineFollows, tid, Number(s.slot != null ? s.slot : sk), s, calls);
             }
           }
-          /* Persist backup BEFORE writing to engine so reload while OFF never loses follow actions */
           persistFollowState();
         } else if (next) {
           for (const k of Object.keys(suspendedEngineFollows)) {
             const saved = suspendedEngineFollows[k];
             delete suspendedEngineFollows[k];
-            const args = { track_id: saved.trackId, slot: saved.slot, follow_action: saved.follow_action, follow_action2: saved.follow_action2 || 'none' };
-            if (saved.follow_action === 'jump' && saved.jump_targets && saved.jump_targets.length) args.jump_targets = saved.jump_targets;
-            if (saved.follow_action2 === 'jump' && saved.jump_targets2 && saved.jump_targets2.length) args.jump_targets2 = saved.jump_targets2;
-            calls.push({ name: 'cue_set_props', args });
-            const cs = HX.cues && HX.cues.slot ? HX.cues.slot(saved.trackId, saved.slot) : null;
-            if (cs) { cs.followAction = saved.follow_action; cs.followAction2 = saved.follow_action2 || 'none'; }
+            calls.push(buildRestoreCall(saved));
           }
         }
         if (calls.length) await batchCueProps(calls);
@@ -592,7 +578,13 @@
     });
     HX.on('session', () => { activeSceneFollow = null; if (L.closeSceneFollowPopover) L.closeSceneFollowPopover(); hydrateFollowState(); wrapLaunchScene(); });
     HX.on('live', () => { hydrateFollowState(); wrapLaunchScene(); });
-    HX.on('cues-structure', async () => { await recomputeGroupFollowTargets(); await reassertSceneOverrides(); });
+    HX.on('cues-structure', async () => {
+      if (!activeSceneFollow && Object.keys(sceneOverriddenClipFollows).length && HX.mcp && HX.mcp.connected) {
+        await restoreSceneOverriddenClips();
+      }
+      await recomputeGroupFollowTargets();
+      await reassertSceneOverrides();
+    });
     HX.on('transport', () => {
       if (HX.T && !HX.T.playing && activeSceneFollow) { activeSceneFollow = null; restoreSceneOverriddenClips(); }
     });
