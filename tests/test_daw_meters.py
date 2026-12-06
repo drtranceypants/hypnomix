@@ -254,6 +254,61 @@ class Relay(unittest.TestCase):
         self.assertGreater(self.eng.calls, n - 1)
         c.close()
 
+    def test_sl03_error_cache_expires_quickly_while_healthy_cache_lasts(self):
+        fake_now = [100.0]
+
+        class FlakyEngine:
+            def __init__(self):
+                self.calls = 0
+                self.fail = True
+
+            def url(self):
+                return "http://127.0.0.1:9999/mcp"
+
+            def connected(self):
+                return True
+
+            def call(self, method, params=None, timeout=3.0):
+                self.calls += 1
+                if self.fail:
+                    raise TimeoutError("frozen")
+                return {"structuredContent": {"running": True, "port": 12345, "token": "tok"}}
+
+        eng = FlakyEngine()
+        DM._info.update(t=0.0, url=None, v=None)
+        with mock.patch.object(DM.time, "time", side_effect=lambda: fake_now[0]):
+            self.assertIsNone(DM.stream_info(eng))
+            self.assertEqual(eng.calls, 1)
+
+            # Within INFO_ERR_TTL (0.4s), negative None result is cached
+            fake_now[0] = 100.2
+            self.assertIsNone(DM.stream_info(eng))
+            self.assertEqual(eng.calls, 1)
+
+            # After INFO_ERR_TTL (<1s), negative cache expires and picks up recovered engine immediately
+            eng.fail = False
+            fake_now[0] = 100.5
+            info = DM.stream_info(eng)
+            self.assertEqual(info, {"running": True, "port": 12345, "token": "tok"})
+            self.assertEqual(eng.calls, 2)
+
+            # Healthy endpoint info stays cached across INFO_TTL (5.0s)
+            fake_now[0] = 102.0
+            self.assertEqual(DM.stream_info(eng), info)
+            self.assertEqual(eng.calls, 2)
+
+        # End-to-end over relay: 503 during transient error recovers to 101 within <1s
+        DM._info.update(t=0.0, url=None, v=None)
+        self.eng.running = False
+        c1 = self.open()
+        self.assertEqual(c1.status, 503)
+        c1.sock.close()
+        self.eng.running = True
+        time.sleep(DM.INFO_ERR_TTL + 0.1)
+        c2 = self.open()
+        self.assertEqual(c2.status, 101, c2.head)
+        c2.close()
+
 
 class TheRelayNeverHangs(unittest.TestCase):
     """A quiet engine, a page that stops reading and an engine that drips its answer never hold a thread for good."""

@@ -52,7 +52,8 @@
 
   /* ── 1. the poll: meters + transport ── */
   const DOWN_STATES = new Set(['starting', 'stopped', 'failed', 'crashed', 'exited']);
-  let gen = 0, timer = null, inFlight = false, soon = false, fails = 0, pauseTries = 0, deferredInit = false, liveDeferred = false, ensureRms = true, lastTick = 0, ticks = [];
+  const LOST_FAILS = 3;
+  let gen = 0, timer = null, inFlight = false, soon = false, fails = 0, lost = false, pauseTries = 0, deferredInit = false, liveDeferred = false, hydratedGen = 0, ensureRms = true, lastTick = 0, ticks = [];
   function isOffline() {
     return typeof navigator !== 'undefined' && navigator.onLine === false;
   }
@@ -68,6 +69,8 @@
       return;
     }
     liveDeferred = false;
+    if (L.on && HX.mcp.connected && hydratedGen === gen) return;
+    if (L.on && HX.mcp.connected) hydratedGen = gen;
     HX.emit('live');
   }
   function runDeferredInit() {
@@ -77,9 +80,21 @@
     loadMeta(); L.plugsReady = L.plugsReady || loadPlugins(); readLoop(); readTransportState(); L.readExport();
     if (!ST.ws) L.openStream();
   }
+  function stopCore(notify) {
+    const wasOn = L.on;
+    L.on = false; gen++; hydratedGen = 0; fails = 0; lost = false; deferredInit = false; liveDeferred = false; pauseTries = 0; T.trim = 0; T.speed = 1; clearTimeout(timer); clearTimeout(refreshTimer); clearTimeout(devTimer);
+    closeStream(); L.master = null; showLoudness(null);
+    L.metersLive = false; L.plugins = null; L.plugsReady = null; restoreMockBrowser();
+    clearTimeout(expTimer); if (L.exporting) { L.exporting = null; HX.emit('exporting', null); }
+    HX.allTracks().forEach((t) => { t._mt = null; });
+    if (notify && wasOn) {
+      if (!HX.mcp.connected) HX.emit('live');
+      else if (!isEngineStarting()) HX.emit('live');
+    }
+  }
   L.start = function () {
-    L.stop();
-    L.on = true; gen++; fails = 0; pauseTries = 0; ensureRms = true; T.speed = 1; clk.s = null;
+    stopCore(false);
+    L.on = true; gen++; fails = 0; lost = false; pauseTries = 0; ensureRms = true; T.speed = 1; clk.s = null;
     L.metersLive = HX.mcp.has('meters_get');
     ST.tries = 0;
     if (isPollPaused()) {
@@ -96,14 +111,7 @@
     emitLive();
   };
   L.stop = function () {
-    const wasOn = L.on;
-    L.on = false; gen++; deferredInit = false; liveDeferred = false; pauseTries = 0; T.trim = 0; T.speed = 1; clearTimeout(timer); clearTimeout(refreshTimer); clearTimeout(devTimer);
-    closeStream(); L.master = null; showLoudness(null);
-    L.metersLive = false; L.plugins = null; L.plugsReady = null; restoreMockBrowser();
-    clearTimeout(expTimer); if (L.exporting) { L.exporting = null; HX.emit('exporting', null); }
-    HX.allTracks().forEach((t) => { t._mt = null; });
-    if (wasOn && !HX.mcp.connected) HX.emit('live');
-    else emitLive();
+    stopCore(true);
   };
   /* poll again now (after play / stop / locate), without ever having two requests out */
   L.kick = function () {
@@ -123,9 +131,9 @@
     if (liveDeferred && HX.mcp.connected) emitLive();
     const t0 = performance.now();
     if (streamFresh()) {          // the stream carries meters and the playhead: only look now and then that it still does
-      if (fails > 0) {
+      if (fails > 0 || lost) {
         fails = 0;
-        if (!isEngineStarting()) HX.emit('engine', 'ok');
+        if (!isEngineStarting()) { lost = false; HX.emit('engine', 'ok'); }
       }
       timer = setTimeout(() => tick(g), 500);
       return;
@@ -145,11 +153,22 @@
         applyTransport(s.rolling, s.sample, performance.now() - t0);
         if (HX.batchd) HX.batchd.applyTransportState(s);
       }
-      if (fails >= 8 && !isEngineStarting()) HX.emit('engine', 'ok');
+      if ((lost || fails >= LOST_FAILS) && !isEngineStarting()) { lost = false; HX.emit('engine', 'ok'); }
       fails = 0;
     } catch (e) {
-      if (/meters/.test(e.message) && /not found|unknown/i.test(e.message)) { L.metersLive = false; emitLive(); }
-      if (HX.mcp._importing || isPollPaused()) { /* an import, restart or offline window holds the engine: the poll waits, it is not lost */ } else if (++fails === 8) { HX.emit('engine', 'lost'); HX.toast('The engine stopped answering. Still trying…', 4000); }
+      if (g !== gen) return;
+      if (/meters/.test(e.message) && /not found|unknown/i.test(e.message)) { L.metersLive = false; }
+      if (HX.mcp._importing || isPollPaused()) {
+        /* an import, restart or offline window holds the engine: the poll waits, it is not lost */
+      } else {
+        fails++;
+        if (!lost && fails >= LOST_FAILS && !streamFresh()) {
+          lost = true;
+          HX.emit('engine', 'lost');
+          if (HX.freezeTransport) HX.freezeTransport();
+          HX.toast('The engine stopped answering. Still trying…', 4000);
+        }
+      }
     } finally { inFlight = false; }
     if (g !== gen) return;
     const now = performance.now();
@@ -188,7 +207,7 @@
       if (ST.ws !== ws) return;
       ST.ws = null;
       const was = ST.live; ST.live = false;
-      if (was) { L.metersLive = HX.mcp.has('meters_get'); L.master = null; showLoudness(null); emitLive(); L.kick(); }   // back to the poll at once; the loudness readout goes (it only comes with the stream)
+      if (was) { L.metersLive = HX.mcp.has('meters_get'); L.master = null; showLoudness(null); L.kick(); }   // back to the poll at once; the loudness readout goes (it only comes with the stream), no 'live' burst on fallback
       if (L.on && g === gen) { ST.tries++; stTimer = setTimeout(L.openStream, Math.min(30000, 1000 * Math.pow(2, Math.min(ST.tries, 5)))); }
     };
   };
@@ -227,7 +246,11 @@
     if (m.type !== 'meters') return;
     if (isPollPaused()) return;
     const now = performance.now();
-    if (!ST.live) { ST.live = true; ST.tries = 0; L.metersLive = true; emitLive(); }
+    if (!ST.live) {
+      ST.live = true; ST.tries = 0; L.metersLive = true;
+      if (hydratedGen !== gen) emitLive();
+      else if (!lost && fails === 0 && !isEngineStarting()) HX.emit('engine', 'ok');
+    }
     ST.frames++; ST.last = now;
     ST.times.push(now); while (ST.times.length && now - ST.times[0] > 2000) ST.times.shift();
     L.rateHz = ST.times.length / 2;
@@ -290,7 +313,7 @@
     const now = performance.now();
     const sr = S.session.sampleRate || 48000;
     let beat = HX.secToBeats(sample / sr);
-    if (now < T.graceUntil && rolling !== T.playing) return; // a play/stop we just sent is still on its way
+    if ((now < T.graceUntil || now < (HX._locatingUntil || 0)) && rolling !== T.playing) return; // a play/stop/locate we just sent is still on its way
     if (rolling) beat += HX.secToBeats(rttMs / 2000);
     if (rolling !== T.playing) {
       T.playing = rolling;
@@ -315,7 +338,7 @@
       T.anchorBeat = cur; T.anchorT = now;
       const bps = S.session.tempo / 60;
       T.trim = Math.abs(d) < 0.01 * bps ? 0 : HX.clamp(d / (0.5 * bps), -0.08, 0.08);
-    } else if (now >= T.graceUntil && Math.abs(T.stopBeat - beat) > 1e-4) {
+    } else if (now >= T.graceUntil && now >= (HX._locatingUntil || 0) && Math.abs(T.stopBeat - beat) > 1e-4) {
       T.stopBeat = beat; T.anchorBeat = beat; HX.emit('transport');
     }
   }

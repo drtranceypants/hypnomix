@@ -558,6 +558,300 @@ function runTimers(filterFn) {
         self.assertEqual(res["playing"]["totalAuto"], 10)
         self.assertEqual(res["playing"]["autoCount"], 10)
 
+    def test_sl01_ws_close_and_reconnect_do_not_reemit_live(self):
+        res = _run_node(
+            self._live_harness()
+            + r"""
+            (async () => {
+              const liveCount = () => emitted.filter((e) => e[0] === 'live').length;
+              HX.liveEngine.start();
+              await flush();
+              const afterStart = liveCount();
+
+              // Open WS and deliver multiple meter frames: must not re-emit 'live'
+              const ws1 = wsInstances[0];
+              ws1.readyState = 1;
+              nowMs = 1100;
+              ws1.onmessage({ data: JSON.stringify({ type: 'meters', routes: [], rolling: false, sample: 0, timeMs: Date.now() }) });
+              nowMs = 1150;
+              ws1.onmessage({ data: JSON.stringify({ type: 'meters', routes: [], rolling: false, sample: 0, timeMs: Date.now() }) });
+              const afterFirstStream = liveCount();
+
+              // WS closes on sleep/idle (fallback to polling): NEVER emits 'live'
+              nowMs = 2000;
+              ws1.readyState = 3;
+              ws1.onclose();
+              await flush();
+              const afterWsClose = liveCount();
+
+              // WS reconnects and resumes streaming within same epoch: STILL does not re-emit 'live'
+              nowMs = 4500;
+              runTimers((t) => t.ms >= 1000 && t.ms <= 30000);
+              await flush();
+              const ws2 = wsInstances[1];
+              if (ws2) {
+                ws2.readyState = 1;
+                ws2.onmessage({ data: JSON.stringify({ type: 'meters', routes: [], rolling: false, sample: 0, timeMs: Date.now() }) });
+              }
+              const afterWsReconnect = liveCount();
+
+              // Genuine disconnect + reconnect hydrates once for disconnect and once for new epoch
+              HX.mcp.disconnect();
+              await flush();
+              const afterDisconnect = liveCount();
+              HX.mcp.connected = true;
+              HX.liveEngine.start();
+              await flush();
+              const afterNewEpochStart = liveCount();
+
+              console.log(JSON.stringify({
+                afterStart,
+                afterFirstStream,
+                afterWsClose,
+                hasSecondWs: !!ws2,
+                afterWsReconnect,
+                afterDisconnect,
+                afterNewEpochStart,
+              }));
+            })();
+            """
+        )
+        self.assertEqual(res["afterStart"], 1)
+        self.assertEqual(res["afterFirstStream"], 1)
+        self.assertEqual(res["afterWsClose"], 1)
+        self.assertTrue(res["hasSecondWs"])
+        self.assertEqual(res["afterWsReconnect"], 1)
+        self.assertEqual(res["afterDisconnect"], 2)
+        self.assertEqual(res["afterNewEpochStart"], 3)
+
+    def test_sl02_lost_fires_after_three_failures_and_freezes_transport_without_transient_false_alarm(self):
+        res = _run_node(
+            self._live_harness()
+            + r"""
+            (async () => {
+              let freezeCalls = 0;
+              let shouldFail = true;
+              HX.T.playing = true;
+              HX.freezeTransport = () => {
+                freezeCalls++;
+                HX.T.playing = false;
+              };
+              rpcImpl = async (m, p) => {
+                if (p && p.name === 'meters_get' && shouldFail) throw new Error('timed out after 4000 ms');
+                return { structuredContent: { rolling: HX.T.playing, sample: 0, jobs: [] } };
+              };
+
+              // 1. Initial tick fails once (fails=1); 2nd tick fails (fails=2): no 'lost' yet, transport keeps playing
+              HX.liveEngine.start();
+              await flush();
+              runTimers((t) => t.ms === 1000);
+              await flush();
+              const afterTwoFails = {
+                lost: emitted.filter((e) => e[0] === 'engine' && e[1] === 'lost').length,
+                freezeCalls,
+                playing: HX.T.playing,
+              };
+
+              // 2. Transient recovery resets counter so another pair of errors still does not false-alarm
+              shouldFail = false;
+              runTimers((t) => t.ms === 1000);
+              await flush();
+              shouldFail = true;
+              for (let i = 0; i < 2; i++) {
+                runTimers((t) => t.ms === 25 || t.ms === 1000);
+                await flush();
+              }
+              const afterRecoveredThenTwoFails = {
+                lost: emitted.filter((e) => e[0] === 'engine' && e[1] === 'lost').length,
+                freezeCalls,
+                playing: HX.T.playing,
+              };
+
+              // 3. 3rd consecutive failure while WS is stale/closed emits 'engine', 'lost' and calls freezeTransport()
+              runTimers((t) => t.ms === 1000);
+              await flush();
+              const afterThreeFails = {
+                lost: emitted.filter((e) => e[0] === 'engine' && e[1] === 'lost').length,
+                freezeCalls,
+                playing: HX.T.playing,
+              };
+
+              // 4. 4th failure does not duplicate 'lost'; recovery emits 'ok'
+              runTimers((t) => t.ms === 1000);
+              await flush();
+              const afterFourFailsLost = emitted.filter((e) => e[0] === 'engine' && e[1] === 'lost').length;
+              shouldFail = false;
+              runTimers((t) => t.ms === 1000);
+              await flush();
+              const okCount = emitted.filter((e) => e[0] === 'engine' && e[1] === 'ok').length;
+
+              // 5. While WS stream IS fresh, 3+ meters_get errors do NOT emit 'lost'
+              emitted.length = 0;
+              freezeCalls = 0;
+              HX.T.playing = true;
+              const ws = wsInstances[0];
+              ws.readyState = 1;
+              shouldFail = true;
+              for (let i = 0; i < 4; i++) {
+                nowMs += 100;
+                ws.onmessage({ data: JSON.stringify({ type: 'meters', routes: [], rolling: true, sample: 4800, timeMs: Date.now() }) });
+                runTimers((t) => t.ms === 25 || t.ms === 120 || t.ms === 500 || t.ms === 1000);
+                await flush();
+              }
+              const lostWhileStreamFresh = emitted.filter((e) => e[0] === 'engine' && e[1] === 'lost').length;
+
+              console.log(JSON.stringify({
+                afterTwoFails,
+                afterRecoveredThenTwoFails,
+                afterThreeFails,
+                afterFourFailsLost,
+                okCount,
+                lostWhileStreamFresh,
+              }));
+            })();
+            """
+        )
+        self.assertEqual(res["afterTwoFails"], {"lost": 0, "freezeCalls": 0, "playing": True})
+        self.assertEqual(res["afterRecoveredThenTwoFails"], {"lost": 0, "freezeCalls": 0, "playing": True})
+        self.assertEqual(res["afterThreeFails"], {"lost": 1, "freezeCalls": 1, "playing": False})
+        self.assertEqual(res["afterFourFailsLost"], 1)
+        self.assertEqual(res["okCount"], 1)
+        self.assertEqual(res["lostWhileStreamFresh"], 0)
+
+    def test_spd_bug_a_locate_during_play_protects_from_ws_rolling_false(self):
+        res = _run_node(
+            r"""
+            const fs = require('fs');
+            const vm = require('vm');
+            const path = require('path');
+            const JS_DIR = __JS_DIR__;
+
+            let nowMs = 1000;
+            global.performance = { now: () => nowMs };
+            let nextTid = 1;
+            const scheduled = [];
+            global.setTimeout = (fn, ms) => {
+              const id = nextTid++;
+              scheduled.push({ id, fn, ms, cleared: false });
+              return id;
+            };
+            global.clearTimeout = (id) => {
+              for (const t of scheduled) if (t.id === id) t.cleared = true;
+            };
+            global.requestAnimationFrame = () => 1;
+            global.location = { protocol: 'http:', host: '127.0.0.1:8799', port: '8799' };
+            global.navigator = { onLine: true };
+            global.document = { hidden: false, addEventListener() {} };
+
+            const wsInstances = [];
+            global.WebSocket = function (url) {
+              this.url = url;
+              this.readyState = 1;
+              this.close = () => { this.readyState = 3; };
+              wsInstances.push(this);
+            };
+
+            let resolveLocate = null;
+            const rpcHistory = [];
+            global.fetch = async (url, init) => {
+              const body = JSON.parse(init.body);
+              const name = body.params && body.params.name;
+              rpcHistory.push({ name, args: body.params && body.params.arguments });
+              if (name === 'transport_locate_sample') {
+                await new Promise((r) => { resolveLocate = r; });
+                return { ok: true, status: 200, text: async () => JSON.stringify({ jsonrpc: '2.0', id: body.id, result: { structuredContent: {} } }) };
+              }
+              return { ok: true, status: 200, text: async () => JSON.stringify({ jsonrpc: '2.0', id: body.id, result: { structuredContent: { rolling: name === 'transport_play', sample: 192000, jobs: [] } } }) };
+            };
+
+            const subs = {};
+            global.window = {
+              HX_TOKEN: 'tok',
+              HX_VERSION: '1.1.0',
+              addEventListener() {},
+              HX: {
+                S: {
+                  session: {
+                    name: 'Test Song', tempo: 120, sampleRate: 48000, meter: [4, 4], lengthBeats: 64,
+                    loop: { on: false, start: 0, end: 16 }, tracks: [], returns: [],
+                    master: { id: 'm', faderDb: 0, devices: [], meter: { l: -120, r: -120, pk: -120, pkT: 0 } },
+                  },
+                  launched: {},
+                  ui: { trackId: null, bottom: 'devices', view: 'arrange' }, history: [], future: [],
+                },
+                allTracks: () => [],
+                track: () => null,
+                secToBeats: (s) => s * 2,
+                beatsToSec: (b) => b / 2,
+                clamp: (v, a, b) => Math.max(a, Math.min(b, v)),
+                $: () => null,
+                on(ev, fn) { (subs[ev] = subs[ev] || []).push(fn); },
+                emit(ev, d) { (subs[ev] || []).slice().forEach((fn) => fn(d)); },
+                toast() {},
+                log() {},
+              },
+            };
+            global.HX = window.HX;
+            for (const f of ['mcp.js', 'transport.js', 'live.js']) {
+              vm.runInThisContext(fs.readFileSync(path.join(JS_DIR, f), 'utf8'), { filename: f });
+            }
+            const flush = () => new Promise((r) => setImmediate(r));
+
+            (async () => {
+              HX.mcp.connected = true;
+              HX.mcp.tools = ['meters_get', 'transport_get_state', 'transport_locate_sample', 'transport_play', 'transport_stop'];
+              HX.liveEngine.start();
+              await flush();
+              const ws = wsInstances[0];
+
+              // Start playback from beat 8 while stopped: transport_locate_sample runs before T.graceUntil is set
+              const playPromise = HX.play(8);
+              await flush();
+
+              const locatingUntilWhilePending = HX._locatingUntil;
+              const playingWhilePending = HX.T.playing;
+
+              // Simulate 20 Hz WS rolling:false frames arriving during the ~100ms locate RPC
+              nowMs = 1050;
+              ws.onmessage({ data: JSON.stringify({ type: 'meters', routes: [], rolling: false, sample: 0, timeMs: Date.now() }) });
+              nowMs = 1100;
+              ws.onmessage({ data: JSON.stringify({ type: 'meters', routes: [], rolling: false, sample: 0, timeMs: Date.now() }) });
+
+              const playingAfterWsFrames = HX.T.playing;
+              const posAfterWsFrames = HX.pos();
+
+              // Resolve locate -> transport.js must proceed to transport_play and set T.graceUntil
+              nowMs = 1120;
+              resolveLocate();
+              await playPromise;
+              await flush();
+
+              // Another rolling:false frame right after locate resolves must also be skipped
+              nowMs = 1150;
+              ws.onmessage({ data: JSON.stringify({ type: 'meters', routes: [], rolling: false, sample: 192000, timeMs: Date.now() }) });
+
+              console.log(JSON.stringify({
+                locatingUntilWhilePending,
+                playingWhilePending,
+                playingAfterWsFrames,
+                posAfterWsFrames,
+                playCalls: rpcHistory.filter((c) => c.name === 'transport_play').length,
+                locateSample: (rpcHistory.find((c) => c.name === 'transport_locate_sample') || {}).args,
+                finalPlaying: HX.T.playing,
+                graceUntil: HX.T.graceUntil,
+              }));
+            })();
+            """.replace("__JS_DIR__", json.dumps(str(JS)))
+        )
+        self.assertGreater(res["locatingUntilWhilePending"], 1000)
+        self.assertTrue(res["playingWhilePending"])
+        self.assertTrue(res["playingAfterWsFrames"])
+        self.assertGreaterEqual(res["posAfterWsFrames"], 8.0)
+        self.assertEqual(res["playCalls"], 1)
+        self.assertEqual(res["locateSample"], {"sample": 192000})
+        self.assertTrue(res["finalPlaying"])
+        self.assertGreater(res["graceUntil"], 1120)
+
 
 if __name__ == "__main__":
     unittest.main()

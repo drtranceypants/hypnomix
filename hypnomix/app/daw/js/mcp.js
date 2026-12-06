@@ -96,6 +96,8 @@
     /* tools/call → the tool's structured JSON (structuredContent, or content[0].text parsed) */
     async call(name, args, opts) {
       const t0 = performance.now();
+      const locatingWhilePlaying = (name === 'transport_locate_sample' || name === 'transport_locate') && HX.T && HX.T.playing;
+      if (locatingWhilePlaying) HX._locatingUntil = Math.max(HX._locatingUntil || 0, t0 + 800);
       try {
         if (name === 'session_save' && HX.endAuditions) await HX.endAuditions('saving').catch(() => {});   // whoever saves: a tried value (Hear it) is put back first, never written into the file
         const r = await mcp.rpc('tools/call', { name, arguments: args || {} }, false, (opts && opts.timeoutMs) || SLOW_MS[name]);
@@ -109,6 +111,8 @@
       } catch (e) {
         if (!(opts && opts.quiet)) HX.log('err', name + ' ' + JSON.stringify(args || {}) + '  · ' + e.message + (e.code != null ? ' [' + e.code + ']' : ''));
         throw e;
+      } finally {
+        if (locatingWhilePlaying) HX._locatingUntil = performance.now() + 250;
       }
     },
 

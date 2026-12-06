@@ -34,6 +34,7 @@ import base64, hashlib, hmac, json, selectors, socket, threading, time
 
 GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 INFO_TTL = 5.0
+INFO_ERR_TTL = 0.4
 MAX_RELAYS = 4                    # streams open at once: a page opens one; each holds a server thread while it is open
 _relays = threading.BoundedSemaphore(MAX_RELAYS)
 IDLE = 15.0                       # seconds with nothing either way: the engine has stopped streaming
@@ -62,7 +63,8 @@ def stream_info(engine, fresh=False):
     if not url:
         return None
     with _lock:
-        if not fresh and _info["url"] == url and time.time() - _info["t"] < INFO_TTL:
+        ttl = INFO_TTL if _info["v"] is not None else INFO_ERR_TTL
+        if not fresh and _info["url"] == url and time.time() - _info["t"] < ttl:
             return _info["v"]
     try:
         r = engine.call("tools/call", {"name": "meters_stream_info", "arguments": {}}, timeout=3.0) or {}
