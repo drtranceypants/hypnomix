@@ -3095,6 +3095,211 @@ const bar2Slot1RetrigPoll = {
             {"track_id": "23271", "slot": 1, "at_sample": 108679},
         ])
 
+    def test_m09_multitab_session_record_clears_follower_btn_and_arr_rec_captures_loop_playback(self):
+        script = r"""
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const ROOT = %s;
+
+const sharedLocal = new Map();
+const sharedLocalStorage = {
+  get length() { return sharedLocal.size; },
+  key: (i) => Array.from(sharedLocal.keys())[i] || null,
+  getItem: (k) => (sharedLocal.has(k) ? sharedLocal.get(k) : null),
+  setItem: (k, v) => sharedLocal.set(k, String(v)),
+  removeItem: (k) => sharedLocal.delete(k),
+};
+const channels = new Map();
+class MockBroadcastChannel {
+  constructor(name) {
+    this.name = name;
+    this.onmessage = null;
+    if (!channels.has(name)) channels.set(name, new Set());
+    channels.get(name).add(this);
+  }
+  postMessage(data) {
+    const copy = JSON.parse(JSON.stringify(data));
+    for (const ch of (channels.get(this.name) || [])) {
+      if (ch !== this && typeof ch.onmessage === 'function') ch.onmessage({ data: copy });
+    }
+  }
+  close() { const s = channels.get(this.name); if (s) s.delete(this); }
+}
+
+const captures = [];
+let recordedSlotInEngine = null;
+let engineSample = 108679;
+let engineRolling = true;
+
+function makeTab(name) {
+  class ClassList {
+    constructor() { this._s = new Set(); }
+    add(...cs) { cs.filter(Boolean).forEach((c) => this._s.add(c)); }
+    remove(...cs) { cs.forEach((c) => this._s.delete(c)); }
+    toggle(c, f) { const on = f === undefined ? !this._s.has(c) : !!f; if (on) this._s.add(c); else this._s.delete(c); return on; }
+    contains(c) { return this._s.has(c); }
+  }
+  class El {
+    constructor(id) { this.id = id; this.attributes = {}; this.dataset = {}; this.classList = new ClassList(); }
+    setAttribute(k, v) { this.attributes[k] = String(v); }
+    getAttribute(k) { return this.attributes[k] !== undefined ? this.attributes[k] : null; }
+  }
+  const btnSessionRec = new El('btnSessionRec');
+  const els = { '#btnBackToArr': new El('btnBackToArr'), '#btnSessionRec': btnSessionRec };
+  const evs = {};
+  const winListeners = {};
+  let nowMs = 1000;
+  const HX = {
+    $: (s) => els[s] || null, $$: (s) => (els[s] ? [els[s]] : []),
+    on: (e, fn) => ((evs[e] = evs[e] || []).push(fn)),
+    emit: (e, d) => (evs[e] || []).forEach((fn) => fn(d)),
+    clamp: (v, a, b) => Math.max(a, Math.min(b, v)),
+    log: () => {}, toast: () => {}, info: () => {},
+    exportBusy: () => false, exportRefused: () => false,
+    enginePid: 9090, engineSessionPath: '/tmp/M09Song',
+    refreshRegions: async () => {},
+    commit: async () => {},
+    liveEngine: { kick: () => {}, rec: async () => {}, loop: async () => ({}) },
+    mcp: {
+      connected: true,
+      tools: [
+        'cue_list', 'cue_launch', 'cue_stop', 'cue_set_props', 'cue_record_arm', 'cue_record_stop',
+        'cue_capture_to_arrangement', 'region_resize_samples', 'track_get_regions', 'track_get_info',
+        'track_set_rec_enable', 'transport_play', 'transport_stop', 'transport_locate_sample',
+      ],
+      has: (n) => HX.mcp.tools.includes(n),
+      call: async (fn, args) => {
+        if (fn === 'track_get_info') return { recEnabled: false };
+        if (fn === 'track_set_rec_enable') return { ok: true };
+        if (fn === 'cue_record_arm') return { ok: true };
+        if (fn === 'cue_record_stop') {
+          recordedSlotInEngine = { slot: args.slot, regionId: 'recReg-' + args.slot, name: 'RecTake', state: 'stopped', quantize: 'bar', lengthSeconds: 2.2641458, beats: 4, followAction: 'again', recordState: 'disabled' };
+          return { hasClip: true, regionId: 'recReg-' + args.slot, recordState: 'disabled' };
+        }
+        if (fn === 'cue_list') {
+          const slots = recordedSlotInEngine ? [Object.assign({}, recordedSlotInEngine)] : [];
+          return { sample: engineSample, sampleRate: 48000, rolling: engineRolling, scenes: 8, tracks: [{ trackId: '23271', name: 'Guitar', dataType: 'audio', playingSlot: -1, slots }] };
+        }
+        if (fn === 'cue_set_props') {
+          if (recordedSlotInEngine && args.follow_action) recordedSlotInEngine.followAction = args.follow_action;
+          return { ok: true };
+        }
+        if (fn === 'cue_launch') return { ok: true };
+        if (fn === 'cue_capture_to_arrangement') {
+          captures.push([name, args]);
+          return { trackId: args.track_id, slot: args.slot, regionId: 'arrReg-1', startSample: args.at_sample, lengthSamples: 108679 };
+        }
+        if (fn === 'region_resize_samples') return { resized: true };
+        return { ok: true };
+      },
+      play: async () => ({ sample: engineSample, rolling: true }),
+      stop: async () => ({ sample: engineSample + 108679, rolling: false }),
+      locate: async () => ({}),
+    },
+  };
+  const doc = {
+    getElementById: (id) => (id === 'btnSessionRec' ? btnSessionRec : null),
+    querySelector: (s) => els[s] || null,
+    querySelectorAll: () => [],
+    addEventListener: () => {},
+  };
+  const ctx = {
+    window: null, document: doc, HX, localStorage: sharedLocalStorage, BroadcastChannel: MockBroadcastChannel,
+    addEventListener: (t, fn) => ((winListeners[t] = winListeners[t] || []).push(fn)),
+    performance: { now: () => nowMs },
+    setNow: (v) => { nowMs = v; },
+    requestAnimationFrame: () => 1,
+    setTimeout: (fn, ms) => { if (ms <= 50) fn(); return 1; }, clearTimeout: () => {},
+    setInterval: () => 1, clearInterval: () => {},
+    console, JSON, Math, Number, String, Array, Object, Boolean, Promise, Set, Map, RegExp, Date, Error, isFinite, parseFloat, parseInt,
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  const load = (rel) => vm.runInContext(fs.readFileSync(path.join(ROOT, rel), 'utf8'), ctx, { filename: rel });
+  load('js/store.js');
+  HX.S.ui.view = 'session';
+  HX.S.session = {
+    name: 'M09Song', path: '/tmp/M09Song', tempo: 106, meter: [4, 4], sig: [4, 4], sampleRate: 48000, lengthBeats: 64,
+    loop: { on: false, start: 0, end: 16 },
+    tracks: [{ id: '23271', name: 'Guitar', kind: 'audio', real: true, arm: true, clips: [], sends: [], devices: [], meter: { l: -120, r: -120, pk: -120 } }],
+    returns: [],
+    master: { id: 'M', name: 'Master', isMaster: true, faderDb: 0, sends: [], devices: [], clips: [], meter: { l: -120, r: -120, pk: -120 } },
+  };
+  load('js/transport.js');
+  load('js/cues.js');
+  load('js/launch.js');
+  load('js/session_record.js');
+  return { ctx, HX, btnSessionRec };
+}
+
+(async () => {
+  /* Part A: Multi-tab Session Record — follower starts on slot 6, leader stops -> follower #btnSessionRec MUST clear! */
+  const t1 = makeTab('tab1');
+  const t2 = makeTab('tab2');
+  const emptyCues = { sample: 0, sampleRate: 48000, rolling: false, scenes: 8, tracks: [{ trackId: '23271', name: 'Guitar', dataType: 'audio', playingSlot: -1, slots: [] }] };
+  t1.HX.cues.apply(emptyCues);
+  t2.HX.cues.apply(emptyCues);
+
+  await t2.HX.launch.startSlotRecord('23271', 6);
+  t1.HX.cues.apply({ sample: 24000, sampleRate: 48000, rolling: true, scenes: 8, tracks: [{ trackId: '23271', name: 'Guitar', dataType: 'audio', playingSlot: -1, slots: [] }] });
+  const duringRec = {
+    t1Active: t1.HX.launch.isSessionRecordActive(),
+    t1Lit: t1.btnSessionRec.classList.contains('on'),
+    t2Active: t2.HX.launch.isSessionRecordActive(),
+    t2Lit: t2.btnSessionRec.classList.contains('on'),
+  };
+
+  /* Leader tab1 stops Session Record! */
+  await t1.HX.launch.toggleSessionRecord();
+  /* Also simulate a cues poll on follower tab2 */
+  t2.HX.cues.apply({ sample: 120000, sampleRate: 48000, rolling: true, scenes: 8, tracks: [{ trackId: '23271', name: 'Guitar', dataType: 'audio', playingSlot: 6, slots: [Object.assign({}, recordedSlotInEngine, { state: 'running' })] }] });
+  const afterStop = {
+    t1Active: t1.HX.launch.isSessionRecordActive(),
+    t1Lit: t1.btnSessionRec.classList.contains('on'),
+    t2Active: t2.HX.launch.isSessionRecordActive(),
+    t2Lit: t2.btnSessionRec.classList.contains('on'),
+    t2Aria: t2.btnSessionRec.getAttribute('aria-pressed'),
+  };
+
+  /* Part B: Session Record while Arrangement Record ON -> loop playback MUST capture into Arrangement! */
+  recordedSlotInEngine = null;
+  engineSample = 108679;
+  t1.HX.T.playing = true; t1.HX.T.anchorBeat = 4; t1.HX.T.anchorT = 1000;
+  t1.HX.toggleRec();
+  await t1.HX.launch.startSlotRecord('23271', 5);
+  await t1.HX.launch.stopSlotRecord('23271', 5, { pollIntervalMs: 10 });
+  const queuedOrActiveAfterStopRec = !!(t1.HX.cues.arrRec.queued['23271'] || t1.HX.cues.arrRec.active['23271']);
+  /* Engine confirms slot 5 playing at bar 2 (sample 160000), then Stop at bar 3 (sample 217358) */
+  t1.ctx.setNow(2100);
+  t1.HX.cues.apply({
+    sample: 160000, sampleRate: 48000, rolling: true, scenes: 8,
+    tracks: [{ trackId: '23271', name: 'Guitar', dataType: 'audio', playingSlot: 5, slots: [
+      Object.assign({}, recordedSlotInEngine, { state: 'running', positionFraction: 0.47 }),
+    ] }],
+  }, t1.HX.cues._seq());
+  const activeMidLoop = t1.HX.cues.arrRec.active['23271'] ? t1.HX.cues.arrRec.active['23271'].slot : null;
+  t1.ctx.setNow(3400);
+  await t1.HX.stop();
+
+  console.log(JSON.stringify({ duringRec, afterStop, queuedOrActiveAfterStopRec, activeMidLoop, captures }));
+})();
+""" % json.dumps(str(ROOT))
+        r = _run_node(script)
+        # Part A: both lit during rec, BOTH cleared after leader stops
+        self.assertTrue(r["duringRec"]["t1Lit"])
+        self.assertTrue(r["duringRec"]["t2Lit"])
+        self.assertFalse(r["afterStop"]["t1Active"])
+        self.assertFalse(r["afterStop"]["t1Lit"])
+        self.assertFalse(r["afterStop"]["t2Active"])
+        self.assertFalse(r["afterStop"]["t2Lit"])
+        self.assertEqual(r["afterStop"]["t2Aria"], "false")
+        # Part B: Session Record -> Loop playback during Arrangement Record captures region
+        self.assertTrue(r["queuedOrActiveAfterStopRec"])
+        self.assertEqual(r["activeMidLoop"], 5)
+        self.assertEqual(len(r["captures"]), 1)
+        self.assertEqual(r["captures"][0][1]["slot"], 5)
+
 
 if __name__ == "__main__":
     unittest.main()

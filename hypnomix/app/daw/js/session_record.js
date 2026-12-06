@@ -58,13 +58,15 @@
     return /[.!?]$/.test(first) ? first : (first + '.');
   }
 
-  function persistRecordingSlots() {
-    I.writePersistedSession({
-      activeRecordingSlots: Array.from(activeRecordingSlots.values()).map((it) => ({
-        trackId: it.trackId, slot: it.slot, startedAt: it.startedAt,
-        prevTrackRecEnabled: !!it.prevTrackRecEnabled, prevRegionId: it.prevRegionId || null,
-      })),
-    });
+  function persistRecordingSlots(broadcast) {
+    const list = Array.from(activeRecordingSlots.values()).map((it) => ({
+      trackId: it.trackId, slot: it.slot, startedAt: it.startedAt,
+      prevTrackRecEnabled: !!it.prevTrackRecEnabled, prevRegionId: it.prevRegionId || null,
+    }));
+    I.writePersistedSession({ activeRecordingSlots: list });
+    if (broadcast !== false && HX.tabLeader && typeof HX.tabLeader.broadcast === 'function') {
+      HX.tabLeader.broadcast({ type: 'session-rec-sync', slots: list });
+    }
   }
 
   function getEngineRecordingSlots() {
@@ -97,28 +99,40 @@
     return out;
   }
 
-  function hydrateRecordingSlots() {
-    const saved = I.readPersistedSession();
-    const list = Array.isArray(saved.activeRecordingSlots) ? saved.activeRecordingSlots : [];
+  function hydrateRecordingSlots(overrideList) {
+    const hasOverride = Array.isArray(overrideList);
+    const saved = hasOverride ? null : I.readPersistedSession();
+    const hasPersisted = hasOverride || (saved && Array.isArray(saved.activeRecordingSlots));
+    const list = hasOverride ? overrideList : (hasPersisted ? saved.activeRecordingSlots : []);
     const rolling = !!(HX.cues && HX.cues.rolling) || !!(HX.T && HX.T.playing);
     const hasLiveCuePoll = !!(HX.cues && HX.cues.available && HX.cues.available() && Number(HX.cues.at) > 0);
-    let pruned = false;
+    const desired = new Set();
+    let pruned = false, changed = false;
     for (let i = 0; i < list.length; i++) {
       const it = list[i];
       if (!it || it.trackId == null || !Number.isInteger(Number(it.slot))) continue;
       const k = I.slotKey(it.trackId, Number(it.slot));
-      if (activeRecordingSlots.has(k)) continue;
-      const cs = HX.cues && typeof HX.cues.slot === 'function' ? HX.cues.slot(it.trackId, Number(it.slot)) : null;
-      const alreadyCaptured = !!(hasLiveCuePoll && cs && !cs.empty && (!it.prevRegionId || String(cs.regionId || '') !== String(it.prevRegionId)) && cs.recordState !== 'recording' && cs.recordState !== 'armed');
-      const engineConnectedStopped = !!(hasLiveCuePoll && !rolling && (!cs || (cs.recordState !== 'recording' && cs.recordState !== 'armed')));
-      if (alreadyCaptured || engineConnectedStopped) { pruned = true; continue; }
-      activeRecordingSlots.set(k, {
-        trackId: String(it.trackId), slot: Number(it.slot), startedAt: it.startedAt || Date.now(),
-        prevTrackRecEnabled: !!it.prevTrackRecEnabled, prevRegionId: it.prevRegionId || null, finishing: false,
-      });
+      if (!hasOverride) {
+        const cs = HX.cues && typeof HX.cues.slot === 'function' ? HX.cues.slot(it.trackId, Number(it.slot)) : null;
+        const alreadyCaptured = !!(hasLiveCuePoll && cs && !cs.empty && (!it.prevRegionId || String(cs.regionId || '') !== String(it.prevRegionId)) && cs.recordState !== 'recording' && cs.recordState !== 'armed');
+        const oldEnough = !it.startedAt || (Date.now() - it.startedAt > 2500);
+        const engineConnectedStopped = !!(hasLiveCuePoll && !rolling && oldEnough && (!cs || (cs.recordState !== 'recording' && cs.recordState !== 'armed')));
+        if (alreadyCaptured || engineConnectedStopped) { pruned = true; continue; }
+      }
+      desired.add(k);
+      if (!activeRecordingSlots.has(k)) {
+        activeRecordingSlots.set(k, { trackId: String(it.trackId), slot: Number(it.slot), startedAt: it.startedAt || Date.now(), prevTrackRecEnabled: !!it.prevTrackRecEnabled, prevRegionId: it.prevRegionId || null, finishing: false });
+        changed = true;
+      }
     }
-    if (pruned) persistRecordingSlots();
+    if (hasPersisted) {
+      for (const [k, entry] of Array.from(activeRecordingSlots.entries())) {
+        if ((!entry || !entry.finishing) && !desired.has(k)) { activeRecordingSlots.delete(k); changed = true; }
+      }
+    }
+    if (pruned) persistRecordingSlots(false);
     syncSessionRecordButton();
+    if (changed && typeof L.syncSlotDecorations === 'function') L.syncSlotDecorations();
   }
 
   L.isSlotRecording = function (trackId, slot) {
@@ -231,6 +245,7 @@
     const stopImmediateDone = !!(stopRes && stopRes.recordState === 'disabled');
     let regionId = isNewRegion(stopRid) ? stopRid : null;
     let hasClip = !!(stopRes && (stopRes.hasClip || stopRes.has_clip) && (!prevRegionId || isNewRegion(stopRid)));
+    let lastCueList = null;
 
     if (HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function' && (!HX.mcp.has || HX.mcp.has('cue_list'))) {
       const deadline = Date.now() + (stopImmediateDone ? Math.min(maxWaitMs, intervalMs * 3) : maxWaitMs);
@@ -238,6 +253,7 @@
       for (let attempt = 0; ; attempt++) {
         try {
           const cl = await HX.mcp.call('cue_list', {}, { quiet: true });
+          if (cl && Array.isArray(cl.tracks)) lastCueList = cl;
           const tracks = (cl && Array.isArray(cl.tracks)) ? cl.tracks : [];
           const tr = tracks.find((t) => t && String(t.trackId != null ? t.trackId : t.id) === String(trackId));
           const sl = tr && Array.isArray(tr.slots) ? tr.slots.find((s) => Number(s.slot) === Number(slot)) : null;
@@ -271,7 +287,7 @@
       } catch (_) {}
     }
 
-    return { hasClip, regionId };
+    return { hasClip, regionId, cueList: lastCueList };
   }
 
   /* ── Store Undo/Redo handler for recorded Session takes via real Engine 0.5.0 cue_set_clip + send() (R2-01 / F-12).
@@ -434,20 +450,18 @@
 
       const prevDisplayRid = entry && (entry.prevSlotDisplayRid || entry.prevRegionId) ? String(entry.prevSlotDisplayRid || entry.prevRegionId) : null;
       const verified = await verifyRecordedSlotClip(trackId, slot, stopRes, prevDisplayRid, o);
+      if (verified.cueList && HX.cues && typeof HX.cues.apply === 'function') HX.cues.apply(verified.cueList);
       if (HX.cues && typeof HX.cues.kick === 'function') HX.cues.kick();
-
       if (!verified.hasClip) {
         if (typeof HX.toast === 'function') HX.toast('Session Record stopped — no clip was captured yet.', 2600);
         return { stopped: true, captured: false, trackId, slot, stopRes };
       }
-
       if (!o.stopPlayback) {
-        if (!HX.mcp.has || HX.mcp.has('cue_set_props')) {
-          try { await HX.mcp.call('cue_set_props', { track_id: trackId, slot, follow_action: 'again' }, { quiet: true }); } catch (_) {}
-        }
-        if (!HX.mcp.has || HX.mcp.has('cue_launch')) {
-          try { await HX.mcp.call('cue_launch', { track_id: trackId, slot }, { quiet: true }); } catch (_) {}
-        }
+        if (!HX.mcp.has || HX.mcp.has('cue_set_props')) { try { await HX.mcp.call('cue_set_props', { track_id: trackId, slot, follow_action: 'again' }, { quiet: true }); } catch (_) {} }
+        const csAfter = HX.cues && typeof HX.cues.slot === 'function' ? HX.cues.slot(trackId, slot) : null;
+        if (csAfter) csAfter.followAction = 'again';
+        if (typeof HX.launch === 'function' && csAfter) { try { await HX.launch(trackId, slot); } catch (_) {} }
+        else if (!HX.mcp.has || HX.mcp.has('cue_launch')) { try { await HX.mcp.call('cue_launch', { track_id: trackId, slot }, { quiet: true }); } catch (_) {} }
         if (HX.cues && typeof HX.cues.kick === 'function') HX.cues.kick();
       }
 
@@ -564,9 +578,13 @@
     document.addEventListener('dblclick', handleSessionEmptyDblClick, true);
   }
   hydrateRecordingSlots();
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('storage', () => { if (!sessionRecFinishing) hydrateRecordingSlots(); });
+  }
   if (typeof HX.on === 'function') {
     HX.on('cues', () => { if (!sessionRecFinishing) { hydrateRecordingSlots(); syncSessionRecordButton(); } });
     HX.on('live', () => { if (!sessionRecFinishing) hydrateRecordingSlots(); });
+    HX.on('session-rec-sync', (msg) => { if (!sessionRecFinishing && msg && Array.isArray(msg.slots)) hydrateRecordingSlots(msg.slots); });
     HX.on('session', () => { activeRecordingSlots.clear(); sessionRecFinishing = false; hydrateRecordingSlots(); });
   }
 })();

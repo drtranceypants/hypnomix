@@ -134,6 +134,7 @@
         }
         else if (msg.type === 'resign') claimLeader(false);
         else if (msg.type === 'bta-sync') HX.emit('bta-sync', msg);
+        else if (msg.type === 'session-rec-sync') HX.emit('session-rec-sync', msg);
       };
     } catch (_) { leaderChan = null; }
   }
