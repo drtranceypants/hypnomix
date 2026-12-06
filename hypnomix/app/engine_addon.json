@@ -12,17 +12,17 @@
       "min_os": "macOS 13"
     },
     "darwin-x86_64": {
-      "url": "",
-      "sha256": "",
-      "size": 0,
+      "url": "https://github.com/drtranceypants/hypnomix/releases/download/v1.1.0/HypnoMix-engine-0.5.0-mac-intel.tar.gz",
+      "sha256": "2d4b66c826d4fba35606c83203a5da8a18b78fe3d41e49f35ba6c177dc4714d3",
+      "size": 47994548,
       "signature": "",
       "beta": true,
       "min_os": "macOS 11"
     },
     "windows-x64": {
       "url": "https://github.com/drtranceypants/hypnomix/releases/download/v1.1.0/HypnoMix-engine-0.5.0-windows-x64.tar.gz",
-      "sha256": "894b284aaf200155edacf605a8129c64cfd9a87e83478f8d2605aeff3a72f62b",
-      "size": 94853696,
+      "sha256": "50bbb0c6ca30a0f22e9f9a0ff1221a84f06a551d8e39c57634f6af2c563f1de0",
+      "size": 94933821,
       "signature": "",
       "beta": true,
       "min_os": "Windows 10 or 11 (64-bit)"
