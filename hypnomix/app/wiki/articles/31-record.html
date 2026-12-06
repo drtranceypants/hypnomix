@@ -7,7 +7,7 @@ teaser: Record a band or live show in HypnoMix Studio: set up tracks from your h
 <p>Open <b>Record</b> in the top bar of HypnoMix Studio (or press <code>⌘5</code>) when you are tracking a band or a live show. It puts the controls you need during a take on one screen without changing your existing session settings.</p>
 
 <h3>Set up from inputs</h3>
-<p>Click <b>Set up from inputs</b> to list your hardware inputs, tick the ones you want, and create one numbered audio track per input, already armed for recording. Each track row has a record-arm button (named for its track, for screen readers) and lets you choose input monitoring (<b>Auto</b>, <b>In</b>, or <b>Disk</b>). Press <code>⌘,</code> to open <b>Studio Preferences</b> to configure your audio interface, buffer size, sample rate, headphone cue monitoring, and <b>Low-Latency Monitoring Mode</b> (temporarily bypassing high-latency mastering suites or lookahead limiters while tracking and monitoring).</p>
+<p>Click <b>Set up from inputs</b> to list your hardware inputs, tick the ones you want, and create one numbered audio track per input, already armed for recording. Each track row has a record-arm button (named for its track, for screen readers) and lets you choose input monitoring (<b>In</b>, <b>Auto</b>, or <b>Off</b>, the same words as the Mixer; Off plays from disk). Press <code>⌘,</code> to open <b>Studio Preferences</b> to configure your audio interface, buffer size, sample rate, headphone cue monitoring, and <b>Low-Latency Monitoring Mode</b> (temporarily bypassing high-latency mastering suites or lookahead limiters while tracking and monitoring).</p>
 
 <h3>Big clock and disk time</h3>
 <p>The big clock switches between <b>Bars:Beats</b> and <b>Min:Sec</b> and can be resized (<b>S</b>, <b>M</b>, <b>L</b>, or by dragging its corner). While recording, it shows the elapsed record timer and the estimated recording time left on your disk from Disk care (based on 32-bit float WAV across the armed tracks, the format new sessions record in).</p>
@@ -24,7 +24,7 @@ teaser: Record a band or live show in HypnoMix Studio: set up tracks from your h
 <p>Setting up from inputs, the monitoring menus and the virtual soundcheck need an engine with input routing tools. With an engine that does not list them yet, those controls stay greyed out and their hover text says why; the clock, the timer, the meters and Check level still work.</p>
 
 <h3>Virtual soundcheck</h3>
-<p>Toggle <b>Play the recording through the inputs’ strips</b> to switch all armed tracks to <b>Disk</b> monitoring and play from the start. You can dial in EQ, compression, and balance without the band playing; switching it off stops playback and restores each track’s previous monitoring mode. Turn <b>Record</b> off first: the virtual soundcheck only plays the recording back, it never records over it.</p>
+<p>Toggle <b>Play the recording through the inputs’ strips</b> to switch all armed tracks to <b>Off</b> monitoring (play from disk) and play from the start. You can dial in EQ, compression, and balance without the band playing; switching it off stops playback and restores each track’s previous monitoring mode. Turn <b>Record</b> off first: the virtual soundcheck only plays the recording back, it never records over it.</p>
 
 <h3>Scan after recording</h3>
 <p>When you stop after recording a take, a one-line banner asks <b>Scan this take?</b>. Click <b>Scan</b> to open the Review view, which asks <b>Save and scan?</b> first (the scan reads the saved session), or <b>Dismiss</b> to keep tracking.</p>

@@ -818,6 +818,15 @@
       'Tape Echo Throws', 'Spiral Echo Riser', 'Gate & Jet Turn', 'Four-Bar Pocket Fill',
     ],
   });
+  /* what each built-in preset sets for the fill timeline (Phrase bars, Where steps, Grow), as in hypnomix_turnaround.lua */
+  TA.PRESET_SETTINGS = {
+    1: { phrase: 8, where: 4, grow: true }, 2: { phrase: 4, where: 8, grow: true }, 3: { phrase: 8, where: 8, grow: false },
+    4: { phrase: 4, where: 8, grow: true }, 5: { phrase: 8, where: 16, grow: true }, 6: { phrase: 4, where: 8, grow: true },
+    7: { phrase: 4, where: 16, grow: true }, 8: { phrase: 4, where: 8, grow: true }, 9: { phrase: 4, where: 8, grow: false },
+    10: { phrase: 4, where: 8, grow: false }, 11: { phrase: 4, where: 4, grow: false }, 12: { phrase: 4, where: 4, grow: false },
+    13: { phrase: 4, where: 8, grow: false }, 14: { phrase: 4, where: 8, grow: true }, 15: { phrase: 4, where: 8, grow: true },
+    16: { phrase: 4, where: 8, grow: false },
+  };
   TA.nextFill = (v) => { const n = Math.round(+v || 0); return n >= TA.FILL_MAX || n < 0 ? 0 : n + 1; };
   TA.real = () => !!(HX.mcp && HX.mcp.connected && HX.liveEngine && HX.liveEngine.pluginByName && HX.liveEngine.pluginByName(TA.NAME));
   /* the plug-in index of the last Turnaround on a track, from the engine (null when the track has none) */

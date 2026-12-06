@@ -90,7 +90,7 @@ function ovItemHTML(f, ctx) {
     const from = d.amount == null && e.amount_pref && start !== 100 ? ` <span class="ov">(starts at your saved ${esc(start)}%: Preferences)</span>` : '';
     const skipped = d.decision === 'skip';                                 // a skipped fix keeps no amount: its slider is off until it is approved
     const again = !skipped && ctx.app && e.amount_pref && ctx.hasPreview && ctx.hasPreview(f) ? ` <button type="button" data-remake="${esc(f.id)}">Re-make the preview at this amount</button>` : '';
-    const how = skipped ? ' <span class="ov">(skipped: approve it to set an amount)</span>' : !d.decision ? ' <span class="ov">(moving it approves this fix at that amount)</span>' : '';
+    const how = skipped ? ' <span class="ov">(skipped: approve it to set an amount)</span>' : !d.decision ? ' <span class="ov">(moving it approves this fix at that amount)</span>' : d.decision === 'approve' && d.amount != null ? ` <span class="ov amtnote" role="status" aria-live="polite">Approved at ${esc(v)}%</span>` : '';
     amt = `<div class="amt"><label for="amt-${esc(f.id)}">Amount</label><input type="range" min="0" max="100" step="5" id="amt-${esc(f.id)}" data-amount="${esc(f.id)}" value="${v}"${skipped ? ' disabled' : ''}><output>${v}%</output><span title="${esc(e.scale_note)}">of the proposed move</span>${how}${from}${again}</div>`;
   } else if (actionable && e.scale_note) {
     amt = `<p class="ov">All or nothing: ${esc(e.scale_note)}.</p>`;

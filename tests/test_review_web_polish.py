@@ -39,6 +39,8 @@ console.log(JSON.stringify([ovItemHTML(f, ctx({{}})), ovItemHTML(f, ctx({{'smoot
         self.assertIn("approve it to set an amount", skipped)
         self.assertNotIn("moving it approves", approved)
         self.assertIn('value="40"', approved)
+        self.assertIn('class="ov amtnote" role="status" aria-live="polite">Approved at 40%', approved)
+        self.assertNotIn("amtnote", undecided)
 
 
 class Source(unittest.TestCase):
