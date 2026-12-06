@@ -38,6 +38,8 @@
   };
 
   let cmdSeq = 0, btaSeq = 0, stopSeq = 0, nextLaunchId = 1, hydratedBta = false, hydratedArrRec = false;
+  const launchUidPrefix = (HX.tabLeader && HX.tabLeader.id) ? (HX.tabLeader.id + ':') : ('tab-' + Math.random().toString(36).slice(2, 8) + ':');
+  const allocLaunchId = () => launchUidPrefix + (nextLaunchId++);
   let pendingLaunchSeq = 0, lastAppliedPollSeq = 0;
   let launchGen = 0, launchInFlight = 0, launchCompletedGen = 0, launchDoneSeq = 0;
   C._seq = () => cmdSeq;
@@ -111,8 +113,9 @@
       const parsed = JSON.parse(raw);
       if (!parsed || typeof parsed !== 'object') return null;
       const hasOpen = parsed.active && Object.keys(parsed.active).length > 0;
+      const hasQueued = parsed.queued && Object.keys(parsed.queued).length > 0;
       const hasDone = Array.isArray(parsed.completed) && parsed.completed.length > 0;
-      return (hasOpen || hasDone) ? parsed : null;
+      return (hasOpen || hasQueued || hasDone) ? parsed : null;
     } catch (_) { return null; }
   }
   function saveArrRecState(forceWrite) {
@@ -123,8 +126,9 @@
     try {
       if (typeof localStorage === 'undefined' || !localStorage) return;
       const hasOpen = Object.keys(rec.active).length > 0;
+      const hasQueued = Object.keys(rec.queued).length > 0;
       const hasDone = rec.completed.length > 0;
-      if (!hasOpen && !hasDone) {
+      if (!hasOpen && !hasQueued && !hasDone) {
         localStorage.removeItem(k);
         return;
       }
@@ -133,6 +137,7 @@
         savedAt: Date.now(),
         recEnabled: !!(HX.T && HX.T.rec),
         active: rec.active,
+        queued: rec.queued,
         completed: rec.completed,
         stoppingAt: rec.stoppingAt,
         lastPollSample: rec.lastPollSample,
@@ -140,7 +145,7 @@
     } catch (_) {}
   }
   C.hasPersistedArrRec = () => !!readArrRecState();
-  function hydratePersistedArrRec(r, tracks) {
+  function hydratePersistedArrRec(r, tracks, deferFlush) {
     if (hydratedArrRec || !isLeaderTab() || C.hasEngineArrRec()) return;
     hydratedArrRec = true;
     const saved = readArrRecState();
@@ -162,6 +167,7 @@
     for (const tid of Object.keys(savedActive)) {
       const seg = savedActive[tid];
       if (!seg || seg.closed || rec.closedIds.has(seg.id)) continue;
+      if (rec.active[tid] && rec.active[tid].id === seg.id) continue; /* already live in this tab */
       if (typeof seg.id === 'number' && seg.id >= maxId) maxId = seg.id + 1;
       const tr = tracks && tracks[tid];
       const s = tr && tr.slots && tr.slots[seg.slot];
@@ -182,6 +188,14 @@
         if (done) closedAny = true;
       }
     }
+    if (r && r.rolling && saved.queued && typeof saved.queued === 'object') {
+      for (const tid of Object.keys(saved.queued)) {
+        const q = saved.queued[tid];
+        if (!q || rec.closedIds.has(q.id) || rec.queued[tid]) continue;
+        rec.queued[tid] = Object.assign({}, q, { queuedAtSeq: 0 });
+        resumedAny = true;
+      }
+    }
     nextLaunchId = Math.max(nextLaunchId, maxId);
     if (resumedAny && HX.T) {
       let changed = false;
@@ -194,14 +208,14 @@
       }
       if (changed) HX.emit('transport');
     }
-    if (rec.completed.length > 0 && (closedAny || !resumedAny)) {
+    if (!deferFlush && rec.completed.length > 0 && (closedAny || !resumedAny)) {
       C.flushArrangementRec();
     } else {
       saveArrRecState();
     }
   }
   function persistArrRecOnUnload() {
-    if (Object.keys(rec.active).length > 0 || rec.completed.length > 0) saveArrRecState(true);
+    if (Object.keys(rec.active).length > 0 || Object.keys(rec.queued).length > 0 || rec.completed.length > 0) saveArrRecState(true);
   }
   HX.on('tab-before-resign', persistArrRecOnUnload);
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
@@ -210,13 +224,20 @@
   }
   HX.on('tab-leader', (isL) => {
     if (!isL) {
-      /* Persist before stepping down only if unloading; otherwise follower clears its local capture buffers */
+      /* Always persist in-flight capture state before stepping down and clearing local buffers */
+      if (Object.keys(rec.active).length > 0 || Object.keys(rec.queued).length > 0 || rec.completed.length > 0) {
+        saveArrRecState(true);
+      }
       rec.active = {};
       rec.queued = {};
       rec.stoppingAt = {};
       rec.completed = [];
       rec.lastStopIds = [];
       rec.lastPollSample = null;
+    } else {
+      /* On promotion / failover, allow hydration from persisted capture records and kick polling immediately */
+      hydratedArrRec = false;
+      if (C.hasPersistedArrRec()) C.kick();
     }
   });
   function clearLocalActiveSlots() {
@@ -478,7 +499,7 @@
       closeActiveRecord(tid, Math.max(rec.active[tid].launchSample, start));
     }
     const lenSec = slotLenSecAt(slotObj, start, tid, slot);
-    const id = idOverride || nextLaunchId++;
+    const id = idOverride || allocLaunchId();
     rec.active[tid] = Object.assign({
       id,
       trackId: tid,
@@ -538,7 +559,7 @@
        never drop the take: close pass 1 at loop.end and also emit pass 2 from loop.start to endRounded. */
     if (wrappedBeforeClose) {
       const pass1 = pushCompletedSegment(seg, tid, seg.launchSample, baseStart, lp.end, punch, true);
-      const pass2Seg = Object.assign({}, seg, { id: nextLaunchId++ });
+      const pass2Seg = Object.assign({}, seg, { id: allocLaunchId() });
       const pass2 = pushCompletedSegment(pass2Seg, tid, lp.start, lp.start, endRounded, punch, false);
       return pass2 || pass1;
     }
@@ -582,7 +603,7 @@
     /* Quantized launch not on a boundary (including mid-bar launch from stopped) waits in rec.queued
        until cue_list confirms state === 'running', preventing phantom slivers during waiting_to_start. */
     rec.queued[tid] = {
-      id: nextLaunchId++,
+      id: allocLaunchId(),
       trackId: tid,
       slot,
       queuedAtSeq: cmdSeq,
@@ -595,6 +616,7 @@
       looping: isLoopingSlot(slotObj),
       name: (slotObj && slotObj.name) || '',
     };
+    saveArrRecState();
   }
   function trackArrRecordingFromCues(r, tracks, pollSeq, pollDoneGen) {
     if (C.hasEngineArrRec() || !isLeaderTab()) return;
@@ -757,11 +779,27 @@
   };
   C.captureStopForArrRec = function (stopBeat) {
     if (C.hasEngineArrRec() || !isLeaderTab()) return false;
+    let stopSample = viewBeatToSample(stopBeat != null ? stopBeat : curBeat());
+    if (!hydratedArrRec && C.hasPersistedArrRec()) {
+      const saved = readArrRecState();
+      if (saved && saved.lastPollSample != null && saved.lastPollSample > stopSample) {
+        stopSample = saved.lastPollSample;
+      }
+      const synthTracks = {};
+      if (saved && saved.active) {
+        for (const tid of Object.keys(saved.active)) {
+          const seg = saved.active[tid];
+          if (!seg) continue;
+          synthTracks[tid] = { playingSlot: seg.slot, slots: { [seg.slot]: { state: 'running' } } };
+        }
+      }
+      hydratePersistedArrRec({ sample: stopSample, rolling: true }, synthTracks, true);
+    }
     if (!Object.keys(rec.active).length && !Object.keys(rec.queued).length && !rec.completed.length) {
       stopSeq = ++cmdSeq;
       return false;
     }
-    closeAllActiveRecords(viewBeatToSample(stopBeat != null ? stopBeat : curBeat()));
+    closeAllActiveRecords(stopSample);
     return rec.completed.length > 0;
   };
   C.updateStopSampleForArrRec = function (engSample) {
@@ -780,7 +818,7 @@
         seg.endSample = seg.punchOutSample != null ? Math.min(lp.end, seg.punchOutSample) : lp.end;
         seg.pinnedEnd = true;
         const punch = currentPunchBounds();
-        const pass2Seg = Object.assign({}, seg, { id: nextLaunchId++ });
+        const pass2Seg = Object.assign({}, seg, { id: allocLaunchId() });
         pushCompletedSegment(pass2Seg, seg.trackId, lp.start, lp.start, engRounded, punch, false);
         continue;
       }

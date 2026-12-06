@@ -1690,10 +1690,18 @@ function makeTab(name) {
       locate: async (s) => { tabCalls.push(['transport_locate_sample', { sample: s }]); return {}; },
     },
   };
+  const tabChannels = [];
+  class TabBroadcastChannel extends MockBroadcastChannel {
+    constructor(chName) { super(chName); tabChannels.push(this); }
+  }
   const ctx = {
-    window: null, HX, els, localStorage: sharedLocalStorage, BroadcastChannel: MockBroadcastChannel,
+    window: null, HX, els, localStorage: sharedLocalStorage, BroadcastChannel: TabBroadcastChannel,
     addEventListener: (t, fn) => ((winListeners[t] = winListeners[t] || []).push(fn)),
     dispatchWin: (t) => (winListeners[t] || []).forEach((fn) => fn({})),
+    closeTab: () => {
+      (winListeners.beforeunload || []).forEach((fn) => fn({}));
+      for (const ch of tabChannels) ch.close();
+    },
     performance: { now: () => nowMs },
     setNow: (v) => { nowMs = v; },
     requestAnimationFrame: () => 1,
@@ -2291,6 +2299,229 @@ loadJs('js/tempogrid.js');
         self.assertEqual(t2_caps, [{"track_id": "t2", "slot": 0, "at_sample": 1344000}])
         self.assertEqual(r["resolvedFromStoreLen"], 192000)
         self.assertEqual(r["resolvedFromLengthBeats"], 144000)
+
+
+    def test_leader_failover_on_close_and_5s_heartbeat_starvation_preserves_recording(self):
+        script = r"""
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const ROOT = %s;
+
+const sharedLocal = new Map();
+const sharedLocalStorage = {
+  getItem: (k) => (sharedLocal.has(k) ? sharedLocal.get(k) : null),
+  setItem: (k, v) => sharedLocal.set(k, String(v)),
+  removeItem: (k) => sharedLocal.delete(k),
+};
+const channels = new Map();
+class MockBroadcastChannel {
+  constructor(name) {
+    this.name = name;
+    this.onmessage = null;
+    if (!channels.has(name)) channels.set(name, new Set());
+    channels.get(name).add(this);
+  }
+  postMessage(data) {
+    const copy = JSON.parse(JSON.stringify(data));
+    for (const ch of (channels.get(this.name) || [])) {
+      if (ch !== this && typeof ch.onmessage === 'function') ch.onmessage({ data: copy });
+    }
+  }
+  close() { const s = channels.get(this.name); if (s) s.delete(this); }
+}
+
+let nextReg = 1;
+const allCaptures = [];
+
+function makeTab(name, view) {
+  class ClassList {
+    constructor() { this._s = new Set(); }
+    add(...cs) { cs.filter(Boolean).forEach((c) => this._s.add(c)); }
+    remove(...cs) { cs.forEach((c) => this._s.delete(c)); }
+    toggle(c, f) { const on = f === undefined ? !this._s.has(c) : !!f; if (on) this._s.add(c); else this._s.delete(c); return on; }
+    contains(c) { return this._s.has(c); }
+  }
+  class El {
+    constructor(id) { this.id = id; this.attributes = {}; this.classList = new ClassList(); }
+    setAttribute(k, v) { this.attributes[k] = String(v); }
+    getAttribute(k) { return this.attributes[k] !== undefined ? this.attributes[k] : null; }
+  }
+  const els = { '#btnBackToArr': new El('btnBackToArr'), '#btnPlay': new El('btnPlay'), '#btnStop': new El('btnStop'), '#btnRec': new El('btnRec') };
+  const evs = {};
+  const winListeners = {};
+  const scheduledTimeouts = [];
+  let nowMs = 1000;
+  let fakeEpoch = Date.now();
+  const HX = {
+    $: (s) => els[s] || null, $$: (s) => (els[s] ? [els[s]] : []),
+    on: (e, fn) => ((evs[e] = evs[e] || []).push(fn)),
+    emit: (e, d) => (evs[e] || []).forEach((fn) => fn(d)),
+    clamp: (v, a, b) => Math.max(a, Math.min(b, v)),
+    log: () => {}, toast: () => {}, info: () => {},
+    exportBusy: () => false, exportRefused: () => false,
+    enginePid: 7070,
+    engineSessionPath: '/tmp/FailoverSong',
+    refreshRegions: async () => {},
+    liveEngine: { kick: () => {}, rec: async () => {}, loop: async () => ({}) },
+    mcp: {
+      connected: true,
+      tools: ['cue_list', 'cue_launch', 'cue_stop', 'cue_capture_to_arrangement', 'region_resize_samples', 'track_get_regions', 'session_undo', 'session_redo', 'transport_play', 'transport_stop', 'transport_locate_sample'],
+      has: (n) => HX.mcp.tools.includes(n),
+      call: async (fn, args) => {
+        if (fn === 'cue_capture_to_arrangement') {
+          allCaptures.push([name, args]);
+          return { trackId: args.track_id, slot: args.slot, regionId: 'r' + (nextReg++), startSample: args.at_sample, lengthSamples: 384000 };
+        }
+        return { resized: true };
+      },
+      play: async () => ({}),
+      stop: async () => ({ sample: 2160000, rolling: false }),
+      locate: async () => ({}),
+    },
+  };
+  const FakeDate = function (...a) { return a.length ? new Date(...a) : new Date(fakeEpoch); };
+  FakeDate.now = () => fakeEpoch;
+  const tabChannels = [];
+  class TabBroadcastChannel extends MockBroadcastChannel {
+    constructor(chName) { super(chName); tabChannels.push(this); }
+  }
+  const ctx = {
+    window: null, HX, els, localStorage: sharedLocalStorage, BroadcastChannel: TabBroadcastChannel,
+    addEventListener: (t, fn) => ((winListeners[t] = winListeners[t] || []).push(fn)),
+    dispatchWin: (t) => (winListeners[t] || []).forEach((fn) => fn({})),
+    closeTab: () => {
+      (winListeners.beforeunload || []).forEach((fn) => fn({}));
+      for (const ch of tabChannels) ch.close();
+    },
+    performance: { now: () => nowMs },
+    setNow: (v) => { nowMs = v; },
+    advanceEpoch: (ms) => { fakeEpoch += ms; },
+    scheduledTimeouts,
+    requestAnimationFrame: () => 1,
+    setTimeout: (fn, ms) => { scheduledTimeouts.push({ fn, ms }); return scheduledTimeouts.length; },
+    clearTimeout: () => {},
+    setInterval: () => 1, clearInterval: () => {},
+    console, JSON, Math, Number, String, Array, Object, Boolean, Promise, Set, Map, RegExp, Date: FakeDate, Error, isFinite, parseFloat, parseInt,
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  const load = (rel) => vm.runInContext(fs.readFileSync(path.join(ROOT, rel), 'utf8'), ctx, { filename: rel });
+  load('js/store.js');
+  HX.S.ui.view = view || 'session';
+  HX.S.session = {
+    name: 'FailoverSong', path: '/tmp/FailoverSong', tempo: 120, meter: [4, 4], sig: [4, 4], sampleRate: 48000, lengthBeats: 64,
+    loop: { on: false, start: 0, end: 16 },
+    tracks: [{ id: 't2', name: 'Guitar', kind: 'audio', real: true, clips: [], sends: [], devices: [], meter: { l: -120, r: -120, pk: -120 } }],
+    returns: [],
+    master: { id: 'M', name: 'Master', isMaster: true, faderDb: 0, sends: [], devices: [], clips: [], meter: { l: -120, r: -120, pk: -120 } },
+  };
+  load('js/transport.js');
+  load('js/cues.js');
+  return { ctx, HX, els, scheduledTimeouts };
+}
+
+const initCues = () => ({
+  sample: 1920000, sampleRate: 48000, rolling: false, scenes: 8,
+  tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: -1, slots: [
+    { slot: 0, name: 'Gtr 1', state: 'stopped', quantize: 'bar', lengthSeconds: 8.0, beats: 16, followAction: 'again' },
+  ] }],
+});
+const runningCues = () => ({
+  sample: 2016000, sampleRate: 48000, rolling: true, scenes: 8,
+  tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: 0, slots: [
+    { slot: 0, name: 'Gtr 1', state: 'running', quantize: 'bar', lengthSeconds: 8.0, beats: 16, positionFraction: 0.25, followAction: 'again' },
+  ] }],
+});
+
+(async () => {
+  /* Scenario A: Leader tab1 records mid-take and closes; follower tab2 (in Arrange view) takes over and captures take! */
+  const t1 = makeTab('tab1', 'session');
+  const t2 = makeTab('tab2', 'arrange');
+  t1.HX.cues.apply(initCues());
+  t2.HX.cues.apply(initCues());
+  await t1.HX.locate(80);
+  t1.HX.toggleRec();
+  await t1.HX.launch('t2', 0);
+  t1.HX.cues.apply(runningCues(), t1.HX.cues._seq());
+  t2.scheduledTimeouts.length = 0;
+  /* tab1 closes mid-record! */
+  t1.ctx.closeTab();
+  const t2KickedOnFailover = t2.scheduledTimeouts.length > 0;
+  /* tab2 polls cue_list and then user hits Stop in tab2 */
+  t2.HX.cues.apply(runningCues(), t2.HX.cues._seq());
+  const scenAState = { isLeader: t2.HX.tabLeader.isLeader(), rec: t2.HX.T.rec, launchSample: t2.HX.cues.arrRec.active.t2 && t2.HX.cues.arrRec.active.t2.launchSample };
+  await t2.HX.stop();
+  const scenACaps = allCaptures.splice(0, allCaptures.length);
+
+  /* Scenario B: tab2 was PREVIOUSLY leader (hydratedArrRec=true), tab3 steals leadership, records, then closes;
+     tab2 regains leadership and MUST re-hydrate persisted take! */
+  const t3 = makeTab('tab3', 'session');
+  t3.HX.cues.apply(initCues());
+  t2.HX.T.rec = false;
+  await t3.HX.locate(80);
+  t3.HX.toggleRec(); /* steals leadership from t2 */
+  await t3.HX.launch('t2', 0);
+  t3.HX.cues.apply(runningCues(), t3.HX.cues._seq());
+  t3.ctx.closeTab();
+  t2.HX.cues.apply(runningCues(), t2.HX.cues._seq());
+  const scenBState = { isLeader: t2.HX.tabLeader.isLeader(), rec: t2.HX.T.rec, launchSample: t2.HX.cues.arrRec.active.t2 && t2.HX.cues.arrRec.active.t2.launchSample };
+  await t2.HX.stop();
+  const scenBCaps = allCaptures.splice(0, allCaptures.length);
+
+  /* Scenario C: Leader heartbeat starved for 5s mid-record -> follower t4 steals leadership, t2 persists before demotion,
+     t4 hydrates and captures take on Stop (ZERO lost takes, ZERO duplicates)! */
+  const t4 = makeTab('tab4', 'arrange');
+  t4.HX.cues.apply(initCues());
+  t2.HX.T.rec = false;
+  await t2.HX.locate(80);
+  t2.HX.toggleRec();
+  await t2.HX.launch('t2', 0);
+  t2.HX.cues.apply(runningCues(), t2.HX.cues._seq());
+  /* Starve t2's heartbeat for 5000ms (> 3500ms TTL) and run t4's heartbeat */
+  t4.ctx.advanceEpoch(5000);
+  t4.HX.tabLeader._heartbeat();
+  t4.HX.cues.apply(runningCues(), t4.HX.cues._seq());
+  const scenCState = {
+    t2Leader: t2.HX.tabLeader.isLeader(),
+    t4Leader: t4.HX.tabLeader.isLeader(),
+    t4Rec: t4.HX.T.rec,
+    t4LaunchSample: t4.HX.cues.arrRec.active.t2 && t4.HX.cues.arrRec.active.t2.launchSample,
+  };
+  await t4.HX.stop();
+  const scenCCaps = allCaptures.splice(0, allCaptures.length);
+
+  /* Scenario D: Instant Stop in new leader BEFORE cue_list poll runs still hydrates and captures take */
+  t2.HX.T.rec = false;
+  t4.HX.T.rec = false;
+  await t4.HX.locate(80);
+  t4.HX.toggleRec();
+  await t4.HX.launch('t2', 0);
+  t4.HX.cues.apply(runningCues(), t4.HX.cues._seq());
+  t4.ctx.closeTab();
+  /* t2 is now leader, user clicks Stop IMMEDIATELY without waiting for cue_list poll */
+  await t2.HX.stop();
+  const scenDCaps = allCaptures.splice(0, allCaptures.length);
+
+  console.log(JSON.stringify({ t2KickedOnFailover, scenAState, scenACaps, scenBState, scenBCaps, scenCState, scenCCaps, scenDCaps }));
+})();
+""" % json.dumps(str(ROOT))
+        r = _run_node(script)
+        # Scenario A
+        self.assertTrue(r["t2KickedOnFailover"])
+        self.assertEqual(r["scenAState"], {"isLeader": True, "rec": True, "launchSample": 1920000})
+        self.assertEqual(r["scenACaps"], [["tab2", {"track_id": "t2", "slot": 0, "at_sample": 1920000}]])
+        # Scenario B
+        self.assertEqual(r["scenBState"], {"isLeader": True, "rec": True, "launchSample": 1920000})
+        self.assertEqual(r["scenBCaps"], [["tab2", {"track_id": "t2", "slot": 0, "at_sample": 1920000}]])
+        # Scenario C (5s heartbeat starvation)
+        self.assertFalse(r["scenCState"]["t2Leader"])
+        self.assertTrue(r["scenCState"]["t4Leader"])
+        self.assertTrue(r["scenCState"]["t4Rec"])
+        self.assertEqual(r["scenCState"]["t4LaunchSample"], 1920000)
+        self.assertEqual(r["scenCCaps"], [["tab4", {"track_id": "t2", "slot": 0, "at_sample": 1920000}]])
+        # Scenario D (instant Stop right after failover before next cue_list poll)
+        self.assertEqual(r["scenDCaps"], [["tab2", {"track_id": "t2", "slot": 0, "at_sample": 1920000}]])
 
 
 if __name__ == "__main__":
