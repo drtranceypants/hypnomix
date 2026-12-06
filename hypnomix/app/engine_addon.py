@@ -504,10 +504,11 @@ def mark_running(prog, pid):
         if not pid_i or not _under_root(prog):
             return
         root().mkdir(parents=True, exist_ok=True)
-        list(_live_root_runfiles(prune=True))
-        payload = json.dumps(dict(pid=pid_i, program=str(prog), app=os.getpid(), started=time.time()))
-        _atomic_write_text(root() / f"{RUNFILE}-{pid_i}", payload)
-        _atomic_write_text(root() / RUNFILE, payload)
+        with _START_LOCK:
+            list(_live_root_runfiles(prune=True))
+            payload = json.dumps(dict(pid=pid_i, program=str(prog), app=os.getpid(), started=time.time()))
+            _atomic_write_text(root() / f"{RUNFILE}-{pid_i}", payload)
+            _atomic_write_text(root() / RUNFILE, payload)
     except Exception:
         pass
 
@@ -913,7 +914,7 @@ def _install(progress, cancel):
             print(f"hypnomix: warning: could not sync Studio scripts into {final}: {ex}", file=sys.stderr)
         JOB.update(status="done")                                   # already there, whole and the file the manifest names: nothing to fetch
         return
-    if (final.exists() or final.is_symlink()) and running():
+    if (final.exists() or final.is_symlink()) and (running() or _is_active_version(final)):
         raise AddonError("HypnoMix Studio is running: close the DAW view (or stop the engine there) first, then add it again.")
     if cancel and cancel():
         raise AddonError("cancelled: nothing was added")
@@ -979,9 +980,12 @@ def _install(progress, cancel):
             print(f"hypnomix: warning: could not sync Studio scripts into {kit}: {ex}", file=sys.stderr)
         if cancel and cancel():
             raise AddonError("cancelled: nothing was added")
-        JOB.update(status="installing")
-        _swap(kit, final)
-        JOB.update(status="done")
+        with _START_LOCK:
+            if (final.exists() or final.is_symlink()) and (running() or _is_active_version(final)):
+                raise AddonError("HypnoMix Studio is running: close the DAW view (or stop the engine there) first, then add it again.")
+            JOB.update(status="installing")
+            _swap(kit, final)
+            JOB.update(status="done")
     finally:
         _rm(stage)
 
@@ -990,6 +994,8 @@ def _swap(kit, final):
     """Put the checked kit at final in one step. A kit already there (a second add, or a damaged one) is moved aside first
     and put back if the new one cannot be placed."""
     if final.exists() or final.is_symlink():
+        if running() or _is_active_version(final):
+            raise AddonError("HypnoMix Studio is running: close the DAW view (or stop the engine there) first, then add it again.")
         old = final.with_name(f".old-{secrets.token_hex(4)}")
         os.replace(final, old)
         try:

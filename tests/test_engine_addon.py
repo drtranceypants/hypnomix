@@ -1907,6 +1907,61 @@ class AuditFixes(Base):
         self.publish()
         self.assertEqual(EA.install()["installed"], "1.0.0")
 
+    def test_r_b3_2_mid_download_engine_start_never_deletes_active_version(self):
+        prog = self._make_version("0.5.0")
+        existing = self.root / "0.5.0"
+        marker = existing / "MARKER_RUNNING_OLD"
+        marker.write_text("active", encoding="utf-8")
+
+        rebuilt = make_kit(Path(self.td.name) / "kit-0.5.0-rebuilt", extra={"share/ver.txt": b"0.5.0-rebuilt"})
+        arc = Path(self.td.name) / "0.5.0-rebuilt.tar.gz"
+        EA.pack(rebuilt, arc)
+        self.publish(data=arc.read_bytes(), version="0.5.0", path="/0.5.0-rebuilt.tar.gz")
+
+        live = self._spawn_sleep()
+        orig_download = I.download
+
+        def dl_and_start(*args, **kwargs):
+            EA.mark_running(prog, live.pid)
+            return orig_download(*args, **kwargs)
+
+        with mock.patch.object(I, "download", side_effect=dl_and_start):
+            with self.assertRaises(EA.AddonError) as cm:
+                EA.install()
+
+        self.assertIn("running", str(cm.exception).lower())
+        self.assertTrue(EA.running())
+        self.assertTrue(marker.is_file(), "active version was deleted mid-download!")
+        self.assertEqual([r for r in self.residue() if r.startswith((".incoming-", ".old-"))], [])
+        EA.clear_running(live.pid)
+        self.assertEqual(self.residue(), [])
+
+    def test_r_b3_2_mid_download_active_version_lock_marker_aborts_swap(self):
+        self._make_version("0.5.0")
+        existing = self.root / "0.5.0"
+        marker = existing / "MARKER_RUNNING_OLD"
+        marker.write_text("active", encoding="utf-8")
+
+        rebuilt = make_kit(Path(self.td.name) / "kit-0.5.0-lock", extra={"share/ver.txt": b"0.5.0-lock"})
+        arc = Path(self.td.name) / "0.5.0-lock.tar.gz"
+        EA.pack(rebuilt, arc)
+        self.publish(data=arc.read_bytes(), version="0.5.0", path="/0.5.0-lock.tar.gz")
+
+        orig_download = I.download
+
+        def dl_and_lock(*args, **kwargs):
+            (existing / "LOCK").write_text("busy", encoding="utf-8")
+            return orig_download(*args, **kwargs)
+
+        with mock.patch.object(I, "download", side_effect=dl_and_lock):
+            with self.assertRaises(EA.AddonError) as cm:
+                EA.install()
+
+        self.assertIn("running", str(cm.exception).lower())
+        self.assertTrue(marker.is_file(), "locked active version was deleted mid-download!")
+        self.assertTrue((existing / "LOCK").is_file())
+        self.assertEqual(self.residue(), [])
+
 
 if __name__ == "__main__":
     unittest.main()
