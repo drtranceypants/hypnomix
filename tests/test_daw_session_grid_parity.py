@@ -340,13 +340,14 @@ class TestSessionClipViewAndSelection(unittest.TestCase):
   const nameEl = s0.querySelector('.slot-name');
   const triBtn = s0.querySelector('.slot-launch');
 
-  /* 1. Click clip NAME: selects clip, switches bottom to Clip View, docks .cue-props in #devices .dev-chain, NEVER launches */
+  /* 1. Click clip NAME: selects clip, switches bottom to Clip View, docks .cue-props in #devices .cue-props-host (sibling of .dev-chain), NEVER launches */
   mcpCalls.length = 0;
   nameEl.click();
   await Promise.resolve();
   const launchesAfterName = mcpCalls.filter((c) => c.name === 'cue_launch').length;
   const propsInViewSession = !!viewSession.querySelector('.cue-props');
   const propsInDevChain = !!devChain.querySelector('.cue-props');
+  const propsInDevicesHost = !!(devices.querySelector('.cue-props-host') && devices.querySelector('.cue-props-host').querySelector('.cue-props'));
   const bottomAfterName = HX.S.ui.bottom;
   const clipIdAfterName = HX.S.ui.clipId;
 
@@ -372,6 +373,7 @@ class TestSessionClipViewAndSelection(unittest.TestCase):
     launchesAfterName,
     propsInViewSession,
     propsInDevChain,
+    propsInDevicesHost,
     bottomAfterName,
     clipIdAfterName,
     arrowPrevented: arrowEv.defaultPrevented,
@@ -387,7 +389,8 @@ class TestSessionClipViewAndSelection(unittest.TestCase):
 """)
         self.assertEqual(out["launchesAfterName"], 0, "Clicking clip name must NOT launch")
         self.assertFalse(out["propsInViewSession"], ".cue-props must NOT sit inline inside #viewSession when #devices exists")
-        self.assertTrue(out["propsInDevChain"], ".cue-props must dock inside bottom Clip View (.dev-chain)")
+        self.assertFalse(out["propsInDevChain"], ".cue-props must NOT live inside .dev-chain (devices.js clears .dev-chain)")
+        self.assertTrue(out["propsInDevicesHost"], ".cue-props must dock inside sibling #devices > .cue-props-host")
         self.assertEqual(out["bottomAfterName"], "clip")
         self.assertEqual(out["clipIdAfterName"], "cue:t1:0")
         self.assertTrue(out["arrowPrevented"])
@@ -403,7 +406,7 @@ class TestSessionClipViewAndSelection(unittest.TestCase):
         css = CSS.read_text(encoding="utf-8")
         self.assertRegex(css, r"\.sg-scroll\s*\{[^}]*min-height:\s*120px")
         self.assertRegex(css, r"\.view-session\s*>\s*\.cue-props\s*\{[^}]*position:\s*absolute")
-        self.assertRegex(css, r"\.dev-chain\s+\.cue-props\.cue-props-docked\s*\{")
+        self.assertRegex(css, r"\.cue-props-host\s*>\s*\.cue-props\.cue-props-docked\s*\{")
         self.assertIn("@media (max-height: 760px)", css)
         self.assertIn("@media (max-width: 600px)", css)
 
@@ -1085,6 +1088,134 @@ class TestRound2SerializedEditsUndoJumpAndCancel(unittest.TestCase):
         self.assertEqual(out["nameAfterRename"], "Verse 128 BPM")
         self.assertEqual(out["nameAfterRenameUndo"], "Scene 1")
         self.assertEqual(out["nameAfterRenameRedo"], "Verse 128 BPM")
+
+
+class TestRound2DockingContrastA11yAndLayout(unittest.TestCase):
+    def test_cue_props_survives_devices_rerender_tab_toggle_theme_and_zero_nested_buttons(self):
+        out = run_node(self, BASE_DOM + r"""
+(async () => {
+  /* Build a realistic #devices with .dev-head .seg buttons (Devices & Clip) + .dev-chain */
+  const devHead = HX.h('div.dev-head', null,
+    HX.h('div.seg', null,
+      HX.h('button#tabDev', { type: 'button', onclick: () => { HX.S.ui.bottom = 'devices'; devChain.innerHTML = ''; } }, 'Devices'),
+      HX.h('button#tabClip', { type: 'button', onclick: () => { HX.S.ui.bottom = 'clip'; devChain.innerHTML = ''; } }, 'Clip'),
+    ),
+  );
+  devices.append(devHead);
+  HX.S.ui.view = 'session';
+  HX.S.ui.bottom = 'devices';
+  HX.S.session = {
+    name: 'A11yDock', tempo: 120, sampleRate: 48000,
+    tracks: [
+      { id: 't1', name: 'Drums', kind: 'audio', color: '#d2ba57', real: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+      { id: 't2', name: 'Bass', kind: 'audio', color: '#8cbe68', real: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    ],
+    returns: [],
+    master: { id: 'm', name: 'Master', isMaster: true, faderDb: 0, meter: {} },
+  };
+  HX.cues.rows = 4;
+  HX.cues.rolling = true;
+  HX.cues.at = Date.now();
+  HX.cues.tracks = {
+    t1: { playingSlot: 0, dataType: 'audio', slots: { 0: { slot: 0, empty: false, name: 'Loop A', regionId: 'r1', state: 'running', beats: 16, lengthSeconds: 8, positionFraction: 0.25, followAction: 'again' } } },
+    t2: { playingSlot: -1, dataType: 'audio', slots: {} },
+  };
+  HX.mountSession();
+
+  /* Select clip t1:0 -> opens Clip view and mounts .cue-props inside sibling .cue-props-host */
+  viewSession.querySelector('[data-key="t1:0"]').querySelector('.slot-name').click();
+  await Promise.resolve();
+  const host = devices.querySelector('.cue-props-host');
+
+  /* F2a: Simulate devices.js wiping .dev-chain -> .cue-props MUST survive intact */
+  devChain.innerHTML = '';
+  HX.emit('devices');
+  await Promise.resolve();
+  const survivedChainWipe = !!(host && !host.hidden && host.querySelector('.cue-props') && devices.classList.contains('has-cue-props'));
+
+  /* F2b: Click Devices tab (NO HX.emit('bottom')) -> hides host; Click Clip tab -> restores host */
+  devHead.querySelector('#tabDev').click();
+  await Promise.resolve();
+  const hiddenOnDevicesTab = !!(host && host.hidden && !devices.classList.contains('has-cue-props'));
+  devHead.querySelector('#tabClip').click();
+  await Promise.resolve();
+  const restoredOnClipTab = !!(host && !host.hidden && host.querySelector('.cue-props') && devices.classList.contains('has-cue-props'));
+
+  /* F2c: Theme switch must keep .cue-props visible */
+  HX.emit('theme', 'light');
+  await Promise.resolve();
+  const survivedTheme = !!(host && !host.hidden && host.querySelector('.cue-props'));
+
+  /* F13: Zero nested interactive buttons inside role="button", accessible column headers & Track Status */
+  const allButtons = viewSession.querySelectorAll('.cell-k').filter((el) => el.getAttribute('role') === 'button');
+  const nestedInteractive = allButtons.filter((el) => el.querySelectorAll('button').length > 0).length;
+  const filledSlotRole = viewSession.querySelector('[data-key="t1:0"]').getAttribute('role');
+  const emptySlotRole = viewSession.querySelector('[data-key="t2:0"]').getAttribute('role');
+  const colHead = viewSession.querySelector('[data-tid="t2"]');
+  const colHeadRole = colHead.getAttribute('role');
+  const colHeadTabIndex = colHead.tabIndex;
+  colHead.dispatch('keydown', { key: 'Enter' });
+  const selectedAfterHeaderKey = HX.S.ui.trackId;
+  const tstatInfoHidden = viewSession.querySelector('[data-key="stop:t1"]').querySelector('.tstat-info').getAttribute('aria-hidden');
+  const stopT1Desc = viewSession.querySelector('[data-key="stop:t1"]').getAttribute('aria-describedby');
+  const stopT1Sr = viewSession.querySelector('[data-key="stop:t1"]').querySelector('.sr-only').textContent;
+  const stopAllDesc = viewSession.querySelector('[data-key="stop:all"]').getAttribute('aria-describedby');
+  const stopAllTxt = viewSession.querySelector('[data-key="stop:all"]').querySelector('.tstat-all-cnt').textContent;
+
+  /* F6: Dynamic scene column width on narrow (390px) vs desktop viewport */
+  viewSession.clientWidth = 390;
+  HX.fitSession();
+  const phoneCols = viewSession.querySelector('.sg-grid').style.gridTemplateColumns;
+  const phoneScnVar = viewSession.style.getPropertyValue('--sg-scn-w');
+  viewSession.clientWidth = 1200;
+  HX.fitSession();
+  const deskCols = viewSession.querySelector('.sg-grid').style.gridTemplateColumns;
+  const deskScnVar = viewSession.style.getPropertyValue('--sg-scn-w');
+
+  console.log(JSON.stringify({
+    survivedChainWipe, hiddenOnDevicesTab, restoredOnClipTab, survivedTheme,
+    nestedInteractive, filledSlotRole, emptySlotRole,
+    colHeadRole, colHeadTabIndex, selectedAfterHeaderKey,
+    tstatInfoHidden, stopT1Desc, stopT1Sr, stopAllDesc, stopAllTxt,
+    phoneCols, phoneScnVar, deskCols, deskScnVar,
+  }));
+})();
+""")
+        self.assertTrue(out["survivedChainWipe"], ".cue-props must survive devices.js clearing .dev-chain")
+        self.assertTrue(out["hiddenOnDevicesTab"], ".cue-props-host must hide when switching to Devices tab")
+        self.assertTrue(out["restoredOnClipTab"], ".cue-props-host must reappear when switching back to Clip tab")
+        self.assertTrue(out["survivedTheme"], ".cue-props-host must survive theme changes")
+        self.assertEqual(out["nestedInteractive"], 0, "No role=button may contain a nested <button>")
+        self.assertEqual(out["filledSlotRole"], "gridcell")
+        self.assertEqual(out["emptySlotRole"], "button")
+        self.assertEqual(out["colHeadRole"], "columnheader")
+        self.assertEqual(out["colHeadTabIndex"], 0)
+        self.assertEqual(out["selectedAfterHeaderKey"], "t2")
+        self.assertIsNone(out["tstatInfoHidden"], ".tstat-info must not be aria-hidden")
+        self.assertEqual(out["stopT1Desc"], "tstat-sr-t1")
+        self.assertIn("Playing loop", out["stopT1Sr"])
+        self.assertIn("16 beats", out["stopT1Sr"])
+        self.assertEqual(out["stopAllDesc"], "tstat-all-sr")
+        self.assertEqual(out["stopAllTxt"], "1 playing")
+        self.assertTrue(out["phoneCols"].endswith(" 108px"), f"Phone scene column should be 108px, got {out['phoneCols']}")
+        self.assertEqual(out["phoneScnVar"], "108px")
+        self.assertTrue(out["deskCols"].endswith(" 176px"), f"Desktop scene column should be 176px, got {out['deskCols']}")
+        self.assertEqual(out["deskScnVar"], "176px")
+
+    def test_css_zero_overlap_theme_contrast_tokens_and_centered_follow_stripes(self):
+        css = CSS.read_text(encoding="utf-8")
+        # F6: .view-session must NOT override .view's position: absolute; inset: 0 with position: relative
+        m = re.search(r"(?m)^\.view-session\s*\{([^}]*)\}", css)
+        self.assertIsNotNone(m)
+        self.assertNotIn("position: relative", m.group(1), ".view-session must not set position: relative (breaks #main height containment)")
+        # F5: Theme contrast tokens + dark badge backdrop behind playing/queued/recording triangles
+        self.assertIn("--sg-play-text: #055320;", css)
+        self.assertIn(".slot.clip.playing .slot-launch", css)
+        self.assertIn("background: rgba(10, 14, 18, 0.88);", css)
+        # F15: Follow-action stripe overlay centered on triangle
+        self.assertRegex(css, r"\.slot\.clip\.has-follow\s+\.slot-launch::after\s*\{[^}]*left:\s*50%;[^}]*transform:\s*translate\(-50%,\s*-50%\)")
+        # F2: Sibling .cue-props-host layout inside .devices.has-cue-props
+        self.assertIn(".devices.has-cue-props > .cue-props-host", css)
 
 
 if __name__ == "__main__":

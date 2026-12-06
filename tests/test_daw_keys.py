@@ -124,7 +124,7 @@ HX.mountSession();
 """ + GRID + r"""
 var out = { n: slots_().length, firstStops: stops(), group: grid.attrs.role, gridName: grid.attrs['aria-label'] };
 out.labels = [slot('a:0').attrs['aria-label'], slot('b:2').attrs['aria-label'], slot('a:1').attrs['aria-label']];
-out.roles = slots_().every(function (s) { return s.attrs.role === 'button'; });
+out.roles = slots_().every(function (s) { return s.attrs.role === (s.cls.indexOf('clip') >= 0 ? 'gridcell' : 'button'); });
 out.xOutOfTab = slot('a:0').querySelector('.cue-x').tabIndex;
 slot('a:0').focus();
 var moves = [];

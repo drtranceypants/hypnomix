@@ -6,11 +6,17 @@
   'use strict';
   const HX = window.HX, S = HX.S, h = HX.h;
   const COL = 118, SCN = 176;
-  let root, sgBar, scrollBox, grid, mix, strip, propsPanel, qbarEl = null, slotEls = {}, slotMeta = {}, colHeadEls = {}, statusRefs = {}, sceneEls = {}, navEls = {}, mixRefs = {}, engine = false;
+  let root, sgBar, scrollBox, grid, mix, strip, propsPanel, propsHost = null, devObs = null, devObservedEl = null, dockPending = false, qbarEl = null, slotEls = {}, slotMeta = {}, colHeadEls = {}, statusRefs = {}, sceneEls = {}, navEls = {}, mixRefs = {}, engine = false;
   let playingSlotKeys = [], playingStatusTids = [];
   const slotPlayState = {};
   let colMinW = COL, fixedColW = false;
-  const colTemplate = (n) => ('repeat(' + n + ', ' + colMinW + 'px) ' + SCN + 'px');
+  function sceneColWidth() {
+    const w = (scrollBox && scrollBox.clientWidth) || (root && root.clientWidth) || (typeof window !== 'undefined' && Number(window.innerWidth)) || 0;
+    if (w > 0 && w <= 460) return 108;
+    if (w > 0 && w <= 760) return 140;
+    return SCN;
+  }
+  const colTemplate = (n) => ('repeat(' + n + ', ' + colMinW + 'px) ' + sceneColWidth() + 'px');
   /* the keyboard: the grid is one Tab stop (a roving tabindex: the cell last focused holds it): the slots, each row's
      scene at its right and the stop buttons under them. Arrows move as the grid looks (left / right between tracks,
      up / down between slots), Enter or Space is a click, Delete or Backspace is the slot's ×; moving onto a track's
@@ -211,9 +217,28 @@
   const makeBatch = (parent) => (typeof document !== 'undefined' && typeof document.createDocumentFragment === 'function' && typeof Node !== 'undefined' ? document.createDocumentFragment() : parent);
   const flushBatch = (parent, batch) => { if (batch && batch !== parent) parent.append(batch); };
 
-  function findClipViewChain() {
-    const dev = HX.$ && HX.$('#devices');
-    return (dev && typeof dev.querySelector === 'function' && dev.querySelector('.dev-chain')) || null;
+  function findDevicesRoot() {
+    return (HX.$ && HX.$('#devices')) || null;
+  }
+  function attachDevicesObserver(dev) {
+    if (!dev || devObservedEl === dev) return;
+    if (devObs && typeof devObs.disconnect === 'function') { try { devObs.disconnect(); } catch (_) {} }
+    devObservedEl = dev;
+    if (typeof MutationObserver === 'function') {
+      devObs = new MutationObserver(() => scheduleDockProps());
+      try {
+        devObs.observe(dev, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'aria-pressed'] });
+      } catch (_) {}
+    }
+    if (typeof dev.addEventListener === 'function' && !dev._hxCuePropsClickBound) {
+      dev._hxCuePropsClickBound = true;
+      dev.addEventListener('click', (e) => {
+        if (e && e.target && e.target.closest && e.target.closest('button')) {
+          scheduleDockProps();
+          if (typeof setTimeout === 'function') setTimeout(dockPropsPanel, 0);
+        }
+      });
+    }
   }
   function openBottomClipView(forceExpand) {
     if (forceExpand) {
@@ -227,24 +252,33 @@
   }
   function dockPropsPanel() {
     if (!propsPanel) return;
-    const devChain = findClipViewChain();
-    if (devChain) {
-      const show = !propsPanel.hidden && S.ui && S.ui.bottom === 'clip';
-      if (show) {
-        propsPanel.classList.add('cue-props-docked');
-        if (propsPanel.parentNode !== devChain) devChain.append(propsPanel);
-      } else {
-        propsPanel.classList.remove('cue-props-docked');
-        if (propsPanel.parentNode === devChain && typeof propsPanel.remove === 'function') propsPanel.remove();
+    const dev = findDevicesRoot();
+    if (dev) {
+      attachDevicesObserver(dev);
+      if (!propsHost) {
+        propsHost = h('div.cue-props-host');
+        propsHost.hidden = true;
       }
+      if (propsHost.parentNode !== dev) dev.append(propsHost);
+      if (propsPanel.parentNode !== propsHost) propsHost.append(propsPanel);
+      const show = !!(engine && !propsPanel.hidden && S.ui && S.ui.bottom === 'clip' && selectedCue());
+      propsPanel.classList.toggle('cue-props-docked', show);
+      propsHost.hidden = !show;
+      if (dev.classList) dev.classList.toggle('has-cue-props', show);
     } else {
       propsPanel.classList.remove('cue-props-docked');
       if (root && propsPanel.parentNode !== root) root.append(propsPanel);
     }
   }
   function scheduleDockProps() {
+    if (dockPending) return;
+    dockPending = true;
     dockPropsPanel();
-    if (typeof Promise === 'function') Promise.resolve().then(dockPropsPanel);
+    if (typeof Promise === 'function') {
+      Promise.resolve().then(() => { dockPending = false; dockPropsPanel(); });
+    } else {
+      dockPending = false;
+    }
   }
   function selectSlotCell(el, tid, row, clipId, opts) {
     const o = opts || {};
@@ -1443,16 +1477,24 @@
       const sc = HX.getUiScaleValue ? HX.getUiScaleValue() : 1;
       const djHost = inDjHost();
       const sesH = (root && root.clientHeight) || 0;
+      const sesW = (root && root.clientWidth) || (typeof window !== 'undefined' && Number(window.innerWidth)) || 0;
+      const isPhone = sesW > 0 && sesW <= 600;
       if (djHost) {
         const minH = 48;
         const maxH = sesH > 0 ? Math.max(56, Math.min(260, Math.floor(sesH - 110))) : 140;
         return [minH, Math.max(minH, maxH)];
       }
-      const minH = Math.round(96 * Math.min(1.2, Math.max(0.95, sc)));
+      if (isPhone) {
+        const minH = 44;
+        const maxH = sesH > 0 ? Math.max(48, Math.min(96, Math.floor(sesH * 0.26))) : 56;
+        return [minH, Math.max(minH, maxH)];
+      }
+      const compactH = sesH > 0 && sesH <= 420;
+      const minH = compactH ? 68 : Math.round(96 * Math.min(1.2, Math.max(0.95, sc)));
       const barH = (sgBar && sgBar.offsetHeight) || 34;
       const stripH = (strip && !strip.hidden && strip.offsetHeight) || 0;
-      const minScenesH = 120;
-      const maxH = sesH > 0 ? Math.max(minH + 24, Math.floor(sesH - barH - stripH - minScenesH)) : 420;
+      const minScenesH = compactH ? 112 : 120;
+      const maxH = sesH > 0 ? Math.max(minH + 16, Math.floor(sesH - barH - stripH - minScenesH)) : 420;
       return [minH, Math.max(minH, maxH)];
     };
     const applyMixHeight = (rawH, save) => {
@@ -1510,11 +1552,18 @@
       const tracks = engine ? C().columns() : S.session.tracks;
       const n = Math.max(1, (tracks && tracks.length) || 1);
       const avail = (scrollBox && scrollBox.clientWidth) || (root && root.clientWidth) || 0;
-      if (avail <= SCN + MIN_SES_COL_W) return MIN_SES_COL_W;
-      return Math.max(MIN_SES_COL_W, Math.min(220, Math.floor((avail - SCN) / n)));
+      const scnW = sceneColWidth();
+      if (root && root.style && root.style.setProperty) root.style.setProperty('--sg-scn-w', scnW + 'px');
+      if (avail <= scnW + MIN_SES_COL_W) return MIN_SES_COL_W;
+      return Math.max(MIN_SES_COL_W, Math.min(220, Math.floor((avail - scnW) / n)));
     };
     const syncFitSlider = () => {
-      if (fixedColW) return;
+      if (root && root.style && root.style.setProperty) root.style.setProperty('--sg-scn-w', sceneColWidth() + 'px');
+      if (fixedColW) {
+        const tracks = engine ? C().columns() : S.session.tracks;
+        if (grid && tracks) grid.style.gridTemplateColumns = colTemplate(tracks.length);
+        return;
+      }
       const fw = fitTrackWidth();
       colMinW = fw;
       if (root.style && root.style.setProperty) root.style.setProperty('--sg-col-w', fw + 'px');
@@ -1529,7 +1578,10 @@
         ? Math.max(MIN_SES_COL_W, Math.min(320, Math.round(w) || COL))
         : fitTrackWidth();
       root.classList.toggle('fixed-w', fixedColW);
-      if (root.style && root.style.setProperty) root.style.setProperty('--sg-col-w', colMinW + 'px');
+      if (root.style && root.style.setProperty) {
+        root.style.setProperty('--sg-col-w', colMinW + 'px');
+        root.style.setProperty('--sg-scn-w', sceneColWidth() + 'px');
+      }
       const tracks = engine ? C().columns() : S.session.tracks;
       if (grid && tracks) grid.style.gridTemplateColumns = colTemplate(tracks.length);
       sesWidthSlider.value = String(colMinW);
@@ -1543,17 +1595,19 @@
       const availH = scrollBox.clientHeight;
       if (availH < 40) return;
       const djHost = inDjHost();
+      const sesW = (root && root.clientWidth) || (typeof window !== 'undefined' && Number(window.innerWidth)) || 0;
+      const isPhone = sesW > 0 && sesW <= 600;
       const sc = HX.getUiScaleValue ? HX.getUiScaleValue() : 1;
       const hdrEl = grid.querySelector && grid.querySelector('.col-h');
       const stpEl = grid.querySelector && grid.querySelector('.stoprow');
-      const hdrH = (hdrEl && hdrEl.offsetHeight) || (djHost ? 20 : 24);
-      const stpH = (stpEl && stpEl.offsetHeight) || (djHost ? 18 : 22);
+      const hdrH = (hdrEl && hdrEl.offsetHeight) || (djHost ? 20 : isPhone ? 22 : 24);
+      const stpH = (stpEl && stpEl.offsetHeight) || (djHost ? 18 : isPhone ? 20 : 22);
       const domScenes = grid.querySelectorAll ? grid.querySelectorAll('.scene').length : 0;
       const fallbackScenes = engine ? Math.max(djHost ? 4 : 1, (C() && C().rows) || 1) : Math.max(djHost ? 4 : 1, (S.scenes && S.scenes.length) || 1);
       const sceneCount = Math.max(djHost ? 4 : 1, domScenes || fallbackScenes);
       const gaps = sceneCount + 1;
-      const minRowH = djHost ? 20 : Math.round(24 * Math.min(1.35, Math.max(0.95, sc)));
-      const maxRowH = djHost ? 68 : 140;
+      const minRowH = djHost ? 20 : isPhone ? 22 : Math.round(24 * Math.min(1.35, Math.max(0.95, sc)));
+      const maxRowH = djHost ? 68 : isPhone ? 44 : 140;
       const rawRowH = Math.floor((availH - hdrH - stpH - gaps - 1) / sceneCount);
       const rowH = HX.clamp(rawRowH, minRowH, maxRowH);
       if (grid.style && grid.style.setProperty) {
@@ -1570,6 +1624,7 @@
       else syncFitSlider();
       fitSceneRows();
       syncMixScrollbar();
+      if (sgBar && sgBar._hxOverflow && typeof sgBar._hxOverflow.reflow === 'function') sgBar._hxOverflow.reflow();
     };
     const sesWidthSlider = h('input.hx-width-slider#sesWidthSlider', {
       type: 'range', min: String(MIN_SES_COL_W), max: '320', step: '2', value: String(colMinW),
@@ -2648,8 +2703,12 @@
     root._fitSceneRows = fitSceneRows;
     root._reclampMixHeight = reclampMixHeight;
     root._syncMixScrollbar = syncMixScrollbar;
-    if (findClipViewChain()) root.append(sgBar, scrollBox, strip, mixResizer, mix, djDock, bottomTabsBar);
-    else root.append(sgBar, scrollBox, propsPanel, strip, mixResizer, mix, djDock, bottomTabsBar);
+    if (findDevicesRoot()) {
+      root.append(sgBar, scrollBox, strip, mixResizer, mix, djDock, bottomTabsBar);
+      dockPropsPanel();
+    } else {
+      root.append(sgBar, scrollBox, propsPanel, strip, mixResizer, mix, djDock, bottomTabsBar);
+    }
     if (HX.bindToolbarOverflow) HX.bindToolbarOverflow(sgBar, { keepFirst: 1, label: 'More' });
     render();
     if (HX.syncMuteSoloButtons) HX.syncMuteSoloButtons();
@@ -2687,7 +2746,20 @@
       'aria-label': (grp.folded ? 'Unfold ' : 'Fold ') + grp.name,
       onclick: (e) => { e.stopPropagation(); HX.groups.toggleFold(grp); },
     }, grp.folded ? '▸' : '▾') : null;
-    const el = h(cls, { 'data-tid': t.id, onclick: (e) => HX.selectClick(e, t.id), 'data-info': infoText }, foldBtn, h('i', { style: { background: t.color } }), h('span.col-h-name', null, t.name), h('i.col-h-play', { 'aria-hidden': 'true' }));
+    const el = h(cls, {
+      'data-tid': t.id,
+      role: 'columnheader',
+      tabindex: '0',
+      'aria-label': t.name + ' track column',
+      onclick: (e) => HX.selectClick(e, t.id),
+      onkeydown: (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault(); e.stopPropagation();
+          HX.selectClick(e, t.id);
+        }
+      },
+      'data-info': infoText,
+    }, foldBtn, h('i', { style: { background: t.color } }), h('span.col-h-name', null, t.name), h('i.col-h-play', { 'aria-hidden': 'true' }));
     colHeadEls[t.id] = el;
     return el;
   }
@@ -2800,6 +2872,7 @@
     if (engine) return renderEngine();
     const allTracks = S.session.tracks;
     const tracks = allTracks.filter((t) => !(HX.groups && HX.groups.hidden && HX.groups.hidden(t)));
+    if (root && root.style && root.style.setProperty) root.style.setProperty('--sg-scn-w', sceneColWidth() + 'px');
     grid.style.gridTemplateColumns = colTemplate(tracks.length);
     grid.innerHTML = ''; slotEls = {}; slotMeta = {}; colHeadEls = {}; statusRefs = {}; sceneEls = {}; navEls = {};
     const frag = makeBatch(grid);
@@ -2938,6 +3011,7 @@
   const C = () => HX.cues;
   function renderEngine() {
     const tracks = C().columns(), rows = engineRowsCount();
+    if (root && root.style && root.style.setProperty) root.style.setProperty('--sg-scn-w', sceneColWidth() + 'px');
     grid.style.gridTemplateColumns = colTemplate(tracks.length);
     grid.innerHTML = ''; slotEls = {}; slotMeta = {}; colHeadEls = {}; statusRefs = {}; sceneEls = {}; navEls = {};
     const frag = makeBatch(grid);
@@ -3374,8 +3448,10 @@
     if (!info) {
       if (ref._active) {
         ref._active = false;
+        ref._aria = '';
         ref.cell.classList.remove('playing', 'group-playing');
         if (ref.info && ref.info.dataset) ref.info.dataset.mode = '';
+        if (ref.sr) ref.sr.textContent = '';
       }
       return;
     }
@@ -3389,6 +3465,7 @@
     }
     const hasFrac = info.fraction != null && Number.isFinite(Number(info.fraction));
     const frac = hasFrac ? Math.max(0, Math.min(1, Number(info.fraction))) : 0;
+    let srTxt = 'Playing';
     if (mode === 'loop' || mode === 'group') {
       const deg = (frac * 360).toFixed(1) + 'deg';
       if (ref._deg !== deg && ref.pie && ref.pie.style && ref.pie.style.setProperty) {
@@ -3400,12 +3477,18 @@
         if (ref._cnt !== cntTxt && ref.cnt) { ref._cnt = cntTxt; ref.cnt.textContent = cntTxt; }
         const lenTxt = info.lengthBeats != null ? String(Math.round(info.lengthBeats)) : '\u2014';
         if (ref._len !== lenTxt && ref.len) { ref._len = lenTxt; ref.len.textContent = lenTxt; }
+        srTxt = 'Playing loop ' + cntTxt + (info.lengthBeats != null ? (', ' + lenTxt + ' beats') : '');
       }
     } else {
       const pct = hasFrac ? (frac * 100).toFixed(1) + '%' : '0%';
       if (ref._bw !== pct && ref.barFill && ref.barFill.style) { ref._bw = pct; ref.barFill.style.width = pct; }
       const remTxt = info.remainingSec != null ? fmtRemTime(info.remainingSec) : '\u2014';
       if (ref._rem !== remTxt && ref.rem) { ref._rem = remTxt; ref.rem.textContent = remTxt; }
+      srTxt = 'Playing' + (info.remainingSec != null ? (', ' + remTxt + ' remaining') : '');
+    }
+    if (ref._aria !== srTxt && ref.sr) {
+      ref._aria = srTxt;
+      ref.sr.textContent = srTxt;
     }
   }
 
@@ -3414,28 +3497,30 @@
     const out = target || grid;
     tracks.forEach((t, ti) => {
       const isGrp = !!(t.isGroup || (HX.groups && HX.groups.ofBus && HX.groups.ofBus(t)));
-      const stopSq = h('b.stop-sq');
-      const cntEl = h('span.tstat-cnt');
-      const pieEl = h('i.tstat-pie');
-      const lenEl = h('span.tstat-len');
+      const stopSq = h('b.stop-sq', { 'aria-hidden': 'true' });
+      const cntEl = h('span.tstat-cnt', { 'aria-hidden': 'true' });
+      const pieEl = h('i.tstat-pie', { 'aria-hidden': 'true' });
+      const lenEl = h('span.tstat-len', { 'aria-hidden': 'true' });
       const barFill = h('i.tstat-bar-fill');
-      const barEl = h('span.tstat-bar', null, barFill);
-      const remEl = h('span.tstat-rem');
-      const infoEl = h('span.tstat-info', { 'aria-hidden': 'true' }, cntEl, pieEl, lenEl, barEl, remEl);
+      const barEl = h('span.tstat-bar', { 'aria-hidden': 'true' }, barFill);
+      const remEl = h('span.tstat-rem', { 'aria-hidden': 'true' });
+      const srId = 'tstat-sr-' + String(t.id).replace(/[^a-zA-Z0-9_-]/g, '_');
+      const srEl = h('span.sr-only', { id: srId });
+      const infoEl = h('span.tstat-info', null, cntEl, pieEl, lenEl, barEl, remEl, srEl);
       const stopFn = () => {
         const grp = HX.groups && HX.groups.ofBus && HX.groups.ofBus(t);
         if (grp && Array.isArray(grp.members) && grp.members.length) grp.members.forEach((m) => HX.stopTrackClip(m.trackId));
         else HX.stopTrackClip(t.id);
       };
-      const el = h('div.stoprow.tstat', { onclick: stopFn, 'data-info': 'Track status & stop ' + t.name + ' clip' + (when || '') }, stopSq, infoEl);
+      const el = h('div.stoprow.tstat', { 'aria-describedby': srId, onclick: stopFn, 'data-info': 'Track status & stop ' + t.name + ' clip' + (when || '') }, stopSq, infoEl);
       el._launch = stopFn;
       cell(el, null, row, ti, 'Stop the clip of ' + t.name, 'stop:' + t.id);
-      statusRefs[t.id] = { cell: el, stopSq, info: infoEl, cnt: cntEl, pie: pieEl, len: lenEl, bar: barEl, barFill, rem: remEl, isGroup: isGrp, _active: false, _mode: '' };
+      statusRefs[t.id] = { cell: el, stopSq, info: infoEl, cnt: cntEl, pie: pieEl, len: lenEl, bar: barEl, barFill, rem: remEl, sr: srEl, isGroup: isGrp, _active: false, _mode: '', _aria: '' };
       out.append(el);
     });
-    const allSq = h('b.stop-sq');
-    const allBadge = h('span.tstat-all-cnt');
-    const all = h('div.stoprow.tstat.stoprow-all', { onclick: stopAll, 'data-info': 'Stop all clips' + (when || '') }, allSq, allBadge);
+    const allSq = h('b.stop-sq', { 'aria-hidden': 'true' });
+    const allBadge = h('span.tstat-all-cnt', { id: 'tstat-all-sr' });
+    const all = h('div.stoprow.tstat.stoprow-all', { 'aria-describedby': 'tstat-all-sr', onclick: stopAll, 'data-info': 'Stop all clips' + (when || '') }, allSq, allBadge);
     all._launch = stopAll;
     cell(all, null, row, tracks.length, 'Stop all clips', 'stop:all');
     statusRefs.__all = { cell: all, stopSq: allSq, badge: allBadge, _cnt: -1 };
@@ -3447,7 +3532,7 @@
     el.classList.add('cell-k');
     navEls[el.dataset.key] = el;
     el.dataset.label = label;
-    el.setAttribute('role', 'button');
+    el.setAttribute('role', el.classList.contains('clip') ? 'gridcell' : 'button');
     el.setAttribute('aria-label', label);
     el.tabIndex = -1;
     (cells[row] || (cells[row] = []))[col] = el;
@@ -3702,7 +3787,6 @@
     };
     HX.bindDrag(r.vol, () => ({ trackId: m.id, param: 'fader' }), { toPos: HX.dbToPos, fromPos: (p) => Math.round(HX.posToDb(p) * 10) / 10, sens: 0.004, reset: 0, label: (o, v) => 'Master volume ' + HX.fmtDb(v) + ' dB' });
     mfrag.append(h('div.cell.master-cell', {
-      style: { width: SCN + 'px', flexBasis: SCN + 'px' },
       'data-info': 'Master output · double-click to open Master device chain',
       onclick: () => { if (S.session && S.session.master && HX.select) HX.select(S.session.master.id); },
       ondblclick: (e) => {
@@ -3984,10 +4068,11 @@
       }
     }
     if (statusRefs.__all) {
-      statusRefs.__all.cell.classList.toggle('has-playing', totalPlaying > 0);
-      if (statusRefs.__all._cnt !== totalPlaying) {
-        statusRefs.__all._cnt = totalPlaying;
-        statusRefs.__all.badge.textContent = totalPlaying > 0 ? totalPlaying + ' playing' : '';
+      const totalCnt = totalPlaying;
+      statusRefs.__all.cell.classList.toggle('has-playing', totalCnt > 0);
+      if (statusRefs.__all._cnt !== totalCnt) {
+        statusRefs.__all._cnt = totalCnt;
+        statusRefs.__all.badge.textContent = totalCnt > 0 ? totalCnt + ' playing' : '';
       }
     }
     for (const tid in colHeadEls) {
@@ -4039,6 +4124,8 @@
   HX.on('launch', () => grid && syncLaunch());
   HX.on('select', () => { if (!grid) return; syncLaunch(); if (engine) { renderStrip(); renderProps(); } });
   HX.on('bottom', () => { if (grid && engine) { renderProps(); scheduleDockProps(); } });
+  HX.on('theme', () => { if (grid && engine) { renderProps(); scheduleDockProps(); } });
+  HX.on('devices', () => { if (grid && engine) scheduleDockProps(); });
   HX.on('param', (op) => {
     const t = HX.track(op.trackId);
     if (!t) return;
