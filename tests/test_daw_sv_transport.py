@@ -93,7 +93,11 @@ const HX = {
   info: () => {},
   exportBusy: () => false,
   exportRefused: () => false,
-  liveEngine: { kick: () => {}, rec: async (on) => { calls.push(['transport_set_record_enable', { enabled: on }]); } },
+  liveEngine: {
+    kick: () => {},
+    rec: async (on) => { calls.push(['transport_set_record_enable', { enabled: on }]); },
+    loop: async (on, rangeOnly) => { calls.push(['live_loop', { on: !!on, rangeOnly: !!rangeOnly }]); return {}; },
+  },
   mcp: {
     connected: true,
     tools: ['cue_list', 'cue_launch', 'scene_launch', 'cue_stop', 'cue_set_clip', 'cue_capture_to_arrangement', 'region_resize_samples', 'region_resize_bbt', 'track_get_regions', 'session_undo', 'session_redo', 'transport_play', 'transport_stop', 'transport_locate_sample'],
@@ -334,11 +338,11 @@ class TestSessionTransport(unittest.TestCase):
     def test_launch_clip_and_scene_from_stopped_starts_transport_without_loop_or_insert_jump(self):
         script = (HARNESS % json.dumps(str(ROOT))) + r"""
 (async () => {
-  /* Loop is ON at 8..16 AND insertBeat is 4 (in arrange host), playhead at 24, stopped:
-     launching a Session clip MUST start from 24 (neither loop.start nor insertBeat) */
+  /* insertBeat is 4 (in arrange host), loop OFF, playhead at 24, stopped:
+     launching a Session clip MUST start from 24 (never jump to insertBeat) */
   HX.S.ui.view = 'arrange';
   HX.S.ui.insertBeat = 4;
-  HX.S.session.loop = { on: true, start: 8, end: 16 };
+  HX.S.session.loop = { on: false, start: 8, end: 16 };
   HX.T.playing = false; HX.T.stopBeat = 24; HX.cues.rolling = false;
   HX.cues.tracks = {
     t1: { playingSlot: -1, slots: { 0: { slot: 0, state: 'stopped', name: 'Drums 1' } } },
@@ -1129,6 +1133,121 @@ loadJs('js/tempogrid.js');
         self.assertEqual(r["compDuringWait"], 0)
         self.assertEqual(r["captures"], [{"track_id": "t2", "slot": 0, "at_sample": 96000}])
         self.assertEqual(r["resizes"], [{"regionId": "r1", "startSample": 96000, "endSample": 144000}])
+
+
+    def test_loop_range_wrap_preserves_continuous_take_and_from_session_engages_engine_loop(self):
+        script = (HARNESS % json.dumps(str(ROOT))) + r"""
+(async () => {
+  let nextReg = 1;
+  HX.refreshRegions = async () => {};
+  ctx._onMcp = (name, args) => {
+    if (name === 'cue_capture_to_arrangement') {
+      return { trackId: args.track_id, slot: args.slot, regionId: 'r' + (nextReg++), startSample: args.at_sample, lengthSamples: 384000 };
+    }
+    return { resized: true };
+  };
+  /* (1) Launching from stopped with Loop ON MUST engage engine loop (liveEngine.loop(true)) just like plain Play */
+  HX.S.session.loop = { on: true, start: 40, end: 48 }; /* 960000 .. 1152000 at 120 BPM / 48 kHz */
+  HX.T.playing = false; HX.T.stopBeat = 40; HX.cues.rolling = false;
+  HX.cues.apply({
+    sample: 960000, sampleRate: 48000, rolling: false, scenes: 8,
+    tracks: [
+      { trackId: 't1', name: 'Drums', dataType: 'midi', playingSlot: -1, slots: [
+        { slot: 0, name: 'Drums 1', state: 'stopped', quantize: 'bar', lengthSeconds: 8.0, beats: 16, followAction: 'again' },
+      ] },
+      { trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: -1, slots: [
+        { slot: 0, name: 'Gtr 1', state: 'stopped', quantize: 'bar', lengthSeconds: 8.0, beats: 16, followAction: 'again' },
+      ] },
+    ],
+  });
+  calls.length = 0;
+  await HX.launch('t2', 0);
+  const fromSessionLoopCalls = calls.slice();
+
+  /* (2) Loop wrap during Session->Arrangement capture (poll observes wrap):
+     Loop [40..48] (960000..1152000). Launch t1:0 & t2:0 at bar 12 (beat 44 = 1056000),
+     roll to beat 47.5 (1140000), wrap to beat 40.5 (972000), stop at beat 42 (1008000).
+     MUST close pass 1 at loop.end (1152000) AND open continuous pass 2 at loop.start (960000..1008000)! */
+  calls.length = 0;
+  HX.T.playing = false; HX.T.stopBeat = 44; HX.cues.rolling = false;
+  HX.T.rec = false;
+  HX.toggleRec();
+  nowMs = 1000;
+  await HX.launchScene(0);
+  nowMs = 2750; /* beat 47.5 = 1140000 */
+  HX.cues.apply({
+    sample: 1140000, sampleRate: 48000, rolling: true, scenes: 8,
+    tracks: [
+      { trackId: 't1', name: 'Drums', dataType: 'midi', playingSlot: 0, slots: [
+        { slot: 0, name: 'Drums 1', state: 'running', quantize: 'bar', lengthSeconds: 8.0, beats: 16, positionFraction: 0.22, followAction: 'again' },
+      ] },
+      { trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: 0, slots: [
+        { slot: 0, name: 'Gtr 1', state: 'running', quantize: 'bar', lengthSeconds: 8.0, beats: 16, positionFraction: 0.22, followAction: 'again' },
+      ] },
+    ],
+  }, HX.cues._seq());
+  /* Transport wraps past beat 48 -> beat 40.5 (972000) */
+  nowMs = 3250;
+  HX.T.anchorBeat = 40.5; HX.T.anchorT = 3250;
+  HX.cues.apply({
+    sample: 972000, sampleRate: 48000, rolling: true, scenes: 8,
+    tracks: [
+      { trackId: 't1', name: 'Drums', dataType: 'midi', playingSlot: 0, slots: [
+        { slot: 0, name: 'Drums 1', state: 'running', quantize: 'bar', lengthSeconds: 8.0, beats: 16, positionFraction: 0.28, followAction: 'again' },
+      ] },
+      { trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: 0, slots: [
+        { slot: 0, name: 'Gtr 1', state: 'running', quantize: 'bar', lengthSeconds: 8.0, beats: 16, positionFraction: 0.28, followAction: 'again' },
+      ] },
+    ],
+  }, HX.cues._seq());
+  nowMs = 4000; /* beat 42 = 1008000 */
+  HX.mcp.stop = async () => { calls.push(['transport_stop', {}]); return { sample: 1008000, rolling: false }; };
+  await HX.stop();
+  const wrapCaps = calls.filter((c) => c[0] === 'cue_capture_to_arrangement').map((c) => c[1]);
+  const wrapResizes = calls.filter((c) => c[0] === 'region_resize_samples').map((c) => c[1]);
+
+  /* (3) Stop IMMEDIATELY after wrap BEFORE cue_list polls the wrapped sample (stop sample 984000 < launchSample 1056000):
+     MUST STILL preserve pass 1 [1056000..1152000] AND pass 2 [960000..984000], NEVER drop the take! */
+  calls.length = 0;
+  HX.T.playing = false; HX.T.stopBeat = 44; HX.cues.rolling = false;
+  nowMs = 5000;
+  await HX.launch('t2', 0);
+  nowMs = 6750; /* beat 47.5 */
+  HX.cues.apply({
+    sample: 1140000, sampleRate: 48000, rolling: true, scenes: 8,
+    tracks: [
+      { trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: 0, slots: [
+        { slot: 0, name: 'Gtr 1', state: 'running', quantize: 'bar', lengthSeconds: 8.0, beats: 16, positionFraction: 0.22, followAction: 'again' },
+      ] },
+    ],
+  }, HX.cues._seq());
+  /* Transport wraps to beat 41 (984000) and user stops before next cue_list poll */
+  nowMs = 7500;
+  HX.T.anchorBeat = 41; HX.T.anchorT = 7500;
+  HX.mcp.stop = async () => { calls.push(['transport_stop', {}]); return { sample: 984000, rolling: false }; };
+  await HX.stop();
+  const fastWrapCaps = calls.filter((c) => c[0] === 'cue_capture_to_arrangement').map((c) => c[1]);
+  const fastWrapResizes = calls.filter((c) => c[0] === 'region_resize_samples').map((c) => c[1]);
+
+  console.log(JSON.stringify({ fromSessionLoopCalls, wrapCaps, wrapResizes, fastWrapCaps, fastWrapResizes }));
+})();
+"""
+        r = _run_node(script)
+        self.assertIn(["live_loop", {"on": True, "rangeOnly": False}], r["fromSessionLoopCalls"])
+        # Wrap with poll: both t1 (MIDI) & t2 (Audio) have pass 1 [1056000..1152000] + pass 2 [960000..1008000]
+        self.assertEqual(len(r["wrapCaps"]), 4)
+        t2_caps = [c for c in r["wrapCaps"] if c["track_id"] == "t2"]
+        t1_caps = [c for c in r["wrapCaps"] if c["track_id"] == "t1"]
+        self.assertEqual([c["at_sample"] for c in t2_caps], [1056000, 960000])
+        self.assertEqual([c["at_sample"] for c in t1_caps], [1056000, 960000])
+        self.assertIn({"regionId": "r1", "startSample": 1056000, "endSample": 1152000}, r["wrapResizes"])
+        self.assertIn({"regionId": "r3", "startSample": 960000, "endSample": 1008000}, r["wrapResizes"])
+        # Fast wrap before poll: pass 1 [1056000..1152000] + pass 2 [960000..984000] both kept
+        self.assertEqual([c["at_sample"] for c in r["fastWrapCaps"]], [1056000, 960000])
+        self.assertEqual(
+            [(x["startSample"], x["endSample"]) for x in r["fastWrapResizes"]],
+            [(1056000, 1152000), (960000, 984000)],
+        )
 
 
 if __name__ == "__main__":

@@ -43,6 +43,7 @@
     if (L.on && T.anchorBeat < L.end && b >= L.end) {
       b = L.start + ((b - L.start) % (L.end - L.start));
       T.anchorBeat = b; T.anchorT = performance.now();
+      if (HX.cues && typeof HX.cues.onLoopWrap === 'function') HX.cues.onLoopWrap(L.start, L.end);
     }
     if (b >= S.session.lengthBeats) {
       if (keepRollingPastEnd()) {
@@ -108,7 +109,7 @@
           const sample = Math.round(HX.beatsToSec(locateTarget) * S.session.sampleRate);
           try { await HX.mcp.locate(sample); } catch (_) {}
         }
-        if (!fromSession && lp && lp.on && HX.liveEngine && HX.liveEngine.loop) {
+        if (lp && lp.on && HX.liveEngine && HX.liveEngine.loop) {
           try { const r = await HX.liveEngine.loop(true); sent(r); return r; } catch (e) { refused(e); }
         } else {
           try { const r = await HX.mcp.play(); sent(r); return r; } catch (e) { refused(e); }

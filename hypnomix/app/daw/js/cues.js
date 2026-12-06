@@ -120,6 +120,7 @@
     completed: [],      // finalized segments waiting to flush (deduped by id)
     closedIds: new Set(),
     lastStopIds: [],    // ids closed by captureStopForArrRec so engine stop sample can refine endSample
+    lastPollSample: null, // previous poll sample while recording, for loop-wrap detection
     flushing: null,
     lastWritten: 0,
   });
@@ -265,6 +266,38 @@
       punchOut: HX.T && HX.T.punchOut ? viewBeatToSample(lp.end) : null,
     };
   }
+  function activeLoopBounds() {
+    const lp = S.session && S.session.loop;
+    if (!lp || !lp.on || !Number.isFinite(lp.start) || !Number.isFinite(lp.end) || lp.end <= lp.start) return null;
+    const start = viewBeatToSample(lp.start);
+    const end = viewBeatToSample(lp.end);
+    return end > start ? { start, end } : null;
+  }
+  function handleLoopWrap(lpStart, lpEnd) {
+    const openTids = Object.keys(rec.active);
+    if (!openTids.length) return;
+    for (const tid of openTids) {
+      const seg = rec.active[tid];
+      if (!seg || seg.closed) continue;
+      const slot = seg.slot;
+      const slotObj = C.slot(tid, slot) || {
+        lengthSamples: seg.clipLenSamples,
+        loop: seg.looping,
+        name: seg.name,
+      };
+      const done = closeActiveRecord(tid, lpEnd, { pinnedEnd: true });
+      if (done) done.pinnedEnd = true;
+      openActiveRecord(tid, slot, lpStart, slotObj);
+    }
+  }
+  C.onLoopWrap = function (startBeat, endBeat) {
+    if (C.hasEngineArrRec()) return;
+    if (!(HX.T && HX.T.rec && HX.T.playing)) return;
+    if (!Object.keys(rec.active).length) return;
+    const lpStart = viewBeatToSample(startBeat);
+    const lpEnd = viewBeatToSample(endBeat);
+    if (lpEnd > lpStart) handleLoopWrap(lpStart, lpEnd);
+  };
   function openActiveRecord(trackId, slot, launchSample, slotObj, idOverride) {
     const tid = String(trackId);
     const start = Math.max(0, Math.round(launchSample));
@@ -286,7 +319,28 @@
     };
     return rec.active[tid];
   }
-  function closeActiveRecord(trackId, endSample) {
+  function pushCompletedSegment(seg, tid, launchSample, rawStart, rawEnd, punch, pinnedEnd) {
+    const winStart = punch.punchIn != null ? Math.max(rawStart, punch.punchIn) : rawStart;
+    const winEnd = punch.punchOut != null ? Math.min(rawEnd, punch.punchOut) : rawEnd;
+    const minSamples = Math.round(recSr() * 0.02);
+    if (winEnd - winStart < minSamples) return null;
+    const done = {
+      id: seg.id,
+      trackId: tid,
+      slot: seg.slot,
+      launchSample, // un-clamped phase origin (Punch In trims head to startSample without shifting phase)
+      startSample: winStart,
+      endSample: winEnd,
+      punchOutSample: punch.punchOut,
+      clipLenSamples: seg.clipLenSamples,
+      looping: seg.looping,
+      name: seg.name,
+      pinnedEnd: !!pinnedEnd,
+    };
+    rec.completed.push(done);
+    return done;
+  }
+  function closeActiveRecord(trackId, endSample, opts) {
     const tid = String(trackId);
     const seg = rec.active[tid];
     if (!seg || seg.closed || rec.closedIds.has(seg.id)) {
@@ -298,35 +352,29 @@
     delete rec.active[tid];
     delete rec.stoppingAt[tid];
 
-    const rawEnd = Math.max(seg.launchSample, Math.round(endSample));
+    const endRounded = Math.max(0, Math.round(endSample));
     const punch = currentPunchBounds();
     const baseStart = seg.recStartSample != null ? Math.max(seg.launchSample, seg.recStartSample) : seg.launchSample;
-    const winStart = punch.punchIn != null ? Math.max(baseStart, punch.punchIn) : baseStart;
-    const winEnd = punch.punchOut != null ? Math.min(rawEnd, punch.punchOut) : rawEnd;
-    const minSamples = Math.round(recSr() * 0.02);
-    if (winEnd - winStart < minSamples) return null;
-    const done = {
-      id: seg.id,
-      trackId: tid,
-      slot: seg.slot,
-      launchSample: seg.launchSample, // un-clamped phase origin (Punch In trims head to startSample without shifting phase)
-      startSample: winStart,
-      endSample: winEnd,
-      punchOutSample: punch.punchOut,
-      clipLenSamples: seg.clipLenSamples,
-      looping: seg.looping,
-      name: seg.name,
-    };
-    rec.completed.push(done);
-    return done;
+    const lp = activeLoopBounds();
+    /* If transport wrapped across the loop boundary right before Stop (before a poll observed the wrap),
+       never drop the take: close pass 1 at loop.end and also emit pass 2 from loop.start to endRounded. */
+    if (lp && endRounded < seg.launchSample) {
+      const pass1 = pushCompletedSegment(seg, tid, seg.launchSample, baseStart, lp.end, punch, true);
+      const pass2Seg = Object.assign({}, seg, { id: nextLaunchId++ });
+      const pass2 = pushCompletedSegment(pass2Seg, tid, lp.start, lp.start, endRounded, punch, false);
+      return pass2 || pass1;
+    }
+    const rawEnd = Math.max(seg.launchSample, endRounded);
+    return pushCompletedSegment(seg, tid, seg.launchSample, baseStart, rawEnd, punch, !!(opts && opts.pinnedEnd));
   }
   function closeAllActiveRecords(endSample) {
     stopSeq = ++cmdSeq;
+    rec.lastPollSample = null;
     const end = Math.max(0, Math.round(endSample));
     const closed = [];
     Object.keys(rec.active).forEach((tid) => {
       const done = closeActiveRecord(tid, end);
-      if (done) closed.push(done.id);
+      if (done && !done.pinnedEnd) closed.push(done.id);
     });
     /* Pending quantized launches that never started playing are discarded (zero phantom clips). */
     rec.queued = {};
@@ -379,6 +427,11 @@
       return;
     }
     const tolSamples = Math.round(rSr * 0.04);
+    const lp = activeLoopBounds();
+    if (lp && rec.lastPollSample != null && nowSample < rec.lastPollSample - Math.round(rSr * 0.1)) {
+      handleLoopWrap(lp.start, lp.end);
+    }
+    rec.lastPollSample = nowSample;
     for (const tid of Object.keys(tracks)) {
       const tr = tracks[tid];
       const pSlot = tr.playingSlot;
@@ -501,10 +554,21 @@
     if (typeof engSample !== 'number' || !isFinite(engSample) || !rec.lastStopIds.length) return;
     const ids = new Set(rec.lastStopIds);
     const minSamples = Math.round(recSr() * 0.02);
+    const lp = activeLoopBounds();
+    const engRounded = Math.max(0, Math.round(engSample));
     for (let i = rec.completed.length - 1; i >= 0; i--) {
       const seg = rec.completed[i];
-      if (!ids.has(seg.id)) continue;
-      let winEnd = Math.max(seg.startSample, Math.round(engSample));
+      if (!ids.has(seg.id) || seg.pinnedEnd) continue;
+      if (lp && engRounded < seg.startSample) {
+        /* Engine wrapped past loop.end right before stop: preserve pass 1 up to loop.end and emit pass 2 from loop.start */
+        seg.endSample = seg.punchOutSample != null ? Math.min(lp.end, seg.punchOutSample) : lp.end;
+        seg.pinnedEnd = true;
+        const punch = currentPunchBounds();
+        const pass2Seg = Object.assign({}, seg, { id: nextLaunchId++ });
+        pushCompletedSegment(pass2Seg, seg.trackId, lp.start, lp.start, engRounded, punch, false);
+        continue;
+      }
+      let winEnd = Math.max(seg.startSample, engRounded);
       if (seg.punchOutSample != null) winEnd = Math.min(winEnd, seg.punchOutSample);
       if (winEnd - seg.startSample < minSamples) rec.completed.splice(i, 1);
       else seg.endSample = winEnd;
