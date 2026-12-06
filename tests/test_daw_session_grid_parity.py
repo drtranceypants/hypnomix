@@ -2037,5 +2037,80 @@ class TestRound4MergedReviewFixes(unittest.TestCase):
         self.assertFalse(out["afterStop"], "cues tick must clear .recording once recording stops")
 
 
+    def test_m13_slot_key_ignores_keys_during_key_map_and_midi_map_modes(self):
+        """M-13 (clips.js): slotKey must ignore Enter, Space, 0, Arrows, Delete while Key Map or MIDI Map mode is active."""
+        out = run_node(self, BASE_DOM + r"""
+(async () => {
+  let keyMapOn = false, midiMapOn = false;
+  HX.keyMap = { isMode: () => keyMapOn };
+  HX.midiMap = { isMapMode: () => midiMapOn };
+  const launched = [];
+  HX.launch = (tid, n) => launched.push(tid + ':' + n);
+  HX.S.ui.view = 'session';
+  HX.S.session = {
+    name: 'MapMode', tempo: 120, sampleRate: 48000, returns: [],
+    master: { id: 'm', name: 'Master', color: '#888', faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    tracks: [
+      { id: 't1', name: 'Drums', color: '#f59e0b', kind: 'audio', clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    ],
+  };
+  const cueTracks = {
+    t1: { trackId: 't1', playingSlot: -1, slots: { 0: { slot: 0, name: 'Loop A', state: 'stopped', empty: false } } },
+  };
+  HX.cues = {
+    available: () => true,
+    rows: 2,
+    columns: () => HX.S.session.tracks,
+    tracks: cueTracks,
+    slot: (tid, n) => (cueTracks[tid] && cueTracks[tid].slots && cueTracks[tid].slots[n]) || null,
+    kick: () => {},
+  };
+  HX.mountSession();
+  const slot0 = viewSession.querySelector('[data-key="t1:0"]');
+  slot0.focus();
+
+  /* Key Map mode ON: Enter, 0, ArrowDown must not launch, deactivate, or preventDefault */
+  keyMapOn = true;
+  const kmEnter = slot0.dispatch('keydown', { key: 'Enter' });
+  const kmZero = slot0.dispatch('keydown', { key: '0' });
+  const kmDown = slot0.dispatch('keydown', { key: 'ArrowDown' });
+  const afterKeyMap = {
+    launched: launched.slice(),
+    deact: slot0.classList.contains('deactivated'),
+    enterPrevented: !!kmEnter.defaultPrevented,
+    zeroPrevented: !!kmZero.defaultPrevented,
+    downPrevented: !!kmDown.defaultPrevented,
+  };
+
+  /* MIDI Map mode ON: Enter must also be ignored */
+  keyMapOn = false; midiMapOn = true;
+  const mmEnter = slot0.dispatch('keydown', { key: 'Enter' });
+  const afterMidiMap = {
+    launched: launched.slice(),
+    enterPrevented: !!mmEnter.defaultPrevented,
+  };
+
+  /* Both map modes OFF: Enter launches normally */
+  midiMapOn = false;
+  const normalEnter = slot0.dispatch('keydown', { key: 'Enter' });
+  const afterNormal = {
+    launched: launched.slice(),
+    enterPrevented: !!normalEnter.defaultPrevented,
+  };
+
+  console.log(JSON.stringify({ afterKeyMap, afterMidiMap, afterNormal }));
+})();
+""")
+        self.assertEqual(out["afterKeyMap"]["launched"], [], "Enter in Key Map mode must not launch clip")
+        self.assertFalse(out["afterKeyMap"]["deact"], "0 in Key Map mode must not deactivate clip")
+        self.assertFalse(out["afterKeyMap"]["enterPrevented"])
+        self.assertFalse(out["afterKeyMap"]["zeroPrevented"])
+        self.assertFalse(out["afterKeyMap"]["downPrevented"])
+        self.assertEqual(out["afterMidiMap"]["launched"], [], "Enter in MIDI Map mode must not launch clip")
+        self.assertFalse(out["afterMidiMap"]["enterPrevented"])
+        self.assertEqual(out["afterNormal"]["launched"], ["t1:0"])
+        self.assertTrue(out["afterNormal"]["enterPrevented"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -3916,7 +3916,12 @@
     for (let r = 0; r < cells.length; r++) { const c = (cells[r] || []).indexOf(el); if (c >= 0) return [r, c]; }
     return null;
   }
+  function inMapMode() {
+    return !!((HX.keyMap && typeof HX.keyMap.isMode === 'function' && HX.keyMap.isMode())
+      || (HX.midiMap && typeof HX.midiMap.isMapMode === 'function' && HX.midiMap.isMapMode()));
+  }
   function slotKey(e) {
+    if (inMapMode()) return;
     const el = e.target;
     if (!el.classList || !el.classList.contains('cell-k') || e.altKey || e.metaKey) return;
     const k = e.key;
@@ -4463,6 +4468,7 @@
       if (e.altKey || e.metaKey) return;
       if (HX.modalOpen && HX.modalOpen()) return;
       if (HX.noEngineScreen && HX.noEngineScreen()) return;
+      if (inMapMode()) return;
       const act = document.activeElement;
       if (act && grid.contains(act)) return; /* handled directly by grid's slotKey */
       const tag = act && act.tagName ? String(act.tagName).toUpperCase() : '';
