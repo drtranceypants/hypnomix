@@ -69,6 +69,9 @@ CARDS = [
                      fixed={"remember": False})]),
     dict(id="texture", title="Texture", about="clouds of tiny grains made from a recording", out="audio",
          modes=[dict(id="texture", cmd="granulate", src="audio", takes=2)]),
+    dict(id="sampler", title="Sampler", about="play a part on an instrument made from a short recording", out="audio",
+         modes=[dict(id="sampler", cmd="sampler", src="audio", takes=1, midi=True,
+                     hide=["bars", "to_song_end", "rate", "tuning_cents", "rr_ms", "resample_max", "loop_ms", "xfade_ms", "track"])]),
     dict(id="chop", title="Chop", about="re-cut a recording on its own hits", out="audio",
          modes=[dict(id="chop", cmd="chop", src="audio", takes=4)]),
     dict(id="stack", title="Stack", about="a choir that follows the chords, built from a vocal", out="audio",
@@ -315,7 +318,7 @@ def cards_json():
         for m in c["modes"]:
             ok, why = mode_state(m)
             modes.append(dict(id=m["id"], label=m.get("label") or c["title"], cmd=m["cmd"], src=m.get("src"), takes=m["takes"], special=m.get("special", ""),
-                              each=bool(m.get("each")), available=ok, why=why))
+                              each=bool(m.get("each")), part=bool(m.get("midi")), available=ok, why=why))
         out.append(dict(id=c["id"], title=c["title"], about=c["about"], out=c["out"], modes=modes,
                         available=any(m["available"] for m in modes),
                         why=next((m["why"] for m in modes if not m["available"]), "") if not any(m["available"] for m in modes) else ""))
@@ -1145,6 +1148,30 @@ def check_source(d, st, need, src):
     _fail("the source is the song, a kept part, a file or nothing")
 
 
+NO_PART = "Keep a Drums, Bass, Pad... part first, or choose a .mid file to play on the sound."
+
+
+def check_part(d, st, part):
+    """The .mid file a sampler plays, chosen by the page as a kept part of this song or a .mid file: never a raw path into the tool."""
+    if not isinstance(part, dict) or part.get("kind") not in ("part", "file"):
+        _fail(NO_PART)
+    if part["kind"] == "file":
+        p = Path(str(part.get("path") or "")).expanduser()
+        if not str(part.get("path") or "").strip():
+            _fail(NO_PART)
+        if not p.is_file() or p.suffix.lower() not in (".mid", ".midi"):
+            _fail("that is not a .mid file that exists")
+        return str(p.resolve()), "a .mid file you chose"
+    tid = part.get("take")
+    t = st["takes"].get(tid) if isinstance(tid, str) else None
+    if t is None or t.get("state") != "kept" or not t.get("mid") or t.get("each"):
+        _fail("that is not a kept part of this song that has notes")
+    f = inside(d, t["mid"])
+    if not f.is_file():
+        _fail("the notes of that part are gone: make it again")
+    return str(f), t["title"]
+
+
 def recipe_list():
     """The recipes of `hypnomix recipe`: name, what it does, what it needs, and the settings it offers (STEP.SETTING and a sentence)."""
     mod = tool_module("recipe")
@@ -1226,7 +1253,12 @@ def start_make(body, reroll=None):
             where = "bar " + shown[0] if len(shown) == 1 else "bars " + ", ".join(shown[:-1]) + (", " if len(low) > 5 else " and ") + shown[-1] + (" and more" if len(low) > 5 else "")
             _fail(f"The lead sheet is a draft and the reader was not sure of the chords in {where}: check them above and press \"I have checked this\", or tick \"go ahead as a draft\".")
         _fail("Check the chords first: " + plain(msgs[0] if msgs else "the lead sheet is not ready") + " (or tick \"go ahead as a draft\").")
+    midip = None
+    if mode.get("midi"):
+        midip, partlabel = check_part(d, st, body.get("part"))
     srcp, srclabel, prep = check_source(d, st, need, body.get("source"))
+    if midip:
+        srclabel += ", playing " + partlabel
     kept = [t for t in kept_takes(st) if not reroll or t["id"] != reroll["id"]]
     seen_p, seen = sheet_seeing(d, st, sheet, kept)
     use_sheet = seen_p or sheet_p
@@ -1282,6 +1314,8 @@ def start_make(body, reroll=None):
     if mode.get("role") and style == "option":
         opt.append(f"--role={role}")
     opt += [f"--set={w}" for w in rwords]
+    if midip:
+        opt.append(f"--midi={midip}")
     opt.append(f"--takes={takes}")
     if lock:
         opt.append(f"--lock={lock}")

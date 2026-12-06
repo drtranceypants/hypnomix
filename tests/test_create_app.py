@@ -119,7 +119,7 @@ class CreateApp(unittest.TestCase):
     def test_state_lists_the_cards_and_says_which_are_built(self):
         r = self.state()
         ids = [c["id"] for c in r["cards"]]
-        for want in ("drums", "bass", "pad", "arp", "counter", "hook", "loop", "texture", "chop", "stack", "space", "wear", "pulse", "recipes"):
+        for want in ("drums", "bass", "pad", "arp", "counter", "hook", "loop", "texture", "sampler", "chop", "stack", "space", "wear", "pulse", "recipes"):
             self.assertIn(want, ids)
         drums = next(c for c in r["cards"] if c["id"] == "drums")
         self.assertTrue(drums["available"])
@@ -921,6 +921,81 @@ class CreateApp(unittest.TestCase):
         code, r, _ = self.post("/api/create/reroll", dict(song=slug, take="m1t2", lock="1-2"))
         self.assertEqual(code, 400)
         self.assertIn("cleared to save space", r["error"])
+
+    # ---- the Sampler card
+    def sampler_song(self, name):
+        """A new song with one kept drum part (a real .mid in its folder) and a short pitched clip to make an instrument from."""
+        import numpy as np
+        from hypnomix.create import audio, notes as N, sheet as S, smf
+        slug = self.new_song(name)
+        d = self.CA.song_dir(slug)
+        sh = S.load(self.CA.current_sheet_path(d))
+        part = N.Part("Bass", "bass", [N.Note(0.0, 1.0, 45, 100), N.Note(2.0, 1.0, 48, 90)])
+        run = d / "runs" / "1" / "bass-1"
+        run.mkdir(parents=True)
+        smf.write_smf(run / "take-1.mid", [part], S.timemap(sh))
+        st, _ = self.CA.load_song(slug)
+        st["takes"]["m1t1"] = dict(id="m1t1", make=1, n=1, card="bass", title="Bass", state="kept", mid="runs/1/bass-1/take-1.mid",
+                                   folder="runs/1/bass-1")
+        self.CA.save_song(d, st)
+        sr = 44100
+        t = np.arange(sr) / sr
+        y = (0.4 * np.sin(2 * np.pi * 220.0 * t) * np.minimum(1.0, 20 * t)).astype(np.float32)
+        clip = Path(self.td.name) / f"{slug}-clip.wav"
+        audio.save(clip, np.stack([y, y], 1), sr, 24)
+        return slug, d, clip
+
+    def test_the_sampler_card_is_listed_without_file_settings_and_says_it_takes_a_part(self):
+        c = next(c for c in self.state()["cards"] if c["id"] == "sampler")
+        self.assertTrue(c["available"])
+        self.assertTrue(c["modes"][0]["part"])
+        self.assertFalse(next(x for x in self.state()["cards"] if x["id"] == "chop")["modes"][0]["part"])
+        code, r, _ = call(self.base, "/api/create/params?cmd=sampler")
+        self.assertEqual(code, 200, r)
+        names = [p["name"] for p in r["params"]]
+        self.assertIn("release_ms", names)
+        for k in self.CA.PATHY:
+            self.assertNotIn(k, names)
+
+    def test_a_sampler_make_refuses_a_missing_part_and_a_path_the_client_made_up(self):
+        slug, d, clip = self.sampler_song("Sampler Refusals")
+        src = {"kind": "file", "path": str(clip)}
+        base = dict(song=slug, card="sampler", takes=1, draft=True, source=src)
+        code, r, _ = self.post("/api/create/make", base)                                            # no part at all
+        self.assertEqual(code, 400)
+        self.assertIn("Keep a Drums, Bass, Pad", r["error"])
+        for part in ({"kind": "file", "path": ""}, {"kind": "file", "path": str(clip)}, {"kind": "file", "path": "/nonexistent/x.mid"},
+                     {"kind": "part", "take": "m9t9"}, {"kind": "part", "take": "../../x"}, "/etc/hosts"):
+            code, r, _ = self.post("/api/create/make", dict(base, part=part))
+            self.assertEqual(code, 400, part)
+        code, r, _ = self.post("/api/create/make", dict(base, part={"kind": "part", "take": "m1t1"}, values={"midi": "/etc/hosts"}))   # a file-naming setting
+        self.assertEqual(code, 400)
+        self.assertIn("names a file", r["error"])
+        self.assertEqual(self.state(slug)["song"]["makes"], [])                                     # a refused make leaves no record
+
+    def test_a_sampler_make_plays_the_kept_part_found_by_the_app_itself(self):
+        slug, d, clip = self.sampler_song("Sampler Make")
+        mid_path, label = self.CA.check_part(d, self.CA.load_song(slug)[0], {"kind": "part", "take": "m1t1"})
+        self.assertEqual(Path(mid_path), (d / "runs" / "1" / "bass-1" / "take-1.mid").resolve())
+        self.assertEqual(label, "Bass")
+        code, r, _ = self.post("/api/create/make", dict(song=slug, card="sampler", takes=1, draft=True, source={"kind": "file", "path": str(clip)},
+                                                         part={"kind": "part", "take": "m1t1", "path": "/etc/hosts"}))   # an extra client path is ignored
+        self.assertEqual(code, 200, r)
+        j = self.wait_job(180)
+        self.assertEqual(j["status"], "done", j)
+        import shlex
+        log = "\n".join(self.S.JOB["log"])
+        self.assertIn(shlex.quote(f"--midi={mid_path}"), log)
+        self.assertNotIn("/etc/hosts", log)
+        m = self.state(slug)["song"]["makes"][-1]
+        self.assertEqual(m["status"], "done", m)
+        self.assertIn("playing Bass", m["source"])
+
+    def test_the_sampler_card_in_the_page_script(self):
+        src = Path(self.CA.__file__).with_name("create.js").read_text(encoding="utf-8")
+        self.assertIn("function crPartHTML(", src)
+        self.assertIn("Keep a Drums, Bass, Pad... part first, or choose a .mid file", src)
+        self.assertIn("pick:midi:partpath", src)
 
     def test_the_stylesheet_fits_a_phone_and_a_second_take_of_a_part_is_said(self):
         src = Path(self.CA.__file__).with_name("create.js").read_text(encoding="utf-8")
