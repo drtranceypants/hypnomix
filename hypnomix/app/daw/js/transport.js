@@ -38,8 +38,10 @@
     else if (!/-32003/.test(e.message)) HX.toast(e.message);
     if (HX.liveEngine) HX.liveEngine.kick();
   };
+  let playSeq = 0;
   HX.play = async function (fromBeat) {
     if (busy()) return;
+    const seq = ++playSeq;
     const lp = S.session && S.session.loop;
     const inArrangeHost = S.ui && (S.ui.view === 'arrange' || (S.ui.view === 'dj' && (!HX.djState || HX.djState.peek === 'arrange')));
     const hasInsert = inArrangeHost && typeof S.ui.insertBeat === 'number' && Number.isFinite(S.ui.insertBeat);
@@ -61,6 +63,7 @@
         const sample = Math.round(HX.beatsToSec(locateTarget) * S.session.sampleRate);
         try { await HX.mcp.locate(sample); } catch (_) {}
       }
+      if (seq !== playSeq || !T.playing || !HX.mcp.connected) return;
       if (lp && lp.on && HX.liveEngine && HX.liveEngine.loop) {
         HX.liveEngine.loop(true).then(sent);
       } else HX.mcp.play().then(sent, refused);
@@ -70,6 +73,7 @@
   };
   HX.stop = async function () {
     if (busy()) return;
+    ++playSeq;
     if (!T.playing) {
       // second stop returns to the start (Live-style)
       HX.locate(0);
@@ -89,6 +93,7 @@
   HX.toggle = () => (T.playing ? HX.stop() : HX.play());
   /* the engine is gone (or stopped answering): the view stops where it was, it does not keep playing by itself */
   HX.freezeTransport = function () {
+    ++playSeq;
     if (!T.playing) return;
     T.stopBeat = HX.pos(); T.playing = false; T.trim = 0;
     Object.keys(S.launched).forEach((k) => delete S.launched[k]);

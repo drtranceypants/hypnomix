@@ -80,6 +80,95 @@ later(function () { print(JSON.stringify({ calls: calls, playing: HX.T.playing }
         self.assertIn("if (rangeOnly) return", live)
         self.assertIn("S.session.loop.start = 0; S.session.loop.end = 4 * (", live)   # the first four bars, not the demo song's 25 to 41
 
+    def test_rapid_play_then_stop_while_locate_pending_does_not_play_or_loop(self):
+        r = run_js(self, TRACKS + ENGINE + r"""
+HX.S.session.sampleRate = 48000;
+HX.S.session.loop.on = true;
+HX.T.stopBeat = 40;
+var pendingResolvers = [];
+HX.mcp.locate = function (sample) {
+  calls.push('locate:' + sample);
+  return new Promise(function (resolve) { pendingResolvers.push(resolve); });
+};
+
+/* Double-click #btnPlay (HX.toggle() twice) while locate is still pending */
+HX.toggle();
+var playingMid = HX.T.playing;
+HX.toggle();
+var playingAfterStop = HX.T.playing;
+var callsBeforeResolve = calls.slice();
+
+pendingResolvers[0]({});
+later(function () {
+  var afterLoopStop = {
+    playingMid: playingMid,
+    playingAfterStop: playingAfterStop,
+    callsBeforeResolve: callsBeforeResolve,
+    playingAfterLocate: HX.T.playing,
+    callsAfterLocate: calls.slice(),
+  };
+
+  /* Same race without loop (HX.mcp.play() branch) and with freezeTransport() */
+  calls = []; pendingResolvers = [];
+  HX.S.session.loop.on = false;
+  HX.play(16);
+  HX.stop();
+  pendingResolvers[0]({});
+  later(function () {
+    var afterNoLoopStop = { playing: HX.T.playing, calls: calls.slice() };
+
+    calls = []; pendingResolvers = [];
+    HX.play(12);
+    HX.freezeTransport();
+    pendingResolvers[0]({});
+    later(function () {
+      var afterFreeze = { playing: HX.T.playing, calls: calls.slice() };
+
+      /* Play -> Stop -> Play: stale first locate must NOT trigger play/loop before second locate finishes */
+      calls = []; pendingResolvers = [];
+      HX.S.session.loop.on = true;
+      HX.play(8);
+      HX.stop();
+      HX.play(24);
+      pendingResolvers[0]({});
+      later(function () {
+        var afterStaleFirstLocate = { playing: HX.T.playing, calls: calls.slice(), anchorBeat: HX.T.anchorBeat };
+        pendingResolvers[1]({});
+        later(function () {
+          print(JSON.stringify({
+            afterLoopStop: afterLoopStop,
+            afterNoLoopStop: afterNoLoopStop,
+            afterFreeze: afterFreeze,
+            afterStaleFirstLocate: afterStaleFirstLocate,
+            afterSecondLocate: { playing: HX.T.playing, calls: calls.slice(), anchorBeat: HX.T.anchorBeat },
+          }));
+        });
+      });
+    });
+  });
+});
+""", self.FILES)
+        ls = r["afterLoopStop"]
+        self.assertTrue(ls["playingMid"])
+        self.assertFalse(ls["playingAfterStop"])
+        self.assertEqual(ls["callsBeforeResolve"], ["locate:192000", "stop:"])
+        self.assertFalse(ls["playingAfterLocate"])
+        self.assertEqual(ls["callsAfterLocate"], ["locate:192000", "stop:"])
+
+        self.assertFalse(r["afterNoLoopStop"]["playing"])
+        self.assertEqual(r["afterNoLoopStop"]["calls"], ["locate:384000", "stop:"])
+
+        self.assertFalse(r["afterFreeze"]["playing"])
+        self.assertEqual(r["afterFreeze"]["calls"], ["locate:288000"])
+
+        self.assertTrue(r["afterStaleFirstLocate"]["playing"])
+        self.assertEqual(r["afterStaleFirstLocate"]["anchorBeat"], 24)
+        self.assertEqual(r["afterStaleFirstLocate"]["calls"], ["locate:192000", "stop:", "locate:576000"])
+
+        self.assertTrue(r["afterSecondLocate"]["playing"])
+        self.assertEqual(r["afterSecondLocate"]["anchorBeat"], 24)
+        self.assertEqual(r["afterSecondLocate"]["calls"], ["locate:192000", "stop:", "locate:576000", "L.loop:true"])
+
 
 class EndOfTheSong(unittest.TestCase):
     def test_the_engine_is_stopped_when_the_playhead_reaches_the_end(self):
