@@ -1939,5 +1939,62 @@ class TestRound3MultiSelectDragAndGridParity(unittest.TestCase):
         self.assertEqual(out["afterApiFollow"][3], {"scene": 3, "quantize": "4bars", "viaFollow": True})
 
 
+class TestRound4MergedReviewFixes(unittest.TestCase):
+    def test_m04_waiting_for_retrigger_treated_as_playing_and_queued_in_clips(self):
+        """M-04 (clips.js): waiting_for_retrigger must light slot .playing, .queued, column header, Track Status, and progress."""
+        out = run_node(self, BASE_DOM + r"""
+(async () => {
+  HX.S.ui.view = 'session';
+  HX.S.session = {
+    name: 'Retrigger', tempo: 120, sampleRate: 48000, returns: [],
+    master: { id: 'm', name: 'Master', color: '#888', faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    tracks: [
+      { id: 't1', name: 'Guitar', color: '#f59e0b', kind: 'audio', clips: [{ id: 'r1', name: 'Guitar A', real: true, kind: 'audio', start: 0, len: 8 }], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    ],
+  };
+  const cueTracks = {
+    t1: {
+      trackId: 't1', playingSlot: 0,
+      slots: {
+        0: { slot: 0, name: 'Guitar A', state: 'waiting_for_retrigger', launchStyle: 'retrigger', beats: 8, progress: 0.25, empty: false },
+      },
+    },
+  };
+  HX.cues = {
+    available: () => true,
+    rows: 2,
+    rolling: true,
+    columns: () => HX.S.session.tracks,
+    tracks: cueTracks,
+    slot: (tid, n) => (cueTracks[tid] && cueTracks[tid].slots && cueTracks[tid].slots[n]) || null,
+    kick: () => {},
+  };
+  HX.mountSession();
+  HX.emit('cues');
+  const slot0 = viewSession.querySelector('[data-key="t1:0"]');
+  const colH = viewSession.querySelector('[data-tid="t1"]');
+  const stopT1 = viewSession.querySelector('[data-key="stop:t1"]');
+  const stopAll = viewSession.querySelector('[data-key="stop:all"]');
+  const scene0 = viewSession.querySelector('[data-key="scene:0"]');
+  console.log(JSON.stringify({
+    slotPlaying: slot0.classList.contains('playing'),
+    slotQueued: slot0.classList.contains('queued'),
+    progWidth: slot0.querySelector('.prog').style.width,
+    colPlaying: colH.classList.contains('playing'),
+    stopPlaying: stopT1.classList.contains('playing'),
+    stopAllTxt: stopAll.querySelector('.tstat-all-cnt').textContent,
+    scenePlaying: scene0.classList.contains('playing'),
+  }));
+})();
+""")
+        self.assertTrue(out["slotPlaying"], "waiting_for_retrigger must set .playing on slot")
+        self.assertTrue(out["slotQueued"], "waiting_for_retrigger must also keep .queued on slot")
+        self.assertEqual(out["progWidth"], "25.00%")
+        self.assertTrue(out["colPlaying"], "Column header must light .playing during waiting_for_retrigger")
+        self.assertTrue(out["stopPlaying"], "Track Status must light .playing during waiting_for_retrigger")
+        self.assertEqual(out["stopAllTxt"], "1 playing")
+        self.assertTrue(out["scenePlaying"], "Scene 0 must stay .playing during waiting_for_retrigger")
+
+
 if __name__ == "__main__":
     unittest.main()

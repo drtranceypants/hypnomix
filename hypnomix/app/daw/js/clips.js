@@ -3714,7 +3714,7 @@
     return m + ':' + (r < 10 ? '0' : '') + r;
   }
   function isSlotPlayingState(st) {
-    return st === 'running' || st === 'waiting_to_stop' || st === 'waiting_to_switch' || st === 'stopping';
+    return st === 'running' || st === 'waiting_to_stop' || st === 'waiting_to_switch' || st === 'stopping' || st === 'waiting_for_retrigger';
   }
   function isSlotQueuedState(s) {
     const st = s && s.state;
