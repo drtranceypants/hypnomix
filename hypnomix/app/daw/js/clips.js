@@ -218,10 +218,101 @@
     workP.then(onLateSettle, onLateSettle);
   }
   let inGridEditLock = false;
-  async function refreshCueListBeforeLockedEdit(timeoutMs) {
-    if (!(HX.cues && typeof HX.cues.available === 'function' && HX.cues.available())) return false;
-    if (!(HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function') || (HX.mcp.has && !HX.mcp.has('cue_list'))) return false;
-    const beforeSlots = captureCurrentSlotsByKey();
+  let sawOtherTabGridLock = false;
+  const GRID_LOCK_KEY = 'hx.gridEditLock';
+  const GRID_LOCK_TTL_MS = 12000;
+  const TAB_LOCK_ID = 'hxtab-' + Math.random().toString(36).slice(2) + '-' + Date.now();
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('storage', (ev) => {
+      if (!ev || ev.key !== GRID_LOCK_KEY || !ev.newValue) return;
+      try {
+        const p = JSON.parse(ev.newValue);
+        if (p && p.owner && p.owner !== TAB_LOCK_ID) sawOtherTabGridLock = true;
+      } catch (_) {}
+    });
+  }
+  function readStorageLock() {
+    try {
+      if (typeof localStorage === 'undefined' || !localStorage || typeof localStorage.getItem !== 'function') return null;
+      const raw = localStorage.getItem(GRID_LOCK_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object' || !parsed.owner) return null;
+      if (typeof parsed.expiresAt === 'number' && parsed.expiresAt <= Date.now()) return null;
+      return parsed;
+    } catch (_) { return null; }
+  }
+  async function withLocalStorageGridLock(workFn) {
+    let hasRealStorage = false;
+    try {
+      hasRealStorage = typeof localStorage !== 'undefined' && !!localStorage
+        && typeof localStorage.getItem === 'function' && typeof localStorage.setItem === 'function';
+    } catch (_) { hasRealStorage = false; }
+    if (!hasRealStorage) return workFn(false);
+    const waitDeadline = Date.now() + GRID_LOCK_TTL_MS * 2;
+    let acquired = false;
+    let waited = false;
+    while (Date.now() < waitDeadline) {
+      const cur = readStorageLock();
+      if (!cur || cur.owner === TAB_LOCK_ID) {
+        const lease = JSON.stringify({ owner: TAB_LOCK_ID, expiresAt: Date.now() + GRID_LOCK_TTL_MS });
+        try { localStorage.setItem(GRID_LOCK_KEY, lease); } catch (_) { break; }
+        const verify = readStorageLock();
+        /* If localStorage is a no-op stub (returns null) or we own it, proceed */
+        if (!verify || verify.owner === TAB_LOCK_ID) { acquired = !!verify; break; }
+        waited = true;
+      } else {
+        waited = true;
+      }
+      await new Promise((resolve) => {
+        let done = false;
+        let tmr = null;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          if (tmr) { clearTimeout(tmr); tmr = null; }
+          if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+            window.removeEventListener('storage', onStorage);
+          }
+          resolve();
+        };
+        const onStorage = (ev) => { if (!ev || ev.key === GRID_LOCK_KEY) finish(); };
+        if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+          window.addEventListener('storage', onStorage);
+        }
+        tmr = setTimeout(finish, 20);
+      });
+    }
+    let renewTimer = null;
+    if (acquired && typeof setInterval === 'function') {
+      renewTimer = setInterval(() => {
+        const cur = readStorageLock();
+        if (cur && cur.owner === TAB_LOCK_ID) {
+          try { localStorage.setItem(GRID_LOCK_KEY, JSON.stringify({ owner: TAB_LOCK_ID, expiresAt: Date.now() + GRID_LOCK_TTL_MS })); } catch (_) {}
+        }
+      }, 4000);
+      if (renewTimer && typeof renewTimer.unref === 'function') renewTimer.unref();
+    }
+    const shouldApplyLocal = waited || sawOtherTabGridLock;
+    if (shouldApplyLocal) sawOtherTabGridLock = false;
+    try {
+      return await workFn(shouldApplyLocal);
+    } finally {
+      if (renewTimer) { clearInterval(renewTimer); renewTimer = null; }
+      if (acquired) {
+        const cur = readStorageLock();
+        if (cur && cur.owner === TAB_LOCK_ID) {
+          try {
+            if (typeof localStorage.removeItem === 'function') localStorage.removeItem(GRID_LOCK_KEY);
+            else localStorage.setItem(GRID_LOCK_KEY, '');
+          } catch (_) {}
+        }
+      }
+    }
+  }
+  async function readFreshEngineCueList(timeoutMs, applyToLocal) {
+    if (!(HX.cues && typeof HX.cues.available === 'function' && HX.cues.available())) return null;
+    if (!(HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function') || (HX.mcp.has && !HX.mcp.has('cue_list'))) return null;
     const cap = Math.max(50, Math.min(timeoutMs || CUE_EDIT_TIMEOUT_MS, 5000));
     let tmr = null;
     try {
@@ -229,25 +320,52 @@
         HX.mcp.call('cue_list', {}, { quiet: true }),
         new Promise((r) => { tmr = setTimeout(() => r(null), cap); }),
       ]);
-      if (res && typeof res === 'object' && HX.cues && typeof HX.cues.apply === 'function') {
-        HX.cues.apply(res);
-        try { syncCueSourcesFromEngine(); } catch (_) {}
-        const afterSlots = captureCurrentSlotsByKey();
-        return JSON.stringify(beforeSlots) !== JSON.stringify(afterSlots);
+      if (res && Array.isArray(res.tracks)) {
+        const engMap = {};
+        for (const rt of res.tracks) {
+          if (!rt || rt.trackId == null) continue;
+          const tid = String(rt.trackId);
+          for (const s of (rt.slots || [])) {
+            if (s && !s.empty && s.slot != null) engMap[tid + ':' + s.slot] = Object.assign({}, s);
+          }
+        }
+        if (applyToLocal && HX.cues && typeof HX.cues.apply === 'function') {
+          HX.cues.apply(res);
+          try { syncCueSourcesFromEngine(); } catch (_) {}
+        }
+        return engMap;
       }
     } catch (_) {
     } finally {
       if (tmr) { clearTimeout(tmr); tmr = null; }
     }
-    return false;
+    return null;
   }
-  function enqueueCueEdit(fn) {
+  function slotIdentitySnap(s) {
+    if (!s || s.empty) return null;
+    return { regionId: s.regionId || '', file: s.file || s.path || s.sourcePath || '', name: s.name || '' };
+  }
+  function slotIdentityMatches(reqSnap, engSlot) {
+    if (!reqSnap) return true;
+    if (!engSlot || engSlot.empty) return false;
+    if (reqSnap.regionId && engSlot.regionId && engSlot.regionId !== reqSnap.regionId) return false;
+    const ef = engSlot.file || engSlot.path || engSlot.sourcePath || '';
+    if (reqSnap.file && ef && ef !== reqSnap.file) return false;
+    if (reqSnap.name && engSlot.name && engSlot.name !== reqSnap.name) return false;
+    return true;
+  }
+  function authoritativeSlotForCheck(tok, tid, row) {
+    if (tok && tok.freshEngineSlots) return tok.freshEngineSlots[String(tid) + ':' + row] || null;
+    return C() && typeof C().slot === 'function' ? C().slot(tid, row) : null;
+  }
+  function enqueueCueEdit(fn, opts) {
+    const o = opts || {};
     gridEditGen++;
     const run = async () => {
       const timeoutMs = (typeof HX._cueEditTimeoutMs === 'number' && HX._cueEditTimeoutMs > 0)
         ? HX._cueEditTimeoutMs : CUE_EDIT_TIMEOUT_MS;
-      const executeBody = async (crossTabChanged) => {
-        const tok = { id: ++nextCueEditId, timedOut: false, abandoned: false, crossTabChanged: !!crossTabChanged, touch: null };
+      const executeBody = async (freshEngineSlots) => {
+        const tok = { id: ++nextCueEditId, timedOut: false, abandoned: false, freshEngineSlots: freshEngineSlots || null, touch: null };
         const preEditMeta = {
           sceneNames: Object.assign({}, sceneNames),
           sceneBeats: S.sceneBeats ? Object.assign({}, S.sceneBeats) : null,
@@ -297,20 +415,20 @@
           release();
         }
       };
+      const runInsideLock = async (hasCrossTabLock) => {
+        inGridEditLock = true;
+        try {
+          const freshEngineSlots = o.skipPreRefresh ? null : await readFreshEngineCueList(timeoutMs, !!hasCrossTabLock);
+          return await executeBody(freshEngineSlots);
+        } finally {
+          inGridEditLock = false;
+        }
+      };
       const locks = (!inGridEditLock && typeof navigator !== 'undefined' && navigator && navigator.locks && typeof navigator.locks.request === 'function')
         ? navigator.locks : null;
-      if (locks) {
-        return locks.request('hx-grid-edit', async () => {
-          inGridEditLock = true;
-          try {
-            const crossTabChanged = await refreshCueListBeforeLockedEdit(timeoutMs);
-            return await executeBody(crossTabChanged);
-          } finally {
-            inGridEditLock = false;
-          }
-        });
-      }
-      return executeBody(false);
+      if (locks) return locks.request('hx-grid-edit', () => runInsideLock(true));
+      if (!inGridEditLock) return withLocalStorageGridLock((acquired) => runInsideLock(acquired));
+      return executeBody(null);
     };
     const p = cueEditQueue.then(run, run);
     cueEditQueue = p.catch(() => {});
@@ -1152,14 +1270,15 @@
       return true;
     }
     if (HX.editBlocked && HX.editBlocked()) { HX.toast && HX.toast(HX.editBlocked(), 3600); return false; }
-    const dstEmptyAtRequest = !(C().slot(dstTid, dstRow) && !C().slot(dstTid, dstRow).empty);
+    /* Snapshot source & target slots immutably at request time before waiting for the cross-tab lock (R9-1) */
+    const reqSrcSnap = slotIdentitySnap(C().slot(srcTid, srcRow));
+    const reqDstEmpty = !slotIdentitySnap(C().slot(dstTid, dstRow));
     return enqueueCueEdit(async (tok) => {
-      if (tok && tok.crossTabChanged && dstEmptyAtRequest) {
-        const nowDst = C().slot(dstTid, dstRow);
-        if (nowDst && !nowDst.empty) {
-          HX.toast && HX.toast('Target slot changed in another tab — drop cancelled', 2600);
-          return false;
-        }
+      const engDst = authoritativeSlotForCheck(tok, dstTid, dstRow);
+      const engSrc = authoritativeSlotForCheck(tok, srcTid, srcRow);
+      if ((reqDstEmpty && engDst && !engDst.empty) || (reqSrcSnap && !slotIdentityMatches(reqSrcSnap, engSrc))) {
+        HX.toast && HX.toast('That slot changed in another window', 2800);
+        return false;
       }
       const src = C().slot(srcTid, srcRow);
       const spec = slotSourceSpec(src, null, srcTid, srcRow);
@@ -1397,18 +1516,22 @@
       return true;
     }
     if (HX.editBlocked && HX.editBlocked()) { HX.toast && HX.toast(HX.editBlocked(), 3600); return false; }
-    const emptyDstKeysAtRequest = new Set(plan.filter((p) => !(C().slot(p.dstTid, p.dstRow) && !C().slot(p.dstTid, p.dstRow).empty)).map((p) => p.dstTid + ':' + p.dstRow));
+    const reqSrcSnaps = plan.map((p) => ({ tid: p.srcTid, row: p.srcRow, snap: slotIdentitySnap(C().slot(p.srcTid, p.srcRow)) }));
+    const reqEmptyDsts = plan.filter((p) => !slotIdentitySnap(C().slot(p.dstTid, p.dstRow))).map((p) => ({ tid: p.dstTid, row: p.dstRow }));
     return enqueueCueEdit(async (tok) => {
-      if (tok && tok.crossTabChanged && emptyDstKeysAtRequest.size) {
-        for (let i = 0; i < plan.length; i++) {
-          const p = plan[i];
-          if (emptyDstKeysAtRequest.has(p.dstTid + ':' + p.dstRow)) {
-            const nowDst = C().slot(p.dstTid, p.dstRow);
-            if (nowDst && !nowDst.empty) {
-              HX.toast && HX.toast('Target slot changed in another tab — drop cancelled', 2600);
-              return false;
-            }
-          }
+      for (let i = 0; i < reqEmptyDsts.length; i++) {
+        const d = reqEmptyDsts[i];
+        const engDst = authoritativeSlotForCheck(tok, d.tid, d.row);
+        if (engDst && !engDst.empty) {
+          HX.toast && HX.toast('That slot changed in another window', 2800);
+          return false;
+        }
+      }
+      for (let i = 0; i < reqSrcSnaps.length; i++) {
+        const s = reqSrcSnaps[i];
+        if (s.snap && !slotIdentityMatches(s.snap, authoritativeSlotForCheck(tok, s.tid, s.row))) {
+          HX.toast && HX.toast('That slot changed in another window', 2800);
+          return false;
         }
       }
       const beforeSnap = captureEngineGridSnapshot();
@@ -2222,7 +2345,7 @@
       syncLaunch();
       HX.toast && HX.toast('Cancelled queued launch of ' + sName, 2200);
       return true;
-    });
+    }, { skipPreRefresh: true });
   };
   async function applyDeactivateKeys(keys, nextDeact, tok) {
     for (let ki = 0; ki < keys.length; ki++) {
