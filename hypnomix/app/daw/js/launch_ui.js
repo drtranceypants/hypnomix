@@ -12,9 +12,58 @@
   const S = I.S;
   const h = HX.h;
 
-  let scenePopoverEl = null;
-  let clipEls = null;
-  let globalSelEl = null;
+  let scenePopoverEl = null, quantPopoverEl = null, quantAnchorEl = null, clipEls = null, globalSelEl = null, globalBtnEl = null, globalBarEl = null;
+
+  const quantLabelFor = (q) => {
+    const opts = typeof L.availableQuantOptions === 'function' ? L.availableQuantOptions() : (L.QUANT_OPTIONS || []);
+    const found = opts.find((o) => o[0] === q) || (L.QUANT_OPTIONS || []).find((o) => o[0] === q);
+    return found ? found[1] : '1 Bar';
+  };
+  const syncGlobalBtn = () => {
+    if (!globalBtnEl) return;
+    const lbl = quantLabelFor(L.getGlobalQuantize());
+    globalBtnEl.textContent = lbl + ' \u25be';
+    globalBtnEl.setAttribute('aria-label', 'Global Launch Quantization: ' + lbl);
+    globalBtnEl.setAttribute('title', 'Launch Quantization: ' + lbl);
+  };
+  const syncCompactQBar = () => {
+    if (!globalBarEl || !globalBarEl.classList) return;
+    const host = globalBarEl.parentElement || globalBarEl;
+    const hostW = (host && host.getBoundingClientRect ? host.getBoundingClientRect().width : 0) || (host && host.clientWidth) || 0;
+    const vw = (typeof window !== 'undefined' && window.innerWidth) || 0;
+    globalBarEl.classList.toggle('is-compact', (vw > 0 && vw <= 1024) || (hostW > 0 && hostW < 188));
+  };
+  const closeQuantMenu = () => {
+    if (quantPopoverEl && typeof quantPopoverEl.remove === 'function') quantPopoverEl.remove();
+    if (quantAnchorEl && quantAnchorEl.setAttribute) quantAnchorEl.setAttribute('aria-expanded', 'false');
+    quantPopoverEl = null; quantAnchorEl = null;
+  };
+  const openQuantMenu = (anchor) => {
+    closeQuantMenu();
+    const doc = typeof document !== 'undefined' ? document : null;
+    if (!doc || !doc.body || !h) return;
+    const cur = L.getGlobalQuantize();
+    const pop = h('div.hx-quant-pop', { role: 'menu', 'aria-label': 'Global Launch Quantization' }, L.availableQuantOptions().map(([val, lbl]) => {
+      const checked = val === cur;
+      return h('button', { type: 'button', role: 'menuitemradio', 'aria-checked': String(checked), 'data-quant': val, onclick: (e) => { e.stopPropagation(); L.setGlobalQuantize(val); closeQuantMenu(); } }, lbl, checked ? h('span', { 'aria-hidden': 'true' }, '\u2713') : null);
+    }));
+    if (typeof doc.body.appendChild === 'function') doc.body.appendChild(pop); else if (typeof doc.body.append === 'function') doc.body.append(pop);
+    if (anchor && anchor.getBoundingClientRect) {
+      const r = anchor.getBoundingClientRect(), vw = (typeof window !== 'undefined' && window.innerWidth) || 390, vh = (typeof window !== 'undefined' && window.innerHeight) || 844;
+      const pr = pop.getBoundingClientRect ? pop.getBoundingClientRect() : { width: 120, height: 240 };
+      const popW = Math.max(112, pr.width || 120), popH = pr.height || 240;
+      pop.style.left = Math.round(Math.max(6, Math.min(vw - popW - 6, r.right - popW))) + 'px';
+      pop.style.top = Math.round((r.bottom + 4 + popH <= vh - 6) ? (r.bottom + 4) : Math.max(6, r.top - popH - 4)) + 'px';
+    }
+    if (anchor && anchor.setAttribute) anchor.setAttribute('aria-expanded', 'true');
+    quantPopoverEl = pop; quantAnchorEl = anchor || null;
+  };
+  L.closeQuantMenu = closeQuantMenu;
+  if (typeof L.syncGlobalUI === 'function' && !L.syncGlobalUI._hxCompactBtnWrapped) {
+    const origSyncGlobalUI = L.syncGlobalUI;
+    L.syncGlobalUI = function () { const res = origSyncGlobalUI.apply(this, arguments); syncGlobalBtn(); syncCompactQBar(); return res; };
+    L.syncGlobalUI._hxCompactBtnWrapped = true;
+  }
 
   function syncQuantOptionElement(sel, isLabelValue) {
     if (!sel || !sel.querySelector) return;
@@ -87,22 +136,15 @@
     globalSelEl = sel;
     I.state.setGlobalSelEl(sel);
 
-    const btnUp = h('button#btnSceneUp', {
-      type: 'button', 'aria-label': 'Scene Up', title: 'Select previous scene (mappable in Key/MIDI Map mode)',
-      'data-midi-target': 'sceneNav:up', 'data-label': 'Scene Up',
-      'data-info': 'Select previous scene · mappable in Key/MIDI Map mode',
-      onclick: (e) => { e.stopPropagation(); if (typeof L.moveSelectedScene === 'function') L.moveSelectedScene(-1); },
-    }, '▲');
-    const btnDown = h('button#btnSceneDown', {
-      type: 'button', 'aria-label': 'Scene Down', title: 'Select next scene (mappable in Key/MIDI Map mode)',
-      'data-midi-target': 'sceneNav:down', 'data-label': 'Scene Down',
-      'data-info': 'Select next scene · mappable in Key/MIDI Map mode',
-      onclick: (e) => { e.stopPropagation(); if (typeof L.moveSelectedScene === 'function') L.moveSelectedScene(1); },
-    }, '▼');
-    return h('div.sg-qbar', { role: 'region', 'aria-label': 'Session Launch Quantization' },
-      h('label.sg-qbar-lbl', { for: 'globalLaunchQuant', title: 'Launch Quantization' }, 'Q'),
-      sel,
-      h('span.sg-scene-nav', { role: 'group', 'aria-label': 'Scene Navigation' }, btnUp, btnDown));
+    const curLbl = quantLabelFor(L.getGlobalQuantize());
+    const qBtn = h('button#globalLaunchQuantBtn.launch-q-btn', { type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': 'Global Launch Quantization: ' + curLbl, title: 'Launch Quantization: ' + curLbl, 'data-info': 'Global Launch Quantization for Session View clips (click to choose)', onclick: (e) => { e.stopPropagation(); if (quantPopoverEl) closeQuantMenu(); else openQuantMenu(qBtn); } }, curLbl + ' \u25be');
+    globalBtnEl = qBtn;
+    const btnUp = h('button#btnSceneUp', { type: 'button', 'aria-label': 'Scene Up', title: 'Select previous scene (mappable in Key/MIDI Map mode)', 'data-midi-target': 'sceneNav:up', 'data-label': 'Scene Up', 'data-info': 'Select previous scene · mappable in Key/MIDI Map mode', onclick: (e) => { e.stopPropagation(); if (typeof L.moveSelectedScene === 'function') L.moveSelectedScene(-1); } }, '▲');
+    const btnDown = h('button#btnSceneDown', { type: 'button', 'aria-label': 'Scene Down', title: 'Select next scene (mappable in Key/MIDI Map mode)', 'data-midi-target': 'sceneNav:down', 'data-label': 'Scene Down', 'data-info': 'Select next scene · mappable in Key/MIDI Map mode', onclick: (e) => { e.stopPropagation(); if (typeof L.moveSelectedScene === 'function') L.moveSelectedScene(1); } }, '▼');
+    const qbar = h('div.sg-qbar', { role: 'region', 'aria-label': 'Session Launch Quantization' }, h('label.sg-qbar-lbl', { for: 'globalLaunchQuant', title: 'Launch Quantization' }, 'Q'), sel, qBtn, h('span.sg-scene-nav', { role: 'group', 'aria-label': 'Scene Navigation' }, btnUp, btnDown));
+    globalBarEl = qbar; syncCompactQBar();
+    if (typeof ResizeObserver === 'function') { try { new ResizeObserver(syncCompactQBar).observe(qbar); } catch (_) {} }
+    return qbar;
   };
 
   /* ── Clip Inspector Launch & Follow Actions rows ── */
@@ -142,58 +184,39 @@
     if (!h || !c) return [];
     const cfg = L.getClipConfig(c);
     const clipQuantOpts = [['global', 'Global'], ...L.availableQuantOptions()];
-
-    const mode = h('select#clipLaunchMode.launch-sel', { 'aria-label': 'Launch Mode', 'data-info': 'Clip Launch Mode: Trigger, Gate, Toggle, or Repeat' },
-      L.LAUNCH_MODES.map((m) => h('option', { value: m[0] }, m[1])));
+    const mode = h('select#clipLaunchMode.launch-sel', { 'aria-label': 'Launch Mode', 'data-info': 'Clip Launch Mode: Trigger, Gate, Toggle, or Repeat' }, L.LAUNCH_MODES.map((m) => h('option', { value: m[0] }, m[1])));
     mode.addEventListener('change', () => L.setClipConfig(t, c, { mode: mode.value }, 'Launch mode ' + mode.value + ': ' + c.name));
-
-    const quant = h('select#clipLaunchQuant.launch-sel', { 'aria-label': 'Clip Launch Quantization', 'data-info': 'Clip Launch Quantization: Global or per-clip override' },
-      clipQuantOpts.map((q) => h('option', { value: q[0] }, q[1])));
+    const quant = h('select#clipLaunchQuant.launch-sel', { 'aria-label': 'Clip Launch Quantization', 'data-info': 'Clip Launch Quantization: Global or per-clip override' }, clipQuantOpts.map((q) => h('option', { value: q[0] }, q[1])));
     quant.addEventListener('change', () => L.setClipConfig(t, c, { quantize: quant.value }, 'Clip quantize ' + quant.value + ': ' + c.name));
-
     const legato = h('button#clipLaunchLegato.btn.ghost.sm', { type: 'button', 'aria-label': 'Legato', 'data-info': 'Legato: keep playback position when launching from another clip on the same track' }, cfg.legato ? 'On' : 'Off');
     legato.addEventListener('click', () => { const cur = L.getClipConfig(c); L.setClipConfig(t, c, { legato: !cur.legato }, (cur.legato ? 'Legato off: ' : 'Legato on: ') + c.name); });
-
     const faEnabled = h('button#clipFollowEnabled.btn.ghost.sm', { type: 'button', 'aria-label': 'Follow Actions', 'data-info': 'Enable or disable Follow Actions for this clip' }, cfg.follow.enabled ? 'On' : 'Off');
     faEnabled.addEventListener('click', () => { const cur = L.getClipConfig(c); L.setClipConfig(t, c, { follow: { enabled: !cur.follow.enabled } }, (cur.follow.enabled ? 'Follow Actions off: ' : 'Follow Actions on: ') + c.name); });
-
     const faLinked = h('button#clipFollowLinked.btn.ghost.sm', { type: 'button', 'aria-label': 'Follow Action Linked or Unlinked', 'data-info': 'Linked: trigger at clip end × multiplier; Unlinked: trigger after Bars.Beats.16ths' }, cfg.follow.linked ? 'Linked' : 'Unlinked');
     faLinked.addEventListener('click', () => { const cur = L.getClipConfig(c); L.setClipConfig(t, c, { follow: { linked: !cur.follow.linked } }, (cur.follow.linked ? 'Follow Unlinked: ' : 'Follow Linked: ') + c.name); });
-
     const faMult = h('input#clipFollowMult.launch-num', { type: 'number', min: '1', max: '128', step: '1', value: String(cfg.follow.multiplier), 'aria-label': 'Follow Action Multiplier (plays)' });
     faMult.addEventListener('change', () => L.setClipConfig(t, c, { follow: { linked: true, multiplier: Math.max(1, Math.min(128, Math.round(Number(faMult.value) || 1))) } }));
-
     const faBars = h('input#clipFollowBars.launch-num', { type: 'number', min: '0', max: '1024', step: '1', value: String(cfg.follow.bars), 'aria-label': 'Follow Action Bars' });
     faBars.addEventListener('change', () => L.setClipConfig(t, c, { follow: { linked: false, bars: Math.max(0, Math.min(1024, Math.round(Number(faBars.value) || 0))) } }));
-
     const faBeats = h('input#clipFollowBeats.launch-num', { type: 'number', min: '0', max: '32', step: '1', value: String(cfg.follow.beats), 'aria-label': 'Follow Action Beats' });
     faBeats.addEventListener('change', () => L.setClipConfig(t, c, { follow: { linked: false, beats: Math.max(0, Math.min(32, Math.round(Number(faBeats.value) || 0))) } }));
-
     const fa16 = h('input#clipFollow16ths.launch-num', { type: 'number', min: '0', max: '15', step: '1', value: String(cfg.follow.sixteenths), 'aria-label': 'Follow Action Sixteenths' });
     fa16.addEventListener('change', () => L.setClipConfig(t, c, { follow: { linked: false, sixteenths: Math.max(0, Math.min(15, Math.round(Number(fa16.value) || 0))) } }));
-
     const faA = h('select#clipFollowActionA.launch-sel', { 'aria-label': 'Follow Action A' }, L.FOLLOW_ACTIONS.map((a) => h('option', { value: a[0] }, a[1])));
     faA.addEventListener('change', () => L.setClipConfig(t, c, { follow: { actionA: faA.value } }));
-
     const faB = h('select#clipFollowActionB.launch-sel', { 'aria-label': 'Follow Action B' }, L.FOLLOW_ACTIONS.map((a) => h('option', { value: a[0] }, a[1])));
     faB.addEventListener('change', () => L.setClipConfig(t, c, { follow: { actionB: faB.value } }));
-
     const faChanceVal = h('span#clipFollowChanceVal.launch-chance-val', null, cfg.follow.chanceA + '% / ' + (100 - cfg.follow.chanceA) + '%');
     const faChance = h('input#clipFollowChance.launch-chance', { type: 'range', min: '0', max: '100', step: '1', value: String(cfg.follow.chanceA), 'aria-label': 'Follow Action Chance A/B' });
     faChance.addEventListener('input', () => { const v = Math.max(0, Math.min(100, Math.round(Number(faChance.value) || 0))); faChanceVal.textContent = v + '% / ' + (100 - v) + '%'; });
     faChance.addEventListener('change', () => L.setClipConfig(t, c, { follow: { chanceA: Math.max(0, Math.min(100, Math.round(Number(faChance.value) || 0))) } }));
-
     clipEls = { c, mode, quant, legato, faEnabled, faLinked, faMult, faBars, faBeats, fa16, faA, faB, faChance, faChanceVal };
     L.syncClipUI(c);
     return [
-      h('span', null, 'Launch Mode'), h('span', null, mode),
-      h('span', null, 'Quantization'), h('span', null, quant),
-      h('span', null, 'Legato'), h('span', null, legato),
-      h('span', null, 'Follow Actions'), h('span', null, faEnabled),
-      h('span', null, 'Timing'), h('span.launch-time-wrap', null, faLinked, faMult),
-      h('span', null, 'Follow Time'), h('span.launch-bbt-wrap', null, faBars, faBeats, fa16),
-      h('span', null, 'Action A'), h('span', null, faA),
-      h('span', null, 'Action B'), h('span', null, faB),
+      h('span', null, 'Launch Mode'), h('span', null, mode), h('span', null, 'Quantization'), h('span', null, quant),
+      h('span', null, 'Legato'), h('span', null, legato), h('span', null, 'Follow Actions'), h('span', null, faEnabled),
+      h('span', null, 'Timing'), h('span.launch-time-wrap', null, faLinked, faMult), h('span', null, 'Follow Time'), h('span.launch-bbt-wrap', null, faBars, faBeats, fa16),
+      h('span', null, 'Action A'), h('span', null, faA), h('span', null, 'Action B'), h('span', null, faB),
       h('span', null, 'Chance A / B'), h('span.launch-chance-wrap', null, faChance, faChanceVal),
     ];
   };
@@ -218,22 +241,15 @@
     const idx = Math.max(0, Math.floor(Number(sceneIdx) || 0));
     const cfg = typeof L.getSceneFollowConfig === 'function' ? L.getSceneFollowConfig(idx) : L.DEFAULT_SCENE_FOLLOW();
     const pop = doc.createElement('div');
-    pop.id = 'hxSceneFollowPopover';
-    pop.className = 'hx-scene-fa-pop';
-    pop.setAttribute('role', 'dialog');
-    pop.setAttribute('aria-label', 'Scene ' + (idx + 1) + ' Follow Action');
+    pop.id = 'hxSceneFollowPopover'; pop.className = 'hx-scene-fa-pop';
+    pop.setAttribute('role', 'dialog'); pop.setAttribute('aria-label', 'Scene ' + (idx + 1) + ' Follow Action');
     if (anchorEl && typeof anchorEl.getBoundingClientRect === 'function') {
       const r = anchorEl.getBoundingClientRect();
       pop.style.top = Math.max(48, Math.min((window.innerHeight || 720) - 240, Math.round(r.top))) + 'px';
       pop.style.left = Math.max(12, Math.min((window.innerWidth || 1200) - 280, Math.round(r.left - 268))) + 'px';
-    } else {
-      pop.style.top = '120px'; pop.style.right = '24px';
-    }
-
-    const head = doc.createElement('h4');
-    const title = doc.createElement('span');
+    } else { pop.style.top = '120px'; pop.style.right = '24px'; }
+    const head = doc.createElement('h4'), title = doc.createElement('span'), closeBtn = doc.createElement('button');
     title.textContent = 'Scene ' + (idx + 1) + ' Follow Action';
-    const closeBtn = doc.createElement('button');
     closeBtn.type = 'button'; closeBtn.textContent = '×'; closeBtn.setAttribute('aria-label', 'Close Scene Follow Action');
     closeBtn.addEventListener('click', L.closeSceneFollowPopover);
     head.appendChild(title); head.appendChild(closeBtn); pop.appendChild(head);
@@ -306,7 +322,8 @@
       }
     };
     if (typeof doc.addEventListener === 'function') doc.addEventListener('keydown', scenePopoverKeyHandler, true);
-    doc.body.appendChild(pop);
+    if (typeof doc.body.appendChild === 'function') doc.body.appendChild(pop);
+    else if (typeof doc.body.append === 'function') doc.body.append(pop);
     scenePopoverEl = pop;
     return pop;
   };
@@ -558,8 +575,9 @@
       else L.syncSlotDecorations({ full: true });
     };
     HX.on('cues-structure', scheduleFull);
-    HX.on('view', (v) => { if (v === 'session') scheduleFull(); else L.closeSceneFollowPopover(); });
-    HX.on('session', () => { L.closeSceneFollowPopover(); scheduleFull(); });
+    HX.on('view', (v) => { closeQuantMenu(); if (v === 'session') { scheduleFull(); syncCompactQBar(); } else L.closeSceneFollowPopover(); });
+    HX.on('session', () => { closeQuantMenu(); L.closeSceneFollowPopover(); scheduleFull(); });
+    HX.on('launch-quant', () => syncGlobalBtn());
     /* Incremental diff ONLY on 150 ms cues polls — zero querySelectorAll */
     HX.on('cues', () => {
       if (S.ui && S.ui.view && S.ui.view !== 'session') return;
@@ -573,4 +591,9 @@
     });
     HX.on('global-follow', () => L.syncSlotDecorations());
   }
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('pointerdown', (e) => { if (quantPopoverEl && !(quantPopoverEl.contains && quantPopoverEl.contains(e.target)) && !(quantAnchorEl && quantAnchorEl.contains && quantAnchorEl.contains(e.target))) closeQuantMenu(); }, true);
+    document.addEventListener('keydown', (e) => { if (e && e.key === 'Escape' && quantPopoverEl) { if (typeof e.preventDefault === 'function') e.preventDefault(); const a = quantAnchorEl; closeQuantMenu(); if (a && typeof a.focus === 'function') a.focus(); } });
+  }
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') window.addEventListener('resize', () => { closeQuantMenu(); syncCompactQBar(); });
 })();
