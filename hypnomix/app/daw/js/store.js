@@ -492,7 +492,7 @@
     HX.emit('history');
     if (!bad.length) HX.toast((dir === 'undo' ? 'Undo: ' : 'Redo: ') + h.label);
   }
-  async function runHistoryStep(dir) {
+  async function runHistoryStep(dir, onDone) {
     const isUndo = dir === 'undo';
     for (let attempt = 0; attempt < 16; attempt++) {
       if (HX.editBlocked()) return HX.toast(HX.editBlocked(), 3600);
@@ -523,19 +523,25 @@
           }
           other.push(h);
           HX.emit('history');
-          HX.emit(isUndo ? 'undone' : 'redone', h);
+          onDone(h);
           HX.toast((isUndo ? 'Undo: ' : 'Redo: ') + h.label);
           return;
         }
         if (h.ops.some(viaEngine) && !(await HX.engineUndo(h, dir))) { stack.push(h); HX.emit('history'); return; }
         await step(h, dir);
-        if (other.includes(h)) HX.emit(isUndo ? 'undone' : 'redone', h);    // taken back (the guided tours listen for it)
+        if (other.includes(h)) onDone(h);    // taken back (the guided tours listen for it)
       });
       if (!retry) return res;
     }
   }
-  HX.undo = () => runHistoryStep('undo');
-  HX.redo = () => runHistoryStep('redo');
+  HX.undo = async () => {
+    if (HX.editBlocked()) return HX.toast(HX.editBlocked(), 3600);
+    return runHistoryStep('undo', (h) => { HX.emit('undone', h); });
+  };
+  HX.redo = async () => {
+    if (HX.editBlocked()) return HX.toast(HX.editBlocked(), 3600);
+    return runHistoryStep('redo', (h) => { HX.emit('redone', h); });
+  };
 
   HX.select = function (trackId, clipId) {
     if (trackId) { S.ui.trackId = trackId; S.ui.trackSel = [trackId]; S.ui.selAnchor = trackId; }
