@@ -786,39 +786,50 @@
       }
     });
   };
+  const positionTopMenu = (m) => {
+    if (!m || !m.pop || m.pop.hidden || !m.btn || !m.btn.getBoundingClientRect) return;
+    const r = m.btn.getBoundingClientRect();
+    if (!r || r.width <= 0 || r.height <= 0 || (m.btn.closest && m.btn.closest('[hidden]'))) {
+      m.pop.hidden = true;
+      m.btn.setAttribute('aria-expanded', 'false');
+      return;
+    }
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 800;
+    const inMorePop = !!(m.pop.closest && m.pop.closest('.hx-more-pop'));
+    m.pop.style.position = 'fixed';
+    m.pop.style.top = Math.round(r.bottom + 4) + 'px';
+    m.pop.style.bottom = 'auto';
+    m.pop.style.left = Math.round(r.left) + 'px';
+    m.pop.style.right = 'auto';
+    m.pop.style.maxWidth = Math.max(160, vw - 16) + 'px';
+    m.pop.style.maxHeight = Math.max(160, vh - 24) + 'px';
+    m.pop.style.overflowY = 'auto';
+    m.pop.style.zIndex = inMorePop ? '920' : '80';
+    const pr = m.pop.getBoundingClientRect();
+    let left = Math.round(r.left);
+    if (left + pr.width > vw - 8) left = Math.round(vw - pr.width - 8);
+    if (left < 8) left = 8;
+    m.pop.style.left = left + 'px';
+    let top = Math.round(r.bottom + 4);
+    if (top + pr.height > vh - 12) {
+      if (r.top - pr.height - 4 >= 12) {
+        top = Math.round(r.top - pr.height - 4);
+      } else {
+        top = Math.max(12, Math.round(vh - pr.height - 12));
+      }
+    }
+    if (top < 12) top = 12;
+    m.pop.style.top = top + 'px';
+  };
+  const repositionOpenTopMenus = () => {
+    topMenus.forEach((m) => { if (m && m.pop && !m.pop.hidden) positionTopMenu(m); });
+  };
   const openTopMenu = (m) => {
     closeAllTopMenus(m.pop);
     m.pop.hidden = false;
     m.btn.setAttribute('aria-expanded', 'true');
-    if (m.btn.getBoundingClientRect) {
-      const r = m.btn.getBoundingClientRect();
-      const vw = window.innerWidth || 1280;
-      const vh = window.innerHeight || 800;
-      const inMorePop = !!(m.pop.closest && m.pop.closest('.hx-more-pop'));
-      m.pop.style.position = 'fixed';
-      m.pop.style.top = Math.round(r.bottom + 4) + 'px';
-      m.pop.style.bottom = 'auto';
-      m.pop.style.left = Math.round(r.left) + 'px';
-      m.pop.style.right = 'auto';
-      m.pop.style.maxHeight = Math.max(160, vh - 24) + 'px';
-      m.pop.style.overflowY = 'auto';
-      m.pop.style.zIndex = inMorePop ? '920' : '80';
-      const pr = m.pop.getBoundingClientRect();
-      let left = Math.round(r.left);
-      if (pr.right > vw - 8) left = Math.round(vw - pr.width - 8);
-      if (left < 8) left = 8;
-      m.pop.style.left = left + 'px';
-      let top = Math.round(r.bottom + 4);
-      if (top + pr.height > vh - 12) {
-        if (r.top - pr.height - 4 >= 12) {
-          top = Math.round(r.top - pr.height - 4);
-        } else {
-          top = Math.max(12, Math.round(vh - pr.height - 12));
-        }
-      }
-      if (top < 12) top = 12;
-      m.pop.style.top = top + 'px';
-    }
+    positionTopMenu(m);
     if (m.onOpen) m.onOpen();
   };
   topMenus.forEach((m) => {
@@ -859,6 +870,18 @@
   document.addEventListener('keydown', (ev) => {
     if (ev.key === 'Escape') closeAllTopMenus(null);
   });
+  let topMenuPosRaf = 0;
+  const scheduleRepositionTopMenus = () => {
+    if (!topMenus.some((m) => m && m.pop && !m.pop.hidden)) return;
+    if (topMenuPosRaf) return;
+    if (typeof requestAnimationFrame === 'function') {
+      topMenuPosRaf = requestAnimationFrame(() => { topMenuPosRaf = 0; repositionOpenTopMenus(); });
+    } else {
+      repositionOpenTopMenus();
+    }
+  };
+  window.addEventListener('resize', scheduleRepositionTopMenus);
+  window.addEventListener('orientationchange', scheduleRepositionTopMenus);
 
   /* ── Ableton-inspired top app bar menus (File, Edit, Create, View, Options, Help) ── */
   {
@@ -2659,6 +2682,7 @@
             setHidden(trailingSep, true);
             setHidden(menuWrap, !hasVisiblePopControl());
             syncPopSections();
+            if (!popEl.hidden) repositionOpenTopMenus();
             return;
           }
 
@@ -2773,6 +2797,7 @@
             moreBtn.setAttribute('aria-expanded', 'false');
           }
           syncPopSections();
+          if (!popEl.hidden) repositionOpenTopMenus();
         } finally {
           syncing = false;
         }

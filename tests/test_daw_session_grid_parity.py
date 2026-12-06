@@ -2904,5 +2904,90 @@ class TestR93PhoneTransportZeroThrash(unittest.TestCase):
         self.assertTrue(m["popOpenEnd"], f"R9-3: #transportPop unexpectedly closed: {m}")
 
 
+class TestR96MoreMenuRotationViewportClamp(unittest.TestCase):
+    """R9-6: open More menu (#transportPop) stays fully on screen (or closes) across 768x1024 -> 390x844 -> 768x1024 rotations."""
+
+    APP_JS = JS / "app.js"
+
+    def test_r9_6_top_menus_handle_resize_and_orientationchange(self):
+        app_js = self.APP_JS.read_text(encoding="utf-8")
+        start = app_js.index("const topMenus = [")
+        end = app_js.index("/* ── Ableton-inspired top app bar menus", start)
+        block = app_js[start:end]
+        self.assertIn("resize", block, "R9-6: topMenus positioning must listen to window resize")
+        self.assertIn("orientationchange", block, "R9-6: topMenus positioning must listen to window orientationchange")
+        self.assertIn("positionTopMenu", block, "R9-6: extract positionTopMenu to clamp open popovers on resize/rotation")
+
+    def test_r9_6_live_open_more_menu_rotate_768_390_768(self):
+        import os
+        qa_url = os.environ.get("HYPNOMIX_QA_URL", "").strip()
+        if not qa_url:
+            self.skipTest("Set HYPNOMIX_QA_URL for live Chrome R9-6 verification")
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as p:
+            browser = p.chromium.launch(channel="chrome", headless=True)
+            try:
+                ctx = browser.new_context(viewport={"width": 768, "height": 1024}, has_touch=True)
+                page = ctx.new_page()
+                page.goto(qa_url, wait_until="domcontentloaded", timeout=60000)
+                page.wait_for_function("() => window.HX && HX.S && HX.S.session && HX.S.session.tracks && HX.S.session.tracks.length > 0", timeout=60000)
+                page.evaluate(r"""() => {
+                  document.querySelectorAll('[inert]').forEach((el) => el.removeAttribute('inert'));
+                  document.querySelectorAll('.tour-offer button, .modal button').forEach((b) => { if (/not now|dismiss|close|skip/i.test(b.textContent || '')) b.click(); });
+                  document.querySelectorAll('.modal, .setup-wizard, [role="dialog"], .tour-offer').forEach((m) => { m.hidden = true; });
+                  HX.setView ? HX.setView('session') : (HX.S.ui.view = 'session', HX.emit('view', 'session'));
+                }""")
+                page.wait_for_timeout(400)
+                # Open More ▾ at 768x1024
+                page.evaluate("() => { const b = document.getElementById('btnTransportMore'); if (b) b.click(); }")
+                page.wait_for_timeout(200)
+
+                measure_js = r"""() => {
+                  const vw = window.innerWidth, vh = window.innerHeight;
+                  const pop = document.getElementById('transportPop');
+                  const btn = document.getElementById('btnTransportMore');
+                  if (!pop) return { vw, vh, open: false };
+                  const open = !pop.hidden && getComputedStyle(pop).display !== 'none';
+                  const pr = pop.getBoundingClientRect();
+                  const br = btn ? btn.getBoundingClientRect() : null;
+                  return {
+                    vw, vh, open,
+                    ariaExpanded: btn ? btn.getAttribute('aria-expanded') : null,
+                    left: Math.round(pr.left), right: Math.round(pr.right),
+                    top: Math.round(pr.top), bottom: Math.round(pr.bottom),
+                    w: Math.round(pr.width), h: Math.round(pr.height),
+                    btnLeft: br ? Math.round(br.left) : null,
+                    btnRight: br ? Math.round(br.right) : null,
+                  };
+                }"""
+
+                steps = [
+                    ("start_768x1024", None),
+                    ("rotate_390x844", (390, 844)),
+                    ("rotate_back_768x1024", (768, 1024)),
+                    ("rotate_landscape_844x390", (844, 390)),
+                    ("rotate_phone_390x844_again", (390, 844)),
+                ]
+                for label, vp in steps:
+                    if vp is not None:
+                        page.set_viewport_size({"width": vp[0], "height": vp[1]})
+                        page.evaluate("() => window.dispatchEvent(new Event('orientationchange'))")
+                        page.wait_for_timeout(350)
+                    m = page.evaluate(measure_js)
+                    if label == "start_768x1024":
+                        self.assertTrue(m["open"], f"{label}: #transportPop should be open initially: {m}")
+                    if m["open"]:
+                        self.assertGreaterEqual(m["left"], 0, f"{label}: #transportPop clipped left: {m}")
+                        self.assertLessEqual(m["right"], m["vw"] + 1, f"{label}: #transportPop clipped right: {m}")
+                        self.assertGreaterEqual(m["top"], 0, f"{label}: #transportPop clipped top: {m}")
+                        self.assertLessEqual(m["bottom"], m["vh"] + 1, f"{label}: #transportPop clipped bottom: {m}")
+                        # Must stay anchored near button unless clamped to viewport edge
+                        if m["btnLeft"] is not None and m["left"] > 10 and m["right"] < m["vw"] - 10:
+                            self.assertLessEqual(abs(m["left"] - m["btnLeft"]), 24, f"{label}: #transportPop detached from More button: {m}")
+                ctx.close()
+            finally:
+                browser.close()
+
+
 if __name__ == "__main__":
     unittest.main()
