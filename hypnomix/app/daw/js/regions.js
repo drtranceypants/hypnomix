@@ -91,6 +91,8 @@
   const queue = [], inflight = new Set(), queued = new Set();
   const failed = new Map();                // key → time: a tile the engine could not give is asked again after 5 s, not every frame
   let pumpT = null;
+  const kickDeferred = () => { if (infoQ.length) pumpInfo(); if (coarse.length) pumpCoarse(); };
+  const scheduleTilePump = () => { pumpT = setTimeout(() => { pumpT = null; pump(); kickDeferred(); }, 140); };
   const P = (HX.peaks = {
     TILE,
     level(sppActual) { let s = 16; while (s * 2 <= sppActual) s *= 2; return s; },
@@ -106,10 +108,10 @@
         if (cache.has(k) || inflight.has(k) || queued.has(k) || performance.now() - (failed.get(k) || -1e9) < 5000) continue;
         queued.add(k); queue.unshift({ k, rid: c.id, spp, i, tries: 0 });
       }
-      if (!pumpT) pumpT = setTimeout(() => { pumpT = null; pump(); }, 140);
+      if (!pumpT) scheduleTilePump();
     },
     /* the view is moving (zoom, scroll): wait until it rests before asking */
-    hold() { if (pumpT) { clearTimeout(pumpT); pumpT = setTimeout(() => { pumpT = null; pump(); }, 140); } },
+    hold() { if (pumpT) { clearTimeout(pumpT); scheduleTilePump(); } },
     /* forget a region's peaks (its content changed: trim, split, undo); the next draw asks again */
     drop(rid) {
       for (const k of [...cache.keys()]) if (k.startsWith(rid + '|')) cache.delete(k);
@@ -150,9 +152,9 @@
           for (let j = 0; j < n; j++) { m.lo[j] /= g; m.hi[j] /= g; }
           cache.set(job.k, { lo: m.lo, hi: m.hi, n });
           if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value);
-          HX.arrange.dirty = true;
+          markArrangeDirty();
         })
-        .catch(() => { failed.set(job.k, performance.now()); setTimeout(() => (HX.arrange.dirty = true), 5100); })  // asked again after 5 s (a file still being built, -32002, too)
+        .catch(() => { failed.set(job.k, performance.now()); setTimeout(markArrangeDirty, 5100); })  // asked again after 5 s (a file still being built, -32002, too)
         .finally(() => { inflight.delete(job.k); pump(); });
     }
   }
@@ -160,8 +162,106 @@
   /* region info (its gain: track_get_regions does not carry it), then one coarse pass into clip.peaks */
   const coarse = [];
   let coarseBusy = 0;
-  HX.loadClipPeaks = (c) => loadClip(c);   // take lanes (js/takes.js)
-  function loadClip(c) { if (c.real && !c.temp && c.kind === 'audio') { infoQ.push(c); pumpInfo(); coarse.push(c); pumpCoarse(); } else loadNotes(c); }
+  let sessionGen = 0;
+  const isPlayingNow = () => !!(HX.T && HX.T.playing);
+  const inArrangeView = () => !S.ui || !S.ui.view || S.ui.view === 'arrange';
+  const findClipSafe = (id) => (typeof HX.findClip === 'function' ? HX.findClip(id) : null);
+  const markArrangeDirty = () => { if (HX.arrange) HX.arrange.dirty = true; };
+
+  function viewportBeats() {
+    const sx = (S.ui && typeof S.ui.scrollX === 'number' && Number.isFinite(S.ui.scrollX)) ? S.ui.scrollX : 0;
+    const z = (S.ui && typeof S.ui.zoom === 'number' && S.ui.zoom > 0) ? S.ui.zoom : 18;
+    let w = 960;
+    if (typeof document !== 'undefined') {
+      const candidates = [
+        document.getElementById && document.getElementById('lanesWrap'),
+        document.querySelector && document.querySelector('.arr-lanes'),
+        document.getElementById && document.getElementById('viewArrange'),
+      ];
+      for (let i = 0; i < candidates.length; i++) {
+        if (candidates[i] && candidates[i].clientWidth > 0) { w = candidates[i].clientWidth; break; }
+      }
+    }
+    return [sx, sx + w / z];
+  }
+
+  function buildTrackMap() {
+    if (typeof HX.allTracks !== 'function') return null;
+    const map = new Map();
+    for (const t of HX.allTracks()) {
+      if (!t || !Array.isArray(t.clips)) continue;
+      for (const c of t.clips) if (c && c.id != null && !map.has(c.id)) map.set(c.id, t);
+    }
+    return map;
+  }
+
+  function clipExists(c, ctx) {
+    if (typeof HX.findClip !== 'function') return true;
+    if (ctx && ctx.trackMap && ctx.trackMap.has(c.id)) return true;
+    return !!findClipSafe(c.id);
+  }
+
+  function clipPriority(c, ctx) {
+    if (!c) return 2;
+    if (S.ui && S.ui.clipId === c.id) return 0;
+    if (c.kind && c.kind !== 'audio') return 2;
+    let track = null;
+    if (ctx && ctx.trackMap) {
+      track = ctx.trackMap.get(c.id) || null;
+      if (!track) { const f = findClipSafe(c.id); track = f && f.track; }
+    } else {
+      const f = findClipSafe(c.id);
+      track = f && f.track;
+    }
+    const hidden = !!(track && (track.hidden || (HX.groups && typeof HX.groups.hidden === 'function' && HX.groups.hidden(track))));
+    if (hidden) return 2;
+    const [sx, vx1] = ctx && ctx.vp ? ctx.vp : viewportBeats();
+    const start = typeof c.start === 'number' && Number.isFinite(c.start) ? c.start : 0;
+    const len = typeof c.len === 'number' && Number.isFinite(c.len) ? c.len : 0;
+    if ((start + len) >= sx && start <= vx1) return 1;
+    return 2;
+  }
+  HX.clipPriority = (c) => clipPriority(c);
+
+  function dequeueBest(q, isDead, isEligible) {
+    while (q.length) {
+      const ctx = { vp: viewportBeats(), trackMap: q.length > 20 ? buildTrackMap() : null };
+      let bestIdx = -1, bestPri = Infinity, bestStart = Infinity;
+      for (let i = q.length - 1; i >= 0; i--) {
+        if (isDead(q[i], ctx)) q.splice(i, 1);
+      }
+      for (let i = 0; i < q.length; i++) {
+        const c = q[i];
+        if (!isEligible(c, ctx)) continue;
+        const pri = clipPriority(c, ctx);
+        const st = typeof c.start === 'number' && Number.isFinite(c.start) ? c.start : 0;
+        if (pri < bestPri || (pri === bestPri && st < bestStart)) {
+          bestPri = pri; bestStart = st; bestIdx = i;
+        }
+      }
+      if (bestIdx < 0) return null;
+      const chosen = q.splice(bestIdx, 1)[0];
+      if (!isDead(chosen, null)) return chosen;
+    }
+    return null;
+  }
+
+  function enqueueClip(c, opts) {
+    if (!c || !c.real || c.temp) return;
+    if (c.kind === 'audio') {
+      if (opts && opts.explicit) c._explicitPeaks = true;
+      c._coarseGen = (c._coarseGen || 0) + 1;
+      if (!c.gainKnown && !c._infoP && !infoQ.includes(c)) infoQ.push(c);
+      if (!coarse.includes(c)) coarse.push(c);
+    } else {
+      loadNotes(c);
+    }
+  }
+  HX.loadClipPeaks = (c) => loadClip(c, { explicit: true });   // take lanes (js/takes.js)
+  function loadClip(c, opts) {
+    enqueueClip(c, opts);
+    if (c && c.real && !c.temp && c.kind === 'audio') { pumpInfo(); pumpCoarse(); }
+  }
   /* a region's gain and fades are read on their own queue (region_get_info is small), ahead of its waveform: on a big
      session the peaks take a minute or more, and until a clip's info is read it shows 0 dB and 64-sample fades.
      A clip that is selected meanwhile is read at once. */
@@ -171,18 +271,39 @@
     if (!c._infoP) c._infoP = readGain(c).finally(() => { c._infoP = null; });
     return c._infoP;
   }
+  function infoDead(c, ctx) {
+    return !c || !!c.gainKnown || !!c._infoP || !clipExists(c, ctx);
+  }
+  function infoEligible(c, ctx) {
+    if (!(isPlayingNow() || !inArrangeView())) return true;
+    return clipPriority(c, ctx) <= 1;
+  }
   function pumpInfo() {
-    while (infoBusy < 4 && infoQ.length) {
-      const c = infoQ.shift();
-      if (c.gainKnown || !HX.findClip(c.id)) continue;
+    const limit = (isPlayingNow() || !inArrangeView()) ? 1 : 4;
+    while (infoBusy < limit && infoQ.length) {
+      const c = dequeueBest(infoQ, infoDead, infoEligible);
+      if (!c) break;
       infoBusy++;
       readInfoOnce(c).catch(() => {}).finally(() => { infoBusy--; pumpInfo(); });
     }
   }
-  HX.on('select', () => {
-    const c = S.ui && S.ui.clipId && findC(S.ui.clipId);
-    if (c && c.real && !c.temp && c.kind === 'audio' && !c.gainKnown && HX.mcp.connected) readInfoOnce(c).catch(() => {});
-  });
+  if (typeof HX.on === 'function') {
+    HX.on('select', () => {
+      const f = S.ui && S.ui.clipId ? findClipSafe(S.ui.clipId) : null;
+      const c = f && f.clip;
+      if (c && c.real && !c.temp && c.kind === 'audio') {
+        if (!c.gainKnown && HX.mcp && HX.mcp.connected) readInfoOnce(c).catch(() => {});
+        pumpInfo();
+        pumpCoarse();
+      }
+    });
+    HX.on('transport', () => {
+      if (!isPlayingNow()) { pumpInfo(); pumpCoarse(); }
+    });
+    HX.on('view', (v) => {
+      if (v === 'arrange' || (v === undefined && inArrangeView())) { pumpInfo(); pumpCoarse(); }
+    });
+  }
 
   /* ── MIDI notes ──
      track_get_regions says where a MIDI region is, not what is in it: its notes are read afterwards (midi_note_list),
@@ -246,21 +367,55 @@
       HX.mcp.call('midi_note_list', { regionId: c.id }, { quiet: true })
         .then((r) => { c.notes = HX.notesFromEngine(r, c.len); c.notesLoaded = true; c.noteErr = null; c.notesAt = Date.now(); return readExpression(c); })
         .catch((e) => { c.noteErr = e.message; HX.log('err', 'notes of ' + c.name + ' · ' + e.message); })
-        .finally(() => { c.loading = false; noteBusy--; HX.arrange.dirty = true; HX.emit('peaks', c.id); HX.emit('midiNotes', c.id); q.waiters.forEach((w) => w(c.notes)); pumpNotes(); });
+        .finally(() => { c.loading = false; noteBusy--; markArrangeDirty(); HX.emit('peaks', c.id); HX.emit('midiNotes', c.id); q.waiters.forEach((w) => w(c.notes)); pumpNotes(); });
     }
   }
+  function coarseDead(c, ctx) {
+    return !c || !!c.temp || c.kind !== 'audio' || !clipExists(c, ctx);
+  }
+  function shouldYieldCoarse(c, ctx) {
+    if (!c) return true;
+    const explicitSelected = !!(c._explicitPeaks && S.ui && S.ui.clipId === c.id);
+    if (!inArrangeView() && !explicitSelected) return true;
+    if (isPlayingNow() && clipPriority(c, ctx) > 1) return true;
+    return false;
+  }
+  function coarseEligible(c, ctx) {
+    return !c._coarseActive && !shouldYieldCoarse(c, ctx);
+  }
+  function requeueCoarse(c, out, at) {
+    c.building = false;
+    c._explicitPeaks = false;
+    if (out && at > 0) { c.peaks = out; markArrangeDirty(); }
+    if (clipExists(c, null) && !coarse.includes(c)) coarse.push(c);
+  }
   function pumpCoarse() {
-    while (coarseBusy < 2 && coarse.length) {
-      const c = coarse.shift();
+    const limit = (isPlayingNow() || !inArrangeView()) ? 1 : 2;
+    while (coarseBusy < limit && coarse.length) {
+      const c = dequeueBest(coarse, coarseDead, coarseEligible);
+      if (!c) break;
       coarseBusy++;
-      fillCoarse(c).catch((e) => { c.loading = false; c.peakErr = /-32002/.test(e.message) ? 'the engine is still building this file’s waveform (reload to ask again)' : e.message; HX.arrange.dirty = true; HX.log('err', 'peaks of ' + c.name + ' · ' + e.message); }).finally(() => { coarseBusy--; pumpCoarse(); });
+      c._coarseActive = true;
+      fillCoarse(c)
+        .catch((e) => {
+          c._explicitPeaks = false;
+          c.loading = false;
+          c.peakErr = /-32002/.test(e.message) ? 'the engine is still building this file’s waveform (reload to ask again)' : e.message;
+          markArrangeDirty();
+          HX.log('err', 'peaks of ' + c.name + ' · ' + e.message);
+        })
+        .finally(() => {
+          c._coarseActive = false;
+          coarseBusy--;
+          pumpCoarse();
+        });
     }
   }
   /* the region's gain and fades (track_get_regions carries neither): region_get_info is the truth */
   async function readGain(c) {
     const info = await HX.mcp.call('region_get_info', { regionId: c.id }, { quiet: true });
     if (!info) return;
-    const f = HX.findClip(c.id);
+    const f = findClipSafe(c.id);
     const src = baseName(info.sourceName || (info.audio && (info.audio.sourceName || info.audio.fileName)));   // the audio file the region plays, when the engine says
     if (src) c.source = src;
     if (info.audio && typeof info.audio.gainDb === 'number') {
@@ -274,56 +429,70 @@
       const fin = info.fadeInActive === false ? 0 : s2b(info.fadeInSamples), fout = info.fadeOutActive === false ? 0 : s2b(info.fadeOutSamples);
       c.fadesKnown = true; c.fadesFromEngine = true; c.envelopeActive = !!info.envelopeActive;
       if (Math.abs(fin - c.fadeIn) > 1e-9 || Math.abs(fout - c.fadeOut) > 1e-9) {
-        c.fadeIn = fin; c.fadeOut = fout; HX.arrange.dirty = true;
+        c.fadeIn = fin; c.fadeOut = fout; markArrangeDirty();
         if (f) HX.emit('param', { trackId: f.track.id, param: 'regionFades', key: c.id });
       }
     }
     if (typeof info.fx_count === 'number' && info.fx_count !== c.fxCount) {
       c.fxCount = info.fx_count;
-      HX.arrange.dirty = true;
+      markArrangeDirty();
     }
   }
   HX.readRegionInfo = readGain;
   async function fillCoarse(c) {
+    const gen = c._coarseGen || 0;
+    const sGen = sessionGen;
+    const stale = () => sGen !== sessionGen || (c._coarseGen || 0) !== gen || !clipExists(c, null);
+    if (stale()) return;
+    if (shouldYieldCoarse(c)) { requeueCoarse(c); return; }
     if (!c.gainKnown) await readInfoOnce(c);
+    if (stale()) return;
+    if (shouldYieldCoarse(c)) { requeueCoarse(c); return; }
     const sppB = spb() / (c.pres || HX.PEAK_RES), n = c.peaks.length, g = HX.dbToGain(c.gainDb || 0) || 1;
     const CH = Math.floor(PEAK_PAIRS / Math.max(1, c.nch || 2));   // points per request: the engine's cap over all channels
     const out = new Float32Array(n);
     for (let at = 0; at < n; at += CH) {
+      if (stale()) return;
+      if (shouldYieldCoarse(c)) { requeueCoarse(c, out, at); return; }
       const cnt = Math.min(CH, n - at), s = Math.round(at * sppB);
       if (s >= c.lenS) break;
       let res;
       for (let tries = 0; ; tries++) {
+        if (stale()) return;
+        if (shouldYieldCoarse(c)) { requeueCoarse(c, out, at); return; }
         try { res = await getPeaks({ region_id: c.id, samples_per_pixel: sppB, start_samples: s, length_samples: Math.min(c.lenS - s, Math.floor(cnt * sppB)) }, 1); break; }
         catch (e) {                         // -32002: the file's peaks are still being built; wait for them (up to ~2 minutes)
           if (!/-32002/.test(e.message) || tries >= 60) throw e;
-          if (!c.building) { c.building = true; HX.arrange.dirty = true; }
+          if (!c.building) { c.building = true; markArrangeDirty(); }
           await new Promise((r) => setTimeout(r, Math.min(4000, 500 + tries * 250)));
         }
       }
       c.building = false;
+      if (stale()) return;
       if (res.channelsInRegion) c.nch = res.channelsInRegion;
       const m = mergeChannels(res, Math.min(cnt, res.npeaks || cnt));
       for (let j = 0; j < m.lo.length; j++) out[at + j] = Math.max(-m.lo[j], m.hi[j]) / g;
-      if (!HX.findClip(c.id)) return;      // gone meanwhile
-      if ((at / CH) % 4 === 3) { c.peaks = out; HX.arrange.dirty = true; }   // show it filling in
+      if ((at / CH) % 4 === 3) { c.peaks = out; markArrangeDirty(); }   // show it filling in
     }
-    c.peaks = out; c.loading = false; c.peakErr = null;
-    HX.arrange.dirty = true; HX.emit('peaks', c.id);
+    if (stale()) return;
+    c.peaks = out; c.loading = false; c.peakErr = null; c._explicitPeaks = false;
+    markArrangeDirty(); HX.emit('peaks', c.id);
   }
 
   /* after loadFromEngine: fetch every region's gain and coarse peaks in the background */
   let keep = null;                          // id → clip of the session before, when it is read again for new tracks
   HX.on('session', () => {
-    if (!keep) { P.clear(); coarse.length = 0; infoQ.length = 0; noteQ.length = 0; }
+    if (!keep) { sessionGen++; P.clear(); coarse.length = 0; infoQ.length = 0; noteQ.length = 0; }
     if (!HX.mcp.connected) { keep = null; return; }
-    HX.allTracks().forEach((t) => t.clips.forEach((c) => {
+    HX.allTracks().forEach((t) => (t && t.clips || []).forEach((c) => {
       const o = keep && keep.get(c.id);
       if (o && o.lenS === c.lenS && o.kind === 'midi' && c.kind === 'midi' && !o.loading && !o.noteErr) { c.notes = o.notes; c.notesAt = o.notesAt; rereadNotes(c); }
       else if (o && o.lenS === c.lenS && o.kind === c.kind && !o.loading && o.peaks) Object.assign(c, { peaks: o.peaks, pres: o.pres, loading: false, gainDb: o.gainDb, gainKnown: o.gainKnown, peakErr: o.peakErr, fx: o.fx, fxCount: o.fxCount, _fxAsked: o._fxAsked });
-      else loadClip(c);
+      else enqueueClip(c);
     }));
     keep = null;
+    pumpInfo();
+    pumpCoarse();
   });
 
   function warnMasterFade(startBeat, lenBeats, opts) {
@@ -360,7 +529,7 @@
           const content = o.lenS !== g.lengthSamples || !!o.offS;
           if (o.warped !== n.warped || o.warpEngine !== n.warpEngine || o.followTempo !== n.followTempo) o.warpRead = false;
           Object.assign(o, { name: n.name, start: n.start, len: n.len, muted: n.muted, pos: n.pos, lenS: n.lenS, warped: n.warped, warpEngine: n.warpEngine, followTempo: n.followTempo }, n.source ? { source: n.source } : {});
-          if (content) { o.offS = 0; P.drop(o.id); if (o.kind === 'audio') { o.peaks = n.peaks; o.pres = n.pres; o.loading = true; loadClip(o); } else loadNotes(o); }
+          if (content) { o.offS = 0; P.drop(o.id); if (o.kind === 'audio') { o.peaks = n.peaks; o.pres = n.pres; o.loading = true; enqueueClip(o); } else loadNotes(o); }
           else rereadNotes(o);                                                            // another client's note edits show up too (at most every few seconds; audio is skipped)
           if (!skipFadeCheck && (o.start + o.len) > Math.max(prevEnd, prevSongEnd) + 1e-4) {
             newMinStart = Math.min(newMinStart, o.start);
@@ -379,7 +548,7 @@
             newMaxEnd = Math.max(newMaxEnd, n.start + n.len);
           }
         }
-        P.drop(n.id); loadClip(n);
+        P.drop(n.id); enqueueClip(n);
         return n;
       });
     }
@@ -392,6 +561,8 @@
       S.ui.clipId = c ? c.id : null;
       HX.emit('select');
     }
+    pumpInfo();
+    pumpCoarse();
     const last = HX.allTracks().reduce((m, t) => t.clips.reduce((m2, c) => Math.max(m2, c.start + c.len), m), 0);
     if (last + 8 > S.session.lengthBeats) S.session.lengthBeats = Math.ceil(last / 4) * 4 + 16;
     HX.arrange.dirty = true;
