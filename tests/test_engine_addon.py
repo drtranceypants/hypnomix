@@ -1366,3 +1366,57 @@ class PerPlatformAndSignature(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BetaPlatforms(Base):
+    """v1.1.0: the Intel Mac and Windows engines ship as a beta (untested on real hardware); the manifest marks them,
+    and Setup and the DAW view say so. The oldest system each runs on comes from the manifest too."""
+
+    def _write(self, plats):
+        self.manifest.write_text(json.dumps({"format": 1, "engine": "0.5.0", "platforms": plats}), encoding="utf-8")
+
+    def _entry(self, n, **extra):
+        return dict({"url": f"https://github.com/drtranceypants/hypnomix/releases/download/v1.1.0/e{n}.tar.gz",
+                     "sha256": str(n) * 64, "size": 1000 + n}, **extra)
+
+    def test_beta_and_min_os_pass_through_and_default_off(self):
+        self._write({"darwin-arm64": self._entry(1, min_os="macOS 13"),
+                     "darwin-x86_64": self._entry(2, beta=True, min_os="macOS 11"),
+                     "windows-x64": self._entry(3, beta="yes"),                       # only true itself counts
+                     "linux-x86_64": self._entry(4, min_os=7)})                       # not text: dropped
+        p = EA.manifest()["platforms"]
+        self.assertEqual((p["darwin-arm64"]["beta"], p["darwin-arm64"]["min_os"]), (False, "macOS 13"))
+        self.assertEqual((p["darwin-x86_64"]["beta"], p["darwin-x86_64"]["min_os"]), (True, "macOS 11"))
+        self.assertFalse(p["windows-x64"]["beta"])
+        self.assertEqual(p["linux-x86_64"]["min_os"], "")
+
+    def test_state_and_brief_say_beta_only_where_it_is(self):
+        self._write({"darwin-arm64": self._entry(1, min_os="macOS 13"),
+                     "darwin-x86_64": self._entry(2, beta=True, min_os="macOS 11"),
+                     "windows-x64": self._entry(3, beta=True, min_os="Windows 10 or 11 (64-bit)")})
+        for key, beta, place in (("darwin-arm64", False, ""), ("darwin-x86_64", True, "Intel Macs"), ("windows-x64", True, "Windows")):
+            with self.subTest(key=key), mock.patch.object(EA, "platform_key", lambda k=key: k):
+                s = EA.state()
+                self.assertTrue(s["available"])
+                self.assertIs(s["beta"], beta)
+                self.assertIs(EA.brief()["beta"], beta)
+                self.assertTrue(s["min_os"])
+                if beta:
+                    self.assertIn(f"HypnoMix Studio for {place} is a beta", s["message"])
+                    self.assertIn("HypnoMix Standalone", s["message"])
+                else:
+                    self.assertNotIn("beta", s["message"])
+        with mock.patch.object(EA, "platform_key", lambda: "linux-x86_64"):          # nothing published: no beta, the old words
+            s = EA.state()
+            self.assertEqual((s["available"], s["beta"], s["min_os"]), (False, False, ""))
+            self.assertIn("coming later for Linux", s["message"])
+
+    def test_the_shipped_manifest_marks_intel_and_windows_beta(self):
+        d = json.loads(Path(EA.__file__).with_name("engine_addon.json").read_text(encoding="utf-8"))["platforms"]
+        self.assertIs(d["darwin-x86_64"].get("beta"), True)
+        self.assertIs(d["windows-x64"].get("beta"), True)
+        self.assertFalse(d["darwin-arm64"].get("beta", False))
+        self.assertEqual(d["darwin-arm64"].get("min_os"), "macOS 13")
+        js = (Path(EA.__file__).with_name("setup.js")).read_text(encoding="utf-8")
+        self.assertIn("U.engine.beta", js)
+        self.assertIn("U.engine.min_os", js)

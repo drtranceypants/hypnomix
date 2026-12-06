@@ -3415,13 +3415,14 @@
     } else {
       const ad = st.addon || {};
       if (st.studio_supported === false || ad.supported === false || !ad.available) {
-        title.textContent = 'HypnoMix Studio is for Apple-silicon Macs only';
+        title.textContent = 'HypnoMix Studio is not available for this computer yet';
         body.textContent = ad.message || 'HypnoMix Studio is coming later for this computer; HypnoMix Standalone works with Live, REAPER or another DAW.';
         const standalone = mkBtn('Open Standalone', 'primary', () => { location.href = '/'; });
         btns.replaceChildren(standalone, again, demo);
       } else {
         title.textContent = 'There is no engine on this computer';
         body.textContent = 'The DAW view drives the HypnoMix Studio engine, a separate audio program (under the GNU General Public License) that is not part of the app: it is added from Setup, only when you choose to. '
+          + (ad.beta ? 'On this computer it is a beta: it has not been tested on many computers yet. ' : '')
           + 'It is ready to add: press Add HypnoMix Studio (about 100 MB, fetched once and checked against a fingerprint), or use Setup → Extras. '
           + 'If you run an engine in a window of its own, switch on Preferences → Control Surfaces → MCPHttp there and press Look again. The demo song is made up: it plays no sound, saves nothing and sends nothing.';
         const add = mkBtn('Add HypnoMix Studio', 'primary', async () => {

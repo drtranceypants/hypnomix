@@ -2909,7 +2909,7 @@ def main():
     ap.add_argument("--no-open", action="store_true", help="do not open the browser")
     ap.add_argument("--home", help="where scans are kept (default ~/Documents/Hypnomix)")
     ap.add_argument("--daw", action="store_true", default=os.environ.get("HYPNOMIX_DAW") == "1",
-                    help="DAW mode: open the DAW view first and start the HypnoMix Studio engine (or use a running HypnoMix Studio window); HypnoMix Studio is an add-on from Setup, for Apple-silicon Macs only so far, so this needs an engine that was added or one you already have")
+                    help="DAW mode: open the DAW view first and start the HypnoMix Studio engine (or use a running HypnoMix Studio window); HypnoMix Studio is an add-on from Setup, for Apple-silicon Macs (and as a beta for Intel Macs and Windows), so this needs an engine that was added or one you already have")
     ap.add_argument("--no-daw", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--session", help="DAW mode: the session (.ardour, or its folder) to open in the engine")
     a = ap.parse_args()
