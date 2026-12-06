@@ -36,7 +36,7 @@
   function scrollToFaders() {
     const mx = root && root.querySelector('.mx');
     if (!mx) return;
-    mx.scrollTop = 0;
+    if ((mx.scrollTop || 0) !== 0) mx.scrollTop = 0;
   }
 
   function formatSendLabels(rawName, letter) {
@@ -125,12 +125,30 @@
     const mx = root && root.querySelector('.mx');
     const mxRow = root && root.querySelector('.mx-row');
     if (!mxRow || !mxRow.style || !mxRow.style.setProperty) return;
+    const st = mxRow.style;
+    const prevH = mxRow._gridH || {};
+    const vars = [
+      ['--ins-h', 'ins'],
+      ['--sends-h', 'sends'],
+      ['--io-h', 'io'],
+      ['--foot-h', 'foot'],
+    ];
+    const removed = {};
+    if (st.removeProperty) {
+      for (let i = 0; i < vars.length; i++) {
+        const [prop, key] = vars[i];
+        if (!mxRow._gridH || prevH[key] || (st.getPropertyValue && st.getPropertyValue(prop))) {
+          st.removeProperty(prop);
+          removed[key] = true;
+        }
+      }
+    }
     const mh = mx ? (mx.clientHeight || 0) : 0;
     if (mh > 60 && root && root.classList) {
       const shortView = mh < 540;
       const ultraShort = mh < 430;
-      root.classList.toggle('mx-short', shortView);
-      root.classList.toggle('mx-ultra-short', ultraShort);
+      if (root.classList.contains('mx-short') !== shortView) root.classList.toggle('mx-short', shortView);
+      if (root.classList.contains('mx-ultra-short') !== ultraShort) root.classList.toggle('mx-ultra-short', ultraShort);
       const wantSlots = ultraShort ? 2 : shortView ? 3 : INS_DEFAULT_SLOTS;
       if (wantSlots !== currentInsSlots && S.session) {
         currentInsSlots = wantSlots;
@@ -140,27 +158,30 @@
         }
       }
     }
-    if (mxRow.style.removeProperty) {
-      mxRow.style.removeProperty('--ins-h');
-      mxRow.style.removeProperty('--sends-h');
-      mxRow.style.removeProperty('--io-h');
-      mxRow.style.removeProperty('--foot-h');
-    }
     const insEls = mxRow.querySelectorAll('.s-ins');
     const sendsEls = mxRow.querySelectorAll('.s-sends');
     const ioEls = mxRow.querySelectorAll('.s-io, .cue-sec');
     const footEls = mxRow.querySelectorAll('.s-foot');
     let maxIn = 0, maxSp = 0, maxIo = 0, maxFt = 0;
-    insEls.forEach((el) => { if (el.offsetHeight > maxIn) maxIn = el.offsetHeight; });
-    sendsEls.forEach((el) => { if (el.offsetHeight > maxSp) maxSp = el.offsetHeight; });
-    ioEls.forEach((el) => { if (el.offsetHeight > maxIo) maxIo = el.offsetHeight; });
-    footEls.forEach((el) => { if (el.offsetHeight > maxFt) maxFt = el.offsetHeight; });
-    if (maxIn > 0) mxRow.style.setProperty('--ins-h', maxIn + 'px');
-    if (maxSp > 0) mxRow.style.setProperty('--sends-h', maxSp + 'px');
-    if (maxIo > 0) mxRow.style.setProperty('--io-h', maxIo + 'px');
-    if (maxFt > 0) mxRow.style.setProperty('--foot-h', maxFt + 'px');
+    for (let i = 0; i < insEls.length; i++) { const v = insEls[i].offsetHeight; if (v > maxIn) maxIn = v; }
+    for (let i = 0; i < sendsEls.length; i++) { const v = sendsEls[i].offsetHeight; if (v > maxSp) maxSp = v; }
+    for (let i = 0; i < ioEls.length; i++) { const v = ioEls[i].offsetHeight; if (v > maxIo) maxIo = v; }
+    for (let i = 0; i < footEls.length; i++) { const v = footEls[i].offsetHeight; if (v > maxFt) maxFt = v; }
+    const nextH = {
+      ins: maxIn > 0 ? maxIn + 'px' : '',
+      sends: maxSp > 0 ? maxSp + 'px' : '',
+      io: maxIo > 0 ? maxIo + 'px' : '',
+      foot: maxFt > 0 ? maxFt + 'px' : '',
+    };
+    for (let i = 0; i < vars.length; i++) {
+      const [prop, key] = vars[i];
+      if (nextH[key] && (removed[key] || prevH[key] !== nextH[key])) {
+        st.setProperty(prop, nextH[key]);
+      }
+    }
+    mxRow._gridH = nextH;
     for (const id in refs) { refs[id]._mw = 0; refs[id]._mh = 0; }
-    if (mx && mx.scrollTop > 0) mx.scrollTop = 0;
+    if (mx && (mx.scrollTop || 0) !== 0) mx.scrollTop = 0;
   }
 
   HX.mountMixer = function () { root = HX.$('#viewMixer'); bindClearSolo(); render(); };
@@ -264,17 +285,22 @@
 
   function syncTrackLatencyBadge(t, r) {
     if (!r || !r.latSlot) return;
-    r.latSlot.innerHTML = '';
     const badge = (HX.lowLatency && typeof HX.lowLatency.trackBadge === 'function')
       ? HX.lowLatency.trackBadge(t)
       : null;
+    const badgeTitle = badge ? (badge.title || (badge.getAttribute && badge.getAttribute('title')) || '') : '';
+    const badgeCls = badge ? (badge.className || (badge.getAttribute && badge.getAttribute('class')) || '') : '';
+    const nextSig = badge ? ((badge.textContent || '') + '|' + badgeTitle + '|' + badgeCls) : '';
+    if (r._latSig === nextSig) return;
+    r._latSig = nextSig;
+    r.latSlot.innerHTML = '';
     if (badge) {
       r.latSlot.append(badge);
-      r.latSlot.hidden = false;
-      if (r.latSlot.style) r.latSlot.style.display = 'flex';
+      if (r.latSlot.hidden) r.latSlot.hidden = false;
+      if (r.latSlot.style && r.latSlot.style.display !== 'flex') r.latSlot.style.display = 'flex';
     } else {
-      r.latSlot.hidden = true;
-      if (r.latSlot.style) r.latSlot.style.display = 'none';
+      if (!r.latSlot.hidden) r.latSlot.hidden = true;
+      if (r.latSlot.style && r.latSlot.style.display !== 'none') r.latSlot.style.display = 'none';
     }
   }
 
@@ -1319,8 +1345,15 @@
   }
 
   HX.on('param', (op) => {
+    if (!op) return;
     if (op.param === 'solo' || op.param === 'mute') syncClearSolo();
-    if (op.param === 'devOn') return render();
+    if (op.param === 'devOn') {
+      const t = HX.track(op.trackId);
+      const r = t && refs[t.id];
+      if (r && r.ins) { fillInserts(r.ins, t, currentInsSlots); sync(t); return; }
+      if (t && (isHiddenInMixer(t) || (HX.trackMatchesFilter && !HX.trackMatchesFilter(t)))) return;
+      return render();
+    }
     if (op.param === 'crossfader') { S.session && S.session.master && sync(S.session.master); return; }
     const t = HX.track(op.trackId); t && sync(t);
   });
