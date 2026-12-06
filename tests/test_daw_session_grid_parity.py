@@ -2273,5 +2273,205 @@ class TestRound4MergedReviewFixes(unittest.TestCase):
         self.assertEqual(out["afterOff0"]["domSelKeys"], ["scene:0"])
 
 
+class TestR65ResponsiveStopAndQuantLayout(unittest.TestCase):
+    """R6-5: #btnStop visible & >=44x44 at 320/390/768, full untruncated Global Launch Quantisation, no sideways scroll in Session & Arrange."""
+
+    TOUR_CSS = CSS.parent / "tour.css"
+    LAUNCH_JS = JS / "launch.js"
+    LAUNCH_UI_JS = JS / "launch_ui.js"
+
+    def _active_css_at_width(self, css_text: str, width: int) -> str:
+        """Return base rules + @media blocks active at CSS viewport `width`."""
+        out = []
+        i = 0
+        n = len(css_text)
+        while i < n:
+            m = re.search(r"@media\s*([^{]+)\{", css_text[i:])
+            if not m:
+                out.append(css_text[i:])
+                break
+            out.append(css_text[i : i + m.start()])
+            cond = m.group(1)
+            j = i + m.end()
+            depth = 1
+            while j < n and depth > 0:
+                if css_text[j] == "{":
+                    depth += 1
+                elif css_text[j] == "}":
+                    depth -= 1
+                j += 1
+            body = css_text[i + m.end() : j - 1]
+            # Evaluate max-width / min-width media conditions (ignore prefers-reduced-motion / height-only)
+            ok = True
+            if "prefers-reduced-motion" in cond or "max-height" in cond or "min-height" in cond:
+                ok = False
+            for mw in re.finditer(r"max-width:\s*(\d+)px", cond):
+                if width > int(mw.group(1)):
+                    ok = False
+            for mn in re.finditer(r"min-width:\s*(\d+)px", cond):
+                if width < int(mn.group(1)):
+                    ok = False
+            if ok:
+                out.append(body)
+            i = j
+        return "\n".join(out)
+
+    def _assert_width_layout(self, width: int, height: int):
+        app_css = self._active_css_at_width(CSS.read_text(encoding="utf-8"), width)
+        tour_css = self._active_css_at_width(self.TOUR_CSS.read_text(encoding="utf-8"), width)
+        combined = app_css + "\n" + tour_css
+
+        # 1. #btnStop must NEVER be hidden at this width and must declare >= 44x44 tappable target
+        self.assertNotRegex(
+            combined,
+            r"#btnStop[^{]*\{[^}]*display:\s*none",
+            f"Width {width}px: #btnStop must stay visible (never display:none)",
+        )
+        stop_rules = re.findall(r"#btnStop\s*\{([^}]*)\}", combined)
+        self.assertTrue(stop_rules, f"Width {width}px: #btnStop must have explicit sizing rules")
+        stop_body = " ".join(stop_rules)
+        mw = re.search(r"min-width:\s*(\d+)px", stop_body)
+        mh = re.search(r"min-height:\s*(\d+)px", stop_body)
+        self.assertIsNotNone(mw, f"Width {width}px: #btnStop must set min-width >= 44px")
+        self.assertIsNotNone(mh, f"Width {width}px: #btnStop must set min-height >= 44px")
+        self.assertGreaterEqual(int(mw.group(1)), 44, f"Width {width}px: #btnStop min-width must be >= 44px")
+        self.assertGreaterEqual(int(mh.group(1)), 44, f"Width {width}px: #btnStop min-height must be >= 44px")
+
+        # 2. Global Launch Quantisation picker must switch to compact menu button (not crushed <select>) at narrow widths
+        self.assertRegex(
+            combined,
+            r"\.launch-q-btn\s*\{[^}]*display:\s*inline-flex",
+            f"Width {width}px: compact .launch-q-btn menu button must be displayed",
+        )
+        self.assertRegex(
+            combined,
+            r"\.launch-q-btn\s*\{[^}]*white-space:\s*nowrap",
+            f"Width {width}px: .launch-q-btn must never wrap/truncate its value",
+        )
+        self.assertRegex(
+            combined,
+            r"\.sg-qbar\s+\.launch-q-sel[^{]*\{[^}]*display:\s*none",
+            f"Width {width}px: native .launch-q-sel must yield to compact .launch-q-btn rather than truncating",
+        )
+
+        # 3. No sideways page scroll rules: .topbar/.transport wrap and .main allows shrinking to 0
+        self.assertIn("flex-wrap: wrap", tour_css, f"Width {width}px: .topbar/.transport must wrap without sideways scroll")
+        if width <= 600:
+            self.assertIn(".main { min-width: 0; }", app_css, f"Width {width}px: .main must have min-width: 0")
+
+        # 4. Real-browser verification in BOTH Session and Arrange views when HYPNOMIX_QA_URL is set
+        import os
+        qa_url = os.environ.get("HYPNOMIX_QA_URL", "").strip()
+        if qa_url:
+            from playwright.sync_api import sync_playwright
+            with sync_playwright() as p:
+                browser = p.chromium.launch(channel="chrome", headless=True)
+                page = browser.new_context(viewport={"width": width, "height": height}).new_page()
+                page.goto(qa_url, wait_until="domcontentloaded", timeout=60000)
+                page.wait_for_function("() => window.HX && HX.S && HX.S.session && HX.S.session.tracks && HX.S.session.tracks.length > 0", timeout=60000)
+                page.evaluate(r"""() => {
+                  document.querySelectorAll('[inert]').forEach((el) => el.removeAttribute('inert'));
+                  document.querySelectorAll('.tour-offer button, .modal button').forEach((b) => { if (/not now|dismiss|close|skip/i.test(b.textContent || '')) b.click(); });
+                  document.querySelectorAll('.modal, .setup-wizard, [role="dialog"], .tour-offer').forEach((m) => { m.hidden = true; });
+                }""")
+                for view in ("session", "arrange"):
+                    page.evaluate(f"() => {{ HX.setView ? HX.setView('{view}') : (HX.S.ui.view = '{view}', HX.emit('view', '{view}')); }}")
+                    page.wait_for_timeout(350)
+                    if view == "session":
+                        page.evaluate("() => HX.fitSession && HX.fitSession({ auto: true })")
+                        page.wait_for_timeout(250)
+                    m = page.evaluate(r"""() => {
+                      const stop = document.getElementById('btnStop');
+                      const sr = stop.getBoundingClientRect();
+                      const scs = getComputedStyle(stop);
+                      const qBtn = document.getElementById('globalLaunchQuantBtn');
+                      const qSel = document.getElementById('globalLaunchQuant');
+                      const qBtnVis = !!(qBtn && getComputedStyle(qBtn).display !== 'none' && qBtn.getBoundingClientRect().width > 0);
+                      const qSelVis = !!(qSel && getComputedStyle(qSel).display !== 'none' && qSel.getBoundingClientRect().width > 0);
+                      return {
+                        overflowPx: Math.max(0, document.documentElement.scrollWidth - window.innerWidth),
+                        stopVisible: scs.display !== 'none' && scs.visibility !== 'hidden',
+                        stopW: sr.width,
+                        stopH: sr.height,
+                        stopInViewport: sr.left >= 0 && sr.right <= window.innerWidth + 1 && sr.top >= 0,
+                        qBtnVis,
+                        qBtnText: qBtn ? qBtn.textContent.trim() : '',
+                        qBtnClipped: qBtnVis ? (qBtn.scrollWidth > qBtn.clientWidth + 1) : false,
+                        qSelVis,
+                        qSelW: qSelVis ? qSel.getBoundingClientRect().width : 0,
+                      };
+                    }""")
+                    self.assertEqual(m["overflowPx"], 0, f"{width}px {view}: page scrolled sideways: {m}")
+                    self.assertTrue(m["stopVisible"], f"{width}px {view}: #btnStop hidden: {m}")
+                    self.assertGreaterEqual(m["stopW"], 44.0, f"{width}px {view}: #btnStop width < 44px: {m}")
+                    self.assertGreaterEqual(m["stopH"], 44.0, f"{width}px {view}: #btnStop height < 44px: {m}")
+                    self.assertTrue(m["stopInViewport"], f"{width}px {view}: #btnStop outside viewport: {m}")
+                    if view == "session":
+                        self.assertTrue(m["qBtnVis"] or m["qSelW"] >= 68.0, f"{width}px session: quant picker truncated: {m}")
+                        if m["qBtnVis"]:
+                            self.assertIn("1 Bar", m["qBtnText"], f"{width}px session: compact button missing full value: {m}")
+                            self.assertFalse(m["qBtnClipped"], f"{width}px session: compact quant button text clipped: {m}")
+                browser.close()
+
+    def test_r6_5_layout_width_320_stop_and_quant_session_and_arrange(self):
+        self._assert_width_layout(320, 568)
+
+    def test_r6_5_layout_width_390_stop_and_quant_session_and_arrange(self):
+        self._assert_width_layout(390, 844)
+
+    def test_r6_5_layout_width_768_stop_and_quant_session_and_arrange(self):
+        self._assert_width_layout(768, 1024)
+
+    def test_r6_5_compact_quant_menu_button_opens_selects_and_syncs(self):
+        """R6-5: launch_ui.js exposes compact #globalLaunchQuantBtn menu that shows full values and stays synced with L.setGlobalQuantize."""
+        launch_src = self.LAUNCH_JS.read_text(encoding="utf-8")
+        launch_ui_src = self.LAUNCH_UI_JS.read_text(encoding="utf-8")
+        body = BASE_DOM + "\n" + r"""
+(async () => {
+  vm.runInContext(fs.readFileSync(process.argv[4], 'utf8'), ctx);
+  vm.runInContext(fs.readFileSync(process.argv[5], 'utf8'), ctx);
+  HX.S.session = { name: 'QuantMenu', tempo: 120, tracks: [], returns: [], master: { id: 'm', name: 'Master' } };
+  const bar = HX.launch.mountGlobalBar();
+  viewSession.append(bar);
+  const btn = bar.querySelector('#globalLaunchQuantBtn');
+  const sel = bar.querySelector('#globalLaunchQuant');
+  const initText = btn ? btn.textContent.trim() : null;
+  const initAria = btn ? btn.getAttribute('aria-haspopup') : null;
+  /* Click opens menu with full option labels; choosing '8bars' updates value, select, and button text */
+  if (btn) btn.click();
+  const pop = document.body.querySelector('.hx-quant-pop');
+  const menuLabels = pop ? pop.querySelectorAll('button').map((b) => b.textContent.trim()) : [];
+  const opt8 = pop ? pop.querySelectorAll('button').find((b) => b.dataset.quant === '8bars') : null;
+  if (opt8) opt8.click();
+  const afterPick = {
+    quant: HX.launch.getGlobalQuantize(),
+    selVal: sel ? sel.value : null,
+    btnText: btn ? btn.textContent.trim() : null,
+    popClosed: !document.body.querySelector('.hx-quant-pop'),
+  };
+  /* External API change syncs button label too */
+  HX.launch.setGlobalQuantize('sixteenth');
+  const afterApi = {
+    btnText: btn ? btn.textContent.trim() : null,
+    selVal: sel ? sel.value : null,
+  };
+  console.log(JSON.stringify({ initText, initAria, menuLabels, afterPick, afterApi }));
+})();
+"""
+        proc = subprocess.run(
+            ["node", "-e", body, str(JS / "store.js"), str(JS / "cues.js"), str(JS / "clips.js"), str(self.LAUNCH_JS), str(self.LAUNCH_UI_JS)],
+            capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        out = json.loads(proc.stdout.strip().splitlines()[-1])
+        self.assertEqual(out["initText"], "1 Bar ▾")
+        self.assertEqual(out["initAria"], "menu")
+        self.assertIn("8 Bars", out["menuLabels"])
+        self.assertIn("1 Bar", out["menuLabels"])
+        self.assertIn("1/16", out["menuLabels"])
+        self.assertEqual(out["afterPick"], {"quant": "8bars", "selVal": "8bars", "btnText": "8 Bars ▾", "popClosed": True})
+        self.assertEqual(out["afterApi"], {"btnText": "1/16 ▾", "selVal": "sixteenth"})
+
+
 if __name__ == "__main__":
     unittest.main()
