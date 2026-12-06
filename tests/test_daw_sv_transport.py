@@ -5470,6 +5470,143 @@ function snapBar(sample, rolling, playingSlot) {
         self.assertEqual(mb["caps"][0]["at_sample"], 0)
         self.assertEqual(mb["caps"][0]["end_sample"], 50400, "mid-bar stop with no crossed boundary must keep lastSeenPlayingSample")
 
+    def test_r9_4a_none_handover_tail_trim_clamps_to_next_take_zero_overlap(self):
+        """R9-4(a): A None-quantize handover within 20 ms (e.g. 272 samples) of the outgoing clip's
+        natural end must still tail-trim the outgoing take to the incoming take's exact start sample
+        with 0 overlap."""
+        script = r"""
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const root = __ROOT__;
+
+let nowMs = 1000;
+const captures = [];
+let nextRegionId = 1;
+const bus = {};
+
+const HX = {
+  S: {
+    session: {
+      name: 'R94aTest', path: '/tmp/r94a', tempo: 120, meter: [4, 4], sampleRate: 48000, lengthBeats: 1024,
+      tracks: [{ id: '23271', name: 'Loops', kind: 'audio', real: true, clips: [] }],
+      returns: [], master: { id: 'm', name: 'Master', isMaster: true },
+    },
+    ui: { view: 'session', backToArr: false },
+    history: [], future: [], launched: {},
+  },
+  T: { playing: false, rec: false, sessionRec: false, beat: 0, anchorBeat: 0, anchorT: 1000 },
+  engineSessionPath: '/tmp/r94a',
+  enginePid: 94101,
+  mcp: {
+    connected: true,
+    has: (n) => ['cue_list', 'cue_launch', 'cue_stop', 'transport_play', 'transport_stop', 'transport_locate_sample', 'cue_capture_to_arrangement', 'region_resize_samples', 'session_undo', 'session_redo'].includes(n),
+    call: async (name, args) => {
+      if (name === 'cue_launch' || name === 'cue_stop') return { ok: true };
+      if (name === 'transport_play') return { ok: true, sample: Math.round((HX.T.beat / 2) * 48000) };
+      if (name === 'transport_stop') return { ok: true, sample: Math.round((HX.T.beat / 2) * 48000) };
+      if (name === 'transport_locate_sample') return { ok: true, sample: args.sample || 0 };
+      if (name === 'cue_capture_to_arrangement') {
+        const id = 'r' + (nextRegionId++);
+        const len = 103207;
+        captures.push({ id, track_id: args.track_id, slot: args.slot, at_sample: args.at_sample, end_sample: args.at_sample + len });
+        return { ok: true, regionId: id, lengthSamples: len };
+      }
+      if (name === 'region_resize_samples') {
+        const rid = args.region_id || args.regionId;
+        const c = captures.find((x) => x.id === rid);
+        if (c) {
+          const s = args.start_sample != null ? args.start_sample : args.startSample;
+          const e = args.end_sample != null ? args.end_sample : args.endSample;
+          if (s != null) c.at_sample = s;
+          if (e != null) c.end_sample = e;
+        }
+        return { ok: true };
+      }
+      return { ok: true };
+    },
+  },
+  tabLeader: { id: 'tab-r94a', isLeader: () => true, claim: () => true, broadcast: () => {} },
+  $: () => null,
+  on: (ev, fn) => { (bus[ev] = bus[ev] || []).push(fn); },
+  emit: (ev, d) => { (bus[ev] || []).forEach((fn) => fn(d)); },
+  track: (id) => HX.S.session.tracks.find((t) => t.id === String(id)),
+  pos: () => HX.T.beat,
+  serial: (fn) => fn(),
+  toast: () => {}, log: () => {},
+  play: async () => { HX.T.playing = true; HX.T.anchorBeat = HX.T.beat; HX.T.anchorT = nowMs; return { ok: true, sample: Math.round((HX.T.beat / 2) * 48000) }; },
+  stop: async () => {
+    const endBeat = HX.T.beat;
+    HX.T.playing = false;
+    HX.cues.captureStopForArrRec(endBeat);
+    await HX.cues.flushArrangementRec();
+    return { ok: true, sample: Math.round((endBeat / 2) * 48000) };
+  },
+};
+
+const ctx = vm.createContext({
+  window: null, document: { getElementById: () => null, querySelector: () => null },
+  HX, performance: { now: () => nowMs },
+  setTimeout: () => 1, clearTimeout: () => {},
+  localStorage: { length: 0, key: () => null, getItem: () => null, setItem: () => {}, removeItem: () => {} },
+  console,
+});
+ctx.window = ctx;
+vm.runInContext(fs.readFileSync(path.join(root, 'js/cues.js'), 'utf8'), ctx);
+
+const LEN = 103207;
+const LEN_SEC = LEN / 48000;
+function snap(sample, rolling, playingSlot, s0State, s1State, frac0, frac1, s1Queued) {
+  return {
+    sample, sampleRate: 48000, rolling, scenes: 8,
+    tracks: [{
+      trackId: '23271', name: 'Loops', dataType: 'audio', playingSlot,
+      slots: [
+        { slot: 0, name: 'Loop A', state: s0State, queued: false, quantize: 'none', lengthSeconds: LEN_SEC, positionFraction: frac0, followAction: 'again' },
+        { slot: 1, name: 'Loop B', state: s1State, queued: !!s1Queued, quantize: 'none', lengthSeconds: LEN_SEC, positionFraction: frac1, followAction: 'again' },
+      ],
+    }],
+  };
+}
+
+(async () => {
+  const start0 = 19680000;
+  const switchSample = 19782935; // 272 samples BEFORE start0 + 103207 (= 19783207), inside 20ms (960-sample) tol!
+  const stopSample = 19808000;
+
+  HX.T.playing = false; HX.T.rec = true; HX.T.beat = (start0 / 48000) * 2;
+  HX.cues.apply(snap(start0, false, -1, 'stopped', 'stopped', 0, 0, false), HX.cues._seq(), HX.cues._launchGen().doneGen);
+  await HX.launch('23271', 0);
+
+  HX.T.beat = ((start0 + 24000) / 48000) * 2;
+  HX.cues.apply(snap(start0 + 24000, true, 0, 'running', 'stopped', 24000 / LEN, 0, false), HX.cues._seq(), HX.cues._launchGen().doneGen);
+
+  /* Launch slot 1 mid-clip; engine holds waiting_to_switch until switchSample = 19782935 */
+  HX.T.beat = ((start0 + 48000) / 48000) * 2;
+  await HX.launch('23271', 1);
+  HX.cues.apply(snap(start0 + 72000, true, 0, 'waiting_to_switch', 'waiting_to_start', 72000 / LEN, 0, true), HX.cues._seq(), HX.cues._launchGen().doneGen);
+
+  /* Engine switches at 19782935; poll at 19788000 reports slot 1 running */
+  HX.T.beat = (19788000 / 48000) * 2;
+  HX.cues.apply(snap(19788000, true, 1, 'stopped', 'running', 0, (19788000 - switchSample) / LEN, false), HX.cues._seq(), HX.cues._launchGen().doneGen);
+
+  HX.T.beat = (stopSample / 48000) * 2;
+  await HX.stop();
+
+  const sorted = captures.slice().sort((a, b) => a.at_sample - b.at_sample || a.slot - b.slot);
+  console.log(JSON.stringify({ caps: sorted, switchSample, stopSample }));
+})();
+""".replace("__ROOT__", json.dumps(str(ROOT)))
+        r = _run_node(script)
+        caps = r["caps"]
+        self.assertEqual(len(caps), 2, caps)
+        self.assertEqual(caps[0]["slot"], 0)
+        self.assertEqual(caps[1]["slot"], 1)
+        self.assertEqual(caps[0]["end_sample"], r["switchSample"], f"outgoing overlapped by {caps[0]['end_sample'] - caps[1]['at_sample']} samples: {caps}")
+        self.assertEqual(caps[1]["at_sample"], r["switchSample"])
+        self.assertEqual(caps[1]["end_sample"], r["stopSample"])
+        self.assertEqual(caps[1]["at_sample"] - caps[0]["end_sample"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

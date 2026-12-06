@@ -1284,7 +1284,14 @@
         const beforeIds = trackBeforeIds.get(seg.trackId);
         let copyStart = seg.launchSample;
         const winStart = seg.startSample;
-        const winEnd = seg.endSample;
+        let nextStartOnTrack = null;
+        for (const other of batch) {
+          if (other === seg || other.trackId !== seg.trackId) continue;
+          if (other.startSample > winStart && (nextStartOnTrack == null || other.startSample < nextStartOnTrack)) {
+            nextStartOnTrack = other.startSample;
+          }
+        }
+        const winEnd = nextStartOnTrack != null ? Math.min(seg.endSample, nextStartOnTrack) : seg.endSample;
         const maxIter = seg.looping ? MAX_LOOP_COPIES : 1;
 
         for (let iter = 0; iter < maxIter && copyStart < winEnd - tol; iter++) {
@@ -1327,7 +1334,8 @@
           const trimStart = Math.max(reqStart, winStart);
           const trimEnd = gotLen > 0 ? Math.min(copyEnd, winEnd) : winEnd;
           const needHeadTrim = trimStart > reqStart + tol;
-          const needTailTrim = gotLen > 0 && copyEnd > trimEnd + tol;
+          const clampedToNext = nextStartOnTrack != null && copyEnd > nextStartOnTrack;
+          const needTailTrim = gotLen > 0 && (clampedToNext ? copyEnd > trimEnd : copyEnd > trimEnd + tol);
 
           if ((needHeadTrim || needTailTrim) && trimEnd > trimStart) {
             const rz = await resizeCapturedRegion(seg.trackId, res, reqStart, trimStart, trimEnd, beforeIds);
