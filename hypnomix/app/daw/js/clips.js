@@ -681,7 +681,7 @@
     if (!s || s.empty) return '';
     return JSON.stringify([s.regionId || '', s.file || '', s.name || '', prop(s, 'followAction', 'follow_action', ''), prop(s, 'jumpTargets', 'jump_targets', []), prop(s, 'followAction2', 'follow_action2', ''), prop(s, 'jumpTargets2', 'jump_targets2', []), prop(s, 'launchStyle', 'launch_style', ''), prop(s, 'quantize', 'quantize', ''), prop(s, 'gainDb', 'gain_db', 0), prop(s, 'cueIsolated', 'cue_isolated', false)]);
   }
-  async function restoreEngineGridSnapshot(snap) {
+  async function restoreEngineGridSnapshot(snap, rowMapFn) {
     if (!snap) return;
     const trks = (C() && C().tracks) || {};
     const tids = new Set([...Object.keys(trks), ...Object.keys(snap.slots || {})]);
@@ -706,7 +706,7 @@
     if (snap.sceneBeats) S.sceneBeats = Object.assign({}, snap.sceneBeats);
     else delete S.sceneBeats;
     if (snap.launchMaps && HX.launch && typeof HX.launch._restoreLaunchMaps === 'function') {
-      HX.launch._restoreLaunchMaps(snap.launchMaps);
+      HX.launch._restoreLaunchMaps(snap.launchMaps, rowMapFn);
     } else if (S.session) {
       if (snap.sceneFollowActions) S.session.sceneFollowActions = JSON.parse(JSON.stringify(snap.sceneFollowActions));
       else delete S.session.sceneFollowActions;
@@ -737,7 +737,7 @@
       launchMaps: HX.launch && typeof HX.launch._captureLaunchMaps === 'function' ? HX.launch._captureLaunchMaps() : null,
     };
   }
-  function restoreDemoGridSnapshot(snap) {
+  function restoreDemoGridSnapshot(snap, rowMapFn) {
     if (!snap) return;
     S.scenes = (snap.scenes || []).map((sc) => ({
       name: sc.name, len: sc.len, loopable: sc.loopable,
@@ -751,7 +751,7 @@
     Object.keys(sceneNames).forEach((k) => { delete sceneNames[k]; });
     Object.keys(snap.sceneNames || {}).forEach((k) => { sceneNames[k] = snap.sceneNames[k]; });
     if (snap.launchMaps && HX.launch && typeof HX.launch._restoreLaunchMaps === 'function') {
-      HX.launch._restoreLaunchMaps(snap.launchMaps);
+      HX.launch._restoreLaunchMaps(snap.launchMaps, rowMapFn);
     } else if (S.session) {
       if (snap.sceneFollowActions) S.session.sceneFollowActions = JSON.parse(JSON.stringify(snap.sceneFollowActions));
       else delete S.session.sceneFollowActions;
@@ -1186,7 +1186,8 @@
       if (HX.launch && typeof HX.launch._remapSceneRows === 'function') HX.launch._remapSceneRows(mapDemoIns);
       saveGridState();
       const afterSnap = captureDemoGridSnapshot();
-      pushGridUndo('Insert Scene ' + (ins + 1), () => restoreDemoGridSnapshot(beforeSnap), () => restoreDemoGridSnapshot(afterSnap));
+      const mapDemoInsUndo = (r) => (r === ins ? -1 : r > ins ? r - 1 : r);
+      pushGridUndo('Insert Scene ' + (ins + 1), () => restoreDemoGridSnapshot(beforeSnap, mapDemoInsUndo), () => restoreDemoGridSnapshot(afterSnap, mapDemoIns));
       focusKey = 'scene:' + ins;
       render();
       HX.toast && HX.toast('Inserted Scene ' + (ins + 1), 2000);
@@ -1217,7 +1218,8 @@
         }
         if (HX.launch && typeof HX.launch._remapSceneRows === 'function') HX.launch._remapSceneRows(mapIns);
         const afterSnap = captureEngineGridSnapshot();
-        pushGridUndo('Insert Scene ' + (ins + 1), () => restoreEngineGridSnapshot(beforeSnap), () => restoreEngineGridSnapshot(afterSnap));
+        const mapInsUndo = (r) => (r === ins ? -1 : r > ins ? r - 1 : r);
+        pushGridUndo('Insert Scene ' + (ins + 1), () => restoreEngineGridSnapshot(beforeSnap, mapInsUndo), () => restoreEngineGridSnapshot(afterSnap, mapIns));
         focusKey = 'scene:' + ins;
         if (C() && C().kick) C().kick();
         render();
@@ -1247,9 +1249,11 @@
         if (!L) continue;
         L.scene = ins; /* seamless handoff: keeps startBeat so there is zero audible gap */
       }
-      if (HX.launch && typeof HX.launch._remapSceneRows === 'function') HX.launch._remapSceneRows((r) => (r >= ins ? r + 1 : r));
+      const mapCapDemo = (r) => (r >= ins ? r + 1 : r);
+      const mapCapDemoUndo = (r) => (r === ins ? -1 : r > ins ? r - 1 : r);
+      if (HX.launch && typeof HX.launch._remapSceneRows === 'function') HX.launch._remapSceneRows(mapCapDemo);
       const afterSnap = captureDemoGridSnapshot();
-      pushGridUndo('Capture Scene ' + (ins + 1), () => restoreDemoGridSnapshot(beforeSnap), () => restoreDemoGridSnapshot(afterSnap));
+      pushGridUndo('Capture Scene ' + (ins + 1), () => restoreDemoGridSnapshot(beforeSnap, mapCapDemoUndo), () => restoreDemoGridSnapshot(afterSnap, mapCapDemo));
       focusKey = 'scene:' + ins;
       render();
       HX.toast && HX.toast('Captured playing clips into Scene ' + (ins + 1), 2200);
@@ -1309,7 +1313,8 @@
         if (HX.launch && typeof HX.launch._remapSceneRows === 'function') HX.launch._remapSceneRows(mapRow);
         saveGridState();
         const afterSnap = captureEngineGridSnapshot();
-        pushGridUndo('Capture Scene ' + (ins + 1), () => restoreEngineGridSnapshot(beforeSnap), () => restoreEngineGridSnapshot(afterSnap));
+        const mapCapUndo = (r) => (r === ins ? -1 : r > ins ? r - 1 : r);
+        pushGridUndo('Capture Scene ' + (ins + 1), () => restoreEngineGridSnapshot(beforeSnap, mapCapUndo), () => restoreEngineGridSnapshot(afterSnap, mapRow));
         focusKey = 'scene:' + ins;
         if (typeof HX.launchScene === 'function') HX.launchScene(ins);
         if (C() && C().kick) C().kick();
@@ -1345,7 +1350,8 @@
       if (HX.launch && typeof HX.launch._remapSceneRows === 'function') HX.launch._remapSceneRows(mapDemoDup, { from: idx, to: dstDemo });
       saveGridState();
       const afterSnap = captureDemoGridSnapshot();
-      pushGridUndo('Duplicate ' + sc.name, () => restoreDemoGridSnapshot(beforeSnap), () => restoreDemoGridSnapshot(afterSnap));
+      const mapDemoDupUndo = (r) => (r === dstDemo ? -1 : r > dstDemo ? r - 1 : r);
+      pushGridUndo('Duplicate ' + sc.name, () => restoreDemoGridSnapshot(beforeSnap, mapDemoDupUndo), () => restoreDemoGridSnapshot(afterSnap, mapDemoDup));
       focusKey = 'scene:' + dstDemo;
       render();
       HX.toast && HX.toast('Duplicated scene ' + sc.name, 2200);
@@ -1398,7 +1404,8 @@
         if (HX.launch && typeof HX.launch._remapSceneRows === 'function') HX.launch._remapSceneRows(mapRow, { from: idx, to: dst });
         saveGridState();
         const afterSnap = captureEngineGridSnapshot();
-        pushGridUndo('Duplicate ' + srcName, () => restoreEngineGridSnapshot(beforeSnap), () => restoreEngineGridSnapshot(afterSnap));
+        const mapDupUndo = (r) => (r === dst ? -1 : r > dst ? r - 1 : r);
+        pushGridUndo('Duplicate ' + srcName, () => restoreEngineGridSnapshot(beforeSnap, mapDupUndo), () => restoreEngineGridSnapshot(afterSnap, mapRow));
         focusKey = 'scene:' + dst;
         if (C() && C().kick) C().kick();
         render();
@@ -1428,7 +1435,8 @@
       if (HX.launch && typeof HX.launch._remapSceneRows === 'function') HX.launch._remapSceneRows(mapDemoDel);
       saveGridState();
       const afterSnap = captureDemoGridSnapshot();
-      pushGridUndo('Delete ' + nm, () => restoreDemoGridSnapshot(beforeSnap), () => restoreDemoGridSnapshot(afterSnap));
+      const mapDemoDelUndo = (r) => (r >= idx ? r + 1 : r);
+      pushGridUndo('Delete ' + nm, () => restoreDemoGridSnapshot(beforeSnap, mapDemoDelUndo), () => restoreDemoGridSnapshot(afterSnap, mapDemoDel));
       focusKey = 'scene:' + Math.min(idx, S.scenes.length - 1);
       render();
       HX.toast && HX.toast('Deleted scene ' + nm, 2200);
@@ -1497,7 +1505,8 @@
         if (minEngineRows > 8) minEngineRows = Math.max(8, curRows - 1);
         saveGridState();
         const afterSnap = captureEngineGridSnapshot();
-        pushGridUndo('Delete Scene ' + (idx + 1), () => restoreEngineGridSnapshot(beforeSnap), () => restoreEngineGridSnapshot(afterSnap));
+        const mapDelUndo = (r) => (r >= idx ? (r + 1 < 16 ? r + 1 : -1) : r);
+        pushGridUndo('Delete Scene ' + (idx + 1), () => restoreEngineGridSnapshot(beforeSnap, mapDelUndo), () => restoreEngineGridSnapshot(afterSnap, mapRow));
         focusKey = 'scene:' + Math.max(0, Math.min(idx, engineRowsCount() - 1));
         if (C() && C().kick) C().kick();
         render();
@@ -1530,7 +1539,8 @@
       if (HX.launch && typeof HX.launch._remapSceneRows === 'function') HX.launch._remapSceneRows(mapDemoReo);
       saveGridState();
       const afterSnap = captureDemoGridSnapshot();
-      pushGridUndo('Reorder Scene ' + (f + 1) + ' → ' + (t + 1), () => restoreDemoGridSnapshot(beforeSnap), () => restoreDemoGridSnapshot(afterSnap));
+      const mapDemoReoUndo = (r) => (r === t ? f : (t < f && r > t && r <= f) ? r - 1 : (f < t && r >= f && r < t) ? r + 1 : r);
+      pushGridUndo('Reorder Scene ' + (f + 1) + ' → ' + (t + 1), () => restoreDemoGridSnapshot(beforeSnap, mapDemoReoUndo), () => restoreDemoGridSnapshot(afterSnap, mapDemoReo));
       focusKey = 'scene:' + t;
       render();
       HX.toast && HX.toast('Moved scene to row ' + (t + 1), 1800);
@@ -1602,7 +1612,8 @@
         if (HX.launch && typeof HX.launch._remapSceneRows === 'function') HX.launch._remapSceneRows(mapRow);
         saveGridState();
         const afterSnap = captureEngineGridSnapshot();
-        pushGridUndo('Reorder Scene ' + (f + 1) + ' → ' + (t + 1), () => restoreEngineGridSnapshot(beforeSnap), () => restoreEngineGridSnapshot(afterSnap));
+        const mapReoUndo = (r) => (r === t ? f : (t < f && r > t && r <= f) ? r - 1 : (f < t && r >= f && r < t) ? r + 1 : r);
+        pushGridUndo('Reorder Scene ' + (f + 1) + ' → ' + (t + 1), () => restoreEngineGridSnapshot(beforeSnap, mapReoUndo), () => restoreEngineGridSnapshot(afterSnap, mapRow));
         focusKey = 'scene:' + t;
         if (C() && C().kick) C().kick();
         render();

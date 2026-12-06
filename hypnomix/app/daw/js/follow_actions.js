@@ -83,26 +83,19 @@
     if (calls.length) await batchCueProps(calls);
   }
 
-  /* Apply Scene Follow overrides last after cues-structure refreshes so Spec 7.4 holds (R2-05) */
   async function reassertSceneOverrides() {
     if (!activeSceneFollow || !(HX.cues && HX.cues.tracks)) return;
-    const keys = Object.keys(sceneOverriddenClipFollows);
-    if (!keys.length) return;
-    const calls = [];
+    const keys = Object.keys(sceneOverriddenClipFollows), calls = [];
     for (let i = 0; i < keys.length; i++) {
-      const saved = sceneOverriddenClipFollows[keys[i]];
-      const cs = HX.cues.slot && HX.cues.slot(saved.trackId, saved.slot);
+      const saved = sceneOverriddenClipFollows[keys[i]], cs = HX.cues.slot && HX.cues.slot(saved.trackId, saved.slot);
       if (!cs || cs.empty) continue;
-      const fa1 = cs.followAction || cs.follow_action || 'none';
-      const fa2 = cs.followAction2 || cs.follow_action2 || 'none';
-      if (fa1 !== 'none' || fa2 !== 'none') {
+      if ((cs.followAction || cs.follow_action || 'none') !== 'none' || (cs.followAction2 || cs.follow_action2 || 'none') !== 'none') {
         calls.push({ name: 'cue_set_props', args: { track_id: saved.trackId, slot: saved.slot, follow_action: 'none', follow_action2: 'none' } });
         cs.followAction = 'none'; cs.followAction2 = 'none';
       }
     }
     if (calls.length) await batchCueProps(calls);
   }
-
   function buildRestoreCall(saved) {
     const args = { track_id: saved.trackId, slot: saved.slot, follow_action: saved.follow_action, follow_action2: saved.follow_action2 || 'none' };
     if (saved.follow_action === 'jump' && saved.jump_targets && saved.jump_targets.length) args.jump_targets = saved.jump_targets;
@@ -205,13 +198,21 @@
   };
   L._onSlotsMoved = (moves, copy, snap) => applySlotMoves(moves, !!copy, snap);
   L._captureLaunchMaps = () => JSON.parse(JSON.stringify({ quant: I.captureQuantMap ? I.captureQuantMap() : {}, mode: I.captureModeMaps ? I.captureModeMaps() : {}, userFollow: userSlotFollows, overridden: sceneOverriddenClipFollows, suspended: suspendedEngineFollows, remembered: rememberedClipFollow, sceneFollow: (S.session && S.session.sceneFollowActions) || {} }));
-  L._restoreLaunchMaps = (snap) => {
+  function reconcileActiveSceneFollow(mapRow) {
+    if (!activeSceneFollow) return;
+    const nr = typeof mapRow === 'function' ? mapRow(activeSceneFollow.sceneIdx) : activeSceneFollow.sceneIdx;
+    const cfg = (Number.isInteger(nr) && nr >= 0) ? L.getSceneFollowConfig(nr) : null;
+    if (!cfg || !cfg.enabled || (cfg.actionA === 'none' && cfg.actionB === 'none')) { activeSceneFollow = null; return; }
+    activeSceneFollow.sceneIdx = nr; activeSceneFollow.cfg = cfg;
+  }
+  L._restoreLaunchMaps = (snap, rowMapFn) => {
     if (!snap) return;
     if (I.restoreQuantMap) I.restoreQuantMap(snap.quant);
     if (I.restoreModeMaps) I.restoreModeMaps(snap.mode);
     const rep = (dst, src) => { for (const k of Object.keys(dst)) delete dst[k]; if (src) Object.assign(dst, JSON.parse(JSON.stringify(src))); };
     rep(userSlotFollows, snap.userFollow); rep(sceneOverriddenClipFollows, snap.overridden); rep(suspendedEngineFollows, snap.suspended); rep(rememberedClipFollow, snap.remembered);
     if (S.session && snap.sceneFollow) S.session.sceneFollowActions = JSON.parse(JSON.stringify(snap.sceneFollow));
+    reconcileActiveSceneFollow(rowMapFn);
     persistFollowState();
     if (typeof L.syncSlotDecorations === 'function') L.syncSlotDecorations();
     if (HX.emit) HX.emit('scene-follow', { restored: true });

@@ -3446,5 +3446,159 @@ class TestRound6Fixes(unittest.TestCase):
         self.assertEqual(out["afterReload"], {"r1": expected_r1, "r2": empty_row, "r3": empty_row})
 
 
+class TestRound7Fixes(unittest.TestCase):
+    """Round 7 fixes for R6-3 and R6-4 from neon-review-sv-merged-r4-report.md."""
+
+    def test_r6_3_scene_edit_undo_redo_remaps_or_cancels_active_scene_follow(self):
+        out = _run_node(
+            f"""
+            const listeners = {{}}, launchedScenes = [];
+            const mkEl = (tag, cls) => {{
+              const set = new Set((cls || '').split(/\\s+/).filter(Boolean));
+              const ds = {{}}, kids = [];
+              const el = {{
+                tagName: String(tag || 'div').toUpperCase(),
+                dataset: ds, children: kids, kids,
+                style: {{ setProperty: () => {{}}, removeProperty: () => {{}} }},
+                tabIndex: -1,
+                classList: {{
+                  add: (...cs) => cs.forEach((c) => set.add(c)),
+                  remove: (...cs) => cs.forEach((c) => set.delete(c)),
+                  toggle: (c, f) => (f === undefined ? (set.has(c) ? (set.delete(c), false) : (set.add(c), true)) : (f ? (set.add(c), true) : (set.delete(c), false))),
+                  contains: (c) => set.has(c),
+                }},
+                setAttribute: (k, v) => {{ if (k.startsWith('data-')) ds[k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase())] = String(v); }},
+                getAttribute: () => null,
+                append: (...ns) => ns.forEach((n) => {{ if (n && typeof n === 'object') {{ n.parentNode = el; kids.push(n); }} }}),
+                appendChild: (n) => {{ if (n && typeof n === 'object') {{ n.parentNode = el; kids.push(n); }} return n; }},
+                replaceChildren: (...ns) => {{ kids.length = 0; el.append(...ns); }},
+                addEventListener: () => {{}}, removeEventListener: () => {{}},
+                querySelector: () => null, querySelectorAll: () => [],
+                closest: () => null, contains: () => false, focus: () => {{}},
+              }};
+              return el;
+            }};
+            const viewEl = mkEl('div', ''), gridEl = mkEl('div', 'sg'), stripEl = mkEl('div', ''), qbarWrap = mkEl('div', '');
+            viewEl.append(gridEl, stripEl, qbarWrap);
+            const slots = {{
+              0: {{ slot: 0, empty: false, name: 'S0', regionId: 'r0', beats: 4, followAction: 'none', followAction2: 'none', state: 'stopped' }},
+              1: {{ slot: 1, empty: false, name: 'S1', regionId: 'r1', beats: 4, followAction: 'none', followAction2: 'none', state: 'stopped' }},
+              2: {{ slot: 2, empty: false, name: 'S2', regionId: 'r2', beats: 4, followAction: 'none', followAction2: 'none', state: 'stopped' }},
+            }};
+            const S = {{
+              session: {{
+                id: 'r6-3-s', tempo: 120, meter: [4, 4],
+                master: {{ id: 'master', name: 'Master', color: '#e0895d', vol: 0, pan: 0 }},
+                tracks: [{{ id: '312', name: 'Drums', kind: 'audio', color: '#e0895d', vol: 0, pan: 0, clips: [] }}],
+              }},
+              scenes: [], launched: {{}}, history: [], future: [],
+              ui: {{ view: 'session', selectedTrackId: '312', clipId: null }},
+            }};
+            const h = (tagSpec, attrs, ...children) => {{
+              const parts = String(tagSpec || 'div').split('.');
+              const el = mkEl(parts[0] || 'div', parts.slice(1).join(' '));
+              const flat = (arr) => arr.forEach((c) => (Array.isArray(c) ? flat(c) : (c && typeof c === 'object' && el.appendChild(c))));
+              flat(children);
+              return el;
+            }};
+            const window = {{
+              addEventListener: () => {{}}, removeEventListener: () => {{}},
+              HX: {{
+                S, h, T: {{ playing: true }}, pos: () => 0,
+                $: (sel) => (sel === '#viewSession' ? viewEl : sel === '#sesGrid' ? gridEl : sel === '#sesStrip' ? stripEl : sel === '#sesBar' ? qbarWrap : null),
+                prefs: {{ get: (_, d) => d, set: () => {{}} }},
+                cues: {{
+                  available: () => true, rolling: true, rows: 8,
+                  columns: () => S.session.tracks,
+                  tracks: {{ '312': {{ trackId: '312', playingSlot: -1, slots }} }},
+                  slot: (tid, n) => (tid === '312' ? slots[n] || null : null),
+                  kick: () => {{}},
+                }},
+                cueSetClip: async (tid, n, src) => {{
+                  if (src && src.clear) {{ delete slots[n]; return {{ ok: true }}; }}
+                  const p = src.props || {{}};
+                  slots[n] = Object.assign({{
+                    slot: n, empty: false, name: p.name || 'Clip', regionId: src.regionId || 'r', beats: 4,
+                    followAction: p.follow_action || 'none', followAction2: p.follow_action2 || 'none',
+                  }}, p);
+                  return {{ ok: true }};
+                }},
+                mcp: {{ connected: true, has: (t) => ['cue_set_props', 'cue_launch', 'cue_stop'].includes(t), call: async () => ({{ ok: true }}) }},
+                backToArrangement: async () => ({{ ok: true }}),
+                select: () => {{}}, launch: () => {{}},
+                launchScene: (n) => launchedScenes.push(n),
+                stopTrackClip: () => {{}},
+                on: (ev, fn) => {{ (listeners[ev] = listeners[ev] || []).push(fn); }},
+                emit: (ev, p) => {{ (listeners[ev] || []).forEach((fn) => fn(p)); }},
+                onFrame: () => {{}}, bindDrag: () => {{}}, meterDb: () => -60,
+                isTrackSelected: () => false,
+                track: (id) => S.session.tracks.find((t) => t.id === id) || null,
+                fmtDb: () => '0.0', fmtPan: () => 'C', dbToY: () => 0.5, yToDb: () => 0, markHeld: () => {{}},
+                toast: () => {{}}, info: () => {{}},
+              }},
+              localStorage: {{ getItem: () => null, setItem: () => {{}} }},
+            }};
+            global.window = window; global.localStorage = window.localStorage;
+            global.document = {{
+              head: {{ appendChild: () => {{}} }},
+              body: mkEl('body', ''), documentElement: mkEl('html', ''),
+              getElementById: (id) => (id === 'viewSession' ? viewEl : id === 'sesGrid' ? gridEl : null),
+              querySelector: () => null, querySelectorAll: () => [],
+              createElement: (tag) => mkEl(tag, ''), addEventListener: () => {{}},
+            }};
+            {REQUIRE_LAUNCH_ALL}
+            require({json.dumps(str(JS / "clips.js"))});
+            window.HX.mountSession();
+            (async () => {{
+              const L = window.HX.launch;
+              const snapActive = () => {{
+                const a = L.getActiveSceneFollow();
+                return a ? {{ idx: a.sceneIdx, jumpA: a.cfg && a.cfg.jumpTargetsA }} : null;
+              }};
+              /* 1) deleteScene(0) while Scene 1 (jumpTargetsA:[2]) is active -> Undo -> Redo -> Undo */
+              L.setSceneFollowConfig(1, {{ enabled: true, bars: 2, actionA: 'jump', jumpTargetsA: [2], chanceA: 100 }});
+              L.onSceneLaunched(1, {{ beat: 0 }});
+              await window.HX.deleteScene(0);
+              const delEntry = S.history[S.history.length - 1];
+              const afterDel = snapActive();
+              await delEntry.undo();
+              const afterDelUndo = snapActive();
+              await delEntry.redo();
+              const afterDelRedo = snapActive();
+              await delEntry.undo();
+              /* 2) duplicateScene(1) creates row 2; launch active Scene Follow on duplicated row 2; Undo -> MUST cancel cleanly */
+              await window.HX.duplicateScene(1);
+              const dupEntry = S.history[S.history.length - 1];
+              L.onSceneLaunched(2, {{ beat: 0 }});
+              const activeOnDupRow = snapActive();
+              await dupEntry.undo();
+              const afterDupUndo = snapActive();
+              /* 3) reorderScene(1, 2) while Scene 1 (jumpTargetsA:[2]) is active -> Undo -> Redo */
+              L.onSceneLaunched(1, {{ beat: 0 }});
+              await window.HX.reorderScene(1, 2);
+              const reoEntry = S.history[S.history.length - 1];
+              const afterReo = snapActive();
+              await reoEntry.undo();
+              const afterReoUndo = snapActive();
+              await reoEntry.redo();
+              const afterReoRedo = snapActive();
+              console.log(JSON.stringify({{
+                afterDel, afterDelUndo, afterDelRedo,
+                activeOnDupRow, afterDupUndo,
+                afterReo, afterReoUndo, afterReoRedo,
+              }}));
+            }})();
+            """
+        )
+        self.assertEqual(out["afterDel"], {"idx": 0, "jumpA": [1]})
+        self.assertEqual(out["afterDelUndo"], {"idx": 1, "jumpA": [2]})
+        self.assertEqual(out["afterDelRedo"], {"idx": 0, "jumpA": [1]})
+        self.assertIsNotNone(out["activeOnDupRow"])
+        self.assertIsNone(out["afterDupUndo"])
+        self.assertEqual(out["afterReo"], {"idx": 2, "jumpA": [1]})
+        self.assertEqual(out["afterReoUndo"], {"idx": 1, "jumpA": [2]})
+        self.assertEqual(out["afterReoRedo"], {"idx": 2, "jumpA": [1]})
+
+
 if __name__ == "__main__":
     unittest.main()
