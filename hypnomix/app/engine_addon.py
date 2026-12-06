@@ -30,6 +30,8 @@ report unless you add --yes.
 """
 import argparse
 import base64
+import contextlib
+import errno
 import gzip
 import hashlib
 import json
@@ -78,7 +80,151 @@ _PLACE = {"darwin": "the Mac", "mac": "the Mac", "windows": "Windows", "linux": 
 PUBLIC_KEY_PEM = ""                            # PEM public key for verifying detached archive signatures
 LOCK = threading.Lock()
 _START_LOCK = threading.Lock()
+_CANCEL = threading.Event()
+_INSTALL_DONE = threading.Event()
+_INSTALL_DONE.set()
 JOB = {"status": "idle", "got": 0, "size": 0, "error": ""}      # idle | downloading | verifying | unpacking | checking | installing | done | error
+
+
+class _LockBusy(Exception):
+    pass
+
+
+def _lock_handle(fh):
+    """Non-blocking exclusive advisory lock on an open file handle; raises _LockBusy if held by another process."""
+    try:
+        import fcntl
+        try:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as e:
+            if isinstance(e, BlockingIOError) or e.errno in (errno.EAGAIN, errno.EACCES, errno.EWOULDBLOCK):
+                raise _LockBusy() from e
+            raise
+    except ImportError:                                        # Windows
+        import msvcrt
+        fh.seek(0)
+        try:
+            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError as e:
+            if isinstance(e, PermissionError) or e.errno in (errno.EACCES, errno.EDEADLK):
+                raise _LockBusy() from e
+            raise
+
+
+def _unlock_and_cleanup(fh, lock_path):
+    """Release advisory lock and remove lock_path without disturbing a different inode."""
+    if os.name == "nt":
+        try:
+            import msvcrt
+            fh.seek(0)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+        except OSError:
+            pass
+        try:
+            fh.close()
+        except OSError:
+            pass
+        try:
+            if lock_path.exists() and not lock_path.is_symlink():
+                lock_path.unlink()
+        except OSError:
+            pass
+    else:
+        try:
+            st_fd = os.fstat(fh.fileno())
+            st_p = os.lstat(lock_path)
+            if not lock_path.is_symlink() and st_fd.st_ino == st_p.st_ino and st_fd.st_dev == st_p.st_dev:
+                lock_path.unlink()
+        except OSError:
+            pass
+        try:
+            fh.close()
+        except OSError:
+            pass
+
+
+@contextlib.contextmanager
+def _addon_lock(create=True):
+    """Cross-process non-blocking lock on root() / '.addon.lock'."""
+    r = root()
+    lock_path = r / ".addon.lock"
+    fh = None
+    for _ in range(3):
+        try:
+            if create:
+                from hypnomix.core import paths
+                paths.private_dir(r)
+            if lock_path.is_symlink():
+                raise AddonError("refused: unsafe add-on lock link")
+            fh = open(lock_path, "a+b")
+            _lock_handle(fh)
+            if os.name != "nt":
+                st_fd = os.fstat(fh.fileno())
+                st_p = os.lstat(lock_path)
+                if st_fd.st_ino != st_p.st_ino or st_fd.st_dev != st_p.st_dev:
+                    fh.close()
+                    fh = None
+                    continue
+            break
+        except _LockBusy:
+            if fh is not None:
+                try:
+                    fh.close()
+                except OSError:
+                    pass
+            raise AddonError("HypnoMix Studio is being added or removed right now: wait for it to finish.")
+        except FileNotFoundError:
+            if fh is not None:
+                try:
+                    fh.close()
+                except OSError:
+                    pass
+                fh = None
+            continue
+        except AddonError:
+            if fh is not None:
+                try:
+                    fh.close()
+                except OSError:
+                    pass
+            raise
+        except OSError as e:
+            if fh is not None:
+                try:
+                    fh.close()
+                except OSError:
+                    pass
+            raise AddonError(f"could not lock the HypnoMix Studio folder ({e.strerror or e})")
+    if fh is None:
+        raise AddonError("HypnoMix Studio is being added or removed right now: wait for it to finish.")
+    try:
+        yield
+    finally:
+        _unlock_and_cleanup(fh, lock_path)
+
+
+def _other_process_locked():
+    """Non-blocking probe: True when another process currently holds root() / '.addon.lock'."""
+    lock_path = root() / ".addon.lock"
+    if not lock_path.exists() or lock_path.is_symlink():
+        return False
+    fh = None
+    try:
+        fh = open(lock_path, "r+b")
+        _lock_handle(fh)
+        _unlock_and_cleanup(fh, lock_path)
+        fh = None
+        return False
+    except _LockBusy:
+        return True
+    except OSError:
+        return False
+    finally:
+        if fh is not None:
+            try:
+                fh.close()
+            except OSError:
+                pass
 
 
 class AddonError(Exception):
@@ -283,42 +429,135 @@ def find():
 
 
 def _under_root(prog):
-    r, q = os.path.realpath(root()), os.path.realpath(str(prog))
-    return q.startswith(r + os.sep)
+    if not prog:
+        return False
+    try:
+        r = os.path.normcase(os.path.realpath(root()))
+        q = os.path.normcase(os.path.realpath(str(prog)))
+        return q.startswith(r.rstrip(os.sep) + os.sep)
+    except OSError:
+        return False
+
+
+def _parse_pid(val):
+    return val if isinstance(val, int) and not isinstance(val, bool) and 1 < val < MAX_PID else 0
+
+
+def _is_runfile_name(name):
+    return name == RUNFILE or (name.startswith(RUNFILE + "-") and len(name) > len(RUNFILE) + 1)
+
+
+def _read_runfile(path):
+    try:
+        d = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(d, dict):
+        return None
+    pid = _parse_pid(d.get("pid"))
+    if not pid:
+        return None
+    prog = d.get("program")
+    return {"pid": pid, "program": prog if isinstance(prog, str) else ""}
+
+
+def _atomic_write_text(path, text):
+    tmp = path.with_name(f"{RUNFILE}.tmp-{secrets.token_hex(4)}")
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, path)
+    finally:
+        try:
+            if tmp.exists() or tmp.is_symlink():
+                tmp.unlink()
+        except OSError:
+            pass
+
+
+def _live_root_runfiles(prune=False):
+    """Yield (path, info) for every live running marker directly under root(). Optionally prune dead '.running-*' markers."""
+    try:
+        entries = list(root().iterdir())
+    except OSError:
+        return
+    for p in entries:
+        if not _is_runfile_name(p.name) or p.is_symlink() or not p.is_file():
+            continue
+        info = _read_runfile(p)
+        if info is not None and _alive(info["pid"]):
+            yield p, info
+        elif prune and p.name.startswith(RUNFILE + "-"):
+            try:
+                if info is not None or (time.time() - p.stat().st_mtime > STALE_S):
+                    p.unlink()
+            except OSError:
+                pass
 
 
 def mark_running(prog, pid):
-    """The app started the engine at prog (process pid): write engine/.running, so the command line and the Assistant,
-    which are other processes, can see it runs. Only for an engine inside the add-on folder. Never raises."""
+    """The app started the engine at prog (process pid): write engine/.running-<pid> (and legacy engine/.running),
+    so the command line and other app copies can see it runs. Only for an engine inside the add-on folder. Never raises."""
     try:
-        if not _under_root(prog):
+        if isinstance(pid, bool):
             return
-        f = root() / RUNFILE
-        tmp = f.with_name(RUNFILE + f".{secrets.token_hex(3)}")
-        tmp.write_text(json.dumps(dict(pid=int(pid), program=str(prog), app=os.getpid(), started=time.time())), encoding="utf-8")
-        os.replace(tmp, f)
+        pid_i = _parse_pid(int(pid))
+        if not pid_i or not _under_root(prog):
+            return
+        root().mkdir(parents=True, exist_ok=True)
+        list(_live_root_runfiles(prune=True))
+        payload = json.dumps(dict(pid=pid_i, program=str(prog), app=os.getpid(), started=time.time()))
+        _atomic_write_text(root() / f"{RUNFILE}-{pid_i}", payload)
+        _atomic_write_text(root() / RUNFILE, payload)
     except Exception:
         pass
 
 
 def clear_running(pid):
-    """The engine process pid has ended: remove engine/.running when it is the one named there. Never raises."""
+    """The engine process pid has ended: remove engine/.running-<pid> (and engine/.running when it names this pid). Never raises."""
     try:
-        f = root() / RUNFILE
-        if _marked_pid() == pid:
-            f.unlink()
+        if isinstance(pid, bool):
+            return
+        pid_i = _parse_pid(int(pid))
+        if not pid_i:
+            return
+        r = root()
+        pf = r / f"{RUNFILE}-{pid_i}"
+        try:
+            if pf.is_file() and not pf.is_symlink():
+                pf.unlink()
+        except OSError:
+            pass
+        lf = r / RUNFILE
+        if lf.is_file() and not lf.is_symlink():
+            info = _read_runfile(lf)
+            if info and info["pid"] == pid_i:
+                try:
+                    lf.unlink()
+                except OSError:
+                    pass
+        list(_live_root_runfiles(prune=True))
     except Exception:
         pass
 
 
 def _marked_pid():
+    info = _read_runfile(root() / RUNFILE)
+    return info["pid"] if info else 0
+
+
+def _pid_alive(pid):
+    """True when process pid exists (for app/installer markers where pid may not be its own process group)."""
+    if not _parse_pid(pid):
+        return False
+    if os.name == "nt":
+        return _alive(pid)
     try:
-        d = json.loads((root() / RUNFILE).read_text(encoding="utf-8"))
-        pid = d.get("pid") if isinstance(d, dict) else None
-        # a process id is a small number: a forged or damaged marker with a huge one would raise OverflowError in os.killpg
-        return pid if isinstance(pid, int) and not isinstance(pid, bool) and 1 < pid < MAX_PID else 0
-    except (OSError, ValueError):
-        return 0
+        os.kill(pid, 0)
+        return True
+    except PermissionError:
+        return True
+    except (OSError, OverflowError, ValueError):
+        return False
 
 
 def _alive(pid):
@@ -347,6 +586,20 @@ def _alive(pid):
         return False
 
 
+def _daw_engine_program(e):
+    """The binary path that daw.ENGINE is running (or None)."""
+    proc = getattr(e, "proc", None)
+    args = getattr(proc, "args", None)
+    if isinstance(args, (list, tuple)) and args:
+        return args[0]
+    if isinstance(args, (str, Path)) and str(args):
+        return args
+    binary = getattr(e, "binary", None)
+    if callable(binary):
+        return binary()
+    return getattr(e, "_last_binary", None)
+
+
 def running():
     """Is an engine from the add-on running now, started by this app process or by another (a stale marker, left by an
     engine that is gone, does not count)? Then it must not be removed or replaced."""
@@ -354,10 +607,15 @@ def running():
         from hypnomix.app import daw
         e = daw.ENGINE
         if e.mode == "engine" and e.proc is not None and e.proc.poll() is None:
-            return True
+            if _under_root(_daw_engine_program(e)):
+                return True
     except Exception:
         pass
-    return _alive(_marked_pid())
+    for _, info in _live_root_runfiles(prune=True):
+        prog = info.get("program")
+        if not prog or _under_root(prog):
+            return True
+    return False
 
 
 def _recorded(ver):
@@ -399,7 +657,9 @@ def state():
     f = find()
     current = bool(cur) and cur in have and not _stale(cur, e)
     rebuilt = bool(cur) and cur in have and not current
-    needs_update = bool(e) and bool(have) and not current
+    downgrade = bool(e) and bool(have) and not current and not rebuilt and _vkey(cur) < _vkey(have[0])
+    needs_update = bool(e) and bool(have) and not current and not downgrade
+    selected_installed = cur if cur in have else (have[0] if have else "")
     job = dict(JOB)
     if not sup:
         msg = unavailable_message()
@@ -408,21 +668,24 @@ def state():
     elif e and rebuilt:
         msg = (f"A rebuilt HypnoMix Studio {cur} has been published: the one added is not the file this version of HypnoMix names. "
                "Add it to replace the old one.")
+    elif e and downgrade:
+        msg = (f"This version of HypnoMix works with HypnoMix Studio engine {cur}, and a newer version ({have[0]}) is already added. "
+               f"You can keep using {have[0]}, or add {cur} alongside it ({have[0]} is kept).")
     elif e and needs_update:
         msg = (f"This version of HypnoMix works with HypnoMix Studio engine {cur}, and {have[0]} is what is added now. "
                "Add the new one: the old one is kept until the new one has run once.")
     elif e:
         msg = "HypnoMix Studio is not added yet: it is fetched once, on your click, from the project's release page."
     elif have:
-        msg = f"HypnoMix Studio {have[0]} is added."
+        msg = f"HypnoMix Studio {selected_installed} is added."
     else:
         msg = unavailable_message()
     beta = bool(e and e.get("beta"))
     if beta:
         msg += (f" HypnoMix Studio for {'Intel Macs' if key == 'darwin-x86_64' else _place(key)} is a beta: it has not been tested on many computers yet. If it gives you"
                 " trouble, HypnoMix Standalone works with Live, REAPER or another DAW.")
-    return dict(available=bool(e), supported=sup, beta=beta, min_os=(e.get("min_os") or "") if e else "", platform=key, version=cur, installed=have[0] if have else "", versions=have, current=current,
-                needs_update=needs_update, size=e["size"] if e else 0, size_text=_size_text(e["size"] if e else 0),
+    return dict(available=bool(e), supported=sup, beta=beta, min_os=(e.get("min_os") or "") if e else "", platform=key, version=cur, installed=selected_installed, versions=have, current=current,
+                needs_update=needs_update, downgrade=downgrade, size=e["size"] if e else 0, size_text=_size_text(e["size"] if e else 0),
                 where=str(root() / cur) if cur else str(root()), program=str(f) if f else "", running=running(),
                 message=msg, what=_what(e, key), licence=LICENCE, job=job, busy=job["status"] in _BUSY)
 
@@ -542,6 +805,31 @@ def kit_problems(kit, builder=False):
 
 
 # ---------------------------------------------------------------- adding it
+def _is_active_incoming(p):
+    """True when staging folder p holds a live installer marker (.installing/.lock/LOCK)."""
+    try:
+        for name in (".installing", ".lock", "LOCK"):
+            marker = p / name
+            if marker.exists() or marker.is_symlink():
+                try:
+                    d = json.loads(marker.read_text(encoding="utf-8"))
+                    if isinstance(d, dict) and "pid" in d:
+                        pid = _parse_pid(d.get("pid"))
+                        if pid and _pid_alive(pid):
+                            return True
+                        continue
+                except (OSError, ValueError):
+                    pass
+                try:
+                    if time.time() - marker.stat().st_mtime <= STALE_S:
+                        return True
+                except OSError:
+                    return True
+    except OSError:
+        return True
+    return False
+
+
 def _tidy_staging(older_than=STALE_S):
     """Remove half-made folders (.incoming-*, .old-*) left by an add that was cut off. They are only ever made here."""
     try:
@@ -550,6 +838,8 @@ def _tidy_staging(older_than=STALE_S):
         return
     for p in entries:
         try:
+            if p.name.startswith(".incoming-") and p.is_dir() and not p.is_symlink() and _is_active_incoming(p):
+                continue
             if p.name.startswith((".incoming-", ".old-")) and (older_than is None or time.time() - p.stat().st_mtime > older_than):
                 _rm(p)
         except OSError:
@@ -578,13 +868,31 @@ def install(progress=None, cancel=None):
     engine already added and whole is left as it is."""
     if not LOCK.acquire(blocking=False):
         raise AddonError("HypnoMix Studio is being added or removed right now: wait for it to finish.")
+    _INSTALL_DONE.clear()
+    cancelled = [False]
+
+    def _cancelled():
+        if _CANCEL.is_set() or (cancel and cancel()):
+            cancelled[0] = True
+        return cancelled[0]
+
     try:
-        _install(progress, cancel)
+        if not entry():
+            msg = unavailable_message()
+            JOB.update(status="error", error=msg)
+            raise AddonError(msg)
+        with _addon_lock(create=True):
+            _install(progress, _cancelled)
     except BaseException as e:
-        JOB.update(status="error", error=str(e) if isinstance(e, AddonError) else f"adding HypnoMix Studio failed: {e}")
+        if cancelled[0]:
+            JOB.update(status="idle", got=0, size=0, error="")
+        else:
+            JOB.update(status="error", error=str(e) if isinstance(e, AddonError) else f"adding HypnoMix Studio failed: {e}")
         raise
     finally:
+        _CANCEL.clear()
         LOCK.release()
+        _INSTALL_DONE.set()
     return state()
 
 
@@ -607,6 +915,8 @@ def _install(progress, cancel):
         return
     if (final.exists() or final.is_symlink()) and running():
         raise AddonError("HypnoMix Studio is running: close the DAW view (or stop the engine there) first, then add it again.")
+    if cancel and cancel():
+        raise AddonError("cancelled: nothing was added")
     paths.private_dir(root())
     _tidy_staging()
     _free(e["size"] * 3 + (256 << 20), root())
@@ -615,6 +925,7 @@ def _install(progress, cancel):
     try:
         from urllib.parse import urlsplit
         stage.mkdir(mode=0o700)
+        (stage / ".installing").write_text(json.dumps({"pid": os.getpid(), "engine": ver, "started": time.time()}), encoding="utf-8")
         is_zip = urlsplit(e["url"]).path.lower().endswith(".zip")
         arc = stage / ("engine.zip" if is_zip else "engine.tar.gz")
 
@@ -623,10 +934,14 @@ def _install(progress, cancel):
             if progress:
                 progress(what, got, total or e["size"])
 
+        if cancel and cancel():
+            raise AddonError("cancelled: nothing was added")
         try:
             digest = I.download(e["url"], arc, None, e["size"], tick, e["size"] + SLACK, deadline, cancel)
         except I.StoreError as ex:
             raise AddonError(f"{ex}")
+        if cancel and cancel():
+            raise AddonError("cancelled: nothing was added")
         JOB.update(status="verifying")
         if digest != e["sha256"]:                                   # BEFORE anything is unpacked
             _rm(arc)
@@ -637,6 +952,8 @@ def _install(progress, cancel):
                 _rm(arc)
                 raise AddonError("The download's signature could not be verified, so it was deleted and nothing was added. "
                                  "Try again later.")
+        if cancel and cancel():
+            raise AddonError("cancelled: nothing was added")
         JOB.update(status="unpacking")
         kit = stage / "kit"
         try:
@@ -646,6 +963,8 @@ def _install(progress, cancel):
         except (KeyError, ValueError, EOFError, tarfile.TarError, zipfile.BadZipFile, zlib.error) as ex:    # a damaged archive that passed the fingerprint
             raise AddonError(f"The engine archive was refused: it is damaged and could not be unpacked ({type(ex).__name__}).")
         _rm(arc)
+        if cancel and cancel():
+            raise AddonError("cancelled: nothing was added")
         JOB.update(status="checking")
         why = kit_problems(kit)
         if why:
@@ -658,6 +977,8 @@ def _install(progress, cancel):
             sync_studio_scripts(kit)
         except Exception as ex:
             print(f"hypnomix: warning: could not sync Studio scripts into {kit}: {ex}", file=sys.stderr)
+        if cancel and cancel():
+            raise AddonError("cancelled: nothing was added")
         JOB.update(status="installing")
         _swap(kit, final)
         JOB.update(status="done")
@@ -686,11 +1007,13 @@ def start_install():
     with _START_LOCK:
         if JOB["status"] in _BUSY:
             return state()
-        if LOCK.locked():
+        if LOCK.locked() or _other_process_locked():
             raise AddonError("HypnoMix Studio is being added or removed right now: wait for it to finish.")
         e = entry()
         if not e:
             raise AddonError(unavailable_message())
+        _CANCEL.clear()
+        _INSTALL_DONE.clear()
         JOB.update(status="downloading", got=0, size=e["size"], error="")
 
     def run():
@@ -699,7 +1022,23 @@ def start_install():
         except BaseException as exc:
             if JOB["status"] in _BUSY:
                 JOB.update(status="error", error=str(exc) if isinstance(exc, AddonError) else f"adding HypnoMix Studio failed: {exc}")
-    threading.Thread(target=run, daemon=True).start()
+        finally:
+            _INSTALL_DONE.set()
+    try:
+        threading.Thread(target=run, daemon=True).start()
+    except BaseException:
+        _INSTALL_DONE.set()
+        JOB.update(status="error", error="adding HypnoMix Studio failed: could not start background task")
+        raise
+    return state()
+
+
+def cancel_install(wait=5.0):
+    """Cooperatively cancel an in-flight download/install and wait briefly for cleanup -> state()."""
+    if JOB.get("status") in _BUSY or LOCK.locked():
+        _CANCEL.set()
+        if wait and not _INSTALL_DONE.is_set():
+            _INSTALL_DONE.wait(timeout=wait)
     return state()
 
 
@@ -707,26 +1046,38 @@ def start_install():
 def remove():
     """Remove every engine this add-on put on the computer -> state(). Refused, with one sentence, while the engine runs."""
     if not LOCK.acquire(blocking=False):
-        raise AddonError("HypnoMix Studio is being added right now: wait for it to finish.")
+        raise AddonError("HypnoMix Studio is being added or removed right now: wait for it to finish.")
     try:
-        if running():                                               # from any process: the app's own, or the marker another process left
-            raise AddonError("HypnoMix Studio is running: close the DAW view (or stop the engine there) first, then remove it.")
-        try:
-            entries = list(root().iterdir())
-        except OSError:
-            entries = []
-        for p in entries:
-            if VERSION.fullmatch(p.name):
-                if p.is_dir() and not p.is_symlink() and _is_active_version(p):
+        if not root().exists():
+            if running():
+                raise AddonError("HypnoMix Studio is running: close the DAW view (or stop the engine there) first, then remove it.")
+            JOB.update(status="idle", got=0, size=0, error="")
+            return state()
+        with _addon_lock(create=False):
+            if running():                                               # from any process: the app's own, or the marker another process left
+                raise AddonError("HypnoMix Studio is running: close the DAW view (or stop the engine there) first, then remove it.")
+            try:
+                entries = list(root().iterdir())
+            except OSError:
+                entries = []
+            for p in entries:
+                if p.name == ".addon.lock":
                     continue
-                _rm(p)
-            elif p.name.startswith((".incoming-", ".old-", RUNFILE)):
-                _rm(p)
+                if VERSION.fullmatch(p.name):
+                    if p.is_dir() and not p.is_symlink() and _is_active_version(p):
+                        continue
+                    _rm(p)
+                elif p.name.startswith(".incoming-"):
+                    if p.is_dir() and not p.is_symlink() and _is_active_incoming(p):
+                        continue
+                    _rm(p)
+                elif p.name.startswith((".old-", RUNFILE)):
+                    _rm(p)
+            JOB.update(status="idle", got=0, size=0, error="")
         try:
             root().rmdir()                                          # only when nothing else is in it
         except OSError:
             pass
-        JOB.update(status="idle", got=0, size=0, error="")
     finally:
         LOCK.release()
     return state()
@@ -739,13 +1090,16 @@ def _is_active_version(p):
             marker = p / name
             if marker.exists() or marker.is_symlink():
                 return True
-        rf = p / RUNFILE
-        if rf.exists() or rf.is_symlink():
+        for rf in p.iterdir():
+            if not _is_runfile_name(rf.name):
+                continue
+            if rf.is_symlink():
+                return True
             try:
                 d = json.loads(rf.read_text(encoding="utf-8"))
                 if isinstance(d, dict) and "pid" in d:
-                    pid = d.get("pid")
-                    if isinstance(pid, int) and not isinstance(pid, bool) and 1 < pid < MAX_PID and _alive(pid):
+                    pid = _parse_pid(d.get("pid"))
+                    if pid and _alive(pid):
                         return True
                 else:
                     return True
@@ -753,28 +1107,25 @@ def _is_active_version(p):
                 return True
     except OSError:
         return True
-    try:
-        rp = os.path.normcase(os.path.realpath(str(p)))
-        d = json.loads((root() / RUNFILE).read_text(encoding="utf-8"))
-        if isinstance(d, dict):
-            pid = d.get("pid")
-            prog = d.get("program")
-            if isinstance(pid, int) and not isinstance(pid, bool) and 1 < pid < MAX_PID and _alive(pid):
-                if isinstance(prog, str) and prog:
-                    rq = os.path.normcase(os.path.realpath(prog))
-                    if rq == rp or rq.startswith(rp + os.sep):
-                        return True
-    except (OSError, ValueError):
-        pass
+    rp = os.path.normcase(os.path.realpath(str(p)))
+    rp_prefix = rp.rstrip(os.sep) + os.sep
+    for _, info in _live_root_runfiles(prune=False):
+        prog = info.get("program")
+        if prog:
+            try:
+                rq = os.path.normcase(os.path.realpath(prog))
+                if rq == rp or rq.startswith(rp_prefix):
+                    return True
+            except OSError:
+                pass
     try:
         from hypnomix.app import daw
         e = daw.ENGINE
         if e.mode == "engine" and e.proc is not None and e.proc.poll() is None:
-            args = getattr(e.proc, "args", None)
-            if isinstance(args, (list, tuple)) and args:
-                rp = os.path.normcase(os.path.realpath(str(p)))
-                rq = os.path.normcase(os.path.realpath(str(args[0])))
-                if rq == rp or rq.startswith(rp + os.sep):
+            prog = _daw_engine_program(e)
+            if prog:
+                rq = os.path.normcase(os.path.realpath(str(prog)))
+                if rq == rp or rq.startswith(rp_prefix):
                     return True
     except Exception:
         pass
@@ -790,29 +1141,37 @@ def note_ran(prog):
         if not LOCK.acquire(blocking=False):
             return []
         locked = True
-        if JOB.get("status") in _BUSY or (root() / "LOCK").exists() or (root() / "LOCK").is_symlink():
+        if JOB.get("status") in _BUSY or not root().exists():
             return []
-        r, q = os.path.realpath(root()), os.path.realpath(str(prog))
-        if not os.path.normcase(q).startswith(os.path.normcase(r) + os.sep):
+        if (root() / "LOCK").exists() or (root() / "LOCK").is_symlink():
             return []
-        ver = Path(q[len(r) + 1:]).parts[0]
+        r = os.path.realpath(root())
+        q = os.path.realpath(str(prog))
+        r_norm = os.path.normcase(r).rstrip(os.sep) + os.sep
+        if not os.path.normcase(q).startswith(r_norm):
+            return []
+        parts = Path(os.path.relpath(q, r)).parts
+        if not parts:
+            return []
+        ver = parts[0]
         if not VERSION.fullmatch(ver):
             return []
         gone = []
-        if ver == manifest()["engine"]:
-            for p in root().iterdir():
-                # only OLDER versions: a newer one belongs to a newer app (someone who opened an older copy of HypnoMix
-                # must not lose the engine the newer app added)
-                try:
-                    if (p.name != ver and VERSION.fullmatch(p.name) and _vkey(p.name) < _vkey(ver)
-                            and p.is_dir() and not p.is_symlink()):
-                        if _is_active_version(p):
-                            continue
-                        shutil.rmtree(p)
-                        if not p.exists() and not p.is_symlink():
-                            gone.append(p.name)
-                except Exception:
-                    pass
+        with _addon_lock(create=False):
+            if ver == manifest()["engine"]:
+                for p in root().iterdir():
+                    # only OLDER versions: a newer one belongs to a newer app (someone who opened an older copy of HypnoMix
+                    # must not lose the engine the newer app added)
+                    try:
+                        if (p.name != ver and VERSION.fullmatch(p.name) and _vkey(p.name) < _vkey(ver)
+                                and p.is_dir() and not p.is_symlink()):
+                            if _is_active_version(p):
+                                continue
+                            shutil.rmtree(p)
+                            if not p.exists() and not p.is_symlink():
+                                gone.append(p.name)
+                    except Exception:
+                        pass
         return gone
     except Exception:
         return []

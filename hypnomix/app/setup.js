@@ -5,7 +5,7 @@ const IN_DAW = !!(window.HX && typeof location !== 'undefined' && location.pathn
 const _$ = s => (typeof $ === 'function' ? $(s) : document.querySelector(s));
 const _esc = s => (typeof esc === 'function' ? esc(s) : String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])));
 const _tok = () => (typeof TOKEN !== 'undefined' && TOKEN && !/^__/.test(TOKEN) ? TOKEN : (window.HX_TOKEN && !/^__/.test(window.HX_TOKEN) ? window.HX_TOKEN : ''));
-const _get = u => (typeof get === 'function' ? get(u) : (window.HX && HX.api && typeof HX.api.get === 'function' ? HX.api.get(u) : fetch(u, {cache:'no-store'}).then(r => r.json())));
+const _get = u => (typeof get === 'function' ? get(u) : (window.HX && HX.api && typeof HX.api.get === 'function' ? HX.api.get(u) : fetch(u, {cache:'no-store'}).then(async r => { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || r.statusText || ('HTTP ' + r.status)); return j; })));
 const _post = (u, body) => (typeof post === 'function' ? post(u, body) : (window.HX && HX.api && typeof HX.api.post === 'function' ? HX.api.post(u, body) : fetch(u, {
   method:'POST', headers:{'Content-Type':'application/json','X-Hypnomix':_tok()}, body:JSON.stringify(body || {})
 }).then(async r => { const j = await r.json().catch(() => ({})); if (!r.ok) { const e = new Error(j.error || r.statusText); e.fromServer = true; e.data = j; throw e; } return j; })));
@@ -85,7 +85,8 @@ const DAWNAME = {live: 'Ableton Live', reaper: 'REAPER', hypnomix: 'HypnoMix Stu
 const STEPNAME = Object.assign({hypnomix: 'HypnoMix Studio'}, DAWNAME);
 const steps = () => ['Welcome', 'How you work', 'Standalone or Studio', 'Connect', STEPNAME[daw] || 'Connect your DAW', 'Extras', 'Done'];
 const LAST = 6, EXTRAS = 5, DAWSTEP = 4;
-let poll = null, engPoll = null, opener = null, inerted = [], lastStep = -1, tested = '', closeAction = 'close';
+let poll = null, engPoll = null, engErrs = 0, engPollErr = '', engCancelling = false, opener = null, inerted = [], lastStep = -1, tested = '', closeAction = 'close';
+const ENG_POLL_MAX_ERR = 4;
 const ext = (u, t) => `<a href="${_esc(u)}" target="_blank" rel="noopener">${_esc(t || u.replace(/^https?:\/\//, ''))}</a>`;
 const list = (xs, cls) => `<ul class="${cls}">${xs.map(x => `<li>${_esc(x)}</li>`).join('')}</ul>`;
 
@@ -123,11 +124,13 @@ async function open(force) {
     inerted.forEach(x => { x.inert = true; });          // the page behind the dialog takes no focus and no clicks while it is open
     lastStep = -1;
   }
+  engErrs = 0; engPollErr = ''; engCancelling = false; clearTimeout(engPoll); engPoll = null;
   draw();
   if (U.engine && U.engine.busy) refreshEngine();        // an add that was started before this window was opened: show its progress
 }
 function close() {
   const d = document.getElementById('su'); if (d) d.remove(); clearTimeout(poll); poll = null; clearTimeout(engPoll); engPoll = null;
+  engErrs = 0; engPollErr = ''; engCancelling = false;
   inerted.forEach(x => { x.inert = false; }); inerted = [];
   clearDawPending(closeAction);
   closeAction = 'close';
@@ -339,22 +342,48 @@ function engineAct(rich) {
   const E = U.engine, j = E.job || {}, mb = n => Math.round(n / 1e6) + ' MB';
   if (E.busy) {
     const pct = j.size ? Math.min(100, Math.round(100 * j.got / j.size)) : 0;
-    const what = {downloading: `Downloading ${mb(j.got)} of ${mb(j.size)}…`, verifying: 'Checking the fingerprint…', unpacking: 'Unpacking…', checking: 'Checking the kit…'}[j.status] || 'Putting it in place…';
-    return `<div class="small">${_esc(what)}</div><div class="bar"><i style="width:${pct}%"></i></div>`;
+    const canCancel = j.status !== 'installing';
+    const what = engCancelling
+      ? 'Cancelling…'
+      : ({downloading: `Downloading ${mb(j.got)} of ${mb(j.size)}…`, verifying: 'Checking the fingerprint…', unpacking: 'Unpacking…', checking: 'Checking the kit…'}[j.status] || 'Putting it in place…');
+    return `<div class="small">${_esc(what)}</div><div class="bar"><i style="width:${pct}%"></i></div>${canCancel ? `<button type="button" class="ghost" style="margin-top:6px" data-engine="cancel" ${engCancelling ? 'disabled' : ''}>${engCancelling ? 'Cancelling…' : 'Cancel'}</button>` : ''}`;
   }
-  const err = j.status === 'error' && j.error ? `<div class="msg bad" style="margin:4px 0">${_esc(j.error)}</div>` : '';
+  const errText = engPollErr || (j.status === 'error' && j.error ? j.error : '');
+  const err = errText ? `<div class="msg bad" style="margin:4px 0">${_esc(errText)}</div>` : '';
   const rm = E.versions.length ? `<button class="act" style="background:transparent;color:var(--tx0,var(--ink,#f2f5fa));border:1px solid var(--line2,var(--line,#374357))" data-engine="remove" ${E.running ? 'disabled' : ''}>Remove HypnoMix Studio</button>${E.running ? ' <span class="small">Close the DAW view first: it is running.</span>' : ''}` : '';
   if (E.available && E.current) return `<div class="msg ok" style="margin:4px 0">${_esc(E.message)}</div>${err}${rm}`;
   if (E.available) return `<p style="margin:4px 0">${_esc(E.message)}</p>${err}<button class="act" data-engine="install">${E.needs_update ? 'Update HypnoMix Studio' : 'Add HypnoMix Studio'}</button> ${rm}`;
-  if (E.supported === false) return `<p style="margin:4px 0">${_esc(E.message)}</p>`;
+  if (E.supported === false) return `<p style="margin:4px 0">${_esc(E.message)}</p>${err}`;
   return `<p style="margin:4px 0">${_esc(E.message)}${rich ? ' Your choice is remembered, and nothing is downloaded. When one is published for this computer it is added from here, only when you click.' : ''}</p>${err}${rm}`;
 }
 
 async function refreshEngine() {
-  try { U.engine = await _get('/api/setup/engine'); } catch (_) { return; }
-  if (step === EXTRAS || (step === DAWSTEP && daw === 'hypnomix')) draw();
-  clearTimeout(engPoll); engPoll = U.engine.busy ? setTimeout(refreshEngine, 1000) : null;
-  if (!U.engine.busy && typeof dawTab === 'function') dawTab();      // the Studio tab appears (or goes) with the engine, without waiting for the page's own look
+  clearTimeout(engPoll); engPoll = null;
+  if (!document.getElementById('su')) return;
+  try {
+    const next = await _get('/api/setup/engine');
+    if (!document.getElementById('su')) return;
+    U.engine = next;
+    engErrs = 0; engPollErr = ''; engCancelling = false;
+    if (step === EXTRAS || (step === DAWSTEP && daw === 'hypnomix')) draw();
+    if (U.engine.busy) {
+      engPoll = setTimeout(refreshEngine, 1000);
+    } else if (typeof dawTab === 'function') {
+      dawTab();      // the Studio tab appears (or goes) with the engine, without waiting for the page's own look
+    }
+  } catch (_) {
+    if (!document.getElementById('su')) return;
+    engErrs += 1;
+    if (U.engine && U.engine.busy && engErrs < ENG_POLL_MAX_ERR) {
+      const delay = Math.min(8000, 1000 * (1 << (engErrs - 1)));
+      engPoll = setTimeout(refreshEngine, delay);
+      return;
+    }
+    if (U.engine) U.engine = Object.assign({}, U.engine, { busy: false });
+    engCancelling = false;
+    engPollErr = 'Lost connection while checking HypnoMix Studio status. Check that HypnoMix is running, then try again.';
+    if (step === EXTRAS || (step === DAWSTEP && daw === 'hypnomix')) draw();
+  }
 }
 
 async function refreshExtras() {
@@ -407,9 +436,21 @@ document.addEventListener('click', async e => {
   const t = e.target.closest('[data-su],[data-engine],[data-mode],[data-prov],[data-loc],[data-clipick],[data-extra],[data-daw],[data-teach]'); if (!t || !t.closest('#su')) return;
   keep();
   if (t.dataset.engine) {                       // the one place anything is fetched or removed: a click on its button; the request carries nothing
-    msg = null;
-    try { U.engine = await _post('/api/setup/engine/' + t.dataset.engine, {}); } catch (err) { msg = { ok: false, html: _esc(err.message) }; }
-    draw(); return refreshEngine();
+    msg = null; engErrs = 0; engPollErr = '';
+    const act = t.dataset.engine;
+    if (act === 'cancel') { engCancelling = true; draw(); }
+    try {
+      U.engine = await _post('/api/setup/engine/' + act, {});
+      engCancelling = false;
+    } catch (err) {
+      engCancelling = false;
+      if (err && err.data && err.data.engine) U.engine = err.data.engine;
+      msg = { ok: false, html: _esc(err.message) };
+    }
+    draw();
+    if (U.engine && U.engine.busy) return refreshEngine();
+    if (typeof dawTab === 'function') dawTab();
+    return;
   }
   if (t.dataset.teach !== undefined) { teach = t.dataset.teach; _post('/api/setup/daw', { teach_level: teach }).catch(() => {}); return draw(); }
   if (t.dataset.daw) { daw = t.dataset.daw; if (daw === 'other') teach = ''; msg = null; _post('/api/setup/daw', { daw, teach_level: teach }).catch(() => {}); return draw(); }

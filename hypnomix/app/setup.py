@@ -443,7 +443,7 @@ def setup_live():
 
 
 def engine_post(what, body):
-    """Add or remove HypnoMix Studio, on the page's click. The request carries nothing: the address and the SHA-256 are the
+    """Add, cancel or remove HypnoMix Studio, on the page's click. The request carries nothing: the address and the SHA-256 are the
     manifest's (shipped inside the app), and the folder is the HypnoMix home's, so a request that names any is refused."""
     from hypnomix.app import engine_addon as EA
     if body:
@@ -452,6 +452,8 @@ def engine_post(what, body):
     try:
         if what == "install":
             return 200, EA.start_install()
+        if what == "cancel":
+            return 200, EA.cancel_install()
         return 200, EA.remove()
     except EA.AddonError as e:
         return 400, dict(error=str(e), engine=EA.state())
@@ -490,7 +492,7 @@ def handle_post(path, body):
             _set_level(s, body["teach_level"])
         save(s)
         return 200, dict(daw=s.get("daw", ""), teach_level=_level(s))
-    if path in ("/api/setup/engine/install", "/api/setup/engine/remove"):
+    if path in ("/api/setup/engine/install", "/api/setup/engine/cancel", "/api/setup/engine/remove"):
         return engine_post(path.rsplit("/", 1)[1], body)
     if path == "/api/setup/cli":
         return 200, make_cli()

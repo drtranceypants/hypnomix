@@ -7,6 +7,7 @@ tests/test_store.py does. The shipped manifest names no address, so every test t
     python -m unittest tests.test_engine_addon -v
 """
 import contextlib
+import errno
 import gzip
 import hashlib
 import http.server
@@ -1691,6 +1692,220 @@ class BetaPlatforms(Base):
         js = (Path(EA.__file__).with_name("setup.js")).read_text(encoding="utf-8")
         self.assertIn("U.engine.beta", js)
         self.assertIn("U.engine.min_os", js)
+
+
+class AuditFixes(Base):
+    """Regressions for DD-01, DD-02, DD-03, DD-10, ENG-08, ENG-09."""
+
+    def _make_version(self, ver):
+        kit = make_kit(Path(self.td.name) / f"kit-{ver}", extra={"share/ver.txt": ver.encode()})
+        arc = Path(self.td.name) / f"{ver}.tar.gz"
+        EA.pack(kit, arc)
+        self.publish(data=arc.read_bytes(), version=ver, path=f"/{ver}.tar.gz")
+        EA.install()
+        return EA.program(ver)
+
+    def _spawn_sleep(self):
+        kw = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
+        p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], **kw)
+        self.addCleanup(lambda: (p.kill(), p.wait()))
+        return p
+
+    def _spawn_exit(self):
+        kw = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
+        p = subprocess.Popen([sys.executable, "-c", "pass"], **kw)
+        p.wait()
+        return p
+
+    def test_dd01_multi_copy_running_markers_never_clobber_or_delete_other_live_version(self):
+        prog_a = self._make_version("0.5.0")
+        prog_b = self._make_version("0.4.0")
+        live_a = self._spawn_sleep()
+        live_b = self._spawn_sleep()
+
+        # Copy B starts 0.4.0, then Copy A starts 0.5.0 sharing the same HYPNOMIX_HOME
+        EA.mark_running(prog_b, live_b.pid)
+        EA.mark_running(prog_a, live_a.pid)
+        self.assertTrue((self.root / f"{EA.RUNFILE}-{live_b.pid}").is_file())
+        self.assertTrue((self.root / f"{EA.RUNFILE}-{live_a.pid}").is_file())
+
+        # Copy A reaches READY on 0.5.0: must NOT remove 0.4.0 while Copy B is live
+        self.publish(version="0.5.0", path="/0.5.0.tar.gz", data=Path(self.td.name, "0.5.0.tar.gz").read_bytes())
+        self.assertEqual(EA.note_ran(prog_a), [])
+        self.assertTrue((self.root / "0.4.0").is_dir())
+
+        # Copy A exits and clears its marker; Copy B is still live so running() stays True and remove() refuses
+        EA.clear_running(live_a.pid)
+        self.assertFalse((self.root / f"{EA.RUNFILE}-{live_a.pid}").exists())
+        self.assertTrue((self.root / f"{EA.RUNFILE}-{live_b.pid}").is_file())
+        self.assertTrue(EA.running())
+        with self.assertRaises(EA.AddonError) as cm:
+            EA.remove()
+        self.assertIn("running", str(cm.exception))
+        self.assertTrue((self.root / "0.4.0").is_dir())
+
+        # Once Copy B also clears its marker, running() becomes False and remove() cleans up
+        EA.clear_running(live_b.pid)
+        self.assertFalse((self.root / f"{EA.RUNFILE}-{live_b.pid}").exists())
+        self.assertFalse(EA.running())
+        self.assertEqual(EA.remove()["versions"], [])
+        self.assertFalse(self.root.exists())
+
+    def test_dd01_dead_per_pid_runfiles_are_pruned_safely(self):
+        prog = self._make_version("1.0.0")
+        gone = self._spawn_exit()
+        dead_marker = self.root / f"{EA.RUNFILE}-{gone.pid}"
+        dead_marker.write_text(json.dumps({"pid": gone.pid, "program": str(prog)}), encoding="utf-8")
+        self.assertFalse(EA.running())
+        self.assertFalse(dead_marker.exists())
+
+    def test_dd10_mark_running_cleans_temp_file_on_enospc(self):
+        prog = self._make_version("1.0.0")
+        live = self._spawn_sleep()
+        real_write = Path.write_text
+
+        def full_disk(path_obj, *a, **kw):
+            if ".running.tmp-" in path_obj.name:
+                real_write(path_obj, "", encoding="utf-8")
+                raise OSError(errno.ENOSPC, "No space left on device")
+            return real_write(path_obj, *a, **kw)
+
+        with mock.patch.object(Path, "write_text", full_disk):
+            EA.mark_running(prog, live.pid)
+        self.assertEqual(self.residue(), [])
+
+    def test_dd02_cross_process_lock_blocks_concurrent_install_remove_and_note_ran(self):
+        prog = self._make_version("2.0.0")
+        (self.root / "0.9.0").mkdir()
+        lock_file = self.root / ".addon.lock"
+        holder_code = (
+            "import os, sys, time; "
+            "p = sys.argv[1]; "
+            "f = open(p, 'a+b'); "
+            "\ntry:\n import fcntl; fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
+            "except ImportError:\n import msvcrt; f.seek(0); msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)\n"
+            "print('LOCKED', flush=True); "
+            "sys.stdin.read()"
+        )
+        def cleanup_holder():
+            for stream in (holder.stdin, holder.stdout):
+                if stream:
+                    try:
+                        stream.close()
+                    except OSError:
+                        pass
+            if holder.poll() is None:
+                holder.kill()
+            holder.wait()
+
+        holder = subprocess.Popen([sys.executable, "-c", holder_code, str(lock_file)],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(cleanup_holder)
+        self.assertEqual(holder.stdout.readline().strip(), "LOCKED")
+
+        with self.assertRaises(EA.AddonError) as cm_inst:
+            EA.install()
+        self.assertIn("wait for it to finish", str(cm_inst.exception))
+        with self.assertRaises(EA.AddonError) as cm_start:
+            EA.start_install()
+        self.assertIn("wait for it to finish", str(cm_start.exception))
+        self.assertFalse(EA.state()["busy"])
+        with self.assertRaises(EA.AddonError) as cm_rm:
+            EA.remove()
+        self.assertIn("wait for it to finish", str(cm_rm.exception))
+        self.assertEqual(EA.note_ran(prog), [])
+        self.assertTrue((self.root / "0.9.0").is_dir())
+
+        holder.stdin.close()
+        holder.stdout.close()
+        holder.wait(5)
+        self.assertEqual(EA.note_ran(prog), ["0.9.0"])
+        self.assertFalse((self.root / "0.9.0").exists())
+        self.assertEqual(EA.remove()["versions"], [])
+        self.assertFalse(self.root.exists())
+
+    def test_dd02_remove_and_tidy_preserve_active_incoming_staging_with_live_pid(self):
+        self.publish(version="1.0.0")
+        EA.install()
+        live = self._spawn_sleep()
+        active_stage = self.root / ".incoming-active"
+        active_stage.mkdir()
+        (active_stage / ".installing").write_text(json.dumps({"pid": live.pid}), encoding="utf-8")
+        old_time = time.time() - 7200
+        os.utime(active_stage, (old_time, old_time))
+
+        gone = self._spawn_exit()
+        dead_stage = self.root / ".incoming-deadpid"
+        dead_stage.mkdir()
+        (dead_stage / ".installing").write_text(json.dumps({"pid": gone.pid}), encoding="utf-8")
+
+        EA._tidy_staging()
+        self.assertTrue(active_stage.is_dir())
+        EA.remove()
+        self.assertTrue(active_stage.is_dir())
+        self.assertFalse(dead_stage.exists())
+        self.assertFalse((self.root / "1.0.0").exists())
+
+    def test_dd03_downgrade_state_wording_is_honest(self):
+        self._make_version("0.5.0")
+        kit4 = make_kit(Path(self.td.name) / "kit-0.4.0")
+        arc4 = Path(self.td.name) / "0.4.0.tar.gz"
+        EA.pack(kit4, arc4)
+        self.publish(data=arc4.read_bytes(), version="0.4.0", path="/0.4.0.tar.gz")
+        s = EA.state()
+        self.assertEqual(s["installed"], "0.5.0")
+        self.assertEqual(s["version"], "0.4.0")
+        self.assertEqual(s["program"], str(self.root / "0.5.0" / "bin" / "hypnomix-engine"))
+        self.assertFalse(s["needs_update"])
+        self.assertTrue(s["downgrade"])
+        self.assertNotIn("the old one is kept until the new one has run once", s["message"])
+        self.assertNotIn("the new one", s["message"])
+        self.assertIn("newer", s["message"])
+        self.assertIn("0.5.0", s["message"])
+        self.assertIn("0.4.0", s["message"])
+
+        # When both 0.5.0 and 0.4.0 are installed, state().installed matches program (0.4.0)
+        EA.install()
+        s2 = EA.state()
+        self.assertEqual(s2["installed"], "0.4.0")
+        self.assertEqual(s2["program"], str(self.root / "0.4.0" / "bin" / "hypnomix-engine"))
+        self.assertTrue(s2["current"])
+
+    def test_eng08_running_checks_daw_engine_is_under_root(self):
+        self.publish()
+        EA.install()
+        eng = DW.ENGINE
+        keep = (eng.mode, eng.proc)
+        try:
+            eng.mode = "engine"
+            eng.proc = mock.Mock(poll=lambda: None, args=["/opt/dev/bin/hypnomix-engine"])
+            self.assertFalse(EA.running())
+            eng.proc = mock.Mock(poll=lambda: None, args=[str(self.root / "1.0.0" / "bin" / "hypnomix-engine")])
+            self.assertTrue(EA.running())
+        finally:
+            eng.mode, eng.proc = keep
+
+    def test_eng09_cancel_install_aborts_download_and_cleans_staging(self):
+        self.publish(data=b"x" * 200, kind="slow")
+        EA.start_install()
+        saw_stage = False
+        for _ in range(50):
+            if self.root.is_dir() and any(p.name.startswith(".incoming-") and (p / ".installing").is_file()
+                                           for p in self.root.iterdir()):
+                saw_stage = True
+                break
+            time.sleep(0.05)
+        self.assertTrue(saw_stage)
+        s = EA.cancel_install()
+        self.assertFalse(s["busy"])
+        self.assertEqual(s["job"]["status"], "idle")
+        self.assertEqual(s["job"]["error"], "")
+        self.assertFalse(EA.LOCK.locked())
+        self.assertEqual(self.residue(), [])
+        self.assertEqual(EA.installed_versions(), [])
+        # Can install normally right after cancellation
+        self.publish()
+        self.assertEqual(EA.install()["installed"], "1.0.0")
 
 
 if __name__ == "__main__":
