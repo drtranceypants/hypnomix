@@ -3495,6 +3495,111 @@ function makeTab(connected) {
         self.assertTrue(r["demo"][0]["rolling"])
         self.assertTrue(r["demo"][0]["demo"])
 
+    def test_r4_1_stop_track_clip_honors_opts_now_immediate_stop(self):
+        script = r"""
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const ROOT = %s;
+
+const mcpCalls = [];
+const evs = {};
+let nowMs = 1000;
+const HX = {
+  $: () => null, $$: () => [],
+  on: (e, fn) => ((evs[e] = evs[e] || []).push(fn)),
+  emit: (e, d) => (evs[e] || []).forEach((fn) => fn(d)),
+  clamp: (v, a, b) => Math.max(a, Math.min(b, v)),
+  log: () => {}, toast: () => {}, info: () => {},
+  exportBusy: () => false, exportRefused: () => false,
+  enginePid: 6161, engineSessionPath: '/tmp/R41Song',
+  refreshRegions: async () => {},
+  liveEngine: { kick: () => {}, rec: async () => {}, loop: async () => ({}) },
+  mcp: {
+    connected: true,
+    tools: ['cue_list', 'cue_launch', 'cue_stop', 'cue_capture_to_arrangement', 'region_resize_samples', 'track_get_regions', 'transport_play', 'transport_stop', 'transport_locate_sample'],
+    has: (n) => HX.mcp.tools.includes(n),
+    call: async (fn, args) => {
+      mcpCalls.push([fn, args]);
+      if (fn === 'cue_capture_to_arrangement') {
+        return { trackId: args.track_id, slot: args.slot, regionId: 'r1', startSample: args.at_sample, lengthSamples: 96000 };
+      }
+      return { ok: true };
+    },
+    play: async () => ({ sample: 0, rolling: true }),
+    stop: async () => ({ sample: 48000, rolling: false }),
+    locate: async () => ({}),
+  },
+};
+const ctx = {
+  window: null, HX,
+  addEventListener: () => {},
+  performance: { now: () => nowMs },
+  requestAnimationFrame: () => 1,
+  setTimeout: () => 1, clearTimeout: () => {},
+  setInterval: () => 1, clearInterval: () => {},
+  console, JSON, Math, Number, String, Array, Object, Boolean, Promise, Set, Map, RegExp, Date, Error, isFinite, parseFloat, parseInt,
+};
+ctx.window = ctx;
+vm.createContext(ctx);
+const load = (rel) => vm.runInContext(fs.readFileSync(path.join(ROOT, rel), 'utf8'), ctx, { filename: rel });
+load('js/store.js');
+HX.S.ui.view = 'session';
+HX.S.session = {
+  name: 'R41Song', path: '/tmp/R41Song', tempo: 120, meter: [4, 4], sig: [4, 4], sampleRate: 48000, lengthBeats: 64,
+  loop: { on: false, start: 0, end: 16 },
+  tracks: [{ id: '23271', name: 'Guitar', kind: 'audio', real: true, clips: [], sends: [], devices: [], meter: { l: -120, r: -120, pk: -120 } }],
+  returns: [],
+  master: { id: 'M', name: 'Master', isMaster: true, faderDb: 0, sends: [], devices: [], clips: [], meter: { l: -120, r: -120, pk: -120 } },
+};
+load('js/transport.js');
+load('js/cues.js');
+
+const runningSnap = () => ({
+  sample: 24000, sampleRate: 48000, rolling: true, scenes: 8,
+  tracks: [{ trackId: '23271', name: 'Guitar', dataType: 'audio', playingSlot: 0, slots: [
+    { slot: 0, name: 'Gtr 1', state: 'running', quantize: 'bar', lengthSeconds: 4.0, beats: 8, positionFraction: 0.125, followAction: 'again' },
+  ] }],
+});
+
+(async () => {
+  /* 1) Running clip + Arrangement Record ON: stopTrackClip(tid, { now: true }) MUST pass now:true to cue_stop AND close rec.active immediately at curBeat (beat 1 = 24000), NOT snap stoppingAt to next bar (96000) */
+  HX.cues.apply({ sample: 0, sampleRate: 48000, rolling: false, scenes: 8, tracks: [{ trackId: '23271', name: 'Guitar', dataType: 'audio', playingSlot: -1, slots: [{ slot: 0, name: 'Gtr 1', state: 'stopped', quantize: 'bar', lengthSeconds: 4.0, beats: 8, followAction: 'again' }] }] });
+  await HX.locate(0);
+  HX.toggleRec();
+  await HX.launch('23271', 0);
+  nowMs = 1500; /* +1 beat at 120 BPM = 24000 samples (mid-bar) */
+  HX.cues.apply(runningSnap(), HX.cues._seq());
+  mcpCalls.length = 0;
+  await HX.stopTrackClip('23271', { now: true });
+  const stopNowCall = mcpCalls.find((c) => c[0] === 'cue_stop');
+  const activeAfterNow = Object.keys(HX.cues.arrRec.active);
+  const stoppingAtAfterNow = HX.cues.arrRec.stoppingAt['23271'];
+  const completedAfterNow = HX.cues.arrRec.completed.map((s) => ({ startSample: s.startSample, endSample: s.endSample }));
+
+  /* 2) Running clip WITHOUT opts.now still sends quantized cue_stop (no now:true) and sets stoppingAt to next bar (96000) */
+  HX.cues.arrRec.completed.length = 0;
+  nowMs = 1000;
+  HX.T.anchorBeat = 0; HX.T.anchorT = 1000; HX.T.playing = true;
+  await HX.launch('23271', 0);
+  nowMs = 1500;
+  HX.cues.apply(runningSnap(), HX.cues._seq());
+  mcpCalls.length = 0;
+  await HX.stopTrackClip('23271');
+  const stopQuantCall = mcpCalls.find((c) => c[0] === 'cue_stop');
+  const stoppingAtAfterQuant = HX.cues.arrRec.stoppingAt['23271'];
+
+  console.log(JSON.stringify({ stopNowCall, activeAfterNow, stoppingAtAfterNow, completedAfterNow, stopQuantCall, stoppingAtAfterQuant }));
+})();
+""" % json.dumps(str(ROOT))
+        r = _run_node(script)
+        self.assertEqual(r["stopNowCall"], ["cue_stop", {"track_id": "23271", "now": True}])
+        self.assertEqual(r["activeAfterNow"], [])
+        self.assertIsNone(r.get("stoppingAtAfterNow"))
+        self.assertEqual(r["completedAfterNow"], [{"startSample": 0, "endSample": 24000}])
+        self.assertEqual(r["stopQuantCall"], ["cue_stop", {"track_id": "23271"}])
+        self.assertEqual(r["stoppingAtAfterQuant"], 96000)
+
 
 if __name__ == "__main__":
     unittest.main()
