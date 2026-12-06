@@ -637,6 +637,7 @@
       })),
       launched: JSON.parse(JSON.stringify(S.launched || {})),
       deactivated: Array.from(deactivatedSlots),
+      noStop: Array.from(noStopSlots),
       sceneNames: Object.assign({}, sceneNames),
     };
   }
@@ -649,6 +650,8 @@
     S.launched = JSON.parse(JSON.stringify(snap.launched || {}));
     deactivatedSlots.clear();
     (snap.deactivated || []).forEach((k) => deactivatedSlots.add(k));
+    noStopSlots.clear();
+    (snap.noStop || []).forEach((k) => noStopSlots.add(k));
     Object.keys(sceneNames).forEach((k) => { delete sceneNames[k]; });
     Object.keys(snap.sceneNames || {}).forEach((k) => { sceneNames[k] = snap.sceneNames[k]; });
     saveGridState();
@@ -1053,6 +1056,10 @@
       const ins = afterIdx != null ? Math.max(0, Math.min(S.scenes.length, afterIdx + 1)) : (focusedSceneRow() != null ? Math.min(S.scenes.length, focusedSceneRow() + 1) : S.scenes.length);
       S.scenes.splice(ins, 0, { name: 'Scene ' + (ins + 1), len: 16, slots: S.session.tracks.map(() => null) });
       for (const tid in S.launched) { if (S.launched[tid] && S.launched[tid].scene >= ins) S.launched[tid].scene += 1; }
+      const mapDemoIns = (r) => (r >= ins ? r + 1 : r);
+      remapSetRowKeys(deactivatedSlots, mapDemoIns);
+      remapSetRowKeys(noStopSlots, mapDemoIns);
+      saveGridState();
       const afterSnap = captureDemoGridSnapshot();
       pushGridUndo('Insert Scene ' + (ins + 1), () => restoreDemoGridSnapshot(beforeSnap), () => restoreDemoGridSnapshot(afterSnap));
       focusKey = 'scene:' + ins;
@@ -1187,11 +1194,25 @@
       if (!S.scenes || !S.scenes[idx]) return false;
       const beforeSnap = captureDemoGridSnapshot();
       const sc = S.scenes[idx];
-      S.scenes.splice(idx + 1, 0, { name: sc.name + ' (Copy)', len: sc.len, slots: sc.slots.map((x) => (x ? Object.assign({}, x) : null)) });
+      const dstDemo = idx + 1;
+      const mapDemoDup = (r) => (r >= dstDemo ? r + 1 : r);
+      const srcDeactTids = [];
+      const srcNoStopTids = [];
+      ((S.session && S.session.tracks) || []).forEach((tr) => {
+        if (!tr) return;
+        if (deactivatedSlots.has(tr.id + ':' + idx)) srcDeactTids.push(tr.id);
+        if (noStopSlots.has(tr.id + ':' + idx)) srcNoStopTids.push(tr.id);
+      });
+      S.scenes.splice(dstDemo, 0, { name: sc.name + ' (Copy)', len: sc.len, slots: sc.slots.map((x) => (x ? Object.assign({}, x) : null)) });
       for (const tid in S.launched) { if (S.launched[tid] && S.launched[tid].scene > idx) S.launched[tid].scene += 1; }
+      remapSetRowKeys(deactivatedSlots, mapDemoDup);
+      remapSetRowKeys(noStopSlots, mapDemoDup);
+      srcDeactTids.forEach((tid) => deactivatedSlots.add(tid + ':' + dstDemo));
+      srcNoStopTids.forEach((tid) => noStopSlots.add(tid + ':' + dstDemo));
+      saveGridState();
       const afterSnap = captureDemoGridSnapshot();
       pushGridUndo('Duplicate ' + sc.name, () => restoreDemoGridSnapshot(beforeSnap), () => restoreDemoGridSnapshot(afterSnap));
-      focusKey = 'scene:' + (idx + 1);
+      focusKey = 'scene:' + dstDemo;
       render();
       HX.toast && HX.toast('Duplicated scene ' + sc.name, 2200);
       return true;
@@ -1212,10 +1233,17 @@
         const trks = (C() && C().tracks) || {};
         const mapRow = (r) => (r >= dst ? (r + 1 < 16 ? r + 1 : -1) : r);
         const srcRowSlots = [];
+        const srcNoStopTids = [];
         for (const tid in trks) {
           const s = trks[tid] && trks[tid].slots && trks[tid].slots[idx];
+          const wasDeact = deactivatedSlots.has(tid + ':' + idx);
+          if (noStopSlots.has(tid + ':' + idx)) srcNoStopTids.push(tid);
           const spec = slotSourceSpec(s, mapRow, tid, idx);
-          if (spec) srcRowSlots.push({ tid, slotObj: cloneSlotObj(s, mapRow), spec });
+          if (spec) {
+            if (wasDeact) { spec.props = Object.assign({}, spec.props, { cue_isolated: true }); }
+            const srcMeta = HX.cueSources && HX.cueSources[tid + ':' + idx] ? Object.assign({}, HX.cueSources[tid + ':' + idx]) : null;
+            srcRowSlots.push({ tid, slotObj: cloneSlotObj(s, mapRow), spec, wasDeact, srcMeta });
+          }
         }
         const nextRows = Math.min(16, Math.max(curRows, dst + 1, lastFilled + (dst <= lastFilled ? 2 : 1)));
         minEngineRows = nextRows;
@@ -1223,8 +1251,11 @@
         if (dst <= lastFilled) await shiftEngineRowsDown(dst, lastFilled + 1);
         const jobs = srcRowSlots.map((item) => {
           localSetEngineSlot(item.tid, dst, item.slotObj);
+          if (item.wasDeact) deactivatedSlots.add(item.tid + ':' + dst);
+          if (item.srcMeta) { HX.cueSources = HX.cueSources || {}; HX.cueSources[item.tid + ':' + dst] = Object.assign({}, item.srcMeta); }
           return { tid: item.tid, slot: dst, src: item.spec };
         });
+        srcNoStopTids.forEach((tid) => noStopSlots.add(tid + ':' + dst));
         await runSlotBatch(jobs);
         const srcName = sceneNames[idx] || ('Scene ' + (idx + 1));
         sceneNames[dst] = srcName + ' (Copy)';
@@ -1254,6 +1285,10 @@
         if (L.scene === idx) delete S.launched[tid];
         else if (L.scene > idx) L.scene -= 1;
       }
+      const mapDemoDel = (r) => (r === idx ? -1 : r > idx ? r - 1 : r);
+      remapSetRowKeys(deactivatedSlots, mapDemoDel);
+      remapSetRowKeys(noStopSlots, mapDemoDel);
+      saveGridState();
       const afterSnap = captureDemoGridSnapshot();
       pushGridUndo('Delete ' + nm, () => restoreDemoGridSnapshot(beforeSnap), () => restoreDemoGridSnapshot(afterSnap));
       focusKey = 'scene:' + Math.min(idx, S.scenes.length - 1);
@@ -1348,6 +1383,10 @@
         else if (f < t && L.scene > f && L.scene <= t) L.scene -= 1;
         else if (t < f && L.scene >= t && L.scene < f) L.scene += 1;
       }
+      const mapDemoReo = (r) => (r === f ? t : (f < t && r > f && r <= t) ? r - 1 : (t < f && r >= t && r < f) ? r + 1 : r);
+      remapSetRowKeys(deactivatedSlots, mapDemoReo);
+      remapSetRowKeys(noStopSlots, mapDemoReo);
+      saveGridState();
       const afterSnap = captureDemoGridSnapshot();
       pushGridUndo('Reorder Scene ' + (f + 1) + ' → ' + (t + 1), () => restoreDemoGridSnapshot(beforeSnap), () => restoreDemoGridSnapshot(afterSnap));
       focusKey = 'scene:' + t;

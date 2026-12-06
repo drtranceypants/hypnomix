@@ -1442,6 +1442,55 @@ class TestRound3MultiSelectDragAndGridParity(unittest.TestCase):
         self.assertTrue(out["copyOk"])
         self.assertEqual(out["afterCopy"], {"r1": ["Clip 1", "Clip 2", "Clip 3"], "r3": ["Clip 1", "Clip 2", "Clip 3"]})
 
+    def test_duplicate_scene_preserves_deactivated_state_in_ui_and_engine_and_undoes(self):
+        out = run_node(self, BASE_DOM + r"""
+(async () => {
+  const setCalls = [];
+  HX.mcp.call = async (name, args) => {
+    if (name === 'cue_set_clip') setCalls.push(JSON.parse(JSON.stringify(args)));
+    return { ok: true };
+  };
+  HX.S.ui.view = 'session';
+  HX.S.session = {
+    name: 'DupDeact', path: '/tmp/DupDeact', tempo: 120, sampleRate: 48000,
+    tracks: [
+      { id: 't1', name: 'Drums', kind: 'audio', color: '#e05a54', real: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    ],
+    returns: [],
+    master: { id: 'm', name: 'Master', isMaster: true, faderDb: 0, meter: {} },
+  };
+  HX.cues.rows = 4;
+  HX.cues.tracks = {
+    t1: { playingSlot: -1, dataType: 'audio', slots: { 0: { slot: 0, empty: false, name: 'Loop 1', regionId: 'r1', state: 'stopped' } } },
+  };
+  HX.mountSession();
+  viewSession.querySelector('[data-key="t1:0"]').querySelector('.slot-name').click();
+  await HX.toggleDeactivateSelectedSlots();
+  setCalls.length = 0;
+  await HX.duplicateScene(0);
+  const uiDeact0 = viewSession.querySelector('[data-key="t1:0"]').classList.contains('deactivated');
+  const uiDeact1 = viewSession.querySelector('[data-key="t1:1"]').classList.contains('deactivated');
+  const engineDupCall = setCalls.find((c) => c.track_id === 't1' && c.slot === 1);
+  const saved = JSON.parse(localStorage.getItem('hx.sessionGrid./tmp/DupDeact') || '{}');
+  await HX.undo();
+  const uiDeact1AfterUndo = viewSession.querySelector('[data-key="t1:1"]').classList.contains('deactivated');
+  await HX.redo();
+  const uiDeact1AfterRedo = viewSession.querySelector('[data-key="t1:1"]').classList.contains('deactivated');
+  console.log(JSON.stringify({
+    uiDeact0, uiDeact1,
+    engineCueIsolated: !!(engineDupCall && engineDupCall.cue_isolated),
+    savedDeact: saved.deactivated || [],
+    uiDeact1AfterUndo, uiDeact1AfterRedo,
+  }));
+})();
+""")
+        self.assertTrue(out["uiDeact0"])
+        self.assertTrue(out["uiDeact1"], "Duplicated scene slot must also carry .deactivated class in UI")
+        self.assertTrue(out["engineCueIsolated"], "Duplicated scene slot must also set cue_isolated: true on engine")
+        self.assertIn("t1:1", out["savedDeact"])
+        self.assertFalse(out["uiDeact1AfterUndo"])
+        self.assertTrue(out["uiDeact1AfterRedo"])
+
 
 if __name__ == "__main__":
     unittest.main()
