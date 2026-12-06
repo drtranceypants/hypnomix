@@ -502,8 +502,8 @@
     if (typeof HX.cueSetClip === 'function' && !HX.cueSetClip._hxFollowWrapped) {
       const prevSet = HX.cueSetClip;
       const wrappedSet = async function (tid, n, src) {
-        const res = await prevSet.apply(this, arguments);
-        if (!inMoveHook && src) {
+        const wasInMove = inMoveHook, res = await prevSet.apply(this, arguments);
+        if (!wasInMove && !inMoveHook && src) {
           const k = I.slotKey(tid, n);
           if (src.clear) { if (sceneOverriddenClipFollows[k]) { delete sceneOverriddenClipFollows[k]; persistFollowState(); } }
           else if (src.regionId || src.file) {
