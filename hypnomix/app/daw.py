@@ -84,7 +84,7 @@ SLOW_EXPORT_TIMEOUT = 45.0     # 10 s of settling + the 30 s wait
 SLOW_TOOLS = {
     "track_remove": SLOW_TOOL_TIMEOUT, "plugin_remove": SLOW_TOOL_TIMEOUT, "comp_range": SLOW_TOOL_TIMEOUT,
     "group_create": SLOW_TOOL_TIMEOUT, "group_add": SLOW_TOOL_TIMEOUT, "group_remove": SLOW_TOOL_TIMEOUT,
-    "group_delete": SLOW_TOOL_TIMEOUT,
+    "group_delete": SLOW_TOOL_TIMEOUT, "cue_record_stop": SLOW_TOOL_TIMEOUT,
     "session_export_mix": SLOW_EXPORT_TIMEOUT, "stems_export": SLOW_EXPORT_TIMEOUT, "track_bounce": SLOW_EXPORT_TIMEOUT,
     "track_freeze": SLOW_EXPORT_TIMEOUT,
 }

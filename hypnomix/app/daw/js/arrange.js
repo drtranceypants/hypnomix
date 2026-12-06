@@ -999,7 +999,24 @@
       r.m = h('button.tog.m', { 'data-info': 'Mute ' + t.name + ' · M on the selected track', 'aria-label': 'Mute ' + t.name, onclick: (e) => { e.stopPropagation(); HX.edit({ trackId: t.id, param: 'mute' }, !t.mute, (t.mute ? 'Unmute ' : 'Mute ') + t.name); } }, 'M');
       r.s = h('button.tog.s', { 'data-info': 'Solo ' + t.name + ' · Alt-click for exclusive solo · S on the selected track', 'aria-label': 'Solo ' + t.name, onclick: (e) => { e.stopPropagation(); HX.soloTrack(t, !!e.altKey); } }, 'S');
       ctl.append(r.m, r.s);
-      if (!t.isReturn) { r.r = h('button.tog.r', { 'data-info': 'Arm ' + t.name + ' for recording', 'aria-label': 'Record arm ' + t.name, onclick: (e) => { e.stopPropagation(); HX.edit({ trackId: t.id, param: 'arm' }, !t.arm, (t.arm ? 'Disarm ' : 'Arm ') + t.name); } }, '●'); ctl.append(r.r); }
+      if (!t.isReturn) {
+        r.r = h('button.tog.r', { 'data-info': 'Arm ' + t.name + ' for recording', 'aria-label': 'Record arm ' + t.name, onclick: (e) => { e.stopPropagation(); HX.edit({ trackId: t.id, param: 'arm' }, !t.arm, (t.arm ? 'Disarm ' : 'Arm ') + t.name); } }, '●');
+        r.bta = h('button.tog.bta', {
+          type: 'button',
+          'data-track-bta': t.id,
+          'data-info': 'Back to Arrangement · return ' + t.name + ' from Session to Arrangement playback',
+          'aria-label': 'Back to Arrangement · ' + t.name,
+          'aria-pressed': 'false',
+          title: 'Back to Arrangement (' + t.name + ')',
+          hidden: true,
+          onpointerdown: (e) => e.stopPropagation(),
+          onclick: (e) => {
+            e.stopPropagation();
+            if (typeof HX.backToArrangement === 'function') HX.backToArrangement(t.id);
+          },
+        }, '▤');
+        ctl.append(r.r, r.bta);
+      }
       const tk = !t.isReturn && HX.takes && HX.takes.toggle(t); if (tk) ctl.append(tk);   // show / hide take lanes
       const au = HX.auto && HX.auto.toggle(t); if (au) ctl.append(au);                    // choose automation lanes
       const mp = !t.isReturn && HX.mpe && HX.mpe.toggle(t);
@@ -1205,6 +1222,14 @@
     r.m && (r.m.classList.toggle('on', t.mute), r.m.setAttribute('aria-pressed', String(!!t.mute)));
     r.s && (r.s.classList.toggle('on', t.solo), r.s.setAttribute('aria-pressed', String(!!t.solo)));
     r.r && (r.r.classList.toggle('on', t.arm), r.r.setAttribute('aria-pressed', String(!!t.arm)));
+    if (r.bta) {
+      const overridden = !!(HX.cues && typeof HX.cues.isTrackOverridden === 'function' && HX.cues.isTrackOverridden(t.id));
+      r.bta.hidden = !overridden;
+      r.bta.classList.toggle('on', overridden);
+      r.bta.setAttribute('aria-pressed', String(overridden));
+      r.bta.setAttribute('aria-label', 'Back to Arrangement · ' + t.name);
+      r.bta.title = 'Back to Arrangement (' + t.name + ')';
+    }
     if (r.monBtn && typeof r.monBtn._sync === 'function') r.monBtn._sync(t);
     syncLatencyBadge(r, t);
     ['vol', 'pan', 'send'].forEach((k) => r[k] && r[k].classList.toggle('ai', !!(HX.preview && HX.preview.touches(t.id, k))));
@@ -1262,6 +1287,21 @@
   HX.on('peaks', () => (A.dirty = true));
   HX.on('low-latency', () => { HX.allTracks().forEach((t) => syncLatencyBadge(hdrRefs[t.id], t)); });
   HX.on('cue-monitor', () => { HX.allTracks().forEach(syncHeader); });
+  const syncTrackBtaHeaders = () => {
+    HX.allTracks().forEach((t) => {
+      const r = hdrRefs[t.id];
+      if (!r || !r.bta) return;
+      const overridden = !!(HX.cues && typeof HX.cues.isTrackOverridden === 'function' && HX.cues.isTrackOverridden(t.id));
+      r.bta.hidden = !overridden;
+      r.bta.classList.toggle('on', overridden);
+      r.bta.setAttribute('aria-pressed', String(overridden));
+    });
+  };
+  HX.on('bta-state', syncTrackBtaHeaders);
+  HX.on('cues', syncTrackBtaHeaders);
+  HX.on('cues-structure', syncTrackBtaHeaders);
+  HX.on('launch', syncTrackBtaHeaders);
+  HX.on('back-to-arrangement', syncTrackBtaHeaders);
 
   /* ── drawing ── */
   function draw() {

@@ -61,12 +61,12 @@ class TestDawFollowActionsRuntime(unittest.TestCase):
         self.assertEqual(out["defaultQuant"], "bar")
         self.assertEqual(
             out["quantLabels"],
-            ["None", "8 Bars", "4 Bars", "2 Bars", "1 Bar", "1/2", "1/4", "1/8", "1/16"],
+            ["None", "8 Bars", "4 Bars", "2 Bars", "1 Bar", "1/2", "1/4", "1/8", "1/16", "1/32"],
         )
         self.assertEqual(out["modes"], ["Trigger", "Gate", "Toggle", "Repeat"])
         self.assertEqual(
             out["actions"],
-            ["None", "Stop", "Again", "Previous", "Next", "First", "Last", "Any", "Other"],
+            ["None", "Stop", "Again", "Previous", "Next", "First", "Last", "Any", "Other", "Jump"],
         )
 
     def test_resolve_follow_action_all_modes_and_chance(self):
@@ -152,10 +152,11 @@ class TestDawFollowActionsRuntime(unittest.TestCase):
         self.assertEqual(out["clipAfter"]["mode"], "toggle")
         self.assertEqual(out["clipAfter"]["quantize"], "eighth")
         self.assertTrue(out["clipAfter"]["legato"])
-        self.assertEqual(
-            out["clipAfter"]["follow"],
-            {"enabled": True, "bars": 4, "actionA": "next", "actionB": "stop", "chanceA": 70},
-        )
+        self.assertEqual(out["clipAfter"]["follow"]["enabled"], True)
+        self.assertEqual(out["clipAfter"]["follow"]["bars"], 4)
+        self.assertEqual(out["clipAfter"]["follow"]["actionA"], "next")
+        self.assertEqual(out["clipAfter"]["follow"]["actionB"], "stop")
+        self.assertEqual(out["clipAfter"]["follow"]["chanceA"], 70)
         self.assertIsNone(out["demoCall"])
         self.assertEqual(out["liveCall"]["tool"], "cue_set_props")
         self.assertEqual(out["liveCall"]["args"]["track_id"], "t1")
@@ -164,7 +165,8 @@ class TestDawFollowActionsRuntime(unittest.TestCase):
         self.assertEqual(out["liveCall"]["args"]["quantize"], "eighth")
         self.assertEqual(out["liveCall"]["args"]["follow_action"], "next")
         self.assertEqual(out["liveCall"]["args"]["follow_action2"], "stop")
-        self.assertEqual(out["liveCall"]["args"]["follow_probability"], 70)
+        # Ableton 70% Chance A / 30% Chance B => engine follow_probability (chance of action2) == 30
+        self.assertEqual(out["liveCall"]["args"]["follow_probability"], 30)
         self.assertEqual(out["liveCall"]["args"]["follow_length_bars"], 4)
 
 

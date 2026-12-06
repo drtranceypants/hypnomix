@@ -242,11 +242,14 @@
   bindToggle('btnSessionRec', 'sessionRec', 'Session Record ON — overdub into Session clips', 'Session Record OFF');
   bindToggle('btnOverdub', 'overdub', 'MIDI Arrangement Overdub ON', 'MIDI Arrangement Overdub OFF');
   bindToggle('btnBackToArr', 'backToArr', 'Back to Arrangement — arrangement playback resumed', 'Back to Arrangement', (el) => {
-    S.ui.backToArr = false;
-    el.classList.remove('on');
-    el.setAttribute('aria-pressed', 'false');
-    if (HX.stopAllClips) HX.stopAllClips();
-    HX.info('Back to Arrangement — stopped Session clip overrides');
+    if (HX.backToArrangement) {
+      HX.backToArrangement();
+    } else {
+      S.ui.backToArr = false;
+      el.classList.remove('on');
+      el.setAttribute('aria-pressed', 'false');
+    }
+    HX.info('Back to Arrangement — returned tracks to Arrangement playback');
     HX.toast && HX.toast('Back to Arrangement');
   });
   bindToggle('btnReenableAuto', 'reenableAuto', 'Re-enabled overridden automation lanes', 'Re-enable Automation', (el) => {
@@ -783,39 +786,60 @@
       }
     });
   };
+  const positionTopMenu = (m) => {
+    if (!m || !m.pop || m.pop.hidden || !m.btn || !m.btn.getBoundingClientRect) return;
+    const r = m.btn.getBoundingClientRect();
+    if (!r || r.width <= 0 || r.height <= 0 || (m.btn.closest && m.btn.closest('[hidden]'))) {
+      m.pop.hidden = true;
+      m.btn.setAttribute('aria-expanded', 'false');
+      return;
+    }
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 800;
+    const inMorePop = !!(m.pop.closest && m.pop.closest('.hx-more-pop'));
+    /* Clamp maxWidth and left first at unconstrained left=8px so flex-wrap menus don't inflate height before clamping */
+    m.pop.style.position = 'fixed';
+    m.pop.style.bottom = 'auto';
+    m.pop.style.right = 'auto';
+    m.pop.style.left = '8px';
+    m.pop.style.top = '12px';
+    m.pop.style.maxWidth = Math.max(160, vw - 16) + 'px';
+    m.pop.style.maxHeight = Math.max(120, vh - 24) + 'px';
+    m.pop.style.overflowY = 'auto';
+    m.pop.style.zIndex = inMorePop ? '920' : '80';
+    const prW = m.pop.getBoundingClientRect();
+    let left = Math.round(r.left);
+    if (left + prW.width > vw - 8) left = Math.round(vw - prW.width - 8);
+    if (left < 8) left = 8;
+    m.pop.style.left = left + 'px';
+    /* Re-measure height at the final clamped left/maxWidth, then place strictly below or above anchor (never overlapping) */
+    const pr = m.pop.getBoundingClientRect();
+    const availBelow = Math.max(0, Math.floor(vh - r.bottom - 12));
+    const availAbove = Math.max(0, Math.floor(r.top - 12));
+    let top;
+    if (pr.height <= availBelow - 4) {
+      top = Math.round(r.bottom + 4);
+    } else if (pr.height <= availAbove - 4) {
+      top = Math.round(r.top - pr.height - 4);
+    } else if (availBelow >= availAbove) {
+      top = Math.round(r.bottom + 4);
+      m.pop.style.maxHeight = Math.max(80, availBelow - 4) + 'px';
+    } else {
+      const capH = Math.max(80, availAbove - 4);
+      m.pop.style.maxHeight = capH + 'px';
+      const pr2 = m.pop.getBoundingClientRect();
+      top = Math.max(8, Math.round(r.top - Math.min(pr2.height, capH) - 4));
+    }
+    m.pop.style.top = top + 'px';
+  };
+  const repositionOpenTopMenus = () => {
+    topMenus.forEach((m) => { if (m && m.pop && !m.pop.hidden) positionTopMenu(m); });
+  };
   const openTopMenu = (m) => {
     closeAllTopMenus(m.pop);
     m.pop.hidden = false;
     m.btn.setAttribute('aria-expanded', 'true');
-    if (m.btn.getBoundingClientRect) {
-      const r = m.btn.getBoundingClientRect();
-      const vw = window.innerWidth || 1280;
-      const vh = window.innerHeight || 800;
-      const inMorePop = !!(m.pop.closest && m.pop.closest('.hx-more-pop'));
-      m.pop.style.position = 'fixed';
-      m.pop.style.top = Math.round(r.bottom + 4) + 'px';
-      m.pop.style.bottom = 'auto';
-      m.pop.style.left = Math.round(r.left) + 'px';
-      m.pop.style.right = 'auto';
-      m.pop.style.maxHeight = Math.max(160, vh - 24) + 'px';
-      m.pop.style.overflowY = 'auto';
-      m.pop.style.zIndex = inMorePop ? '920' : '80';
-      const pr = m.pop.getBoundingClientRect();
-      let left = Math.round(r.left);
-      if (pr.right > vw - 8) left = Math.round(vw - pr.width - 8);
-      if (left < 8) left = 8;
-      m.pop.style.left = left + 'px';
-      let top = Math.round(r.bottom + 4);
-      if (top + pr.height > vh - 12) {
-        if (r.top - pr.height - 4 >= 12) {
-          top = Math.round(r.top - pr.height - 4);
-        } else {
-          top = Math.max(12, Math.round(vh - pr.height - 12));
-        }
-      }
-      if (top < 12) top = 12;
-      m.pop.style.top = top + 'px';
-    }
+    positionTopMenu(m);
     if (m.onOpen) m.onOpen();
   };
   topMenus.forEach((m) => {
@@ -856,6 +880,18 @@
   document.addEventListener('keydown', (ev) => {
     if (ev.key === 'Escape') closeAllTopMenus(null);
   });
+  let topMenuPosRaf = 0;
+  const scheduleRepositionTopMenus = () => {
+    if (!topMenus.some((m) => m && m.pop && !m.pop.hidden)) return;
+    if (topMenuPosRaf) return;
+    if (typeof requestAnimationFrame === 'function') {
+      topMenuPosRaf = requestAnimationFrame(() => { topMenuPosRaf = 0; repositionOpenTopMenus(); });
+    } else {
+      repositionOpenTopMenus();
+    }
+  };
+  window.addEventListener('resize', scheduleRepositionTopMenus);
+  window.addEventListener('orientationchange', scheduleRepositionTopMenus);
 
   /* ── Ableton-inspired top app bar menus (File, Edit, Create, View, Options, Help) ── */
   {
@@ -2579,10 +2615,12 @@
         return rows.some((row) => Array.from(row.children || []).some((c) => !c.hidden && c.tagName !== 'LABEL' && c.id !== 'countInSel'));
       };
 
+      const setHidden = (el, val) => { if (el && el.hidden !== !!val) el.hidden = !!val; };
+
       const syncPopSections = () => {
         const children = Array.from(popEl.children || []);
         let curHead = null, headHasVisible = false;
-        const flushHead = () => { if (curHead) curHead.hidden = !headHasVisible; };
+        const flushHead = () => { if (curHead) setHidden(curHead, !headHasVisible); };
         children.forEach((ch) => {
           if (ch.classList && ch.classList.contains('top-pop-h')) {
             flushHead();
@@ -2592,7 +2630,7 @@
             const hasActiveBtn = Array.from(ch.children || []).some((c) => !c.hidden && c.tagName !== 'LABEL' && c.id !== 'countInSel');
             const hasCountIn = !!ch.querySelector && !!ch.querySelector('#countInSel') && !document.getElementById('topCountIn');
             const showRow = hasActiveBtn || hasCountIn;
-            ch.hidden = !showRow;
+            setHidden(ch, !showRow);
             if (showRow) headHasVisible = true;
           }
         });
@@ -2615,11 +2653,51 @@
         return false;
       };
 
+      const isPhoneCompact = () => {
+        const vw = (typeof window !== 'undefined' && window.innerWidth) || 0;
+        return vw > 0 && vw <= 480;
+      };
+
+      const loudEl = HX.$('#loudField');
       let syncing = false;
-      const syncTransportOverflow = () => {
+      let lastSyncedW = -1;
+      let lastSyncedPhone = null;
+      let lastSyncedLoudHidden = null;
+
+      const syncTransportOverflow = (force) => {
         if (syncing || !transportEl.getBoundingClientRect || transportEl.clientWidth <= 0) return;
+        const curW = Math.round(transportEl.clientWidth);
+        const phone = isPhoneCompact();
+        const loudHidden = loudEl ? !!loudEl.hidden : true;
+        if (!force && lastSyncedPhone === phone && lastSyncedLoudHidden === loudHidden && Math.abs(curW - lastSyncedW) < 1 && (phone || !isTransportOverflowing())) {
+          return;
+        }
         syncing = true;
+        const activeEl = (typeof document !== 'undefined' && document.activeElement) || null;
+        const prevFocus = activeEl && (transportEl.contains(activeEl) || popEl.contains(activeEl)) ? activeEl : null;
         try {
+          lastSyncedW = curW;
+          lastSyncedPhone = phone;
+          lastSyncedLoudHidden = loudHidden;
+
+          /* Single-owner phone mode (<=480 px): idempotently collapse secondary transport controls into More ▾
+             without restoring/re-demoting existing nodes so idle frames & focus inside #transportPop never thrash. */
+          if (phone) {
+            if (transportEl.classList.contains('adaptive-row')) transportEl.classList.remove('adaptive-row');
+            slots.forEach(restoreToPop);
+            setHidden(extras, true);
+            for (let i = demoteSlots.length - 1; i >= 0; i--) {
+              const d = demoteSlots[i];
+              if (!d || !d.el) continue;
+              if (d.el.parentElement !== demoteRow) demoteRow.appendChild(d.el);
+            }
+            setHidden(trailingSep, true);
+            setHidden(menuWrap, !hasVisiblePopControl());
+            syncPopSections();
+            if (!popEl.hidden) repositionOpenTopMenus();
+            return;
+          }
+
           restoreAllCore();
 
           const avail = Math.floor(transportEl.clientWidth) - 16;
@@ -2638,70 +2716,79 @@
             if (w > 0) coreW += w + (i > 0 ? gap : 0);
           });
 
-          /* Temporarily place all promotable controls into extras so we can measure exact widths at current zoom */
-          extras.hidden = false;
-          slots.forEach((s) => { if (s.el.parentElement !== extras) extras.appendChild(s.el); });
-          const itemWidths = slots.map((s) => Math.ceil(s.el.getBoundingClientRect().width));
-
           const wasMenuHidden = menuWrap.hidden;
-          menuWrap.hidden = false;
+          setHidden(menuWrap, false);
           const menuW = Math.ceil(menuWrap.getBoundingClientRect().width) || 68;
-          menuWrap.hidden = wasMenuHidden;
+          setHidden(menuWrap, wasMenuHidden);
 
-          const allExtrasW = itemWidths.reduce((a, b) => a + b, 0) + Math.max(0, slots.length - 1) * gap;
-          const popStillHasItems = hasVisiblePopControl();
-          const fitsAll = !popStillHasItems && (coreW + (slots.length ? gap + allExtrasW : 0) <= avail);
-
+          /* Avoid moving promotable slots out of #transportPop into #transportExtras when there is no room to promote any */
+          const roomForExtras = avail - coreW - gap * 2 - menuW;
           let overflowCount = 0;
-          if (fitsAll) {
-            /* Every More control fits neatly on the centered transport bar — no dropdown needed */
-            transportEl.classList.add('adaptive-row');
-            extras.hidden = slots.length === 0;
-            menuWrap.hidden = false;
-            if (!isTransportOverflowing()) {
-              menuWrap.hidden = true;
-              popEl.hidden = true;
-              moreBtn.setAttribute('aria-expanded', 'false');
-            }
-          }
-          if (!fitsAll || !menuWrap.hidden) {
-            /* Core controls + More ▾ check: reserve space for core + gap + extras + gap + menu */
-            const roomForExtras = avail - coreW - gap * 2 - menuW;
-            if (roomForExtras <= 0) {
-              transportEl.classList.remove('adaptive-row');
-              slots.forEach(restoreToPop);
-              overflowCount = slots.length;
-              extras.hidden = true;
-              menuWrap.hidden = false;
-            } else {
+          if (roomForExtras <= 0 && coreW + gap >= avail) {
+            transportEl.classList.remove('adaptive-row');
+            slots.forEach(restoreToPop);
+            overflowCount = slots.length;
+            setHidden(extras, true);
+            setHidden(menuWrap, false);
+          } else {
+            /* Temporarily place all promotable controls into extras so we can measure exact widths at current zoom */
+            setHidden(extras, false);
+            slots.forEach((s) => { if (s.el.parentElement !== extras) extras.appendChild(s.el); });
+            const itemWidths = slots.map((s) => Math.ceil(s.el.getBoundingClientRect().width));
+
+            const allExtrasW = itemWidths.reduce((a, b) => a + b, 0) + Math.max(0, slots.length - 1) * gap;
+            const popStillHasItems = hasVisiblePopControl();
+            const fitsAll = !popStillHasItems && (coreW + (slots.length ? gap + allExtrasW : 0) <= avail);
+
+            if (fitsAll) {
+              /* Every More control fits neatly on the centered transport bar — no dropdown needed */
               transportEl.classList.add('adaptive-row');
-              let used = 0;
-              let kept = 0;
-              let overflowing = false;
-              slots.forEach((s, i) => {
-                const need = itemWidths[i] + (kept > 0 ? gap : 0);
-                if (!overflowing && used + need <= roomForExtras) {
-                  used += need;
-                  kept++;
-                } else {
-                  overflowing = true;
-                  restoreToPop(s);
-                  overflowCount++;
-                }
-              });
-              extras.hidden = kept === 0;
-              menuWrap.hidden = overflowCount === 0 && !hasVisiblePopControl();
-              /* Post-layout guard: never let More ▾ or any promoted button exceed the transport bar */
-              while (extras.lastElementChild && isTransportOverflowing()) {
-                const last = slots.find((s) => s.el === extras.lastElementChild);
-                if (!last) break;
-                restoreToPop(last);
-                overflowCount++;
-                menuWrap.hidden = false;
+              setHidden(extras, slots.length === 0);
+              setHidden(menuWrap, false);
+              if (!isTransportOverflowing()) {
+                setHidden(menuWrap, true);
+                setHidden(popEl, true);
+                moreBtn.setAttribute('aria-expanded', 'false');
               }
-              extras.hidden = extras.childElementCount === 0;
-              if (isTransportOverflowing()) {
+            }
+            if (!fitsAll || !menuWrap.hidden) {
+              /* Core controls + More ▾ check: reserve space for core + gap + extras + gap + menu */
+              if (roomForExtras <= 0) {
                 transportEl.classList.remove('adaptive-row');
+                slots.forEach(restoreToPop);
+                overflowCount = slots.length;
+                setHidden(extras, true);
+                setHidden(menuWrap, false);
+              } else {
+                transportEl.classList.add('adaptive-row');
+                let used = 0;
+                let kept = 0;
+                let overflowing = false;
+                slots.forEach((s, i) => {
+                  const need = itemWidths[i] + (kept > 0 ? gap : 0);
+                  if (!overflowing && used + need <= roomForExtras) {
+                    used += need;
+                    kept++;
+                  } else {
+                    overflowing = true;
+                    restoreToPop(s);
+                    overflowCount++;
+                  }
+                });
+                setHidden(extras, kept === 0);
+                setHidden(menuWrap, overflowCount === 0 && !hasVisiblePopControl());
+                /* Post-layout guard: never let More ▾ or any promoted button exceed the transport bar */
+                while (extras.lastElementChild && isTransportOverflowing()) {
+                  const last = slots.find((s) => s.el === extras.lastElementChild);
+                  if (!last) break;
+                  restoreToPop(last);
+                  overflowCount++;
+                  setHidden(menuWrap, false);
+                }
+                setHidden(extras, extras.childElementCount === 0);
+                if (isTransportOverflowing()) {
+                  transportEl.classList.remove('adaptive-row');
+                }
               }
             }
           }
@@ -2711,61 +2798,86 @@
           if (isTransportOverflowing()) {
             transportEl.classList.remove('adaptive-row');
             slots.forEach(restoreToPop);
-            extras.hidden = true;
-            menuWrap.hidden = false;
+            setHidden(extras, true);
+            setHidden(menuWrap, false);
             for (let i = 0; i < demoteSlots.length; i++) {
               if (!isTransportOverflowing()) break;
               const d = demoteSlots[i];
               if (!d || d.el.hidden) continue;
               if (typeof getComputedStyle === 'function' && getComputedStyle(d.el).display === 'none') continue;
-              demoteRow.insertBefore(d.el, demoteRow.firstChild);
+              if (d.el.parentElement !== demoteRow) demoteRow.insertBefore(d.el, demoteRow.firstChild);
               overflowCount++;
-              if (trailingSep && i === 4) trailingSep.hidden = true;
+              if (trailingSep && i === 4) setHidden(trailingSep, true);
             }
           }
 
           const hasAnyInPop = hasVisiblePopControl();
-          menuWrap.hidden = !hasAnyInPop;
+          setHidden(menuWrap, !hasAnyInPop);
           if (!hasAnyInPop) {
-            popEl.hidden = true;
+            setHidden(popEl, true);
             moreBtn.setAttribute('aria-expanded', 'false');
           }
           syncPopSections();
+          if (!popEl.hidden) repositionOpenTopMenus();
         } finally {
           syncing = false;
+          if (prevFocus && prevFocus.isConnected && typeof document !== 'undefined' && document.activeElement !== prevFocus && typeof prevFocus.focus === 'function') {
+            const inHidden = !!(prevFocus.hidden || (prevFocus.closest && prevFocus.closest('[hidden]')));
+            const csFocus = typeof getComputedStyle === 'function' ? getComputedStyle(prevFocus) : null;
+            if (!inHidden && (!csFocus || (csFocus.display !== 'none' && csFocus.visibility !== 'hidden'))) {
+              try { prevFocus.focus({ preventScroll: true }); } catch (_) { prevFocus.focus(); }
+            }
+          }
         }
       };
 
-      HX.syncTransportOverflow = syncTransportOverflow;
-      const scheduleOverflow = () => {
-        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(syncTransportOverflow);
-        else syncTransportOverflow();
+      HX.syncTransportOverflow = () => syncTransportOverflow(true);
+      let overflowRaf = 0;
+      let pendingForce = false;
+      const scheduleOverflow = (force) => {
+        if (force) { pendingForce = true; lastSyncedW = -1; }
+        if (overflowRaf) return;
+        if (typeof requestAnimationFrame === 'function') {
+          overflowRaf = requestAnimationFrame(() => {
+            const f = pendingForce;
+            overflowRaf = 0;
+            pendingForce = false;
+            syncTransportOverflow(f);
+          });
+        } else {
+          const f = pendingForce;
+          pendingForce = false;
+          syncTransportOverflow(f);
+        }
       };
       if (typeof ResizeObserver === 'function') {
-        const ro = new ResizeObserver(scheduleOverflow);
+        const ro = new ResizeObserver(() => {
+          const curW = Math.round(transportEl.clientWidth);
+          if (curW > 0 && (Math.abs(curW - lastSyncedW) >= 1 || isPhoneCompact() !== lastSyncedPhone || (!isPhoneCompact() && isTransportOverflowing()))) {
+            scheduleOverflow(false);
+          }
+        });
         ro.observe(transportEl);
-        const loudEl = HX.$('#loudField');
-        if (loudEl) ro.observe(loudEl);
       }
-      if (typeof MutationObserver === 'function') {
-        const loudEl = HX.$('#loudField');
-        if (loudEl) {
-          new MutationObserver(syncTransportOverflow).observe(loudEl, {
-            attributes: true, attributeFilter: ['hidden', 'style', 'class'],
-            childList: true, characterData: true, subtree: true,
-          });
-        }
+      if (typeof MutationObserver === 'function' && loudEl) {
+        /* Observe ONLY hidden attribute changes (real control-set change), never meter text ticks;
+           sync synchronously so off-screen/virtual-time frames update without waiting on throttled rAF. */
+        new MutationObserver(() => {
+          const lh = !!loudEl.hidden;
+          if (lh !== lastSyncedLoudHidden) syncTransportOverflow(false);
+        }).observe(loudEl, { attributes: true, attributeFilter: ['hidden'] });
       }
-      window.addEventListener('resize', scheduleOverflow);
+      window.addEventListener('resize', () => scheduleOverflow(false));
+      window.addEventListener('orientationchange', () => scheduleOverflow(true));
       if (HX.on) {
-        HX.on('scale', scheduleOverflow);
-        HX.on('theme', scheduleOverflow);
-        HX.on('live', scheduleOverflow);
+        HX.on('scale', () => scheduleOverflow(true));
+        HX.on('theme', () => scheduleOverflow(true));
+        HX.on('live', () => scheduleOverflow(true));
       }
       if (document.fonts && document.fonts.ready && document.fonts.ready.then) {
-        document.fonts.ready.then(scheduleOverflow);
+        document.fonts.ready.then(() => syncTransportOverflow(true));
       }
-      scheduleOverflow();
+      syncTransportOverflow(true);
     }
   }
 
@@ -2810,6 +2922,7 @@
     HX.$('#btnMetro').classList.toggle('on', T.metro);
     if (btnPunchIn) { btnPunchIn.classList.toggle('on', !!T.punchIn); btnPunchIn.setAttribute('aria-pressed', String(!!T.punchIn)); }
     if (btnPunchOut) { btnPunchOut.classList.toggle('on', !!T.punchOut); btnPunchOut.setAttribute('aria-pressed', String(!!T.punchOut)); }
+    if (HX.cues && HX.cues.syncBackToArr) HX.cues.syncBackToArr();
   };
   HX.on('transport', syncTransport);
   /* an export holds the engine's transport (live.js): the buttons are disabled and say why */
@@ -3493,15 +3606,59 @@
     setConn(null, idleLabel());
     HX.$('#sessionName').textContent = S.session.name;
   }
+  function syncEngineIdentity(st) {
+    if (!st) return;
+    if (st.pid != null) HX.enginePid = st.pid;
+    if (st.session) {
+      HX.engineSessionPath = st.session;
+      if (S.session) S.session.path = st.session;
+    }
+  }
   /* Connected: the page reads the session and drives the engine through the app (POST /mcp). */
   async function connectNow() {
     setConn('busy', 'Connecting…');
     HX.mcp._starting = false;                      // the app says the engine is up: calls go through again (a poll may have seen "starting")
+    if (HX.api && HX.api.inApp && (!HX.enginePid || !HX.engineSessionPath)) {
+      try {
+        const st = HX.engineState || await HX.api.get('/api/daw/state');
+        if (st) { HX.engineState = st; syncEngineIdentity(st); }
+      } catch (_) {}
+    } else if (HX.engineState) {
+      syncEngineIdentity(HX.engineState);
+    }
     await HX.mcp.connect();
     await HX.loadFromEngine();
+    if (HX.engineSessionPath && S.session) S.session.path = HX.engineSessionPath;
+    /* Hydrate live transport state (rolling, sample, recordEnabled, punch, loop) before polling starts
+       so reloading the page mid-record never loses Rec state or stops a rolling engine. */
+    if (HX.mcp && HX.mcp.has && HX.mcp.has('transport_get_state')) {
+      try {
+        const ts = await HX.mcp.call('transport_get_state', {}, { quiet: true });
+        if (ts && S.session) {
+          const sr = S.session.sampleRate || 48000;
+          const beat = typeof ts.sample === 'number' ? HX.secToBeats(ts.sample / sr) : HX.T.stopBeat;
+          if (typeof ts.recordEnabled === 'boolean') HX.T.rec = ts.recordEnabled;
+          if (typeof ts.punchIn === 'boolean') HX.T.punchIn = ts.punchIn;
+          if (typeof ts.punchOut === 'boolean') HX.T.punchOut = ts.punchOut;
+          if (S.session.loop && typeof ts.playLoop === 'boolean') S.session.loop.on = ts.playLoop;
+          if (ts.rolling) {
+            HX.T.playing = true;
+            HX.T.anchorBeat = beat;
+            HX.T.anchorT = performance.now();
+            HX.T.trim = 0;
+          } else if (typeof ts.sample === 'number') {
+            HX.T.playing = false;
+            HX.T.stopBeat = beat;
+            HX.T.anchorBeat = beat;
+          }
+          HX.emit('transport');
+        }
+      } catch (_) {}
+    }
     HX.userMock = false; HX.dirty = false; dirtyAt = performance.now();
     setMode('engine');
     setConn('on', 'Engine'); HX.startPoll();
+    if (HX.cues && HX.cues.kick) HX.cues.kick();
     HX.$('#sessionName').textContent = S.session.name;
     if (HX.refreshSnapshots) HX.refreshSnapshots().catch(() => {});
     HX.toast('Connected to ' + S.session.name);
@@ -4231,6 +4388,7 @@
     try {
       const st = await HX.api.get('/api/daw/state');
       HX.engineState = st;
+      syncEngineIdentity(st);
       if (st.autosave) {
         if (typeof st.autosave.interval_sec === 'number') autosaveSec = st.autosave.interval_sec;
         if (st.autosave.recovery_available) showRecoveryBanner(st.autosave);

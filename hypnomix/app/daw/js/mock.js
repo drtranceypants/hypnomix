@@ -914,7 +914,7 @@
     let tempos = (o.tempos || [{ time: 0, bbt: { bar: 1, beat: 1 }, bpm: o.bpm || 120, bpmEnd: o.bpm || 120, ramped: false }]).map((p) => Object.assign({}, p));
     let meters = (o.meters || [{ bar: 1, divisionsPerBar: 4, noteValue: 4 }]).map((m) => Object.assign({}, m));
     const calls = [];
-    const VALID_NV = [1, 2, 4, 8, 16, 32];
+    const VALID_NV = [1, 2, 4, 8, 16];
     return {
       calls,
       get tempos() { return tempos; },
@@ -963,8 +963,8 @@
             return Promise.resolve({ ok: true, removed: true });
           }
           const dpb = args.divisions_per_bar, nv = args.note_value;
-          if (!Number.isInteger(dpb) || dpb < 1 || dpb > 32) return Promise.reject(new Error('divisions_per_bar must be 1..32'));
-          if (!VALID_NV.includes(nv)) return Promise.reject(new Error('note_value must be 1, 2, 4, 8, 16 or 32'));
+          if (!Number.isInteger(dpb) || dpb < 1 || dpb > 99) return Promise.reject(new Error('divisions_per_bar must be 1..99'));
+          if (!VALID_NV.includes(nv)) return Promise.reject(new Error('note_value must be 1, 2, 4, 8 or 16'));
           meters = meters.filter((m) => m.bar !== bar).concat([{ bar, divisionsPerBar: dpb, noteValue: nv }]);
           meters.sort((a, b) => a.bar - b.bar);
           return Promise.resolve({ ok: true, bar, divisionsPerBar: dpb, noteValue: nv });

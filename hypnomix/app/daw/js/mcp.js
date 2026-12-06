@@ -26,7 +26,7 @@
     track_set_rec_enable: 9000, transport_set_record_enable: 9000,
     cue_record_arm: 9000, cue_record_stop: 9000,
     track_remove: 40000, plugin_remove: 40000, comp_range: 40000,
-    group_create: 40000, group_add: 40000, group_remove: 40000, group_delete: 40000,
+    group_create: 40000, group_add: 40000, group_remove: 40000, group_delete: 40000, cue_record_stop: 40000,
     session_export_mix: 50000, stems_export: 50000, track_bounce: 50000, track_freeze: 50000,
   };
   /* a rename went through: the name at the top shows it at once, not only after the session is opened again */
