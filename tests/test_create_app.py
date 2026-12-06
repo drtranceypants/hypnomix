@@ -3,6 +3,8 @@ and one real run of the tools through the app's own jobs (a new song, drums, kee
 import json
 import os
 import re
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -35,9 +37,64 @@ def call(base, path, body=None, token=None, headers=None):
 
 class CreateApp(unittest.TestCase):
     @classmethod
+    def _stop_cls_job(cls, timeout=10.0):
+        S = getattr(cls, "S", None)
+        if S is None:
+            return
+        if S.JOB.get("status") == "running":
+            has_live = S.JOB.get("proc") is not None or any(
+                t.is_alive() and getattr(getattr(t, "_target", None), "__name__", "") == "guarded"
+                for t in threading.enumerate()
+            )
+            if has_live:
+                S.stop_job()
+                deadline = time.monotonic() + timeout
+                while S.JOB.get("status") == "running" and time.monotonic() < deadline:
+                    proc = S.JOB.get("proc")
+                    if proc is not None:
+                        S.kill_tree(proc)
+                    time.sleep(0.05)
+        if S.JOB.get("status") == "running":
+            S.JOB.update(status="idle", stopped=False)
+            S.JOB.pop("proc", None)
+        else:
+            S.JOB["stopped"] = False
+
+    @classmethod
+    def _cleanup_class(cls):
+        if getattr(cls, "_cleaned", False):
+            return
+        cls._cleaned = True
+        cls._stop_cls_job()
+        srv = getattr(cls, "srv", None)
+        if srv is not None:
+            try:
+                srv.shutdown()
+            except Exception:
+                pass
+            try:
+                srv.server_close()
+            except Exception:
+                pass
+        thr = getattr(cls, "_srv_thread", None)
+        if thr is not None:
+            thr.join(timeout=5)
+        td = getattr(cls, "td", None)
+        if td is not None:
+            td.cleanup()
+        saved = getattr(cls, "saved", {})
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+    @classmethod
     def setUpClass(cls):
+        cls._cleaned = False
         cls.td = tempfile.TemporaryDirectory()
         cls.saved = {k: os.environ.get(k) for k in ("HYPNOMIX_APP_HOME", "HYPNOMIX_HOME", "HYPNOMIX_USER_HOME", "HYPNOMIX_DISKCARE")}
+        cls.addClassCleanup(cls._cleanup_class)
         os.environ["HYPNOMIX_APP_HOME"] = str(Path(cls.td.name) / "work")
         os.environ["HYPNOMIX_HOME"] = str(Path(cls.td.name) / "home")
         os.environ["HYPNOMIX_USER_HOME"] = str(Path(cls.td.name) / "user")
@@ -48,18 +105,23 @@ class CreateApp(unittest.TestCase):
         port = cls.srv.server_address[1]
         cls.srv.RequestHandlerClass = S.make_handler(port)
         cls.base = f"http://127.0.0.1:{port}"
-        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+        cls._srv_thread = threading.Thread(target=cls.srv.serve_forever, daemon=True)
+        cls._srv_thread.start()
         cls.tok = S.TOKEN
 
     @classmethod
     def tearDownClass(cls):
-        cls.srv.shutdown()
-        cls.td.cleanup()
-        for k, v in cls.saved.items():
-            if v is None:
-                os.environ.pop(k, None)
-            else:
-                os.environ[k] = v
+        cls._cleanup_class()
+
+    def setUp(self):
+        self._stop_job()
+        self.addCleanup(self._stop_job)
+
+    def tearDown(self):
+        self._stop_job()
+
+    def _stop_job(self, timeout=10.0):
+        self._stop_cls_job(timeout=timeout)
 
     # ---- helpers
     def post(self, path, body, token=True):
@@ -84,6 +146,7 @@ class CreateApp(unittest.TestCase):
             if j["status"] != "running":
                 return j
             time.sleep(0.4)
+        self._stop_job()
         self.fail("the job did not finish")
 
     # ---- the page and its script
@@ -1005,6 +1068,40 @@ class CreateApp(unittest.TestCase):
         self.assertIn("is kept too", src)
         card = next(c for c in self.CA.CARDS if c["id"] == "texture")
         self.assertEqual(card["modes"][0]["takes"], 2)                                             # big sound files: two takes, not four, to start with
+
+    def test_lingering_job_cleanup_prevents_cascading_409(self):
+        from unittest import mock
+        slug = self.new_song("Cleanup Song")
+
+        def slow_popen(_argv):
+            kw = dict(text=True, encoding="utf-8", errors="replace", stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            if os.name == "nt":
+                kw["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            else:
+                kw["start_new_session"] = True
+            return subprocess.Popen([sys.executable, "-u", "-c", "import time; time.sleep(30)"], **kw)
+
+        # 1. A timeout in wait_job() must stop the job cleanly so the next request never gets HTTP 409.
+        with mock.patch.object(self.S, "popen_job", side_effect=slow_popen):
+            code, r, _ = self.post("/api/create/make", dict(song=slug, card="drums", values={}, seed=1, takes=1))
+            self.assertEqual(code, 200, r)
+            with self.assertRaises(AssertionError):
+                self.wait_job(limit=0.15)
+        self.assertNotEqual(self.S.JOB["status"], "running")
+
+        # 2. A job abandoned mid-run is also stopped cleanly by addCleanup / tearDown.
+        with mock.patch.object(self.S, "popen_job", side_effect=slow_popen):
+            code, r, _ = self.post("/api/create/make", dict(song=slug, card="drums", values={}, seed=2, takes=1))
+            self.assertEqual(code, 200, r)
+            self.assertEqual(self.post("/api/create/make", dict(song=slug, card="drums", takes=1))[0], 409)
+            self.doCleanups()
+        self.assertNotEqual(self.S.JOB["status"], "running")
+        self.addCleanup(self._stop_job)
+
+        # Follow-up make succeeds instead of cascading into 409.
+        code, r, _ = self.post("/api/create/make", dict(song=slug, card="drums", values={}, seed=3, takes=1))
+        self.assertEqual(code, 200, r)
+        self.assertEqual(self.wait_job()["status"], "done")
 
 
 if __name__ == "__main__":
