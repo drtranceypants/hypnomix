@@ -1803,7 +1803,7 @@ class ViewRules(unittest.TestCase):
         refuse = st[st.index("HX.refuseEdit = function"):st.index("/* throttled live sends")]
         self.assertIn("HX.setLocal(o, o.before)", refuse)                                # the local change is put back
         self.assertIn("HX.exportBusy()", st[st.index("HX.editBlocked = function"):st.index("HX.refuseEdit")])
-        for f in ("HX.undo = () => serial", "HX.redo = () => serial"):
+        for f in ("HX.undo = ", "HX.redo = "):
             self.assertIn("if (HX.editBlocked())", st[st.index(f):st.index(f) + 200])
         live = st[st.index("HX.live = function"):st.index("/* commit = record")]
         self.assertIn("if (HX.editBlocked()) return;", live)                             # no sends while dragging
