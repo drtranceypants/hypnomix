@@ -574,10 +574,18 @@ class TestGetAudioState(unittest.TestCase):
             s_match = daw_audio.get_audio_state(engine=matching_engine, path=self.daw_json)
         self.assertFalse(s_match["restart_required"])
 
-        # Running engine with different backend -> restart_required is True
-        diff_engine = SimpleNamespace(state="running", backend="None (Dummy)")
+        # Running engine on Dummy when no explicit studio_settings backend is saved -> reports Dummy, restart_required is False
+        dummy_engine = SimpleNamespace(state="running", backend="None (Dummy)")
         with mock.patch.object(daw_audio.sys, "platform", "darwin"):
-            s_diff = daw_audio.get_audio_state(engine=diff_engine, path=self.daw_json)
+            s_dummy = daw_audio.get_audio_state(engine=dummy_engine, path=self.daw_json)
+        self.assertEqual(s_dummy["settings"]["audio"]["backend"], "None (Dummy)")
+        self.assertFalse(s_dummy["restart_required"])
+
+        # Running engine with different backend when user explicitly saved CoreAudio -> restart_required is True
+        daw_audio.save_studio_settings({"audio": {"backend": "CoreAudio"}}, path=self.daw_json)
+        with mock.patch.object(daw_audio.sys, "platform", "darwin"):
+            s_diff = daw_audio.get_audio_state(engine=dummy_engine, path=self.daw_json)
+        self.assertEqual(s_diff["settings"]["audio"]["backend"], "CoreAudio")
         self.assertTrue(s_diff["restart_required"])
 
         # Stopped engine -> restart_required is False
@@ -585,6 +593,32 @@ class TestGetAudioState(unittest.TestCase):
         with mock.patch.object(daw_audio.sys, "platform", "darwin"):
             s_stopped = daw_audio.get_audio_state(engine=stopped_engine, path=self.daw_json)
         self.assertFalse(s_stopped["restart_required"])
+
+    def test_dummy_backend_without_explicit_studio_backend_does_not_claim_coreaudio_mismatch(self) -> None:
+        dummy_engine = SimpleNamespace(state="running", backend="None (Dummy)")
+
+        # 1. Fresh daw.json with legacy -b "None (Dummy)" args only
+        self.daw_json.write_text(json.dumps({"args": '-b "None (Dummy)"'}), encoding="utf-8")
+        with mock.patch.object(daw_audio.sys, "platform", "darwin"):
+            st1 = daw_audio.get_audio_state(engine=dummy_engine, path=self.daw_json)
+        self.assertEqual(st1["settings"]["audio"]["backend"], "None (Dummy)")
+        self.assertFalse(st1["restart_required"])
+
+        # 2. Saving unrelated monitoring or buffer settings on Dummy must not fabricate an explicit CoreAudio backend
+        daw_audio.save_studio_settings({"monitoring": {"solo_mode": "cue"}}, path=self.daw_json)
+        daw_audio.save_studio_settings({"audio": {"buffer_size": 512}}, path=self.daw_json)
+        with mock.patch.object(daw_audio.sys, "platform", "darwin"):
+            st2 = daw_audio.get_audio_state(engine=dummy_engine, path=self.daw_json)
+        self.assertEqual(st2["settings"]["audio"]["backend"], "None (Dummy)")
+        self.assertEqual(st2["settings"]["audio"]["buffer_size"], 512)
+        self.assertFalse(st2["restart_required"])
+
+        # 3. Explicitly choosing CoreAudio in studio_settings marks restart_required=True against Dummy
+        daw_audio.save_studio_settings({"audio": {"backend": "CoreAudio"}}, path=self.daw_json)
+        with mock.patch.object(daw_audio.sys, "platform", "darwin"):
+            st3 = daw_audio.get_audio_state(engine=dummy_engine, path=self.daw_json)
+        self.assertEqual(st3["settings"]["audio"]["backend"], "CoreAudio")
+        self.assertTrue(st3["restart_required"])
 
 
 class TestDawPyAudioWiring(unittest.TestCase):

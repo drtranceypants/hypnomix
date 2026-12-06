@@ -622,6 +622,16 @@ def _read_daw_conf(p: Path) -> dict[str, Any]:
     return raw if isinstance(raw, dict) else {}
 
 
+def _has_explicit_backend(studio_settings: Any) -> bool:
+    if not isinstance(studio_settings, dict):
+        return False
+    audio = studio_settings.get("audio")
+    if not isinstance(audio, dict):
+        return False
+    cleaned = _clean_str(audio.get("backend"), max_len=64)
+    return bool(cleaned and cleaned.lower() in _KNOWN_BACKENDS_BY_LOWER)
+
+
 def load_studio_settings(path: str | os.PathLike[str] | None = None) -> dict[str, Any]:
     """Load validated Studio preferences from ``daw.json`` (merged onto platform defaults)."""
     p = conf_path(path)
@@ -642,10 +652,16 @@ def save_studio_settings(patch: dict[str, Any], path: str | os.PathLike[str] | N
     p = conf_path(path)
     with _SETTINGS_LOCK:
         conf = _read_daw_conf(p)
+        raw_studio = conf.get("studio_settings")
+        had_backend = _has_explicit_backend(raw_studio)
+        patch_has_backend = _has_explicit_backend(patch)
         defaults = _build_default_settings()
-        current = _merge_and_validate(defaults, conf.get("studio_settings"))
+        current = _merge_and_validate(defaults, raw_studio)
         updated = _merge_and_validate(current, patch)
-        conf["studio_settings"] = updated
+        stored = copy.deepcopy(updated)
+        if not had_backend and not patch_has_backend and isinstance(stored.get("audio"), dict):
+            stored["audio"].pop("backend", None)
+        conf["studio_settings"] = stored
         p.parent.mkdir(parents=True, exist_ok=True)
         atomic.write_json(p, conf)
         return copy.deepcopy(updated)
@@ -1066,7 +1082,11 @@ def get_audio_state(
 ) -> dict[str, Any]:
     """Assemble the payload for ``GET /api/daw/audio``."""
     devices = list_system_audio_devices(refresh=refresh_devices)
-    settings = load_studio_settings(path=path)
+    p = conf_path(path)
+    conf = _read_daw_conf(p)
+    raw_studio = conf.get("studio_settings")
+    has_explicit_backend = _has_explicit_backend(raw_studio)
+    settings = _merge_and_validate(_build_default_settings(), raw_studio)
     audio = settings["audio"]
     latency = compute_io_latency(
         audio["sample_rate"],
@@ -1077,6 +1097,8 @@ def get_audio_state(
     restart_required = False
     if engine is not None and getattr(engine, "state", None) == "running":
         active_backend = _clean_str(getattr(engine, "backend", ""), max_len=64) or ""
+        if not has_explicit_backend and active_backend and active_backend.lower() in _KNOWN_BACKENDS_BY_LOWER:
+            audio["backend"] = _KNOWN_BACKENDS_BY_LOWER[active_backend.lower()]
         desired_backend = audio.get("backend") or ""
         if active_backend and desired_backend and active_backend.lower() != desired_backend.lower():
             restart_required = True
