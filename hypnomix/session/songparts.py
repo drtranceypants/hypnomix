@@ -91,15 +91,17 @@ def bar_features_audio(mono, sr, bpm, downbeat, bpb, nbars=None):
     if nbars <= 0:
         return np.zeros((0, 24), dtype=np.float64), np.zeros(0, dtype=np.float64), np.zeros((0, 0), dtype=np.float64)
 
-    # Resample once to SR_FEAT for fast chroma + MFCC computation
+    # Resample once to SR_FEAT for fast chroma + MFCC computation (sharing one STFT)
     try:
         import librosa
         y = _resample_feat(m, sr)
         hop = 512
         n_fft = 2048
         if len(y) >= n_fft:
-            C_all = librosa.feature.chroma_stft(y=y, sr=SR_FEAT, n_fft=n_fft, hop_length=hop)
-            M_all = librosa.feature.mfcc(y=y, sr=SR_FEAT, n_mfcc=13, n_fft=n_fft, hop_length=hop)[1:]  # c1..c12
+            S_pow = np.abs(librosa.stft(y, n_fft=n_fft, hop_length=hop)) ** 2
+            C_all = librosa.feature.chroma_stft(S=S_pow, sr=SR_FEAT, n_fft=n_fft, hop_length=hop)
+            mel_S = librosa.feature.melspectrogram(S=S_pow, sr=SR_FEAT, n_fft=n_fft, hop_length=hop)
+            M_all = librosa.feature.mfcc(S=librosa.power_to_db(mel_S), n_mfcc=13)[1:]  # c1..c12
             fps = SR_FEAT / float(hop)
         else:
             C_all = M_all = None
@@ -379,17 +381,46 @@ def window_part(bar_labels, start_bar_0idx, length_bars):
 
 
 # ---------------------------------------------------------------- groove timing & pitch-tune scoring
+_ONSET_WIN = None
+_ONSET_MEL = None
+
+
+def _fast_onset_strength(y):
+    """Chunked float32 STFT + mel onset_strength matching librosa.onset.onset_strength(sr=SR_FEAT, hop_length=HOP_ONSET)."""
+    global _ONSET_WIN, _ONSET_MEL
+    import librosa
+    from scipy import fft as sp_fft
+    n_fft = 2048
+    if _ONSET_WIN is None or _ONSET_MEL is None:
+        _ONSET_WIN = np.hanning(n_fft + 1)[:n_fft].astype(np.float32)
+        _ONSET_MEL = librosa.filters.mel(sr=SR_FEAT, n_fft=n_fft, n_mels=128, dtype=np.float32)
+    pad = n_fft // 2
+    yp = np.pad(np.asarray(y, dtype=np.float32), pad, mode="constant")
+    frames = np.lib.stride_tricks.sliding_window_view(yp, n_fft)[::HOP_ONSET]
+    chunks = []
+    for i in range(0, len(frames), 2048):
+        S = np.abs(sp_fft.rfft(frames[i:i + 2048] * _ONSET_WIN, axis=1))
+        chunks.append(_ONSET_MEL @ (S * S).T)
+    M = np.hstack(chunks) if chunks else np.zeros((128, 0), dtype=np.float32)
+    return librosa.onset.onset_strength(
+        S=librosa.power_to_db(M, ref=np.max), sr=SR_FEAT, hop_length=HOP_ONSET
+    )
+
+
 def audio_onsets_beats(mono, sr, downbeat, spb):
     """Detect onset beat positions (relative to `downbeat`) from mono audio."""
     m = np.asarray(mono, dtype=np.float32)
     if m.ndim > 1:
-        m = m.mean(axis=1)
-    if len(m) < 256 or float(np.sqrt(np.mean(m * m))) < 1e-4:
+        m = (m[:, 0] + m[:, 1]) * np.float32(0.5) if m.shape[1] == 2 else m.mean(axis=1)
+    if len(m) < 256 or float(np.sqrt(np.dot(m, m) / len(m))) < 1e-4:
         return np.zeros(0, dtype=np.float64)
     try:
         import librosa
         y = _resample_feat(m, sr)
-        env = librosa.onset.onset_strength(y=y, sr=SR_FEAT, hop_length=HOP_ONSET)
+        if len(y) >= 16384:
+            env = _fast_onset_strength(y)
+        else:
+            env = librosa.onset.onset_strength(y=y, sr=SR_FEAT, hop_length=HOP_ONSET)
         if not len(env) or float(env.max()) <= 1e-6:
             return np.zeros(0, dtype=np.float64)
         frames = librosa.onset.onset_detect(
@@ -439,21 +470,25 @@ def window_timing_score(beat_positions, tmpl, spb, start_beat, end_beat):
     """Score timing consistency of onsets/notes inside `[start_beat, end_beat)` against the track's
     own groove template `tmpl`. Returns `(timing_score, dev_ms)` or `(None, None)` if < 2 hits."""
     pos = np.asarray(beat_positions, dtype=np.float64)
-    win = pos[(pos >= start_beat - 0.125) & (pos < end_beat - 1e-6)]
+    lo_b = float(start_beat) - 0.125
+    hi_b = float(end_beat) - 1e-6
+    if len(pos) > 64 and bool(np.all(pos[:-1] <= pos[1:])):
+        i0 = int(np.searchsorted(pos, lo_b, side="left"))
+        i1 = int(np.searchsorted(pos, hi_b, side="left"))
+        win = pos[i0:i1]
+    else:
+        win = pos[(pos >= lo_b) & (pos < hi_b)]
     if len(win) < 2:
         return None, None
 
     n16, tmpl16 = tmpl["n16"], tmpl["tmpl16"]
     n12, tmpl12 = tmpl["n12"], tmpl["tmpl12"]
-    devs = []
-    for b in win:
-        s16 = int(round(b * 4.0))
-        d16 = abs((b - s16 / 4.0) - tmpl16[s16 % n16])
-        s12 = int(round(b * 3.0))
-        d12 = abs((b - s12 / 3.0) - tmpl12[s12 % n12])
-        # If a hit sits much closer to a triplet groove slot than a straight 16th, score against triplet groove
-        d = d12 if (tmpl["has12"][s12 % n12] and d12 < 0.75 * d16) else d16
-        devs.append(d)
+    s16 = np.rint(win * 4.0).astype(np.int64)
+    d16 = np.abs((win - s16 / 4.0) - tmpl16[s16 % n16])
+    s12 = np.rint(win * 3.0).astype(np.int64)
+    d12 = np.abs((win - s12 / 3.0) - tmpl12[s12 % n12])
+    use12 = tmpl["has12"][s12 % n12] & (d12 < 0.75 * d16)
+    devs = np.where(use12, d12, d16)
 
     dev_ms = float(np.median(devs)) * float(spb) * 1000.0
     score = math.exp(-dev_ms / 25.0)
@@ -470,6 +505,25 @@ def _circular_median_cents(vals):
     ref0 = mean_ang * (100.0 / (2.0 * math.pi))
     diffs = ((arr - ref0 + 50.0) % 100.0) - 50.0
     return float(((ref0 + float(np.median(diffs)) + 50.0) % 100.0) - 50.0)
+
+
+def _circ_med_small(vals):
+    """Fast scalar circular median for 1..4 cent values matching _circular_median_cents."""
+    n = len(vals)
+    if n == 1:
+        return ((vals[0] + 50.0) % 100.0) - 50.0
+    k = 2.0 * math.pi / 100.0
+    s = 0.0
+    c = 0.0
+    for v in vals:
+        a = v * k
+        s += math.sin(a)
+        c += math.cos(a)
+    ref0 = math.atan2(s / n, c / n) * (100.0 / (2.0 * math.pi))
+    diffs = sorted(((v - ref0 + 50.0) % 100.0) - 50.0 for v in vals)
+    mid = n >> 1
+    med = diffs[mid] if (n & 1) else 0.5 * (diffs[mid - 1] + diffs[mid])
+    return ((ref0 + med + 50.0) % 100.0) - 50.0
 
 
 def tune_reference(signed_cents):
@@ -489,8 +543,8 @@ def audio_pitch_frames(mono, sr):
     """
     m = np.asarray(mono, dtype=np.float32)
     if m.ndim > 1:
-        m = m.mean(axis=1)
-    if len(m) < 1024 or float(np.sqrt(np.mean(m * m))) < 1e-4:
+        m = (m[:, 0] + m[:, 1]) * np.float32(0.5) if m.shape[1] == 2 else m.mean(axis=1)
+    if len(m) < 1024 or float(np.sqrt(np.dot(m, m) / len(m))) < 1e-4:
         return np.zeros(0, dtype=np.float64), np.zeros(0, dtype=np.float64)
 
     try:
@@ -515,47 +569,58 @@ def audio_pitch_frames(mono, sr):
         return np.zeros(0, dtype=np.float64), np.zeros(0, dtype=np.float64)
     e_thr = max(1e-5, 0.15 * float(np.median(nz)))
 
+    keep_idx = np.flatnonzero(frame_e >= e_thr)
+    if not len(keep_idx):
+        return np.zeros(0, dtype=np.float64), np.zeros(0, dtype=np.float64)
+
+    band_k = band[:, keep_idx]
+    mean_c = band_k.mean(axis=0, dtype=np.float64) + 1e-12
+    flat = np.exp(np.log(band_k.astype(np.float64) + 1e-12).mean(axis=0)) / mean_c
+    pk_max = band_k.max(axis=0)
+    ok2 = (flat <= 0.35) & (pk_max > 1e-6)
+    if not ok2.any():
+        return np.zeros(0, dtype=np.float64), np.zeros(0, dtype=np.float64)
+
+    valid_fis = keep_idx[ok2]
+    band_v = band_k[:, ok2]
+    pk_v = pk_max[ok2]
+
+    mid = band_v[1:-1, :]
+    is_pk = (mid > band_v[:-2, :]) & (mid >= band_v[2:, :]) & (mid >= (0.25 * pk_v)[None, :])
+    has_pk = np.flatnonzero(is_pk.any(axis=0))
+    if not len(has_pk):
+        return np.zeros(0, dtype=np.float64), np.zeros(0, dtype=np.float64)
+
     times = []
     cents_out = []
     fps = sr_u / float(HOP_PITCH)
-    for fi in range(S.shape[1]):
-        if frame_e[fi] < e_thr:
-            continue
-        col = band[:, fi]
-        # Reject broadband noise / unpitched drum transients via spectral flatness
-        mean_c = float(col.mean()) + 1e-12
-        flat = float(np.exp(np.mean(np.log(col + 1e-12))) / mean_c)
-        if flat > 0.35:
-            continue
-        pk_max = float(col.max())
-        if pk_max <= 1e-6:
-            continue
-        # Local maxima above 25% of frame peak
-        mid = col[1:-1]
-        is_pk = (mid > col[:-2]) & (mid >= col[2:]) & (mid >= 0.25 * pk_max)
-        idxs = np.where(is_pk)[0] + 1
-        if not len(idxs):
-            continue
-        # Keep top 4 strongest peaks in the frame
+    scale = sr_u / float(n_fft)
+    S_band_ext = S[lo_bin - 1:hi_bin + 2, :][:, valid_fis]
+    for ci in has_pk:
+        idxs = np.flatnonzero(is_pk[:, ci]) + 1
         if len(idxs) > 4:
-            idxs = idxs[np.argsort(-col[idxs])[:4]]
+            idxs = idxs[np.argsort(-band_v[idxs, ci])[:4]]
+        scol = S_band_ext[:, ci]
         frame_cents = []
         for rel_k in idxs:
-            k = lo_bin + int(rel_k)
-            a = math.log(float(S[k - 1, fi]) + 1e-12)
-            b = math.log(float(S[k, fi]) + 1e-12)
-            c = math.log(float(S[k + 1, fi]) + 1e-12)
+            ek = int(rel_k) + 1
+            a = math.log(float(scol[ek - 1]) + 1e-12)
+            b = math.log(float(scol[ek]) + 1e-12)
+            c = math.log(float(scol[ek + 1]) + 1e-12)
             denom = a - 2.0 * b + c
             delta = 0.5 * (a - c) / denom if abs(denom) > 1e-12 else 0.0
-            delta = max(-0.5, min(0.5, delta))
-            f_pk = (k + delta) * sr_u / float(n_fft)
+            if delta < -0.5:
+                delta = -0.5
+            elif delta > 0.5:
+                delta = 0.5
+            f_pk = (lo_bin + int(rel_k) + delta) * scale
             if f_pk <= 20.0:
                 continue
             midi_f = 69.0 + 12.0 * math.log2(f_pk / 440.0)
             frame_cents.append((midi_f - round(midi_f)) * 100.0)
         if frame_cents:
-            times.append(fi / fps)
-            cents_out.append(_circular_median_cents(frame_cents))
+            times.append(int(valid_fis[ci]) / fps)
+            cents_out.append(_circ_med_small(frame_cents))
 
     return np.asarray(times, dtype=np.float64), np.asarray(cents_out, dtype=np.float64)
 
@@ -567,11 +632,20 @@ def window_tune_score(pitch_frames, start_s, end_s, ref_cents=None):
     times, signed_cents = pitch_frames
     if not len(times):
         return None, None
-    sel = (times >= float(start_s)) & (times < float(end_s))
-    if int(sel.sum()) < 3:
-        return None, None
+    s0, s1 = float(start_s), float(end_s)
+    if len(times) > 64 and bool(np.all(times[:-1] <= times[1:])):
+        i0 = int(np.searchsorted(times, s0, side="left"))
+        i1 = int(np.searchsorted(times, s1, side="left"))
+        if i1 - i0 < 3:
+            return None, None
+        sub = signed_cents[i0:i1]
+    else:
+        sel = (times >= s0) & (times < s1)
+        if int(sel.sum()) < 3:
+            return None, None
+        sub = signed_cents[sel]
     ref = tune_reference(signed_cents) if ref_cents is None else float(ref_cents)
-    rel = np.abs(((signed_cents[sel] - ref + 50.0) % 100.0) - 50.0)
+    rel = np.abs(((sub - ref + 50.0) % 100.0) - 50.0)
     dev = float(np.median(rel))
     score = math.exp(-dev / 25.0)
     return round(score, 3), round(dev, 1)

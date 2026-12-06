@@ -52,7 +52,7 @@ default (--rows N to add more), ordered by song part then rank (e.g. `Verse 1 ·
 `Bridge 1 · 4b`). Extra scenes are written into the NEW set automatically. Pass --json to print a machine-
 readable summary for the HypnoMix Studio Arranger panel or assistant.
 """
-import argparse, contextlib, copy, io, json, math, re, sys, tempfile
+import argparse, concurrent.futures, contextlib, copy, io, json, math, re, sys, tempfile
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
@@ -115,6 +115,18 @@ def load_stems(folder):
     return stems, sr
 
 
+def _mono_arr(y):
+    """Fast stereo-or-multichannel float32 downmix to 1D mono."""
+    a = np.asarray(y, dtype=np.float32)
+    if a.ndim == 1:
+        return a
+    if a.shape[1] == 2:
+        return (a[:, 0] + a[:, 1]) * np.float32(0.5)
+    if a.shape[1] == 1:
+        return a[:, 0]
+    return a.mean(axis=1)
+
+
 def rms(x):
     return float(np.sqrt(np.mean(np.square(x, dtype=np.float64)))) if len(x) else 0.0
 
@@ -143,7 +155,7 @@ def grid(stems, sr, bpm, downbeat, bpb, drums):
         return float(bpm), float(downbeat), "given"
     with tempfile.TemporaryDirectory(prefix="hypnomix-loopset-") as td:
         f = Path(td) / "grid.wav"
-        y = stems[drums] if drums else sum(y.mean(1) for y in stems.values()).reshape(-1, 1)
+        y = stems[drums] if drums else sum(_mono_arr(y) for y in stems.values()).reshape(-1, 1)
         if not drums:
             y = y / max(1e-9, float(np.abs(y).max()))
         sf.write(str(f), y, sr, subtype="FLOAT")
@@ -158,14 +170,33 @@ def grid(stems, sr, bpm, downbeat, bpb, drums):
 
 
 # ---------------------------------------------------------------- scoring
+_SPEC_CACHE = {}
+
+
+def _spec_plan(n, sr):
+    key = (int(n), int(sr))
+    plan = _SPEC_CACHE.get(key)
+    if plan is None:
+        win = np.hanning(n)
+        f = np.fft.rfftfreq(n, 1.0 / sr)
+        edges = np.geomspace(60, min(16000, sr / 2 - 1), BANDS + 1)
+        mask = (f >= edges[0]) & (f < edges[-1])
+        bin_idx = np.searchsorted(edges[1:], f[mask], side="right")
+        ok = bin_idx < BANDS
+        mask_idx = np.flatnonzero(mask)[ok]
+        bin_idx = bin_idx[ok]
+        plan = (win, mask_idx, bin_idx)
+        _SPEC_CACHE[key] = plan
+    return plan
+
+
 def _spec(x, sr):
     """24 log-spaced band levels (dB) of a short stretch, centred; None when it is silent."""
     if len(x) < 64 or rms(x) < 1e-5:
         return None
-    S = np.abs(np.fft.rfft(x * np.hanning(len(x))))
-    f = np.fft.rfftfreq(len(x), 1.0 / sr)
-    edges = np.geomspace(60, min(16000, sr / 2 - 1), BANDS + 1)
-    v = np.array([S[(f >= a) & (f < b)].sum() if ((f >= a) & (f < b)).any() else 0.0 for a, b in zip(edges[:-1], edges[1:])])
+    win, mask_idx, bin_idx = _spec_plan(len(x), sr)
+    S = np.abs(np.fft.rfft(x * win))
+    v = np.bincount(bin_idx, weights=S[mask_idx], minlength=BANDS).astype(np.float64)
     v = 20 * np.log10(v + 1e-6)
     return v - v.mean()
 
@@ -179,6 +210,15 @@ def _corr(a, b):
     return float(a @ b / d) if d > 1e-9 else 1.0
 
 
+def _ensure_librosa_ready():
+    """Import librosa eagerly before spawning worker threads to avoid lazy-loader import races."""
+    import librosa
+    _ = librosa.stft
+    _ = librosa.onset.onset_strength
+    _ = librosa.feature.chroma_stft
+    _ = librosa.feature.mfcc
+
+
 def analyse(stems, sr, bpm, down, bpb, track_name=None, groove_tmpl=None, tune_ref=None, pitch_frames=None):
     """Per bar line and stem: the spectrum of the first 80 ms and the level of the last 50 ms before it;
     per bar: pattern vector, level, song-part labels, onset groove data, and pitch frames."""
@@ -189,45 +229,59 @@ def analyse(stems, sr, bpm, down, bpb, track_name=None, groove_tmpl=None, tune_r
     line = lambda j: int(round((down + j * bar) * sr))
     hs, ts = int(HEAD_S * sr), int(TAIL_S * sr)
     names = list(stems)
-    mono = {k: y.mean(1) for k, y in stems.items()}
-    head = {k: [_spec(mono[k][line(j): line(j) + hs], sr) if line(j) + hs <= n else None for j in range(nbars + 1)] for k in names}
-    tail = {k: [rms(mono[k][max(0, line(j) - ts): line(j)]) for j in range(nbars + 1)] for k in names}
-    bar_rms = {k: np.array([rms(mono[k][line(j): line(j + 1)]) for j in range(nbars)]) for k in names}
+    mono = {k: _mono_arr(y) for k, y in stems.items()}
     total = {k: rms(mono[k]) for k in names}
     mix = sum(mono.values())
     beats = down + np.arange(nbars * bpb + 1) * spb
-    P, level, _ = LP.bar_patterns(mix, sr, beats, 0, bpb)
-    lab = LP.grooves(P) if len(P) else []
-    parts_info = SP.detect_audio(mix, sr, bpm, down, bpb, nbars=nbars)
 
-    onsets = {}
-    grooves = {}
-    pitch = {}
-    tune_refs = {}
-    for k in names:
+    def _analyse_stem(k):
+        mk = mono[k]
+        hk = [_spec(mk[line(j): line(j) + hs], sr) if line(j) + hs <= n else None for j in range(nbars + 1)]
+        tk = [rms(mk[max(0, line(j) - ts): line(j)]) for j in range(nbars + 1)]
+        bk = np.array([rms(mk[line(j): line(j + 1)]) for j in range(nbars)])
         if total[k] < SILENT:
-            onsets[k] = np.zeros(0, dtype=np.float64)
-            grooves[k] = SP.groove_template(onsets[k], bpb)
-            pitch[k] = (np.zeros(0, dtype=np.float64), np.zeros(0, dtype=np.float64))
-            tune_refs[k] = 0.0
-            continue
-        mf = SP._resample_feat(mono[k], sr)
+            ob = np.zeros(0, dtype=np.float64)
+            gr = SP.groove_template(ob, bpb)
+            pf = (np.zeros(0, dtype=np.float64), np.zeros(0, dtype=np.float64))
+            tr = 0.0
+            return hk, tk, bk, ob, gr, pf, tr
+        mf = SP._resample_feat(mk, sr)
         ob = SP.audio_onsets_beats(mf, SP.SR_FEAT, down, spb)
-        onsets[k] = ob
-        grooves[k] = groove_tmpl if (groove_tmpl is not None and len(names) == 1) else SP.groove_template(ob, bpb)
+        gr = groove_tmpl if (groove_tmpl is not None and len(names) == 1) else SP.groove_template(ob, bpb)
         eff_name = track_name if (track_name is not None and len(names) == 1) else k
         if is_drum(eff_name):
-            pitch[k] = (np.zeros(0, dtype=np.float64), np.zeros(0, dtype=np.float64))
-            tune_refs[k] = 0.0
+            pf = (np.zeros(0, dtype=np.float64), np.zeros(0, dtype=np.float64))
+            tr = 0.0
         else:
             pf = pitch_frames if (pitch_frames is not None and len(names) == 1) else SP.audio_pitch_frames(mf, SP.SR_FEAT)
-            pitch[k] = pf
-            tune_refs[k] = float(tune_ref) if (tune_ref is not None and len(names) == 1) else SP.tune_reference(pf[1])
+            tr = float(tune_ref) if (tune_ref is not None and len(names) == 1) else SP.tune_reference(pf[1])
+        return hk, tk, bk, ob, gr, pf, tr
+
+    if len(names) > 1 and n >= sr:
+        _ensure_librosa_ready()
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(names) + 2)) as ex:
+            fut_pat = ex.submit(LP.bar_patterns, mix, sr, beats, 0, bpb)
+            fut_parts = ex.submit(SP.detect_audio, mix, sr, bpm, down, bpb, nbars=nbars)
+            stem_futs = {k: ex.submit(_analyse_stem, k) for k in names}
+            P, level, _ = fut_pat.result()
+            parts_info = fut_parts.result()
+            stem_res = {k: stem_futs[k].result() for k in names}
+    else:
+        P, level, _ = LP.bar_patterns(mix, sr, beats, 0, bpb)
+        parts_info = SP.detect_audio(mix, sr, bpm, down, bpb, nbars=nbars)
+        stem_res = {k: _analyse_stem(k) for k in names}
+
+    lab = LP.grooves(P) if len(P) else []
+    head, tail, bar_rms, onsets, grooves, pitch, tune_refs = {}, {}, {}, {}, {}, {}, {}
+    for k in names:
+        hk, tk, bk, ob, gr, pf, tr = stem_res[k]
+        head[k], tail[k], bar_rms[k] = hk, tk, bk
+        onsets[k], grooves[k], pitch[k], tune_refs[k] = ob, gr, pf, tr
 
     return dict(n=n, sr=sr, bpm=float(bpm), spb=spb, down=float(down), bpb=bpb, bar=bar, nbars=nbars,
                 line=line, head=head, tail=tail, bar_rms=bar_rms, total=total, P=P, level=level, lab=lab,
                 names=names, parts=parts_info["bars"], sections=parts_info["sections"],
-                onsets=onsets, grooves=grooves, pitch=pitch, tune_ref=tune_refs)
+                onsets=onsets, grooves=grooves, pitch=pitch, tune_ref=tune_refs, mix_mono=mix)
 
 
 def score_windows(an, sizes, track_name=None):
@@ -341,6 +395,17 @@ def _audio_corr_dup(a, b, ra, rb, thr=0.99):
     return False
 
 
+def _fast_sig(seg):
+    m = len(seg)
+    step = max(1, m // 4096)
+    if step <= 1 or m < 16:
+        return m, None, 0.0
+    u = seg[::step]
+    uc = u - float(u.mean())
+    un = float(np.linalg.norm(uc))
+    return m, uc, un
+
+
 def _dedupe_audio_cands(cands, get_seg, thr=0.99):
     """Drop duplicate audio windows (correlation > `thr` against an already-kept higher-ranked
     window of the same bar length) before ranking."""
@@ -348,14 +413,37 @@ def _dedupe_audio_cands(cands, get_seg, thr=0.99):
     kept = []
     by_bars = {}
     for c in ordered:
-        seg = np.asarray(get_seg(c), dtype=np.float32)
-        if seg.ndim > 1:
-            seg = seg.mean(axis=1)
+        seg = _mono_arr(get_seg(c))
         r = rms(seg)
+        m, uc, un = _fast_sig(seg)
         bucket = by_bars.setdefault(c["bars"], [])
-        if any(_audio_corr_dup(seg, p_seg, r, p_r, thr=thr) for p_seg, p_r in bucket):
+        dup = False
+        for p_seg, p_r, pm, puc, pun in bucket:
+            if max(r, p_r) < 1e-9:
+                dup = True
+                break
+            if min(r, p_r) / max(r, p_r) < 0.90:
+                continue
+            if uc is not None and puc is not None and m == pm:
+                da = un * pun
+                if da > 1e-12:
+                    best_fast = float(uc @ puc / da)
+                    if best_fast < thr - 0.05:
+                        for lag in (-1, 1):
+                            if abs(lag) < len(uc):
+                                u2 = uc[max(0, lag): len(uc) + min(0, lag)]
+                                v2 = puc[max(0, -lag): len(puc) + min(0, -lag)]
+                                d2 = float(np.linalg.norm(u2)) * float(np.linalg.norm(v2))
+                                if d2 > 1e-12:
+                                    best_fast = max(best_fast, float(u2 @ v2 / d2))
+                    if best_fast < thr - 0.05:
+                        continue
+            if _audio_corr_dup(seg, p_seg, r, p_r, thr=thr):
+                dup = True
+                break
+        if dup:
             continue
-        bucket.append((seg, r))
+        bucket.append((seg, r, m, uc, un))
         kept.append(c)
     return kept
 
@@ -1366,7 +1454,7 @@ def run_takes(als, tracks=None, per_track=6, bars=(2, 4, 8), variations=3, combo
                     continue
                 first = int(math.ceil(tk["s"] / bpb - 1e-9))
                 down = (first * bpb - tk["s"]) * spb
-                mono_y = y.mean(1)
+                mono_y = _mono_arr(y)
                 ob = SP.audio_onsets_beats(mono_y, TAKE_SR, down, spb)
                 if len(ob):
                     all_onsets.append(ob)
@@ -1788,7 +1876,9 @@ def run(stems_dir, bpm=None, downbeat=None, bars=(1, 2, 4, 8), top=6, variations
     an = analyse(stems, sr, bpm_, down, bpb)
     cands = score_windows(an, sorted(set(bars)))
     if cands:
-        mix_mono = sum(y.mean(1) for y in stems.values())
+        mix_mono = an.get("mix_mono")
+        if mix_mono is None:
+            mix_mono = sum(_mono_arr(y) for y in stems.values())
         cands = _dedupe_audio_cands(
             cands,
             lambda c: mix_mono[an["line"](c["bar"] - 1): an["line"](c["bar"] - 1 + c["bars"])],
