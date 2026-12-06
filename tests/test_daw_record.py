@@ -255,9 +255,11 @@ class TestRecordMode(unittest.TestCase):
             });
             console.log(JSON.stringify(texts));
         """)
-        self.assertIn("24-bit FLAC", out[0])
+        # FLAC takes are not offered in 1.1.0 (engine 0.5.0 fails a second FLAC take): a saved FLAC records WAV
+        self.assertIn("24-bit WAV", out[0])
         self.assertIn("with short fades", out[0])
-        self.assertIn("24-bit FLAC (FLAC has no 32-bit float)", out[1])
+        self.assertIn("32-bit float WAV", out[1])
+        self.assertNotIn("FLAC", " ".join(out))
         self.assertIn("16-bit AIFF, with no fades", out[2])
         self.assertIn("32-bit float WAV", out[3])
 

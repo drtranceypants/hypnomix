@@ -239,6 +239,14 @@ class TestSettingsPersistenceAndValidation(unittest.TestCase):
             loaded = daw_audio.load_studio_settings(path=self.daw_json)
             self.assertEqual(loaded["audio"]["backend"], "PortAudio")
 
+    def test_a_saved_flac_recording_format_reads_as_wav(self) -> None:
+        # FLAC takes are not offered in 1.1.0 (engine 0.5.0 fails a second FLAC take); FLAC export is separate
+        self.daw_json.write_text(json.dumps({"studio_settings": {"record_warp_launch": {"file_type": "flac", "bit_depth": 24}}}), encoding="utf-8")
+        loaded = daw_audio.load_studio_settings(path=self.daw_json)
+        self.assertEqual(loaded["record_warp_launch"]["file_type"], "wav")
+        self.assertEqual(loaded["record_warp_launch"]["bit_depth"], 24)
+        self.assertNotIn("flac", daw_audio.SUPPORTED_FILE_TYPES)
+
     def test_load_missing_file_returns_defaults_and_respects_hypnomix_home(self) -> None:
         with mock.patch.dict(os.environ, {"HYPNOMIX_HOME": self._tmp.name}):
             self.assertEqual(daw_audio.conf_path(), self.daw_json)
@@ -358,7 +366,7 @@ class TestSettingsPersistenceAndValidation(unittest.TestCase):
         self.assertEqual(saved_hi["monitoring"]["low_latency_threshold_ms"], 100.0)
         self.assertEqual(saved_hi["monitoring"]["solo_mode"], "cue")
         self.assertEqual(saved_hi["midi"]["takeover_mode"], "scale")
-        self.assertEqual(saved_hi["record_warp_launch"]["file_type"], "flac")
+        self.assertEqual(saved_hi["record_warp_launch"]["file_type"], "wav")     # FLAC takes are not offered in 1.1.0
         self.assertEqual(saved_hi["record_warp_launch"]["bit_depth"], 16)
 
         # Bad types (bool, NaN, non-numeric) keep previous valid values

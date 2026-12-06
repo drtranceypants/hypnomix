@@ -9,7 +9,7 @@ HypnoMix Studio gets engine 0.5.0: new record formats, MIDI controller lanes, li
 
 ### Added
 
-- Engine 0.5.0 in HypnoMix Studio. Record takes as WAV, AIFF or FLAC at 16, 24 or 32-bit float, with or without short fades.
+- Engine 0.5.0 in HypnoMix Studio. Record takes as WAV or AIFF at 16, 24 or 32-bit float, with or without short fades.
 - MIDI controller lanes. Pitch bend, slide and pressure lanes write real MIDI controllers. Duplicating notes copies their lanes.
 - Live warping. Pick a warp mode by Live's names, including Re-Pitch, which you hear as varispeed. Tempo changes follow the warp.
 - HypnoMix Simpler and Sampler. Load a sample from the Browser, see its waveform, set start and end, and choose a mode.
@@ -40,6 +40,13 @@ HypnoMix Studio gets engine 0.5.0: new record formats, MIDI controller lanes, li
 - Discarded or saved work no longer comes back from a recovery copy.
 - Enter in a dialog's text box presses its OK button.
 - The phone layout's status bar wraps instead of running off the screen.
+
+### Known issues
+
+- Recording takes as FLAC is turned off for now: with engine 0.5.0 a second FLAC take recorded while the first one plays is not written to disk. Takes are recorded as WAV (or AIFF); a saved FLAC choice records WAV. Exporting as FLAC works. Fixed in 1.1.1.
+- Auto Scenes does not use the song's markers to name its scenes. Fixed in 1.1.1.
+- After a session is opened again, the Session view's scene panel shows "Scene 1", "Scene 2"… instead of the scenes' names. Fixed in 1.1.1.
+- On the very first load, the setup wizard stays over Studio and blocks its dialogs until you finish or skip it. Fixed in 1.1.1.
 
 ## [1.0.3] - 2026-12-05
 
