@@ -255,6 +255,73 @@ class TestGlobalLaunchQuantizationAndShortcuts(unittest.TestCase):
         self.assertIn("1/32", wiki)
         self.assertIn("re-triggers the playing clip", wiki)
 
+    def test_r2_04_rapid_global_quant_never_detaches_global_slots_and_has_noop_send(self):
+        out = _run_node(
+            f"""
+            const storage = new Map();
+            global.localStorage = {{
+              getItem: (k) => (storage.has(k) ? storage.get(k) : null),
+              setItem: (k, v) => storage.set(k, String(v)),
+            }};
+            const slots = {{
+              0: {{ slot: 0, empty: false, quantize: 'bar' }},
+              1: {{ slot: 1, empty: false, quantize: 'bar' }},
+              2: {{ slot: 2, empty: false, quantize: 'bar' }},
+              3: {{ slot: 3, empty: false, quantize: 'bar' }},
+            }};
+            global.window = {{
+              HX: {{
+                engineState: {{ session: '/tmp/r204' }},
+                S: {{ session: {{ name: 'R204' }}, ui: {{ view: 'session' }} }},
+                cues: {{ tracks: {{ '23271': {{ slots }} }}, slot: (tid, n) => slots[n], kick() {{}} }},
+                mcp: {{
+                  connected: true,
+                  serverInfo: {{ version: '0.5.0' }},
+                  tools: ['cue_set_props'],
+                  has: (name) => name === 'cue_set_props',
+                  async call(name, args) {{ return {{ ok: true }}; }},
+                  async callBatch(list) {{
+                    await new Promise((r) => setTimeout(r, 25));
+                    return list.map(() => ({{ ok: true }}));
+                  }},
+                }},
+                commit(label, ops) {{
+                  ops.forEach((op) => window.HX.opHandlers[op.param].apply(op, op.after));
+                  return Promise.resolve();
+                }},
+              }},
+            }};
+            {REQUIRE_LAUNCH_ALL}
+            const L = window.HX.launch;
+            (async () => {{
+              /* Only slot 1 gets an explicit per-clip override */
+              await L.setSlotQuantize('23271', 1, 'eighth');
+              /* Rapidly fire 5 unawaited global quant changes (simulating fast Alt+Shift+6..0) */
+              L.setGlobalQuantize('sixteenth');
+              L.setGlobalQuantize('eighth');
+              L.setGlobalQuantize('beat');
+              L.setGlobalQuantize('bar');
+              L.setGlobalQuantize('none');
+              await new Promise((r) => setTimeout(r, 50));
+              /* Now set to 4bars and await */
+              await L.setGlobalQuantize('4bars');
+              const persisted = JSON.parse(storage.get('hx.launch:/tmp/r204') || '{{}}');
+              console.log(JSON.stringify({{
+                modes: [0, 1, 2, 3].map((i) => L.getSlotQuantize('23271', i)),
+                engineQuants: [0, 1, 2, 3].map((i) => slots[i].quantize),
+                persistedModes: persisted.clipQuantModes || {{}},
+                hasSend: typeof window.HX.opHandlers.globalLaunchQuant.send === 'function',
+              }}));
+            }})();
+            """
+        )
+        # Slots 0, 2, 3 MUST stay 'global' and sync to '4bars'; only explicit slot 1 stays 'eighth'
+        self.assertEqual(out["modes"], ["global", "eighth", "global", "global"])
+        self.assertEqual(out["engineQuants"], ["4bars", "eighth", "4bars", "4bars"])
+        self.assertEqual(out["persistedModes"], {"23271:1": "eighth"})
+        # R2-14: globalLaunchQuant has send() so store.js never logs "(local) skipped: mock track"
+        self.assertTrue(out["hasSend"])
+
 
 class TestLaunchModesHeldSlotsAndRaces(unittest.TestCase):
     def test_f02_repeat_stays_repeat_across_five_consecutive_presses_on_engine(self):

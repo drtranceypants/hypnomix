@@ -157,7 +157,7 @@
   /* ── Quantization state, honest 1/32 capability detection & per-session persistence ── */
   const slotQuantModes = Object.create(null);
   let engineSupports32nd = null, engineSupportsGlobalQuant = null, engineSupportsLegato = null, engineSupportsAnyOther = null;
-  let globalQuantDirty = false, lastGlobalSyncPromise = Promise.resolve({ synced: 0 }), globalSelEl = null;
+  let globalQuantDirty = false, lastGlobalSyncPromise = Promise.resolve({ synced: 0 }), globalSelEl = null, globalSyncSeq = 0, globalSyncInFlight = 0;
 
   function notify32ndUnsupported(removed) {
     engineSupports32nd = false;
@@ -214,38 +214,21 @@
   L.getSlotQuantize = function (trackId, slot) {
     const k = slotKey(trackId, slot);
     if (Object.prototype.hasOwnProperty.call(slotQuantModes, k)) return slotQuantModes[k];
-    if (!globalQuantDirty) {
-      const cs = HX.cues && typeof HX.cues.slot === 'function' ? HX.cues.slot(trackId, slot) : null;
-      if (cs && !cs.empty && cs.quantize && cs.quantize !== 'global') {
-        const engKey = L.toQuantKey(cs.quantize);
-        if (engKey && engKey !== L.getGlobalQuantize()) return engKey;
-      }
-    }
     const dc = findDemoClip(trackId, slot);
     return dc && dc.launch && VALID_CLIP_QUANT.has(dc.launch.quantize) ? dc.launch.quantize : 'global';
   };
 
-  function preserveExplicitEngineSlotQuants(prevGlobal) {
-    if (!(HX.cues && HX.cues.tracks)) return;
-    const prevKey = L.toQuantKey(prevGlobal) || L.DEFAULT_GLOBAL_QUANT;
-    for (const tid of Object.keys(HX.cues.tracks)) {
-      const tr = HX.cues.tracks[tid];
-      if (!tr || !tr.slots) continue;
-      for (const sk of Object.keys(tr.slots)) {
-        const s = tr.slots[sk];
-        if (!s || s.empty) continue;
-        const n = Number(s.slot != null ? s.slot : sk);
-        const k = slotKey(tid, n);
-        if (Object.prototype.hasOwnProperty.call(slotQuantModes, k)) continue;
-        const engKey = s.quantize === 'global' ? 'global' : L.toQuantKey(s.quantize);
-        if (engKey && engKey !== 'global' && engKey !== prevKey) slotQuantModes[k] = engKey;
-      }
-    }
-  }
-
   L.getEffectiveQuantize = function (trackId, slot) {
     const q = L.getSlotQuantize(trackId, slot);
-    return q === 'global' ? L.getGlobalQuantize() : q;
+    if (q !== 'global') return q;
+    if (!globalQuantDirty) {
+      const cs = HX.cues && typeof HX.cues.slot === 'function' ? HX.cues.slot(trackId, slot) : null;
+      if (cs && !cs.empty && cs.quantize && cs.quantize !== 'global') {
+        const engKey = L.toQuantKey(cs.quantize);
+        if (engKey) return engKey;
+      }
+    }
+    return L.getGlobalQuantize();
   };
 
   L.syncGlobalUI = function () {
@@ -317,6 +300,7 @@
 
     const cues = HX.cues;
     if (!cues || !cues.tracks || (HX.mcp.has && !HX.mcp.has('cue_set_props'))) return { synced: 0, quantize: wireQ };
+    const seq = ++globalSyncSeq;
     const calls = [], touched = [];
     for (const tid of Object.keys(cues.tracks)) {
       const tr = cues.tracks[tid];
@@ -325,17 +309,21 @@
         const s = tr.slots[sk];
         if (!s || s.empty) continue;
         const n = Number(s.slot != null ? s.slot : sk);
-        if (L.getSlotQuantize(tid, n) !== 'global' || s.quantize === wireQ) continue;
+        if (L.getSlotQuantize(tid, n) !== 'global') continue;
+        if (globalSyncInFlight === 0 && s.quantize === wireQ) continue;
         calls.push({ name: 'cue_set_props', args: { track_id: tid, slot: n, quantize: wireQ } });
         touched.push(s);
       }
     }
     if (!calls.length) return { synced: 0, quantize: wireQ };
+    globalSyncInFlight += 1;
     try {
       if (typeof HX.mcp.callBatch === 'function' && calls.length > 1) await HX.mcp.callBatch(calls, { quiet: true });
       else for (let i = 0; i < calls.length; i++) await HX.mcp.call(calls[i].name, calls[i].args, { quiet: true });
       if (wireQ === 'thirtysecond') engineSupports32nd = true;
-      for (let i = 0; i < touched.length; i++) touched[i].quantize = wireQ;
+      if (seq === globalSyncSeq) {
+        for (let i = 0; i < touched.length; i++) touched[i].quantize = wireQ;
+      }
       if (typeof cues.kick === 'function') cues.kick();
       return { synced: touched.length, quantize: wireQ };
     } catch (e) {
@@ -345,6 +333,8 @@
         return { synced: 0, supported: false };
       }
       return { synced: 0, error: String((e && e.message) || e) };
+    } finally {
+      globalSyncInFlight = Math.max(0, globalSyncInFlight - 1);
     }
   };
 
@@ -523,15 +513,14 @@
   H.globalLaunchQuant = {
     storeOwned: true, undo: 'global launch quantization', get: () => L.getGlobalQuantize(),
     apply(op, v) {
-      const prev = L.getGlobalQuantize();
       const next = VALID_QUANT.has(v) ? v : L.DEFAULT_GLOBAL_QUANT;
-      preserveExplicitEngineSlotQuants(prev);
       if (S.session) S.session.launchQuantize = next;
       globalQuantDirty = true;
       persistQuantState(); L.syncGlobalUI();
       lastGlobalSyncPromise = L.syncGlobalQuantizeToEngine(next);
       if (HX.emit) HX.emit('launch-quant', next);
     },
+    send() { return Promise.resolve({ ok: true }); },
   };
 
   H.clipLaunch = {
