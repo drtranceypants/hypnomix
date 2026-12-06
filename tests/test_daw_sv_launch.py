@@ -4463,6 +4463,188 @@ class TestRound8Fixes(unittest.TestCase):
         self.assertAlmostEqual(out["snap2"]["cFrac"], 0.60)
         self.assertAlmostEqual(out["snap3"]["cFrac"], 0.85)
 
+    def test_r7_4_enqueue_cue_edit_watchdog_timeout_resyncs_and_ignores_late_reply(self):
+        out = _run_node(
+            f"""
+            const listeners = {{}};
+            const toasts = [];
+            const mkEl = (tag, cls) => {{
+              const set = new Set((cls || '').split(/\\s+/).filter(Boolean));
+              const ds = {{}}, kids = [];
+              const el = {{
+                tagName: String(tag || 'div').toUpperCase(), dataset: ds, children: kids, kids,
+                style: {{ setProperty: () => {{}}, removeProperty: () => {{}} }}, tabIndex: -1,
+                classList: {{
+                  add: (...cs) => cs.forEach((c) => set.add(c)),
+                  remove: (...cs) => cs.forEach((c) => set.delete(c)),
+                  toggle: (c, f) => (f === undefined ? (set.has(c) ? (set.delete(c), false) : (set.add(c), true)) : (f ? (set.add(c), true) : (set.delete(c), false))),
+                  contains: (c) => set.has(c),
+                }},
+                setAttribute: (k, v) => {{ if (k.startsWith('data-')) ds[k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase())] = String(v); }},
+                getAttribute: () => null,
+                append: (...ns) => ns.forEach((n) => {{ if (n && typeof n === 'object') {{ n.parentNode = el; kids.push(n); }} }}),
+                appendChild: (n) => {{ if (n && typeof n === 'object') {{ n.parentNode = el; kids.push(n); }} return n; }},
+                replaceChildren: (...ns) => {{ kids.length = 0; el.append(...ns); }},
+                addEventListener: () => {{}}, removeEventListener: () => {{}},
+                querySelector: () => null, querySelectorAll: () => [],
+                closest: () => null, contains: () => false, focus: () => {{}},
+              }};
+              return el;
+            }};
+            const viewEl = mkEl('div', ''), gridEl = mkEl('div', 'sg'), stripEl = mkEl('div', ''), qbarWrap = mkEl('div', '');
+            viewEl.append(gridEl, stripEl, qbarWrap);
+            const S = {{
+              session: {{
+                id: 'r7-4-s', tempo: 120, meter: [4, 4], sampleRate: 48000,
+                master: {{ id: 'master', name: 'Master', color: '#e0895d', vol: 0, pan: 0 }},
+                tracks: [{{ id: '312', name: 'Drums', kind: 'audio', color: '#e0895d', vol: 0, pan: 0, clips: [] }}],
+              }},
+              scenes: [], launched: {{}}, history: [], future: [],
+              ui: {{ view: 'session', selectedTrackId: '312', clipId: null }},
+            }};
+            const h = (tagSpec, attrs, ...children) => {{
+              const parts = String(tagSpec || 'div').split('.');
+              const el = mkEl(parts[0] || 'div', parts.slice(1).join(' '));
+              const flat = (arr) => arr.forEach((c) => (Array.isArray(c) ? flat(c) : (c && typeof c === 'object' && el.appendChild(c))));
+              flat(children);
+              return el;
+            }};
+            const engineSlots = {{
+              0: {{ slot: 0, empty: false, name: 'S0', regionId: 'r0', beats: 4, quantize: 'bar', launchStyle: 'retrigger', state: 'stopped' }},
+              1: {{ slot: 1, empty: false, name: 'S1', regionId: 'r1', beats: 4, quantize: 'bar', launchStyle: 'retrigger', state: 'stopped' }},
+            }};
+            const uiSlots = {{
+              0: Object.assign({{}}, engineSlots[0]),
+              1: Object.assign({{}}, engineSlots[1]),
+            }};
+            let releaseHang = null;
+            let clearedSlot0Calls = 0;
+            let resyncCueListCalls = 0;
+            let applyCalls = 0;
+            const window = {{
+              addEventListener: () => {{}}, removeEventListener: () => {{}},
+              HX: {{
+                S, h, T: {{ playing: false }}, pos: () => 0,
+                $: (sel) => (sel === '#viewSession' ? viewEl : sel === '#sesGrid' ? gridEl : sel === '#sesStrip' ? stripEl : sel === '#sesBar' ? qbarWrap : null),
+                prefs: {{ get: (_, d) => d, set: () => {{}} }},
+                cues: {{
+                  available: () => true, rolling: false, rows: 8, sr: 48000, sample: 0,
+                  columns: () => S.session.tracks,
+                  tracks: {{ '312': {{ trackId: '312', name: 'Drums', dataType: 'audio', playingSlot: -1, slots: uiSlots }} }},
+                  slot: (tid, n) => (tid === '312' ? uiSlots[n] || null : null),
+                  apply: (r) => {{
+                    applyCalls++;
+                    const tr = r && r.tracks && r.tracks[0];
+                    if (!tr) return;
+                    for (const k of Object.keys(uiSlots)) delete uiSlots[k];
+                    (tr.slots || []).forEach((s) => {{ uiSlots[s.slot] = Object.assign({{}}, s); }});
+                  }},
+                  kick: () => {{}},
+                }},
+                cueSetClip: async (tid, n, src) => {{
+                  if (tid === '312' && n === 3 && !src.clear) {{
+                    /* Hanging RPC that resolves late (after watchdog timeout) */
+                    await new Promise((r) => {{ releaseHang = r; }});
+                    return {{ ok: true }};
+                  }}
+                  if (tid === '312' && n === 0 && src && src.clear) {{
+                    clearedSlot0Calls++;
+                    delete engineSlots[0];
+                    return {{ ok: true }};
+                  }}
+                  if (src && src.clear) {{ delete engineSlots[n]; return {{ ok: true }}; }}
+                  engineSlots[n] = {{ slot: n, empty: false, name: (src.props && src.props.name) || 'S1', regionId: src.regionId || 'r1', beats: 4, quantize: 'bar', launchStyle: 'retrigger', state: 'stopped' }};
+                  return {{ ok: true }};
+                }},
+                mcp: {{
+                  connected: true,
+                  has: (t) => ['cue_list', 'cue_set_props', 'cue_launch', 'cue_stop'].includes(t),
+                  call: async (name) => {{
+                    if (name === 'cue_list') {{
+                      resyncCueListCalls++;
+                      return {{
+                        rolling: false, sample: 0, sampleRate: 48000, scenes: 8,
+                        tracks: [{{ trackId: '312', name: 'Drums', dataType: 'audio', playingSlot: -1, slots: Object.values(engineSlots).map((s) => Object.assign({{}}, s)) }}],
+                      }};
+                    }}
+                    return {{ ok: true }};
+                  }},
+                }},
+                backToArrangement: async () => ({{ ok: true }}),
+                select: () => {{}}, launch: () => {{}}, launchScene: () => {{}}, stopTrackClip: () => {{}},
+                on: (ev, fn) => {{ (listeners[ev] = listeners[ev] || []).push(fn); }},
+                emit: (ev, p) => {{ (listeners[ev] || []).forEach((fn) => fn(p)); }},
+                onFrame: () => {{}}, bindDrag: () => {{}}, meterDb: () => -60,
+                isTrackSelected: () => false,
+                track: (id) => S.session.tracks.find((t) => t.id === id) || null,
+                fmtDb: () => '0.0', fmtPan: () => 'C', dbToY: () => 0.5, yToDb: () => 0, markHeld: () => {{}},
+                toast: (msg) => {{ toasts.push(String(msg)); }}, info: () => {{}},
+              }},
+              localStorage: {{ getItem: () => null, setItem: () => {{}} }},
+            }};
+            global.window = window; global.localStorage = window.localStorage;
+            global.document = {{
+              head: {{ appendChild: () => {{}} }},
+              body: mkEl('body', ''), documentElement: mkEl('html', ''),
+              getElementById: (id) => (id === 'viewSession' ? viewEl : id === 'sesGrid' ? gridEl : null),
+              querySelector: () => null, querySelectorAll: () => [],
+              createElement: (tag) => mkEl(tag, ''), addEventListener: () => {{}},
+            }};
+            {REQUIRE_LAUNCH_ALL}
+            require({json.dumps(str(JS / "clips.js"))});
+            window.HX.mountSession();
+            (async () => {{
+              const defaultTimeoutMs = window.HX.CUE_EDIT_TIMEOUT_MS;
+              window.HX._cueEditTimeoutMs = 80;
+              /* 1) Queue hung edit (0 -> 3) and a follow-up healthy edit (1 -> 4) */
+              const hungP = window.HX.moveOrCopySlot('312', 0, '312', 3, false);
+              const nextP = window.HX.moveOrCopySlot('312', 1, '312', 4, false);
+              /* Guard against the test itself hanging if watchdog is missing */
+              const outcome = await Promise.race([
+                Promise.all([hungP, nextP]).then(([r1, r2]) => ({{ completed: true, r1, r2 }})),
+                new Promise((r) => setTimeout(() => r({{ completed: false }}), 300)),
+              ]);
+              const activeAfterQueue = window.HX.gridEditActive();
+              const resyncCallsAfterTimeout = resyncCueListCalls;
+              const toastsAfterTimeout = toasts.slice();
+              /* 2) Now let the hung RPC finally reply LATE and verify it NEVER applies */
+              if (releaseHang) releaseHang();
+              await new Promise((r) => setTimeout(r, 40));
+              console.log(JSON.stringify({{
+                defaultTimeoutMs,
+                outcome,
+                activeAfterQueue,
+                activeAfterLateReply: window.HX.gridEditActive(),
+                resyncCallsAfterTimeout,
+                applyCalls,
+                toastsAfterTimeout,
+                toastsAfterLateReply: toasts.slice(),
+                clearedSlot0Calls,
+                slot0StillPresent: !!(uiSlots[0] && uiSlots[0].regionId === 'r0'),
+                slot3Empty: !uiSlots[3],
+                slot4Moved: !!(uiSlots[4] && uiSlots[4].regionId === 'r1'),
+                historyLabels: S.history.map((e) => e.label),
+              }}));
+            }})();
+            """
+        )
+        self.assertEqual(out["defaultTimeoutMs"], 10000)
+        self.assertTrue(out["outcome"]["completed"], "Watchdog must release hung edit and unblock queued edits")
+        self.assertFalse(out["outcome"]["r1"])
+        self.assertTrue(out["outcome"]["r2"])
+        self.assertEqual(out["activeAfterQueue"]["inFlight"], 0)
+        self.assertEqual(out["activeAfterLateReply"]["inFlight"], 0)
+        self.assertGreaterEqual(out["resyncCallsAfterTimeout"], 1)
+        self.assertGreaterEqual(out["applyCalls"], 1)
+        self.assertIn("Couldn't finish that edit — the engine didn't answer", out["toastsAfterTimeout"])
+        self.assertEqual(out["toastsAfterLateReply"], out["toastsAfterTimeout"], "Late reply must not emit extra error toasts")
+        self.assertEqual(out["clearedSlot0Calls"], 0, "Late reply must NEVER send follow-up RPCs after timeout")
+        self.assertTrue(out["slot0StillPresent"], "Late reply must NEVER clobber slot 0 after timeout")
+        self.assertTrue(out["slot3Empty"], "Late reply must NEVER write slot 3 after timeout")
+        self.assertTrue(out["slot4Moved"], "Queued edit behind timed-out edit must succeed")
+        self.assertEqual(len(out["historyLabels"]), 1)
+        self.assertIn("slot 5", out["historyLabels"][0])
+
 
 if __name__ == "__main__":
     unittest.main()
