@@ -52,11 +52,12 @@ stops or restarts that window, and opening a session is done in its own window.
 The browser talks to the engine only through the app (POST /mcp, same origin, the page's token), and the
 Assistant uses the engine's own tools through the same path, asking before anything that changes the session.
 """
-import contextlib, json, math, os, re, secrets, shlex, shutil, signal, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
+import contextlib, http.client, json, math, os, re, secrets, shlex, shutil, signal, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from hypnomix.core import loopback
+_ORIG_LOOPBACK_URLOPEN = loopback.urlopen
 from . import daw_audio
 
 READY = re.compile(r"^HYPNOMIX-ENGINE READY port=(\d+)(?: .*)?$")       # whole lines only, from the engine's stdout
@@ -1403,9 +1404,105 @@ def free_port():
         return so.getsockname()[1]
 
 
+_mcp_conn_pool = threading.local()
+_MCP_STALE_CONN_ERRORS = (
+    http.client.RemoteDisconnected,
+    http.client.BadStatusLine,
+    BrokenPipeError,
+    ConnectionResetError,
+)
+
+
+def _close_conn_quietly(obj):
+    if obj is not None:
+        try:
+            obj.close()
+        except Exception:
+            pass
+
+
+def _parse_loopback_http(url):
+    """Return (host, port, target) for a loopback http:// URL when keep-alive pooling applies, or None."""
+    if loopback.urlopen is not _ORIG_LOOPBACK_URLOPEN:
+        return None
+    try:
+        parsed = urllib.parse.urlparse(str(url))
+        if (parsed.scheme or "").lower() != "http":
+            return None
+        host = (parsed.hostname or "").strip("[]")
+        if not host:
+            return None
+        port = 80 if parsed.port is None else parsed.port
+    except ValueError:
+        return None
+    target = (parsed.path or "/") + (f"?{parsed.query}" if parsed.query else "")
+    return host, port, target
+
+
+def _post_json_keepalive(host, port, target, data, timeout):
+    """POST `data` over a thread-local HTTP/1.1 keep-alive connection, retrying once on a stale pooled socket."""
+    pool = getattr(_mcp_conn_pool, "conns", None)
+    if pool is None:
+        pool = {}
+        _mcp_conn_pool.conns = pool
+    key = (host, port)
+    headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream",
+               "Connection": "keep-alive"}
+    for _ in range(2):
+        conn = pool.pop(key, None)
+        reused = conn is not None and conn.sock is not None
+        if not reused:
+            _close_conn_quietly(conn)
+            conn = http.client.HTTPConnection(host, port, timeout=timeout)
+        else:
+            conn.timeout = timeout
+            try:
+                conn.sock.settimeout(timeout)
+            except OSError:
+                _close_conn_quietly(conn)
+                conn = http.client.HTTPConnection(host, port, timeout=timeout)
+                reused = False
+        try:
+            conn.request("POST", target, body=data, headers=headers)
+            resp = conn.getresponse()
+        except _MCP_STALE_CONN_ERRORS:
+            _close_conn_quietly(conn)
+            if not reused:
+                raise
+            continue
+        except BaseException:
+            _close_conn_quietly(conn)
+            raise
+        try:
+            status = resp.status
+            body = resp.read()
+        except BaseException:
+            _close_conn_quietly(resp)
+            _close_conn_quietly(conn)
+            raise
+        conn_hdr = (resp.getheader("Connection") or "").lower()
+        keep = (
+            not resp.will_close
+            and "close" not in conn_hdr
+            and (resp.version != 10 or "keep-alive" in conn_hdr or bool(resp.getheader("Keep-Alive")))
+            and conn.sock is not None
+        )
+        if keep:
+            pool[key] = conn
+        else:
+            _close_conn_quietly(resp)
+            _close_conn_quietly(conn)
+        return status, body
+
+
 def post_json(url, payload, timeout=RPC_TIMEOUT):
     """POST bytes or a dict to an MCP endpoint -> (HTTP status, reply bytes). Never raises on HTTP errors."""
+    if not loopback.is_loopback(url):
+        raise ValueError(f"only this computer is called here: {url}")
     data = payload if isinstance(payload, (bytes, bytearray)) else json.dumps(payload).encode()
+    parsed = _parse_loopback_http(url)
+    if parsed is not None:
+        return _post_json_keepalive(*parsed, data, timeout)
     req = urllib.request.Request(url, data=data, method="POST",
                                  headers={"Content-Type": "application/json", "Accept": "application/json, text/event-stream"})
     try:
