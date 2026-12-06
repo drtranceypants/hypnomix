@@ -2642,5 +2642,170 @@ class TestR78TouchTargetsAndZeroClipping(unittest.TestCase):
         self._assert_r78_at_width(768, 1024, coarse=True)
 
 
+class TestR86TopbarPhoneNoOverlapNoClip(unittest.TestCase):
+    """R8-6: at <=600px (320/360/390) and 768 (fine & coarse), .topbar grid row grows to fit content with zero overlap over Session bar, zero clipped topbar buttons, valid .noeng offset, and secondary top-bar controls collapsed into More at 320px."""
+
+    TOUR_CSS = CSS.parent / "tour.css"
+    LAUNCH_UI_JS = JS / "launch_ui.js"
+
+    def _assert_r86_static(self, width: int):
+        app_css = CSS.read_text(encoding="utf-8")
+        tour_css = self.TOUR_CSS.read_text(encoding="utf-8")
+        launch_ui = self.LAUNCH_UI_JS.read_text(encoding="utf-8")
+
+        # Keep 4cdc13cf intact at <=960px and valid .noeng offset at <=600px
+        self.assertRegex(tour_css, r"@media\s*\(max-width:\s*960px\)[^{]*\{[^}]*--top-h:\s*104px")
+        self.assertRegex(tour_css, r"@media\s*\(max-width:\s*600px\)[^{]*\{[\s\S]*?\.noeng\s*\{\s*top:\s*calc\(var\(--app-h\)\s*\+\s*\d+px\)")
+
+        if width <= 600:
+            # Topbar grid row at <=600px must size to max-content so CSS Grid cannot shrink it below its content height
+            m600 = re.search(r"@media\s*\(max-width:\s*600px\)\s*\{([\s\S]*?)\n\}\n", app_css)
+            self.assertIsNotNone(m600, "Missing @media (max-width: 600px) shell grid block in app.css")
+            blk = m600.group(1)
+            self.assertRegex(
+                blk,
+                r"\.app\s*\{[^}]*grid-template-rows:\s*var\(--app-h\)\s+max-content\s+minmax\(0,\s*1fr\)",
+                f"width={width}: .app @media (max-width: 600px) must use max-content for topbar grid row",
+            )
+            self.assertRegex(
+                blk,
+                r"\.app\.as-bottom-dock\s*\{[^}]*grid-template-rows:\s*var\(--app-h\)\s+max-content\s+minmax\(0,\s*1fr\)",
+                f"width={width}: .app.as-bottom-dock @media (max-width: 600px) must use max-content for topbar grid row",
+            )
+            self.assertRegex(
+                blk,
+                r"\.topbar\s*\{[^}]*min-height:\s*max-content",
+                f"width={width}: .topbar at <=600px must set min-height: max-content to prevent shrinking over Session bar",
+            )
+            self.assertRegex(
+                blk,
+                r"\.topbar\s+\.topbar-row1\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)",
+                f"width={width}: .topbar-row1 at <=600px must use 1-column grid so side slots never clip topbar More",
+            )
+            # Secondary transport controls collapse into existing #transportPop More menu on narrow phones
+            self.assertIn("tr-demoted-row", launch_ui, "launch_ui.js must collapse secondary transport controls into #transportPop .tr-demoted-row on narrow phones")
+
+    def _assert_r86_live(self, width: int, height: int, coarse: bool):
+        import os
+        qa_url = os.environ.get("HYPNOMIX_QA_URL", "").strip()
+        if not qa_url:
+            return
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as p:
+            browser = p.chromium.launch(channel="chrome", headless=True)
+            try:
+                ctx = browser.new_context(viewport={"width": width, "height": height}, has_touch=coarse)
+                page = ctx.new_page()
+                if coarse:
+                    cdp = ctx.new_cdp_session(page)
+                    cdp.send("Emulation.setEmulatedMedia", {"features": [{"name": "pointer", "value": "coarse"}]})
+                page.goto(qa_url, wait_until="domcontentloaded", timeout=60000)
+                page.wait_for_function("() => window.HX && HX.S && HX.S.session && HX.S.session.tracks && HX.S.session.tracks.length > 0", timeout=60000)
+                page.evaluate(r"""() => {
+                  document.querySelectorAll('[inert]').forEach((el) => el.removeAttribute('inert'));
+                  document.querySelectorAll('.tour-offer button, .modal button').forEach((b) => { if (/not now|dismiss|close|skip/i.test(b.textContent || '')) b.click(); });
+                  document.querySelectorAll('.modal, .setup-wizard, [role="dialog"], .tour-offer').forEach((m) => { m.hidden = true; });
+                  HX.setView ? HX.setView('session') : (HX.S.ui.view = 'session', HX.emit('view', 'session'));
+                }""")
+                page.wait_for_timeout(400)
+                page.evaluate("() => HX.fitSession && HX.fitSession({ auto: true })")
+                page.wait_for_timeout(300)
+                m = page.evaluate(r"""() => {
+                  const vw = window.innerWidth, vh = window.innerHeight;
+                  const topbar = document.querySelector('.topbar');
+                  const sgBar = document.querySelector('#viewSession .sg-bar');
+                  const appbar = document.querySelector('.appbar');
+                  const noeng = document.querySelector('.noeng');
+                  const tr = topbar ? topbar.getBoundingClientRect() : null;
+                  const sr = sgBar ? sgBar.getBoundingClientRect() : null;
+                  const ar = appbar ? appbar.getBoundingClientRect() : null;
+                  const visClipped = (rootEl) => {
+                    if (!rootEl) return [];
+                    const rr = rootEl.getBoundingClientRect();
+                    const out = [];
+                    rootEl.querySelectorAll('a, button, select').forEach((el) => {
+                      if (el.closest('[hidden]') || el.closest('.top-pop')) return;
+                      const cs = getComputedStyle(el);
+                      if (cs.display === 'none' || cs.visibility === 'hidden') return;
+                      const r = el.getBoundingClientRect();
+                      if (r.width <= 0 || r.height <= 0) return;
+                      if (r.right > Math.min(rr.right, vw) + 1 || r.left < -1 || r.bottom > rr.bottom + 1) {
+                        out.push({ id: el.id || '', txt: (el.textContent || '').trim().slice(0, 24), l: Math.round(r.left), r: Math.round(r.right), t: Math.round(r.top), b: Math.round(r.bottom) });
+                      }
+                    });
+                    return out;
+                  };
+                  const demotedCount = document.querySelectorAll('#transportPop .tr-demoted-row > *').length;
+                  const clippedViewTabs = Array.from(document.querySelectorAll('#viewTabs button')).filter((b) => {
+                    if (b.hidden) return false;
+                    const cs = getComputedStyle(b);
+                    if (cs.display === 'none') return false;
+                    return b.scrollWidth > b.clientWidth + 1;
+                  }).map((b) => (b.textContent || '').trim());
+                  const noengTopPx = noeng ? parseFloat(getComputedStyle(noeng).top) : NaN;
+                  const mainEl = document.querySelector('.main');
+                  const botEl = document.querySelector('.bottom-row');
+                  const mr = mainEl ? mainEl.getBoundingClientRect() : null;
+                  const br = (botEl && getComputedStyle(botEl).display !== 'none') ? botEl.getBoundingClientRect() : null;
+                  return {
+                    vw, vh,
+                    overflowPx: Math.max(0, Math.ceil(document.documentElement.scrollWidth - vw)),
+                    topbarH: tr ? Math.round(tr.height) : 0,
+                    topbarBottom: tr ? Math.round(tr.bottom) : 0,
+                    topbarOverflowY: topbar ? Math.max(0, Math.ceil(topbar.scrollHeight - topbar.clientHeight - 1)) : 0,
+                    sgBarTop: sr ? Math.round(sr.top) : 0,
+                    topbarOverlapsSgBar: !!(tr && sr && tr.bottom > sr.top + 1),
+                    mainOverlapsBottom: !!(mr && br && br.height > 0 && mr.bottom > br.top + 1),
+                    mainH: mr ? Math.round(mr.height) : 0,
+                    clippedTopbar: visClipped(topbar),
+                    clippedAppbar: visClipped(appbar),
+                    clippedSgBar: visClipped(sgBar),
+                    clippedViewTabs,
+                    demotedCount,
+                    appbarH: ar ? Math.round(ar.height) : 0,
+                    noengTopPx: Number.isFinite(noengTopPx) ? Math.round(noengTopPx) : null,
+                  };
+                }""")
+                ctx.close()
+            finally:
+                browser.close()
+
+        tag = f"{width}x{height} ({'coarse' if coarse else 'fine'})"
+        self.assertEqual(m["overflowPx"], 0, f"{tag}: horizontal page scroll: {m}")
+        self.assertEqual(m["topbarOverflowY"], 0, f"{tag}: .topbar overflows vertically: {m}")
+        self.assertFalse(m["topbarOverlapsSgBar"], f"{tag}: .topbar overlaps Session bar: {m}")
+        self.assertFalse(m["mainOverlapsBottom"], f"{tag}: .main overlaps .bottom-row: {m}")
+        self.assertEqual(m["clippedTopbar"], [], f"{tag}: clipped topbar controls: {m}")
+        self.assertEqual(m["clippedViewTabs"], [], f"{tag}: clipped #viewTabs buttons: {m}")
+        self.assertEqual(m["clippedAppbar"], [], f"{tag}: clipped appbar controls: {m}")
+        self.assertEqual(m["clippedSgBar"], [], f"{tag}: clipped Session bar controls: {m}")
+        self.assertIsNotNone(m["noengTopPx"], f"{tag}: .noeng top must resolve to valid px: {m}")
+        if width <= 600:
+            self.assertGreaterEqual(m["noengTopPx"], m["appbarH"] + m["topbarH"] - 2, f"{tag}: .noeng overlaps .topbar: {m}")
+        if width <= 360:
+            self.assertGreater(m["demotedCount"], 0, f"{tag}: secondary transport items must collapse into More menu: {m}")
+            self.assertLessEqual(m["topbarH"], 160, f"{tag}: .topbar too tall at narrow phone width: {m}")
+
+    def test_r8_6_width_320_fine_and_coarse(self):
+        self._assert_r86_static(320)
+        self._assert_r86_live(320, 568, coarse=False)
+        self._assert_r86_live(320, 568, coarse=True)
+
+    def test_r8_6_width_360_fine_and_coarse(self):
+        self._assert_r86_static(360)
+        self._assert_r86_live(360, 640, coarse=False)
+        self._assert_r86_live(360, 640, coarse=True)
+
+    def test_r8_6_width_390_fine_and_coarse(self):
+        self._assert_r86_static(390)
+        self._assert_r86_live(390, 844, coarse=False)
+        self._assert_r86_live(390, 844, coarse=True)
+
+    def test_r8_6_width_768_fine_and_coarse(self):
+        self._assert_r86_static(768)
+        self._assert_r86_live(768, 1024, coarse=False)
+        self._assert_r86_live(768, 1024, coarse=True)
+
+
 if __name__ == "__main__":
     unittest.main()

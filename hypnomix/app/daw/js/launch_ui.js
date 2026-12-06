@@ -1,17 +1,9 @@
-/* HypnoMix · Session View Launch UI:
-   - Scoped styles, Session header Global Q Bar & Scene Up/Down controls
-   - Clip Inspector Launch & Follow Actions rows
-   - Minimal Scene Follow Action UI popover
-   - Incremental syncSlotDecorations() (zero querySelectorAll on 150 ms cues ticks; touches only changed DOM slots) */
+/* HypnoMix · Session View Launch UI (Global Q Bar, Clip Inspector, Scene Follow popover, incremental syncSlotDecorations) */
 (function () {
   'use strict';
-  const HX = window.HX || (window.HX = {});
-  const L = HX.launch;
+  const HX = window.HX || (window.HX = {}), L = HX.launch;
   if (!L || !L._internal) return;
-  const I = L._internal;
-  const S = I.S;
-  const h = HX.h;
-
+  const I = L._internal, S = I.S, h = HX.h;
   let scenePopoverEl = null, quantPopoverEl = null, quantAnchorEl = null, clipEls = null, globalSelEl = null, globalBtnEl = null, globalBarEl = null;
 
   const quantLabelFor = (q) => {
@@ -265,27 +257,22 @@
     enCb.id = 'sceneFaEnabled'; enCb.type = 'checkbox'; enCb.checked = !!cfg.enabled;
     enCb.addEventListener('change', () => L.setSceneFollowConfig(idx, { enabled: enCb.checked }));
     mkRow('Enabled', enCb);
-
     const linkCb = doc.createElement('input');
     linkCb.id = 'sceneFaLinked'; linkCb.type = 'checkbox'; linkCb.checked = !!cfg.linked;
     linkCb.addEventListener('change', () => L.setSceneFollowConfig(idx, { linked: linkCb.checked }));
     mkRow('Linked to clip length', linkCb);
-
     const barsInp = doc.createElement('input');
     barsInp.id = 'sceneFaBars'; barsInp.type = 'number'; barsInp.min = '0'; barsInp.max = '1024'; barsInp.value = String(cfg.bars);
     barsInp.addEventListener('change', () => L.setSceneFollowConfig(idx, { linked: false, bars: Math.max(0, Math.round(Number(barsInp.value) || 0)) }));
     mkRow('Bars', barsInp);
-
     const beatsInp = doc.createElement('input');
     beatsInp.id = 'sceneFaBeats'; beatsInp.type = 'number'; beatsInp.min = '0'; beatsInp.max = '32'; beatsInp.value = String(cfg.beats || 0);
     beatsInp.addEventListener('change', () => L.setSceneFollowConfig(idx, { linked: false, beats: Math.max(0, Math.min(32, Math.round(Number(beatsInp.value) || 0))) }));
     mkRow('Beats', beatsInp);
-
     const s16Inp = doc.createElement('input');
     s16Inp.id = 'sceneFa16ths'; s16Inp.type = 'number'; s16Inp.min = '0'; s16Inp.max = '15'; s16Inp.value = String(cfg.sixteenths || 0);
     s16Inp.addEventListener('change', () => L.setSceneFollowConfig(idx, { linked: false, sixteenths: Math.max(0, Math.min(15, Math.round(Number(s16Inp.value) || 0))) }));
     mkRow('16ths', s16Inp);
-
     const mkActionSel = (id, key, curVal) => {
       const sel = doc.createElement('select'); sel.id = id;
       L.FOLLOW_ACTIONS.forEach(([val, text]) => {
@@ -299,7 +286,6 @@
     };
     mkRow('Action A', mkActionSel('sceneFaActionA', 'actionA', cfg.actionA));
     mkRow('Action B', mkActionSel('sceneFaActionB', 'actionB', cfg.actionB));
-
     const jumpInp = doc.createElement('input');
     jumpInp.id = 'sceneFaJumpTargets'; jumpInp.type = 'text'; jumpInp.placeholder = 'e.g. 1, 3';
     jumpInp.value = (cfg.jumpTargetsA || []).map((v) => String(v + 1)).join(', ');
@@ -308,7 +294,6 @@
       L.setSceneFollowConfig(idx, { jumpTargetsA: tg });
     });
     mkRow('Jump Scene(s)', jumpInp);
-
     const chanceInp = doc.createElement('input');
     chanceInp.id = 'sceneFaChance'; chanceInp.type = 'number'; chanceInp.min = '0'; chanceInp.max = '100'; chanceInp.value = String(cfg.chanceA);
     chanceInp.addEventListener('change', () => L.setSceneFollowConfig(idx, { chanceA: Math.max(0, Math.min(100, Math.round(Number(chanceInp.value) || 0))) }));
@@ -568,32 +553,45 @@
 
   I.invalidateDomCache = invalidateDomCache;
 
+  const PHONE_DEMOTE_IDS = ['btnMidiMap', 'globalQuant', 'btnBackToArr', 'btnReenableAuto', 'btnAutoArm', 'btnOverdub', 'btnSessionRec', 'topCountIn', 'btnClickOpts'];
+  let phoneDemoted = false, phoneTrObs = null;
+  const syncPhoneTransport = () => {
+    const doc = typeof document !== 'undefined' ? document : null;
+    if (!doc || !doc.getElementById) return;
+    const tr = doc.getElementById('transport'), pop = doc.getElementById('transportPop'), wrap = doc.getElementById('transportMenuWrap');
+    const row = pop && pop.querySelector ? pop.querySelector('.tr-demoted-row') : null;
+    if (!tr || !pop || !row) return;
+    if (!phoneTrObs && typeof MutationObserver === 'function') { phoneTrObs = new MutationObserver(syncPhoneTransport); phoneTrObs.observe(tr, { childList: true }); }
+    const vw = (typeof window !== 'undefined' && window.innerWidth) || 0;
+    if (vw > 0 && vw <= 480) {
+      let moved = false;
+      for (let i = 0; i < PHONE_DEMOTE_IDS.length; i++) { const el = doc.getElementById(PHONE_DEMOTE_IDS[i]); if (el && el.parentElement === tr) { row.insertBefore(el, row.firstChild); moved = true; } }
+      if (moved || row.childElementCount > 0) {
+        row.hidden = false;
+        if (row.previousElementSibling && row.previousElementSibling.classList && row.previousElementSibling.classList.contains('top-pop-h')) row.previousElementSibling.hidden = false;
+        if (wrap) wrap.hidden = false;
+        phoneDemoted = true;
+      }
+    } else if (phoneDemoted) { phoneDemoted = false; if (typeof HX.syncTransportOverflow === 'function') HX.syncTransportOverflow(); }
+  };
   if (typeof HX.on === 'function') {
-    const scheduleFull = () => {
-      invalidateDomCache();
-      if (typeof queueMicrotask === 'function') queueMicrotask(() => L.syncSlotDecorations({ full: true }));
-      else L.syncSlotDecorations({ full: true });
-    };
+    const scheduleFull = () => { invalidateDomCache(); if (typeof queueMicrotask === 'function') queueMicrotask(() => L.syncSlotDecorations({ full: true })); else L.syncSlotDecorations({ full: true }); };
     HX.on('cues-structure', scheduleFull);
-    HX.on('view', (v) => { closeQuantMenu(); if (v === 'session') { scheduleFull(); syncCompactQBar(); } else L.closeSceneFollowPopover(); });
-    HX.on('session', () => { closeQuantMenu(); L.closeSceneFollowPopover(); scheduleFull(); });
+    HX.on('view', (v) => { closeQuantMenu(); syncPhoneTransport(); if (v === 'session') { scheduleFull(); syncCompactQBar(); } else L.closeSceneFollowPopover(); });
+    HX.on('session', () => { closeQuantMenu(); L.closeSceneFollowPopover(); scheduleFull(); syncPhoneTransport(); });
+    HX.on('live', () => syncPhoneTransport());
     HX.on('launch-quant', () => syncGlobalBtn());
     /* Incremental diff ONLY on 150 ms cues polls — zero querySelectorAll */
-    HX.on('cues', () => {
-      if (S.ui && S.ui.view && S.ui.view !== 'session') return;
-      L.syncSlotDecorations();
-    });
+    HX.on('cues', () => { if (S.ui && S.ui.view && S.ui.view !== 'session') return; L.syncSlotDecorations(); });
     HX.on('track', () => L.syncSlotDecorations());
     HX.on('scene-follow', () => L.syncSlotDecorations());
-    HX.on('selected-scene', (idx) => {
-      if (S.ui && Number.isFinite(Number(idx))) S.ui.selectedScene = Math.max(0, Math.floor(Number(idx)));
-      L.syncSlotDecorations();
-    });
+    HX.on('selected-scene', (idx) => { if (S.ui && Number.isFinite(Number(idx))) S.ui.selectedScene = Math.max(0, Math.floor(Number(idx))); L.syncSlotDecorations(); });
     HX.on('global-follow', () => L.syncSlotDecorations());
   }
   if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
     document.addEventListener('pointerdown', (e) => { if (quantPopoverEl && !(quantPopoverEl.contains && quantPopoverEl.contains(e.target)) && !(quantAnchorEl && quantAnchorEl.contains && quantAnchorEl.contains(e.target))) closeQuantMenu(); }, true);
     document.addEventListener('keydown', (e) => { if (e && e.key === 'Escape' && quantPopoverEl) { if (typeof e.preventDefault === 'function') e.preventDefault(); const a = quantAnchorEl; closeQuantMenu(); if (a && typeof a.focus === 'function') a.focus(); } });
   }
-  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') window.addEventListener('resize', () => { closeQuantMenu(); syncCompactQBar(); });
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') window.addEventListener('resize', () => { closeQuantMenu(); syncCompactQBar(); syncPhoneTransport(); });
+  if (typeof setTimeout === 'function') setTimeout(syncPhoneTransport, 0);
 })();
