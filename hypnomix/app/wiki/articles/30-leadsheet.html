@@ -8,7 +8,7 @@ teaser: Give it a recording, the stems, a Live set, a REAPER project, a HypnoMix
       <p>A bass line, a drum part, a choir built from your own vocal: every Create tool needs to know the same things about your song first. Where the bars really start. What key it is in, bar by bar. Which chord is playing. Where the verse ends and the chorus begins, and how hard each part plays. How your own players sit against the grid. Where the drums hit. Where the singer rests. <code>leadsheet</code> gathers all of that into one file (<code>sheet.json</code>), shows it to you as a chart, and asks you about whatever it is not sure of. It is a first draft for you to correct, never an answer.</p>
     </div>
     <div class="term" data-label="leadsheet"><pre><span class="p">$</span> hypnomix leadsheet "Song.wav" --stems stems/ --vocal vocal.wav   # read a song; print the chart and the questions, write nothing
-<span class="p">$</span> hypnomix leadsheet "Song.als" --out sheets                        # a Live set (or .rpp, or an Ardour session): the same, plus a NEW sheet.json
+<span class="p">$</span> hypnomix leadsheet "Song.als" --out sheets                        # a Live set (or .rpp, or a HypnoMix Studio session): the same, plus a NEW sheet.json
 <span class="p">$</span> hypnomix leadsheet --new "My song" --bpm 92 --key "A minor" --chords "Am F C G" --form "intro 4, verse 8, chorus 8, outro 4"
 <span class="p">$</span> hypnomix leadsheet sheet.json --show                              # the chart, questions first and numbered
 <span class="p">$</span> hypnomix leadsheet sheet.json --answer 2=Cmaj7 --answer 3=ok --set "section 13-20: chorus" --out fixed

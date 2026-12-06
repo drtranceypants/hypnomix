@@ -623,7 +623,7 @@ def main(argv=None):
             base, prev = RV.lock_setup(run, sr, n_out)
         res, fin = RV.finish_audio(y, wet, sr, values["mix"], values["level"], match=values["match_level"], wet_gain=gd)
         if base is not None:
-            res = RV.splice_bars(res, base, run.timemap(), sr, run.lock, len(sheet["bars"]))
+            res = RV.keep_locked_bars(res, base, run.timemap(), sr, run.lock, len(sheet["bars"]))
             res = audio.peak_guard(res, -1.0, sr)
             fin["true_peak_db"] = float(audio.true_peak_db(res, sr))
         drop = RV.tail_drop_db(res, sr)

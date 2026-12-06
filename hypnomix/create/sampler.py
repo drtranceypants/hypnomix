@@ -59,7 +59,7 @@ import numpy as np
 
 from hypnomix.create import CreateError, audio, notes as N, out as O, params as P, rng as R, smf
 from hypnomix.create.granulate import (Song, bars_span, f0_frames, merge_spans, parse_bars, previous_audio, refine_f0,
-                                       say_clipped, splice_locked, steady_pitch)
+                                       say_clipped, keep_locked_spans, steady_pitch)
 from hypnomix.create.params import Param
 
 PARAMS = {
@@ -582,7 +582,7 @@ def main(argv=None):
             if lock_prev is None:
                 lock_prev = previous_audio(run, sr, len(yo))
                 spans = merge_spans([bars_span(song, b, b, 0.0, len(yo), sr) for b in run.lock])
-            yo = splice_locked(yo, lock_prev, spans, sr)
+            yo = keep_locked_spans(yo, lock_prev, spans, sr)
             tp = audio.true_peak_db(yo, sr)
             if tp > -1.0:
                 yo = (yo * np.float32(10 ** ((-1.0 - tp - 0.02) / 20.0))).astype(np.float32)

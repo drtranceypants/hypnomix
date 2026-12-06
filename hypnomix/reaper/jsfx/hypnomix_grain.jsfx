@@ -1,4 +1,4 @@
-desc:Hypnomix Grain (a live granulator on a rolling buffer of the last 8 seconds: size, density, position, spray, pitch, pan, reverse, freeze)
+desc:HypnoMix Grain (a live granulator on a rolling buffer of the last 8 seconds: size, density, position, spray, pitch, pan, reverse, freeze)
 //tags: granular hypnomix
 //author: hypnomix
 // The same controls and starting values as `hypnomix granulate` (the offline tool), as a live effect, reading the last 8

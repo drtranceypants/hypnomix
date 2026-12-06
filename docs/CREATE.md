@@ -78,7 +78,7 @@ moved carries the slot it was made for (`Note.grid`), so a downbeat played 2 ms 
 from a MIDI file has no slot, so it is in the bar it starts in, except that a start shortly before a bar line is that line's bar.
 "Shortly" is a stretch of time, not of beats: 45 ms at the bar's own tempo (`sheet.grid` knows each bar's seconds; a grid made
 with `BarGrid(..., sec_per_beat=...)` or `.follow_tempo(timemap)` does too), never under 0.06 beat and never over 0.125 beat, so
-a bass played 30 ms early is on its downbeat at 170 BPM (0.085 beat) as well as at 100 BPM. Locking (`splice_bars`), `in_bars`, the charts (`out.preview` prints `C5@1`, never "beat 4.998 of the bar before")
+a bass played 30 ms early is on its downbeat at 170 BPM (0.085 beat) as well as at 100 BPM. Locking (`keep_locked_bars`), `in_bars`, the charts (`out.preview` prints `C5@1`, never "beat 4.998 of the bar before")
 and the lengths of a landed part (`notes.last_bar`) all use it. **A part never runs past the end of the sheet's last bar**:
 `Run.write_mid` (through `Run.clip`) drops what starts at or after the end and cuts what runs over it.
 

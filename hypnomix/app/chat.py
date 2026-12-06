@@ -690,6 +690,8 @@ def anthropic_tools(daw=()):
     for t in TOOLS:
         if t["name"] == "scan_session" and not daw:     # only with a session open in the engine
             continue
+        if t["name"] == "make_part" and daw:            # the Create tools live on the app's own page: in HypnoMix Studio the
+            continue                                    # list stays small (the engine's own tools come first there)
         props = {k: ({"type": "array", "items": {"type": "string"}, "description": d} if ty == "array"
                      else {"type": ty, "description": d}) for k, (ty, d) in t["params"].items()}
         out.append(dict(name=t["name"], description=t["description"], strict=True,

@@ -270,7 +270,7 @@ class Heard:
 def track_pitch(mono, sr):
     """(t seconds, MIDI pitch as floats with NaN where nothing is pitched, level dB) from hypnomix's own pitch tracker."""
     from hypnomix.core import pitch as P
-    with tempfile.TemporaryDirectory() as td:
+    with tempfile.TemporaryDirectory(prefix="hypnomix-create-") as td:
         p = Path(td) / "t.wav"
         sf.write(str(p), np.asarray(mono, np.float32), int(sr), subtype="FLOAT")
         t, f0, db = P.track(str(p), sr=SR_A, hop=HOP, cache=False)
@@ -971,7 +971,7 @@ def _previous_voices(run, n_voices, sr, n):
     return res, p["take"]
 
 
-def splice(new, base, ranges, sr, fade_ms=10.0):
+def put_back_bars(new, base, ranges, sr, fade_ms=10.0):
     """`base` put back over each (a, z) sample range of `new` (on a copy), with short equal-power fades just outside the range."""
     res = np.array(new, copy=True)
     last = len(res)
@@ -1312,7 +1312,7 @@ def main(argv=None):
             st, lv = finish_voice(heard, raw[k][0], tr["level"][k], tr["pan"][k], tr["timing"][k], raw[k][1])
             raw[k] = None                                       # the mono render is not needed again: one voice in memory at a time, not two
             if prev_voices is not None:
-                st = splice(st, prev_voices[k + 1], ranges, sr)
+                st = put_back_bars(st, prev_voices[k + 1], ranges, sr)
             voices.append(st)
             levels.append(lv)
         total = voices[0].copy()                                        # the sum voice by voice, in the same order and precision as np.sum

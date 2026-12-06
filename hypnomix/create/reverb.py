@@ -982,7 +982,7 @@ def lock_setup(run, sr, n_out):
     return base, prev[1]
 
 
-def splice_bars(new, base, timemap, sr, bars, n_bars, fade_ms=10.0):
+def keep_locked_bars(new, base, timemap, sr, bars, n_bars, fade_ms=10.0):
     """`base` put back over the bars of `new`; inside the bars it is exactly base, with short equal-power fades outside."""
     res = np.array(new, copy=True)
     runs, cur = [], []
@@ -1283,7 +1283,7 @@ def main(argv=None):
             base, prev = lock_setup(run, sr, n_out)
         res, fin = finish_audio(y, wet, sr, values["mix"], values["level"], wet_gain=info.get("duck_gain"))
         if base is not None:
-            res = splice_bars(res, base, run.timemap(), sr, run.lock, len(sheet["bars"]))
+            res = keep_locked_bars(res, base, run.timemap(), sr, run.lock, len(sheet["bars"]))
             res = audio.peak_guard(res, -1.0, sr)
             fin["true_peak_db"] = float(audio.true_peak_db(res, sr))
         drop = tail_drop_db(res, sr)

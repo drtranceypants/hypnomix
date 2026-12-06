@@ -12,7 +12,7 @@ TAKE is what a Create tool wrote: a MIDI file, an audio file, or the folder of o
 manifest.json, or the folder above it: then the newest run of that tool is used). From a run folder it lands the takes
 you marked kept, else take 1; --take 2,3 (or --take all) names others. Give several TAKE arguments to land several parts
 at once. Which file of a take is the part is the rule "hear" uses too (hypnomix.create.takefiles): for a stack it is the
-summed file, never one voice. The song is --song (a Live set, a REAPER project, an Ardour session, or a folder or audio
+summed file, never one voice. The song is --song (a Live set, a REAPER project, a HypnoMix Studio session, or a folder or audio
 file), or the one the lead sheet names (a lead sheet read from a MIDI file names no song). The lead sheet (--sheet) gives
 the song's bar lines and tempo, so a part lands on the song's own bars even when the tempo moves; it is used for its bars
 and tempo only, never its chords, so an unapproved sheet is accepted with one note.
@@ -20,7 +20,7 @@ and tempo only, never its chords, so an unapproved sheet is accepted with one no
 WHAT IT MAKES (with --out DIR; DIR/land-<n>/ never holds anything that was there before)
   files        always. Every MIDI and audio file you landed, copied and named for a DAW's import with the bar it belongs at in
                its name, each with a .prov.json that carries the notes of the tool that made it, plus import-notes.txt: one plain
-               page saying where each file belongs and how to bring it in (Ardour and every other DAW get this and nothing else).
+               page saying where each file belongs and how to bring it in (HypnoMix Studio and every other DAW get this and nothing else).
   REAPER       when the song is a .rpp: a NEW project "<name> (hypnomix land).rpp" BESIDE the original, with one new switched-off
                (muted) track per part, named "<role> (hypnomix)". A MIDI part is a MIDI item at its bar, the notes written into
                REAPER's own MIDI source (960 ticks per quarter note, timed in quarter notes, so they follow the project's tempo
@@ -1226,7 +1226,7 @@ def import_text(pieces, song, kind, tm_note):
           "tempo (or the tempo map), so your song's own tempo stays.",
           "Audio: drag the file onto a new audio track and put its start where this page says. Landing the part never changes your song: "
           "make a new track for each file and keep the old ones until you have listened.", ""]
-    L += ["Ardour: Session > Import (Ctrl+I), choose the files, Add files: as new tracks, Insert at: Session start for a MIDI file; for audio "
+    L += ["HypnoMix Studio: Session > Import (Ctrl+I), choose the files, Add files: as new tracks, Insert at: Session start for a MIDI file; for audio "
           "choose Playhead after putting the playhead at the bar named above, or drag the region to the bar afterwards. MIDI imports as a "
           "MIDI track: put an instrument on it.",
           "REAPER: Insert > Media file... with the cursor at the bar named above (Options > Preferences > Media can ask about tempo). "
@@ -1287,7 +1287,7 @@ def _song_of(a, sheet, sheet_path, run):
     if a.song:
         p = Path(a.song).expanduser()
         if not p.exists():
-            raise CreateError(f"can't find the song '{p.name}': give a Live set, a REAPER project, an Ardour session, or leave --song out")
+            raise CreateError(f"can't find the song '{p.name}': give a Live set, a REAPER project, a HypnoMix Studio session, or leave --song out")
         return p, "given"
     if sheet is not None:
         src = sheet.get("source") or {}
@@ -1322,7 +1322,7 @@ def main(argv=None):
     ap = O.parser("land", __doc__, PARAMS, PRESETS, takes=1, group="Settings",
                   unused=("seed", "takes", "lock", "float"))            # land copies audio as it is and writes none of its own
     ap.add_argument("inputs", nargs="+", metavar="TAKE", help="a MIDI file, an audio file, or the folder a Create tool wrote with --out")
-    ap.add_argument("--song", default=None, metavar="PATH", help="the song: a Live set (.als), a REAPER project (.rpp), an Ardour session, "
+    ap.add_argument("--song", default=None, metavar="PATH", help="the song: a Live set (.als), a REAPER project (.rpp), a HypnoMix Studio session, "
                                                                  "or any folder or audio file; default: the one the lead sheet names")
     from hypnomix.session import liveversion as LV
     LV.add_force_flag(ap)
@@ -1348,7 +1348,7 @@ def main(argv=None):
     song, how = _song_of(a, sheet, run.sheet_path, run)
     daw = _daw_of(song)
     if song is not None and daw == "other" and Path(song).is_file() and Path(song).suffix.lower() not in AUDIO_EXT:
-        raise CreateError(f"{Path(song).name}: not a Live set, a REAPER project, an Ardour session, or an audio file")
+        raise CreateError(f"{Path(song).name}: not a Live set, a REAPER project, a HypnoMix Studio session, or an audio file")
     from_nothing = song is None and sheet is not None and to_session("reaper", values["to"])        # a new project from the sheet alone
     if values["to"] in ("reaper", "live") and daw != values["to"] and not (from_nothing and values["to"] == "reaper"):
         raise CreateError(f"--to {values['to']} needs --song to be a {'REAPER project (.rpp)' if values['to'] == 'reaper' else 'Live set (.als)'}"
@@ -1466,7 +1466,7 @@ def main(argv=None):
     for l in _table(pieces, lost):
         run.say(l)
     if song is not None:
-        run.say(f"Song: {Path(song).name} ({ {'reaper': 'a REAPER project', 'live': 'a Live set', 'ardour': 'an Ardour session', 'other': 'files'}.get(daw, daw)}"
+        run.say(f"Song: {Path(song).name} ({ {'reaper': 'a REAPER project', 'live': 'a Live set', 'ardour': 'a HypnoMix Studio session', 'other': 'files'}.get(daw, daw)}"
                 f", {how})")
     if lost:
         run.say(f"NOT placed: {len(lost)} of {len(pieces)} parts are not in the session (marked above; each one's file is landed and "
@@ -1591,7 +1591,7 @@ def main(argv=None):
     if daw in ("reaper", "live") and to == "files":
         sess_lines.append("Session: not written (--to files).")
     if daw == "ardour":
-        sess_lines.append("Ardour: no session is written. Follow import-notes.txt: Session > Import, with each file at the bar it names.")
+        sess_lines.append("HypnoMix Studio: no session is written. Follow import-notes.txt: Session > Import, with each file at the bar it names.")
     if daw == "other" and song is not None:
         sess_lines.append("Only the files are made for this song: import-notes.txt says where each belongs.")
     if song is None and new_info is None:

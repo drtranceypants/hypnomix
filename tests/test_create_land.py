@@ -540,7 +540,7 @@ class FilesTest(Base):
         self.assertEqual(prov["made_by"], "made by rule, no AI model")
         page = (f / "import-notes.txt").read_text(encoding="utf-8")
         self.assertIn("bar 5", page)
-        self.assertIn("Ardour", page)
+        self.assertIn("HypnoMix Studio", page)
         self.assertEqual(sf.read(f / wav[0])[0].shape, self.w["stereo"].shape)
 
     def test_an_ardour_session_gets_the_files_and_a_note_and_no_session(self):
@@ -549,7 +549,7 @@ class FilesTest(Base):
         d.mkdir()
         (d / "Song.ardour").write_text(test_ardour.SESSION, encoding="utf-8")
         text = self.run_land(self.w["runs"]["bass"], "--sheet", self.sheet, "--song", d / "Song.ardour", "--out", self.out)
-        self.assertIn("Ardour: no session is written", text)
+        self.assertIn("HypnoMix Studio: no session is written", text)
         self.assertEqual(list(d.glob("*hypnomix*")), [])
         self.assertTrue((self.out / "land-1" / "import-notes.txt").is_file())
 

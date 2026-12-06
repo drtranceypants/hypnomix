@@ -166,13 +166,13 @@ class NotesTest(unittest.TestCase):
         g = N.BarGrid(4, n_bars=4)
         old = [N.Note(b * 4.0, 1, 40, 100, tag="old") for b in range(4)]
         new = [N.Note(b * 4.0, 1, 50, 100, tag="new") for b in range(4)] + [N.Note(3.0, 3.0, 52, 90)]
-        out = N.splice_bars(new, old, [2, 3], g)
+        out = N.keep_locked_bars(new, old, [2, 3], g)
         self.assertEqual([(n.start_beat, n.tag) for n in out if n.pitch in (40, 50)],
                          [(0.0, "new"), (4.0, "old"), (8.0, "old"), (12.0, "new")])
         held = [n for n in out if n.pitch == 52][0]
         self.assertEqual(held.end, 4.0)                           # cut where locked bar 2 begins
         self.assertEqual(len(N.in_bars(out, g, 2, 3)), 2)
-        self.assertEqual(len(N.splice_bars(new, old, [], g)), len(new))
+        self.assertEqual(len(N.keep_locked_bars(new, old, [], g)), len(new))
 
 
 # ================================================================ timemap
@@ -1656,7 +1656,7 @@ class IntendedPositionTest(unittest.TestCase):
             self.assertEqual(len(N.in_bars(newp.notes, g, bar)), 1, bar)
         old = [n.copy(grid=None) for n in newp.notes]                                  # what a MIDI file gives back
         new = [n.copy(vel=60) for n in newp.notes]
-        out = N.splice_bars(new, old, [3], g)
+        out = N.keep_locked_bars(new, old, [3], g)
         self.assertEqual([n.vel for n in out if N.bar_of(n, g) == 3], [old[2].vel])   # bar 3 is the old take's, and not empty
         self.assertNotEqual(old[2].vel, 60)
         self.assertEqual(sorted(N.bar_of(n, g) for n in out), list(range(1, 9)))
@@ -1664,11 +1664,11 @@ class IntendedPositionTest(unittest.TestCase):
     def test_the_lock_keeps_the_notes_played_a_hair_early(self):
         old = [N.Note(7.996, 4.0, 52, 90), N.Note(8.5, 0.5, 55, 91), N.Note(1.0, 1.0, 60, 92)]          # from a MIDI file: no slot kept
         new = [N.Note(7.998, 4.0, 52, 70, grid=8.0), N.Note(8.5, 0.5, 55, 71, grid=8.5), N.Note(1.0, 1.0, 60, 72, grid=1.0)]
-        out = N.splice_bars(new, old, [3], self.G)
+        out = N.keep_locked_bars(new, old, [3], self.G)
         self.assertEqual(sorted((n.pitch, n.vel) for n in out if N.bar_of(n, self.G) == 3), [(52, 90), (55, 91)])
         self.assertEqual([n.vel for n in out if N.bar_of(n, self.G) == 1], [72])
         # a held note of an unlocked bar still ends where the locked bar starts
-        held = N.splice_bars([N.Note(4.0, 8.0, 40, 80, grid=4.0)], [], [3], self.G)
+        held = N.keep_locked_bars([N.Note(4.0, 8.0, 40, 80, grid=4.0)], [], [3], self.G)
         self.assertEqual((held[0].start_beat, held[0].end), (4.0, 8.0))
 
     def test_the_window_is_a_stretch_of_time_so_a_fast_song_keeps_a_downbeat_played_30_ms_early(self):
@@ -1716,7 +1716,7 @@ class IntendedPositionTest(unittest.TestCase):
         self.assertTrue(all(n.start_beat < 4.0 * k - 0.07 for k, n in enumerate(old) if k), [n.start_beat for n in old])
         self.assertEqual([N.bar_of(n, g) for n in old], list(range(1, 9)))
         new = [n.copy(vel=50) for n in newp.notes]
-        out = N.splice_bars(new, old, [4], g)
+        out = N.keep_locked_bars(new, old, [4], g)
         self.assertEqual([n.vel for n in out if N.bar_of(n, g) == 4], [old[3].vel])      # bar 4 is the old take's downbeat, not empty
         self.assertEqual(sorted(N.bar_of(n, g) for n in out), list(range(1, 9)))
 
@@ -2001,7 +2001,7 @@ class NamesTest(unittest.TestCase):
     def test_ordinary_words_pass_and_a_name_still_fails(self):
         import hashlib
         import test_lessons as L
-        self.assertIsNone(F.names_in("a few steady sine waves, a chord boss, a lexicon of splice points and a pedal board"))
+        self.assertIsNone(F.names_in("a few steady sine waves, a chord boss, a lexicon of cut points and a pedal board"))
         probe = "zz made-up brand"
         fp = hashlib.sha256(probe.encode()).hexdigest()[:12]
         L.BANNED.add(fp)

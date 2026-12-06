@@ -365,7 +365,7 @@ def engine_note():
 def _rb_run(y, sr, args):
     import soundfile as sf
     rb = rubberband_path()
-    with tempfile.TemporaryDirectory() as td:
+    with tempfile.TemporaryDirectory(prefix="hypnomix-create-") as td:
         fi, fo = Path(td) / "i.wav", Path(td) / "o.wav"
         sf.write(str(fi), np.asarray(y, np.float32), int(sr), subtype="FLOAT")
         r = subprocess.run([rb, "-3", "-q"] + args + [str(fi), str(fo)], capture_output=True, text=True, encoding="utf-8")

@@ -1,4 +1,4 @@
-desc:Hypnomix Reverb (a feedback delay network: size, decay, pre-delay, damping, low cut, modulation, width, freeze)
+desc:HypnoMix Reverb (a feedback delay network: size, decay, pre-delay, damping, low cut, modulation, width, freeze)
 //tags: reverb hypnomix
 //author: hypnomix
 // The same controls and starting values as the hall of `hypnomix reverb` (the offline tool), as a live effect. Made by

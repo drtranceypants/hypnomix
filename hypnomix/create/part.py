@@ -86,7 +86,7 @@ from pathlib import Path
 import numpy as np
 
 from hypnomix.create import CreateError, out as O, params as P, rng as R, sheet as S, synth
-from hypnomix.create.notes import Note, Part, deoverlap, midi_pitch, pitch_name, sort_notes, splice_bars
+from hypnomix.create.notes import Note, Part, deoverlap, midi_pitch, pitch_name, sort_notes, keep_locked_bars
 
 try:
     from hypnomix.create import humanise as SHARED
@@ -1680,8 +1680,8 @@ def make_take(ctx, take, old_notes=None, lock=()):
     if ctx.role in MONO:
         played = deoverlap(played, "mono")
     if old_notes is not None and lock:
-        played = splice_bars(played, old_notes, set(lock), ctx.grid)
-        raw = splice_bars(raw, old_notes, set(lock), ctx.grid)
+        played = keep_locked_bars(played, old_notes, set(lock), ctx.grid)
+        raw = keep_locked_bars(raw, old_notes, set(lock), ctx.grid)
     tk = Take()
     tk.n = take
     name, prole = PART_OF[ctx.role]

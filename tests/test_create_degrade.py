@@ -755,12 +755,12 @@ class ProcessTest(unittest.TestCase):
         self.assertEqual(len(y), SR)
 
 
-class SpliceTest(unittest.TestCase):
+class KeepLockedTest(unittest.TestCase):
     def test_the_protected_bars_are_the_source_exactly(self):
         s = song()
         x = s.mix
         y, _ = D.process(x, SR, P.resolve({}, D.PARAMS, D.PRESETS, "blown-tape"), 1, 1)
-        res = D.splice_bars(y, x, s.timemap, SR, [3, 4], n_bars=s.bars)
+        res = D.keep_locked_bars(y, x, s.timemap, SR, [3, 4], n_bars=s.bars)
         a, z = audio.bars_to_samples(s.timemap, 3, 4, SR)
         self.assertTrue(np.array_equal(res[a:z], x[a:z]))
         far = slice(audio.bars_to_samples(s.timemap, 7, 7, SR)[0], audio.bars_to_samples(s.timemap, 7, 7, SR)[1])
@@ -772,7 +772,7 @@ class SpliceTest(unittest.TestCase):
         s = song()
         x = sine(200.0, len(s.mix) / SR, 0.3)[: len(s.mix)]
         y = np.zeros_like(x) + 0.05
-        res = D.splice_bars(y, x, s.timemap, SR, [3, 3], fade_ms=10.0, n_bars=s.bars)
+        res = D.keep_locked_bars(y, x, s.timemap, SR, [3, 3], fade_ms=10.0, n_bars=s.bars)
         a, z = audio.bars_to_samples(s.timemap, 3, 3, SR)
         f = int(round(0.010 * SR))
         self.assertTrue(np.array_equal(res[a - f - 1], y[a - f - 1]))

@@ -772,7 +772,7 @@ def lock_setup(run, sr, n_out):
     try:
         run.need_lock_source()
     except CreateError:
-        pass                                           # the audio is what is kept; the notes are spliced below when there are some
+        pass                                           # the audio is what is kept; the notes are put back below when there are some
     if not run.writing:
         raise CreateError("--lock keeps bars from the previous take written in --out: give --out DIR (the same folder as before)")
     prev = _previous_wav(run)
@@ -812,7 +812,7 @@ def locked_pattern(tr, lv, lock, pattern_path):
     return both, np.asarray(both.srel, float), ok
 
 
-def splice_audio(new, base, tm, sr, bars, n_bars, fade_ms=10.0):
+def keep_locked_audio(new, base, tm, sr, bars, n_bars, fade_ms=10.0):
     """`base` put back over the locked bars of `new`: exactly base inside, short equal-power fades just outside."""
     res = np.array(new, copy=True)
     runs, cur = [], []
@@ -1211,7 +1211,7 @@ def main(argv=None):
         if run.lock:
             if base is None:
                 base, prev_pat = lock_setup(run, sr, n_out)
-            res = splice_audio(res, base, run.timemap(), sr, run.lock, len(sheet["bars"]))
+            res = keep_locked_audio(res, base, run.timemap(), sr, run.lock, len(sheet["bars"]))
         limited = float(audio.true_peak_db(res, sr)) > -1.0
         if limited:
             res = audio.peak_guard(res, -1.0, sr)
@@ -1302,8 +1302,8 @@ def main(argv=None):
                 except CreateError:
                     old = None
                 if old:
-                    spliced = N.splice_bars(part.notes, [n for p in old for n in p.notes], run.lock, grid)
-                    part = N.Part(part.name, part.role, spliced, part.meta)
+                    kept = N.keep_locked_bars(part.notes, [n for p in old for n in p.notes], run.lock, grid)
+                    part = N.Part(part.name, part.role, kept, part.meta)
                 else:
                     run.warn("the earlier take has no MIDI file, so the notes of the locked bars are not kept (the audio is)")
             if fb:

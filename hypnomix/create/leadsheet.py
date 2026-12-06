@@ -3,7 +3,7 @@
     hypnomix leadsheet SONG                                 read a song and print its lead sheet (writes nothing)
     hypnomix leadsheet SONG --out DIR                       the same, and a NEW sheet.json (and leadsheet.txt) in DIR/leadsheet-1/
     hypnomix leadsheet MIX.wav --stems STEMS/ --vocal VOX.wav --drums DRUMS.wav     a mix with its stems, a vocal, a drum bounce
-    hypnomix leadsheet SONG.als | SONG.rpp | SESSION/       a Live set, a REAPER project, an Ardour session: its tempo map and tracks
+    hypnomix leadsheet SONG.als | SONG.rpp | SESSION/       a Live set, a REAPER project, a HypnoMix Studio session: its tempo map and tracks
     hypnomix leadsheet MIX.wav --sheet sheet.json --out DIR      fill what a sheet from hypnomix chords does not have yet
     hypnomix leadsheet --new "My song" --bpm 92 --key "A minor" --chords "Am F C G" --form "intro 4, verse 8, chorus 8, verse 8, chorus 8, outro 4"
     hypnomix leadsheet --new "Waltz" --bpm 84 --meter 3/4 --chords "| D | A | Bm | G |"        a song from nothing, in 3/4
@@ -18,10 +18,10 @@ the chords of every bar with how sure each is, the sections and how hard each pl
 sit against the grid), where the drums hit, where the singer rests, and what instruments the song already has. This command
 gathers all of it in one place, says what it is unsure of as plain QUESTIONS, and lets you correct it in plain words.
 
-READING A SONG. Give a recording (a mix, or the stems of a song, or a folder of them), a Live set (.als), a REAPER project (.rpp), an
-Ardour session or a MIDI file. --stems DIR adds the stems of a mix; --drums FILE, --vocal FILE and --mix FILE name a drum stem
+READING A SONG. Give a recording (a mix, or the stems of a song, or a folder of them), a Live set (.als), a REAPER project (.rpp), a
+HypnoMix Studio session or a MIDI file. --stems DIR adds the stems of a mix; --drums FILE, --vocal FILE and --mix FILE name a drum stem
 or bounce, the lead vocal and the mix. What it reads, and from what:
-  Bar lines and tempo     a Live set's tempo map, a REAPER project's tempo map (ramps included), an Ardour session's tempo, a MIDI
+  Bar lines and tempo     a Live set's tempo map, a REAPER project's tempo map (ramps included), a HypnoMix Studio session's tempo, a MIDI
                           file's tempo, else the beat of the recording
                           (checked against its chords: a wrong bar line puts every chord in the wrong bar, so when the check is
                           not sure it says CHECK THE BAR LINES FIRST and the first question is about them). --bpm and --meter
@@ -362,7 +362,7 @@ class Inputs:
         self.work = ""                                 # the scratch folder this run builds its sums and renders in (never named in a sheet)
         self.beside_mix = None                         # a mix file found beside a project
         self.audio_names = []                          # the names of a project's audio tracks
-        self.tempo_changes = 0                         # points on a REAPER or Ardour project's tempo map
+        self.tempo_changes = 0                         # points on a REAPER project or a HypnoMix Studio session's tempo map
         self.left_out = []                             # lines about files left out of the instruments (a copy of the mix): they travel with the sheet
 
 
@@ -383,7 +383,7 @@ MIX_FOLDERS = ("bounces", "renders", "render", "mixdown", "mixdowns", "export", 
 
 
 def _mix_beside(project, tracks):
-    """A mix of the song lying beside a Live set, a REAPER project or an Ardour session: an audio file with the project's own name,
+    """A mix of the song lying beside a Live set, a REAPER project or a HypnoMix Studio session: an audio file with the project's own name,
     or named like a mix (mix, master, final, bounce...), in the project's folder or in a folder of bounces next to it, and not one
     of the project's own tracks. The one with the project's name first, else the first by name. None when there is none."""
     p = Path(project)
@@ -550,7 +550,7 @@ def _gather_audio(inp, aud, extra, named, mix, work, note=lambda m: None):
 
 
 def _gather_project(inp, path, work, note):
-    """A Live set, a REAPER project or an Ardour session: its tempo, its tracks, the audio they play."""
+    """A Live set, a REAPER project or a HypnoMix Studio session: its tempo, its tracks, the audio they play."""
     import soundfile as sf
     from hypnomix import project as PJ
     from hypnomix.project import model as PM
@@ -1598,7 +1598,7 @@ def _bar_source(inp, bi):
     if inp.kind == "midi":
         return "the tempo of the MIDI file"
     if inp.kind in ("rpp", "ardour") and inp.project_tempo_ok:
-        what = "REAPER project" if inp.kind == "rpp" else "Ardour session"
+        what = "REAPER project" if inp.kind == "rpp" else "HypnoMix Studio session"
         return f"the tempo map of the {what}" if inp.tempo_changes > 1 else f"the tempo of the {what} (steady)"
     if g is not None:
         what = ("found from where the chords change and new sound starts (there is no beat to follow)" if g.get("basis") == "harmony"
@@ -2121,7 +2121,7 @@ def render_click(sheet, song, p, sr=SAMPLE_RATE):
 def build_parser():
     ap = O.parser("leadsheet", __doc__, PARAMS, PRESETS, takes=1)
     ap.add_argument("sources", nargs="*", metavar="SONG_OR_SHEET",
-                    help="a recording (or the stems of one, or a folder of them), a Live set, a REAPER project, an Ardour session, a MIDI "
+                    help="a recording (or the stems of one, or a folder of them), a Live set, a REAPER project, a HypnoMix Studio session, a MIDI "
                          "file, or a lead sheet (sheet.json) to show, correct, approve or click")
     ap.add_argument("--stems", metavar="DIR", default=None, help="a folder of stems that go with the mix")
     ap.add_argument("--mix", metavar="FILE", default=None, help="the full mix (when the song's files are stems)")

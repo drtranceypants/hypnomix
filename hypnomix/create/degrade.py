@@ -733,7 +733,7 @@ def bar_spans(timemap, sr, bars, n, n_bars=None):
     return spans
 
 
-def splice_bars(new, base, timemap, sr, bars, fade_ms=10.0, n_bars=None):
+def keep_locked_bars(new, base, timemap, sr, bars, fade_ms=10.0, n_bars=None):
     """Put `base` back over the bars in `bars` (a list of bar numbers) of `new`, in place on a copy: inside the bars the
     result is base exactly, with short equal-power fades just outside each run of bars. base None means silence."""
     out_ = np.array(new, copy=True)
@@ -950,9 +950,9 @@ def main(argv=None):
     def keep(new, zero=False):
         r = new
         if protect:
-            r = splice_bars(r, None if zero else y, tm, sr, protect, n_bars=n_bars)
+            r = keep_locked_bars(r, None if zero else y, tm, sr, protect, n_bars=n_bars)
         if prev is not None:
-            r = splice_bars(r, None if zero else base_prev, tm, sr, run.lock, n_bars=n_bars)
+            r = keep_locked_bars(r, None if zero else base_prev, tm, sr, run.lock, n_bars=n_bars)
         return r
     for take in run.take_numbers():
         res, info = process(y, sr, values, run.seed, take, keep=keep if (protect or prev is not None) else None)

@@ -843,7 +843,7 @@ class CreateApp(unittest.TestCase):
         self.assertIn("not in this app's folder", s)
         self.assertIn("Pad take 1 bars 1-16.mid", s)
         self.assertIn("bars 1-16, 0.00-40.00 s", s)
-        self.assertIn("/Users/some-name--the-folder/x.rpp", self.CA.plain("written to /Users/some-name--the-folder/x.rpp with --draft"))   # a folder's own "--" is not a flag
+        self.assertIn("~/songs--the-folder/x.rpp", self.CA.plain("written to ~/songs--the-folder/x.rpp with --draft"))   # a folder's own "--" is not a flag
 
     def test_a_folder_of_stems_is_named_as_the_folder_when_landing(self):
         slug = self.new_song("Stems Song")

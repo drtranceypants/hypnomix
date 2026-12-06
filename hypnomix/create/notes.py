@@ -50,7 +50,7 @@ Helpers (all return new objects; nothing is changed in place unless the name say
                                            MAX_TOLERANCE (0.125 beat); the answer is grid.tolerance(bar)
     beat_in_bar(note, grid)                where it sits in that bar, from 0 (the intended position, so a chart prints 1, 2, 3)
     in_bars(notes, grid, bar0, bar1)       the notes that belong to bars bar0..bar1 (inclusive), by bar_of
-    splice_bars(new, old, bars, grid)      the lock: notes of `old` that belong to the locked bars, plus the notes
+    keep_locked_bars(new, old, bars, grid)      the lock: notes of `old` that belong to the locked bars, plus the notes
                                            of `new` that belong elsewhere (notes of `new` held over into a locked
                                            bar are cut at its edge)
     clip_parts(parts, end_beat)            a part never runs past the end of the song: notes starting at or after end_beat are
@@ -408,7 +408,7 @@ def in_bars(notes, grid, bar0, bar1=None):
     return [n for n in notes if bar0 <= bar_of(n, grid) <= bar1]
 
 
-def splice_bars(new, old, bars, grid):
+def keep_locked_bars(new, old, bars, grid):
     """The lock. `bars` is a collection of bar numbers kept from `old` (the previous take). Notes of `old` that belong to
     a locked bar (bar_of) are kept as they were; notes of `new` that belong to an unlocked bar are kept; a note of `new`
     that started before a locked bar and runs into it is cut at the locked bar's edge. Returns a sorted list of Notes."""

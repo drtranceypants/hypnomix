@@ -51,7 +51,7 @@ from pathlib import Path
 import numpy as np
 
 from hypnomix.create import CreateError, feel as FEEL, out as O, params as P, rng as R, sheet as S, smf
-from hypnomix.create.notes import BarGrid, Note, Part, deoverlap, sort_notes, splice_bars
+from hypnomix.create.notes import BarGrid, Note, Part, deoverlap, sort_notes, keep_locked_bars
 
 PARAMS = {
     "feel": P.Param(0.7, 0.0, 1.5, 0.05, "float", "the master amount: 0 changes nothing, 1 is the song's measured feel, more exaggerates the swing and the habit (jitter and velocity stop growing at 1)"),
@@ -425,7 +425,7 @@ def main(argv=None):
                 old = next((q for q in prev if q.name == part.name), None)
                 if old is not None:
                     g = grid
-                    newp = Part(newp.name, newp.role, splice_bars(newp.notes, old.notes, run.lock, g), newp.meta)
+                    newp = Part(newp.name, newp.role, keep_locked_bars(newp.notes, old.notes, run.lock, g), newp.meta)
             outs.append(newp)
             logs.append((part.name, log))
         run.say(f"Take {take}")

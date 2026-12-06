@@ -1,4 +1,4 @@
-desc:Hypnomix Echo (a delay set in note values of the host tempo, with filters, saturation, tape wobble, ping-pong and ducking)
+desc:HypnoMix Echo (a delay set in note values of the host tempo, with filters, saturation, tape wobble, ping-pong and ducking)
 //tags: delay echo hypnomix
 //author: hypnomix
 // The same controls and starting values as `hypnomix echo` (the offline tool), as a live effect. Made by rule: no model,

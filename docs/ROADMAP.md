@@ -268,7 +268,7 @@ One line per area. Each command's own help (`hypnomix <command> -h`) and its wik
   `granulate`, `chop`, `sampler`, `stack`, `reverb`, `echo`, `degrade`, `loopbox` and `recipe` (audio, level-matched, true-peak safe); `hear` (a part in your
   song at a matched level, with a click) and `land` (new files, or a new REAPER project or Live set beside yours, never in place); the Create tab in the app;
   `askpart` (the Assistant asks for a part in plain words, the rules write every note); three real-time REAPER effects (`hypnomix_grain`, `hypnomix_echo`,
-  `hypnomix_reverb`). The Create group of the command list holds 18 commands. Everything is made by rule: no AI model, no downloaded sound.
+  `hypnomix_reverb`). The Create group of the command list holds 18 of them. Everything is made by rule: no AI model, no downloaded sound.
 - **Feel and variety:** `timing`, `tighten`, `tempomap`, `loops`, `breathe`, `variations`, `borrow`, `motion`, and
   `colour` (Live sets and REAPER projects; REAPER chains use stock JSFX, checked by unit tests and structure checks only; loading them in a running REAPER is still to do). `tighten` also reads REAPER projects and writes stretch markers into a new project (unit-tested on synthetic data only: a run in REAPER is still to do, and it is not judged by ear).
 - **Engineer and master:** `automix`, `balance`, `master`, `chain` (Live, REAPER, and with `--ardour` the HypnoMix Studio session), `rebalance`, `tonal`, `harsh`,

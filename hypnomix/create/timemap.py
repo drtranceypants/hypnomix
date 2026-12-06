@@ -15,7 +15,7 @@ Constructors
     TimeMap.from_source(path, beats_per_bar=None, bpm=None)
         a Live set (.als: its tempo automation, read with session/beats.tempo_points), a REAPER project (.rpp: its TEMPO
         line and the points of its tempo envelope, through hypnomix.project.rpp_midi.Tempo, whose rules were read back
-        from REAPER 7.86: see from_reaper_tempo), an Ardour session (hypnomix.project.load: ONE tempo; a tempo map in it
+        from REAPER 7.86: see from_reaper_tempo), a HypnoMix Studio session (hypnomix.project.load: ONE tempo; a tempo map in it
         is ignored and `.notes` says so), or an audio file (session/beats.track: the time of every bar line; `bpm` is a
         hint). Reading audio takes a few seconds.
     TimeMap.from_reaper_tempo(tempo, beats_per_bar=None)
@@ -177,7 +177,7 @@ class TimeMap:
             return cls._from_project(p, beats_per_bar)
         if suf in dsp.AUDIO_EXT:
             return cls._from_audio(p, beats_per_bar or 4, bpm)
-        raise CreateError(f"{p.name}: not a Live set, a REAPER or Ardour project, or an audio file hypnomix can read")
+        raise CreateError(f"{p.name}: not a Live set, a REAPER project or a HypnoMix Studio session, or an audio file hypnomix can read")
 
     @classmethod
     def _from_live(cls, p, bpb):
@@ -233,7 +233,7 @@ class TimeMap:
             tm.notes.append(f"the session is in {num}/{den}: its bars are {per_bar:g} quarter notes long and its tempo "
                             f"is counted in quarter notes")
         n = getattr(proj, "tempo_changes", 0) or 0
-        name = {"reaper": "REAPER", "ardour": "Ardour"}.get(proj.daw, proj.daw)
+        name = {"reaper": "REAPER", "ardour": "HypnoMix Studio"}.get(proj.daw, proj.daw)
         if n > 1:
             tm.notes.append(f"the {name} project has a tempo map of {n} points: it was ignored and a steady "
                             f"{proj.tempo:g} BPM is used, so bars drift from the project's where the tempo moves")

@@ -282,10 +282,10 @@ class SmallPartsTest(unittest.TestCase):
         zero = K.traits(v, "choir", 3, 1, 1, 0.0, 10)
         self.assertEqual(float(np.max(np.abs(zero["timing"][0]))), 0.0)
 
-    def test_splice_puts_back_the_old_bars_exactly(self):
+    def test_put_back_bars_puts_back_the_old_bars_exactly(self):
         new = np.ones((SR, 2), np.float32)
         old = np.full((SR, 2), 0.25, np.float32)
-        r = K.splice(new, old, [(10000, 20000)], SR)
+        r = K.put_back_bars(new, old, [(10000, 20000)], SR)
         self.assertTrue(np.all(r[10000:20000] == 0.25))
         self.assertTrue(np.all(r[:9000] == 1.0) and np.all(r[21000:] == 1.0))
 

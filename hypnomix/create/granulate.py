@@ -767,7 +767,7 @@ def granulate_audio(y, sr, values, seed=1, take=1, n_out=None, song=None, out_t0
     ref_lufs  the source's integrated loudness, if the caller measured it already (saves a measurement per take)
     chroma    source_chroma(y, sr), if the caller measured it already (key lock without a known note measures it otherwise)
     Loudness is matched to y unless values["match"] is off (info["match_limited"] says when the match hit its limit). The
-    true peak is NOT held here: the caller does it with hold_peak (the command does, after any --lock splice)."""
+    true peak is NOT held here: the caller does it with hold_peak (the command does, after any --lock put-back)."""
     y = np.asarray(y, np.float32)
     if y.ndim == 1:
         y = y[:, None]
@@ -857,7 +857,7 @@ def previous_audio(run, sr, n_out):
     return audio.as_stereo(y).astype(np.float32)
 
 
-def splice_locked(new, old, spans, sr):
+def keep_locked_spans(new, old, spans, sr):
     """`new` with the sample ranges `spans` taken exactly from `old`. Just OUTSIDE each range the two are blended with an
     equal-power ramp of a few milliseconds, so a locked bar is untouched and its neighbours do not click."""
     n = len(new)
@@ -1038,7 +1038,7 @@ def main(argv=None):
     for take in run.take_numbers():
         out, info = granulate_audio(y, sr, v, run.seed, take, n_out, song, out_t0, src_t0, ref, hits, ref_lufs, chroma)
         if lock_prev is not None:
-            out = splice_locked(out, lock_prev, lock_spans, sr)
+            out = keep_locked_spans(out, lock_prev, lock_spans, sr)
         n = info["grains"]
         per_s = n / (n_out / float(sr))
         if float(np.max(np.abs(out))) < SILENT_PEAK:                      # silence is never written, and never given a level

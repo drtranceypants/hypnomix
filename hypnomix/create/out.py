@@ -65,7 +65,7 @@ Run(command, params=None, out=None, seed=1, takes=1, lock=(), as_json=False, she
         each returns the Path written (None when report only), records the file in the take, and writes its .prov.json;
         `detail` (notes=12, seconds=8.0 ...) is shown in the report line. A take may hold several files (.mid and .wav).
   .previous() -> {folder, take, manifest} of the newest earlier run of this command in --out (the take flagged kept, else take 1)
-  .previous_parts(take=None) -> [Part] read from that take's .mid, or None; for --lock with notes.splice_bars
+  .previous_parts(take=None) -> [Part] read from that take's .mid, or None; for --lock with notes.keep_locked_bars
   .need_lock_source() -> the previous_parts() or a CreateError saying what to do. A tool that takes --lock MUST call it (the
         range check in load_sheet does not know whether an earlier take exists); finish() adds a note to the report when
         --lock was given and nothing ever called it, so the person is not told bars were kept when they were not
