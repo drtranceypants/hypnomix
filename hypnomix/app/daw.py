@@ -4829,7 +4829,8 @@ def handle_post(path, body):
         # unique song sections (+ arrangement_order); -slice also renders exact-length per-track WAVs per scene
         # into <session folder>/auto_scenes/ (daw_scenes.slice_session_scenes) for cue_set_clip
         from hypnomix.app import daw_scenes as DS
-        sp = _text(body, "session", required=False) or ENGINE.session or (str(last_session()) if last_session() else None)
+        explicit_sp = _text(body, "session", required=False)
+        sp = explicit_sp or ENGINE.session or (str(last_session()) if last_session() else None)
         try:
             max_sc = max(2, min(16, int(body.get("max_scenes") or 12)))
         except (TypeError, ValueError):
@@ -4852,6 +4853,9 @@ def handle_post(path, body):
             except Exception:
                 pass
             return (200 if res.get("ok") else 422), res
+        if explicit_sp and not tracks_in:
+            if not str(explicit_sp).lower().endswith(".ardour") or not Path(str(explicit_sp)).expanduser().is_file():
+                return 404, {"ok": False, "error": f"session not found: {explicit_sp}"}
         if sp and not refresh:
             try:                                       # sections mapped by the last scan (same engine version only)
                 from hypnomix.app import dawreview as DR

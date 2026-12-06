@@ -464,6 +464,25 @@ class RouteTest(unittest.TestCase):
         self.assertFalse(res["analyzed_audio"])
         self.assertLessEqual(len(res["scenes"]), 16)
 
+    def test_detect_returns_404_when_explicit_session_missing(self):
+        code, res = self.DW.handle_post("/api/daw/auto-scenes", {"session": "/nonexistent/x.ardour"})
+        self.assertEqual(code, 404)
+        self.assertFalse(res["ok"])
+        self.assertIn("session not found", res["error"])
+
+        # Explicit tracks payload still allows arrangement fallback even if session is not saved on disk
+        tracks = [
+            {"id": "1", "name": "Drums", "clips": [{"id": "a", "name": "Beat", "start": 0, "len": 96}]},
+            {"id": "3", "name": "Bass", "clips": [{"id": "b1", "name": "Drop", "start": 32, "len": 32}]},
+        ]
+        code2, res2 = self.DW.handle_post("/api/daw/auto-scenes", {
+            "session": "/nonexistent/x.ardour",
+            "tracks": tracks,
+            "tempo": 120,
+        })
+        self.assertEqual(code2, 200)
+        self.assertFalse(res2["analyzed_audio"])
+
     def test_slice_says_when_the_session_has_unsaved_edits(self):
         from unittest import mock
         session = Path(self.tmp.name) / "Song.ardour"
