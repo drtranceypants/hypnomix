@@ -2989,5 +2989,70 @@ class TestR96MoreMenuRotationViewportClamp(unittest.TestCase):
                 browser.close()
 
 
+class TestR105FocusPreservedOnRotation(unittest.TestCase):
+    """R10-5: rotating 390x844 -> 844x390 with focus on #btnPunchIn inside More preserves focus without dropping to BODY."""
+
+    APP_JS = JS / "app.js"
+
+    def test_r10_5_sync_transport_overflow_saves_and_restores_focus(self):
+        app_js = self.APP_JS.read_text(encoding="utf-8")
+        start = app_js.index("const syncTransportOverflow =")
+        end = app_js.index("HX.syncTransportOverflow =", start)
+        block = app_js[start:end]
+        self.assertIn("activeElement", block, "R10-5: syncTransportOverflow must save document.activeElement before reparenting")
+        self.assertIn("preventScroll: true", block, "R10-5: syncTransportOverflow must restore focus with { preventScroll: true }")
+        self.assertIn("isConnected", block, "R10-5: only restore focus if element is still connected")
+
+    def test_r10_5_live_rotate_390_to_844_preserves_punch_in_focus(self):
+        import os
+        qa_url = os.environ.get("HYPNOMIX_QA_URL", "").strip()
+        if not qa_url:
+            self.skipTest("Set HYPNOMIX_QA_URL for live Chrome R10-5 verification")
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as p:
+            browser = p.chromium.launch(channel="chrome", headless=True)
+            try:
+                ctx = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True)
+                page = ctx.new_page()
+                page.goto(qa_url, wait_until="domcontentloaded", timeout=60000)
+                page.wait_for_function("() => window.HX && HX.S && HX.S.session && HX.S.session.tracks && HX.S.session.tracks.length > 0", timeout=60000)
+                page.evaluate(r"""() => {
+                  document.querySelectorAll('[inert]').forEach((el) => el.removeAttribute('inert'));
+                  document.querySelectorAll('.tour-offer button, .modal button').forEach((b) => { if (/not now|dismiss|close|skip/i.test(b.textContent || '')) b.click(); });
+                  document.querySelectorAll('.modal, .setup-wizard, [role="dialog"], .tour-offer').forEach((m) => { m.hidden = true; });
+                  HX.setView ? HX.setView('session') : (HX.S.ui.view = 'session', HX.emit('view', 'session'));
+                }""")
+                page.wait_for_timeout(400)
+                page.evaluate("() => { const b = document.getElementById('btnTransportMore'); if (b) b.click(); }")
+                page.wait_for_timeout(200)
+                start_focus = page.evaluate(r"""() => {
+                  const el = document.getElementById('btnPunchIn');
+                  if (el) el.focus();
+                  return { id: document.activeElement && document.activeElement.id, inPop: !!(el && el.closest('#transportPop')) };
+                }""")
+                self.assertEqual(start_focus["id"], "btnPunchIn", f"Failed to focus #btnPunchIn initially: {start_focus}")
+                self.assertTrue(start_focus["inPop"])
+
+                # Rotate 390x844 -> 844x390
+                page.set_viewport_size({"width": 844, "height": 390})
+                page.evaluate("() => window.dispatchEvent(new Event('orientationchange'))")
+                page.wait_for_timeout(350)
+                after_land = page.evaluate(r"""() => {
+                  const el = document.getElementById('btnPunchIn');
+                  return { id: document.activeElement && document.activeElement.id, tag: document.activeElement && document.activeElement.tagName, inPop: !!(el && el.closest('#transportPop')) };
+                }""")
+                self.assertEqual(after_land["id"], "btnPunchIn", f"R10-5: focus lost after 390x844 -> 844x390 rotation: {after_land}")
+
+                # Rotate back 844x390 -> 390x844
+                page.set_viewport_size({"width": 390, "height": 844})
+                page.evaluate("() => window.dispatchEvent(new Event('orientationchange'))")
+                page.wait_for_timeout(350)
+                after_port = page.evaluate("() => ({ id: document.activeElement && document.activeElement.id, tag: document.activeElement && document.activeElement.tagName })")
+                self.assertEqual(after_port["id"], "btnPunchIn", f"R10-5: focus lost after rotating back to 390x844: {after_port}")
+                ctx.close()
+            finally:
+                browser.close()
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -2663,6 +2663,8 @@
           return;
         }
         syncing = true;
+        const activeEl = (typeof document !== 'undefined' && document.activeElement) || null;
+        const prevFocus = activeEl && (transportEl.contains(activeEl) || popEl.contains(activeEl)) ? activeEl : null;
         try {
           lastSyncedW = curW;
           lastSyncedPhone = phone;
@@ -2704,70 +2706,79 @@
             if (w > 0) coreW += w + (i > 0 ? gap : 0);
           });
 
-          /* Temporarily place all promotable controls into extras so we can measure exact widths at current zoom */
-          setHidden(extras, false);
-          slots.forEach((s) => { if (s.el.parentElement !== extras) extras.appendChild(s.el); });
-          const itemWidths = slots.map((s) => Math.ceil(s.el.getBoundingClientRect().width));
-
           const wasMenuHidden = menuWrap.hidden;
           setHidden(menuWrap, false);
           const menuW = Math.ceil(menuWrap.getBoundingClientRect().width) || 68;
           setHidden(menuWrap, wasMenuHidden);
 
-          const allExtrasW = itemWidths.reduce((a, b) => a + b, 0) + Math.max(0, slots.length - 1) * gap;
-          const popStillHasItems = hasVisiblePopControl();
-          const fitsAll = !popStillHasItems && (coreW + (slots.length ? gap + allExtrasW : 0) <= avail);
-
+          /* Avoid moving promotable slots out of #transportPop into #transportExtras when there is no room to promote any */
+          const roomForExtras = avail - coreW - gap * 2 - menuW;
           let overflowCount = 0;
-          if (fitsAll) {
-            /* Every More control fits neatly on the centered transport bar — no dropdown needed */
-            transportEl.classList.add('adaptive-row');
-            setHidden(extras, slots.length === 0);
+          if (roomForExtras <= 0 && coreW + gap >= avail) {
+            transportEl.classList.remove('adaptive-row');
+            slots.forEach(restoreToPop);
+            overflowCount = slots.length;
+            setHidden(extras, true);
             setHidden(menuWrap, false);
-            if (!isTransportOverflowing()) {
-              setHidden(menuWrap, true);
-              setHidden(popEl, true);
-              moreBtn.setAttribute('aria-expanded', 'false');
-            }
-          }
-          if (!fitsAll || !menuWrap.hidden) {
-            /* Core controls + More ▾ check: reserve space for core + gap + extras + gap + menu */
-            const roomForExtras = avail - coreW - gap * 2 - menuW;
-            if (roomForExtras <= 0) {
-              transportEl.classList.remove('adaptive-row');
-              slots.forEach(restoreToPop);
-              overflowCount = slots.length;
-              setHidden(extras, true);
-              setHidden(menuWrap, false);
-            } else {
+          } else {
+            /* Temporarily place all promotable controls into extras so we can measure exact widths at current zoom */
+            setHidden(extras, false);
+            slots.forEach((s) => { if (s.el.parentElement !== extras) extras.appendChild(s.el); });
+            const itemWidths = slots.map((s) => Math.ceil(s.el.getBoundingClientRect().width));
+
+            const allExtrasW = itemWidths.reduce((a, b) => a + b, 0) + Math.max(0, slots.length - 1) * gap;
+            const popStillHasItems = hasVisiblePopControl();
+            const fitsAll = !popStillHasItems && (coreW + (slots.length ? gap + allExtrasW : 0) <= avail);
+
+            if (fitsAll) {
+              /* Every More control fits neatly on the centered transport bar — no dropdown needed */
               transportEl.classList.add('adaptive-row');
-              let used = 0;
-              let kept = 0;
-              let overflowing = false;
-              slots.forEach((s, i) => {
-                const need = itemWidths[i] + (kept > 0 ? gap : 0);
-                if (!overflowing && used + need <= roomForExtras) {
-                  used += need;
-                  kept++;
-                } else {
-                  overflowing = true;
-                  restoreToPop(s);
-                  overflowCount++;
-                }
-              });
-              setHidden(extras, kept === 0);
-              setHidden(menuWrap, overflowCount === 0 && !hasVisiblePopControl());
-              /* Post-layout guard: never let More ▾ or any promoted button exceed the transport bar */
-              while (extras.lastElementChild && isTransportOverflowing()) {
-                const last = slots.find((s) => s.el === extras.lastElementChild);
-                if (!last) break;
-                restoreToPop(last);
-                overflowCount++;
-                setHidden(menuWrap, false);
+              setHidden(extras, slots.length === 0);
+              setHidden(menuWrap, false);
+              if (!isTransportOverflowing()) {
+                setHidden(menuWrap, true);
+                setHidden(popEl, true);
+                moreBtn.setAttribute('aria-expanded', 'false');
               }
-              setHidden(extras, extras.childElementCount === 0);
-              if (isTransportOverflowing()) {
+            }
+            if (!fitsAll || !menuWrap.hidden) {
+              /* Core controls + More ▾ check: reserve space for core + gap + extras + gap + menu */
+              if (roomForExtras <= 0) {
                 transportEl.classList.remove('adaptive-row');
+                slots.forEach(restoreToPop);
+                overflowCount = slots.length;
+                setHidden(extras, true);
+                setHidden(menuWrap, false);
+              } else {
+                transportEl.classList.add('adaptive-row');
+                let used = 0;
+                let kept = 0;
+                let overflowing = false;
+                slots.forEach((s, i) => {
+                  const need = itemWidths[i] + (kept > 0 ? gap : 0);
+                  if (!overflowing && used + need <= roomForExtras) {
+                    used += need;
+                    kept++;
+                  } else {
+                    overflowing = true;
+                    restoreToPop(s);
+                    overflowCount++;
+                  }
+                });
+                setHidden(extras, kept === 0);
+                setHidden(menuWrap, overflowCount === 0 && !hasVisiblePopControl());
+                /* Post-layout guard: never let More ▾ or any promoted button exceed the transport bar */
+                while (extras.lastElementChild && isTransportOverflowing()) {
+                  const last = slots.find((s) => s.el === extras.lastElementChild);
+                  if (!last) break;
+                  restoreToPop(last);
+                  overflowCount++;
+                  setHidden(menuWrap, false);
+                }
+                setHidden(extras, extras.childElementCount === 0);
+                if (isTransportOverflowing()) {
+                  transportEl.classList.remove('adaptive-row');
+                }
               }
             }
           }
@@ -2800,6 +2811,13 @@
           if (!popEl.hidden) repositionOpenTopMenus();
         } finally {
           syncing = false;
+          if (prevFocus && prevFocus.isConnected && typeof document !== 'undefined' && document.activeElement !== prevFocus && typeof prevFocus.focus === 'function') {
+            const inHidden = !!(prevFocus.hidden || (prevFocus.closest && prevFocus.closest('[hidden]')));
+            const csFocus = typeof getComputedStyle === 'function' ? getComputedStyle(prevFocus) : null;
+            if (!inHidden && (!csFocus || (csFocus.display !== 'none' && csFocus.visibility !== 'hidden'))) {
+              try { prevFocus.focus({ preventScroll: true }); } catch (_) { prevFocus.focus(); }
+            }
+          }
         }
       };
 
