@@ -136,6 +136,8 @@ def _atomic_write_xml(tree: ET.ElementTree, target: Path) -> None:
     try:
         with os.fdopen(fd, "wb") as f:
             tree.write(f, encoding="UTF-8", xml_declaration=True)
+            f.flush()
+            os.fsync(f.fileno())
         atomic.replace(tmp_name, target)
     finally:
         try:
@@ -150,6 +152,8 @@ def _atomic_write_bytes(data: bytes, target: Path) -> None:
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
         atomic.replace(tmp_name, target)
     finally:
         try:
@@ -359,21 +363,26 @@ def collect_all_and_save(session_dir: str | Path) -> dict:
                     pending_ttls.append((state_ttl, new_ttl, orig_bytes))
 
         written_ttls: list[tuple[Path, bytes]] = []
+        orig_af_bytes = af.read_bytes() if changed else None
+        wrote_af = False
         try:
+            if changed:
+                _atomic_write_xml(tree, af)
+                wrote_af = True
             for state_ttl, new_ttl, orig_bytes in pending_ttls:
                 _atomic_write_text(new_ttl, state_ttl)
                 written_ttls.append((state_ttl, orig_bytes))
-            if changed:
-                _atomic_write_xml(tree, af)
         except BaseException:
             for state_ttl, orig_bytes in reversed(written_ttls):
                 try:
                     _atomic_write_bytes(orig_bytes, state_ttl)
                 except OSError:
-                    try:
-                        state_ttl.write_bytes(orig_bytes)
-                    except OSError:
-                        pass
+                    pass
+            if wrote_af and orig_af_bytes is not None:
+                try:
+                    _atomic_write_bytes(orig_af_bytes, af)
+                except OSError:
+                    pass
             raise
 
     return {

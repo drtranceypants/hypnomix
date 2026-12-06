@@ -328,6 +328,172 @@ class EnospcAtomicityTests(unittest.TestCase):
             self.assertEqual(state_ttl.read_text(encoding="utf-8"), orig_ttl)
             self.assertEqual(snap.read_text(encoding="utf-8"), orig_xml)
 
+    def test_dd09_state_ttl_fsync_and_partial_write_enospc(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            ext_sf2 = base / "kit.sf2"
+            ext_sf2.write_bytes(b"SF2-DATA")
+            target = base / "probe.ttl"
+
+            # Normal atomic write must call os.fsync before replacing target
+            with mock.patch.object(CA.os, "fsync", wraps=os.fsync) as fsync_spy:
+                CA._atomic_write_bytes(b"hello-fsync", target)
+            self.assertGreaterEqual(fsync_spy.call_count, 1)
+            self.assertEqual(target.read_bytes(), b"hello-fsync")
+
+            # Partial write + ENOSPC during state.ttl update preserves original bytes and leaves zero .tmp files
+            sdir = base / "SessFsync"
+            state_dir = sdir / "plugins" / "42" / "state1"
+            state_dir.mkdir(parents=True)
+            state_ttl = state_dir / "state.ttl"
+            orig_ttl = f'<http://example.org/p:sf2file> <file://{ext_sf2.resolve()}> .\n'
+            state_ttl.write_text(orig_ttl, encoding="utf-8")
+            snap = sdir / "SessFsync.ardour"
+            snap.write_text(
+                f'<?xml version="1.0" encoding="UTF-8"?>\n'
+                f'<Session version="7003" name="SessFsync">\n'
+                f'  <Sources/>\n'
+                f'  <Routes><Route id="r1"><Processor id="42"><lv2 state-dir="state1"/></Processor></Route></Routes>\n'
+                f'</Session>\n',
+                encoding="utf-8",
+            )
+
+            real_fdopen = os.fdopen
+
+            def partial_enospc_fdopen(fd, mode="r", *a, **kw):
+                fh = real_fdopen(fd, mode, *a, **kw)
+                if mode == "wb":
+                    class _PartialWriter:
+                        def __init__(self, inner):
+                            self._inner = inner
+
+                        def write(self, data):
+                            self._inner.write(data[:4])
+                            raise OSError(errno.ENOSPC, "No space left on device")
+
+                        def flush(self):
+                            self._inner.flush()
+
+                        def fileno(self):
+                            return self._inner.fileno()
+
+                        def __enter__(self):
+                            return self
+
+                        def __exit__(self, exc_type, exc, tb):
+                            self._inner.close()
+
+                    return _PartialWriter(fh)
+                return fh
+
+            with mock.patch.object(CA.os, "fdopen", side_effect=partial_enospc_fdopen):
+                with self.assertRaises(OSError):
+                    CA.collect_all_and_save(snap)
+
+            self.assertEqual(state_ttl.read_bytes(), orig_ttl.encode("utf-8"))
+            self.assertEqual([p.name for p in state_dir.iterdir() if p.name.endswith(".tmp")], [])
+
+    def test_dd09_rollback_never_truncates_state_ttl_in_place_on_enospc(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            ext_sf2 = base / "GrandPiano.sf2"
+            ext_sf2.write_bytes(b"RIFF" + b"\x00" * 100)
+            wav = base / "kick.wav"
+            wav.write_bytes(b"RIFF" + b"\x00" * 100)
+
+            sdir = base / "MySong"
+            state_dir = sdir / "plugins" / "42" / "state1"
+            state_dir.mkdir(parents=True)
+            state_ttl = state_dir / "state.ttl"
+            orig_bytes = f'<http://example.org/p:sf2file> <file://{ext_sf2.resolve()}> .\n'.encode("utf-8")
+            state_ttl.write_bytes(orig_bytes)
+            snap = sdir / "MySong.ardour"
+            snap.write_text(
+                f'<?xml version="1.0" encoding="UTF-8"?><Session>'
+                f'<Sources><Source name="{wav}" origin="{wav}"/></Sources>'
+                f'<Processor id="42"><lv2 state-dir="state1"/></Processor></Session>',
+                encoding="utf-8",
+            )
+
+            real_atomic = CA._atomic_write_bytes
+            wb_calls = []
+
+            def enospc_wb(self, data):
+                wb_calls.append(Path(self))
+                with open(self, "wb"):
+                    pass
+                raise OSError(errno.ENOSPC, "No space left on device")
+
+            with mock.patch.object(CA, "_atomic_write_xml", side_effect=OSError(errno.ENOSPC, "No space left on device")), \
+                    mock.patch.object(
+                        CA,
+                        "_atomic_write_bytes",
+                        side_effect=lambda d, p: (_ for _ in ()).throw(OSError(errno.ENOSPC, "No space left on device"))
+                        if d == orig_bytes
+                        else real_atomic(d, p),
+                    ), \
+                    mock.patch.object(Path, "write_bytes", enospc_wb):
+                with self.assertRaises(OSError):
+                    CA.collect_all_and_save(snap)
+
+            self.assertEqual(wb_calls, [])
+            self.assertEqual(state_ttl.read_bytes(), orig_bytes)
+            self.assertEqual([p.name for p in state_dir.iterdir() if p.name.endswith(".tmp")], [])
+
+    def test_dd09_multi_state_ttl_enospc_rollback_never_truncates(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            sf1 = base / "Piano.sf2"
+            sf2 = base / "Strings.sf2"
+            sf1.write_bytes(b"SF2-ONE")
+            sf2.write_bytes(b"SF2-TWO")
+
+            sdir = base / "MultiTtl"
+            sd1 = sdir / "plugins" / "42" / "state1"
+            sd2 = sdir / "plugins" / "43" / "state1"
+            sd1.mkdir(parents=True)
+            sd2.mkdir(parents=True)
+            ttl1 = sd1 / "state.ttl"
+            ttl2 = sd2 / "state.ttl"
+            orig1 = f'<http://example.org/p:sf2file> <file://{sf1.resolve()}> .\n'.encode("utf-8")
+            orig2 = f'<http://example.org/p:sf2file> <file://{sf2.resolve()}> .\n'.encode("utf-8")
+            ttl1.write_bytes(orig1)
+            ttl2.write_bytes(orig2)
+            snap = sdir / "MultiTtl.ardour"
+            snap.write_text(
+                '<?xml version="1.0" encoding="UTF-8"?><Session><Sources/>'
+                '<Processor id="42"><lv2 state-dir="state1"/></Processor>'
+                '<Processor id="43"><lv2 state-dir="state1"/></Processor></Session>',
+                encoding="utf-8",
+            )
+
+            real_atomic = CA._atomic_write_bytes
+            wb_calls = []
+
+            def enospc_wb(self, data):
+                wb_calls.append(Path(self))
+                with open(self, "wb"):
+                    pass
+                raise OSError(errno.ENOSPC, "No space left on device")
+
+            def fail_ttl2_and_rollback(data, target):
+                if Path(target) == ttl2:
+                    raise OSError(errno.ENOSPC, "No space left on device")
+                if Path(target) == ttl1 and data == orig1:
+                    raise OSError(errno.ENOSPC, "No space left on device")
+                return real_atomic(data, target)
+
+            with mock.patch.object(CA, "_atomic_write_bytes", side_effect=fail_ttl2_and_rollback), \
+                    mock.patch.object(Path, "write_bytes", enospc_wb):
+                with self.assertRaises(OSError):
+                    CA.collect_all_and_save(snap)
+
+            self.assertEqual(wb_calls, [])
+            self.assertGreater(ttl1.stat().st_size, 0)
+            self.assertEqual(ttl2.read_bytes(), orig2)
+            self.assertEqual([p.name for p in sd1.iterdir() if p.name.endswith(".tmp")], [])
+            self.assertEqual([p.name for p in sd2.iterdir() if p.name.endswith(".tmp")], [])
+
     def test_dd10_autosave_recover_click_write_and_scenes_cleanup_on_enospc(self):
         with tempfile.TemporaryDirectory() as td:
             sdir = Path(td) / "Song"
