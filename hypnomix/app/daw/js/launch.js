@@ -1282,8 +1282,9 @@
     if (!slotEl || (slotEl.dataset && slotEl.dataset.hxLaunchBound === '1')) return;
     const parsed = parseSlotKey(slotEl.dataset && slotEl.dataset.key);
     if (!parsed) return;
-    /* If clips.js separates clip name from launch triangle later, only auto-launch on .tri unless whole slot is still click-launched */
-    if (slotEl.dataset && slotEl.dataset.hxNameSelectOnly === '1' && !tgt.closest('.tri')) return;
+    /* When clips.js renders a split .slot-launch button (sv-grid), only launch from .slot-launch/.tri so clicking clip name selects only */
+    const hasSplitLaunchBtn = !!(slotEl.querySelector && slotEl.querySelector('.slot-launch'));
+    if ((hasSplitLaunchBtn || (slotEl.dataset && slotEl.dataset.hxNameSelectOnly === '1')) && !tgt.closest('.slot-launch, .tri')) return;
     if (typeof HX.select === 'function') HX.select(parsed.trackId, 'cue:' + parsed.trackId + ':' + parsed.slot);
     L.triggerSlotDown(parsed.trackId, parsed.slot, { source: 'mouse' });
     attachWindowMouseRelease(parsed.trackId, parsed.slot);
@@ -1299,6 +1300,8 @@
     if (tgt.closest('.cue-x, .cue-rec-btn')) return;
     const slotEl = tgt.closest('#viewSession .slot.clip:not(.group-slot)');
     if (!slotEl || !slotEl.dataset || slotEl.dataset.key !== suppressClickKey) return;
+    const hasSplitLaunchBtn = !!(slotEl.querySelector && slotEl.querySelector('.slot-launch'));
+    if (hasSplitLaunchBtn && !tgt.closest('.slot-launch, .tri')) return;
     suppressClickKey = null;
     if (typeof e.stopPropagation === 'function') e.stopPropagation();
     if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
@@ -1898,11 +1901,12 @@
     if (eng && HX.mcp && HX.mcp.connected && (!HX.mcp.has || HX.mcp.has('cue_record_stop'))) {
       let res = null;
       try {
+        /* Never pass wait:true — engine cue_record_stop blocks the MCP thread for up to 15 s when wait:true */
         res = await HX.mcp.call('cue_record_stop', {
           track_id: trackId,
           slot,
           stop_transport: false,
-          wait: true,
+          wait: false,
         }, { quiet: true });
       } catch (e) {
         if (typeof HX.toast === 'function') HX.toast('Stop Session Record: ' + String((e && e.message) || e), 3200);
@@ -1914,13 +1918,29 @@
         }
       }
       recordUndoableTake(trackId, slot, rec.prevRegionId);
-      if (loopPlayback && (!res || res.hasClip !== false)) {
-        try {
-          if (!HX.mcp.has || HX.mcp.has('cue_set_props')) {
-            await HX.mcp.call('cue_set_props', { track_id: trackId, slot, follow_action: 'again' }, { quiet: true });
-          }
-          await HX.mcp.call('cue_launch', { track_id: trackId, slot }, { quiet: true });
-        } catch (_) {}
+      if (loopPlayback) {
+        const launchRecordedLoop = async () => {
+          try {
+            if (!HX.mcp.has || HX.mcp.has('cue_set_props')) {
+              await HX.mcp.call('cue_set_props', { track_id: trackId, slot, follow_action: 'again' }, { quiet: true });
+            }
+            await HX.mcp.call('cue_launch', { track_id: trackId, slot }, { quiet: true });
+          } catch (_) {}
+        };
+        if (res && res.hasClip) {
+          await launchRecordedLoop();
+        } else if (typeof HX.on === 'function') {
+          /* Wait asynchronously for the recorded clip to arrive in cue_list without blocking MCP */
+          const deadline = Date.now() + 3000;
+          const onStruct = () => {
+            const s = HX.cues && typeof HX.cues.slot === 'function' ? HX.cues.slot(trackId, slot) : null;
+            if ((s && !s.empty) || Date.now() > deadline) {
+              if (typeof HX.off === 'function') HX.off('cues-structure', onStruct);
+              if (s && !s.empty) launchRecordedLoop();
+            }
+          };
+          HX.on('cues-structure', onStruct);
+        }
       }
       if (HX.cues && typeof HX.cues.kick === 'function') HX.cues.kick();
       syncSessionRecButton();

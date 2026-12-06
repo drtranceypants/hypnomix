@@ -427,6 +427,8 @@ class TestSessionRecordAndClipRecordButtons(unittest.TestCase):
         # Temporarily disarmed arrangement rec_enable, retried cue_record_arm, started transport, then stopped & looped & restored rec_enable
         self.assertEqual(names[:4], ["cue_record_arm", "track_set_rec_enable", "cue_record_arm", "HX.play"])
         self.assertIn("cue_record_stop", names)
+        stop_call = [c for c in out["calls"] if c["name"] == "cue_record_stop"][0]
+        self.assertFalse(stop_call["args"]["wait"])
         self.assertIn("cue_launch", names)
         # Confirmed loop follow_action set on recorded clip
         self.assertTrue(any(c["name"] == "cue_set_props" and c["args"].get("follow_action") == "again" for c in out["calls"]))
