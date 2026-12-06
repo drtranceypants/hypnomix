@@ -319,10 +319,7 @@
       c._coarseGen = (c._coarseGen || 0) + 1;
       if (!c.gainKnown && !c._infoP && !infoQ.includes(c)) infoQ.push(c);
       if (!coarse.includes(c)) coarse.push(c);
-    } else {
-      loadNotes(c);
-    }
-  }
+    } else loadNotes(c); }
   HX.loadClipPeaks = (c) => loadClip(c, { explicit: true });   // take lanes (js/takes.js)
   function loadClip(c, opts) {
     enqueueClip(c, opts);

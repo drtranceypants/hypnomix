@@ -1799,7 +1799,7 @@ class AuditFixes(Base):
             holder.wait()
 
         holder = subprocess.Popen([sys.executable, "-c", holder_code, str(lock_file)],
-                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
         self.addCleanup(cleanup_holder)
         self.assertEqual(holder.stdout.readline().strip(), "LOCKED")
 
