@@ -3825,6 +3825,425 @@ HX.on('transport', () => {
         self.assertEqual(r["playCallsAfterCancel"], 0)
         self.assertFalse(r["playingAfterCancel"])
 
+    def test_r6_1_none_quantize_same_track_handover_writes_two_contiguous_non_overlapping_regions(self):
+        script = r"""
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const ROOT = %s;
+
+const captures = [];
+const resizes = [];
+const evs = {};
+let nextReg = 1;
+let nowMs = 1000;
+let launchResolver = null;
+
+const HX = {
+  $: () => null, $$: () => [],
+  on: (e, fn) => ((evs[e] = evs[e] || []).push(fn)),
+  emit: (e, d) => (evs[e] || []).forEach((fn) => fn(d)),
+  clamp: (v, a, b) => Math.max(a, Math.min(b, v)),
+  log: () => {}, toast: () => {}, info: () => {},
+  exportBusy: () => false, exportRefused: () => false,
+  enginePid: 7171, engineSessionPath: '/tmp/R61Song',
+  refreshRegions: async () => {},
+  liveEngine: { kick: () => {}, rec: async () => {}, loop: async () => ({}) },
+  mcp: {
+    connected: true,
+    tools: ['cue_list', 'cue_launch', 'cue_stop', 'cue_capture_to_arrangement', 'region_resize_samples', 'track_get_regions', 'transport_play', 'transport_stop', 'transport_locate_sample'],
+    has: (n) => HX.mcp.tools.includes(n),
+    call: async (fn, args) => {
+      if (fn === 'cue_launch' && args.slot === 1) {
+        return new Promise((resolve) => { launchResolver = () => resolve({ ok: true }); });
+      }
+      if (fn === 'cue_capture_to_arrangement') {
+        const rid = 'r' + (nextReg++);
+        captures.push({ id: rid, track_id: args.track_id, slot: args.slot, at_sample: args.at_sample, end_sample: args.at_sample + 192000 });
+        return { trackId: args.track_id, slot: args.slot, regionId: rid, startSample: args.at_sample, lengthSamples: 192000 };
+      }
+      if (fn === 'region_resize_samples') {
+        resizes.push(args);
+        const c = captures.find((x) => x.id === args.regionId);
+        if (c) { c.at_sample = args.startSample; c.end_sample = args.endSample; }
+        return { resized: true };
+      }
+      return { ok: true };
+    },
+    play: async () => ({ sample: 0, rolling: true }),
+    stop: async () => ({ sample: 67200, rolling: false }),
+    locate: async () => ({}),
+  },
+};
+const ctx = {
+  window: null, HX,
+  addEventListener: () => {},
+  performance: { now: () => nowMs },
+  requestAnimationFrame: () => 1,
+  setTimeout: () => 1, clearTimeout: () => {},
+  setInterval: () => 1, clearInterval: () => {},
+  console, JSON, Math, Number, String, Array, Object, Boolean, Promise, Set, Map, RegExp, Date, Error, isFinite, parseFloat, parseInt,
+};
+ctx.window = ctx;
+vm.createContext(ctx);
+const load = (rel) => vm.runInContext(fs.readFileSync(path.join(ROOT, rel), 'utf8'), ctx, { filename: rel });
+load('js/store.js');
+HX.S.ui.view = 'session';
+HX.S.session = {
+  name: 'R61Song', path: '/tmp/R61Song', tempo: 120, meter: [4, 4], sig: [4, 4], sampleRate: 48000, lengthBeats: 64,
+  loop: { on: false, start: 0, end: 16 },
+  tracks: [{ id: '23271', name: 'Loops', kind: 'audio', real: true, clips: [], sends: [], devices: [], meter: { l: -120, r: -120, pk: -120 } }],
+  returns: [],
+  master: { id: 'M', name: 'Master', isMaster: true, faderDb: 0, sends: [], devices: [], clips: [], meter: { l: -120, r: -120, pk: -120 } },
+};
+load('js/transport.js');
+load('js/cues.js');
+
+const initSnap = {
+  sample: 0, sampleRate: 48000, rolling: false, scenes: 8,
+  tracks: [{ trackId: '23271', name: 'Loops', dataType: 'audio', playingSlot: -1, slots: [
+    { slot: 0, name: 'Loop A', state: 'stopped', quantize: 'none', lengthSeconds: 4.0, beats: 8, followAction: 'again' },
+    { slot: 1, name: 'Loop B', state: 'stopped', quantize: 'none', lengthSeconds: 4.0, beats: 8, followAction: 'again' },
+  ] }],
+};
+const slot0Running = (sample) => ({
+  sample, sampleRate: 48000, rolling: true, scenes: 8,
+  tracks: [{ trackId: '23271', name: 'Loops', dataType: 'audio', playingSlot: 0, slots: [
+    { slot: 0, name: 'Loop A', state: 'running', quantize: 'none', lengthSeconds: 4.0, beats: 8, positionFraction: sample / 192000, followAction: 'again' },
+    { slot: 1, name: 'Loop B', state: 'stopped', quantize: 'none', lengthSeconds: 4.0, beats: 8, followAction: 'again' },
+  ] }],
+});
+const slot1Running = (sample, startSample) => ({
+  sample, sampleRate: 48000, rolling: true, scenes: 8,
+  tracks: [{ trackId: '23271', name: 'Loops', dataType: 'audio', playingSlot: 1, slots: [
+    { slot: 0, name: 'Loop A', state: 'stopped', quantize: 'none', lengthSeconds: 4.0, beats: 8, followAction: 'again' },
+    { slot: 1, name: 'Loop B', state: 'running', quantize: 'none', lengthSeconds: 4.0, beats: 8, positionFraction: Math.max(0, (sample - startSample) / 192000), followAction: 'again' },
+  ] }],
+});
+
+(async () => {
+  HX.cues.apply(initSnap);
+  await HX.locate(0);
+  HX.toggleRec();
+  await HX.launch('23271', 0);
+  nowMs = 1300; /* 0.3s = 14400 samples */
+  HX.cues.apply(slot0Running(14400), HX.cues._seq());
+
+  /* Start a cue_list poll BEFORE slot 1 launch, then fire None-quantize handover to slot 1 at 0.6s (28800 samples) */
+  const stalePollSeq = HX.cues._seq();
+  const stalePollGen = HX.cues._launchGen().doneGen;
+  nowMs = 1600; /* 0.6s = 28800 samples */
+  const launchP = HX.launch('23271', 1);
+
+  /* Stale in-flight poll arrives WHILE cue_launch(slot 1) is in flight, still reporting outgoing playingSlot: 0! */
+  nowMs = 1650;
+  HX.cues.apply(slot0Running(31200), stalePollSeq, stalePollGen);
+
+  /* Finish cue_launch(slot 1), and also simulate one post-RPC RT-lag poll still reporting outgoing slot 0 */
+  if (launchResolver) launchResolver();
+  await launchP;
+  nowMs = 1700;
+  HX.cues.apply(slot0Running(33600), HX.cues._seq(), HX.cues._launchGen().doneGen);
+
+  /* Engine confirms slot 1 running at 0.9s (43200 samples), then Stop at 1.4s (67200 samples) */
+  nowMs = 1900;
+  HX.cues.apply(slot1Running(43200, 28800), HX.cues._seq(), HX.cues._launchGen().doneGen);
+  nowMs = 2400;
+  await HX.stop();
+
+  console.log(JSON.stringify({ captures }));
+})();
+""" % json.dumps(str(ROOT))
+        r = _run_node(script)
+        caps = sorted(r["captures"], key=lambda c: (c["at_sample"], c["slot"]))
+        # Exactly 2 regions (slot 0 followed by slot 1) with NO overlap
+        self.assertEqual(len(caps), 2, caps)
+        self.assertEqual(caps[0]["slot"], 0)
+        self.assertEqual(caps[1]["slot"], 1)
+        self.assertEqual(caps[0]["at_sample"], 0)
+        self.assertEqual(caps[0]["end_sample"], 28800)
+        self.assertEqual(caps[1]["at_sample"], 28800)
+        self.assertEqual(caps[1]["end_sample"], 67200)
+        self.assertLessEqual(caps[0]["end_sample"], caps[1]["at_sample"])
+
+    def test_r6_2_per_track_back_to_arrangement_engine_fallback_and_events(self):
+        """R6-2: HX.backToArrangement(trackId) returns only that track using cue_back_to_arrangement
+        ({track_id}) when advertised, falls back gracefully to cue_stop({track_id, now:true})
+        otherwise, emits 'back-to-arrangement' with trackId, syncs across tabs, and keeps global
+        HX.backToArrangement() returning all tracks."""
+        script = r"""
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const root = %s;
+
+function makeClassList(init = []) {
+  const s = new Set(init);
+  return {
+    add: (c) => s.add(c),
+    remove: (c) => s.delete(c),
+    toggle: (c, f) => { if (f === undefined) { if (s.has(c)) s.delete(c); else s.add(c); } else if (f) s.add(c); else s.delete(c); },
+    contains: (c) => s.has(c),
+    toArray: () => Array.from(s),
+  };
+}
+function makeBtn(id) {
+  const attrs = {};
+  return { id, classList: makeClassList(), setAttribute: (k, v) => { attrs[k] = String(v); }, getAttribute: (k) => attrs[k] || null };
+}
+
+function bootEnv(opts) {
+  const bus = {};
+  const calls = [];
+  const btaEvents = [];
+  const broadcasts = [];
+  const btnBta = makeBtn('btnBackToArr');
+  const storage = {};
+  const tools = new Set(opts.tools || ['cue_list', 'cue_launch', 'cue_stop', 'cue_back_to_arrangement']);
+  const HX = {
+    S: {
+      session: {
+        name: 'BtaTest', path: '/tmp/bta-test', bpm: 120, meter: [4, 4], sampleRate: 48000, lengthBeats: 32,
+        tracks: [
+          { id: 't1', name: 'Drums', kind: 'audio', real: true, clips: [] },
+          { id: 't2', name: 'Bass', kind: 'audio', real: true, clips: [] },
+        ],
+        returns: [], master: { id: 'm', name: 'Master', isMaster: true },
+      },
+      ui: { view: 'session', backToArr: false },
+      history: [], future: [], launched: {},
+    },
+    T: { playing: true, rec: false, sessionRec: false, beat: 4, anchorBeat: 4, anchorT: 1000 },
+    engineSessionPath: '/tmp/bta-test',
+    enginePid: 88001,
+    mcp: {
+      connected: true,
+      has: (n) => tools.has(n),
+      call: async (name, args) => {
+        calls.push({ name, args });
+        if (opts.rejectTrackIdOnBta && name === 'cue_back_to_arrangement' && args && args.track_id != null) {
+          throw new Error('unknown parameter track_id');
+        }
+        return { ok: true };
+      },
+    },
+    tabLeader: {
+      id: opts.tabId || 'tab-a',
+      isLeader: () => true,
+      broadcast: (msg) => broadcasts.push(msg),
+    },
+    $: (sel) => (sel === '#btnBackToArr' ? btnBta : null),
+    on: (ev, fn) => { (bus[ev] = bus[ev] || []).push(fn); },
+    emit: (ev, d) => {
+      if (ev === 'back-to-arrangement') btaEvents.push(d);
+      (bus[ev] || []).forEach((fn) => fn(d));
+    },
+    track: (id) => HX.S.session.tracks.find((t) => t.id === String(id)),
+    toast: () => {}, log: () => {},
+  };
+  const ctx = vm.createContext({
+    window: null, document: { getElementById: () => null, querySelector: () => null },
+    HX, performance: { now: () => 1000 },
+    setTimeout: () => 1, clearTimeout: () => {},
+    localStorage: {
+      get length() { return Object.keys(storage).length; },
+      key: (i) => Object.keys(storage)[i] || null,
+      getItem: (k) => (k in storage ? storage[k] : null),
+      setItem: (k, v) => { storage[k] = String(v); },
+      removeItem: (k) => { delete storage[k]; },
+    },
+    console,
+  });
+  ctx.window = ctx;
+  vm.runInContext(fs.readFileSync(path.join(root, 'js/cues.js'), 'utf8'), ctx);
+  return { HX, calls, btaEvents, broadcasts, btnBta };
+}
+
+(async () => {
+  /* A: Engine with cue_back_to_arrangement supporting optional track_id */
+  const envA = bootEnv({ tools: ['cue_list', 'cue_launch', 'cue_stop', 'cue_back_to_arrangement'] });
+  const envAFollower = bootEnv({ tabId: 'tab-b', tools: ['cue_list', 'cue_launch', 'cue_stop', 'cue_back_to_arrangement'] });
+  const bothSnap = {
+    sample: 96000, sampleRate: 48000, rolling: true, scenes: 8,
+    sessionDiffersFromArrangement: true,
+    tracks: [
+      { trackId: 't1', name: 'Drums', dataType: 'audio', playingSlot: 0, leftArrangement: true, cueOverridesDisk: true,
+        slots: [{ slot: 0, name: 'Beat', state: 'running', quantize: 'bar', lengthSeconds: 2.0 }] },
+      { trackId: 't2', name: 'Bass', dataType: 'audio', playingSlot: 0, leftArrangement: true, cueOverridesDisk: true,
+        slots: [{ slot: 0, name: 'Sub', state: 'running', quantize: 'bar', lengthSeconds: 2.0 }] },
+    ],
+  };
+  envA.HX.cues.apply(bothSnap, envA.HX.cues._seq());
+  envAFollower.HX.cues.apply(bothSnap, envAFollower.HX.cues._seq());
+  const beforeBoth = {
+    t1: typeof envA.HX.cues.isTrackOverridden === 'function' ? envA.HX.cues.isTrackOverridden('t1') : null,
+    t2: typeof envA.HX.cues.isTrackOverridden === 'function' ? envA.HX.cues.isTrackOverridden('t2') : null,
+    globalOn: envA.btnBta.classList.contains('on'),
+  };
+  const staleSeq = envA.HX.cues._seq();
+  await envA.HX.backToArrangement('t1');
+  /* Stale poll from before per-track BTA must NOT re-override t1 */
+  envA.HX.cues.apply(bothSnap, staleSeq);
+  const afterT1 = {
+    t1: typeof envA.HX.cues.isTrackOverridden === 'function' ? envA.HX.cues.isTrackOverridden('t1') : null,
+    t2: typeof envA.HX.cues.isTrackOverridden === 'function' ? envA.HX.cues.isTrackOverridden('t2') : null,
+    globalOn: envA.btnBta.classList.contains('on'),
+    calls: envA.calls.slice(),
+    events: envA.btaEvents.slice(),
+    broadcasts: envA.broadcasts.slice(),
+  };
+  /* Replay broadcast into follower tab */
+  const syncMsg = envA.broadcasts.find((m) => m && m.type === 'bta-sync' && m.op === 'clear-track');
+  if (syncMsg) envAFollower.HX.emit('bta-sync', syncMsg);
+  const followerAfter = {
+    t1: typeof envAFollower.HX.cues.isTrackOverridden === 'function' ? envAFollower.HX.cues.isTrackOverridden('t1') : null,
+    t2: typeof envAFollower.HX.cues.isTrackOverridden === 'function' ? envAFollower.HX.cues.isTrackOverridden('t2') : null,
+    globalOn: envAFollower.btnBta.classList.contains('on'),
+    events: envAFollower.btaEvents.slice(),
+  };
+  /* Global BTA still clears all tracks and emits without trackId */
+  await envA.HX.backToArrangement();
+  const afterGlobal = {
+    t1: typeof envA.HX.cues.isTrackOverridden === 'function' ? envA.HX.cues.isTrackOverridden('t1') : null,
+    t2: typeof envA.HX.cues.isTrackOverridden === 'function' ? envA.HX.cues.isTrackOverridden('t2') : null,
+    globalOn: envA.btnBta.classList.contains('on'),
+    lastCall: envA.calls[envA.calls.length - 1],
+    lastEvent: envA.btaEvents[envA.btaEvents.length - 1],
+  };
+
+  /* B: Engine 0.5.0 without cue_back_to_arrangement -> graceful fallback to cue_stop({track_id, now:true}) */
+  const envB = bootEnv({ tools: ['cue_list', 'cue_launch', 'cue_stop'] });
+  envB.HX.cues.apply(bothSnap, envB.HX.cues._seq());
+  await envB.HX.backToArrangement('t1');
+  const afterFallbackNoTool = {
+    t1: typeof envB.HX.cues.isTrackOverridden === 'function' ? envB.HX.cues.isTrackOverridden('t1') : null,
+    t2: typeof envB.HX.cues.isTrackOverridden === 'function' ? envB.HX.cues.isTrackOverridden('t2') : null,
+    globalOn: envB.btnBta.classList.contains('on'),
+    calls: envB.calls.slice(),
+    events: envB.btaEvents.slice(),
+  };
+
+  /* C: Engine where cue_back_to_arrangement rejects track_id -> graceful fallback to cue_stop({track_id, now:true}) */
+  const envC = bootEnv({ tools: ['cue_list', 'cue_launch', 'cue_stop', 'cue_back_to_arrangement'], rejectTrackIdOnBta: true });
+  envC.HX.cues.apply(bothSnap, envC.HX.cues._seq());
+  await envC.HX.backToArrangement('t1');
+  const afterFallbackReject = {
+    t1: typeof envC.HX.cues.isTrackOverridden === 'function' ? envC.HX.cues.isTrackOverridden('t1') : null,
+    t2: typeof envC.HX.cues.isTrackOverridden === 'function' ? envC.HX.cues.isTrackOverridden('t2') : null,
+    calls: envC.calls.slice(),
+  };
+
+  console.log(JSON.stringify({ beforeBoth, afterT1, followerAfter, afterGlobal, afterFallbackNoTool, afterFallbackReject }));
+})();
+""" % json.dumps(str(ROOT))
+        r = _run_node(script)
+        # Scenario A
+        self.assertTrue(r["beforeBoth"]["t1"])
+        self.assertTrue(r["beforeBoth"]["t2"])
+        self.assertTrue(r["beforeBoth"]["globalOn"])
+        self.assertFalse(r["afterT1"]["t1"], r["afterT1"])
+        self.assertTrue(r["afterT1"]["t2"], r["afterT1"])
+        self.assertTrue(r["afterT1"]["globalOn"], r["afterT1"])
+        self.assertEqual(r["afterT1"]["calls"], [{"name": "cue_back_to_arrangement", "args": {"track_id": "t1"}}])
+        self.assertEqual(r["afterT1"]["events"][0].get("trackId"), "t1")
+        # Follower tab sync
+        self.assertFalse(r["followerAfter"]["t1"])
+        self.assertTrue(r["followerAfter"]["t2"])
+        self.assertTrue(r["followerAfter"]["globalOn"])
+        self.assertEqual(r["followerAfter"]["events"][0].get("trackId"), "t1")
+        self.assertTrue(r["followerAfter"]["events"][0].get("fromSync"))
+        # Global BTA
+        self.assertFalse(r["afterGlobal"]["t1"])
+        self.assertFalse(r["afterGlobal"]["t2"])
+        self.assertFalse(r["afterGlobal"]["globalOn"])
+        self.assertEqual(r["afterGlobal"]["lastCall"], {"name": "cue_back_to_arrangement", "args": {}})
+        self.assertNotIn("trackId", r["afterGlobal"]["lastEvent"])
+        # Scenario B: Engine 0.5.0 fallback
+        self.assertFalse(r["afterFallbackNoTool"]["t1"])
+        self.assertTrue(r["afterFallbackNoTool"]["t2"])
+        self.assertTrue(r["afterFallbackNoTool"]["globalOn"])
+        self.assertEqual(r["afterFallbackNoTool"]["calls"], [{"name": "cue_stop", "args": {"track_id": "t1", "now": True}}])
+        self.assertEqual(r["afterFallbackNoTool"]["events"][0].get("trackId"), "t1")
+        # Scenario C: Rejected track_id fallback
+        self.assertFalse(r["afterFallbackReject"]["t1"])
+        self.assertTrue(r["afterFallbackReject"]["t2"])
+        self.assertEqual(
+            r["afterFallbackReject"]["calls"],
+            [
+                {"name": "cue_back_to_arrangement", "args": {"track_id": "t1"}},
+                {"name": "cue_stop", "args": {"track_id": "t1", "now": True}},
+            ],
+        )
+
+    def test_r6_2_arrange_header_per_track_bta_button_keyboard_contrast_and_wiki(self):
+        """R6-2: Arrangement track headers render a keyboard-reachable per-track Back to Arrangement
+        button that lights when overridden, calls HX.backToArrangement(trackId) on click, meets
+        WCAG 3:1 contrast in every theme in app.css, and is documented in 18-daw.html."""
+        import re
+
+        arrange_src = (ROOT / "js/arrange.js").read_text(encoding="utf-8")
+        self.assertIn("button.tog.bta", arrange_src)
+        self.assertIn("data-track-bta", arrange_src)
+        self.assertIn("HX.backToArrangement(t.id)", arrange_src)
+        self.assertIn("isTrackOverridden", arrange_src)
+        # Keyboard reachability: native <button type="button"> with aria-label and aria-pressed
+        bta_block = re.search(r"r\.bta\s*=\s*h\('button\.tog\.bta',\s*\{([\s\S]*?)\},\s*'▤'\)", arrange_src)
+        self.assertIsNotNone(bta_block)
+        self.assertIn("type: 'button'", bta_block.group(1))
+        self.assertIn("'aria-label'", bta_block.group(1))
+        self.assertIn("'aria-pressed'", bta_block.group(1))
+        self.assertIn("onclick:", bta_block.group(1))
+
+        # Verify every theme in app.css meets WCAG >= 3:1 contrast for .tog.bta.on
+        css = (ROOT / "css/app.css").read_text(encoding="utf-8")
+        self.assertIn(".tog.bta.on", css)
+        self.assertIn(".tog.bta:focus-visible", css)
+
+        def hex_to_rgb(h):
+            h = h.strip().lstrip("#")
+            if len(h) == 3:
+                h = "".join(c * 2 for c in h)
+            return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+
+        def rel_lum(rgb):
+            def f(c):
+                c /= 255.0
+                return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+            r, g, b = rgb
+            return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b)
+
+        def contrast(h1, h2):
+            l1, l2 = rel_lum(hex_to_rgb(h1)), rel_lum(hex_to_rgb(h2))
+            lo, hi = min(l1, l2), max(l1, l2)
+            return (hi + 0.05) / (lo + 0.05)
+
+        themes = {}
+        for m in re.finditer(r'(?::root,\s*)?\[data-theme="([^"]+)"\]\s*\{([^}]*)\}', css):
+            tname = m.group(1)
+            if tname not in themes:
+                themes[tname] = dict(re.findall(r'(--[a-z0-9-]+)\s*:\s*(#[0-9a-fA-F]{3,6})', m.group(2)))
+        self.assertGreaterEqual(len(themes), 12)
+
+        overrides = {}
+        for tkey in ("session-classic", "session-mid-dark"):
+            ov = re.search(rf'\[data-theme="{tkey}"\]\s+\.tog\.bta\.on\s*\{{([^}}]*)\}}', css)
+            self.assertIsNotNone(ov, f"{tkey} must override .tog.bta.on for >=3:1 contrast across all schemes")
+            bg_m = re.search(r'background\s*:\s*(#[0-9a-fA-F]{3,6})', ov.group(1))
+            fg_m = re.search(r'(?<!-)color\s*:\s*(#[0-9a-fA-F]{3,6})', ov.group(1))
+            self.assertIsNotNone(bg_m)
+            self.assertIsNotNone(fg_m)
+            overrides[tkey] = (bg_m.group(1), fg_m.group(1))
+
+        for tname, v in themes.items():
+            bg, fg = overrides.get(tname, (v["--acc"], v["--acc-ink"]))
+            self.assertGreaterEqual(contrast(bg, fg), 3.0, f"{tname}: glyph contrast {bg} vs {fg}")
+            self.assertGreaterEqual(contrast(bg, v["--bg1"]), 3.0, f"{tname}: button vs bg1 {bg} vs {v['--bg1']}")
+            self.assertGreaterEqual(contrast(bg, v["--bg2"]), 3.0, f"{tname}: button vs bg2 {bg} vs {v['--bg2']}")
+
+        # Wiki updated in the same commit
+        wiki = (ROOT.parent / "wiki/articles/18-daw.html").read_text(encoding="utf-8")
+        self.assertRegex(wiki, r"Back to Arrangement[^<]{0,260}track header")
+
 
 if __name__ == "__main__":
     unittest.main()
