@@ -1865,6 +1865,75 @@ class TestMergedReviewR4Fixes(unittest.TestCase):
         self.assertIn(".scene.has-follow.playing .tri", css)
         self.assertIn("var(--sg-play", css)
 
+    def test_m06_deactivated_clip_blocks_launch_mouse_and_keyboard(self):
+        out = _run_node(
+            f"""
+            const launches = [], toasts = [], docListeners = {{}};
+            const slotObj = {{ slot: 0, empty: false, quantize: 'bar', launchStyle: 'retrigger', state: 'stopped' }};
+            const deactClasses = new Set(['slot', 'clip', 'deactivated']);
+            const slotEl = {{
+              dataset: {{ key: '312:0' }},
+              classList: {{ contains: (c) => deactClasses.has(c) }},
+              querySelector: (s) => (s === '.slot-launch' ? launchBtn : null),
+              closest: (s) => (s.includes('.slot.clip') ? slotEl : null),
+            }};
+            const launchBtn = {{
+              closest: (s) => (s.includes('.slot-launch') ? launchBtn : s.includes('.slot.clip') ? slotEl : null),
+            }};
+            const window = {{
+              addEventListener: () => {{}}, removeEventListener: () => {{}},
+              HX: {{
+                S: {{ session: {{ id: 'm06-s', tempo: 120, meter: [4, 4] }}, ui: {{ view: 'session' }} }},
+                T: {{ playing: false }},
+                toast: (msg) => toasts.push(msg),
+                launch: async (tid, n) => {{ launches.push([tid, n]); return {{ ok: true }}; }},
+                keyboardFocus: () => true,
+                cues: {{
+                  available: () => true,
+                  rolling: false,
+                  tracks: {{ '312': {{ slots: {{ 0: slotObj }} }} }},
+                  slot: (tid, n) => (tid === '312' && n === 0 ? slotObj : null),
+                  kick: () => {{}},
+                }},
+                mcp: {{ connected: true, has: () => true, call: async () => ({{ ok: true }}) }},
+                on: () => {{}}, emit: () => {{}},
+              }},
+              localStorage: {{ getItem: () => null, setItem: () => {{}} }},
+            }};
+            global.window = window; global.localStorage = window.localStorage;
+            global.document = {{
+              activeElement: slotEl,
+              body: {{}},
+              documentElement: {{}},
+              querySelector: (sel) => (sel.includes('312:0') ? slotEl : null),
+              addEventListener: (ev, fn) => {{ (docListeners[ev] = docListeners[ev] || []).push(fn); }},
+            }};
+            require({json.dumps(str(JS / "launch.js"))});
+            require({json.dumps(str(JS / "launch_modes.js"))});
+            (async () => {{
+              const L = window.HX.launch;
+              /* 1) Pointerdown on .slot-launch of deactivated clip */
+              (docListeners.pointerdown || []).forEach((fn) => fn({{ button: 0, pointerId: 1, target: launchBtn }}));
+              /* 2) Enter key on focused deactivated clip */
+              L.handleGlobalKeyDown({{ key: 'Enter', target: slotEl, preventDefault() {{}}, stopImmediatePropagation() {{}} }});
+              /* 3) Space key on focused deactivated clip */
+              L.handleGlobalKeyDown({{ key: ' ', target: slotEl, preventDefault() {{}}, stopImmediatePropagation() {{}} }});
+              /* 4) Direct triggerSlotDown with cueIsolated flag even without DOM */
+              deactClasses.delete('deactivated');
+              slotObj.cueIsolated = true;
+              const isoRes = await L.triggerSlotDown('312', 0, {{ source: 'midi:n60' }});
+              /* 5) Re-activated clip launches normally */
+              slotObj.cueIsolated = false;
+              await L.triggerSlotDown('312', 0, {{ source: 'mouse' }});
+              console.log(JSON.stringify({{ launches, toasts, isoRes }}));
+            }})();
+            """
+        )
+        self.assertEqual(out["launches"], [["312", 0]])
+        self.assertTrue(out["isoRes"].get("blocked") is True)
+        self.assertGreaterEqual(len(out["toasts"]), 4)
+        self.assertTrue(all("deactivated" in t.lower() and "press 0" in t.lower() for t in out["toasts"]))
+
 
 if __name__ == "__main__":
     unittest.main()

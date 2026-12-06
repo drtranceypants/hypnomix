@@ -110,6 +110,17 @@
     return !!(cs && !cs.empty && (cs.queued || cs.state === 'running' || cs.state === 'waiting_to_start' || cs.state === 'waiting_for_retrigger'));
   }
 
+  function isSlotDeactivated(trackId, slot, slotEl) {
+    if (typeof HX.isSlotDeactivated === 'function' && HX.isSlotDeactivated(trackId, slot)) return true;
+    if (slotEl && slotEl.classList && slotEl.classList.contains('deactivated')) return true;
+    if (typeof document !== 'undefined' && document && typeof document.querySelector === 'function') {
+      const el = document.querySelector('#viewSession .slot.clip[data-key="' + I.slotKey(trackId, slot) + '"]');
+      if (el && el.classList && el.classList.contains('deactivated')) return true;
+    }
+    const cs = HX.cues && typeof HX.cues.slot === 'function' ? HX.cues.slot(trackId, slot) : null;
+    return !!(cs && (cs.deactivated || cs.cueIsolated || cs.cue_isolated));
+  }
+
   async function ensureTransportRolling() {
     if ((HX.cues && HX.cues.rolling) || (HX.T && HX.T.playing)) return;
     if (typeof HX.play === 'function') HX.play(undefined, { fromSession: true });
@@ -183,6 +194,10 @@
     const eng = !!(HX.cues && typeof HX.cues.available === 'function' ? HX.cues.available() : false);
     const cs = eng && HX.cues && typeof HX.cues.slot === 'function' ? HX.cues.slot(trackId, slot) : null;
     if (eng && (!cs || cs.empty)) return typeof HX.stopTrackClip === 'function' ? HX.stopTrackClip(trackId) : null;
+    if (isSlotDeactivated(trackId, slot, o.el)) {
+      if (typeof HX.toast === 'function') HX.toast('Clip is deactivated — press 0 to activate', 2000);
+      return { blocked: true, reason: 'deactivated' };
+    }
 
     const mode = L.getSlotLaunchMode(trackId, slot);
     const legato = L.getSlotLegato(trackId, slot);
@@ -320,10 +335,16 @@
     el.addEventListener('pointerdown', (e) => {
       if (e.button != null && e.button !== 0) return;
       if ((HX.midiMap && HX.midiMap.isMapMode && HX.midiMap.isMapMode()) || (HX.keyMap && HX.keyMap.isMode && HX.keyMap.isMode())) return;
+      if (isSlotDeactivated(trackId, slot, el)) {
+        armClickSuppress(I.slotKey(trackId, slot), e.pointerId);
+        scheduleClickSuppressCleanup(pendingClickSuppress);
+        L.triggerSlotDown(trackId, slot, { source: 'mouse', el });
+        return;
+      }
       if (typeof HX.select === 'function') HX.select(trackId, 'cue:' + trackId + ':' + slot);
       armClickSuppress(I.slotKey(trackId, slot), e.pointerId);
       const token = pendingClickSuppress;
-      L.triggerSlotDown(trackId, slot, { source: 'mouse' });
+      L.triggerSlotDown(trackId, slot, { source: 'mouse', el });
       attachWindowMouseRelease(trackId, slot, token);
     });
   };
@@ -339,10 +360,16 @@
     if (!parsed) return;
     const hasSplitLaunchBtn = !!(slotEl.querySelector && slotEl.querySelector('.slot-launch'));
     if ((hasSplitLaunchBtn || (slotEl.dataset && slotEl.dataset.hxNameSelectOnly === '1')) && !tgt.closest('.slot-launch, .tri')) return;
+    if (isSlotDeactivated(parsed.trackId, parsed.slot, slotEl)) {
+      armClickSuppress(I.slotKey(parsed.trackId, parsed.slot), e.pointerId);
+      scheduleClickSuppressCleanup(pendingClickSuppress);
+      L.triggerSlotDown(parsed.trackId, parsed.slot, { source: 'mouse', el: slotEl });
+      return;
+    }
     if (typeof HX.select === 'function') HX.select(parsed.trackId, 'cue:' + parsed.trackId + ':' + parsed.slot);
     armClickSuppress(I.slotKey(parsed.trackId, parsed.slot), e.pointerId);
     const token = pendingClickSuppress;
-    L.triggerSlotDown(parsed.trackId, parsed.slot, { source: 'mouse' });
+    L.triggerSlotDown(parsed.trackId, parsed.slot, { source: 'mouse', el: slotEl });
     attachWindowMouseRelease(parsed.trackId, parsed.slot, token);
   }
 
@@ -414,7 +441,7 @@
         if (parsed) {
           if (typeof e.preventDefault === 'function') e.preventDefault();
           if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
-          L.triggerSlotDown(parsed.trackId, parsed.slot, { source: 'kbd:' + e.key });
+          L.triggerSlotDown(parsed.trackId, parsed.slot, { source: 'kbd:' + e.key, el: act });
           return true;
         }
       }
