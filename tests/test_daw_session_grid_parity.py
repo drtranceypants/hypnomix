@@ -1209,7 +1209,8 @@ class TestRound2DockingContrastA11yAndLayout(unittest.TestCase):
         self.assertIsNotNone(m)
         self.assertNotIn("position: relative", m.group(1), ".view-session must not set position: relative (breaks #main height containment)")
         # F5: Theme contrast tokens + dark badge backdrop behind playing/queued/recording triangles
-        self.assertIn("--sg-play-text: #055320;", css)
+        self.assertIn("--sg-play-text: #054d1e;", css)
+        self.assertIn("--sg-play-text: #023313;", css)
         self.assertIn(".slot.clip.playing .slot-launch", css)
         self.assertIn("background: rgba(10, 14, 18, 0.88);", css)
         # F15: Follow-action stripe overlay centered on triangle
@@ -1490,6 +1491,65 @@ class TestRound3MultiSelectDragAndGridParity(unittest.TestCase):
         self.assertIn("t1:1", out["savedDeact"])
         self.assertFalse(out["uiDeact1AfterUndo"])
         self.assertTrue(out["uiDeact1AfterRedo"])
+
+    def test_all_css_themes_pass_wcag_aa_contrast_for_session_text_and_marks(self):
+        css = CSS.read_text(encoding="utf-8")
+
+        def hex_rgb(hx):
+            hx = hx.lstrip("#")
+            return tuple(int(hx[i:i + 2], 16) for i in (0, 2, 4))
+
+        def mix_srgb(c1, w1, c2):
+            return tuple(round(c1[i] * w1 + c2[i] * (1.0 - w1)) for i in range(3))
+
+        def rel_lum(rgb):
+            lin = []
+            for v in rgb:
+                s = v / 255.0
+                lin.append(s / 12.92 if s <= 0.03928 else ((s + 0.055) / 1.055) ** 2.4)
+            return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+
+        def cr(c1, c2):
+            l1, l2 = rel_lum(c1), rel_lum(c2)
+            return (max(l1, l2) + 0.05) / (min(l1, l2) + 0.05)
+
+        # Parse default :root --sg-play / --sg-play-text and all theme overrides
+        root_play = re.search(r":root\s*\{[^}]*--sg-play:\s*(#[0-9a-fA-F]{6})[^}]*--sg-play-text:\s*(#[0-9a-fA-F]{6})", css)
+        self.assertIsNotNone(root_play)
+        def_play, def_text = hex_rgb(root_play.group(1)), hex_rgb(root_play.group(2))
+
+        overrides = {}
+        for m in re.finditer(r"((?:\[data-theme=\"[^\"]+\"\](?:\s*,\s*)?)+)\s*\{([^}]+)\}", css):
+            body = m.group(2)
+            p_m = re.search(r"--sg-play:\s*(#[0-9a-fA-F]{6})", body)
+            t_m = re.search(r"--sg-play-text:\s*(#[0-9a-fA-F]{6})", body)
+            if p_m or t_m:
+                for tm in re.finditer(r'\[data-theme="([^"]+)"\]', m.group(1)):
+                    overrides[tm.group(1)] = (
+                        hex_rgb(p_m.group(1)) if p_m else def_play,
+                        hex_rgb(t_m.group(1)) if t_m else def_text,
+                    )
+
+        themes = {}
+        for m in re.finditer(r"(:root,\s*\[data-theme=\"dark\"\]|\[data-theme=\"([^\"]+)\"\])\s*\{([^}]+)\}", css):
+            bg1_m = re.search(r"--bg1:\s*(#[0-9a-fA-F]{6})", m.group(3))
+            if not bg1_m:
+                continue
+            name = m.group(2) or "dark"
+            themes[name] = hex_rgb(bg1_m.group(1))
+
+        self.assertGreaterEqual(len(themes), 12, f"Expected all 12 themes in app.css, got {list(themes.keys())}")
+        self.assertIn("session-classic", themes)
+        for name, bg1 in themes.items():
+            play_rgb, text_rgb = overrides.get(name, (def_play, def_text))
+            bg_stop = mix_srgb(play_rgb, 0.12, bg1)
+            bg_scene = mix_srgb(play_rgb, 0.15, bg1)
+            text_ratio = cr(text_rgb, bg_stop)
+            mark_ratio_hdr = cr(play_rgb, bg_stop)
+            mark_ratio_scn = cr(play_rgb, bg_scene)
+            self.assertGreaterEqual(text_ratio, 4.5, f"Theme {name}: --sg-play-text contrast {text_ratio:.2f}:1 < 4.5:1")
+            self.assertGreaterEqual(mark_ratio_hdr, 3.0, f"Theme {name}: --sg-play header/dot contrast {mark_ratio_hdr:.2f}:1 < 3.0:1")
+            self.assertGreaterEqual(mark_ratio_scn, 3.0, f"Theme {name}: --sg-play scene contrast {mark_ratio_scn:.2f}:1 < 3.0:1")
 
 
 if __name__ == "__main__":

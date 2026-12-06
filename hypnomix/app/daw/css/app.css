@@ -2668,11 +2668,22 @@ button { cursor: default; }
 
 /* ───────────── session clip grid ───────────── */
 :root { --sg-play: #38e56e; --sg-play-text: #4ef284; --sg-play-bg: rgba(56, 229, 110, 0.14); --sg-rec: #ff5566; }
-[data-theme="light"], [data-theme="paper"], [data-theme="session-classic"] {
-  --sg-play: #0a7430;
-  --sg-play-text: #055320;
-  --sg-play-bg: rgba(10, 116, 48, 0.14);
+[data-theme="session-mid-dark"] {
+  --sg-play: #54f58a;
+  --sg-play-text: #72ff9e;
+  --sg-play-bg: rgba(84, 245, 138, 0.16);
+}
+[data-theme="light"], [data-theme="paper"] {
+  --sg-play: #08682b;
+  --sg-play-text: #054d1e;
+  --sg-play-bg: rgba(8, 104, 43, 0.14);
   --sg-rec: #c81e32;
+}
+[data-theme="session-classic"] {
+  --sg-play: #034d1d;
+  --sg-play-text: #023313;
+  --sg-play-bg: rgba(3, 77, 29, 0.14);
+  --sg-rec: #a81526;
 }
 .view-session { flex-direction: column; overflow: hidden; }
 .sg-bar { flex: none; display: flex; flex-wrap: nowrap; align-items: center; gap: var(--s2) var(--s3); padding: 4px var(--s4); background: var(--bg1); border-bottom: 1px solid var(--line); min-width: 0; overflow: hidden; }
