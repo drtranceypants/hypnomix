@@ -20,11 +20,158 @@
   let cells = [], focusKey = null, pick = null;
   const selectedSlots = new Set();
   const deactivatedSlots = new Set();
+  const noStopSlots = new Set();
   let selSlotAnchor = null;
   let minEngineRows = 0;
   let sceneOpBusy = false;
   const live = () => !!(HX.cues && HX.cues.available());
   const sceneNames = {};
+  const GRID_STATE_PREFIX = 'hx.sessionGrid.';
+  let loadedGridKey = null;
+  function gridSessionKey() {
+    return String((S.session && (S.session.path || S.session.file || S.session.name)) || 'default');
+  }
+  function saveGridState() {
+    try {
+      if (typeof localStorage === 'undefined') return;
+      const key = gridSessionKey();
+      const payload = {
+        sceneNames: Object.assign({}, sceneNames),
+        deactivated: Array.from(deactivatedSlots),
+        noStop: Array.from(noStopSlots),
+        cueSources: Object.assign({}, HX.cueSources || {}),
+      };
+      localStorage.setItem(GRID_STATE_PREFIX + key, JSON.stringify(payload));
+    } catch (_) {}
+  }
+  function loadGridState(force) {
+    const key = gridSessionKey();
+    if (!force && loadedGridKey === key) return;
+    const switched = loadedGridKey !== null && loadedGridKey !== key;
+    loadedGridKey = key;
+    if (switched) {
+      Object.keys(sceneNames).forEach((k) => { delete sceneNames[k]; });
+      deactivatedSlots.clear();
+      noStopSlots.clear();
+      if (HX.cueSources) Object.keys(HX.cueSources).forEach((k) => { delete HX.cueSources[k]; });
+    }
+    try {
+      if (typeof localStorage === 'undefined') return;
+      const raw = localStorage.getItem(GRID_STATE_PREFIX + key);
+      if (!raw) return;
+      const j = JSON.parse(raw);
+      if (!j || typeof j !== 'object') return;
+      if (j.sceneNames && typeof j.sceneNames === 'object') {
+        Object.keys(sceneNames).forEach((k) => { delete sceneNames[k]; });
+        Object.keys(j.sceneNames).forEach((k) => {
+          if (j.sceneNames[k]) sceneNames[k] = String(j.sceneNames[k]);
+        });
+      }
+      if (Array.isArray(j.deactivated)) {
+        deactivatedSlots.clear();
+        j.deactivated.forEach((k) => { if (typeof k === 'string') deactivatedSlots.add(k); });
+      }
+      if (Array.isArray(j.noStop)) {
+        noStopSlots.clear();
+        j.noStop.forEach((k) => { if (typeof k === 'string') noStopSlots.add(k); });
+      }
+      if (j.cueSources && typeof j.cueSources === 'object') {
+        HX.cueSources = HX.cueSources || {};
+        Object.keys(j.cueSources).forEach((k) => {
+          if (j.cueSources[k] && typeof j.cueSources[k] === 'object') HX.cueSources[k] = Object.assign({}, j.cueSources[k]);
+        });
+      }
+    } catch (_) {}
+  }
+  function recordCueSource(tid, slotIdx, src, res) {
+    HX.cueSources = HX.cueSources || {};
+    const key = tid + ':' + slotIdx;
+    if (!src || src.clear) {
+      delete HX.cueSources[key];
+      saveGridState();
+      return;
+    }
+    const t = HX.track ? HX.track(tid) : null;
+    const reg = src.regionId && t && Array.isArray(t.clips) ? t.clips.find((c) => c && c.id === src.regionId) : null;
+    const existing = HX.cueSources[key] || {};
+    const entry = {
+      sourceRegionId: (reg && reg.id) || src.sourceRegionId || src.regionId || existing.sourceRegionId || null,
+      triggerRegionId: (res && (res.regionId || res.region_id)) || existing.triggerRegionId || null,
+      len: (reg && Number(reg.len) > 0)
+        ? Number(reg.len)
+        : (src.props && Number(src.props.beats) > 0 ? Number(src.props.beats) : (existing.len || null)),
+      name: (src.props && src.props.name) || (reg && reg.name) || existing.name || null,
+    };
+    HX.cueSources[key] = entry;
+    saveGridState();
+  }
+  function wrapCueSetClipSourceTracker() {
+    if (typeof HX.cueSetClip !== 'function' || HX.cueSetClip._gridSrcWrapped) return;
+    const orig = HX.cueSetClip;
+    const wrapped = async function (trackId, n, src) {
+      const res = await orig.apply(this, arguments);
+      try { recordCueSource(trackId, n, src, res); } catch (_) {}
+      return res;
+    };
+    wrapped._gridSrcWrapped = true;
+    HX.cueSetClip = wrapped;
+  }
+  wrapCueSetClipSourceTracker();
+  function syncCueSourcesFromEngine() {
+    const trks = (C() && C().tracks) || {};
+    HX.cueSources = HX.cueSources || {};
+    let dirty = false;
+    for (const tid in trks) {
+      const slots = (trks[tid] && trks[tid].slots) || {};
+      for (const rk in slots) {
+        const s = slots[rk];
+        const key = tid + ':' + rk;
+        if (!s || s.empty) continue;
+        const entry = HX.cueSources[key];
+        if (entry && s.regionId && entry.triggerRegionId !== s.regionId) {
+          entry.triggerRegionId = s.regionId;
+          dirty = true;
+        } else if (!entry && HX.resolveCueSourceRegion) {
+          const reg = HX.resolveCueSourceRegion(tid, +rk, s);
+          if (reg && reg.id) {
+            HX.cueSources[key] = {
+              sourceRegionId: reg.id,
+              triggerRegionId: s.regionId || null,
+              len: Number(reg.len) > 0 ? Number(reg.len) : null,
+              name: reg.name || s.name || null,
+            };
+            dirty = true;
+          }
+        }
+      }
+    }
+    if (C() && C().sceneNames && typeof C().sceneNames === 'object') {
+      Object.keys(C().sceneNames).forEach((k) => {
+        const nm = C().sceneNames[k];
+        if (nm && !sceneNames[k]) { sceneNames[k] = String(nm); dirty = true; }
+      });
+    }
+    if (dirty) saveGridState();
+  }
+  async function setEmptyStopButton(tid, n, noStop) {
+    const key = tid + ':' + n;
+    if (noStop) noStopSlots.add(key);
+    else noStopSlots.delete(key);
+    saveGridState();
+    const el = slotEls[key];
+    if (el && el.classList.contains('empty')) {
+      el.classList.toggle('no-stop', !!noStop);
+      const t = HX.track ? HX.track(tid) : null;
+      if (noStop) el.classList.remove('armed');
+      else if (t && t.arm) el.classList.add('armed');
+    }
+    if (engine && HX.mcp && HX.mcp.has && HX.mcp.has('cue_set_props')) {
+      try { await HX.mcp.call('cue_set_props', { track_id: tid, slot: n, cue_isolated: !!noStop }); } catch (_) {}
+    }
+    render();
+    return true;
+  }
+  HX.setEmptyStopButton = setEmptyStopButton;
   const selectOnLaunch = () => !(HX.settings && typeof HX.settings.get === 'function' && HX.settings.get('record_warp_launch', 'select_on_launch', true) === false);
   const makeBatch = (parent) => (typeof document !== 'undefined' && typeof document.createDocumentFragment === 'function' && typeof Node !== 'undefined' ? document.createDocumentFragment() : parent);
   const flushBatch = (parent, batch) => { if (batch && batch !== parent) parent.append(batch); };
@@ -143,11 +290,14 @@
     if (!trimmed) return false;
     if (live()) {
       sceneNames[idx] = trimmed;
+      saveGridState();
       if (HX.mcp && HX.mcp.has && HX.mcp.has('scene/rename')) {
         try { HX.mcp.call('scene/rename', { index: Number(idx), name: trimmed }).catch(() => {}); } catch (_) {}
       }
     } else if (S.scenes && S.scenes[idx]) {
       S.scenes[idx].name = trimmed;
+      sceneNames[idx] = trimmed;
+      saveGridState();
     } else {
       return false;
     }
@@ -718,6 +868,7 @@
       }
     }
     if (ops.length) await Promise.all(ops);
+    saveGridState();
     syncLaunch();
     HX.toast && HX.toast((nextDeact ? 'Deactivated ' : 'Activated ') + keys.length + ' clip' + (keys.length === 1 ? '' : 's'), 2000);
     return true;
@@ -767,6 +918,8 @@
   }
 
   HX.mountSession = function () {
+    wrapCueSetClipSourceTracker();
+    loadGridState();
     root = HX.$('#viewSession');
     root.innerHTML = '';
     grid = h('div.sg.sg-grid');
@@ -2357,8 +2510,13 @@
           el._launch = launchGrp;
           el.addEventListener('click', launchGrp);
         } else {
-          const stopEng = () => { HX.select(t.id); if (grp) (grp.members || []).forEach((m) => HX.stopTrackClip(m.trackId)); else HX.stopTrackClip(t.id); };
-          const isIsoEmpty = !!(s && prop(s, 'cueIsolated', 'cue_isolated', false));
+          const isIsoEmpty = noStopSlots.has(key) || !!(s && prop(s, 'cueIsolated', 'cue_isolated', false));
+          const stopEng = () => {
+            HX.select(t.id);
+            if (isIsoEmpty && !grp) return;
+            if (grp) (grp.members || []).forEach((m) => HX.stopTrackClip(m.trackId));
+            else HX.stopTrackClip(t.id);
+          };
           const isArmedEmpty = !!(t.arm && !grp && !isIsoEmpty);
           el = h('div.slot.empty' + (isIsoEmpty ? '.no-stop' : '') + (isArmedEmpty ? '.armed' : ''), { 'data-info': grp ? ('Empty slot · click to stop the clips of ' + t.name + '’s members · drop a region or an audio file here') : isArmedEmpty ? ('Armed empty slot on ' + t.name + ' · clip record ready') : isIsoEmpty ? ('Empty slot (stop button removed · scenes do not stop ' + t.name + ')') : ('Empty slot · click to stop ' + t.name + '’s clip · drop a region or an audio file here') });
           el._launch = stopEng;
@@ -2371,7 +2529,7 @@
               HX.openContextMenu(e.clientX, e.clientY, [
                 { header: t.name + ' · Slot ' + (n + 1) },
                 { label: 'Stop Track', run: () => HX.stopTrackClip && HX.stopTrackClip(t.id) },
-                { label: isIsoEmpty ? 'Add Stop Button' : 'Remove Stop Button', run: () => HX.cueSetProps && HX.cueSetProps(t.id, n, { cue_isolated: !isIsoEmpty }) },
+                { label: isIsoEmpty ? 'Add Stop Button' : 'Remove Stop Button', run: () => setEmptyStopButton(t.id, n, !isIsoEmpty) },
               ], 'Empty slot actions');
             });
           }
@@ -2611,20 +2769,27 @@
   }
   function slotStaticMeta(tid, n, s) {
     const tempo = (S.session && Number(S.session.tempo)) || 120;
-    const t = HX.track ? HX.track(tid) : null;
-    const reg = s.regionId && t && Array.isArray(t.clips) ? t.clips.find((c) => c && c.id === s.regionId) : null;
+    const reg = HX.resolveCueSourceRegion ? HX.resolveCueSourceRegion(tid, n, s) : null;
+    const srcMeta = HX.cueSources && HX.cueSources[tid + ':' + n];
     let lengthBeats = Number(s.beats) > 0 ? Number(s.beats)
       : Number(s.lengthBeats) > 0 ? Number(s.lengthBeats)
       : (reg && Number(reg.len) > 0) ? Number(reg.len)
+      : (srcMeta && Number(srcMeta.len) > 0) ? Number(srcMeta.len)
       : Number(s.lengthSeconds) > 0 ? Number(s.lengthSeconds) * (tempo / 60)
       : (S.sceneBeats && Number(S.sceneBeats[n]) > 0) ? Number(S.sceneBeats[n])
-      : 4;
-    if (!Number.isFinite(lengthBeats) || lengthBeats <= 0) lengthBeats = 4;
-    const lengthSec = Number(s.lengthSeconds) > 0 ? Number(s.lengthSeconds) : (lengthBeats * 60) / tempo;
+      : null;
+    if (lengthBeats != null && (!Number.isFinite(lengthBeats) || lengthBeats <= 0)) lengthBeats = null;
+    const lengthSec = Number(s.lengthSeconds) > 0
+      ? Number(s.lengthSeconds)
+      : (lengthBeats != null && lengthBeats > 0 ? (lengthBeats * 60) / tempo : null);
     const fa = prop(s, 'followAction', 'follow_action', 'none');
     const ls = prop(s, 'launchStyle', 'launch_style', 'oneshot');
     const looping = s.looping !== undefined ? !!s.looping : (s.loop !== undefined ? !!s.loop : (fa === 'again' || ls === 'repeat' || (fa === 'none' && ls !== 'oneshot')));
-    return { lengthBeats: Math.round(lengthBeats * 100) / 100, lengthSec, looping };
+    return {
+      lengthBeats: lengthBeats != null ? Math.round(lengthBeats * 100) / 100 : null,
+      lengthSec,
+      looping,
+    };
   }
   function slotPlaybackInfo(tid, n, s, beat, nowOverride, preMeta) {
     if (!engine) {
@@ -2639,38 +2804,48 @@
       const lengthSec = (lenB * 60) / tempo;
       return { fraction, lengthSec, lengthBeats: lenB, remainingSec: Math.max(0, lengthSec * (1 - fraction)), looping: true, playCount };
     }
+    if (C() && C().error) return null;
     if (!s || s.empty || !isSlotPlayingState(s.state)) return null;
     const meta = preMeta || slotStaticMeta(tid, n, s);
     const { lengthBeats, lengthSec, looping } = meta;
     const key = tid + ':' + n;
     const now = nowOverride != null ? nowOverride : (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
     let ps = slotPlayState[key];
-    if (!ps) { ps = { startedAt: now, lastFrac: null, count: 1 }; slotPlayState[key] = ps; }
+    if (!ps) { ps = { startedAt: now, lastNow: now, lastIncAt: now, elapsedMs: 0, lastFrac: null, count: 1 }; slotPlayState[key] = ps; }
+    const rolling = !!(C() && !C().error && (C().rolling || (HX.T && HX.T.playing)));
     let fraction = (C() && typeof C().fraction === 'function') ? C().fraction(s) : null;
     if (fraction == null || !Number.isFinite(fraction)) {
       const rawPos = s.progress != null && Number.isFinite(Number(s.progress))
         ? Number(s.progress)
         : (s.positionFraction != null && Number.isFinite(Number(s.positionFraction)) ? Number(s.positionFraction) : null);
-      const rolling = !!(C() && !C().error && (C().rolling || (HX.T && HX.T.playing)));
       if (rawPos != null) {
-        const dt = (rolling && C().at) ? Math.max(0, (now - C().at) / 1000) : 0;
-        const f = rawPos + (lengthSec > 0 ? dt / lengthSec : 0);
+        const dt = (rolling && C().at && lengthSec != null && lengthSec > 0) ? Math.max(0, (now - C().at) / 1000) : 0;
+        const f = rawPos + (lengthSec != null && lengthSec > 0 ? dt / lengthSec : 0);
+        fraction = looping ? ((f % 1) + 1) % 1 : Math.min(1, Math.max(0, f));
+      } else if (lengthSec != null && lengthSec > 0) {
+        if (rolling) ps.elapsedMs += Math.max(0, now - ps.lastNow);
+        const dt = ps.elapsedMs / 1000;
+        const f = dt / lengthSec;
         fraction = looping ? ((f % 1) + 1) % 1 : Math.min(1, Math.max(0, f));
       } else {
-        const dt = Math.max(0, (now - ps.startedAt) / 1000);
-        const f = lengthSec > 0 ? dt / lengthSec : 0;
-        fraction = looping ? ((f % 1) + 1) % 1 : Math.min(1, Math.max(0, f));
+        fraction = null;
       }
     }
+    ps.lastNow = now;
     let playCount;
     if (Number(s.playCount) > 0) playCount = Math.floor(Number(s.playCount));
     else if (Number(s.loopCount) > 0) playCount = Math.floor(Number(s.loopCount));
     else {
-      if (ps.lastFrac != null && fraction < ps.lastFrac - 0.35) ps.count += 1;
-      ps.lastFrac = fraction;
+      if (fraction != null && ps.lastFrac != null && fraction < ps.lastFrac - 0.35 && lengthSec != null && lengthSec > 0) {
+        if (now - ps.lastIncAt >= lengthSec * 600) {
+          ps.count += 1;
+          ps.lastIncAt = now;
+        }
+      }
+      if (fraction != null) ps.lastFrac = fraction;
       playCount = ps.count;
     }
-    const remainingSec = Math.max(0, lengthSec * (1 - fraction));
+    const remainingSec = (lengthSec != null && fraction != null) ? Math.max(0, lengthSec * (1 - fraction)) : null;
     return { fraction, lengthSec, lengthBeats, remainingSec, looping, playCount };
   }
   function paintStatusRef(ref, info) {
@@ -2691,7 +2866,8 @@
       ref.cell.classList.toggle('group-playing', !!ref.isGroup);
       if (ref.info && ref.info.dataset) ref.info.dataset.mode = mode;
     }
-    const frac = Math.max(0, Math.min(1, Number(info.fraction) || 0));
+    const hasFrac = info.fraction != null && Number.isFinite(Number(info.fraction));
+    const frac = hasFrac ? Math.max(0, Math.min(1, Number(info.fraction))) : 0;
     if (mode === 'loop' || mode === 'group') {
       const deg = (frac * 360).toFixed(1) + 'deg';
       if (ref._deg !== deg && ref.pie && ref.pie.style && ref.pie.style.setProperty) {
@@ -2701,13 +2877,13 @@
       if (mode === 'loop') {
         const cntTxt = String(info.playCount || 1);
         if (ref._cnt !== cntTxt && ref.cnt) { ref._cnt = cntTxt; ref.cnt.textContent = cntTxt; }
-        const lenTxt = String(Math.round(info.lengthBeats || 4));
+        const lenTxt = info.lengthBeats != null ? String(Math.round(info.lengthBeats)) : '\u2014';
         if (ref._len !== lenTxt && ref.len) { ref._len = lenTxt; ref.len.textContent = lenTxt; }
       }
     } else {
-      const pct = (frac * 100).toFixed(1) + '%';
+      const pct = hasFrac ? (frac * 100).toFixed(1) + '%' : '0%';
       if (ref._bw !== pct && ref.barFill && ref.barFill.style) { ref._bw = pct; ref.barFill.style.width = pct; }
-      const remTxt = fmtRemTime(info.remainingSec);
+      const remTxt = info.remainingSec != null ? fmtRemTime(info.remainingSec) : '\u2014';
       if (ref._rem !== remTxt && ref.rem) { ref._rem = remTxt; ref.rem.textContent = remTxt; }
     }
   }
@@ -3124,12 +3300,13 @@
     const stoppingTrackSet = new Set();
     const scenePlayCounts = {}, sceneQueuedCounts = {};
     const liveKeys = new Set();
+    const hasErr = !!(C() && C().error);
 
     /* First pass: collect real track playback states */
     for (const k in slotMeta) {
       const m = slotMeta[k];
       if (m.isGroup) continue;
-      const s = C().slot(m.tid, m.row);
+      const s = hasErr ? null : C().slot(m.tid, m.row);
       const playing = !!(s && !s.empty && isSlotPlayingState(s.state));
       const queued = !!(s && !s.empty && isSlotQueuedState(s));
       const stopping = !!(s && !s.empty && (s.state === 'waiting_to_stop' || s.state === 'waiting_to_switch'));
@@ -3146,9 +3323,11 @@
         scenePlayCounts[m.row] = (scenePlayCounts[m.row] || 0) + 1;
         playingSlotKeys.push({ key: k, tid: m.tid, row: m.row, srcTid: m.tid, pMeta });
         const info = slotPlaybackInfo(m.tid, m.row, s, null, null, pMeta);
-        if (info && m.prog) {
+        if (info && info.fraction != null && m.prog) {
           const nw = (info.fraction * 100).toFixed(2) + '%';
           if (m.prog._pw !== nw) { m.prog._pw = nw; m.prog.style.width = nw; }
+        } else if (m.prog && m.prog._pw && m.prog._pw !== '0') {
+          m.prog._pw = '0'; m.prog.style.width = '0';
         }
       } else if (m.prog && m.prog._pw && m.prog._pw !== '0') {
         m.prog._pw = '0'; m.prog.style.width = '0';
@@ -3175,13 +3354,15 @@
       if (!m.isGroup || !m.grp) continue;
       let anyPlay = false, anyQueue = false, anyStop = false, firstPlay = null;
       const members = m.grp.members || [];
-      for (let mi = 0; mi < members.length; mi++) {
-        const mtid = members[mi].trackId;
-        const ms = C().slot(mtid, m.row);
-        if (!ms || ms.empty) continue;
-        if (isSlotPlayingState(ms.state)) { anyPlay = true; if (!firstPlay) firstPlay = { tid: mtid, row: m.row, slot: ms }; }
-        if (isSlotQueuedState(ms)) anyQueue = true;
-        if (ms.state === 'waiting_to_stop' || ms.state === 'waiting_to_switch') anyStop = true;
+      if (!hasErr) {
+        for (let mi = 0; mi < members.length; mi++) {
+          const mtid = members[mi].trackId;
+          const ms = C().slot(mtid, m.row);
+          if (!ms || ms.empty) continue;
+          if (isSlotPlayingState(ms.state)) { anyPlay = true; if (!firstPlay) firstPlay = { tid: mtid, row: m.row, slot: ms }; }
+          if (isSlotQueuedState(ms)) anyQueue = true;
+          if (ms.state === 'waiting_to_stop' || ms.state === 'waiting_to_switch') anyStop = true;
+        }
       }
       m.el.classList.toggle('playing', anyPlay);
       m.el.classList.toggle('queued', anyQueue);
@@ -3193,9 +3374,11 @@
         if (!groupPlayingSrc[m.tid]) groupPlayingSrc[m.tid] = firstPlay;
         playingSlotKeys.push({ key: k, tid: m.tid, row: m.row, srcTid: firstPlay.tid, pMeta: gMeta });
         const info = slotPlaybackInfo(firstPlay.tid, firstPlay.row, firstPlay.slot, null, null, gMeta);
-        if (info && m.prog) {
+        if (info && info.fraction != null && m.prog) {
           const nw = (info.fraction * 100).toFixed(2) + '%';
           if (m.prog._pw !== nw) { m.prog._pw = nw; m.prog.style.width = nw; }
+        } else if (m.prog && m.prog._pw && m.prog._pw !== '0') {
+          m.prog._pw = '0'; m.prog.style.width = '0';
         }
       } else if (m.prog && m.prog._pw && m.prog._pw !== '0') {
         m.prog._pw = '0'; m.prog.style.width = '0';
@@ -3206,27 +3389,55 @@
     }
 
     /* Also check folded groups whose members play in any row */
-    for (const tid in colHeadEls) {
-      const t = HX.track ? HX.track(tid) : null;
-      const grp = t && t.isGroup && HX.groups && HX.groups.ofBus ? HX.groups.ofBus(t) : null;
-      if (grp && !groupPlayingSrc[tid]) {
-        for (const mem of (grp.members || [])) {
-          const mt = C().tracks && C().tracks[mem.trackId];
-          if (!mt || !mt.slots) continue;
-          for (const rk in mt.slots) {
-            const ms = mt.slots[rk];
-            if (ms && !ms.empty && isSlotPlayingState(ms.state)) {
-              groupPlayingSrc[tid] = { tid: mem.trackId, row: +rk, slot: ms };
-              break;
+    if (!hasErr) {
+      for (const tid in colHeadEls) {
+        const t = HX.track ? HX.track(tid) : null;
+        const grp = t && t.isGroup && HX.groups && HX.groups.ofBus ? HX.groups.ofBus(t) : null;
+        if (grp && !groupPlayingSrc[tid]) {
+          for (const mem of (grp.members || [])) {
+            const mt = C().tracks && C().tracks[mem.trackId];
+            if (!mt || !mt.slots) continue;
+            for (const rk in mt.slots) {
+              const ms = mt.slots[rk];
+              if (ms && !ms.empty && isSlotPlayingState(ms.state)) {
+                groupPlayingSrc[tid] = { tid: mem.trackId, row: +rk, slot: ms };
+                break;
+              }
             }
+            if (groupPlayingSrc[tid]) break;
           }
-          if (groupPlayingSrc[tid]) break;
         }
       }
     }
 
-    /* Update track headers, Track Status indicators, mini-mixer selection, and scene lights */
+    /* Count playing tracks across ALL non-group tracks in C().tracks (including folded group members) */
     let totalPlaying = 0;
+    if (!hasErr) {
+      const allCTracks = (C() && C().tracks) || {};
+      const counted = new Set();
+      for (const tid in allCTracks) {
+        const tModel = HX.track ? HX.track(tid) : null;
+        if (tModel && tModel.isGroup) continue;
+        const tr = allCTracks[tid];
+        if (!tr) continue;
+        let isPl = false;
+        if (tr.playingSlot >= 0 && tr.slots && tr.slots[tr.playingSlot] && !tr.slots[tr.playingSlot].empty && isSlotPlayingState(tr.slots[tr.playingSlot].state)) {
+          isPl = true;
+        } else if (tr.slots) {
+          for (const rk in tr.slots) {
+            const sl = tr.slots[rk];
+            if (sl && !sl.empty && isSlotPlayingState(sl.state)) { isPl = true; break; }
+          }
+        }
+        if (isPl && !counted.has(tid)) { counted.add(tid); totalPlaying += 1; }
+      }
+      /* Include any track present in activeSlotMap whose mock C().tracks wasn't populated (unit tests with C.slot only) */
+      for (const tid in activeSlotMap) {
+        if (!counted.has(tid)) { counted.add(tid); totalPlaying += 1; }
+      }
+    }
+
+    /* Update track headers, Track Status indicators, mini-mixer selection, and scene lights */
     for (const tid in statusRefs) {
       if (tid === '__all') continue;
       const ref = statusRefs[tid];
@@ -3243,7 +3454,6 @@
       } else {
         const act = activeSlotMap[tid];
         if (act) {
-          totalPlaying += 1;
           playingStatusTids.push({ tid, srcTid: tid, row: act.row, pMeta: act.pMeta });
           paintStatusRef(ref, slotPlaybackInfo(tid, act.row, act.slot, null, null, act.pMeta));
         } else {
@@ -3321,10 +3531,10 @@
       }
     }
   });
-  HX.on('session', () => root && render());
+  HX.on('session', () => { loadGridState(); if (root) render(); });
   HX.on('session-light', () => root && render());
   HX.on('live', () => root && live() !== engine && render());
-  HX.on('cues-structure', () => root && render());
+  HX.on('cues-structure', () => { syncCueSourcesFromEngine(); if (root) render(); });
   HX.on('regions', () => { if (grid && engine) renderStrip(); });
   HX.on('view', (v) => {
     if ((v === 'session' || v === 'dj') && grid) {
@@ -3334,7 +3544,7 @@
       if (HX.fitSession) requestAnimationFrame(() => HX.fitSession({ auto: true }));
     }
   });
-  HX.on('cues-error', () => { if (grid && engine) renderStrip(); });
+  HX.on('cues-error', () => { if (grid && engine) { renderStrip(); syncLaunch(); } });
   HX.on('cues', () => { if (!grid) return; if (live() !== engine) render(); else syncLaunch(); });
   HX.on('scale', () => {
     if (!root) return;
@@ -3370,7 +3580,7 @@
         info = slotPlaybackInfo(item.srcTid, item.row, s, beat, frameNow, item.pMeta);
         frameInfoCache[srcKey] = info;
       }
-      const nextW = info ? (info.fraction * 100).toFixed(2) + '%' : '0';
+      const nextW = (info && info.fraction != null) ? (info.fraction * 100).toFixed(2) + '%' : '0';
       if (meta.prog._pw !== nextW) { meta.prog._pw = nextW; meta.prog.style.width = nextW; }
     }
     for (let si = 0; si < playingStatusTids.length; si++) {

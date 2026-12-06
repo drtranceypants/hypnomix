@@ -236,10 +236,19 @@ const HX = {
   },
 };
 
+const storageData = {};
+const localStorage = {
+  getItem(k) { return Object.prototype.hasOwnProperty.call(storageData, k) ? storageData[k] : null; },
+  setItem(k, v) { storageData[k] = String(v); },
+  removeItem(k) { delete storageData[k]; },
+  clear() { Object.keys(storageData).forEach((k) => { delete storageData[k]; }); },
+};
+
 const ctx = {
   window: null,
   HX,
   document,
+  localStorage,
   performance: { now: () => Date.now() },
   setTimeout: () => 1,
   clearTimeout: () => {},
@@ -712,6 +721,170 @@ class TestSessionGridEditingAndPerformance(unittest.TestCase):
                 break
         self.assertLess(best_render, 500.0, f"50x16 best render took {best_render} ms")
         self.assertLess(best_frames, 200.0, f"60 frames best took {best_frames} ms")
+
+
+class TestRound2PersistenceResolverAndGuards(unittest.TestCase):
+    def test_cloned_region_resolver_unknown_length_dash_and_jitter_guard(self):
+        out = run_node(self, BASE_DOM + r"""
+(async () => {
+  HX.S.ui.view = 'session';
+  HX.S.session = {
+    name: 'CloneTest', tempo: 120, sampleRate: 48000,
+    tracks: [
+      { id: '130', name: 'Audio 1', kind: 'audio', color: '#6b9', real: true, clips: [{ id: '154', name: 'Audio Track 1', kind: 'audio', start: 0, len: 32, peaks: [0.1, 0.9, 0.4] }], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+      { id: '140', name: 'Synth', kind: 'midi', color: '#c87', real: true, clips: [{ id: '254', name: 'Pad Chord', kind: 'midi', start: 0, len: 16, notes: [{ pitch: 60, t: 0, len: 4, vel: 100 }] }], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+      { id: '150', name: 'Mystery', kind: 'midi', color: '#87c', real: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    ],
+    returns: [],
+    master: { id: 'm', name: 'Master', isMaster: true, faderDb: 0, meter: {} },
+  };
+  HX.cues.rows = 4;
+  HX.cues.rolling = true;
+  HX.cues.at = Date.now();
+  /* Engine 0.5.0 clones trigger regionIds (87103 != 154, 87104 != 254) and omits lengthSeconds/beats on MIDI */
+  HX.cues.tracks = {
+    '130': { playingSlot: 0, dataType: 'audio', slots: { 0: { slot: 0, empty: false, name: 'Audio Track 1.1', regionId: '87103', state: 'running', followAction: 'again', launchStyle: 'oneshot' } } },
+    '140': { playingSlot: 0, dataType: 'midi', slots: { 0: { slot: 0, empty: false, name: 'Pad Chord.2', regionId: '87104', state: 'running', followAction: 'again', launchStyle: 'oneshot' } } },
+    '150': { playingSlot: 0, dataType: 'midi', slots: { 0: { slot: 0, empty: false, name: 'Unmapped MIDI', regionId: '99999', state: 'running', followAction: 'again', launchStyle: 'oneshot' } } },
+  };
+  HX.mountSession();
+  const aClip = HX.findClip('cue:130:0');
+  const mClip = HX.findClip('cue:140:0');
+  const uClip = HX.findClip('cue:150:0');
+  const aLen = viewSession.querySelector('[data-key="stop:130"]').querySelector('.tstat-len').textContent;
+  const mLen = viewSession.querySelector('[data-key="stop:140"]').querySelector('.tstat-len').textContent;
+  const uLen = viewSession.querySelector('[data-key="stop:150"]').querySelector('.tstat-len').textContent;
+  const uProg = viewSession.querySelector('[data-key="150:0"]').querySelector('.prog').style.width || '0';
+
+  /* Rapid poll jitter on positionFraction must NOT inflate playCount from 1 to 9 within <60% of loop duration */
+  HX.cues.tracks['140'].slots[0].positionFraction = 0.8;
+  HX.emit('cues');
+  HX.cues.tracks['140'].slots[0].positionFraction = 0.1;
+  HX.emit('cues');
+  HX.cues.tracks['140'].slots[0].positionFraction = 0.9;
+  HX.emit('cues');
+  HX.cues.tracks['140'].slots[0].positionFraction = 0.05;
+  HX.emit('cues');
+  const mCntAfterJitter = viewSession.querySelector('[data-key="stop:140"]').querySelector('.tstat-cnt').textContent;
+
+  console.log(JSON.stringify({
+    audio: aClip && { len: aClip.clip.len, lenKnown: aClip.clip.lenKnown, peaksLen: aClip.clip.peaks ? aClip.clip.peaks.length : 0, sourceRegionId: aClip.clip.sourceRegionId },
+    midi: mClip && { len: mClip.clip.len, lenKnown: mClip.clip.lenKnown, notesLen: mClip.clip.notes.length, sourceRegionId: mClip.clip.sourceRegionId },
+    unknown: uClip && { len: uClip.clip.len, lenKnown: uClip.clip.lenKnown },
+    aLen, mLen, uLen, uProg, mCntAfterJitter,
+  }));
+})();
+""")
+        self.assertEqual(out["audio"], {"len": 32, "lenKnown": True, "peaksLen": 3, "sourceRegionId": "154"})
+        self.assertEqual(out["midi"], {"len": 16, "lenKnown": True, "notesLen": 1, "sourceRegionId": "254"})
+        self.assertFalse(out["unknown"]["lenKnown"])
+        self.assertEqual(out["aLen"], "32")
+        self.assertEqual(out["mLen"], "16")
+        self.assertEqual(out["uLen"], "—", "Unknown length must display em-dash, never fabricated 4")
+        self.assertEqual(out["uProg"], "0", "Unknown length must not synthesize a fake progress bar")
+        self.assertEqual(out["mCntAfterJitter"], "1", "Rapid jitter within <60% loop duration must not increment count")
+
+    def test_persistence_empty_no_stop_folded_group_count_and_engine_error_clear(self):
+        out = run_node(self, BASE_DOM + r"""
+(async () => {
+  /* Engine rejects cue_set_props on empty slots (simulates engine 0.5.0) */
+  const origCall = HX.mcp.call.bind(HX.mcp);
+  HX.mcp.call = async (name, args) => {
+    if (name === 'cue_set_props' && args && args.track_id === 't1' && args.slot === 2) {
+      throw new Error('empty slot has no cue props on 0.5.0');
+    }
+    return origCall(name, args);
+  };
+  let folded = false;
+  const grpObj = { id: 'g1', name: 'Drums Bus', busId: 'g1', folded: false, members: [{ trackId: 't2' }, { trackId: 't3' }] };
+  HX.groups = {
+    ofBus: (t) => (t && t.id === 'g1' ? grpObj : null),
+    ofMember: (t) => (t && (t.id === 't2' || t.id === 't3') ? grpObj : null),
+    hidden: (t) => !!(folded && t && (t.id === 't2' || t.id === 't3')),
+    toggleFold: (g) => { folded = !folded; g.folded = folded; HX.emit('session-light'); },
+  };
+  HX.S.ui.view = 'session';
+  HX.S.session = {
+    name: 'PersistSong', path: '/tmp/PersistSong', tempo: 120, sampleRate: 48000,
+    tracks: [
+      { id: 't1', name: 'Lead', kind: 'audio', color: '#e05a54', real: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+      { id: 'g1', name: 'Drums Bus', kind: 'bus', isGroup: true, color: '#de9b52', real: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+      { id: 't2', name: 'Kick', kind: 'audio', color: '#de9b52', real: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+      { id: 't3', name: 'Snare', kind: 'audio', color: '#8cbe68', real: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    ],
+    returns: [],
+    master: { id: 'm', name: 'Master', isMaster: true, faderDb: 0, meter: {} },
+  };
+  HX.cues.rows = 4;
+  HX.cues.rolling = true;
+  HX.cues.at = Date.now();
+  HX.cues.tracks = {
+    t1: { playingSlot: 0, dataType: 'audio', slots: { 0: { slot: 0, empty: false, name: 'Vox 1', regionId: 'r1', state: 'running', beats: 16, followAction: 'again', positionFraction: 0.4, lengthSeconds: 8 } } },
+    t2: { playingSlot: 0, dataType: 'audio', slots: { 0: { slot: 0, empty: false, name: 'Kick 1', regionId: 'r2', state: 'running', beats: 8, followAction: 'again', positionFraction: 0.5, lengthSeconds: 4 } } },
+    t3: { playingSlot: 0, dataType: 'audio', slots: { 0: { slot: 0, empty: false, name: 'Snare 1', regionId: 'r3', state: 'running', beats: 8, followAction: 'again', positionFraction: 0.5, lengthSeconds: 4 } } },
+  };
+  HX.mountSession();
+
+  /* F11: Unfolded vs Folded group count must BOTH show "3 playing" */
+  const allUnfolded = viewSession.querySelector('[data-key="stop:all"]').querySelector('.tstat-all-cnt').textContent;
+  HX.groups.toggleFold(grpObj);
+  const allFolded = viewSession.querySelector('[data-key="stop:all"]').querySelector('.tstat-all-cnt').textContent;
+  HX.groups.toggleFold(grpObj);
+
+  /* F8: Remove Stop Button on empty slot t1:2 must apply .no-stop even on 0.5.0 error and suppress cue_stop on click */
+  await HX.setEmptyStopButton('t1', 2, true);
+  const noStopClass = viewSession.querySelector('[data-key="t1:2"]').classList.contains('no-stop');
+  mcpCalls.length = 0;
+  viewSession.querySelector('[data-key="t1:2"]').click();
+  const stopCallsOnNoStop = mcpCalls.filter((c) => c.name === 'cue_stop').length;
+
+  /* F7 + F10: Rename scene with tempo/meter and deactivate t1:0, then simulate fresh reload */
+  HX.renameScene(0, 'Drop 132 BPM 4/4');
+  viewSession.querySelector('[data-key="t1:0"]').querySelector('.slot-name').click();
+  await HX.toggleDeactivateSelectedSlots();
+  const savedRaw = localStorage.getItem('hx.sessionGrid./tmp/PersistSong');
+
+  /* F12: Engine disconnect/error must immediately clear playing lights & progress */
+  HX.cues.error = 'connection refused';
+  HX.emit('cues-error', 'connection refused');
+  const playingAfterErr = viewSession.querySelectorAll('.slot.playing').length;
+  const headerPlayAfterErr = viewSession.querySelectorAll('.col-h.playing').length;
+  const stopAllAfterErr = viewSession.querySelector('[data-key="stop:all"]').querySelector('.tstat-all-cnt').textContent;
+  const progAfterErr = viewSession.querySelector('[data-key="t1:0"]').querySelector('.prog').style.width || '0';
+
+  /* Simulate reload into a fresh session mount using same localStorage */
+  HX.cues.error = '';
+  const origSession = HX.S.session;
+  HX.S.session = Object.assign({}, origSession, { path: '/tmp/OtherSession' });
+  HX.emit('session');
+  HX.S.session = origSession;
+  HX.emit('session');
+  const reloadedSceneName = viewSession.querySelector('[data-key="scene:0"]').querySelector('.scene-name').textContent;
+  const reloadedHasTempo = viewSession.querySelector('[data-key="scene:0"]').classList.contains('has-tempo');
+  const reloadedDeact = viewSession.querySelector('[data-key="t1:0"]').classList.contains('deactivated');
+  const reloadedNoStop = viewSession.querySelector('[data-key="t1:2"]').classList.contains('no-stop');
+
+  console.log(JSON.stringify({
+    allUnfolded, allFolded, noStopClass, stopCallsOnNoStop,
+    hasSaved: !!savedRaw,
+    playingAfterErr, headerPlayAfterErr, stopAllAfterErr, progAfterErr,
+    reloadedSceneName, reloadedHasTempo, reloadedDeact, reloadedNoStop,
+  }));
+})();
+""")
+        self.assertEqual(out["allUnfolded"], "3 playing")
+        self.assertEqual(out["allFolded"], "3 playing", "Folding a group must not drop playing track count")
+        self.assertTrue(out["noStopClass"], "Remove Stop Button must set .no-stop even on engine 0.5.0")
+        self.assertEqual(out["stopCallsOnNoStop"], 0, "Clicking an empty .no-stop slot must not stop the track")
+        self.assertTrue(out["hasSaved"])
+        self.assertEqual(out["playingAfterErr"], 0, "Engine error must clear playing slot lights immediately")
+        self.assertEqual(out["headerPlayAfterErr"], 0, "Engine error must clear playing header lights immediately")
+        self.assertEqual(out["stopAllAfterErr"], "", "Engine error must clear stop:all playing count")
+        self.assertEqual(out["progAfterErr"], "0", "Engine error must clear slot progress bar")
+        self.assertEqual(out["reloadedSceneName"], "Drop 132 BPM 4/4")
+        self.assertTrue(out["reloadedHasTempo"])
+        self.assertTrue(out["reloadedDeact"])
+        self.assertTrue(out["reloadedNoStop"])
 
 
 if __name__ == "__main__":
