@@ -1250,5 +1250,59 @@ loadJs('js/tempogrid.js');
         )
 
 
+    def test_pending_session_launch_past_song_end_keeps_rolling_before_cue_list_arrives(self):
+        script = (HARNESS % json.dumps(str(ROOT))) + r"""
+(async () => {
+  /* Stopped past song end (lengthBeats=64, playhead at 80), rec OFF, cue_list has NOT returned running yet */
+  HX.S.session.lengthBeats = 64;
+  HX.T.rec = false;
+  HX.T.playing = false;
+  HX.cues.apply({
+    sample: 1920000, sampleRate: 48000, rolling: false, scenes: 8,
+    tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: -1, slots: [
+      { slot: 0, name: 'Gtr 1', state: 'stopped', quantize: 'bar', lengthSeconds: 4.0, beats: 8, followAction: 'again' },
+    ] }],
+  });
+  await HX.locate(80);
+  calls.length = 0;
+  nowMs = 1000;
+  await HX.launch('t2', 0);
+  /* Simulate next rAF frame (100ms later) BEFORE cue_list reports running */
+  nowMs = 1100;
+  const posFrame1 = HX.pos();
+  const stateFrame1 = {
+    playing: HX.T.playing,
+    pos: posFrame1,
+    len: HX.S.session.lengthBeats,
+    viewLen: HX.S.ui.viewLengthBeats,
+    stopCalls: calls.filter((c) => c[0] === 'transport_stop').length,
+  };
+  /* Also verify scene launch past song end with rec OFF */
+  await HX.stop();
+  await HX.locate(84);
+  calls.length = 0;
+  nowMs = 2000;
+  await HX.launchScene(0);
+  nowMs = 2200;
+  const posScene = HX.pos();
+  const stateScene = {
+    playing: HX.T.playing,
+    pos: posScene,
+    stopCalls: calls.filter((c) => c[0] === 'transport_stop').length,
+  };
+  console.log(JSON.stringify({ stateFrame1, stateScene }));
+})();
+"""
+        r = _run_node(script)
+        self.assertTrue(r["stateFrame1"]["playing"])
+        self.assertGreater(r["stateFrame1"]["pos"], 80)
+        self.assertEqual(r["stateFrame1"]["len"], 64)
+        self.assertNotIn("viewLen", r["stateFrame1"])
+        self.assertEqual(r["stateFrame1"]["stopCalls"], 0)
+        self.assertTrue(r["stateScene"]["playing"])
+        self.assertGreater(r["stateScene"]["pos"], 84)
+        self.assertEqual(r["stateScene"]["stopCalls"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()

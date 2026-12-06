@@ -118,20 +118,23 @@ later(function () { print(JSON.stringify({ past: past, len: HX.S.session.lengthB
         self.assertTrue(r["rec"])
         self.assertEqual(r["calls"], [])
         self.assertEqual(r["len"], 64)                           # song length stays 64 until real regions are captured
-        self.assertGreaterEqual(r["viewLen"], 84)
+        self.assertNotIn("viewLen", r)
 
-    def test_session_clips_playing_past_song_end_keep_rolling_without_inflating_length_beats(self):
+    def test_session_clips_playing_or_pending_past_song_end_keep_rolling_without_inflating_length_beats(self):
         r = run_js(self, TRACKS + ENGINE + r"""
 HX.T.playing = true; HX.T.rec = false; HX.T.anchorBeat = 62; HX.T.anchorT = 0;
-HX.cues = { hasActive: function () { return true; } };
-now = 4000; var past = HX.pos();                                 /* beat 70 */
-later(function () { print(JSON.stringify({ past: past, len: HX.S.session.lengthBeats, viewLen: HX.S.ui.viewLengthBeats, calls: calls, playing: HX.T.playing })); });
+HX.cues = { hasActive: function () { return true; }, hasPending: function () { return false; } };
+now = 4000; var pastActive = HX.pos();                           /* beat 70 */
+HX.cues = { hasActive: function () { return false; }, hasPending: function () { return true; } };
+now = 5000; var pastPending = HX.pos();                          /* beat 72 */
+later(function () { print(JSON.stringify({ pastActive: pastActive, pastPending: pastPending, len: HX.S.session.lengthBeats, viewLen: HX.S.ui.viewLengthBeats, calls: calls, playing: HX.T.playing })); });
 """, ["store.js", "transport.js"])
-        self.assertEqual(r["past"], 70)
+        self.assertEqual(r["pastActive"], 70)
+        self.assertEqual(r["pastPending"], 72)
         self.assertTrue(r["playing"])
         self.assertEqual(r["calls"], [])
         self.assertEqual(r["len"], 64)
-        self.assertGreaterEqual(r["viewLen"], 84)
+        self.assertNotIn("viewLen", r)
 
     def test_locate_allows_positions_past_song_end_without_inflating_length_beats(self):
         r = run_js(self, TRACKS + ENGINE + r"""
@@ -144,7 +147,7 @@ later(function () { print(JSON.stringify({ at80: at80, lenAfter: lenAfter, viewL
 """, ["store.js", "transport.js"])
         self.assertEqual(r["at80"], 80)
         self.assertEqual(r["lenAfter"], 64)                      # locating past end never inflates song length
-        self.assertGreaterEqual(r["viewLen"], 96)
+        self.assertNotIn("viewLen", r)
         self.assertEqual(r["atNeg"], 0)
         self.assertEqual(r["calls"], ["locate:1920000", "locate:0"])
 

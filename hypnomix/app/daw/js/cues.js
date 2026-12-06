@@ -38,7 +38,10 @@
   };
 
   let cmdSeq = 0, btaSeq = 0, stopSeq = 0, nextLaunchId = 1, hydratedBta = false;
+  let pendingLaunchSeq = 0, lastAppliedPollSeq = 0;
   C._seq = () => cmdSeq;
+  C.hasPending = () => pendingLaunchSeq > lastAppliedPollSeq || Object.keys(rec.queued).length > 0;
+  C.clearPending = () => { pendingLaunchSeq = 0; };
   function btaStorageKey() {
     const sess = S.session;
     const id = sess && (sess.path || sess.name);
@@ -102,7 +105,7 @@
   let due = 0;
   function schedule(ms) {
     const view = S.ui.view === 'session';
-    const keepPolling = view || C.hasActive() || Object.keys(rec.active).length > 0 || Object.keys(rec.queued).length > 0;
+    const keepPolling = view || C.hasActive() || C.hasPending() || Object.keys(rec.active).length > 0 || Object.keys(rec.queued).length > 0;
     if (ms == null && !keepPolling) { if (timer) clearTimeout(timer); timer = 0; return; }   /* another view with no active clips: no polling */
     const wait = ms != null ? ms : !C.available() ? 2000 : busy() ? 150 : 600, at = performance.now() + wait;
     if (timer && due <= at) return;
@@ -926,6 +929,10 @@
 
   function apply(r, pollSeq) {
     if (pollSeq != null && pollSeq < btaSeq) return;
+    if (pollSeq != null) {
+      lastAppliedPollSeq = Math.max(lastAppliedPollSeq, pollSeq);
+      if (pendingLaunchSeq > 0 && lastAppliedPollSeq >= pendingLaunchSeq) pendingLaunchSeq = 0;
+    }
     const tracks = {};
     let maxRow = -1;
     const hasTopBool = !!(r && (typeof r.backToArrangement === 'boolean' || typeof r.sessionDiffers === 'boolean'));
@@ -1010,6 +1017,7 @@
     const fromStopped = !(HX.T && HX.T.playing) && !C.rolling;
     const atSample = viewBeatToSample(curBeat());
     cmdSeq++;
+    pendingLaunchSeq = cmdSeq;
     if (HX.T && HX.T.rec && !C.hasEngineArrRec()) {
       recordLaunchEvent(trackId, n, atSample, fromStopped, slotObj);
     }
@@ -1038,11 +1046,13 @@
     cmdSeq++;
     const fromStopped = !(HX.T && HX.T.playing) && !C.rolling;
     const atSample = viewBeatToSample(curBeat());
+    let launchedAny = false;
     for (const tid of Object.keys(C.tracks || {})) {
       const tr = C.tracks[tid];
       if (!tr) continue;
       const slotObj = tr.slots && tr.slots[n];
       if (slotObj) {
+        launchedAny = true;
         C.overridden.add(String(tid));
         if (HX.T && HX.T.rec && !C.hasEngineArrRec()) {
           recordLaunchEvent(tid, n, atSample, fromStopped, slotObj);
@@ -1060,6 +1070,7 @@
         }
       }
     }
+    if (launchedAny) pendingLaunchSeq = cmdSeq;
     saveOverridden();
     C.syncBackToArr();
     const r = await call('scene_launch', { scene: n }, 'Scene');
@@ -1121,7 +1132,7 @@
         });
       }
     }
-    if (now) clearLocalActiveSlots();
+    if (now) { pendingLaunchSeq = 0; clearLocalActiveSlots(); }
     const res = await call('cue_stop', { now }, 'Stop all');
     saveOverridden();
     C.syncBackToArr();
@@ -1132,6 +1143,7 @@
     const hadRec = !C.hasEngineArrRec() && (Object.keys(rec.active).length > 0 || rec.completed.length > 0);
     if (hadRec || Object.keys(rec.queued).length > 0) closeAllActiveRecords(viewBeatToSample(curBeat()));
     btaSeq = ++cmdSeq;
+    pendingLaunchSeq = 0;
     C.overridden.clear();
     C._engineDiffers = false;
     clearLocalActiveSlots();
@@ -1153,6 +1165,7 @@
       res = await call('cue_stop', { now: true }, 'Back to Arrangement');
     }
     btaSeq = ++cmdSeq;
+    pendingLaunchSeq = 0;
     C.overridden.clear();
     C._engineDiffers = false;
     clearLocalActiveSlots();
@@ -1294,7 +1307,7 @@
   };
 
   HX.on('view', () => schedule(S.ui.view === 'session' ? 0 : null));
-  HX.on('session', () => { C.sig = ''; hydratedBta = false; C.overridden.clear(); C._engineDiffers = null; slotLenCache.clear(); rec.active = {}; rec.queued = {}; rec.stoppingAt = {}; rec.completed = []; rec.closedIds.clear(); rec.lastStopIds = []; C.syncBackToArr(); schedule(0); });
+  HX.on('session', () => { C.sig = ''; hydratedBta = false; pendingLaunchSeq = 0; lastAppliedPollSeq = 0; C.overridden.clear(); C._engineDiffers = null; slotLenCache.clear(); rec.active = {}; rec.queued = {}; rec.stoppingAt = {}; rec.completed = []; rec.closedIds.clear(); rec.lastStopIds = []; rec.lastPollSample = null; C.syncBackToArr(); schedule(0); });
   HX.on('live', () => { C.syncBackToArr(); schedule(0); });
   HX.on('launch', () => C.syncBackToArr());
   /* play / stop: read soon (the slots follow the transport); only when it changes, and only where the grid shows */

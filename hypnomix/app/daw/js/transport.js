@@ -19,21 +19,9 @@
   function keepRollingPastEnd() {
     if (T.rec) return true;
     if (HX.cues && typeof HX.cues.hasActive === 'function' && HX.cues.hasActive()) return true;
+    if (HX.cues && typeof HX.cues.hasPending === 'function' && HX.cues.hasPending()) return true;
     if (S.launched && Object.keys(S.launched).length > 0) return true;
     return false;
-  }
-  /* Never mutate S.session.lengthBeats just for playback or locate (export / Zoom-to-Fit / End key depend on it);
-     extend the visible canvas span via S.ui.viewLengthBeats instead. Only real captured regions extend lengthBeats. */
-  function extendVisibleEnd(beat) {
-    if (!S.session || !S.ui || !Number.isFinite(beat)) return;
-    if (beat > (S.session.lengthBeats || 0)) {
-      const bar = barBeats();
-      const target = Math.ceil((beat + bar * 4) / bar) * bar;
-      if (target > (S.ui.viewLengthBeats || 0)) {
-        S.ui.viewLengthBeats = target;
-        if (HX.arrange) HX.arrange.dirty = true;
-      }
-    }
   }
 
   HX.pos = function () {
@@ -46,10 +34,7 @@
       if (HX.cues && typeof HX.cues.onLoopWrap === 'function') HX.cues.onLoopWrap(L.start, L.end);
     }
     if (b >= S.session.lengthBeats) {
-      if (keepRollingPastEnd()) {
-        extendVisibleEnd(b);
-        return b;
-      }
+      if (keepRollingPastEnd()) return b;
       T.playing = false; T.stopBeat = S.session.lengthBeats; T.lastStop = performance.now();
       setTimeout(() => HX.emit('transport'));
       /* plain Arrangement playback stops at the song end (engine does not stop by itself) */
@@ -144,7 +129,8 @@
     const wasRec = T.rec;
     const stopBeat = HX.pos();
     T.stopBeat = stopBeat; T.playing = false; T.lastStop = performance.now();
-    const hadActiveCues = !!(HX.mcp.connected && HX.cues && HX.cues.available && HX.cues.available() && HX.cues.hasActive && HX.cues.hasActive());
+    const hadActiveCues = !!(HX.mcp.connected && HX.cues && HX.cues.available && HX.cues.available() && ((HX.cues.hasActive && HX.cues.hasActive()) || (HX.cues.hasPending && HX.cues.hasPending())));
+    if (HX.cues && HX.cues.clearPending) HX.cues.clearPending();
     const hasArrRec = !!(HX.cues && HX.cues.captureStopForArrRec && HX.cues.captureStopForArrRec(stopBeat));
     Object.keys(S.launched).forEach((k) => delete S.launched[k]);
     HX.emit('transport'); HX.emit('launch');
@@ -186,7 +172,6 @@
   HX.locate = function (beat, quiet) {
     if (!quiet && busy()) return;
     beat = Math.max(0, Number.isFinite(+beat) ? +beat : 0);
-    if (S.session && beat > S.session.lengthBeats) extendVisibleEnd(beat);
     T.stopBeat = beat; T.anchorBeat = beat; T.anchorT = performance.now(); T.trim = 0;
     HX.emit('transport');
     const sample = Math.round(HX.beatsToSec(beat) * S.session.sampleRate);
