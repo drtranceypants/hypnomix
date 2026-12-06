@@ -272,10 +272,10 @@
     return { hasClip, regionId };
   }
 
-  /* ── Store Undo/Redo handler for recorded Session takes via real Engine 0.5.0 cue_set_clip + send() (R2-01 / F-12) ── */
+  /* ── Store Undo/Redo handler for recorded Session takes via real Engine 0.5.0 cue_set_clip + send() (R2-01 / F-12).
+     NOTE: Do NOT set `undo:` property — regions.js:HX.engineUndoOp checks `H[param].undo !== undefined` and would route to Ardour's arrangement session_undo! ── */
   H.sessionRecordTake = {
     storeOwned: true,
-    undo: 'Session Record take',
     get: (op) => {
       if (op.demoSlot) {
         const sc = S.scenes && S.scenes[op.slot];

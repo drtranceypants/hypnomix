@@ -863,6 +863,9 @@ class TestSessionRecordFixes(unittest.TestCase):
               console.log(JSON.stringify({{
                 afterTake1, callsAfterTake1, afterUndo1, afterRedo1, afterTake2, afterUndo2,
                 historyLen: history.length,
+                /* regions.js:1359 routes any opHandler with `.undo !== undefined` to Ardour session_undo! Must be undefined! */
+                sessionRecTakeHasUndoProp: window.HX.opHandlers.sessionRecordTake.undo !== undefined,
+                globalQuantHasUndoProp: window.HX.opHandlers.globalLaunchQuant.undo !== undefined,
                 setClipCalls: calls.filter((c) => c.name === 'cue_set_clip').map((c) => c.args),
               }}));
             }})();
@@ -876,6 +879,8 @@ class TestSessionRecordFixes(unittest.TestCase):
         self.assertEqual(out["afterTake2"], "reg-take-2")
         # Undo of Take 2 restores Take 1 (not null!)
         self.assertEqual(out["afterUndo2"], "reg-take-1")
+        self.assertFalse(out["sessionRecTakeHasUndoProp"])
+        self.assertFalse(out["globalQuantHasUndoProp"])
         self.assertEqual(out["setClipCalls"], [
             {"track_id": "23271", "slot": 5, "clear": True},
             {"track_id": "23271", "slot": 5, "region_id": "reg-take-1"},

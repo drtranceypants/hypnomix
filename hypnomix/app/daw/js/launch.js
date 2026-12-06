@@ -511,7 +511,7 @@
   };
 
   H.globalLaunchQuant = {
-    storeOwned: true, undo: 'global launch quantization', get: () => L.getGlobalQuantize(),
+    storeOwned: true, get: () => L.getGlobalQuantize(),
     apply(op, v) {
       const next = VALID_QUANT.has(v) ? v : L.DEFAULT_GLOBAL_QUANT;
       if (S.session) S.session.launchQuantize = next;
