@@ -4,16 +4,12 @@
    - Drift-free quantized Scene Follow Actions (loop-wraparound safe, overrides clip Follow Actions) */
 (function () {
   'use strict';
-  const HX = window.HX || (window.HX = {});
-  const L = HX.launch;
+  const HX = window.HX || (window.HX = {}), L = HX.launch;
   if (!L || !L._internal) return;
-  const I = L._internal;
-  const S = I.S;
-
+  const I = L._internal, S = I.S;
   const suspendedEngineFollows = Object.create(null), sceneOverriddenClipFollows = Object.create(null);
   const userSlotFollows = Object.create(null), rememberedClipFollow = Object.create(null);
   let activeSceneFollow = null, internalSceneChain = false, launchSceneHooked = false, sawSceneLaunchEvent = false, handledByWrapper = null, sawBtaEvent = false;
-
   function persistFollowState() {
     I.writePersistedSession({
       globalFollowEnabled: !!I.state.globalFollowEnabled,
@@ -40,17 +36,14 @@
     syncGlobalFollowButton();
     if (!activeSceneFollow && Object.keys(sceneOverriddenClipFollows).length && HX.mcp && HX.mcp.connected) restoreSceneOverriddenClips();
   }
-
   async function batchCueProps(calls) {
-    if (!calls.length || !(HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function')) return;
-    if (HX.mcp.has && !HX.mcp.has('cue_set_props')) return;
+    if (!calls.length || !(HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function') || (HX.mcp.has && !HX.mcp.has('cue_set_props'))) return;
     try {
       if (typeof HX.mcp.callBatch === 'function' && calls.length > 1) await HX.mcp.callBatch(calls, { quiet: true });
       else for (let i = 0; i < calls.length; i++) await HX.mcp.call(calls[i].name, calls[i].args, { quiet: true });
       if (HX.cues && typeof HX.cues.kick === 'function') HX.cues.kick();
     } catch (_) {}
   }
-
   function arraysEqual(a, b) { return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => v === b[i]); }
 
   /* Recompute group-bounded jump_targets when track clip occupancy changes (F-09),
@@ -111,12 +104,14 @@
     calls.push({ name: 'cue_set_props', args: { track_id: tid, slot: n, follow_action: 'none', follow_action2: 'none' } });
     s.followAction = 'none'; s.followAction2 = 'none';
   }
-  async function restoreSceneOverriddenClips() {
+  async function restoreSceneOverriddenClips(onlyTrackId) {
+    const filterTid = onlyTrackId != null ? String(onlyTrackId) : null;
     const keys = Object.keys(sceneOverriddenClipFollows);
     if (!keys.length) return;
     const calls = [];
     for (let i = 0; i < keys.length; i++) {
       const k = keys[i], saved = sceneOverriddenClipFollows[k];
+      if (filterTid != null && String(saved.trackId) !== filterTid) continue;
       delete sceneOverriddenClipFollows[k];
       if (!I.state.globalFollowEnabled) { suspendedEngineFollows[k] = saved; continue; }
       calls.push(buildRestoreCall(saved));
@@ -318,10 +313,7 @@
   };
 
   /* ── Drift-Free Tempo-Map-Aware Quantized Scene Follow Actions ── */
-  function currentBpm(beat) {
-    const b = (typeof HX.bpmAt === 'function' && Number.isFinite(beat)) ? Number(HX.bpmAt(beat)) : 0;
-    return b > 0 ? b : ((S.session && S.session.tempo > 0) ? Number(S.session.tempo) : 120);
-  }
+  function currentBpm(beat) { const b = (typeof HX.bpmAt === 'function' && Number.isFinite(beat)) ? Number(HX.bpmAt(beat)) : 0; return b > 0 ? b : ((S.session && S.session.tempo > 0) ? Number(S.session.tempo) : 120); }
   function getSceneName(idx) {
     if (typeof HX.getSceneName === 'function') { const n = HX.getSceneName(idx); if (n) return String(n); }
     if (typeof document !== 'undefined' && document && typeof document.querySelector === 'function') {
@@ -330,10 +322,7 @@
     }
     return S.scenes && S.scenes[idx] && S.scenes[idx].name ? String(S.scenes[idx].name) : '';
   }
-  function beatsPerBar() {
-    const m = (S.session && (S.session.meter || S.session.timeSig)) || [4, 4];
-    return Math.max(1, (m[0] || 4) * (4 / (m[1] || 4)));
-  }
+  function beatsPerBar() { const m = (S.session && (S.session.meter || S.session.timeSig)) || [4, 4]; return Math.max(1, (m[0] || 4) * (4 / (m[1] || 4))); }
   function actualTransportBeat() {
     if (HX.cues && typeof HX.cues.available === 'function' && HX.cues.available() && HX.cues.sample > 0) {
       const sec = HX.cues.sample / (HX.cues.sr || (S.session && S.session.sampleRate) || 48000);
@@ -341,7 +330,6 @@
     }
     return typeof HX.pos === 'function' ? HX.pos() : 0;
   }
-
   function getSceneOccupancy() {
     const rows = I.totalSceneRows(), mask = new Array(rows).fill(false);
     if (HX.cues && typeof HX.cues.available === 'function' && HX.cues.available() && HX.cues.tracks) {
@@ -365,8 +353,7 @@
   }
   L.getSceneFollowConfig = function (sceneIdx) { return L.normalizeSceneFollow(S.session && S.session.sceneFollowActions && S.session.sceneFollowActions[Math.max(0, Math.floor(Number(sceneIdx) || 0))]); };
   L.setSceneFollowConfig = function (sceneIdx, patch) {
-    const idx = Math.max(0, Math.floor(Number(sceneIdx) || 0));
-    const merged = L.normalizeSceneFollow(Object.assign({}, L.getSceneFollowConfig(idx), patch || {}));
+    const idx = Math.max(0, Math.floor(Number(sceneIdx) || 0)), merged = L.normalizeSceneFollow(Object.assign({}, L.getSceneFollowConfig(idx), patch || {}));
     if (S.session) S.session.sceneFollowActions = Object.assign({}, S.session.sceneFollowActions || {}, { [idx]: merged });
     persistFollowState();
     if (HX.mcp && HX.mcp.connected && I.hasAdvertisedTool('scene_set_follow_action')) HX.mcp.call('scene_set_follow_action', Object.assign({ scene: idx }, merged), { quiet: true }).catch(() => {});
@@ -374,52 +361,34 @@
     if (HX.emit) HX.emit('scene-follow', { scene: idx, config: merged });
     return merged;
   };
-  L.resolveSceneFollowAction = function (sceneIdx, totalScenesOrMask, cfg, rng) {
-    return L.resolveFollowAction(sceneIdx, totalScenesOrMask, Object.assign({}, L.normalizeSceneFollow(cfg || L.getSceneFollowConfig(sceneIdx)), { linked: false }), rng);
-  };
-  L.getActiveSceneFollow = function () { return activeSceneFollow ? Object.assign({}, activeSceneFollow) : null; };
-
+  L.resolveSceneFollowAction = (sceneIdx, totalScenesOrMask, cfg, rng) => L.resolveFollowAction(sceneIdx, totalScenesOrMask, Object.assign({}, L.normalizeSceneFollow(cfg || L.getSceneFollowConfig(sceneIdx)), { linked: false }), rng);
+  L.getActiveSceneFollow = () => (activeSceneFollow ? Object.assign({}, activeSceneFollow) : null);
   L.onSceneLaunched = function (sceneIdx, opts) {
     const o = opts || {}, idx = Math.max(0, Math.floor(Number(sceneIdx) || 0));
     const gridAdvances = !o.viaFollow && typeof HX.getSelectNextSceneOnLaunch === 'function' && HX.getSelectNextSceneOnLaunch() && typeof HX.getSelectedScene === 'function';
     if (!gridAdvances && typeof L.setSelectedScene === 'function') L.setSelectedScene(idx);
-    activeSceneFollow = null;
-    restoreSceneOverriddenClips();
+    activeSceneFollow = null; restoreSceneOverriddenClips();
     if (!I.state.globalFollowEnabled) return null;
     const cfg = L.getSceneFollowConfig(idx);
     if (!cfg.enabled || (cfg.actionA === 'none' && cfg.actionB === 'none')) return null;
-
-    const bpb = beatsPerBar();
-    const curBeat = typeof o.beat === 'number' && Number.isFinite(o.beat) ? o.beat : actualTransportBeat();
+    const bpb = beatsPerBar(), curBeat = typeof o.beat === 'number' && Number.isFinite(o.beat) ? o.beat : actualTransportBeat();
     const qBeats = L.quantizeToBeats(L.getGlobalQuantize(), bpb);
     const rolling = !!(HX.T && HX.T.playing) || !!(HX.cues && HX.cues.rolling);
     const eng = !!(HX.cues && typeof HX.cues.available === 'function' && HX.cues.available());
-
     const startBeat = typeof o.exactStartBeat === 'number' && Number.isFinite(o.exactStartBeat)
-      ? o.exactStartBeat
-      : (rolling && qBeats > 0 ? Math.ceil((curBeat - 1e-6) / qBeats) * qBeats : curBeat);
-    const durBeats = L.followDurationBeats(cfg, sceneLinkedBeats(idx, bpb), bpb);
-    const triggerBeat = startBeat + durBeats;
-    const leadBeats = (eng && qBeats > 0) ? Math.min(0.5, qBeats * 0.25, durBeats * 0.25) : 0;
-    const fireAtBeat = triggerBeat - leadBeats;
+      ? o.exactStartBeat : (rolling && qBeats > 0 ? Math.ceil((curBeat - 1e-6) / qBeats) * qBeats : curBeat);
+    const durBeats = L.followDurationBeats(cfg, sceneLinkedBeats(idx, bpb), bpb), triggerBeat = startBeat + durBeats;
+    const leadBeats = (eng && qBeats > 0) ? Math.min(0.5, qBeats * 0.25, durBeats * 0.25) : 0, fireAtBeat = triggerBeat - leadBeats;
     const remainingBeats = typeof o.overshootBeats === 'number' && Number.isFinite(o.overshootBeats)
-      ? Math.max(0, durBeats - leadBeats + (Number(o.prevLeadBeats) || 0) - o.overshootBeats)
-      : Math.max(0, fireAtBeat - curBeat);
-
+      ? Math.max(0, durBeats - leadBeats + (Number(o.prevLeadBeats) || 0) - o.overshootBeats) : Math.max(0, fireAtBeat - curBeat);
     suppressClipFollowsForScene(idx);
     const nowMs = (typeof performance !== 'undefined' && performance && typeof performance.now === 'function') ? performance.now() : Date.now();
     const curSample = (eng && HX.cues && HX.cues.sample > 0) ? HX.cues.sample : null;
-    activeSceneFollow = {
-      sceneIdx: idx, startBeat, triggerBeat, fireAtBeat, leadBeats,
-      remainingBeats, lastBeat: curBeat, lastBpm: currentBpm(curBeat), lastSample: curSample, lastNowMs: nowMs, cfg,
-    };
+    activeSceneFollow = { sceneIdx: idx, startBeat, triggerBeat, fireAtBeat, leadBeats, remainingBeats, lastBeat: curBeat, lastBpm: currentBpm(curBeat), lastSample: curSample, lastNowMs: nowMs, cfg };
     return activeSceneFollow;
   };
-
   L.tickSceneFollow = function (beat) {
-    if (sceneOpBusyFlag || !activeSceneFollow || !I.state.globalFollowEnabled) return null;
-    if (HX.T && !HX.T.playing) return null;
-    if (typeof beat !== 'number' || !Number.isFinite(beat)) return null;
+    if (sceneOpBusyFlag || !activeSceneFollow || !I.state.globalFollowEnabled || (HX.T && !HX.T.playing) || typeof beat !== 'number' || !Number.isFinite(beat)) return null;
 
     const cur = activeSceneFollow, bpb = beatsPerBar();
     const bpm = currentBpm(beat);
@@ -495,9 +464,27 @@
     launchSceneHooked = true;
   }
   function cancelActiveSceneFollow() { if (activeSceneFollow || Object.keys(sceneOverriddenClipFollows).length) { activeSceneFollow = null; restoreSceneOverriddenClips(); } }
+  function hasTrackPlayingScene(sceneIdx, excludeTid) {
+    const ex = excludeTid != null ? String(excludeTid) : null;
+    if (HX.cues && typeof HX.cues.available === 'function' && HX.cues.available() && HX.cues.tracks) {
+      for (const tid of Object.keys(HX.cues.tracks)) {
+        if (ex != null && String(tid) === ex) continue;
+        const tr = HX.cues.tracks[tid], s = tr && tr.slots && tr.slots[sceneIdx];
+        if (tr && (tr.playingSlot === sceneIdx || (s && !s.empty && (s.queued || s.state === 'running' || s.state === 'waiting_to_start' || s.state === 'waiting_to_switch' || s.state === 'waiting_for_retrigger')))) return true;
+      }
+      return false;
+    }
+    return !!(S.launched && Object.keys(S.launched).some((tid) => (ex == null || String(tid) !== ex) && S.launched[tid] && S.launched[tid].scene === sceneIdx));
+  }
+  function handleBackToArrangement(payload) {
+    const tid = payload && payload.trackId != null && String(payload.trackId) !== '' ? String(payload.trackId) : null;
+    if (!tid) { cancelActiveSceneFollow(); return; }
+    restoreSceneOverriddenClips(tid);
+    if (activeSceneFollow && !hasTrackPlayingScene(activeSceneFollow.sceneIdx, tid)) cancelActiveSceneFollow();
+  }
   function wrapBackToArrangement() {
     if (typeof HX.backToArrangement !== 'function' || HX.backToArrangement._hxSceneFollowWrapped) return;
-    const prev = HX.backToArrangement, wrapped = function () { sawBtaEvent = false; const r = prev.apply(this, arguments); if (!sawBtaEvent) cancelActiveSceneFollow(); return r; };
+    const prev = HX.backToArrangement, wrapped = function (trackId) { sawBtaEvent = false; const r = prev.apply(this, arguments); if (!sawBtaEvent) handleBackToArrangement(trackId != null && String(trackId) !== '' ? { trackId } : null); return r; };
     wrapped._hxSceneFollowWrapped = true; HX.backToArrangement = wrapped;
   }
   let inMoveHook = false;
@@ -584,7 +571,7 @@
       if (handledByWrapper === Number(idx)) { handledByWrapper = null; return; }
       if (!internalSceneChain) L.onSceneLaunched(Number(idx), payload && typeof payload === 'object' ? payload : undefined);
     });
-    HX.on('back-to-arrangement', () => { sawBtaEvent = true; cancelActiveSceneFollow(); });
+    HX.on('back-to-arrangement', (p) => { sawBtaEvent = true; handleBackToArrangement(p); });
     HX.on('session', () => { activeSceneFollow = null; if (L.closeSceneFollowPopover) L.closeSceneFollowPopover(); hydrateFollowState(); rehook(); });
     HX.on('live', () => { hydrateFollowState(); rehook(); });
     HX.on('view', () => wrapGridOps());

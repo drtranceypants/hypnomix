@@ -4645,6 +4645,167 @@ class TestRound8Fixes(unittest.TestCase):
         self.assertEqual(len(out["historyLabels"]), 1)
         self.assertIn("slot 5", out["historyLabels"][0])
 
+    def test_r7_7_per_track_bta_keeps_scene_follow_alive_while_other_tracks_play(self):
+        out = _run_node(
+            f"""
+            const listeners = {{}};
+            const propCalls = [];
+            const launchedScenes = [];
+            const S = {{
+              session: {{
+                id: 'r7-7-s', tempo: 120, meter: [4, 4], sampleRate: 48000,
+                tracks: [
+                  {{ id: '23271', name: 'Lead', kind: 'audio', clips: [] }},
+                  {{ id: '130', name: 'Bass', kind: 'midi', clips: [] }},
+                  {{ id: '312', name: 'Drums', kind: 'audio', clips: [] }},
+                ],
+                sceneFollowActions: {{}},
+              }},
+              scenes: [
+                {{ name: 'S1', len: 4, slots: [{{ name: 'A' }}, {{ name: 'B' }}, {{ name: 'C' }}] }},
+                {{ name: 'S2', len: 4, slots: [{{ name: 'A2' }}, {{ name: 'B2' }}, {{ name: 'C2' }}] }},
+              ],
+              launched: {{}},
+              ui: {{ view: 'session', selectedTrackId: '23271' }},
+            }};
+            let engineAvailable = true;
+            const tracks = {{
+              '23271': {{
+                trackId: '23271', playingSlot: 0,
+                slots: {{
+                  0: {{ slot: 0, empty: false, name: 'L0', beats: 4, state: 'running', followAction: 'again', followAction2: 'none' }},
+                  1: {{ slot: 1, empty: false, name: 'L1', beats: 4, state: 'stopped', followAction: 'none', followAction2: 'none' }},
+                }},
+              }},
+              '130': {{
+                trackId: '130', playingSlot: 0,
+                slots: {{
+                  0: {{ slot: 0, empty: false, name: 'B0', beats: 4, state: 'running', followAction: 'next', followAction2: 'none' }},
+                  1: {{ slot: 1, empty: false, name: 'B1', beats: 4, state: 'stopped', followAction: 'none', followAction2: 'none' }},
+                }},
+              }},
+              '312': {{
+                trackId: '312', playingSlot: 2,
+                slots: {{
+                  2: {{ slot: 2, empty: false, name: 'D2', beats: 4, state: 'running', followAction: 'none', followAction2: 'none' }},
+                }},
+              }},
+            }};
+            const window = {{
+              addEventListener: () => {{}}, removeEventListener: () => {{}},
+              HX: {{
+                S, T: {{ playing: true }}, pos: () => 0,
+                prefs: {{ get: (_, d) => d, set: () => {{}} }},
+                cues: {{
+                  available: () => engineAvailable, rolling: true, rows: 4, sr: 48000, sample: 0,
+                  tracks,
+                  slot: (tid, n) => (tracks[tid] && tracks[tid].slots[n]) || null,
+                  overridden: new Set(['23271', '130', '312']),
+                  kick: () => {{}},
+                }},
+                mcp: {{
+                  connected: true,
+                  has: (t) => ['cue_set_props', 'cue_launch', 'cue_stop'].includes(t),
+                  call: async (name, args) => {{
+                    if (name === 'cue_set_props') propCalls.push(JSON.parse(JSON.stringify(args)));
+                    return {{ ok: true }};
+                  }},
+                  callBatch: async (calls) => {{
+                    calls.forEach((c) => {{ if (c.name === 'cue_set_props') propCalls.push(JSON.parse(JSON.stringify(c.args))); }});
+                    return {{ ok: true }};
+                  }},
+                }},
+                backToArrangement: async () => ({{ ok: true }}),
+                launchScene: (idx) => {{ launchedScenes.push(idx); }},
+                stopAllClips: () => {{}},
+                on: (ev, fn) => {{ (listeners[ev] = listeners[ev] || []).push(fn); }},
+                emit: (ev, p) => {{ (listeners[ev] || []).forEach((fn) => fn(p)); }},
+                onFrame: () => {{}}, toast: () => {{}}, info: () => {{}},
+              }},
+              localStorage: {{ getItem: () => null, setItem: () => {{}} }},
+            }};
+            global.window = window; global.localStorage = window.localStorage;
+            global.document = {{
+              getElementById: () => null, querySelector: () => null, querySelectorAll: () => [],
+              addEventListener: () => {{}},
+            }};
+            {REQUIRE_LAUNCH_ALL}
+            (async () => {{
+              const L = window.HX.launch;
+              L.setSceneFollowConfig(0, {{ enabled: true, bars: 1, actionA: 'next', chanceA: 100 }});
+
+              /* 1) Engine mode: Scene 0 playing on 23271 & 130; per-track BTA on 23271 keeps Scene Follow alive */
+              L.onSceneLaunched(0, {{ beat: 0 }});
+              propCalls.length = 0;
+              tracks['23271'].playingSlot = -1;
+              tracks['23271'].slots[0].state = 'stopped';
+              window.HX.cues.overridden.delete('23271');
+              window.HX.emit('back-to-arrangement', {{ rolling: true, demo: false, trackId: '23271' }});
+              await new Promise((r) => setTimeout(r, 10));
+              const activeAfterFirstTrackBta = L.getActiveSceneFollow();
+              const restored23271 = propCalls.some((c) => c.track_id === '23271' && c.slot === 0 && c.follow_action === 'again');
+              const restored130Early = propCalls.some((c) => c.track_id === '130' && c.slot === 0 && c.follow_action === 'next');
+              /* Scene Follow still fires onto Scene 1 while track 130 plays Scene 0 */
+              L.tickSceneFollow(4.1);
+              const firedAfterSingleBta = launchedScenes.slice();
+
+              /* 2) Engine mode: only track 130 playing Scene 0 (track 312 plays Scene 2, a DIFFERENT scene);
+                    per-track BTA on 130 leaves NO track playing Scene 0 -> cancels Scene Follow */
+              tracks['130'].playingSlot = 0;
+              tracks['130'].slots[0].state = 'running';
+              tracks['130'].slots[0].followAction = 'next';
+              L.onSceneLaunched(0, {{ beat: 4 }});
+              propCalls.length = 0;
+              tracks['130'].playingSlot = -1;
+              tracks['130'].slots[0].state = 'stopped';
+              window.HX.cues.overridden.delete('130');
+              window.HX.emit('back-to-arrangement', {{ rolling: true, demo: false, trackId: '130' }});
+              await new Promise((r) => setTimeout(r, 10));
+              const activeAfterLastSceneTrackBta = L.getActiveSceneFollow();
+              const restored130OnCancel = propCalls.some((c) => c.track_id === '130' && c.slot === 0 && c.follow_action === 'next');
+
+              /* 3) Global BTA (no trackId) always cancels Scene Follow even while tracks are playing */
+              tracks['130'].playingSlot = 0;
+              tracks['130'].slots[0].state = 'running';
+              L.onSceneLaunched(0, {{ beat: 8 }});
+              window.HX.emit('back-to-arrangement', {{ rolling: true, demo: false }});
+              const activeAfterGlobalBta = L.getActiveSceneFollow();
+
+              /* 4) Demo mode: 2 tracks launched on Scene 0; BTA emits BEFORE S.launched[tid] is deleted (matching cues.js:1650) */
+              engineAvailable = false;
+              S.launched = {{ '23271': {{ scene: 0, startBeat: 0, len: 4 }}, '130': {{ scene: 0, startBeat: 0, len: 4 }} }};
+              L.onSceneLaunched(0, {{ beat: 0 }});
+              window.HX.emit('back-to-arrangement', {{ rolling: true, demo: true, trackId: '23271' }});
+              delete S.launched['23271'];
+              const demoActiveAfterFirstBta = L.getActiveSceneFollow();
+              window.HX.emit('back-to-arrangement', {{ rolling: true, demo: true, trackId: '130' }});
+              delete S.launched['130'];
+              const demoActiveAfterLastBta = L.getActiveSceneFollow();
+
+              console.log(JSON.stringify({{
+                activeAfterFirstTrackBta: activeAfterFirstTrackBta ? activeAfterFirstTrackBta.sceneIdx : null,
+                restored23271,
+                restored130Early,
+                firedAfterSingleBta,
+                activeAfterLastSceneTrackBta,
+                restored130OnCancel,
+                activeAfterGlobalBta,
+                demoActiveAfterFirstBta: demoActiveAfterFirstBta ? demoActiveAfterFirstBta.sceneIdx : null,
+                demoActiveAfterLastBta,
+              }}));
+            }})();
+            """
+        )
+        self.assertEqual(out["activeAfterFirstTrackBta"], 0, "Per-track BTA must keep Scene Follow active while track 130 still plays Scene 0")
+        self.assertTrue(out["restored23271"], "Per-track BTA must restore suppressed clip follow action for returned track")
+        self.assertFalse(out["restored130Early"], "Per-track BTA must NOT restore suppressed clip follow action for still-playing track")
+        self.assertEqual(out["firedAfterSingleBta"], [1], "Scene Follow chain must still fire to Scene 1")
+        self.assertIsNone(out["activeAfterLastSceneTrackBta"], "Cancelling the last track playing Scene 0 must cancel Scene Follow even if another track plays Scene 2")
+        self.assertTrue(out["restored130OnCancel"])
+        self.assertIsNone(out["activeAfterGlobalBta"])
+        self.assertEqual(out["demoActiveAfterFirstBta"], 0)
+        self.assertIsNone(out["demoActiveAfterLastBta"])
+
 
 if __name__ == "__main__":
     unittest.main()
