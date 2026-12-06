@@ -6056,6 +6056,208 @@ class TestRound10Fixes(unittest.TestCase):
         self.assertEqual(out["afterMidFlightRedo"]["historyLabels"], ["Insert Scene 5", "Copy Guitar A to slot 6"])
         self.assertEqual(out["afterMidFlightRedo"]["futureLabels"], [])
 
+    def test_r9_5_abandoned_resync_preserves_newer_scene_rename_beats_and_launch_maps(self):
+        out = _run_node(
+            f"""
+            const listeners = {{}};
+            const toasts = [];
+            const mkEl = (tag, cls) => {{
+              const set = new Set((cls || '').split(/\\s+/).filter(Boolean));
+              const ds = {{}}, kids = [];
+              const el = {{
+                tagName: String(tag || 'div').toUpperCase(), dataset: ds, children: kids, kids,
+                style: {{ setProperty: () => {{}}, removeProperty: () => {{}} }}, tabIndex: -1,
+                classList: {{
+                  add: (...cs) => cs.forEach((c) => set.add(c)),
+                  remove: (...cs) => cs.forEach((c) => set.delete(c)),
+                  toggle: (c, f) => (f === undefined ? (set.has(c) ? (set.delete(c), false) : (set.add(c), true)) : (f ? (set.add(c), true) : (set.delete(c), false))),
+                  contains: (c) => set.has(c),
+                }},
+                setAttribute: (k, v) => {{ if (k.startsWith('data-')) ds[k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase())] = String(v); }},
+                getAttribute: () => null,
+                append: (...ns) => ns.forEach((n) => {{ if (n && typeof n === 'object') {{ n.parentNode = el; kids.push(n); }} }}),
+                appendChild: (n) => {{ if (n && typeof n === 'object') {{ n.parentNode = el; kids.push(n); }} return n; }},
+                replaceChildren: (...ns) => {{ kids.length = 0; el.append(...ns); }},
+                addEventListener: () => {{}}, removeEventListener: () => {{}},
+                querySelector: () => null, querySelectorAll: () => [],
+                closest: () => null, contains: () => false, focus: () => {{}},
+              }};
+              return el;
+            }};
+            const viewEl = mkEl('div', ''), gridEl = mkEl('div', 'sg'), stripEl = mkEl('div', ''), qbarWrap = mkEl('div', '');
+            viewEl.append(gridEl, stripEl, qbarWrap);
+            const h = (tagSpec, attrs, ...children) => {{
+              const parts = String(tagSpec || 'div').split('.');
+              const el = mkEl(parts[0] || 'div', parts.slice(1).join(' '));
+              const flat = (arr) => arr.forEach((c) => (Array.isArray(c) ? flat(c) : (c && typeof c === 'object' && el.appendChild(c))));
+              flat(children);
+              return el;
+            }};
+            const engineSlots = {{
+              0: {{ slot: 0, empty: false, name: 'Kick', regionId: 'r0', beats: 4, quantize: 'eighth', launchStyle: 'retrigger', state: 'stopped' }},
+              1: {{ slot: 1, empty: false, name: 'Snare', regionId: 'r1', beats: 4, quantize: 'bar', launchStyle: 'retrigger', state: 'stopped' }},
+            }};
+            const uiSlots = JSON.parse(JSON.stringify(engineSlots));
+            let slowSlot6Ms = 0;
+            let hangDupMs = 0;
+            const window = {{
+              addEventListener: () => {{}}, removeEventListener: () => {{}},
+              HX: {{
+                h, T: {{ playing: false }}, pos: () => 0,
+                $: (sel) => (sel === '#viewSession' ? viewEl : sel === '#sesGrid' ? gridEl : sel === '#sesStrip' ? stripEl : sel === '#sesBar' ? qbarWrap : null),
+                prefs: {{ get: (_, d) => d, set: () => {{}} }},
+                cues: {{
+                  available: () => true, rolling: false, rows: 8, sr: 48000, sample: 0,
+                  columns: () => window.HX.S.session.tracks,
+                  tracks: {{ '130': {{ trackId: '130', name: 'Drums', dataType: 'audio', playingSlot: -1, slots: uiSlots }} }},
+                  slot: (tid, n) => (tid === '130' ? uiSlots[n] || null : null),
+                  apply: (r) => {{
+                    const tr = r && r.tracks && r.tracks[0];
+                    if (!tr) return;
+                    for (const k of Object.keys(uiSlots)) delete uiSlots[k];
+                    (tr.slots || []).forEach((s) => {{ if (!s.empty) uiSlots[s.slot] = Object.assign({{}}, s); }});
+                  }},
+                  kick: () => {{}},
+                }},
+                cueSetClip: async (tid, n, src) => {{
+                  if (n === 6 && slowSlot6Ms > 0) {{
+                    await new Promise((r) => setTimeout(r, slowSlot6Ms));
+                    engineSlots[6] = {{ slot: 6, empty: false, name: 'Late Kick', regionId: 'r6', beats: 4, quantize: 'bar', launchStyle: 'retrigger', state: 'stopped' }};
+                    return {{ ok: true }};
+                  }}
+                  if (hangDupMs > 0) {{
+                    await new Promise((r) => setTimeout(r, hangDupMs));
+                    return {{ ok: true }};
+                  }}
+                  if (src && src.clear) {{ delete engineSlots[n]; return {{ ok: true }}; }}
+                  engineSlots[n] = {{ slot: n, empty: false, name: (src.props && src.props.name) || 'Clip', regionId: src.regionId || ('r' + n), beats: 4, quantize: 'bar', launchStyle: 'retrigger', state: 'stopped' }};
+                  return {{ ok: true }};
+                }},
+                mcp: {{
+                  connected: true,
+                  has: (t) => ['cue_list', 'cue_set_props', 'cue_launch', 'cue_stop'].includes(t),
+                  call: async (name) => {{
+                    if (name === 'cue_list') {{
+                      return {{
+                        rolling: false, sample: 0, sampleRate: 48000, scenes: 8,
+                        tracks: [{{ trackId: '130', name: 'Drums', dataType: 'audio', playingSlot: -1, slots: Object.values(engineSlots).map((s) => Object.assign({{}}, s)) }}],
+                      }};
+                    }}
+                    return {{ ok: true }};
+                  }},
+                }},
+                backToArrangement: async () => ({{ ok: true }}),
+                select: () => {{}}, launch: () => {{}}, launchScene: () => {{}}, stopTrackClip: () => {{}},
+                on: (ev, fn) => {{ (listeners[ev] = listeners[ev] || []).push(fn); }},
+                emit: (ev, p) => {{ (listeners[ev] || []).forEach((fn) => fn(p)); }},
+                onFrame: () => {{}}, bindDrag: () => {{}}, dragY: () => {{}}, meterDb: () => -60,
+                isTrackSelected: () => false,
+                fmtDb: () => '0.0', fmtPan: () => 'C', dbToY: () => 0.5, yToDb: () => 0, markHeld: () => {{}},
+                toast: (msg) => {{ toasts.push(String(msg)); }}, info: () => {{}}, log: () => {{}},
+              }},
+              localStorage: {{ getItem: () => null, setItem: () => {{}} }},
+            }};
+            global.window = window; global.localStorage = window.localStorage;
+            global.document = {{
+              head: {{ appendChild: () => {{}} }},
+              body: mkEl('body', ''), documentElement: mkEl('html', ''),
+              getElementById: (id) => (id === 'viewSession' ? viewEl : id === 'sesGrid' ? gridEl : null),
+              querySelector: () => null, querySelectorAll: () => [],
+              createElement: (tag) => mkEl(tag, ''), addEventListener: () => {{}},
+            }};
+            require({json.dumps(str(JS / "store.js"))});
+            window.HX.S.session = {{
+              id: 'r9-5-s', name: 'r9-5-s', tempo: 120, meter: [4, 4], sampleRate: 48000,
+              master: {{ id: 'master', name: 'Master', color: '#e0895d', vol: 0, pan: 0 }},
+              tracks: [{{ id: '130', name: 'Drums', kind: 'audio', color: '#e0895d', vol: 0, pan: 0, clips: [] }}],
+              returns: [],
+            }};
+            window.HX.S.ui.view = 'session';
+            {REQUIRE_LAUNCH_ALL}
+            require({json.dumps(str(JS / "clips.js"))});
+            window.HX.mountSession();
+            (async () => {{
+              const L = window.HX.launch;
+              const S = window.HX.S;
+              window.HX._cueEditTimeoutMs = 50;
+              window.HX._abandonResyncMaxMs = 90;
+
+              /* Part A: Edit 1 times out, user renames scene, changes beats & launch map, then fallback + late resync fire */
+              window.HX.renameScene(0, 'Intro');
+              window.HX.renameScene(1, 'Verse');
+              S.sceneBeats = {{ 0: 4, 1: 8 }};
+              L.setSlotQuantize('130', 0, 'eighth');
+
+              slowSlot6Ms = 260;
+              let edit1TimedOut = false;
+              const ok1 = await window.HX.moveOrCopySlot('130', 0, '130', 6, true).catch(() => false);
+              if (ok1 === false) edit1TimedOut = true;
+
+              /* User makes valid metadata edits after timeout */
+              window.HX.renameScene(0, 'Drop 128 BPM');
+              S.sceneBeats = {{ 0: 16, 1: 8 }};
+              L.setSlotQuantize('130', 0, 'sixteenth');
+
+              /* Wait past 90 ms fallback timer */
+              await new Promise((r) => setTimeout(r, 130));
+              const afterFallback = {{
+                scene0Name: window.HX.autoSwitch.sceneName(0),
+                sceneBeats: Object.assign({{}}, S.sceneBeats),
+                slot0Quant: L.getSlotQuantize('130', 0),
+                uiRows: Object.keys(uiSlots).map(Number).sort((a, b) => a - b),
+              }};
+
+              /* Update beats again before late RPC arrives at ~260 ms */
+              S.sceneBeats = {{ 0: 32, 1: 8 }};
+              await new Promise((r) => setTimeout(r, 180));
+              const afterLateReply = {{
+                scene0Name: window.HX.autoSwitch.sceneName(0),
+                sceneBeats: Object.assign({{}}, S.sceneBeats),
+                slot0Quant: L.getSlotQuantize('130', 0),
+                uiRows: Object.keys(uiSlots).map(Number).sort((a, b) => a - b),
+                engRows: Object.keys(engineSlots).map(Number).sort((a, b) => a - b),
+              }};
+
+              /* Part B: Abandoned duplicateScene that mutated sceneNames & sceneBeats rolls them back on immediate timeout when untouched */
+              slowSlot6Ms = 0;
+              delete engineSlots[6];
+              delete uiSlots[6];
+              window.HX.renameScene(0, 'Intro B');
+              window.HX.renameScene(1, 'Verse B');
+              S.sceneBeats = {{ 0: 4, 1: 8 }};
+              hangDupMs = 200;
+              await window.HX.duplicateScene(0).catch(() => false);
+              const afterAbandonedDup = {{
+                scene0Name: window.HX.autoSwitch.sceneName(0),
+                scene1Name: window.HX.autoSwitch.sceneName(1),
+                scene2Name: window.HX.autoSwitch.sceneName(2),
+                sceneBeats: Object.assign({{}}, S.sceneBeats),
+              }};
+              await new Promise((r) => setTimeout(r, 240));
+
+              console.log(JSON.stringify({{
+                edit1TimedOut,
+                afterFallback,
+                afterLateReply,
+                afterAbandonedDup,
+              }}));
+            }})();
+            """
+        )
+        self.assertTrue(out["edit1TimedOut"])
+        self.assertEqual(out["afterFallback"]["scene0Name"], "Drop 128 BPM")
+        self.assertEqual(out["afterFallback"]["sceneBeats"], {"0": 16, "1": 8})
+        self.assertEqual(out["afterFallback"]["slot0Quant"], "sixteenth")
+        self.assertEqual(out["afterLateReply"]["scene0Name"], "Drop 128 BPM")
+        self.assertEqual(out["afterLateReply"]["sceneBeats"], {"0": 32, "1": 8})
+        self.assertEqual(out["afterLateReply"]["slot0Quant"], "sixteenth")
+        self.assertEqual(out["afterLateReply"]["engRows"], [0, 1, 6])
+        self.assertEqual(out["afterLateReply"]["uiRows"], [0, 1, 6])
+        self.assertEqual(out["afterAbandonedDup"]["scene0Name"], "Intro B")
+        self.assertEqual(out["afterAbandonedDup"]["scene1Name"], "Verse B")
+        self.assertEqual(out["afterAbandonedDup"]["scene2Name"], "Scene 3")
+        self.assertEqual(out["afterAbandonedDup"]["sceneBeats"], {"0": 4, "1": 8})
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -41,7 +41,8 @@
   let gridEditGen = 0;
   let gridEditInFlight = 0;
   let nextCueEditId = 0;
-  HX.bumpGridEditGen = () => ++gridEditGen;
+  const metaFieldGen = { sceneNames: 0, sceneBeats: 0, launchMaps: 0 };
+  HX.bumpGridEditGen = () => { metaFieldGen.launchMaps++; return ++gridEditGen; };
   HX.getGridEditGen = () => gridEditGen;
   HX.gridEditActive = () => ({ gen: gridEditGen, inFlight: gridEditInFlight });
   HX.gridEditIdle = async () => {
@@ -77,7 +78,7 @@
     }
     return out;
   }
-  function applyAuthoritativeEngineResync(res, prevSlotsByKey, preEditMeta) {
+  function applyAuthoritativeEngineResync(res, prevSlotsByKey, preEditMeta, resyncMetaGen) {
     if (!res || typeof res !== 'object') return;
     if (HX.cues && typeof HX.cues.apply === 'function') {
       HX.cues.apply(res);
@@ -111,14 +112,16 @@
         }
       }
     }
-    if (res.sceneNames && typeof res.sceneNames === 'object') {
+    const refNamesGen = preEditMeta && preEditMeta.gen ? preEditMeta.gen.sceneNames : (resyncMetaGen ? resyncMetaGen.sceneNames : null);
+    const namesUnchanged = refNamesGen == null || metaFieldGen.sceneNames === refNamesGen;
+    if (res.sceneNames && typeof res.sceneNames === 'object' && namesUnchanged) {
       Object.keys(sceneNames).forEach((k) => { delete sceneNames[k]; });
       Object.keys(res.sceneNames).forEach((k) => { if (res.sceneNames[k]) sceneNames[k] = String(res.sceneNames[k]); });
-    } else if (preEditMeta && preEditMeta.sceneNames) {
+    } else if (preEditMeta && preEditMeta.touched && preEditMeta.touched.sceneNames && namesUnchanged && JSON.stringify(sceneNames) === preEditMeta.afterEdit.sceneNames) {
       Object.keys(sceneNames).forEach((k) => { delete sceneNames[k]; });
-      Object.keys(preEditMeta.sceneNames).forEach((k) => { sceneNames[k] = preEditMeta.sceneNames[k]; });
+      Object.keys(preEditMeta.sceneNames || {}).forEach((k) => { sceneNames[k] = preEditMeta.sceneNames[k]; });
     }
-    if (preEditMeta && preEditMeta.sceneBeats !== undefined) {
+    if (preEditMeta && preEditMeta.touched && preEditMeta.touched.sceneBeats && metaFieldGen.sceneBeats === preEditMeta.gen.sceneBeats && JSON.stringify(S.sceneBeats || null) === preEditMeta.afterEdit.sceneBeats) {
       if (preEditMeta.sceneBeats) S.sceneBeats = Object.assign({}, preEditMeta.sceneBeats);
       else delete S.sceneBeats;
     }
@@ -135,6 +138,9 @@
     }
     try { syncCueSourcesFromEngine(); } catch (_) {}
     if (HX.launch && typeof HX.launch._captureLaunchMaps === 'function' && typeof HX.launch._restoreLaunchMaps === 'function') {
+      if (preEditMeta && preEditMeta.touched && preEditMeta.touched.launchMaps && preEditMeta.launchMaps && metaFieldGen.launchMaps === preEditMeta.gen.launchMaps) {
+        HX.launch._restoreLaunchMaps(preEditMeta.launchMaps);
+      }
       const maps = HX.launch._captureLaunchMaps();
       const qMap = maps.quant || (maps.quant = {});
       const mObj = maps.mode || (maps.mode = { modes: {}, legato: {} });
@@ -185,7 +191,7 @@
     const p = HX.mcp.call('cue_list', {}, { quiet: true }).then((res) => {
       if (res && gridEditInFlight === 0 && (o.authoritative || syncGen === gridEditGen)) {
         if (o.authoritative) {
-          applyAuthoritativeEngineResync(res, o.prevSlotsByKey, o.preEditMeta);
+          applyAuthoritativeEngineResync(res, o.prevSlotsByKey, syncGen === gridEditGen ? o.preEditMeta : null, o.resyncMetaGen || null);
         } else {
           if (HX.cues && typeof HX.cues.apply === 'function') HX.cues.apply(res);
           if (typeof render === 'function' && root) render();
@@ -202,14 +208,14 @@
     const capP = new Promise((r) => { capTimer = setTimeout(() => r(null), waitCap); });
     return Promise.race([p, capP]).finally(() => { if (capTimer) { clearTimeout(capTimer); capTimer = null; } });
   }
-  function scheduleAbandonResync(workP, preEditMeta) {
+  function scheduleAbandonResync(workP, resyncMetaGen) {
     const maxMs = (typeof HX._abandonResyncMaxMs === 'number' && HX._abandonResyncMaxMs > 0)
       ? HX._abandonResyncMaxMs : ABANDON_RESYNC_MAX_MS;
     let fallbackTimer = null;
     const triggerResync = () => {
       const runNow = () => {
         if (gridEditInFlight > 0) return cueEditQueue.then(runNow, runNow);
-        return resyncGridFromCueList(2000, { authoritative: true, prevSlotsByKey: captureCurrentSlotsByKey(), preEditMeta });
+        return resyncGridFromCueList(2000, { authoritative: true, prevSlotsByKey: captureCurrentSlotsByKey(), preEditMeta: null, resyncMetaGen: resyncMetaGen || null });
       };
       return runNow();
     };
@@ -372,11 +378,30 @@
       const timeoutMs = (typeof HX._cueEditTimeoutMs === 'number' && HX._cueEditTimeoutMs > 0)
         ? HX._cueEditTimeoutMs : CUE_EDIT_TIMEOUT_MS;
       const executeBody = async (freshEngineSlots) => {
-        const tok = { id: ++nextCueEditId, timedOut: false, abandoned: false, freshEngineSlots: freshEngineSlots || null, touch: null };
         const preEditMeta = {
           sceneNames: Object.assign({}, sceneNames),
           sceneBeats: S.sceneBeats ? Object.assign({}, S.sceneBeats) : null,
+          launchMaps: (HX.launch && typeof HX.launch._captureLaunchMaps === 'function') ? HX.launch._captureLaunchMaps() : null,
           slotsByKey: captureCurrentSlotsByKey(),
+          gen: {
+            sceneNames: metaFieldGen.sceneNames,
+            sceneBeats: metaFieldGen.sceneBeats,
+            launchMaps: metaFieldGen.launchMaps,
+          },
+          touched: { sceneNames: false, sceneBeats: false, launchMaps: false },
+          afterEdit: { sceneNames: null, sceneBeats: null },
+        };
+        const tok = {
+          id: ++nextCueEditId, timedOut: false, abandoned: false,
+          freshEngineSlots: freshEngineSlots || null, touch: null,
+          markMetaTouch: (field) => {
+            if (!preEditMeta.touched || !(field in preEditMeta.touched)) return;
+            metaFieldGen[field]++;
+            preEditMeta.touched[field] = true;
+            preEditMeta.gen[field] = metaFieldGen[field];
+            if (field === 'sceneNames') preEditMeta.afterEdit.sceneNames = JSON.stringify(sceneNames);
+            else if (field === 'sceneBeats') preEditMeta.afterEdit.sceneBeats = JSON.stringify(S.sceneBeats || null);
+          },
         };
         gridEditInFlight++;
         gridEditGen++;
@@ -407,7 +432,7 @@
             if (HX.launch && typeof HX.launch._setSceneOpBusy === 'function') HX.launch._setSceneOpBusy(false);
             if (HX.toast) HX.toast("Couldn't finish that edit — the engine didn't answer", 4000);
             await resyncGridFromCueList(Math.min(timeoutMs, 2000), { authoritative: true, prevSlotsByKey: preEditMeta.slotsByKey, preEditMeta });
-            if (workP) scheduleAbandonResync(workP, preEditMeta);
+            if (workP) scheduleAbandonResync(workP, { sceneNames: metaFieldGen.sceneNames });
             reject(makeEditTimedOutError());
           };
           resetTimer();
@@ -834,6 +859,7 @@
     if (live()) {
       if (!trimmed || isAutoSceneName(trimmed)) delete sceneNames[idx];
       else sceneNames[idx] = trimmed;
+      metaFieldGen.sceneNames++;
       saveGridState();
       if (HX.mcp && HX.mcp.has && HX.mcp.has('scene/rename')) {
         try { HX.mcp.call('scene/rename', { index: Number(idx), name: trimmed || ('Scene ' + (idx + 1)) }).catch(() => {}); } catch (_) {}
@@ -842,6 +868,7 @@
       S.scenes[idx].name = trimmed || ('Scene ' + (idx + 1));
       if (!trimmed || isAutoSceneName(trimmed)) delete sceneNames[idx];
       else sceneNames[idx] = trimmed;
+      metaFieldGen.sceneNames++;
       saveGridState();
     } else {
       return false;
@@ -1126,6 +1153,7 @@
     HX.cueSources = Object.assign({}, snap.cueSources || {});
     if (snap.launchMaps && HX.launch && typeof HX.launch._restoreLaunchMaps === 'function') {
       HX.launch._restoreLaunchMaps(snap.launchMaps, rowMapFn);
+      if (tok && tok.markMetaTouch) tok.markMetaTouch('launchMaps');
     } else if (S.session) {
       if (snap.sceneFollowActions) S.session.sceneFollowActions = JSON.parse(JSON.stringify(snap.sceneFollowActions));
       else delete S.session.sceneFollowActions;
@@ -1163,8 +1191,10 @@
     }
     Object.keys(sceneNames).forEach((k) => { delete sceneNames[k]; });
     Object.keys(snap.sceneNames || {}).forEach((k) => { sceneNames[k] = snap.sceneNames[k]; });
+    if (tok && tok.markMetaTouch) tok.markMetaTouch('sceneNames');
     if (snap.sceneBeats) S.sceneBeats = Object.assign({}, snap.sceneBeats);
     else delete S.sceneBeats;
+    if (tok && tok.markMetaTouch) tok.markMetaTouch('sceneBeats');
     minEngineRows = snap.minEngineRows || 0;
     if (C()) C().rows = snap.rows || 8;
     await persistSceneNamesRange(0, Math.min(15, Math.max(engineRowsCount() - 1, Object.keys(sceneNames).reduce((a, b) => Math.max(a, +b), 0))), tok);
@@ -1200,8 +1230,10 @@
     (snap.noStop || []).forEach((k) => noStopSlots.add(k));
     Object.keys(sceneNames).forEach((k) => { delete sceneNames[k]; });
     Object.keys(snap.sceneNames || {}).forEach((k) => { sceneNames[k] = snap.sceneNames[k]; });
+    metaFieldGen.sceneNames++;
     if (snap.launchMaps && HX.launch && typeof HX.launch._restoreLaunchMaps === 'function') {
       HX.launch._restoreLaunchMaps(snap.launchMaps, rowMapFn);
+      metaFieldGen.launchMaps++;
     } else if (S.session) {
       if (snap.sceneFollowActions) S.session.sceneFollowActions = JSON.parse(JSON.stringify(snap.sceneFollowActions));
       else delete S.session.sceneFollowActions;
@@ -1346,7 +1378,7 @@
           try { await HX.mcp.call('cue_launch', { track_id: dstTid, slot: dstRow }); } catch (_) {}
           touchEdit(tok);
         }
-        if (HX.launch && typeof HX.launch._onSlotsMoved === 'function') { touchEdit(tok); await HX.launch._onSlotsMoved([{ srcTid, srcRow, dstTid, dstRow }], !!copy, moveSnap); }
+        if (HX.launch && typeof HX.launch._onSlotsMoved === 'function') { touchEdit(tok); await HX.launch._onSlotsMoved([{ srcTid, srcRow, dstTid, dstRow }], !!copy, moveSnap); if (tok && tok.markMetaTouch) tok.markMetaTouch('launchMaps'); }
         touchEdit(tok);
         localSetEngineSlot(dstTid, dstRow, srcClone);
         if (!copy) localSetEngineSlot(srcTid, srcRow, null);
@@ -1357,7 +1389,7 @@
         const label = (copy ? 'Copy ' : 'Move ') + (srcClone.name || 'clip') + ' to slot ' + (dstRow + 1);
         pushGridUndo(label, async (utok) => {
           assertEditAlive(utok);
-          if (HX.launch && typeof HX.launch._restoreLaunchMaps === 'function') HX.launch._restoreLaunchMaps(beforeLaunchMaps);
+          if (HX.launch && typeof HX.launch._restoreLaunchMaps === 'function') { HX.launch._restoreLaunchMaps(beforeLaunchMaps); if (utok && utok.markMetaTouch) utok.markMetaTouch('launchMaps'); }
           if (!copy) {
             if (prevDeactSrc) deactivatedSlots.add(srcKey); else deactivatedSlots.delete(srcKey);
             if (prevSrcMeta) { HX.cueSources = HX.cueSources || {}; HX.cueSources[srcKey] = Object.assign({}, prevSrcMeta); }
@@ -1387,7 +1419,7 @@
           render();
         }, async (utok) => {
           touchEdit(utok);
-          if (HX.launch && typeof HX.launch._restoreLaunchMaps === 'function') HX.launch._restoreLaunchMaps(afterLaunchMaps);
+          if (HX.launch && typeof HX.launch._restoreLaunchMaps === 'function') { HX.launch._restoreLaunchMaps(afterLaunchMaps); if (utok && utok.markMetaTouch) utok.markMetaTouch('launchMaps'); }
           noStopSlots.delete(dstKey);
           if (prevDeactSrc) deactivatedSlots.add(dstKey); else deactivatedSlots.delete(dstKey);
           if (prevSrcMeta) { HX.cueSources = HX.cueSources || {}; HX.cueSources[dstKey] = Object.assign({}, prevSrcMeta); }
@@ -1599,7 +1631,7 @@
           minEngineRows = Math.min(16, Math.max(minEngineRows, maxDstRow + 1));
           C().rows = Math.min(16, Math.max(C().rows || 8, maxDstRow + 1));
         }
-        if (HX.launch && typeof HX.launch._onSlotsMoved === 'function') { touchEdit(tok); await HX.launch._onSlotsMoved(plan, !!copy, moveSnap); }
+        if (HX.launch && typeof HX.launch._onSlotsMoved === 'function') { touchEdit(tok); await HX.launch._onSlotsMoved(plan, !!copy, moveSnap); if (tok && tok.markMetaTouch) tok.markMetaTouch('launchMaps'); }
         touchEdit(tok);
         /* Re-assert deterministic local post-move state synchronously before capturing afterSnap so a
            racing 150ms cue_list poll cannot re-populate cleared source slots and duplicate them on Redo (R5-3) */
@@ -1685,6 +1717,7 @@
     }
     delete sceneNames[fromRow];
     if (S.sceneBeats) delete S.sceneBeats[fromRow];
+    if (tok && tok.markMetaTouch) { tok.markMetaTouch('sceneNames'); if (S.sceneBeats) tok.markMetaTouch('sceneBeats'); }
     remapSetRowKeys(deactivatedSlots, mapRow);
     remapSetRowKeys(noStopSlots, mapRow);
     remapSourcesRowKeys(mapRow);
@@ -1743,7 +1776,7 @@
           await remapAllJumpTargets(mapIns, null, tok);
         }
         assertEditAlive(tok);
-        if (HX.launch && typeof HX.launch._remapSceneRows === 'function') HX.launch._remapSceneRows(mapIns);
+        if (HX.launch && typeof HX.launch._remapSceneRows === 'function') { HX.launch._remapSceneRows(mapIns); if (tok && tok.markMetaTouch) tok.markMetaTouch('launchMaps'); }
         applyExpectedLocalSlots(shiftedExpected);
         const afterSnap = captureEngineGridSnapshot();
         const mapInsUndo = (r) => (r === ins ? -1 : r > ins ? r - 1 : r);
@@ -1847,9 +1880,10 @@
         await runSlotBatch(jobs, tok);
         assertEditAlive(tok);
         sceneNames[ins] = 'Captured ' + (ins + 1);
+        if (tok && tok.markMetaTouch) tok.markMetaTouch('sceneNames');
         await persistSceneNamesRange(ins, ins, tok);
         assertEditAlive(tok);
-        if (HX.launch && typeof HX.launch._remapSceneRows === 'function') HX.launch._remapSceneRows(mapRow);
+        if (HX.launch && typeof HX.launch._remapSceneRows === 'function') { HX.launch._remapSceneRows(mapRow); if (tok && tok.markMetaTouch) tok.markMetaTouch('launchMaps'); }
         applyExpectedLocalSlots(shiftedExpected);
         applyExpectedLocalSlots(capturedExpected);
         saveGridState();
@@ -1951,9 +1985,10 @@
         assertEditAlive(tok);
         const srcName = sceneNames[idx] || ('Scene ' + (idx + 1));
         sceneNames[dst] = srcName + ' (Copy)';
+        if (tok && tok.markMetaTouch) tok.markMetaTouch('sceneNames');
         await persistSceneNamesRange(dst, dst, tok);
         assertEditAlive(tok);
-        if (HX.launch && typeof HX.launch._remapSceneRows === 'function') HX.launch._remapSceneRows(mapRow, { from: idx, to: dst });
+        if (HX.launch && typeof HX.launch._remapSceneRows === 'function') { HX.launch._remapSceneRows(mapRow, { from: idx, to: dst }); if (tok && tok.markMetaTouch) tok.markMetaTouch('launchMaps'); }
         applyExpectedLocalSlots(shiftedExpected);
         applyExpectedLocalSlots(dupExpected);
         saveGridState();
@@ -2057,6 +2092,7 @@
         }
         delete sceneNames[hi];
         if (S.sceneBeats) delete S.sceneBeats[hi];
+        if (tok && tok.markMetaTouch) { tok.markMetaTouch('sceneNames'); if (S.sceneBeats) tok.markMetaTouch('sceneBeats'); }
         remapSetRowKeys(deactivatedSlots, mapRow);
         remapSetRowKeys(noStopSlots, mapRow);
         remapSourcesRowKeys(mapRow);
@@ -2067,7 +2103,7 @@
         assertEditAlive(tok);
         await persistSceneNamesRange(idx, hi, tok);
         assertEditAlive(tok);
-        if (HX.launch && typeof HX.launch._remapSceneRows === 'function') HX.launch._remapSceneRows(mapRow);
+        if (HX.launch && typeof HX.launch._remapSceneRows === 'function') { HX.launch._remapSceneRows(mapRow); if (tok && tok.markMetaTouch) tok.markMetaTouch('launchMaps'); }
         applyExpectedLocalSlots(expectedLocal);
         if (minEngineRows > 8) minEngineRows = Math.max(8, curRows - 1);
         saveGridState();
@@ -2177,6 +2213,7 @@
             }
           }
         }
+        if (tok && tok.markMetaTouch) { tok.markMetaTouch('sceneNames'); if (S.sceneBeats) tok.markMetaTouch('sceneBeats'); }
         remapSetRowKeys(deactivatedSlots, mapRow);
         remapSetRowKeys(noStopSlots, mapRow);
         remapSourcesRowKeys(mapRow);
@@ -2187,7 +2224,7 @@
         assertEditAlive(tok);
         await persistSceneNamesRange(lo, hi, tok);
         assertEditAlive(tok);
-        if (HX.launch && typeof HX.launch._remapSceneRows === 'function') HX.launch._remapSceneRows(mapRow);
+        if (HX.launch && typeof HX.launch._remapSceneRows === 'function') { HX.launch._remapSceneRows(mapRow); if (tok && tok.markMetaTouch) tok.markMetaTouch('launchMaps'); }
         applyExpectedLocalSlots(expectedLocal);
         saveGridState();
         const afterSnap = captureEngineGridSnapshot();
@@ -5237,6 +5274,10 @@
   }
 
   HX.on('launch', () => grid && syncLaunch());
+  HX.on('slot-quant', () => { metaFieldGen.launchMaps++; });
+  HX.on('slot-legato', () => { metaFieldGen.launchMaps++; });
+  HX.on('clip-launch', () => { metaFieldGen.launchMaps++; });
+  HX.on('scene-follow', (ev) => { if (ev && (ev.restored || ev.remapped)) return; metaFieldGen.launchMaps++; });
   HX.on('select', () => { if (!grid) return; syncLaunch(); if (engine) { renderStrip(); renderProps(); } });
   HX.on('bottom', () => { if (grid && engine) { renderProps(); scheduleDockProps(); } });
   HX.on('theme', () => { if (grid && engine) { renderProps(); scheduleDockProps(); } });
