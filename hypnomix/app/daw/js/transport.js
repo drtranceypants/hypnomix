@@ -20,6 +20,7 @@
   const LEADER_TTL_MS = 3500;
   const tabId = 'tab-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
   let isLeaderFlag = true;
+  let lsWritable = true;
   let leaderChan = null;
   function hasLS() {
     try { return typeof localStorage !== 'undefined' && localStorage && typeof localStorage.getItem === 'function'; }
@@ -47,30 +48,42 @@
     try { leaderChan.postMessage(Object.assign({ id: tabId, ts: Date.now() }, msg)); } catch (_) {}
   }
   function claimLeader(force) {
-    if (!hasLS()) { setLeaderState(true); return true; }
     const now = Date.now();
+    if (!hasLS() || !lsWritable) {
+      setLeaderState(true);
+      postLeaderMsg({ type: 'leader', ts: now });
+      return true;
+    }
     const cur = readLeaderLock();
     const expired = !cur || !cur.id || (now - (cur.ts || 0) > LEADER_TTL_MS);
     if (force || expired || cur.id === tabId) {
-      writeLeaderLock(now);
-      const check = readLeaderLock();
-      const won = !!(check && check.id === tabId);
+      const wrote = writeLeaderLock(now);
+      const check = wrote ? readLeaderLock() : null;
+      if (!wrote || !check) {
+        /* localStorage threw (e.g. QuotaExceededError / SecurityError) or refused persistence:
+           fall back to single-tab leader + BroadcastChannel coordination, never demote the only tab. */
+        lsWritable = false;
+        setLeaderState(true);
+        postLeaderMsg({ type: 'leader', ts: now });
+        return true;
+      }
+      const won = check.id === tabId;
       setLeaderState(won);
-      if (won) postLeaderMsg({ type: 'leader' });
+      if (won) postLeaderMsg({ type: 'leader', ts: now });
       return won;
     }
     setLeaderState(false);
     return false;
   }
   function leaderHeartbeat() {
-    if (!hasLS()) return;
+    if (!hasLS() || !lsWritable) return;
     const now = Date.now();
     const cur = readLeaderLock();
     if (isLeaderFlag) {
       if (cur && cur.id && cur.id !== tabId && (now - (cur.ts || 0) <= LEADER_TTL_MS)) {
         setLeaderState(false);
-      } else {
-        writeLeaderLock(now);
+      } else if (!writeLeaderLock(now)) {
+        lsWritable = false;
       }
     } else if (!cur || !cur.id || (now - (cur.ts || 0) > LEADER_TTL_MS)) {
       claimLeader(false);
@@ -80,7 +93,7 @@
     const was = isLeaderFlag;
     if (was) HX.emit('tab-before-resign');
     setLeaderState(false);
-    if (hasLS()) {
+    if (hasLS() && lsWritable) {
       const cur = readLeaderLock();
       if (cur && cur.id === tabId) {
         try { localStorage.removeItem(LEADER_KEY); } catch (_) {}

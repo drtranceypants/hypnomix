@@ -2523,6 +2523,180 @@ const runningCues = () => ({
         # Scenario D (instant Stop right after failover before next cue_list poll)
         self.assertEqual(r["scenDCaps"], [["tab2", {"track_id": "t2", "slot": 0, "at_sample": 1920000}]])
 
+    def test_quota_exceeded_or_unwritable_local_storage_keeps_single_tab_as_leader_and_uses_broadcast_channel(self):
+        script = r"""
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const ROOT = %s;
+
+const channels = new Map();
+class MockBroadcastChannel {
+  constructor(name) {
+    this.name = name;
+    this.onmessage = null;
+    if (!channels.has(name)) channels.set(name, new Set());
+    channels.get(name).add(this);
+  }
+  postMessage(data) {
+    const copy = JSON.parse(JSON.stringify(data));
+    for (const ch of (channels.get(this.name) || [])) {
+      if (ch !== this && typeof ch.onmessage === 'function') ch.onmessage({ data: copy });
+    }
+  }
+  close() { const s = channels.get(this.name); if (s) s.delete(this); }
+}
+
+function makeTab(name, opts) {
+  const evs = {};
+  const winListeners = {};
+  const tabChannels = [];
+  const captures = [];
+  let stopCalls = 0;
+  let nowMs = 1000;
+  class TabBC extends MockBroadcastChannel {
+    constructor(n) { super(n); tabChannels.push(this); }
+  }
+  const HX = {
+    $: () => null, $$: () => [],
+    on: (e, fn) => ((evs[e] = evs[e] || []).push(fn)),
+    emit: (e, d) => (evs[e] || []).forEach((fn) => fn(d)),
+    clamp: (v, a, b) => Math.max(a, Math.min(b, v)),
+    log: () => {}, toast: () => {}, info: () => {},
+    exportBusy: () => false, exportRefused: () => false,
+    enginePid: 8080, engineSessionPath: '/tmp/QuotaSong',
+    refreshRegions: async () => {},
+    liveEngine: { kick: () => {}, rec: async () => {}, loop: async () => ({}) },
+    mcp: {
+      connected: true,
+      tools: ['cue_list', 'cue_launch', 'cue_stop', 'cue_capture_to_arrangement', 'region_resize_samples', 'track_get_regions', 'transport_play', 'transport_stop', 'transport_locate_sample'],
+      has: (n) => HX.mcp.tools.includes(n),
+      call: async (fn, args) => {
+        if (fn === 'cue_capture_to_arrangement') {
+          captures.push(args);
+          return { trackId: args.track_id, slot: args.slot, regionId: 'r1', startSample: args.at_sample, lengthSamples: 384000 };
+        }
+        return { resized: true };
+      },
+      play: async () => ({}),
+      stop: async () => { stopCalls++; return { sample: 2160000, rolling: false }; },
+      locate: async () => ({}),
+    },
+  };
+  const ctx = {
+    window: null, HX,
+    localStorage: opts.localStorage,
+    BroadcastChannel: opts.useBC ? TabBC : undefined,
+    addEventListener: (t, fn) => ((winListeners[t] = winListeners[t] || []).push(fn)),
+    closeTab: () => {
+      (winListeners.beforeunload || []).forEach((fn) => fn({}));
+      for (const ch of tabChannels) ch.close();
+    },
+    performance: { now: () => nowMs },
+    setNow: (v) => { nowMs = v; },
+    requestAnimationFrame: () => 1,
+    setTimeout: () => 1, clearTimeout: () => {},
+    setInterval: () => 1, clearInterval: () => {},
+    console, JSON, Math, Number, String, Array, Object, Boolean, Promise, Set, Map, RegExp, Date, Error, isFinite, parseFloat, parseInt,
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  const load = (rel) => vm.runInContext(fs.readFileSync(path.join(ROOT, rel), 'utf8'), ctx, { filename: rel });
+  load('js/store.js');
+  HX.S.ui.view = 'session';
+  HX.S.session = {
+    name: 'QuotaSong', path: '/tmp/QuotaSong', tempo: 120, meter: [4, 4], sig: [4, 4], sampleRate: 48000, lengthBeats: 64,
+    loop: { on: false, start: 0, end: 16 },
+    tracks: [{ id: 't2', name: 'Guitar', kind: 'audio', real: true, clips: [], sends: [], devices: [], meter: { l: -120, r: -120, pk: -120 } }],
+    returns: [],
+    master: { id: 'M', name: 'Master', isMaster: true, faderDb: 0, sends: [], devices: [], clips: [], meter: { l: -120, r: -120, pk: -120 } },
+  };
+  load('js/transport.js');
+  load('js/cues.js');
+  return { ctx, HX, captures, getStopCalls: () => stopCalls };
+}
+
+const quotaLS = {
+  getItem: () => null,
+  setItem: () => { const e = new Error('QuotaExceededError'); e.name = 'QuotaExceededError'; throw e; },
+  removeItem: () => { const e = new Error('QuotaExceededError'); e.name = 'QuotaExceededError'; throw e; },
+};
+const securityLS = {
+  getItem: () => { throw new Error('SecurityError'); },
+  setItem: () => { throw new Error('SecurityError'); },
+  removeItem: () => { throw new Error('SecurityError'); },
+};
+
+const initCues = () => ({
+  sample: 1920000, sampleRate: 48000, rolling: false, scenes: 8,
+  tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: -1, slots: [
+    { slot: 0, name: 'Gtr 1', state: 'stopped', quantize: 'bar', lengthSeconds: 8.0, beats: 16, followAction: 'again' },
+  ] }],
+});
+const runningCues = () => ({
+  sample: 2016000, sampleRate: 48000, rolling: true, scenes: 8,
+  tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: 0, slots: [
+    { slot: 0, name: 'Gtr 1', state: 'running', quantize: 'bar', lengthSeconds: 8.0, beats: 16, positionFraction: 0.25, followAction: 'again' },
+  ] }],
+});
+
+(async () => {
+  /* Case A: Single tab with QuotaExceededError stays leader, records clip, and stops at plain song end */
+  const a = makeTab('A', { localStorage: quotaLS, useBC: false });
+  const aInitLeader = a.HX.tabLeader.isLeader();
+  a.HX.tabLeader._heartbeat();
+  const aAfterHbLeader = a.HX.tabLeader.isLeader();
+  a.HX.cues.apply(initCues());
+  await a.HX.locate(80);
+  a.HX.toggleRec();
+  await a.HX.launch('t2', 0);
+  a.ctx.setNow(3000);
+  a.HX.cues.apply(runningCues(), a.HX.cues._seq());
+  await a.HX.stop();
+  const aCaptures = a.captures.slice();
+  /* Plain Arrangement stop at song end works */
+  a.HX.T.rec = false;
+  a.HX.cues.apply({ sample: 0, sampleRate: 48000, rolling: false, scenes: 8, tracks: [{ trackId: 't2', playingSlot: -1, slots: [] }] });
+  const endLen = a.HX.S.session.lengthBeats;
+  a.HX.T.playing = true; a.HX.T.anchorBeat = endLen - 4; a.HX.T.anchorT = 3000;
+  a.ctx.setNow(6000); /* +6 beats -> endLen + 2 >= endLen */
+  const aEndPos = a.HX.pos();
+  const aEndStopped = !a.HX.T.playing;
+
+  /* Case B: Two tabs with QuotaExceededError coordinate via BroadcastChannel */
+  const b1 = makeTab('B1', { localStorage: quotaLS, useBC: true });
+  const b2 = makeTab('B2', { localStorage: quotaLS, useBC: true });
+  const bAfterBoot = { b1: b1.HX.tabLeader.isLeader(), b2: b2.HX.tabLeader.isLeader() };
+  b1.HX.tabLeader.claim(true);
+  const bAfterB1Claim = { b1: b1.HX.tabLeader.isLeader(), b2: b2.HX.tabLeader.isLeader() };
+  b1.ctx.closeTab();
+  const bAfterB1Close = { b2: b2.HX.tabLeader.isLeader() };
+  b2.ctx.closeTab();
+
+  /* Case C: SecurityError on all localStorage methods, no BroadcastChannel */
+  const c = makeTab('C', { localStorage: securityLS, useBC: false });
+  const cLeader = c.HX.tabLeader.isLeader();
+  c.HX.tabLeader._heartbeat();
+  const cLeaderAfterHb = c.HX.tabLeader.isLeader();
+
+  console.log(JSON.stringify({ aInitLeader, aAfterHbLeader, aCaptures, endLen, aEndPos, aEndStopped, bAfterBoot, bAfterB1Claim, bAfterB1Close, cLeader, cLeaderAfterHb }));
+})();
+""" % json.dumps(str(ROOT))
+        r = _run_node(script)
+        # Case A
+        self.assertTrue(r["aInitLeader"])
+        self.assertTrue(r["aAfterHbLeader"])
+        self.assertEqual(r["aCaptures"], [{"track_id": "t2", "slot": 0, "at_sample": 1920000}])
+        self.assertEqual(r["aEndPos"], r["endLen"])
+        self.assertTrue(r["aEndStopped"])
+        # Case B: BroadcastChannel coordinates leadership with exactly one leader
+        self.assertNotEqual(r["bAfterBoot"]["b1"], r["bAfterBoot"]["b2"])
+        self.assertEqual(r["bAfterB1Claim"], {"b1": True, "b2": False})
+        self.assertEqual(r["bAfterB1Close"], {"b2": True})
+        # Case C: SecurityError single-tab fallback
+        self.assertTrue(r["cLeader"])
+        self.assertTrue(r["cLeaderAfterHb"])
+
 
 if __name__ == "__main__":
     unittest.main()
