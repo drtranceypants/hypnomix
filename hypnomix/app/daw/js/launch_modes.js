@@ -345,7 +345,10 @@
         L.triggerSlotDown(trackId, slot, { source: 'mouse', el });
         return;
       }
-      if (shouldSelectOnLaunch() && typeof HX.select === 'function') HX.select(trackId, 'cue:' + trackId + ':' + slot);
+      if (shouldSelectOnLaunch() && typeof HX.select === 'function') {
+        HX.select(trackId, 'cue:' + trackId + ':' + slot);
+        if (typeof HX.emit === 'function') HX.emit('selected-scene', Number(slot));
+      }
       armClickSuppress(I.slotKey(trackId, slot), e.pointerId);
       const token = pendingClickSuppress;
       L.triggerSlotDown(trackId, slot, { source: 'mouse', el });
@@ -370,7 +373,10 @@
       L.triggerSlotDown(parsed.trackId, parsed.slot, { source: 'mouse', el: slotEl });
       return;
     }
-    if (shouldSelectOnLaunch() && typeof HX.select === 'function') HX.select(parsed.trackId, 'cue:' + parsed.trackId + ':' + parsed.slot);
+    if (shouldSelectOnLaunch() && typeof HX.select === 'function') {
+      HX.select(parsed.trackId, 'cue:' + parsed.trackId + ':' + parsed.slot);
+      if (typeof HX.emit === 'function') HX.emit('selected-scene', Number(parsed.slot));
+    }
     armClickSuppress(I.slotKey(parsed.trackId, parsed.slot), e.pointerId);
     const token = pendingClickSuppress;
     L.triggerSlotDown(parsed.trackId, parsed.slot, { source: 'mouse', el: slotEl });

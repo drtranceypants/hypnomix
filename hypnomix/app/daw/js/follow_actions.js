@@ -362,7 +362,8 @@
 
   L.onSceneLaunched = function (sceneIdx, opts) {
     const o = opts || {}, idx = Math.max(0, Math.floor(Number(sceneIdx) || 0));
-    if (typeof L.setSelectedScene === 'function') L.setSelectedScene(idx);
+    const gridAdvances = !o.viaFollow && typeof HX.getSelectNextSceneOnLaunch === 'function' && HX.getSelectNextSceneOnLaunch() && typeof HX.getSelectedScene === 'function';
+    if (!gridAdvances && typeof L.setSelectedScene === 'function') L.setSelectedScene(idx);
     activeSceneFollow = null;
     restoreSceneOverriddenClips();
     if (!I.state.globalFollowEnabled) return null;

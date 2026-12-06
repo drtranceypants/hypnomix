@@ -2147,6 +2147,102 @@ class TestMergedReviewR4Fixes(unittest.TestCase):
         self.assertEqual(out["cfgAt1"]["actionA"], "stop")
         self.assertEqual(out["qAt1"], "eighth")
 
+    def test_m11_launch_side_selected_scene_sync_and_no_overwrite(self):
+        modes_src = (JS / "launch_modes.js").read_text(encoding="utf-8")
+        self.assertNotIn("let selectedScene", modes_src)
+        out = _run_node(
+            f"""
+            const emittedSel = [], setCalls = [], listeners = {{}}, docListeners = {{}};
+            let gridSelectedScene = 1, selectNextOn = true, selectOnLaunchPref = true;
+            const slotObj = {{ slot: 2, empty: false, quantize: 'bar', launchStyle: 'retrigger', state: 'stopped' }};
+            const launchBtn = {{
+              closest: (s) => (s.includes('.slot-launch') ? launchBtn : s.includes('.slot.clip') ? slotEl : null),
+            }};
+            const slotEl = {{
+              dataset: {{ key: '312:2' }},
+              classList: {{ contains: () => false }},
+              querySelector: (s) => (s === '.slot-launch' ? launchBtn : null),
+              closest: (s) => (s.includes('.slot.clip') ? slotEl : null),
+            }};
+            const mkSceneEl = (idx) => {{
+              const cls = new Set(['scene']);
+              return {{
+                dataset: {{ key: 'scene:' + idx }},
+                classList: {{ toggle: (c, f) => (f ? cls.add(c) : cls.delete(c)), contains: (c) => cls.has(c) }},
+                querySelector: () => ({{}}),
+              }};
+            }};
+            const sc0 = mkSceneEl(0), sc1 = mkSceneEl(1), sc2 = mkSceneEl(2);
+            const window = {{
+              addEventListener: () => {{}}, removeEventListener: () => {{}},
+              HX: {{
+                S: {{ session: {{ id: 'm11-s', tempo: 120, meter: [4, 4] }}, ui: {{ view: 'session' }} }},
+                T: {{ playing: true }},
+                pos: () => 0,
+                settings: {{ get: (sec, k, fb) => (sec === 'record_warp_launch' && k === 'select_on_launch' ? selectOnLaunchPref : fb) }},
+                getSelectNextSceneOnLaunch: () => selectNextOn,
+                getSelectedScene: () => gridSelectedScene,
+                select: () => {{}},
+                launch: async () => ({{ ok: true }}),
+                launchScene: () => {{}},
+                cues: {{
+                  available: () => true,
+                  rolling: true,
+                  tracks: {{ '312': {{ slots: {{ 2: slotObj }} }} }},
+                  slot: (tid, n) => (tid === '312' && n === 2 ? slotObj : null),
+                  kick: () => {{}},
+                }},
+                mcp: {{ connected: true, has: () => true, call: async () => ({{ ok: true }}) }},
+                on: (ev, fn) => {{ (listeners[ev] = listeners[ev] || []).push(fn); }},
+                emit: (ev, p) => {{
+                  if (ev === 'selected-scene') {{ emittedSel.push(p); gridSelectedScene = p; }}
+                  (listeners[ev] || []).forEach((fn) => fn(p));
+                }},
+              }},
+              localStorage: {{ getItem: () => null, setItem: () => {{}} }},
+            }};
+            global.window = window; global.localStorage = window.localStorage;
+            const viewEl = {{ querySelectorAll: (sel) => (sel.includes('.scene') ? [sc0, sc1, sc2] : []) }};
+            global.document = {{
+              getElementById: (id) => (id === 'viewSession' ? viewEl : null),
+              querySelector: () => null,
+              querySelectorAll: (sel) => viewEl.querySelectorAll(sel),
+              addEventListener: (ev, fn) => {{ (docListeners[ev] = docListeners[ev] || []).push(fn); }},
+            }};
+            require({json.dumps(str(JS / "launch.js"))});
+            require({json.dumps(str(JS / "launch_ui.js"))});
+            require({json.dumps(str(JS / "launch_modes.js"))});
+            require({json.dumps(str(JS / "follow_actions.js"))});
+            const L = window.HX.launch;
+            L.setSelectedScene = (idx) => {{ setCalls.push(idx); window.HX.emit('selected-scene', idx); return idx; }};
+            /* 1) onSceneLaunched(0) with Select Next Scene ON + !viaFollow MUST NOT clobber gridSelectedScene (1) back to 0 */
+            L.onSceneLaunched(0, {{ beat: 0 }});
+            const afterManualLaunch = {{ gridSelectedScene, setCalls: setCalls.slice() }};
+            /* 2) onSceneLaunched(2, {{ viaFollow: true }}) DOES update selected scene to 2 */
+            L.onSceneLaunched(2, {{ beat: 4, viaFollow: true }});
+            const afterFollowLaunch = {{ gridSelectedScene, setCalls: setCalls.slice() }};
+            /* 3) launch_modes.js pointerdown with Select on Launch ON emits 'selected-scene' */
+            emittedSel.length = 0;
+            gridSelectedScene = 0;
+            (docListeners.pointerdown || []).forEach((fn) => fn({{ button: 0, pointerId: 1, target: launchBtn }}));
+            const emittedOnSelect = emittedSel.slice();
+            /* 4) launch_ui syncSlotDecorations highlights ONLY the unified HX.getSelectedScene() row */
+            L.syncSlotDecorations({{ full: true }});
+            const uiSel = [sc0.classList.contains('sel-scene'), sc1.classList.contains('sel-scene'), sc2.classList.contains('sel-scene')];
+            /* 5) With Select on Launch OFF, launch_modes.js does NOT emit 'selected-scene' */
+            emittedSel.length = 0;
+            selectOnLaunchPref = false;
+            (docListeners.pointerdown || []).forEach((fn) => fn({{ button: 0, pointerId: 2, target: launchBtn }}));
+            console.log(JSON.stringify({{ afterManualLaunch, afterFollowLaunch, emittedOnSelect, uiSel, emittedWhenOff: emittedSel }}));
+            """
+        )
+        self.assertEqual(out["afterManualLaunch"]["gridSelectedScene"], 1)
+        self.assertEqual(out["afterManualLaunch"]["setCalls"], [])
+        self.assertEqual(out["afterFollowLaunch"]["gridSelectedScene"], 2)
+        self.assertEqual(out["emittedOnSelect"], [2])
+        self.assertEqual(out["uiSel"], [False, False, True])
+        self.assertEqual(out["emittedWhenOff"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

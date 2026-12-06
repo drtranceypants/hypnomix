@@ -444,7 +444,8 @@
     }
 
     /* 3) Scene rows: Follow Action indicator + selected scene highlight + compact Scene Follow popover button */
-    const selIdx = typeof L.getSelectedScene === 'function' ? L.getSelectedScene() : 0;
+    const selIdx = (typeof HX.getSelectedScene === 'function' && HX.getSelectedScene() != null)
+      ? HX.getSelectedScene() : (typeof L.getSelectedScene === 'function' ? L.getSelectedScene() : 0);
     for (const [idx, sc] of domCache.sceneMap.entries()) {
       const scCfg = typeof L.getSceneFollowConfig === 'function' ? L.getSceneFollowConfig(idx) : null;
       const hasFa = !!(I.state.globalFollowEnabled && scCfg && scCfg.enabled && (scCfg.actionA !== 'none' || scCfg.actionB !== 'none'));
@@ -562,6 +563,7 @@
     });
     HX.on('track', () => L.syncSlotDecorations());
     HX.on('scene-follow', () => L.syncSlotDecorations());
+    HX.on('selected-scene', () => L.syncSlotDecorations());
     HX.on('global-follow', () => L.syncSlotDecorations());
   }
 })();
