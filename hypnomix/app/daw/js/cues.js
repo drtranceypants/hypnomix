@@ -763,11 +763,45 @@
       quantize: qCode,
       isRetrigger,
       isHandover,
+      missedPolls: 0,
       clipLenSamples: lenSec > 0 ? Math.round(lenSec * recSr()) : 0,
       looping: isLoopingSlot(slotObj),
       name: (slotObj && slotObj.name) || '',
     };
     saveArrRecState();
+  }
+  function dropQueuedForFailedLaunch(trackIds, slot, queuedSeq) {
+    let dropped = false;
+    for (const rawTid of trackIds) {
+      const tid = String(rawTid);
+      const q = rec.queued[tid];
+      if (q && q.slot === slot && (queuedSeq == null || q.queuedAtSeq === queuedSeq)) {
+        delete rec.queued[tid];
+        dropped = true;
+      }
+    }
+    if (dropped) saveArrRecState();
+  }
+  function resolveStoppedEndSample(tr, tid, act, nowSample, tolSamples, rSr) {
+    const stopTarget = rec.stoppingAt[tid];
+    if (stopTarget != null && nowSample >= stopTarget - tolSamples && nowSample <= stopTarget + rSr * 1.5) {
+      return stopTarget;
+    }
+    const prevSlot = (tr && tr.slots && tr.slots[act.slot]) || C.slot(tid, act.slot);
+    if (act.confirmedByPoll && act.lastSeenPlayingSample != null) {
+      const lastSeen = Math.max(act.launchSample, act.lastSeenPlayingSample);
+      const qCode = resolveQuant(prevSlot && prevSlot.quantize);
+      if (qCode !== 'none') {
+        const snappedUp = snapSampleToQuant(lastSeen, prevSlot && prevSlot.quantize, 'ceil');
+        if (snappedUp > lastSeen && snappedUp <= nowSample) {
+          return snappedUp;
+        }
+      }
+      return lastSeen;
+    }
+    const snapped = snapSampleToQuant(nowSample, prevSlot && prevSlot.quantize, 'nearest');
+    if (Math.abs(snapped - nowSample) <= rSr * 0.45) return snapped;
+    return nowSample;
   }
   function trackArrRecordingFromCues(r, tracks, pollSeq, pollDoneGen) {
     if (C.hasEngineArrRec() || !isLeaderTab()) return;
@@ -807,8 +841,23 @@
       const isOutgoingState = !!(s && (s.state === 'waiting_to_switch' || s.state === 'waiting_to_stop'));
       const canOpenNew = !!(s && (s.state === 'running' || s.state === 'waiting_for_retrigger'));
       const hasQueuedSlotOnTrack = Object.values(tr.slots || {}).some((sl) => sl && (sl.queued || sl.state === 'waiting_to_start'));
-      const q = rec.queued[tid];
+      let q = rec.queued[tid];
       const act = rec.active[tid];
+      if (q && q.isHandover && q.quantize === 'none' && !launchPending && (pollSeq == null || pollSeq >= q.queuedAtSeq)) {
+        const qSlotObj = tr.slots && tr.slots[q.slot];
+        const incomingPlaying = pSlot === q.slot && isPlayingNow;
+        const incomingQueued = !!(qSlotObj && (qSlotObj.queued || qSlotObj.state === 'waiting_to_start')) || !!(s && s.state === 'waiting_to_switch');
+        if (incomingPlaying || incomingQueued) {
+          q.missedPolls = 0;
+        } else {
+          q.missedPolls = (q.missedPolls || 0) + 1;
+          if (q.missedPolls >= 2) {
+            delete rec.queued[tid];
+            q = null;
+            saveArrRecState();
+          }
+        }
+      }
       const noneHandoverPending = !!(q && q.isHandover && q.quantize === 'none');
 
       if (isPlayingNow) {
@@ -892,26 +941,12 @@
         } else if (cur && cur.slot !== pSlot && !launchPending && !noneHandoverPending) {
           const curSlotObj = tr.slots && tr.slots[cur.slot];
           if (!curSlotObj || curSlotObj.state === 'stopped') {
-            const endAt = (cur.confirmedByPoll && cur.lastSeenPlayingSample != null)
-              ? Math.max(cur.launchSample, cur.lastSeenPlayingSample)
-              : nowSample;
-            closeActiveRecord(tid, endAt);
+            closeActiveRecord(tid, resolveStoppedEndSample(tr, tid, cur, nowSample, tolSamples, rSr));
           }
         }
       } else if (act && !launchPending && !noneHandoverPending && !(s && s.state === 'waiting_to_start' && pSlot === act.slot)) {
-        /* Track stopped playing: close open take at explicit stop boundary or the last sample it was seen playing */
-        let endSample = nowSample;
-        const stopTarget = rec.stoppingAt[tid];
-        if (stopTarget != null && nowSample >= stopTarget - tolSamples && nowSample <= stopTarget + rSr * 1.5) {
-          endSample = stopTarget;
-        } else if (act.confirmedByPoll && act.lastSeenPlayingSample != null) {
-          endSample = Math.max(act.launchSample, act.lastSeenPlayingSample);
-        } else {
-          const prevSlot = (tr && tr.slots && tr.slots[act.slot]) || C.slot(tid, act.slot);
-          const snapped = snapSampleToQuant(nowSample, prevSlot && prevSlot.quantize, 'nearest');
-          if (Math.abs(snapped - nowSample) <= rSr * 0.45) endSample = snapped;
-        }
-        closeActiveRecord(tid, endSample);
+        /* Track stopped playing: snap to quantize boundary in (lastSeen, nowSample] when quantized, else lastSeenPlayingSample */
+        closeActiveRecord(tid, resolveStoppedEndSample(tr, tid, act, nowSample, tolSamples, rSr));
       }
     }
   }
@@ -1564,8 +1599,8 @@
     if (HX.T && HX.T.rec && HX.tabLeader && HX.tabLeader.claim) HX.tabLeader.claim(true);
     const myGen = ++launchGen;
     launchInFlight++;
-    cmdSeq++;
-    pendingLaunchSeq = cmdSeq;
+    const myQueuedSeq = ++cmdSeq;
+    pendingLaunchSeq = myQueuedSeq;
     if (HX.T && HX.T.rec && !C.hasEngineArrRec()) {
       recordLaunchEvent(trackId, n, atSample, fromStopped, slotObj);
     }
@@ -1582,11 +1617,15 @@
       }
       const launchArgs = hasExtra ? Object.assign({ track_id: trackId, slot: n }, extra) : { track_id: trackId, slot: n };
       const r = await call('cue_launch', launchArgs, 'Launch');
+      if (!r) dropQueuedForFailedLaunch([trackId], n, myQueuedSeq);
       if (!loopOnFromStopped) {
         playRes = await ensureRolling();
         if (fromStopped && HX.T && HX.T.rec && !C.hasEngineArrRec()) reconcileFromStoppedLaunch([trackId], playRes, false);
       }
       return r;
+    } catch (err) {
+      dropQueuedForFailedLaunch([trackId], n, myQueuedSeq);
+      throw err;
     } finally {
       launchInFlight = Math.max(0, launchInFlight - 1);
       launchCompletedGen = Math.max(launchCompletedGen, myGen);
@@ -1611,7 +1650,7 @@
     if (HX.T && HX.T.rec && HX.tabLeader && HX.tabLeader.claim) HX.tabLeader.claim(true);
     const myGen = ++launchGen;
     launchInFlight++;
-    cmdSeq++;
+    const myQueuedSeq = ++cmdSeq;
     const fromStopped = !(HX.T && HX.T.playing);
     const loopOnFromStopped = !!(fromStopped && S.session && S.session.loop && S.session.loop.on);
     const atSample = resolveFromStoppedAtSample(viewBeatToSample(curBeat()), loopOnFromStopped);
@@ -1651,11 +1690,15 @@
         if (fromStopped && HX.T && HX.T.rec && !C.hasEngineArrRec()) reconcileFromStoppedLaunch(launchedTids, playRes, true);
       }
       const r = await call('scene_launch', { scene: n }, 'Scene');
+      if (!r) dropQueuedForFailedLaunch(launchedTids, n, myQueuedSeq);
       if (!loopOnFromStopped) {
         playRes = await ensureRolling();
         if (fromStopped && HX.T && HX.T.rec && !C.hasEngineArrRec()) reconcileFromStoppedLaunch(launchedTids, playRes, false);
       }
       return r;
+    } catch (err) {
+      dropQueuedForFailedLaunch(launchedTids, n, myQueuedSeq);
+      throw err;
     } finally {
       launchInFlight = Math.max(0, launchInFlight - 1);
       launchCompletedGen = Math.max(launchCompletedGen, myGen);
