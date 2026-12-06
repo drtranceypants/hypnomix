@@ -52,7 +52,7 @@ stops or restarts that window, and opening a session is done in its own window.
 The browser talks to the engine only through the app (POST /mcp, same origin, the page's token), and the
 Assistant uses the engine's own tools through the same path, asking before anything that changes the session.
 """
-import concurrent.futures, contextlib, errno, hashlib, http.client, io, json, math, os, re, secrets, shlex, shutil, signal, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request
+import concurrent.futures, contextlib, errno, hashlib, http.client, io, json, math, os, re, secrets, select, shlex, shutil, signal, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -1527,9 +1527,7 @@ def free_port():
 
 
 _mcp_conn_pool = threading.local()
-_MCP_STALE_CONN_ERRORS = (
-    http.client.RemoteDisconnected,
-    http.client.BadStatusLine,
+_MCP_SEND_RETRY_ERRORS = (
     BrokenPipeError,
     ConnectionResetError,
 )
@@ -1541,6 +1539,21 @@ def _close_conn_quietly(obj):
             obj.close()
         except Exception:
             pass
+
+
+def _pooled_sock_is_dead(sock):
+    """True when an idle pooled keep-alive socket already closed (EOF/error/unexpected unread bytes)."""
+    if sock is None:
+        return True
+    if not isinstance(sock, socket.socket):
+        return False
+    try:
+        if sock.fileno() < 0:
+            return True
+        r, _, x = select.select([sock], [], [sock], 0)
+        return bool(r or x)
+    except (OSError, ValueError):
+        return True
 
 
 def _parse_loopback_http(url):
@@ -1562,7 +1575,7 @@ def _parse_loopback_http(url):
 
 
 def _post_json_keepalive(host, port, target, data, timeout):
-    """POST `data` over a thread-local HTTP/1.1 keep-alive connection, retrying once on a stale pooled socket."""
+    """POST `data` over a thread-local HTTP/1.1 keep-alive connection, retrying once only on pre-response send failure."""
     pool = getattr(_mcp_conn_pool, "conns", None)
     if pool is None:
         pool = {}
@@ -1572,7 +1585,7 @@ def _post_json_keepalive(host, port, target, data, timeout):
                "Connection": "keep-alive"}
     for _ in range(2):
         conn = pool.pop(key, None)
-        reused = conn is not None and conn.sock is not None
+        reused = conn is not None and not _pooled_sock_is_dead(conn.sock)
         if not reused:
             _close_conn_quietly(conn)
             conn = http.client.HTTPConnection(host, port, timeout=timeout)
@@ -1586,12 +1599,16 @@ def _post_json_keepalive(host, port, target, data, timeout):
                 reused = False
         try:
             conn.request("POST", target, body=data, headers=headers)
-            resp = conn.getresponse()
-        except _MCP_STALE_CONN_ERRORS:
+        except _MCP_SEND_RETRY_ERRORS:
             _close_conn_quietly(conn)
             if not reused:
                 raise
             continue
+        except BaseException:
+            _close_conn_quietly(conn)
+            raise
+        try:
+            resp = conn.getresponse()
         except BaseException:
             _close_conn_quietly(conn)
             raise

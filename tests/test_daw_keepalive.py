@@ -32,6 +32,7 @@ class _KeepAliveHTTPServer(http.server.ThreadingHTTPServer):
         self.requests = []          # [(client_port, path, body_bytes, headers_dict), ...]
         self.plans = []             # optional list of per-request behavior dicts
         self.socket_closed = threading.Event()
+        self.request_recorded = threading.Event()
         super().__init__(server_address, handler_cls)
 
     def server_bind(self):
@@ -47,6 +48,7 @@ class _KeepAliveHTTPServer(http.server.ThreadingHTTPServer):
     def record(self, entry):
         with self.lock:
             self.requests.append(entry)
+        self.request_recorded.set()
 
     def shutdown_request(self, request):
         super().shutdown_request(request)
@@ -339,6 +341,82 @@ class KeepAlivePostJsonTests(unittest.TestCase):
         self.assertEqual(DW._parse_loopback_http("http://localhost"), ("localhost", 80, "/"))
         self.assertIsNone(DW._parse_loopback_http("https://127.0.0.1:4820/mcp"))
         self.assertIsNone(DW._parse_loopback_http("http://127.0.0.1:badport/mcp"))
+
+    def test_no_retry_on_remote_disconnected_after_post_sent(self):
+        self.srv.plans = [{}, {"drop_before_headers": True}, {}]
+
+        code1, _ = DW.post_json(self.url, {"n": 1})
+        self.assertEqual(code1, 200)
+
+        # Server reads the POST body and drops before writing response bytes -> RemoteDisconnected must NOT retry.
+        with self.assertRaises(http.client.RemoteDisconnected):
+            DW.post_json(self.url, {"n": 2})
+
+        self.assertEqual(len(self.srv.requests), 2)
+        self.assertEqual(json.loads(self.srv.requests[1][2]), {"n": 2})
+        ports = [req[0] for req in self.srv.requests]
+        self.assertEqual(ports[0], ports[1])
+
+        # Subsequent call opens a fresh socket and succeeds.
+        code3, raw3 = DW.post_json(self.url, {"n": 3})
+        self.assertEqual(code3, 200)
+        self.assertEqual(json.loads(raw3)["echo"]["n"], 3)
+        self.assertEqual(len(self.srv.requests), 3)
+        self.assertNotEqual(self.srv.requests[1][0], self.srv.requests[2][0])
+
+    def test_retry_once_only_on_broken_pipe_or_connection_reset_during_request_send(self):
+        # 1. Reused pooled socket failing during conn.request() with BrokenPipeError / ConnectionResetError retries once.
+        for err_cls in (BrokenPipeError, ConnectionResetError):
+            _clear_thread_pool()
+            with self.srv.lock:
+                self.srv.requests.clear()
+                self.srv.plans = [{}, {}]
+
+            self.assertEqual(DW.post_json(self.url, {"phase": "warm", "err": err_cls.__name__})[0], 200)
+            pooled_conn = DW._mcp_conn_pool.conns[("127.0.0.1", self.port)]
+            with mock.patch.object(pooled_conn, "request", side_effect=err_cls("send failed")) as req_mock:
+                code, raw = DW.post_json(self.url, {"phase": "retry", "err": err_cls.__name__})
+                self.assertEqual(req_mock.call_count, 1)
+            self.assertEqual(code, 200)
+            self.assertEqual(json.loads(raw)["echo"], {"phase": "retry", "err": err_cls.__name__})
+            self.assertEqual(len(self.srv.requests), 2)
+            self.assertNotEqual(self.srv.requests[0][0], self.srv.requests[1][0])
+
+        # 2. Fresh socket failing during conn.request() never retries.
+        _clear_thread_pool()
+        with self.srv.lock:
+            self.srv.requests.clear()
+        with mock.patch("http.client.HTTPConnection.request", side_effect=BrokenPipeError("fresh send failed")) as fresh_req:
+            with self.assertRaises(BrokenPipeError):
+                DW.post_json(self.url, {"phase": "fresh"})
+            self.assertEqual(fresh_req.call_count, 1)
+        self.assertEqual(self.srv.requests, [])
+
+        # 3. Reused pooled socket failing inside getresponse() after send never retries and evicts socket.
+        for err_cls in (ConnectionResetError, http.client.RemoteDisconnected):
+            _clear_thread_pool()
+            with self.srv.lock:
+                self.srv.requests.clear()
+                self.srv.plans = [{}, {}, {}]
+
+            self.assertEqual(DW.post_json(self.url, {"phase": "warm"})[0], 200)
+            self.srv.request_recorded.clear()
+            pooled_conn = DW._mcp_conn_pool.conns[("127.0.0.1", self.port)]
+
+            def fail_after_server_reads(*args, **kwargs):
+                self.assertTrue(self.srv.request_recorded.wait(timeout=2.0), "server did not record POST before getresponse failure")
+                raise err_cls("after send")
+
+            with mock.patch.object(pooled_conn, "getresponse", side_effect=fail_after_server_reads) as resp_mock:
+                with self.assertRaises(err_cls):
+                    DW.post_json(self.url, {"phase": "after_send", "err": err_cls.__name__})
+                self.assertEqual(resp_mock.call_count, 1)
+
+            self.assertEqual(len(self.srv.requests), 2)
+            self.assertNotIn(("127.0.0.1", self.port), DW._mcp_conn_pool.conns)
+            code_next, _ = DW.post_json(self.url, {"phase": "recovered"})
+            self.assertEqual(code_next, 200)
+            self.assertNotEqual(self.srv.requests[1][0], self.srv.requests[2][0])
 
 
 if __name__ == "__main__":
