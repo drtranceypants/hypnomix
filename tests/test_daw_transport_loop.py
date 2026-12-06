@@ -82,28 +82,45 @@ later(function () { print(JSON.stringify({ calls: calls, playing: HX.T.playing }
 
 
 class EndOfTheSong(unittest.TestCase):
-    def test_the_engine_is_stopped_when_the_playhead_reaches_the_end(self):
+    def test_playing_past_song_end_keeps_rolling_and_extends_timeline(self):
         r = run_js(self, TRACKS + ENGINE + r"""
 HX.T.playing = true; HX.T.anchorBeat = 60; HX.T.anchorT = 0;
 now = 1000; var mid = HX.pos();                                  /* 2 beats a second: beat 62 */
-var before = calls.slice();
-now = 3000; var end = HX.pos();                                  /* past beat 64 */
-later(function () { print(JSON.stringify({ mid: mid, before: before, end: end, calls: calls, playing: HX.T.playing })); });
+now = 3000; var past = HX.pos();                                 /* past beat 64 -> beat 66 */
+later(function () { print(JSON.stringify({ mid: mid, past: past, len: HX.S.session.lengthBeats, calls: calls, playing: HX.T.playing })); });
 """, ["store.js", "transport.js"])
         self.assertEqual(r["mid"], 62)
-        self.assertEqual(r["before"], [])
-        self.assertEqual(r["end"], 64)
-        self.assertFalse(r["playing"])
-        self.assertEqual(r["calls"], ["stop:"])                  # without it the engine rolled on while the view said stopped
+        self.assertEqual(r["past"], 66)
+        self.assertTrue(r["playing"])
+        self.assertEqual(r["calls"], [])                         # never auto-stops the engine at song end
+        self.assertGreaterEqual(r["len"], 80)
 
-    def test_the_mock_session_sends_nothing(self):
+    def test_recording_and_session_clips_past_song_end_keep_rolling(self):
         r = run_js(self, TRACKS + ENGINE + r"""
-HX.mcp.connected = false;
-HX.T.playing = true; HX.T.anchorBeat = 60; HX.T.anchorT = 0; now = 3000; HX.pos();
-later(function () { print(JSON.stringify({ calls: calls, playing: HX.T.playing })); });
+HX.T.playing = true; HX.T.rec = true; HX.T.anchorBeat = 62; HX.T.anchorT = 0;
+HX.S.launched = { t1: { scene: 0, clipId: 'c1', startBeat: 62, len: 8 } };
+now = 4000; var past = HX.pos();                                 /* beat 70 */
+later(function () { print(JSON.stringify({ past: past, len: HX.S.session.lengthBeats, calls: calls, playing: HX.T.playing, rec: HX.T.rec })); });
 """, ["store.js", "transport.js"])
+        self.assertEqual(r["past"], 70)
+        self.assertTrue(r["playing"])
+        self.assertTrue(r["rec"])
         self.assertEqual(r["calls"], [])
-        self.assertFalse(r["playing"])
+        self.assertGreaterEqual(r["len"], 84)
+
+    def test_locate_allows_positions_past_song_end_and_clamps_negative_to_zero(self):
+        r = run_js(self, TRACKS + ENGINE + r"""
+HX.S.session.sampleRate = 48000;
+HX.locate(80);
+var at80 = HX.pos(), lenAfter = HX.S.session.lengthBeats;
+HX.locate(-12);
+var atNeg = HX.pos();
+later(function () { print(JSON.stringify({ at80: at80, lenAfter: lenAfter, atNeg: atNeg, calls: calls })); });
+""", ["store.js", "transport.js"])
+        self.assertEqual(r["at80"], 80)
+        self.assertGreaterEqual(r["lenAfter"], 96)
+        self.assertEqual(r["atNeg"], 0)
+        self.assertEqual(r["calls"], ["locate:1920000", "locate:0"])
 
 
 HARNESS = r"""

@@ -11,6 +11,19 @@
   /* after a command, the engine's next replies may still show the old state for a moment */
   const sent = () => { T.graceUntil = performance.now() + 600; if (HX.liveEngine) HX.liveEngine.kick(); };
 
+  function barBeats() {
+    const m = (S.session && (S.session.meter || S.session.sig)) || [4, 4];
+    return Math.max(1, (m[0] || 4) * (4 / (m[1] || 4)));
+  }
+  function extendSongEnd(beat) {
+    if (!S.session || !Number.isFinite(beat)) return;
+    if (beat > (S.session.lengthBeats || 0)) {
+      const bar = barBeats();
+      S.session.lengthBeats = Math.ceil((beat + bar * 4) / bar) * bar;
+      if (HX.arrange) HX.arrange.dirty = true;
+    }
+  }
+
   HX.pos = function () {
     if (!T.playing) return T.stopBeat;
     let b = T.anchorBeat + ((performance.now() - T.anchorT) / 1000) * (S.session.tempo / 60) * (T.speed || 1) * (1 + (T.trim || 0)); // speed, trim: live.js follows the engine's clock
@@ -19,12 +32,8 @@
       b = L.start + ((b - L.start) % (L.end - L.start));
       T.anchorBeat = b; T.anchorT = performance.now();
     }
-    if (b >= S.session.lengthBeats) {
-      T.playing = false; T.stopBeat = S.session.lengthBeats; T.lastStop = performance.now();
-      setTimeout(() => HX.emit('transport'));
-      /* the engine does not stop at the end by itself: without this it rolls on, silently, while the view says stopped */
-      if (HX.mcp.connected) { T.graceUntil = performance.now() + 2000; HX.mcp.stop().then(sent, refused); }
-      return T.stopBeat;
+    if (b > S.session.lengthBeats) {
+      extendSongEnd(b);
     }
     return b;
   };
@@ -96,7 +105,8 @@
   };
   HX.locate = function (beat, quiet) {
     if (!quiet && busy()) return;
-    beat = HX.clamp(beat, 0, S.session.lengthBeats);
+    beat = Math.max(0, Number.isFinite(+beat) ? +beat : 0);
+    if (S.session && beat > S.session.lengthBeats) extendSongEnd(beat);
     T.stopBeat = beat; T.anchorBeat = beat; T.anchorT = performance.now(); T.trim = 0;
     HX.emit('transport');
     const sample = Math.round(HX.beatsToSec(beat) * S.session.sampleRate);
