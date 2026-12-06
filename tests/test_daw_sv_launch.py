@@ -2508,6 +2508,184 @@ class TestRound5Fixes(unittest.TestCase):
             self.assertEqual(s["domSel"], [f"scene:{expected}"], f"{label} domSel")
             self.assertEqual(s["domSelScene"], [f"scene:{expected}"], f"{label} domSelScene")
 
+    def test_r4_3_dom_drag_multiselect_and_dup_move_per_slot_props(self):
+        out = _run_node(
+            f"""
+            const listeners = {{}}, calls = [];
+            let lastCtxMenu = null;
+            const mkEl = (tag, cls, attrs) => {{
+              const set = new Set((cls || '').split(/\\s+/).filter(Boolean));
+              const ds = {{}}, kids = [], evs = {{}};
+              const el = {{
+                tagName: String(tag || 'div').toUpperCase(),
+                dataset: ds, children: kids, kids,
+                style: {{ setProperty: () => {{}}, removeProperty: () => {{}} }},
+                tabIndex: -1,
+                classList: {{
+                  add: (...cs) => cs.forEach((c) => set.add(c)),
+                  remove: (...cs) => cs.forEach((c) => set.delete(c)),
+                  toggle: (c, f) => (f === undefined ? (set.has(c) ? (set.delete(c), false) : (set.add(c), true)) : (f ? (set.add(c), true) : (set.delete(c), false))),
+                  contains: (c) => set.has(c),
+                }},
+                setAttribute: (k, v) => {{ if (k.startsWith('data-')) ds[k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase())] = String(v); }},
+                getAttribute: () => null,
+                append: (...ns) => ns.forEach((n) => {{ if (n && typeof n === 'object') {{ n.parentNode = el; kids.push(n); }} }}),
+                appendChild: (n) => {{ if (n && typeof n === 'object') {{ n.parentNode = el; kids.push(n); }} return n; }},
+                replaceChildren: (...ns) => {{ kids.length = 0; el.append(...ns); }},
+                addEventListener: (ev, fn) => {{ (evs[ev] = evs[ev] || []).push(fn); }},
+                removeEventListener: () => {{}},
+                dispatch: async (ev, eObj) => {{
+                  for (const fn of (evs[ev] || [])) await fn(eObj);
+                }},
+                querySelector: (sel) => {{ const all = el.querySelectorAll(sel); return all.length ? all[0] : null; }},
+                querySelectorAll: (sel) => {{
+                  const want = sel.includes('.slot.empty') ? 'empty' : sel.includes('.slot.clip') ? 'clip' : sel.includes('.slot') ? 'slot' : null;
+                  if (!want) return [];
+                  const res = [];
+                  const walk = (n) => {{ for (const ch of (n.children || [])) {{ if (ch.classList && ch.classList.contains(want)) res.push(ch); walk(ch); }} }};
+                  walk(el);
+                  return res;
+                }},
+                closest: () => null, contains: () => false, focus: () => {{}},
+              }};
+              for (const [k, v] of Object.entries(attrs || {{}})) el.setAttribute(k, v);
+              return el;
+            }};
+            const viewEl = mkEl('div', '', {{ id: 'viewSession' }});
+            const gridEl = mkEl('div', 'sg', {{ id: 'sesGrid' }});
+            const stripEl = mkEl('div', '', {{ id: 'sesStrip' }});
+            const qbarWrap = mkEl('div', '', {{ id: 'sesBar' }});
+            viewEl.append(gridEl, stripEl, qbarWrap);
+            const slots = {{
+              0: {{ slot: 0, empty: false, name: 'LoopA', regionId: 'r0', beats: 4, quantize: 'eighth', launchStyle: 'gate', followAction: 'again', followAction2: 'none' }},
+              1: {{ slot: 1, empty: false, name: 'LoopB', regionId: 'r1', beats: 4, quantize: 'sixteenth', launchStyle: 'toggle', followAction: 'next', followAction2: 'none' }},
+            }};
+            const S = {{
+              session: {{
+                id: 'r4-3-s', tempo: 120, meter: [4, 4],
+                master: {{ id: 'master', name: 'Master', color: '#e0895d', vol: 0, pan: 0 }},
+                tracks: [{{ id: '312', name: 'Drums', kind: 'audio', color: '#e0895d', vol: 0, pan: 0, clips: [] }}],
+              }},
+              scenes: [], launched: {{}}, ui: {{ view: 'session', selectedTrackId: '312', clipId: null }},
+            }};
+            const h = (tagSpec, attrs, ...children) => {{
+              const parts = String(tagSpec || 'div').split('.');
+              const el = mkEl(parts[0] || 'div', parts.slice(1).join(' '), {{}});
+              if (attrs && typeof attrs === 'object') {{
+                for (const [k, v] of Object.entries(attrs)) {{
+                  if (k === 'className' || k === 'class') String(v).split(/\\s+/).filter(Boolean).forEach((c) => el.classList.add(c));
+                  else if (k === 'dataset' && v) Object.assign(el.dataset, v);
+                  else if (k.startsWith('data-') || k === 'id' || k === 'tabindex' || k === 'role') el.setAttribute(k, v);
+                }}
+              }}
+              const flat = (arr) => arr.forEach((c) => (Array.isArray(c) ? flat(c) : (c && typeof c === 'object' && el.appendChild(c))));
+              flat(children);
+              return el;
+            }};
+            const window = {{
+              addEventListener: () => {{}}, removeEventListener: () => {{}},
+              HX: {{
+                S, h, T: {{ playing: false }},
+                $: (sel) => (sel === '#viewSession' ? viewEl : sel === '#sesGrid' ? gridEl : sel === '#sesStrip' ? stripEl : sel === '#sesBar' ? qbarWrap : null),
+                prefs: {{ get: (_, d) => d, set: () => {{}} }},
+                cues: {{
+                  available: () => true, rolling: false, rows: 8,
+                  columns: () => S.session.tracks,
+                  tracks: {{ '312': {{ trackId: '312', playingSlot: -1, slots }} }},
+                  slot: (tid, n) => (tid === '312' ? slots[n] || null : null),
+                  kick: () => {{}},
+                }},
+                cueSetClip: async (tid, n, src) => {{
+                  if (src && src.clear) {{ delete slots[n]; return {{ ok: true }}; }}
+                  slots[n] = Object.assign({{ slot: n, empty: false, name: 'Moved', regionId: src.regionId || 'r', beats: 4 }}, src.props || {{}});
+                  return {{ ok: true }};
+                }},
+                mcp: {{
+                  connected: true,
+                  has: (t) => ['cue_set_props', 'cue_launch', 'cue_stop'].includes(t),
+                  call: async (name, args) => {{ calls.push({{ name, args }}); return {{ ok: true }}; }},
+                }},
+                openContextMenu: (x, y, items) => {{ lastCtxMenu = items; }},
+                select: (tid, cid) => {{ S.ui.selectedTrackId = tid; S.ui.clipId = cid; }},
+                launch: () => {{}}, launchScene: () => {{}}, stopTrackClip: () => {{}},
+                on: (ev, fn) => {{ (listeners[ev] = listeners[ev] || []).push(fn); }},
+                emit: (ev, p) => {{ (listeners[ev] || []).forEach((fn) => fn(p)); }},
+                onFrame: () => {{}}, bindDrag: () => {{}}, meterDb: () => -60,
+                isTrackSelected: (id) => S.ui.selectedTrackId === id,
+                track: (id) => S.session.tracks.find((t) => t.id === id) || null,
+                fmtDb: () => '0.0', fmtPan: () => 'C', dbToY: () => 0.5, yToDb: () => 0, markHeld: () => {{}},
+                toast: () => {{}}, info: () => {{}},
+              }},
+              localStorage: {{ getItem: () => null, setItem: () => {{}} }},
+            }};
+            global.window = window; global.localStorage = window.localStorage;
+            global.document = {{
+              head: {{ appendChild: () => {{}} }},
+              body: mkEl('body', '', {{}}), documentElement: mkEl('html', '', {{}}),
+              getElementById: (id) => (id === 'viewSession' ? viewEl : id === 'sesGrid' ? gridEl : null),
+              querySelector: () => null, querySelectorAll: (sel) => viewEl.querySelectorAll(sel),
+              createElement: (tag) => mkEl(tag, '', {{}}), addEventListener: () => {{}},
+            }};
+            {REQUIRE_LAUNCH_ALL}
+            require({json.dumps(str(JS / "clips.js"))});
+            window.HX.mountSession();
+            window.HX.emit('session');
+            (async () => {{
+              const L = window.HX.launch;
+              await L.setSlotQuantize('312', 0, 'eighth');
+              await L.setSlotLaunchMode('312', 0, 'gate');
+              await L.setSlotLegato('312', 0, true);
+              await L.setSlotQuantize('312', 1, 'sixteenth');
+              await L.setSlotLaunchMode('312', 1, 'toggle');
+              /* 1) DOM single-slot drag 312:0 -> 312:4 */
+              const target4 = viewEl.querySelectorAll('.slot').find((s) => s.dataset.key === '312:4');
+              await target4.dispatch('drop', {{
+                altKey: false, preventDefault() {{}},
+                dataTransfer: {{ getData: (t) => (t === 'application/x-hx-cue-slot' ? JSON.stringify({{ trackId: '312', slot: 0, kind: 'audio', items: [{{ trackId: '312', slot: 0, kind: 'audio' }}] }}) : '') }},
+              }});
+              const afterSingleDrop = {{
+                src0: [L.getSlotQuantize('312', 0), L.getSlotLaunchMode('312', 0), L.getSlotLegato('312', 0)],
+                dst4: [L.getSlotQuantize('312', 4), L.getSlotLaunchMode('312', 4), L.getSlotLegato('312', 4)],
+              }};
+              /* 2) Duplicate to Next Scene via context menu on 312:4 -> 312:5 */
+              const slot4El = viewEl.querySelectorAll('.slot.clip').find((s) => s.dataset.key === '312:4');
+              await slot4El.dispatch('contextmenu', {{ clientX: 0, clientY: 0, preventDefault() {{}} }});
+              const dupItem = (lastCtxMenu || []).find((it) => it && it.label === 'Duplicate to Next Scene');
+              if (dupItem) await dupItem.run();
+              const afterDup = {{
+                src4: [L.getSlotQuantize('312', 4), L.getSlotLaunchMode('312', 4), L.getSlotLegato('312', 4)],
+                dst5: [L.getSlotQuantize('312', 5), L.getSlotLaunchMode('312', 5), L.getSlotLegato('312', 5)],
+              }};
+              /* 3) Multi-select DOM drag [312:4, 312:1] -> anchor 4 to row 5 (4->5, 1->2) */
+              await L.setSlotQuantize('312', 5, 'bar');
+              await L.setSlotLaunchMode('312', 5, 'repeat');
+              const target2 = viewEl.querySelectorAll('.slot').find((s) => s.dataset.key === '312:2');
+              await target2.dispatch('drop', {{
+                altKey: false, preventDefault() {{}},
+                dataTransfer: {{ getData: (t) => (t === 'application/x-hx-cue-slot' ? JSON.stringify({{
+                  trackId: '312', slot: 1, kind: 'audio',
+                  items: [{{ trackId: '312', slot: 1, kind: 'audio' }}, {{ trackId: '312', slot: 4, kind: 'audio' }}],
+                }}) : '') }},
+              }});
+              const afterMultiDrop = {{
+                src1: [L.getSlotQuantize('312', 1), L.getSlotLaunchMode('312', 1)],
+                src4: [L.getSlotQuantize('312', 4), L.getSlotLaunchMode('312', 4), L.getSlotLegato('312', 4)],
+                dst2: [L.getSlotQuantize('312', 2), L.getSlotLaunchMode('312', 2)],
+                dst5: [L.getSlotQuantize('312', 5), L.getSlotLaunchMode('312', 5), L.getSlotLegato('312', 5)],
+              }};
+              console.log(JSON.stringify({{ afterSingleDrop, afterDup, afterMultiDrop }}));
+            }})();
+            """
+        )
+        self.assertEqual(out["afterSingleDrop"]["src0"], ["global", "trigger", False])
+        self.assertEqual(out["afterSingleDrop"]["dst4"], ["eighth", "gate", True])
+        self.assertEqual(out["afterDup"]["src4"], ["eighth", "gate", True])
+        self.assertEqual(out["afterDup"]["dst5"], ["eighth", "gate", True])
+        self.assertEqual(out["afterMultiDrop"]["src1"], ["global", "trigger"])
+        self.assertEqual(out["afterMultiDrop"]["src4"], ["global", "trigger", False])
+        self.assertEqual(out["afterMultiDrop"]["dst2"], ["sixteenth", "toggle"])
+        self.assertEqual(out["afterMultiDrop"]["dst5"], ["eighth", "gate", True])
+
 
 if __name__ == "__main__":
     unittest.main()

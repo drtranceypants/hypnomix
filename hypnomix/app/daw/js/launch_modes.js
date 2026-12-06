@@ -532,8 +532,8 @@
   I.remapModeMaps = function (mapRow) {
     if (typeof I.remapSlotKeyMap === 'function') { I.remapSlotKeyMap(userSlotModes, mapRow); I.remapSlotKeyMap(slotLegato, mapRow); persistModeState(); }
   };
-  I.moveModeSlot = function (srcKey, dstKey, copy) {
-    if (typeof I.moveSlotKeyMap === 'function') { I.moveSlotKeyMap(userSlotModes, srcKey, dstKey, copy); I.moveSlotKeyMap(slotLegato, srcKey, dstKey, copy); persistModeState(); }
+  I.batchMoveModeSlots = function (moves, copy) {
+    if (typeof I.batchMoveSlotKeyMap === 'function') { I.batchMoveSlotKeyMap(userSlotModes, moves, copy); I.batchMoveSlotKeyMap(slotLegato, moves, copy); persistModeState(); }
   };
   hydrateModeState();
 

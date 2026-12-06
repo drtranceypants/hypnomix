@@ -947,7 +947,7 @@
   }
   async function moveOrCopySlotSelection(anchorTid, anchorRow, items, dstTid, dstRow, copy) {
     if (!Array.isArray(items) || items.length <= 1) {
-      return moveOrCopySlot(anchorTid, anchorRow, dstTid, dstRow, copy);
+      return HX.moveOrCopySlot(anchorTid, anchorRow, dstTid, dstRow, copy);
     }
     const planned = planMultiSlotDrop(anchorTid, anchorRow, items, dstTid, dstRow);
     if (!planned) {
@@ -981,6 +981,7 @@
         if (wasDeact) deactivatedSlots.add(dstKey); else deactivatedSlots.delete(dstKey);
         selectedSlots.add(dstKey);
       });
+      if (HX.launch && typeof HX.launch._onSlotsMoved === 'function') await HX.launch._onSlotsMoved(plan, !!copy);
       saveGridState();
       const afterSnap = captureDemoGridSnapshot();
       pushGridUndo((copy ? 'Copy ' : 'Move ') + plan.length + ' clips',
@@ -993,6 +994,7 @@
     if (HX.editBlocked && HX.editBlocked()) { HX.toast && HX.toast(HX.editBlocked(), 3600); return false; }
     return enqueueCueEdit(async () => {
       const beforeSnap = captureEngineGridSnapshot();
+      const moveSnap = HX.launch && typeof HX.launch._snapshotSlotMoves === 'function' ? HX.launch._snapshotSlotMoves(plan) : null;
       const entries = [];
       const dstKeySet = new Set();
       for (let i = 0; i < plan.length; i++) {
@@ -1047,6 +1049,7 @@
           minEngineRows = Math.min(16, Math.max(minEngineRows, maxDstRow + 1));
           C().rows = Math.min(16, Math.max(C().rows || 8, maxDstRow + 1));
         }
+        if (HX.launch && typeof HX.launch._onSlotsMoved === 'function') await HX.launch._onSlotsMoved(plan, !!copy, moveSnap);
         saveGridState();
         const afterSnap = captureEngineGridSnapshot();
         pushGridUndo((copy ? 'Copy ' : 'Move ') + entries.length + ' clips',
@@ -1063,6 +1066,7 @@
     });
   }
   HX.moveOrCopySlotSelection = moveOrCopySlotSelection;
+  if (HX.launch && typeof HX.launch._wrapGridOps === 'function') HX.launch._wrapGridOps();
   async function shiftEngineRowsDown(fromRow, totalRows) {
     const trks = (C() && C().tracks) || {};
     const tids = Object.keys(trks);
@@ -3162,9 +3166,9 @@
           const parsed = JSON.parse(rawSlot);
           if (parsed && parsed.trackId != null && Number.isInteger(parsed.slot)) {
             if (Array.isArray(parsed.items) && parsed.items.length > 1) {
-              await moveOrCopySlotSelection(parsed.trackId, parsed.slot, parsed.items, t.id, row, !!e.altKey);
+              await HX.moveOrCopySlotSelection(parsed.trackId, parsed.slot, parsed.items, t.id, row, !!e.altKey);
             } else {
-              await moveOrCopySlot(parsed.trackId, parsed.slot, t.id, row, !!e.altKey);
+              await HX.moveOrCopySlot(parsed.trackId, parsed.slot, t.id, row, !!e.altKey);
             }
           }
         } catch (_) {}
@@ -3473,7 +3477,7 @@
               { label: deactivatedSlots.has(key) ? 'Activate Clip' : 'Deactivate Clip', kbd: '0', run: () => HX.toggleDeactivateSelectedSlots() },
               { sep: true },
               { label: 'Show in Clip View', run: () => openBottomClipView(true) },
-              n + 1 < 16 && { label: 'Duplicate to Next Scene', run: () => moveOrCopySlot(t.id, n, t.id, n + 1, true) },
+              n + 1 < 16 && { label: 'Duplicate to Next Scene', run: () => HX.moveOrCopySlot(t.id, n, t.id, n + 1, true) },
               { sep: true },
               { label: 'Clear Slot', kbd: '⌫', danger: true, run: () => HX.cueClear(t.id, n) },
             ].filter(Boolean), (s.name || 'Clip') + ' slot actions');

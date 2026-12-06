@@ -111,7 +111,6 @@
     if (cs) { cs.followAction = saved.follow_action; cs.followAction2 = saved.follow_action2 || 'none'; }
     return { name: 'cue_set_props', args };
   }
-
   function captureAndClearSlotFollow(map, tid, n, s, calls) {
     const fa1 = s.followAction || s.follow_action || 'none', fa2 = s.followAction2 || s.follow_action2 || 'none';
     if (fa1 === 'none' && fa2 === 'none') return;
@@ -119,7 +118,6 @@
     calls.push({ name: 'cue_set_props', args: { track_id: tid, slot: n, follow_action: 'none', follow_action2: 'none' } });
     s.followAction = 'none'; s.followAction2 = 'none';
   }
-
   async function restoreSceneOverriddenClips() {
     const keys = Object.keys(sceneOverriddenClipFollows);
     if (!keys.length) return;
@@ -133,8 +131,6 @@
     if (calls.length) await batchCueProps(calls);
     persistFollowState();
   }
-
-  /* Suppress clip Follow Actions on row `sceneIdx` so the Scene Follow Action overrides them (Spec 7.4, R2-08 persisted) */
   async function suppressClipFollowsForScene(sceneIdx) {
     if (!(HX.cues && HX.cues.tracks)) return;
     const calls = [];
@@ -196,18 +192,32 @@
     delete userSlotFollows[k][field];
     if (!Object.keys(userSlotFollows[k]).length) delete userSlotFollows[k];
   }
-  async function applyMovedOverride(srcKey, dstTid, dstRow, copy, saved) {
-    const dstKey = I.slotKey(dstTid, dstRow), dr = Number(dstRow);
-    if (typeof I.moveSlotKeyMap === 'function') I.moveSlotKeyMap(userSlotFollows, srcKey, dstKey, copy);
-    if (typeof I.moveQuantSlot === 'function') I.moveQuantSlot(srcKey, dstKey, copy);
-    if (typeof I.moveModeSlot === 'function') I.moveModeSlot(srcKey, dstKey, copy);
-    if (!saved) return;
-    if (!copy && srcKey !== dstKey) delete sceneOverriddenClipFollows[srcKey];
-    const dstSaved = Object.assign({}, saved, { trackId: dstTid, slot: dr });
-    if (activeSceneFollow && dr === activeSceneFollow.sceneIdx) sceneOverriddenClipFollows[dstKey] = dstSaved;
-    else await batchCueProps([buildRestoreCall(dstSaved)]);
-    persistFollowState();
+  async function applySlotMoves(moves, copy, savedMap) {
+    if (!Array.isArray(moves) || !moves.length) return;
+    if (typeof I.batchMoveSlotKeyMap === 'function') I.batchMoveSlotKeyMap(userSlotFollows, moves, copy);
+    if (typeof I.batchMoveQuantSlots === 'function') I.batchMoveQuantSlots(moves, copy);
+    if (typeof I.batchMoveModeSlots === 'function') I.batchMoveModeSlots(moves, copy);
+    const dstSet = new Set(moves.map((m) => I.slotKey(m.dstTid, m.dstRow))), restoreCalls = [];
+    let touched = false;
+    moves.forEach((m) => {
+      const sk = I.slotKey(m.srcTid, m.srcRow), dk = I.slotKey(m.dstTid, m.dstRow), dr = Number(m.dstRow);
+      const saved = savedMap ? savedMap[sk] : (sceneOverriddenClipFollows[sk] ? Object.assign({}, sceneOverriddenClipFollows[sk]) : null);
+      if (!copy && sk !== dk && !dstSet.has(sk) && sceneOverriddenClipFollows[sk]) { delete sceneOverriddenClipFollows[sk]; touched = true; }
+      if (!saved) return;
+      touched = true;
+      const dstSaved = Object.assign({}, saved, { trackId: m.dstTid, slot: dr });
+      if (activeSceneFollow && dr === activeSceneFollow.sceneIdx) sceneOverriddenClipFollows[dk] = dstSaved;
+      else restoreCalls.push(buildRestoreCall(dstSaved));
+    });
+    if (restoreCalls.length) await batchCueProps(restoreCalls);
+    if (touched) persistFollowState();
   }
+  L._snapshotSlotMoves = (moves) => {
+    const out = Object.create(null);
+    (moves || []).forEach((m) => { const k = I.slotKey(m.srcTid, m.srcRow); if (sceneOverriddenClipFollows[k]) out[k] = Object.assign({}, sceneOverriddenClipFollows[k]); });
+    return out;
+  };
+  L._onSlotsMoved = (moves, copy, snap) => applySlotMoves(moves, !!copy, snap);
   function remapSceneReorder(f, t) {
     const mapRow = (r) => (r === f ? t : (f < t && r > f && r <= t) ? r - 1 : (t < f && r >= t && r < f) ? r + 1 : r);
     if (S.session && S.session.sceneFollowActions) {
@@ -319,30 +329,22 @@
       for (const tid of Object.keys(HX.cues.tracks)) {
         const sl = HX.cues.tracks[tid] && HX.cues.tracks[tid].slots;
         if (!sl) continue;
-        for (const sk of Object.keys(sl)) {
-          const s = sl[sk], n = Number(s && s.slot != null ? s.slot : sk);
-          if (s && !s.empty && Number.isInteger(n) && n >= 0 && n < rows) mask[n] = true;
-        }
+        for (const sk of Object.keys(sl)) { const s = sl[sk], n = Number(s && s.slot != null ? s.slot : sk); if (s && !s.empty && Number.isInteger(n) && n >= 0 && n < rows) mask[n] = true; }
       }
       return mask;
     }
     if (Array.isArray(S.scenes)) for (let i = 0; i < Math.min(rows, S.scenes.length); i++) mask[i] = !!(S.scenes[i] && Array.isArray(S.scenes[i].slots) && S.scenes[i].slots.some(Boolean));
     return mask;
   }
-
   function sceneLinkedBeats(sceneIdx, bpb) {
     let maxBeats = 0;
-    if (HX.cues && HX.cues.tracks) {
-      for (const tid of Object.keys(HX.cues.tracks)) {
-        const s = HX.cues.tracks[tid] && HX.cues.tracks[tid].slots && HX.cues.tracks[tid].slots[sceneIdx];
-        if (s && !s.empty && Number(s.beats) > maxBeats) maxBeats = Number(s.beats);
-      }
+    if (HX.cues && HX.cues.tracks) for (const tid of Object.keys(HX.cues.tracks)) {
+      const s = HX.cues.tracks[tid] && HX.cues.tracks[tid].slots && HX.cues.tracks[tid].slots[sceneIdx];
+      if (s && !s.empty && Number(s.beats) > maxBeats) maxBeats = Number(s.beats);
     }
     return maxBeats > 0 ? maxBeats : bpb;
   }
-
   L.getSceneFollowConfig = function (sceneIdx) { return L.normalizeSceneFollow(S.session && S.session.sceneFollowActions && S.session.sceneFollowActions[Math.max(0, Math.floor(Number(sceneIdx) || 0))]); };
-
   L.setSceneFollowConfig = function (sceneIdx, patch) {
     const idx = Math.max(0, Math.floor(Number(sceneIdx) || 0));
     const merged = L.normalizeSceneFollow(Object.assign({}, L.getSceneFollowConfig(idx), patch || {}));
@@ -353,11 +355,9 @@
     if (HX.emit) HX.emit('scene-follow', { scene: idx, config: merged });
     return merged;
   };
-
   L.resolveSceneFollowAction = function (sceneIdx, totalScenesOrMask, cfg, rng) {
     return L.resolveFollowAction(sceneIdx, totalScenesOrMask, Object.assign({}, L.normalizeSceneFollow(cfg || L.getSceneFollowConfig(sceneIdx)), { linked: false }), rng);
   };
-
   L.getActiveSceneFollow = function () { return activeSceneFollow ? Object.assign({}, activeSceneFollow) : null; };
 
   L.onSceneLaunched = function (sceneIdx, opts) {
@@ -490,13 +490,10 @@
     if (typeof HX.moveOrCopySlot === 'function' && !HX.moveOrCopySlot._hxFollowWrapped) {
       const prevMove = HX.moveOrCopySlot;
       const wrappedMove = async function (srcTid, srcRow, dstTid, dstRow, copy) {
-        const srcKey = I.slotKey(srcTid, srcRow), saved = sceneOverriddenClipFollows[srcKey] ? Object.assign({}, sceneOverriddenClipFollows[srcKey]) : null;
+        const m = [{ srcTid, srcRow, dstTid, dstRow }], snap = L._snapshotSlotMoves(m);
         inMoveHook = true;
-        try {
-          const ok = await prevMove.apply(this, arguments);
-          if (ok !== false) await applyMovedOverride(srcKey, dstTid, dstRow, !!copy, saved);
-          return ok;
-        } finally { inMoveHook = false; }
+        try { const ok = await prevMove.apply(this, arguments); if (ok !== false) await applySlotMoves(m, !!copy, snap); return ok; }
+        finally { inMoveHook = false; }
       };
       wrappedMove._hxFollowWrapped = true; HX.moveOrCopySlot = wrappedMove;
     }
@@ -512,7 +509,10 @@
               const s = sceneOverriddenClipFollows[ok];
               return ok !== k && ((src.regionId && s.regionId === src.regionId) || (src.file && s.file === src.file));
             });
-            if (matchKey) await applyMovedOverride(matchKey, tid, n, true, Object.assign({}, sceneOverriddenClipFollows[matchKey]));
+            if (matchKey) {
+              const p = I.parseSlotKey(matchKey);
+              if (p) await applySlotMoves([{ srcTid: p.trackId, srcRow: p.slot, dstTid: tid, dstRow: n }], true, { [matchKey]: Object.assign({}, sceneOverriddenClipFollows[matchKey]) });
+            }
           }
         }
         return res;
@@ -529,6 +529,7 @@
       wrappedReo._hxFollowWrapped = true; HX.reorderScene = wrappedReo;
     }
   }
+  L._wrapGridOps = wrapGridOps;
   wrapLaunchScene(); wrapBackToArrangement(); wrapGridOps();
 
   function handleGlobalFollowClick(e) {
