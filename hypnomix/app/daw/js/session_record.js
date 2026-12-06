@@ -428,7 +428,7 @@
         stopRes = await HX.mcp.call(
           'cue_record_stop',
           { track_id: trackId, slot, stop_transport: !!o.stopTransport, wait: false },
-          { quiet: true, timeoutMs: 35000 },
+          { quiet: true, timeoutMs: 40000 },
         );
       }
 

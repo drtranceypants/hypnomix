@@ -98,11 +98,11 @@
       }
       if (Array.isArray(j.deactivated)) {
         deactivatedSlots.clear();
-        j.deactivated.forEach((k) => { if (typeof k === 'string') deactivatedSlots.add(k); });
+        j.deactivated.forEach((key) => { if (typeof key === 'string') deactivatedSlots.add(key); });
       }
       if (Array.isArray(j.noStop)) {
         noStopSlots.clear();
-        j.noStop.forEach((k) => { if (typeof k === 'string') noStopSlots.add(k); });
+        j.noStop.forEach((key) => { if (typeof key === 'string') noStopSlots.add(key); });
       }
       if (j.cueSources && typeof j.cueSources === 'object') {
         HX.cueSources = HX.cueSources || {};
@@ -4461,6 +4461,7 @@
       if (!grid || !S.ui || S.ui.view !== 'session') return;
       if (e.altKey || e.metaKey) return;
       if (HX.modalOpen && HX.modalOpen()) return;
+      if (HX.noEngineScreen && HX.noEngineScreen()) return;
       const act = document.activeElement;
       if (act && grid.contains(act)) return; /* handled directly by grid's slotKey */
       const tag = act && act.tagName ? String(act.tagName).toUpperCase() : '';

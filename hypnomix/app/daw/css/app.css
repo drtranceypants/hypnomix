@@ -2781,7 +2781,7 @@ button { cursor: default; }
 .stoprow.queued-stop b { background: var(--sg-play); animation: blink .28s steps(2) infinite; }
 .stoprow.playing { justify-content: flex-start; background: color-mix(in srgb, var(--sg-play) 12%, var(--bg1)); }
 .stoprow.playing b { background: var(--tx1); }
-.stoprow .tstat-info { display: none; align-items: center; justify-content: center; gap: 4px; flex: 1 1 auto; min-width: 0; font: 600 10px/1 var(--mono); color: var(--tx0); }
+.stoprow .tstat-info { display: none; align-items: center; justify-content: center; gap: 4px; flex: 1 1 auto; min-width: 0; font: 600 10.5px/1 var(--mono); color: var(--tx0); }
 .stoprow.playing .tstat-info { display: inline-flex; }
 .stoprow .tstat-cnt, .stoprow .tstat-len, .stoprow .tstat-rem { white-space: nowrap; flex: none; font-variant-numeric: tabular-nums; }
 .stoprow .tstat-cnt { color: var(--sg-play-text); }
