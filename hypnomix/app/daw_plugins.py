@@ -27,6 +27,32 @@ from pathlib import Path
 
 MAX_TTL = 4 * 1024 * 1024          # a bundle's Turtle file larger than this is not read
 MAX_LUA = 1024 * 1024
+_CACHE_MAX = 512
+_MISS = object()
+_lock = threading.RLock()          # RLock: for_engine() calls catalogue() -> lv2_bundle()/lua_script() under _lock
+_lv2_cache = {}
+_lua_cache = {}
+
+
+def _cache_get(cache, key):
+    """Look up `key` under `_lock`, refresh LRU order, and return a shallow copy on hit or `_MISS`."""
+    with _lock:
+        if key not in cache:
+            return _MISS
+        val = cache.pop(key)
+        cache[key] = val
+        return val.copy() if isinstance(val, dict) else val
+
+
+def _cache_put(cache, key, value):
+    """Store a shallow copy of `value` under `_lock`, evicting the oldest entry past `_CACHE_MAX`."""
+    stored = value.copy() if isinstance(value, dict) else value
+    with _lock:
+        if key in cache:
+            cache.pop(key)
+        elif len(cache) >= _CACHE_MAX:
+            cache.pop(next(iter(cache)))
+        cache[key] = stored
 
 # ---------------------------------------------------------------- descriptions
 # The engine's own plug-ins, by the name the engine lists.
@@ -405,18 +431,35 @@ def _unit(g, obj):
 
 def lv2_bundle(folder):
     """One .lv2 bundle -> {plug-in URI: meta}. Reads the bundle's .ttl files only."""
-    g = Graph()
-    folder = Path(folder)
+    folder_path = Path(folder)
     try:
-        files = sorted(p for p in folder.iterdir() if p.suffix == ".ttl" and p.is_file())
-        base = folder.resolve().as_uri() + "/"
-    except (OSError, ValueError):
+        resolved = folder_path.resolve()
+        folder_resolved = str(resolved)
+        base = resolved.as_uri() + "/"
+        files = sorted(p for p in folder_path.iterdir() if p.suffix == ".ttl" and p.is_file())
+    except (OSError, ValueError, RuntimeError):
         return {}
-    for f in files:
+    entries = []
+    for p in files:
         try:
-            if f.stat().st_size <= MAX_TTL:
+            entries.append((p, p.stat()))
+        except OSError:
+            continue
+    sig = tuple((p.name, st.st_mtime_ns, st.st_size) for p, st in entries)
+    cache_key = (folder_resolved, sig)
+    cached = _cache_get(_lv2_cache, cache_key)
+    if cached is not _MISS:
+        return cached
+    g = Graph()
+    read_error = False
+    for f, st in entries:
+        try:
+            if st.st_size <= MAX_TTL:
                 parse_turtle(f.read_text(encoding="utf-8", errors="replace"), g, base)
-        except (OSError, ValueError, RecursionError):
+        except OSError:
+            read_error = True
+            continue
+        except (ValueError, RecursionError):
             continue
     out = {}
     for s, po in list(g.items()):
@@ -469,6 +512,8 @@ def lv2_bundle(folder):
         out[s] = {"by": "port", "klass": klass[0] if klass else "", "params": params,
                   "inline": ("iri", INLINE) in po.get(LV2 + "extensionData", []),
                   "presets": sorted(presets, key=lambda p: p["name"].lower())}
+    if not read_error:
+        _cache_put(_lv2_cache, cache_key, out)
     return out
 
 
@@ -681,14 +726,26 @@ def _lua_table(text, func):
 def lua_script(path):
     """One Lua plug-in script -> meta (params by position in its dsp_params list), or None."""
     p = Path(path)
+    if p.suffix != ".lua":
+        return None
     try:
-        if p.suffix != ".lua" or p.stat().st_size > MAX_LUA:
-            return None
+        p_resolved = str(p.resolve())
+        st = p.stat()
+    except (OSError, ValueError, RuntimeError):
+        return None
+    if st.st_size > MAX_LUA:
+        return None
+    cache_key = (p_resolved, (st.st_mtime_ns, st.st_size))
+    cached = _cache_get(_lua_cache, cache_key)
+    if cached is not _MISS:
+        return cached
+    try:
         text = p.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return None
     rows = _lua_table(text, "dsp_params")
     if not isinstance(rows, list):
+        _cache_put(_lua_cache, cache_key, None)
         return None
     params, names = {}, []
     for ix, r in enumerate(rows):
@@ -707,8 +764,9 @@ def lua_script(path):
         if m:
             m["name"] = names[-1]
             params[str(ix)] = m
+    preset_rows = _lua_table(text, "presets")
     presets = []
-    for r in (_lua_table(text, "presets") or []) if isinstance(_lua_table(text, "presets"), list) else []:
+    for r in preset_rows if isinstance(preset_rows, list) else []:
         if not isinstance(r, dict) or not isinstance(r.get("name"), str) or not isinstance(r.get("params"), dict):
             continue
         values = []
@@ -720,13 +778,14 @@ def lua_script(path):
                 values.append([str(ix), v])
         if values:
             presets.append({"name": r["name"], "values": sorted(values, key=lambda x: int(x[0]))})
-    return {"by": "index", "klass": "", "inline": bool(re.search(r"\bfunction\s+render_inline\s*\(", text)),
-            "params": params, "names": names, "presets": presets}
+    result = {"by": "index", "klass": "", "inline": bool(re.search(r"\bfunction\s+render_inline\s*\(", text)),
+              "params": params, "names": names, "presets": presets}
+    _cache_put(_lua_cache, cache_key, result)
+    return result
 
 
 # ---------------------------------------------------------------- the answer
 _cache = {"key": None, "value": None}
-_lock = threading.Lock()
 
 
 def catalogue(plugins, engine=None, dirs=None):

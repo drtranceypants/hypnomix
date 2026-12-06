@@ -9,14 +9,22 @@ script's tables. The bundles and scripts here are made up for the test; the same
 The page's part is checked by RUNNING its functions in Node.js or JavaScriptCore; without either the test skips and
 says so."""
 import json
+import os
 import re
 import subprocess
 import tempfile
+import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from hypnomix.app import daw_plugins as P
 from tests import _jscheck
+
+
+def _bump_mtime(path, delta_ns=2_000_000_000):
+    st = path.stat()
+    os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + delta_ns))
 
 ROOT = Path(__file__).resolve().parent.parent
 JS = ROOT / "hypnomix" / "app" / "daw" / "js"
@@ -182,6 +190,97 @@ class Lv2(unittest.TestCase):
         self.assertEqual(a["what"]["vst3:x"]["what"], "reverb")
         self.assertEqual(calls, ["plugin_list_available"] * 2)
 
+    def test_lv2_bundle_caches_by_mtime_and_invalidates_on_change(self):
+        single = Path(self.tmp.name) / "single.lv2"
+        single.mkdir()
+        single_ttl = single / "comp.ttl"
+        single_ttl.write_text(PLUGIN, encoding="utf-8")
+
+        with mock.patch.object(P, "parse_turtle", wraps=P.parse_turtle) as parse_mock:
+            m1 = P.lv2_bundle(single)
+            m2 = P.lv2_bundle(single)
+            self.assertEqual(parse_mock.call_count, 1)
+            self.assertEqual(m1, m2)
+            self.assertIsNot(m1, m2)
+            m2["urn:test:comp"] = {"tampered": True}
+            self.assertEqual(P.lv2_bundle(single)["urn:test:comp"]["params"]["0"]["def"], 10.0)
+            self.assertEqual(parse_mock.call_count, 1)
+
+        plugins = [{"pluginId": "lv2:urn:test:comp", "uniqueId": "urn:test:comp", "typeLabel": "LV2", "name": "Test Comp", "category": "Plugin"}]
+        cat_dir = Path(self.tmp.name) / "cat"
+        cat_bundle = cat_dir / "comp.lv2"
+        cat_bundle.mkdir(parents=True)
+        for name, text in (("manifest.ttl", MANIFEST), ("comp.ttl", PLUGIN), ("presets.ttl", PRESETS)):
+            (cat_bundle / name).write_text(text, encoding="utf-8")
+
+        with mock.patch.object(P, "parse_turtle", wraps=P.parse_turtle) as parse_mock:
+            c1 = P.catalogue(plugins, dirs=[cat_dir])
+            first_calls = parse_mock.call_count
+            self.assertEqual(first_calls, 3)
+            c2 = P.catalogue(plugins, dirs=[cat_dir])
+            self.assertEqual(parse_mock.call_count, first_calls)
+            self.assertEqual(c1, c2)
+
+            comp_ttl = cat_bundle / "comp.ttl"
+            comp_ttl.write_text(PLUGIN.replace("lv2:default 10.0", "lv2:default 25.0"), encoding="utf-8")
+            _bump_mtime(comp_ttl)
+            c3 = P.catalogue(plugins, dirs=[cat_dir])
+            self.assertEqual(parse_mock.call_count, first_calls + 3)
+            self.assertEqual(c3["meta"]["urn:test:comp"]["params"]["0"]["def"], 25.0)
+
+            # Size-only change with original mtime restored also invalidates cache
+            st_before = comp_ttl.stat()
+            comp_ttl.write_text(PLUGIN.replace("lv2:default 10.0", "lv2:default 125.0"), encoding="utf-8")
+            os.utime(comp_ttl, ns=(st_before.st_atime_ns, st_before.st_mtime_ns))
+            c4 = P.lv2_bundle(cat_bundle)
+            self.assertEqual(parse_mock.call_count, first_calls + 6)
+            self.assertEqual(c4["urn:test:comp"]["params"]["0"]["def"], 125.0)
+
+            # Adding and removing a .ttl file in a bundle invalidates cache
+            extra_ttl = single / "presets.ttl"
+            extra_ttl.write_text(PRESETS, encoding="utf-8")
+            with_presets = P.lv2_bundle(single)
+            self.assertEqual(len(with_presets["urn:test:comp"]["presets"]), 1)
+            extra_ttl.unlink()
+            without_presets = P.lv2_bundle(single)
+            self.assertEqual(without_presets["urn:test:comp"]["presets"], [])
+
+    def test_lv2_bundle_missing_empty_and_unreadable_do_not_poison_cache(self):
+        late = Path(self.tmp.name) / "late.lv2"
+        self.assertEqual(P.lv2_bundle(late), {})
+        late.mkdir()
+        (late / "comp.ttl").write_text(PLUGIN, encoding="utf-8")
+        self.assertIn("urn:test:comp", P.lv2_bundle(late))
+
+        empty = Path(self.tmp.name) / "empty.lv2"
+        empty.mkdir()
+        self.assertEqual(P.lv2_bundle(empty), {})
+        (empty / "comp.ttl").write_text(PLUGIN, encoding="utf-8")
+        self.assertIn("urn:test:comp", P.lv2_bundle(empty))
+
+        perm = Path(self.tmp.name) / "perm.lv2"
+        perm.mkdir()
+        (perm / "comp.ttl").write_text(PLUGIN, encoding="utf-8")
+        with mock.patch.object(Path, "read_text", side_effect=PermissionError("denied")):
+            self.assertEqual(P.lv2_bundle(perm), {})
+        self.assertIn("urn:test:comp", P.lv2_bundle(perm))
+
+    def test_for_engine_with_lv2_and_lua_reenters_lock_cleanly(self):
+        prev = dict(P._cache)
+        self.addCleanup(lambda: P._cache.update(prev))
+        lua = Path(self.tmp.name) / "tone.lua"
+        lua.write_text(LUA, encoding="utf-8")
+
+        def engine(method, params):
+            return {"structuredContent": {"plugins": [
+                {"pluginId": "lv2:urn:test:comp", "uniqueId": "urn:test:comp", "typeLabel": "LV2", "name": "Test Comp", "category": "Plugin"},
+                {"pluginId": "lua:tone", "uniqueId": "tone", "typeLabel": "Lua", "name": "Test Tone", "category": "Instrument", "path": str(lua)},
+            ]}}
+
+        with mock.patch.object(P, "lv2_dirs", return_value=[self.tmp.name]):
+            res = P.for_engine(engine, "test-reentrant-lock")
+        self.assertEqual(sorted(res["meta"]), ["tone", "urn:test:comp"])
+
 
 class Review1(unittest.TestCase):
     """Review round 1: hostile input always returns, and one bad bundle never empties the answer."""
@@ -243,6 +342,93 @@ class Lua(unittest.TestCase):
                          '  for i = 1, 4 do t[i] = { ["type"] = "input", name = "P" .. i, min = 0, max = 1, default = 0 } end\n  return t\nend\n', encoding="utf-8")
             m = P.lua_script(f)
         self.assertFalse((m or {}).get("params"))
+
+    def test_lua_script_caches_by_mtime_and_invalidates_on_change(self):
+        with tempfile.TemporaryDirectory(prefix="hypnomix-") as tmp:
+            f = Path(tmp) / "tone.lua"
+            f.write_text(LUA, encoding="utf-8")
+            with mock.patch.object(P, "_lua_table", wraps=P._lua_table) as table_mock:
+                m1 = P.lua_script(f)
+                first_calls = table_mock.call_count
+                self.assertEqual(first_calls, 2)
+                m2 = P.lua_script(f)
+                self.assertEqual(table_mock.call_count, first_calls)
+                self.assertEqual(m1, m2)
+                self.assertIsNot(m1, m2)
+                m2["klass"] = "tampered"
+                self.assertEqual(P.lua_script(f)["klass"], "")
+                self.assertEqual(table_mock.call_count, first_calls)
+
+                updated = LUA.replace("default = 1000", "default = 880").replace("Frequency = 440", "Frequency = 220")
+                f.write_text(updated, encoding="utf-8")
+                _bump_mtime(f)
+                m3 = P.lua_script(f)
+                self.assertEqual(table_mock.call_count, first_calls + 2)
+                self.assertEqual(m3["params"]["0"]["def"], 880)
+                self.assertEqual(m3["presets"][0]["values"][0], ["0", 220])
+
+    def test_lua_script_missing_unreadable_and_cache_bounds_and_threads(self):
+        with tempfile.TemporaryDirectory(prefix="hypnomix-") as tmp:
+            root = Path(tmp)
+            f = root / "late.lua"
+            self.assertIsNone(P.lua_script(f))
+            f.write_text("function dsp_params () return nil end\n", encoding="utf-8")
+            with mock.patch.object(P, "_lua_table", wraps=P._lua_table) as table_mock:
+                self.assertIsNone(P.lua_script(f))
+                self.assertEqual(table_mock.call_count, 1)
+                self.assertIsNone(P.lua_script(f))
+                self.assertEqual(table_mock.call_count, 1)
+
+            f.write_text(LUA, encoding="utf-8")
+            _bump_mtime(f)
+            self.assertEqual(P.lua_script(f)["params"]["0"]["def"], 1000)
+
+            perm = root / "perm.lua"
+            perm.write_text(LUA, encoding="utf-8")
+            with mock.patch.object(Path, "read_text", side_effect=PermissionError("denied")):
+                self.assertIsNone(P.lua_script(perm))
+            self.assertEqual(P.lua_script(perm)["params"]["0"]["def"], 1000)
+
+            # Cache bounds & concurrent access
+            saved_lv2, saved_lua = dict(P._lv2_cache), dict(P._lua_cache)
+
+            def _restore():
+                with P._lock:
+                    P._lv2_cache.clear()
+                    P._lv2_cache.update(saved_lv2)
+                    P._lua_cache.clear()
+                    P._lua_cache.update(saved_lua)
+
+            self.addCleanup(_restore)
+            for i in range(P._CACHE_MAX + 10):
+                b = root / f"b{i}.lv2"
+                b.mkdir()
+                P.lv2_bundle(b)
+                lf = root / f"s{i}.lua"
+                lf.write_text(f"function dsp_params () return {{ {{ name = 'P{i}', default = {i} }} }} end\n", encoding="utf-8")
+                P.lua_script(lf)
+            self.assertEqual(len(P._lv2_cache), P._CACHE_MAX)
+            self.assertEqual(len(P._lua_cache), P._CACHE_MAX)
+
+            errors = []
+            bundle = root / "threads.lv2"
+            bundle.mkdir()
+            (bundle / "comp.ttl").write_text(PLUGIN, encoding="utf-8")
+
+            def worker():
+                try:
+                    for _ in range(10):
+                        assert "urn:test:comp" in P.lv2_bundle(bundle)
+                        assert P.lua_script(perm)["params"]["0"]["def"] == 1000
+                except Exception as exc:
+                    errors.append(exc)
+
+            threads = [threading.Thread(target=worker) for _ in range(4)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            self.assertEqual(errors, [])
 
 
 class Route(unittest.TestCase):
