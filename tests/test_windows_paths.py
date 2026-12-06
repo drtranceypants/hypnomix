@@ -79,6 +79,14 @@ class TestWindowsSafeOutputDir(unittest.TestCase):
             self.assertIn("not writable", reason)
 
 
+
+def _without_archive(key):
+    """The shipped manifest with no archive published for `key`, as a manifest() stand-in."""
+    import copy
+    m = copy.deepcopy(EA.manifest())
+    m["platforms"].pop(key, None)                                            # manifest() leaves out a platform with no archive
+    return lambda: m
+
 class TestStudioUnavailableFallback(unittest.TestCase):
     INTEL_LINE = "HypnoMix Studio is coming later for Intel Macs; HypnoMix Standalone works with Live, REAPER or another DAW."
     WIN_LINE = "HypnoMix Studio is coming later for Windows; HypnoMix Standalone works with Live, REAPER or another DAW."
@@ -112,7 +120,10 @@ class TestStudioUnavailableFallback(unittest.TestCase):
                         mock.patch("platform.system", return_value=sys_name), \
                         mock.patch("platform.machine", return_value=mach), \
                         mock.patch("subprocess.run", return_value=fake_no_rosetta), \
-                        mock.patch.object(I, "download", side_effect=AssertionError("must never download")):
+                        mock.patch.object(I, "download", side_effect=AssertionError("must never download")), \
+                        mock.patch.object(EA, "manifest", _without_archive(expected_key)):
+                    # a platform the shipped manifest publishes no archive for (1.1.0 ships Intel and Windows as beta,
+                    # so the "not available" path is tested with that platform's address taken out)
                     self.assertEqual(EA.platform_key(), expected_key)
                     self.assertFalse(EA.studio_supported())
                     self.assertIsNone(EA.entry())

@@ -599,8 +599,14 @@ class Shipped(unittest.TestCase):
         self.assertGreater(e["size"], 10 << 20)
         self.assertTrue(e["url"].endswith(f"/HypnoMix-engine-{d['engine']}-mac-arm64.tar.gz"), e["url"])
 
-    def test_it_can_be_added_on_apple_silicon_and_nowhere_else_yet(self):
-        with tempfile.TemporaryDirectory() as td, mock.patch.dict(os.environ, {"HYPNOMIX_HOME": td}):
+    def test_a_platform_without_a_published_archive_cannot_add_it(self):
+        import copy
+        real = EA.manifest()
+        blank = copy.deepcopy(real)
+        for key in ("darwin-x86_64", "windows-x64", "linux-x86_64"):          # 1.1.0 publishes Intel and Windows (beta): test the unpublished path
+            blank["platforms"].pop(key, None)
+        with tempfile.TemporaryDirectory() as td, mock.patch.dict(os.environ, {"HYPNOMIX_HOME": td}), \
+                mock.patch.object(EA, "manifest", lambda: blank):
             with mock.patch.object(EA, "platform_key", lambda: "darwin-arm64"):
                 s = EA.state()
                 self.assertTrue(s["available"])
@@ -921,6 +927,15 @@ class Archive(Base):
                     EA.pack(kit, out)
                 self.assertIn(word, str(cm.exception))
                 self.assertFalse(out.exists() or out.with_name(out.name + ".part").exists())
+
+    def test_github_build_machine_paths_are_not_a_builders_home(self):
+        # prebuilt MSYS2 libraries in the Windows kit carry C:\\Users\\runneradmin\\.cargo paths: a public CI account
+        for ok in (rb"C:\Users\runneradmin\.cargo\x.rs", b"D:/Users/runner/x", b"/Users/runner/work/x", b"/home/runner/x"):
+            with tempfile.TemporaryDirectory() as td:
+                self.assertEqual(EA.kit_problems(make_kit(td, extra={"bin/lib.dll": b"x" + ok + b"y"})), [], ok)
+        for bad in (rb"C:\Users\nick\x", rb"C:\Users\runneradminX\x", b"/Users/nick/x", b"/home/user/x"):
+            with tempfile.TemporaryDirectory() as td:
+                self.assertTrue(EA.kit_problems(make_kit(td, extra={"bin/lib.dll": b"x" + bad + b"y"})), bad)
 
     def test_the_builders_own_home_path_or_login_name_is_refused(self):
         import getpass

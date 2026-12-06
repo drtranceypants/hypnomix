@@ -435,9 +435,11 @@ NOTICE_TESTS = (re.compile(r"general public licen[sc]e", re.I),
                 re.compile(r"source", re.I),
                 re.compile(r"https?://|will be published with the first release that includes the engine", re.I),
                 re.compile(r"(version|commit|revision|built from)[^A-Za-z0-9\n]+[A-Za-z0-9._-]*[0-9a-f.]{4,}", re.I))
-HOME_PATH = re.compile(rb"/Users/(?!Shared/)[A-Za-z0-9._-]+/")
-HOME_PATH_WIN = re.compile(rb"[A-Za-z]:[/\\]Users[/\\](?!Public[/\\])[A-Za-z0-9._-]+[/\\]")
-HOME_PATH_LINUX = re.compile(rb"/home/[A-Za-z0-9._-]+/")
+# GitHub's build machines (runner, runneradmin) are public accounts, not a person's: prebuilt third-party libraries
+# (MSYS2's rav1e and librsvg, for instance) carry their source paths, so they are not a builder's home.
+HOME_PATH = re.compile(rb"/Users/(?!Shared/|runner/|runneradmin/)[A-Za-z0-9._-]+/")
+HOME_PATH_WIN = re.compile(rb"[A-Za-z]:[/\\]Users[/\\](?!Public[/\\]|runneradmin[/\\]|runner[/\\])[A-Za-z0-9._-]+[/\\]")
+HOME_PATH_LINUX = re.compile(rb"/home/(?!runner/|runneradmin/)[A-Za-z0-9._-]+/")
 NO_LICENCE = "the engine kit has no licence text: COPYING (the GNU General Public License) must be at the top of the kit"
 NO_NOTICE = ("the engine kit has no source notice: SOURCE.txt must say the licence (GNU General Public License, version 2 or "
              "later), that the source is available and where or when it is published, and the version or commit it was built from")

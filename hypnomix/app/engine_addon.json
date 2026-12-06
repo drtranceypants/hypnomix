@@ -20,9 +20,9 @@
       "min_os": "macOS 11"
     },
     "windows-x64": {
-      "url": "",
-      "sha256": "",
-      "size": 0,
+      "url": "https://github.com/drtranceypants/hypnomix/releases/download/v1.1.0/HypnoMix-engine-0.5.0-windows-x64.tar.gz",
+      "sha256": "894b284aaf200155edacf605a8129c64cfd9a87e83478f8d2605aeff3a72f62b",
+      "size": 94853696,
       "signature": "",
       "beta": true,
       "min_os": "Windows 10 or 11 (64-bit)"
