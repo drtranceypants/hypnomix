@@ -2659,7 +2659,7 @@
         const curW = Math.round(transportEl.clientWidth);
         const phone = isPhoneCompact();
         const loudHidden = loudEl ? !!loudEl.hidden : true;
-        if (!force && lastSyncedPhone === phone && lastSyncedLoudHidden === loudHidden && Math.abs(curW - lastSyncedW) < 1) {
+        if (!force && lastSyncedPhone === phone && lastSyncedLoudHidden === loudHidden && Math.abs(curW - lastSyncedW) < 1 && (phone || !isTransportOverflowing())) {
           return;
         }
         syncing = true;
@@ -2805,29 +2805,38 @@
 
       HX.syncTransportOverflow = () => syncTransportOverflow(true);
       let overflowRaf = 0;
+      let pendingForce = false;
       const scheduleOverflow = (force) => {
-        if (force) lastSyncedW = -1;
+        if (force) { pendingForce = true; lastSyncedW = -1; }
         if (overflowRaf) return;
         if (typeof requestAnimationFrame === 'function') {
-          overflowRaf = requestAnimationFrame(() => { overflowRaf = 0; syncTransportOverflow(!!force); });
+          overflowRaf = requestAnimationFrame(() => {
+            const f = pendingForce;
+            overflowRaf = 0;
+            pendingForce = false;
+            syncTransportOverflow(f);
+          });
         } else {
-          syncTransportOverflow(!!force);
+          const f = pendingForce;
+          pendingForce = false;
+          syncTransportOverflow(f);
         }
       };
       if (typeof ResizeObserver === 'function') {
         const ro = new ResizeObserver(() => {
           const curW = Math.round(transportEl.clientWidth);
-          if (curW > 0 && (Math.abs(curW - lastSyncedW) >= 1 || isPhoneCompact() !== lastSyncedPhone)) {
+          if (curW > 0 && (Math.abs(curW - lastSyncedW) >= 1 || isPhoneCompact() !== lastSyncedPhone || (!isPhoneCompact() && isTransportOverflowing()))) {
             scheduleOverflow(false);
           }
         });
         ro.observe(transportEl);
       }
       if (typeof MutationObserver === 'function' && loudEl) {
-        /* Observe ONLY hidden attribute changes (real control-set change), never meter text ticks */
+        /* Observe ONLY hidden attribute changes (real control-set change), never meter text ticks;
+           sync synchronously so off-screen/virtual-time frames update without waiting on throttled rAF. */
         new MutationObserver(() => {
           const lh = !!loudEl.hidden;
-          if (lh !== lastSyncedLoudHidden) scheduleOverflow(false);
+          if (lh !== lastSyncedLoudHidden) syncTransportOverflow(false);
         }).observe(loudEl, { attributes: true, attributeFilter: ['hidden'] });
       }
       window.addEventListener('resize', () => scheduleOverflow(false));
@@ -2838,9 +2847,9 @@
         HX.on('live', () => scheduleOverflow(true));
       }
       if (document.fonts && document.fonts.ready && document.fonts.ready.then) {
-        document.fonts.ready.then(() => scheduleOverflow(true));
+        document.fonts.ready.then(() => syncTransportOverflow(true));
       }
-      scheduleOverflow(true);
+      syncTransportOverflow(true);
     }
   }
 
