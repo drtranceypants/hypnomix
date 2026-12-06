@@ -226,6 +226,7 @@
         create_fades: true,
         default_launch_mode: 'trigger',
         default_launch_quant: '1 Bar',
+        select_on_launch: true,
         start_playback_with_rec: true,
       },
       library: {
@@ -2205,8 +2206,17 @@
             'sm'
           ),
         }),
+        makeRow({
+          tabLabel: 'Record & Launch', sectionTitle: 'Launch',
+          title: 'Select on Launch',
+          desc: 'Select and inspect a Session clip automatically when launching it',
+          keywords: 'select on launch session clip inspector focus',
+          control: makeSwitch('stSelectOnLaunch', r.select_on_launch !== false, 'Select on Launch', (v) => {
+            patchField('record_warp_launch', 'select_on_launch', v);
+          }),
+        }),
       ],
-      'launch mode trigger gate toggle repeat quantization bar beat'
+      'launch mode trigger gate toggle repeat quantization bar beat select on launch'
     );
 
     return [recordCard, warpCard, launchCard];
@@ -3172,12 +3182,17 @@
     return !!(state.open && overlay && !overlay.hidden);
   }
 
-  function get(section, key) {
+  function get(section, key, fallback) {
     if (!section) return clone(state.settings);
     const sec = state.settings[section];
-    if (!sec) return undefined;
+    if (!sec) return fallback;
     if (key === undefined) return clone(sec);
-    return sec[key];
+    return sec[key] !== undefined ? sec[key] : fallback;
+  }
+
+  function set(section, key, value, opts) {
+    if (!section || !key) return Promise.resolve(null);
+    return patchField(section, key, value, opts);
   }
 
   async function refresh(refreshDevices) {
@@ -3201,6 +3216,7 @@
     toggle,
     isOpen,
     get,
+    set,
     refresh,
     setTab,
     computeLatency,

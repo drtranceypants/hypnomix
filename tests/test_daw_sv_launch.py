@@ -1934,6 +1934,86 @@ class TestMergedReviewR4Fixes(unittest.TestCase):
         self.assertGreaterEqual(len(out["toasts"]), 4)
         self.assertTrue(all("deactivated" in t.lower() and "press 0" in t.lower() for t in out["toasts"]))
 
+    def test_m07_select_on_launch_setting_and_launch_modes_honor_off(self):
+        from hypnomix.app import daw_audio
+
+        defs = daw_audio._build_default_settings()["record_warp_launch"]
+        self.assertIs(defs.get("select_on_launch"), True)
+        patched = daw_audio._validate_section_record_warp_launch(defs, {"select_on_launch": False})
+        self.assertIs(patched.get("select_on_launch"), False)
+
+        settings_src = (JS / "settings.js").read_text(encoding="utf-8")
+        self.assertIn("select_on_launch: true", settings_src)
+        self.assertIn("stSelectOnLaunch", settings_src)
+        wiki_src = WIKI_18.read_text(encoding="utf-8")
+        self.assertIn("Select on Launch", wiki_src)
+
+        out = _run_node(
+            f"""
+            const selects = [], launches = [], docListeners = {{}};
+            let selectOnLaunchPref = false;
+            const slotObj = {{ slot: 0, empty: false, quantize: 'bar', launchStyle: 'retrigger', state: 'stopped' }};
+            const launchBtn = {{
+              closest: (s) => (s.includes('.slot-launch') ? launchBtn : s.includes('.slot.clip') ? slotEl : null),
+            }};
+            const slotEl = {{
+              dataset: {{ key: '312:0' }},
+              classList: {{ contains: () => false }},
+              querySelector: (s) => (s === '.slot-launch' ? launchBtn : null),
+              closest: (s) => (s.includes('.slot.clip') ? slotEl : null),
+            }};
+            const boundListeners = {{}};
+            const boundEl = {{
+              dataset: {{ key: '312:0' }},
+              classList: {{ contains: () => false }},
+              addEventListener: (ev, fn) => {{ (boundListeners[ev] = boundListeners[ev] || []).push(fn); }},
+            }};
+            const window = {{
+              addEventListener: () => {{}}, removeEventListener: () => {{}},
+              HX: {{
+                S: {{ session: {{ id: 'm07-s', tempo: 120, meter: [4, 4] }}, ui: {{ view: 'session' }} }},
+                T: {{ playing: false }},
+                settings: {{ get: (sec, k, fb) => (sec === 'record_warp_launch' && k === 'select_on_launch' ? selectOnLaunchPref : fb) }},
+                select: (tid, cid) => selects.push([tid, cid]),
+                launch: async (tid, n) => {{ launches.push([tid, n]); return {{ ok: true }}; }},
+                cues: {{
+                  available: () => true,
+                  rolling: false,
+                  tracks: {{ '312': {{ slots: {{ 0: slotObj }} }} }},
+                  slot: (tid, n) => (tid === '312' && n === 0 ? slotObj : null),
+                  kick: () => {{}},
+                }},
+                mcp: {{ connected: true, has: () => true, call: async () => ({{ ok: true }}) }},
+                on: () => {{}}, emit: () => {{}},
+              }},
+              localStorage: {{ getItem: () => null, setItem: () => {{}} }},
+            }};
+            global.window = window; global.localStorage = window.localStorage;
+            global.document = {{
+              querySelector: () => null,
+              addEventListener: (ev, fn) => {{ (docListeners[ev] = docListeners[ev] || []).push(fn); }},
+            }};
+            require({json.dumps(str(JS / "launch.js"))});
+            require({json.dumps(str(JS / "launch_modes.js"))});
+            (async () => {{
+              const L = window.HX.launch;
+              L.bindSlotPointerEvents(boundEl, '312', 0);
+              /* With Select on Launch = OFF: neither delegated nor direct pointerdown calls HX.select */
+              (docListeners.pointerdown || []).forEach((fn) => fn({{ button: 0, pointerId: 1, target: launchBtn }}));
+              (boundListeners.pointerdown || []).forEach((fn) => fn({{ button: 0, pointerId: 2, target: boundEl }}));
+              const selectsWhileOff = selects.slice();
+              /* With Select on Launch = ON: calls HX.select */
+              selectOnLaunchPref = true;
+              (docListeners.pointerdown || []).forEach((fn) => fn({{ button: 0, pointerId: 3, target: launchBtn }}));
+              await new Promise((r) => setTimeout(r, 15));
+              console.log(JSON.stringify({{ selectsWhileOff, selectsAfterOn: selects, launches }}));
+            }})();
+            """
+        )
+        self.assertEqual(out["selectsWhileOff"], [])
+        self.assertEqual(out["selectsAfterOn"], [["312", "cue:312:0"]])
+        self.assertEqual(len(out["launches"]), 3)
+
 
 if __name__ == "__main__":
     unittest.main()

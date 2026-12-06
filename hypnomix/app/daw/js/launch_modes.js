@@ -328,6 +328,10 @@
     window.addEventListener('blur', done, true);
   }
 
+  function shouldSelectOnLaunch() {
+    return !(HX.settings && typeof HX.settings.get === 'function' && HX.settings.get('record_warp_launch', 'select_on_launch', true) === false);
+  }
+
   L.bindSlotPointerEvents = function (el, trackId, slot) {
     if (!el || el._hxLaunchPointerBound) return;
     el._hxLaunchPointerBound = true;
@@ -341,7 +345,7 @@
         L.triggerSlotDown(trackId, slot, { source: 'mouse', el });
         return;
       }
-      if (typeof HX.select === 'function') HX.select(trackId, 'cue:' + trackId + ':' + slot);
+      if (shouldSelectOnLaunch() && typeof HX.select === 'function') HX.select(trackId, 'cue:' + trackId + ':' + slot);
       armClickSuppress(I.slotKey(trackId, slot), e.pointerId);
       const token = pendingClickSuppress;
       L.triggerSlotDown(trackId, slot, { source: 'mouse', el });
@@ -366,7 +370,7 @@
       L.triggerSlotDown(parsed.trackId, parsed.slot, { source: 'mouse', el: slotEl });
       return;
     }
-    if (typeof HX.select === 'function') HX.select(parsed.trackId, 'cue:' + parsed.trackId + ':' + parsed.slot);
+    if (shouldSelectOnLaunch() && typeof HX.select === 'function') HX.select(parsed.trackId, 'cue:' + parsed.trackId + ':' + parsed.slot);
     armClickSuppress(I.slotKey(parsed.trackId, parsed.slot), e.pointerId);
     const token = pendingClickSuppress;
     L.triggerSlotDown(parsed.trackId, parsed.slot, { source: 'mouse', el: slotEl });

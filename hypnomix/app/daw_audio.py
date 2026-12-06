@@ -172,6 +172,7 @@ def _build_default_settings(platform: str | None = None) -> dict[str, Any]:
             "create_fades": True,
             "default_launch_mode": "trigger",
             "default_launch_quant": "1 Bar",
+            "select_on_launch": True,
             "start_playback_with_rec": True,
         },
         "library": {
@@ -432,7 +433,7 @@ def _validate_section_record_warp_launch(cur: dict[str, Any], patch: dict[str, A
     if "count_in" in patch:
         raw_ci = str(patch["count_in"]) if isinstance(patch["count_in"], int) and not isinstance(patch["count_in"], bool) else patch["count_in"]
         out["count_in"] = _validate_enum(raw_ci, SUPPORTED_COUNT_INS, out["count_in"])
-    for key in ("exclusive_arm", "exclusive_solo", "auto_warp_long", "create_fades", "start_playback_with_rec"):
+    for key in ("exclusive_arm", "exclusive_solo", "auto_warp_long", "create_fades", "select_on_launch", "start_playback_with_rec"):
         if key in patch:
             out[key] = _coerce_bool(patch[key], out[key])
     if "default_warp_mode" in patch:
