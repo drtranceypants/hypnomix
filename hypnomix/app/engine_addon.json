@@ -5,9 +5,9 @@
   "public_key": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAhG+mxa+9jS/TASVtZY2zOO9S75/FuC0SMlTd7fV69Dc=\n-----END PUBLIC KEY-----\n",
   "platforms": {
     "darwin-arm64": {
-      "url": "",
-      "sha256": "",
-      "size": 0,
+      "url": "https://github.com/drtranceypants/hypnomix/releases/download/v1.1.0/HypnoMix-engine-0.5.0-mac-arm64.tar.gz",
+      "sha256": "c5563e0e0007ab1c5b99347ffd3b98bc22b1bd1aff9da4545d4b5569d095a7fb",
+      "size": 29298739,
       "signature": "",
       "min_os": "macOS 13"
     },
