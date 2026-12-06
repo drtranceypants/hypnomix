@@ -2763,6 +2763,7 @@ button { cursor: default; }
 .scene .scene-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .scene .tri { width: 0; height: 0; border-left: 7px solid var(--tx2); border-top: 4.5px solid transparent; border-bottom: 4.5px solid transparent; flex: none; }
 .scene:hover { background: var(--bg2); color: var(--tx0); }
+.scene.sel { box-shadow: inset 2px 0 0 var(--acc); background: color-mix(in srgb, var(--acc) 14%, var(--bg1)); color: var(--tx0); }
 .scene:hover .tri { border-left-color: var(--sg-play); }
 .scene.playing { background: color-mix(in srgb, var(--sg-play) 15%, var(--bg1)); color: var(--tx0); box-shadow: inset 2px 0 0 var(--sg-play); }
 .scene.playing .tri { border-left-color: var(--sg-play); filter: drop-shadow(0 0 3px color-mix(in srgb, var(--sg-play) 70%, transparent)); }

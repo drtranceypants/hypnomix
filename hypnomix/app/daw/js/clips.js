@@ -214,6 +214,54 @@
   }
   HX.setEmptyStopButton = setEmptyStopButton;
   const selectOnLaunch = () => !(HX.settings && typeof HX.settings.get === 'function' && HX.settings.get('record_warp_launch', 'select_on_launch', true) === false);
+  const selectNextSceneOnLaunch = () => {
+    if (HX.settings && typeof HX.settings.get === 'function') {
+      const v = HX.settings.get('record_warp_launch', 'select_next_scene_on_launch', undefined);
+      if (typeof v === 'boolean') return v;
+    }
+    return !!(HX.prefs && typeof HX.prefs.get === 'function' && HX.prefs.get('selectNextSceneOnLaunch', false));
+  };
+  HX.getSelectNextSceneOnLaunch = selectNextSceneOnLaunch;
+  HX.setSelectNextSceneOnLaunch = function (on) {
+    const v = !!on;
+    if (HX.prefs && typeof HX.prefs.set === 'function') HX.prefs.set('selectNextSceneOnLaunch', v);
+    if (HX.settings && typeof HX.settings.set === 'function') {
+      try { HX.settings.set('record_warp_launch', 'select_next_scene_on_launch', v); } catch (_) {}
+    }
+    return v;
+  };
+  let selectedSceneIdx = null;
+  function sceneNameForIndex(n) {
+    const idx = Number(n);
+    if (!Number.isInteger(idx) || idx < 0) return '';
+    if (sceneNames[idx]) return sceneNames[idx];
+    if (S.scenes && S.scenes[idx] && S.scenes[idx].name) return S.scenes[idx].name;
+    return 'Scene ' + (idx + 1);
+  }
+  function totalSceneRows() {
+    return engine ? engineRowsCount() : (Array.isArray(S.scenes) ? S.scenes.length : 0);
+  }
+  function selectSceneRow(idx, opts) {
+    const maxR = totalSceneRows();
+    if (!maxR) return null;
+    const next = Math.max(0, Math.min(maxR - 1, Number(idx) || 0));
+    selectedSceneIdx = next;
+    Object.keys(sceneEls).forEach((k) => {
+      if (sceneEls[k]) sceneEls[k].classList.toggle('sel', Number(k) === next);
+    });
+    const key = 'scene:' + next;
+    if (navEls[key]) {
+      const hadGridFocus = !!(grid && typeof document !== 'undefined' && document.activeElement && grid.contains(document.activeElement));
+      focusKey = key;
+      rove();
+      if ((opts && opts.focus) || hadGridFocus) {
+        try { navEls[key].focus({ preventScroll: true }); } catch (_) {}
+      }
+    }
+    return next;
+  }
+  HX.getSelectedScene = () => selectedSceneIdx;
+  HX.selectSceneRow = selectSceneRow;
   const makeBatch = (parent) => (typeof document !== 'undefined' && typeof document.createDocumentFragment === 'function' && typeof Node !== 'undefined' ? document.createDocumentFragment() : parent);
   const flushBatch = (parent, batch) => { if (batch && batch !== parent) parent.append(batch); };
 
@@ -2739,15 +2787,31 @@
       },
     });
     AS.restore();
-    /* a hand launch follows into the sequencer; Stop All (any route) cancels it; play after a stop re-arms from the same step */
+    /* Unified scene-launch entry point: every caller (click, menu, keys 1-8, MIDI, sv-launch, API)
+       applies scene tempo/time-signature headers, notifies autoSwitch, and optionally advances scene selection. */
     ['launchScene', 'stopAllClips'].forEach((fnName) => {
       const orig = HX[fnName];
-      if (typeof orig !== 'function' || orig._autoSwitchWrapped) return;
+      if (typeof orig !== 'function' || orig._sessionLaunchWrapped) return;
       const wrapped = function (n) {
+        if (fnName === 'launchScene') {
+          const sName = sceneNameForIndex(n);
+          if (sName) HX.applySceneHeader(sName);
+        }
         const out = orig.apply(this, arguments);
-        try { if (fnName === 'launchScene') HX.autoSwitch.onLaunch(n); else HX.autoSwitch.stop(); } catch (_) {}
+        try {
+          if (fnName === 'launchScene') {
+            if (HX.autoSwitch) HX.autoSwitch.onLaunch(n);
+            if (selectNextSceneOnLaunch() && !(HX.autoSwitch && HX.autoSwitch._internal)) {
+              const maxR = totalSceneRows();
+              if (maxR > 0) selectSceneRow(Math.min(Number(n) + 1, maxR - 1));
+            }
+          } else if (HX.autoSwitch) {
+            HX.autoSwitch.stop();
+          }
+        } catch (_) {}
         return out;
       };
+      wrapped._sessionLaunchWrapped = true;
       wrapped._autoSwitchWrapped = true;
       HX[fnName] = wrapped;
     });
@@ -3101,8 +3165,12 @@
       const cancelDisabled = engine && !hasCancelTool && (!qState.queued || (engineCannotCancelSwitch && qState.switching > 0));
       const items = [
         { header: sName },
-        { label: 'Launch Scene', run: () => { HX.applySceneHeader(sName); HX.launchScene(idx); } },
+        { label: 'Launch Scene', run: () => HX.launchScene(idx) },
         { label: 'Cancel Scene Launch', disabled: cancelDisabled, run: () => HX.cancelSceneLaunch(idx) },
+        { label: 'Select Next Scene on Launch', checked: selectNextSceneOnLaunch(), run: () => {
+          const on = HX.setSelectNextSceneOnLaunch(!selectNextSceneOnLaunch());
+          HX.toast && HX.toast('Select Next Scene on Launch: ' + (on ? 'On' : 'Off'), 2200);
+        } },
         { sep: true },
         { label: 'Rename Scene…', run: () => editSceneName(scn, idx, sName) },
         { label: 'Insert Scene', run: () => HX.insertScene(idx) },
@@ -3249,8 +3317,8 @@
       });
       const n = sc.slots.filter(Boolean).length;
       const hdrMeta = HX.parseSceneHeader(sc.name);
-      const scn = h('div.scene' + (hdrMeta.bpm != null || hdrMeta.meter != null ? '.has-tempo' : ''), {
-        onclick: () => { HX.applySceneHeader(sc.name); HX.launchScene(si); },
+      const scn = h('div.scene' + (hdrMeta.bpm != null || hdrMeta.meter != null ? '.has-tempo' : '') + (selectedSceneIdx === si ? '.sel' : ''), {
+        onclick: () => HX.launchScene(si),
         ondblclick: (e) => { e.stopPropagation(); editSceneName(scn, si, sc.name); },
         'data-info': 'Launch scene “' + sc.name + '” (' + n + ' clips) · drag to reorder · double-click to edit name/tempo/meter · keys 1–8',
       }, h('i.tri'), h('span.scene-name', null, sc.name), h('small', null, (sc.len / 4) + ' bars'));
@@ -3394,8 +3462,8 @@
       });
       const sName = sceneNames[n] || ('Scene ' + (n + 1));
       const hdrMeta = HX.parseSceneHeader(sName);
-      const scn = h('div.scene' + (hdrMeta.bpm != null || hdrMeta.meter != null ? '.has-tempo' : ''), {
-        onclick: () => { HX.applySceneHeader(sName); HX.launchScene(n); },
+      const scn = h('div.scene' + (hdrMeta.bpm != null || hdrMeta.meter != null ? '.has-tempo' : '') + (selectedSceneIdx === n ? '.sel' : ''), {
+        onclick: () => HX.launchScene(n),
         ondblclick: (e) => { e.stopPropagation(); editSceneName(scn, n, sName); },
         'data-info': 'Launch ' + sName + ' (' + filled + ' clips): every track’s clip in this row, on the bar · drag to reorder · double-click to edit · keys 1–8',
       }, h('i.tri'), h('span.scene-name', null, sName), h('small', null, filled ? filled + '' : ''));

@@ -1657,6 +1657,7 @@ class TestRound3MultiSelectDragAndGridParity(unittest.TestCase):
   };
   HX.cues = {
     available: () => true,
+    rows: 4,
     columns: () => HX.S.session.tracks,
     tracks: cueTracks,
     slot: (tid, n) => (cueTracks[tid] && cueTracks[tid].slots && cueTracks[tid].slots[n]) || null,
@@ -1699,6 +1700,94 @@ class TestRound3MultiSelectDragAndGridParity(unittest.TestCase):
         self.assertEqual(out["interactiveWithNestedBtn"], 0)
         self.assertTrue(out["foldedAfterClick"])
         self.assertEqual(out["selectedAfterClick"], "g1")
+
+
+    def test_launch_scene_applies_header_on_all_paths_and_select_next_scene_on_launch(self):
+        """R2-7: Unified HX.launchScene applies tempo/meter headers everywhere and supports Select Next Scene on Launch."""
+        out = run_node(self, BASE_DOM + r"""
+(async () => {
+  const bpmCalls = [], meterCalls = [], launchCalls = [];
+  const prefStore = {};
+  HX.prefs = { get: (k, d) => (k in prefStore ? prefStore[k] : d), set: (k, v) => { prefStore[k] = v; } };
+  HX.tempo = { setBpm: (b) => bpmCalls.push(b), setMeter: (m) => meterCalls.push(m) };
+  HX.launchScene = (n) => { launchCalls.push(n); };
+  let lastMenu = null;
+  HX.openContextMenu = (_x, _y, items) => { lastMenu = items; };
+  HX.S.ui.view = 'session';
+  HX.S.session = {
+    name: 'LaunchUnified', tempo: 120, sampleRate: 48000, returns: [],
+    master: { id: 'm', name: 'Master', color: '#888', faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    tracks: [
+      { id: 't1', name: 'Drums', color: '#f59e0b', kind: 'audio', clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    ],
+  };
+  const cueTracks = {
+    t1: { trackId: 't1', playingSlot: -1, slots: { 0: { slot: 0, name: 'Loop A', state: 'stopped', empty: false } } },
+  };
+  HX.cues = {
+    available: () => true,
+    rows: 4,
+    columns: () => HX.S.session.tracks,
+    tracks: cueTracks,
+    slot: (tid, n) => (cueTracks[tid] && cueTracks[tid].slots && cueTracks[tid].slots[n]) || null,
+    kick: () => {},
+  };
+  HX.mountSession();
+  HX.renameScene(0, 'Chorus 128 BPM 3/4');
+
+  /* Direct API / keyboard 1-8 call to HX.launchScene(0) must apply tempo & meter once */
+  const defaultNext = HX.getSelectNextSceneOnLaunch();
+  HX.launchScene(0);
+  const afterOff = {
+    bpmCalls: bpmCalls.slice(),
+    meterCalls: meterCalls.slice(),
+    launchCalls: launchCalls.slice(),
+    selectedScene: HX.getSelectedScene(),
+  };
+
+  /* Scene context menu exposes Select Next Scene on Launch toggle */
+  const s0 = viewSession.querySelector('[data-key="scene:0"]');
+  s0.dispatch('contextmenu', { clientX: 10, clientY: 10 });
+  const toggleItem = (lastMenu || []).find((it) => it && it.label === 'Select Next Scene on Launch');
+  const menuCheckedBefore = toggleItem ? toggleItem.checked : null;
+  if (toggleItem) toggleItem.run();
+  const enabledAfterToggle = HX.getSelectNextSceneOnLaunch();
+
+  /* Now launching Scene 0 advances selection to Scene 1; launching Scene 1 advances to Scene 2 */
+  HX.launchScene(0);
+  const selAfter0 = HX.getSelectedScene();
+  const s1HasSel = viewSession.querySelector('[data-key="scene:1"]').classList.contains('sel');
+  const s1TabIndex = viewSession.querySelector('[data-key="scene:1"]').tabIndex;
+  HX.launchScene(1);
+  const selAfter1 = HX.getSelectedScene();
+  HX.launchScene(3);
+  const selAfterLast = HX.getSelectedScene();
+  /* Launching via mouse click on Scene 0 must apply header exactly once (no double-call) */
+  bpmCalls.length = 0; meterCalls.length = 0;
+  viewSession.querySelector('[data-key="scene:0"]').click();
+  const clickBpmCount = bpmCalls.length;
+  const clickMeterCount = meterCalls.length;
+
+  console.log(JSON.stringify({
+    defaultNext, afterOff, menuCheckedBefore, enabledAfterToggle,
+    selAfter0, s1HasSel, s1TabIndex, selAfter1, selAfterLast, clickBpmCount, clickMeterCount,
+  }));
+})();
+""")
+        self.assertFalse(out["defaultNext"])
+        self.assertEqual(out["afterOff"]["bpmCalls"], [128])
+        self.assertEqual(out["afterOff"]["meterCalls"], ["3/4"])
+        self.assertEqual(out["afterOff"]["launchCalls"], [0])
+        self.assertIsNone(out["afterOff"]["selectedScene"])
+        self.assertFalse(out["menuCheckedBefore"])
+        self.assertTrue(out["enabledAfterToggle"])
+        self.assertEqual(out["selAfter0"], 1)
+        self.assertTrue(out["s1HasSel"])
+        self.assertEqual(out["s1TabIndex"], 0)
+        self.assertEqual(out["selAfter1"], 2)
+        self.assertEqual(out["selAfterLast"], 3)
+        self.assertEqual(out["clickBpmCount"], 1, "Scene click must apply BPM header once via unified HX.launchScene")
+        self.assertEqual(out["clickMeterCount"], 1, "Scene click must apply meter header once via unified HX.launchScene")
 
 
 if __name__ == "__main__":
