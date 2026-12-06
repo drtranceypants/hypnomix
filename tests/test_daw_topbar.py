@@ -87,11 +87,14 @@ class TopBarLoudness(unittest.TestCase):
         for css_file in sorted((ROOT / "css").glob("*.css")):
             for block in media_blocks(css_file.read_text(encoding="utf-8")):
                 # the phone layout may let the loudness group wrap (1.0.4's status bar); no width rule may
-                # size the readouts themselves, or the numbers jump about at a breakpoint
+                # size the readouts themselves, and no @media rule may hide .field.loud / #loudField
                 for sel, body in re.findall(r"([^{}]*loud[^{}]*)\{([^}]*)\}", block):
                     self.assertNotRegex(body, r"(?:^|[;\s])(?:min-|max-)?width\s*:|font-size\s*:",
                                         f"{css_file.name}: a width rule for the loudness readout ({sel.strip()})")
                     self.assertNotRegex(sel, r"#loud|\.num", f"{css_file.name}: a width rule for a loudness number ({sel.strip()})")
+                    if "[hidden]" not in sel:
+                        self.assertNotRegex(body, r"display\s*:\s*none|visibility\s*:\s*hidden",
+                                            f"{css_file.name}: @media rule hides loudness readout ({sel.strip()})")
 
     def test_loudness_slots_and_status_order_stay_pinned(self):
         app = read("css/app.css")
@@ -148,6 +151,90 @@ class TopBarNarrowAndVersion(unittest.TestCase):
         self.assertIn("flex: 0 0 auto", name)
         self.assertIn("min-width: 6ch", name)
         self.assertRegex(app, r"\.brand-name \{[^}]*flex: 0 1 auto; min-width: 0")
+
+    def test_tmm_val_width_and_connect_label_visibility_rules(self):
+        app = read("css/app.css")
+        self.assertRegex(app, r"\.top-master-meter \.tmm-val \{[^}]*font-family:\s*var\(--mono\);[^}]*font-variant-numeric:\s*tabular-nums;[^}]*min-width:\s*9")
+        self.assertNotIn("max-width: 7.2ch", app)
+        self.assertNotRegex(app, r'html\[data-ui-zoom="100"\]\s+\.topbar-left\s+#connectLabel\b')
+        self.assertRegex(app, r"\.topbar-left\s+\.connect\.on\s+#connectLabel")
+
+    def test_field_loud_visible_tmm_unclipped_and_tablet_topbar_clean_in_browser(self):
+        import json, tempfile
+        chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+        if not Path(chrome).is_file():
+            self.skipTest("Google Chrome is not installed")
+        widths = [390, 768, 1024, 1280, 1440, 1600, 1920]
+        src = (ROOT / "index.html").resolve().as_uri()
+        harness = """<!doctype html><meta charset="utf-8"><body style="margin:0"><script>
+var W = %s, SRC = %s, out = {}, pending = 0;
+function rect(el) { if (!el) return null; var r = el.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height, r: r.right, b: r.bottom }; }
+function ov(a, b) { return a && b && a.w > 0 && a.h > 0 && b.w > 0 && b.h > 0 && a.x < b.r - 0.5 && b.x < a.r - 0.5 && a.y < b.b - 0.5 && b.y < a.b - 0.5; }
+W.forEach(function (w) {
+  pending++;
+  var f = document.createElement('iframe');
+  var h = w === 1024 ? 700 : (w === 390 ? 844 : 900);
+  f.style.cssText = 'display:block;border:0;width:' + w + 'px;height:' + h + 'px';
+  f.onload = function () {
+    setTimeout(function () {
+      var d = f.contentDocument;
+      var lf = d.getElementById('loudField');
+      if (lf) { lf.hidden = false; d.getElementById('loudS').textContent = '-23.4'; }
+      var ls = d.getElementById('loudStatus');
+      if (ls) { ls.hidden = false; d.getElementById('loudM').textContent = '-19.2'; d.getElementById('loudTP').textContent = '-1.1'; d.getElementById('loudC').textContent = '+0.95'; }
+      var row = { loudDisplay: lf ? getComputedStyle(lf).display : null, loudRect: rect(lf) };
+      if (w === 1024) {
+        var tl = d.getElementById('topbarLeft'), vt = d.getElementById('viewTabs'), moreL = tl && tl.querySelector('.hx-more-btn');
+        var ft = d.querySelector('footer.status');
+        row.ovLeftTabs = ov(rect(tl), rect(vt)) || (moreL ? ov(rect(moreL), rect(vt)) : false);
+        row.footerSw = ft ? ft.scrollWidth : 0; row.footerCw = ft ? ft.clientWidth : 0;
+      }
+      if (w >= 1440) {
+        var tv = d.getElementById('topMeterVal'), tmm = d.getElementById('topMasterMeter');
+        row.tmmInTopLeft = !!(tmm && tmm.closest('#topbarLeft'));
+        if (tv) {
+          tv.textContent = '-28.1 LU'; row.tmm28 = { sw: tv.scrollWidth, cw: tv.clientWidth };
+          tv.textContent = '-100.0 LU'; row.tmm100 = { sw: tv.scrollWidth, cw: tv.clientWidth };
+        }
+        var cl = d.getElementById('connectLabel');
+        row.connLblDisp = cl ? getComputedStyle(cl).display : null;
+        row.connLblRect = rect(cl);
+      }
+      out[w] = row;
+      if (--pending === 0) {
+        var p = document.createElement('pre'); p.id = 'OUT'; p.textContent = JSON.stringify(out);
+        document.body.appendChild(p);
+      }
+    }, 900);
+  };
+  f.src = SRC; document.body.appendChild(f);
+});
+</script></body>""" % (json.dumps(widths), json.dumps(src))
+        with tempfile.TemporaryDirectory() as t:
+            page = Path(t) / "harness.html"
+            page.write_text(harness, encoding="utf-8")
+            p = subprocess.run([chrome, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
+                                "--use-mock-keychain", "--password-store=basic",
+                                "--user-data-dir=" + str(Path(t) / "prof"), "--window-size=2000,1000",
+                                "--virtual-time-budget=6000", "--allow-file-access-from-files", "--dump-dom", page.as_uri()],
+                               capture_output=True, text=True, encoding="utf-8", timeout=90)
+        m = re.search(r'<pre id="OUT">([^<]*)</pre>', p.stdout)
+        if not m:
+            self.skipTest("headless Chrome gave no measurement")
+        out = json.loads(m.group(1))
+        for w in widths:
+            row = out[str(w)]
+            self.assertNotEqual(row["loudDisplay"], "none", f"w={w} hid .field.loud")
+            self.assertGreater(row["loudRect"]["w"], 0, f"w={w} zero-width .field.loud")
+            self.assertGreater(row["loudRect"]["h"], 0, f"w={w} zero-height .field.loud")
+        self.assertFalse(out["1024"]["ovLeftTabs"], "1024px topbar-left / More overlapped #viewTabs")
+        self.assertLessEqual(out["1024"]["footerSw"], out["1024"]["footerCw"] + 1, "1024px footer.status overflowed")
+        for w in ("1440", "1600", "1920"):
+            self.assertTrue(out[w]["tmmInTopLeft"], f"{w}px #topMasterMeter collapsed off topbarLeft")
+            self.assertLessEqual(out[w]["tmm28"]["sw"], out[w]["tmm28"]["cw"] + 1, f"{w}px -28.1 LU clipped")
+            self.assertLessEqual(out[w]["tmm100"]["sw"], out[w]["tmm100"]["cw"] + 1, f"{w}px -100.0 LU clipped")
+            self.assertNotEqual(out[w]["connLblDisp"], "none", f"{w}px #connectLabel hidden at 100% zoom")
+            self.assertGreater(out[w]["connLblRect"]["w"], 0, f"{w}px #connectLabel zero width")
 
 
 class EngineName(unittest.TestCase):
