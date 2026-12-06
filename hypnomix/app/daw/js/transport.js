@@ -21,6 +21,8 @@
   const tabId = 'tab-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
   let isLeaderFlag = true;
   let lsWritable = true;
+  let myClaimTs = 0;
+  let seenLeaderTs = 0;
   let leaderChan = null;
   function hasLS() {
     try { return typeof localStorage !== 'undefined' && localStorage && typeof localStorage.getItem === 'function'; }
@@ -49,9 +51,12 @@
   }
   function claimLeader(force) {
     const now = Date.now();
+    const claimTs = force ? Math.max(now, seenLeaderTs + 1) : Math.max(now, seenLeaderTs);
     if (!hasLS() || !lsWritable) {
+      myClaimTs = claimTs;
+      seenLeaderTs = Math.max(seenLeaderTs, claimTs);
       setLeaderState(true);
-      postLeaderMsg({ type: 'leader', ts: now });
+      postLeaderMsg({ type: 'leader', ts: claimTs });
       return true;
     }
     const cur = readLeaderLock();
@@ -63,13 +68,19 @@
         /* localStorage threw (e.g. QuotaExceededError / SecurityError) or refused persistence:
            fall back to single-tab leader + BroadcastChannel coordination, never demote the only tab. */
         lsWritable = false;
+        myClaimTs = claimTs;
+        seenLeaderTs = Math.max(seenLeaderTs, claimTs);
         setLeaderState(true);
-        postLeaderMsg({ type: 'leader', ts: now });
+        postLeaderMsg({ type: 'leader', ts: claimTs });
         return true;
       }
       const won = check.id === tabId;
+      if (won) {
+        myClaimTs = claimTs;
+        seenLeaderTs = Math.max(seenLeaderTs, claimTs);
+      }
       setLeaderState(won);
-      if (won) postLeaderMsg({ type: 'leader', ts: now });
+      if (won) postLeaderMsg({ type: 'leader', ts: claimTs });
       return won;
     }
     setLeaderState(false);
@@ -108,7 +119,19 @@
       leaderChan.onmessage = (ev) => {
         const msg = ev && ev.data;
         if (!msg || msg.id === tabId) return;
-        if (msg.type === 'leader') setLeaderState(false);
+        if (msg.type === 'leader') {
+          const msgTs = typeof msg.ts === 'number' ? msg.ts : 0;
+          if (msgTs > seenLeaderTs) seenLeaderTs = msgTs;
+          if (hasLS() && lsWritable) {
+            const cur = readLeaderLock();
+            if (cur && cur.id === tabId) return;
+            setLeaderState(false);
+          } else if (!isLeaderFlag || msgTs > myClaimTs || (msgTs === myClaimTs && String(msg.id) > tabId)) {
+            setLeaderState(false);
+          } else if (!msg.confirm) {
+            postLeaderMsg({ type: 'leader', ts: myClaimTs, confirm: true });
+          }
+        }
         else if (msg.type === 'resign') claimLeader(false);
         else if (msg.type === 'bta-sync') HX.emit('bta-sync', msg);
       };

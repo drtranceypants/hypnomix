@@ -2856,6 +2856,102 @@ const stoppedRewound = {
         self.assertIn("hx_sv_bta_v1:/tmp/TtlSong:7070", r["dKeys"])
         self.assertIn("hx_user_pref", r["dKeys"])
 
+    def test_simultaneous_leader_claims_on_broadcast_channel_never_leave_zero_leaders(self):
+        script = r"""
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const ROOT = %s;
+
+/* Deferred BroadcastChannel queue so two tabs can claim concurrently before either receives the other's message */
+function makeDeferredBC() {
+  const peers = new Set();
+  const queue = [];
+  class DeferredBC {
+    constructor() { this.onmessage = null; peers.add(this); }
+    postMessage(data) {
+      const copy = JSON.parse(JSON.stringify(data));
+      queue.push({ from: this, data: copy });
+    }
+    close() { peers.delete(this); }
+  }
+  function flushAll() {
+    while (queue.length) {
+      const item = queue.shift();
+      for (const p of peers) {
+        if (p !== item.from && typeof p.onmessage === 'function') p.onmessage({ data: item.data });
+      }
+    }
+  }
+  return { DeferredBC, flushAll };
+}
+
+function makeTab(localStorage, BC, fixedNow) {
+  const evs = {};
+  const HX = {
+    $: () => null, $$: () => [],
+    on: (e, fn) => ((evs[e] = evs[e] || []).push(fn)),
+    emit: (e, d) => (evs[e] || []).forEach((fn) => fn(d)),
+    clamp: (v, a, b) => Math.max(a, Math.min(b, v)),
+    log: () => {}, toast: () => {}, info: () => {},
+    exportBusy: () => false, exportRefused: () => false,
+    liveEngine: { kick: () => {}, rec: async () => {}, loop: async () => ({}) },
+    mcp: { connected: false, tools: [], has: () => false },
+  };
+  const FakeDate = function (...a) { return a.length ? new Date(...a) : new Date(fixedNow); };
+  FakeDate.now = () => fixedNow;
+  const ctx = {
+    window: null, HX, localStorage, BroadcastChannel: BC,
+    addEventListener: () => {},
+    performance: { now: () => 1000 },
+    requestAnimationFrame: () => 1,
+    setTimeout: () => 1, clearTimeout: () => {},
+    setInterval: () => 1, clearInterval: () => {},
+    console, JSON, Math, Number, String, Array, Object, Boolean, Promise, Set, Map, RegExp, Date: FakeDate, Error, isFinite, parseFloat, parseInt,
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  const load = (rel) => vm.runInContext(fs.readFileSync(path.join(ROOT, rel), 'utf8'), ctx, { filename: rel });
+  load('js/store.js');
+  HX.S.session = { name: 'Race', tempo: 120, meter: [4, 4], sig: [4, 4], sampleRate: 48000, lengthBeats: 64, loop: { on: false, start: 0, end: 16 }, tracks: [], returns: [], master: { id: 'M', isMaster: true, faderDb: 0, sends: [], devices: [], clips: [], meter: { l: -120, r: -120, pk: -120 } } };
+  load('js/transport.js');
+  return HX;
+}
+
+/* Case 1: Writable localStorage + simultaneous BroadcastChannel 'leader' claims */
+const sharedMap = new Map();
+const sharedLS = {
+  getItem: (k) => (sharedMap.has(k) ? sharedMap.get(k) : null),
+  setItem: (k, v) => sharedMap.set(k, String(v)),
+  removeItem: (k) => sharedMap.delete(k),
+};
+const bc1 = makeDeferredBC();
+const t1 = makeTab(sharedLS, bc1.DeferredBC, 1770000001000);
+const t2 = makeTab(sharedLS, bc1.DeferredBC, 1770000001000);
+bc1.flushAll();
+t1.tabLeader.claim(true);
+t2.tabLeader.claim(true); /* both claim before either delivers 'leader' */
+bc1.flushAll();
+const case1Leaders = [t1.tabLeader.isLeader(), t2.tabLeader.isLeader()];
+
+/* Case 2: Unwritable localStorage (BroadcastChannel-only) + simultaneous claims at identical timestamp */
+const quotaLS = { getItem: () => null, setItem: () => { throw new Error('QuotaExceededError'); }, removeItem: () => {} };
+const bc2 = makeDeferredBC();
+const u1 = makeTab(quotaLS, bc2.DeferredBC, 1770000002000);
+const u2 = makeTab(quotaLS, bc2.DeferredBC, 1770000002000);
+bc2.flushAll();
+u1.tabLeader.claim(true);
+u2.tabLeader.claim(true);
+bc2.flushAll();
+const case2Leaders = [u1.tabLeader.isLeader(), u2.tabLeader.isLeader()];
+
+console.log(JSON.stringify({ case1Leaders, case2Leaders }));
+""" % json.dumps(str(ROOT))
+        r = _run_node(script)
+        # Exactly one leader must survive in both cases (never [False, False] and never [True, True])
+        self.assertEqual(r["case1Leaders"].count(True), 1)
+        self.assertEqual(r["case2Leaders"].count(True), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
