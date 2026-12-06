@@ -47,11 +47,13 @@
     else if (!/-32003/.test(e.message)) HX.toast(e.message);
     if (HX.liveEngine) HX.liveEngine.kick();
   };
-  HX.play = async function (fromBeat) {
+  let pendingStop = null;
+  HX.play = async function (fromBeat, opts) {
     if (busy()) return;
+    const fromSession = !!(opts && opts.fromSession);
     const lp = S.session && S.session.loop;
     const inArrangeHost = S.ui && (S.ui.view === 'arrange' || (S.ui.view === 'dj' && (!HX.djState || HX.djState.peek === 'arrange')));
-    const hasInsert = inArrangeHost && typeof S.ui.insertBeat === 'number' && Number.isFinite(S.ui.insertBeat);
+    const hasInsert = !fromSession && inArrangeHost && typeof S.ui.insertBeat === 'number' && Number.isFinite(S.ui.insertBeat);
     let locateTarget = null;
     if (fromBeat != null) {
       T.stopBeat = fromBeat;
@@ -59,7 +61,7 @@
     } else if (hasInsert) {
       T.stopBeat = S.ui.insertBeat;
       locateTarget = S.ui.insertBeat;
-    } else if (lp && lp.on && Number.isFinite(lp.start)) {
+    } else if (!fromSession && lp && lp.on && Number.isFinite(lp.start)) {
       T.stopBeat = lp.start;
       locateTarget = lp.start;
     }
@@ -70,7 +72,7 @@
         const sample = Math.round(HX.beatsToSec(locateTarget) * S.session.sampleRate);
         try { await HX.mcp.locate(sample); } catch (_) {}
       }
-      if (lp && lp.on && HX.liveEngine && HX.liveEngine.loop) {
+      if (!fromSession && lp && lp.on && HX.liveEngine && HX.liveEngine.loop) {
         HX.liveEngine.loop(true).then(sent);
       } else HX.mcp.play().then(sent, refused);
       T.graceUntil = performance.now() + 2000;
@@ -80,7 +82,14 @@
   HX.stop = async function () {
     if (busy()) return;
     if (!T.playing) {
-      // second stop returns to the start (Live-style)
+      // second stop returns to 1.1.1 and ensures the whole Set is stopped (Live-style)
+      if (S.launched && Object.keys(S.launched).length) {
+        Object.keys(S.launched).forEach((k) => delete S.launched[k]);
+        HX.emit('launch');
+      }
+      if (HX.mcp.connected && HX.cues && HX.cues.available && HX.cues.available() && HX.cues.hasActive && HX.cues.hasActive()) {
+        HX.stopAllClips({ now: true });
+      }
       HX.locate(0);
       return;
     }
@@ -90,8 +99,14 @@
     HX.emit('transport'); HX.emit('launch');
     if (HX.mcp.connected) {
       /* a take was being recorded: the engine writes its region as it stops, so the armed tracks are read again after a moment (not on the next 3 s refresh) */
-      HX.mcp.stop().then((r) => { sent(r); if (wasRec && HX.refreshRegions) setTimeout(() => HX.refreshRegions(HX.allTracks().filter((t) => t.arm && t.real).map((t) => t.id)), 300); }, refused);
+      const p = HX.mcp.stop().then((r) => {
+        sent(r);
+        if (wasRec && HX.refreshRegions) setTimeout(() => HX.refreshRegions(HX.allTracks().filter((t) => t.arm && t.real).map((t) => t.id)), 300);
+      }, refused);
+      pendingStop = p;
+      p.then(() => { if (pendingStop === p) pendingStop = null; }, () => { if (pendingStop === p) pendingStop = null; });
       T.graceUntil = performance.now() + 2000;
+      return p;
     }
     else HX.log('mock', 'transport_stop {}');
   };
@@ -111,7 +126,12 @@
     HX.emit('transport');
     const sample = Math.round(HX.beatsToSec(beat) * S.session.sampleRate);
     if (quiet) return;
-    if (HX.mcp.connected) { T.graceUntil = performance.now() + 2000; HX.mcp.locate(sample).then(sent, refused); }
+    if (HX.mcp.connected) {
+      T.graceUntil = performance.now() + 2000;
+      const runLocate = () => HX.mcp.locate(sample).then(sent, refused);
+      if (pendingStop) pendingStop.then(runLocate, runLocate);
+      else runLocate();
+    }
     else HX.log('mock', 'transport_locate_sample {"sample":' + sample + '}');
   };
   HX.toggleLoop = function () {
@@ -214,15 +234,29 @@
     const sc = S.scenes[sceneIdx];
     const slot = sc && sc.slots[S.session.tracks.findIndex((t) => t.id === trackId)];
     if (!slot) { delete S.launched[trackId]; HX.emit('launch'); return; }
-    if (!T.playing) { S.launched[trackId] = { scene: sceneIdx, clipId: slot.clipId, startBeat: T.stopBeat, len: slot.len }; HX.play(); }
-    else S.launched[trackId] = { scene: sceneIdx, clipId: slot.clipId, startBeat: Math.ceil(HX.pos() / 4 + 0.0001) * 4, len: slot.len, queued: true };
+    const bar = barBeats();
+    if (!T.playing) { S.launched[trackId] = { scene: sceneIdx, clipId: slot.clipId, startBeat: T.stopBeat, len: slot.len }; HX.play(undefined, { fromSession: true }); }
+    else S.launched[trackId] = { scene: sceneIdx, clipId: slot.clipId, startBeat: Math.ceil(HX.pos() / bar + 0.0001) * bar, len: slot.len, queued: true };
     HX.log('mock', 'clip launch ' + JSON.stringify({ track: HX.track(trackId).name, scene: sc.name }) + ' (no MCP tool for cues yet)');
     HX.emit('launch');
   };
   HX.launchScene = function (i) {
     const sc = S.scenes && S.scenes[i];
     if (sc && sc.name && HX.applySceneHeader) HX.applySceneHeader(sc.name);
-    S.session.tracks.forEach((t) => HX.launch(t.id, i));
+    const wasPlaying = T.playing;
+    const bar = barBeats();
+    const startBeat = wasPlaying ? Math.ceil(HX.pos() / bar + 0.0001) * bar : T.stopBeat;
+    let launchedAny = false;
+    S.session.tracks.forEach((t, idx) => {
+      const slot = sc && sc.slots[idx];
+      if (!slot) { delete S.launched[t.id]; return; }
+      S.launched[t.id] = wasPlaying
+        ? { scene: i, clipId: slot.clipId, startBeat, len: slot.len, queued: true }
+        : { scene: i, clipId: slot.clipId, startBeat, len: slot.len };
+      launchedAny = true;
+    });
+    if (!wasPlaying && (launchedAny || sc)) HX.play(undefined, { fromSession: true });
+    HX.emit('launch');
   };
   HX.stopTrackClip = function (trackId) { delete S.launched[trackId]; HX.emit('launch'); };
   function quantizeLaunches(beat) {

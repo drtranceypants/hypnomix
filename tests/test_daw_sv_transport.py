@@ -248,6 +248,91 @@ class TestSessionTransport(unittest.TestCase):
         self.assertEqual(r["dedicatedCalls"], [["session_back_to_arrangement", {}]])
         self.assertFalse(r["finalOn"])
 
+    def test_launch_clip_and_scene_from_stopped_starts_transport_without_loop_jump(self):
+        script = (HARNESS % json.dumps(str(ROOT))) + r"""
+(async () => {
+  /* Loop is ON at 8..16, playhead at 24, stopped: launching a Session clip starts from 24 (no loop jump) */
+  HX.S.session.loop = { on: true, start: 8, end: 16 };
+  HX.T.playing = false; HX.T.stopBeat = 24; HX.cues.rolling = false;
+  HX.cues.tracks = {
+    t1: { playingSlot: -1, slots: { 0: { slot: 0, state: 'stopped', name: 'Drums 1' } } },
+    t2: { playingSlot: -1, slots: { 0: { slot: 0, state: 'stopped', name: 'Gtr 1' } } },
+  };
+  await HX.launch('t1', 0);
+  const clipStart = { playing: HX.T.playing, anchor: HX.T.anchorBeat, calls: calls.slice() };
+
+  /* Scene launch from stopped starts transport too */
+  calls.length = 0;
+  HX.T.playing = false; HX.T.stopBeat = 32; HX.cues.rolling = false;
+  await HX.launchScene(0);
+  const sceneStart = { playing: HX.T.playing, anchor: HX.T.anchorBeat, calls: calls.slice() };
+
+  /* Demo mode scene launch from stopped starts every track together (none queued) */
+  calls.length = 0;
+  HX.mcp.connected = false;
+  HX.T.playing = false; HX.T.stopBeat = 12;
+  await HX.launchScene(0);
+  const demoScene = {
+    playing: HX.T.playing,
+    anchor: HX.T.anchorBeat,
+    t1: HX.S.launched.t1,
+    t2: HX.S.launched.t2,
+  };
+  console.log(JSON.stringify({ clipStart, sceneStart, demoScene }));
+})();
+"""
+        r = _run_node(script)
+        self.assertTrue(r["clipStart"]["playing"])
+        self.assertEqual(r["clipStart"]["anchor"], 24)
+        self.assertEqual([c[0] for c in r["clipStart"]["calls"]], ["cue_launch", "transport_play"])
+        self.assertTrue(r["sceneStart"]["playing"])
+        self.assertEqual(r["sceneStart"]["anchor"], 32)
+        self.assertEqual([c[0] for c in r["sceneStart"]["calls"]], ["scene_launch", "transport_play"])
+        self.assertTrue(r["demoScene"]["playing"])
+        self.assertEqual(r["demoScene"]["anchor"], 12)
+        self.assertFalse(r["demoScene"]["t1"].get("queued", False))
+        self.assertFalse(r["demoScene"]["t2"].get("queued", False))
+        self.assertEqual(r["demoScene"]["t1"]["startBeat"], 12)
+        self.assertEqual(r["demoScene"]["t2"]["startBeat"], 12)
+
+    def test_double_stop_returns_to_1_1_1_and_serializes_after_engine_stop(self):
+        script = (HARNESS % json.dumps(str(ROOT))) + r"""
+(async () => {
+  /* Make transport_stop resolve asynchronously so we prove the 2nd stop's locate(0) waits for stop to finish */
+  const order = [];
+  let releaseStop = null;
+  HX.mcp.stop = () => {
+    order.push('stop_sent');
+    return new Promise((res) => { releaseStop = () => { order.push('stop_done'); res({}); }; });
+  };
+  HX.mcp.locate = async (sample) => {
+    order.push('locate_' + sample);
+    return {};
+  };
+  HX.T.playing = true; HX.T.anchorBeat = 20; HX.T.anchorT = 1000;
+  nowMs = 2000; /* beat 22 */
+  const p1 = HX.stop();
+  const afterFirst = { playing: HX.T.playing, pos: HX.pos(), order: order.slice() };
+  /* Second stop arrives immediately while engine stop is still in flight */
+  HX.stop();
+  const whileInFlight = { playing: HX.T.playing, pos: HX.pos(), order: order.slice() };
+  releaseStop();
+  await p1;
+  await Promise.resolve();
+  await Promise.resolve();
+  console.log(JSON.stringify({ afterFirst, whileInFlight, finalPos: HX.pos(), finalOrder: order }));
+})();
+"""
+        r = _run_node(script)
+        self.assertFalse(r["afterFirst"]["playing"])
+        self.assertEqual(r["afterFirst"]["pos"], 22)
+        self.assertEqual(r["afterFirst"]["order"], ["stop_sent"])
+        self.assertEqual(r["whileInFlight"]["pos"], 0)
+        # locate_0 must NOT have been sent before stop_done
+        self.assertEqual(r["whileInFlight"]["order"], ["stop_sent"])
+        self.assertEqual(r["finalPos"], 0)
+        self.assertEqual(r["finalOrder"], ["stop_sent", "stop_done", "locate_0"])
+
 
 if __name__ == "__main__":
     unittest.main()

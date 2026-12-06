@@ -109,7 +109,7 @@
 
   async function ensureRolling() {
     if (!C.rolling && !(HX.T && HX.T.playing)) {
-      if (typeof HX.play === 'function') HX.play();
+      if (typeof HX.play === 'function') await HX.play(undefined, { fromSession: true });
       else if (HX.mcp && HX.mcp.has && HX.mcp.has('transport_play')) {
         try { await HX.mcp.call('transport_play', {}); } catch (_) {}
       }
