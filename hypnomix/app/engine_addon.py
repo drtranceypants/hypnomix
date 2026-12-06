@@ -52,7 +52,7 @@ from pathlib import Path
 NAME = "hypnomix-engine"                       # the program, bin/hypnomix-engine inside a kit (also daw.NAME)
 MANIFEST = Path(__file__).with_name("engine_addon.json")
 NOT_YET = "HypnoMix Studio is not available yet."
-WHAT = ("HypnoMix Studio is HypnoMix's own DAW, built on Ardour, a free open-source DAW. It is a download of about 30 MB (about 105 MB once unpacked), fetched once from "
+WHAT = ("HypnoMix Studio is HypnoMix's own DAW, built on Ardour, a free open-source DAW. It is fetched once from "
         "the project's release page and checked against a fingerprint before it is used, and it runs only while the DAW "
         "view is open. You can remove it any time.")
 LICENCE = ("HypnoMix Studio's engine is a separate program under the GNU General Public License (version 2 or later), "
@@ -380,6 +380,14 @@ def _size_text(n):
     return f"{n / 1e6:.0f} MB" if n else "expected to be about 100 MB"
 
 
+def _what(e, key=None):
+    if not (e and e.get("size")):
+        return WHAT
+    sz = _size_text(e["size"])
+    unpacked = " (about 105 MB once unpacked)" if _canonical_key(key) == "darwin-arm64" else ""
+    return WHAT.replace("It is fetched once from ", f"It is a download of {sz}{unpacked}, fetched once from ", 1)
+
+
 def state():
     """Everything a page or a command says about the add-on."""
     m, key = manifest(), _canonical_key()
@@ -415,7 +423,7 @@ def state():
     return dict(available=bool(e), supported=sup, beta=beta, min_os=(e.get("min_os") or "") if e else "", platform=key, version=cur, installed=have[0] if have else "", versions=have, current=current,
                 needs_update=needs_update, size=e["size"] if e else 0, size_text=_size_text(e["size"] if e else 0),
                 where=str(root() / cur) if cur else str(root()), program=str(f) if f else "", running=running(),
-                message=msg, what=WHAT, licence=LICENCE, job=job, busy=job["status"] in _BUSY)
+                message=msg, what=_what(e, key), licence=LICENCE, job=job, busy=job["status"] in _BUSY)
 
 
 _BUSY = ("downloading", "verifying", "unpacking", "checking", "installing")
@@ -712,13 +720,66 @@ def remove():
     return state()
 
 
+def _is_active_version(p):
+    """True when version folder p holds a lock, installation marker, or active running marker."""
+    try:
+        for name in ("LOCK", ".lock", ".installing"):
+            marker = p / name
+            if marker.exists() or marker.is_symlink():
+                return True
+        rf = p / RUNFILE
+        if rf.exists() or rf.is_symlink():
+            try:
+                d = json.loads(rf.read_text(encoding="utf-8"))
+                if isinstance(d, dict) and "pid" in d:
+                    pid = d.get("pid")
+                    return isinstance(pid, int) and not isinstance(pid, bool) and 1 < pid < MAX_PID and _alive(pid)
+            except (OSError, ValueError):
+                pass
+            return True
+    except OSError:
+        return True
+    try:
+        rp = os.path.normcase(os.path.realpath(str(p)))
+        d = json.loads((root() / RUNFILE).read_text(encoding="utf-8"))
+        if isinstance(d, dict):
+            pid = d.get("pid")
+            prog = d.get("program")
+            if isinstance(pid, int) and not isinstance(pid, bool) and 1 < pid < MAX_PID and _alive(pid):
+                if isinstance(prog, str) and prog:
+                    rq = os.path.normcase(os.path.realpath(prog))
+                    if rq == rp or rq.startswith(rp + os.sep):
+                        return True
+    except (OSError, ValueError):
+        pass
+    try:
+        from hypnomix.app import daw
+        e = daw.ENGINE
+        if e.mode == "engine" and e.proc is not None and e.proc.poll() is None:
+            args = getattr(e.proc, "args", None)
+            if isinstance(args, (list, tuple)) and args:
+                rp = os.path.normcase(os.path.realpath(str(p)))
+                rq = os.path.normcase(os.path.realpath(str(args[0])))
+                if rq == rp or rq.startswith(rp + os.sep):
+                    return True
+    except Exception:
+        pass
+    return False
+
+
 def note_ran(prog):
     """The engine at prog reached READY. When it is the version this app names, the older versions are removed: they were
     kept only until the new one had run once; a NEWER version (added by a newer app) is never removed. Returns the versions
     removed. Never raises."""
+    locked = False
     try:
+        if not LOCK.acquire(blocking=False):
+            return []
+        locked = True
+        if JOB.get("status") in _BUSY or (root() / "LOCK").exists() or (root() / "LOCK").is_symlink():
+            return []
         r, q = os.path.realpath(root()), os.path.realpath(str(prog))
-        if not q.startswith(r + os.sep):
+        if not os.path.normcase(q).startswith(os.path.normcase(r) + os.sep):
             return []
         ver = Path(q[len(r) + 1:]).parts[0]
         if not VERSION.fullmatch(ver):
@@ -728,13 +789,25 @@ def note_ran(prog):
             for p in root().iterdir():
                 # only OLDER versions: a newer one belongs to a newer app (someone who opened an older copy of HypnoMix
                 # must not lose the engine the newer app added)
-                if (p.name != ver and VERSION.fullmatch(p.name) and _vkey(p.name) < _vkey(ver) and p.is_dir()
-                        and not p.is_symlink()):
-                    _rm(p)
-                    gone.append(p.name)
+                try:
+                    if (p.name != ver and VERSION.fullmatch(p.name) and _vkey(p.name) < _vkey(ver)
+                            and p.is_dir() and not p.is_symlink()):
+                        if _is_active_version(p):
+                            continue
+                        shutil.rmtree(p)
+                        if not p.exists() and not p.is_symlink():
+                            gone.append(p.name)
+                except Exception:
+                    pass
         return gone
     except Exception:
         return []
+    finally:
+        if locked:
+            try:
+                LOCK.release()
+            except Exception:
+                pass
 
 
 # ---------------------------------------------------------------- making an archive (the owner's side; nothing is uploaded)

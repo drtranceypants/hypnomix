@@ -549,6 +549,61 @@ class Versions(Base):
         self.assertEqual(called, [str(new)])
         self.assertFalse(old.exists())
 
+    def test_note_ran_skips_locked_and_active_old_versions(self):
+        self.publish(version="2.0.0")
+        EA.install()
+        (self.root / "0.8.0").mkdir()
+        locked = self.root / "0.9.0"
+        locked.mkdir()
+        (locked / "LOCK").write_text("installing", encoding="utf-8")
+        local_run = self.root / "0.9.2"
+        local_run.mkdir()
+        (local_run / EA.RUNFILE).write_text("", encoding="utf-8")
+        active_ver = self.root / "0.9.5"
+        (active_ver / "bin").mkdir(parents=True)
+        active_prog = active_ver / "bin" / "hypnomix-engine"
+        active_prog.write_text("x", encoding="utf-8")
+        live = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True)
+        self.addCleanup(lambda: (live.kill(), live.wait()))
+        EA.mark_running(active_prog, live.pid)
+        prog = self.root / "2.0.0" / "bin" / "hypnomix-engine"
+        # While LOCK is held (install/remove in flight), note_ran does nothing
+        with EA.LOCK:
+            self.assertEqual(EA.note_ran(prog), [])
+        self.assertTrue((self.root / "0.8.0").is_dir())
+        # Once unlocked, only the idle unlocked older version is removed
+        self.assertEqual(EA.note_ran(prog), ["0.8.0"])
+        self.assertFalse((self.root / "0.8.0").exists())
+        self.assertTrue(locked.is_dir())
+        self.assertTrue(local_run.is_dir())
+        self.assertTrue(active_ver.is_dir())
+
+    def test_note_ran_handles_windows_permission_error_and_only_reports_removed(self):
+        self.publish(version="2.0.0")
+        EA.install()
+        (self.root / "0.8.0").mkdir()
+        perm_locked = self.root / "0.9.0"
+        perm_locked.mkdir()
+        still_there = self.root / "0.9.5"
+        still_there.mkdir()
+        real_rmtree = shutil.rmtree
+
+        def fake_rmtree(path, *a, **kw):
+            name = Path(path).name
+            if name == "0.9.0":
+                raise PermissionError(13, "Access is denied", str(path))
+            if name == "0.9.5":
+                return None                                # simulates directory still present after failed delete
+            return real_rmtree(path, *a, **kw)
+
+        prog = self.root / "2.0.0" / "bin" / "hypnomix-engine"
+        with mock.patch.object(EA.shutil, "rmtree", side_effect=fake_rmtree):
+            gone = EA.note_ran(prog)
+        self.assertEqual(gone, ["0.8.0"])
+        self.assertFalse((self.root / "0.8.0").exists())
+        self.assertTrue(perm_locked.is_dir())
+        self.assertTrue(still_there.is_dir())
+
 
 class FindingIt(Base):
     def test_the_lookup_order(self):
@@ -659,9 +714,20 @@ class Shipped(unittest.TestCase):
         for t in (EA.WHAT, EA.LICENCE, EA.NOT_YET):
             self.assertNotIn("Hypnomix", t)                                            # the product is written HypnoMix
         self.assertIn("built on Ardour", EA.WHAT)
-        self.assertIn("a download of about 30 MB (about 105 MB once unpacked)", EA.WHAT)   # the first archive, measured
+        self.assertNotIn("about 30 MB", EA.WHAT)
         self.assertEqual(EA._size_text(0), "expected to be about 100 MB")
         self.assertEqual(EA._size_text(104857600), "105 MB")                            # once there is one, its real size
+        with tempfile.TemporaryDirectory() as td, mock.patch.dict(os.environ, {"HYPNOMIX_HOME": td}):
+            with mock.patch.object(EA, "platform_key", lambda: "darwin-arm64"):
+                mac = EA.state()
+            with mock.patch.object(EA, "platform_key", lambda: "windows-x64"):
+                win = EA.state()
+        self.assertEqual((mac["size"], mac["size_text"]), (29298739, "29 MB"))
+        self.assertIn("29 MB (about 105 MB once unpacked)", mac["what"])
+        self.assertEqual((win["size"], win["size_text"]), (94853696, "95 MB"))
+        self.assertIn("95 MB", win["what"])
+        self.assertNotIn("about 30 MB", win["what"])
+        self.assertNotIn("about 105 MB once unpacked", win["what"])
         root = Path(__file__).resolve().parent.parent
         for rel in ("README.md", "docs/guides/09-setup-and-ai.md", "hypnomix/app/wiki/articles/18-setup.html",
                     "hypnomix/app/wiki/articles/20-install.html", "packaging/README.md"):
@@ -672,6 +738,44 @@ class Shipped(unittest.TestCase):
         self.assertIn("GNU General Public License", EA.LICENCE)
         self.assertIn("separate program", EA.LICENCE)
         self.assertIn("MIT", EA.LICENCE)
+
+    def test_f8_docs_setup_js_and_install_wiki_agree_with_110(self):
+        root = Path(__file__).resolve().parent.parent
+        app_md = (root / "docs" / "APP.md").read_text(encoding="utf-8")
+        self.assertNotIn("24-bit FLAC", app_md)
+        self.assertNotIn("session_get_record_format", app_md)
+        self.assertIn("24-bit WAV", app_md)
+        self.assertIn("FLAC is not offered for takes in 1.1.0", app_md)
+
+        install_html = (root / "hypnomix" / "app" / "wiki" / "articles" / "20-install.html").read_text(encoding="utf-8")
+        low = install_html.lower()
+        for stale in ("virus-scan", "and its signature", "defender", "clamav", "virustotal"):
+            self.assertNotIn(stale, low, stale)
+        self.assertIn("SHA-256", install_html)
+        self.assertIn("95 MB on Windows", install_html)
+
+        js = (root / "hypnomix" / "app" / "setup.js").read_text(encoding="utf-8")
+        self.assertIn("function engineWhat()", js)
+        self.assertIn("function engineMinOs()", js)
+        node = shutil.which("node")
+        if node:
+            fn_what = re.search(r"function engineWhat\(\)\s*\{.*?\n\}", js, re.S).group(0)
+            fn_os = re.search(r"function engineMinOs\(\)\s*\{.*?\n\}", js, re.S).group(0)
+            script = f"""
+            let U = {{ engine: {{ size_text: '95 MB', min_os: 'Windows 10 or 11 (64-bit)', what: 'HypnoMix Studio is a download of about 30 MB (about 105 MB once unpacked).' }} }};
+            {fn_what}
+            {fn_os}
+            const out = {{ what: engineWhat(), minOs: engineMinOs() }};
+            U = {{ engine: {{ size_text: '29 MB', min_os: 'macOS 13', what: 'It is a download of 29 MB (about 105 MB once unpacked).' }} }};
+            out.macOs = engineMinOs();
+            console.log(JSON.stringify(out));
+            """
+            r = subprocess.run([node, "-e", script], capture_output=True, text=True, check=True, encoding="utf-8")
+            got = json.loads(r.stdout)
+            self.assertIn("95 MB", got["what"])
+            self.assertNotIn("30 MB", got["what"])
+            self.assertEqual(got["minOs"], "Windows 10 or 11 (64-bit)")
+            self.assertEqual(got["macOs"], "macOS 13 or later")
 
 
 class Command(Base):

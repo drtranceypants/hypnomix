@@ -272,6 +272,14 @@ function pickDaw() {
   ].map(([id, t, d]) => `<button class="mode ${teach === id ? 'sel' : ''}" data-teach="${id}" ${daw === 'other' && id ? 'disabled' : ''}><b>${t}</b><p>${_esc(d)}</p></button>`).join('')}</div>`;
 }
 
+function engineWhat() {
+  const E = U.engine || {}, what = E.what || '';
+  return E.size_text && what ? what.replace(/about 30 MB(?: \(about 105 MB once unpacked\))?/, E.size_text) : what;
+}
+function engineMinOs() {
+  const m = (U.engine && U.engine.min_os) || '';
+  return m ? (/or later|\)/i.test(m) ? m : `${m} or later`) : '';
+}
 function dawStep() {
   if (daw === 'reaper') {
     const r = U.reaper;
@@ -284,7 +292,7 @@ function dawStep() {
   if (daw === 'ardour') return `<h2>HypnoMix Studio</h2><p class="sub">Nothing to install for scanning.</p>
     <p>HypnoMix reads HypnoMix Studio sessions (<code>.ardour</code>) and scans them: on the Songs tab, choose the session folder (or its <code>.ardour</code> file). In these pages the changes you approve are listed for you to make by hand.</p>
     ${teach ? '<p>The Teacher tab shows you where to click in HypnoMix Studio for every step.</p>' : ''}<p class="small">See Wiki → HypnoMix Studio.</p>`;
-  if (daw === 'hypnomix') return `<h2>HypnoMix Studio${U.engine.beta ? ' <span class="small" style="border:1px solid currentColor;border-radius:4px;padding:0 4px;vertical-align:middle">beta</span>' : ''}</h2><p class="sub">${_esc(U.engine.what)}</p>
+  if (daw === 'hypnomix') return `<h2>HypnoMix Studio${U.engine.beta ? ' <span class="small" style="border:1px solid currentColor;border-radius:4px;padding:0 4px;vertical-align:middle">beta</span>' : ''}</h2><p class="sub">${_esc(engineWhat())}</p>
     ${engineAct(true)}${msgHtml()}
     <p class="small">${_esc(U.engine.licence)} Remove it any time here (Setup → Extras). The Studio tab starts working once it is added.</p>`;
   if (daw === 'other') return `<h2>Your DAW</h2><p class="sub">Nothing to install.</p>
@@ -307,10 +315,10 @@ function live() {
 }
 
 function extras() {
-  const X = U.extras, rows = X.extras.filter(e => !e.included), inc = X.extras.filter(e => e.included);
+  const X = U.extras, rows = X.extras.filter(e => !e.included), inc = X.extras.filter(e => e.included), minOs = engineMinOs();
   return `<h2>Optional extras</h2><p class="sub">HypnoMix Studio is its own download from the project's release page, and only when you click Add. The extras below it each add a few commands: install any of them now or later (the Setup button brings you back here). They download from PyPI${X.bundled ? ` into <code>${_esc(X.where)}</code>, outside the app, so updating the app keeps them` : ` into this Python (<code>${_esc(X.where)}</code>)`}.</p>
-  <div class="cost" style="padding:10px 12px"><b>HypnoMix Studio</b>${U.engine.beta ? ' <span class="small" style="border:1px solid currentColor;border-radius:4px;padding:0 4px">beta</span>' : ''}${U.engine.supported === false ? '' : ` <span class="small">· ${_esc(U.engine.size_text)}${U.engine.min_os ? ` · ${_esc(U.engine.min_os)} or later` : ''} · GNU GPL</span>`}
-    ${U.engine.supported === false ? engineAct(false) : `<p style="margin:4px 0">${_esc(U.engine.what)}</p>${engineAct(false)}
+  <div class="cost" style="padding:10px 12px"><b>HypnoMix Studio</b>${U.engine.beta ? ' <span class="small" style="border:1px solid currentColor;border-radius:4px;padding:0 4px">beta</span>' : ''}${U.engine.supported === false ? '' : ` <span class="small">· ${_esc(U.engine.size_text)}${minOs ? ` · ${_esc(minOs)}` : ''} · GNU GPL</span>`}
+    ${U.engine.supported === false ? engineAct(false) : `<p style="margin:4px 0">${_esc(engineWhat())}</p>${engineAct(false)}
     <p class="small" style="margin:4px 0">${_esc(U.engine.licence)}</p>`}</div>
   ${rows.map(e => `<div class="cost" style="padding:10px 12px">
     <b>${_esc(e.title)}</b> <span class="small">· ${_esc(e.size)} · ${_esc(e.license)}</span>
