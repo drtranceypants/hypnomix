@@ -1863,5 +1863,81 @@ class TestRound3MultiSelectDragAndGridParity(unittest.TestCase):
         self.assertEqual(out["storedC"]["sceneNames"].get("0"), "Protected C", "saveGridState guard must refuse overwriting unloaded Session C")
 
 
+    def test_scene_launched_event_emits_once_after_send_for_click_keys_and_api(self):
+        """Round 3 addendum: HX.launchScene emits 'scene-launched' {scene, quantize, viaFollow} once per launch after send."""
+        out = run_node(self, BASE_DOM + r"""
+(async () => {
+  const trace = [];
+  const events = [];
+  HX.launch = { getGlobalQuantize: () => '1/2' };
+  HX.launchScene = (n) => { trace.push('send:' + n); return { ok: true, scene: n }; };
+  HX.on('scene-launched', (payload) => {
+    trace.push('emit:' + payload.scene);
+    events.push(payload);
+  });
+  HX.S.ui.view = 'session';
+  HX.S.session = {
+    name: 'SceneEvent', tempo: 120, sampleRate: 48000, returns: [],
+    master: { id: 'm', name: 'Master', color: '#888', faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    tracks: [
+      { id: 't1', name: 'Drums', color: '#f59e0b', kind: 'audio', clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    ],
+  };
+  const cueTracks = {
+    t1: { trackId: 't1', playingSlot: -1, slots: { 0: { slot: 0, name: 'Loop A', state: 'stopped', empty: false } } },
+  };
+  HX.cues = {
+    available: () => true,
+    rows: 4,
+    columns: () => HX.S.session.tracks,
+    tracks: cueTracks,
+    slot: (tid, n) => (cueTracks[tid] && cueTracks[tid].slots && cueTracks[tid].slots[n]) || null,
+    kick: () => {},
+  };
+  HX.mountSession();
+
+  /* Re-mounting must never double-wrap HX.launchScene */
+  HX.mountSession();
+
+  /* 1. Mouse click on Scene 1 (index 0) */
+  viewSession.querySelector('[data-key="scene:0"]').click();
+  const afterClick = events.slice();
+
+  /* 2. Keyboard 1-8 shortcut path (exact app.js:4508 dispatch, verifying grid lets digit pass through) */
+  const onDocKey = (e) => {
+    if (!e.defaultPrevented && /^[1-8]$/.test(e.key) && HX.S.ui.view === 'session') HX.launchScene(+e.key - 1);
+  };
+  document.addEventListener('keydown', onDocKey);
+  const slot0 = viewSession.querySelector('[data-key="t1:0"]');
+  slot0.dispatch('keydown', { key: '3' });
+  const afterKey = events.slice();
+
+  /* 3. Direct API calls (default and explicit quantize + viaFollow) */
+  HX.launchScene(1);
+  const afterApiDefault = events.slice();
+  HX.launchScene(3, { quantize: '4bars', viaFollow: true });
+  const afterApiFollow = events.slice();
+
+  console.log(JSON.stringify({
+    trace, afterClick, afterKey, afterApiDefault, afterApiFollow,
+  }));
+})();
+""")
+        self.assertEqual(out["trace"], [
+            "send:0", "emit:0",
+            "send:2", "emit:2",
+            "send:1", "emit:1",
+            "send:3", "emit:3",
+        ], "Each launch must send first and emit 'scene-launched' exactly once immediately after")
+        self.assertEqual(len(out["afterClick"]), 1)
+        self.assertEqual(out["afterClick"][0], {"scene": 0, "quantize": "1/2", "viaFollow": False})
+        self.assertEqual(len(out["afterKey"]), 2)
+        self.assertEqual(out["afterKey"][1], {"scene": 2, "quantize": "1/2", "viaFollow": False})
+        self.assertEqual(len(out["afterApiDefault"]), 3)
+        self.assertEqual(out["afterApiDefault"][2], {"scene": 1, "quantize": "1/2", "viaFollow": False})
+        self.assertEqual(len(out["afterApiFollow"]), 4)
+        self.assertEqual(out["afterApiFollow"][3], {"scene": 3, "quantize": "4bars", "viaFollow": True})
+
+
 if __name__ == "__main__":
     unittest.main()

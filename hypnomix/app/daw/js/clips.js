@@ -2802,22 +2802,33 @@
     });
     AS.restore();
     /* Unified scene-launch entry point: every caller (click, menu, keys 1-8, MIDI, sv-launch, API)
-       applies scene tempo/time-signature headers, notifies autoSwitch, and optionally advances scene selection. */
+       applies scene tempo/time-signature headers, sends the launch, emits 'scene-launched' once,
+       notifies autoSwitch, and optionally advances scene selection. */
     ['launchScene', 'stopAllClips'].forEach((fnName) => {
       const orig = HX[fnName];
       if (typeof orig !== 'function' || orig._sessionLaunchWrapped) return;
-      const wrapped = function (n) {
+      const wrapped = function (n, opts) {
+        const sceneIdx = Number(n);
         if (fnName === 'launchScene') {
-          const sName = sceneNameForIndex(n);
+          const sName = sceneNameForIndex(sceneIdx);
           if (sName) HX.applySceneHeader(sName);
         }
         const out = orig.apply(this, arguments);
         try {
           if (fnName === 'launchScene') {
-            if (HX.autoSwitch) HX.autoSwitch.onLaunch(n);
-            if (selectNextSceneOnLaunch() && !(HX.autoSwitch && HX.autoSwitch._internal)) {
+            const quantize = (opts && opts.quantize != null)
+              ? opts.quantize
+              : (HX.launch && typeof HX.launch.getGlobalQuantize === 'function'
+                ? HX.launch.getGlobalQuantize()
+                : (HX.settings && typeof HX.settings.get === 'function'
+                  ? HX.settings.get('record_warp_launch', 'default_launch_quantization', '1bar')
+                  : '1bar'));
+            const viaFollow = Boolean((opts && opts.viaFollow) || (HX.autoSwitch && HX.autoSwitch._internal));
+            if (HX.emit) HX.emit('scene-launched', { scene: sceneIdx, quantize, viaFollow });
+            if (HX.autoSwitch) HX.autoSwitch.onLaunch(sceneIdx);
+            if (selectNextSceneOnLaunch() && !viaFollow) {
               const maxR = totalSceneRows();
-              if (maxR > 0) selectSceneRow(Math.min(Number(n) + 1, maxR - 1));
+              if (maxR > 0) selectSceneRow(Math.min(sceneIdx + 1, maxR - 1));
             }
           } else if (HX.autoSwitch) {
             HX.autoSwitch.stop();
