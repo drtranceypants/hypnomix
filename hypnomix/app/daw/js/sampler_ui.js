@@ -124,6 +124,18 @@
     s.busy = false; redraw();
   }
 
+  function fileUriToPath(rawUri) {
+    const s = String(rawUri || '').trim();
+    if (!/^file:\/\//i.test(s)) return '';
+    let p = s.replace(/^file:\/\//i, '');
+    if (/^localhost(?=\/|$)/i.test(p)) p = p.slice('localhost'.length);
+    else if (p && !p.startsWith('/') && !/^[A-Za-z](?::|%3a)/i.test(p)) p = '//' + p;
+    p = p.replace(/(?:%[0-9A-Fa-f]{2})+/g, (m) => { try { return decodeURIComponent(m); } catch (e) { return m; } });
+    if (/^\/+[A-Za-z]:[\\/]/.test(p)) p = p.replace(/^\/+/, '');
+    if (/^\/{3,}/.test(p)) p = '//' + p.replace(/^\/+/, '');
+    return p;
+  }
+
   /* a path from a drop: a file from the desktop, or a sound row from the Browser (the app gets that one ready) */
   async function droppedPath(dt) {
     if (!dt) return '';
@@ -136,9 +148,9 @@
     const files = dt.files && dt.files.length ? Array.from(dt.files) : [];
     for (const f of files) if (f && typeof f.path === 'string' && f.path.trim()) return f.path.trim();
     const raw = (dt.getData && (dt.getData('text/uri-list') || dt.getData('text/plain'))) || '';
-    const first = raw.split(/\r?\n/).find((l) => l && !l.startsWith('#')) || '';
-    if (first.startsWith('file://')) { try { return decodeURIComponent(first.replace(/^file:\/\//, '')); } catch (e) { return ''; } }
-    return /^\/|^[A-Za-z]:[\\/]/.test(first.trim()) ? first.trim() : '';
+    const first = (raw.split(/\r?\n/).find((l) => l && !l.startsWith('#')) || '').trim();
+    if (/^file:\/\//i.test(first)) return fileUriToPath(first);
+    return /^\/|^[A-Za-z]:[\\/]|^\\\\/.test(first) ? first : '';
   }
 
   /* put a file in the plug-in: a real change to the session (plugin_set_file counts as one, so Save lights up) */
@@ -298,5 +310,5 @@
     if (fn) fn();
   });
 
-  HX.samplerUI = { decorate, layout, isSimpler, isSampler, noteName, SIMPLER_URI, SAMPLER_URI };
+  HX.samplerUI = { decorate, layout, isSimpler, isSampler, noteName, fileUriToPath, SIMPLER_URI, SAMPLER_URI };
 })();

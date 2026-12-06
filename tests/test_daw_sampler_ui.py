@@ -275,6 +275,46 @@ console.log(JSON.stringify(CALLS[0]));
         self.assertEqual(r[1]["path"], "/Users/x/pad.flac")
         self.assertEqual(r[1]["property"], "urn:hypnomix:sampler:sample")
 
+    def test_drop_decodes_windows_posix_and_unc_file_uris(self):
+        r = run_js(self, r"""
+var m = mkDev('HypnoMix Simpler', true), body = new El('div');
+var wrap = HX.samplerUI.decorate(m.t, m.d, body);
+await sleep();
+var cases = [
+  ['winUpper', 'text/uri-list', 'file:///C:/foo/bar.wav'],
+  ['winLowerSpaces', 'text/uri-list', 'file:///c:/my%20sounds/kick%2001.wav'],
+  ['winLocalhost', 'text/uri-list', 'file://localhost/C:/Samples/Pad%20One.wav'],
+  ['winEncodedColon', 'text/uri-list', 'file:///C%3A/foo/bar%202.wav'],
+  ['posix', 'text/uri-list', 'file:///Users/x/foo%20bar.wav'],
+  ['posixLocalhost', 'text/uri-list', 'file://localhost/Users/x/foo.wav'],
+  ['uncUri', 'text/uri-list', 'file://nas/shared%20audio/loop%201.wav'],
+  ['badPercent', 'text/uri-list', 'file:///C:/100%real%20mix.wav'],
+  ['plainUnc', 'text/plain', '\\\\nas\\shared\\snare.wav'],
+  ['plainWin', 'text/plain', 'C:\\foo\\bar.wav'],
+];
+var out = {};
+for (const [k, mime, val] of cases) {
+  CALLS.length = 0;
+  await wrap.ev.drop({
+    preventDefault: function () {},
+    dataTransfer: { files: [], getData: function (t) { return t === mime ? val : ''; } },
+  });
+  await sleep();
+  out[k] = CALLS[0] && CALLS[0][1] && CALLS[0][1].path;
+}
+console.log(JSON.stringify(out));
+""")
+        self.assertEqual(r["winUpper"], "C:/foo/bar.wav")
+        self.assertEqual(r["winLowerSpaces"], "c:/my sounds/kick 01.wav")
+        self.assertEqual(r["winLocalhost"], "C:/Samples/Pad One.wav")
+        self.assertEqual(r["winEncodedColon"], "C:/foo/bar 2.wav")
+        self.assertEqual(r["posix"], "/Users/x/foo bar.wav")
+        self.assertEqual(r["posixLocalhost"], "/Users/x/foo.wav")
+        self.assertEqual(r["uncUri"], "//nas/shared audio/loop 1.wav")
+        self.assertEqual(r["badPercent"], "C:/100%real mix.wav")
+        self.assertEqual(r["plainUnc"], "\\\\nas\\shared\\snare.wav")
+        self.assertEqual(r["plainWin"], "C:\\foo\\bar.wav")
+
 
 class CatalogTests(unittest.TestCase):
     def test_browser_and_mock_list_both_instruments(self):
