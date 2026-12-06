@@ -196,9 +196,21 @@ class TestSessionTransport(unittest.TestCase):
     def test_back_to_arrangement_lights_only_when_session_differs_survives_reload_and_ignores_stale_polls(self):
         script = (HARNESS % json.dumps(str(ROOT))) + r"""
 (async () => {
-  /* Verify app.js actually wires #btnBackToArr to HX.backToArrangement */
+  /* Execute the real bindToggle('btnBackToArr', ...) registration from app.js and click the button */
   const appSrc = fs.readFileSync(path.join(ROOT, 'js/app.js'), 'utf8');
-  const appWired = /bindToggle\('btnBackToArr'[\s\S]*?HX\.backToArrangement\(\)/.test(appSrc);
+  const bindIdx = appSrc.indexOf("bindToggle('btnBackToArr'");
+  const bindEnd = appSrc.indexOf("bindToggle('btnReenableAuto'", bindIdx);
+  if (bindIdx < 0 || bindEnd < 0) throw new Error('btnBackToArr binding not found in app.js');
+  const bindSnippet = appSrc.slice(bindIdx, bindEnd);
+  function bindToggle(id, key, onMsg, offMsg, onClick) {
+    const el = HX.$('#' + id);
+    if (!el) return;
+    el.addEventListener('click', () => {
+      if (onClick) { onClick(el); return; }
+    });
+  }
+  eval(bindSnippet);
+  const appWired = (els['#btnBackToArr'].listeners.click || []).length > 0;
 
   const btn = els['#btnBackToArr'];
   HX.cues.syncBackToArr();
@@ -235,10 +247,11 @@ class TestSessionTransport(unittest.TestCase):
   /* Capture sequence BEFORE backToArrangement to simulate an in-flight stale cue_list poll */
   const stalePollSeq = HX.cues._seq();
 
-  /* Click Back to Arrangement while clip is playing: MUST turn OFF immediately (no stuck .on!),
-     NEVER stop transport, and ignore stale cue_list reply from before the click! */
+  /* Click #btnBackToArr (via real app.js click listener!) while clip is playing:
+     MUST turn OFF immediately (no stuck .on!), NEVER stop transport, and ignore stale cue_list reply! */
   calls.length = 0;
-  await HX.backToArrangement();
+  btn.click();
+  await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
   const rightAfterBta = {
     on: btn.classList.contains('on'),
     pressed: btn.getAttribute('aria-pressed'),
@@ -428,6 +441,9 @@ class TestSessionTransport(unittest.TestCase):
   await flushMicro();
   const whileStopInFlight = order.slice();
 
+  /* Record T.graceUntil synchronously inside sent() (via liveEngine.kick) BEFORE p2's locate bumps it again — catches M5! */
+  let graceInsideStopSent = null;
+  HX.liveEngine.kick = () => { if (nowMs === 2150 && graceInsideStopSent === null) graceInsideStopSent = HX.T.graceUntil; };
   /* Release transport_stop -> sent() runs at nowMs=2150; MUST NOT shorten graceUntil from 4100 down to 2750! */
   nowMs = 2150;
   gates.stop();
@@ -442,7 +458,7 @@ class TestSessionTransport(unittest.TestCase):
   await Promise.all([p1, p2, p3]);
   console.log(JSON.stringify({
     afterFirst, whileCueStopInFlight, whileStopInFlight, whileLocateInFlight,
-    beforeLocateDone, finalOrder: order, graceBeforeResolve, graceAfterStopSent,
+    beforeLocateDone, finalOrder: order, graceBeforeResolve, graceInsideStopSent, graceAfterStopSent,
   }));
 })();
 """
@@ -455,7 +471,9 @@ class TestSessionTransport(unittest.TestCase):
             r["whileLocateInFlight"],
             ["cue_stop_sent:true", "cue_stop_done", "stop_sent", "stop_done", "locate_0_sent"],
         )
-        # sent() must NOT shrink graceUntil below the 2000ms window set for locate
+        # sent() must NOT shrink graceUntil below the 2000ms window set for locate (checked right inside sent()!)
+        self.assertIsNotNone(r["graceInsideStopSent"])
+        self.assertGreaterEqual(r["graceInsideStopSent"], r["graceBeforeResolve"])
         self.assertGreaterEqual(r["graceAfterStopSent"], r["graceBeforeResolve"])
         # HX.play() waits behind in-flight locate(0)
         self.assertNotIn("play_sent", r["beforeLocateDone"])
@@ -684,7 +702,41 @@ class TestSessionTransport(unittest.TestCase):
   if (HX.cues.arrRec.flushing) await HX.cues.arrRec.flushing;
 
   const captures = calls.filter((c) => c[0] === 'cue_capture_to_arrangement').map((c) => c[1]);
-  console.log(JSON.stringify({ captures, openKeys: Object.keys(HX.cues.arrRec.active) }));
+
+  /* Phase 2 (catches M1: pollSeq < stopSeq when HX.T.rec && HX.T.playing && r.rolling are ALL still true):
+     Rolling with t2:0 active -> Rec OFF (bumps stopSeq, flushes) -> Rec ON immediately while still rolling ->
+     stale in-flight poll from BEFORE Rec OFF arrives with r.rolling=true & slot 0 running -> MUST be dropped! */
+  calls.length = 0;
+  HX.T.rec = false;
+  await HX.locate(4);
+  HX.toggleRec();
+  nowMs = 3000;
+  await HX.launch('t2', 0);
+  const seqBeforeRecOff = HX.cues._seq();
+  nowMs = 3500;
+  HX.cues.apply({
+    sample: 120000, sampleRate: 48000, rolling: true, scenes: 8,
+    tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: 0, slots: [
+      { slot: 0, name: 'Gtr 1', state: 'running', quantize: 'bar', lengthSeconds: 4.0, beats: 8, positionFraction: 0.125, followAction: 'again' },
+    ] }],
+  }, seqBeforeRecOff);
+  /* Clear tracks' playingSlot locally as if clip stopped on engine right as Rec toggled OFF -> ON */
+  HX.cues.tracks.t2.playingSlot = -1;
+  HX.cues.tracks.t2.slots[0].state = 'stopped';
+  nowMs = 4000;
+  HX.toggleRec(); /* OFF: bumps stopSeq and flushes */
+  if (HX.cues.arrRec.flushing) await HX.cues.arrRec.flushing;
+  HX.toggleRec(); /* back ON while HX.T.playing === true! */
+  /* Stale poll issued BEFORE Rec OFF arrives while T.rec===true && T.playing===true && r.rolling===true */
+  HX.cues.apply({
+    sample: 140000, sampleRate: 48000, rolling: true, scenes: 8,
+    tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: 0, slots: [
+      { slot: 0, name: 'Gtr 1', state: 'running', quantize: 'bar', lengthSeconds: 4.0, beats: 8, positionFraction: 0.229, followAction: 'again' },
+    ] }],
+  }, seqBeforeRecOff);
+  const activeAfterStaleWhileRolling = Object.keys(HX.cues.arrRec.active);
+
+  console.log(JSON.stringify({ captures, openKeys: Object.keys(HX.cues.arrRec.active), activeAfterStaleWhileRolling }));
 })();
 """
         r = _run_node(script)
@@ -692,6 +744,7 @@ class TestSessionTransport(unittest.TestCase):
         self.assertEqual(len(r["captures"]), 1)
         self.assertEqual(r["captures"][0], {"track_id": "t2", "slot": 0, "at_sample": 96000})
         self.assertEqual(r["openKeys"], [])
+        self.assertEqual(r["activeAfterStaleWhileRolling"], [])
 
     def test_retrigger_splits_without_overlap_and_cancelled_or_pending_queued_launch_writes_zero(self):
         script = (HARNESS % json.dumps(str(ROOT))) + r"""
@@ -861,51 +914,60 @@ loadJs('js/tempogrid.js');
     }
     return { resized: true };
   };
-  /* Tempo map: 100 BPM bars 1..4 (16 beats = 9.6s = 460800 samples), then 150 BPM from bar 5 (each 4/4 bar = 1.6s = 76800 samples) */
+  /* Tempo + REAL meter map change:
+     Bars 1..4: 100 BPM in 3/4 (12 beats = 7.2s = 345600 samples)
+     Bar 5+:    150 BPM in 5/4 (each bar = 5 beats = 2.0s = 96000 samples)
+     Bar 5 = 345600, Bar 6 = 441600, Bar 7 = 537600!
+     Also keep S.session.meter = [4, 4] while HX.grid has 3/4 at bar 1 so recBarBeats() MUST read HX.grid (catches M9!). */
   HX.S.session.tempo = 100;
+  HX.S.session.meter = [4, 4];
+  HX.S.session.lengthBeats = 10; /* short so flush expands lengthBeats using recBarBeats() (3, not 4!) */
   HX.grid.set({
     tempos: [
       { beat: 0, bpm: 100, bpmEnd: 100, ramped: false },
-      { beat: 16, bpm: 150, bpmEnd: 150, ramped: false },
+      { beat: 12, bpm: 150, bpmEnd: 150, ramped: false },
     ],
-    meters: [{ bar: 1, divisionsPerBar: 4, noteValue: 4 }],
+    meters: [
+      { bar: 1, divisionsPerBar: 3, noteValue: 4 },
+      { bar: 5, divisionsPerBar: 5, noteValue: 4 },
+    ],
   });
   const tm = HX.grid.get();
-  const bar5Sample = Math.round(tm.beatToSec(16) * 48000); /* 460800 */
-  const bar6Sample = Math.round(tm.beatToSec(20) * 48000); /* 537600 (NOT constant-100-BPM 576000!) */
-  const bar7Sample = Math.round(tm.beatToSec(24) * 48000); /* 614400 */
+  const bar5Sample = Math.round(tm.beatToSec(tm.barToBeat(5)) * 48000); /* 345600 */
+  const bar6Sample = Math.round(tm.beatToSec(tm.barToBeat(6)) * 48000); /* 441600 (5/4 @ 150 BPM!) */
+  const bar7Sample = Math.round(tm.beatToSec(tm.barToBeat(7)) * 48000); /* 537600 */
 
   HX.cues.apply({
     sample: bar5Sample, sampleRate: 48000, rolling: true, scenes: 8,
     tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: -1, slots: [
-      { slot: 0, name: 'Gtr 1', state: 'stopped', quantize: 'bar', lengthSeconds: 1.6, beats: 4, followAction: 'again' },
+      { slot: 0, name: 'Gtr 1', state: 'stopped', quantize: 'bar', lengthSeconds: 2.0, beats: 5, followAction: 'again' },
     ] }],
   });
 
-  /* Rolling at bar 5 + 0.2s (470400 samples -> viewBeat at 100 BPM = 16.3333) */
+  /* Rolling at bar 5 + 0.2s (355200 samples) */
   HX.T.playing = true;
   HX.T.anchorBeat = HX.secToBeats((bar5Sample + 9600) / 48000);
   HX.T.anchorT = 1000;
   nowMs = 1000;
   HX.toggleRec();
-  await HX.launch('t2', 0); /* quantized 'bar' -> MUST schedule for bar 6 (537600), NOT 100-BPM bar 6 (576000)! */
+  await HX.launch('t2', 0); /* quantized 'bar' in 5/4 @ 150 BPM -> MUST schedule for bar 6 (441600)! */
 
-  /* Poll confirms clip running just after bar 6 (542000) */
-  nowMs = 2492;
+  /* Poll confirms clip running just after bar 6 (446000) */
+  nowMs = 2892;
   HX.cues.apply({
     sample: bar6Sample + 4400, sampleRate: 48000, rolling: true, scenes: 8,
     tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: 0, slots: [
-      { slot: 0, name: 'Gtr 1', state: 'running', quantize: 'bar', lengthSeconds: 1.6, beats: 4, positionFraction: 4400 / 76800, followAction: 'again' },
+      { slot: 0, name: 'Gtr 1', state: 'running', quantize: 'bar', lengthSeconds: 2.0, beats: 5, positionFraction: 4400 / 96000, followAction: 'again' },
     ] }],
   }, HX.cues._seq());
 
-  /* Quantized stop requested mid-bar-6 -> MUST snap end to exact bar 7 (614400) even when poll arrives 220ms late! */
-  nowMs = 3000;
+  /* Quantized stop requested mid-bar-6 -> MUST snap end to exact 5/4 bar 7 (537600) even when poll arrives 220ms late! */
+  nowMs = 3500;
   HX.stopTrackClip('t2');
   HX.cues.apply({
     sample: bar7Sample + 10560, sampleRate: 48000, rolling: true, scenes: 8,
     tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: -1, slots: [
-      { slot: 0, name: 'Gtr 1', state: 'stopped', quantize: 'bar', lengthSeconds: 1.6, beats: 4, followAction: 'again' },
+      { slot: 0, name: 'Gtr 1', state: 'stopped', quantize: 'bar', lengthSeconds: 2.0, beats: 5, followAction: 'again' },
     ] }],
   }, HX.cues._seq());
   HX.toggleRec();
@@ -913,14 +975,17 @@ loadJs('js/tempogrid.js');
 
   const captures = calls.filter((c) => c[0] === 'cue_capture_to_arrangement').map((c) => c[1]);
   const resizes = calls.filter((c) => c[0] === 'region_resize_samples').map((c) => c[1]);
-  console.log(JSON.stringify({ bar5Sample, bar6Sample, bar7Sample, captures, resizes }));
+  console.log(JSON.stringify({ bar5Sample, bar6Sample, bar7Sample, lenAfter: HX.S.session.lengthBeats, captures, resizes }));
 })();
 """
         r = _run_node(script)
-        self.assertEqual(r["bar6Sample"], 537600)
-        self.assertEqual(r["bar7Sample"], 614400)
-        self.assertEqual(r["captures"], [{"track_id": "t2", "slot": 0, "at_sample": 537600}])
-        self.assertEqual(r["resizes"], [{"regionId": "r1", "startSample": 537600, "endSample": 614400}])
+        self.assertEqual(r["bar5Sample"], 345600)
+        self.assertEqual(r["bar6Sample"], 441600)
+        self.assertEqual(r["bar7Sample"], 537600)
+        # 537600 samples = 11.2s = 18.6667 view beats at 100 BPM; bar=3 (from 3/4 meter in HX.grid, NOT 4!) -> ceil((18.667 + 12)/3)*3 = 33 (with bar=4 it would be 36!)
+        self.assertEqual(r["lenAfter"], 33)
+        self.assertEqual(r["captures"], [{"track_id": "t2", "slot": 0, "at_sample": 441600}])
+        self.assertEqual(r["resizes"], [{"regionId": "r1", "startSample": 441600, "endSample": 537600}])
 
     def test_midi_resize_recovery_bbt_fallback_toast_and_loop_advancement_without_backwards_loop(self):
         script = (HARNESS % json.dumps(str(ROOT))) + r"""
@@ -1104,6 +1169,9 @@ loadJs('js/tempogrid.js');
   HX.locate(2);
   HX.toggleRec();
   await HX.launch('t2', 0);
+  /* Catches M8: mid-bar fromStopped launch MUST be in rec.queued (NOT rec.active!) before bar 2 */
+  const activeRightAfterMidbarLaunch = Object.keys(HX.cues.arrRec.active);
+  const queuedRightAfterMidbarLaunch = Object.keys(HX.cues.arrRec.queued);
   /* Engine rolls, but slot is waiting_to_start until bar 2 (beat 4 = 96000) */
   nowMs = 1100;
   HX.cues.apply({
@@ -1113,8 +1181,25 @@ loadJs('js/tempogrid.js');
     ] }],
   }, HX.cues._seq());
   const compDuringWait = HX.cues.arrRec.completed.length;
+  /* Stopping DURING waiting_to_start before bar 2 MUST write 0 regions (also catches M8!) */
+  nowMs = 1200;
+  await HX.stop();
+  const stopDuringWaitCaptures = calls.filter((c) => c[0] === 'cue_capture_to_arrangement').length;
+
+  /* Now repeat mid-bar launch and let it cross bar 2 into running -> 1 clean region [96000..144000] */
+  calls.length = 0;
+  HX.locate(2);
+  nowMs = 1500;
+  await HX.launch('t2', 0);
+  nowMs = 1600;
+  HX.cues.apply({
+    sample: 52800, sampleRate: 48000, rolling: true, scenes: 8,
+    tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: 0, slots: [
+      { slot: 0, name: 'Gtr 1', state: 'waiting_to_start', quantize: 'bar', lengthSeconds: 4.0, beats: 8, positionFraction: 0, followAction: 'again' },
+    ] }],
+  }, HX.cues._seq());
   /* Bar 2 (beat 4 = 96000): clip enters running */
-  nowMs = 2200;
+  nowMs = 2700;
   HX.cues.apply({
     sample: 105600, sampleRate: 48000, rolling: true, scenes: 8,
     tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: 0, slots: [
@@ -1122,15 +1207,20 @@ loadJs('js/tempogrid.js');
     ] }],
   }, HX.cues._seq());
   /* Stop at beat 6 (144000) */
-  nowMs = 3000;
+  nowMs = 3500;
   await HX.stop();
   const captures = calls.filter((c) => c[0] === 'cue_capture_to_arrangement').map((c) => c[1]);
   const resizes = calls.filter((c) => c[0] === 'region_resize_samples').map((c) => c[1]);
-  console.log(JSON.stringify({ compDuringWait, captures, resizes }));
+  console.log(JSON.stringify({
+    activeRightAfterMidbarLaunch, queuedRightAfterMidbarLaunch, compDuringWait, stopDuringWaitCaptures, captures, resizes,
+  }));
 })();
 """
         r = _run_node(script)
+        self.assertEqual(r["activeRightAfterMidbarLaunch"], [])
+        self.assertEqual(r["queuedRightAfterMidbarLaunch"], ["t2"])
         self.assertEqual(r["compDuringWait"], 0)
+        self.assertEqual(r["stopDuringWaitCaptures"], 0)
         self.assertEqual(r["captures"], [{"track_id": "t2", "slot": 0, "at_sample": 96000}])
         self.assertEqual(r["resizes"], [{"regionId": "r1", "startSample": 96000, "endSample": 144000}])
 
