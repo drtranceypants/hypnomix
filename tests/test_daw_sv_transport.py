@@ -2697,6 +2697,165 @@ const runningCues = () => ({
         self.assertTrue(r["cLeader"])
         self.assertTrue(r["cLeaderAfterHb"])
 
+    def test_persisted_arrrec_enforces_12h_ttl_position_guard_and_prunes_stale_keys(self):
+        script = r"""
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const ROOT = %s;
+
+function makeEnv(initialEntries, nowEpoch) {
+  const store = new Map(Object.entries(initialEntries || {}));
+  const localStorage = {
+    get length() { return store.size; },
+    key: (i) => Array.from(store.keys())[i] || null,
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+  };
+  const evs = {};
+  const logs = [];
+  const captures = [];
+  const FakeDate = function (...a) { return a.length ? new Date(...a) : new Date(nowEpoch); };
+  FakeDate.now = () => nowEpoch;
+  const HX = {
+    $: () => null, $$: () => [],
+    on: (e, fn) => ((evs[e] = evs[e] || []).push(fn)),
+    emit: (e, d) => (evs[e] || []).forEach((fn) => fn(d)),
+    clamp: (v, a, b) => Math.max(a, Math.min(b, v)),
+    log: (lvl, msg) => logs.push([lvl, msg]),
+    toast: () => {}, info: () => {},
+    exportBusy: () => false, exportRefused: () => false,
+    enginePid: 7070, engineSessionPath: '/tmp/TtlSong',
+    refreshRegions: async () => {},
+    liveEngine: { kick: () => {}, rec: async () => {}, loop: async () => ({}) },
+    mcp: {
+      connected: true,
+      tools: ['cue_list', 'cue_launch', 'cue_stop', 'cue_capture_to_arrangement', 'region_resize_samples', 'track_get_regions', 'transport_play', 'transport_stop', 'transport_locate_sample'],
+      has: (n) => HX.mcp.tools.includes(n),
+      call: async (fn, args) => {
+        if (fn === 'cue_capture_to_arrangement') {
+          captures.push(args);
+          return { trackId: args.track_id, slot: args.slot, regionId: 'r1', startSample: args.at_sample, lengthSamples: 384000 };
+        }
+        return { resized: true };
+      },
+      play: async () => ({}),
+      stop: async () => ({}),
+      locate: async () => ({}),
+    },
+  };
+  const ctx = {
+    window: null, HX, localStorage,
+    addEventListener: () => {},
+    performance: { now: () => 1000 },
+    requestAnimationFrame: () => 1,
+    setTimeout: () => 1, clearTimeout: () => {},
+    setInterval: () => 1, clearInterval: () => {},
+    console, JSON, Math, Number, String, Array, Object, Boolean, Promise, Set, Map, RegExp, Date: FakeDate, Error, isFinite, parseFloat, parseInt,
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  const load = (rel) => vm.runInContext(fs.readFileSync(path.join(ROOT, rel), 'utf8'), ctx, { filename: rel });
+  load('js/store.js');
+  HX.log = (lvl, msg) => logs.push([lvl, msg]);
+  HX.S.ui.view = 'session';
+  HX.S.session = {
+    name: 'TtlSong', path: '/tmp/TtlSong', tempo: 120, meter: [4, 4], sig: [4, 4], sampleRate: 48000, lengthBeats: 64,
+    loop: { on: false, start: 0, end: 16 },
+    tracks: [{ id: 't2', name: 'Guitar', kind: 'audio', real: true, clips: [], sends: [], devices: [], meter: { l: -120, r: -120, pk: -120 } }],
+    returns: [],
+    master: { id: 'M', name: 'Master', isMaster: true, faderDb: 0, sends: [], devices: [], clips: [], meter: { l: -120, r: -120, pk: -120 } },
+  };
+  load('js/transport.js');
+  load('js/cues.js');
+  return { HX, store, logs, captures };
+}
+
+const NOW = 1770000000000;
+const KEY = 'hx_sv_arrrec_v1:/tmp/TtlSong:7070';
+const makePayload = (savedAt, extra) => JSON.stringify(Object.assign({
+  version: 1,
+  savedAt,
+  sessionPath: '/tmp/TtlSong',
+  enginePid: '7070',
+  recEnabled: true,
+  active: {
+    t2: { id: 'tab-x:1', trackId: 't2', slot: 0, launchSample: 1920000, clipLenSamples: 384000, looping: true, name: 'Gtr 1', closed: false, lastFrac: 0.25 },
+  },
+  completed: [],
+  stoppingAt: {},
+  lastPollSample: 2016000,
+}, extra || {}));
+
+const stoppedAfter = {
+  sample: 2040000, sampleRate: 48000, rolling: false, scenes: 8,
+  tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: -1, slots: [
+    { slot: 0, name: 'Gtr 1', state: 'stopped', quantize: 'bar', lengthSeconds: 8.0, beats: 16, followAction: 'again' },
+  ] }],
+};
+const stoppedRewound = {
+  sample: 0, sampleRate: 48000, rolling: false, scenes: 8,
+  tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: -1, slots: [
+    { slot: 0, name: 'Gtr 1', state: 'stopped', quantize: 'bar', lengthSeconds: 8.0, beats: 16, followAction: 'again' },
+  ] }],
+};
+
+(async () => {
+  /* Case A: savedAt > 12h old -> discarded (log line, no region, key removed) */
+  const a = makeEnv({ [KEY]: makePayload(NOW - 13 * 3600 * 1000) }, NOW);
+  a.HX.cues.apply(stoppedAfter);
+  await new Promise((r) => setTimeout(r, 20));
+
+  /* Case B: savedAt < 12h, but engine stopped/rewound BEFORE launchSample (0 < 1920000) -> discarded */
+  const b = makeEnv({ [KEY]: makePayload(NOW - 60 * 1000) }, NOW);
+  b.HX.cues.apply(stoppedRewound);
+  await new Promise((r) => setTimeout(r, 20));
+
+  /* Case C: savedAt 11h old, same session & pid, engine stopped AFTER launchSample -> kept and flushed! */
+  const c = makeEnv({ [KEY]: makePayload(NOW - 11 * 3600 * 1000) }, NOW);
+  c.HX.cues.apply(stoppedAfter);
+  await new Promise((r) => setTimeout(r, 20));
+
+  /* Case D: Stale keys from other PIDs and other sessions pruned on load, while current keys & unrelated keys stay */
+  const d = makeEnv({
+    'hx_sv_arrrec_v1:/tmp/OtherSong:7070': makePayload(NOW - 1000),
+    'hx_sv_arrrec_v1:/tmp/TtlSong:9999': makePayload(NOW - 1000),
+    'hx_sv_bta_v1:/tmp/OtherSong:7070': '["t2"]',
+    'hx_sv_bta_v1:/tmp/TtlSong:9999': '["t2"]',
+    'hx_sv_bta_v1:/tmp/TtlSong:7070': '["t2"]',
+    'hx_user_pref': 'keep-me',
+  }, NOW);
+  d.HX.cues.apply(stoppedAfter);
+  await new Promise((r) => setTimeout(r, 20));
+
+  console.log(JSON.stringify({
+    aCaps: a.captures, aKeyLeft: a.store.has(KEY), aLogs: a.logs,
+    bCaps: b.captures, bKeyLeft: b.store.has(KEY), bLogs: b.logs,
+    cCaps: c.captures,
+    dKeys: Array.from(d.store.keys()).sort(),
+  }));
+})();
+""" % json.dumps(str(ROOT))
+        r = _run_node(script)
+        # Case A: >12h expired -> discarded with log line, 0 regions
+        self.assertEqual(r["aCaps"], [])
+        self.assertFalse(r["aKeyLeft"])
+        self.assertTrue(len(r["aLogs"]) >= 1)
+        # Case B: engine rewound before launchSample -> discarded with log line, 0 regions
+        self.assertEqual(r["bCaps"], [])
+        self.assertFalse(r["bKeyLeft"])
+        self.assertTrue(len(r["bLogs"]) >= 1)
+        # Case C: 11h old + stopped after launchSample -> resumed & flushed
+        self.assertEqual(r["cCaps"], [{"track_id": "t2", "slot": 0, "at_sample": 1920000}])
+        # Case D: stale other-session / other-pid keys pruned, active + unrelated keys kept
+        self.assertNotIn("hx_sv_arrrec_v1:/tmp/OtherSong:7070", r["dKeys"])
+        self.assertNotIn("hx_sv_arrrec_v1:/tmp/TtlSong:9999", r["dKeys"])
+        self.assertNotIn("hx_sv_bta_v1:/tmp/OtherSong:7070", r["dKeys"])
+        self.assertNotIn("hx_sv_bta_v1:/tmp/TtlSong:9999", r["dKeys"])
+        self.assertIn("hx_sv_bta_v1:/tmp/TtlSong:7070", r["dKeys"])
+        self.assertIn("hx_user_pref", r["dKeys"])
+
 
 if __name__ == "__main__":
     unittest.main()

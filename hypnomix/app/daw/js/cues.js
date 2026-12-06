@@ -48,16 +48,44 @@
   C.clearPending = () => { pendingLaunchSeq = 0; };
   C.isHydrated = () => hydratedBta;
   const isLeaderTab = () => !HX.tabLeader || typeof HX.tabLeader.isLeader !== 'function' || HX.tabLeader.isLeader();
-  function engineInstanceKey() {
+  const ARRREC_MAX_AGE_MS = 12 * 3600 * 1000;
+  let prunedStorageKey = '';
+  function engineSessionPathStr() {
     const sess = S.session;
-    const sp = HX.engineSessionPath || (sess && (sess.path || sess.name)) || '';
+    return HX.engineSessionPath || (sess && (sess.path || sess.name)) || '';
+  }
+  function enginePidStr() {
+    return HX.enginePid != null ? String(HX.enginePid) : '0';
+  }
+  function engineInstanceKey() {
+    const sp = engineSessionPathStr();
     if (!sp) return '';
-    const pid = HX.enginePid != null ? String(HX.enginePid) : '0';
-    return sp + ':' + pid;
+    return sp + ':' + enginePidStr();
   }
   function btaCacheKey() {
     const ek = engineInstanceKey();
     return ek ? 'hx_sv_bta_v1:' + ek : '';
+  }
+  function pruneStaleStorageKeys() {
+    const ek = engineInstanceKey();
+    if (!ek || prunedStorageKey === ek) return;
+    prunedStorageKey = ek;
+    try {
+      if (typeof localStorage === 'undefined' || !localStorage || typeof localStorage.length !== 'number' || typeof localStorage.key !== 'function') return;
+      const keepBta = 'hx_sv_bta_v1:' + ek;
+      const keepArr = 'hx_sv_arrrec_v1:' + ek;
+      const stale = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (!k) continue;
+        if ((k.startsWith('hx_sv_arrrec_v1:') && k !== keepArr) || (k.startsWith('hx_sv_bta_v1:') && k !== keepBta)) {
+          stale.push(k);
+        }
+      }
+      for (const k of stale) {
+        try { localStorage.removeItem(k); } catch (_) {}
+      }
+    } catch (_) {}
   }
   function saveOverridden(broadcastOp) {
     if (!C.available()) return;
@@ -111,7 +139,26 @@
       const raw = localStorage.getItem(k);
       if (!raw) return null;
       const parsed = JSON.parse(raw);
-      if (!parsed || typeof parsed !== 'object') return null;
+      if (!parsed || typeof parsed !== 'object') {
+        try { localStorage.removeItem(k); } catch (_) {}
+        HX.log && HX.log('info', 'arr-rec · discarded malformed persisted capture record');
+        return null;
+      }
+      const curPath = engineSessionPathStr();
+      const curPid = enginePidStr();
+      let rejectReason = '';
+      if (parsed.sessionPath != null && parsed.sessionPath !== curPath) rejectReason = 'session mismatch';
+      else if (parsed.enginePid != null && String(parsed.enginePid) !== curPid) rejectReason = 'engine pid mismatch';
+      else if (typeof parsed.savedAt !== 'number' || !isFinite(parsed.savedAt)) rejectReason = 'missing savedAt';
+      else {
+        const age = Date.now() - parsed.savedAt;
+        if (age < -60000 || age >= ARRREC_MAX_AGE_MS) rejectReason = 'expired (>12h)';
+      }
+      if (rejectReason) {
+        try { localStorage.removeItem(k); } catch (_) {}
+        HX.log && HX.log('info', 'arr-rec · discarded persisted capture (' + rejectReason + ')');
+        return null;
+      }
       const hasOpen = parsed.active && Object.keys(parsed.active).length > 0;
       const hasQueued = parsed.queued && Object.keys(parsed.queued).length > 0;
       const hasDone = Array.isArray(parsed.completed) && parsed.completed.length > 0;
@@ -135,6 +182,8 @@
       localStorage.setItem(k, JSON.stringify({
         version: 1,
         savedAt: Date.now(),
+        sessionPath: engineSessionPathStr(),
+        enginePid: enginePidStr(),
         recEnabled: !!(HX.T && HX.T.rec),
         active: rec.active,
         queued: rec.queued,
@@ -150,11 +199,16 @@
     hydratedArrRec = true;
     const saved = readArrRecState();
     if (!saved) return;
-    const nowSample = (r && typeof r.sample === 'number') ? r.sample : viewBeatToSample(curBeat());
+    const hasEngineSample = !!(r && typeof r.sample === 'number' && isFinite(r.sample));
+    const nowSample = hasEngineSample ? r.sample : viewBeatToSample(curBeat());
     let maxId = nextLaunchId;
     if (Array.isArray(saved.completed)) {
       for (const seg of saved.completed) {
         if (!seg || rec.closedIds.has(seg.id)) continue;
+        if (!hasEngineSample || typeof seg.launchSample !== 'number' || seg.launchSample >= nowSample) {
+          HX.log && HX.log('info', 'arr-rec · discarded stale completed capture on track ' + seg.trackId + ' (engine sample ' + nowSample + ' <= launch ' + seg.launchSample + ')');
+          continue;
+        }
         rec.closedIds.add(seg.id);
         rec.completed.push(seg);
         if (typeof seg.id === 'number' && seg.id >= maxId) maxId = seg.id + 1;
@@ -169,6 +223,10 @@
       if (!seg || seg.closed || rec.closedIds.has(seg.id)) continue;
       if (rec.active[tid] && rec.active[tid].id === seg.id) continue; /* already live in this tab */
       if (typeof seg.id === 'number' && seg.id >= maxId) maxId = seg.id + 1;
+      if (!hasEngineSample || typeof seg.launchSample !== 'number' || seg.launchSample >= nowSample) {
+        HX.log && HX.log('info', 'arr-rec · discarded stale persisted capture on track ' + tid + ' (engine sample ' + nowSample + ' <= launch ' + seg.launchSample + ')');
+        continue;
+      }
       const tr = tracks && tracks[tid];
       const s = tr && tr.slots && tr.slots[seg.slot];
       const slotStillPlaying = !!(r && r.rolling && tr && tr.playingSlot === seg.slot && s &&
@@ -178,20 +236,17 @@
         if (saved.stoppingAt && saved.stoppingAt[tid] != null) rec.stoppingAt[tid] = saved.stoppingAt[tid];
         resumedAny = true;
       } else {
-        /* Cannot resume: close at current engine position (or last known poll sample) so the take is kept */
+        /* Engine stopped after launchSample (or slot stopped): close at current engine sample */
         rec.active[tid] = Object.assign({}, seg, { closed: false });
-        let closeSample = nowSample;
-        if (closeSample <= seg.launchSample && saved.lastPollSample != null && saved.lastPollSample > seg.launchSample) {
-          closeSample = saved.lastPollSample;
-        }
-        const done = closeActiveRecord(tid, closeSample);
+        const done = closeActiveRecord(tid, nowSample);
         if (done) closedAny = true;
       }
     }
-    if (r && r.rolling && saved.queued && typeof saved.queued === 'object') {
+    if (r && r.rolling && hasEngineSample && saved.queued && typeof saved.queued === 'object') {
       for (const tid of Object.keys(saved.queued)) {
         const q = saved.queued[tid];
         if (!q || rec.closedIds.has(q.id) || rec.queued[tid]) continue;
+        if (typeof q.queuedAtSample === 'number' && q.queuedAtSample > nowSample) continue;
         rec.queued[tid] = Object.assign({}, q, { queuedAtSeq: 0 });
         resumedAny = true;
       }
@@ -1222,6 +1277,7 @@
       else if (explicitTrackOverride === false && !active) C.overridden.delete(String(t.trackId));
       tracks[t.trackId] = { playingSlot: t.playingSlot, slots, name: t.name, dataType: t.dataType };
     }
+    pruneStaleStorageKeys();
     if (!hydratedBta) {
       hydratedBta = true;
       if (!hasTopBool && !hasPerTrackBool) {
@@ -1648,7 +1704,7 @@
   };
 
   HX.on('view', () => schedule(S.ui.view === 'session' ? 0 : null));
-  HX.on('session', () => { C.sig = ''; hydratedBta = false; hydratedArrRec = false; pendingLaunchSeq = 0; lastAppliedPollSeq = 0; launchInFlight = 0; launchDoneSeq = 0; C.overridden.clear(); C._engineDiffers = null; slotLenCache.clear(); rec.active = {}; rec.queued = {}; rec.stoppingAt = {}; rec.completed = []; rec.closedIds.clear(); rec.lastStopIds = []; rec.lastPollSample = null; C.syncBackToArr(); schedule(0); });
+  HX.on('session', () => { C.sig = ''; prunedStorageKey = ''; hydratedBta = false; hydratedArrRec = false; pendingLaunchSeq = 0; lastAppliedPollSeq = 0; launchInFlight = 0; launchDoneSeq = 0; C.overridden.clear(); C._engineDiffers = null; slotLenCache.clear(); rec.active = {}; rec.queued = {}; rec.stoppingAt = {}; rec.completed = []; rec.closedIds.clear(); rec.lastStopIds = []; rec.lastPollSample = null; pruneStaleStorageKeys(); C.syncBackToArr(); schedule(0); });
   HX.on('live', () => { C.syncBackToArr(); schedule(0); });
   HX.on('launch', () => C.syncBackToArr());
   /* play / stop: read soon (the slots follow the transport); only when it changes, and only where the grid shows */
