@@ -621,7 +621,9 @@
     for (const t of [...new Set([...slice('regions', withRegions, S.ui.trackId), ...armed])]) {
       if (g !== gen || HX.dragging) return;
       let rg; try { rg = await quiet('track_get_regions', { id: t.id }); } catch (e) { continue; }
-      const list = ((rg && rg.regions) || []).filter((x) => !x.hidden).sort((a, b) => a.startSample - b.startSample);
+      const list = ((rg && rg.regions) || [])
+        .filter((x) => x && !x.hidden && !(HX.timeOps && HX.timeOps.isHoldingRegion && HX.timeOps.isHoldingRegion(x)))
+        .sort((a, b) => a.startSample - b.startSample);
       if (regionSig(list) !== clipSig(t)) changed.push(t.id);
     }
     if (changed.length && g === gen) { await HX.refreshRegions(changed); HX.log('mcp', 'regions changed in the engine: read again (' + changed.length + ' track' + (changed.length > 1 ? 's' : '') + ')'); }

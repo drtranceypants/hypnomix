@@ -1045,6 +1045,8 @@ def _parse_ardour_time(tok: str, sr: int, bpm: float) -> float:
 
 
 def _arrangement_tracks(sp: Path | None, tracks_payload, bpm: float) -> tuple[list[dict], float, int]:
+    from hypnomix.project.ardour import is_holding_region_name
+
     parsed: list[dict[str, Any]] = []
     sr = 48000
     if sp is not None and sp.is_file() and sp.suffix.lower() == ".ardour":
@@ -1058,7 +1060,7 @@ def _arrangement_tracks(sp: Path | None, tracks_payload, bpm: float) -> tuple[li
                 clips = []
                 for ci, r in enumerate(pl.findall("Region")):
                     L = r.attrib.get("length", "")
-                    if r.attrib.get("muted", "0") == "1" or "@" not in L:
+                    if is_holding_region_name(r.attrib.get("name")) or r.attrib.get("muted", "0") == "1" or "@" not in L:
                         continue
                     l_tok, p_tok = L.split("@", 1)
                     pos, dur = _parse_ardour_time(p_tok, sr, bpm), _parse_ardour_time(l_tok, sr, bpm)
@@ -1077,7 +1079,8 @@ def _arrangement_tracks(sp: Path | None, tracks_payload, bpm: float) -> tuple[li
             clips = [{"id": str(c.get("id", f"c_{idx}_{ci}")), "name": str(c.get("name", "")),
                       "source_id": str(c.get("sourceId") or c.get("name") or ""),
                       "start": float(c.get("start", 0.0)), "len": max(0.25, float(c.get("len", 4.0)))}
-                     for ci, c in enumerate(t.get("clips") or []) if isinstance(c, dict) and not c.get("muted")]
+                     for ci, c in enumerate(t.get("clips") or [])
+                     if isinstance(c, dict) and not c.get("muted") and not is_holding_region_name(c.get("name"))]
             if clips:
                 parsed.append({"id": str(t.get("id", idx)), "name": str(t.get("name", "")), "clips": clips})
     return parsed, bpm, sr

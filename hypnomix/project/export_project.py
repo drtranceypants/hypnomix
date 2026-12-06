@@ -246,6 +246,8 @@ def _extract_session(session_path):
         midi_clips = []
         if t.kind == "midi":
             for c in t.clips:
+                if ardour.is_holding_region_name(c.name):
+                    continue
                 rg = c.native
                 sid = rg.get("source-0") if rg is not None else None
                 mpath = midi_srcs.get(sid) if sid else None
@@ -441,6 +443,8 @@ def _write_dawproject(data, out):
             if t.kind == "audio" and t.clips:
                 cl = ET.SubElement(tl, "Clips", timeUnit="seconds")
                 for c in t.clips:
+                    if ardour.is_holding_region_name(c.name):
+                        continue
                     tk = c.take
                     if tk is None or tk.kind != "audio" or tk.path is None:
                         continue
@@ -655,6 +659,8 @@ def _write_rpp(data, out):
 
         if t.kind == "audio":
             for c in t.clips:
+                if ardour.is_holding_region_name(c.name):
+                    continue
                 tk = c.take
                 if tk is None or tk.kind != "audio" or tk.path is None:
                     continue

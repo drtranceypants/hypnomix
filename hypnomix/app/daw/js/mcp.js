@@ -104,11 +104,26 @@
       if (locatingWhilePlaying) HX._locatingUntil = Math.max(HX._locatingUntil || 0, t0 + 800);
       try {
         if (name === 'session_save' && HX.endAuditions) await HX.endAuditions('saving').catch(() => {});   // whoever saves: a tried value (Hear it) is put back first, never written into the file
-        const r = await mcp.rpc('tools/call', { name, arguments: args || {} }, false, (opts && opts.timeoutMs) || SLOW_MS[name] || SLOW_MS[String(name).replace(/\//g, '_')]);
-        if (!(opts && opts.quiet)) HX.log('mcp', name + ' ' + JSON.stringify(args || {}) + '  · ' + Math.round(performance.now() - t0) + ' ms');
+        if ((name === 'session_save' || name === 'session_save_as' || name === 'session_save_template')
+            && HX.timeOps && typeof HX.timeOps.cleanupBeforeSave === 'function') {
+          await HX.timeOps.cleanupBeforeSave().catch(() => {});
+        }
+        let callArgs = args ? Object.assign({}, args) : {};
+        if ((name === 'session_export_mix' || name === 'stems_export' || name === 'track_bounce')
+            && callArgs.end_samples == null
+            && HX.timeOps && typeof HX.timeOps.hasActiveHoldings === 'function' && HX.timeOps.hasActiveHoldings()
+            && typeof HX.timeOps.exportEndSamples === 'function') {
+          const endS = HX.timeOps.exportEndSamples();
+          if (endS > 0) {
+            if (callArgs.start_samples == null) callArgs.start_samples = 0;
+            callArgs.end_samples = endS;
+          }
+        }
+        const r = await mcp.rpc('tools/call', { name, arguments: callArgs }, false, (opts && opts.timeoutMs) || SLOW_MS[name] || SLOW_MS[String(name).replace(/\//g, '_')]);
+        if (!(opts && opts.quiet)) HX.log('mcp', name + ' ' + JSON.stringify(callArgs) + '  · ' + Math.round(performance.now() - t0) + ' ms');
         if (r && r.isError) throw new Error((r.content && r.content[0] && r.content[0].text) || 'tool error');
         if (!READS.test(name) && HX.markDirty) HX.markDirty();   // a change reached the engine: the session has unsaved edits (the app keeps the true count)
-        if (name === 'session_rename') renamed(args);
+        if (name === 'session_rename') renamed(callArgs);
         if (r && r.structuredContent !== undefined) return r.structuredContent;
         const txt = r && r.content && r.content[0] && r.content[0].text;
         try { return JSON.parse(txt); } catch (e) { return txt; }
@@ -250,6 +265,9 @@
     },
     async get(u, opts) { const r = await HX.api._fetch(u, { cache: 'no-store' }, (opts && opts.timeoutMs) || HX.api.timeoutMs); const j = await r.json().catch(() => ({})); if (!r.ok) throw httpError(r, j); return j; },
     async post(u, body, opts) {
+      if (u === '/api/daw/save' && HX.timeOps && typeof HX.timeOps.cleanupBeforeSave === 'function') {
+        await HX.timeOps.cleanupBeforeSave().catch(() => {});
+      }
       const r = await HX.api._fetch(u, { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json', 'X-Hypnomix': token }, body: JSON.stringify(body || {}) }, opts && opts.timeoutMs);
       const j = await r.json().catch(() => ({})); if (!r.ok) throw httpError(r, j); return j;
     },

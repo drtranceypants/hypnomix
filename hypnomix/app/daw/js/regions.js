@@ -557,13 +557,60 @@
 
   /* after loadFromEngine: fetch every region's gain and coarse peaks in the background */
   let keep = null;                          // id → clip of the session before, when it is read again for new tracks
-  const isHoldingRegion = (rid) => !!(HX.timeOps && typeof HX.timeOps.isHoldingRegion === 'function' && HX.timeOps.isHoldingRegion(rid));
+  let inGuardedLoad = 0;
+  let preserveLoadActive = false;
+  let savedHoldingRecord = null;
+  let lastDiscoveredHoldings = [];
+  const HOLD_PREFIX = '\u29d7hx-hold:';
+  const isHoldingRegion = (item) => {
+    if (!item) return false;
+    if (HX.timeOps && typeof HX.timeOps.isHoldingRegion === 'function' && HX.timeOps.isHoldingRegion(item)) return true;
+    if (typeof item === 'string') return item.startsWith(HOLD_PREFIX);
+    if (typeof item === 'object' && typeof item.name === 'string' && item.name.startsWith(HOLD_PREFIX)) return true;
+    return false;
+  };
   HX.on('session', () => {
     if (!keep) { sessionGen++; P.clear(); coarse.length = 0; infoQ.length = 0; noteQ.length = 0; }
     if (!HX.mcp.connected) { keep = null; return; }
+    if (!preserveLoadActive && HX.timeOps && typeof HX.timeOps.resetSessionHoldings === 'function') {
+      HX.timeOps.resetSessionHoldings();
+    } else if (preserveLoadActive && savedHoldingRecord && S.session) {
+      S.session.holdingRegions = Object.assign({}, savedHoldingRecord);
+    }
+    const discovered = [];
     HX.allTracks().forEach((t) => {
-      if (t && Array.isArray(t.clips)) t.clips = t.clips.filter((c) => c && !isHoldingRegion(c.id));
+      if (t && Array.isArray(t.clips)) {
+        t.clips = t.clips.filter((c) => {
+          if (!c) return false;
+          if (isHoldingRegion(c)) {
+            discovered.push({ id: c.id, trackId: t.id, name: c.name || '' });
+            return false;
+          }
+          return true;
+        });
+      }
     });
+    if (discovered.length && S.session) {
+      let maxBeat = 64;
+      HX.allTracks().forEach((t) => {
+        if (!t || t.isMaster || !Array.isArray(t.clips)) return;
+        t.clips.forEach((c) => {
+          if (c) maxBeat = Math.max(maxBeat, (c.start || 0) + (c.len || 0));
+        });
+      });
+      S.session.lengthBeats = Math.ceil(maxBeat / 4) * 4 + 16;
+      if (Array.isArray(S.session.sections) && S.session.sections.length) {
+        const lastSec = S.session.sections[S.session.sections.length - 1];
+        if (lastSec && typeof lastSec.start === 'number') {
+          lastSec.len = Math.max(0, S.session.lengthBeats - lastSec.start);
+        }
+      }
+      if (typeof HX.buildScenes === 'function') S.scenes = HX.buildScenes(S.session);
+    }
+    lastDiscoveredHoldings = discovered;
+    if (!inGuardedLoad && !preserveLoadActive && discovered.length && HX.timeOps && typeof HX.timeOps.cleanupOnSessionOpen === 'function') {
+      HX.timeOps.cleanupOnSessionOpen(discovered).catch(() => {});
+    }
     HX.allTracks().forEach((t) => (t && t.clips || []).forEach((c) => {
       const o = keep && keep.get(c.id);
       if (o && o.reversed) c.reversed = true;
@@ -637,7 +684,7 @@
     for (const id of new Set(trackIds || [])) {
       const t = HX.track(id); if (!t || !t.real) continue;
       let rg; try { rg = await HX.mcp.trackRegions(id); } catch (e) { continue; }
-      const rgList = ((rg && rg.regions) || []).filter((g) => g && !isHoldingRegion(g.regionId));
+      const rgList = ((rg && rg.regions) || []).filter((g) => g && !isHoldingRegion(g));
       const old = new Map(t.clips.map((c) => [c.id, c]));
       const ids = new Set(rgList.map((g) => g.regionId));
       const trackGone = t.clips.filter((c) => !ids.has(c.id));
@@ -778,7 +825,7 @@
     }
     pumpInfo();
     pumpCoarse();
-    const last = HX.allTracks().reduce((m, t) => ((t && t.clips) || []).reduce((m2, c) => Math.max(m2, c.start + c.len), m), 0);
+    const last = HX.allTracks().reduce((m, t) => ((t && t.clips) || []).reduce((m2, c) => (isHoldingRegion(c) ? m2 : Math.max(m2, c.start + c.len)), m), 0);
     if (last + 8 > S.session.lengthBeats) S.session.lengthBeats = Math.ceil(last / 4) * 4 + 16;
     if (HX.arrange) HX.arrange.dirty = true;
     HX.emit('regions', trackIds);
@@ -2074,18 +2121,31 @@
   async function runGuardedLoad() {
     if (typeof rawLoadFromEngine !== 'function') return S.session;
     const preserveNow = () => reloadKeepDepth > 0 || Date.now() < preserveHistoryUntil || (HX.editBusy && HX.editBusy());
+    const wasPreserving = preserveNow();
+    const prevHoldingRec = wasPreserving && S.session && S.session.holdingRegions
+      ? Object.assign({}, S.session.holdingRegions)
+      : null;
     const histRef = S.history, futRef = S.future;
     const z = S.ui && S.ui.zoom, sx = S.ui && S.ui.scrollX, tid = S.ui && S.ui.trackId;
-    if (preserveNow() && !keep) {
+    if (wasPreserving && !keep) {
       keep = new Map(HX.allTracks().flatMap((t) => (t.clips || []).map((c) => [c.id, c])));
     }
+    inGuardedLoad++;
+    preserveLoadActive = wasPreserving;
+    savedHoldingRecord = prevHoldingRec;
+    lastDiscoveredHoldings = [];
+    let res;
     try {
-      return await rawLoadFromEngine.apply(HX, arguments);
+      res = await rawLoadFromEngine.apply(HX, arguments);
     } finally {
+      inGuardedLoad--;
+      preserveLoadActive = false;
+      savedHoldingRecord = null;
       keep = null;
-      if (preserveNow()) {
+      if (wasPreserving || preserveNow()) {
         if (Array.isArray(histRef)) S.history = histRef;
         if (Array.isArray(futRef)) S.future = futRef;
+        if (prevHoldingRec && S.session) S.session.holdingRegions = Object.assign({}, prevHoldingRec);
         if (S.ui) {
           if (z != null) S.ui.zoom = z;
           if (sx != null) S.ui.scrollX = sx;
@@ -2095,6 +2155,10 @@
         HX.emit && HX.emit('select');
       }
     }
+    if (!wasPreserving && !preserveNow() && HX.timeOps && typeof HX.timeOps.cleanupOnSessionOpen === 'function') {
+      await HX.timeOps.cleanupOnSessionOpen(lastDiscoveredHoldings).catch(() => {});
+    }
+    return res;
   }
   function guardedLoadFromEngine() {
     const args = arguments;

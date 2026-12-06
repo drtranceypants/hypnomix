@@ -50,7 +50,10 @@
     if (lp && (lp.on || lp.enabled) && Number.isFinite(lp.start) && Number.isFinite(lp.end) && lp.end > lp.start) {
       return { startBeat: Math.max(0, lp.start), lengthBeats: lp.end - lp.start, source: 'loop' };
     }
-    const len = Number.isFinite(s.lengthBeats) && s.lengthBeats > 0 ? s.lengthBeats : bpb * 8;
+    const sessLen = (HX.timeOps && typeof HX.timeOps.sessionLengthBeats === 'function')
+      ? HX.timeOps.sessionLengthBeats()
+      : s.lengthBeats;
+    const len = Number.isFinite(sessLen) && sessLen > 0 ? sessLen : bpb * 8;
     return { startBeat: 0, lengthBeats: len, source: 'song' };
   }
 

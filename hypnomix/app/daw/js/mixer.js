@@ -278,7 +278,8 @@
     const sr = (sess && Number(sess.sampleRate)) || 48000;
     const bpm = (sess && Number(sess.tempo || sess.bpm)) || 120;
     const toSec = (beats) => (typeof HX.beatsToSec === 'function' ? HX.beatsToSec(beats) : (beats * 60) / bpm);
-    const clips = Array.isArray(t.clips) ? t.clips : [];
+    const isHold = (c) => !!(HX.timeOps && HX.timeOps.isHoldingRegion && HX.timeOps.isHoldingRegion(c));
+    const clips = Array.isArray(t.clips) ? t.clips.filter((c) => c && !isHold(c)) : [];
     let startBeats = 0;
     let endBeats = 0;
     if (clips.length) {

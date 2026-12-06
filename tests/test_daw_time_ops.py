@@ -2,10 +2,17 @@
 import json
 import shutil
 import subprocess
+import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
+import numpy as np
+import soundfile as sf
+
 from hypnomix.app import daw as DW
+from hypnomix.app import daw_scenes, dawreview
+from hypnomix.project import ardour, export_project, stem_import
 
 ROOT = Path(DW.ROOT)
 JS_DIR = ROOT / "js"
@@ -333,19 +340,75 @@ function makeEl(tag) {
   const el = {
     nodeType: 1,
     tagName: String(tag || 'div').toUpperCase(),
-    id: '', hidden: false, disabled: false, tabIndex: 0, textContent: '', isContentEditable: false,
+    id: '', hidden: false, disabled: false, checked: false, tabIndex: 0, value: '', textContent: '', isContentEditable: false,
     dataset: {}, style: {}, attrs: {}, children: [], parentNode: null, _listeners: {},
-    classList: { _set: new Set(), add(...cs) { cs.forEach((c) => this._set.add(c)); }, remove() {}, toggle() { return false; }, contains() { return false; } },
-    setAttribute(k, v) { this.attrs[k] = String(v); if (k === 'id') this.id = String(v); },
+    classList: {
+      _set: new Set(),
+      add(...cs) { cs.forEach((c) => this._set.add(c)); },
+      remove(...cs) { cs.forEach((c) => this._set.delete(c)); },
+      toggle(c, f) {
+        if (f === undefined) { if (this._set.has(c)) { this._set.delete(c); return false; } this._set.add(c); return true; }
+        if (f) this._set.add(c); else this._set.delete(c);
+        return !!f;
+      },
+      contains(c) { return this._set.has(c); },
+    },
+    setAttribute(k, v) {
+      this.attrs[k] = String(v);
+      if (k === 'id') this.id = String(v);
+      if (k === 'value') this.value = String(v);
+      if (k === 'hidden') this.hidden = (v !== false && v !== 'false');
+    },
     getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; },
-    append(...nodes) { for (const n of nodes) if (n) this.children.push(n); },
-    remove() {},
-    contains(t) { return t === this; },
+    append(...nodes) {
+      for (const n of nodes) {
+        if (n == null || n === false) continue;
+        const c = (n && n.nodeType) ? n : { nodeType: 3, textContent: String(n), parentNode: this };
+        c.parentNode = this;
+        this.children.push(c);
+      }
+    },
+    replaceChildren(...nodes) { this.children = []; this.append(...nodes); },
+    remove() {
+      if (this.parentNode && this.parentNode.children) {
+        const i = this.parentNode.children.indexOf(this);
+        if (i >= 0) this.parentNode.children.splice(i, 1);
+      }
+      this.parentNode = null;
+    },
+    contains(t) {
+      if (t === this) return true;
+      for (const c of this.children) if (c && c.contains && c.contains(t)) return true;
+      return false;
+    },
     addEventListener(ev, fn) { (this._listeners[ev] = this._listeners[ev] || []).push(fn); },
+    dispatch(ev, e) {
+      e = Object.assign({ type: ev, target: this, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {} }, e || {});
+      for (const fn of (this._listeners[ev] || []).slice()) fn(e);
+      if (ev === 'click' && typeof this.onclick === 'function') this.onclick(e);
+      if (ev === 'keydown' && typeof this.onkeydown === 'function') this.onkeydown(e);
+      if (ev === 'change' && typeof this.onchange === 'function') this.onchange(e);
+      if (ev === 'input' && typeof this.oninput === 'function') this.oninput(e);
+      return e;
+    },
     focus() {},
     getBoundingClientRect() { return { left: 100, top: 40, bottom: 64, right: 160, width: 60, height: 24 }; },
-    querySelector() { return null; },
-    querySelectorAll() { return []; },
+    querySelector(sel) { return this.querySelectorAll(sel)[0] || null; },
+    querySelectorAll(sel) {
+      const out = [];
+      const walk = (n) => {
+        for (const c of (n.children || [])) {
+          if (c.nodeType === 1) {
+            if (sel === 'button' && c.tagName === 'BUTTON') out.push(c);
+            else if (sel.startsWith('#') && c.id === sel.slice(1)) out.push(c);
+            else if (sel.startsWith('.') && c.classList && c.classList.contains(sel.slice(1))) out.push(c);
+            walk(c);
+          }
+        }
+      };
+      walk(this);
+      return out;
+    },
   };
   return el;
 }
@@ -353,9 +416,10 @@ const body = makeEl('body');
 global.document = {
   body, activeElement: body, documentElement: { dataset: { theme: 'dark' } },
   createElement: (tag) => makeEl(tag), createTextNode: (t) => ({ nodeType: 3, textContent: String(t) }),
-  querySelector: () => null, querySelectorAll: () => [], addEventListener() {},
+  querySelector: (sel) => body.querySelector(sel), querySelectorAll: (sel) => body.querySelectorAll(sel), addEventListener() {},
 };
 global.window = global;
+global.HX_TOKEN = 'test-token';
 global.location = { protocol: 'http:', port: '4820', hostname: '127.0.0.1', href: 'http://127.0.0.1:4820/daw/' };
 global.innerWidth = 1280;
 global.localStorage = { _d: {}, getItem(k) { return this._d[k] ?? null; }, setItem(k, v) { this._d[k] = String(v); } };
@@ -373,6 +437,7 @@ load('mcp.js');
 load('store.js');
 load('regions.js');
 load('time_ops.js');
+load('export_dialog.js');
 
 const toasts = [];
 HX.toast = (msg) => toasts.push(msg);
@@ -380,31 +445,82 @@ HX.modalOpen = () => false;
 HX.arrange = { dirty: false };
 HX.pos = () => 0;
 
-function makeLiveEngine(initRegs) {
+function makeRpcLiveEngine(initRegs, opts) {
+  const options = opts || {};
   const spb = 24000;
   let seq = 100;
   let regs = initRegs.map((r) => Object.assign({ sourceOffset: 0, muted: false }, r));
+  let savedRegs = regs.map((r) => Object.assign({}, r));
   let undoStack = [];
   let redoStack = [];
-  const snapRegs = () => regs.map((r) => Object.assign({}, r));
+  const toolLog = [];
+  const exportCalls = [];
+  const snapRegs = (src) => (src || regs).map((r) => Object.assign({}, r));
   const pushStep = (name) => { undoStack.push({ n: name, s: snapRegs() }); redoStack = []; };
 
+  const tracksMeta = options.tracks || [
+    { id: 't1', name: 'Drums', type: 'audio_track', trackNumber: 1, presentationOrder: 0 },
+    { id: 'master', name: 'Master', type: 'master_bus', trackNumber: 2, presentationOrder: 1 },
+  ];
+
   HX.mcp.connected = true;
-  HX.mcp.tools = [
+  HX.mcp.tools = (options.tools || [
     'region_remove', 'region_split', 'region_move_to_sample',
     'region_copy_to_sample', 'region_resize_samples', 'region_mute',
-    'region_get_info', 'track_get_regions', 'session_undo', 'session_redo',
-  ];
+    'region/rename', 'region_get_info', 'track_get_regions', 'tracks_list',
+    'track_get_info', 'session_get_info', 'markers_list',
+    'session_undo', 'session_redo', 'session_save', 'session_export_mix', 'stems_export',
+  ]).slice();
   HX.mcp.has = (t) => HX.mcp.tools.includes(t);
-  HX.mcp.trackRegions = async (tid) => ({
-    regions: regs.filter((r) => r.trackId === tid).map((r) => Object.assign({}, r)),
-  });
-  HX.mcp.call = async (tool, args) => {
+
+  HX.api.inApp = true;
+  HX.api._fetch = async (url, init) => {
+    const bodyObj = init && init.body ? JSON.parse(init.body) : {};
+    if (url === '/api/daw/save') {
+      await HX.mcp.rpc('tools/call', { name: 'session_save', arguments: {} });
+      return { ok: true, status: 200, statusText: 'OK', async json() { return { ok: true, dirty: false }; } };
+    }
+    if (url === '/api/daw/export-prepare') {
+      return { ok: true, status: 200, statusText: 'OK', async json() { return { folder: '/tmp/exports', wav_path: '/tmp/exports/' + (bodyObj.name || 'out') + '.wav', final_path: '/tmp/exports/' + (bodyObj.name || 'out') + '.wav', needs_transcode: false }; } };
+    }
+    return { ok: true, status: 200, statusText: 'OK', async json() { return {}; } };
+  };
+
+  const execTool = async (tool, args) => {
+    args = args || {};
+    toolLog.push({ tool, args: Object.assign({}, args) });
+    if (!HX.mcp.tools.includes(tool) && tool !== 'track_get_regions' && tool !== 'session_get_info' && tool !== 'tracks_list' && tool !== 'track_get_info' && tool !== 'markers_list') {
+      throw new Error('Unknown tool: ' + tool);
+    }
+    if (tool === 'session_get_info') {
+      return { sessionName: options.sessionName || 'LiveDemo', sampleRate: 48000, tempoBpm: 120 };
+    }
+    if (tool === 'tracks_list') {
+      return { tracks: tracksMeta.map((t) => Object.assign({}, t)) };
+    }
+    if (tool === 'track_get_info') {
+      return { id: args.id, fader: { db: 0 }, pan: { position: 0.5 }, mute: false, solo: false, recEnabled: false, sends: [], plugins: [] };
+    }
+    if (tool === 'markers_list') {
+      return { markers: [] };
+    }
+    if (tool === 'track_get_regions') {
+      const tid = args.id || args.track_id;
+      return { regions: regs.filter((r) => r.trackId === tid).map((r) => Object.assign({}, r)) };
+    }
     if (tool === 'region_get_info') {
       const r = regs.find((x) => x.regionId === (args.regionId || args.region_id));
       return r ? { gainDb: 0, fadeInSamples: 64, fadeOutSamples: 64, muted: !!r.muted } : { gainDb: 0 };
     }
     if (tool === 'region_get_peaks') return { peaks: [0, 0] };
+    if (tool === 'region/rename' || tool === 'region_rename') {
+      const id = args.region_id || args.regionId;
+      const r = regs.find((x) => x.regionId === id);
+      if (!r) throw new Error('region not found: ' + id);
+      pushStep('rename region');
+      r.name = String(args.name || '');
+      return { regionId: r.regionId, name: r.name, undoStep: 'rename region' };
+    }
     if (tool === 'region_remove') {
       const id = args.region_id || args.regionId;
       const i = regs.findIndex((x) => x.regionId === id);
@@ -494,12 +610,55 @@ function makeLiveEngine(initRegs) {
       regs = x.s;
       return { redoDepthBefore: before, redoDepthAfter: redoStack.length, nextUndo: x.n };
     }
+    if (tool === 'session_save') {
+      savedRegs = snapRegs();
+      return { ok: true };
+    }
+    if (tool === 'session_export_mix' || tool === 'stems_export') {
+      const endS = args.end_samples != null
+        ? args.end_samples
+        : regs.reduce((m, r) => Math.max(m, r.startSample + r.lengthSamples), 0);
+      exportCalls.push({ tool, args: Object.assign({}, args), effectiveEndSamples: endS });
+      return { jobId: 'job_' + exportCalls.length, state: 'done', end_samples: endS };
+    }
+    if (tool === 'export_status') {
+      return { jobId: args.job_id, state: 'done', progress: 1 };
+    }
     return {};
   };
+
+  HX.mcp.rpc = async (method, params) => {
+    if (method === 'tools/list') return { tools: HX.mcp.tools.map((name) => ({ name })) };
+    if (method === 'tools/call') {
+      const sc = await execTool(params.name, params.arguments || {});
+      return { structuredContent: sc };
+    }
+    return {};
+  };
+
   return {
     spb,
+    execTool,
+    toolLog,
+    exportCalls,
+    getSavedRegs: () => snapRegs(savedRegs).sort((a, b) => a.startSample - b.startSample).map((r) => ({
+      id: r.regionId,
+      name: r.name,
+      start: r.startSample / spb,
+      len: r.lengthSamples / spb,
+      srcOff: r.sourceOffset / spb,
+      muted: !!r.muted,
+      source: r.sourceName,
+    })),
+    reopen: async () => {
+      regs = snapRegs(savedRegs);
+      undoStack = [];
+      redoStack = [];
+      return HX.loadFromEngine();
+    },
     getRegs: () => regs.slice().sort((a, b) => a.startSample - b.startSample).map((r) => ({
       id: r.regionId,
+      name: r.name,
       start: r.startSample / spb,
       len: r.lengthSamples / spb,
       srcOff: r.sourceOffset / spb,
@@ -507,9 +666,19 @@ function makeLiveEngine(initRegs) {
       source: r.sourceName,
     })),
     uiClips: (tid) => HX.track(tid).clips.slice().sort((a, b) => a.start - b.start).map((c) => ({
-      id: c.id, start: c.start, len: c.len, muted: !!c.muted,
+      id: c.id, name: c.name, start: c.start, len: c.len, muted: !!c.muted,
     })),
   };
+}
+
+function makeLiveEngine(initRegs) {
+  return makeRpcLiveEngine(initRegs, {
+    tools: [
+      'region_remove', 'region_split', 'region_move_to_sample',
+      'region_copy_to_sample', 'region_resize_samples', 'region_mute',
+      'region_get_info', 'track_get_regions', 'session_undo', 'session_redo',
+    ],
+  });
 }
 
 (async () => {
@@ -660,6 +829,331 @@ console.log(JSON.stringify({
         )
         self.assertEqual(res["afterUndoAllRegs"], res["orig"])
         self.assertEqual([(c["start"], c["len"]) for c in res["afterUndoAllUi"]], [(0, 12)])
+
+    def test_r_b3_3_followup_cut_save_reopen_leaves_no_holding_regions(self):
+        res = _exec_live(r"""
+const spb = 24000;
+const eng = makeRpcLiveEngine([
+  { regionId: 'r1', trackId: 't1', name: 'Beat', type: 'audio', sourceName: 'beat.wav', startSample: 4 * spb, lengthSamples: 4 * spb, sourceOffset: 0 },
+  { regionId: 'r2', trackId: 't1', name: 'Fill', type: 'audio', sourceName: 'fill.wav', startSample: 12 * spb, lengthSamples: 4 * spb, sourceOffset: 0 },
+]);
+await HX.loadFromEngine();
+const initialLen = HX.S.session.lengthBeats;
+
+HX.timeOps.cutTime({ start: 4, end: 8 });
+await new Promise((r) => setTimeout(r, 40));
+const regsAfterCut = eng.getRegs();
+const uiAfterCut = eng.uiClips('t1');
+const holdRecAfterCut = Object.assign({}, HX.S.session.holdingRegions || {});
+
+await HX.mcp.save();
+await eng.reopen();
+const regsAfterReopen = eng.getRegs();
+const uiAfterReopen = eng.uiClips('t1');
+const holdRecAfterReopen = Object.assign({}, HX.S.session.holdingRegions || {});
+const clipAfterReopen = HX.timeOps.clipboard;
+const lenAfterReopen = HX.S.session.lengthBeats;
+
+// Also verify save removes unreferenced holding regions BEFORE persisting when history & clipboard are cleared
+HX.timeOps.cutTime({ start: 4, end: 12 });
+await new Promise((r) => setTimeout(r, 40));
+const midRegs = eng.getRegs();
+HX.S.history = [];
+HX.S.future = [];
+await HX.timeOps.clearClipboard();
+await HX.mcp.save();
+const savedAfterClean = eng.getSavedRegs();
+
+console.log(JSON.stringify({
+  initialLen, regsAfterCut, uiAfterCut, holdRecAfterCut,
+  regsAfterReopen, uiAfterReopen, holdRecAfterReopen, clipAfterReopen, lenAfterReopen,
+  midRegs, savedAfterClean,
+}));
+""")
+        self.assertEqual(len(res["uiAfterCut"]), 1)
+        hold_regs = [r for r in res["regsAfterCut"] if str(r.get("name", "")).startswith("⧗hx-hold:")]
+        self.assertEqual(len(hold_regs), 1)
+        self.assertEqual(hold_regs[0]["name"], "⧗hx-hold:r1")
+        self.assertTrue(hold_regs[0]["muted"])
+        self.assertIn(hold_regs[0]["id"], res["holdRecAfterCut"])
+        # Reopen cleans all holding regions (history & clipboard empty)
+        self.assertEqual(
+            [(r["id"], r["name"], r["start"], r["len"], r["muted"]) for r in res["regsAfterReopen"]],
+            [("r2", "Fill", 8, 4, False)],
+        )
+        self.assertEqual([(c["id"], c["start"], c["len"]) for c in res["uiAfterReopen"]], [("r2", 8, 4)])
+        self.assertEqual(res["holdRecAfterReopen"], {})
+        self.assertIsNone(res["clipAfterReopen"])
+        self.assertEqual(res["lenAfterReopen"], res["initialLen"])
+        # Pre-save cleanup strips unreferenced holds even before reopen
+        self.assertEqual(res["savedAfterClean"], [])
+
+    def test_r_b3_3_followup_cut_paste_undo2_redo2_preserves_names_and_original(self):
+        res = _exec_live(r"""
+const spb = 24000;
+const eng = makeRpcLiveEngine([
+  { regionId: 'r1', trackId: 't1', name: 'Beat', type: 'audio', sourceName: 'beat.wav', startSample: 4 * spb, lengthSamples: 4 * spb, sourceOffset: 0 },
+  { regionId: 'r2', trackId: 't1', name: 'Fill', type: 'audio', sourceName: 'fill.wav', startSample: 12 * spb, lengthSamples: 4 * spb, sourceOffset: 0 },
+]);
+await HX.loadFromEngine();
+const orig = eng.getRegs();
+
+HX.timeOps.cutTime({ start: 4, end: 8 });
+await new Promise((r) => setTimeout(r, 40));
+const afterCutHoldKeys = Object.keys(HX.S.session.holdingRegions || {});
+
+HX.timeOps.pasteTime(12);
+await new Promise((r) => setTimeout(r, 40));
+const afterPaste = eng.getRegs();
+const holdAfterPaste = Object.keys(HX.S.session.holdingRegions || {});
+
+await HX.undo();
+const afterUndo1 = eng.getRegs();
+const holdAfterUndo1 = Object.keys(HX.S.session.holdingRegions || {});
+
+await HX.undo();
+const afterUndo2 = eng.getRegs();
+const holdAfterUndo2 = Object.keys(HX.S.session.holdingRegions || {});
+
+await HX.redo();
+const afterRedo1 = eng.getRegs();
+const holdAfterRedo1 = Object.keys(HX.S.session.holdingRegions || {});
+
+await HX.redo();
+const afterRedo2 = eng.getRegs();
+const holdAfterRedo2 = Object.keys(HX.S.session.holdingRegions || {});
+
+console.log(JSON.stringify({
+  orig, afterCutHoldKeys, afterPaste, holdAfterPaste,
+  afterUndo1, holdAfterUndo1, afterUndo2, holdAfterUndo2,
+  afterRedo1, holdAfterRedo1, afterRedo2, holdAfterRedo2,
+}));
+""")
+        self.assertEqual(len(res["afterCutHoldKeys"]), 1)
+        self.assertEqual(res["holdAfterPaste"], [])
+        self.assertEqual(
+            [(r["name"], r["start"], r["len"], r["muted"], r["source"]) for r in res["afterPaste"]],
+            [("Fill", 8, 4, False, "fill.wav"), ("Beat", 12, 4, False, "beat.wav")],
+        )
+        self.assertEqual(len(res["holdAfterUndo1"]), 1)
+        self.assertEqual(res["holdAfterUndo2"], [])
+        self.assertEqual(res["afterUndo2"], res["orig"])
+        self.assertEqual(len(res["holdAfterRedo1"]), 1)
+        self.assertEqual(res["holdAfterRedo2"], [])
+        self.assertEqual(res["afterRedo2"], res["afterPaste"])
+
+    def test_r_b3_3_followup_session_end_and_export_length_unchanged_after_cut(self):
+        res = _exec_live(r"""
+const spb = 24000;
+const eng = makeRpcLiveEngine([
+  { regionId: 'r1', trackId: 't1', name: 'Beat', type: 'audio', sourceName: 'beat.wav', startSample: 4 * spb, lengthSamples: 4 * spb, sourceOffset: 0 },
+  { regionId: 'r2', trackId: 't1', name: 'Fill', type: 'audio', sourceName: 'fill.wav', startSample: 12 * spb, lengthSamples: 4 * spb, sourceOffset: 0 },
+]);
+await HX.loadFromEngine();
+HX.S.session.loop = { on: false, enabled: false, start: 0, end: 4 };
+const lenBefore = HX.S.session.lengthBeats;
+
+HX.exportDialog.open();
+const exportEndBefore = HX.exportDialog.buildPayload().args.end_samples;
+HX.exportDialog.close();
+
+HX.timeOps.cutTime({ start: 4, end: 8 });
+await new Promise((r) => setTimeout(r, 40));
+const lenAfterCut = HX.S.session.lengthBeats;
+
+await HX.refreshRegions(['t1']);
+const lenAfterRefresh = HX.S.session.lengthBeats;
+
+await HX.reloadKeepingHistory();
+const lenAfterReloadKeep = HX.S.session.lengthBeats;
+
+HX.exportDialog.open();
+const exportEndAfter = HX.exportDialog.buildPayload().args.end_samples;
+HX.exportDialog.close();
+
+await HX.mcp.call('session_export_mix', { path: '/tmp/mix.wav' });
+const directMixCall = eng.exportCalls[eng.exportCalls.length - 1];
+
+console.log(JSON.stringify({
+  lenBefore, lenAfterCut, lenAfterRefresh, lenAfterReloadKeep,
+  exportEndBefore, exportEndAfter, directMixCall,
+}));
+""")
+        self.assertEqual(res["lenAfterCut"], res["lenBefore"])
+        self.assertEqual(res["lenAfterRefresh"], res["lenBefore"])
+        self.assertEqual(res["lenAfterReloadKeep"], res["lenBefore"])
+        self.assertEqual(res["exportEndAfter"], res["exportEndBefore"])
+        # Without explicit end_samples, session_export_mix is bounded to non-holding song end (12 beats = 288000 samples)
+        self.assertIsNotNone(res["directMixCall"]["args"].get("end_samples"))
+        self.assertEqual(res["directMixCall"]["args"]["end_samples"], 12 * 24000)
+
+    def test_r_b3_3_followup_without_region_mute_parks_nothing_audible(self):
+        res = _exec_live(r"""
+const spb = 24000;
+const eng = makeRpcLiveEngine([
+  { regionId: 'r1', trackId: 't1', name: 'Beat', type: 'audio', sourceName: 'beat.wav', startSample: 4 * spb, lengthSamples: 4 * spb, sourceOffset: 0 },
+  { regionId: 'r2', trackId: 't1', name: 'Fill', type: 'audio', sourceName: 'fill.wav', startSample: 12 * spb, lengthSamples: 4 * spb, sourceOffset: 0 },
+], {
+  tools: [
+    'region_remove', 'region_split', 'region_move_to_sample',
+    'region_copy_to_sample', 'region_resize_samples', 'region/rename',
+    'region_get_info', 'track_get_regions', 'tracks_list',
+    'track_get_info', 'session_get_info', 'markers_list',
+    'session_undo', 'session_redo', 'session_save',
+  ],
+});
+await HX.loadFromEngine();
+const orig = eng.getRegs();
+const ok = HX.timeOps.cutTime({ start: 4, end: 8 });
+await new Promise((r) => setTimeout(r, 40));
+const regsAfter = eng.getRegs();
+const histLen = HX.S.history.length;
+const cb = HX.timeOps.clipboard;
+console.log(JSON.stringify({ ok, orig, regsAfter, histLen, cb, toasts }));
+""")
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["regsAfter"], res["orig"])
+        self.assertEqual(res["histLen"], 0)
+        self.assertIsNone(res["cb"])
+        self.assertTrue(any("region_mute" in str(m) for m in res["toasts"]))
+        self.assertEqual([r for r in res["regsAfter"] if r["start"] >= 16], [])
+
+    def test_r_b3_3_followup_clipboard_clear_and_replace_deletes_unreferenced_holds(self):
+        res = _exec_live(r"""
+const spb = 24000;
+const eng = makeRpcLiveEngine([
+  { regionId: 'r1', trackId: 't1', name: 'Beat', type: 'audio', sourceName: 'beat.wav', startSample: 4 * spb, lengthSamples: 4 * spb, sourceOffset: 0 },
+  { regionId: 'r2', trackId: 't1', name: 'Fill', type: 'audio', sourceName: 'fill.wav', startSample: 12 * spb, lengthSamples: 4 * spb, sourceOffset: 0 },
+]);
+await HX.loadFromEngine();
+const orig = eng.getRegs();
+
+// 1. Clearing clipboard while undo history STILL references the hold keeps it so Undo still restores orig
+HX.timeOps.cutTime({ start: 4, end: 8 });
+await new Promise((r) => setTimeout(r, 40));
+const clearWhileUndoRes = await HX.timeOps.clearClipboard();
+const regsAfterClearWithUndo = eng.getRegs();
+await HX.undo();
+const regsAfterUndo = eng.getRegs();
+
+// 2. Clearing clipboard once undo history no longer points to the hold removes it immediately
+HX.timeOps.cutTime({ start: 4, end: 8 });
+await new Promise((r) => setTimeout(r, 40));
+HX.S.history = [];
+HX.S.future = [];
+const clearNoUndoRes = await HX.timeOps.clearClipboard();
+const regsAfterClearNoUndo = eng.getRegs();
+
+// 3. Replacing clipboard once undo history no longer points to old hold removes old hold immediately
+HX.timeOps.cutTime({ start: 8, end: 12 });
+await new Promise((r) => setTimeout(r, 40));
+const regsBeforeReplace = eng.getRegs();
+HX.S.history = [];
+HX.S.future = [];
+const replaceRes = await HX.timeOps.setClipboard({ dur: 2, tracks: {}, clipSources: {} });
+const regsAfterReplace = eng.getRegs();
+
+console.log(JSON.stringify({
+  orig, clearWhileUndoRes, regsAfterClearWithUndo, regsAfterUndo,
+  clearNoUndoRes, regsAfterClearNoUndo,
+  regsBeforeReplace, replaceRes, regsAfterReplace,
+}));
+""")
+        self.assertEqual(res["clearWhileUndoRes"]["removed"], [])
+        self.assertEqual(len(res["clearWhileUndoRes"]["kept"]), 1)
+        self.assertEqual(res["regsAfterUndo"], res["orig"])
+        self.assertEqual(len(res["clearNoUndoRes"]["removed"]), 1)
+        self.assertFalse(any(str(r.get("name", "")).startswith("⧗hx-hold:") for r in res["regsAfterClearNoUndo"]))
+        self.assertTrue(any(str(r.get("name", "")).startswith("⧗hx-hold:") for r in res["regsBeforeReplace"]))
+        self.assertEqual(len(res["replaceRes"]["removed"]), 1)
+        self.assertFalse(any(str(r.get("name", "")).startswith("⧗hx-hold:") for r in res["regsAfterReplace"]))
+
+    def test_r_b3_3_followup_python_parsers_and_cross_daw_export_exclude_holds(self):
+        td = Path(tempfile.mkdtemp(prefix="hx-hold-py-"))
+        try:
+            sess_dir = td / "HoldDemo"
+            audio_dir = sess_dir / "interchange" / "HoldDemo" / "audiofiles"
+            audio_dir.mkdir(parents=True)
+            sr = 48000
+            t = np.arange(sr * 4) / sr
+            y = np.stack([0.25 * np.sin(2 * np.pi * 220 * t)] * 2, axis=1)
+            sf.write(str(audio_dir / "beat.wav"), y, sr)
+            scps = 282240000
+            four_s = 4 * scps
+            hold_pos = 2048 * scps
+            hold_len = 2 * scps
+            range_end = hold_pos + hold_len
+            xml_text = (
+                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                f'<Session version="7003" name="HoldDemo" sample-rate="{sr}" id-counter="500">\n'
+                f'  <TempoMap superclocks-per-second="{scps}">\n'
+                '    <Tempos><Tempo sclock="0" quarters="0:0" npm="120" note-type="4" type="Constant"/></Tempos>\n'
+                '    <Meters><Meter note-type="4" divisions-per-bar="4" note-value="4" sclock="0" bbt="1|1|0"/></Meters>\n'
+                '  </TempoMap>\n'
+                '  <Sources><Source name="beat.wav" type="audio" channel="0" origin="" id="101"/></Sources>\n'
+                '  <Routes>\n'
+                '    <Route id="1" name="Master" default-type="audio">\n'
+                '      <PresentationInfo order="0" flags="MasterOut"/>\n'
+                '      <Processor id="2" name="Amp" active="1" type="amp"><Controllable name="gaincontrol" id="3" value="1"/></Processor>\n'
+                '      <IO name="Master" direction="Output"><Port type="audio" name="Master/audio_out 1"/></IO>\n'
+                '    </Route>\n'
+                '    <Route id="10" name="Drums" default-type="audio" audio-playlist="20">\n'
+                '      <PresentationInfo order="1" flags="AudioTrack"/>\n'
+                '      <Processor id="11" name="Amp" active="1" type="amp"><Controllable name="gaincontrol" id="12" value="1"/></Processor>\n'
+                '      <MuteMaster muted="0"/>\n'
+                '      <IO name="Drums" direction="Output"><Port type="audio" name="Drums/audio_out 1"><Connection other="Master/audio_in 1"/></Port></IO>\n'
+                '    </Route>\n'
+                '  </Routes>\n'
+                '  <Playlists>\n'
+                '    <Playlist id="20" name="Drums.1" type="audio" orig-track-id="10">\n'
+                f'      <Region name="Beat" muted="0" opaque="1" locked="0" layering-index="0" length="a{four_s}@a0" start="a0" master-source-0="101" source-0="101" id="201" channels="1"/>\n'
+                f'      <Region name="⧗hx-hold:201" muted="1" opaque="1" locked="0" layering-index="0" length="a{hold_len}@a{hold_pos}" start="a0" master-source-0="101" source-0="101" id="202" channels="1"/>\n'
+                '    </Playlist>\n'
+                '  </Playlists>\n'
+                '  <Locations>\n'
+                f'    <Location id="300" name="session" start="a0" end="a{range_end}" flags="IsSessionRange" locked="0" timestamp="0" cue="0"/>\n'
+                '  </Locations>\n'
+                '</Session>\n'
+            )
+            sess_path = sess_dir / "HoldDemo.ardour"
+            sess_path.write_text(xml_text, encoding="utf-8")
+
+            proj = ardour.read(sess_path)
+            drums = next(tr for tr in proj.tracks if tr.name == "Drums")
+            self.assertEqual([c.name for c in drums.clips], ["Beat"])
+            self.assertAlmostEqual(proj.end(), 4.0, places=3)
+            self.assertEqual(ardour.session_end_samples(sess_path), 4 * sr)
+
+            info = stem_import._parse_session_info(sess_path)
+            self.assertEqual(info["end_samples"], 4 * sr)
+
+            dp_out = td / "out.dawproject"
+            rpp_out = td / "out.rpp"
+            export_project.export_session(sess_path, dp_out)
+            with zipfile.ZipFile(dp_out) as zf:
+                dp_xml = zf.read("project.xml").decode("utf-8")
+            self.assertIn('name="Beat"', dp_xml)
+            self.assertNotIn("⧗hx-hold:", dp_xml)
+
+            export_project.export_session(sess_path, rpp_out)
+            rpp_txt = rpp_out.read_text(encoding="utf-8")
+            self.assertIn("Beat", rpp_txt)
+            self.assertNotIn("⧗hx-hold:", rpp_txt)
+
+            sc_tracks, _, _ = daw_scenes._arrangement_tracks(sess_path, None, 120.0)
+            self.assertEqual([[c["name"] for c in tr["clips"]] for tr in sc_tracks], [["Beat"]])
+
+            class _FakeEng:
+                def tools(self):
+                    return [{"name": "session_export_mix", "inputSchema": {"properties": {
+                        "path": {"type": "string"}, "start_samples": {"type": "integer"}, "end_samples": {"type": "integer"}, "bit_depth": {"type": "integer"},
+                    }}}]
+
+            mix_args = dawreview._export_mix_args(_FakeEng(), td / "mix.wav", session=sess_path)
+            self.assertEqual(mix_args.get("start_samples"), 0)
+            self.assertEqual(mix_args.get("end_samples"), 4 * sr)
+        finally:
+            shutil.rmtree(td, ignore_errors=True)
 
 
 if __name__ == "__main__":

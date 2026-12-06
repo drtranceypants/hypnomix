@@ -173,8 +173,8 @@ def bounce_levels(mix, analysis):
     return f"true peak {f(tp, '+')} dBTP, {f(lufs)} LUFS"
 
 
-def _export_mix_args(engine, mix):
-    """Arguments for session_export_mix: ask for 32-bit float when the engine's tool schema offers it."""
+def _export_mix_args(engine, mix, session=None):
+    """Arguments for session_export_mix: ask for 32-bit float when the engine's tool schema offers it, and bound the range when holding regions exist."""
     args = {"path": str(mix)}
     tools = []
     if hasattr(engine, "tools"):
@@ -195,6 +195,18 @@ def _export_mix_args(engine, mix):
             if cand in sf_prop["enum"]:
                 args["sample_format"] = cand
                 break
+    if session is not None:
+        try:
+            from hypnomix.project import ardour
+            sp = Path(session)
+            if sp.is_file() and ardour.HOLD_REGION_PREFIX in sp.read_text(encoding="utf-8", errors="replace"):
+                end_samples = ardour.session_end_samples(sp)
+                if end_samples > 0 and (not props or "end_samples" in props):
+                    if not props or "start_samples" in props:
+                        args["start_samples"] = 0
+                    args["end_samples"] = end_samples
+        except Exception:
+            pass
     return args
 
 
@@ -331,7 +343,7 @@ def start_scan(srv, save=True, only=None, options=None):
     def bounce():
         seen.setdefault("edits", getattr(engine, "_edits", None))
         d.mkdir(parents=True, exist_ok=True)
-        r = _tool(engine, "session_export_mix", _export_mix_args(engine, mix), timeout=30)
+        r = _tool(engine, "session_export_mix", _export_mix_args(engine, mix, session=session), timeout=30)
         jid, t0 = r.get("jobId"), time.time()
         while r.get("state") == "running":
             if time.time() - t0 > 1800:

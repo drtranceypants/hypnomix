@@ -3377,8 +3377,11 @@ class Writer:
                     g.set("subgroup-bus", tr["rid"])
 
         # filler marker, session range, tempo map
+        from hypnomix.project.ardour import is_holding_region_name
         end = 0.0
         for pl in playlists.iter("Region"):
+            if is_holding_region_name(pl.get("name")):
+                continue
             L, at = pl.get("length").split("@")
             if L.startswith("a"):
                 end = max(end, (int(L[1:]) + int(at[1:])) / SCPS)

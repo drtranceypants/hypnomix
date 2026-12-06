@@ -182,22 +182,28 @@ def _parse_session_info(ardour_path: Path):
     ver = ardour.session_version(root)
     clock, bpm, _, _ = ardour.tempo_map(root, sr, ver, [])
 
-    end_samples = sr
+    range_end_samples = sr
     locs = root.find("Locations")
     if locs is not None:
         for loc in locs.findall("Location"):
             flags = loc.get("flags") or ""
             if "IsSessionRange" in flags or loc.get("name") == "session":
-                end_samples = max(end_samples, _parse_time_samples(loc.get("end"), sr, clock, sr))
+                range_end_samples = max(range_end_samples, _parse_time_samples(loc.get("end"), sr, clock, sr))
 
+    has_holding = False
+    region_end_samples = sr
     playlists_el = root.find("Playlists")
     if playlists_el is not None:
         for pl in playlists_el.findall("Playlist"):
             for rg in pl.findall("Region"):
+                if ardour.is_holding_region_name(rg.get("name")):
+                    has_holding = True
+                    continue
                 if rg.get("muted") == "1":
                     continue
                 rlen, rpos = _parse_len_pos_samples(rg.get("length"), sr, clock)
-                end_samples = max(end_samples, rpos + rlen)
+                region_end_samples = max(region_end_samples, rpos + rlen)
+    end_samples = region_end_samples if has_holding else max(range_end_samples, region_end_samples)
 
     candidates = []
     routes_el = root.find("Routes")
@@ -643,8 +649,10 @@ def _render_audio_playlist(
         audio_cache[fname] = mono
         return mono
 
+    from hypnomix.project.ardour import is_holding_region_name
+
     for rg in pl.findall("Region"):
-        if rg.get("muted") == "1":
+        if is_holding_region_name(rg.get("name")) or rg.get("muted") == "1":
             continue
         reg_len, reg_pos = _parse_len_pos_samples(rg.get("length"), sr, clock)
         if reg_len <= 0 or reg_pos >= total_len:
@@ -755,8 +763,10 @@ def _render_midi_playlist(
     is_drum_name = bool(drum_kit.DRUM_RE.search(tr_name or ""))
     note_cache: dict[tuple, np.ndarray] = {}
 
+    from hypnomix.project.ardour import is_holding_region_name
+
     for rg in pl.findall("Region"):
-        if rg.get("muted") == "1":
+        if is_holding_region_name(rg.get("name")) or rg.get("muted") == "1":
             continue
         sid0 = rg.get("source-0")
         if not sid0 or sid0 not in sources_map:

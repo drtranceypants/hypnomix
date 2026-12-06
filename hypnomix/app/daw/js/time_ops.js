@@ -6,8 +6,55 @@
   'use strict';
   const HX = window.HX, S = HX.S, h = HX.h;
   const MIN_CLIP_BEATS = 1 / 128;
+  const HOLD_PREFIX = '\u29d7hx-hold:';
   let seq = 0;
   const holdingIds = new Set();
+  let clipboardVal = null;
+  let cleanupChain = Promise.resolve();
+
+  function ensureSessionHoldMap() {
+    if (!S.session) return {};
+    if (!S.session.holdingRegions || typeof S.session.holdingRegions !== 'object') {
+      S.session.holdingRegions = {};
+    }
+    return S.session.holdingRegions;
+  }
+
+  function registerHolding(meta) {
+    const id = typeof meta === 'string' ? meta : (meta && meta.id);
+    if (!id) return;
+    holdingIds.add(id);
+    if (!S.session) return;
+    const rec = ensureSessionHoldMap();
+    const base = typeof meta === 'object' ? Object.assign({}, meta) : { id };
+    rec[id] = Object.assign({ id, name: HOLD_PREFIX + (base.srcId || id), muted: true }, rec[id] || {}, base);
+  }
+
+  function unregisterHolding(id) {
+    if (!id) return;
+    holdingIds.delete(id);
+    if (S.session && S.session.holdingRegions) delete S.session.holdingRegions[id];
+  }
+
+  function isHoldingRegion(item) {
+    if (!item) return false;
+    if (typeof item === 'string') {
+      return item.startsWith(HOLD_PREFIX) || holdingIds.has(item) || !!(S.session && S.session.holdingRegions && S.session.holdingRegions[item]);
+    }
+    if (typeof item === 'object') {
+      const nm = typeof item.name === 'string' ? item.name : '';
+      if (nm.startsWith(HOLD_PREFIX)) return true;
+      const id = item.regionId || item.region_id || item.id;
+      return !!(id && (holdingIds.has(id) || (S.session && S.session.holdingRegions && S.session.holdingRegions[id])));
+    }
+    return false;
+  }
+
+  function hasActiveHoldings() {
+    if (holdingIds.size > 0) return true;
+    const rec = S.session && S.session.holdingRegions;
+    return !!(rec && typeof rec === 'object' && Object.keys(rec).length > 0);
+  }
 
   const nonMasterTracks = () => (S.session && S.session.tracks ? S.session.tracks : [])
     .filter((t) => t && !t.isMaster && !t.isReturn);
@@ -88,8 +135,9 @@
     const tracks = {};
     let maxEnd = (S.session && S.session.lengthBeats) || 64;
     for (const t of nonMasterTracks()) {
-      tracks[t.id] = (t.clips || []).map(cloneClip);
-      for (const c of t.clips || []) {
+      const visible = (t.clips || []).filter((c) => c && !isHoldingRegion(c));
+      tracks[t.id] = visible.map(cloneClip);
+      for (const c of visible) {
         if (c.start + c.len > maxEnd) maxEnd = c.start + c.len;
       }
     }
@@ -100,29 +148,55 @@
     };
   }
 
-  function computeMaxEnd(tracksMap, fallback) {
-    let maxEnd = fallback || 64;
-    for (const id of Object.keys(tracksMap)) {
-      for (const c of tracksMap[id]) {
-        if (c.start + c.len > maxEnd) maxEnd = c.start + c.len;
+  function songEndBeats(tracksMap) {
+    let maxEnd = 0;
+    if (tracksMap) {
+      for (const id of Object.keys(tracksMap)) {
+        for (const c of (tracksMap[id] || [])) {
+          if (!c || isHoldingRegion(c)) continue;
+          const end = (c.start || 0) + (c.len || 0);
+          if (end > maxEnd) maxEnd = end;
+        }
+      }
+      return maxEnd;
+    }
+    for (const t of nonMasterTracks()) {
+      for (const c of (t.clips || [])) {
+        if (!c || isHoldingRegion(c)) continue;
+        const end = (c.start || 0) + (c.len || 0);
+        if (end > maxEnd) maxEnd = end;
       }
     }
     return maxEnd;
   }
 
-  function computeHoldBaseBeat(tracksMap) {
-    let maxEnd = (S.session && S.session.lengthBeats) || 64;
-    const scan = (list) => {
-      for (const c of (list || [])) {
-        if (!c) continue;
-        const end = (c.start || 0) + (c.len || 0);
-        if (end > maxEnd) maxEnd = end;
+  function sessionLengthBeats() {
+    if (!S.session) return 64;
+    let hasHoldClip = false;
+    for (const t of nonMasterTracks()) {
+      for (const c of (t.clips || [])) {
+        if (isHoldingRegion(c)) { hasHoldClip = true; break; }
       }
-    };
-    if (tracksMap) {
-      for (const tid of Object.keys(tracksMap)) scan(tracksMap[tid]);
+      if (hasHoldClip) break;
     }
-    for (const t of nonMasterTracks()) scan(t.clips);
+    const raw = S.session.lengthBeats;
+    if (hasHoldClip || !(Number.isFinite(raw) && raw > 0)) {
+      return Math.ceil(Math.max(64, songEndBeats()) / 4) * 4 + 16;
+    }
+    return raw;
+  }
+
+  function exportEndSamples() {
+    const endB = songEndBeats();
+    return b2s(endB > 0 ? endB : sessionLengthBeats());
+  }
+
+  function computeMaxEnd(tracksMap, fallback) {
+    return Math.max(fallback || 64, songEndBeats(tracksMap));
+  }
+
+  function computeHoldBaseBeat(tracksMap) {
+    let maxEnd = Math.max(sessionLengthBeats(), songEndBeats(tracksMap));
     return Math.max(4096, Math.ceil(maxEnd / 64) * 64 + 1024);
   }
 
@@ -146,11 +220,129 @@
     region_copy_to_sample: 'copy region',
     region_resize_samples: 'resize region',
     region_remove: 'remove region',
+    'region/rename': 'rename region',
+    region_rename: 'rename region',
   };
   function hasTool(name) {
     if (!HX.mcp) return false;
     if (typeof HX.mcp.has === 'function') return !!HX.mcp.has(name);
     return Array.isArray(HX.mcp.tools) && HX.mcp.tools.includes(name);
+  }
+  function renameTool() {
+    if (hasTool('region/rename')) return 'region/rename';
+    if (hasTool('region_rename')) return 'region_rename';
+    return null;
+  }
+
+  function referencedHoldingIds(opts) {
+    const o = opts || {};
+    const keep = new Set();
+    const collectSources = (cbMap) => {
+      if (!cbMap || typeof cbMap !== 'object') return;
+      for (const tid of Object.keys(cbMap)) {
+        for (const p of (cbMap[tid] || [])) {
+          if (p && p.holdId && !p.holdConsumed) keep.add(p.holdId);
+        }
+      }
+    };
+    if (!o.excludeClipboard && clipboardVal && clipboardVal.clipSources) {
+      collectSources(clipboardVal.clipSources);
+    }
+    const scanEntries = (list) => {
+      for (const entry of (list || [])) {
+        if (!entry || !Array.isArray(entry.ops)) continue;
+        for (const op of entry.ops) {
+          if (!op || op === o.excludeOp || op.param !== 'timeTracks') continue;
+          if (Array.isArray(op._heldEntries)) {
+            for (const he of op._heldEntries) {
+              const hid = he && (he.holdId || (he.p && he.p.holdId));
+              if (hid && !(he.p && he.p.holdConsumed)) keep.add(hid);
+            }
+          }
+          if (Array.isArray(op._movedHolds)) {
+            for (const mh of op._movedHolds) {
+              const hid = mh && (mh.holdId || (mh.p && mh.p.holdId));
+              if (hid && !(mh.p && mh.p.holdConsumed)) keep.add(hid);
+            }
+          }
+          if (Array.isArray(op._clearedHolds)) {
+            for (const ch of op._clearedHolds) {
+              const hid = typeof ch === 'string' ? ch : (ch && ch.id);
+              if (hid) keep.add(hid);
+            }
+          }
+          if (op.plan && op.plan.clipSources) collectSources(op.plan.clipSources);
+        }
+      }
+    };
+    scanEntries(S.history);
+    scanEntries(S.future);
+    return keep;
+  }
+
+  async function cleanupUnreferencedHoldsOnce(opts) {
+    const o = opts || {};
+    const keep = referencedHoldingIds();
+    const candidates = new Map();
+    const noteCand = (id, meta) => {
+      if (!id || keep.has(id)) return;
+      if (!candidates.has(id)) candidates.set(id, meta || { id });
+    };
+    for (const hid of holdingIds) noteCand(hid);
+    const sessRec = (S.session && S.session.holdingRegions) || {};
+    for (const hid of Object.keys(sessRec)) noteCand(hid, sessRec[hid]);
+    if (Array.isArray(o.extraIds)) {
+      for (const x of o.extraIds) noteCand(x);
+    }
+    const onEngine = new Set();
+    let scannedTracks = false;
+    if (o.scanTracks && HX.mcp && HX.mcp.connected) {
+      scannedTracks = true;
+      for (const t of nonMasterTracks()) {
+        if (!t.real) continue;
+        try {
+          const rg = (typeof HX.mcp.trackRegions === 'function')
+            ? await HX.mcp.trackRegions(t.id)
+            : await HX.mcp.call('track_get_regions', { id: t.id }, { quiet: true });
+          for (const g of ((rg && (rg.regions || rg)) || [])) {
+            const gid = g && (g.regionId || g.region_id || g.id);
+            if (!gid) continue;
+            onEngine.add(gid);
+            if (typeof g.name === 'string' && g.name.startsWith(HOLD_PREFIX)) {
+              noteCand(gid, { id: gid, trackId: t.id, name: g.name });
+            }
+          }
+        } catch (_) {}
+      }
+    }
+    const removed = [];
+    for (const hid of candidates.keys()) {
+      if (keep.has(hid)) continue;
+      if (HX.mcp && HX.mcp.connected && hasTool('region_remove') && (!scannedTracks || onEngine.has(hid))) {
+        try {
+          await HX.mcp.call('region_remove', { region_id: hid }, { quiet: true });
+        } catch (_) {}
+      }
+      unregisterHolding(hid);
+      removed.push(hid);
+    }
+    if (removed.length && typeof HX.refreshRegions === 'function' && HX.mcp && HX.mcp.connected) {
+      for (const t of nonMasterTracks()) {
+        if (t && Array.isArray(t.clips)) {
+          t.clips = t.clips.filter((c) => c && !removed.includes(c.id));
+        }
+      }
+    }
+    return { removed, kept: Array.from(keep) };
+  }
+
+  function cleanupUnreferencedHolds(opts) {
+    const run = cleanupChain.then(
+      () => cleanupUnreferencedHoldsOnce(opts),
+      () => cleanupUnreferencedHoldsOnce(opts)
+    );
+    cleanupChain = run.catch(() => ({ removed: [], kept: [] }));
+    return run;
   }
   async function trackRegionIds(trackId) {
     const out = new Set();
@@ -323,14 +515,29 @@
       } else if (plan.kind === 'delete') {
         await runDeleteLive(plan.start, plan.end);
       } else if (plan.kind === 'cut') {
-        op._clearedHolds = [];
-        for (const hid of Array.from(holdingIds)) {
-          await step('region_remove', { region_id: hid });
-          holdingIds.delete(hid);
-          op._clearedHolds.push(hid);
-          rollbackFns.push(() => holdingIds.add(hid));
-        }
         const cbTracks = plan.clipSources || {};
+        const hasRealCut = Object.keys(cbTracks).some((tid) => isRealTrack(tid) && (cbTracks[tid] || []).some((p) => p && p.real && p.srcId));
+        if (hasRealCut && !hasTool('region_mute')) {
+          throw new Error('Cut Time requires region_mute on the DAW engine');
+        }
+        op._clearedHolds = [];
+        const refByOtherUndo = referencedHoldingIds({ excludeOp: op, excludeClipboard: true });
+        const existingHids = Array.from(new Set([
+          ...holdingIds,
+          ...Object.keys((S.session && S.session.holdingRegions) || {}),
+        ]));
+        for (const hid of existingHids) {
+          const prevMeta = (S.session && S.session.holdingRegions && S.session.holdingRegions[hid]) || { id: hid };
+          if (refByOtherUndo.has(hid)) {
+            await step('region_remove', { region_id: hid });
+            unregisterHolding(hid);
+            op._clearedHolds.push({ id: hid, meta: prevMeta });
+            rollbackFns.push(() => registerHolding(prevMeta));
+          } else {
+            await HX.mcp.call('region_remove', { region_id: hid }, { quiet: true }).catch(() => {});
+            unregisterHolding(hid);
+          }
+        }
         let holdCursor = computeHoldBaseBeat(op.before && op.before.tracks);
         op._heldEntries = [];
         for (const tid of Object.keys(cbTracks)) {
@@ -357,23 +564,44 @@
               });
             }
             let mutedIt = false;
-            if (!p.origMuted && hasTool('region_mute')) {
+            if (!p.origMuted) {
               await step('region_mute', { region_id: holdId, muted: true });
               mutedIt = true;
             }
+            let renamedIt = false;
+            const holdName = HOLD_PREFIX + p.srcId;
+            const rTool = renameTool();
+            if (rTool) {
+              await step(rTool, { region_id: holdId, name: holdName });
+              renamedIt = true;
+            }
+            const meta = {
+              id: holdId,
+              trackId: tid,
+              srcId: p.srcId,
+              origName: p.origName || '',
+              name: renamedIt ? holdName : (p.origName || ''),
+              muted: true,
+            };
             const prevHoldId = p.holdId;
             const prevConsumed = p.holdConsumed;
             const prevMuted = p.holdMuted;
+            const prevRenamed = p.holdRenamed;
+            const prevHoldName = p.holdName;
             p.holdId = holdId;
             p.holdConsumed = false;
             p.holdMuted = mutedIt;
-            holdingIds.add(holdId);
-            op._heldEntries.push({ p, holdId });
+            p.holdRenamed = renamedIt;
+            p.holdName = meta.name;
+            registerHolding(meta);
+            op._heldEntries.push({ p, holdId, meta });
             rollbackFns.push(() => {
-              holdingIds.delete(holdId);
+              unregisterHolding(holdId);
               p.holdId = prevHoldId;
               p.holdConsumed = prevConsumed;
               p.holdMuted = prevMuted;
+              p.holdRenamed = prevRenamed;
+              p.holdName = prevHoldName;
             });
           }
         }
@@ -440,16 +668,22 @@
               if (p.holdMuted && hasTool('region_mute')) {
                 await step('region_mute', { region_id: p.holdId, muted: false });
               }
+              const rTool = p.holdRenamed ? renameTool() : null;
+              if (rTool) {
+                await step(rTool, { region_id: p.holdId, name: p.origName || 'Region' });
+              }
               const prevConsumed = p.holdConsumed;
               const prevPasted = p.pastedId;
-              holdingIds.delete(p.holdId);
+              const prevMeta = (S.session && S.session.holdingRegions && S.session.holdingRegions[p.holdId])
+                || { id: p.holdId, trackId: tid, srcId: p.srcId, origName: p.origName || '', name: p.holdName || (HOLD_PREFIX + p.srcId), muted: true };
+              unregisterHolding(p.holdId);
               p.holdConsumed = true;
               p.pastedId = p.holdId;
-              op._movedHolds.push({ p, holdId: p.holdId });
+              op._movedHolds.push({ p, holdId: p.holdId, meta: prevMeta });
               rollbackFns.push(() => {
                 p.holdConsumed = prevConsumed;
                 p.pastedId = prevPasted;
-                holdingIds.add(p.holdId);
+                registerHolding(prevMeta);
               });
             } else if (tempHoldByEntry.has(p)) {
               const tempId = tempHoldByEntry.get(p);
@@ -486,35 +720,37 @@
     done(op, value) {
       const isUndo = (value === op.before);
       if (Array.isArray(op._heldEntries)) {
-        for (const { p, holdId } of op._heldEntries) {
+        for (const { p, holdId, meta } of op._heldEntries) {
           if (isUndo) {
-            holdingIds.delete(holdId);
+            unregisterHolding(holdId);
             p.holdConsumed = false;
           } else {
-            holdingIds.add(holdId);
+            registerHolding(meta || { id: holdId });
             p.holdConsumed = false;
           }
         }
       }
       if (Array.isArray(op._clearedHolds)) {
-        for (const hid of op._clearedHolds) {
-          if (isUndo) holdingIds.add(hid);
-          else holdingIds.delete(hid);
+        for (const ch of op._clearedHolds) {
+          const hid = typeof ch === 'string' ? ch : (ch && ch.id);
+          const meta = typeof ch === 'object' && ch && ch.meta ? ch.meta : { id: hid };
+          if (isUndo) registerHolding(meta);
+          else unregisterHolding(hid);
         }
       }
       if (Array.isArray(op._movedHolds)) {
-        for (const { p, holdId } of op._movedHolds) {
+        for (const { p, holdId, meta } of op._movedHolds) {
           if (isUndo) {
             p.holdConsumed = false;
-            holdingIds.add(holdId);
+            registerHolding(meta || { id: holdId });
           } else {
             p.holdConsumed = true;
-            holdingIds.delete(holdId);
+            unregisterHolding(holdId);
           }
         }
       }
       if (Array.isArray(op._tempHolds)) {
-        for (const { holdId } of op._tempHolds) holdingIds.delete(holdId);
+        for (const { holdId } of op._tempHolds) unregisterHolding(holdId);
       }
     },
   };
@@ -631,9 +867,32 @@
   }
 
   const T = (HX.timeOps = {
-    clipboard: null,
+    HOLD_PREFIX,
     getRange,
-    isHoldingRegion: (id) => holdingIds.has(id),
+    isHoldingRegion,
+    hasActiveHoldings,
+    songEndBeats,
+    sessionLengthBeats,
+    exportEndSamples,
+    referencedHoldingIds,
+    cleanupBeforeSave: () => cleanupUnreferencedHolds({ scanTracks: true }),
+    cleanupOnSessionOpen: (discovered) => cleanupUnreferencedHolds({
+      scanTracks: true,
+      extraIds: (discovered || []).map((d) => (typeof d === 'string' ? d : (d && d.id))).filter(Boolean),
+    }),
+    resetSessionHoldings() {
+      clipboardVal = null;
+      holdingIds.clear();
+      if (S.session) S.session.holdingRegions = {};
+    },
+    clearClipboard() {
+      clipboardVal = null;
+      return cleanupUnreferencedHolds({ scanTracks: false });
+    },
+    setClipboard(next) {
+      clipboardVal = next || null;
+      return cleanupUnreferencedHolds({ scanTracks: false });
+    },
 
     insertSilence(customRange) {
       const r = requireRange(customRange);
@@ -689,6 +948,8 @@
           const isSlice = trimLeft > bEps || e < cEnd - bEps;
           list.push({
             srcId: c.id,
+            trackId: id,
+            origName: c.name || '',
             real: !!c.real,
             offset: s - r.start,
             trimLeft,
@@ -700,7 +961,12 @@
         }
         clipSources[id] = list;
       }
-      T.clipboard = { dur, tracks: extractRange(before.tracks, r.start, r.end), clipSources };
+      const hasRealCut = Object.keys(clipSources).some((tid) => (clipSources[tid] || []).some((p) => p && p.real && p.srcId));
+      if (HX.mcp && HX.mcp.connected && hasRealCut && !hasTool('region_mute')) {
+        if (HX.toast) HX.toast('Cut Time requires region_mute on the DAW engine (use Delete Time or update the engine)', 4200);
+        return false;
+      }
+      clipboardVal = { dur, tracks: extractRange(before.tracks, r.start, r.end), clipSources };
       const next = rippleDeleteRange(before.tracks, r.start, r.end);
       commitTime('Cut time (' + fmtRange(r) + ')', 'cutTime', before, next, { kind: 'cut', start: r.start, end: r.end, dur, clipSources });
       return true;
@@ -708,7 +974,7 @@
 
     pasteTime(atBeat) {
       const bEps = sampleEps();
-      if (!T.clipboard || !(T.clipboard.dur > bEps)) {
+      if (!clipboardVal || !(clipboardVal.dur > bEps)) {
         if (HX.toast) HX.toast('Time clipboard is empty (use ⇧⌘X Cut Time first)');
         return false;
       }
@@ -717,18 +983,31 @@
         ? Math.max(0, atBeat)
         : (r ? r.start : Math.max(0, HX.pos ? HX.pos() : 0));
       const before = snapshotTracks();
-      const dur = T.clipboard.dur;
+      const dur = clipboardVal.dur;
       const next = rippleInsertGap(before.tracks, at, dur);
       for (const id of Object.keys(next)) {
-        const clips = T.clipboard.tracks[id] || [];
+        const clips = clipboardVal.tracks[id] || [];
         for (const c of clips) {
           next[id].push(shiftClip(c, at, true));
         }
         next[id].sort((a, b) => a.start - b.start);
       }
       const label = 'Paste time at ' + (HX.bbtStr ? HX.bbtStr(at) : at);
-      commitTime(label, 'pasteTime', before, next, { kind: 'paste', at, dur, clipSources: T.clipboard.clipSources || null });
+      commitTime(label, 'pasteTime', before, next, { kind: 'paste', at, dur, clipSources: clipboardVal.clipSources || null });
       return true;
+    },
+  });
+
+  Object.defineProperty(T, 'clipboard', {
+    configurable: true,
+    enumerable: true,
+    get() { return clipboardVal; },
+    set(v) {
+      const hadPrev = !!clipboardVal;
+      clipboardVal = v || null;
+      if (hadPrev && HX.mcp && HX.mcp.connected) {
+        cleanupUnreferencedHolds({ scanTracks: false }).catch(() => {});
+      }
     },
   });
 

@@ -688,8 +688,11 @@ class Writer(A.Writer):
                   color=0, monitoring=1, group_master_number=-1,
                   routes=" ".join(t["rid"] for t in members) + " ").set("sursend_enable", "1")
 
+        from hypnomix.project.ardour import is_holding_region_name
         end = 0.0
         for rg in playlists.iter("Region"):
+            if is_holding_region_name(rg.get("name")):
+                continue
             L, at = rg.get("length").split("@")
             if L.startswith("a"):
                 end = max(end, (int(L[1:]) + int(at[1:])) / SCPS)

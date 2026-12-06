@@ -1346,7 +1346,8 @@
         /* a region moved, resized, muted: place it again; one added or gone (split, copy, remove): read it all */
         if (full === 'regions' && t.kind !== 'bus' && !t.isMaster && HX.refreshRegions) continue; // all at once below
         if (full === 'regions' && t.kind !== 'bus' && !t.isMaster) {
-          const rg = ((await HX.mcp.trackRegions(t.id)) || {}).regions || [];
+          const rg = (((await HX.mcp.trackRegions(t.id)) || {}).regions || [])
+            .filter((g) => g && !(HX.timeOps && HX.timeOps.isHoldingRegion && HX.timeOps.isHoldingRegion(g)));
           if (rg.length !== t.clips.length || rg.some((g) => !t.clips.find((c) => String(c.id) === String(g.regionId)))) { await HX.loadFromEngine(); return; }
           const sr = HX.S.session.sampleRate || 48000, bpm = HX.S.session.tempo || 120, s2b = (n) => (n / sr) * (bpm / 60);
           rg.forEach((g) => { const c = t.clips.find((x) => String(x.id) === String(g.regionId)); c.start = s2b(g.startSample); c.len = Math.max(0.25, s2b(g.lengthSamples)); c.muted = g.muted; c.name = g.name; });

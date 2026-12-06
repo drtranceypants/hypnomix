@@ -36,9 +36,54 @@ from hypnomix.project.model import Clip, Device, Group, Project, Take, TakeLane,
 from hypnomix.project.model import quarters_per_bar as QB
 
 TICKS = 1920
+HOLD_REGION_PREFIX = "\u29d7hx-hold:"
 PLUGIN_TYPES = {"lv2": "LV2", "ladspa": "LADSPA", "windows-vst": "VST", "lxvst": "VST", "mac-vst": "VST",
                 "vst3": "VST3", "audiounit": "AU", "luaproc": "Lua"}
 AUTOMATION = {"gain": "Volume", "trim": "Trim Volume", "pan-azimuth": "Pan", "pan-width": "Width", "mute": "Mute"}
+
+
+def is_holding_region_name(name):
+    """True when a region name marks a Cut Time holding copy."""
+    return isinstance(name, str) and name.startswith(HOLD_REGION_PREFIX)
+
+
+def session_end_samples(path):
+    """Session end in samples from a session file, ignoring Cut Time holding regions."""
+    p = Path(path).expanduser().resolve()
+    if p.is_dir():
+        cand = p / f"{p.name}.ardour"
+        found = [cand] if cand.exists() else sorted(p.glob("*.ardour"),
+                                                    key=lambda x: ("(hypnomix defaults" in x.stem, x.name))
+        if not found:
+            return 0
+        p = found[0]
+    root = ET.parse(p).getroot()
+    sr = int(num(root.get("sample-rate"), 48000)) or 48000
+    version = session_version(root)
+    clock, _, _, _ = tempo_map(root, sr, version, [])
+    has_holding = False
+    region_end_s = 0.0
+    for pl in root.iter("Playlist"):
+        for rg in pl.findall("Region"):
+            if is_holding_region_name(rg.get("name")):
+                has_holding = True
+                continue
+            if version >= 7000:
+                length, start = clock.cnt(rg.get("length"))
+            else:
+                start = clock.pos(rg.get("position"))
+                length = clock.pos(rg.get("length"))
+            region_end_s = max(region_end_s, max(0.0, start) + max(0.0, length))
+    range_end_s = 0.0
+    if not has_holding:
+        locs = root.find("Locations")
+        if locs is not None:
+            for loc in locs.findall("Location"):
+                flags = set((loc.get("flags") or "").split(","))
+                if "IsSessionRange" in flags or loc.get("name") == "session":
+                    range_end_s = max(range_end_s, clock.pos(loc.get("end")))
+    end_s = max(region_end_s, range_end_s)
+    return int(round(end_s * sr)) if end_s > 0 else 0
 
 
 def yes(v):
@@ -620,13 +665,23 @@ def read(path):
         clips = []
         pl = playlist_of(rt, by_id, by_name) if kind in ("audio", "midi") else None
         if pl is not None:
-            clips = [region(rg, clock, srcs, version, sr, warn, name) for rg in pl.findall("Region")]
+            clips = [
+                region(rg, clock, srcs, version, sr, warn, name)
+                for rg in pl.findall("Region")
+                if not is_holding_region_name(rg.get("name"))
+            ]
             clips.sort(key=lambda c: c.start)
         lanes = []
         if kind == "audio":
             for n, tp in take_playlists(rt, pl, pls):
-                tclips = sorted((region(rg, clock, srcs, version, sr, warn, name) for rg in tp.findall("Region")),
-                                key=lambda c: c.start)
+                tclips = sorted(
+                    (
+                        region(rg, clock, srcs, version, sr, warn, name)
+                        for rg in tp.findall("Region")
+                        if not is_holding_region_name(rg.get("name"))
+                    ),
+                    key=lambda c: c.start,
+                )
                 lanes.append(TakeLane(name=tp.get("name", ""), number=n, clips=tclips, native=tp))
         t = Track(name=name, index=len(proj.tracks), kind=kind, clips=clips, devices=plugin_devices(rt, owners),
                   envelopes=route_automation(rt, clock), volume=fader * tgain, pan=pan, muted=muted, solo=solo,
