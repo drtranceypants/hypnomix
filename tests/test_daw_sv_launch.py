@@ -3265,6 +3265,186 @@ class TestRound6Fixes(unittest.TestCase):
         self.assertEqual(out["afterCopyUndo"]["s6"], {"filled": False, "q": "global", "m": "trigger", "l": False})
         self.assertEqual(out["afterCopyRedo"]["s6"], {"filled": True, "q": "eighth", "m": "gate", "l": True})
 
+    def test_r5_4_scene_edit_undo_redo_reverts_maps_and_persists_across_reload(self):
+        out = _run_node(
+            f"""
+            const vm = require('vm'), fs = require('fs');
+            const store = new Map();
+            const ls = {{
+              getItem: (k) => (store.has(k) ? store.get(k) : null),
+              setItem: (k, v) => store.set(k, String(v)),
+              removeItem: (k) => store.delete(k),
+            }};
+            const listeners = {{}};
+            const mkEl = (tag, cls) => {{
+              const set = new Set((cls || '').split(/\\s+/).filter(Boolean));
+              const ds = {{}}, kids = [];
+              const el = {{
+                tagName: String(tag || 'div').toUpperCase(),
+                dataset: ds, children: kids, kids,
+                style: {{ setProperty: () => {{}}, removeProperty: () => {{}} }},
+                tabIndex: -1,
+                classList: {{
+                  add: (...cs) => cs.forEach((c) => set.add(c)),
+                  remove: (...cs) => cs.forEach((c) => set.delete(c)),
+                  toggle: (c, f) => (f === undefined ? (set.has(c) ? (set.delete(c), false) : (set.add(c), true)) : (f ? (set.add(c), true) : (set.delete(c), false))),
+                  contains: (c) => set.has(c),
+                }},
+                setAttribute: (k, v) => {{ if (k.startsWith('data-')) ds[k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase())] = String(v); }},
+                getAttribute: () => null,
+                append: (...ns) => ns.forEach((n) => {{ if (n && typeof n === 'object') {{ n.parentNode = el; kids.push(n); }} }}),
+                appendChild: (n) => {{ if (n && typeof n === 'object') {{ n.parentNode = el; kids.push(n); }} return n; }},
+                replaceChildren: (...ns) => {{ kids.length = 0; el.append(...ns); }},
+                addEventListener: () => {{}}, removeEventListener: () => {{}},
+                querySelector: () => null, querySelectorAll: () => [],
+                closest: () => null, contains: () => false, focus: () => {{}},
+              }};
+              return el;
+            }};
+            const viewEl = mkEl('div', ''), gridEl = mkEl('div', 'sg'), stripEl = mkEl('div', ''), qbarWrap = mkEl('div', '');
+            viewEl.append(gridEl, stripEl, qbarWrap);
+            const slots = {{
+              1: {{ slot: 1, empty: false, name: 'S1', regionId: 'r1', beats: 4, quantize: 'eighth', launchStyle: 'gate', followAction: 'none', followAction2: 'none', state: 'running' }},
+            }};
+            const S = {{
+              session: {{
+                id: 'r5-4-s', tempo: 120, meter: [4, 4],
+                master: {{ id: 'master', name: 'Master', color: '#e0895d', vol: 0, pan: 0 }},
+                tracks: [{{ id: '312', name: 'Drums', kind: 'audio', color: '#e0895d', vol: 0, pan: 0, clips: [] }}],
+              }},
+              scenes: [], launched: {{}}, history: [], future: [],
+              ui: {{ view: 'session', selectedTrackId: '312', clipId: null }},
+            }};
+            const h = (tagSpec, attrs, ...children) => {{
+              const parts = String(tagSpec || 'div').split('.');
+              const el = mkEl(parts[0] || 'div', parts.slice(1).join(' '));
+              const flat = (arr) => arr.forEach((c) => (Array.isArray(c) ? flat(c) : (c && typeof c === 'object' && el.appendChild(c))));
+              flat(children);
+              return el;
+            }};
+            const window = {{
+              addEventListener: () => {{}}, removeEventListener: () => {{}},
+              HX: {{
+                S, h, T: {{ playing: false }}, pos: () => 0,
+                $: (sel) => (sel === '#viewSession' ? viewEl : sel === '#sesGrid' ? gridEl : sel === '#sesStrip' ? stripEl : sel === '#sesBar' ? qbarWrap : null),
+                prefs: {{ get: (_, d) => d, set: () => {{}} }},
+                cues: {{
+                  available: () => true, rolling: false, rows: 8,
+                  columns: () => S.session.tracks,
+                  tracks: {{ '312': {{ trackId: '312', playingSlot: 1, slots }} }},
+                  slot: (tid, n) => (tid === '312' ? slots[n] || null : null),
+                  kick: () => {{}},
+                }},
+                cueSetClip: async (tid, n, src) => {{
+                  if (src && src.clear) {{ delete slots[n]; return {{ ok: true }}; }}
+                  const p = src.props || {{}};
+                  slots[n] = Object.assign({{
+                    slot: n, empty: false, name: p.name || 'Clip', regionId: src.regionId || 'r', beats: 4,
+                    followAction: p.follow_action || 'none', followAction2: p.follow_action2 || 'none',
+                  }}, p);
+                  return {{ ok: true }};
+                }},
+                mcp: {{ connected: true, has: (t) => ['cue_set_props', 'cue_launch', 'cue_stop'].includes(t), call: async () => ({{ ok: true }}) }},
+                backToArrangement: async () => ({{ ok: true }}),
+                select: () => {{}}, launch: () => {{}}, launchScene: () => {{}}, stopTrackClip: () => {{}},
+                on: (ev, fn) => {{ (listeners[ev] = listeners[ev] || []).push(fn); }},
+                emit: (ev, p) => {{ (listeners[ev] || []).forEach((fn) => fn(p)); }},
+                onFrame: () => {{}}, bindDrag: () => {{}}, meterDb: () => -60,
+                isTrackSelected: () => false,
+                track: (id) => S.session.tracks.find((t) => t.id === id) || null,
+                fmtDb: () => '0.0', fmtPan: () => 'C', dbToY: () => 0.5, yToDb: () => 0, markHeld: () => {{}},
+                toast: () => {{}}, info: () => {{}},
+              }},
+              localStorage: ls,
+            }};
+            global.window = window; global.localStorage = ls;
+            global.document = {{
+              head: {{ appendChild: () => {{}} }},
+              body: mkEl('body', ''), documentElement: mkEl('html', ''),
+              getElementById: (id) => (id === 'viewSession' ? viewEl : id === 'sesGrid' ? gridEl : null),
+              querySelector: () => null, querySelectorAll: () => [],
+              createElement: (tag) => mkEl(tag, ''), addEventListener: () => {{}},
+            }};
+            {REQUIRE_LAUNCH_ALL}
+            require({json.dumps(str(JS / "clips.js"))});
+            window.HX.mountSession();
+            (async () => {{
+              const L = window.HX.launch;
+              L.setSceneFollowConfig(1, {{ enabled: true, bars: 2, actionA: 'next', chanceA: 100 }});
+              await L.setSlotQuantize('312', 1, 'eighth');
+              await L.setSlotLaunchMode('312', 1, 'gate');
+              await L.setSlotLegato('312', 1, true);
+              const snapRow = (r, objL) => ({{
+                sf: objL.getSceneFollowConfig(r).enabled,
+                q: objL.getSlotQuantize('312', r),
+                m: objL.getSlotLaunchMode('312', r),
+                l: objL.getSlotLegato('312', r),
+              }});
+              /* 1) insertScene(0) -> Undo -> Redo -> Undo */
+              await window.HX.insertScene(0);
+              const insEntry = S.history[S.history.length - 1];
+              await insEntry.undo();
+              const afterInsertUndo = {{ r1: snapRow(1, L), r2: snapRow(2, L) }};
+              await insEntry.redo();
+              const afterInsertRedo = {{ r1: snapRow(1, L), r2: snapRow(2, L) }};
+              await insEntry.undo();
+              /* 2) duplicateScene(1) -> Undo -> Redo -> Undo */
+              await window.HX.duplicateScene(1);
+              const dupEntry = S.history[S.history.length - 1];
+              await dupEntry.undo();
+              const afterDupUndo = {{ r1: snapRow(1, L), r2: snapRow(2, L) }};
+              /* 3) deleteScene(0) -> Undo */
+              await window.HX.deleteScene(0);
+              const delEntry = S.history[S.history.length - 1];
+              await delEntry.undo();
+              const afterDelUndo = {{ r0: snapRow(0, L), r1: snapRow(1, L) }};
+              /* 4) reorderScene(1, 3) -> Undo -> Redo -> Undo */
+              await window.HX.reorderScene(1, 3);
+              const reoEntry = S.history[S.history.length - 1];
+              await reoEntry.undo();
+              const afterReoUndo = {{ r1: snapRow(1, L), r3: snapRow(3, L) }};
+              await reoEntry.redo();
+              const afterReoRedo = {{ r1: snapRow(1, L), r3: snapRow(3, L) }};
+              await reoEntry.undo();
+              /* 5) captureAndInsertScene(0) -> Undo */
+              window.HX.cues.tracks['312'].playingSlot = 1;
+              await window.HX.captureAndInsertScene(0);
+              const capEntry = S.history[S.history.length - 1];
+              await capEntry.undo();
+              const afterCapUndo = {{ r1: snapRow(1, L), r2: snapRow(2, L) }};
+              /* 6) Simulate full page reload: brand-new VM context re-hydrating from same localStorage */
+              const reloadWin = {{
+                HX: {{
+                  S: {{ session: {{ id: 'r5-4-s', tempo: 120, meter: [4, 4] }}, ui: {{ view: 'session' }} }},
+                  cues: {{ available: () => false }},
+                  on: () => {{}}, emit: () => {{}},
+                }},
+                localStorage: ls,
+              }};
+              const ctx = vm.createContext({{ window: reloadWin, localStorage: ls, console }});
+              for (const p of {json.dumps([str(p) for p in LAUNCH_MODULES])}) {{
+                vm.runInContext(fs.readFileSync(p, 'utf8'), ctx);
+              }}
+              const RL = reloadWin.HX.launch;
+              const afterReload = {{ r1: snapRow(1, RL), r2: snapRow(2, RL), r3: snapRow(3, RL) }};
+              console.log(JSON.stringify({{
+                afterInsertUndo, afterInsertRedo, afterDupUndo, afterDelUndo,
+                afterReoUndo, afterReoRedo, afterCapUndo, afterReload,
+              }}));
+            }})();
+            """
+        )
+        expected_r1 = {"sf": True, "q": "eighth", "m": "gate", "l": True}
+        empty_row = {"sf": False, "q": "global", "m": "trigger", "l": False}
+        self.assertEqual(out["afterInsertUndo"], {"r1": expected_r1, "r2": empty_row})
+        self.assertEqual(out["afterInsertRedo"], {"r1": empty_row, "r2": expected_r1})
+        self.assertEqual(out["afterDupUndo"], {"r1": expected_r1, "r2": empty_row})
+        self.assertEqual(out["afterDelUndo"], {"r0": empty_row, "r1": expected_r1})
+        self.assertEqual(out["afterReoUndo"], {"r1": expected_r1, "r3": empty_row})
+        self.assertEqual(out["afterReoRedo"], {"r1": empty_row, "r3": expected_r1})
+        self.assertEqual(out["afterCapUndo"], {"r1": expected_r1, "r2": empty_row})
+        self.assertEqual(out["afterReload"], {"r1": expected_r1, "r2": empty_row, "r3": empty_row})
+
 
 if __name__ == "__main__":
     unittest.main()

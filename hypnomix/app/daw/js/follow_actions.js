@@ -204,15 +204,17 @@
     return out;
   };
   L._onSlotsMoved = (moves, copy, snap) => applySlotMoves(moves, !!copy, snap);
-  L._captureLaunchMaps = () => JSON.parse(JSON.stringify({ quant: I.captureQuantMap ? I.captureQuantMap() : {}, mode: I.captureModeMaps ? I.captureModeMaps() : {}, userFollow: userSlotFollows, overridden: sceneOverriddenClipFollows, suspended: suspendedEngineFollows, remembered: rememberedClipFollow }));
+  L._captureLaunchMaps = () => JSON.parse(JSON.stringify({ quant: I.captureQuantMap ? I.captureQuantMap() : {}, mode: I.captureModeMaps ? I.captureModeMaps() : {}, userFollow: userSlotFollows, overridden: sceneOverriddenClipFollows, suspended: suspendedEngineFollows, remembered: rememberedClipFollow, sceneFollow: (S.session && S.session.sceneFollowActions) || {} }));
   L._restoreLaunchMaps = (snap) => {
     if (!snap) return;
     if (I.restoreQuantMap) I.restoreQuantMap(snap.quant);
     if (I.restoreModeMaps) I.restoreModeMaps(snap.mode);
     const rep = (dst, src) => { for (const k of Object.keys(dst)) delete dst[k]; if (src) Object.assign(dst, JSON.parse(JSON.stringify(src))); };
     rep(userSlotFollows, snap.userFollow); rep(sceneOverriddenClipFollows, snap.overridden); rep(suspendedEngineFollows, snap.suspended); rep(rememberedClipFollow, snap.remembered);
+    if (S.session && snap.sceneFollow) S.session.sceneFollowActions = JSON.parse(JSON.stringify(snap.sceneFollow));
     persistFollowState();
     if (typeof L.syncSlotDecorations === 'function') L.syncSlotDecorations();
+    if (HX.emit) HX.emit('scene-follow', { restored: true });
   };
   L._getUnsuppressedSlotFollow = (tid, slot) => { const s = sceneOverriddenClipFollows[I.slotKey(tid, slot)]; return s ? Object.assign({}, s) : null; };
   let sceneOpBusyFlag = false;
@@ -529,7 +531,7 @@
       const prevReo = HX.reorderScene;
       const wrappedReo = async function (fromIdx, toIdx) {
         const f = Number(fromIdx), t = Number(toIdx), ok = await prevReo.apply(this, arguments);
-        if (ok && Number.isInteger(f) && Number.isInteger(t) && f !== t) remapSceneReorder(f, t);
+        if (!prevReo._handlesSceneRemap && ok && Number.isInteger(f) && Number.isInteger(t) && f !== t) remapSceneReorder(f, t);
         return ok;
       };
       wrappedReo._hxFollowWrapped = true; HX.reorderScene = wrappedReo;
