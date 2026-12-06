@@ -259,6 +259,7 @@
           if (res && res.bus_id != null) c.busId = String(res.bus_id);
           else if (res && res.rack && res.rack.bus_id != null) c.busId = String(res.rack.bus_id);
         }).catch((err) => {
+          c._createFailed = true;
           const i = r.chains.indexOf(c);
           if (i >= 0) r.chains.splice(i, 1);
           HX.log && HX.log('err', 'rack_create · ' + ((err && err.message) || err));
@@ -288,15 +289,25 @@
       if (hasLegacyRackTools() && HX.mcp.has('rack_remove_chain')) {
         dispatchEngine('rack_remove_chain', { track_id: String(t.id), chain_id: String(chainId) });
       } else if (hasEngineRackTools() && HX.mcp.has('rack_delete')) {
-        const delCall = () => HX.mcp.call('rack_delete', {
-          rack_id: String((removed && removed.rackId) || chainId),
-          keep_plugins: true,
-          confirm: true,
-        }).catch((err) => {
-          HX.log && HX.log('err', 'rack_delete · ' + ((err && err.message) || err));
-          if (HX.toast) HX.toast('Rack delete: ' + ((err && err.message) || err), 3600);
-        });
-        if (removed && removed._creatingPromise) removed._creatingPromise.then(delCall, delCall);
+        const waitedForCreate = !!(removed && removed._creatingPromise);
+        const delCall = () => {
+          if (removed && (removed._createFailed || (waitedForCreate && !removed.rackId))) {
+            return Promise.resolve();
+          }
+          return HX.mcp.call('rack_delete', {
+            rack_id: String((removed && removed.rackId) || chainId),
+            keep_plugins: true,
+            confirm: true,
+          }).catch((err) => {
+            if (removed && !r.chains.includes(removed) && !r.chains.some((c) => c.id === removed.id)) {
+              r.chains.splice(Math.min(idx, r.chains.length), 0, removed);
+            }
+            HX.log && HX.log('err', 'rack_delete · ' + ((err && err.message) || err));
+            if (HX.toast) HX.toast('Rack delete: ' + ((err && err.message) || err), 3600);
+            emitChange(t, 'rollback', { chain: removed });
+          });
+        };
+        if (waitedForCreate) removed._creatingPromise.then(delCall, delCall);
         else delCall();
       }
     } else if (HX.log) {

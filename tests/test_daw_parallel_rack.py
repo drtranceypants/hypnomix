@@ -266,6 +266,103 @@ added._creatingPromise.then(function () {
         self.assertTrue(any("Need at least one plugin" in t for t in out["toasts"]))
         self.assertGreaterEqual(out["renders"], 2)
 
+    def test_remove_chain_rolls_back_on_rack_delete_failure(self):
+        out = run_rack_js(self, r"""
+var toasts = [];
+var events = [];
+var renders = 0;
+HX.toast = function (m) { toasts.push(m); };
+HX.emit = function (ev, data) { events.push([ev, data]); };
+HX.renderDevices = function () { renders++; };
+HX.mcp = {
+  connected: true,
+  has: function (n) { return ['rack_create', 'rack_list', 'rack_set', 'rack_delete'].indexOf(n) >= 0; },
+  call: function (n) {
+    if (n === 'rack_delete') return Promise.reject(new Error('engine refused delete'));
+    return Promise.resolve({});
+  }
+};
+var t = {
+  id: '42', name: 'Synth', real: true, devices: [],
+  rack: {
+    open: true, _hydrated: true,
+    chains: [
+      { id: 'c1', rackId: 'rk1', name: 'Dry', mute: false, solo: false, gainDb: 0, pan: 0 },
+      { id: 'c2', rackId: 'rk2', name: 'Wet', mute: false, solo: false, gainDb: 0, pan: 0 }
+    ]
+  }
+};
+HX.racks.removeChain(t, 'c2');
+Promise.resolve().then(function () { return new Promise(function (r) { setTimeout(r, 20); }); }).then(function () {
+  print(JSON.stringify({
+    remaining: t.rack.chains.map(function (c) { return c.id; }),
+    toasts: toasts,
+    events: events.map(function (e) { return [e[0], e[1] && e[1].action, e[1] && e[1].chain && e[1].chain.id]; }),
+    renders: renders
+  }));
+});
+""")
+        self.assertEqual(out["remaining"], ["c1", "c2"])
+        self.assertTrue(any("engine refused delete" in m for m in out["toasts"]))
+        self.assertIn(["rack-change", "rollback", "c2"], out["events"])
+        self.assertGreaterEqual(out["renders"], 2)
+
+    def test_remove_chain_skips_rack_delete_when_inflight_rack_create_fails(self):
+        out = run_rack_js(self, r"""
+var deleteCalls = [];
+var toasts = [];
+var rejectCreate = null;
+var resolveCreate = null;
+HX.toast = function (m) { toasts.push(m); };
+HX.mcp = {
+  connected: true,
+  has: function (n) { return ['rack_create', 'rack_list', 'rack_set', 'rack_delete'].indexOf(n) >= 0; },
+  call: function (n, args) {
+    if (n === 'rack_create') {
+      return new Promise(function (res, rej) { resolveCreate = res; rejectCreate = rej; });
+    }
+    if (n === 'rack_delete') {
+      deleteCalls.push(args);
+      return Promise.resolve({ ok: true });
+    }
+    return Promise.resolve({});
+  }
+};
+var t = {
+  id: '42', name: 'Synth', real: true, devices: [],
+  rack: {
+    open: true, _hydrated: true,
+    chains: [
+      { id: 'c1', rackId: 'rk1', name: 'Dry', mute: false, solo: false, gainDb: 0, pan: 0 },
+      { id: 'c2', rackId: 'rk2', name: 'Wet', mute: false, solo: false, gainDb: 0, pan: 0 }
+    ]
+  }
+};
+var failing = HX.racks.addChain(t, 'FailInflight');
+HX.racks.removeChain(t, failing.id);
+rejectCreate(new Error('plugin required'));
+new Promise(function (r) { setTimeout(r, 20); }).then(function () {
+  var afterFail = {
+    deleteCount: deleteCalls.length,
+    chains: t.rack.chains.map(function (c) { return c.id; }),
+  };
+  var succeeding = HX.racks.addChain(t, 'OkInflight');
+  HX.racks.removeChain(t, succeeding.id);
+  resolveCreate({ rack_id: 'rk_99' });
+  return new Promise(function (r) { setTimeout(r, 20); }).then(function () {
+    print(JSON.stringify({
+      afterFail: afterFail,
+      deleteCallsAfterOk: deleteCalls,
+      chainsAfterOk: t.rack.chains.map(function (c) { return c.id; }),
+    }));
+  });
+});
+""")
+        self.assertEqual(out["afterFail"]["deleteCount"], 0)
+        self.assertEqual(out["afterFail"]["chains"], ["c1", "c2"])
+        self.assertEqual(out["deleteCallsAfterOk"], [{"rack_id": "rk_99", "keep_plugins": True, "confirm": True}])
+        self.assertEqual(out["chainsAfterOk"], ["c1", "c2"])
+
 
 if __name__ == "__main__":
     unittest.main()
