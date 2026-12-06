@@ -54,6 +54,7 @@
     ['last', 'Last'],
     ['any', 'Any'],
     ['other', 'Other'],
+    ['jump', 'Jump'],
   ];
 
   L.DEFAULT_GLOBAL_QUANT = 'bar';
@@ -65,11 +66,31 @@
       legato: false,
       follow: {
         enabled: false,
+        linked: true,
+        multiplier: 1,
         bars: 1,
+        beats: 0,
+        sixteenths: 0,
         actionA: 'none',
         actionB: 'none',
         chanceA: 100,
+        jumpTargetsA: [],
+        jumpTargetsB: [],
       },
+    };
+  };
+
+  L.DEFAULT_SCENE_FOLLOW = function () {
+    return {
+      enabled: false,
+      bars: 4,
+      beats: 0,
+      sixteenths: 0,
+      actionA: 'next',
+      actionB: 'none',
+      chanceA: 100,
+      jumpTargetsA: [],
+      jumpTargetsB: [],
     };
   };
 
@@ -103,6 +124,7 @@
     last: 'last',
     any: 'jump',
     other: 'jump',
+    jump: 'jump',
   };
 
   L.quantizeToBeats = function (q, beatsPerBar) {
@@ -122,11 +144,30 @@
     }
   };
 
+  function normJumpTargets(arr) {
+    if (!Array.isArray(arr)) return [];
+    const seen = new Set();
+    const out = [];
+    for (let i = 0; i < arr.length; i++) {
+      const v = Math.floor(Number(arr[i]));
+      if (Number.isInteger(v) && v >= 0 && v <= 15 && !seen.has(v)) {
+        seen.add(v);
+        out.push(v);
+      }
+    }
+    return out.sort((a, b) => a - b);
+  }
+
   L.normalizeClipConfig = function (raw) {
     const def = L.DEFAULT_CLIP_CONFIG();
     if (!raw || typeof raw !== 'object') return def;
     const f = raw.follow && typeof raw.follow === 'object' ? raw.follow : {};
-    const bars = Math.max(1, Math.min(64, Math.round(Number(f.bars) || 1)));
+    const linked = f.linked !== undefined ? !!f.linked : (f.bars === undefined && f.beats === undefined && f.sixteenths === undefined);
+    const multiplier = Math.max(1, Math.min(128, Math.round(Number(f.multiplier) || 1)));
+    const bars = Math.max(0, Math.min(1024, Math.round(f.bars !== undefined ? Number(f.bars) : 1)));
+    const beats = Math.max(0, Math.min(32, Math.round(Number(f.beats) || 0)));
+    const sixteenths = Math.max(0, Math.min(15, Math.round(Number(f.sixteenths) || 0)));
+    const safeBars = (bars === 0 && beats === 0 && sixteenths === 0) ? 1 : bars;
     const rawChance = f.chanceA !== undefined ? Number(f.chanceA) : 100;
     const chanceA = Number.isFinite(rawChance) ? Math.max(0, Math.min(100, Math.round(rawChance))) : 100;
     return {
@@ -135,12 +176,54 @@
       legato: !!raw.legato,
       follow: {
         enabled: !!f.enabled,
-        bars,
+        linked,
+        multiplier,
+        bars: safeBars,
+        beats,
+        sixteenths,
         actionA: VALID_ACTION.has(f.actionA) ? f.actionA : def.follow.actionA,
         actionB: VALID_ACTION.has(f.actionB) ? f.actionB : def.follow.actionB,
         chanceA,
+        jumpTargetsA: normJumpTargets(f.jumpTargetsA),
+        jumpTargetsB: normJumpTargets(f.jumpTargetsB),
       },
     };
+  };
+
+  L.normalizeSceneFollow = function (raw) {
+    const def = L.DEFAULT_SCENE_FOLLOW();
+    if (!raw || typeof raw !== 'object') return def;
+    const bars = Math.max(0, Math.min(1024, Math.round(raw.bars !== undefined ? Number(raw.bars) : def.bars)));
+    const beats = Math.max(0, Math.min(32, Math.round(Number(raw.beats) || 0)));
+    const sixteenths = Math.max(0, Math.min(15, Math.round(Number(raw.sixteenths) || 0)));
+    const safeBars = (bars === 0 && beats === 0 && sixteenths === 0) ? 1 : bars;
+    const rawChance = raw.chanceA !== undefined ? Number(raw.chanceA) : 100;
+    const chanceA = Number.isFinite(rawChance) ? Math.max(0, Math.min(100, Math.round(rawChance))) : 100;
+    return {
+      enabled: !!raw.enabled,
+      bars: safeBars,
+      beats,
+      sixteenths,
+      actionA: VALID_ACTION.has(raw.actionA) ? raw.actionA : def.actionA,
+      actionB: VALID_ACTION.has(raw.actionB) ? raw.actionB : def.actionB,
+      chanceA,
+      jumpTargetsA: normJumpTargets(raw.jumpTargetsA),
+      jumpTargetsB: normJumpTargets(raw.jumpTargetsB),
+    };
+  };
+
+  L.followDurationBeats = function (follow, clipBeats, beatsPerBar) {
+    const bpb = beatsPerBar > 0 ? beatsPerBar : 4;
+    if (!follow) return bpb;
+    if (follow.linked) {
+      const len = clipBeats > 0 ? clipBeats : bpb;
+      const mult = Math.max(1, Math.round(Number(follow.multiplier) || 1));
+      return Math.max(0.25, len * mult);
+    }
+    const bars = Math.max(0, Number(follow.bars) || 0);
+    const beats = Math.max(0, Number(follow.beats) || 0);
+    const sixteenths = Math.max(0, Number(follow.sixteenths) || 0);
+    return Math.max(0.25, bars * bpb + beats + sixteenths * 0.25);
   };
 
   L.getGlobalQuantize = function () {
@@ -363,59 +446,191 @@
     return L.normalizeClipConfig(clip && clip.launch);
   };
 
-  L.toEngineProps = function (cfg) {
+  /* ── Follow Action Groups (empty slots end a group), Engine Translation & Global Toggle ── */
+  let globalFollowEnabled = true;
+  let engineSupportsAnyOther = null;
+  const suspendedEngineFollows = Object.create(null);
+
+  L.isGlobalFollowEnabled = function () {
+    return !!globalFollowEnabled;
+  };
+
+  function getTrackSlotOccupancy(source) {
+    if (Array.isArray(source)) {
+      return source.map((v) => !!(v && (typeof v !== 'object' || !v.empty)));
+    }
+    if (typeof source === 'string') {
+      if (HX.cues && HX.cues.tracks && HX.cues.tracks[source] && HX.cues.tracks[source].slots) {
+        const slMap = HX.cues.tracks[source].slots;
+        const rows = Math.max(16, Number(HX.cues.rows) || 16);
+        const mask = new Array(rows).fill(false);
+        for (const k of Object.keys(slMap)) {
+          const s = slMap[k];
+          const idx = Number(s && s.slot != null ? s.slot : k);
+          if (Number.isInteger(idx) && idx >= 0 && idx < rows && s && !s.empty) mask[idx] = true;
+        }
+        return mask;
+      }
+      if (Array.isArray(S.scenes) && S.session && Array.isArray(S.session.tracks)) {
+        const ti = S.session.tracks.findIndex((t) => t && t.id === source);
+        if (ti >= 0) return S.scenes.map((sc) => !!(sc && sc.slots && sc.slots[ti]));
+      }
+      return null;
+    }
+    if (source && typeof source === 'object') {
+      if (Array.isArray(source.occupancy)) return getTrackSlotOccupancy(source.occupancy);
+      const keys = Object.keys(source).map(Number).filter((x) => Number.isInteger(x) && x >= 0);
+      const maxIdx = keys.length ? Math.max(...keys) + 1 : 0;
+      const mask = new Array(Math.max(16, maxIdx)).fill(false);
+      for (const idx of keys) {
+        const s = source[idx];
+        mask[idx] = !!(s && (typeof s !== 'object' || !s.empty));
+      }
+      return mask;
+    }
+    return null;
+  }
+
+  /* Spec 7.1: Group = consecutive filled slots on a track (empty slot ends a group). */
+  L.findFollowGroup = function (slotsOrCount, slotIdx) {
+    const cur = Math.floor(Number(slotIdx) || 0);
+    if (typeof slotsOrCount === 'number') {
+      const n = Math.max(0, Math.floor(slotsOrCount));
+      if (n <= 0 || cur < 0 || cur >= n) return { start: cur, end: cur, slots: [], isCountMode: true };
+      const slots = [];
+      for (let i = 0; i < n; i++) slots.push(i);
+      return { start: 0, end: n - 1, slots, isCountMode: true };
+    }
+    const mask = getTrackSlotOccupancy(slotsOrCount);
+    if (!mask || cur < 0 || cur >= mask.length || !mask[cur]) {
+      return { start: cur, end: cur, slots: [], isCountMode: false };
+    }
+    let start = cur;
+    while (start > 0 && mask[start - 1]) start -= 1;
+    let end = cur;
+    while (end + 1 < mask.length && mask[end + 1]) end += 1;
+    const slots = [];
+    for (let i = start; i <= end; i++) slots.push(i);
+    return { start, end, slots, isCountMode: false };
+  };
+
+  function translateFollowActionForEngine(action, slotIdx, occupancy, explicitTargets) {
+    if (!action || action === 'none') return { action: 'none' };
+    if (action === 'stop' || action === 'again') return { action };
+    if (action === 'jump') {
+      const tg = normJumpTargets(explicitTargets);
+      return { action: 'jump', targets: tg.length ? tg : [(Math.max(0, Number(slotIdx) || 0) + 1) % 16] };
+    }
+    const group = occupancy != null && slotIdx != null ? L.findFollowGroup(occupancy, slotIdx) : null;
+    if (action === 'any') {
+      if (engineSupportsAnyOther === true) return { action: 'any' };
+      const tg = group && group.slots.length ? group.slots : (slotIdx != null ? [slotIdx] : [0]);
+      return { action: 'jump', targets: tg };
+    }
+    if (action === 'other') {
+      if (engineSupportsAnyOther === true) return { action: 'other' };
+      const others = group ? group.slots.filter((i) => i !== slotIdx) : [];
+      if (!others.length) return { action: 'none' };
+      return { action: 'jump', targets: others };
+    }
+    /* Group-boundary safety on engine 0.5.0: keep next/prev/first/last strictly inside the contiguous group! */
+    if (group && group.slots.length && !group.isCountMode) {
+      if (action === 'first') return { action: 'jump', targets: [group.start] };
+      if (action === 'last') return { action: 'jump', targets: [group.end] };
+      if (action === 'next') {
+        const nxt = slotIdx < group.end ? slotIdx + 1 : group.start;
+        return { action: 'jump', targets: [nxt] };
+      }
+      if (action === 'prev') {
+        const prv = slotIdx > group.start ? slotIdx - 1 : group.end;
+        return { action: 'jump', targets: [prv] };
+      }
+    }
+    return { action: ENGINE_ACTION_MAP[action] || 'none' };
+  }
+
+  L.toEngineProps = function (cfg, ctx) {
     const c = L.normalizeClipConfig(cfg);
     const effQuant = c.quantize === 'global' ? L.getGlobalQuantize() : c.quantize;
+    const active = c.follow.enabled && globalFollowEnabled;
+    const slotIdx = ctx && ctx.slot != null ? Number(ctx.slot) : null;
+    const occ = ctx ? (ctx.occupancy || ctx.trackId || null) : null;
+    const fa1 = active ? translateFollowActionForEngine(c.follow.actionA, slotIdx, occ, c.follow.jumpTargetsA) : { action: 'none' };
+    const fa2 = active ? translateFollowActionForEngine(c.follow.actionB, slotIdx, occ, c.follow.jumpTargetsB) : { action: 'none' };
     const props = {
       launch_style: ENGINE_STYLE_MAP[c.mode] || 'retrigger',
       quantize: L.toEngineQuantize(effQuant),
-      follow_action: c.follow.enabled ? (ENGINE_ACTION_MAP[c.follow.actionA] || 'none') : 'none',
-      follow_action2: c.follow.enabled ? (ENGINE_ACTION_MAP[c.follow.actionB] || 'none') : 'none',
-      follow_probability: c.follow.chanceA,
-      follow_length_bars: c.follow.bars,
+      follow_action: fa1.action,
+      follow_action2: fa2.action,
+      /* Engine follow_probability is the % chance of follow_action2 (Ableton Chance B = 100 - chanceA) */
+      follow_probability: Math.max(0, Math.min(100, 100 - c.follow.chanceA)),
+      follow_count: c.follow.linked ? c.follow.multiplier : 1,
+      follow_length_bars: c.follow.linked ? 0 : Math.max(1, c.follow.bars),
     };
+    if (fa1.targets && fa1.targets.length) props.jump_targets = fa1.targets;
+    if (fa2.targets && fa2.targets.length) props.jump_targets2 = fa2.targets;
     if (engineSupportsLegato !== false) props.legato = !!c.legato;
     return props;
   };
 
-  /* Follow Action resolver: pure, deterministic when rng is provided.
+  /* Follow Action resolver: pure, deterministic when rng is provided, group-aware (empty slots end a group).
      Returns { action, targetSlot } where targetSlot is a 0-based slot index or null. */
-  L.resolveFollowAction = function (slotIdx, totalSlots, cfg, rng) {
+  L.resolveFollowAction = function (slotIdx, totalSlotsOrOccupancy, cfg, rng) {
     const rand = typeof rng === 'function' ? rng : Math.random;
     const f = cfg && cfg.follow ? cfg.follow : cfg;
     if (!f || !f.enabled) return { action: 'none', targetSlot: null };
+    if (f.respectGlobal !== false && !globalFollowEnabled) return { action: 'none', targetSlot: null };
 
     const chanceA = Number.isFinite(Number(f.chanceA)) ? Math.max(0, Math.min(100, Number(f.chanceA))) : 100;
     const roll = rand() * 100;
-    const chosen = roll < chanceA ? (VALID_ACTION.has(f.actionA) ? f.actionA : 'none') : (VALID_ACTION.has(f.actionB) ? f.actionB : 'none');
+    const pickA = roll < chanceA;
+    const chosen = pickA
+      ? (VALID_ACTION.has(f.actionA) ? f.actionA : 'none')
+      : (VALID_ACTION.has(f.actionB) ? f.actionB : 'none');
 
-    const n = Math.max(0, Math.floor(Number(totalSlots) || 0));
     const cur = Math.floor(Number(slotIdx) || 0);
+    const group = L.findFollowGroup(totalSlotsOrOccupancy, cur);
+    const slots = group.slots;
+    const n = slots.length;
 
     switch (chosen) {
       case 'none':
       case 'stop':
         return { action: chosen, targetSlot: null };
       case 'again':
-        return { action: 'again', targetSlot: n > 0 ? Math.max(0, Math.min(n - 1, cur)) : null };
+        return { action: 'again', targetSlot: n > 0 ? Math.max(group.start, Math.min(group.end, cur)) : null };
       case 'prev':
-        return { action: 'prev', targetSlot: n > 0 ? Math.max(0, cur - 1) : null };
+        if (n <= 0) return { action: 'prev', targetSlot: null };
+        if (group.isCountMode) return { action: 'prev', targetSlot: Math.max(0, cur - 1) };
+        return { action: 'prev', targetSlot: cur > group.start ? cur - 1 : group.end };
       case 'next':
-        return { action: 'next', targetSlot: n > 0 ? Math.min(n - 1, cur + 1) : null };
+        if (n <= 0) return { action: 'next', targetSlot: null };
+        if (group.isCountMode) return { action: 'next', targetSlot: Math.min(n - 1, cur + 1) };
+        return { action: 'next', targetSlot: cur < group.end ? cur + 1 : group.start };
       case 'first':
-        return { action: 'first', targetSlot: n > 0 ? 0 : null };
+        return { action: 'first', targetSlot: n > 0 ? group.start : null };
       case 'last':
-        return { action: 'last', targetSlot: n > 0 ? n - 1 : null };
+        return { action: 'last', targetSlot: n > 0 ? group.end : null };
       case 'any': {
         if (n <= 0) return { action: 'any', targetSlot: null };
         const idx = Math.min(n - 1, Math.floor(rand() * n));
-        return { action: 'any', targetSlot: idx };
+        return { action: 'any', targetSlot: slots[idx] };
       }
       case 'other': {
         if (n <= 1) return { action: 'other', targetSlot: null };
-        let idx = Math.min(n - 2, Math.floor(rand() * (n - 1)));
-        if (idx >= cur) idx += 1;
-        return { action: 'other', targetSlot: idx };
+        const others = slots.filter((s) => s !== cur);
+        if (!others.length) return { action: 'other', targetSlot: null };
+        const idx = Math.min(others.length - 1, Math.floor(rand() * others.length));
+        return { action: 'other', targetSlot: others[idx] };
+      }
+      case 'jump': {
+        const rawTargets = pickA
+          ? (Array.isArray(f.jumpTargetsA) ? f.jumpTargetsA : (f.jumpTargetA != null ? [f.jumpTargetA] : []))
+          : (Array.isArray(f.jumpTargetsB) ? f.jumpTargetsB : (f.jumpTargetB != null ? [f.jumpTargetB] : []));
+        const tg = normJumpTargets(rawTargets);
+        if (!tg.length) return { action: 'jump', targetSlot: null };
+        const idx = Math.min(tg.length - 1, Math.floor(rand() * tg.length));
+        return { action: 'jump', targetSlot: tg[idx] };
       }
       default:
         return { action: 'none', targetSlot: null };
@@ -430,11 +645,15 @@
   L.setClipConfig = function (track, clip, patch, label) {
     if (!clip) return Promise.resolve();
     const before = L.getClipConfig(clip);
+    const fPatch = patch.follow ? Object.assign({}, patch.follow) : {};
+    if (fPatch.linked === undefined && (fPatch.bars !== undefined || fPatch.beats !== undefined || fPatch.sixteenths !== undefined)) {
+      fPatch.linked = false;
+    }
     const merged = L.normalizeClipConfig({
       mode: patch.mode !== undefined ? patch.mode : before.mode,
       quantize: patch.quantize !== undefined ? patch.quantize : before.quantize,
       legato: patch.legato !== undefined ? patch.legato : before.legato,
-      follow: Object.assign({}, before.follow, patch.follow || {}),
+      follow: Object.assign({}, before.follow, fPatch),
     });
     if (JSON.stringify(before) === JSON.stringify(merged)) return Promise.resolve();
     const op = {
@@ -507,7 +726,7 @@
       if (op.trackId == null || op.slot == null) return null;
       return {
         tool: 'cue_set_props',
-        args: Object.assign({ track_id: op.trackId, slot: op.slot }, L.toEngineProps(v)),
+        args: Object.assign({ track_id: op.trackId, slot: op.slot }, L.toEngineProps(v, { trackId: op.trackId, slot: op.slot })),
       };
     },
   };
@@ -542,8 +761,26 @@
     clipEls.faEnabled.textContent = cfg.follow.enabled ? 'On' : 'Off';
     clipEls.faEnabled.setAttribute('aria-pressed', cfg.follow.enabled ? 'true' : 'false');
     clipEls.faEnabled.classList.toggle('on', cfg.follow.enabled);
+    if (clipEls.faLinked) {
+      clipEls.faLinked.textContent = cfg.follow.linked ? 'Linked' : 'Unlinked';
+      clipEls.faLinked.setAttribute('aria-pressed', cfg.follow.linked ? 'true' : 'false');
+      clipEls.faLinked.classList.toggle('on', cfg.follow.linked);
+      clipEls.faLinked.disabled = !cfg.follow.enabled;
+    }
+    if (clipEls.faMult) {
+      clipEls.faMult.value = String(cfg.follow.multiplier);
+      clipEls.faMult.disabled = !cfg.follow.enabled || !cfg.follow.linked;
+    }
     clipEls.faBars.value = String(cfg.follow.bars);
-    clipEls.faBars.disabled = !cfg.follow.enabled;
+    clipEls.faBars.disabled = !cfg.follow.enabled || cfg.follow.linked;
+    if (clipEls.faBeats) {
+      clipEls.faBeats.value = String(cfg.follow.beats);
+      clipEls.faBeats.disabled = !cfg.follow.enabled || cfg.follow.linked;
+    }
+    if (clipEls.fa16) {
+      clipEls.fa16.value = String(cfg.follow.sixteenths);
+      clipEls.fa16.disabled = !cfg.follow.enabled || cfg.follow.linked;
+    }
     clipEls.faA.value = cfg.follow.actionA;
     clipEls.faA.disabled = !cfg.follow.enabled;
     clipEls.faB.value = cfg.follow.actionB;
@@ -590,14 +827,54 @@
       L.setClipConfig(t, c, { follow: { enabled: !cur.follow.enabled } }, (cur.follow.enabled ? 'Follow Actions off: ' : 'Follow Actions on: ') + c.name);
     });
 
+    const faLinked = h('button#clipFollowLinked.btn.ghost.sm', {
+      type: 'button',
+      'aria-label': 'Follow Action Linked or Unlinked',
+      'data-info': 'Linked: trigger at clip end × multiplier; Unlinked: trigger after Bars.Beats.16ths',
+    }, cfg.follow.linked ? 'Linked' : 'Unlinked');
+    faLinked.addEventListener('click', () => {
+      const cur = L.getClipConfig(c);
+      L.setClipConfig(t, c, { follow: { linked: !cur.follow.linked } }, (cur.follow.linked ? 'Follow Unlinked: ' : 'Follow Linked: ') + c.name);
+    });
+
+    const faMult = h('input#clipFollowMult.launch-num', {
+      type: 'number', min: '1', max: '128', step: '1', value: String(cfg.follow.multiplier),
+      'aria-label': 'Follow Action Multiplier (plays)',
+      'data-info': 'Number of clip plays before Linked Follow Action triggers',
+    });
+    faMult.addEventListener('change', () => {
+      const multiplier = Math.max(1, Math.min(128, Math.round(Number(faMult.value) || 1)));
+      L.setClipConfig(t, c, { follow: { linked: true, multiplier } }, 'Follow Action multiplier ' + multiplier + ': ' + c.name);
+    });
+
     const faBars = h('input#clipFollowBars.launch-num', {
-      type: 'number', min: '1', max: '64', step: '1', value: String(cfg.follow.bars),
+      type: 'number', min: '0', max: '1024', step: '1', value: String(cfg.follow.bars),
       'aria-label': 'Follow Action Bars',
-      'data-info': 'Number of bars before the Follow Action triggers',
+      'data-info': 'Unlinked Follow Action time: bars',
     });
     faBars.addEventListener('change', () => {
-      const bars = Math.max(1, Math.min(64, Math.round(Number(faBars.value) || 1)));
-      L.setClipConfig(t, c, { follow: { bars } }, 'Follow Action bars ' + bars + ': ' + c.name);
+      const bars = Math.max(0, Math.min(1024, Math.round(Number(faBars.value) || 0)));
+      L.setClipConfig(t, c, { follow: { linked: false, bars } }, 'Follow Action bars ' + bars + ': ' + c.name);
+    });
+
+    const faBeats = h('input#clipFollowBeats.launch-num', {
+      type: 'number', min: '0', max: '32', step: '1', value: String(cfg.follow.beats),
+      'aria-label': 'Follow Action Beats',
+      'data-info': 'Unlinked Follow Action time: beats',
+    });
+    faBeats.addEventListener('change', () => {
+      const beats = Math.max(0, Math.min(32, Math.round(Number(faBeats.value) || 0)));
+      L.setClipConfig(t, c, { follow: { linked: false, beats } }, 'Follow Action beats ' + beats + ': ' + c.name);
+    });
+
+    const fa16 = h('input#clipFollow16ths.launch-num', {
+      type: 'number', min: '0', max: '15', step: '1', value: String(cfg.follow.sixteenths),
+      'aria-label': 'Follow Action Sixteenths',
+      'data-info': 'Unlinked Follow Action time: sixteenths',
+    });
+    fa16.addEventListener('change', () => {
+      const sixteenths = Math.max(0, Math.min(15, Math.round(Number(fa16.value) || 0)));
+      L.setClipConfig(t, c, { follow: { linked: false, sixteenths } }, 'Follow Action 16ths ' + sixteenths + ': ' + c.name);
     });
 
     const faA = h('select#clipFollowActionA.launch-sel', {
@@ -627,7 +904,7 @@
       L.setClipConfig(t, c, { follow: { chanceA: v } }, 'Follow Action chance ' + v + '/' + (100 - v) + ': ' + c.name);
     });
 
-    clipEls = { c, mode, quant, legato, faEnabled, faBars, faA, faB, faChance, faChanceVal };
+    clipEls = { c, mode, quant, legato, faEnabled, faLinked, faMult, faBars, faBeats, fa16, faA, faB, faChance, faChanceVal };
     L.syncClipUI(c);
 
     return [
@@ -635,7 +912,8 @@
       h('span', null, 'Quantization'), h('span', null, quant),
       h('span', null, 'Legato'), h('span', null, legato),
       h('span', null, 'Follow Actions'), h('span', null, faEnabled),
-      h('span', null, 'Follow Bars'), h('span', null, faBars),
+      h('span', null, 'Timing'), h('span.launch-time-wrap', null, faLinked, faMult),
+      h('span', null, 'Follow Time'), h('span.launch-bbt-wrap', null, faBars, faBeats, fa16),
       h('span', null, 'Action A'), h('span', null, faA),
       h('span', null, 'Action B'), h('span', null, faB),
       h('span', null, 'Chance A / B'), h('span.launch-chance-wrap', null, faChance, faChanceVal),
@@ -1030,6 +1308,15 @@
       if (typeof HX.info === 'function') HX.info('Global Launch Quantization: ' + lbl);
       return true;
     }
+    /* Shift+Enter toggles Follow Actions on the selected Session clip (spec 7.1) */
+    if (!mod && !e.altKey && e.shiftKey && e.key === 'Enter' && !e.repeat) {
+      const toggled = L.toggleSelectedClipFollowAction();
+      if (toggled) {
+        if (typeof e.preventDefault === 'function') e.preventDefault();
+        if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+        return true;
+      }
+    }
     /* Enter / Space on a focused clip slot uses unified Trigger/Gate/Toggle/Repeat/Legato */
     if (!mod && !e.altKey && !e.shiftKey && (e.key === 'Enter' || e.key === ' ') && !e.repeat) {
       const act = typeof document !== 'undefined' && document ? document.activeElement : null;
@@ -1123,8 +1410,283 @@
       box.appendChild(cb);
       gridEl.appendChild(box);
     }
+
+    /* Enhance #cuePropFollow and #cuePropFollow2 with Any and Other (translated safely into group jump_targets on engine 0.5.0) */
+    const wireFollowSelect = (selId, field, targetsField) => {
+      const fSel = root.querySelector('#' + selId);
+      if (!fSel || fSel._hxAnyOtherBound) return;
+      if (doc && typeof doc.createElement === 'function') {
+        const jumpOpt = fSel.querySelector('option[value="jump"]');
+        if (!fSel.querySelector('option[value="any"]')) {
+          const oAny = doc.createElement('option');
+          oAny.value = 'any';
+          oAny.textContent = 'Any (in group)';
+          if (jumpOpt) fSel.insertBefore(oAny, jumpOpt); else fSel.appendChild(oAny);
+        }
+        if (!fSel.querySelector('option[value="other"]')) {
+          const oOther = doc.createElement('option');
+          oOther.value = 'other';
+          oOther.textContent = 'Other (in group)';
+          if (jumpOpt) fSel.insertBefore(oOther, jumpOpt); else fSel.appendChild(oOther);
+        }
+      }
+      fSel._hxAnyOtherBound = true;
+      fSel.addEventListener('change', (ev) => {
+        const val = fSel.value;
+        if (val === 'any' || val === 'other' || val === 'next' || val === 'prev' || val === 'first' || val === 'last') {
+          const tr = translateFollowActionForEngine(val, n, tid);
+          if (tr.action === 'jump' && tr.targets && tr.targets.length) {
+            if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
+            if (typeof HX.cueSetProps === 'function') {
+              HX.cueSetProps(tid, n, { [field]: 'jump', [targetsField]: tr.targets });
+            }
+          }
+        }
+      }, true);
+    };
+    wireFollowSelect('cuePropFollow', 'follow_action', 'jump_targets');
+    wireFollowSelect('cuePropFollow2', 'follow_action2', 'jump_targets2');
   };
   L.enhanceCueProps = L.enhanceCuePropsQuant;
+
+  /* ── Global Enable Follow Actions Toggle, Shift+Enter & Scene Follow Actions ── */
+  const rememberedClipFollow = Object.create(null);
+  let activeSceneFollow = null; /* { sceneIdx, startBeat, triggerBeat, cfg } */
+
+  function syncGlobalFollowButton() {
+    if (S.ui) S.ui.globalFollow = !!globalFollowEnabled;
+    if (typeof document !== 'undefined' && document && typeof document.getElementById === 'function') {
+      const btn = document.getElementById('btnGlobalFollow');
+      if (btn && btn.classList) {
+        btn.classList.toggle('on', !!globalFollowEnabled);
+        btn.setAttribute('aria-pressed', String(!!globalFollowEnabled));
+      }
+    }
+  }
+
+  L.setGlobalFollowEnabled = async function (on) {
+    const next = !!on;
+    if (next === globalFollowEnabled) {
+      syncGlobalFollowButton();
+      return globalFollowEnabled;
+    }
+    globalFollowEnabled = next;
+    if (!next) activeSceneFollow = null;
+    syncGlobalFollowButton();
+
+    const eng = !!(HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function');
+    if (eng) {
+      const gTool = hasAdvertisedTool('session_set_follow_actions_enabled')
+        ? 'session_set_follow_actions_enabled'
+        : hasAdvertisedTool('cue_set_follow_actions_enabled')
+          ? 'cue_set_follow_actions_enabled'
+          : null;
+      if (gTool) {
+        try { await HX.mcp.call(gTool, { enabled: next }, { quiet: true }); } catch (_) {}
+      } else if (HX.cues && HX.cues.tracks && (!HX.mcp.has || HX.mcp.has('cue_set_props'))) {
+        const calls = [];
+        if (!next) {
+          for (const tid of Object.keys(HX.cues.tracks)) {
+            const tr = HX.cues.tracks[tid];
+            if (!tr || !tr.slots) continue;
+            for (const sk of Object.keys(tr.slots)) {
+              const s = tr.slots[sk];
+              if (!s || s.empty) continue;
+              const fa1 = s.followAction || s.follow_action || 'none';
+              const fa2 = s.followAction2 || s.follow_action2 || 'none';
+              if (fa1 !== 'none' || fa2 !== 'none') {
+                const n = Number(s.slot != null ? s.slot : sk);
+                const k = slotKey(tid, n);
+                suspendedEngineFollows[k] = {
+                  trackId: tid,
+                  slot: n,
+                  follow_action: fa1,
+                  follow_action2: fa2,
+                  jump_targets: s.jumpTargets || s.jump_targets || [],
+                  jump_targets2: s.jumpTargets2 || s.jump_targets2 || [],
+                };
+                calls.push({ name: 'cue_set_props', args: { track_id: tid, slot: n, follow_action: 'none', follow_action2: 'none' } });
+                s.followAction = 'none';
+                s.followAction2 = 'none';
+              }
+            }
+          }
+        } else {
+          for (const k of Object.keys(suspendedEngineFollows)) {
+            const saved = suspendedEngineFollows[k];
+            delete suspendedEngineFollows[k];
+            const args = {
+              track_id: saved.trackId,
+              slot: saved.slot,
+              follow_action: saved.follow_action,
+              follow_action2: saved.follow_action2,
+            };
+            if (saved.follow_action === 'jump' && saved.jump_targets && saved.jump_targets.length) args.jump_targets = saved.jump_targets;
+            if (saved.follow_action2 === 'jump' && saved.jump_targets2 && saved.jump_targets2.length) args.jump_targets2 = saved.jump_targets2;
+            calls.push({ name: 'cue_set_props', args });
+            const cs = HX.cues.slot && HX.cues.slot(saved.trackId, saved.slot);
+            if (cs) {
+              cs.followAction = saved.follow_action;
+              cs.followAction2 = saved.follow_action2;
+            }
+          }
+        }
+        if (calls.length) {
+          try {
+            if (typeof HX.mcp.callBatch === 'function' && calls.length > 1) await HX.mcp.callBatch(calls, { quiet: true });
+            else for (let i = 0; i < calls.length; i++) await HX.mcp.call(calls[i].name, calls[i].args, { quiet: true });
+          } catch (_) {}
+          if (typeof HX.cues.kick === 'function') HX.cues.kick();
+        }
+      }
+    }
+    L.syncSlotDecorations();
+    if (HX.emit) HX.emit('global-follow', globalFollowEnabled);
+    if (typeof HX.toast === 'function') HX.toast('Follow Actions ' + (globalFollowEnabled ? 'Enabled' : 'Disabled'), 1500);
+    if (typeof HX.info === 'function') HX.info('Global Follow Actions ' + (globalFollowEnabled ? 'ON' : 'OFF'));
+    return globalFollowEnabled;
+  };
+
+  L.toggleGlobalFollowEnabled = function () {
+    return L.setGlobalFollowEnabled(!globalFollowEnabled);
+  };
+
+  /* Spec 7.1: Shift+Enter toggles Follow Actions on the selected clip */
+  L.toggleSelectedClipFollowAction = function () {
+    let tid = null, n = null;
+    const cid = S.ui && typeof S.ui.clipId === 'string' ? S.ui.clipId : '';
+    if (cid.startsWith('cue:')) {
+      const rest = cid.slice(4), idx = rest.lastIndexOf(':');
+      if (idx > 0) { tid = rest.slice(0, idx); n = Number(rest.slice(idx + 1)); }
+    }
+    if (tid == null && typeof document !== 'undefined' && document && document.activeElement) {
+      const act = document.activeElement;
+      if (act.classList && act.classList.contains('slot') && act.classList.contains('clip')) {
+        const parsed = parseSlotKey(act.dataset && act.dataset.key);
+        if (parsed) { tid = parsed.trackId; n = parsed.slot; }
+      }
+    }
+    if (tid != null && Number.isInteger(n)) {
+      const eng = !!(HX.cues && typeof HX.cues.available === 'function' && HX.cues.available());
+      const k = slotKey(tid, n);
+      if (eng && HX.cues && typeof HX.cues.slot === 'function') {
+        const cs = HX.cues.slot(tid, n);
+        if (!cs || cs.empty) return false;
+        const cur = cs.followAction || cs.follow_action || 'none';
+        if (cur !== 'none') {
+          rememberedClipFollow[k] = {
+            follow_action: cur,
+            jump_targets: cs.jumpTargets || cs.jump_targets || [],
+          };
+          if (typeof HX.cueSetProps === 'function') HX.cueSetProps(tid, n, { follow_action: 'none' });
+          else if (HX.mcp && HX.mcp.call) HX.mcp.call('cue_set_props', { track_id: tid, slot: n, follow_action: 'none' }).catch(() => {});
+          cs.followAction = 'none';
+          if (typeof HX.toast === 'function') HX.toast('Follow Action OFF', 1400);
+        } else {
+          const prev = rememberedClipFollow[k];
+          const nextAction = (prev && prev.follow_action && prev.follow_action !== 'none') ? prev.follow_action : 'next';
+          const tr = translateFollowActionForEngine(nextAction, n, tid, prev && prev.jump_targets);
+          const props = { follow_action: tr.action };
+          if (tr.targets && tr.targets.length) props.jump_targets = tr.targets;
+          if (typeof HX.cueSetProps === 'function') HX.cueSetProps(tid, n, props);
+          else if (HX.mcp && HX.mcp.call) HX.mcp.call('cue_set_props', Object.assign({ track_id: tid, slot: n }, props)).catch(() => {});
+          cs.followAction = tr.action;
+          if (typeof HX.toast === 'function') HX.toast('Follow Action ON (' + nextAction + ')', 1400);
+        }
+        L.syncSlotDecorations();
+        return true;
+      }
+      const dc = findDemoClip(tid, n);
+      if (dc) {
+        const cur = L.getClipConfig(dc);
+        const nextEn = !cur.follow.enabled;
+        const nextA = nextEn && cur.follow.actionA === 'none' ? 'next' : cur.follow.actionA;
+        L.setClipConfig(HX.track ? HX.track(tid) : { id: tid }, dc, { follow: { enabled: nextEn, actionA: nextA } });
+        L.syncSlotDecorations();
+        return true;
+      }
+    }
+    if (cid && !cid.startsWith('cue:')) {
+      const found = HX.findClip && HX.findClip(cid);
+      if (found && found.clip) {
+        const cur = L.getClipConfig(found.clip);
+        const nextEn = !cur.follow.enabled;
+        const nextA = nextEn && cur.follow.actionA === 'none' ? 'next' : cur.follow.actionA;
+        L.setClipConfig(found.track, found.clip, { follow: { enabled: nextEn, actionA: nextA } });
+        L.syncSlotDecorations();
+        return true;
+      }
+    }
+    return false;
+  };
+
+  /* ── Scene Follow Actions (override clip Follow Actions) ── */
+  L.getSceneFollowConfig = function (sceneIdx) {
+    const idx = Math.max(0, Math.floor(Number(sceneIdx) || 0));
+    const map = S.session && S.session.sceneFollowActions;
+    return L.normalizeSceneFollow(map && map[idx]);
+  };
+
+  L.setSceneFollowConfig = function (sceneIdx, patch) {
+    const idx = Math.max(0, Math.floor(Number(sceneIdx) || 0));
+    const before = L.getSceneFollowConfig(idx);
+    const merged = L.normalizeSceneFollow(Object.assign({}, before, patch || {}));
+    if (S.session) {
+      S.session.sceneFollowActions = Object.assign({}, S.session.sceneFollowActions || {}, { [idx]: merged });
+    }
+    if (HX.mcp && HX.mcp.connected && hasAdvertisedTool('scene_set_follow_action')) {
+      HX.mcp.call('scene_set_follow_action', Object.assign({ scene: idx }, merged), { quiet: true }).catch(() => {});
+    }
+    L.syncSlotDecorations();
+    if (HX.emit) HX.emit('scene-follow', { scene: idx, config: merged });
+    return merged;
+  };
+
+  L.resolveSceneFollowAction = function (sceneIdx, totalScenesOrMask, cfg, rng) {
+    const c = L.normalizeSceneFollow(cfg || L.getSceneFollowConfig(sceneIdx));
+    return L.resolveFollowAction(sceneIdx, totalScenesOrMask, Object.assign({}, c, { linked: false }), rng);
+  };
+
+  L.onSceneLaunched = function (sceneIdx) {
+    const idx = Math.max(0, Math.floor(Number(sceneIdx) || 0));
+    L.setSelectedScene(idx);
+    activeSceneFollow = null;
+    if (!globalFollowEnabled) return null;
+    const cfg = L.getSceneFollowConfig(idx);
+    if (!cfg.enabled || (cfg.actionA === 'none' && cfg.actionB === 'none')) return null;
+    const bpb = (S.session && S.session.timeSig && S.session.timeSig[0]) || 4;
+    const startBeat = typeof HX.pos === 'function' ? HX.pos() : 0;
+    const durBeats = L.followDurationBeats(Object.assign({}, cfg, { linked: false }), bpb, bpb);
+    activeSceneFollow = {
+      sceneIdx: idx,
+      startBeat,
+      triggerBeat: startBeat + durBeats,
+      cfg,
+    };
+    return activeSceneFollow;
+  };
+
+  L.tickSceneFollow = function (beat) {
+    if (!activeSceneFollow || !globalFollowEnabled) return null;
+    if (HX.T && !HX.T.playing) return null;
+    if (typeof beat !== 'number' || !Number.isFinite(beat) || beat < activeSceneFollow.triggerBeat) return null;
+    const cur = activeSceneFollow;
+    activeSceneFollow = null;
+    const total = totalSceneRows();
+    const res = L.resolveSceneFollowAction(cur.sceneIdx, total, cur.cfg);
+    if (res.action === 'stop') {
+      if (typeof HX.stopAllClips === 'function') HX.stopAllClips();
+    } else if (res.targetSlot != null && typeof HX.launchScene === 'function') {
+      HX.launchScene(res.targetSlot);
+      L.onSceneLaunched(res.targetSlot);
+    }
+    if (HX.emit) HX.emit('scene-follow-fired', { from: cur.sceneIdx, result: res });
+    return res;
+  };
+
+  if (typeof HX.onFrame === 'function') {
+    HX.onFrame((beat) => { L.tickSceneFollow(beat); });
+  }
 
   /* ── Session Record (#btnSessionRec), Armed Clip Record Buttons, Alt+Double-Click & Selected Scene ── */
   let sessionRecActive = false;
@@ -1479,7 +2041,7 @@
       }
     }
 
-    /* Filled clip slots: recording state + follow action stripe */
+    /* Filled clip slots: recording state + follow action stripe (spec 1.6) */
     const clips = view.querySelectorAll('.slot.clip:not(.group-slot)');
     for (let i = 0; i < clips.length; i++) {
       const el = clips[i];
@@ -1487,20 +2049,45 @@
       if (!parsed) continue;
       const k = slotKey(parsed.trackId, parsed.slot);
       const cs = HX.cues && typeof HX.cues.slot === 'function' ? HX.cues.slot(parsed.trackId, parsed.slot) : null;
+      const dc = !cs ? findDemoClip(parsed.trackId, parsed.slot) : null;
       const isRec = recordingSlots.has(k) || !!(cs && (cs.recording || cs.recordState === 'recording'));
-      if (el.classList) el.classList.toggle('recording', isRec);
+      const engFa = cs && ((cs.followAction && cs.followAction !== 'none') || (cs.follow_action && cs.follow_action !== 'none'));
+      const demoFa = dc && dc.launch && dc.launch.follow && dc.launch.follow.enabled && (dc.launch.follow.actionA !== 'none' || dc.launch.follow.actionB !== 'none');
+      const hasFollow = globalFollowEnabled && !!(engFa || demoFa);
+      if (el.classList) {
+        el.classList.toggle('recording', isRec);
+        el.classList.toggle('has-follow', hasFollow);
+      }
     }
 
-    /* Highlight selected scene */
+    /* Highlight selected scene + striped launch button for scenes with Follow Actions */
     const selSc = L.getSelectedScene();
     const scenes = view.querySelectorAll('.scene');
     for (let i = 0; i < scenes.length; i++) {
       const scEl = scenes[i];
       const sk = scEl.dataset && scEl.dataset.key;
       const idx = sk && sk.startsWith('scene:') ? Number(sk.slice(6)) : NaN;
-      if (scEl.classList) scEl.classList.toggle('sel-scene', idx === selSc);
+      const scCfg = Number.isInteger(idx) ? L.getSceneFollowConfig(idx) : null;
+      const scHasFollow = !!(globalFollowEnabled && scCfg && scCfg.enabled && (scCfg.actionA !== 'none' || scCfg.actionB !== 'none'));
+      if (scEl.classList) {
+        scEl.classList.toggle('sel-scene', idx === selSc);
+        scEl.classList.toggle('has-follow', scHasFollow);
+      }
     }
   };
+
+  function handleGlobalFollowClick(e) {
+    const tgt = e && e.target;
+    if (!tgt || typeof tgt.closest !== 'function') return;
+    const btn = tgt.closest('#btnGlobalFollow');
+    if (!btn) return;
+    if (HX.midiMap && HX.midiMap.isMapMode && HX.midiMap.isMapMode()) return;
+    if (HX.keyMap && HX.keyMap.isMode && HX.keyMap.isMode()) return;
+    if (typeof e.preventDefault === 'function') e.preventDefault();
+    if (typeof e.stopPropagation === 'function') e.stopPropagation();
+    if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+    L.toggleGlobalFollowEnabled();
+  }
 
   function handleSessionRecClick(e) {
     const tgt = e && e.target;
@@ -1547,7 +2134,12 @@
     const scEl = tgt.closest('#viewSession .scene');
     if (scEl && scEl.dataset && scEl.dataset.key && scEl.dataset.key.startsWith('scene:')) {
       const idx = Number(scEl.dataset.key.slice(6));
-      if (Number.isInteger(idx) && idx >= 0) L.setSelectedScene(idx);
+      if (Number.isInteger(idx) && idx >= 0) {
+        L.setSelectedScene(idx);
+        if (!(HX.midiMap && HX.midiMap.isMapMode && HX.midiMap.isMapMode()) && !(HX.keyMap && HX.keyMap.isMode && HX.keyMap.isMode())) {
+          L.onSceneLaunched(idx);
+        }
+      }
       return;
     }
     const slEl = tgt.closest('#viewSession .slot');
@@ -1562,6 +2154,7 @@
     document.addEventListener('keyup', L.handleGlobalKeyUp, true);
     document.addEventListener('pointerdown', handleSessionPointerDown, true);
     document.addEventListener('click', handleSessionRecClick, true);
+    document.addEventListener('click', handleGlobalFollowClick, true);
     document.addEventListener('click', handleEmptySlotAltClick, true);
     document.addEventListener('click', trackSelectedSceneFromClick, true);
     document.addEventListener('click', handleSessionClickSuppress, true);

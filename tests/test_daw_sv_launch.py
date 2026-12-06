@@ -488,5 +488,151 @@ class TestSessionRecordAndClipRecordButtons(unittest.TestCase):
         self.assertIn("Clip Record", wiki)
 
 
+class TestAbletonFollowActionsAndScenes(unittest.TestCase):
+    def test_groups_end_at_empty_slots_all_ten_actions_and_engine_translation(self):
+        out = _run_node(
+            f"""
+            global.window = {{ HX: {{ S: {{ session: {{}} }} }} }};
+            require({json.dumps(str(LAUNCH_JS))});
+            const L = window.HX.launch;
+            /* Slots 0, 1 filled; slot 2 EMPTY; slots 3, 4 filled */
+            const occ = [true, true, false, true, true];
+            const g1 = L.findFollowGroup(occ, 1);
+            const g3 = L.findFollowGroup(occ, 3);
+            const seq = (vals) => {{ let i = 0; return () => vals[i++]; }};
+            const rNextAtEnd = L.resolveFollowAction(1, occ, {{ enabled: true, actionA: 'next', chanceA: 100 }}, () => 0);
+            const rPrevAtStart = L.resolveFollowAction(3, occ, {{ enabled: true, actionA: 'prev', chanceA: 100 }}, () => 0);
+            const rFirstG2 = L.resolveFollowAction(4, occ, {{ enabled: true, actionA: 'first', chanceA: 100 }}, () => 0);
+            const rLastG1 = L.resolveFollowAction(0, occ, {{ enabled: true, actionA: 'last', chanceA: 100 }}, () => 0);
+            const rOtherG1 = L.resolveFollowAction(1, occ, {{ enabled: true, actionA: 'other', chanceA: 100 }}, seq([0.1, 0.5]));
+            const rAnyG2 = L.resolveFollowAction(3, occ, {{ enabled: true, actionA: 'any', chanceA: 100 }}, seq([0.1, 0.9]));
+            const rJump = L.resolveFollowAction(0, occ, {{ enabled: true, actionA: 'jump', jumpTargetsA: [4], chanceA: 100 }}, () => 0);
+            const propsAnyOther = L.toEngineProps({{
+              mode: 'trigger',
+              quantize: 'global',
+              follow: {{ enabled: true, linked: true, multiplier: 2, actionA: 'any', actionB: 'other', chanceA: 80 }},
+            }}, {{ slot: 1, occupancy: occ }});
+            const propsNextEnd = L.toEngineProps({{
+              mode: 'trigger',
+              quantize: 'global',
+              follow: {{ enabled: true, linked: false, bars: 2, beats: 1, sixteenths: 2, actionA: 'next', actionB: 'none', chanceA: 100 }},
+            }}, {{ slot: 1, occupancy: occ }});
+            console.log(JSON.stringify({{
+              actionCount: L.FOLLOW_ACTIONS.length,
+              g1, g3,
+              rNextAtEnd, rPrevAtStart, rFirstG2, rLastG1, rOtherG1, rAnyG2, rJump,
+              propsAnyOther, propsNextEnd,
+              linkedBeats: L.followDurationBeats({{ linked: true, multiplier: 2 }}, 8, 4),
+              unlinkedBeats: L.followDurationBeats({{ linked: false, bars: 2, beats: 1, sixteenths: 2 }}, 8, 4),
+            }}));
+            """
+        )
+        self.assertEqual(out["actionCount"], 10)
+        self.assertEqual(out["g1"]["slots"], [0, 1])
+        self.assertEqual(out["g3"]["slots"], [3, 4])
+        # Slot 1 next MUST NOT jump over empty slot 2 into slot 3 — wraps inside group [0, 1]
+        self.assertEqual(out["rNextAtEnd"], {"action": "next", "targetSlot": 0})
+        self.assertEqual(out["rPrevAtStart"], {"action": "prev", "targetSlot": 4})
+        self.assertEqual(out["rFirstG2"], {"action": "first", "targetSlot": 3})
+        self.assertEqual(out["rLastG1"], {"action": "last", "targetSlot": 1})
+        self.assertEqual(out["rOtherG1"], {"action": "other", "targetSlot": 0})
+        self.assertEqual(out["rAnyG2"], {"action": "any", "targetSlot": 4})
+        self.assertEqual(out["rJump"], {"action": "jump", "targetSlot": 4})
+        # Engine 0.5.0 translation maps Any/Other to group jump_targets and Chance 80/20 to follow_probability 20
+        self.assertEqual(out["propsAnyOther"]["follow_action"], "jump")
+        self.assertEqual(out["propsAnyOther"]["jump_targets"], [0, 1])
+        self.assertEqual(out["propsAnyOther"]["follow_action2"], "jump")
+        self.assertEqual(out["propsAnyOther"]["jump_targets2"], [0])
+        self.assertEqual(out["propsAnyOther"]["follow_probability"], 20)
+        self.assertEqual(out["propsAnyOther"]["follow_count"], 2)
+        self.assertEqual(out["propsAnyOther"]["follow_length_bars"], 0)
+        # Slot 1 next translates to jump [0] so engine 0.5.0 never jumps across empty slot 2
+        self.assertEqual(out["propsNextEnd"]["follow_action"], "jump")
+        self.assertEqual(out["propsNextEnd"]["jump_targets"], [0])
+        self.assertEqual(out["propsNextEnd"]["follow_length_bars"], 2)
+        self.assertAlmostEqual(out["linkedBeats"], 16.0)
+        self.assertAlmostEqual(out["unlinkedBeats"], 9.5)
+
+    def test_global_follow_toggle_shift_enter_and_scene_follow_actions(self):
+        out = _run_node(
+            f"""
+            const calls = [];
+            const launchedScenes = [];
+            let curBeat = 0;
+            const slots = {{
+              0: {{ slot: 0, empty: false, followAction: 'next', followAction2: 'none', jumpTargets: [], jumpTargets2: [] }},
+              1: {{ slot: 1, empty: false, followAction: 'none', followAction2: 'none', jumpTargets: [], jumpTargets2: [] }},
+            }};
+            global.window = {{
+              HX: {{
+                S: {{ session: {{ timeSig: [4, 4] }}, ui: {{ clipId: 'cue:312:1', view: 'session' }} }},
+                T: {{ playing: true }},
+                pos: () => curBeat,
+                launchScene: (n) => launchedScenes.push(n),
+                cues: {{
+                  rows: 4,
+                  available: () => true,
+                  tracks: {{ '312': {{ slots }} }},
+                  slot: (tid, n) => slots[n],
+                  kick() {{}},
+                }},
+                cueSetProps: (tid, n, p) => calls.push({{ name: 'cueSetProps', tid, n, p }}),
+                mcp: {{
+                  connected: true,
+                  tools: ['cue_set_props'],
+                  has(name) {{ return this.tools.includes(name); }},
+                  async call(name, args) {{ calls.push({{ name, args }}); return {{ ok: true }}; }},
+                }},
+              }},
+            }};
+            require({json.dumps(str(LAUNCH_JS))});
+            const L = window.HX.launch;
+            (async () => {{
+              /* Shift+Enter toggles follow action ON for selected clip cue:312:1 */
+              const toggled = L.toggleSelectedClipFollowAction();
+              /* Global Follow Actions OFF suspends active follow actions on engine */
+              await L.setGlobalFollowEnabled(false);
+              const disabledResolve = L.resolveFollowAction(0, 4, {{ enabled: true, actionA: 'next', chanceA: 100 }}, () => 0);
+              /* Global Follow Actions ON restores them */
+              await L.setGlobalFollowEnabled(true);
+              /* Scene Follow Action: Scene 0 -> after 2 bars (8 beats) launches Scene 1 */
+              L.setSceneFollowConfig(0, {{ enabled: true, bars: 2, beats: 0, sixteenths: 0, actionA: 'next', chanceA: 100 }});
+              curBeat = 4;
+              const armed = L.onSceneLaunched(0);
+              const tickBefore = L.tickSceneFollow(11.5);
+              const tickAt = L.tickSceneFollow(12.0);
+              console.log(JSON.stringify({{
+                toggled,
+                slot1AfterShiftEnter: slots[1].followAction,
+                disabledResolve,
+                slot0Restored: slots[0].followAction,
+                armedTriggerBeat: armed && armed.triggerBeat,
+                tickBefore,
+                tickAt,
+                launchedScenes,
+                calls,
+              }}));
+            }})();
+            """
+        )
+        self.assertTrue(out["toggled"])
+        self.assertNotEqual(out["slot1AfterShiftEnter"], "none")
+        self.assertEqual(out["disabledResolve"], {"action": "none", "targetSlot": None})
+        self.assertEqual(out["slot0Restored"], "next")
+        self.assertAlmostEqual(out["armedTriggerBeat"], 12.0)
+        self.assertIsNone(out["tickBefore"])
+        self.assertEqual(out["tickAt"], {"action": "next", "targetSlot": 1})
+        self.assertEqual(out["launchedScenes"], [1])
+
+    def test_global_follow_button_markup_and_wiki(self):
+        html = INDEX_HTML.read_text(encoding="utf-8")
+        self.assertIn('id="btnGlobalFollow"', html)
+        self.assertLess(html.index('id="btnBackToArr"'), html.index('id="btnGlobalFollow"'))
+        wiki = WIKI_18.read_text(encoding="utf-8")
+        self.assertIn("Enable Follow Actions", wiki)
+        self.assertIn("Scene Follow Actions", wiki)
+        self.assertIn("striped launch triangle", wiki)
+
+
 if __name__ == "__main__":
     unittest.main()
