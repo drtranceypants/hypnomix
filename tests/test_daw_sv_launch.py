@@ -610,6 +610,46 @@ class TestSessionRecordFixes(unittest.TestCase):
         # F-11: Alt+dblclick never races track_set_rec_enable(true) before cue_record_arm
         self.assertFalse(any(name == "track_set_rec_enable" and args.get("value") is True for name, args in out["altCalls"]))
 
+    def test_r2_02_verify_recorded_slot_matches_engine_cue_list_trackId(self):
+        out = _run_node(
+            f"""
+            let cueListCalls = 0;
+            global.window = {{
+              HX: {{
+                S: {{ session: {{ tracks: [{{ id: '23271', name: 'Loops', arm: true }}] }}, ui: {{ selectedScene: 4 }}, history: [] }},
+                T: {{ playing: true }},
+                cues: {{ rolling: true, rows: 8, available: () => true, tracks: {{ '23271': {{ slots: {{}} }} }}, slot: () => null, kick() {{}} }},
+                mcp: {{
+                  connected: true,
+                  tools: ['cue_record_arm', 'cue_record_stop', 'track_get_info', 'cue_list', 'cue_set_props', 'cue_launch'],
+                  has(name) {{ return this.tools.includes(name); }},
+                  async call(name, args) {{
+                    if (name === 'track_get_info') return {{ id: args.id, recEnabled: false }};
+                    if (name === 'cue_record_arm') return {{ armed: true }};
+                    /* stopRes omits regionId/hasClip so verification MUST come from cue_list trackId match */
+                    if (name === 'cue_record_stop') return {{ recordState: 'disabled' }};
+                    if (name === 'cue_list') {{
+                      cueListCalls += 1;
+                      return {{ tracks: [{{ trackId: '23271', name: 'Loops', slots: [{{ slot: 4, empty: false, regionId: '86787' }}] }}] }};
+                    }}
+                    return {{ ok: true }};
+                  }},
+                }},
+              }},
+            }};
+            {REQUIRE_LAUNCH_ALL}
+            const L = window.HX.launch;
+            (async () => {{
+              await L.startSlotRecord('23271', 4);
+              const stop = await L.stopSlotRecord('23271', 4);
+              console.log(JSON.stringify({{ stop, cueListCalls }}));
+            }})();
+            """
+        )
+        self.assertTrue(out["stop"]["captured"])
+        self.assertEqual(out["stop"]["regionId"], "86787")
+        self.assertEqual(out["cueListCalls"], 1)
+
 
 class TestFollowActionsAndSceneFollowFixes(unittest.TestCase):
     def test_f09_single_clip_other_noop_global_follow_off_gates_all_and_survives_reload(self):

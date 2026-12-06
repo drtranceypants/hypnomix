@@ -141,7 +141,7 @@
         if (info && (info.recEnabled || info.rec_enabled || info.armed)) wasEnabled = true;
       } catch (_) {}
     } else {
-      const t = S.session && Array.isArray(S.session.tracks) ? S.session.tracks.find((x) => x && x.id === trackId) : null;
+      const t = S.session && Array.isArray(S.session.tracks) ? S.session.tracks.find((x) => x && String(x.id) === String(trackId)) : null;
       wasEnabled = !!(t && t.arm);
     }
     if (!wasEnabled) return { wasEnabled: false };
@@ -178,7 +178,7 @@
         try {
           const cl = await HX.mcp.call('cue_list', {}, { quiet: true });
           const tracks = (cl && Array.isArray(cl.tracks)) ? cl.tracks : [];
-          const tr = tracks.find((t) => String(t.id) === String(trackId));
+          const tr = tracks.find((t) => t && String(t.trackId != null ? t.trackId : t.id) === String(trackId));
           const sl = tr && Array.isArray(tr.slots) ? tr.slots.find((s) => Number(s.slot) === Number(slot)) : null;
           if (sl && !sl.empty) {
             hasClip = true;
@@ -398,7 +398,7 @@
   L.altDoubleClickEmptySlot = async function (trackId, slot) {
     try {
       const tracks = S.session && Array.isArray(S.session.tracks) ? S.session.tracks : [];
-      const t = tracks.find((x) => x && x.id === trackId);
+      const t = tracks.find((x) => x && String(x.id) === String(trackId));
       if (t && !t.arm) {
         t.arm = true;
         if (typeof L.syncSlotDecorations === 'function') L.syncSlotDecorations();
