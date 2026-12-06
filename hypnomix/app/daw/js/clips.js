@@ -819,6 +819,178 @@
     });
   }
   HX.moveOrCopySlot = moveOrCopySlot;
+  function visibleGridTracks() {
+    if (engine && C() && typeof C().columns === 'function') return C().columns();
+    return ((S.session && S.session.tracks) || []).filter((t) => t && !(HX.groups && HX.groups.hidden && HX.groups.hidden(t)));
+  }
+  function collectDragSlotItems(anchorTid, anchorRow, anchorKind) {
+    const anchorKey = anchorTid + ':' + anchorRow;
+    if (!selectedSlots.has(anchorKey) || selectedSlots.size <= 1) {
+      return [{ trackId: anchorTid, slot: anchorRow, kind: anchorKind || null }];
+    }
+    const items = [];
+    selectedSlots.forEach((k) => {
+      const el = slotEls[k];
+      if (!el || !el.classList.contains('clip') || el.classList.contains('group-slot')) return;
+      const i = k.lastIndexOf(':');
+      if (i < 0) return;
+      const tid = k.slice(0, i), r = +k.slice(i + 1);
+      if (!Number.isInteger(r) || r < 0) return;
+      const tr = HX.track ? HX.track(tid) : null;
+      items.push({ trackId: tid, slot: r, kind: (tr && tr.kind) || null });
+    });
+    if (!items.some((x) => x.trackId === anchorTid && x.slot === anchorRow)) {
+      items.unshift({ trackId: anchorTid, slot: anchorRow, kind: anchorKind || null });
+    }
+    return items;
+  }
+  function planMultiSlotDrop(anchorTid, anchorRow, items, dstTid, dstRow) {
+    if (!Array.isArray(items) || !items.length) return null;
+    const cols = visibleGridTracks();
+    const maxRows = engine ? 16 : ((S.scenes && S.scenes.length) || 0);
+    const aCol = cols.findIndex((x) => x && x.id === anchorTid);
+    const tCol = cols.findIndex((x) => x && x.id === dstTid);
+    if (aCol < 0 || tCol < 0) return null;
+    const dCol = tCol - aCol;
+    const dRow = dstRow - anchorRow;
+    const plan = [];
+    const seenDst = new Set();
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      const sCol = cols.findIndex((x) => x && x.id === it.trackId);
+      if (sCol < 0) return null;
+      const dstCol = sCol + dCol;
+      const dstR = it.slot + dRow;
+      if (dstCol < 0 || dstCol >= cols.length || dstR < 0 || dstR >= maxRows) return null;
+      const srcT = cols[sCol], dstT = cols[dstCol];
+      if (!srcT || !dstT || srcT.isGroup || dstT.isGroup) return null;
+      const srcKind = it.kind || srcT.kind || null;
+      if (srcKind && dstT.kind && srcKind !== dstT.kind) return null;
+      const dstKey = dstT.id + ':' + dstR;
+      if (seenDst.has(dstKey)) return null;
+      seenDst.add(dstKey);
+      plan.push({ srcTid: it.trackId, srcRow: it.slot, dstTid: dstT.id, dstRow: dstR });
+    }
+    return { dCol, dRow, plan };
+  }
+  async function moveOrCopySlotSelection(anchorTid, anchorRow, items, dstTid, dstRow, copy) {
+    if (!Array.isArray(items) || items.length <= 1) {
+      return moveOrCopySlot(anchorTid, anchorRow, dstTid, dstRow, copy);
+    }
+    const planned = planMultiSlotDrop(anchorTid, anchorRow, items, dstTid, dstRow);
+    if (!planned) {
+      HX.toast && HX.toast('Cannot drop selection here (target out of range or mismatched track type)', 2800);
+      return false;
+    }
+    if (planned.dCol === 0 && planned.dRow === 0) return false;
+    const plan = planned.plan;
+    if (!engine) {
+      const allTracks = (S.session && S.session.tracks) || [];
+      const beforeSnap = captureDemoGridSnapshot();
+      const snapshots = [];
+      for (let i = 0; i < plan.length; i++) {
+        const p = plan[i];
+        const sTi = allTracks.findIndex((x) => x && x.id === p.srcTid);
+        const dTi = allTracks.findIndex((x) => x && x.id === p.dstTid);
+        const clip = sTi >= 0 && S.scenes && S.scenes[p.srcRow] ? S.scenes[p.srcRow].slots[sTi] : null;
+        if (!clip || dTi < 0 || !S.scenes[p.dstRow]) return false;
+        snapshots.push({ p, sTi, dTi, clip: Object.assign({}, clip), wasDeact: deactivatedSlots.has(p.srcTid + ':' + p.srcRow) });
+      }
+      if (!copy) {
+        snapshots.forEach(({ p, sTi }) => {
+          S.scenes[p.srcRow].slots[sTi] = null;
+          deactivatedSlots.delete(p.srcTid + ':' + p.srcRow);
+        });
+      }
+      selectedSlots.clear();
+      snapshots.forEach(({ p, dTi, clip, wasDeact }) => {
+        S.scenes[p.dstRow].slots[dTi] = Object.assign({}, clip);
+        const dstKey = p.dstTid + ':' + p.dstRow;
+        if (wasDeact) deactivatedSlots.add(dstKey); else deactivatedSlots.delete(dstKey);
+        selectedSlots.add(dstKey);
+      });
+      saveGridState();
+      const afterSnap = captureDemoGridSnapshot();
+      pushGridUndo((copy ? 'Copy ' : 'Move ') + plan.length + ' clips',
+        () => restoreDemoGridSnapshot(beforeSnap),
+        () => restoreDemoGridSnapshot(afterSnap));
+      render();
+      HX.toast && HX.toast((copy ? 'Copied ' : 'Moved ') + plan.length + ' clips', 2200);
+      return true;
+    }
+    if (HX.editBlocked && HX.editBlocked()) { HX.toast && HX.toast(HX.editBlocked(), 3600); return false; }
+    return enqueueCueEdit(async () => {
+      const beforeSnap = captureEngineGridSnapshot();
+      const entries = [];
+      const dstKeySet = new Set();
+      for (let i = 0; i < plan.length; i++) {
+        const p = plan[i];
+        const src = C().slot(p.srcTid, p.srcRow);
+        const spec = slotSourceSpec(src, null, p.srcTid, p.srcRow);
+        if (!spec) {
+          HX.toast && HX.toast('Cannot move selection (a selected slot is missing its source region/file)', 3200);
+          return false;
+        }
+        const srcKey = p.srcTid + ':' + p.srcRow, dstKey = p.dstTid + ':' + p.dstRow;
+        dstKeySet.add(dstKey);
+        entries.push({
+          srcTid: p.srcTid, srcRow: p.srcRow, dstTid: p.dstTid, dstRow: p.dstRow,
+          srcKey, dstKey,
+          srcClone: cloneSlotObj(src),
+          spec,
+          wasDeact: deactivatedSlots.has(srcKey),
+          srcMeta: HX.cueSources && HX.cueSources[srcKey] ? Object.assign({}, HX.cueSources[srcKey]) : null,
+        });
+      }
+      try {
+        /* 1. Stop any live destination slots (and source slots if moving) first */
+        for (let i = 0; i < entries.length; i++) {
+          await stopSlotIfLive(entries[i].dstTid, entries[i].dstRow);
+          if (!copy) await stopSlotIfLive(entries[i].srcTid, entries[i].srcRow);
+        }
+        /* 2. Write all destination slots sequentially */
+        for (let i = 0; i < entries.length; i++) {
+          const e = entries[i];
+          await applySlotSpec(e.dstTid, e.dstRow, e.spec);
+          localSetEngineSlot(e.dstTid, e.dstRow, e.srcClone);
+          noStopSlots.delete(e.dstKey);
+          if (e.wasDeact) deactivatedSlots.add(e.dstKey); else deactivatedSlots.delete(e.dstKey);
+          if (e.srcMeta) { HX.cueSources = HX.cueSources || {}; HX.cueSources[e.dstKey] = Object.assign({}, e.srcMeta); }
+        }
+        /* 3. Clear every source slot not overwritten by another item in the selection */
+        if (!copy) {
+          for (let i = 0; i < entries.length; i++) {
+            const e = entries[i];
+            if (dstKeySet.has(e.srcKey)) continue;
+            await HX.cueSetClip(e.srcTid, e.srcRow, { clear: true });
+            localSetEngineSlot(e.srcTid, e.srcRow, null);
+            deactivatedSlots.delete(e.srcKey);
+            if (HX.cueSources) delete HX.cueSources[e.srcKey];
+          }
+        }
+        selectedSlots.clear();
+        entries.forEach((e) => selectedSlots.add(e.dstKey));
+        const maxDstRow = entries.reduce((m, e) => Math.max(m, e.dstRow), 0);
+        if (C() && maxDstRow + 1 > (C().rows || 0)) {
+          minEngineRows = Math.min(16, Math.max(minEngineRows, maxDstRow + 1));
+          C().rows = Math.min(16, Math.max(C().rows || 8, maxDstRow + 1));
+        }
+        saveGridState();
+        const afterSnap = captureEngineGridSnapshot();
+        pushGridUndo((copy ? 'Copy ' : 'Move ') + entries.length + ' clips',
+          () => restoreEngineGridSnapshot(beforeSnap),
+          () => restoreEngineGridSnapshot(afterSnap));
+        if (C() && C().kick) C().kick();
+        render();
+        HX.toast && HX.toast((copy ? 'Copied ' : 'Moved ') + entries.length + ' clips', 2200);
+        return true;
+      } catch (err) {
+        HX.toast && HX.toast('Multi-clip drag failed: ' + ((err && err.message) || err), 3600);
+        return false;
+      }
+    });
+  }
+  HX.moveOrCopySlotSelection = moveOrCopySlotSelection;
   async function shiftEngineRowsDown(fromRow, totalRows) {
     const trks = (C() && C().tracks) || {};
     const tids = Object.keys(trks);
@@ -2772,7 +2944,7 @@
 
   function bindSlotDrop(el, t, row, tracks, ti) {
     el.addEventListener('dragover', (e) => {
-      if (dragOk(e, t)) {
+      if (dragOk(e, t, row)) {
         e.preventDefault();
         if (e.dataTransfer) e.dataTransfer.dropEffect = e.altKey ? 'copy' : 'move';
         el.classList.add('drop');
@@ -2788,7 +2960,11 @@
         try {
           const parsed = JSON.parse(rawSlot);
           if (parsed && parsed.trackId != null && Number.isInteger(parsed.slot)) {
-            await moveOrCopySlot(parsed.trackId, parsed.slot, t.id, row, !!e.altKey);
+            if (Array.isArray(parsed.items) && parsed.items.length > 1) {
+              await moveOrCopySlotSelection(parsed.trackId, parsed.slot, parsed.items, t.id, row, !!e.altKey);
+            } else {
+              await moveOrCopySlot(parsed.trackId, parsed.slot, t.id, row, !!e.altKey);
+            }
           }
         } catch (_) {}
         return;
@@ -2940,9 +3116,10 @@
           el._prog = progEl;
           el._launch = launchDemo;
           el.addEventListener('dragstart', (e) => {
-            activeSlotDrag = { trackId: t.id, slot: si, kind: t.kind || null };
+            const items = collectDragSlotItems(t.id, si, t.kind || null);
+            activeSlotDrag = { trackId: t.id, slot: si, kind: t.kind || null, items };
             if (e.dataTransfer) {
-              e.dataTransfer.setData('application/x-hx-cue-slot', JSON.stringify({ trackId: t.id, slot: si, kind: t.kind || null }));
+              e.dataTransfer.setData('application/x-hx-cue-slot', JSON.stringify({ trackId: t.id, slot: si, kind: t.kind || null, items }));
               e.dataTransfer.setData('text/plain', s.name || '');
               e.dataTransfer.effectAllowed = 'copyMove';
             }
@@ -3056,9 +3233,10 @@
           el._prog = progEl;
           el._launch = launchEng;
           el.addEventListener('dragstart', (e) => {
-            activeSlotDrag = { trackId: t.id, slot: n, kind: t.kind || null };
+            const items = collectDragSlotItems(t.id, n, t.kind || null);
+            activeSlotDrag = { trackId: t.id, slot: n, kind: t.kind || null, items };
             if (e.dataTransfer) {
-              e.dataTransfer.setData('application/x-hx-cue-slot', JSON.stringify({ trackId: t.id, slot: n, kind: t.kind || null }));
+              e.dataTransfer.setData('application/x-hx-cue-slot', JSON.stringify({ trackId: t.id, slot: n, kind: t.kind || null, items }));
               e.dataTransfer.setData('text/plain', s.name || '');
               e.dataTransfer.effectAllowed = 'copyMove';
             }
@@ -3154,9 +3332,12 @@
     renderProps();
     syncLaunch();
   }
-  const dragOk = (e, t) => {
+  const dragOk = (e, t, dstRow) => {
     const ty = Array.from((e.dataTransfer && e.dataTransfer.types) || []);
     if (ty.includes('application/x-hx-cue-slot')) {
+      if (activeSlotDrag && Array.isArray(activeSlotDrag.items) && activeSlotDrag.items.length > 1 && t && Number.isInteger(dstRow)) {
+        return !!planMultiSlotDrop(activeSlotDrag.trackId, activeSlotDrag.slot, activeSlotDrag.items, t.id, dstRow);
+      }
       if (activeSlotDrag && activeSlotDrag.kind && t && t.kind && activeSlotDrag.kind !== t.kind) return false;
       return true;
     }

@@ -1337,5 +1337,111 @@ class TestRound3LayoutBoundingAndNarrowStacking(unittest.TestCase):
             browser.close()
 
 
+class TestRound3MultiSelectDragAndGridParity(unittest.TestCase):
+    def test_multi_select_clip_drag_moves_copies_rejects_invalid_targets_and_undoes_in_one_step(self):
+        out = run_node(self, BASE_DOM + r"""
+(async () => {
+  let inflight = 0, maxInflight = 0;
+  const calls = [];
+  HX.mcp.call = async (name, args) => {
+    inflight += 1;
+    if (inflight > maxInflight) maxInflight = inflight;
+    calls.push({ name, args: JSON.parse(JSON.stringify(args || {})) });
+    await Promise.resolve();
+    inflight -= 1;
+    return { ok: true };
+  };
+  HX.S.ui.view = 'session';
+  HX.S.session = {
+    name: 'MultiDrag', tempo: 120, sampleRate: 48000,
+    tracks: [
+      { id: 'a1', name: 'Audio 1', kind: 'audio', color: '#e05a54', real: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+      { id: 'a2', name: 'Audio 2', kind: 'audio', color: '#de9b52', real: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+      { id: 'a3', name: 'Audio 3', kind: 'audio', color: '#8cbe68', real: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+      { id: 'm1', name: 'Synth', kind: 'midi', color: '#6488dc', real: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    ],
+    returns: [],
+    master: { id: 'm', name: 'Master', isMaster: true, faderDb: 0, meter: {} },
+  };
+  HX.cues.rows = 6;
+  HX.cues.tracks = {
+    a1: { playingSlot: -1, dataType: 'audio', slots: { 0: { slot: 0, empty: false, name: 'Clip 1', regionId: 'r1', state: 'stopped' } } },
+    a2: { playingSlot: -1, dataType: 'audio', slots: { 0: { slot: 0, empty: false, name: 'Clip 2', regionId: 'r2', state: 'stopped' } } },
+    a3: { playingSlot: -1, dataType: 'audio', slots: { 0: { slot: 0, empty: false, name: 'Clip 3', regionId: 'r3', state: 'stopped' } } },
+    m1: { playingSlot: -1, dataType: 'midi', slots: {} },
+  };
+  HX.mountSession();
+
+  /* Select 3 audio clips across columns (a1:0, a2:0, a3:0) */
+  viewSession.querySelector('[data-key="a1:0"]').querySelector('.slot-name').click();
+  viewSession.querySelector('[data-key="a2:0"]').querySelector('.slot-name').click({ metaKey: true });
+  viewSession.querySelector('[data-key="a3:0"]').querySelector('.slot-name').click({ metaKey: true });
+
+  const makeDt = () => ({ types: ['application/x-hx-cue-slot'], _d: {}, setData(k, v) { this._d[k] = v; }, getData(k) { return this._d[k] || ''; } });
+
+  /* 1. Invalid target (shifting right by +1 puts a3 onto MIDI m1) must be rejected in dragover AND drop */
+  const dtBad = makeDt();
+  viewSession.querySelector('[data-key="a1:0"]').dispatch('dragstart', { dataTransfer: dtBad });
+  const badOver = viewSession.querySelector('[data-key="a2:0"]').dispatch('dragover', { dataTransfer: dtBad });
+  calls.length = 0;
+  viewSession.querySelector('[data-key="a2:0"]').dispatch('drop', { dataTransfer: dtBad });
+  await new Promise((r) => Promise.resolve().then(() => Promise.resolve().then(r)));
+  const callsAfterBadDrop = calls.length;
+
+  /* 2. Valid drag down by +3 rows (a1:0 -> a1:3) moves ALL 3 clips in ONE undo step */
+  const dtGood = makeDt();
+  HX.S.history.length = 0;
+  calls.length = 0;
+  viewSession.querySelector('[data-key="a1:0"]').dispatch('dragstart', { dataTransfer: dtGood });
+  const goodOver = viewSession.querySelector('[data-key="a1:3"]').dispatch('dragover', { dataTransfer: dtGood });
+  const parsed = JSON.parse(dtGood.getData('application/x-hx-cue-slot'));
+  const moveOk = await HX.moveOrCopySlotSelection(parsed.trackId, parsed.slot, parsed.items, 'a1', 3, false);
+  const afterMove = {
+    r0: [HX.cues.slot('a1', 0), HX.cues.slot('a2', 0), HX.cues.slot('a3', 0)].map((x) => (x ? x.name : null)),
+    r3: [HX.cues.slot('a1', 3), HX.cues.slot('a2', 3), HX.cues.slot('a3', 3)].map((x) => (x ? x.name : null)),
+    histLen: HX.S.history.length,
+  };
+
+  /* 3. Single Undo restores ALL 3 clips to row 0; Single Redo moves ALL 3 back to row 3 */
+  await HX.undo();
+  const afterUndo = {
+    r0: [HX.cues.slot('a1', 0), HX.cues.slot('a2', 0), HX.cues.slot('a3', 0)].map((x) => (x ? x.name : null)),
+    r3: [HX.cues.slot('a1', 3), HX.cues.slot('a2', 3), HX.cues.slot('a3', 3)].map((x) => (x ? x.name : null)),
+  };
+  await HX.redo();
+  const afterRedo = {
+    r0: [HX.cues.slot('a1', 0), HX.cues.slot('a2', 0), HX.cues.slot('a3', 0)].map((x) => (x ? x.name : null)),
+    r3: [HX.cues.slot('a1', 3), HX.cues.slot('a2', 3), HX.cues.slot('a3', 3)].map((x) => (x ? x.name : null)),
+  };
+
+  /* 4. Alt-copy from row 3 -> row 1 keeps row 3 intact and copies all 3 to row 1 */
+  const copyItems = [{ trackId: 'a1', slot: 3, kind: 'audio' }, { trackId: 'a2', slot: 3, kind: 'audio' }, { trackId: 'a3', slot: 3, kind: 'audio' }];
+  const copyOk = await HX.moveOrCopySlotSelection('a1', 3, copyItems, 'a1', 1, true);
+  const afterCopy = {
+    r1: [HX.cues.slot('a1', 1), HX.cues.slot('a2', 1), HX.cues.slot('a3', 1)].map((x) => (x ? x.name : null)),
+    r3: [HX.cues.slot('a1', 3), HX.cues.slot('a2', 3), HX.cues.slot('a3', 3)].map((x) => (x ? x.name : null)),
+  };
+
+  console.log(JSON.stringify({
+    maxInflight,
+    badOverPrevented: badOver.defaultPrevented,
+    callsAfterBadDrop,
+    goodOverPrevented: goodOver.defaultPrevented,
+    moveOk, afterMove, afterUndo, afterRedo, copyOk, afterCopy,
+  }));
+})();
+""")
+        self.assertEqual(out["maxInflight"], 1)
+        self.assertFalse(out["badOverPrevented"], "Multi-drag landing any clip on wrong track type must be rejected")
+        self.assertEqual(out["callsAfterBadDrop"], 0)
+        self.assertTrue(out["goodOverPrevented"])
+        self.assertTrue(out["moveOk"])
+        self.assertEqual(out["afterMove"], {"r0": [None, None, None], "r3": ["Clip 1", "Clip 2", "Clip 3"], "histLen": 1})
+        self.assertEqual(out["afterUndo"], {"r0": ["Clip 1", "Clip 2", "Clip 3"], "r3": [None, None, None]})
+        self.assertEqual(out["afterRedo"], {"r0": [None, None, None], "r3": ["Clip 1", "Clip 2", "Clip 3"]})
+        self.assertTrue(out["copyOk"])
+        self.assertEqual(out["afterCopy"], {"r1": ["Clip 1", "Clip 2", "Clip 3"], "r3": ["Clip 1", "Clip 2", "Clip 3"]})
+
+
 if __name__ == "__main__":
     unittest.main()
