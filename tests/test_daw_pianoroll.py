@@ -700,6 +700,131 @@ console.log(JSON.stringify(out));
         self.assertEqual(s.count("HX.loadClipNotes ="), 1)
         self.assertEqual(s.count("HX.mcp.call('midi_note_list'"), 1)   # one call: loadNotes and rereadNotes share its queue
 
+    def test_sm04_duplicate_past_clip_end_extends_clip_and_keeps_notes_visible(self):
+        """SM-04: duplicateSelected past c.len extends c.len via regionTrim so notesFromEngine matches midi_note_list."""
+        script = HARNESS + """
+(async () => {
+  /* Make clip 4 beats long with note near end [3.0, 4.0) */
+  const eng = HX.createMockMidiEngine({
+    r1: [
+      { noteId: 'a1', note: 60, velocity: 100, channel: 1, startRegionBeats: 0.0, lengthBeats: 1.0 },
+      { noteId: 'a2', note: 64, velocity: 95, channel: 1, startRegionBeats: 3.0, lengthBeats: 1.0 },
+    ],
+  });
+  const resizeCalls = [];
+  HX.mcp.tools = ['midi_note_list', 'midi_note_edit', 'midi_note_import_json_into_region', 'region_resize_samples'];
+  HX.mcp.call = async (tool, args) => {
+    if (tool === 'region_resize_samples') {
+      resizeCalls.push(args);
+      return { regionId: args.regionId, startSample: args.startSample, lengthSamples: args.endSample - args.startSample };
+    }
+    return eng.call(tool, args);
+  };
+  const committed = [];
+  const origCommit = HX.commit;
+  HX.commit = async (label, ops) => {
+    committed.push({ label, ops: ops.map((o) => ({ param: o.param, before: o.before, after: o.after })) });
+    return origCommit(label, ops);
+  };
+  clip.len = 4;
+  clip.lenS = 48000 * 2;
+  await HX.loadClipNotes(clip);
+  HX.pianoRoll.mount(makeEl('div'), track, clip);
+  HX.pianoRoll.state.selected = new Set(['a2']);
+  await HX.pianoRoll.duplicateSelected();
+  const listRes = await HX.mcp.call('midi_note_list', { regionId: 'r1' });
+  const lenAfterDup = clip.len;
+  const visibleCount = clip.notes.length;
+  const engCount = listRes.notes.length;
+  const dupNote = clip.notes.find((n) => n.t >= 4.0);
+  /* Undo simulation via opHandlers */
+  const entry = committed[committed.length - 1];
+  for (let i = entry.ops.length - 1; i >= 0; i--) {
+    const o = entry.ops[i];
+    HX.opHandlers[o.param].apply(Object.assign({ key: 'r1', trackId: 't1' }, o), o.before);
+  }
+  console.log(JSON.stringify({
+    opParams: entry.ops.map((o) => o.param),
+    resizeCalls,
+    lenAfterDup,
+    visibleCount,
+    engCount,
+    dupNote,
+    lenAfterUndo: clip.len,
+    countAfterUndo: clip.notes.length,
+  }));
+})();
+"""
+        r = _run_node(script)
+        self.assertEqual(r["opParams"], ["regionTrim", "midiNotesImport"])
+        self.assertEqual(len(r["resizeCalls"]), 1)
+        self.assertEqual(r["lenAfterDup"], 5.0)
+        self.assertEqual(r["visibleCount"], 3)
+        self.assertEqual(r["engCount"], 3)
+        self.assertIsNotNone(r["dupNote"])
+        self.assertAlmostEqual(r["dupNote"]["t"], 4.0, places=4)
+        self.assertAlmostEqual(r["dupNote"]["len"], 1.0, places=4)
+        self.assertEqual(r["lenAfterUndo"], 4.0)
+        self.assertEqual(r["countAfterUndo"], 2)
+
+    def test_sm08_grid_auto_uses_pianoroll_zoom_not_arrange_zoom(self):
+        """SM-08: Grid: Auto / adaptive uses Piano Roll pxPerBeat (state.zoom), not Arrangement S.ui.zoom."""
+        script = HARNESS + """
+const out = {};
+/* Simulate Arrange in adaptive mode zoomed far out (S.ui.zoom = 4 -> 1 bar = 4 beats!) */
+HX.S.ui.grid = 'adaptive';
+HX.S.ui.triplet = false;
+HX.S.ui.zoom = 4;
+HX.arrange.snapBeats = (zoom) => {
+  const z = zoom == null ? HX.S.ui.zoom : zoom;
+  return z < 5 ? 4 : z < 16 ? 1 : 0.25;
+};
+
+HX.pianoRoll.state.grid = 'auto';
+HX.pianoRoll.state.zoom = 48;
+out.autoZoom48 = HX.pianoRoll.pageGridBeats();
+out.pxPerBeatGetter = HX.pianoRoll.state.pxPerBeat;
+
+HX.pianoRoll.state.grid = 'adaptive';
+out.adaptiveZoom48 = HX.pianoRoll.pageGridBeats();
+
+HX.pianoRoll.state.pxPerBeat = 160;
+out.zoom160 = HX.pianoRoll.pageGridBeats();
+
+HX.pianoRoll.state.zoom = 10;
+out.zoom10 = HX.pianoRoll.pageGridBeats();
+
+/* Fixed Arrangement grid (e.g. 1/8) is still followed when Arrange is not adaptive */
+HX.S.ui.grid = '1/8';
+HX.arrange.snapBeats = () => 0.5;
+HX.pianoRoll.state.grid = 'auto';
+HX.pianoRoll.state.zoom = 48;
+out.fixedArrange = HX.pianoRoll.pageGridBeats();
+
+/* Quantize in Grid: Auto with Arrange zoomed out (zoom=4) uses Piano Roll zoom (48 -> 1/16) */
+HX.S.ui.grid = 'adaptive';
+HX.S.ui.zoom = 4;
+HX.arrange.snapBeats = (zoom) => {
+  const z = zoom == null ? HX.S.ui.zoom : zoom;
+  return z < 5 ? 4 : z < 16 ? 1 : 0.25;
+};
+clip.notes = [{ noteId: 'q1', t: 0.27, len: 0.5, pitch: 60, vel: 100, channel: 1 }];
+clip.real = false;
+HX.pianoRoll.mount(makeEl('div'), track, clip);
+HX.pianoRoll.state.selected.clear();
+HX.pianoRoll.quantiseNotes();
+out.quantisedT = clip.notes[0].t;
+console.log(JSON.stringify(out));
+"""
+        r = _run_node(script)
+        self.assertEqual(r["autoZoom48"], 0.25)
+        self.assertEqual(r["pxPerBeatGetter"], 48)
+        self.assertEqual(r["adaptiveZoom48"], 0.25)
+        self.assertEqual(r["zoom160"], 0.125)
+        self.assertEqual(r["zoom10"], 1)
+        self.assertEqual(r["fixedArrange"], 0.5)
+        self.assertAlmostEqual(r["quantisedT"], 0.25, places=4)
+
 
 if __name__ == "__main__":
     unittest.main()

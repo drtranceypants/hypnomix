@@ -86,6 +86,12 @@
     expressionLane: 'velocity',
     lanesCtl: null,
   };
+  Object.defineProperty(state, 'pxPerBeat', {
+    get() { return state.zoom; },
+    set(v) { if (typeof v === 'number' && v > 0 && Number.isFinite(v)) state.zoom = v; },
+    enumerable: true,
+    configurable: true,
+  });
 
   /* ── Headphone Note Preview (crisp WebAudio synth tone when audition is ON) ── */
   let previewCtx = null;
@@ -236,13 +242,27 @@
     });
   }
 
+  function pxPerBeat() {
+    return (typeof state.pxPerBeat === 'number' && state.pxPerBeat > 0) ? state.pxPerBeat : (state.zoom || 48);
+  }
+
+  function adaptiveGridBeats(z) {
+    return z < 5 ? 4 : z < 16 ? 1 : z >= 120 ? 0.125 : 0.25;
+  }
+
   function pageGridBeats() {
     if (state.grid === 'off') return 0;
-    if (state.grid !== 'auto') return parseFloat(state.grid) || 0.25;
-    /* Grid: Auto follows the Arrangement's grid (its grid button: adaptive, a fixed size, triplet) */
-    if (HX.arrange && HX.arrange.snapBeats) return HX.arrange.snapBeats() || 0.25;
-    const z = (S && S.ui && S.ui.zoom) || 16;
-    return z < 5 ? 4 : z < 16 ? 1 : 0.25;
+    if (state.grid !== 'auto' && state.grid !== 'adaptive') return parseFloat(state.grid) || 0.25;
+    const z = pxPerBeat();
+    /* Grid: Auto follows Arrangement's fixed grid/triplet when set, using Piano Roll's own zoom (pxPerBeat) for adaptive spacing */
+    if (HX.arrange && HX.arrange.snapBeats) {
+      if (S && S.ui && S.ui.grid === 'adaptive') {
+        const base = adaptiveGridBeats(z);
+        return S.ui.triplet ? base * (2 / 3) : base;
+      }
+      return HX.arrange.snapBeats(z) || 0.25;
+    }
+    return adaptiveGridBeats(z);
   }
 
   function snapBeat(b, ev) {
@@ -470,7 +490,7 @@
       before: { notes: cloneNotes(beforeNotes), added: [] },
       after: { notes: afterNotes, added: spec.added },
     };
-    return HX.commit(label, [op].concat(spec.extraOps || []));
+    return HX.commit(label, (spec.preOps || []).concat([op], spec.extraOps || []));
   }
 
   function gridDivisionLabel(g) {
@@ -663,7 +683,19 @@
     if (busyCh !== null && HX.toast) HX.toast('All MPE member channels are busy here; using channel ' + busyCh + '.', 3200);
     const next = cloneNotes(c.notes).concat(added);
     state.selected = new Set(added.map((n) => n.noteId));
-    return commitGesture(f.track, c, 'Duplicate notes', before, { added, afterNotes: next, extraOps: laneOps(f, c, before, next, added) });
+    const maxDupEnd = added.reduce((m, n) => Math.max(m, n.t + n.len), 0);
+    const curLen = Number(c.len) || 0;
+    const preOps = [];
+    if (H.regionTrim && Number.isFinite(maxDupEnd) && maxDupEnd > curLen + 1e-6 && maxDupEnd <= Math.max(4096, curLen * 4)) {
+      preOps.push({
+        trackId: f.track.id,
+        param: 'regionTrim',
+        key: c.id,
+        before: { start: c.start, len: c.len },
+        after: { start: c.start, len: Math.max(curLen, maxDupEnd) },
+      });
+    }
+    return commitGesture(f.track, c, 'Duplicate notes', before, { added, afterNotes: next, preOps, extraOps: laneOps(f, c, before, next, added) });
   }
 
   function adjustVelocitySelected(delta) {
@@ -2318,6 +2350,7 @@
     state,
     notesToImportJson,
     snapBeat,
+    pxPerBeat,
     pageGridBeats,
     quantiseNotes,
     transposeSelected,

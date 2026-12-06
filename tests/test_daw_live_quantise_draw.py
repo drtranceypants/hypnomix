@@ -410,6 +410,46 @@ class TestDawLiveQuantiseDraw(unittest.TestCase):
         self.assertIn("`⌘U`", app_md)
         self.assertIn("Draw mode", app_md)
 
+    def test_sm08_quantise_in_grid_auto_uses_pianoroll_zoom(self):
+        """SM-08: Quantise in Grid: Auto uses Piano Roll zoom instead of Arrange S.ui.zoom."""
+        script = _HARNESS.replace("__JS_DIR__", json.dumps(str(JS_DIR))) + r"""
+(async () => {
+  HX.loadMock();
+  const tracks = HX.allTracks();
+  const track = tracks.find((t) => t.kind === 'midi') || tracks[0];
+  const clip = {
+    id: 'clip_sm08', kind: 'midi', name: 'Lead', start: 0, len: 8, real: false,
+    notes: [
+      { noteId: 'n1', t: 0.74, len: 0.5, pitch: 60, vel: 100, channel: 1 },
+      { noteId: 'n2', t: 1.52, len: 0.5, pitch: 64, vel: 95, channel: 1 },
+    ],
+  };
+  track.clips = [clip];
+  HX.S.ui.bottom = 'clip';
+  HX.S.ui.clipId = clip.id;
+  HX.S.ui.grid = 'adaptive';
+  HX.S.ui.zoom = 4;  // Arrange zoom very far out (4 beats if wrongly used)
+  HX.arrange = { dirty: false, snapBeats: (z) => { const v = z == null ? HX.S.ui.zoom : z; return v < 5 ? 4 : v < 16 ? 1 : 0.25; } };
+
+  const container = makeEl('div');
+  body.append(container);
+  HX.pianoRoll.mount(container, track, clip);
+  HX.pianoRoll.state.grid = 'auto';
+  HX.pianoRoll.state.zoom = 48;
+
+  await HX.pianoRoll.quantiseNotes();
+  console.log(JSON.stringify({
+    gridStep: HX.pianoRoll.pageGridBeats(),
+    quantised: clip.notes.map((n) => n.t),
+    toast: toasts[toasts.length - 1],
+  }));
+})();
+"""
+        res = _run_node(script)
+        self.assertEqual(res["gridStep"], 0.25)
+        self.assertEqual(res["quantised"], [0.75, 1.5])
+        self.assertIn("1/16", res["toast"])
+
 
 if __name__ == "__main__":
     unittest.main()
