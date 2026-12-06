@@ -573,15 +573,29 @@
     const payload = clone(patch);
     if (options.restart !== undefined) payload.restart = !!options.restart;
     if (options.live_swap !== undefined) payload.live_swap = !!options.live_swap;
+    const willRestart = !!(options.restart && !options.live_swap);
+    if (willRestart && HX.mcp) HX.mcp._starting = true;
     try {
-      const res = (options.restart && !options.live_swap && typeof HX.guardedPost === 'function')
+      const res = (willRestart && typeof HX.guardedPost === 'function')
         ? await HX.guardedPost(
             '/api/daw/audio',
             payload,
-            'Applying these audio settings restarts the engine and reopens the session from its saved file.'
+            'Applying these audio settings restarts the engine and reopens the session from its saved file.',
+            {
+              before: () => {
+                if (HX.mcp) HX.mcp._starting = true;
+                if (HX.T) { HX.T.playing = false; if (typeof HX.emit === 'function') HX.emit('transport'); }
+              },
+            }
           )
-        : await HX.api.post('/api/daw/audio', payload);
+        : await (async () => {
+            if (willRestart && HX.T) { HX.T.playing = false; if (typeof HX.emit === 'function') HX.emit('transport'); }
+            return HX.api.post('/api/daw/audio', payload);
+          })();
       if (res === null) return null;   /* user cancelled Save/Discard prompt */
+      if (willRestart || (res && res.restarted)) {
+        if (HX.T) { HX.T.playing = false; if (typeof HX.emit === 'function') HX.emit('transport'); }
+      }
       if (res && typeof res === 'object') {
         if (res.settings) {
           state.settings = mergeSettings(state.settings, res.settings);
@@ -604,6 +618,8 @@
     } catch (e) {
       if (!options.silent) toast('Could not save setting: ' + (e && e.message ? e.message : 'request failed'), 3600);
       return null;
+    } finally {
+      if (willRestart && HX.mcp) HX.mcp._starting = false;
     }
   }
 
@@ -2680,8 +2696,29 @@
         h('button.st-btn.sm#stRestartEngine', {
           type: 'button',
           onclick: async () => {
-            if (typeof HX.guardedPost === 'function') {
-              await HX.guardedPost('/api/daw/restart', {}, 'Restarting the engine closes the open session and reopens it from its saved file.').catch((e) => toast(e.message, 3600));
+            if (typeof HX.restartEngine === 'function') {
+              const st = await HX.restartEngine();
+              if (st !== null && HX.T) { HX.T.playing = false; if (typeof HX.emit === 'function') HX.emit('transport'); }
+            } else if (typeof HX.guardedPost === 'function') {
+              if (HX.mcp) HX.mcp._starting = true;
+              try {
+                const st = await HX.guardedPost(
+                  '/api/daw/restart',
+                  {},
+                  'Restarting the engine closes the open session and reopens it from its saved file.',
+                  {
+                    before: () => {
+                      if (HX.mcp) HX.mcp._starting = true;
+                      if (HX.T) { HX.T.playing = false; if (typeof HX.emit === 'function') HX.emit('transport'); }
+                    },
+                  }
+                );
+                if (st !== null && HX.T) { HX.T.playing = false; if (typeof HX.emit === 'function') HX.emit('transport'); }
+              } catch (e) {
+                toast(e.message, 3600);
+              } finally {
+                if (HX.mcp) HX.mcp._starting = false;
+              }
             } else {
               await applyAudio(true);
             }

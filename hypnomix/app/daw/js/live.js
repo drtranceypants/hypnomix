@@ -51,41 +51,82 @@
   L.quiet = quiet;
 
   /* ── 1. the poll: meters + transport ── */
-  let gen = 0, timer = null, inFlight = false, soon = false, fails = 0, ensureRms = true, lastTick = 0, ticks = [];
+  const DOWN_STATES = new Set(['starting', 'stopped', 'failed', 'crashed', 'exited']);
+  let gen = 0, timer = null, inFlight = false, soon = false, fails = 0, pauseTries = 0, deferredInit = false, liveDeferred = false, ensureRms = true, lastTick = 0, ticks = [];
+  function isOffline() {
+    return typeof navigator !== 'undefined' && navigator.onLine === false;
+  }
+  function isEngineStarting() {
+    return !!(HX.mcp._starting || (HX.engineState && HX.engineState.state === 'starting'));
+  }
+  function isPollPaused() {
+    return isOffline() || !!(HX.mcp._starting || (HX.engineState && DOWN_STATES.has(HX.engineState.state)));
+  }
+  function emitLive() {
+    if (isEngineStarting()) {
+      if (L.on) liveDeferred = true;
+      return;
+    }
+    liveDeferred = false;
+    HX.emit('live');
+  }
+  function runDeferredInit() {
+    if (!deferredInit || !L.on || isPollPaused()) return;
+    deferredInit = false;
+    setTimeout(readAllAuto, 0);
+    loadMeta(); L.plugsReady = L.plugsReady || loadPlugins(); readLoop(); readTransportState(); L.readExport();
+    if (!ST.ws) L.openStream();
+  }
   L.start = function () {
     L.stop();
-    L.on = true; gen++; fails = 0; ensureRms = true; T.speed = 1; clk.s = null;
-    setTimeout(readAllAuto, 0);
+    L.on = true; gen++; fails = 0; pauseTries = 0; ensureRms = true; T.speed = 1; clk.s = null;
     L.metersLive = HX.mcp.has('meters_get');
-    loadMeta(); L.plugsReady = L.plugsReady || loadPlugins(); readLoop(); readTransportState(); L.readExport();
-    ST.tries = 0; L.openStream();
+    ST.tries = 0;
+    if (isPollPaused()) {
+      deferredInit = true;
+    } else {
+      deferredInit = false;
+      setTimeout(readAllAuto, 0);
+      loadMeta(); L.plugsReady = L.plugsReady || loadPlugins(); readLoop(); readTransportState(); L.readExport();
+      L.openStream();
+    }
     tick(gen);
-    refreshTimer = setTimeout(refreshLoop, REFRESH_MS);
-    devTimer = setTimeout(devLoop, DEV_STOP_MS);
-    HX.emit('live');
+    refreshTimer = setTimeout(refreshLoop, isPollPaused() ? 5000 : REFRESH_MS);
+    devTimer = setTimeout(devLoop, isPollPaused() ? 5000 : DEV_STOP_MS);
+    emitLive();
   };
   L.stop = function () {
-    L.on = false; gen++; T.trim = 0; T.speed = 1; clearTimeout(timer); clearTimeout(refreshTimer); clearTimeout(devTimer);
+    const wasOn = L.on;
+    L.on = false; gen++; deferredInit = false; liveDeferred = false; pauseTries = 0; T.trim = 0; T.speed = 1; clearTimeout(timer); clearTimeout(refreshTimer); clearTimeout(devTimer);
     closeStream(); L.master = null; showLoudness(null);
     L.metersLive = false; L.plugins = null; L.plugsReady = null; restoreMockBrowser();
     clearTimeout(expTimer); if (L.exporting) { L.exporting = null; HX.emit('exporting', null); }
     HX.allTracks().forEach((t) => { t._mt = null; });
-    HX.emit('live');
+    if (wasOn && !HX.mcp.connected) HX.emit('live');
+    else emitLive();
   };
   /* poll again now (after play / stop / locate), without ever having two requests out */
   L.kick = function () {
-    if (!L.on) return;
+    if (!L.on || isPollPaused()) return;
     if (inFlight) { soon = true; return; }
     clearTimeout(timer); tick(gen);
   };
   async function tick(g) {
     if (g !== gen || !HX.mcp.connected) return;
-    if (HX.mcp._starting) {
-      timer = setTimeout(() => tick(g), 500);
+    if (isPollPaused()) {
+      const delay = Math.min(15000, 1000 * Math.pow(2, Math.min(pauseTries++, 4)));
+      timer = setTimeout(() => tick(g), delay);
       return;
     }
+    pauseTries = 0;
+    if (deferredInit) runDeferredInit();
+    if (liveDeferred && HX.mcp.connected) emitLive();
     const t0 = performance.now();
     if (streamFresh()) {          // the stream carries meters and the playhead: only look now and then that it still does
+      if (fails > 0) {
+        fails = 0;
+        if (!isEngineStarting()) HX.emit('engine', 'ok');
+      }
       timer = setTimeout(() => tick(g), 500);
       return;
     }
@@ -104,17 +145,17 @@
         applyTransport(s.rolling, s.sample, performance.now() - t0);
         if (HX.batchd) HX.batchd.applyTransportState(s);
       }
-      if (fails >= 8) HX.emit('engine', 'ok');
+      if (fails >= 8 && !isEngineStarting()) HX.emit('engine', 'ok');
       fails = 0;
     } catch (e) {
-      if (/meters/.test(e.message) && /not found|unknown/i.test(e.message)) { L.metersLive = false; HX.emit('live'); }
-      if (HX.mcp._importing || HX.mcp._starting) { /* an import or restart holds the engine: the poll waits, it is not lost */ } else if (++fails === 8) { HX.emit('engine', 'lost'); HX.toast('The engine stopped answering. Still trying…', 4000); }
+      if (/meters/.test(e.message) && /not found|unknown/i.test(e.message)) { L.metersLive = false; emitLive(); }
+      if (HX.mcp._importing || isPollPaused()) { /* an import, restart or offline window holds the engine: the poll waits, it is not lost */ } else if (++fails === 8) { HX.emit('engine', 'lost'); HX.toast('The engine stopped answering. Still trying…', 4000); }
     } finally { inFlight = false; }
     if (g !== gen) return;
     const now = performance.now();
     ticks.push(now); while (ticks.length && now - ticks[0] > 2000) ticks.shift();
     L.rateHz = ticks.length / 2;
-    const every = document.hidden ? HIDDEN_MS : fails ? 1000 : T.playing ? PLAY_MS : STOP_MS;   // a hidden tab asks rarely
+    const every = isPollPaused() ? Math.min(15000, 1000 * Math.pow(2, Math.min(pauseTries++, 4))) : document.hidden ? HIDDEN_MS : fails ? 1000 : T.playing ? PLAY_MS : STOP_MS;   // a hidden tab asks rarely
     timer = setTimeout(() => tick(g), soon ? 0 : Math.max(0, every - (now - t0)));
   }
 
@@ -126,6 +167,11 @@
     clearTimeout(stTimer);
     if (!L.on || !HX.api.inApp || HX.mcp.endpoint !== '/mcp' || typeof WebSocket !== 'function') return;
     if (ST.ws) return;
+    if (isPollPaused()) {
+      ST.tries++;
+      stTimer = setTimeout(L.openStream, Math.min(30000, 1000 * Math.pow(2, Math.min(ST.tries, 5))));
+      return;
+    }
     let ws;
     try { ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/api/daw/meters'); }
     catch (e) { return; }
@@ -140,7 +186,7 @@
       if (ST.ws !== ws) return;
       ST.ws = null;
       const was = ST.live; ST.live = false;
-      if (was) { L.metersLive = HX.mcp.has('meters_get'); L.master = null; showLoudness(null); HX.emit('live'); L.kick(); }   // back to the poll at once; the loudness readout goes (it only comes with the stream)
+      if (was) { L.metersLive = HX.mcp.has('meters_get'); L.master = null; showLoudness(null); emitLive(); L.kick(); }   // back to the poll at once; the loudness readout goes (it only comes with the stream)
       if (L.on && g === gen) { ST.tries++; stTimer = setTimeout(L.openStream, Math.min(30000, 1000 * Math.pow(2, Math.min(ST.tries, 5)))); }
     };
   };
@@ -177,8 +223,9 @@
     if (m.type === 'hello') { ST.hello = m; return; }
     if (m.type === 'layout') { ST.layout = m; return; }
     if (m.type !== 'meters') return;
+    if (isPollPaused()) return;
     const now = performance.now();
-    if (!ST.live) { ST.live = true; ST.tries = 0; L.metersLive = true; HX.emit('live'); }
+    if (!ST.live) { ST.live = true; ST.tries = 0; L.metersLive = true; emitLive(); }
     ST.frames++; ST.last = now;
     ST.times.push(now); while (ST.times.length && now - ST.times[0] > 2000) ST.times.shift();
     L.rateHz = ST.times.length / 2;
@@ -428,6 +475,7 @@
     clearTimeout(rb.get(trackId));
     rb.set(trackId, setTimeout(async () => {
       rb.delete(trackId);
+      if (!L.on || isPollPaused()) return;
       const t = HX.track(trackId); if (!t || !t.real) return;
       const asked = performance.now();
       try { if (applyInfo(t, await quiet('track_get_info', { id: trackId }), true, asked)) HX.emit('session-light'); } catch (e) {}
@@ -444,14 +492,14 @@
   let refreshTimer = null, refreshing = false;
   async function refreshLoop() {
     if (!L.on) return;
-    if (!document.hidden && !HX.mcp._starting && !(T.playing && !T.rec && streamFresh())) {   // nobody is looking, engine is starting, or streaming playback is running: don't hammer main-thread AU XPC
+    if (!document.hidden && !isPollPaused() && !(T.playing && !T.rec && streamFresh())) {   // nobody is looking, engine is starting/paused, or streaming playback is running: don't hammer main-thread AU XPC
       await L.refresh().catch(() => {});
       if (!L.exporting) await L.readExport();
     }
-    if (L.on) refreshTimer = setTimeout(refreshLoop, T.playing ? REFRESH_MS * 3 : REFRESH_MS);
+    if (L.on) refreshTimer = setTimeout(refreshLoop, isPollPaused() ? 5000 : T.playing ? REFRESH_MS * 3 : REFRESH_MS);
   }
   /* the tab is shown again: look at once, not up to 3 s later */
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && L.on) { clearTimeout(refreshTimer); refreshTimer = setTimeout(refreshLoop, 50); } });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && L.on && !isPollPaused()) { clearTimeout(refreshTimer); refreshTimer = setTimeout(refreshLoop, 50); } });
   /* up to SLICE of a list, round and round (cursor kept per list name); `always` ids are in every round */
   const cursors = {};
   function slice(name, list, always) {
@@ -476,7 +524,7 @@
     return out;
   }
   L.refresh = async function () {
-    if (refreshing || !HX.mcp.connected || HX.dragging) return;
+    if (refreshing || !HX.mcp.connected || HX.dragging || isPollPaused()) return;
     refreshing = true;
     const g = gen;
     try {
@@ -686,7 +734,7 @@
   }
   let expReading = false;
   L.readExport = async function () {
-    if (!L.on || !HX.mcp.connected || !HX.mcp.has('export_status') || expReading) return;
+    if (!L.on || !HX.mcp.connected || !HX.mcp.has('export_status') || expReading || isPollPaused()) return;
     expReading = true;
     try {
       const r = await quiet('export_status');
@@ -864,14 +912,14 @@
   async function devLoop() {
     if (!L.on) return;
     const t = HX.track(S.ui.trackId);
-    if (t && t.real && S.ui.bottom === 'devices' && !HX.dragging && !document.hidden && !HX.mcp._starting && !(T.playing && streamFresh())) {
+    if (t && t.real && S.ui.bottom === 'devices' && !HX.dragging && !document.hidden && !isPollPaused() && !(T.playing && streamFresh())) {
       for (const d of t.devices) {
-        if (!d.loaded || !L.on) continue;
+        if (!d.loaded || !L.on || isPollPaused()) continue;
         if (HX.isExternalPlugin && HX.isExternalPlugin(d) && !d._showRawParams) continue;
         try { applyDescription(t, d, await quiet('plugin_get_description', { id: t.id, pluginIndex: d.index })); } catch (e) {}
       }
     }
-    if (L.on) devTimer = setTimeout(devLoop, DEV_STOP_MS);
+    if (L.on) devTimer = setTimeout(devLoop, isPollPaused() ? 5000 : DEV_STOP_MS);
   }
 
   /* the device chain's structure: re-read it from the engine after an add, remove or move */
@@ -1115,6 +1163,26 @@
   /* ── wiring ── */
   const disc = HX.mcp.disconnect;
   HX.mcp.disconnect = function () { disc.apply(HX.mcp, arguments); if (L.on) L.stop(); };
+  function resumeLive() {
+    if (!L.on || isPollPaused()) return;
+    pauseTries = 0;
+    ST.tries = 0;
+    if (deferredInit) runDeferredInit();
+    if (liveDeferred && HX.mcp.connected) emitLive();
+    if (!ST.ws) L.openStream();
+    L.kick();
+  }
+  HX.on('engine-app', () => {
+    if (isPollPaused()) {
+      if (isEngineStarting() && ST.ws) closeStream();
+      return;
+    }
+    resumeLive();
+  });
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('online', resumeLive);
+    window.addEventListener('offline', () => { clearTimeout(stTimer); });
+  }
   HX.on('session', () => { if (L.on && HX.mcp.connected) { applyColours(); if (S.session.meter == null && L.meta && L.meta.meter) S.session.meter = L.meta.meter; showMeter(); readLoop(); } else showMeter(); });
   HX.on('live', showMeter);
 })();

@@ -3,6 +3,9 @@ when the recording stops (the armed tracks are read again, no view switch needed
 and the Snapshots list hears of a snapshot the moment Apply has written it.
 
 transport.js runs on the stand-in page of test_daw_keys; live.js, review.js and app.js are held to the source."""
+import json
+import shutil
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -68,6 +71,305 @@ class SaveAndScanAndSnapshots(unittest.TestCase):
     def test_a_written_snapshot_refreshes_the_snapshots_list(self):
         rv = read("review.js")
         self.assertIn("R.lastOut = r.out; R.confirm = 'open';\n          if (HX.refreshSnapshots) HX.refreshSnapshots()", rv)
+
+
+def _run_node(script: str) -> dict:
+    node = shutil.which("node")
+    if not node:
+        raise unittest.SkipTest("node is not on PATH")
+    proc = subprocess.run(
+        [node, "-e", script],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=20,
+    )
+    if proc.returncode != 0:
+        raise AssertionError(
+            f"node exited {proc.returncode}:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+        )
+    return json.loads(proc.stdout.strip().splitlines()[-1])
+
+
+class LivePollingReconnectAndStartingTests(unittest.TestCase):
+    def _live_harness(self) -> str:
+        return r"""
+const fs = require('fs');
+const vm = require('vm');
+const path = require('path');
+const JS_DIR = __JS_DIR__;
+
+let nowMs = 1000;
+global.performance = { now: () => nowMs };
+let nextTid = 1;
+const scheduled = [];
+global.setTimeout = (fn, ms) => {
+  const id = nextTid++;
+  scheduled.push({ id, fn, ms, cleared: false });
+  return id;
+};
+global.clearTimeout = (id) => {
+  for (const t of scheduled) if (t.id === id) t.cleared = true;
+};
+
+const winListeners = {};
+const docListeners = {};
+global.location = { protocol: 'http:', host: '127.0.0.1:8799' };
+global.navigator = { onLine: true };
+global.document = {
+  hidden: false,
+  addEventListener(ev, fn) { (docListeners[ev] = docListeners[ev] || []).push(fn); },
+};
+
+const wsInstances = [];
+global.WebSocket = function (url) {
+  this.url = url;
+  this.closed = false;
+  this.close = () => { this.closed = true; };
+  wsInstances.push(this);
+};
+
+const subs = {}, emitted = [], toasts = [], rpcCalls = [];
+let rpcImpl = async () => ({ rolling: false, sample: 0 });
+global.window = {
+  addEventListener(ev, fn) { (winListeners[ev] = winListeners[ev] || []).push(fn); },
+  HX: {
+    S: {
+      session: {
+        name: 'Test Song', tempo: 120, sampleRate: 48000, meter: [4, 4],
+        loop: { on: false, start: 0, end: 16 }, tracks: [], returns: [], master: { id: 'm', meter: { l: -120, r: -120, pk: -120, pkT: 0 } },
+      },
+      ui: { trackId: null, bottom: 'devices' }, history: [], future: [],
+    },
+    T: { playing: false, rec: false, speed: 1, stopBeat: 0, anchorBeat: 0, anchorT: 0, trim: 0 },
+    BROWSER: { items: { afx: [], mfx: [], plug: [], hx: [], inst: [], proj: [], user: [], other: [] }, cats: [], places: [] },
+    allTracks: () => [],
+    track: () => null,
+    secToBeats: (s) => s * 2,
+    beatsToSec: (b) => b / 2,
+    pos: () => 0,
+    clamp: (v, a, b) => Math.max(a, Math.min(b, v)),
+    $: () => null,
+    on(ev, fn) { (subs[ev] = subs[ev] || []).push(fn); },
+    emit(ev, d) { emitted.push([ev, d]); (subs[ev] || []).slice().forEach((fn) => fn(d)); },
+    toast(m) { toasts.push(m); },
+    log() {},
+    api: { inApp: true, post: async () => ({}) },
+    mcp: {
+      endpoint: '/mcp',
+      connected: true,
+      _starting: false,
+      _importing: false,
+      tools: ['meters_get', 'transport_get_state', 'tracks_list', 'session_get_info', 'export_status', 'markers_list', 'plugin_list_available'],
+      has(n) { return this.tools.includes(n); },
+      async rpc(method, params) {
+        rpcCalls.push(params && params.name ? params.name : method);
+        return rpcImpl(method, params);
+      },
+      disconnect() { this.connected = false; },
+    },
+  },
+};
+global.HX = window.HX;
+vm.runInThisContext(fs.readFileSync(path.join(JS_DIR, 'live.js'), 'utf8'), { filename: 'live.js' });
+const flush = () => new Promise((r) => setImmediate(r));
+function runTimers(filterFn) {
+  const ready = scheduled.filter((t) => !t.cleared && (!filterFn || filterFn(t)));
+  ready.forEach((t) => { t.cleared = true; });
+  for (const t of ready) t.fn();
+}
+""".replace("__JS_DIR__", json.dumps(str(JS)))
+
+    def test_stream_fresh_resets_fails_and_emits_engine_ok(self):
+        res = _run_node(
+            self._live_harness()
+            + r"""
+            (async () => {
+              rpcImpl = async (m, p) => {
+                if (p && p.name === 'meters_get') throw new Error('HTTP 502');
+                return { rolling: false, sample: 0, jobs: [] };
+              };
+              HX.liveEngine.start();
+              await flush();
+              // Initial tick failed once (fails=1); 7 more ticks reach fails=8 and emit engine 'lost'
+              for (let i = 0; i < 7; i++) {
+                runTimers((t) => t.ms === 1000);
+                await flush();
+              }
+              const lostCount = emitted.filter((e) => e[0] === 'engine' && e[1] === 'lost').length;
+
+              // WS meter stream reconnects and delivers a fresh frame
+              nowMs = 2000;
+              const ws = wsInstances[0];
+              ws.onmessage({ data: JSON.stringify({ type: 'meters', routes: [], rolling: false, sample: 0, timeMs: Date.now() }) });
+              const okBeforeTick = emitted.filter((e) => e[0] === 'engine' && e[1] === 'ok').length;
+
+              // Next scheduled tick (1000ms from failure #8) sees streamFresh() === true and clears 'lost'
+              nowMs = 2100;
+              runTimers((t) => t.ms === 1000);
+              await flush();
+              const okAfterTick = emitted.filter((e) => e[0] === 'engine' && e[1] === 'ok').length;
+
+              // If WS drops later, a single failure leaves fails=1 (it reset to 0)
+              nowMs = 4000;
+              ws.onclose();
+              await flush();
+              const lostAfterSingleFail = emitted.filter((e) => e[0] === 'engine' && e[1] === 'lost').length;
+
+              console.log(JSON.stringify({ lostCount, okBeforeTick, okAfterTick, lostAfterSingleFail }));
+            })();
+            """
+        )
+        self.assertEqual(res["lostCount"], 1)
+        self.assertEqual(res["okBeforeTick"], 0)
+        self.assertEqual(res["okAfterTick"], 1)
+        self.assertEqual(res["lostAfterSingleFail"], 1)
+
+    def test_polling_and_ws_pause_when_offline_starting_or_down_states(self):
+        res = _run_node(
+            self._live_harness()
+            + r"""
+            (async () => {
+              const counts = {};
+              const measure = async (label, setup) => {
+                rpcCalls.length = 0;
+                wsInstances.length = 0;
+                setup();
+                HX.liveEngine.start();
+                await flush();
+                for (let i = 0; i < 4; i++) {
+                  runTimers();
+                  await flush();
+                }
+                counts[label] = { rpc: rpcCalls.length, ws: wsInstances.length };
+                HX.liveEngine.stop();
+                await flush();
+              };
+
+              await measure('offline', () => { navigator.onLine = false; HX.mcp._starting = false; HX.engineState = { state: 'running' }; });
+              await measure('startingFlag', () => { navigator.onLine = true; HX.mcp._starting = true; HX.engineState = { state: 'running' }; });
+              for (const st of ['starting', 'stopped', 'failed', 'crashed', 'exited']) {
+                await measure('state_' + st, () => { navigator.onLine = true; HX.mcp._starting = false; HX.engineState = { state: st }; });
+              }
+
+              // Resumes cleanly when returning to running and emitting engine-app
+              rpcCalls.length = 0;
+              wsInstances.length = 0;
+              navigator.onLine = true;
+              HX.mcp._starting = false;
+              HX.engineState = { state: 'starting' };
+              HX.liveEngine.start();
+              await flush();
+              const whileStarting = { rpc: rpcCalls.length, ws: wsInstances.length };
+              HX.engineState = { state: 'running' };
+              HX.emit('engine-app', HX.engineState);
+              await flush();
+              const afterRunning = { rpc: rpcCalls.length, ws: wsInstances.length };
+
+              console.log(JSON.stringify({ counts, whileStarting, afterRunning }));
+            })();
+            """
+        )
+        for label, c in res["counts"].items():
+            self.assertEqual(c, {"rpc": 0, "ws": 0}, f"Expected zero polls/WS while {label}, got {c}")
+        self.assertEqual(res["whileStarting"], {"rpc": 0, "ws": 0})
+        self.assertGreater(res["afterRunning"]["rpc"], 0)
+        self.assertEqual(res["afterRunning"]["ws"], 1)
+
+    def test_ch04_does_not_emit_live_or_engine_ok_while_starting(self):
+        res = _run_node(
+            self._live_harness()
+            + r"""
+            (async () => {
+              HX.engineState = { state: 'starting' };
+              HX.liveEngine.start();
+              await flush();
+              const liveWhileStarting = emitted.filter((e) => e[0] === 'live').length;
+
+              // Even if engine-app runs and transitions to running, 'live' only emits once ready
+              HX.engineState = { state: 'running' };
+              HX.emit('engine-app', HX.engineState);
+              await flush();
+              const liveAfterRunning = emitted.filter((e) => e[0] === 'live').length;
+
+              // Stray meter frame during starting does not emit 'live'
+              HX.liveEngine.stop();
+              emitted.length = 0;
+              HX.engineState = { state: 'running' };
+              HX.liveEngine.start();
+              await flush();
+              emitted.length = 0;
+              HX.engineState = { state: 'starting' };
+              wsInstances[wsInstances.length - 1].onmessage({ data: JSON.stringify({ type: 'meters', routes: [] }) });
+              const liveOnStrayFrameWhileStarting = emitted.filter((e) => e[0] === 'live').length;
+
+              console.log(JSON.stringify({ liveWhileStarting, liveAfterRunning, liveOnStrayFrameWhileStarting }));
+            })();
+            """
+        )
+        self.assertEqual(res["liveWhileStarting"], 0)
+        self.assertEqual(res["liveAfterRunning"], 1)
+        self.assertEqual(res["liveOnStrayFrameWhileStarting"], 0)
+
+    def test_settings_restart_sets_starting_and_resets_transport_playing(self):
+        res = _run_node(
+            r"""
+            const fs = require('fs');
+            const vm = require('vm');
+            const path = require('path');
+            const JS_DIR = __JS_DIR__;
+
+            global.document = {
+              activeElement: null,
+              createElement: () => ({ style: {}, classList: { add() {}, remove() {}, toggle() {} }, setAttribute() {}, append() {}, replaceChildren() {}, addEventListener() {} }),
+              querySelector: () => null,
+              querySelectorAll: () => [],
+              addEventListener: () => {},
+            };
+            const emitted = [], observedDuringRestart = [];
+            let guardReply = { ok: true, restarted: true, restart_required: false, settings: { audio: { buffer_size: 128 } } };
+            global.window = {
+              addEventListener() {},
+              HX: {
+                $: () => null,
+                h: () => ({}),
+                T: { playing: true },
+                mcp: { connected: true, _starting: false, tools: [] },
+                api: { inApp: true, get: async () => ({}), post: async () => ({}) },
+                emit(ev, d) { emitted.push([ev, d]); },
+                toast() {},
+                async guardedPost(url, payload, msg, opts) {
+                  if (guardReply === null) return null;
+                  if (opts && opts.before) opts.before();
+                  observedDuringRestart.push({ starting: window.HX.mcp._starting, playing: window.HX.T.playing, url, restart: payload.restart });
+                  return guardReply;
+                },
+              },
+            };
+            global.HX = window.HX;
+            vm.runInThisContext(fs.readFileSync(path.join(JS_DIR, 'settings.js'), 'utf8'), { filename: 'settings.js' });
+
+            (async () => {
+              // 1. Restart confirmed -> _starting is true during POST, false after; T.playing resets to false
+              await HX.settings.applyAudio(true);
+              const afterRestart = { starting: HX.mcp._starting, playing: HX.T.playing, transportEmits: emitted.filter((e) => e[0] === 'transport').length };
+
+              // 2. Cancelled Save/Discard prompt -> T.playing remains untouched and _starting clears
+              HX.T.playing = true;
+              emitted.length = 0;
+              guardReply = null;
+              await HX.settings.applyAudio(true);
+              const afterCancel = { starting: HX.mcp._starting, playing: HX.T.playing, transportEmits: emitted.filter((e) => e[0] === 'transport').length };
+
+              console.log(JSON.stringify({ observedDuringRestart, afterRestart, afterCancel }));
+            })();
+            """.replace("__JS_DIR__", json.dumps(str(JS)))
+        )
+        self.assertEqual(res["observedDuringRestart"][0], {"starting": True, "playing": False, "url": "/api/daw/audio", "restart": True})
+        self.assertEqual(res["afterRestart"]["starting"], False)
+        self.assertEqual(res["afterRestart"]["playing"], False)
+        self.assertGreaterEqual(res["afterRestart"]["transportEmits"], 1)
+        self.assertEqual(res["afterCancel"], {"starting": False, "playing": True, "transportEmits": 0})
 
 
 if __name__ == "__main__":
