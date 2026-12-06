@@ -535,6 +535,14 @@
   I.batchMoveModeSlots = function (moves, copy) {
     if (typeof I.batchMoveSlotKeyMap === 'function') { I.batchMoveSlotKeyMap(userSlotModes, moves, copy); I.batchMoveSlotKeyMap(slotLegato, moves, copy); persistModeState(); }
   };
+  I.captureModeMaps = () => ({ modes: Object.assign({}, userSlotModes), legato: Object.assign({}, slotLegato) });
+  I.restoreModeMaps = (m) => {
+    for (const k of Object.keys(userSlotModes)) delete userSlotModes[k];
+    for (const k of Object.keys(slotLegato)) delete slotLegato[k];
+    if (m && m.modes) Object.assign(userSlotModes, m.modes);
+    if (m && m.legato) Object.assign(slotLegato, m.legato);
+    persistModeState();
+  };
   hydrateModeState();
 
   /* Global release listeners (fixes F-03: Mouse, Keyboard, Key Map & MIDI all release on focus/visibility loss) */

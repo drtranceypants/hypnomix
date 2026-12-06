@@ -580,18 +580,14 @@
   }
   function remapQuantMaps(mapRow, copyFromTo) { remapSlotKeyMap(slotQuantModes, mapRow, copyFromTo); persistQuantState(); }
   function batchMoveQuantSlots(moves, copy) { batchMoveSlotKeyMap(slotQuantModes, moves, copy); persistQuantState(); }
-
+  const captureQuantMap = () => Object.assign({}, slotQuantModes);
+  const restoreQuantMap = (m) => { for (const k of Object.keys(slotQuantModes)) delete slotQuantModes[k]; if (m) Object.assign(slotQuantModes, m); persistQuantState(); };
   L._internal = {
     S, VALID_QUANT, VALID_CLIP_QUANT, VALID_MODE, VALID_ACTION, ENGINE_STYLE_MAP, FROM_ENGINE_STYLE, ENGINE_ACTION_MAP,
     state, slotKey, parseSlotKey, hasAdvertisedTool, readPersistedSession, writePersistedSession, normJumpTargets,
     findDemoClip, totalSceneRows, translateFollowActionForEngine, getTrackSlotOccupancy,
-    remapSlotKeyMap, batchMoveSlotKeyMap, remapQuantMaps, batchMoveQuantSlots,
+    remapSlotKeyMap, batchMoveSlotKeyMap, remapQuantMaps, batchMoveQuantSlots, captureQuantMap, restoreQuantMap,
   };
-
   hydrateQuantState();
-  if (typeof HX.on === 'function') {
-    HX.on('session', hydrateQuantState);
-    HX.on('live', () => { engineSupports32nd = null; hydrateQuantState(); });
-    HX.on('cues-structure', () => { if (globalQuantDirty) L.syncGlobalQuantizeToEngine(L.getGlobalQuantize()); });
-  }
+  if (typeof HX.on === 'function') { HX.on('session', hydrateQuantState); HX.on('live', () => { engineSupports32nd = null; hydrateQuantState(); }); HX.on('cues-structure', () => { if (globalQuantDirty) L.syncGlobalQuantizeToEngine(L.getGlobalQuantize()); }); }
 })();

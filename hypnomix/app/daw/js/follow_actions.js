@@ -204,6 +204,16 @@
     return out;
   };
   L._onSlotsMoved = (moves, copy, snap) => applySlotMoves(moves, !!copy, snap);
+  L._captureLaunchMaps = () => JSON.parse(JSON.stringify({ quant: I.captureQuantMap ? I.captureQuantMap() : {}, mode: I.captureModeMaps ? I.captureModeMaps() : {}, userFollow: userSlotFollows, overridden: sceneOverriddenClipFollows, suspended: suspendedEngineFollows, remembered: rememberedClipFollow }));
+  L._restoreLaunchMaps = (snap) => {
+    if (!snap) return;
+    if (I.restoreQuantMap) I.restoreQuantMap(snap.quant);
+    if (I.restoreModeMaps) I.restoreModeMaps(snap.mode);
+    const rep = (dst, src) => { for (const k of Object.keys(dst)) delete dst[k]; if (src) Object.assign(dst, JSON.parse(JSON.stringify(src))); };
+    rep(userSlotFollows, snap.userFollow); rep(sceneOverriddenClipFollows, snap.overridden); rep(suspendedEngineFollows, snap.suspended); rep(rememberedClipFollow, snap.remembered);
+    persistFollowState();
+    if (typeof L.syncSlotDecorations === 'function') L.syncSlotDecorations();
+  };
   L._getUnsuppressedSlotFollow = (tid, slot) => { const s = sceneOverriddenClipFollows[I.slotKey(tid, slot)]; return s ? Object.assign({}, s) : null; };
   let sceneOpBusyFlag = false;
   L._setSceneOpBusy = (b) => { sceneOpBusyFlag = !!b; };
@@ -481,14 +491,10 @@
     HX.launchScene = wrapped;
     launchSceneHooked = true;
   }
-  function cancelActiveSceneFollow() {
-    if (!activeSceneFollow && !Object.keys(sceneOverriddenClipFollows).length) return;
-    activeSceneFollow = null; restoreSceneOverriddenClips();
-  }
+  function cancelActiveSceneFollow() { if (activeSceneFollow || Object.keys(sceneOverriddenClipFollows).length) { activeSceneFollow = null; restoreSceneOverriddenClips(); } }
   function wrapBackToArrangement() {
     if (typeof HX.backToArrangement !== 'function' || HX.backToArrangement._hxSceneFollowWrapped) return;
-    const prev = HX.backToArrangement;
-    const wrapped = function () { sawBtaEvent = false; const r = prev.apply(this, arguments); if (!sawBtaEvent) cancelActiveSceneFollow(); return r; };
+    const prev = HX.backToArrangement, wrapped = function () { sawBtaEvent = false; const r = prev.apply(this, arguments); if (!sawBtaEvent) cancelActiveSceneFollow(); return r; };
     wrapped._hxSceneFollowWrapped = true; HX.backToArrangement = wrapped;
   }
   let inMoveHook = false;
@@ -496,10 +502,10 @@
     if (typeof HX.moveOrCopySlot === 'function' && !HX.moveOrCopySlot._hxFollowWrapped) {
       const prevMove = HX.moveOrCopySlot;
       const wrappedMove = async function (srcTid, srcRow, dstTid, dstRow, copy) {
+        if (prevMove._handlesLaunchMaps) { inMoveHook = true; try { return await prevMove.apply(this, arguments); } finally { inMoveHook = false; } }
         const m = [{ srcTid, srcRow, dstTid, dstRow }], snap = L._snapshotSlotMoves(m);
         inMoveHook = true;
-        try { const ok = await prevMove.apply(this, arguments); if (ok !== false) await applySlotMoves(m, !!copy, snap); return ok; }
-        finally { inMoveHook = false; }
+        try { const ok = await prevMove.apply(this, arguments); if (ok !== false) await applySlotMoves(m, !!copy, snap); return ok; } finally { inMoveHook = false; }
       };
       wrappedMove._hxFollowWrapped = true; HX.moveOrCopySlot = wrappedMove;
     }
@@ -511,14 +517,8 @@
           const k = I.slotKey(tid, n);
           if (src.clear) { if (sceneOverriddenClipFollows[k]) { delete sceneOverriddenClipFollows[k]; persistFollowState(); } }
           else if (src.regionId || src.file) {
-            const matchKey = Object.keys(sceneOverriddenClipFollows).find((ok) => {
-              const s = sceneOverriddenClipFollows[ok];
-              return ok !== k && ((src.regionId && s.regionId === src.regionId) || (src.file && s.file === src.file));
-            });
-            if (matchKey) {
-              const p = I.parseSlotKey(matchKey);
-              if (p) await applySlotMoves([{ srcTid: p.trackId, srcRow: p.slot, dstTid: tid, dstRow: n }], true, { [matchKey]: Object.assign({}, sceneOverriddenClipFollows[matchKey]) });
-            }
+            const mk = Object.keys(sceneOverriddenClipFollows).find((ok) => { const s = sceneOverriddenClipFollows[ok]; return ok !== k && ((src.regionId && s.regionId === src.regionId) || (src.file && s.file === src.file)); });
+            if (mk) { const p = I.parseSlotKey(mk); if (p) await applySlotMoves([{ srcTid: p.trackId, srcRow: p.slot, dstTid: tid, dstRow: n }], true, { [mk]: Object.assign({}, sceneOverriddenClipFollows[mk]) }); }
           }
         }
         return res;

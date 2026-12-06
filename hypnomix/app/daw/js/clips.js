@@ -800,6 +800,7 @@
       const src = S.scenes[srcRow].slots[srcTi];
       if (!src) return false;
       const beforeSnap = captureDemoGridSnapshot();
+      const beforeLaunchMaps = HX.launch && typeof HX.launch._captureLaunchMaps === 'function' ? HX.launch._captureLaunchMaps() : null;
       S.scenes[dstRow].slots[dstTi] = Object.assign({}, src);
       if (!copy) {
         S.scenes[srcRow].slots[srcTi] = null;
@@ -807,10 +808,12 @@
           if (srcTid === dstTid) S.launched[srcTid].scene = dstRow;
         }
       }
+      if (HX.launch && typeof HX.launch._onSlotsMoved === 'function') await HX.launch._onSlotsMoved([{ srcTid, srcRow, dstTid, dstRow }], !!copy);
+      const afterLaunchMaps = HX.launch && typeof HX.launch._captureLaunchMaps === 'function' ? HX.launch._captureLaunchMaps() : null;
       const afterSnap = captureDemoGridSnapshot();
       pushGridUndo((copy ? 'Copy ' : 'Move ') + src.name + ' to slot ' + (dstRow + 1),
-        () => restoreDemoGridSnapshot(beforeSnap),
-        () => restoreDemoGridSnapshot(afterSnap));
+        () => { restoreDemoGridSnapshot(beforeSnap); if (HX.launch && typeof HX.launch._restoreLaunchMaps === 'function') HX.launch._restoreLaunchMaps(beforeLaunchMaps); },
+        () => { restoreDemoGridSnapshot(afterSnap); if (HX.launch && typeof HX.launch._restoreLaunchMaps === 'function') HX.launch._restoreLaunchMaps(afterLaunchMaps); });
       render();
       HX.toast && HX.toast((copy ? 'Copied ' : 'Moved ') + src.name + ' to slot ' + (dstRow + 1), 2000);
       return true;
@@ -820,6 +823,8 @@
       const src = C().slot(srcTid, srcRow);
       const spec = slotSourceSpec(src, null, srcTid, srcRow);
       if (!spec) { HX.toast && HX.toast('Cannot move this clip slot (missing source region/file)', 3200); return false; }
+      const beforeLaunchMaps = HX.launch && typeof HX.launch._captureLaunchMaps === 'function' ? HX.launch._captureLaunchMaps() : null;
+      const moveSnap = HX.launch && typeof HX.launch._snapshotSlotMoves === 'function' ? HX.launch._snapshotSlotMoves([{ srcTid, srcRow, dstTid, dstRow }]) : null;
       const srcClone = cloneSlotObj(effectiveSlotForSnapshot(src, srcTid, srcRow));
       const dstPrev = cloneSlotObj(effectiveSlotForSnapshot(C().slot(dstTid, dstRow), dstTid, dstRow));
       const dstPrevSpec = dstPrev ? slotSourceSpec(dstPrev, null, dstTid, dstRow) : null;
@@ -865,6 +870,8 @@
         if (!copy && srcWasPlaying && srcTid === dstTid && HX.mcp && HX.mcp.has && HX.mcp.has('cue_launch')) {
           try { await HX.mcp.call('cue_launch', { track_id: dstTid, slot: dstRow }); } catch (_) {}
         }
+        if (HX.launch && typeof HX.launch._onSlotsMoved === 'function') await HX.launch._onSlotsMoved([{ srcTid, srcRow, dstTid, dstRow }], !!copy, moveSnap);
+        const afterLaunchMaps = HX.launch && typeof HX.launch._captureLaunchMaps === 'function' ? HX.launch._captureLaunchMaps() : null;
         saveGridState();
         if (C() && C().kick) C().kick();
         render();
@@ -888,7 +895,7 @@
           if (prevNoStopDst) noStopSlots.add(dstKey); else noStopSlots.delete(dstKey);
           if (prevDstMeta) { HX.cueSources = HX.cueSources || {}; HX.cueSources[dstKey] = Object.assign({}, prevDstMeta); }
           else if (HX.cueSources) delete HX.cueSources[dstKey];
-          if (!copy && HX.launch && typeof HX.launch._onSlotsMoved === 'function') await HX.launch._onSlotsMoved([{ srcTid: dstTid, srcRow: dstRow, dstTid: srcTid, dstRow: srcRow }], false);
+          if (HX.launch && typeof HX.launch._restoreLaunchMaps === 'function') HX.launch._restoreLaunchMaps(beforeLaunchMaps);
           saveGridState();
           if (C() && C().kick) C().kick();
           render();
@@ -906,7 +913,7 @@
             deactivatedSlots.delete(srcKey);
             if (HX.cueSources) delete HX.cueSources[srcKey];
           }
-          if (HX.launch && typeof HX.launch._onSlotsMoved === 'function') await HX.launch._onSlotsMoved([{ srcTid, srcRow, dstTid, dstRow }], !!copy);
+          if (HX.launch && typeof HX.launch._restoreLaunchMaps === 'function') HX.launch._restoreLaunchMaps(afterLaunchMaps);
           saveGridState();
           if (C() && C().kick) C().kick();
           render();
@@ -919,6 +926,7 @@
       }
     });
   }
+  moveOrCopySlot._handlesLaunchMaps = true;
   HX.moveOrCopySlot = moveOrCopySlot;
   function visibleGridTracks() {
     if (engine && C() && typeof C().columns === 'function') return C().columns();
@@ -988,6 +996,7 @@
     if (!engine) {
       const allTracks = (S.session && S.session.tracks) || [];
       const beforeSnap = captureDemoGridSnapshot();
+      const beforeLaunchMaps = HX.launch && typeof HX.launch._captureLaunchMaps === 'function' ? HX.launch._captureLaunchMaps() : null;
       const snapshots = [];
       for (let i = 0; i < plan.length; i++) {
         const p = plan[i];
@@ -1011,11 +1020,12 @@
         selectedSlots.add(dstKey);
       });
       if (HX.launch && typeof HX.launch._onSlotsMoved === 'function') await HX.launch._onSlotsMoved(plan, !!copy);
+      const afterLaunchMaps = HX.launch && typeof HX.launch._captureLaunchMaps === 'function' ? HX.launch._captureLaunchMaps() : null;
       saveGridState();
       const afterSnap = captureDemoGridSnapshot();
       pushGridUndo((copy ? 'Copy ' : 'Move ') + plan.length + ' clips',
-        () => restoreDemoGridSnapshot(beforeSnap),
-        () => restoreDemoGridSnapshot(afterSnap));
+        () => { restoreDemoGridSnapshot(beforeSnap); if (HX.launch && typeof HX.launch._restoreLaunchMaps === 'function') HX.launch._restoreLaunchMaps(beforeLaunchMaps); },
+        () => { restoreDemoGridSnapshot(afterSnap); if (HX.launch && typeof HX.launch._restoreLaunchMaps === 'function') HX.launch._restoreLaunchMaps(afterLaunchMaps); });
       render();
       HX.toast && HX.toast((copy ? 'Copied ' : 'Moved ') + plan.length + ' clips', 2200);
       return true;
@@ -1023,6 +1033,7 @@
     if (HX.editBlocked && HX.editBlocked()) { HX.toast && HX.toast(HX.editBlocked(), 3600); return false; }
     return enqueueCueEdit(async () => {
       const beforeSnap = captureEngineGridSnapshot();
+      const beforeLaunchMaps = HX.launch && typeof HX.launch._captureLaunchMaps === 'function' ? HX.launch._captureLaunchMaps() : null;
       const moveSnap = HX.launch && typeof HX.launch._snapshotSlotMoves === 'function' ? HX.launch._snapshotSlotMoves(plan) : null;
       const entries = [];
       const dstKeySet = new Set();
@@ -1039,7 +1050,7 @@
         entries.push({
           srcTid: p.srcTid, srcRow: p.srcRow, dstTid: p.dstTid, dstRow: p.dstRow,
           srcKey, dstKey,
-          srcClone: cloneSlotObj(src),
+          srcClone: cloneSlotObj(effectiveSlotForSnapshot(src, p.srcTid, p.srcRow)),
           spec,
           wasDeact: deactivatedSlots.has(srcKey),
           srcMeta: HX.cueSources && HX.cueSources[srcKey] ? Object.assign({}, HX.cueSources[srcKey]) : null,
@@ -1079,11 +1090,20 @@
           C().rows = Math.min(16, Math.max(C().rows || 8, maxDstRow + 1));
         }
         if (HX.launch && typeof HX.launch._onSlotsMoved === 'function') await HX.launch._onSlotsMoved(plan, !!copy, moveSnap);
+        const afterLaunchMaps = HX.launch && typeof HX.launch._captureLaunchMaps === 'function' ? HX.launch._captureLaunchMaps() : null;
+        /* Re-assert deterministic local post-move state synchronously before capturing afterSnap so a
+           racing 150ms cue_list poll cannot re-populate cleared source slots and duplicate them on Redo (R5-3) */
+        for (let i = 0; i < entries.length; i++) localSetEngineSlot(entries[i].dstTid, entries[i].dstRow, entries[i].srcClone);
+        if (!copy) {
+          for (let i = 0; i < entries.length; i++) {
+            if (!dstKeySet.has(entries[i].srcKey)) localSetEngineSlot(entries[i].srcTid, entries[i].srcRow, null);
+          }
+        }
         saveGridState();
         const afterSnap = captureEngineGridSnapshot();
         pushGridUndo((copy ? 'Copy ' : 'Move ') + entries.length + ' clips',
-          () => restoreEngineGridSnapshot(beforeSnap),
-          () => restoreEngineGridSnapshot(afterSnap));
+          async () => { await restoreEngineGridSnapshot(beforeSnap); if (HX.launch && typeof HX.launch._restoreLaunchMaps === 'function') HX.launch._restoreLaunchMaps(beforeLaunchMaps); },
+          async () => { await restoreEngineGridSnapshot(afterSnap); if (HX.launch && typeof HX.launch._restoreLaunchMaps === 'function') HX.launch._restoreLaunchMaps(afterLaunchMaps); });
         if (C() && C().kick) C().kick();
         render();
         HX.toast && HX.toast((copy ? 'Copied ' : 'Moved ') + entries.length + ' clips', 2200);

@@ -3109,6 +3109,162 @@ class TestRound6Fixes(unittest.TestCase):
         self.assertEqual(out["liveJumpB"], [2])
         self.assertEqual(out["launchedScenes"], [1])
 
+    def test_r5_3_batch_move_and_copy_undo_redo_and_poll_race_guard(self):
+        out = _run_node(
+            f"""
+            const listeners = {{}};
+            const mkEl = (tag, cls) => {{
+              const set = new Set((cls || '').split(/\\s+/).filter(Boolean));
+              const ds = {{}}, kids = [];
+              const el = {{
+                tagName: String(tag || 'div').toUpperCase(),
+                dataset: ds, children: kids, kids,
+                style: {{ setProperty: () => {{}}, removeProperty: () => {{}} }},
+                tabIndex: -1,
+                classList: {{
+                  add: (...cs) => cs.forEach((c) => set.add(c)),
+                  remove: (...cs) => cs.forEach((c) => set.delete(c)),
+                  toggle: (c, f) => (f === undefined ? (set.has(c) ? (set.delete(c), false) : (set.add(c), true)) : (f ? (set.add(c), true) : (set.delete(c), false))),
+                  contains: (c) => set.has(c),
+                }},
+                setAttribute: (k, v) => {{ if (k.startsWith('data-')) ds[k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase())] = String(v); }},
+                getAttribute: () => null,
+                append: (...ns) => ns.forEach((n) => {{ if (n && typeof n === 'object') {{ n.parentNode = el; kids.push(n); }} }}),
+                appendChild: (n) => {{ if (n && typeof n === 'object') {{ n.parentNode = el; kids.push(n); }} return n; }},
+                replaceChildren: (...ns) => {{ kids.length = 0; el.append(...ns); }},
+                addEventListener: () => {{}}, removeEventListener: () => {{}},
+                querySelector: () => null, querySelectorAll: () => [],
+                closest: () => null, contains: () => false, focus: () => {{}},
+              }};
+              return el;
+            }};
+            const viewEl = mkEl('div', ''), gridEl = mkEl('div', 'sg'), stripEl = mkEl('div', ''), qbarWrap = mkEl('div', '');
+            viewEl.append(gridEl, stripEl, qbarWrap);
+            const slots = {{
+              0: {{ slot: 0, empty: false, name: 'S0', regionId: 'r0', beats: 4, quantize: 'eighth', launchStyle: 'gate', followAction: 'again', followAction2: 'none', state: 'stopped' }},
+              1: {{ slot: 1, empty: false, name: 'S1', regionId: 'r1', beats: 4, quantize: 'sixteenth', launchStyle: 'toggle', followAction: 'none', followAction2: 'none', state: 'stopped' }},
+            }};
+            let injectStalePollOnClear = true;
+            const S = {{
+              session: {{
+                id: 'r5-3-s', tempo: 120, meter: [4, 4],
+                master: {{ id: 'master', name: 'Master', color: '#e0895d', vol: 0, pan: 0 }},
+                tracks: [{{ id: '312', name: 'Drums', kind: 'audio', color: '#e0895d', vol: 0, pan: 0, clips: [] }}],
+              }},
+              scenes: [], launched: {{}}, history: [], future: [],
+              ui: {{ view: 'session', selectedTrackId: '312', clipId: null }},
+            }};
+            const h = (tagSpec, attrs, ...children) => {{
+              const parts = String(tagSpec || 'div').split('.');
+              const el = mkEl(parts[0] || 'div', parts.slice(1).join(' '));
+              const flat = (arr) => arr.forEach((c) => (Array.isArray(c) ? flat(c) : (c && typeof c === 'object' && el.appendChild(c))));
+              flat(children);
+              return el;
+            }};
+            const window = {{
+              addEventListener: () => {{}}, removeEventListener: () => {{}},
+              HX: {{
+                S, h, T: {{ playing: false }}, pos: () => 0,
+                $: (sel) => (sel === '#viewSession' ? viewEl : sel === '#sesGrid' ? gridEl : sel === '#sesStrip' ? stripEl : sel === '#sesBar' ? qbarWrap : null),
+                prefs: {{ get: (_, d) => d, set: () => {{}} }},
+                cues: {{
+                  available: () => true, rolling: false, rows: 8,
+                  columns: () => S.session.tracks,
+                  tracks: {{ '312': {{ trackId: '312', playingSlot: -1, slots }} }},
+                  slot: (tid, n) => (tid === '312' ? slots[n] || null : null),
+                  kick: () => {{}},
+                }},
+                cueSetClip: async (tid, n, src) => {{
+                  if (src && src.clear) {{
+                    delete slots[n];
+                    /* Simulate stale 150ms cue_list poll repopulating slot 0 right before afterSnap! */
+                    if (injectStalePollOnClear && n === 1) {{
+                      injectStalePollOnClear = false;
+                      slots[0] = {{ slot: 0, empty: false, name: 'S0', regionId: 'r0', beats: 4, quantize: 'eighth', launchStyle: 'gate', followAction: 'again', followAction2: 'none', state: 'stopped' }};
+                    }}
+                    return {{ ok: true }};
+                  }}
+                  const p = src.props || {{}};
+                  slots[n] = Object.assign({{
+                    slot: n, empty: false, name: p.name || 'Clip', regionId: src.regionId || 'r', beats: 4,
+                    followAction: p.follow_action || 'none', followAction2: p.follow_action2 || 'none',
+                  }}, p);
+                  return {{ ok: true }};
+                }},
+                mcp: {{ connected: true, has: (t) => ['cue_set_props', 'cue_launch', 'cue_stop'].includes(t), call: async () => ({{ ok: true }}) }},
+                backToArrangement: async () => ({{ ok: true }}),
+                select: () => {{}}, launch: () => {{}}, launchScene: () => {{}}, stopTrackClip: () => {{}},
+                on: (ev, fn) => {{ (listeners[ev] = listeners[ev] || []).push(fn); }},
+                emit: (ev, p) => {{ (listeners[ev] || []).forEach((fn) => fn(p)); }},
+                onFrame: () => {{}}, bindDrag: () => {{}}, meterDb: () => -60,
+                isTrackSelected: () => false,
+                track: (id) => S.session.tracks.find((t) => t.id === id) || null,
+                fmtDb: () => '0.0', fmtPan: () => 'C', dbToY: () => 0.5, yToDb: () => 0, markHeld: () => {{}},
+                toast: () => {{}}, info: () => {{}},
+              }},
+              localStorage: {{ getItem: () => null, setItem: () => {{}} }},
+            }};
+            global.window = window; global.localStorage = window.localStorage;
+            global.document = {{
+              head: {{ appendChild: () => {{}} }},
+              body: mkEl('body', ''), documentElement: mkEl('html', ''),
+              getElementById: (id) => (id === 'viewSession' ? viewEl : id === 'sesGrid' ? gridEl : null),
+              querySelector: () => null, querySelectorAll: () => [],
+              createElement: (tag) => mkEl(tag, ''), addEventListener: () => {{}},
+            }};
+            {REQUIRE_LAUNCH_ALL}
+            require({json.dumps(str(JS / "clips.js"))});
+            window.HX.mountSession();
+            (async () => {{
+              const L = window.HX.launch;
+              await L.setSlotQuantize('312', 0, 'eighth');
+              await L.setSlotLaunchMode('312', 0, 'gate');
+              await L.setSlotLegato('312', 0, true);
+              await L.setSlotQuantize('312', 1, 'sixteenth');
+              await L.setSlotLaunchMode('312', 1, 'toggle');
+              const snapSlot = (n) => ({{
+                filled: !!(slots[n] && !slots[n].empty),
+                q: L.getSlotQuantize('312', n),
+                m: L.getSlotLaunchMode('312', n),
+                l: L.getSlotLegato('312', n),
+              }});
+              /* 1) Batch move [0, 1] -> [5, 6] with stale cue_list poll race on clear */
+              await window.HX.moveOrCopySlotSelection('312', 0, [
+                {{ trackId: '312', slot: 0, kind: 'audio' }},
+                {{ trackId: '312', slot: 1, kind: 'audio' }},
+              ], '312', 5, false);
+              const batchUndoEntry = S.history[S.history.length - 1];
+              /* Undo batch move */
+              await batchUndoEntry.undo();
+              const afterBatchUndo = {{ s0: snapSlot(0), s1: snapSlot(1), s5: snapSlot(5), s6: snapSlot(6) }};
+              /* Redo batch move: s0 MUST be empty (poll race did NOT pollute afterSnap!) */
+              await batchUndoEntry.redo();
+              const afterBatchRedo = {{ s0: snapSlot(0), s1: snapSlot(1), s5: snapSlot(5), s6: snapSlot(6) }};
+              /* Undo back to [0, 1] for single-slot Copy test */
+              await batchUndoEntry.undo();
+              /* 2) Single-slot Copy 0 -> 6, then Undo Copy, then Redo Copy */
+              await window.HX.moveOrCopySlot('312', 0, '312', 6, true);
+              const copyUndoEntry = S.history[S.history.length - 1];
+              await copyUndoEntry.undo();
+              const afterCopyUndo = {{ s0: snapSlot(0), s6: snapSlot(6) }};
+              await copyUndoEntry.redo();
+              const afterCopyRedo = {{ s0: snapSlot(0), s6: snapSlot(6) }};
+              console.log(JSON.stringify({{ afterBatchUndo, afterBatchRedo, afterCopyUndo, afterCopyRedo }}));
+            }})();
+            """
+        )
+        self.assertEqual(out["afterBatchUndo"]["s0"], {"filled": True, "q": "eighth", "m": "gate", "l": True})
+        self.assertEqual(out["afterBatchUndo"]["s1"], {"filled": True, "q": "sixteenth", "m": "toggle", "l": False})
+        self.assertEqual(out["afterBatchUndo"]["s5"], {"filled": False, "q": "global", "m": "trigger", "l": False})
+        self.assertEqual(out["afterBatchUndo"]["s6"], {"filled": False, "q": "global", "m": "trigger", "l": False})
+        self.assertEqual(out["afterBatchRedo"]["s0"], {"filled": False, "q": "global", "m": "trigger", "l": False})
+        self.assertEqual(out["afterBatchRedo"]["s1"], {"filled": False, "q": "global", "m": "trigger", "l": False})
+        self.assertEqual(out["afterBatchRedo"]["s5"], {"filled": True, "q": "eighth", "m": "gate", "l": True})
+        self.assertEqual(out["afterBatchRedo"]["s6"], {"filled": True, "q": "sixteenth", "m": "toggle", "l": False})
+        self.assertEqual(out["afterCopyUndo"]["s0"], {"filled": True, "q": "eighth", "m": "gate", "l": True})
+        self.assertEqual(out["afterCopyUndo"]["s6"], {"filled": False, "q": "global", "m": "trigger", "l": False})
+        self.assertEqual(out["afterCopyRedo"]["s6"], {"filled": True, "q": "eighth", "m": "gate", "l": True})
+
 
 if __name__ == "__main__":
     unittest.main()
