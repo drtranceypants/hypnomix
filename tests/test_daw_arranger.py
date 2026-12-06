@@ -69,6 +69,7 @@ function makeEl(tag) {
     setAttribute(k, v) {
       this.attrs[k] = String(v);
       if (k === 'id') this.id = String(v);
+      if (k === 'disabled' || k === 'hidden') this[k] = true;
       if (k.startsWith('data-')) {
         const dk = k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
         this.dataset[dk] = String(v);
@@ -574,6 +575,231 @@ class ArrangerFrontendTests(unittest.TestCase):
         self.assertIn("Tune 93%", out["realPickTitle"])
         self.assertIn("Timing 92%", out["realPickTitle"])
 
+    def test_quick_select_none_and_scan_button_label_reset_and_live_error_banner(self):
+        script = _HARNESS.replace("__JS_DIR__", json.dumps(str(JS_DIR))) + r"""
+(async () => {
+  HX.arranger.open();
+  const quickBtns = () => document.querySelector('.arrg-quick').querySelectorAll('button');
+  const findQuick = (label) => quickBtns().find((b) => b.textContent === label);
+
+  // BUG-03: clicking "None" must keep 0 tracks selected and #arrgScanBtn disabled
+  const initialCount = HX.arranger.state.selectedTrackIds.size;
+  findQuick('None').click();
+  const afterNoneCount = HX.arranger.state.selectedTrackIds.size;
+  const afterNoneTouched = HX.arranger.state.tracksTouched;
+  const afterNoneScanDisabled = document.querySelector('#arrgScanBtn').disabled;
+  const afterNoneHeader = document.querySelector('.arrg-sec-h').textContent;
+  const scanWhenNone = await HX.arranger.scan();
+  const countAfterScanAttempt = HX.arranger.state.selectedTrackIds.size;
+
+  // Manually checking one track enables Scan, and unchecking the last track keeps 0 selected
+  const firstCb = document.querySelector('.arrg-tracks').querySelectorAll('input')[0];
+  firstCb.checked = true;
+  firstCb.dispatch('change');
+  const countAfterOneCheck = HX.arranger.state.selectedTrackIds.size;
+  const scanDisabledAfterOneCheck = document.querySelector('#arrgScanBtn').disabled;
+  const firstCbAgain = document.querySelector('.arrg-tracks').querySelectorAll('input')[0];
+  firstCbAgain.checked = false;
+  firstCbAgain.dispatch('change');
+  const countAfterUncheckLast = HX.arranger.state.selectedTrackIds.size;
+  const scanDisabledAfterUncheckLast = document.querySelector('#arrgScanBtn').disabled;
+
+  // Clicking "Long takes" restores tracks and enables scan
+  findQuick('Long takes').click();
+  const countAfterLongTakes = HX.arranger.state.selectedTrackIds.size;
+  const scanDisabledAfterLongTakes = document.querySelector('#arrgScanBtn').disabled;
+
+  // BUG-04: #arrgScanBtn shows "Scanning…" while active, then resets to "Scan takes"
+  let resolvePost = null;
+  HX.mcp.connected = true;
+  HX.api = {
+    inApp: true,
+    post() {
+      return new Promise((resolve) => { resolvePost = resolve; });
+    },
+  };
+  const pendingScan = HX.arranger.scan();
+  const btnTextDuring = document.querySelector('#arrgScanBtn').textContent;
+  const btnDisabledDuring = document.querySelector('#arrgScanBtn').disabled;
+  resolvePost({
+    ok: true,
+    source: 'loopset',
+    tempo: 120,
+    bpb: 4,
+    bars: [4],
+    per_track: 1,
+    rows: 8,
+    parts: ['Chorus'],
+    tracks: [{
+      id: HX.S.session.tracks[0].id,
+      name: HX.S.session.tracks[0].name,
+      kind: 'audio',
+      takes: 1,
+      picks: [{
+        id: HX.S.session.tracks[0].id + ':1',
+        trackId: HX.S.session.tracks[0].id,
+        track: HX.S.session.tracks[0].name,
+        rank: 1,
+        part: 'Chorus',
+        bar: 5,
+        abs_bar: 5,
+        startBeat: 16,
+        bars: 4,
+        lenBeats: 16,
+        take: 1,
+        score: 0.91,
+        seam: 0.92,
+        tune_score: 0.9,
+        timing_score: 0.91,
+        clipId: 'c1',
+        name: 'Chorus 1 · 4b',
+        file: '/tmp/c1.wav',
+        flags: [],
+      }],
+    }],
+    scenes: [{ index: 0, name: 'Chorus 1 · 4b', part: 'Chorus', rank: 1, bars: 4, slots: {} }],
+    warnings: [],
+  });
+  await pendingScan;
+  const btnTextAfter = document.querySelector('#arrgScanBtn').textContent;
+  const btnDisabledAfter = document.querySelector('#arrgScanBtn').disabled;
+  const scanningFlagAfter = HX.arranger.state.scanning;
+
+  // BUG-05: In live engine mode, 500/throw must surface explicit error + retry instead of mockScan
+  HX.api.post = async () => {
+    const err = new Error('HTTP 500: Arranger worker timed out');
+    err.status = 500;
+    throw err;
+  };
+  const errScanRes = await HX.arranger.scan();
+  const errResultNull = HX.arranger.state.result === null;
+  const errMsgState = HX.arranger.state.scanError;
+  const errEl = document.querySelector('#arrgError');
+  const errElText = errEl && errEl.textContent;
+  const retryBtn = document.querySelector('#arrgRetryBtn');
+  const progTextOnErr = document.querySelector('#arrgProgress').textContent;
+  const progHiddenOnErr = document.querySelector('#arrgProgress').hidden;
+  const sendDisabledOnErr = document.querySelector('#arrgSendBtn').disabled;
+  const btnTextOnErr = document.querySelector('#arrgScanBtn').textContent;
+  const btnDisabledOnErr = document.querySelector('#arrgScanBtn').disabled;
+  const toastOnErr = toasts[toasts.length - 1];
+
+  // BUG-05b: malformed/error response object in live mode also surfaces error
+  HX.api.post = async () => ({ ok: false, error: 'Engine disconnected during scan' });
+  const errObjRes = await HX.arranger.scan();
+  const errObjState = HX.arranger.state.scanError;
+
+  // Retry succeeds cleanly and clears error banner
+  HX.api.post = async () => ({
+    ok: true, source: 'loopset', tempo: 120, bpb: 4, bars: [4], per_track: 1, rows: 8, parts: ['Verse'],
+    tracks: [{
+      id: HX.S.session.tracks[0].id, name: HX.S.session.tracks[0].name, kind: 'audio', takes: 1,
+      picks: [{ id: HX.S.session.tracks[0].id + ':1', trackId: HX.S.session.tracks[0].id, track: HX.S.session.tracks[0].name, rank: 1, part: 'Verse', bar: 1, abs_bar: 1, startBeat: 0, bars: 4, lenBeats: 16, take: 1, score: 0.89, seam: 0.9, tune_score: 0.88, timing_score: 0.9, clipId: 'c1', name: 'Verse 1 · 4b', file: '/tmp/v1.wav', flags: [] }],
+    }],
+    scenes: [{ index: 0, name: 'Verse 1 · 4b', part: 'Verse', rank: 1, bars: 4, slots: {} }],
+    warnings: [],
+  });
+  const retryDone = new Promise((resolve) => {
+    const off = HX.on('arranger-scan', () => { off(); resolve(); });
+  });
+  document.querySelector('#arrgRetryBtn').click();
+  await retryDone;
+  const errAfterRetry = document.querySelector('#arrgError');
+  const scanErrorAfterRetry = HX.arranger.state.scanError;
+  const retrySource = HX.arranger.state.result && HX.arranger.state.result.source;
+  const btnTextAfterRetry = document.querySelector('#arrgScanBtn').textContent;
+
+  // Demo mode offline fallback still works when HX.mcp.connected is false
+  HX.mcp.connected = false;
+  HX.api.post = async () => { throw new Error('offline'); };
+  const demoFallbackRes = await HX.arranger.scan();
+
+  console.log(JSON.stringify({
+    initialCount,
+    afterNoneCount,
+    afterNoneTouched,
+    afterNoneScanDisabled,
+    afterNoneHeader,
+    scanWhenNoneNull: scanWhenNone === null,
+    countAfterScanAttempt,
+    countAfterOneCheck,
+    scanDisabledAfterOneCheck,
+    countAfterUncheckLast,
+    scanDisabledAfterUncheckLast,
+    countAfterLongTakes,
+    scanDisabledAfterLongTakes,
+    btnTextDuring,
+    btnDisabledDuring,
+    btnTextAfter,
+    btnDisabledAfter,
+    scanningFlagAfter,
+    errScanResNull: errScanRes === null,
+    errResultNull,
+    errMsgState,
+    hasErrEl: !!errEl,
+    errElText,
+    hasRetryBtn: !!retryBtn,
+    progTextOnErr,
+    progHiddenOnErr,
+    sendDisabledOnErr,
+    btnTextOnErr,
+    btnDisabledOnErr,
+    toastOnErr,
+    errObjResNull: errObjRes === null,
+    errObjState,
+    hasErrAfterRetry: !!errAfterRetry,
+    scanErrorAfterRetry,
+    retrySource,
+    btnTextAfterRetry,
+    demoFallbackSource: demoFallbackRes && demoFallbackRes.source,
+    demoFallbackTracks: demoFallbackRes && demoFallbackRes.tracks && demoFallbackRes.tracks.length,
+  }));
+})();
+"""
+        out = _run_node(script)
+        self.assertGreater(out["initialCount"], 0)
+        self.assertEqual(out["afterNoneCount"], 0)
+        self.assertTrue(out["afterNoneTouched"])
+        self.assertTrue(out["afterNoneScanDisabled"])
+        self.assertIn("Tracks (0/", out["afterNoneHeader"])
+        self.assertTrue(out["scanWhenNoneNull"])
+        self.assertEqual(out["countAfterScanAttempt"], 0)
+        self.assertEqual(out["countAfterOneCheck"], 1)
+        self.assertFalse(out["scanDisabledAfterOneCheck"])
+        self.assertEqual(out["countAfterUncheckLast"], 0)
+        self.assertTrue(out["scanDisabledAfterUncheckLast"])
+        self.assertGreater(out["countAfterLongTakes"], 0)
+        self.assertFalse(out["scanDisabledAfterLongTakes"])
+
+        self.assertEqual(out["btnTextDuring"], "Scanning…")
+        self.assertTrue(out["btnDisabledDuring"])
+        self.assertEqual(out["btnTextAfter"], "Scan takes")
+        self.assertFalse(out["btnDisabledAfter"])
+        self.assertFalse(out["scanningFlagAfter"])
+
+        self.assertTrue(out["errScanResNull"])
+        self.assertTrue(out["errResultNull"])
+        self.assertEqual(out["errMsgState"], "HTTP 500: Arranger worker timed out")
+        self.assertTrue(out["hasErrEl"])
+        self.assertIn("Studio take scan failed", out["errElText"])
+        self.assertIn("HTTP 500: Arranger worker timed out", out["errElText"])
+        self.assertTrue(out["hasRetryBtn"])
+        self.assertIn("Scan failed: HTTP 500: Arranger worker timed out", out["progTextOnErr"])
+        self.assertFalse(out["progHiddenOnErr"])
+        self.assertTrue(out["sendDisabledOnErr"])
+        self.assertEqual(out["btnTextOnErr"], "Scan takes")
+        self.assertFalse(out["btnDisabledOnErr"])
+        self.assertIn("Arranger scan failed: HTTP 500: Arranger worker timed out", out["toastOnErr"])
+
+        self.assertTrue(out["errObjResNull"])
+        self.assertEqual(out["errObjState"], "Engine disconnected during scan")
+        self.assertFalse(out["hasErrAfterRetry"])
+        self.assertIsNone(out["scanErrorAfterRetry"])
+        self.assertEqual(out["retrySource"], "loopset")
+        self.assertEqual(out["btnTextAfterRetry"], "Scan takes")
+        self.assertEqual(out["demoFallbackSource"], "demo-mock")
+        self.assertGreater(out["demoFallbackTracks"], 0)
+
     def test_engine_send_to_session_requires_loop_files_and_skips_unrendered_picks(self):
         script = _HARNESS.replace("__JS_DIR__", json.dumps(str(JS_DIR))) + r"""
 (async () => {
@@ -773,7 +999,7 @@ class ArrangerStaticWiringTests(unittest.TestCase):
     def test_css_docks_panel_inside_main_and_respects_min_max(self):
         css = (ROOT / "css" / "app.css").read_text(encoding="utf-8")
         self.assertIn(".arr-tools .arr-arranger-btn { margin-left: auto; }", css)
-        self.assertIn(".main.arrg-open > .view { right: var(--arrg-w, 340px); }", css)
+        self.assertIn(".main.arrg-open { padding-right: var(--arrg-w, 340px); }", css)
         self.assertIn("min-width: 260px;", css)
         self.assertIn("max-width: min(520px, calc(100% - 360px));", css)
         self.assertNotIn("position: fixed; top: 82px;", css)

@@ -22,6 +22,7 @@
     perTrack: 6,
     rows: 8,
     result: null,
+    scanError: null,
     checkedPickIds: new Set(),
     auditionId: null,
     savedLoop: null,
@@ -76,7 +77,7 @@
     for (const id of [...state.selectedTrackIds]) {
       if (!valid.has(id)) state.selectedTrackIds.delete(id);
     }
-    if (!state.selectedTrackIds.size && valid.size) {
+    if (!state.tracksTouched && !state.selectedTrackIds.size && valid.size) {
       state.selectedTrackIds = new Set(defaultTrackIds());
     }
   }
@@ -395,9 +396,19 @@
     state.progress = pct;
     state.progressText = text || '';
     if (!progWrap) return;
+    const isErr = !!state.scanError;
     progWrap.hidden = !visible;
-    if (progFill) progFill.style.width = HX.clamp(pct, 0, 100) + '%';
-    if (progLbl) progLbl.textContent = text || '';
+    if (progWrap.classList) progWrap.classList.toggle('err', isErr);
+    if (progFill) {
+      progFill.style.width = HX.clamp(pct, 0, 100) + '%';
+      if (isErr) progFill.style.background = 'var(--bad, #e85a48)';
+      else if (progFill.style.removeProperty) progFill.style.removeProperty('background');
+    }
+    if (progLbl) {
+      progLbl.textContent = text || '';
+      if (isErr) progLbl.style.color = 'var(--bad, #e85a48)';
+      else if (progLbl.style.removeProperty) progLbl.style.removeProperty('color');
+    }
   }
 
   async function scan(opts) {
@@ -418,10 +429,15 @@
       return null;
     }
 
+    state.scanError = null;
     state.scanning = true;
-    if (scanBtn) scanBtn.disabled = true;
+    if (scanBtn) {
+      scanBtn.disabled = true;
+      scanBtn.textContent = 'Scanning…';
+    }
     setProgress(25, 'Scanning ' + chosen.length + ' track' + (chosen.length === 1 ? '' : 's') + '…', true);
 
+    const liveEngine = !!(HX.mcp && HX.mcp.connected);
     let data = null;
     try {
       const payload = {
@@ -438,13 +454,32 @@
         rows,
         tempo: (S.session && S.session.tempo) || 120,
         bpb: sessionBpb(),
-        demo: !(HX.mcp && HX.mcp.connected),
+        demo: !liveEngine,
       };
       if (HX.api && HX.api.inApp && HX.api.post && !o.forceMock) {
         setProgress(55, 'Detecting song parts & scoring loops…', true);
         try {
           data = await HX.api.post('/api/daw/arranger', payload);
+          if (!data || data.ok === false || data.error || !Array.isArray(data.tracks)) {
+            const errMsg = (data && (data.error || data.reason || data.message)) || 'Invalid response from Studio Arranger';
+            const err = new Error(errMsg);
+            if (data && data.status) err.status = data.status;
+            throw err;
+          }
         } catch (e) {
+          if (liveEngine) {
+            const errMsg = (e && e.message) ? String(e.message) : 'Studio Arranger request failed';
+            state.scanError = errMsg;
+            state.result = null;
+            state.checkedPickIds = new Set();
+            state.scanning = false;
+            setProgress(0, 'Scan failed: ' + errMsg, true);
+            HX.log && HX.log('err', 'arranger scan · ' + errMsg);
+            HX.toast && HX.toast('Arranger scan failed: ' + errMsg, 4200);
+            renderPanel();
+            HX.emit('arranger-scan-error', { error: errMsg });
+            return null;
+          }
           /* Demo / offline fallback when app server is unreachable */
           data = mockScan(Object.assign({}, o, { bars: useBars, perTrack, rows }));
         }
@@ -468,12 +503,16 @@
       } else {
         setProgress(100, 'Preview: ' + picks.length + ' placeholder window' + (picks.length === 1 ? '' : 's') + ' across ' + partCount + ' part' + (partCount === 1 ? '' : 's'), true);
       }
+      state.scanning = false;
       renderPanel();
       HX.emit('arranger-scan', data);
       return data;
     } finally {
       state.scanning = false;
-      if (scanBtn) scanBtn.disabled = false;
+      if (scanBtn) {
+        scanBtn.disabled = !state.selectedTrackIds.size;
+        scanBtn.textContent = 'Scan takes';
+      }
     }
   }
 
@@ -541,7 +580,7 @@
   async function runAndSend(opts) {
     const o = opts || {};
     const res = await scan(o);
-    if (!res) return { ok: false, sceneCount: 0, clipCount: 0 };
+    if (!res) return { ok: false, sceneCount: 0, clipCount: 0, reason: state.scanError || undefined };
     return sendToSession(Object.assign({ switchView: true, source: 'assistant' }, o));
   }
 
@@ -643,7 +682,9 @@
     if (!footSummary || !sendBtn) return;
     const picks = allPicks().filter((p) => state.checkedPickIds.has(p.id));
     if (!state.result) {
-      footSummary.textContent = state.rows + ' Session rows ready · click Scan';
+      footSummary.textContent = state.scanError
+        ? 'Scan failed · click Retry or Scan takes'
+        : (state.rows + ' Session rows ready · click Scan');
       sendBtn.disabled = true;
       return;
     }
@@ -743,15 +784,36 @@
       'data-info': 'Scan selected takes for the best bar-aligned loops grouped by song part',
       onclick: () => scan(),
     }, state.scanning ? 'Scanning…' : 'Scan takes');
-    progFill = h('i.arrg-prog-fill', { style: { width: state.progress + '%' } });
-    progLbl = h('span.arrg-prog-lbl', null, state.progressText);
-    progWrap = h('div.arrg-prog#arrgProgress', { role: 'status', 'aria-live': 'polite', hidden: !state.progressText },
+    scanBtn.disabled = !!(state.scanning || !state.selectedTrackIds.size);
+    progFill = h('i.arrg-prog-fill', {
+      style: state.scanError ? { width: state.progress + '%', background: 'var(--bad, #e85a48)' } : { width: state.progress + '%' },
+    });
+    progLbl = h('span.arrg-prog-lbl', {
+      style: state.scanError ? { color: 'var(--bad, #e85a48)' } : null,
+    }, state.progressText);
+    progWrap = h('div.arrg-prog#arrgProgress' + (state.scanError ? '.err' : ''), { role: 'status', 'aria-live': 'polite', hidden: !state.progressText },
       h('div.arrg-prog-bar', null, progFill), progLbl);
     bodyEl.append(h('div.arrg-sec.arrg-scan-sec', null, scanBtn, progWrap));
 
     /* 4. Results grouped by song part */
     const resSec = h('div.arrg-sec.arrg-results');
-    if (!state.result) {
+    if (state.scanError) {
+      resSec.append(h('div.arrg-banner.arrg-error#arrgError', {
+        role: 'alert',
+        style: {
+          background: 'color-mix(in srgb, var(--bad, #e85a48) 14%, var(--bg2))',
+          borderColor: 'color-mix(in srgb, var(--bad, #e85a48) 50%, var(--line))',
+        },
+      },
+        h('strong.arrg-banner-title', null, 'Studio take scan failed'),
+        h('span.arrg-err-msg', null, state.scanError),
+        h('small.arrg-err-hint', { style: { color: 'var(--tx2)' } }, 'Check the Studio engine connection and session audio, then try again.'),
+        h('button.btn.ghost.arrg-retry-btn#arrgRetryBtn', {
+          type: 'button',
+          style: { alignSelf: 'flex-start', marginTop: '4px' },
+          onclick: () => scan(),
+        }, 'Retry scan')));
+    } else if (!state.result) {
       resSec.append(h('div.arrg-empty', null, 'Click Scan takes to find the best loops grouped by song part (Verse, Chorus, Bridge…).'));
     } else {
       const real = isRealScan(state.result);
@@ -899,6 +961,7 @@
   HX.on('session', () => {
     stopAudition(false);
     state.result = null;
+    state.scanError = null;
     state.checkedPickIds = new Set();
     state.tracksTouched = false;
     syncTrackSelection(true);
