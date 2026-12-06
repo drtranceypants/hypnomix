@@ -20,8 +20,10 @@ permissions:
 
 jobs:
   mac:
-    # our own Apple-silicon runners: GitHub's hosted macOS queue can starve a job until it is cancelled
-    runs-on: [self-hosted, macOS, ARM64]
+    # GitHub's hosted macOS runner. This used to be our own Apple-silicon runner, because the hosted macOS queue
+    # can starve a job until it is cancelled; that runner was retired from the iMac on 2026-12-05. Hosted
+    # macos-latest is Apple silicon, so the x86_64 leg below cross-builds exactly as it did before.
+    runs-on: macos-latest
     env:
       HAS_CERT: ${{ secrets.MACOS_CERT_P12 != '' }}
       HAS_NOTARY: ${{ secrets.APPLE_APP_PASSWORD != '' }}

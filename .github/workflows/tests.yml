@@ -38,8 +38,10 @@ concurrency:
 
 jobs:
   unittest:
-    # Mac jobs go to our own Apple-silicon runners: GitHub's hosted macOS queue can starve a job until it is cancelled
-    runs-on: ${{ matrix.os == 'macos-latest' && fromJSON('["self-hosted", "macOS", "ARM64"]') || matrix.os }}
+    # Mac jobs run on GitHub's hosted macOS runners. They used to go to our own Apple-silicon runner, because the
+    # hosted macOS queue can starve a job until it is cancelled; that runner was retired from the iMac on
+    # 2026-12-05, so the queue wait is back. If Mac jobs start timing out in the queue, that is why.
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
