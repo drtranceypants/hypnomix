@@ -96,7 +96,7 @@ const HX = {
   liveEngine: { kick: () => {}, rec: async (on) => { calls.push(['transport_set_record_enable', { enabled: on }]); } },
   mcp: {
     connected: true,
-    tools: ['cue_list', 'cue_launch', 'scene_launch', 'cue_stop', 'cue_set_clip', 'cue_capture_to_arrangement', 'region_resize_samples', 'transport_play', 'transport_stop', 'transport_locate_sample'],
+    tools: ['cue_list', 'cue_launch', 'scene_launch', 'cue_stop', 'cue_set_clip', 'cue_capture_to_arrangement', 'region_resize_samples', 'region_resize_bbt', 'track_get_regions', 'session_undo', 'session_redo', 'transport_play', 'transport_stop', 'transport_locate_sample'],
     has: (n) => HX.mcp.tools.includes(n),
     call: async (name, args) => {
       calls.push([name, args || {}]);
@@ -460,30 +460,50 @@ class TestSessionTransport(unittest.TestCase):
             ["cue_stop_sent:true", "cue_stop_done", "stop_sent", "stop_done", "locate_0_sent", "locate_done", "play_sent"],
         )
 
-    def test_session_to_arrangement_recording_past_song_end_trims_and_loops(self):
+    def test_session_to_arrangement_recording_past_song_end_trims_loops_and_atomic_undo(self):
         script = (HARNESS % json.dumps(str(ROOT))) + r"""
 (async () => {
-  /* Track region captures and resizes */
+  /* Track engine undo stack so we verify 1 app undo step undoes ALL capture+resize engine steps
+     and leaves prior region edits undoable! */
   let nextReg = 1;
+  const engUndoStack = ['mute region'];
+  const engRedoStack = [];
   const refreshed = [];
   HX.refreshRegions = async (tids) => { refreshed.push(tids.slice().sort()); };
   ctx._onMcp = (name, args) => {
     if (name === 'cue_capture_to_arrangement') {
-      /* Slot 0 is 4 beats (2.0s = 96000 samples at 120 BPM / 48 kHz); Slot 1 is 8 beats (4.0s = 192000 samples) */
+      engUndoStack.push('capture cue to arrangement');
+      engRedoStack.length = 0;
       const lenSamples = args.slot === 0 ? 96000 : 192000;
       return {
-        trackId: args.track_id,
-        slot: args.slot,
-        regionId: 'reg-' + (nextReg++),
-        startSample: args.at_sample,
-        lengthSamples: lenSamples,
-        endSample: args.at_sample + lenSamples,
+        trackId: args.track_id, slot: args.slot, regionId: 'reg-' + (nextReg++),
+        startSample: args.at_sample, lengthSamples: lenSamples, endSample: args.at_sample + lenSamples,
       };
     }
+    if (name === 'region_resize_samples') {
+      engUndoStack.push('resize region');
+      engRedoStack.length = 0;
+      return { regionId: args.regionId, resized: true, startSample: args.startSample, endSample: args.endSample };
+    }
+    if (name === 'session_undo') {
+      const before = engUndoStack.length;
+      const popped = engUndoStack.pop();
+      if (popped) engRedoStack.push(popped);
+      return { undoDepthBefore: before, undoDepthAfter: engUndoStack.length, nextRedo: popped || '', nextUndo: engUndoStack[engUndoStack.length - 1] || '' };
+    }
+    if (name === 'session_redo') {
+      const before = engRedoStack.length;
+      const popped = engRedoStack.pop();
+      if (popped) engUndoStack.push(popped);
+      return { redoDepthBefore: before, redoDepthAfter: engRedoStack.length, nextUndo: popped || '', nextRedo: engRedoStack[engRedoStack.length - 1] || '' };
+    }
+    if (name === 'track_get_regions') return { regions: [] };
     return {};
   };
 
-  /* Initial cue_list state (lengthBeats = 64; locate past end at beat 72 = 36s = 1728000 samples) */
+  /* Prior edit on S.history */
+  HX.S.history.push({ label: 'Mute prior clip', ops: [{ trackId: 't2', param: 'regionMute', key: 'r0', before: false, after: true }], source: 'you', t: 1 });
+
   HX.cues.apply({
     sample: 1728000, sampleRate: 48000, rolling: false, scenes: 8,
     tracks: [
@@ -504,11 +524,11 @@ class TestSessionTransport(unittest.TestCase):
     ],
   });
 
-  HX.locate(72); /* past original song end 64 */
-  HX.toggleRec(); /* Arrangement Record ON */
+  HX.locate(72); /* past original song end 64: lengthBeats MUST remain 64 until regions land */
+  const lenAfterLocate = HX.S.session.lengthBeats;
+  HX.toggleRec();
   await HX.launchScene(0);
 
-  /* Poll sees Scene 1 running at beat 72.5 (1728000 + 12000) */
   nowMs = 1250;
   HX.cues.apply({
     sample: 1740000, sampleRate: 48000, rolling: true, scenes: 8,
@@ -522,10 +542,10 @@ class TestSessionTransport(unittest.TestCase):
         { slot: 1, name: 'Gtr 2', state: 'stopped', quantize: 'bar', lengthSeconds: 4.0, beats: 8, followAction: 'none' },
       ] },
     ],
-  });
+  }, HX.cues._seq());
 
-  /* Scene 1 loops for 8 beats (beats 72 -> 80 = 2 loops of 4-beat clip!), then Scene 2 launches at beat 80 (1920000 samples) */
-  nowMs = 5000; /* anchorBeat=72, anchorT=1000 -> beat 80 */
+  /* Scene 1 loops for 8 beats (72 -> 80), then Scene 2 launches at beat 80 */
+  nowMs = 5000;
   await HX.launchScene(1);
   nowMs = 5250;
   HX.cues.apply({
@@ -540,41 +560,225 @@ class TestSessionTransport(unittest.TestCase):
         { slot: 1, name: 'Gtr 2', state: 'running', quantize: 'bar', lengthSeconds: 4.0, beats: 8, positionFraction: 0.0625, followAction: 'none' },
       ] },
     ],
-  });
+  }, HX.cues._seq());
 
-  /* Stop after 4 beats of Scene 2 (beat 84 = 2016000 samples): Scene 2 is 8 beats so it must be trimmed to 4 beats! */
-  nowMs = 7000; /* anchorBeat=72 + (7000-1000)/1000 * 2 = 84 */
+  /* Stop at beat 84 (2016000) */
+  nowMs = 7000;
   const res = await HX.stop();
+  const histAfterRec = HX.S.history.map((h) => h.label);
+  const lenAfterRec = HX.S.session.lengthBeats;
+  const engStackAfterRec = engUndoStack.slice();
+
+  /* ONE Cmd+Z (HX.undo()) undoes ALL 8 engine steps (6 captures + 2 resizes) and restores prior lengthBeats & engine stack! */
+  await HX.undo();
+  const afterUndo = {
+    histLabels: HX.S.history.map((h) => h.label),
+    futureLabels: HX.S.future.map((h) => h.label),
+    engUndoTop: engUndoStack[engUndoStack.length - 1],
+    engUndoLen: engUndoStack.length,
+    lenBeats: HX.S.session.lengthBeats,
+  };
+
+  /* Redo brings all 8 engine steps back */
+  await HX.redo();
+  const afterRedo = {
+    histLabels: HX.S.history.map((h) => h.label),
+    engUndoLen: engUndoStack.length,
+    lenBeats: HX.S.session.lengthBeats,
+  };
 
   const captures = calls.filter((c) => c[0] === 'cue_capture_to_arrangement').map((c) => c[1]);
   const resizes = calls.filter((c) => c[0] === 'region_resize_samples').map((c) => c[1]);
   console.log(JSON.stringify({
-    res,
-    captures,
-    resizes,
-    refreshed,
-    lengthBeats: HX.S.session.lengthBeats,
+    lenAfterLocate, res, captures, resizes, refreshed,
+    histAfterRec, lenAfterRec, engStackAfterRecLen: engStackAfterRec.length,
+    afterUndo, afterRedo,
   }));
 })();
 """
         r = _run_node(script)
-        # t1 & t2 each played 2 loops of slot 0 (1728000, 1824000) + 1 trimmed copy of slot 1 (1920000 -> trimmed to 2016000) = 6 captures
+        self.assertEqual(r["lenAfterLocate"], 64)
         self.assertEqual(r["res"]["written"], 6)
         self.assertEqual(sorted(r["res"]["trackIds"]), ["t1", "t2"])
-        self.assertEqual(r["refreshed"], [["t1", "t2"]])
-        self.assertGreaterEqual(r["lengthBeats"], 88)
+        self.assertEqual(r["refreshed"][0], ["t1", "t2"])
+        self.assertGreaterEqual(r["lenAfterRec"], 100)
         by_track = {"t1": [], "t2": []}
         for c in r["captures"]:
             by_track[c["track_id"]].append((c["slot"], c["at_sample"]))
         self.assertEqual(by_track["t1"], [(0, 1728000), (0, 1824000), (1, 1920000)])
         self.assertEqual(by_track["t2"], [(0, 1728000), (0, 1824000), (1, 1920000)])
-        # Both slot-1 captures were trimmed to endSample 2016000 (4 beats played out of 8-beat clip)
         self.assertEqual(len(r["resizes"]), 2)
         for rz in r["resizes"]:
             self.assertEqual(rz["startSample"], 1920000)
             self.assertEqual(rz["endSample"], 2016000)
+        # ONE history entry added on top of prior edit
+        self.assertEqual(len(r["histAfterRec"]), 2)
+        self.assertIn("Record Session to Arrangement (6 clips)", r["histAfterRec"][1])
+        # Engine had 1 prior + 6 capture + 2 resize = 9 steps; ONE HX.undo() returns to exact prior 'mute region'!
+        self.assertEqual(r["engStackAfterRecLen"], 9)
+        self.assertEqual(r["afterUndo"]["histLabels"], ["Mute prior clip"])
+        self.assertEqual(r["afterUndo"]["engUndoLen"], 1)
+        self.assertEqual(r["afterUndo"]["engUndoTop"], "mute region")
+        self.assertEqual(r["afterUndo"]["lenBeats"], 64)
+        self.assertEqual(r["afterRedo"]["engUndoLen"], 9)
+        self.assertEqual(r["afterRedo"]["lenBeats"], r["lenAfterRec"])
 
-    def test_session_to_arrangement_recording_respects_punch_in_out_and_rec_off(self):
+    def test_stale_cue_list_poll_after_stop_never_duplicates_recorded_region(self):
+        script = (HARNESS % json.dumps(str(ROOT))) + r"""
+(async () => {
+  let nextReg = 1;
+  HX.refreshRegions = async () => {};
+  ctx._onMcp = (name, args) => {
+    if (name === 'cue_capture_to_arrangement') {
+      return { trackId: args.track_id, slot: args.slot, regionId: 'r' + (nextReg++), startSample: args.at_sample, lengthSamples: 192000 };
+    }
+    return { resized: true };
+  };
+  HX.cues.apply({
+    sample: 96000, sampleRate: 48000, rolling: false, scenes: 8,
+    tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: -1, slots: [
+      { slot: 0, name: 'Gtr 1', state: 'stopped', quantize: 'bar', lengthSeconds: 4.0, beats: 8, followAction: 'again' },
+    ] }],
+  });
+  HX.locate(4);
+  HX.toggleRec();
+  await HX.launch('t2', 0);
+  const seqBeforeStop = HX.cues._seq();
+  nowMs = 1500;
+  HX.cues.apply({
+    sample: 120000, sampleRate: 48000, rolling: true, scenes: 8,
+    tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: 0, slots: [
+      { slot: 0, name: 'Gtr 1', state: 'running', quantize: 'bar', lengthSeconds: 4.0, beats: 8, positionFraction: 0.125, followAction: 'again' },
+    ] }],
+  }, seqBeforeStop);
+
+  /* Stop at beat 6 (T.rec remains TRUE, matching real UX) */
+  nowMs = 2000;
+  await HX.stop();
+
+  /* Stale in-flight poll (from before stop) returns rolling: true, slot 0 still running! */
+  HX.cues.apply({
+    sample: 140000, sampleRate: 48000, rolling: true, scenes: 8,
+    tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: 0, slots: [
+      { slot: 0, name: 'Gtr 1', state: 'running', quantize: 'bar', lengthSeconds: 4.0, beats: 8, positionFraction: 0.229, followAction: 'again' },
+    ] }],
+  }, seqBeforeStop);
+  /* Even a post-stop poll returning engine still declicking (r.rolling: true) while HX.T.playing is false MUST NOT reopen */
+  HX.cues.apply({
+    sample: 144000, sampleRate: 48000, rolling: true, scenes: 8,
+    tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: 0, slots: [
+      { slot: 0, name: 'Gtr 1', state: 'running', quantize: 'bar', lengthSeconds: 4.0, beats: 8, positionFraction: 0.25, followAction: 'again' },
+    ] }],
+  }, HX.cues._seq());
+  /* Final stopped poll arrives */
+  HX.cues.apply({
+    sample: 146000, sampleRate: 48000, rolling: false, scenes: 8,
+    tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: -1, slots: [
+      { slot: 0, name: 'Gtr 1', state: 'stopped', quantize: 'bar', lengthSeconds: 4.0, beats: 8, followAction: 'again' },
+    ] }],
+  }, HX.cues._seq());
+  if (HX.cues.arrRec.flushing) await HX.cues.arrRec.flushing;
+
+  const captures = calls.filter((c) => c[0] === 'cue_capture_to_arrangement').map((c) => c[1]);
+  console.log(JSON.stringify({ captures, openKeys: Object.keys(HX.cues.arrRec.active) }));
+})();
+"""
+        r = _run_node(script)
+        # Exactly ONE capture — stale polls never reopened or duplicated it
+        self.assertEqual(len(r["captures"]), 1)
+        self.assertEqual(r["captures"][0], {"track_id": "t2", "slot": 0, "at_sample": 96000})
+        self.assertEqual(r["openKeys"], [])
+
+    def test_retrigger_splits_without_overlap_and_cancelled_or_pending_queued_launch_writes_zero(self):
+        script = (HARNESS % json.dumps(str(ROOT))) + r"""
+(async () => {
+  let nextReg = 1;
+  HX.refreshRegions = async () => {};
+  ctx._onMcp = (name, args) => {
+    if (name === 'cue_capture_to_arrangement') {
+      return { trackId: args.track_id, slot: args.slot, regionId: 'r' + (nextReg++), startSample: args.at_sample, lengthSamples: 192000 };
+    }
+    return { resized: true };
+  };
+  HX.cues.apply({
+    sample: 0, sampleRate: 48000, rolling: false, scenes: 8,
+    tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: -1, slots: [
+      { slot: 0, name: 'Gtr 1', state: 'stopped', quantize: 'bar', lengthSeconds: 4.0, beats: 8, followAction: 'again' },
+    ] }],
+  });
+
+  /* (a) Cancelled quantized launch: start rolling, enable Rec, launch mid-bar (queued for bar 2 = beat 4),
+     immediately cancel via stopTrackClip, roll past bar 2 to beat 8, turn Rec OFF -> MUST write 0 regions */
+  HX.T.playing = true; HX.T.anchorBeat = 1; HX.T.anchorT = 1000;
+  HX.toggleRec();
+  nowMs = 1500; /* beat 2 */
+  await HX.launch('t2', 0); /* queued for bar 2 = beat 4 */
+  await HX.stopTrackClip('t2'); /* cancelled! */
+  nowMs = 4500; /* beat 8 */
+  HX.toggleRec();
+  if (HX.cues.arrRec.flushing) await HX.cues.arrRec.flushing;
+  const cancelledCaptures = calls.filter((c) => c[0] === 'cue_capture_to_arrangement').length;
+
+  /* (b) Pending Global Quantize 4 Bars launch turned OFF before bar 5 -> MUST write 0 phantom regions */
+  HX.S.ui.globalQuant = '4 Bars';
+  HX.cues.tracks.t2.slots[0].quantize = 'global';
+  HX.T.anchorBeat = 1; HX.T.anchorT = 5000;
+  nowMs = 5500; /* beat 2 */
+  HX.toggleRec();
+  await HX.launch('t2', 0); /* queued for beat 16 (bar 5) */
+  const queuedExpected = HX.cues.arrRec.queued.t2 && HX.cues.arrRec.queued.t2.expectedStartSample;
+  nowMs = 8000; /* beat 7 (< beat 16) */
+  HX.toggleRec();
+  if (HX.cues.arrRec.flushing) await HX.cues.arrRec.flushing;
+  const pending4BarCaptures = calls.filter((c) => c[0] === 'cue_capture_to_arrangement').length;
+
+  /* (c) Re-trigger: launch t2:0 from stopped at beat 0, roll to beat 2, re-trigger t2:0 (queued for beat 4),
+     confirm re-trigger at beat 4.5, stop at beat 6 -> 2 non-overlapping regions: [0..4] and [4..6]! */
+  calls.length = 0;
+  HX.S.ui.globalQuant = '1 Bar';
+  HX.cues.tracks.t2.slots[0].quantize = 'bar';
+  HX.T.playing = false; HX.T.stopBeat = 0; HX.cues.rolling = false;
+  nowMs = 10000;
+  HX.toggleRec();
+  await HX.launch('t2', 0); /* active from sample 0 */
+  nowMs = 11000; /* beat 2 = 48000 */
+  HX.cues.apply({
+    sample: 48000, sampleRate: 48000, rolling: true, scenes: 8,
+    tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: 0, slots: [
+      { slot: 0, name: 'Gtr 1', state: 'running', quantize: 'bar', lengthSeconds: 4.0, beats: 8, positionFraction: 0.25, followAction: 'again' },
+    ] }],
+  }, HX.cues._seq());
+  await HX.launch('t2', 0); /* re-trigger queued for beat 4 = 96000 */
+  nowMs = 12250; /* beat 4.5 = 108000, wrapped fraction 0.0625 */
+  HX.cues.apply({
+    sample: 108000, sampleRate: 48000, rolling: true, scenes: 8,
+    tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: 0, slots: [
+      { slot: 0, name: 'Gtr 1', state: 'running', quantize: 'bar', lengthSeconds: 4.0, beats: 8, positionFraction: 0.0625, followAction: 'again' },
+    ] }],
+  }, HX.cues._seq());
+  nowMs = 13000; /* beat 6 = 144000 */
+  await HX.stop();
+
+  const retriggerCaptures = calls.filter((c) => c[0] === 'cue_capture_to_arrangement').map((c) => c[1]);
+  const retriggerResizes = calls.filter((c) => c[0] === 'region_resize_samples').map((c) => c[1]);
+  console.log(JSON.stringify({ cancelledCaptures, queuedExpected, pending4BarCaptures, retriggerCaptures, retriggerResizes }));
+})();
+"""
+        r = _run_node(script)
+        self.assertEqual(r["cancelledCaptures"], 0)
+        self.assertEqual(r["queuedExpected"], 384000)  # beat 16 at 120 BPM / 48 kHz = 8s = 384000
+        self.assertEqual(r["pending4BarCaptures"], 0)
+        # Re-trigger: [0..96000] and [96000..144000], zero overlap!
+        self.assertEqual(r["retriggerCaptures"], [
+            {"track_id": "t2", "slot": 0, "at_sample": 0},
+            {"track_id": "t2", "slot": 0, "at_sample": 96000},
+        ])
+        self.assertEqual(r["retriggerResizes"], [
+            {"regionId": "r1", "startSample": 0, "endSample": 96000},
+            {"regionId": "r2", "startSample": 96000, "endSample": 144000},
+        ])
+
+    def test_punch_in_trims_head_preserving_phase_instead_of_shifting_clip(self):
         script = (HARNESS % json.dumps(str(ROOT))) + r"""
 (async () => {
   let nextReg = 1;
@@ -583,7 +787,7 @@ class TestSessionTransport(unittest.TestCase):
     if (name === 'cue_capture_to_arrangement') {
       return { trackId: args.track_id, slot: args.slot, regionId: 'r' + (nextReg++), startSample: args.at_sample, lengthSamples: 384000 };
     }
-    return {};
+    return { resized: true };
   };
   HX.S.session.loop = { on: false, start: 8, end: 16 }; /* Punch window: beat 8 (192000) .. beat 16 (384000) */
   HX.T.punchIn = true; HX.T.punchOut = true;
@@ -593,7 +797,7 @@ class TestSessionTransport(unittest.TestCase):
       { slot: 0, name: 'Gtr 1', state: 'stopped', quantize: 'bar', lengthSeconds: 8.0, beats: 16, followAction: 'none' },
     ] }],
   });
-  HX.locate(4); /* beat 4 = 96000 samples */
+  HX.locate(4); /* clip launched at beat 4 = 96000 samples (4 beats BEFORE Punch In!) */
   HX.toggleRec();
   await HX.launch('t2', 0);
   nowMs = 1500;
@@ -602,9 +806,9 @@ class TestSessionTransport(unittest.TestCase):
     tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: 0, slots: [
       { slot: 0, name: 'Gtr 1', state: 'running', quantize: 'bar', lengthSeconds: 8.0, beats: 16, positionFraction: 0.0625, followAction: 'none' },
     ] }],
-  });
-  /* Turn Arrangement Record OFF at beat 20 (480000) while still rolling: flushes immediately clamped to [8..16] */
-  nowMs = 9000; /* beat 4 + 8s*2 = 20 */
+  }, HX.cues._seq());
+  /* Turn Arrangement Record OFF at beat 20 while still rolling */
+  nowMs = 9000;
   HX.toggleRec();
   await HX.cues.arrRec.flushing;
   const captures = calls.filter((c) => c[0] === 'cue_capture_to_arrangement').map((c) => c[1]);
@@ -615,50 +819,244 @@ class TestSessionTransport(unittest.TestCase):
         r = _run_node(script)
         self.assertTrue(r["playing"])
         self.assertFalse(r["rec"])
-        self.assertEqual(r["captures"], [{"track_id": "t2", "slot": 0, "at_sample": 192000}])
+        # Clip MUST be placed at launch sample 96000 (beat 4), then head-trimmed to 192000 (beat 8) & tail-trimmed to 384000 (beat 16)
+        # so Ardour's region->trim_to sets sourceStartSamples = 96000 (4 beats), preserving exact phase!
+        self.assertEqual(r["captures"], [{"track_id": "t2", "slot": 0, "at_sample": 96000}])
         self.assertEqual(r["resizes"], [{"regionId": "r1", "startSample": 192000, "endSample": 384000}])
 
-    def test_session_to_arrangement_midi_capture_never_loops_backwards_on_stale_start_sample(self):
+    def test_tempo_map_bar_snapping_across_tempo_and_meter_changes(self):
         script = (HARNESS % json.dumps(str(ROOT))) + r"""
+loadJs('js/timemap.js');
+loadJs('js/tempogrid.js');
 (async () => {
   let nextReg = 1;
   HX.refreshRegions = async () => {};
   ctx._onMcp = (name, args) => {
     if (name === 'cue_capture_to_arrangement') {
-      /* Simulate Ardour MIDI region reporting an earlier startSample than at_sample */
-      return { trackId: args.track_id, slot: args.slot, regionId: 'm' + (nextReg++), startSample: 1738302, lengthSamples: 866603 };
+      return { trackId: args.track_id, slot: args.slot, regionId: 'r' + (nextReg++), startSample: args.at_sample, lengthSamples: 192000 };
     }
-    return {};
+    return { resized: true };
   };
+  /* Tempo map: 100 BPM bars 1..4 (16 beats = 9.6s = 460800 samples), then 150 BPM from bar 5 (each 4/4 bar = 1.6s = 76800 samples) */
+  HX.S.session.tempo = 100;
+  HX.grid.set({
+    tempos: [
+      { beat: 0, bpm: 100, bpmEnd: 100, ramped: false },
+      { beat: 16, bpm: 150, bpmEnd: 150, ramped: false },
+    ],
+    meters: [{ bar: 1, divisionsPerBar: 4, noteValue: 4 }],
+  });
+  const tm = HX.grid.get();
+  const bar5Sample = Math.round(tm.beatToSec(16) * 48000); /* 460800 */
+  const bar6Sample = Math.round(tm.beatToSec(20) * 48000); /* 537600 (NOT constant-100-BPM 576000!) */
+  const bar7Sample = Math.round(tm.beatToSec(24) * 48000); /* 614400 */
+
   HX.cues.apply({
-    sample: 23311698, sampleRate: 48000, rolling: false, scenes: 8,
-    tracks: [{ trackId: 't1', name: 'Drums', dataType: 'midi', playingSlot: -1, slots: [
-      { slot: 0, name: 'Drums 1', state: 'stopped', quantize: 'bar', beats: 32, followAction: 'again' },
+    sample: bar5Sample, sampleRate: 48000, rolling: true, scenes: 8,
+    tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: -1, slots: [
+      { slot: 0, name: 'Gtr 1', state: 'stopped', quantize: 'bar', lengthSeconds: 1.6, beats: 4, followAction: 'again' },
     ] }],
   });
-  HX.locate(72);
+
+  /* Rolling at bar 5 + 0.2s (470400 samples -> viewBeat at 100 BPM = 16.3333) */
+  HX.T.playing = true;
+  HX.T.anchorBeat = HX.secToBeats((bar5Sample + 9600) / 48000);
+  HX.T.anchorT = 1000;
+  nowMs = 1000;
   HX.toggleRec();
-  await HX.launch('t1', 0);
-  nowMs = 1250;
+  await HX.launch('t2', 0); /* quantized 'bar' -> MUST schedule for bar 6 (537600), NOT 100-BPM bar 6 (576000)! */
+
+  /* Poll confirms clip running just after bar 6 (542000) */
+  nowMs = 2492;
   HX.cues.apply({
-    sample: 1740000, sampleRate: 48000, rolling: true, scenes: 8,
-    tracks: [{ trackId: 't1', name: 'Drums', dataType: 'midi', playingSlot: 0, slots: [
-      { slot: 0, name: 'Drums 1', state: 'running', quantize: 'bar', beats: 32, positionFraction: 0.01, followAction: 'again' },
+    sample: bar6Sample + 4400, sampleRate: 48000, rolling: true, scenes: 8,
+    tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: 0, slots: [
+      { slot: 0, name: 'Gtr 1', state: 'running', quantize: 'bar', lengthSeconds: 1.6, beats: 4, positionFraction: 4400 / 76800, followAction: 'again' },
     ] }],
-  });
-  nowMs = 3000; /* 4 beats played (< 32 beats) */
-  const res = await HX.stop();
+  }, HX.cues._seq());
+
+  /* Quantized stop requested mid-bar-6 -> MUST snap end to exact bar 7 (614400) even when poll arrives 220ms late! */
+  nowMs = 3000;
+  HX.stopTrackClip('t2');
+  HX.cues.apply({
+    sample: bar7Sample + 10560, sampleRate: 48000, rolling: true, scenes: 8,
+    tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: -1, slots: [
+      { slot: 0, name: 'Gtr 1', state: 'stopped', quantize: 'bar', lengthSeconds: 1.6, beats: 4, followAction: 'again' },
+    ] }],
+  }, HX.cues._seq());
+  HX.toggleRec();
+  await HX.cues.arrRec.flushing;
+
   const captures = calls.filter((c) => c[0] === 'cue_capture_to_arrangement').map((c) => c[1]);
   const resizes = calls.filter((c) => c[0] === 'region_resize_samples').map((c) => c[1]);
-  console.log(JSON.stringify({ written: res.written, captures, resizes }));
+  console.log(JSON.stringify({ bar5Sample, bar6Sample, bar7Sample, captures, resizes }));
 })();
 """
         r = _run_node(script)
-        self.assertEqual(r["written"], 1)
-        self.assertEqual(len(r["captures"]), 1)
-        self.assertEqual(r["captures"][0]["at_sample"], 1728000)
-        self.assertEqual(len(r["resizes"]), 1)
-        self.assertEqual(r["resizes"][0]["startSample"], 1728000)
+        self.assertEqual(r["bar6Sample"], 537600)
+        self.assertEqual(r["bar7Sample"], 614400)
+        self.assertEqual(r["captures"], [{"track_id": "t2", "slot": 0, "at_sample": 537600}])
+        self.assertEqual(r["resizes"], [{"regionId": "r1", "startSample": 537600, "endSample": 614400}])
+
+    def test_midi_resize_recovery_bbt_fallback_toast_and_loop_advancement_without_backwards_loop(self):
+        script = (HARNESS % json.dumps(str(ROOT))) + r"""
+loadJs('js/timemap.js');
+loadJs('js/tempogrid.js');
+(async () => {
+  /* Put source MIDI clip on t1 so C.fraction / slotLenSecAt resolves length even when cue_list omits lengthSeconds & beats */
+  HX.S.session.tracks[0].clips.push({ id: 'src-m1', name: 'Drums 1', kind: 'midi', start: 0, len: 4, lenS: 96000 });
+  HX.refreshRegions = async () => {};
+
+  let mode = 'recover';
+  let capCount = 0;
+  ctx._onMcp = (name, args) => {
+    if (name === 'cue_capture_to_arrangement') {
+      capCount++;
+      /* Ardour 0.5.0 MIDI bug: returns orphaned regionId and stale earlier startSample=0 (< at_sample!) */
+      return { trackId: args.track_id, slot: args.slot, regionId: 'orphan-' + capCount, startSample: 0, lengthSamples: 96000 };
+    }
+    if (name === 'track_get_regions') {
+      return { regions: [{ regionId: 'real-midi-' + capCount, name: 'Drums 1', startSample: 192000 + (capCount - 1) * 96000, lengthSamples: 96000 }] };
+    }
+    if (name === 'region_resize_samples') {
+      if (args.regionId.startsWith('orphan-')) throw new Error('Region has no playlist');
+      if (mode === 'bbt' || mode === 'fail') throw new Error('Samples resize unsupported');
+      return { regionId: args.regionId, resized: true };
+    }
+    if (name === 'region_resize_bbt') {
+      if (mode === 'fail') throw new Error('BBT resize failed');
+      return { regionId: args.regionId, resized: true };
+    }
+    return {};
+  };
+
+  /* Verify C.fraction animates MIDI slot with no lengthSeconds/beats by resolving regionId */
+  HX.cues.apply({
+    sample: 192000, sampleRate: 48000, rolling: true, scenes: 8,
+    tracks: [{ trackId: 't1', name: 'Drums', dataType: 'midi', playingSlot: 0, slots: [
+      { slot: 0, name: 'Drums 1', regionId: 'src-m1', state: 'running', quantize: 'bar', positionFraction: 0.25, followAction: 'again' },
+    ] }],
+  });
+  const midiFrac = HX.cues.fraction(HX.cues.slot('t1', 0));
+
+  /* Case A: 6 beats played of a 4-beat looping MIDI clip -> MUST advance forward (2 copies: 192000, 288000),
+     never loop backwards on startSample:0, and recover real-midi-2 to trim copy 2 to 336000! */
+  HX.cues.apply({
+    sample: 192000, sampleRate: 48000, rolling: false, scenes: 8,
+    tracks: [{ trackId: 't1', name: 'Drums', dataType: 'midi', playingSlot: -1, slots: [
+      { slot: 0, name: 'Drums 1', regionId: 'src-m1', state: 'stopped', quantize: 'bar', followAction: 'again' },
+    ] }],
+  });
+  HX.locate(8); /* 192000 */
+  HX.toggleRec();
+  await HX.launch('t1', 0);
+  nowMs = 4000; /* +3s = 6 beats -> beat 14 = 336000 */
+  const resA = await HX.stop();
+  const capA = calls.filter((c) => c[0] === 'cue_capture_to_arrangement').map((c) => c[1]);
+  const rzA = calls.filter((c) => c[0] === 'region_resize_samples').map((c) => c[1]);
+
+  /* Case B: region_resize_samples fails on recovered ID too -> falls back to region_resize_bbt! */
+  calls.length = 0; toasts.length = 0; mode = 'bbt';
+  HX.locate(8);
+  await HX.launch('t1', 0);
+  nowMs = 5000; /* +1s = 2 beats -> beat 10 = 240000 */
+  const resB = await HX.stop();
+  const bbtCalls = calls.filter((c) => c[0] === 'region_resize_bbt').map((c) => c[1]);
+
+  /* Case C: BOTH resize tools fail -> NEVER swallowed, shows one-sentence error toast! */
+  calls.length = 0; toasts.length = 0; mode = 'fail';
+  HX.locate(8);
+  await HX.launch('t1', 0);
+  nowMs = 6000; /* +1s = 2 beats */
+  const resC = await HX.stop();
+  const errToasts = toasts.slice();
+
+  console.log(JSON.stringify({ midiFrac, resA, capA, rzA, resB, bbtCalls, resC, errToasts }));
+})();
+"""
+        r = _run_node(script)
+        self.assertIsNotNone(r["midiFrac"])
+        self.assertAlmostEqual(r["midiFrac"], 0.25, places=2)
+        # Case A: 2 forward copies (192000, 288000), never looped backwards on stale startSample:0
+        self.assertEqual(r["resA"]["written"], 2)
+        self.assertEqual(r["capA"], [
+            {"track_id": "t1", "slot": 0, "at_sample": 192000},
+            {"track_id": "t1", "slot": 0, "at_sample": 288000},
+        ])
+        # First attempt on orphan-2 threw "Region has no playlist", second succeeded on real-midi-2!
+        self.assertEqual(r["rzA"][0]["regionId"], "orphan-2")
+        self.assertEqual(r["rzA"][1], {"regionId": "real-midi-2", "startSample": 288000, "endSample": 336000})
+        # Case B: fell back to region_resize_bbt
+        self.assertEqual(len(r["bbtCalls"]), 1)
+        self.assertEqual(r["bbtCalls"][0]["startBar"], 3)
+        self.assertEqual(r["bbtCalls"][0]["endBar"], 3)
+        self.assertEqual(r["bbtCalls"][0]["endBeat"], 3)
+        # Case C: never swallowed, toasted clear error
+        self.assertEqual(len(r["resC"]["resizeErrors"]), 1)
+        self.assertTrue(any("Could not trim recorded clip on Drums" in t for t in r["errToasts"]))
+
+    def test_demo_mode_capture_mid_playback_punch_in_back_to_arr_and_undo(self):
+        script = (HARNESS % json.dumps(str(ROOT))) + r"""
+(async () => {
+  HX.mcp.connected = false;
+  HX.S.session.tracks[0].clips.push({ id: 'c1', name: 'Drums 1', kind: 'midi', start: 0, len: 8, notes: [] });
+  HX.S.session.tracks[1].clips.push({ id: 'c2', name: 'Gtr 1', kind: 'audio', start: 0, len: 8, peaks: [] });
+  HX.locate(0);
+  /* Launch Scene 0 BEFORE enabling Rec, then punch Rec ON mid-playback at beat 2, then click Back to Arrangement at beat 6 */
+  await HX.launchScene(0);
+  nowMs = 2000; /* beat 2 */
+  HX.toggleRec();
+  nowMs = 4000; /* beat 6 */
+  await HX.backToArrangement();
+  const afterRec = {
+    t1Clips: HX.S.session.tracks[0].clips.length,
+    t2Clips: HX.S.session.tracks[1].clips.length,
+    newClip: HX.S.session.tracks[1].clips[1],
+    histLen: HX.S.history.length,
+    playing: HX.T.playing,
+  };
+  await HX.undo();
+  const afterUndo = { t1Clips: HX.S.session.tracks[0].clips.length, t2Clips: HX.S.session.tracks[1].clips.length };
+  await HX.redo();
+  const afterRedo = { t1Clips: HX.S.session.tracks[0].clips.length, t2Clips: HX.S.session.tracks[1].clips.length };
+  console.log(JSON.stringify({ afterRec, afterUndo, afterRedo }));
+})();
+"""
+        r = _run_node(script)
+        self.assertTrue(r["afterRec"]["playing"])
+        self.assertEqual(r["afterRec"]["t1Clips"], 2)
+        self.assertEqual(r["afterRec"]["t2Clips"], 2)
+        self.assertAlmostEqual(r["afterRec"]["newClip"]["start"], 2.0, places=2)
+        self.assertAlmostEqual(r["afterRec"]["newClip"]["len"], 4.0, places=2)
+        self.assertAlmostEqual(r["afterRec"]["newClip"]["offset"], 2.0, places=2)
+        self.assertEqual(r["afterRec"]["histLen"], 1)
+        self.assertEqual(r["afterUndo"], {"t1Clips": 1, "t2Clips": 1})
+        self.assertEqual(r["afterRedo"], {"t1Clips": 2, "t2Clips": 2})
+
+    def test_engine_side_arrangement_record_tool_preferred_when_available(self):
+        script = (HARNESS % json.dumps(str(ROOT))) + r"""
+(async () => {
+  HX.mcp.tools.push('session_set_arrangement_record');
+  HX.cues.apply({
+    sample: 0, sampleRate: 48000, rolling: false, scenes: 8,
+    tracks: [{ trackId: 't2', name: 'Guitar', dataType: 'audio', playingSlot: -1, slots: [
+      { slot: 0, name: 'Gtr 1', state: 'stopped', quantize: 'bar', lengthSeconds: 4.0, beats: 8, followAction: 'again' },
+    ] }],
+  });
+  HX.toggleRec();
+  await HX.launch('t2', 0);
+  nowMs = 3000;
+  await HX.stop();
+  HX.toggleRec();
+  const engRecCalls = calls.filter((c) => c[0] === 'session_set_arrangement_record').map((c) => c[1]);
+  const appCaptureCalls = calls.filter((c) => c[0] === 'cue_capture_to_arrangement');
+  console.log(JSON.stringify({ hasEngine: HX.cues.hasEngineArrRec(), engRecCalls, appCaptureCount: appCaptureCalls.length }));
+})();
+"""
+        r = _run_node(script)
+        self.assertTrue(r["hasEngine"])
+        self.assertEqual(r["engRecCalls"], [{"enabled": True}, {"enabled": False}])
+        self.assertEqual(r["appCaptureCount"], 0)
 
 
 if __name__ == "__main__":
