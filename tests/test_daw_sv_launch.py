@@ -634,5 +634,157 @@ class TestAbletonFollowActionsAndScenes(unittest.TestCase):
         self.assertIn("striped launch triangle", wiki)
 
 
+class TestKeyAndMidiMapSessionTargets(unittest.TestCase):
+    def test_resolve_and_dispatch_clip_slots_scenes_and_scene_nav_in_key_and_midi_map(self):
+        out = _run_node(
+            f"""
+            const events = [];
+            const launchedScenes = [];
+            const stoppedTracks = [];
+            let selectedScene = 1;
+            const makeEl = (tag, cls, attrs, text) => {{
+              const set = new Set((cls || '').split(/\\s+/).filter(Boolean));
+              const attrMap = Object.assign({{}}, attrs || {{}});
+              const dataset = {{}};
+              for (const k of Object.keys(attrMap)) {{
+                if (k.startsWith('data-')) dataset[k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = attrMap[k];
+              }}
+              const el = {{
+                tagName: tag.toUpperCase(),
+                className: cls || '',
+                classList: {{
+                  contains: (c) => set.has(c),
+                  add: (c) => set.add(c),
+                  remove: (c) => set.delete(c),
+                  toggle: (c, on) => (on ? set.add(c) : set.delete(c)),
+                }},
+                dataset,
+                textContent: text || '',
+                getAttribute: (k) => (k in attrMap ? attrMap[k] : null),
+                setAttribute: (k, v) => {{ attrMap[k] = String(v); }},
+                querySelector: (sel) => sel === 'span' || sel === '.scene-name' ? {{ textContent: text || '' }} : null,
+                closest(sel) {{
+                  const parts = sel.split(',').map((s) => s.trim());
+                  for (const p of parts) {{
+                    if (p === '.slot.clip' && set.has('slot') && set.has('clip')) return el;
+                    if (p === '.slot.empty' && set.has('slot') && set.has('empty')) return el;
+                    if (p === '.scene' && set.has('scene')) return el;
+                    if (p === '.stoprow' && set.has('stoprow')) return el;
+                    if (p === '[data-midi-target]' && 'data-midi-target' in attrMap) return el;
+                    if (p === '#btnSceneUp' && attrMap.id === 'btnSceneUp') return el;
+                    if (p === '#btnSceneDown' && attrMap.id === 'btnSceneDown') return el;
+                  }}
+                  return null;
+                }},
+              }};
+              return el;
+            }};
+
+            global.window = {{
+              HX: {{
+                S: {{
+                  session: {{ tracks: [{{ id: '312', name: 'Guitar 1' }}] }},
+                  ui: {{}},
+                }},
+                launch: Object.assign(
+                  (tid, n) => events.push(['launch', tid, n]),
+                  {{
+                    triggerSlotDown: (tid, n, opts) => events.push(['down', tid, n, opts && opts.source]),
+                    triggerSlotUp: (tid, n, opts) => events.push(['up', tid, n, opts && opts.source]),
+                    moveSelectedScene: (d) => {{ selectedScene = Math.max(0, selectedScene + d); events.push(['sceneNav', d, selectedScene]); return selectedScene; }},
+                    launchSelectedScene: () => events.push(['launchSel', selectedScene]),
+                    onSceneLaunched: (idx) => events.push(['onScene', idx]),
+                  }}
+                ),
+                launchScene: (idx) => launchedScenes.push(idx),
+                stopTrackClip: (tid) => stoppedTracks.push(tid),
+              }},
+            }};
+            require({json.dumps(str(MIDI_MAP_JS))});
+            const M = window.HX.midiMap;
+            const K = window.HX.keyMap;
+
+            const slotEl = makeEl('div', 'slot clip cell-k', {{ 'data-key': '312:2', 'data-tid': '312' }}, 'Guitar Riff');
+            const sceneEl = makeEl('div', 'scene cell-k', {{ 'data-key': 'scene:3' }}, 'Chorus');
+            const upEl = makeEl('button', '', {{ id: 'btnSceneUp', 'data-midi-target': 'sceneNav:up', 'data-label': 'Scene Up' }}, '▲');
+            const downEl = makeEl('button', '', {{ id: 'btnSceneDown', 'data-midi-target': 'sceneNav:down', 'data-label': 'Scene Down' }}, '▼');
+            const stopEl = makeEl('div', 'stoprow cell-k', {{ 'data-key': 'stop:312' }}, '');
+
+            const resSlot = M.resolveTargetElement(slotEl);
+            const resScene = M.resolveTargetElement(sceneEl);
+            const resUp = M.resolveTargetElement(upEl);
+            const resDown = M.resolveTargetElement(downEl);
+            const resStop = M.resolveTargetElement(stopEl);
+
+            /* 1. Key Map Mode: click slot -> press 'q', click scene -> press 'w', click Scene Up -> press 'u' */
+            K.setMode(true);
+            K.handleDocumentClick({{ target: slotEl, preventDefault() {{}}, stopPropagation() {{}}, stopImmediatePropagation() {{}} }});
+            K.handleKeyDown({{ key: 'q', target: {{ tagName: 'BODY' }}, preventDefault() {{}}, stopImmediatePropagation() {{}} }});
+            K.handleDocumentClick({{ target: sceneEl, preventDefault() {{}}, stopPropagation() {{}}, stopImmediatePropagation() {{}} }});
+            K.handleKeyDown({{ key: 'w', target: {{ tagName: 'BODY' }}, preventDefault() {{}}, stopImmediatePropagation() {{}} }});
+            K.handleDocumentClick({{ target: upEl, preventDefault() {{}}, stopPropagation() {{}}, stopImmediatePropagation() {{}} }});
+            K.handleKeyDown({{ key: 'u', target: {{ tagName: 'BODY' }}, preventDefault() {{}}, stopImmediatePropagation() {{}} }});
+            K.setMode(false);
+
+            /* Fire mapped keys (including keyup for Gate/Repeat clip release) */
+            K.handleKeyDown({{ key: 'q', target: {{ tagName: 'BODY' }}, preventDefault() {{}}, stopImmediatePropagation() {{}} }});
+            K.handleKeyUp({{ key: 'q' }});
+            K.handleKeyDown({{ key: 'w', target: {{ tagName: 'BODY' }}, preventDefault() {{}}, stopImmediatePropagation() {{}} }});
+            K.handleKeyDown({{ key: 'u', target: {{ tagName: 'BODY' }}, preventDefault() {{}}, stopImmediatePropagation() {{}} }});
+
+            /* 2. MIDI Map Mode: map slot 312:2 to Note 60, Scene Down to Note 61 */
+            M.setMapMode(true);
+            M.handleDocumentClick({{ target: slotEl, preventDefault() {{}}, stopPropagation() {{}}, stopImmediatePropagation() {{}} }});
+            M.handleMidiMessage({{ data: [0x90, 60, 100] }});
+            M.handleDocumentClick({{ target: downEl, preventDefault() {{}}, stopPropagation() {{}}, stopImmediatePropagation() {{}} }});
+            M.handleMidiMessage({{ data: [0x90, 61, 100] }});
+            M.setMapMode(false);
+
+            /* Fire Note On + Note Off on Note 60 -> triggers down AND up for Gate/Repeat! */
+            M.handleMidiMessage({{ data: [0x90, 60, 110] }});
+            M.handleMidiMessage({{ data: [0x80, 60, 0] }});
+            M.handleMidiMessage({{ data: [0x90, 61, 100] }});
+
+            console.log(JSON.stringify({{
+              resSlot: {{ targetKind: resSlot.targetKind, trackId: resSlot.trackId, key: resSlot.key, label: resSlot.label }},
+              resScene: {{ targetKind: resScene.targetKind, key: resScene.key, label: resScene.label }},
+              resUp: {{ targetKind: resUp.targetKind, param: resUp.param }},
+              resDown: {{ targetKind: resDown.targetKind, param: resDown.param }},
+              resStop: {{ targetKind: resStop.targetKind, trackId: resStop.trackId, param: resStop.param }},
+              launchedScenes,
+              selectedScene,
+              events,
+            }}));
+            """
+        )
+        self.assertEqual(out["resSlot"]["targetKind"], "clip")
+        self.assertEqual(out["resSlot"]["trackId"], "312")
+        self.assertEqual(out["resSlot"]["key"], 2)
+        self.assertEqual(out["resScene"], {"targetKind": "scene", "key": 3, "label": "Chorus"})
+        self.assertEqual(out["resUp"], {"targetKind": "sceneNav", "param": "up"})
+        self.assertEqual(out["resDown"], {"targetKind": "sceneNav", "param": "down"})
+        self.assertEqual(out["resStop"], {"targetKind": "track", "trackId": "312", "param": "stopClip"})
+        self.assertEqual(out["launchedScenes"], [3])
+        # Key 'q' triggered down then up; MIDI Note 60 triggered down then up; Scene Up (-1 -> 0), Scene Down (+1 -> 1)
+        self.assertEqual(out["events"][0], ["down", "312", 2, "key:q"])
+        self.assertEqual(out["events"][1], ["up", "312", 2, "key:q"])
+        self.assertEqual(out["events"][2], ["onScene", 3])
+        self.assertEqual(out["events"][3], ["sceneNav", -1, 0])
+        self.assertEqual(out["events"][4][0], "down")
+        self.assertEqual(out["events"][4][1:3], ["312", 2])
+        self.assertEqual(out["events"][5][0], "up")
+        self.assertEqual(out["events"][5][1:3], ["312", 2])
+        self.assertEqual(out["events"][6], ["sceneNav", 1, 1])
+
+    def test_css_and_wiki_cover_clip_and_scene_mapping(self):
+        src = MIDI_MAP_JS.read_text(encoding="utf-8")
+        self.assertIn("body.midi-map-mode .slot.clip", src)
+        self.assertIn("body.key-map-mode .slot.clip", src)
+        self.assertIn("body.midi-map-mode .scene", src)
+        self.assertIn("body.key-map-mode .scene", src)
+        wiki = WIKI_18.read_text(encoding="utf-8")
+        self.assertIn("Scene ▲ / ▼", wiki)
+
+
 if __name__ == "__main__":
     unittest.main()

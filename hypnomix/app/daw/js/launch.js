@@ -743,9 +743,28 @@
     sel.addEventListener('change', () => L.setGlobalQuantize(sel.value));
     sel.addEventListener('click', (e) => e.stopPropagation());
     globalSelEl = sel;
+    const btnUp = h('button#btnSceneUp', {
+      type: 'button',
+      'aria-label': 'Scene Up',
+      title: 'Select previous scene (mappable in Key/MIDI Map mode)',
+      'data-midi-target': 'sceneNav:up',
+      'data-label': 'Scene Up',
+      'data-info': 'Select previous scene · mappable in Key/MIDI Map mode',
+      onclick: (e) => { e.stopPropagation(); L.moveSelectedScene(-1); },
+    }, '▲');
+    const btnDown = h('button#btnSceneDown', {
+      type: 'button',
+      'aria-label': 'Scene Down',
+      title: 'Select next scene (mappable in Key/MIDI Map mode)',
+      'data-midi-target': 'sceneNav:down',
+      'data-label': 'Scene Down',
+      'data-info': 'Select next scene · mappable in Key/MIDI Map mode',
+      onclick: (e) => { e.stopPropagation(); L.moveSelectedScene(1); },
+    }, '▼');
     return h('div.sg-qbar', { role: 'region', 'aria-label': 'Session Launch Quantization' },
       h('label.sg-qbar-lbl', { for: 'globalLaunchQuant', title: 'Launch Quantization' }, 'Q'),
-      sel);
+      sel,
+      h('span.sg-scene-nav', { role: 'group', 'aria-label': 'Scene Navigation' }, btnUp, btnDown));
   };
 
   /* ── Clip Inspector Launch & Follow Actions rows (for devices.js renderClip) ── */
