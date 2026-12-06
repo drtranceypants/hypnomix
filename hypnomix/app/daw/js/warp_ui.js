@@ -63,12 +63,15 @@
     return clip;
   }
 
+  const toSec = (b) => (HX.beatsToSec ? HX.beatsToSec(b) : b * 0.5);
+  const toBeats = (s) => (HX.secToBeats ? HX.secToBeats(s) : (s * ((HX.S && HX.S.session && HX.S.session.tempo) || 120)) / 60);
+
   /* engine anchors: source_time is seconds into the ORIGINAL file (the region's offset in it plus the marker's beat
      in the clip), timeline_time session seconds. No markers: an unmoved anchor at each end (warped, nothing moved) */
   function markersToAnchors(clip, markers) {
     const start = (clip && clip.start) || 0;
-    const toSec = (b) => (HX.beatsToSec ? HX.beatsToSec(b) : b * 0.5);
-    const off = (HX.warp && HX.warp.sourceOffset ? HX.warp.sourceOffset(clip) : 0) || 0;
+    const rawOff = HX.warp && HX.warp.sourceOffset ? HX.warp.sourceOffset(clip) : 0;
+    const off = typeof rawOff === 'number' && Number.isFinite(rawOff) ? rawOff : 0;
     const t0 = toSec(start);
     const list = (markers || []).length ? markers
       : [{ sourceBeat: 0, targetBeat: 0 }, { sourceBeat: (clip && clip.len) || 0, targetBeat: (clip && clip.len) || 0 }];
@@ -77,14 +80,54 @@
       timeline_time: toSec(start + m.targetBeat),
     }));
   }
+  function anchorsToMarkers(clip, anchors) {
+    if (!clip || !Array.isArray(anchors) || !anchors.length) return [];
+    const start = clip.start || 0;
+    const rawOff = HX.warp && HX.warp.sourceOffset ? HX.warp.sourceOffset(clip) : 0;
+    const off = typeof rawOff === 'number' && Number.isFinite(rawOff) ? rawOff : 0;
+    const t0 = toSec(start);
+    return anchors
+      .map((a) => ({
+        sourceBeat: Math.round(Math.max(0, toBeats(t0 + (Number(a.source_time) - off)) - start) * 1000) / 1000,
+        targetBeat: Math.round((toBeats(Number(a.timeline_time)) - start) * 1000) / 1000,
+      }))
+      .filter((m) => Number.isFinite(m.sourceBeat) && Number.isFinite(m.targetBeat))
+      .sort((a, b) => a.sourceBeat - b.sourceBeat);
+  }
+  function syncClipFromAnchors(rid, anchors, opts) {
+    const c = clipOf(rid);
+    if (!c || c.kind !== 'audio') return;
+    ensureWarpState(c);
+    const list = Array.isArray(anchors) ? anchors : [];
+    c.warpMarkers = anchorsToMarkers(c, list);
+    if (list.length > 0) {
+      c.warped = true;
+    } else {
+      if (opts && opts.clearFollow) c.followTempo = false;
+      if (!c.followTempo && c.warpEngine !== 'render') {
+        c.warped = false;
+        if (!c.real) c.warpEngine = null;
+      }
+    }
+    if (HX.arrange) HX.arrange.dirty = true;
+    syncInspector(c);
+    if (HX.warpctl && HX.warpctl.sync) HX.warpctl.sync(c);
+  }
   function warpCall(op, c, anchorsFrom) {
     return { tool: 'region_set_warp', args: { region_id: op.key, mode: engineMode(liveName(c)), anchors: markersToAnchors(c, anchorsFrom) } };
   }
-  /* after an engine step: the shared warp state read back (warp.js handles, warpctl rows) */
+  /* after an engine step: the shared warp state read back (warp.js handles, warpctl rows, clip.warpMarkers) */
   async function readBack(op, v, r) {
     const id = (r && (r.regionId || r.region_id)) || op.key;
-    if (HX.warp && HX.warp.setCached) HX.warp.setCached(id, (r && r.anchors) || []);
-    const c = clipOf(id);
+    const c = clipOf(id) || clipOf(op.key);
+    if (r && Array.isArray(r.anchors)) {
+      if (HX.warp && HX.warp.setCached) HX.warp.setCached(id, r.anchors);
+    } else if (c && HX.warp && HX.warp.load) {
+      await HX.warp.load(c, { force: true }).catch(() => {});
+    } else if (HX.warp && HX.warp.setCached) {
+      const fallback = typeof v === 'boolean' ? (v ? markersToAnchors(c, c && c.warpMarkers) : []) : (v && v.length ? markersToAnchors(c, v) : []);
+      HX.warp.setCached(id, fallback);
+    }
     if (c && HX.warpctl && HX.warpctl.read) { c.warpRead = false; await HX.warpctl.read(c).catch(() => {}); if (HX.warpctl.sync) HX.warpctl.sync(c); }
   }
 
@@ -190,8 +233,9 @@
     ensureWarpState(clip);
     const next = !!warped;
     if (clip.warped === next) return;
+    const markersBefore = cloneMarkers(clip.warpMarkers);
     return HX.commit((next ? 'Enable warp: ' : 'Disable warp: ') + (clip.name || clip.id), [
-      { trackId: trackIdOf(clip), param: 'warpToggle', key: clip.id, before: clip.warped, after: next },
+      { trackId: trackIdOf(clip), param: 'warpToggle', key: clip.id, before: clip.warped, after: next, markersBefore },
     ]);
   }
 
@@ -233,8 +277,27 @@
       if (!c) return;
       ensureWarpState(c);
       c.warped = !!v;
+      let anchors = [];
+      if (c.warped) {
+        if (!c.warpMarkers.length && Array.isArray(op.markersBefore) && op.markersBefore.length) {
+          c.warpMarkers = cloneMarkers(op.markersBefore);
+        }
+        anchors = markersToAnchors(c, c.warpMarkers);
+        if (!c.warpMarkers.length && anchors.length) {
+          c.warpMarkers = anchorsToMarkers(c, anchors);
+        }
+      } else {
+        if (op.markersBefore === undefined && c.warpMarkers.length) op.markersBefore = cloneMarkers(c.warpMarkers);
+        c.warpMarkers = [];
+      }
+      if (W.setCached) W.setCached(op.key, anchors, { skipClipSync: true });
+      if (HX.mockWarp && (!HX.mcp || !HX.mcp.connected)) {
+        if (anchors.length) HX.mockWarp.region_set_warp({ region_id: op.key, anchors });
+        else HX.mockWarp.region_clear_warp({ region_id: op.key });
+      }
       if (HX.arrange) HX.arrange.dirty = true;
       syncInspector(c);
+      if (HX.warpctl && HX.warpctl.sync) HX.warpctl.sync(c);
     },
     call: (op, v) => {
       const c = clipOf(op.key);
@@ -283,10 +346,29 @@
       if (!c) return;
       ensureWarpState(c);
       c.warpMarkers = cloneMarkers(v);
+      const anchors = c.warpMarkers.length ? markersToAnchors(c, c.warpMarkers) : [];
+      if (!anchors.length && !c.followTempo && c.warpEngine !== 'render') {
+        c.warped = false;
+        if (!c.real) c.warpEngine = null;
+      } else if (anchors.length) {
+        c.warped = true;
+      }
+      if (W.setCached) W.setCached(op.key, anchors, { skipClipSync: true });
+      if (HX.mockWarp && (!HX.mcp || !HX.mcp.connected)) {
+        if (anchors.length) HX.mockWarp.region_set_warp({ region_id: op.key, anchors });
+        else HX.mockWarp.region_clear_warp({ region_id: op.key });
+      }
       if (HX.arrange) HX.arrange.dirty = true;
       syncInspector(c);
+      if (HX.warpctl && HX.warpctl.sync) HX.warpctl.sync(c);
     },
-    call: (op, v) => warpCall(op, clipOf(op.key), v),
+    call: (op, v) => {
+      const c = clipOf(op.key);
+      if (!v || !v.length) {
+        return { tool: 'region_set_warp', args: { region_id: op.key, mode: engineMode(liveName(c)), anchors: [] } };
+      }
+      return warpCall(op, c, v);
+    },
     done: readBack,
   };
 
@@ -294,6 +376,10 @@
   let ui = null;
 
   function syncInspector(c) {
+    if (c && c._warpReadSyncPending && c.warpRead && HX.mcp && HX.mcp.connected && c.real && W.load) {
+      c._warpReadSyncPending = false;
+      W.load(c, { force: true });
+    }
     if (!ui || ui.clip !== c) return;
     ensureWarpState(c);
     ui.toggle.textContent = c.warped ? 'Warp On' : 'Warp Off';
@@ -319,10 +405,41 @@
     });
   }
 
+  function nextMarkerPair(c) {
+    const len = Math.max(MARKER_EPS * 4, Number(c && c.len) || 4);
+    const sorted = (c.warpMarkers || []).slice().sort((a, b) => a.sourceBeat - b.sourceBeat);
+    const last = sorted.length ? sorted[sorted.length - 1].targetBeat : 0;
+    const step = Math.max(0.5, len / 4);
+    const cand = Math.min(len - MARKER_EPS, last + step);
+    const tol = MARKER_EPS + 1e-4;
+    const collides = (b) => sorted.some((m) => Math.abs(m.sourceBeat - b) < tol || Math.abs(m.targetBeat - b) < tol);
+    if (cand > MARKER_EPS && cand < len - MARKER_EPS + 1e-6 && !collides(cand)) {
+      const b = Math.round(cand * 1000) / 1000;
+      return [b, b];
+    }
+    const srcPts = [0].concat(sorted.map((m) => m.sourceBeat), [len]);
+    const tgtPts = [0].concat(sorted.map((m) => m.targetBeat), [len]);
+    let bestI = 0, bestSpan = -1;
+    for (let i = 0; i < tgtPts.length - 1; i++) {
+      const span = Math.min(tgtPts[i + 1] - tgtPts[i], srcPts[i + 1] - srcPts[i]);
+      if (span > bestSpan) { bestSpan = span; bestI = i; }
+    }
+    const s = Math.round(clampNum((srcPts[bestI] + srcPts[bestI + 1]) / 2, MARKER_EPS, len - MARKER_EPS) * 1000) / 1000;
+    const tg = Math.round(clampNum((tgtPts[bestI] + tgtPts[bestI + 1]) / 2, MARKER_EPS, len - MARKER_EPS) * 1000) / 1000;
+    return [s, tg];
+  }
+
   function inspectorRows(t, c) {
     ui = null;
     if (!c || c.kind !== 'audio') return [];
     ensureWarpState(c);
+    if (W.cache && W.cache.has && W.cache.has(c.id)) {
+      const cached = W.getCached(c.id);
+      c.warpMarkers = anchorsToMarkers(c, cached.anchors);
+      if (cached.anchors.length) c.warped = true;
+    } else if (c.warpMarkers.length && !c.real && W.setCached) {
+      W.setCached(c.id, markersToAnchors(c, c.warpMarkers), { skipClipSync: true });
+    }
     if (c.real && HX.warp && HX.warp.sourceOffset && HX.warp.sourceOffset(c) === null && HX.warp.readSourceOffset) HX.warp.readSourceOffset(c);
     const toggle = h('button.btn.ghost.warp-ui-toggle', {
       type: 'button',
@@ -357,10 +474,8 @@
       'aria-label': 'Add warp marker',
       'data-info': 'Add a yellow warp marker to this clip',
       onclick: () => {
-        const len = c.len || 4;
-        const last = c.warpMarkers.length ? c.warpMarkers[c.warpMarkers.length - 1].targetBeat : 0;
-        const nextBeat = Math.min(len - MARKER_EPS, last + Math.max(0.5, len / 4));
-        addMarker(c, nextBeat, nextBeat);
+        const [sb, tb] = nextMarkerPair(c);
+        addMarker(c, sb, tb);
       },
     }, '+ Marker');
 
@@ -407,6 +522,29 @@
     ctx.restore();
   }
 
+  if (HX.on) {
+    HX.on('param', (op) => {
+      if (!op || op.param !== 'regionFollow') return;
+      const c = clipOf(op.key);
+      if (!c || c.kind !== 'audio') return;
+      ensureWarpState(c);
+      if (HX.mcp && HX.mcp.connected && c.real) {
+        c._warpReadSyncPending = true;
+      } else {
+        if (!c.warped && !c.followTempo) {
+          c.warpMarkers = [];
+          if (W.setCached) W.setCached(c.id, [], { skipClipSync: true });
+          if (HX.mockWarp) HX.mockWarp.region_clear_warp({ region_id: c.id });
+        } else if (W.cache && W.cache.has && W.cache.has(c.id)) {
+          c.warpMarkers = anchorsToMarkers(c, W.getCached(c.id).anchors);
+        } else if (c.warpMarkers.length && W.setCached) {
+          W.setCached(c.id, markersToAnchors(c, c.warpMarkers), { skipClipSync: true });
+        }
+        syncInspector(c);
+      }
+    });
+  }
+
   Object.assign(W, {
     WARP_MODES,
     MARKER_EPS,
@@ -422,6 +560,8 @@
     inspectorRows,
     syncInspector,
     markersToAnchors,
+    anchorsToMarkers,
+    _syncClipFromAnchors: syncClipFromAnchors,
     drawArrangeFlags,
   });
 })();

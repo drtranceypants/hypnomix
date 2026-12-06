@@ -223,6 +223,368 @@ class TestDawWarpUi(unittest.TestCase):
         self.assertEqual(len(fills), 2)
         self.assertTrue(all(f == "fill:#f2c94c" for f in fills))
 
+    def test_sm03_full_sync_across_overlay_follow_clear_and_reload(self):
+        """SM-03: warp.js overlay handles, warp_ui.js clip.warpMarkers/chips, Follow tempo, Clear warp, and reload stay 100% synced."""
+        from tests import _jscheck
+        cmd = _jscheck.need_runner(self)
+        harness = r"""
+var window = (typeof globalThis !== 'undefined') ? globalThis : this;
+globalThis.localStorage = { getItem: function () { return null; }, setItem: function () {} };
+globalThis.requestAnimationFrame = function (f) { setTimeout(f, 0); };
+function mkEl(tag) {
+  var _txt = '';
+  var el = {
+    nodeType: 1,
+    tagName: String(tag || 'div').toUpperCase(), kids: [], children: [], attrs: {}, dataset: {},
+    style: { setProperty: function (k, v) { this[k] = v; } },
+    hidden: false, disabled: false, value: '', isConnected: true, clientWidth: 400,
+    classList: {
+      _s: new Set(),
+      add: function (n) { this._s.add(n); },
+      remove: function (n) { this._s.delete(n); },
+      toggle: function (n, on) { if (on) this._s.add(n); else this._s.delete(n); },
+      contains: function (n) { return this._s.has(n); }
+    },
+    _l: {},
+    addEventListener: function (ev, fn) { (this._l[ev] = this._l[ev] || []).push(fn); },
+    removeEventListener: function () {},
+    setAttribute: function (k, v) { this.attrs[k] = String(v); },
+    getAttribute: function (k) { return this.attrs[k]; },
+    append: function () {
+      for (var i = 0; i < arguments.length; i++) {
+        var k = arguments[i];
+        if (k != null) {
+          this.kids.push(k);
+          this.children.push(k);
+          if (this.tagName === 'SELECT' && this.kids.length === 1 && k.attrs) this.value = k.attrs.value;
+        }
+      }
+    },
+    replaceChild: function () {},
+    querySelector: function () { return null; },
+    focus: function () {},
+    getBoundingClientRect: function () { return { left: 0, width: 400 }; },
+  };
+  Object.defineProperty(el, 'textContent', {
+    get: function () { return _txt; },
+    set: function (v) { _txt = String(v == null ? '' : v); if (_txt === '') { this.kids = []; this.children = []; } }
+  });
+  Object.defineProperty(el, 'innerHTML', {
+    set: function () { this.kids = []; this.children = []; },
+    get: function () { return ''; }
+  });
+  return el;
+}
+var document = { createElement: mkEl, createTextNode: function (s) { return { nodeType: 3, textContent: String(s) }; } };
+globalThis.document = document;
+var subs = {}, toasts = [], calls = [];
+var eng = {
+  regions: [{ regionId: 'r1', name: 'Lead', startSample: 48000 * 2, lengthSamples: 48000 * 4, type: 'audio', warped: false, followTempo: false }],
+  warp: {},
+  follow: {},
+  mode: {},
+  wipeOnFollow: true,
+};
+var HX = window.HX = {
+  on: function (ev, fn) { (subs[ev] = subs[ev] || []).push(fn); },
+  emit: function (ev, d) { (subs[ev] || []).forEach(function (f) { f(d); }); },
+  toast: function (m) { toasts.push(m); },
+  arrange: { dirty: false },
+  PEAK_RES: 16,
+  dbToGain: function () { return 1; },
+  hash: function () { return 1; },
+  clamp: function (v, a, b) { return v < a ? a : v > b ? b : v; },
+  modalOpen: function () { return false; },
+  mcp: {
+    connected: true,
+    tools: ['region_get_warp', 'region_set_warp', 'region_clear_warp', 'region_set_follow_tempo', 'region_set_warp_mode', 'take_list'],
+    has: function (t) { return this.tools.indexOf(t) >= 0; },
+    trackRegions: function () { return Promise.resolve({ regions: JSON.parse(JSON.stringify(eng.regions)) }); },
+    call: function (tool, args) {
+      calls.push([tool, JSON.parse(JSON.stringify(args))]);
+      if (tool === 'region_get_warp') {
+        var rid = args.region_id;
+        var a = eng.warp[rid] || [];
+        var f = !!eng.follow[rid];
+        return Promise.resolve({ regionId: rid, warped: !!(a.length || f), engine: (a.length || f) ? 'live' : null, followTempo: f, mode: eng.mode[rid] || 'smooth', anchors: a.slice() });
+      }
+      if (tool === 'region_set_warp') {
+        var rid2 = args.region_id;
+        var a2 = (args.anchors || []).slice();
+        eng.warp[rid2] = a2;
+        if (args.mode) eng.mode[rid2] = args.mode;
+        eng.regions[0].warped = a2.length > 0 || !!eng.follow[rid2];
+        eng.regions[0].warpEngine = eng.regions[0].warped ? 'live' : null;
+        return Promise.resolve({ regionId: rid2, previousRegionId: rid2, warped: a2.length > 0, anchors: a2 });
+      }
+      if (tool === 'region_clear_warp') {
+        var rid3 = args.region_id;
+        eng.warp[rid3] = [];
+        eng.follow[rid3] = false;
+        eng.regions[0].warped = false;
+        eng.regions[0].followTempo = false;
+        eng.regions[0].warpEngine = null;
+        return Promise.resolve({ regionId: rid3, previousRegionId: rid3, warped: false, anchors: [] });
+      }
+      if (tool === 'region_set_follow_tempo') {
+        var rid4 = args.region_id;
+        eng.follow[rid4] = !!args.on;
+        eng.regions[0].followTempo = !!args.on;
+        if (args.on) {
+          if (eng.wipeOnFollow) eng.warp[rid4] = [];
+          eng.regions[0].warped = true;
+          eng.regions[0].warpEngine = 'live';
+        }
+        return Promise.resolve({ regionId: rid4, followTempo: !!args.on });
+      }
+      if (tool === 'region_get_info') return Promise.resolve({});
+      if (tool === 'take_list') {
+        return Promise.resolve({ sampleRate: 48000, takes: [], comp: { id: 'p1', regions: eng.regions.map(function (g) {
+          return { id: g.regionId, positionSamples: g.startSample, lengthSamples: g.lengthSamples, startSamples: 48000 };
+        }) } });
+      }
+      return Promise.resolve({});
+    },
+  },
+};
+"""
+        scripts = "".join((DAW / "js" / f).read_text(encoding="utf-8") + "\n"
+                          for f in ("util.js", "store.js", "regions.js", "warp.js", "warpctl.js", "warp_ui.js"))
+        body = r"""
+var S = HX.S;
+S.session = { name: 'Demo', tempo: 120, sampleRate: 48000, lengthBeats: 64, tracks: [{ id: 't1', name: 'Lead', kind: 'audio', real: true, clips: [] }], returns: [], master: null };
+S.session.tracks[0].clips = eng.regions.map(function (g) { return HX.regionToClip(g, 48000, 120); });
+S.ui.clipId = 'r1'; S.ui.trackId = 't1'; S.ui.bottom = 'clip';
+var view = null, rows = null, markerListEl = null, ctlRows = null;
+function renderAll() {
+  var f = HX.findClip(S.ui.clipId); if (!f) return;
+  ctlRows = HX.warpctl.rows(f.track, f.clip);
+  rows = HX.warp.inspectorRows(f.track, f.clip);
+  markerListEl = rows[1].kids[3];
+  view = HX.warp.mountClip(HX.h('div.clipd'), HX.h('canvas'), f.track, f.clip);
+}
+/* util.js replaces HX.on/HX.emit? Only HX.on is defined in util.js, emit is below; re-register after util.js */
+if (!HX.emit) {
+  var _bus = {};
+  var _origOn = HX.on;
+  HX.on = function (ev, fn) { (_bus[ev] = _bus[ev] || []).push(fn); return _origOn ? _origOn(ev, fn) : function () {}; };
+  HX.emit = function (ev, d) { (_bus[ev] || []).forEach(function (f) { f(d); }); };
+}
+/* Mirror devices.js re-rendering Clip tab on param regionWarp/regionClearWarp & regions */
+HX.on('param', function (op) {
+  if ((op.param === 'regionWarp' || op.param === 'regionClearWarp') && S.ui.bottom === 'clip' && op.key === S.ui.clipId) {
+    if (view && view.overlay) view.overlay.isConnected = false;
+    renderAll();
+  }
+});
+HX.on('regions', function () {
+  if (S.ui.bottom === 'clip') {
+    if (view && view.overlay) view.overlay.isConnected = false;
+    renderAll();
+  }
+});
+function wait(ms) { return new Promise(function (r) { setTimeout(r, ms || 30); }); }
+function handlesCount() { return view ? view.overlay.children.filter(function (e) { return e.attrs && e.attrs['data-idx'] !== undefined; }).length : -1; }
+function chipsCount() { return markerListEl ? markerListEl.children.length : -1; }
+
+(async function () {
+  var out = {};
+  renderAll(); await wait(40);
+
+  /* 1. Overlay double-click adds engine anchor + handle AND syncs clip.warpMarkers + yellow chips */
+  await view.overlay._l.dblclick[0]({ clientX: 200, target: view.overlay }); await wait(60);
+  var c1 = HX.findClip('r1').clip;
+  out.afterDbl = {
+    handles: handlesCount(),
+    markers: c1.warpMarkers.length,
+    chips: chipsCount(),
+    warped: c1.warped,
+    m0: c1.warpMarkers[0],
+    engLen: (eng.warp.r1 || []).length
+  };
+
+  /* 2. Follow tempo ON wipes engine anchors -> handlesCount: 0 AND yellow chips / clip.warpMarkers sync to 0 */
+  var followBtn = ctlRows[3].kids[0];
+  await followBtn._l.click[0]({}); await wait(60);
+  var c2 = HX.findClip('r1').clip;
+  out.afterFollow = {
+    warped: c2.warped,
+    followTempo: c2.followTempo,
+    handles: handlesCount(),
+    markers: c2.warpMarkers.length,
+    chips: chipsCount(),
+    engLen: (eng.warp.r1 || []).length
+  };
+
+  /* 3. Add a marker via overlay, then Clear warp -> engine, handles, markers, chips all become 0 */
+  await view.overlay._l.dblclick[0]({ clientX: 100, target: view.overlay }); await wait(60);
+  await view.overlay._l.dblclick[0]({ clientX: 300, target: view.overlay }); await wait(60);
+  out.beforeClear = { handles: handlesCount(), markers: HX.findClip('r1').clip.warpMarkers.length, chips: chipsCount() };
+  view.clearBtn._l.click[0]({}); await wait(60);
+  var c3 = HX.findClip('r1').clip;
+  out.afterClear = {
+    handles: handlesCount(),
+    markers: c3.warpMarkers.length,
+    chips: chipsCount(),
+    warped: c3.warped,
+    engLen: (eng.warp.r1 || []).length
+  };
+
+  /* 4. Simulate reload from engine with 2 anchors -> both handles (2) and clip.warpMarkers / yellow chips (2) populate */
+  eng.warp.r1 = [
+    { source_time: 1.5, timeline_time: 2.5 },
+    { source_time: 4.0, timeline_time: 5.0 }
+  ];
+  eng.regions[0].warped = true; eng.regions[0].warpEngine = 'live';
+  HX.emit('session');
+  S.session.tracks[0].clips = eng.regions.map(function (g) { return HX.regionToClip(g, 48000, 120); });
+  renderAll(); await wait(60);
+  var c4 = HX.findClip('r1').clip;
+  out.afterReload = {
+    handles: handlesCount(),
+    markers: c4.warpMarkers.length,
+    chips: chipsCount(),
+    m0: c4.warpMarkers[0],
+    m1: c4.warpMarkers[1]
+  };
+
+  /* 5. Warp On with boundary anchors [0, len], then + Marker in Clip Inspector works cleanly */
+  view.clearBtn._l.click[0]({}); await wait(60);
+  var warpToggleBtn = rows[1].kids[0];
+  var addMarkerBtn = rows[1].kids[1];
+  await warpToggleBtn._l.click[0]({}); await wait(60);
+  var afterWarpOn = { handles: handlesCount(), markers: HX.findClip('r1').clip.warpMarkers.length, chips: chipsCount() };
+  await addMarkerBtn._l.click[0]({}); await wait(60);
+  out.warpOnThenAdd = {
+    beforeAdd: afterWarpOn,
+    afterAdd: { handles: handlesCount(), markers: HX.findClip('r1').clip.warpMarkers.length, chips: chipsCount() }
+  };
+
+  console.log(JSON.stringify(out));
+})().catch(function (e) { console.log(JSON.stringify({ err: String(e && e.stack) })); });
+"""
+        with tempfile.TemporaryDirectory() as td:
+            f = Path(td) / "t.js"
+            f.write_text(harness + scripts + body, encoding="utf-8")
+            r = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=60, encoding="utf-8")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        res = json.loads(r.stdout.strip().splitlines()[-1])
+        self.assertNotIn("err", res)
+
+        # 1. Overlay dblclick
+        self.assertEqual(res["afterDbl"]["handles"], 1)
+        self.assertEqual(res["afterDbl"]["markers"], 1)
+        self.assertEqual(res["afterDbl"]["chips"], 1)
+        self.assertEqual(res["afterDbl"]["engLen"], 1)
+        self.assertTrue(res["afterDbl"]["warped"])
+        self.assertAlmostEqual(res["afterDbl"]["m0"]["targetBeat"], 4.0)
+        self.assertAlmostEqual(res["afterDbl"]["m0"]["sourceBeat"], 4.0)
+
+        # 2. Follow tempo ON
+        self.assertTrue(res["afterFollow"]["warped"])
+        self.assertTrue(res["afterFollow"]["followTempo"])
+        self.assertEqual(res["afterFollow"]["handles"], 0)
+        self.assertEqual(res["afterFollow"]["markers"], 0)
+        self.assertEqual(res["afterFollow"]["chips"], 0)
+        self.assertEqual(res["afterFollow"]["engLen"], 0)
+
+        # 3. Clear warp
+        self.assertEqual(res["beforeClear"], {"handles": 2, "markers": 2, "chips": 2})
+        self.assertEqual(res["afterClear"], {"handles": 0, "markers": 0, "chips": 0, "warped": False, "engLen": 0})
+
+        # 4. Reload (clip starts at beat 4 / 2.0s, take_list offset = 1.0s; anchors at 2.5s / 5.0s -> beats 1.0 / 6.0)
+        self.assertEqual(res["afterReload"]["handles"], 2)
+        self.assertEqual(res["afterReload"]["markers"], 2)
+        self.assertEqual(res["afterReload"]["chips"], 2)
+        self.assertAlmostEqual(res["afterReload"]["m0"]["sourceBeat"], 1.0)
+        self.assertAlmostEqual(res["afterReload"]["m0"]["targetBeat"], 1.0)
+        self.assertAlmostEqual(res["afterReload"]["m1"]["sourceBeat"], 6.0)
+        self.assertAlmostEqual(res["afterReload"]["m1"]["targetBeat"], 6.0)
+
+        # 5. Warp On then + Marker
+        self.assertEqual(res["warpOnThenAdd"]["beforeAdd"], {"handles": 2, "markers": 2, "chips": 2})
+        self.assertEqual(res["warpOnThenAdd"]["afterAdd"], {"handles": 3, "markers": 3, "chips": 3})
+
+    def test_sm03_demo_mode_sync_and_chip_remove(self):
+        """SM-03: Demo mode overlay dblclick, + Marker, chip remove to 0, Follow tempo off, and Clear warp stay synced."""
+        from tests import _jscheck
+        cmd = _jscheck.need_runner(self)
+        src = (
+            """
+var window = (typeof globalThis !== 'undefined') ? globalThis : this;
+globalThis.localStorage = { getItem: function () { return null; }, setItem: function () {} };
+globalThis.requestAnimationFrame = function (f) { setTimeout(f, 0); };
+function mkEl(tag) {
+  var _txt = '';
+  var el = {
+    nodeType: 1, tagName: String(tag || 'div').toUpperCase(), kids: [], children: [], attrs: {}, dataset: {},
+    style: { setProperty: function (k, v) { this[k] = v; } },
+    hidden: false, disabled: false, value: '', isConnected: true, clientWidth: 400,
+    classList: {
+      _s: new Set(), add: function (n) { this._s.add(n); }, remove: function (n) { this._s.delete(n); },
+      toggle: function (n, on) { if (on) this._s.add(n); else this._s.delete(n); }, contains: function (n) { return this._s.has(n); }
+    },
+    _l: {}, addEventListener: function (ev, fn) { (this._l[ev] = this._l[ev] || []).push(fn); },
+    removeEventListener: function () {}, setAttribute: function (k, v) { this.attrs[k] = String(v); },
+    getAttribute: function (k) { return this.attrs[k]; },
+    append: function () { for (var i = 0; i < arguments.length; i++) { var k = arguments[i]; if (k != null) { this.kids.push(k); this.children.push(k); } } },
+    replaceChild: function () {}, querySelector: function () { return null; }, focus: function () {},
+    getBoundingClientRect: function () { return { left: 0, width: 400 }; },
+  };
+  Object.defineProperty(el, 'textContent', {
+    get: function () { return _txt; },
+    set: function (v) { _txt = String(v == null ? '' : v); if (_txt === '') { this.kids = []; this.children = []; } }
+  });
+  Object.defineProperty(el, 'innerHTML', { set: function () { this.kids = []; this.children = []; }, get: function () { return ''; } });
+  return el;
+}
+var document = { createElement: mkEl, createTextNode: function (s) { return { nodeType: 3, textContent: String(s) }; } };
+globalThis.document = document;
+var HX = window.HX = {
+  toast: function () {}, arrange: { dirty: false }, PEAK_RES: 16, dbToGain: function () { return 1; },
+  hash: function () { return 1; }, clamp: function (v, a, b) { return v < a ? a : v > b ? b : v; },
+  modalOpen: function () { return false; }, mcp: { connected: false, tools: [], has: function () { return false; } }
+};
+"""
+            + "".join((DAW / "js" / f).read_text(encoding="utf-8") + "\n"
+                      for f in ("util.js", "mock.js", "store.js", "regions.js", "warp.js", "warpctl.js", "warp_ui.js"))
+            + r"""
+var S = HX.S;
+HX.mockWarp.reset();
+S.session = { name: 'Demo', tempo: 120, sampleRate: 48000, lengthBeats: 64,
+  tracks: [{ id: 't1', name: 'Lead', kind: 'audio', real: false, clips: [{ id: 'c1', name: 'Vox', kind: 'audio', real: false, start: 0, len: 8 }] }],
+  returns: [], master: null };
+S.ui.clipId = 'c1'; S.ui.trackId = 't1'; S.ui.bottom = 'clip';
+var f = HX.findClip('c1');
+var rows = HX.warp.inspectorRows(f.track, f.clip);
+var markerListEl = rows[1].kids[3];
+var addBtn = rows[1].kids[1];
+var view = HX.warp.mountClip(HX.h('div.clipd'), HX.h('canvas'), f.track, f.clip);
+function hCnt() { return view.overlay.children.filter(function (e) { return e.attrs && e.attrs['data-idx'] !== undefined; }).length; }
+function cCnt() { return markerListEl.children.length; }
+(async function () {
+  await view.overlay._l.dblclick[0]({ clientX: 200, target: view.overlay });
+  var s1 = { handles: hCnt(), markers: f.clip.warpMarkers.length, chips: cCnt(), mock: HX.mockWarp.region_get_warp({ region_id: 'c1' }).anchors.length };
+  await addBtn._l.click[0]({});
+  var s2 = { handles: hCnt(), markers: f.clip.warpMarkers.length, chips: cCnt(), mock: HX.mockWarp.region_get_warp({ region_id: 'c1' }).anchors.length };
+  /* Remove both chips via chip X button */
+  await markerListEl.children[1].children[1]._l.click[0]({});
+  await markerListEl.children[0].children[1]._l.click[0]({});
+  var s3 = { handles: hCnt(), markers: f.clip.warpMarkers.length, chips: cCnt(), warped: f.clip.warped, mock: HX.mockWarp.region_get_warp({ region_id: 'c1' }).anchors.length };
+  console.log(JSON.stringify({ s1: s1, s2: s2, s3: s3 }));
+})();
+"""
+        )
+        with tempfile.TemporaryDirectory() as td:
+            f = Path(td) / "t.js"
+            f.write_text(src, encoding="utf-8")
+            r = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=60, encoding="utf-8")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        res = json.loads(r.stdout.strip().splitlines()[-1])
+        self.assertEqual(res["s1"], {"handles": 1, "markers": 1, "chips": 1, "mock": 1})
+        self.assertEqual(res["s2"], {"handles": 2, "markers": 2, "chips": 2, "mock": 2})
+        self.assertEqual(res["s3"], {"handles": 0, "markers": 0, "chips": 0, "warped": False, "mock": 0})
+
 
 if __name__ == "__main__":
     unittest.main()

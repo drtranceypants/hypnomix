@@ -12,10 +12,15 @@
   const EPS = 0.005; /* 5 ms minimum separation between anchors and from clip edges */
 
   const cache = new Map(); /* regionId -> { warped, anchors: [{ source_time, timeline_time }] } */
+  const cacheGen = new Map(); /* regionId -> monotonic mutation counter to reject stale async reads */
+  const pendingCommitClips = new Set(); /* regionId with an in-flight engine warp commit */
+  const followSyncClips = new Set(); /* regionId awaiting region_get_warp refresh after regionFollow */
   const loading = new Set();
   const srcOff = new Map(); /* regionId -> seconds where the region starts inside its audio file (take_list startSamples) */
   let selAnchor = -1; /* index of selected anchor in current clip */
   let selClipId = null;
+  let restoreFocusClipId = null; /* clip id whose handle/overlay should re-receive keyboard focus after redraw */
+  let activeMount = null; /* { c, overlay, renderHandles } for the currently mounted Clip view */
 
   function clipBounds(c) {
     const startSec = HX.beatsToSec(c.start || 0);
@@ -35,10 +40,37 @@
     return cache.get(rid) || { warped: false, anchors: [] };
   }
 
-  function setCached(rid, anchors) {
+  function hasFocusInside(el) {
+    return typeof document !== 'undefined' && !!document.activeElement && !!el
+      && typeof el.contains === 'function' && el.contains(document.activeElement);
+  }
+
+  function migrateClipRefs(oldId, newId) {
+    if (!newId || newId === oldId) return;
+    cache.delete(oldId);
+    cacheGen.set(newId, (cacheGen.get(newId) || 0) + 1);
+    pendingCommitClips.delete(oldId);
+    followSyncClips.delete(oldId);
+    if (selClipId === oldId) selClipId = newId;
+    if (restoreFocusClipId === oldId) restoreFocusClipId = newId;
+    if (srcOff.has(oldId)) {
+      srcOff.set(newId, srcOff.get(oldId));
+      srcOff.delete(oldId);
+    }
+  }
+
+  function setCached(rid, anchors, opts) {
     const norm = normAnchors(anchors);
     cache.set(rid, { warped: norm.length > 0, anchors: norm });
+    cacheGen.set(rid, (cacheGen.get(rid) || 0) + 1);
     if (HX.arrange) HX.arrange.dirty = true;
+    if (!(opts && opts.skipOverlay) && activeMount && activeMount.c && activeMount.c.id === rid
+        && activeMount.overlay && activeMount.overlay.isConnected !== false) {
+      activeMount.renderHandles();
+    }
+    if (!(opts && opts.skipClipSync) && HX.warp && typeof HX.warp._syncClipFromAnchors === 'function') {
+      HX.warp._syncClipFromAnchors(rid, norm, opts);
+    }
     return norm;
   }
 
@@ -183,6 +215,7 @@
     undo: 'warp region',
     get: (op) => normAnchors(getCached(op.key).anchors),
     apply(op, v) {
+      if (HX.mcp && HX.mcp.connected) pendingCommitClips.add(op.key);
       setCached(op.key, v);
       if (HX.mockWarp && (!HX.mcp || !HX.mcp.connected)) {
         HX.mockWarp.region_set_warp({ region_id: op.key, anchors: normAnchors(v) });
@@ -194,15 +227,19 @@
     }),
     done(op, v, r) {
       const nextId = (r && (r.regionId || r.region_id)) || op.key;
+      pendingCommitClips.delete(op.key);
+      pendingCommitClips.delete(nextId);
+      migrateClipRefs(op.key, nextId);
       setCached(nextId, (r && r.anchors) || v);
-      if (nextId !== op.key) cache.delete(op.key);
     },
   };
   H.regionClearWarp = {
     undo: 'clear region warp',
     get: (op) => normAnchors(getCached(op.key).anchors),
     apply(op, v) {
-      setCached(op.key, v || []);
+      if (HX.mcp && HX.mcp.connected) pendingCommitClips.add(op.key);
+      const clearing = !(v && v.length);
+      setCached(op.key, v || [], clearing ? { clearFollow: true } : undefined);
       if (HX.mockWarp && (!HX.mcp || !HX.mcp.connected)) {
         if (v && v.length) HX.mockWarp.region_set_warp({ region_id: op.key, anchors: normAnchors(v) });
         else HX.mockWarp.region_clear_warp({ region_id: op.key });
@@ -214,19 +251,37 @@
     }),
     done(op, v, r) {
       const nextId = (r && (r.regionId || r.region_id)) || op.key;
-      setCached(nextId, []);
-      if (nextId !== op.key) cache.delete(op.key);
+      pendingCommitClips.delete(op.key);
+      pendingCommitClips.delete(nextId);
+      migrateClipRefs(op.key, nextId);
+      setCached(nextId, [], { clearFollow: true });
+      if (nextId !== op.key && HX.warp && typeof HX.warp._syncClipFromAnchors === 'function') {
+        HX.warp._syncClipFromAnchors(op.key, [], { clearFollow: true });
+      }
     },
   };
 
-  async function load(c) {
+  async function load(c, opts) {
     if (!c || c.kind !== 'audio') return getCached(c && c.id);
+    const force = !!(opts && opts.force);
     if (HX.mcp && HX.mcp.connected && c.real) {
+      if (force) pendingCommitClips.delete(c.id);
       if (loading.has(c.id)) return getCached(c.id);
+      const startGen = cacheGen.get(c.id) || 0;
       loading.add(c.id);
       try {
+        await Promise.resolve();
+        if (!force && pendingCommitClips.has(c.id) && HX.editBusy && HX.editBusy()) return getCached(c.id);
+        if ((cacheGen.get(c.id) || 0) !== startGen) return getCached(c.id);
         const r = await HX.mcp.call('region_get_warp', { region_id: c.id }, { quiet: true });
-        setCached(c.id, (r && r.anchors) || []);
+        if ((cacheGen.get(c.id) || 0) !== startGen) return getCached(c.id);
+        if (!force && pendingCommitClips.has(c.id) && HX.editBusy && HX.editBusy()) return getCached(c.id);
+        const anchors = (r && r.anchors) || [];
+        if (anchors.length && sourceOffset(c) === null) {
+          await readSourceOffset(c);
+          if ((cacheGen.get(c.id) || 0) !== startGen) return getCached(c.id);
+        }
+        setCached(c.id, anchors);
       } catch (e) {
         HX.log && HX.log('err', 'region_get_warp ' + c.id + ' · ' + e.message);
       } finally {
@@ -236,7 +291,8 @@
     }
     if (HX.mockWarp) {
       const r = HX.mockWarp.region_get_warp({ region_id: c.id });
-      setCached(c.id, (r && r.anchors) || []);
+      const anchors = (r && r.anchors) || [];
+      if (anchors.length || cache.has(c.id)) setCached(c.id, anchors);
     }
     return getCached(c.id);
   }
@@ -244,18 +300,24 @@
   function commitSet(t, c, nextAnchors, label) {
     const before = normAnchors(getCached(c.id).anchors);
     const after = normAnchors(nextAnchors);
-    return HX.commit(label, [{ trackId: t.id, param: 'regionWarp', key: c.id, before, after }]);
+    return Promise.resolve(HX.commit(label, [{ trackId: t.id, param: 'regionWarp', key: c.id, before, after }]))
+      .finally(() => { pendingCommitClips.delete(c.id); });
   }
 
   function commitClear(t, c) {
     const before = normAnchors(getCached(c.id).anchors);
-    return HX.commit('Clear warp on ' + c.name, [{ trackId: t.id, param: 'regionClearWarp', key: c.id, before, after: [] }]);
+    return Promise.resolve(HX.commit('Clear warp on ' + c.name, [{ trackId: t.id, param: 'regionClearWarp', key: c.id, before, after: [] }]))
+      .finally(() => { pendingCommitClips.delete(c.id); });
   }
 
   /* mount warp overlay and Clear warp button in the Clip detail panel */
   function mountClip(wrap, cv, t, c) {
     if (!c || c.kind !== 'audio') return null;
-    if (selClipId !== c.id) { selClipId = c.id; selAnchor = -1; }
+    if (selClipId !== c.id) {
+      selClipId = c.id;
+      selAnchor = -1;
+      if (restoreFocusClipId && restoreFocusClipId !== c.id) restoreFocusClipId = null;
+    }
 
     const stage = h('div.warp-stage');
     const overlay = h('div.warp-overlay', {
@@ -299,12 +361,23 @@
       return startSec + frac * durSec;
     }
 
-    function renderHandles() {
+    function clearRestoreFocus() {
+      if (restoreFocusClipId === c.id || restoreFocusClipId === selClipId) restoreFocusClipId = null;
+    }
+
+    function renderHandles(keepFocus) {
       const data = getCached(c.id);
       const list = dragState ? dragState.preview : data.anchors;
       clearBtn.disabled = !data.anchors.length;
       if (selAnchor >= list.length) selAnchor = list.length - 1;
+      const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+      const hadOverlayFocus = hasFocusInside(overlay);
+      const canRestore = !activeEl || (typeof document !== 'undefined' && activeEl === document.body)
+        || hadOverlayFocus
+        || !!(activeEl.classList && activeEl.classList.contains('warp-handle'));
+      const wantFocus = !!keepFocus || hadOverlayFocus || (restoreFocusClipId === c.id && canRestore);
       overlay.innerHTML = '';
+      let targetHandle = null;
       list.forEach((a, idx) => {
         const left = xForSec(a.timeline_time);
         const line = h('div.warp-line', { style: { left: left + 'px' } });
@@ -315,6 +388,7 @@
           'aria-label': 'Warp marker ' + (idx + 1) + ' at ' + a.timeline_time.toFixed(3) + ' s (drag or arrow keys to move, Shift snaps a drag to the grid, Delete removes)',
           'data-info': 'Drag sideways to move (hold Shift to snap to grid) · ← → move 10 ms (Alt 1 ms) · Delete removes',
         });
+        if (idx === selAnchor) targetHandle = handle;
         handle.addEventListener('pointerdown', (e) => {
           if (e.button !== 0) return;
           e.preventDefault();
@@ -350,7 +424,11 @@
             badge.hidden = true;
             badge.classList.remove('err');
             if (st && st.moved && st.lastValid) {
-              commitSet(t, c, st.lastValid, 'Warp ' + c.name + ' (' + fmtDeltaMs(st.deltaMs) + ')').then(renderHandles);
+              const hadFocus = hasFocusInside(overlay);
+              if (hadFocus) restoreFocusClipId = c.id;
+              commitSet(t, c, st.lastValid, 'Warp ' + c.name + ' (' + fmtDeltaMs(st.deltaMs) + ')')
+                .then(() => { if (overlay.isConnected) renderHandles(hadFocus); })
+                .then(clearRestoreFocus, clearRestoreFocus);
             } else {
               renderHandles();
             }
@@ -358,7 +436,7 @@
           window.addEventListener('pointermove', onMove);
           window.addEventListener('pointerup', onUp);
           window.addEventListener('pointercancel', onUp);
-          renderHandles();
+          renderHandles(true);
         });
         handle.addEventListener('keydown', (e) => {
           if (HX.modalOpen && HX.modalOpen()) return;
@@ -368,7 +446,10 @@
             const prop = proposeDelete(c, getCached(c.id).anchors, idx);
             if (prop.ok) {
               selAnchor = Math.min(idx, prop.anchors.length - 1);
-              commitSet(t, c, prop.anchors, 'Remove warp marker on ' + c.name).then(renderHandles);
+              restoreFocusClipId = c.id;
+              commitSet(t, c, prop.anchors, 'Remove warp marker on ' + c.name)
+                .then(() => { if (overlay.isConnected) renderHandles(true); })
+                .then(clearRestoreFocus, clearRestoreFocus);
             }
           } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
             /* keyboard move: 10 ms a press (Alt: 1 ms), one undo step per press; never snaps */
@@ -380,11 +461,23 @@
             const prop = proposeMove(c, list, idx, list[idx].timeline_time + step, { snap: false });
             if (!prop.ok) { if (HX.toast) HX.toast('Cannot move warp marker: ' + prop.reason); return; }
             selAnchor = idx;
-            commitSet(t, c, prop.anchors, 'Warp ' + c.name + ' (' + fmtDeltaMs(prop.deltaMs) + ')').then(renderHandles);
+            restoreFocusClipId = c.id;
+            commitSet(t, c, prop.anchors, 'Warp ' + c.name + ' (' + fmtDeltaMs(prop.deltaMs) + ')')
+              .then(() => { if (overlay.isConnected) renderHandles(true); })
+              .then(clearRestoreFocus, clearRestoreFocus);
           }
         });
         overlay.append(line, handle);
       });
+      if (wantFocus) {
+        const qHandle = (selAnchor >= 0 && typeof overlay.querySelector === 'function')
+          ? overlay.querySelector('.warp-handle[data-idx="' + selAnchor + '"]')
+          : null;
+        const focusTarget = qHandle || targetHandle || (list.length ? null : overlay);
+        if (focusTarget && typeof focusTarget.focus === 'function') {
+          focusTarget.focus({ preventScroll: true });
+        }
+      }
     }
 
     async function addAt(sec) {
@@ -397,9 +490,15 @@
         if (HX.toast) HX.toast('Cannot add warp marker: ' + prop.reason);
         return;
       }
+      const hadFocus = hasFocusInside(overlay);
+      if (hadFocus) restoreFocusClipId = c.id;
       selAnchor = prop.index;
-      await commitSet(t, c, prop.anchors, 'Add warp marker on ' + c.name);
-      renderHandles();
+      try {
+        await commitSet(t, c, prop.anchors, 'Add warp marker on ' + c.name);
+      } finally {
+        clearRestoreFocus();
+      }
+      if (overlay.isConnected) renderHandles(hadFocus);
     }
 
     overlay.addEventListener('dblclick', (e) => {
@@ -421,9 +520,10 @@
     clearBtn.addEventListener('click', () => {
       if (!getCached(c.id).anchors.length) return;
       selAnchor = -1;
-      commitClear(t, c).then(renderHandles);
+      commitClear(t, c).then(() => { if (overlay.isConnected) renderHandles(); });
     });
 
+    activeMount = { c, overlay, renderHandles };
     renderHandles();
     load(c).then(() => { if (overlay.isConnected) renderHandles(); });
     return { renderHandles, overlay, clearBtn, badge };
@@ -451,7 +551,31 @@
     ctx.restore();
   }
 
-  HX.on('session', () => { cache.clear(); loading.clear(); srcOff.clear(); selAnchor = -1; selClipId = null; });
+  HX.on('session', () => {
+    cache.clear(); loading.clear(); srcOff.clear(); cacheGen.clear();
+    pendingCommitClips.clear(); followSyncClips.clear();
+    selAnchor = -1; selClipId = null; restoreFocusClipId = null; activeMount = null;
+  });
+  HX.on('param', (op) => {
+    if (!op) return;
+    if (op.param === 'regionFollow' || op.param === 'warpToggle' || op.param === 'warpMarkers') {
+      if (HX.mcp && HX.mcp.connected) {
+        if (op.param === 'regionFollow') followSyncClips.add(op.key);
+        else pendingCommitClips.add(op.key);
+      }
+    }
+  });
+  HX.on('regions', () => {
+    pendingCommitClips.clear();
+    if (followSyncClips.size && HX.mcp && HX.mcp.connected && HX.findClip) {
+      const ids = Array.from(followSyncClips);
+      followSyncClips.clear();
+      ids.forEach((id) => {
+        const f = HX.findClip(id);
+        if (f && f.clip && f.clip.kind === 'audio') load(f.clip, { force: true });
+      });
+    }
+  });
 
   HX.warp = {
     EPS,

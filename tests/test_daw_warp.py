@@ -457,6 +457,116 @@ class WarpOnTheEngine(unittest.TestCase):
         self.assertEqual(r["hist"], 0)
         self.assertTrue(any("not known" in t for t in r["toasts"]), r["toasts"])
 
+    def test_sm02_arrow_nudge_and_delete_preserve_handle_focus(self):
+        """SM-02: Arrow nudge & Delete keep keyboard focus on the new .warp-handle across renderHandles and remounts."""
+        from tests import _jscheck
+        cmd = _jscheck.need_runner(self)
+        focus_patch = r"""
+var docActive = null;
+var docDeleteBubbled = 0;
+globalThis.document = {
+  get activeElement() { return docActive; },
+  body: { tag: 'body', classList: { contains: function () { return false; } } },
+};
+(function () {
+  var origH = HX.h;
+  HX.h = function (sel, attrs) {
+    var el = origH.apply(null, arguments);
+    el.contains = function (other) {
+      if (!other) return false;
+      if (other === el) return true;
+      return el.children.some(function (c) { return c && c.contains && c.contains(other); });
+    };
+    el.querySelector = function (q) {
+      var m = q.match(/\[data-idx="([^"]+)"\]/);
+      if (m) return el.children.find(function (c) { return c && c.attrs && c.attrs['data-idx'] === m[1]; }) || null;
+      return null;
+    };
+    el.focus = function (opts) { el._focusOpts = opts || null; docActive = el; };
+    return el;
+  };
+})();
+"""
+        src = (
+            ENGINE
+            + focus_patch
+            + "".join((DAW / "js" / f).read_text(encoding="utf-8") + "\n" for f in ("store.js", "regions.js", "warp.js"))
+            + E2E_SETUP
+            + r"""
+/* Simulate devices.js tearing down old overlay on param regionWarp/regionClearWarp */
+HX.on('param', function (op) {
+  if ((op.param === 'regionWarp' || op.param === 'regionClearWarp') && S.ui.bottom === 'clip' && op.key === S.ui.clipId) {
+    if (view && view.overlay) { view.overlay.isConnected = false; docActive = document.body; }
+    render();
+  }
+});
+S.ui.bottom = 'clip';
+(async function () {
+  eng.warp.r1 = [
+    { source_time: 1.0, timeline_time: 3.0 },
+    { source_time: 3.0, timeline_time: 5.0 }
+  ];
+  render(); await wait(60);
+  var h0 = handles()[0];
+  h0.focus();
+  /* Dispatch ArrowRight like a real browser: focus is on h0 */
+  var arrowStopped = false;
+  h0._l.keydown[0]({ key: 'ArrowRight', altKey: false, preventDefault: function () {}, stopPropagation: function () { arrowStopped = true; } });
+  await wait(80);
+  var activeAfterArrow = docActive;
+  var activeIdxAfterArrow = activeAfterArrow && activeAfterArrow.attrs && activeAfterArrow.attrs['data-idx'];
+  var activeIsNewHandle = !!(activeAfterArrow && activeAfterArrow !== h0 && activeAfterArrow.classList && activeAfterArrow.classList.contains('warp-handle'));
+  var focusOpts = activeAfterArrow && activeAfterArrow._focusOpts;
+
+  /* Now press Delete on the currently focused handle (should NOT bubble to arrange clip delete!) */
+  var delStopped = false, delPrevented = false;
+  if (docActive && docActive._l && docActive._l.keydown && docActive._l.keydown[0]) {
+    docActive._l.keydown[0]({
+      key: 'Delete', altKey: false,
+      preventDefault: function () { delPrevented = true; },
+      stopPropagation: function () { delStopped = true; }
+    });
+  } else {
+    docDeleteBubbled++;
+  }
+  await wait(80);
+  var activeAfterDel = docActive;
+  var activeIdxAfterDel = activeAfterDel && activeAfterDel.attrs && activeAfterDel.attrs['data-idx'];
+  console.log(JSON.stringify({
+    arrowStopped: arrowStopped,
+    activeIdxAfterArrow: activeIdxAfterArrow,
+    activeIsNewHandle: activeIsNewHandle,
+    focusOpts: focusOpts,
+    delStopped: delStopped,
+    delPrevented: delPrevented,
+    docDeleteBubbled: docDeleteBubbled,
+    handlesAfterDel: handles().length,
+    activeIdxAfterDel: activeIdxAfterDel,
+    clipStillExists: !!HX.findClip(S.ui.clipId),
+    remainingTime: times()[0]
+  }));
+})().catch(function (e) { console.log(JSON.stringify({ err: String(e && e.stack) })); });
+"""
+        )
+        with tempfile.TemporaryDirectory() as td:
+            f = Path(td) / "t.js"
+            f.write_text(src, encoding="utf-8")
+            proc = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=60, encoding="utf-8")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        r = json.loads(proc.stdout.strip().splitlines()[-1])
+        self.assertNotIn("err", r)
+        self.assertTrue(r["arrowStopped"])
+        self.assertTrue(r["activeIsNewHandle"])
+        self.assertEqual(r["activeIdxAfterArrow"], "0")
+        self.assertEqual(r["focusOpts"], {"preventScroll": True})
+        self.assertTrue(r["delStopped"])
+        self.assertTrue(r["delPrevented"])
+        self.assertEqual(r["docDeleteBubbled"], 0)
+        self.assertEqual(r["handlesAfterDel"], 1)
+        self.assertEqual(r["activeIdxAfterDel"], "0")
+        self.assertTrue(r["clipStillExists"])
+        self.assertAlmostEqual(r["remainingTime"], 5.0)
+
 
 if __name__ == "__main__":
     unittest.main()
