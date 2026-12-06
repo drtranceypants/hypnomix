@@ -897,7 +897,7 @@ class TestSessionTransport(unittest.TestCase):
         self.assertTrue(r["playing"])
         self.assertFalse(r["rec"])
         # Clip MUST be placed at launch sample 96000 (beat 4), then head-trimmed to 192000 (beat 8) & tail-trimmed to 384000 (beat 16)
-        # so Ardour's region->trim_to sets sourceStartSamples = 96000 (4 beats), preserving exact phase!
+        # so the engine's region->trim_to sets sourceStartSamples = 96000 (4 beats), preserving exact phase!
         self.assertEqual(r["captures"], [{"track_id": "t2", "slot": 0, "at_sample": 96000}])
         self.assertEqual(r["resizes"], [{"regionId": "r1", "startSample": 192000, "endSample": 384000}])
 
@@ -1001,7 +1001,7 @@ loadJs('js/tempogrid.js');
   ctx._onMcp = (name, args) => {
     if (name === 'cue_capture_to_arrangement') {
       capCount++;
-      /* Ardour 0.5.0 MIDI bug: returns orphaned regionId and stale earlier startSample=0 (< at_sample!) */
+      /* Engine 0.5.0 MIDI bug: returns orphaned regionId and stale earlier startSample=0 (< at_sample!) */
       return { trackId: args.track_id, slot: args.slot, regionId: 'orphan-' + capCount, startSample: 0, lengthSamples: 96000 };
     }
     if (name === 'track_get_regions') {
@@ -4664,7 +4664,7 @@ const makeSnap = (sample, rolling, playingSlot, startSample = 0) => ({
     if (launchResolver) { const fn = launchResolver; launchResolver = null; fn(); }
     await launchP;
 
-    /* On every odd trial, also inject a post-RPC transient playingSlot:-1 poll before Ardour confirms slot 1 */
+    /* On every odd trial, also inject a post-RPC transient playingSlot:-1 poll before the engine confirms slot 1 */
     if (trial % 2 === 1) {
       HX.cues.apply(makeSnap(handoverSample + 3600, true, -1, baseSample), HX.cues._seq(), HX.cues._launchGen().doneGen);
     }
@@ -6981,6 +6981,278 @@ function checkRealClipsExport() {
         self.assertIsNotNone(r["domRes"].get("stopping130"), r["domRes"])
         self.assertIn('.slot.no-stop[data-key="23271:5"]', r["domRes"]["queriedSelectors"])
         self.assertFalse(any("[data-track=" in s for s in r["domRes"]["queriedSelectors"]), r["domRes"]["queriedSelectors"])
+
+    def test_r11_4_per_track_bta_while_scene_launch_queued_clears_overridden_and_allows_relaunch(self):
+        """R11-4: Per-track BTA while a clip is in waiting_to_switch and another slot is queued
+        (scene launch) must record ALL stopped/cancelled slots in trackBtaPendingStop so an early
+        poll cannot wipe pending via diffSlotActive and leave the stopped track stuck in C.overridden
+        at 1200ms, while real relaunches (local, cross-tab, or external slot outside the set) still
+        show as playing."""
+        script = r"""
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const root = __ROOT__;
+
+function makeClassList() {
+  const s = new Set();
+  return {
+    add: (c) => s.add(c),
+    remove: (c) => s.delete(c),
+    toggle: (c, f) => { if (f === undefined) { if (s.has(c)) s.delete(c); else s.add(c); } else if (f) s.add(c); else s.delete(c); },
+    contains: (c) => s.has(c),
+  };
+}
+
+function makeTab(opts) {
+  let scheduledPoll = null;
+  let nextPollSnap = null;
+  const bus = {};
+  const broadcasts = [];
+  const btnBta = { id: 'btnBackToArr', classList: makeClassList(), setAttribute: () => {}, getAttribute: () => null };
+  const HX = {
+    S: {
+      session: {
+        name: 'R114Test', path: '/tmp/r114', tempo: 120, meter: [4, 4], sampleRate: 48000, lengthBeats: 32,
+        tracks: [
+          { id: '23271', name: 'Loops', kind: 'audio', real: true, clips: [] },
+        ],
+        returns: [], master: { id: 'm', name: 'Master', isMaster: true },
+      },
+      ui: { view: 'session', backToArr: false },
+      history: [], future: [], launched: {},
+    },
+    T: { playing: true, rec: false, sessionRec: false, beat: 4, anchorBeat: 4, anchorT: 1000 },
+    engineSessionPath: '/tmp/r114',
+    enginePid: 11401,
+    mcp: {
+      connected: true,
+      has: (n) => ['cue_list', 'cue_launch', 'scene_launch', 'cue_stop'].includes(n),
+      call: async (name) => {
+        if (name === 'cue_list') return nextPollSnap;
+        if (name === 'cue_stop') {
+          if (opts.advance) opts.advance(7);
+          return { ok: true };
+        }
+        return { ok: true };
+      },
+    },
+    tabLeader: {
+      id: opts.tabId || 'tab-1',
+      isLeader: () => opts.isLeader !== false,
+      broadcast: (msg) => {
+        broadcasts.push(msg);
+        if (opts.onBroadcast) opts.onBroadcast(msg);
+      },
+    },
+    $: (sel) => (sel === '#btnBackToArr' ? btnBta : null),
+    on: (ev, fn) => { (bus[ev] = bus[ev] || []).push(fn); },
+    emit: (ev, d) => { (bus[ev] || []).forEach((fn) => fn(d)); },
+    track: (id) => HX.S.session.tracks.find((t) => t.id === String(id)),
+    toast: () => {}, log: () => {},
+  };
+  const DateProxy = Object.assign(function (...a) { return new Date(...a); }, { now: () => opts.clock() });
+  const ctx = vm.createContext({
+    window: null, document: { getElementById: () => null, querySelector: () => null },
+    HX, Date: DateProxy, performance: { now: () => opts.clock() },
+    setTimeout: (fn) => { scheduledPoll = fn; return 1; },
+    clearTimeout: () => { scheduledPoll = null; },
+    localStorage: { length: 0, key: () => null, getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    console,
+  });
+  ctx.window = ctx;
+  vm.runInContext(fs.readFileSync(path.join(root, 'js/cues.js'), 'utf8'), ctx);
+  return {
+    HX, broadcasts, btnBta,
+    poll: async (snap) => { nextPollSnap = snap; const fn = scheduledPoll; scheduledPoll = null; await fn(); },
+  };
+}
+
+function makeSnap(sample, playingSlot, s0State, s1State, s1Queued, s2State) {
+  return {
+    sample, sampleRate: 48000, rolling: true, scenes: 8,
+    tracks: [{
+      trackId: '23271', name: 'Loops', dataType: 'audio', playingSlot,
+      slots: [
+        { slot: 0, name: 'Loop 0', state: s0State, queued: false, quantize: 'none' },
+        { slot: 1, name: 'Loop 1', state: s1State, queued: !!s1Queued, quantize: '2bars' },
+        { slot: 2, name: 'Loop 2', state: s2State || 'stopped', queued: false, quantize: 'none' },
+      ],
+    }],
+  };
+}
+
+(async () => {
+  /* 1. Exact reviewer repro + two-tab sync: 23271:0 in waiting_to_switch + 23271:1 queued via scene launch */
+  let now = 1000;
+  let tab1 = null, tab2 = null;
+  tab1 = makeTab({ tabId: 'tab-1', isLeader: true, clock: () => now, advance: (d) => { now += d; }, onBroadcast: (m) => tab2 && tab2.HX.emit('bta-sync', m) });
+  tab2 = makeTab({ tabId: 'tab-2', isLeader: false, clock: () => now, advance: (d) => { now += d; }, onBroadcast: (m) => tab1 && tab1.HX.emit('bta-sync', m) });
+
+  await tab1.poll(makeSnap(96000, 0, 'running', 'stopped', false));
+  await tab2.poll(makeSnap(96000, 0, 'running', 'stopped', false));
+  now = 1050;
+  await tab1.HX.launchScene(1);
+  now = 1100;
+  const queuedSnap = makeSnap(100800, 0, 'waiting_to_switch', 'stopped', true);
+  await tab1.poll(queuedSnap);
+  await tab2.poll(queuedSnap);
+
+  /* Click per-track BTA on 23271 */
+  now = 1200;
+  await tab1.HX.backToArrangement('23271'); // completes at 1207
+  const rightAfterBta = {
+    t1Ov: tab1.HX.cues.isTrackOverridden('23271'),
+    t1Lit: tab1.btnBta.classList.contains('on'),
+    t2Ov: tab2.HX.cues.isTrackOverridden('23271'),
+    t2Lit: tab2.btnBta.classList.contains('on'),
+  };
+
+  /* Early pre-stop poll (+5ms after BTA completed) still reports slot 0 waiting_to_switch + slot 1 queued */
+  now = 1212;
+  const earlySnap = makeSnap(106176, 0, 'waiting_to_switch', 'stopped', true);
+  await tab1.poll(earlySnap);
+  await tab2.poll(earlySnap);
+  const afterEarlyPoll = {
+    t1Ov: tab1.HX.cues.isTrackOverridden('23271'),
+    t1Playing: tab1.HX.cues.tracks['23271'].playingSlot,
+    t1Lit: tab1.btnBta.classList.contains('on'),
+    t2Ov: tab2.HX.cues.isTrackOverridden('23271'),
+    t2Playing: tab2.HX.cues.tracks['23271'].playingSlot,
+    t2Lit: tab2.btnBta.classList.contains('on'),
+  };
+
+  /* Real engine polls at +200ms and +1200ms report track fully stopped */
+  now = 1407;
+  const stoppedSnap1 = makeSnap(115536, -1, 'stopped', 'stopped', false);
+  await tab1.poll(stoppedSnap1);
+  await tab2.poll(stoppedSnap1);
+  now = 2407; // +1200ms after BTA
+  const stoppedSnap2 = makeSnap(163536, -1, 'stopped', 'stopped', false);
+  await tab1.poll(stoppedSnap2);
+  await tab2.poll(stoppedSnap2);
+  const after1200ms = {
+    t1Ov: tab1.HX.cues.isTrackOverridden('23271'),
+    t1Playing: tab1.HX.cues.tracks['23271'].playingSlot,
+    t1Lit: tab1.btnBta.classList.contains('on'),
+    t2Ov: tab2.HX.cues.isTrackOverridden('23271'),
+    t2Playing: tab2.HX.cues.tracks['23271'].playingSlot,
+    t2Lit: tab2.btnBta.classList.contains('on'),
+  };
+
+  /* Real relaunch after stopped -> must show as playing & light BTA again */
+  now = 2500;
+  await tab1.HX.launch('23271', 1);
+  now = 2540;
+  await tab1.poll(makeSnap(169920, 1, 'stopped', 'running', false));
+  await tab2.poll(makeSnap(169920, 1, 'stopped', 'running', false));
+  const afterRelaunch = {
+    t1Ov: tab1.HX.cues.isTrackOverridden('23271'),
+    t1Playing: tab1.HX.cues.tracks['23271'].playingSlot,
+    t1Lit: tab1.btnBta.classList.contains('on'),
+    t2Ov: tab2.HX.cues.isTrackOverridden('23271'),
+    t2Playing: tab2.HX.cues.tracks['23271'].playingSlot,
+    t2Lit: tab2.btnBta.classList.contains('on'),
+  };
+
+  /* 2. External engine launch of slot 2 (outside {0, 1}) during pending window -> shows immediately */
+  let nowExt = 1000;
+  const tabExt = makeTab({ clock: () => nowExt, advance: (d) => { nowExt += d; } });
+  await tabExt.poll(makeSnap(96000, 0, 'waiting_to_switch', 'stopped', true));
+  await tabExt.HX.backToArrangement('23271'); // stops {0, 1} at 1007
+  nowExt = 1060;
+  await tabExt.poll(makeSnap(98880, 2, 'stopped', 'stopped', false, 'running'));
+  const extLaunch = {
+    ov: tabExt.HX.cues.isTrackOverridden('23271'),
+    playing: tabExt.HX.cues.tracks['23271'].playingSlot,
+    slot2State: tabExt.HX.cues.tracks['23271'].slots[2].state,
+    lit: tabExt.btnBta.classList.contains('on'),
+  };
+
+  /* 3. Local relaunch of slot 0 (inside {0, 1}) during pending window -> shows immediately */
+  let nowLoc = 1000;
+  const tabLoc = makeTab({ clock: () => nowLoc, advance: (d) => { nowLoc += d; } });
+  await tabLoc.poll(makeSnap(96000, 0, 'waiting_to_switch', 'stopped', true));
+  await tabLoc.HX.backToArrangement('23271'); // stops {0, 1} at 1007
+  nowLoc = 1060;
+  await tabLoc.HX.launch('23271', 0);
+  nowLoc = 1090;
+  await tabLoc.poll(makeSnap(100320, 0, 'running', 'stopped', false));
+  const locRelaunch = {
+    ov: tabLoc.HX.cues.isTrackOverridden('23271'),
+    playing: tabLoc.HX.cues.tracks['23271'].playingSlot,
+    lit: tabLoc.btnBta.classList.contains('on'),
+  };
+
+  /* 4. BTA clicked right after launchScene(1) BEFORE any poll showed slot 1 queued -> still suppressed & cleared at 1200ms */
+  let nowPre = 1000;
+  const tabPre = makeTab({ clock: () => nowPre, advance: (d) => { nowPre += d; } });
+  await tabPre.poll(makeSnap(96000, 0, 'running', 'stopped', false));
+  nowPre = 1050;
+  await tabPre.HX.launchScene(1); // NO poll before BTA!
+  nowPre = 1060;
+  await tabPre.HX.backToArrangement('23271'); // completes at 1067; captures {0, 1} via trackQueuedLaunchSlot
+  nowPre = 1072;
+  await tabPre.poll(makeSnap(99456, 0, 'waiting_to_switch', 'stopped', true));
+  const preEarly = {
+    ov: tabPre.HX.cues.isTrackOverridden('23271'),
+    playing: tabPre.HX.cues.tracks['23271'].playingSlot,
+    lit: tabPre.btnBta.classList.contains('on'),
+  };
+  nowPre = 2267; // +1200ms stopped
+  await tabPre.poll(makeSnap(156816, -1, 'stopped', 'stopped', false));
+  const pre1200 = {
+    ov: tabPre.HX.cues.isTrackOverridden('23271'),
+    playing: tabPre.HX.cues.tracks['23271'].playingSlot,
+    lit: tabPre.btnBta.classList.contains('on'),
+  };
+
+  console.log(JSON.stringify({ rightAfterBta, afterEarlyPoll, after1200ms, afterRelaunch, extLaunch, locRelaunch, preEarly, pre1200 }));
+})();
+""".replace("__ROOT__", json.dumps(str(ROOT)))
+        r = _run_node(script)
+        # Right after BTA
+        self.assertFalse(r["rightAfterBta"]["t1Ov"], r["rightAfterBta"])
+        self.assertFalse(r["rightAfterBta"]["t1Lit"], r["rightAfterBta"])
+        self.assertFalse(r["rightAfterBta"]["t2Ov"], r["rightAfterBta"])
+        self.assertFalse(r["rightAfterBta"]["t2Lit"], r["rightAfterBta"])
+        # Early pre-stop poll must NOT wipe pending or flash playing / re-override
+        self.assertFalse(r["afterEarlyPoll"]["t1Ov"], r["afterEarlyPoll"])
+        self.assertEqual(r["afterEarlyPoll"]["t1Playing"], -1, r["afterEarlyPoll"])
+        self.assertFalse(r["afterEarlyPoll"]["t1Lit"], r["afterEarlyPoll"])
+        self.assertFalse(r["afterEarlyPoll"]["t2Ov"], r["afterEarlyPoll"])
+        self.assertEqual(r["afterEarlyPoll"]["t2Playing"], -1, r["afterEarlyPoll"])
+        self.assertFalse(r["afterEarlyPoll"]["t2Lit"], r["afterEarlyPoll"])
+        # At 1200ms with engine stopped: NOT overridden, BTA button NOT lit
+        self.assertFalse(r["after1200ms"]["t1Ov"], r["after1200ms"])
+        self.assertEqual(r["after1200ms"]["t1Playing"], -1, r["after1200ms"])
+        self.assertFalse(r["after1200ms"]["t1Lit"], r["after1200ms"])
+        self.assertFalse(r["after1200ms"]["t2Ov"], r["after1200ms"])
+        self.assertEqual(r["after1200ms"]["t2Playing"], -1, r["after1200ms"])
+        self.assertFalse(r["after1200ms"]["t2Lit"], r["after1200ms"])
+        # Real relaunch after stopped shows as playing & lights BTA
+        self.assertTrue(r["afterRelaunch"]["t1Ov"], r["afterRelaunch"])
+        self.assertEqual(r["afterRelaunch"]["t1Playing"], 1, r["afterRelaunch"])
+        self.assertTrue(r["afterRelaunch"]["t1Lit"], r["afterRelaunch"])
+        self.assertTrue(r["afterRelaunch"]["t2Ov"], r["afterRelaunch"])
+        self.assertEqual(r["afterRelaunch"]["t2Playing"], 1, r["afterRelaunch"])
+        self.assertTrue(r["afterRelaunch"]["t2Lit"], r["afterRelaunch"])
+        # External slot 2 (outside stopped set {0, 1}) immediately clears pending & shows playing
+        self.assertTrue(r["extLaunch"]["ov"], r["extLaunch"])
+        self.assertEqual(r["extLaunch"]["playing"], 2, r["extLaunch"])
+        self.assertEqual(r["extLaunch"]["slot2State"], "running", r["extLaunch"])
+        self.assertTrue(r["extLaunch"]["lit"], r["extLaunch"])
+        # Local relaunch of slot 0 during pending window immediately shows playing
+        self.assertTrue(r["locRelaunch"]["ov"], r["locRelaunch"])
+        self.assertEqual(r["locRelaunch"]["playing"], 0, r["locRelaunch"])
+        self.assertTrue(r["locRelaunch"]["lit"], r["locRelaunch"])
+        # Pre-poll queued scene launch -> BTA still suppresses early poll and clears at 1200ms
+        self.assertFalse(r["preEarly"]["ov"], r["preEarly"])
+        self.assertEqual(r["preEarly"]["playing"], -1, r["preEarly"])
+        self.assertFalse(r["preEarly"]["lit"], r["preEarly"])
+        self.assertFalse(r["pre1200"]["ov"], r["pre1200"])
+        self.assertEqual(r["pre1200"]["playing"], -1, r["pre1200"])
+        self.assertFalse(r["pre1200"]["lit"], r["pre1200"])
 
 
 if __name__ == "__main__":

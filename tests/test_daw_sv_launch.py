@@ -802,7 +802,7 @@ class TestSessionRecordFixes(unittest.TestCase):
                     if (name === 'cue_record_stop') {{ currentSlotRegion = nextTakeId; return {{ hasClip: true, regionId: nextTakeId, recordState: 'disabled' }}; }}
                     if (name === 'cue_list') return {{ tracks: [{{ trackId: '23271', slots: currentSlotRegion ? [{{ slot: 5, empty: false, regionId: currentSlotRegion }}] : [] }}] }};
                     if (name === 'cue_set_clip') {{
-                      /* Simulate Ardour cue_set_clip creating a transient clone regionId inside the cue box while original reg-take-1 stays in RegionFactory */
+                      /* Simulate the engine's cue_set_clip creating a transient clone regionId inside the cue box while original reg-take-1 stays in RegionFactory */
                       currentSlotRegion = args.clear ? null : (args.region_id === 'reg-take-1' ? 'reg-clone-1' : args.region_id);
                       return {{ ok: true, regionId: currentSlotRegion }};
                     }}
@@ -867,7 +867,7 @@ class TestSessionRecordFixes(unittest.TestCase):
               console.log(JSON.stringify({{
                 afterTake1, callsAfterTake1, afterUndo1, afterRedo1, afterTake2, afterUndo2,
                 historyLen: history.length,
-                /* regions.js:1359 routes any opHandler with `.undo !== undefined` to Ardour session_undo! Must be undefined! */
+                /* regions.js:1359 routes any opHandler with `.undo !== undefined` to the engine session_undo! Must be undefined! */
                 sessionRecTakeHasUndoProp: window.HX.opHandlers.sessionRecordTake.undo !== undefined,
                 globalQuantHasUndoProp: window.HX.opHandlers.globalLaunchQuant.undo !== undefined,
                 setClipCalls: calls.filter((c) => c.name === 'cue_set_clip').map((c) => c.args),

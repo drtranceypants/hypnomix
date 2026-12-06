@@ -1,6 +1,6 @@
 /* Hypnomix · state, edits, undo, and the engine adapter (mock ⇄ MCP).
    Every change is an "op": { trackId, param, key, before, after }. A history entry is a list of ops.
-   Undo re-sends the "before" values, so it works the same against the mock and against Ardour. */
+   Undo re-sends the "before" values, so it works the same against the mock and against the engine. */
 (function () {
   'use strict';
   const HX = window.HX;
@@ -37,7 +37,7 @@
   const cueClipCache = new Map();
   HX.cueSources = HX.cueSources || {};
   const CUE_STYLE_TO_MODE = { oneshot: 'trigger', retrigger: 'trigger', gate: 'gate', toggle: 'toggle', repeat: 'repeat' };
-  function stripArdourCloneSuffix(name) {
+  function stripEngineCloneSuffix(name) {
     return String(name || '').trim().replace(/\.\d+$/, '');
   }
   HX.resolveCueSourceRegion = function (tid, slotIdx, s) {
@@ -71,9 +71,9 @@
     if (rawName) {
       const byName = t.clips.find((c) => c && String(c.name || '').trim() === rawName);
       if (byName) return byName;
-      const base = stripArdourCloneSuffix(rawName);
+      const base = stripEngineCloneSuffix(rawName);
       if (base) {
-        const byBase = t.clips.find((c) => c && (String(c.name || '').trim() === base || stripArdourCloneSuffix(c.name) === base));
+        const byBase = t.clips.find((c) => c && (String(c.name || '').trim() === base || stripEngineCloneSuffix(c.name) === base));
         if (byBase) return byBase;
       }
     }
