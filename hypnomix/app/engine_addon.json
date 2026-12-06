@@ -6,8 +6,8 @@
   "platforms": {
     "darwin-arm64": {
       "url": "https://github.com/drtranceypants/hypnomix/releases/download/v1.1.0/HypnoMix-engine-0.5.0-mac-arm64.tar.gz",
-      "sha256": "c5563e0e0007ab1c5b99347ffd3b98bc22b1bd1aff9da4545d4b5569d095a7fb",
-      "size": 29298739,
+      "sha256": "9c51626e282dac3c0c94c9a4c0d3845df13a84acbb5ca275f2916f5eac65721e",
+      "size": 27113422,
       "signature": "",
       "min_os": "macOS 13"
     },

@@ -9,7 +9,7 @@ teaser: The installers, the guided setup, and the four ways to work (just the ap
 
 There is one app and one installer for everyone. It carries every HypnoMix tool, for Live, REAPER, HypnoMix Studio or any DAW from
 exported tracks. **HypnoMix Studio** is HypnoMix's own DAW. It is an **add-on**, not a second download: you choose it in Setup (Your DAW) and press **Add
-HypnoMix Studio**, and only then is anything fetched (a download of about 29 MB, about 105 MB once unpacked, on an Apple-silicon Mac, or about 95 MB on Windows (beta), once, from the project's release page, checked against a
+HypnoMix Studio**, and only then is anything fetched (a download of about 27 MB, about 105 MB once unpacked, on an Apple-silicon Mac, or about 95 MB on Windows (beta), once, from the project's release page, checked against a
 SHA-256 fingerprint before it is unpacked; it runs only while the DAW view is open, and **Setup → Extras** removes it). Its
 engine is for **Apple-silicon Macs** (macOS 13 or later), and a **beta** for Windows 10/11 (64-bit) and Intel Macs (macOS 11 or later; Setup marks beta platforms as not tested on many computers yet). Where no archive is published (such as Linux), Setup says HypnoMix Studio is coming later and that HypnoMix Standalone works with Live, REAPER or another DAW, remembers your choice, and downloads nothing. Its engine is a separate program under the GNU General Public License (version 2 or later), a rebranded fork
 of the free open-source DAW it is built on (the wiki article "HypnoMix Studio" says what that is); HypnoMix itself stays MIT and contains none of its code. The engine's source is public at
