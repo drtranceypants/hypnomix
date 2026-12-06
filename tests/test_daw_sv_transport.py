@@ -3825,6 +3825,147 @@ HX.on('transport', () => {
         self.assertEqual(r["playCallsAfterCancel"], 0)
         self.assertFalse(r["playingAfterCancel"])
 
+    def test_r6_1_none_quantize_same_track_handover_writes_two_contiguous_non_overlapping_regions(self):
+        script = r"""
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const ROOT = %s;
+
+const captures = [];
+const resizes = [];
+const evs = {};
+let nextReg = 1;
+let nowMs = 1000;
+let launchResolver = null;
+
+const HX = {
+  $: () => null, $$: () => [],
+  on: (e, fn) => ((evs[e] = evs[e] || []).push(fn)),
+  emit: (e, d) => (evs[e] || []).forEach((fn) => fn(d)),
+  clamp: (v, a, b) => Math.max(a, Math.min(b, v)),
+  log: () => {}, toast: () => {}, info: () => {},
+  exportBusy: () => false, exportRefused: () => false,
+  enginePid: 7171, engineSessionPath: '/tmp/R61Song',
+  refreshRegions: async () => {},
+  liveEngine: { kick: () => {}, rec: async () => {}, loop: async () => ({}) },
+  mcp: {
+    connected: true,
+    tools: ['cue_list', 'cue_launch', 'cue_stop', 'cue_capture_to_arrangement', 'region_resize_samples', 'track_get_regions', 'transport_play', 'transport_stop', 'transport_locate_sample'],
+    has: (n) => HX.mcp.tools.includes(n),
+    call: async (fn, args) => {
+      if (fn === 'cue_launch' && args.slot === 1) {
+        return new Promise((resolve) => { launchResolver = () => resolve({ ok: true }); });
+      }
+      if (fn === 'cue_capture_to_arrangement') {
+        const rid = 'r' + (nextReg++);
+        captures.push({ id: rid, track_id: args.track_id, slot: args.slot, at_sample: args.at_sample, end_sample: args.at_sample + 192000 });
+        return { trackId: args.track_id, slot: args.slot, regionId: rid, startSample: args.at_sample, lengthSamples: 192000 };
+      }
+      if (fn === 'region_resize_samples') {
+        resizes.push(args);
+        const c = captures.find((x) => x.id === args.regionId);
+        if (c) { c.at_sample = args.startSample; c.end_sample = args.endSample; }
+        return { resized: true };
+      }
+      return { ok: true };
+    },
+    play: async () => ({ sample: 0, rolling: true }),
+    stop: async () => ({ sample: 67200, rolling: false }),
+    locate: async () => ({}),
+  },
+};
+const ctx = {
+  window: null, HX,
+  addEventListener: () => {},
+  performance: { now: () => nowMs },
+  requestAnimationFrame: () => 1,
+  setTimeout: () => 1, clearTimeout: () => {},
+  setInterval: () => 1, clearInterval: () => {},
+  console, JSON, Math, Number, String, Array, Object, Boolean, Promise, Set, Map, RegExp, Date, Error, isFinite, parseFloat, parseInt,
+};
+ctx.window = ctx;
+vm.createContext(ctx);
+const load = (rel) => vm.runInContext(fs.readFileSync(path.join(ROOT, rel), 'utf8'), ctx, { filename: rel });
+load('js/store.js');
+HX.S.ui.view = 'session';
+HX.S.session = {
+  name: 'R61Song', path: '/tmp/R61Song', tempo: 120, meter: [4, 4], sig: [4, 4], sampleRate: 48000, lengthBeats: 64,
+  loop: { on: false, start: 0, end: 16 },
+  tracks: [{ id: '23271', name: 'Loops', kind: 'audio', real: true, clips: [], sends: [], devices: [], meter: { l: -120, r: -120, pk: -120 } }],
+  returns: [],
+  master: { id: 'M', name: 'Master', isMaster: true, faderDb: 0, sends: [], devices: [], clips: [], meter: { l: -120, r: -120, pk: -120 } },
+};
+load('js/transport.js');
+load('js/cues.js');
+
+const initSnap = {
+  sample: 0, sampleRate: 48000, rolling: false, scenes: 8,
+  tracks: [{ trackId: '23271', name: 'Loops', dataType: 'audio', playingSlot: -1, slots: [
+    { slot: 0, name: 'Loop A', state: 'stopped', quantize: 'none', lengthSeconds: 4.0, beats: 8, followAction: 'again' },
+    { slot: 1, name: 'Loop B', state: 'stopped', quantize: 'none', lengthSeconds: 4.0, beats: 8, followAction: 'again' },
+  ] }],
+};
+const slot0Running = (sample) => ({
+  sample, sampleRate: 48000, rolling: true, scenes: 8,
+  tracks: [{ trackId: '23271', name: 'Loops', dataType: 'audio', playingSlot: 0, slots: [
+    { slot: 0, name: 'Loop A', state: 'running', quantize: 'none', lengthSeconds: 4.0, beats: 8, positionFraction: sample / 192000, followAction: 'again' },
+    { slot: 1, name: 'Loop B', state: 'stopped', quantize: 'none', lengthSeconds: 4.0, beats: 8, followAction: 'again' },
+  ] }],
+});
+const slot1Running = (sample, startSample) => ({
+  sample, sampleRate: 48000, rolling: true, scenes: 8,
+  tracks: [{ trackId: '23271', name: 'Loops', dataType: 'audio', playingSlot: 1, slots: [
+    { slot: 0, name: 'Loop A', state: 'stopped', quantize: 'none', lengthSeconds: 4.0, beats: 8, followAction: 'again' },
+    { slot: 1, name: 'Loop B', state: 'running', quantize: 'none', lengthSeconds: 4.0, beats: 8, positionFraction: Math.max(0, (sample - startSample) / 192000), followAction: 'again' },
+  ] }],
+});
+
+(async () => {
+  HX.cues.apply(initSnap);
+  await HX.locate(0);
+  HX.toggleRec();
+  await HX.launch('23271', 0);
+  nowMs = 1300; /* 0.3s = 14400 samples */
+  HX.cues.apply(slot0Running(14400), HX.cues._seq());
+
+  /* Start a cue_list poll BEFORE slot 1 launch, then fire None-quantize handover to slot 1 at 0.6s (28800 samples) */
+  const stalePollSeq = HX.cues._seq();
+  const stalePollGen = HX.cues._launchGen().doneGen;
+  nowMs = 1600; /* 0.6s = 28800 samples */
+  const launchP = HX.launch('23271', 1);
+
+  /* Stale in-flight poll arrives WHILE cue_launch(slot 1) is in flight, still reporting outgoing playingSlot: 0! */
+  nowMs = 1650;
+  HX.cues.apply(slot0Running(31200), stalePollSeq, stalePollGen);
+
+  /* Finish cue_launch(slot 1), and also simulate one post-RPC RT-lag poll still reporting outgoing slot 0 */
+  if (launchResolver) launchResolver();
+  await launchP;
+  nowMs = 1700;
+  HX.cues.apply(slot0Running(33600), HX.cues._seq(), HX.cues._launchGen().doneGen);
+
+  /* Engine confirms slot 1 running at 0.9s (43200 samples), then Stop at 1.4s (67200 samples) */
+  nowMs = 1900;
+  HX.cues.apply(slot1Running(43200, 28800), HX.cues._seq(), HX.cues._launchGen().doneGen);
+  nowMs = 2400;
+  await HX.stop();
+
+  console.log(JSON.stringify({ captures }));
+})();
+""" % json.dumps(str(ROOT))
+        r = _run_node(script)
+        caps = sorted(r["captures"], key=lambda c: (c["at_sample"], c["slot"]))
+        # Exactly 2 regions (slot 0 followed by slot 1) with NO overlap
+        self.assertEqual(len(caps), 2, caps)
+        self.assertEqual(caps[0]["slot"], 0)
+        self.assertEqual(caps[1]["slot"], 1)
+        self.assertEqual(caps[0]["at_sample"], 0)
+        self.assertEqual(caps[0]["end_sample"], 28800)
+        self.assertEqual(caps[1]["at_sample"], 28800)
+        self.assertEqual(caps[1]["end_sample"], 67200)
+        self.assertLessEqual(caps[0]["end_sample"], caps[1]["at_sample"])
+
 
 if __name__ == "__main__":
     unittest.main()
