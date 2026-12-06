@@ -887,5 +887,205 @@ class TestRound2PersistenceResolverAndGuards(unittest.TestCase):
         self.assertTrue(out["reloadedNoStop"])
 
 
+class TestRound2SerializedEditsUndoJumpAndCancel(unittest.TestCase):
+    def test_drag_onto_playing_slot_serializes_stops_first_rejects_cross_type_and_undo_redo(self):
+        out = run_node(self, BASE_DOM + r"""
+(async () => {
+  let inflight = 0, maxInflight = 0;
+  const seqLog = [];
+  HX.mcp.call = async (name, args) => {
+    inflight += 1;
+    if (inflight > maxInflight) maxInflight = inflight;
+    seqLog.push({ name, args: JSON.parse(JSON.stringify(args || {})) });
+    await new Promise((r) => Promise.resolve().then(r));
+    inflight -= 1;
+    return { ok: true };
+  };
+  HX.S.ui.view = 'session';
+  HX.S.session = {
+    name: 'DragUndo', tempo: 120, sampleRate: 48000,
+    tracks: [
+      { id: 'a1', name: 'Drums', kind: 'audio', color: '#e05a54', real: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+      { id: 'a2', name: 'Bass', kind: 'audio', color: '#56b986', real: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+      { id: 'm1', name: 'Synth', kind: 'midi', color: '#6488dc', real: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    ],
+    returns: [],
+    master: { id: 'm', name: 'Master', isMaster: true, faderDb: 0, meter: {} },
+  };
+  HX.cues.rows = 4;
+  HX.cues.rolling = true;
+  HX.cues.tracks = {
+    a1: { playingSlot: 0, dataType: 'audio', slots: {
+      0: { slot: 0, empty: false, name: 'Beat 1', regionId: 'r_beat1', state: 'running', followAction: 'jump', jumpTargets: [2], launchStyle: 'oneshot', quantize: 'bar' },
+    } },
+    a2: { playingSlot: 0, dataType: 'audio', slots: {
+      0: { slot: 0, empty: false, name: 'Bass 1', regionId: 'r_bass1', state: 'running', followAction: 'again', launchStyle: 'oneshot', quantize: 'bar' },
+    } },
+    m1: { playingSlot: -1, dataType: 'midi', slots: {} },
+  };
+  HX.mountSession();
+
+  /* F14: Cross-track-type drag (audio -> midi) must be rejected in dragover AND moveOrCopySlot */
+  const a1Slot = viewSession.querySelector('[data-key="a1:0"]');
+  const m1Slot = viewSession.querySelector('[data-key="m1:0"]');
+  const dt = { types: ['application/x-hx-cue-slot'], _d: {}, setData(k, v) { this._d[k] = v; }, getData(k) { return this._d[k] || ''; } };
+  a1Slot.dispatch('dragstart', { dataTransfer: dt });
+  const overMidi = m1Slot.dispatch('dragover', { dataTransfer: dt });
+  a1Slot.dispatch('dragend', {});
+  seqLog.length = 0;
+  const crossOk = await HX.moveOrCopySlot('a1', 0, 'm1', 0, false);
+  const crossCalls = seqLog.length;
+
+  /* F1 + F9: Drag a1:0 onto occupied playing a2:0 -> stops a2 NOW before cue_set_clip, preserves jumpTargets, clears a1:0 */
+  seqLog.length = 0;
+  HX.S.history.length = 0;
+  HX.S.future.length = 0;
+  const moveOk = await HX.moveOrCopySlot('a1', 0, 'a2', 0, false);
+  const stopIdx = seqLog.findIndex((c) => c.name === 'cue_stop' && c.args.track_id === 'a2' && c.args.now === true);
+  const setDstIdx = seqLog.findIndex((c) => c.name === 'cue_set_clip' && c.args.track_id === 'a2' && c.args.slot === 0 && c.args.region_id === 'r_beat1');
+  const jumpPropsCall = seqLog.find((c) => c.name === 'cue_set_props' && c.args.track_id === 'a2' && c.args.slot === 0 && c.args.follow_action === 'jump');
+  const clearSrcIdx = seqLog.findIndex((c) => c.name === 'cue_set_clip' && c.args.track_id === 'a1' && c.args.slot === 0 && c.args.clear === true);
+  const historyAfterMove = HX.S.history.length;
+  const srcAfterMove = !!HX.cues.slot('a1', 0);
+  const dstAfterMove = HX.cues.slot('a2', 0) && HX.cues.slot('a2', 0).name;
+
+  /* Undo restores BOTH a1:0 ('Beat 1') and a2:0 ('Bass 1'); Redo moves 'Beat 1' back to a2:0 and clears a1:0 */
+  await HX.undo();
+  const afterUndo = {
+    a1: HX.cues.slot('a1', 0) && HX.cues.slot('a1', 0).name,
+    a2: HX.cues.slot('a2', 0) && HX.cues.slot('a2', 0).name,
+  };
+  await HX.redo();
+  const afterRedo = {
+    a1: HX.cues.slot('a1', 0) ? HX.cues.slot('a1', 0).name : null,
+    a2: HX.cues.slot('a2', 0) && HX.cues.slot('a2', 0).name,
+  };
+
+  console.log(JSON.stringify({
+    maxInflight,
+    overMidiPrevented: overMidi.defaultPrevented,
+    crossOk, crossCalls, moveOk,
+    stopIdx, setDstIdx, clearSrcIdx,
+    jumpTargets: jumpPropsCall && jumpPropsCall.args.jump_targets,
+    historyAfterMove, srcAfterMove, dstAfterMove, afterUndo, afterRedo,
+  }));
+})();
+""")
+        self.assertEqual(out["maxInflight"], 1, "All cue MCP calls must execute strictly sequentially (no parallel burst)")
+        self.assertFalse(out["overMidiPrevented"], "Audio clip dragover onto MIDI track must NOT allow drop")
+        self.assertFalse(out["crossOk"], "moveOrCopySlot must reject audio->MIDI cross-type move")
+        self.assertEqual(out["crossCalls"], 0)
+        self.assertTrue(out["moveOk"])
+        self.assertGreaterEqual(out["stopIdx"], 0, "Playing destination slot must be stopped with now:true first")
+        self.assertGreater(out["setDstIdx"], out["stopIdx"], "cue_stop(now:true) must run BEFORE cue_set_clip on destination")
+        self.assertGreater(out["clearSrcIdx"], out["setDstIdx"], "Source clear must run after destination write")
+        self.assertEqual(out["jumpTargets"], [2], "Jump follow_action & targets must be preserved on move")
+        self.assertEqual(out["historyAfterMove"], 1)
+        self.assertFalse(out["srcAfterMove"], "Source must be cleared after move (zero duplicates)")
+        self.assertEqual(out["dstAfterMove"], "Beat 1")
+        self.assertEqual(out["afterUndo"], {"a1": "Beat 1", "a2": "Bass 1"})
+        self.assertEqual(out["afterRedo"], {"a1": None, "a2": "Beat 1"})
+
+    def test_jump_target_remapping_scene_undo_redo_and_honest_cancel_scene_launch(self):
+        out = run_node(self, BASE_DOM + r"""
+(async () => {
+  let engineRefusesCancel = true;
+  const propsCalls = [];
+  HX.mcp.call = async (name, args) => {
+    if (name === 'cue_set_props') propsCalls.push(JSON.parse(JSON.stringify(args)));
+    if (name === 'cue_list') {
+      return {
+        tracks: [{
+          trackId: 't1', playingSlot: 0,
+          slots: [
+            { slot: 0, empty: false, name: 'A', state: 'running' },
+            { slot: 1, empty: false, name: 'B', state: engineRefusesCancel ? 'waiting_to_start' : 'stopped', queued: engineRefusesCancel },
+          ],
+        }],
+      };
+    }
+    return { ok: true };
+  };
+  HX.S.ui.view = 'session';
+  HX.S.session = {
+    name: 'SceneJumpCancel', tempo: 120, sampleRate: 48000,
+    tracks: [
+      { id: 't1', name: 'Drums', kind: 'audio', color: '#e05a54', real: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    ],
+    returns: [],
+    master: { id: 'm', name: 'Master', isMaster: true, faderDb: 0, meter: {} },
+  };
+  HX.cues.rows = 4;
+  HX.cues.tracks = {
+    t1: { playingSlot: 0, dataType: 'audio', slots: {
+      0: { slot: 0, empty: false, name: 'Intro', regionId: 'r0', state: 'running', followAction: 'jump', jumpTargets: [2] },
+      1: { slot: 1, empty: false, name: 'Verse', regionId: 'r1', state: 'waiting_to_start', queued: true },
+      2: { slot: 2, empty: false, name: 'Chorus', regionId: 'r2', state: 'stopped' },
+    } },
+  };
+  HX.mountSession();
+
+  /* F4: Engine 0.5.0 leaves slot 1 still queued after cancel attempt -> must return false & NEVER toast "Cancelled" */
+  toasts.length = 0;
+  const cancelFail = await HX.cancelSceneLaunch(1);
+  const failToasts = toasts.slice();
+
+  /* Now simulate an engine that actually unqueues slot 1 -> returns true & toasts "Cancelled" */
+  engineRefusesCancel = false;
+  toasts.length = 0;
+  const cancelOk = await HX.cancelSceneLaunch(1);
+  const okToasts = toasts.slice();
+
+  /* F9: Insert Scene below row 0 -> row 2 shifts to row 3 AND unshifted row 0's jumpTargets remaps [2] -> [3] */
+  propsCalls.length = 0;
+  HX.S.history.length = 0;
+  await HX.insertScene(0);
+  const jtAfterInsert = HX.cues.slot('t1', 0).jumpTargets.slice();
+  const propsAfterInsert = propsCalls.filter((c) => c.slot === 0 && c.follow_action === 'jump').map((c) => c.jump_targets);
+
+  /* Undo Insert Scene restores row 0's jumpTargets back to [2] and moves 'Chorus' back to row 2; Redo puts it back to [3] */
+  await HX.undo();
+  const afterInsertUndo = { r2: HX.cues.slot('t1', 2) && HX.cues.slot('t1', 2).name, jt0: HX.cues.slot('t1', 0).jumpTargets.slice() };
+  await HX.redo();
+  const afterInsertRedo = { r3: HX.cues.slot('t1', 3) && HX.cues.slot('t1', 3).name, jt0: HX.cues.slot('t1', 0).jumpTargets.slice() };
+
+  /* Reorder Scene 3 -> 1: row 0's jumpTargets remaps [3] -> [1], and Undo/Redo reverses it cleanly */
+  await HX.reorderScene(3, 1);
+  const jtAfterReorder = HX.cues.slot('t1', 0).jumpTargets.slice();
+  await HX.undo();
+  const jtAfterReorderUndo = HX.cues.slot('t1', 0).jumpTargets.slice();
+
+  /* Rename Scene Undo/Redo */
+  HX.renameScene(0, 'Verse 128 BPM');
+  const nameAfterRename = viewSession.querySelector('[data-key="scene:0"]').querySelector('.scene-name').textContent;
+  await HX.undo();
+  const nameAfterRenameUndo = viewSession.querySelector('[data-key="scene:0"]').querySelector('.scene-name').textContent;
+  await HX.redo();
+  const nameAfterRenameRedo = viewSession.querySelector('[data-key="scene:0"]').querySelector('.scene-name').textContent;
+
+  console.log(JSON.stringify({
+    cancelFail, failToasts, cancelOk, okToasts,
+    jtAfterInsert, propsAfterInsert,
+    afterInsertUndo, afterInsertRedo,
+    jtAfterReorder, jtAfterReorderUndo,
+    nameAfterRename, nameAfterRenameUndo, nameAfterRenameRedo,
+  }));
+})();
+""")
+        self.assertFalse(out["cancelFail"], "cancelSceneLaunch must return false when fresh cue_list still shows queued")
+        self.assertFalse(any("Cancelled" in t for t in out["failToasts"]), f"Must NEVER toast Cancelled when still queued: {out['failToasts']}")
+        self.assertTrue(out["cancelOk"])
+        self.assertTrue(any("Cancelled" in t for t in out["okToasts"]))
+        self.assertEqual(out["jtAfterInsert"], [3], "Unshifted row 0 jumpTargets must remap [2] -> [3] on insertScene(0)")
+        self.assertIn([3], out["propsAfterInsert"])
+        self.assertEqual(out["afterInsertUndo"], {"r2": "Chorus", "jt0": [2]})
+        self.assertEqual(out["afterInsertRedo"], {"r3": "Chorus", "jt0": [3]})
+        self.assertEqual(out["jtAfterReorder"], [1], "Row 0 jumpTargets must remap [3] -> [1] on reorderScene(3, 1)")
+        self.assertEqual(out["jtAfterReorderUndo"], [3])
+        self.assertEqual(out["nameAfterRename"], "Verse 128 BPM")
+        self.assertEqual(out["nameAfterRenameUndo"], "Scene 1")
+        self.assertEqual(out["nameAfterRenameRedo"], "Verse 128 BPM")
+
+
 if __name__ == "__main__":
     unittest.main()

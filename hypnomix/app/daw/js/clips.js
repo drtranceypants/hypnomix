@@ -24,6 +24,28 @@
   let selSlotAnchor = null;
   let minEngineRows = 0;
   let sceneOpBusy = false;
+  let activeSlotDrag = null;
+  let engineCannotCancelSwitch = false;
+  let cueEditQueue = Promise.resolve();
+  function enqueueCueEdit(fn) {
+    const run = () => Promise.resolve().then(fn);
+    const p = cueEditQueue.then(run, run);
+    cueEditQueue = p.catch(() => {});
+    return p;
+  }
+  function pushGridUndo(label, undoFn, redoFn) {
+    if (!S || !Array.isArray(S.history)) return;
+    S.history.push({
+      label,
+      ops: [],
+      source: 'you',
+      t: Date.now(),
+      undo: () => enqueueCueEdit(undoFn),
+      redo: () => enqueueCueEdit(redoFn),
+    });
+    S.future = [];
+    if (HX.emit) HX.emit('history');
+  }
   const live = () => !!(HX.cues && HX.cues.available());
   const sceneNames = {};
   const GRID_STATE_PREFIX = 'hx.sessionGrid.';
@@ -153,7 +175,7 @@
     }
     if (dirty) saveGridState();
   }
-  async function setEmptyStopButton(tid, n, noStop) {
+  async function applyEmptyStopButton(tid, n, noStop) {
     const key = tid + ':' + n;
     if (noStop) noStopSlots.add(key);
     else noStopSlots.delete(key);
@@ -169,6 +191,19 @@
       try { await HX.mcp.call('cue_set_props', { track_id: tid, slot: n, cue_isolated: !!noStop }); } catch (_) {}
     }
     render();
+    return true;
+  }
+  async function setEmptyStopButton(tid, n, noStop, opts) {
+    const key = tid + ':' + n;
+    const prev = noStopSlots.has(key);
+    const next = !!noStop;
+    if (prev === next) return false;
+    await enqueueCueEdit(() => applyEmptyStopButton(tid, n, next));
+    if (!(opts && opts.noUndo)) {
+      const t = HX.track ? HX.track(tid) : null;
+      const lbl = (next ? 'Remove' : 'Add') + ' Stop Button (' + (t ? t.name : tid) + ' · Slot ' + (n + 1) + ')';
+      pushGridUndo(lbl, () => applyEmptyStopButton(tid, n, prev), () => applyEmptyStopButton(tid, n, next));
+    }
     return true;
   }
   HX.setEmptyStopButton = setEmptyStopButton;
@@ -285,23 +320,39 @@
     return parsed;
   };
 
-  HX.renameScene = function (idx, nextName) {
-    const trimmed = String(nextName || '').trim();
-    if (!trimmed) return false;
+  function applySceneRenameLocal(idx, name) {
+    const trimmed = String(name || '').trim();
     if (live()) {
-      sceneNames[idx] = trimmed;
+      if (!trimmed || isAutoSceneName(trimmed)) delete sceneNames[idx];
+      else sceneNames[idx] = trimmed;
       saveGridState();
       if (HX.mcp && HX.mcp.has && HX.mcp.has('scene/rename')) {
-        try { HX.mcp.call('scene/rename', { index: Number(idx), name: trimmed }).catch(() => {}); } catch (_) {}
+        try { HX.mcp.call('scene/rename', { index: Number(idx), name: trimmed || ('Scene ' + (idx + 1)) }).catch(() => {}); } catch (_) {}
       }
     } else if (S.scenes && S.scenes[idx]) {
-      S.scenes[idx].name = trimmed;
-      sceneNames[idx] = trimmed;
+      S.scenes[idx].name = trimmed || ('Scene ' + (idx + 1));
+      if (!trimmed || isAutoSceneName(trimmed)) delete sceneNames[idx];
+      else sceneNames[idx] = trimmed;
       saveGridState();
     } else {
       return false;
     }
     render();
+    return true;
+  }
+  HX.renameScene = function (idx, nextName, opts) {
+    const trimmed = String(nextName || '').trim();
+    if (!trimmed) return false;
+    const prevName = live()
+      ? (sceneNames[idx] || ('Scene ' + (idx + 1)))
+      : ((S.scenes && S.scenes[idx] && S.scenes[idx].name) || ('Scene ' + (idx + 1)));
+    if (prevName === trimmed) return false;
+    if (!applySceneRenameLocal(idx, trimmed)) return false;
+    if (!(opts && opts.noUndo)) {
+      pushGridUndo('Rename Scene ' + (idx + 1),
+        () => { applySceneRenameLocal(idx, prevName); },
+        () => { applySceneRenameLocal(idx, trimmed); });
+    }
     return true;
   };
 
@@ -314,6 +365,18 @@
       if (i >= 0) { const n = +focusKey.slice(i + 1); if (Number.isInteger(n) && n >= 0) return n; }
     }
     return null;
+  }
+  function mapJumpTargetsList(raw, rowMapFn) {
+    const arr = Array.isArray(raw) ? raw : [];
+    const mapped = [];
+    for (let i = 0; i < arr.length; i++) {
+      const r = Number(arr[i]);
+      if (!Number.isInteger(r) || r < 0 || r > 15) continue;
+      const next = typeof rowMapFn === 'function' ? rowMapFn(r) : r;
+      if (Number.isInteger(next) && next >= 0 && next <= 15 && mapped.indexOf(next) < 0) mapped.push(next);
+    }
+    mapped.sort((a, b) => a - b);
+    return mapped;
   }
   function extractSlotProps(s) {
     if (!s) return {};
@@ -334,24 +397,228 @@
     const iso = prop(s, 'cueIsolated', 'cue_isolated', null); if (iso != null) out.cue_isolated = !!iso;
     return out;
   }
-  function slotSourceSpec(s) {
+  function extractJumpProps(s, rowMapFn) {
+    if (!s) return null;
+    const fa = prop(s, 'followAction', 'follow_action', 'none');
+    const fa2 = prop(s, 'followAction2', 'follow_action2', 'none');
+    if (fa !== 'jump' && fa2 !== 'jump') return null;
+    const jp = {};
+    if (fa === 'jump') {
+      const jt = mapJumpTargetsList(prop(s, 'jumpTargets', 'jump_targets', []), rowMapFn);
+      if (jt.length) { jp.follow_action = 'jump'; jp.jump_targets = jt; }
+      else { jp.follow_action = 'none'; }
+    }
+    if (fa2 === 'jump') {
+      const jt2 = mapJumpTargetsList(prop(s, 'jumpTargets2', 'jump_targets2', []), rowMapFn);
+      if (jt2.length) { jp.follow_action2 = 'jump'; jp.jump_targets2 = jt2; }
+      else { jp.follow_action2 = 'none'; }
+    }
+    const fp = prop(s, 'followProbability', 'follow_probability', null);
+    if (fp != null && fa && fa !== 'none' && fa2 && fa2 !== 'none') jp.follow_probability = fp;
+    const fc = prop(s, 'followCount', 'follow_count', null);
+    if (fc != null && fc > 0) jp.follow_count = fc;
+    const fl = prop(s, 'followLengthBars', 'follow_length_bars', s.useFollowLength && s.followLength ? s.followLength.bars : null);
+    if (fl != null && fl > 0) jp.follow_length_bars = fl;
+    return Object.keys(jp).length ? jp : null;
+  }
+  function cloneSlotObj(s, rowMapFn) {
+    if (!s || s.empty) return null;
+    const copy = Object.assign({}, s);
+    const jt = prop(s, 'jumpTargets', 'jump_targets', null);
+    if (Array.isArray(jt)) {
+      const mapped = mapJumpTargetsList(jt, rowMapFn);
+      copy.jumpTargets = mapped;
+      if (copy.followAction === 'jump' && !mapped.length) copy.followAction = 'none';
+    }
+    const jt2 = prop(s, 'jumpTargets2', 'jump_targets2', null);
+    if (Array.isArray(jt2)) {
+      const mapped2 = mapJumpTargetsList(jt2, rowMapFn);
+      copy.jumpTargets2 = mapped2;
+      if (copy.followAction2 === 'jump' && !mapped2.length) copy.followAction2 = 'none';
+    }
+    return copy;
+  }
+  function slotSourceSpec(s, rowMapFn, tid, slotIdx) {
     if (!s || s.empty) return null;
     const props = extractSlotProps(s);
-    if (s.regionId) return { regionId: s.regionId, props };
+    const jumpProps = extractJumpProps(s, rowMapFn);
+    const srcMeta = (tid != null && slotIdx != null && HX.cueSources && HX.cueSources[tid + ':' + slotIdx]) || null;
+    const srcRid = (srcMeta && srcMeta.sourceRegionId) || null;
+    if (s.regionId) return { regionId: s.regionId, sourceRegionId: srcRid || s.regionId, props, jumpProps };
     const f = s.file || s.path || s.sourcePath;
-    if (f) return { file: f, props };
+    if (f) return { file: f, props, jumpProps };
     return null;
+  }
+  async function stopSlotIfLive(tid, row) {
+    if (!engine || !(HX.mcp && HX.mcp.has && HX.mcp.has('cue_stop'))) return false;
+    const tr = C() && C().tracks && C().tracks[tid];
+    const sl = tr && tr.slots && tr.slots[row];
+    const isLive = !!((tr && tr.playingSlot === row) || (sl && !sl.empty && (isSlotPlayingState(sl.state) || isSlotQueuedState(sl))));
+    if (!isLive) return false;
+    try { await HX.mcp.call('cue_stop', { track_id: tid, now: true }); } catch (_) {}
+    if (tr && tr.playingSlot === row) tr.playingSlot = -1;
+    if (sl) { sl.state = 'stopped'; sl.queued = false; }
+    return true;
+  }
+  async function applySlotSpec(tid, slot, spec) {
+    await stopSlotIfLive(tid, slot);
+    await HX.cueSetClip(tid, slot, spec);
+    if (!spec.clear && spec.jumpProps && HX.mcp && HX.mcp.has && HX.mcp.has('cue_set_props')) {
+      await HX.mcp.call('cue_set_props', Object.assign({ track_id: tid, slot }, spec.jumpProps));
+    }
   }
   async function runSlotBatch(jobs) {
     if (!jobs.length) return;
-    let cur = 0;
-    const worker = async () => {
-      while (cur < jobs.length) {
-        const j = jobs[cur++];
-        try { await HX.cueSetClip(j.tid, j.slot, j.src); } catch (_) {}
+    /* Strict FIFO serialization: never issue parallel cue_set_clip calls to the engine */
+    for (let i = 0; i < jobs.length; i++) {
+      const j = jobs[i];
+      try { await applySlotSpec(j.tid, j.slot, j.src); } catch (_) {}
+    }
+  }
+  async function remapAllJumpTargets(rowMapFn, skipKeysSet) {
+    const trks = (C() && C().tracks) || {};
+    for (const tid in trks) {
+      const slots = (trks[tid] && trks[tid].slots) || {};
+      for (const rk in slots) {
+        const row = +rk;
+        const s = slots[rk];
+        if (!s || s.empty) continue;
+        if (skipKeysSet && skipKeysSet.has(tid + ':' + row)) continue;
+        const fa = prop(s, 'followAction', 'follow_action', 'none');
+        const fa2 = prop(s, 'followAction2', 'follow_action2', 'none');
+        if (fa !== 'jump' && fa2 !== 'jump') continue;
+        const old1 = mapJumpTargetsList(prop(s, 'jumpTargets', 'jump_targets', []));
+        const new1 = fa === 'jump' ? mapJumpTargetsList(old1, rowMapFn) : old1;
+        const old2 = mapJumpTargetsList(prop(s, 'jumpTargets2', 'jump_targets2', []));
+        const new2 = fa2 === 'jump' ? mapJumpTargetsList(old2, rowMapFn) : old2;
+        const changed1 = fa === 'jump' && JSON.stringify(old1) !== JSON.stringify(new1);
+        const changed2 = fa2 === 'jump' && JSON.stringify(old2) !== JSON.stringify(new2);
+        if (!changed1 && !changed2) continue;
+        const jp = {};
+        if (changed1) {
+          if (new1.length) { jp.follow_action = 'jump'; jp.jump_targets = new1; s.jumpTargets = new1; }
+          else { jp.follow_action = 'none'; s.followAction = 'none'; s.jumpTargets = []; }
+        }
+        if (changed2) {
+          if (new2.length) { jp.follow_action2 = 'jump'; jp.jump_targets2 = new2; s.jumpTargets2 = new2; }
+          else { jp.follow_action2 = 'none'; s.followAction2 = 'none'; s.jumpTargets2 = []; }
+        }
+        if (HX.mcp && HX.mcp.has && HX.mcp.has('cue_set_props')) {
+          try { await HX.mcp.call('cue_set_props', Object.assign({ track_id: tid, slot: row }, jp)); } catch (_) {}
+        }
       }
+    }
+  }
+  function remapSetRowKeys(setObj, rowMapFn) {
+    const next = new Set();
+    setObj.forEach((k) => {
+      const i = k.lastIndexOf(':');
+      if (i < 0) return;
+      const tid = k.slice(0, i), r = +k.slice(i + 1);
+      const nr = rowMapFn(r);
+      if (Number.isInteger(nr) && nr >= 0 && nr <= 15) next.add(tid + ':' + nr);
+    });
+    setObj.clear();
+    next.forEach((k) => setObj.add(k));
+  }
+  function remapSourcesRowKeys(rowMapFn) {
+    if (!HX.cueSources) return;
+    const next = {};
+    for (const k in HX.cueSources) {
+      const i = k.lastIndexOf(':');
+      if (i < 0) continue;
+      const tid = k.slice(0, i), r = +k.slice(i + 1);
+      const nr = rowMapFn(r);
+      if (Number.isInteger(nr) && nr >= 0 && nr <= 15) next[tid + ':' + nr] = Object.assign({}, HX.cueSources[k]);
+    }
+    HX.cueSources = next;
+  }
+  function captureEngineGridSnapshot() {
+    const trks = (C() && C().tracks) || {};
+    const slots = {};
+    for (const tid in trks) {
+      slots[tid] = {};
+      const sls = (trks[tid] && trks[tid].slots) || {};
+      for (const rk in sls) {
+        const s = sls[rk];
+        if (s && !s.empty) slots[tid][+rk] = cloneSlotObj(s);
+      }
+    }
+    return {
+      slots,
+      sceneNames: Object.assign({}, sceneNames),
+      sceneBeats: S.sceneBeats ? Object.assign({}, S.sceneBeats) : null,
+      deactivated: Array.from(deactivatedSlots),
+      noStop: Array.from(noStopSlots),
+      cueSources: Object.assign({}, HX.cueSources || {}),
+      minEngineRows,
+      rows: (C() && C().rows) || 8,
     };
-    await Promise.all(Array.from({ length: Math.min(4, jobs.length) }, worker));
+  }
+  function slotSigForDiff(s) {
+    if (!s || s.empty) return '';
+    return JSON.stringify([s.regionId || '', s.file || '', s.name || '', prop(s, 'followAction', 'follow_action', ''), prop(s, 'jumpTargets', 'jump_targets', []), prop(s, 'followAction2', 'follow_action2', ''), prop(s, 'jumpTargets2', 'jump_targets2', []), prop(s, 'launchStyle', 'launch_style', ''), prop(s, 'quantize', 'quantize', ''), prop(s, 'gainDb', 'gain_db', 0), prop(s, 'cueIsolated', 'cue_isolated', false)]);
+  }
+  async function restoreEngineGridSnapshot(snap) {
+    if (!snap) return;
+    const trks = (C() && C().tracks) || {};
+    const tids = new Set([...Object.keys(trks), ...Object.keys(snap.slots || {})]);
+    const jobs = [];
+    for (const tid of tids) {
+      for (let r = 0; r < 16; r++) {
+        const cur = trks[tid] && trks[tid].slots && trks[tid].slots[r];
+        const want = snap.slots && snap.slots[tid] && snap.slots[tid][r];
+        if (slotSigForDiff(cur) === slotSigForDiff(want)) continue;
+        if (want) {
+          const spec = slotSourceSpec(want, null, tid, r);
+          if (spec) { jobs.push({ tid, slot: r, src: spec }); localSetEngineSlot(tid, r, want); }
+        } else if (cur && !cur.empty) {
+          jobs.push({ tid, slot: r, src: { clear: true } });
+          localSetEngineSlot(tid, r, null);
+        }
+      }
+    }
+    await runSlotBatch(jobs);
+    Object.keys(sceneNames).forEach((k) => { delete sceneNames[k]; });
+    Object.keys(snap.sceneNames || {}).forEach((k) => { sceneNames[k] = snap.sceneNames[k]; });
+    if (snap.sceneBeats) S.sceneBeats = Object.assign({}, snap.sceneBeats);
+    else delete S.sceneBeats;
+    deactivatedSlots.clear();
+    (snap.deactivated || []).forEach((k) => deactivatedSlots.add(k));
+    noStopSlots.clear();
+    (snap.noStop || []).forEach((k) => noStopSlots.add(k));
+    HX.cueSources = Object.assign({}, snap.cueSources || {});
+    minEngineRows = snap.minEngineRows || 0;
+    if (C()) C().rows = snap.rows || 8;
+    await persistSceneNamesRange(0, Math.min(15, Math.max(engineRowsCount() - 1, Object.keys(sceneNames).reduce((a, b) => Math.max(a, +b), 0))));
+    saveGridState();
+    if (C() && C().kick) C().kick();
+    render();
+  }
+  function captureDemoGridSnapshot() {
+    return {
+      scenes: (S.scenes || []).map((sc) => ({
+        name: sc.name, len: sc.len, loopable: sc.loopable,
+        slots: (sc.slots || []).map((x) => (x ? Object.assign({}, x) : null)),
+      })),
+      launched: JSON.parse(JSON.stringify(S.launched || {})),
+      deactivated: Array.from(deactivatedSlots),
+      sceneNames: Object.assign({}, sceneNames),
+    };
+  }
+  function restoreDemoGridSnapshot(snap) {
+    if (!snap) return;
+    S.scenes = (snap.scenes || []).map((sc) => ({
+      name: sc.name, len: sc.len, loopable: sc.loopable,
+      slots: (sc.slots || []).map((x) => (x ? Object.assign({}, x) : null)),
+    }));
+    S.launched = JSON.parse(JSON.stringify(snap.launched || {}));
+    deactivatedSlots.clear();
+    (snap.deactivated || []).forEach((k) => deactivatedSlots.add(k));
+    Object.keys(sceneNames).forEach((k) => { delete sceneNames[k]; });
+    Object.keys(snap.sceneNames || {}).forEach((k) => { sceneNames[k] = snap.sceneNames[k]; });
+    saveGridState();
+    render();
   }
   function engineRowsCount() {
     return Math.min(16, Math.max(inDjHost() ? 4 : 1, (C() && C().rows) || 0, minEngineRows));
@@ -386,6 +653,12 @@
   }
   async function moveOrCopySlot(srcTid, srcRow, dstTid, dstRow, copy) {
     if (srcTid === dstTid && srcRow === dstRow) return false;
+    const srcTrack = HX.track ? HX.track(srcTid) : null;
+    const dstTrack = HX.track ? HX.track(dstTid) : null;
+    if (srcTrack && dstTrack && srcTrack.kind && dstTrack.kind && srcTrack.kind !== dstTrack.kind) {
+      HX.toast && HX.toast('Cannot drop ' + srcTrack.kind.toUpperCase() + ' clip onto ' + dstTrack.kind.toUpperCase() + ' track', 2800);
+      return false;
+    }
     if (!engine) {
       const allTracks = (S.session && S.session.tracks) || [];
       const srcTi = allTracks.findIndex((t) => t && t.id === srcTid);
@@ -393,6 +666,7 @@
       if (srcTi < 0 || dstTi < 0 || !S.scenes || !S.scenes[srcRow] || !S.scenes[dstRow]) return false;
       const src = S.scenes[srcRow].slots[srcTi];
       if (!src) return false;
+      const beforeSnap = captureDemoGridSnapshot();
       S.scenes[dstRow].slots[dstTi] = Object.assign({}, src);
       if (!copy) {
         S.scenes[srcRow].slots[srcTi] = null;
@@ -400,53 +674,144 @@
           if (srcTid === dstTid) S.launched[srcTid].scene = dstRow;
         }
       }
+      const afterSnap = captureDemoGridSnapshot();
+      pushGridUndo((copy ? 'Copy ' : 'Move ') + src.name + ' to slot ' + (dstRow + 1),
+        () => restoreDemoGridSnapshot(beforeSnap),
+        () => restoreDemoGridSnapshot(afterSnap));
       render();
       HX.toast && HX.toast((copy ? 'Copied ' : 'Moved ') + src.name + ' to slot ' + (dstRow + 1), 2000);
       return true;
     }
     if (HX.editBlocked && HX.editBlocked()) { HX.toast && HX.toast(HX.editBlocked(), 3600); return false; }
-    const src = C().slot(srcTid, srcRow);
-    const spec = slotSourceSpec(src);
-    if (!spec) { HX.toast && HX.toast('Cannot move this clip slot (missing source region/file)', 3200); return false; }
-    try {
-      await HX.cueSetClip(dstTid, dstRow, spec);
-      localSetEngineSlot(dstTid, dstRow, src);
-      if (!copy) {
-        await HX.cueSetClip(srcTid, srcRow, { clear: true });
-        localSetEngineSlot(srcTid, srcRow, null);
+    return enqueueCueEdit(async () => {
+      const src = C().slot(srcTid, srcRow);
+      const spec = slotSourceSpec(src, null, srcTid, srcRow);
+      if (!spec) { HX.toast && HX.toast('Cannot move this clip slot (missing source region/file)', 3200); return false; }
+      const srcClone = cloneSlotObj(src);
+      const dstPrev = cloneSlotObj(C().slot(dstTid, dstRow));
+      const dstPrevSpec = dstPrev ? slotSourceSpec(dstPrev, null, dstTid, dstRow) : null;
+      const srcKey = srcTid + ':' + srcRow, dstKey = dstTid + ':' + dstRow;
+      const prevDeactSrc = deactivatedSlots.has(srcKey), prevDeactDst = deactivatedSlots.has(dstKey);
+      const prevNoStopDst = noStopSlots.has(dstKey);
+      const prevSrcMeta = HX.cueSources && HX.cueSources[srcKey] ? Object.assign({}, HX.cueSources[srcKey]) : null;
+      const prevDstMeta = HX.cueSources && HX.cueSources[dstKey] ? Object.assign({}, HX.cueSources[dstKey]) : null;
+      let srcWasPlaying = false;
+      try {
+        /* 1. Stop destination first if it is currently playing or queued (prevents engine 0.5.0 deadlock/timeout) */
+        await stopSlotIfLive(dstTid, dstRow);
+        /* 2. If moving a playing clip, stop source before modifying its trigger */
+        if (!copy) srcWasPlaying = await stopSlotIfLive(srcTid, srcRow);
+        /* 3. Set destination clip + jump properties */
+        let dstWritten = false;
+        try {
+          await applySlotSpec(dstTid, dstRow, spec);
+          dstWritten = true;
+        } catch (setErr) {
+          /* Verify via fresh cue_list whether destination actually accepted the clip before giving up */
+          try {
+            const check = await HX.mcp.call('cue_list', {}, { quiet: true });
+            const cTr = check && Array.isArray(check.tracks) && check.tracks.find((x) => x && x.trackId === dstTid);
+            const cSl = cTr && Array.isArray(cTr.slots) && cTr.slots.find((x) => x && x.slot === dstRow && !x.empty);
+            if (cSl && (cSl.name === srcClone.name || cSl.regionId === srcClone.regionId)) dstWritten = true;
+          } catch (_) {}
+          if (!dstWritten) throw setErr;
+        }
+        localSetEngineSlot(dstTid, dstRow, srcClone);
+        noStopSlots.delete(dstKey);
+        if (prevDeactSrc) deactivatedSlots.add(dstKey);
+        else deactivatedSlots.delete(dstKey);
+        if (prevSrcMeta) { HX.cueSources = HX.cueSources || {}; HX.cueSources[dstKey] = Object.assign({}, prevSrcMeta); }
+        /* 4. If moving, ALWAYS clear source so no duplicate is ever left behind */
+        if (!copy) {
+          await HX.cueSetClip(srcTid, srcRow, { clear: true });
+          localSetEngineSlot(srcTid, srcRow, null);
+          deactivatedSlots.delete(srcKey);
+          if (HX.cueSources) delete HX.cueSources[srcKey];
+        }
+        /* 5. Re-launch moved clip if it was playing on the same track */
+        if (!copy && srcWasPlaying && srcTid === dstTid && HX.mcp && HX.mcp.has && HX.mcp.has('cue_launch')) {
+          try { await HX.mcp.call('cue_launch', { track_id: dstTid, slot: dstRow }); } catch (_) {}
+        }
+        saveGridState();
+        if (C() && C().kick) C().kick();
+        render();
+        const label = (copy ? 'Copy ' : 'Move ') + (srcClone.name || 'clip') + ' to slot ' + (dstRow + 1);
+        pushGridUndo(label, async () => {
+          await stopSlotIfLive(dstTid, dstRow);
+          if (!copy) {
+            await applySlotSpec(srcTid, srcRow, spec);
+            localSetEngineSlot(srcTid, srcRow, srcClone);
+            if (prevDeactSrc) deactivatedSlots.add(srcKey); else deactivatedSlots.delete(srcKey);
+            if (prevSrcMeta) { HX.cueSources = HX.cueSources || {}; HX.cueSources[srcKey] = Object.assign({}, prevSrcMeta); }
+          }
+          if (dstPrevSpec) {
+            await applySlotSpec(dstTid, dstRow, dstPrevSpec);
+            localSetEngineSlot(dstTid, dstRow, dstPrev);
+          } else {
+            await HX.cueSetClip(dstTid, dstRow, { clear: true });
+            localSetEngineSlot(dstTid, dstRow, null);
+          }
+          if (prevDeactDst) deactivatedSlots.add(dstKey); else deactivatedSlots.delete(dstKey);
+          if (prevNoStopDst) noStopSlots.add(dstKey); else noStopSlots.delete(dstKey);
+          if (prevDstMeta) { HX.cueSources = HX.cueSources || {}; HX.cueSources[dstKey] = Object.assign({}, prevDstMeta); }
+          else if (HX.cueSources) delete HX.cueSources[dstKey];
+          saveGridState();
+          if (C() && C().kick) C().kick();
+          render();
+        }, async () => {
+          await stopSlotIfLive(dstTid, dstRow);
+          if (!copy) await stopSlotIfLive(srcTid, srcRow);
+          await applySlotSpec(dstTid, dstRow, spec);
+          localSetEngineSlot(dstTid, dstRow, srcClone);
+          noStopSlots.delete(dstKey);
+          if (prevDeactSrc) deactivatedSlots.add(dstKey); else deactivatedSlots.delete(dstKey);
+          if (prevSrcMeta) { HX.cueSources = HX.cueSources || {}; HX.cueSources[dstKey] = Object.assign({}, prevSrcMeta); }
+          if (!copy) {
+            await HX.cueSetClip(srcTid, srcRow, { clear: true });
+            localSetEngineSlot(srcTid, srcRow, null);
+            deactivatedSlots.delete(srcKey);
+            if (HX.cueSources) delete HX.cueSources[srcKey];
+          }
+          saveGridState();
+          if (C() && C().kick) C().kick();
+          render();
+        });
+        HX.toast && HX.toast((copy ? 'Copied ' : 'Moved ') + (srcClone.name || 'clip') + ' to slot ' + (dstRow + 1), 2200);
+        return true;
+      } catch (err) {
+        HX.toast && HX.toast('Slot drag failed: ' + ((err && err.message) || err), 3600);
+        return false;
       }
-      if (C() && C().kick) C().kick();
-      render();
-      HX.toast && HX.toast((copy ? 'Copied ' : 'Moved ') + (src.name || 'clip') + ' to slot ' + (dstRow + 1), 2200);
-      return true;
-    } catch (err) {
-      HX.toast && HX.toast('Slot drag failed: ' + ((err && err.message) || err), 3600);
-      return false;
-    }
+    });
   }
+  HX.moveOrCopySlot = moveOrCopySlot;
   async function shiftEngineRowsDown(fromRow, totalRows) {
     const trks = (C() && C().tracks) || {};
     const tids = Object.keys(trks);
+    const mapRow = (r) => (r >= fromRow ? (r + 1 < 16 ? r + 1 : -1) : r);
     const snap = {};
     for (let r = fromRow; r < totalRows; r++) {
       snap[r] = {};
       for (const tid of tids) {
         const s = trks[tid] && trks[tid].slots && trks[tid].slots[r];
-        if (s && !s.empty) snap[r][tid] = Object.assign({}, s);
+        if (s && !s.empty) snap[r][tid] = cloneSlotObj(s);
       }
     }
     const jobs = [];
+    const writtenKeys = new Set();
     for (let r = totalRows - 1; r >= fromRow; r--) {
       const dstRow = r + 1;
       for (const tid of tids) {
         const prev = snap[r][tid];
         const existingAtDst = trks[tid] && trks[tid].slots && trks[tid].slots[dstRow];
         if (prev) {
-          const spec = slotSourceSpec(prev);
-          if (spec) { jobs.push({ tid, slot: dstRow, src: spec }); localSetEngineSlot(tid, dstRow, prev); }
+          const mappedPrev = cloneSlotObj(prev, mapRow);
+          const spec = slotSourceSpec(prev, mapRow, tid, r);
+          if (spec) { jobs.push({ tid, slot: dstRow, src: spec }); localSetEngineSlot(tid, dstRow, mappedPrev); writtenKeys.add(tid + ':' + dstRow); }
         } else if (existingAtDst && !existingAtDst.empty) {
           jobs.push({ tid, slot: dstRow, src: { clear: true } });
           localSetEngineSlot(tid, dstRow, null);
+          writtenKeys.add(tid + ':' + dstRow);
         }
       }
       const oldName = sceneNames[r];
@@ -462,19 +827,28 @@
       if (snap[fromRow] && snap[fromRow][tid]) {
         jobs.push({ tid, slot: fromRow, src: { clear: true } });
         localSetEngineSlot(tid, fromRow, null);
+        writtenKeys.add(tid + ':' + fromRow);
       }
     }
     delete sceneNames[fromRow];
     if (S.sceneBeats) delete S.sceneBeats[fromRow];
+    remapSetRowKeys(deactivatedSlots, mapRow);
+    remapSetRowKeys(noStopSlots, mapRow);
+    remapSourcesRowKeys(mapRow);
     await runSlotBatch(jobs);
+    await remapAllJumpTargets(mapRow, writtenKeys);
     await persistSceneNamesRange(fromRow, totalRows);
+    saveGridState();
   }
   HX.insertScene = async function (afterIdx) {
     if (!engine) {
       if (!S.scenes) return false;
+      const beforeSnap = captureDemoGridSnapshot();
       const ins = afterIdx != null ? Math.max(0, Math.min(S.scenes.length, afterIdx + 1)) : (focusedSceneRow() != null ? Math.min(S.scenes.length, focusedSceneRow() + 1) : S.scenes.length);
       S.scenes.splice(ins, 0, { name: 'Scene ' + (ins + 1), len: 16, slots: S.session.tracks.map(() => null) });
       for (const tid in S.launched) { if (S.launched[tid] && S.launched[tid].scene >= ins) S.launched[tid].scene += 1; }
+      const afterSnap = captureDemoGridSnapshot();
+      pushGridUndo('Insert Scene ' + (ins + 1), () => restoreDemoGridSnapshot(beforeSnap), () => restoreDemoGridSnapshot(afterSnap));
       focusKey = 'scene:' + ins;
       render();
       HX.toast && HX.toast('Inserted Scene ' + (ins + 1), 2000);
@@ -482,35 +856,43 @@
     }
     if (sceneOpBusy) return false;
     if (HX.editBlocked && HX.editBlocked()) { HX.toast && HX.toast(HX.editBlocked(), 3600); return false; }
-    const curRows = engineRowsCount();
-    const lastFilled = engineLastFilledRow();
-    const ins = afterIdx != null ? Math.max(0, Math.min(curRows, afterIdx + 1)) : (focusedSceneRow() != null ? Math.min(curRows, focusedSceneRow() + 1) : curRows);
-    if (ins >= 16 || (lastFilled >= 15 && ins <= lastFilled)) {
-      HX.toast && HX.toast('All 16 engine scene rows are full; clear the last row first', 3400);
-      return false;
-    }
-    sceneOpBusy = true;
-    try {
-      const nextRows = Math.min(16, Math.max(curRows + (ins <= lastFilled || curRows < 16 ? 1 : 0), ins + 1));
-      minEngineRows = nextRows;
-      if (C()) C().rows = nextRows;
-      if (ins <= lastFilled) {
-        await shiftEngineRowsDown(ins, lastFilled + 1);
+    return enqueueCueEdit(async () => {
+      const curRows = engineRowsCount();
+      const lastFilled = engineLastFilledRow();
+      const ins = afterIdx != null ? Math.max(0, Math.min(curRows, afterIdx + 1)) : (focusedSceneRow() != null ? Math.min(curRows, focusedSceneRow() + 1) : curRows);
+      if (ins >= 16 || (lastFilled >= 15 && ins <= lastFilled)) {
+        HX.toast && HX.toast('All 16 engine scene rows are full; clear the last row first', 3400);
+        return false;
       }
-      focusKey = 'scene:' + ins;
-      if (C() && C().kick) C().kick();
-      render();
-      HX.toast && HX.toast('Inserted Scene ' + (ins + 1), 2200);
-      return true;
-    } finally {
-      sceneOpBusy = false;
-    }
+      sceneOpBusy = true;
+      try {
+        const beforeSnap = captureEngineGridSnapshot();
+        const nextRows = Math.min(16, Math.max(curRows + (ins <= lastFilled || curRows < 16 ? 1 : 0), ins + 1));
+        minEngineRows = nextRows;
+        if (C()) C().rows = nextRows;
+        if (ins <= lastFilled) {
+          await shiftEngineRowsDown(ins, lastFilled + 1);
+        } else {
+          await remapAllJumpTargets((r) => (r >= ins ? (r + 1 < 16 ? r + 1 : -1) : r), null);
+        }
+        const afterSnap = captureEngineGridSnapshot();
+        pushGridUndo('Insert Scene ' + (ins + 1), () => restoreEngineGridSnapshot(beforeSnap), () => restoreEngineGridSnapshot(afterSnap));
+        focusKey = 'scene:' + ins;
+        if (C() && C().kick) C().kick();
+        render();
+        HX.toast && HX.toast('Inserted Scene ' + (ins + 1), 2200);
+        return true;
+      } finally {
+        sceneOpBusy = false;
+      }
+    });
   };
   HX.captureAndInsertScene = async function (afterIdx) {
     if (!engine) {
       if (!S.scenes) return false;
       const any = S.launched && Object.keys(S.launched).length > 0;
       if (!any) { HX.toast && HX.toast('No playing clips to capture — launch one or more clips first', 2800); return false; }
+      const beforeSnap = captureDemoGridSnapshot();
       const ins = afterIdx != null ? Math.max(0, Math.min(S.scenes.length, afterIdx + 1)) : (focusedSceneRow() != null ? Math.min(S.scenes.length, focusedSceneRow() + 1) : S.scenes.length);
       const slots = S.session.tracks.map((t, ti) => {
         const L = S.launched && S.launched[t.id];
@@ -523,6 +905,8 @@
         if (!L) continue;
         L.scene = ins; /* seamless handoff: keeps startBeat so there is zero audible gap */
       }
+      const afterSnap = captureDemoGridSnapshot();
+      pushGridUndo('Capture Scene ' + (ins + 1), () => restoreDemoGridSnapshot(beforeSnap), () => restoreDemoGridSnapshot(afterSnap));
       focusKey = 'scene:' + ins;
       render();
       HX.toast && HX.toast('Captured playing clips into Scene ' + (ins + 1), 2200);
@@ -530,65 +914,77 @@
     }
     if (sceneOpBusy) return false;
     if (HX.editBlocked && HX.editBlocked()) { HX.toast && HX.toast(HX.editBlocked(), 3600); return false; }
-    const running = [];
-    const trks = (C() && C().tracks) || {};
-    for (const tid in trks) {
-      const tr = trks[tid];
-      if (!tr || !tr.slots) continue;
-      let found = null;
-      if (tr.playingSlot >= 0 && tr.slots[tr.playingSlot] && !tr.slots[tr.playingSlot].empty) {
-        found = tr.slots[tr.playingSlot];
-      } else {
-        for (const rk in tr.slots) {
-          const sl = tr.slots[rk];
-          if (sl && !sl.empty && isSlotPlayingState(sl.state)) { found = sl; break; }
+    return enqueueCueEdit(async () => {
+      const running = [];
+      const trks = (C() && C().tracks) || {};
+      for (const tid in trks) {
+        const tr = trks[tid];
+        if (!tr || !tr.slots) continue;
+        let found = null, foundRow = -1;
+        if (tr.playingSlot >= 0 && tr.slots[tr.playingSlot] && !tr.slots[tr.playingSlot].empty) {
+          found = tr.slots[tr.playingSlot]; foundRow = tr.playingSlot;
+        } else {
+          for (const rk in tr.slots) {
+            const sl = tr.slots[rk];
+            if (sl && !sl.empty && isSlotPlayingState(sl.state)) { found = sl; foundRow = +rk; break; }
+          }
+        }
+        if (found) {
+          const spec = slotSourceSpec(found, null, tid, foundRow);
+          if (spec) running.push({ tid, row: foundRow, slotObj: cloneSlotObj(found), spec });
         }
       }
-      if (found) {
-        const spec = slotSourceSpec(found);
-        if (spec) running.push({ tid, slotObj: found, spec });
+      if (!running.length) {
+        HX.toast && HX.toast('No playing clips to capture — launch one or more clips first', 2800);
+        return false;
       }
-    }
-    if (!running.length) {
-      HX.toast && HX.toast('No playing clips to capture — launch one or more clips first', 2800);
-      return false;
-    }
-    const curRows = engineRowsCount();
-    const lastFilled = engineLastFilledRow();
-    const ins = afterIdx != null ? Math.max(0, Math.min(curRows, afterIdx + 1)) : Math.min(15, Math.max(lastFilled + 1, focusedSceneRow() != null ? focusedSceneRow() + 1 : lastFilled + 1));
-    if (ins >= 16 || (lastFilled >= 15 && ins <= lastFilled)) {
-      HX.toast && HX.toast('All 16 engine scene rows are full; clear a row before capturing', 3400);
-      return false;
-    }
-    sceneOpBusy = true;
-    try {
-      const nextRows = Math.min(16, Math.max(curRows, ins + 1, lastFilled + (ins <= lastFilled ? 2 : 1)));
-      minEngineRows = nextRows;
-      if (C()) C().rows = nextRows;
-      if (ins <= lastFilled) await shiftEngineRowsDown(ins, lastFilled + 1);
-      const jobs = running.map((item) => {
-        localSetEngineSlot(item.tid, ins, item.slotObj);
-        return { tid: item.tid, slot: ins, src: item.spec };
-      });
-      await runSlotBatch(jobs);
-      sceneNames[ins] = 'Captured ' + (ins + 1);
-      await persistSceneNamesRange(ins, ins);
-      focusKey = 'scene:' + ins;
-      if (typeof HX.launchScene === 'function') HX.launchScene(ins);
-      if (C() && C().kick) C().kick();
-      render();
-      HX.toast && HX.toast('Captured ' + running.length + ' playing clip' + (running.length === 1 ? '' : 's') + ' into Scene ' + (ins + 1), 2600);
-      return true;
-    } finally {
-      sceneOpBusy = false;
-    }
+      const curRows = engineRowsCount();
+      const lastFilled = engineLastFilledRow();
+      const ins = afterIdx != null ? Math.max(0, Math.min(curRows, afterIdx + 1)) : Math.min(15, Math.max(lastFilled + 1, focusedSceneRow() != null ? focusedSceneRow() + 1 : lastFilled + 1));
+      if (ins >= 16 || (lastFilled >= 15 && ins <= lastFilled)) {
+        HX.toast && HX.toast('All 16 engine scene rows are full; clear a row before capturing', 3400);
+        return false;
+      }
+      sceneOpBusy = true;
+      try {
+        const beforeSnap = captureEngineGridSnapshot();
+        const nextRows = Math.min(16, Math.max(curRows, ins + 1, lastFilled + (ins <= lastFilled ? 2 : 1)));
+        minEngineRows = nextRows;
+        if (C()) C().rows = nextRows;
+        const mapRow = (r) => (r >= ins ? (r + 1 < 16 ? r + 1 : -1) : r);
+        if (ins <= lastFilled) await shiftEngineRowsDown(ins, lastFilled + 1);
+        const jobs = running.map((item) => {
+          const mappedObj = cloneSlotObj(item.slotObj, mapRow);
+          const mappedSpec = slotSourceSpec(item.slotObj, mapRow, item.tid, item.row);
+          localSetEngineSlot(item.tid, ins, mappedObj);
+          return { tid: item.tid, slot: ins, src: mappedSpec };
+        });
+        await runSlotBatch(jobs);
+        sceneNames[ins] = 'Captured ' + (ins + 1);
+        await persistSceneNamesRange(ins, ins);
+        saveGridState();
+        const afterSnap = captureEngineGridSnapshot();
+        pushGridUndo('Capture Scene ' + (ins + 1), () => restoreEngineGridSnapshot(beforeSnap), () => restoreEngineGridSnapshot(afterSnap));
+        focusKey = 'scene:' + ins;
+        if (typeof HX.launchScene === 'function') HX.launchScene(ins);
+        if (C() && C().kick) C().kick();
+        render();
+        HX.toast && HX.toast('Captured ' + running.length + ' playing clip' + (running.length === 1 ? '' : 's') + ' into Scene ' + (ins + 1), 2600);
+        return true;
+      } finally {
+        sceneOpBusy = false;
+      }
+    });
   };
   HX.duplicateScene = async function (idx) {
     if (!engine) {
       if (!S.scenes || !S.scenes[idx]) return false;
+      const beforeSnap = captureDemoGridSnapshot();
       const sc = S.scenes[idx];
       S.scenes.splice(idx + 1, 0, { name: sc.name + ' (Copy)', len: sc.len, slots: sc.slots.map((x) => (x ? Object.assign({}, x) : null)) });
       for (const tid in S.launched) { if (S.launched[tid] && S.launched[tid].scene > idx) S.launched[tid].scene += 1; }
+      const afterSnap = captureDemoGridSnapshot();
+      pushGridUndo('Duplicate ' + sc.name, () => restoreDemoGridSnapshot(beforeSnap), () => restoreDemoGridSnapshot(afterSnap));
       focusKey = 'scene:' + (idx + 1);
       render();
       HX.toast && HX.toast('Duplicated scene ' + sc.name, 2200);
@@ -596,46 +992,54 @@
     }
     if (sceneOpBusy) return false;
     if (HX.editBlocked && HX.editBlocked()) { HX.toast && HX.toast(HX.editBlocked(), 3600); return false; }
-    const lastFilled = engineLastFilledRow();
-    const curRows = engineRowsCount();
-    const dst = idx + 1;
-    if (dst >= 16 || (lastFilled >= 15 && dst <= lastFilled)) {
-      HX.toast && HX.toast('All 16 engine scene rows are full; cannot duplicate scene', 3400);
-      return false;
-    }
-    sceneOpBusy = true;
-    try {
-      const trks = (C() && C().tracks) || {};
-      const srcRowSlots = [];
-      for (const tid in trks) {
-        const s = trks[tid] && trks[tid].slots && trks[tid].slots[idx];
-        const spec = slotSourceSpec(s);
-        if (spec) srcRowSlots.push({ tid, slotObj: Object.assign({}, s), spec });
+    return enqueueCueEdit(async () => {
+      const lastFilled = engineLastFilledRow();
+      const curRows = engineRowsCount();
+      const dst = idx + 1;
+      if (dst >= 16 || (lastFilled >= 15 && dst <= lastFilled)) {
+        HX.toast && HX.toast('All 16 engine scene rows are full; cannot duplicate scene', 3400);
+        return false;
       }
-      const nextRows = Math.min(16, Math.max(curRows, dst + 1, lastFilled + (dst <= lastFilled ? 2 : 1)));
-      minEngineRows = nextRows;
-      if (C()) C().rows = nextRows;
-      if (dst <= lastFilled) await shiftEngineRowsDown(dst, lastFilled + 1);
-      const jobs = srcRowSlots.map((item) => {
-        localSetEngineSlot(item.tid, dst, item.slotObj);
-        return { tid: item.tid, slot: dst, src: item.spec };
-      });
-      await runSlotBatch(jobs);
-      const srcName = sceneNames[idx] || ('Scene ' + (idx + 1));
-      sceneNames[dst] = srcName + ' (Copy)';
-      await persistSceneNamesRange(dst, dst);
-      focusKey = 'scene:' + dst;
-      if (C() && C().kick) C().kick();
-      render();
-      HX.toast && HX.toast('Duplicated ' + srcName, 2200);
-      return true;
-    } finally {
-      sceneOpBusy = false;
-    }
+      sceneOpBusy = true;
+      try {
+        const beforeSnap = captureEngineGridSnapshot();
+        const trks = (C() && C().tracks) || {};
+        const mapRow = (r) => (r >= dst ? (r + 1 < 16 ? r + 1 : -1) : r);
+        const srcRowSlots = [];
+        for (const tid in trks) {
+          const s = trks[tid] && trks[tid].slots && trks[tid].slots[idx];
+          const spec = slotSourceSpec(s, mapRow, tid, idx);
+          if (spec) srcRowSlots.push({ tid, slotObj: cloneSlotObj(s, mapRow), spec });
+        }
+        const nextRows = Math.min(16, Math.max(curRows, dst + 1, lastFilled + (dst <= lastFilled ? 2 : 1)));
+        minEngineRows = nextRows;
+        if (C()) C().rows = nextRows;
+        if (dst <= lastFilled) await shiftEngineRowsDown(dst, lastFilled + 1);
+        const jobs = srcRowSlots.map((item) => {
+          localSetEngineSlot(item.tid, dst, item.slotObj);
+          return { tid: item.tid, slot: dst, src: item.spec };
+        });
+        await runSlotBatch(jobs);
+        const srcName = sceneNames[idx] || ('Scene ' + (idx + 1));
+        sceneNames[dst] = srcName + ' (Copy)';
+        await persistSceneNamesRange(dst, dst);
+        saveGridState();
+        const afterSnap = captureEngineGridSnapshot();
+        pushGridUndo('Duplicate ' + srcName, () => restoreEngineGridSnapshot(beforeSnap), () => restoreEngineGridSnapshot(afterSnap));
+        focusKey = 'scene:' + dst;
+        if (C() && C().kick) C().kick();
+        render();
+        HX.toast && HX.toast('Duplicated ' + srcName, 2200);
+        return true;
+      } finally {
+        sceneOpBusy = false;
+      }
+    });
   };
   HX.deleteScene = async function (idx) {
     if (!engine) {
       if (!S.scenes || S.scenes.length <= 1 || !S.scenes[idx]) return false;
+      const beforeSnap = captureDemoGridSnapshot();
       const nm = S.scenes[idx].name;
       S.scenes.splice(idx, 1);
       for (const tid in S.launched) {
@@ -644,6 +1048,8 @@
         if (L.scene === idx) delete S.launched[tid];
         else if (L.scene > idx) L.scene -= 1;
       }
+      const afterSnap = captureDemoGridSnapshot();
+      pushGridUndo('Delete ' + nm, () => restoreDemoGridSnapshot(beforeSnap), () => restoreDemoGridSnapshot(afterSnap));
       focusKey = 'scene:' + Math.min(idx, S.scenes.length - 1);
       render();
       HX.toast && HX.toast('Deleted scene ' + nm, 2200);
@@ -651,66 +1057,82 @@
     }
     if (sceneOpBusy) return false;
     if (HX.editBlocked && HX.editBlocked()) { HX.toast && HX.toast(HX.editBlocked(), 3600); return false; }
-    const curRows = engineRowsCount();
-    const lastFilled = engineLastFilledRow();
-    const hi = Math.max(idx, lastFilled);
-    sceneOpBusy = true;
-    try {
-      const trks = (C() && C().tracks) || {};
-      const tids = Object.keys(trks);
-      const snap = {};
-      for (let r = idx; r <= hi; r++) {
-        snap[r] = {};
-        for (const tid of tids) {
-          const s = trks[tid] && trks[tid].slots && trks[tid].slots[r];
-          if (s && !s.empty) snap[r][tid] = Object.assign({}, s);
-        }
-      }
-      const jobs = [];
-      for (let r = idx; r < hi; r++) {
-        for (const tid of tids) {
-          const next = snap[r + 1] && snap[r + 1][tid];
-          if (next) {
-            const spec = slotSourceSpec(next);
-            if (spec) { jobs.push({ tid, slot: r, src: spec }); localSetEngineSlot(tid, r, next); }
-          } else if (snap[r] && snap[r][tid]) {
-            jobs.push({ tid, slot: r, src: { clear: true } });
-            localSetEngineSlot(tid, r, null);
+    return enqueueCueEdit(async () => {
+      const curRows = engineRowsCount();
+      const lastFilled = engineLastFilledRow();
+      const hi = Math.max(idx, lastFilled);
+      sceneOpBusy = true;
+      try {
+        const beforeSnap = captureEngineGridSnapshot();
+        const trks = (C() && C().tracks) || {};
+        const tids = Object.keys(trks);
+        const mapRow = (r) => (r === idx ? -1 : r > idx ? r - 1 : r);
+        const snap = {};
+        for (let r = idx; r <= hi; r++) {
+          snap[r] = {};
+          for (const tid of tids) {
+            const s = trks[tid] && trks[tid].slots && trks[tid].slots[r];
+            if (s && !s.empty) snap[r][tid] = cloneSlotObj(s);
           }
         }
-        const nextName = sceneNames[r + 1];
-        if (nextName && !isAutoSceneName(nextName)) sceneNames[r] = nextName;
-        else delete sceneNames[r];
-        if (S.sceneBeats) {
-          if (S.sceneBeats[r + 1] != null) S.sceneBeats[r] = S.sceneBeats[r + 1];
-          else delete S.sceneBeats[r];
+        const jobs = [];
+        const writtenKeys = new Set();
+        for (let r = idx; r < hi; r++) {
+          for (const tid of tids) {
+            const next = snap[r + 1] && snap[r + 1][tid];
+            if (next) {
+              const mappedNext = cloneSlotObj(next, mapRow);
+              const spec = slotSourceSpec(next, mapRow, tid, r + 1);
+              if (spec) { jobs.push({ tid, slot: r, src: spec }); localSetEngineSlot(tid, r, mappedNext); writtenKeys.add(tid + ':' + r); }
+            } else if (snap[r] && snap[r][tid]) {
+              jobs.push({ tid, slot: r, src: { clear: true } });
+              localSetEngineSlot(tid, r, null);
+              writtenKeys.add(tid + ':' + r);
+            }
+          }
+          const nextName = sceneNames[r + 1];
+          if (nextName && !isAutoSceneName(nextName)) sceneNames[r] = nextName;
+          else delete sceneNames[r];
+          if (S.sceneBeats) {
+            if (S.sceneBeats[r + 1] != null) S.sceneBeats[r] = S.sceneBeats[r + 1];
+            else delete S.sceneBeats[r];
+          }
         }
-      }
-      for (const tid of tids) {
-        if (snap[hi] && snap[hi][tid]) {
-          jobs.push({ tid, slot: hi, src: { clear: true } });
-          localSetEngineSlot(tid, hi, null);
+        for (const tid of tids) {
+          if (snap[hi] && snap[hi][tid]) {
+            jobs.push({ tid, slot: hi, src: { clear: true } });
+            localSetEngineSlot(tid, hi, null);
+            writtenKeys.add(tid + ':' + hi);
+          }
         }
+        delete sceneNames[hi];
+        if (S.sceneBeats) delete S.sceneBeats[hi];
+        remapSetRowKeys(deactivatedSlots, mapRow);
+        remapSetRowKeys(noStopSlots, mapRow);
+        remapSourcesRowKeys(mapRow);
+        await runSlotBatch(jobs);
+        await remapAllJumpTargets(mapRow, writtenKeys);
+        await persistSceneNamesRange(idx, hi);
+        if (minEngineRows > 8) minEngineRows = Math.max(8, curRows - 1);
+        saveGridState();
+        const afterSnap = captureEngineGridSnapshot();
+        pushGridUndo('Delete Scene ' + (idx + 1), () => restoreEngineGridSnapshot(beforeSnap), () => restoreEngineGridSnapshot(afterSnap));
+        focusKey = 'scene:' + Math.max(0, Math.min(idx, engineRowsCount() - 1));
+        if (C() && C().kick) C().kick();
+        render();
+        HX.toast && HX.toast('Deleted Scene ' + (idx + 1), 2200);
+        return true;
+      } finally {
+        sceneOpBusy = false;
       }
-      delete sceneNames[hi];
-      if (S.sceneBeats) delete S.sceneBeats[hi];
-      await runSlotBatch(jobs);
-      await persistSceneNamesRange(idx, hi);
-      if (minEngineRows > 8) minEngineRows = Math.max(8, curRows - 1);
-      focusKey = 'scene:' + Math.max(0, Math.min(idx, engineRowsCount() - 1));
-      if (C() && C().kick) C().kick();
-      render();
-      HX.toast && HX.toast('Deleted Scene ' + (idx + 1), 2200);
-      return true;
-    } finally {
-      sceneOpBusy = false;
-    }
+    });
   };
   HX.reorderScene = async function (fromIdx, toIdx) {
     const f = Number(fromIdx), t = Number(toIdx);
     if (!Number.isInteger(f) || !Number.isInteger(t) || f === t) return false;
     if (!engine) {
       if (!S.scenes || f < 0 || f >= S.scenes.length || t < 0 || t >= S.scenes.length) return false;
+      const beforeSnap = captureDemoGridSnapshot();
       const [moved] = S.scenes.splice(f, 1);
       S.scenes.splice(t, 0, moved);
       for (const tid in S.launched) {
@@ -720,6 +1142,8 @@
         else if (f < t && L.scene > f && L.scene <= t) L.scene -= 1;
         else if (t < f && L.scene >= t && L.scene < f) L.scene += 1;
       }
+      const afterSnap = captureDemoGridSnapshot();
+      pushGridUndo('Reorder Scene ' + (f + 1) + ' → ' + (t + 1), () => restoreDemoGridSnapshot(beforeSnap), () => restoreDemoGridSnapshot(afterSnap));
       focusKey = 'scene:' + t;
       render();
       HX.toast && HX.toast('Moved scene to row ' + (t + 1), 1800);
@@ -729,58 +1153,95 @@
     if (f < 0 || f >= maxRows || t < 0 || t >= maxRows) return false;
     if (sceneOpBusy) return false;
     if (HX.editBlocked && HX.editBlocked()) { HX.toast && HX.toast(HX.editBlocked(), 3600); return false; }
-    sceneOpBusy = true;
-    try {
-      const lo = Math.min(f, t), hi = Math.max(f, t);
-      const trks = (C() && C().tracks) || {};
-      const tids = Object.keys(trks);
-      const order = [];
-      for (let r = lo; r <= hi; r++) order.push(r);
-      const [mv] = order.splice(f - lo, 1);
-      order.splice(t - lo, 0, mv);
-      const snapSlots = {}, snapNames = {}, snapBeats = {};
-      for (let r = lo; r <= hi; r++) {
-        snapSlots[r] = {};
-        for (const tid of tids) {
-          const s = trks[tid] && trks[tid].slots && trks[tid].slots[r];
-          if (s && !s.empty) snapSlots[r][tid] = Object.assign({}, s);
+    return enqueueCueEdit(async () => {
+      sceneOpBusy = true;
+      try {
+        const beforeSnap = captureEngineGridSnapshot();
+        const lo = Math.min(f, t), hi = Math.max(f, t);
+        const trks = (C() && C().tracks) || {};
+        const tids = Object.keys(trks);
+        const order = [];
+        for (let r = lo; r <= hi; r++) order.push(r);
+        const [mv] = order.splice(f - lo, 1);
+        order.splice(t - lo, 0, mv);
+        const mapRow = (r) => {
+          if (r === f) return t;
+          if (f < t && r > f && r <= t) return r - 1;
+          if (t < f && r >= t && r < f) return r + 1;
+          return r;
+        };
+        const snapSlots = {}, snapNames = {}, snapBeats = {};
+        for (let r = lo; r <= hi; r++) {
+          snapSlots[r] = {};
+          for (const tid of tids) {
+            const s = trks[tid] && trks[tid].slots && trks[tid].slots[r];
+            if (s && !s.empty) snapSlots[r][tid] = cloneSlotObj(s);
+          }
+          snapNames[r] = sceneNames[r];
+          snapBeats[r] = S.sceneBeats ? S.sceneBeats[r] : undefined;
         }
-        snapNames[r] = sceneNames[r];
-        snapBeats[r] = S.sceneBeats ? S.sceneBeats[r] : undefined;
-      }
-      const jobs = [];
-      for (let i = 0; i < order.length; i++) {
-        const dstRow = lo + i, srcRow = order[i];
-        const nm = snapNames[srcRow];
-        if (nm && !isAutoSceneName(nm)) sceneNames[dstRow] = nm;
-        else delete sceneNames[dstRow];
-        if (S.sceneBeats) {
-          if (snapBeats[srcRow] != null) S.sceneBeats[dstRow] = snapBeats[srcRow];
-          else delete S.sceneBeats[dstRow];
-        }
-        for (const tid of tids) {
-          const want = snapSlots[srcRow][tid] || null;
-          const had = snapSlots[dstRow][tid] || null;
-          if (want) {
-            const spec = slotSourceSpec(want);
-            if (spec) { jobs.push({ tid, slot: dstRow, src: spec }); localSetEngineSlot(tid, dstRow, want); }
-          } else if (had) {
-            jobs.push({ tid, slot: dstRow, src: { clear: true } });
-            localSetEngineSlot(tid, dstRow, null);
+        const jobs = [];
+        const writtenKeys = new Set();
+        for (let i = 0; i < order.length; i++) {
+          const dstRow = lo + i, srcRow = order[i];
+          const nm = snapNames[srcRow];
+          if (nm && !isAutoSceneName(nm)) sceneNames[dstRow] = nm;
+          else delete sceneNames[dstRow];
+          if (S.sceneBeats) {
+            if (snapBeats[srcRow] != null) S.sceneBeats[dstRow] = snapBeats[srcRow];
+            else delete S.sceneBeats[dstRow];
+          }
+          for (const tid of tids) {
+            const want = snapSlots[srcRow][tid] || null;
+            const had = snapSlots[dstRow][tid] || null;
+            if (want) {
+              const mappedWant = cloneSlotObj(want, mapRow);
+              const spec = slotSourceSpec(want, mapRow, tid, srcRow);
+              if (spec) { jobs.push({ tid, slot: dstRow, src: spec }); localSetEngineSlot(tid, dstRow, mappedWant); writtenKeys.add(tid + ':' + dstRow); }
+            } else if (had) {
+              jobs.push({ tid, slot: dstRow, src: { clear: true } });
+              localSetEngineSlot(tid, dstRow, null);
+              writtenKeys.add(tid + ':' + dstRow);
+            }
           }
         }
+        remapSetRowKeys(deactivatedSlots, mapRow);
+        remapSetRowKeys(noStopSlots, mapRow);
+        remapSourcesRowKeys(mapRow);
+        await runSlotBatch(jobs);
+        await remapAllJumpTargets(mapRow, writtenKeys);
+        await persistSceneNamesRange(lo, hi);
+        saveGridState();
+        const afterSnap = captureEngineGridSnapshot();
+        pushGridUndo('Reorder Scene ' + (f + 1) + ' → ' + (t + 1), () => restoreEngineGridSnapshot(beforeSnap), () => restoreEngineGridSnapshot(afterSnap));
+        focusKey = 'scene:' + t;
+        if (C() && C().kick) C().kick();
+        render();
+        HX.toast && HX.toast('Moved scene to row ' + (t + 1), 1800);
+        return true;
+      } finally {
+        sceneOpBusy = false;
       }
-      await runSlotBatch(jobs);
-      await persistSceneNamesRange(lo, hi);
-      focusKey = 'scene:' + t;
-      if (C() && C().kick) C().kick();
-      render();
-      HX.toast && HX.toast('Moved scene to row ' + (t + 1), 1800);
-      return true;
-    } finally {
-      sceneOpBusy = false;
-    }
+    });
   };
+  function sceneQueueState(idx) {
+    let queued = 0, switching = 0;
+    if (!engine) {
+      for (const tid in S.launched) {
+        if (S.launched[tid] && S.launched[tid].scene === idx && S.launched[tid].queued) queued += 1;
+      }
+      return { queued, switching: 0 };
+    }
+    const trks = (C() && C().tracks) || {};
+    for (const tid in trks) {
+      const tr = trks[tid];
+      const s = tr && tr.slots && tr.slots[idx];
+      if (!s || s.empty || !isSlotQueuedState(s)) continue;
+      queued += 1;
+      if (tr.playingSlot >= 0 && tr.playingSlot !== idx) switching += 1;
+    }
+    return { queued, switching };
+  }
   HX.cancelSceneLaunch = async function (idx) {
     const sName = sceneNames[idx] || (S.scenes && S.scenes[idx] && S.scenes[idx].name) || ('Scene ' + (idx + 1));
     if (!engine) {
@@ -795,30 +1256,98 @@
       HX.toast && HX.toast(cancelled ? ('Cancelled queued launch of ' + sName) : (sName + ' is not queued'), 2200);
       return cancelled > 0;
     }
-    if (HX.mcp && HX.mcp.has && HX.mcp.has('scene_cancel')) {
-      try { await HX.mcp.call('scene_cancel', { scene: idx }); C().kick && C().kick(); HX.toast && HX.toast('Cancelled launch of ' + sName, 2200); return true; } catch (_) {}
-    }
-    const trks = (C() && C().tracks) || {};
-    const calls = [];
-    for (const tid in trks) {
-      const tr = trks[tid];
-      const s = tr && tr.slots && tr.slots[idx];
-      if (!s || s.empty || !isSlotQueuedState(s)) continue;
-      const otherRunning = tr.playingSlot >= 0 && tr.playingSlot !== idx;
-      if (HX.mcp && HX.mcp.has && HX.mcp.has('cue_cancel')) {
-        calls.push(HX.mcp.call('cue_cancel', { track_id: tid, slot: idx }).catch(() => {}));
-      } else if (HX.mcp && HX.mcp.has && HX.mcp.has('cue_stop')) {
-        calls.push(HX.mcp.call('cue_stop', otherRunning ? { track_id: tid } : { track_id: tid, now: true }).catch(() => {}));
+    return enqueueCueEdit(async () => {
+      const hasSceneCancel = !!(HX.mcp && HX.mcp.has && HX.mcp.has('scene_cancel'));
+      const hasCueCancel = !!(HX.mcp && HX.mcp.has && HX.mcp.has('cue_cancel'));
+      if (hasSceneCancel) {
+        try { await HX.mcp.call('scene_cancel', { scene: idx }); } catch (_) {}
+      } else {
+        const trks = (C() && C().tracks) || {};
+        const targets = [];
+        for (const tid in trks) {
+          const tr = trks[tid];
+          const s = tr && tr.slots && tr.slots[idx];
+          if (!s || s.empty || !isSlotQueuedState(s)) continue;
+          const otherRunning = tr.playingSlot >= 0 && tr.playingSlot !== idx;
+          targets.push({ tid, otherRunning, playingSlot: tr.playingSlot, slot: s });
+        }
+        if (!targets.length) {
+          HX.toast && HX.toast(sName + ' is not queued', 2200);
+          return false;
+        }
+        for (let i = 0; i < targets.length; i++) {
+          const item = targets[i];
+          if (hasCueCancel) {
+            try { await HX.mcp.call('cue_cancel', { track_id: item.tid, slot: idx }); } catch (_) {}
+          } else if (item.otherRunning && item.playingSlot >= 0 && HX.mcp && HX.mcp.has && HX.mcp.has('cue_launch')) {
+            /* Attempt to re-target the currently playing slot to cancel the pending switch */
+            try { await HX.mcp.call('cue_launch', { track_id: item.tid, slot: item.playingSlot }); } catch (_) {}
+          } else if (!item.otherRunning && HX.mcp && HX.mcp.has && HX.mcp.has('cue_stop')) {
+            try { await HX.mcp.call('cue_stop', { track_id: item.tid, now: true }); } catch (_) {}
+          }
+        }
       }
-      s.queued = false;
-      if (s.state === 'waiting_to_start') s.state = 'stopped';
-    }
-    if (calls.length) await Promise.all(calls);
-    if (C() && C().kick) C().kick();
-    syncLaunch();
-    HX.toast && HX.toast(calls.length ? ('Cancelled queued launch of ' + sName) : (sName + ' is not queued'), 2200);
-    return calls.length > 0;
+      /* Verify via fresh cue_list read-back — NEVER toast "Cancelled" unless engine confirms zero slots remain queued */
+      let stillQueued = 0;
+      let verifiedByEngine = false;
+      if (HX.mcp && HX.mcp.has && HX.mcp.has('cue_list')) {
+        try {
+          const fresh = await HX.mcp.call('cue_list', {}, { quiet: true });
+          if (fresh && Array.isArray(fresh.tracks)) {
+            verifiedByEngine = true;
+            for (let ti = 0; ti < fresh.tracks.length; ti++) {
+              const ft = fresh.tracks[ti];
+              const fs = ft && Array.isArray(ft.slots) && ft.slots.find((x) => x && x.slot === idx);
+              if (fs && !fs.empty && isSlotQueuedState(fs)) stillQueued += 1;
+            }
+          }
+        } catch (_) {}
+      }
+      if (C() && C().kick) C().kick();
+      if (verifiedByEngine && stillQueued > 0) {
+        if (!hasSceneCancel && !hasCueCancel) engineCannotCancelSwitch = true;
+        syncLaunch();
+        HX.toast && HX.toast('Engine cannot cancel queued launch of ' + sName + ' while switching', 3200);
+        return false;
+      }
+      const trks = (C() && C().tracks) || {};
+      for (const tid in trks) {
+        const s = trks[tid] && trks[tid].slots && trks[tid].slots[idx];
+        if (s && isSlotQueuedState(s)) {
+          s.queued = false;
+          if (s.state === 'waiting_to_start') s.state = 'stopped';
+        }
+      }
+      syncLaunch();
+      HX.toast && HX.toast('Cancelled queued launch of ' + sName, 2200);
+      return true;
+    });
   };
+  async function applyDeactivateKeys(keys, nextDeact) {
+    for (let ki = 0; ki < keys.length; ki++) {
+      const k = keys[ki];
+      const i = k.lastIndexOf(':');
+      const tid = k.slice(0, i), row = +k.slice(i + 1);
+      if (nextDeact) deactivatedSlots.add(k);
+      else deactivatedSlots.delete(k);
+      if (slotEls[k]) slotEls[k].classList.toggle('deactivated', nextDeact);
+      if (engine) {
+        const s = C().slot(tid, row);
+        if (s && !s.empty) {
+          if (HX.cueSetProps) await HX.cueSetProps(tid, row, { cue_isolated: nextDeact });
+          if (nextDeact && isSlotPlayingState(s.state) && HX.stopTrackClip) await HX.stopTrackClip(tid);
+        }
+      } else {
+        const allTracks = (S.session && S.session.tracks) || [];
+        const ti = allTracks.findIndex((t) => t && t.id === tid);
+        const sc = S.scenes && S.scenes[row];
+        if (sc && sc.slots && sc.slots[ti]) sc.slots[ti].deactivated = nextDeact;
+        if (nextDeact && S.launched && S.launched[tid] && S.launched[tid].scene === row && HX.stopTrackClip) HX.stopTrackClip(tid);
+      }
+    }
+    saveGridState();
+    syncLaunch();
+  }
   HX.toggleDeactivateSelectedSlots = async function () {
     const keys = [];
     if (selectedSlots.size > 0) {
@@ -844,32 +1373,15 @@
       }
       return false;
     }
+    const prevStates = keys.map((k) => ({ k, was: deactivatedSlots.has(k) }));
     const allDeact = keys.every((k) => deactivatedSlots.has(k));
     const nextDeact = !allDeact;
-    const ops = [];
-    for (const k of keys) {
-      const i = k.lastIndexOf(':');
-      const tid = k.slice(0, i), row = +k.slice(i + 1);
-      if (nextDeact) deactivatedSlots.add(k);
-      else deactivatedSlots.delete(k);
-      if (slotEls[k]) slotEls[k].classList.toggle('deactivated', nextDeact);
-      if (engine) {
-        const s = C().slot(tid, row);
-        if (s && !s.empty) {
-          if (HX.cueSetProps) ops.push(HX.cueSetProps(tid, row, { cue_isolated: nextDeact }));
-          if (nextDeact && isSlotPlayingState(s.state) && HX.stopTrackClip) ops.push(HX.stopTrackClip(tid));
-        }
-      } else {
-        const allTracks = (S.session && S.session.tracks) || [];
-        const ti = allTracks.findIndex((t) => t && t.id === tid);
-        const sc = S.scenes && S.scenes[row];
-        if (sc && sc.slots && sc.slots[ti]) sc.slots[ti].deactivated = nextDeact;
-        if (nextDeact && S.launched && S.launched[tid] && S.launched[tid].scene === row && HX.stopTrackClip) HX.stopTrackClip(tid);
-      }
-    }
-    if (ops.length) await Promise.all(ops);
-    saveGridState();
-    syncLaunch();
+    await enqueueCueEdit(() => applyDeactivateKeys(keys, nextDeact));
+    pushGridUndo((nextDeact ? 'Deactivate ' : 'Activate ') + keys.length + ' clip' + (keys.length === 1 ? '' : 's'),
+      async () => {
+        for (const it of prevStates) await applyDeactivateKeys([it.k], it.was);
+      },
+      () => applyDeactivateKeys(keys, nextDeact));
     HX.toast && HX.toast((nextDeact ? 'Deactivated ' : 'Activated ') + keys.length + ' clip' + (keys.length === 1 ? '' : 's'), 2000);
     return true;
   };
@@ -1435,14 +1947,10 @@
         });
       });
       if (!clearJobs.length) return 0;
-      let ci = 0;
-      const clearWorker = async () => {
-        while (ci < clearJobs.length) {
-          const j = clearJobs[ci++];
-          try { await HX.cueSetClip(j.tid, j.ri, { clear: true }); } catch (_) {}
-        }
-      };
-      await Promise.all(Array.from({ length: Math.min(4, clearJobs.length) }, clearWorker));
+      for (let ci = 0; ci < clearJobs.length; ci++) {
+        const j = clearJobs[ci];
+        try { await HX.cueSetClip(j.tid, j.ri, { clear: true }); } catch (_) {}
+      }
       return clearJobs.length;
     }
     /* filled cue slots right now (Auto Scenes replaces them, so it asks first) */
@@ -2194,6 +2702,7 @@
     });
     el.addEventListener('dragleave', () => el.classList.toggle('drop', false));
     el.addEventListener('drop', async (e) => {
+      activeSlotDrag = null;
       e.preventDefault();
       el.classList.toggle('drop', false);
       const rawSlot = e.dataTransfer && e.dataTransfer.getData ? e.dataTransfer.getData('application/x-hx-cue-slot') : '';
@@ -2261,10 +2770,13 @@
     scn.addEventListener('contextmenu', (e) => {
       e.preventDefault();
       if (!HX.openContextMenu) return;
+      const hasCancelTool = !!(HX.mcp && HX.mcp.has && (HX.mcp.has('scene_cancel') || HX.mcp.has('cue_cancel')));
+      const qState = sceneQueueState(idx);
+      const cancelDisabled = engine && !hasCancelTool && (!qState.queued || (engineCannotCancelSwitch && qState.switching > 0));
       const items = [
         { header: sName },
         { label: 'Launch Scene', run: () => { HX.applySceneHeader(sName); HX.launchScene(idx); } },
-        { label: 'Cancel Scene Launch', run: () => HX.cancelSceneLaunch(idx) },
+        { label: 'Cancel Scene Launch', disabled: cancelDisabled, run: () => HX.cancelSceneLaunch(idx) },
         { sep: true },
         { label: 'Rename Scene…', run: () => editSceneName(scn, idx, sName) },
         { label: 'Insert Scene', run: () => HX.insertScene(idx) },
@@ -2349,14 +2861,15 @@
           el._prog = progEl;
           el._launch = launchDemo;
           el.addEventListener('dragstart', (e) => {
+            activeSlotDrag = { trackId: t.id, slot: si, kind: t.kind || null };
             if (e.dataTransfer) {
-              e.dataTransfer.setData('application/x-hx-cue-slot', JSON.stringify({ trackId: t.id, slot: si }));
+              e.dataTransfer.setData('application/x-hx-cue-slot', JSON.stringify({ trackId: t.id, slot: si, kind: t.kind || null }));
               e.dataTransfer.setData('text/plain', s.name || '');
               e.dataTransfer.effectAllowed = 'copyMove';
             }
             el.classList.add('dragging');
           });
-          el.addEventListener('dragend', () => el.classList.remove('dragging'));
+          el.addEventListener('dragend', () => { activeSlotDrag = null; el.classList.remove('dragging'); });
           el.addEventListener('click', (e) => {
             selectSlotCell(el, t.id, si, s.clipId, { shiftKey: !!e.shiftKey, modKey: !!(e.metaKey || e.ctrlKey), openClipView: true });
           });
@@ -2463,14 +2976,15 @@
           el._prog = progEl;
           el._launch = launchEng;
           el.addEventListener('dragstart', (e) => {
+            activeSlotDrag = { trackId: t.id, slot: n, kind: t.kind || null };
             if (e.dataTransfer) {
-              e.dataTransfer.setData('application/x-hx-cue-slot', JSON.stringify({ trackId: t.id, slot: n }));
+              e.dataTransfer.setData('application/x-hx-cue-slot', JSON.stringify({ trackId: t.id, slot: n, kind: t.kind || null }));
               e.dataTransfer.setData('text/plain', s.name || '');
               e.dataTransfer.effectAllowed = 'copyMove';
             }
             el.classList.add('dragging');
           });
-          el.addEventListener('dragend', () => el.classList.remove('dragging'));
+          el.addEventListener('dragend', () => { activeSlotDrag = null; el.classList.remove('dragging'); });
           el.addEventListener('click', (e) => {
             selectSlotCell(el, t.id, n, cueId, { shiftKey: !!e.shiftKey, modKey: !!(e.metaKey || e.ctrlKey), openClipView: true });
           });
@@ -2560,7 +3074,14 @@
     renderProps();
     syncLaunch();
   }
-  const dragOk = (e, t) => { const ty = Array.from((e.dataTransfer && e.dataTransfer.types) || []); return ty.includes('application/x-hx-cue-slot') || ty.includes('application/x-hx-region') || (ty.includes('Files') && t.kind === 'audio'); };
+  const dragOk = (e, t) => {
+    const ty = Array.from((e.dataTransfer && e.dataTransfer.types) || []);
+    if (ty.includes('application/x-hx-cue-slot')) {
+      if (activeSlotDrag && activeSlotDrag.kind && t && t.kind && activeSlotDrag.kind !== t.kind) return false;
+      return true;
+    }
+    return ty.includes('application/x-hx-region') || (ty.includes('Files') && t.kind === 'audio');
+  };
   const quantWords = (q) => ({ none: 'at once', bar: 'on the next bar', '2bars': 'on the next 2 bars', '4bars': 'on the next 4 bars', '8bars': 'on the next 8 bars', half: 'on the next half bar', beat: 'on the next beat', eighth: 'on the next eighth', sixteenth: 'on the next sixteenth' })[q] || 'quantised';
   const styleWords = (st) => ({ oneshot: 'one-shot', retrigger: 'retrigger', gate: 'gate', toggle: 'toggle', repeat: 'repeat' })[st] || '';
   const loopWords = (s) => {
