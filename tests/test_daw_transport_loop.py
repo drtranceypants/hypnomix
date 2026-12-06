@@ -82,43 +82,69 @@ later(function () { print(JSON.stringify({ calls: calls, playing: HX.T.playing }
 
 
 class EndOfTheSong(unittest.TestCase):
-    def test_playing_past_song_end_keeps_rolling_and_extends_timeline(self):
+    def test_plain_arrangement_playback_stops_at_song_end_without_growing_length(self):
         r = run_js(self, TRACKS + ENGINE + r"""
-HX.T.playing = true; HX.T.anchorBeat = 60; HX.T.anchorT = 0;
+HX.T.playing = true; HX.T.rec = false; HX.T.anchorBeat = 60; HX.T.anchorT = 0;
 now = 1000; var mid = HX.pos();                                  /* 2 beats a second: beat 62 */
-now = 3000; var past = HX.pos();                                 /* past beat 64 -> beat 66 */
-later(function () { print(JSON.stringify({ mid: mid, past: past, len: HX.S.session.lengthBeats, calls: calls, playing: HX.T.playing })); });
+var before = calls.slice();
+now = 3000; var end = HX.pos();                                  /* reaches beat 64 with no rec / no Session clips */
+later(function () { print(JSON.stringify({ mid: mid, before: before, end: end, len: HX.S.session.lengthBeats, calls: calls, playing: HX.T.playing })); });
 """, ["store.js", "transport.js"])
         self.assertEqual(r["mid"], 62)
-        self.assertEqual(r["past"], 66)
-        self.assertTrue(r["playing"])
-        self.assertEqual(r["calls"], [])                         # never auto-stops the engine at song end
-        self.assertGreaterEqual(r["len"], 80)
+        self.assertEqual(r["before"], [])
+        self.assertEqual(r["end"], 64)
+        self.assertEqual(r["len"], 64)                           # lengthBeats never inflated by plain playback
+        self.assertFalse(r["playing"])
+        self.assertEqual(r["calls"], ["stop:"])                  # plain Arrangement stops engine at song end
 
-    def test_recording_and_session_clips_past_song_end_keep_rolling(self):
+    def test_the_mock_session_sends_nothing_on_plain_end_stop(self):
+        r = run_js(self, TRACKS + ENGINE + r"""
+HX.mcp.connected = false;
+HX.T.playing = true; HX.T.rec = false; HX.T.anchorBeat = 60; HX.T.anchorT = 0; now = 3000; HX.pos();
+later(function () { print(JSON.stringify({ calls: calls, playing: HX.T.playing, len: HX.S.session.lengthBeats })); });
+""", ["store.js", "transport.js"])
+        self.assertEqual(r["calls"], [])
+        self.assertFalse(r["playing"])
+        self.assertEqual(r["len"], 64)
+
+    def test_recording_past_song_end_keeps_rolling_without_inflating_length_beats(self):
         r = run_js(self, TRACKS + ENGINE + r"""
 HX.T.playing = true; HX.T.rec = true; HX.T.anchorBeat = 62; HX.T.anchorT = 0;
-HX.S.launched = { t1: { scene: 0, clipId: 'c1', startBeat: 62, len: 8 } };
 now = 4000; var past = HX.pos();                                 /* beat 70 */
-later(function () { print(JSON.stringify({ past: past, len: HX.S.session.lengthBeats, calls: calls, playing: HX.T.playing, rec: HX.T.rec })); });
+later(function () { print(JSON.stringify({ past: past, len: HX.S.session.lengthBeats, viewLen: HX.S.ui.viewLengthBeats, calls: calls, playing: HX.T.playing, rec: HX.T.rec })); });
 """, ["store.js", "transport.js"])
         self.assertEqual(r["past"], 70)
         self.assertTrue(r["playing"])
         self.assertTrue(r["rec"])
         self.assertEqual(r["calls"], [])
-        self.assertGreaterEqual(r["len"], 84)
+        self.assertEqual(r["len"], 64)                           # song length stays 64 until real regions are captured
+        self.assertGreaterEqual(r["viewLen"], 84)
 
-    def test_locate_allows_positions_past_song_end_and_clamps_negative_to_zero(self):
+    def test_session_clips_playing_past_song_end_keep_rolling_without_inflating_length_beats(self):
+        r = run_js(self, TRACKS + ENGINE + r"""
+HX.T.playing = true; HX.T.rec = false; HX.T.anchorBeat = 62; HX.T.anchorT = 0;
+HX.cues = { hasActive: function () { return true; } };
+now = 4000; var past = HX.pos();                                 /* beat 70 */
+later(function () { print(JSON.stringify({ past: past, len: HX.S.session.lengthBeats, viewLen: HX.S.ui.viewLengthBeats, calls: calls, playing: HX.T.playing })); });
+""", ["store.js", "transport.js"])
+        self.assertEqual(r["past"], 70)
+        self.assertTrue(r["playing"])
+        self.assertEqual(r["calls"], [])
+        self.assertEqual(r["len"], 64)
+        self.assertGreaterEqual(r["viewLen"], 84)
+
+    def test_locate_allows_positions_past_song_end_without_inflating_length_beats(self):
         r = run_js(self, TRACKS + ENGINE + r"""
 HX.S.session.sampleRate = 48000;
 HX.locate(80);
-var at80 = HX.pos(), lenAfter = HX.S.session.lengthBeats;
+var at80 = HX.pos(), lenAfter = HX.S.session.lengthBeats, viewLen = HX.S.ui.viewLengthBeats;
 HX.locate(-12);
 var atNeg = HX.pos();
-later(function () { print(JSON.stringify({ at80: at80, lenAfter: lenAfter, atNeg: atNeg, calls: calls })); });
+later(function () { print(JSON.stringify({ at80: at80, lenAfter: lenAfter, viewLen: viewLen, atNeg: atNeg, calls: calls })); });
 """, ["store.js", "transport.js"])
         self.assertEqual(r["at80"], 80)
-        self.assertGreaterEqual(r["lenAfter"], 96)
+        self.assertEqual(r["lenAfter"], 64)                      # locating past end never inflates song length
+        self.assertGreaterEqual(r["viewLen"], 96)
         self.assertEqual(r["atNeg"], 0)
         self.assertEqual(r["calls"], ["locate:1920000", "locate:0"])
 

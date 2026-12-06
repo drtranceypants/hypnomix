@@ -15,12 +15,23 @@
     const m = (S.session && (S.session.meter || S.session.sig)) || [4, 4];
     return Math.max(1, (m[0] || 4) * (4 / (m[1] || 4)));
   }
-  function extendSongEnd(beat) {
-    if (!S.session || !Number.isFinite(beat)) return;
+  function keepRollingPastEnd() {
+    if (T.rec) return true;
+    if (HX.cues && typeof HX.cues.hasActive === 'function' && HX.cues.hasActive()) return true;
+    if (S.launched && Object.keys(S.launched).length > 0) return true;
+    return false;
+  }
+  /* Never mutate S.session.lengthBeats just for playback or locate (export / Zoom-to-Fit / End key depend on it);
+     extend the visible canvas span via S.ui.viewLengthBeats instead. Only real captured regions extend lengthBeats. */
+  function extendVisibleEnd(beat) {
+    if (!S.session || !S.ui || !Number.isFinite(beat)) return;
     if (beat > (S.session.lengthBeats || 0)) {
       const bar = barBeats();
-      S.session.lengthBeats = Math.ceil((beat + bar * 4) / bar) * bar;
-      if (HX.arrange) HX.arrange.dirty = true;
+      const target = Math.ceil((beat + bar * 4) / bar) * bar;
+      if (target > (S.ui.viewLengthBeats || 0)) {
+        S.ui.viewLengthBeats = target;
+        if (HX.arrange) HX.arrange.dirty = true;
+      }
     }
   }
 
@@ -32,8 +43,16 @@
       b = L.start + ((b - L.start) % (L.end - L.start));
       T.anchorBeat = b; T.anchorT = performance.now();
     }
-    if (b > S.session.lengthBeats) {
-      extendSongEnd(b);
+    if (b >= S.session.lengthBeats) {
+      if (keepRollingPastEnd()) {
+        extendVisibleEnd(b);
+        return b;
+      }
+      T.playing = false; T.stopBeat = S.session.lengthBeats; T.lastStop = performance.now();
+      setTimeout(() => HX.emit('transport'));
+      /* plain Arrangement playback stops at the song end (engine does not stop by itself) */
+      if (HX.mcp.connected) { T.graceUntil = Math.max(T.graceUntil || 0, performance.now() + 2000); HX.mcp.stop().then(sent, refused); }
+      return T.stopBeat;
     }
     return b;
   };
@@ -128,7 +147,7 @@
   HX.locate = function (beat, quiet) {
     if (!quiet && busy()) return;
     beat = Math.max(0, Number.isFinite(+beat) ? +beat : 0);
-    if (S.session && beat > S.session.lengthBeats) extendSongEnd(beat);
+    if (S.session && beat > S.session.lengthBeats) extendVisibleEnd(beat);
     T.stopBeat = beat; T.anchorBeat = beat; T.anchorT = performance.now(); T.trim = 0;
     HX.emit('transport');
     const sample = Math.round(HX.beatsToSec(beat) * S.session.sampleRate);
