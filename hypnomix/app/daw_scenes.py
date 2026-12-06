@@ -723,7 +723,7 @@ def session_bar_features(proj, tracks=None, progress=None) -> dict[str, Any]:
     return {"act": act, "chroma": chroma, "vocal": vocal, "vox_env": vox_env,
             "boundary": boundary_hints(vocal, region_starts), "region_starts": region_starts,
             "track_names": names, "vocal_tracks": vocal_flags, "bars": nb, "sr": sr, "tempo": tempo,
-            "vocal_db": vdb, "beats_per_bar": bpb, "warnings": warn,
+            "vocal_db": vdb, "beats_per_bar": bpb, "warnings": list(dict.fromkeys(warn)),
             # end of the audible content (any track above -70 dBFS in the bar): reverb / fade tails included
             "content_end": int(np.where(maxdb[:nb] > CONTENT_DB)[0][-1]) + 1 if nb and (maxdb[:nb] > CONTENT_DB).any() else nb}
 
@@ -983,7 +983,7 @@ def slice_session_scenes(
         "sections": det.get("sections"),
         "clips": clips,
         "skipped": skipped,
-        "warnings": warn[:20],
+        "warnings": list(dict.fromkeys(warn))[:20],
         "seconds": round(time.time() - t0, 2),
         "max_scenes": max_scenes,
     }

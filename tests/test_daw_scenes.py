@@ -489,5 +489,52 @@ class RouteTest(unittest.TestCase):
         self.assertIn("disk full", res["error"])
 
 
+class WarningDedupeTest(unittest.TestCase):
+    """Duplicate missing-file warnings from chopped regions or multi-channel renders are deduplicated in order."""
+
+    def test_missing_file_warnings_are_deduplicated_preserving_order(self):
+        class MissingProj:
+            def __init__(self, tracks):
+                self.tracks, self.tempo, self.sample_rate, self.beats_per_bar = tracks, TEMPO, SR, 4
+
+            def render(self, track, sr=SR, length=None, warn=None):
+                if warn is not None:
+                    if track.name == "Lead Vocal":
+                        for _ in range(15):
+                            warn.append("Lead Vocal: missing file vox.wav")
+                    elif track.name == "Guitar":
+                        for _ in range(10):
+                            warn.append("Guitar: missing file gtr.wav")
+                        warn.append("Lead Vocal: missing file vox.wav")
+                n = int(((length if length is not None else 4.0) + 1.0) * sr)
+                return np.zeros(n)
+
+        t1 = FakeTrack("Drums", "1", song_audio(8, [(0, 8)], 110.0))
+        t2 = FakeTrack("Lead Vocal", "2", song_audio(8, [(0, 8)], 440.0))
+        t3 = FakeTrack("Guitar", "3", song_audio(8, [(0, 8)], 330.0))
+        proj = MissingProj([t1, t2, t3])
+
+        feats = DS.session_bar_features(proj)
+        self.assertEqual(
+            feats["warnings"],
+            ["Lead Vocal: missing file vox.wav", "Guitar: missing file gtr.wav"],
+        )
+
+        with tempfile.TemporaryDirectory() as td:
+            sess = Path(td) / "Song.ardour"
+            sess.write_text("<Session/>", encoding="utf-8")
+            orig = DS.load_project
+            DS.load_project = lambda p: proj
+            self.addCleanup(lambda: setattr(DS, "load_project", orig))
+            res = DS.slice_session_scenes(
+                sess,
+                scenes=[{"name": "Intro", "start": 0.0, "end": 16.0, "bars": 4}],
+            )
+        self.assertEqual(
+            res["warnings"],
+            ["Lead Vocal: missing file vox.wav", "Guitar: missing file gtr.wav"],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
