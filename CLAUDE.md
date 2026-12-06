@@ -12,7 +12,7 @@ from. Claude Code specifics:
 - Subagent definitions in `agents/` (`.claude/agents` links there): **hypnomix-scanner** runs one scan group,
   read-only. Start several in one message to scan in parallel. Scanning is the only thing to hand to
   subagents: the review and every decision stay in the conversation with the person.
-- For new parts and textures (`leadsheet`, `drums`, `part`, `granulate`, `hear`, `land` and the rest of the Create tools): build or load the lead sheet first, show the person its chart and questions, never generate on an unapproved sheet without saying so, always offer `hear` before `land` (`docs/CREATE.md`, the `create-parts` skill).
+- For new parts and textures (`leadsheet`, `drums`, `part`, `granulate`, `hear`, `land` and the rest of the Workshop tools): build or load the lead sheet first, show the person its chart and questions, never generate on an unapproved sheet without saying so, always offer `hear` before `land` (`docs/CREATE.md`, the `create-parts` skill).
 - Before the review, `hypnomix ab DIR` builds before / after clips; `hypnomix review DIR --serve` gives the
   person a page to listen and click on (start it with the preview tool or in their terminal, not a blocking shell).
 - Use the question tool for approve / skip / change, with your recommendation first, and record each answer

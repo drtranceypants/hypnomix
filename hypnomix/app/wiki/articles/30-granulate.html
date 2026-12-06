@@ -1,7 +1,7 @@
 <!--
 title: Grain textures from your own audio
 sub: granulate · slow blooms, frozen moments, dust on the kick, from a piece of your own song
-group: Create
+group: Workshop
 teaser: Chop any piece of your own audio into thousands of tiny grains and play them back as a texture: a slow bloom of one chord, one moment held for four bars, a shimmer an octave up, dust that falls on every kick. Report first, new files only, and the grains can be locked to the song's scale or to the chord that is playing.
 -->
 <div class="prose paper">
@@ -10,7 +10,7 @@ teaser: Chop any piece of your own audio into thousands of tiny grains and play 
     <div class="term" data-label="granulate"><pre><span class="p">$</span> hypnomix granulate MIX.wav --preset bloom                       # print what it would make, write nothing
 <span class="p">$</span> hypnomix granulate MIX.wav --sheet sheet.json --bars 5-8 --preset freeze --length-bars 4 --out takes
 <span class="p">$</span> hypnomix granulate DRUMS.wav --sheet sheet.json --preset dust --out takes   # grains fired by the song's own kick</pre></div>
-    <p class="lead">Like every Create tool it prints first. With <code>--out DIR</code> it writes <code>take-1.wav</code> to <code>take-4.wav</code> (four different draws of the same settings; <code>--seed</code> picks which) into <code>DIR/granulate-1/</code>, each with a <code>.prov.json</code> beside it. Nothing is written over a file.</p>
+    <p class="lead">Like every Workshop tool it prints first. With <code>--out DIR</code> it writes <code>take-1.wav</code> to <code>take-4.wav</code> (four different draws of the same settings; <code>--seed</code> picks which) into <code>DIR/granulate-1/</code>, each with a <code>.prov.json</code> beside it. Nothing is written over a file.</p>
     <p><b>Ten starting points</b>, named by what they do. Pick one with <code>--preset</code>; anything you set yourself wins over it.</p>
     <ul>
       <li><b>bloom</b>: a slow bloom of one chord. Long soft grains drifting very slowly through the source.</li>

@@ -387,7 +387,7 @@ TOOLS = [
                      "HypnoMix Max for Live device loaded in the set.",
          params={"dir": ("string", "the scan folder"), "id": ("string", "the finding id, e.g. edges-3")}),
     dict(name="make_part",
-         description=("Ask for a musical part (drums, pulse, bass, comp, pad, arp, counter, hook) for the person's song. "
+         description=("Ask for a musical part (drums, pulse, bass, comp, pad, arp, counter, hook) for the person's song, with the Workshop tools. "
                       "hypnomix's own rules write every note, as editable MIDI takes plus a plain sketch to hear: you never write "
                       "notes, you choose and tune the rule-based tools. It needs the song's lead sheet (sheet.json, from "
                       "`hypnomix leadsheet`, inside the songs folder). Steps: action='summary' first (read-only: the song on one "
@@ -690,7 +690,7 @@ def anthropic_tools(daw=()):
     for t in TOOLS:
         if t["name"] == "scan_session" and not daw:     # only with a session open in the engine
             continue
-        if t["name"] == "make_part" and daw:            # the Create tools live on the app's own page: in HypnoMix Studio the
+        if t["name"] == "make_part" and daw:            # the Workshop tools live on the app's own page: in HypnoMix Studio the
             continue                                    # list stays small (the engine's own tools come first there)
         props = {k: ({"type": "array", "items": {"type": "string"}, "description": d} if ty == "array"
                      else {"type": ty, "description": d}) for k, (ty, d) in t["params"].items()}

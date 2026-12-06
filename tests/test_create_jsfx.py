@@ -436,11 +436,11 @@ class Files(unittest.TestCase):
                 self.assertTrue(ch == "\n" or ch >= " ", f"{f}: a control character")
 
     def test_no_names_of_products_artists_or_this_computer(self):
-        """The same list the foundation keeps for the Create tools, over these files, the article and the new part of the REAPER notes."""
+        """The same list the foundation keeps for the Workshop tools, over these files, the article and the new part of the REAPER notes."""
         notes = (ROOT / "docs" / "REAPER.md").read_text(encoding="utf-8")
         texts = {f: (JSFX / f).read_text(encoding="utf-8") for f in EFFECTS}
         texts["article"] = WIKI.read_text(encoding="utf-8")
-        texts["REAPER.md (the live effects)"] = notes[notes.index("## Live versions of the Create tools"):]
+        texts["REAPER.md (the live effects)"] = notes[notes.index("## Live versions of the Workshop tools"):]
         for name, t in texts.items():                       # the names are fingerprints in create_fixtures: never text here
             hit = F.names_in(t)
             self.assertIsNone(hit, f"{name}: {hit}")
@@ -805,7 +805,7 @@ class Article(unittest.TestCase):
     def test_the_article_is_there_and_names_the_effects(self):
         t = WIKI.read_text(encoding="utf-8")
         head = t.split("-->")[0]
-        for key in ("title:", "sub:", "group: Create", "teaser:"):
+        for key in ("title:", "sub:", "group: Workshop", "teaser:"):
             self.assertIn(key, head)
         for name in ("hypnomix_grain", "hypnomix_echo", "hypnomix_reverb"):
             self.assertIn("<code>%s</code>" % name, t)

@@ -1895,7 +1895,7 @@ class OptionsTest(unittest.TestCase):
                 self.assertTrue(msg.startswith(f"hypnomix {cmd} takes no --{opt}: "), msg)
                 self.assertNotIn("\n", msg)
                 self.assertIsInstance(cm.exception, SystemExit)
-                self.assertNotIn(f"--{opt}", ap.format_help().split("Create options")[1], f"{cmd}: --{opt} is still in -h")
+                self.assertNotIn(f"--{opt}", ap.format_help().split("Workshop options")[1], f"{cmd}: --{opt} is still in -h")
             others = [o for o in ("seed", "takes", "lock", "draft", "float") if o not in opts]
             for opt in others:                                                   # everything else is accepted
                 O.parser(cmd, "the help text", takes=1).parse_args(self.ARGS[opt])
@@ -1960,25 +1960,25 @@ class OptionsTest(unittest.TestCase):
             hear.main(["-h"])
         h = text.getvalue()
         self.assertIn("--from FOLDER", h)
-        self.assertNotIn("--takes", h.split("Create options")[1])
-        self.assertNotIn("--seed", h.split("Create options")[1])
+        self.assertNotIn("--takes", h.split("Workshop options")[1])
+        self.assertNotIn("--seed", h.split("Workshop options")[1])
 
 
 class StartUpTest(unittest.TestCase):
     def test_a_create_command_loads_no_heavy_library_to_print_its_help(self):
         import subprocess
-        names = [n for _, cmds in cli.GROUPS if _.startswith("Create") for n, _, _ in cmds]
+        names = [n for _, cmds in cli.GROUPS if _.startswith("Workshop") for n, _, _ in cmds]
         code = ("import importlib, sys; mods = %r\n"
                 "for m in mods: importlib.import_module('hypnomix.create.' + m)\n"
                 "print(sorted(x for x in ('scipy.signal', 'scipy.ndimage', 'scipy.stats', 'scipy.interpolate', 'scipy.optimize',"
                 " 'librosa', 'numba', 'sklearn') if x in sys.modules))" % names)
         r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=str(Path(__file__).resolve().parents[1]), encoding="utf-8")
         self.assertEqual(r.returncode, 0, r.stderr[-400:])
-        self.assertEqual(r.stdout.strip(), "[]", "a heavy library is imported at the top of a Create command: -h pays for it")
+        self.assertEqual(r.stdout.strip(), "[]", "a heavy library is imported at the top of a Workshop command: -h pays for it")
 
     def test_every_create_command_prints_its_help_quickly(self):
         import subprocess
-        names = [n for _, cmds in cli.GROUPS if _.startswith("Create") for n, _, _ in cmds]
+        names = [n for _, cmds in cli.GROUPS if _.startswith("Workshop") for n, _, _ in cmds]
         slow = []
         for n in names:
             t0 = time.time()
@@ -2103,7 +2103,7 @@ class CliTest(unittest.TestCase):
     def test_the_create_group_is_registered(self):
         names = ["chords", "feel", "humanise", "leadsheet", "drums", "part", "hear", "land", "loopbox", "chop", "granulate",
                  "sampler", "reverb", "echo", "degrade", "stack", "pulse", "recipe"]
-        group = [g for g in cli.GROUPS if g[0].startswith("Create")]
+        group = [g for g in cli.GROUPS if g[0].startswith("Workshop")]
         self.assertEqual(len(group), 1)
         self.assertEqual([n for n, _, _ in group[0][1]], names)
         allnames = [n for _, c in cli.GROUPS for n, _, _ in c]
@@ -2111,13 +2111,13 @@ class CliTest(unittest.TestCase):
         for n, mod, desc in group[0][1]:
             self.assertEqual(mod, f"hypnomix.create.{n}")
             self.assertTrue(desc and len(desc) < 260, n)
-        self.assertIn("Create: new parts, textures and effects from your own song", cli.usage())
+        self.assertIn("Workshop: new parts, textures and effects from your own song", cli.usage())
 
     def test_the_article_names_every_command(self):
         art = (Path(__file__).resolve().parents[1] / "hypnomix" / "app" / "wiki" / "articles" / "30-create.html").read_text(encoding="utf-8")
-        for n, _, _ in [g for g in cli.GROUPS if g[0].startswith("Create")][0][1]:
+        for n, _, _ in [g for g in cli.GROUPS if g[0].startswith("Workshop")][0][1]:
             self.assertIn(f"<code>{n}</code>", art)
-        self.assertIn("group: Create", art)
+        self.assertIn("group: Workshop", art)
 
 if __name__ == "__main__":
     unittest.main()

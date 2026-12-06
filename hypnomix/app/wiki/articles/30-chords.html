@@ -1,11 +1,11 @@
 <!--
 title: Reading the chords of a song
 sub: chords · bar by bar, each with how sure it is · the first page of a lead sheet
-group: Create
+group: Workshop
 teaser: Give it a recording, the stems, a Live set with MIDI clips, a MIDI file or a chord chart you typed. It tells you which chord is playing in every half bar, how sure it is, what the two nearest alternatives were and which bass note it heard, and it lists the chords it doubts first, as questions to answer. It prints first and writes new files only.
 -->
 <div class="prose paper">
-      <p>Every part the other Create tools make (a bass line, a chord pad, a choir built from a vocal) is built on the chords of your song, so the chords have to be right. <code>chords</code> reads them for you, shows its working, and asks you about the ones it is not sure of. It is a first draft for you to correct, not an answer.</p>
+      <p>Every part the other Workshop tools make (a bass line, a chord pad, a choir built from a vocal) is built on the chords of your song, so the chords have to be right. <code>chords</code> reads them for you, shows its working, and asks you about the ones it is not sure of. It is a first draft for you to correct, not an answer.</p>
     </div>
     <div class="term" data-label="chords"><pre><span class="p">$</span> hypnomix chords "Song.wav"                                 # print the chords it hears; write nothing
 <span class="p">$</span> hypnomix chords "Song.wav" --out chords-out                 # the same, plus a NEW lead sheet to correct
@@ -26,7 +26,7 @@ teaser: Give it a recording, the stems, a Live set with MIDI clips, a MIDI file 
     <p class="lead">Correcting is the point.</p>
     <ul>
       <li><code>--set "5: Am"</code> makes bar 5 an Am. <code>--set "6.3: F/C"</code> makes the chord from beat 3 of bar 6 an F over C (the first half of the bar stays). <code>--set "5: Am F"</code> shares bar 5 between two chords, and <code>--set "5-8: Am"</code> is four bars of Am. A corrected chord is 100 percent sure and marked as yours, and the question it answered is dropped.</li>
-      <li><code>--approve</code> marks the new sheet approved: you have looked at every chord. Until then the other Create tools stop at chords it was unsure of, unless you add <code>--draft</code>.</li>
+      <li><code>--approve</code> marks the new sheet approved: you have looked at every chord. Until then the other Workshop tools stop at chords it was unsure of, unless you add <code>--draft</code>.</li>
       <li><code>--lock 5-8</code> keeps the chords your sheet already has for those bars when you read again; <code>--replace</code> reads every bar again (without it only the bars with no chord are filled).</li>
     </ul>
     <p><b>The files</b> (only with <code>--out DIR</code>, always new, in <code>DIR/chords-1/</code>, then <code>-2</code>): <code>sheet.json</code> (the lead sheet with the chords; when it was made from a recording, only the bars, key and chords: run <code>leadsheet</code> for sections, feel, hits and the vocal), <code>chords.txt</code> (the table) and <code>chords.json</code> (every chord with its alternatives), each with a <code>.prov.json</code> beside it. Your recording, your set and your sheet are never changed. <code>--json</code> prints the same as one document.</p>

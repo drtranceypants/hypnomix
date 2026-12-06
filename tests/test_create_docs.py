@@ -1,4 +1,4 @@
-"""The documents of the Create tools: what they say must still be what the tools do.
+"""The documents of the Workshop tools: what they say must still be what the tools do.
 
 Every check here reads a document and compares it with the code or with a run of the tool on the foundation's fixture song: the
 questions the walk-through pastes, the --answer lines the overviews show, the counts written by hand, the roadmap's Next list, the
@@ -158,10 +158,10 @@ class CountsWrittenByHand(unittest.TestCase):
         self.assertGreaterEqual(found, 3)
 
     def test_create_command_counts_match_the_command_list(self):
-        names = [n for title, cmds in cli.GROUPS if title.startswith("Create") for n, _, _ in cmds]
+        names = [n for title, cmds in cli.GROUPS if title.startswith("Workshop") for n, _, _ in cmds]
         n = len(names)
-        self.assertIn(f"The {n} Create commands", read(ROOT / "README.md"))
-        self.assertIn(f"There are {n} Create commands", read(ARTICLES / "30-create.html"))
+        self.assertIn(f"The {n} Workshop commands", read(ROOT / "README.md"))
+        self.assertIn(f"There are {n} Workshop commands", read(ARTICLES / "30-create.html"))
         readme = read(ROOT / "README.md")
         for name in names:
             self.assertRegex(readme, r"\| `%s` \|" % re.escape(name), f"README's catalogue has no row for {name}")
@@ -186,7 +186,7 @@ class TheAssistantsModule(unittest.TestCase):
 
 
 class TheRoadmap(unittest.TestCase):
-    NEXT = ["The Create tools, opened and heard", "A model that writes notes itself, as an option",
+    NEXT = ["The Workshop tools, opened and heard", "A model that writes notes itself, as an option",
             "Real-time devices for Live", "More DAWs for"]
 
     def test_the_five_create_items_are_under_next_and_not_only_under_later(self):

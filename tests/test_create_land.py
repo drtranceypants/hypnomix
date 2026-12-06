@@ -818,7 +818,7 @@ class DocsTest(unittest.TestCase):
         self.assertIn("land", names)
         art = (ROOT / "hypnomix/app/wiki/articles/30-land.html").read_text(encoding="utf-8")
         self.assertIn("<code>land</code>", art)
-        self.assertRegex(art, r"group: Create")
+        self.assertRegex(art, r"group: Workshop")
         self.assertIn("has not been opened in Live", art)
 
     def test_the_help_and_the_article_say_not_to_check_against_the_original(self):

@@ -1,4 +1,4 @@
-"""The Create tool pulse: gate, pump and chop made from the song's own drum hits. Everything is synthesised in temporary folders; no
+"""The Workshop tool pulse: gate, pump and chop made from the song's own drum hits. Everything is synthesised in temporary folders; no
 audio is stored in the repository.
 
 What is measured here: that the control envelope opens at the drum hits (at the time they were PLAYED, offsets included), that a
@@ -1021,7 +1021,7 @@ class NamesTest(unittest.TestCase):
     def test_the_article_names_the_command(self):
         art = (HERE / "hypnomix" / "app" / "wiki" / "articles" / "30-pulse.html").read_text(encoding="utf-8")
         self.assertIn("<code>pulse</code>", art)
-        self.assertIn("group: Create", art)
+        self.assertIn("group: Workshop", art)
         for k in ("title:", "sub:", "teaser:"):
             self.assertIn(k, art)
 

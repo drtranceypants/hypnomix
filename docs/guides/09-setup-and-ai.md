@@ -153,7 +153,7 @@ and costs add up with the bigger models on long sessions.
 ### Google Gemini (recommended to start: free tier)
 
 1. Open **aistudio.google.com/apikey** (Google AI Studio) and sign in with any Google account.
-2. Click **Create API key**. If it asks for a project, let it create one.
+2. Click **Workshop API key**. If it asks for a project, let it create one.
 3. Copy the key. It starts with `AIza`.
 4. In HypnoMix: **Setup → An AI key → Google Gemini**, paste the key, keep the model `gemini-flash-latest`, and
    click **Save and test**. It should say how many models it can reach.

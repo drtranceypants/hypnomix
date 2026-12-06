@@ -794,7 +794,7 @@ class Article(unittest.TestCase):
     def test_the_wiki_article_names_the_command_and_the_tool_and_says_who_writes_the_notes(self):
         f = Path(A.__file__).resolve().parents[1] / "app" / "wiki" / "articles" / "30-askpart.html"
         html = f.read_text(encoding="utf-8")
-        self.assertIn("group: Create", html)
+        self.assertIn("group: Workshop", html)
         for word in ("<code>askpart</code>", "<code>make_part</code>", "never writes a note", "roadmap", "Nothing is judged by ear"):
             self.assertIn(word, html)
         for field in list(A.REQUEST) + list(A.OTHER_FIELDS):

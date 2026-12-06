@@ -755,7 +755,7 @@ class Repairs(Base):
                 hear.main(["-h"])
         flat = " ".join(buf.getvalue().split())
         self.assertNotIn("--seed N", flat)                              # the standard options hear cannot use are left out of its help
-        self.assertNotIn("--draft", flat.split("Create options")[-1])
+        self.assertNotIn("--draft", flat.split("Workshop options")[-1])
         self.assertIn("nothing in hear is random", " ".join(hear.__doc__.split()))
 
     def test_seed_is_refused_in_one_sentence_because_nothing_is_random(self):
@@ -796,7 +796,7 @@ class Rules(unittest.TestCase):
     def test_article_names_the_command(self):
         text = self.files()[2].read_text(encoding="utf-8")
         self.assertIn("<code>hear</code>", text)
-        self.assertRegex(text, r"group: Create")
+        self.assertRegex(text, r"group: Workshop")
         for word in ("a sketch, not your instrument", "--from", "--parts", "--level"):
             self.assertIn(word, text)
 

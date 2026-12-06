@@ -1051,7 +1051,7 @@ class WordsTest(unittest.TestCase):
     def test_the_article_exists_names_the_command_and_has_the_header(self):
         art = (Path(__file__).resolve().parents[1] / "hypnomix" / "app" / "wiki" / "articles" / "30-degrade.html").read_text(encoding="utf-8")
         self.assertIn("<code>degrade</code>", art)
-        self.assertIn("group: Create", art)
+        self.assertIn("group: Workshop", art)
         for k in ("title:", "sub:", "teaser:"):
             self.assertIn(k, art.split("-->")[0])
 

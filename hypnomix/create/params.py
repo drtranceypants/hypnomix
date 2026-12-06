@@ -1,6 +1,6 @@
 """Parameter tables: one declaration feeds the command line, the app's sliders and the Assistant.
 
-A Create tool declares what it can be asked in two plain dicts at the top of its module:
+A Workshop tool declares what it can be asked in two plain dicts at the top of its module:
 
     from hypnomix.create.params import Param
 

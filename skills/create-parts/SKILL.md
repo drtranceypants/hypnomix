@@ -1,11 +1,11 @@
 ---
 name: create-parts
-description: Make new parts, textures and spaces for a person's own song with HypnoMix's Create tools: a drum, bass, pad, chord, arpeggio, counter-melody or hook as MIDI takes, a texture from their own audio, a choir built from one vocal, a reverb or an echo in time with the song, a worn lo-fi copy, loops, and several of these as a recipe. Everything is made by rule from the song's lead sheet (no AI model writes a note or a sound), report first, as new files only. Use when someone wants a new part for a song, "something to play along", a texture or a choir from their own vocal, a drum or bass for a song started from a few chords, or to hear a part in their song before they keep it.
+description: Make new parts, textures and spaces for a person's own song with HypnoMix's Workshop tools: a drum, bass, pad, chord, arpeggio, counter-melody or hook as MIDI takes, a texture from their own audio, a choir built from one vocal, a reverb or an echo in time with the song, a worn lo-fi copy, loops, and several of these as a recipe. Everything is made by rule from the song's lead sheet (no AI model writes a note or a sound), report first, as new files only. Use when someone wants a new part for a song, "something to play along", a texture or a choir from their own vocal, a drum or bass for a song started from a few chords, or to hear a part in their song before they keep it.
 ---
 
-# Create parts: new material from the person's own song
+# Workshop parts: new material from the person's own song
 
-You offer; they choose. Every Create command **prints what it would make and writes nothing** until you add
+You offer; they choose. Every Workshop command **prints what it would make and writes nothing** until you add
 `--out DIR`; `--out` writes NEW files in `DIR/<command>-<n>/` and never over a file. The notes and sounds are made by
 rule from the song's facts (its bars, tempo, key, chords, sections, and how its own players sit against the grid), so
 the same seed gives the same file. Say that plainly if asked "is this AI?": a model never writes a note. Details:
@@ -59,7 +59,7 @@ Tell them to check the chords, every time.
 | give a MIDI part their feel | `humanise` | `part` and `drums` already do it |
 | the song's key or sections, to judge a mix | `key`, `sections` | reports, not a lead sheet |
 
-The same tools are on the app's Create tab, and the Assistant can ask for a part (`make_part`: `summary`, then `plan`,
+The same tools are on the app's Workshop tab, and the Assistant can ask for a part (`make_part`: `summary`, then `plan`,
 then say the plan to the person, then `make`; the model tunes the settings and the rules write every note).
 
 ## 3. Report first, then write

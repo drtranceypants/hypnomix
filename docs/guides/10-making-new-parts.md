@@ -1,12 +1,12 @@
 ---
 title: Making New Parts
 subtitle: A drum, a bass, a pad, a hook, a texture or a space for your own song: made by rule, heard in the song, kept only if you like it
-teaser: The Create tools make new material for a song from the song's own facts: its bar lines, tempo, key, chords, sections, and how your own players sit on the beat. They give you several takes to choose from as plain MIDI and audio files, print what they would make before they write anything, and never touch your session. This guide walks through a song from nothing and a song you already have, then each tool in turn.
+teaser: The Workshop tools make new material for a song from the song's own facts: its bar lines, tempo, key, chords, sections, and how your own players sit on the beat. They give you several takes to choose from as plain MIDI and audio files, print what they would make before they write anything, and never touch your session. This guide walks through a song from nothing and a song you already have, then each tool in turn.
 ---
 
 # Making new parts
 
-Most of HypnoMix finds problems. The **Create** tools do the other half: they make something new for a song,
+Most of HypnoMix finds problems. The **Workshop** tools do the other half: they make something new for a song,
 from the song. A drum part that sits where your drummer sits. A bass that locks to your kick. A pad that moves
 smoothly between your chords. A cloud made of your own vocal, a room for a dry part, a choir built from one voice.
 Each one gives you **takes to choose from**, as files you can drag into any session and edit.
@@ -19,7 +19,7 @@ you played is quantised, and no tool invents a slow drift.
 
 <!--toc-->
 
-## The rules every Create command keeps
+## The rules every Workshop command keeps
 
 | rule | what it means for you |
 |---|---|
@@ -31,7 +31,7 @@ you played is quantised, and no tool invents a slow drift.
 | **One sheet** | `--sheet sheet.json` is the song's lead sheet (below). `--json` prints one JSON document instead of the text. |
 | **Safe audio** | True peak at or under -1 dBTP, loudness matched to the source unless loudness is the point, exact lengths, a short fade at every cut, no feedback loop that can grow. |
 
-Every command has `-h`, and its help is its whole manual. The same tools are on the app's **Create** tab
+Every command has `-h`, and its help is its whole manual. The same tools are on the app's **Workshop** tab
 (`hypnomix app`) as cards with sliders, and the Assistant can ask for a part in plain words (see the end of this guide).
 
 ## The lead sheet, in one minute
@@ -96,7 +96,7 @@ hypnomix feel takes/drums-1/take-1.mid --sheet lead/leadsheet-1/sheet.json --out
 ```
 
 `feel` on a MIDI file writes a NEW sheet, `lead/feel-1/sheet.json`, with the take's kick, snare and hat lists in
-it. (In the app's Create tab this happens by itself: the parts you keep are written into the sheet the next part
+it. (In the app's Workshop tab this happens by itself: the parts you keep are written into the sheet the next part
 sees.) Be clear about what this is: the "feel" it measures here is the drum *take's*, which came from stated
 defaults, not from a human player. It passes on where the kicks are, which is what the bass needs.
 
@@ -314,13 +314,13 @@ of one `.mid` file (a stack's four, say) share one line, "choir voice 1-4 (one f
 | to dissolve a recording into a texture | `granulate` | clouds of grains |
 | to play a clip of your own as an instrument | `sampler` | your clip, played by a MIDI part |
 | a choir or doubles from one vocal | `stack` | separate voice files and their sum |
-| to harmonies you recorded, balanced | `voices` (not Create) | levels |
-| to line your doubles up in time | `vocalign` (not Create) | timing |
+| to harmonies you recorded, balanced | `voices` (not Workshop) | levels |
+| to line your doubles up in time | `vocalign` (not Workshop) | timing |
 | a room or an echo as a new file | `reverb`, `echo` | a wet-only file, in time |
 | a live reverb or delay on a track | `chain`, `automix` | stock devices in your DAW |
 | a worn, lo-fi copy | `degrade` | a worn copy, same length |
 | loops of your own, found and fitted | `loopbox` | a shelf, fitted loops, a starter pack |
-| the best loops inside a free-played take | `loops` (not Create) | Session slots |
+| the best loops inside a free-played take | `loops` (not Workshop) | Session slots |
 | several steps as one named sound | `recipe` | a chain of the above |
 | to hear a part in the song | `hear` | four matched files per take |
 | to put a kept part where you work | `land` | new files, a new track, never in place |
@@ -498,7 +498,7 @@ loops and the report says why). Nothing is downloaded or bundled. `from` cuts th
 repeats out of your own song, per section, on the bar lines. It is not `loops`, which looks inside a take
 played without a click and lines the best loops up in Live's Session slots.
 
-The shelf is the one thing Create keeps outside `--out`: `loopbox/shelf.json` under the HypnoMix home, or the file you name with
+The shelf is the one thing Workshop keeps outside `--out`: `loopbox/shelf.json` under the HypnoMix home, or the file you name with
 `--shelf PATH`. `index` writes it (`--dry-run` writes nothing); `make` and `from` add what they wrote with `--out` (`--no-remember`
 keeps them off); with no `--out` and no `index`, nothing is written anywhere.
 

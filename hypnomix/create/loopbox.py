@@ -1,6 +1,6 @@
 """hypnomix loopbox: a local shelf of your own loops and one-shots, found, fitted to your song, and started from nothing.
 
-THE SHELF, plainly: loopbox is the one Create tool that keeps a file outside --out. The shelf is a small index of loops (their paths and
+THE SHELF, plainly: loopbox is the one Workshop tool that keeps a file outside --out. The shelf is a small index of loops (their paths and
 what was measured), `loopbox/shelf.json` under the hypnomix home, or the file you name with --shelf PATH. Only two things write it:
 the `index` verb (that is what it is for; --dry-run writes nothing), and make or from when they write files with --out (they put the
 loops they wrote on the shelf; --no-remember keeps them off). With no --out and no index verb nothing is written anywhere: search, fit,
@@ -1886,7 +1886,7 @@ def do_make(run, values, shelf_path, items, a):
     if "drums" in kinds and values["styles"]:
         try:
             from hypnomix.create import drums as D
-        except Exception as e:                                           # the drum generator is part of Create: say so if it is missing
+        except Exception as e:                                           # the drum generator is part of the Workshop: say so if it is missing
             run.warn(f"the drum generator can't be loaded ({e}): no drum loops were made")
     plan = []
     if D is not None:

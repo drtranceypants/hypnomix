@@ -1,11 +1,11 @@
 <!--
 title: How your players sit on the beat
 sub: feel · the push, the lay-back and the swing of your own drummer, measured in milliseconds
-group: Create
+group: Workshop
 teaser: Give it a drum track, a mix or a MIDI file and the song's lead sheet. It finds the kicks, snares and hats, and says in plain words how far each one sits from the bar grid, per slot of the beat, with the swing, the accent pattern and how loose the playing is. Nothing is quantised and nothing is changed.
 -->
 <div class="prose paper">
-      <p>Every player has a place in the beat. A snare that sits a hair behind, hats that lean forward, an eighth note that is swung a little. That place is what makes a part sound played rather than typed in, and it is what the other Create tools borrow when they make something new for your song. <code>feel</code> measures it, from your own recording, in milliseconds.</p>
+      <p>Every player has a place in the beat. A snare that sits a hair behind, hats that lean forward, an eighth note that is swung a little. That place is what makes a part sound played rather than typed in, and it is what the other Workshop tools borrow when they make something new for your song. <code>feel</code> measures it, from your own recording, in milliseconds.</p>
     </div>
     <div class="term" data-label="feel"><pre><span class="p">$</span> hypnomix feel --sheet sheet.json --drums drums.wav          # print the report, write nothing
 <span class="p">$</span> hypnomix feel --sheet sheet.json --drums drums.wav --out feel # write feel.json and a new sheet.json with the feel in it
@@ -28,13 +28,13 @@ teaser: Give it a drum track, a mix or a MIDI file and the song's lead sheet. It
       <li>From a full mix, hits on beats and slots where the instrument never plays (a kick's body read as a snare) are left out of the habits and the hit list. The hit lists written for a mix are marked <code>from_mix</code> and never replace a list read from a stem or a MIDI file.</li>
     </ul>
     <p><b>Pitched instruments.</b> <code>--stem bass=bass.wav</code> (or keys, pad, voice) finds a note by its rise in loudness after a dip and times it at the foot of that rise, not at half height, so a slow attack is not read late. A note that joins the one before with no dip cannot be seen, so the count is a floor, and the offsets are good to a few milliseconds. Every instrument found is named in the report, drums or not.</p>
-    <p><b>What it writes.</b> With no <code>--out</code>, nothing: it prints. With <code>--out DIR</code> it makes a new folder <code>DIR/feel-1/</code> holding <code>feel.json</code> (the feel and the hit lists), <code>sheet.json</code> (a copy of your sheet with the feel and the kick, snare, hat and other hit lists written in; your own sheet file is never touched), <code>feel.txt</code> (the report), a <code>.prov.json</code> beside each, and <code>manifest.json</code>. <code>humanise</code> and the other Create tools read the feel from that sheet. It makes one measurement, so <code>--takes</code> and <code>--lock</code> are refused: there is nothing to choose between.</p>
+    <p><b>What it writes.</b> With no <code>--out</code>, nothing: it prints. With <code>--out DIR</code> it makes a new folder <code>DIR/feel-1/</code> holding <code>feel.json</code> (the feel and the hit lists), <code>sheet.json</code> (a copy of your sheet with the feel and the kick, snare, hat and other hit lists written in; your own sheet file is never touched), <code>feel.txt</code> (the report), a <code>.prov.json</code> beside each, and <code>manifest.json</code>. <code>humanise</code> and the other Workshop tools read the feel from that sheet. It makes one measurement, so <code>--takes</code> and <code>--lock</code> are refused: there is nothing to choose between.</p>
     <p><b>Where it is rough, it says so.</b></p>
     <ul>
       <li>From a <b>drum stem or a drum bounce</b> the result is the most reliable. From a <b>full mix</b> the drums are pulled out first and the sorting is rougher: a bass note looks like a kick. An instrument found in a mix is kept only when its scatter, confidence and fit to the grid are good enough, and the report says which were left out. A drum stem answers it properly.</li>
       <li>A hat that lands within about 12 ms of a snare or a kick cannot be told from it, and is counted with it. A very soft hat under a loud snare's tail can be missed. A low tom with no top end can be sorted as a kick; its confidence is lower.</li>
       <li>Rolls, flams and fills sit between slots: they are kept in the hit list and left out of the habits.</li>
-      <li>Where an instrument has fewer than 8 hits on the grid, nothing is measured for it, and the Create tools use small stated defaults there (every offset 0, the song's swing, 3 ms of jitter) and say so. The song's swing is the one this measurement records for the whole kit, so an instrument nobody measured still swings with the drums.</li>
+      <li>Where an instrument has fewer than 8 hits on the grid, nothing is measured for it, and the Workshop tools use small stated defaults there (every offset 0, the song's swing, 3 ms of jitter) and say so. The song's swing is the one this measurement records for the whole kit, so an instrument nobody measured still swings with the drums.</li>
     </ul>
     <p>It takes about a fifth of a second for 30 seconds of drums (a few seconds for a full mix, which has to be separated first). <b>Measured, not heard:</b> every number here is arithmetic on the audio or the notes, checked against synthetic drums with known offsets. Whether the measured feel is the feel you like is for your ears.</p>
-    <p>See also <code>humanise</code> (applies the measured feel to a part made by rule), <code>leadsheet</code> (the sheet this reads), and the overview of the Create tools.</p>
+    <p>See also <code>humanise</code> (applies the measured feel to a part made by rule), <code>leadsheet</code> (the sheet this reads), and the overview of the Workshop tools.</p>

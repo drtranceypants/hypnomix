@@ -147,7 +147,7 @@ def smf_bytes(parts, timemap, ppq=480, meter=(4, 4), markers=None, name=None, en
 def write_smf(path, parts, timemap, ppq=480, meter=(4, 4), markers=None, name=None, end_beat=None, overwrite=False):
     path = Path(path)
     if path.exists() and not overwrite:
-        raise CreateError(f"{path.name} already exists: a Create tool never writes over a file (choose a new --out folder)")
+        raise CreateError(f"{path.name} already exists: a Workshop tool never writes over a file (choose a new --out folder)")
     data = smf_bytes(parts, timemap, ppq, meter, markers, name, end_beat)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)

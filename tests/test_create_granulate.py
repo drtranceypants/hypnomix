@@ -1262,7 +1262,7 @@ class Housekeeping(unittest.TestCase):
         for name in ("granulate", "sampler"):
             text = (art / f"30-{name}.html").read_text(encoding="utf-8")
             self.assertIn(f"<code>{name}</code>", text)
-            self.assertIn("group: Create", text)
+            self.assertIn("group: Workshop", text)
 
     def test_no_computer_specific_paths_in_the_files(self):
         here = Path(G.__file__).resolve()

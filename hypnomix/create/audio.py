@@ -1,4 +1,4 @@
-"""Audio helpers for the Create engines: load and save, placement, loudness, peak safety, stretch, slices, feedback.
+"""Audio helpers for the Workshop engines: load and save, placement, loudness, peak safety, stretch, slices, feedback.
 
 Audio is a float array shaped (samples, channels), like the rest of hypnomix. Where a function returns audio it keeps the
 dtype it was given (float32 or float64) unless it says otherwise.
@@ -10,7 +10,7 @@ FILES
                                                                   the sentence), so a command needs no try/except: it just ends with
                                                                   the sentence. It is also a dsp.AudioReadError.
     save(path, y, sr, bits=24, overwrite=False, allow_over=False) -> Path
-                                                                  THE writer of every Create tool's audio (through out.Run.write_wav):
+                                                                  THE writer of every Workshop tool's audio (through out.Run.write_wav):
                                                                   24-bit PCM WAV by default, 32-bit float with --float (default_bits),
                                                                   and a float file has its header's clock (libsndfile's PEAK time stamp)
                                                                   set to zero, so the same input gives the same BYTES either way.
@@ -118,7 +118,7 @@ def save(path, y, sr, bits=24, overwrite=False, allow_over=False):
     if bits not in (16, 24, 32):
         raise CreateError(f"can't write {bits}-bit audio (use 16, 24 or 32)")
     if p.exists() and not overwrite:
-        raise CreateError(f"{p.name} already exists: a Create tool never writes over a file (choose a new --out folder)")
+        raise CreateError(f"{p.name} already exists: a Workshop tool never writes over a file (choose a new --out folder)")
     a = np.nan_to_num(np.asarray(y, dtype=np.float64), nan=0.0, posinf=0.0, neginf=0.0)
     top = float(np.max(np.abs(a))) if a.size else 0.0
     if top > 1.0 + 1e-4 and not allow_over:
@@ -134,7 +134,7 @@ def save(path, y, sr, bits=24, overwrite=False, allow_over=False):
 
 
 def default_bits(keep_float=False):
-    """The depth Create tools write: 24-bit PCM (smaller files), or 32-bit float when the person asked for --float."""
+    """The depth Workshop tools write: 24-bit PCM (smaller files), or 32-bit float when the person asked for --float."""
     return 32 if keep_float else 24
 
 

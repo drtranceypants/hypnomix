@@ -121,7 +121,7 @@ GROUPS = [
         ("handoff", "hypnomix.workflow.handoff", "turn the by-hand list into your DAW's own words: HANDOFF.md checklist by position, plus markers (a new set with locators, a new REAPER project with markers, or a MIDI marker file and CSV)"),
         ("watch", "hypnomix.workflow.watch", "watch a set or project while you work: a quick incremental scan on every save (read-only)"),
     ]),
-    ("Create: new parts, textures and effects from your own song", [
+    ("Workshop: new parts, textures and effects from your own song", [
         ("chords", "hypnomix.create.chords", "read the chords of a song bar by bar from its recording or session, each with how sure it is: the first page of a lead sheet"),
         ("feel", "hypnomix.create.feel", "measure how your own players sit against the grid (per instrument and slot, swing, velocity habits) from the recording"),
         ("humanise", "hypnomix.create.humanise", "give a part made by rule the feel measured from your own song: gentle timing and velocity habits, never quantising your parts"),
@@ -139,7 +139,7 @@ GROUPS = [
         ("degrade", "hypnomix.create.degrade", "worn-tape and lo-fi wear for a part: wobble, noise, dropouts, lost highs and bit depth, level-matched"),
         ("stack", "hypnomix.create.stack", "a choir that follows the chords: harmonies built from a vocal at the song's chord tones, vowel colour kept"),
         ("pulse", "hypnomix.create.pulse", "a rhythmic gate or pulse that follows the song's own drum hits"),
-        ("recipe", "hypnomix.create.recipe", "run several Create steps in order as one named recipe; report first, new files only"),
+        ("recipe", "hypnomix.create.recipe", "run several Workshop steps in order as one named recipe; report first, new files only"),
     ]),
     ("App: no terminal, no AI needed", [
         ("app", "hypnomix.app.server", "the first pass in a window: choose a song, hear each fix, approve, apply (this computer only)"),
@@ -348,7 +348,7 @@ def _main(argv=None):
             if isinstance(rc, int) and not isinstance(rc, bool) and rc != 0:
                 sys.exit(rc)
         except SystemExit as e:
-            # a Create command that fails with --json still prints one JSON document (its one plain sentence is "error")
+            # a Workshop command that fails with --json still prints one JSON document (its one plain sentence is "error")
             if "--json" in rest and COMMANDS[cmd][0].startswith("hypnomix.create."):
                 from hypnomix.create import CreateError
                 if isinstance(e, CreateError):

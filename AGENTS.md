@@ -33,7 +33,7 @@ A command-line mixing and mastering toolkit (`hypnomix <command>`; `hypnomix` al
   each folder while it renders) change the project open in REAPER, one undo step each: ask first, never from a test run.
 - **Live tools:** drive the open Live set through AbletonOSC (`hypnomix live`, `loop`, `diagnose`, `chain`).
   The last resort, not the first: they need Live running, a remote script, and a person at the screen.
-- **Create tools:** `leadsheet`, `chords`, `feel`, `humanise`, `drums`, `part`, `pulse`, `chop`, `granulate`, `sampler`, `stack`, `reverb`,
+- **Workshop tools:** `leadsheet`, `chords`, `feel`, `humanise`, `drums`, `part`, `pulse`, `chop`, `granulate`, `sampler`, `stack`, `reverb`,
   `echo`, `degrade`, `loopbox`, `recipe`, `hear` and `land` make NEW parts, textures and spaces for a song, by rule (no AI model,
   no downloaded sound), from the song's **lead sheet** (`sheet.json`: bars, tempo map, key, chords, sections, measured feel, drum
   hits, vocal rests). They are report first (no `--out` writes nothing), write new files only, give `--takes` to choose from, and
@@ -251,7 +251,7 @@ which spots to compare between the old and new set. When the review is finished,
 15. **Small steps.** One kind of change per pass, then listen. Stop and check in after a review round; don't
     start a second round of re-runs on your own. Two attempts at the same fix that the person rejects means
     stop and ask what they're hearing.
-16. **Make new parts from a checked lead sheet, and let them hear it first.** Build or load the lead sheet before any Create tool
+16. **Make new parts from a checked lead sheet, and let them hear it first.** Build or load the lead sheet before any Workshop tool
     (`hypnomix leadsheet`); show the person the chart and its numbered questions and let them answer; never generate on a sheet
     that is not approved without saying so (`--draft` is for that, and the report repeats it); report first, then `--out`;
     and always offer `hear` before `land`. Chords read from a recording are about 80 percent right on clean pop harmony: say
@@ -352,11 +352,11 @@ said: the new Live sets (handoff locators, the EQ Eight band, colour chains) hav
 snapshots have not been opened in a released DAW, none of the new tools has been run on real songs, and nothing new has been
 judged by ear. Tell the person to keep their original and listen.
 
-**The Create tools** (`leadsheet`, `chords`, `feel`, `humanise`, `drums`, `part`, `pulse`, `chop`, `granulate`, `sampler`, `stack`, `reverb`, `echo`, `degrade`, `loopbox`,
+**The Workshop tools** (`leadsheet`, `chords`, `feel`, `humanise`, `drums`, `part`, `pulse`, `chop`, `granulate`, `sampler`, `stack`, `reverb`, `echo`, `degrade`, `loopbox`,
 `recipe`, `hear`, `land`) are checked by measurement on synthetic songs with known chords, sections, feel and rests, and nothing they make was judged by ear. Chord
 reading has not been measured on real recordings (about 80 percent right is the best published figure for major and minor chords from a full mix). The Live path of
 `land` (a new set beside the original) has NOT been opened in Live; the REAPER project it writes was opened in REAPER 7.86 once on a test song (new muted tracks, the MIDI notes and a tempo ramp read back exactly), never on a real song;
-the three REAPER effects were checked as text and by arithmetic, not inside REAPER. No Create tool has been run on a real song. Say all of that when you present their output.
+the three REAPER effects were checked as text and by arithmetic, not inside REAPER. No Workshop tool has been run on a real song. Say all of that when you present their output.
 
 **Which tool for which job** (several overlap on purpose):
 
@@ -414,7 +414,7 @@ the three REAPER effects were checked as text and by arithmetic, not inside REAP
   their own doubles. Never use `stack` to replace a recorded harmony without asking.
 - Loops: `loopbox` is a shelf of the person's own loops (find, fit to the song's tempo and key, make a starter pack, cut loops from their song). `loops` looks inside a
   take played without a click and offers loops in Live's Session slots.
-- The song on one page: `leadsheet` makes the sheet the Create tools need (bars, key per section, chords with confidence, sections with energy, feel, hits, vocal rests,
+- The song on one page: `leadsheet` makes the sheet the Workshop tools need (bars, key per section, chords with confidence, sections with energy, feel, hits, vocal rests,
   read from a recording and corrected by the person). `key` and `sections` only report the song's key and sections to judge a mix, and write no sheet. Use `leadsheet`
   to build on, `key` and `sections` to judge.
 - Hear and keep: `hear` auditions a take in the song (four matched files, a click, a count-in); `land` puts the kept parts where the person works. Always `hear` before `land`.
@@ -440,7 +440,7 @@ don't drive those apps. The plan for deeper support (later) is in `docs/ROADMAP.
   row in `README.md` and `hypnomix/app/wiki/articles/25-chores.html`) and to `26-features.html`, and document it in
   the guide or doc it belongs to (see "Keep the wiki current" below).
 - Module docstring = the command's help (what it finds, how it fixes, usage). Keep it current.
-- A Create tool (`hypnomix/create/`) is built on the shared foundation (`out.py`, `params.py`, `sheet.py`, `notes.py`, `rng.py`, `audio.py`):
+- A Workshop tool (`hypnomix/create/`) is built on the shared foundation (`out.py`, `params.py`, `sheet.py`, `notes.py`, `rng.py`, `audio.py`):
   report first, new files only, same seed same bytes, human feel only from the song's measured feel. `docs/CREATE.md` says how to add one.
 - Session tools follow `hypnomix/session/smooth.py`: parse with `hypnomix/session/automation.py` helpers
   (`load`, `save`, envelopes), map clips to audio with `smooth.clip_info` / `file_seconds` (warp markers,

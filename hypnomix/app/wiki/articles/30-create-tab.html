@@ -1,11 +1,11 @@
 <!--
-title: The Create tab
+title: The Workshop tab
 sub: make parts, textures and effects in the app · hear every take in your song · keep what you like · land it
-group: Create
-teaser: One page in the app for making music with the Create tools. Choose a song, or start a new one from a few chords; check its lead sheet; add a drum, bass, pad or other part, a texture or an effect; hear each take against the song; keep the ones you like, and land them. Every tool prints what it would make first, everything is written as new files in the app's own folder, and nothing goes into your session until you press Land.
+group: Workshop
+teaser: One page in the app for making music with the Workshop tools. Choose a song, or start a new one from a few chords; check its lead sheet; add a drum, bass, pad or other part, a texture or an effect; hear each take against the song; keep the ones you like, and land them. Every tool prints what it would make first, everything is written as new files in the app's own folder, and nothing goes into your session until you press Land.
 -->
 <div class="prose paper">
-      <p>The Create tools are commands (<a data-wiki="create" href="#">the overview</a>), and every one of them can be used from a terminal. The <b>Create</b> tab is the same tools on one page, for when you would rather click and listen. It adds nothing the commands do not do: each button runs a command exactly as you would type it, in the app's own job runner, with a log you can read and a Stop button. It makes music <b>by rule</b>: no AI model, no downloaded loop or sample, and nothing leaves your computer.</p>
+      <p>The Workshop tools are commands (<a data-wiki="create" href="#">the overview</a>), and every one of them can be used from a terminal. The <b>Workshop</b> tab is the same tools on one page, for when you would rather click and listen. It adds nothing the commands do not do: each button runs a command exactly as you would type it, in the app's own job runner, with a log you can read and a Stop button. It makes music <b>by rule</b>: no AI model, no downloaded loop or sample, and nothing leaves your computer.</p>
     </div>
     <p class="lead">The flow, in four steps</p>
     <ol>
@@ -20,7 +20,7 @@ teaser: One page in the app for making music with the Create tools. Choose a son
     <ul>
       <li><b>Report first.</b> Make runs the tool once with nothing written (a quick look at the first take for a tool that works on audio, which is slow), shows its report in the job's log and in <i>The report it printed first</i> under the takes, and only then writes. A re-roll that keeps bars goes straight to a new folder, because the tool has to read the earlier take to keep its bars.</li>
       <li><b>New files only, inside the app's folder.</b> Everything lives in <code>create/&lt;song&gt;/</code> in the app's work folder: the lead sheet in numbered versions (an edit is a new version, never a rewrite), one folder per make, the audition files. Nothing is written anywhere else until you press <b>Write these files</b> in the Land step.</li>
-      <li><b>The page's own checks.</b> A song is a name, never a path. A tool must be a Create command. Every setting must be one of that tool's own settings, of the right kind and in its range. A setting that names a file is refused (the page chooses every file itself). Sound is played only by take and kind, never by a path. Every change needs the page's token, like every other tab.</li>
+      <li><b>The page's own checks.</b> A song is a name, never a path. A tool must be a Workshop command. Every setting must be one of that tool's own settings, of the right kind and in its range. A setting that names a file is refused (the page chooses every file itself). Sound is played only by take and kind, never by a path. Every change needs the page's token, like every other tab.</li>
       <li><b>One job at a time.</b> If something else is running (here or anywhere in the app), the page says so, the Make buttons wait, and nothing is started or written: no half-made take or song is left behind, and a second click on <b>Make</b> does nothing. A job shows what it is doing and for how long, and <b>Stop</b> ends it (the page then says <i>stopped</i>, and nothing was kept). When a make fails, the page shows the tool's own sentence, once, in plain words: where a tool names a command-line option, the page names the control of the same name instead.</li>
       <li><b>If the app was restarted while the page was open,</b> the page's key is out of date and the next click says so in one sentence: reload the page and do it again. A make that was running at that moment is said to have been cut off ("The app was restarted while this was running. Nothing was kept."), once, where its progress strip was. Nothing else is lost: your songs, takes and kept parts are files in the app's folder.</li>
     </ul>

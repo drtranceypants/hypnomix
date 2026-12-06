@@ -9,12 +9,12 @@ before building anything else on top of it.
 
 ## New in 1.0.4
 
-- **Create tools (new, not yet heard on real songs):** a lead sheet of your song (bar lines, tempo map, chords with how sure
+- **Workshop tools (new, not yet heard on real songs):** a lead sheet of your song (bar lines, tempo map, chords with how sure
   each is, sections, how your players sit), then new parts and textures made by rule from it: `drums`, `part` (bass, pad,
   chords, arpeggio, counter-melody, hook), `pulse`, `granulate`, `chop`, `sampler`, `stack`, `reverb`, `echo`, `degrade`,
   `loopbox`, `recipe`, `hear` and `land`, plus `feel` and `humanise`. Every tool previews first and writes nothing without
   `--out`; `land` writes new files or a new project beside yours, never in place. Timing comes from your own players
-  (never quantised); generation is opt-in, one command or one button at a time. A Create tab in the app and an Assistant
+  (never quantised); generation is opt-in, one command or one button at a time. A Workshop tab in the app and an Assistant
   "make a part" tool (you see the plan and click before anything is written). Three real-time REAPER effects
   (`hypnomix_grain`, `hypnomix_echo`, `hypnomix_reverb`). Not yet tried: real songs, Live opening a set `land` wrote,
   the REAPER effects inside REAPER, and anything judged by ear.
@@ -232,9 +232,9 @@ The ten changes you will notice most, in plain words:
   through a real sound card, in recording, or with real MPE controllers. The first engine (0.1.0) is published for Apple-silicon
   Macs only; adding it from Setup on an installed app, signing and notarising it, and Intel Macs have not been tried.
 - Round 2 (take lanes and comping, groups and sidechains, the meter stream, the Session view's cue slots, the A/B session, and the `--engine` / `--cues` forms of `tidy`, `order`, `duck`, `loops` and `variations`) was tested against stand-in engines in the unit tests and against a development build of the engine on its silent test backend with a made-up session. Not verified: the meter stream inside the Mac app's own window (a same-origin WebSocket under the page's `connect-src 'self'`; if that window refuses it, the meters fall back to polling) and its reconnect after an engine restart, any of it on Windows or with real audio hardware, and anything by ear (comp crossfades, cue launches, the A/B level match, the duck and sidechain settings).
-- The Create tools (below) are checked by measurement on synthetic songs with known chords, timing and rests. Chord reading has not been
+- The Workshop tools (below) are checked by measurement on synthetic songs with known chords, timing and rests. Chord reading has not been
   measured on real recordings, the Live path of `land` has not been opened in Live, the REAPER project it writes is checked by hypnomix reading
-  it back (and opened once in REAPER 7.86 on a test song), the real-time REAPER effects were checked as text and by arithmetic (not inside REAPER), no Create tool has been
+  it back (and opened once in REAPER 7.86 on a test song), the real-time REAPER effects were checked as text and by arithmetic (not inside REAPER), no Workshop tool has been
   run on a real song, and nothing they make was judged by ear.
 
 Items marked *(to verify)* below rest on research that has not been tested here yet.
@@ -263,13 +263,13 @@ One line per area. Each command's own help (`hypnomix <command> -h`) and its wik
   in Live or judged by ear), `soundcheck`.
   `cliplevel` and `clipmatch --project` also work on REAPER projects and HypnoMix Studio sessions (same limits, a new
   project file or snapshot, structure-checked; checked on synthetic projects only, not opened in the DAWs).
-- **Create (new parts, textures and spaces from your own song):** `leadsheet` (the song on one page, read from a recording, a Live set, a REAPER
+- **Workshop (new parts, textures and spaces from your own song):** `leadsheet` (the song on one page, read from a recording, a Live set, a REAPER
   project or a HypnoMix Studio session, or typed; questions you answer; approval; a click to check the bar lines), `chords`, `feel` and `humanise` (the shared feel layer:
   measured, never quantised, white jitter only); `drums`, `part` (bass, pad, comp, arp, counter-melody, hook) and `pulse` (MIDI takes and sketches);
   `granulate`, `chop`, `sampler`, `stack`, `reverb`, `echo`, `degrade`, `loopbox` and `recipe` (audio, level-matched, true-peak safe); `hear` (a part in your
-  song at a matched level, with a click) and `land` (new files, or a new REAPER project or Live set beside yours, never in place); the Create tab in the app;
+  song at a matched level, with a click) and `land` (new files, or a new REAPER project or Live set beside yours, never in place); the Workshop tab in the app;
   `askpart` (the Assistant asks for a part in plain words, the rules write every note); three real-time REAPER effects (`hypnomix_grain`, `hypnomix_echo`,
-  `hypnomix_reverb`). The Create group of the command list holds 18 of them. Everything is made by rule: no AI model, no downloaded sound.
+  `hypnomix_reverb`). The Workshop group of the command list holds 18 of them. Everything is made by rule: no AI model, no downloaded sound.
 - **Feel and variety:** `timing`, `tighten`, `tempomap`, `loops`, `breathe`, `variations`, `borrow`, `motion`, and
   `colour` (Live sets, REAPER projects and HypnoMix Studio sessions; `double`, a new switched-off MIDI track with Live's Drift doubling a melodic line from `midi`, is Live sets only and was tested on synthetic data and `hypnomix check`, not yet opened in Live or judged by ear; REAPER chains use stock JSFX, checked by unit tests and structure checks only, loading them in a running REAPER is still to do; Studio snapshots verified by unit tests and read-back, not yet opened in a released DAW). `tighten` also reads REAPER projects and writes stretch markers into a new project (unit-tested on synthetic data only: a run in REAPER is still to do, and it is not judged by ear).
 - **Engineer and master:** `automix`, `balance`, `master`, `chain` (Live, REAPER, and with `--ardour` the HypnoMix Studio session), `rebalance`, `tonal`, `harsh`,
@@ -365,10 +365,10 @@ decisions, the same "new files only". What HypnoMix cannot change in a DAW becom
 4. **Windows parity, checked on Windows:** releases ship for Mac and Windows. The Windows file and folder choosers and
    loopback capture (WASAPI) are built; trying them on a real Windows desktop with real audio hardware
    is next.
-5. **The Create tools, opened and heard.** Open the sets `land` writes in Live, and the projects in REAPER; run every Create tool on real songs,
+5. **The Workshop tools, opened and heard.** Open the sets `land` writes in Live, and the projects in REAPER; run every Workshop tool on real songs,
    not synthetic ones; and judge what they make by ear, with the people whose songs they are. Chord reading in particular has to be measured on real
    recordings before its accuracy is quoted for them.
-6. **A model that writes notes itself, as an option.** Today a model only chooses and tunes the settings of the rule-based Create tools (`askpart`); it never writes a note.
+6. **A model that writes notes itself, as an option.** Today a model only chooses and tunes the settings of the rule-based Workshop tools (`askpart`); it never writes a note.
    A model that proposes the notes would be a separate, plainly labelled choice that the person switches on, never the default, and its output would go through the same
    report, `hear` and `land` steps.
 7. **Real-time devices for Live.** The grain, echo and reverb exist as REAPER effects. Next: Max for Live versions of them, and a Live path for `land` that has been
@@ -403,7 +403,7 @@ decisions, the same "new files only". What HypnoMix cannot change in a DAW becom
 | A commercial DAW with a session-info text export | yes: session-info `.txt` (read-only; tested on hand-made exports only) | audio folders only today | later |
 | A commercial DAW with a closed binary project | audio folders only today (there is no reader for it) | audio folders only today | later (a control surface) |
 
-`land` (the Create tools) writes files and import notes for any DAW, a new `.rpp` beside a REAPER project and a new `.als` beside a Live set (the Live path has not been opened in Live).
+`land` (the Workshop tools) writes files and import notes for any DAW, a new `.rpp` beside a REAPER project and a new `.als` beside a Live set (the Live path has not been opened in Live).
 
 For any DAW, `hypnomix scan FOLDER` on exported tracks works today: review, `fix` writes repaired copies, and
 `handoff` turns what must happen in the DAW into a checklist in that DAW's words (with markers: a MIDI file and a

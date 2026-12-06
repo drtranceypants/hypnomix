@@ -1,7 +1,7 @@
 <!--
 title: Giving a made part your players' feel
 sub: humanise · swing, habit and a little jitter taken from your own song, never a quantise
-group: Create
+group: Workshop
 teaser: Take a MIDI part made by rule and give it the feel measured from your recording: the song's swing, each instrument's habit at each slot, a little white jitter no bigger than your players' own, and the accent pattern scaled by the section. You get takes to choose from and a note-by-note log of what moved by how much.
 -->
 <div class="prose paper">
@@ -27,5 +27,5 @@ teaser: Take a MIDI part made by rule and give it the feel measured from your re
     </ul>
     <p><b>Where nothing was measured</b> for an instrument (the sheet has no feel for it, or you gave none), small stated defaults are used: every offset 0, the song's swing (straight when the sheet holds none), 3 ms of jitter, a velocity spread of 8. The report says so for each instrument, so you are never told a feel was applied when it was not.</p>
     <p><b>What it writes.</b> With no <code>--out</code>, nothing: it prints a summary per instrument and the largest moves. With <code>--out DIR</code> it makes <code>DIR/humanise-1/</code> with <code>take-1.mid</code> (and <code>take-2.mid</code> ...), <code>take-1-changes.txt</code> (every note: its bar and beat, what the swing, the habit and the jitter each moved it by, and its velocity before and after), a <code>.prov.json</code> beside each, and <code>manifest.json</code>. Your input file is never changed. A note at the very start cannot move earlier than bar 1, beat 1, and the log says when that happens. Notes past the sheet's last bar are given the last bar's energy, and the report says how many there are and from which bar.</p>
-    <p><b>Your own playing is not touched.</b> Parts you recorded are never quantised and never pulled onto a grid; <code>humanise</code> is for the parts the Create tools make, and it adds feel, it does not remove any. It takes less than a hundredth of a second for 32 bars of a full arrangement.</p>
+    <p><b>Your own playing is not touched.</b> Parts you recorded are never quantised and never pulled onto a grid; <code>humanise</code> is for the parts the Workshop tools make, and it adds feel, it does not remove any. It takes less than a hundredth of a second for 32 bars of a full arrangement.</p>
     <p><b>Measured, not heard:</b> the log shows the arithmetic: the mean offset of the notes equals the measured habit, the jitter is within the song's own, the same seed gives the same notes. Whether it feels right is for your ears: try the takes against your own drums and keep what you like. See also <code>feel</code>, which measures what this applies.</p>

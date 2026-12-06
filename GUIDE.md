@@ -407,7 +407,7 @@ is plain files in `~/.hypnomix/`.
 ## 11. Making new parts and textures
 
 Everything above finds and fixes. Sometimes the song needs something it does not have yet: a bass under the chorus, a pad, a
-texture behind the bridge, a room for a dry vocal. The **Create** tools make that for a song of yours (or one started from a few
+texture behind the bridge, a room for a dry vocal. The **Workshop** tools make that for a song of yours (or one started from a few
 typed chords), **by rule and from the song itself**: no AI model writes a note, nothing is downloaded, and the same seed gives
 the same file. They hand you several takes to choose from, as MIDI and audio files you can edit anywhere.
 
@@ -420,7 +420,7 @@ hypnomix leadsheet lead/leadsheet-1/sheet.json --click --song mix.wav --out lead
 hypnomix leadsheet lead/leadsheet-1/sheet.json --answer 1=ok --answer 2=ok --answer 3=F --answer 4=C --answer 5=ok --approve --out lead   # answer EVERY question, then approve
 ```
 
-The **lead sheet** is one small file every Create tool reads. A chord in the wrong bar is wrong however clearly it sounds, so
+The **lead sheet** is one small file every Workshop tool reads. A chord in the wrong bar is wrong however clearly it sounds, so
 play the click before you trust the chart, and remember that reading chords from a full mix is about 80 percent right. A tool
 refuses to build on chords the reader was unsure of until you approve the sheet. Answer every numbered question the chart
 lists (the commands above are the ones for the test song; yours will have its own) before you say `--approve`: approving says

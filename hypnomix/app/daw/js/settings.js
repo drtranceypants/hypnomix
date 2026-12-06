@@ -92,7 +92,7 @@
     { id: 'library',    label: 'Library & Files',   fullTitle: 'Library & File / Folder',  icon: '📁', desc: 'Project file collection, auto-save, undo history, and templates' },
     { id: 'engine',     label: 'CPU & Engine',      fullTitle: 'CPU & Engine',             icon: '⚡', desc: 'DSP threading, metering mode, warnings, and live diagnostics' },
     { id: 'prefs',      label: 'Preferences',       fullTitle: 'HypnoMix Preferences',     icon: '🎚', desc: 'Loudness targets, vocal/bass balance, protected tracks & AI mix habits' },
-    { id: 'generative', label: 'Generative Music',  fullTitle: 'Generative Music Mode',    icon: '✦',  desc: 'Discrete opt-in AI composition view (Create tab & + AI Part generator) and model engines' },
+    { id: 'generative', label: 'Generative Music',  fullTitle: 'Generative Music Mode',    icon: '✦',  desc: 'Discrete opt-in AI composition view (✦ Compose view & ✦ AI Part generator) and model engines' },
   ];
 
   /* the driver always needs a restart; devices, sample rate and buffer switch live when the engine can
@@ -2823,13 +2823,13 @@
         ? h('button.st-btn.sm.primary#stOpenCreate', {
             type: 'button',
             onclick: () => { close(); if (HX.setView) HX.setView('create'); },
-          }, 'Open ✦ Create View →')
+          }, 'Open ✦ Compose View →')
         : null,
       [
         makeRow({
           tabLabel: 'Generative Music', sectionTitle: 'Generative Music Mode',
           title: 'Enable Generative Music Mode',
-          desc: 'Shows the ✦ Create view tab (⌘7) and the ✦ AI Part button in Arrange so you can compose multi-stem songs from scratch or add key- and tempo-locked instruments. Off by default.',
+          desc: 'Shows the ✦ Compose view tab (⌘7) and the ✦ AI Part button in Arrange so you can compose multi-stem songs from scratch or add key- and tempo-locked instruments. Off by default.',
           keywords: 'generative music mode create compose ai part stems midi enable toggle',
           control: makeSwitch(
             'stGenerativeMusic',
@@ -2837,7 +2837,7 @@
             'Enable Generative Music Mode',
             (on) => {
               if (typeof HX.setGenerativeMode === 'function') HX.setGenerativeMode(on);
-              toast(on ? 'Generative Music Mode enabled — ✦ Create & ✦ AI Part are ready.' : 'Generative Music Mode disabled.', 2200);
+              toast(on ? 'Generative Music Mode enabled — ✦ Compose & ✦ AI Part are ready.' : 'Generative Music Mode disabled.', 2200);
               renderBody();
             }
           ),

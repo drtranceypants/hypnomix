@@ -8,7 +8,7 @@ is written and after, names the exact path of that session and says it is beside
   hypnomix land TAKE... [--sheet sheet.json] [--song SET.als|PROJECT.rpp|SESSION] [--take 2,3] [--out DIR]
                         [--to auto|files|reaper|live] [--role NAME,NAME] [--at-bar N] [--sketch] [--json]
 
-TAKE is what a Create tool wrote: a MIDI file, an audio file, or the folder of one run of a tool (the one that holds
+TAKE is what a Workshop tool wrote: a MIDI file, an audio file, or the folder of one run of a tool (the one that holds
 manifest.json, or the folder above it: then the newest run of that tool is used). From a run folder it lands the takes
 you marked kept, else take 1; --take 2,3 (or --take all) names others. Give several TAKE arguments to land several parts
 at once. Which file of a take is the part is the rule "hear" uses too (hypnomix.create.takefiles): for a stack it is the
@@ -57,7 +57,7 @@ WHAT IT MAKES (with --out DIR; DIR/land-<n>/ never holds anything that was there
                .mid file (a stack's, say) are ONE line there ("choir voice 1-4 (one file, 4 voices)"): drag the file once.
 
 WHERE A PART GOES. MIDI notes are in the song's beats, so they land on the same bars they were made on. An audio part is taken to
-start where the song's audio starts (second 0), the way the Create tools write it; chop and granulate with --bars, and a stack with
+start where the song's audio starts (second 0), the way the Workshop tools write it; chop and granulate with --bars, and a stack with
 --at-sec, write from where you asked, and land follows what that run's manifest says. --at-bar N says the audio's first sample
 belongs at bar N (a bar past the end of the song is refused; with MIDI parts only it does nothing, and the report says so). The
 report prints where every part goes (bars and seconds) before anything is written. An audio file whose loudest sample is under
@@ -275,7 +275,7 @@ def _from_folder(p, values, notes):
     if man is None:
         found = sorted(x for x in f.iterdir() if x.is_file() and x.suffix.lower() in MIDI_EXT + AUDIO_EXT)
         if not found:
-            raise CreateError(f"found nothing to land in {f.name}: give a MIDI or audio file, or the folder a Create tool wrote with --out")
+            raise CreateError(f"found nothing to land in {f.name}: give a MIDI or audio file, or the folder a Workshop tool wrote with --out")
         notes.append(f"{f.name} has no manifest.json: every MIDI and audio file in it was taken as a part")
         out = []
         for x in found:
@@ -324,7 +324,7 @@ def _from_file(p, notes, values):
 
 
 def _sibling(p):
-    """(take, tool, params) of a file that sits in a Create run folder, else (None, "", {})."""
+    """(take, tool, params) of a file that sits in a Workshop run folder, else (None, "", {})."""
     man = O.load_manifest(p.parent)
     if not isinstance(man, dict):
         return None, "", {}
@@ -344,13 +344,13 @@ def collect(inputs, values, notes):
         elif p.is_file():
             got = _from_file(p, notes, values)
         else:
-            raise CreateError(f"can't find '{p.name or raw}': give a MIDI or audio file, or the folder a Create tool wrote with --out")
+            raise CreateError(f"can't find '{p.name or raw}': give a MIDI or audio file, or the folder a Workshop tool wrote with --out")
         for x in got:
             if x.key() not in seen:
                 seen.add(x.key())
                 pieces.append(x)
     if not pieces:
-        raise CreateError("found nothing to land: give a MIDI or audio file, or the folder a Create tool wrote with --out")
+        raise CreateError("found nothing to land: give a MIDI or audio file, or the folder a Workshop tool wrote with --out")
     return pieces
 
 
@@ -556,10 +556,10 @@ class _LandRun(O.Run):
             return None
         dest = Path(dest)
         if dest.exists():
-            raise CreateError(f"{dest.name} already exists beside the song: a Create tool never writes over a file")
+            raise CreateError(f"{dest.name} already exists beside the song: a Workshop tool never writes over a file")
         prov = self.folder() / (name + ".prov.json")
         if prov.exists():
-            raise CreateError(f"{prov.name} already exists: a Create tool never writes over a file")
+            raise CreateError(f"{prov.name} already exists: a Workshop tool never writes over a file")
         try:
             writer(dest)
             self._record(name, kind, None, O.file_hash(dest), detail, dest)
@@ -1321,7 +1321,7 @@ def _daw_of(song):
 def main(argv=None):
     ap = O.parser("land", __doc__, PARAMS, PRESETS, takes=1, group="Settings",
                   unused=("seed", "takes", "lock", "float"))            # land copies audio as it is and writes none of its own
-    ap.add_argument("inputs", nargs="+", metavar="TAKE", help="a MIDI file, an audio file, or the folder a Create tool wrote with --out")
+    ap.add_argument("inputs", nargs="+", metavar="TAKE", help="a MIDI file, an audio file, or the folder a Workshop tool wrote with --out")
     ap.add_argument("--song", default=None, metavar="PATH", help="the song: a Live set (.als), a REAPER project (.rpp), a HypnoMix Studio session, "
                                                                  "or any folder or audio file; default: the one the lead sheet names")
     from hypnomix.session import liveversion as LV

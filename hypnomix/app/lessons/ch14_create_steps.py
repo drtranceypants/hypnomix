@@ -1,4 +1,4 @@
-"""Making new parts with HypnoMix: ten lessons on the Create tools. Steps are placed and the course's levels are set in ch14_create.py."""
+"""Making new parts with HypnoMix: ten lessons on the Workshop tools. Steps are placed and the course's levels are set in ch14_create.py."""
 from hypnomix.app.lessons._common import ALL
 
 TOUR = ("az",)                       # the published tour keeps its chapters; these lessons are in the complete course
@@ -15,7 +15,7 @@ STEPS = [
            "you need to play along with a song you have never heard.",
            "HypnoMix keeps a lead sheet for every song it makes new parts for, in a small file called `sheet.json`. It holds more than a "
            "paper chart does: the song's real tempo map, how hard each section plays (its **energy**), how your own players sit against the "
-           "beat, where the drums hit, and where the singer rests. Every Create tool reads it, so a new bass knows where your kick is and a "
+           "beat, where the drums hit, and where the singer rests. Every Workshop tool reads it, so a new bass knows where your kick is and a "
            "new pad knows which chord is in which bar.",
            "You get one in two ways. From a recording, `hypnomix leadsheet` reads it, and writes down what it is unsure of as numbered "
            "questions that you answer. From nothing, you type the tempo, the key, the chords and the shape of the song, and it makes the sheet. "
@@ -26,7 +26,7 @@ STEPS = [
       terms=[["Lead sheet", "a song on one page: bars, tempo, key, chords and sections. In HypnoMix it also holds how the players sit against the beat."],
              ["Bar line", "the line that starts a bar. A chord in the wrong bar is wrong, however clearly it sounds."],
              ["Energy", "how hard a section plays, from 0 to 1, taken from its loudness, how many notes start and its brightness."],
-             ["Approved sheet", "a lead sheet you have checked. The Create tools refuse unsure chords until you approve."],
+             ["Approved sheet", "a lead sheet you have checked. The Workshop tools refuse unsure chords until you approve."],
              ["Draft", "a lead sheet read from a recording that nobody has checked yet."]],
       settings=[["Tempo and meter", "typed for a new song; read from the recording or the session otherwise", "every bar line depends on them"],
                 ["Chords", "one per bar to start: `Am F C G`; two in a bar: `| Am F | C | G |`", "a dot holds the chord before it; the chords repeat to fill the form"],
@@ -48,13 +48,13 @@ STEPS = [
       quiz=[_q("What does a HypnoMix lead sheet hold that a paper chord chart usually does not?",
                ["Only the lyrics", "The tempo map, how hard each section plays, how your players sit on the beat, the drum hits and where the singer rests", "A copy of the recording"], 1,
                "It is the song's facts on one page, so a new part can follow them."),
-            _q("Why do the Create tools refuse an unapproved sheet that holds unsure chords?",
+            _q("Why do the Workshop tools refuse an unapproved sheet that holds unsure chords?",
                ["The file is too big", "A part built on a wrong chord is wrong, so you look first", "Approval makes the part sound better"], 1,
                "The reader marks the chords it was unsure of. Until you have looked at them, building on them is guessing."),
             _q("A sheet made from typed lines starts approved. Why?",
                ["You typed the chords, so they are taken as right", "It has no chords", "Nobody ever checks it"], 0,
                "What you typed is what you meant. A sheet read from a recording is different: that is the tool's guess.")],
-      app=dict(view="create", label="Open the Create tab"),
+      app=dict(view="create", label="Open the Workshop tab"),
       more=["step:cr-chords", "create", "hypnomix leadsheet"]),
 
  dict(id="cr-chords", title="Reading and correcting chords", daws=ALL,
@@ -109,7 +109,7 @@ STEPS = [
            "A part typed in exactly on the grid sounds stiff, because nothing about it varies. A part with a random wobble sounds drunk, because the wobble "
            "belongs to nothing. A part that copies **your own players' measured habits** sounds like it belongs in your song, because it moves the way they move.",
            "`hypnomix feel` measures it from your drums (a drum stem is best, a full mix is rougher, a MIDI file is exact): the kick's median offset on each "
-           "slot of the beat, the spread, the swing, the accent pattern and how loose the playing is overall. Every Create tool then adds, to a new note, "
+           "slot of the beat, the spread, the swing, the accent pattern and how loose the playing is overall. Every Workshop tool then adds, to a new note, "
            "the swing, that instrument's habit at that slot, and a little **white jitter**: an independent small offset for every note, never a slow "
            "drift, and never larger than your players' own looseness (and never more than 8 ms).",
            "Where nothing was measured (a song from nothing, or an instrument with too few hits), the tools use small stated defaults: every offset 0, straight, "
@@ -136,7 +136,7 @@ STEPS = [
                 "Taking a recording delay for a habit. If the whole kit sits 12 ms or more off the grid, that is a delay or bar lines read a little late, and `feel` takes it out and says how much."],
       **{"try": dict(do="Run `hypnomix feel --sheet sheet.json --drums drums.wav` on a drum stem and read the sentence it prints (\"the snare sits ... ms behind\").",
                      success="You can say where each drum sits against the grid, and whether the swing is straight or not.")},
-      quiz=[_q("Where does the feel a Create tool gives a new part come from?",
+      quiz=[_q("Where does the feel a Workshop tool gives a new part come from?",
                ["A built-in library of grooves", "How your own players sat in your recording, measured in milliseconds", "A random wobble"], 1,
                "The tools only copy what was measured in your song, plus a little white jitter capped at your own looseness."),
             _q("What does white jitter mean here?",
@@ -192,7 +192,7 @@ STEPS = [
             _q("What is the sketch for?",
                ["The final sound", "Hearing the notes and the timing before you put them on a real instrument", "Making the MIDI smaller"], 1,
                "The sketch is a plain synthesised audition, labelled as one on purpose.")],
-      app=dict(view="create", label="Open the Create tab"),
+      app=dict(view="create", label="Open the Workshop tab"),
       more=["step:cr-feel", "drums", "hypnomix drums", "step:mix-drums"]),
 
  dict(id="cr-bass", title="A bass that locks to the kick", daws=ALL,
@@ -202,7 +202,7 @@ STEPS = [
            "start); the rest are pick-ups and off-beats. A note on beat 1 or 3 is always a chord tone, the first note of each chord is its root, and it may step "
            "into the next chord. A note that sits on a kick also takes the **kick's own timing habit** at that place in the beat, so the bass sits with the kick the way your bassist and drummer do.",
            "A bar with no kick, or a song with no drums read, plays a rhythm cell instead. A song from nothing has no kick hits in its sheet: "
-           "run `hypnomix feel` on the drum take you chose and it writes a new sheet with that take's kicks in it (the Create tab does this for you with the parts you keep).",
+           "run `hypnomix feel` on the drum take you chose and it writes a new sheet with that take's kicks in it (the Workshop tab does this for you with the parts you keep).",
            "The report counts what it did: how many notes sit on a kick, how many strong-beat notes are chord tones, how many notes are in the key, and whether the part stays "
            "inside its register (E1 to G3 to start). Those are measurements. Whether the bass feels right is for your ears."],
       terms=[["Root", "the note a chord is named for: A in Am."],
@@ -233,9 +233,9 @@ STEPS = [
                ["Its fifth", "Its root", "A random chord tone"], 1,
                "The first note of each chord is its root (the bass note of a slash chord, when it has one)."),
             _q("A song from nothing has no kick hits in its sheet. How does a bass see a kick?",
-               ["It cannot, ever", "Run `feel` on the drum take you chose and use the new sheet, or use the Create tab", "By guessing"], 1,
+               ["It cannot, ever", "Run `feel` on the drum take you chose and use the new sheet, or use the Workshop tab", "By guessing"], 1,
                "`feel` on a MIDI file writes a new sheet with that take's kick, snare and hat hits in it.")],
-      app=dict(view="create", label="Open the Create tab"),
+      app=dict(view="create", label="Open the Workshop tab"),
       more=["step:cr-drums", "part", "hypnomix part", "step:mix-drums"]),
 
  dict(id="cr-pad", title="Pads and voice leading", daws=ALL,
@@ -276,7 +276,7 @@ STEPS = [
             _q("What does `--voicing open` change?",
                ["The tempo", "How the chord's notes are spread: wider, with gaps", "Which chords are played"], 1,
                "It changes the spread of the notes, not the chords.")],
-      app=dict(view="create", label="Open the Create tab"),
+      app=dict(view="create", label="Open the Workshop tab"),
       more=["step:cr-bass", "part", "hypnomix part"]),
 
  dict(id="cr-hook", title="Hooks and counter-melodies", daws=ALL,
@@ -318,7 +318,7 @@ STEPS = [
             _q("A counter-melody is 100 percent chord tones and steps. What does that tell you?",
                ["It sounds good", "That it follows its rules; whether it sounds good is for your ears", "It is out of key"], 1,
                "The numbers are measurements of the rules. Nothing here was judged by ear.")],
-      app=dict(view="create", label="Open the Create tab"),
+      app=dict(view="create", label="Open the Workshop tab"),
       more=["step:cr-pad", "part", "askpart"]),
 
  dict(id="cr-texture", title="Textures: granular and chopping", daws=ALL,
@@ -364,7 +364,7 @@ STEPS = [
             _q("Where does the sound in a sampler take come from?",
                ["A bundled library", "Only the clip you gave it", "A model"], 1,
                "The only sound in the output is your clip.")],
-      app=dict(view="create", label="Open the Create tab"),
+      app=dict(view="create", label="Open the Workshop tab"),
       more=["step:cr-hook", "granulate", "chop", "sampler", "hypnomix granulate"]),
 
  dict(id="cr-space", title="Space: reverb and echo in time", daws=ALL,
@@ -408,11 +408,11 @@ STEPS = [
             _q("What stops an echo's feedback from running away?",
                ["Nothing", "It is capped below 1, with a soft limiter as a second guard", "A louder dry sound"], 1,
                "A feedback of 1 or more would never fade. The tool will not make one.")],
-      app=dict(view="create", label="Open the Create tab"),
+      app=dict(view="create", label="Open the Workshop tab"),
       more=["step:cr-texture", "reverb", "echo", "step:reverb", "hypnomix reverb"]),
 
  dict(id="cr-taste", title="Taste: variation, restraint and keeping it human", daws=ALL, levels=TOUR,
-      say=["Every Create tool gives you **takes**: several different draws from the same settings. They are options, not answers. Keep the bars you like with "
+      say=["Every Workshop tool gives you **takes**: several different draws from the same settings. They are options, not answers. Keep the bars you like with "
            "`--lock 3,4,9-12` and make the rest again, change the `--seed` for a different draw, and change one kind of thing at a time: first the part, then its density, then its register.",
            "**Restraint** is the other half. A part made by rule does what you ask. It cannot tell that the song does not need it. Turn it off and ask whether you miss it. "
            "Leave room for the singer. Let a quiet section stay quiet (the tools follow the sheet's section energy for that). The best new part is often the one that is hardly there.",
@@ -453,6 +453,6 @@ STEPS = [
             _q("Which comes first?",
                ["Land, then hear", "Hear, then land", "Neither: just keep the files"], 1,
                "Hearing a part in your song is how you decide whether to bring it in at all.")],
-      app=dict(view="create", label="Open the Create tab"),
+      app=dict(view="create", label="Open the Workshop tab"),
       more=["step:cr-hook", "hear", "land", "hypnomix hear", "hypnomix land"]),
 ]

@@ -1,16 +1,16 @@
 <!--
 title: Making new parts and textures
-sub: the Create tools · a lead sheet of your song, report first, new files only
-group: Create
-teaser: The Create tools make new material from your own song: a drum or bass part that follows its chords and feel, a texture from your own audio, a choir built from a vocal, a reverb or an echo in time with its tempo. They start from a lead sheet read from your recording, they print what they would make before writing anything, they are made by rule (no AI model), and they never touch your files.
+sub: the Workshop tools · a lead sheet of your song, report first, new files only
+group: Workshop
+teaser: The Workshop tools make new material from your own song: a drum or bass part that follows its chords and feel, a texture from your own audio, a choir built from a vocal, a reverb or an echo in time with its tempo. They start from a lead sheet read from your recording, they print what they would make before writing anything, they are made by rule (no AI model), and they never touch your files.
 -->
 <div class="prose paper">
-      <p>Most of HypnoMix finds problems. The <b>Create</b> tools do the other half: they make something new for a song you already have, or for one you are starting from a few chords, <b>from the song itself</b>. A drum take that sits where your own drummer sits. A bass line that moves with your chords and locks to your kick. A vocal turned into a choir, a room for a dry part, a tape-worn copy of a loop. Each one gives you several takes to choose from, as plain files you can drag into your own session and edit.</p>
-      <p>There are 18 Create commands. This page is the overview, and <a data-wiki="making-new-parts" href="#">the guide</a> walks through two songs, one from nothing and one you have, with every command run. The <a data-wiki="create-tab" href="#">Create tab</a> in the app does the same by clicking.</p>
+      <p>Most of HypnoMix finds problems. The <b>Workshop</b> tools do the other half: they make something new for a song you already have, or for one you are starting from a few chords, <b>from the song itself</b>. A drum take that sits where your own drummer sits. A bass line that moves with your chords and locks to your kick. A vocal turned into a choir, a room for a dry part, a tape-worn copy of a loop. Each one gives you several takes to choose from, as plain files you can drag into your own session and edit.</p>
+      <p>There are 18 Workshop commands. In a terminal each one is its own command, for example <code>hypnomix drums</code>, and <code>hypnomix -h</code> lists them under the Workshop group (the code still calls them the Create tools: <code>hypnomix/create/</code>). This page is the overview, and <a data-wiki="making-new-parts" href="#">the guide</a> walks through two songs, one from nothing and one you have, with every command run. The <a data-wiki="create-tab" href="#">Workshop tab</a> in the app does the same by clicking.</p>
     </div>
-    <p class="lead">Every Create tool follows the same few rules, so you can try any of them without risk.</p>
+    <p class="lead">Every Workshop tool follows the same few rules, so you can try any of them without risk.</p>
     <ul>
-      <li><b>Report first.</b> With no <code>--out</code> a Create command prints what it would make (a bar-by-bar chart, counts, the settings it used) and writes nothing. Add <code>--out DIR</code> to write the files.</li>
+      <li><b>Report first.</b> With no <code>--out</code> a Workshop command prints what it would make (a bar-by-bar chart, counts, the settings it used) and writes nothing. Add <code>--out DIR</code> to write the files.</li>
       <li><b>New files only.</b> Results go into <code>DIR/&lt;command&gt;-1/</code>, then <code>-2</code> and so on. Nothing is written over a file, and your session and recordings are never changed.</li>
       <li><b>Made by rule.</b> There is no AI model, no downloaded loop or sample, nothing leaves your computer. The same seed gives the same bytes, file for file. Audio is written as 24-bit WAV (smaller), or as 32-bit float with <code>--float</code>. Every output has a <code>NAME.prov.json</code> beside it saying how it was made, with the seed and the settings, and a <code>manifest.json</code> lists the takes.</li>
       <li><b>Takes and locks.</b> <code>--takes N</code> makes N variants (4 for a part, a texture or a choir, 1 for most effects) and <code>--seed</code> chooses which. Keep the bars you like with <code>--lock 3,4,9-12</code>: those bars stay as they were in the previous take, and the others are made again. A bar the song does not have is refused with one plain sentence. So is any option a command has no use for (<code>--takes</code> on a command that makes one result, say): the same one sentence on every command.</li>
@@ -54,7 +54,7 @@ teaser: The Create tools make new material from your own song: a drum or bass pa
     </ul>
     <p><b>Chains, hearing and keeping</b></p>
     <ul>
-      <li><a data-wiki="recipe" href="#"><code>recipe</code></a>: run several Create steps in order as one named recipe.</li>
+      <li><a data-wiki="recipe" href="#"><code>recipe</code></a>: run several Workshop steps in order as one named recipe.</li>
       <li><a data-wiki="hear" href="#"><code>hear</code></a>: audition a part in your song as a labelled sketch, level-matched, with a click and a bar-by-bar chart. Always before <code>land</code>.</li>
       <li><a data-wiki="land" href="#"><code>land</code></a>: place a chosen take into a new copy of your session as a switched-off track, or as plain files. The Live path has not been opened in Live.</li>
     </ul>
@@ -68,4 +68,4 @@ teaser: The Create tools make new material from your own song: a drum or bass pa
       <li><b>loopbox or loops.</b> <code>loopbox</code> is a shelf of your own loops; <code>loops</code> looks inside a take played without a click.</li>
       <li><b>leadsheet, key or sections.</b> <code>leadsheet</code> makes the sheet to build on; <code>key</code> and <code>sections</code> report on a mix and write no sheet.</li>
     </ul>
-    <p><b>Measured, not heard.</b> What a Create tool checks, it checks by measurement: the notes are where the chart says, the level matches your mix, the true peak is at or under -1 dBTP, a locked bar is unchanged, the same seed gives the same file. All of it was checked on synthetic songs with known chords, timing and rests; no tool has been run on a real song yet, and nothing was judged by ear. Whether a take sounds good is for your ears alone: listen, keep what you like, and ignore the rest.</p>
+    <p><b>Measured, not heard.</b> What a Workshop tool checks, it checks by measurement: the notes are where the chart says, the level matches your mix, the true peak is at or under -1 dBTP, a locked bar is unchanged, the same seed gives the same file. All of it was checked on synthetic songs with known chords, timing and rests; no tool has been run on a real song yet, and nothing was judged by ear. Whether a take sounds good is for your ears alone: listen, keep what you like, and ignore the rest.</p>

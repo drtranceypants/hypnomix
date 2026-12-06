@@ -214,7 +214,7 @@ On 2026-11-26 these files, written by HypnoMix's newest code, were opened in REA
 
 What this does not cover: none of these has been run on a real song, and nothing here was judged by ear. The windows were not clicked through by hand, nothing was tried on Windows (the gfx windows, the `gfx_showmenu` menus and the lessons' Windows steps included), the ReaGate and ReaLimit settings are not read, and `diagnose` has not been run on a project with folders or send returns. The new lessons' REAPER menu paths were not walked in REAPER, apart from the Teacher's reverb and saturation steps above. Open one in REAPER and listen before you rely on it, and add what you measure to this file.
 
-## Live versions of the Create tools: `hypnomix_grain`, `hypnomix_echo`, `hypnomix_reverb`
+## Live versions of the Workshop tools: `hypnomix_grain`, `hypnomix_echo`, `hypnomix_reverb`
 
 Three JSFX in `hypnomix/reaper/jsfx/` (user guide: the wiki article "Live grain, echo and reverb in REAPER"). They are loaded like the probe: copied into the `Effects/hypnomix` folder of REAPER and added by path (`JS:hypnomix/hypnomix_echo.jsfx`). `probes.FILES` lists only the probe, Main and the meter include, so `hypnomix reaper probes install` does not copy these three yet: add them to that tuple when they ship.
 

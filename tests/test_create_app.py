@@ -1,4 +1,4 @@
-"""The Create tab (hypnomix/app/create_api.py, create.js): routes, the page's token, path and setting validation, the served script,
+"""The Workshop tab (hypnomix/app/create_api.py, create.js): routes, the page's token, path and setting validation, the served script,
 and one real run of the tools through the app's own jobs (a new song, drums, keep, a re-roll that keeps bars, land)."""
 import json
 import os

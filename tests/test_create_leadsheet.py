@@ -117,7 +117,7 @@ class ParamsAndHelp(unittest.TestCase):
         root = Path(L.__file__).resolve().parents[2]
         text = (root / "hypnomix" / "app" / "wiki" / "articles" / "30-leadsheet.html").read_text(encoding="utf-8")
         self.assertIn("<code>leadsheet</code>", text)
-        self.assertIn("group: Create", text)
+        self.assertIn("group: Workshop", text)
 
 
 class SmallPieces(unittest.TestCase):

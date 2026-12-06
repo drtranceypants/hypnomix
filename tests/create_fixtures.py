@@ -1,4 +1,4 @@
-"""ONE synthetic song with known ground truth, for the tests of every Create tool.
+"""ONE synthetic song with known ground truth, for the tests of every Workshop tool.
 
     from tests import create_fixtures as F          (or: from create_fixtures import ...)
     s = F.song(bars=16, bpm=100.0, key="A minor", chords="Am F C G")
@@ -33,7 +33,7 @@ Files: s.write_wavs(folder) -> {"mix": path, "drums": ..., "kick"...}; s.write_a
 minimal Live set or REAPER project that plays the stems (the tempo ramp becomes tempo automation / a tempo map) and
 return its path. Everything is built in a temp folder by the test: no audio is stored in the repository.
 
-names_in(text) -> what a Create file must not name (a product, brand, hardware, distributor, artist or person, this owner's
+names_in(text) -> what a Workshop file must not name (a product, brand, hardware, distributor, artist or person, this owner's
 surname or login, an absolute path from one computer), or None. The names themselves are fingerprints, never text.
 """
 import gzip
@@ -339,11 +339,11 @@ def write_rpp(s, folder):
 
 
 # ================================================================ names that must not appear
-# A Create file (code, help, article, comment or test) never names a paid product, plug-in brand, hardware product, distributor,
+# A Workshop file (code, help, article, comment or test) never names a paid product, plug-in brand, hardware product, distributor,
 # artist or person, never gives the surname or login of the person whose computer this is, and never holds an absolute path from
 # one computer. The names are kept as FINGERPRINTS (the first 12 hex digits of the SHA-256 of the name in lower case), never as
 # text, not even in pieces: tests/test_lessons.py keeps the main list (BANNED, read through `banned_in`'s own rule: runs of up
-# to three words); the sets below add what the Create tools needed. To add one:
+# to three words); the sets below add what the Workshop tools needed. To add one:
 #   python -c "import hashlib; print(hashlib.sha256('the name'.encode()).hexdigest()[:12])"
 _NAMES_ANY = {
     "635f6faa80ec", "9f45aa99ad9a", "098d1b876c54", "69043051cb6b", "05f6c4b37d87", "1483ab74cb30", "081cc0f829df", "e4c6b4e7d921",
@@ -366,7 +366,7 @@ def _fp(s):
 
 
 def names_in(text, paths=True):
-    """The first thing in `text` that a Create file must not hold: a name on the lessons' fingerprint list or on the lists above (a
+    """The first thing in `text` that a Workshop file must not hold: a name on the lessons' fingerprint list or on the lists above (a
     run of up to three words, any case; the ordinary-word ones only with a capital), this owner's surname or login anywhere in
     a word, or (with paths=True) an absolute path from one computer. Returns what was found, as the words that matched, or
     None. The text of a real name is never needed to write or to run a test: `names_in(path.read_text())`."""

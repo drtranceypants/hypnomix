@@ -1,7 +1,7 @@
-"""The Create tab's server side: make music with the Create tools from one page, report first, new files only.
+"""The Workshop tab's server side: make music with the Workshop tools from one page, report first, new files only.
 
   GET  /create.js                the page's script                      GET /api/create/state?song=SLUG
-  GET  /api/create/params?cmd=   the controls of one Create tool        GET /api/create/audio?song=&take=&kind=
+  GET  /api/create/params?cmd=   the controls of one Workshop tool        GET /api/create/audio?song=&take=&kind=
   POST /api/create/sheet         new | read | edit | choose | approve    POST /api/create/make
   POST /api/create/keep          keep a take, or not                    POST /api/create/reroll
   POST /api/create/land          report first, then write (ok: true)   POST /api/create/tidy   free disk space
@@ -17,7 +17,7 @@ The tools' own sentences are shown with their command-line options named as the 
 line here. A song that came as stems with no mix is heard as their sum, made once into <song>/mix/ (song_audio).
 
 What this page checks before it lets a request through: the song is one of its own folders (a plain name, never a path); a
-tool is one of the Create commands; every setting is one of that tool's own parameters, of the right kind and in its range
+tool is one of the Workshop commands; every setting is one of that tool's own parameters, of the right kind and in its range
 (the tool's own table decides); a source file is an existing audio file or a take of this song; no setting may name a file
 (the app chooses every file itself); the audio route serves only WAV files that belong to a take of the song, by take and kind,
 never by a path. Writing a lead sheet edit, keeping a take and every POST need the page's token like every other tab.
@@ -48,7 +48,7 @@ LEADSHEET_WAIT = 120                    # seconds a lead sheet correction may ta
 PATHY = {"shelf", "song", "fits", "midi", "sheet", "out", "loop_file", "source", "stems", "mix", "path", "folder", "file", "drums",
          "envelope_file", "like"}
 
-# The cards of "Add a part". A card has one or more modes (one Create command each). src: None = needs only the lead sheet,
+# The cards of "Add a part". A card has one or more modes (one Workshop command each). src: None = needs only the lead sheet,
 # "audio" = needs a recording to work on (the song's own, a kept part, or a file), "song" = the song's own recording.
 CARDS = [
     dict(id="drums", title="Drums", about="a drum part that fits the song's grid, feel and sections", out="midi",
@@ -258,7 +258,7 @@ def inside(d, relpath):
 def create_commands():
     from hypnomix import cli
     for title, cmds in cli.GROUPS:
-        if title.startswith("Create"):
+        if title.startswith("Workshop"):
             return {n: m for n, m, _ in cmds}
     return {}
 
@@ -271,7 +271,7 @@ def tool_built(cmd):
 def tool_module(cmd):
     mods = create_commands()
     if not isinstance(cmd, str) or cmd not in mods:
-        _fail("that is not a Create command")
+        _fail("that is not a Workshop command")
     if importlib.util.find_spec(mods[cmd]) is None:
         raise LookupError(f"{cmd} is not part of this build of hypnomix yet")
     return importlib.import_module(mods[cmd])
@@ -1444,7 +1444,7 @@ def split_loops(folder):
     except OSError:
         pass
     new = dict(man, takes=takes, files=[], takes_requested=len(takes), split_by="create-tab",
-               note="each loop is a take of its own (made by the Create tab from the tool's manifest.tool.json)")
+               note="each loop is a take of its own (made by the Workshop tab from the tool's manifest.tool.json)")
     atomic.write_json(folder / "manifest.json", new, indent=1, sort_keys=True)
     return new
 

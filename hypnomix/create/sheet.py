@@ -1,4 +1,4 @@
-"""The LEAD SHEET: one JSON file (sheet.json) that every Create tool reads.
+"""The LEAD SHEET: one JSON file (sheet.json) that every Workshop tool reads.
 
 It holds what a musician would write down about a song, plus how the song's own players sit against the grid:
 the real bar lines and tempo map, the key of each part of the song, the chords (each with how sure we are), the sections
@@ -832,7 +832,7 @@ def save(path, sheet, overwrite=False):
     from hypnomix.core import atomic
     p = Path(path)
     if p.exists() and not overwrite:
-        raise CreateError(f"{p.name} already exists: a Create tool never writes over a file")
+        raise CreateError(f"{p.name} already exists: a Workshop tool never writes over a file")
     bad = validate(sheet)
     if bad:
         raise CreateError("not saving an unsound lead sheet: " + "; ".join(bad[:3]))

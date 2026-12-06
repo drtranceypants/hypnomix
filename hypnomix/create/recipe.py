@@ -1,4 +1,4 @@
-"""hypnomix recipe: ready-made starting points for whole sounds, each a short chain of Create tools with chosen settings.
+"""hypnomix recipe: ready-made starting points for whole sounds, each a short chain of Workshop tools with chosen settings.
 
     hypnomix recipe list                                           what there is, one line each (add --json for a machine-readable list)
     hypnomix recipe check                                          every recipe's settings against its tools' own tables (exit 1 on a problem)
@@ -11,7 +11,7 @@
 
 WHAT A RECIPE IS. A sound is rarely one tool: a choir that follows the chords is a stack of voices and a long hall; a drone that
 only speaks with the kick is a generated tone gated by the kick hits, and a reverb. A recipe is that chain written down as data (the file
-data/recipes.json beside this module): an ordered list of steps, each one a Create tool with a starting point and a few numbers,
+data/recipes.json beside this module): an ordered list of steps, each one a Workshop tool with a starting point and a few numbers,
 with a plain sentence about what the step does. There is no audio in a recipe and no single right answer in it: it is a place to
 start, and every number can be changed.
 
@@ -37,12 +37,12 @@ CHANGING A RECIPE.
   --fit chain|source         chain (the default): the result is as long as the chain made it, reverb and echo tails included. source: cut
                              at the length of the input (or the song) with a short fade, so it ends where the song ends.
   --takes N                  N versions of the whole chain. Take 1 uses --seed itself; take N uses a seed made from --seed and N.
-  --seed N, --out DIR, --json, --sheet PATH, --draft      as on every Create command. --lock is not used: it keeps bars of an earlier MIDI
+  --seed N, --out DIR, --json, --sheet PATH, --draft      as on every Workshop command. --lock is not used: it keeps bars of an earlier MIDI
                              take, and a recipe makes audio (run the tool steps by hand to lock bars).
 
 WHAT IT READS. INPUT, an audio file of the kind the plan names (a solo vocal, a drum stem, a held instrument, a mix; some recipes need
 none), and --sheet, the song's lead sheet: the tools read the bar lines, tempo map, key, chords, drum hits and vocal gaps from it. The
-INPUT must start where the song starts, as every Create tool needs.
+INPUT must start where the song starts, as every Workshop tool needs.
 
 WHAT IT WRITES (only with --out DIR, as NEW files, in DIR/recipe-N/): for every take, one folder per step (take1-step1-choir/ ...)
 holding exactly what that tool wrote (its own report folder, its audio, its MIDI, a .prov.json beside each file), so any step's output can be kept
@@ -1059,7 +1059,7 @@ def main(argv=None):
             raise CreateError(f"can't read {in_path} as audio: " + ("it is a folder" if in_path.is_dir() else "no such file"))
         try:
             in_info = _file_info(in_path)
-        except CreateError as e:                                # one sentence and exit 1, like every Create command
+        except CreateError as e:                                # one sentence and exit 1, like every Workshop command
             raise CreateError(e.message)
         if loudest_sample(in_path) < SILENT:                  # every tool says so for its own input; say it once here, before any step
             raise CreateError(f"{in_path.name} is silent (its loudest sample is under -80 dBFS): there is nothing in it to work on")

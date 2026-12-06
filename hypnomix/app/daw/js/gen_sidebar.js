@@ -1,7 +1,7 @@
 /* HypnoMix Studio · Right-Side Generative AI Studio Sidebar (js/gen_sidebar.js)
    Provides:
      - Strict REAPER gate via GET /api/daw/remix/status (stays completely hidden for REAPER)
-     - 3-tab right sidebar: Transform (Song-to-Dubstep Remixer), Compose (Create bridge), Engines (Local Synth & AI palette)
+     - 3-tab right sidebar: Transform (Song-to-Dubstep Remixer), Compose (Compose view bridge), Engines (Local Synth & AI palette)
      - WebAudio preview audition for generated Dubstep drums, mono sub, wobble bass, atmospheric pad & risers
      - 1-click Apply to HypnoMix Studio (editable MIDI tracks + clips + automation, undoable) and Export Ableton .als */
 (function () {
@@ -2834,9 +2834,9 @@
               const tabCreate = $('#tabCreate');
               if (tabCreate) tabCreate.hidden = false;
               if (HX.setView) HX.setView('create');
-              else if (HX.toast) HX.toast('Create Studio view unavailable', 1800);
+              else if (HX.toast) HX.toast('Compose view unavailable', 1800);
             },
-          }, '✦ Open Full Create Studio'),
+          }, '✦ Open Full Compose Studio'),
           h('button.gs-btn.ai', {
             id: 'gsBtnAddAiPart',
             type: 'button',

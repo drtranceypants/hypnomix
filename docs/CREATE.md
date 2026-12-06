@@ -1,9 +1,9 @@
-# Create: the developer and agent reference
+# Workshop: the developer and agent reference
 
-The Create tools make new material (parts, textures, spaces) for a song, from the song's own facts. This page is for
+The Workshop tools make new material (parts, textures, spaces) for a song, from the song's own facts. This page is for
 people who change the code and for agents that drive it. If you want to *use* the tools, read
 the guide, `docs/guides/10-making-new-parts.md`, first; if you are an agent, read the `create-parts` skill and the
-Create rules in `AGENTS.md` as well.
+Workshop rules in `AGENTS.md` as well.
 
 Everything is in the package `hypnomix/create/`. Each command is a module with `main(argv=None)`, and its
 module docstring is its help (`hypnomix <command> -h` prints it). `python -m hypnomix.cli` lists the commands.
@@ -108,7 +108,7 @@ and the lengths of a landed part (`notes.last_bar`) all use it. **A part never r
 
 ### The standard verbs (`out.py`)
 
-Every Create command has these options (`out.parser(command, __doc__, PARAMS, PRESETS, takes=4)` adds them and the
+Every Workshop command has these options (`out.parser(command, __doc__, PARAMS, PRESETS, takes=4)` adds them and the
 tool's own, and makes the module docstring the help):
 
 | option | meaning |
@@ -138,7 +138,7 @@ The `Run` object: `Run.from_args(command, args, params)`, then `load_sheet(requi
 version, parameters, seed, take,
 lead-sheet hash, `"made by rule, no AI model"`, the date and the output's hash. `manifest.json` in the run folder lists the tool,
 version, parameters, seed, lock and every take with its files, their hashes and a `kept` flag that the person (or the app)
-sets with `out.mark_kept(folder, takes)`. It is the one place a Create file is rewritten (the earlier manifest is kept as
+sets with `out.mark_kept(folder, takes)`. It is the one place a Workshop file is rewritten (the earlier manifest is kept as
 `manifest.json.bak`).
 
 ### A tool in thirty lines
@@ -179,7 +179,7 @@ def main(argv=None):
 | `pulse` | `pulse.py` | a sound (or none), the sheet's hits | `NAME-pulse-takeN.wav`, `.pattern.json`, optional `.mid` and `.envelope.wav` |
 | `hear` | `hear.py`, `takefiles.py` | a part, several parts together (`--parts`) or a tool's run folder (`--from`), the sheet, the song's mix (else the sum of the sheet's stems, else none) | `hear-N/ab/` (four matched files per take, or two with no song, `ab.json`), `findings.json`, `scan.json`, `listen.html`; default bars: where the part plays most, leaning to a chorus, never the song's quietest stretch when it plays elsewhere |
 | `land` | `land.py`, `takefiles.py`, `project/rpp_midi.py` | take folders or files, the sheet, a session | the parts as files, `import-notes.txt`; a new `.rpp` / `.als` BESIDE the original (the one documented exception to "only inside `--out`"; a numbered name when one exists; the parts it cannot place are listed, never dropped quietly); with a sheet and no song, a NEW `<song>.rpp` in the run folder |
-| `loopbox` | `loopbox.py` | folders of loops, a song, the sheet | fitted and made loops, and the shelf: the one file Create keeps outside `--out` (`loopbox/shelf.json` under the HypnoMix home, or `--shelf PATH`), written only by `index` and by `make`/`from` with `--out` |
+| `loopbox` | `loopbox.py` | folders of loops, a song, the sheet | fitted and made loops, and the shelf: the one file Workshop keeps outside `--out` (`loopbox/shelf.json` under the HypnoMix home, or `--shelf PATH`), written only by `index` and by `make`/`from` with `--out` |
 | `chop` | `chop.py` | a recording, the sheet | `chop-take-N.wav`, `.map.json`, `.mid`, `chop-slices.json`, `chop-source.wav` |
 | `granulate` | `granulate.py` | a recording | `take-N.wav` (read from where the source has sound; a silent take is never written) |
 | `sampler` | `sampler.py` | a clip, a MIDI part, the sheet | `take-N.wav`, `take-N.mid`, `instrument.json` |
@@ -191,7 +191,7 @@ def main(argv=None):
 
 `askpart` is not in the command list: it is the module behind the Assistant's `make_part` tool (`python -m hypnomix.create.askpart`).
 It takes the same standard options (its sketches follow `--float` like every tool's audio).
-`hypnomix/app/create_api.py` and `hypnomix/app/create.js` are the Create tab; `hypnomix/reaper/jsfx/` holds three real-time
+`hypnomix/app/create_api.py` and `hypnomix/app/create.js` are the Workshop tab; `hypnomix/reaper/jsfx/` holds three real-time
 versions of the textures (`hypnomix_grain`, `hypnomix_echo`, `hypnomix_reverb`), which do not read the sheet.
 
 ## Adding a tool
@@ -204,8 +204,8 @@ versions of the textures (`hypnomix_grain`, `hypnomix_echo`, `hypnomix_reverb`),
    (`tests/test_create_foundation.py` checks it). Declare the standard options the command cannot use with `unused=(...)`.
 2. **Safety:** finish audio with `audio.finish` or the engine's own guard (true peak at or under -1 dBTP, loudness matched
    unless loudness is the point, exact length, fades at cuts). If the tool takes `--lock`, call `run.need_lock_source()`.
-3. **Register it** in `hypnomix/cli.py` (`GROUPS`, the "Create" group): name, module, one-line description. Do not name a product.
-4. **The wiki article** `hypnomix/app/wiki/articles/30-<name>.html` (group "Create"), naming the command as `<code>name</code>`.
+3. **Register it** in `hypnomix/cli.py` (`GROUPS`, the "Workshop" group): name, module, one-line description. Do not name a product.
+4. **The wiki article** `hypnomix/app/wiki/articles/30-<name>.html` (group "Workshop"), naming the command as `<code>name</code>`.
    `tests/test_wiki.py` enforces that every command has one.
 5. **Tests** `tests/test_create_<name>.py` on the shared synthetic song (`tests/create_fixtures.py`, below): no audio files in the
    repository, audio built in a temp folder; call `params.check_tables(PARAMS, PRESETS)`; test determinism (same seed, same bytes), report-only writes
@@ -216,7 +216,7 @@ versions of the textures (`hypnomix_grain`, `hypnomix_echo`, `hypnomix_reverb`),
 
 ## The shared test song
 
-`tests/create_fixtures.py` builds ONE synthetic song with known ground truth, for every Create tool's tests:
+`tests/create_fixtures.py` builds ONE synthetic song with known ground truth, for every Workshop tool's tests:
 
 ```python
 from tests import create_fixtures as F
@@ -242,4 +242,4 @@ measured and that nothing was judged by ear. The `create-parts` skill has the wh
 All of it is checked by measurement on synthetic songs with known chords, sections, feel and rests. Nothing was judged by ear;
 chord reading has not been measured on real recordings (about 80 percent is the best published figure for major and minor chords from a
 full mix); the Live path of `land` has not been opened in Live; the three REAPER effects were checked as text and by running
-the same arithmetic translated to C, not inside REAPER; no Create tool has been run on a real song yet.
+the same arithmetic translated to C, not inside REAPER; no Workshop tool has been run on a real song yet.

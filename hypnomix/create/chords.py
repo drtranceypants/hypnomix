@@ -47,7 +47,7 @@ recording. The same recording always gives the same chords.
 
 HOW SURE IT IS. Each chord carries a confidence: how clearly it beat the runner-up (0 is a tie, 1 is no contest), the two best
 alternatives, and the bass note it heard. The chords it is least sure of come first, as questions. A lead sheet with doubtful
-chords that you have not approved is refused by the other Create tools until you look: that is the point of the page.
+chords that you have not approved is refused by the other Workshop tools until you look: that is the point of the page.
 
 ACCURACY, SAID PLAINLY. Reading major and minor chords from a full mix tops out near 80 percent in the published work, and
 human listeners disagree with each other on the rest. Sevenths, suspended chords, slash chords and dense or distorted mixes are
@@ -110,7 +110,7 @@ PARAMS = {
                    unit="BPM"),
     "beats": P.Param(4, 1, 16, 1, "int", help="beats in a bar when the bar lines have to be found or made (the lead sheet's meter wins)"),
     "sure": P.Param(0.6, 0.05, 0.95, 0.05, "float",
-                    help="a chord under this confidence is listed as a question (the other Create tools use 0.6)"),
+                    help="a chord under this confidence is listed as a question (the other Workshop tools use 0.6)"),
 }
 PRESETS = {
     "steady": {"resolution": "bar", "stay": 0.85, "_desc": "one chord per bar: the steadiest reading for slow songs"},
@@ -533,7 +533,7 @@ def estimate_keys(voc, path, post, units, n_bars, win=8):
 
 
 REL_CLOSE = 0.25          # a relative major / minor within this correlation of the best key is a rival, not a different key
-REL_CONF = 0.55           # and the key is then called a doubt (under the 0.6 that the other Create tools ask about)
+REL_CONF = 0.55           # and the key is then called a doubt (under the 0.6 that the other Workshop tools ask about)
 REL_SURE = 0.4            # unless the chords on the tonic decide it by this share of the bars they have between them
 
 
@@ -1880,4 +1880,4 @@ def _report(run, sheet, rows, qs, more, reading, p, covered, diffs, changed, gri
         run.say("This is a first draft: about 80 percent of major and minor chords is the most that published methods reach on real mixes,")
         run.say("and this reader has not been measured on real recordings. Nothing was judged by ear. Correct the table, then approve it.")
     if not sheet.get("approved"):
-        run.say("The lead sheet is NOT approved: other Create tools stop at chords they were unsure of until you approve it (--approve).")
+        run.say("The lead sheet is NOT approved: other Workshop tools stop at chords they were unsure of until you approve it (--approve).")

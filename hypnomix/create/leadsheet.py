@@ -13,7 +13,7 @@
     hypnomix leadsheet SHEET --approve --out DIR            say you have checked it: a NEW sheet marked approved
     hypnomix leadsheet SHEET --click --out DIR              a click on every bar line and a sketch of the chord roots, alone and over the song
 
-WHAT IT IS. Every Create tool builds on one lead sheet (sheet.json): the song's real bar lines and tempo map, the key of each part,
+WHAT IT IS. Every Workshop tool builds on one lead sheet (sheet.json): the song's real bar lines and tempo map, the key of each part,
 the chords of every bar with how sure each is, the sections and how hard each plays (energy), the song's own feel (how its players
 sit against the grid), where the drums hit, where the singer rests, and what instruments the song already has. This command
 gathers all of it in one place, says what it is unsure of as plain QUESTIONS, and lets you correct it in plain words.
@@ -80,7 +80,7 @@ you gave: a chord (Cmaj7) for a chord question, a key (A minor) for a key questi
 "as it is, I checked". Answered questions leave the sheet, and a correction that settles a question removes it. Any correction
 makes the new sheet NOT approved again until you add --approve. A sheet with no chords can be approved (the bar lines, keys and sections), and the report says there were no chords to check.
 
-APPROVING. --approve marks the sheet as checked by you. The other Create tools stop at a sheet that is not approved and
+APPROVING. --approve marks the sheet as checked by you. The other Workshop tools stop at a sheet that is not approved and
 holds chords it was unsure of, unless you add --draft there; an approved sheet is used as it is. The approval remembers the chords,
 keys, sections and bar lines it covered; if the file is changed by hand afterwards --show says so.
 
@@ -133,7 +133,7 @@ PARAMS = {
     "bpm": P.Param(0.0, 0.0, 400.0, 1.0, "float",
                    help="--new: the tempo; reading: the tempo of a recording whose beat is followed wrongly or that has no drums (0 = find it)",
                    unit="BPM"),
-    "sure": P.Param(0.6, 0.05, 0.95, 0.05, "float", help="a chord under this confidence becomes a question (the other Create tools use 0.6)"),
+    "sure": P.Param(0.6, 0.05, 0.95, 0.05, "float", help="a chord under this confidence becomes a question (the other Workshop tools use 0.6)"),
     "sections": P.Param("auto", kind="choice", choices=("auto", "one"),
                         help="auto: find where the song changes; one: the whole song is one section"),
     "key_check": P.Param(True, kind="bool",
@@ -2295,7 +2295,7 @@ def _report(run, a, p, sheet, info, mode, said):
         if a.approve:
             if not S.chord_stats(sheet)[0]:
                 say("Approved, but this sheet has no chords, so there were no chords to check: what you approved is its bar lines, keys and sections. "
-                    "The Create tools that need chords will still stop at it.")
+                    "The Workshop tools that need chords will still stop at it.")
             else:
                 say("Approved: you have checked every chord, key and section.")
         elif a.sets or a.answer:
@@ -2313,7 +2313,7 @@ def _report(run, a, p, sheet, info, mode, said):
         say("recordings, and nothing was judged by ear. Play the click over the song (--click), read the chart with the music, answer the")
         say("questions, correct what is wrong (--set, --answer), then approve it (--approve).")
     if not sheet.get("approved"):
-        say("The lead sheet is NOT approved: other Create tools stop at chords it was unsure of until you approve it (--approve).")
+        say("The lead sheet is NOT approved: other Workshop tools stop at chords it was unsure of until you approve it (--approve).")
 
 
 if __name__ == "__main__":

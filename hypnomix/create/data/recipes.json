@@ -1,6 +1,6 @@
 {
  "version": 1,
- "about": "Ready-made starting points for whole sounds. Each recipe is a short chain of Create tools with chosen settings, described only by what it does. Nothing here is audio: every recipe is a list of steps, and every step is a tool that makes its sound by rule. Every setting can be changed with --set STEP.SETTING=VALUE.",
+ "about": "Ready-made starting points for whole sounds. Each recipe is a short chain of Workshop tools with chosen settings, described only by what it does. Nothing here is audio: every recipe is a list of steps, and every step is a tool that makes its sound by rule. Every setting can be changed with --set STEP.SETTING=VALUE.",
  "recipes": {
   "carrier-choir": {
    "title": "a choir that follows the chords, from one voice",

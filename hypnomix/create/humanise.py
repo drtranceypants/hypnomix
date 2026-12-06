@@ -33,7 +33,7 @@ OPTIONS (the same numbers in the app and the Assistant)
   --role NAME   use this instrument's feel for every note of the file
   --verbose     print every note's move in the report too (the same list --out writes to take-N-changes.txt)
 
-THE INPUT is taken as sitting on the straight grid (the way the Create tools make parts); give --swing 0 for a part that is
+THE INPUT is taken as sitting on the straight grid (the way the Workshop tools make parts); give --swing 0 for a part that is
 already swung. WHERE NOTHING WAS MEASURED for an instrument, small stated defaults are used (every offset 0, the song's swing,
 3 ms of jitter, a velocity spread of 8: straight when the song's swing is not known) and the report says so.
 

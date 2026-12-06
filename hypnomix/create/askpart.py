@@ -27,7 +27,7 @@ summary of the lead sheet, never audio. Same request, same seed, same bytes.
 
 What it reads
   The lead sheet (--sheet). A sheet that is not approved and holds chords it was not sure of is refused unless you add
-  --draft, as in every Create tool.
+  --draft, as in every Workshop tool.
 
 What it writes (only with --out DIR; otherwise nothing is written)
   DIR/askpart-<n>/take-N.mid          the part for the chosen bars, editable in any DAW (everything outside them is left empty)

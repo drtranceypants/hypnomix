@@ -310,7 +310,7 @@
     { group: 'Editing', label: 'Import audio', keys: 'drop files', binds: [] },
 
     /* Views */
-    { group: 'Views', label: 'Arrange · Session · Mixer · Review · Record · DJ · Create', keys: '⌘1 ⌘2 ⌘3 ⌘4 ⌘5 ⌘6 ⌘7', binds: ['Mod+1', 'Mod+2', 'Mod+3', 'Mod+4', 'Mod+5', 'Mod+6', 'Mod+7'] },
+    { group: 'Views', label: 'Arrange · Session · Mixer · Review · Record · DJ · Compose', keys: '⌘1 ⌘2 ⌘3 ⌘4 ⌘5 ⌘6 ⌘7', binds: ['Mod+1', 'Mod+2', 'Mod+3', 'Mod+4', 'Mod+5', 'Mod+6', 'Mod+7'] },
     { group: 'Views', label: 'Switch Arrange / Session', action: 'switchView', keys: 'Tab  (⌥Tab)', binds: ['Tab', 'Alt+Tab'] },
     { group: 'Views', label: 'Zoom in / out in time', keys: '+ −  (pinch, ⌘-scroll)', binds: ['+', '=', '-', '_'] },
     { group: 'Views', label: 'Zoom to fit the song', keys: 'Z', binds: ['Z'] },

@@ -1,4 +1,4 @@
-// The Create tab (hypnomix/app/create_api.py): make new parts, textures and effects for a song, hear every take in the song,
+// The Workshop tab (hypnomix/app/create_api.py): make new parts, textures and effects for a song, hear every take in the song,
 // keep the ones you like, and land them. Uses the page's own helpers: $, esc, get, post, LS, S, render, showMsg.
 // No inline handlers anywhere: every control carries data-cr="action:argument" (or data-cr-in="field") and the listeners are
 // delegated below. Every piece of text from the server goes through esc().
@@ -83,7 +83,7 @@ async function crParams(mode) {
 }
 
 async function createView() {
-  try { await crLoad(); } catch (e) { return `<h1>Create</h1><p class="bad">${esc(e.message)}</p>`; }
+  try { await crLoad(); } catch (e) { return `<h1>Workshop</h1><p class="bad">${esc(e.message)}</p>`; }
   const song = CR.st.song;
   if (song) { const m = crMode(); if (m) await crParams(m); }
   CR.running = CR.st.job.status === 'running' && CR.st.job.kind === 'create';
@@ -91,7 +91,7 @@ async function createView() {
   if (CR.running && !CR.since) CR.since = Date.now(); else if (!CR.running) CR.since = 0;
   const takes = crGroupTakes();
   if (!takes.includes(CR.sel)) CR.sel = takes[0] || '';
-  return `<div class="cr"><h1>Create</h1>
+  return `<div class="cr"><h1>Workshop</h1>
     <p class="sub">Make new parts, textures and effects for a song, hear every take in the song, and keep what you like. Each tool prints what it would make first and then writes only new files, inside this app's own folder. Nothing goes into your session until you press Land. Made by rule: no AI model, nothing leaves this computer.</p>
     <div id="cr-job">${crJob()}</div>${song ? crSong(song) : crStart()}</div>${crPlayer()}`;
 }
@@ -346,7 +346,7 @@ function crRecipe(song, sh, mode, pp) {
   if (!rs.length) return '<p class="note">This build has no recipes.</p>';
   const r = rs.find(x => x.name === CR.recipe) || null;
   const chips = `<div class="chips">${rs.map(x => `<button class="${r && r.name === x.name ? 'on' : ''}" data-cr="recipe:${esc(x.name)}" title="${esc(x.title)}">${esc(x.name.replace(/-/g, ' '))}</button>`).join('')}</div>`;
-  if (!r) return `<p class="note">A recipe is a short chain of Create tools with starting settings, written down as data. Choose one.</p>${chips}`;
+  if (!r) return `<p class="note">A recipe is a short chain of Workshop tools with starting settings, written down as data. Choose one.</p>${chips}`;
   const need = r.input.kind === 'none' ? null : r.input.required ? 'audio' : 'optional';
   const sets = CR.sets[r.name] || {};
   const src = crSourceHTML(song, mode, need);

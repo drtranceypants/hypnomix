@@ -3089,7 +3089,7 @@ footer.status #togAssistant {
   accent-color: var(--ai, #aa9ee0);
 }
 
-/* ── Discrete Opt-In Generative Music Mode (Create View + In-Place + AI Part Modal) ── */
+/* ── Discrete Opt-In Generative Music Mode (Compose View + In-Place + AI Part Modal) ── */
 .view-create,
 .cr-ov {
   --cr-scale: clamp(0.88, var(--ui-scale, 1.15), 1.35);

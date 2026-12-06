@@ -1,4 +1,4 @@
-"""The standard verbs of every Create command: options, the Run object, take folders, manifest, provenance.
+"""The standard verbs of every Workshop command: options, the Run object, take folders, manifest, provenance.
 
 THE FIVE RULES this module keeps for every command that uses it
   1. REPORT FIRST. With no --out, a command prints what it would make and writes nothing: the same code path runs, the
@@ -35,7 +35,7 @@ A COMMAND DECLARES WHAT IT CANNOT USE. `out.parser(command, doc, PARAMS, PRESETS
 {"takes": "its own reason"}; the table UNUSED holds the commands that do not say so themselves) names the standard options
 the command has no use for. They are left out of its -h, and giving one ends the command the same way everywhere, with one
 plain sentence ("hypnomix feel takes no --takes: it makes one result, so there is nothing to choose between"). Asking for
-the default (--takes 1) is not refused. With --json a failed Create command still prints one JSON document ({"error": ...}).
+the default (--takes 1) is not refused. With --json a failed Workshop command still prints one JSON document ({"error": ...}).
 
 The label in provenance and manifest files is the real command ("hypnomix drums"). Parts written with write_mid never run past
 the end of the sheet's last bar (Run.clip does it; a tool that renders a sketch should render what Run.clip gives).
@@ -135,12 +135,12 @@ def _unused_map(command, unused):
         why = {str(k).lstrip("-"): _WHY.get(str(k).lstrip("-"), "") for k in unused}
     bad = [k for k in why if k not in STANDARD_OPTIONS]
     if bad:
-        raise ValueError(f"{command}: {bad[0]!r} is not a standard Create option ({', '.join(STANDARD_OPTIONS)})")
+        raise ValueError(f"{command}: {bad[0]!r} is not a standard Workshop option ({', '.join(STANDARD_OPTIONS)})")
     return {k: (v or _WHY[k]) for k, v in why.items()}
 
 
 class _CreateParser(argparse.ArgumentParser):
-    """The parser of a Create command: after parsing, an option the command cannot use ends it with one plain sentence."""
+    """The parser of a Workshop command: after parsing, an option the command cannot use ends it with one plain sentence."""
 
     def parse_known_args(self, args=None, namespace=None):          # parse_args and parse_intermixed_args both come through here
         ns, extra = super().parse_known_args(args, namespace)
@@ -152,11 +152,11 @@ class _CreateParser(argparse.ArgumentParser):
 
 
 def common_args(parser, takes=4, unused=None):
-    """The options every Create command has. `unused` names the standard options the command cannot use (see UNUSED): they
+    """The options every Workshop command has. `unused` names the standard options the command cannot use (see UNUSED): they
     stay parseable but are left out of -h, and Run refuses them with one plain sentence."""
     gone = _unused_map(getattr(parser, "_command", ""), unused if unused is not None else ())
     hide = argparse.SUPPRESS
-    g = parser.add_argument_group("Create options (the same on every Create command)")
+    g = parser.add_argument_group("Workshop options (the same on every Workshop command)")
     g.add_argument("--out", metavar="DIR", default=None,
                    help="write the result as NEW files in DIR/<command>-<n>/ (never over a file). Without --out the command only "
                         "prints what it would make and writes nothing")
@@ -182,7 +182,7 @@ def common_args(parser, takes=4, unused=None):
 
 
 def parser(command, doc, PARAMS=None, PRESETS=None, takes=4, group=None, unused=None):
-    """An ArgumentParser for a Create command: the module docstring as help, the common options, and the tool's own
+    """An ArgumentParser for a Workshop command: the module docstring as help, the common options, and the tool's own
     options from its PARAMS and PRESETS tables (hypnomix.create.params). `unused` declares the standard options the command
     cannot use (a tuple of names such as ("takes", "lock"), or a dict {name: reason}); see UNUSED."""
     from hypnomix.create import params as P
@@ -389,12 +389,12 @@ class Run:
             return None
         path = self._target(name)
         if path.exists():
-            raise CreateError(f"{name} already exists in {path.parent.name}: a Create tool never writes over a file")
+            raise CreateError(f"{name} already exists in {path.parent.name}: a Workshop tool never writes over a file")
         try:
             writer(path)
             prov = path.with_name(path.name + ".prov.json")
             if prov.exists():
-                raise CreateError(f"{prov.name} already exists: a Create tool never writes over a file")
+                raise CreateError(f"{prov.name} already exists: a Workshop tool never writes over a file")
             self._record(name, kind, take, content_hash, detail, path)
             _write_json_file(prov, self._prov(name, take, file_hash(path), kind))
         except OSError as e:
@@ -438,7 +438,7 @@ class Run:
                            lambda p: smf.write_smf(p, parts, timemap, meter=meter, markers=markers, name=name))
 
     def write_wav(self, name, y, sr, take=None, bits=None, **detail):
-        """The one place a Create tool writes audio. 24-bit PCM unless --float was given (then 32-bit float); `bits` (16, 24
+        """The one place a Workshop tool writes audio. 24-bit PCM unless --float was given (then 32-bit float); `bits` (16, 24
         or 32) asks for a depth a tool lets the person choose: 16 and 32 are kept, 24 is what --float turns into float.
         Either way the same input gives the same bytes."""
         from hypnomix.create import audio
@@ -606,7 +606,7 @@ def _plain(x):
 def _write_json_file(path, obj):
     path = Path(path)
     if path.exists():
-        raise CreateError(f"{path.name} already exists: a Create tool never writes over a file")
+        raise CreateError(f"{path.name} already exists: a Workshop tool never writes over a file")
     try:
         path.write_text(json.dumps(_plain(obj), indent=1, sort_keys=True) + "\n", encoding="utf-8")
     except OSError as e:
@@ -622,12 +622,12 @@ def load_manifest(folder):
 
 
 def mark_kept(folder, takes, kept=True):
-    """Set (or clear) the kept flag of takes in a run folder's manifest. The one place a Create file is rewritten:
+    """Set (or clear) the kept flag of takes in a run folder's manifest. The one place a Workshop file is rewritten:
     it only changes the flag, and the earlier manifest is kept as manifest.json.bak."""
     from hypnomix.core import atomic
     man = load_manifest(folder)
     if man is None:
-        raise CreateError(f"{Path(folder).name} has no manifest.json: it is not a Create run folder")
+        raise CreateError(f"{Path(folder).name} has no manifest.json: it is not a Workshop run folder")
     want = set(takes)
     have = {t["n"] for t in man["takes"]}
     if want - have:

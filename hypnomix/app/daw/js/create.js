@@ -1,4 +1,4 @@
-/* HypnoMix Studio · Generative Music Mode (Create tab + in-place + AI Part modal)
+/* HypnoMix Studio · Generative Music Mode (Compose view + in-place + AI Part modal)
    Discrete opt-in feature (off by default, enabled in Settings → Generative Music → Generative Music Mode).
    Supports:
      1. Full Song from Scratch (4 editable MIDI stems: Drums, Bass, Keys/Chords, Lead/Pad)
@@ -419,7 +419,7 @@
 
     doApply();
     if (S.history) {
-      S.history.push({ label: 'Create: ' + take.label + ' (' + addedTracks.length + ' track' + (addedTracks.length === 1 ? '' : 's') + ')', undo: doUndo, redo: doApply });
+      S.history.push({ label: 'Compose: ' + take.label + ' (' + addedTracks.length + ' track' + (addedTracks.length === 1 ? '' : 's') + ')', undo: doUndo, redo: doApply });
       S.future = [];
       if (HX.syncUndoRedo) HX.syncUndoRedo();
       HX.emit('history');
@@ -472,7 +472,7 @@
     ctx.globalAlpha = 1;
   }
 
-  /* ── Main Create View Render ── */
+  /* ── Main Compose View Render ── */
   function render() {
     if (!rootEl) return;
     rootEl.innerHTML = '';
@@ -486,7 +486,7 @@
 
     const header = h('div.cr-head', null,
       h('div.cr-title', null,
-        h('b', null, '✦ Create · Generative Music Studio'),
+        h('b', null, '✦ Compose · Generative Music Studio'),
         h('small', null, 'Compose a full multi-stem song from scratch, or generate key- and tempo-locked instruments that play with your open track. Everything lands as undoable tracks.')),
       h('div.cr-mode-seg', { role: 'tablist', 'aria-label': 'Generation Mode' },
         [
@@ -746,7 +746,7 @@
         h('button.btn.ghost', {
           type: 'button',
           onclick: () => { closeAiPartModal(); state.mode = 'song'; HX.setView && HX.setView('create'); },
-        }, 'Open Full Create Studio →'));
+        }, 'Open Full Compose Studio →'));
       modal.append(head, body, foot);
     };
 

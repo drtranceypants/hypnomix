@@ -4,17 +4,17 @@
   hypnomix hear --from TAKES_FOLDER --sheet sheet.json [--out DIR]
   hypnomix hear --parts PART PART PART --sheet sheet.json [--song MIX.wav] [--out DIR]
 
-PART is a MIDI file or an audio file (a WAV made by another Create tool). With --from FOLDER instead, it builds the
-same set for every take in the folder one of the Create tools wrote (the folder that holds manifest.json, or the
+PART is a MIDI file or an audio file (a WAV made by another Workshop tool). With --from FOLDER instead, it builds the
+same set for every take in the folder one of the Workshop tools wrote (the folder that holds manifest.json, or the
 folder above it: then the newest run of that one tool is used; hear's own earlier runs are skipped, and when the
 folder holds runs of more than one tool it stops and names them, so you choose). A take that has a MIDI file and
 a sketch WAV (a file named ...-sketch.wav) is played from its MIDI by hear's own sketch synth, so the label stays.
 A take that holds the voices of a stack plays the SUMMED file (the same file "land" lands), never voice 1.
-(--takes is a count on every other Create command, so here the folder is --from; --takes FOLDER still works for one more release.)
+(--takes is a count on every other Workshop command, so here the folder is --from; --takes FOLDER still works for one more release.)
 
 --parts PART PART ... plays several parts TOGETHER as one sketch (drums, bass, pad and a hook, say): their notes are
 sounded by the sketch synth side by side, audio parts are added as they are, and the set is built for that one sketch,
-under the name "together". A part may also be a folder a Create tool wrote (its kept take, else take 1).
+under the name "together". A part may also be a folder a Workshop tool wrote (its kept take, else take 1).
 
 THE SONG. It is the file given with --song, else the mix the lead sheet names. A lead sheet that names no mix but does
 name stems (a Live set, a REAPER project) gets the SUM of its stems as the song, and the report says so. With no song at
@@ -43,7 +43,7 @@ of the song, trims each to the bars where the part sounds, and takes the stretch
 notes a bar, or the most sound), leaning to a chorus; a stretch at the song's quietest level is passed over when the
 part plays anywhere else. The report says which bars it chose and why. --bars 9-16 or --bars 9 picks them yourself
 (at most 64). The tempo, even a tempo that moves, comes from the lead sheet, so the bar lines are the song's own. An
-audio part is taken to start where the song's own audio starts, the way the Create tools write it; --part-bar N says
+audio part is taken to start where the song's own audio starts, the way the Workshop tools write it; --part-bar N says
 that its first sample belongs at bar N.
 
 The part's level (--level, default -6 dB) is how far under the loudness of the song's own bars it sits; 0 puts it
@@ -222,7 +222,7 @@ def _run_command(d):
 def _takes_folder(folder):
     f = Path(folder).expanduser()
     if not f.is_dir():
-        raise CreateError(f"--from {f.name or f}: that is not a folder (give the folder a Create tool wrote with --out)")
+        raise CreateError(f"--from {f.name or f}: that is not a folder (give the folder a Workshop tool wrote with --out)")
     if (f / "manifest.json").is_file():
         if _run_command(f) == "hear":
             raise CreateError(f"{f.name} was written by hear itself, not by a tool that makes takes: give the folder of that tool's run")
@@ -251,7 +251,7 @@ def _takes_folder(folder):
 
 
 def collect_takes(folder):
-    """The parts of every take in a Create tool's output folder -> ([Entry], folder used, [notes])."""
+    """The parts of every take in a Workshop tool's output folder -> ([Entry], folder used, [notes])."""
     f = _takes_folder(folder)
     notes = []
     entries = []
@@ -302,7 +302,7 @@ def collect_takes(folder):
         if entries:
             notes.append(f"{f.name} has no manifest.json: every MIDI and audio file in it was taken as a take")
     if not entries:
-        raise CreateError(f"found no takes in {f.name}: give the folder a Create tool wrote with --out (it holds manifest.json)")
+        raise CreateError(f"found no takes in {f.name}: give the folder a Workshop tool wrote with --out (it holds manifest.json)")
     seen = {}
     for e in entries:                                   # two files can claim one take number; keep the labels unique
         if e.take in seen:
@@ -685,7 +685,7 @@ def _chart(e, K, fr, sheet):
 
 
 def _entry_of(text, notes):
-    """One argument of --parts: a MIDI or audio file, or the folder a Create tool wrote (its kept take, else take 1)."""
+    """One argument of --parts: a MIDI or audio file, or the folder a Workshop tool wrote (its kept take, else take 1)."""
     p = Path(text).expanduser()
     if p.is_dir():
         entries, folder, got = collect_takes(p)
@@ -696,7 +696,7 @@ def _entry_of(text, notes):
         notes += [g for g in got if g.startswith(f"take {pick.take}:")]
         return pick
     if not p.is_file():
-        raise CreateError(f"can't find the part '{text}': give a MIDI file, an audio file, or the folder a Create tool wrote")
+        raise CreateError(f"can't find the part '{text}': give a MIDI file, an audio file, or the folder a Workshop tool wrote")
     e = Entry(1, _safe(p.stem), _kind_of(p), p)
     e.shown = "/".join(Path(text).parts[-2:]) if len(Path(text).parts) > 1 else p.name
     return e
@@ -795,15 +795,15 @@ def _listen_page(name, entries, rows_ab, b0, b1, no_song=False):
 
 def main(argv=None):
     ap = O.parser("hear", __doc__, PARAMS, PRESETS, takes=1, group="Settings")
-    ap.add_argument("part", nargs="?", default=None, help="the part: a MIDI file, or an audio file made by another Create tool")
+    ap.add_argument("part", nargs="?", default=None, help="the part: a MIDI file, or an audio file made by another Workshop tool")
     ap.add_argument("--song", default=None, metavar="FILE", help="the song's mix, when the lead sheet does not name it")
     for act in ap._actions:                                     # --takes is a count on every other command: the folder is --from
         if act.dest == "takes":                                  # --takes FOLDER still works for one more release, unlisted
             act.type, act.default, act.metavar, act.help = str, None, "FOLDER", O.argparse.SUPPRESS
     ap.add_argument("--from", dest="takes", default=None, metavar="FOLDER",
-                    help="build the set for every take in this folder (a Create tool's output); instead of PART")
+                    help="build the set for every take in this folder (a Workshop tool's output); instead of PART")
     ap.add_argument("--parts", nargs="+", default=None, metavar="PART",
-                    help="play these parts TOGETHER as one sketch (MIDI or audio files, or a Create tool's run folder: its kept take); "
+                    help="play these parts TOGETHER as one sketch (MIDI or audio files, or a Workshop tool's run folder: its kept take); "
                          "instead of PART")
     a = ap.parse_args(argv)
     values = P.resolve(a, PARAMS, PRESETS)
@@ -812,7 +812,7 @@ def main(argv=None):
     if sum(1 for x in (a.part, a.takes, a.parts) if x) > 1:
         raise CreateError("give one PART, or --from FOLDER, or --parts PART PART ...: not more than one of them")
     if not a.part and not a.takes and not a.parts:
-        raise CreateError("give the part to hear (a MIDI or audio file), or --from FOLDER for every take of a Create tool's output, "
+        raise CreateError("give the part to hear (a MIDI or audio file), or --from FOLDER for every take of a Workshop tool's output, "
                           "or --parts PART PART ... to hear several together")
 
     run = _HearRun("hear", values, a.out, a.seed, 1, [], a.json, a.sheet, a.draft, keep_float=getattr(a, "float", False))

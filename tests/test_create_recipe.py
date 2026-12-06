@@ -1,4 +1,4 @@
-"""hypnomix recipe: ready-made chains of Create tools, checked on the shared synthetic song.
+"""hypnomix recipe: ready-made chains of Workshop tools, checked on the shared synthetic song.
 
 What is checked, by measurement and never by ear: every recipe's settings exist and are in range for the tool they name; every
 recipe runs end to end on the fixture and gives finite, non-silent audio at or under -1 dBTP with the lengths the tools say; the plan
@@ -760,7 +760,7 @@ class WikiTest(unittest.TestCase):
         self.assertTrue(art.is_file())
         text = art.read_text(encoding="utf-8")
         self.assertIn("<code>recipe</code>", text)
-        self.assertIn("group: Create", text)
+        self.assertIn("group: Workshop", text)
         for name in RC.load_recipes():
             self.assertIn(name, text, f"the article does not mention {name}")
 

@@ -1,6 +1,6 @@
 """hypnomix create: new parts, textures and effects made from your own song.
 
-This package is the shared foundation of the Create tools. Every Create command is a small module with
+This package is the shared foundation of the Workshop tools. Every Workshop command is a small module with
 `main(argv=None)` whose docstring is its help; they all stand on the modules below, so they all behave the same way.
 
     params   Param / PARAMS / PRESETS tables: one table feeds the command line, the app's sliders and the Assistant
@@ -13,7 +13,7 @@ This package is the shared foundation of the Create tools. Every Create command 
     audio    load / save, fractional placement, loudness match, true-peak guard, stretch, pitch, slices, feedback
     out      the standard options, the Run object (report first), take folders, manifest and provenance files
 
-The rules every Create tool keeps (they are what makes the tools safe to try):
+The rules every Workshop tool keeps (they are what makes the tools safe to try):
 
   * REPORT FIRST. With no --out a command prints what it would make and writes nothing. --out DIR writes NEW files
     only, in DIR/<command>-<n>/; it never writes in place and never overwrites a file.
