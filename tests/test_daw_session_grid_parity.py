@@ -1,0 +1,1943 @@
+"""Session View grid parity tests (Ableton Live 12 parity):
+1. Non-crushing clip properties (docked in bottom Clip View) + HX.findClip('cue:...') support.
+2. Click clip name selects without launching; launch triangle launches; Arrow keys & Enter work after mouse click.
+"""
+import json
+import re
+import shutil
+import subprocess
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+JS = ROOT / "hypnomix" / "app" / "daw" / "js"
+CSS = ROOT / "hypnomix" / "app" / "daw" / "css" / "app.css"
+
+
+def run_node(case, body):
+    node = shutil.which("node")
+    if not node:
+        case.skipTest("node not on PATH")
+    proc = subprocess.run(
+        [node, "-e", body, str(JS / "store.js"), str(JS / "cues.js"), str(JS / "clips.js")],
+        capture_output=True, text=True, encoding="utf-8", timeout=20,
+    )
+    case.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+    return json.loads(proc.stdout.strip().splitlines()[-1])
+
+
+BASE_DOM = r"""
+const fs = require('fs');
+const vm = require('vm');
+const assert = require('assert');
+
+class El {
+  constructor(tag) {
+    this.tagName = tag.toUpperCase();
+    this.children = [];
+    this.parentNode = null;
+    this.dataset = {};
+    this.style = { setProperty(k, v) { this[k] = v; }, removeProperty(k) { delete this[k]; }, getPropertyValue(k) { return this[k] || ''; } };
+    this.attrs = {};
+    this.listeners = {};
+    this.hidden = false;
+    this.value = '';
+    this.checked = false;
+    this.selected = false;
+    this.tabIndex = -1;
+    this.draggable = false;
+    this._text = '';
+    const classes = new Set();
+    this._classes = classes;
+    this.classList = {
+      add: (...cs) => cs.forEach((c) => c && classes.add(c)),
+      remove: (...cs) => cs.forEach((c) => classes.delete(c)),
+      toggle: (c, on) => (on === undefined ? (classes.has(c) ? (classes.delete(c), false) : (classes.add(c), true)) : (on ? (classes.add(c), true) : (classes.delete(c), false))),
+      contains: (c) => classes.has(c),
+    };
+  }
+  get textContent() { return this._text; }
+  set textContent(v) { this._text = String(v); }
+  get innerHTML() { return ''; }
+  set innerHTML(v) { this.children.forEach((c) => { c.parentNode = null; }); this.children = []; this._text = ''; }
+  get lastChild() { return this.children[this.children.length - 1] || null; }
+  remove() {
+    if (!this.parentNode) return;
+    const i = this.parentNode.children.indexOf(this);
+    if (i >= 0) this.parentNode.children.splice(i, 1);
+    this.parentNode = null;
+  }
+  append(...nodes) {
+    for (const n of nodes) {
+      if (n == null || n === false) continue;
+      if (Array.isArray(n)) { this.append(...n); continue; }
+      if (typeof n === 'string' || typeof n === 'number') { this._text += String(n); continue; }
+      if (n.parentNode) n.remove();
+      n.parentNode = this;
+      this.children.push(n);
+      if (this.tagName === 'SELECT' && n.tagName === 'OPTION' && n.selected) this.value = n.value;
+    }
+  }
+  setAttribute(k, v) {
+    this.attrs[k] = String(v);
+    if (k === 'id') this.id = String(v);
+    if (k === 'draggable') this.draggable = String(v) === 'true';
+    if (k === 'tabindex') this.tabIndex = +v;
+    if (k.startsWith('data-')) {
+      const dk = k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+      this.dataset[dk] = String(v);
+    }
+    if (k === 'value') this.value = String(v);
+  }
+  getAttribute(k) { return this.attrs[k] !== undefined ? this.attrs[k] : null; }
+  addEventListener(ev, fn) { (this.listeners[ev] || (this.listeners[ev] = [])).push(fn); }
+  dispatch(ev, extra) {
+    let stopped = false, immStopped = false;
+    const e = Object.assign({
+      target: this,
+      type: ev,
+      defaultPrevented: false,
+      preventDefault() { this.defaultPrevented = true; },
+      stopPropagation() { stopped = true; },
+      stopImmediatePropagation() { stopped = true; immStopped = true; },
+    }, extra || {});
+    for (let cur = this; cur && !stopped; cur = cur.parentNode) {
+      for (const fn of (cur.listeners[ev] || [])) {
+        fn(e);
+        if (immStopped) break;
+      }
+    }
+    if (!stopped && docListeners[ev]) {
+      for (const fn of docListeners[ev]) {
+        fn(e);
+        if (immStopped) break;
+      }
+    }
+    return e;
+  }
+  click(extra) { return this.dispatch('click', extra); }
+  focus() { document.activeElement = this; this.dispatch('focusin', {}); }
+  scrollIntoView() {}
+  contains(node) {
+    let cur = node;
+    while (cur) { if (cur === this) return true; cur = cur.parentNode; }
+    return false;
+  }
+  closest(sel) {
+    const parts = sel.split(',').map((s) => s.trim());
+    let cur = this;
+    while (cur) {
+      for (const p of parts) {
+        if (p.startsWith('.') && cur.classList.contains(p.slice(1))) return cur;
+        if (p.startsWith('#') && cur.id === p.slice(1)) return cur;
+        if (cur.tagName === p.toUpperCase()) return cur;
+      }
+      cur = cur.parentNode;
+    }
+    return null;
+  }
+  querySelectorAll(sel) {
+    const out = [];
+    const match = (el) => {
+      const ds = sel.match(/^\[data-([a-z0-9-]+)="([^"]+)"\]$/);
+      if (ds) {
+        const dk = ds[1].replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+        return el.getAttribute('data-' + ds[1]) === ds[2] || el.dataset[dk] === ds[2];
+      }
+      if (sel.startsWith('#')) return el.id === sel.slice(1);
+      if (sel.startsWith('.')) {
+        const clss = sel.slice(1).split('.');
+        return clss.every((c) => el.classList.contains(c));
+      }
+      return el.tagName === sel.toUpperCase();
+    };
+    const walk = (el) => {
+      for (const c of el.children) { if (match(c)) out.push(c); walk(c); }
+    };
+    walk(this);
+    return out;
+  }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+}
+
+const docListeners = {};
+const viewSession = new El('section'); viewSession.id = 'viewSession';
+const devices = new El('section'); devices.id = 'devices';
+const devChain = new El('div'); devChain.classList.add('dev-chain');
+devices.append(devChain);
+
+const document = {
+  activeElement: null,
+  body: new El('body'),
+  createElement: (tag) => new El(tag),
+  createDocumentFragment: () => new El('#fragment'),
+  addEventListener: (ev, fn) => { (docListeners[ev] || (docListeners[ev] = [])).push(fn); },
+  querySelector: (sel) => {
+    if (sel === '#viewSession') return viewSession;
+    if (sel === '#devices') return devices;
+    return null;
+  },
+  getElementById: (id) => (id === 'viewSession' ? viewSession : id === 'devices' ? devices : null),
+};
+document.body.append(viewSession, devices);
+
+const listeners = {};
+const mcpCalls = [];
+const toasts = [];
+let keyboardMode = false;
+
+const HX = {
+  $: (sel, root) => (root ? root.querySelector(sel) : document.querySelector(sel)),
+  $$: (sel, root) => (root ? root.querySelectorAll(sel) : []),
+  h(spec, attrs, ...children) {
+    const m = spec.match(/^([a-z0-9]+)?((?:[.#][\w-]+)*)$/i);
+    const el = new El((m && m[1]) || 'div');
+    if (m && m[2]) m[2].replace(/([.#])([\w-]+)/g, (_, t, n) => { if (t === '.') el.classList.add(n); else el.id = n; });
+    if (attrs) {
+      for (const [k, v] of Object.entries(attrs)) {
+        if (v == null || v === false) continue;
+        if (k === 'style' && typeof v === 'object') Object.assign(el.style, v);
+        else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2), v);
+        else el.setAttribute(k, v === true ? '' : v);
+      }
+    }
+    el.append(...children);
+    return el;
+  },
+  on(ev, fn) { (listeners[ev] || (listeners[ev] = [])).push(fn); },
+  emit(ev, data) { for (const fn of (listeners[ev] || [])) fn(data); },
+  _frameFns: [],
+  onFrame(fn) { this._frameFns.push(fn); },
+  tickFrame(beat) { this._frameFns.forEach((f) => f(beat)); },
+  clamp: (v, lo, hi) => Math.max(lo, Math.min(hi, v)),
+  bindDrag() {},
+  dragY() {},
+  markHeld() {},
+  fmtDb: (v) => String(v),
+  fmtPan: (v) => String(v),
+  dbToPos: () => 0.75,
+  posToDb: () => 0,
+  watchVisible() {},
+  drawMeterIfChanged() {},
+  fitCanvas: () => ({}),
+  toast(m) { toasts.push(m); },
+  log() {},
+  keyboardFocus: () => keyboardMode,
+  modalOpen: () => false,
+  editBlocked: () => '',
+  mcp: {
+    connected: true,
+    tools: ['cue_list', 'cue_launch', 'cue_stop', 'scene_launch', 'cue_set_clip', 'cue_set_props', 'scene/rename'],
+    has(name) { return this.tools.includes(name); },
+    async call(name, args) {
+      mcpCalls.push({ name, args });
+      return { ok: true };
+    },
+  },
+};
+
+const storageData = {};
+const localStorage = {
+  getItem(k) { return Object.prototype.hasOwnProperty.call(storageData, k) ? storageData[k] : null; },
+  setItem(k, v) { storageData[k] = String(v); },
+  removeItem(k) { delete storageData[k]; },
+  clear() { Object.keys(storageData).forEach((k) => { delete storageData[k]; }); },
+};
+
+const ctx = {
+  window: null,
+  HX,
+  document,
+  localStorage,
+  performance: { now: () => Date.now() },
+  setTimeout: () => 1,
+  clearTimeout: () => {},
+  requestAnimationFrame: () => 0,
+  Promise,
+  WeakMap, Set, Map, Array, Object, Number, String, Boolean, Math, Date, JSON,
+};
+ctx.window = ctx;
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), ctx);
+vm.runInContext(fs.readFileSync(process.argv[2], 'utf8'), ctx);
+vm.runInContext(fs.readFileSync(process.argv[3], 'utf8'), ctx);
+"""
+
+
+class TestSessionClipViewAndSelection(unittest.TestCase):
+    def test_find_clip_resolves_cue_ids_and_routes_clip_gain(self):
+        out = run_node(self, BASE_DOM + r"""
+(async () => {
+  HX.S.session = {
+    name: 'Test', tempo: 120, sampleRate: 48000,
+    tracks: [
+      { id: '312', name: 'Guitar 1', kind: 'audio', color: '#6b9', real: true, clips: [{ id: 'reg1', name: 'Gtr Riff', kind: 'audio', start: 0, len: 16, peaks: [0.2, 0.8] }], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+      { id: '130', name: 'Drums', kind: 'midi', color: '#c87', real: true, clips: [{ id: 'regm1', name: 'Drum Beat', kind: 'midi', start: 0, len: 8, notes: [{ pitch: 36, start: 0, len: 0.5 }] }], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    ],
+    returns: [],
+    master: { id: 'm', name: 'Master', isMaster: true, faderDb: 0, meter: {} },
+  };
+  HX.cues.tracks = {
+    '312': { playingSlot: -1, dataType: 'audio', slots: { 0: { slot: 0, empty: false, name: 'Gtr Loop', regionId: 'reg1', gainDb: -2.0, beats: 16, launchStyle: 'retrigger', quantize: 'bar', followAction: 'again', state: 'stopped' } } },
+    '130': { playingSlot: -1, dataType: 'midi', slots: { 0: { slot: 0, empty: false, name: 'Drums 1', regionId: 'regm1', gainDb: 0, state: 'stopped' } } },
+  };
+  const a = HX.findClip('cue:312:0');
+  const m = HX.findClip('cue:130:0');
+  const miss = HX.findClip('cue:312:5');
+  mcpCalls.length = 0;
+  await HX.edit({ trackId: '312', param: 'clipGain', key: 'cue:312:0' }, -4.5, 'Cue gain');
+  console.log(JSON.stringify({
+    audio: a && { tid: a.track.id, id: a.clip.id, isCue: a.clip.isCue, slotIdx: a.clip.slotIdx, kind: a.clip.kind, name: a.clip.name, len: a.clip.len, gainDb: a.clip.gainDb, hasPeaks: Array.isArray(a.clip.peaks), real: a.clip.real, mode: a.clip.launch.mode },
+    midi: m && { tid: m.track.id, kind: m.clip.kind, notesLen: m.clip.notes.length, len: m.clip.len },
+    miss,
+    gainCalls: mcpCalls.filter((c) => c.name === 'cue_set_props'),
+  }));
+})();
+""")
+        self.assertEqual(out["audio"]["tid"], "312")
+        self.assertEqual(out["audio"]["id"], "cue:312:0")
+        self.assertTrue(out["audio"]["isCue"])
+        self.assertEqual(out["audio"]["slotIdx"], 0)
+        self.assertEqual(out["audio"]["kind"], "audio")
+        self.assertEqual(out["audio"]["name"], "Gtr Loop")
+        self.assertEqual(out["audio"]["len"], 16)
+        self.assertEqual(out["audio"]["gainDb"], -2.0)
+        self.assertTrue(out["audio"]["hasPeaks"])
+        self.assertFalse(out["audio"]["real"])
+        self.assertEqual(out["audio"]["mode"], "trigger")
+        self.assertEqual(out["midi"]["kind"], "midi")
+        self.assertEqual(out["midi"]["notesLen"], 1)
+        self.assertEqual(out["midi"]["len"], 8)
+        self.assertIsNone(out["miss"])
+        self.assertEqual(out["gainCalls"], [{"name": "cue_set_props", "args": {"track_id": "312", "slot": 0, "gain_db": -4.5}}])
+
+    def test_click_name_selects_and_docks_props_in_clip_view_while_triangle_launches_and_keys_work_after_mouse(self):
+        out = run_node(self, BASE_DOM + r"""
+(async () => {
+  HX.S.ui.view = 'session';
+  HX.S.ui.bottom = 'devices';
+  HX.S.session = {
+    name: 'Test', tempo: 120, sampleRate: 48000,
+    tracks: [
+      { id: 't1', name: 'Drums', kind: 'audio', color: '#c8b37c', real: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+      { id: 't2', name: 'Bass', kind: 'audio', color: '#7cc8b3', real: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    ],
+    returns: [],
+    master: { id: 'm', name: 'Master', isMaster: true, faderDb: 0, meter: {} },
+  };
+  HX.cues.rows = 4;
+  HX.cues.tracks = {
+    t1: { playingSlot: -1, dataType: 'audio', slots: {
+      0: { slot: 0, empty: false, name: 'Kick A', regionId: 'r1', state: 'stopped', launchStyle: 'retrigger', quantize: 'bar', followAction: 'again' },
+      1: { slot: 1, empty: false, name: 'Kick B', regionId: 'r2', state: 'stopped', launchStyle: 'retrigger', quantize: 'bar', followAction: 'again' },
+    } },
+    t2: { playingSlot: -1, dataType: 'audio', slots: {
+      0: { slot: 0, empty: false, name: 'Bass A', regionId: 'r3', state: 'stopped', launchStyle: 'retrigger', quantize: 'bar', followAction: 'again' },
+    } },
+  };
+  HX.mountSession();
+  const s0 = viewSession.querySelector('[data-key="t1:0"]');
+  const nameEl = s0.querySelector('.slot-name');
+  const triBtn = s0.querySelector('.slot-launch');
+
+  /* 1. Click clip NAME: selects clip, switches bottom to Clip View, docks .cue-props in #devices .cue-props-host (sibling of .dev-chain), NEVER launches */
+  mcpCalls.length = 0;
+  nameEl.click();
+  await Promise.resolve();
+  const launchesAfterName = mcpCalls.filter((c) => c.name === 'cue_launch').length;
+  const propsInViewSession = !!viewSession.querySelector('.cue-props');
+  const propsInDevChain = !!devChain.querySelector('.cue-props');
+  const propsInDevicesHost = !!(devices.querySelector('.cue-props-host') && devices.querySelector('.cue-props-host').querySelector('.cue-props'));
+  const bottomAfterName = HX.S.ui.bottom;
+  const clipIdAfterName = HX.S.ui.clipId;
+
+  /* 2. After mouse click (keyboardMode === false), ArrowDown moves to t1:1 and Enter launches t1:1; Space does NOT launch */
+  keyboardMode = false;
+  mcpCalls.length = 0;
+  const arrowEv = document.activeElement.dispatch('keydown', { key: 'ArrowDown' });
+  const keyAfterArrow = document.activeElement.dataset.key;
+  const clipAfterArrow = HX.S.ui.clipId;
+  const spaceEv = document.activeElement.dispatch('keydown', { key: ' ' });
+  const launchesAfterMouseSpace = mcpCalls.filter((c) => c.name === 'cue_launch').length;
+  const enterEv = document.activeElement.dispatch('keydown', { key: 'Enter' });
+  await Promise.resolve();
+  const launchesAfterEnter = mcpCalls.filter((c) => c.name === 'cue_launch').map((c) => c.args);
+
+  /* 3. Clicking the launch triangle directly launches t1:0 */
+  mcpCalls.length = 0;
+  triBtn.click();
+  await Promise.resolve();
+  const launchesAfterTri = mcpCalls.filter((c) => c.name === 'cue_launch').map((c) => c.args);
+
+  console.log(JSON.stringify({
+    launchesAfterName,
+    propsInViewSession,
+    propsInDevChain,
+    propsInDevicesHost,
+    bottomAfterName,
+    clipIdAfterName,
+    arrowPrevented: arrowEv.defaultPrevented,
+    keyAfterArrow,
+    clipAfterArrow,
+    spacePrevented: spaceEv.defaultPrevented,
+    launchesAfterMouseSpace,
+    enterPrevented: enterEv.defaultPrevented,
+    launchesAfterEnter,
+    launchesAfterTri,
+  }));
+})();
+""")
+        self.assertEqual(out["launchesAfterName"], 0, "Clicking clip name must NOT launch")
+        self.assertFalse(out["propsInViewSession"], ".cue-props must NOT sit inline inside #viewSession when #devices exists")
+        self.assertFalse(out["propsInDevChain"], ".cue-props must NOT live inside .dev-chain (devices.js clears .dev-chain)")
+        self.assertTrue(out["propsInDevicesHost"], ".cue-props must dock inside sibling #devices > .cue-props-host")
+        self.assertEqual(out["bottomAfterName"], "clip")
+        self.assertEqual(out["clipIdAfterName"], "cue:t1:0")
+        self.assertTrue(out["arrowPrevented"])
+        self.assertEqual(out["keyAfterArrow"], "t1:1")
+        self.assertEqual(out["clipAfterArrow"], "cue:t1:1")
+        self.assertFalse(out["spacePrevented"], "Space after mouse click still passes through to transport")
+        self.assertEqual(out["launchesAfterMouseSpace"], 0)
+        self.assertTrue(out["enterPrevented"])
+        self.assertEqual(out["launchesAfterEnter"], [{"track_id": "t1", "slot": 1}])
+        self.assertEqual(out["launchesAfterTri"], [{"track_id": "t1", "slot": 0}])
+
+    def test_css_prevents_grid_crushing_and_supports_responsive_viewports(self):
+        css = CSS.read_text(encoding="utf-8")
+        self.assertRegex(css, r"\.sg-scroll\s*\{[^}]*min-height:\s*120px")
+        self.assertRegex(css, r"\.view-session\s*>\s*\.cue-props\s*\{[^}]*position:\s*absolute")
+        self.assertRegex(css, r"\.cue-props-host\s*>\s*\.cue-props\.cue-props-docked\s*\{")
+        self.assertIn("@media (max-height: 760px)", css)
+        self.assertIn("@media (max-width: 600px)", css)
+
+
+class TestSessionPlaybackVisualsAndTrackStatus(unittest.TestCase):
+    def test_audio_midi_group_headers_status_and_queued_states(self):
+        out = run_node(self, BASE_DOM + r"""
+(async () => {
+  HX.S.ui.view = 'session';
+  HX.S.session = {
+    name: 'Test', tempo: 120, sampleRate: 48000,
+    tracks: [
+      { id: 'g1', name: 'Guitars', kind: 'bus', isGroup: true, color: '#aa6', real: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+      { id: 'a1', name: 'Guitar 1', kind: 'audio', color: '#6b9', real: true, clips: [{ id: 'ra1', len: 16 }], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+      { id: 'm1', name: 'Drums', kind: 'midi', color: '#c87', real: true, arm: true, clips: [{ id: 'rm1', len: 8 }], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+      { id: 'o1', name: 'Vox Shot', kind: 'audio', color: '#a7c', real: true, clips: [{ id: 'ro1', len: 8 }], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    ],
+    returns: [],
+    master: { id: 'm', name: 'Master', isMaster: true, faderDb: 0, meter: {} },
+  };
+  const grp = { busId: 'g1', name: 'Guitars', folded: false, members: [{ trackId: 'a1' }] };
+  HX.groups = { ofBus: (t) => (t && t.id === 'g1' ? grp : null), ofMember: (t) => (t && t.id === 'a1' ? grp : null), hidden: () => false };
+  ctx.performance.now = () => 1000;
+  HX.cues.rows = 4;
+  HX.cues.rolling = true;
+  HX.cues.at = 1000;
+  HX.cues.tracks = {
+    g1: { playingSlot: -1, dataType: 'audio', slots: {} },
+    a1: { playingSlot: 0, dataType: 'audio', slots: {
+      0: { slot: 0, empty: false, name: 'Gtr Loop', regionId: 'ra1', state: 'running', positionFraction: 0.25, lengthSeconds: 8, beats: 16, launchStyle: 'oneshot', followAction: 'again' },
+      1: { slot: 1, empty: false, name: 'Gtr Next', regionId: 'ra2', state: 'waiting_to_start', queued: true, launchStyle: 'oneshot', followAction: 'again' },
+    } },
+    m1: { playingSlot: 0, dataType: 'midi', slots: {
+      /* MIDI slot intentionally omits lengthSeconds to verify fallback progress animation! */
+      0: { slot: 0, empty: false, name: 'Drum Beat', regionId: 'rm1', state: 'running', positionFraction: 0.4, launchStyle: 'oneshot', followAction: 'again' },
+    } },
+    o1: { playingSlot: 0, dataType: 'audio', slots: {
+      0: { slot: 0, empty: false, name: 'Vox Hit', regionId: 'ro1', state: 'waiting_to_stop', positionFraction: 0.5, lengthSeconds: 4, beats: 8, launchStyle: 'oneshot', followAction: 'stop' },
+    } },
+  };
+  HX.mountSession();
+  HX.renameScene(0, 'Chorus 128 BPM 4/4');
+  HX.tickFrame(1);
+
+  const colG = viewSession.querySelector('[data-tid="g1"]');
+  const colA = viewSession.querySelector('[data-tid="a1"]');
+  const colM = viewSession.querySelector('[data-tid="m1"]');
+  const colO = viewSession.querySelector('[data-tid="o1"]');
+  const grpSlot0 = viewSession.querySelector('[data-key="g1:0"]');
+  const audioSlot0 = viewSession.querySelector('[data-key="a1:0"]');
+  const audioSlot1 = viewSession.querySelector('[data-key="a1:1"]');
+  const midiSlot0 = viewSession.querySelector('[data-key="m1:0"]');
+  const midiEmpty1 = viewSession.querySelector('[data-key="m1:1"]');
+  const stG = viewSession.querySelector('[data-key="stop:g1"]');
+  const stA = viewSession.querySelector('[data-key="stop:a1"]');
+  const stM = viewSession.querySelector('[data-key="stop:m1"]');
+  const stO = viewSession.querySelector('[data-key="stop:o1"]');
+  const stAll = viewSession.querySelector('[data-key="stop:all"]');
+  const scn0 = viewSession.querySelector('[data-key="scene:0"]');
+  const scn1 = viewSession.querySelector('[data-key="scene:1"]');
+
+  console.log(JSON.stringify({
+    headersPlaying: [colG.classList.contains('playing'), colA.classList.contains('playing'), colM.classList.contains('playing'), colO.classList.contains('playing')],
+    grpSlotPlaying: grpSlot0.classList.contains('playing'),
+    grpSlotProg: grpSlot0.querySelector('.prog').style.width,
+    audioPlaying: audioSlot0.classList.contains('playing'),
+    audioHasFollow: audioSlot0.classList.contains('has-follow'),
+    audioProg: audioSlot0.querySelector('.prog').style.width,
+    audioQueued: audioSlot1.classList.contains('queued'),
+    midiPlaying: midiSlot0.classList.contains('playing'),
+    midiProg: midiSlot0.querySelector('.prog').style.width,
+    midiEmptyArmed: midiEmpty1.classList.contains('armed'),
+    statusAudio: { playing: stA.classList.contains('playing'), mode: stA.querySelector('.tstat-info').dataset.mode, cnt: stA.querySelector('.tstat-cnt').textContent, len: stA.querySelector('.tstat-len').textContent, pieDeg: stA.querySelector('.tstat-pie').style['--pie-deg'] },
+    statusMidi: { playing: stM.classList.contains('playing'), mode: stM.querySelector('.tstat-info').dataset.mode, len: stM.querySelector('.tstat-len').textContent, pieDeg: stM.querySelector('.tstat-pie').style['--pie-deg'] },
+    statusOneShot: { playing: stO.classList.contains('playing'), queuedStop: stO.classList.contains('queued-stop'), mode: stO.querySelector('.tstat-info').dataset.mode, barW: stO.querySelector('.tstat-bar-fill').style.width, rem: stO.querySelector('.tstat-rem').textContent },
+    statusGroup: { playing: stG.classList.contains('playing'), mode: stG.querySelector('.tstat-info').dataset.mode, pieDeg: stG.querySelector('.tstat-pie').style['--pie-deg'] },
+    stopAllBadge: stAll.querySelector('.tstat-all-cnt').textContent,
+    scn0Flags: { playing: scn0.classList.contains('playing'), hasTempo: scn0.classList.contains('has-tempo') },
+    scn1Queued: scn1.classList.contains('queued'),
+  }));
+})();
+""")
+        self.assertEqual(out["headersPlaying"], [True, True, True, True], "Every playing track header (audio, MIDI, one-shot, group) must light up")
+        self.assertTrue(out["grpSlotPlaying"], "Group slot must light up when child plays")
+        self.assertEqual(out["grpSlotProg"], "25.00%")
+        self.assertTrue(out["audioPlaying"])
+        self.assertTrue(out["audioHasFollow"])
+        self.assertEqual(out["audioProg"], "25.00%")
+        self.assertTrue(out["audioQueued"])
+        self.assertTrue(out["midiPlaying"])
+        self.assertEqual(out["midiProg"], "40.00%", "MIDI clip progress must animate even without lengthSeconds")
+        self.assertTrue(out["midiEmptyArmed"], "Armed track empty slot must show Clip Record state")
+        self.assertEqual(out["statusAudio"], {"playing": True, "mode": "loop", "cnt": "1", "len": "16", "pieDeg": "90.0deg"})
+        self.assertEqual(out["statusMidi"]["playing"], True)
+        self.assertEqual(out["statusMidi"]["mode"], "loop")
+        self.assertEqual(out["statusMidi"]["len"], "8")
+        self.assertEqual(out["statusMidi"]["pieDeg"], "144.0deg")
+        self.assertEqual(out["statusOneShot"], {"playing": True, "queuedStop": True, "mode": "oneshot", "barW": "50.0%", "rem": "0:02"})
+        self.assertEqual(out["statusGroup"], {"playing": True, "mode": "group", "pieDeg": "90.0deg"})
+        self.assertEqual(out["stopAllBadge"], "3 playing")
+        self.assertEqual(out["scn0Flags"], {"playing": True, "hasTempo": True})
+        self.assertTrue(out["scn1Queued"])
+
+    def test_css_playing_green_not_dark_and_queued_blinks(self):
+        css = CSS.read_text(encoding="utf-8")
+        self.assertNotIn("#0b2d16", css, "Old dark #0b2d16 playing triangle colour must be removed")
+        self.assertRegex(css, r"\.slot\.clip\.playing \.tri\s*\{[^}]*border-left-color:\s*#38e56e[^}]*animation:\s*none")
+        self.assertRegex(css, r"\.slot\.clip\.queued \.tri\s*\{[^}]*animation:\s*blink")
+        self.assertRegex(css, r"\.stoprow\.queued-stop b\s*\{[^}]*animation:\s*blink")
+        self.assertRegex(css, r"\.sg \.col-h\.playing\s*\{")
+        self.assertRegex(css, r"\.stoprow\s*\{[^}]*position:\s*sticky[^}]*bottom:\s*0")
+        self.assertRegex(css, r"\.stoprow \.tstat-pie\s*\{[^}]*conic-gradient")
+
+
+class TestSessionGridEditingAndPerformance(unittest.TestCase):
+    def test_drag_clips_reorder_scenes_insert_capture_context_menu_and_key0_in_engine_mode(self):
+        out = run_node(self, BASE_DOM + r"""
+(async () => {
+  HX.S.ui.view = 'session';
+  HX.S.session = {
+    name: 'Test', tempo: 120, sampleRate: 48000,
+    tracks: [
+      { id: 't1', name: 'Drums', kind: 'audio', color: '#c8b37c', real: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+      { id: 't2', name: 'Bass', kind: 'audio', color: '#7cc8b3', real: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    ],
+    returns: [],
+    master: { id: 'm', name: 'Master', isMaster: true, faderDb: 0, meter: {} },
+  };
+  let openedMenu = null;
+  HX.openContextMenu = (x, y, items, label) => { openedMenu = { items: items.filter((i) => i && i.label).map((i) => i.label), label }; };
+  HX.cues.rows = 8;
+  HX.cues.rolling = true;
+  HX.cues.tracks = {
+    t1: { playingSlot: 0, dataType: 'audio', slots: {
+      0: { slot: 0, empty: false, name: 'Drum A', regionId: 'r1', state: 'running', launchStyle: 'retrigger', quantize: 'bar', followAction: 'again', gainDb: -1 },
+      1: { slot: 1, empty: false, name: 'Drum B', regionId: 'r2', state: 'waiting_to_start', queued: true, launchStyle: 'retrigger', quantize: 'bar', followAction: 'again' },
+    } },
+    t2: { playingSlot: 0, dataType: 'audio', slots: {
+      0: { slot: 0, empty: false, name: 'Bass A', regionId: 'r3', state: 'running', launchStyle: 'retrigger', quantize: 'bar', followAction: 'again' },
+    } },
+  };
+  HX.mountSession();
+
+  /* 1. Scene header bounds (1..99 / 1,2,4,8,16) + rename persistence */
+  const hOk = HX.parseSceneHeader('Fast 999 BPM 99/16');
+  const hBad = HX.parseSceneHeader('Bad 120 BPM 4/32');
+  mcpCalls.length = 0;
+  HX.renameScene(0, 'Chorus 128 BPM 4/4');
+  const renameCalls = mcpCalls.filter((c) => c.name === 'scene/rename');
+
+  /* 2. Drag clip t1:0 -> t2:2 during playback (never stops transport) */
+  const s0 = viewSession.querySelector('[data-key="t1:0"]');
+  const dst = viewSession.querySelector('[data-key="t2:2"]');
+  const dragStore = {};
+  const dt = {
+    types: ['application/x-hx-cue-slot'],
+    setData: (k, v) => { dragStore[k] = v; },
+    getData: (k) => dragStore[k] || '',
+  };
+  mcpCalls.length = 0;
+  s0.dispatch('dragstart', { dataTransfer: dt });
+  dst.dispatch('drop', { dataTransfer: dt, altKey: false });
+  await new Promise((r) => setImmediate(r));
+  const dragCalls = mcpCalls.map((c) => ({ name: c.name, args: c.args }));
+  const stoppedTransport = mcpCalls.some((c) => c.name === 'transport_stop');
+
+  /* 3. Scene right-click menu in engine mode has all required actions */
+  const scn1 = viewSession.querySelector('[data-key="scene:1"]');
+  scn1.dispatch('contextmenu', { clientX: 100, clientY: 100 });
+  const sceneMenuLabels = openedMenu ? openedMenu.items : [];
+
+  /* 4. Cancel queued scene launch on row 1 */
+  mcpCalls.length = 0;
+  await HX.cancelSceneLaunch(1);
+  const cancelCalls = mcpCalls.filter((c) => c.name === 'cue_stop');
+
+  /* 5. Insert Scene below row 0 in engine mode */
+  mcpCalls.length = 0;
+  const rowsBeforeInsert = viewSession.querySelectorAll('.scene').length;
+  await HX.insertScene(0);
+  const rowsAfterInsert = viewSession.querySelectorAll('.scene').length;
+
+  /* 6. Capture and Insert Scene from running clips in engine mode */
+  HX.cues.tracks.t2.playingSlot = 0;
+  HX.cues.tracks.t2.slots[0] = { slot: 0, empty: false, name: 'Bass A', regionId: 'r3', state: 'running', launchStyle: 'retrigger', quantize: 'bar', followAction: 'again' };
+  mcpCalls.length = 0;
+  const capOk = await HX.captureAndInsertScene();
+  const capSetClips = mcpCalls.filter((c) => c.name === 'cue_set_clip');
+  const capLaunch = mcpCalls.filter((c) => c.name === 'scene_launch');
+
+  /* 7. Drag scene 0 -> 1 to reorder */
+  const scn0 = viewSession.querySelector('[data-key="scene:0"]');
+  const scnTarget = viewSession.querySelector('[data-key="scene:1"]');
+  const sdt = {
+    types: ['application/x-hx-scene'],
+    _d: {},
+    setData(k, v) { this._d[k] = v; },
+    getData(k) { return this._d[k] || ''; },
+  };
+  mcpCalls.length = 0;
+  scn0.dispatch('dragstart', { dataTransfer: sdt });
+  scnTarget.dispatch('drop', { dataTransfer: sdt });
+  await new Promise((r) => setImmediate(r));
+  const reorderRenames = mcpCalls.filter((c) => c.name === 'scene/rename').length;
+
+  /* 8. Key 0 deactivates selected clip slot */
+  HX.cues.tracks.t2.slots[0] = { slot: 0, empty: false, name: 'Bass A', regionId: 'r3', state: 'running' };
+  HX.emit('cues-structure');
+  const clipEl = viewSession.querySelector('[data-key="t2:0"]');
+  clipEl.querySelector('.slot-name').click();
+  mcpCalls.length = 0;
+  clipEl.dispatch('keydown', { key: '0' });
+  await new Promise((r) => setImmediate(r));
+  const deactClass = viewSession.querySelector('[data-key="t2:0"]').classList.contains('deactivated');
+  const deactProps = mcpCalls.filter((c) => c.name === 'cue_set_props' && c.args.cue_isolated === true);
+  const deactStop = mcpCalls.filter((c) => c.name === 'cue_stop' && c.args.track_id === 't2');
+
+  console.log(JSON.stringify({
+    hOk, hBad, renameCalls,
+    s0Draggable: s0.draggable,
+    scnDraggable: scn0.draggable,
+    dragCalls, stoppedTransport,
+    sceneMenuLabels,
+    cancelCount: cancelCalls.length,
+    rowsBeforeInsert, rowsAfterInsert,
+    capOk, capSetClipsCount: capSetClips.length, capLaunchCount: capLaunch.length,
+    reorderRenames,
+    deactClass, deactPropsCount: deactProps.length, deactStopCount: deactStop.length,
+  }));
+})();
+""")
+        self.assertEqual(out["hOk"], {"bpm": 999, "meter": "99/16", "num": 99, "den": 16})
+        self.assertIsNone(out["hBad"]["meter"], "Denominator 32 must be rejected")
+        self.assertEqual(out["renameCalls"], [{"name": "scene/rename", "args": {"index": 0, "name": "Chorus 128 BPM 4/4"}}])
+        self.assertTrue(out["s0Draggable"], "Filled clip slot must be draggable")
+        self.assertTrue(out["scnDraggable"], "Scene row must be draggable")
+        self.assertFalse(out["stoppedTransport"], "Dragging clips during playback must NOT stop transport")
+        self.assertTrue(any(c["name"] == "cue_set_clip" and c["args"].get("track_id") == "t2" and c["args"].get("slot") == 2 for c in out["dragCalls"]))
+        self.assertTrue(any(c["name"] == "cue_set_clip" and c["args"].get("track_id") == "t1" and c["args"].get("slot") == 0 and c["args"].get("clear") is True for c in out["dragCalls"]))
+        for req in ("Launch Scene", "Cancel Scene Launch", "Rename Scene…", "Insert Scene", "Capture and Insert Scene", "Duplicate Scene", "Delete Scene"):
+            self.assertIn(req, out["sceneMenuLabels"])
+        self.assertGreaterEqual(out["cancelCount"], 1)
+        self.assertEqual(out["rowsAfterInsert"], out["rowsBeforeInsert"] + 1)
+        self.assertTrue(out["capOk"])
+        self.assertGreaterEqual(out["capSetClipsCount"], 1)
+        self.assertGreaterEqual(out["capLaunchCount"], 1)
+        self.assertGreaterEqual(out["reorderRenames"], 1)
+        self.assertTrue(out["deactClass"])
+        self.assertGreaterEqual(out["deactPropsCount"], 1)
+        self.assertGreaterEqual(out["deactStopCount"], 1)
+
+    def test_50_tracks_x_16_scenes_render_and_zero_per_frame_dom_rebuilds(self):
+        best_render = float("inf")
+        best_frames = float("inf")
+        out = None
+        for _ in range(3):
+            out = run_node(self, BASE_DOM + r"""
+(async () => {
+  const N_TRACKS = 50, N_SCENES = 16;
+  const tracks = [];
+  const cueTracks = {};
+  for (let ti = 0; ti < N_TRACKS; ti++) {
+    const id = 't' + ti;
+    tracks.push({ id, name: 'Track ' + (ti + 1), kind: ti % 5 === 0 ? 'midi' : 'audio', color: '#6b9', real: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} });
+    const slots = {};
+    for (let si = 0; si < N_SCENES; si++) {
+      slots[si] = {
+        slot: si, empty: false, name: 'Clip ' + (ti + 1) + '-' + (si + 1), regionId: 'r_' + ti + '_' + si,
+        state: si === 0 ? 'running' : 'stopped',
+        positionFraction: si === 0 ? 0.2 : 0,
+        lengthSeconds: 8, beats: 16, launchStyle: 'retrigger', quantize: 'bar', followAction: 'again',
+      };
+    }
+    cueTracks[id] = { playingSlot: 0, dataType: ti % 5 === 0 ? 'midi' : 'audio', slots };
+  }
+  HX.S.ui.view = 'session';
+  HX.S.session = { name: 'Bench50x16', tempo: 120, sampleRate: 48000, tracks, returns: [], master: { id: 'm', name: 'Master', isMaster: true, faderDb: 0, meter: {} } };
+  HX.cues.rows = N_SCENES;
+  HX.cues.rolling = true;
+  HX.cues.at = Date.now();
+  HX.cues.tracks = cueTracks;
+
+  let created = 0;
+  const origCreate = document.createElement;
+  document.createElement = (tag) => { created += 1; return origCreate(tag); };
+
+  const t0 = performance.now();
+  HX.mountSession();
+  const renderMs = performance.now() - t0;
+  const nodesOnMount = created;
+  const slotCount = viewSession.querySelectorAll('.slot').length;
+
+  /* 60 animation frames: must create ZERO DOM elements and stay fast */
+  created = 0;
+  const tf0 = performance.now();
+  for (let f = 0; f < 60; f++) HX.tickFrame(f * 0.25);
+  const sixtyFramesMs = performance.now() - tf0;
+  const nodesDuring60Frames = created;
+
+  console.log(JSON.stringify({
+    slotCount,
+    nodesOnMount,
+    renderMs: +renderMs.toFixed(2),
+    sixtyFramesMs: +sixtyFramesMs.toFixed(2),
+    perFrameMs: +(sixtyFramesMs / 60).toFixed(3),
+    nodesDuring60Frames,
+  }));
+})();
+""")
+            self.assertEqual(out["slotCount"], 800, "50 tracks x 16 scenes = 800 slots")
+            self.assertEqual(out["nodesDuring60Frames"], 0, "onFrame must NEVER create DOM nodes")
+            best_render = min(best_render, out["renderMs"])
+            best_frames = min(best_frames, out["sixtyFramesMs"])
+            if best_render < 500.0 and best_frames < 200.0:
+                break
+        self.assertLess(best_render, 500.0, f"50x16 best render took {best_render} ms")
+        self.assertLess(best_frames, 200.0, f"60 frames best took {best_frames} ms")
+
+
+class TestRound2PersistenceResolverAndGuards(unittest.TestCase):
+    def test_cloned_region_resolver_unknown_length_dash_and_jitter_guard(self):
+        out = run_node(self, BASE_DOM + r"""
+(async () => {
+  HX.S.ui.view = 'session';
+  HX.S.session = {
+    name: 'CloneTest', tempo: 120, sampleRate: 48000,
+    tracks: [
+      { id: '130', name: 'Audio 1', kind: 'audio', color: '#6b9', real: true, clips: [{ id: '154', name: 'Audio Track 1', kind: 'audio', start: 0, len: 32, peaks: [0.1, 0.9, 0.4] }], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+      { id: '140', name: 'Synth', kind: 'midi', color: '#c87', real: true, clips: [{ id: '254', name: 'Pad Chord', kind: 'midi', start: 0, len: 16, notes: [{ pitch: 60, t: 0, len: 4, vel: 100 }] }], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+      { id: '150', name: 'Mystery', kind: 'midi', color: '#87c', real: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    ],
+    returns: [],
+    master: { id: 'm', name: 'Master', isMaster: true, faderDb: 0, meter: {} },
+  };
+  HX.cues.rows = 4;
+  HX.cues.rolling = true;
+  HX.cues.at = Date.now();
+  /* Engine 0.5.0 clones trigger regionIds (87103 != 154, 87104 != 254) and omits lengthSeconds/beats on MIDI */
+  HX.cues.tracks = {
+    '130': { playingSlot: 0, dataType: 'audio', slots: { 0: { slot: 0, empty: false, name: 'Audio Track 1.1', regionId: '87103', state: 'running', followAction: 'again', launchStyle: 'oneshot' } } },
+    '140': { playingSlot: 0, dataType: 'midi', slots: { 0: { slot: 0, empty: false, name: 'Pad Chord.2', regionId: '87104', state: 'running', followAction: 'again', launchStyle: 'oneshot' } } },
+    '150': { playingSlot: 0, dataType: 'midi', slots: { 0: { slot: 0, empty: false, name: 'Unmapped MIDI', regionId: '99999', state: 'running', followAction: 'again', launchStyle: 'oneshot' } } },
+  };
+  HX.mountSession();
+  const aClip = HX.findClip('cue:130:0');
+  const mClip = HX.findClip('cue:140:0');
+  const uClip = HX.findClip('cue:150:0');
+  const aLen = viewSession.querySelector('[data-key="stop:130"]').querySelector('.tstat-len').textContent;
+  const mLen = viewSession.querySelector('[data-key="stop:140"]').querySelector('.tstat-len').textContent;
+  const uLen = viewSession.querySelector('[data-key="stop:150"]').querySelector('.tstat-len').textContent;
+  const uProg = viewSession.querySelector('[data-key="150:0"]').querySelector('.prog').style.width || '0';
+
+  /* Rapid poll jitter on positionFraction must NOT inflate playCount from 1 to 9 within <60% of loop duration */
+  HX.cues.tracks['140'].slots[0].positionFraction = 0.8;
+  HX.emit('cues');
+  HX.cues.tracks['140'].slots[0].positionFraction = 0.1;
+  HX.emit('cues');
+  HX.cues.tracks['140'].slots[0].positionFraction = 0.9;
+  HX.emit('cues');
+  HX.cues.tracks['140'].slots[0].positionFraction = 0.05;
+  HX.emit('cues');
+  const mCntAfterJitter = viewSession.querySelector('[data-key="stop:140"]').querySelector('.tstat-cnt').textContent;
+
+  console.log(JSON.stringify({
+    audio: aClip && { len: aClip.clip.len, lenKnown: aClip.clip.lenKnown, peaksLen: aClip.clip.peaks ? aClip.clip.peaks.length : 0, sourceRegionId: aClip.clip.sourceRegionId },
+    midi: mClip && { len: mClip.clip.len, lenKnown: mClip.clip.lenKnown, notesLen: mClip.clip.notes.length, sourceRegionId: mClip.clip.sourceRegionId },
+    unknown: uClip && { len: uClip.clip.len, lenKnown: uClip.clip.lenKnown },
+    aLen, mLen, uLen, uProg, mCntAfterJitter,
+  }));
+})();
+""")
+        self.assertEqual(out["audio"], {"len": 32, "lenKnown": True, "peaksLen": 3, "sourceRegionId": "154"})
+        self.assertEqual(out["midi"], {"len": 16, "lenKnown": True, "notesLen": 1, "sourceRegionId": "254"})
+        self.assertFalse(out["unknown"]["lenKnown"])
+        self.assertEqual(out["aLen"], "32")
+        self.assertEqual(out["mLen"], "16")
+        self.assertEqual(out["uLen"], "—", "Unknown length must display em-dash, never fabricated 4")
+        self.assertEqual(out["uProg"], "0", "Unknown length must not synthesize a fake progress bar")
+        self.assertEqual(out["mCntAfterJitter"], "1", "Rapid jitter within <60% loop duration must not increment count")
+
+    def test_persistence_empty_no_stop_folded_group_count_and_engine_error_clear(self):
+        out = run_node(self, BASE_DOM + r"""
+(async () => {
+  /* Engine rejects cue_set_props on empty slots (simulates engine 0.5.0) */
+  const origCall = HX.mcp.call.bind(HX.mcp);
+  HX.mcp.call = async (name, args) => {
+    if (name === 'cue_set_props' && args && args.track_id === 't1' && args.slot === 2) {
+      throw new Error('empty slot has no cue props on 0.5.0');
+    }
+    return origCall(name, args);
+  };
+  let folded = false;
+  const grpObj = { id: 'g1', name: 'Drums Bus', busId: 'g1', folded: false, members: [{ trackId: 't2' }, { trackId: 't3' }] };
+  HX.groups = {
+    ofBus: (t) => (t && t.id === 'g1' ? grpObj : null),
+    ofMember: (t) => (t && (t.id === 't2' || t.id === 't3') ? grpObj : null),
+    hidden: (t) => !!(folded && t && (t.id === 't2' || t.id === 't3')),
+    toggleFold: (g) => { folded = !folded; g.folded = folded; HX.emit('session-light'); },
+  };
+  HX.S.ui.view = 'session';
+  HX.S.session = {
+    name: 'PersistSong', path: '/tmp/PersistSong', tempo: 120, sampleRate: 48000,
+    tracks: [
+      { id: 't1', name: 'Lead', kind: 'audio', color: '#e05a54', real: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+      { id: 'g1', name: 'Drums Bus', kind: 'bus', isGroup: true, color: '#de9b52', real: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+      { id: 't2', name: 'Kick', kind: 'audio', color: '#de9b52', real: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+      { id: 't3', name: 'Snare', kind: 'audio', color: '#8cbe68', real: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    ],
+    returns: [],
+    master: { id: 'm', name: 'Master', isMaster: true, faderDb: 0, meter: {} },
+  };
+  HX.cues.rows = 4;
+  HX.cues.rolling = true;
+  HX.cues.at = Date.now();
+  HX.cues.tracks = {
+    t1: { playingSlot: 0, dataType: 'audio', slots: { 0: { slot: 0, empty: false, name: 'Vox 1', regionId: 'r1', state: 'running', beats: 16, followAction: 'again', positionFraction: 0.4, lengthSeconds: 8 } } },
+    t2: { playingSlot: 0, dataType: 'audio', slots: { 0: { slot: 0, empty: false, name: 'Kick 1', regionId: 'r2', state: 'running', beats: 8, followAction: 'again', positionFraction: 0.5, lengthSeconds: 4 } } },
+    t3: { playingSlot: 0, dataType: 'audio', slots: { 0: { slot: 0, empty: false, name: 'Snare 1', regionId: 'r3', state: 'running', beats: 8, followAction: 'again', positionFraction: 0.5, lengthSeconds: 4 } } },
+  };
+  HX.mountSession();
+
+  /* F11: Unfolded vs Folded group count must BOTH show "3 playing" */
+  const allUnfolded = viewSession.querySelector('[data-key="stop:all"]').querySelector('.tstat-all-cnt').textContent;
+  HX.groups.toggleFold(grpObj);
+  const allFolded = viewSession.querySelector('[data-key="stop:all"]').querySelector('.tstat-all-cnt').textContent;
+  HX.groups.toggleFold(grpObj);
+
+  /* F8: Remove Stop Button on empty slot t1:2 must apply .no-stop even on 0.5.0 error and suppress cue_stop on click */
+  await HX.setEmptyStopButton('t1', 2, true);
+  const noStopClass = viewSession.querySelector('[data-key="t1:2"]').classList.contains('no-stop');
+  mcpCalls.length = 0;
+  viewSession.querySelector('[data-key="t1:2"]').click();
+  const stopCallsOnNoStop = mcpCalls.filter((c) => c.name === 'cue_stop').length;
+
+  /* F7 + F10: Rename scene with tempo/meter and deactivate t1:0, then simulate fresh reload */
+  HX.renameScene(0, 'Drop 132 BPM 4/4');
+  viewSession.querySelector('[data-key="t1:0"]').querySelector('.slot-name').click();
+  await HX.toggleDeactivateSelectedSlots();
+  const savedRaw = localStorage.getItem('hx.sessionGrid./tmp/PersistSong');
+
+  /* F12: Engine disconnect/error must immediately clear playing lights & progress */
+  HX.cues.error = 'connection refused';
+  HX.emit('cues-error', 'connection refused');
+  const playingAfterErr = viewSession.querySelectorAll('.slot.playing').length;
+  const headerPlayAfterErr = viewSession.querySelectorAll('.col-h.playing').length;
+  const stopAllAfterErr = viewSession.querySelector('[data-key="stop:all"]').querySelector('.tstat-all-cnt').textContent;
+  const progAfterErr = viewSession.querySelector('[data-key="t1:0"]').querySelector('.prog').style.width || '0';
+
+  /* Simulate reload into a fresh session mount using same localStorage */
+  HX.cues.error = '';
+  const origSession = HX.S.session;
+  HX.S.session = Object.assign({}, origSession, { path: '/tmp/OtherSession' });
+  HX.emit('session');
+  HX.S.session = origSession;
+  HX.emit('session');
+  const reloadedSceneName = viewSession.querySelector('[data-key="scene:0"]').querySelector('.scene-name').textContent;
+  const reloadedHasTempo = viewSession.querySelector('[data-key="scene:0"]').classList.contains('has-tempo');
+  const reloadedDeact = viewSession.querySelector('[data-key="t1:0"]').classList.contains('deactivated');
+  const reloadedNoStop = viewSession.querySelector('[data-key="t1:2"]').classList.contains('no-stop');
+
+  console.log(JSON.stringify({
+    allUnfolded, allFolded, noStopClass, stopCallsOnNoStop,
+    hasSaved: !!savedRaw,
+    playingAfterErr, headerPlayAfterErr, stopAllAfterErr, progAfterErr,
+    reloadedSceneName, reloadedHasTempo, reloadedDeact, reloadedNoStop,
+  }));
+})();
+""")
+        self.assertEqual(out["allUnfolded"], "3 playing")
+        self.assertEqual(out["allFolded"], "3 playing", "Folding a group must not drop playing track count")
+        self.assertTrue(out["noStopClass"], "Remove Stop Button must set .no-stop even on engine 0.5.0")
+        self.assertEqual(out["stopCallsOnNoStop"], 0, "Clicking an empty .no-stop slot must not stop the track")
+        self.assertTrue(out["hasSaved"])
+        self.assertEqual(out["playingAfterErr"], 0, "Engine error must clear playing slot lights immediately")
+        self.assertEqual(out["headerPlayAfterErr"], 0, "Engine error must clear playing header lights immediately")
+        self.assertEqual(out["stopAllAfterErr"], "", "Engine error must clear stop:all playing count")
+        self.assertEqual(out["progAfterErr"], "0", "Engine error must clear slot progress bar")
+        self.assertEqual(out["reloadedSceneName"], "Drop 132 BPM 4/4")
+        self.assertTrue(out["reloadedHasTempo"])
+        self.assertTrue(out["reloadedDeact"])
+        self.assertTrue(out["reloadedNoStop"])
+
+
+class TestRound2SerializedEditsUndoJumpAndCancel(unittest.TestCase):
+    def test_drag_onto_playing_slot_serializes_stops_first_rejects_cross_type_and_undo_redo(self):
+        out = run_node(self, BASE_DOM + r"""
+(async () => {
+  let inflight = 0, maxInflight = 0;
+  const seqLog = [];
+  HX.mcp.call = async (name, args) => {
+    inflight += 1;
+    if (inflight > maxInflight) maxInflight = inflight;
+    seqLog.push({ name, args: JSON.parse(JSON.stringify(args || {})) });
+    await new Promise((r) => Promise.resolve().then(r));
+    inflight -= 1;
+    return { ok: true };
+  };
+  HX.S.ui.view = 'session';
+  HX.S.session = {
+    name: 'DragUndo', tempo: 120, sampleRate: 48000,
+    tracks: [
+      { id: 'a1', name: 'Drums', kind: 'audio', color: '#e05a54', real: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+      { id: 'a2', name: 'Bass', kind: 'audio', color: '#56b986', real: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+      { id: 'm1', name: 'Synth', kind: 'midi', color: '#6488dc', real: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    ],
+    returns: [],
+    master: { id: 'm', name: 'Master', isMaster: true, faderDb: 0, meter: {} },
+  };
+  HX.cues.rows = 4;
+  HX.cues.rolling = true;
+  HX.cues.tracks = {
+    a1: { playingSlot: 0, dataType: 'audio', slots: {
+      0: { slot: 0, empty: false, name: 'Beat 1', regionId: 'r_beat1', state: 'running', followAction: 'jump', jumpTargets: [2], launchStyle: 'oneshot', quantize: 'bar' },
+    } },
+    a2: { playingSlot: 0, dataType: 'audio', slots: {
+      0: { slot: 0, empty: false, name: 'Bass 1', regionId: 'r_bass1', state: 'running', followAction: 'again', launchStyle: 'oneshot', quantize: 'bar' },
+    } },
+    m1: { playingSlot: -1, dataType: 'midi', slots: {} },
+  };
+  HX.mountSession();
+
+  /* F14: Cross-track-type drag (audio -> midi) must be rejected in dragover AND moveOrCopySlot */
+  const a1Slot = viewSession.querySelector('[data-key="a1:0"]');
+  const m1Slot = viewSession.querySelector('[data-key="m1:0"]');
+  const dt = { types: ['application/x-hx-cue-slot'], _d: {}, setData(k, v) { this._d[k] = v; }, getData(k) { return this._d[k] || ''; } };
+  a1Slot.dispatch('dragstart', { dataTransfer: dt });
+  const overMidi = m1Slot.dispatch('dragover', { dataTransfer: dt });
+  a1Slot.dispatch('dragend', {});
+  seqLog.length = 0;
+  const crossOk = await HX.moveOrCopySlot('a1', 0, 'm1', 0, false);
+  const crossCalls = seqLog.length;
+
+  /* F1 + F9: Drag a1:0 onto occupied playing a2:0 -> stops a2 NOW before cue_set_clip, preserves jumpTargets, clears a1:0 */
+  seqLog.length = 0;
+  HX.S.history.length = 0;
+  HX.S.future.length = 0;
+  const moveOk = await HX.moveOrCopySlot('a1', 0, 'a2', 0, false);
+  const stopIdx = seqLog.findIndex((c) => c.name === 'cue_stop' && c.args.track_id === 'a2' && c.args.now === true);
+  const setDstIdx = seqLog.findIndex((c) => c.name === 'cue_set_clip' && c.args.track_id === 'a2' && c.args.slot === 0 && c.args.region_id === 'r_beat1');
+  const jumpPropsCall = seqLog.find((c) => c.name === 'cue_set_props' && c.args.track_id === 'a2' && c.args.slot === 0 && c.args.follow_action === 'jump');
+  const clearSrcIdx = seqLog.findIndex((c) => c.name === 'cue_set_clip' && c.args.track_id === 'a1' && c.args.slot === 0 && c.args.clear === true);
+  const historyAfterMove = HX.S.history.length;
+  const srcAfterMove = !!HX.cues.slot('a1', 0);
+  const dstAfterMove = HX.cues.slot('a2', 0) && HX.cues.slot('a2', 0).name;
+
+  /* Undo restores BOTH a1:0 ('Beat 1') and a2:0 ('Bass 1'); Redo moves 'Beat 1' back to a2:0 and clears a1:0 */
+  await HX.undo();
+  const afterUndo = {
+    a1: HX.cues.slot('a1', 0) && HX.cues.slot('a1', 0).name,
+    a2: HX.cues.slot('a2', 0) && HX.cues.slot('a2', 0).name,
+  };
+  await HX.redo();
+  const afterRedo = {
+    a1: HX.cues.slot('a1', 0) ? HX.cues.slot('a1', 0).name : null,
+    a2: HX.cues.slot('a2', 0) && HX.cues.slot('a2', 0).name,
+  };
+
+  console.log(JSON.stringify({
+    maxInflight,
+    overMidiPrevented: overMidi.defaultPrevented,
+    crossOk, crossCalls, moveOk,
+    stopIdx, setDstIdx, clearSrcIdx,
+    jumpTargets: jumpPropsCall && jumpPropsCall.args.jump_targets,
+    historyAfterMove, srcAfterMove, dstAfterMove, afterUndo, afterRedo,
+  }));
+})();
+""")
+        self.assertEqual(out["maxInflight"], 1, "All cue MCP calls must execute strictly sequentially (no parallel burst)")
+        self.assertFalse(out["overMidiPrevented"], "Audio clip dragover onto MIDI track must NOT allow drop")
+        self.assertFalse(out["crossOk"], "moveOrCopySlot must reject audio->MIDI cross-type move")
+        self.assertEqual(out["crossCalls"], 0)
+        self.assertTrue(out["moveOk"])
+        self.assertGreaterEqual(out["stopIdx"], 0, "Playing destination slot must be stopped with now:true first")
+        self.assertGreater(out["setDstIdx"], out["stopIdx"], "cue_stop(now:true) must run BEFORE cue_set_clip on destination")
+        self.assertGreater(out["clearSrcIdx"], out["setDstIdx"], "Source clear must run after destination write")
+        self.assertEqual(out["jumpTargets"], [2], "Jump follow_action & targets must be preserved on move")
+        self.assertEqual(out["historyAfterMove"], 1)
+        self.assertFalse(out["srcAfterMove"], "Source must be cleared after move (zero duplicates)")
+        self.assertEqual(out["dstAfterMove"], "Beat 1")
+        self.assertEqual(out["afterUndo"], {"a1": "Beat 1", "a2": "Bass 1"})
+        self.assertEqual(out["afterRedo"], {"a1": None, "a2": "Beat 1"})
+
+    def test_jump_target_remapping_scene_undo_redo_and_honest_cancel_scene_launch(self):
+        out = run_node(self, BASE_DOM + r"""
+(async () => {
+  let engineRefusesCancel = true;
+  const propsCalls = [];
+  HX.mcp.call = async (name, args) => {
+    if (name === 'cue_set_props') propsCalls.push(JSON.parse(JSON.stringify(args)));
+    if (name === 'cue_list') {
+      return {
+        tracks: [{
+          trackId: 't1', playingSlot: 0,
+          slots: [
+            { slot: 0, empty: false, name: 'A', state: 'running' },
+            { slot: 1, empty: false, name: 'B', state: engineRefusesCancel ? 'waiting_to_start' : 'stopped', queued: engineRefusesCancel },
+          ],
+        }],
+      };
+    }
+    return { ok: true };
+  };
+  HX.S.ui.view = 'session';
+  HX.S.session = {
+    name: 'SceneJumpCancel', tempo: 120, sampleRate: 48000,
+    tracks: [
+      { id: 't1', name: 'Drums', kind: 'audio', color: '#e05a54', real: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    ],
+    returns: [],
+    master: { id: 'm', name: 'Master', isMaster: true, faderDb: 0, meter: {} },
+  };
+  HX.cues.rows = 4;
+  HX.cues.tracks = {
+    t1: { playingSlot: 0, dataType: 'audio', slots: {
+      0: { slot: 0, empty: false, name: 'Intro', regionId: 'r0', state: 'running', followAction: 'jump', jumpTargets: [2] },
+      1: { slot: 1, empty: false, name: 'Verse', regionId: 'r1', state: 'waiting_to_start', queued: true },
+      2: { slot: 2, empty: false, name: 'Chorus', regionId: 'r2', state: 'stopped' },
+    } },
+  };
+  HX.mountSession();
+
+  /* F4: Engine 0.5.0 leaves slot 1 still queued after cancel attempt -> must return false & NEVER toast "Cancelled" */
+  toasts.length = 0;
+  const cancelFail = await HX.cancelSceneLaunch(1);
+  const failToasts = toasts.slice();
+
+  /* Now simulate an engine that actually unqueues slot 1 -> returns true & toasts "Cancelled" */
+  engineRefusesCancel = false;
+  toasts.length = 0;
+  const cancelOk = await HX.cancelSceneLaunch(1);
+  const okToasts = toasts.slice();
+
+  /* F9: Insert Scene below row 0 -> row 2 shifts to row 3 AND unshifted row 0's jumpTargets remaps [2] -> [3] */
+  propsCalls.length = 0;
+  HX.S.history.length = 0;
+  await HX.insertScene(0);
+  const jtAfterInsert = HX.cues.slot('t1', 0).jumpTargets.slice();
+  const propsAfterInsert = propsCalls.filter((c) => c.slot === 0 && c.follow_action === 'jump').map((c) => c.jump_targets);
+
+  /* Undo Insert Scene restores row 0's jumpTargets back to [2] and moves 'Chorus' back to row 2; Redo puts it back to [3] */
+  await HX.undo();
+  const afterInsertUndo = { r2: HX.cues.slot('t1', 2) && HX.cues.slot('t1', 2).name, jt0: HX.cues.slot('t1', 0).jumpTargets.slice() };
+  await HX.redo();
+  const afterInsertRedo = { r3: HX.cues.slot('t1', 3) && HX.cues.slot('t1', 3).name, jt0: HX.cues.slot('t1', 0).jumpTargets.slice() };
+
+  /* Reorder Scene 3 -> 1: row 0's jumpTargets remaps [3] -> [1], and Undo/Redo reverses it cleanly */
+  await HX.reorderScene(3, 1);
+  const jtAfterReorder = HX.cues.slot('t1', 0).jumpTargets.slice();
+  await HX.undo();
+  const jtAfterReorderUndo = HX.cues.slot('t1', 0).jumpTargets.slice();
+
+  /* Rename Scene Undo/Redo */
+  HX.renameScene(0, 'Verse 128 BPM');
+  const nameAfterRename = viewSession.querySelector('[data-key="scene:0"]').querySelector('.scene-name').textContent;
+  await HX.undo();
+  const nameAfterRenameUndo = viewSession.querySelector('[data-key="scene:0"]').querySelector('.scene-name').textContent;
+  await HX.redo();
+  const nameAfterRenameRedo = viewSession.querySelector('[data-key="scene:0"]').querySelector('.scene-name').textContent;
+
+  console.log(JSON.stringify({
+    cancelFail, failToasts, cancelOk, okToasts,
+    jtAfterInsert, propsAfterInsert,
+    afterInsertUndo, afterInsertRedo,
+    jtAfterReorder, jtAfterReorderUndo,
+    nameAfterRename, nameAfterRenameUndo, nameAfterRenameRedo,
+  }));
+})();
+""")
+        self.assertFalse(out["cancelFail"], "cancelSceneLaunch must return false when fresh cue_list still shows queued")
+        self.assertFalse(any("Cancelled" in t for t in out["failToasts"]), f"Must NEVER toast Cancelled when still queued: {out['failToasts']}")
+        self.assertTrue(out["cancelOk"])
+        self.assertTrue(any("Cancelled" in t for t in out["okToasts"]))
+        self.assertEqual(out["jtAfterInsert"], [3], "Unshifted row 0 jumpTargets must remap [2] -> [3] on insertScene(0)")
+        self.assertIn([3], out["propsAfterInsert"])
+        self.assertEqual(out["afterInsertUndo"], {"r2": "Chorus", "jt0": [2]})
+        self.assertEqual(out["afterInsertRedo"], {"r3": "Chorus", "jt0": [3]})
+        self.assertEqual(out["jtAfterReorder"], [1], "Row 0 jumpTargets must remap [3] -> [1] on reorderScene(3, 1)")
+        self.assertEqual(out["jtAfterReorderUndo"], [3])
+        self.assertEqual(out["nameAfterRename"], "Verse 128 BPM")
+        self.assertEqual(out["nameAfterRenameUndo"], "Scene 1")
+        self.assertEqual(out["nameAfterRenameRedo"], "Verse 128 BPM")
+
+
+class TestRound2DockingContrastA11yAndLayout(unittest.TestCase):
+    def test_cue_props_survives_devices_rerender_tab_toggle_theme_and_zero_nested_buttons(self):
+        out = run_node(self, BASE_DOM + r"""
+(async () => {
+  /* Build a realistic #devices with .dev-head .seg buttons (Devices & Clip) + .dev-chain */
+  const devHead = HX.h('div.dev-head', null,
+    HX.h('div.seg', null,
+      HX.h('button#tabDev', { type: 'button', onclick: () => { HX.S.ui.bottom = 'devices'; devChain.innerHTML = ''; } }, 'Devices'),
+      HX.h('button#tabClip', { type: 'button', onclick: () => { HX.S.ui.bottom = 'clip'; devChain.innerHTML = ''; } }, 'Clip'),
+    ),
+  );
+  devices.append(devHead);
+  HX.S.ui.view = 'session';
+  HX.S.ui.bottom = 'devices';
+  HX.S.session = {
+    name: 'A11yDock', tempo: 120, sampleRate: 48000,
+    tracks: [
+      { id: 't1', name: 'Drums', kind: 'audio', color: '#d2ba57', real: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+      { id: 't2', name: 'Bass', kind: 'audio', color: '#8cbe68', real: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    ],
+    returns: [],
+    master: { id: 'm', name: 'Master', isMaster: true, faderDb: 0, meter: {} },
+  };
+  HX.cues.rows = 4;
+  HX.cues.rolling = true;
+  HX.cues.at = Date.now();
+  HX.cues.tracks = {
+    t1: { playingSlot: 0, dataType: 'audio', slots: { 0: { slot: 0, empty: false, name: 'Loop A', regionId: 'r1', state: 'running', beats: 16, lengthSeconds: 8, positionFraction: 0.25, followAction: 'again' } } },
+    t2: { playingSlot: -1, dataType: 'audio', slots: {} },
+  };
+  HX.mountSession();
+
+  /* Select clip t1:0 -> opens Clip view and mounts .cue-props inside sibling .cue-props-host */
+  viewSession.querySelector('[data-key="t1:0"]').querySelector('.slot-name').click();
+  await Promise.resolve();
+  const host = devices.querySelector('.cue-props-host');
+
+  /* F2a: Simulate devices.js wiping .dev-chain -> .cue-props MUST survive intact */
+  devChain.innerHTML = '';
+  HX.emit('devices');
+  await Promise.resolve();
+  const survivedChainWipe = !!(host && !host.hidden && host.querySelector('.cue-props') && devices.classList.contains('has-cue-props'));
+
+  /* F2b: Click Devices tab (NO HX.emit('bottom')) -> hides host; Click Clip tab -> restores host */
+  devHead.querySelector('#tabDev').click();
+  await Promise.resolve();
+  const hiddenOnDevicesTab = !!(host && host.hidden && !devices.classList.contains('has-cue-props'));
+  devHead.querySelector('#tabClip').click();
+  await Promise.resolve();
+  const restoredOnClipTab = !!(host && !host.hidden && host.querySelector('.cue-props') && devices.classList.contains('has-cue-props'));
+
+  /* F2c: Theme switch must keep .cue-props visible */
+  HX.emit('theme', 'light');
+  await Promise.resolve();
+  const survivedTheme = !!(host && !host.hidden && host.querySelector('.cue-props'));
+
+  /* F13 / R2-6: Valid ARIA grid -> row -> columnheader/gridcell & zero nested interactive controls */
+  const allButtons = viewSession.querySelectorAll('.cell-k').filter((el) => el.getAttribute('role') === 'button');
+  const nestedInteractive = allButtons.filter((el) => el.querySelectorAll('button').length > 0).length;
+  const filledSlotRole = viewSession.querySelector('[data-key="t1:0"]').getAttribute('role');
+  const emptySlotRole = viewSession.querySelector('[data-key="t2:0"]').getAttribute('role');
+  const colHead = viewSession.querySelector('[data-tid="t2"]');
+  const colHeadRole = colHead.getAttribute('role');
+  const colHeadTabIndex = colHead.tabIndex;
+  const colHeadSelBtn = colHead.querySelector('.col-h-sel');
+  colHeadSelBtn.click();
+  const selectedAfterHeaderKey = HX.S.ui.trackId;
+  const tstatInfoHidden = viewSession.querySelector('[data-key="stop:t1"]').querySelector('.tstat-info').getAttribute('aria-hidden');
+  const stopT1Desc = viewSession.querySelector('[data-key="stop:t1"]').getAttribute('aria-describedby');
+  const stopT1Sr = viewSession.querySelector('[data-key="stop:t1"]').querySelector('.sr-only').textContent;
+  const stopAllDesc = viewSession.querySelector('[data-key="stop:all"]').getAttribute('aria-describedby');
+  const stopAllTxt = viewSession.querySelector('[data-key="stop:all"]').querySelector('.tstat-all-cnt').textContent;
+
+  /* F6: Dynamic scene column width on narrow (390px) vs desktop viewport */
+  viewSession.clientWidth = 390;
+  HX.fitSession();
+  const phoneCols = viewSession.querySelector('.sg-grid').style.gridTemplateColumns;
+  const phoneScnVar = viewSession.style.getPropertyValue('--sg-scn-w');
+  viewSession.clientWidth = 1200;
+  HX.fitSession();
+  const deskCols = viewSession.querySelector('.sg-grid').style.gridTemplateColumns;
+  const deskScnVar = viewSession.style.getPropertyValue('--sg-scn-w');
+
+  console.log(JSON.stringify({
+    survivedChainWipe, hiddenOnDevicesTab, restoredOnClipTab, survivedTheme,
+    nestedInteractive, filledSlotRole, emptySlotRole,
+    colHeadRole, colHeadTabIndex, selectedAfterHeaderKey,
+    tstatInfoHidden, stopT1Desc, stopT1Sr, stopAllDesc, stopAllTxt,
+    phoneCols, phoneScnVar, deskCols, deskScnVar,
+  }));
+})();
+""")
+        self.assertTrue(out["survivedChainWipe"], ".cue-props must survive devices.js clearing .dev-chain")
+        self.assertTrue(out["hiddenOnDevicesTab"], ".cue-props-host must hide when switching to Devices tab")
+        self.assertTrue(out["restoredOnClipTab"], ".cue-props-host must reappear when switching back to Clip tab")
+        self.assertTrue(out["survivedTheme"], ".cue-props-host must survive theme changes")
+        self.assertEqual(out["nestedInteractive"], 0, "No role=button may contain a nested <button>")
+        self.assertEqual(out["filledSlotRole"], "gridcell")
+        self.assertEqual(out["emptySlotRole"], "gridcell")
+        self.assertEqual(out["colHeadRole"], "columnheader")
+        self.assertEqual(out["colHeadTabIndex"], -1)
+        self.assertEqual(out["selectedAfterHeaderKey"], "t2")
+        self.assertIsNone(out["tstatInfoHidden"], ".tstat-info must not be aria-hidden")
+        self.assertEqual(out["stopT1Desc"], "tstat-sr-t1")
+        self.assertIn("Playing loop", out["stopT1Sr"])
+        self.assertIn("16 beats", out["stopT1Sr"])
+        self.assertEqual(out["stopAllDesc"], "tstat-all-sr")
+        self.assertEqual(out["stopAllTxt"], "1 playing")
+        self.assertTrue(out["phoneCols"].endswith(" 108px"), f"Phone scene column should be 108px, got {out['phoneCols']}")
+        self.assertEqual(out["phoneScnVar"], "108px")
+        self.assertTrue(out["deskCols"].endswith(" 176px"), f"Desktop scene column should be 176px, got {out['deskCols']}")
+        self.assertEqual(out["deskScnVar"], "176px")
+
+    def test_css_zero_overlap_theme_contrast_tokens_and_centered_follow_stripes(self):
+        css = CSS.read_text(encoding="utf-8")
+        # F6: .view-session must NOT override .view's position: absolute; inset: 0 with position: relative
+        m = re.search(r"(?m)^\.view-session\s*\{([^}]*)\}", css)
+        self.assertIsNotNone(m)
+        self.assertNotIn("position: relative", m.group(1), ".view-session must not set position: relative (breaks #main height containment)")
+        # F5: Theme contrast tokens + dark badge backdrop behind playing/queued/recording triangles
+        self.assertIn("--sg-play-text: #054d1e;", css)
+        self.assertIn("--sg-play-text: #023313;", css)
+        self.assertIn(".slot.clip.playing .slot-launch", css)
+        self.assertIn("background: rgba(10, 14, 18, 0.88);", css)
+        # F15: Follow-action stripe overlay centered on triangle
+        self.assertRegex(css, r"\.slot\.clip\.has-follow\s+\.slot-launch::after\s*\{[^}]*left:\s*50%;[^}]*transform:\s*translate\(-50%,\s*-50%\)")
+        # F2: Sibling .cue-props-host layout inside .devices.has-cue-props
+        self.assertIn(".devices.has-cue-props > .cue-props-host", css)
+        # F6: Phone toolbar hides .hx-width-val so .sg-bar never overflows horizontally at 390px
+        self.assertIn(".view-session .sg-bar .hx-width-val", css)
+
+
+class TestRound3LayoutBoundingAndNarrowStacking(unittest.TestCase):
+    def test_mix_bounds_never_clips_bottom_tabs_and_narrow_devices_stacks_without_zero_height_chain(self):
+        out = run_node(self, BASE_DOM + r"""
+(async () => {
+  HX.S.ui.view = 'session';
+  HX.S.session = {
+    name: 'LayoutTest', tempo: 120, sampleRate: 48000,
+    tracks: [
+      { id: 't1', name: 'Drums', kind: 'audio', color: '#e05a54', real: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    ],
+    returns: [],
+    master: { id: 'm', name: 'Master', isMaster: true, faderDb: 0, meter: {} },
+  };
+  HX.cues.rows = 8;
+  HX.cues.tracks = { t1: { playingSlot: -1, dataType: 'audio', slots: {} } };
+  HX.mountSession();
+  const sgBar = viewSession.querySelector('.sg-bar');
+  const mixRes = viewSession.querySelector('.sg-mix-resizer');
+  const tabs = viewSession.querySelector('.sg-bottom-tabs');
+  /* Simulate 1024x700 (#viewSession height = 234px, width = 743px) */
+  viewSession.clientWidth = 743;
+  viewSession.clientHeight = 234;
+  sgBar.offsetHeight = 28;
+  mixRes.offsetHeight = 4;
+  tabs.offsetHeight = 24;
+  const [min1024, max1024] = viewSession._mixBounds();
+  const total1024 = 28 + 112 + 4 + max1024 + 24;
+  /* Simulate 390x844 (#viewSession height = 217px, width = 390px) */
+  viewSession.clientWidth = 390;
+  viewSession.clientHeight = 217;
+  sgBar.offsetHeight = 26;
+  mixRes.offsetHeight = 4;
+  tabs.offsetHeight = 23;
+  const [min390, max390] = viewSession._mixBounds();
+  const total390 = 26 + 108 + 4 + max390 + 23;
+  console.log(JSON.stringify({ min1024, max1024, total1024, min390, max390, total390 }));
+})();
+""")
+        self.assertLessEqual(out["total1024"], 234, f"1024x700 vertical budget {out['total1024']} exceeds 234px (would clip tabs/mixer)")
+        self.assertGreaterEqual(out["max1024"], 46)
+        self.assertLessEqual(out["total390"], 217, f"390x844 vertical budget {out['total390']} exceeds 217px (would clip tabs/mixer)")
+        self.assertGreaterEqual(out["max390"], 42)
+        css = CSS.read_text(encoding="utf-8")
+        self.assertRegex(
+            css,
+            r"@media\s*\(max-width:\s*768px\)\s*\{[\s\S]*?\.devices\.has-cue-props\s*>\s*\.dev-chain\s*\{[^}]*min-height:\s*88px",
+            "Narrow viewports (<=768px) must stack .dev-chain with non-zero min-height so Clip View is never crushed to 0px",
+        )
+        self.assertIn(".view-session.sg-compact-h .sg-scroll { min-height: 84px; }", css)
+        self.assertIn(".view-session.sg-narrow-w .sg-bar .hx-width-lbl,", css)
+        self.assertNotIn("grid-template-rows: auto minmax(0, 1fr) auto;", css, "Old broken 3-row auto grid must be removed")
+
+    def test_real_browser_layout_bounding_boxes_five_viewports(self):
+        import os
+        qa_url = os.environ.get("HYPNOMIX_QA_URL", "").strip()
+        if not qa_url:
+            self.skipTest("Set HYPNOMIX_QA_URL to run real-browser Playwright bounding-box verification")
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            self.skipTest("playwright not installed in unit-test venv")
+        viewports = [
+            ("1440x900", 1440, 900),
+            ("1280x800", 1280, 800),
+            ("1024x700", 1024, 700),
+            ("768x1024", 768, 1024),
+            ("390x844", 390, 844),
+        ]
+        with sync_playwright() as p:
+            browser = p.chromium.launch(channel="chrome", headless=True)
+            page = browser.new_context(viewport={"width": 1440, "height": 900}).new_page()
+            page.goto(qa_url, wait_until="domcontentloaded", timeout=60000)
+            page.wait_for_function("() => window.HX && HX.cues && HX.cues.available() && HX.S && HX.S.session && HX.S.session.tracks.length > 0", timeout=60000)
+            page.evaluate(r"""() => {
+              document.querySelectorAll('[inert]').forEach((el) => el.removeAttribute('inert'));
+              document.querySelectorAll('.tour-offer button, .modal button').forEach((b) => { if (/not now|dismiss|close|skip/i.test(b.textContent || '')) b.click(); });
+              document.querySelectorAll('.modal, .setup-wizard, [role="dialog"], .tour-offer').forEach((m) => { m.hidden = true; });
+              HX.setView ? HX.setView('session') : (HX.S.ui.view = 'session', HX.emit('view', 'session'));
+            }""")
+            page.wait_for_selector("#viewSession .sg-grid .slot.clip", timeout=15000)
+            page.evaluate("() => { const n = document.querySelector('#viewSession .slot.clip:not(.group-slot) .slot-name'); if (n) n.click(); }")
+            for label, vw, vh in viewports:
+                page.set_viewport_size({"width": vw, "height": vh})
+                page.wait_for_timeout(450)
+                page.evaluate("() => HX.fitSession && HX.fitSession({ auto: true })")
+                page.wait_for_timeout(350)
+                m = page.evaluate(r"""() => {
+                  const vs = document.querySelector('#viewSession').getBoundingClientRect();
+                  const dv = document.querySelector('#devices').getBoundingClientRect();
+                  const tabs = document.querySelector('#viewSession .sg-bottom-tabs').getBoundingClientRect();
+                  const mix = document.querySelector('#viewSession .sg-mix').getBoundingClientRect();
+                  const ms = document.querySelector('#viewSession .sg-mix .sg-togs')?.getBoundingClientRect();
+                  const bar = document.querySelector('#viewSession .sg-bar');
+                  const chain = document.querySelector('#devices > .dev-chain').getBoundingClientRect();
+                  const host = document.querySelector('#devices > .cue-props-host').getBoundingClientRect();
+                  return {
+                    overlapPx: Math.max(0, Math.round(vs.bottom - dv.top)),
+                    tabsClippedPx: Math.max(0, Math.round(tabs.bottom - vs.bottom)),
+                    mixClippedPx: Math.max(0, Math.round(mix.bottom - vs.bottom)),
+                    msClippedPx: ms ? Math.max(0, Math.round(ms.bottom - mix.bottom)) : 0,
+                    sgBarOverflowX: bar.scrollWidth > bar.clientWidth + 1,
+                    pageOverflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
+                    chainH: Math.round(chain.height),
+                    hostH: Math.round(host.height),
+                    chainHostOverlap: Math.max(0, Math.round(Math.min(chain.bottom, host.bottom) - Math.max(chain.top, host.top))) * Math.max(0, Math.round(Math.min(chain.right, host.right) - Math.max(chain.left, host.left))),
+                  };
+                }""")
+                self.assertEqual(m["overlapPx"], 0, f"{label}: #viewSession overlaps #devices: {m}")
+                self.assertEqual(m["tabsClippedPx"], 0, f"{label}: .sg-bottom-tabs clipped: {m}")
+                self.assertEqual(m["mixClippedPx"], 0, f"{label}: .sg-mix clipped: {m}")
+                self.assertEqual(m["msClippedPx"], 0, f"{label}: M/S buttons clipped: {m}")
+                self.assertFalse(m["sgBarOverflowX"], f"{label}: .sg-bar overflows horizontally: {m}")
+                self.assertFalse(m["pageOverflowX"], f"{label}: page overflows horizontally: {m}")
+                self.assertGreaterEqual(m["chainH"], 72, f"{label}: .dev-chain crushed: {m}")
+                self.assertGreaterEqual(m["hostH"], 64, f"{label}: .cue-props-host crushed: {m}")
+                self.assertEqual(m["chainHostOverlap"], 0, f"{label}: .dev-chain and .cue-props-host overlap: {m}")
+            browser.close()
+
+
+class TestRound3MultiSelectDragAndGridParity(unittest.TestCase):
+    def test_multi_select_clip_drag_moves_copies_rejects_invalid_targets_and_undoes_in_one_step(self):
+        out = run_node(self, BASE_DOM + r"""
+(async () => {
+  let inflight = 0, maxInflight = 0;
+  const calls = [];
+  HX.mcp.call = async (name, args) => {
+    inflight += 1;
+    if (inflight > maxInflight) maxInflight = inflight;
+    calls.push({ name, args: JSON.parse(JSON.stringify(args || {})) });
+    await Promise.resolve();
+    inflight -= 1;
+    return { ok: true };
+  };
+  HX.S.ui.view = 'session';
+  HX.S.session = {
+    name: 'MultiDrag', tempo: 120, sampleRate: 48000,
+    tracks: [
+      { id: 'a1', name: 'Audio 1', kind: 'audio', color: '#e05a54', real: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+      { id: 'a2', name: 'Audio 2', kind: 'audio', color: '#de9b52', real: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+      { id: 'a3', name: 'Audio 3', kind: 'audio', color: '#8cbe68', real: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+      { id: 'm1', name: 'Synth', kind: 'midi', color: '#6488dc', real: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    ],
+    returns: [],
+    master: { id: 'm', name: 'Master', isMaster: true, faderDb: 0, meter: {} },
+  };
+  HX.cues.rows = 6;
+  HX.cues.tracks = {
+    a1: { playingSlot: -1, dataType: 'audio', slots: { 0: { slot: 0, empty: false, name: 'Clip 1', regionId: 'r1', state: 'stopped' } } },
+    a2: { playingSlot: -1, dataType: 'audio', slots: { 0: { slot: 0, empty: false, name: 'Clip 2', regionId: 'r2', state: 'stopped' } } },
+    a3: { playingSlot: -1, dataType: 'audio', slots: { 0: { slot: 0, empty: false, name: 'Clip 3', regionId: 'r3', state: 'stopped' } } },
+    m1: { playingSlot: -1, dataType: 'midi', slots: {} },
+  };
+  HX.mountSession();
+
+  /* Select 3 audio clips across columns (a1:0, a2:0, a3:0) */
+  viewSession.querySelector('[data-key="a1:0"]').querySelector('.slot-name').click();
+  viewSession.querySelector('[data-key="a2:0"]').querySelector('.slot-name').click({ metaKey: true });
+  viewSession.querySelector('[data-key="a3:0"]').querySelector('.slot-name').click({ metaKey: true });
+
+  const makeDt = () => ({ types: ['application/x-hx-cue-slot'], _d: {}, setData(k, v) { this._d[k] = v; }, getData(k) { return this._d[k] || ''; } });
+
+  /* 1. Invalid target (shifting right by +1 puts a3 onto MIDI m1) must be rejected in dragover AND drop */
+  const dtBad = makeDt();
+  viewSession.querySelector('[data-key="a1:0"]').dispatch('dragstart', { dataTransfer: dtBad });
+  const badOver = viewSession.querySelector('[data-key="a2:0"]').dispatch('dragover', { dataTransfer: dtBad });
+  calls.length = 0;
+  viewSession.querySelector('[data-key="a2:0"]').dispatch('drop', { dataTransfer: dtBad });
+  await new Promise((r) => Promise.resolve().then(() => Promise.resolve().then(r)));
+  const callsAfterBadDrop = calls.length;
+
+  /* 2. Valid drag down by +3 rows (a1:0 -> a1:3) moves ALL 3 clips in ONE undo step */
+  const dtGood = makeDt();
+  HX.S.history.length = 0;
+  calls.length = 0;
+  viewSession.querySelector('[data-key="a1:0"]').dispatch('dragstart', { dataTransfer: dtGood });
+  const goodOver = viewSession.querySelector('[data-key="a1:3"]').dispatch('dragover', { dataTransfer: dtGood });
+  const parsed = JSON.parse(dtGood.getData('application/x-hx-cue-slot'));
+  const moveOk = await HX.moveOrCopySlotSelection(parsed.trackId, parsed.slot, parsed.items, 'a1', 3, false);
+  const afterMove = {
+    r0: [HX.cues.slot('a1', 0), HX.cues.slot('a2', 0), HX.cues.slot('a3', 0)].map((x) => (x ? x.name : null)),
+    r3: [HX.cues.slot('a1', 3), HX.cues.slot('a2', 3), HX.cues.slot('a3', 3)].map((x) => (x ? x.name : null)),
+    histLen: HX.S.history.length,
+  };
+
+  /* 3. Single Undo restores ALL 3 clips to row 0; Single Redo moves ALL 3 back to row 3 */
+  await HX.undo();
+  const afterUndo = {
+    r0: [HX.cues.slot('a1', 0), HX.cues.slot('a2', 0), HX.cues.slot('a3', 0)].map((x) => (x ? x.name : null)),
+    r3: [HX.cues.slot('a1', 3), HX.cues.slot('a2', 3), HX.cues.slot('a3', 3)].map((x) => (x ? x.name : null)),
+  };
+  await HX.redo();
+  const afterRedo = {
+    r0: [HX.cues.slot('a1', 0), HX.cues.slot('a2', 0), HX.cues.slot('a3', 0)].map((x) => (x ? x.name : null)),
+    r3: [HX.cues.slot('a1', 3), HX.cues.slot('a2', 3), HX.cues.slot('a3', 3)].map((x) => (x ? x.name : null)),
+  };
+
+  /* 4. Alt-copy from row 3 -> row 1 keeps row 3 intact and copies all 3 to row 1 */
+  const copyItems = [{ trackId: 'a1', slot: 3, kind: 'audio' }, { trackId: 'a2', slot: 3, kind: 'audio' }, { trackId: 'a3', slot: 3, kind: 'audio' }];
+  const copyOk = await HX.moveOrCopySlotSelection('a1', 3, copyItems, 'a1', 1, true);
+  const afterCopy = {
+    r1: [HX.cues.slot('a1', 1), HX.cues.slot('a2', 1), HX.cues.slot('a3', 1)].map((x) => (x ? x.name : null)),
+    r3: [HX.cues.slot('a1', 3), HX.cues.slot('a2', 3), HX.cues.slot('a3', 3)].map((x) => (x ? x.name : null)),
+  };
+
+  console.log(JSON.stringify({
+    maxInflight,
+    badOverPrevented: badOver.defaultPrevented,
+    callsAfterBadDrop,
+    goodOverPrevented: goodOver.defaultPrevented,
+    moveOk, afterMove, afterUndo, afterRedo, copyOk, afterCopy,
+  }));
+})();
+""")
+        self.assertEqual(out["maxInflight"], 1)
+        self.assertFalse(out["badOverPrevented"], "Multi-drag landing any clip on wrong track type must be rejected")
+        self.assertEqual(out["callsAfterBadDrop"], 0)
+        self.assertTrue(out["goodOverPrevented"])
+        self.assertTrue(out["moveOk"])
+        self.assertEqual(out["afterMove"], {"r0": [None, None, None], "r3": ["Clip 1", "Clip 2", "Clip 3"], "histLen": 1})
+        self.assertEqual(out["afterUndo"], {"r0": ["Clip 1", "Clip 2", "Clip 3"], "r3": [None, None, None]})
+        self.assertEqual(out["afterRedo"], {"r0": [None, None, None], "r3": ["Clip 1", "Clip 2", "Clip 3"]})
+        self.assertTrue(out["copyOk"])
+        self.assertEqual(out["afterCopy"], {"r1": ["Clip 1", "Clip 2", "Clip 3"], "r3": ["Clip 1", "Clip 2", "Clip 3"]})
+
+    def test_duplicate_scene_preserves_deactivated_state_in_ui_and_engine_and_undoes(self):
+        out = run_node(self, BASE_DOM + r"""
+(async () => {
+  const setCalls = [];
+  HX.mcp.call = async (name, args) => {
+    if (name === 'cue_set_clip') setCalls.push(JSON.parse(JSON.stringify(args)));
+    return { ok: true };
+  };
+  HX.S.ui.view = 'session';
+  HX.S.session = {
+    name: 'DupDeact', path: '/tmp/DupDeact', tempo: 120, sampleRate: 48000,
+    tracks: [
+      { id: 't1', name: 'Drums', kind: 'audio', color: '#e05a54', real: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    ],
+    returns: [],
+    master: { id: 'm', name: 'Master', isMaster: true, faderDb: 0, meter: {} },
+  };
+  HX.cues.rows = 4;
+  HX.cues.tracks = {
+    t1: { playingSlot: -1, dataType: 'audio', slots: { 0: { slot: 0, empty: false, name: 'Loop 1', regionId: 'r1', state: 'stopped' } } },
+  };
+  HX.mountSession();
+  viewSession.querySelector('[data-key="t1:0"]').querySelector('.slot-name').click();
+  await HX.toggleDeactivateSelectedSlots();
+  setCalls.length = 0;
+  await HX.duplicateScene(0);
+  const uiDeact0 = viewSession.querySelector('[data-key="t1:0"]').classList.contains('deactivated');
+  const uiDeact1 = viewSession.querySelector('[data-key="t1:1"]').classList.contains('deactivated');
+  const engineDupCall = setCalls.find((c) => c.track_id === 't1' && c.slot === 1);
+  const saved = JSON.parse(localStorage.getItem('hx.sessionGrid./tmp/DupDeact') || '{}');
+  await HX.undo();
+  const uiDeact1AfterUndo = viewSession.querySelector('[data-key="t1:1"]').classList.contains('deactivated');
+  await HX.redo();
+  const uiDeact1AfterRedo = viewSession.querySelector('[data-key="t1:1"]').classList.contains('deactivated');
+  console.log(JSON.stringify({
+    uiDeact0, uiDeact1,
+    engineCueIsolated: !!(engineDupCall && engineDupCall.cue_isolated),
+    savedDeact: saved.deactivated || [],
+    uiDeact1AfterUndo, uiDeact1AfterRedo,
+  }));
+})();
+""")
+        self.assertTrue(out["uiDeact0"])
+        self.assertTrue(out["uiDeact1"], "Duplicated scene slot must also carry .deactivated class in UI")
+        self.assertTrue(out["engineCueIsolated"], "Duplicated scene slot must also set cue_isolated: true on engine")
+        self.assertIn("t1:1", out["savedDeact"])
+        self.assertFalse(out["uiDeact1AfterUndo"])
+        self.assertTrue(out["uiDeact1AfterRedo"])
+
+    def test_all_css_themes_pass_wcag_aa_contrast_for_session_text_and_marks(self):
+        css = CSS.read_text(encoding="utf-8")
+
+        def hex_rgb(hx):
+            hx = hx.lstrip("#")
+            return tuple(int(hx[i:i + 2], 16) for i in (0, 2, 4))
+
+        def mix_srgb(c1, w1, c2):
+            return tuple(round(c1[i] * w1 + c2[i] * (1.0 - w1)) for i in range(3))
+
+        def rel_lum(rgb):
+            lin = []
+            for v in rgb:
+                s = v / 255.0
+                lin.append(s / 12.92 if s <= 0.03928 else ((s + 0.055) / 1.055) ** 2.4)
+            return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+
+        def cr(c1, c2):
+            l1, l2 = rel_lum(c1), rel_lum(c2)
+            return (max(l1, l2) + 0.05) / (min(l1, l2) + 0.05)
+
+        # Parse default :root --sg-play / --sg-play-text and all theme overrides
+        root_play = re.search(r":root\s*\{[^}]*--sg-play:\s*(#[0-9a-fA-F]{6})[^}]*--sg-play-text:\s*(#[0-9a-fA-F]{6})", css)
+        self.assertIsNotNone(root_play)
+        def_play, def_text = hex_rgb(root_play.group(1)), hex_rgb(root_play.group(2))
+
+        overrides = {}
+        for m in re.finditer(r"((?:\[data-theme=\"[^\"]+\"\](?:\s*,\s*)?)+)\s*\{([^}]+)\}", css):
+            body = m.group(2)
+            p_m = re.search(r"--sg-play:\s*(#[0-9a-fA-F]{6})", body)
+            t_m = re.search(r"--sg-play-text:\s*(#[0-9a-fA-F]{6})", body)
+            if p_m or t_m:
+                for tm in re.finditer(r'\[data-theme="([^"]+)"\]', m.group(1)):
+                    overrides[tm.group(1)] = (
+                        hex_rgb(p_m.group(1)) if p_m else def_play,
+                        hex_rgb(t_m.group(1)) if t_m else def_text,
+                    )
+
+        themes = {}
+        for m in re.finditer(r"(:root,\s*\[data-theme=\"dark\"\]|\[data-theme=\"([^\"]+)\"\])\s*\{([^}]+)\}", css):
+            bg1_m = re.search(r"--bg1:\s*(#[0-9a-fA-F]{6})", m.group(3))
+            if not bg1_m:
+                continue
+            name = m.group(2) or "dark"
+            themes[name] = hex_rgb(bg1_m.group(1))
+
+        self.assertGreaterEqual(len(themes), 12, f"Expected all 12 themes in app.css, got {list(themes.keys())}")
+        self.assertIn("session-classic", themes)
+        for name, bg1 in themes.items():
+            play_rgb, text_rgb = overrides.get(name, (def_play, def_text))
+            bg_stop = mix_srgb(play_rgb, 0.12, bg1)
+            bg_scene = mix_srgb(play_rgb, 0.15, bg1)
+            text_ratio = cr(text_rgb, bg_stop)
+            mark_ratio_hdr = cr(play_rgb, bg_stop)
+            mark_ratio_scn = cr(play_rgb, bg_scene)
+            self.assertGreaterEqual(text_ratio, 4.5, f"Theme {name}: --sg-play-text contrast {text_ratio:.2f}:1 < 4.5:1")
+            self.assertGreaterEqual(mark_ratio_hdr, 3.0, f"Theme {name}: --sg-play header/dot contrast {mark_ratio_hdr:.2f}:1 < 3.0:1")
+            self.assertGreaterEqual(mark_ratio_scn, 3.0, f"Theme {name}: --sg-play scene contrast {mark_ratio_scn:.2f}:1 < 3.0:1")
+
+    def test_cancel_scene_launch_handles_waiting_to_stop_on_empty_slots_honestly(self):
+        out = run_node(self, BASE_DOM + r"""
+(async () => {
+  let keepWaitingStop = true;
+  const calls = [];
+  HX.mcp.call = async (name, args) => {
+    calls.push({ name, args: JSON.parse(JSON.stringify(args || {})) });
+    if (name === 'cue_list') {
+      return {
+        tracks: [
+          {
+            trackId: 't1', playingSlot: 0,
+            slots: [
+              { slot: 0, empty: false, name: 'Loop A', state: keepWaitingStop ? 'waiting_to_stop' : 'running' },
+            ],
+          },
+          {
+            trackId: 't2', playingSlot: -1,
+            slots: [
+              { slot: 1, empty: false, name: 'Fill B', state: 'stopped', queued: false },
+            ],
+          },
+        ],
+      };
+    }
+    return { ok: true };
+  };
+  HX.S.ui.view = 'session';
+  HX.S.session = {
+    name: 'CancelWaitStop', tempo: 120, sampleRate: 48000,
+    tracks: [
+      { id: 't1', name: 'Drums', kind: 'audio', color: '#e05a54', real: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+      { id: 't2', name: 'Bass', kind: 'audio', color: '#8cbe68', real: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    ],
+    returns: [],
+    master: { id: 'm', name: 'Master', isMaster: true, faderDb: 0, meter: {} },
+  };
+  HX.cues.rows = 4;
+  HX.cues.tracks = {
+    t1: { playingSlot: 0, dataType: 'audio', slots: { 0: { slot: 0, empty: false, name: 'Loop A', regionId: 'r1', state: 'waiting_to_stop' } } },
+    t2: { playingSlot: -1, dataType: 'audio', slots: { 1: { slot: 1, empty: false, name: 'Fill B', regionId: 'r2', state: 'waiting_to_start', queued: true } } },
+  };
+  HX.mountSession();
+
+  /* Case 1: t2 unqueues, but t1 (empty at slot 1) STILL remains waiting_to_stop -> MUST re-launch t1:0 AND return false with NO "Cancelled" toast */
+  toasts.length = 0;
+  calls.length = 0;
+  const resStillWaitStop = await HX.cancelSceneLaunch(1);
+  const relaunchedT1 = calls.some((c) => c.name === 'cue_launch' && c.args.track_id === 't1' && c.args.slot === 0);
+  const stoppedT2 = calls.some((c) => c.name === 'cue_stop' && c.args.track_id === 't2' && c.args.now === true);
+  const falsePositiveToasts = toasts.slice();
+
+  /* Case 2: engine confirms t1 returned to running & t2 stopped -> MUST return true and toast Cancelled */
+  keepWaitingStop = false;
+  HX.cues.tracks.t1.slots[0].state = 'waiting_to_stop';
+  HX.cues.tracks.t2.slots[1].state = 'waiting_to_start';
+  HX.cues.tracks.t2.slots[1].queued = true;
+  toasts.length = 0;
+  const resCleared = await HX.cancelSceneLaunch(1);
+  const okToasts = toasts.slice();
+  const localT1StateAfterOk = HX.cues.tracks.t1.slots[0].state;
+
+  console.log(JSON.stringify({
+    resStillWaitStop, relaunchedT1, stoppedT2, falsePositiveToasts,
+    resCleared, okToasts, localT1StateAfterOk,
+  }));
+})();
+""")
+        self.assertTrue(out["relaunchedT1"], "Must attempt cue_launch on t1:0 to clear waiting_to_stop")
+        self.assertTrue(out["stoppedT2"], "Must stop queued stopped-track t2 with now:true")
+        self.assertFalse(out["resStillWaitStop"], "Must return false when empty-slot track still shows waiting_to_stop in fresh cue_list")
+        self.assertFalse(any("Cancelled" in t for t in out["falsePositiveToasts"]), f"Must NEVER toast Cancelled while waiting_to_stop persists: {out['falsePositiveToasts']}")
+        self.assertTrue(out["resCleared"])
+        self.assertTrue(any("Cancelled" in t for t in out["okToasts"]))
+        self.assertEqual(out["localT1StateAfterOk"], "running")
+
+
+    def test_aria_grid_row_hierarchy_and_non_nested_group_column_headers(self):
+        """R2-6: role=grid -> role=row -> role=columnheader/gridcell with sibling group header buttons."""
+        out = run_node(self, BASE_DOM + r"""
+(async () => {
+  const grp = { id: 'g1', busId: 'g1', name: 'Drums', folded: false, members: [{ trackId: 't1' }] };
+  HX.S.ui.view = 'session';
+  HX.S.session = {
+    name: 'AriaGrid', tempo: 120, sampleRate: 48000, returns: [],
+    master: { id: 'm', name: 'Master', color: '#888', faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    tracks: [
+      { id: 'g1', name: 'Drums', color: '#45b7d1', kind: 'audio', isGroup: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+      { id: 't1', name: 'Kick', color: '#f59e0b', kind: 'audio', clips: [{ id: 'r1', name: 'Kick 1', real: true, kind: 'audio', start: 0, len: 16 }], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    ],
+  };
+  HX.groups = {
+    ofBus: (t) => (t && t.id === 'g1' ? grp : null),
+    ofMember: (t) => (t && t.id === 't1' ? grp : null),
+    hidden: () => false,
+    toggleFold: (g) => { g.folded = !g.folded; },
+  };
+  const cueTracks = {
+    t1: {
+      trackId: 't1', playingSlot: -1,
+      slots: { 0: { slot: 0, name: 'Kick 1', state: 'stopped', empty: false } },
+    },
+  };
+  HX.cues = {
+    available: () => true,
+    rows: 4,
+    columns: () => HX.S.session.tracks,
+    tracks: cueTracks,
+    slot: (tid, n) => (cueTracks[tid] && cueTracks[tid].slots && cueTracks[tid].slots[n]) || null,
+    kick: () => {},
+  };
+  HX.mountSession();
+  const grid = viewSession.querySelector('.sg-grid');
+  const gridRole = grid.getAttribute('role');
+  const rows = grid.querySelectorAll('.sg-row');
+  const allRowsHaveRole = rows.length >= 3 && rows.every((r) => r.getAttribute('role') === 'row' && r.parentNode === grid);
+  const gridcells = grid.querySelectorAll('.cell-k');
+  const allGridcellsValid = gridcells.length > 0 && gridcells.every((c) => c.getAttribute('role') === 'gridcell' && c.parentNode && c.parentNode.getAttribute('role') === 'row');
+  const colHeads = grid.querySelectorAll('.col-h');
+  const allColHeadsValid = colHeads.length === 3 && colHeads.every((c) => c.getAttribute('role') === 'columnheader' && c.tabIndex < 0 && c.parentNode && c.parentNode.getAttribute('role') === 'row');
+  const grpHead = grid.querySelector('[data-tid="g1"]');
+  const foldBtn = grpHead.querySelector('.grp-fold');
+  const selBtn = grpHead.querySelector('.col-h-sel');
+  const siblingButtons = !!(foldBtn && selBtn && foldBtn.parentNode === grpHead && selBtn.parentNode === grpHead && foldBtn.tagName === 'BUTTON' && selBtn.tagName === 'BUTTON');
+  const nestedInFold = foldBtn ? foldBtn.querySelectorAll('button').length : -1;
+  const nestedInSel = selBtn ? selBtn.querySelectorAll('button').length : -1;
+  const interactiveWithNestedBtn = colHeads.filter((c) => c.tabIndex >= 0 && c.querySelectorAll('button').length > 0).length;
+  foldBtn.click();
+  const foldedAfterClick = grp.folded;
+  selBtn.click();
+  const selectedAfterClick = HX.S.ui.trackId;
+  console.log(JSON.stringify({
+    gridRole, allRowsHaveRole, allGridcellsValid, allColHeadsValid,
+    siblingButtons, nestedInFold, nestedInSel, interactiveWithNestedBtn,
+    foldedAfterClick, selectedAfterClick,
+  }));
+})();
+""")
+        self.assertEqual(out["gridRole"], "grid")
+        self.assertTrue(out["allRowsHaveRole"], "Header, scene, and stop rows must be role=row inside role=grid")
+        self.assertTrue(out["allGridcellsValid"], "Every cell-k must have role=gridcell inside a role=row parent")
+        self.assertTrue(out["allColHeadsValid"], "Every columnheader must be non-focusable inside a role=row parent")
+        self.assertTrue(out["siblingButtons"], "Group columnheader must contain sibling <button.grp-fold> and <button.col-h-sel>")
+        self.assertEqual(out["nestedInFold"], 0)
+        self.assertEqual(out["nestedInSel"], 0)
+        self.assertEqual(out["interactiveWithNestedBtn"], 0)
+        self.assertTrue(out["foldedAfterClick"])
+        self.assertEqual(out["selectedAfterClick"], "g1")
+
+
+    def test_launch_scene_applies_header_on_all_paths_and_select_next_scene_on_launch(self):
+        """R2-7: Unified HX.launchScene applies tempo/meter headers everywhere and supports Select Next Scene on Launch."""
+        out = run_node(self, BASE_DOM + r"""
+(async () => {
+  const bpmCalls = [], meterCalls = [], launchCalls = [];
+  const prefStore = {};
+  HX.prefs = { get: (k, d) => (k in prefStore ? prefStore[k] : d), set: (k, v) => { prefStore[k] = v; } };
+  HX.tempo = { setBpm: (b) => bpmCalls.push(b), setMeter: (m) => meterCalls.push(m) };
+  HX.launchScene = (n) => { launchCalls.push(n); };
+  let lastMenu = null;
+  HX.openContextMenu = (_x, _y, items) => { lastMenu = items; };
+  HX.S.ui.view = 'session';
+  HX.S.session = {
+    name: 'LaunchUnified', tempo: 120, sampleRate: 48000, returns: [],
+    master: { id: 'm', name: 'Master', color: '#888', faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    tracks: [
+      { id: 't1', name: 'Drums', color: '#f59e0b', kind: 'audio', clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    ],
+  };
+  const cueTracks = {
+    t1: { trackId: 't1', playingSlot: -1, slots: { 0: { slot: 0, name: 'Loop A', state: 'stopped', empty: false } } },
+  };
+  HX.cues = {
+    available: () => true,
+    rows: 4,
+    columns: () => HX.S.session.tracks,
+    tracks: cueTracks,
+    slot: (tid, n) => (cueTracks[tid] && cueTracks[tid].slots && cueTracks[tid].slots[n]) || null,
+    kick: () => {},
+  };
+  HX.mountSession();
+  HX.renameScene(0, 'Chorus 128 BPM 3/4');
+
+  /* Direct API / keyboard 1-8 call to HX.launchScene(0) must apply tempo & meter once */
+  const defaultNext = HX.getSelectNextSceneOnLaunch();
+  HX.launchScene(0);
+  const afterOff = {
+    bpmCalls: bpmCalls.slice(),
+    meterCalls: meterCalls.slice(),
+    launchCalls: launchCalls.slice(),
+    selectedScene: HX.getSelectedScene(),
+  };
+
+  /* Scene context menu exposes Select Next Scene on Launch toggle */
+  const s0 = viewSession.querySelector('[data-key="scene:0"]');
+  s0.dispatch('contextmenu', { clientX: 10, clientY: 10 });
+  const toggleItem = (lastMenu || []).find((it) => it && it.label === 'Select Next Scene on Launch');
+  const menuCheckedBefore = toggleItem ? toggleItem.checked : null;
+  if (toggleItem) toggleItem.run();
+  const enabledAfterToggle = HX.getSelectNextSceneOnLaunch();
+
+  /* Now launching Scene 0 advances selection to Scene 1; launching Scene 1 advances to Scene 2 */
+  HX.launchScene(0);
+  const selAfter0 = HX.getSelectedScene();
+  const s1HasSel = viewSession.querySelector('[data-key="scene:1"]').classList.contains('sel');
+  const s1TabIndex = viewSession.querySelector('[data-key="scene:1"]').tabIndex;
+  HX.launchScene(1);
+  const selAfter1 = HX.getSelectedScene();
+  HX.launchScene(3);
+  const selAfterLast = HX.getSelectedScene();
+  /* Launching via mouse click on Scene 0 must apply header exactly once (no double-call) */
+  bpmCalls.length = 0; meterCalls.length = 0;
+  viewSession.querySelector('[data-key="scene:0"]').click();
+  const clickBpmCount = bpmCalls.length;
+  const clickMeterCount = meterCalls.length;
+
+  console.log(JSON.stringify({
+    defaultNext, afterOff, menuCheckedBefore, enabledAfterToggle,
+    selAfter0, s1HasSel, s1TabIndex, selAfter1, selAfterLast, clickBpmCount, clickMeterCount,
+  }));
+})();
+""")
+        self.assertFalse(out["defaultNext"])
+        self.assertEqual(out["afterOff"]["bpmCalls"], [128])
+        self.assertEqual(out["afterOff"]["meterCalls"], ["3/4"])
+        self.assertEqual(out["afterOff"]["launchCalls"], [0])
+        self.assertIsNone(out["afterOff"]["selectedScene"])
+        self.assertFalse(out["menuCheckedBefore"])
+        self.assertTrue(out["enabledAfterToggle"])
+        self.assertEqual(out["selAfter0"], 1)
+        self.assertTrue(out["s1HasSel"])
+        self.assertEqual(out["s1TabIndex"], 0)
+        self.assertEqual(out["selAfter1"], 2)
+        self.assertEqual(out["selAfterLast"], 3)
+        self.assertEqual(out["clickBpmCount"], 1, "Scene click must apply BPM header once via unified HX.launchScene")
+        self.assertEqual(out["clickMeterCount"], 1, "Scene click must apply meter header once via unified HX.launchScene")
+
+
+    def test_save_grid_state_never_clobbers_unloaded_session_on_early_cues_structure(self):
+        """R2-8: Early cues-structure for a new session hydrates before saving and never overwrites localStorage."""
+        out = run_node(self, BASE_DOM + r"""
+(async () => {
+  /* Pre-seed Session B's persisted state in localStorage */
+  localStorage.setItem('hx.sessionGrid./tmp/SessionB', JSON.stringify({
+    sceneNames: { '0': 'Drop 132 BPM 4/4' },
+    deactivated: ['t1:0'],
+    noStop: ['t1:1'],
+    cueSources: {},
+  }));
+
+  HX.S.ui.view = 'session';
+  HX.S.session = {
+    name: 'SessionA', path: '/tmp/SessionA', tempo: 120, sampleRate: 48000, returns: [],
+    master: { id: 'm', name: 'Master', color: '#888', faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    tracks: [
+      { id: 't1', name: 'Drums', color: '#f59e0b', kind: 'audio', clips: [{ id: 'regB', name: 'Beat B', real: true, kind: 'audio', start: 0, len: 16 }], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    ],
+  };
+  const cueTracks = {
+    t1: { trackId: 't1', playingSlot: -1, slots: { 0: { slot: 0, name: 'Beat B', state: 'stopped', empty: false, regionId: 'trigB' } } },
+  };
+  HX.cues = {
+    available: () => true,
+    rows: 2,
+    columns: () => HX.S.session.tracks,
+    tracks: cueTracks,
+    slot: (tid, n) => (cueTracks[tid] && cueTracks[tid].slots && cueTracks[tid].slots[n]) || null,
+    kick: () => {},
+  };
+  HX.mountSession();
+  HX.renameScene(0, 'SessionA Intro');
+
+  /* Switch S.session.path to Session B WITHOUT firing 'session' yet, and fire 'cues-structure' */
+  HX.S.session.name = 'SessionB';
+  HX.S.session.path = '/tmp/SessionB';
+  HX.emit('cues-structure');
+
+  const storedB = JSON.parse(localStorage.getItem('hx.sessionGrid./tmp/SessionB'));
+  const storedA = JSON.parse(localStorage.getItem('hx.sessionGrid./tmp/SessionA'));
+  const s0Text = viewSession.querySelector('[data-key="scene:0"]').querySelector('.scene-name').textContent;
+  const slot0Deact = viewSession.querySelector('[data-key="t1:0"]').classList.contains('deactivated');
+  const slot1NoStop = viewSession.querySelector('[data-key="t1:1"]').classList.contains('no-stop');
+
+  /* Also verify switching to an unloaded Session C and calling setEmptyStopButton does NOT clobber Session C before load */
+  localStorage.setItem('hx.sessionGrid./tmp/SessionC', JSON.stringify({
+    sceneNames: { '0': 'Protected C' },
+    deactivated: [],
+    noStop: [],
+    cueSources: {},
+  }));
+  HX.S.session.name = 'SessionC';
+  HX.S.session.path = '/tmp/SessionC';
+  await HX.setEmptyStopButton('t1', 1, false, { noUndo: true });
+  const storedC = JSON.parse(localStorage.getItem('hx.sessionGrid./tmp/SessionC'));
+
+  console.log(JSON.stringify({ storedA, storedB, storedC, s0Text, slot0Deact, slot1NoStop }));
+})();
+""")
+        self.assertEqual(out["storedA"]["sceneNames"].get("0"), "SessionA Intro")
+        self.assertEqual(out["storedB"]["sceneNames"].get("0"), "Drop 132 BPM 4/4", "Session B scene names must not be clobbered by Session A")
+        self.assertIn("t1:0", out["storedB"]["deactivated"])
+        self.assertIn("t1:1", out["storedB"]["noStop"])
+        self.assertEqual(out["storedB"]["cueSources"].get("t1:0", {}).get("sourceRegionId"), "regB")
+        self.assertEqual(out["s0Text"], "Drop 132 BPM 4/4")
+        self.assertTrue(out["slot0Deact"])
+        self.assertTrue(out["slot1NoStop"])
+        self.assertEqual(out["storedC"]["sceneNames"].get("0"), "Protected C", "saveGridState guard must refuse overwriting unloaded Session C")
+
+
+    def test_scene_launched_event_emits_once_after_send_for_click_keys_and_api(self):
+        """Round 3 addendum: HX.launchScene emits 'scene-launched' {scene, quantize, viaFollow} once per launch after send."""
+        out = run_node(self, BASE_DOM + r"""
+(async () => {
+  const trace = [];
+  const events = [];
+  HX.launch = { getGlobalQuantize: () => '1/2' };
+  HX.launchScene = (n) => { trace.push('send:' + n); return { ok: true, scene: n }; };
+  HX.on('scene-launched', (payload) => {
+    trace.push('emit:' + payload.scene);
+    events.push(payload);
+  });
+  HX.S.ui.view = 'session';
+  HX.S.session = {
+    name: 'SceneEvent', tempo: 120, sampleRate: 48000, returns: [],
+    master: { id: 'm', name: 'Master', color: '#888', faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    tracks: [
+      { id: 't1', name: 'Drums', color: '#f59e0b', kind: 'audio', clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    ],
+  };
+  const cueTracks = {
+    t1: { trackId: 't1', playingSlot: -1, slots: { 0: { slot: 0, name: 'Loop A', state: 'stopped', empty: false } } },
+  };
+  HX.cues = {
+    available: () => true,
+    rows: 4,
+    columns: () => HX.S.session.tracks,
+    tracks: cueTracks,
+    slot: (tid, n) => (cueTracks[tid] && cueTracks[tid].slots && cueTracks[tid].slots[n]) || null,
+    kick: () => {},
+  };
+  HX.mountSession();
+
+  /* Re-mounting must never double-wrap HX.launchScene */
+  HX.mountSession();
+
+  /* 1. Mouse click on Scene 1 (index 0) */
+  viewSession.querySelector('[data-key="scene:0"]').click();
+  const afterClick = events.slice();
+
+  /* 2. Keyboard 1-8 shortcut path (exact app.js:4508 dispatch, verifying grid lets digit pass through) */
+  const onDocKey = (e) => {
+    if (!e.defaultPrevented && /^[1-8]$/.test(e.key) && HX.S.ui.view === 'session') HX.launchScene(+e.key - 1);
+  };
+  document.addEventListener('keydown', onDocKey);
+  const slot0 = viewSession.querySelector('[data-key="t1:0"]');
+  slot0.dispatch('keydown', { key: '3' });
+  const afterKey = events.slice();
+
+  /* 3. Direct API calls (default and explicit quantize + viaFollow) */
+  HX.launchScene(1);
+  const afterApiDefault = events.slice();
+  HX.launchScene(3, { quantize: '4bars', viaFollow: true });
+  const afterApiFollow = events.slice();
+
+  console.log(JSON.stringify({
+    trace, afterClick, afterKey, afterApiDefault, afterApiFollow,
+  }));
+})();
+""")
+        self.assertEqual(out["trace"], [
+            "send:0", "emit:0",
+            "send:2", "emit:2",
+            "send:1", "emit:1",
+            "send:3", "emit:3",
+        ], "Each launch must send first and emit 'scene-launched' exactly once immediately after")
+        self.assertEqual(len(out["afterClick"]), 1)
+        self.assertEqual(out["afterClick"][0], {"scene": 0, "quantize": "1/2", "viaFollow": False})
+        self.assertEqual(len(out["afterKey"]), 2)
+        self.assertEqual(out["afterKey"][1], {"scene": 2, "quantize": "1/2", "viaFollow": False})
+        self.assertEqual(len(out["afterApiDefault"]), 3)
+        self.assertEqual(out["afterApiDefault"][2], {"scene": 1, "quantize": "1/2", "viaFollow": False})
+        self.assertEqual(len(out["afterApiFollow"]), 4)
+        self.assertEqual(out["afterApiFollow"][3], {"scene": 3, "quantize": "4bars", "viaFollow": True})
+
+
+if __name__ == "__main__":
+    unittest.main()

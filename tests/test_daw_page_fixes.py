@@ -110,7 +110,9 @@ class SmallerThings(unittest.TestCase):
     def test_cue_errors_show_and_no_poll_outside_the_session_view(self):
         c = read("cues.js")
         self.assertIn("HX.emit('cues-error'", c)
-        self.assertIn("if (ms == null && !view) { if (timer) clearTimeout(timer); timer = 0; return; }", c)
+        # outside the Session view the poll stops unless clips are playing/queued or a Session->Arrangement take is open
+        self.assertIn("if (ms == null && !keepPolling) { if (timer) clearTimeout(timer); timer = 0; return; }", c)
+        self.assertIn("const keepPolling = view || C.hasActive() || C.hasPending()", c)
         self.assertIn("if (timer && due <= at) return;", c)             # a read due sooner is never put off (starved poll)
         self.assertIn("const run = !C.error && C.rolling", c)
         self.assertIn("HX.on('cues-error'", read("clips.js"))

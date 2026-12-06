@@ -450,7 +450,8 @@
   };
   HX.launchScene = function (i) {
     const sc = S.scenes && S.scenes[i];
-    if (sc && sc.name && HX.applySceneHeader) HX.applySceneHeader(sc.name);
+    /* the Session grid's launchScene wrapper (clips.js) applies the header itself; only apply it here without one */
+    if (sc && sc.name && HX.applySceneHeader && HX._sceneHeaderApplied == null) HX.applySceneHeader(sc.name);
     const wasPlaying = T.playing;
     const bar = barBeats();
     const startBeat = wasPlaying ? Math.ceil(HX.pos() / bar + 0.0001) * bar : T.stopBeat;
