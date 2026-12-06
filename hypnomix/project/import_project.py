@@ -7,13 +7,13 @@ PROJECT is any of these (the kind is found from the file itself, or named with -
   live        a .als set                                  -> hypnomix als2ardour's full import
   logicx      a .logicx project (a folder; a .band too)   read natively (decoded from packages saved by version 10.7)
   ptx         a .ptx / .ptf / .pts session                read by a reader that comes with the HypnoMix Studio add-on
-                                                          (Apple-silicon Macs only so far): without it this kind cannot run
+                                                          (Apple-silicon Macs, and a beta for Intel Macs and Windows): without it this kind cannot run
   dawproject  a .dawproject file: the open project format several DAWs save and open
   reaper      a .rpp project
   midi        a .mid file (format 0 or 1): each track with notes becomes a MIDI track, every channel message kept as
               it was (note channels, pitch bend, controllers, pressure), so MPE comes across whole
   aaf         an .aaf export: a project exchange file some DAWs and video editors can write. Read by the same
-              add-on as .ptx (Apple-silicon Macs only so far)
+              add-on as .ptx (Apple-silicon Macs, and a beta for Intel Macs and Windows)
 
 OUTDIR becomes the session folder (it must not exist yet, or be empty, and must not be inside the project). The
 audio is copied in; nothing points back into the old project. For every kind but .als only audio inside the

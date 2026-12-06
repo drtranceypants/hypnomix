@@ -149,7 +149,7 @@ GROUPS = [
         ("turnarounddevice", "hypnomix.app.turnarounddevice", "make the HypnoMix Turnaround device: turnarounds, glitches and fills at the end of every phrase, live in Live"),
         ("entrancerdevice", "hypnomix.app.entrancerdevice", "make the HypnoMix Entrancer device: bipolar filter, reverb wash, tempo delay, phaser, width, pump and warmth, live in Live"),
         ("store", "hypnomix.store.cli", "the HypnoMix store: search, install, update and uninstall free and open-source plug-ins, synths, drum kits and sample packs"),
-        ("engine", "hypnomix.app.engine_addon", "HypnoMix Studio, the add-on (engine 0.3.0, Apple-silicon Macs only; not available for Intel Macs or Windows yet): what is added, and (only with --yes) fetch it once, checked against a SHA-256 before it is used, or remove it; report first"),
+        ("engine", "hypnomix.app.engine_addon", "HypnoMix Studio, the add-on (Apple-silicon Macs on macOS 13 or later; beta for Intel Macs and Windows 10/11 64-bit): what is added, and (only with --yes) fetch it once, checked against a SHA-256 before it is used, or remove it; report first"),
     ]),
     ("Setup", [
         ("install", "hypnomix.install", "install the Live remote script into Live's User Library (--dry-run shows it first)"),

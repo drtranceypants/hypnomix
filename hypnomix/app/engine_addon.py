@@ -19,7 +19,8 @@ for each platform and added from Setup (or with this command), only when you ask
 Where: <HypnoMix home>/engine/<version>/ (the home is ~/.hypnomix, or the folder HYPNOMIX_HOME names). The address and the
 SHA-256 come only from hypnomix/app/engine_addon.json, which ships inside this app; nothing in a request, a file on
 disk or an environment variable can name another address. The engine is published for Apple-silicon Macs
-(mac-arm64) only. Where the manifest names no archive for this computer, the command says "HypnoMix Studio is not available
+(mac-arm64, macOS 13 or later), and as a beta for Intel Macs (macOS 11 or later) and Windows 10/11 64-bit: a platform
+marked "beta" in the manifest has not been tested on real hardware yet, and the app says so. Where the manifest names no archive for this computer, the command says "HypnoMix Studio is not available
 for <place> yet" and fetches nothing. A failed or interrupted add leaves nothing
 half-added and can simply be run again. A newer app may name a newer engine: it says so, and adding it keeps the old one
 until the new one has run once, then removes the old one.
@@ -85,9 +86,10 @@ class AddonError(Exception):
 
 # ---------------------------------------------------------------- the manifest (shipped inside the app)
 def manifest():
-    """The shipped manifest: {"engine": version, "platforms": {key: {"url", "sha256", "size", "signature"}}}, each
-    platform only when its entry is whole (an https address, a SHA-256, a size). A damaged file gives an engine of ""
-    and no platforms."""
+    """The shipped manifest: {"engine": version, "platforms": {key: {"url", "sha256", "size", "signature", "beta",
+    "min_os"}}}, each platform only when its entry is whole (an https address, a SHA-256, a size). "beta" (True when the
+    engine for that platform is untested on real hardware) and "min_os" (the oldest system, e.g. "macOS 13") are
+    optional. A damaged file gives an engine of "" and no platforms."""
     try:
         d = json.loads(MANIFEST.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -111,7 +113,9 @@ def manifest():
         if not (isinstance(url, str) and _https(url) and isinstance(sha, str) and SHA.fullmatch(sha.lower())
                 and isinstance(size, int) and not isinstance(size, bool) and size > 0):
             continue
-        out[key] = {"url": url, "sha256": sha.lower(), "size": size, "signature": sig.strip()}
+        mos = e.get("min_os", "")
+        out[key] = {"url": url, "sha256": sha.lower(), "size": size, "signature": sig.strip(),
+                    "beta": e.get("beta") is True, "min_os": mos.strip()[:60] if isinstance(mos, str) else ""}
     return {"engine": ver, "platforms": out, "public_key": pub}
 
 
@@ -401,7 +405,11 @@ def state():
         msg = f"HypnoMix Studio {have[0]} is added."
     else:
         msg = unavailable_message()
-    return dict(available=bool(e), supported=sup, platform=key, version=cur, installed=have[0] if have else "", versions=have, current=current,
+    beta = bool(e and e.get("beta"))
+    if beta:
+        msg += (f" HypnoMix Studio for {'Intel Macs' if key == 'darwin-x86_64' else _place(key)} is a beta: it has not been tested on many computers yet. If it gives you"
+                " trouble, HypnoMix Standalone works with Live, REAPER or another DAW.")
+    return dict(available=bool(e), supported=sup, beta=beta, min_os=(e.get("min_os") or "") if e else "", platform=key, version=cur, installed=have[0] if have else "", versions=have, current=current,
                 needs_update=needs_update, size=e["size"] if e else 0, size_text=_size_text(e["size"] if e else 0),
                 where=str(root() / cur) if cur else str(root()), program=str(f) if f else "", running=running(),
                 message=msg, what=WHAT, licence=LICENCE, job=job, busy=job["status"] in _BUSY)
@@ -414,10 +422,10 @@ def brief():
     """What the DAW view needs: is there an engine from the add-on, and is a newer one wanted."""
     try:
         s = state()
-        return dict(available=s["available"], supported=s["supported"], installed=s["installed"], version=s["version"], current=s["current"],
+        return dict(available=s["available"], supported=s["supported"], beta=s["beta"], installed=s["installed"], version=s["version"], current=s["current"],
                     needs_update=s["needs_update"], message=s["message"] if (s["needs_update"] or s["available"] or not s["supported"]) else "")
     except Exception:
-        return dict(available=False, supported=False, installed="", version="", current=False, needs_update=False, message="")
+        return dict(available=False, supported=False, beta=False, installed="", version="", current=False, needs_update=False, message="")
 
 
 # ---------------------------------------------------------------- the kit check (the same as packaging/mac/check_kit.sh)
