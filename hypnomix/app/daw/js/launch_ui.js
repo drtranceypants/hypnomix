@@ -553,33 +553,11 @@
 
   I.invalidateDomCache = invalidateDomCache;
 
-  const PHONE_DEMOTE_IDS = ['btnMidiMap', 'globalQuant', 'btnBackToArr', 'btnReenableAuto', 'btnAutoArm', 'btnOverdub', 'btnSessionRec', 'topCountIn', 'btnClickOpts'];
-  let phoneDemoted = false, phoneTrObs = null;
-  const syncPhoneTransport = () => {
-    const doc = typeof document !== 'undefined' ? document : null;
-    if (!doc || !doc.getElementById) return;
-    const tr = doc.getElementById('transport'), pop = doc.getElementById('transportPop'), wrap = doc.getElementById('transportMenuWrap');
-    const row = pop && pop.querySelector ? pop.querySelector('.tr-demoted-row') : null;
-    if (!tr || !pop || !row) return;
-    if (!phoneTrObs && typeof MutationObserver === 'function') { phoneTrObs = new MutationObserver(syncPhoneTransport); phoneTrObs.observe(tr, { childList: true }); }
-    const vw = (typeof window !== 'undefined' && window.innerWidth) || 0;
-    if (vw > 0 && vw <= 480) {
-      let moved = false;
-      for (let i = 0; i < PHONE_DEMOTE_IDS.length; i++) { const el = doc.getElementById(PHONE_DEMOTE_IDS[i]); if (el && el.parentElement === tr) { row.insertBefore(el, row.firstChild); moved = true; } }
-      if (moved || row.childElementCount > 0) {
-        row.hidden = false;
-        if (row.previousElementSibling && row.previousElementSibling.classList && row.previousElementSibling.classList.contains('top-pop-h')) row.previousElementSibling.hidden = false;
-        if (wrap) wrap.hidden = false;
-        phoneDemoted = true;
-      }
-    } else if (phoneDemoted) { phoneDemoted = false; if (typeof HX.syncTransportOverflow === 'function') HX.syncTransportOverflow(); }
-  };
   if (typeof HX.on === 'function') {
     const scheduleFull = () => { invalidateDomCache(); if (typeof queueMicrotask === 'function') queueMicrotask(() => L.syncSlotDecorations({ full: true })); else L.syncSlotDecorations({ full: true }); };
     HX.on('cues-structure', scheduleFull);
-    HX.on('view', (v) => { closeQuantMenu(); syncPhoneTransport(); if (v === 'session') { scheduleFull(); syncCompactQBar(); } else L.closeSceneFollowPopover(); });
-    HX.on('session', () => { closeQuantMenu(); L.closeSceneFollowPopover(); scheduleFull(); syncPhoneTransport(); });
-    HX.on('live', () => syncPhoneTransport());
+    HX.on('view', (v) => { closeQuantMenu(); if (v === 'session') { scheduleFull(); syncCompactQBar(); } else L.closeSceneFollowPopover(); });
+    HX.on('session', () => { closeQuantMenu(); L.closeSceneFollowPopover(); scheduleFull(); });
     HX.on('launch-quant', () => syncGlobalBtn());
     /* Incremental diff ONLY on 150 ms cues polls — zero querySelectorAll */
     HX.on('cues', () => { if (S.ui && S.ui.view && S.ui.view !== 'session') return; L.syncSlotDecorations(); });
@@ -592,6 +570,5 @@
     document.addEventListener('pointerdown', (e) => { if (quantPopoverEl && !(quantPopoverEl.contains && quantPopoverEl.contains(e.target)) && !(quantAnchorEl && quantAnchorEl.contains && quantAnchorEl.contains(e.target))) closeQuantMenu(); }, true);
     document.addEventListener('keydown', (e) => { if (e && e.key === 'Escape' && quantPopoverEl) { if (typeof e.preventDefault === 'function') e.preventDefault(); const a = quantAnchorEl; closeQuantMenu(); if (a && typeof a.focus === 'function') a.focus(); } });
   }
-  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') window.addEventListener('resize', () => { closeQuantMenu(); syncCompactQBar(); syncPhoneTransport(); });
-  if (typeof setTimeout === 'function') setTimeout(syncPhoneTransport, 0);
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') window.addEventListener('resize', () => { closeQuantMenu(); syncCompactQBar(); });
 })();

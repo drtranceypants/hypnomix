@@ -786,39 +786,50 @@
       }
     });
   };
+  const positionTopMenu = (m) => {
+    if (!m || !m.pop || m.pop.hidden || !m.btn || !m.btn.getBoundingClientRect) return;
+    const r = m.btn.getBoundingClientRect();
+    if (!r || r.width <= 0 || r.height <= 0 || (m.btn.closest && m.btn.closest('[hidden]'))) {
+      m.pop.hidden = true;
+      m.btn.setAttribute('aria-expanded', 'false');
+      return;
+    }
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 800;
+    const inMorePop = !!(m.pop.closest && m.pop.closest('.hx-more-pop'));
+    m.pop.style.position = 'fixed';
+    m.pop.style.top = Math.round(r.bottom + 4) + 'px';
+    m.pop.style.bottom = 'auto';
+    m.pop.style.left = Math.round(r.left) + 'px';
+    m.pop.style.right = 'auto';
+    m.pop.style.maxWidth = Math.max(160, vw - 16) + 'px';
+    m.pop.style.maxHeight = Math.max(160, vh - 24) + 'px';
+    m.pop.style.overflowY = 'auto';
+    m.pop.style.zIndex = inMorePop ? '920' : '80';
+    const pr = m.pop.getBoundingClientRect();
+    let left = Math.round(r.left);
+    if (left + pr.width > vw - 8) left = Math.round(vw - pr.width - 8);
+    if (left < 8) left = 8;
+    m.pop.style.left = left + 'px';
+    let top = Math.round(r.bottom + 4);
+    if (top + pr.height > vh - 12) {
+      if (r.top - pr.height - 4 >= 12) {
+        top = Math.round(r.top - pr.height - 4);
+      } else {
+        top = Math.max(12, Math.round(vh - pr.height - 12));
+      }
+    }
+    if (top < 12) top = 12;
+    m.pop.style.top = top + 'px';
+  };
+  const repositionOpenTopMenus = () => {
+    topMenus.forEach((m) => { if (m && m.pop && !m.pop.hidden) positionTopMenu(m); });
+  };
   const openTopMenu = (m) => {
     closeAllTopMenus(m.pop);
     m.pop.hidden = false;
     m.btn.setAttribute('aria-expanded', 'true');
-    if (m.btn.getBoundingClientRect) {
-      const r = m.btn.getBoundingClientRect();
-      const vw = window.innerWidth || 1280;
-      const vh = window.innerHeight || 800;
-      const inMorePop = !!(m.pop.closest && m.pop.closest('.hx-more-pop'));
-      m.pop.style.position = 'fixed';
-      m.pop.style.top = Math.round(r.bottom + 4) + 'px';
-      m.pop.style.bottom = 'auto';
-      m.pop.style.left = Math.round(r.left) + 'px';
-      m.pop.style.right = 'auto';
-      m.pop.style.maxHeight = Math.max(160, vh - 24) + 'px';
-      m.pop.style.overflowY = 'auto';
-      m.pop.style.zIndex = inMorePop ? '920' : '80';
-      const pr = m.pop.getBoundingClientRect();
-      let left = Math.round(r.left);
-      if (pr.right > vw - 8) left = Math.round(vw - pr.width - 8);
-      if (left < 8) left = 8;
-      m.pop.style.left = left + 'px';
-      let top = Math.round(r.bottom + 4);
-      if (top + pr.height > vh - 12) {
-        if (r.top - pr.height - 4 >= 12) {
-          top = Math.round(r.top - pr.height - 4);
-        } else {
-          top = Math.max(12, Math.round(vh - pr.height - 12));
-        }
-      }
-      if (top < 12) top = 12;
-      m.pop.style.top = top + 'px';
-    }
+    positionTopMenu(m);
     if (m.onOpen) m.onOpen();
   };
   topMenus.forEach((m) => {
@@ -859,6 +870,18 @@
   document.addEventListener('keydown', (ev) => {
     if (ev.key === 'Escape') closeAllTopMenus(null);
   });
+  let topMenuPosRaf = 0;
+  const scheduleRepositionTopMenus = () => {
+    if (!topMenus.some((m) => m && m.pop && !m.pop.hidden)) return;
+    if (topMenuPosRaf) return;
+    if (typeof requestAnimationFrame === 'function') {
+      topMenuPosRaf = requestAnimationFrame(() => { topMenuPosRaf = 0; repositionOpenTopMenus(); });
+    } else {
+      repositionOpenTopMenus();
+    }
+  };
+  window.addEventListener('resize', scheduleRepositionTopMenus);
+  window.addEventListener('orientationchange', scheduleRepositionTopMenus);
 
   /* ── Ableton-inspired top app bar menus (File, Edit, Create, View, Options, Help) ── */
   {
@@ -2582,10 +2605,12 @@
         return rows.some((row) => Array.from(row.children || []).some((c) => !c.hidden && c.tagName !== 'LABEL' && c.id !== 'countInSel'));
       };
 
+      const setHidden = (el, val) => { if (el && el.hidden !== !!val) el.hidden = !!val; };
+
       const syncPopSections = () => {
         const children = Array.from(popEl.children || []);
         let curHead = null, headHasVisible = false;
-        const flushHead = () => { if (curHead) curHead.hidden = !headHasVisible; };
+        const flushHead = () => { if (curHead) setHidden(curHead, !headHasVisible); };
         children.forEach((ch) => {
           if (ch.classList && ch.classList.contains('top-pop-h')) {
             flushHead();
@@ -2595,7 +2620,7 @@
             const hasActiveBtn = Array.from(ch.children || []).some((c) => !c.hidden && c.tagName !== 'LABEL' && c.id !== 'countInSel');
             const hasCountIn = !!ch.querySelector && !!ch.querySelector('#countInSel') && !document.getElementById('topCountIn');
             const showRow = hasActiveBtn || hasCountIn;
-            ch.hidden = !showRow;
+            setHidden(ch, !showRow);
             if (showRow) headHasVisible = true;
           }
         });
@@ -2618,11 +2643,49 @@
         return false;
       };
 
+      const isPhoneCompact = () => {
+        const vw = (typeof window !== 'undefined' && window.innerWidth) || 0;
+        return vw > 0 && vw <= 480;
+      };
+
+      const loudEl = HX.$('#loudField');
       let syncing = false;
-      const syncTransportOverflow = () => {
+      let lastSyncedW = -1;
+      let lastSyncedPhone = null;
+      let lastSyncedLoudHidden = null;
+
+      const syncTransportOverflow = (force) => {
         if (syncing || !transportEl.getBoundingClientRect || transportEl.clientWidth <= 0) return;
+        const curW = Math.round(transportEl.clientWidth);
+        const phone = isPhoneCompact();
+        const loudHidden = loudEl ? !!loudEl.hidden : true;
+        if (!force && lastSyncedPhone === phone && lastSyncedLoudHidden === loudHidden && Math.abs(curW - lastSyncedW) < 1) {
+          return;
+        }
         syncing = true;
         try {
+          lastSyncedW = curW;
+          lastSyncedPhone = phone;
+          lastSyncedLoudHidden = loudHidden;
+
+          /* Single-owner phone mode (<=480 px): idempotently collapse secondary transport controls into More ▾
+             without restoring/re-demoting existing nodes so idle frames & focus inside #transportPop never thrash. */
+          if (phone) {
+            if (transportEl.classList.contains('adaptive-row')) transportEl.classList.remove('adaptive-row');
+            slots.forEach(restoreToPop);
+            setHidden(extras, true);
+            for (let i = demoteSlots.length - 1; i >= 0; i--) {
+              const d = demoteSlots[i];
+              if (!d || !d.el) continue;
+              if (d.el.parentElement !== demoteRow) demoteRow.appendChild(d.el);
+            }
+            setHidden(trailingSep, true);
+            setHidden(menuWrap, !hasVisiblePopControl());
+            syncPopSections();
+            if (!popEl.hidden) repositionOpenTopMenus();
+            return;
+          }
+
           restoreAllCore();
 
           const avail = Math.floor(transportEl.clientWidth) - 16;
@@ -2642,14 +2705,14 @@
           });
 
           /* Temporarily place all promotable controls into extras so we can measure exact widths at current zoom */
-          extras.hidden = false;
+          setHidden(extras, false);
           slots.forEach((s) => { if (s.el.parentElement !== extras) extras.appendChild(s.el); });
           const itemWidths = slots.map((s) => Math.ceil(s.el.getBoundingClientRect().width));
 
           const wasMenuHidden = menuWrap.hidden;
-          menuWrap.hidden = false;
+          setHidden(menuWrap, false);
           const menuW = Math.ceil(menuWrap.getBoundingClientRect().width) || 68;
-          menuWrap.hidden = wasMenuHidden;
+          setHidden(menuWrap, wasMenuHidden);
 
           const allExtrasW = itemWidths.reduce((a, b) => a + b, 0) + Math.max(0, slots.length - 1) * gap;
           const popStillHasItems = hasVisiblePopControl();
@@ -2659,11 +2722,11 @@
           if (fitsAll) {
             /* Every More control fits neatly on the centered transport bar — no dropdown needed */
             transportEl.classList.add('adaptive-row');
-            extras.hidden = slots.length === 0;
-            menuWrap.hidden = false;
+            setHidden(extras, slots.length === 0);
+            setHidden(menuWrap, false);
             if (!isTransportOverflowing()) {
-              menuWrap.hidden = true;
-              popEl.hidden = true;
+              setHidden(menuWrap, true);
+              setHidden(popEl, true);
               moreBtn.setAttribute('aria-expanded', 'false');
             }
           }
@@ -2674,8 +2737,8 @@
               transportEl.classList.remove('adaptive-row');
               slots.forEach(restoreToPop);
               overflowCount = slots.length;
-              extras.hidden = true;
-              menuWrap.hidden = false;
+              setHidden(extras, true);
+              setHidden(menuWrap, false);
             } else {
               transportEl.classList.add('adaptive-row');
               let used = 0;
@@ -2692,17 +2755,17 @@
                   overflowCount++;
                 }
               });
-              extras.hidden = kept === 0;
-              menuWrap.hidden = overflowCount === 0 && !hasVisiblePopControl();
+              setHidden(extras, kept === 0);
+              setHidden(menuWrap, overflowCount === 0 && !hasVisiblePopControl());
               /* Post-layout guard: never let More ▾ or any promoted button exceed the transport bar */
               while (extras.lastElementChild && isTransportOverflowing()) {
                 const last = slots.find((s) => s.el === extras.lastElementChild);
                 if (!last) break;
                 restoreToPop(last);
                 overflowCount++;
-                menuWrap.hidden = false;
+                setHidden(menuWrap, false);
               }
-              extras.hidden = extras.childElementCount === 0;
+              setHidden(extras, extras.childElementCount === 0);
               if (isTransportOverflowing()) {
                 transportEl.classList.remove('adaptive-row');
               }
@@ -2714,61 +2777,70 @@
           if (isTransportOverflowing()) {
             transportEl.classList.remove('adaptive-row');
             slots.forEach(restoreToPop);
-            extras.hidden = true;
-            menuWrap.hidden = false;
+            setHidden(extras, true);
+            setHidden(menuWrap, false);
             for (let i = 0; i < demoteSlots.length; i++) {
               if (!isTransportOverflowing()) break;
               const d = demoteSlots[i];
               if (!d || d.el.hidden) continue;
               if (typeof getComputedStyle === 'function' && getComputedStyle(d.el).display === 'none') continue;
-              demoteRow.insertBefore(d.el, demoteRow.firstChild);
+              if (d.el.parentElement !== demoteRow) demoteRow.insertBefore(d.el, demoteRow.firstChild);
               overflowCount++;
-              if (trailingSep && i === 4) trailingSep.hidden = true;
+              if (trailingSep && i === 4) setHidden(trailingSep, true);
             }
           }
 
           const hasAnyInPop = hasVisiblePopControl();
-          menuWrap.hidden = !hasAnyInPop;
+          setHidden(menuWrap, !hasAnyInPop);
           if (!hasAnyInPop) {
-            popEl.hidden = true;
+            setHidden(popEl, true);
             moreBtn.setAttribute('aria-expanded', 'false');
           }
           syncPopSections();
+          if (!popEl.hidden) repositionOpenTopMenus();
         } finally {
           syncing = false;
         }
       };
 
-      HX.syncTransportOverflow = syncTransportOverflow;
-      const scheduleOverflow = () => {
-        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(syncTransportOverflow);
-        else syncTransportOverflow();
+      HX.syncTransportOverflow = () => syncTransportOverflow(true);
+      let overflowRaf = 0;
+      const scheduleOverflow = (force) => {
+        if (force) lastSyncedW = -1;
+        if (overflowRaf) return;
+        if (typeof requestAnimationFrame === 'function') {
+          overflowRaf = requestAnimationFrame(() => { overflowRaf = 0; syncTransportOverflow(!!force); });
+        } else {
+          syncTransportOverflow(!!force);
+        }
       };
       if (typeof ResizeObserver === 'function') {
-        const ro = new ResizeObserver(scheduleOverflow);
+        const ro = new ResizeObserver(() => {
+          const curW = Math.round(transportEl.clientWidth);
+          if (curW > 0 && (Math.abs(curW - lastSyncedW) >= 1 || isPhoneCompact() !== lastSyncedPhone)) {
+            scheduleOverflow(false);
+          }
+        });
         ro.observe(transportEl);
-        const loudEl = HX.$('#loudField');
-        if (loudEl) ro.observe(loudEl);
       }
-      if (typeof MutationObserver === 'function') {
-        const loudEl = HX.$('#loudField');
-        if (loudEl) {
-          new MutationObserver(syncTransportOverflow).observe(loudEl, {
-            attributes: true, attributeFilter: ['hidden', 'style', 'class'],
-            childList: true, characterData: true, subtree: true,
-          });
-        }
+      if (typeof MutationObserver === 'function' && loudEl) {
+        /* Observe ONLY hidden attribute changes (real control-set change), never meter text ticks */
+        new MutationObserver(() => {
+          const lh = !!loudEl.hidden;
+          if (lh !== lastSyncedLoudHidden) scheduleOverflow(false);
+        }).observe(loudEl, { attributes: true, attributeFilter: ['hidden'] });
       }
-      window.addEventListener('resize', scheduleOverflow);
+      window.addEventListener('resize', () => scheduleOverflow(false));
+      window.addEventListener('orientationchange', () => scheduleOverflow(true));
       if (HX.on) {
-        HX.on('scale', scheduleOverflow);
-        HX.on('theme', scheduleOverflow);
-        HX.on('live', scheduleOverflow);
+        HX.on('scale', () => scheduleOverflow(true));
+        HX.on('theme', () => scheduleOverflow(true));
+        HX.on('live', () => scheduleOverflow(true));
       }
       if (document.fonts && document.fonts.ready && document.fonts.ready.then) {
-        document.fonts.ready.then(scheduleOverflow);
+        document.fonts.ready.then(() => scheduleOverflow(true));
       }
-      scheduleOverflow();
+      scheduleOverflow(true);
     }
   }
 
