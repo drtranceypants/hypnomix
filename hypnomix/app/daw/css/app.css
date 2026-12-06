@@ -4167,7 +4167,7 @@ body:has(#hxMappingPanel:not([hidden])) .toast { top: calc(var(--app-h, 28px) + 
   .main { min-height: 0; }
   .bottom-row { min-height: 0; overflow: hidden; }
   .app:not(.bottom-min):not([data-view="review"]) .devices { min-height: 0; }
-  .status .status-loud, .status .status-report, #app footer.status .status-sel, #app footer.status #engineStatus { display: none; }
+  .status .status-report, #app footer.status .status-sel, #app footer.status #engineStatus { display: none; }
   .status { gap: var(--s3); overflow: hidden; }
 }
 
