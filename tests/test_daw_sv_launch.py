@@ -322,6 +322,57 @@ class TestGlobalLaunchQuantizationAndShortcuts(unittest.TestCase):
         # R2-14: globalLaunchQuant has send() so store.js never logs "(local) skipped: mock track"
         self.assertTrue(out["hasSend"])
 
+    def test_r2_10_key_map_and_midi_map_mode_never_intercept_enter_or_shortcuts(self):
+        out = _run_node(
+            f"""
+            let keyHandler = null;
+            let keyMapOn = true;
+            let midiMapOn = false;
+            const launches = [];
+            const activeSlot = {{
+              tagName: 'DIV',
+              classList: {{ contains: (c) => c === 'slot' || c === 'clip' }},
+              dataset: {{ key: '23271:0' }},
+              closest: () => true,
+            }};
+            global.document = {{
+              activeElement: activeSlot,
+              getElementById: () => null,
+              addEventListener: (ev, fn, cap) => {{ if (ev === 'keydown' && cap) keyHandler = fn; }},
+            }};
+            global.window = {{
+              HX: {{
+                S: {{ session: {{}}, ui: {{ view: 'session' }} }},
+                keyboardFocus: () => true,
+                keyMap: {{ isMode: () => keyMapOn }},
+                midiMap: {{ isMapMode: () => midiMapOn }},
+                cues: {{ available: () => true, tracks: {{ '23271': {{ slots: {{ 0: {{ slot: 0, empty: false }} }} }} }}, slot: () => ({{ slot: 0, empty: false }}) }},
+                mcp: {{ connected: true, has: () => true, async call(n, a) {{ launches.push(n); return {{ ok: true }}; }} }},
+              }},
+            }};
+            {REQUIRE_LAUNCH_ALL}
+            const fire = (ev) => {{
+              let prevented = false, stopped = false;
+              const handled = keyHandler(Object.assign({{
+                target: activeSlot,
+                preventDefault() {{ prevented = true; }},
+                stopImmediatePropagation() {{ stopped = true; }},
+              }}, ev));
+              return {{ handled, prevented, stopped }};
+            }};
+            const enterInKeyMap = fire({{ key: 'Enter', code: 'Enter' }});
+            const quantInKeyMap = fire({{ key: '^', code: 'Digit6', altKey: true, shiftKey: true }});
+            keyMapOn = false; midiMapOn = true;
+            const enterInMidiMap = fire({{ key: 'Enter', code: 'Enter' }});
+            console.log(JSON.stringify({{ enterInKeyMap, quantInKeyMap, enterInMidiMap, launches }}));
+            """
+        )
+        self.assertFalse(out["enterInKeyMap"]["handled"])
+        self.assertFalse(out["enterInKeyMap"]["prevented"])
+        self.assertFalse(out["quantInKeyMap"]["handled"])
+        self.assertFalse(out["enterInMidiMap"]["handled"])
+        self.assertEqual(out["launches"], [])
+
 
 class TestLaunchModesHeldSlotsAndRaces(unittest.TestCase):
     def test_f02_repeat_stays_repeat_across_five_consecutive_presses_on_engine(self):

@@ -290,12 +290,14 @@
       window.removeEventListener('pointerup', done, true);
       window.removeEventListener('mouseup', done, true);
       window.removeEventListener('pointercancel', done, true);
+      window.removeEventListener('blur', done, true);
       L.triggerSlotUp(trackId, slot, { source: 'mouse' });
       scheduleClickSuppressCleanup(suppressEntry);
     };
     window.addEventListener('pointerup', done, true);
     window.addEventListener('mouseup', done, true);
     window.addEventListener('pointercancel', done, true);
+    window.addEventListener('blur', done, true);
   }
 
   L.bindSlotPointerEvents = function (el, trackId, slot) {
@@ -360,6 +362,8 @@
 
   L.handleGlobalKeyDown = function (e) {
     if (!e || (HX.noEngineScreen && HX.noEngineScreen()) || (HX.modalOpen && HX.modalOpen()) || isTypingTarget(e.target)) return false;
+    /* Never intercept Enter/Space/Shift+Enter/Alt+Shift+6..0 while Key Map or MIDI Map mode is active (R2-10) */
+    if ((HX.keyMap && HX.keyMap.isMode && HX.keyMap.isMode()) || (HX.midiMap && HX.midiMap.isMapMode && HX.midiMap.isMapMode())) return false;
     const mod = !!(e.metaKey || e.ctrlKey);
 
     /* Never hijack Cmd+digit; use Alt+Shift+6..0 strictly while Session view has focus (fixes F-06) */
