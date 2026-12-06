@@ -1835,6 +1835,36 @@ class TestMergedReviewR4Fixes(unittest.TestCase):
         self.assertFalse(out["activeAfterEv"])
         self.assertEqual(out["faAfterEv"], "next")
 
+    def test_m03_has_follow_playing_tri_and_global_follow_btn_contrast(self):
+        out = _run_node(
+            f"""
+            let styleText = '';
+            const window = {{
+              HX: {{
+                S: {{ session: {{ id: 'm03-s' }}, ui: {{ view: 'session' }} }},
+                on: () => {{}}, emit: () => {{}},
+              }},
+              localStorage: {{ getItem: () => null, setItem: () => {{}} }},
+            }};
+            global.window = window; global.localStorage = window.localStorage;
+            global.document = {{
+              head: {{ appendChild: (el) => {{ styleText += el.textContent || ''; }} }},
+              getElementById: () => null,
+              createElement: () => ({{ id: '', textContent: '' }}),
+            }};
+            require({json.dumps(str(JS / "launch.js"))});
+            require({json.dumps(str(JS / "launch_ui.js"))});
+            window.HX.launch._internal.ensureLaunchStyles();
+            console.log(JSON.stringify({{ styleText }}));
+            """
+        )
+        css = out["styleText"]
+        self.assertNotIn(".slot.clip.has-follow .tri", css)
+        self.assertNotIn("border: none !important", css)
+        self.assertNotRegex(css, r"#btnGlobalFollow\.on\s*\{[^}]*color:\s*var\(--acc")
+        self.assertIn(".scene.has-follow.playing .tri", css)
+        self.assertIn("var(--sg-play", css)
+
 
 if __name__ == "__main__":
     unittest.main()
