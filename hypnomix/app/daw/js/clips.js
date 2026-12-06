@@ -4070,7 +4070,7 @@
               { header: s.name },
               { label: 'Launch Clip', run: launchDemo },
               { label: 'Stop Track', run: () => HX.stopTrackClip && HX.stopTrackClip(t.id) },
-              { label: (s.deactivated || deactivatedSlots.has(key)) ? 'Activate Clip' : 'Deactivate Clip', kbd: '0', run: () => HX.toggleDeactivateSelectedSlots() },
+              { label: (s.deactivated || deactivatedSlots.has(key)) ? 'Activate Clip' : 'Deactivate Clip', kbd: '0', run: () => Promise.resolve(HX.toggleDeactivateSelectedSlots()).catch(() => {}) },
               { sep: true },
               { label: 'Show Clip in Bottom Bar', run: () => openBottomClipView(true) },
               { label: 'Rename Slot…', run: () => { const next = typeof prompt === 'function' ? prompt('Rename clip:', s.name) : null; if (next && next.trim()) { s.name = next.trim(); render(); } } },
@@ -4727,7 +4727,7 @@
     let r = at[0], c = at[1];
     if (k === '0' && !e.repeat) {
       e.preventDefault(); e.stopPropagation();
-      HX.toggleDeactivateSelectedSlots();
+      Promise.resolve(HX.toggleDeactivateSelectedSlots()).catch(() => {});
       return;
     }
     if (k === 'Escape' && pick) { e.preventDefault(); e.stopPropagation(); setPick(null); HX.toast('Let go of the region'); return; }

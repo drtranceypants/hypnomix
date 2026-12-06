@@ -6258,6 +6258,184 @@ class TestRound10Fixes(unittest.TestCase):
         self.assertEqual(out["afterAbandonedDup"]["scene2Name"], "Scene 3")
         self.assertEqual(out["afterAbandonedDup"]["sceneBeats"], {"0": 4, "1": 8})
 
+    def test_r9_8_slotkey_zero_and_fire_and_forget_callers_catch_timeout_rejections(self):
+        out = _run_node(
+            f"""
+            const unhandled = [];
+            process.on('unhandledRejection', (err) => {{
+              unhandled.push(String((err && err.message) || err));
+            }});
+            const listeners = {{}};
+            const toasts = [];
+            const mkEl = (tag, cls) => {{
+              const set = new Set((cls || '').split(/\\s+/).filter(Boolean));
+              const ds = {{}}, kids = [], evs = {{}};
+              const el = {{
+                tagName: String(tag || 'div').toUpperCase(), dataset: ds, children: kids, kids,
+                style: {{ setProperty: () => {{}}, removeProperty: () => {{}} }}, tabIndex: -1,
+                classList: {{
+                  add: (...cs) => cs.forEach((c) => set.add(c)),
+                  remove: (...cs) => cs.forEach((c) => set.delete(c)),
+                  toggle: (c, f) => (f === undefined ? (set.has(c) ? (set.delete(c), false) : (set.add(c), true)) : (f ? (set.add(c), true) : (set.delete(c), false))),
+                  contains: (c) => set.has(c),
+                }},
+                setAttribute: (k, v) => {{
+                  if (k === 'role') el._role = String(v);
+                  if (k.startsWith('data-')) ds[k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase())] = String(v);
+                }},
+                getAttribute: () => null,
+                append: (...ns) => ns.forEach((n) => {{ if (n && typeof n === 'object') {{ n.parentNode = el; kids.push(n); }} }}),
+                appendChild: (n) => {{ if (n && typeof n === 'object') {{ n.parentNode = el; kids.push(n); }} return n; }},
+                replaceChildren: (...ns) => {{ kids.length = 0; el.append(...ns); }},
+                addEventListener: (ev, fn) => {{ (evs[ev] = evs[ev] || []).push(fn); }},
+                removeEventListener: () => {{}},
+                _fire: (ev, e) => {{ (evs[ev] || []).forEach((fn) => fn(e)); }},
+                querySelector: () => null, querySelectorAll: () => [],
+                closest: () => null, contains: () => false, focus: () => {{}}, click: () => {{}},
+              }};
+              return el;
+            }};
+            const viewEl = mkEl('div', ''), gridEl = mkEl('div', 'sg'), stripEl = mkEl('div', ''), qbarWrap = mkEl('div', '');
+            viewEl.append(gridEl, stripEl, qbarWrap);
+            const h = (tagSpec, attrs, ...children) => {{
+              const parts = String(tagSpec || 'div').split('.');
+              const el = mkEl(parts[0] || 'div', parts.slice(1).join(' '));
+              if (attrs && typeof attrs === 'object') {{
+                for (const [k, v] of Object.entries(attrs)) {{
+                  if (k.startsWith('data-')) el.setAttribute(k, v);
+                  else if (k === 'class') String(v).split(/\\s+/).filter(Boolean).forEach((c) => el.classList.add(c));
+                }}
+              }}
+              const flat = (arr) => arr.forEach((c) => (Array.isArray(c) ? flat(c) : (c && typeof c === 'object' && el.appendChild(c))));
+              flat(children);
+              return el;
+            }};
+            const findNode = (node, pred) => {{
+              if (!node || typeof node !== 'object') return null;
+              if (pred(node)) return node;
+              for (const k of (node.kids || [])) {{
+                const hit = findNode(k, pred);
+                if (hit) return hit;
+              }}
+              return null;
+            }};
+            const uiSlots = {{
+              0: {{ slot: 0, empty: false, name: 'Kick', regionId: 'r0', beats: 4, quantize: 'bar', launchStyle: 'retrigger', state: 'stopped' }},
+            }};
+            let cueSetPropsCalled = 0;
+            const window = {{
+              addEventListener: () => {{}}, removeEventListener: () => {{}},
+              HX: {{
+                h, T: {{ playing: false }}, pos: () => 0,
+                $: (sel) => (sel === '#viewSession' ? viewEl : sel === '#sesGrid' ? gridEl : sel === '#sesStrip' ? stripEl : sel === '#sesBar' ? qbarWrap : null),
+                prefs: {{ get: (_, d) => d, set: () => {{}} }},
+                cues: {{
+                  available: () => true, rolling: false, rows: 8, sr: 48000, sample: 0,
+                  columns: () => window.HX.S.session.tracks,
+                  tracks: {{ '130': {{ trackId: '130', name: 'Drums', dataType: 'audio', playingSlot: -1, slots: uiSlots }} }},
+                  slot: (tid, n) => (tid === '130' ? uiSlots[n] || null : null),
+                  apply: () => {{}},
+                  kick: () => {{}},
+                }},
+                cueSetClip: async () => ({{ ok: true }}),
+                cueSetProps: (tid, slot, props) => window.HX.mcp.call('cue_set_props', Object.assign({{ track_id: tid, slot }}, props)),
+                mcp: {{
+                  connected: true,
+                  has: (t) => ['cue_list', 'cue_set_props', 'cue_launch', 'cue_stop'].includes(t),
+                  call: (name) => {{
+                    if (name === 'cue_set_props') {{
+                      cueSetPropsCalled++;
+                      return new Promise(() => {{}}); /* hangs past timeout */
+                    }}
+                    if (name === 'cue_list') {{
+                      return Promise.resolve({{
+                        rolling: false, sample: 0, sampleRate: 48000, scenes: 8,
+                        tracks: [{{ trackId: '130', name: 'Drums', dataType: 'audio', playingSlot: -1, slots: Object.values(uiSlots).map((s) => Object.assign({{}}, s)) }}],
+                      }});
+                    }}
+                    return Promise.resolve({{ ok: true }});
+                  }},
+                }},
+                backToArrangement: async () => ({{ ok: true }}),
+                select: () => {{}}, launch: () => {{}}, launchScene: () => {{}}, stopTrackClip: () => {{}},
+                on: (ev, fn) => {{ (listeners[ev] = listeners[ev] || []).push(fn); }},
+                emit: (ev, p) => {{ (listeners[ev] || []).forEach((fn) => fn(p)); }},
+                onFrame: () => {{}}, bindDrag: () => {{}}, dragY: () => {{}}, meterDb: () => -60,
+                isTrackSelected: () => false,
+                fmtDb: () => '0.0', fmtPan: () => 'C', dbToY: () => 0.5, yToDb: () => 0, markHeld: () => {{}},
+                toast: (msg) => {{ toasts.push(String(msg)); }}, info: () => {{}}, log: () => {{}},
+              }},
+              localStorage: {{ getItem: () => null, setItem: () => {{}} }},
+            }};
+            global.window = window; global.localStorage = window.localStorage;
+            global.document = {{
+              head: {{ appendChild: () => {{}} }},
+              body: mkEl('body', ''), documentElement: mkEl('html', ''),
+              getElementById: (id) => (id === 'viewSession' ? viewEl : id === 'sesGrid' ? gridEl : null),
+              querySelector: () => null, querySelectorAll: () => [],
+              createElement: (tag) => mkEl(tag, ''), addEventListener: () => {{}},
+            }};
+            require({json.dumps(str(JS / "store.js"))});
+            window.HX.S.session = {{
+              id: 'r9-8-s', name: 'r9-8-s', tempo: 120, meter: [4, 4], sampleRate: 48000,
+              master: {{ id: 'master', name: 'Master', color: '#e0895d', vol: 0, pan: 0 }},
+              tracks: [{{ id: '130', name: 'Drums', kind: 'audio', color: '#e0895d', vol: 0, pan: 0, clips: [] }}],
+              returns: [],
+            }};
+            window.HX.S.ui.view = 'session';
+            window.HX.S.ui.clipId = 'cue:130:0';
+            {REQUIRE_LAUNCH_ALL}
+            require({json.dumps(str(JS / "clips.js"))});
+            window.HX.mountSession();
+            (async () => {{
+              window.HX._cueEditTimeoutMs = 40;
+              window.HX._abandonResyncMaxMs = 5000;
+              const mountedGrid = findNode(viewEl, (n) => n._role === 'grid');
+              const slot0 = findNode(viewEl, (n) => n.dataset && n.dataset.key === '130:0');
+              if (mountedGrid && slot0) {{
+                mountedGrid._fire('keydown', {{
+                  target: slot0,
+                  key: '0',
+                  altKey: false, metaKey: false, ctrlKey: false, shiftKey: false, repeat: false,
+                  preventDefault: () => {{}}, stopPropagation: () => {{}},
+                }});
+              }}
+              await new Promise((r) => setTimeout(r, 140));
+              console.log(JSON.stringify({{
+                foundSlot0: !!(mountedGrid && slot0),
+                cueSetPropsCalled,
+                unhandled,
+                toasts,
+              }}));
+            }})();
+            """
+        )
+        self.assertTrue(out["foundSlot0"])
+        self.assertEqual(out["cueSetPropsCalled"], 1)
+        self.assertTrue(any("didn't answer" in t for t in out["toasts"]), f"toasts={out['toasts']}")
+        self.assertEqual(out["unhandled"], [], f"Unexpected unhandled rejections: {out['unhandled']}")
+        # Audit every fire-and-forget enqueueCueEdit wrapper call site in clips.js
+        import re
+        clips_src = (JS / "clips.js").read_text(encoding="utf-8")
+        wrapper_re = re.compile(
+            r"\b(?:HX\.)?(?:setEmptyStopButton|moveOrCopySlot|moveOrCopySlotSelection|insertScene|"
+            r"captureAndInsertScene|duplicateScene|deleteScene|reorderScene|cancelSceneLaunch|"
+            r"toggleDeactivateSelectedSlots)\s*\("
+        )
+        uncaught = []
+        for lineno, line in enumerate(clips_src.splitlines(), 1):
+            stripped = line.strip()
+            if not wrapper_re.search(stripped):
+                continue
+            if stripped.startswith(("async function ", "function ", "//", "/*")):
+                continue
+            if re.search(r"\b(await|return)\s+", stripped):
+                continue
+            if ".catch(" in stripped:
+                continue
+            uncaught.append(f"clips.js:{lineno}: {stripped}")
+        self.assertEqual(uncaught, [], f"Uncaught fire-and-forget enqueueCueEdit callers: {uncaught}")
+
 
 if __name__ == "__main__":
     unittest.main()
