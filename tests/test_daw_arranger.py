@@ -4,7 +4,10 @@ import json
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -355,6 +358,63 @@ class ArrangerBackendTests(unittest.TestCase):
         # False positives rejected by word boundaries
         for label in ("Weekend", "Legend", "Daybreak", "Backdrop", "Raindrop", "Reverse", "Universe"):
             self.assertEqual(DW._arranger_part_family(label), "Section", label)
+
+    def test_r_b3_8_concurrent_arranger_requests_do_not_clobber_stdout(self):
+        from hypnomix.session import loopset as LS
+
+        orig_stdout = sys.stdout
+        barrier = threading.Barrier(8, timeout=10)
+        seen_orig = []
+        results = [None] * 8
+        errors = []
+        idx_lock = threading.Lock()
+        counter = [0]
+
+        def fake_run(stems_dir, **kwargs):
+            with idx_lock:
+                my_idx = counter[0]
+                counter[0] += 1
+            seen_orig.append(sys.stdout is orig_stdout)
+            barrier.wait()
+            time.sleep(0.004 * my_idx)
+            return {
+                "tempo": 120.0,
+                "bpb": 4,
+                "tracks": [],
+                "scenes": [],
+                "warnings": [],
+            }, Path(stems_dir)
+
+        with tempfile.TemporaryDirectory() as td:
+            stems_dir = Path(td) / "stems"
+            stems_dir.mkdir()
+            after_orig = False
+            try:
+                with mock.patch.object(LS, "run", side_effect=fake_run):
+                    def worker(slot):
+                        try:
+                            results[slot] = DW.handle_post(
+                                "/api/daw/arranger",
+                                {"stems_dir": str(stems_dir), "demo": False, "bars": [2], "per_track": 1, "rows": 2},
+                            )
+                        except BaseException as exc:
+                            errors.append(exc)
+
+                    threads = [threading.Thread(target=worker, args=(i,)) for i in range(8)]
+                    for t in threads:
+                        t.start()
+                    for t in threads:
+                        t.join(timeout=15)
+                after_orig = (sys.stdout is orig_stdout)
+            finally:
+                sys.stdout = orig_stdout
+
+        self.assertEqual(errors, [])
+        self.assertTrue(after_orig, "concurrent /api/daw/arranger clobbered sys.stdout")
+        self.assertEqual(len(seen_orig), 8)
+        self.assertTrue(all(seen_orig), f"sys.stdout was swapped inside handler: {seen_orig}")
+        for code, payload in results:
+            self.assertEqual(code, 200, payload)
 
 
 class ArrangerFrontendTests(unittest.TestCase):

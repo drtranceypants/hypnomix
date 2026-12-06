@@ -3944,33 +3944,32 @@ def _run_loopset_json(
         return None
     from hypnomix.session import loopset as LS
     try:
-        with contextlib.redirect_stdout(io.StringIO()):
-            if set_path:
-                res, _ = LS.run_takes(
-                    set_path,
-                    tracks=list(track_names) if track_names else None,
-                    per_track=int(per_track),
-                    bars=tuple(int(b) for b in bars),
-                    variations=3 if variations is None else int(variations),
-                    seed=int(seed),
-                    out=out_dir,
-                    rows=int(rows),
-                    log=lambda *_: None,
-                )
-            else:
-                res, _ = LS.run(
-                    stems_dir,
-                    bpm=bpm,
-                    downbeat=downbeat,
-                    bars=tuple(int(b) for b in bars),
-                    top=int(per_track),
-                    variations=4 if variations is None else int(variations),
-                    out=out_dir,
-                    seed=int(seed),
-                    bpb=int(bpb),
-                    rows=int(rows),
-                    log=lambda *_: None,
-                )
+        if set_path:
+            res, _ = LS.run_takes(
+                set_path,
+                tracks=list(track_names) if track_names else None,
+                per_track=int(per_track),
+                bars=tuple(int(b) for b in bars),
+                variations=3 if variations is None else int(variations),
+                seed=int(seed),
+                out=out_dir,
+                rows=int(rows),
+                log=lambda *_: None,
+            )
+        else:
+            res, _ = LS.run(
+                stems_dir,
+                bpm=bpm,
+                downbeat=downbeat,
+                bars=tuple(int(b) for b in bars),
+                top=int(per_track),
+                variations=4 if variations is None else int(variations),
+                out=out_dir,
+                seed=int(seed),
+                bpb=int(bpb),
+                rows=int(rows),
+                log=lambda *_: None,
+            )
     except SystemExit as e:
         raise RuntimeError(str(e) or "loopset exited")
     if not isinstance(res, dict):
