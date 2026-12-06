@@ -1469,6 +1469,20 @@
       }
     });
   };
+  function findWaitingStopSlot(tr, excludeIdx) {
+    if (!tr || !tr.slots) return null;
+    if (tr.playingSlot >= 0 && tr.playingSlot !== excludeIdx) {
+      const ps = tr.slots[tr.playingSlot];
+      if (ps && !ps.empty && ps.state === 'waiting_to_stop') return { slot: tr.playingSlot, obj: ps };
+    }
+    for (const rk in tr.slots) {
+      const r = +rk;
+      if (r === excludeIdx) continue;
+      const ps = tr.slots[rk];
+      if (ps && !ps.empty && ps.state === 'waiting_to_stop') return { slot: r, obj: ps };
+    }
+    return null;
+  }
   function sceneQueueState(idx) {
     let queued = 0, switching = 0;
     if (!engine) {
@@ -1481,9 +1495,13 @@
     for (const tid in trks) {
       const tr = trks[tid];
       const s = tr && tr.slots && tr.slots[idx];
-      if (!s || s.empty || !isSlotQueuedState(s)) continue;
-      queued += 1;
-      if (tr.playingSlot >= 0 && tr.playingSlot !== idx) switching += 1;
+      if (s && !s.empty && isSlotQueuedState(s)) {
+        queued += 1;
+        if (tr.playingSlot >= 0 && tr.playingSlot !== idx) switching += 1;
+      } else if ((!s || s.empty) && findWaitingStopSlot(tr, idx)) {
+        queued += 1;
+        switching += 1;
+      }
     }
     return { queued, switching };
   }
@@ -1504,6 +1522,7 @@
     return enqueueCueEdit(async () => {
       const hasSceneCancel = !!(HX.mcp && HX.mcp.has && HX.mcp.has('scene_cancel'));
       const hasCueCancel = !!(HX.mcp && HX.mcp.has && HX.mcp.has('cue_cancel'));
+      const waitStopTrackIds = new Set();
       if (hasSceneCancel) {
         try { await HX.mcp.call('scene_cancel', { scene: idx }); } catch (_) {}
       } else {
@@ -1512,9 +1531,16 @@
         for (const tid in trks) {
           const tr = trks[tid];
           const s = tr && tr.slots && tr.slots[idx];
-          if (!s || s.empty || !isSlotQueuedState(s)) continue;
-          const otherRunning = tr.playingSlot >= 0 && tr.playingSlot !== idx;
-          targets.push({ tid, otherRunning, playingSlot: tr.playingSlot, slot: s });
+          if (s && !s.empty && isSlotQueuedState(s)) {
+            const otherRunning = tr.playingSlot >= 0 && tr.playingSlot !== idx;
+            targets.push({ tid, kind: 'start', otherRunning, playingSlot: tr.playingSlot, slot: s });
+          } else if (!s || s.empty) {
+            const ws = findWaitingStopSlot(tr, idx);
+            if (ws) {
+              waitStopTrackIds.add(tid);
+              targets.push({ tid, kind: 'stop', otherRunning: true, playingSlot: ws.slot, slot: ws.obj });
+            }
+          }
         }
         if (!targets.length) {
           HX.toast && HX.toast(sName + ' is not queued', 2200);
@@ -1523,16 +1549,19 @@
         for (let i = 0; i < targets.length; i++) {
           const item = targets[i];
           if (hasCueCancel) {
-            try { await HX.mcp.call('cue_cancel', { track_id: item.tid, slot: idx }); } catch (_) {}
+            try { await HX.mcp.call('cue_cancel', { track_id: item.tid, slot: item.kind === 'stop' ? item.playingSlot : idx }); } catch (_) {}
+          } else if (item.kind === 'stop' && item.playingSlot >= 0 && HX.mcp && HX.mcp.has && HX.mcp.has('cue_launch')) {
+            /* Empty slot in target scene caused waiting_to_stop: re-launch currently playing slot so it stays running */
+            try { await HX.mcp.call('cue_launch', { track_id: item.tid, slot: item.playingSlot }); } catch (_) {}
           } else if (item.otherRunning && item.playingSlot >= 0 && HX.mcp && HX.mcp.has && HX.mcp.has('cue_launch')) {
-            /* Attempt to re-target the currently playing slot to cancel the pending switch */
+            /* Attempt to re-launch the currently playing slot so it wins over the pending switch */
             try { await HX.mcp.call('cue_launch', { track_id: item.tid, slot: item.playingSlot }); } catch (_) {}
           } else if (!item.otherRunning && HX.mcp && HX.mcp.has && HX.mcp.has('cue_stop')) {
             try { await HX.mcp.call('cue_stop', { track_id: item.tid, now: true }); } catch (_) {}
           }
         }
       }
-      /* Verify via fresh cue_list read-back — NEVER toast "Cancelled" unless engine confirms zero slots remain queued */
+      /* Verify via fresh cue_list read-back — NEVER toast "Cancelled" unless engine confirms zero slots remain queued or waiting_to_stop */
       let stillQueued = 0;
       let verifiedByEngine = false;
       if (HX.mcp && HX.mcp.has && HX.mcp.has('cue_list')) {
@@ -1542,8 +1571,14 @@
             verifiedByEngine = true;
             for (let ti = 0; ti < fresh.tracks.length; ti++) {
               const ft = fresh.tracks[ti];
-              const fs = ft && Array.isArray(ft.slots) && ft.slots.find((x) => x && x.slot === idx);
-              if (fs && !fs.empty && isSlotQueuedState(fs)) stillQueued += 1;
+              const fSlots = (ft && Array.isArray(ft.slots)) ? ft.slots : [];
+              const fs = fSlots.find((x) => x && x.slot === idx);
+              if (fs && !fs.empty && isSlotQueuedState(fs)) {
+                stillQueued += 1;
+              } else if (!fs || fs.empty) {
+                const stillWaitStop = fSlots.some((x) => x && !x.empty && x.slot !== idx && (x.state === 'waiting_to_stop' || x.state === 'waiting_to_switch'));
+                if (stillWaitStop && (waitStopTrackIds.size === 0 || waitStopTrackIds.has(ft.trackId))) stillQueued += 1;
+              }
             }
           }
         } catch (_) {}
@@ -1552,7 +1587,7 @@
       if (verifiedByEngine && stillQueued > 0) {
         if (!hasSceneCancel && !hasCueCancel) engineCannotCancelSwitch = true;
         syncLaunch();
-        HX.toast && HX.toast('Engine cannot cancel queued launch of ' + sName + ' while switching', 3200);
+        HX.toast && HX.toast('Engine cannot cancel queued launch of ' + sName + ' on this version', 3200);
         return false;
       }
       const trks = (C() && C().tracks) || {};
@@ -1561,6 +1596,9 @@
         if (s && isSlotQueuedState(s)) {
           s.queued = false;
           if (s.state === 'waiting_to_start') s.state = 'stopped';
+        } else if (!s || s.empty) {
+          const ws = findWaitingStopSlot(trks[tid], idx);
+          if (ws && ws.obj) ws.obj.state = 'running';
         }
       }
       syncLaunch();

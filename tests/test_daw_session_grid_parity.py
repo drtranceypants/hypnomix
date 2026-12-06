@@ -1551,6 +1551,82 @@ class TestRound3MultiSelectDragAndGridParity(unittest.TestCase):
             self.assertGreaterEqual(mark_ratio_hdr, 3.0, f"Theme {name}: --sg-play header/dot contrast {mark_ratio_hdr:.2f}:1 < 3.0:1")
             self.assertGreaterEqual(mark_ratio_scn, 3.0, f"Theme {name}: --sg-play scene contrast {mark_ratio_scn:.2f}:1 < 3.0:1")
 
+    def test_cancel_scene_launch_handles_waiting_to_stop_on_empty_slots_honestly(self):
+        out = run_node(self, BASE_DOM + r"""
+(async () => {
+  let keepWaitingStop = true;
+  const calls = [];
+  HX.mcp.call = async (name, args) => {
+    calls.push({ name, args: JSON.parse(JSON.stringify(args || {})) });
+    if (name === 'cue_list') {
+      return {
+        tracks: [
+          {
+            trackId: 't1', playingSlot: 0,
+            slots: [
+              { slot: 0, empty: false, name: 'Loop A', state: keepWaitingStop ? 'waiting_to_stop' : 'running' },
+            ],
+          },
+          {
+            trackId: 't2', playingSlot: -1,
+            slots: [
+              { slot: 1, empty: false, name: 'Fill B', state: 'stopped', queued: false },
+            ],
+          },
+        ],
+      };
+    }
+    return { ok: true };
+  };
+  HX.S.ui.view = 'session';
+  HX.S.session = {
+    name: 'CancelWaitStop', tempo: 120, sampleRate: 48000,
+    tracks: [
+      { id: 't1', name: 'Drums', kind: 'audio', color: '#e05a54', real: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+      { id: 't2', name: 'Bass', kind: 'audio', color: '#8cbe68', real: true, clips: [], faderDb: 0, pan: 0, mute: false, solo: false, meter: {} },
+    ],
+    returns: [],
+    master: { id: 'm', name: 'Master', isMaster: true, faderDb: 0, meter: {} },
+  };
+  HX.cues.rows = 4;
+  HX.cues.tracks = {
+    t1: { playingSlot: 0, dataType: 'audio', slots: { 0: { slot: 0, empty: false, name: 'Loop A', regionId: 'r1', state: 'waiting_to_stop' } } },
+    t2: { playingSlot: -1, dataType: 'audio', slots: { 1: { slot: 1, empty: false, name: 'Fill B', regionId: 'r2', state: 'waiting_to_start', queued: true } } },
+  };
+  HX.mountSession();
+
+  /* Case 1: t2 unqueues, but t1 (empty at slot 1) STILL remains waiting_to_stop -> MUST re-launch t1:0 AND return false with NO "Cancelled" toast */
+  toasts.length = 0;
+  calls.length = 0;
+  const resStillWaitStop = await HX.cancelSceneLaunch(1);
+  const relaunchedT1 = calls.some((c) => c.name === 'cue_launch' && c.args.track_id === 't1' && c.args.slot === 0);
+  const stoppedT2 = calls.some((c) => c.name === 'cue_stop' && c.args.track_id === 't2' && c.args.now === true);
+  const falsePositiveToasts = toasts.slice();
+
+  /* Case 2: engine confirms t1 returned to running & t2 stopped -> MUST return true and toast Cancelled */
+  keepWaitingStop = false;
+  HX.cues.tracks.t1.slots[0].state = 'waiting_to_stop';
+  HX.cues.tracks.t2.slots[1].state = 'waiting_to_start';
+  HX.cues.tracks.t2.slots[1].queued = true;
+  toasts.length = 0;
+  const resCleared = await HX.cancelSceneLaunch(1);
+  const okToasts = toasts.slice();
+  const localT1StateAfterOk = HX.cues.tracks.t1.slots[0].state;
+
+  console.log(JSON.stringify({
+    resStillWaitStop, relaunchedT1, stoppedT2, falsePositiveToasts,
+    resCleared, okToasts, localT1StateAfterOk,
+  }));
+})();
+""")
+        self.assertTrue(out["relaunchedT1"], "Must attempt cue_launch on t1:0 to clear waiting_to_stop")
+        self.assertTrue(out["stoppedT2"], "Must stop queued stopped-track t2 with now:true")
+        self.assertFalse(out["resStillWaitStop"], "Must return false when empty-slot track still shows waiting_to_stop in fresh cue_list")
+        self.assertFalse(any("Cancelled" in t for t in out["falsePositiveToasts"]), f"Must NEVER toast Cancelled while waiting_to_stop persists: {out['falsePositiveToasts']}")
+        self.assertTrue(out["resCleared"])
+        self.assertTrue(any("Cancelled" in t for t in out["okToasts"]))
+        self.assertEqual(out["localT1StateAfterOk"], "running")
+
 
 if __name__ == "__main__":
     unittest.main()
