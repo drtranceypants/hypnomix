@@ -198,8 +198,13 @@
     ];
   };
 
-  /* ── Minimal Scene Follow Action UI Popover ── */
+  /* ── Minimal Scene Follow Action UI Popover (Escape close, Bars.Beats.16ths, Jump targets — R2-14) ── */
+  let scenePopoverKeyHandler = null;
   L.closeSceneFollowPopover = function () {
+    if (scenePopoverKeyHandler && typeof document !== 'undefined' && document && typeof document.removeEventListener === 'function') {
+      document.removeEventListener('keydown', scenePopoverKeyHandler, true);
+    }
+    scenePopoverKeyHandler = null;
     if (scenePopoverEl && typeof scenePopoverEl.remove === 'function') scenePopoverEl.remove();
     scenePopoverEl = null;
   };
@@ -251,9 +256,19 @@
     mkRow('Linked to clip length', linkCb);
 
     const barsInp = doc.createElement('input');
-    barsInp.id = 'sceneFaBars'; barsInp.type = 'number'; barsInp.min = '1'; barsInp.max = '1024'; barsInp.value = String(cfg.bars);
-    barsInp.addEventListener('change', () => L.setSceneFollowConfig(idx, { linked: false, bars: Math.max(1, Math.round(Number(barsInp.value) || 1)) }));
-    mkRow('Time (bars)', barsInp);
+    barsInp.id = 'sceneFaBars'; barsInp.type = 'number'; barsInp.min = '0'; barsInp.max = '1024'; barsInp.value = String(cfg.bars);
+    barsInp.addEventListener('change', () => L.setSceneFollowConfig(idx, { linked: false, bars: Math.max(0, Math.round(Number(barsInp.value) || 0)) }));
+    mkRow('Bars', barsInp);
+
+    const beatsInp = doc.createElement('input');
+    beatsInp.id = 'sceneFaBeats'; beatsInp.type = 'number'; beatsInp.min = '0'; beatsInp.max = '32'; beatsInp.value = String(cfg.beats || 0);
+    beatsInp.addEventListener('change', () => L.setSceneFollowConfig(idx, { linked: false, beats: Math.max(0, Math.min(32, Math.round(Number(beatsInp.value) || 0))) }));
+    mkRow('Beats', beatsInp);
+
+    const s16Inp = doc.createElement('input');
+    s16Inp.id = 'sceneFa16ths'; s16Inp.type = 'number'; s16Inp.min = '0'; s16Inp.max = '15'; s16Inp.value = String(cfg.sixteenths || 0);
+    s16Inp.addEventListener('change', () => L.setSceneFollowConfig(idx, { linked: false, sixteenths: Math.max(0, Math.min(15, Math.round(Number(s16Inp.value) || 0))) }));
+    mkRow('16ths', s16Inp);
 
     const mkActionSel = (id, key, curVal) => {
       const sel = doc.createElement('select'); sel.id = id;
@@ -269,11 +284,28 @@
     mkRow('Action A', mkActionSel('sceneFaActionA', 'actionA', cfg.actionA));
     mkRow('Action B', mkActionSel('sceneFaActionB', 'actionB', cfg.actionB));
 
+    const jumpInp = doc.createElement('input');
+    jumpInp.id = 'sceneFaJumpTargets'; jumpInp.type = 'text'; jumpInp.placeholder = 'e.g. 1, 3';
+    jumpInp.value = (cfg.jumpTargetsA || []).map((v) => String(v + 1)).join(', ');
+    jumpInp.addEventListener('change', () => {
+      const tg = jumpInp.value.split(/[^0-9]+/).filter(Boolean).map((s) => Math.max(0, Number(s) - 1));
+      L.setSceneFollowConfig(idx, { jumpTargetsA: tg });
+    });
+    mkRow('Jump Scene(s)', jumpInp);
+
     const chanceInp = doc.createElement('input');
     chanceInp.id = 'sceneFaChance'; chanceInp.type = 'number'; chanceInp.min = '0'; chanceInp.max = '100'; chanceInp.value = String(cfg.chanceA);
     chanceInp.addEventListener('change', () => L.setSceneFollowConfig(idx, { chanceA: Math.max(0, Math.min(100, Math.round(Number(chanceInp.value) || 0))) }));
     mkRow('Chance A %', chanceInp);
 
+    scenePopoverKeyHandler = (ev) => {
+      if (ev && ev.key === 'Escape') {
+        if (typeof ev.preventDefault === 'function') ev.preventDefault();
+        if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
+        L.closeSceneFollowPopover();
+      }
+    };
+    if (typeof doc.addEventListener === 'function') doc.addEventListener('keydown', scenePopoverKeyHandler, true);
     doc.body.appendChild(pop);
     scenePopoverEl = pop;
     return pop;

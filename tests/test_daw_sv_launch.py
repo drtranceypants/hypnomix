@@ -1417,6 +1417,95 @@ class TestFollowActionsAndSceneFollowFixes(unittest.TestCase):
         self.assertTrue(out["stopAfterReload"]["stopped"])
         self.assertEqual(out["stopAfterReload"]["results"][0]["regionId"], "reg-r209")
 
+    def test_sva01_and_r2_14_demo_follow_actions_run_with_groups_and_scene_popover_esc_bbt_jump(self):
+        out = _run_node(
+            f"""
+            const launches = [];
+            const launched = {{}};
+            const clip0 = {{ id: 'c0', launch: {{ mode: 'trigger', quantize: 'bar', follow: {{ enabled: true, linked: true, multiplier: 1, actionA: 'next', chanceA: 100 }} }} }};
+            const clip1 = {{ id: 'c1', launch: {{ mode: 'trigger', quantize: 'bar', follow: {{ enabled: true, linked: true, multiplier: 1, actionA: 'next', chanceA: 100 }} }} }};
+            const clip3 = {{ id: 'c3', launch: {{ mode: 'trigger', quantize: 'bar', follow: {{ enabled: false }} }} }};
+            const keyHandlers = [];
+            let popRemoved = false;
+            const created = {{}};
+            global.document = {{
+              head: {{ appendChild() {{}} }},
+              body: {{ appendChild(el) {{ created.pop = el; }} }},
+              getElementById: () => null,
+              addEventListener: (ev, fn) => {{ if (ev === 'keydown') keyHandlers.push(fn); }},
+              removeEventListener: (ev, fn) => {{ const i = keyHandlers.indexOf(fn); if (i >= 0) keyHandlers.splice(i, 1); }},
+              createElement: (tag) => {{
+                const el = {{
+                  tagName: tag.toUpperCase(), style: {{}}, dataset: {{}}, _handlers: {{}},
+                  setAttribute() {{}}, appendChild() {{}},
+                  remove() {{ popRemoved = true; }},
+                  addEventListener(ev, fn) {{ (this._handlers[ev] = this._handlers[ev] || []).push(fn); }},
+                }};
+                return new Proxy(el, {{
+                  set(obj, prop, val) {{
+                    obj[prop] = val;
+                    if (prop === 'id') created[val] = obj;
+                    return true;
+                  }},
+                }});
+              }},
+            }};
+            global.window = {{
+              innerWidth: 1200, innerHeight: 800,
+              HX: {{
+                S: {{
+                  session: {{ tempo: 120, timeSig: [4, 4], tracks: [{{ id: 't1', name: 'Drums' }}] }},
+                  /* Group [0, 1], empty slot 2, filled slot 3 -> slot 1 'next' MUST wrap to 0, NEVER cross empty slot 2 to 3 */
+                  scenes: [
+                    {{ slots: [{{ clipId: 'c0' }}] }},
+                    {{ slots: [{{ clipId: 'c1' }}] }},
+                    {{ slots: [null] }},
+                    {{ slots: [{{ clipId: 'c3' }}] }},
+                  ],
+                  launched, ui: {{ view: 'session' }},
+                }},
+                T: {{ playing: true }},
+                findClip: (id) => (id === 'c0' ? {{ clip: clip0 }} : id === 'c1' ? {{ clip: clip1 }} : id === 'c3' ? {{ clip: clip3 }} : null),
+                launch: (tid, n) => {{ launches.push([tid, n]); launched[tid] = {{ scene: n, clipId: 'c' + n, startBeat: 0, len: 4, queued: false }}; }},
+                stopTrackClip: (tid) => {{ delete launched[tid]; }},
+              }},
+            }};
+            {REQUIRE_LAUNCH_ALL}
+            const L = window.HX.launch;
+            /* Launch slot 1 at beat 0 (len 4) -> at beat 4.0 Demo Follow Action wraps inside group [0, 1] to slot 0! */
+            launched['t1'] = {{ scene: 1, clipId: 'c1', startBeat: 0, len: 4, queued: false }};
+            const beforeDue = L.tickDemoFollowActions(3.5);
+            const atDue = L.tickDemoFollowActions(4.0);
+
+            /* R2-14: Scene Follow popover exposes Beats, 16ths, Jump targets and closes on Escape */
+            L.openSceneFollowPopover(0);
+            created.sceneFaBeats.value = '2'; created.sceneFaBeats._handlers.change[0]();
+            created.sceneFa16ths.value = '3'; created.sceneFa16ths._handlers.change[0]();
+            created.sceneFaJumpTargets.value = '1, 4'; created.sceneFaJumpTargets._handlers.change[0]();
+            const cfgAfterPopover = L.getSceneFollowConfig(0);
+            keyHandlers.slice().forEach((fn) => fn({{ key: 'Escape', preventDefault() {{}}, stopPropagation() {{}} }}));
+
+            console.log(JSON.stringify({{
+              beforeDue, atDue, launches,
+              hasBeatsInput: !!created.sceneFaBeats,
+              has16thsInput: !!created.sceneFa16ths,
+              hasJumpInput: !!created.sceneFaJumpTargets,
+              cfgAfterPopover,
+              popRemovedOnEsc: popRemoved,
+            }}));
+            """
+        )
+        self.assertEqual(out["beforeDue"], [])
+        self.assertEqual(out["atDue"][0]["result"], {"action": "next", "targetSlot": 0})
+        self.assertEqual(out["launches"], [["t1", 0]])
+        self.assertTrue(out["hasBeatsInput"])
+        self.assertTrue(out["has16thsInput"])
+        self.assertTrue(out["hasJumpInput"])
+        self.assertEqual(out["cfgAfterPopover"]["beats"], 2)
+        self.assertEqual(out["cfgAfterPopover"]["sixteenths"], 3)
+        self.assertEqual(out["cfgAfterPopover"]["jumpTargetsA"], [0, 3])
+        self.assertTrue(out["popRemovedOnEsc"])
+
 
 class TestPerfAndModularity(unittest.TestCase):
     def test_f13_incremental_sync_slot_decorations_zero_query_on_unchanged_cues_poll(self):
