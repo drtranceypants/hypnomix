@@ -2098,9 +2098,9 @@ def render_click(sheet, song, p, sr=SAMPLE_RATE):
     sketch = audio.fit(clk, n).astype(np.float64) * 1.0 + audio.fit(roots, n).astype(np.float64) * 0.5
     info = {"chords": len(chord_root_part(sheet).notes)}
     alone = audio.peak_guard(sketch * (10 ** (-3.0 / 20.0) / max(float(np.max(np.abs(sketch))), 1e-9)), GUARD_DB, sr).astype(np.float32)
-    nf = min(int(0.008 * sr), len(alone))             # a short fade at the end: the file never stops on a sound
-    if nf > 0:
-        alone[len(alone) - nf:] *= audio.fade_curve(nf, "out").astype(np.float32)[:, None]
+    nf = min(int(0.012 * sr), len(alone))             # a short cosine fade at the end: the file ends cleanly on silence
+    if nf > 1:
+        alone[len(alone) - nf:] *= (0.5 + 0.5 * np.cos(np.linspace(0.0, np.pi, nf))).astype(np.float32)[:, None]
     info["alone_peak_db"] = round(audio.true_peak_db(alone, sr), 2)
     over = None
     if song is not None:

@@ -436,6 +436,7 @@ class LaunchPopoverKeyboardParityTests(unittest.TestCase):
 
     def test_quant_menu_and_scene_follow_popover_keyboard_flow(self):
         launch_ui_path = json.dumps(str((ROOT / "js" / "launch_ui.js").resolve()))
+        launch_scene_pop_path = json.dumps(str((ROOT / "js" / "launch_scene_pop.js").resolve()))
         script = f"""
 const fs = require('fs');
 const docListeners = {{}};
@@ -533,6 +534,7 @@ global.HX = {{
   }},
 }};
 eval(fs.readFileSync({launch_ui_path}, 'utf8'));
+eval(fs.readFileSync({launch_scene_pop_path}, 'utf8'));
 const qbar = HX.launch.mountGlobalBar();
 const qBtn = qbar.children.find(c => c.id === 'globalLaunchQuantBtn');
 qBtn.focus();

@@ -11,6 +11,7 @@ JS = DAW / "js"
 LAUNCH_MODULES = [
     JS / "launch.js",
     JS / "launch_ui.js",
+    JS / "launch_scene_pop.js",
     JS / "launch_modes.js",
     JS / "follow_actions.js",
     JS / "session_record.js",
