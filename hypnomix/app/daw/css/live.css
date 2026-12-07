@@ -30,7 +30,8 @@
 .hx-confirm .confirm { background: var(--bg1); border: 1px solid var(--line2); border-radius: var(--r3); box-shadow: var(--elev-3, var(--shadow)); padding: var(--s6) var(--s7); width: min(400px, 92vw); display: flex; flex-direction: column; gap: var(--s4); animation: hxModalIn 140ms var(--ease) both; }
 .hx-confirm h3 { margin: 0; font-family: var(--serif); font-weight: 600; font-size: var(--fs-l); color: var(--tx0); }
 .hx-confirm p { margin: 0; color: var(--tx2); line-height: 1.5; }
-.hx-confirm .row { display: flex; gap: var(--s3); justify-content: flex-end; }
+.hx-confirm .row { display: flex; flex-wrap: wrap; gap: var(--s3); justify-content: flex-end; }
+.hx-confirm .row .btn { max-width: 100%; }
 .btn.danger { background: var(--bad); border-color: var(--bad); color: #fff; }
 .btn.danger:hover { filter: brightness(1.08); }
 

@@ -948,11 +948,50 @@
     popTitle.textContent = popTitleFor(cat);
     placePopout();
   }
-  function closePopout() {
+  function friendlyBrowserError(raw) {
+    const s = String(raw || '').trim();
+    if (!s || /^(undefined|null|nan)$/i.test(s) || /traceback|file\s+"|http\s+5\d\d|internal server error/i.test(s)) {
+      return 'Could not read your sound folders right now. Check that HypnoMix is running and try again.';
+    }
+    if (/failed to fetch|networkerror|load failed|econnrefused/i.test(s)) {
+      return 'Could not reach the HypnoMix app. Make sure it is running and try again.';
+    }
+    return s;
+  }
+  function focusableRows() {
+    if (!list || !list.querySelectorAll) return [];
+    return Array.from(list.querySelectorAll('.br-item[tabindex="0"]'));
+  }
+  function focusItemRow(row) {
+    if (!row) return;
+    if (typeof row.focus === 'function') row.focus();
+    if (typeof row.scrollIntoView === 'function') { try { row.scrollIntoView({ block: 'nearest' }); } catch (_) {} }
+  }
+  function moveItemFocus(curRow, mode) {
+    const rows = focusableRows();
+    if (!rows.length) return false;
+    let nextIdx = 0;
+    if (mode === 'first') nextIdx = 0;
+    else if (mode === 'last') nextIdx = rows.length - 1;
+    else {
+      const i = rows.indexOf(curRow);
+      nextIdx = i < 0 ? 0 : HX.clamp(i + mode, 0, rows.length - 1);
+    }
+    focusItemRow(rows[nextIdx]);
+    return true;
+  }
+  function closePopout(restoreFocus) {
     if (!pop || !popOpen) return;
+    const wasInside = !!(typeof document !== 'undefined' && document.activeElement && pop.contains && pop.contains(document.activeElement));
     popOpen = false; pop.hidden = true;
     if (previewing) stopPreview();
     HX.$$('.br-cat.open', root).forEach((r) => r.classList.remove('open'));
+    if ((restoreFocus || wasInside) && root) {
+      const target = query && HX.browserSearch
+        ? HX.browserSearch
+        : (cats && cats.querySelector && cats.querySelector('[data-cat="' + (window.CSS && CSS.escape ? CSS.escape(cat) : cat) + '"]')) || HX.browserSearch;
+      if (target && typeof target.focus === 'function') { try { target.focus(); } catch (_) {} }
+    }
   }
   HX.browserPopout = { open: () => openPopout(), close: closePopout, isOpen: () => popOpen };
   document.addEventListener('pointerdown', (e) => {
@@ -965,7 +1004,7 @@
     if (e.key !== 'Escape' || !popOpen) return;
     if ((HX.modalOpen && HX.modalOpen()) || (HX.noEngineScreen && HX.noEngineScreen())) return;   /* a dialog's Esc is its own */
     if (document.activeElement === HX.browserSearch && query) return;      /* Esc in Search clears it first */
-    closePopout();
+    closePopout(true);
   });
   if (window.addEventListener) {
     window.addEventListener('resize', () => { syncSidebarWidth(); placePopout(); });
@@ -1280,8 +1319,14 @@
     if (app && app.classList) app.classList.remove('browser-full-h');
     syncSidebarWidth();
 
-    const search = h('input', { placeholder: 'Search  ⌘F', 'data-info': 'Search the browser · ⌘F · Esc clears', oninput: (e) => { query = e.target.value.toLowerCase(); renderItems(); if (query) openPopout(); else popTitle.textContent = popTitleFor(cat); } });
-    search.addEventListener('keydown', (e) => { if (e.key === 'Escape') { search.value = ''; query = ''; renderItems(); search.blur(); } });
+    const search = h('input', { placeholder: 'Search  ⌘F', 'data-info': 'Search the browser · ⌘F or / · ArrowDown jumps to results · Esc clears', oninput: (e) => { query = e.target.value.toLowerCase(); renderItems(); if (query) openPopout(); else popTitle.textContent = popTitleFor(cat); } });
+    search.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { search.value = ''; query = ''; renderItems(); search.blur(); return; }
+      if (e.key === 'ArrowDown') {
+        if (!popOpen) openPopout();
+        if (moveItemFocus(null, 'first')) { e.preventDefault(); e.stopPropagation(); }
+      }
+    });
     HX.browserSearch = search;
     let tempBottomDockedForFullH = false;
     const fullHBtn = h('button.tbtn.br-fullh-btn#btnBrowserFullH', {
@@ -1318,6 +1363,28 @@
     };
     cats = h('div.br-cats');
     list = h('div.br-items');
+    list.addEventListener('keydown', (e) => {
+      if (!e || (e.target && /INPUT|TEXTAREA|SELECT/.test(e.target.tagName || ''))) return;
+      if (e.key === 'ArrowDown') { if (moveItemFocus(e.target, 1)) { e.preventDefault(); e.stopPropagation(); } }
+      else if (e.key === 'ArrowUp') { if (moveItemFocus(e.target, -1)) { e.preventDefault(); e.stopPropagation(); } }
+      else if (e.key === 'Home') { if (moveItemFocus(e.target, 'first')) { e.preventDefault(); e.stopPropagation(); } }
+      else if (e.key === 'End') { if (moveItemFocus(e.target, 'last')) { e.preventDefault(); e.stopPropagation(); } }
+      else if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey && HX.browserSearch) {
+        e.preventDefault(); e.stopPropagation();
+        HX.browserSearch.focus();
+      }
+    });
+    if (!root._hxSlashBound) {
+      root._hxSlashBound = true;
+      root.addEventListener('keydown', (e) => {
+        if (!e || e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;
+        if (e.target && /INPUT|TEXTAREA|SELECT/.test(e.target.tagName || '')) return;
+        if (HX.browserSearch && typeof HX.browserSearch.focus === 'function') {
+          e.preventDefault(); e.stopPropagation();
+          HX.browserSearch.focus();
+        }
+      });
+    }
     prevBtn = h('button.br-prev-btn', {
       type: 'button', disabled: true, 'aria-label': 'Preview the selected sound',
       onclick: () => {
@@ -1773,17 +1840,27 @@
         ? h('button.snap-go', { type: 'button', onclick: (e) => { e.stopPropagation(); HX.switchSnapshot && HX.switchSnapshot(it.raw); }, 'data-info': 'Switch to snapshot ' + it.name }, 'Open')
         : null;
       const bad = it.plugin && (it.plugin.status === 'failed' || it.plugin.status === 'blocklisted');
+      const interactive = !it.off && !bad;
       const row = h('div.br-item' + (selItem === key ? '.sel' : '') + (it.current ? '.cur' : '') + (it.off ? '.off' : '') + (bad ? '.plugin-bad' : '') + (it.kind === 'kit' ? '.kit' : ''), {
         'data-info': hint(k, it),
         'aria-current': it.current ? 'true' : undefined,
         draggable: snd ? 'true' : undefined,
-        tabIndex: snd ? 0 : undefined,
-        role: snd ? 'button' : undefined,
-        'aria-label': snd ? it.name + ' · Space previews, Enter puts it on the selected track' : undefined,
-        onkeydown: snd ? (e) => {
+        tabIndex: interactive ? 0 : undefined,
+        role: interactive ? 'button' : undefined,
+        'aria-label': snd ? it.name + ' · Space previews, Enter puts it on the selected track' : (interactive ? it.name + ' · Enter to add' : undefined),
+        onkeydown: interactive ? (e) => {
           if (e.target !== row) return;
-          if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); select(row, key); HX.browserImport(it); }
-          else if (e.key === ' ') { e.preventDefault(); e.stopPropagation(); select(row, key); playPreview(it); }
+          if (e.key === 'Enter') {
+            e.preventDefault(); e.stopPropagation();
+            select(row, key);
+            if (snd) HX.browserImport(it);
+            else if (it.plugin) insertPlugin(null, it.plugin);
+            else activate(k, it);
+          } else if (snd && e.key === ' ') {
+            e.preventDefault(); e.stopPropagation();
+            select(row, key);
+            playPreview(it);
+          }
         } : undefined,
       }, playBtn || ico, h('span.br-name', null, it.name), w ? h('span.what', null, w) : null, sub ? h('small', null, sub) : null, switchBtn);
       if (snd) {
@@ -1849,7 +1926,8 @@
     }
     if (!d) {
       return put(emptyCard('folder', SN.error ? 'Could not list sounds' : 'Listing sounds…',
-        SN.error ? 'The sounds could not be listed: ' + SN.error : 'Scanning your folders for audio files…'));
+        SN.error ? friendlyBrowserError(SN.error) : 'Scanning your folders for audio files…',
+        SN.error ? [h('button.btn', { type: 'button', onclick: () => SN.load(true) }, 'Retry')] : null));
     }
     if (cat === 'proj') {
       return put(emptyCard('folder', HX.mcp.connected ? 'No audio in this session yet' : 'No session is open',
@@ -1886,8 +1964,17 @@
     }
     if (cat.startsWith('place:')) {
       const p = d.places.find((x) => x.id === cat);
-      return put(emptyCard('folder', p && p.missing ? 'Folder not found' : 'No audio files in this folder',
-        p && p.missing ? 'This folder is not there now: ' + p.path : 'Add wav, aiff, flac, mp3, or ogg files to this folder to list them.'));
+      if (p && p.missing) {
+        return put(emptyCard('folder', 'Folder not found',
+          'This folder is not available right now (' + p.path + '). Reconnect the drive, remove it from Places, or add another folder.',
+          [
+            p.removable ? h('button.btn', { type: 'button', onclick: () => removePlace(p) }, 'Remove Missing Folder') : null,
+            h('button.btn.ghost', { type: 'button', onclick: askAddPlace }, 'Add Another Folder…'),
+          ]));
+      }
+      return put(emptyCard('folder', 'No audio files in this folder',
+        'Add wav, aiff, flac, mp3, or ogg files to this folder to list them.',
+        [h('button.btn.ghost', { type: 'button', onclick: () => SN.load(true) }, 'Refresh Folder')]));
     }
     put(emptyCard('folder', 'Nothing here yet', 'Explore Sounds, Drums, or free packs in the Store.', [
       h('button.btn', { type: 'button', onclick: () => pick('sounds') }, 'Browse Sounds'),

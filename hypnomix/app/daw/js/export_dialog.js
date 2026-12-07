@@ -253,6 +253,21 @@
     if (!running) updateDerived();
   }
 
+  function formatExportError(err) {
+    const raw = (err && typeof err === 'object' && err.message != null) ? String(err.message) : String(err || '');
+    const first = raw.split(/\r?\n/)[0].trim();
+    if (!first || /^(undefined|null|nan|error)$/i.test(first)) {
+      return 'Could not complete the export. Check the output folder and engine connection, then try again.';
+    }
+    if (/traceback|file\s+"|internal server error|http\s+5\d\d/i.test(raw)) {
+      return 'The audio engine ran into a server error while exporting. Check the output folder and try again.';
+    }
+    if (/failed to fetch|networkerror|load failed|econnrefused/i.test(raw)) {
+      return 'Could not reach the HypnoMix engine. Make sure Studio is connected and try again.';
+    }
+    return first.replace(/\bundefined\b|\bNaN\b/g, 'unknown');
+  }
+
   function showSummary(lines) {
     if (!els) return;
     els.summary.replaceChildren(...lines.map((line) => h('div.exp-sum-line', null, line)));
@@ -387,7 +402,7 @@
         .concat(encodeNote ? [encodeNote] : []));
       if (HX.toast) HX.toast('Export finished', 2600);
     } catch (err) {
-      setProgress(0, 'Export failed: ' + (err && err.message ? err.message : String(err)), 'err');
+      setProgress(0, 'Export failed: ' + formatExportError(err), 'err');
       if (HX.toast) HX.toast('Export failed', 3000);
     } finally {
       clearTimers();

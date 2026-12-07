@@ -40,10 +40,11 @@
 .tour-btns .tour-skip { padding: 0 var(--s3); }
 .tour-card button:focus-visible, .tour-offer button:focus-visible, .tour-list button:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
 
-/* the first offer: small, at the bottom left, never takes focus */
-.tour-offer { position: fixed; z-index: 45; left: 16px; bottom: 34px; width: min(300px, calc(100vw - 32px)); background: var(--bg2); color: var(--tx1);
-  border: 1px solid var(--line2); border-radius: var(--r3); box-shadow: var(--shadow); padding: var(--s5) var(--s6); display: flex; flex-direction: column; gap: var(--s3); font-size: var(--fs-m); line-height: 1.5; }
-.tour-offer b { font-family: var(--serif); font-weight: 500; font-size: var(--fs-l); color: var(--tx0); }
+/* the first offer: compact, anchored bottom-right (clear of #browser on the left), never takes focus */
+.tour-offer { position: fixed; z-index: 45; left: auto; right: 16px; bottom: 48px; width: min(312px, calc(100vw - 32px)); background: var(--bg2); color: var(--tx1);
+  border: 1px solid var(--line2); border-radius: var(--r3); box-shadow: var(--shadow); padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; line-height: 1.45; }
+.app:not(.as-bottom-dock):not(.as-floating):not(.dock-min) ~ .tour-offer { right: calc(var(--dock-w, 340px) + 16px); }
+.tour-offer b { font-family: var(--serif); font-weight: 500; font-size: 15px; color: var(--tx0); }
 .tour-offer p { margin: 0; color: var(--tx2); }
 .tour-offer .row { display: flex; gap: var(--s3); flex-wrap: wrap; }
 
@@ -124,14 +125,20 @@
 @media (max-width: 700px) {
   .tour-offer { right: calc(368px + 8px); }              /* clear of the Assistant's buttons (it is outside .app, so --dock-w is not here) */
   .app.dock-min ~ .tour-offer { right: 8px; }
+  .app.as-bottom-dock ~ .tour-offer { right: 8px; }
 }
 @media (max-width: 600px) {
-  .tour-offer { left: 8px; right: 8px; bottom: calc(var(--status-h, 22px) + 40px); width: auto; }
+  .tour-offer { left: 8px; right: 8px; bottom: calc(var(--status-h, 22px) + 40px); width: auto; padding: 10px 12px; gap: 6px; font-size: 12.5px; line-height: 1.4; }
   .app { --top-h: auto; }                                  /* phone: the wrapped top bar sets its own height, so controls are never cut off */
+  #app .topbar { overflow: visible; min-height: max-content; padding-bottom: 6px; }
   .topbar .views { flex-wrap: nowrap; }
   .topbar .views.seg button { padding: 0 3px; font-size: 11px; }
   .topbar .transport { flex-wrap: wrap; }
   .noeng { top: calc(var(--app-h) + 151px); }            /* live.css sums --top-h for this overlay, which does not work with auto */
+}
+@media (max-width: 360px) {
+  .topbar .views { flex-wrap: wrap; }
+  .topbar .views.seg button { padding: 0 4px; font-size: 10.5px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .tour-spot { transition: none; }

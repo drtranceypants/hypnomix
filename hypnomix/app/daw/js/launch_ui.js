@@ -25,20 +25,36 @@
     const vw = (typeof window !== 'undefined' && window.innerWidth) || 0;
     globalBarEl.classList.toggle('is-compact', (vw > 0 && vw <= 1024) || (hostW > 0 && hostW < 164));
   };
-  const closeQuantMenu = () => {
+  const closeQuantMenu = (restoreFocus) => {
+    const anchor = quantAnchorEl;
     if (quantPopoverEl && typeof quantPopoverEl.remove === 'function') quantPopoverEl.remove();
-    if (quantAnchorEl && quantAnchorEl.setAttribute) quantAnchorEl.setAttribute('aria-expanded', 'false');
+    if (anchor && anchor.setAttribute) anchor.setAttribute('aria-expanded', 'false');
     quantPopoverEl = null; quantAnchorEl = null;
+    if (restoreFocus && anchor && typeof anchor.focus === 'function') {
+      try { anchor.focus(); } catch (_) {}
+    }
   };
   const openQuantMenu = (anchor) => {
-    closeQuantMenu();
+    closeQuantMenu(false);
     const doc = typeof document !== 'undefined' ? document : null;
     if (!doc || !doc.body || !h) return;
     const cur = L.getGlobalQuantize();
     const pop = h('div.hx-quant-pop', { role: 'menu', 'aria-label': 'Global Launch Quantization' }, L.availableQuantOptions().map(([val, lbl]) => {
       const checked = val === cur;
-      return h('button', { type: 'button', role: 'menuitemradio', 'aria-checked': String(checked), 'data-quant': val, onclick: (e) => { e.stopPropagation(); L.setGlobalQuantize(val); closeQuantMenu(); } }, lbl, checked ? h('span', { 'aria-hidden': 'true' }, '\u2713') : null);
+      return h('button', { type: 'button', role: 'menuitemradio', 'aria-checked': String(checked), 'data-quant': val, onclick: (e) => { e.stopPropagation(); L.setGlobalQuantize(val); closeQuantMenu(true); } }, lbl, checked ? h('span', { 'aria-hidden': 'true' }, '\u2713') : null);
     }));
+    pop.addEventListener('keydown', (e) => {
+      if (!e) return;
+      const items = pop.querySelectorAll ? Array.from(pop.querySelectorAll('[role="menuitemradio"]')) : [];
+      if (!items.length) return;
+      const idx = items.indexOf(doc.activeElement);
+      if (e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); items[(idx + 1 + items.length) % items.length].focus(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); items[(idx - 1 + items.length) % items.length].focus(); }
+      else if (e.key === 'Home') { e.preventDefault(); e.stopPropagation(); items[0].focus(); }
+      else if (e.key === 'End') { e.preventDefault(); e.stopPropagation(); items[items.length - 1].focus(); }
+      else if (e.key === 'Tab') { closeQuantMenu(false); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeQuantMenu(true); }
+    });
     if (typeof doc.body.appendChild === 'function') doc.body.appendChild(pop); else if (typeof doc.body.append === 'function') doc.body.append(pop);
     if (anchor && anchor.getBoundingClientRect) {
       const r = anchor.getBoundingClientRect(), vw = (typeof window !== 'undefined' && window.innerWidth) || 390, vh = (typeof window !== 'undefined' && window.innerHeight) || 844;
@@ -49,6 +65,11 @@
     }
     if (anchor && anchor.setAttribute) anchor.setAttribute('aria-expanded', 'true');
     quantPopoverEl = pop; quantAnchorEl = anchor || null;
+    const activeItem = (pop.querySelector && pop.querySelector('[role="menuitemradio"][aria-checked="true"]'))
+      || (pop.querySelectorAll && pop.querySelectorAll('[role="menuitemradio"]')[0]);
+    if (activeItem && typeof activeItem.focus === 'function') {
+      try { activeItem.focus(); } catch (_) {}
+    }
   };
   L.closeQuantMenu = closeQuantMenu;
   if (typeof L.syncGlobalUI === 'function' && !L.syncGlobalUI._hxCompactBtnWrapped) {
@@ -213,37 +234,49 @@
     ];
   };
 
-  /* ── Minimal Scene Follow Action UI Popover (Escape close, Bars.Beats.16ths, Jump targets — R2-14) ── */
-  let scenePopoverKeyHandler = null;
-  L.closeSceneFollowPopover = function () {
+  /* ── Minimal Scene Follow Action UI Popover (Escape close, outside click close, focus restore, Bars.Beats.16ths, Jump targets — R2-14) ── */
+  let scenePopoverKeyHandler = null, scenePopoverOutHandler = null, scenePopoverAnchorEl = null;
+  L.closeSceneFollowPopover = function (restoreFocus) {
     if (scenePopoverKeyHandler && typeof document !== 'undefined' && document && typeof document.removeEventListener === 'function') {
       document.removeEventListener('keydown', scenePopoverKeyHandler, true);
     }
+    if (scenePopoverOutHandler && typeof document !== 'undefined' && document && typeof document.removeEventListener === 'function') {
+      document.removeEventListener('pointerdown', scenePopoverOutHandler, true);
+    }
     scenePopoverKeyHandler = null;
+    scenePopoverOutHandler = null;
+    const anchor = scenePopoverAnchorEl;
+    scenePopoverAnchorEl = null;
     if (scenePopoverEl && typeof scenePopoverEl.remove === 'function') scenePopoverEl.remove();
     scenePopoverEl = null;
+    if (restoreFocus && anchor && typeof anchor.focus === 'function') {
+      try { anchor.focus(); } catch (_) {}
+    }
   };
 
   L.openSceneFollowPopover = function (sceneIdx, anchorEl) {
     const doc = typeof document !== 'undefined' ? document : null;
     if (!doc || !doc.body || typeof doc.createElement !== 'function') return null;
     ensureLaunchStyles();
-    L.closeSceneFollowPopover();
+    L.closeSceneFollowPopover(false);
 
     const idx = Math.max(0, Math.floor(Number(sceneIdx) || 0));
     const cfg = typeof L.getSceneFollowConfig === 'function' ? L.getSceneFollowConfig(idx) : L.DEFAULT_SCENE_FOLLOW();
     const pop = doc.createElement('div');
     pop.id = 'hxSceneFollowPopover'; pop.className = 'hx-scene-fa-pop';
     pop.setAttribute('role', 'dialog'); pop.setAttribute('aria-label', 'Scene ' + (idx + 1) + ' Follow Action');
+    const vw = (typeof window !== 'undefined' && window.innerWidth) || 1200;
+    const vh = (typeof window !== 'undefined' && window.innerHeight) || 720;
+    const popW = Math.min(260, Math.max(200, vw - 16));
     if (anchorEl && typeof anchorEl.getBoundingClientRect === 'function') {
       const r = anchorEl.getBoundingClientRect();
-      pop.style.top = Math.max(48, Math.min((window.innerHeight || 720) - 240, Math.round(r.top))) + 'px';
-      pop.style.left = Math.max(12, Math.min((window.innerWidth || 1200) - 280, Math.round(r.left - 268))) + 'px';
-    } else { pop.style.top = '120px'; pop.style.right = '24px'; }
+      pop.style.top = Math.max(48, Math.min(vh - 240, Math.round(r.top))) + 'px';
+      pop.style.left = Math.max(8, Math.min(vw - popW - 8, Math.round(r.left - popW - 8))) + 'px';
+    } else { pop.style.top = '120px'; pop.style.right = '16px'; }
     const head = doc.createElement('h4'), title = doc.createElement('span'), closeBtn = doc.createElement('button');
     title.textContent = 'Scene ' + (idx + 1) + ' Follow Action';
     closeBtn.type = 'button'; closeBtn.textContent = '×'; closeBtn.setAttribute('aria-label', 'Close Scene Follow Action');
-    closeBtn.addEventListener('click', L.closeSceneFollowPopover);
+    closeBtn.addEventListener('click', () => L.closeSceneFollowPopover(true));
     head.appendChild(title); head.appendChild(closeBtn); pop.appendChild(head);
 
     const mkRow = (labelText, ctl) => {
@@ -299,17 +332,30 @@
     chanceInp.addEventListener('change', () => L.setSceneFollowConfig(idx, { chanceA: Math.max(0, Math.min(100, Math.round(Number(chanceInp.value) || 0))) }));
     mkRow('Chance A %', chanceInp);
 
+    scenePopoverAnchorEl = anchorEl || (doc.activeElement || null);
     scenePopoverKeyHandler = (ev) => {
       if (ev && ev.key === 'Escape') {
         if (typeof ev.preventDefault === 'function') ev.preventDefault();
         if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
-        L.closeSceneFollowPopover();
+        L.closeSceneFollowPopover(true);
       }
     };
-    if (typeof doc.addEventListener === 'function') doc.addEventListener('keydown', scenePopoverKeyHandler, true);
+    scenePopoverOutHandler = (ev) => {
+      if (!scenePopoverEl || !ev) return;
+      if (scenePopoverEl.contains && scenePopoverEl.contains(ev.target)) return;
+      if (scenePopoverAnchorEl && scenePopoverAnchorEl.contains && scenePopoverAnchorEl.contains(ev.target)) return;
+      L.closeSceneFollowPopover(false);
+    };
+    if (typeof doc.addEventListener === 'function') {
+      doc.addEventListener('keydown', scenePopoverKeyHandler, true);
+      doc.addEventListener('pointerdown', scenePopoverOutHandler, true);
+    }
     if (typeof doc.body.appendChild === 'function') doc.body.appendChild(pop);
     else if (typeof doc.body.append === 'function') doc.body.append(pop);
     scenePopoverEl = pop;
+    if (typeof enCb.focus === 'function') {
+      try { enCb.focus(); } catch (_) {}
+    }
     return pop;
   };
 
@@ -568,7 +614,7 @@
   }
   if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
     document.addEventListener('pointerdown', (e) => { if (quantPopoverEl && !(quantPopoverEl.contains && quantPopoverEl.contains(e.target)) && !(quantAnchorEl && quantAnchorEl.contains && quantAnchorEl.contains(e.target))) closeQuantMenu(); }, true);
-    document.addEventListener('keydown', (e) => { if (e && e.key === 'Escape' && quantPopoverEl) { if (typeof e.preventDefault === 'function') e.preventDefault(); const a = quantAnchorEl; closeQuantMenu(); if (a && typeof a.focus === 'function') a.focus(); } });
+    document.addEventListener('keydown', (e) => { if (e && e.key === 'Escape' && quantPopoverEl) { if (typeof e.preventDefault === 'function') e.preventDefault(); closeQuantMenu(true); } });
   }
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') window.addEventListener('resize', () => { closeQuantMenu(); syncCompactQBar(); });
 })();
