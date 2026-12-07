@@ -349,7 +349,7 @@ class EnospcAtomicityTests(unittest.TestCase):
             state_dir.mkdir(parents=True)
             state_ttl = state_dir / "state.ttl"
             orig_ttl = f'<http://example.org/p:sf2file> <{ext_sf2.resolve().as_uri()}> .\n'
-            state_ttl.write_text(orig_ttl, encoding="utf-8")
+            state_ttl.write_bytes(orig_ttl.encode("utf-8"))     # bytes: write_text would make \r\n on Windows
             snap = sdir / "SessFsync.ardour"
             snap.write_text(
                 f'<?xml version="1.0" encoding="UTF-8"?>\n'

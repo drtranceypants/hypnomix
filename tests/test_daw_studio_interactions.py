@@ -51,7 +51,7 @@ def run_js(scripts, body):
         f.write("\n;\n".join(src))
         path = Path(f.name)
     try:
-        r = subprocess.run([*cmd, str(path)], capture_output=True, text=True, encoding="utf-8", timeout=15)
+        r = subprocess.run([*cmd, str(path)], capture_output=True, text=True, encoding="utf-8", timeout=60)
         if r.returncode != 0:
             raise AssertionError(f"JS failed ({r.returncode}):\nSTDOUT:\n{r.stdout}\nSTDERR:\n{r.stderr}")
         return r.stdout

@@ -296,8 +296,9 @@ class KeepAlivePostJsonTests(unittest.TestCase):
         closed_srv.bind(("127.0.0.1", 0))
         dead_port = closed_srv.getsockname()[1]
         closed_srv.close()
-        with self.assertRaises(ConnectionRefusedError):
-            DW.post_json(f"http://127.0.0.1:{dead_port}/mcp", {"n": 1}, timeout=1.0)
+        # Windows retries a refused connect for about 2 s, so a short timeout can surface as TimeoutError there.
+        with self.assertRaises((ConnectionRefusedError, TimeoutError)):
+            DW.post_json(f"http://127.0.0.1:{dead_port}/mcp", {"n": 1}, timeout=5.0)
 
     def test_stale_pooled_connection_aborted_winerror_10053_retries_once(self):
         # On Windows, sending on a peer-closed keep-alive socket can raise ConnectionAbortedError (WinError 10053).
