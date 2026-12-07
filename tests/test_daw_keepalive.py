@@ -263,7 +263,7 @@ class KeepAlivePostJsonTests(unittest.TestCase):
 
         threading.Thread(target=accept_and_drop, daemon=True).start()
         drop_port = raw_srv.getsockname()[1]
-        with self.assertRaises((http.client.RemoteDisconnected, ConnectionResetError, BrokenPipeError)):
+        with self.assertRaises((http.client.RemoteDisconnected, ConnectionResetError, ConnectionAbortedError, BrokenPipeError)):
             DW.post_json(f"http://127.0.0.1:{drop_port}/mcp", {"n": 1}, timeout=1.0)
         self.assertEqual(len(accepts), 1)
 
@@ -298,6 +298,19 @@ class KeepAlivePostJsonTests(unittest.TestCase):
         closed_srv.close()
         with self.assertRaises(ConnectionRefusedError):
             DW.post_json(f"http://127.0.0.1:{dead_port}/mcp", {"n": 1}, timeout=1.0)
+
+    def test_stale_pooled_connection_aborted_winerror_10053_retries_once(self):
+        # On Windows, sending on a peer-closed keep-alive socket can raise ConnectionAbortedError (WinError 10053).
+        self.assertEqual(DW.post_json(self.url, {"n": 1})[0], 200)
+        pool = getattr(DW._mcp_conn_pool, "conns", {})
+        stale_conn = pool[("127.0.0.1", self.port)]
+        with mock.patch.object(DW, "_pooled_sock_is_dead", return_value=False), \
+                mock.patch.object(stale_conn, "request", side_effect=ConnectionAbortedError(10053, "aborted")):
+            code, raw = DW.post_json(self.url, {"n": 2})
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(raw)["echo"]["n"], 2)
+        ports = [req[0] for req in self.srv.requests]
+        self.assertNotEqual(ports[0], ports[1])
 
     def test_half_read_error_evicts_socket_so_next_call_succeeds(self):
         self.srv.plans = [{}, {"truncate": True}, {}]

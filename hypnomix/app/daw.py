@@ -1526,6 +1526,7 @@ _mcp_conn_pool = threading.local()
 _MCP_SEND_RETRY_ERRORS = (
     BrokenPipeError,
     ConnectionResetError,
+    ConnectionAbortedError,
 )
 
 
