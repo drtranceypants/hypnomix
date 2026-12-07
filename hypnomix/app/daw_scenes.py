@@ -44,7 +44,16 @@ STEM_AUDIO_EXTS = {".wav", ".aif", ".aiff", ".flac", ".ogg", ".mp3", ".m4a"}
 # <session>/ ("The session's interchange dir is tainted"), so the slices sit next to the session file.
 AUTO_DIR = ("auto_scenes",)
 MANIFEST = "manifest.json"
-ENGINE_VERSION = 4                       # bump when detection / slicing output changes (invalidates the cache)
+ENGINE_VERSION = 5                       # bump when detection / slicing output changes (invalidates the cache)
+
+_SYSTEM_MARKER_FLAGS = frozenset({"IsSessionRange", "IsAutoLoop", "IsAutoPunch", "IsHidden"})
+_USER_MARKER_FLAGS = frozenset({"IsMark", "IsRangeMarker"})
+_SYSTEM_MARKER_NAMES = frozenset({
+    "session", "loop", "punch", "start", "end",
+    "playlooprange", "autoloop", "autopunch",
+    "session start", "session end", "punch range", "loop range",
+})
+_TRAIL_NUM_RE = re.compile(r"^(.*?)(?:[\s_-]+|#)(\d+)$")
 
 SILENT_PEAK_DB = -55.0                   # a slice whose peak is below this is silent ...
 SILENT_RMS_DB = -62.0                    # ... or whose RMS is below this
@@ -385,6 +394,315 @@ def name_sections(segs: list[tuple[int, int]], labels: list[int], vocal_frac: li
     return out
 
 
+def clean_marker_name(raw: Any) -> str:
+    """Normalize control characters and whitespace while keeping user casing, spaces, and Unicode."""
+    s = re.sub(r"[\x00-\x1f\x7f]+", " ", str(raw or ""))
+    s = re.sub(r"\s+", " ", s).strip()
+    return s[:64].strip()
+
+
+def _parse_location_seconds(tok: str | None, clock, sr: int) -> float | None:
+    v = (tok or "").strip()
+    if not v:
+        return None
+    try:
+        if v[0] == "a":
+            return int(v[1:]) / float(clock.scps)
+        if v[0] == "b":
+            return float(clock.beats_to_s(int(v[1:]) / 1920.0))
+        return float(v) / float(max(1, sr))
+    except (ValueError, ZeroDivisionError):
+        return None
+
+
+def extract_markers_from_xml(
+    root: ET.Element | None,
+    tempo: float | None = None,
+    sample_rate: int | None = None,
+    beats_per_bar: float | None = None,
+) -> list[dict[str, Any]]:
+    """Extract user location markers (IsMark / IsRangeMarker, excluding system ranges and names) from an
+    `.ardour` XML root into sorted dicts: {name, time, beat, bar, end_beat, end_bar}."""
+    if root is None:
+        return []
+    locs = root.find("Locations")
+    if locs is None:
+        return []
+    from hypnomix.project import ardour as AR
+
+    sr_attr = root.get("sample-rate")
+    try:
+        sr_xml = int(float(sr_attr)) if sr_attr else 0
+    except ValueError:
+        sr_xml = 0
+    sr = sr_xml if sr_xml > 0 else int(sample_rate or 48000)
+    version = AR.session_version(root)
+    if root.find("TempoMap") is not None:
+        clock, _, bpb_xml, _ = AR.tempo_map(root, sr, version, [])
+        bpb = float(beats_per_bar or bpb_xml or 4)
+    else:
+        bpm_use = float(tempo or 120.0)
+        bpb = float(beats_per_bar or 4)
+        clock = AR.Clock(sr, int(SUPERCLOCK), [(0.0, 0.0, bpm_use)])
+    if bpb <= 0:
+        bpb = 4.0
+
+    out: list[dict[str, Any]] = []
+    for idx, loc in enumerate(locs.findall("Location")):
+        flags = {f.strip() for f in (loc.get("flags") or "").split(",") if f.strip()}
+        if flags & _SYSTEM_MARKER_FLAGS:
+            continue
+        if not (flags & _USER_MARKER_FLAGS):
+            continue
+        name = clean_marker_name(loc.get("name"))
+        if not name or name.lower() in _SYSTEM_MARKER_NAMES:
+            continue
+        start_s = _parse_location_seconds(loc.get("start"), clock, sr)
+        if start_s is None or start_s < -0.5:
+            continue
+        start_s = max(0.0, start_s)
+        beat = float(clock.s_to_beats(start_s))
+        bar = beat / bpb
+        end_beat = None
+        end_bar = None
+        if "IsRangeMarker" in flags and loc.get("end"):
+            end_s = _parse_location_seconds(loc.get("end"), clock, sr)
+            if end_s is not None and end_s > start_s + 1e-6:
+                end_beat = float(clock.s_to_beats(end_s))
+                end_bar = end_beat / bpb
+        out.append({
+            "name": name,
+            "time": start_s,
+            "beat": beat,
+            "bar": bar,
+            "end_beat": end_beat,
+            "end_bar": end_bar,
+            "_idx": idx,
+        })
+    out.sort(key=lambda m: (m["beat"], m["_idx"]))
+    deduped: list[dict[str, Any]] = []
+    for m in out:
+        m.pop("_idx", None)
+        if deduped and abs(deduped[-1]["beat"] - m["beat"]) <= 0.05 and deduped[-1]["name"].lower() == m["name"].lower():
+            continue
+        deduped.append(m)
+    return deduped
+
+
+def extract_session_markers(
+    session_path: str | Path | None = None,
+    proj=None,
+    tempo: float | None = None,
+    sample_rate: int | None = None,
+    beats_per_bar: float | None = None,
+) -> list[dict[str, Any]]:
+    """Read user location markers from a loaded project's XML, an `.ardour` session file, or `proj.markers`."""
+    bpm = float(tempo or getattr(proj, "tempo", None) or 120.0)
+    sr = int(sample_rate or getattr(proj, "sample_rate", None) or 48000)
+    bpb = float(beats_per_bar or getattr(proj, "beats_per_bar", None) or 4)
+    if bpb <= 0:
+        bpb = 4.0
+
+    native = getattr(proj, "native", None) if proj is not None else None
+    if isinstance(native, ET.Element):
+        marks = extract_markers_from_xml(native, tempo=bpm, sample_rate=sr, beats_per_bar=bpb)
+        if marks:
+            return marks
+    elif session_path is not None:
+        sp = Path(str(session_path)).expanduser()
+        if sp.is_file() and sp.suffix.lower() == ".ardour":
+            try:
+                root = ET.parse(sp).getroot()
+                marks = extract_markers_from_xml(root, tempo=bpm, sample_rate=sr, beats_per_bar=bpb)
+                if marks:
+                    return marks
+            except Exception:
+                pass
+
+    proj_markers = getattr(proj, "markers", None) if proj is not None else None
+    if proj_markers:
+        out: list[dict[str, Any]] = []
+        for idx, m in enumerate(proj_markers):
+            raw_name = m.get("name") if isinstance(m, dict) else getattr(m, "name", "")
+            name = clean_marker_name(raw_name)
+            if not name or name.lower() in _SYSTEM_MARKER_NAMES:
+                continue
+            if isinstance(m, dict):
+                if m.get("bar") is not None:
+                    bar = float(m["bar"])
+                    beat = bar * bpb
+                    sec = beat * 60.0 / bpm
+                elif m.get("beat") is not None:
+                    beat = float(m["beat"])
+                    bar = beat / bpb
+                    sec = beat * 60.0 / bpm
+                elif m.get("time") is not None:
+                    sec = max(0.0, float(m["time"]))
+                    beat = sec * bpm / 60.0
+                    bar = beat / bpb
+                else:
+                    continue
+                end_bar = float(m["end_bar"]) if m.get("end_bar") is not None else None
+                end_beat = end_bar * bpb if end_bar is not None else None
+            else:
+                t_val = getattr(m, "time", None)
+                if t_val is None:
+                    continue
+                sec = max(0.0, float(t_val))
+                beat = sec * bpm / 60.0
+                bar = beat / bpb
+                end_beat = None
+                end_bar = None
+            out.append({
+                "name": name,
+                "time": sec,
+                "beat": beat,
+                "bar": bar,
+                "end_beat": end_beat,
+                "end_bar": end_bar,
+                "_idx": idx,
+            })
+        out.sort(key=lambda m: (m["beat"], m["_idx"]))
+        for m in out:
+            m.pop("_idx", None)
+        return out
+    return []
+
+
+def _match_markers_to_segments(segs: list[tuple[int, int]], markers: list[dict[str, Any]]) -> dict[int, str]:
+    """Assign each detected segment index its closest matching user marker name (if any)."""
+    if not segs or not markers:
+        return {}
+    best_for_seg: dict[int, tuple[tuple[int, float, int, int], str]] = {}
+
+    def offer(seg_i: int, priority: int, dist: float, before_pen: int, m_idx: int, name: str) -> None:
+        key = (priority, dist, before_pen, m_idx)
+        cur = best_for_seg.get(seg_i)
+        if cur is None or key < cur[0]:
+            best_for_seg[seg_i] = (key, name)
+
+    for m_idx, m in enumerate(markers):
+        name = clean_marker_name(m.get("name"))
+        if not name or name.lower() in _SYSTEM_MARKER_NAMES:
+            continue
+        m_bar = m.get("bar")
+        if m_bar is None:
+            continue
+        m_bar = float(m_bar)
+        end_bar = float(m["end_bar"]) if m.get("end_bar") is not None else None
+
+        best_seg = None
+        best_key = None
+        for i, (a, b) in enumerate(segs):
+            L = b - a
+            if L <= 0:
+                continue
+            tol_after = min(2.0, max(1.0, L * 0.45))
+            tol_before = min(1.0, max(0.5, L * 0.25))
+            if (a - tol_before) <= m_bar <= (a + tol_after) and m_bar < b:
+                k = (abs(m_bar - a), 0 if m_bar >= a else 1, i)
+                if best_key is None or k < best_key:
+                    best_key = k
+                    best_seg = i
+        if best_seg is not None:
+            dist, before_pen, _ = best_key
+            offer(best_seg, 0, dist, before_pen, m_idx, name)
+            continue
+
+        if end_bar is not None and end_bar > m_bar:
+            for i, (a, b) in enumerate(segs):
+                L = b - a
+                if L <= 0:
+                    continue
+                ov = max(0.0, min(b, end_bar) - max(a, m_bar))
+                if ov >= 0.5 * L:
+                    offer(i, 1, abs(m_bar - a), 0 if m_bar >= a else 1, m_idx, name)
+
+    return {i: val[1] for i, val in best_for_seg.items()}
+
+
+def _collapse_cluster_marker_names(seg_names: list[str]) -> str:
+    """Pick one clean scene name for a cluster from the marker names of its matched segments."""
+    if len(seg_names) == 1:
+        return seg_names[0]
+    if len({n.lower() for n in seg_names}) == 1:
+        return seg_names[0]
+    bases: list[str] = []
+    has_numbered = False
+    for n in seg_names:
+        m = _TRAIL_NUM_RE.match(n)
+        if m and m.group(1).strip():
+            bases.append(m.group(1).strip())
+            has_numbered = True
+        else:
+            bases.append(n)
+    if has_numbered and len({b.lower() for b in bases}) == 1:
+        return bases[0]
+    counts: dict[str, int] = {}
+    first_form: dict[str, str] = {}
+    for n in seg_names:
+        low = n.lower()
+        counts[low] = counts.get(low, 0) + 1
+        first_form.setdefault(low, n)
+    best_low = max(first_form.keys(), key=lambda low: counts[low])
+    return first_form[best_low]
+
+
+def apply_marker_names(
+    segs: list[tuple[int, int]],
+    labels: list[int],
+    heuristic_names: dict[int, str],
+    markers: list[dict[str, Any]] | None,
+) -> dict[int, str]:
+    """Name clusters from matched session markers, falling back to `heuristic_names` for unmarked clusters,
+    and deduplicating collisions cleanly in order of first appearance."""
+    if not segs or not markers:
+        return dict(heuristic_names)
+    seg_map = _match_markers_to_segments(segs, markers)
+    if not seg_map:
+        return dict(heuristic_names)
+
+    labs = sorted(set(labels))
+    occ = {c: [i for i in range(len(segs)) if labels[i] == c] for c in labs}
+    first_at = {c: min(occ[c]) for c in labs}
+    ordered_labs = sorted(labs, key=lambda c: first_at[c])
+
+    marker_raw: dict[int, str] = {}
+    for c in ordered_labs:
+        mnames = [seg_map[i] for i in occ[c] if i in seg_map]
+        if mnames:
+            marker_raw[c] = _collapse_cluster_marker_names(mnames)
+    if not marker_raw:
+        return dict(heuristic_names)
+
+    reserved_explicit = {nm.lower() for nm in marker_raw.values()}
+    out: dict[int, str] = {}
+    used: set[str] = set()
+
+    def claim_unique(base: str) -> str:
+        if base.lower() not in used:
+            used.add(base.lower())
+            return base
+        m = _TRAIL_NUM_RE.match(base)
+        stem = m.group(1).strip() if (m and m.group(1).strip()) else base
+        k = 2
+        while True:
+            cand = f"{stem} {k}"
+            if cand.lower() not in used and cand.lower() not in reserved_explicit:
+                used.add(cand.lower())
+                return cand
+            k += 1
+
+    for c in ordered_labs:
+        if c in marker_raw:
+            out[c] = claim_unique(marker_raw[c])
+    for c in ordered_labs:
+        if c not in out:
+            base = heuristic_names.get(c, f"Scene {c + 1}")
+            out[c] = claim_unique(base)
+    return out
+
+
 def split_by_tail(labels: list[int], segs: list[tuple[int, int]], vox_env: np.ndarray | None,
                   min_diff_db: float = 6.0) -> tuple[list[int], dict[int, tuple[int, str]]]:
     """Split a repeated section into variants by how it ENDS: when some occurrences end with a sung lead-in
@@ -505,9 +823,26 @@ def detect_from_features(feats: dict[str, Any], max_scenes: int = 12, beats_per_
     vocal = np.asarray(vocal, dtype=float) if vocal is not None else None
     vox_env = feats.get("vox_env")
     vox_env = np.asarray(vox_env, dtype=float) if vox_env is not None else None
-    bonus = feats.get("boundary")
+    markers = feats.get("markers") or []
+    bonus_raw = feats.get("boundary")
+    bonus: np.ndarray | None
+    if bonus_raw is not None:
+        bonus = np.array(bonus_raw, dtype=float, copy=True)
+    elif markers:
+        bonus = np.zeros(nb, dtype=float)
+    else:
+        bonus = None
+    if markers and bonus is not None:
+        for m in markers:
+            for key in ("bar", "end_bar"):
+                mb = m.get(key)
+                if mb is None:
+                    continue
+                rb = int(round(float(mb)))
+                if abs(float(mb) - rb) <= 0.35 and 0 <= rb < len(bonus):
+                    bonus[rb] += 3.5
     segs = segment_bars(sim, first, last, grid=4, alpha=float(feats.get("alpha", 1.6)),
-                        boundary_bonus=np.asarray(bonus, dtype=float) if bonus is not None else None)
+                        boundary_bonus=bonus)
     # a quiet tail of a few bars after the last real section is merged into it
     if len(segs) >= 2 and segs[-1][1] - segs[-1][0] < 4:
         a, _ = segs[-2]
@@ -523,7 +858,7 @@ def detect_from_features(feats: dict[str, Any], max_scenes: int = 12, beats_per_
                               vocal_thresh=float(feats.get("vocal_thresh", 0.62)))
     energy = [float(act[a:b].sum(axis=1).mean()) for a, b in segs]
     vfrac = [float(np.mean(vocal[a:b])) if vocal is not None else 0.0 for a, b in segs]
-    names = name_sections(segs, labels, vfrac, energy)
+    names = apply_marker_names(segs, labels, name_sections(segs, labels, vfrac, energy), markers)
     if len(set(labels)) < max_scenes:
         labels, variants = split_by_tail(labels, segs, vox_env)
         for new, (orig, suffix) in variants.items():
@@ -813,6 +1148,11 @@ def detect_unique_scenes(
         try:
             proj = proj if proj is not None else load_project(sp)
             feats = session_bar_features(proj)
+            markers = extract_session_markers(
+                sp, proj=proj, tempo=feats["tempo"], sample_rate=feats["sr"], beats_per_bar=feats["beats_per_bar"]
+            )
+            if markers:
+                feats["markers"] = markers
             res = detect_from_features(feats, max_scenes=max_scenes, beats_per_bar=feats["beats_per_bar"])
             if res["scenes"]:
                 res.update(ok=True, tempo=round(feats["tempo"], 6), sample_rate=feats["sr"],
@@ -1114,7 +1454,10 @@ def _detect_from_arrangement(sp: Path | None, tracks_payload, tempo, max_scenes:
                     ident[b, ti] = (zlib.crc32(key.encode("utf-8")) % 997) / 997.0
                     if voc:
                         vocal[b] = 1.0
-    feats = {"act": np.concatenate([act, ident * act], axis=1), "vocal": vocal}
+    feats: dict[str, Any] = {"act": np.concatenate([act, ident * act], axis=1), "vocal": vocal}
+    markers = extract_session_markers(sp, tempo=bpm, sample_rate=sr, beats_per_bar=4)
+    if markers:
+        feats["markers"] = markers
     res = detect_from_features(feats, max_scenes=max_scenes)
     res.update(ok=True, tempo=round(bpm, 6), sample_rate=sr, beats_per_bar=4, analyzed_audio=False,
                source="arrangement")
