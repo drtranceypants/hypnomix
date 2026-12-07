@@ -166,6 +166,11 @@ def _atomic_write_text(text: str, target: Path) -> None:
     _atomic_write_bytes(text.encode("utf-8"), target)
 
 
+_WIN_ABS_PATH_RE = re.compile(r"^[A-Za-z]:[\\/]")
+_WIN_DRIVE_NETLOC_RE = re.compile(r"^[A-Za-z]:(?:[\\/]|$)")
+_LEADING_SLASH_WIN_DRIVE_RE = re.compile(r"^[/\\][A-Za-z]:(?:[\\/]|$)")
+
+
 def _ttl_uri_to_path(uri: str, state_dir_path: Path) -> tuple[Path, bool] | None:
     """Decode a Turtle URI in `state.ttl` to `(path, is_absolute_uri)`.
 
@@ -174,15 +179,27 @@ def _ttl_uri_to_path(uri: str, state_dir_path: Path) -> tuple[Path, bool] | None
     raw = uri.strip()
     if not raw:
         return None
+    # Bare Windows drive path (C:\... or C:/...): do not let urlsplit mistake the drive letter for a URI scheme.
+    if _WIN_ABS_PATH_RE.match(raw):
+        return Path(urllib.parse.unquote(raw)), True
     parsed = urllib.parse.urlsplit(raw)
     if parsed.scheme:
         if parsed.scheme.lower() != "file":
             return None
-        if parsed.netloc and parsed.netloc.lower() != "localhost":
-            return None
-        path_str = urllib.parse.unquote(parsed.path)
+        netloc = urllib.parse.unquote(parsed.netloc)
+        path_part = urllib.parse.unquote(parsed.path)
+        if netloc and netloc.lower() != "localhost":
+            # Tolerate non-standard 2-slash Windows file URIs like file://C:/... or file://C:\...
+            if _WIN_DRIVE_NETLOC_RE.match(netloc):
+                path_str = netloc + path_part
+            else:
+                return None
+        else:
+            path_str = path_part
         if not path_str:
             return None
+        if _LEADING_SLASH_WIN_DRIVE_RE.match(path_str):
+            path_str = path_str[1:]
         return Path(path_str), True
     path_str = urllib.parse.unquote(raw)
     p = Path(path_str)

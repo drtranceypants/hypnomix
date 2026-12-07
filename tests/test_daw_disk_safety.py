@@ -1,4 +1,6 @@
 """Regression tests for read-only session folders, ENOSPC atomicity, Windows paths, proxy timeouts, and Arranger speed."""
+from __future__ import annotations
+
 import errno
 import http.server
 import json
@@ -309,7 +311,7 @@ class EnospcAtomicityTests(unittest.TestCase):
             state_dir = sdir / "plugins" / "42" / "state1"
             state_dir.mkdir(parents=True)
             state_ttl = state_dir / "state.ttl"
-            orig_ttl = f'@prefix p: <http://example.org/> .\n<> p:sf2file <file://{ext_sf2.as_posix()}> .\n'
+            orig_ttl = f'@prefix p: <http://example.org/> .\n<> p:sf2file <{ext_sf2.resolve().as_uri()}> .\n'
             state_ttl.write_text(orig_ttl, encoding="utf-8")
             snap.write_text(
                 f'<?xml version="1.0" encoding="UTF-8"?>\n'
@@ -346,7 +348,7 @@ class EnospcAtomicityTests(unittest.TestCase):
             state_dir = sdir / "plugins" / "42" / "state1"
             state_dir.mkdir(parents=True)
             state_ttl = state_dir / "state.ttl"
-            orig_ttl = f'<http://example.org/p:sf2file> <file://{ext_sf2.resolve()}> .\n'
+            orig_ttl = f'<http://example.org/p:sf2file> <{ext_sf2.resolve().as_uri()}> .\n'
             state_ttl.write_text(orig_ttl, encoding="utf-8")
             snap = sdir / "SessFsync.ardour"
             snap.write_text(
@@ -405,7 +407,7 @@ class EnospcAtomicityTests(unittest.TestCase):
             state_dir = sdir / "plugins" / "42" / "state1"
             state_dir.mkdir(parents=True)
             state_ttl = state_dir / "state.ttl"
-            orig_bytes = f'<http://example.org/p:sf2file> <file://{ext_sf2.resolve()}> .\n'.encode("utf-8")
+            orig_bytes = f'<http://example.org/p:sf2file> <{ext_sf2.resolve().as_uri()}> .\n'.encode("utf-8")
             state_ttl.write_bytes(orig_bytes)
             snap = sdir / "MySong.ardour"
             snap.write_text(
@@ -455,8 +457,8 @@ class EnospcAtomicityTests(unittest.TestCase):
             sd2.mkdir(parents=True)
             ttl1 = sd1 / "state.ttl"
             ttl2 = sd2 / "state.ttl"
-            orig1 = f'<http://example.org/p:sf2file> <file://{sf1.resolve()}> .\n'.encode("utf-8")
-            orig2 = f'<http://example.org/p:sf2file> <file://{sf2.resolve()}> .\n'.encode("utf-8")
+            orig1 = f'<http://example.org/p:sf2file> <{sf1.resolve().as_uri()}> .\n'.encode("utf-8")
+            orig2 = f'<http://example.org/p:sf2file> <{sf2.resolve().as_uri()}> .\n'.encode("utf-8")
             ttl1.write_bytes(orig1)
             ttl2.write_bytes(orig2)
             snap = sdir / "MultiTtl.ardour"
