@@ -728,8 +728,12 @@ NO_NOTICE = ("the engine kit has no source notice: SOURCE.txt must say the licen
 def _builder_strings():
     out = []
     h = str(Path.home())
-    if h and h != "/":
+    if h and h not in ("/", "\\"):
         out.append(h.encode())
+        if "\\" in h:
+            out.append(re.compile(re.escape(h.encode()), re.I))
+            out.append(re.compile(re.escape(h.replace("\\", "/").encode()), re.I))
+            out.append(re.compile(re.escape(h.replace("\\", "\\\\").encode()), re.I))
     try:
         import getpass
         u = getpass.getuser()
