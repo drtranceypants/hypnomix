@@ -4608,8 +4608,8 @@
     if (act('addMidiTrack')) { e.preventDefault(); return HX.addTrack && HX.addTrack('midi'); }
     if (mod && e.altKey && !e.shiftKey && e.code === 'KeyT') { e.preventDefault(); return HX.addTrack && HX.addTrack('bus'); }
     if (mod && e.altKey && e.code === 'KeyN' && !e.shiftKey) { e.preventDefault(); return HX.openAddTrackMenu && HX.openAddTrackMenu(); }
-    if (act('undo')) { e.preventDefault(); return HX.undo(); }
-    if (act('redo')) { e.preventDefault(); return HX.redo(); }
+    if (act('undo')) { e.preventDefault(); if (HX.dragging) return; return HX.undo(); }
+    if (act('redo')) { e.preventDefault(); if (HX.dragging) return; return HX.redo(); }
     if (mod && e.altKey && e.code === 'KeyP') { e.preventDefault(); return HX.toggleBottom(); }
     if (act('browser')) { e.preventDefault(); HX.toggleBrowser(); return; }
     if (act('play')) { e.preventDefault(); return HX.toggle(); }
