@@ -1,6 +1,7 @@
 /* HypnoMix · Session View Core Launch State, Quantization, Persistence & Follow Action Resolver.
    Companion modules (loaded right after launch.js):
-   - launch_ui.js     : Styles, Global Q Bar, Clip Inspector rows, Scene Follow popover & incremental decorations
+   - launch_ui.js        : Styles, Global Q Bar, Clip Inspector rows & incremental decorations
+   - launch_scene_pop.js : Scene Follow Action popover (open/close/keyboard/focus)
    - launch_modes.js  : Trigger / Gate / Toggle / Repeat / Legato, held-slot lifecycle & Session shortcuts
    - follow_actions.js: Global Follow Actions runtime gate, group target refresh & drift-free Scene Follow Actions
    - session_record.js: Selected scene tracking, Session Record (#btnSessionRec), armed Clip Record buttons & Undo/Redo */

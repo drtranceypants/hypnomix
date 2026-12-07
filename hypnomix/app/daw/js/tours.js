@@ -472,9 +472,10 @@
     }, true);
     document.addEventListener('keydown', (e) => {
       if (!e || e.key !== 'Escape') return;
+      if ((HX.modalOpen && HX.modalOpen()) || (HX.noEngineScreen && HX.noEngineScreen())) return;
       const offer = document.querySelector && document.querySelector('.tour-offer');
       if (!offer) return;
-      if (document.querySelector('.overlay:not([hidden]), .hx-confirm, .tour-card:not([hidden]), .hx-app-ov, .hx-scene-fa-pop, .hx-quant-pop, .dj-edit-pop')) return;
+      if (document.querySelector('.overlay:not([hidden]), .tour-card:not([hidden]), .hx-app-ov, .hx-scene-fa-pop, .hx-quant-pop, .dj-edit-pop')) return;
       if (typeof e.preventDefault === 'function') e.preventDefault();
       if (typeof e.stopPropagation === 'function') e.stopPropagation();
       const wasInside = !!(document.activeElement && offer.contains(document.activeElement));

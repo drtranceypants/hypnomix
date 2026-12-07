@@ -307,6 +307,8 @@
     { group: 'Editing', label: 'Group selected tracks', action: 'group', keys: '⌘G', binds: ['Mod+G'] },
     { group: 'Editing', label: 'Select track above / below', keys: '↑ ↓', binds: ['ArrowUp', 'ArrowDown'] },
     { group: 'Editing', label: 'Mute / solo selected track (hold S to peek)', actions: ['mute', 'solo'], keys: 'M  S', binds: ['M', 'S'] },
+    { group: 'Editing', label: 'Adjust focused fader / pan / send (fine with ⇧, reset Home / ⌫)', keys: '↑ ↓  ⇧↑ ⇧↓  Home ⌫', binds: [] },
+    { group: 'Editing', label: 'Reset focused peak-hold readout', keys: '⏎  Space', binds: [] },
     { group: 'Editing', label: 'Solo only this track', keys: '⌥-click S', binds: [] },
     { group: 'Editing', label: 'Select one more / a range', keys: '⌘-click  ⇧-click', binds: [] },
     { group: 'Editing', label: 'Drag without snapping', keys: '⌘-drag', binds: [] },
@@ -330,8 +332,10 @@
     { group: 'Views', label: 'Close overlay / dialog', keys: 'Esc', binds: ['Escape'] },
 
     /* Browser */
-    { group: 'Browser', label: 'Browser search', keys: '⌘F', binds: ['Mod+F'] },
-    { group: 'Browser', label: 'Clear browser search', keys: 'Esc', binds: ['Escape'] },
+    { group: 'Browser', label: 'Browser search', keys: '⌘F  /', binds: ['Mod+F', '/'] },
+    { group: 'Browser', label: 'Move through browser items', keys: '↑ ↓  Home End', binds: [] },
+    { group: 'Browser', label: 'Add / load item · preview sound', keys: '⏎ · Space', binds: [] },
+    { group: 'Browser', label: 'Clear search / close pop-out', keys: 'Esc', binds: ['Escape'] },
     { group: 'Browser', label: 'Hide / show browser', action: 'browser', keys: '⌘⌥B', binds: ['Mod+Alt+B'] },
 
     /* Assistant */

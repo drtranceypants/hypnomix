@@ -259,8 +259,8 @@ async function open(force) {
   draw();
   if (U.engine && U.engine.busy) refreshEngine();        // an add that was started before this window was opened: show its progress
 }
-function close(opts) {
-  const o = opts || {};
+function close() {
+  const o = arguments[0] || {};
   const d = document.getElementById('su'); if (d) d.remove();
   if (!o.keepBanner) removeDawBanner();
   clearTimeout(poll); poll = null; clearTimeout(engPoll); engPoll = null;
