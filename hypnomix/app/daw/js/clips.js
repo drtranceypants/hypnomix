@@ -233,6 +233,12 @@
   let inGridEditLock = false;
   let sawOtherTabGridLock = false;
   let lastKnownEngineScenes = null;
+  let queuedStructuralCount = 0;
+  let ownStructuralCommitGen = 0;
+  let lastOwnCommittedSnap = null;
+  let tabLockHeartbeat = 0;
+  const hasPerfNow = () => typeof performance !== 'undefined' && performance && typeof performance.now === 'function';
+  const monoNow = () => (hasPerfNow() ? performance.now() : Date.now());
   const GRID_LOCK_X = 'hx.gridEditLock.x';
   const GRID_LOCK_Y = 'hx.gridEditLock';
   const GRID_LOCK_TTL_MS = 12000;
@@ -247,19 +253,25 @@
       } catch (_) {}
     });
   }
-  function readLockKey(key) {
+  function readRawLockKey(key) {
     try {
       if (typeof localStorage === 'undefined' || !localStorage || typeof localStorage.getItem !== 'function') return null;
       const raw = localStorage.getItem(key);
       if (!raw) return null;
       const parsed = JSON.parse(raw);
       if (!parsed || typeof parsed !== 'object' || !parsed.owner) return null;
-      if (typeof parsed.expiresAt === 'number' && parsed.expiresAt <= Date.now()) return null;
       return parsed;
     } catch (_) { return null; }
   }
-  function writeLockKey(key, ttlMs) {
-    localStorage.setItem(key, JSON.stringify({ owner: TAB_LOCK_ID, expiresAt: Date.now() + ttlMs }));
+  function readLockKey(key) {
+    const parsed = readRawLockKey(key);
+    if (!parsed) return null;
+    if (!hasPerfNow() && typeof parsed.expiresAt === 'number' && parsed.expiresAt <= Date.now()) return null;
+    return parsed;
+  }
+  function writeLockKey(key, ttlMs, hb) {
+    const beat = hb != null ? hb : (++tabLockHeartbeat);
+    localStorage.setItem(key, JSON.stringify({ owner: TAB_LOCK_ID, hb: beat, expiresAt: Date.now() + ttlMs }));
   }
   function clearLockKey(key) {
     try {
@@ -301,36 +313,59 @@
       tmr = setTimeout(finish, dur);
     });
   }
-  /* Lamport's fast mutual exclusion over two localStorage keys (X/Y) with settle & lease TTL (R10-1).
+  /* Lamport's fast mutual exclusion over two localStorage keys (X/Y) with settle, monotonic heartbeat & lease TTL (R10-1, R11-6).
      Never falls through unlocked: if waitDeadline expires without ownership, refuses the edit. */
   async function withLocalStorageGridLock(workFn, opts) {
     if (!hasRealLocalStorage()) return workFn(false);
     const ttlMs = (typeof HX._gridLockTtlMs === 'number' && HX._gridLockTtlMs > 0) ? HX._gridLockTtlMs : GRID_LOCK_TTL_MS;
     const waitMs = (typeof HX._gridLockWaitMs === 'number' && HX._gridLockWaitMs > 0) ? HX._gridLockWaitMs : ttlMs * 2;
     const settleMs = (typeof HX._gridLockSettleMs === 'number' && HX._gridLockSettleMs > 0) ? HX._gridLockSettleMs : GRID_LOCK_SETTLE_MS;
-    const waitDeadline = Date.now() + waitMs;
+    const useMono = hasPerfNow();
+    const nowClock = () => (useMono ? performance.now() : Date.now());
+    const waitDeadline = nowClock() + waitMs;
     let acquired = false;
     let waited = false;
-    while (Date.now() < waitDeadline) {
+    let observedForeign = null; /* { owner, hb, sinceMono } */
+    const isForeignLockLive = (parsed) => {
+      if (!parsed || parsed.owner === TAB_LOCK_ID) {
+        observedForeign = null;
+        return false;
+      }
+      if (!useMono) {
+        return !(typeof parsed.expiresAt === 'number' && parsed.expiresAt <= Date.now());
+      }
+      if (parsed.hb === undefined && typeof parsed.expiresAt === 'number' && parsed.expiresAt <= Date.now()) {
+        observedForeign = null;
+        return false;
+      }
+      const now = performance.now();
+      if (observedForeign && observedForeign.owner === parsed.owner && observedForeign.hb === parsed.hb) {
+        if ((now - observedForeign.sinceMono) >= ttlMs) return false;
+      } else {
+        observedForeign = { owner: parsed.owner, hb: parsed.hb, sinceMono: now };
+      }
+      return true;
+    };
+    while (nowClock() < waitDeadline) {
       /* Step 1: write X */
       try { writeLockKey(GRID_LOCK_X, ttlMs); } catch (_) { break; }
       /* Step 2: check if Y is already held by another tab */
-      const yCur = readLockKey(GRID_LOCK_Y);
-      if (yCur && yCur.owner !== TAB_LOCK_ID) {
+      const yCur = readRawLockKey(GRID_LOCK_Y);
+      if (isForeignLockLive(yCur)) {
         waited = true;
-        const rem = waitDeadline - Date.now();
+        const rem = waitDeadline - nowClock();
         if (rem <= 0) break;
         await waitLockMs(Math.min(20 + Math.floor(Math.random() * 20), rem), true);
         continue;
       }
-      /* Step 3: claim Y synchronously after seeing Y free */
+      /* Step 3: claim Y synchronously after seeing Y free (or expired on monotonic clock) */
       try { writeLockKey(GRID_LOCK_Y, ttlMs); } catch (_) { break; }
       /* Step 4: settle window so concurrent cross-process localStorage IPC converges */
       const fastSettle = settleMs + Math.floor(Math.random() * Math.max(4, Math.floor(settleMs / 2)));
       await waitLockMs(fastSettle, false);
       /* Step 5: Lamport fast-path verification — re-read X and Y */
-      const xAfter = readLockKey(GRID_LOCK_X);
-      const yAfter = readLockKey(GRID_LOCK_Y);
+      const xAfter = readRawLockKey(GRID_LOCK_X);
+      const yAfter = readRawLockKey(GRID_LOCK_Y);
       if (xAfter && xAfter.owner === TAB_LOCK_ID && yAfter && yAfter.owner === TAB_LOCK_ID) {
         acquired = true;
         break;
@@ -339,13 +374,13 @@
       waited = true;
       const slowSettle = settleMs * 2 + Math.floor(Math.random() * Math.max(4, settleMs));
       await waitLockMs(slowSettle, false);
-      const ySlow = readLockKey(GRID_LOCK_Y);
+      const ySlow = readRawLockKey(GRID_LOCK_Y);
       if (ySlow && ySlow.owner === TAB_LOCK_ID) {
         acquired = true;
         break;
       }
       /* Lost contention — jittered backoff until Y clears or deadline expires */
-      const rem = waitDeadline - Date.now();
+      const rem = waitDeadline - nowClock();
       if (rem <= 0) break;
       await waitLockMs(Math.min(25 + Math.floor(Math.random() * 35), rem), true);
     }
@@ -356,11 +391,11 @@
     }
     let renewTimer = null;
     if (typeof setInterval === 'function') {
-      const renewEvery = Math.max(500, Math.floor(ttlMs / 3));
+      const renewEvery = Math.max(50, Math.floor(ttlMs / 3));
       renewTimer = setInterval(() => {
-        const cur = readLockKey(GRID_LOCK_Y);
+        const cur = readRawLockKey(GRID_LOCK_Y);
         if (cur && cur.owner === TAB_LOCK_ID) {
-          try { writeLockKey(GRID_LOCK_Y, ttlMs); } catch (_) {}
+          try { writeLockKey(GRID_LOCK_Y, ttlMs, ++tabLockHeartbeat); } catch (_) {}
         }
       }, renewEvery);
       if (renewTimer && typeof renewTimer.unref === 'function') renewTimer.unref();
@@ -371,7 +406,7 @@
       return await workFn(shouldApplyLocal);
     } finally {
       if (renewTimer) { clearInterval(renewTimer); renewTimer = null; }
-      const cur = readLockKey(GRID_LOCK_Y);
+      const cur = readRawLockKey(GRID_LOCK_Y);
       if (cur && cur.owner === TAB_LOCK_ID) clearLockKey(GRID_LOCK_Y);
     }
   }
@@ -466,6 +501,9 @@
   function enqueueCueEdit(fn, opts) {
     const o = opts || {};
     const reqGridSnap = o.structural ? captureLocalGridSnap() : null;
+    const queuedBehindOwn = !!(o.structural && queuedStructuralCount > 0);
+    const enqueuedAtOwnGen = ownStructuralCommitGen;
+    if (o.structural) queuedStructuralCount++;
     gridEditGen++;
     const run = async () => {
       const timeoutMs = (typeof HX._cueEditTimeoutMs === 'number' && HX._cueEditTimeoutMs > 0)
@@ -547,11 +585,14 @@
           if (fresh && fresh.res) {
             const engScenesVal = typeof fresh.res.scenes === 'number' && fresh.res.scenes > 0 ? fresh.res.scenes : null;
             if (o.structural && reqGridSnap) {
-              const reqSceneCount = Math.max(8, Math.min(fresh.scenes, reqGridSnap.maxRow + 2));
+              const baseSnap = (queuedBehindOwn && ownStructuralCommitGen > enqueuedAtOwnGen && lastOwnCommittedSnap)
+                ? lastOwnCommittedSnap
+                : reqGridSnap;
+              const reqSceneCount = Math.max(8, Math.min(fresh.scenes, baseSnap.maxRow + 2));
               const engSceneCount = Math.max(8, Math.min(fresh.scenes, fresh.maxRow + 2));
-              const reqSig = buildGridSignature(reqGridSnap.slotsByKey, reqSceneCount, o.relevantTids);
+              const reqSig = buildGridSignature(baseSnap.slotsByKey, reqSceneCount, o.relevantTids);
               const engSig = buildGridSignature(fresh.engMap, engSceneCount, o.relevantTids);
-              const scenesDrifted = reqGridSnap.knownEngineScenes != null && engScenesVal != null && engScenesVal !== reqGridSnap.knownEngineScenes;
+              const scenesDrifted = baseSnap.knownEngineScenes != null && engScenesVal != null && engScenesVal !== baseSnap.knownEngineScenes;
               if (engScenesVal != null) lastKnownEngineScenes = engScenesVal;
               if (reqSig !== engSig || scenesDrifted) {
                 if (HX.cues && typeof HX.cues.apply === 'function') {
@@ -566,16 +607,33 @@
               lastKnownEngineScenes = engScenesVal;
             }
           }
-          return await executeBody(fresh ? fresh.engMap : null);
+          const result = await executeBody(fresh ? fresh.engMap : null);
+          /* Re-sync local HX.cues.tracks from engine cue_list before releasing the cross-tab lock
+             so Engine 0.5.0 newly-allocated regionIds are immediately authoritative for sequential/queued same-tab edits (R11-2). */
+          if (o.structural && result !== false && !o.skipPostRefresh) {
+            const post = await readFreshEngineCueList(timeoutMs, true);
+            if (post && post.res) {
+              const postScenes = typeof post.res.scenes === 'number' && post.res.scenes > 0 ? post.res.scenes : null;
+              if (postScenes != null) lastKnownEngineScenes = postScenes;
+              lastOwnCommittedSnap = { slotsByKey: post.engMap, maxRow: post.maxRow, knownEngineScenes: lastKnownEngineScenes };
+              ownStructuralCommitGen++;
+              if (typeof render === 'function' && root) render();
+            }
+          }
+          return result;
         } finally {
           inGridEditLock = false;
         }
       };
-      const locks = (!inGridEditLock && typeof navigator !== 'undefined' && navigator && navigator.locks && typeof navigator.locks.request === 'function')
-        ? navigator.locks : null;
-      if (locks) return locks.request('hx-grid-edit', () => runInsideLock(true));
-      if (!inGridEditLock) return withLocalStorageGridLock((acquired) => runInsideLock(acquired), o);
-      return executeBody(null);
+      try {
+        const locks = (!inGridEditLock && typeof navigator !== 'undefined' && navigator && navigator.locks && typeof navigator.locks.request === 'function')
+          ? navigator.locks : null;
+        if (locks) return await locks.request('hx-grid-edit', () => runInsideLock(true));
+        if (!inGridEditLock) return await withLocalStorageGridLock((acquired) => runInsideLock(acquired), o);
+        return await executeBody(null);
+      } finally {
+        if (o.structural) queuedStructuralCount = Math.max(0, queuedStructuralCount - 1);
+      }
     };
     const p = cueEditQueue.then(run, run);
     cueEditQueue = p.catch(() => {});
@@ -596,6 +654,7 @@
   }
   const live = () => !!(HX.cues && HX.cues.available());
   const sceneNames = {};
+  let sessionSceneNamesGen = 0;
   const GRID_STATE_PREFIX = 'hx.sessionGrid.';
   let loadedGridKey = null;
   function gridSessionKey() {
@@ -618,7 +677,7 @@
   function loadGridState(force) {
     const key = gridSessionKey();
     if (!force && loadedGridKey === key) return;
-    const switched = loadedGridKey !== null && loadedGridKey !== key;
+    const switched = !!force || (loadedGridKey !== null && loadedGridKey !== key);
     loadedGridKey = key;
     if (switched) {
       Object.keys(sceneNames).forEach((k) => { delete sceneNames[k]; });
@@ -718,10 +777,20 @@
       }
     }
     if (C() && C().sceneNames && typeof C().sceneNames === 'object') {
-      Object.keys(C().sceneNames).forEach((k) => {
-        const nm = C().sceneNames[k];
-        if (nm && !sceneNames[k]) { sceneNames[k] = String(nm); dirty = true; }
-      });
+      if (C().sceneNamesLoaded && metaFieldGen.sceneNames === sessionSceneNamesGen) {
+        const prevJson = JSON.stringify(sceneNames);
+        Object.keys(sceneNames).forEach((k) => { delete sceneNames[k]; });
+        Object.keys(C().sceneNames).forEach((k) => {
+          const nm = C().sceneNames[k];
+          if (nm && !isAutoSceneName(nm)) sceneNames[k] = String(nm);
+        });
+        if (JSON.stringify(sceneNames) !== prevJson) dirty = true;
+      } else {
+        Object.keys(C().sceneNames).forEach((k) => {
+          const nm = C().sceneNames[k];
+          if (nm && !isAutoSceneName(nm) && !sceneNames[k]) { sceneNames[k] = String(nm); dirty = true; }
+        });
+      }
     }
     if (dirty) saveGridState();
   }
@@ -975,6 +1044,10 @@
     if (live()) {
       if (!trimmed || isAutoSceneName(trimmed)) delete sceneNames[idx];
       else sceneNames[idx] = trimmed;
+      if (C() && C().sceneNames && typeof C().sceneNames === 'object') {
+        if (!trimmed || isAutoSceneName(trimmed)) delete C().sceneNames[idx];
+        else C().sceneNames[idx] = trimmed;
+      }
       metaFieldGen.sceneNames++;
       saveGridState();
       if (HX.mcp && HX.mcp.has && HX.mcp.has('scene/rename')) {
@@ -1372,6 +1445,12 @@
     return last;
   }
   async function persistSceneNamesRange(lo, hi, tok) {
+    if (C() && C().sceneNames && typeof C().sceneNames === 'object') {
+      for (let i = lo; i <= hi; i++) {
+        if (sceneNames[i] && !isAutoSceneName(sceneNames[i])) C().sceneNames[i] = sceneNames[i];
+        else delete C().sceneNames[i];
+      }
+    }
     if (!(HX.mcp && HX.mcp.has && HX.mcp.has('scene/rename'))) return;
     for (let i = lo; i <= hi; i++) {
       touchEdit(tok);
@@ -5176,7 +5255,8 @@
       if (m.isGroup) continue;
       const s = hasErr ? null : C().slot(m.tid, m.row);
       const playing = !!(s && !s.empty && isSlotPlayingState(s.state));
-      const queued = !!(s && !s.empty && isSlotQueuedState(s));
+      const optQueued = !hasErr && !!(C() && typeof C().isOptimisticQueued === 'function' && C().isOptimisticQueued(m.tid, m.row));
+      const queued = !!(s && !s.empty && (isSlotQueuedState(s) || (!playing && optQueued)));
       const stopping = !!(s && !s.empty && (s.state === 'waiting_to_stop' || s.state === 'waiting_to_switch'));
       const recording = !hasErr && (!!(s && !s.empty && isSlotRecordingState(s))
         || !!(HX.launch && typeof HX.launch.isSlotRecording === 'function' && HX.launch.isSlotRecording(m.tid, m.row)));
@@ -5230,7 +5310,8 @@
           const ms = C().slot(mtid, m.row);
           if (!ms || ms.empty) continue;
           if (isSlotPlayingState(ms.state)) { anyPlay = true; if (!firstPlay) firstPlay = { tid: mtid, row: m.row, slot: ms }; }
-          if (isSlotQueuedState(ms)) anyQueue = true;
+          const mOptQueued = !!(C() && typeof C().isOptimisticQueued === 'function' && C().isOptimisticQueued(mtid, m.row));
+          if (isSlotQueuedState(ms) || (!isSlotPlayingState(ms.state) && mOptQueued)) anyQueue = true;
           if (ms.state === 'waiting_to_stop' || ms.state === 'waiting_to_switch') anyStop = true;
         }
       }
@@ -5411,7 +5492,7 @@
       }
     }
   });
-  HX.on('session', () => { loadGridState(); if (root) render(); });
+  HX.on('session', () => { lastKnownEngineScenes = null; lastOwnCommittedSnap = null; sessionSceneNamesGen = metaFieldGen.sceneNames; loadGridState(true); if (root) render(); });
   HX.on('session-light', () => root && render());
   HX.on('live', () => root && live() !== engine && render());
   HX.on('cues-structure', () => { syncCueSourcesFromEngine(); if (root) render(); });
