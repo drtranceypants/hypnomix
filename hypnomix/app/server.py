@@ -76,8 +76,14 @@ def work():
     return p
 
 
+_WIN_RESERVED = frozenset({"CON", "PRN", "AUX", "NUL"} | {f"{p}{n}" for p in ("COM", "LPT") for n in range(1, 10)})
+
+
 def safe(name):
-    return re.sub(r'[\\/:*?"<>|]', "-", name).strip() or "song"
+    s = re.sub(r'[\\/:*?"<>|]', "-", name).strip().rstrip(" .") or "song"
+    if s.split(".", 1)[0].upper() in _WIN_RESERVED:
+        s = f"song-{s}"
+    return s
 
 
 def _windows():
@@ -2435,18 +2441,30 @@ def make_handler(port):
                     long_name(q.get("f"))
                     d = scan_dir(need(q, "dir"))
                     f = d / "ab" / Path(unquote(need(q, "f"))).name
-                    if not (f.is_file() and f.suffix == ".wav"):
+                    if not (f.is_file() and f.suffix.lower() == ".wav"):
                         return self.send(404, {"error": "no such clip"})
                     f = f.resolve()                        # a link inside the scan folder must not lead out of it
                     if d.resolve() not in f.parents:
                         return self.send(404, {"error": "no such clip"})
                     data = f.read_bytes()
-                    rng = re.match(r"bytes=(\d*)-(\d*)", self.headers.get("Range") or "")
-                    if rng:                                # browsers ask for parts of an audio file
-                        a = int(rng[1]) if rng[1] else 0
-                        b = min(int(rng[2]) if rng[2] else len(data) - 1, len(data) - 1)
+                    size = len(data)
+                    hdr = (self.headers.get("Range") or "").strip()
+                    if hdr:                                # browsers ask for parts of an audio file (RFC 9110)
+                        rng = re.match(r"^bytes=(\d*)-(\d*)$", hdr)
+                        if rng is None or (rng[1] == "" and rng[2] == ""):
+                            return self.send(200, data, "audio/wav", {"Accept-Ranges": "bytes"})
+                        if rng[1] == "":                   # suffix range: the last N bytes
+                            last = int(rng[2])
+                            if last == 0 or size == 0:
+                                return self.send(416, b"", "audio/wav", {"Content-Range": f"bytes */{size}"})
+                            a, b = max(0, size - last), size - 1
+                        else:
+                            a = int(rng[1])
+                            b = min(int(rng[2]), size - 1) if rng[2] != "" else size - 1
+                            if a >= size or b < a:
+                                return self.send(416, b"", "audio/wav", {"Content-Range": f"bytes */{size}"})
                         return self.send(206, data[a:b + 1], "audio/wav",
-                                         {"Content-Range": f"bytes {a}-{b}/{len(data)}", "Accept-Ranges": "bytes"})
+                                         {"Content-Range": f"bytes {a}-{b}/{size}", "Accept-Ranges": "bytes"})
                     return self.send(200, data, "audio/wav", {"Accept-Ranges": "bytes"})
                 self.send(404, {"error": "not found"})
             except RuntimeError as e:
@@ -2958,8 +2976,9 @@ def main():
     from hypnomix.app import access as AC, daw as DW, setup as SU
     AC.write_token_file(TOKEN, port=a.port)                      # owner-only (0600 / Windows ACL); never in a URL or command line
     atexit.register(AC.remove_token_file, None, TOKEN, a.port)  # only while the file is still ours (another copy may have written its own)
+    atexit.register(stop_job)                                    # quitting the app stops any running job tree cleanly
     atexit.register(DW.ENGINE.shutdown)                          # quitting the app stops an engine it started (also one started later, from the Studio tab)
-    for sig in ("SIGTERM", "SIGHUP"):                            # (the Mac app quits its server with SIGTERM)
+    for sig in ("SIGTERM", "SIGHUP", "SIGBREAK"):                # (the Mac app quits with SIGTERM; Windows CTRL_BREAK_EVENT sends SIGBREAK)
         if hasattr(signal, sig):
             signal.signal(getattr(signal, sig), lambda *_: sys.exit(0))
     if not a.daw and not a.no_daw and os.environ.get("HYPNOMIX_DAW") != "0" and (

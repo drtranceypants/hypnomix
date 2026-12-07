@@ -208,10 +208,12 @@ jobs:
           python packaging/mac/pack_engine.py "$env:RUNNER_TEMP\kit" "$arc"
           if ($env:HAS_SIGN_KEY -eq "true") {
             Set-Content -Path "$env:RUNNER_TEMP\sign.pem" -Value $env:SIGN_KEY_PEM -NoNewline
-            $sigBytes = openssl dgst -sha256 -sign "$env:RUNNER_TEMP\sign.pem" "$arc"
-            $sig = [Convert]::ToBase64String([Text.Encoding]::Default.GetBytes($sigBytes))
+            $sigBin = "$env:RUNNER_TEMP\arc.sig.bin"
+            & openssl dgst -sha256 -sign "$env:RUNNER_TEMP\sign.pem" -out $sigBin "$arc"
+            if ($LASTEXITCODE -ne 0) { throw "openssl sign failed" }
+            $sig = [Convert]::ToBase64String([IO.File]::ReadAllBytes($sigBin))
             Set-Content -Path "${arc}.sig" -Value "rsa-sha256:$sig" -NoNewline
-            Remove-Item -Force "$env:RUNNER_TEMP\sign.pem"
+            Remove-Item -Force "$env:RUNNER_TEMP\sign.pem", $sigBin
           } else {
             Set-Content -Path "${arc}.sig" -Value "" -NoNewline
           }
@@ -272,16 +274,20 @@ jobs:
           path: dist
           merge-multiple: true
       - name: Fill in engine_addon.json for all four platforms
+        env:
+          ENGINE_VERSION: ${{ inputs.engine_version }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           python3 - <<'PY'
-          import hashlib, json
+          import hashlib, json, os
           from pathlib import Path
 
-          ver = "${{ inputs.engine_version }}"
-          tag = "${{ inputs.release_tag }}"
+          ver = os.environ["ENGINE_VERSION"]
+          tag = os.environ["RELEASE_TAG"]
           base_url = f"https://github.com/drtranceypants/hypnomix/releases/download/{tag}"
           manifest_path = Path("hypnomix/app/engine_addon.json")
           data = json.loads(manifest_path.read_text(encoding="utf-8"))
+          prev_platforms = data.get("platforms") if isinstance(data.get("platforms"), dict) else {}
           data["engine"] = ver
           platforms = {}
           for key in ("darwin-arm64", "darwin-x86_64", "windows-x64", "linux-x86_64"):
@@ -293,12 +299,18 @@ jobs:
                       h.update(chunk)
               sig_file = Path("dist") / (name + ".sig")
               sig = sig_file.read_text(encoding="utf-8").strip() if sig_file.is_file() else ""
-              platforms[key] = {
+              prev = prev_platforms.get(key) if isinstance(prev_platforms.get(key), dict) else {}
+              entry = {
                   "url": f"{base_url}/{name}",
                   "sha256": h.hexdigest(),
                   "size": arc.stat().st_size,
                   "signature": sig,
               }
+              if prev.get("beta") is True:
+                  entry["beta"] = True
+              if isinstance(prev.get("min_os"), str) and prev["min_os"].strip():
+                  entry["min_os"] = prev["min_os"].strip()
+              platforms[key] = entry
           data["platforms"] = platforms
           out = json.dumps(data, indent=2) + "\n"
           manifest_path.write_text(out, encoding="utf-8")

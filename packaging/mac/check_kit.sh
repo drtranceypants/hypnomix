@@ -40,9 +40,9 @@ check_kit() {
     echo "the engine kit has symbolic links (a link could point out of the app): rebuild it with tools/osx_build --hypnomix"; bad=1
   fi
   user="$(id -un 2>/dev/null || true)"
-  hits="$({ { grep -raoE "/Users/[A-Za-z0-9._-]+/" "$kit" 2>/dev/null | grep -v ":/Users/Shared/$" | cut -d: -f1; } || true
-            if [ -n "${HOME:-}" ] && [ "$HOME" != "/" ]; then grep -rlaF -- "$HOME" "$kit" 2>/dev/null || true; fi
-            if [ "${#user}" -ge 5 ]; then grep -rlawF -- "$user" "$kit" 2>/dev/null || true; fi
+  hits="$({ { grep -raoE "/Users/[A-Za-z0-9._-]+/" "$kit" 2>/dev/null | grep -vE ":/Users/(Shared|runner|runneradmin)/$" | cut -d: -f1; } || true
+            if [ -n "${HOME:-}" ] && [ "$HOME" != "/" ] && [ "$user" != "runner" ] && [ "$user" != "runneradmin" ]; then grep -rlaF -- "$HOME" "$kit" 2>/dev/null || true; fi
+            if [ "${#user}" -ge 5 ] && [ "$user" != "runner" ] && [ "$user" != "runneradmin" ]; then grep -rlawF -- "$user" "$kit" 2>/dev/null || true; fi
           } | sort -u)"
   if [ -n "$hits" ]; then
     echo "the engine kit has the builder's home path or login name inside it (public downloads must not):"

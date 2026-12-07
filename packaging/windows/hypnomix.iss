@@ -52,7 +52,7 @@ Filename: "{app}\python\python.exe"; Parameters: "-m hypnomix.cli install"; Stat
 Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\launcher.pyw"""; Description: "Open HypnoMix now"; Flags: postinstall nowait skipifsilent
 
 [UninstallRun]
-Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\launcher.pyw"" --stop"; Flags: runhidden; RunOnceId: "StopServer"
+Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\launcher.pyw"" --stop --force"; Flags: runhidden; RunOnceId: "StopServer"
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\python"
@@ -60,9 +60,16 @@ Type: filesandordirs; Name: "{app}\python"
 [Code]
 // stop a running copy before files are replaced on an upgrade
 function PrepareToInstall(var NeedsRestart: Boolean): String;
-var Code: Integer;
+var
+  Code: Integer;
+  StopArgs: String;
 begin
   if FileExists(ExpandConstant('{app}\launcher.pyw')) then
-    Exec(ExpandConstant('{app}\python\pythonw.exe'), '"' + ExpandConstant('{app}\launcher.pyw') + '" --stop', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  begin
+    StopArgs := '"' + ExpandConstant('{app}\launcher.pyw') + '" --stop';
+    if WizardSilent() then
+      StopArgs := StopArgs + ' --force';
+    Exec(ExpandConstant('{app}\python\pythonw.exe'), StopArgs, '', SW_HIDE, ewWaitUntilTerminated, Code);
+  end;
   Result := '';
 end;

@@ -10,7 +10,7 @@ instead of flashing windows of their own. Its pid is kept in %LOCALAPPDATA%\\Hyp
 import json, os, shutil, subprocess, sys, time, urllib.error, urllib.request, webbrowser
 from pathlib import Path
 
-PORT = 8791
+PORT = int(os.environ.get("HYPNOMIX_PORT") or 8791)
 URL = f"http://127.0.0.1:{PORT}/"
 ORIGIN = f"http://127.0.0.1:{PORT}"
 HERE = Path(__file__).resolve().parent                  # the install folder
@@ -184,6 +184,8 @@ def _engine_installed():
     home = Path(os.environ.get("HYPNOMIX_HOME", str(Path.home() / ".hypnomix"))).expanduser() / "engine"
     if home.is_dir():
         for d in home.iterdir():
+            if d.name.startswith("."):
+                continue
             if (d / "bin" / "hypnomix-engine.exe").is_file() or (d / "bin" / "hypnomix-engine").is_file():
                 return True
     return False
@@ -213,9 +215,14 @@ def start(show=True, daw=None):
     cmd = [str(PY), "-m", "hypnomix.cli", "app", "--no-open", "--port", str(PORT)]
     if daw:
         cmd.append("--daw")
-    p = subprocess.Popen(cmd,
-                         cwd=str(STATE), env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                         creationflags=subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP)
+    elif daw is False:
+        cmd.append("--no-daw")
+    try:
+        p = subprocess.Popen(cmd,
+                             cwd=str(STATE), env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
+    finally:
+        log.close()
     PID.write_text(str(p.pid), encoding="utf-8")
     for _ in range(240):                                 # the first start compiles a little: up to a minute
         if up():

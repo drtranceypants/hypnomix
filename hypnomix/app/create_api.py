@@ -159,9 +159,15 @@ def root():
     return d
 
 
+_WIN_RESERVED = frozenset({"CON", "PRN", "AUX", "NUL"} | {f"{p}{n}" for p in ("COM", "LPT") for n in range(1, 10)})
+
+
 def slug_of(name):
     s = re.sub(r"[^A-Za-z0-9 ._()\-]+", "-", str(name)).strip(" .-_") or "song"
-    return s[:60].strip(" .-_") or "song"
+    s = s[:60].strip(" .-_") or "song"
+    if s.split(".", 1)[0].upper() in _WIN_RESERVED:
+        s = f"song-{s}"[:60]
+    return s
 
 
 def song_dir(slug, must_exist=True):
@@ -246,7 +252,7 @@ def save_new_sheet(d, sheet):
 
 
 def rel(d, p):
-    return str(Path(p).resolve().relative_to(Path(d).resolve()))
+    return Path(p).resolve().relative_to(Path(d).resolve()).as_posix()
 
 
 def inside(d, relpath):
@@ -619,7 +625,10 @@ def kept_hash(ids, sheet_hash=""):
 # ---------------------------------------------------------------- a new song, a song from a recording, edits
 def new_song(body):
     from hypnomix.create import sheet as S
-    name = str(body.get("name") or "").strip()[:60] or "New song"
+    raw_name = body.get("name")
+    if raw_name is not None and not isinstance(raw_name, str):
+        _fail("the song's name must be text")
+    name = (raw_name or "").strip()[:60] or "New song"
     try:
         tempo = float(body.get("tempo"))
     except (TypeError, ValueError):
@@ -874,7 +883,12 @@ def run_leadsheet(d, sheet_p, extra):
         proc = SV.popen_job(argv)
         text, _ = proc.communicate(timeout=LEADSHEET_WAIT)
     except subprocess.TimeoutExpired:
-        proc.kill()
+        SV.kill_tree(proc)
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            pass
+        shutil.rmtree(work, ignore_errors=True)
         raise RuntimeError("the lead sheet tool took too long: nothing was changed")
     except Exception as e:
         raise RuntimeError(f"the lead sheet tool could not run: {e}")
@@ -911,8 +925,10 @@ def sh(argv):
             line = line.rstrip("\n")
             SV.JOB["log"].append(line)
             lines.append(line)
-            if len(SV.JOB["log"]) > 4000:
-                del SV.JOB["log"][:1000]
+            if len(SV.JOB["log"]) > SV.LOG_KEEP:
+                with SV.LOG_LOCK:
+                    del SV.JOB["log"][:SV.LOG_CUT]
+                    SV.JOB["dropped"] = SV.JOB.get("dropped", 0) + SV.LOG_CUT
         code = p.wait()
         p.stdout.close()
     except Exception as e:
@@ -1244,6 +1260,18 @@ def start_make(body, reroll=None):
         _fail("the bars to keep are like 3,4,9-12")
     sheet_p = current_sheet_path(d)
     sheet = load_sheet(sheet_p)
+    n_bars = len(sheet["bars"])
+    if hear_bars:
+        a_s, _, b_s = hear_bars.partition("-")
+        a, b = int(a_s), int(b_s or a_s)
+        if a < 1 or b < a or b > n_bars:
+            _fail(f"the bars to hear must be inside the song (1-{n_bars}), like 1-{min(8, n_bars)}")
+    if lock:
+        for seg in lock.split(","):
+            a_s, _, b_s = seg.strip().partition("-")
+            a, b = int(a_s), int(b_s or a_s)
+            if a < 1 or b < a or b > n_bars:
+                _fail(f"the bars to keep must be inside the song (1-{n_bars}), like 3,4,9-12")
     ready, msgs = S.readiness(sheet)
     draft = bool(body.get("draft"))
     if not ready and not draft:
@@ -1510,7 +1538,7 @@ def drop_sketch_files(folder, man, ab, cmd):
             continue
         keep_files = []
         for f in files:
-            if f.get("kind") == "wav" and "sketch" in str(f.get("name", "")) and not str(f["name"]).startswith(("/", ".")) and "/" not in f["name"]:
+            if f.get("kind") == "wav" and "sketch" in str(f.get("name", "")) and not str(f["name"]).startswith(("/", "\\", ".")) and "/" not in str(f["name"]) and "\\" not in str(f["name"]):
                 for nm in (f["name"], f["name"] + ".prov.json"):
                     try:
                         (Path(folder) / nm).unlink()
@@ -1823,7 +1851,7 @@ def tidy(body):
         gone.append(t["id"])
     for m in st.get("makes", []):                                  # a make that did not finish (stopped, failed, the app restarted) leaves a folder no take names
         run = m.get("run")
-        if m.get("status") == "failed" and run and not m.get("tidied_run") and not any(str(t.get("folder", "")).startswith(run + "/") for t in st["takes"].values()):
+        if m.get("status") == "failed" and run and not m.get("tidied_run") and not any(str(t.get("folder", "")).replace("\\", "/").startswith(run.replace("\\", "/") + "/") for t in st["takes"].values()):
             p = inside(d, run)
             if p.is_dir():
                 freed += sum(f.stat().st_size for f in p.rglob("*") if f.is_file())
