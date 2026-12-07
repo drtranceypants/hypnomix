@@ -73,6 +73,8 @@
   };
   let sceneNamesGen = 0;
   let sceneNamesFetching = false;
+  let sceneNamesRetryAfter = 0;
+  const SCENE_NAMES_RETRY_BACKOFF_MS = 5000;
   const isAutoSceneNameStr = (nm) => !nm || /^Scene\s+\d+$/i.test(String(nm).trim());
   function parseSceneListNames(res) {
     const out = {};
@@ -104,14 +106,16 @@
     }
     return out;
   }
-  C.refreshSceneNames = async function () {
+  C.refreshSceneNames = async function (opts) {
     if (!C.available() || !(HX.mcp && HX.mcp.has && HX.mcp.has('scene/list'))) return null;
     if (sceneNamesFetching) return null;
+    if (!(opts && opts.force) && sceneNamesRetryAfter > Date.now()) return null;
     const gen = sceneNamesGen;
     sceneNamesFetching = true;
     try {
       const res = await HX.mcp.call('scene/list', {}, { quiet: true });
       if (gen !== sceneNamesGen) return null;
+      sceneNamesRetryAfter = 0;
       const parsed = parseSceneListNames(res);
       const prevJson = JSON.stringify(C.sceneNames || {});
       const nextJson = JSON.stringify(parsed);
@@ -121,6 +125,11 @@
       if (firstLoad || prevJson !== nextJson) HX.emit('cues-structure');
       return parsed;
     } catch (_) {
+      if (gen === sceneNamesGen) {
+        const retryMs = (typeof C._sceneNamesRetryMs === 'number' && C._sceneNamesRetryMs >= 0)
+          ? C._sceneNamesRetryMs : SCENE_NAMES_RETRY_BACKOFF_MS;
+        sceneNamesRetryAfter = Date.now() + retryMs;
+      }
       return null;
     } finally {
       sceneNamesFetching = false;
@@ -546,7 +555,7 @@
     const gridAtStart = readGridEditState();
     const pollGridGen = gridAtStart ? gridAtStart.gen : null;
     try {
-      if (!C.sceneNamesLoaded && !sceneNamesFetching && HX.mcp && HX.mcp.has && HX.mcp.has('scene/list')) {
+      if (!C.sceneNamesLoaded && !sceneNamesFetching && Date.now() >= sceneNamesRetryAfter && HX.mcp && HX.mcp.has && HX.mcp.has('scene/list')) {
         C.refreshSceneNames().catch(() => {});
       }
       const r = await HX.mcp.call('cue_list', {}, { quiet: true });
@@ -2433,7 +2442,7 @@
   };
 
   HX.on('view', () => schedule(S.ui.view === 'session' ? 0 : null));
-  HX.on('session', () => { C.sig = ''; C.sceneNames = {}; C.sceneNamesLoaded = false; sceneNamesGen++; sceneNamesFetching = false; optimisticQueued.clear(); prunedStorageKey = ''; hydratedBta = false; hydratedArrRec = false; pendingLaunchSeq = 0; lastAppliedPollSeq = 0; launchInFlight = 0; launchDoneSeq = 0; trackBtaSeq = {}; trackBtaAt = {}; trackLaunchSeq = {}; trackLaunchAt = {}; trackLaunchInFlight = {}; trackQueuedLaunchSlot = {}; rawEngineActive = false; trackBtaPendingStop.clear(); C.overridden.clear(); C._engineDiffers = null; slotLenCache.clear(); rec.active = {}; rec.queued = {}; rec.stoppingAt = {}; rec.completed = []; rec.closedIds.clear(); rec.lastStopIds = []; rec.lastPollSample = null; pruneStaleStorageKeys(); C.syncBackToArr(); schedule(0); });
+  HX.on('session', () => { C.sig = ''; C.sceneNames = {}; C.sceneNamesLoaded = false; sceneNamesGen++; sceneNamesFetching = false; sceneNamesRetryAfter = 0; optimisticQueued.clear(); prunedStorageKey = ''; hydratedBta = false; hydratedArrRec = false; pendingLaunchSeq = 0; lastAppliedPollSeq = 0; launchInFlight = 0; launchDoneSeq = 0; trackBtaSeq = {}; trackBtaAt = {}; trackLaunchSeq = {}; trackLaunchAt = {}; trackLaunchInFlight = {}; trackQueuedLaunchSlot = {}; rawEngineActive = false; trackBtaPendingStop.clear(); C.overridden.clear(); C._engineDiffers = null; slotLenCache.clear(); rec.active = {}; rec.queued = {}; rec.stoppingAt = {}; rec.completed = []; rec.closedIds.clear(); rec.lastStopIds = []; rec.lastPollSample = null; pruneStaleStorageKeys(); C.syncBackToArr(); schedule(0); });
   HX.on('live', () => { C.syncBackToArr(); schedule(0); });
   HX.on('launch', () => C.syncBackToArr());
   /* play / stop: read soon (the slots follow the transport); only when it changes, and only where the grid shows */

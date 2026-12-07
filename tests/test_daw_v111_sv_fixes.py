@@ -373,9 +373,10 @@ function makeCtx() {
         self.assertEqual(out["namesAfterSwitchB"], ["Scene 1", "Scene 2", "Scene 3", "Scene 4"])
         self.assertEqual(out["namesAfterReopenA"], ["Intro", "Verse 128 BPM", "Chorus", "Scene 4"])
 
-    def test_r11_1_history_idle_bounded_and_hung_commit_watchdog_unblocks_undo_redo(self):
-        """R11-1 [HIGH]: HX.historyIdle() is strictly bounded by deadline and HX.commit watchdog
-        reverts/clears a hung commit so HX.undo() and HX.redo() never wedge indefinitely."""
+    def test_r11_1_history_idle_bounded_and_hung_commit_never_wedges_or_reorders(self):
+        """R11-1 [HIGH] + R12-1 [HIGH]: HX.historyIdle(), HX.undo(), and HX.redo() are strictly
+        bounded by deadline on a hung commit and refuse cleanly instead of hanging OR reordering
+        ahead of an in-flight forward op (and never prematurely revert an in-flight edit)."""
         out = _run_node(
             self,
             BASE_DOM_JS
@@ -385,7 +386,6 @@ const storeSrc = fs.readFileSync(storePath, 'utf8');
 
 const listeners = {};
 const toasts = [];
-let muteSendCount = 0;
 let hangNextMute = false;
 const sentOps = [];
 
@@ -407,12 +407,9 @@ const HX = {
     afterChange: () => {},
     send: (op, val) => {
       sentOps.push({ param: op.param, val });
-      if (op.param === 'mute') {
-        muteSendCount++;
-        if (hangNextMute) {
-          hangNextMute = false;
-          return new Promise(() => {}); /* never resolves! */
-        }
+      if (op.param === 'mute' && hangNextMute) {
+        hangNextMute = false;
+        return new Promise(() => {}); /* never resolves */
       }
       return Promise.resolve({ ok: true });
     },
@@ -427,60 +424,334 @@ vm.runInContext(storeSrc, ctx);
 HX.S.session = { name: 'R11-1', tempo: 120, sampleRate: 48000, tracks: [t1], returns: [], master: { id: 'm', name: 'Master', isMaster: true, faderDb: 0, pan: 0, mute: false } };
 HX.S.ui.trackId = 't1';
 (async () => {
-  /* 1. Good prior edit: fader 0 -> -6 */
   await HX.edit({ trackId: 't1', param: 'fader' }, -6, 'Set -6');
 
-  /* 2. Hung forward commit with tight watchdog */
-  HX._commitTimeoutMs = 90;
-  HX._historyIdleTimeoutMs = 180;
+  HX.CUE_EDIT_TIMEOUT_MS = 50;
+  HX._historyIdleTimeoutMs = 70;
   hangNextMute = true;
-  const hungP = HX.edit({ trackId: 't1', param: 'mute' }, true, 'Hung Mute');
+  HX.edit({ trackId: 't1', param: 'mute' }, true, 'Hung Mute');
 
-  /* 3. Explicit short-deadline HX.historyIdle must return promptly without waiting forever */
   const tIdle0 = performance.now();
   const idleRace = await Promise.race([
-    HX.historyIdle({ maxWaitMs: 35 }).then(() => 'SETTLED'),
-    new Promise((r) => setTimeout(() => r('STUCK'), 250)),
+    HX.historyIdle({ maxWaitMs: 35 }).then((v) => ({ status: 'SETTLED', idle: v })),
+    new Promise((r) => setTimeout(() => r({ status: 'STUCK' }), 250)),
   ]);
   const dtIdle = Math.round(performance.now() - tIdle0);
 
-  /* 4. Wait for commit watchdog to fire and verify undo/redo unblock cleanly */
-  const hungRace = await Promise.race([
-    hungP.then(() => 'SETTLED'),
-    new Promise((r) => setTimeout(() => r('STUCK'), 400)),
-  ]);
-  const muteAfterTimeout = t1.mute;
-  const histLabelsAfterTimeout = HX.S.history.map((e) => e.label);
-
+  /* Undo and Redo must settle within deadline (never hang), refuse cleanly, and NOT reorder ahead of hung mute */
+  const tUndo0 = performance.now();
   const undoRace = await Promise.race([
-    HX.undo().then(() => 'SETTLED'),
-    new Promise((r) => setTimeout(() => r('STUCK'), 400)),
+    HX.undo().then((v) => ({ status: 'SETTLED', res: v })),
+    new Promise((r) => setTimeout(() => r({ status: 'STUCK' }), 300)),
   ]);
-  const faderAfterUndo = t1.faderDb;
+  const dtUndo = Math.round(performance.now() - tUndo0);
 
   const redoRace = await Promise.race([
-    HX.redo().then(() => 'SETTLED'),
-    new Promise((r) => setTimeout(() => r('STUCK'), 400)),
+    HX.redo().then((v) => ({ status: 'SETTLED', res: v })),
+    new Promise((r) => setTimeout(() => r({ status: 'STUCK' }), 300)),
   ]);
-  const faderAfterRedo = t1.faderDb;
+
+  /* Wait past old 50ms watchdog and confirm hung edit was NOT prematurely reverted or dropped */
+  await new Promise((r) => setTimeout(r, 80));
 
   console.log(JSON.stringify({
-    idleRace, dtIdle, hungRace, muteAfterTimeout, histLabelsAfterTimeout,
-    undoRace, faderAfterUndo, redoRace, faderAfterRedo, toasts,
+    idleRace, dtIdle, undoRace, dtUndo, redoRace,
+    muteNow: t1.mute,
+    faderNow: t1.faderDb,
+    histLabels: HX.S.history.map((e) => e.label),
+    sentOps,
+    toasts,
   }));
   process.exit(0);
 })();
 """,
         )
-        self.assertEqual(out["idleRace"], "SETTLED", f"HX.historyIdle must not hang: {out}")
+        self.assertEqual(out["idleRace"]["status"], "SETTLED", f"HX.historyIdle must not hang: {out}")
+        self.assertFalse(out["idleRace"]["idle"], f"HX.historyIdle must report false when work is still in flight: {out}")
         self.assertLess(out["dtIdle"], 180, f"HX.historyIdle should respect maxWaitMs: {out}")
-        self.assertEqual(out["hungRace"], "SETTLED", f"Hung HX.commit must time out via watchdog: {out}")
-        self.assertFalse(out["muteAfterTimeout"], "Hung commit must revert local value on timeout")
-        self.assertEqual(out["histLabelsAfterTimeout"], ["Set -6"], "Hung commit must be dropped from history")
-        self.assertEqual(out["undoRace"], "SETTLED", f"HX.undo must unblock after hung commit timeout: {out}")
-        self.assertEqual(out["faderAfterUndo"], 0)
-        self.assertEqual(out["redoRace"], "SETTLED", f"HX.redo must unblock after hung commit timeout: {out}")
-        self.assertEqual(out["faderAfterRedo"], -6)
+        self.assertEqual(out["undoRace"]["status"], "SETTLED", f"HX.undo must settle at deadline: {out}")
+        self.assertFalse(out["undoRace"]["res"], f"HX.undo must refuse while forward commit is still in flight: {out}")
+        self.assertLess(out["dtUndo"], 250, f"HX.undo must respect historyIdle deadline: {out}")
+        self.assertEqual(out["redoRace"]["status"], "SETTLED", f"HX.redo must settle at deadline: {out}")
+        self.assertFalse(out["redoRace"]["res"], f"HX.redo must refuse while forward commit is still in flight: {out}")
+        self.assertTrue(out["muteNow"], f"In-flight mute must NOT be prematurely reverted: {out}")
+        self.assertEqual(out["faderNow"], -6, f"Undo must NOT have reordered ahead of hung commit: {out}")
+        self.assertEqual(out["histLabels"], ["Set -6", "Hung Mute"], f"In-flight commit must stay in history: {out}")
+        self.assertEqual(out["sentOps"], [{"param": "fader", "val": -6}, {"param": "mute", "val": True}])
+
+    def test_r12_1_slow_via_engine_commit_late_success_late_failure_and_undo_order(self):
+        """R12-1 [HIGH]: Slow viaEngine commits (e.g. >10s region move / plug-in load) must NEVER
+        prematurely revert or drop from history; late success reconciles via afterEngineOps, late
+        failure reverts + drops + reconciles, and undo pressed mid-flight waits or refuses without
+        ever reordering ahead of the in-flight forward op."""
+        out = _run_node(
+            self,
+            BASE_DOM_JS
+            + r"""
+const [storePath] = process.argv.slice(1);
+const storeSrc = fs.readFileSync(storePath, 'utf8');
+
+const listeners = {};
+const toasts = [];
+const afterEngineCalls = [];
+const engineUndoCalls = [];
+const sentLog = [];
+const pendingResolvers = [];
+
+let regionPos = 100;
+const t1 = { id: 't1', name: 'Drums', kind: 'audio', faderDb: 0, pan: 0, mute: false, solo: false, arm: false, sends: [], devices: [], clips: [], real: true };
+
+const HX = {
+  S: {
+    session: { name: 'R12-1', tempo: 120, sampleRate: 48000, tracks: [t1], returns: [], master: { id: 'm', name: 'Master', isMaster: true, faderDb: 0, pan: 0, mute: false } },
+    history: [], future: [], ui: { trackId: 't1', clipId: null, trackSel: [] },
+  },
+  on: (ev, fn) => { (listeners[ev] || (listeners[ev] = [])).push(fn); },
+  emit: (ev, d) => { (listeners[ev] || []).forEach((fn) => fn(d)); },
+  toast: (msg) => toasts.push(String(msg)),
+  log: () => {},
+  clamp: (v, a, b) => Math.max(a, Math.min(b, v)),
+  mcp: { connected: true, has: () => true },
+  opHandlers: {
+    regionMove: {
+      get: () => regionPos,
+      apply: (op, v) => { regionPos = v; },
+      send: (op, v) => {
+        sentLog.push('regionMove:' + v);
+        return new Promise((resolve, reject) => {
+          pendingResolvers.push({ v, resolve, reject });
+        });
+      },
+    },
+  },
+  engineUndoOp: (o) => o && o.param === 'regionMove',
+  engineUndo: async (entry, dir) => {
+    engineUndoCalls.push({ label: entry.label, dir });
+    for (const o of entry.ops) {
+      regionPos = dir === 'undo' ? o.before : o.after;
+    }
+    return true;
+  },
+  afterEngineOps: async (ops) => {
+    afterEngineCalls.push((ops || []).map((o) => ({ param: o.param, after: o.after, failed: !!o.failed })));
+  },
+  liveEngine: {
+    ref: () => null,
+    touch: () => {},
+    afterChange: () => {},
+    send: (op, val) => {
+      sentLog.push(op.param + ':' + val);
+      if (op.param === 'mute' && val === true) {
+        return new Promise((resolve) => setTimeout(() => resolve({ ok: true }), 45));
+      }
+      return Promise.resolve({ ok: true });
+    },
+  },
+};
+const ctx = vm.createContext({
+  window: { HX }, document: { body: { style: {} } }, performance,
+  setTimeout, clearTimeout, setInterval, clearInterval,
+  Promise, Object, Array, Set, Map, Number, String, Boolean, JSON, Math, Date, Error, RegExp, console,
+});
+vm.runInContext(storeSrc, ctx);
+HX.S.session = { name: 'R12-1', tempo: 120, sampleRate: 48000, tracks: [t1], returns: [], master: { id: 'm', name: 'Master', isMaster: true, faderDb: 0, pan: 0, mute: false } };
+HX.S.ui.trackId = 't1';
+(async () => {
+  const keepAlive = setInterval(() => {}, 5000);
+  /* Use a tiny CUE_EDIT_TIMEOUT_MS (40ms) to prove an op lasting longer (120ms) is NOT killed at 40ms */
+  HX.CUE_EDIT_TIMEOUT_MS = 40;
+  HX._historyIdleTimeoutMs = 55;
+
+  /* 1. LATE SUCCESS on viaEngine regionMove */
+  const moveP = HX.commit('Move region', [{ trackId: 't1', param: 'regionMove', before: 100, after: 240 }]);
+  /* Press undo mid-flight while regionMove is still pending past _historyIdleTimeoutMs */
+  await new Promise((r) => setTimeout(r, 10));
+  const midUndoRes = await HX.undo();
+  const stateAt90ms = {
+    regionPos,
+    hist: HX.S.history.map((e) => e.label),
+    engineUndoCount: engineUndoCalls.length,
+    midUndoRes,
+    prematureToast: toasts.some((m) => /didn't answer/i.test(m)),
+  };
+  /* Now late success arrives after old watchdog would have fired */
+  pendingResolvers.shift().resolve({ ok: true });
+  await moveP;
+  const stateAfterLateSuccess = {
+    regionPos,
+    hist: HX.S.history.map((e) => e.label),
+    afterEngineCount: afterEngineCalls.length,
+  };
+  /* Now undo after completion works cleanly */
+  await HX.undo();
+  const stateAfterPostSuccessUndo = {
+    regionPos,
+    hist: HX.S.history.map((e) => e.label),
+    fut: HX.S.future.map((e) => e.label),
+    engineUndoCount: engineUndoCalls.length,
+  };
+
+  /* 2. LATE FAILURE on viaEngine regionMove */
+  const failMoveP = HX.commit('Move region fail', [{ trackId: 't1', param: 'regionMove', before: 100, after: 360 }]);
+  await new Promise((r) => setTimeout(r, 75)); /* past old 40ms timeout */
+  const posBeforeLateFail = regionPos;
+  const histBeforeLateFail = HX.S.history.map((e) => e.label);
+  pendingResolvers.shift().reject(new Error('disk full'));
+  await failMoveP;
+  const stateAfterLateFail = {
+    regionPos,
+    hist: HX.S.history.map((e) => e.label),
+    afterEngineCount: afterEngineCalls.length,
+    hasRefusedToast: toasts.some((m) => /disk full/i.test(m)),
+  };
+
+  /* 3. UNDO DURING IN-FLIGHT WINDOW WHEN FORWARD OP FINISHES BEFORE DEADLINE (waits, never reorders) */
+  HX._historyIdleTimeoutMs = 300;
+  sentLog.length = 0;
+  const slowMuteP = HX.edit({ trackId: 't1', param: 'mute' }, true, 'Slow Mute');
+  await new Promise((r) => setTimeout(r, 10));
+  const waitedUndoP = HX.undo();
+  await Promise.all([slowMuteP, waitedUndoP]);
+  const waitOrder = {
+    sentLog: sentLog.slice(),
+    muteFinal: t1.mute,
+    histFinal: HX.S.history.map((e) => e.label),
+    futFinal: HX.S.future.map((e) => e.label),
+  };
+
+  clearInterval(keepAlive);
+  console.log(JSON.stringify({
+    stateAt90ms,
+    stateAfterLateSuccess,
+    stateAfterPostSuccessUndo,
+    posBeforeLateFail,
+    histBeforeLateFail,
+    stateAfterLateFail,
+    waitOrder,
+  }));
+  process.exit(0);
+})();
+""",
+        )
+        # 1. Late success: NOT reverted past old 40ms timeout; mid-flight undo refused cleanly without reordering
+        self.assertEqual(out["stateAt90ms"]["regionPos"], 240, f"Slow op must not revert at 40ms: {out}")
+        self.assertEqual(out["stateAt90ms"]["hist"], ["Move region"], f"Slow op must stay in history: {out}")
+        self.assertFalse(out["stateAt90ms"]["midUndoRes"], f"Undo past idle deadline must refuse: {out}")
+        self.assertEqual(out["stateAt90ms"]["engineUndoCount"], 0, f"Undo must NOT reorder ahead of in-flight op: {out}")
+        self.assertFalse(out["stateAt90ms"]["prematureToast"], f"Must not toast timeout prematurely: {out}")
+        self.assertEqual(out["stateAfterLateSuccess"]["regionPos"], 240)
+        self.assertEqual(out["stateAfterLateSuccess"]["hist"], ["Move region"])
+        self.assertGreaterEqual(out["stateAfterLateSuccess"]["afterEngineCount"], 1, "Late success must reconcile via afterEngineOps")
+        self.assertEqual(out["stateAfterPostSuccessUndo"]["regionPos"], 100)
+        self.assertEqual(out["stateAfterPostSuccessUndo"]["hist"], [])
+        self.assertEqual(out["stateAfterPostSuccessUndo"]["fut"], ["Move region"])
+        self.assertEqual(out["stateAfterPostSuccessUndo"]["engineUndoCount"], 1)
+
+        # 2. Late failure: kept until rejection arrives, then cleanly reverted + dropped + reconciled
+        self.assertEqual(out["posBeforeLateFail"], 360, f"Op must stay applied while still in flight: {out}")
+        self.assertEqual(out["histBeforeLateFail"], ["Move region fail"])
+        self.assertEqual(out["stateAfterLateFail"]["regionPos"], 100, f"Late failure must revert local value: {out}")
+        self.assertEqual(out["stateAfterLateFail"]["hist"], [], f"Late failure must drop entry from history: {out}")
+        self.assertGreaterEqual(out["stateAfterLateFail"]["afterEngineCount"], 2, "Late failure must also reconcile via afterEngineOps")
+        self.assertTrue(out["stateAfterLateFail"]["hasRefusedToast"])
+
+        # 3. Undo pressed during in-flight window when op completes before deadline: waits, never reorders
+        self.assertEqual(out["waitOrder"]["sentLog"], ["mute:true", "mute:false"], f"Undo must wait for forward op (R10-3): {out}")
+        self.assertFalse(out["waitOrder"]["muteFinal"])
+        self.assertEqual(out["waitOrder"]["futFinal"], ["Slow Mute"])
+
+    def test_r12_nit_refresh_scene_names_failure_backoff(self):
+        """R12 Nit: If scene/list throws, cues.js backs off retries (e.g. 5s default) instead of
+        hammering scene/list on every poll, and resets backoff on session switch."""
+        out = _run_node(
+            self,
+            BASE_DOM_JS
+            + r"""
+const [storePath, cuesPath] = process.argv.slice(1);
+const cuesSrc = fs.readFileSync(cuesPath, 'utf8');
+
+const listeners = {};
+let sceneListCalls = 0;
+let failSceneList = true;
+
+const HX = {
+  S: {
+    session: { name: 'Backoff', path: '/tmp/Backoff.ardour', tempo: 120, sampleRate: 48000, tracks: [], returns: [], master: null },
+    scenes: [], launched: {}, history: [], future: [], ui: { view: 'session' },
+  },
+  T: { playing: false, rec: false },
+  on: (ev, fn) => { (listeners[ev] || (listeners[ev] = [])).push(fn); },
+  emit: (ev, d) => { (listeners[ev] || []).forEach((fn) => fn(d)); },
+  $: () => null,
+  toast: () => {},
+  log: () => {},
+  mcp: {
+    connected: true,
+    has: (name) => ['cue_list', 'scene/list'].includes(name),
+    call: async (name) => {
+      if (name === 'scene/list') {
+        sceneListCalls++;
+        if (failSceneList) throw new Error('temporary rpc failure');
+        return { count: 4, scenes: [{ index: 0, name: 'Verse', customName: 'Verse' }] };
+      }
+      if (name === 'cue_list') {
+        return { rolling: false, sample: 0, sampleRate: 48000, scenes: 4, tracks: [] };
+      }
+      return { ok: true };
+    },
+  },
+};
+const ctx = vm.createContext({
+  window: { HX }, document: { body: new El('body'), hidden: false, addEventListener: () => {} }, performance,
+  setTimeout, clearTimeout, setInterval, clearInterval,
+  Promise, Object, Array, Set, Map, Number, String, Boolean, JSON, Math, Date, Error, RegExp, console,
+});
+vm.runInContext(cuesSrc, ctx);
+(async () => {
+  HX.cues._sceneNamesRetryMs = 70;
+  /* First failure */
+  await HX.cues.refreshSceneNames();
+  const callsAfterFirstFail = sceneListCalls;
+  /* Immediate retries during backoff window must be skipped */
+  await HX.cues.refreshSceneNames();
+  await HX.cues.refreshSceneNames();
+  await HX.cues.refreshSceneNames();
+  const callsDuringBackoff = sceneListCalls;
+  /* After backoff elapses, retry runs and succeeds */
+  failSceneList = false;
+  await new Promise((r) => setTimeout(r, 90));
+  await HX.cues.refreshSceneNames();
+  const callsAfterBackoff = sceneListCalls;
+  const loadedAfterBackoff = HX.cues.sceneNamesLoaded;
+  const name0AfterBackoff = HX.cues.sceneNames[0] || null;
+
+  /* Session switch resets backoff immediately */
+  failSceneList = true;
+  HX.emit('session');
+  await HX.cues.refreshSceneNames(); /* fails -> starts 70ms backoff */
+  const callsBeforeSwitch = sceneListCalls;
+  failSceneList = false;
+  HX.emit('session'); /* must clear backoff immediately */
+  await HX.cues.refreshSceneNames();
+  const callsAfterSwitch = sceneListCalls;
+  const name0AfterSwitch = HX.cues.sceneNames[0] || null;
+
+  console.log(JSON.stringify({
+    callsAfterFirstFail, callsDuringBackoff, callsAfterBackoff,
+    loadedAfterBackoff, name0AfterBackoff,
+    callsBeforeSwitch, callsAfterSwitch, name0AfterSwitch,
+  }));
+  process.exit(0);
+})();
+""",
+        )
+        self.assertEqual(out["callsAfterFirstFail"], 1)
+        self.assertEqual(out["callsDuringBackoff"], 1, f"Must back off instead of retrying immediately on every poll: {out}")
+        self.assertEqual(out["callsAfterBackoff"], 2, f"Must retry once backoff elapses: {out}")
+        self.assertTrue(out["loadedAfterBackoff"])
+        self.assertEqual(out["name0AfterBackoff"], "Verse")
+        self.assertEqual(out["callsAfterSwitch"], out["callsBeforeSwitch"] + 1, f"Session switch must reset backoff: {out}")
+        self.assertEqual(out["name0AfterSwitch"], "Verse")
 
     def test_r11_2_single_tab_sequential_and_queued_edits_with_new_engine_region_ids(self):
         """R11-2 [MEDIUM]: Single-tab sequential edits, queued same-tab edits, cueSetClip->drag,
