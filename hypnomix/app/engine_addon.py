@@ -1096,6 +1096,8 @@ def cancel_install(wait=5.0):
 # ---------------------------------------------------------------- removing it, and tidying old versions
 def remove():
     """Remove every engine this add-on put on the computer -> state(). Refused, with one sentence, while the engine runs."""
+    if running():                                                       # say the real reason first (checked again under the lock)
+        raise AddonError("HypnoMix Studio is running: close the DAW view (or stop the engine there) first, then remove it.")
     if not LOCK.acquire(blocking=False):
         raise AddonError("HypnoMix Studio is being added or removed right now: wait for it to finish.")
     try:

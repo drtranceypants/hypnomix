@@ -276,7 +276,7 @@ class KeepAlivePostJsonTests(unittest.TestCase):
             {},
         ]
         self.assertEqual(DW.post_json(self.url, {"n": 1}, timeout=1.0)[0], 200)
-        with self.assertRaises(TimeoutError):
+        with self.assertRaises((TimeoutError, socket.timeout)):          # socket.timeout is TimeoutError only from Python 3.10
             DW.post_json(self.url, {"n": 2}, timeout=0.05)
         release.set()
         self.assertEqual(len(self.srv.requests), 2)
@@ -297,7 +297,7 @@ class KeepAlivePostJsonTests(unittest.TestCase):
         dead_port = closed_srv.getsockname()[1]
         closed_srv.close()
         # Windows retries a refused connect for about 2 s, so a short timeout can surface as TimeoutError there.
-        with self.assertRaises((ConnectionRefusedError, TimeoutError)):
+        with self.assertRaises((ConnectionRefusedError, TimeoutError, socket.timeout)):
             DW.post_json(f"http://127.0.0.1:{dead_port}/mcp", {"n": 1}, timeout=5.0)
 
     def test_stale_pooled_connection_aborted_winerror_10053_retries_once(self):
