@@ -34,7 +34,10 @@ const css = `
 @media (prefers-reduced-motion:reduce){#su.su-enter,#su.su-enter .box{animation:none}}
 #su .box{position:relative;background:var(--bg1,var(--card,#161a22));color:var(--tx0,var(--ink,#f2f5fa));width:min(calc(1080px * var(--ui-scale, 1)), 96vw, 56rem);max-height:92vh;border-radius:12px;box-shadow:inset 0 1px 0 rgba(255,255,255,.05),0 20px 60px rgba(0,0,0,.55);display:flex;flex-direction:column;overflow:hidden;padding:0;border:1px solid var(--line2,var(--line,#374357))}
 #su .box::before{content:"";position:absolute;left:0;right:0;top:0;height:2px;pointer-events:none;background:linear-gradient(90deg,var(--btn-blue,#3b82f6),var(--acc,var(--accent,#f5a623)),var(--btn-blue-hi,#60a5fa));z-index:2}
-#su .su-head{flex:none;padding:16px 24px 12px;border-bottom:1px solid var(--line,#283140);background:var(--bg2,var(--card,#1d222c))}
+#su,#su *{box-sizing:border-box}
+#su .su-head{flex:none;display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:16px 24px 12px;border-bottom:1px solid var(--line,#283140);background:var(--bg2,var(--card,#1d222c))}
+#su .su-close{flex:none;width:28px;height:28px;padding:0;display:inline-flex;align-items:center;justify-content:center;border-radius:7px;font-size:1.15rem;line-height:1;background:transparent;color:var(--tx2,var(--mute,#9ca7b8));border:1px solid var(--line,#283140)}
+#su .su-close:hover{background:var(--bg3,#242b38);color:var(--tx0,var(--ink,#f2f5fa));border-color:var(--line2,#374357)}
 #su .su-body{flex:1 1 auto;min-height:0;overflow-y:auto;padding:18px 24px 22px;color:var(--tx1,var(--ink,#d2dae6))}
 #su h2{margin:0 0 4px;font-size:1.38rem;line-height:1.25;color:var(--tx0,var(--ink,#f2f5fa));letter-spacing:-.01em}#su h2:focus{outline:none}#su .sub{color:var(--tx2,var(--mute,#9ca7b8));margin:0 0 16px;font-size:.94rem}
 #su p{margin:0 0 10px}
@@ -77,7 +80,23 @@ const css = `
 #su .act:disabled,#su .primary:disabled{opacity:.45;cursor:default}
 #su a{color:var(--acc,var(--accent,#f5a623))}#su .small{font-size:.84rem;color:var(--tx2,var(--mute,#9ca7b8))}
 #su .bar{height:6px;background:var(--line,#283140);border-radius:4px;margin:6px 0;overflow:hidden}#su .bar i{display:block;height:100%;background:var(--acc,var(--accent,#f5a623))}
-#su :focus-visible{outline:2px solid var(--focus,#fbbf24);outline-offset:2px}`;
+#su :focus-visible{outline:2px solid var(--focus,#fbbf24);outline-offset:2px}
+#su-banner{position:fixed;right:16px;bottom:42px;z-index:48;width:min(340px,calc(100vw - 24px));max-width:calc(100vw - 24px);box-sizing:border-box;background:var(--bg2,var(--card,#1d222c));color:var(--tx0,var(--ink,#f2f5fa));border:1px solid var(--line2,var(--line,#374357));border-radius:10px;box-shadow:0 12px 32px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.05);padding:12px 14px;font:400 .9rem/1.45 var(--ui,"Inter","SF Pro Text",-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif);-webkit-font-smoothing:antialiased;display:flex;flex-direction:column;gap:8px;overflow:hidden}
+#su-banner::before{content:"";position:absolute;left:0;right:0;top:0;height:2px;pointer-events:none;background:linear-gradient(90deg,var(--btn-blue,#3b82f6),var(--acc,var(--accent,#f5a623)),var(--btn-blue-hi,#60a5fa))}
+#su-banner[hidden]{display:none!important}
+#su-banner .su-b-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#su-banner .su-b-head b{font-size:.95rem;color:var(--tx0,var(--ink,#f2f5fa))}
+#su-banner .su-b-x{flex:none;width:24px;height:24px;padding:0;display:inline-flex;align-items:center;justify-content:center;border-radius:6px;background:transparent;color:var(--tx2,var(--mute,#9ca7b8));border:1px solid transparent;cursor:pointer;font:inherit;font-size:1.05rem;line-height:1}
+#su-banner .su-b-x:hover{background:var(--bg3,#242b38);color:var(--tx0,var(--ink,#f2f5fa));border-color:var(--line2,#374357)}
+#su-banner p{margin:0;font-size:.82rem;color:var(--tx2,var(--mute,#9ca7b8));line-height:1.4}
+#su-banner .su-b-acts{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#su-banner .su-b-acts button{font:inherit;font-size:.82rem;border-radius:7px;padding:5px 12px;cursor:pointer}
+#su-banner .su-b-go{background:var(--acc,var(--accent,#f5a623));color:var(--acc-ink,var(--accent-ink,#140d02));border:1px solid var(--acc,var(--accent,#f5a623));font-weight:650}
+#su-banner .su-b-go:hover{filter:brightness(1.07)}
+#su-banner .su-b-skip{background:transparent;color:var(--tx2,var(--mute,#9ca7b8));border:1px solid var(--line,#283140)}
+#su-banner .su-b-skip:hover{background:var(--bg3,#242b38);color:var(--tx0,var(--ink,#f2f5fa))}
+#su-banner :focus-visible{outline:2px solid var(--focus,#fbbf24);outline-offset:2px}
+@media (max-width: 540px){#su{padding:10px 8px}#su .box{width:100%;max-width:calc(100vw - 16px);max-height:94vh}#su .su-head{padding:12px 14px 10px}#su .su-body{padding:14px}#su .nav{padding:10px 14px;flex-wrap:wrap}#su .modes{grid-template-columns:1fr!important}#su-banner{right:12px;left:12px;width:auto;bottom:48px}}`;
 const st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
 
 let U = null, step = 0, mode = '', daw = '', teach = '', prov = 'gemini', loc = 'ollama', cliPick = 'claude', key = '', model = '', listen = true, msg = null, busy = false, liveLog = '', cliDone = null;
@@ -85,10 +104,114 @@ const DAWNAME = {live: 'Ableton Live', reaper: 'REAPER', hypnomix: 'HypnoMix Stu
 const STEPNAME = Object.assign({hypnomix: 'HypnoMix Studio'}, DAWNAME);
 const steps = () => ['Welcome', 'How you work', 'Standalone or Studio', 'Connect', STEPNAME[daw] || 'Connect your DAW', 'Extras', 'Done'];
 const LAST = 6, EXTRAS = 5, DAWSTEP = 4;
-let poll = null, engPoll = null, engErrs = 0, engPollErr = '', engCancelling = false, opener = null, inerted = [], lastStep = -1, tested = '', closeAction = 'close';
+let poll = null, engPoll = null, engErrs = 0, engPollErr = '', engCancelling = false, opener = null, inerted = [], lastStep = -1, tested = '', closeAction = 'close', studioObs = null;
 const ENG_POLL_MAX_ERR = 4;
+const STUDIO_OVERLAY_IDS = new Set(['helpOverlay', 'exportOverlay', 'settingsOverlay', 'appOverlay', 'templatesModal', 'grooveDrummerOverlay', 'toast']);
+const STUDIO_DIALOG_SEL = '.hx-confirm:not([hidden]), #helpOverlay:not([hidden]), #exportOverlay:not([hidden]), #settingsOverlay:not([hidden]), #appOverlay:not([hidden]), #templatesModal:not([hidden]), #grooveDrummerOverlay:not([hidden]), .hx-app-ov:not([hidden]), .dev-win-ov:not([hidden]), .sv-modal-backdrop:not([hidden]), .rv-wiki-ov:not([hidden]), .connect-pop:not([hidden]), .overlay:not([hidden]):not(#su), dialog[open], .modal.open, .ov.open';
 const ext = (u, t) => `<a href="${_esc(u)}" target="_blank" rel="noopener">${_esc(t || u.replace(/^https?:\/\//, ''))}</a>`;
 const list = (xs, cls) => `<ul class="${cls}">${xs.map(x => `<li>${_esc(x)}</li>`).join('')}</ul>`;
+
+function isStudioOverlayEl(el) {
+  if (!el) return false;
+  if (el.id && STUDIO_OVERLAY_IDS.has(el.id)) return true;
+  const role = el.getAttribute && el.getAttribute('role');
+  if (role === 'dialog' || role === 'alertdialog') return true;
+  if (el.tagName === 'DIALOG') return true;
+  const cl = el.classList;
+  if (cl && typeof cl.contains === 'function') {
+    for (const c of ['overlay', 'hx-confirm', 'hx-app-ov', 'dev-win-ov', 'sv-modal-backdrop', 'rv-wiki-ov', 'connect-pop', 'modal', 'ov']) {
+      if (cl.contains(c)) return true;
+    }
+  }
+  return false;
+}
+
+function activeStudioDialog() {
+  if (!IN_DAW || typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return null;
+  const su = document.getElementById('su');
+  let els;
+  try { els = document.querySelectorAll(STUDIO_DIALOG_SEL); } catch (_) { return null; }
+  for (const el of els) {
+    if (!el || el === su || (su && su.contains && su.contains(el))) continue;
+    if (el.hidden) continue;
+    if (el.style && el.style.display === 'none') continue;
+    return el;
+  }
+  return null;
+}
+
+function stopStudioWatcher() {
+  if (studioObs) { studioObs.disconnect(); studioObs = null; }
+}
+
+function removeDawBanner() {
+  const b = document.getElementById('su-banner');
+  if (b && b.remove) b.remove();
+  else if (b && b.parentNode) b.parentNode.removeChild(b);
+}
+
+function yieldToStudioDialog() {
+  if (!document.getElementById('su')) return;
+  const keepDeferred = !!(U && !U.done);
+  close({ restoreFocus: false, keepPending: keepDeferred, keepWatcher: keepDeferred });
+  if (keepDeferred) showDawBanner(true);
+}
+
+function syncWithStudioDialogs() {
+  if (!IN_DAW) return;
+  const dlg = activeStudioDialog();
+  const su = document.getElementById('su');
+  if (dlg) {
+    if (su) yieldToStudioDialog();
+    const b = document.getElementById('su-banner');
+    if (b) b.hidden = true;
+    return;
+  }
+  const b = document.getElementById('su-banner');
+  if (b && !su && !(U && U.done)) b.hidden = false;
+}
+
+function watchStudioDialogs() {
+  if (!IN_DAW || typeof MutationObserver !== 'function' || !document.body) return;
+  stopStudioWatcher();
+  const attrOpts = { attributes: true, attributeFilter: ['hidden', 'open', 'class', 'style'] };
+  const obs = new MutationObserver(records => {
+    for (const r of records) {
+      if (r.type === 'childList' && r.addedNodes) {
+        for (const n of r.addedNodes) {
+          if (n && n.nodeType !== 3 && n.id !== 'su' && n.id !== 'su-banner' && isStudioOverlayEl(n)) {
+            try { obs.observe(n, attrOpts); } catch (_) {}
+          }
+        }
+      }
+    }
+    syncWithStudioDialogs();
+  });
+  obs.observe(document.body, { childList: true });
+  for (const ch of [...(document.body.children || [])]) {
+    if (ch && ch.id !== 'su' && ch.id !== 'su-banner' && isStudioOverlayEl(ch)) {
+      try { obs.observe(ch, attrOpts); } catch (_) {}
+    }
+  }
+  studioObs = obs;
+}
+
+function showDawBanner(startHidden) {
+  if (!IN_DAW || !document.body) return;
+  let b = document.getElementById('su-banner');
+  if (!b) {
+    b = document.createElement('section');
+    b.id = 'su-banner';
+    b.setAttribute('role', 'region');
+    b.setAttribute('aria-label', 'HypnoMix guided setup');
+    b.innerHTML = `<div class="su-b-head"><b>Welcome to HypnoMix</b><button type="button" class="su-b-x" data-su="skip" aria-label="Dismiss setup prompt">×</button></div>
+      <p>Two-minute guided setup for your DAW, AI assistant &amp; extras — or start using Studio right away.</p>
+      <div class="su-b-acts"><button type="button" class="su-b-go" data-su="open">Start setup</button><button type="button" class="su-b-skip" data-su="skip">Skip setup</button></div>`;
+    document.body.appendChild(b);
+  }
+  b.hidden = !!startHidden;
+  watchStudioDialogs();
+}
 
 function clearDawPending(action) {
   if (!IN_DAW || !window.HX) return;
@@ -116,33 +239,48 @@ async function open(force) {
   if (sp === 'cli') cliPick = (U.settings.providers.find(p => p.id === 'cli') || {}).model || (availCli ? availCli.id : 'claude');
   else if (availCli) cliPick = availCli.id;
   tested = '';
+  // On first load inside Studio (/daw/), never block Studio or its dialogs with a full-screen modal:
+  // show a non-blocking welcome banner that opens the full wizard on click and yields to Studio dialogs.
+  if (IN_DAW && !force && !U.done) {
+    showDawBanner(!!activeStudioDialog());
+    return;
+  }
+  removeDawBanner();
   if (!document.getElementById('su')) {
     opener = document.activeElement && document.activeElement !== document.body ? document.activeElement : null;
     const d = document.createElement('div'); d.id = 'su'; d.className = 'su-enter'; document.body.appendChild(d);
     setTimeout(() => d.classList.remove('su-enter'), 200);
-    inerted = [...document.body.children].filter(x => x !== d && !['SCRIPT', 'STYLE'].includes(x.tagName) && !x.inert);
+    inerted = [...document.body.children].filter(x => x !== d && x.id !== 'su-banner' && !['SCRIPT', 'STYLE'].includes(x.tagName) && !isStudioOverlayEl(x) && !x.inert);
     inerted.forEach(x => { x.inert = true; });          // the page behind the dialog takes no focus and no clicks while it is open
     lastStep = -1;
   }
+  if (IN_DAW) watchStudioDialogs();
   engErrs = 0; engPollErr = ''; engCancelling = false; clearTimeout(engPoll); engPoll = null;
   draw();
   if (U.engine && U.engine.busy) refreshEngine();        // an add that was started before this window was opened: show its progress
 }
-function close() {
-  const d = document.getElementById('su'); if (d) d.remove(); clearTimeout(poll); poll = null; clearTimeout(engPoll); engPoll = null;
+function close(opts) {
+  const o = opts || {};
+  const d = document.getElementById('su'); if (d) d.remove();
+  if (!o.keepBanner) removeDawBanner();
+  clearTimeout(poll); poll = null; clearTimeout(engPoll); engPoll = null;
   engErrs = 0; engPollErr = ''; engCancelling = false;
   inerted.forEach(x => { x.inert = false; }); inerted = [];
-  clearDawPending(closeAction);
+  if (!o.keepWatcher) stopStudioWatcher();
+  if (!o.keepPending) clearDawPending(closeAction);
   closeAction = 'close';
-  const back = opener && document.contains(opener) ? opener : (document.getElementById('main') || document.getElementById('app')); opener = null;
-  if (back && back.focus) back.focus({preventScroll: true});
+  const prev = opener; opener = null;
+  if (o.restoreFocus !== false) {
+    const back = prev && document.contains(prev) ? prev : (document.getElementById('main') || document.getElementById('app'));
+    if (back && back.focus) back.focus({preventScroll: true});
+  }
 }
 // Escape and "Skip setup" are the same thing: the setup is set aside for good, not just until the page is loaded again.
 async function finish(a) {
-  try { await _post('/api/setup/finish', { done: true, mode, daw, teach_level: teach }); } catch (_) {}
   if (U) { U.done = true; U.daw = daw; }
   closeAction = a || 'finish';
   close();
+  try { await _post('/api/setup/finish', { done: true, mode, daw, teach_level: teach }); } catch (_) {}
   if (typeof window.teachChanged === 'function') window.teachChanged();
   if (IN_DAW && window.HX) {
     const chosen = daw || (U && U.daw) || '';
@@ -171,7 +309,7 @@ function draw() {
   const canNext = (step !== 1 || mode) && (step !== 2 || daw);
   const fk = _focusKey(d);
   d.innerHTML = `<div class="box" role="dialog" aria-modal="true" aria-label="HypnoMix setup">
-    <div class="su-head"><div class="steps">${steps().map((s, i) => `<span class="${i === step ? 'on' : ''}">${i + 1}. ${s}</span>`).join('')}</div></div>
+    <div class="su-head"><div class="steps">${steps().map((s, i) => `<span class="${i === step ? 'on' : ''}">${i + 1}. ${s}</span>`).join('')}</div><button type="button" class="su-close" data-su="close" aria-label="Close setup">×</button></div>
     <div class="su-body">${body}</div>
     <div class="nav"><div>${step > 0 ? '<button class="ghost" data-su="back">Back</button>' : ''}
       <button class="ghost" data-su="skip">${step === LAST ? 'Close' : 'Skip setup'}</button></div>
@@ -432,8 +570,23 @@ async function test() {
 }
 
 document.addEventListener('click', async e => {
-  if (!document.getElementById('su')) { const b = e.target.closest('[data-setup]'); if (b) open(true); return; }
-  const t = e.target.closest('[data-su],[data-engine],[data-mode],[data-prov],[data-loc],[data-clipick],[data-extra],[data-daw],[data-teach]'); if (!t || !t.closest('#su')) return;
+  const suEl = document.getElementById('su');
+  if (!suEl) {
+    const ba = e.target && e.target.closest ? e.target.closest('#su-banner [data-su]') : null;
+    if (ba) {
+      const act = ba.dataset && ba.dataset.su;
+      if (act === 'open') return open(true);
+      if (act === 'skip') return finish('skip');
+      return;
+    }
+    const b = e.target && e.target.closest ? e.target.closest('[data-setup]') : null;
+    if (b) open(true);
+    return;
+  }
+  if (e.target === suEl) {
+    return (U && U.done) ? close() : finish('skip');
+  }
+  const t = e.target && e.target.closest ? e.target.closest('[data-su],[data-engine],[data-mode],[data-prov],[data-loc],[data-clipick],[data-extra],[data-daw],[data-teach]') : null; if (!t || !t.closest('#su')) return;
   keep();
   if (t.dataset.engine) {                       // the one place anything is fetched or removed: a click on its button; the request carries nothing
     msg = null; engErrs = 0; engPollErr = '';
@@ -482,11 +635,13 @@ document.addEventListener('click', async e => {
     try { const r = await _post('/api/setup/live', {}); U.live = r.live; liveLog = r.log; msg = null; } catch (err) { msg = { ok: false, html: _esc(err.message) }; }
     busy = false; return draw();
   }
+  if (a === 'close') return (U && U.done) ? close() : finish('skip');
   if (a === 'skip' || a === 'finish') return finish(a);
   if (a === 'scan' || a === 'demo' || a === 'teach') return finish(a);
 });
 document.addEventListener('keydown', e => {
   if (!document.getElementById('su')) return;
+  if (activeStudioDialog()) { yieldToStudioDialog(); return; }
   if (e.key === 'Escape') { e.preventDefault(); finish('skip'); }
   else if (e.key === 'Tab') trap(e);
 });
