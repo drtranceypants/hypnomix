@@ -2099,7 +2099,8 @@ def render_click(sheet, song, p, sr=SAMPLE_RATE):
     info = {"chords": len(chord_root_part(sheet).notes)}
     alone = audio.peak_guard(sketch * (10 ** (-3.0 / 20.0) / max(float(np.max(np.abs(sketch))), 1e-9)), GUARD_DB, sr).astype(np.float32)
     nf = min(int(0.008 * sr), len(alone))             # a short fade at the end: the file never stops on a sound
-    alone[len(alone) - nf:] *= audio.fade_curve(nf, "out").astype(np.float32)[:, None]
+    if nf > 0:
+        alone[len(alone) - nf:] *= audio.fade_curve(nf, "out").astype(np.float32)[:, None]
     info["alone_peak_db"] = round(audio.true_peak_db(alone, sr), 2)
     over = None
     if song is not None:
@@ -2110,6 +2111,13 @@ def render_click(sheet, song, p, sr=SAMPLE_RATE):
         else:
             k = pk * 10 ** (p["click_db"] / 20.0) / max(float(np.max(np.abs(sketch))), 1e-9)
             mixed = s + sketch * k
+            if len(mixed) >= 2:
+                fi = min(int(0.003 * sr), len(mixed) // 4)
+                fo = min(int(0.008 * sr), len(mixed) // 4)
+                if fi > 1 and float(np.max(np.abs(mixed[0]))) > 0.001:
+                    mixed[:fi] *= (0.5 - 0.5 * np.cos(np.linspace(0.0, np.pi, fi)))[:, None]
+                if fo > 1:
+                    mixed[len(mixed) - fo:] *= (0.5 + 0.5 * np.cos(np.linspace(0.0, np.pi, fo)))[:, None]
             tp0 = audio.true_peak_db(mixed, sr)
             over = audio.peak_guard(mixed, GUARD_DB, sr).astype(np.float32)
             info["turned_down_db"] = round(max(0.0, tp0 - audio.true_peak_db(over, sr)), 2) if tp0 > GUARD_DB else 0.0

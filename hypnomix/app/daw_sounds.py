@@ -397,6 +397,8 @@ def hit(kit, voice):
     if k["drive"] > 1.0 and voice != "kick":
         y = np.tanh(y * k["drive"]) / np.tanh(k["drive"])
     y = y / (np.max(np.abs(y)) or 1.0)
+    att = min(len(y) // 4, max(2, int(0.0005 * SR)))
+    y[:att] *= np.linspace(0.0, 1.0, att)
     fade = min(len(y), int(0.01 * SR))
     y[-fade:] *= np.linspace(1.0, 0.0, fade)
     _HITS[(kit, voice)] = y.astype(np.float32)
@@ -497,8 +499,14 @@ def _add(buf, y, at, gain=1.0, pan=0.0, wrap=True):
         buf[:len(rest), 1] += rest * gr
 
 
-def _finish(buf, peak=RENDER_PEAK):
+def _finish(buf, peak=RENDER_PEAK, edge_fade=False):
     buf = np.tanh(buf * 0.9) / 0.9
+    if edge_fade and len(buf) >= 2:
+        fi = min(len(buf) // 4, max(2, int(0.002 * SR)))
+        fo = min(len(buf) // 4, max(2, int(0.010 * SR)))
+        if float(np.max(np.abs(buf[0]))) > 0.001:
+            buf[:fi] *= np.linspace(0.0, 1.0, fi)[:, None]
+        buf[-fo:] *= np.linspace(1.0, 0.0, fo)[:, None]
     top = float(np.max(np.abs(buf))) if buf.size else 0.0
     return (buf * (peak / top) if top > 0 else buf).astype(np.float32)
 
@@ -588,6 +596,8 @@ def _note(voice, midi, seconds):
         l = r = partials(f, 5, lambda h: (1.0, 0.35, 0.12, 0.3 * np.exp(-t * 18), 0.05)[h - 1]) * np.exp(-t * 1.6)
         att = 0.004
     env = np.minimum(t / att, 1.0) * np.where(t < seconds, 1.0, np.exp(-(t - seconds) / (rel / 4)))
+    tail = min(n // 4, max(2, int(0.004 * SR)))
+    env[-tail:] *= np.linspace(1.0, 0.0, tail)
     return np.stack([l * env, r * env], axis=1)
 
 
@@ -757,44 +767,44 @@ def _sweep(seconds, up, seed=7):
 def clip(which, bpm, kit="clean"):
     bar = 4 * 60.0 / bpm
     if which == "fill":
-        return drum_loop(kit, "fill", bpm, 1, wrap=False)
+        return _finish(drum_loop(kit, "fill", bpm, 1, wrap=False).astype(np.float64), edge_fade=True)
     if which == "roll":
         buf = _mix(int(bar * SR))
         y = hit(kit, "snare")
         for i in range(24):                                   # eighths, then sixteenths, then thirty-seconds, growing
             pos = (i / 8.0 if i < 4 else 0.5 + (i - 4) / 16.0 if i < 8 else 0.75 + (i - 8) / 64.0) if i < 24 else 1
             _add(buf, y, pos * bar * SR, 0.35 + 0.65 * i / 23.0, 0.0, wrap=False)
-        return _finish(buf)
+        return _finish(buf, edge_fade=True)
     if which in ("riser", "downlifter"):
         y = _sweep(min(2 * bar, MAX_RENDER_S), which == "riser")
-        return _finish(np.stack([y, np.roll(y, 37)], axis=1))
+        return _finish(np.stack([y, np.roll(y, 37)], axis=1), edge_fade=True)
     if which == "reverse":
         y = hit(kit, "crash")[::-1]
         n = int(bar * SR)
         y = np.concatenate([np.zeros(max(0, n - len(y))), y[-n:]]) * np.linspace(0.2, 1.0, max(n, len(y[-n:])))[:max(n, 1)]
-        return _finish(np.stack([y, y], axis=1))
+        return _finish(np.stack([y, y], axis=1), edge_fade=True)
     if which == "impact":
         t = _t(min(bar, 4.0))
         f = 38 + 60 * np.exp(-t / 0.05)
         y = np.sin(2 * np.pi * np.cumsum(f) / SR) * np.exp(-t / 0.5) + _filt(_noise(len(t), 3), "lowpass", 3500) * np.exp(-t / 0.25) * 0.5
         y[-256:] *= np.linspace(1, 0, 256)
-        return _finish(np.stack([y, y], axis=1))
+        return _finish(np.stack([y, y], axis=1), edge_fade=True)
     if which == "tomfill":
         buf = _mix(int(bar * SR))
         seq = [(0, "snare", 0.75), (2, "snare", 0.8), (4, "tomh", 0.85), (6, "tomh", 0.9),
                (8, "tomh", 0.85), (10, "toml", 0.9), (12, "toml", 0.95), (14, "toml", 1.0)]
         for s, v, g in seq:
             _add(buf, hit(kit, v), s / 16.0 * bar * SR, g * LEVEL[v], PAN.get(v, 0.0), wrap=False)
-        return _finish(buf)
+        return _finish(buf, edge_fade=True)
     if which == "subdrop":
         t = _t(min(2 * bar, 4.5))
         f = 28.0 + 78.0 * np.exp(-t / 0.35)
         y = np.sin(2 * np.pi * np.cumsum(f) / SR) * np.exp(-t / 1.1)
         y[-512:] *= np.linspace(1, 0, 512)
-        return _finish(np.stack([y, y], axis=1))
+        return _finish(np.stack([y, y], axis=1), edge_fade=True)
     if which == "noise_sweep":
         y = _sweep(min(4 * bar, MAX_RENDER_S), True, seed=19)
-        return _finish(np.stack([y, np.roll(y, 53)], axis=1))
+        return _finish(np.stack([y, np.roll(y, 53)], axis=1), edge_fade=True)
     if which == "tapestop":
         dur = min(bar, 3.0)
         t = _t(dur)
@@ -802,7 +812,7 @@ def clip(which, bpm, kit="clean"):
         phase = np.cumsum(rate) / SR
         y = sum(np.sin(2 * np.pi * _hz(m) * phase) for m in (57, 60, 64, 69)) * 0.25
         y *= np.where(t < dur * 0.88, 1.0, np.maximum(0.0, 1.0 - (t - dur * 0.88) / (dur * 0.12)))
-        return _finish(np.stack([y, np.roll(y, 17)], axis=1))
+        return _finish(np.stack([y, np.roll(y, 17)], axis=1), edge_fade=True)
     if which == "uplifter":
         dur = min(2 * bar, MAX_RENDER_S)
         t = _t(dur)
@@ -810,13 +820,13 @@ def clip(which, bpm, kit="clean"):
         ph = 2 * np.pi * np.cumsum(f) / SR
         y = (np.sin(ph) + 0.45 * np.sin(ph * 1.5) + 0.25 * np.sin(ph * 2.0)) * ((t / dur) ** 1.5)
         y[-256:] *= np.linspace(1, 0, 256)
-        return _finish(np.stack([y, np.roll(y, 29)], axis=1))
+        return _finish(np.stack([y, np.roll(y, 29)], axis=1), edge_fade=True)
     if which == "stophit":
         buf = _mix(int(min(bar, 2.5) * SR))
         _add(buf, hit(kit, "kick"), 0, 1.0, 0.0, wrap=False)
         _add(buf, hit(kit, "crash"), 0, 0.75, 0.2, wrap=False)
         _add(buf, hit(kit, "snare"), 0, 0.65, -0.1, wrap=False)
-        return _finish(buf)
+        return _finish(buf, edge_fade=True)
     raise ValueError("unknown sound")
 
 
@@ -835,7 +845,7 @@ def kit_demo(kit):
     buf = _mix(gap * len(order) + SR)
     for i, v in enumerate(order):
         _add(buf, hit(kit, v), i * gap, LEVEL[v] * 1.2, 0.0, wrap=False)
-    return _finish(buf)
+    return _finish(buf, edge_fade=True)
 
 
 def render(item_id, bpm=120.0, bars=None):
@@ -1057,17 +1067,28 @@ def preview(item_id, bpm=120.0, session=None):
         rate = SR
     else:
         y, rate = _read_head(resolve(item_id, session), PREVIEW_S)
-        step = int(np.ceil(rate / PREVIEW_RATE_MAX))
-        if step > 1:                                          # a very high rate: every step-th frame of a smoothed copy
-            n = len(y) // step * step
-            y, rate = y[:n].reshape(-1, step, y.shape[1]).mean(axis=1), rate / step
-    y = np.nan_to_num(np.asarray(y, dtype=np.float32)[: int(PREVIEW_S * rate)])
-    top = float(np.max(np.abs(y))) if y.size else 0.0
-    if top > PREVIEW_PEAK:
-        y = y * (PREVIEW_PEAK / top)
+        if rate > PREVIEW_RATE_MAX:                           # band-limited polyphase downsample (no aliasing)
+            from math import gcd
+            from scipy.signal import resample_poly
+            target = 44100 if rate % 44100 == 0 else PREVIEW_RATE_MAX
+            g = gcd(int(target), int(rate))
+            y = resample_poly(np.asarray(y, dtype=np.float64), int(target) // g, int(rate) // g, axis=0)
+            rate = target
+    y = np.nan_to_num(np.asarray(y, dtype=np.float32)[: int(PREVIEW_S * rate)]).copy()
+    if len(y) >= 2 and float(np.max(np.abs(y[0]))) > 0.002:   # short de-click fade-in when starting mid-waveform
+        fin = min(len(y) // 4, max(2, int(0.002 * rate)))
+        y[:fin] *= np.linspace(0.0, 1.0, fin, dtype=np.float32)[:, None]
     fade = min(len(y), int(0.02 * rate))
     if fade:
         y[-fade:] *= np.linspace(1.0, 0.0, fade, dtype=np.float32)[:, None]
+    top = float(np.max(np.abs(y))) if y.size else 0.0
+    if top > PREVIEW_PEAK:
+        y = y * (PREVIEW_PEAK / top)
+    if y.size and float(np.max(np.abs(y))) > 1e-6:
+        from hypnomix.core import dsp
+        tp = dsp.true_peak(y.astype(np.float64), int(rate))
+        if tp > -1.02:
+            y = y * np.float32(10.0 ** ((-1.02 - tp) / 20.0))
     return _wav16(y, rate)
 
 

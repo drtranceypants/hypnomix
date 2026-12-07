@@ -17,12 +17,13 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
-from hypnomix.core import atomic
+from hypnomix.core import atomic, dsp
 from hypnomix.project import als2ardour as A
 from hypnomix.project import als_devices as AD
 from hypnomix.project import ardour as AR
+from hypnomix.project import studio_defaults as SD
 
-DEMO_VERSION = "v1"
+DEMO_VERSION = "v2"
 DEMO_NAME = "Midnight_Pulse_EDM"
 SR = 48000
 BPM = 128.0
@@ -70,16 +71,38 @@ def _add_mono(buf: np.ndarray, start_s: float, sig: np.ndarray, pan: float = 0.0
 
 
 def _one_pole_lp(sig: np.ndarray, cutoff_hz: float) -> np.ndarray:
-    """Fast frequency-domain gentle low-pass filter preserving array length."""
+    """Causal 2nd-order Butterworth low-pass filter preserving length without circular wrap-around."""
     if cutoff_hz >= SR * 0.45:
-        return sig
-    freqs = np.fft.rfftfreq(len(sig), 1.0 / SR)
-    resp = 1.0 / np.sqrt(1.0 + (freqs / max(20.0, cutoff_hz)) ** 4)
-    if sig.ndim == 1:
-        return np.fft.irfft(np.fft.rfft(sig) * resp, n=len(sig)).astype(np.float32)
-    out = np.empty_like(sig)
-    for c in range(sig.shape[1]):
-        out[:, c] = np.fft.irfft(np.fft.rfft(sig[:, c]) * resp, n=len(sig))
+        return np.asarray(sig, dtype=np.float32)
+    sos = dsp.lowpass(max(20.0, float(cutoff_hz)), SR, order=2)
+    return dsp.filt(np.asarray(sig, dtype=np.float64), sos).astype(np.float32)
+
+
+def _smooth_pump(beat_frac: np.ndarray, spb: float, depth: float, decay_beats: float, attack_ms: float = 4.0) -> np.ndarray:
+    """Click-free quarter-note sidechain pump envelope with a smooth attack ramp at each beat onset."""
+    att_beats = max(1e-4, (attack_ms / 1000.0) / spb)
+    # Rise smoothly from 0 -> 1 over the first `attack_ms` of each beat, then decay exponentially
+    duck_shape = np.minimum(1.0, beat_frac / att_beats) * np.exp(-beat_frac / decay_beats)
+    # Also taper the last 2 ms of the beat toward 0 so beat boundary transition is completely seamless
+    tail_beats = max(1e-4, (2.0 / 1000.0) / spb)
+    duck_shape *= np.minimum(1.0, (1.0 - beat_frac) / tail_beats)
+    return (1.0 - depth * duck_shape).astype(np.float32)
+
+
+def _edge_declick(buf: np.ndarray, fin_ms: float = 3.0, fout_ms: float = 25.0) -> np.ndarray:
+    """Apply smooth cosine start/end de-click fades to a stereo buffer."""
+    out = np.array(buf, dtype=np.float32, copy=True)
+    n = len(out)
+    if n < 2:
+        return out
+    fi = min(n // 4, max(2, int(round(fin_ms * SR / 1000.0))))
+    fo = min(n // 4, max(2, int(round(fout_ms * SR / 1000.0))))
+    if fi > 0:
+        r_in = (0.5 - 0.5 * np.cos(np.linspace(0.0, math.pi, fi, dtype=np.float32)))[:, None]
+        out[:fi] *= r_in
+    if fo > 0:
+        r_out = (0.5 + 0.5 * np.cos(np.linspace(0.0, math.pi, fo, dtype=np.float32)))[:, None]
+        out[n - fo:] *= r_out
     return out
 
 
@@ -98,8 +121,9 @@ def _synth_kick(spb: float, rng: np.random.Generator) -> np.ndarray:
     # Exponential pitch drop from 165 Hz down to 46 Hz + transient click
     freq = 46.0 + 120.0 * np.exp(-t / 0.022)
     phase = 2.0 * math.pi * np.cumsum(freq) / SR
-    amp = np.exp(-t / 0.115) * (1.0 - np.exp(-t / 0.0015))
-    click = np.exp(-t / 0.004) * np.sin(2.0 * math.pi * 2400.0 * t) * 0.32
+    amp = np.exp(-t / 0.115) * (1.0 - np.exp(-t / 0.0025))
+    click_att = np.minimum(1.0, t / 0.0015)
+    click = click_att * np.exp(-t / 0.005) * np.sin(2.0 * math.pi * 1800.0 * t) * 0.24
     sub_body = np.tanh(1.35 * np.sin(phase) * amp + click) * 0.88
     sub_body[-240:] *= np.linspace(1.0, 0.0, 240, dtype=np.float32)
 
@@ -188,8 +212,8 @@ def _synth_bass(spb: float) -> np.ndarray:
     bar_idx = np.clip((beat_pos // 4).astype(np.int32), 0, BARS - 1)
     beat_frac = beat_pos % 1.0
 
-    # Pumping quarter-note sidechain envelope (ducks sharply on beat onset)
-    pump = 1.0 - 0.85 * np.exp(-beat_frac / 0.14)
+    # Pumping quarter-note sidechain envelope (smooth 4 ms attack avoids beat-boundary clicks)
+    pump = _smooth_pump(beat_frac, spb, depth=0.85, decay_beats=0.14)
 
     # Smooth root frequency track per bar
     roots = np.array([_midi_hz(_CHORDS_MIDI[b % 4][0] - 12) for b in range(BARS)], dtype=np.float32)
@@ -205,8 +229,12 @@ def _synth_bass(spb: float) -> np.ndarray:
     # Gate & section shaping: quiet during intro bars 1-4, rising on bars 5-8, full on drop 9-16
     env = np.zeros(N_SAMPLES, dtype=np.float32)
     b4, b8, b9 = int(4 * 4 * spb * SR), int(7.5 * 4 * spb * SR), int(8 * 4 * spb * SR)
+    ramp_n = int(0.015 * SR)
     env[b4:b8] = np.linspace(0.18, 0.72, b8 - b4, dtype=np.float32) * pump[b4:b8]
+    env[b4:b4 + ramp_n] *= np.linspace(0.0, 1.0, ramp_n, dtype=np.float32)
+    env[b8 - ramp_n:b8] *= np.linspace(1.0, 0.0, ramp_n, dtype=np.float32)
     env[b9:] = pump[b9:]
+    env[b9:b9 + ramp_n] *= np.linspace(0.0, 1.0, ramp_n, dtype=np.float32)
 
     mono_sub = sub * env
     buf[:, 0] = np.tanh(mono_sub + reese_l * env * 0.85) * 0.78
@@ -223,14 +251,17 @@ def _synth_pad_supersaw(spb: float) -> np.ndarray:
     bar_idx = np.clip((beat_pos // 4).astype(np.int32), 0, BARS - 1)
     beat_frac = beat_pos % 1.0
 
-    # Slow swell on Intro/Build, energetic quarter-note sidechain pump on Drop
-    drop_pump = np.where(bar_idx >= 8, 1.0 - 0.80 * np.exp(-beat_frac / 0.16), 1.0)
+    # Slow swell on Intro/Build, smooth quarter-note sidechain pump on Drop
+    drop_pump_raw = _smooth_pump(beat_frac, spb, depth=0.80, decay_beats=0.16)
+    drop_pump = np.where(bar_idx >= 8, drop_pump_raw, 1.0).astype(np.float32)
     sec_env = np.ones(N_SAMPLES, dtype=np.float32)
     fade_in = int(2.0 * SR)
     sec_env[:fade_in] = np.linspace(0.0, 0.52, fade_in, dtype=np.float32)
-    b4, b8 = int(16 * spb * SR), int(32 * spb * SR)
+    b8 = int(32 * spb * SR)
+    trans_n = int(0.030 * SR)
     sec_env[fade_in:b8] = np.linspace(0.52, 0.74, b8 - fade_in, dtype=np.float32)
-    sec_env[b8:] = 0.88
+    sec_env[b8:b8 + trans_n] = np.linspace(0.74, 0.88, trans_n, dtype=np.float32)
+    sec_env[b8 + trans_n:] = 0.88
 
     detunes = (-0.011, -0.004, 0.0, 0.0045, 0.0115)
     pans = (-0.75, -0.35, 0.0, 0.35, 0.75)
@@ -257,6 +288,9 @@ def _synth_lead_arp(spb: float) -> np.ndarray:
     n_note = int((step_s * 0.92) * SR)
     t_n = np.arange(n_note, dtype=np.float32) / SR
     env = (1.0 - np.exp(-t_n / 0.004)) * np.exp(-t_n / (step_s * 0.55))
+    rel_n = min(n_note // 3, int(0.008 * SR))
+    if rel_n > 1:
+        env[n_note - rel_n:] *= (0.5 + 0.5 * np.cos(np.linspace(0.0, math.pi, rel_n, dtype=np.float32)))
 
     for step in range(BEATS * 4):
         bar = step // 16
@@ -391,7 +425,10 @@ def _write_route(routes_el, ids, name: str, is_master: bool, order: int, color: 
     A.sub(tp, "Controllable", name="trimcontrol", id=ids(), flags="GainLike", value=1)
 
     for pl_spec in plugins:
-        AD.write(rt, pl_spec, ids, channels=2)
+        if pl_spec.name in AD.PLUGINS:
+            AD.write(rt, pl_spec, ids, channels=2)
+        else:
+            SD._write_extra(rt, pl_spec, ids, channels=2)
 
     amp = A.sub(rt, "Processor", id=ids(), name="Amp", active=1, user_latency=0, use_user_latency=0, type="amp")
     A.alist(A.sub(amp, "Automation"), ids, "gain", None, "Exponential", play=True)
@@ -520,14 +557,24 @@ def _build_session(sess_dir: Path) -> Path:
         master_plugins = [
             _plug("ACE EQ", {"High Pass": 1, "High Pass Frequency": 28.0, "Frequency H": 11500.0, "Gain H": 0.6}),
             _plug("ACE Compressor (stereo)", {"Attack": 18.0, "Release": 140.0, "Ratio": 2.6, "Threshold": -16.0, "Makeup": 1.6, "Mix": 75.0}),
+            _plug("Hypnomix Limiter", {"Gain": 0.0, "Ceiling": -1.0, "Release": 100.0, "Lookahead": 1.5, "True Peak": 1, "Enable": 1}),
         ]
         _write_route(routes_el, ids, "Master", True, 0, "0", None, master_inputs, master_plugins)
+
+        # De-click every stem and apply one shared headroom gain so the summed 7-stem bus never clips (<= -1.5 dBTP)
+        for st in stems:
+            st["audio"] = _edge_declick(st["audio"], fin_ms=2.0, fout_ms=25.0)
+        raw_sum = sum(st["audio"].astype(np.float64) for st in stems)
+        sum_tp = dsp.true_peak(raw_sum, SR)
+        target_sum_tp = -1.5
+        bus_scale = float(10.0 ** ((target_sum_tp - sum_tp) / 20.0)) if sum_tp > target_sum_tp else 1.0
+        bus_scale = min(bus_scale, 0.66)
 
         len_a = f"a{int(round(N_SAMPLES * A.SCPS / float(SR)))}"
         for order, st in enumerate(stems, 1):
             stem_base = A.short_stem(st["name"].replace("&", "and").replace("  ", " ").strip())
             fn_l, fn_r = f"{stem_base}%L.wav", f"{stem_base}%R.wav"
-            wav_data = np.clip(st["audio"] * 0.66, -0.95, 0.95).astype(np.float32)
+            wav_data = np.clip(st["audio"] * bus_scale, -0.95, 0.95).astype(np.float32)
             sf.write(str(audio_dir / fn_l), wav_data[:, 0], SR, subtype="PCM_24")
             sf.write(str(audio_dir / fn_r), wav_data[:, 1], SR, subtype="PCM_24")
 
@@ -562,8 +609,8 @@ def _build_session(sess_dir: Path) -> Path:
                 "valid-transients": "0", "start": "a0", "length": f"{len_a}@a0", "sync-position": "a0",
                 "ancestral-start": "a0", "ancestral-length": "a0@a0", "stretch": "1", "shift": "1",
                 "layering-index": str(order - 1), "tags": "", "contents": "0", "rgroup": "0",
-                "envelope-active": "0", "default-fade-in": "0", "default-fade-out": "0",
-                "fade-in-active": "0", "fade-out-active": "0", "fade-before-fx": "0",
+                "envelope-active": "0", "default-fade-in": "1", "default-fade-out": "1",
+                "fade-in-active": "1", "fade-out-active": "1", "fade-before-fx": "0",
                 "scale-amplitude": "1", "id": ids(), "type": "audio", "first-edit": "nothing",
                 "source-0": sid_l, "master-source-0": sid_l, "source-1": sid_r, "master-source-1": sid_r,
                 "channels": "2",

@@ -147,11 +147,17 @@ def rms_db(x):
 
 def write_pair(od, fid, a, b, sr, note="", model=False):
     """Level-match B to A (at most 3 dB, so a fix that IS a level change still sounds like one)."""
+    from hypnomix.core import dsp
     g = float(np.clip(rms_db(a) - rms_db(b), -3, 3)) if len(a) and len(b) else 0.0
     b = b * 10 ** (g / 20)
-    pk = max(float(np.abs(a).max(initial=0)), float(np.abs(b).max(initial=0)))
-    if pk > 0.98:  # both down together, so the comparison stays fair
-        a, b = a * 0.98 / pk, b * 0.98 / pk
+    a64 = np.asarray(a, dtype=np.float64)
+    b64 = np.asarray(b, dtype=np.float64)
+    tp_a = dsp.true_peak(a64[:, None] if a64.ndim == 1 else a64, sr) if a64.size and np.any(a64) else -120.0
+    tp_b = dsp.true_peak(b64[:, None] if b64.ndim == 1 else b64, sr) if b64.size and np.any(b64) else -120.0
+    tp = max(tp_a, tp_b)
+    if tp > -1.02:  # both down together to <= -1 dBTP, so the comparison stays fair and never clips
+        scale = float(10.0 ** ((-1.02 - tp) / 20.0))
+        a, b = a * scale, b * scale
     fa, fb = od / f"{safe(fid)} A (now).wav", od / f"{safe(fid)} B (fixed).wav"
     sf.write(str(fa), a, sr, subtype="PCM_24")
     sf.write(str(fb), b, sr, subtype="PCM_24")
