@@ -277,9 +277,10 @@ def _https(url):
 
 def _is_rosetta():
     """True on macOS when running x86_64 Python under Rosetta on an Apple-silicon Mac."""
+    sysctl_bin = "/usr/sbin/sysctl" if os.path.isfile("/usr/sbin/sysctl") else "sysctl"
     for key in ("sysctl.proc_translated", "hw.optional.arm64"):
         try:
-            r = subprocess.run(["sysctl", "-in", key], capture_output=True, text=True, encoding="utf-8", timeout=2)
+            r = subprocess.run([sysctl_bin, "-in", key], capture_output=True, text=True, encoding="utf-8", timeout=2)
             if r.returncode == 0 and r.stdout.strip() == "1":
                 return True
         except Exception:
@@ -338,9 +339,27 @@ def unavailable_message():
     return "HypnoMix Studio is coming later for this computer; HypnoMix Standalone works with Live, REAPER or another DAW."
 
 
+_ED25519_SPKI_PREFIX = bytes.fromhex("302a300506032b6570032100")
+
+
+def _ed25519_pubkey_from_pem(pem):
+    """Extract the 32-byte raw Ed25519 public key from a standard SPKI PEM block, or None."""
+    lines = [ln.strip() for ln in pem.splitlines() if ln.strip() and not ln.strip().startswith("-----")]
+    if not lines:
+        return None
+    try:
+        der = base64.b64decode("".join(lines), validate=True)
+    except Exception:
+        return None
+    if len(der) == len(_ED25519_SPKI_PREFIX) + 32 and der.startswith(_ED25519_SPKI_PREFIX):
+        return der[len(_ED25519_SPKI_PREFIX):]
+    return None
+
+
 def verify_signature(arc, digest, signature, public_key=None):
-    """Verify a detached signature over the downloaded archive using openssl.
-    Accepts 'ed25519:<b64>', 'rsa-sha256:<b64>', or raw '<b64>' (defaulting to rsa-sha256).
+    """Verify a detached signature over the downloaded archive.
+    Accepts 'ed25519:<b64>' (verified natively in pure Python so Windows and macOS LibreSSL work without openssl),
+    'rsa-sha256:<b64>', or raw '<b64>' (defaulting to rsa-sha256 via openssl).
     Returns True only when the signature is valid for the archive and public key."""
     if not signature or not isinstance(signature, str):
         return False
@@ -361,6 +380,14 @@ def verify_signature(arc, digest, signature, public_key=None):
             return False
     except Exception:
         return False
+    if alg == "ed25519":
+        raw_pub = _ed25519_pubkey_from_pem(pem)
+        if raw_pub is not None:
+            try:
+                from hypnomix.app import _ed25519
+                return _ed25519.verify(raw_pub, Path(arc).read_bytes(), sig_bytes)
+            except Exception:
+                return False
     try:
         with tempfile.TemporaryDirectory(prefix="hypnomix-verify-") as td:
             key_path = Path(td) / "pub.pem"
@@ -396,11 +423,18 @@ def program(ver):
     return root() / ver / "bin" / exe
 
 
+_PRE_RANK = {"dev": 0, "alpha": 1, "beta": 2, "pre": 3, "rc": 4}
+
+
 def _vkey(v):
-    """Sort key for an engine version: 0.5.0-rc1 < 0.5.0 < 0.5.1 (a prerelease sorts before its final)."""
+    """Sort key for an engine version: 0.5.0-dev1 < 0.5.0-alpha1 < 0.5.0-beta2 < 0.5.0-rc1 < 0.5.0 < 0.5.1."""
     base, _, pre = str(v).partition("-")
     nums = tuple(int(x) for x in re.findall(r"[0-9]+", base))
-    return (nums, 0 if pre else 1, tuple(int(x) for x in re.findall(r"[0-9]+", pre)))
+    if not pre:
+        return (nums, 1, 99, ())
+    m = re.match(r"([a-z]+)", pre.lower())
+    stage = _PRE_RANK.get(m.group(1), -1) if m else -1
+    return (nums, 0, stage, tuple(int(x) for x in re.findall(r"[0-9]+", pre)))
 
 
 def installed_versions():
@@ -988,7 +1022,10 @@ def _install(progress, cancel):
             if (final.exists() or final.is_symlink()) and (running() or _is_active_version(final)):
                 raise AddonError("HypnoMix Studio is running: close the DAW view (or stop the engine there) first, then add it again.")
             JOB.update(status="installing")
-            _swap(kit, final)
+            try:
+                _swap(kit, final)
+            except OSError as e:
+                raise AddonError(f"Could not move HypnoMix Studio into place ({e.strerror or e}). Close any program using that folder and try again.") from e
             JOB.update(status="done")
     finally:
         _rm(stage)
@@ -997,19 +1034,23 @@ def _install(progress, cancel):
 def _swap(kit, final):
     """Put the checked kit at final in one step. A kit already there (a second add, or a damaged one) is moved aside first
     and put back if the new one cannot be placed."""
+    from hypnomix.core import atomic
     if final.exists() or final.is_symlink():
         if running() or _is_active_version(final):
             raise AddonError("HypnoMix Studio is running: close the DAW view (or stop the engine there) first, then add it again.")
         old = final.with_name(f".old-{secrets.token_hex(4)}")
-        os.replace(final, old)
+        atomic.replace(final, old)
         try:
-            os.replace(kit, final)
+            atomic.replace(kit, final)
         except OSError:
-            os.replace(old, final)
+            try:
+                atomic.replace(old, final)
+            except OSError:
+                pass
             raise
         _rm(old)
     else:
-        os.replace(kit, final)
+        atomic.replace(kit, final)
 
 
 def start_install():

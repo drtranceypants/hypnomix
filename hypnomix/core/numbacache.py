@@ -73,14 +73,17 @@ def file_lock(path):
             import fcntl
             fcntl.flock(fh, fcntl.LOCK_EX)
         except ImportError:                       # Windows
+            import errno
             import msvcrt
             fh.seek(0)
-            while True:
+            for attempt in range(3):
                 try:
                     msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)
                     break
-                except OSError:
-                    continue
+                except OSError as e:
+                    if e.errno == errno.EDEADLK and attempt < 2:
+                        continue
+                    raise
     except OSError:
         if fh is not None:
             fh.close()

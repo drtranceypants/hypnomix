@@ -60,9 +60,10 @@ def find(name):
 HAVE_RLIMIT = os.name == "posix"
 
 
-def reader_env(windows=None):
+def reader_env(windows=None, exe_path=None):
     """The small environment a reader runs with: none of the person's keys or tokens. Windows programs also need
-    SYSTEMROOT (and its system folders on PATH) to start at all, and a temporary folder."""
+    SYSTEMROOT (and its system folders on PATH) to start at all, a temporary folder, and the engine kit's bin/ and
+    sibling lib/ folders on PATH so bundled DLLs can be loaded."""
     windows = os.name == "nt" if windows is None else windows
     if not windows:
         return {"PATH": "/usr/bin:/bin", "HOME": os.environ.get("HOME", "/")}
@@ -70,7 +71,14 @@ def reader_env(windows=None):
            if os.environ.get(k)}
     root = env.get("SYSTEMROOT") or env.get("WINDIR") or r"C:\Windows"
     env["SYSTEMROOT"] = root
-    env["PATH"] = os.pathsep.join([root + r"\System32", root])
+    path_parts = []
+    if exe_path:
+        ep = Path(exe_path)
+        for d in (ep.parent, ep.parent.parent / "lib"):
+            if d.is_dir() and str(d) not in path_parts:
+                path_parts.append(str(d))
+    path_parts += [root + r"\System32", root]
+    env["PATH"] = os.pathsep.join(path_parts)
     return env
 
 
@@ -108,7 +116,7 @@ def run(name, *args, watch=None):
         try:
             from hypnomix.core import tools
             proc = subprocess.Popen([str(exe), *map(str, args)], stdout=out, stderr=err, stdin=subprocess.DEVNULL,
-                                    env=reader_env(), preexec_fn=limit if HAVE_RLIMIT else None, **tools.no_window_kwargs())
+                                    env=reader_env(exe_path=exe), preexec_fn=limit if HAVE_RLIMIT else None, **tools.no_window_kwargs())
         except (OSError, subprocess.SubprocessError) as e:
             raise SystemExit(f"{name} could not be started ({getattr(e, 'strerror', None) or type(e).__name__})") from e
         t0, why, look = time.monotonic(), None, time.monotonic() + 1.0
