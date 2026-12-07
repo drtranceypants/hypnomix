@@ -1042,7 +1042,14 @@
       const lbls = formatSendLabels(s ? s.name : retBus.name, letter);
       const isVirtual = !s;
       const sendName = s ? s.name : retBus.name;
-      const k = knob(isVirtual ? '.virtual' : '', 'Send to ' + lbls.clean + ' · drag, double-click = off');
+      const k = knob(isVirtual ? '.virtual' : '', 'Send to ' + lbls.clean + ' · drag or arrows (Shift = fine), double-click / Home = off');
+      k.setAttribute('role', 'slider');
+      k.setAttribute('tabindex', '0');
+      k.setAttribute('aria-label', t.name + ' send to ' + lbls.clean);
+      k.setAttribute('aria-valuemin', '-193');
+      k.setAttribute('aria-valuemax', '6');
+      k.setAttribute('aria-valuenow', String(isVirtual ? -193 : s.db));
+      k.setAttribute('aria-valuetext', isVirtual ? '-∞ dB' : (HX.fmtDb(s.db) + ' dB'));
       const vNum = h('span.sv-num', null, isVirtual ? '-∞' : HX.fmtDb(s.db));
       const vUnit = h('span.sv-u', null, isVirtual ? '' : ' dB');
       const v = h('span.mono.sv', null, vNum, vUnit);
@@ -1152,6 +1159,24 @@
           if (activeSend) HX.edit({ trackId: t.id, param: 'send', key: activeSend.index }, -193, t.name + ' → ' + lbls.clean + ' off');
         });
       }
+      k.addEventListener('keydown', async (e) => {
+        const key = e && e.key;
+        if (!['ArrowUp', 'ArrowRight', 'ArrowDown', 'ArrowLeft', 'PageUp', 'PageDown', 'Home', 'End', 'Delete', 'Backspace'].includes(key)) return;
+        e.preventDefault(); e.stopPropagation();
+        const curSend = activeSend ? (t.sends.find((x) => x.index === activeSend.index) || activeSend) : null;
+        const curDb = curSend && Number.isFinite(curSend.db) ? curSend.db : -193;
+        const step = e.shiftKey ? 0.1 : (key === 'PageUp' || key === 'PageDown' ? 6 : 1);
+        let nextDb = curDb;
+        if (key === 'Home' || key === 'Delete' || key === 'Backspace' || key === 'End') nextDb = -193;
+        else if (key === 'ArrowUp' || key === 'ArrowRight' || key === 'PageUp') nextDb = curDb <= -70 ? -48 : Math.min(6, Math.round((curDb + step) * 10) / 10);
+        else nextDb = curDb <= -60 ? -193 : Math.round((curDb - step) * 10) / 10;
+        if (!activeSend && retBus && nextDb > -190) {
+          await ensureRealSend(nextDb, true);
+        }
+        if (activeSend) {
+          HX.edit({ trackId: t.id, param: 'send', key: activeSend.index }, nextDb, t.name + ' → ' + lbls.clean + (nextDb <= -192 ? ' off' : (' ' + HX.fmtDb(nextDb) + ' dB')));
+        }
+      });
       sp.append(rowTop, rowBot);
       r.sends.push({ k, v, setSendValText, pos, rowTop, rowBot, get index() { return activeSend ? activeSend.index : null; }, retId: retBus ? retBus.id : null, retName: retBus ? retBus.name : (s ? s.name : '') });
     };
@@ -1188,7 +1213,26 @@
       sp.append(h('div.sendrow', { style: { height: '20px' } }, h('span.label', { title: none }, t.isMaster ? 'Out 1/2' : '—')));
     }
     if (!t.isMaster) {
-      r.pan = knob('.bi', 'Pan · drag, double-click = centre');
+      r.pan = knob('.bi', 'Pan · drag or arrows (Shift = fine), double-click / Home = centre');
+      r.pan.setAttribute('role', 'slider');
+      r.pan.setAttribute('tabindex', '0');
+      r.pan.setAttribute('aria-label', t.name + ' pan');
+      r.pan.setAttribute('aria-valuemin', '-1');
+      r.pan.setAttribute('aria-valuemax', '1');
+      r.pan.setAttribute('aria-valuenow', String(t.pan || 0));
+      r.pan.setAttribute('aria-valuetext', HX.fmtPan(t.pan || 0));
+      r.pan.addEventListener('keydown', (e) => {
+        const key = e && e.key;
+        if (!['ArrowUp', 'ArrowRight', 'ArrowDown', 'ArrowLeft', 'Home', 'Delete', 'Backspace'].includes(key)) return;
+        e.preventDefault(); e.stopPropagation();
+        const cur = Number.isFinite(t.pan) ? t.pan : 0;
+        const step = e.shiftKey ? 0.01 : 0.05;
+        let next = cur;
+        if (key === 'Home' || key === 'Delete' || key === 'Backspace') next = 0;
+        else if (key === 'ArrowUp' || key === 'ArrowRight') next = HX.clamp(Math.round((cur + step) * 100) / 100, -1, 1);
+        else next = HX.clamp(Math.round((cur - step) * 100) / 100, -1, 1);
+        HX.edit({ trackId: t.id, param: 'pan' }, next, t.name + ' pan ' + HX.fmtPan(next));
+      });
       r.panV = h('span.mono.sv');
       HX.bindDrag(r.pan, () => ({ trackId: t.id, param: 'pan' }), { min: -1, max: 1, sens: 0.01, step: 0.02, reset: 0, label: (o, v) => t.name + ' pan ' + HX.fmtPan(v) });
       sp.append(h('div.sendrow', null, h('span.label', null, 'Pan'), r.pan), h('div.sendrow', null, h('span'), r.panV));
@@ -1214,7 +1258,29 @@
     });
     r.cap = h('div.cap');
     r.ghost = h('div.ghost');
-    r.fader = h('div.fader', { 'data-info': t.name + ' volume · drag, shift = fine, double-click = 0 dB' }, h('div.track'), r.ghost, r.cap);
+    r.fader = h('div.fader', {
+      role: 'slider',
+      tabindex: '0',
+      'aria-label': t.name + ' volume',
+      'aria-valuemin': '-60',
+      'aria-valuemax': '6',
+      'aria-valuenow': String(Number.isFinite(t.faderDb) ? t.faderDb : 0),
+      'aria-valuetext': HX.fmtDb(Number.isFinite(t.faderDb) ? t.faderDb : 0) + ' dB',
+      'data-info': t.name + ' volume · drag or arrows (Shift = 0.1 dB fine), double-click / Home = 0 dB',
+    }, h('div.track'), r.ghost, r.cap);
+    r.fader.addEventListener('keydown', (e) => {
+      const key = e && e.key;
+      if (!['ArrowUp', 'ArrowRight', 'ArrowDown', 'ArrowLeft', 'PageUp', 'PageDown', 'Home', 'End', 'Delete', 'Backspace'].includes(key)) return;
+      e.preventDefault(); e.stopPropagation();
+      const cur = Number.isFinite(t.faderDb) ? t.faderDb : 0;
+      const step = e.shiftKey ? 0.1 : (key === 'PageUp' || key === 'PageDown' ? 6 : 1);
+      let next = cur;
+      if (key === 'Home' || key === 'Delete' || key === 'Backspace') next = 0;
+      else if (key === 'End') next = -193;
+      else if (key === 'ArrowUp' || key === 'ArrowRight' || key === 'PageUp') next = cur <= -70 ? -60 : Math.min(6, Math.round((cur + step) * 10) / 10);
+      else next = cur <= -60 ? -193 : Math.round((cur - step) * 10) / 10;
+      HX.edit({ trackId: t.id, param: 'fader' }, next, t.name + ' volume ' + HX.fmtDb(next) + ' dB');
+    });
     r.meter = h('canvas.meter');
     // Track buttons (M / S / Arm / Freeze) and Crossfader A/B placed cleanly at the bottom below the fader/meter
     const btnRow = h('div.s-foot-btns');
@@ -1282,7 +1348,29 @@
     // Compact foot: full-width track name, Peak & dB, M/S/Arm/Freeze + A/B buttons underneath, Monitor pills
     r.footNameTxt = h('span.s-foot-name-txt', null, t.name);
     r.footName = h('div.s-foot-name', { title: t.name, 'data-info': t.name }, h('span.num-id', null, String(num)), h('span.s-foot-dot'), r.footNameTxt);
-    r.peak = h('div.peak', { 'data-info': 'Peak hold · click to reset', onclick: () => { t.meter.pk = -100; t.meter.pkT = 0; t.meter.pkL = -100; t.meter.pkR = -100; t.meter.pkLT = 0; t.meter.pkRT = 0; t.meter.clip = false; } }, '-∞');
+    const resetTrackPeak = (e) => {
+      if (e && e.stopPropagation) e.stopPropagation();
+      t.meter.pk = -100; t.meter.pkT = 0; t.meter.pkL = -100; t.meter.pkR = -100; t.meter.pkLT = 0; t.meter.pkRT = 0; t.meter.clip = false;
+      r._clipped = false;
+      r._pkT = 0;
+      if (r.peak) {
+        r.peak.textContent = '-∞';
+        if (r.peak.classList) r.peak.classList.remove('clip');
+      }
+    };
+    r.peak = h('div.peak', {
+      role: 'button',
+      tabindex: '0',
+      'aria-label': 'Peak hold for ' + t.name + ' · click or press Enter to reset',
+      'data-info': 'Peak hold · click or press Enter to reset',
+      onclick: resetTrackPeak,
+      onkeydown: (e) => {
+        if (e && (e.key === 'Enter' || e.key === ' ')) {
+          if (e.preventDefault) e.preventDefault();
+          resetTrackPeak(e);
+        }
+      },
+    }, '-∞');
     r.vol = h('span.val', { 'data-info': 'Volume (dB)' });
     HX.bindDrag(r.vol, () => ({ trackId: t.id, param: 'fader' }), { toPos: HX.dbToPos, fromPos: (p) => Math.round(HX.posToDb(p) * 10) / 10, sens: 0.004, reset: 0, label: (o, v) => t.name + ' volume ' + HX.fmtDb(v) + ' dB' });
     const readoutsRow = h('div.s-readouts', null, r.peak, r.vol);
@@ -1350,6 +1438,8 @@
     if (r.footNameTxt) setTextIfChanged(r.footNameTxt, t.name || '');
     if (r.footName) setAttrIfChanged(r.footName, 'title', t.name || '');
     setTextIfChanged(r.vol, HX.fmtDb(t.faderDb));
+    setAttrIfChanged(r.fader, 'aria-valuenow', String(Number.isFinite(t.faderDb) ? t.faderDb : 0));
+    setAttrIfChanged(r.fader, 'aria-valuetext', HX.fmtDb(t.faderDb) + ' dB');
     HX.markHeld(r.fader, { trackId: t.id, param: 'fader' }); HX.markHeld(r.vol, { trackId: t.id, param: 'fader' });
     HX.markHeld(r.pan, { trackId: t.id, param: 'pan' });
     r.fader.classList.toggle('ai', !!(HX.preview && HX.preview.touches(t.id, 'vol')));
@@ -1358,6 +1448,8 @@
       const s = x.index != null ? t.sends.find((s) => s.index === x.index) : null;
       if (!s) {
         x.k._set(0);
+        setAttrIfChanged(x.k, 'aria-valuenow', '-193');
+        setAttrIfChanged(x.k, 'aria-valuetext', '-∞ dB');
         if (x.setSendValText) x.setSendValText(-193); else setTextIfChanged(x.v, '-∞');
         if (x.rowTop) x.rowTop.classList.add('unassigned');
         if (x.rowBot) x.rowBot.classList.add('unassigned');
@@ -1367,6 +1459,8 @@
       if (x.rowBot) x.rowBot.classList.remove('unassigned');
       HX.markHeld(x.k, { trackId: t.id, param: 'send', key: s.index });
       x.k._set(HX.dbToPos(s.db));
+      setAttrIfChanged(x.k, 'aria-valuenow', String(Number.isFinite(s.db) ? s.db : -193));
+      setAttrIfChanged(x.k, 'aria-valuetext', s.db <= -192 ? '-∞ dB' : (HX.fmtDb(s.db) + ' dB'));
       if (x.setSendValText) x.setSendValText(s.db); else setTextIfChanged(x.v, s.db <= -192 ? '-∞' : (HX.fmtDb(s.db) + ' dB'));
       x.k.style.setProperty('--c', HX.preview && HX.preview.touches(t.id, 'send') ? 'var(--ai)' : 'var(--acc)');
       if (x.pos) {
@@ -1377,7 +1471,12 @@
         setAttrIfChanged(x.pos, 'aria-label', 'Send to ' + s.name + ': ' + (post ? 'post-fader' : 'pre-fader'));
       }
     });
-    if (r.pan) { r.pan._set((t.pan + 1) / 2); setTextIfChanged(r.panV, HX.fmtPan(t.pan)); }
+    if (r.pan) {
+      r.pan._set((t.pan + 1) / 2);
+      setAttrIfChanged(r.pan, 'aria-valuenow', String(Number.isFinite(t.pan) ? t.pan : 0));
+      setAttrIfChanged(r.pan, 'aria-valuetext', HX.fmtPan(t.pan));
+      setTextIfChanged(r.panV, HX.fmtPan(t.pan));
+    }
     r.m && (r.m.classList.toggle('on', t.mute), setAttrIfChanged(r.m, 'aria-pressed', String(!!t.mute)));
     if (r.s) {
       const isCueMode = !!(HX.cueMon && typeof HX.cueMon.getState === 'function' && HX.cueMon.getState().soloMode === 'cue');

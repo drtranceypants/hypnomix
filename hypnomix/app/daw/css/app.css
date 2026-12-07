@@ -3888,7 +3888,17 @@ footer.status, .status { display: flex; align-items: center; gap: var(--s3); pad
 .exp-prog-text { font-size: calc(11.5px * var(--exp-scale)); color: var(--tx2); font-family: var(--mono); }
 .exp-prog.err .exp-prog-text { color: var(--bad); }
 .exp-summary { background: var(--bg0); border: 1px solid var(--line2); border-radius: var(--r2); padding: var(--s3) var(--s4); font-family: var(--mono); font-size: calc(11.5px * var(--exp-scale)); color: var(--tx1); display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
-.exp-actions { position: sticky; bottom: 0; background: var(--bg1); padding-top: var(--s3); display: flex; justify-content: flex-end; gap: var(--s3); margin-top: var(--s2); }
+.exp-actions { position: sticky; bottom: 0; background: var(--bg1); padding-top: var(--s3); display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--s3); margin-top: var(--s2); }
+@media (max-width: 520px) {
+  .export-dlg { min-width: 0; width: min(460px, calc(100vw - 16px)); padding: var(--s4) var(--s5); gap: var(--s3); }
+  .exp-grid { grid-template-columns: minmax(0, 1fr); gap: var(--s2); }
+  .exp-grid > label { margin-top: var(--s2); }
+  .exp-grid > label:first-child { margin-top: 0; }
+  .exp-field { min-width: 0; max-width: 100%; }
+  .exp-field.exp-folder-row { flex-wrap: wrap; }
+  .exp-field select, .exp-field input[type="text"], .exp-field input[type="number"] { max-width: 100%; min-width: 0; }
+  .exp-field input[type="text"] { min-width: 0; width: 100%; }
+}
 .toast { position: fixed; left: 50%; bottom: 40px; transform: translateX(-50%); background: var(--bg3); color: var(--tx0); border: 1px solid var(--line2); border-radius: var(--r3); padding: var(--s3) var(--s5); box-shadow: var(--shadow); z-index: 60; font-weight: 500; pointer-events: none; max-width: min(520px, calc(100vw - 32px)); }
 .toast[hidden] { display: none !important; }
 .toast.has-action { pointer-events: auto; display: inline-flex; align-items: center; gap: 10px; }
@@ -8154,3 +8164,12 @@ svg.hx-ico {
   .gen-knob.big { min-width: 72px; }
   .gen-panel { padding: 8px; gap: 8px 10px; }
 }
+
+/* ── 1.1.1 Focus-visible & narrow-popover polish ── */
+.strip .fader:focus-visible { outline: 2px solid var(--focus, var(--acc)); outline-offset: 2px; border-radius: var(--r2); }
+.strip .peak { cursor: pointer; }
+.strip .peak:focus-visible { outline: 2px solid var(--focus, var(--acc)); outline-offset: 1px; border-radius: 3px; }
+.br-item:focus-visible, .br-cat:focus-visible { outline: 2px solid var(--focus, var(--acc)); outline-offset: -2px; border-radius: var(--r1); }
+.hx-scene-fa-pop :focus-visible, .cr-modal :focus-visible, .dj-edit-pop :focus-visible { outline: 2px solid var(--focus, var(--acc)); outline-offset: 1px; }
+.dj-edit-pop { max-width: calc(100vw - 16px); box-sizing: border-box; }
+.hx-scene-fa-pop { max-width: calc(100vw - 16px); box-sizing: border-box; }

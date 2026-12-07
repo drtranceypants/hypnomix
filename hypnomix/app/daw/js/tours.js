@@ -43,7 +43,7 @@
       listIntro: 'Each tour points at the real controls, one step at a time. Nothing changes unless you do it yourself, and Escape ends a tour whenever you like.',
       offerTitle: 'New here?',
       offerText: 'A short, optional tour points at the real controls of HypnoMix Studio, a step at a time. You can start it later: press ? and choose Take a tour, or use the Tour button in the top bar.',
-      offerSpeak: 'A short guided tour is on offer at the bottom left of the page. It is optional.',
+      offerSpeak: 'A short guided tour is on offer at the bottom right of the page. Press Escape to dismiss it.',
       accept: 'Show me around',
       decline: 'Not now',
       declined: 'No problem. The Tour button in the top bar (or the ? key, then Take a tour) lists the tours any time.',
@@ -406,4 +406,102 @@
       },
     ],
   };
+
+  /* Keep the first-open .tour-offer clear of the Library (#browser), status bar, and topbar across all viewports,
+     and allow Escape to dismiss it cleanly while returning focus. */
+  if (typeof document !== 'undefined' && typeof window !== 'undefined' && typeof document.addEventListener === 'function') {
+    let prevFocusBeforeOffer = null;
+    const visRect = (sel) => {
+      const el = document.querySelector && document.querySelector(sel);
+      if (!el || !el.getBoundingClientRect) return null;
+      const cs = window.getComputedStyle ? window.getComputedStyle(el) : null;
+      if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return null;
+      const r = el.getBoundingClientRect();
+      return (r.width >= 1 && r.height >= 1) ? r : null;
+    };
+    const placeOffer = (el) => {
+      if (!el || !el.style || !el.getBoundingClientRect) return;
+      const vw = window.innerWidth || 1280;
+      const vh = window.innerHeight || 800;
+      const statusR = visRect('.status');
+      const topbarR = visRect('.topbar');
+      const browserR = visRect('#browser');
+      const minBottom = statusR ? Math.max(12, Math.ceil(vh - statusR.top) + 10) : 44;
+      const topFloor = topbarR ? Math.ceil(topbarR.bottom) + 8 : 8;
+      el.style.top = '';
+      el.style.bottom = minBottom + 'px';
+      if (vw > 600) {
+        const rightGap = 16;
+        const maxAllowedW = browserR ? Math.max(220, Math.floor(vw - browserR.right - rightGap - 16)) : Math.min(312, vw - 32);
+        const targetW = Math.min(312, maxAllowedW);
+        el.style.left = 'auto';
+        el.style.right = rightGap + 'px';
+        el.style.width = targetW + 'px';
+      } else {
+        el.style.left = '8px';
+        el.style.right = '8px';
+        el.style.width = 'auto';
+      }
+      const availH = Math.max(110, vh - minBottom - topFloor);
+      el.style.maxHeight = availH + 'px';
+      el.style.overflowY = 'auto';
+      const or = el.getBoundingClientRect();
+      if (or.top < topFloor) {
+        const nextBottom = Math.max(8, vh - (topFloor + or.height));
+        el.style.bottom = Math.min(minBottom, Math.max(8, nextBottom)) + 'px';
+      }
+      /* Final safety: if #browser is visible and still intersects on any layout, shift right of #browser */
+      if (browserR) {
+        const r2 = el.getBoundingClientRect();
+        const hits = r2.left < browserR.right && r2.right > browserR.left && r2.top < browserR.bottom && r2.bottom > browserR.top;
+        if (hits && vw - browserR.right >= 180) {
+          el.style.left = Math.round(browserR.right + 12) + 'px';
+          el.style.right = '12px';
+          el.style.width = 'auto';
+        }
+      }
+    };
+    const syncOffer = () => {
+      const el = document.querySelector && document.querySelector('.tour-offer');
+      if (el) placeOffer(el);
+    };
+    document.addEventListener('focusin', (e) => {
+      const offer = document.querySelector && document.querySelector('.tour-offer');
+      if (!offer) { prevFocusBeforeOffer = null; return; }
+      if (e && e.target && !offer.contains(e.target)) prevFocusBeforeOffer = e.target;
+    }, true);
+    document.addEventListener('keydown', (e) => {
+      if (!e || e.key !== 'Escape') return;
+      const offer = document.querySelector && document.querySelector('.tour-offer');
+      if (!offer) return;
+      if (document.querySelector('.overlay:not([hidden]), .hx-confirm, .tour-card:not([hidden]), .hx-app-ov, .hx-scene-fa-pop, .hx-quant-pop, .dj-edit-pop')) return;
+      if (typeof e.preventDefault === 'function') e.preventDefault();
+      if (typeof e.stopPropagation === 'function') e.stopPropagation();
+      const wasInside = !!(document.activeElement && offer.contains(document.activeElement));
+      const declineBtn = offer.querySelector('button:not(.primary)') || offer.querySelector('button');
+      if (declineBtn && typeof declineBtn.click === 'function') declineBtn.click();
+      else offer.remove();
+      if (wasInside) {
+        const fallback = (prevFocusBeforeOffer && (!document.contains || document.contains(prevFocusBeforeOffer)))
+          ? prevFocusBeforeOffer
+          : (document.getElementById('btnTour') || document.querySelector('.topbar button') || document.body);
+        try { if (fallback && typeof fallback.focus === 'function') fallback.focus({ preventScroll: true }); } catch (_) {}
+      }
+      prevFocusBeforeOffer = null;
+    }, true);
+    if (typeof MutationObserver === 'function' && document.body) {
+      const mo = new MutationObserver(() => syncOffer());
+      mo.observe(document.body, { childList: true });
+    }
+    if (typeof window.addEventListener === 'function') {
+      window.addEventListener('resize', syncOffer);
+      window.addEventListener('DOMContentLoaded', () => {
+        if (typeof MutationObserver === 'function' && document.body) {
+          new MutationObserver(() => syncOffer()).observe(document.body, { childList: true });
+        }
+        syncOffer();
+      });
+    }
+    HX._placeTourOffer = syncOffer;
+  }
 })();

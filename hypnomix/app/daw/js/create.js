@@ -72,7 +72,27 @@
   let playTimers = [];
   let activeNodes = [];
   let partModalEl = null;
+  let partModalPrevFocus = null;
+  let partModalKeyHandler = null;
   let modalRenderHook = null;
+
+  function formatCreateError(err) {
+    const raw = (err && typeof err === 'object' && err.message != null) ? String(err.message) : String(err || '');
+    const first = raw.split(/\r?\n/)[0].trim();
+    if (!first || /^(undefined|null|nan|error)$/i.test(first)) {
+      return 'Could not generate musical ideas right now. Please try again.';
+    }
+    if (/traceback|file\s+"|internal server error|^http\s+5\d\d/i.test(raw)) {
+      return 'The Compose service hit a server error. Make sure HypnoMix is running and try again.';
+    }
+    if (/^http\s+4\d\d/i.test(first)) {
+      return 'Compose could not accept those settings. Check the tempo, length, and engine, then try again.';
+    }
+    if (/failed to fetch|networkerror|load failed|econnrefused/i.test(raw)) {
+      return 'Could not reach the HypnoMix app. Make sure it is running and try again.';
+    }
+    return first.replace(/\bundefined\b|\bNaN\b/g, 'unknown');
+  }
 
   function projectKey() {
     const k = (HX.getSongKey && HX.getSongKey()) || { root: 9, scaleId: 'minor' };
@@ -282,7 +302,7 @@
       state.note = data.note || '';
       return data;
     } catch (e) {
-      state.error = e.message || String(e);
+      state.error = formatCreateError(e);
       return null;
     } finally {
       state.busy = false;
@@ -659,13 +679,22 @@
   function closeAiPartModal() {
     modalRenderHook = null;
     stopAudition();
+    if (partModalKeyHandler && typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+      document.removeEventListener('keydown', partModalKeyHandler, true);
+    }
+    partModalKeyHandler = null;
     if (partModalEl) { partModalEl.remove(); partModalEl = null; }
+    const back = partModalPrevFocus;
+    partModalPrevFocus = null;
+    try { if (back && typeof back.focus === 'function') back.focus(); } catch (_) {}
   }
   HX.closeAiPartModal = closeAiPartModal;
 
   HX.openAiPartModal = function () {
     if (!(HX.getGenerativeMode && HX.getGenerativeMode())) return;
+    const opener = (typeof document !== 'undefined' && document.activeElement) || null;
     closeAiPartModal();
+    partModalPrevFocus = opener;
     loadStatus();
     const k = projectKey();
     const bpm = Math.round(((S.session && S.session.tempo) || 92) * 100) / 100;
@@ -675,8 +704,9 @@
     let pickBars = 4;
     let pickPrompt = '';
     let localTake = null;
+    let initialFocusEl = null;
 
-    const modal = h('div.cr-modal', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Add Matching AI Instrument Part' });
+    const modal = h('div.cr-modal', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Add Matching AI Instrument Part', tabindex: '-1' });
     const renderModal = () => {
       modal.innerHTML = '';
       const head = h('div.cr-modal-h', null,
@@ -702,8 +732,12 @@
         type: 'text', value: pickPrompt,
         placeholder: 'Optional direction (e.g. "driving octave bass for chorus")…',
         oninput: (e) => { pickPrompt = e.target.value; },
-        onkeydown: (e) => { e.stopPropagation(); },
+        onkeydown: (e) => {
+          if (e && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeAiPartModal(); return; }
+          e.stopPropagation();
+        },
       });
+      initialFocusEl = pIn;
 
       const genBtn = h('button.btn.primary', {
         type: 'button',
@@ -723,7 +757,8 @@
         h('div.cr-params-row', null,
           h('label.cr-mini', null, h('span', null, 'Groove'), styleSel),
           h('label.cr-mini', null, h('span', null, 'Length'), barsSel),
-          pIn, genBtn));
+          pIn, genBtn),
+        state.error ? h('div.cr-notice.err', null, state.error) : null);
 
       if (localTake && localTake.tracks && localTake.tracks.length) {
         const isPlay = state.playingTakeId === localTake.id;
@@ -754,8 +789,19 @@
     partModalEl = h('div.hx-app-ov.cr-part-ov', {
       onclick: (e) => { if (e.target === partModalEl) closeAiPartModal(); },
     }, modal);
+    partModalKeyHandler = (e) => {
+      if (e && e.key === 'Escape' && partModalEl) {
+        if (typeof e.preventDefault === 'function') e.preventDefault();
+        if (typeof e.stopPropagation === 'function') e.stopPropagation();
+        closeAiPartModal();
+      }
+    };
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('keydown', partModalKeyHandler, true);
+    }
     renderModal();
     document.body.append(partModalEl);
+    try { if (initialFocusEl && typeof initialFocusEl.focus === 'function') initialFocusEl.focus(); else if (typeof modal.focus === 'function') modal.focus(); } catch (_) {}
   };
 
   HX.mountCreate = function () {

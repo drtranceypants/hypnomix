@@ -7,6 +7,18 @@
   'use strict';
   const HX = window.HX = window.HX || {};
 
+  function formatDjError(err) {
+    const raw = (err && typeof err === 'object' && err.message != null) ? String(err.message) : String(err || '');
+    const first = raw.split(/\r?\n/)[0].trim();
+    if (!first || /^(undefined|null|nan|error)$/i.test(first) || /traceback|file\s+"|internal server error|http\s+5\d\d/i.test(raw)) {
+      return 'the audio engine could not complete that request right now. Try again in a moment.';
+    }
+    if (/failed to fetch|networkerror|load failed|econnrefused/i.test(raw)) {
+      return 'could not reach the audio engine. Make sure Studio is connected.';
+    }
+    return first.replace(/\bundefined\b|\bNaN\b/g, 'unknown');
+  }
+
   /* Genre Modes menu: "Genres ▾" folder menu (Dubstep first, then every genre by group). */
   function genreList() {
     const d = HX.GENRE_DATA;
@@ -2004,7 +2016,7 @@
         }
         if (await fireTaFill(tr, ix)) armedCount++;
       } catch (err) {
-        if (HX.toast) HX.toast('Fill not sent: ' + (err.message || err), 3200);
+        if (HX.toast) HX.toast('Fill not sent: ' + formatDjError(err), 3200);
       }
     }
     if (armedCount > 0 && HX.toast) {
@@ -2976,13 +2988,21 @@
   };
 
   let editPop = null;
+  let editPopPrevFocus = null;
   let _closeEditPop = null;
-  function closeKnobEditor() {
+  function closeKnobEditor(restoreFocus) {
     if (_closeEditPop) { _closeEditPop(); _closeEditPop = null; }
     if (editPop) { editPop.remove(); editPop = null; }
+    const back = editPopPrevFocus;
+    editPopPrevFocus = null;
+    if (restoreFocus && back && typeof back.focus === 'function') {
+      try { back.focus(); } catch (_) {}
+    }
   }
   function openKnobEditor(k, anchor) {
-    closeKnobEditor();
+    const prev = anchor || (typeof document !== 'undefined' ? document.activeElement : null);
+    closeKnobEditor(false);
+    editPopPrevFocus = prev;
     const h = HX.h;
     const maps = state.macroMap[k.id] = state.macroMap[k.id] || [];
     const nameInp = h('input.dj-edit-inp', {
@@ -3258,10 +3278,11 @@
       }
     }
 
-    const pop = h('div.dj-edit-pop', { role: 'dialog', 'aria-label': `Edit ${knobLabel(k)} settings & macro` },
+    const closeBtn = h('button.dj-edit-close', { type: 'button', 'aria-label': 'Close', onclick: () => closeKnobEditor(true) }, '×');
+    const pop = h('div.dj-edit-pop', { role: 'dialog', 'aria-label': `Edit ${knobLabel(k)} settings & macro`, tabindex: '-1' },
       h('div.dj-edit-head', null,
         h('b', null, `${knobLabel(k)} · Advanced & Presets`),
-        h('button.dj-edit-close', { type: 'button', 'aria-label': 'Close', onclick: closeKnobEditor }, '×')),
+        closeBtn),
       advSec,
       filterRoutingSec,
       h('label.dj-edit-field', null, h('span', null, 'Label'), nameInp),
@@ -3274,22 +3295,23 @@
     editPop = pop;
     if (anchor && anchor.getBoundingClientRect) {
       const r = anchor.getBoundingClientRect();
-      const pw = 290, ph = pop.offsetHeight || 240;
-      const left = Math.max(10, Math.min(window.innerWidth - pw - 10, r.left));
+      const pw = Math.min(290, Math.max(220, (window.innerWidth || 320) - 16)), ph = pop.offsetHeight || 240;
+      const left = Math.max(8, Math.min((window.innerWidth || 320) - pw - 8, r.left));
       const top = (r.bottom + ph + 10 <= window.innerHeight) ? r.bottom + 6 : Math.max(10, r.top - ph - 6);
       pop.style.left = left + 'px';
       pop.style.top = top + 'px';
     }
+    try { if (nameInp && typeof nameInp.focus === 'function') nameInp.focus(); else if (closeBtn && typeof closeBtn.focus === 'function') closeBtn.focus(); } catch (_) {}
     const onOutside = (ev) => {
       if (editPop && !editPop.contains(ev.target) && !ev.target.closest('.hx-pick')) {
-        closeKnobEditor();
+        closeKnobEditor(false);
       }
     };
     const onEsc = (ev) => {
       if (ev.key === 'Escape' && editPop) {
         ev.preventDefault();
         ev.stopPropagation();
-        closeKnobEditor();
+        closeKnobEditor(true);
       }
     };
     _closeEditPop = () => {
