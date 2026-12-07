@@ -1426,6 +1426,7 @@ def note_ev(tick, key, vel, length):
     e[0] = 0x90
     struct.pack_into("<I", e, 4, 38400 + tick)
     e[0x0b], e[0x0c] = vel, key
+    e[0x17] = 0x89                                      # the length line that always follows a note line
     struct.pack_into("<I", e, 0x1c, length)
     return bytes(e)
 

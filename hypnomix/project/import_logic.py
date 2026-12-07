@@ -30,11 +30,14 @@ community notes on the format as a guide (no code taken). It only reads.
             region gain (signed byte @0x34, dB), fade-out (u16 @0x48, ms) and fade-in (u16 @0x4c, ms);
             type 0x20 (a MIDI region or folder): the MSeq / EvSq group it plays (u32 @0x20)
   MIDI      notes in that EvSq: events of type 0x90, position (u32 @4, ticks + 38400, from the region's start),
-            velocity @0x0b, key @0x0c, length (u32 @0x1c); 960 ticks per quarter note. Those four offsets read
-            sensibly in every project looked at, but a note event's SIZE does not: 32 bytes in some, 80 in others,
-            and a sequence holds kinds other than notes whose sizes are unknown. The walk stops at the first kind it
-            cannot step over, so a region can come in holding only the notes before it; that is counted and the
-            report says so. Not decoded, and the thing most worth decoding next: see the note below
+            velocity @0x0b, key @0x0c, length (u32 @0x1c); 960 ticks per quarter note. The sequence is a run of
+            16-byte lines (79 user projects, Logic 10.x, 2018-2024: every payload a multiple of 16). A line whose
+            byte 7 has its top bit set (0x89, 0xa3, 0xa4, ...) belongs to the event before it; any other line starts
+            an event, its kind in byte 0 with the MIDI channel in the low nibble (0x9n notes, 0xan poly pressure,
+            0xbn controllers, 0xen pitch bend, 0x5n, ...). A note line (0x9n, every channel) is ALWAYS followed by
+            an 0x89 line holding its length at +0x0c (250,701 of 250,701 note lines in those projects), so the
+            reader steps line by line, reads each note with its 0x89 line, and passes over every other kind
+            without needing its size. A note line without its 0x89 line is not read, and counted
 
 The record walk (header, records, end) also read, without an error, the templates and demo projects that come with
 the program, saved by versions 10.0.5 to 11.0.0: structure only, no value in them was compared with anything.
@@ -214,7 +217,7 @@ class Reader:
         except (OSError, plistlib.InvalidFileException, ValueError):
             self.meta = {}
         self.not_carried, self.warn = [], []
-        self.cut_seqs = 0                 # MIDI sequences whose walk stopped at an event it could not step over
+        self.cut_seqs = 0                 # MIDI sequences holding a note line with no length line after it
         self._index = None
 
     # ---- files
@@ -602,9 +605,9 @@ class Reader:
             self.not_carried.append(f"{off_rows} placement(s) on a row that is not an audio track (or past the last "
                                     f"row): not carried")
         if self.cut_seqs:
-            self.not_carried.append(f"{self.cut_seqs} MIDI sequence(s) hold an event this reader cannot step over (a "
-                                    f"controller, pitch bend or another kind): ONLY THE NOTES BEFORE IT were read, so "
-                                    f"those regions are missing notes -- check them against the original")
+            self.not_carried.append(f"{self.cut_seqs} MIDI sequence(s) hold a note line without the length line "
+                                    f"that always follows one: those notes were NOT read, so those regions are "
+                                    f"missing notes -- check them against the original")
         if empty_midi:
             self.not_carried.append(f"{empty_midi} folder or MIDI region placement(s) with no notes this reader can "
                                     f"read: not carried")
@@ -640,25 +643,29 @@ class Reader:
                     not_carried=self.not_carried, warnings=self.warn, key=mname)
 
     def notes(self, ev):
-        out = []
-        found, stopped = walk(ev.data, _evsize)
-        if stopped is not None:
-            # A note is not the only thing a sequence holds, and the sizes of the other kinds are not all known: the
-            # walk cannot step over one it does not know, so the notes after it are unread. Counted, and said in the
-            # report, rather than passed off as the whole region. Real projects differ here: in some every note event
-            # is 32 bytes and the walk runs to the end; in others the first note is followed by something else and
-            # only that note is read.
-            self.cut_seqs += 1
-        for o, t in found:
-            if t != 0x90:
+        """(beat, length in beats, key, velocity) for every note in an EvSq payload, on every MIDI channel (the
+        channel is not carried: the notes of all channels land on the one track). Controllers, pitch bend,
+        pressure and every other kind are passed over line by line (see the module docstring)."""
+        out, d, short = [], ev.data, False
+        for o in range(0, len(d) - 15, 16):
+            t = d[o]
+            if d[o + 7] & 0x80:                                  # a line of the event before it
                 continue
-            d = ev.data
+            if t == 0xF1:
+                break
+            if t & 0xF0 != 0x90:
+                continue
+            if o + 32 > len(d) or d[o + 0x17] != 0x89:          # no length line: the note cannot be read whole
+                short = True
+                continue
             pos = (_u32(d, o + 4) - TEMPO_ORIGIN) / PPQ
             length = _u32(d, o + 0x1c) / PPQ
             vel, key = d[o + 0x0b], d[o + 0x0c]
             if pos < 0 or not 0 < vel < 128 or key > 127 or length <= 0:
                 continue
             out.append((pos, length, key, vel))
+        if short:
+            self.cut_seqs += 1
         return out
 
     def file_rate(self, p):

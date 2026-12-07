@@ -120,9 +120,10 @@ class SoloTest(unittest.TestCase):
 
 
 class CutNotesTest(unittest.TestCase):
-    """A MIDI sequence holds kinds other than notes, and not every kind's size is known. The walk stops at the first
-    one it cannot step over, so the notes after it are unread -- the report has to say so rather than pass the region
-    off as whole. Measured on a real 2021 project: every one of its 11 MIDI regions came in holding ONE note."""
+    """A MIDI sequence is a run of 16-byte lines: notes (0x9n, each with an 0x89 length line after it), controllers,
+    pitch bend and other kinds, some with lines of their own (byte 7's top bit set). The reader steps line by line,
+    so a kind it does not know no longer cuts the region short. Measured on a real 2021 project (Thunder): every one
+    of its 11 MIDI regions used to come in holding ONE note, because the old walk stopped at the first controller."""
 
     def setUp(self):
         self.td = tempfile.TemporaryDirectory()
@@ -137,19 +138,36 @@ class CutNotesTest(unittest.TestCase):
         f, rep, _ = import_project.convert(b, self.tmp / "out", log=lambda *a: None)
         return ardour.read(f), rep.read_text(encoding="utf-8")
 
-    def test_the_notes_after_an_event_the_walk_cannot_step_over_are_said_to_be_missing(self):
-        from tests.test_import_project import note_ev, END
-        odd = bytes([0x7b]) + bytes(31)                        # a kind with no known size, between the two notes
-        _, report = self.session(note_ev(0, 60, 100, 480) + odd + note_ev(960, 62, 100, 480) + END)
-        self.assertIn("ONLY THE NOTES BEFORE IT", report)
-        self.assertIn("missing notes", report)
-        self.assertIn("1 MIDI sequence(s)", report)       # the one sequence, counted, not a vague note
+    @staticmethod
+    def line(kind, b7=0):
+        e = bytearray(16)
+        e[0], e[7] = kind, b7
+        return bytes(e)
 
-    def test_a_sequence_the_walk_reads_to_its_end_is_not_called_short(self):
+    def test_notes_after_controllers_pitch_bend_and_their_lines_are_all_read(self):
         from tests.test_import_project import note_ev, END
-        _, report = self.session(note_ev(0, 60, 100, 480) + note_ev(960, 62, 100, 480) + END)
-        self.assertNotIn("ONLY THE NOTES BEFORE IT", report)
+        between = (self.line(0xB0) + self.line(0x01, 0xA4) + self.line(0xE0) + self.line(0x00, 0xA3)
+                   + self.line(0xA0) + self.line(0x50) + self.line(0x7B))
+        seq = note_ev(0, 60, 100, 480) + between + note_ev(960, 62, 100, 480) + between + note_ev(1920, 64, 90, 480)
+        p, report = self.session(seq + END)
         self.assertNotIn("missing notes", report)
+        self.assertIn("(3 notes)", report)
+
+    def test_a_note_on_another_channel_is_read(self):
+        from tests.test_import_project import note_ev, END
+        other = bytearray(note_ev(960, 62, 100, 480))
+        other[0] = 0x99
+        _, report = self.session(note_ev(0, 60, 100, 480) + bytes(other) + END)
+        self.assertIn("(2 notes)", report)
+
+    def test_a_note_line_with_no_length_line_is_not_read_and_is_said_to_be_missing(self):
+        from tests.test_import_project import note_ev, END
+        bad = bytearray(note_ev(960, 62, 100, 480))
+        bad[0x17] = 0
+        _, report = self.session(note_ev(0, 60, 100, 480) + bytes(bad) + END)
+        self.assertIn("(1 notes)", report)
+        self.assertIn("1 MIDI sequence(s) hold a note line without the length line", report)
+        self.assertIn("missing notes", report)
 
 
 # The A/B fixture projects are real packages, built one change at a time, far too big for the repository (they hold
