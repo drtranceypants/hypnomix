@@ -1200,6 +1200,7 @@ class Archive(Base):
 
     def test_the_builders_own_home_path_or_login_name_is_refused(self):
         import getpass
+        from pathlib import PureWindowsPath
         fake_home = Path("/opt/builder-home")
         with tempfile.TemporaryDirectory() as td, mock.patch.object(Path, "home", return_value=fake_home):
             kit = make_kit(td, extra={"share/conf.txt": (f"path={fake_home}/x\n").encode()})
@@ -1207,12 +1208,23 @@ class Archive(Base):
                 EA.pack(kit, Path(td) / "o.tar.gz")
             self.assertIn("home path", str(cm.exception))
             self.assertEqual(EA.kit_problems(kit, builder=False), [])                   # on the computer that adds it, only the general check
-        user = getpass.getuser()
-        if len(user) >= 5:
-            with tempfile.TemporaryDirectory() as td:
-                kit = make_kit(td, extra={"share/about.txt": f"built by {user} on a laptop\n".encode()})
+        # Windows-style home path is refused in backslash, forward-slash, and escaped-backslash forms (case-insensitively)
+        win_home = PureWindowsPath(r"D:\opt\builder-home")
+        for sample in (b"path=D:\\opt\\builder-home\\x\n", b"path=d:/opt/builder-home/x\n", b"path=D:\\\\opt\\\\builder-home\\\\x\n"):
+            with tempfile.TemporaryDirectory() as td, mock.patch.object(Path, "home", return_value=win_home):
+                kit = make_kit(td, extra={"share/conf.txt": sample})
                 with self.assertRaises(EA.AddonError):
                     EA.pack(kit, Path(td) / "o.tar.gz")
+        # Personal login names are refused (mocked so CI build accounts like runner/runneradmin still test the rule)
+        with tempfile.TemporaryDirectory() as td, mock.patch.object(getpass, "getuser", return_value="alicebuilder"):
+            kit = make_kit(td, extra={"share/about.txt": b"built by alicebuilder on a laptop\n"})
+            with self.assertRaises(EA.AddonError):
+                EA.pack(kit, Path(td) / "o.tar.gz")
+        # GitHub's public build accounts (runner, runneradmin) are not treated as personal login names
+        with tempfile.TemporaryDirectory() as td, mock.patch.object(Path, "home", return_value=fake_home), \
+                mock.patch.object(getpass, "getuser", return_value="runneradmin"):
+            kit = make_kit(td, extra={"share/about.txt": b"built by runneradmin on CI\n"})
+            self.assertEqual(EA.kit_problems(kit, builder=True), [])
 
     def test_an_existing_archive_is_never_overwritten(self):
         out = Path(self.td.name) / "o.tar.gz"

@@ -49,7 +49,7 @@ class TurnaroundTimeline(unittest.TestCase):
         src = ("global.window = {}; global.document = {}; global.HX = window.HX = {}; HX.turnaround = {};"
                + presets.replace("TA.PRESET_SETTINGS", "HX.turnaround.PRESET_SETTINGS") + sv
                + "\nconsole.log(JSON.stringify(HX.stockVis.turnaroundWindows({params: %s}, 0, 16)));" % json.dumps(params))
-        out = subprocess.run(["node", "-e", src], capture_output=True, text=True, encoding="utf-8", timeout=30, check=True).stdout
+        out = subprocess.run(["node"], input=src, capture_output=True, text=True, encoding="utf-8", timeout=30, check=True).stdout
         return json.loads(out)
 
     def test_custom_settings_place_the_fills_and_grow_them(self):

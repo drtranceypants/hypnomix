@@ -13,6 +13,8 @@ Covers:
 Live engine tests opt in via `HYPNOMIX_TEST_ENGINE` or `HYPNOMIX_ENGINE` and skip
 cleanly when neither points to an executable `hypnomix-engine` binary.
 """
+from __future__ import annotations
+
 import gzip
 import hashlib
 import json

@@ -4,6 +4,8 @@ and Studio project template assets.
 To run the opt-in headless export test, set
 `HYPNOMIX_EXPORT_RUN=~/hypnomix-daw/hypnomix-daw/session_utils/run`.
 """
+from __future__ import annotations
+
 import os
 import shutil
 import subprocess
@@ -247,7 +249,10 @@ class CollectAllTests(unittest.TestCase):
             existing = sess / "externals" / "kit.sf2"
             existing.write_bytes(b"RIFF-kit-v1")
             sym = sess / "externals" / "linked kit.sf2"
-            sym.symlink_to(ext_linked)
+            try:
+                sym.symlink_to(ext_linked)
+            except (OSError, NotImplementedError):
+                self.skipTest("symlinks are not permitted in this environment")
 
             (sess / "CollisionSong.ardour").write_text(
                 '<?xml version="1.0" encoding="UTF-8"?>\n'
@@ -286,6 +291,27 @@ class CollectAllTests(unittest.TestCase):
             ext_linked.unlink()
             self.assertEqual(sym.read_bytes(), b"RIFF-linked-kit")
             self.assertIn("<../../../externals/linked%20kit.sf2>", (sdir21 / "state.ttl").read_text(encoding="utf-8"))
+
+    def test_ttl_uri_to_path_decodes_windows_file_uris_and_drive_paths(self):
+        from hypnomix.project.collect_all import _ttl_uri_to_path
+
+        state_dir = Path("/session/plugins/11/state1")
+        for uri, expected in (
+            ("file:///C:/Users/alice/My%20Kits/Big%20Kit.sf2", "C:/Users/alice/My Kits/Big Kit.sf2"),
+            ("file:///C%3A/Users/alice/kit.sf2", "C:/Users/alice/kit.sf2"),
+            ("file://localhost/D:/Audio/kit.sf2", "D:/Audio/kit.sf2"),
+            ("file://C:/Users/alice/kit.sf2", "C:/Users/alice/kit.sf2"),
+            (r"file://C:\Users\alice\kit.sf2", r"C:\Users\alice\kit.sf2"),
+            (r"C:\Users\alice\kit.sf2", r"C:\Users\alice\kit.sf2"),
+            ("C:/Users/alice/kit.sf2", "C:/Users/alice/kit.sf2"),
+        ):
+            got = _ttl_uri_to_path(uri, state_dir)
+            self.assertIsNotNone(got, uri)
+            p, is_abs = got
+            self.assertTrue(is_abs, uri)
+            self.assertEqual(str(p), str(Path(expected)), uri)
+        self.assertIsNone(_ttl_uri_to_path("file://remote-host/share/kit.sf2", state_dir))
+        self.assertIsNone(_ttl_uri_to_path("http://example.org/kit.sf2", state_dir))
 
 
 @unittest.skipUnless(EXPORT_RUN and os.access(EXPORT_RUN, os.X_OK),
