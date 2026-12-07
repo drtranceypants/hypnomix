@@ -142,13 +142,21 @@ def _unused_map(command, unused):
 class _CreateParser(argparse.ArgumentParser):
     """The parser of a Workshop command: after parsing, an option the command cannot use ends it with one plain sentence."""
 
-    def parse_known_args(self, args=None, namespace=None):          # parse_args and parse_intermixed_args both come through here
-        ns, extra = super().parse_known_args(args, namespace)
+    def _check_unused(self, ns):
         for opt, why in getattr(self, "_unused", {}).items():
             default = self._unused_defaults.get(opt)
             if hasattr(ns, opt) and getattr(ns, opt) != default:
                 raise CreateError(f"{self.prog} takes no --{opt}: {why}")
-        return ns, extra
+        return ns
+
+    def parse_known_args(self, args=None, namespace=None):
+        ns, extra = super().parse_known_args(args, namespace)
+        return self._check_unused(ns), extra
+
+    def parse_known_intermixed_args(self, args=None, namespace=None):
+        # Python 3.12.7+ calls _parse_known_args2 internally instead of parse_known_args.
+        ns, extra = super().parse_known_intermixed_args(args, namespace)
+        return self._check_unused(ns), extra
 
 
 def common_args(parser, takes=4, unused=None):

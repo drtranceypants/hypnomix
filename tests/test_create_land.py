@@ -422,7 +422,7 @@ class ReaperTest(Base):
         self.assertNotIn("tempo envelope is switched off", text)
         self.assertIn("straight-line", text)                                              # the ramp is used, as REAPER uses it
         new = next(d.glob("*hypnomix land*.rpp"))
-        self.assertEqual(rpp.dumps(rpp.load(new)), new.read_text(encoding="utf-8"))
+        self.assertEqual(rpp.dumps(rpp.load(new)).encode(), new.read_bytes())
         c = project.load(new).tracks[-1].clips[0]
         got, _e, _p = M.read_midi_source(c.native.chunk("SOURCE"))
         t = M.Tempo.from_root(rpp.load(new))
