@@ -86,9 +86,13 @@ def drums(rng):
         for b, kind in ((0, "k"), (1, "s"), (2, "k"), (2.5, "k"), (3, "s")):
             if kind == "k" and b == 2.5 and bar % 2 == 0:
                 continue
-            put(x, t0 + b * BEAT + late + rng.normal(0, 0.003), kick if kind == "k" else snare)
+            pos = t0 + b * BEAT + late + rng.normal(0, 0.003)
+            put(x, max(0.0, pos) if bar == 0 and b == 0 else pos, kick if kind == "k" else snare)
         for h in range(8):
-            put(x, t0 + h * BEAT / 2 + late + rng.normal(0, 0.002), hat * (1.0 if h % 2 == 0 else 0.6))
+            hpos = t0 + h * BEAT / 2 + late + rng.normal(0, 0.002)
+            put(x, max(0.0, hpos) if bar == 0 and h == 0 else hpos, hat * (1.0 if h % 2 == 0 else 0.6))
+    att = min(len(x) // 4, max(2, int(0.001 * SR)))
+    x[:att] *= np.linspace(0.0, 1.0, att)
     return x
 
 
@@ -292,6 +296,9 @@ def write_demo(out, kind="folder", seed=7):
     if kind == "reaper":      # the song without the vocals: tuning reads the chords under every note from it
         mix = parts["Drums"] + parts["Bass"] + parts["Keys"]
         mix = mix * (0.9 / (np.abs(mix).max() + 1e-9))
+        tp = dsp.true_peak(mix.reshape(-1, 1), SR)
+        if tp > -1.02:
+            mix = mix * float(dsp.undb(-1.02 - tp))
         backing = (folder / "Instrumental.wav").resolve()
         dsp.save(backing, mix.reshape(-1, 1), SR, 24)
     prob = problems()

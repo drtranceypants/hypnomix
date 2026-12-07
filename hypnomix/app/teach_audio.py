@@ -34,7 +34,7 @@ dsp = _Lazy("hypnomix.core.dsp")
 SR = 44100
 SECONDS = 8.0
 BPM = 128                          # 4 bars of 4 beats = 7.5 s
-VERSION = 4                        # bump when a demo changes: the cache file names carry it
+VERSION = 5                        # bump when a demo changes: the cache file names carry it
 TARGET_LUFS = -20.0                # where matched variants sit
 PEAK = 0.891                       # -1 dBFS: nothing leaves above this
 
@@ -593,9 +593,9 @@ DEMOS = {
 
 # ---------------------------------------------------------------- rendering
 def _match(variants, how):
-    """Level-match the variants by loudness (or leave their levels alone), then one shared safety gain keeps every peak
-    under -1 dBFS. The same gain on all of them, so a difference you hear is the demo's, not the safety's."""
-    ys = {k: _st(np.nan_to_num(v)) for k, v in variants.items()}
+    """Level-match the variants by loudness (or leave their levels alone), then one shared safety gain keeps every
+    variant at or under -1 dBTP. The same gain on all of them, so a difference you hear is the demo's, not the safety's."""
+    ys = {k: _seconds_ok(_st(np.nan_to_num(v))) for k, v in variants.items()}
     if how == "loudness":
         ys = {k: _gain_to(v, TARGET_LUFS) for k, v in ys.items()}
     peak = max(float(np.max(np.abs(v))) for v in ys.values())
@@ -608,18 +608,29 @@ def _match(variants, how):
     if ref > PEAK:
         s = PEAK / ref
         ys = {k: v * s for k, v in ys.items()}
+    tp = max(dsp.true_peak(v, SR) for v in ys.values() if v.size and np.any(v))
+    if tp > -1.02:
+        s = float(dsp.undb(-1.02 - tp))
+        ys = {k: v * s for k, v in ys.items()}
     return ys
 
 
 def _seconds_ok(y):
-    return y[: int(SECONDS * SR)]
+    out = np.array(y[: int(SECONDS * SR)], dtype=np.float64, copy=True)
+    n = len(out)
+    if n >= 2:
+        if float(np.max(np.abs(out[0]))) > 0.005:
+            fi = min(n // 8, max(2, int(0.002 * SR)))
+            out[:fi] *= np.linspace(0.0, 1.0, fi)[:, None]
+        fo = min(n // 8, max(2, int(0.008 * SR)))
+        out[n - fo:] *= np.linspace(1.0, 0.0, fo)[:, None]
+    return out
 
 
 def render_all(demo):
     """Every variant of a demo as 16-bit stereo arrays -> {variant: float array}."""
     d = DEMOS[demo]
-    ys = _match(d["build"](), d["match"])
-    return {k: _seconds_ok(v) for k, v in ys.items()}
+    return _match(d["build"](), d["match"])
 
 
 def to_wav(y):

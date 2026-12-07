@@ -314,9 +314,19 @@ def click(timemap, bars, sr=SR0, length_sec=None, level=0.35):
     last_sec = float(timemap.sec(timemap.bar_beat(b1 + 1)))
     n_out = max(1, int(round(length_sec * sr))) if length_sec is not None else int(math.ceil((last_sec + 0.1) * sr))
     out = np.zeros((n_out, 2), np.float32)
-    L = int(0.03 * sr)
+    L = max(8, int(0.03 * sr))
     t = np.arange(L) / sr
-    ticks = {f: (np.sin(2 * np.pi * f * t) * np.exp(-t * 180) * level).astype(np.float32) for f in (1760.0, 880.0)}
+    # Smooth 1.2 ms linear attack + exponential decay + 4 ms cosine tail to exact zero (no click pop or DC step)
+    att_n = min(L // 4, max(2, int(round(0.0012 * sr))))
+    rel_n = min(L // 3, max(2, int(round(0.004 * sr))))
+    env = np.exp(-t * 165.0)
+    env[:att_n] *= np.linspace(0.0, 1.0, att_n)
+    env[L - rel_n:] *= 0.5 + 0.5 * np.cos(np.linspace(0.0, math.pi, rel_n))
+    # Distinct downbeat accent (1760 Hz, 1.0x) vs inner beats (880 Hz, 0.72x ≈ -2.85 dB)
+    ticks = {
+        1760.0: (np.sin(2 * np.pi * 1760.0 * t) * env * level).astype(np.float32),
+        880.0: (np.sin(2 * np.pi * 880.0 * t) * env * (level * 0.72)).astype(np.float32),
+    }
     # a click on the bar's start and on every whole beat after it (a bar of 3.5 beats gets four clicks)
     for bar in range(b0, b1 + 1):
         s = timemap.bar_beat(bar)
