@@ -3,6 +3,52 @@
 All notable changes to HypnoMix are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the version numbers follow [Semantic Versioning](https://semver.org/).
 
+## [1.1.1] - 2026-12-07
+
+Fixes the four known issues from 1.1.0, makes clip launching feel instant, and polishes how Studio looks, feels and
+sounds. HypnoMix Studio gets engine 0.5.1. Windows and Intel Mac fixes from a platform audit, and the test runs are
+green on macOS and Windows again.
+
+### Fixed (the 1.1.0 known issues)
+
+- Recording takes as FLAC is back. Engine 0.5.1 writes a second FLAC take recorded while the first one plays, and
+  takes that peak above 0 dBFS no longer stop the write. FLAC has no 32-bit float, so a 32-bit FLAC choice records 24-bit.
+- Auto Scenes names its scenes from the song's markers (Verse, Chorus…), and falls back to numbered names.
+- After a session is opened again, the Session view's scene panel shows the scenes' saved names.
+- On the very first load, the setup wizard no longer blocks Studio. It waits as a small card at the bottom right and
+  steps aside when a Studio dialog opens.
+
+### Session view
+
+- A launched clip or scene shows as queued at once, instead of about a tenth of a second later. If the engine
+  refuses the launch, the slot goes back.
+- Stopping a clip whose launch quantise is None stops it at once, as in Live.
+- Undo and redo never wait forever: if an edit is still on its way to the engine they say so and you can try again.
+  Undo during a fader drag waits for the drag to end.
+- Copying, moving and inserting in one tab no longer says "That slot changed in another window" by mistake.
+- Clips and scenes can't be launched while an export is running.
+
+### Look, feel and sound
+
+- The "New here?" tour offer sits at the bottom right, clear of the Library, and Esc dismisses it.
+- Keyboard: fine-adjust and reset faders and pans in the Mixer, move through the launch options popover, and
+  browse the Library with the arrow keys. A missing Library folder can be found again.
+- Studio fits phone screens down to 320 px wide without sideways scrolling. Plainer error messages in export, Compose
+  and DJ dialogs.
+- The demo song no longer clips (it peaks at -1.5 dBTP). Previews, the metronome, sound demos and A/B pairs start and
+  end without clicks and stay under -1 dBTP. High-sample-rate previews are resampled cleanly. The metronome's
+  downbeat is accented.
+
+### Windows and Intel Mac
+
+- Engine signatures are checked without OpenSSL, so they verify on Windows and on stock macOS.
+- Folder and song names that Windows reserves (CON, NUL, COM1…) are made safe.
+- Installing over a running copy on Windows no longer hangs on an unsaved-session prompt during silent updates.
+- The Windows engine's helper tools find their own libraries. Swapping in a new engine retries when antivirus holds
+  the folder.
+- Rosetta is detected even when `/usr/sbin` is not on the path. Prerelease engine versions sort correctly.
+- Audio previews answer every kind of byte-range request browsers send.
+
 ## [1.1.0] - 2026-12-06
 
 HypnoMix Studio gets engine 0.5.0: new record formats, MIDI controller lanes, live warping, Simpler and Sampler, and stems as FLAC or MP3. Auto Scenes, the Workshop and a DJ tab in the Session view are new. A QA pass fixed 49 bugs.

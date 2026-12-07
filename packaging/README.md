@@ -18,7 +18,7 @@ Output lands in `packaging/dist/` (ignored by git). Both Mac architectures build
 There is **one app and one installer** for everyone (the three files above). HypnoMix Studio, HypnoMix's own DAW built on
 Ardour, a free open-source DAW, is not inside them. Its engine is published as an archive of its own for each platform
 and added from Setup (**Add HypnoMix Studio**, on a click), or with `hypnomix engine install --yes`, only when the person
-wants it: someone who keeps their own DAW never downloads it. The archives, engine **0.5.0**, are published on the
+wants it: someone who keeps their own DAW never downloads it. The archives, engine **0.5.1**, are published on the
 HypnoMix release page for **Apple-silicon Macs** (`mac-arm64`, macOS 13 or later) and as **beta** builds for **Intel Macs** (`mac-intel`, macOS 11 or later) and **Windows 10/11** (`windows-x64`), and the manifest shipped in the app,
 `hypnomix/app/engine_addon.json`, names its address, size and SHA-256. Nothing in the workflows builds or publishes the
 engine: the archive is built and uploaded by hand (below). There is no engine for Linux yet: there the manifest names no archive, the app says "HypnoMix Studio is not available for <place> yet" and

@@ -159,7 +159,7 @@ the DSP/CPU meter, the clock and the time signature are hidden, and the name blo
 
 Also supports 5 themes (Studio Dark, Deep Midnight, Cool Slate, Daylight, Warm Paper) and 6 accent color schemes (Amber, Cyan, Emerald, Violet, Rose, Cobalt) synced across the app and DAW.
 one number (short-term LUFS) at every width; momentary LUFS, true peak and correlation are in the status bar. The status
-bar names the engine **HypnoMix engine** and its version (`MCP · HypnoMix engine 0.5.0 · … tools · … kHz · meters
+bar names the engine **HypnoMix engine** and its version (`MCP · HypnoMix engine 0.5.1 · … tools · … kHz · meters
 streaming`): never the name the engine's MCP surface gives itself in its `initialize` reply, so renaming that surface
 changes nothing on the page. The Assistant's header (its tag, tabs and two buttons) clips inside the dock rather than widening the page at 700 to 1000 px. Tests: `tests/test_daw_topbar.py`, `tests/test_daw_narrow_screens.py`.
 
@@ -272,7 +272,7 @@ for each platform. The first one, engine 0.1.0, is published for `mac-arm64` (Ap
 with and, per platform, the https address and SHA-256 of the archive. For a platform with no archive the manifest carries
 no address and the state says **HypnoMix Studio is not available for** that computer **yet** (for example "HypnoMix Studio is not
 available for Windows yet"). The archive is on the HypnoMix release page, and it is installed to
-`<HypnoMix home>/engine/0.5.0/` (this app works with engine 0.5.0). Nothing is
+`<HypnoMix home>/engine/0.5.1/` (this app works with engine 0.5.1). Nothing is
 downloaded without a click, and nothing in a request names the address or a folder: the routes are
 `GET /api/setup/engine` (the state) and `POST /api/setup/engine/install` and `/remove` (the page's token, no foreign
 origin, and a body that names anything is refused with 400). An add downloads over https with a size limit (the manifest's

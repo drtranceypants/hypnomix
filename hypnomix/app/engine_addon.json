@@ -1,28 +1,28 @@
 {
   "format": 1,
   "about": "Which HypnoMix Studio engine this version of the app works with, and where each platform's archive is. A platform with no 'url' has nothing to download. 'beta': true marks a platform whose engine has not been tested on real hardware yet (the app says so); 'min_os' is the oldest system it runs on. To publish one: see packaging/README.md.",
-  "engine": "0.5.0",
+  "engine": "0.5.1",
   "public_key": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAhG+mxa+9jS/TASVtZY2zOO9S75/FuC0SMlTd7fV69Dc=\n-----END PUBLIC KEY-----\n",
   "platforms": {
     "darwin-arm64": {
-      "url": "https://github.com/drtranceypants/hypnomix/releases/download/v1.1.0/HypnoMix-engine-0.5.0-mac-arm64.tar.gz",
-      "sha256": "1f07a94da3b6469986c80f521da5d4258b4a8097085b65ab960fd8a4a9c8ac3f",
-      "size": 27115210,
+      "url": "https://github.com/drtranceypants/hypnomix/releases/download/v1.1.1/HypnoMix-engine-0.5.1-mac-arm64.tar.gz",
+      "sha256": "13e7d588216f570d5cfb73cf4ff524e1fad78fbe6bce04042b367393e52eda11",
+      "size": 27116479,
       "signature": "",
       "min_os": "macOS 13"
     },
     "darwin-x86_64": {
-      "url": "https://github.com/drtranceypants/hypnomix/releases/download/v1.1.0/HypnoMix-engine-0.5.0-mac-intel.tar.gz",
-      "sha256": "2d4b66c826d4fba35606c83203a5da8a18b78fe3d41e49f35ba6c177dc4714d3",
-      "size": 47994548,
+      "url": "https://github.com/drtranceypants/hypnomix/releases/download/v1.1.1/HypnoMix-engine-0.5.1-mac-intel.tar.gz",
+      "sha256": "c0afdc74066f7bba62a69b8f4eaa77bfaa01b3e4edec971af855e5d09bde6277",
+      "size": 47994727,
       "signature": "",
       "beta": true,
       "min_os": "macOS 11"
     },
     "windows-x64": {
-      "url": "https://github.com/drtranceypants/hypnomix/releases/download/v1.1.0/HypnoMix-engine-0.5.0-windows-x64.tar.gz",
-      "sha256": "50bbb0c6ca30a0f22e9f9a0ff1221a84f06a551d8e39c57634f6af2c563f1de0",
-      "size": 94933821,
+      "url": "https://github.com/drtranceypants/hypnomix/releases/download/v1.1.1/HypnoMix-engine-0.5.1-windows-x64.tar.gz",
+      "sha256": "1526249063a51bb1a3253a15bd3b75bdeca837da0d1ebf7c2a081b2b6b11d441",
+      "size": 94928760,
       "signature": "",
       "beta": true,
       "min_os": "Windows 10 or 11 (64-bit)"
