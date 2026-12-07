@@ -78,6 +78,40 @@ class TourOfferNoLibraryOverlapTests(unittest.TestCase):
         self.assertIn("Escape", tours_js, "tours.js must support Escape dismissal for .tour-offer")
         self.assertNotIn("bottom left of the page", tours_js, "offerSpeak must reflect the new placement")
 
+    def test_tour_offer_registers_single_body_mutation_observer(self):
+        """R12 Nit: Loading tours.js after document.body exists + firing DOMContentLoaded must register at most one body MutationObserver."""
+        tours_path = json.dumps(str(ROOT / "js" / "tours.js"))
+        out = run_node(f"""
+const fs = require('fs');
+const vm = require('vm');
+const src = fs.readFileSync({tours_path}, 'utf8');
+let observerCount = 0;
+let observeCalls = 0;
+const winListeners = {{}};
+const doc = {{
+  body: {{}},
+  addEventListener: () => {{}},
+  querySelector: () => null,
+  getElementById: () => null,
+}};
+const win = {{
+  HX: {{}},
+  innerWidth: 1280,
+  innerHeight: 800,
+  addEventListener: (ev, fn) => {{ (winListeners[ev] || (winListeners[ev] = [])).push(fn); }},
+}};
+class FakeMO {{
+  constructor(cb) {{ this.cb = cb; observerCount++; }}
+  observe(target, opts) {{ observeCalls++; }}
+}}
+const ctx = vm.createContext({{ window: win, document: doc, MutationObserver: FakeMO }});
+vm.runInContext(src, ctx);
+(winListeners.DOMContentLoaded || []).forEach((fn) => fn());
+console.log(JSON.stringify({{ observerCount, observeCalls }}));
+""")
+        self.assertEqual(out["observerCount"], 1, f"Expected strictly 1 body MutationObserver, got {out}")
+        self.assertEqual(out["observeCalls"], 1, f"Expected strictly 1 observe(document.body) call, got {out}")
+
     def test_tour_offer_never_intersects_library_in_real_browser_1280_and_390(self):
         src = json.dumps((ROOT / "index.html").resolve().as_uri())
         harness = f"""<!doctype html><meta charset="utf-8"><body style="margin:0"><script>

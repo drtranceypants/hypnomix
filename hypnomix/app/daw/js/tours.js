@@ -489,16 +489,17 @@
       }
       prevFocusBeforeOffer = null;
     }, true);
-    if (typeof MutationObserver === 'function' && document.body) {
-      const mo = new MutationObserver(() => syncOffer());
-      mo.observe(document.body, { childList: true });
-    }
+    let bodyObserver = null;
+    const ensureBodyObserver = () => {
+      if (bodyObserver || typeof MutationObserver !== 'function' || !document.body) return;
+      bodyObserver = new MutationObserver(() => syncOffer());
+      bodyObserver.observe(document.body, { childList: true });
+    };
+    ensureBodyObserver();
     if (typeof window.addEventListener === 'function') {
       window.addEventListener('resize', syncOffer);
       window.addEventListener('DOMContentLoaded', () => {
-        if (typeof MutationObserver === 'function' && document.body) {
-          new MutationObserver(() => syncOffer()).observe(document.body, { childList: true });
-        }
+        ensureBodyObserver();
         syncOffer();
       });
     }
