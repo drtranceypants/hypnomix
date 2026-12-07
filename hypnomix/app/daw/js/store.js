@@ -333,7 +333,6 @@
   HX.serial = serial;                                  // js/live.js runs a plug-in add / remove in this queue, so an undo waits for it
   HX.editBusy = () => inflight > 0;                    // an edit, undo or redo is still on its way to the engine
   const HISTORY_IDLE_TIMEOUT_MS = 12000;
-  const COMMIT_TIMEOUT_DEFAULT_MS = 10000;
   const raceWithDeadline = (promise, ms) => {
     const waitMs = Math.max(1, Number(ms) || 1);
     if (typeof setTimeout !== 'function') return promise.then(() => true, () => true);
@@ -368,8 +367,15 @@
         const done = await raceWithDeadline(HX.gridEditIdle().catch(() => {}), rem2);
         if (!done) break;
       }
-      if (forwardCommits.size === 0 && !isGridBusy()) break;
+      if (inflight > 0) {
+        const rem3 = deadline - Date.now();
+        if (rem3 <= 0) break;
+        const done = await raceWithDeadline(chain.catch(() => {}), rem3);
+        if (!done) break;
+      }
+      if (forwardCommits.size === 0 && !isGridBusy() && inflight === 0) return true;
     }
+    return forwardCommits.size === 0 && !isGridBusy() && inflight === 0;
   };
   HX.commit = function (label, ops, source) {
     ops = ops.filter((o) => o.before !== o.after);
@@ -412,77 +418,27 @@
     S.future = [];
     HX.emit('history');
     HX.emit('edit', entry);                            // one change made (the guided tours listen for it)
-    const commitTimeoutMs = (typeof HX._commitTimeoutMs === 'number' && HX._commitTimeoutMs > 0)
-      ? HX._commitTimeoutMs
-      : ((typeof HX.CUE_EDIT_TIMEOUT_MS === 'number' && HX.CUE_EDIT_TIMEOUT_MS > 0)
-          ? HX.CUE_EDIT_TIMEOUT_MS : COMMIT_TIMEOUT_DEFAULT_MS);
     const commitP = serial(async () => {
-      let timedOut = false;
-      const succeededOps = new Set();
-      let watchdogTimer = null;
-      const bodyP = (async () => {
-        if (releasePromises.length) await Promise.all(releasePromises);
-        if (timedOut) return;
-        for (const o of ops) {
-          if (timedOut) return;
-          try {
-            await awaitPendingAutoRelease(o);
-            if (timedOut) return;
-            const r = await send(o, o.after);
-            if (timedOut) {
-              if (HX.liveEngine && HX.liveEngine.afterChange) HX.liveEngine.afterChange(ops.filter((x) => !viaEngine(x)));
-              return;
-            }
-            /* the engine answered without an error but kept another value (js/live.js): not done, and said so */
-            const why = HX.liveEngine && HX.liveEngine.notTaken ? await HX.liveEngine.notTaken(o, r) : '';
-            if (timedOut) return;
-            if (why) { const e = new Error(why); e.plain = true; throw e; }
-            succeededOps.add(o);
-          } catch (e) {
-            if (timedOut) return;
-            o.failed = true;
-            HX.setLocal(o, o.before);
-            HX.toast(e.plain ? e.message : 'Engine refused: ' + e.message, e.plain ? 4200 : 3200);
-          }
+      if (releasePromises.length) await Promise.all(releasePromises);
+      for (const o of ops) {
+        try {
+          await awaitPendingAutoRelease(o);
+          const r = await send(o, o.after);
+          /* the engine answered without an error but kept another value (js/live.js): not done, and said so */
+          const why = HX.liveEngine && HX.liveEngine.notTaken ? await HX.liveEngine.notTaken(o, r) : '';
+          if (why) { const e = new Error(why); e.plain = true; throw e; }
+        } catch (e) {
+          o.failed = true;
+          HX.setLocal(o, o.before);
+          HX.toast(e.plain ? e.message : 'Engine refused: ' + e.message, e.plain ? 4200 : 3200);
         }
-        if (timedOut) return;
-        if (ops.some((o) => o.failed)) {            // what the engine refused is not in its history: not in ours either
-          entry.ops = ops.filter((o) => !o.failed);
-          if (!entry.ops.length) { const i = S.history.indexOf(entry); if (i >= 0) S.history.splice(i, 1); HX.emit('history'); }
-        }
-        if (HX.liveEngine) HX.liveEngine.afterChange(ops.filter((o) => !viaEngine(o))); // read the engine's mixer state back (refused ops too: it puts the real value back)
-        if (HX.afterEngineOps && HX.mcp.connected) { try { await HX.afterEngineOps(entry.ops); } catch (e) { if (!timedOut) HX.log('err', 'refresh · ' + e.message); } }
-      })();
-      bodyP.catch(() => {});
-      const timeoutP = typeof setTimeout === 'function' ? new Promise((resolve) => {
-        watchdogTimer = setTimeout(() => {
-          watchdogTimer = null;
-          timedOut = true;
-          for (const o of ops) {
-            if (!succeededOps.has(o)) {
-              o.failed = true;
-              HX.setLocal(o, o.before);
-            }
-          }
-          if (ops.some((o) => o.failed)) {
-            entry.ops = ops.filter((o) => !o.failed);
-            if (!entry.ops.length) {
-              const i = S.history.indexOf(entry);
-              if (i >= 0) S.history.splice(i, 1);
-            }
-            HX.emit('history');
-          }
-          HX.toast("Couldn't finish that edit — the engine didn't answer", 4000);
-          if (HX.liveEngine && HX.liveEngine.afterChange) HX.liveEngine.afterChange(ops.filter((o) => !viaEngine(o)));
-          resolve();
-        }, commitTimeoutMs);
-        if (watchdogTimer && typeof watchdogTimer.unref === 'function') watchdogTimer.unref();
-      }) : bodyP;
-      try {
-        await Promise.race([bodyP, timeoutP]);
-      } finally {
-        if (watchdogTimer) { clearTimeout(watchdogTimer); watchdogTimer = null; }
       }
+      if (ops.some((o) => o.failed)) {            // what the engine refused is not in its history: not in ours either
+        entry.ops = ops.filter((o) => !o.failed);
+        if (!entry.ops.length) { const i = S.history.indexOf(entry); if (i >= 0) S.history.splice(i, 1); HX.emit('history'); }
+      }
+      if (HX.liveEngine) HX.liveEngine.afterChange(ops.filter((o) => !viaEngine(o))); // read the engine's mixer state back (refused ops too: it puts the real value back)
+      if (HX.afterEngineOps && HX.mcp.connected) { try { await HX.afterEngineOps(ops); } catch (e) { HX.log('err', 'refresh · ' + e.message); } }
     });
     forwardCommits.add(commitP);
     commitP.finally(() => { forwardCommits.delete(commitP); });
@@ -574,8 +530,12 @@
     const isUndo = dir === 'undo';
     for (let attempt = 0; attempt < 16; attempt++) {
       if (HX.editBlocked()) return HX.toast(HX.editBlocked(), 3600);
-      await HX.historyIdle();
+      const idle = await HX.historyIdle();
       if (HX.editBlocked()) return HX.toast(HX.editBlocked(), 3600);
+      if (!idle || forwardCommits.size > 0 || isGridBusy() || inflight > 0) {
+        HX.toast('Still waiting for an edit to finish — try again in a moment', 3600);
+        return false;
+      }
       const gridGenBefore = typeof HX.getGridEditGen === 'function' ? HX.getGridEditGen() : 0;
       let retry = false;
       const res = await serial(async () => {
