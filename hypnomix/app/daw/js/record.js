@@ -71,10 +71,13 @@
       return 'Takes are recorded in the session\u2019s own file format (32-bit float WAV in a new session) with short edge fades. ' +
         'File Type, Bit Depth and Create Fades in Settings need HypnoMix Studio engine 0.5.0.';
     }
-    const ft = ['wav', 'aiff'].includes(get('file_type')) ? get('file_type') : 'wav';   // no FLAC takes in 1.1.0 (a saved FLAC reads as WAV)
-    const bd = [16, 24, 32].includes(Number(get('bit_depth'))) ? Number(get('bit_depth')) : 24;
+    const ft = ['wav', 'aiff', 'flac'].includes(get('file_type')) ? get('file_type') : 'wav';
+    let bd = [16, 24, 32].includes(Number(get('bit_depth'))) ? Number(get('bit_depth')) : 24;
+    const flacFloat = ft === 'flac' && bd === 32;
+    if (flacFloat) bd = 24;
     const fades = get('create_fades') !== false;
     return 'Takes are recorded as ' + (bd === 32 ? '32-bit float' : bd + '-bit') + ' ' + ft.toUpperCase() +
+      (flacFloat ? ' (FLAC has no 32-bit float)' : '') +
       (fades ? ', with short fades at the clip edges' : ', with no fades at the clip edges') +
       '. Change it in Settings \u2192 Record.';
   };

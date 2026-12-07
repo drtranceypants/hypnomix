@@ -870,10 +870,10 @@ class Shipped(unittest.TestCase):
     def test_f8_docs_setup_js_and_install_wiki_agree_with_110(self):
         root = Path(__file__).resolve().parent.parent
         app_md = (root / "docs" / "APP.md").read_text(encoding="utf-8")
-        self.assertNotIn("24-bit FLAC", app_md)
+        self.assertIn("24-bit FLAC", app_md)
         self.assertNotIn("session_get_record_format", app_md)
-        self.assertIn("24-bit WAV", app_md)
-        self.assertIn("FLAC is not offered for takes in 1.1.0", app_md)
+        self.assertIn("WAV, AIFF, FLAC", app_md)
+        self.assertNotIn("FLAC is not offered for takes in 1.1.0", app_md)
 
         install_html = (root / "hypnomix" / "app" / "wiki" / "articles" / "20-install.html").read_text(encoding="utf-8")
         low = install_html.lower()

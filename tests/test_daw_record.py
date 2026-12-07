@@ -255,13 +255,66 @@ class TestRecordMode(unittest.TestCase):
             });
             console.log(JSON.stringify(texts));
         """)
-        # FLAC takes are not offered in 1.1.0 (engine 0.5.0 fails a second FLAC take): a saved FLAC records WAV
-        self.assertIn("24-bit WAV", out[0])
+        self.assertIn("24-bit FLAC", out[0])
         self.assertIn("with short fades", out[0])
-        self.assertIn("32-bit float WAV", out[1])
-        self.assertNotIn("FLAC", " ".join(out))
+        self.assertIn("24-bit FLAC (FLAC has no 32-bit float)", out[1])
+        self.assertIn("with short fades", out[1])
         self.assertIn("16-bit AIFF, with no fades", out[2])
         self.assertIn("32-bit float WAV", out[3])
+
+    def test_settings_record_tab_offers_wav_aiff_flac_and_notes_32bit_flac(self):
+        from tests.test_daw_settings import _HARNESS, JS_DIR, _run_node
+        res = _run_node(
+            _HARNESS.replace("__JS_DIR__", json.dumps(str(JS_DIR)))
+            + r"""
+            (async () => {
+              HX.mcp.connected = true;
+              HX.mcp.tools = ['session_set_record_format'];
+              const origPost = HX.api.post;
+              const posted = [];
+              const curRwl = { file_type: 'wav', bit_depth: 24, create_fades: true };
+              HX.api.post = async (url, body) => {
+                if (url === '/api/daw/audio') {
+                  posted.push(body);
+                  Object.assign(curRwl, body.record_warp_launch || {});
+                  const rf = curRwl.file_type === 'flac' && Number(curRwl.bit_depth) === 32
+                    ? { fileType: 'flac', bitDepth: 24, createFades: true, note: 'FLAC has no 32-bit float; recording 24-bit FLAC' }
+                    : { fileType: curRwl.file_type, bitDepth: Number(curRwl.bit_depth), createFades: true };
+                  return { ok: true, settings: { record_warp_launch: Object.assign({}, curRwl) }, record_format: rf };
+                }
+                return origPost(url, body);
+              };
+              const seenToasts = [];
+              HX.toast = (msg) => seenToasts.push(String(msg));
+              HX.settings.open();
+              await new Promise((r) => setTimeout(r, 10));
+              HX.settings.setTab('record');
+              await new Promise((r) => setTimeout(r, 5));
+              const seg = HX.$('#settingsOverlay').querySelector('[aria-label="Recording File Type"]');
+              const buttons = seg ? seg.querySelectorAll('button') : [];
+              const labels = buttons.map((b) => b.textContent);
+              const flacBtn = buttons.find((b) => b.textContent === 'FLAC');
+              if (flacBtn) flacBtn.click();
+              await new Promise((r) => setTimeout(r, 10));
+              const bdSeg = HX.$('#settingsOverlay').querySelector('[aria-label="Bit Depth"]');
+              const bd32 = bdSeg ? bdSeg.querySelectorAll('button').find((b) => b.textContent === '32-bit float') : null;
+              if (bd32) bd32.click();
+              await new Promise((r) => setTimeout(r, 10));
+              const bodyText = HX.$('#settingsOverlay').querySelector('.st-body').textContent;
+              const srch = HX.$('#stSearch');
+              srch.value = 'flac'; srch.dispatch('input');
+              const flacSearchText = HX.$('#settingsOverlay').querySelector('.st-body').textContent;
+              HX.settings.close();
+              console.log(JSON.stringify({ labels, posted, bodyText, flacSearchText, seenToasts }));
+            })();
+            """
+        )
+        self.assertEqual(res["labels"], ["WAV", "AIFF", "FLAC"])
+        self.assertTrue(any((p.get("record_warp_launch") or {}).get("file_type") == "flac" for p in res["posted"]))
+        self.assertIn("FLAC has no 32-bit float", res["bodyText"])
+        self.assertIn("24-bit FLAC", res["bodyText"])
+        self.assertIn("File Type", res["flacSearchText"])
+        self.assertTrue(any("24-bit FLAC" in t for t in res["seenToasts"]))
 
     def test_virtual_soundcheck_saves_and_restores_modes(self):
         out = run_node_record(r"""

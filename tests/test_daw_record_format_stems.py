@@ -53,21 +53,49 @@ class RecordFormatTests(_Isolated):
         eng = DW.Engine.__new__(DW.Engine)
         args = eng.record_format_args({"record_warp_launch": {"file_type": "aiff", "bit_depth": 24, "create_fades": False}})
         self.assertEqual(args, {"file_type": "aiff", "bit_depth": 24, "create_fades": False})
-        # FLAC takes are not offered in 1.1.0 (engine 0.5.0 fails a second FLAC take): a saved FLAC is sent as WAV
         flac = eng.record_format_args({"record_warp_launch": {"file_type": "flac", "bit_depth": 24, "create_fades": False}})
-        self.assertEqual(flac, {"file_type": "wav", "bit_depth": 24, "create_fades": False})
+        self.assertEqual(flac, {"file_type": "flac", "bit_depth": 24, "create_fades": False})
+        flac32 = eng.record_format_args({"record_warp_launch": {"file_type": "flac", "bit_depth": 32, "create_fades": True}})
+        self.assertEqual(flac32, {"file_type": "flac", "bit_depth": 32, "create_fades": True})
         self.assertIsNone(eng.record_format_args({"record_warp_launch": {"file_type": "ogg"}}))
 
     def test_restore_sends_the_format_only_to_an_engine_that_has_the_tool(self):
         fake = _FakeEngine(["session_set_record_format"])
         settings = {"record_warp_launch": {"file_type": "flac", "bit_depth": 24, "create_fades": True}}
         r = DW.Engine.restore_record_format(fake_self(fake), settings)
-        self.assertEqual(r["fileType"], "wav")
+        self.assertEqual(r["fileType"], "flac")
         self.assertEqual(fake.calls[0][1]["name"], "session_set_record_format")
-        self.assertEqual(fake.calls[0][1]["arguments"], {"file_type": "wav", "bit_depth": 24, "create_fades": True})
+        self.assertEqual(fake.calls[0][1]["arguments"], {"file_type": "flac", "bit_depth": 24, "create_fades": True})
         old = _FakeEngine(["session_save"])
         self.assertIsNone(DW.Engine.restore_record_format(fake_self(old), settings))
         self.assertEqual(old.calls, [])
+
+    def test_changing_record_format_to_flac_applies_and_handles_engine_rejection(self):
+        seen = []
+        note = "FLAC has no 32-bit float; recording 24-bit FLAC"
+        with mock.patch.object(DW, "ENGINE") as E:
+            E.state = "running"
+            E.restore_record_format.side_effect = (
+                lambda s=None: seen.append(s) or {"fileType": "flac", "bitDepth": 24, "createFades": True, "note": note}
+            )
+            with mock.patch.object(daw_audio, "get_audio_state", return_value={}):
+                code, res = DW.handle_post("/api/daw/audio", {"record_warp_launch": {"file_type": "flac", "bit_depth": 32}})
+        self.assertEqual(code, 200)
+        self.assertEqual(res.get("record_format"), {"fileType": "flac", "bitDepth": 24, "createFades": True, "note": note})
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(seen[0]["record_warp_launch"]["file_type"], "flac")
+        self.assertEqual(seen[0]["record_warp_launch"]["bit_depth"], 32)
+        self.assertEqual(daw_audio.load_studio_settings()["record_warp_launch"]["file_type"], "flac")
+
+        # If an engine rejects session_set_record_format with isError, restore_record_format returns None cleanly
+        rejecting = _FakeEngine(["session_set_record_format"])
+        rejecting.call = lambda m, p=None, timeout=None: {"isError": True, "content": [{"type": "text", "text": "unsupported format"}]}
+        self.assertIsNone(
+            DW.Engine.restore_record_format(
+                fake_self(rejecting),
+                {"record_warp_launch": {"file_type": "flac", "bit_depth": 24, "create_fades": True}},
+            )
+        )
 
     def test_changing_the_record_settings_applies_them_at_once(self):
         fake = _FakeEngine(["session_set_record_format"])

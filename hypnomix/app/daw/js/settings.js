@@ -625,7 +625,7 @@
   }
 
   /* Settings -> Record's File Type, Bit Depth and Create Fades reach the engine (session_set_record_format, engine 0.5.0):
-     the app sends them when they change and on every load; the engine's answer can adjust them. FLAC is not offered for takes in 1.1.0 (engine 0.5.0 fails a second FLAC take) */
+     the app sends them when they change and on every load; the engine's answer can adjust them (FLAC has no 32-bit float) */
   function recFormatApplied() {
     return !!(HX.mcp && HX.mcp.connected && Array.isArray(HX.mcp.tools) && HX.mcp.tools.includes('session_set_record_format'));
   }
@@ -2054,12 +2054,12 @@
           tabLabel: 'Record & Launch', sectionTitle: 'Record',
           title: 'File Type',
           desc: recFormatApplied()
-            ? 'The file new takes are recorded in. Export can still write FLAC'
+            ? 'The file new takes are recorded in. FLAC has no 32-bit float: FLAC takes at 32-bit are 24-bit'
             : 'Saved only: this engine does not apply it (HypnoMix Studio engine 0.5.0 does). Takes use the session\u2019s own format (32-bit float WAV in a new session)',
-          keywords: 'record file type wav aiff',
+          keywords: 'record file type wav aiff flac',
           control: makeSeg(
-            [{ value: 'wav', label: 'WAV' }, { value: 'aiff', label: 'AIFF' }],
-            r.file_type === 'aiff' ? 'aiff' : 'wav',
+            [{ value: 'wav', label: 'WAV' }, { value: 'aiff', label: 'AIFF' }, { value: 'flac', label: 'FLAC' }],
+            r.file_type,
             (v) => { recordFormatPatch('file_type', v); renderBody(); },
             'Recording File Type'
           ),
@@ -2068,7 +2068,9 @@
           tabLabel: 'Record & Launch', sectionTitle: 'Record',
           title: 'Bit Depth',
           desc: recFormatApplied()
-            ? 'The bit depth new takes are recorded at (32-bit float keeps the most headroom)'
+            ? (r.file_type === 'flac' && Number(r.bit_depth) === 32
+                ? 'FLAC has no 32-bit float: new takes are recorded as 24-bit FLAC while File Type is FLAC'
+                : 'The bit depth new takes are recorded at (32-bit float keeps the most headroom)')
             : 'Saved only: this engine does not apply it (HypnoMix Studio engine 0.5.0 does), so takes are 32-bit float in a new session',
           keywords: 'bit depth 16 24 32 float',
           control: makeSeg(
@@ -2128,7 +2130,7 @@
           }),
         }),
       ],
-      'record wav aiff bit depth count in exclusive arm solo start playback'
+      'record wav aiff flac bit depth count in exclusive arm solo start playback'
     );
 
     const warpCard = makeCard(

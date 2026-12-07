@@ -3089,8 +3089,6 @@ class Engine:
         args = {}
         if rec.get("file_type") in daw_audio.SUPPORTED_FILE_TYPES:
             args["file_type"] = rec["file_type"]
-        elif rec.get("file_type") == "flac":            # not offered for recording in 1.1.0 (daw_audio.SUPPORTED_FILE_TYPES)
-            args["file_type"] = "wav"
         if rec.get("bit_depth") in (16, 24, 32):
             args["bit_depth"] = int(rec["bit_depth"])
         if isinstance(rec.get("create_fades"), bool):
