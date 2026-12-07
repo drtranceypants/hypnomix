@@ -29,9 +29,7 @@ DUMMY_BACKEND = "None (Dummy)"
 SUPPORTED_SAMPLE_RATES = (44100, 48000, 88200, 96000, 176400, 192000)
 SUPPORTED_BUFFER_SIZES = (32, 64, 128, 256, 512, 1024, 2048)
 SUPPORTED_BIT_DEPTHS = (16, 24, 32)
-# FLAC is not offered for recording in 1.1.0: with engine 0.5.0 a second FLAC take recorded while the first one
-# plays cannot be written to disk (the transport stops and the take is damaged). A saved "flac" reads as WAV.
-SUPPORTED_FILE_TYPES = ("wav", "aiff")
+SUPPORTED_FILE_TYPES = ("wav", "aiff", "flac")
 SUPPORTED_SOLO_MODES = ("sip", "cue")
 SUPPORTED_METRONOME_OUTPUTS = ("master", "cue", "both")
 SUPPORTED_TAKEOVER_MODES = ("none", "pickup", "scale")
