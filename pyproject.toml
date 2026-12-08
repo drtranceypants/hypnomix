@@ -63,6 +63,7 @@ packages = ["hypnomix"]
 "docs/MASTERING.md" = "hypnomix/app/wiki/docs/MASTERING.md"
 "docs/PLUGINS.md" = "hypnomix/app/wiki/docs/PLUGINS.md"
 "docs/REAPER.md" = "hypnomix/app/wiki/docs/REAPER.md"
+"docs/LOGIC.md" = "hypnomix/app/wiki/docs/LOGIC.md"
 "docs/ROADMAP.md" = "hypnomix/app/wiki/docs/ROADMAP.md"
 "docs/TEMPO.md" = "hypnomix/app/wiki/docs/TEMPO.md"
 "docs/WORKFLOW.md" = "hypnomix/app/wiki/docs/WORKFLOW.md"

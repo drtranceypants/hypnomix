@@ -385,11 +385,25 @@ decisions, the same "new files only". What HypnoMix cannot change in a DAW becom
   for a re-scan, and "save session as" before any write. Read-only by default; every write approved. It does not
   appear to control plug-ins or write automation *(to verify)*, so tone and dynamics moves stay as rendered audio or
   to-dos. The SDK's interface file has its own licence: the person downloads it rather than HypnoMix shipping it.
-- **A DAW with an undocumented binary project bundle** (a commercial one for Mac). The project is a closed bundle. Reading track names, plug-in lists and tempo is
-  possible but fragile: read-only, fail-soft, and it needs upkeep with each release of that DAW. Writing it is not safe and
-  not planned. It has no scripting API for the mixer; the reliable route for live moves is to act as a control
-  surface (faders, pans, mutes over a virtual MIDI port), with interface scripting only for bounce and export. Where
-  its built-in assistants help, the review says "run this, bounce, and I'll measure the result".
+- **A DAW with an undocumented binary project bundle** (a commercial one for Mac). The project is a closed bundle.
+  Read: built (`import` decodes tracks, faders, pans, mutes, insert names, regions and tempo from the saved package;
+  read-only, fail-soft, and it needs upkeep with each release of that DAW). Writing the file is not safe and not
+  planned. **Live control and readback: in progress (beta, `hypnomix logic`, see `docs/LOGIC.md`).** It is built on
+  the logic-pro-mcp server (MIT, by its own authors, built separately; it works the open app through the macOS
+  accessibility interface and reads every write back as State A, B or C). Phase 1: status, a live read of tracks
+  (fader, pan, mute, solo), inserts and the readable stock parameters, tempo and markers, beside the saved file with
+  disagreements flagged; and fader, pan and mute moves, each approved, at most 3 dB (pan 0.25) per run, read back, and
+  never saved. Unit-tested against a stand-in server; the fader law (position to dB) is assumed until measured. Next:
+  plug-in parameter writes, inserting plug-ins, bounce and export for a re-scan, and packaging the server for people
+  who do not build it. Where its built-in assistants help, the review says "run this, bounce, and I'll measure the
+  result".
+- **A pattern-based DAW with a MIDI controller scripting API** (a commercial one for Windows and Mac). Read, drive and
+  write mixer moves through the flstudio-mcp project (MIT, github.com/rosasynthesiz/flstudio-mcp): a controller script
+  that runs inside the DAW, spoken to with SysEx over a pair of virtual MIDI ports. It reads the mixer (levels, pans,
+  mutes, routing) and plug-in parameters, and its writes are read back. The same rules as the live link above: report
+  first, one approved move at a time, small moves, read back, never saved by HypnoMix. It needs that DAW installed (and
+  the script copied into its hardware-scripts folder, which the person does), plus a virtual MIDI port pair (built into
+  macOS; a free driver on Windows). Not started.
 - **A local, open-weights listening model**, so notes by ear need no cloud model. Advice only, labelled as such,
   never a source of numbers, run on the person's own computer.
 
@@ -401,7 +415,8 @@ decisions, the same "new files only". What HypnoMix cannot change in a DAW becom
 | REAPER | yes (`.rpp`) | yes: a new `.rpp` | yes: through the bridge |
 | HypnoMix Studio | yes (`.ardour`) | yes: a new `.ardour` snapshot (not yet opened in a released DAW) | yes, in DAW mode: the open HypnoMix Studio session (an add-on; Apple-silicon Macs, and beta on Intel Macs and Windows) |
 | A commercial DAW with a session-info text export | yes: session-info `.txt` (read-only; tested on hand-made exports only) | audio folders only today | later |
-| A commercial DAW with a closed binary project | audio folders only today (there is no reader for it) | audio folders only today | later (a control surface) |
+| A commercial DAW with a closed binary project | yes, read-only (`import`), and live from the open app (beta: `logic read`) | audio folders; fader, pan and mute in the open app (beta: `logic set`, approved, read back, never saved) | in progress (beta): `hypnomix logic` through the logic-pro-mcp server |
+| A pattern-based commercial DAW with a controller scripting API | audio folders only today | audio folders only today | later (the flstudio-mcp controller script) |
 
 `land` (the Workshop tools) writes files and import notes for any DAW, a new `.rpp` beside a REAPER project and a new `.als` beside a Live set (the Live path has not been opened in Live).
 

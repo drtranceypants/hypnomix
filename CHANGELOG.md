@@ -3,6 +3,21 @@
 All notable changes to HypnoMix are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the version numbers follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `hypnomix logic status | read | set` (beta): a live link to the project open in the DAW whose projects are `.logicx`
+  packages. `read` lists tracks (fader in dB, pan, mute, solo), tempo and markers, optionally each track's inserts and
+  the readable stock plug-in parameters, beside HypnoMix's own read of the saved package, with every disagreement
+  flagged. `set` makes one fader, pan or mute move: previewed, approved, written, read back, and reported as State A
+  (written and read back), B (not verified) or C (failed); a fader move is at most 3 dB and a pan move 0.25 per run, the
+  value before is re-checked, nothing is saved, and each run prints the command that puts it back. It runs the
+  logic-pro-mcp server (MIT, built separately, not shipped) and needs Accessibility and Automation permissions. Tested
+  against a stand-in server only; see `docs/LOGIC.md`.
+- Roadmap: live control for that DAW is in progress (beta), and a new later entry for a pattern-based DAW driven
+  through the flstudio-mcp controller script.
+
 ## [1.1.1] - 2026-12-07
 
 Fixes the four known issues from 1.1.0, makes clip launching feel instant, and polishes how Studio looks, feels and

@@ -1,7 +1,7 @@
 """Every hypnomix CLI command with bad inputs: --help works, bad flags/files/paths exit non-zero
 with no Python traceback, and nothing is written outside the isolated temp folder.
 
-Never runs install, device, aligndevice, live, reaper, app, watch, soundcheck, engine, store,
+Never runs install, device, aligndevice, live, reaper, logic, app, watch, soundcheck, engine, store,
 doctor, report, or plugins for real (only --help and bad-flag argument errors).
 """
 import concurrent.futures
@@ -17,7 +17,7 @@ from tests import _isolate
 from tests.test_one_sentence_errors import BAD_TOKENS, env_for, run_cli
 
 SAFE_HELP_AND_FLAG_ONLY = {
-    "install", "device", "aligndevice", "live", "reaper", "app", "watch",
+    "install", "device", "aligndevice", "live", "reaper", "logic", "app", "watch",
     "soundcheck", "engine", "store", "doctor", "report", "plugins", "prefs",
     "demo", "taste", "profile",
 }
