@@ -13,8 +13,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   flagged. `set` makes one fader, pan or mute move: previewed, approved, written, read back, and reported as State A
   (written and read back), B (not verified) or C (failed); a fader move is at most 3 dB and a pan move 0.25 per run, the
   value before is re-checked, nothing is saved, and each run prints the command that puts it back. It runs the
-  logic-pro-mcp server (MIT, built separately, not shipped) and needs Accessibility and Automation permissions. Tested
-  against a stand-in server only; see `docs/LOGIC.md`.
+  logic-pro-mcp server (MIT, built separately, not shipped) and needs Accessibility and Automation permissions. dB use
+  the DAW's fader law measured step by step on a live project; pan reads as the DAW shows it (C at centre); live
+  tracks pair with the saved file by position when names repeat, with internal objects listed apart. Operations that
+  can fall back to keystrokes (mute) are refused unless the DAW is the app in front, and HypnoMix never brings it
+  forward or saves. Checked live: fader and pan moves written, read back and put back; see `docs/LOGIC.md`.
 - Roadmap: live control for that DAW is in progress (beta), and a new later entry for a pattern-based DAW driven
   through the flstudio-mcp controller script.
 

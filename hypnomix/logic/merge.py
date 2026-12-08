@@ -26,37 +26,63 @@ def _fmt_db(d):
     return "-inf" if math.isinf(d) else f"{d:+.1f} dB"
 
 
+# Objects the saved file keeps beside the tracks that have no track header in the live read: the preview player, the
+# metronome and the output strips. They are listed apart, never paired.
+INTERNAL = {"prelisten", "click", "output"}
+
+
+def internal(name):
+    n = str(name or "").strip().lower()
+    return n in INTERNAL or n.startswith("output ") or n.startswith("bus ") or n.startswith("aux ")
+
+
 def _match(live, filed):
-    """Pairs (live, file) by unique name first, then by order for the rest when the counts agree."""
+    """Pairs (live, file entry). The live rows are the track headers in order and the file lists the tracks first, in
+    the same order. So: a name that appears once on each side pairs by name; the rest pair by position (live row i with
+    file entry i) when the names agree there, else with the next unpaired file entry of the same name, in order. Names
+    that differ never pair (a renamed track shows as one only-live and one only-in-file entry)."""
     pairs, used = [], set()
-    names = {}
-    for i, f in enumerate(filed):
-        names.setdefault(f.get("name"), []).append(i)
-    live_names = {}
+    count_f, count_l = {}, {}
+    for f in filed:
+        count_f[f.get("name")] = count_f.get(f.get("name"), 0) + 1
     for t in live:
-        live_names.setdefault(t.name, []).append(t)
+        count_l[t.name] = count_l.get(t.name, 0) + 1
     rest = []
     for t in live:
-        idx = names.get(t.name, [])
-        if len(idx) == 1 and len(live_names[t.name]) == 1:
-            pairs.append((t, filed[idx[0]]))
-            used.add(idx[0])
+        if count_l[t.name] == 1 and count_f.get(t.name) == 1:
+            i = next(i for i, f in enumerate(filed) if f.get("name") == t.name)
+            pairs.append((t, filed[i], "name"))
+            used.add(i)
         else:
             rest.append(t)
+    still = []
+    for t in rest:
+        i = t.index
+        if 0 <= i < len(filed) and i not in used and filed[i].get("name") == t.name:
+            pairs.append((t, filed[i], "position"))
+            used.add(i)
+        else:
+            still.append(t)
+    only_live = []
+    for t in still:
+        i = next((i for i, f in enumerate(filed) if i not in used and f.get("name") == t.name), None)
+        if i is None:
+            only_live.append(t)
+        else:
+            pairs.append((t, filed[i], "order"))
+            used.add(i)
+    pairs.sort(key=lambda p: p[0].index)
     left = [f for i, f in enumerate(filed) if i not in used]
-    if rest and len(rest) == len(left):
-        pairs += list(zip(rest, left))
-        rest, left = [], []
-    return pairs, rest, left
+    return pairs, only_live, left
 
 
-def merge(live, project, law="assumed"):
+def merge(live, project, law="measured"):
     filed = [t for t in (project or {}).get("tracks", []) if t.get("kind") != "bus" or t.get("name")]
-    pairs, only_live, only_file = _match(live, filed)
+    pairs, only_live, left = _match(live, filed)
     rows, n = [], 0
-    for t, f in pairs:
+    for t, f, how in pairs:
         fdb = _db(f.get("volume")) if "volume" in f else None
-        row = {"name": t.name, "live": t.as_dict(),
+        row = {"index": t.index, "name": t.name, "paired_by": how, "live": t.as_dict(),
                "file": {"name": f.get("name"), "db": None if fdb is None or math.isinf(fdb) else round(fdb, 2),
                         "pan": f.get("pan"), "mute": f.get("muted"), "plugins": list(f.get("plugins") or [])},
                "disagree": []}
@@ -69,13 +95,14 @@ def merge(live, project, law="assumed"):
             row["disagree"].append(f"pan: live {t.pan:+.2f}, saved {f['pan']:+.2f}")
         if t.mute is not None and f.get("muted") is not None and bool(f["muted"]) != t.mute:
             row["disagree"].append(f"mute: live {'on' if t.mute else 'off'}, saved {'on' if f['muted'] else 'off'}")
-        if f.get("name") != t.name:
-            row["disagree"].append(f"name: live {t.name!r}, saved {f.get('name')!r} (paired by order)")
         n += len(row["disagree"])
         rows.append(row)
-    return {"tracks": rows, "only_live": [t.name for t in only_live], "only_file": [f.get("name") for f in only_file],
+    return {"tracks": rows, "only_live": [t.name for t in only_live],
+            "only_file": [f.get("name") for f in left if not internal(f.get("name"))],
+            "file_internal": [f.get("name") for f in left if internal(f.get("name"))],
             "disagreements": n,
-            "note": "the saved file is the last save; a disagreement can be an unsaved change, automation, or a misread"}
+            "note": "the saved file is the last save; a disagreement can be an unsaved change, automation, or a misread. "
+                    "Only in the file: channel strips with no track header (aux returns, buses), listed, not compared"}
 
 
 def compare_plugins(live_chain, file_names):

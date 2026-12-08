@@ -19,7 +19,9 @@ accessibility interface, so it needs Accessibility, Automation (the DAW and Syst
 for the program that starts it (System Settings → Privacy & Security). Nothing is saved: a move changes the open
 project only, like moving the fader by hand, and the person saves (or not). Only fader, pan and mute can be written in
 this phase; a fader move is at most 3 dB and a pan move at most 0.25 of the way to one side, per run. Each run prints
-the command that puts the value back.
+the command that puts the value back. dB follow the DAW's fader law as measured (0.1 dB steps above -6 dB); pan is
+shown as the DAW shows it (C, 12 L, 30 R). Mute can fall back to typing keystrokes, so it is refused unless the DAW is
+the app in front (HypnoMix never brings it forward); fader and pan use the accessibility interface only.
 """
 import argparse
 import json
@@ -43,11 +45,8 @@ def _db(d):
 
 
 def _pan(p):
-    if p is None:
-        return "?"
-    if abs(p) < 0.005:
-        return "C"
-    return f"{abs(p) * 100:.0f}% {'L' if p < 0 else 'R'}"
+    """-1..+1 -> the DAW's own pan reading: C, or 1..64 L / 1..63 R."""
+    return "?" if p is None else C.pan_label(C.unit_to_pan_value(p))
 
 
 def find(tracks, ref):
@@ -79,7 +78,11 @@ def plan(t, a):
                              "make it in steps and listen between them")
         if new > C.MAX_DB + 1e-9:
             raise LogicError(f"{t.name}: {_db(new)} is above the top of the fader ({_db(C.MAX_DB)})")
-        lines = [f"{t.name}: fader {_db(t.db)} → {_db(new)} ({move:+.1f} dB)"]
+        asked = new
+        new = C.raw_to_db(C.db_to_raw(new))                # the nearest step the fader can land on
+        move = new - t.db
+        lines = [f"{t.name}: fader {_db(t.db)} → {_db(new)} ({move:+.1f} dB"
+                 + (", the nearest step the fader takes)" if abs(new - asked) > 0.05 else ")")]
         if C.FADER_LAW_SOURCE != "measured":
             lines.append(f"  dB values use the {C.FADER_LAW_SOURCE} fader law; the write itself is checked on the "
                          f"fader position ({t.position:.3f} → {C.db_to_position(new):.3f})")
@@ -87,11 +90,13 @@ def plan(t, a):
     if a.pan is not None:
         if t.pan is None:
             raise LogicError(f"{t.name}: the pan did not read")
-        new = max(-1.0, min(1.0, a.pan))
+        new = C.pan_unit(C.unit_to_pan_value(a.pan))      # the nearest step the DAW's pan can take
         if abs(new - t.pan) > MAX_PAN_MOVE + 1e-9:
             raise LogicError(f"{t.name}: a pan move of {abs(new - t.pan):.2f} is more than {MAX_PAN_MOVE:g} in one run")
         return "pan", t.pan, new, [f"{t.name}: pan {_pan(t.pan)} → {_pan(new)}"]
     if a.mute is not None:
+        if C.frontmost_bundle() != C.APP_BUNDLE:          # checked again right before the call (client.OPS)
+            raise LogicError(f"mute: {C.KEYS_REFUSED}")
         new = a.mute == "on"
         before = "unread" if t.mute is None else ("on" if t.mute else "off")
         return "mute", t.mute, new, [f"{t.name}: mute {before} → {'on' if new else 'off'}"]
@@ -194,12 +199,12 @@ def cmd_read(lg, a):
         out["file"] = {"skipped": why}
     if a.plugins or a.params:
         chains = {}
-        file_plugs = {r["name"]: r["file"]["plugins"] for r in (merged or {}).get("tracks", [])}
+        file_plugs = {r["index"]: r["file"]["plugins"] for r in (merged or {}).get("tracks", [])}
         for t in tracks:
             try:
                 chain, _ = lg.plugins(t.index)
             except LogicError as e:
-                chains[t.name] = {"error": str(e)}
+                chains[str(t.index + 1)] = {"name": t.name, "error": str(e)}
                 continue
             if a.params:
                 for p in chain:
@@ -207,7 +212,8 @@ def cmd_read(lg, a):
                     names = next((n for k, n in READABLE if k in sid), ())
                     if p.get("ref") and names:
                         p["params"] = lg.params(p["ref"], names)
-            chains[t.name] = {"inserts": chain, "disagree": compare_plugins(chain, file_plugs.get(t.name))}
+            chains[str(t.index + 1)] = {"name": t.name, "inserts": chain,
+                                        "disagree": compare_plugins(chain, file_plugs.get(t.index))}
         out["plugins"] = chains
     if a.json:
         print(json.dumps(out, indent=1, default=str))
@@ -215,15 +221,15 @@ def cmd_read(lg, a):
     src = meta.get("source")
     print(f"{len(tracks)} tracks (read: {src or '?'}{', ' + meta['reason'] if meta.get('reason') else ''}; "
           f"dB by the {C.FADER_LAW_SOURCE} fader law)")
-    by_name = {r["name"]: r for r in (merged or {}).get("tracks", [])}
+    by_index = {r["index"]: r for r in (merged or {}).get("tracks", [])}
     for t in tracks:
         flags = ("  MUTED" if t.mute else "") + ("  SOLO" if t.solo else "")
         print(f"{t.index + 1:3d}  {t.name:<28} {_db(t.db):>9}  pan {_pan(t.pan):<7} {t.kind}{flags}")
         for n in t.notes:
             print(f"       note: {n}")
-        for d in (by_name.get(t.name) or {}).get("disagree", []):
+        for d in (by_index.get(t.index) or {}).get("disagree", []):
             print(f"       DIFFERS from the saved file: {d}")
-        ch = (out.get("plugins") or {}).get(t.name)
+        ch = (out.get("plugins") or {}).get(str(t.index + 1))
         if ch:
             if ch.get("error"):
                 print(f"       plug-ins: not read ({ch['error']})")
@@ -241,9 +247,11 @@ def cmd_read(lg, a):
     else:
         print("markers: " + (", ".join(f"{m['name']} @ {m['position']}" for m in mk) or "none read"))
     if merged:
-        print(f"saved file: {merged['disagreements']} disagreement(s)"
+        print(f"saved file: {len(merged['tracks'])} of {len(tracks)} tracks paired, "
+              f"{merged['disagreements']} disagreement(s)"
               + (f"; only live: {', '.join(merged['only_live'])}" if merged["only_live"] else "")
-              + (f"; only in the file: {', '.join(merged['only_file'])}" if merged["only_file"] else "")
+              + (f"; only in the file (no track header): {', '.join(merged['only_file'])}" if merged["only_file"] else "")
+              + (f"; internal, not compared: {', '.join(merged['file_internal'])}" if merged["file_internal"] else "")
               + (f" ({merged['note']})" if merged["disagreements"] else ""))
     elif why:
         print(f"saved file: {why}")

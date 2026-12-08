@@ -393,7 +393,8 @@ decisions, the same "new files only". What HypnoMix cannot change in a DAW becom
   accessibility interface and reads every write back as State A, B or C). Phase 1: status, a live read of tracks
   (fader, pan, mute, solo), inserts and the readable stock parameters, tempo and markers, beside the saved file with
   disagreements flagged; and fader, pan and mute moves, each approved, at most 3 dB (pan 0.25) per run, read back, and
-  never saved. Unit-tested against a stand-in server; the fader law (position to dB) is assumed until measured. Next:
+  never saved. Checked live on a stock template: the fader law measured step by step, fader and pan moves read back;
+  mute runs only with the DAW in front (it can fall back to keystrokes). Next:
   plug-in parameter writes, inserting plug-ins, bounce and export for a re-scan, and packaging the server for people
   who do not build it. Where its built-in assistants help, the review says "run this, bounce, and I'll measure the
   result".

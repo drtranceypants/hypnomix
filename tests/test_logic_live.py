@@ -52,10 +52,14 @@ for line in sys.stdin:
                 s["tracks"][drift["row"]].update(drift["set"])
                 save(s)
             body = {"cache_age_sec": 0, "source": "ax_live", "readable": True, "data": s["tracks"]}
+            if s.get("stale_once") and s.get("before_write"):
+                body = {"cache_age_sec": 4.0, "source": "ax_live", "readable": True, "data": s.pop("before_write")}
+                save(s)
         elif uri == "logic://project/info":
             body = {"source": "ax_live", "data": {"name": "Test", "filePath": s.get("path"), "tempo": 96.0, "trackCount": len(s["tracks"])}}
         elif uri == "logic://transport/state":
-            body = {"source": "ax_live", "data": {"tempo": 96.0, "isPlaying": False}}
+            body = {"source": "ax_live", "observed_tempo": 96, "data": {"state": {"tempo": 96.0, "isPlaying": False},
+                                                                       "has_document": True}}
         elif uri == "logic://markers":
             body = {"source": "ax_live", "data": [{"id": 0, "name": "Verse", "position": "5 1 1 1"}]}
         elif uri == "logic://system/health":
@@ -77,6 +81,8 @@ for line in sys.stdin:
             st = s.get("write_state", "A")
             ref = prm.get("target_ref")
             row = next(r for r in s["tracks"] if r.get("track_ref") == ref) if ref else s["tracks"][prm["track"]]
+            if s.get("stale_once"):
+                s["before_write"] = json.loads(json.dumps(s["tracks"]))
             if st != "C" and not s.get("lie"):
                 if cmd == "set_volume": row["volume"] = prm["value"]
                 elif cmd == "set_pan": row["pan"] = prm["value"]
@@ -99,7 +105,7 @@ GRANTED = {"accessibility": "granted", APP_KEY: "granted", "automation_system_ev
 
 
 def pos(db):
-    return round(C.db_to_position(db), 4)
+    return round(C.db_to_position(db), 6)
 
 
 class Fake:
@@ -147,13 +153,16 @@ def run_cli(*argv):
 
 
 def setUpModule():
-    global _running
+    global _running, _front
     _running = mock.patch.object(C, "app_running", return_value=True)     # the stand-in DAW is "running"
     _running.start()
+    _front = mock.patch.object(C, "frontmost_bundle", return_value=C.APP_BUNDLE)  # ... and in front
+    _front.start()
 
 
 def tearDownModule():
     _running.stop()
+    _front.stop()
 
 
 class NotRunning(unittest.TestCase):
@@ -182,6 +191,33 @@ class NotRunning(unittest.TestCase):
 
 
 class FaderLaw(unittest.TestCase):
+    def test_measured_points(self):
+        """The DAW's own readouts, measured step by step on a live project (raw step -> displayed dB)."""
+        for raw, db in ((0, float("-inf")), (1, -95.0), (8, -60.0), (29, -30.0), (83, -12.0), (113, -6.0),
+                        (143, -3.0), (163, -1.0), (172, -0.1), (173, 0.0), (203, 3.0), (233, 6.0)):
+            self.assertEqual(C.raw_to_db(raw), db, raw)
+            if raw:
+                self.assertEqual(C.db_to_raw(db), raw)
+        self.assertEqual(C.FADER_LAW_SOURCE, "measured")
+        self.assertEqual(C.position_to_db(0.7578947368421053), 0.0)        # what the server reports at 0 dB
+        self.assertAlmostEqual(C.db_to_position(0.0), 0.7578947368421053, places=9)
+
+    def test_every_step_round_trips(self):
+        for raw in range(1, C.RAW_MAX + 1):
+            self.assertEqual(C.db_to_raw(C.raw_to_db(raw)), raw)
+            self.assertAlmostEqual(C.position_to_raw(C.raw_to_position(raw)), raw, places=6)
+
+    def test_pan_centre_reads_c(self):
+        self.assertEqual(C.pan_value(1 / 127), 0)                           # the server's report at the DAW's centre
+        self.assertEqual(C.pan_label(0), "C")
+        self.assertEqual((C.pan_value(-1.0), C.pan_value(1.0)), (-64, 63))
+        self.assertEqual(C.pan_label(C.pan_value(-1.0)), "64 L")
+        for v in (-64, -16, -1, 0, 1, 30, 63):
+            self.assertEqual(C.pan_value(C.pan_value_to_contract(v)), v)
+            self.assertEqual(C.unit_to_pan_value(C.pan_unit(v)), v)
+        self.assertEqual(LC._pan(0.0), "C")
+        self.assertEqual(C.track_of({"id": 0, "name": "A", "pan": 1 / 127}).pan, 0.0)
+
     def test_unity_top_and_bottom(self):
         self.assertAlmostEqual(C.position_to_db(C.db_to_position(0.0)), 0.0, places=6)
         self.assertAlmostEqual(C.position_to_db(1.0), C.MAX_DB)
@@ -191,8 +227,9 @@ class FaderLaw(unittest.TestCase):
         self.assertEqual(C.db_to_position(40.0), 1.0)                       # clamped to the fader's top
 
     def test_round_trip(self):
-        for db in (-30.0, -12.0, -6.0, -1.5, 0.0, 3.0, 5.9):
+        for db in (-30.0, -12.0, -6.0, -3.0, -1.5, 0.0, 3.0, 5.9, 6.0):
             self.assertAlmostEqual(C.position_to_db(C.db_to_position(db)), db, places=6)
+        self.assertEqual(C.position_to_db(C.db_to_position(-1.04)), -1.0)  # the nearest step the fader can take
 
 
 class Stdio_(unittest.TestCase):
@@ -292,9 +329,11 @@ class Writes(unittest.TestCase):
     def test_preview_without_approval_writes_nothing(self):
         with tempfile.TemporaryDirectory() as tmp:
             f = Fake(tmp)
-            code, out = run_cli("set", "Lead Vox", "--db", "-1.5", "--server", str(f.bin))
+            code, out = run_cli("set", "Lead Vox", "--db", "-1.6", "--server", str(f.bin))
             self.assertEqual(code, 0)
-            self.assertIn("fader -6.0 dB → -7.5 dB (-1.5 dB)", out)
+            self.assertIn("fader -6.0 dB → -7.6 dB (-1.6 dB)", out)
+            code, out = run_cli("set", "Lead Vox", "--db", "-1.5", "--server", str(f.bin))
+            self.assertIn("fader -6.0 dB → -7.4 dB (-1.4 dB, the nearest step the fader takes)", out)
             self.assertIn("nothing written", out)
             self.assertEqual(f.calls("set_volume"), [])
 
@@ -343,6 +382,26 @@ class Writes(unittest.TestCase):
             self.assertEqual(code, LC.EXIT_UNVERIFIED)
             self.assertIn("NOT confirmed", out)
 
+    def test_a_read_from_before_the_write_is_not_taken_as_the_read_back(self):
+        """Measured: the server keeps its track read for up to 5 s, so the first read after a write can predate it."""
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Fake(tmp, stale_once=True)
+            code, out = run_cli("set", "Lead Vox", "--db", "-1", "--yes", "--server", str(f.bin))
+            self.assertEqual(code, 0, out)
+            self.assertIn("State A: written and read back (volume now -7.0 dB)", out)
+
+    def test_duplicate_names_are_written_by_row_number(self):
+        """Measured: the server refuses a reference to a track whose name another track shares."""
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Fake(tmp)
+            st = json.loads(f.state.read_text())
+            st["tracks"][1]["name"] = "Lead Vox"
+            f.state.write_text(json.dumps(st))
+            code, out = run_cli("set", "1", "--db", "-1", "--yes", "--server", str(f.bin))
+            self.assertEqual(code, 0, out)
+            (call,) = f.calls("set_volume")
+            self.assertEqual(call["params"], {"track": 0, "value": pos(-7.0)})
+
     def test_mute_by_number(self):
         with tempfile.TemporaryDirectory() as tmp:
             f = Fake(tmp)
@@ -369,6 +428,43 @@ class Writes(unittest.TestCase):
             code, _ = run_cli("set", "Lead Vox", "--db", "-1", "--yes", "--server", str(f.bin))
             self.assertIn("use the track's number", str(code))
 
+    def test_mute_is_refused_unless_the_daw_is_in_front(self):
+        """Mute can fall back to keystrokes, which go to the app in front: refused, nothing sent, the DAW not raised."""
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(C, "frontmost_bundle", return_value="com.example.chat"):
+            f = Fake(tmp)
+            code, _ = run_cli("set", "2", "--mute", "off", "--yes", "--server", str(f.bin))
+            self.assertIn("keystrokes", str(code))
+            self.assertEqual(f.calls("mute"), [])
+            self.assertTrue(f.tracks()[1]["isMuted"])
+            code, out = run_cli("set", "Bass", "--pan", "-0.1", "--yes", "--server", str(f.bin))   # accessibility only
+            self.assertEqual(code, 0, out)
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(C, "frontmost_bundle", return_value=None):
+            f = Fake(tmp)
+            code, _ = run_cli("set", "2", "--mute", "off", "--yes", "--server", str(f.bin))       # cannot tell: refused
+            self.assertIn("keystrokes", str(code))
+            self.assertEqual(f.calls("mute"), [])
+
+    def test_only_listed_operations_are_asked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Fake(tmp)
+            with C.Logic(server=str(f.bin)) as lg:
+                with self.assertRaises(C.LogicError):
+                    lg.call("logic_project", "save")
+                with self.assertRaises(C.LogicError):
+                    lg.read("logic://mixer")
+                lg.plugins(0)
+            self.assertEqual([c["command"] for c in f.calls()], ["get_inventory"])
+            self.assertIs(f.calls()[0]["params"]["reveal_mixer"], False)
+
+    def test_pan_writes_the_daw_step(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Fake(tmp)
+            code, out = run_cli("set", "Lead Vox", "--pan", "0.1", "--yes", "--server", str(f.bin))
+            self.assertEqual(code, 0, out)
+            self.assertIn("pan C → 6 R", out)
+            (call,) = f.calls("set_pan")
+            self.assertAlmostEqual(call["params"]["value"], C.pan_value_to_contract(6), places=6)
+
     def test_write_flags_only_for_set(self):
         code, _ = run_cli("read", "--db", "-1")
         self.assertEqual(code, 2)
@@ -394,6 +490,26 @@ class Merge(unittest.TestCase):
         live = [C.track_of({"id": 0, "name": "A", "type": "audio", "volume": pos(-2.0), "pan": 0.1, "isMuted": False})]
         m = M.merge(live, {"tracks": [{"name": "A", "volume": 10 ** (-2.2 / 20), "pan": 0.12, "muted": False}]})
         self.assertEqual(m["disagreements"], 0)
+
+    def test_duplicate_names_pair_by_position_and_internal_objects_are_apart(self):
+        """A new project: every track called the same; the file also lists the preview player, metronome, aux returns
+        and output strips, which have no track header."""
+        live = [C.track_of({"id": i, "name": "Audio Track", "volume": pos(0.0), "pan": 1 / 127, "isMuted": False})
+                for i in range(3)]
+        live.append(C.track_of({"id": 3, "name": "Master", "volume": pos(0.0), "pan": 1 / 127, "isMuted": False}))
+        same = {"volume": 1.0, "pan": 0.0, "muted": False}
+        project = {"tracks": [dict(same, name="Audio Track"), dict(same, name="Audio Track"),
+                              dict(same, name="Audio Track", volume=10 ** (-4 / 20)),
+                              {"name": "Prelisten"}, dict(same, name="Click"), dict(same, name="Small Ambience"),
+                              dict(same, name="Output"), dict(same, name="Master")]}
+        m = M.merge(live, project)
+        self.assertEqual([(r["index"], r["paired_by"]) for r in m["tracks"]],
+                         [(0, "position"), (1, "position"), (2, "position"), (3, "name")])
+        self.assertEqual(m["disagreements"], 1)
+        self.assertIn("saved -4.0 dB", m["tracks"][2]["disagree"][0])
+        self.assertEqual(m["only_live"], [])
+        self.assertEqual(m["only_file"], ["Small Ambience"])
+        self.assertEqual(m["file_internal"], ["Prelisten", "Click", "Output"])
 
     def test_plugin_lists(self):
         self.assertEqual(M.compare_plugins([{"name": "Compressor"}], ["compressor"]), [])
