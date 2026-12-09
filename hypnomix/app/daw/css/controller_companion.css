@@ -1,0 +1,1660 @@
+/* HypnoMix Studio · Full-Screen Master Control Surface Companion & Hardware Popover Menu
+ * Brushed anodized dark aluminum hardware craft with oiled walnut end trims,
+ * aligned 8-encoder capacitive strip, 960x160 Live LCD viewport, full-size 64-pad RGB
+ * matrix, Push 2 pressure deck, 3-bank External 8-Knob MIDI box, and status-bar popover.
+ * Safari 15+ compatible (pure hex, rgba, gradients, and CSS variables).
+ */
+
+/* ── 1. Workspace View Container Integration ── */
+.app[data-view="controller"] .view-controller {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.view-controller {
+  --cc-scale: clamp(0.76, calc(var(--ui-scale, 1.15) / 1.15), 1.24);
+  --cc-bg-shell: #0a0d13;
+  --cc-bg-panel: #141922;
+  --cc-bg-panel-hi: #1d2330;
+  --cc-bg-well: #080a0f;
+  --cc-border: rgba(255, 255, 255, 0.12);
+  --cc-border-hi: rgba(255, 255, 255, 0.24);
+  --cc-ink: #eef3fb;
+  --cc-ink-dim: #9aa7bd;
+  --cc-amber: #f4a82e;
+  --cc-green: #4dff88;
+  --cc-cyan: #58b6ff;
+  --cc-red: #f44452;
+  --cc-violet: #bc84ff;
+
+  box-sizing: border-box;
+  overflow: hidden;
+  background-color: var(--cc-bg-shell);
+}
+
+/* ── 2. Outer Hardware Console Chassis with Oiled Walnut Side Rails ── */
+.cc-console {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 10px 20px 14px;
+  gap: 10px;
+  color: var(--cc-ink, #eef3fb);
+  font-family: var(--ui, -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", sans-serif);
+  user-select: none;
+  background-color: #0a0d13;
+  background-image:
+    linear-gradient(90deg, rgba(16, 9, 5, 0.45), rgba(255, 215, 175, 0.08) 5px, rgba(0, 0, 0, 0.65) 11px, transparent 12px),
+    linear-gradient(270deg, rgba(16, 9, 5, 0.45), rgba(255, 215, 175, 0.08) 5px, rgba(0, 0, 0, 0.65) 11px, transparent 12px),
+    url('../assets/hw/cheek-walnut.webp'),
+    url('../assets/hw/cheek-walnut.webp'),
+    radial-gradient(ellipse at 50% 0%, #171d29 0%, #090c12 78%);
+  background-size:
+    12px 100%,
+    12px 100%,
+    12px 256px,
+    12px 256px,
+    100% 100%;
+  background-position:
+    left top,
+    right top,
+    left top,
+    right top,
+    center top;
+  background-repeat:
+    no-repeat,
+    no-repeat,
+    repeat-y,
+    repeat-y,
+    no-repeat;
+}
+
+.cc-console *,
+.cc-console *::before,
+.cc-console *::after {
+  box-sizing: border-box;
+}
+
+/* ── 3. Top Brushed Aluminum Hardware Bar ── */
+.cc-topbar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px 13px;
+  border-radius: 10px;
+  border: 1px solid var(--cc-border, rgba(255, 255, 255, 0.12));
+  background-color: var(--cc-bg-panel, #141922);
+  background-image:
+    radial-gradient(ellipse at 50% 0%, rgba(255, 255, 255, 0.06) 0%, transparent 62%, rgba(0, 0, 0, 0.34) 100%),
+    linear-gradient(180deg, rgba(29, 35, 47, 0.84), rgba(15, 19, 27, 0.92)),
+    url('../assets/hw/panel-aluminum.webp');
+  background-size: 100% 100%, 100% 100%, 256px 256px;
+  background-repeat: no-repeat, no-repeat, repeat;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.55),
+    0 6px 22px rgba(0, 0, 0, 0.44);
+  flex-shrink: 0;
+}
+
+.cc-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.cc-top-left,
+.cc-top-right {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.cc-brand-tag {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  color: #ffffff;
+  background: linear-gradient(180deg, #2d3444, #191e27);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 5px;
+  padding: 3px 8px;
+}
+
+.cc-ctrl-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0.42);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.cc-switch-pill {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #a9b5ca;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.cc-switch-pill:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.cc-switch-pill.is-active {
+  color: #ffffff;
+  background: linear-gradient(180deg, rgba(88, 182, 255, 0.28), rgba(44, 120, 210, 0.22));
+  border-color: rgba(88, 182, 255, 0.68);
+  box-shadow: 0 0 12px rgba(88, 182, 255, 0.22);
+}
+
+.cc-hw-badge {
+  font-size: 11px;
+  font-weight: 700;
+  color: #9ba7bc;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  padding: 3px 10px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.cc-hw-badge.is-live {
+  color: #74f9a6;
+  background: rgba(58, 228, 122, 0.14);
+  border-color: rgba(77, 255, 136, 0.48);
+  box-shadow: 0 0 14px rgba(77, 255, 136, 0.2);
+}
+
+.cc-mode-strip {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.42);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.cc-mode-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.cc-mode-pill {
+  appearance: none;
+  flex: 1 0 auto;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #b4bfd2;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 5px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  text-align: center;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.cc-mode-pill:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.cc-mode-pill.is-active {
+  color: #ffffff;
+  background: rgba(244, 168, 46, 0.24);
+  border-color: rgba(244, 168, 46, 0.72);
+  box-shadow: inset 0 1px 0 rgba(255, 224, 160, 0.28);
+}
+
+.cc-mode-pill[data-push-mode="visualizer"].is-active {
+  background: linear-gradient(90deg, rgba(255, 78, 120, 0.3), rgba(250, 200, 56, 0.28), rgba(66, 232, 168, 0.28), rgba(96, 152, 255, 0.3));
+  border-color: rgba(154, 218, 255, 0.78);
+}
+
+/* Shared Hardware Tactile Buttons */
+.cc-btn {
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.03));
+  color: #c8d2e4;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 6px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.cc-btn:hover {
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.3);
+  background: rgba(255, 255, 255, 0.11);
+}
+
+.cc-btn.is-active {
+  color: #ffffff;
+  background: rgba(244, 168, 46, 0.24);
+  border-color: rgba(244, 168, 46, 0.72);
+}
+
+.cc-btn-exit {
+  border-color: rgba(244, 88, 98, 0.42);
+  background: rgba(244, 68, 82, 0.14);
+  color: #ffc2c8;
+}
+
+.cc-btn-exit:hover {
+  border-color: rgba(244, 88, 98, 0.8);
+  background: rgba(244, 68, 82, 0.28);
+  color: #ffffff;
+}
+
+.cc-btn-link {
+  font-size: 10.5px;
+  padding: 2px 8px;
+  border-color: rgba(88, 182, 255, 0.42);
+  color: #9cd4ff;
+}
+
+/* ── 4. Push 3 & Push 2 Body: Center-Top Hero Deck ── */
+.cc-push-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  gap: 10px;
+}
+
+.cc-hero-deck {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  background-color: #10141c;
+  background-image:
+    linear-gradient(180deg, rgba(24, 29, 39, 0.92), rgba(10, 13, 19, 0.96)),
+    url('../assets/hw/panel-aluminum.webp');
+  background-size: 100% 100%, 256px 256px;
+  background-repeat: no-repeat, repeat;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    inset 0 -2px 10px rgba(0, 0, 0, 0.65),
+    0 8px 24px rgba(0, 0, 0, 0.42);
+  flex-shrink: 0;
+}
+
+.cc-pb-subbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.cc-pb-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.cc-looper-hint {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #8ad8ff;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.cc-looper-hint[hidden] {
+  display: none;
+}
+
+.cc-deck-stamp {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #7d8ba4;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.cc-hero-stage {
+  display: grid;
+  grid-template-columns: 46px minmax(0, 1fr);
+  gap: 12px;
+  align-items: stretch;
+}
+
+/* Left Vertical Touch Strip Ribbon */
+.cc-strip-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+}
+
+.cc-strip-lbl,
+.cc-strip-val {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #93a4bf;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.cc-strip-val {
+  color: #6af69e;
+  font-variant-numeric: tabular-nums;
+}
+
+.cc-strip-track {
+  position: relative;
+  width: 24px;
+  flex: 1 1 0;
+  min-height: 140px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #090c12 0%, #151b26 50%, #090c12 100%);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow: inset 0 2px 10px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(0, 0, 0, 0.6);
+  overflow: hidden;
+  cursor: ns-resize;
+}
+
+.cc-strip-center-tick {
+  position: absolute;
+  left: 3px;
+  right: 3px;
+  top: 50%;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.28);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.cc-strip-fill {
+  position: absolute;
+  left: 3px;
+  right: 3px;
+  bottom: 3px;
+  height: 50%;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #4dff88 0%, #34b4f0 100%);
+  box-shadow: 0 0 12px rgba(77, 255, 136, 0.6);
+  pointer-events: none;
+}
+
+.cc-lcd-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* 8 Touch-Sensitive Encoders Aligned 1:1 Above LCD Columns */
+.cc-encoders {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 0;
+  margin-bottom: 8px;
+  padding: 0 2px;
+}
+
+.cc-enc {
+  appearance: none;
+  background: transparent;
+  border: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 0;
+  cursor: ns-resize;
+}
+
+.cc-enc-cap {
+  position: relative;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 32% 28%, #525a6a 0%, #20252f 60%, #0d1016 100%);
+  border: 2px solid rgba(255, 255, 255, 0.24);
+  box-shadow:
+    0 4px 10px rgba(0, 0, 0, 0.72),
+    inset 0 1px 2px rgba(255, 255, 255, 0.3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: border-color 0.1s ease, box-shadow 0.1s ease, transform 0.1s ease;
+}
+
+.cc-enc-notch {
+  position: absolute;
+  top: 4px;
+  left: 50%;
+  width: 2px;
+  height: 6px;
+  margin-left: -1px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.65);
+}
+
+.cc-enc-idx {
+  font-size: 11px;
+  font-weight: 800;
+  color: rgba(235, 241, 250, 0.8);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  margin-top: 4px;
+}
+
+.cc-enc:hover .cc-enc-cap,
+.cc-enc.is-touched .cc-enc-cap {
+  border-color: #58b6ff;
+  box-shadow:
+    0 0 18px rgba(88, 182, 255, 0.62),
+    inset 0 1px 2px rgba(255, 255, 255, 0.5);
+  transform: scale(1.07);
+}
+
+.cc-enc.is-touched .cc-enc-idx {
+  color: #ffffff;
+}
+
+/* 960x160 Crisp LCD Glass Frame */
+.cc-lcd-frame {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 6 / 1;
+  background: #040609;
+  border-radius: 7px;
+  border: 2px solid #040508;
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.14),
+    inset 0 0 22px rgba(0, 0, 0, 0.85),
+    0 8px 20px rgba(0, 0, 0, 0.5);
+  overflow: hidden;
+}
+
+.cc-lcd-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+}
+
+/* ── 5. Lower Split Stage (~66% 64-Pad Matrix / ~34% Hardware Controls Deck) ── */
+.cc-split-stage {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr);
+  gap: 12px;
+  flex: 1 1 auto;
+  min-height: 360px;
+  align-items: stretch;
+}
+
+.cc-panel,
+.cc-card {
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background-color: #131822;
+  background-image:
+    linear-gradient(180deg, rgba(26, 32, 43, 0.86), rgba(14, 18, 25, 0.94)),
+    url('../assets/hw/panel-aluminum.webp');
+  background-size: 100% 100%, 256px 256px;
+  background-repeat: no-repeat, repeat;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.11),
+    0 6px 20px rgba(0, 0, 0, 0.42);
+}
+
+.cc-pads-panel {
+  display: flex;
+  flex-direction: column;
+  padding: 10px 12px 12px;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cc-panel-head,
+.cc-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.cc-panel-title,
+.cc-card-title {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: #a9b8d0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.cc-pad-legend {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #8293ad;
+}
+
+.cc-card-meta {
+  font-size: 10px;
+  font-weight: 700;
+  color: #7cc6ff;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/* 8x8 Vivid RGB Backlit Silicone Pad Grid */
+.cc-pads-grid {
+  flex: 0 0 auto;
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  grid-template-rows: repeat(8, minmax(38px, 46px));
+  gap: 6px;
+  padding: 10px;
+  border-radius: 8px;
+  background: #080a0f;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: inset 0 3px 14px rgba(0, 0, 0, 0.85);
+}
+
+.cc-pad {
+  position: relative;
+  appearance: none;
+  width: 100%;
+  height: 100%;
+  min-height: 36px;
+  border-radius: 6px;
+  border: 1px solid rgba(var(--pad-rgb, 72, 86, 112), 0.78);
+  background:
+    radial-gradient(circle at 50% 35%, rgba(var(--pad-rgb, 72, 86, 112), 0.44) 0%, rgba(var(--pad-rgb, 72, 86, 112), 0.22) 72%, rgba(8, 10, 15, 0.7) 100%);
+  color: #f6f8fd;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 4px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    inset 0 0 12px rgba(var(--pad-rgb, 72, 86, 112), 0.36),
+    0 2px 6px rgba(0, 0, 0, 0.55);
+  transition: transform 0.06s ease, box-shadow 0.08s ease, background 0.08s ease;
+}
+
+.cc-pad:hover {
+  border-color: rgba(var(--pad-rgb, 72, 86, 112), 0.98);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.3),
+    inset 0 0 16px rgba(var(--pad-rgb, 72, 86, 112), 0.58),
+    0 0 10px rgba(var(--pad-rgb, 72, 86, 112), 0.35);
+}
+
+.cc-pad.is-pressed {
+  transform: scale(0.95);
+  background: rgba(var(--pad-rgb, 72, 86, 112), 0.88);
+  box-shadow:
+    0 0 18px rgba(var(--pad-rgb, 72, 86, 112), 0.92),
+    inset 0 0 10px rgba(255, 255, 255, 0.45);
+  color: #ffffff;
+}
+
+/* 650ms Looper Hold-to-Delete Crimson Countdown Bar */
+.cc-pad::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 5px;
+  width: var(--hold-pct, 0%);
+  background: linear-gradient(90deg, #ff9a3c, #ff3448);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.06s linear;
+}
+
+.cc-pad.is-holding {
+  border-color: rgba(255, 72, 84, 0.95);
+  box-shadow: 0 0 16px rgba(255, 58, 72, 0.65);
+}
+
+.cc-pad.is-holding::after {
+  opacity: 1;
+}
+
+.cc-pad.is-cleared {
+  border-color: #ffffff;
+  background: rgba(255, 58, 72, 0.78);
+  box-shadow: 0 0 22px rgba(255, 58, 72, 0.9);
+}
+
+/* ── 6. Right Hardware Controls & Settings Deck ── */
+.cc-controls-deck {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.cc-card {
+  display: flex;
+  flex-direction: column;
+  padding: 10px 12px;
+  gap: 8px;
+}
+
+.cc-push2-note {
+  border-color: rgba(244, 168, 46, 0.42);
+  background-image:
+    linear-gradient(180deg, rgba(46, 36, 20, 0.82), rgba(20, 17, 13, 0.92)),
+    url('../assets/hw/panel-aluminum.webp');
+}
+
+.cc-note-copy {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: #bcc7da;
+}
+
+.cc-pill-row,
+.cc-inline-row,
+.cc-inline-btns,
+.cc-sens-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cc-sub-lbl,
+.cc-field-lbl {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #8f9eb8;
+}
+
+/* Physical Button Mirrors (5x2 Hardware Grid) */
+.cc-phys-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.cc-phys-btn {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 9px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: linear-gradient(180deg, #212733 0%, #151923 100%);
+  color: #d6dfee;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  text-align: left;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 2px 5px rgba(0, 0, 0, 0.45);
+  transition: transform 0.06s ease, border-color 0.12s ease, background 0.12s ease, box-shadow 0.12s ease;
+}
+
+.cc-phys-btn:hover {
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.3);
+  background: linear-gradient(180deg, #2a3140 0%, #1b202c 100%);
+}
+
+.cc-phys-btn:active {
+  transform: translateY(1px);
+}
+
+.cc-phys-led {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #2f3747;
+  border: 1px solid rgba(0, 0, 0, 0.65);
+  flex-shrink: 0;
+}
+
+.cc-phys-glyph {
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #93a3bd;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  min-width: 18px;
+  text-align: center;
+}
+
+.cc-phys-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cc-phys-btn.is-lit.cc-accent-green {
+  border-color: rgba(77, 255, 136, 0.72);
+  background: rgba(58, 228, 122, 0.18);
+  color: #ffffff;
+}
+
+.cc-phys-btn.is-lit.cc-accent-green .cc-phys-led {
+  background: #4dff88;
+  box-shadow: 0 0 8px #4dff88;
+}
+
+.cc-phys-btn.is-lit.cc-accent-red {
+  border-color: rgba(244, 68, 82, 0.78);
+  background: rgba(244, 68, 82, 0.22);
+  color: #ffffff;
+}
+
+.cc-phys-btn.is-lit.cc-accent-red .cc-phys-led {
+  background: #ff4a58;
+  box-shadow: 0 0 8px #ff4a58;
+}
+
+.cc-phys-btn.is-lit.cc-accent-amber {
+  border-color: rgba(244, 168, 46, 0.78);
+  background: rgba(244, 168, 46, 0.2);
+  color: #ffffff;
+}
+
+.cc-phys-btn.is-lit.cc-accent-amber .cc-phys-led {
+  background: #f4a82e;
+  box-shadow: 0 0 8px #f4a82e;
+}
+
+/* Segmented Controls (Looper Input & Sync Mode) */
+.cc-seg-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  padding: 3px;
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0.42);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.cc-seg-row.cc-seg-half {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.cc-seg-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #a9b6cb;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 5px 6px;
+  border-radius: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.cc-seg-btn:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.cc-seg-btn.is-active {
+  color: #ffffff;
+  background: rgba(88, 182, 255, 0.24);
+  border-color: rgba(88, 182, 255, 0.68);
+}
+
+.cc-cta-btn {
+  appearance: none;
+  width: 100%;
+  padding: 8px 12px;
+  border-radius: 7px;
+  border: 1px solid rgba(72, 212, 255, 0.55);
+  background: linear-gradient(180deg, rgba(56, 178, 240, 0.24), rgba(32, 118, 182, 0.22));
+  color: #d6f3ff;
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.cc-cta-btn:hover {
+  color: #ffffff;
+  border-color: rgba(112, 228, 255, 0.88);
+  background: linear-gradient(180deg, rgba(66, 194, 255, 0.35), rgba(38, 134, 206, 0.3));
+}
+
+/* External MIDI Chips, Select, Learn Pulse, Slider */
+.cc-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.cc-chip {
+  display: inline-flex;
+  align-items: center;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  color: #b7c3d8;
+}
+
+.cc-chip.is-connected {
+  color: #74f9a6;
+  background: rgba(58, 228, 122, 0.14);
+  border-color: rgba(77, 255, 136, 0.45);
+}
+
+.cc-chip.is-virtual {
+  color: #8c98ae;
+  font-weight: 500;
+}
+
+.cc-select {
+  appearance: none;
+  flex: 1 1 120px;
+  background: #0f131b;
+  color: #eef3fb;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 6px;
+  padding: 5px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.cc-select:focus {
+  outline: none;
+  border-color: #f4a82e;
+}
+
+@keyframes ccLearnPulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(244, 168, 46, 0.55);
+  }
+  50% {
+    box-shadow: 0 0 14px 2px rgba(244, 168, 46, 0.62);
+  }
+}
+
+.cc-learn-btn.is-learning {
+  color: #fff9ea;
+  background: rgba(244, 168, 46, 0.34);
+  border-color: rgba(255, 198, 76, 0.92);
+  animation: ccLearnPulse 1.05s ease-in-out infinite;
+}
+
+.cc-ext-cc-badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 10.5px;
+  font-weight: 700;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #93a1b8;
+  background: rgba(0, 0, 0, 0.38);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  padding: 3px 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cc-ext-cc-badge.is-live {
+  color: #70e8ff;
+  background: rgba(54, 198, 245, 0.14);
+  border-color: rgba(84, 212, 248, 0.5);
+}
+
+.cc-ext-cc-badge.is-flash {
+  color: #ffffff;
+  background: rgba(77, 255, 136, 0.25);
+  border-color: rgba(77, 255, 136, 0.85);
+}
+
+.cc-range {
+  flex: 1 1 80px;
+  accent-color: #f4a82e;
+  cursor: pointer;
+}
+
+.cc-range-val {
+  font-size: 11px;
+  font-weight: 700;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #f4a82e;
+  min-width: 38px;
+}
+
+/* ── 7. External Cheap Knob / Pad Controller Full-Screen Companion ── */
+.cc-ext-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  gap: 10px;
+}
+
+.cc-ext-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: linear-gradient(180deg, rgba(24, 30, 42, 0.9), rgba(14, 18, 26, 0.95));
+}
+
+.cc-ext-tool-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 240px;
+  flex: 1 1 260px;
+}
+
+.cc-ext-target-select {
+  max-width: 340px;
+}
+
+.cc-bank-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0.42);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.cc-bank-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #aebad0;
+  font-size: 11px;
+  font-weight: 800;
+  padding: 5px 14px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.cc-bank-btn:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.cc-bank-btn.is-active {
+  color: #ffffff;
+  background: rgba(244, 168, 46, 0.26);
+  border-color: rgba(244, 168, 46, 0.78);
+}
+
+.cc-ext-cc-hero {
+  padding: 5px 12px;
+  font-size: 11px;
+}
+
+.cc-profile-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: 8px;
+  background: rgba(16, 20, 28, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+/* 8-Knob Rotary Bank Grid (4x2 Full-Screen Studio Deck) */
+.cc-ext-knob-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  flex: 1 1 auto;
+}
+
+.cc-knob-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 12px 12px 11px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  background-color: #141923;
+  background-image:
+    radial-gradient(ellipse at 50% 0%, rgba(255, 255, 255, 0.06) 0%, transparent 65%, rgba(0, 0, 0, 0.35) 100%),
+    linear-gradient(180deg, rgba(28, 34, 46, 0.88), rgba(14, 18, 25, 0.96)),
+    url('../assets/hw/panel-aluminum.webp');
+  background-size: 100% 100%, 100% 100%, 256px 256px;
+  background-repeat: no-repeat, no-repeat, repeat;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 6px 18px rgba(0, 0, 0, 0.42);
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.cc-knob-card.is-learning {
+  border-color: rgba(255, 194, 72, 0.9);
+  box-shadow: 0 0 22px rgba(244, 168, 46, 0.32), inset 0 1px 0 rgba(255, 224, 150, 0.25);
+}
+
+.cc-knob-top {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.cc-knob-slot-tag {
+  font-size: 10px;
+  font-weight: 800;
+  color: #7d8ca8;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.cc-knob-cc-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cc-knob-cc-tag {
+  font-size: 10px;
+  font-weight: 800;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #a8bbd6;
+  background: rgba(0, 0, 0, 0.44);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  padding: 2px 7px;
+}
+
+.cc-knob-cc-tag.is-learned {
+  color: #74f9a6;
+  border-color: rgba(77, 255, 136, 0.5);
+  background: rgba(58, 228, 122, 0.14);
+}
+
+.cc-knob-clear {
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: #9ba8be;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0;
+}
+
+.cc-knob-clear:hover {
+  color: #ffffff;
+  border-color: rgba(244, 68, 82, 0.7);
+  background: rgba(244, 68, 82, 0.25);
+}
+
+.cc-knob-clear[hidden] {
+  display: none;
+}
+
+.cc-dial-hit {
+  width: 108px;
+  height: 108px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  cursor: ns-resize;
+  transition: transform 0.08s ease;
+}
+
+.cc-dial-hit:hover,
+.cc-dial-hit.is-dragging {
+  transform: scale(1.04);
+}
+
+.cc-dial-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.65));
+}
+
+.cc-knob-name {
+  font-size: 12px;
+  font-weight: 700;
+  color: #edf3fc;
+  text-align: center;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cc-knob-val {
+  font-size: 12px;
+  font-weight: 800;
+  color: #7ccaff;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.cc-knob-learn-btn {
+  width: 100%;
+  text-align: center;
+  padding: 5px 8px;
+}
+
+.cc-ext-footer {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 12px;
+}
+
+.cc-ext-pad-row {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.cc-ext-pad {
+  appearance: none;
+  height: 44px;
+  border-radius: 6px;
+  border: 1px solid rgba(88, 182, 255, 0.34);
+  background: linear-gradient(180deg, rgba(44, 60, 88, 0.5), rgba(20, 28, 42, 0.8));
+  color: #e6effc;
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 4px;
+}
+
+.cc-ext-pad:hover {
+  border-color: rgba(88, 182, 255, 0.78);
+  background: rgba(88, 182, 255, 0.24);
+  color: #ffffff;
+}
+
+.cc-ext-pad:active {
+  transform: scale(0.96);
+}
+
+/* ── 8. Status-Bar "Controllers ▾" Button & Upward Popover Menu ── */
+.ptog.cc-menu-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.ptog.cc-menu-btn.is-hw-live {
+  color: #76faa8;
+  border-color: rgba(77, 255, 136, 0.58);
+  background: rgba(42, 168, 92, 0.2);
+}
+
+.cc-menu-live-dot {
+  display: inline-block;
+  font-size: 9px;
+  line-height: 1;
+  color: #4dff88;
+  text-shadow: 0 0 8px rgba(77, 255, 136, 0.85);
+  flex-shrink: 0;
+}
+
+.cc-menu-pop {
+  position: fixed;
+  z-index: 460;
+  width: 310px;
+  max-width: calc(100vw - 16px);
+  padding: 7px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: linear-gradient(180deg, #1b202b 0%, #11151d 100%);
+  box-shadow:
+    0 18px 46px rgba(0, 0, 0, 0.72),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  color: #edf2fb;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-family: var(--ui, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif);
+}
+
+.cc-menu-pop[hidden] {
+  display: none;
+}
+
+.cc-menu-sec-hdr {
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: #7e8da6;
+  padding: 4px 8px 2px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.cc-menu-sep {
+  height: 1px;
+  background: rgba(255, 255, 255, 0.1);
+  margin: 4px 4px;
+}
+
+.cc-menu-item {
+  appearance: none;
+  width: 100%;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #e9effa;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 9px;
+  border-radius: 7px;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.1s ease, border-color 0.1s ease;
+}
+
+.cc-menu-item:hover,
+.cc-menu-item:focus-visible {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.12);
+  outline: none;
+}
+
+.cc-menu-item.is-current {
+  background: rgba(88, 182, 255, 0.14);
+  border-color: rgba(88, 182, 255, 0.42);
+}
+
+.cc-menu-item-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.cc-menu-item-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: #f3f7fe;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cc-menu-item-sub {
+  font-size: 10px;
+  font-weight: 500;
+  color: #8f9eb8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cc-menu-pill {
+  flex-shrink: 0;
+  font-size: 10px;
+  font-weight: 700;
+  color: #9ba8bf;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  padding: 2px 8px;
+  white-space: nowrap;
+}
+
+.cc-menu-pill.is-live {
+  color: #74f9a6;
+  background: rgba(58, 228, 122, 0.16);
+  border-color: rgba(77, 255, 136, 0.5);
+}
+
+.cc-menu-shortcut {
+  padding: 6px 9px;
+}
+
+.cc-menu-kbd {
+  flex-shrink: 0;
+  font-size: 10px;
+  font-weight: 700;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #9ba9c2;
+  background: rgba(0, 0, 0, 0.38);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 4px;
+  padding: 2px 6px;
+}
+
+/* ── 8b. Top-Bar Push 3 Layout ▾ Dropdown & MPE Instrument / Drum Editor Controls ── */
+.cc-layout-btn {
+  border-color: rgba(244, 168, 46, 0.52);
+  background: linear-gradient(180deg, rgba(244, 168, 46, 0.2), rgba(180, 114, 24, 0.14));
+  color: #ffe2ad;
+  font-weight: 700;
+  padding: 4px 11px;
+}
+
+.cc-layout-btn:hover,
+.cc-layout-btn.is-active {
+  color: #ffffff;
+  border-color: rgba(255, 198, 86, 0.85);
+  background: linear-gradient(180deg, rgba(244, 168, 46, 0.34), rgba(180, 114, 24, 0.24));
+  box-shadow: 0 0 14px rgba(244, 168, 46, 0.28);
+}
+
+.cc-layout-pop {
+  width: 360px;
+  max-height: min(520px, calc(100vh - 80px));
+  overflow-y: auto;
+  bottom: auto;
+}
+
+/* MPE Pad Matrix Enhancements: Drum 450ms Hold Ring, Active Edited Pad, Scale Root & Live Source */
+.cc-pad.is-drum-holding {
+  border-color: rgba(88, 218, 255, 0.96);
+  box-shadow:
+    0 0 16px rgba(88, 218, 255, 0.72),
+    inset 0 0 12px rgba(244, 168, 46, 0.45);
+}
+
+.cc-pad.is-drum-holding::after {
+  opacity: 1;
+  background: linear-gradient(90deg, #58d8ff, #f4a82e);
+}
+
+.cc-pad.is-drum-editing {
+  border-color: #ffffff;
+  box-shadow:
+    0 0 0 2px rgba(244, 168, 46, 0.9),
+    0 0 18px rgba(244, 168, 46, 0.65);
+}
+
+.cc-pad.is-root-pad {
+  border-color: rgba(124, 255, 174, 0.92);
+  box-shadow:
+    inset 0 0 14px rgba(77, 255, 136, 0.45),
+    0 0 10px rgba(77, 255, 136, 0.28);
+}
+
+.cc-pad.is-src-active {
+  border-color: #ffffff;
+  box-shadow:
+    0 0 14px rgba(var(--pad-rgb, 88, 182, 255), 0.75),
+    inset 0 0 10px rgba(255, 255, 255, 0.35);
+}
+
+/* Right-Deck Live Instrument, Scale & Drum Editor Card */
+.cc-inst-card {
+  border-color: rgba(88, 182, 255, 0.28);
+}
+
+.cc-live-rig-btn {
+  border-color: rgba(77, 255, 136, 0.55);
+  background: linear-gradient(180deg, rgba(58, 228, 122, 0.22), rgba(28, 146, 78, 0.18));
+  color: #b8ffd2;
+  font-weight: 800;
+  font-size: 10.5px;
+  padding: 3px 9px;
+}
+
+.cc-live-rig-btn:hover {
+  color: #ffffff;
+  border-color: rgba(112, 255, 164, 0.9);
+  background: linear-gradient(180deg, rgba(64, 240, 132, 0.34), rgba(34, 164, 88, 0.26));
+}
+
+.cc-drum-edit-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 9px;
+  border-radius: 7px;
+  border: 1px solid rgba(244, 168, 46, 0.72);
+  background: linear-gradient(180deg, rgba(244, 168, 46, 0.2), rgba(146, 62, 22, 0.18));
+  box-shadow: 0 0 14px rgba(244, 168, 46, 0.2);
+}
+
+.cc-drum-edit-banner[hidden] {
+  display: none;
+}
+
+.cc-drum-edit-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cc-drum-edit-title {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: #ffe8b8;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.cc-drum-page-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.cc-drum-page-btn {
+  padding: 4px 6px;
+  font-size: 10.5px;
+  text-align: center;
+}
+
+.cc-drum-done-btn {
+  padding: 2px 9px;
+  font-size: 10.5px;
+  border-color: rgba(255, 255, 255, 0.32);
+  color: #ffffff;
+}
+
+.cc-live-src-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  padding: 3px;
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0.42);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.cc-cat-tabs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.cc-cat-tab {
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+  color: #a6b4ca;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 3px 7px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.cc-cat-tab:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.cc-cat-tab.is-active {
+  color: #ffffff;
+  background: rgba(188, 132, 255, 0.24);
+  border-color: rgba(188, 132, 255, 0.72);
+}
+
+.cc-patch-select {
+  width: 100%;
+  flex: 0 0 auto;
+  height: 28px;
+  min-height: 28px;
+  max-height: 30px;
+}
+
+.cc-scale-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.cc-scale-root {
+  flex: 0 0 60px;
+  padding: 4px 7px;
+}
+
+.cc-scale-name {
+  flex: 1 1 100px;
+  padding: 4px 7px;
+}
+
+.cc-oct-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cc-oct-btn {
+  padding: 3px 7px;
+  font-weight: 800;
+}
+
+.cc-oct-val {
+  font-size: 10.5px;
+  font-weight: 700;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #8ad6ff;
+  min-width: 34px;
+  text-align: center;
+}
+
+.cc-drum-kit-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.cc-drum-kit-sec.is-emphasized .cc-field-lbl {
+  color: #ffc56c;
+}
+
+.cc-kit-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding: 3px;
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0.42);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+/* ── 9. Responsive Breakpoints ── */
+@media (max-width: 1120px) {
+  .cc-split-stage {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .cc-ext-knob-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .cc-ext-footer {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 760px) {
+  .cc-console {
+    padding: 8px 14px 12px;
+  }
+
+  .cc-hero-stage {
+    grid-template-columns: 36px minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .cc-enc-cap {
+    width: 30px;
+    height: 30px;
+  }
+
+  .cc-pads-grid {
+    gap: 4px;
+    padding: 6px;
+  }
+
+  .cc-ext-pad-row {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}

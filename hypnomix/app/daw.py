@@ -3591,6 +3591,9 @@ def handle_get(path, q, token):
     if path.startswith("/api/daw/groove_drummer/"):
         from hypnomix.app import daw_groove_drummer as DGD
         return DGD.handle_get(path, q)
+    if path.startswith("/api/daw/push"):
+        from hypnomix.app import push3_bridge as P3
+        return P3.handle_get(path, q)
     return None
 
 
@@ -5199,6 +5202,9 @@ def handle_post(path, body):
             "engine_error": engine_error,
             "record_format": record_format,
         }
+    if path.startswith("/api/daw/push"):
+        from hypnomix.app import push3_bridge as P3
+        return P3.handle_post(path, body)
     if path == "/api/daw/generate":
         payload = body if isinstance(body, dict) else {}
         blocked = _generative_reaper_gate(payload)
