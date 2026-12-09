@@ -3,6 +3,20 @@
 All notable changes to HypnoMix are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the version numbers follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Render and measure (HypnoMix Studio):** the Assistant can bounce up to 30 seconds of the mix and report integrated LUFS, true peak, sample peak, RMS and clipping, after your click. It can bounce the stretch a second time with mixer settings tried and then put back, and a later card for a change that measured as clipping says so.
+
+### Changed
+
+- **Your moves stand:** the Assistant no longer proposes a change over a fader, pan, mute or solo you moved since it read it, and approving a card does nothing if what it changes moved while it waited.
+
+### Fixed
+
+- **Same sound at any buffer size (HypnoMix Studio):** the Entrancer, Genre FX and Dubstep effects no longer change their sound when the host's buffer isn't a multiple of 32 samples (a render at 441 or 1000 samples could differ audibly). At 64, 128, 256 or 512 they sound as before.
+
 ## [1.3.2] - 2026-12-09
 
 `1.3.1` was superseded before public release so `1.3.2` is the first public `1.3` release with 100% green macOS and Windows CI (no `skip_checks`).

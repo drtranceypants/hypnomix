@@ -2365,7 +2365,8 @@ end
 -- ---------------------------------------------------------------------------
 -- Sub-block render
 -- ---------------------------------------------------------------------------
-local function run_sub(m, first, il, ir, ol, or_)
+-- m samples from `first`, which is sample i0 of the control block (a host block can end part way through one)
+local function run_sub(m, first, i0, il, ir, ol, or_)
 	local keep = P.keep
 	local f_on, d_on, c_on, m_on, t_on = F.on, D.on, C.on, M.on, T.on
 	local g_on, y_on, h_on, r_on = GT.on, DL.on, TH.on, R.on
@@ -2373,8 +2374,8 @@ local function run_sub(m, first, il, ir, ol, or_)
 	local wet_on = O.wet_on
 	local ceil = O.ceil
 	local duck_need = (y_on and DL.duck > 0.2) or (r_on and R.duck > 0.2)
-	local gd, gw = O.gd0, O.gw0
 	local dwd, dww = O.dwd, O.dww
+	local gd, gw = O.gd0 + dwd * i0, O.gw0 + dww * i0
 	local sum_d, sum_w = 0.0, 0.0
 	local lg = LM.g
 	local tinc = T.inc
@@ -2398,11 +2399,11 @@ local function run_sub(m, first, il, ir, ol, or_)
 				wl, wr = f_trem(wl, wr)
 				T.ph = T.ph + tinc
 			end
-			if g_on then wl, wr = f_gate(wl, wr, s - first) end
+			if g_on then wl, wr = f_gate(wl, wr, s - first + i0) end
 			if y_on then wl, wr = f_delay(wl, wr) end
 			if h_on then wl, wr = f_throw(wl, wr) end
 			if r_on then wl, wr = f_reverb(wl, wr) end
-			if p_on then wl, wr = f_pump(wl, wr, s - first) end
+			if p_on then wl, wr = f_pump(wl, wr, s - first + i0) end
 			if l_on then wl, wr = f_glue(wl, wr) end
 			if w_on then wl, wr = f_width(wl, wr) end
 			if k_on then wl, wr = f_tape(wl, wr) end
@@ -2434,8 +2435,10 @@ local function run_sub(m, first, il, ir, ol, or_)
 	end
 	O.pk = pk
 	-- slow loudness match (2 s detectors, +/- 6 dB)
-	if wet_on then
-		local d, w = LM.d + LM.ad * (sum_d / m - LM.d), LM.w + LM.ad * (sum_w / m - LM.w)
+	if i0 == 0 then S.sum_d, S.sum_w = 0.0, 0.0 end
+	S.sum_d, S.sum_w = S.sum_d + sum_d, S.sum_w + sum_w
+	if wet_on and i0 + m >= SUB then
+		local d, w = LM.d + LM.ad * (S.sum_d / SUB - LM.d), LM.w + LM.ad * (S.sum_w / SUB - LM.w)
 		LM.d, LM.w = d, w
 		if d > 1e-7 and w > 1e-9 then
 			local tg = clamp(sqrt(d / w), 0.5, 2.0)
@@ -2458,6 +2461,7 @@ function dsp_init(rate)
 	S.genre, S.prog = -1, -1
 	S.first = true
 	S.fbeat = 0.0
+	S.left, S.sum_d, S.sum_w = 0, 0.0, 0.0
 	S.rng = 12345.0
 	TS.rd = 0.99
 	M.w = 1
@@ -2539,12 +2543,18 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 		end
 	end
 
+	-- the control clock counts samples, not host blocks, so the sound does not depend on the audio block size
 	local pos = 0
 	while pos < n_samples do
+		if S.left == 0 then
+			-- the nudge keeps a step that starts exactly on this sample from flipping with rounding
+			control(SUB, S.fbeat + pos * bps + 1e-9, bps, bpm)
+			S.left = SUB
+		end
 		local m = n_samples - pos
-		if m > SUB then m = SUB end
-		control(m, S.fbeat + pos * bps, bps, bpm)
-		run_sub(m, pos + 1, in_l, in_r, out_l, out_r)
+		if m > S.left then m = S.left end
+		run_sub(m, pos + 1, SUB - S.left, in_l, in_r, out_l, out_r)
+		S.left = S.left - m
 		pos = pos + m
 	end
 	S.fbeat = S.fbeat + n_samples * bps

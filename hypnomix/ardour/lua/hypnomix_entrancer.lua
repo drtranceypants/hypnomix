@@ -159,6 +159,9 @@ local first_run = true
 local iso_hold_samp = 0
 local dly_hold_samp = 0
 local mode_xfade_rem = 0
+-- Control blocks run on across host buffers, so a render doesn't depend on the buffer size.
+local blk_left, blk_len = 0, 0
+local ctl = {}
 local prev_modes = { -1, -1, -1, -1, -1 }
 local was_iso_on  = false
 local was_filt_on = false
@@ -567,6 +570,8 @@ function dsp_init (rate)
 	dly_hold_samp = 0
 	filt_was_active = false
 	mode_xfade_rem = 0
+	blk_left, blk_len = 0, 0
+	ctl = { kd_sum = 0.0, kd_cnt = 0, kd_len = 0 }
 	for i = 1, 5 do prev_modes[i] = -1 end
 	was_iso_on, was_filt_on, was_kl_on = false, false, false
 	was_sat_on, was_dist_on, was_ph_on, was_rev_on, was_dly_on = false, false, false, false, false
@@ -825,10 +830,7 @@ function dsp_run (ins, outs, n_samples)
 	local iso_off_unity = (abs(t_iso_l - 1.0) > 0.0008) or (abs(t_iso_m - 1.0) > 0.0008) or (abs(t_iso_h - 1.0) > 0.0008)
 	if iso_off_unity then
 		iso_hold_samp = math.ceil(0.220 * srate)
-	elseif iso_hold_samp > 0 then
-		iso_hold_samp = math.max(0, iso_hold_samp - n_samples)
 	end
-	c.tgt_iso_eng = (iso_hold_samp > 0) and 1.0 or 0.0
 
 	if first_run then
 		p[1]  = ctrl[1]  or 0.00
@@ -860,30 +862,38 @@ function dsp_run (ins, outs, n_samples)
 	local dl_idx = dly_idx
 	local _dly_l, _dly_r = dly_l, dly_r
 
-	-- Block-rate DJ filter coefficients pre-allocated
-	local lp1_a1, lp1_a2, lp1_a3 = 0.0, 0.0, 0.0
-	local lp2_a1, lp2_a2, lp2_a3 = 0.0, 0.0, 0.0
-	local hp1_a1, hp1_a2, hp1_a3 = 0.0, 0.0, 0.0
-	local hp2_a1, hp2_a2, hp2_a3 = 0.0, 0.0, 0.0
-	local apl_a1, apl_a2, apl_a3, kap_l = 0.0, 0.0, 0.0, 1.0
-	local aph_a1, aph_a2, aph_a3, kap_h = 0.0, 0.0, 0.0, 1.0
+	-- Block-rate DJ filter coefficients and switches, kept from the last control block
+	local lp1_a1, lp1_a2, lp1_a3 = ctl.lp1_a1 or 0.0, ctl.lp1_a2 or 0.0, ctl.lp1_a3 or 0.0
+	local lp2_a1, lp2_a2, lp2_a3 = ctl.lp2_a1 or 0.0, ctl.lp2_a2 or 0.0, ctl.lp2_a3 or 0.0
+	local hp1_a1, hp1_a2, hp1_a3 = ctl.hp1_a1 or 0.0, ctl.hp1_a2 or 0.0, ctl.hp1_a3 or 0.0
+	local hp2_a1, hp2_a2, hp2_a3 = ctl.hp2_a1 or 0.0, ctl.hp2_a2 or 0.0, ctl.hp2_a3 or 0.0
+	local apl_a1, apl_a2, apl_a3, kap_l = ctl.apl_a1 or 0.0, ctl.apl_a2 or 0.0, ctl.apl_a3 or 0.0, ctl.kap_l or 1.0
+	local aph_a1, aph_a2, aph_a3, kap_h = ctl.aph_a1 or 0.0, ctl.aph_a2 or 0.0, ctl.aph_a3 or 0.0, ctl.kap_h or 1.0
 	local filt_active = filt_was_active
-	local filt_seed   = false
-	local iso_active  = false
-	local kl_active   = false
-	local dly_run     = false
-	local need_tenv   = false
-	local blk_tgt_penv = 1.0
-	local blk_tgt_genv = 1.0
+	local filt_seed   = ctl.filt_seed or false
+	local iso_active  = ctl.iso_active or false
+	local kl_active   = ctl.kl_active or false
+	local dly_run     = ctl.dly_run or false
+	local need_tenv   = ctl.need_tenv or false
+	local blk_tgt_penv = ctl.penv or 1.0
+	local blk_tgt_genv = ctl.genv or 1.0
 
 	local pos = 1
 	while pos <= n_samples do
-		local blk = n_samples - pos + 1
-		local blk_max = filt_active and FILT_BLOCK or CTRL_BLOCK
-		if blk > blk_max then blk = blk_max end
-		local blk_end = pos + blk - 1
+		local fresh = blk_left == 0
+		if fresh then
+			blk_len = filt_active and FILT_BLOCK or CTRL_BLOCK
+			blk_left = blk_len
+		end
+		local blk = blk_len
+		local run = n_samples - pos + 1
+		if run > blk_left then run = blk_left end
+		local blk_end = pos + run - 1
 
-		do
+		if fresh then
+			if not iso_off_unity and iso_hold_samp > 0 then iso_hold_samp = math.max(0, iso_hold_samp - blk) end
+			c.tgt_iso_eng = (iso_hold_samp > 0) and 1.0 or 0.0
+
 			local tau_s = (mode_xfade_rem > 0) and 0.048 or 0.022
 			if mode_xfade_rem > 0 then mode_xfade_rem = math.max(0, mode_xfade_rem - blk) end
 			local sm, sm_p11, fslew_blk
@@ -1156,21 +1166,17 @@ function dsp_run (ins, outs, n_samples)
 			c.tgt_pump_ddry = p_pddry and 1.0 or 0.0
 
 			-- Audio Kick / Downbeat Phase Detector (only when AUTO BT is explicitly enabled)
-			if c.pump_on and p_pauto then
-				local bsum = 0.0
-				local bcnt = 0
-				for ki = pos, blk_end, 4 do
-					bsum = bsum + 0.5 * (in_l[ki] + in_r[ki])
-					bcnt = bcnt + 1
-				end
-				local blk_mid = bcnt > 0 and (bsum / bcnt) or 0.0
+			if c.pump_on and p_pauto and ctl.kd_cnt > 0 then
+				local blk_mid = ctl.kd_sum / ctl.kd_cnt
+				local kd_at = _ms[13] - c.beat_inc * ctl.kd_len  -- beat position of the block it heard
+				if kd_at < 0.0 then kd_at = kd_at + bar_beats end
 				kd_lp = kd_lp + 0.22 * (blk_mid - kd_lp)
 				local ke = abs(kd_lp)
 				kd_fast = kd_fast + (ke > kd_fast and 0.28 or 0.05) * (ke - kd_fast)
 				kd_slow = kd_slow + 0.012 * (ke - kd_slow)
 				local flux = kd_fast - 1.22 * kd_slow
 				if flux > 0.010 then
-					local b_frac = _ms[13] - floor(_ms[13])
+					local b_frac = kd_at - floor(kd_at)
 					local ang = TWO_PI * b_frac
 					kd_cos = 0.992 * kd_cos + flux * cos(ang)
 					kd_sin = 0.992 * kd_sin + flux * sin(ang)
@@ -1184,7 +1190,7 @@ function dsp_run (ins, outs, n_samples)
 						if kd_beat_off < 0.0 then kd_beat_off = kd_beat_off + 1.0 elseif kd_beat_off >= 1.0 then kd_beat_off = kd_beat_off - 1.0 end
 					end
 					if bar_beats >= 3.5 and bar_beats <= 4.5 then
-						local adj_b = _ms[13] - kd_beat_off
+						local adj_b = kd_at - kd_beat_off
 						if adj_b < 0.0 then adj_b = adj_b + bar_beats end
 						local slot = (floor(adj_b + 0.5) % 4) + 1
 						for bi = 1, 4 do kd_bar_bins[bi] = kd_bar_bins[bi] * 0.994 end
@@ -1293,9 +1299,21 @@ function dsp_run (ins, outs, n_samples)
 				_cf[25] = 1.0
 				for k = 1, 4 do fdn_cur[k] = fdn_tgt[k] end
 			end
+
+			c.bypass = not c.any_active and _cf[18] <= 0.0001 and warmup_pos >= warmup_len and c.proc_dry >= 0.9999
+			c.tenv_tog = false
+			ctl.kd_sum, ctl.kd_cnt, ctl.kd_len = 0.0, 0, blk
 		end
 
-		if not c.any_active and _cf[18] <= 0.0001 and warmup_pos >= warmup_len and c.proc_dry >= 0.9999 then
+		if p_pauto and c.pump_on then
+			local first = blk_len - blk_left
+			for ki = pos + (-first) % 4, blk_end, 4 do
+				ctl.kd_sum = ctl.kd_sum + 0.5 * (in_l[ki] + in_r[ki])
+				ctl.kd_cnt = ctl.kd_cnt + 1
+			end
+		end
+
+		if c.bypass then
 			was_iso_on, was_filt_on, was_sat_on, was_kl_on, was_dist_on, was_ph_on, was_rev_on, was_dly_on = false, false, false, false, false, false, false, false
 			_cf[11], _cf[12], _cf[13], _cf[18], _cf[25] = 1.0, 0.0, 0.0, 0.0, 1.0
 			for s = pos, blk_end do
@@ -1305,8 +1323,9 @@ function dsp_run (ins, outs, n_samples)
 				out_l[s] = rl
 				out_r[s] = rr
 			end
-			_ms[13] = _ms[13] + c.beat_inc * blk
+			_ms[13] = _ms[13] + c.beat_inc * run
 			while _ms[13] >= c.bar_beats do _ms[13] = _ms[13] - c.bar_beats end
+			blk_left = blk_left - run
 			pos = blk_end + 1
 		else
 			if iso_active and not was_iso_on then
@@ -1357,7 +1376,7 @@ function dsp_run (ins, outs, n_samples)
 			local tgt_rev_gain, tgt_dly_gain, tgt_dly_drums, tgt_pump_ddry, tgt_ceil_eng =
 				c.tgt_rev_gain, c.tgt_dly_gain, c.tgt_dly_drums, c.tgt_pump_ddry, c.tgt_ceil_eng
 			local d_gate = _denv[3]
-			local tenv_tog = false
+			local tenv_tog = c.tenv_tog
 
 			for s = pos, blk_end do
 				local raw_l = in_l[s]
@@ -1903,11 +1922,22 @@ function dsp_run (ins, outs, n_samples)
 
 			_cf[10], _cf[11], _cf[12], _cf[13], _cf[14], _cf[17], _cf[18], _cf[21], _cf[25] =
 				cf10, cf11, cf12, cf13, cf14, cf17, cf18, cf21, cf25
-			_ms[13] = _ms[13] + c.beat_inc * blk
+			c.tenv_tog = tenv_tog
+			_ms[13] = _ms[13] + c.beat_inc * run
 			while _ms[13] >= c.bar_beats do _ms[13] = _ms[13] - c.bar_beats end
+			blk_left = blk_left - run
 			pos = blk_end + 1
 		end
 	end
+
+	ctl.lp1_a1, ctl.lp1_a2, ctl.lp1_a3 = lp1_a1, lp1_a2, lp1_a3
+	ctl.lp2_a1, ctl.lp2_a2, ctl.lp2_a3 = lp2_a1, lp2_a2, lp2_a3
+	ctl.hp1_a1, ctl.hp1_a2, ctl.hp1_a3 = hp1_a1, hp1_a2, hp1_a3
+	ctl.hp2_a1, ctl.hp2_a2, ctl.hp2_a3 = hp2_a1, hp2_a2, hp2_a3
+	ctl.apl_a1, ctl.apl_a2, ctl.apl_a3, ctl.kap_l = apl_a1, apl_a2, apl_a3, kap_l
+	ctl.aph_a1, ctl.aph_a2, ctl.aph_a3, ctl.kap_h = aph_a1, aph_a2, aph_a3, kap_h
+	ctl.filt_seed, ctl.iso_active, ctl.kl_active = filt_seed, iso_active, kl_active
+	ctl.dly_run, ctl.need_tenv, ctl.penv, ctl.genv = dly_run, need_tenv, blk_tgt_penv, blk_tgt_genv
 
 	-- Buffer-rate denormal guard (once per dsp_run buffer instead of every 8 samples -> 65x fewer checks)
 	for i = 1, 16 do local v = _djf[i]; if v ~= v or (v < DENORM and v > -DENORM) then _djf[i] = 0.0 end end

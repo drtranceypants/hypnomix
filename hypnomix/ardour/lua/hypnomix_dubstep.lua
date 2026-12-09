@@ -258,6 +258,7 @@ local srate = 48000.0
 local sin, cos, tan, abs, floor, exp = math.sin, math.cos, math.tan, math.abs, math.floor, math.exp
 local PI, TWO_PI = math.pi, 2.0 * math.pi
 local CTRL_BLOCK = 32
+local blk_left = 0              -- samples still to play in this control block: it runs on across host blocks
 local SOLO = (DUB_SOLO == true)
 
 local DIV_CPB   = { 0.25, 0.5, 1.0, 2.0, 3.0, 4.0, 6.0, 8.0 }
@@ -409,6 +410,7 @@ local function reset_state()
 	for i = 1, 12 do Y.h[i] = 0.0; Y.hf[i] = 0.0; Y.hc[i] = 0.0 end
 	beat_phase = 0.0
 	prev_g, prev_side_g, prev_low_g = 0.0, 1.0, 1.0
+	blk_left = 0
 end
 
 function dsp_init(rate)
@@ -529,7 +531,8 @@ local function read_params(ctrl)
 end
 
 local function eval_block(blk)
-	local bp = beat_phase * C.feel
+	-- the nudge keeps a step that starts exactly on this sample from flipping with the host's rounding
+	local bp = (beat_phase + 1e-9) * C.feel
 	local w = P.wobble * P.mix_wet
 	local rate_i, shape, voice, vow_mode, pit = P.wob_rate, P.wob_shape, 0, 0, 0
 	local fill_tgt, gate_tgt, u, lfo_ph = 0.0, 1.0, 0.0, 0.0
@@ -763,11 +766,15 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 	local pos = 1
 
 	while pos <= n_samples do
-		local blk_end = pos + CTRL_BLOCK - 1
-		if blk_end > n_samples then blk_end = n_samples end
-		local blk = blk_end - pos + 1
-		C.decay = exp(-blk / (srate * 0.045))
-		eval_block(blk)
+		-- the control clock counts samples, not host blocks, so the sound does not depend on the audio block size
+		if blk_left == 0 then
+			C.decay = exp(-CTRL_BLOCK / (srate * 0.045))
+			eval_block(CTRL_BLOCK)
+			blk_left = CTRL_BLOCK
+		end
+		local blk = blk_left
+		if blk > n_samples - pos + 1 then blk = n_samples - pos + 1 end
+		local blk_end = pos + blk - 1
 
 		local cg, csd, cl = prev_g, prev_side_g, prev_low_g
 		local dg, dsd, dl = C.dg, C.dsd, C.dl
@@ -1133,6 +1140,7 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 
 		prev_g, prev_side_g, prev_low_g = cg, csd, cl
 		beat_phase = beat_phase + bps * blk
+		blk_left = blk_left - blk
 		pos = blk_end + 1
 	end
 end
