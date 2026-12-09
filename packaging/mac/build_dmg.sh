@@ -101,8 +101,8 @@ echo "-- compiling Python files ahead (the app never writes inside itself)"
 "$py" -m compileall -q -j 0 "$res/python/lib" >/dev/null 2>&1 || "$py" -m compileall -q "$res/python/lib" >/dev/null 2>&1 || true
 # an Intel build made on Apple silicon runs its Python through Rosetta, or not at all: then it ships without .pyc
 
-echo "-- verifying macOS 12.0 minimum OS and $arch slices"
-python3 "$here/check_minos.py" --max-minos 12.0 --arch "$arch" "$app"
+echo "-- verifying macOS 12.7 minimum OS and $arch slices"
+python3 "$here/check_minos.py" --max-minos 12.7 --arch "$arch" "$app"
 
 echo "-- signing"
 # every Mach-O inside (Python, its packages and ffmpeg), innermost first, then the app; with a Developer ID under the hardened runtime, otherwise ad hoc

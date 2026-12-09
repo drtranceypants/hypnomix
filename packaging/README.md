@@ -11,7 +11,7 @@ the `assistant` and `critique` extras, and an ffmpeg program. The GPL extras (`r
 | `HypnoMix-engine-<engine version>-<platform>.tar.gz` | `packaging/mac/build_engine_archive.sh KIT` | the **HypnoMix Studio add-on**, not an installer: the engine kit as an archive of its own, uploaded by hand to a release and added from Setup on a click. The first one, engine 0.1.0, is published for `mac-arm64` only (see "HypnoMix Studio, the add-on") |
 | `Hypnomix-<v>-windows-x64-setup.exe` | `packaging/windows/build.ps1` (on Windows; Inno Setup 6) | per-user install to `%LOCALAPPDATA%\Programs\Hypnomix`, Start menu entries, optional Live setup |
 
-Output lands in `packaging/dist/` (ignored by git). Both Mac architectures build on one Apple silicon Mac, target macOS 12.0 (`LSMinimumSystemVersion = 12.0`, including Intel macOS 12.7.6 Monterey), and are verified by `packaging/mac/check_minos.py` before signing so no bundled Python wheel or binary exceeds `minos 12.0`.
+Output lands in `packaging/dist/` (ignored by git). Both Mac architectures build on one Apple silicon Mac, target macOS 12 (`LSMinimumSystemVersion = 12.0`, including Intel macOS 12.7.6 Monterey), and are verified by `packaging/mac/check_minos.py` before signing so no bundled Python wheel or binary exceeds `minos 12.7` (allowing `scipy`'s `macosx_12_0_arm64` wheels built at `minos 12.3` while blocking macOS 13.0+ Ventura wheels).
 
 ## HypnoMix Studio, the add-on (its own DAW)
 

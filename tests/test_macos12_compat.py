@@ -6,7 +6,7 @@ uses WebKit from macOS 12.7.6 (~Safari 15.6.1). These tests ensure:
 2. Every CSS color-mix() declaration has a Safari 15.6.1 fallback immediately before it, and
    no custom property (--var) carries color-mix().
 3. Every backdrop-filter rule also includes -webkit-backdrop-filter.
-4. packaging/mac/build_dmg.sh enforces minos <= 12.0 via packaging/mac/check_minos.py.
+4. packaging/mac/build_dmg.sh enforces minos <= 12.7 via packaging/mac/check_minos.py.
 """
 import importlib.util
 import json
@@ -156,7 +156,7 @@ class MacBuildMinosGateTest(unittest.TestCase):
         txt = BUILD_DMG_PATH.read_text(encoding="utf-8")
         self.assertIn("target=x86_64-apple-macos12", txt)
         self.assertIn("<key>LSMinimumSystemVersion</key><string>12.0</string>", txt)
-        self.assertIn('check_minos.py" --max-minos 12.0 --arch "$arch"', txt)
+        self.assertIn('check_minos.py" --max-minos 12.7 --arch "$arch"', txt)
 
     def test_parse_minos_build_version_and_legacy(self):
         mod = _load_check_minos()
@@ -196,19 +196,19 @@ Load command 8
                 str(f_arm): ["arm64"],
             }
             minos_map = {
-                str(f_ok): (11, 0),
+                str(f_ok): (12, 3),
                 str(f_uni): (10, 15),
                 str(f_new): (13, 0),
                 str(f_arm): (12, 0),
             }
             with mock.patch.object(mod, "read_archs", side_effect=lambda p: archs_map[str(p)]), \
                  mock.patch.object(mod, "read_minos", side_effect=lambda p, arch=None: minos_map[str(p)]):
-                counts, bad = mod.check_paths([td], "12.0", arch="x86_64")
-            self.assertEqual(counts["11.0"], 1)
+                counts, bad = mod.check_paths([td], "12.7", arch="x86_64")
+            self.assertEqual(counts["12.3"], 1)
             self.assertEqual(counts["10.15"], 1)
             self.assertEqual(counts["13.0"], 1)
             self.assertEqual(len(bad), 2)
-            self.assertTrue(any("too_new.dylib" in b and "13.0 > 12.0" in b for b in bad))
+            self.assertTrue(any("too_new.dylib" in b and "13.0 > 12.7" in b for b in bad))
             self.assertTrue(any("arm_only.dylib" in b and "missing x86_64" in b for b in bad))
 
 
