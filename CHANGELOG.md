@@ -20,6 +20,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   forward or saves. Checked live: fader and pan moves written, read back and put back; see `docs/LOGIC.md`.
 - Roadmap: live control for that DAW is in progress (beta), and a new later entry for a pattern-based DAW driven
   through the flstudio-mcp controller script.
+- Intel macOS 12.7.6 (Monterey) compatibility: replaced Studio JS RegExp lookbehinds that failed to parse in macOS 12's
+  system WKWebView (Safari 15.6.1), precomputed `--glass-pop` theme tokens, added Safari 15.6.1 fallbacks for every
+  `color-mix()` rule, `-webkit-backdrop-filter` prefixes on modal overlays, and `@supports not (container-type: inline-size)`
+  responsive layout fallbacks. Added `packaging/mac/check_minos.py` to `packaging/mac/build_dmg.sh` so Mac installers fail
+  the build if any Mach-O exceeds `minos 12.0` or lacks the target architecture slice.
 
 ## [1.1.1] - 2026-12-07
 
