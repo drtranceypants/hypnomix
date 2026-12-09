@@ -3459,7 +3459,7 @@ def m4l_standalone_status():
 # ---------------------------------------------------------------- the DAW view's files
 ROOT = Path(__file__).with_name("daw")
 TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8",
-         ".svg": "image/svg+xml", ".png": "image/png"}
+         ".svg": "image/svg+xml", ".png": "image/png", ".webp": "image/webp"}
 
 
 def page(token, nonce):

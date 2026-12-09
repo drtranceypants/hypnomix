@@ -12,6 +12,9 @@
 <link rel="stylesheet" href="css/record.css">
 <link rel="stylesheet" href="css/settings.css">
 <link rel="stylesheet" href="css/stock_visualizers.css">
+<link rel="stylesheet" href="css/hardware_craft.css">
+<link rel="stylesheet" href="css/modular_rack.css">
+<link rel="stylesheet" href="css/dj_hardware.css">
 <link rel="stylesheet" href="css/gen_sidebar.css">
 <link rel="stylesheet" href="css/emulator.css">
 <link rel="stylesheet" href="css/emulator_ableton.css">
@@ -125,6 +128,7 @@
           <div class="top-pop-sep" role="separator"></div>
           <button class="top-pop-item" id="btnCreateLocator" type="button" role="menuitem"><span>Add Locator at Playhead</span></button>
           <button class="top-pop-item" id="btnCreateAiPart" type="button" role="menuitem"><span>AI Compose / Add Instrument Part…</span></button>
+          <button class="top-pop-item" id="btnCreateModular" type="button" role="menuitem"><span>Open Modular Rack…</span><kbd>⌘8</kbd></button>
           <button class="top-pop-item" id="btnCreateBrowse" type="button" role="menuitem"><span>Browse Instruments &amp; Effects</span><kbd>⌘F</kbd></button>
         </div>
       </div>
@@ -137,6 +141,7 @@
           <button class="top-pop-item" data-view-menu="review" type="button" role="menuitem"><span>Review View</span><kbd>⌘4</kbd></button>
           <button class="top-pop-item" data-view-menu="record" type="button" role="menuitem"><span>Record View</span><kbd>⌘5</kbd></button>
           <button class="top-pop-item" data-view-menu="dj" type="button" role="menuitem"><span>DJ View</span><kbd>⌘6</kbd></button>
+          <button class="top-pop-item" data-view-menu="modular" type="button" role="menuitem"><span>Modular Rack</span><kbd>⌘8</kbd></button>
           <div class="top-pop-sep" role="separator"></div>
           <button class="top-pop-item" id="btnViewToggleBrowser" type="button" role="menuitem"><span>Toggle Library Browser</span><kbd>⌘⌥B</kbd></button>
           <button class="top-pop-item" id="btnViewToggleDevices" type="button" role="menuitem"><span>Toggle Bottom Device Rack</span><kbd>⌘⌥P</kbd></button>
@@ -266,6 +271,7 @@
         <button data-view="review" data-info="HypnoMix review loop: scan findings, A/B, approve · ⌘4">Review <span class="badge" id="reviewBadge"></span></button>
         <button data-view="record" data-info="Record mode: inputs, big clock, meter bridge, soundcheck · ⌘5">Record</button>
         <button data-view="dj" data-info="DJ mode: Entrancer live performance rack, 3-band kill EQ, washout &amp; momentary FX · ⌘6">DJ</button>
+        <button data-view="modular" id="tabModular" data-info="Modular Rack: clean-room Eurorack synthesizer with 22-node Verlet braided patch cables, 10 modules &amp; P31 CRT monitor · ⌘8">Modular</button>
         <button data-view="create" id="tabCreate" hidden data-info="Compose: Generative Music Studio — compose from scratch or add key- and tempo-locked instruments · ⌘7 (enabled in Settings)">✦ Compose</button>
       </nav>
 
@@ -402,6 +408,7 @@
     <section class="view view-review" id="viewReview"></section>
     <section class="view view-record" id="viewRecord"></section>
     <section class="view view-dj" id="viewDj" aria-label="DJ Mode"></section>
+    <section class="view view-modular" id="viewModular" aria-label="HypnoMix Modular Rack"></section>
     <section class="view view-create" id="viewCreate" aria-label="Compose — Generative Music"></section>
   </main>
 
@@ -501,6 +508,10 @@
 <script src="js/racks.js"></script>
 <script src="js/midi_fx.js"></script>
 <script src="js/stock_visualizers.js"></script>
+<script src="js/crt_meters.js"></script>
+<script src="js/modular_audio.js"></script>
+<script src="js/modular_cables.js"></script>
+<script src="js/modular_rack.js"></script>
 <script src="js/devices.js"></script>
 <script src="js/midi_tools.js"></script>
 <script src="js/midi_ops.js"></script>
@@ -518,6 +529,7 @@
 <script src="js/record.js"></script>
 <script src="js/genre_data.js"></script>
 <script src="js/genres.js"></script>
+<script src="js/dj_hardware.js"></script>
 <script src="js/dj.js"></script>
 <script src="js/dubstep.js"></script>
 <script src="js/create.js"></script>

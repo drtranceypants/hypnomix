@@ -1746,7 +1746,8 @@ button { cursor: default; }
 .app[data-view="mixer"] .view-mixer,
 .app[data-view="review"] .view-review,
 .app[data-view="record"] .view-record,
-.app[data-view="dj"] .view-dj { display: flex; }
+.app[data-view="dj"] .view-dj,
+.app[data-view="modular"] .view-modular { display: flex; }
 #main.main { display: flex; flex-direction: column; }
 #main > .engine-notice { flex: none; }
 #main > .view { position: relative; inset: auto; flex: 1 1 0; min-height: 0; width: 100%; height: auto; }

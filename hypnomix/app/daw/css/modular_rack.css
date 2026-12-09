@@ -1,0 +1,1425 @@
+/* HypnoMix Studio · Clean-Room Eurorack Modular Rack Stylesheet
+   Scoped cleanly under .view-modular / .mr-* with full --ui-scale (70%..130%) support
+   and crisp contrast across all Studio dark and light/paper themes. */
+
+.app[data-view="modular"] .view-modular {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.view-modular {
+  --mr-scale: clamp(0.7, calc(var(--ui-scale, 1.5) / 1.5), 1.3);
+  --mr-fs-2xs: clamp(10.5px, calc(10.5px * var(--mr-scale)), 12.5px);
+  --mr-fs-xs: clamp(10.5px, calc(11px * var(--mr-scale)), 14px);
+  --mr-fs-sm: clamp(11px, calc(12px * var(--mr-scale)), 15px);
+  --mr-fs-md: clamp(12px, calc(13px * var(--mr-scale)), 16.5px);
+  --mr-knob-size: clamp(30px, calc(36px * var(--mr-scale)), 48px);
+  --mr-jack-size: clamp(22px, calc(26px * var(--mr-scale)), 32px);
+  --mr-sig-audio: #f5a623;
+  --mr-sig-cv: #38bdf8;
+  --mr-sig-gate: #4ade80;
+  --mr-p31: #39ff6a;
+  --mr-p31-dim: rgba(57, 255, 106, 0.25);
+}
+
+.mr-root {
+  --mr-scale: clamp(0.7, calc(var(--ui-scale, 1.5) / 1.5), 1.3);
+  --mr-fs-2xs: clamp(10.5px, calc(10.5px * var(--mr-scale)), 12.5px);
+  --mr-fs-xs: clamp(10.5px, calc(11px * var(--mr-scale)), 14px);
+  --mr-fs-sm: clamp(11px, calc(12px * var(--mr-scale)), 15px);
+  --mr-fs-md: clamp(12px, calc(13px * var(--mr-scale)), 16.5px);
+  --mr-knob-size: clamp(30px, calc(36px * var(--mr-scale)), 48px);
+  --mr-jack-size: clamp(22px, calc(26px * var(--mr-scale)), 32px);
+  --mr-sig-audio: #f5a623;
+  --mr-sig-cv: #38bdf8;
+  --mr-sig-gate: #4ade80;
+  --mr-p31: #39ff6a;
+  --mr-p31-dim: rgba(57, 255, 106, 0.25);
+
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+  min-width: 0;
+  width: 100%;
+  height: 100%;
+  background: radial-gradient(circle at 50% 0%, color-mix(in srgb, var(--bg2, #1d222c) 55%, #090b0f), #07090d 85%);
+  color: #e8edf5;
+  font-family: var(--ui, "Inter", system-ui, sans-serif);
+  user-select: none;
+  overflow: hidden;
+  padding: clamp(4px, calc(8px * var(--mr-scale)), 12px);
+  box-sizing: border-box;
+}
+
+.mr-root *,
+.mr-root *::before,
+.mr-root *::after {
+  box-sizing: border-box;
+}
+
+/* ── Eurorack Outer Case with Oiled Walnut Cheeks ── */
+.mr-case {
+  display: flex;
+  flex-direction: row;
+  flex: 1 1 0;
+  min-height: 0;
+  min-width: 0;
+  width: 100%;
+  border-radius: 10px;
+  background: #0c0e12;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  overflow: hidden;
+}
+
+.mr-cheek {
+  flex: 0 0 clamp(14px, calc(22px * var(--mr-scale)), 30px);
+  background-color: #3d2415;
+  background-image:
+    url('../assets/hw/cheek-walnut.webp'),
+    repeating-linear-gradient(
+      88deg,
+      rgba(26, 13, 6, 0.45) 0px,
+      rgba(26, 13, 6, 0.45) 3px,
+      rgba(92, 54, 30, 0.38) 3px,
+      rgba(92, 54, 30, 0.38) 9px
+    ),
+    linear-gradient(180deg, #593520 0%, #3a2012 50%, #26140b 100%);
+  background-size: cover, auto, auto;
+  background-position: center;
+  position: relative;
+}
+
+.mr-cheek-l {
+  border-right: 2px solid #150b06;
+  box-shadow: inset -4px 0 8px rgba(0, 0, 0, 0.55), inset 2px 0 3px rgba(255, 214, 175, 0.14);
+}
+
+.mr-cheek-r {
+  border-left: 2px solid #150b06;
+  box-shadow: inset 4px 0 8px rgba(0, 0, 0, 0.55), inset -2px 0 3px rgba(255, 214, 175, 0.14);
+}
+
+.mr-chassis {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  background: #101319;
+}
+
+/* Brushed aluminum mounting rails */
+.mr-rail {
+  flex: 0 0 clamp(8px, calc(10px * var(--mr-scale)), 14px);
+  background-color: #5b616b;
+  background-image:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.25) 0%, rgba(120, 128, 140, 0.18) 45%, rgba(24, 27, 34, 0.65) 100%),
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.04) 0 12px, rgba(0, 0, 0, 0.08) 12px 14px);
+  border-top: 1px solid rgba(255, 255, 255, 0.16);
+  border-bottom: 1px solid rgba(0, 0, 0, 0.72);
+}
+
+/* ── Top Eurorack Control Toolbar ── */
+.mr-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: clamp(6px, calc(8px * var(--mr-scale)), 12px);
+  padding: clamp(6px, calc(8px * var(--mr-scale)), 12px) clamp(8px, calc(12px * var(--mr-scale)), 16px);
+  background: linear-gradient(180deg, #1b2029 0%, #141820 100%);
+  border-bottom: 1px solid #2b3342;
+  flex: 0 0 auto;
+}
+
+.mr-tb-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: clamp(4px, calc(6px * var(--mr-scale)), 8px);
+  padding: 2px clamp(4px, calc(6px * var(--mr-scale)), 10px);
+  background: rgba(8, 10, 14, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 6px;
+}
+
+.mr-tb-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: clamp(24px, calc(28px * var(--mr-scale)), 36px);
+  padding: 0 clamp(7px, calc(10px * var(--mr-scale)), 14px);
+  border: 1px solid #394456;
+  border-radius: 5px;
+  background: linear-gradient(180deg, #272f3d 0%, #1c222d 100%);
+  color: #dde5f0;
+  font-size: var(--mr-fs-xs);
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease, color 120ms ease, box-shadow 120ms ease;
+}
+
+.mr-tb-btn:hover:not(:disabled) {
+  border-color: #5c6d89;
+  color: #ffffff;
+  background: linear-gradient(180deg, #323c4e 0%, #232a37 100%);
+}
+
+.mr-tb-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.mr-tb-btn.is-accent {
+  background: linear-gradient(180deg, #f5a623 0%, #d4820a 100%);
+  border-color: #fbbf24;
+  color: #160e02;
+}
+
+.mr-tb-btn.on,
+.mr-sync-btn.on {
+  border-color: #38bdf8;
+  color: #e0f7ff;
+  background: rgba(56, 189, 248, 0.2);
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.25);
+}
+
+/* Power Button + Jeweled Amber Pilot Lamp */
+.mr-power-btn.is-on {
+  border-color: #f5a623;
+  color: #fff6e0;
+  box-shadow: 0 0 12px rgba(245, 166, 35, 0.24);
+}
+
+.mr-pilot-lamp {
+  width: clamp(16px, calc(19px * var(--mr-scale)), 24px);
+  height: clamp(16px, calc(19px * var(--mr-scale)), 24px);
+  border-radius: 50%;
+  background-color: #47280a;
+  background-image:
+    url('../assets/hw/lamp-amber.webp'),
+    radial-gradient(circle at 38% 35%, #ffd27a 0%, #c96f0c 55%, #4a2304 100%);
+  background-size: cover, cover;
+  background-position: center;
+  border: 1px solid #1b1106;
+  filter: brightness(0.45) saturate(0.75);
+  transition: filter 160ms ease, box-shadow 160ms ease;
+  flex-shrink: 0;
+}
+
+.mr-pilot-lamp.is-on {
+  filter: brightness(1.18) saturate(1.25);
+  box-shadow: 0 0 8px #f5a623, 0 0 18px rgba(245, 166, 35, 0.72);
+}
+
+.mr-power-state {
+  font-family: var(--mono, monospace);
+  font-size: var(--mr-fs-2xs);
+  color: #9ba8bc;
+}
+
+.mr-power-btn.is-on .mr-power-state {
+  color: #fbbf24;
+}
+
+/* Sequencer Play Button */
+.mr-play-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #4e5a6d;
+}
+
+.mr-play-btn.is-playing {
+  border-color: #4ade80;
+  color: #e9ffef;
+  background: rgba(74, 222, 128, 0.16);
+}
+
+.mr-play-btn.is-playing .mr-play-dot {
+  background: #4ade80;
+  box-shadow: 0 0 8px #4ade80;
+}
+
+/* BPM Stepper */
+.mr-bpm-wrap {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid #354052;
+  border-radius: 5px;
+  background: #0d1016;
+  overflow: hidden;
+}
+
+.mr-bpm-step {
+  appearance: none;
+  border: 0;
+  background: #1b222e;
+  color: #cad5e6;
+  width: clamp(20px, calc(22px * var(--mr-scale)), 28px);
+  height: clamp(24px, calc(28px * var(--mr-scale)), 36px);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.mr-bpm-step:hover {
+  background: #293345;
+  color: #ffffff;
+}
+
+.mr-bpm-readout {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  padding: 0 7px;
+  font-family: var(--mono, monospace);
+  font-size: var(--mr-fs-xs);
+  font-variant-numeric: tabular-nums;
+  color: #f5a623;
+}
+
+.mr-bpm-unit {
+  font-size: var(--mr-fs-2xs);
+  color: #8b98ac;
+}
+
+/* MIDI Input LED */
+.mr-midi-led {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px;
+  font-family: var(--mono, monospace);
+  font-size: var(--mr-fs-2xs);
+  color: #909db2;
+}
+
+.mr-midi-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #283344;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  transition: background 80ms ease, box-shadow 80ms ease;
+}
+
+.mr-midi-led.is-active .mr-midi-dot {
+  background: #38bdf8;
+  box-shadow: 0 0 8px #38bdf8, 0 0 14px rgba(56, 189, 248, 0.7);
+}
+
+/* Presets Select & History Badge */
+.mr-preset-select {
+  min-height: clamp(24px, calc(28px * var(--mr-scale)), 36px);
+  max-width: clamp(140px, calc(185px * var(--mr-scale)), 240px);
+  padding: 0 8px;
+  border: 1px solid #3b4658;
+  border-radius: 5px;
+  background: #0d1118;
+  color: #e6ecf5;
+  font-size: var(--mr-fs-xs);
+  font-weight: 500;
+}
+
+.mr-history-badge {
+  font-family: var(--mono, monospace);
+  font-size: var(--mr-fs-2xs);
+  color: #9ba8bc;
+  padding: 0 4px;
+  white-space: nowrap;
+}
+
+.mr-tb-slider {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--mr-fs-2xs);
+  color: #b4c0d2;
+  white-space: nowrap;
+}
+
+.mr-tb-slider input[type="range"] {
+  width: clamp(54px, calc(68px * var(--mr-scale)), 92px);
+  accent-color: #f5a623;
+  cursor: pointer;
+}
+
+.mr-status-notice {
+  margin-left: auto;
+  font-size: var(--mr-fs-xs);
+  color: #fbbf24;
+  background: rgba(245, 166, 35, 0.12);
+  border: 1px solid rgba(245, 166, 35, 0.35);
+  border-radius: 4px;
+  padding: 3px 8px;
+  white-space: nowrap;
+}
+
+/* Inline non-blocking Preset Save / JSON Import bar */
+.mr-inline-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  background: #171d27;
+  border-bottom: 1px solid #354155;
+}
+
+.mr-inline-bar[hidden] {
+  display: none;
+}
+
+.mr-inline-lbl {
+  font-size: var(--mr-fs-xs);
+  font-weight: 600;
+  color: #d6e0f0;
+}
+
+.mr-inline-input,
+.mr-inline-textarea {
+  flex: 1 1 220px;
+  min-width: 180px;
+  padding: 5px 8px;
+  border: 1px solid #445269;
+  border-radius: 5px;
+  background: #0b0e14;
+  color: #eef3fa;
+  font-family: var(--mono, monospace);
+  font-size: var(--mr-fs-xs);
+}
+
+/* ── Scrollable Eurorack Module Grid + Verlet Cable Overlay ── */
+.mr-rack-body {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  background:
+    radial-gradient(circle at 50% 35%, rgba(255, 255, 255, 0.025), transparent 70%),
+    #0b0d12;
+  padding: clamp(6px, calc(10px * var(--mr-scale)), 14px);
+}
+
+.mr-rack-stage {
+  position: relative;
+  min-height: 100%;
+  width: 100%;
+}
+
+.mr-rows {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(clamp(178px, calc(194px * var(--mr-scale)), 244px), 1fr));
+  gap: clamp(6px, calc(8px * var(--mr-scale)), 12px);
+  align-items: stretch;
+  width: 100%;
+}
+
+/* Proportional Eurorack HP grid on desktop:
+   Row 1: VCO (5) + LFO (4) + ADSR (5) + VCF (6) = 20 tracks (compact, zero dead metal)
+   Row 2: DRUMS (4) + DELAY (4) + REVERB (3) + MIXER (4) + CRT (5) = 20 tracks
+   Row 3: SEQ-16 full-width horizontal 16-step strip going left-to-right (1..16) */
+@media (min-width: 1080px) {
+  .mr-rows {
+    grid-template-columns: repeat(20, minmax(0, 1fr));
+  }
+  .mr-mod-vco    { grid-column: span 5; order: 1; }
+  .mr-mod-lfo    { grid-column: span 4; order: 2; }
+  .mr-mod-adsr   { grid-column: span 5; order: 3; }
+  .mr-mod-vcf    { grid-column: span 6; order: 4; }
+  .mr-mod-drums  { grid-column: span 4; order: 5; }
+  .mr-mod-delay  { grid-column: span 4; order: 6; }
+  .mr-mod-reverb { grid-column: span 3; order: 7; }
+  .mr-mod-mixer  { grid-column: span 4; order: 8; }
+  .mr-mod-crt    { grid-column: span 5; order: 9; }
+  .mr-mod-seq    { grid-column: 1 / -1; order: 10; }
+}
+
+@media (max-width: 1079px) {
+  .mr-mod-seq {
+    grid-column: 1 / -1;
+    order: 10;
+  }
+}
+
+.mr-cable-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 20;
+}
+
+/* ── Individual Eurorack Module Faceplates ── */
+.mr-mod {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border-radius: 5px;
+  padding: clamp(8px, calc(10px * var(--mr-scale)), 13px) clamp(8px, calc(10px * var(--mr-scale)), 12px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  overflow: hidden;
+  gap: clamp(6px, calc(8px * var(--mr-scale)), 10px);
+}
+
+.mr-mod.mr-finish-dark {
+  background-color: #20252d;
+  background-image:
+    url('../assets/hw/panel-aluminum.webp'),
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.015) 0 2px, rgba(0, 0, 0, 0.04) 2px 4px),
+    linear-gradient(180deg, #2b313c 0%, #1d222a 55%, #161a20 100%);
+  background-size: cover, auto, auto;
+  background-position: center;
+  color: #edf2f9;
+  border-color: #363f4d;
+}
+
+.mr-mod.mr-finish-silver {
+  background-color: #aeb6c2;
+  background-image:
+    url('../assets/hw/panel-silver.webp'),
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.09) 0 2px, rgba(0, 0, 0, 0.03) 2px 4px),
+    linear-gradient(180deg, #cfd6df 0%, #aeb7c4 52%, #929ca9 100%);
+  background-size: cover, auto, auto;
+  background-position: center;
+  color: #161a22;
+  border-color: #7c8797;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.65);
+}
+
+/* Corner Hex Mounting Screws */
+.mr-screw {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #e5ebf3 0%, #7d8796 55%, #2f353f 100%);
+  border: 1px solid rgba(0, 0, 0, 0.55);
+  box-shadow: 0 1px 1px rgba(255, 255, 255, 0.25);
+  pointer-events: none;
+}
+.mr-screw::after {
+  content: '';
+  position: absolute;
+  inset: 2px;
+  border-radius: 1px;
+  background: #1b1f26;
+}
+.mr-screw.tl { top: 4px; left: 4px; }
+.mr-screw.tr { top: 4px; right: 4px; }
+.mr-screw.bl { bottom: 4px; left: 4px; }
+.mr-screw.br { bottom: 4px; right: 4px; }
+
+/* Etched Silkscreen Header */
+.mr-mod-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 2px 10px 4px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.mr-finish-silver .mr-mod-head {
+  border-bottom-color: rgba(15, 20, 30, 0.22);
+}
+
+.mr-mod-code {
+  font-family: var(--mono, monospace);
+  font-size: var(--mr-fs-2xs);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.35);
+  color: #f5a623;
+}
+
+.mr-finish-silver .mr-mod-code {
+  background: #1c222b;
+  color: #fbbf24;
+}
+
+.mr-mod-title {
+  font-size: var(--mr-fs-xs);
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mr-mod-body {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-evenly;
+  gap: clamp(5px, calc(7px * var(--mr-scale)), 9px);
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* Dense 2-column knob grid on narrow HP modules (LFO, Reverb, Delay) so faceplates stay balanced & filled */
+.mr-mod-lfo .mr-knob-grid,
+.mr-mod-reverb .mr-knob-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+/* ── CNC Knurled Knobs ── */
+.mr-knob-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(5px, calc(7px * var(--mr-scale)), 10px) 4px;
+  align-items: start;
+}
+
+.mr-knob-grid.is-compact {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.mr-knob-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.mr-knob-lbl {
+  font-size: var(--mr-fs-2xs);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  text-align: center;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.88;
+}
+
+.mr-knob {
+  position: relative;
+  width: var(--mr-knob-size);
+  height: var(--mr-knob-size);
+  border-radius: 50%;
+  cursor: ns-resize;
+  touch-action: none;
+  outline: none;
+  display: grid;
+  place-items: center;
+}
+
+.mr-knob:focus-visible {
+  box-shadow: 0 0 0 2px #fbbf24;
+}
+
+.mr-knob-ticks {
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  border: 1px dashed rgba(255, 255, 255, 0.2);
+  pointer-events: none;
+}
+
+.mr-finish-silver .mr-knob-ticks {
+  border-color: rgba(20, 26, 36, 0.3);
+}
+
+.mr-knob-cap {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  transform: rotate(var(--angle, 0deg));
+  background-size: contain;
+  background-position: center;
+  background-repeat: no-repeat;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.52);
+  will-change: transform;
+}
+
+.mr-knob-cap.is-dark {
+  background-color: #171b22;
+  background-image:
+    url('../assets/hw/knob-cnc-dark.webp'),
+    radial-gradient(circle at 35% 30%, #434b5a 0%, #1d222b 62%, #0c0e13 100%);
+  border: 1px solid #090b0f;
+}
+
+.mr-knob-cap.is-silver {
+  background-color: #c2cad6;
+  background-image:
+    url('../assets/hw/knob-cnc-silver.webp'),
+    radial-gradient(circle at 35% 30%, #f1f5fa 0%, #adb7c5 62%, #687382 100%);
+  border: 1px solid #596270;
+}
+
+.mr-knob-pointer {
+  position: absolute;
+  top: 4px;
+  left: 50%;
+  width: 2px;
+  height: 30%;
+  transform: translateX(-50%);
+  border-radius: 1px;
+  background: #f5a623;
+  box-shadow: 0 0 3px rgba(0, 0, 0, 0.65);
+  pointer-events: none;
+}
+
+.mr-knob-cap.is-silver .mr-knob-pointer {
+  background: #12161e;
+  box-shadow: none;
+}
+
+.mr-knob-val {
+  font-family: var(--mono, monospace);
+  font-size: var(--mr-fs-2xs);
+  font-variant-numeric: tabular-nums;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.34);
+  color: #e4ebf5;
+  white-space: nowrap;
+}
+
+.mr-finish-silver .mr-knob-val {
+  background: rgba(16, 22, 32, 0.82);
+  color: #f3f7fc;
+}
+
+/* ── Mode Switches ── */
+.mr-switches {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mr-sw-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.mr-sw-lbl {
+  font-size: var(--mr-fs-2xs);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  opacity: 0.85;
+}
+
+.mr-sw-seg {
+  display: inline-flex;
+  background: rgba(0, 0, 0, 0.32);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 4px;
+  padding: 1px;
+  gap: 1px;
+}
+
+.mr-finish-silver .mr-sw-seg {
+  background: rgba(18, 24, 34, 0.86);
+}
+
+.mr-sw-btn {
+  appearance: none;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: #b7c2d4;
+  font-family: var(--mono, monospace);
+  font-size: var(--mr-fs-2xs);
+  font-weight: 600;
+  padding: 2px 5px;
+  cursor: pointer;
+}
+
+.mr-sw-btn.on {
+  background: #f5a623;
+  color: #160f03;
+}
+
+/* ── Special Module Panels ── */
+/* 1. Step Sequencer — Full-Width Horizontal 16-Step Strip (Left to Right) */
+.mr-mod-seq {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  align-items: center;
+  gap: clamp(5px, calc(6px * var(--mr-scale)), 8px) clamp(10px, calc(14px * var(--mr-scale)), 18px);
+  padding-top: clamp(6px, calc(8px * var(--mr-scale)), 10px);
+  padding-bottom: clamp(6px, calc(8px * var(--mr-scale)), 10px);
+}
+
+.mr-mod-seq > .mr-mod-head {
+  grid-column: 1 / -1;
+}
+
+.mr-mod-seq > .mr-mod-body {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(6px, calc(8px * var(--mr-scale)), 10px) clamp(12px, calc(18px * var(--mr-scale)), 24px);
+  justify-content: stretch;
+}
+
+.mr-mod-seq .mr-seq-grid {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(16, minmax(0, 1fr));
+  gap: 4px;
+  width: 100%;
+}
+
+@media (max-width: 1140px) {
+  .mr-mod-seq > .mr-mod-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .mr-mod-seq .mr-seq-grid {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 680px) {
+  .mr-mod-seq .mr-seq-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.mr-mod-seq .mr-switch-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+}
+
+.mr-mod-seq .mr-switch-row {
+  justify-content: flex-start;
+  gap: 8px;
+}
+
+.mr-mod-seq .mr-knob-grid {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-evenly;
+  gap: 6px 12px;
+}
+
+.mr-mod-seq .mr-knob-wrap {
+  flex: 0 0 auto;
+  min-width: 56px;
+}
+
+.mr-mod-seq > .mr-jack-bay {
+  grid-column: 1 / -1;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 0;
+  padding-top: 6px;
+}
+
+/* Beat-group visual accents every 4 steps (1, 5, 9, 13) */
+.mr-seq-cell:nth-child(4n + 1) {
+  border-color: rgba(255, 255, 255, 0.24);
+}
+
+.mr-seq-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 4px;
+  background: rgba(10, 12, 17, 0.65);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.mr-seq-cell.is-gate {
+  border-color: rgba(245, 166, 35, 0.55);
+  background: rgba(245, 166, 35, 0.1);
+}
+
+.mr-seq-cell.is-active {
+  border-color: #4ade80;
+  box-shadow: 0 0 8px rgba(74, 222, 128, 0.45);
+}
+
+.mr-seq-gate {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border: 0;
+  border-radius: 3px;
+  padding: 2px 4px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #dce4f0;
+  cursor: pointer;
+}
+
+.mr-seq-num {
+  font-family: var(--mono, monospace);
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.mr-seq-led {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #2f3847;
+}
+
+.mr-seq-cell.is-gate .mr-seq-led {
+  background: #f5a623;
+  box-shadow: 0 0 6px #f5a623;
+}
+
+.mr-seq-cell.is-active .mr-seq-led {
+  background: #4ade80;
+  box-shadow: 0 0 8px #4ade80;
+}
+
+.mr-seq-pitch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1px;
+}
+
+.mr-seq-note {
+  font-family: var(--mono, monospace);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #cde0f8;
+  text-align: center;
+}
+
+.mr-seq-nudge {
+  appearance: none;
+  border: 0;
+  background: rgba(255, 255, 255, 0.08);
+  color: #b4c1d4;
+  border-radius: 2px;
+  width: 14px;
+  height: 14px;
+  line-height: 1;
+  font-size: 10.5px;
+  cursor: pointer;
+  padding: 0;
+}
+
+.mr-seq-flags {
+  display: flex;
+  justify-content: space-between;
+  gap: 2px;
+}
+
+.mr-seq-dot {
+  appearance: none;
+  flex: 1 1 0;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 2px;
+  background: rgba(0, 0, 0, 0.35);
+  color: #8b98ac;
+  font-family: var(--mono, monospace);
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 0;
+  cursor: pointer;
+}
+
+.mr-seq-dot.is-acc.on {
+  background: #f5a623;
+  border-color: #fbbf24;
+  color: #160e02;
+}
+
+.mr-seq-dot.is-slide.on {
+  background: #38bdf8;
+  border-color: #7dd3fc;
+  color: #061824;
+}
+
+/* 2. ADSR Live SVG */
+.mr-adsr-vis {
+  background: #080c12;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 4px;
+  padding: 4px;
+  height: clamp(56px, calc(66px * var(--mr-scale)), 84px);
+}
+
+.mr-adsr-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.mr-adsr-grid {
+  stroke: rgba(148, 178, 214, 0.18);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+.mr-adsr-fill {
+  fill: rgba(56, 189, 248, 0.16);
+}
+
+.mr-adsr-line {
+  fill: none;
+  stroke: #38bdf8;
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+.mr-adsr-node {
+  fill: #f5a623;
+  stroke: #ffffff;
+  stroke-width: 1;
+}
+
+/* 3. VCF Live Response Canvas */
+.mr-vcf-vis {
+  background: #070b0f;
+  border: 1px solid rgba(20, 28, 38, 0.8);
+  border-radius: 4px;
+  overflow: hidden;
+  height: clamp(72px, calc(84px * var(--mr-scale)), 108px);
+}
+
+.mr-vcf-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+/* 4. Drum Trigger Pads */
+.mr-drum-pads {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.mr-drum-pad {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 6px 4px;
+  border: 1px solid #3c4657;
+  border-radius: 4px;
+  background: linear-gradient(180deg, #2a313e 0%, #191e27 100%);
+  color: #edf2f8;
+  cursor: pointer;
+  transition: border-color 70ms ease, box-shadow 70ms ease, transform 50ms ease;
+}
+
+.mr-drum-pad:active,
+.mr-drum-pad.is-hit {
+  border-color: #f5a623;
+  box-shadow: 0 0 12px rgba(245, 166, 35, 0.45);
+  transform: translateY(1px);
+}
+
+.mr-drum-led {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #303949;
+}
+
+.mr-drum-pad.is-hit .mr-drum-led {
+  background: #fbbf24;
+  box-shadow: 0 0 8px #fbbf24;
+}
+
+.mr-drum-lbl {
+  font-family: var(--mono, monospace);
+  font-size: var(--mr-fs-2xs);
+  font-weight: 700;
+}
+
+/* 5. 4-Ch Mixer Strips */
+.mr-mix-strips {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.mr-mix-ch {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 2px;
+  border-radius: 4px;
+  background: rgba(8, 10, 14, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.mr-mix-lbl,
+.mr-mix-val {
+  font-family: var(--mono, monospace);
+  font-size: var(--mr-fs-2xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.mr-fader-track {
+  position: relative;
+  width: 14px;
+  height: clamp(68px, calc(82px * var(--mr-scale)), 110px);
+  border-radius: 4px;
+  background: #090b10;
+  border: 1px solid #2c3545;
+  overflow: hidden;
+  display: flex;
+  align-items: flex-end;
+}
+
+.mr-fader-fill {
+  width: 100%;
+  background: linear-gradient(180deg, #f5a623 0%, #38bdf8 100%);
+  opacity: 0.78;
+  pointer-events: none;
+}
+
+.mr-fader-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: ns-resize;
+  writing-mode: vertical-lr;
+  direction: rtl;
+}
+
+.mr-mute-btn {
+  appearance: none;
+  width: 22px;
+  height: 18px;
+  border-radius: 3px;
+  border: 1px solid #3c4658;
+  background: #1d2430;
+  color: #a6b4c8;
+  font-family: var(--mono, monospace);
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.mr-mute-btn.is-muted {
+  background: #e25546;
+  border-color: #ff7b6d;
+  color: #ffffff;
+  box-shadow: 0 0 8px rgba(226, 85, 70, 0.55);
+}
+
+/* 6. P31 Phosphor CRT Monitor */
+.mr-crt-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.mr-crt-modes {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 3px;
+}
+
+.mr-crt-mode-btn {
+  appearance: none;
+  border: 1px solid #354152;
+  border-radius: 3px;
+  background: #131821;
+  color: #8ea1b8;
+  font-family: var(--mono, monospace);
+  font-size: var(--mr-fs-2xs);
+  font-weight: 700;
+  padding: 2px 0;
+  cursor: pointer;
+}
+
+.mr-crt-mode-btn.on {
+  border-color: var(--mr-p31);
+  color: var(--mr-p31);
+  background: rgba(57, 255, 106, 0.14);
+  box-shadow: 0 0 8px rgba(57, 255, 106, 0.25);
+}
+
+.mr-crt-bezel {
+  padding: 6px;
+  border-radius: 8px;
+  background: linear-gradient(180deg, #101319 0%, #242a34 100%);
+  border: 1px solid #3c4657;
+  box-shadow: inset 0 3px 9px rgba(0, 0, 0, 0.85);
+}
+
+.mr-crt-screen {
+  position: relative;
+  height: clamp(104px, calc(126px * var(--mr-scale)), 164px);
+  border-radius: 7px;
+  overflow: hidden;
+  background: #041109;
+  border: 1px solid #163d23;
+  box-shadow: inset 0 0 18px rgba(0, 0, 0, 0.9), 0 0 10px rgba(57, 255, 106, 0.12);
+}
+
+.mr-crt-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.mr-crt-glass {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.11) 0%, rgba(255, 255, 255, 0.02) 32%, transparent 55%);
+  box-shadow: inset 0 0 14px rgba(0, 0, 0, 0.65);
+}
+
+/* ── Bottom 3.5mm Eurorack Chrome Jack Bay ── */
+.mr-jack-bay {
+  margin-top: auto;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 5px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.mr-finish-silver .mr-jack-bay {
+  border-top-color: rgba(15, 22, 34, 0.22);
+}
+
+.mr-jack-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: flex-start;
+  padding: 3px 4px;
+  border-radius: 4px;
+}
+
+.mr-jack-group.is-out {
+  background: rgba(0, 0, 0, 0.38);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.mr-finish-silver .mr-jack-group.is-out {
+  background: rgba(18, 24, 34, 0.86);
+  color: #f3f7fc;
+}
+
+.mr-jack {
+  appearance: none;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  padding: 1px;
+  cursor: crosshair;
+  min-width: calc(var(--mr-jack-size) + 4px);
+}
+
+.mr-jack-ring {
+  position: relative;
+  width: var(--mr-jack-size);
+  height: var(--mr-jack-size);
+  padding: 2px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: rgba(12, 16, 22, 0.8);
+  border: 2px solid var(--mr-sig-audio);
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.5);
+}
+
+.mr-jack[data-sig="audio"] .mr-jack-ring { border-color: var(--mr-sig-audio); }
+.mr-jack[data-sig="cv"] .mr-jack-ring { border-color: var(--mr-sig-cv); }
+.mr-jack[data-sig="gate"] .mr-jack-ring { border-color: var(--mr-sig-gate); }
+
+.mr-jack-sprite {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background-color: #9ba5b4;
+  background-image:
+    url('../assets/hw/jack-35mm.webp'),
+    radial-gradient(circle at center, #080a0e 0 36%, #cfd6e0 38% 66%, #6f7887 68% 100%);
+  background-size: cover, cover;
+  background-position: center;
+  pointer-events: none;
+}
+
+.mr-jack-lbl {
+  font-family: var(--mono, monospace);
+  font-size: clamp(10.5px, calc(10.5px * var(--mr-scale)), 11px);
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+
+/* ── Playable 2-Octave Mini-Keyboard Strip ── */
+.mr-kbd {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px clamp(8px, calc(12px * var(--mr-scale)), 16px) 8px;
+  background: linear-gradient(180deg, #171c24 0%, #10141a 100%);
+  border-top: 1px solid #2c3545;
+}
+
+.mr-kbd-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--mr-fs-2xs);
+  color: #a6b4c8;
+}
+
+.mr-kbd-title {
+  font-family: var(--mono, monospace);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #f5a623;
+}
+
+.mr-kbd-oct {
+  font-family: var(--mono, monospace);
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #e6edf7;
+}
+
+.mr-kbd-hint {
+  opacity: 0.78;
+}
+
+.mr-kbd-panic {
+  margin-left: auto;
+  appearance: none;
+  border: 1px solid #445066;
+  border-radius: 4px;
+  background: #232a37;
+  color: #dde5f2;
+  font-family: var(--mono, monospace);
+  font-size: var(--mr-fs-2xs);
+  font-weight: 700;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+
+.mr-kbd-panic:hover {
+  border-color: #e25546;
+  color: #ffffff;
+}
+
+.mr-kbd-bed {
+  position: relative;
+  height: clamp(46px, calc(54px * var(--mr-scale)), 72px);
+  border-radius: 5px;
+  overflow: hidden;
+  border: 1px solid #090c11;
+  background: #0a0c10;
+}
+
+.mr-kbd-whites {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  gap: 2px;
+}
+
+.mr-kbd-blacks {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 60%;
+  pointer-events: none;
+}
+
+.mr-kbd-key.is-white {
+  appearance: none;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  border-bottom: 3px solid #aeb8c6;
+  border-radius: 0 0 3px 3px;
+  background: linear-gradient(180deg, #f3f6fb 0%, #dce3ed 100%);
+  color: #293240;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-bottom: 3px;
+  cursor: pointer;
+}
+
+.mr-kbd-key.is-white.is-active {
+  background: linear-gradient(180deg, #ffd480 0%, #f5a623 100%);
+  border-bottom-color: #b46907;
+}
+
+.mr-kbd-key.is-black {
+  appearance: none;
+  position: absolute;
+  top: 0;
+  height: 100%;
+  pointer-events: auto;
+  border: 1px solid #080a0e;
+  border-bottom: 3px solid #060709;
+  border-radius: 0 0 3px 3px;
+  background: linear-gradient(180deg, #2d3442 0%, #12151c 100%);
+  cursor: pointer;
+  z-index: 2;
+}
+
+.mr-kbd-key.is-black.is-active {
+  background: linear-gradient(180deg, #38bdf8 0%, #0284c7 100%);
+}
+
+.mr-kbd-lbl {
+  font-family: var(--mono, monospace);
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+/* Light & Paper Studio Theme outer framing adaptation while preserving authentic dark Eurorack hardware */
+[data-theme="light"] .view-modular,
+[data-theme="light"] .mr-root,
+[data-theme="paper"] .view-modular,
+[data-theme="paper"] .mr-root {
+  background: linear-gradient(180deg, var(--bg1, #eceae4) 0%, var(--bg0, #e1dfd8) 100%);
+}
