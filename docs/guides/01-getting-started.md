@@ -46,10 +46,10 @@ approved fixes are written into a new file of the same kind. Any other DAW works
 
 ## Install
 
-Most people should use the **HypnoMix installer** for Apple-silicon Mac or Windows from hypnomix.bradfieldenterprises.org/download (one
-installer for everyone; HypnoMix Studio, HypnoMix's own DAW, is an add-on you can add from Setup on an Apple-silicon
-Mac, and it is not available for Intel Macs or Windows yet): no
-terminal, and a guided setup on first open. Intel Macs can stay on v1.0.0 or run from source. The guide "Setting Up, and Choosing an AI" covers it. The steps below are the
+Most people should use the **HypnoMix installer** for Mac (Apple silicon or Intel, macOS 12 Monterey / 12.7.6 or later) or Windows from hypnomix.bradfieldenterprises.org/download (one
+installer for everyone; HypnoMix Studio, HypnoMix's own DAW, is an add-on you can add from Setup — for Apple-silicon
+Macs, with beta builds for Intel Macs and Windows): no
+terminal, and a guided setup on first open. The guide "Setting Up, and Choosing an AI" covers it. The steps below are the
 **source install**, for the terminal and for working on HypnoMix itself. (The installed app also installs the
 optional extras from its setup, and gives Claude Code the HypnoMix skills.)
 

@@ -716,6 +716,7 @@ html[data-emulator="logic"] .slot.clip {
 
 html[data-emulator="logic"] .clip .clip-hdr,
 html[data-emulator="logic"] .clip-card-hdr {
+  background: linear-gradient(180deg, var(--c, #6eb5ff) 0%, var(--c, #3b82f6) 100%);
   background: linear-gradient(180deg, color-mix(in srgb, var(--c, #6eb5ff) 88%, #ffffff) 0%, var(--c, #3b82f6) 100%);
   border-bottom: 1px solid rgba(0, 0, 0, 0.28);
   color: #0d1117;

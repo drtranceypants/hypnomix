@@ -29,7 +29,7 @@
 .tour-say p:last-child { margin-bottom: 0; }
 .tour-say b, .tour-doing b { color: var(--tx0); font-weight: 600; }
 .tour-doing { margin: 0; padding: var(--s3) var(--s4); border-radius: var(--r2); background: var(--acc-2); color: var(--tx0); }
-.tour-card[data-status="done"] .tour-doing { background: color-mix(in srgb, var(--ok) 16%, transparent); }
+.tour-card[data-status="done"] .tour-doing { background: rgba(78, 204, 138, 0.16); background: color-mix(in srgb, var(--ok) 16%, transparent); }
 .tour-note { margin: 0; color: var(--tx2); font-size: var(--fs-s); }
 .tour-note.warn { color: var(--warn); }
 .tour-note[hidden], .tour-doing[hidden] { display: none; }

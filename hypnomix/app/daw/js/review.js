@@ -132,7 +132,7 @@
       '.rv-grp-ti { display: flex; flex-direction: column; min-width: 0; flex: 1; gap: 1px; }',
       '.rv-grp-one-pill { flex: none; height: 18px; min-height: 18px; padding: 0 7px; font: 500 var(--fs-2xs)/16px var(--ui); color: var(--tx2); background: transparent; border: 1px solid var(--line2); border-radius: 9px; cursor: pointer; white-space: nowrap; }',
       '.rv-grp-one-pill:hover { background: var(--bg3); color: var(--tx0); border-color: var(--tx3); }',
-      '.rv-grp-one-pill.on { background: color-mix(in srgb, var(--acc) 14%, var(--bg2)); color: var(--acc); border-color: color-mix(in srgb, var(--acc) 45%, var(--line2)); }',
+      '.rv-grp-one-pill.on { background: var(--bg2); background: color-mix(in srgb, var(--acc) 14%, var(--bg2)); color: var(--acc); border-color: var(--acc); border-color: color-mix(in srgb, var(--acc) 45%, var(--line2)); }',
       '.rv-group-ctls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 8px; padding: 2px 12px 8px 28px; min-width: 0; }',
       '.rv-group-ctls .rv-strength.compact { display: inline-flex; align-items: center; gap: 5px; flex: 0 1 auto; min-width: 0; }',
       '.rv-group-ctls .rv-str-seg button { min-height: calc(22px * min(var(--ui-scale, 1), 1.35)); height: auto; padding: 2px 6px; font-size: var(--fs-2xs); line-height: 1.2; }',
@@ -140,7 +140,7 @@
       '.rv-group-ctls .rv-str-val { min-width: 32px; text-align: right; font-size: var(--fs-2xs); }',
       '.rv-grp-btns { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; margin-left: auto; flex-shrink: 0; max-width: 100%; }',
       '.rv-grp-btns .btn.sm { min-height: calc(22px * min(var(--ui-scale, 1), 1.35)); height: auto; padding: 2px 8px; font-size: var(--fs-2xs); line-height: 1.2; border-radius: var(--r1); white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; }',
-      '.rv-grp-btns .rv-grp-approve.is-approved { background: color-mix(in srgb, var(--ok) 14%, var(--bg2)); border-color: color-mix(in srgb, var(--ok) 55%, var(--line2)); color: var(--ok); }',
+      '.rv-grp-btns .rv-grp-approve.is-approved { background: var(--bg2); background: color-mix(in srgb, var(--ok) 14%, var(--bg2)); border-color: var(--ok); border-color: color-mix(in srgb, var(--ok) 55%, var(--line2)); color: var(--ok); }',
     ].join('\n');
     document.head.appendChild(st);
   }

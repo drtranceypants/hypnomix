@@ -364,7 +364,9 @@
 
 /* Quick Presets, 2-Click Essentials & One-Click Auto-Remix */
 .gs-card.gs-quick-card {
+  border-color: var(--acc);
   border-color: color-mix(in srgb, var(--acc) 35%, var(--line));
+  background: linear-gradient(180deg, var(--bg2) 0%, var(--bg2) 100%);
   background: linear-gradient(180deg, color-mix(in srgb, var(--acc) 6%, var(--bg2)) 0%, var(--bg2) 100%);
 }
 .gs-preset-grid {
@@ -429,9 +431,11 @@
   font-size: var(--fs-s);
   font-weight: 700;
   letter-spacing: 0.01em;
+  background: linear-gradient(135deg, var(--acc) 0%, var(--acc) 100%);
   background: linear-gradient(135deg, var(--acc) 0%, color-mix(in srgb, var(--ai) 45%, var(--acc)) 100%);
   color: var(--acc-ink);
   border-color: var(--acc-dim);
+  box-shadow: 0 2px 8px rgba(245, 166, 35, 0.22);
   box-shadow: 0 2px 8px color-mix(in srgb, var(--acc) 22%, transparent);
 }
 .gs-btn.gs-btn-oneclick:hover:not(:disabled) {
@@ -546,11 +550,13 @@
 }
 .gs-banner.ok {
   border-color: var(--ok);
+  background: var(--bg2);
   background: color-mix(in srgb, var(--ok) 12%, var(--bg2));
   color: var(--tx0);
 }
 .gs-banner.err {
   border-color: var(--bad);
+  background: var(--bg2);
   background: color-mix(in srgb, var(--bad) 14%, var(--bg2));
   color: var(--tx0);
 }
@@ -594,6 +600,7 @@
 }
 .gs-badge.scanned {
   border-color: var(--ok);
+  background: var(--bg2);
   background: color-mix(in srgb, var(--ok) 14%, var(--bg2));
   color: var(--ok);
   font-weight: 600;
@@ -625,6 +632,7 @@
 }
 .gs-badge.free {
   border-color: var(--ok);
+  background: var(--bg2);
   background: color-mix(in srgb, var(--ok) 12%, var(--bg2));
   color: var(--ok);
   font-weight: 600;
