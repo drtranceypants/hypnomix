@@ -27,7 +27,9 @@ The model is plain data:
             sends=[dict(bus="the bus track's key", gain=1.0 (linear), pre=False,
                         automation=[(seconds, linear gain)] or None)],
             automation=dict(volume=[(seconds, linear gain)], pan=[(seconds, -1..1)], mute=[(seconds, bool)]) or None,
-            plugins=["names of plug-ins not carried, or dicts {uri, ports, active} for carried LV2 plug-ins"],
+            plugins=["names of plug-ins not carried, or dicts {uri, ports, active} for carried LV2 plug-ins, or "
+                     "{au: {type, subtype, manufacturer}, state: the AU's class-info plist bytes, name, active} for an "
+                     "installed AU carried with its saved state"],
             notes=["anything about this track the report should say"])],
         not_carried=["what the reader saw and could not carry"],
         warnings=[],
@@ -202,6 +204,15 @@ def sanitize(p):
                 if x.get("name"):
                     entry["name"] = clean(x.get("name"))
                 cleaned_plugins.append(entry)
+            elif isinstance(x, dict) and isinstance(x.get("au"), dict) and isinstance(x.get("state"), bytes) and \
+                    all(isinstance(x["au"].get(k), str) and len(x["au"][k]) == 4 for k in AU_CODES):
+                from hypnomix.project import als_plugins
+                aname = clean(x.get("name")) or "-".join(x["au"][k] for k in AU_CODES)
+                if als_plugins.au_plist(x["state"]) is None:        # listed, with the reason, rather than lost
+                    cleaned_plugins.append(f"{aname} (its saved state is not a property list the engine can load)")
+                else:
+                    cleaned_plugins.append(dict(au={k: x["au"][k] for k in AU_CODES}, state=x["state"], name=aname,
+                                                active=bool(x.get("active", True))))
             elif isinstance(x, str) and clean(x):
                 cleaned_plugins.append(clean(x))
         tr["plugins"] = cleaned_plugins
@@ -246,7 +257,8 @@ def sanitize(p):
             m["expressive"] = bool(m.get("expressive")) and "smf" in m
     if n:
         p.setdefault("warnings", []).append(f"{n} value(s) in the project were not numbers, or out of range (gain, "
-                                            f"pan, position, tempo or time signature): limited to what a session holds")
+                                            f"pan, position, a fade longer than its region, tempo or time "
+                                            f"signature): limited to what a session holds")
     if renamed:
         p.setdefault("warnings", []).append(f"{renamed} region or marker name(s) held characters a session cannot hold, "
                                             f"line breaks or more than {NAME_CHARS} characters: cleaned")
@@ -340,8 +352,24 @@ def _plugin_spec(uri, name=None):
     return None
 
 
+AU_CODES = ("type", "subtype", "manufacturer")
+
+
+def _au_processor(spec, ids):
+    """An installed AU with its saved class-info plist as a session Processor (als_plugins' AU form), or None when the
+    state is not a property list the engine can load."""
+    from hypnomix.project import als_plugins as P
+    state = P.au_plist(spec["state"])
+    if state is None:
+        return None
+    uid = "-".join(spec["au"][k] for k in AU_CODES)
+    holder = ET.Element("Route")
+    return P.write(holder, P.PluginPlan(spec["name"], "AU", uid, state, spec.get("active", True)), ids)
+
+
 def _insert_plugins(rt, specs, ids, channels=2):
-    """Insert LV2 Processor elements for carried `{uri, ports, active}` specs into route `rt` before sends/amp."""
+    """Insert Processor elements for carried specs into route `rt` before sends/amp: LV2 `{uri, ports, active}`, and
+    installed AUs `{au, state, name, active}`."""
     from hypnomix.project import als_devices as AD
     if not specs:
         return
@@ -351,6 +379,12 @@ def _insert_plugins(rt, specs, ids, channels=2):
             at = i
             break
     for spec in specs:
+        if "au" in spec:
+            el = _au_processor(spec, ids)
+            if el is not None:
+                rt.insert(at, el)
+                at += 1
+            continue
         found = _plugin_spec(spec["uri"], spec.get("name"))
         if found is None:
             continue
@@ -666,7 +700,8 @@ class Writer(A.Writer):
                 _insert_plugins(rt, [x for x in tr.get("plugins", []) if isinstance(x, dict)], self.ids, channels=2)
             elif any(isinstance(x, dict) for x in tr.get("plugins", [])):
                 # no instrument on a MIDI track here, so no audio for an effect: list it rather than drop it
-                tr["plugins"] = [x if isinstance(x, str) else (x.get("name") or x["uri"]) for x in tr["plugins"]]
+                tr["plugins"] = [x if isinstance(x, str) else (x.get("name") or x.get("uri") or "plug-in")
+                                 for x in tr["plugins"]]
                 tr.setdefault("notes", []).append("its built-in effects are listed, not carried: a MIDI track here "
                                                   "has no instrument")
             self._route_colour(rt, tr)

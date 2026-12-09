@@ -213,16 +213,22 @@ def rec(tag, data, cls=0, group=0, index=0, sub=0):
 
 
 def envi(name, channel):
+    """An environment object: its name, then its mixer strip number as a u16 (the strip is that number minus one;
+    the master's and the main output's run past 255, which is why it is not one byte)."""
     d = bytearray(0xa0)
     struct.pack_into("<H", d, 0x9e, len(name))
-    d += name.encode() + (b"\0" if len(name) & 1 else b"") + bytes([channel]) + bytes(40)
+    d += name.encode() + (b"\0" if len(name) & 1 else b"") + struct.pack("<H", channel) + bytes(39)
     return bytes(d)
 
 
-def auco(name, fader, pan=64, mute=0):
+def auco(name, fader, pan=64, mute=0, solo=0, out=0, src=0):
+    """A mixer strip. `mute` and `solo` are the whole flag bytes (@0x5a and @0x58), so a test can set the bits
+    Logic sets: 0x01 muted, and 0x02 at @0x5a for "muted because another track is soloed". `out` is the bus id this
+    strip's output feeds and `src` the bus id arriving on it (0 = the main output, 0xffff = nothing assigned)."""
     d = bytearray(0x98)
     d[0x3d:0x3d + len(name)] = name.encode()
-    d[0x59], d[0x5a] = pan, mute
+    d[0x58], d[0x59], d[0x5a] = solo, pan, mute
+    struct.pack_into("<HH", d, 0x5c, out, src)
     struct.pack_into("<I", d, 0x74, int(fader * 2 ** 24))
     return bytes(d)
 
@@ -242,13 +248,17 @@ def aurg(start, length, name):
     return bytes(d) + name.encode() + bytes(64)
 
 
-def place(tick, row, group, index, loop=0x3FFFFFFF):
+def place(tick, row, group, index, loop=0x3FFFFFFF, gain=0, fade_in=0, fade_out=0):
+    """A placement. `gain` is the signed byte of dB, `fade_in` / `fade_out` are milliseconds."""
     e = bytearray(80)
     e[0] = 0x24
     struct.pack_into("<I", e, 4, 34560 + tick)
     e[0x14] = row
     e[0x17] = 0x89
     struct.pack_into("<I", e, 0x1c, loop)
+    struct.pack_into("<b", e, 0x34, gain)
+    struct.pack_into("<H", e, 0x48, fade_out)
+    struct.pack_into("<H", e, 0x4c, fade_in)
     struct.pack_into("<I", e, 0x28, index)
     struct.pack_into("<I", e, 0x2c, group)
     return bytes(e)
@@ -277,9 +287,10 @@ def plugin(name, position):
 
 
 def make_logic(d, name="Song", tempos=(), places=None, regions=None, saved="test", audio=True, lead_row=False,
-               extra=()):
+               extra=(), strips=None):
     """Two tracks: "Bass" (-6 dB, panned left, a region at bar 2 and a looped one), "Pad" (muted), 100 BPM, 3/4.
-    `tempos`: more (beat, bpm) changes; `places`: other placement events; `regions`: other AuRg records."""
+    `tempos`: more (beat, bpm) changes; `places`: other placement events; `regions`: other AuRg records;
+    `strips`: the two AuCO records in place of the default pair (for the mute and solo flag bytes)."""
     b = Path(d) / f"{name}.logicx"
     (b / "Media" / "Audio Files").mkdir(parents=True)
     alt = b / "Alternatives" / "000"
@@ -294,8 +305,9 @@ def make_logic(d, name="Song", tempos=(), places=None, regions=None, saved="test
         rec("MSeq", b"Tempo\0" + bytes(40), cls=3), rec("EvSq", tempo_ev(100.0, *tempos), cls=3),
         rec("EvSq", bytes(meter) + END, cls=1),
         rec("Envi", envi("Bass", 1), group=0x58), rec("Envi", envi("Pad", 2), group=0x5c),
-        rec("AuCO", auco("Audio 1", vbass, pan=0), group=0x24, index=0),
-        rec("AuCO", auco("Audio 2", 90.0, mute=1), group=0x24, index=1),
+        *(strips if strips is not None else
+          [rec("AuCO", auco("Audio 1", vbass, pan=0), group=0x24, index=0),
+           rec("AuCO", auco("Audio 2", 90.0, mute=1), group=0x24, index=1)]),
         rec("AuCU", plugin("Channel EQ", 0), group=0x24, index=0, sub=4),
         rec("AuCU", plugin("Compressor", 1), group=0x24, index=0, sub=5),
         rec("AuFl", aufl("bass.wav"), group=0), rec("AuRg", aurg(0, 6 * SR, "bass"), group=0, index=0),
@@ -381,6 +393,55 @@ class LogicTest(unittest.TestCase):
     def test_never_inside_the_project(self):
         with self.assertRaises(SystemExit):
             import_project.convert(self.src, self.src / "inside", log=lambda *a: None)
+
+    def test_installed_au_insert_is_carried_with_its_state(self):
+        import plistlib
+        import xml.etree.ElementTree as ET
+        from hypnomix.project import als_plugins
+
+        def au_insert(name, pos, codes, data):
+            info = dict(data=data, manufacturer=struct.unpack(">I", codes[2].encode())[0], name="Untitled",
+                        subtype=struct.unpack(">I", codes[1].encode())[0], type=struct.unpack(">I", codes[0].encode())[0],
+                        version=0)
+            head = plugin(name, pos)
+            return head + bytes(172 - len(head)) + plistlib.dumps(info, fmt=plistlib.FMT_XML) + bytes(4)
+
+        eq = au_insert("Some EQ", 2, ("aufx", "SmEQ", "Test"), b"\x01\x02state")
+        b = make_logic(self.tmp / "au", name="AU", extra=[
+            rec("AuCU", eq, group=0x24, index=0, sub=6),
+            rec("AuCU", au_insert("Gone Verb", 3, ("aufx", "GnVb", "Test"), b"x"), group=0x24, index=0, sub=7)])
+        self.assertIsNone(import_logic.au_class_info(plugin("Channel EQ", 0)))          # a stock insert holds none
+        installed = {("aufx", "SmEQ", "Test")}
+        with mock.patch.object(als_plugins, "au_installed",
+                               lambda c: "/x.component" if (c["type"], c["subtype"], c["manufacturer"]) in installed
+                               else None):
+            f, rep, _ = import_project.convert(b, self.tmp / "au-out", log=lambda *a: None)
+        bass = next(r for r in ET.parse(f).getroot().iter("Route") if r.get("name") == "Bass")
+        chain = [p for p in bass if p.tag == "Processor"]
+        au = [p for p in chain if p.get("type") == "audiounit"]
+        self.assertEqual([(p.get("name"), p.get("unique-id"), p.get("active")) for p in au],
+                         [("Some EQ", "aufx-SmEQ-Test", "1")])
+        self.assertLess(chain.index(au[0]), [p.get("type") for p in chain].index("amp"))   # an insert, before the fader
+        state = plistlib.loads(ET.tostring(au[0].find("audiounit/plist")))
+        self.assertEqual(state["data"], b"\x01\x02state")
+        self.assertEqual(state["subtype"], struct.unpack(">I", b"SmEQ")[0])
+        text = rep.read_text(encoding="utf-8")
+        self.assertIn("Gone Verb (AU aufx-GnVb-Test: not installed on this computer)", text)
+        self.assertIn("Channel EQ, Compressor", text)                                   # stock: still listed
+        self.assertIn("carried as the installed AU with its saved state, switched on: Some EQ", text)
+        self.assertEqual(b.joinpath("Alternatives", "000", "ProjectData").read_bytes().count(b"<?xml"), 2)
+
+    def test_ab_diff_names_the_record_and_the_bytes_that_changed(self):
+        a = make_logic(self.tmp / "abA", extra=[rec("AuRg", aurg(0, 10, "x"), group=9, index=3)])
+        b = make_logic(self.tmp / "abB", extra=[rec("AuRg", aurg(0, 20, "x"), group=9, index=3),
+                                                rec("AuFl", aufl("new.wav"), group=9)])
+        before = (a / "Alternatives" / "000" / "ProjectData").read_bytes()
+        rows = import_logic.ab_diff(a, b)
+        self.assertEqual([(d["key"][:4], d["what"], d["offset"], d["old"], d["new"]) for d in rows],
+                         [(("AuRg", 0, 9, 3), "changed", 0x16, b"\x0a", b"\x14"),
+                          (("AuFl", 0, 9, 0), "only in B", None, None, None)])
+        self.assertEqual(import_logic.ab_diff(a, a), [])
+        self.assertEqual((a / "Alternatives" / "000" / "ProjectData").read_bytes(), before)    # only read
 
 
 # ---------------------------------------------------------------- .ptx sessions and AAF, through stand-in readers
@@ -492,6 +553,189 @@ class EngineReadersTest(unittest.TestCase):
         self.assertAlmostEqual(d.take.offset, 1.0, places=4)
         self.assertTrue(d.envelope)
         self.assertIn("Some Editor (AAF)", summary)
+
+    # a session-info text export beside the session or AAF (made here, never from a real session)
+    def info_text(self, tracks, markers=(), tempo="100.000000", meter="3/4"):
+        head = ["SESSION NAME:\tSong", f"SAMPLE RATE:\t{SR}.000000", "BIT DEPTH:\t24-bit",
+                "SESSION START TIMECODE:\t00:00:00:00", "TIMECODE FORMAT:\t30 Frame"]
+        head += [f"TEMPO:\t{tempo}"] if tempo else []
+        head += [f"METER:\t{meter}"] if meter else []
+        body = ["", "T R A C K  L I S T I N G"]
+        for name, state, plugs in tracks:
+            body += [f"TRACK NAME:\t{name}", "COMMENTS:\t", "USER DELAY:\t0 Samples", f"STATE: {state}"]
+            body += ["PLUG-INS: \t" + "\t".join(plugs)] if plugs else []
+            body += ["CHANNEL\tEVENT\tCLIP NAME\tSTART TIME\tEND TIME\tDURATION\tSTATE", ""]
+        if markers:
+            body += ["M A R K E R S  L I S T I N G", "#\tLOCATION\tTIME REFERENCE\tUNITS\tNAME\tCOMMENTS"]
+            body += [f"{i + 1}\t00:0{t}.000\t{t * SR}\tSamples\t{n}\t" for i, (n, t) in enumerate(markers)]
+        return "\n".join(head + body) + "\n"
+
+    def ptx_session(self):
+        sess = self.tmp / "Song"
+        (sess / "Audio Files").mkdir(parents=True)
+        tone(sess / "Audio Files" / "Vox_01.wav", channels=1)
+        ptx = sess / "Song.ptx"
+        ptx.write_bytes(b"\x03" + bytes(63))
+        os.environ["HYPNOMIX_PTDUMP"] = str(stand_in(self.tmp, "ptdump", dict(
+            format="ptx", version=12, rate=SR, audiofiles=[], miditracks=[
+                dict(name="Keys", index=1, playlist=0, region=dict(name="k", index=0, start=1920000, offset=0,
+                                                                   length=960000, notes=[[0, 480000, 60, 100]]))],
+            tracks=[dict(name="Vox", index=0, playlist=0, region=dict(name="Vox_01", index=0, start=SR, offset=0,
+                                                                      length=SR, file="Vox_01.wav", file_index=0))])))
+        return ptx
+
+    def test_session_info_extras(self):
+        t = self.tmp / "a.txt"
+        t.write_text(self.info_text([("Vox", "Active", ["EQ 7-Band (mono)", "Dyn Comp (mono)"]), ("Keys", "Active", [])]),
+                     encoding="utf-8")
+        from hypnomix.project import session_info
+        self.assertEqual(session_info.extras(t), dict(plugins=[["EQ 7-Band (mono)", "Dyn Comp (mono)"], []],
+                                                      tempo_given=True, meter_given=True))
+        t.write_text(self.info_text([("Vox", "Active", [])], tempo=None, meter=None), encoding="utf-8")
+        self.assertEqual(session_info.extras(t), dict(plugins=[[]], tempo_given=False, meter_given=False))
+
+    def test_ptx_with_its_session_info_text(self):
+        ptx = self.ptx_session()
+        txt = ptx.with_suffix(".txt")
+        txt.write_text(self.info_text([("Vox", "Active Muted", ["EQ 7-Band (mono)", "Dyn Comp (mono)"]),
+                                       ("Keys", "Active", []), ("Ghost", "Active", ["Verb"])],
+                                      markers=[("Intro", 0), ("Chorus", 4)]), encoding="utf-8")
+        before = txt.read_bytes()
+        f, rep, summary = import_project.convert(ptx, self.tmp / "out", log=lambda *a: None)
+        self.assertEqual(txt.read_bytes(), before)                                 # only read
+        p = ardour.read(f)
+        import xml.etree.ElementTree as ET
+        marks = [(l.get("name"), int(l.get("start").lstrip("a")) / 282240000)      # superclock ticks per second
+                 for l in ET.parse(f).getroot().iter("Location") if l.get("flags") == "IsMark"]
+        self.assertEqual([(n, round(t, 3)) for n, t in marks], [("Intro", 0.0), ("Chorus", 4.0)])
+        self.assertAlmostEqual(p.tempo, 100.0)
+        self.assertEqual(tuple(p.meter), (3, 4))
+        self.assertTrue(p.track("Vox").muted)
+        self.assertAlmostEqual(p.track("Vox").clips[0].start, 1.0, places=4)       # audio at its exact time
+        # A MIDI region keeps its BEAT position (its start is a tick count on the notes' clock, not a time: see the
+        # comment on import_ptx.PT_TICKS_PER_SEC), so it stays on its bar and moves in seconds with the tempo.
+        # The region is at beat 2 of the 120 BPM read; at this text's 100 BPM that is 1.2 s, not the 1.0 s it would
+        # be if its seconds were kept instead.
+        keys = p.track("Keys").clips[0]
+        self.assertAlmostEqual(keys.start * p.tempo / 60.0, 2.0, places=3)
+        self.assertAlmostEqual(keys.start, 1.2, places=3)
+        text = rep.read_text(encoding="utf-8")
+        self.assertIn("EQ 7-Band (mono)", text)
+        self.assertIn("Dyn Comp (mono)", text)
+        self.assertNotIn("fader, pan, mute and solo", text)
+        self.assertIn("mute and solo come from the session-info text", text)
+        self.assertNotIn("markers (a session-info", text)
+        self.assertIn("Ghost", text)                                               # no track of that name here
+        self.assertIn("session-info text 'Song.txt'", summary)
+
+    def test_ptx_inactive_track_in_the_text_is_carried_muted(self):
+        # A session here has no switched-off track, so a track the text calls inactive comes in muted (it does not
+        # play, which is what inactive means) and the report says so on the track.
+        ptx = self.ptx_session()
+        txt = ptx.with_suffix(".txt")
+        txt.write_text(self.info_text([("Vox", "Active", []), ("Keys", "Inactive", [])]), encoding="utf-8")
+        f, rep, summary = import_project.convert(ptx, self.tmp / "out", log=lambda *a: None)
+        p = ardour.read(f)
+        self.assertTrue(p.track("Keys").muted)
+        self.assertFalse(p.track("Vox").muted)
+        text = rep.read_text(encoding="utf-8")
+        self.assertIn("switched off (inactive)", text)
+        self.assertIn("1 track switched off", summary)        # the summary line is clipped: the report has the rest
+
+    def test_ptx_session_info_given_and_refused(self):
+        ptx = self.ptx_session()
+        other = self.tmp / "notes.txt"
+        other.write_text(self.info_text([("Vox", "Active Solo", ["Verb"])], tempo=None, meter=None), encoding="utf-8")
+        f, rep, summary = import_project.convert(ptx, self.tmp / "out", log=lambda *a: None, session_info=other)
+        p = ardour.read(f)
+        self.assertAlmostEqual(p.tempo, 120.0)                                     # the text gives none: still assumed
+        text = rep.read_text(encoding="utf-8")
+        self.assertIn("Verb", text)
+        self.assertIn("tempo and meter (the session is at 120 BPM", text)
+        plain = self.tmp / "plain.txt"
+        plain.write_text("just notes\n", encoding="utf-8")
+        with self.assertRaises(SystemExit) as cm:
+            import_project.convert(ptx, self.tmp / "out2", log=lambda *a: None, session_info=plain)
+        self.assertIn("not a session-info text", str(cm.exception))
+        mid = self.tmp / "x.mid"
+        mid.write_bytes(b"MThd" + bytes([0, 0, 0, 6, 0, 0, 0, 1, 0, 96]) + b"MTrk" + bytes([0, 0, 0, 4, 0, 0xFF, 0x2F, 0]))
+        with self.assertRaises(SystemExit) as cm:
+            import_project.convert(mid, self.tmp / "out3", log=lambda *a: None, session_info=other)
+        self.assertIn("goes with a .ptx or .aaf only", str(cm.exception))
+
+    def test_a_stems_mode_uses_the_session_info_text_too(self):
+        """A stems mode renders from the full session, so --session-info fills that one in: the stems session keeps
+        the text's tempo, meter and markers. The text is named unlike the session, so nothing is found beside it."""
+        ptx = self.ptx_session()
+        other = self.tmp / "notes.txt"
+        other.write_text(self.info_text([("Vox", "Active", []), ("Keys", "Active", [])],
+                                        markers=[("Intro", 0), ("Chorus", 4)]), encoding="utf-8")
+        self.assertIsNone(import_project.session_info_beside(ptx))
+        f, rep, summary = import_project.convert(ptx, self.tmp / "stems_out", log=lambda *a: None,
+                                                 mode="stems-wet", session_info=other)
+        p = ardour.read(f)
+        self.assertAlmostEqual(p.tempo, 100.0)
+        self.assertEqual(tuple(p.meter), (3, 4))
+        import xml.etree.ElementTree as ET
+        marks = sorted(l.get("name") for l in ET.parse(f).getroot().iter("Location")
+                       if l.get("flags") == "IsMark")
+        self.assertEqual(marks, ["Chorus", "Intro"])
+
+    def test_a_stems_mode_refuses_the_flag_for_a_kind_that_has_no_sidecar(self):
+        other = self.tmp / "notes.txt"
+        other.write_text(self.info_text([("Vox", "Active", [])]), encoding="utf-8")
+        mid = self.tmp / "x.mid"
+        mid.write_bytes(b"MThd" + bytes([0, 0, 0, 6, 0, 0, 0, 1, 0, 96])
+                        + b"MTrk" + bytes([0, 0, 0, 4, 0, 0xFF, 0x2F, 0]))
+        with self.assertRaises(SystemExit) as cm:
+            import_project.convert(mid, self.tmp / "stems_bad", log=lambda *a: None,
+                                   mode="stems-dry", session_info=other)
+        self.assertIn("goes with a .ptx or .aaf only", str(cm.exception))
+
+    def test_a_failing_session_info_text_found_beside_it_changes_nothing(self):
+        from hypnomix.project import session_info
+        ptx = self.ptx_session()
+        ptx.with_suffix(".txt").write_text(self.info_text([("Vox", "Active Muted", ["Verb"])], markers=[("Intro", 0)]),
+                                           encoding="utf-8")
+        with mock.patch.object(session_info, "extras", side_effect=RuntimeError("boom")):
+            f, rep, summary = import_project.convert(ptx, self.tmp / "out", log=lambda *a: None)
+        text = rep.read_text(encoding="utf-8")
+        self.assertIn("could not be read (boom); imported without it", text)
+        self.assertIn("fader, pan, mute and solo", text)                           # the reader's own lines, whole
+        self.assertNotIn("Verb", text)
+        self.assertFalse(ardour.read(f).track("Vox").muted)
+        self.assertNotIn("session-info", summary)
+
+    def test_aaf_with_its_session_info_text(self):
+        a = self.tmp / "Mix.aaf"
+        a.write_bytes(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + bytes(56))
+        mono = tone(self.tmp / "b.wav", channels=1)
+        os.environ["HYPNOMIX_AAFDUMP"] = str(stand_in(self.tmp, "aafdump", dict(
+            format="aaf", rate=SR, name="Mix", product="Some Editor", markers=[dict(name="Hit", start=SR, length=0)],
+            tracks=[dict(name="Dialog", number=1, channels=1, mute=1, solo=0, gain=dict(value=1.0), pan=None,
+                         clips=[dict(position=SR, length=SR // 2, offset=0, mute=0, name="d", gain=None,
+                                     files=[dict(path=str(mono))])]),
+                    dict(name="Music", number=2, channels=1, mute=0, solo=0, gain=dict(value=1.0), pan=None,
+                         clips=[dict(position=SR, length=SR // 2, offset=0, mute=0, name="m", gain=None,
+                                     files=[dict(path=str(mono))])])])))
+        (self.tmp / "Mix.txt").write_text(self.info_text([("Dialog", "Active", ["De-Esser (mono)"]),
+                                                          ("Music", "Inactive", [])],
+                                                         markers=[("Intro", 0)]), encoding="utf-8")
+        f, rep, summary = import_project.convert(a, self.tmp / "out", log=lambda *a: None)
+        p = ardour.read(f)
+        import xml.etree.ElementTree as ET
+        self.assertEqual([l.get("name") for l in ET.parse(f).getroot().iter("Location") if l.get("flags") == "IsMark"],
+                         ["Hit"])                                                  # the AAF's own markers are kept
+        self.assertTrue(p.track("Dialog").muted)                                   # the AAF's own mute is kept
+        # the AAF read this one unmuted; the text calls it inactive, so it is carried muted on top, and said so
+        self.assertTrue(p.track("Music").muted)
+        self.assertAlmostEqual(p.tempo, 100.0)
+        self.assertAlmostEqual(p.track("Dialog").clips[0].start, 1.0, places=4)
+        text = rep.read_text(encoding="utf-8")
+        self.assertIn("De-Esser (mono)", text)
+        self.assertIn("listed by name from the session-info text", text)
+        self.assertNotIn("an AAF has none", text)
+        self.assertIn("switched off (inactive)", text)
 
 
 # ---------------------------------------------------------------- detection, the writer's checks, the app's job
@@ -1182,6 +1426,7 @@ def note_ev(tick, key, vel, length):
     e[0] = 0x90
     struct.pack_into("<I", e, 4, 38400 + tick)
     e[0x0b], e[0x0c] = vel, key
+    e[0x17] = 0x89                                      # the length line that always follows a note line
     struct.pack_into("<I", e, 0x1c, length)
     return bytes(e)
 

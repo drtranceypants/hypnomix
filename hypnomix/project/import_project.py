@@ -1,6 +1,6 @@
 """Import a project from another DAW into a NEW HypnoMix Studio session folder. The project is only read.
 
-    hypnomix import PROJECT OUTDIR [--sr 48000] [--from KIND] [--allow-outside]
+    hypnomix import PROJECT OUTDIR [--sr 48000] [--from KIND] [--allow-outside] [--session-info TXT]
 
 PROJECT is any of these (the kind is found from the file itself, or named with --from):
 
@@ -22,8 +22,13 @@ als2ardour, which copies its samples wherever they are and lists the ones from o
 IMPORT-REPORT.md beside the session lists what the reader knew it could not carry and what was left out or changed;
 plug-ins and instruments are listed by name where the file type has them (a .logicx plug-in name is the first
 readable text of its record, and may be wrong). The written session is read back before it is kept.
+
+A .ptx or .aaf takes more from its session-info text export (a .txt named like the session beside it, or
+--session-info TXT): markers, mute and solo, the plug-in names on each track (listed in the report, not carried) and
+the first tempo and time signature, where the session or AAF does not give them. Tracks are matched by name.
 """
 import argparse
+import copy
 import os
 import shutil
 import stat
@@ -134,13 +139,125 @@ def roots_of(project, kind):
     return [p.parent]
 
 
-def read(path, kind, media):
-    if kind == "ptx":
-        from hypnomix.project import import_ptx as M
-        return M.read(path)
-    if kind == "aaf":
-        from hypnomix.project import import_aaf as M
-        return M.read(path, media)
+SIDECAR_KINDS = ("ptx", "aaf")      # what a session-info text export beside the file can add to
+
+
+def session_info_beside(path):
+    """The session-info text export named like the .ptx or .aaf (Song.txt beside Song.aaf), or None."""
+    from hypnomix.project import session_info as SI
+    p = Path(path)
+    txt = p.with_suffix(".txt")
+    return txt if SI.is_session_info(txt) else None
+
+
+def add_session_info(model, txt):
+    """Add to a .ptx or .aaf model what its session-info text export holds and the model has not: each track's plug-in
+    names (listed, not carried), mute and solo where the reader has none, a track the text calls inactive carried muted
+    (said on the track), the markers when the reader found none, and
+    the tempo and time signature when the text gives them and the reader assumed 120 BPM. Tracks are matched by name.
+    The reader's own lines about what it could not carry are swapped for ones that say what the text filled
+    (`model["gaps"]`). The text is only read."""
+    from hypnomix.project import session_info as SI
+    info, extra = SI.read(txt), SI.extras(txt)
+    plugs = extra["plugins"] if len(extra["plugins"]) == len(info.tracks) else [[] for _ in info.tracks]
+    left = list(zip(info.tracks, plugs))
+    filled, named, states, off = set(), 0, 0, 0
+    for tr in model["tracks"]:
+        hit = next((x for x in left if x[0].name == tr["name"]), None) or \
+            next((x for x in left if x[0].name.casefold() == tr["name"].casefold()), None)
+        if hit is None:
+            continue
+        left.remove(hit)
+        t, names = hit
+        if "muted" not in tr and "solo" not in tr:        # the reader has none: the text's state is all there is
+            tr["muted"], tr["solo"] = t.muted, t.solo
+            states += 1
+            filled.add("mixer")
+        if not t.active and not tr.get("muted"):
+            # A track the text calls inactive is carried muted: it does not play, which is what inactive means, and a
+            # stems mode then leaves it out of the stems. Nicholas's call, 2026-12-04. A session can hold a
+            # switched-off route (`Route active="0"`, which ardour.read reports as `active`), but this import writes
+            # every route active, so muted is the stand-in. It is said on the track: the two are not the same thing.
+            tr["muted"] = True
+            tr.setdefault("notes", []).append("the session-info text has this track switched off (inactive): it is "
+                                              "carried muted, since this import does not carry a switched-off "
+                                              "track")
+            off += 1
+            filled.add("mixer")
+        if names:
+            tr["plugins"] = list(tr.get("plugins") or []) + names
+            named += 1
+            filled |= {"mixer", "plugins"}
+    if not model.get("markers") and info.markers:
+        model["markers"] = [dict(name=m.name, time=m.time, end=None) for m in info.markers]
+        filled.add("markers")
+    if model.get("tempo_assumed") and extra["tempo_given"]:
+        # A MIDI region keeps its BEAT position, so it stays on the bar it was on and moves in seconds with the
+        # tempo; the notes inside are in beats from the region start and stay so too. Audio keeps its exact time.
+        # Why beats: a region's start comes to this as a tick count on the notes' own clock, not as a time. The
+        # engine source this was read from (import_ptx.PT_TICKS_PER_SEC has the trees and commits) only looks like
+        # a time because that import is fixed at 120 BPM, where 1,920,000 ticks to the second and 960,000 to the
+        # beat are one number. Chosen 2026-12-04; still not checked against a real session, so a .ptx import's
+        # report says where to look (import_ptx's `midi_basis`).
+        model.update(bpm=info.tempo, tempo=[], tempo_assumed=False)
+        model.pop("tempo_points", None)
+        if extra["meter_given"]:
+            model["num"], model["den"] = int(info.meter[0]), int(info.meter[1])
+        filled.add("tempo")
+    gaps = model.pop("gaps", {}) or {}
+    nc = list(model.get("not_carried") or [])
+    for k in filled:
+        line, instead = gaps.get(k, (None, None))
+        if line in nc:
+            nc[nc.index(line)] = instead
+    model["not_carried"] = [x for x in nc if x]
+    unmatched = [t.name for t, _ in left]
+    if unmatched:
+        model.setdefault("warnings", []).append(
+            f"{len(unmatched)} track(s) in the session-info text have no track of that name here (their state and "
+            f"plug-ins are not listed): " + ", ".join(unmatched[:10]) + (", ..." if len(unmatched) > 10 else ""))
+    model["warnings"] = list(model.get("warnings") or []) + [f"session-info text: {w}" for w in info.warnings]
+    said = [f"{plural(len(model['markers']), 'marker')}" if "markers" in filled else "",
+            f"plug-in names on {plural(named, 'track')}" if named else "",
+            f"mute and solo on {plural(states, 'track')}" if states else "",
+            f"{plural(off, 'track')} switched off, carried muted" if off else "",
+            f"{model['bpm']:g} BPM" if "tempo" in filled else ""]
+    model["daw"] = (f"{model.get('daw', 'a project')}, with its session-info text '{Path(txt).name}' ("
+                    + (", ".join(x for x in said if x) or "nothing it adds") + "; marker times counted from its "
+                    "session start)")
+    return model
+
+
+def read(path, kind, media, session_info=None):
+    """`session_info`: a session-info text export to add to a .ptx or .aaf (default: the one named like it beside it)."""
+    if session_info is not None and kind not in SIDECAR_KINDS:
+        raise SystemExit(f"--session-info goes with a .ptx or .aaf only, not a {KINDS[kind]}")
+    if kind in SIDECAR_KINDS:
+        from hypnomix.project import session_info as SI
+        if session_info is not None and not SI.is_session_info(session_info):
+            raise SystemExit(f"{Path(session_info).name}: not a session-info text export (a .txt that starts with the "
+                             f"session's name and sample rate)")
+        txt = Path(session_info) if session_info is not None else session_info_beside(path)
+        if kind == "ptx":
+            from hypnomix.project import import_ptx as M
+            model = M.read(path)
+        else:
+            from hypnomix.project import import_aaf as M
+            model = M.read(path, media)
+        if txt is None:
+            model.pop("gaps", None)
+            return model
+        try:                                             # on a copy: a text that fails half-way leaves no trace
+            return add_session_info(copy.deepcopy(model), txt)
+        except (KeyboardInterrupt, MemoryError):
+            raise
+        except Exception as e:                           # a damaged text: the import goes on without it, and says so
+            if session_info is not None:
+                raise SystemExit(f"{Path(txt).name}: could not be read as a session-info text ({e})") from e
+            model.pop("gaps", None)
+            model.setdefault("warnings", []).append(f"the session-info text '{Path(txt).name}' beside it could not be "
+                                                    f"read ({e}); imported without it")
+            return model
     if kind == "dawproject":
         from hypnomix.project import import_dawproject as M
         return M.read(path, media)
@@ -157,12 +274,15 @@ def read(path, kind, media):
 
 
 def convert(project, out, sr=None, kind=None, log=print, allow_outside=False, stems=None, mode="full",
-            dry_midi_stems=None, post_loop_filler=None):
-    """-> (the .ardour file, the report, a short summary line)."""
+            dry_midi_stems=None, post_loop_filler=None, session_info=None):
+    """-> (the .ardour file, the report, a short summary line). `session_info`: a session-info text export to add to a
+    .ptx or .aaf (default: the one named like it beside it, when there is one). In a stems mode it fills in the full
+    session the stems are rendered from, whose tempo and markers the stems session keeps."""
     from hypnomix.project import stem_import
     mode = stem_import.normalize_mode(mode)
     if mode in ("stems-dry", "stems-wet"):
-        return stem_import.convert_stems(project, out, mode=mode, sr=sr, kind=kind, log=log, allow_outside=allow_outside)
+        return stem_import.convert_stems(project, out, mode=mode, sr=sr, kind=kind, log=log,
+                                         allow_outside=allow_outside, session_info=session_info)
     project = Path(project).expanduser().resolve()
     if not project.exists():
         raise SystemExit(f"{project}: no such project")
@@ -175,6 +295,8 @@ def convert(project, out, sr=None, kind=None, log=print, allow_outside=False, st
     if kind != "logicx" and not project.is_file():
         what = "a folder" if project.is_dir() else "not a regular file"
         raise SystemExit(f"{project.name}: not a {KINDS[kind]} ({what})")
+    if session_info is not None and kind not in SIDECAR_KINDS:
+        raise SystemExit(f"--session-info goes with a .ptx or .aaf only, not a {KINDS[kind]}")
     from hypnomix.project import importer
     guard = guard_of(project, kind)
     importer.check_out(out, guard, sr)                    # before anything is read or unpacked (every kind)
@@ -213,7 +335,7 @@ def convert(project, out, sr=None, kind=None, log=print, allow_outside=False, st
     model = None
     try:
         try:
-            model = read(project, kind, media)
+            model = read(project, kind, media, session_info)
         except (SystemExit, KeyboardInterrupt, MemoryError):
             raise
         except Exception as e:                            # a reader's surprise is one sentence, not a crash report
@@ -269,6 +391,11 @@ def main(argv=None):
                          "(<name>.wav, .aif, .aiff or .flac, full length from the song start). A MIDI track with "
                          "per-note expression (MPE) gets a muted plain \"<name> (simple)\" copy, and with a stem "
                          "also an audio track \"<name> (stem)\" while the MPE track is muted")
+    ap.add_argument("--session-info", metavar="TXT",
+                    help="a .ptx or .aaf only: the session's session-info text export (File > Export > Session Info as "
+                         "Text, with track EDL and markers). Default: the .txt named like the session beside it. It "
+                         "adds markers, mute and solo, plug-in names (listed in the report) and the first tempo and "
+                         "time signature where the session or AAF does not give them")
     ap.add_argument("--mode", choices=("full", "stems-dry", "stems-wet"), default=None,
                     help="import mode: full (Full Import & Rebuild: clips, routing, automation & plugins), "
                          "stems-wet (Stems Only — Wet / Effected: plugins active, printed to full-length stems), "
@@ -295,7 +422,8 @@ def main(argv=None):
                 mode = "full"
         else:
             mode = "full"
-    f, rep, summary = convert(a.project, a.out, a.sr, a.kind, allow_outside=a.allow_outside, stems=a.stems, mode=mode)
+    f, rep, summary = convert(a.project, a.out, a.sr, a.kind, allow_outside=a.allow_outside, stems=a.stems, mode=mode,
+                             session_info=a.session_info)
     print(f"wrote {f}")
     print(f"  {summary}; report: {rep}")
 

@@ -462,8 +462,10 @@ same rules as Live: ask before every move, one driver at a time, and never save 
 - Read-only commands write only into their report folder. A check that fails must say so in its notes with the
   word "failed" (the review lists it under "did NOT run").
 - Names with spaces, slashes and non-ASCII characters are normal for tracks and files: quote and test them.
-- Tests: `python -m unittest discover -s tests` (synthetic audio and sets built in a temp folder; no audio in
-  the repo). Add a test with every new check or writer, and for every bug you fix. Then test on real material in
+- Tests: run the WHOLE suite as `python tools/fasttest.py` -- the same tests in about a quarter of the time (`--changed` for only what your diff can touch, `--only NAME` for a slice). Reach for the serial
+  `python -m unittest discover -s tests` only to reproduce an ordering-dependent failure: it takes about
+  25 minutes here and is the single slowest thing a session can do. (Synthetic audio and sets built in a temp
+  folder; no audio in the repo.) Add a test with every new check or writer, and for every bug you fix. Then test on real material in
   report mode and compare before/after numbers (the README quotes them). The run moves itself onto temporary folders
   and scrubs the developer's keys from the environment (`tests/_isolate.py`), and names at its start what it will
   skip (a missing extra or tool). Run one file as `python -m unittest tests.test_NAME`, or with discover as

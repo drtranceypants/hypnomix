@@ -96,6 +96,92 @@ def find_session_info(folder):
     return found[0]
 
 
+_STATE_WORD_RE = re.compile(r"[A-Za-z][A-Za-z-]*")
+
+
+def _state_words(text):
+    """A STATE line or STATE cell -> its words, lower-case. Whole words only: "Unmuted" must not count as "muted",
+    and "Solo Safe" must not count as "solo"."""
+    return set(_STATE_WORD_RE.findall((text or "").lower()))
+
+
+_TEMPO_HEAD_RE = re.compile(r"\b(?:tempo|bpm)\b")
+
+
+def _tempo_column(cols):
+    """A tempo table's header row -> the index of its tempo column; None when this row is not such a header."""
+    if any(re.match(r"^\d+(?:\.\d+)?$", c) for c in cols):
+        return None                      # a row with a number in it is data, not a header
+    for i, c in enumerate(cols):
+        if _TEMPO_HEAD_RE.search(c.lower()):
+            return i
+    return None
+
+
+def _tempo_candidates(cols):
+    """The cells of a tempo-table row that could be a tempo, as (index, BPM)."""
+    return [(i, float(c)) for i, c in enumerate(cols)
+            if re.match(r"^\d+(?:\.\d+)?$", c) and 20.0 <= float(c) <= 400.0]
+
+
+def _tempo_in_row(cols, col):
+    """A tempo-table row -> its BPM, or None when the row does not give one.
+
+    `col` is the index a header row named, or None when the table has no header. A bar or location number can fall in
+    the same range as a tempo ("97  97|1|000  140.000000" is 140 BPM at bar 97, not 97 BPM), so with no named column a
+    row counts only when one cell alone could be a tempo.
+    """
+    vals = _tempo_candidates(cols)
+    if col is not None:
+        return next((v for i, v in vals if i == col), None)
+    return vals[0][1] if len(vals) == 1 else None
+
+
+def _positive(text):
+    try:
+        return float(text.strip().split()[0]) > 0
+    except (ValueError, IndexError):
+        return False
+
+
+def extras(path):
+    """What `read` leaves out that an import of the same session can use: each track's plug-in names (its
+    'PLUG-INS:' line, one name per tab-separated cell), in track order as `read` lists the tracks, and whether the
+    text gives a tempo and a time signature at all (`read` falls back to 120 BPM and 4/4 when it does not; the same
+    lines count here). -> dict(plugins=[[names] per track], tempo_given=bool, meter_given=bool)."""
+    plugins, tempo_given, meter_given, section = [], False, False, None
+    tempo_col = None
+    for ln in _decode_text(Path(path)).splitlines():
+        norm = _norm_section(ln)
+        if norm is not None:
+            section = _KNOWN_SECTIONS.get(norm, "other")
+            tempo_col = None
+            continue
+        s = ln.strip()
+        key, _, val = s.partition(":")
+        key = key.strip().upper()
+        if section is None and key == "TEMPO" and _positive(val):
+            tempo_given = True
+        elif section is None and key in ("METER", "TIME SIGNATURE") and re.match(r"\s*\d+\s*/\s*\d+", val):
+            meter_given = True
+        elif section == "tempo" and s:
+            if ":" in s and "\t" not in s:
+                tempo_given = tempo_given or (key == "TEMPO" and _positive(val))
+            else:
+                cols = _split_row(ln)
+                head = _tempo_column(cols)
+                if head is not None:
+                    tempo_col = head
+                elif _tempo_in_row(cols, tempo_col) is not None:
+                    tempo_given = True
+        elif section == "tracks":
+            if key == "TRACK NAME":
+                plugins.append([])
+            elif key == "PLUG-INS" and plugins:
+                plugins[-1] += [c.strip() for c in val.split("\t") if c.strip()]
+    return dict(plugins=plugins, tempo_given=tempo_given, meter_given=meter_given)
+
+
 def _parse_fps(text):
     """'29.97 Drop Frame' -> (29.97, True); '24 Frame' -> (24.0, False). Unknown: 30 fps, non-drop."""
     drop = bool(text) and "drop" in text.lower() and "non" not in text.lower()
@@ -295,7 +381,7 @@ def read(path, audio_dir=None):
     for sec_name, body in sections:
         kind = _KNOWN_SECTIONS.get(sec_name)
         if kind == "tempo":
-            pts = 0
+            pts, tempo_col, unclear = 0, None, 0
             for ln in body:
                 s = ln.strip()
                 if not s:
@@ -311,16 +397,23 @@ def read(path, audio_dir=None):
                             pass
                     continue
                 cols = _split_row(ln)
-                for c in cols:
-                    if re.match(r"^\d+(?:\.\d+)?$", c):
-                        val = float(c)
-                        if 20.0 <= val <= 400.0:
-                            if pts == 0:
-                                tempo = val
-                            pts += 1
-                            break
+                head = _tempo_column(cols)
+                if head is not None:
+                    tempo_col = head
+                    continue
+                val = _tempo_in_row(cols, tempo_col)
+                if val is None:
+                    if tempo_col is None and len(_tempo_candidates(cols)) > 1:
+                        unclear += 1          # two numbers that could both be a tempo, and no column to tell them apart
+                    continue
+                if pts == 0:
+                    tempo = val
+                pts += 1
             if pts > 1:
                 tempo_changes = pts
+            if unclear:
+                warnings.append(f"{unclear} row(s) of the tempo table hold more than one number that could be a "
+                                "tempo and no column named 'Tempo' to tell them apart: they were not read")
         elif kind == "files":
             for ln in body:
                 if "\t" not in ln:
@@ -357,9 +450,9 @@ def read(path, audio_dir=None):
                 if cur_track is None:
                     continue
                 if s.upper().startswith("STATE:"):
-                    st = s.split(":", 1)[1].lower()
+                    st = _state_words(s.split(":", 1)[1])
                     cur_track.muted = "muted" in st
-                    cur_track.solo = "solo" in st
+                    cur_track.solo = "solo" in st and "safe" not in st
                     cur_track.active = "inactive" not in st
                     continue
                 if "\t" not in ln:
@@ -397,8 +490,8 @@ def read(path, audio_dir=None):
                     continue
                 if any(abs(c.start - t_start) < 1e-6 and c.name == cname for c in cur_track.clips):
                     continue                # a stereo track lists each clip once per channel
-                muted = (state_idx is not None and state_idx < len(cols) and "muted" in cols[state_idx].lower()
-                         and "unmuted" not in cols[state_idx].lower())
+                muted = state_idx is not None and state_idx < len(cols) \
+                    and "muted" in _state_words(cols[state_idx])
                 src_file = clip_to_file.get(cname, "")
                 audio_path = _resolve_audio(cname, src_file, file_locs, search_dirs)
                 take = Take(name=src_file or cname, path=audio_path, kind="audio")
