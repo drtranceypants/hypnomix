@@ -303,6 +303,12 @@ def build_sysex_reapply_palette() -> bytes:
     return SYSEX_HEADER + bytes([0x05]) + SYSEX_END
 
 
+def build_sysex_set_led_brightness(brightness: int = 127) -> bytes:
+    """Build Push 2/3 Set LED Brightness SysEx (cmd 0x06, 0..127)."""
+    v = max(0, min(127, int(brightness)))
+    return SYSEX_HEADER + bytes([0x06, v]) + SYSEX_END
+
+
 def build_sysex_set_display_brightness(brightness: int = 255) -> bytes:
     """Build Push 2/3 Set Display Brightness SysEx (cmd 0x08, 0..255)."""
     v = max(0, min(255, int(brightness)))
@@ -1220,10 +1226,11 @@ class Push3MidiBridge:
             }
 
     def initialize_hardware_handshake(self) -> List[bytes]:
-        """Send Push 3 / Push 2 User-mode + LED palette + MPE init SysEx sequence."""
+        """Send Push 3 / Push 2 Live-port (Port 1) + LED palette + brightness + MPE init SysEx."""
         msgs: List[bytes] = [
-            build_sysex_set_midi_mode(1),
-            build_sysex_set_display_brightness(240),
+            build_sysex_set_midi_mode(0),           # Live mode -> Port 1 receives encoders/pads/LEDs
+            build_sysex_set_led_brightness(127),    # Full LED brightness
+            build_sysex_set_display_brightness(255),
             build_sysex_set_mpe_mode(bool(self.mpe_state["enabled"]), int(self.mpe_state["pitch_bend_range"])),
         ]
         for idx, (r, g, b) in LED_PALETTE_RGB.items():

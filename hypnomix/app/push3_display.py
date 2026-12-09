@@ -9,7 +9,7 @@ Implements the official Ableton Push 2/3 display interface specification:
                      [b4 b3 b2 b1 b0 g5 g4 g3 g2 g1 g0 r4 r3 r2 r1 r0]
   - Line stride    : 2048 bytes (960 * 2 = 1920 pixel bytes + 128 filler bytes)
   - Frame payload  : 160 * 2048 = 327,680 bytes
-  - Frame header   : 16 bytes (0xEF 0xCD 0xAB 0x89 + 12 zero bytes) sent first
+  - Frame header   : 16 bytes (0xFF 0xCC 0xAA 0x88 + 12 zero bytes) sent first
   - Signal shaping : Each 32-bit little-endian word in the 327,680-byte payload
                      is XORed with 0xFFE7F3E7 (bytes [0xE7, 0xF3, 0xE7, 0xFF]).
 
@@ -57,7 +57,7 @@ LINE_PADDING_BYTES = LINE_STRIDE_BYTES - PIXEL_BYTES_PER_LINE  # 128 bytes
 FRAME_PAYLOAD_BYTES = DISPLAY_HEIGHT * LINE_STRIDE_BYTES       # 327,680 bytes
 
 FRAME_HEADER = bytes([
-    0xEF, 0xCD, 0xAB, 0x89,
+    0xFF, 0xCC, 0xAA, 0x88,
     0x00, 0x00, 0x00, 0x00,
     0x00, 0x00, 0x00, 0x00,
     0x00, 0x00, 0x00, 0x00,

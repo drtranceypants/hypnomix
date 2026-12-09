@@ -125,7 +125,7 @@ class TestPush3DisplayEncoder:
         assert LINE_STRIDE_BYTES == 2048
         assert FRAME_PAYLOAD_BYTES == 327_680
         assert len(FRAME_HEADER) == 16
-        assert FRAME_HEADER[:4] == bytes([0xEF, 0xCD, 0xAB, 0x89])
+        assert FRAME_HEADER[:4] == bytes([0xFF, 0xCC, 0xAA, 0x88])
         assert FRAME_HEADER[4:] == bytes(12)
 
     def test_black_frame_is_pure_xor_mask_0xFFE7F3E7(self) -> None:
