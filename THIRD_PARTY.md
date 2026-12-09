@@ -10,6 +10,12 @@ HypnoMix's changes, each marked `hypnomix patch` in the source:
   arrangement clip gain get/set, gain display strings and end times
 - `abletonosc/osc_server.py`: listens on 127.0.0.1 only
 
+## logic-pro-mcp (not bundled)
+`hypnomix logic` starts the [logic-pro-mcp](https://github.com/MongLong0214/logic-pro-mcp) server by its contributors (MIT
+licence), which the person builds and keeps outside HypnoMix; none of its code is in this repository. HypnoMix's client
+(`hypnomix/logic/`) follows its design: its tools and resources, and its Honest Contract (a write is State A only when
+it was read back). Its copyright notice and licence stay with it, in its `LICENSE`.
+
 ## Dependencies
 numpy, scipy (BSD) · soundfile (BSD) · sounddevice (MIT) · pyloudnorm (MIT) · librosa (ISC) ·
 matplotlib (PSF-based) · python-osc (Unlicense) · noisereduce (MIT).

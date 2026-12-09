@@ -267,6 +267,7 @@ which spots to compare between the old and new set. When the review is finished,
 | Find problems in a set | `scan`, `smooth`, `edges`, `timing`, `distortion`, `sidechain`, `audit`, `refs`, `mine`, `automation list` | nothing |
 | Check files before the work, practise | `preflight` (sample rates, lengths, duplicates, fake stereo, missing files; `--plan` for the review), `demo` (a practice song with labelled problems) | nothing; `demo` writes a new folder or project |
 | A REAPER project (see `docs/REAPER.md`) | `project SONG.rpp`, `scan SONG.rpp`, `fix DIR --approved --out NEW.rpp`, `reaper start` (and `status`, `tracks`, `fx`, `params`), `reaper snapshot OUT.json` / `snapshot restore` / `snapshot diff`, `reaper loop --bars A-B [--ab CHANGE --revert]`, `reaper diagnose`, `vocallevel SONG.rpp --apply NEW.rpp`, `chain master MIX.wav --reaper --verify` | a new `.rpp`; plug-ins on the open REAPER's master (undo steps); `snapshot restore`, `loop --ab`, `diagnose`: the project open in REAPER (undo steps) |
+| The open `.logicx` project, live (beta; see `docs/LOGIC.md`) | `logic status`, `logic read [--plugins] [--params]` (live values beside the saved file, disagreements flagged), `logic set TRACK --db N \| --to-db N \| --pan N \| --mute on\|off` (one move: preview, the person's yes, then `--yes`; at most 3 dB or 0.25 pan; State A / B / C reported; only A with HypnoMix's own read agreeing is success) | `set`: the project open in the DAW (never saved; each run prints the way back); reads change nothing |
 | Find problems in recordings | `scan FOLDER`, `stems`, `masking`, `clicks`, `takes`, `align`, `measure`, `spectrogram` | nothing (reports) |
 | Judge a mix | `sections` (give `--bpm`), `match MIX REF`, `translate`, `qc`, `reference`, `punch`, `pitchcheck`, `key` (the song's key, and a section-by-section map with a confidence) | nothing (reports) |
 | Listen by ear (an extra; sends a reduced mono copy to a cloud model, so ask first every time) | `critique MIX` (the Listener: a cloud model's notes by ear; `--estimate` says what would be sent first) | nothing (notes only; the numbers stay measurements) |
@@ -432,7 +433,9 @@ same start point, with processing off. Scan the folder, review as above, and `fi
 `<SCAN_DIR>/fixed/`. Anything that must happen in their DAW (an EQ cut, a fader move) is by hand:
 `hypnomix handoff "<SCAN_DIR>"` writes it as a checklist in their DAW's terms (`--daw generic` if unsure), with
 `markers.mid` and `markers.csv` to import as markers. You cannot edit another DAW's project file, and you
-don't drive those apps. The plan for deeper support (later) is in `docs/ROADMAP.md`.
+don't drive those apps, with one beta exception: for the DAW whose projects are `.logicx` packages, `hypnomix logic`
+reads the open project live and makes one approved fader, pan or mute move at a time, read back (`docs/LOGIC.md`). The
+same rules as Live: ask before every move, one driver at a time, and never save for the person. The plan for deeper support (later) is in `docs/ROADMAP.md`.
 
 ## Changing the code
 
