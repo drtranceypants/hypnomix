@@ -60,7 +60,7 @@ class MissingProject(unittest.TestCase):
                 self.assertEqual(code, 2, err)
                 self.assertIn("no such file: ", err)
                 self.assertIn("none.rpp; check the name and the folder, then try again.", err)
-                self.assertNotIn("bug", err)
+                self.assertNotIn("bug", err.replace(str(self.d), "<tmp>"))
 
     def test_folder_named_rpp_is_one_sentence(self):
         for name, argv in self.commands(str(self.folder)).items():
@@ -68,7 +68,7 @@ class MissingProject(unittest.TestCase):
                 code, err = run_cli(argv)
                 self.assertEqual(code, 2, err)
                 self.assertIn("dir.rpp is a folder, not a project file; give the .rpp file itself.", err)
-                self.assertNotIn("bug", err)
+                self.assertNotIn("bug", err.replace(str(self.d), "<tmp>"))
 
     def test_folder_named_rpp_is_one_sentence_where_a_folder_opens_with_permission_denied(self):
         """Windows opens a folder with "permission denied" (PermissionError), not IsADirectoryError: read here the way

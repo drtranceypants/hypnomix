@@ -3,6 +3,14 @@
 All notable changes to HypnoMix are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the version numbers follow [Semantic Versioning](https://semver.org/).
 
+## [1.3.2] - 2026-12-09
+
+`1.3.1` was superseded before public release so `1.3.2` is the first public `1.3` release with 100% green macOS and Windows CI (no `skip_checks`).
+
+### Fixed
+
+- **CI test isolation:** updated `tests/test_daw.py` (`test_a_new_session_goes_after_the_double_dash`) to inspect the first three engine log lines so GitHub-hosted macOS VMs with a CoreAudio virtual audio bridge notice on line 0 don't mask the `--new -- ` argv line, and updated `tests/test_review3_paths.py` to scrub the temporary directory path before asserting `"bug"` is absent from CLI errors.
+
 ## [1.3.1] - 2026-12-09
 
 `1.3.0` was superseded before public release so `1.3.1` is the first public `1.3` release with green macOS and Windows CI.

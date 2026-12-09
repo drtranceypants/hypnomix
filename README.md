@@ -24,9 +24,9 @@ prep pass (clicks, clipping, plosives, breaths, noise, silence, fades) …
 → My Song (automix).wav · My Song (master).wav · MIX NOTES.md · recipe.json
 ```
 
-## What's new in v1.3.1
+## What's new in v1.3.2
 
-`v1.3.1` is the first public release delivering the `1.2.0` and `1.3.0` Studio upgrades with green macOS and Windows CI (see [CHANGELOG.md](CHANGELOG.md)):
+`v1.3.2` is the first public release delivering the `1.2.0` and `1.3.0` Studio upgrades with green macOS and Windows CI (see [CHANGELOG.md](CHANGELOG.md)):
 
 - **Ableton Push 3 Pedalboard LCD, Full-Screen Companion, 40-Patch MPE Synth & 32-Track Smart-FX Loop Station:** sub-2 ms SSE MIDI bridge and up-to-60 Hz 960×160 USB LCD display for Ableton Push 3 (plus Push 2 and external USB MIDI knob boxes), 8-pedalboard DJ FX rack with per-pedal Detail screens (plus upgraded Pump and Trance Entrancer DSP and a collapsible DJ Dual-Deck toggle), full-screen Control Surface Companion (`⌥⇧P`) with 10 pad layouts, 11 mode pills, 13 hardware layouts, 24-pad 3D MPE Drum Kit (**10 kits** + 3-page LCD Drum Sound Editor), **40-patch** MPE & Classic Synth browsable on Push 3's scroll wheel with a live hardware **Scale Selector**, and an expandable **32-track Loop Station** (`⌘9`, Page Left/Right audio-input tracks, first-hit Armed Record, zero-click instant loops, Per-Track 8-knob **Smart FX** via `Add Device`, Master Session **DJ FX** via `Master`, Deletion/Clear-All Undo, and crash-safe IndexedDB autosave).
 - **Two-way Arrangement ↔ Session Copy / Cut / Paste (`⌘C` / `⌘X` / `⌘V`):** copying a click-drag time range across tracks in Arrangement consolidates/slices each track into an exact-length loopable Session slot without altering the Arrangement; Session slots paste into other slots or back onto the Arrangement timeline in one undo step.

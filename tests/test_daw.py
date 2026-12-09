@@ -750,7 +750,7 @@ class Hardening(unittest.TestCase):
 
     def test_a_new_session_goes_after_the_double_dash(self):
         self.eng.new_session(self.td.name, "Fresh")
-        self.assertIn("--new -- ", " ".join(self.eng.log[:1]))
+        self.assertIn("--new -- ", " ".join(self.eng.log[:3]))
 
     def test_names_too_long_for_the_disk_are_a_sentence_not_a_dropped_connection(self):
         long = "/tmp/" + "a" * 300 + ".ardour"
