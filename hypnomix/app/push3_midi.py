@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import ctypes
 import json
+import math
 import sys
 import threading
 import time
@@ -38,6 +39,7 @@ SYSEX_END = bytes([0xF7])
 # Encoders (relative 2's complement: 1..63 = +1..+63 CW, 65..127 = -63..-1 CCW)
 ENCODER_CCS: Tuple[int, ...] = (71, 72, 73, 74, 75, 76, 77, 78)
 ENCODER_MASTER_CC = 79
+ENCODER_JOG_CC = 80
 ENCODER_TEMPO_CC = 14
 ENCODER_SWING_CC = 15
 
@@ -56,7 +58,7 @@ LOWER_DISPLAY_BUTTON_CCS: Tuple[int, ...] = (102, 103, 104, 105, 106, 107, 108, 
 PAD_NOTE_MIN = 36
 PAD_NOTE_MAX = 99
 
-# Named Push 3 / Push 2 Control Buttons
+# Named Push 3 / Push 2 Control Buttons (Full Ableton Live Parity)
 BUTTON_CCS: Dict[int, str] = {
     3: "tap_tempo",
     9: "metronome",
@@ -64,6 +66,7 @@ BUTTON_CCS: Dict[int, str] = {
     29: "stop_clip",
     30: "setup",
     31: "layout",
+    35: "convert",
     36: "scene_1",
     37: "scene_2",
     38: "scene_3",
@@ -92,6 +95,8 @@ BUTTON_CCS: Dict[int, str] = {
     61: "solo",
     62: "page_left",
     63: "page_right",
+    69: "lock",
+    70: "capture",
     85: "play",
     86: "record",
     87: "new",
@@ -107,6 +112,228 @@ BUTTON_CCS: Dict[int, str] = {
     118: "delete",
     119: "undo",
 }
+
+BUTTON_NAME_TO_CC: Dict[str, int] = {name: cc for cc, name in BUTTON_CCS.items()}
+
+# Rainbow palette used in Visualizer mode (8 columns)
+RAINBOW_PALETTE: Tuple[str, ...] = (
+    "crimson",
+    "orange",
+    "yellow",
+    "lime",
+    "emerald",
+    "cyan",
+    "cobalt",
+    "violet",
+)
+
+# Standard 8-knob external USB/TRS MIDI controller CC banks
+EXTERNAL_KNOB_BANKS: Tuple[Tuple[int, int, str], ...] = (
+    (1, 8, "cc_1_8"),
+    (16, 23, "cc_16_23"),
+    (21, 28, "cc_21_28"),
+    (71, 78, "cc_71_78"),
+    (14, 21, "cc_14_21"),
+)
+
+# Pedalboard, Looper, Layout & External Option enumerations
+PEDALBOARD_VIEWS: Tuple[str, ...] = ("single", "board", "closeup")
+LOOPER_INPUT_SOURCES: Tuple[str, ...] = (
+    "drums",
+    "synth",
+    "input_1",
+    "input_2",
+    "stereo_1_2",
+    "daw_bus",
+    "all",
+)
+LOOPER_CYCLE_ORDERS: Tuple[str, ...] = ("rec_play_overdub", "rec_overdub_play")
+LOOPER_TIMING_MODES: Tuple[str, ...] = ("grid", "freeform")
+EXTERNAL_MODES: Tuple[str, ...] = ("auto", "learn", "off")
+LOOPER_HOLD_CLEAR_SEC: float = 0.65
+LOOPER_DOUBLE_TAP_SEC: float = 0.32
+DRUM_HOLD_EDIT_SEC: float = 0.45
+
+# Push 3 Layout Switcher (all 13 playable hardware layouts)
+PUSH_LAYOUTS: Tuple[str, ...] = (
+    "looper_drums",
+    "looper_synth",
+    "looper_pure",
+    "session",
+    "mpe_synth",
+    "pedalboard",
+    "dj",
+    "modular",
+    "mixer",
+    "visualizer",
+    "review",
+    "drummer",
+    "morph",
+)
+LOOPER_SUBLAYOUTS: Tuple[str, ...] = ("drums", "synth", "pure")
+
+# Looper Mode lower 3 rows (rows 0, 1, 2 = 24 pads): Live Playable 24-Pad MPE Drum Kit
+LOOPER_MPE_DRUM_PADS: Dict[Tuple[int, int], Dict[str, Any]] = {
+    # Row 0 (bottom — 8 Kicks, crimson/red/orange palette)
+    (0, 0): {"drum": "kick_808",      "label": "808 SUB",  "note": 36, "group": "kick",  "color": "crimson"},
+    (0, 1): {"drum": "kick_punch",    "label": "PUNCH BD", "note": 35, "group": "kick",  "color": "red"},
+    (0, 2): {"drum": "kick_909",      "label": "909 KICK", "note": 36, "group": "kick",  "color": "crimson"},
+    (0, 3): {"drum": "kick_acoustic", "label": "ACOUSTIC", "note": 36, "group": "kick",  "color": "orange"},
+    (0, 4): {"drum": "kick_dist",     "label": "DIST BD",  "note": 35, "group": "kick",  "color": "crimson"},
+    (0, 5): {"drum": "kick_sub",      "label": "SUB THMP", "note": 35, "group": "kick",  "color": "red"},
+    (0, 6): {"drum": "kick_lofi",     "label": "LO-FI BD", "note": 36, "group": "kick",  "color": "orange"},
+    (0, 7): {"drum": "kick_tech",     "label": "TECH BD",  "note": 36, "group": "kick",  "color": "crimson"},
+    # Row 1 (middle — 8 Snares/Claps/Rims, amber/yellow/orange palette)
+    (1, 0): {"drum": "snare_crisp",   "label": "CRISP SN", "note": 38, "group": "snare", "color": "amber"},
+    (1, 1): {"drum": "snare_909",     "label": "909 SNR",  "note": 40, "group": "snare", "color": "amber"},
+    (1, 2): {"drum": "clap_fat",      "label": "FAT CLAP", "note": 39, "group": "snare", "color": "orange"},
+    (1, 3): {"drum": "rimshot",       "label": "RIMSHOT",  "note": 37, "group": "snare", "color": "yellow"},
+    (1, 4): {"drum": "sidestick",     "label": "SIDESTK",  "note": 37, "group": "snare", "color": "yellow"},
+    (1, 5): {"drum": "snare_trap",    "label": "TRAP SNR", "note": 38, "group": "snare", "color": "amber"},
+    (1, 6): {"drum": "snare_lofi",    "label": "LOFI SNR", "note": 40, "group": "snare", "color": "orange"},
+    (1, 7): {"drum": "noise_snap",    "label": "SNAP",     "note": 39, "group": "snare", "color": "yellow"},
+    # Row 2 (top drum row — 8 Clicks/Hats/Accessories, cyan/teal/emerald/violet palette)
+    (2, 0): {"drum": "hat_closed",    "label": "CL HAT",   "note": 42, "group": "hat",   "color": "cyan"},
+    (2, 1): {"drum": "hat_open",      "label": "OP HAT",   "note": 46, "group": "hat",   "color": "cyan"},
+    (2, 2): {"drum": "micro_click",   "label": "CLICK",    "note": 44, "group": "perc",  "color": "teal"},
+    (2, 3): {"drum": "shaker",        "label": "SHAKER",   "note": 70, "group": "perc",  "color": "teal"},
+    (2, 4): {"drum": "tambourine",    "label": "TAMB",     "note": 54, "group": "perc",  "color": "emerald"},
+    (2, 5): {"drum": "woodblock",     "label": "WOODBLK",  "note": 76, "group": "perc",  "color": "emerald"},
+    (2, 6): {"drum": "cowbell",       "label": "COWBELL",  "note": 56, "group": "perc",  "color": "violet"},
+    (2, 7): {"drum": "crash_ride",    "label": "CRASH",    "note": 49, "group": "cym",   "color": "violet"},
+}
+LOOPER_DRUM_KIT_PADS = LOOPER_MPE_DRUM_PADS
+LOOPER_MPE_DRUM_BY_ID: Dict[str, Tuple[int, int, Dict[str, Any]]] = {
+    spec["drum"]: (rc[0], rc[1], spec) for rc, spec in LOOPER_MPE_DRUM_PADS.items()
+}
+
+# Click-and-Hold Drum Pad Sound Editor: 3 pages x 8 Ableton Drum Buss + HypnoMix knobs
+DRUM_EDITOR_PAGES: Tuple[Dict[str, Any], ...] = (
+    {
+        "page": 0,
+        "name": "TONE & ENV",
+        "params": (
+            {"id": "tune",        "label": "TUNE",     "min": -24.0, "max": 24.0,    "default": 0.0,     "unit": "st"},
+            {"id": "decay",       "label": "DECAY",    "min": 20.0,  "max": 2000.0,  "default": 320.0,   "unit": "ms"},
+            {"id": "punch",       "label": "PUNCH",    "min": 0.0,   "max": 100.0,   "default": 55.0,    "unit": "%"},
+            {"id": "filter_freq", "label": "FILT FRQ", "min": 80.0,  "max": 18000.0, "default": 12000.0, "unit": "Hz"},
+            {"id": "filter_res",  "label": "FILT RES", "min": 0.0,   "max": 100.0,   "default": 12.0,    "unit": "%"},
+            {"id": "drive",       "label": "DRIVE",    "min": 0.0,   "max": 100.0,   "default": 18.0,    "unit": "%"},
+            {"id": "tone",        "label": "TONE",     "min": -100.0,"max": 100.0,   "default": 0.0,     "unit": "%"},
+            {"id": "level",       "label": "LEVEL",    "min": 0.0,   "max": 125.0,   "default": 100.0,   "unit": "%"},
+        ),
+    },
+    {
+        "page": 1,
+        "name": "DRUM BUSS & FX",
+        "params": (
+            {"id": "boom",        "label": "BOOM",     "min": 0.0,   "max": 100.0,   "default": 20.0,    "unit": "%"},
+            {"id": "damp",        "label": "DAMP",     "min": 0.0,   "max": 100.0,   "default": 15.0,    "unit": "%"},
+            {"id": "snap",        "label": "SNAP",     "min": 0.0,   "max": 100.0,   "default": 30.0,    "unit": "%"},
+            {"id": "pitch_env",   "label": "PITCH ENV","min": 0.0,   "max": 100.0,   "default": 25.0,    "unit": "%"},
+            {"id": "crush",       "label": "CRUSH",    "min": 0.0,   "max": 100.0,   "default": 0.0,     "unit": "%"},
+            {"id": "reverb_send", "label": "REVERB",   "min": 0.0,   "max": 100.0,   "default": 10.0,    "unit": "%"},
+            {"id": "delay_send",  "label": "DELAY",    "min": 0.0,   "max": 100.0,   "default": 0.0,     "unit": "%"},
+            {"id": "pan",         "label": "PAN",      "min": -100.0,"max": 100.0,   "default": 0.0,     "unit": "%"},
+        ),
+    },
+    {
+        "page": 2,
+        "name": "MPE & HYPNOMIX",
+        "params": (
+            {"id": "mpe_pitch",   "label": "MPE PTCH", "min": 0.0,   "max": 24.0,    "default": 2.0,     "unit": "st"},
+            {"id": "mpe_timbre",  "label": "MPE TIMB", "min": 0.0,   "max": 100.0,   "default": 60.0,    "unit": "%"},
+            {"id": "mpe_press",   "label": "MPE PRES", "min": 0.0,   "max": 100.0,   "default": 65.0,    "unit": "%"},
+            {"id": "vel_sens",    "label": "VEL SENS", "min": 0.0,   "max": 100.0,   "default": 85.0,    "unit": "%"},
+            {"id": "choke",       "label": "CHOKE",    "min": 0,     "max": 3,       "default": 0,       "unit": "",  "integer": True},
+            {"id": "width",       "label": "WIDTH",    "min": 0.0,   "max": 100.0,   "default": 50.0,    "unit": "%"},
+            {"id": "hypno_morph", "label": "HYPNO",    "min": 0.0,   "max": 100.0,   "default": 0.0,     "unit": "%"},
+            {"id": "reset",       "label": "RESET",    "min": 0,     "max": 1,       "default": 0,       "unit": "",  "integer": True},
+        ),
+    },
+)
+
+DRUM_EDITOR_PARAM_SPEC: Dict[str, Dict[str, Any]] = {
+    p["id"]: p for pg in DRUM_EDITOR_PAGES for p in pg["params"]
+}
+DRUM_EDITOR_DEFAULTS: Dict[str, Any] = {
+    pid: spec["default"] for pid, spec in DRUM_EDITOR_PARAM_SPEC.items()
+}
+
+# MPE Synth Patch Catalog (20 expressive patches across 4 categories)
+SYNTH_PATCH_CATALOG: Dict[str, Tuple[Dict[str, str], ...]] = {
+    "bass": (
+        {"id": "sub_808_glide",     "name": "Sub 808 Glide"},
+        {"id": "reese_neuro",       "name": "Reese Neuro"},
+        {"id": "acid_squelch",      "name": "Acid Squelch"},
+        {"id": "fm_pluck_bass",     "name": "FM Pluck Bass"},
+        {"id": "warm_analog_bass",  "name": "Warm Analog Bass"},
+    ),
+    "lead": (
+        {"id": "silk_saw_lead",     "name": "Silk Saw Lead"},
+        {"id": "hyper_supersaw",    "name": "Hyper Supersaw"},
+        {"id": "expressive_brass",  "name": "Expressive Brass"},
+        {"id": "liquid_acid_lead",  "name": "Liquid Acid Lead"},
+        {"id": "vocal_formant_lead","name": "Vocal Formant Lead"},
+    ),
+    "pad": (
+        {"id": "nebula_shimmer",    "name": "Nebula Shimmer"},
+        {"id": "tape_drift_pad",    "name": "Tape Drift Pad"},
+        {"id": "glass_choir",       "name": "Glass Choir"},
+        {"id": "hypno_drone",       "name": "Hypno Drone"},
+        {"id": "arctic_subcloud",   "name": "Arctic Subcloud"},
+    ),
+    "strings_keys": (
+        {"id": "cinematic_strings", "name": "Cinematic Strings"},
+        {"id": "chamber_cello",     "name": "Chamber Cello"},
+        {"id": "warm_rhodes",       "name": "Warm Rhodes"},
+        {"id": "felt_lofi_piano",   "name": "Felt Lo-Fi Piano"},
+        {"id": "crystal_harp",      "name": "Crystal Harp"},
+    ),
+}
+SYNTH_CATEGORY_COLORS: Dict[str, str] = {
+    "bass": "violet",
+    "lead": "cyan",
+    "pad": "cobalt",
+    "strings_keys": "emerald",
+}
+SYNTH_CATEGORY_SHORT: Dict[str, str] = {
+    "bass": "BASS",
+    "lead": "LEAD",
+    "pad": "PAD",
+    "strings_keys": "STR/KEY",
+}
+SYNTH_PATCH_BY_ID: Dict[str, Tuple[str, int, Dict[str, str]]] = {
+    p["id"]: (cat, idx, p)
+    for cat, patches in SYNTH_PATCH_CATALOG.items()
+    for idx, p in enumerate(patches)
+}
+
+NOTE_NAME_TO_SEMITONE: Dict[str, int] = {
+    "C": 0, "C#": 1, "Db": 1, "D": 2, "D#": 3, "Eb": 3,
+    "E": 4, "F": 5, "F#": 6, "Gb": 6, "G": 7, "G#": 8,
+    "Ab": 8, "A": 9, "A#": 10, "Bb": 10, "B": 11,
+}
+_NOTE_NAMES_SHARP: Tuple[str, ...] = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+SCALE_INTERVALS: Dict[str, Tuple[int, ...]] = {
+    "minor": (0, 2, 3, 5, 7, 8, 10),
+    "major": (0, 2, 4, 5, 7, 9, 11),
+    "dorian": (0, 2, 3, 5, 7, 9, 10),
+    "phrygian": (0, 1, 3, 5, 7, 8, 10),
+    "lydian": (0, 2, 4, 6, 7, 9, 11),
+    "mixolydian": (0, 2, 4, 5, 7, 9, 10),
+    "harmonic_minor": (0, 2, 3, 5, 7, 8, 11),
+    "melodic_minor": (0, 2, 3, 5, 7, 9, 11),
+    "pentatonic_minor": (0, 3, 5, 7, 10),
+    "pentatonic_major": (0, 2, 4, 7, 9),
+    "blues": (0, 3, 5, 6, 7, 10),
+    "chromatic": (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11),
+}
+
+
+def midi_note_to_name(midi_note: int) -> str:
+    n = max(0, min(127, int(midi_note)))
+    return f"{_NOTE_NAMES_SHARP[n % 12]}{(n // 12) - 1}"
 
 # LED Animation Channels (MIDI Note/CC channel for Push LED behavior)
 LED_CH_SOLID = 0
@@ -159,7 +386,7 @@ LED_PALETTE_RGB: Dict[int, Tuple[int, int, int]] = {
     127: (238, 58, 68),     # crimson / red
 }
 
-# 10 Context-Aware Push 3 Modes
+# 11 Context-Aware Push 3 Modes
 PUSH_MODES: Tuple[str, ...] = (
     "pedalboard",
     "dj",
@@ -171,6 +398,7 @@ PUSH_MODES: Tuple[str, ...] = (
     "review",
     "mixer",
     "session",
+    "visualizer",
 )
 
 # Automatic mapping from HypnoMix Studio active view -> Push 3 mode
@@ -183,6 +411,7 @@ VIEW_TO_PUSH_MODE: Dict[str, str] = {
     "mixer": "mixer",
     "session": "session",
     "create": "drummer",
+    "visualizer": "visualizer",
 }
 
 # Dynamic Touch Strip Ribbon assignments per Push 3 mode
@@ -197,7 +426,27 @@ TOUCH_STRIP_MODE_MAP: Dict[str, Dict[str, Any]] = {
     "review":     {"role": "review_amount", "label": "FIX AMOUNT",   "bipolar": False, "spring": False},
     "mixer":      {"role": "master_vol",    "label": "MASTER TRIM",  "bipolar": True,  "spring": False},
     "session":    {"role": "scene_xfade",   "label": "SCENE XFADE",  "bipolar": True,  "spring": False},
+    "visualizer": {"role": "viz_hue",       "label": "RAINBOW HUE",  "bipolar": False, "spring": False},
 }
+
+TOUCH_STRIP_ROLE_CONFIG: Dict[str, Dict[str, Any]] = {
+    cfg["role"]: dict(cfg) for cfg in TOUCH_STRIP_MODE_MAP.values()
+}
+
+TOUCH_STRIP_OVERRIDES: Tuple[str, ...] = (
+    "auto",
+    "master_filter",
+    "crossfader",
+    "fx_morph_z",
+    "tape_speed",
+    "mod_wheel",
+    "repeat_swing",
+    "pitch_bend",
+    "review_amount",
+    "master_vol",
+    "scene_xfade",
+    "viz_hue",
+)
 
 # Groove Drummer 16-pad Drum Rack + 16-pad Smart Chord Pack
 DRUM_RACK_PADS: Tuple[Dict[str, Any], ...] = (
@@ -454,6 +703,8 @@ class LooperSlot:
     name: str
     state: str = "empty"        # empty | armed | recording | overdubbing | playing | muted | stopped
     bars: int = 4
+    multiplier: int = 1         # freeform integer multiple of master_duration_s (1x, 2x, 3x, 4x...)
+    duration_s: Optional[float] = None
     phase: float = 0.0          # 0.0 .. 1.0 around the loop ring
     level: float = 0.85         # 0.0 .. 1.0
     feedback: float = 0.90      # 0.0 .. 1.0
@@ -461,16 +712,25 @@ class LooperSlot:
     speed: float = 1.0          # 0.5, 1.0, 2.0
     layers: int = 0
     has_audio: bool = False
+    input_source: Optional[str] = None  # optional per-slot override (drums|synth|input_1|input_2|stereo_1_2|daw_bus|all)
+    source_label: Optional[str] = None  # e.g. "DRUMS", "BASS: Sub 808 Glide", "IN 1"
+    reverse: bool = False
+    rec_start_ts: Optional[float] = field(default=None, repr=False)
     undo_stack: List[dict] = field(default_factory=list, repr=False)
 
     def snapshot(self) -> dict:
         return {
             "state": self.state,
             "bars": self.bars,
+            "multiplier": self.multiplier,
+            "duration_s": self.duration_s,
             "layers": self.layers,
             "has_audio": self.has_audio,
             "level": self.level,
             "feedback": self.feedback,
+            "input_source": self.input_source,
+            "source_label": self.source_label,
+            "reverse": self.reverse,
         }
 
     def led_color_and_anim(self) -> Tuple[str, int]:
@@ -495,6 +755,8 @@ class LooperSlot:
             "name": self.name,
             "state": self.state,
             "bars": self.bars,
+            "multiplier": self.multiplier,
+            "duration_s": round(self.duration_s, 4) if self.duration_s is not None else None,
             "phase": round(self.phase, 4),
             "level": round(self.level, 3),
             "feedback": round(self.feedback, 3),
@@ -502,6 +764,9 @@ class LooperSlot:
             "speed": self.speed,
             "layers": self.layers,
             "has_audio": self.has_audio,
+            "input_source": self.input_source,
+            "source_label": self.source_label,
+            "reverse": self.reverse,
             "can_undo": len(self.undo_stack) > 0,
             "led_color": color,
             "led_anim": anim,
@@ -509,7 +774,7 @@ class LooperSlot:
 
 
 class PushLooperEngine:
-    """8-slot hardware Looper engine synced to tempo/bars with undo & RGB LED feedback."""
+    """8-slot Ditto/Boss-style hardware Looper engine supporting Grid BPM & Freeform Master-Loop timing."""
 
     DEFAULT_NAMES = (
         "LOOP 1", "LOOP 2", "LOOP 3", "LOOP 4",
@@ -523,17 +788,58 @@ class PushLooperEngine:
         ]
         self.selected_slot: int = 0
         self.default_bars: int = 4
+        self.default_multiplier: int = 1
         self.quantize: str = "1 Bar"   # Off | 1 Beat | 1 Bar | 2 Bars
         self.tempo: float = 120.0
+        self.timing_mode: str = "grid"              # grid | freeform
+        self.master_duration_s: Optional[float] = None
+        self.freeform_bpm: Optional[float] = None
+        self._master_slot: Optional[int] = None
+        self._master_origin_ts: Optional[float] = None
+        self.input_source: str = "input_1"          # input_1 | input_2 | stereo_1_2 | synth | daw_bus
+        self.cycle_order: str = "rec_play_overdub"  # rec_play_overdub | rec_overdub_play
+        self.input_gain: float = 1.0                # 0.0 .. 2.0
+        self.monitor_input: bool = True
         self.running_since: float = time.monotonic()
+
+    @staticmethod
+    def estimate_freeform_bpm(duration_s: float) -> float:
+        """Auto-estimate implied musical BPM (~70..165 BPM) from a freeform master loop length."""
+        if duration_s <= 0.05:
+            return 120.0
+        best_bpm = 120.0
+        best_err = float("inf")
+        for beats in (1, 2, 4, 8, 16, 32, 64):
+            bpm = (beats / duration_s) * 60.0
+            if 70.0 <= bpm <= 165.0:
+                err = abs(bpm - 118.0)
+                if err < best_err:
+                    best_err = err
+                    best_bpm = bpm
+        if best_err == float("inf"):
+            bpm = (4.0 / duration_s) * 60.0
+            while bpm < 75.0:
+                bpm *= 2.0
+            while bpm > 150.0:
+                bpm *= 0.5
+            best_bpm = bpm
+        return round(best_bpm, 2)
+
+    def _reset_freeform_if_empty(self) -> None:
+        if not any(sl.has_audio for sl in self.slots):
+            self.master_duration_s = None
+            self.freeform_bpm = None
+            self._master_slot = None
+            self._master_origin_ts = None
 
     def _push_undo(self, s: LooperSlot) -> None:
         s.undo_stack.append(s.snapshot())
         if len(s.undo_stack) > 16:
             s.undo_stack.pop(0)
 
-    def trigger(self, slot_idx: int) -> dict:
-        """One-button Push pad cycle: empty->recording->playing->overdubbing->playing (or stopped->playing)."""
+    def trigger(self, slot_idx: int, *, now: Optional[float] = None) -> dict:
+        """One-button Ditto/Boss pad cycle respecting cycle_order & grid/freeform timing."""
+        t_now = time.monotonic() if now is None else float(now)
         with self._lock:
             s = self.slots[max(0, min(7, int(slot_idx)))]
             self.selected_slot = s.slot
@@ -541,16 +847,40 @@ class PushLooperEngine:
             if s.state == "empty":
                 s.state = "recording"
                 s.bars = self.default_bars
+                s.multiplier = 1 if self.master_duration_s is None else max(1, int(self.default_multiplier))
                 s.phase = 0.0
                 s.has_audio = True
                 s.layers = 1
+                s.rec_start_ts = t_now
             elif s.state == "armed":
                 s.state = "recording"
                 s.phase = 0.0
                 s.has_audio = True
                 s.layers = max(1, s.layers)
+                s.rec_start_ts = t_now
             elif s.state == "recording":
-                s.state = "playing"
+                if self.timing_mode == "freeform":
+                    elapsed = max(0.05, t_now - (s.rec_start_ts if s.rec_start_ts is not None else t_now))
+                    if self.master_duration_s is None:
+                        self.master_duration_s = round(elapsed, 4)
+                        self.freeform_bpm = self.estimate_freeform_bpm(self.master_duration_s)
+                        self._master_slot = s.slot
+                        self._master_origin_ts = t_now
+                        s.multiplier = 1
+                        s.duration_s = self.master_duration_s
+                    else:
+                        if elapsed >= self.master_duration_s * 0.5:
+                            mult = max(1, int(round(elapsed / self.master_duration_s)))
+                        else:
+                            mult = max(1, int(self.default_multiplier))
+                        s.multiplier = mult
+                        s.duration_s = round(self.master_duration_s * mult, 4)
+                s.rec_start_ts = None
+                if self.cycle_order == "rec_overdub_play":
+                    s.state = "overdubbing"
+                    s.layers += 1
+                else:
+                    s.state = "playing"
             elif s.state == "playing":
                 s.state = "overdubbing"
                 s.layers += 1
@@ -561,6 +891,119 @@ class PushLooperEngine:
                 if s.state == "recording":
                     s.has_audio = True
                     s.layers = 1
+                    s.rec_start_ts = t_now
+            return s.to_dict()
+
+    def stop_slot(self, slot_idx: int, *, restore_layers: Optional[int] = None) -> dict:
+        """Stop a single loop slot while keeping its recorded audio (Ditto/Boss double-tap Stop)."""
+        with self._lock:
+            s = self.slots[max(0, min(7, int(slot_idx)))]
+            self.selected_slot = s.slot
+            self._push_undo(s)
+            if restore_layers is not None and restore_layers > 0:
+                s.layers = int(restore_layers)
+            s.rec_start_ts = None
+            if s.has_audio:
+                s.state = "stopped"
+            else:
+                s.state = "empty"
+            return s.to_dict()
+
+    def hold_clear(self, slot_idx: int) -> dict:
+        """Clear/delete a loop slot via Ditto/Boss press-and-hold (>= 0.65s)."""
+        return self.clear(slot_idx)
+
+    def set_timing_mode(self, mode: str) -> dict:
+        m = str(mode or "").strip().lower()
+        if m not in LOOPER_TIMING_MODES:
+            raise ValueError(f"Invalid looper timing_mode '{mode}'. Valid: {', '.join(LOOPER_TIMING_MODES)}")
+        with self._lock:
+            self.timing_mode = m
+            return self.to_dict()
+
+    def set_multiplier(self, multiplier: int, slot_idx: Optional[int] = None) -> dict:
+        with self._lock:
+            mult = max(1, min(16, int(multiplier)))
+            self.default_multiplier = mult
+            if slot_idx is not None:
+                s = self.slots[max(0, min(7, int(slot_idx)))]
+                s.multiplier = mult
+                if self.master_duration_s is not None:
+                    s.duration_s = round(self.master_duration_s * mult, 4)
+                return s.to_dict()
+            return self.to_dict()
+
+    def set_input_source(
+        self,
+        source: str,
+        slot_idx: Optional[int] = None,
+        *,
+        source_label: Optional[str] = None,
+    ) -> dict:
+        src = str(source or "").strip().lower()
+        if src not in LOOPER_INPUT_SOURCES:
+            raise ValueError(f"Invalid looper input_source '{source}'. Valid: {', '.join(LOOPER_INPUT_SOURCES)}")
+        default_labels = {
+            "drums": "DRUMS",
+            "synth": "SYNTH",
+            "input_1": "IN 1",
+            "input_2": "IN 2",
+            "stereo_1_2": "ST 1+2",
+            "daw_bus": "DAW BUS",
+            "all": "ALL",
+        }
+        with self._lock:
+            if slot_idx is not None:
+                s = self.slots[max(0, min(7, int(slot_idx)))]
+                s.input_source = src
+                s.source_label = source_label if source_label is not None else default_labels.get(src, src.upper())
+                return s.to_dict()
+            self.input_source = src
+            return self.to_dict()
+
+    def apply_live_rig(self) -> List[dict]:
+        """Preset 8-slot live performance rig: L1-L2 drums, L3-L4 synth, L5 IN1, L6 IN2, L7 ST1+2, L8 ALL."""
+        rig = (
+            ("drums", "DRUMS"),
+            ("drums", "DRUMS"),
+            ("synth", "SYNTH"),
+            ("synth", "SYNTH"),
+            ("input_1", "IN 1"),
+            ("input_2", "IN 2"),
+            ("stereo_1_2", "ST 1+2"),
+            ("all", "ALL"),
+        )
+        with self._lock:
+            for idx, (src, lbl) in enumerate(rig):
+                self.slots[idx].input_source = src
+                self.slots[idx].source_label = lbl
+            return [s.to_dict() for s in self.slots]
+
+    def set_cycle_order(self, order: str) -> dict:
+        o = str(order or "").strip().lower()
+        if o not in LOOPER_CYCLE_ORDERS:
+            raise ValueError(f"Invalid looper cycle_order '{order}'. Valid: {', '.join(LOOPER_CYCLE_ORDERS)}")
+        with self._lock:
+            self.cycle_order = o
+            return self.to_dict()
+
+    def set_input_gain(self, gain: float) -> dict:
+        with self._lock:
+            self.input_gain = round(max(0.0, min(2.0, float(gain))), 3)
+            return self.to_dict()
+
+    def set_monitor_input(self, monitor: bool) -> dict:
+        with self._lock:
+            self.monitor_input = bool(monitor)
+            return self.to_dict()
+
+    def toggle_reverse(self, slot_idx: Optional[int] = None) -> dict:
+        with self._lock:
+            idx = self.selected_slot if slot_idx is None else max(0, min(7, int(slot_idx)))
+            s = self.slots[idx]
+            self.selected_slot = s.slot
+            self._push_undo(s)
+            s.reverse = not s.reverse
             return s.to_dict()
 
     def arm(self, slot_idx: int) -> dict:
@@ -583,9 +1026,15 @@ class PushLooperEngine:
                 s.has_audio = False
                 s.layers = 0
                 s.phase = 0.0
+                s.multiplier = 1
+                s.duration_s = None
+                s.rec_start_ts = None
+                self._reset_freeform_if_empty()
             elif new_state in ("recording", "overdubbing"):
                 s.has_audio = True
                 s.layers = max(1, s.layers + (1 if new_state == "overdubbing" else 0))
+                if new_state == "recording":
+                    s.rec_start_ts = time.monotonic()
             return s.to_dict()
 
     def toggle_mute(self, slot_idx: int) -> dict:
@@ -607,7 +1056,31 @@ class PushLooperEngine:
             s.has_audio = False
             s.layers = 0
             s.phase = 0.0
+            s.multiplier = 1
+            s.duration_s = None
+            s.rec_start_ts = None
+            s.reverse = False
+            self._reset_freeform_if_empty()
             return s.to_dict()
+
+    def clear_all(self) -> List[dict]:
+        """Clear every loop slot and reset freeform master_duration_s & freeform_bpm."""
+        with self._lock:
+            for s in self.slots:
+                self._push_undo(s)
+                s.state = "empty"
+                s.has_audio = False
+                s.layers = 0
+                s.phase = 0.0
+                s.multiplier = 1
+                s.duration_s = None
+                s.rec_start_ts = None
+                s.reverse = False
+            self.master_duration_s = None
+            self.freeform_bpm = None
+            self._master_slot = None
+            self._master_origin_ts = None
+            return [s.to_dict() for s in self.slots]
 
     def undo(self, slot_idx: Optional[int] = None) -> dict:
         with self._lock:
@@ -621,11 +1094,22 @@ class PushLooperEngine:
                 s.has_audio = prev["has_audio"]
                 s.level = prev["level"]
                 s.feedback = prev["feedback"]
+                if "multiplier" in prev:
+                    s.multiplier = int(prev["multiplier"])
+                if "duration_s" in prev:
+                    s.duration_s = prev["duration_s"]
+                if "input_source" in prev:
+                    s.input_source = prev["input_source"]
+                if "source_label" in prev:
+                    s.source_label = prev["source_label"]
+                if "reverse" in prev:
+                    s.reverse = bool(prev["reverse"])
             return s.to_dict()
 
     def stop_all(self) -> List[dict]:
         with self._lock:
             for s in self.slots:
+                s.rec_start_ts = None
                 if s.has_audio and s.state in ("playing", "recording", "overdubbing"):
                     s.state = "stopped"
                 elif s.state == "armed":
@@ -652,21 +1136,48 @@ class PushLooperEngine:
         with self._lock:
             if tempo is not None and tempo >= 30:
                 self.tempo = float(tempo)
+            now = time.monotonic()
+            if self.timing_mode == "freeform":
+                for s in self.slots:
+                    if s.state in ("recording", "overdubbing", "playing", "muted"):
+                        if self.master_duration_s is not None and self.master_duration_s > 0.05:
+                            origin = self._master_origin_ts if self._master_origin_ts is not None else self.running_since
+                            total_dur = max(0.05, self.master_duration_s * max(1, int(s.multiplier)))
+                            raw_phase = (((now - origin) * s.speed) % total_dur) / total_dur
+                        elif s.rec_start_ts is not None:
+                            raw_phase = ((now - s.rec_start_ts) % 4.0) / 4.0
+                        else:
+                            raw_phase = 0.0
+                        s.phase = (1.0 - raw_phase) if s.reverse else raw_phase
+                return
+
             if beat_pos is None:
-                elapsed = time.monotonic() - self.running_since
+                elapsed = now - self.running_since
                 beat_pos = elapsed * (self.tempo / 60.0)
             for s in self.slots:
                 if s.state in ("recording", "overdubbing", "playing", "muted"):
                     total_beats = max(1.0, float(s.bars) * 4.0)
-                    s.phase = (float(beat_pos) * s.speed % total_beats) / total_beats
+                    raw_phase = (float(beat_pos) * s.speed % total_beats) / total_beats
+                    s.phase = (1.0 - raw_phase) if s.reverse else raw_phase
 
     def to_dict(self) -> dict:
         with self._lock:
             return {
                 "selected_slot": self.selected_slot,
                 "default_bars": self.default_bars,
+                "default_multiplier": self.default_multiplier,
                 "quantize": self.quantize,
                 "tempo": self.tempo,
+                "timing_mode": self.timing_mode,
+                "timing_modes": list(LOOPER_TIMING_MODES),
+                "master_duration_s": round(self.master_duration_s, 4) if self.master_duration_s is not None else None,
+                "freeform_bpm": round(self.freeform_bpm, 2) if self.freeform_bpm is not None else None,
+                "input_source": self.input_source,
+                "cycle_order": self.cycle_order,
+                "input_gain": round(self.input_gain, 3),
+                "monitor_input": self.monitor_input,
+                "input_sources": list(LOOPER_INPUT_SOURCES),
+                "cycle_orders": list(LOOPER_CYCLE_ORDERS),
                 "slots": [s.to_dict() for s in self.slots],
             }
 
@@ -674,9 +1185,46 @@ class PushLooperEngine:
 # ── macOS CoreMIDI ctypes Backend (Zero Third-Party Dependencies) ────────────
 
 class CoreMidiPortDiscovery:
-    """Zero-dependency CoreMIDI port scanner for Ableton Push 3 / Push 2 on macOS."""
+    """Zero-dependency CoreMIDI port scanner for Ableton Push 3 / Push 2 & external USB/TRS MIDI on macOS."""
 
     PUSH_PORT_KEYWORDS = ("ableton push 3", "ableton push 2", "push 3", "push 2")
+    VIRTUAL_PORT_EXCLUDES = (
+        "iac driver",
+        "iac ",
+        "logic pro",
+        "ableton live",
+        "network ",
+        "session 1",
+        "hypnomix",
+        "midi monitor",
+        "bluetooth",
+    )
+
+    @classmethod
+    def is_virtual_daw_port(cls, name: str) -> bool:
+        low = (name or "").strip().lower()
+        return any(ex in low for ex in cls.VIRTUAL_PORT_EXCLUDES)
+
+    @classmethod
+    def classify_port_kind(cls, name: str, *, include_virtual: bool = False) -> Optional[str]:
+        low = (name or "").strip().lower()
+        if not low:
+            return None
+        if "push 3" in low and (
+            "port 3" in low
+            or "external" in low
+            or "din" in low
+            or "usb host" in low
+            or "trs" in low
+        ):
+            return "push3_ext"
+        if "push 3" in low:
+            return "push3"
+        if "push 2" in low:
+            return "push2"
+        if not include_virtual and cls.is_virtual_daw_port(name):
+            return None
+        return "external_midi"
 
     def __init__(self) -> None:
         self._cm = None
@@ -724,15 +1272,21 @@ class CoreMidiPortDiscovery:
                 return buf.value.decode("utf-8", "replace")
         return ""
 
-    def list_ports(self) -> Dict[str, List[str]]:
+    def list_ports(self, *, include_virtual: bool = False) -> Dict[str, List[str]]:
         if not self._cm:
-            return {"inputs": [], "outputs": [], "push_inputs": [], "push_outputs": []}
+            return {
+                "inputs": [],
+                "outputs": [],
+                "push_inputs": [],
+                "push_outputs": [],
+                "push3_ext_inputs": [],
+                "external_inputs": [],
+            }
         ins = [self._obj_name(self._cm.MIDIGetSource(i)) for i in range(self._cm.MIDIGetNumberOfSources())]
         outs = [self._obj_name(self._cm.MIDIGetDestination(i)) for i in range(self._cm.MIDIGetNumberOfDestinations())]
         ins = [n for n in ins if n]
         outs = [n for n in outs if n]
-        p_ins = [n for n in ins if any(k in n.lower() for k in self.PUSH_PORT_KEYWORDS)]
-        p_outs = [n for n in outs if any(k in n.lower() for k in self.PUSH_PORT_KEYWORDS)]
+
         # Prefer Push 3 Port 1 (Live control surface port) ahead of Port 2 / Push 2
         def _rank(name: str) -> Tuple[int, int, str]:
             low = name.lower()
@@ -745,6 +1299,14 @@ class CoreMidiPortDiscovery:
                 port_rank = 2
             return (is_p3, port_rank, low)
 
+        p_ins = [n for n in ins if self.classify_port_kind(n) in ("push3", "push2")]
+        p_outs = [n for n in outs if self.classify_port_kind(n) in ("push3", "push2")]
+        p3_ext_ins = [n for n in ins if self.classify_port_kind(n) == "push3_ext"]
+        ext_ins = [
+            n for n in ins
+            if self.classify_port_kind(n, include_virtual=include_virtual) == "external_midi"
+        ]
+
         p_ins.sort(key=_rank)
         p_outs.sort(key=_rank)
         return {
@@ -752,19 +1314,63 @@ class CoreMidiPortDiscovery:
             "outputs": outs,
             "push_inputs": p_ins,
             "push_outputs": p_outs,
+            "push3_ext_inputs": p3_ext_ins,
+            "external_inputs": ext_ins,
         }
+
+    def list_detected_controllers(
+        self,
+        *,
+        connected_in: Optional[str] = None,
+        connected_out: Optional[str] = None,
+        connected_external: Optional[List[str]] = None,
+        include_virtual: bool = False,
+    ) -> List[Dict[str, Any]]:
+        ports = self.list_ports(include_virtual=include_virtual)
+        ext_set = set(connected_external or [])
+        by_name: Dict[str, Dict[str, Any]] = {}
+        for name in ports["inputs"]:
+            kind = self.classify_port_kind(name, include_virtual=include_virtual)
+            if not kind:
+                continue
+            entry = by_name.setdefault(
+                name,
+                {"name": name, "kind": kind, "input": None, "output": None, "connected": False},
+            )
+            entry["input"] = name
+        for name in ports["outputs"]:
+            kind = self.classify_port_kind(name, include_virtual=include_virtual)
+            if not kind:
+                continue
+            entry = by_name.setdefault(
+                name,
+                {"name": name, "kind": kind, "input": None, "output": None, "connected": False},
+            )
+            entry["output"] = name
+        kind_order = {"push3": 0, "push2": 1, "push3_ext": 2, "external_midi": 3}
+        out: List[Dict[str, Any]] = []
+        for entry in by_name.values():
+            entry["connected"] = bool(
+                (entry["input"] and (entry["input"] == connected_in or entry["input"] in ext_set))
+                or (entry["output"] and entry["output"] == connected_out)
+            )
+            out.append(entry)
+        out.sort(key=lambda c: (kind_order.get(c["kind"], 9), c["name"].lower()))
+        return out
 
 
 class CoreMidiTransport:
-    """Zero-dependency macOS CoreMIDI bidirectional I/O for Push 3 / Push 2.
+    """Zero-dependency macOS CoreMIDI bidirectional I/O for Push 3 / Push 2 + external controllers.
 
     Supports:
-      - Sending short MIDI messages (Note On/Off, CC, Pitch Bend, Poly AT) via MIDISend
-      - Sending SysEx messages via MIDISendSysex (or chunked MIDIPacketList)
-      - Receiving live MIDI input packets from Push 3 on a CoreFoundation RunLoop thread
+      - Primary Push 3 Port 1 (or Push 2) bidirectional MIDI & SysEx I/O
+      - Automatic extra CoreMIDI input sources for Ableton Push 3 Port 3 (USB-A Host / TRS MIDI
+        pass-through) and physical external USB MIDI knob controllers (excluding virtual DAW ports
+        like Logic Pro / IAC unless explicitly opted in)
+      - Tagging every incoming MIDI message with (source_name, is_external) via CoreMIDI connRefCon
     """
 
-    def __init__(self, on_message: Optional[Callable[[bytes], None]] = None) -> None:
+    def __init__(self, on_message: Optional[Callable[..., None]] = None) -> None:
         self._on_message = on_message
         self._cm = None
         self._cf = None
@@ -774,6 +1380,8 @@ class CoreMidiTransport:
         self._src_ep = ctypes.c_uint32(0)
         self._dst_ep = ctypes.c_uint32(0)
         self._connected_name: Optional[str] = None
+        self._source_meta: Dict[int, Tuple[int, str, bool]] = {}
+        self._external_sources: List[Dict[str, Any]] = []
         self._read_proc_ref = None  # prevent GC of ctypes callback
         self._lock = threading.RLock()
         self._init_frameworks()
@@ -854,24 +1462,38 @@ class CoreMidiTransport:
 
     @property
     def is_open(self) -> bool:
-        return bool(self._dst_ep.value or self._src_ep.value)
+        return bool(self._dst_ep.value or self._src_ep.value or self._external_sources)
 
-    def open(self, preferred_name: Optional[str] = None) -> Tuple[Optional[str], Optional[str]]:
+    @property
+    def connected_external_names(self) -> List[str]:
+        with self._lock:
+            return [s["name"] for s in self._external_sources]
+
+    def open(
+        self,
+        preferred_name: Optional[str] = None,
+        *,
+        include_virtual: bool = False,
+    ) -> Tuple[Optional[str], Optional[str]]:
         if not self._cm or not self._cf:
             return (None, None)
         with self._lock:
             self.close()
-            # Discover Push 3 Port 1 (or Push 2) source and destination endpoints
-            def _pick(count_fn, get_fn):
+
+            # Discover primary Push 3 Port 1 (or Push 2) endpoints
+            def _pick_primary(count_fn, get_fn):
                 cands = []
                 for i in range(count_fn()):
                     ep = get_fn(i)
                     nm = self._ep_name(ep)
-                    low = nm.lower()
+                    if not nm:
+                        continue
                     if preferred_name and nm == preferred_name:
                         return (ep, nm)
-                    if any(k in low for k in CoreMidiPortDiscovery.PUSH_PORT_KEYWORDS):
-                        p3 = 0 if "push 3" in low else 1
+                    kind = CoreMidiPortDiscovery.classify_port_kind(nm)
+                    if kind in ("push3", "push2"):
+                        low = nm.lower()
+                        p3 = 0 if kind == "push3" else 1
                         pr = 0 if ("port 1" in low or "live port" in low) else (1 if ("port 2" in low or "user port" in low) else 2)
                         cands.append(((p3, pr, low), ep, nm))
                 if cands:
@@ -879,9 +1501,23 @@ class CoreMidiTransport:
                     return (cands[0][1], cands[0][2])
                 return (0, None)
 
-            src_ep, src_name = _pick(self._cm.MIDIGetNumberOfSources, self._cm.MIDIGetSource)
-            dst_ep, dst_name = _pick(self._cm.MIDIGetNumberOfDestinations, self._cm.MIDIGetDestination)
-            if not src_ep and not dst_ep:
+            src_ep, src_name = _pick_primary(self._cm.MIDIGetNumberOfSources, self._cm.MIDIGetSource)
+            dst_ep, dst_name = _pick_primary(self._cm.MIDIGetNumberOfDestinations, self._cm.MIDIGetDestination)
+
+            # Discover additional external input sources: Push 3 Port 3 + physical external USB MIDI controllers
+            ext_candidates: List[Tuple[int, str, str]] = []
+            for i in range(self._cm.MIDIGetNumberOfSources()):
+                ep = self._cm.MIDIGetSource(i)
+                if not ep or ep == src_ep:
+                    continue
+                nm = self._ep_name(ep)
+                if not nm:
+                    continue
+                kind = CoreMidiPortDiscovery.classify_port_kind(nm, include_virtual=include_virtual)
+                if kind in ("push3_ext", "external_midi"):
+                    ext_candidates.append((ep, nm, kind))
+
+            if not src_ep and not dst_ep and not ext_candidates:
                 return (None, None)
 
             cname = self._cfstr("HypnoMixPush3")
@@ -896,22 +1532,22 @@ class CoreMidiTransport:
                     self._dst_ep = ctypes.c_uint32(dst_ep)
                 self._cf.CFRelease(oname)
 
-            if src_ep and self._on_message is not None:
+            if (src_ep or ext_candidates) and self._on_message is not None:
                 READ_PROC = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)
 
-                def _read_cb(pktlist_ptr, _read_refcon, _src_refcon):
+                def _read_cb(pktlist_ptr, _read_refcon, src_refcon):
                     try:
-                        # MIDIPacketList: uint32 numPackets; followed by packed MIDIPacket structs:
-                        # On macOS arm64: uint64 timeStamp (offset 0), uint16 length (offset 8), uint8 data[length] (offset 10)
-                        # MIDIPacketList header is 4 bytes (numPackets), then packets start at offset 4.
+                        src_id = int(src_refcon or 0)
+                        meta = self._source_meta.get(src_id)
+                        cb_source = meta[1] if meta else self._connected_name
+                        cb_is_ext = meta[2] if meta else False
                         num_pkts = ctypes.c_uint32.from_address(pktlist_ptr).value
                         addr = pktlist_ptr + 4
                         for _ in range(min(num_pkts, 64)):
                             length = ctypes.c_uint16.from_address(addr + 8).value
-                            if length > 0 and length <= 512:
+                            if 0 < length <= 512:
                                 raw = ctypes.string_at(addr + 10, length)
-                                self._dispatch_raw_bytes(raw)
-                            # Advance to next packet (4-byte aligned on arm64/x86_64)
+                                self._dispatch_raw_bytes(raw, source_name=cb_source, is_external=cb_is_ext)
                             step = 10 + length
                             step = (step + 3) & ~3
                             addr += step
@@ -921,14 +1557,41 @@ class CoreMidiTransport:
                 self._read_proc_ref = READ_PROC(_read_cb)
                 iname = self._cfstr("HypnoMixPush3In")
                 if self._cm.MIDIInputPortCreate(self._client, iname, self._read_proc_ref, None, ctypes.byref(self._in_port)) == 0:
-                    if self._cm.MIDIPortConnectSource(self._in_port, src_ep, None) == 0:
-                        self._src_ep = ctypes.c_uint32(src_ep)
+                    next_id = 1
+                    if src_ep:
+                        self._source_meta[next_id] = (int(src_ep), src_name or "Ableton Push 3 Port 1", False)
+                        if self._cm.MIDIPortConnectSource(self._in_port, src_ep, ctypes.c_void_p(next_id)) == 0:
+                            self._src_ep = ctypes.c_uint32(src_ep)
+                            next_id += 1
+                        else:
+                            self._source_meta.pop(next_id, None)
+                    for ext_ep, ext_name, ext_kind in ext_candidates:
+                        self._source_meta[next_id] = (int(ext_ep), ext_name, True)
+                        if self._cm.MIDIPortConnectSource(self._in_port, ext_ep, ctypes.c_void_p(next_id)) == 0:
+                            self._external_sources.append({"ep": int(ext_ep), "name": ext_name, "kind": ext_kind})
+                            next_id += 1
+                        else:
+                            self._source_meta.pop(next_id, None)
                 self._cf.CFRelease(iname)
 
             self._connected_name = src_name or dst_name
             return (src_name, dst_name)
 
-    def _dispatch_raw_bytes(self, raw: bytes) -> None:
+    def _deliver(self, msg: bytes, source_name: Optional[str], is_external: bool) -> None:
+        if self._on_message is None:
+            return
+        try:
+            self._on_message(msg, source_name=source_name, is_external=is_external)
+        except TypeError:
+            self._on_message(msg)
+
+    def _dispatch_raw_bytes(
+        self,
+        raw: bytes,
+        *,
+        source_name: Optional[str] = None,
+        is_external: bool = False,
+    ) -> None:
         """Split concatenated MIDI messages inside one CoreMIDI packet cleanly."""
         if not raw or self._on_message is None:
             return
@@ -939,15 +1602,15 @@ class CoreMidiTransport:
             if st == 0xF0:
                 end = raw.find(b"\xF7", i)
                 if end == -1:
-                    self._on_message(raw[i:])
+                    self._deliver(raw[i:], source_name, is_external)
                     return
-                self._on_message(raw[i:end + 1])
+                self._deliver(raw[i:end + 1], source_name, is_external)
                 i = end + 1
             elif st & 0x80:
                 hi = st & 0xF0
                 msg_len = 2 if hi in (0xC0, 0xD0) else (1 if st >= 0xF8 else 3)
                 if i + msg_len <= n:
-                    self._on_message(raw[i:i + msg_len])
+                    self._deliver(raw[i:i + msg_len], source_name, is_external)
                 i += msg_len
             else:
                 i += 1
@@ -977,11 +1640,13 @@ class CoreMidiTransport:
     def close(self) -> None:
         with self._lock:
             if self._cm:
-                if self._in_port.value and self._src_ep.value:
-                    try:
-                        self._cm.MIDIPortDisconnectSource(self._in_port, self._src_ep)
-                    except Exception:
-                        pass
+                if self._in_port.value:
+                    for ep, _nm, _ext in list(self._source_meta.values()):
+                        if ep:
+                            try:
+                                self._cm.MIDIPortDisconnectSource(self._in_port, ctypes.c_uint32(ep))
+                            except Exception:
+                                pass
                 if self._client.value:
                     try:
                         self._cm.MIDIClientDispose(self._client)
@@ -992,14 +1657,17 @@ class CoreMidiTransport:
             self._in_port = ctypes.c_uint32(0)
             self._src_ep = ctypes.c_uint32(0)
             self._dst_ep = ctypes.c_uint32(0)
+            self._source_meta.clear()
+            self._external_sources.clear()
             self._connected_name = None
 
 
 # ── Custom User Mapping Store ────────────────────────────────────────────────
 
 DEFAULT_CUSTOM_MAPPINGS: Dict[str, Any] = {
-    "encoders": {},   # e.g. "pedalboard:0": {"target": "param", "label": "...", "sensitivity": 1.0}
-    "pads": {},       # e.g. "dj:7,0": {"action": "roll_4", "color": "cyan", "momentary": True}
+    "encoders": {},    # e.g. "pedalboard:0": {"target": "param", "label": "...", "sensitivity": 1.0}
+    "pads": {},        # e.g. "dj:7,0": {"action": "roll_4", "color": "cyan", "momentary": True}
+    "external_cc": {}, # e.g. "cc:0:21": {"encoder": 0, "mode": "pedalboard"}
     "auto_switch_modes": True,
     "encoder_sensitivity": 1.0,
     "pad_velocity_curve": "linear",
@@ -1032,6 +1700,8 @@ def save_custom_mappings(mappings: Dict[str, Any], path: Optional[Path] = None) 
             clean["encoders"] = dict(mappings["encoders"])
         if isinstance(mappings.get("pads"), dict):
             clean["pads"] = dict(mappings["pads"])
+        if isinstance(mappings.get("external_cc"), dict):
+            clean["external_cc"] = dict(mappings["external_cc"])
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(json.dumps(clean, indent=2) + "\n", encoding="utf-8")
@@ -1058,6 +1728,8 @@ class Push3MidiBridge:
         self.mappings: Dict[str, Any] = load_custom_mappings(mappings_path)
 
         self.mode: str = "pedalboard"
+        self.layout: str = "pedalboard"
+        self.looper_sublayout: str = "drums"  # drums | synth | pure
         self.auto_switch: bool = bool(self.mappings.get("auto_switch_modes", True))
         self._last_view: Optional[str] = None
         self.shift_held: bool = False
@@ -1093,11 +1765,16 @@ class Push3MidiBridge:
         # Multi-slot hardware looper
         self.looper = PushLooperEngine()
 
-        # Feature 1: Pedalboard Board/Parallel/Reorder state
+        # Feature 1: Pedalboard Board/Close-Up/Parallel/Options state
         self.pedalboard_state: Dict[str, Any] = {
-            "view": "single",         # single | board
+            "view": "single",         # single | board | closeup
             "parallel_split": False,
             "parallel_mix": 0.5,
+            "preset_index": 0,
+            "dry_wet": 1.0,
+            "options_open": False,
+            "options_index": 0,
+            "device_enabled": True,
         }
 
         # Feature 2: MPE X/Y/Pressure Touch-FX Morph Pad state
@@ -1118,6 +1795,7 @@ class Push3MidiBridge:
             "label": TOUCH_STRIP_MODE_MAP["pedalboard"]["label"],
             "bipolar": True,
             "spring": False,
+            "override": "auto",       # auto | explicit role name
         }
 
         # Feature 4: AI Mix Review Approval state
@@ -1149,30 +1827,114 @@ class Push3MidiBridge:
             "last_chord": "i",
         }
 
-        # Outbound MIDI log (for hardware sink or tests) & inbound event queue for Studio UI
+        # Feature 6: Rainbow Visualizer Mode state
+        self.visualizer_state: Dict[str, Any] = {
+            "style": "spectrum",
+            "styles": ["spectrum", "spiral", "plasma", "vu", "ripple"],
+            "gain": 0.78,
+            "decay": 0.62,
+            "hue_shift": 0.0,
+            "saturation": 1.0,
+            "speed": 0.55,
+            "pad_bright": 1.0,
+            "mirror": False,
+            "bands": [0.45, 0.72, 0.88, 0.65, 0.76, 0.58, 0.42, 0.30],
+            "ripples": [],
+        }
+
+        # Feature 7: External Knob Controller state (Push 3 Port 3 + Direct USB MIDI)
+        self.external_state: Dict[str, Any] = {
+            "enabled": True,
+            "learn_active": False,
+            "learn_target": None,
+            "last_cc": None,
+            "cc_map": dict(self.mappings.get("external_cc") or {}),
+            "mode": "auto",           # auto | learn | off
+            "relative_mode": False,
+        }
+        self._ext_source_bank: Dict[str, Tuple[int, int, str]] = {}
+        self._ext_prev_cc: Dict[Tuple[str, int, int], int] = {}
+
+        # Hardware transport & button LED mirror state
+        self.transport_state: Dict[str, Any] = {
+            "playing": False,
+            "recording": False,
+            "metronome": False,
+            "mute": False,
+            "solo": False,
+            "automation": False,
+            "accent": False,
+            "fixed_length": False,
+            "lock": False,
+        }
+        self.button_leds: Dict[str, Dict[str, Any]] = {}
+
+        # Feature 8: Click-and-Hold Drum Pad Sound Editor state (3 pages x 8 knobs)
+        self.drum_pad_overrides: Dict[str, Dict[str, Any]] = {}
+        self.drum_editor_state: Dict[str, Any] = {
+            "active": False,
+            "pad_id": "kick_808",
+            "pad_label": "808 SUB",
+            "row": 0,
+            "col": 0,
+            "page": 0,
+            "page_names": [pg["name"] for pg in DRUM_EDITOR_PAGES],
+            "kit": "modern_club",
+            "params": dict(DRUM_EDITOR_DEFAULTS),
+        }
+        self._drum_hold_start: Dict[Tuple[int, int], float] = {}
+        self._drum_hold_opened: set[Tuple[int, int]] = set()
+
+        # Feature 9: Scale-Locked MPE Synth Keyboard & 20-Patch State
+        self.synth_state: Dict[str, Any] = {
+            "category": "bass",
+            "patch_id": "sub_808_glide",
+            "patch_name": "Sub 808 Glide",
+            "patch_index": 0,
+            "root": "A",
+            "scale": "minor",
+            "in_key": True,
+            "octave": 3,
+            "editor_open": False,
+            "editor_page": 0,
+        }
+
+        # Ditto/Boss Looper pad gesture state (Tap / Double-Tap / Hold >= 0.65s)
+        self._looper_press_ts: Dict[int, float] = {}
+        self._looper_last_release_ts: Dict[int, float] = {}
+        self._looper_press_action: Dict[int, str] = {}
+        self._looper_pre_tap_layers: Dict[int, int] = {}
+        self._looper_hold_slot: Optional[int] = None
+
+        # Outbound MIDI log, live diagnostics (last 16 MIDI msgs), & inbound event queue
         self._tx_queue: Deque[bytes] = deque(maxlen=512)
+        self._recent_midi: Deque[dict] = deque(maxlen=16)
         self._events: Deque[dict] = deque(maxlen=256)
         self._event_seq: int = 0
         self._connected_in: Optional[str] = None
         self._connected_out: Optional[str] = None
+        self._connected_external_ins: List[str] = []
         self._coremidi: Optional[CoreMidiTransport] = None
         self._mido_in = None
         self._mido_out = None
 
         self.refresh_led_grid()
 
-    def connect_hardware(self) -> Dict[str, Any]:
-        """Open bidirectional CoreMIDI connection to Push 3 / Push 2 when attached."""
+    def connect_hardware(self, *, include_virtual: bool = False) -> Dict[str, Any]:
+        """Open bidirectional CoreMIDI connection to Push 3 / Push 2 + external MIDI controllers."""
         with self._lock:
             if self._coremidi is None:
                 self._coremidi = CoreMidiTransport(on_message=self.handle_midi_message)
-            src_name, dst_name = self._coremidi.open()
+            src_name, dst_name = self._coremidi.open(include_virtual=include_virtual)
             self._connected_in = src_name
             self._connected_out = dst_name
+            self._connected_external_ins = list(self._coremidi.connected_external_names)
             return {
-                "connected": bool(src_name or dst_name),
+                "connected": bool(src_name or dst_name or self._connected_external_ins),
                 "push_input": src_name,
                 "push_output": dst_name,
+                "external_inputs": list(self._connected_external_ins),
+                "controllers": self.list_detected_controllers(include_virtual=include_virtual),
             }
 
     def close_hardware(self) -> None:
@@ -1181,6 +1943,17 @@ class Push3MidiBridge:
                 self._coremidi.close()
             self._connected_in = None
             self._connected_out = None
+            self._connected_external_ins = []
+
+    def list_detected_controllers(self, *, include_virtual: bool = False) -> List[Dict[str, Any]]:
+        """Return detected MIDI controllers: [{name, kind, input, output, connected}]."""
+        with self._lock:
+            return self._port_scanner.list_detected_controllers(
+                connected_in=self._connected_in,
+                connected_out=self._connected_out,
+                connected_external=self._connected_external_ins,
+                include_virtual=include_virtual,
+            )
 
     def _emit_event(self, kind: str, **payload: Any) -> dict:
         self._event_seq += 1
@@ -1218,15 +1991,18 @@ class Push3MidiBridge:
             self._connected_in = ports["push_inputs"][0] if ports["push_inputs"] else None
             self._connected_out = ports["push_outputs"][0] if ports["push_outputs"] else None
             return {
-                "connected": bool(self._connected_in or self._connected_out),
+                "connected": bool(self._connected_in or self._connected_out or self._connected_external_ins),
                 "push_input": self._connected_in,
                 "push_output": self._connected_out,
+                "push3_ext_inputs": ports.get("push3_ext_inputs", []),
+                "external_inputs": ports.get("external_inputs", []),
                 "all_inputs": ports["inputs"],
                 "all_outputs": ports["outputs"],
+                "controllers": self.list_detected_controllers(),
             }
 
     def initialize_hardware_handshake(self) -> List[bytes]:
-        """Send Push 3 / Push 2 Live-port (Port 1) + LED palette + brightness + MPE init SysEx."""
+        """Send Push 3 / Push 2 Live-port (Port 1) + LED palette + brightness + MPE + LEDs init SysEx."""
         msgs: List[bytes] = [
             build_sysex_set_midi_mode(0),           # Live mode -> Port 1 receives encoders/pads/LEDs
             build_sysex_set_led_brightness(127),    # Full LED brightness
@@ -1240,10 +2016,15 @@ class Push3MidiBridge:
             for m in msgs:
                 self.send_midi(m)
             self.push_led_grid_to_hardware()
+            self.push_button_leds_to_hardware()
         return msgs
 
     def _sync_touch_strip_for_mode(self) -> None:
-        cfg = TOUCH_STRIP_MODE_MAP.get(self.mode, TOUCH_STRIP_MODE_MAP["pedalboard"])
+        override = str(self.touch_strip.get("override") or "auto").lower()
+        if override != "auto" and override in TOUCH_STRIP_ROLE_CONFIG:
+            cfg = TOUCH_STRIP_ROLE_CONFIG[override]
+        else:
+            cfg = TOUCH_STRIP_MODE_MAP.get(self.mode, TOUCH_STRIP_MODE_MAP["pedalboard"])
         self.touch_strip["role"] = cfg["role"]
         self.touch_strip["label"] = cfg["label"]
         self.touch_strip["bipolar"] = bool(cfg["bipolar"])
@@ -1251,6 +2032,15 @@ class Push3MidiBridge:
         if cfg["bipolar"] and not (-1.0 <= float(self.touch_strip["value"]) <= 1.0):
             self.touch_strip["value"] = 0.0
         self.send_midi(build_sysex_touch_strip_config(cfg["bipolar"], cfg["spring"]))
+
+    def set_touch_strip_override(self, override: str) -> Dict[str, Any]:
+        ov = str(override or "auto").strip().lower()
+        if ov != "auto" and ov not in TOUCH_STRIP_ROLE_CONFIG:
+            raise ValueError(f"Unknown touch_strip override '{override}'. Valid: {', '.join(TOUCH_STRIP_OVERRIDES)}")
+        with self._lock:
+            self.touch_strip["override"] = ov
+            self._sync_touch_strip_for_mode()
+            return dict(self.touch_strip)
 
     def set_touch_strip(self, value: float, *, touched: Optional[bool] = None) -> dict:
         with self._lock:
@@ -1261,7 +2051,6 @@ class Push3MidiBridge:
             self.touch_strip["value"] = round(v, 4)
             role = self.touch_strip["role"]
             if role == "tape_speed":
-                speed = round(0.5 + (v + 1.0) * 0.75, 2)  # -1->0.5x, 0->1.25x? Let's map -1->0.5, 0->1.0, +1->2.0
                 speed = round(2.0 ** v, 2)
                 for s in self.looper.slots:
                     s.speed = speed
@@ -1271,7 +2060,467 @@ class Push3MidiBridge:
                 self.review_state["amount"] = int(round(max(0.0, min(1.0, v)) * 100))
             elif role == "repeat_swing":
                 self.drummer_state["swing"] = round(max(0.0, min(1.0, v)) * 75.0, 1)
+            elif role == "viz_hue":
+                self.visualizer_state["hue_shift"] = round(max(0.0, min(1.0, v)), 4)
+                self.refresh_led_grid()
             return self._emit_event("touch_strip", value=self.touch_strip["value"], role=role, touched=self.touch_strip["touched"])
+
+    def set_external_mode(self, mode: str) -> Dict[str, Any]:
+        m = str(mode or "auto").strip().lower()
+        if m not in EXTERNAL_MODES:
+            raise ValueError(f"Invalid external mode '{mode}'. Valid: {', '.join(EXTERNAL_MODES)}")
+        with self._lock:
+            self.external_state["mode"] = m
+            self.external_state["enabled"] = (m != "off")
+            self.external_state["learn_active"] = (m == "learn")
+            return dict(self.external_state)
+
+    def get_options_summary(self) -> Dict[str, Any]:
+        with self._lock:
+            pb = self.pedalboard_state
+            ext_mode = str(self.external_state.get("mode") or ("learn" if self.external_state.get("learn_active") else ("auto" if self.external_state.get("enabled", True) else "off")))
+            items = [
+                {"index": 0, "id": "view", "label": "VIEW", "value": str(pb["view"]).upper()},
+                {"index": 1, "id": "bypass", "label": "PEDAL", "value": "ON" if pb.get("device_enabled", True) else "BYP"},
+                {"index": 2, "id": "preset_index", "label": "PRESET", "value": f"#{int(pb.get('preset_index', 0)) + 1}"},
+                {"index": 3, "id": "parallel_split", "label": "SPLIT", "value": "PAR" if pb.get("parallel_split") else "SER"},
+                {"index": 4, "id": "dry_wet", "label": "DRY/WET", "value": f"{int(round(float(pb.get('dry_wet', 1.0)) * 100))}%"},
+                {"index": 5, "id": "touch_strip", "label": "STRIP", "value": str(self.touch_strip.get("override", "auto")).upper()[:9]},
+                {"index": 6, "id": "looper_input", "label": "LOOP IN", "value": str(self.looper.input_source).upper()[:9]},
+                {"index": 7, "id": "external_knobs", "label": "EXT KNOB", "value": ext_mode.upper()},
+            ]
+            return {
+                "options_open": bool(pb.get("options_open", False)),
+                "options_index": int(pb.get("options_index", 0)),
+                "view": pb["view"],
+                "device_enabled": bool(pb.get("device_enabled", True)),
+                "preset_index": int(pb.get("preset_index", 0)),
+                "parallel_split": bool(pb.get("parallel_split", False)),
+                "parallel_mix": float(pb.get("parallel_mix", 0.5)),
+                "dry_wet": float(pb.get("dry_wet", 1.0)),
+                "touch_strip_override": str(self.touch_strip.get("override", "auto")),
+                "looper_input": self.looper.input_source,
+                "external_mode": ext_mode,
+                "items": items,
+            }
+
+    def apply_option_encoder(self, enc_idx: int, steps: int, delta_norm: float) -> dict:
+        """Apply an encoder turn (0..7) directly to the on-screen Setup/Options Menu."""
+        direction = 1 if steps > 0 else -1
+        with self._lock:
+            self.pedalboard_state["options_index"] = enc_idx
+            option_name = ""
+            val_out: Any = None
+            extra: Dict[str, Any] = {}
+            if enc_idx == 0:
+                option_name = "view"
+                cur = str(self.pedalboard_state.get("view") or "single")
+                idx = PEDALBOARD_VIEWS.index(cur) if cur in PEDALBOARD_VIEWS else 0
+                nxt = PEDALBOARD_VIEWS[(idx + direction) % len(PEDALBOARD_VIEWS)]
+                self.pedalboard_state["view"] = nxt
+                val_out = nxt
+            elif enc_idx == 1:
+                option_name = "bypass"
+                enabled = (steps > 0)
+                self.pedalboard_state["device_enabled"] = enabled
+                val_out = not enabled
+                extra = {
+                    "bypass": not enabled,
+                    "device_enabled": enabled,
+                    "device_idx": self.selected_device_idx,
+                    "action": "bypass",
+                }
+            elif enc_idx == 2:
+                option_name = "preset_index"
+                nxt_p = max(0, min(63, int(self.pedalboard_state.get("preset_index", 0)) + direction))
+                self.pedalboard_state["preset_index"] = nxt_p
+                val_out = nxt_p
+            elif enc_idx == 3:
+                option_name = "parallel_split"
+                ps = (steps > 0)
+                self.pedalboard_state["parallel_split"] = ps
+                val_out = ps
+            elif enc_idx == 4:
+                option_name = "dry_wet"
+                dw = round(max(0.0, min(1.0, float(self.pedalboard_state.get("dry_wet", 1.0)) + delta_norm)), 3)
+                self.pedalboard_state["dry_wet"] = dw
+                val_out = dw
+            elif enc_idx == 5:
+                option_name = "touch_strip"
+                cur_ov = str(self.touch_strip.get("override") or "auto")
+                idx = TOUCH_STRIP_OVERRIDES.index(cur_ov) if cur_ov in TOUCH_STRIP_OVERRIDES else 0
+                nxt_ov = TOUCH_STRIP_OVERRIDES[(idx + direction) % len(TOUCH_STRIP_OVERRIDES)]
+                self.set_touch_strip_override(nxt_ov)
+                val_out = nxt_ov
+            elif enc_idx == 6:
+                option_name = "looper_input"
+                cur_in = self.looper.input_source
+                idx = LOOPER_INPUT_SOURCES.index(cur_in) if cur_in in LOOPER_INPUT_SOURCES else 0
+                nxt_in = LOOPER_INPUT_SOURCES[(idx + direction) % len(LOOPER_INPUT_SOURCES)]
+                self.looper.set_input_source(nxt_in)
+                self.refresh_led_grid()
+                val_out = nxt_in
+            else:
+                option_name = "external_knobs"
+                cur_m = str(self.external_state.get("mode") or "auto")
+                idx = EXTERNAL_MODES.index(cur_m) if cur_m in EXTERNAL_MODES else 0
+                nxt_m = EXTERNAL_MODES[(idx + direction) % len(EXTERNAL_MODES)]
+                self.set_external_mode(nxt_m)
+                val_out = nxt_m
+            self.push_button_leds_to_hardware()
+            return self._emit_event(
+                "options_change",
+                encoder=enc_idx,
+                option=option_name,
+                value=val_out,
+                steps=steps,
+                options=self.get_options_summary(),
+                **extra,
+            )
+
+    def _sync_layout_from_mode(self) -> None:
+        if self.mode == "looper":
+            self.layout = f"looper_{self.looper_sublayout}"
+        elif self.mode == "mpe":
+            self.layout = "mpe_synth"
+        else:
+            self.layout = self.mode
+
+    def set_layout(self, layout_name: str) -> str:
+        """Switch Push 3 hardware layout across all 13 layouts (looper_drums, looper_synth, looper_pure, mpe_synth, etc.)."""
+        l = str(layout_name or "").strip().lower()
+        if l not in PUSH_LAYOUTS:
+            raise ValueError(f"Unknown Push 3 layout '{layout_name}'. Valid: {', '.join(PUSH_LAYOUTS)}")
+        with self._lock:
+            prev_layout = self.layout
+            prev_mode = self.mode
+            if l == "looper_drums":
+                self.mode = "looper"
+                self.looper_sublayout = "drums"
+            elif l == "looper_synth":
+                self.mode = "looper"
+                self.looper_sublayout = "synth"
+            elif l == "looper_pure":
+                self.mode = "looper"
+                self.looper_sublayout = "pure"
+            elif l == "mpe_synth":
+                self.mode = "mpe"
+            else:
+                self.mode = l
+            self.layout = l
+            if self.mode != prev_mode:
+                self.bank = 0
+                self._sync_touch_strip_for_mode()
+            self.refresh_led_grid()
+            self.push_led_grid_to_hardware()
+            self.push_button_leds_to_hardware()
+            if self.layout != prev_layout or self.mode != prev_mode:
+                self._emit_event(
+                    "layout_change",
+                    layout=self.layout,
+                    target_mode=self.mode,
+                    looper_sublayout=self.looper_sublayout,
+                )
+            return self.layout
+
+    # ── Click-and-Hold Drum Pad Sound Editor ─────────────────────────────────
+
+    def get_drum_pad_params(self, pad_id: str) -> Dict[str, Any]:
+        params = dict(DRUM_EDITOR_DEFAULTS)
+        ov = self.drum_pad_overrides.get(pad_id)
+        if isinstance(ov, dict):
+            params.update(ov)
+        return params
+
+    def get_drum_pad_overrides(self) -> Dict[str, Dict[str, Any]]:
+        with self._lock:
+            return {k: dict(v) for k, v in self.drum_pad_overrides.items()}
+
+    def open_drum_editor(
+        self,
+        *,
+        pad_id: Optional[str] = None,
+        row: Optional[int] = None,
+        col: Optional[int] = None,
+        page: Optional[int] = None,
+    ) -> dict:
+        with self._lock:
+            spec: Optional[Dict[str, Any]] = None
+            r_use, c_use = 0, 0
+            if pad_id is not None and str(pad_id) in LOOPER_MPE_DRUM_BY_ID:
+                r_use, c_use, spec = LOOPER_MPE_DRUM_BY_ID[str(pad_id)]
+            elif row is not None and col is not None and (int(row), int(col)) in LOOPER_MPE_DRUM_PADS:
+                r_use, c_use = int(row), int(col)
+                spec = LOOPER_MPE_DRUM_PADS[(r_use, c_use)]
+            else:
+                cur_id = str(self.drum_editor_state.get("pad_id") or "kick_808")
+                r_use, c_use, spec = LOOPER_MPE_DRUM_BY_ID.get(cur_id, (0, 0, LOOPER_MPE_DRUM_PADS[(0, 0)]))
+
+            pid = spec["drum"]
+            if page is not None:
+                self.drum_editor_state["page"] = max(0, min(len(DRUM_EDITOR_PAGES) - 1, int(page)))
+            self.drum_editor_state["active"] = True
+            self.drum_editor_state["pad_id"] = pid
+            self.drum_editor_state["pad_label"] = spec["label"]
+            self.drum_editor_state["row"] = r_use
+            self.drum_editor_state["col"] = c_use
+            self.drum_editor_state["params"] = self.get_drum_pad_params(pid)
+            self.push_button_leds_to_hardware()
+            return self._emit_event(
+                "drum_editor_open",
+                pad_id=pid,
+                pad_label=spec["label"],
+                row=r_use,
+                col=c_use,
+                page=self.drum_editor_state["page"],
+                kit=self.drum_editor_state["kit"],
+                params=dict(self.drum_editor_state["params"]),
+            )
+
+    def close_drum_editor(self) -> dict:
+        with self._lock:
+            was_pad = self.drum_editor_state.get("pad_id")
+            self.drum_editor_state["active"] = False
+            self.push_button_leds_to_hardware()
+            return self._emit_event("drum_editor_close", pad_id=was_pad)
+
+    def set_drum_editor_page(self, page: int) -> dict:
+        with self._lock:
+            pg = max(0, min(len(DRUM_EDITOR_PAGES) - 1, int(page)))
+            self.drum_editor_state["page"] = pg
+            self.push_button_leds_to_hardware()
+            return self._emit_event(
+                "drum_editor_page",
+                page=pg,
+                page_name=DRUM_EDITOR_PAGES[pg]["name"],
+                pad_id=self.drum_editor_state["pad_id"],
+            )
+
+    def reset_drum_pad(self, pad_id: Optional[str] = None) -> dict:
+        with self._lock:
+            pid = str(pad_id or self.drum_editor_state.get("pad_id") or "kick_808")
+            self.drum_pad_overrides.pop(pid, None)
+            if self.drum_editor_state.get("pad_id") == pid:
+                self.drum_editor_state["params"] = dict(DRUM_EDITOR_DEFAULTS)
+            return self._emit_event("drum_editor_reset", pad_id=pid, params=dict(DRUM_EDITOR_DEFAULTS))
+
+    def set_drum_editor_param(
+        self,
+        param_id: str,
+        value: Any,
+        *,
+        pad_id: Optional[str] = None,
+    ) -> dict:
+        pid_param = str(param_id or "").strip().lower()
+        if pid_param not in DRUM_EDITOR_PARAM_SPEC:
+            raise ValueError(f"Unknown drum editor parameter '{param_id}'")
+        spec = DRUM_EDITOR_PARAM_SPEC[pid_param]
+        with self._lock:
+            target_pad = str(pad_id or self.drum_editor_state.get("pad_id") or "kick_808")
+            if pid_param == "reset" and float(value) >= 0.5:
+                return self.reset_drum_pad(target_pad)
+            lo = float(spec["min"])
+            hi = float(spec["max"])
+            clamped = max(lo, min(hi, float(value)))
+            val_clean: Any = int(round(clamped)) if spec.get("integer") else round(clamped, 2)
+            ov = self.drum_pad_overrides.setdefault(target_pad, {})
+            ov[pid_param] = val_clean
+            if self.drum_editor_state.get("pad_id") == target_pad:
+                self.drum_editor_state["params"][pid_param] = val_clean
+            return self._emit_event(
+                "drum_editor_param",
+                pad_id=target_pad,
+                pad_label=self.drum_editor_state.get("pad_label", target_pad),
+                page=int(self.drum_editor_state.get("page", 0)),
+                param=pid_param,
+                value=val_clean,
+                params=self.get_drum_pad_params(target_pad),
+            )
+
+    def apply_drum_editor_encoder(self, enc_idx: int, steps: int, delta_norm: float) -> dict:
+        with self._lock:
+            page = max(0, min(len(DRUM_EDITOR_PAGES) - 1, int(self.drum_editor_state.get("page", 0))))
+            p_spec = DRUM_EDITOR_PAGES[page]["params"][max(0, min(7, int(enc_idx)))]
+            param_id = p_spec["id"]
+            pid = str(self.drum_editor_state.get("pad_id") or "kick_808")
+            cur_params = self.get_drum_pad_params(pid)
+            cur_val = float(cur_params.get(param_id, p_spec["default"]))
+            lo = float(p_spec["min"])
+            hi = float(p_spec["max"])
+            if param_id == "reset":
+                if steps > 0:
+                    return self.reset_drum_pad(pid)
+                return self._emit_event("drum_editor_param", pad_id=pid, page=page, encoder=enc_idx, param="reset", value=0, params=cur_params)
+            if p_spec.get("integer"):
+                new_val = max(lo, min(hi, cur_val + (1 if steps > 0 else -1)))
+            elif param_id == "filter_freq":
+                # Smooth musical log-frequency sweep across 80..18000 Hz
+                factor = 2.0 ** (delta_norm * 4.0)
+                new_val = max(lo, min(hi, cur_val * factor))
+            else:
+                new_val = max(lo, min(hi, cur_val + delta_norm * (hi - lo)))
+            ev = self.set_drum_editor_param(param_id, new_val, pad_id=pid)
+            ev["encoder"] = enc_idx
+            ev["steps"] = steps
+            return ev
+
+    # ── MPE Synth Patch, Scale & Push 3 4ths Keyboard Math ───────────────────
+
+    def get_active_source_label(self) -> str:
+        src = self.looper.input_source
+        if src == "drums":
+            return "DRUMS"
+        if src == "synth":
+            cat = str(self.synth_state.get("category") or "bass")
+            c_short = SYNTH_CATEGORY_SHORT.get(cat, cat.upper())
+            return f"{c_short}: {self.synth_state.get('patch_name', 'Synth')}"
+        return {
+            "input_1": "IN 1",
+            "input_2": "IN 2",
+            "stereo_1_2": "ST 1+2",
+            "daw_bus": "DAW BUS",
+            "all": "ALL",
+        }.get(src, src.upper())
+
+    def select_synth_category(self, category: str, *, patch_index: Optional[int] = None) -> dict:
+        cat = str(category or "").strip().lower()
+        if cat not in SYNTH_PATCH_CATALOG:
+            raise ValueError(f"Unknown synth category '{category}'. Valid: {', '.join(SYNTH_PATCH_CATALOG)}")
+        with self._lock:
+            patches = SYNTH_PATCH_CATALOG[cat]
+            idx = 0 if patch_index is None else (int(patch_index) % len(patches))
+            p = patches[idx]
+            self.synth_state["category"] = cat
+            self.synth_state["patch_index"] = idx
+            self.synth_state["patch_id"] = p["id"]
+            self.synth_state["patch_name"] = p["name"]
+            self.refresh_led_grid()
+            return self._emit_event(
+                "synth_patch",
+                category=cat,
+                patch_id=p["id"],
+                patch_name=p["name"],
+                patch_index=idx,
+            )
+
+    def select_synth_patch(
+        self,
+        patch_id: Optional[str] = None,
+        *,
+        category: Optional[str] = None,
+        patch_index: Optional[int] = None,
+    ) -> dict:
+        with self._lock:
+            if patch_id is not None:
+                pid = str(patch_id).strip().lower()
+                if pid not in SYNTH_PATCH_BY_ID:
+                    raise ValueError(f"Unknown synth patch_id '{patch_id}'")
+                cat, idx, p = SYNTH_PATCH_BY_ID[pid]
+                self.synth_state["category"] = cat
+                self.synth_state["patch_index"] = idx
+                self.synth_state["patch_id"] = p["id"]
+                self.synth_state["patch_name"] = p["name"]
+                self.refresh_led_grid()
+                return self._emit_event(
+                    "synth_patch",
+                    category=cat,
+                    patch_id=p["id"],
+                    patch_name=p["name"],
+                    patch_index=idx,
+                )
+            cat_use = str(category or self.synth_state.get("category") or "bass").strip().lower()
+            idx_use = int(self.synth_state.get("patch_index", 0) if patch_index is None else patch_index)
+            return self.select_synth_category(cat_use, patch_index=idx_use)
+
+    def cycle_synth_patch(self, step: int = 1) -> dict:
+        with self._lock:
+            cat = str(self.synth_state.get("category") or "bass")
+            patches = SYNTH_PATCH_CATALOG.get(cat, SYNTH_PATCH_CATALOG["bass"])
+            nxt = (int(self.synth_state.get("patch_index", 0)) + int(step)) % len(patches)
+            return self.select_synth_category(cat, patch_index=nxt)
+
+    def set_synth_scale(
+        self,
+        *,
+        root: Optional[str] = None,
+        scale: Optional[str] = None,
+        in_key: Optional[bool] = None,
+    ) -> dict:
+        with self._lock:
+            if root is not None:
+                r_norm = str(root).strip()
+                r_key = r_norm[0].upper() + r_norm[1:] if r_norm else "A"
+                if r_key not in NOTE_NAME_TO_SEMITONE:
+                    raise ValueError(f"Unknown root note '{root}'")
+                self.synth_state["root"] = r_key
+                self.mpe_state["scale_root"] = r_key
+            if scale is not None:
+                sc = str(scale).strip().lower().replace(" ", "_")
+                if sc not in SCALE_INTERVALS:
+                    raise ValueError(f"Unknown scale '{scale}'. Valid: {', '.join(SCALE_INTERVALS)}")
+                self.synth_state["scale"] = sc
+                self.mpe_state["scale_name"] = sc.replace("_", " ").title()
+            if in_key is not None:
+                self.synth_state["in_key"] = bool(in_key)
+            self.refresh_led_grid()
+            return self._emit_event(
+                "synth_scale",
+                root=self.synth_state["root"],
+                scale=self.synth_state["scale"],
+                in_key=self.synth_state["in_key"],
+            )
+
+    def set_synth_octave(self, octave: int) -> dict:
+        with self._lock:
+            oct_v = max(0, min(7, int(octave)))
+            self.synth_state["octave"] = oct_v
+            self.mpe_state["octave"] = oct_v
+            self.refresh_led_grid()
+            return self._emit_event("synth_octave", octave=oct_v)
+
+    def toggle_synth_editor(
+        self,
+        *,
+        editor_open: Optional[bool] = None,
+        editor_page: Optional[int] = None,
+    ) -> dict:
+        with self._lock:
+            if editor_open is None:
+                self.synth_state["editor_open"] = not bool(self.synth_state.get("editor_open", False))
+            else:
+                self.synth_state["editor_open"] = bool(editor_open)
+            if editor_page is not None:
+                self.synth_state["editor_page"] = max(0, min(3, int(editor_page)))
+            return self._emit_event(
+                "synth_editor",
+                editor_open=self.synth_state["editor_open"],
+                editor_page=self.synth_state["editor_page"],
+            )
+
+    def synth_pad_to_note(self, row: int, col: int) -> Tuple[int, bool, bool, int]:
+        """Map (row, col) on Push 3 4th-interval keyboard -> (midi_note, is_root, in_scale, degree_idx)."""
+        root = str(self.synth_state.get("root") or "A")
+        root_semi = NOTE_NAME_TO_SEMITONE.get(root, 9)
+        scale_name = str(self.synth_state.get("scale") or "minor").lower()
+        intervals = SCALE_INTERVALS.get(scale_name, SCALE_INTERVALS["minor"])
+        octave = int(self.synth_state.get("octave", 3))
+        in_key = bool(self.synth_state.get("in_key", True))
+        base_midi = (octave + 1) * 12 + root_semi
+
+        if in_key:
+            degree = row * 3 + col
+            n_deg = len(intervals)
+            oct_off, deg_idx = divmod(degree, n_deg)
+            midi_note = max(0, min(127, base_midi + oct_off * 12 + intervals[deg_idx]))
+            return (midi_note, deg_idx == 0, True, deg_idx)
+
+        semi_off = row * 5 + col
+        midi_note = max(0, min(127, base_midi + semi_off))
+        rel = semi_off % 12
+        is_root = (rel == 0)
+        in_scale = (rel in intervals)
+        deg_idx = intervals.index(rel) if in_scale else -1
+        return (midi_note, is_root, in_scale, deg_idx)
 
     def set_mode(self, mode: str, *, manual: bool = True) -> str:
         m = str(mode or "").strip().lower()
@@ -1280,13 +2529,15 @@ class Push3MidiBridge:
         with self._lock:
             changed = (self.mode != m)
             self.mode = m
+            self._sync_layout_from_mode()
             if manual:
                 self.bank = 0
             self._sync_touch_strip_for_mode()
             self.refresh_led_grid()
             self.push_led_grid_to_hardware()
+            self.push_button_leds_to_hardware()
             if changed:
-                self._emit_event("mode_change", target_mode=m, manual=manual)
+                self._emit_event("mode_change", target_mode=m, layout=self.layout, manual=manual)
             return self.mode
 
     def sync_view_context(self, view_name: str) -> str:
@@ -1301,18 +2552,20 @@ class Push3MidiBridge:
             mapped = VIEW_TO_PUSH_MODE.get(v)
             if mapped and mapped != self.mode:
                 self.mode = mapped
+                self._sync_layout_from_mode()
                 self.bank = 0
                 self._sync_touch_strip_for_mode()
                 self.refresh_led_grid()
                 self.push_led_grid_to_hardware()
-                self._emit_event("mode_change", target_mode=mapped, manual=False, view=v)
+                self.push_button_leds_to_hardware()
+                self._emit_event("mode_change", target_mode=mapped, layout=self.layout, manual=False, view=v)
             return self.mode
 
     def update_mappings(self, patch: Dict[str, Any]) -> Dict[str, Any]:
         with self._lock:
             merged = dict(self.mappings)
             for k, v in (patch or {}).items():
-                if k in ("encoders", "pads") and isinstance(v, dict):
+                if k in ("encoders", "pads", "external_cc") and isinstance(v, dict):
                     merged[k] = dict(merged.get(k) or {})
                     merged[k].update(v)
                 else:
@@ -1321,6 +2574,7 @@ class Push3MidiBridge:
             self.auto_switch = bool(self.mappings.get("auto_switch_modes", True))
             self.mpe_state["enabled"] = bool(self.mappings.get("mpe_enabled", True))
             self.mpe_state["pitch_bend_range"] = int(self.mappings.get("mpe_pitch_bend_range", 48))
+            self.external_state["cc_map"] = dict(self.mappings.get("external_cc") or {})
             self.refresh_led_grid()
             return dict(self.mappings)
 
@@ -1328,13 +2582,322 @@ class Push3MidiBridge:
         with self._lock:
             self.mappings = save_custom_mappings(DEFAULT_CUSTOM_MAPPINGS, self._mappings_path)
             self.auto_switch = True
+            self.external_state["cc_map"] = {}
             self.refresh_led_grid()
             return dict(self.mappings)
 
-    # ── Core MIDI Message Parser ─────────────────────────────────────────────
+    def set_external_cc_map(self, cc_map: Dict[str, Any]) -> Dict[str, Any]:
+        with self._lock:
+            merged = dict(self.mappings)
+            merged["external_cc"] = dict(cc_map or {})
+            self.mappings = save_custom_mappings(merged, self._mappings_path)
+            self.external_state["cc_map"] = dict(self.mappings.get("external_cc") or {})
+            return dict(self.external_state["cc_map"])
 
-    def handle_midi_message(self, raw: bytes) -> Optional[dict]:
-        """Parse an incoming Push 3 / Push 2 MIDI packet and emit normalized DAW event."""
+    # ── Core MIDI Message Parser & External Knob Controller Router ───────────
+
+    def _record_recent_midi(
+        self,
+        b: bytes,
+        status: int,
+        msg_type: int,
+        channel: int,
+        source_name: str,
+        is_external: bool,
+    ) -> None:
+        entry: Dict[str, Any] = {
+            "ts": round(time.time(), 4),
+            "bytes": list(b[:16]),
+            "hex": " ".join(f"{x:02X}" for x in b[:16]),
+            "status": int(status),
+            "channel": int(channel),
+            "source": source_name,
+            "is_external": bool(is_external),
+        }
+        if msg_type == 0xB0 and len(b) >= 3:
+            entry["cc"] = int(b[1] & 0x7F)
+            entry["value"] = int(b[2] & 0x7F)
+        elif msg_type in (0x90, 0x80) and len(b) >= 3:
+            entry["note"] = int(b[1] & 0x7F)
+            entry["velocity"] = 0 if msg_type == 0x80 else int(b[2] & 0x7F)
+        self._recent_midi.append(entry)
+
+    def _resolve_external_bank_encoder(self, cc: int, source_name: str) -> Optional[Tuple[int, str]]:
+        """Auto-map standard 8-knob external CC banks (1..8, 16..23, 21..28, 71..78, 14..21) -> enc 0..7."""
+        # Non-overlapping unambiguous banks first
+        if 1 <= cc <= 8:
+            return (cc - 1, "cc_1_8")
+        if 71 <= cc <= 78:
+            return (cc - 71, "cc_71_78")
+        # Source-sticky disambiguation for overlapping 14..21 / 16..23 / 21..28 knob banks
+        if cc in (14, 15):
+            self._ext_source_bank[source_name] = (14, 21, "cc_14_21")
+            return (cc - 14, "cc_14_21")
+        if 24 <= cc <= 28:
+            self._ext_source_bank[source_name] = (21, 28, "cc_21_28")
+            return (cc - 21, "cc_21_28")
+        sticky = self._ext_source_bank.get(source_name)
+        if sticky is not None and sticky[0] <= cc <= sticky[1]:
+            return (cc - sticky[0], sticky[2])
+        if 16 <= cc <= 23:
+            return (cc - 16, "cc_16_23")
+        if 21 <= cc <= 28:
+            return (cc - 21, "cc_21_28")
+        if 14 <= cc <= 21:
+            return (cc - 14, "cc_14_21")
+        return None
+
+    @staticmethod
+    def _extract_encoder_index(target: Any) -> Optional[int]:
+        if isinstance(target, int):
+            return max(0, min(7, target))
+        if isinstance(target, dict):
+            if "encoder" in target and target["encoder"] is not None:
+                try:
+                    return max(0, min(7, int(target["encoder"])))
+                except (TypeError, ValueError):
+                    return None
+            if "target" in target:
+                return Push3MidiBridge._extract_encoder_index(target["target"])
+        if isinstance(target, str):
+            s = target.strip().lower()
+            if s.startswith("encoder:"):
+                s = s.split(":", 1)[1]
+            elif s.startswith("enc:"):
+                s = s.split(":", 1)[1]
+            elif s.startswith("enc"):
+                s = s[3:]
+            if s.isdigit():
+                return max(0, min(7, int(s)))
+        return None
+
+    def _normalize_learn_target(self, target: Any) -> Dict[str, Any]:
+        if target is None:
+            enc = self.last_touched_encoder if self.last_touched_encoder is not None else 0
+            return {"encoder": int(enc), "mode": self.mode}
+        if isinstance(target, dict):
+            out = dict(target)
+            enc = self._extract_encoder_index(out)
+            if enc is not None and "encoder" not in out:
+                out["encoder"] = enc
+            return out
+        if isinstance(target, int):
+            return {"encoder": max(0, min(7, target)), "mode": self.mode}
+        s = str(target)
+        enc = self._extract_encoder_index(s)
+        binding: Dict[str, Any] = {"target": s, "mode": self.mode}
+        if enc is not None:
+            binding["encoder"] = enc
+        return binding
+
+    def _apply_visualizer_encoder(self, enc_idx: int, steps: int, delta_norm: float) -> None:
+        direction = 1 if steps > 0 else -1
+        viz = self.visualizer_state
+        if enc_idx == 0:
+            styles = list(viz.get("styles") or ["spectrum", "spiral", "plasma", "vu", "ripple"])
+            cur = str(viz.get("style") or "spectrum")
+            idx = styles.index(cur) if cur in styles else 0
+            viz["style"] = styles[(idx + direction) % len(styles)]
+        elif enc_idx == 1:
+            viz["gain"] = round(max(0.1, min(2.0, float(viz.get("gain", 0.78)) + delta_norm * 1.5)), 3)
+        elif enc_idx == 2:
+            viz["decay"] = round(max(0.05, min(0.99, float(viz.get("decay", 0.62)) + delta_norm)), 3)
+        elif enc_idx == 3:
+            viz["hue_shift"] = round((float(viz.get("hue_shift", 0.0)) + delta_norm) % 1.0, 4)
+        elif enc_idx == 4:
+            viz["saturation"] = round(max(0.0, min(1.0, float(viz.get("saturation", 1.0)) + delta_norm)), 3)
+        elif enc_idx == 5:
+            viz["speed"] = round(max(0.0, min(1.0, float(viz.get("speed", 0.55)) + delta_norm)), 3)
+        elif enc_idx == 6:
+            viz["pad_bright"] = round(max(0.1, min(1.0, float(viz.get("pad_bright", 1.0)) + delta_norm)), 3)
+        elif enc_idx == 7:
+            viz["mirror"] = (steps > 0)
+        self.refresh_led_grid()
+
+    def _apply_visualizer_absolute(self, enc_idx: int, norm: float) -> None:
+        v = max(0.0, min(1.0, float(norm)))
+        viz = self.visualizer_state
+        if enc_idx == 0:
+            styles = list(viz.get("styles") or ["spectrum", "spiral", "plasma", "vu", "ripple"])
+            idx = min(len(styles) - 1, int(v * len(styles)))
+            viz["style"] = styles[idx]
+        elif enc_idx == 1:
+            viz["gain"] = round(0.1 + v * 1.9, 3)
+        elif enc_idx == 2:
+            viz["decay"] = round(0.05 + v * 0.94, 3)
+        elif enc_idx == 3:
+            viz["hue_shift"] = round(v, 4)
+        elif enc_idx == 4:
+            viz["saturation"] = round(v, 3)
+        elif enc_idx == 5:
+            viz["speed"] = round(v, 3)
+        elif enc_idx == 6:
+            viz["pad_bright"] = round(0.1 + v * 0.9, 3)
+        elif enc_idx == 7:
+            viz["mirror"] = (v >= 0.5)
+        self.refresh_led_grid()
+
+    def _handle_external_midi(
+        self,
+        b: bytes,
+        msg_type: int,
+        channel: int,
+        source_name: str,
+    ) -> Optional[dict]:
+        """Handle incoming MIDI from Ableton Push 3 Port 3 or direct external USB MIDI controllers."""
+        if msg_type == 0xB0 and len(b) >= 3:
+            cc = b[1] & 0x7F
+            val = b[2] & 0x7F
+            cc_key = f"cc:{channel}:{cc}"
+            norm = round(val / 127.0, 4)
+            self.external_state["last_cc"] = {
+                "key": cc_key,
+                "channel": channel,
+                "cc": cc,
+                "value": val,
+                "norm": norm,
+                "source": source_name,
+                "ts": round(time.time(), 4),
+            }
+            if not self.external_state.get("enabled", True):
+                return None
+
+            # 1. MIDI Learn active: bind incoming external CC to learn_target (or active encoder)
+            if self.external_state.get("learn_active"):
+                binding = self._normalize_learn_target(self.external_state.get("learn_target"))
+                cc_map = dict(self.external_state.get("cc_map") or {})
+                cc_map[cc_key] = binding
+                self.external_state["cc_map"] = cc_map
+                self.external_state["learn_active"] = False
+                self.external_state["learn_target"] = None
+                self.external_state["mode"] = "auto" if self.external_state.get("enabled", True) else "off"
+                self.set_external_cc_map(cc_map)
+                return self._emit_event(
+                    "external_learned",
+                    key=cc_key,
+                    channel=channel,
+                    cc=cc,
+                    target=binding,
+                    source=source_name,
+                )
+
+            # 2. Explicit mapping or auto-mapped standard 8-knob bank
+            cc_map = self.external_state.get("cc_map") or {}
+            mapped = cc_map.get(cc_key)
+            if mapped is None:
+                mapped = cc_map.get(f"cc:*:{cc}")
+
+            bank_name: Optional[str] = None
+            enc_idx: Optional[int] = None
+            is_relative = bool(self.external_state.get("relative_mode", False))
+
+            if mapped is not None:
+                enc_idx = self._extract_encoder_index(mapped)
+                if isinstance(mapped, dict) and "relative" in mapped:
+                    is_relative = bool(mapped["relative"])
+                bank_name = "mapped"
+            else:
+                auto = self._resolve_external_bank_encoder(cc, source_name)
+                if auto is not None:
+                    enc_idx, bank_name = auto
+
+            if enc_idx is None and mapped is None:
+                return self._emit_event(
+                    "external_cc",
+                    cc=cc,
+                    channel=channel,
+                    raw_value=val,
+                    value=norm,
+                    source=source_name,
+                )
+
+            if is_relative:
+                steps = decode_relative_encoder(val)
+                if steps == 0:
+                    return None
+                sens = float(self.mappings.get("encoder_sensitivity", 1.0))
+                fine = 0.25 if self.shift_held else 1.0
+                delta = round(steps * 0.015 * sens * fine, 5)
+                if enc_idx is not None:
+                    if self.pedalboard_state.get("options_open"):
+                        return self.apply_option_encoder(enc_idx, steps, delta)
+                    if self.mode == "looper":
+                        self.looper.adjust_level(enc_idx, delta)
+                    elif self.mode == "visualizer":
+                        self._apply_visualizer_encoder(enc_idx, steps, delta)
+                return self._emit_event(
+                    "external_knob",
+                    encoder=enc_idx,
+                    cc=cc,
+                    channel=channel,
+                    raw_value=val,
+                    value=None,
+                    absolute=False,
+                    relative=True,
+                    steps=steps,
+                    delta=delta,
+                    bank=self.bank,
+                    cc_bank=bank_name,
+                    source=source_name,
+                    mapped=mapped,
+                )
+
+            prev_key = (source_name, channel, cc)
+            prev_val = self._ext_prev_cc.get(prev_key)
+            self._ext_prev_cc[prev_key] = val
+            delta = round((val - prev_val) / 127.0, 4) if prev_val is not None else 0.0
+
+            if enc_idx is not None:
+                if self.mode == "looper":
+                    self.looper.slots[enc_idx].level = norm
+                elif self.mode == "visualizer":
+                    self._apply_visualizer_absolute(enc_idx, norm)
+                elif self.mode == "review" and enc_idx == 0:
+                    amt = int(round(norm * 100))
+                    self.review_state["amount"] = amt
+                    if self.review_state["findings"]:
+                        idx_f = max(0, min(len(self.review_state["findings"]) - 1, int(self.review_state["index"])))
+                        self.review_state["findings"][idx_f]["amount"] = amt
+
+            return self._emit_event(
+                "external_knob",
+                encoder=enc_idx,
+                cc=cc,
+                channel=channel,
+                raw_value=val,
+                value=norm,
+                absolute=True,
+                relative=False,
+                steps=0,
+                delta=delta,
+                bank=self.bank,
+                cc_bank=bank_name,
+                source=source_name,
+                mapped=mapped,
+            )
+
+        if msg_type in (0x90, 0x80) and len(b) >= 3:
+            note = b[1] & 0x7F
+            vel = 0 if msg_type == 0x80 else (b[2] & 0x7F)
+            return self._emit_event(
+                "external_note",
+                note=note,
+                velocity=vel,
+                pressed=(vel > 0),
+                channel=channel,
+                source=source_name,
+            )
+
+        return None
+
+    def handle_midi_message(
+        self,
+        raw: bytes,
+        *,
+        source_name: Optional[str] = None,
+        is_external: Optional[bool] = None,
+    ) -> Optional[dict]:
+        """Parse an incoming Push 3 / Push 2 or external MIDI packet and emit normalized DAW event."""
         if not raw:
             return None
         b = bytes(raw)
@@ -1342,7 +2905,23 @@ class Push3MidiBridge:
         msg_type = status & 0xF0
         channel = status & 0x0F
 
+        if is_external is None:
+            if source_name:
+                kind = CoreMidiPortDiscovery.classify_port_kind(source_name, include_virtual=True)
+                ext_flag = kind in ("push3_ext", "external_midi")
+            else:
+                ext_flag = False
+        else:
+            ext_flag = bool(is_external)
+
+        src_label = source_name or (self._connected_in or ("external" if ext_flag else "push3"))
+
         with self._lock:
+            self._record_recent_midi(b, status, msg_type, channel, src_label, ext_flag)
+
+            if ext_flag:
+                return self._handle_external_midi(b, msg_type, channel, src_label)
+
             # Note On / Note Off
             if msg_type in (0x90, 0x80) and len(b) >= 3:
                 note = b[1] & 0x7F
@@ -1357,7 +2936,6 @@ class Push3MidiBridge:
                         self.last_touched_encoder = enc_idx
                         self.last_touch_ts = time.monotonic()
                     elif self.last_touched_encoder == enc_idx:
-                        # Pick any other currently held encoder, else None
                         held = [i for i, t in enumerate(self.touched_encoders) if t]
                         self.last_touched_encoder = held[-1] if held else None
                     return self._emit_event("encoder_touch", encoder=enc_idx, touched=pressed)
@@ -1434,6 +3012,61 @@ class Push3MidiBridge:
                     self.mpe_state["slide"] = round(slide, 4)
                     return self._emit_event("mpe_slide", value=round(slide, 4), channel=channel)
 
+                # 1b. Push 3 Jog Wheel (CC 80), Tempo (CC 14), Swing (CC 15), Master (CC 79) relative encoders
+                if channel == 0 and cc in (ENCODER_JOG_CC, ENCODER_TEMPO_CC, ENCODER_SWING_CC, ENCODER_MASTER_CC):
+                    steps = decode_relative_encoder(val)
+                    if steps == 0:
+                        return None
+                    fine = 0.25 if self.shift_held else 1.0
+                    if cc == ENCODER_JOG_CC:
+                        if self.pedalboard_state.get("options_open"):
+                            self.pedalboard_state["options_index"] = (
+                                int(self.pedalboard_state.get("options_index", 0)) + (1 if steps > 0 else -1)
+                            ) % 8
+                            self.push_button_leds_to_hardware()
+                        return self._emit_event(
+                            "jog_wheel",
+                            cc=cc,
+                            steps=steps,
+                            delta=round(steps * fine, 4),
+                            fine=self.shift_held,
+                            options_open=bool(self.pedalboard_state.get("options_open", False)),
+                            options_index=int(self.pedalboard_state.get("options_index", 0)),
+                        )
+                    if cc == ENCODER_TEMPO_CC:
+                        delta_bpm = round(steps * (0.1 if self.shift_held else 1.0), 2)
+                        self.looper.tempo = round(max(30.0, min(300.0, float(self.looper.tempo) + delta_bpm)), 2)
+                        return self._emit_event(
+                            "tempo_encoder",
+                            cc=cc,
+                            steps=steps,
+                            delta_bpm=delta_bpm,
+                            tempo=self.looper.tempo,
+                            fine=self.shift_held,
+                        )
+                    if cc == ENCODER_SWING_CC:
+                        delta_sw = round(steps * (0.5 if self.shift_held else 2.0), 1)
+                        self.drummer_state["swing"] = round(
+                            max(0.0, min(75.0, float(self.drummer_state.get("swing", 18.0)) + delta_sw)), 1
+                        )
+                        return self._emit_event(
+                            "swing_encoder",
+                            cc=cc,
+                            steps=steps,
+                            swing=self.drummer_state["swing"],
+                            fine=self.shift_held,
+                        )
+                    # Master encoder (CC 79)
+                    sens = float(self.mappings.get("encoder_sensitivity", 1.0))
+                    delta_m = round(steps * 0.015 * sens * fine, 5)
+                    return self._emit_event(
+                        "master_encoder",
+                        cc=cc,
+                        steps=steps,
+                        delta=delta_m,
+                        fine=self.shift_held,
+                    )
+
                 # 2. 8 Endless Touch Encoders (CC 71..78 on channel 0)
                 if cc in ENCODER_CCS and channel == 0:
                     enc_idx = cc - 71
@@ -1443,10 +3076,18 @@ class Push3MidiBridge:
                     sens = float(self.mappings.get("encoder_sensitivity", 1.0))
                     fine = 0.25 if self.shift_held else 1.0
                     delta_norm = steps * 0.015 * sens * fine
+                    # On-Screen Setup/Options Menu takes priority over normal encoders 0..7
+                    if self.pedalboard_state.get("options_open"):
+                        return self.apply_option_encoder(enc_idx, steps, delta_norm)
+                    # Click-and-Hold Drum Pad Sound Editor takes priority when active
+                    if self.drum_editor_state.get("active"):
+                        return self.apply_drum_editor_encoder(enc_idx, steps, delta_norm)
                     custom_key = f"{self.mode}:{enc_idx}"
                     custom = (self.mappings.get("encoders") or {}).get(custom_key) or (self.mappings.get("encoders") or {}).get(f"*:{enc_idx}")
                     if self.mode == "looper":
                         self.looper.adjust_level(enc_idx, delta_norm)
+                    elif self.mode == "visualizer":
+                        self._apply_visualizer_encoder(enc_idx, steps, delta_norm)
                     elif self.mode == "pedalboard" and self.shift_held and enc_idx == 7:
                         return self._emit_event("device_reorder", direction=(1 if steps > 0 else -1), device_idx=self.selected_device_idx)
                     elif self.mode == "review":
@@ -1478,13 +3119,29 @@ class Push3MidiBridge:
                         custom=custom,
                     )
 
-                # 3. Upper display buttons (CC 20..27) -> device/slot/mode select
+                # 3. Upper display buttons (CC 20..27) -> device/slot/mode/options/drum-editor select
                 if cc in UPPER_DISPLAY_BUTTON_CCS and val > 0:
                     idx = cc - 20
+                    if self.pedalboard_state.get("options_open"):
+                        self.pedalboard_state["options_index"] = idx
+                        return self.apply_option_encoder(idx, 1, 0.1)
+                    if self.drum_editor_state.get("active"):
+                        if idx in (0, 1, 2):
+                            return self.set_drum_editor_page(idx)
+                        if idx == 7:
+                            return self.close_drum_editor()
+                        return self._emit_event("upper_button", index=idx)
                     if self.shift_held and idx < len(PUSH_MODES):
                         self.set_mode(PUSH_MODES[idx], manual=True)
                         return self._emit_event("mode_button", index=idx, target_mode=self.mode)
+                    if self.mode == "looper" and idx == 4:
+                        nxt_tm = "freeform" if self.looper.timing_mode == "grid" else "grid"
+                        self.looper.set_timing_mode(nxt_tm)
+                        self.refresh_led_grid()
+                        self.push_button_leds_to_hardware()
+                        return self._emit_event("looper_timing_mode", timing_mode=self.looper.timing_mode)
                     self.selected_device_idx = idx
+                    self.push_button_leds_to_hardware()
                     return self._emit_event("upper_button", index=idx)
 
                 # 4. Lower display buttons (CC 102..109) -> track/bypass/mute
@@ -1493,18 +3150,31 @@ class Push3MidiBridge:
                     if self.mode == "looper":
                         slot_d = self.looper.toggle_mute(idx)
                         self.refresh_led_grid()
+                        self.push_button_leds_to_hardware()
                         return self._emit_event("looper_mute", slot=idx, slot_state=slot_d)
                     self.selected_track_idx = idx
+                    self.push_button_leds_to_hardware()
                     return self._emit_event("lower_button", index=idx)
 
                 # 5. Shift key
                 if cc == 49:
                     self.shift_held = val > 0
+                    self.push_button_leds_to_hardware()
                     return self._emit_event("button", button="shift", pressed=self.shift_held)
 
-                # 6. Mode / Transport / Navigation buttons
+                # 6. Mode / Transport / Navigation / Setup buttons
                 btn_name = BUTTON_CCS.get(cc)
                 if btn_name and val > 0:
+                    if btn_name == "setup":
+                        self.pedalboard_state["options_open"] = not bool(self.pedalboard_state.get("options_open", False))
+                        self.push_button_leds_to_hardware()
+                        return self._emit_event(
+                            "options_toggle",
+                            button="setup",
+                            options_open=self.pedalboard_state["options_open"],
+                            options_index=self.pedalboard_state["options_index"],
+                            options=self.get_options_summary(),
+                        )
                     if btn_name == "device":
                         self.set_mode("pedalboard", manual=True)
                     elif btn_name == "mix":
@@ -1517,12 +3187,17 @@ class Push3MidiBridge:
                         self.set_mode("dj", manual=True)
                     elif btn_name == "repeat":
                         self.set_mode("looper", manual=True)
-                    elif btn_name == "layout":
+                    elif btn_name in ("layout", "clip"):
                         if self.mode == "pedalboard":
-                            self.pedalboard_state["view"] = "board" if self.pedalboard_state["view"] == "single" else "single"
-                            return self._emit_event("pedalboard_view", view=self.pedalboard_state["view"])
-                        nxt = PUSH_MODES[(PUSH_MODES.index(self.mode) + 1) % len(PUSH_MODES)]
-                        self.set_mode(nxt, manual=True)
+                            cur_v = str(self.pedalboard_state.get("view") or "single")
+                            idx_v = PEDALBOARD_VIEWS.index(cur_v) if cur_v in PEDALBOARD_VIEWS else 0
+                            nxt_v = PEDALBOARD_VIEWS[(idx_v + 1) % len(PEDALBOARD_VIEWS)]
+                            self.pedalboard_state["view"] = nxt_v
+                            self.push_button_leds_to_hardware()
+                            return self._emit_event("pedalboard_view", view=nxt_v, button=btn_name)
+                        if btn_name == "layout":
+                            nxt = PUSH_MODES[(PUSH_MODES.index(self.mode) + 1) % len(PUSH_MODES)]
+                            self.set_mode(nxt, manual=True)
                     elif btn_name == "page_left":
                         if self.mode == "pedalboard" and self.shift_held:
                             return self._emit_event("device_reorder", direction=-1, device_idx=self.selected_device_idx)
@@ -1530,6 +3205,7 @@ class Push3MidiBridge:
                             self.review_state["index"] = (int(self.review_state["index"]) - 1) % len(self.review_state["findings"])
                             return self._emit_event("review_select", index=self.review_state["index"])
                         self.bank = max(0, self.bank - 1)
+                        self.push_button_leds_to_hardware()
                     elif btn_name == "page_right":
                         if self.mode == "pedalboard" and self.shift_held:
                             return self._emit_event("device_reorder", direction=1, device_idx=self.selected_device_idx)
@@ -1537,17 +3213,177 @@ class Push3MidiBridge:
                             self.review_state["index"] = (int(self.review_state["index"]) + 1) % len(self.review_state["findings"])
                             return self._emit_event("review_select", index=self.review_state["index"])
                         self.bank = min(7, self.bank + 1)
+                        self.push_button_leds_to_hardware()
                     elif btn_name == "octave_up":
-                        self.mpe_state["octave"] = min(7, int(self.mpe_state["octave"]) + 1)
-                    elif btn_name == "octave_down":
-                        self.mpe_state["octave"] = max(0, int(self.mpe_state["octave"]) - 1)
-                    elif btn_name == "undo" and self.mode == "looper":
-                        slot_d = self.looper.undo()
+                        nxt_oct = min(7, int(self.mpe_state["octave"]) + 1)
+                        self.mpe_state["octave"] = nxt_oct
+                        self.synth_state["octave"] = nxt_oct
                         self.refresh_led_grid()
-                        return self._emit_event("looper_undo", slot_state=slot_d)
-                    return self._emit_event("button", button=btn_name, pressed=True, bank=self.bank)
+                    elif btn_name == "octave_down":
+                        nxt_oct = max(0, int(self.mpe_state["octave"]) - 1)
+                        self.mpe_state["octave"] = nxt_oct
+                        self.synth_state["octave"] = nxt_oct
+                        self.refresh_led_grid()
+                    elif btn_name == "scale" and (self.mode == "mpe" or (self.mode == "looper" and self.looper_sublayout == "synth")):
+                        self.synth_state["in_key"] = not bool(self.synth_state.get("in_key", True))
+                        self.refresh_led_grid()
+                        self.push_button_leds_to_hardware()
+                        return self._emit_event(
+                            "synth_scale",
+                            root=self.synth_state["root"],
+                            scale=self.synth_state["scale"],
+                            in_key=self.synth_state["in_key"],
+                        )
+                    elif btn_name == "quantize" and self.mode == "looper":
+                        nxt_tm = "freeform" if self.looper.timing_mode == "grid" else "grid"
+                        self.looper.set_timing_mode(nxt_tm)
+                        self.refresh_led_grid()
+                        self.push_button_leds_to_hardware()
+                        return self._emit_event("looper_timing_mode", timing_mode=self.looper.timing_mode)
+                    elif btn_name == "delete" and self.shift_held and self.mode == "looper":
+                        slots = self.looper.clear_all()
+                        self.refresh_led_grid()
+                        self.push_button_leds_to_hardware()
+                        return self._emit_event("looper_clear_all", slots=slots)
+                    elif btn_name == "undo":
+                        if self.drum_editor_state.get("active"):
+                            return self.close_drum_editor()
+                        if self.mode == "looper":
+                            slot_d = self.looper.undo()
+                            self.refresh_led_grid()
+                            self.push_button_leds_to_hardware()
+                            return self._emit_event("looper_undo", slot_state=slot_d)
+                    elif btn_name == "play":
+                        self.transport_state["playing"] = not bool(self.transport_state["playing"])
+                        self.push_button_leds_to_hardware()
+                    elif btn_name == "record":
+                        self.transport_state["recording"] = not bool(self.transport_state["recording"])
+                        self.push_button_leds_to_hardware()
+                    elif btn_name in ("metronome", "mute", "solo", "automation", "fixed_length", "lock", "accent"):
+                        self.transport_state[btn_name] = not bool(self.transport_state.get(btn_name, False))
+                        self.push_button_leds_to_hardware()
+                    elif btn_name in ("left", "right") and self.pedalboard_state.get("options_open"):
+                        step_dir = 1 if btn_name == "right" else -1
+                        self.pedalboard_state["options_index"] = (int(self.pedalboard_state["options_index"]) + step_dir) % 8
+                        self.push_button_leds_to_hardware()
+                    return self._emit_event(
+                        "button",
+                        button=btn_name,
+                        pressed=True,
+                        bank=self.bank,
+                        transport=dict(self.transport_state),
+                    )
 
         return None
+
+    # ── Ditto/Boss Hardware Looper Pad State Machine ─────────────────────────
+
+    def _looper_handle_ditto_pad(self, col: int, pressed: bool) -> dict:
+        """One-button Ditto/Boss pad state machine:
+        - Single Tap (<0.65s): Empty -> Rec -> Play -> Overdub -> Play (or cycle_order)
+        - Double-Tap (<=0.32s): Stop keeping audio
+        - Press-and-Hold (>=0.65s): Clear / delete slot
+        """
+        now = time.monotonic()
+        if pressed:
+            self._looper_press_ts[col] = now
+            self._looper_hold_slot = col
+            prev_rel = self._looper_last_release_ts.get(col)
+            slot_obj = self.looper.slots[col]
+            if (
+                prev_rel is not None
+                and (now - prev_rel) <= LOOPER_DOUBLE_TAP_SEC
+                and slot_obj.has_audio
+                and slot_obj.state != "stopped"
+            ):
+                restore_layers = self._looper_pre_tap_layers.pop(col, None)
+                sd = self.looper.stop_slot(col, restore_layers=restore_layers)
+                self._looper_last_release_ts.pop(col, None)
+                self._looper_press_action[col] = "double_tap_stop"
+                self.refresh_led_grid()
+                self.push_button_leds_to_hardware()
+                return self._emit_event("looper_stop", slot=col, slot_state=sd, gesture="double_tap")
+
+            self._looper_pre_tap_layers[col] = slot_obj.layers
+            # Auto-stamp empty loop slot with current active instrument/input source
+            if slot_obj.state == "empty" and slot_obj.input_source is None:
+                slot_obj.input_source = self.looper.input_source
+                slot_obj.source_label = self.get_active_source_label()
+            sd = self.looper.trigger(col)
+            self._looper_press_action[col] = "trigger"
+            self.refresh_led_grid()
+            self.push_button_leds_to_hardware()
+            return self._emit_event("looper_trigger", slot=col, slot_state=sd, gesture="tap")
+
+        # Release (Note Off)
+        t0 = self._looper_press_ts.pop(col, None)
+        if self._looper_hold_slot == col:
+            self._looper_hold_slot = None
+        prev_action = self._looper_press_action.pop(col, None)
+        held_sec = (now - t0) if t0 is not None else 0.0
+
+        if prev_action == "hold_cleared":
+            return self._emit_event(
+                "looper_pad_release",
+                slot=col,
+                held_sec=round(held_sec, 3),
+                gesture="hold_cleared",
+                slot_state=self.looper.slots[col].to_dict(),
+            )
+
+        if held_sec >= LOOPER_HOLD_CLEAR_SEC:
+            self._looper_last_release_ts.pop(col, None)
+            self._looper_pre_tap_layers.pop(col, None)
+            sd = self.looper.hold_clear(col)
+            self.refresh_led_grid()
+            self.push_button_leds_to_hardware()
+            return self._emit_event(
+                "looper_clear",
+                slot=col,
+                slot_state=sd,
+                gesture="hold",
+                held_sec=round(held_sec, 3),
+            )
+
+        if prev_action != "double_tap_stop":
+            self._looper_last_release_ts[col] = now
+        return self._emit_event(
+            "looper_pad_release",
+            slot=col,
+            held_sec=round(held_sec, 3),
+            gesture="tap_release",
+            slot_state=self.looper.slots[col].to_dict(),
+        )
+
+    def check_looper_holds(self) -> List[dict]:
+        """Fire live press-and-hold clear (>= 0.65s) for Looper slots & Drum Pad hold-to-edit (>= 0.45s)."""
+        now = time.monotonic()
+        fired: List[dict] = []
+        with self._lock:
+            for col, t0 in list(self._looper_press_ts.items()):
+                held_sec = now - t0
+                if held_sec >= LOOPER_HOLD_CLEAR_SEC and self._looper_press_action.get(col) != "hold_cleared":
+                    self._looper_press_action[col] = "hold_cleared"
+                    self._looper_last_release_ts.pop(col, None)
+                    self._looper_pre_tap_layers.pop(col, None)
+                    sd = self.looper.hold_clear(col)
+                    self.refresh_led_grid()
+                    self.push_led_grid_to_hardware()
+                    self.push_button_leds_to_hardware()
+                    fired.append(
+                        self._emit_event(
+                            "looper_clear",
+                            slot=col,
+                            slot_state=sd,
+                            gesture="hold",
+                            held_sec=round(held_sec, 3),
+                        )
+                    )
+            for (dr, dc), t0 in list(self._drum_hold_start.items()):
+                if (dr, dc) not in self._drum_hold_opened and (now - t0) >= DRUM_HOLD_EDIT_SEC:
+                    self._drum_hold_opened.add((dr, dc))
+                    fired.append(self.open_drum_editor(row=dr, col=dc))
+        return fired
 
     def _handle_pad(self, row: int, col: int, vel: int, pressed: bool, channel: int) -> dict:
         # Check custom user pad mapping override first
@@ -1586,47 +3422,299 @@ class Push3MidiBridge:
                 )
 
         if self.mode == "looper":
-            if pressed:
-                # Row 7 = Trigger (Rec/Play/Overdub) for slots 0..7
-                if row == 7:
-                    sd = self.looper.trigger(col)
+            # Rows 0, 1, 2 (lower 24 pads): depends on looper_sublayout ("drums" | "synth" | "pure")
+            if row in (0, 1, 2):
+                if self.looper_sublayout == "drums":
+                    kit_spec = LOOPER_MPE_DRUM_PADS[(row, col)]
+                    pad_id = kit_spec["drum"]
+                    now = time.monotonic()
                     self.refresh_led_grid()
-                    return self._emit_event("looper_trigger", slot=col, slot_state=sd)
-                # Row 6 = Arm slot 0..7
+                    c_name = self.pad_led_grid[row][col]
+                    self.send_midi(build_pad_led_message(row, col, LED_COLOR_INDEX.get(c_name, 0), LED_CH_SOLID))
+                    if pressed:
+                        self._drum_hold_start[(row, col)] = now
+                        self._drum_hold_opened.discard((row, col))
+                        return self._emit_event(
+                            "looper_drum",
+                            drum=pad_id,
+                            label=kit_spec["label"],
+                            note=kit_spec["note"],
+                            group=kit_spec["group"],
+                            velocity=vel,
+                            pressed=True,
+                            row=row,
+                            col=col,
+                            params=self.get_drum_pad_params(pad_id),
+                        )
+                    t0 = self._drum_hold_start.pop((row, col), None)
+                    already_opened = (row, col) in self._drum_hold_opened
+                    self._drum_hold_opened.discard((row, col))
+                    ev_rel = self._emit_event(
+                        "looper_drum",
+                        drum=pad_id,
+                        label=kit_spec["label"],
+                        note=kit_spec["note"],
+                        group=kit_spec["group"],
+                        velocity=vel,
+                        pressed=False,
+                        row=row,
+                        col=col,
+                    )
+                    if t0 is not None and not already_opened and (now - t0) >= DRUM_HOLD_EDIT_SEC:
+                        return self.open_drum_editor(row=row, col=col)
+                    return ev_rel
+
+                if self.looper_sublayout == "synth":
+                    midi_note, is_root, in_scale, _deg = self.synth_pad_to_note(row, col)
+                    if pressed:
+                        self.mpe_state["last_note"] = midi_note
+                        self.mpe_state["velocity"] = vel
+                    self.refresh_led_grid()
+                    c_name = self.pad_led_grid[row][col]
+                    self.send_midi(build_pad_led_message(row, col, LED_COLOR_INDEX.get(c_name, 0), LED_CH_SOLID))
+                    return self._emit_event(
+                        "synth_note",
+                        note=midi_note,
+                        velocity=vel,
+                        pressed=pressed,
+                        row=row,
+                        col=col,
+                        channel=channel,
+                        patch_id=self.synth_state["patch_id"],
+                        patch_name=self.synth_state["patch_name"],
+                        category=self.synth_state["category"],
+                        is_root=is_root,
+                        in_scale=in_scale,
+                    )
+
+                # looper_sublayout == "pure": Row 2 = Reverse/Half-Speed, Row 1 = Per-Slot Input Lock, Row 0 = Presets/Rig
+                if pressed:
+                    if row == 2:
+                        s_cur = self.looper.slots[col]
+                        if not s_cur.reverse and s_cur.speed == 1.0:
+                            s_cur.reverse = True
+                        elif s_cur.reverse:
+                            s_cur.reverse = False
+                            s_cur.speed = 0.5
+                        else:
+                            s_cur.reverse = False
+                            s_cur.speed = 1.0
+                        self.refresh_led_grid()
+                        return self._emit_event(
+                            "looper_slot_fx",
+                            slot=col,
+                            reverse=s_cur.reverse,
+                            speed=s_cur.speed,
+                            slot_state=s_cur.to_dict(),
+                        )
+                    if row == 1:
+                        cycle_srcs = ("drums", "synth", "input_1", "input_2", "stereo_1_2", "all")
+                        cur_src = self.looper.slots[col].input_source
+                        idx_s = (cycle_srcs.index(cur_src) + 1) % len(cycle_srcs) if cur_src in cycle_srcs else 0
+                        nxt_src = cycle_srcs[idx_s]
+                        sd = self.looper.set_input_source(nxt_src, slot_idx=col)
+                        self.refresh_led_grid()
+                        return self._emit_event(
+                            "looper_slot_source",
+                            slot=col,
+                            input_source=nxt_src,
+                            source_label=sd["source_label"],
+                            slot_state=sd,
+                        )
+                    if row == 0:
+                        if col == 0:
+                            slots = self.looper.apply_live_rig()
+                            self.refresh_led_grid()
+                            return self._emit_event("looper_live_rig", slots=slots)
+                        if col == 1:
+                            nxt_tm = "freeform" if self.looper.timing_mode == "grid" else "grid"
+                            self.looper.set_timing_mode(nxt_tm)
+                            self.refresh_led_grid()
+                            return self._emit_event("looper_timing_mode", timing_mode=self.looper.timing_mode)
+                        if col == 2:
+                            nxt_ord = "rec_overdub_play" if self.looper.cycle_order == "rec_play_overdub" else "rec_play_overdub"
+                            self.looper.set_cycle_order(nxt_ord)
+                            self.refresh_led_grid()
+                            return self._emit_event("looper_cycle_order", cycle_order=self.looper.cycle_order)
+                        if col == 3:
+                            self.looper.set_monitor_input(not self.looper.monitor_input)
+                            self.refresh_led_grid()
+                            return self._emit_event("looper_monitor", monitor_input=self.looper.monitor_input)
+                        if col == 4:
+                            self.set_layout("looper_drums")
+                            return self._emit_event("layout_change", layout=self.layout, looper_sublayout=self.looper_sublayout)
+                        if col == 5:
+                            self.set_layout("looper_synth")
+                            return self._emit_event("layout_change", layout=self.layout, looper_sublayout=self.looper_sublayout)
+                        if col == 6:
+                            sd = self.looper.undo()
+                            self.refresh_led_grid()
+                            return self._emit_event("looper_undo", slot_state=sd)
+                        if col == 7:
+                            slots = self.looper.clear_all()
+                            self.refresh_led_grid()
+                            return self._emit_event("looper_clear_all", slots=slots)
+                return self._emit_event("looper_pad", row=row, col=col, velocity=vel, pressed=pressed)
+
+            # Row 7 = 8 main 1-button Ditto/Boss Loop Slots L1..L8 (Tap / Double-Tap Stop / Hold >= 650ms Delete)
+            if row == 7:
+                return self._looper_handle_ditto_pad(col, pressed)
+            if pressed:
+                # Row 6 = Arm Slots L1..L8 (hold Arm + tap Row 3 Source to lock slot input_source)
                 if row == 6:
                     sd = self.looper.arm(col)
                     self.refresh_led_grid()
+                    self.push_button_leds_to_hardware()
                     return self._emit_event("looper_arm", slot=col, slot_state=sd)
-                # Row 5 = Mute toggle slot 0..7
+                # Row 5 = Mute Slots L1..L8
                 if row == 5:
                     sd = self.looper.toggle_mute(col)
                     self.refresh_led_grid()
+                    self.push_button_leds_to_hardware()
                     return self._emit_event("looper_mute", slot=col, slot_state=sd)
-                # Row 4 = Clear slot 0..7
+                # Row 4 = Bar / Multiplier & Clear Controls (1B/1x, 2B/2x, 4B/4x, 8B/8x, CLEAR SEL, UNDO, METRO, STOP ALL)
                 if row == 4:
-                    sd = self.looper.clear(col)
-                    self.refresh_led_grid()
-                    return self._emit_event("looper_clear", slot=col, slot_state=sd)
-                # Row 3 = Bar Length (1, 2, 4, 8, 16) + Quantize + Undo + Stop All
-                if row == 3:
-                    bar_choices = {0: 1, 1: 2, 2: 4, 3: 8, 4: 16}
-                    if col in bar_choices:
-                        self.looper.set_bars(bar_choices[col])
+                    bar_mult_choices = {0: 1, 1: 2, 2: 4, 3: 8}
+                    if col in bar_mult_choices:
+                        val_bm = bar_mult_choices[col]
+                        if self.looper.timing_mode == "freeform":
+                            self.looper.set_multiplier(val_bm)
+                            self.refresh_led_grid()
+                            return self._emit_event("looper_multiplier", multiplier=val_bm)
+                        self.looper.set_bars(val_bm)
                         self.refresh_led_grid()
-                        return self._emit_event("looper_bars", bars=bar_choices[col])
+                        return self._emit_event("looper_bars", bars=val_bm)
+                    if col == 4:
+                        sd = self.looper.clear(self.looper.selected_slot)
+                        self.refresh_led_grid()
+                        self.push_button_leds_to_hardware()
+                        return self._emit_event("looper_clear", slot=self.looper.selected_slot, slot_state=sd)
                     if col == 5:
-                        q_opts = ("Off", "1 Beat", "1 Bar", "2 Bars")
-                        self.looper.quantize = q_opts[(q_opts.index(self.looper.quantize) + 1) % len(q_opts)]
-                        self.refresh_led_grid()
-                        return self._emit_event("looper_quantize", quantize=self.looper.quantize)
-                    if col == 6:
                         sd = self.looper.undo()
                         self.refresh_led_grid()
+                        self.push_button_leds_to_hardware()
                         return self._emit_event("looper_undo", slot_state=sd)
+                    if col == 6:
+                        self.transport_state["metronome"] = not bool(self.transport_state.get("metronome", False))
+                        self.refresh_led_grid()
+                        self.push_button_leds_to_hardware()
+                        return self._emit_event("looper_metronome", metronome=self.transport_state["metronome"])
                     if col == 7:
                         slots = self.looper.stop_all()
                         self.refresh_led_grid()
+                        self.push_button_leds_to_hardware()
                         return self._emit_event("looper_stop_all", slots=slots)
+                # Row 3 = 1-Tap Live Instrument & Input Source Switcher:
+                # (3,0) DRUMS | (3,1) BASS | (3,2) LEAD | (3,3) PAD | (3,4) STR/KEY | (3,5) IN 1 | (3,6) IN 2 | (3,7) ST 1+2
+                if row == 3:
+                    synth_cols = {1: "bass", 2: "lead", 3: "pad", 4: "strings_keys"}
+                    hw_in_cols = {5: ("input_1", "IN 1"), 6: ("input_2", "IN 2"), 7: ("stereo_1_2", "ST 1+2")}
+                    held_arms = [i for i in range(8) if self.pad_pressed[6][i]]
+
+                    if held_arms:
+                        # Hold Arm Pad (Row 6, slot i) + Tap Row 3 Source Pad -> Lock slot[i].input_source!
+                        if col == 0:
+                            src_id, src_lbl = "drums", "DRUMS"
+                        elif col in synth_cols:
+                            cat = synth_cols[col]
+                            self.select_synth_category(cat)
+                            src_id = "synth"
+                            src_lbl = f"{SYNTH_CATEGORY_SHORT[cat]}: {self.synth_state['patch_name']}"
+                        else:
+                            src_id, src_lbl = hw_in_cols[col]
+                        last_sd = None
+                        for arm_i in held_arms:
+                            last_sd = self.looper.set_input_source(src_id, slot_idx=arm_i, source_label=src_lbl)
+                        self.refresh_led_grid()
+                        self.push_button_leds_to_hardware()
+                        return self._emit_event(
+                            "looper_slot_source",
+                            slot=held_arms[-1],
+                            slots=held_arms,
+                            input_source=src_id,
+                            source_label=src_lbl,
+                            slot_state=last_sd,
+                        )
+
+                    if col == 0:
+                        self.looper_sublayout = "drums"
+                        self.layout = "looper_drums"
+                        self.looper.set_input_source("drums")
+                        self.refresh_led_grid()
+                        self.push_led_grid_to_hardware()
+                        return self._emit_event(
+                            "looper_source",
+                            source="drums",
+                            input_source="drums",
+                            source_label="DRUMS",
+                            looper_sublayout="drums",
+                            layout=self.layout,
+                        )
+                    if col in synth_cols:
+                        cat = synth_cols[col]
+                        if self.looper_sublayout == "synth" and self.synth_state.get("category") == cat:
+                            self.cycle_synth_patch(1)
+                        else:
+                            self.looper_sublayout = "synth"
+                            self.layout = "looper_synth"
+                            self.select_synth_category(cat)
+                        self.looper.set_input_source("synth")
+                        self.refresh_led_grid()
+                        self.push_led_grid_to_hardware()
+                        return self._emit_event(
+                            "looper_source",
+                            source="synth",
+                            input_source="synth",
+                            source_label=self.get_active_source_label(),
+                            looper_sublayout="synth",
+                            layout=self.layout,
+                            category=self.synth_state["category"],
+                            patch_id=self.synth_state["patch_id"],
+                            patch_name=self.synth_state["patch_name"],
+                            patch_index=self.synth_state["patch_index"],
+                        )
+                    if col in hw_in_cols:
+                        src_id, src_lbl = hw_in_cols[col]
+                        self.looper.set_input_source(src_id)
+                        self.refresh_led_grid()
+                        return self._emit_event(
+                            "looper_source",
+                            source=src_id,
+                            input_source=src_id,
+                            source_label=src_lbl,
+                            looper_sublayout=self.looper_sublayout,
+                            layout=self.layout,
+                        )
+            return self._emit_event("looper_pad", row=row, col=col, velocity=vel, pressed=pressed)
+
+        if self.mode == "visualizer":
+            if pressed:
+                now = time.monotonic()
+                hue_off = int(round(float(self.visualizer_state.get("hue_shift", 0.0)) * 8)) % 8
+                ripples = list(self.visualizer_state.get("ripples") or [])
+                ripples.append({
+                    "row": row,
+                    "col": col,
+                    "vel": vel,
+                    "ts": round(now, 4),
+                    "color": RAINBOW_PALETTE[(col + hue_off) % 8],
+                })
+                self.visualizer_state["ripples"] = ripples[-12:]
+                bands = list(self.visualizer_state.get("bands") or [0.45] * 8)
+                while len(bands) < 8:
+                    bands.append(0.3)
+                bands[col] = round(min(1.0, max(float(bands[col]), vel / 127.0)), 4)
+                self.visualizer_state["bands"] = bands[:8]
+                self.refresh_led_grid()
+                return self._emit_event(
+                    "visualizer_ripple",
+                    row=row,
+                    col=col,
+                    velocity=vel,
+                    pressed=True,
+                    ripples=len(self.visualizer_state["ripples"]),
+                )
+            return self._emit_event("visualizer_pad", row=row, col=col, velocity=vel, pressed=False)
 
         if self.mode == "morph":
             # Full 8x8 continuous MPE X/Y/Z Touch-FX Morph Pad!
@@ -1720,7 +3808,30 @@ class Push3MidiBridge:
                     pressed=pressed,
                 )
 
-        if self.mode == "mpe" or self.mode == "pedalboard":
+        if self.mode == "mpe":
+            midi_note, is_root, in_scale, _deg = self.synth_pad_to_note(row, col)
+            if pressed:
+                self.mpe_state["last_note"] = midi_note
+                self.mpe_state["velocity"] = vel
+            self.refresh_led_grid()
+            c_name = self.pad_led_grid[row][col]
+            self.send_midi(build_pad_led_message(row, col, LED_COLOR_INDEX.get(c_name, 0), LED_CH_SOLID))
+            return self._emit_event(
+                "synth_note",
+                note=midi_note,
+                velocity=vel,
+                pressed=pressed,
+                row=row,
+                col=col,
+                channel=channel,
+                patch_id=self.synth_state["patch_id"],
+                patch_name=self.synth_state["patch_name"],
+                category=self.synth_state["category"],
+                is_root=is_root,
+                in_scale=in_scale,
+            )
+
+        if self.mode == "pedalboard":
             # Isometric 4ths layout (Push standard: +5 semitones per row, +1 per col)
             base = (int(self.mpe_state.get("octave", 3)) + 1) * 12
             midi_note = max(0, min(127, base + row * 5 + col))
@@ -1746,7 +3857,7 @@ class Push3MidiBridge:
             channel=channel,
         )
 
-    # ── 8x8 RGB Pad LED Grid Computation ─────────────────────────────────────
+    # ── 8x8 RGB Pad LED Grid & Hardware Button LED Computation ───────────────
 
     def refresh_led_grid(self) -> List[List[dict]]:
         """Recompute semantic RGB LED colors for all 64 pads based on active mode."""
@@ -1763,6 +3874,7 @@ class Push3MidiBridge:
                     grid[r][c] = col_name
 
         elif self.mode == "looper":
+            # Rows 7..5: 8 Loop Slots (L1..L8 Trigger, Arm, Mute)
             for c, s in enumerate(self.looper.slots):
                 color, a = s.led_color_and_anim()
                 grid[7][c] = color
@@ -1770,13 +3882,155 @@ class Push3MidiBridge:
                 grid[6][c] = "red" if s.state == "armed" else "dim_white"
                 anim[6][c] = LED_CH_PULSE_QUARTER if s.state == "armed" else LED_CH_SOLID
                 grid[5][c] = "cobalt" if s.state == "muted" else ("slate" if s.has_audio else "off")
-                grid[4][c] = "crimson" if s.has_audio else "off"
-            bar_cols = {1: 0, 2: 1, 4: 2, 8: 3, 16: 4}
-            for b_val, c in bar_cols.items():
-                grid[3][c] = "amber" if self.looper.default_bars == b_val else "dim_white"
-            grid[3][5] = "cyan"
-            grid[3][6] = "yellow"
-            grid[3][7] = "crimson"
+            # Row 4: Bar / Multiplier & Clear Controls (1B/1x, 2B/2x, 4B/4x, 8B/8x, CLEAR SEL, UNDO, METRO, STOP ALL)
+            bm_vals = (1, 2, 4, 8)
+            active_bm = self.looper.default_multiplier if self.looper.timing_mode == "freeform" else self.looper.default_bars
+            for c, bm_v in enumerate(bm_vals):
+                grid[4][c] = "amber" if active_bm == bm_v else "dim_white"
+            sel_slot = self.looper.slots[max(0, min(7, self.looper.selected_slot))]
+            grid[4][4] = "crimson" if sel_slot.has_audio else "dim_white"
+            grid[4][5] = "yellow"
+            grid[4][6] = "amber" if self.transport_state.get("metronome") else "dim_white"
+            grid[4][7] = "crimson"
+            # Row 3: 1-Tap Live Instrument & Input Source Switcher
+            # (3,0) DRUMS | (3,1) BASS | (3,2) LEAD | (3,3) PAD | (3,4) STR/KEY | (3,5) IN 1 | (3,6) IN 2 | (3,7) ST 1+2
+            is_drums_act = (self.looper.input_source == "drums" or self.looper_sublayout == "drums")
+            is_synth_act = (self.looper.input_source == "synth" or self.looper_sublayout == "synth")
+            cur_cat = str(self.synth_state.get("category") or "bass")
+            grid[3][0] = "crimson" if is_drums_act else "dim_white"
+            grid[3][1] = "violet" if (is_synth_act and cur_cat == "bass") else "dim_white"
+            grid[3][2] = "cyan" if (is_synth_act and cur_cat == "lead") else "dim_white"
+            grid[3][3] = "cobalt" if (is_synth_act and cur_cat == "pad") else "dim_white"
+            grid[3][4] = "emerald" if (is_synth_act and cur_cat == "strings_keys") else "dim_white"
+            grid[3][5] = "green" if self.looper.input_source == "input_1" else "dim_white"
+            grid[3][6] = "amber" if self.looper.input_source == "input_2" else "dim_white"
+            grid[3][7] = "teal" if self.looper.input_source == "stereo_1_2" else "dim_white"
+
+            # Rows 2, 1, 0: Sublayout-dependent ("drums" | "synth" | "pure")
+            if self.looper_sublayout == "drums":
+                for (r_k, c_k), spec in LOOPER_MPE_DRUM_PADS.items():
+                    if self.pad_pressed[r_k][c_k]:
+                        grid[r_k][c_k] = "white"
+                    elif (
+                        self.drum_editor_state.get("active")
+                        and self.drum_editor_state.get("row") == r_k
+                        and self.drum_editor_state.get("col") == c_k
+                    ):
+                        grid[r_k][c_k] = spec["color"]
+                        anim[r_k][c_k] = LED_CH_PULSE_QUARTER
+                    else:
+                        grid[r_k][c_k] = spec["color"]
+            elif self.looper_sublayout == "synth":
+                root_col = SYNTH_CATEGORY_COLORS.get(cur_cat, "violet")
+                for r_s in range(3):
+                    for c_s in range(8):
+                        _n, is_root, in_scale, deg_idx = self.synth_pad_to_note(r_s, c_s)
+                        if self.pad_pressed[r_s][c_s]:
+                            grid[r_s][c_s] = "amber"
+                        elif is_root:
+                            grid[r_s][c_s] = root_col
+                        elif in_scale:
+                            grid[r_s][c_s] = "teal" if deg_idx == 4 else "white"
+                        else:
+                            grid[r_s][c_s] = "dim_white"
+            else:  # looper_pure
+                src_colors = {
+                    "drums": "crimson",
+                    "synth": "violet",
+                    "input_1": "green",
+                    "input_2": "amber",
+                    "stereo_1_2": "teal",
+                    "daw_bus": "cobalt",
+                    "all": "white",
+                }
+                for c, s in enumerate(self.looper.slots):
+                    grid[2][c] = "magenta" if s.reverse else ("cyan" if s.speed < 1.0 else "dim_white")
+                    grid[1][c] = src_colors.get(s.input_source or "", "dim_white")
+                any_audio = any(sl.has_audio for sl in self.looper.slots)
+                grid[0][0] = "brass"
+                grid[0][1] = "emerald" if self.looper.timing_mode == "freeform" else "cobalt"
+                grid[0][2] = "amber" if self.looper.cycle_order == "rec_overdub_play" else "emerald"
+                grid[0][3] = "green" if self.looper.monitor_input else "dim_white"
+                grid[0][4] = "crimson"
+                grid[0][5] = "violet"
+                grid[0][6] = "yellow"
+                grid[0][7] = "red" if any_audio else "dim_white"
+
+        elif self.mode == "visualizer":
+            viz = self.visualizer_state
+            style = str(viz.get("style") or "spectrum").lower()
+            hue_off = int(round(float(viz.get("hue_shift", 0.0)) * 8)) % 8
+            gain = max(0.1, min(2.0, float(viz.get("gain", 0.78))))
+            speed = max(0.0, min(1.0, float(viz.get("speed", 0.55))))
+            mirror = bool(viz.get("mirror", False))
+            raw_bands = list(viz.get("bands") or [0.45, 0.72, 0.88, 0.65, 0.76, 0.58, 0.42, 0.30])
+            bands = [max(0.0, min(1.0, float(raw_bands[i]))) if i < len(raw_bands) else 0.35 for i in range(8)]
+            now = time.monotonic()
+            phase = now * (1.2 + speed * 4.5)
+            # Prune old ripples (> 2.5s)
+            active_ripples = [
+                rp for rp in (viz.get("ripples") or [])
+                if isinstance(rp, dict) and (now - float(rp.get("ts", 0.0))) <= 2.5
+            ][-8:]
+            viz["ripples"] = active_ripples
+
+            for r in range(8):
+                for c in range(8):
+                    col_idx = (7 - c) if mirror else c
+                    if style == "spiral":
+                        dy = r - 3.5
+                        dx = col_idx - 3.5
+                        ang = (math.atan2(dy, dx) + math.pi) / (2.0 * math.pi)
+                        dist = math.hypot(dx, dy)
+                        idx = int(ang * 8.0 + dist * 0.9 + phase * 0.6 + hue_off) % 8
+                        grid[r][c] = RAINBOW_PALETTE[idx]
+                    elif style == "plasma":
+                        v = (
+                            math.sin(col_idx * 0.75 + phase)
+                            + math.sin(r * 0.75 - phase * 0.8)
+                            + math.sin((col_idx + r) * 0.5 + phase * 0.6)
+                        )
+                        idx = int(round(((v + 3.0) / 6.0) * 8.0) + hue_off) % 8
+                        grid[r][c] = RAINBOW_PALETTE[idx]
+                    elif style == "vu":
+                        h = bands[col_idx] * gain
+                        lit = max(1, min(8, int(round(h * 8))))
+                        if r < lit:
+                            vu_pal = ("emerald", "emerald", "lime", "yellow", "yellow", "orange", "orange", "crimson")
+                            grid[r][c] = vu_pal[r]
+                            if r == lit - 1 and h >= 0.85:
+                                anim[r][c] = LED_CH_PULSE_QUARTER
+                        else:
+                            grid[r][c] = "cobalt" if (c % 2 == 0) else "violet"
+                    elif style == "ripple":
+                        if active_ripples:
+                            rp = active_ripples[-1]
+                            dist = math.hypot(r - float(rp.get("row", 3.5)), c - float(rp.get("col", 3.5)))
+                            age = max(0.0, now - float(rp.get("ts", now)))
+                            wave = dist - age * (3.5 + speed * 4.0)
+                        else:
+                            dist = math.hypot(r - 3.5, c - 3.5)
+                            wave = dist - phase
+                        idx = int(round(wave * 1.4) + hue_off) % 8
+                        grid[r][c] = RAINBOW_PALETTE[idx]
+                    else:  # spectrum
+                        h = bands[col_idx] * gain
+                        lit = max(1, min(8, int(round(h * 8))))
+                        if r < lit:
+                            grid[r][c] = RAINBOW_PALETTE[(col_idx + hue_off) % 8]
+                            if r == lit - 1 and h >= 0.8:
+                                anim[r][c] = LED_CH_PULSE_QUARTER
+                        else:
+                            grid[r][c] = RAINBOW_PALETTE[(col_idx + hue_off + 4) % 8]
+
+                    # Overlay live ripple rings across any visualizer style
+                    for rp in active_ripples:
+                        age = max(0.0, now - float(rp.get("ts", now)))
+                        ring_r = age * (3.5 + speed * 4.0)
+                        dist = math.hypot(r - float(rp.get("row", 0)), c - float(rp.get("col", 0)))
+                        if abs(dist - ring_r) < 0.75:
+                            grid[r][c] = RAINBOW_PALETTE[(int(round(dist)) + hue_off) % 8]
+                            anim[r][c] = LED_CH_PULSE_QUARTER
 
         elif self.mode == "modular":
             # Rows 7..6: SEQ-16 16-step grid (amber/emerald)
@@ -1851,19 +4105,20 @@ class Push3MidiBridge:
                 grid[i // 4][4 + (i % 4)] = cp["color"]
 
         elif self.mode == "mpe":
-            # Isometric 4ths in-key highlight (A minor / song scale roots in cobalt, scale tones white)
-            scale_degrees = {0, 2, 3, 5, 7, 8, 10}
+            # Full 64-pad Scale-Locked MPE Synth keyboard (Push 3 4ths layout)
+            cur_cat = str(self.synth_state.get("category") or "bass")
+            root_col = SYNTH_CATEGORY_COLORS.get(cur_cat, "violet")
             for r in range(8):
                 for c in range(8):
-                    semi = (r * 5 + c) % 12
+                    _n, is_root, in_scale, deg_idx = self.synth_pad_to_note(r, c)
                     if self.pad_pressed[r][c]:
                         grid[r][c] = "amber"
-                    elif semi == 0:
-                        grid[r][c] = "cobalt"
-                    elif semi in scale_degrees:
-                        grid[r][c] = "white"
+                    elif is_root:
+                        grid[r][c] = root_col
+                    elif in_scale:
+                        grid[r][c] = "teal" if deg_idx == 4 else "white"
                     else:
-                        grid[r][c] = "off"
+                        grid[r][c] = "dim_white"
 
         elif self.mode == "mixer":
             # 8 columns = 8 mixer tracks; top rows = meter/select, row 2 = Mute, row 1 = Solo, row 0 = Arm
@@ -1908,6 +4163,135 @@ class Push3MidiBridge:
                 sent += 1
         return sent
 
+    def push_button_leds_to_hardware(self, transport_state: Optional[Dict[str, Any]] = None) -> int:
+        """Sync Ableton-Live-parity Push 3 physical button LEDs (Transport, Mode, Setup, Upper/Lower LCD)."""
+        with self._lock:
+            if isinstance(transport_state, dict):
+                for k in ("playing", "recording", "metronome", "mute", "solo", "automation", "accent", "fixed_length", "lock"):
+                    if k in transport_state:
+                        self.transport_state[k] = bool(transport_state[k])
+
+            ts = self.transport_state
+            playing = bool(ts.get("playing", False))
+            looper_rec = any(s.state in ("recording", "overdubbing") for s in self.looper.slots)
+            recording = bool(ts.get("recording", False) or looper_rec)
+            options_open = bool(self.pedalboard_state.get("options_open", False))
+            pb_view = str(self.pedalboard_state.get("view") or "single")
+
+            btn_specs: Dict[int, Tuple[str, int]] = {
+                # Transport & Recording
+                BUTTON_NAME_TO_CC["play"]: ("green" if playing else "dim_white", LED_CH_SOLID),
+                BUTTON_NAME_TO_CC["record"]: ("red" if recording else "dim_white", LED_CH_SOLID),
+                BUTTON_NAME_TO_CC["metronome"]: (
+                    "amber" if ts.get("metronome") else "dim_white",
+                    LED_CH_PULSE_QUARTER if (ts.get("metronome") and playing) else LED_CH_SOLID,
+                ),
+                BUTTON_NAME_TO_CC["automation"]: ("red" if ts.get("automation") else "dim_white", LED_CH_SOLID),
+                BUTTON_NAME_TO_CC["fixed_length"]: ("amber" if ts.get("fixed_length") else "dim_white", LED_CH_SOLID),
+                BUTTON_NAME_TO_CC["tap_tempo"]: ("dim_white", LED_CH_SOLID),
+                BUTTON_NAME_TO_CC["capture"]: ("dim_white", LED_CH_SOLID),
+                BUTTON_NAME_TO_CC["new"]: ("dim_white", LED_CH_SOLID),
+                BUTTON_NAME_TO_CC["duplicate"]: ("dim_white", LED_CH_SOLID),
+                BUTTON_NAME_TO_CC["quantize"]: (
+                    ("emerald" if self.looper.timing_mode == "freeform" else "cobalt") if self.mode == "looper" else "dim_white",
+                    LED_CH_SOLID,
+                ),
+                BUTTON_NAME_TO_CC["double_loop"]: ("dim_white", LED_CH_SOLID),
+                BUTTON_NAME_TO_CC["delete"]: ("dim_white", LED_CH_SOLID),
+                BUTTON_NAME_TO_CC["undo"]: (
+                    "amber" if (self.mode == "looper" and len(self.looper.slots[self.looper.selected_slot].undo_stack) > 0) else "dim_white",
+                    LED_CH_SOLID,
+                ),
+                # Track / Mix / Utility
+                BUTTON_NAME_TO_CC["mute"]: ("amber" if ts.get("mute") else "dim_white", LED_CH_SOLID),
+                BUTTON_NAME_TO_CC["solo"]: ("cobalt" if ts.get("solo") else "dim_white", LED_CH_SOLID),
+                BUTTON_NAME_TO_CC["lock"]: ("cyan" if ts.get("lock") else "dim_white", LED_CH_SOLID),
+                BUTTON_NAME_TO_CC["accent"]: ("amber" if ts.get("accent") else "dim_white", LED_CH_SOLID),
+                BUTTON_NAME_TO_CC["stop_clip"]: ("dim_white", LED_CH_SOLID),
+                BUTTON_NAME_TO_CC["master"]: ("dim_white", LED_CH_SOLID),
+                # Setup / Options & View Layout
+                BUTTON_NAME_TO_CC["setup"]: (
+                    "white" if options_open else "dim_white",
+                    LED_CH_PULSE_QUARTER if options_open else LED_CH_SOLID,
+                ),
+                BUTTON_NAME_TO_CC["layout"]: (
+                    "cyan" if pb_view == "board" else ("amber" if pb_view == "closeup" else "dim_white"),
+                    LED_CH_SOLID,
+                ),
+                BUTTON_NAME_TO_CC["clip"]: (
+                    "amber" if (self.mode == "pedalboard" and pb_view == "closeup") else "dim_white",
+                    LED_CH_SOLID,
+                ),
+                # Active Mode buttons
+                BUTTON_NAME_TO_CC["device"]: ("white" if self.mode == "pedalboard" else "dim_white", LED_CH_SOLID),
+                BUTTON_NAME_TO_CC["mix"]: ("white" if self.mode == "mixer" else "dim_white", LED_CH_SOLID),
+                BUTTON_NAME_TO_CC["session"]: ("white" if self.mode == "session" else "dim_white", LED_CH_SOLID),
+                BUTTON_NAME_TO_CC["note"]: ("white" if self.mode in ("mpe", "drummer") else "dim_white", LED_CH_SOLID),
+                BUTTON_NAME_TO_CC["user"]: ("white" if self.mode in ("dj", "morph", "visualizer") else "dim_white", LED_CH_SOLID),
+                BUTTON_NAME_TO_CC["repeat"]: ("white" if self.mode == "looper" else "dim_white", LED_CH_SOLID),
+                BUTTON_NAME_TO_CC["browse"]: ("white" if self.mode == "review" else "dim_white", LED_CH_SOLID),
+                BUTTON_NAME_TO_CC["convert"]: ("white" if self.mode == "modular" else "dim_white", LED_CH_SOLID),
+                BUTTON_NAME_TO_CC["scale"]: ("cobalt" if self.mode == "mpe" else "dim_white", LED_CH_SOLID),
+                BUTTON_NAME_TO_CC["shift"]: ("white" if self.shift_held else "dim_white", LED_CH_SOLID),
+                BUTTON_NAME_TO_CC["page_left"]: ("white" if self.bank > 0 else "dim_white", LED_CH_SOLID),
+                BUTTON_NAME_TO_CC["page_right"]: ("white" if self.bank < 7 else "dim_white", LED_CH_SOLID),
+            }
+
+            # Upper LCD Buttons (CC 20..27)
+            drum_ed_open = bool(self.drum_editor_state.get("active", False))
+            drum_ed_page = int(self.drum_editor_state.get("page", 0))
+            for i, cc in enumerate(UPPER_DISPLAY_BUTTON_CCS):
+                if options_open:
+                    c_name = "white" if i == int(self.pedalboard_state.get("options_index", 0)) else "cyan"
+                    c_anim = LED_CH_SOLID
+                elif drum_ed_open:
+                    if i in (0, 1, 2):
+                        c_name = "white" if i == drum_ed_page else "amber"
+                    elif i == 7:
+                        c_name = "crimson"
+                    else:
+                        c_name = "dim_white"
+                    c_anim = LED_CH_SOLID
+                elif self.mode == "looper":
+                    c_name, c_anim = self.looper.slots[i].led_color_and_anim()
+                elif self.mode == "visualizer":
+                    c_name = RAINBOW_PALETTE[i % 8]
+                    c_anim = LED_CH_SOLID
+                else:
+                    c_name = "white" if i == self.selected_device_idx else "dim_white"
+                    c_anim = LED_CH_SOLID
+                btn_specs[cc] = (c_name, c_anim)
+
+            # Lower LCD Buttons (CC 102..109)
+            for i, cc in enumerate(LOWER_DISPLAY_BUTTON_CCS):
+                if self.mode == "looper":
+                    sl = self.looper.slots[i]
+                    if sl.state == "muted":
+                        c_name, c_anim = "cobalt", LED_CH_PULSE_QUARTER
+                    elif sl.state == "playing":
+                        c_name, c_anim = "green", LED_CH_SOLID
+                    elif sl.state == "recording":
+                        c_name, c_anim = "red", LED_CH_SOLID
+                    elif sl.state == "overdubbing":
+                        c_name, c_anim = "amber", LED_CH_SOLID
+                    else:
+                        c_name, c_anim = "dim_white", LED_CH_SOLID
+                else:
+                    c_name = "amber" if i == self.selected_track_idx else "dim_white"
+                    c_anim = LED_CH_SOLID
+                btn_specs[cc] = (c_name, c_anim)
+
+            sent = 0
+            leds_snapshot: Dict[str, Dict[str, Any]] = {}
+            for cc, (cname, canim) in btn_specs.items():
+                idx = LED_COLOR_INDEX.get(cname, 0)
+                self.send_midi(build_button_led_message(cc, idx, canim))
+                key = BUTTON_CCS.get(cc, f"cc_{cc}")
+                leds_snapshot[key] = {"cc": cc, "color": cname, "index": idx, "anim": canim}
+                sent += 1
+            self.button_leds = leds_snapshot
+            return sent
+
     def get_led_grid_payload(self) -> List[List[dict]]:
         rows: List[List[dict]] = []
         for r in range(8):
@@ -1927,9 +4311,40 @@ class Push3MidiBridge:
                     elif r == 5:
                         label = f"MUTE {c + 1}"
                     elif r == 4:
-                        label = f"CLR {c + 1}"
+                        if self.looper.timing_mode == "freeform":
+                            bm_lbls = ("1×", "2×", "4×", "8×")
+                        else:
+                            bm_lbls = ("1B", "2B", "4B", "8B")
+                        label = (*bm_lbls, "CLR SEL", "UNDO", "METRO", "STOP ALL")[c]
                     elif r == 3:
-                        label = ("1 BAR", "2 BAR", "4 BAR", "8 BAR", "16 B", "QUANT", "UNDO", "STOP")[c]
+                        label = ("DRUMS", "BASS", "LEAD", "PAD", "STR/KEY", "IN 1", "IN 2", "ST 1+2")[c]
+                    elif self.looper_sublayout == "drums" and (r, c) in LOOPER_MPE_DRUM_PADS:
+                        label = LOOPER_MPE_DRUM_PADS[(r, c)]["label"]
+                    elif self.looper_sublayout == "synth" and r in (0, 1, 2):
+                        n_s, _ir, _is, _d = self.synth_pad_to_note(r, c)
+                        label = midi_note_to_name(n_s)
+                    elif self.looper_sublayout == "pure":
+                        if r == 2:
+                            sl_p = self.looper.slots[c]
+                            label = "REV" if sl_p.reverse else ("0.5×" if sl_p.speed < 1.0 else "1×")
+                        elif r == 1:
+                            sl_p = self.looper.slots[c]
+                            label = (sl_p.source_label or sl_p.input_source or "AUTO")[:8].upper()
+                        elif r == 0:
+                            tm_lbl = "FREE" if self.looper.timing_mode == "freeform" else "GRID"
+                            ord_lbl = "R→O" if self.looper.cycle_order == "rec_overdub_play" else "R→P"
+                            mon_lbl = "MON ON" if self.looper.monitor_input else "MON IN"
+                            label = ("LIVE RIG", tm_lbl, ord_lbl, mon_lbl, "DRUMS", "SYNTH", "UNDO", "CLR ALL")[c]
+                elif self.mode == "mpe":
+                    n_m, _ir, _is, _d = self.synth_pad_to_note(r, c)
+                    label = midi_note_to_name(n_m)
+                elif self.mode == "visualizer":
+                    if r == 7:
+                        label = ("SPEC", "SPIR", "PLAS", "VU", "RIPP", "GAIN", "HUE", "MIRR")[c]
+                    elif r == 0:
+                        bands = self.visualizer_state.get("bands") or []
+                        bv = int(round(float(bands[c]) * 100)) if c < len(bands) else 0
+                        label = f"B{c + 1} {bv}%"
                 elif self.mode == "morph":
                     if r == 7 and c == 0:
                         label = "LP+WET"
@@ -1975,6 +4390,9 @@ class Push3MidiBridge:
             return {
                 "mode": self.mode,
                 "modes": list(PUSH_MODES),
+                "layout": self.layout,
+                "available_layouts": list(PUSH_LAYOUTS),
+                "looper_sublayout": self.looper_sublayout,
                 "auto_switch": self.auto_switch,
                 "bank": self.bank,
                 "selected_device_idx": self.selected_device_idx,
@@ -1984,8 +4402,23 @@ class Push3MidiBridge:
                 "last_touched_encoder": self.last_touched_encoder,
                 "active_dj_fx": sorted(self.active_dj_fx),
                 "mpe": dict(self.mpe_state),
+                "synth": {
+                    **self.synth_state,
+                    "categories": list(SYNTH_PATCH_CATALOG.keys()),
+                    "category_patches": list(SYNTH_PATCH_CATALOG.get(str(self.synth_state.get("category") or "bass"), ())),
+                },
+                "drum_editor": {
+                    **self.drum_editor_state,
+                    "page_names": list(self.drum_editor_state["page_names"]),
+                    "params": dict(self.drum_editor_state["params"]),
+                    "pages": [
+                        {"page": pg["page"], "name": pg["name"], "params": [dict(p) for p in pg["params"]]}
+                        for pg in DRUM_EDITOR_PAGES
+                    ],
+                },
                 "looper": self.looper.to_dict(),
                 "pedalboard": dict(self.pedalboard_state),
+                "options": self.get_options_summary(),
                 "morph": dict(self.morph_state),
                 "touch_strip": dict(self.touch_strip),
                 "review": {
@@ -1999,8 +4432,22 @@ class Push3MidiBridge:
                     **self.drummer_state,
                     "steps": list(self.drummer_state["steps"]),
                 },
+                "visualizer": {
+                    **self.visualizer_state,
+                    "styles": list(self.visualizer_state["styles"]),
+                    "bands": list(self.visualizer_state["bands"]),
+                    "ripples": list(self.visualizer_state["ripples"]),
+                },
+                "external": {
+                    **self.external_state,
+                    "cc_map": dict(self.external_state["cc_map"]),
+                },
+                "controllers": self.list_detected_controllers(),
+                "transport": dict(self.transport_state),
+                "recent_midi": list(self._recent_midi),
                 "midi_in": self._connected_in,
                 "midi_out": self._connected_out,
+                "external_midi_inputs": list(self._connected_external_ins),
                 "mappings": dict(self.mappings),
                 "led_grid": self.get_led_grid_payload(),
                 "event_seq": self._event_seq,

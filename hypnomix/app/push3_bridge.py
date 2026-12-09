@@ -25,8 +25,14 @@ from hypnomix.app.push3_display import (
 )
 from hypnomix.app.push3_midi import (
     ENCODER_CCS,
+    ENCODER_JOG_CC,
     ENCODER_TOUCH_NOTES,
+    PEDALBOARD_VIEWS,
+    PUSH_LAYOUTS,
     PUSH_MODES,
+    RAINBOW_PALETTE,
+    SCALE_INTERVALS,
+    SYNTH_PATCH_CATALOG,
     Push3MidiBridge,
     coords_to_pad_note,
 )
@@ -95,21 +101,46 @@ class Push3Bridge:
         ms = self.midi.status()
         st = dict(self._studio_state)
         st["mode"] = ms["mode"]
+        st["layout"] = ms["layout"]
+        st["available_layouts"] = ms["available_layouts"]
+        st["looper_sublayout"] = ms["looper_sublayout"]
         st["bank"] = ms["bank"]
         st["selected_device_idx"] = ms["selected_device_idx"]
         st["touched_encoders"] = ms["touched_encoders"]
         st["active_dj_fx"] = ms["active_dj_fx"]
         st["mpe"] = ms["mpe"]
+        st["synth"] = ms["synth"]
+        st["drum_editor"] = ms["drum_editor"]
         st["looper"] = ms["looper"]
         st["pedalboard"] = ms["pedalboard"]
+        st["options"] = ms["options"]
         st["morph"] = ms["morph"]
         st["touch_strip"] = ms["touch_strip"]
         st["review"] = ms["review"]
         st["drummer"] = ms["drummer"]
+        st["visualizer"] = ms["visualizer"]
+        st["external"] = ms["external"]
+        st["controllers"] = ms["controllers"]
+        st["recent_midi"] = ms["recent_midi"]
+        st["transport"] = ms["transport"]
         return st
+
+    def set_layout(self, layout_name: str) -> Dict[str, Any]:
+        with self._lock:
+            layout = self.midi.set_layout(layout_name)
+            self.render_and_push()
+            return {
+                "ok": True,
+                "layout": layout,
+                "mode": self.midi.mode,
+                "looper_sublayout": self.midi.looper_sublayout,
+                "available_layouts": list(PUSH_LAYOUTS),
+                "led_grid": self.midi.get_led_grid_payload(),
+            }
 
     def render_and_push(self, *, force: bool = False) -> bool:
         with self._lock:
+            self.midi.check_looper_holds()
             self.midi.looper.tick_phase(tempo=float(self._studio_state.get("tempo") or 120.0))
             # If the live browser Canvas mirror streamed a frame recently, let it own the LCD
             # so Pillow and Browser Canvas never alternate/flicker against each other!
@@ -123,6 +154,7 @@ class Push3Bridge:
 
     def status(self, since_seq: int = 0) -> Dict[str, Any]:
         with self._lock:
+            self.midi.check_looper_holds()
             self.midi.looper.tick_phase(tempo=float(self._studio_state.get("tempo") or 120.0))
             disp = self.display.status()
             ms = self.midi.status()
@@ -133,11 +165,16 @@ class Push3Bridge:
                     "connected": bool(ms["midi_in"] or ms["midi_out"]),
                     "input": ms["midi_in"],
                     "output": ms["midi_out"],
+                    "external_inputs": ms["external_midi_inputs"],
                 },
                 "hardware_connected": bool(disp["connected"] or ms["midi_in"] or ms["midi_out"]),
+                "controllers": ms["controllers"],
                 "stream_enabled": self._stream_enabled,
                 "mode": ms["mode"],
                 "modes": ms["modes"],
+                "layout": ms["layout"],
+                "available_layouts": ms["available_layouts"],
+                "looper_sublayout": ms["looper_sublayout"],
                 "auto_switch": ms["auto_switch"],
                 "bank": ms["bank"],
                 "selected_device_idx": ms["selected_device_idx"],
@@ -146,12 +183,19 @@ class Push3Bridge:
                 "last_touched_encoder": ms["last_touched_encoder"],
                 "active_dj_fx": ms["active_dj_fx"],
                 "mpe": ms["mpe"],
+                "synth": ms["synth"],
+                "drum_editor": ms["drum_editor"],
                 "looper": ms["looper"],
                 "pedalboard": ms["pedalboard"],
+                "options": ms["options"],
                 "morph": ms["morph"],
                 "touch_strip": ms["touch_strip"],
                 "review": ms["review"],
                 "drummer": ms["drummer"],
+                "visualizer": ms["visualizer"],
+                "external": ms["external"],
+                "transport": ms["transport"],
+                "recent_midi": ms["recent_midi"],
                 "mappings": ms["mappings"],
                 "led_grid": ms["led_grid"],
                 "event_seq": ms["event_seq"],
@@ -171,6 +215,22 @@ class Push3Bridge:
                 self._stream_enabled = bool(body["stream_enabled"])
             if "selected_device_idx" in body and body["selected_device_idx"] is not None:
                 self.midi.selected_device_idx = max(0, int(body["selected_device_idx"]))
+            # Sync DAW transport LEDs to Push 3 physical buttons when provided
+            t_patch: Dict[str, Any] = {}
+            if isinstance(body.get("transport"), dict):
+                t_patch.update(body["transport"])
+            for tk in ("playing", "recording", "metronome", "mute", "solo", "automation", "lock", "fixed_length"):
+                if tk in body:
+                    t_patch[tk] = bool(body[tk])
+            if t_patch:
+                self.midi.push_button_leds_to_hardware(t_patch)
+            # Live FFT band feed for Rainbow Visualizer mode
+            raw_bands = body.get("visualizer_bands") if "visualizer_bands" in body else body.get("bands")
+            if isinstance(raw_bands, list) and len(raw_bands) >= 1:
+                clean_b = [round(max(0.0, min(1.0, float(raw_bands[i]))), 4) if i < len(raw_bands) else 0.0 for i in range(8)]
+                self.midi.visualizer_state["bands"] = clean_b
+                if self.midi.mode == "visualizer":
+                    self.midi.refresh_led_grid()
             dirty = self.render_and_push()
             return {"ok": True, "dirty": dirty, "mode": self.midi.mode, "display": self.display.status()}
 
@@ -209,12 +269,28 @@ class Push3Bridge:
             return {"ok": True, "dirty": dirty, "display": self.display.status()}
 
     def handle_input(self, body: Dict[str, Any]) -> Dict[str, Any]:
-        """Process simulated/browser or bridged Push 3 control events."""
+        """Process simulated/browser or bridged Push 3 & external MIDI control events."""
         kind = str(body.get("kind") or "").lower()
         ev = None
         if kind == "raw_midi":
             raw = bytes(int(x) & 0xFF for x in (body.get("bytes") or []))
-            ev = self.midi.handle_midi_message(raw)
+            src_name = body.get("source_name") or body.get("source")
+            is_ext = body.get("is_external")
+            ev = self.midi.handle_midi_message(
+                raw,
+                source_name=str(src_name) if src_name else None,
+                is_external=(bool(is_ext) if is_ext is not None else None),
+            )
+        elif kind == "external_cc":
+            ch = max(0, min(15, int(body.get("channel", 0))))
+            cc = int(body.get("cc", 1)) & 0x7F
+            val = max(0, min(127, int(body.get("value", 0))))
+            src_name = str(body.get("source_name") or body.get("source") or "External MIDI")
+            ev = self.midi.handle_midi_message(
+                bytes([0xB0 | ch, cc, val]),
+                source_name=src_name,
+                is_external=True,
+            )
         elif kind == "encoder_touch":
             enc = max(0, min(7, int(body.get("encoder", 0))))
             vel = 127 if body.get("touched", True) else 0
@@ -224,6 +300,10 @@ class Push3Bridge:
             steps = int(body.get("steps", 1))
             cc_val = (steps & 0x7F) if steps >= 0 else ((128 + max(-63, steps)) & 0x7F)
             ev = self.midi.handle_midi_message(bytes([0xB0, ENCODER_CCS[enc], cc_val]))
+        elif kind == "jog_wheel":
+            steps = int(body.get("steps", 1))
+            cc_val = (steps & 0x7F) if steps >= 0 else ((128 + max(-63, steps)) & 0x7F)
+            ev = self.midi.handle_midi_message(bytes([0xB0, ENCODER_JOG_CC, cc_val]))
         elif kind == "pad":
             row = max(0, min(7, int(body.get("row", 0))))
             col = max(0, min(7, int(body.get("col", 0))))
@@ -245,31 +325,369 @@ class Push3Bridge:
         return {"ok": True, "event": ev, "status": self.status()}
 
     def handle_looper(self, body: Dict[str, Any]) -> Dict[str, Any]:
-        action = str(body.get("action") or "trigger").lower()
+        config_keys = ("timing_mode", "input_source", "cycle_order", "input_gain", "monitor_input", "default_bars", "multiplier", "quantize")
+        if "action" not in body and any(k in body for k in config_keys):
+            action = "config"
+        else:
+            action = str(body.get("action") or "trigger").lower()
         slot = int(body.get("slot", self.midi.looper.selected_slot))
         if action == "trigger":
             res = self.midi.looper.trigger(slot)
+        elif action == "stop":
+            res = self.midi.looper.stop_slot(slot)
         elif action == "arm":
             res = self.midi.looper.arm(slot)
         elif action == "mute":
             res = self.midi.looper.toggle_mute(slot)
         elif action == "clear":
             res = self.midi.looper.clear(slot)
+        elif action == "hold_clear":
+            res = self.midi.looper.hold_clear(slot)
+        elif action == "clear_all":
+            res = self.midi.looper.clear_all()
         elif action == "undo":
             res = self.midi.looper.undo(slot if "slot" in body else None)
         elif action == "stop_all":
             res = self.midi.looper.stop_all()
         elif action == "set_bars":
             res = self.midi.looper.set_bars(int(body.get("bars", 4)), slot if "slot" in body else None)
+        elif action in ("set_multiplier", "multiplier"):
+            res = self.midi.looper.set_multiplier(int(body.get("multiplier", 1)), slot if "slot" in body else None)
+        elif action in ("set_timing_mode", "timing_mode"):
+            tm = str(body.get("timing_mode") or body.get("mode") or "grid")
+            res = self.midi.looper.set_timing_mode(tm)
+        elif action in ("set_input", "set_input_source", "input_source"):
+            src = str(body.get("input_source") or body.get("source") or "input_1")
+            lbl = body.get("source_label")
+            res = self.midi.looper.set_input_source(
+                src,
+                slot if "slot" in body else None,
+                source_label=(str(lbl) if lbl is not None else None),
+            )
+        elif action == "apply_live_rig":
+            res = self.midi.looper.apply_live_rig()
+        elif action in ("set_cycle_order", "cycle_order"):
+            order = str(body.get("cycle_order") or body.get("order") or "rec_play_overdub")
+            res = self.midi.looper.set_cycle_order(order)
+        elif action in ("set_input_gain", "input_gain"):
+            res = self.midi.looper.set_input_gain(float(body.get("input_gain", body.get("gain", 1.0))))
+        elif action in ("set_monitor", "set_monitor_input", "monitor_input"):
+            res = self.midi.looper.set_monitor_input(bool(body.get("monitor_input", body.get("monitor", True))))
+        elif action == "reverse":
+            res = self.midi.looper.toggle_reverse(slot if "slot" in body else None)
         elif action == "set_state":
             res = self.midi.looper.set_state(slot, str(body.get("state", "stopped")))
         elif action == "level":
             res = self.midi.looper.adjust_level(slot, float(body.get("delta", 0.0)))
+        elif action == "config":
+            if "timing_mode" in body:
+                self.midi.looper.set_timing_mode(str(body["timing_mode"]))
+            if "input_source" in body:
+                self.midi.looper.set_input_source(str(body["input_source"]), slot if "slot" in body else None)
+            if "cycle_order" in body:
+                self.midi.looper.set_cycle_order(str(body["cycle_order"]))
+            if "input_gain" in body:
+                self.midi.looper.set_input_gain(float(body["input_gain"]))
+            if "monitor_input" in body:
+                self.midi.looper.set_monitor_input(bool(body["monitor_input"]))
+            if "default_bars" in body or "bars" in body:
+                self.midi.looper.set_bars(int(body.get("default_bars", body.get("bars", 4))))
+            if "multiplier" in body:
+                self.midi.looper.set_multiplier(int(body["multiplier"]))
+            if "quantize" in body:
+                self.midi.looper.quantize = str(body["quantize"])
+            res = self.midi.looper.to_dict()
         else:
             raise ValueError(f"unknown looper action: {action}")
         self.midi.refresh_led_grid()
+        self.midi.push_button_leds_to_hardware()
         self.render_and_push()
         return {"ok": True, "result": res, "looper": self.midi.looper.to_dict(), "led_grid": self.midi.get_led_grid_payload()}
+
+    def handle_drum_editor(self, body: Dict[str, Any]) -> Dict[str, Any]:
+        with self._lock:
+            action = str(body.get("action") or "").strip().lower()
+            ev = None
+            if action == "open" or (not action and ("pad_id" in body or ("row" in body and "col" in body))):
+                ev = self.midi.open_drum_editor(
+                    pad_id=body.get("pad_id"),
+                    row=body.get("row"),
+                    col=body.get("col"),
+                    page=body.get("page"),
+                )
+            elif action == "close":
+                ev = self.midi.close_drum_editor()
+            elif action in ("set_page", "page"):
+                ev = self.midi.set_drum_editor_page(int(body.get("page", 0)))
+            elif action in ("set_param", "param"):
+                param_id = str(body.get("param") or body.get("param_id") or "")
+                ev = self.midi.set_drum_editor_param(param_id, body.get("value", 0.0), pad_id=body.get("pad_id"))
+            elif action in ("encoder", "encoder_delta", "encoder_abs"):
+                if body.get("page") is not None:
+                    self.midi.set_drum_editor_page(int(body.get("page", 0)))
+                enc_idx = max(0, min(7, int(body.get("encoder", 0))))
+                if "delta" in body and body.get("delta") is not None:
+                    d_norm = float(body.get("delta", 0.0))
+                    steps = 1 if d_norm >= 0 else -1
+                    ev = self.midi.apply_drum_editor_encoder(enc_idx, steps, d_norm)
+                else:
+                    # Normalized 0..1 absolute value from touch/external knob
+                    from .push3_midi import DRUM_EDITOR_PAGES
+                    page = max(0, min(len(DRUM_EDITOR_PAGES) - 1, int(self.midi.drum_editor_state.get("page", 0))))
+                    p_spec = DRUM_EDITOR_PAGES[page]["params"][enc_idx]
+                    u = max(0.0, min(1.0, float(body.get("value", 0.5))))
+                    lo, hi = float(p_spec["min"]), float(p_spec["max"])
+                    val = (lo * ((hi / max(lo, 1.0)) ** u)) if p_spec["id"] == "filter_freq" else (lo + u * (hi - lo))
+                    ev = self.midi.set_drum_editor_param(p_spec["id"], val, pad_id=body.get("pad_id"))
+            elif action in ("reset_pad", "reset"):
+                ev = self.midi.reset_drum_pad(body.get("pad_id"))
+            elif action in ("set_kit", "kit"):
+                kit = str(body.get("kit") or "modern_club").strip()
+                self.midi.drum_editor_state["kit"] = kit
+                ev = self.midi._emit_event("drum_editor_kit", kit=kit)
+            else:
+                raise ValueError(f"unknown drum-editor action: {action or '(missing)'}")
+            self.midi.refresh_led_grid()
+            self.render_and_push()
+            return {
+                "ok": True,
+                "event": ev,
+                "drum_editor": self.midi.status()["drum_editor"],
+                "overrides": self.midi.get_drum_pad_overrides(),
+                "led_grid": self.midi.get_led_grid_payload(),
+            }
+
+    def handle_synth(self, body: Dict[str, Any]) -> Dict[str, Any]:
+        with self._lock:
+            action = str(body.get("action") or "").strip().lower()
+            ev = None
+            if action in ("select_patch", "patch") or (not action and "patch_id" in body):
+                ev = self.midi.select_synth_patch(
+                    patch_id=body.get("patch_id"),
+                    category=body.get("category"),
+                    patch_index=body.get("patch_index"),
+                )
+            elif action in ("select_category", "category") or (not action and "category" in body):
+                ev = self.midi.select_synth_category(
+                    str(body.get("category") or "bass"),
+                    patch_index=body.get("patch_index"),
+                )
+            elif action in ("next_patch", "next"):
+                ev = self.midi.cycle_synth_patch(1)
+            elif action in ("prev_patch", "prev"):
+                ev = self.midi.cycle_synth_patch(-1)
+            elif action in ("set_scale", "scale") or (not action and any(k in body for k in ("root", "scale", "in_key"))):
+                ev = self.midi.set_synth_scale(
+                    root=body.get("root"),
+                    scale=body.get("scale"),
+                    in_key=body.get("in_key"),
+                )
+            elif action in ("set_octave", "octave") or (not action and "octave" in body):
+                ev = self.midi.set_synth_octave(int(body.get("octave", 3)))
+            elif action in ("toggle_editor", "editor"):
+                ev = self.midi.toggle_synth_editor(
+                    editor_open=body.get("editor_open"),
+                    editor_page=body.get("editor_page"),
+                )
+            else:
+                raise ValueError(f"unknown synth action: {action or '(missing)'}")
+            self.render_and_push()
+            return {
+                "ok": True,
+                "event": ev,
+                "synth": self.midi.status()["synth"],
+                "led_grid": self.midi.get_led_grid_payload(),
+            }
+
+    def handle_live_rig(self, body: Dict[str, Any]) -> Dict[str, Any]:
+        with self._lock:
+            res = self.midi.looper.apply_live_rig()
+            if body.get("layout"):
+                self.midi.set_layout(str(body["layout"]))
+            if body.get("kit"):
+                self.midi.drum_editor_state["kit"] = str(body["kit"])
+            if isinstance(body.get("synth"), dict):
+                s = body["synth"]
+                if s.get("patch_id"):
+                    self.midi.select_synth_patch(patch_id=s["patch_id"], category=s.get("category"))
+                if any(k in s for k in ("root", "scale", "in_key")):
+                    self.midi.set_synth_scale(root=s.get("root"), scale=s.get("scale"), in_key=s.get("in_key"))
+                if s.get("octave") is not None:
+                    self.midi.set_synth_octave(int(s["octave"]))
+            if body.get("looper_input"):
+                self.midi.looper.set_input_source(str(body["looper_input"]))
+            self.midi.refresh_led_grid()
+            self.render_and_push()
+            return {"ok": True, "result": res, "status": self.status()}
+
+    def handle_visualizer(self, body: Dict[str, Any]) -> Dict[str, Any]:
+        with self._lock:
+            viz = self.midi.visualizer_state
+            if "style" in body and body["style"] is not None:
+                st = str(body["style"]).strip().lower()
+                if st not in viz["styles"]:
+                    raise ValueError(f"invalid visualizer style: {st}")
+                viz["style"] = st
+            if "gain" in body and body["gain"] is not None:
+                viz["gain"] = round(max(0.1, min(2.0, float(body["gain"]))), 3)
+            if "decay" in body and body["decay"] is not None:
+                viz["decay"] = round(max(0.05, min(0.99, float(body["decay"]))), 3)
+            if "hue_shift" in body and body["hue_shift"] is not None:
+                viz["hue_shift"] = round(float(body["hue_shift"]) % 1.0, 4)
+            if "saturation" in body and body["saturation"] is not None:
+                viz["saturation"] = round(max(0.0, min(1.0, float(body["saturation"]))), 3)
+            if "speed" in body and body["speed"] is not None:
+                viz["speed"] = round(max(0.0, min(1.0, float(body["speed"]))), 3)
+            if "pad_bright" in body and body["pad_bright"] is not None:
+                viz["pad_bright"] = round(max(0.1, min(1.0, float(body["pad_bright"]))), 3)
+            if "mirror" in body:
+                viz["mirror"] = bool(body["mirror"])
+            if isinstance(body.get("bands"), list) and len(body["bands"]) >= 1:
+                viz["bands"] = [
+                    round(max(0.0, min(1.0, float(body["bands"][i]))), 4) if i < len(body["bands"]) else 0.0
+                    for i in range(8)
+                ]
+            if body.get("clear_ripples"):
+                viz["ripples"] = []
+            if isinstance(body.get("ripple"), dict):
+                rp = body["ripple"]
+                row = max(0, min(7, int(rp.get("row", 3))))
+                col = max(0, min(7, int(rp.get("col", 3))))
+                vel = max(1, min(127, int(rp.get("vel", rp.get("velocity", 110)))))
+                hue_off = int(round(float(viz.get("hue_shift", 0.0)) * 8)) % 8
+                ripples = list(viz.get("ripples") or [])
+                ripples.append({
+                    "row": row,
+                    "col": col,
+                    "vel": vel,
+                    "ts": round(time.monotonic(), 4),
+                    "color": RAINBOW_PALETTE[(col + hue_off) % 8],
+                })
+                viz["ripples"] = ripples[-12:]
+            self.midi.refresh_led_grid()
+            if self.midi.mode == "visualizer":
+                self.midi.push_led_grid_to_hardware()
+            self.render_and_push()
+            return {
+                "ok": True,
+                "visualizer": self.midi.status()["visualizer"],
+                "led_grid": self.midi.get_led_grid_payload(),
+            }
+
+    def handle_options(self, body: Dict[str, Any]) -> Dict[str, Any]:
+        with self._lock:
+            pb = self.midi.pedalboard_state
+            if body.get("toggle") is True:
+                pb["options_open"] = not bool(pb.get("options_open", False))
+            if "options_open" in body:
+                pb["options_open"] = bool(body["options_open"])
+            elif "open" in body:
+                pb["options_open"] = bool(body["open"])
+            if "options_index" in body or "index" in body:
+                raw_idx = body.get("options_index", body.get("index", 0))
+                pb["options_index"] = max(0, min(7, int(raw_idx)))
+            if "view" in body and body["view"] is not None:
+                vw = str(body["view"]).strip().lower()
+                if vw not in PEDALBOARD_VIEWS:
+                    raise ValueError(f"invalid pedalboard view: {vw}")
+                pb["view"] = vw
+            if "bypass" in body:
+                byp = bool(body["bypass"])
+                pb["device_enabled"] = not byp
+                self.midi._emit_event("options_change", encoder=1, option="bypass", bypass=byp, device_enabled=not byp, device_idx=self.midi.selected_device_idx)
+            if "preset_index" in body and body["preset_index"] is not None:
+                pb["preset_index"] = max(0, min(63, int(body["preset_index"])))
+            if "parallel_split" in body:
+                pb["parallel_split"] = bool(body["parallel_split"])
+            if "parallel_mix" in body and body["parallel_mix"] is not None:
+                pb["parallel_mix"] = round(max(0.0, min(1.0, float(body["parallel_mix"]))), 3)
+            if "dry_wet" in body and body["dry_wet"] is not None:
+                pb["dry_wet"] = round(max(0.0, min(1.0, float(body["dry_wet"]))), 3)
+            if "touch_strip_override" in body or "touch_strip" in body:
+                ov = str(body.get("touch_strip_override") or body.get("touch_strip") or "auto")
+                self.midi.set_touch_strip_override(ov)
+            if "looper_input" in body or "input_source" in body:
+                src = str(body.get("looper_input") or body.get("input_source") or "input_1")
+                self.midi.looper.set_input_source(src)
+            if "external_knobs" in body or "external_mode" in body:
+                em = str(body.get("external_knobs") or body.get("external_mode") or "auto")
+                self.midi.set_external_mode(em)
+            self.midi.refresh_led_grid()
+            self.midi.push_button_leds_to_hardware()
+            self.render_and_push()
+            ms = self.midi.status()
+            return {
+                "ok": True,
+                "options": ms["options"],
+                "pedalboard": ms["pedalboard"],
+                "looper": ms["looper"],
+                "external": ms["external"],
+                "touch_strip": ms["touch_strip"],
+            }
+
+    def handle_external(self, body: Dict[str, Any]) -> Dict[str, Any]:
+        with self._lock:
+            ext = self.midi.external_state
+            ev = None
+            if body.get("rescan") is True:
+                self.midi.connect_hardware(include_virtual=bool(body.get("include_virtual", False)))
+            if "mode" in body and body["mode"] is not None:
+                self.midi.set_external_mode(str(body["mode"]))
+            if "enabled" in body:
+                ext["enabled"] = bool(body["enabled"])
+                if not ext["enabled"]:
+                    ext["learn_active"] = False
+                    ext["mode"] = "off"
+                elif ext.get("mode") == "off":
+                    ext["mode"] = "learn" if ext.get("learn_active") else "auto"
+            if "learn_active" in body or "learn" in body:
+                la = bool(body.get("learn_active", body.get("learn", False)))
+                ext["learn_active"] = la
+                if la:
+                    ext["enabled"] = True
+                    ext["mode"] = "learn"
+                elif ext.get("mode") == "learn":
+                    ext["mode"] = "auto" if ext.get("enabled", True) else "off"
+            if "learn_target" in body:
+                ext["learn_target"] = body["learn_target"]
+            if "relative_mode" in body:
+                ext["relative_mode"] = bool(body["relative_mode"])
+            if body.get("clear_map") is True:
+                self.midi.set_external_cc_map({})
+            if isinstance(body.get("cc_map"), dict):
+                self.midi.set_external_cc_map(body["cc_map"])
+            if isinstance(body.get("bind"), dict):
+                bd = body["bind"]
+                key = bd.get("key")
+                if not key and "cc" in bd:
+                    ch = max(0, min(15, int(bd.get("channel", 0))))
+                    cc = int(bd["cc"]) & 0x7F
+                    key = f"cc:{ch}:{cc}"
+                if key:
+                    target = bd.get("target") if "target" in bd else {k: v for k, v in bd.items() if k not in ("key", "channel", "cc")}
+                    cc_map = dict(ext.get("cc_map") or {})
+                    cc_map[str(key)] = self.midi._normalize_learn_target(target)
+                    self.midi.set_external_cc_map(cc_map)
+            if "unbind" in body and body["unbind"]:
+                cc_map = dict(ext.get("cc_map") or {})
+                cc_map.pop(str(body["unbind"]), None)
+                self.midi.set_external_cc_map(cc_map)
+            if isinstance(body.get("simulate_cc"), dict):
+                sc = body["simulate_cc"]
+                ch = max(0, min(15, int(sc.get("channel", 0))))
+                cc = int(sc.get("cc", 1)) & 0x7F
+                val = max(0, min(127, int(sc.get("value", 64))))
+                src = str(sc.get("source") or sc.get("source_name") or "Ableton Push 3 Port 3")
+                ev = self.midi.handle_midi_message(bytes([0xB0 | ch, cc, val]), source_name=src, is_external=True)
+            self.render_and_push()
+            ms = self.midi.status()
+            return {
+                "ok": True,
+                "event": ev,
+                "external": ms["external"],
+                "controllers": ms["controllers"],
+                "recent_midi": ms["recent_midi"],
+            }
 
     def probe_hardware(self, *, smoke_test: bool = False) -> Dict[str, Any]:
         usb_devices = self.display.probe()
@@ -338,6 +756,48 @@ def handle_get(path: str, q: Optional[dict] = None) -> Optional[Tuple]:
         return 200, {"ok": True, "mappings": dict(bridge.midi.mappings)}
     if path == "/api/daw/push/looper":
         return 200, {"ok": True, "looper": bridge.midi.looper.to_dict()}
+    if path == "/api/daw/push/layout":
+        return 200, {
+            "ok": True,
+            "layout": bridge.midi.layout,
+            "mode": bridge.midi.mode,
+            "looper_sublayout": bridge.midi.looper_sublayout,
+            "available_layouts": list(PUSH_LAYOUTS),
+        }
+    if path in ("/api/daw/push/drum-editor", "/api/daw/push/drum_editor"):
+        return 200, {
+            "ok": True,
+            "drum_editor": bridge.midi.status()["drum_editor"],
+            "overrides": bridge.midi.get_drum_pad_overrides(),
+        }
+    if path == "/api/daw/push/synth":
+        return 200, {
+            "ok": True,
+            "synth": bridge.midi.status()["synth"],
+            "catalog": {k: list(v) for k, v in SYNTH_PATCH_CATALOG.items()},
+            "scales": list(SCALE_INTERVALS.keys()),
+            "led_grid": bridge.midi.get_led_grid_payload(),
+        }
+    if path == "/api/daw/push/visualizer":
+        return 200, {
+            "ok": True,
+            "visualizer": bridge.midi.status()["visualizer"],
+            "led_grid": bridge.midi.get_led_grid_payload(),
+        }
+    if path == "/api/daw/push/options":
+        ms = bridge.midi.status()
+        return 200, {"ok": True, "options": ms["options"], "pedalboard": ms["pedalboard"]}
+    if path == "/api/daw/push/external":
+        ms = bridge.midi.status()
+        return 200, {
+            "ok": True,
+            "external": ms["external"],
+            "controllers": ms["controllers"],
+            "recent_midi": ms["recent_midi"],
+        }
+    if path == "/api/daw/push/controllers":
+        ms = bridge.midi.status()
+        return 200, {"ok": True, "controllers": ms["controllers"], "recent_midi": ms["recent_midi"]}
     return 404, {"error": "unknown push endpoint"}
 
 
@@ -366,19 +826,46 @@ def handle_post(path: str, body: Dict[str, Any]) -> Optional[Tuple]:
             return 200, bridge.handle_input(body)
         if path == "/api/daw/push/looper":
             return 200, bridge.handle_looper(body)
+        if path == "/api/daw/push/layout":
+            return 200, bridge.set_layout(str(body.get("layout") or ""))
+        if path in ("/api/daw/push/drum-editor", "/api/daw/push/drum_editor"):
+            return 200, bridge.handle_drum_editor(body)
+        if path in ("/api/daw/push/live-rig", "/api/daw/push/live_rig"):
+            return 200, bridge.handle_live_rig(body)
+        if path == "/api/daw/push/synth":
+            return 200, bridge.handle_synth(body)
+        if path == "/api/daw/push/visualizer":
+            return 200, bridge.handle_visualizer(body)
+        if path == "/api/daw/push/options":
+            return 200, bridge.handle_options(body)
+        if path == "/api/daw/push/external":
+            return 200, bridge.handle_external(body)
         if path == "/api/daw/push/touchstrip":
+            if "override" in body and body["override"] is not None:
+                bridge.midi.set_touch_strip_override(str(body["override"]))
             ev = bridge.midi.set_touch_strip(float(body.get("value", 0.0)), touched=body.get("touched"))
             bridge.render_and_push()
             return 200, {"ok": True, "event": ev, "touch_strip": dict(bridge.midi.touch_strip)}
         if path == "/api/daw/push/pedalboard":
-            if "view" in body and body["view"] in ("single", "board"):
+            if "view" in body and body["view"] in PEDALBOARD_VIEWS:
                 bridge.midi.pedalboard_state["view"] = body["view"]
             if "parallel_split" in body:
                 bridge.midi.pedalboard_state["parallel_split"] = bool(body["parallel_split"])
             if "parallel_mix" in body:
                 bridge.midi.pedalboard_state["parallel_mix"] = max(0.0, min(1.0, float(body["parallel_mix"])))
+            if "preset_index" in body and body["preset_index"] is not None:
+                bridge.midi.pedalboard_state["preset_index"] = max(0, min(63, int(body["preset_index"])))
+            if "dry_wet" in body and body["dry_wet"] is not None:
+                bridge.midi.pedalboard_state["dry_wet"] = round(max(0.0, min(1.0, float(body["dry_wet"]))), 3)
+            if "options_open" in body:
+                bridge.midi.pedalboard_state["options_open"] = bool(body["options_open"])
+            if "options_index" in body and body["options_index"] is not None:
+                bridge.midi.pedalboard_state["options_index"] = max(0, min(7, int(body["options_index"])))
+            if "device_enabled" in body:
+                bridge.midi.pedalboard_state["device_enabled"] = bool(body["device_enabled"])
+            bridge.midi.push_button_leds_to_hardware()
             bridge.render_and_push()
-            return 200, {"ok": True, "pedalboard": dict(bridge.midi.pedalboard_state)}
+            return 200, {"ok": True, "pedalboard": dict(bridge.midi.pedalboard_state), "options": bridge.midi.get_options_summary()}
         if path == "/api/daw/push/morph":
             for k in ("x", "y", "z"):
                 if k in body:
@@ -412,9 +899,11 @@ def handle_post(path: str, body: Dict[str, Any]) -> Optional[Tuple]:
             bridge.render_and_push()
             return 200, {"ok": True, "review": bridge.midi.status()["review"], "led_grid": bridge.midi.get_led_grid_payload()}
         if path == "/api/daw/push/drummer":
-            for k in ("swing", "humanize", "groove_lock", "velocity", "kick_punch", "hat_groove", "kit_drive", "repeat_div", "active_step", "last_hit", "last_chord"):
+            for k in ("swing", "humanize", "groove_lock", "velocity", "kick_punch", "hat_groove", "kit_drive", "repeat_div", "active_step", "last_hit", "last_chord", "kit"):
                 if k in body:
                     bridge.midi.drummer_state[k] = body[k]
+            if "kit" in body and body["kit"]:
+                bridge.midi.drum_editor_state["kit"] = str(body["kit"])
             if isinstance(body.get("steps"), list) and len(body["steps"]) == 16:
                 bridge.midi.drummer_state["steps"] = [int(x) % 3 for x in body["steps"]]
             bridge.midi.refresh_led_grid()

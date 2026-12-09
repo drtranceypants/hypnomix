@@ -333,8 +333,8 @@ class TestPush3MidiBridge:
             # Undo back to overdubbing
             m.looper.undo(0)
             assert m.looper.slots[0].state == "overdubbing"
-            # Clear slot 0 (row 4 col 0)
-            m.handle_midi_message(bytes([0x90, coords_to_pad_note(4, 0), 100]))
+            # Clear selected slot 0 (row 4 col 4 = CLEAR SEL; row 4 cols 0..3 = 1B/2B/4B/8B)
+            m.handle_midi_message(bytes([0x90, coords_to_pad_note(4, 4), 100]))
             assert m.looper.slots[0].state == "empty"
 
             # Custom user mappings persist & reload
@@ -565,3 +565,266 @@ console.log(JSON.stringify({{
         assert out["hitBypass"] == {"kind": "bypass"}
         assert out["hitEnc"] == {"kind": "encoder", "index": 2}
         assert out["opCount"] > 200
+
+
+# ── 5. Expanded Push 3 Ecosystem: Buttons, External Knobs, Layouts, Drum Editor,
+#       MPE 24-Pad Drums, 20-Patch MPE Synth, Freeform Looper, Companion & Rainbow ──
+
+class TestPush3ExpandedEcosystem:
+    def test_full_buttons_external_knobs_and_virtual_exclusion(self) -> None:
+        from hypnomix.app.push3_midi import BUTTON_CCS, CoreMidiPortDiscovery
+        assert len(BUTTON_CCS) >= 44
+        assert BUTTON_CCS[30] == "setup"
+        assert BUTTON_CCS[35] == "convert"
+        assert BUTTON_CCS[69] == "lock"
+        assert BUTTON_CCS[70] == "capture"
+
+        # Logic Pro / IAC virtual ports excluded by default
+        assert CoreMidiPortDiscovery.is_virtual_daw_port("Logic Pro Virtual Out") is True
+        assert CoreMidiPortDiscovery.is_virtual_daw_port("IAC Driver Bus 1") is True
+        assert CoreMidiPortDiscovery.is_virtual_daw_port("Ableton Push 3 Port 3") is False
+        assert CoreMidiPortDiscovery.classify_port_kind("Ableton Push 3 Port 3") == "push3_ext"
+        assert CoreMidiPortDiscovery.classify_port_kind("Akai LPD8") == "external_midi"
+        assert CoreMidiPortDiscovery.classify_port_kind("Logic Pro Virtual Out") is None
+
+        with tempfile.TemporaryDirectory() as td:
+            mpath = Path(td) / "ext_map.json"
+            sent: List[bytes] = []
+            m = Push3MidiBridge(mappings_path=mpath, midi_out_sink=sent.append)
+
+            # Hardware button LEDs push cleanly
+            m.push_button_leds_to_hardware({"playing": True, "recording": True, "metronome": True})
+            assert any(len(pkt) == 3 and pkt[0] == 0xB0 and pkt[1] == 85 for pkt in sent)
+
+            # Jog, Tempo, Swing encoders
+            ev_jog = m.handle_midi_message(bytes([0xB0, 80, 1]))
+            assert ev_jog["kind"] == "jog_wheel" and ev_jog["steps"] == 1
+            ev_tmp = m.handle_midi_message(bytes([0xB0, 14, 2]))
+            assert ev_tmp["kind"] in ("tempo_encoder", "tempo_turn") and ev_tmp["steps"] == 2
+            ev_swg = m.handle_midi_message(bytes([0xB0, 15, 127]))
+            assert ev_swg["kind"] in ("swing_encoder", "swing_turn") and ev_swg["steps"] == -1
+
+            # External knob auto-mapping (Port 3 / USB) & MIDI Learn persistence
+            ev_ext0 = m.handle_midi_message(bytes([0xB0, 1, 64]), source_name="Akai LPD8", is_external=True)
+            assert ev_ext0["kind"] == "external_knob" and ev_ext0["encoder"] == 0
+            ev_ext = m.handle_midi_message(bytes([0xB0, 21, 64]), source_name="Akai LPD8", is_external=True)
+            assert ev_ext["kind"] == "external_knob" and ev_ext["encoder"] == 5
+            m.external_state["learn_active"] = True
+            m.external_state["learn_target"] = "encoder_5"
+            ev_lrn = m.handle_midi_message(bytes([0xB2, 99, 100]), source_name="Ableton Push 3 Port 3", is_external=True)
+            assert ev_lrn["kind"] == "external_learned"
+            assert (ev_lrn["target"] == "encoder_5" or (isinstance(ev_lrn["target"], dict) and ev_lrn["target"].get("target") == "encoder_5"))
+            assert m.external_state["learn_active"] is False
+            m2 = Push3MidiBridge(mappings_path=mpath)
+            saved_ext = m2.mappings["external_cc"]["cc:2:99"]
+            assert (saved_ext == "encoder_5" or (isinstance(saved_ext, dict) and saved_ext.get("target") == "encoder_5"))
+            assert len(m.status()["recent_midi"]) >= 4
+
+    def test_layouts_drum_hold_editor_live_sources_freeform_and_mpe_synth(self) -> None:
+        from hypnomix.app.push3_midi import (
+            PUSH_LAYOUTS, LOOPER_MPE_DRUM_PADS, DRUM_EDITOR_PAGES, SYNTH_PATCH_CATALOG,
+            SCALE_INTERVALS, DRUM_HOLD_EDIT_SEC,
+        )
+        assert len(PUSH_LAYOUTS) >= 13
+        assert len(LOOPER_MPE_DRUM_PADS) == 24
+        assert LOOPER_MPE_DRUM_PADS[(0, 0)]["drum"] == "kick_808"
+        assert LOOPER_MPE_DRUM_PADS[(1, 0)]["drum"] == "snare_crisp"
+        assert LOOPER_MPE_DRUM_PADS[(2, 0)]["drum"] == "hat_closed"
+        assert len(DRUM_EDITOR_PAGES) == 3
+        assert sum(len(v) for v in SYNTH_PATCH_CATALOG.values()) == 20
+        assert len(SCALE_INTERVALS) >= 10
+
+        with tempfile.TemporaryDirectory() as td:
+            m = Push3MidiBridge(mappings_path=Path(td) / "lay.json")
+
+            # Layout switching
+            m.set_layout("looper_drums")
+            assert m.mode == "looper" and m.looper_sublayout == "drums" and m.layout == "looper_drums"
+
+            # Drum hit + 450ms hold -> opens 3-page Drum Sound Editor
+            import time as _t
+            ev_hit = m.handle_midi_message(bytes([0x90, coords_to_pad_note(0, 0), 115]))
+            assert ev_hit["kind"] == "looper_drum" and ev_hit["drum"] == "kick_808"
+            m._drum_hold_start[(0, 0)] = _t.monotonic() - DRUM_HOLD_EDIT_SEC - 0.1
+            hold_evs = m.check_looper_holds()
+            assert any(e["kind"] == "drum_editor_open" and e["pad_id"] == "kick_808" for e in hold_evs)
+            assert m.drum_editor_state["active"] is True
+
+            # Page 0 -> encoder 0 adjusts tune; Page 1 -> encoder 0 adjusts boom
+            ev_p0 = m.handle_midi_message(bytes([0xB0, ENCODER_CCS[0], 2]))
+            assert ev_p0["kind"] == "drum_editor_param" and ev_p0["param"] == "tune"
+            m.set_drum_editor_page(1)
+            ev_p1 = m.handle_midi_message(bytes([0xB0, ENCODER_CCS[0], 4]))
+            assert ev_p1["kind"] == "drum_editor_param" and ev_p1["param"] == "boom"
+            m.close_drum_editor()
+            assert m.drum_editor_state["active"] is False
+
+            # Row 3 live switcher: BASS switches to looper_synth + re-tap cycles bass patches
+            m.handle_midi_message(bytes([0x90, coords_to_pad_note(3, 1), 100]))
+            assert m.looper_sublayout == "synth" and m.synth_state["category"] == "bass"
+            p_first = m.synth_state["patch_id"]
+            m.handle_midi_message(bytes([0x90, coords_to_pad_note(3, 1), 100]))
+            assert m.synth_state["patch_id"] != p_first
+
+            # Scale-locked synth note in looper_synth (rows 0..2) & full 64-pad mpe_synth
+            ev_sn = m.handle_midi_message(bytes([0x90, coords_to_pad_note(0, 0), 110]))
+            assert ev_sn["kind"] == "synth_note" and ev_sn["pressed"] is True and ev_sn["is_root"] is True
+            m.set_layout("mpe_synth")
+            assert m.mode == "mpe" and m.layout == "mpe_synth"
+            ev_sn64 = m.handle_midi_message(bytes([0x90, coords_to_pad_note(7, 7), 100]))
+            assert ev_sn64["kind"] == "synth_note" and ev_sn64["note"] > ev_sn["note"]
+
+            # Freeform looper master cycle & integer multiplier snapping + clear_all reset
+            m.set_layout("looper_drums")
+            m.looper.set_timing_mode("freeform")
+            m.looper.trigger(0, now=2000.0)
+            m.looper.trigger(0, now=2004.0)  # 4.0s exact master cycle
+            assert m.looper.master_duration_s == pytest.approx(4.0, abs=0.05)
+            assert m.looper.freeform_bpm is not None and m.looper.freeform_bpm > 0
+            m.looper.trigger(1, now=2010.0)
+            m.looper.trigger(1, now=2017.8)  # ~7.8s -> snaps to 2x (8.0s)
+            assert m.looper.slots[1].multiplier == 2
+            assert m.looper.slots[1].duration_s == pytest.approx(8.0, abs=0.05)
+            m.looper.clear_all()
+            assert m.looper.master_duration_s is None
+
+            # Live Rig preset assigns dedicated sources across all 8 slots
+            m.looper.apply_live_rig()
+            assert m.looper.slots[0].input_source == "drums"
+            assert m.looper.slots[2].input_source == "synth"
+            assert m.looper.slots[4].input_source == "input_1"
+            assert m.looper.slots[5].input_source == "input_2"
+
+    def test_closeup_options_rainbow_drum_editor_renders_and_rest_routes(self) -> None:
+        from hypnomix.app import push3_bridge as P3
+        r = PushPedalboardRenderer()
+
+        # Close-up renders across all 5 plugin families + Options overlay + 5 Rainbow styles + 3 Drum Editor pages
+        for kind in ("eq", "comp", "sat", "reverb", "entrancer"):
+            rgb = r.render({
+                "mode": "pedalboard",
+                "pedalboard": {"view": "closeup", "options_open": False},
+                "device": {"name": f"Test {kind}", "kind": kind, "on": True, "params": [{"n": f"P{i}", "v": 0.5} for i in range(8)]},
+            })
+            assert rgb.shape == (DISPLAY_HEIGHT, DISPLAY_WIDTH, 3) and int(rgb.std()) > 15
+        rgb_opt = r.render({"mode": "pedalboard", "pedalboard": {"view": "single", "options_open": True}})
+        assert int(rgb_opt.std()) > 15
+        for style in ("spectrum", "spiral", "plasma", "vu", "ripple"):
+            rgb_v = r.render({"mode": "visualizer", "visualizer": {"style": style, "ripples": [{"row": 3, "col": 4, "vel": 1.0, "age": 0.2}]}})
+            assert int(rgb_v.std()) > 15
+        for pg in (0, 1, 2):
+            rgb_d = r.render({"mode": "looper", "drum_editor": {"active": True, "pad_id": "kick_808", "pad_label": "808 SUB", "page": pg, "params": {"tune": 4, "boom": 70}}})
+            assert int(rgb_d.std()) > 15
+
+        # REST routes (both hyphen & underscore aliases)
+        try:
+            c1, d1 = DAW.handle_post("/api/daw/push/layout", {"layout": "looper_synth"})
+            assert c1 == 200 and d1["layout"] == "looper_synth"
+            c2, d2 = DAW.handle_post("/api/daw/push/drum-editor", {"action": "open", "pad_id": "kick_808"})
+            assert c2 == 200 and d2["drum_editor"]["active"] is True
+            c3, d3 = DAW.handle_post("/api/daw/push/drum_editor", {"action": "param", "pad_id": "kick_808", "param": "boom", "value": 75})
+            assert c3 == 200 and d3["drum_editor"]["params"]["boom"] == 75
+            c4, d4 = DAW.handle_post("/api/daw/push/drum_editor", {"action": "encoder", "encoder": 0, "delta": 0.1})
+            assert c4 == 200 and d4["ok"] is True
+            c5, d5 = DAW.handle_post("/api/daw/push/synth", {"action": "patch", "patch_id": "nebula_shimmer"})
+            assert c5 == 200 and d5["synth"]["patch_id"] == "nebula_shimmer"
+            c6, d6 = DAW.handle_post("/api/daw/push/visualizer", {"style": "plasma", "mirror": True})
+            assert c6 == 200 and d6["visualizer"]["style"] == "plasma"
+            c7, d7 = DAW.handle_post("/api/daw/push/options", {"options_open": True})
+            assert c7 == 200 and d7["pedalboard"]["options_open"] is True
+            c8, d8 = DAW.handle_post("/api/daw/push/live_rig", {"layout": "looper_drums"})
+            assert c8 == 200 and d8["ok"] is True
+            c9, d9 = DAW.handle_get("/api/daw/push/controllers", {}, "tok")
+            assert c9 == 200 and "controllers" in d9
+        finally:
+            P3._shutdown_singleton()
+
+    def test_all_new_studio_js_css_syntax_csp_and_e2e_vm_integration(self) -> None:
+        js_files = [
+            "mpe_drums.js",
+            "mpe_synth.js",
+            "looper_audio.js",
+            "looper_view.js",
+            "push_pedalboard.js",
+            "push_bridge.js",
+            "controller_companion.js",
+            "app.js",
+        ]
+        for name in js_files:
+            p = DAW_JS / name
+            assert p.exists(), f"missing {name}"
+            subprocess.run(["node", "--check", str(p)], check=True)
+            if name != "app.js":
+                src = p.read_text(encoding="utf-8")
+                assert ".innerHTML" not in src, f"CSP innerHTML in {name}"
+                assert ".outerHTML" not in src, f"CSP outerHTML in {name}"
+                assert "eval(" not in src, f"CSP eval in {name}"
+                assert "new Function" not in src, f"CSP new Function in {name}"
+
+        for css_name in ("push_lcd.css", "looper_view.css", "controller_companion.css"):
+            css = (DAW_CSS / css_name).read_text(encoding="utf-8")
+            assert "color-mix(" not in css, f"Safari 15 color-mix in {css_name}"
+
+        html = DAW_HTML.read_text(encoding="utf-8")
+        for needle in (
+            'href="css/looper_view.css"',
+            'href="css/controller_companion.css"',
+            'src="js/mpe_drums.js"',
+            'src="js/mpe_synth.js"',
+            'src="js/looper_audio.js"',
+            'src="js/looper_view.js"',
+            'src="js/controller_companion.js"',
+            'id="tabLooper"',
+            'id="viewLooper"',
+            'id="viewController"',
+            'id="btnControllers"',
+        ):
+            assert needle in html, f"missing {needle} in index.html"
+
+        # Full cross-module Node VM integration: load mpe_drums + mpe_synth + looper_audio + push_pedalboard together
+        script = f"""
+const fs = require('fs');
+const vm = require('vm');
+const noop = () => {{}};
+const ctx = {{
+  window: {{}},
+  console, Math, Number, String, Array, Object, Date, JSON, Set, Map,
+  Uint8Array, Uint16Array, Float32Array, Int16Array,
+  setTimeout: (fn) => {{ const t = setTimeout(fn, 1); if (t && t.unref) t.unref(); return t; }},
+  clearTimeout,
+  setInterval: () => 0,
+  clearInterval: noop,
+  requestAnimationFrame: noop,
+  cancelAnimationFrame: noop,
+  localStorage: {{ _d: {{}}, getItem(k) {{ return this._d[k] || null; }}, setItem(k, v) {{ this._d[k] = String(v); }}, removeItem(k) {{ delete this._d[k]; }} }},
+}};
+ctx.window = ctx;
+ctx.globalThis = ctx;
+vm.createContext(ctx);
+for (const fp of {[str(DAW_JS / f) for f in ("mpe_drums.js", "mpe_synth.js", "looper_audio.js", "push_pedalboard.js")]}) {{
+  vm.runInContext(fs.readFileSync(fp, 'utf8'), ctx);
+}}
+const HX = ctx.HX;
+if (HX.mpeDrums.PADS.length !== 24) throw new Error('expected 24 drum pads');
+if (HX.mpeSynth.getPatchList().length !== 20) throw new Error('expected 20 synth patches');
+if (HX.mpeSynth.getPadGrid(3, 8).length !== 24) throw new Error('expected 24 looper synth pads');
+if (HX.mpeSynth.getPadGrid(8, 8).length !== 64) throw new Error('expected 64 mpe synth pads');
+HX.mpeDrums.setPadParam('kick_808', 'boom', 82);
+if (HX.mpeDrums.getPadParams('kick_808').boom !== 82) throw new Error('drum editor boom failed');
+HX.looperAudio.applyLiveRigPreset();
+const slots = HX.looperAudio.getState().slots;
+if (slots[0].assignedSource !== 'drums' || slots[2].assignedSource !== 'synth' || slots[4].assignedSource !== 'input_1') {{
+  throw new Error('live rig preset mismatch');
+}}
+console.log(JSON.stringify({{
+  ok: true,
+  drums: HX.mpeDrums.PADS.length,
+  synths: HX.mpeSynth.getPatchList().length,
+  boom: HX.mpeDrums.getPadParams('kick_808').boom,
+  rigSources: slots.map((s) => s.assignedSource),
+}}));
+"""
+        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
+        res = json.loads(proc.stdout.strip())
+        assert res["ok"] is True and res["drums"] == 24 and res["synths"] == 20 and res["boom"] == 82
+        assert res["rigSources"] == ["drums", "drums", "synth", "synth", "input_1", "input_2", "stereo_1_2", "all"]

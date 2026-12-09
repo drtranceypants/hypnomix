@@ -1747,7 +1747,21 @@ button { cursor: default; }
 .app[data-view="review"] .view-review,
 .app[data-view="record"] .view-record,
 .app[data-view="dj"] .view-dj,
+.app[data-view="looper"] .view-looper,
+.app[data-view="controller"] .view-controller,
 .app[data-view="modular"] .view-modular { display: flex; }
+.app[data-view="controller"] {
+  --browser-w: 0px;
+  --bottom-h: 0px;
+  grid-template-columns: 0px minmax(0, 1fr) !important;
+  grid-template-rows: var(--app-h) minmax(var(--top-h), auto) minmax(0, 1fr) 0px max(30px, var(--status-h)) !important;
+  grid-template-areas: "appbar appbar" "top top" "main main" "main main" "status status" !important;
+}
+.app[data-view="controller"] .sidecol,
+.app[data-view="controller"] .devices,
+.app[data-view="controller"] .bottom-row { display: none !important; }
+.app[data-view="looper"] { --bottom-h: 0px; }
+.app[data-view="looper"] .devices { display: none; }
 #main.main { display: flex; flex-direction: column; }
 #main > .engine-notice { flex: none; }
 #main > .view { position: relative; inset: auto; flex: 1 1 0; min-height: 0; width: 100%; height: auto; }

@@ -533,6 +533,8 @@
   let mixerSavedBottom = null;
   let reviewSavedDock = null;
   let modularSavedBottom = null;
+  let looperSavedBottom = null;
+  let controllerSavedPanels = null;
   HX.setView = function (v) {
     if (v === 'create' && !(HX.getGenerativeMode && HX.getGenerativeMode())) v = 'arrange';
     const prev = S.ui.view;
@@ -542,6 +544,18 @@
     } else if (prev === 'modular' && v !== 'modular' && modularSavedBottom !== null) {
       app.classList.toggle('bottom-min', modularSavedBottom);
       modularSavedBottom = null;
+    } else if (prev === 'looper' && v !== 'looper' && looperSavedBottom !== null) {
+      app.classList.toggle('bottom-min', looperSavedBottom);
+      looperSavedBottom = null;
+      if (HX.looperView && typeof HX.looperView.unmount === 'function') HX.looperView.unmount();
+    } else if (prev === 'controller' && v !== 'controller') {
+      if (controllerSavedPanels) {
+        app.classList.toggle('browser-min', controllerSavedPanels.browser);
+        app.classList.toggle('bottom-min', controllerSavedPanels.bottom);
+        app.classList.toggle('dock-min', controllerSavedPanels.dock);
+        controllerSavedPanels = null;
+      }
+      if (HX.controllerCompanion && typeof HX.controllerCompanion.unmount === 'function') HX.controllerCompanion.unmount();
     } else if (prev === 'record' && v !== 'record' && recordSavedBottom !== null) {
       app.classList.toggle('bottom-min', recordSavedBottom);
       recordSavedBottom = null;
@@ -580,6 +594,27 @@
       const mrHost = HX.$('#viewModular');
       if (mrHost && HX.modularRack && typeof HX.modularRack.mount === 'function') {
         HX.modularRack.mount(mrHost);
+      }
+    } else if (v === 'looper' && (prev !== 'looper' || !app.dataset.view)) {
+      if (looperSavedBottom === null) looperSavedBottom = app.classList.contains('bottom-min');
+      app.classList.add('bottom-min');
+      const lpHost = HX.$('#viewLooper');
+      if (lpHost && HX.looperView && typeof HX.looperView.mount === 'function') {
+        HX.looperView.mount(lpHost);
+      }
+    } else if (v === 'controller' && (prev !== 'controller' || !app.dataset.view)) {
+      if (!controllerSavedPanels) {
+        controllerSavedPanels = {
+          browser: app.classList.contains('browser-min'),
+          bottom: app.classList.contains('bottom-min'),
+          dock: app.classList.contains('dock-min'),
+        };
+      }
+      app.classList.add('browser-min', 'bottom-min', 'dock-min');
+      if (HX.browserPopout && HX.browserPopout.close) HX.browserPopout.close();
+      const ctrlHost = HX.$('#viewController');
+      if (ctrlHost && HX.controllerCompanion && typeof HX.controllerCompanion.mount === 'function') {
+        HX.controllerCompanion.mount(ctrlHost);
       }
     } else if ((v === 'review' && prev !== 'review') || (v === 'review' && prev === 'review' && !app.dataset.view)) {
       reviewSavedDock = {
@@ -1071,7 +1106,7 @@
         const tog = (id, on) => { const b = HX.$('#' + id); if (b) b.classList.toggle('checked', !!on); };
         tog('btnViewToggleBrowser', !app.classList.contains('browser-min'));
         tog('btnViewToggleDevices', !app.classList.contains('bottom-min') && curV !== 'review');
-        tog('btnViewTogglePush3', !!(HX.push3 && HX.push3.isOpen && HX.push3.isOpen()));
+        tog('btnViewTogglePush3', curV === 'controller' || !!(HX.push3 && HX.push3.isOpen && HX.push3.isOpen()));
         tog('btnViewToggleAssistant', !app.classList.contains('dock-min'));
         tog('btnViewFloatAssistant', app.classList.contains('as-floating'));
       };
@@ -4601,6 +4636,7 @@
     if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'm' && (!HX.getKeymap || HX.getKeymap() === 'ableton')) {   /* MIDI Map: the Live-style keymap only (FL/Logic-style use ⌘M) */ e.preventDefault(); const b = HX.$('#btnMidiMap'); if (b) b.click(); return; }
     if (mod && !e.altKey && !e.shiftKey && e.key === '7' && HX.getGenerativeMode && HX.getGenerativeMode()) { e.preventDefault(); HX.setView('create'); return; }
     if (mod && !e.altKey && !e.shiftKey && e.key === '8') { e.preventDefault(); HX.setView('modular'); return; }
+    if (mod && !e.altKey && !e.shiftKey && e.key === '9') { e.preventDefault(); HX.setView('looper'); return; }
     if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') {
       e.preventDefault();
       if (app.classList.contains('browser-min') && HX.toggleBrowser) HX.toggleBrowser();
@@ -4833,6 +4869,10 @@
   if (HX.lowLatency && HX.lowLatency.init) HX.lowLatency.init();
   if (HX.cueMon && HX.cueMon.init) HX.cueMon.init();
   if (HX.midiMap && HX.midiMap.init) HX.midiMap.init();
+  if (HX.controllerCompanion && typeof HX.controllerCompanion.mountMenu === 'function') {
+    const ctrlMenuBtn = HX.$('#btnControllers');
+    if (ctrlMenuBtn) HX.controllerCompanion.mountMenu(ctrlMenuBtn);
+  }
   if (HX.prefs.get('browserMin', false) === true) HX.$('#app').classList.add('browser-min');
   if (HX.prefs.get('bottomMin', false) === true) HX.$('#app').classList.add('bottom-min');   /* the Devices / Clip panel stays folded if it was */
   if (HX.prefs.get('dockMin', false) === true) HX.$('#app').classList.add('dock-min');   /* the Assistant stays hidden if it was */
@@ -4844,7 +4884,7 @@
     const qView = (typeof location !== 'undefined' && location.search && typeof URLSearchParams === 'function')
       ? (new URLSearchParams(location.search).get('view') || '').toLowerCase() : '';
     const reqView = qView || hView;
-    if (reqView === 'modular' || reqView === 'dj' || reqView === 'arrange' || reqView === 'session' || reqView === 'mixer' || reqView === 'review' || reqView === 'record') {
+    if (reqView === 'modular' || reqView === 'dj' || reqView === 'looper' || reqView === 'controller' || reqView === 'arrange' || reqView === 'session' || reqView === 'mixer' || reqView === 'review' || reqView === 'record') {
       v = reqView;
     }
   } catch (e) {}

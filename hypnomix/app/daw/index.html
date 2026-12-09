@@ -16,6 +16,8 @@
 <link rel="stylesheet" href="css/modular_rack.css">
 <link rel="stylesheet" href="css/dj_hardware.css">
 <link rel="stylesheet" href="css/push_lcd.css">
+<link rel="stylesheet" href="css/looper_view.css">
+<link rel="stylesheet" href="css/controller_companion.css">
 <link rel="stylesheet" href="css/gen_sidebar.css">
 <link rel="stylesheet" href="css/emulator.css">
 <link rel="stylesheet" href="css/emulator_ableton.css">
@@ -143,6 +145,8 @@
           <button class="top-pop-item" data-view-menu="record" type="button" role="menuitem"><span>Record View</span><kbd>⌘5</kbd></button>
           <button class="top-pop-item" data-view-menu="dj" type="button" role="menuitem"><span>DJ View</span><kbd>⌘6</kbd></button>
           <button class="top-pop-item" data-view-menu="modular" type="button" role="menuitem"><span>Modular Rack</span><kbd>⌘8</kbd></button>
+          <button class="top-pop-item" data-view-menu="looper" type="button" role="menuitem"><span>Loop Station</span><kbd>⌘9</kbd></button>
+          <button class="top-pop-item" data-view-menu="controller" type="button" role="menuitem"><span>Control Surface Companion</span><kbd>⌥⇧P</kbd></button>
           <div class="top-pop-sep" role="separator"></div>
           <button class="top-pop-item" id="btnViewToggleBrowser" type="button" role="menuitem"><span>Toggle Library Browser</span><kbd>⌘⌥B</kbd></button>
           <button class="top-pop-item" id="btnViewToggleDevices" type="button" role="menuitem"><span>Toggle Bottom Device Rack</span><kbd>⌘⌥P</kbd></button>
@@ -273,6 +277,7 @@
         <button data-view="review" data-info="HypnoMix review loop: scan findings, A/B, approve · ⌘4">Review <span class="badge" id="reviewBadge"></span></button>
         <button data-view="record" data-info="Record mode: inputs, big clock, meter bridge, soundcheck · ⌘5">Record</button>
         <button data-view="dj" data-info="DJ mode: Entrancer live performance rack, 3-band kill EQ, washout &amp; momentary FX · ⌘6">DJ</button>
+        <button data-view="looper" id="tabLooper" data-info="Loop Station: 8-slot Ditto/Boss hardware looper with Grid/Freeform timing, 24-pad MPE Drum Kit, 20-patch MPE Synth &amp; Input 1/2 routing · ⌘9">Looper</button>
         <button data-view="modular" id="tabModular" data-info="Modular Rack: clean-room Eurorack synthesizer with 22-node Verlet braided patch cables, 10 modules &amp; P31 CRT monitor · ⌘8">Modular</button>
         <button data-view="create" id="tabCreate" hidden data-info="Compose: Generative Music Studio — compose from scratch or add key- and tempo-locked instruments · ⌘7 (enabled in Settings)">✦ Compose</button>
       </nav>
@@ -410,6 +415,8 @@
     <section class="view view-review" id="viewReview"></section>
     <section class="view view-record" id="viewRecord"></section>
     <section class="view view-dj" id="viewDj" aria-label="DJ Mode"></section>
+    <section class="view view-looper" id="viewLooper" aria-label="Loop Station"></section>
+    <section class="view view-controller" id="viewController" aria-label="Control Surface Companion"></section>
     <section class="view view-modular" id="viewModular" aria-label="HypnoMix Modular Rack"></section>
     <section class="view view-create" id="viewCreate" aria-label="Compose — Generative Music"></section>
   </main>
@@ -428,7 +435,8 @@
       <button type="button" class="ptog on" id="togBrowser" aria-pressed="true" data-info="Show or hide the Library (folders; their items open in the pop-out) · ⌘⌥B">Library</button>
       <button type="button" class="ptog on" id="togDevices" aria-pressed="true" data-info="Show or hide the Devices / Clip lower bar · ⌘⌥P">Devices</button>
       <button type="button" class="ptog" id="togControls" aria-pressed="false" data-info="Knobs: single-row performance knob rack across the bottom bar (Filter, Resonance, Washout, Reverb, Delay, Phaser, Width, Pump, Warmth, Trance)">Knobs</button>
-      <button type="button" class="ptog" id="togPush3" aria-pressed="false" data-info="Push 3 Live 960×160 Guitar Pedalboard LCD Mirror, Touch Encoders, DJ Touch FX &amp; Looper · ⌥⇧P">Push 3</button>
+      <button type="button" class="ptog hx-ctrl-menu-btn" id="btnControllers" aria-haspopup="menu" aria-expanded="false" data-info="Compatible Hardware Controllers (Ableton Push 3, Push 2, External USB MIDI Controllers) · auto-lights up when connected">Controllers ▾</button>
+      <button type="button" class="ptog" id="togPush3" hidden aria-pressed="false" data-info="Push 3 Master Control Surface Companion · ⌥⇧P">Push 3</button>
       <button type="button" class="ptog" id="btnLayoutMenu" aria-haspopup="menu" aria-expanded="false" aria-controls="layoutPop" data-info="Workspace layout presets (Edit, Mix, Focus) and Reset Layout">Layout ▾</button>
       <button type="button" class="ptog hx-status-fit" id="btnStatusFit" data-info="Fit all tracks, knobs, faders, scenes, or clips into the active view">Fit</button>
     </div>
@@ -546,8 +554,13 @@
 <script src="js/low_latency.js"></script>
 <script src="js/cue_monitor.js"></script>
 <script src="js/midi_map.js"></script>
+<script src="js/mpe_drums.js"></script>
+<script src="js/mpe_synth.js"></script>
+<script src="js/looper_audio.js"></script>
+<script src="js/looper_view.js"></script>
 <script src="js/push_pedalboard.js"></script>
 <script src="js/push_bridge.js"></script>
+<script src="js/controller_companion.js"></script>
 <script src="js/settings.js"></script>
 <script src="js/gen_sidebar.js"></script>
 <script src="js/app.js"></script>
