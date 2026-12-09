@@ -3,6 +3,14 @@
 All notable changes to HypnoMix are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the version numbers follow [Semantic Versioning](https://semver.org/).
 
+## [1.3.1] - 2026-12-09
+
+`1.3.0` was superseded before public release so `1.3.1` is the first public `1.3` release with green macOS and Windows CI.
+
+### Fixed
+
+- **CI test runner compatibility:** converted `tests/test_push3_pedalboard.py` to pure stdlib `unittest.TestCase` (removing the `pytest` import and using `json.dumps` for Windows JS file paths) so all macOS and Windows Python 3.9–3.12 test shards run cleanly without optional test dependencies.
+
 ## [1.3.0] - 2026-12-09
 
 `1.2.0` was superseded before public release, making `1.3.0` the first public release delivering both the `1.2.0`

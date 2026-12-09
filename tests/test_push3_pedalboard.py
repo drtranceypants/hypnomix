@@ -8,11 +8,11 @@ import base64
 import json
 import subprocess
 import tempfile
+import unittest
 from pathlib import Path
 from typing import List, Optional
 
 import numpy as np
-import pytest
 
 from hypnomix.app import daw as DAW
 from hypnomix.app.push3_bridge import Push3Bridge
@@ -116,7 +116,7 @@ class FakeUsbTransport(UsbBulkTransport):
 
 # ── 1. Push 3 / Push 2 RGB565 Frame Encoder & USB Display Driver Tests ───────
 
-class TestPush3DisplayEncoder:
+class TestPush3DisplayEncoder(unittest.TestCase):
     def test_constants_match_push_spec(self) -> None:
         assert ABLETON_VENDOR_ID == 0x2982
         assert PUSH3_PRODUCT_ID == 0x1969
@@ -219,7 +219,7 @@ class TestPush3DisplayEncoder:
 
 # ── 2. Push 3 MIDI / SysEx / 7 Modes / Looper / Custom Mappings Tests ────────
 
-class TestPush3MidiBridge:
+class TestPush3MidiBridge(unittest.TestCase):
     def test_relative_encoder_twos_complement(self) -> None:
         assert decode_relative_encoder(1) == 1
         assert decode_relative_encoder(5) == 5
@@ -272,7 +272,7 @@ class TestPush3MidiBridge:
             m.handle_midi_message(bytes([0xB0, 49, 127]))
             ev_fine = m.handle_midi_message(bytes([0xB0, ENCODER_CCS[2], 2]))
             assert ev_fine["fine"] is True
-            assert pytest.approx(ev_fine["delta"], rel=1e-4) == ev_turn["delta"] * 0.25
+            self.assertAlmostEqual(ev_fine["delta"], ev_turn["delta"] * 0.25, places=5)
 
             # Release touch
             m.handle_midi_message(bytes([0x90, ENCODER_TOUCH_NOTES[2], 0]))
@@ -399,7 +399,7 @@ class TestPush3MidiBridge:
 
 # ── 3. Server-Side 960x160 Pedalboard Renderer & REST Bridge Tests ───────────
 
-class TestPedalboardRendererAndBridge:
+class TestPedalboardRendererAndBridge(unittest.TestCase):
     def test_all_stompbox_categories_and_modes_render_cleanly(self) -> None:
         r = PushPedalboardRenderer()
         samples = [
@@ -475,7 +475,7 @@ class TestPedalboardRendererAndBridge:
 
 # ── 4. Browser Canvas Renderer & Mirror JS Tests (Node VM) ───────────────────
 
-class TestBrowserPush3Mirror:
+class TestBrowserPush3Mirror(unittest.TestCase):
     def test_index_html_and_css_wired_cleanly(self) -> None:
         html = DAW_HTML.read_text(encoding="utf-8")
         assert 'href="css/push_lcd.css"' in html
@@ -571,7 +571,7 @@ console.log(JSON.stringify({{
 # ── 5. Expanded Push 3 Ecosystem: Buttons, External Knobs, Layouts, Drum Editor,
 #       MPE 24-Pad Drums, 20-Patch MPE Synth, Freeform Looper, Companion & Rainbow ──
 
-class TestPush3ExpandedEcosystem:
+class TestPush3ExpandedEcosystem(unittest.TestCase):
     def test_full_buttons_external_knobs_and_virtual_exclusion(self) -> None:
         from hypnomix.app.push3_midi import BUTTON_CCS, CoreMidiPortDiscovery
         assert len(BUTTON_CCS) >= 44
@@ -681,12 +681,12 @@ class TestPush3ExpandedEcosystem:
             m.looper.set_timing_mode("freeform")
             m.looper.trigger(0, now=2000.0)
             m.looper.trigger(0, now=2004.0)  # 4.0s exact master cycle
-            assert m.looper.master_duration_s == pytest.approx(4.0, abs=0.05)
+            self.assertAlmostEqual(m.looper.master_duration_s, 4.0, delta=0.05)
             assert m.looper.freeform_bpm is not None and m.looper.freeform_bpm > 0
             m.looper.trigger(1, now=2010.0)
             m.looper.trigger(1, now=2017.8)  # ~7.8s -> snaps to 2x (8.0s)
             assert m.looper.slots[1].multiplier == 2
-            assert m.looper.slots[1].duration_s == pytest.approx(8.0, abs=0.05)
+            self.assertAlmostEqual(m.looper.slots[1].duration_s, 8.0, delta=0.05)
             m.looper.clear_all()
             assert m.looper.master_duration_s is None
 
@@ -852,7 +852,7 @@ console.log(JSON.stringify({{
         assert r1["ok"] is True and r1["dirty"] is True
         r_stale = bridge.ingest_raw_bgr565(raw_frame, client_id="tab-a", seq=4, force=True)
         assert r_stale["dropped_stale"] is True
-        with pytest.raises(ValueError):
+        with self.assertRaises(ValueError):
             bridge.ingest_raw_bgr565(b"\x00" * 100)
 
         # 2. JS DJ Mode 8 pre-loaded guitar pedals + Detail Screen labels & hitTest
@@ -862,7 +862,7 @@ const vm = require('vm');
 const ctx = {{ window: {{}}, console, Math, Number, String, Array, Object, Date, JSON, Uint8Array, Uint16Array }};
 ctx.window = ctx; ctx.globalThis = ctx;
 vm.createContext(ctx);
-vm.runInContext(fs.readFileSync({str(DAW_JS / "push_pedalboard.js")!r}, 'utf8'), ctx);
+vm.runInContext(fs.readFileSync({json.dumps(str(DAW_JS / "push_pedalboard.js"))}, 'utf8'), ctx);
 const PB = ctx.HX.pushPedalboard;
 if (!Array.isArray(PB.DJ_PEDALS) || PB.DJ_PEDALS.length !== 8) throw new Error('expected 8 DJ pedals');
 const names = PB.DJ_PEDALS.map((p) => p.name);
@@ -1019,7 +1019,7 @@ const ctx = {{
 }};
 ctx.window = ctx; ctx.globalThis = ctx;
 vm.createContext(ctx);
-vm.runInContext(fs.readFileSync({str(DAW_JS / "looper_audio.js")!r}, 'utf8'), ctx);
+vm.runInContext(fs.readFileSync({json.dumps(str(DAW_JS / "looper_audio.js"))}, 'utf8'), ctx);
 const L = ctx.HX.looperAudio;
 L.clearAll();
 L.setTimingMode('grid');
@@ -1124,7 +1124,7 @@ const vm = require('vm');
 const ctx = {{ window: {{}}, console, Math, Number, String, Array, Object, Date, JSON }};
 ctx.window = ctx; ctx.globalThis = ctx;
 vm.createContext(ctx);
-vm.runInContext(fs.readFileSync({str(DAW_JS / "push_pedalboard.js")!r}, 'utf8'), ctx);
+vm.runInContext(fs.readFileSync({json.dumps(str(DAW_JS / "push_pedalboard.js"))}, 'utf8'), ctx);
 const PB = ctx.HX.pushPedalboard;
 const st = {{ mode: 'looper', synth: {{ scale_menu_open: true, root: 'A', scale: 'minor', in_key: true, octave: 3 }} }};
 const labels = PB.resolveTopEncoderLabels(st);
@@ -1176,7 +1176,7 @@ const ctx = {{
 }};
 ctx.window = ctx; ctx.globalThis = ctx;
 vm.createContext(ctx);
-vm.runInContext(fs.readFileSync({str(DAW_JS / "looper_audio.js")!r}, 'utf8'), ctx);
+vm.runInContext(fs.readFileSync({json.dumps(str(DAW_JS / "looper_audio.js"))}, 'utf8'), ctx);
 const L = ctx.HX.looperAudio;
 L.clearAll();
 L.setTimingMode('grid');
@@ -1299,8 +1299,8 @@ const ctx = {{
 }};
 ctx.window = ctx; ctx.globalThis = ctx;
 vm.createContext(ctx);
-vm.runInContext(fs.readFileSync({str(DAW_JS / "looper_audio.js")!r}, 'utf8'), ctx);
-vm.runInContext(fs.readFileSync({str(DAW_JS / "push_pedalboard.js")!r}, 'utf8'), ctx);
+vm.runInContext(fs.readFileSync({json.dumps(str(DAW_JS / "looper_audio.js"))}, 'utf8'), ctx);
+vm.runInContext(fs.readFileSync({json.dumps(str(DAW_JS / "push_pedalboard.js"))}, 'utf8'), ctx);
 const L = ctx.HX.looperAudio;
 const PB = ctx.HX.pushPedalboard;
 L.setFxMode('track');
