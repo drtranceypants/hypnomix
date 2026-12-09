@@ -1,0 +1,1042 @@
+/* HypnoMix Studio — DJ Mode Photorealistic Hardware Craft Styles
+ * Clean-room hardware skins for .view-dj.hx-dj-hw and .dj-hw-decks-panel:
+ * brushed anodized aluminum faceplates, oiled walnut side cheeks, machined CNC
+ * rotary knobs, saddle fader caps, jog wheel platters, backlit silicone pads,
+ * P31 phosphor CRT + segmented LED VU meter bridge, and amber jeweled pilot lamps.
+ * Preserves --ui-scale (70%..130%), --dj-ui, and all 5 DJ Gear Themes
+ * (analog, retro, club, neon, studio) with zero clipping.
+ */
+
+/* ── 1. Outer Console Frame & Oiled Walnut Side Cheeks ── */
+.view-dj.hx-dj-hw {
+  box-sizing: border-box;
+  overflow-x: hidden;
+  padding-left: clamp(14px, calc(16px * var(--dj-ui, 1)), 22px);
+  padding-right: clamp(14px, calc(16px * var(--dj-ui, 1)), 22px);
+  background-image:
+    linear-gradient(90deg, rgba(16, 9, 5, 0.35), rgba(255, 215, 175, 0.06) 5px, rgba(0, 0, 0, 0.55) 11px, transparent 12px),
+    linear-gradient(270deg, rgba(16, 9, 5, 0.35), rgba(255, 215, 175, 0.06) 5px, rgba(0, 0, 0, 0.55) 11px, transparent 12px),
+    url('../assets/hw/cheek-walnut.webp'),
+    url('../assets/hw/cheek-walnut.webp');
+  background-size:
+    12px 100%,
+    12px 100%,
+    12px 256px,
+    12px 256px;
+  background-position:
+    left top,
+    right top,
+    left top,
+    right top;
+  background-repeat:
+    no-repeat,
+    no-repeat,
+    repeat-y,
+    repeat-y;
+}
+
+/* ── 2. Brushed Anodized Aluminum Faceplates (All DJ Mode Panels + Bar) ── */
+.view-dj.hx-dj-hw .dj-bar,
+.view-dj.hx-dj-hw .dj-panel {
+  box-sizing: border-box;
+  background-color: var(--bg1);
+  background-image:
+    radial-gradient(ellipse at 50% 0%, rgba(255, 255, 255, 0.065) 0%, transparent 62%, rgba(0, 0, 0, 0.34) 100%),
+    linear-gradient(180deg, color-mix(in srgb, var(--bg2) 72%, transparent), color-mix(in srgb, var(--bg1) 82%, transparent)),
+    url('../assets/hw/panel-aluminum.webp');
+  background-size: 100% 100%, 100% 100%, 256px 256px;
+  background-position: center, center, top left;
+  background-repeat: no-repeat, no-repeat, repeat;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.48),
+    0 6px 18px rgba(0, 0, 0, 0.45);
+}
+
+.view-dj.hx-dj-hw .dj-panel > h3,
+.view-dj.hx-dj-hw .dj-bar .dj-title,
+.view-dj.hx-dj-hw .dj-knob-name,
+.view-dj.hx-dj-hw .dj-fader-lbl {
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.55);
+}
+
+/* Retro Console & Light Studio Themes: Brushed Silver Anodized Faceplate */
+.view-dj.hx-dj-hw[data-dj-theme="retro"] .dj-bar,
+.view-dj.hx-dj-hw[data-dj-theme="retro"] .dj-panel,
+:root[data-theme="light"] .view-dj.hx-dj-hw[data-dj-theme="studio"] .dj-bar,
+:root[data-theme="light"] .view-dj.hx-dj-hw[data-dj-theme="studio"] .dj-panel,
+:root[data-theme="paper"] .view-dj.hx-dj-hw[data-dj-theme="studio"] .dj-bar,
+:root[data-theme="paper"] .view-dj.hx-dj-hw[data-dj-theme="studio"] .dj-panel,
+:root[data-theme="session-classic"] .view-dj.hx-dj-hw[data-dj-theme="studio"] .dj-bar,
+:root[data-theme="session-classic"] .view-dj.hx-dj-hw[data-dj-theme="studio"] .dj-panel {
+  background-color: var(--bg1);
+  background-image:
+    radial-gradient(ellipse at 50% 0%, rgba(255, 255, 255, 0.34) 0%, transparent 64%, rgba(0, 0, 0, 0.1) 100%),
+    linear-gradient(180deg, color-mix(in srgb, var(--bg2) 64%, transparent), color-mix(in srgb, var(--bg1) 76%, transparent)),
+    url('../assets/hw/panel-silver.webp');
+  background-size: 100% 100%, 100% 100%, 256px 256px;
+  background-repeat: no-repeat, no-repeat, repeat;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.72),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.18),
+    0 4px 12px rgba(0, 0, 0, 0.22);
+}
+
+.view-dj.hx-dj-hw[data-dj-theme="retro"] .dj-panel > h3,
+.view-dj.hx-dj-hw[data-dj-theme="retro"] .dj-bar .dj-title,
+.view-dj.hx-dj-hw[data-dj-theme="retro"] .dj-knob-name,
+.view-dj.hx-dj-hw[data-dj-theme="retro"] .dj-fader-lbl {
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.55);
+}
+
+/* Club / Neon Theme Subtle Tinted Anodized Finishes */
+.view-dj.hx-dj-hw[data-dj-theme="club"] .dj-panel {
+  border-color: #2b354b;
+}
+
+.view-dj.hx-dj-hw[data-dj-theme="neon"] .dj-panel {
+  border-color: rgba(124, 58, 237, 0.65);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 0 18px rgba(124, 58, 237, 0.2),
+    0 6px 18px rgba(0, 0, 0, 0.52);
+}
+
+/* ── 3. Upgraded Existing CNC Knurled Knobs, Hardware Faders, Pads & Pilot Lamp ── */
+.view-dj.hx-dj-hw .dj-rotary.fx-knob .fx-cap {
+  background: radial-gradient(circle at 50% 50%, #17191e 55%, #0b0c10 100%);
+  box-shadow:
+    0 5px 12px rgba(0, 0, 0, 0.72),
+    inset 0 1px 1px rgba(255, 255, 255, 0.22);
+}
+
+.view-dj.hx-dj-hw .dj-rotary.fx-knob .fx-cap-inner {
+  inset: 7%;
+  background-color: #1c1d22;
+  background-image: url('../assets/hw/knob-cnc-dark.webp');
+  background-size: 100% 100%;
+  background-position: center;
+  background-repeat: no-repeat;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.14), 0 2px 6px rgba(0, 0, 0, 0.75);
+}
+
+.view-dj.hx-dj-hw[data-dj-theme="retro"] .dj-rotary.fx-knob .fx-cap-inner {
+  background-color: #c8c4bc;
+  background-image: url('../assets/hw/knob-cnc-silver.webp');
+  border-color: rgba(0, 0, 0, 0.26);
+}
+
+.view-dj.hx-dj-hw .dj-rotary.fx-knob .fx-needle {
+  opacity: 0.92;
+  width: 2.5px;
+  height: 36%;
+  top: 8%;
+}
+
+/* Existing Channel / Master / Isolator Faders */
+.view-dj.hx-dj-hw .dj-fader-track {
+  background: linear-gradient(180deg, rgba(8, 10, 14, 0.72), rgba(18, 21, 28, 0.56));
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.65);
+}
+
+.view-dj.hx-dj-hw[data-dj-theme="retro"] .dj-fader-track {
+  background: linear-gradient(180deg, rgba(160, 152, 138, 0.55), rgba(196, 188, 174, 0.45));
+  border-color: rgba(45, 38, 28, 0.28);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.24);
+}
+
+.view-dj.hx-dj-hw .dj-fader-track::before {
+  width: 6px;
+  background: linear-gradient(180deg, #050608, #11151d);
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.95), 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+.view-dj.hx-dj-hw .dj-fader-track .fx-fader-cap {
+  width: 36px;
+  height: 24px;
+  border: 0;
+  border-radius: 4px;
+  background-color: transparent;
+  background-image: url('../assets/hw/fader-cap.webp');
+  background-size: 100% 100%;
+  background-position: center;
+  background-repeat: no-repeat;
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.75);
+}
+
+.view-dj.hx-dj-hw .dj-fader-track .fx-fader-cap::after {
+  opacity: 0.28;
+  height: 1.5px;
+}
+
+.view-dj.hx-dj-hw .dj-fader-track:hover .fx-fader-cap,
+.view-dj.hx-dj-hw .dj-fader-track.dragging .fx-fader-cap {
+  box-shadow: 0 5px 12px rgba(0, 0, 0, 0.85), 0 0 9px color-mix(in srgb, var(--acc, #60a5fa) 55%, transparent);
+}
+
+/* Backlit Silicone Pads (Existing Release FX + New Console Pads) */
+.view-dj.hx-dj-hw .dj-pad,
+.dj-hw-pad {
+  position: relative;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background:
+    radial-gradient(circle at 50% 25%, rgba(255, 255, 255, 0.08), transparent 72%),
+    linear-gradient(180deg, #2b2f38 0%, #1c1f26 58%, #15171d 100%);
+  color: #e9ecf2;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    inset 0 -3px 5px rgba(0, 0, 0, 0.6),
+    0 2px 6px rgba(0, 0, 0, 0.45);
+  transition: transform 65ms ease, box-shadow 130ms ease, border-color 130ms ease, background 130ms ease, color 130ms ease;
+}
+
+.view-dj.hx-dj-hw[data-dj-theme="retro"] .dj-pad {
+  background:
+    radial-gradient(circle at 50% 25%, rgba(255, 255, 255, 0.3), transparent 72%),
+    linear-gradient(180deg, #524c43 0%, #38332c 65%, #2b2721 100%);
+  border-color: rgba(255, 255, 255, 0.22);
+  color: #f8f2e6;
+}
+
+.view-dj.hx-dj-hw .dj-pad:hover,
+.dj-hw-pad:hover {
+  border-color: color-mix(in srgb, var(--acc, #f0a45a) 72%, #fff 18%);
+  box-shadow:
+    inset 0 0 10px color-mix(in srgb, var(--acc, #f0a45a) 22%, transparent),
+    0 0 10px color-mix(in srgb, var(--acc, #f0a45a) 28%, transparent),
+    0 3px 8px rgba(0, 0, 0, 0.5);
+}
+
+.view-dj.hx-dj-hw .dj-pad:active,
+.view-dj.hx-dj-hw .dj-pad.held,
+.dj-hw-pad:active,
+.dj-hw-pad.triggered {
+  transform: translateY(1px) scale(0.975);
+  border-color: var(--acc, #f5a623);
+  box-shadow:
+    inset 0 0 14px color-mix(in srgb, var(--acc, #f5a623) 45%, transparent),
+    0 0 16px color-mix(in srgb, var(--acc, #f5a623) 55%, transparent);
+}
+
+/* Amber Jeweled Pilot Lamp */
+.view-dj.hx-dj-hw .dj-power-btn.on .dj-power-dot,
+.dj-hw-pilot {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  flex: none;
+  background-color: #3a2409;
+  background-image: url('../assets/hw/lamp-amber.webp');
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  border: 1px solid rgba(255, 200, 120, 0.45);
+  box-shadow: 0 0 8px rgba(245, 166, 35, 0.65), inset 0 1px 1px rgba(255, 255, 255, 0.4);
+  filter: brightness(0.75);
+  transition: filter 140ms ease, box-shadow 140ms ease;
+}
+
+.view-dj.hx-dj-hw .dj-power-btn.on .dj-power-dot,
+.dj-hw-pilot.lit {
+  filter: brightness(1.18) saturate(1.15);
+  box-shadow: 0 0 14px rgba(255, 178, 56, 0.9), 0 0 4px #ffd27d;
+}
+
+/* ── 4. Dual-Deck Hardware Console Panel (.dj-hw-decks-panel) ── */
+.view-dj.hx-dj-hw .dj-hw-decks-panel {
+  position: relative;
+  box-sizing: border-box;
+  padding: clamp(6px, calc(7px * var(--dj-ui, 1)), 10px) clamp(14px, calc(16px * var(--dj-ui, 1)), 22px);
+  background-image:
+    linear-gradient(90deg, rgba(16, 9, 5, 0.42), rgba(255, 220, 180, 0.08) 4px, rgba(0, 0, 0, 0.58) 9px, transparent 10px),
+    linear-gradient(270deg, rgba(16, 9, 5, 0.42), rgba(255, 220, 180, 0.08) 4px, rgba(0, 0, 0, 0.58) 9px, transparent 10px),
+    url('../assets/hw/cheek-walnut.webp'),
+    url('../assets/hw/cheek-walnut.webp'),
+    radial-gradient(ellipse at 50% 0%, rgba(255, 255, 255, 0.065) 0%, transparent 62%, rgba(0, 0, 0, 0.34) 100%),
+    linear-gradient(180deg, color-mix(in srgb, var(--bg2) 72%, transparent), color-mix(in srgb, var(--bg1) 82%, transparent)),
+    url('../assets/hw/panel-aluminum.webp');
+  background-size:
+    10px 100%,
+    10px 100%,
+    10px 256px,
+    10px 256px,
+    100% 100%,
+    100% 100%,
+    256px 256px;
+  background-position:
+    left top,
+    right top,
+    left top,
+    right top,
+    center,
+    center,
+    top left;
+  background-repeat:
+    no-repeat,
+    no-repeat,
+    repeat-y,
+    repeat-y,
+    no-repeat,
+    no-repeat,
+    repeat;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.48),
+    0 6px 18px rgba(0, 0, 0, 0.48);
+}
+
+.view-dj.hx-dj-hw[data-dj-theme="retro"] .dj-hw-decks-panel,
+:root[data-theme="light"] .view-dj.hx-dj-hw[data-dj-theme="studio"] .dj-hw-decks-panel,
+:root[data-theme="paper"] .view-dj.hx-dj-hw[data-dj-theme="studio"] .dj-hw-decks-panel,
+:root[data-theme="session-classic"] .view-dj.hx-dj-hw[data-dj-theme="studio"] .dj-hw-decks-panel {
+  background-image:
+    linear-gradient(90deg, rgba(16, 9, 5, 0.35), rgba(255, 220, 180, 0.12) 4px, rgba(0, 0, 0, 0.42) 9px, transparent 10px),
+    linear-gradient(270deg, rgba(16, 9, 5, 0.35), rgba(255, 220, 180, 0.12) 4px, rgba(0, 0, 0, 0.42) 9px, transparent 10px),
+    url('../assets/hw/cheek-walnut.webp'),
+    url('../assets/hw/cheek-walnut.webp'),
+    radial-gradient(ellipse at 50% 0%, rgba(255, 255, 255, 0.34) 0%, transparent 64%, rgba(0, 0, 0, 0.1) 100%),
+    linear-gradient(180deg, color-mix(in srgb, var(--bg2) 64%, transparent), color-mix(in srgb, var(--bg1) 76%, transparent)),
+    url('../assets/hw/panel-silver.webp');
+}
+
+.dj-hw-decks-panel.is-collapsed {
+  padding-bottom: clamp(5px, calc(6px * var(--dj-ui, 1)), 8px);
+}
+
+.dj-hw-console-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.dj-hw-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  font-weight: 750;
+  font-size: clamp(11px, calc(11.5px * var(--dj-ui, 1)), 14px);
+}
+
+.dj-hw-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-shrink: 0;
+}
+
+.dj-hw-hdr-bpm {
+  font-family: var(--mono, monospace);
+  font-variant-numeric: tabular-nums;
+  font-size: clamp(10.5px, calc(11px * var(--dj-ui, 1)), 13px);
+  color: var(--acc, #f0a45a);
+  background: rgba(8, 10, 14, 0.65);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 5px;
+  padding: 2px 7px;
+  white-space: nowrap;
+}
+
+.view-dj.hx-dj-hw[data-dj-theme="retro"] .dj-hw-hdr-bpm {
+  background: #231e18;
+  color: #f6b352;
+  border-color: #6b5f4f;
+}
+
+/* 3-Column Console Grid */
+.dj-hw-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(250px, 1.12fr) minmax(0, 1fr);
+  gap: clamp(7px, calc(8px * var(--dj-ui, 1)), 12px);
+  align-items: stretch;
+  min-width: 0;
+}
+
+.dj-hw-grid[hidden] {
+  display: none;
+}
+
+@container dj (max-width: 920px) {
+  .dj-hw-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .dj-hw-center {
+    grid-column: 1 / -1;
+    order: 3;
+  }
+}
+
+@container dj (max-width: 580px) {
+  .dj-hw-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dj-hw-center {
+    order: 0;
+  }
+}
+
+/* Individual Deck Chassis */
+.dj-hw-deck {
+  box-sizing: border-box;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: clamp(5px, calc(6px * var(--dj-ui, 1)), 9px);
+  padding: clamp(7px, calc(8px * var(--dj-ui, 1)), 11px);
+  border-radius: 8px;
+  background: linear-gradient(180deg, rgba(16, 18, 23, 0.76), rgba(10, 11, 15, 0.86));
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.65);
+}
+
+.view-dj.hx-dj-hw[data-dj-theme="retro"] .dj-hw-deck {
+  background: linear-gradient(180deg, rgba(252, 248, 240, 0.62), rgba(226, 218, 202, 0.72));
+  border-color: rgba(74, 66, 56, 0.34);
+  box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.55);
+}
+
+.dj-hw-deck-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.dj-hw-deck-badge {
+  font-size: clamp(10.5px, calc(11px * var(--dj-ui, 1)), 13px);
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  padding: 2px 7px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+
+.dj-hw-deck.deck-a .dj-hw-deck-badge {
+  background: rgba(245, 166, 35, 0.2);
+  color: #ffbe5c;
+  border: 1px solid rgba(245, 166, 35, 0.48);
+}
+
+.dj-hw-deck.deck-b .dj-hw-deck-badge {
+  background: rgba(56, 232, 255, 0.18);
+  color: #5eeeff;
+  border: 1px solid rgba(56, 232, 255, 0.45);
+}
+
+.view-dj.hx-dj-hw[data-dj-theme="retro"] .dj-hw-deck.deck-a .dj-hw-deck-badge {
+  background: #2b2319;
+  color: #f6b352;
+}
+
+.view-dj.hx-dj-hw[data-dj-theme="retro"] .dj-hw-deck.deck-b .dj-hw-deck-badge {
+  background: #17272e;
+  color: #6ceeff;
+}
+
+.dj-hw-deck-readout {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--mono, monospace);
+  font-variant-numeric: tabular-nums;
+  font-size: clamp(10.5px, calc(11px * var(--dj-ui, 1)), 13px);
+  min-width: 0;
+}
+
+.dj-hw-bpm {
+  color: var(--tx0);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.dj-hw-pitch-val {
+  color: var(--tx2);
+  font-size: clamp(10px, calc(10.5px * var(--dj-ui, 1)), 12px);
+  white-space: nowrap;
+}
+
+.dj-hw-pitch-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+}
+
+.dj-hw-pitch-btn {
+  min-width: 22px;
+  height: clamp(20px, calc(21px * var(--dj-ui, 1)), 26px);
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid var(--line2, rgba(255, 255, 255, 0.18));
+  background: var(--bg2, #22252c);
+  color: var(--tx0, #f4efe6);
+  font-size: clamp(10.5px, calc(11px * var(--dj-ui, 1)), 13px);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.dj-hw-pitch-btn:hover {
+  border-color: var(--acc, #60a5fa);
+}
+
+/* ── 5. Machined Tactile Jog Wheel ── */
+.dj-hw-platter-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 0;
+}
+
+.dj-jog-wrap {
+  position: relative;
+  width: clamp(98px, calc(114px * var(--dj-ui, 1)), 146px);
+  height: clamp(98px, calc(114px * var(--dj-ui, 1)), 146px);
+  aspect-ratio: 1 / 1;
+  border-radius: 50%;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at 50% 50%, #090b0f 65%, #1d212b 100%);
+  box-shadow:
+    0 8px 18px rgba(0, 0, 0, 0.65),
+    inset 0 2px 4px rgba(255, 255, 255, 0.12);
+}
+
+.dj-jog-wrap.scratching {
+  cursor: grabbing;
+}
+
+.dj-jog-wrap:focus-visible {
+  outline: 2px solid var(--acc, #60a5fa);
+  outline-offset: 2px;
+}
+
+.dj-jog-ring-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.dj-jog-track {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.1);
+  stroke-width: 4;
+}
+
+.dj-jog-beat {
+  fill: none;
+  stroke: rgba(245, 166, 35, 0.35);
+  stroke-width: 6;
+  transition: opacity 80ms ease;
+}
+
+.dj-hw-deck.deck-b .dj-jog-beat {
+  stroke: rgba(56, 232, 255, 0.35);
+}
+
+.dj-jog-arc {
+  fill: none;
+  stroke: #f5a623;
+  stroke-width: 4;
+  stroke-linecap: round;
+  filter: drop-shadow(0 0 5px rgba(245, 166, 35, 0.65));
+}
+
+.dj-hw-deck.deck-b .dj-jog-arc {
+  stroke: #38e8ff;
+  filter: drop-shadow(0 0 5px rgba(56, 232, 255, 0.65));
+}
+
+.dj-jog-platter {
+  position: absolute;
+  inset: 9%;
+  border-radius: 50%;
+  background-color: #16181e;
+  background-image: url('../assets/hw/jog-platter.webp');
+  background-size: 100% 100%;
+  background-position: center;
+  background-repeat: no-repeat;
+  transform: rotate(var(--jog-angle, 0deg));
+  box-shadow:
+    inset 0 2px 6px rgba(255, 255, 255, 0.15),
+    0 3px 10px rgba(0, 0, 0, 0.8);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.dj-jog-spindle {
+  position: relative;
+  z-index: 4;
+  width: 34%;
+  height: 34%;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #2d323e, #0e1015 78%);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.8), inset 0 1px 1px rgba(255, 255, 255, 0.2);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  line-height: 1.05;
+  pointer-events: none;
+}
+
+.dj-jog-deck-lbl {
+  font-size: clamp(10px, calc(11px * var(--dj-ui, 1)), 13px);
+  font-weight: 800;
+  color: #f4efe6;
+}
+
+.dj-jog-state {
+  font-size: clamp(7.5px, calc(8px * var(--dj-ui, 1)), 9.5px);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--tx2, #b8b0a2);
+}
+
+.dj-hw-deck.is-playing .dj-jog-state {
+  color: #4ade80;
+  text-shadow: 0 0 6px rgba(74, 222, 128, 0.65);
+}
+
+/* ── 6. Deck Transport & Hot-Cue Pads ── */
+.dj-hw-transport-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.dj-hw-hotcues {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.dj-hw-pad {
+  min-width: 0;
+  min-height: clamp(28px, calc(31px * var(--dj-ui, 1)), 38px);
+  padding: 3px 4px;
+  font-size: clamp(10px, calc(10.5px * var(--dj-ui, 1)), 12.5px);
+  font-weight: 750;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dj-hw-play.active {
+  border-color: #34d399;
+  color: #a7f3d0;
+  background: linear-gradient(180deg, rgba(16, 185, 129, 0.34), rgba(6, 78, 59, 0.65));
+  box-shadow: inset 0 0 10px rgba(52, 211, 153, 0.35), 0 0 12px rgba(16, 185, 129, 0.42);
+}
+
+.dj-hw-cue.armed,
+.dj-hw-cue.triggered {
+  border-color: #f59e0b;
+  color: #fde68a;
+  box-shadow: inset 0 0 10px rgba(245, 158, 11, 0.3), 0 0 10px rgba(245, 158, 11, 0.36);
+}
+
+.dj-hw-sync.active,
+.dj-hw-sync.triggered {
+  border-color: #38e8ff;
+  color: #cffafe;
+  box-shadow: inset 0 0 10px rgba(56, 232, 255, 0.3), 0 0 10px rgba(56, 232, 255, 0.38);
+}
+
+.dj-hw-hotcue {
+  min-height: clamp(32px, calc(36px * var(--dj-ui, 1)), 44px);
+}
+
+.dj-hw-hc-lbl {
+  font-size: clamp(9.5px, calc(10px * var(--dj-ui, 1)), 12px);
+  font-weight: 800;
+}
+
+.dj-hw-hc-pos {
+  font-size: clamp(8.5px, calc(9px * var(--dj-ui, 1)), 10.5px);
+  font-family: var(--mono, monospace);
+  opacity: 0.72;
+}
+
+.dj-hw-hotcue.armed {
+  border-color: #f59e0b;
+  background: linear-gradient(180deg, rgba(245, 158, 11, 0.25), rgba(69, 39, 6, 0.6));
+  color: #fef3c7;
+  box-shadow: inset 0 0 8px rgba(245, 158, 11, 0.3), 0 0 9px rgba(245, 158, 11, 0.28);
+}
+
+.dj-hw-deck.deck-b .dj-hw-hotcue.armed {
+  border-color: #38e8ff;
+  background: linear-gradient(180deg, rgba(56, 232, 255, 0.24), rgba(8, 51, 68, 0.62));
+  color: #e0f2fe;
+  box-shadow: inset 0 0 8px rgba(56, 232, 255, 0.28), 0 0 9px rgba(56, 232, 255, 0.28);
+}
+
+/* ── 7. Center Boutique Mixer, CRT + LED Meter Bridge & Crossfader ── */
+.dj-hw-center {
+  box-sizing: border-box;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: clamp(6px, calc(7px * var(--dj-ui, 1)), 10px);
+  padding: clamp(7px, calc(8px * var(--dj-ui, 1)), 11px);
+  border-radius: 8px;
+  background: linear-gradient(180deg, rgba(14, 16, 20, 0.82), rgba(9, 10, 14, 0.9));
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.72);
+}
+
+.view-dj.hx-dj-hw[data-dj-theme="retro"] .dj-hw-center {
+  background: linear-gradient(180deg, rgba(242, 235, 222, 0.72), rgba(214, 205, 188, 0.82));
+  border-color: rgba(74, 66, 56, 0.36);
+}
+
+/* Meter Bridge */
+.dj-hw-meter-bridge {
+  display: grid;
+  grid-template-columns: auto minmax(92px, 1fr) auto auto;
+  gap: 6px;
+  align-items: stretch;
+  padding: 5px 6px;
+  border-radius: 7px;
+  background: linear-gradient(180deg, #07090d, #0f1218);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.85);
+}
+
+.dj-hw-vu {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px;
+}
+
+.dj-hw-vu-bars {
+  display: flex;
+  gap: 2px;
+  align-items: stretch;
+  height: 56px;
+}
+
+.dj-hw-vu-col {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 1.5px;
+  width: 6px;
+}
+
+.dj-hw-vu-seg {
+  flex: 1 1 0;
+  border-radius: 1px;
+  background: rgba(255, 255, 255, 0.08);
+  transition: background 40ms linear, box-shadow 40ms linear;
+}
+
+.dj-hw-vu-seg.safe.on {
+  background: #34d399;
+  box-shadow: 0 0 4px rgba(52, 211, 153, 0.65);
+}
+
+.dj-hw-vu-seg.warm.on {
+  background: #f59e0b;
+  box-shadow: 0 0 5px rgba(245, 158, 11, 0.75);
+}
+
+.dj-hw-vu-seg.peak.on {
+  background: #ef4444;
+  box-shadow: 0 0 6px rgba(239, 68, 68, 0.85);
+}
+
+.dj-hw-vu-lbl {
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #a9b2c2;
+  white-space: nowrap;
+}
+
+.dj-hw-crt-slot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+}
+
+.dj-hw-crt-bezel {
+  position: relative;
+  width: 100%;
+  height: 68px;
+  border-radius: 5px;
+  overflow: hidden;
+  background: #040a06;
+  border: 1px solid #1b3826;
+  box-shadow: inset 0 0 10px rgba(0, 0, 0, 0.9);
+}
+
+.dj-hw-crt-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.dj-hw-crt-glass {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    repeating-linear-gradient(180deg, rgba(0, 0, 0, 0.16) 0 1px, transparent 1px 3px),
+    radial-gradient(ellipse at 35% 22%, rgba(180, 255, 210, 0.12), transparent 62%);
+}
+
+/* EQ + Filter Knobs Bank */
+.dj-hw-eq-bank {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+  min-width: 0;
+}
+
+.dj-hw-eq-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  padding: 5px 4px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  min-width: 0;
+}
+
+.view-dj.hx-dj-hw[data-dj-theme="retro"] .dj-hw-eq-strip {
+  background: rgba(255, 252, 245, 0.45);
+  border-color: rgba(74, 66, 56, 0.24);
+}
+
+@container dj (max-width: 1120px) {
+  .dj-hw-eq-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.dj-hw-knob-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.dj-hw-knob-lbl {
+  font-size: clamp(9px, calc(9.5px * var(--dj-ui, 1)), 11.5px);
+  font-weight: 750;
+  letter-spacing: 0.05em;
+  color: var(--tx1, #dcd5c8);
+}
+
+.dj-hw-knob {
+  position: relative;
+  width: clamp(32px, calc(36px * var(--dj-ui, 1)), 44px);
+  height: clamp(32px, calc(36px * var(--dj-ui, 1)), 44px);
+  border-radius: 50%;
+  cursor: ns-resize;
+  touch-action: none;
+  user-select: none;
+}
+
+.dj-hw-knob:focus-visible {
+  outline: 2px solid var(--acc, #60a5fa);
+  outline-offset: 2px;
+}
+
+.dj-hw-knob-bezel {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 50%, #090b0f 65%, #2b303b 100%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.dj-hw-knob-cap {
+  position: absolute;
+  inset: 9%;
+  border-radius: 50%;
+  background-color: #1c1d22;
+  background-image: url('../assets/hw/knob-cnc-dark.webp');
+  background-size: 100% 100%;
+  background-position: center;
+  background-repeat: no-repeat;
+  transform: rotate(calc(-135deg + var(--v, 0.5) * 270deg));
+  box-shadow: 0 3px 6px rgba(0, 0, 0, 0.8);
+  pointer-events: none;
+}
+
+.view-dj.hx-dj-hw[data-dj-theme="retro"] .dj-hw-knob-cap {
+  background-color: #c8c4bc;
+  background-image: url('../assets/hw/knob-cnc-silver.webp');
+}
+
+.dj-hw-knob.active .dj-hw-knob-bezel {
+  border-color: color-mix(in srgb, var(--acc, #f0a45a) 72%, transparent);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--acc, #f0a45a) 35%, transparent);
+}
+
+.dj-hw-knob-val {
+  font-family: var(--mono, monospace);
+  font-variant-numeric: tabular-nums;
+  font-size: clamp(8.5px, calc(9px * var(--dj-ui, 1)), 10.5px);
+  color: var(--tx2, #b8b0a2);
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Crossfader Rail + Machined Saddle Cap + 3.5mm Jack Accent */
+.dj-xfader-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 5px 7px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.34);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.view-dj.hx-dj-hw[data-dj-theme="retro"] .dj-xfader-wrap {
+  background: rgba(255, 252, 245, 0.5);
+  border-color: rgba(74, 66, 56, 0.25);
+}
+
+.dj-xfader-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: clamp(9.5px, calc(10px * var(--dj-ui, 1)), 12px);
+  font-weight: 750;
+  letter-spacing: 0.06em;
+  color: var(--tx2, #b8b0a2);
+}
+
+.dj-xfader-side.side-a { color: #ffbe5c; }
+.dj-xfader-side.side-b { color: #38e8ff; }
+.view-dj.hx-dj-hw[data-dj-theme="retro"] .dj-xfader-side.side-a { color: #8c480b; }
+.view-dj.hx-dj-hw[data-dj-theme="retro"] .dj-xfader-side.side-b { color: #0e5a70; }
+
+.dj-xfader-val {
+  font-family: var(--mono, monospace);
+  color: var(--tx0, #f4efe6);
+}
+
+.dj-xfader-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dj-xfader-track {
+  position: relative;
+  flex: 1 1 auto;
+  height: clamp(28px, calc(30px * var(--dj-ui, 1)), 36px);
+  border-radius: 5px;
+  background: linear-gradient(180deg, #0c0e13, #171b24);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.85);
+  cursor: ew-resize;
+  touch-action: none;
+  user-select: none;
+}
+
+.view-dj.hx-dj-hw[data-dj-theme="retro"] .dj-xfader-track {
+  background: linear-gradient(180deg, #b8b0a0, #cfc8ba);
+  border-color: rgba(45, 38, 28, 0.35);
+  box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+
+.dj-xfader-track::before {
+  content: "";
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  top: 50%;
+  height: 5px;
+  transform: translateY(-50%);
+  border-radius: 99px;
+  background: #040507;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.95), 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+.dj-xfader-ticks {
+  position: absolute;
+  inset: 3px 14px;
+  pointer-events: none;
+  background-image: repeating-linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.32) 0 1px,
+    transparent 1px calc(12.5% - 0.15px)
+  );
+  -webkit-mask-image: linear-gradient(180deg, #000 0 5px, transparent 5px calc(100% - 5px), #000 calc(100% - 5px) 100%);
+  mask-image: linear-gradient(180deg, #000 0 5px, transparent 5px calc(100% - 5px), #000 calc(100% - 5px) 100%);
+}
+
+.view-dj.hx-dj-hw[data-dj-theme="retro"] .dj-xfader-ticks {
+  background-image: repeating-linear-gradient(
+    90deg,
+    rgba(35, 30, 24, 0.55) 0 1px,
+    transparent 1px calc(12.5% - 0.15px)
+  );
+}
+
+.dj-xfader-cap {
+  position: absolute;
+  top: 50%;
+  left: var(--xfade, 50%);
+  width: 32px;
+  height: 22px;
+  transform: translate(-50%, -50%) rotate(90deg);
+  background-image: url('../assets/hw/fader-cap.webp');
+  background-size: 100% 100%;
+  background-position: center;
+  background-repeat: no-repeat;
+  pointer-events: none;
+  filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.8));
+}
+
+.dj-hw-jack {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  border-radius: 50%;
+  background-image: url('../assets/hw/jack-35mm.webp');
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.65);
+  opacity: 0.9;
+}
