@@ -2663,7 +2663,7 @@
       const found = ids.map((id) => HX.findClip(id)).filter(Boolean);
       const multi = found.length > 1;
       const allMuted = found.every((f) => !!f.clip.muted);
-      const hasClipboard = !!(S.clipboard && (S.clipboard.clip || (S.clipboard.clips && S.clipboard.clips.length)));
+      const hasClipboard = !!(S.clipboard && (S.clipboard.clip || (S.clipboard.clips && S.clipboard.clips.length) || (S.clipboard.slots && S.clipboard.slots.length)));
       const atBeat = snap(clickBeat != null ? clickBeat : HX.pos());
       const canSplitHere = !multi && atBeat > c.start + 1e-6 && atBeat < c.start + c.len - 1e-6;
 
@@ -2738,7 +2738,7 @@
       if (!HX.openContextMenu) return;
       const at = Math.max(0, snap(beat));
       const t = row.t;
-      const hasClipboard = !!(S.clipboard && (S.clipboard.clip || (S.clipboard.clips && S.clipboard.clips.length)));
+      const hasClipboard = !!(S.clipboard && (S.clipboard.clip || (S.clipboard.clips && S.clipboard.clips.length) || (S.clipboard.slots && S.clipboard.slots.length)));
       const items = [
         { header: t.name + ' · ' + HX.bbtStr(at) },
         hasClipboard && !t.isReturn && !t.isMaster && { label: 'Paste Here', kbd: '⌘V', run: () => HX.pasteClip && HX.pasteClip(t.id, at) },
@@ -3247,14 +3247,26 @@
     } else if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'c') {
       if (hasTextSel()) return;
       e.preventDefault();
-      if (HX.copyClip) HX.copyClip();
+      if (S.ui.view === 'session') {
+        if (HX.copySessionSlots) Promise.resolve(HX.copySessionSlots()).catch(() => {});
+      } else if (HX.copyClip) {
+        HX.copyClip();
+      }
     } else if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'x') {
       if (hasTextSel()) return;
       e.preventDefault();
-      if (HX.cutClip) HX.cutClip();
+      if (S.ui.view === 'session') {
+        if (HX.cutSessionSlots) Promise.resolve(HX.cutSessionSlots()).catch(() => {});
+      } else if (HX.cutClip) {
+        HX.cutClip();
+      }
     } else if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'v') {
       e.preventDefault();
-      if (HX.pasteClip) HX.pasteClip();
+      if (S.ui.view === 'session') {
+        if (HX.pasteToSession) Promise.resolve(HX.pasteToSession()).catch(() => {});
+      } else if (HX.pasteClip) {
+        HX.pasteClip();
+      }
     } else if (S.ui.view === 'arrange' && (HX.matchAction ? HX.matchAction(e, 'split') : (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'e'))) {
       e.preventDefault();
       splitAtSelectionOrPlayhead();

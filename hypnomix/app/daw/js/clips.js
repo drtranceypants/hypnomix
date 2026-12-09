@@ -1853,6 +1853,581 @@
     }, { structural: true, relevantTids: Array.from(new Set(plan.flatMap((p) => [p.srcTid, p.dstTid]))) });
   }
   HX.moveOrCopySlotSelection = moveOrCopySlotSelection;
+
+  /* ── Copy / Cut / Paste between Arrangement view and Session view (and within Session view) ── */
+  const COPY_EPS = 1e-4;
+  function sessionBeatsToSamples(beats) {
+    if (typeof HX.beatsToSamples === 'function') return HX.beatsToSamples(beats);
+    const sr = (S.session && Number(S.session.sampleRate)) || 48000;
+    const bpm = (S.session && Number(S.session.tempo)) || 120;
+    return Math.max(0, Math.round((Number(beats) || 0) * (sr * 60) / bpm));
+  }
+  function hasPasteableClipboard() {
+    const cb = S.clipboard;
+    if (!cb) return false;
+    if (cb.source === 'session') return Array.isArray(cb.slots) && cb.slots.length > 0;
+    return !!(cb.clip || (Array.isArray(cb.clips) && cb.clips.length > 0));
+  }
+  function parseSlotKey(key) {
+    if (typeof key !== 'string') return null;
+    const idx = key.lastIndexOf(':');
+    if (idx <= 0) return null;
+    const tid = key.slice(0, idx);
+    const row = parseInt(key.slice(idx + 1), 10);
+    if (!tid || !Number.isInteger(row) || row < 0 || row > 15) return null;
+    return { tid, row };
+  }
+  function getSessionPasteTarget(explicitTid, explicitRow) {
+    if (explicitTid != null && explicitRow != null) {
+      return { tid: explicitTid, row: Math.max(0, Math.min(15, Number(explicitRow) || 0)) };
+    }
+    if (selectedSlots.size > 0) {
+      const parsed = [];
+      selectedSlots.forEach((k) => { const p = parseSlotKey(k); if (p) parsed.push(p); });
+      if (parsed.length) {
+        const minRow = parsed.reduce((m, p) => Math.min(m, p.row), 15);
+        if (selSlotAnchor && selectedSlots.has(selSlotAnchor.tid + ':' + selSlotAnchor.row)) {
+          return { tid: selSlotAnchor.tid, row: minRow };
+        }
+        const atTop = parsed.find((p) => p.row === minRow) || parsed[0];
+        return { tid: atTop.tid, row: minRow };
+      }
+    }
+    const fk = parseSlotKey(focusKey);
+    if (fk) return fk;
+    const tracks = engine ? C().columns() : ((S.session && S.session.tracks) || []).filter((t) => t && !t.isMaster && !t.isReturn);
+    const fallbackTid = (S.ui && S.ui.trackId) || (tracks[0] && tracks[0].id) || null;
+    const fallbackRow = Math.max(0, Math.min(15, currentSelectedScene() >= 0 ? currentSelectedScene() : 0));
+    return { tid: fallbackTid, row: fallbackRow };
+  }
+  function compatibleSessionTrack(tid, kind) {
+    const t = HX.track ? HX.track(tid) : null;
+    if (!t || t.isMaster || t.isReturn || t.isGroup) return null;
+    if (kind === 'midi' && t.kind !== 'midi') return null;
+    if (kind !== 'midi' && t.kind === 'midi') return null;
+    return t;
+  }
+  function collectSessionCopyItems(explicitTid, explicitRow) {
+    const keys = [];
+    const expKey = (explicitTid != null && explicitRow != null) ? (explicitTid + ':' + explicitRow) : null;
+    if (expKey && selectedSlots.has(expKey) && selectedSlots.size > 1) {
+      selectedSlots.forEach((k) => keys.push(k));
+    } else if (expKey) {
+      keys.push(expKey);
+    } else if (selectedSlots.size > 0) {
+      selectedSlots.forEach((k) => keys.push(k));
+    } else if (focusKey) {
+      keys.push(focusKey);
+    }
+    const allTracks = (S.session && S.session.tracks) || [];
+    const raw = [];
+    for (let i = 0; i < keys.length; i++) {
+      const p = parseSlotKey(keys[i]);
+      if (!p) continue;
+      const t = HX.track ? HX.track(p.tid) : allTracks.find((x) => x && x.id === p.tid);
+      if (!t || t.isMaster || t.isReturn || t.isGroup) continue;
+      if (engine) {
+        const s = C() && typeof C().slot === 'function' ? C().slot(p.tid, p.row) : null;
+        if (!s || s.empty) continue;
+        const spec = slotSourceSpec(s, null, p.tid, p.row);
+        const srcMeta = HX.cueSources && HX.cueSources[p.tid + ':' + p.row] ? Object.assign({}, HX.cueSources[p.tid + ':' + p.row]) : null;
+        const foundReg = (spec && spec.sourceRegionId && HX.findClip) ? HX.findClip(spec.sourceRegionId) : null;
+        const beats = (Number(s.beats) > 0 && Number(s.beats))
+          || (srcMeta && Number(srcMeta.len) > 0 && Number(srcMeta.len))
+          || (foundReg && foundReg.clip && Number(foundReg.clip.len) > 0 && Number(foundReg.clip.len))
+          || (S.sceneBeats && Number(S.sceneBeats[p.row]) > 0 && Number(S.sceneBeats[p.row]))
+          || 4;
+        raw.push({
+          trackId: p.tid,
+          row: p.row,
+          kind: t.kind === 'midi' ? 'midi' : 'audio',
+          name: s.name || (foundReg && foundReg.clip && foundReg.clip.name) || (t.name + ' Clip'),
+          len: beats,
+          beats,
+          regionId: (spec && spec.regionId) || s.regionId || null,
+          sourceRegionId: (spec && spec.sourceRegionId) || (srcMeta && srcMeta.sourceRegionId) || s.regionId || null,
+          file: (spec && spec.file) || s.file || s.path || null,
+          spec: spec ? Object.assign({}, spec, { props: spec.props ? Object.assign({}, spec.props) : undefined, jumpProps: spec.jumpProps ? Object.assign({}, spec.jumpProps) : undefined }) : null,
+          srcClone: cloneSlotObj(effectiveSlotForSnapshot(s, p.tid, p.row)),
+          wasDeact: deactivatedSlots.has(p.tid + ':' + p.row),
+          srcMeta,
+          clip: foundReg && foundReg.clip ? Object.assign({}, foundReg.clip) : null,
+        });
+      } else {
+        const ti = allTracks.findIndex((x) => x && x.id === p.tid);
+        const sc = S.scenes && S.scenes[p.row];
+        const sl = (ti >= 0 && sc && Array.isArray(sc.slots)) ? sc.slots[ti] : null;
+        if (!sl) continue;
+        const foundReg = sl.clipId && HX.findClip ? HX.findClip(sl.clipId) : null;
+        const beats = (Number(sl.len) > 0 && Number(sl.len))
+          || (foundReg && foundReg.clip && Number(foundReg.clip.len) > 0 && Number(foundReg.clip.len))
+          || (Number(sc.len) > 0 && Number(sc.len))
+          || 4;
+        raw.push({
+          trackId: p.tid,
+          row: p.row,
+          kind: t.kind === 'midi' ? 'midi' : 'audio',
+          name: sl.name || (t.name + ' Clip'),
+          len: beats,
+          beats,
+          slotObj: Object.assign({}, sl),
+          wasDeact: !!(sl.deactivated || deactivatedSlots.has(p.tid + ':' + p.row)),
+          clip: sl.clip ? Object.assign({}, sl.clip) : (foundReg && foundReg.clip ? Object.assign({}, foundReg.clip) : null),
+        });
+      }
+    }
+    if (!raw.length) return [];
+    raw.sort((a, b) => (a.row - b.row) || String(a.trackId).localeCompare(String(b.trackId)));
+    const minRow = raw.reduce((m, x) => Math.min(m, x.row), 15);
+    raw.forEach((x) => { x.rowOffset = x.row - minRow; });
+    return raw;
+  }
+  async function copyOrCutSessionSlots(isCut, explicitTid, explicitRow) {
+    engine = live();
+    const items = collectSessionCopyItems(explicitTid, explicitRow);
+    if (!items.length) {
+      HX.toast && HX.toast(isCut ? 'Select a filled Session slot to cut' : 'Select a filled Session slot to copy', 2200);
+      return false;
+    }
+    if (isCut && HX.editBlocked && HX.editBlocked()) { HX.toast && HX.toast(HX.editBlocked(), 3600); return false; }
+    S.clipboard = {
+      source: 'session',
+      wasCut: !!isCut,
+      slots: items,
+      clip: items[0].clip || { id: items[0].sourceRegionId || items[0].regionId || ('ses_' + Date.now()), name: items[0].name, kind: items[0].kind, len: items[0].len },
+      sourceTrackId: items[0].trackId,
+      sourceClipId: items[0].sourceRegionId || items[0].regionId || null,
+    };
+    if (!isCut) {
+      HX.toast && HX.toast(items.length > 1 ? ('Copied ' + items.length + ' Session clips') : ('Copied ' + items[0].name), 2000);
+      return true;
+    }
+    if (!engine) {
+      const allTracks = (S.session && S.session.tracks) || [];
+      const beforeSnap = captureDemoGridSnapshot();
+      items.forEach((it) => {
+        const ti = allTracks.findIndex((x) => x && x.id === it.trackId);
+        if (ti >= 0 && S.scenes && S.scenes[it.row] && Array.isArray(S.scenes[it.row].slots)) {
+          S.scenes[it.row].slots[ti] = null;
+        }
+        deactivatedSlots.delete(it.trackId + ':' + it.row);
+      });
+      saveGridState();
+      const afterSnap = captureDemoGridSnapshot();
+      pushGridUndo(items.length > 1 ? ('Cut ' + items.length + ' Session clips') : ('Cut ' + items[0].name),
+        () => restoreDemoGridSnapshot(beforeSnap),
+        () => restoreDemoGridSnapshot(afterSnap));
+      render();
+      HX.toast && HX.toast(items.length > 1 ? ('Cut ' + items.length + ' Session clips') : ('Cut ' + items[0].name), 2000);
+      return true;
+    }
+    return enqueueCueEdit(async (tok) => {
+      const beforeSnap = captureEngineGridSnapshot();
+      try {
+        for (let i = 0; i < items.length; i++) {
+          const it = items[i];
+          await stopSlotIfLive(it.trackId, it.row, tok);
+          touchEdit(tok);
+          await HX.cueSetClip(it.trackId, it.row, { clear: true });
+          touchEdit(tok);
+          localSetEngineSlot(it.trackId, it.row, null);
+          deactivatedSlots.delete(it.trackId + ':' + it.row);
+          if (HX.cueSources) delete HX.cueSources[it.trackId + ':' + it.row];
+        }
+        saveGridState();
+        const afterSnap = captureEngineGridSnapshot();
+        pushGridUndo(items.length > 1 ? ('Cut ' + items.length + ' Session clips') : ('Cut ' + items[0].name),
+          (utok) => restoreEngineGridSnapshot(beforeSnap, null, utok),
+          (utok) => restoreEngineGridSnapshot(afterSnap, null, utok));
+        if (C() && C().kick) C().kick();
+        render();
+        HX.toast && HX.toast(items.length > 1 ? ('Cut ' + items.length + ' Session clips') : ('Cut ' + items[0].name), 2000);
+        return true;
+      } catch (err) {
+        if (err && err._hxEditTimedOut) return false;
+        HX.toast && HX.toast('Cut failed: ' + ((err && err.message) || err), 3200);
+        return false;
+      }
+    }, { structural: true, relevantTids: Array.from(new Set(items.map((x) => x.trackId))) });
+  }
+  HX.copySessionSlots = function (tid, row) { return copyOrCutSessionSlots(false, tid, row); };
+  HX.cutSessionSlots = function (tid, row) { return copyOrCutSessionSlots(true, tid, row); };
+
+  function buildDemoMergedClip(track, entries, rangeLen) {
+    const first = entries[0].clip;
+    const len = Math.max(0.25, Number(rangeLen) || first.len || 4);
+    const name = entries.length === 1 ? (first.name || track.name) : ((track && track.name ? track.name + ' · ' : '') + entries.length + ' clips');
+    const merged = {
+      id: 'sesmerge_' + track.id + '_' + Date.now() + '_' + Math.floor(Math.random() * 10000),
+      name,
+      kind: track.kind === 'midi' ? 'midi' : 'audio',
+      start: 0,
+      len,
+      offs: 0,
+      gain: 0,
+      muted: false,
+      color: first.color || track.color,
+    };
+    if (merged.kind === 'midi') {
+      const notes = [];
+      entries.forEach((e) => {
+        const off = Number(e.offset) || 0;
+        const srcNotes = (e.clip && Array.isArray(e.clip.notes)) ? e.clip.notes : [];
+        srcNotes.forEach((n) => {
+          const nt = (Number(n.t) || 0) + off;
+          if (nt >= len - COPY_EPS) return;
+          const nd = Math.min(Number(n.d) || 0.25, len - nt);
+          if (nd > COPY_EPS) notes.push(Object.assign({}, n, { t: nt, d: nd }));
+        });
+      });
+      notes.sort((a, b) => (a.t - b.t) || (a.p - b.p));
+      merged.notes = notes;
+    }
+    return merged;
+  }
+  function isSingleExactArrangeRegion(entries, cb) {
+    if (!entries || entries.length !== 1) return false;
+    const e = entries[0];
+    if (!e || !e.sourceClipId || !e.clip) return false;
+    const off = Math.abs(Number(e.offset) || 0);
+    const tl = Math.abs(Number(e.trimLeft) || 0);
+    const srcLen = Number(e.srcLen) || Number(e.clip.len) || 0;
+    const clipLen = Number(e.clip.len) || 0;
+    const rangeLen = Number(cb.rangeLen) || clipLen;
+    return off <= COPY_EPS && tl <= COPY_EPS && Math.abs(clipLen - srcLen) <= COPY_EPS && Math.abs(clipLen - rangeLen) <= COPY_EPS;
+  }
+  function longestEntry(entries) {
+    return entries.reduce((best, cur) => (!best || ((cur.clip && cur.clip.len) || 0) > ((best.clip && best.clip.len) || 0) ? cur : best), null);
+  }
+  async function pasteSessionToSession(cb, targetTid, targetRow) {
+    const slots = cb.slots || [];
+    if (!slots.length) return false;
+    const uniqueTids = new Set(slots.map((s) => s.trackId));
+    const multiTrack = uniqueTids.size > 1;
+    const plan = [];
+    for (let i = 0; i < slots.length; i++) {
+      const sl = slots[i];
+      const dstRow = targetRow + (Number(sl.rowOffset) || 0);
+      if (dstRow < 0 || dstRow > 15) continue;
+      let dstTrack = null;
+      if (multiTrack) {
+        dstTrack = compatibleSessionTrack(sl.trackId, sl.kind);
+      } else {
+        dstTrack = compatibleSessionTrack(targetTid, sl.kind) || compatibleSessionTrack(sl.trackId, sl.kind);
+      }
+      if (!dstTrack) continue;
+      plan.push({ sl, dstTid: dstTrack.id, dstRow });
+    }
+    if (!plan.length) {
+      HX.toast && HX.toast('No compatible Session slot to paste into', 2600);
+      return false;
+    }
+    if (!engine) {
+      const allTracks = (S.session && S.session.tracks) || [];
+      const beforeSnap = captureDemoGridSnapshot();
+      const maxRow = plan.reduce((m, p) => Math.max(m, p.dstRow), 0);
+      while (S.scenes.length <= maxRow) {
+        S.scenes.push({ name: 'Scene ' + (S.scenes.length + 1), len: 16, slots: allTracks.map(() => null) });
+      }
+      selectedSlots.clear();
+      plan.forEach(({ sl, dstTid, dstRow }) => {
+        const dTi = allTracks.findIndex((x) => x && x.id === dstTid);
+        if (dTi < 0) return;
+        const obj = sl.slotObj ? Object.assign({}, sl.slotObj) : { name: sl.name, clipId: 'ses_' + dstTid + '_' + dstRow + '_' + Date.now(), len: sl.len, clip: sl.clip ? Object.assign({}, sl.clip) : null };
+        S.scenes[dstRow].slots[dTi] = obj;
+        const dstKey = dstTid + ':' + dstRow;
+        if (sl.wasDeact) deactivatedSlots.add(dstKey); else deactivatedSlots.delete(dstKey);
+        selectedSlots.add(dstKey);
+      });
+      saveGridState();
+      const afterSnap = captureDemoGridSnapshot();
+      const lbl = plan.length > 1 ? ('Paste ' + plan.length + ' Session clips') : ('Paste ' + plan[0].sl.name + ' to Scene ' + (plan[0].dstRow + 1));
+      pushGridUndo(lbl, () => restoreDemoGridSnapshot(beforeSnap), () => restoreDemoGridSnapshot(afterSnap));
+      render();
+      HX.toast && HX.toast(lbl, 2200);
+      return true;
+    }
+    return enqueueCueEdit(async (tok) => {
+      const beforeSnap = captureEngineGridSnapshot();
+      let pasted = 0;
+      const pastedKeys = [];
+      try {
+        for (let i = 0; i < plan.length; i++) {
+          const { sl, dstTid, dstRow } = plan[i];
+          const spec = sl.spec
+            ? Object.assign({}, sl.spec, { props: sl.spec.props ? Object.assign({}, sl.spec.props) : undefined, jumpProps: sl.spec.jumpProps ? Object.assign({}, sl.spec.jumpProps) : undefined })
+            : (sl.regionId || sl.sourceRegionId ? { regionId: sl.regionId || sl.sourceRegionId, props: { name: sl.name, beats: sl.beats || sl.len } } : (sl.file ? { file: sl.file, props: { name: sl.name, beats: sl.beats || sl.len } } : null));
+          if (!spec) continue;
+          await applySlotSpec(dstTid, dstRow, spec, tok);
+          const dstKey = dstTid + ':' + dstRow;
+          noStopSlots.delete(dstKey);
+          if (sl.wasDeact) deactivatedSlots.add(dstKey); else deactivatedSlots.delete(dstKey);
+          if (sl.srcMeta) { HX.cueSources = HX.cueSources || {}; HX.cueSources[dstKey] = Object.assign({}, sl.srcMeta); }
+          pastedKeys.push(dstKey);
+          pasted++;
+        }
+        if (!pasted) { HX.toast && HX.toast('Could not paste Session clip (missing source region/file)', 3000); return false; }
+        selectedSlots.clear();
+        pastedKeys.forEach((k) => selectedSlots.add(k));
+        const maxDstRow = plan.reduce((m, p) => Math.max(m, p.dstRow), 0);
+        if (C() && maxDstRow + 1 > (C().rows || 0)) {
+          minEngineRows = Math.min(16, Math.max(minEngineRows, maxDstRow + 1));
+          C().rows = Math.min(16, Math.max(C().rows || 8, maxDstRow + 1));
+        }
+        saveGridState();
+        const afterSnap = captureEngineGridSnapshot();
+        const lbl = pasted > 1 ? ('Paste ' + pasted + ' Session clips') : ('Paste ' + plan[0].sl.name + ' to Scene ' + (plan[0].dstRow + 1));
+        pushGridUndo(lbl,
+          (utok) => restoreEngineGridSnapshot(beforeSnap, null, utok),
+          (utok) => restoreEngineGridSnapshot(afterSnap, null, utok));
+        if (C() && C().kick) C().kick();
+        render();
+        HX.toast && HX.toast(lbl, 2200);
+        return true;
+      } catch (err) {
+        if (err && err._hxEditTimedOut) return false;
+        HX.toast && HX.toast('Paste failed: ' + ((err && err.message) || err), 3400);
+        return false;
+      }
+    }, { structural: true, relevantTids: Array.from(new Set(plan.map((p) => p.dstTid))) });
+  }
+  async function pasteArrangeToSession(cb, targetTid, targetRow) {
+    const entries = (Array.isArray(cb.clips) && cb.clips.length)
+      ? cb.clips
+      : (cb.clip ? [{ clip: cb.clip, sourceTrackId: cb.sourceTrackId, sourceClipId: cb.sourceClipId, offset: 0, trimLeft: 0, srcLen: cb.clip.len }] : []);
+    if (!entries.length) {
+      HX.toast && HX.toast('Nothing to paste — copy a clip or selection first (⌘C)', 2400);
+      return false;
+    }
+    /* Group entries by source track in track order */
+    const byTrack = new Map();
+    for (let i = 0; i < entries.length; i++) {
+      const e = entries[i];
+      if (!e || !e.clip) continue;
+      const tid = e.sourceTrackId;
+      if (!byTrack.has(tid)) byTrack.set(tid, []);
+      byTrack.get(tid).push(e);
+    }
+    const groups = [];
+    byTrack.forEach((list, srcTid) => {
+      list.sort((a, b) => (Number(a.offset) || 0) - (Number(b.offset) || 0));
+      groups.push({ srcTid, entries: list });
+    });
+    if (!groups.length) return false;
+    const multiTrack = groups.length > 1;
+    const isRangeMerge = !!(cb.fromTimeSel && Number(cb.rangeLen) > COPY_EPS);
+
+    /* Resolve target track for each group */
+    const resolved = [];
+    for (let i = 0; i < groups.length; i++) {
+      const g = groups[i];
+      const kind = (g.entries[0].clip && g.entries[0].clip.kind === 'midi') ? 'midi' : 'audio';
+      const dstTrack = multiTrack
+        ? compatibleSessionTrack(g.srcTid, kind)
+        : (compatibleSessionTrack(targetTid, kind) || compatibleSessionTrack(g.srcTid, kind));
+      if (!dstTrack) continue;
+      resolved.push({ srcTid: g.srcTid, dstTid: dstTrack.id, dstTrack, kind, entries: g.entries });
+    }
+    if (!resolved.length) {
+      HX.toast && HX.toast('No compatible track in Session view for the copied clip(s)', 2800);
+      return false;
+    }
+
+    if (!engine) {
+      const allTracks = (S.session && S.session.tracks) || [];
+      const beforeSnap = captureDemoGridSnapshot();
+      const placements = [];
+      for (let i = 0; i < resolved.length; i++) {
+        const g = resolved[i];
+        const dTi = allTracks.findIndex((x) => x && x.id === g.dstTid);
+        if (dTi < 0) continue;
+        if (isRangeMerge) {
+          const merged = buildDemoMergedClip(g.dstTrack, g.entries, cb.rangeLen);
+          placements.push({ dstTid: g.dstTid, dTi, row: targetRow, slotObj: { name: merged.name, clipId: merged.id, len: merged.len, clip: merged } });
+        } else {
+          for (let j = 0; j < g.entries.length; j++) {
+            const row = targetRow + j;
+            if (row > 15) break;
+            const e = g.entries[j];
+            placements.push({
+              dstTid: g.dstTid,
+              dTi,
+              row,
+              slotObj: { name: e.clip.name || g.dstTrack.name, clipId: e.sourceClipId || e.clip.id, len: e.clip.len || 4, clip: Object.assign({}, e.clip) },
+            });
+          }
+        }
+      }
+      if (!placements.length) return false;
+      const maxRow = placements.reduce((m, p) => Math.max(m, p.row), 0);
+      while (S.scenes.length <= maxRow) {
+        S.scenes.push({ name: 'Scene ' + (S.scenes.length + 1), len: isRangeMerge ? cb.rangeLen : 16, slots: allTracks.map(() => null) });
+      }
+      selectedSlots.clear();
+      placements.forEach((p) => {
+        S.scenes[p.row].slots[p.dTi] = p.slotObj;
+        const k = p.dstTid + ':' + p.row;
+        deactivatedSlots.delete(k);
+        selectedSlots.add(k);
+      });
+      if (isRangeMerge && S.scenes[targetRow]) S.scenes[targetRow].len = cb.rangeLen;
+      saveGridState();
+      const afterSnap = captureDemoGridSnapshot();
+      const lbl = placements.length > 1
+        ? ('Paste ' + placements.length + ' clips into Scene ' + (targetRow + 1))
+        : ('Paste ' + placements[0].slotObj.name + ' into Scene ' + (targetRow + 1));
+      pushGridUndo(lbl, () => restoreDemoGridSnapshot(beforeSnap), () => restoreDemoGridSnapshot(afterSnap));
+      render();
+      HX.toast && HX.toast(lbl + (isRangeMerge ? ' (merged per track)' : ''), 2400);
+      return true;
+    }
+
+    return enqueueCueEdit(async (tok) => {
+      const beforeSnap = captureEngineGridSnapshot();
+      const canConsolidate = !!(HX.mcp && HX.mcp.has && HX.mcp.has('region_consolidate'));
+      const canUndoEngine = !!(HX.mcp && HX.mcp.has && HX.mcp.has('session_undo'));
+      const pastedKeys = [];
+      let mergedCount = 0;
+      let fallbackCount = 0;
+      let maxDstRow = targetRow;
+      try {
+        for (let i = 0; i < resolved.length; i++) {
+          const g = resolved[i];
+          if (isRangeMerge) {
+            const row = targetRow;
+            if (row > 15) continue;
+            const exact = isSingleExactArrangeRegion(g.entries, cb);
+            const primary = longestEntry(g.entries) || g.entries[0];
+            const clipName = g.entries.length === 1
+              ? (primary.clip.name || g.dstTrack.name)
+              : (g.dstTrack.name + ' (Scene ' + (row + 1) + ')');
+            const props = {
+              name: clipName,
+              beats: cb.rangeLen,
+              launch_style: 'oneshot',
+              follow_action: 'again',
+              quantize: 'bar',
+            };
+            if (!exact && !cb.wasCut && canConsolidate && cb.rangeStart != null && cb.rangeEnd != null) {
+              const startSample = sessionBeatsToSamples(cb.rangeStart);
+              const endSample = sessionBeatsToSamples(cb.rangeEnd);
+              let didConsolidate = false;
+              let loaded = false;
+              try {
+                touchEdit(tok);
+                const cons = await HX.mcp.call('region_consolidate', {
+                  track_id: g.srcTid,
+                  start: startSample,
+                  end: endSample,
+                  mode: 'render',
+                  name: clipName,
+                });
+                touchEdit(tok);
+                const consId = cons && (cons.regionId || cons.region_id || cons.id);
+                if (cons && cons.ok !== false && consId) {
+                  didConsolidate = true;
+                  await applySlotSpec(g.dstTid, row, { regionId: String(consId), props }, tok);
+                  mergedCount++;
+                  loaded = true;
+                }
+              } catch (_) {
+                /* Locked region or consolidate error: fall back below */
+              } finally {
+                if (didConsolidate && canUndoEngine) {
+                  try { await HX.mcp.call('session_undo', { count: 1 }); } catch (_) {}
+                }
+              }
+              if (!loaded && primary && primary.sourceClipId) {
+                await applySlotSpec(g.dstTid, row, { regionId: String(primary.sourceClipId), props }, tok);
+                fallbackCount++;
+                loaded = true;
+              }
+              if (loaded) {
+                const k = g.dstTid + ':' + row;
+                noStopSlots.delete(k);
+                deactivatedSlots.delete(k);
+                pastedKeys.push(k);
+                maxDstRow = Math.max(maxDstRow, row);
+              }
+            } else if (primary && primary.sourceClipId) {
+              await applySlotSpec(g.dstTid, row, { regionId: String(primary.sourceClipId), props }, tok);
+              const k = g.dstTid + ':' + row;
+              noStopSlots.delete(k);
+              deactivatedSlots.delete(k);
+              pastedKeys.push(k);
+              maxDstRow = Math.max(maxDstRow, row);
+            }
+          } else {
+            for (let j = 0; j < g.entries.length; j++) {
+              const row = targetRow + j;
+              if (row > 15) break;
+              const e = g.entries[j];
+              if (!e || !e.sourceClipId) continue;
+              const props = {
+                name: (e.clip && e.clip.name) || g.dstTrack.name,
+                beats: (e.clip && Number(e.clip.len) > 0) ? Number(e.clip.len) : undefined,
+                launch_style: 'oneshot',
+                follow_action: 'again',
+                quantize: 'bar',
+              };
+              await applySlotSpec(g.dstTid, row, { regionId: String(e.sourceClipId), props }, tok);
+              const k = g.dstTid + ':' + row;
+              noStopSlots.delete(k);
+              deactivatedSlots.delete(k);
+              pastedKeys.push(k);
+              maxDstRow = Math.max(maxDstRow, row);
+            }
+          }
+        }
+        if (!pastedKeys.length) {
+          HX.toast && HX.toast('Could not paste Arrangement clip(s) into Session view', 3000);
+          return false;
+        }
+        selectedSlots.clear();
+        pastedKeys.forEach((k) => selectedSlots.add(k));
+        if (C() && maxDstRow + 1 > (C().rows || 0)) {
+          minEngineRows = Math.min(16, Math.max(minEngineRows, maxDstRow + 1));
+          C().rows = Math.min(16, Math.max(C().rows || 8, maxDstRow + 1));
+        }
+        if (isRangeMerge && cb.rangeLen > 0) {
+          S.sceneBeats = S.sceneBeats || {};
+          if (!S.sceneBeats[targetRow]) S.sceneBeats[targetRow] = cb.rangeLen;
+        }
+        saveGridState();
+        const afterSnap = captureEngineGridSnapshot();
+        const lbl = pastedKeys.length > 1
+          ? ('Paste ' + pastedKeys.length + ' clips into Scene ' + (targetRow + 1))
+          : ('Paste into Scene ' + (targetRow + 1));
+        pushGridUndo(lbl,
+          (utok) => restoreEngineGridSnapshot(beforeSnap, null, utok),
+          (utok) => restoreEngineGridSnapshot(afterSnap, null, utok));
+        if (C() && C().kick) C().kick();
+        render();
+        const detail = mergedCount ? (' · ' + mergedCount + ' merged/sliced') : '';
+        const fbNote = fallbackCount ? (' (' + fallbackCount + ' used full region)') : '';
+        HX.toast && HX.toast(lbl + detail + fbNote, 2600);
+        return true;
+      } catch (err) {
+        if (err && err._hxEditTimedOut) return false;
+        HX.toast && HX.toast('Paste into Session failed: ' + ((err && err.message) || err), 3600);
+        return false;
+      }
+    }, { structural: true, relevantTids: Array.from(new Set(resolved.map((g) => g.dstTid))) });
+  }
+  HX.pasteToSession = function (explicitTid, explicitRow) {
+    engine = live();
+    if (!hasPasteableClipboard()) {
+      HX.toast && HX.toast('Nothing to paste — copy a clip or selection first (⌘C)', 2200);
+      return false;
+    }
+    if (HX.editBlocked && HX.editBlocked()) { HX.toast && HX.toast(HX.editBlocked(), 3600); return false; }
+    const target = getSessionPasteTarget(explicitTid, explicitRow);
+    const cb = S.clipboard;
+    if (cb.source === 'session') {
+      return pasteSessionToSession(cb, target.tid, target.row);
+    }
+    return pasteArrangeToSession(cb, target.tid, target.row);
+  };
   if (HX.launch && typeof HX.launch._wrapGridOps === 'function') HX.launch._wrapGridOps();
   function applyExpectedLocalSlots(expected) {
     if (!Array.isArray(expected)) return;
@@ -4026,6 +4601,7 @@
   }
 
   function render() {
+    if (!grid || !strip) return;
     const refocus = !!(grid && grid.contains(document.activeElement) && document.activeElement.closest('.cell-k'));
     draw();
     rove();
@@ -4268,26 +4844,31 @@
               { label: (s.deactivated || deactivatedSlots.has(key)) ? 'Activate Clip' : 'Deactivate Clip', kbd: '0', run: () => Promise.resolve(HX.toggleDeactivateSelectedSlots()).catch(() => {}) },
               { sep: true },
               { label: 'Show Clip in Bottom Bar', run: () => openBottomClipView(true) },
+              { label: 'Copy', kbd: '⌘C', run: () => Promise.resolve(HX.copySessionSlots(t.id, si)).catch(() => {}) },
+              { label: 'Cut', kbd: '⌘X', run: () => Promise.resolve(HX.cutSessionSlots(t.id, si)).catch(() => {}) },
+              hasPasteableClipboard() && { label: 'Paste', kbd: '⌘V', run: () => Promise.resolve(HX.pasteToSession(t.id, si)).catch(() => {}) },
               { label: 'Rename Slot…', run: () => { const next = typeof prompt === 'function' ? prompt('Rename clip:', s.name) : null; if (next && next.trim()) { s.name = next.trim(); render(); } } },
               { label: 'Duplicate to Next Scene', run: () => { if (S.scenes[si + 1]) { S.scenes[si + 1].slots[slotIdx] = Object.assign({}, s); render(); HX.toast('Duplicated ' + s.name); } else HX.toast('No scene below'); } },
               { sep: true },
               { label: 'Remove Clip from Slot', danger: true, run: () => { sc.slots[slotIdx] = null; render(); HX.toast('Removed ' + s.name); } },
-            ], s.name + ' slot actions');
+            ].filter(Boolean), s.name + ' slot actions');
           });
         } else {
           const stopDemo = () => { HX.select(t.id); HX.stopTrackClip(t.id); };
           el = h('div.slot.empty', { 'data-info': 'Empty slot · click to stop this track\'s clip' });
           el._launch = stopDemo;
-          el.addEventListener('click', () => { focusKey = key; rove(); if (el.focus) el.focus({ preventScroll: true }); stopDemo(); });
+          el.addEventListener('click', () => { selectedSlots.clear(); selectedSlots.add(key); selSlotAnchor = { tid: t.id, row: si }; focusKey = key; rove(); if (el.focus) el.focus({ preventScroll: true }); stopDemo(); });
           el.addEventListener('contextmenu', (e) => {
             e.preventDefault();
             if (!HX.openContextMenu) return;
+            selectedSlots.clear(); selectedSlots.add(key); selSlotAnchor = { tid: t.id, row: si }; focusKey = key; rove();
             HX.select(t.id);
             HX.openContextMenu(e.clientX, e.clientY, [
               { header: t.name + ' · ' + sc.name },
+              hasPasteableClipboard() && { label: 'Paste Here', kbd: '⌘V', run: () => Promise.resolve(HX.pasteToSession(t.id, si)).catch(() => {}) },
               { label: 'Insert Clip Here', run: () => { sc.slots[slotIdx] = { name: t.name + ' ' + sc.name, clipId: t.id + '_s' + si + '_' + Date.now() }; render(); } },
               { label: 'Stop Track', run: () => HX.stopTrackClip && HX.stopTrackClip(t.id) },
-            ], 'Empty slot actions');
+            ].filter(Boolean), 'Empty slot actions');
           });
         }
         bindSlotDrop(el, t, si, tracks, ti);
@@ -4389,6 +4970,9 @@
               { label: deactivatedSlots.has(key) ? 'Activate Clip' : 'Deactivate Clip', kbd: '0', run: () => Promise.resolve(HX.toggleDeactivateSelectedSlots()).catch(() => {}) },
               { sep: true },
               { label: 'Show in Clip View', run: () => openBottomClipView(true) },
+              { label: 'Copy', kbd: '⌘C', run: () => Promise.resolve(HX.copySessionSlots(t.id, n)).catch(() => {}) },
+              { label: 'Cut', kbd: '⌘X', run: () => Promise.resolve(HX.cutSessionSlots(t.id, n)).catch(() => {}) },
+              hasPasteableClipboard() && { label: 'Paste', kbd: '⌘V', run: () => Promise.resolve(HX.pasteToSession(t.id, n)).catch(() => {}) },
               n + 1 < 16 && { label: 'Duplicate to Next Scene', run: () => Promise.resolve(HX.moveOrCopySlot(t.id, n, t.id, n + 1, true)).catch(() => {}) },
               { sep: true },
               { label: 'Clear Slot', kbd: '⌫', danger: true, run: () => HX.cueClear(t.id, n) },
@@ -4420,17 +5004,19 @@
           const isArmedEmpty = !!(t.arm && !grp && !isIsoEmpty);
           el = h('div.slot.empty' + (isIsoEmpty ? '.no-stop' : '') + (isArmedEmpty ? '.armed' : ''), { 'data-info': grp ? ('Empty slot · click to stop the clips of ' + t.name + '’s members · drop a region or an audio file here') : isArmedEmpty ? ('Armed empty slot on ' + t.name + ' · clip record ready') : isIsoEmpty ? ('Empty slot (stop button removed · scenes do not stop ' + t.name + ')') : ('Empty slot · click to stop ' + t.name + '’s clip · drop a region or an audio file here') });
           el._launch = stopEng;
-          el.addEventListener('click', () => { focusKey = key; rove(); if (el.focus) el.focus({ preventScroll: true }); stopEng(); });
+          el.addEventListener('click', () => { selectedSlots.clear(); selectedSlots.add(key); selSlotAnchor = { tid: t.id, row: n }; focusKey = key; rove(); if (el.focus) el.focus({ preventScroll: true }); stopEng(); });
           if (!grp) {
             el.addEventListener('contextmenu', (e) => {
               e.preventDefault();
               if (!HX.openContextMenu) return;
+              selectedSlots.clear(); selectedSlots.add(key); selSlotAnchor = { tid: t.id, row: n }; focusKey = key; rove();
               HX.select(t.id);
               HX.openContextMenu(e.clientX, e.clientY, [
                 { header: t.name + ' · Slot ' + (n + 1) },
+                hasPasteableClipboard() && { label: 'Paste Here', kbd: '⌘V', run: () => Promise.resolve(HX.pasteToSession(t.id, n)).catch(() => {}) },
                 { label: 'Stop Track', run: () => HX.stopTrackClip && HX.stopTrackClip(t.id) },
                 { label: isIsoEmpty ? 'Add Stop Button' : 'Remove Stop Button', run: () => Promise.resolve(setEmptyStopButton(t.id, n, !isIsoEmpty)).catch(() => {}) },
-              ], 'Empty slot actions');
+              ].filter(Boolean), 'Empty slot actions');
             });
           }
         }

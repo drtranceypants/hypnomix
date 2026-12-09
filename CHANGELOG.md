@@ -41,6 +41,11 @@ metering across Studio synth/FX cards and **DJ Mode**, live `.logicx` DAW readba
   forward or saves. Checked live: fader and pan moves written, read back and put back; see `docs/LOGIC.md`.
 - Roadmap: live control for that DAW is in progress (beta), and a new later entry for a pattern-based DAW driven
   through the flstudio-mcp controller script.
+- Two-way Copy / Cut / Paste (`⌘C` / `⌘X` / `⌘V`) between Arrangement view and Session view (and within Session view):
+  copying a click-drag time range across one or more tracks in Arrangement and pasting into a Session scene consolidates/slices
+  each track into one exact-length loopable clip in its respective scene slot without altering the Arrangement; copying
+  individually selected clips stacks them per track; copying or cutting Session slots pastes into other Session slots or
+  back onto the Arrangement timeline (`cue_capture_to_arrangement`), all undoable in one step.
 - Intel macOS 12.7.6 (Monterey) compatibility: replaced Studio JS RegExp lookbehinds that failed to parse in macOS 12's
   system WKWebView (Safari 15.6.1), precomputed `--glass-pop` theme tokens, added Safari 15.6.1 fallbacks for every
   `color-mix()` rule, `-webkit-backdrop-filter` prefixes on modal overlays, and `@supports not (container-type: inline-size)`

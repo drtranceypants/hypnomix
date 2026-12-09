@@ -289,7 +289,7 @@
     { group: 'Editing', label: 'Insert return / bus track', keys: '⌥⌘T', binds: ['Mod+Alt+T'] },
     { group: 'Editing', label: 'Add track menu', keys: '⌥⌘N', binds: ['Mod+Alt+N'] },
     { group: 'Editing', label: 'Rename selected track', action: 'rename', keys: '⌘R', binds: ['Mod+R'] },
-    { group: 'Editing', label: 'Copy / cut / paste clip', keys: '⌘C  ⌘X  ⌘V', binds: ['Mod+C', 'Mod+X', 'Mod+V'] },
+    { group: 'Editing', label: 'Copy / cut / paste clip (Arrangement & Session)', keys: '⌘C  ⌘X  ⌘V', binds: ['Mod+C', 'Mod+X', 'Mod+V'] },
     { group: 'Editing', label: 'Select all clips', keys: '⌘A', binds: ['Mod+A'] },
     { group: 'Editing', label: 'Split clip at playhead', action: 'split', keys: '⌘E', binds: ['Mod+E'] },
     { group: 'Editing', label: 'Duplicate clip', keys: '⌘D', binds: ['Mod+D'] },
