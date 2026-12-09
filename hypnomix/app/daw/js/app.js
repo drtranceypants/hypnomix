@@ -1071,6 +1071,7 @@
         const tog = (id, on) => { const b = HX.$('#' + id); if (b) b.classList.toggle('checked', !!on); };
         tog('btnViewToggleBrowser', !app.classList.contains('browser-min'));
         tog('btnViewToggleDevices', !app.classList.contains('bottom-min') && curV !== 'review');
+        tog('btnViewTogglePush3', !!(HX.push3 && HX.push3.isOpen && HX.push3.isOpen()));
         tog('btnViewToggleAssistant', !app.classList.contains('dock-min'));
         tog('btnViewFloatAssistant', app.classList.contains('as-floating'));
       };
@@ -1080,6 +1081,7 @@
     }
     bindClick('btnViewToggleBrowser', () => HX.toggleBrowser && HX.toggleBrowser());
     bindClick('btnViewToggleDevices', () => HX.toggleBottom && HX.toggleBottom());
+    bindClick('btnViewTogglePush3', () => HX.push3 && HX.push3.toggle && HX.push3.toggle());
     bindClick('btnViewToggleAssistant', () => HX.toggleDock && HX.toggleDock());
     bindClick('btnViewFloatAssistant', () => HX.toggleAssistantFloat && HX.toggleAssistantFloat());
     bindClick('btnViewFoldGroups', async () => {
@@ -4624,6 +4626,7 @@
     if (act('undo')) { e.preventDefault(); if (HX.dragging) return; if (S.ui.view === 'modular' && HX.modularRack && typeof HX.modularRack.undo === 'function') return HX.modularRack.undo(); return HX.undo(); }
     if (act('redo')) { e.preventDefault(); if (HX.dragging) return; if (S.ui.view === 'modular' && HX.modularRack && typeof HX.modularRack.redo === 'function') return HX.modularRack.redo(); return HX.redo(); }
     if (mod && e.altKey && e.code === 'KeyP') { e.preventDefault(); return HX.toggleBottom(); }
+    if (!mod && e.altKey && e.shiftKey && e.code === 'KeyP') { e.preventDefault(); return HX.push3 && HX.push3.toggle && HX.push3.toggle(); }
     if (act('browser')) { e.preventDefault(); HX.toggleBrowser(); return; }
     if (act('play')) { e.preventDefault(); return HX.toggle(); }
     if (act('record')) { e.preventDefault(); return HX.toggleRec(); }

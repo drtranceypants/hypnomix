@@ -15,6 +15,7 @@
 <link rel="stylesheet" href="css/hardware_craft.css">
 <link rel="stylesheet" href="css/modular_rack.css">
 <link rel="stylesheet" href="css/dj_hardware.css">
+<link rel="stylesheet" href="css/push_lcd.css">
 <link rel="stylesheet" href="css/gen_sidebar.css">
 <link rel="stylesheet" href="css/emulator.css">
 <link rel="stylesheet" href="css/emulator_ableton.css">
@@ -145,6 +146,7 @@
           <div class="top-pop-sep" role="separator"></div>
           <button class="top-pop-item" id="btnViewToggleBrowser" type="button" role="menuitem"><span>Toggle Library Browser</span><kbd>⌘⌥B</kbd></button>
           <button class="top-pop-item" id="btnViewToggleDevices" type="button" role="menuitem"><span>Toggle Bottom Device Rack</span><kbd>⌘⌥P</kbd></button>
+          <button class="top-pop-item" id="btnViewTogglePush3" type="button" role="menuitem"><span>Toggle Push 3 Pedalboard LCD</span><kbd>⌥⇧P</kbd></button>
           <button class="top-pop-item" id="btnViewToggleAssistant" type="button" role="menuitem"><span>Toggle AI Assistant</span><kbd>⌥⌘A</kbd></button>
           <button class="top-pop-item" id="btnViewToggleGenSidebar" type="button" role="menuitem" hidden><span>Toggle Generative AI Studio</span><kbd>⌥⌘G</kbd></button>
           <button class="top-pop-item" id="btnViewFloatAssistant" type="button" role="menuitem"><span>Float / Dock Assistant Window</span></button>
@@ -426,6 +428,7 @@
       <button type="button" class="ptog on" id="togBrowser" aria-pressed="true" data-info="Show or hide the Library (folders; their items open in the pop-out) · ⌘⌥B">Library</button>
       <button type="button" class="ptog on" id="togDevices" aria-pressed="true" data-info="Show or hide the Devices / Clip lower bar · ⌘⌥P">Devices</button>
       <button type="button" class="ptog" id="togControls" aria-pressed="false" data-info="Knobs: single-row performance knob rack across the bottom bar (Filter, Resonance, Washout, Reverb, Delay, Phaser, Width, Pump, Warmth, Trance)">Knobs</button>
+      <button type="button" class="ptog" id="togPush3" aria-pressed="false" data-info="Push 3 Live 960×160 Guitar Pedalboard LCD Mirror, Touch Encoders, DJ Touch FX &amp; Looper · ⌥⇧P">Push 3</button>
       <button type="button" class="ptog" id="btnLayoutMenu" aria-haspopup="menu" aria-expanded="false" aria-controls="layoutPop" data-info="Workspace layout presets (Edit, Mix, Focus) and Reset Layout">Layout ▾</button>
       <button type="button" class="ptog hx-status-fit" id="btnStatusFit" data-info="Fit all tracks, knobs, faders, scenes, or clips into the active view">Fit</button>
     </div>
@@ -543,6 +546,8 @@
 <script src="js/low_latency.js"></script>
 <script src="js/cue_monitor.js"></script>
 <script src="js/midi_map.js"></script>
+<script src="js/push_pedalboard.js"></script>
+<script src="js/push_bridge.js"></script>
 <script src="js/settings.js"></script>
 <script src="js/gen_sidebar.js"></script>
 <script src="js/app.js"></script>

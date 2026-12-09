@@ -1,0 +1,718 @@
+"""Guitar Pedalboard-Style 960x160 LCD Renderer for Ableton Push 3 / Push 2.
+
+Renders crisp 960x160 RGB images (NumPy uint8 [160, 960, 3]) matching the browser
+Canvas mirror 1:1 across all 7 context-aware Push 3 modes:
+  - pedalboard : Anodized guitar stompbox chassis per effect category
+                 (crimson Drive/Saturator, cobalt EQ, amber/charcoal Compressor,
+                  teal Delay/Mod, emerald Reverb, brass Entrancer, slate Modular,
+                  amethyst Synth/Instrument, indigo MIDI FX), glowing bypass
+                 footswitch LED, 8 rotary stompbox knobs aligned 1:1 at 120px
+                 encoder centers, capacitive-touch highlight + expanded readout,
+                 and live mini visualizers (EQ curve, GR meter, P31 CRT scope).
+  - dj         : Dual-deck BPM/phase/crossfader HUD + active Touch FX pills + 8 knobs.
+  - looper     : 8 glowing radial loop-ring / bar-phase visualizers + levels.
+  - modular    : Gunmetal slate Eurorack faceplate + live P31 CRT scope + 8 module knobs.
+  - mpe        : Scale/root/octave + live MPE Pitch/Slide/Pressure P31 bars + 8 macros.
+  - mixer      : 8 channel strips with live peak/RMS VU bars, pan arcs, M/S badges.
+  - session    : 8-track clip launcher status grid + scene/bar phase header.
+"""
+
+from __future__ import annotations
+
+import io
+import math
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
+
+from hypnomix.app.push3_display import DISPLAY_HEIGHT, DISPLAY_WIDTH
+
+# ── Anodized Stompbox Colorways per Effect Category ──────────────────────────
+
+STOMPBOX_THEMES: Dict[str, Dict[str, Any]] = {
+    "sat": {
+        "label": "DRIVE / SATURATOR",
+        "top": (126, 26, 36),
+        "bottom": (56, 12, 18),
+        "accent": (255, 92, 92),
+        "led": (255, 68, 76),
+        "knob_ring": (255, 118, 96),
+        "visualizer": "crt",
+    },
+    "eq": {
+        "label": "EQUALIZER / FILTER",
+        "top": (22, 58, 114),
+        "bottom": (10, 26, 56),
+        "accent": (88, 182, 255),
+        "led": (74, 198, 255),
+        "knob_ring": (96, 192, 255),
+        "visualizer": "eq",
+    },
+    "dynamics": {
+        "label": "COMPRESSOR / DYNAMICS",
+        "top": (48, 42, 36),
+        "bottom": (22, 19, 17),
+        "accent": (244, 168, 46),
+        "led": (255, 176, 48),
+        "knob_ring": (248, 176, 56),
+        "visualizer": "gr",
+    },
+    "mod": {
+        "label": "DELAY / MODULATION",
+        "top": (16, 82, 88),
+        "bottom": (8, 38, 42),
+        "accent": (64, 232, 224),
+        "led": (56, 240, 228),
+        "knob_ring": (72, 228, 220),
+        "visualizer": "crt",
+    },
+    "reverb": {
+        "label": "REVERB / SPACE",
+        "top": (18, 86, 58),
+        "bottom": (8, 40, 27),
+        "accent": (72, 236, 152),
+        "led": (68, 244, 148),
+        "knob_ring": (84, 236, 156),
+        "visualizer": "crt",
+    },
+    "entrancer": {
+        "label": "THE ENTRANCER",
+        "top": (98, 72, 22),
+        "bottom": (42, 30, 10),
+        "accent": (252, 206, 88),
+        "led": (255, 212, 82),
+        "knob_ring": (252, 204, 86),
+        "visualizer": "crt",
+    },
+    "modular": {
+        "label": "MODULAR RACK",
+        "top": (44, 52, 64),
+        "bottom": (20, 24, 32),
+        "accent": (77, 255, 136),
+        "led": (77, 255, 136),
+        "knob_ring": (106, 246, 158),
+        "visualizer": "crt",
+    },
+    "inst": {
+        "label": "INSTRUMENT / SYNTH",
+        "top": (64, 34, 102),
+        "bottom": (28, 15, 48),
+        "accent": (188, 132, 255),
+        "led": (184, 128, 255),
+        "knob_ring": (192, 138, 255),
+        "visualizer": "crt",
+    },
+    "midifx": {
+        "label": "MIDI FX",
+        "top": (40, 46, 98),
+        "bottom": (18, 22, 48),
+        "accent": (132, 152, 255),
+        "led": (128, 148, 255),
+        "knob_ring": (142, 160, 255),
+        "visualizer": "crt",
+    },
+}
+
+# P31 Phosphor CRT palette (matches HypnoMix Studio's crt_meters.js)
+P31_BG = (5, 13, 8)
+P31_GRID = (26, 92, 50)
+P31_CORE = (77, 255, 136)
+P31_HOT = (168, 255, 196)
+
+
+def classify_stompbox_category(device: Optional[Dict[str, Any]]) -> str:
+    """Resolve a HypnoMix device/plugin/module into its anodized stompbox colorway key."""
+    if not device:
+        return "eq"
+    kind = str(device.get("kind") or device.get("category") or "").lower().strip()
+    name = str(device.get("name") or "").lower()
+    # 1. Explicit kind tags take highest precedence
+    if kind in STOMPBOX_THEMES:
+        return kind
+    if kind in ("dj", "entrancer"):
+        return "entrancer"
+    if kind in ("modular", "eurorack"):
+        return "modular"
+    if kind in ("sat", "saturator", "drive", "distortion"):
+        return "sat"
+    if kind in ("reverb", "space"):
+        return "reverb"
+    if kind in ("delay", "mod", "chorus", "flanger", "phaser", "lfo"):
+        return "mod"
+    if kind in ("comp", "limiter", "deess", "dynamics", "gate", "expander"):
+        return "dynamics"
+    if kind in ("eq", "filter"):
+        return "eq"
+    if kind in ("midifx", "midi_fx", "midi-fx"):
+        return "midifx"
+    if kind in ("inst", "instrument", "synth", "sampler", "drum_rack") or device.get("isInstrument"):
+        return "inst"
+    # 2. Name heuristics fallback
+    if "entrancer" in name:
+        return "entrancer"
+    if any(k in name for k in ("seq-16", "vco-", "vcf-", "adsr", "lfo-", "crt-31", "modular")):
+        return "modular"
+    if any(k in name for k in ("reverb", "hall", "plate", "shimmer", "spring", "room", "chamber")):
+        return "reverb"
+    if any(k in name for k in ("delay", "echo", "chorus", "flang", "phas", "trem", "vibr", "rotary", "turnaround")):
+        return "mod"
+    if any(k in name for k in ("sat", "drive", "dist", "fuzz", "overdrive", "amp", "tape", "tube", "warm", "clipper")):
+        return "sat"
+    if any(k in name for k in ("comp", "limit", "gate", "expand", "de-ess", "deess", "dyn", "maxim", "transient")):
+        return "dynamics"
+    if any(k in name for k in ("eq", "equaliz", "filter", "hpf", "lpf", "shelf")):
+        return "eq"
+    if any(k in name for k in ("arp", "chord", "scale", "midi")):
+        return "midifx"
+    return "eq"
+
+
+def _load_font(size: int) -> ImageFont.ImageFont:
+    for path in (
+        "/System/Library/Fonts/SFNSMono.ttf",
+        "/System/Library/Fonts/Menlo.ttc",
+        "/System/Library/Fonts/Helvetica.ttc",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    ):
+        try:
+            return ImageFont.truetype(path, size)
+        except Exception:
+            continue
+    return ImageFont.load_default()
+
+
+def _format_param_value(p: Dict[str, Any]) -> str:
+    val = p.get("v", p.get("value", 0))
+    unit = str(p.get("unit") or "").strip()
+    if isinstance(val, bool):
+        return "ON" if val else "OFF"
+    if isinstance(val, (int, float)):
+        if abs(val) >= 100:
+            s = f"{val:.0f}"
+        elif abs(val) >= 10:
+            s = f"{val:.1f}"
+        else:
+            s = f"{val:.2f}".rstrip("0").rstrip(".")
+        return f"{s}{unit}" if unit else s
+    return str(val)[:10]
+
+
+def _param_norm(p: Dict[str, Any]) -> float:
+    val = p.get("v", p.get("value", 0.0))
+    lo = float(p.get("min", 0.0))
+    hi = float(p.get("max", 1.0))
+    if not isinstance(val, (int, float)):
+        return 0.5
+    if hi <= lo:
+        return 0.5
+    return max(0.0, min(1.0, (float(val) - lo) / (hi - lo)))
+
+
+def _make_anodized_backdrop(top_rgb: Tuple[int, int, int], bot_rgb: Tuple[int, int, int], bypassed: bool = False) -> np.ndarray:
+    """Fast vectorized brushed-anodized aluminum faceplate gradient (160, 960, 3)."""
+    t = np.linspace(0.0, 1.0, DISPLAY_HEIGHT, dtype=np.float32)[:, None, None]
+    top = np.array(top_rgb, dtype=np.float32)[None, None, :]
+    bot = np.array(bot_rgb, dtype=np.float32)[None, None, :]
+    if bypassed:
+        # Desaturate & dim chassis cleanly when pedal is bypassed
+        top = top * 0.35 + 18.0
+        bot = bot * 0.35 + 10.0
+    grad = top * (1.0 - t) + bot * t
+    # Subtle horizontal brushed-metal sheen lines (deterministic, fast)
+    rows = np.arange(DISPLAY_HEIGHT, dtype=np.float32)
+    brushed = (np.sin(rows * 1.9) * 3.0 + np.cos(rows * 5.3) * 1.8)[:, None, None]
+    # Center spotlight vignette
+    x = np.linspace(-1.0, 1.0, DISPLAY_WIDTH, dtype=np.float32)[None, :, None]
+    spot = (1.0 - 0.24 * (x * x))
+    img = np.clip((grad + brushed) * spot, 0, 255).astype(np.uint8)
+    return img
+
+
+class PushPedalboardRenderer:
+    """Renders 960x160 RGB stompbox cards & context-aware Push 3 LCD screens."""
+
+    def __init__(self) -> None:
+        self._font_lg = _load_font(15)
+        self._font_md = _load_font(12)
+        self._font_sm = _load_font(10)
+        self._font_xs = _load_font(9)
+        self._font_xl = _load_font(20)
+
+    def render(self, state: Dict[str, Any]) -> np.ndarray:
+        """Render the current Push 3 LCD state into a (160, 960, 3) uint8 RGB array."""
+        mode = str(state.get("mode") or "pedalboard").lower()
+        if mode == "looper":
+            return self._render_looper(state)
+        if mode == "dj":
+            return self._render_dj(state)
+        if mode == "mixer":
+            return self._render_mixer(state)
+        if mode == "session":
+            return self._render_session(state)
+        if mode == "mpe":
+            return self._render_mpe(state)
+        if mode == "modular":
+            return self._render_pedalboard(state, force_category="modular")
+        return self._render_pedalboard(state)
+
+    def render_png(self, state: Dict[str, Any]) -> bytes:
+        rgb = self.render(state)
+        buf = io.BytesIO()
+        Image.fromarray(rgb, mode="RGB").save(buf, format="PNG")
+        return buf.getvalue()
+
+    # ── 1. Guitar Pedalboard Stompbox Card Renderer ──────────────────────────
+
+    def _render_pedalboard(
+        self,
+        state: Dict[str, Any],
+        *,
+        force_category: Optional[str] = None,
+    ) -> np.ndarray:
+        device = state.get("device") or {}
+        if not device and isinstance(state.get("devices"), list) and state["devices"]:
+            idx = int(state.get("selected_device_idx") or 0)
+            device = state["devices"][max(0, min(len(state["devices"]) - 1, idx))]
+
+        category = force_category or classify_stompbox_category(device)
+        theme = STOMPBOX_THEMES.get(category, STOMPBOX_THEMES["eq"])
+        bypassed = (device.get("on") is False)
+        arr = _make_anodized_backdrop(theme["top"], theme["bottom"], bypassed=bypassed)
+        img = Image.fromarray(arr, mode="RGB")
+        draw = ImageDraw.Draw(img)
+
+        accent = theme["accent"] if not bypassed else (110, 116, 126)
+        led_rgb = theme["led"] if not bypassed else (44, 48, 54)
+
+        # Brushed aluminum chassis bezel & 4 corner stompbox screws
+        draw.rectangle([2, 2, DISPLAY_WIDTH - 3, DISPLAY_HEIGHT - 3], outline=(255, 255, 255) if not bypassed else (72, 76, 84), width=1)
+        draw.rectangle([4, 4, DISPLAY_WIDTH - 5, DISPLAY_HEIGHT - 5], outline=accent, width=1)
+        for sx, sy in ((12, 12), (DISPLAY_WIDTH - 13, 12), (12, DISPLAY_HEIGHT - 13), (DISPLAY_WIDTH - 13, DISPLAY_HEIGHT - 13)):
+            draw.ellipse([sx - 4, sy - 4, sx + 4, sy + 4], fill=(38, 42, 48), outline=(145, 152, 162))
+            draw.line([sx - 2, sy - 2, sx + 2, sy + 2], fill=(16, 18, 22), width=1)
+
+        # Top header bar (y=6..52): Footswitch LED + Pedal Nameplate + Chain Breadcrumb + Mini Visualizer
+        draw.rectangle([18, 8, DISPLAY_WIDTH - 19, 54], fill=(10, 12, 16), outline=(56, 62, 72), width=1)
+
+        # Glowing Stompbox Bypass Footswitch LED (left side x=28..64)
+        fx, fy = 42, 31
+        if not bypassed:
+            # Radial halo rings
+            for rad, alpha in ((16, 0.25), (12, 0.45), (9, 0.72)):
+                c = tuple(int(v * alpha) for v in led_rgb)
+                draw.ellipse([fx - rad, fy - rad, fx + rad, fy + rad], fill=c)
+        draw.ellipse([fx - 6, fy - 6, fx + 6, fy + 6], fill=led_rgb, outline=(225, 232, 240))
+        if not bypassed:
+            draw.ellipse([fx - 3, fy - 4, fx, fy - 1], fill=(255, 255, 255))
+
+        # Stompbox Nameplate + Track/Chain Subtitle
+        dev_name = str(device.get("name") or ("MODULAR RACK" if force_category == "modular" else "ACE EQ"))
+        track_name = str(state.get("track_name") or "Master")
+        bank = int(state.get("bank") or 0)
+        status_tag = "BYPASSED" if bypassed else theme["label"]
+        draw.text((66, 12), dev_name.upper()[:28], fill=(246, 248, 252) if not bypassed else (142, 146, 154), font=self._font_lg)
+        draw.text((66, 33), f"{track_name.upper()[:18]}  •  {status_tag}  •  BANK {bank + 1}", fill=accent, font=self._font_sm)
+
+        # Device Chain Mini-Tabs (center-left x=360..638)
+        chain = state.get("devices") or []
+        sel_idx = int(state.get("selected_device_idx") or 0)
+        if chain:
+            tab_x = 368
+            for ci, cd in enumerate(chain[:5]):
+                cname = str(cd.get("name") or f"FX {ci + 1}")[:10]
+                is_sel = (ci == sel_idx)
+                ctheme = STOMPBOX_THEMES.get(classify_stompbox_category(cd), STOMPBOX_THEMES["eq"])
+                bg = ctheme["top"] if is_sel else (22, 25, 32)
+                ol = ctheme["accent"] if is_sel else (62, 68, 78)
+                draw.rounded_rectangle([tab_x, 14, tab_x + 52, 46], radius=4, fill=bg, outline=ol, width=1)
+                dot_c = ctheme["led"] if cd.get("on", True) else (58, 62, 68)
+                draw.ellipse([tab_x + 4, 18, tab_x + 9, 23], fill=dot_c)
+                draw.text((tab_x + 5, 29), cname[:7], fill=(244, 246, 250) if is_sel else (155, 162, 174), font=self._font_xs)
+                tab_x += 56
+
+        # Live Mini Visualizer Viewport (right side x=664..936, y=11..51)
+        vis_rect = (664, 11, 936, 51)
+        vis_kind = theme.get("visualizer", "crt")
+        if vis_kind == "eq":
+            self._draw_mini_eq(draw, vis_rect, device, accent)
+        elif vis_kind == "gr":
+            self._draw_mini_gr(draw, vis_rect, state, accent)
+        else:
+            self._draw_mini_crt_scope(draw, vis_rect, state)
+
+        # 8 Rotary Stompbox Knobs aligned 1:1 with the 8 Push 3 Encoders (120px columns)
+        params = list(device.get("params") or [])
+        offset = bank * 8
+        touched = list(state.get("touched_encoders") or [False] * 8)
+        while len(touched) < 8:
+            touched.append(False)
+
+        for col in range(8):
+            x0 = col * 120
+            cx = x0 + 60
+            p = params[offset + col] if (offset + col) < len(params) else None
+            is_touched = bool(touched[col])
+            self._draw_stompbox_knob_column(
+                draw,
+                x0=x0,
+                cx=cx,
+                param=p,
+                accent=theme["knob_ring"] if not bypassed else (102, 108, 118),
+                touched=is_touched,
+                col_idx=col,
+                bypassed=bypassed,
+            )
+
+        # Instant Capacitive-Touch Expanded Value Banner (if any encoder is touched)
+        active_touch = None
+        for idx, flag in enumerate(touched[:8]):
+            if flag:
+                active_touch = idx
+        if active_touch is not None:
+            p = params[offset + active_touch] if (offset + active_touch) < len(params) else None
+            if p is not None:
+                self._draw_touch_overlay(draw, active_touch, p, accent)
+
+        return np.asarray(img, dtype=np.uint8)
+
+    def _draw_stompbox_knob_column(
+        self,
+        draw: ImageDraw.ImageDraw,
+        *,
+        x0: int,
+        cx: int,
+        param: Optional[Dict[str, Any]],
+        accent: Tuple[int, int, int],
+        touched: bool,
+        col_idx: int,
+        bypassed: bool,
+    ) -> None:
+        # Column divider
+        if col_idx > 0:
+            draw.line([x0, 58, x0, DISPLAY_HEIGHT - 8], fill=(255, 255, 255) if touched else (40, 46, 56), width=1)
+
+        if touched:
+            # Capacitive touch halo box
+            draw.rounded_rectangle([x0 + 4, 58, x0 + 116, DISPLAY_HEIGHT - 6], radius=6, fill=(18, 22, 30), outline=accent, width=2)
+
+        if not param:
+            draw.text((cx - 10, 102), "---", fill=(90, 96, 106), font=self._font_sm)
+            return
+
+        name = str(param.get("n") or param.get("label") or param.get("name") or f"P{col_idx + 1}")[:12]
+        val_txt = _format_param_value(param)
+        norm = _param_norm(param)
+
+        # Label above knob
+        draw.text((x0 + 10, 61), name.upper(), fill=(255, 255, 255) if touched else (218, 224, 232), font=self._font_sm)
+
+        # Rotary Stompbox Knob (centered at cx, cy=105)
+        cy = 104
+        r_outer = 24 if touched else 21
+        r_cap = 16 if touched else 14
+
+        # Track arc (-225 deg to +45 deg -> 135 deg to 405 deg in PIL)
+        bbox = [cx - r_outer, cy - r_outer, cx + r_outer, cy + r_outer]
+        draw.arc(bbox, start=135, end=405, fill=(46, 52, 62), width=4)
+        sweep_end = 135 + int(round(norm * 270))
+        if sweep_end > 135:
+            draw.arc(bbox, start=135, end=sweep_end, fill=accent, width=4)
+
+        # Fluted stompbox cap body
+        draw.ellipse([cx - r_cap, cy - r_cap, cx + r_cap, cy + r_cap], fill=(22, 25, 30), outline=(140, 148, 160) if touched else (84, 92, 104), width=2)
+        draw.ellipse([cx - r_cap + 4, cy - r_cap + 4, cx + r_cap - 4, cy + r_cap - 4], fill=(34, 38, 46))
+
+        # Pointer indicator line
+        angle_rad = math.radians(-225.0 + norm * 270.0)
+        px = cx + math.cos(angle_rad) * (r_cap - 3)
+        py = cy + math.sin(angle_rad) * (r_cap - 3)
+        draw.line([cx, cy, px, py], fill=(255, 255, 255) if not bypassed else (150, 155, 162), width=2)
+
+        # Crisp numeric readout below knob
+        draw.text((x0 + 10, 134), val_txt[:13], fill=accent if touched else (238, 242, 248), font=self._font_md)
+
+    def _draw_touch_overlay(
+        self,
+        draw: ImageDraw.ImageDraw,
+        col_idx: int,
+        param: Dict[str, Any],
+        accent: Tuple[int, int, int],
+    ) -> None:
+        """High-contrast capacitive-touch expanded readout card anchored over column."""
+        box_w = 220
+        bx0 = max(12, min(DISPLAY_WIDTH - box_w - 12, col_idx * 120 + 60 - box_w // 2))
+        by0 = 8
+        bx1 = bx0 + box_w
+        by1 = 56
+        draw.rounded_rectangle([bx0, by0, bx1, by1], radius=6, fill=(8, 10, 14), outline=accent, width=2)
+        name = str(param.get("n") or param.get("label") or f"PARAM {col_idx + 1}").upper()[:18]
+        val_txt = _format_param_value(param)
+        norm = _param_norm(param)
+        draw.text((bx0 + 10, by0 + 6), f"ENC {col_idx + 1} · {name}", fill=accent, font=self._font_sm)
+        draw.text((bx0 + 10, by0 + 21), val_txt, fill=(255, 255, 255), font=self._font_xl)
+        # Progress meter inside touch badge
+        bar_x0, bar_x1 = bx0 + 10, bx1 - 10
+        draw.rectangle([bar_x0, by1 - 8, bar_x1, by1 - 4], fill=(32, 38, 48))
+        fill_x = bar_x0 + int(round((bar_x1 - bar_x0) * norm))
+        draw.rectangle([bar_x0, by1 - 8, fill_x, by1 - 4], fill=accent)
+
+    # ── Live Mini Visualizers (EQ Curve, GR Meter, P31 CRT Scope) ────────────
+
+    def _draw_mini_eq(
+        self,
+        draw: ImageDraw.ImageDraw,
+        rect: Tuple[int, int, int, int],
+        device: Dict[str, Any],
+        accent: Tuple[int, int, int],
+    ) -> None:
+        x0, y0, x1, y1 = rect
+        draw.rectangle([x0, y0, x1, y1], fill=(7, 13, 24), outline=(42, 74, 118))
+        mid_y = (y0 + y1) // 2
+        draw.line([x0 + 2, mid_y, x1 - 2, mid_y], fill=(28, 52, 86), width=1)
+        params = device.get("params") or []
+        low = float(params[0].get("v", 0.0)) if len(params) > 0 and isinstance(params[0].get("v"), (int, float)) else 0.0
+        mid = float(params[1].get("v", 0.0)) if len(params) > 1 and isinstance(params[1].get("v"), (int, float)) else 0.0
+        high = float(params[2].get("v", 0.0)) if len(params) > 2 and isinstance(params[2].get("v"), (int, float)) else 0.0
+        pts = []
+        w = x1 - x0 - 4
+        h = (y1 - y0 - 6) * 0.5
+        for i in range(0, w, 4):
+            u = i / max(1, w)
+            db = (
+                low * (1.0 / (1.0 + math.exp((u - 0.22) * 14.0)))
+                + mid * math.exp(-((u - 0.52) ** 2) / 0.03)
+                + high * (1.0 / (1.0 + math.exp(-(u - 0.78) * 14.0)))
+            )
+            clamped = max(-15.0, min(15.0, db))
+            py = mid_y - (clamped / 15.0) * h
+            pts.append((x0 + 2 + i, py))
+        if len(pts) >= 2:
+            draw.line(pts, fill=accent, width=2)
+        draw.text((x0 + 6, y0 + 3), "EQ CURVE", fill=(120, 178, 232), font=self._font_xs)
+
+    def _draw_mini_gr(
+        self,
+        draw: ImageDraw.ImageDraw,
+        rect: Tuple[int, int, int, int],
+        state: Dict[str, Any],
+        accent: Tuple[int, int, int],
+    ) -> None:
+        x0, y0, x1, y1 = rect
+        draw.rectangle([x0, y0, x1, y1], fill=(14, 12, 10), outline=(92, 68, 32))
+        gr_db = abs(float(state.get("gr_db") or 3.5))
+        gr_norm = max(0.0, min(1.0, gr_db / 18.0))
+        draw.text((x0 + 6, y0 + 3), f"GR -{gr_db:.1f} dB", fill=accent, font=self._font_xs)
+        bar_x0, bar_x1 = x0 + 6, x1 - 6
+        bar_y0, bar_y1 = y0 + 18, y1 - 8
+        draw.rectangle([bar_x0, bar_y0, bar_x1, bar_y1], fill=(28, 24, 20), outline=(72, 58, 36))
+        # Gain reduction pulls right-to-left (classic VU/GR meter direction)
+        fill_w = int(round((bar_x1 - bar_x0) * gr_norm))
+        if fill_w > 0:
+            draw.rectangle([bar_x1 - fill_w, bar_y0 + 1, bar_x1 - 1, bar_y1 - 1], fill=accent)
+
+    def _draw_mini_crt_scope(
+        self,
+        draw: ImageDraw.ImageDraw,
+        rect: Tuple[int, int, int, int],
+        state: Dict[str, Any],
+    ) -> None:
+        x0, y0, x1, y1 = rect
+        draw.rectangle([x0, y0, x1, y1], fill=P31_BG, outline=P31_GRID)
+        mid_y = (y0 + y1) // 2
+        draw.line([x0 + 2, mid_y, x1 - 2, mid_y], fill=P31_GRID, width=1)
+        samples = state.get("scope")
+        w = x1 - x0 - 4
+        amp = (y1 - y0 - 8) * 0.45
+        pts = []
+        if isinstance(samples, (list, tuple)) and len(samples) >= 8:
+            n = len(samples)
+            for i in range(0, w, 3):
+                idx = min(n - 1, int((i / max(1, w)) * n))
+                s = max(-1.0, min(1.0, float(samples[idx])))
+                pts.append((x0 + 2 + i, mid_y - s * amp))
+        else:
+            phase = float(state.get("phase") or 0.0)
+            for i in range(0, w, 3):
+                u = (i / max(1, w)) * 2.0 * math.pi * 2.5 + phase
+                s = 0.65 * math.sin(u) + 0.25 * math.sin(u * 2.0 + 0.6)
+                pts.append((x0 + 2 + i, mid_y - s * amp))
+        if len(pts) >= 2:
+            draw.line(pts, fill=P31_CORE, width=2)
+        draw.text((x0 + 6, y0 + 3), "P31 CRT", fill=P31_HOT, font=self._font_xs)
+
+    # ── 2. Looper Mode (8 Radial Loop-Ring / Bar-Phase Visualizers) ──────────
+
+    def _render_looper(self, state: Dict[str, Any]) -> np.ndarray:
+        arr = _make_anodized_backdrop((24, 30, 40), (10, 12, 18))
+        img = Image.fromarray(arr, mode="RGB")
+        draw = ImageDraw.Draw(img)
+        looper = state.get("looper") or {}
+        slots = looper.get("slots") or [{"slot": i, "name": f"LOOP {i + 1}", "state": "empty", "bars": 4, "phase": 0.0, "level": 0.85} for i in range(8)]
+        tempo = float(looper.get("tempo") or state.get("tempo") or 120.0)
+        quant = str(looper.get("quantize") or "1 Bar")
+        bars_def = int(looper.get("default_bars") or 4)
+        sel = int(looper.get("selected_slot") or 0)
+
+        draw.rectangle([4, 4, DISPLAY_WIDTH - 5, 34], fill=(12, 15, 22), outline=(64, 74, 92))
+        draw.text((16, 11), "HYPNOMIX PUSH 3 LOOPER", fill=(246, 248, 252), font=self._font_lg)
+        draw.text((280, 13), f"{tempo:.1f} BPM  •  DEF {bars_def} BARS  •  QUANT {quant.upper()}", fill=(88, 212, 246), font=self._font_md)
+
+        state_colors = {
+            "recording": (244, 58, 68),
+            "armed": (244, 92, 68),
+            "overdubbing": (248, 162, 42),
+            "playing": (58, 228, 122),
+            "muted": (72, 136, 246),
+            "stopped": (96, 146, 212),
+            "empty": (64, 70, 82),
+        }
+
+        for i in range(8):
+            s = slots[i] if i < len(slots) else {"name": f"L{i + 1}", "state": "empty", "bars": 4, "phase": 0.0, "level": 0.85}
+            x0 = i * 120
+            cx = x0 + 60
+            cy = 96
+            st = str(s.get("state") or "empty")
+            col = state_colors.get(st, (96, 104, 118))
+            if i == sel:
+                draw.rounded_rectangle([x0 + 4, 38, x0 + 116, 154], radius=6, fill=(18, 22, 32), outline=col, width=2)
+            else:
+                draw.rounded_rectangle([x0 + 4, 38, x0 + 116, 154], radius=6, fill=(14, 17, 24), outline=(42, 48, 60), width=1)
+
+            draw.text((x0 + 12, 43), f"L{i + 1} · {int(s.get('bars', 4))}B", fill=(230, 236, 244), font=self._font_sm)
+            # Loop-ring progress arc
+            r = 28
+            draw.ellipse([cx - r, cy - r, cx + r, cy + r], outline=(38, 44, 56), width=5)
+            phase = max(0.0, min(1.0, float(s.get("phase") or 0.0)))
+            if st != "empty":
+                end_deg = -90 + int(round(max(0.04, phase) * 360))
+                draw.arc([cx - r, cy - r, cx + r, cy + r], start=-90, end=end_deg, fill=col, width=5)
+            state_labels = {"recording": "REC", "armed": "ARM", "overdubbing": "OVDB", "playing": "PLAY", "muted": "MUTE", "stopped": "STOP", "empty": "EMPTY"}
+            lbl_txt = state_labels.get(st, st[:4].upper())
+            draw.text((cx - 14, cy - 6), lbl_txt, fill=col, font=self._font_sm)
+            lvl = int(round(float(s.get("level", 0.85)) * 100))
+            draw.text((x0 + 12, 134), f"LVL {lvl}%", fill=(182, 190, 204), font=self._font_xs)
+
+        return np.asarray(img, dtype=np.uint8)
+
+    # ── 3. DJ Performance Mode (Dual Deck HUD + Active FX Pedalboard) ────────
+
+    def _render_dj(self, state: Dict[str, Any]) -> np.ndarray:
+        theme = STOMPBOX_THEMES["entrancer"]
+        arr = _make_anodized_backdrop(theme["top"], theme["bottom"])
+        img = Image.fromarray(arr, mode="RGB")
+        draw = ImageDraw.Draw(img)
+
+        dj = state.get("dj") or {}
+        deck_a = dj.get("A") or {"bpm": 128.0, "playing": False, "eqLow": 0.5, "eqMid": 0.5, "eqHigh": 0.5, "filter": 0.5}
+        deck_b = dj.get("B") or {"bpm": 128.0, "playing": False, "eqLow": 0.5, "eqMid": 0.5, "eqHigh": 0.5, "filter": 0.5}
+        xf = float(dj.get("crossfader") or 0.0)
+        active_fx = list(state.get("active_dj_fx") or [])
+
+        # Top dual-deck HUD
+        draw.rectangle([6, 6, DISPLAY_WIDTH - 7, 52], fill=(10, 12, 16), outline=(218, 172, 68))
+        draw.text((16, 12), f"DECK A  {float(deck_a.get('bpm', 128)):.1f} BPM  {'▶ PLAY' if deck_a.get('playing') else '■ CUE'}", fill=(74, 218, 242), font=self._font_md)
+        draw.text((640, 12), f"DECK B  {float(deck_b.get('bpm', 128)):.1f} BPM  {'▶ PLAY' if deck_b.get('playing') else '■ CUE'}", fill=(236, 108, 216), font=self._font_md)
+        # Crossfader bar center
+        draw.rectangle([390, 22, 570, 34], fill=(28, 32, 42), outline=(120, 128, 144))
+        xf_x = int(round(480 + max(-1.0, min(1.0, xf)) * 84))
+        draw.rectangle([xf_x - 8, 18, xf_x + 8, 38], fill=(248, 204, 88))
+        fx_txt = ("TOUCH FX: " + " · ".join(active_fx[:4]).upper()) if active_fx else "64 PADS ARMED · TOUCH FX + HOT CUES + LOOPS + STEMS"
+        draw.text((16, 34), fx_txt[:88], fill=(252, 206, 88) if active_fx else (182, 174, 152), font=self._font_xs)
+
+        # 8 Deck EQ/Filter knobs (4 Deck A, 4 Deck B)
+        knobs = [
+            {"n": "A LOW", "v": round(float(deck_a.get("eqLow", 0.5)) * 100), "min": 0, "max": 100, "unit": "%"},
+            {"n": "A MID", "v": round(float(deck_a.get("eqMid", 0.5)) * 100), "min": 0, "max": 100, "unit": "%"},
+            {"n": "A HIGH", "v": round(float(deck_a.get("eqHigh", 0.5)) * 100), "min": 0, "max": 100, "unit": "%"},
+            {"n": "A FILT", "v": round(float(deck_a.get("filter", 0.5)) * 100), "min": 0, "max": 100, "unit": "%"},
+            {"n": "B LOW", "v": round(float(deck_b.get("eqLow", 0.5)) * 100), "min": 0, "max": 100, "unit": "%"},
+            {"n": "B MID", "v": round(float(deck_b.get("eqMid", 0.5)) * 100), "min": 0, "max": 100, "unit": "%"},
+            {"n": "B HIGH", "v": round(float(deck_b.get("eqHigh", 0.5)) * 100), "min": 0, "max": 100, "unit": "%"},
+            {"n": "B FILT", "v": round(float(deck_b.get("filter", 0.5)) * 100), "min": 0, "max": 100, "unit": "%"},
+        ]
+        touched = list(state.get("touched_encoders") or [False] * 8)
+        for col, kp in enumerate(knobs):
+            c_acc = (74, 218, 242) if col < 4 else (236, 108, 216)
+            self._draw_stompbox_knob_column(
+                draw, x0=col * 120, cx=col * 120 + 60, param=kp, accent=c_acc,
+                touched=bool(touched[col]) if col < len(touched) else False, col_idx=col, bypassed=False,
+            )
+        return np.asarray(img, dtype=np.uint8)
+
+    # ── 4. 8-Channel Mixer Mode (Live VU Bridge) ─────────────────────────────
+
+    def _render_mixer(self, state: Dict[str, Any]) -> np.ndarray:
+        arr = _make_anodized_backdrop((24, 28, 36), (10, 12, 16))
+        img = Image.fromarray(arr, mode="RGB")
+        draw = ImageDraw.Draw(img)
+        tracks = list(state.get("tracks") or [])
+        draw.rectangle([4, 4, DISPLAY_WIDTH - 5, 28], fill=(12, 15, 22), outline=(62, 70, 86))
+        draw.text((14, 9), "HYPNOMIX 8-CHANNEL MIXER · LIVE VU BRIDGE", fill=(240, 244, 250), font=self._font_md)
+        for i in range(8):
+            x0 = i * 120
+            tr = tracks[i] if i < len(tracks) else {"name": f"Track {i + 1}", "vol_db": -6.0, "meter": 0.45, "mute": False, "solo": False}
+            draw.rounded_rectangle([x0 + 4, 32, x0 + 116, 154], radius=4, fill=(16, 19, 26), outline=(52, 58, 72))
+            draw.text((x0 + 10, 38), str(tr.get("name", f"TR {i + 1}"))[:11].upper(), fill=(236, 240, 246), font=self._font_sm)
+            meter = max(0.0, min(1.0, float(tr.get("meter", 0.35))))
+            # Vertical stereo VU meter
+            mx0, my0, my1 = x0 + 46, 56, 130
+            draw.rectangle([mx0, my0, mx0 + 12, my1], fill=(22, 26, 34))
+            draw.rectangle([mx0 + 16, my0, mx0 + 28, my1], fill=(22, 26, 34))
+            mh = int(round((my1 - my0) * meter))
+            if mh > 0:
+                c = (242, 72, 72) if meter > 0.88 else ((248, 196, 52) if meter > 0.7 else (68, 232, 132))
+                draw.rectangle([mx0 + 1, my1 - mh, mx0 + 11, my1 - 1], fill=c)
+                draw.rectangle([mx0 + 17, my1 - mh, mx0 + 27, my1 - 1], fill=c)
+            db = float(tr.get("vol_db", 0.0))
+            draw.text((x0 + 10, 136), f"{db:+.1f} dB", fill=(182, 192, 208), font=self._font_xs)
+        return np.asarray(img, dtype=np.uint8)
+
+    # ── 5. MPE Expressive Instrument Mode ────────────────────────────────────
+
+    def _render_mpe(self, state: Dict[str, Any]) -> np.ndarray:
+        theme = STOMPBOX_THEMES["inst"]
+        arr = _make_anodized_backdrop(theme["top"], theme["bottom"])
+        img = Image.fromarray(arr, mode="RGB")
+        draw = ImageDraw.Draw(img)
+        mpe = state.get("mpe") or {}
+        root = str(mpe.get("scale_root") or "A")
+        scale = str(mpe.get("scale_name") or "Minor")
+        octv = int(mpe.get("octave") or 3)
+        pb = float(mpe.get("pitch_bend") or 0.0)
+        slide = float(mpe.get("slide") or 0.0)
+        pres = float(mpe.get("pressure") or 0.0)
+        draw.rectangle([6, 6, DISPLAY_WIDTH - 7, 54], fill=(10, 10, 18), outline=theme["accent"])
+        draw.text((18, 14), f"PUSH 3 MPE EXPRESSIVE  •  {root} {scale.upper()}  •  OCT {octv}", fill=(246, 244, 255), font=self._font_lg)
+        draw.text((18, 35), f"PB RANGE ±{int(mpe.get('pitch_bend_range', 48))} ST  •  POLY AFTERTOUCH + SLIDE CC74", fill=theme["accent"], font=self._font_sm)
+        # 3 P31 expression bars
+        bars = [("PRESSURE", pres, P31_CORE), ("SLIDE Y", slide, (84, 212, 248)), ("BEND X", (pb + 1.0) * 0.5, (248, 182, 68))]
+        for idx, (lbl, val, col) in enumerate(bars):
+            bx0 = 24 + idx * 310
+            draw.rounded_rectangle([bx0, 72, bx0 + 286, 140], radius=6, fill=(10, 12, 18), outline=(72, 64, 96))
+            draw.text((bx0 + 12, 80), f"{lbl}: {int(round(val * 100))}%", fill=(240, 240, 248), font=self._font_md)
+            draw.rectangle([bx0 + 12, 106, bx0 + 274, 126], fill=(24, 28, 38))
+            fw = int(round(262 * max(0.0, min(1.0, val))))
+            draw.rectangle([bx0 + 12, 106, bx0 + 12 + fw, 126], fill=col)
+        return np.asarray(img, dtype=np.uint8)
+
+    # ── 6. Session / Clip Launcher Mode ──────────────────────────────────────
+
+    def _render_session(self, state: Dict[str, Any]) -> np.ndarray:
+        arr = _make_anodized_backdrop((20, 28, 38), (9, 12, 18))
+        img = Image.fromarray(arr, mode="RGB")
+        draw = ImageDraw.Draw(img)
+        draw.rectangle([4, 4, DISPLAY_WIDTH - 5, 28], fill=(10, 14, 20), outline=(66, 84, 108))
+        draw.text((14, 9), "HYPNOMIX SESSION CLIP LAUNCHER · 8×8 PAD MATRIX", fill=(240, 246, 252), font=self._font_md)
+        tracks = list(state.get("tracks") or [])
+        for i in range(8):
+            x0 = i * 120
+            tr = tracks[i] if i < len(tracks) else {"name": f"Track {i + 1}", "clip": f"Clip {i + 1}", "playing": i % 2 == 0}
+            playing = bool(tr.get("playing"))
+            draw.rounded_rectangle([x0 + 4, 34, x0 + 116, 152], radius=5, fill=(16, 22, 30), outline=(68, 232, 132) if playing else (52, 62, 76), width=2 if playing else 1)
+            draw.text((x0 + 10, 42), str(tr.get("name", f"TR {i + 1}"))[:11].upper(), fill=(238, 242, 248), font=self._font_sm)
+            draw.rounded_rectangle([x0 + 10, 68, x0 + 110, 118], radius=4, fill=(24, 68, 46) if playing else (28, 34, 44), outline=(68, 232, 132) if playing else (64, 72, 86))
+            draw.text((x0 + 16, 86), ("▶ " if playing else "■ ") + str(tr.get("clip", "Empty"))[:9], fill=(246, 250, 248), font=self._font_sm)
+        return np.asarray(img, dtype=np.uint8)
