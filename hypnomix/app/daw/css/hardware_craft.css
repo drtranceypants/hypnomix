@@ -17,6 +17,10 @@
   background-color: var(--bg1);
   background-image:
     radial-gradient(ellipse at 50% 0%, rgba(255, 255, 255, 0.055) 0%, transparent 62%, rgba(0, 0, 0, 0.28) 100%),
+    linear-gradient(180deg, rgba(28, 33, 42, 0.72), rgba(18, 22, 29, 0.82)),
+    url('../assets/hw/panel-aluminum.webp');
+  background-image:
+    radial-gradient(ellipse at 50% 0%, rgba(255, 255, 255, 0.055) 0%, transparent 62%, rgba(0, 0, 0, 0.28) 100%),
     linear-gradient(180deg, color-mix(in srgb, var(--bg2) 72%, transparent), color-mix(in srgb, var(--bg1) 82%, transparent)),
     url('../assets/hw/panel-aluminum.webp');
   background-size: 100% 100%, 100% 100%, 256px 256px;
@@ -31,6 +35,9 @@
 :root:not([data-hw-craft="0"]) .dev.hx-hw-card > .dev-t {
   position: relative;
   z-index: 2;
+  background-image:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(0, 0, 0, 0.16)),
+    url('../assets/hw/panel-aluminum.webp');
   background-image:
     linear-gradient(180deg, color-mix(in srgb, var(--dev-cat, var(--line2)) 16%, rgba(255, 255, 255, 0.06)), rgba(0, 0, 0, 0.16)),
     url('../assets/hw/panel-aluminum.webp');
@@ -49,6 +56,10 @@
 :root:not([data-hw-craft="0"]) .dev.hx-hw-card.hx-hw-silver {
   background-image:
     radial-gradient(ellipse at 50% 0%, rgba(255, 255, 255, 0.07) 0%, transparent 60%, rgba(0, 0, 0, 0.24) 100%),
+    linear-gradient(180deg, rgba(32, 37, 46, 0.84), rgba(22, 26, 33, 0.90)),
+    url('../assets/hw/panel-silver.webp');
+  background-image:
+    radial-gradient(ellipse at 50% 0%, rgba(255, 255, 255, 0.07) 0%, transparent 60%, rgba(0, 0, 0, 0.24) 100%),
     linear-gradient(180deg, color-mix(in srgb, var(--bg2) 84%, transparent), color-mix(in srgb, var(--bg1) 90%, transparent)),
     url('../assets/hw/panel-silver.webp');
   background-size: 100% 100%, 100% 100%, 256px 256px;
@@ -64,6 +75,10 @@
 :root:not([data-hw-craft="0"])[data-theme="session-classic"] .dev.hx-hw-card.hx-hw-silver {
   background-image:
     radial-gradient(ellipse at 50% 0%, rgba(255, 255, 255, 0.32) 0%, transparent 64%, rgba(0, 0, 0, 0.08) 100%),
+    linear-gradient(180deg, rgba(235, 232, 224, 0.66), rgba(218, 214, 205, 0.76)),
+    url('../assets/hw/panel-silver.webp');
+  background-image:
+    radial-gradient(ellipse at 50% 0%, rgba(255, 255, 255, 0.32) 0%, transparent 64%, rgba(0, 0, 0, 0.08) 100%),
     linear-gradient(180deg, color-mix(in srgb, var(--bg2) 66%, transparent), color-mix(in srgb, var(--bg1) 76%, transparent)),
     url('../assets/hw/panel-silver.webp');
   background-size: 100% 100%, 100% 100%, 256px 256px;
@@ -77,6 +92,9 @@
 :root:not([data-hw-craft="0"])[data-theme="light"] .dev.hx-hw-card > .dev-t,
 :root:not([data-hw-craft="0"])[data-theme="paper"] .dev.hx-hw-card > .dev-t,
 :root:not([data-hw-craft="0"])[data-theme="session-classic"] .dev.hx-hw-card > .dev-t {
+  background-image:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.35), rgba(0, 0, 0, 0.04)),
+    url('../assets/hw/panel-silver.webp');
   background-image:
     linear-gradient(180deg, color-mix(in srgb, var(--dev-cat, var(--line2)) 14%, rgba(255, 255, 255, 0.35)), rgba(0, 0, 0, 0.04)),
     url('../assets/hw/panel-silver.webp');
@@ -135,6 +153,9 @@
 }
 
 :root:not([data-hw-craft="0"]) .dev .knob:hover::before {
+  box-shadow:
+    0 1px 4px rgba(0, 0, 0, 0.62),
+    0 0 0 1px rgba(240, 164, 90, 0.46);
   box-shadow:
     0 1px 4px rgba(0, 0, 0, 0.62),
     0 0 0 1px color-mix(in srgb, var(--c, var(--acc)) 46%, transparent);
@@ -338,6 +359,7 @@
 
 /* Enhanced .sv-root P31 CRT bezel accents */
 :root:not([data-hw-craft="0"]) .sv-root.hx-crt-styled {
+  border-color: rgba(77, 255, 136, 0.28);
   border-color: color-mix(in srgb, #4dff88 22%, var(--line2));
   box-shadow:
     inset 0 2px 6px rgba(0, 0, 0, 0.52),

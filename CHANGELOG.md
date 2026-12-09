@@ -3,10 +3,31 @@
 All notable changes to HypnoMix are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the version numbers follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.2.0] - 2026-12-08
+
+Brings a clean-room Eurorack **HypnoMix Modular Rack**, photorealistic studio hardware craft + **P31 Phosphor CRT**
+metering across Studio synth/FX cards and **DJ Mode**, live `.logicx` DAW readback/control (beta), and **Intel macOS
+12.7.6 (Monterey)** WKWebView compatibility.
 
 ### Added
 
+- **HypnoMix Modular Rack** (`Studio → Modular` / `⌘8`, `Create → Open Modular Rack…`, and `Workshop → Open Modular Rack →`):
+  a self-contained clean-room Eurorack modular synthesizer (`daw/js/modular_audio.js`, `daw/js/modular_cables.js`,
+  `daw/js/modular_rack.js`, `daw/css/modular_rack.css`) with 22-node Verlet physics braided patch cables (color-coded
+  live signal-flow pulses for audio/CV/gate, drag jack-to-jack, right-click or double-click unplug, 50-step undo/redo),
+  10 core modules arranged in a compact proportional 20-track Eurorack grid (Unison VCO + Sub + FM, LFO, ADSR Envelope,
+  24dB/12dB Filter with live frequency response curve, Analog Drum Synth, Ping-Pong Tape Delay, Chamber Reverb, 4-Ch
+  Mixer, P31 Phosphor CRT Monitor with Scope/FFT/VU, and a full-width horizontal 16-step Sequencer going left-to-right),
+  native MIDI/tempo/preset wiring, 5 built-in presets, and JSON preset import/export.
+- **Photorealistic Hardware Craft & P31 CRT Metering** (`daw/js/crt_meters.js`, `daw/css/hardware_craft.css`,
+  `daw/assets/hw/*.webp` — 9 original clean-room WebP sprites totaling 79.6 KB): upgrades Studio's synth and FX device
+  cards with brushed anodized aluminum faceplates, oiled walnut accent cheeks, rotating CNC knurled knobs, 3.5mm patch
+  jack badges, jeweled amber pilot lamps, and live P31 green phosphor CRT scope/FFT/VU widgets while preserving
+  `--ui-scale` (70%–130% zoom) and zero-clipping layout invariants across all themes.
+- **DJ Mode Hardware Console** (`daw/js/dj_hardware.js`, `daw/css/dj_hardware.css`): upgrades DJ Mode with brushed
+  aluminum & walnut deck/mixer faceplates, dual machined jog wheels with live illuminated platter rings, backlit
+  Play/Cue/Sync and 4× Hot-Cue pads per deck, CNC knurled EQ/filter/FX knobs, machined channel faders and crossfader,
+  and warm LED + P31 CRT stereo metering.
 - `hypnomix logic status | read | set` (beta): a live link to the project open in the DAW whose projects are `.logicx`
   packages. `read` lists tracks (fader in dB, pan, mute, solo), tempo and markers, optionally each track's inserts and
   the readable stock plug-in parameters, beside HypnoMix's own read of the saved package, with every disagreement

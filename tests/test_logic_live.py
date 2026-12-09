@@ -178,7 +178,7 @@ class NotRunning(unittest.TestCase):
             self.assertIn("not running", str(code))
             code, _ = run_cli("set", "Bass", "--mute", "off", "--yes", "--server", str(f.bin))
             self.assertIn("not running", str(code))
-            uris = [json.loads(ln)["params"].get("uri") for ln in f.log.read_text().splitlines()]
+            uris = [json.loads(ln)["params"].get("uri") for ln in f.log.read_text(encoding="utf-8").splitlines()]
             self.assertNotIn("logic://project/info", uris)
             self.assertNotIn("logic://tracks", uris)
             self.assertEqual(f.calls("mute"), [])
@@ -246,7 +246,8 @@ class Stdio_(unittest.TestCase):
     def test_a_server_that_does_not_answer_is_stopped(self):
         with tempfile.TemporaryDirectory() as tmp:
             f = Fake(tmp, sleep_on="resources/read")
-            s = Stdio([str(f.bin)], timeout=10).open()
+            s = Stdio([str(f.bin)], timeout=10)
+            s.open()
             proc = s.proc
             with self.assertRaises(McpError) as e:
                 s.read("logic://tracks", timeout=0.5)
@@ -256,7 +257,8 @@ class Stdio_(unittest.TestCase):
 
     def test_missing_program(self):
         with self.assertRaises(McpError):
-            Stdio(["/nonexistent/LogicProMCP"]).open()
+            stdio = Stdio(["/nonexistent/LogicProMCP"])
+            stdio.open()
 
 
 class Reads(unittest.TestCase):
@@ -394,9 +396,9 @@ class Writes(unittest.TestCase):
         """Measured: the server refuses a reference to a track whose name another track shares."""
         with tempfile.TemporaryDirectory() as tmp:
             f = Fake(tmp)
-            st = json.loads(f.state.read_text())
+            st = json.loads(f.state.read_text(encoding="utf-8"))
             st["tracks"][1]["name"] = "Lead Vox"
-            f.state.write_text(json.dumps(st))
+            f.state.write_text(json.dumps(st), encoding="utf-8")
             code, out = run_cli("set", "1", "--db", "-1", "--yes", "--server", str(f.bin))
             self.assertEqual(code, 0, out)
             (call,) = f.calls("set_volume")
@@ -422,9 +424,9 @@ class Writes(unittest.TestCase):
             f = Fake(tmp)
             rows = f.tracks()
             rows[1]["name"] = "Lead Vox"
-            st = json.loads(f.state.read_text())
+            st = json.loads(f.state.read_text(encoding="utf-8"))
             st["tracks"] = rows
-            f.state.write_text(json.dumps(st))
+            f.state.write_text(json.dumps(st), encoding="utf-8")
             code, _ = run_cli("set", "Lead Vox", "--db", "-1", "--yes", "--server", str(f.bin))
             self.assertIn("use the track's number", str(code))
 

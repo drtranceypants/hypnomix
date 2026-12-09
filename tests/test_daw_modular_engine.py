@@ -201,6 +201,7 @@ process.stdout.write(JSON.stringify(result === undefined ? null : result));
         ["node", "-e", harness],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=False,
     )
     if proc.returncode != 0:

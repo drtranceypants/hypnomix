@@ -261,6 +261,7 @@ const HX = sandbox.window.HX;
         ["node", "-e", harness],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=15,
     )
     if res.returncode != 0:
@@ -272,7 +273,7 @@ const HX = sandbox.window.HX;
 
 class TestHardwareCraftAndCrt(unittest.TestCase):
     def test_js_syntax_and_csp_compliance(self):
-        chk = subprocess.run(["node", "--check", str(JS_PATH)], capture_output=True, text=True)
+        chk = subprocess.run(["node", "--check", str(JS_PATH)], capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(chk.returncode, 0, f"node --check failed: {chk.stderr}")
 
         src = JS_PATH.read_text(encoding="utf-8")

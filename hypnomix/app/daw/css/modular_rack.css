@@ -47,6 +47,7 @@
   min-width: 0;
   width: 100%;
   height: 100%;
+  background: radial-gradient(circle at 50% 0%, #151922, #07090d 85%);
   background: radial-gradient(circle at 50% 0%, color-mix(in srgb, var(--bg2, #1d222c) 55%, #090b0f), #07090d 85%);
   color: #e8edf5;
   font-family: var(--ui, "Inter", system-ui, sans-serif);

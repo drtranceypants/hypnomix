@@ -107,7 +107,7 @@ for (const s of samples) {
 }
 console.log(JSON.stringify(mismatches));
 """
-        out = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True, timeout=15).stdout
+        out = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", check=True, timeout=15).stdout
         self.assertEqual(json.loads(out), [])
 
 

@@ -182,7 +182,7 @@ def app_running():
     """True when the DAW is running, False when not, None when this computer cannot tell (macOS only: lsappinfo)."""
     try:
         r = subprocess.run(["lsappinfo", "info", "-only", "pid", "-app", APP_BUNDLE], capture_output=True, text=True,
-                           timeout=5)
+                           encoding="utf-8", timeout=5)
     except (OSError, subprocess.SubprocessError):
         return None
     if r.returncode != 0:
@@ -193,11 +193,11 @@ def app_running():
 def frontmost_bundle():
     """The bundle id of the app in front, or None when this computer cannot tell (lsappinfo)."""
     try:
-        r = subprocess.run(["lsappinfo", "front"], capture_output=True, text=True, timeout=5)
+        r = subprocess.run(["lsappinfo", "front"], capture_output=True, text=True, encoding="utf-8", timeout=5)
         asn = r.stdout.strip()
         if r.returncode != 0 or not asn:
             return None
-        r = subprocess.run(["lsappinfo", "info", "-only", "bundleid", asn], capture_output=True, text=True, timeout=5)
+        r = subprocess.run(["lsappinfo", "info", "-only", "bundleid", asn], capture_output=True, text=True, encoding="utf-8", timeout=5)
     except (OSError, subprocess.SubprocessError):
         return None
     out = r.stdout.strip()
@@ -322,7 +322,8 @@ class Logic:
                 raise LogicError(MISSING)
             self.mcp = Stdio([path], env=server_env(), timeout=self.timeout)
         try:
-            self.mcp.open()
+            mcp = self.mcp
+            mcp.open()
         except McpError as e:
             raise LogicError(f"the logic-pro-mcp server did not start: {e}") from None
         return self
