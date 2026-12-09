@@ -91,7 +91,7 @@ async function createView() {
   if (CR.running && !CR.since) CR.since = Date.now(); else if (!CR.running) CR.since = 0;
   const takes = crGroupTakes();
   if (!takes.includes(CR.sel)) CR.sel = takes[0] || '';
-  return `<div class="cr"><h1>Workshop</h1>
+  return `<div class="cr"><div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap"><h1 style="margin:0">Workshop</h1><a class="btn" href="/daw/#modular" title="Launch HypnoMix Modular Rack (10-module Eurorack synth with Verlet patch cables &amp; P31 CRT)">Open Modular Rack →</a></div>
     <p class="sub">Make new parts, textures and effects for a song, hear every take in the song, and keep what you like. Each tool prints what it would make first and then writes only new files, inside this app's own folder. Nothing goes into your session until you press Land. Made by rule: no AI model, nothing leaves this computer.</p>
     <div id="cr-job">${crJob()}</div>${song ? crSong(song) : crStart()}</div>${crPlayer()}`;
 }

@@ -97,12 +97,26 @@
 
     const n0 = cable.nodes[0];
     const nLast = cable.nodes[NODES_PER_CABLE - 1];
+    const jump = Math.max(
+      Math.hypot(cable.x1 - n0.x, cable.y1 - n0.y),
+      Math.hypot(cable.x2 - nLast.x, cable.y2 - nLast.y)
+    );
     n0.x = n0.oldX = cable.x1;
     n0.y = n0.oldY = cable.y1;
     n0.pinned = true;
     nLast.x = nLast.oldX = cable.x2;
     nLast.y = nLast.oldY = cable.y2;
     nLast.pinned = true;
+    if (jump > 24) {
+      const sag = Math.min(140, Math.max(24, dist * (cable.slack - 1) * 1.45 + 22));
+      for (let i = 1; i < NODES_PER_CABLE - 1; i++) {
+        const t = i / (NODES_PER_CABLE - 1);
+        const nx = cable.x1 + (cable.x2 - cable.x1) * t;
+        const ny = cable.y1 + (cable.y2 - cable.y1) * t + Math.sin(Math.PI * t) * sag;
+        cable.nodes[i].x = cable.nodes[i].oldX = nx;
+        cable.nodes[i].y = cable.nodes[i].oldY = ny;
+      }
+    }
     return cable;
   }
 
@@ -431,8 +445,8 @@
           el,
           x: r.left - base.left + (r.width || 0) * 0.5,
           y: r.top - base.top + (r.height || 0) * 0.5,
-          dir: el.getAttribute ? (el.getAttribute('data-jack-dir') || '') : '',
-          type: el.getAttribute ? (el.getAttribute('data-jack-type') || 'audio') : 'audio',
+          dir: el.getAttribute ? (el.getAttribute('data-jack-dir') || el.getAttribute('data-dir') || '') : '',
+          type: el.getAttribute ? (el.getAttribute('data-jack-type') || el.getAttribute('data-sig') || 'audio') : 'audio',
         });
       }
       for (let i = 0; i < cableList.length; i++) {
@@ -458,9 +472,11 @@
         const p1 = jackPositions.get(spec.from) || { x: 40, y: 40 };
         const p2 = jackPositions.get(spec.to) || { x: 140, y: 120 };
         const prev = spec.id ? byId.get(spec.id) : null;
+        const sigType = spec.sig || spec.type || (p1 && p1.type) || 'audio';
         if (prev && prev.from === spec.from && prev.to === spec.to) {
           updateCableEndpoints(prev, p1.x, p1.y, p2.x, p2.y, slack);
-          prev.type = spec.type || prev.type;
+          prev.type = sigType || prev.type;
+          prev.sig = prev.type;
           prev.color = SIGNAL_COLORS[prev.type] || prev.color;
           nextList.push(prev);
         } else {
@@ -469,7 +485,7 @@
               id: spec.id,
               from: spec.from,
               to: spec.to,
-              type: spec.type || 'audio',
+              type: sigType,
               slack,
             })
           );
@@ -628,9 +644,21 @@
     function render() {
       if (!canvasEl || typeof canvasEl.getContext !== 'function') return;
       const rect = getCanvasRect();
-      const w = Math.max(1, Math.round(rect.width || canvasEl.clientWidth || canvasEl.width || 800));
-      const h = Math.max(1, Math.round(rect.height || canvasEl.clientHeight || canvasEl.height || 400));
-      const ctx = typeof HX.fitCanvas === 'function' ? HX.fitCanvas(canvasEl, w, h) : canvasEl.getContext('2d');
+      const w = Math.max(1, Math.round(rect.width || canvasEl.clientWidth || (rackEl && rackEl.clientWidth) || canvasEl.width || 800));
+      const h = Math.max(1, Math.round(rect.height || canvasEl.clientHeight || (rackEl && rackEl.clientHeight) || canvasEl.height || 400));
+      let ctx;
+      if (typeof HX.fitCanvas === 'function') {
+        ctx = HX.fitCanvas(canvasEl, w, h);
+        if (canvasEl.style) { canvasEl.style.width = ''; canvasEl.style.height = ''; }
+      } else {
+        const dpr = (typeof window !== 'undefined' && Number.isFinite(window.devicePixelRatio)) ? Math.min(2, window.devicePixelRatio || 1) : 1;
+        const pw = Math.max(1, Math.round(w * dpr));
+        const ph = Math.max(1, Math.round(h * dpr));
+        if (canvasEl.width !== pw) canvasEl.width = pw;
+        if (canvasEl.height !== ph) canvasEl.height = ph;
+        ctx = canvasEl.getContext('2d');
+        if (ctx && typeof ctx.setTransform === 'function') ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
       if (!ctx) return;
       ctx.clearRect(0, 0, w, h);
 

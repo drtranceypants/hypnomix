@@ -738,9 +738,17 @@
     }, 2600);
   }
 
+  function syncOverlayCables() {
+    if (!cableOverlay || typeof cableOverlay.syncCables !== 'function') return;
+    const audio = getAudio();
+    const list = audio && typeof audio.getCables === 'function' ? audio.getCables() : [];
+    cableOverlay.syncCables(Array.isArray(list) ? list : []);
+  }
+
   function updateOverlayLayout() {
     if (!cableOverlay) return;
-    if (typeof cableOverlay.updatePositions === 'function') cableOverlay.updatePositions();
+    if (typeof cableOverlay.updateJackPositions === 'function') cableOverlay.updateJackPositions();
+    else if (typeof cableOverlay.updatePositions === 'function') cableOverlay.updatePositions();
     else if (typeof cableOverlay.resize === 'function') cableOverlay.resize();
     else if (typeof cableOverlay.render === 'function') cableOverlay.render();
   }
@@ -776,11 +784,12 @@
     });
 
     uiRefs.mixerChannels.forEach((ch) => {
-      const lv = clamp(safeGetParam('mixer', ch.levelId, 80), 0, 100);
+      const rawLv = Number(safeGetParam('mixer', ch.levelId, 0.8));
+      const lvPct = clamp(Number.isFinite(rawLv) ? (rawLv <= 1.0001 ? rawLv * 100 : rawLv) : 80, 0, 100);
       const muted = !!safeGetParam('mixer', ch.muteId, false);
-      ch.faderInput.value = String(lv);
-      ch.fillEl.style.height = lv + '%';
-      ch.valEl.textContent = Math.round(lv) + '%';
+      ch.faderInput.value = String(Math.round(lvPct));
+      ch.fillEl.style.height = lvPct + '%';
+      ch.valEl.textContent = Math.round(lvPct) + '%';
       ch.muteBtn.classList.toggle('is-muted', muted);
       ch.muteBtn.setAttribute('aria-pressed', muted ? 'true' : 'false');
     });
@@ -789,6 +798,7 @@
     refreshTransportUI();
     renderAdsrCurve();
     renderFilterCurve();
+    syncOverlayCables();
     updateOverlayLayout();
     syncHistoryButtons();
 
@@ -1661,7 +1671,8 @@
   function buildMixerPanel(spec) {
     const stripsRow = el('div.mr-mix-strips');
     (spec.channelParams || []).forEach((ch) => {
-      const lv = clamp(safeGetParam('mixer', ch.levelId, 80), 0, 100);
+      const rawLv = Number(safeGetParam('mixer', ch.levelId, 0.8));
+      const lv = clamp(Number.isFinite(rawLv) ? (rawLv <= 1.0001 ? rawLv * 100 : rawLv) : 80, 0, 100);
       const muted = !!safeGetParam('mixer', ch.muteId, false);
 
       const fillEl = el('div.mr-fader-fill', { style: { height: lv + '%' } });
@@ -1671,14 +1682,14 @@
         min: '0',
         max: '100',
         step: '1',
-        value: String(lv),
+        value: String(Math.round(lv)),
         'aria-label': ch.label + ' Level',
       });
       faderInput.addEventListener('input', () => {
-        const next = clamp(Number(faderInput.value), 0, 100);
-        safeSetParam('mixer', ch.levelId, next, false);
-        fillEl.style.height = next + '%';
-        valEl.textContent = Math.round(next) + '%';
+        const nextPct = clamp(Number(faderInput.value), 0, 100);
+        safeSetParam('mixer', ch.levelId, nextPct / 100, false);
+        fillEl.style.height = nextPct + '%';
+        valEl.textContent = Math.round(nextPct) + '%';
       });
       faderInput.addEventListener('change', () => {
         pushHistorySnapshot();
@@ -2505,9 +2516,49 @@
         signalColors: cables.SIGNAL_COLORS || DEFAULT_SIGNAL_COLORS,
         opacity: Number(uiRefs.opacityInput.value),
         slack: Number(uiRefs.slackInput.value),
+        getSignalLevel: (cable) => {
+          const tel = audio && typeof audio.getTelemetry === 'function' ? audio.getTelemetry() : null;
+          const map = tel && tel.signalLevels;
+          if (map && cable) {
+            const v = map[cable.id] ?? map[cable.from] ?? map[cable.to];
+            if (Number.isFinite(v)) return v;
+          }
+          if (tel && (tel.playing || tel.running)) return cable && cable.type === 'gate' ? 0.55 : 0.4;
+          return 0.22;
+        },
+        onConnect: (fromAddr, toAddr) => {
+          if (audio && typeof audio.addCable === 'function') {
+            const added = audio.addCable(fromAddr, toAddr);
+            if (added) {
+              pushHistorySnapshot();
+              syncOverlayCables();
+            }
+          }
+        },
+        onDisconnect: (info) => {
+          if (!audio) return;
+          let changed = false;
+          if (info && info.cable && info.cable.id && typeof audio.removeCable === 'function') {
+            changed = !!audio.removeCable(info.cable.id);
+          } else if (info && info.jack && typeof audio.removeCablesAtJack === 'function') {
+            changed = !!audio.removeCablesAtJack(info.jack);
+          }
+          if (changed) {
+            pushHistorySnapshot();
+            syncOverlayCables();
+          }
+        },
         onChange: () => pushHistorySnapshot(),
         onPatchChange: () => pushHistorySnapshot(),
       });
+      syncOverlayCables();
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => {
+          if (!mounted || !cableOverlay) return;
+          if (typeof cableOverlay.updateJackPositions === 'function') cableOverlay.updateJackPositions();
+          syncOverlayCables();
+        });
+      }
     }
 
     // Keep cable jack positions synchronized on resize & scroll

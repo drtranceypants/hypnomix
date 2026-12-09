@@ -2186,6 +2186,9 @@
     const scBar = buildSidechainBar(t, d, di);
     if (scBar) el.append(scBar);
     else if (HX.sidechain) HX.sidechain.decorate(t, d, el);   /* sidechain source picker: js/sidechain.js */
+    if (HX.crtMeters && typeof HX.crtMeters.decorateCard === 'function') {
+      HX.crtMeters.decorateCard(el, t, d, { deviceIndex: di });
+    }
     return el;
   }
   const ROWS = 3, FOLD = 36;

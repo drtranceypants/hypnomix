@@ -5640,6 +5640,10 @@
       btn.onpointercancel = () => { if (!state.midiLearn) releasePad(id); };
       btn.onlostpointercapture = () => { if (!state.midiLearn) releasePad(id); };
     });
+
+    if (HX.djHardware && typeof HX.djHardware.mount === 'function') {
+      HX.djHardware.mount(root, { djState: state });
+    }
   }
 
   let djScaleObs = null;
