@@ -537,8 +537,9 @@ if (!PB.render(canvas, {{ mode: 'pedalboard', pedalboard: {{ view: 'board', para
 }}
 const bgr = PB.packCanvasToBgr565(canvas);
 const u16 = new Uint16Array(bgr.buffer);
-const hitBypass = PB.hitTest(40, 30, {{ mode: 'pedalboard' }});
+const hitBypass = PB.hitTest(40, 48, {{ mode: 'pedalboard' }});
 const hitEnc = PB.hitTest(300, 110, {{ mode: 'pedalboard' }});
+const hitTopStrip = PB.hitTest(180, 10, {{ mode: 'pedalboard' }});
 console.log(JSON.stringify({{
   byteLen: bgr.byteLength,
   px0: u16[0], px1: u16[1], px2: u16[2], px3: u16[3],

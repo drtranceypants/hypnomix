@@ -240,31 +240,147 @@ class PushPedalboardRenderer:
         self._font_xs = _load_font(9)
         self._font_xl = _load_font(20)
 
+    def _resolve_top_encoder_strip(self, state: Dict[str, Any]) -> List[Tuple[str, str, Tuple[int, int, int]]]:
+        """Resolve 8 (name, value, accent_rgb) labels aligned 1:1 under Push 3's 8 physical knobs."""
+        mode = str(state.get("mode") or "pedalboard").lower()
+        bank = int(state.get("bank") or 0)
+        if mode == "dj":
+            dj = state.get("dj") or {}
+            a = dj.get("A") or {}
+            b = dj.get("B") or {}
+            return [
+                ("A LOW", f"{int(round(float(a.get('eqLow', 0.5)) * 100))}%", (74, 218, 242)),
+                ("A MID", f"{int(round(float(a.get('eqMid', 0.5)) * 100))}%", (74, 218, 242)),
+                ("A HIGH", f"{int(round(float(a.get('eqHigh', 0.5)) * 100))}%", (74, 218, 242)),
+                ("A FILT", f"{int(round(float(a.get('filter', 0.5)) * 100))}%", (74, 218, 242)),
+                ("B LOW", f"{int(round(float(b.get('eqLow', 0.5)) * 100))}%", (236, 108, 216)),
+                ("B MID", f"{int(round(float(b.get('eqMid', 0.5)) * 100))}%", (236, 108, 216)),
+                ("B HIGH", f"{int(round(float(b.get('eqHigh', 0.5)) * 100))}%", (236, 108, 216)),
+                ("B FILT", f"{int(round(float(b.get('filter', 0.5)) * 100))}%", (236, 108, 216)),
+            ]
+        if mode == "looper":
+            slots = (state.get("looper") or {}).get("slots") or []
+            return [
+                (f"L{i + 1} LVL", f"{int(round(float((slots[i] if i < len(slots) else {}).get('level', 0.85)) * 100))}%", (88, 212, 246))
+                for i in range(8)
+            ]
+        if mode == "morph":
+            m = state.get("morph") or {}
+            return [
+                ("FILTER X", f"{int(round((float(m.get('x', 0.5)) * 2 - 1) * 100)):+d}%", (84, 212, 248)),
+                ("WASH Y", f"{int(round(float(m.get('y', 0.25)) * 100))}%", (188, 132, 255)),
+                ("PRESS Z", f"{int(round(float(m.get('z', 0.0)) * 100))}%", P31_CORE),
+                ("LATCH", "ON" if m.get("latch") else "OFF", (252, 206, 88)),
+                ("---", "", (76, 84, 100)), ("---", "", (76, 84, 100)), ("---", "", (76, 84, 100)), ("---", "", (76, 84, 100)),
+            ]
+        if mode == "review":
+            rv = state.get("review") or {}
+            tot = max(1, len(rv.get("findings") or []))
+            return [
+                ("AMOUNT", f"{int(rv.get('amount', 75))}%", (88, 182, 255)),
+                ("FINDING", f"{int(rv.get('index', 0)) + 1}/{tot}", (88, 182, 255)),
+                ("A/B", "BYP" if rv.get("ab_bypass") else "ON", (252, 206, 88)),
+                ("---", "", (76, 84, 100)), ("---", "", (76, 84, 100)), ("---", "", (76, 84, 100)), ("---", "", (76, 84, 100)), ("---", "", (76, 84, 100)),
+            ]
+        if mode == "drummer":
+            dr = state.get("drummer") or {}
+            return [
+                ("SWING", f"{int(round(float(dr.get('swing', 18))))}%", (248, 168, 52)),
+                ("HUMANIZE", f"{int(round(float(dr.get('humanize', 24))))}%", (248, 168, 52)),
+                ("GRV LOCK", f"{int(round(float(dr.get('groove_lock', 65))))}%", (248, 168, 52)),
+                ("VELOCITY", f"{int(dr.get('velocity', 108))}", (248, 168, 52)),
+                ("KICK PCH", f"{int(round(float(dr.get('kick_punch', 72))))}%", (248, 168, 52)),
+                ("HAT GRV", f"{int(round(float(dr.get('hat_groove', 58))))}%", (248, 168, 52)),
+                ("KIT DRV", f"{int(round(float(dr.get('kit_drive', 32))))}%", (248, 168, 52)),
+                ("REPEAT", str(dr.get("repeat_div", "1/16")), (248, 168, 52)),
+            ]
+        if mode in ("mixer", "session"):
+            trs = list(state.get("tracks") or [])
+            return [
+                (str((trs[i] if i < len(trs) else {}).get("name", f"TR {i + 1}"))[:8].upper(), f"{float((trs[i] if i < len(trs) else {}).get('vol_db', -6)):.0f}dB", (88, 182, 255))
+                for i in range(8)
+            ]
+        if mode == "mpe":
+            mp = state.get("mpe") or {}
+            return [
+                ("ROOT", str(mp.get("scale_root", "A")), (188, 132, 255)),
+                ("SCALE", str(mp.get("scale_name", "Min"))[:5], (188, 132, 255)),
+                ("OCTAVE", str(mp.get("octave", 3)), (188, 132, 255)),
+                ("PB RNG", f"±{int(mp.get('pitch_bend_range', 48))}", (188, 132, 255)),
+                ("PRESS", f"{int(round(float(mp.get('pressure', 0)) * 100))}%", P31_CORE),
+                ("SLIDE", f"{int(round(float(mp.get('slide', 0)) * 100))}%", (84, 212, 248)),
+                ("GLIDE", f"{int(round(float(mp.get('pitch_bend', 0)) * 100))}%", (248, 182, 68)),
+                ("MPE", "ON" if mp.get("enabled", True) else "OFF", (188, 132, 255)),
+            ]
+        device = state.get("device") or {}
+        if not device and isinstance(state.get("devices"), list) and state["devices"]:
+            idx = int(state.get("selected_device_idx") or 0)
+            device = state["devices"][max(0, min(len(state["devices"]) - 1, idx))]
+        cat = "modular" if mode == "modular" else classify_stompbox_category(device)
+        acc = STOMPBOX_THEMES.get(cat, STOMPBOX_THEMES["eq"])["accent"]
+        params = list(device.get("params") or [])
+        off = bank * 8
+        out = []
+        for i in range(8):
+            p = params[off + i] if (off + i) < len(params) else None
+            if not p:
+                out.append(("---", "", (76, 84, 100)))
+            else:
+                out.append((str(p.get("n") or p.get("label") or f"P{i + 1}")[:9].upper(), _format_param_value(p)[:7], acc))
+        return out
+
+    def _overlay_top_encoder_strip(self, rgb: np.ndarray, state: Dict[str, Any]) -> np.ndarray:
+        """Composite a crisp 19px top encoder-name strip directly below Push 3's 8 physical knobs."""
+        strip_h = 19
+        body_img = Image.fromarray(rgb, mode="RGB").resize((DISPLAY_WIDTH, DISPLAY_HEIGHT - strip_h), Image.Resampling.BILINEAR)
+        canvas = Image.new("RGB", (DISPLAY_WIDTH, DISPLAY_HEIGHT), (7, 9, 14))
+        canvas.paste(body_img, (0, strip_h))
+        draw = ImageDraw.Draw(canvas)
+        draw.line([0, strip_h - 1, DISPLAY_WIDTH, strip_h - 1], fill=(56, 64, 78), width=1)
+        items = self._resolve_top_encoder_strip(state)
+        touched = list(state.get("touched_encoders") or [False] * 8)
+        for i in range(8):
+            x0 = i * 120
+            name, val, acc = items[i]
+            is_t = bool(touched[i]) if i < len(touched) else False
+            if is_t:
+                draw.rectangle([x0 + 1, 0, x0 + 118, strip_h - 2], fill=acc)
+            else:
+                draw.rectangle([x0 + 2, 0, x0 + 117, 2], fill=acc)
+            if i > 0:
+                draw.line([x0, 2, x0, strip_h - 2], fill=(44, 50, 62), width=1)
+            fg = (7, 9, 14) if is_t else (242, 246, 252)
+            vfg = (7, 9, 14) if is_t else acc
+            draw.text((x0 + 6, 4), name, fill=fg, font=self._font_xs)
+            if val:
+                draw.text((x0 + 72, 4), val, fill=vfg, font=self._font_xs)
+        return np.asarray(canvas, dtype=np.uint8)
+
     def render(self, state: Dict[str, Any]) -> np.ndarray:
         """Render the current Push 3 LCD state into a (160, 960, 3) uint8 RGB array."""
         mode = str(state.get("mode") or "pedalboard").lower()
         if mode == "looper":
-            return self._render_looper(state)
-        if mode == "dj":
-            return self._render_dj(state)
-        if mode == "morph":
-            return self._render_morph(state)
-        if mode == "review":
-            return self._render_review(state)
-        if mode == "drummer":
-            return self._render_drummer(state)
-        if mode == "mixer":
-            return self._render_mixer(state)
-        if mode == "session":
-            return self._render_session(state)
-        if mode == "mpe":
-            return self._render_mpe(state)
-        if mode == "modular":
-            return self._render_pedalboard(state, force_category="modular")
-        pb = state.get("pedalboard") or {}
-        if str(pb.get("view") or "single").lower() == "board":
-            return self._render_pedalboard_board(state)
-        return self._render_pedalboard(state)
+            rgb = self._render_looper(state)
+        elif mode == "dj":
+            rgb = self._render_dj(state)
+        elif mode == "morph":
+            rgb = self._render_morph(state)
+        elif mode == "review":
+            rgb = self._render_review(state)
+        elif mode == "drummer":
+            rgb = self._render_drummer(state)
+        elif mode == "mixer":
+            rgb = self._render_mixer(state)
+        elif mode == "session":
+            rgb = self._render_session(state)
+        elif mode == "mpe":
+            rgb = self._render_mpe(state)
+        elif mode == "modular":
+            rgb = self._render_pedalboard(state, force_category="modular")
+        else:
+            pb = state.get("pedalboard") or {}
+            rgb = self._render_pedalboard_board(state) if str(pb.get("view") or "single").lower() == "board" else self._render_pedalboard(state)
+        return self._overlay_top_encoder_strip(rgb, state)
 
     def render_png(self, state: Dict[str, Any]) -> bytes:
         rgb = self.render(state)

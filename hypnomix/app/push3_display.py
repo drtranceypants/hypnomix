@@ -432,6 +432,8 @@ class LibusbDisplayTransport(UsbBulkTransport):
             )
             if rc != 0:
                 raise OSError(f"libusb_bulk_transfer failed with code {rc}")
+            if int(transferred.value) != len(data):
+                raise OSError(f"short USB bulk transfer: {transferred.value}/{len(data)} bytes")
             return int(transferred.value)
         if self._pyusb_dev is not None:
             return int(self._pyusb_dev.write(DISPLAY_BULK_OUT_EP, data, timeout=int(timeout_ms)))
@@ -513,14 +515,14 @@ class Push3DisplayDriver:
     def __init__(
         self,
         transport: Optional[UsbBulkTransport] = None,
-        target_fps: float = 60.0,
+        target_fps: float = 30.0,
         hotplug_interval_s: float = 2.0,
-        keepalive_interval_s: float = 0.75,
+        keepalive_interval_s: float = 1.0 / 30.0,
     ) -> None:
         self._transport = transport if transport is not None else LibusbDisplayTransport()
         self._target_fps = max(1.0, min(60.0, float(target_fps)))
         self._hotplug_interval_s = max(0.25, float(hotplug_interval_s))
-        self._keepalive_interval_s = max(0.2, float(keepalive_interval_s))
+        self._keepalive_interval_s = max(1.0 / 60.0, float(keepalive_interval_s))
         self._lock = threading.RLock()
         self._stats = DisplayStats(
             target_fps=self._target_fps,
@@ -717,28 +719,39 @@ class Push3DisplayDriver:
         self.disconnect()
 
     def _run_loop(self) -> None:
+        """Steady pace-locked USB display loop (prevents Push 2/3 flicker and tearing)."""
         while not self._stop_event.is_set():
-            now = time.monotonic()
+            tick_start = time.monotonic()
             # Hot-plug reconnect check when disconnected
-            if not self._transport.is_open and (now - self._last_hotplug_scan) >= self._hotplug_interval_s:
-                self._last_hotplug_scan = now
+            if not self._transport.is_open and (tick_start - self._last_hotplug_scan) >= self._hotplug_interval_s:
+                self._last_hotplug_scan = tick_start
                 try:
                     self.connect()
                 except Exception:
                     pass
 
             interval = 1.0 / max(1.0, self._target_fps)
-            triggered = self._frame_event.wait(timeout=min(0.25, interval))
-            if self._stop_event.is_set():
-                break
-            if triggered:
+            if self._transport.is_open:
+                # Hardware connected: continuously push the latest framebuffer at steady target_fps
+                # so Push 2/3's internal display controller never glitches, tears, or blanks.
                 self._frame_event.clear()
-                self.push_now()
-                elapsed = time.monotonic() - now
+                has_dirty = self._pending_payload is not None
+                need_keepalive = (
+                    self._latest_payload is not None
+                    and (tick_start - self._stats.last_push_ts) >= self._keepalive_interval_s
+                )
+                if has_dirty:
+                    self.push_now(force=False)
+                elif need_keepalive:
+                    self.push_now(force=True)
+                elapsed = time.monotonic() - tick_start
                 rem = interval - elapsed
                 if rem > 0.001:
                     self._stop_event.wait(timeout=rem)
-            elif self._transport.is_open and self._latest_payload is not None:
-                # Push 2/3 blanks its LCD after ~2s with no USB frame; gentle keepalive keeps display lit
-                if (time.monotonic() - self._stats.last_push_ts) >= self._keepalive_interval_s:
-                    self.push_now(force=True)
+            else:
+                triggered = self._frame_event.wait(timeout=min(0.25, interval))
+                if self._stop_event.is_set():
+                    break
+                if triggered:
+                    self._frame_event.clear()
+                    self.push_now()

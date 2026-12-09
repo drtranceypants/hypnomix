@@ -43,9 +43,12 @@ class Push3Bridge:
         auto_start: bool = False,
     ) -> None:
         self._lock = threading.RLock()
-        self.display = Push3DisplayDriver(transport=display_transport, target_fps=60.0)
+        self.display = Push3DisplayDriver(transport=display_transport, target_fps=30.0)
         self.midi = Push3MidiBridge()
         self.renderer = PushPedalboardRenderer()
+        self._last_browser_frame_ts: float = 0.0
+        self._last_browser_client: Optional[str] = None
+        self._last_browser_seq: int = 0
         self._studio_state: Dict[str, Any] = {
             "view": "arrange",
             "track_name": "Lead Vocal",
@@ -108,6 +111,10 @@ class Push3Bridge:
     def render_and_push(self, *, force: bool = False) -> bool:
         with self._lock:
             self.midi.looper.tick_phase(tempo=float(self._studio_state.get("tempo") or 120.0))
+            # If the live browser Canvas mirror streamed a frame recently, let it own the LCD
+            # so Pillow and Browser Canvas never alternate/flicker against each other!
+            if not force and (time.monotonic() - self._last_browser_frame_ts) < 1.5:
+                return False
             rgb = self.renderer.render(self._merged_render_state())
             self._last_render_ts = time.monotonic()
             if self._stream_enabled:
@@ -174,7 +181,16 @@ class Push3Bridge:
         if not isinstance(b64, str) or not b64:
             raise ValueError("missing data_b64 frame payload")
         raw = base64.b64decode(b64)
+        client_id = str(body.get("client_id") or "")
+        seq = int(body.get("seq") or 0)
         with self._lock:
+            # Drop stale out-of-order frames from the same browser tab
+            if client_id and client_id == self._last_browser_client and seq > 0 and seq < self._last_browser_seq:
+                return {"ok": True, "dirty": False, "dropped_stale": True, "display": self.display.status()}
+            if client_id:
+                self._last_browser_client = client_id
+                self._last_browser_seq = seq
+            self._last_browser_frame_ts = time.monotonic()
             if fmt == "bgr565":
                 expected = DISPLAY_WIDTH * DISPLAY_HEIGHT * 2
                 if len(raw) != expected:

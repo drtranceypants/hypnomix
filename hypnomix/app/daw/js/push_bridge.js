@@ -184,6 +184,9 @@
     lastFramePushMs: 0,
     lastStatePushMs: 0,
     lastPollMs: 0,
+    frameInFlight: false,
+    frameSeq: 0,
+    clientId: 'tab-' + Math.random().toString(36).slice(2, 10),
   };
 
   let dockEl = null;
@@ -712,13 +715,25 @@
 
   function maybePushToHardware(renderState, force) {
     if (!st.streamToHardware) return;
+    // Never let a background/hidden tab fight the foreground tab for the physical Push 3 LCD
+    if (typeof document !== 'undefined' && document.hidden) return;
     const now = performance.now ? performance.now() : Date.now();
-    // Stream exact canvas BGR565 pixels at ~20-30fps when Push 3 USB is connected
-    if (st.hardwareConnected && canvasEl && HX.pushPedalboard && (force || now - st.lastFramePushMs >= 45)) {
+    // Single-flight serialized BGR565 streaming (~25fps max) so frames never arrive out-of-order
+    if (st.hardwareConnected && canvasEl && HX.pushPedalboard) {
+      if (st.frameInFlight) return;
+      if (!force && now - st.lastFramePushMs < 40) return;
       st.lastFramePushMs = now;
       const bgr565 = HX.pushPedalboard.packCanvasToBgr565(canvasEl);
       if (bgr565) {
-        apiPost('/api/daw/push/frame', { format: 'bgr565', data_b64: bytesToBase64(bgr565), force: !!force });
+        st.frameInFlight = true;
+        st.frameSeq += 1;
+        apiPost('/api/daw/push/frame', {
+          format: 'bgr565',
+          data_b64: bytesToBase64(bgr565),
+          client_id: st.clientId,
+          seq: st.frameSeq,
+          force: !!force,
+        }).finally(() => { st.frameInFlight = false; });
       }
     } else if (force || now - st.lastStatePushMs >= 400) {
       st.lastStatePushMs = now;

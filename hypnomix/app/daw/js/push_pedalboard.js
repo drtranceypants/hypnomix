@@ -1326,6 +1326,154 @@
     }
   }
 
+  /* ── Universal 19px Top Encoder Strip (directly below Push 3's 8 physical knobs!) ── */
+  function resolveTopEncoderLabels(state) {
+    const mode = String((state && state.mode) || 'pedalboard').toLowerCase();
+    const bank = Number((state && state.bank) || 0);
+    if (mode === 'dj') {
+      const dj = (state && state.dj) || {};
+      const a = dj.A || {}; const b = dj.B || {}; const ent = (state && state.djState) || {};
+      if (bank === 0) {
+        return [
+          { n: 'A LOW',  v: Math.round((a.eqLow != null ? a.eqLow : 0.5) * 100) + '%',  c: '#4adbf2' },
+          { n: 'A MID',  v: Math.round((a.eqMid != null ? a.eqMid : 0.5) * 100) + '%',  c: '#4adbf2' },
+          { n: 'A HIGH', v: Math.round((a.eqHigh != null ? a.eqHigh : 0.5) * 100) + '%', c: '#4adbf2' },
+          { n: 'A FILT', v: Math.round((a.filter != null ? a.filter : 0.5) * 100) + '%', c: '#4adbf2' },
+          { n: 'B LOW',  v: Math.round((b.eqLow != null ? b.eqLow : 0.5) * 100) + '%',  c: '#ec6cd8' },
+          { n: 'B MID',  v: Math.round((b.eqMid != null ? b.eqMid : 0.5) * 100) + '%',  c: '#ec6cd8' },
+          { n: 'B HIGH', v: Math.round((b.eqHigh != null ? b.eqHigh : 0.5) * 100) + '%', c: '#ec6cd8' },
+          { n: 'B FILT', v: Math.round((b.filter != null ? b.filter : 0.5) * 100) + '%', c: '#ec6cd8' },
+        ];
+      }
+      return [
+        { n: 'FILTER',  v: Math.round(((ent.filter_pos || 0) + 1) * 50) + '%', c: '#fcce58' },
+        { n: 'RESO',    v: Math.round((ent.filter_res || 0) * 100) + '%',      c: '#fcce58' },
+        { n: 'WASHOUT', v: Math.round((ent.washout || 0) * 100) + '%',         c: '#fcce58' },
+        { n: 'REVERB',  v: Math.round((ent.reverb_mix || 0) * 100) + '%',      c: '#fcce58' },
+        { n: 'DELAY',   v: Math.round((ent.delay_mix || 0) * 100) + '%',       c: '#fcce58' },
+        { n: 'PUMP',    v: Math.round((ent.pump_depth || 0) * 100) + '%',      c: '#fcce58' },
+        { n: 'WARMTH',  v: Math.round((ent.warmth || 0) * 100) + '%',          c: '#fcce58' },
+        { n: 'TRANCE',  v: Math.round((ent.trance || 0) * 100) + '%',          c: '#fcce58' },
+      ];
+    }
+    if (mode === 'looper') {
+      const slots = (state && state.looper && state.looper.slots) || [];
+      return Array.from({ length: 8 }, (_, i) => {
+        const s = slots[i] || { level: 0.85, state: 'empty' };
+        return { n: 'L' + (i + 1) + ' LVL', v: Math.round((s.level != null ? s.level : 0.85) * 100) + '%', c: '#58d4ff' };
+      });
+    }
+    if (mode === 'morph') {
+      const m = (state && state.morph) || {};
+      return [
+        { n: 'FILTER X', v: Math.round(((m.x != null ? m.x : 0.5) * 2 - 1) * 100) + '%', c: '#54d4f8' },
+        { n: 'WASH Y',   v: Math.round((m.y != null ? m.y : 0.25) * 100) + '%',          c: '#bc84ff' },
+        { n: 'PRESS Z',  v: Math.round((m.z || 0) * 100) + '%',                          c: '#4dff88' },
+        { n: 'LATCH',    v: m.latch ? 'ON' : 'OFF',                                      c: '#fcce58' },
+        { n: '—', v: '', c: '#4c5464' }, { n: '—', v: '', c: '#4c5464' }, { n: '—', v: '', c: '#4c5464' }, { n: '—', v: '', c: '#4c5464' },
+      ];
+    }
+    if (mode === 'review') {
+      const rv = (state && state.review) || {};
+      const tot = Array.isArray(rv.findings) ? rv.findings.length : 1;
+      return [
+        { n: 'AMOUNT',  v: (rv.amount != null ? rv.amount : 75) + '%', c: '#58b6ff' },
+        { n: 'FINDING', v: ((rv.index || 0) + 1) + '/' + tot,          c: '#58b6ff' },
+        { n: 'A/B',     v: rv.ab_bypass ? 'BYP' : 'ON',                c: '#fcce58' },
+        { n: '—', v: '', c: '#4c5464' }, { n: '—', v: '', c: '#4c5464' }, { n: '—', v: '', c: '#4c5464' }, { n: '—', v: '', c: '#4c5464' }, { n: '—', v: '', c: '#4c5464' },
+      ];
+    }
+    if (mode === 'drummer') {
+      const dr = (state && state.drummer) || {};
+      return [
+        { n: 'SWING',    v: Math.round(dr.swing != null ? dr.swing : 18) + '%',         c: '#f8a834' },
+        { n: 'HUMANIZE', v: Math.round(dr.humanize != null ? dr.humanize : 24) + '%',   c: '#f8a834' },
+        { n: 'GRV LOCK', v: Math.round(dr.groove_lock != null ? dr.groove_lock : 65) + '%', c: '#f8a834' },
+        { n: 'VELOCITY', v: String(dr.velocity != null ? dr.velocity : 108),            c: '#f8a834' },
+        { n: 'KICK PCH', v: Math.round(dr.kick_punch != null ? dr.kick_punch : 72) + '%', c: '#f8a834' },
+        { n: 'HAT GRV',  v: Math.round(dr.hat_groove != null ? dr.hat_groove : 58) + '%', c: '#f8a834' },
+        { n: 'KIT DRV',  v: Math.round(dr.kit_drive != null ? dr.kit_drive : 32) + '%',  c: '#f8a834' },
+        { n: 'REPEAT',   v: String(dr.repeat_div || '1/16'),                            c: '#f8a834' },
+      ];
+    }
+    if (mode === 'mixer' || mode === 'session') {
+      const trs = (state && Array.isArray(state.tracks)) ? state.tracks : [];
+      return Array.from({ length: 8 }, (_, i) => {
+        const t = trs[i] || { name: 'TR ' + (i + 1), vol_db: -6 };
+        return { n: String(t.name || ('TR ' + (i + 1))).toUpperCase().slice(0, 8), v: (Number(t.vol_db || 0).toFixed(0)) + 'dB', c: t.color || '#58b6ff' };
+      });
+    }
+    if (mode === 'mpe') {
+      const mp = (state && state.mpe) || {};
+      return [
+        { n: 'ROOT',    v: String(mp.scale_root || 'A'), c: '#bc84ff' },
+        { n: 'SCALE',   v: String(mp.scale_name || 'Min').slice(0, 5), c: '#bc84ff' },
+        { n: 'OCTAVE',  v: String(mp.octave != null ? mp.octave : 3), c: '#bc84ff' },
+        { n: 'PB RNG',  v: '±' + (mp.pitch_bend_range || 48), c: '#bc84ff' },
+        { n: 'PRESS',   v: Math.round((mp.pressure || 0) * 100) + '%', c: '#4dff88' },
+        { n: 'SLIDE',   v: Math.round((mp.slide || 0) * 100) + '%', c: '#54d4f8' },
+        { n: 'GLIDE',   v: Math.round((mp.pitch_bend || 0) * 100) + '%', c: '#f8b644' },
+        { n: 'MPE',     v: mp.enabled !== false ? 'ON' : 'OFF', c: '#bc84ff' },
+      ];
+    }
+    // Pedalboard / Modular: directly read active device's 8 mapped params
+    const devices = (state && Array.isArray(state.devices)) ? state.devices : [];
+    const selIdx = clamp(Number((state && state.selected_device_idx) || 0), 0, Math.max(0, devices.length - 1));
+    const dev = (state && state.device) || devices[selIdx] || { params: [] };
+    const cat = mode === 'modular' ? 'modular' : classifyCategory(dev);
+    const acc = (STOMPBOX_THEMES[cat] || STOMPBOX_THEMES.eq).accent;
+    const params = Array.isArray(dev.params) ? dev.params : [];
+    const off = bank * 8;
+    return Array.from({ length: 8 }, (_, i) => {
+      const p = params[off + i];
+      if (!p) return { n: '—', v: '', c: '#4c5464' };
+      return { n: String(p.n || p.label || p.name || ('P' + (i + 1))).toUpperCase().slice(0, 9), v: formatParamValue(p), c: acc };
+    });
+  }
+
+  function drawTopEncoderStrip(ctx, state) {
+    const items = resolveTopEncoderLabels(state);
+    const touched = (state && Array.isArray(state.touched_encoders)) ? state.touched_encoders : [];
+
+    // Crisp 19px dark hardware strip right at the top edge (y=0..19) beneath Push 3's 8 knobs
+    ctx.fillStyle = '#07090e';
+    ctx.fillRect(0, 0, W, 19);
+    ctx.fillStyle = 'rgba(255,255,255,0.16)';
+    ctx.fillRect(0, 18, W, 1);
+
+    for (let i = 0; i < 8; i++) {
+      const x0 = i * COL_W;
+      const it = items[i] || { n: '—', v: '', c: '#4c5464' };
+      const isT = !!touched[i];
+
+      if (isT) {
+        ctx.fillStyle = it.c || '#58b6ff';
+        ctx.fillRect(x0 + 1, 0, COL_W - 2, 18);
+      } else {
+        ctx.fillStyle = it.c || '#4c5464';
+        ctx.fillRect(x0 + 2, 0, COL_W - 4, 2);
+      }
+
+      if (i > 0) {
+        ctx.fillStyle = 'rgba(255,255,255,0.14)';
+        ctx.fillRect(x0, 2, 1, 16);
+      }
+
+      ctx.font = '800 9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.fillStyle = isT ? '#07090e' : '#f2f6fc';
+      ctx.textAlign = 'left';
+      ctx.fillText(it.n, x0 + 6, 13.5);
+
+      if (it.v) {
+        ctx.font = '700 9px ui-monospace, SFMono-Regular, Menlo, monospace';
+        ctx.fillStyle = isT ? '#07090e' : (it.c || '#9cb0cc');
+        ctx.textAlign = 'right';
+        ctx.fillText(String(it.v).slice(0, 7), x0 + COL_W - 6, 13.5);
+      }
+    }
+    ctx.textAlign = 'left';
+  }
+
   function render(canvas, state) {
     if (!canvas) return false;
     if (canvas.width !== W) canvas.width = W;
@@ -1335,6 +1483,10 @@
     const st = state || {};
     const mode = String(st.mode || 'pedalboard').toLowerCase();
 
+    // Render mode body slightly compressed vertically beneath the permanent 19px top knob strip
+    ctx.save();
+    ctx.translate(0, 19);
+    ctx.scale(1, (H - 19) / H);
     if (mode === 'looper') renderLooper(ctx, st);
     else if (mode === 'dj') renderDj(ctx, st);
     else if (mode === 'morph') renderMorph(ctx, st);
@@ -1346,6 +1498,10 @@
     else if (mode === 'modular') renderPedalboard(ctx, st, 'modular');
     else if (st.pedalboard && st.pedalboard.view === 'board') renderPedalboardBoard(ctx, st);
     else renderPedalboard(ctx, st, null);
+    ctx.restore();
+
+    // Always draw crisp 1:1 top knob-name strip across y=0..19 directly beneath Push 3's 8 encoders
+    drawTopEncoderStrip(ctx, st);
     return true;
   }
 
@@ -1368,39 +1524,43 @@
   /* Hit-test helper for interactive clicks on the 960x160 LCD mirror */
   function hitTest(x, y, state) {
     const mode = String((state && state.mode) || 'pedalboard').toLowerCase();
-    if (mode === 'pedalboard' && state && state.pedalboard && state.pedalboard.view === 'board' && y >= 35) {
+    if (y >= 0 && y < 19) {
+      return { kind: 'encoder', index: clamp(Math.floor(x / COL_W), 0, 7) };
+    }
+    const by = ((y - 19) * H) / (H - 19);
+    if (mode === 'pedalboard' && state && state.pedalboard && state.pedalboard.view === 'board' && by >= 35) {
       const idx = Math.floor((x - 18) / 238);
       if (idx >= 0 && idx < 4) {
-        if (y >= 122) return { kind: 'board_bypass', index: idx };
+        if (by >= 122) return { kind: 'board_bypass', index: idx };
         return { kind: 'board_select', index: idx };
       }
     }
     if (mode === 'pedalboard' || mode === 'modular') {
-      if (x >= 20 && x <= 64 && y >= 10 && y <= 54) {
+      if (x >= 20 && x <= 64 && by >= 10 && by <= 54) {
         return { kind: 'bypass' };
       }
-      if (x >= 364 && x <= 650 && y >= 12 && y <= 50) {
+      if (x >= 364 && x <= 650 && by >= 12 && by <= 50) {
         const idx = Math.floor((x - 368) / 56);
         if (idx >= 0 && idx < 5) return { kind: 'device_tab', index: idx };
       }
-      if (y >= 56) {
+      if (by >= 56) {
         const col = clamp(Math.floor(x / COL_W), 0, 7);
         return { kind: 'encoder', index: col };
       }
     }
-    if (mode === 'morph' && x >= 16 && x <= 420 && y >= 38 && y <= 152) {
+    if (mode === 'morph' && x >= 16 && x <= 420 && by >= 38 && by <= 152) {
       return {
         kind: 'morph_xy',
         x: clamp((x - 28) / 380, 0, 1),
-        y: clamp((140 - y) / 90, 0, 1),
+        y: clamp((140 - by) / 90, 0, 1),
       };
     }
-    if (mode === 'review' && y >= 112 && y <= 142) {
+    if (mode === 'review' && by >= 112 && by <= 142) {
       if (x >= 28 && x <= 172) return { kind: 'review_ab' };
       if (x >= 184 && x <= 380) return { kind: 'review_approve' };
       if (x >= 392 && x <= 588) return { kind: 'review_decline' };
     }
-    if (mode === 'looper' && y >= 36) {
+    if (mode === 'looper' && by >= 36) {
       return { kind: 'looper_slot', slot: clamp(Math.floor(x / COL_W), 0, 7) };
     }
     return null;
