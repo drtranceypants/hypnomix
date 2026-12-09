@@ -1,0 +1,349 @@
+/* HypnoMix · Photorealistic Hardware Craft & P31 Phosphor CRT Metering Styles
+   Clean-room enhancement layer for existing synth & FX device cards (.dev).
+   Scoped to :root:not([data-hw-craft="0"]) so disabling hardware craft restores
+   standard Studio rendering cleanly. Preserves --ui-scale, --dev-scale, all 12 Studio
+   themes, and all emulator modes (default, ableton, pt, logic) with zero clipping. */
+
+/* ── Disable toggle gate ── */
+:root[data-hw-craft="0"] .dev.hx-hw-card .hx-crt-widget.hx-crt-compact,
+:root[data-hw-craft="0"] .dev.hx-hw-card .hx-crt-widget.hx-crt-strip {
+  display: none;
+}
+
+/* ── 1. Brushed Anodized Aluminum Faceplates ── */
+:root:not([data-hw-craft="0"]) .dev.hx-hw-card {
+  position: relative;
+  box-sizing: border-box;
+  background-color: var(--bg1);
+  background-image:
+    radial-gradient(ellipse at 50% 0%, rgba(255, 255, 255, 0.055) 0%, transparent 62%, rgba(0, 0, 0, 0.28) 100%),
+    linear-gradient(180deg, color-mix(in srgb, var(--bg2) 72%, transparent), color-mix(in srgb, var(--bg1) 82%, transparent)),
+    url('../assets/hw/panel-aluminum.webp');
+  background-size: 100% 100%, 100% 100%, 256px 256px;
+  background-position: center, center, top left;
+  background-repeat: no-repeat, no-repeat, repeat;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.42),
+    0 3px 10px rgba(0, 0, 0, 0.26);
+}
+
+:root:not([data-hw-craft="0"]) .dev.hx-hw-card > .dev-t {
+  position: relative;
+  z-index: 2;
+  background-image:
+    linear-gradient(180deg, color-mix(in srgb, var(--dev-cat, var(--line2)) 16%, rgba(255, 255, 255, 0.06)), rgba(0, 0, 0, 0.16)),
+    url('../assets/hw/panel-aluminum.webp');
+  background-size: 100% 100%, 256px 256px;
+  background-repeat: no-repeat, repeat;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 1px 0 rgba(0, 0, 0, 0.28);
+}
+
+:root:not([data-hw-craft="0"]) .dev.hx-hw-card > .dev-b,
+:root:not([data-hw-craft="0"]) .dev.hx-hw-card > .dev-sc-row {
+  position: relative;
+  z-index: 2;
+}
+
+/* Silver / clean utility contrast faceplate on dark themes (preserves crisp light text contrast) */
+:root:not([data-hw-craft="0"]) .dev.hx-hw-card.hx-hw-silver {
+  background-image:
+    radial-gradient(ellipse at 50% 0%, rgba(255, 255, 255, 0.07) 0%, transparent 60%, rgba(0, 0, 0, 0.24) 100%),
+    linear-gradient(180deg, color-mix(in srgb, var(--bg2) 84%, transparent), color-mix(in srgb, var(--bg1) 90%, transparent)),
+    url('../assets/hw/panel-silver.webp');
+  background-size: 100% 100%, 100% 100%, 256px 256px;
+  background-repeat: no-repeat, no-repeat, repeat;
+}
+
+/* Light themes (light, paper, session-classic): brushed silver anodized aluminum */
+:root:not([data-hw-craft="0"])[data-theme="light"] .dev.hx-hw-card,
+:root:not([data-hw-craft="0"])[data-theme="paper"] .dev.hx-hw-card,
+:root:not([data-hw-craft="0"])[data-theme="session-classic"] .dev.hx-hw-card,
+:root:not([data-hw-craft="0"])[data-theme="light"] .dev.hx-hw-card.hx-hw-silver,
+:root:not([data-hw-craft="0"])[data-theme="paper"] .dev.hx-hw-card.hx-hw-silver,
+:root:not([data-hw-craft="0"])[data-theme="session-classic"] .dev.hx-hw-card.hx-hw-silver {
+  background-image:
+    radial-gradient(ellipse at 50% 0%, rgba(255, 255, 255, 0.32) 0%, transparent 64%, rgba(0, 0, 0, 0.08) 100%),
+    linear-gradient(180deg, color-mix(in srgb, var(--bg2) 66%, transparent), color-mix(in srgb, var(--bg1) 76%, transparent)),
+    url('../assets/hw/panel-silver.webp');
+  background-size: 100% 100%, 100% 100%, 256px 256px;
+  background-repeat: no-repeat, no-repeat, repeat;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.72),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.14),
+    0 2px 6px rgba(0, 0, 0, 0.12);
+}
+
+:root:not([data-hw-craft="0"])[data-theme="light"] .dev.hx-hw-card > .dev-t,
+:root:not([data-hw-craft="0"])[data-theme="paper"] .dev.hx-hw-card > .dev-t,
+:root:not([data-hw-craft="0"])[data-theme="session-classic"] .dev.hx-hw-card > .dev-t {
+  background-image:
+    linear-gradient(180deg, color-mix(in srgb, var(--dev-cat, var(--line2)) 14%, rgba(255, 255, 255, 0.35)), rgba(0, 0, 0, 0.04)),
+    url('../assets/hw/panel-silver.webp');
+  background-size: 100% 100%, 256px 256px;
+  background-repeat: no-repeat, repeat;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65), 0 1px 0 rgba(0, 0, 0, 0.1);
+}
+
+/* ── 2. Oiled Walnut End-Trim Cheeks (zero horizontal overflow) ── */
+:root:not([data-hw-craft="0"]) .dev.hx-hw-card.hx-hw-wood::before,
+:root:not([data-hw-craft="0"]) .dev.hx-hw-card.hx-hw-wood::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 5px;
+  pointer-events: none;
+  z-index: 3;
+  background-image:
+    linear-gradient(90deg, rgba(0, 0, 0, 0.38), rgba(255, 225, 190, 0.08) 45%, rgba(0, 0, 0, 0.45)),
+    url('../assets/hw/cheek-walnut.webp');
+  background-size: 100% 100%, cover;
+  background-position: center, center;
+  background-repeat: no-repeat, repeat-y;
+}
+
+:root:not([data-hw-craft="0"]) .dev.hx-hw-card.hx-hw-wood::before {
+  left: 0;
+  border-right: 1px solid rgba(0, 0, 0, 0.45);
+}
+
+:root:not([data-hw-craft="0"]) .dev.hx-hw-card.hx-hw-wood::after {
+  right: 0;
+  border-left: 1px solid rgba(0, 0, 0, 0.45);
+}
+
+:root:not([data-hw-craft="0"]) .dev.hx-hw-card.hx-hw-wood > .dev-t,
+:root:not([data-hw-craft="0"]) .dev.hx-hw-card.hx-hw-wood > .dev-b,
+:root:not([data-hw-craft="0"]) .dev.hx-hw-card.hx-hw-wood > .dev-sc-row {
+  padding-left: clamp(7px, calc(8px * min(1.15, var(--ui-scale, 1))), 10px);
+  padding-right: clamp(7px, calc(8px * min(1.15, var(--ui-scale, 1))), 10px);
+}
+
+/* ── 3. Rotating CNC Knurled Knobs ── */
+:root:not([data-hw-craft="0"]) .dev .knob::before {
+  inset: 16%;
+  border: 0;
+  background-color: transparent;
+  background-image: url('../assets/hw/knob-cnc-dark.webp');
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.58);
+  transform: rotate(calc(-135deg + var(--v, 0.5) * 270deg));
+  transition: box-shadow 120ms ease;
+}
+
+:root:not([data-hw-craft="0"]) .dev .knob:hover::before {
+  box-shadow:
+    0 1px 4px rgba(0, 0, 0, 0.62),
+    0 0 0 1px color-mix(in srgb, var(--c, var(--acc)) 46%, transparent);
+}
+
+:root:not([data-hw-craft="0"]) .dev .knob.dragging::before,
+:root:not([data-hw-craft="0"]) .dev .knob:active::before {
+  transform: rotate(calc(-135deg + var(--v, 0.5) * 270deg)) scale(0.95);
+}
+
+:root:not([data-hw-craft="0"])[data-theme="light"] .dev .knob::before,
+:root:not([data-hw-craft="0"])[data-theme="paper"] .dev .knob::before,
+:root:not([data-hw-craft="0"])[data-theme="session-classic"] .dev .knob::before,
+:root:not([data-hw-craft="0"]) .dev.hx-hw-silver .knob::before {
+  background-image: url('../assets/hw/knob-cnc-silver.webp');
+  box-shadow: 0 1px 2px rgba(28, 22, 14, 0.34);
+}
+
+/* Suppress flat CSS pointer line only when CNC knob sprite is active */
+:root:not([data-hw-craft="0"]) .dev .knob::after {
+  display: none;
+  content: none;
+}
+
+/* ── 4. Faceted Jeweled Amber Pilot Lamp ── */
+:root:not([data-hw-craft="0"]) .dev:not(.off) .dev-t .led {
+  width: 12px;
+  height: 12px;
+  border-color: rgba(255, 196, 92, 0.6);
+  background-color: transparent;
+  background-image: url('../assets/hw/lamp-amber.webp');
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  box-shadow:
+    0 0 7px rgba(245, 166, 35, 0.68),
+    0 0 2px rgba(255, 225, 150, 0.85);
+}
+
+:root:not([data-hw-craft="0"]) .dev.off .dev-t .led {
+  width: 12px;
+  height: 12px;
+  border-color: var(--line2);
+  background-color: transparent;
+  background-image: url('../assets/hw/lamp-amber.webp');
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  filter: brightness(0.32) saturate(0.25);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.72);
+}
+
+/* ── 5. 3.5mm Chrome Hex-Nut Jack Badges ── */
+:root:not([data-hw-craft="0"]) .dev-sc-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding-left: 3px;
+}
+
+:root:not([data-hw-craft="0"]) .dev-sc-pill::before {
+  content: "";
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  flex: none;
+  background-image: url('../assets/hw/jack-35mm.webp');
+  background-size: contain;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+
+:root:not([data-hw-craft="0"]) .dev-lfo .dev-t::after {
+  content: "";
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  flex: none;
+  margin-left: 3px;
+  background-image: url('../assets/hw/jack-35mm.webp');
+  background-size: contain;
+  background-position: center;
+  background-repeat: no-repeat;
+  opacity: 0.9;
+}
+
+/* ── 6. P31 Phosphor CRT Metering & Scope Widget ── */
+:root:not([data-hw-craft="0"]) .hx-crt-widget {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  box-sizing: border-box;
+  user-select: none;
+}
+
+:root:not([data-hw-craft="0"]) .dev-b > .hx-crt-widget.hx-crt-compact {
+  flex: 0 1 clamp(92px, calc(112px * var(--dev-scale, 1)), 144px);
+  min-width: clamp(84px, calc(96px * var(--dev-scale, 1)), 128px);
+  max-width: clamp(112px, calc(136px * var(--dev-scale, 1)), 164px);
+  height: 100%;
+  min-height: clamp(54px, calc(66px * var(--dev-scale, 1)), 88px);
+  max-height: clamp(92px, calc(118px * var(--dev-scale, 1)), 148px);
+  align-self: stretch;
+}
+
+:root:not([data-hw-craft="0"]) .hx-crt-widget.hx-crt-wide {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: clamp(112px, calc(136px * var(--ui-scale, 1)), 220px);
+}
+
+:root:not([data-hw-craft="0"]) .hx-crt-widget.hx-crt-strip {
+  flex: none;
+  width: 100%;
+  height: clamp(18px, calc(19px * var(--dev-scale, 1)), 22px);
+  min-height: 18px;
+  max-height: 22px;
+}
+
+:root:not([data-hw-craft="0"]) .hx-crt-bezel {
+  position: relative;
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: var(--r1, 3px);
+  background: #040c07;
+  border: 1px solid #0c1d13;
+  box-shadow:
+    inset 0 2px 6px rgba(0, 0, 0, 0.88),
+    inset 0 0 0 1px rgba(77, 255, 136, 0.08),
+    0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+:root:not([data-hw-craft="0"]) .hx-crt-strip .hx-crt-bezel {
+  border-radius: 0 0 calc(var(--r2, 5px) - 1px) calc(var(--r2, 5px) - 1px);
+  border-left: 0;
+  border-right: 0;
+  border-bottom: 0;
+  border-top: 1px solid rgba(77, 255, 136, 0.16);
+}
+
+:root:not([data-hw-craft="0"]) .hx-crt-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+:root:not([data-hw-craft="0"]) .hx-crt-glass {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  border-radius: inherit;
+  background:
+    linear-gradient(155deg, rgba(255, 255, 255, 0.11) 0%, rgba(255, 255, 255, 0.03) 26%, transparent 48%, rgba(0, 0, 0, 0.22) 100%),
+    radial-gradient(ellipse at 50% 48%, transparent 58%, rgba(0, 0, 0, 0.44) 100%);
+}
+
+:root:not([data-hw-craft="0"]) .hx-crt-mode {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  z-index: 3;
+  appearance: none;
+  border: 1px solid rgba(77, 255, 136, 0.3);
+  border-radius: 3px;
+  background: rgba(4, 14, 8, 0.84);
+  color: #7dffaa;
+  font: 700 clamp(8.5px, calc(9px * min(1.15, var(--ui-scale, 1))), 10.5px)/1 var(--mono);
+  letter-spacing: 0.04em;
+  padding: 2px 4px;
+  cursor: pointer;
+  transition: border-color 110ms ease, background 110ms ease, color 110ms ease;
+}
+
+:root:not([data-hw-craft="0"]) .hx-crt-mode:hover,
+:root:not([data-hw-craft="0"]) .hx-crt-mode:focus-visible {
+  outline: none;
+  border-color: #4dff88;
+  background: rgba(10, 32, 18, 0.94);
+  color: #a8ffc4;
+  box-shadow: 0 0 6px rgba(77, 255, 136, 0.35);
+}
+
+:root:not([data-hw-craft="0"]) .hx-crt-strip .hx-crt-mode {
+  top: 50%;
+  right: 12px;
+  transform: translateY(-50%);
+  padding: 1px 4px;
+  font-size: 8px;
+  opacity: 0.78;
+}
+
+:root:not([data-hw-craft="0"]) .hx-crt-strip:hover .hx-crt-mode {
+  opacity: 1;
+}
+
+/* Enhanced .sv-root P31 CRT bezel accents */
+:root:not([data-hw-craft="0"]) .sv-root.hx-crt-styled {
+  border-color: color-mix(in srgb, #4dff88 22%, var(--line2));
+  box-shadow:
+    inset 0 2px 6px rgba(0, 0, 0, 0.52),
+    0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+:root:not([data-hw-craft="0"]) .sv-root.hx-crt-styled .sv-stage {
+  min-height: 66px;
+}
