@@ -2555,6 +2555,9 @@
 
       renderHardwarePills();
       probeWebMidiOnce();
+      if (HX.controllerCompanion && typeof HX.controllerCompanion.maybePromptLooperTour === 'function') {
+        HX.controllerCompanion.maybePromptLooperTour();
+      }
 
       const audio = engine();
       if (audio) {
