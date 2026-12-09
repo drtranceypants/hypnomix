@@ -247,6 +247,12 @@ class PushPedalboardRenderer:
             return self._render_looper(state)
         if mode == "dj":
             return self._render_dj(state)
+        if mode == "morph":
+            return self._render_morph(state)
+        if mode == "review":
+            return self._render_review(state)
+        if mode == "drummer":
+            return self._render_drummer(state)
         if mode == "mixer":
             return self._render_mixer(state)
         if mode == "session":
@@ -255,6 +261,9 @@ class PushPedalboardRenderer:
             return self._render_mpe(state)
         if mode == "modular":
             return self._render_pedalboard(state, force_category="modular")
+        pb = state.get("pedalboard") or {}
+        if str(pb.get("view") or "single").lower() == "board":
+            return self._render_pedalboard_board(state)
         return self._render_pedalboard(state)
 
     def render_png(self, state: Dict[str, Any]) -> bytes:
@@ -715,4 +724,220 @@ class PushPedalboardRenderer:
             draw.text((x0 + 10, 42), str(tr.get("name", f"TR {i + 1}"))[:11].upper(), fill=(238, 242, 248), font=self._font_sm)
             draw.rounded_rectangle([x0 + 10, 68, x0 + 110, 118], radius=4, fill=(24, 68, 46) if playing else (28, 34, 44), outline=(68, 232, 132) if playing else (64, 72, 86))
             draw.text((x0 + 16, 86), ("▶ " if playing else "■ ") + str(tr.get("clip", "Empty"))[:9], fill=(246, 250, 248), font=self._font_sm)
+        return np.asarray(img, dtype=np.uint8)
+
+    # ── 7. Pedalboard Multi-Pedal Board & Parallel Split View ────────────────
+
+    def _render_pedalboard_board(self, state: Dict[str, Any]) -> np.ndarray:
+        arr = _make_anodized_backdrop((22, 24, 30), (10, 12, 16))
+        img = Image.fromarray(arr, mode="RGB")
+        draw = ImageDraw.Draw(img)
+
+        pb = state.get("pedalboard") or {}
+        parallel = bool(pb.get("parallel_split"))
+        pmix = float(pb.get("parallel_mix", 0.5))
+        devices = list(state.get("devices") or [])
+        if not devices:
+            devices = [
+                {"name": "ACE EQ", "kind": "eq", "on": True, "params": [{"n": "Low", "v": 2, "min": -15, "max": 15}]},
+                {"name": "ACE Compressor", "kind": "comp", "on": True, "params": [{"n": "Thresh", "v": -18, "min": -48, "max": 0}]},
+                {"name": "HypnoDrive", "kind": "sat", "on": True, "params": [{"n": "Drive", "v": 58, "min": 0, "max": 100}]},
+                {"name": "Shimmer Reverb", "kind": "reverb", "on": True, "params": [{"n": "Wet", "v": 34, "min": 0, "max": 100}]},
+            ]
+        sel_idx = int(state.get("selected_device_idx") or 0)
+        track_name = str(state.get("track_name") or "Master").upper()[:18]
+
+        draw.rectangle([4, 4, DISPLAY_WIDTH - 5, 28], fill=(10, 12, 18), outline=(72, 82, 98))
+        mode_tag = f"PARALLEL A/B SPLIT ({int(round(pmix * 100))}% WET)" if parallel else "SERIES STOMPBOX CHAIN"
+        draw.text((14, 9), f"PEDALBOARD · {track_name}  •  {mode_tag}", fill=(244, 246, 252), font=self._font_md)
+        draw.text((712, 10), "SHIFT+◀/▶ REORDER  •  TAP TO ZOOM", fill=(248, 198, 86), font=self._font_xs)
+
+        # Draw up to 4 side-by-side mini stompboxes connected by braided patch cables
+        count = min(4, len(devices))
+        card_w = 204
+        gap = 34
+        start_x = 18
+        for i in range(count):
+            d = devices[i]
+            cat = classify_stompbox_category(d)
+            theme = STOMPBOX_THEMES.get(cat, STOMPBOX_THEMES["eq"])
+            bypassed = (d.get("on") is False)
+            x0 = start_x + i * (card_w + gap)
+            x1 = x0 + card_w
+            y0, y1 = 36, 150
+            is_sel = (i == sel_idx)
+            bg = (30, 34, 40) if bypassed else theme["top"]
+            ol = (255, 255, 255) if is_sel else (theme["accent"] if not bypassed else (82, 86, 94))
+            draw.rounded_rectangle([x0, y0, x1, y1], radius=8, fill=bg, outline=ol, width=2 if is_sel else 1)
+
+            # Glowing braided patch cable into next pedal
+            if i < count - 1:
+                cy = 92
+                cable_col = (77, 255, 136) if parallel else (246, 178, 52)
+                draw.line([x1, cy, x1 + gap, cy], fill=cable_col, width=4)
+                draw.ellipse([x1 - 4, cy - 4, x1 + 4, cy + 4], fill=(220, 226, 236))
+                draw.ellipse([x1 + gap - 4, cy - 4, x1 + gap + 4, cy + 4], fill=(220, 226, 236))
+            if parallel and i < count - 1:
+                # Parallel dry/wet bypass jumper rail along bottom
+                draw.line([x0 + 20, 154, x1 + gap + 20, 154], fill=(84, 212, 248), width=2)
+
+            # Pedal title + LED + 2 mini knobs + footswitch
+            draw.text((x0 + 10, y0 + 8), str(d.get("name", f"FX {i + 1}")).upper()[:16], fill=(252, 254, 255), font=self._font_md)
+            led_c = theme["led"] if not bypassed else (56, 60, 68)
+            draw.ellipse([x1 - 22, y0 + 10, x1 - 10, y0 + 22], fill=led_c, outline=(240, 244, 250))
+
+            params = list(d.get("params") or [])[:3]
+            for ki, kp in enumerate(params):
+                kx = x0 + 34 + ki * 64
+                ky = y0 + 54
+                nrm = _param_norm(kp)
+                draw.ellipse([kx - 14, ky - 14, kx + 14, ky + 14], fill=(18, 22, 28), outline=theme["accent"] if not bypassed else (96, 102, 112), width=2)
+                ang = math.radians(-225.0 + nrm * 270.0)
+                draw.line([kx, ky, kx + math.cos(ang) * 11, ky + math.sin(ang) * 11], fill=(255, 255, 255), width=2)
+                draw.text((kx - 18, ky + 17), str(kp.get("n", ""))[:6].upper(), fill=(224, 230, 240), font=self._font_xs)
+
+            # Chrome stompbox footswitch button at bottom center
+            fx, fy = (x0 + x1) // 2, y1 - 16
+            draw.ellipse([fx - 10, fy - 10, fx + 10, fy + 10], fill=(186, 194, 206), outline=(56, 62, 72), width=2)
+            draw.ellipse([fx - 5, fy - 5, fx + 5, fy + 5], fill=(238, 242, 248))
+
+        return np.asarray(img, dtype=np.uint8)
+
+    # ── 8. MPE X/Y/Pressure Touch-FX Morph Radar ─────────────────────────────
+
+    def _render_morph(self, state: Dict[str, Any]) -> np.ndarray:
+        arr = _make_anodized_backdrop((34, 18, 58), (12, 8, 22))
+        img = Image.fromarray(arr, mode="RGB")
+        draw = ImageDraw.Draw(img)
+        morph = state.get("morph") or {}
+        mx = max(0.0, min(1.0, float(morph.get("x", 0.5))))
+        my = max(0.0, min(1.0, float(morph.get("y", 0.25))))
+        mz = max(0.0, min(1.0, float(morph.get("z", 0.0))))
+        active = bool(morph.get("active"))
+
+        draw.rectangle([6, 6, DISPLAY_WIDTH - 7, 32], fill=(10, 8, 18), outline=(188, 132, 255))
+        draw.text((16, 11), "PUSH 3 MPE X/Y/Z TOUCH-FX MORPH PAD  •  DJ & ENTRANCER", fill=(248, 244, 255), font=self._font_md)
+        draw.text((712, 12), "● MORPHING LIVE" if active else "TOUCH ANY PAD TO MORPH", fill=(77, 255, 136) if active else (178, 168, 204), font=self._font_xs)
+
+        # Left P31 2D X/Y Morph Radar (x=16..420, y=38..152)
+        rx0, ry0, rx1, ry1 = 16, 38, 420, 152
+        draw.rectangle([rx0, ry0, rx1, ry1], fill=P31_BG, outline=P31_GRID, width=2)
+        cx_mid, cy_mid = (rx0 + rx1) // 2, (ry0 + ry1) // 2
+        draw.line([rx0 + 4, cy_mid, rx1 - 4, cy_mid], fill=P31_GRID, width=1)
+        draw.line([cx_mid, ry0 + 4, cx_mid, ry1 - 4], fill=P31_GRID, width=1)
+        px = int(round(rx0 + 12 + mx * (rx1 - rx0 - 24)))
+        py = int(round(ry1 - 12 - my * (ry1 - ry0 - 24)))
+        draw.line([rx0 + 4, py, rx1 - 4, py], fill=(56, 178, 108), width=1)
+        draw.line([px, ry0 + 4, px, ry1 - 4], fill=(56, 178, 108), width=1)
+        rad = 8 + int(round(mz * 16))
+        draw.ellipse([px - rad, py - rad, px + rad, py + rad], outline=P31_HOT, width=2)
+        draw.ellipse([px - 5, py - 5, px + 5, py + 5], fill=P31_CORE)
+        draw.text((rx0 + 8, ry0 + 4), "LP+WET", fill=(104, 226, 248), font=self._font_xs)
+        draw.text((rx1 - 52, ry0 + 4), "HP+WET", fill=(236, 120, 224), font=self._font_xs)
+
+        # Right 3 live FX Telemetry Meters (Filter X, Washout/Reverb Y, Drive/Stutter Z)
+        filt_pct = int(round((mx * 2.0 - 1.0) * 100))
+        bars = [
+            ("X · FILTER SWEEP", mx, f"{filt_pct:+d}%", (84, 212, 248)),
+            ("Y · REVERB / WASHOUT", my, f"{int(round(my * 100))}%", (188, 132, 255)),
+            ("Z · PRESSURE / STUTTER", mz, f"{int(round(mz * 100))}%", P31_CORE),
+        ]
+        for idx, (lbl, val, vtxt, col) in enumerate(bars):
+            by0 = 40 + idx * 38
+            draw.rounded_rectangle([442, by0, 944, by0 + 32], radius=5, fill=(14, 12, 24), outline=(72, 58, 102))
+            draw.text((454, by0 + 4), lbl, fill=(230, 226, 246), font=self._font_xs)
+            draw.text((882, by0 + 4), vtxt, fill=col, font=self._font_sm)
+            draw.rectangle([454, by0 + 18, 932, by0 + 26], fill=(28, 24, 42))
+            draw.rectangle([454, by0 + 18, 454 + int(round(478 * val)), by0 + 26], fill=col)
+
+        return np.asarray(img, dtype=np.uint8)
+
+    # ── 9. Hands-Free AI Mix Review Approval LCD ─────────────────────────────
+
+    def _render_review(self, state: Dict[str, Any]) -> np.ndarray:
+        arr = _make_anodized_backdrop((20, 32, 46), (10, 14, 22))
+        img = Image.fromarray(arr, mode="RGB")
+        draw = ImageDraw.Draw(img)
+        rev = state.get("review") or {}
+        findings = list(rev.get("findings") or [])
+        idx = max(0, min(max(0, len(findings) - 1), int(rev.get("index", 0))))
+        cur = findings[idx] if findings else {"title": "No Mix Findings", "track": "Master", "category": "Review", "detail": "Run Scan Mix to inspect AI recommendations", "amount": 75, "decision": "pending"}
+        amt = int(rev.get("amount", cur.get("amount", 75)))
+        ab = bool(rev.get("ab_bypass"))
+        dec = str(cur.get("decision") or "pending").upper()
+        dec_col = (58, 228, 122) if dec == "APPROVED" else ((242, 72, 72) if dec == "DECLINED" else (246, 198, 62))
+
+        draw.rectangle([6, 6, DISPLAY_WIDTH - 7, 32], fill=(10, 14, 22), outline=(88, 182, 255))
+        draw.text((16, 11), f"HYPNOMIX AI MIX REVIEW  •  FINDING {idx + 1} / {max(1, len(findings))}", fill=(246, 250, 255), font=self._font_md)
+        draw.text((712, 11), f"STATUS: {dec}   {'[A/B BYPASS]' if ab else '[PROCESSED]'}", fill=dec_col, font=self._font_xs)
+
+        # Finding Card Details (left)
+        draw.rounded_rectangle([16, 40, 620, 150], radius=6, fill=(12, 16, 26), outline=dec_col, width=2)
+        draw.text((28, 48), str(cur.get("title", "Mix Finding"))[:42], fill=(252, 254, 255), font=self._font_lg)
+        draw.text((28, 72), f"TRACK: {str(cur.get('track', 'Master')).upper()}   •   {str(cur.get('category', 'MIX')).upper()}", fill=(88, 182, 255), font=self._font_sm)
+        draw.text((28, 94), str(cur.get("detail", ""))[:68], fill=(196, 206, 222), font=self._font_sm)
+        # Hands-free action legend strip
+        draw.rounded_rectangle([28, 118, 168, 142], radius=4, fill=(36, 68, 86) if not ab else (112, 78, 22))
+        draw.text((52, 124), "PAD 1-2: A/B", fill=(244, 248, 252), font=self._font_xs)
+        draw.rounded_rectangle([182, 118, 372, 142], radius=4, fill=(22, 92, 54))
+        draw.text((214, 124), "PAD 3-5: APPROVE", fill=(244, 255, 246), font=self._font_xs)
+        draw.rounded_rectangle([386, 118, 576, 142], radius=4, fill=(108, 26, 34))
+        draw.text((418, 124), "PAD 6-8: DECLINE", fill=(255, 242, 244), font=self._font_xs)
+
+        # Right: Amount % Knob + Progress Bar
+        self._draw_stompbox_knob_column(
+            draw, x0=640, cx=700,
+            param={"n": "AMOUNT", "v": amt, "min": 0, "max": 100, "unit": "%"},
+            accent=(88, 182, 255), touched=False, col_idx=0, bypassed=ab,
+        )
+        approved_n = sum(1 for f in findings if f.get("decision") == "approved")
+        declined_n = sum(1 for f in findings if f.get("decision") == "declined")
+        draw.rounded_rectangle([776, 44, 944, 146], radius=6, fill=(12, 16, 24), outline=(58, 70, 88))
+        draw.text((790, 56), "SESSION PROGRESS", fill=(166, 180, 200), font=self._font_xs)
+        draw.text((790, 78), f"APPROVED : {approved_n}", fill=(58, 228, 122), font=self._font_sm)
+        draw.text((790, 98), f"DECLINED : {declined_n}", fill=(242, 72, 72), font=self._font_sm)
+        draw.text((790, 118), f"PENDING  : {max(0, len(findings) - approved_n - declined_n)}", fill=(246, 198, 62), font=self._font_sm)
+
+        return np.asarray(img, dtype=np.uint8)
+
+    # ── 10. Groove Drummer & Smart Chord-Pack Mode ───────────────────────────
+
+    def _render_drummer(self, state: Dict[str, Any]) -> np.ndarray:
+        arr = _make_anodized_backdrop((44, 30, 22), (16, 12, 10))
+        img = Image.fromarray(arr, mode="RGB")
+        draw = ImageDraw.Draw(img)
+        dr = state.get("drummer") or {}
+        steps = list(dr.get("steps") or [1, 0, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 1, 0, 1, 0])
+        active_step = int(dr.get("active_step", 0)) % 16
+
+        draw.rectangle([6, 6, DISPLAY_WIDTH - 7, 50], fill=(12, 10, 10), outline=(246, 152, 48))
+        draw.text((16, 11), f"GROOVE DRUMMER + CHORD PACK  •  HIT: {str(dr.get('last_hit', 'KICK'))}  •  CHORD: {str(dr.get('last_chord', 'i'))}", fill=(252, 248, 242), font=self._font_md)
+        # 16-step groove LED strip inside header
+        for si in range(16):
+            sx = 16 + si * 38
+            sv = int(steps[si]) if si < len(steps) else 0
+            col = (242, 68, 68) if sv == 2 else ((246, 168, 46) if sv == 1 else (36, 32, 28))
+            ol = (255, 255, 255) if si == active_step else (72, 62, 52)
+            draw.rounded_rectangle([sx, 31, sx + 32, 44], radius=3, fill=col, outline=ol, width=2 if si == active_step else 1)
+
+        # P31 transient scope top-right
+        self._draw_mini_crt_scope(draw, (664, 10, 938, 46), state)
+
+        # 8 Groove Encoders
+        knobs = [
+            {"n": "SWING",    "v": dr.get("swing", 18),       "min": 0, "max": 75,  "unit": "%"},
+            {"n": "HUMANIZE", "v": dr.get("humanize", 24),    "min": 0, "max": 100, "unit": "%"},
+            {"n": "GRV LOCK", "v": dr.get("groove_lock", 65), "min": 0, "max": 100, "unit": "%"},
+            {"n": "VELOCITY", "v": dr.get("velocity", 108),   "min": 1, "max": 127, "unit": ""},
+            {"n": "KICK PCH", "v": dr.get("kick_punch", 72),  "min": 0, "max": 100, "unit": "%"},
+            {"n": "HAT GRV",  "v": dr.get("hat_groove", 58),  "min": 0, "max": 100, "unit": "%"},
+            {"n": "KIT DRV",  "v": dr.get("kit_drive", 32),   "min": 0, "max": 100, "unit": "%"},
+            {"n": "REPEAT",   "v": dr.get("repeat_div", "1/16"), "min": 0, "max": 1, "unit": ""},
+        ]
+        touched = list(state.get("touched_encoders") or [False] * 8)
+        for col, kp in enumerate(knobs):
+            self._draw_stompbox_knob_column(
+                draw, x0=col * 120, cx=col * 120 + 60, param=kp, accent=(248, 168, 52),
+                touched=bool(touched[col]) if col < len(touched) else False, col_idx=col, bypassed=False,
+            )
         return np.asarray(img, dtype=np.uint8)

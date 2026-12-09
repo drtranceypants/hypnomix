@@ -46,6 +46,7 @@ ENCODER_TOUCH_NOTES: Tuple[int, ...] = (0, 1, 2, 3, 4, 5, 6, 7)
 ENCODER_MASTER_TOUCH_NOTE = 8
 ENCODER_SWING_TOUCH_NOTE = 9
 ENCODER_TEMPO_TOUCH_NOTE = 10
+TOUCH_STRIP_TOUCH_NOTE = 12
 
 # Upper & Lower 8 LCD selection buttons
 UPPER_DISPLAY_BUTTON_CCS: Tuple[int, ...] = (20, 21, 22, 23, 24, 25, 26, 27)
@@ -158,13 +159,16 @@ LED_PALETTE_RGB: Dict[int, Tuple[int, int, int]] = {
     127: (238, 58, 68),     # crimson / red
 }
 
-# 7 Context-Aware Push 3 Modes
+# 10 Context-Aware Push 3 Modes
 PUSH_MODES: Tuple[str, ...] = (
     "pedalboard",
     "dj",
+    "morph",
     "looper",
     "modular",
+    "drummer",
     "mpe",
+    "review",
     "mixer",
     "session",
 )
@@ -172,14 +176,67 @@ PUSH_MODES: Tuple[str, ...] = (
 # Automatic mapping from HypnoMix Studio active view -> Push 3 mode
 VIEW_TO_PUSH_MODE: Dict[str, str] = {
     "arrange": "pedalboard",
-    "review": "pedalboard",
+    "review": "review",
     "record": "looper",
     "dj": "dj",
     "modular": "modular",
     "mixer": "mixer",
     "session": "session",
-    "create": "mpe",
+    "create": "drummer",
 }
+
+# Dynamic Touch Strip Ribbon assignments per Push 3 mode
+TOUCH_STRIP_MODE_MAP: Dict[str, Dict[str, Any]] = {
+    "pedalboard": {"role": "master_filter", "label": "FILTER SWEEP", "bipolar": True,  "spring": False},
+    "dj":         {"role": "crossfader",    "label": "CROSSFADER",   "bipolar": True,  "spring": False},
+    "morph":      {"role": "fx_morph_z",    "label": "FX INTENSITY", "bipolar": False, "spring": True},
+    "looper":     {"role": "tape_speed",    "label": "TAPE SPEED",   "bipolar": True,  "spring": True},
+    "modular":    {"role": "mod_wheel",     "label": "CV MOD STRIP", "bipolar": False, "spring": False},
+    "drummer":    {"role": "repeat_swing",  "label": "REPEAT / SWG", "bipolar": False, "spring": False},
+    "mpe":        {"role": "pitch_bend",    "label": "PITCH GLIDE",  "bipolar": True,  "spring": True},
+    "review":     {"role": "review_amount", "label": "FIX AMOUNT",   "bipolar": False, "spring": False},
+    "mixer":      {"role": "master_vol",    "label": "MASTER TRIM",  "bipolar": True,  "spring": False},
+    "session":    {"role": "scene_xfade",   "label": "SCENE XFADE",  "bipolar": True,  "spring": False},
+}
+
+# Groove Drummer 16-pad Drum Rack + 16-pad Smart Chord Pack
+DRUM_RACK_PADS: Tuple[Dict[str, Any], ...] = (
+    {"id": "kick",   "label": "KICK",    "note": 36, "color": "crimson"},
+    {"id": "rim",    "label": "RIM",     "note": 37, "color": "amber"},
+    {"id": "snare",  "label": "SNARE",   "note": 38, "color": "amber"},
+    {"id": "clap",   "label": "CLAP",    "note": 39, "color": "orange"},
+    {"id": "hat_c",  "label": "CH HAT",  "note": 42, "color": "cyan"},
+    {"id": "hat_p",  "label": "PD HAT",  "note": 44, "color": "teal"},
+    {"id": "hat_o",  "label": "OP HAT",  "note": 46, "color": "cyan"},
+    {"id": "crash",  "label": "CRASH",   "note": 49, "color": "yellow"},
+    {"id": "tom_l",  "label": "LO TOM",  "note": 41, "color": "emerald"},
+    {"id": "tom_m",  "label": "MD TOM",  "note": 45, "color": "emerald"},
+    {"id": "tom_h",  "label": "HI TOM",  "note": 48, "color": "lime"},
+    {"id": "ride",   "label": "RIDE",    "note": 51, "color": "yellow"},
+    {"id": "perc1",  "label": "PERC 1",  "note": 56, "color": "violet"},
+    {"id": "perc2",  "label": "PERC 2",  "note": 58, "color": "violet"},
+    {"id": "sub808", "label": "808 SUB", "note": 35, "color": "crimson"},
+    {"id": "fxhit",  "label": "FX HIT",  "note": 60, "color": "magenta"},
+)
+
+CHORD_PACK_PADS: Tuple[Dict[str, Any], ...] = (
+    {"id": "ch_0",  "label": "i",      "intervals": (0, 3, 7),         "color": "cobalt"},
+    {"id": "ch_1",  "label": "ii°",    "intervals": (2, 5, 8),         "color": "indigo"},
+    {"id": "ch_2",  "label": "III",    "intervals": (3, 7, 10),        "color": "cyan"},
+    {"id": "ch_3",  "label": "iv",     "intervals": (5, 8, 12),        "color": "cobalt"},
+    {"id": "ch_4",  "label": "v",      "intervals": (7, 10, 14),       "color": "indigo"},
+    {"id": "ch_5",  "label": "VI",     "intervals": (8, 12, 15),       "color": "violet"},
+    {"id": "ch_6",  "label": "VII",    "intervals": (10, 14, 17),      "color": "cyan"},
+    {"id": "ch_7",  "label": "i9",     "intervals": (0, 3, 7, 10, 14), "color": "brass"},
+    {"id": "ch_8",  "label": "i7",     "intervals": (0, 3, 7, 10),     "color": "blue"},
+    {"id": "ch_9",  "label": "iv7",    "intervals": (5, 8, 12, 15),    "color": "blue"},
+    {"id": "ch_10", "label": "V7",     "intervals": (7, 11, 14, 17),   "color": "magenta"},
+    {"id": "ch_11", "label": "VImaj7", "intervals": (8, 12, 15, 19),   "color": "violet"},
+    {"id": "ch_12", "label": "IIIsus2","intervals": (3, 5, 10),        "color": "teal"},
+    {"id": "ch_13", "label": "iv9",    "intervals": (5, 8, 12, 15, 19),"color": "brass"},
+    {"id": "ch_14", "label": "VII6",   "intervals": (10, 14, 17, 19),  "color": "teal"},
+    {"id": "ch_15", "label": "i11",    "intervals": (0, 3, 7, 10, 17), "color": "amber"},
+)
 
 
 # ── Pure Protocol Helpers (Relative Encoders, Pads, SysEx) ───────────────────
@@ -257,6 +314,28 @@ def build_sysex_set_mpe_mode(enabled: bool = True, pitch_bend_range: int = 48) -
     # Push 2/3 aftertouch mode: 0 = channel pressure, 1 = polyphonic aftertouch (MPE-ready)
     at_mode = 1 if enabled else 0
     return SYSEX_HEADER + bytes([0x1E, at_mode]) + SYSEX_END
+
+
+def build_sysex_touch_strip_config(bipolar: bool = True, spring_return: bool = True) -> bytes:
+    """Build Push 2/3 Touch Strip Configuration SysEx (cmd 0x17).
+
+    Flags bitfield (Ableton Push spec):
+      bit 0: controlled by host (0) / Push (1)
+      bit 1: host sends values (0) / sysex LEDs (1)
+      bit 2: values sent as pitch bend (0) / mod wheel (1)
+      bit 3: LEDs show point (0) / bar (1)
+      bit 4: bar starts at bottom (0) / center (1, bipolar)
+      bit 5: autoreturn off (0) / on (1, spring)
+      bit 6: autoreturn to bottom (0) / center (1)
+    """
+    flags = (1 << 3)  # bar LED display
+    if bipolar:
+        flags |= (1 << 4)
+    if spring_return:
+        flags |= (1 << 5)
+        if bipolar:
+            flags |= (1 << 6)
+    return SYSEX_HEADER + bytes([0x17, flags & 0x7F]) + SYSEX_END
 
 
 def build_pad_led_message(
@@ -1008,6 +1087,62 @@ class Push3MidiBridge:
         # Multi-slot hardware looper
         self.looper = PushLooperEngine()
 
+        # Feature 1: Pedalboard Board/Parallel/Reorder state
+        self.pedalboard_state: Dict[str, Any] = {
+            "view": "single",         # single | board
+            "parallel_split": False,
+            "parallel_mix": 0.5,
+        }
+
+        # Feature 2: MPE X/Y/Pressure Touch-FX Morph Pad state
+        self.morph_state: Dict[str, Any] = {
+            "x": 0.5,                 # 0..1 -> Filter Sweep (-1..+1)
+            "y": 0.25,                # 0..1 -> Reverb / Washout
+            "z": 0.0,                 # 0..1 -> Pressure / Stutter / Drive
+            "active": False,
+            "latch": False,
+            "target": "entrancer",    # entrancer | filter_delay | stutter_wash
+        }
+
+        # Feature 3: Dynamic Push 3 Touch Strip Ribbon state
+        self.touch_strip: Dict[str, Any] = {
+            "touched": False,
+            "value": 0.0,             # -1.0 .. +1.0 (bipolar) or 0.0 .. 1.0 (unipolar)
+            "role": TOUCH_STRIP_MODE_MAP["pedalboard"]["role"],
+            "label": TOUCH_STRIP_MODE_MAP["pedalboard"]["label"],
+            "bipolar": True,
+            "spring": False,
+        }
+
+        # Feature 4: AI Mix Review Approval state
+        self.review_state: Dict[str, Any] = {
+            "index": 0,
+            "amount": 75,
+            "ab_bypass": False,
+            "decisions": {},          # finding_id -> approved|declined|pending
+            "findings": [
+                {"id": "f1", "title": "Vocal 3.2 kHz Presence Lift", "track": "Lead Vocal", "category": "EQ", "severity": "medium", "detail": "+2.1 dB wide bell for clarity over synths", "amount": 75, "decision": "pending"},
+                {"id": "f2", "title": "Bass / Kick Sub Masking 62 Hz", "track": "Sub Bass", "category": "Dynamics", "severity": "high", "detail": "Sidechain dip -3.4 dB @ 62 Hz on kick hits", "amount": 80, "decision": "pending"},
+                {"id": "f3", "title": "Master Glue Compression", "track": "Master", "category": "Master", "severity": "low", "detail": "1.8 dB GR gentle bus cohesion", "amount": 60, "decision": "pending"},
+            ],
+        }
+
+        # Feature 5: Groove Drummer & Smart Chord-Pack state
+        self.drummer_state: Dict[str, Any] = {
+            "swing": 18.0,            # 0..75 %
+            "humanize": 24.0,         # 0..100 %
+            "groove_lock": 65.0,      # 0..100 %
+            "velocity": 108,          # 1..127
+            "kick_punch": 72.0,
+            "hat_groove": 58.0,
+            "kit_drive": 32.0,
+            "repeat_div": "1/16",
+            "active_step": 0,
+            "steps": [1, 0, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 1, 0, 1, 0],
+            "last_hit": "KICK",
+            "last_chord": "i",
+        }
+
         # Outbound MIDI log (for hardware sink or tests) & inbound event queue for Studio UI
         self._tx_queue: Deque[bytes] = deque(maxlen=512)
         self._events: Deque[dict] = deque(maxlen=256)
@@ -1100,6 +1235,37 @@ class Push3MidiBridge:
             self.push_led_grid_to_hardware()
         return msgs
 
+    def _sync_touch_strip_for_mode(self) -> None:
+        cfg = TOUCH_STRIP_MODE_MAP.get(self.mode, TOUCH_STRIP_MODE_MAP["pedalboard"])
+        self.touch_strip["role"] = cfg["role"]
+        self.touch_strip["label"] = cfg["label"]
+        self.touch_strip["bipolar"] = bool(cfg["bipolar"])
+        self.touch_strip["spring"] = bool(cfg["spring"])
+        if cfg["bipolar"] and not (-1.0 <= float(self.touch_strip["value"]) <= 1.0):
+            self.touch_strip["value"] = 0.0
+        self.send_midi(build_sysex_touch_strip_config(cfg["bipolar"], cfg["spring"]))
+
+    def set_touch_strip(self, value: float, *, touched: Optional[bool] = None) -> dict:
+        with self._lock:
+            if touched is not None:
+                self.touch_strip["touched"] = bool(touched)
+            bipolar = bool(self.touch_strip["bipolar"])
+            v = max(-1.0, min(1.0, float(value))) if bipolar else max(0.0, min(1.0, float(value)))
+            self.touch_strip["value"] = round(v, 4)
+            role = self.touch_strip["role"]
+            if role == "tape_speed":
+                speed = round(0.5 + (v + 1.0) * 0.75, 2)  # -1->0.5x, 0->1.25x? Let's map -1->0.5, 0->1.0, +1->2.0
+                speed = round(2.0 ** v, 2)
+                for s in self.looper.slots:
+                    s.speed = speed
+            elif role == "fx_morph_z":
+                self.morph_state["z"] = round(max(0.0, min(1.0, v)), 4)
+            elif role == "review_amount":
+                self.review_state["amount"] = int(round(max(0.0, min(1.0, v)) * 100))
+            elif role == "repeat_swing":
+                self.drummer_state["swing"] = round(max(0.0, min(1.0, v)) * 75.0, 1)
+            return self._emit_event("touch_strip", value=self.touch_strip["value"], role=role, touched=self.touch_strip["touched"])
+
     def set_mode(self, mode: str, *, manual: bool = True) -> str:
         m = str(mode or "").strip().lower()
         if m not in PUSH_MODES:
@@ -1109,7 +1275,9 @@ class Push3MidiBridge:
             self.mode = m
             if manual:
                 self.bank = 0
+            self._sync_touch_strip_for_mode()
             self.refresh_led_grid()
+            self.push_led_grid_to_hardware()
             if changed:
                 self._emit_event("mode_change", target_mode=m, manual=manual)
             return self.mode
@@ -1127,7 +1295,9 @@ class Push3MidiBridge:
             if mapped and mapped != self.mode:
                 self.mode = mapped
                 self.bank = 0
+                self._sync_touch_strip_for_mode()
                 self.refresh_led_grid()
+                self.push_led_grid_to_hardware()
                 self._emit_event("mode_change", target_mode=mapped, manual=False, view=v)
             return self.mode
 
@@ -1185,6 +1355,21 @@ class Push3MidiBridge:
                         self.last_touched_encoder = held[-1] if held else None
                     return self._emit_event("encoder_touch", encoder=enc_idx, touched=pressed)
 
+                # 1b. Capacitive Touch Strip touch sensor (Note 12)
+                if note == TOUCH_STRIP_TOUCH_NOTE:
+                    self.touch_strip["touched"] = pressed
+                    if not pressed and self.touch_strip.get("spring"):
+                        self.touch_strip["value"] = 0.0
+                        if self.touch_strip["role"] == "tape_speed":
+                            for s in self.looper.slots:
+                                s.speed = 1.0
+                    return self._emit_event(
+                        "touch_strip_touch",
+                        touched=pressed,
+                        role=self.touch_strip["role"],
+                        value=self.touch_strip["value"],
+                    )
+
                 # 2. 64-pad matrix (Notes 36..99)
                 coords = pad_note_to_coords(note)
                 if coords is not None:
@@ -1199,6 +1384,8 @@ class Push3MidiBridge:
                 note = b[1] & 0x7F
                 pressure = (b[2] & 0x7F) / 127.0
                 self.mpe_state["pressure"] = round(pressure, 4)
+                if self.mode == "morph":
+                    self.morph_state["z"] = round(pressure, 4)
                 coords = pad_note_to_coords(note)
                 return self._emit_event(
                     "mpe_pressure",
@@ -1213,13 +1400,20 @@ class Push3MidiBridge:
             if msg_type == 0xD0 and len(b) >= 2:
                 pressure = (b[1] & 0x7F) / 127.0
                 self.mpe_state["pressure"] = round(pressure, 4)
+                if self.mode == "morph":
+                    self.morph_state["z"] = round(pressure, 4)
                 return self._emit_event("mpe_pressure", pressure=round(pressure, 4), channel=channel)
 
-            # Pitch Bend (MPE per-note glide on member channels 1..15)
+            # Pitch Bend: Channel 0 = Push 3 Left Touch Strip Ribbon; Channels 1..15 = MPE per-note glide
             if msg_type == 0xE0 and len(b) >= 3:
                 val14 = ((b[2] & 0x7F) << 7) | (b[1] & 0x7F)
                 norm = (val14 - 8192) / 8192.0
+                if channel == 0:
+                    mapped = norm if self.touch_strip["bipolar"] else (norm + 1.0) * 0.5
+                    return self.set_touch_strip(mapped, touched=True)
                 self.mpe_state["pitch_bend"] = round(norm, 4)
+                if self.mode == "morph":
+                    self.morph_state["x"] = round(max(0.0, min(1.0, self.morph_state["x"] + norm * 0.08)), 4)
                 return self._emit_event("mpe_pitch_bend", value=round(norm, 4), channel=channel)
 
             # Control Change
@@ -1246,6 +1440,27 @@ class Push3MidiBridge:
                     custom = (self.mappings.get("encoders") or {}).get(custom_key) or (self.mappings.get("encoders") or {}).get(f"*:{enc_idx}")
                     if self.mode == "looper":
                         self.looper.adjust_level(enc_idx, delta_norm)
+                    elif self.mode == "pedalboard" and self.shift_held and enc_idx == 7:
+                        return self._emit_event("device_reorder", direction=(1 if steps > 0 else -1), device_idx=self.selected_device_idx)
+                    elif self.mode == "review":
+                        if enc_idx == 0:
+                            amt = max(0, min(100, int(round(self.review_state["amount"] + steps * 2))))
+                            self.review_state["amount"] = amt
+                            if self.review_state["findings"]:
+                                idx_f = max(0, min(len(self.review_state["findings"]) - 1, int(self.review_state["index"])))
+                                self.review_state["findings"][idx_f]["amount"] = amt
+                            return self._emit_event("review_amount", amount=amt, index=self.review_state["index"])
+                        if enc_idx == 1 and self.review_state["findings"]:
+                            n_f = len(self.review_state["findings"])
+                            self.review_state["index"] = (int(self.review_state["index"]) + (1 if steps > 0 else -1)) % n_f
+                            return self._emit_event("review_select", index=self.review_state["index"])
+                    elif self.mode == "drummer":
+                        keys = ("swing", "humanize", "groove_lock", "velocity", "kick_punch", "hat_groove", "kit_drive")
+                        if enc_idx < len(keys):
+                            k = keys[enc_idx]
+                            hi = 75.0 if k == "swing" else (127.0 if k == "velocity" else 100.0)
+                            nv = max(0.0, min(hi, float(self.drummer_state[k]) + delta_norm * hi))
+                            self.drummer_state[k] = int(round(nv)) if k == "velocity" else round(nv, 1)
                     return self._emit_event(
                         "encoder_turn",
                         encoder=enc_idx,
@@ -1296,12 +1511,24 @@ class Push3MidiBridge:
                     elif btn_name == "repeat":
                         self.set_mode("looper", manual=True)
                     elif btn_name == "layout":
-                        # Cycle through all 7 modes smoothly
+                        if self.mode == "pedalboard":
+                            self.pedalboard_state["view"] = "board" if self.pedalboard_state["view"] == "single" else "single"
+                            return self._emit_event("pedalboard_view", view=self.pedalboard_state["view"])
                         nxt = PUSH_MODES[(PUSH_MODES.index(self.mode) + 1) % len(PUSH_MODES)]
                         self.set_mode(nxt, manual=True)
                     elif btn_name == "page_left":
+                        if self.mode == "pedalboard" and self.shift_held:
+                            return self._emit_event("device_reorder", direction=-1, device_idx=self.selected_device_idx)
+                        if self.mode == "review" and self.review_state["findings"]:
+                            self.review_state["index"] = (int(self.review_state["index"]) - 1) % len(self.review_state["findings"])
+                            return self._emit_event("review_select", index=self.review_state["index"])
                         self.bank = max(0, self.bank - 1)
                     elif btn_name == "page_right":
+                        if self.mode == "pedalboard" and self.shift_held:
+                            return self._emit_event("device_reorder", direction=1, device_idx=self.selected_device_idx)
+                        if self.mode == "review" and self.review_state["findings"]:
+                            self.review_state["index"] = (int(self.review_state["index"]) + 1) % len(self.review_state["findings"])
+                            return self._emit_event("review_select", index=self.review_state["index"])
                         self.bank = min(7, self.bank + 1)
                     elif btn_name == "octave_up":
                         self.mpe_state["octave"] = min(7, int(self.mpe_state["octave"]) + 1)
@@ -1394,6 +1621,98 @@ class Push3MidiBridge:
                         self.refresh_led_grid()
                         return self._emit_event("looper_stop_all", slots=slots)
 
+        if self.mode == "morph":
+            # Full 8x8 continuous MPE X/Y/Z Touch-FX Morph Pad!
+            x_norm = round(col / 7.0, 4)
+            y_norm = round(row / 7.0, 4)
+            z_norm = round(vel / 127.0, 4) if pressed else (self.morph_state["z"] if self.morph_state["latch"] else 0.0)
+            if pressed:
+                self.morph_state["x"] = x_norm
+                self.morph_state["y"] = y_norm
+                self.morph_state["z"] = z_norm
+                self.morph_state["active"] = True
+            elif not self.morph_state["latch"]:
+                self.morph_state["active"] = False
+                self.morph_state["z"] = 0.0
+            self.refresh_led_grid()
+            return self._emit_event(
+                "morph_xy",
+                row=row,
+                col=col,
+                x=self.morph_state["x"],
+                y=self.morph_state["y"],
+                z=self.morph_state["z"],
+                active=self.morph_state["active"],
+                pressed=pressed,
+            )
+
+        if self.mode == "review":
+            if pressed:
+                findings = self.review_state["findings"]
+                idx_f = max(0, min(max(0, len(findings) - 1), int(self.review_state["index"])))
+                cur = findings[idx_f] if findings else None
+                if row >= 5 and col in (0, 1):
+                    # A/B Bypass toggle
+                    self.review_state["ab_bypass"] = not self.review_state["ab_bypass"]
+                    self.refresh_led_grid()
+                    return self._emit_event("review_ab", ab_bypass=self.review_state["ab_bypass"])
+                if row >= 5 and col in (2, 3, 4) and cur:
+                    cur["decision"] = "approved"
+                    self.review_state["decisions"][cur["id"]] = "approved"
+                    self.refresh_led_grid()
+                    return self._emit_event("review_decide", id=cur["id"], decision="approved", index=idx_f)
+                if row >= 5 and col in (5, 6, 7) and cur:
+                    cur["decision"] = "declined"
+                    self.review_state["decisions"][cur["id"]] = "declined"
+                    self.refresh_led_grid()
+                    return self._emit_event("review_decide", id=cur["id"], decision="declined", index=idx_f)
+                if row == 3 and findings:
+                    if col < len(findings):
+                        self.review_state["index"] = col
+                        self.review_state["amount"] = int(findings[col].get("amount", 75))
+                        self.refresh_led_grid()
+                        return self._emit_event("review_select", index=col)
+            return self._emit_event("review_pad", row=row, col=col, pressed=pressed)
+
+        if self.mode == "drummer":
+            # Rows 7..6: 16-step Groove Sequencer toggle
+            if row in (7, 6) and pressed:
+                step_idx = (0 if row == 7 else 8) + col
+                cur_val = int(self.drummer_state["steps"][step_idx])
+                self.drummer_state["steps"][step_idx] = (cur_val + 1) % 3  # 0=off, 1=hit, 2=accent
+                self.refresh_led_grid()
+                return self._emit_event("drummer_step", step=step_idx, state=self.drummer_state["steps"][step_idx])
+            # Rows 3..0, Cols 0..3: 16 velocity-sensitive Drum Rack pads
+            if row < 4 and col < 4:
+                pad_i = row * 4 + col
+                spec = DRUM_RACK_PADS[pad_i]
+                if pressed:
+                    self.drummer_state["last_hit"] = spec["label"]
+                return self._emit_event(
+                    "drummer_hit",
+                    drum=spec["id"],
+                    label=spec["label"],
+                    note=spec["note"],
+                    velocity=vel,
+                    pressed=pressed,
+                )
+            # Rows 3..0, Cols 4..7: 16 Smart Chord-Pack pads
+            if row < 4 and col >= 4:
+                ch_i = row * 4 + (col - 4)
+                spec = CHORD_PACK_PADS[ch_i]
+                root_midi = 57  # A3 default (synced to song key in Studio)
+                notes = [root_midi + iv for iv in spec["intervals"]]
+                if pressed:
+                    self.drummer_state["last_chord"] = spec["label"]
+                return self._emit_event(
+                    "drummer_chord",
+                    chord=spec["id"],
+                    label=spec["label"],
+                    notes=notes,
+                    velocity=vel,
+                    pressed=pressed,
+                )
+
         if self.mode == "mpe" or self.mode == "pedalboard":
             # Isometric 4ths layout (Push standard: +5 semitones per row, +1 per col)
             base = (int(self.mpe_state.get("octave", 3)) + 1) * 12
@@ -1465,6 +1784,64 @@ class Push3MidiBridge:
                 for c in range(8):
                     semi = (r * 5 + c) % 12
                     grid[r][c] = "emerald" if semi == 0 else ("teal" if semi in (2, 3, 5, 7, 8, 10) else "dim_white")
+
+        elif self.mode == "morph":
+            # 8x8 continuous gradient heatmap + glowing white crosshair on active X/Y pad!
+            mx = int(round(float(self.morph_state["x"]) * 7))
+            my = int(round(float(self.morph_state["y"]) * 7))
+            for r in range(8):
+                for c in range(8):
+                    if r == my and c == mx:
+                        grid[r][c] = "white"
+                        anim[r][c] = LED_CH_BLINK_FAST if self.morph_state["active"] else LED_CH_PULSE_QUARTER
+                    elif r == my or c == mx:
+                        grid[r][c] = "amber"
+                    elif r >= 5:
+                        grid[r][c] = "violet" if c >= 4 else "cyan"
+                    elif r >= 3:
+                        grid[r][c] = "magenta" if c >= 4 else "teal"
+                    else:
+                        grid[r][c] = "crimson" if c >= 4 else "cobalt"
+
+        elif self.mode == "review":
+            # Rows 7..5: A/B Bypass (cols 0..1), APPROVE (cols 2..4 green), DECLINE (cols 5..7 red)
+            ab_col = "amber" if self.review_state["ab_bypass"] else "cyan"
+            for r in (7, 6, 5):
+                for c in (0, 1):
+                    grid[r][c] = ab_col
+                for c in (2, 3, 4):
+                    grid[r][c] = "emerald"
+                for c in (5, 6, 7):
+                    grid[r][c] = "crimson"
+            # Row 3: Finding slots (emerald=approved, crimson=declined, white=selected, cobalt=pending)
+            findings = self.review_state["findings"]
+            sel_f = int(self.review_state["index"])
+            for c, f in enumerate(findings[:8]):
+                dec = f.get("decision", "pending")
+                if c == sel_f:
+                    grid[3][c] = "white"
+                    anim[3][c] = LED_CH_PULSE_QUARTER
+                elif dec == "approved":
+                    grid[3][c] = "emerald"
+                elif dec == "declined":
+                    grid[3][c] = "crimson"
+                else:
+                    grid[3][c] = "cobalt"
+
+        elif self.mode == "drummer":
+            # Rows 7..6: 16-step Groove Sequencer (amber=hit, crimson=accent, dim_white=off)
+            steps = self.drummer_state["steps"]
+            for s_i in range(16):
+                r = 7 if s_i < 8 else 6
+                c = s_i % 8
+                v = int(steps[s_i])
+                grid[r][c] = "crimson" if v == 2 else ("amber" if v == 1 else "dim_white")
+            # Rows 3..0, Cols 0..3: 16 Drum Rack pads
+            for i, dp in enumerate(DRUM_RACK_PADS):
+                grid[i // 4][i % 4] = dp["color"]
+            # Rows 3..0, Cols 4..7: 16 Smart Chord Pack pads
+            for i, cp in enumerate(CHORD_PACK_PADS):
+                grid[i // 4][4 + (i % 4)] = cp["color"]
 
         elif self.mode == "mpe":
             # Isometric 4ths in-key highlight (A minor / song scale roots in cobalt, scale tones white)
@@ -1546,6 +1923,33 @@ class Push3MidiBridge:
                         label = f"CLR {c + 1}"
                     elif r == 3:
                         label = ("1 BAR", "2 BAR", "4 BAR", "8 BAR", "16 B", "QUANT", "UNDO", "STOP")[c]
+                elif self.mode == "morph":
+                    if r == 7 and c == 0:
+                        label = "LP+WET"
+                    elif r == 7 and c == 7:
+                        label = "HP+WET"
+                    elif r == 0 and c == 0:
+                        label = "LP DRY"
+                    elif r == 0 and c == 7:
+                        label = "HP DRY"
+                    elif r == int(round(float(self.morph_state["y"]) * 7)) and c == int(round(float(self.morph_state["x"]) * 7)):
+                        label = "MORPH"
+                elif self.mode == "review":
+                    if r == 6 and c == 0:
+                        label = "A/B"
+                    elif r == 6 and c == 3:
+                        label = "APPROVE"
+                    elif r == 6 and c == 6:
+                        label = "DECLINE"
+                    elif r == 3 and c < len(self.review_state["findings"]):
+                        label = f"FIX {c + 1}"
+                elif self.mode == "drummer":
+                    if r in (7, 6):
+                        label = f"S{(0 if r == 7 else 8) + c + 1}"
+                    elif r < 4 and c < 4:
+                        label = DRUM_RACK_PADS[r * 4 + c]["label"]
+                    elif r < 4 and c >= 4:
+                        label = CHORD_PACK_PADS[r * 4 + (c - 4)]["label"]
                 row_items.append({
                     "row": r,
                     "col": c,
@@ -1574,6 +1978,20 @@ class Push3MidiBridge:
                 "active_dj_fx": sorted(self.active_dj_fx),
                 "mpe": dict(self.mpe_state),
                 "looper": self.looper.to_dict(),
+                "pedalboard": dict(self.pedalboard_state),
+                "morph": dict(self.morph_state),
+                "touch_strip": dict(self.touch_strip),
+                "review": {
+                    "index": self.review_state["index"],
+                    "amount": self.review_state["amount"],
+                    "ab_bypass": self.review_state["ab_bypass"],
+                    "decisions": dict(self.review_state["decisions"]),
+                    "findings": list(self.review_state["findings"]),
+                },
+                "drummer": {
+                    **self.drummer_state,
+                    "steps": list(self.drummer_state["steps"]),
+                },
                 "midi_in": self._connected_in,
                 "midi_out": self._connected_out,
                 "mappings": dict(self.mappings),

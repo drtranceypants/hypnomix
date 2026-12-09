@@ -960,6 +960,372 @@
     }
   }
 
+  /* ── Mode 7: Multi-Pedal Board & Parallel Split View (4 side-by-side pedals + glowing cables) ── */
+  function renderPedalboardBoard(ctx, state) {
+    drawAnodizedChassis(ctx, { top: '#1a1d24', mid: '#12151b', bottom: '#0a0c10', accent: '#f4a82e' }, false);
+    const pb = state.pedalboard || {};
+    const parallel = !!pb.parallel_split;
+    const pmix = clamp(Number(pb.parallel_mix != null ? pb.parallel_mix : 0.5), 0, 1);
+    const devices = Array.isArray(state.devices) && state.devices.length ? state.devices : [
+      { name: 'ACE EQ', kind: 'eq', on: true, params: [{ n: 'Low', v: 2, min: -15, max: 15 }, { n: 'Mid', v: -1, min: -15, max: 15 }, { n: 'High', v: 2.5, min: -15, max: 15 }] },
+      { name: 'ACE Compressor', kind: 'comp', on: true, params: [{ n: 'Thresh', v: -18, min: -48, max: 0 }, { n: 'Ratio', v: 4, min: 1, max: 20 }] },
+      { name: 'HypnoDrive', kind: 'sat', on: true, params: [{ n: 'Drive', v: 60, min: 0, max: 100 }, { n: 'Warmth', v: 70, min: 0, max: 100 }] },
+      { name: 'Shimmer Reverb', kind: 'reverb', on: true, params: [{ n: 'Decay', v: 3.2, min: 0.2, max: 8 }, { n: 'Wet', v: 32, min: 0, max: 100 }] },
+    ];
+    const selIdx = clamp(Number(state.selected_device_idx || 0), 0, Math.max(0, devices.length - 1));
+    const trackName = String(state.track_name || 'Master').toUpperCase().slice(0, 16);
+
+    roundRect(ctx, 14, 5, W - 28, 24, 4);
+    ctx.fillStyle = 'rgba(10, 12, 18, 0.9)';
+    ctx.fill();
+    ctx.strokeStyle = parallel ? '#4dff88' : 'rgba(244,168,46,0.45)';
+    ctx.stroke();
+
+    ctx.fillStyle = '#f4f7fc';
+    ctx.font = '800 11px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.fillText('PEDALBOARD  •  ' + trackName + '  •  ' + (parallel ? ('PARALLEL A/B SPLIT (' + Math.round(pmix * 100) + '% WET)') : 'SERIES STOMPBOX CHAIN'), 24, 21);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#fcce58';
+    ctx.font = '700 9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.fillText('SHIFT+◀/▶ REORDER  •  CLICK PEDAL TO ZOOM', W - 24, 20);
+    ctx.textAlign = 'left';
+
+    const count = Math.min(4, devices.length);
+    const cardW = 204;
+    const gap = 34;
+    const startX = 18;
+    for (let i = 0; i < count; i++) {
+      const d = devices[i];
+      const theme = STOMPBOX_THEMES[classifyCategory(d)] || STOMPBOX_THEMES.eq;
+      const bypassed = d.on === false;
+      const isSel = i === selIdx;
+      const x0 = startX + i * (cardW + gap);
+      const y0 = 35;
+      const ch = 115;
+
+      // Glowing braided patch cable into next pedal
+      if (i < count - 1) {
+        const cy = 92;
+        ctx.save();
+        ctx.strokeStyle = parallel ? '#4dff88' : '#f4a82e';
+        ctx.lineWidth = 4;
+        ctx.shadowColor = parallel ? '#4dff88' : '#f4a82e';
+        ctx.shadowBlur = 7;
+        ctx.beginPath();
+        ctx.moveTo(x0 + cardW, cy);
+        ctx.bezierCurveTo(x0 + cardW + 12, cy + 8, x0 + cardW + gap - 12, cy - 8, x0 + cardW + gap, cy);
+        ctx.stroke();
+        ctx.restore();
+        if (parallel) {
+          ctx.strokeStyle = '#54d4f8';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(x0 + 20, 154);
+          ctx.lineTo(x0 + cardW + gap + 20, 154);
+          ctx.stroke();
+        }
+      }
+
+      const grad = ctx.createLinearGradient(0, y0, 0, y0 + ch);
+      if (bypassed) { grad.addColorStop(0, '#242830'); grad.addColorStop(1, '#13161b'); }
+      else { grad.addColorStop(0, theme.top); grad.addColorStop(1, theme.bottom); }
+      roundRect(ctx, x0, y0, cardW, ch, 8);
+      ctx.fillStyle = grad;
+      ctx.fill();
+      ctx.strokeStyle = isSel ? '#ffffff' : (bypassed ? '#565c68' : theme.accent);
+      ctx.lineWidth = isSel ? 2.2 : 1.2;
+      ctx.stroke();
+
+      // Name + status LED
+      ctx.fillStyle = bypassed ? '#969ca8' : '#ffffff';
+      ctx.font = '800 11px -apple-system, BlinkMacSystemFont, sans-serif';
+      ctx.fillText(String(d.name || ('FX ' + (i + 1))).toUpperCase().slice(0, 16), x0 + 10, y0 + 19);
+      drawFootswitchLed(ctx, x0 + cardW - 18, y0 + 16, theme.led, !bypassed);
+
+      // Up to 3 mini rotary knobs
+      const params = Array.isArray(d.params) ? d.params.slice(0, 3) : [];
+      for (let ki = 0; ki < params.length; ki++) {
+        const kp = params[ki];
+        const kx = x0 + 36 + ki * 64;
+        const ky = y0 + 54;
+        const nrm = paramNorm(kp);
+        const startRad = (135 * Math.PI) / 180;
+        const valRad = startRad + nrm * ((270 * Math.PI) / 180);
+        ctx.beginPath();
+        ctx.arc(kx, ky, 15, startRad, (405 * Math.PI) / 180);
+        ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+        ctx.lineWidth = 3;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(kx, ky, 15, startRad, valRad);
+        ctx.strokeStyle = bypassed ? '#7b828e' : theme.accent;
+        ctx.lineWidth = 3;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(kx, ky, 11, 0, Math.PI * 2);
+        ctx.fillStyle = '#181c24';
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(kx, ky);
+        ctx.lineTo(kx + Math.cos(valRad) * 9, ky + Math.sin(valRad) * 9);
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#dce4f0';
+        ctx.font = '700 8.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+        ctx.fillText(String(kp.n || '').toUpperCase().slice(0, 6), kx, ky + 24);
+        ctx.textAlign = 'left';
+      }
+
+      // Chrome footswitch button at bottom
+      const fx = x0 + cardW * 0.5;
+      const fy = y0 + ch - 14;
+      ctx.beginPath();
+      ctx.arc(fx, fy, 9, 0, Math.PI * 2);
+      ctx.fillStyle = '#bcc4d0';
+      ctx.fill();
+      ctx.strokeStyle = '#323842';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(fx, fy, 4.5, 0, Math.PI * 2);
+      ctx.fillStyle = '#eef2f8';
+      ctx.fill();
+    }
+  }
+
+  /* ── Mode 8: MPE X/Y/Pressure Touch-FX Morph Radar ── */
+  function renderMorph(ctx, state) {
+    drawAnodizedChassis(ctx, { top: '#2b1648', mid: '#1c0e32', bottom: '#0e071a', accent: '#bc84ff' }, false);
+    const morph = state.morph || {};
+    const mx = clamp(Number(morph.x != null ? morph.x : 0.5), 0, 1);
+    const my = clamp(Number(morph.y != null ? morph.y : 0.25), 0, 1);
+    const mz = clamp(Number(morph.z != null ? morph.z : 0), 0, 1);
+    const active = !!morph.active;
+
+    roundRect(ctx, 14, 6, W - 28, 25, 4);
+    ctx.fillStyle = 'rgba(10, 8, 18, 0.9)';
+    ctx.fill();
+    ctx.strokeStyle = '#bc84ff';
+    ctx.stroke();
+    ctx.fillStyle = '#f8f4ff';
+    ctx.font = '800 11.5px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.fillText('PUSH 3 MPE X/Y/Z TOUCH-FX MORPH PAD  •  DJ & ENTRANCER', 24, 22);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = active ? P31_CORE : '#b2a8cc';
+    ctx.font = '700 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.fillText(active ? '● MORPHING LIVE' : 'DRAG RADAR OR TOUCH ANY PAD', W - 24, 22);
+    ctx.textAlign = 'left';
+
+    // Left P31 2D Morph Radar (x=16..420, y=38..152)
+    const rx = 16, ry = 38, rw = 404, rh = 114;
+    roundRect(ctx, rx, ry, rw, rh, 5);
+    ctx.fillStyle = P31_BG;
+    ctx.fill();
+    ctx.strokeStyle = P31_GRID;
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(26,92,50,0.65)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(rx + 4, ry + rh * 0.5);
+    ctx.lineTo(rx + rw - 4, ry + rh * 0.5);
+    ctx.moveTo(rx + rw * 0.5, ry + 4);
+    ctx.lineTo(rx + rw * 0.5, ry + rh - 4);
+    ctx.stroke();
+
+    const px = rx + 12 + mx * (rw - 24);
+    const py = ry + rh - 12 - my * (rh - 24);
+    ctx.strokeStyle = 'rgba(77,255,136,0.45)';
+    ctx.beginPath();
+    ctx.moveTo(rx + 4, py); ctx.lineTo(rx + rw - 4, py);
+    ctx.moveTo(px, ry + 4); ctx.lineTo(px, ry + rh - 4);
+    ctx.stroke();
+
+    ctx.save();
+    const rad = 8 + mz * 18;
+    ctx.beginPath();
+    ctx.arc(px, py, rad, 0, Math.PI * 2);
+    ctx.strokeStyle = P31_HOT;
+    ctx.lineWidth = 2;
+    ctx.shadowColor = P31_CORE;
+    ctx.shadowBlur = 10;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(px, py, 5, 0, Math.PI * 2);
+    ctx.fillStyle = P31_CORE;
+    ctx.fill();
+    ctx.restore();
+
+    ctx.fillStyle = '#68e2f8';
+    ctx.font = '700 9px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.fillText('LP + WET', rx + 8, ry + 13);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#ec78e0';
+    ctx.fillText('HP + WET', rx + rw - 8, ry + 13);
+    ctx.textAlign = 'left';
+
+    const filtPct = Math.round((mx * 2 - 1) * 100);
+    const bars = [
+      { lbl: 'X · FILTER SWEEP', val: mx, txt: (filtPct >= 0 ? '+' : '') + filtPct + '%', col: '#54d4f8' },
+      { lbl: 'Y · REVERB / WASHOUT', val: my, txt: Math.round(my * 100) + '%', col: '#bc84ff' },
+      { lbl: 'Z · PRESSURE / STUTTER', val: mz, txt: Math.round(mz * 100) + '%', col: P31_CORE },
+    ];
+    for (let i = 0; i < bars.length; i++) {
+      const by = 40 + i * 38;
+      roundRect(ctx, 440, by, 504, 32, 5);
+      ctx.fillStyle = 'rgba(14, 12, 24, 0.9)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(188,132,255,0.35)';
+      ctx.stroke();
+      ctx.fillStyle = '#e8e4f6';
+      ctx.font = '700 9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.fillText(bars[i].lbl, 452, by + 13);
+      ctx.textAlign = 'right';
+      ctx.fillStyle = bars[i].col;
+      ctx.fillText(bars[i].txt, 932, by + 13);
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#1c182c';
+      ctx.fillRect(452, by + 19, 480, 7);
+      ctx.fillStyle = bars[i].col;
+      ctx.fillRect(452, by + 19, Math.round(480 * bars[i].val), 7);
+    }
+  }
+
+  /* ── Mode 9: Hands-Free AI Mix Review Approval LCD ── */
+  function renderReview(ctx, state) {
+    drawAnodizedChassis(ctx, { top: '#18283a', mid: '#101b28', bottom: '#080e16', accent: '#58b6ff' }, false);
+    const rev = state.review || {};
+    const findings = Array.isArray(rev.findings) && rev.findings.length ? rev.findings : [
+      { id: 'f1', title: 'Vocal 3.2 kHz Presence Lift', track: 'Lead Vocal', category: 'EQ', detail: '+2.1 dB wide bell for clarity over synths', amount: 75, decision: 'pending' },
+    ];
+    const idx = clamp(Number(rev.index || 0), 0, findings.length - 1);
+    const cur = findings[idx];
+    const amt = clamp(Number(rev.amount != null ? rev.amount : (cur.amount != null ? cur.amount : 75)), 0, 100);
+    const ab = !!rev.ab_bypass;
+    const dec = String(cur.decision || 'pending').toUpperCase();
+    const decCol = dec === 'APPROVED' ? '#3ae47a' : (dec === 'DECLINED' ? '#f24848' : '#f6c63e');
+
+    roundRect(ctx, 14, 6, W - 28, 25, 4);
+    ctx.fillStyle = 'rgba(10, 14, 22, 0.9)';
+    ctx.fill();
+    ctx.strokeStyle = '#58b6ff';
+    ctx.stroke();
+    ctx.fillStyle = '#f6faff';
+    ctx.font = '800 11.5px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.fillText('HYPNOMIX AI MIX REVIEW  •  FINDING ' + (idx + 1) + ' / ' + findings.length, 24, 22);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = decCol;
+    ctx.font = '700 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.fillText(dec + '   ' + (ab ? '[A/B BYPASS]' : '[PROCESSED]'), W - 24, 22);
+    ctx.textAlign = 'left';
+
+    roundRect(ctx, 16, 38, 604, 112, 6);
+    ctx.fillStyle = 'rgba(12, 16, 26, 0.92)';
+    ctx.fill();
+    ctx.strokeStyle = decCol;
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '800 15px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.fillText(String(cur.title || 'Mix Finding').slice(0, 44), 28, 60);
+    ctx.fillStyle = '#58b6ff';
+    ctx.font = '700 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.fillText('TRACK: ' + String(cur.track || 'Master').toUpperCase() + '  •  ' + String(cur.category || 'MIX').toUpperCase(), 28, 80);
+    ctx.fillStyle = '#c4cee0';
+    ctx.font = '500 11px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.fillText(String(cur.detail || '').slice(0, 68), 28, 100);
+
+    // Clickable hands-free action pills on LCD (A/B, Approve, Decline)
+    const pills = [
+      { x: 28,  w: 144, bg: ab ? '#704e16' : '#244456', txt: 'PAD 1-2: A/B' },
+      { x: 184, w: 196, bg: '#165c36', txt: 'PAD 3-5: APPROVE' },
+      { x: 392, w: 196, bg: '#6c1a22', txt: 'PAD 6-8: DECLINE' },
+    ];
+    for (let i = 0; i < pills.length; i++) {
+      roundRect(ctx, pills[i].x, 114, pills[i].w, 26, 4);
+      ctx.fillStyle = pills[i].bg;
+      ctx.fill();
+      ctx.fillStyle = '#f6fafc';
+      ctx.font = '800 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(pills[i].txt, pills[i].x + pills[i].w * 0.5, 131);
+    }
+    ctx.textAlign = 'left';
+
+    // Amount % rotary knob in column 5.5
+    drawStompboxKnob(ctx, 5, { n: 'AMOUNT', v: amt, min: 0, max: 100, unit: '%' }, '#58b6ff', '#121b28', false, ab);
+
+    // Progress summary card (right)
+    const appN = findings.filter((f) => f.decision === 'approved').length;
+    const decN = findings.filter((f) => f.decision === 'declined').length;
+    const penN = Math.max(0, findings.length - appN - decN);
+    roundRect(ctx, 742, 40, 202, 110, 6);
+    ctx.fillStyle = 'rgba(12, 16, 24, 0.9)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(88,182,255,0.35)';
+    ctx.stroke();
+    ctx.fillStyle = '#9fb2cc';
+    ctx.font = '700 9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.fillText('MIX REVIEW PROGRESS', 756, 58);
+    ctx.fillStyle = '#3ae47a'; ctx.font = '700 11px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.fillText('APPROVED : ' + appN, 756, 82);
+    ctx.fillStyle = '#f24848';
+    ctx.fillText('DECLINED : ' + decN, 756, 102);
+    ctx.fillStyle = '#f6c63e';
+    ctx.fillText('PENDING  : ' + penN, 756, 122);
+  }
+
+  /* ── Mode 10: Groove Drummer & Smart Chord-Pack Mode ── */
+  function renderDrummer(ctx, state) {
+    drawAnodizedChassis(ctx, { top: '#302016', mid: '#211610', bottom: '#110c09', accent: '#f69830' }, false);
+    const dr = state.drummer || {};
+    const steps = Array.isArray(dr.steps) && dr.steps.length === 16 ? dr.steps : [1, 0, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 1, 0, 1, 0];
+    const activeStep = Math.floor(Number(dr.active_step || 0)) % 16;
+
+    roundRect(ctx, 14, 6, W - 28, 46, 5);
+    ctx.fillStyle = 'rgba(12, 10, 10, 0.9)';
+    ctx.fill();
+    ctx.strokeStyle = '#f69830';
+    ctx.stroke();
+
+    ctx.fillStyle = '#fcf8f2';
+    ctx.font = '800 11.5px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.fillText('GROOVE DRUMMER + CHORD PACK  •  HIT: ' + String(dr.last_hit || 'KICK') + '  •  CHORD: ' + String(dr.last_chord || 'i'), 24, 21);
+
+    // 16-step Groove LED sequencer bar
+    for (let si = 0; si < 16; si++) {
+      const sx = 24 + si * 39;
+      const sv = Number(steps[si] || 0);
+      roundRect(ctx, sx, 30, 33, 15, 3);
+      ctx.fillStyle = sv === 2 ? '#f24444' : (sv === 1 ? '#f6a82e' : '#24201c');
+      ctx.fill();
+      ctx.strokeStyle = si === activeStep ? '#ffffff' : 'rgba(255,255,255,0.16)';
+      ctx.lineWidth = si === activeStep ? 1.8 : 1;
+      ctx.stroke();
+    }
+
+    drawMiniCrtScope(ctx, 664, 10, 274, 38, state);
+
+    const knobs = [
+      { n: 'SWING',    v: dr.swing != null ? dr.swing : 18,       min: 0, max: 75,  unit: '%' },
+      { n: 'HUMANIZE', v: dr.humanize != null ? dr.humanize : 24, min: 0, max: 100, unit: '%' },
+      { n: 'GRV LOCK', v: dr.groove_lock != null ? dr.groove_lock : 65, min: 0, max: 100, unit: '%' },
+      { n: 'VELOCITY', v: dr.velocity != null ? dr.velocity : 108, min: 1, max: 127, unit: '' },
+      { n: 'KICK PCH', v: dr.kick_punch != null ? dr.kick_punch : 72, min: 0, max: 100, unit: '%' },
+      { n: 'HAT GRV',  v: dr.hat_groove != null ? dr.hat_groove : 58, min: 0, max: 100, unit: '%' },
+      { n: 'KIT DRV',  v: dr.kit_drive != null ? dr.kit_drive : 32, min: 0, max: 100, unit: '%' },
+      { n: 'REPEAT',   v: dr.repeat_div || '1/16',                min: 0, max: 1,   unit: '' },
+    ];
+    const touched = Array.isArray(state.touched_encoders) ? state.touched_encoders : [];
+    for (let col = 0; col < 8; col++) {
+      drawStompboxKnob(ctx, col, knobs[col], '#f8a834', '#221812', !!touched[col], false);
+    }
+  }
+
   function render(canvas, state) {
     if (!canvas) return false;
     if (canvas.width !== W) canvas.width = W;
@@ -971,10 +1337,14 @@
 
     if (mode === 'looper') renderLooper(ctx, st);
     else if (mode === 'dj') renderDj(ctx, st);
+    else if (mode === 'morph') renderMorph(ctx, st);
+    else if (mode === 'review') renderReview(ctx, st);
+    else if (mode === 'drummer') renderDrummer(ctx, st);
     else if (mode === 'mixer') renderMixer(ctx, st);
     else if (mode === 'session') renderSession(ctx, st);
     else if (mode === 'mpe') renderMpe(ctx, st);
     else if (mode === 'modular') renderPedalboard(ctx, st, 'modular');
+    else if (st.pedalboard && st.pedalboard.view === 'board') renderPedalboardBoard(ctx, st);
     else renderPedalboard(ctx, st, null);
     return true;
   }
@@ -998,6 +1368,13 @@
   /* Hit-test helper for interactive clicks on the 960x160 LCD mirror */
   function hitTest(x, y, state) {
     const mode = String((state && state.mode) || 'pedalboard').toLowerCase();
+    if (mode === 'pedalboard' && state && state.pedalboard && state.pedalboard.view === 'board' && y >= 35) {
+      const idx = Math.floor((x - 18) / 238);
+      if (idx >= 0 && idx < 4) {
+        if (y >= 122) return { kind: 'board_bypass', index: idx };
+        return { kind: 'board_select', index: idx };
+      }
+    }
     if (mode === 'pedalboard' || mode === 'modular') {
       if (x >= 20 && x <= 64 && y >= 10 && y <= 54) {
         return { kind: 'bypass' };
@@ -1010,6 +1387,18 @@
         const col = clamp(Math.floor(x / COL_W), 0, 7);
         return { kind: 'encoder', index: col };
       }
+    }
+    if (mode === 'morph' && x >= 16 && x <= 420 && y >= 38 && y <= 152) {
+      return {
+        kind: 'morph_xy',
+        x: clamp((x - 28) / 380, 0, 1),
+        y: clamp((140 - y) / 90, 0, 1),
+      };
+    }
+    if (mode === 'review' && y >= 112 && y <= 142) {
+      if (x >= 28 && x <= 172) return { kind: 'review_ab' };
+      if (x >= 184 && x <= 380) return { kind: 'review_approve' };
+      if (x >= 392 && x <= 588) return { kind: 'review_decline' };
     }
     if (mode === 'looper' && y >= 36) {
       return { kind: 'looper_slot', slot: clamp(Math.floor(x / COL_W), 0, 7) };

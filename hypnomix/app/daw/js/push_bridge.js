@@ -23,23 +23,39 @@
 
   const MODES = [
     { id: 'pedalboard', label: 'Pedalboard', icon: '🎸' },
-    { id: 'dj',         label: 'DJ Touch FX', icon: '🎛' },
-    { id: 'looper',     label: 'Looper',      icon: '🔁' },
-    { id: 'modular',    label: 'Modular',     icon: '⚡' },
-    { id: 'mpe',        label: 'MPE Pads',    icon: '🎹' },
-    { id: 'mixer',      label: 'Mixer',       icon: '🎚' },
-    { id: 'session',    label: 'Session',     icon: '▦' },
+    { id: 'dj',         label: 'DJ FX',      icon: '🎛' },
+    { id: 'morph',      label: 'X/Y Morph',  icon: '✦' },
+    { id: 'looper',     label: 'Looper',     icon: '🔁' },
+    { id: 'modular',    label: 'Modular',    icon: '⚡' },
+    { id: 'drummer',    label: 'Drummer',    icon: '🥁' },
+    { id: 'mpe',        label: 'MPE',        icon: '🎹' },
+    { id: 'review',     label: 'Review',     icon: '✓' },
+    { id: 'mixer',      label: 'Mixer',      icon: '🎚' },
+    { id: 'session',    label: 'Session',    icon: '▦' },
   ];
 
   const VIEW_TO_MODE = {
     arrange: 'pedalboard',
-    review: 'pedalboard',
+    review: 'review',
     record: 'looper',
     dj: 'dj',
     modular: 'modular',
     mixer: 'mixer',
     session: 'session',
-    create: 'mpe',
+    create: 'drummer',
+  };
+
+  const TOUCH_STRIP_ROLES = {
+    pedalboard: { role: 'master_filter', label: 'FILTER', bipolar: true },
+    dj:         { role: 'crossfader',    label: 'XFADE',  bipolar: true },
+    morph:      { role: 'fx_morph_z',    label: 'MORPH Z',bipolar: false },
+    looper:     { role: 'tape_speed',    label: 'SPEED',  bipolar: true },
+    modular:    { role: 'mod_wheel',     label: 'CV MOD', bipolar: false },
+    drummer:    { role: 'repeat_swing',  label: 'SWING',  bipolar: false },
+    mpe:        { role: 'pitch_bend',    label: 'GLIDE',  bipolar: true },
+    review:     { role: 'review_amount', label: 'AMT %',  bipolar: false },
+    mixer:      { role: 'master_vol',    label: 'TRIM',   bipolar: true },
+    session:    { role: 'scene_xfade',   label: 'SCENE',  bipolar: true },
   };
 
   function el(tag, attrs, ...kids) {
@@ -146,6 +162,21 @@
       })),
     },
     mpe: { scale_root: 'A', scale_name: 'Minor', octave: 3, pitch_bend: 0, slide: 0, pressure: 0, pitch_bend_range: 48 },
+    pedalboard: { view: 'single', parallel_split: false, parallel_mix: 0.5 },
+    morph: { x: 0.5, y: 0.25, z: 0.0, active: false, latch: false },
+    touchStrip: { touched: false, value: 0.0, role: 'master_filter', label: 'FILTER', bipolar: true },
+    review: {
+      index: 0, amount: 75, ab_bypass: false,
+      findings: [
+        { id: 'f1', title: 'Vocal 3.2 kHz Presence Lift', track: 'Lead Vocal', category: 'EQ', detail: '+2.1 dB wide bell for clarity over synths', amount: 75, decision: 'pending' },
+        { id: 'f2', title: 'Bass / Kick Sub Masking 62 Hz', track: 'Sub Bass', category: 'Dynamics', detail: 'Sidechain dip -3.4 dB @ 62 Hz on kick hits', amount: 80, decision: 'pending' },
+        { id: 'f3', title: 'Master Glue Compression', track: 'Master', category: 'Master', detail: '1.8 dB GR gentle bus cohesion', amount: 60, decision: 'pending' },
+      ],
+    },
+    drummer: {
+      swing: 18, humanize: 24, groove_lock: 65, velocity: 108, kick_punch: 72, hat_groove: 58, kit_drive: 32,
+      repeat_div: '1/16', active_step: 0, steps: [1, 0, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 1, 0, 1, 0], last_hit: 'KICK', last_chord: 'i',
+    },
     ledGrid: null,
     mappings: { encoders: {}, pads: {}, encoder_sensitivity: 1.0, auto_switch_modes: true },
     eventSeq: 0,
@@ -158,6 +189,9 @@
   let dockEl = null;
   let canvasEl = null;
   let badgeEl = null;
+  let stripFillEl = null;
+  let stripLblEl = null;
+  let pbSubbarEl = null;
   let modeBtns = {};
   let encEls = [];
   let padsHostEl = null;
@@ -303,6 +337,11 @@
       active_dj_fx: Array.from(st.activeDjFx),
       looper: st.looper,
       mpe: st.mpe,
+      pedalboard: st.pedalboard,
+      morph: st.morph,
+      touch_strip: st.touchStrip,
+      review: (S.findings && S.findings.length) ? Object.assign({}, st.review, { findings: S.findings }) : st.review,
+      drummer: Object.assign({}, st.drummer, { active_step: Math.floor(st.phase * 2) % 16 }),
       touched_encoders: st.touchedEncoders.slice(0, 8),
       gr_db: 2.2 + 3.4 * Math.abs(Math.sin(st.phase * 1.8)),
       scope,
@@ -365,6 +404,37 @@
       return;
     }
 
+    if (st.mode === 'review') {
+      if (idx === 0) {
+        st.review.amount = clamp(Math.round(st.review.amount + deltaNorm * 100), 0, 100);
+        apiPost('/api/daw/push/review', { amount: st.review.amount });
+      } else if (idx === 1 && st.review.findings.length) {
+        st.review.index = (st.review.index + (deltaNorm >= 0 ? 1 : -1) + st.review.findings.length) % st.review.findings.length;
+        apiPost('/api/daw/push/review', { index: st.review.index });
+      }
+      return;
+    }
+
+    if (st.mode === 'drummer') {
+      const keys = ['swing', 'humanize', 'groove_lock', 'velocity', 'kick_punch', 'hat_groove', 'kit_drive'];
+      if (idx < keys.length) {
+        const k = keys[idx];
+        const hi = k === 'swing' ? 75 : (k === 'velocity' ? 127 : 100);
+        st.drummer[k] = Math.round(clamp(Number(st.drummer[k] || 0) + deltaNorm * hi, 0, hi) * 10) / 10;
+        apiPost('/api/daw/push/drummer', { [k]: st.drummer[k] });
+      }
+      return;
+    }
+
+    if (st.mode === 'morph') {
+      if (idx === 0) st.morph.x = clamp(st.morph.x + deltaNorm, 0, 1);
+      if (idx === 1) st.morph.y = clamp(st.morph.y + deltaNorm, 0, 1);
+      if (idx === 2) st.morph.z = clamp(st.morph.z + deltaNorm, 0, 1);
+      applyMorphToDj();
+      apiPost('/api/daw/push/morph', st.morph);
+      return;
+    }
+
     // Default: Pedalboard / Device Mode
     const track = getActiveTrack();
     const devices = (track && Array.isArray(track.devices)) ? track.devices : [];
@@ -384,10 +454,68 @@
     else p.v = nv;
   }
 
-  function toggleSelectedDeviceBypass() {
+  function reorderSelectedDevice(dir) {
+    const track = getActiveTrack();
+    if (!track || !Array.isArray(track.devices) || track.devices.length < 2) return;
+    const from = clamp(st.selectedDeviceIdx, 0, track.devices.length - 1);
+    const to = clamp(from + (dir > 0 ? 1 : -1), 0, track.devices.length - 1);
+    if (from === to) return;
+    const item = track.devices.splice(from, 1)[0];
+    track.devices.splice(to, 0, item);
+    st.selectedDeviceIdx = to;
+    if (typeof HX.emit === 'function') HX.emit('devices', track.id);
+    if (HX.toast) HX.toast('Moved ' + (item.name || 'device') + ' → Slot ' + (to + 1), 1200);
+    renderNow(true);
+  }
+
+  function applyMorphToDj() {
+    if (HX.djState) {
+      HX.djState.filter_pos = Math.round((st.morph.x * 2 - 1) * 100) / 100;
+      HX.djState.washout = Math.round(st.morph.y * 100) / 100;
+      HX.djState.reverb_mix = Math.round(st.morph.y * 0.85 * 100) / 100;
+      HX.djState.filter_res = Math.round(st.morph.z * 0.78 * 100) / 100;
+      HX.djState.saturation = Math.round(st.morph.z * 0.65 * 100) / 100;
+      if (typeof HX.renderDj === 'function') HX.renderDj();
+    }
+  }
+
+  function setTouchStripValue(normVal, touched) {
+    const cfg = TOUCH_STRIP_ROLES[st.mode] || TOUCH_STRIP_ROLES.pedalboard;
+    st.touchStrip.role = cfg.role;
+    st.touchStrip.label = cfg.label;
+    st.touchStrip.bipolar = cfg.bipolar;
+    if (typeof touched === 'boolean') st.touchStrip.touched = touched;
+    st.touchStrip.value = cfg.bipolar ? clamp(normVal, -1, 1) : clamp(normVal, 0, 1);
+    if (cfg.role === 'crossfader' && HX.djHardware && typeof HX.djHardware.setState === 'function') {
+      HX.djHardware.setState({ crossfader: st.touchStrip.value });
+    } else if (cfg.role === 'master_filter' && HX.djState) {
+      HX.djState.filter_pos = st.touchStrip.value;
+    } else if (cfg.role === 'fx_morph_z') {
+      st.morph.z = st.touchStrip.value;
+      applyMorphToDj();
+    } else if (cfg.role === 'review_amount') {
+      st.review.amount = Math.round(st.touchStrip.value * 100);
+    } else if (cfg.role === 'repeat_swing') {
+      st.drummer.swing = Math.round(st.touchStrip.value * 75);
+    }
+    syncTouchStripUI();
+    apiPost('/api/daw/push/touchstrip', { value: st.touchStrip.value, touched: st.touchStrip.touched });
+    renderNow(true);
+  }
+
+  function syncTouchStripUI() {
+    const cfg = TOUCH_STRIP_ROLES[st.mode] || TOUCH_STRIP_ROLES.pedalboard;
+    if (stripLblEl) stripLblEl.textContent = cfg.label;
+    if (stripFillEl) {
+      const pct = cfg.bipolar ? ((st.touchStrip.value + 1) * 50) : (st.touchStrip.value * 100);
+      stripFillEl.style.height = clamp(pct, 2, 100).toFixed(1) + '%';
+    }
+  }
+
+  function toggleSelectedDeviceBypass(explicitIdx) {
     const track = getActiveTrack();
     const devices = (track && Array.isArray(track.devices)) ? track.devices : [];
-    const di = clamp(st.selectedDeviceIdx, 0, Math.max(0, devices.length - 1));
+    const di = clamp(explicitIdx != null ? explicitIdx : st.selectedDeviceIdx, 0, Math.max(0, devices.length - 1));
     const d = devices[di];
     if (!d) return;
     const next = d.on === false;
@@ -467,6 +595,43 @@
       }
     }
 
+    if (st.mode === 'morph') {
+      st.morph.x = clamp(col / 7, 0, 1);
+      st.morph.y = clamp(row / 7, 0, 1);
+      st.morph.z = pressed ? 0.85 : 0;
+      st.morph.active = !!pressed;
+      applyMorphToDj();
+      renderNow(true);
+      return;
+    }
+
+    if (st.mode === 'review' && pressed) {
+      const cur = st.review.findings[st.review.index];
+      if (row >= 5 && col <= 1) st.review.ab_bypass = !st.review.ab_bypass;
+      else if (row >= 5 && col >= 2 && col <= 4 && cur) cur.decision = 'approved';
+      else if (row >= 5 && col >= 5 && cur) cur.decision = 'declined';
+      else if (row === 3 && col < st.review.findings.length) st.review.index = col;
+      renderNow(true);
+      return;
+    }
+
+    if (st.mode === 'drummer' && pressed) {
+      if (row === 7 || row === 6) {
+        const si = (row === 7 ? 0 : 8) + col;
+        st.drummer.steps[si] = ((st.drummer.steps[si] || 0) + 1) % 3;
+      } else if (row < 4 && col < 4 && HX.modularAudio && typeof HX.modularAudio.triggerDrum === 'function') {
+        HX.modularAudio.triggerDrum(['kick', 'snare', 'hat', 'perc'][col % 4], 0.9);
+      } else if (row < 4 && col >= 4 && HX.modularAudio && typeof HX.modularAudio.noteOn === 'function') {
+        const base = 57;
+        [0, 3, 7].forEach((iv) => {
+          HX.modularAudio.noteOn(base + iv, 0.72);
+          setTimeout(() => HX.modularAudio.noteOff && HX.modularAudio.noteOff(base + iv), 340);
+        });
+      }
+      renderNow(true);
+      return;
+    }
+
     if (st.mode === 'pedalboard' && pressed && row === 7) {
       st.selectedDeviceIdx = col;
       renderNow(true);
@@ -486,6 +651,11 @@
     if (data.looper && Array.isArray(data.looper.slots)) {
       st.looper = data.looper;
     }
+    if (data.pedalboard) st.pedalboard = Object.assign({}, st.pedalboard, data.pedalboard);
+    if (data.morph) st.morph = Object.assign({}, st.morph, data.morph);
+    if (data.touch_strip) { st.touchStrip = Object.assign({}, st.touchStrip, data.touch_strip); syncTouchStripUI(); }
+    if (data.review) st.review = Object.assign({}, st.review, data.review);
+    if (data.drummer) st.drummer = Object.assign({}, st.drummer, data.drummer);
     if (data.led_grid) {
       st.ledGrid = data.led_grid;
       if (st.showPads) renderPadMatrix();
@@ -511,6 +681,15 @@
           st.selectedDeviceIdx = clamp(ev.index, 0, 7);
         } else if (ev.kind === 'lower_button' && st.mode === 'pedalboard') {
           toggleSelectedDeviceBypass();
+        } else if (ev.kind === 'device_reorder') {
+          reorderSelectedDevice(Number(ev.direction || 1));
+        } else if (ev.kind === 'touch_strip') {
+          st.touchStrip.value = Number(ev.value || 0);
+          syncTouchStripUI();
+          if (ev.role === 'crossfader' && HX.djHardware && HX.djHardware.setState) HX.djHardware.setState({ crossfader: st.touchStrip.value });
+        } else if (ev.kind === 'morph_xy') {
+          st.morph.x = Number(ev.x); st.morph.y = Number(ev.y); st.morph.z = Number(ev.z); st.morph.active = !!ev.active;
+          applyMorphToDj();
         } else if (ev.kind === 'button') {
           if (ev.button === 'play' && HX.T && HX.T.toggle) HX.T.toggle();
           else if (ev.button === 'undo' && HX.undo) HX.undo();
@@ -616,6 +795,8 @@
       btn.classList.toggle('is-active', on);
       btn.setAttribute('aria-pressed', String(on));
     }
+    if (pbSubbarEl) pbSubbarEl.hidden = (st.mode !== 'pedalboard');
+    syncTouchStripUI();
   }
 
   function syncEncoderHighlightUI() {
@@ -869,12 +1050,93 @@
       const rect = canvasEl.getBoundingClientRect();
       const x = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 960;
       const y = ((e.clientY - rect.top) / Math.max(1, rect.height)) * 160;
-      const hit = HX.pushPedalboard.hitTest(x, y, { mode: st.mode });
+      const hit = HX.pushPedalboard.hitTest(x, y, { mode: st.mode, pedalboard: st.pedalboard });
       if (!hit) return;
       if (hit.kind === 'bypass') toggleSelectedDeviceBypass();
+      else if (hit.kind === 'board_bypass') toggleSelectedDeviceBypass(hit.index);
+      else if (hit.kind === 'board_select') { st.selectedDeviceIdx = hit.index; st.pedalboard.view = 'single'; apiPost('/api/daw/push/pedalboard', { view: 'single' }); renderNow(true); }
       else if (hit.kind === 'device_tab') { st.selectedDeviceIdx = hit.index; renderNow(true); }
       else if (hit.kind === 'looper_slot') handlePadInteraction(7, hit.slot, true);
+      else if (hit.kind === 'review_ab') { st.review.ab_bypass = !st.review.ab_bypass; apiPost('/api/daw/push/review', { ab_bypass: st.review.ab_bypass }); renderNow(true); }
+      else if (hit.kind === 'review_approve') { const cur = st.review.findings[st.review.index]; if (cur) cur.decision = 'approved'; apiPost('/api/daw/push/review', { decision: 'approved' }); renderNow(true); }
+      else if (hit.kind === 'review_decline') { const cur = st.review.findings[st.review.index]; if (cur) cur.decision = 'declined'; apiPost('/api/daw/push/review', { decision: 'declined' }); renderNow(true); }
     });
+
+    canvasEl.addEventListener('pointerdown', (e) => {
+      if (st.mode !== 'morph' || !HX.pushPedalboard) return;
+      const updateMorph = (ev, active) => {
+        const rect = canvasEl.getBoundingClientRect();
+        const x = ((ev.clientX - rect.left) / Math.max(1, rect.width)) * 960;
+        const y = ((ev.clientY - rect.top) / Math.max(1, rect.height)) * 160;
+        const hit = HX.pushPedalboard.hitTest(x, y, { mode: 'morph' });
+        if (!hit || hit.kind !== 'morph_xy') return;
+        st.morph.x = hit.x; st.morph.y = hit.y; st.morph.z = active ? 0.88 : 0; st.morph.active = !!active;
+        applyMorphToDj();
+        apiPost('/api/daw/push/morph', st.morph);
+        renderNow(true);
+      };
+      updateMorph(e, true);
+      const onMove = (me) => updateMorph(me, true);
+      const onUp = (ue) => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        updateMorph(ue, false);
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+    });
+
+    // Interactive Left Touch Strip Ribbon (mirrors physical Push 3 touch strip!)
+    stripLblEl = el('span', { className: 'p3-strip-lbl', text: 'FILTER' });
+    stripFillEl = el('div', { className: 'p3-strip-fill' });
+    const stripTrack = el('div', {
+      className: 'p3-strip-track',
+      role: 'slider',
+      'aria-label': 'Push 3 Touch Strip Ribbon',
+      title: 'Push 3 Touch Strip Ribbon (adapts per mode: Filter / Crossfader / Tape Speed / Pitch Glide)',
+    }, stripFillEl);
+    stripTrack.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      const applyFromEvent = (ev, touched) => {
+        const r = stripTrack.getBoundingClientRect();
+        const u = clamp(1 - (ev.clientY - r.top) / Math.max(1, r.height), 0, 1);
+        const cfg = TOUCH_STRIP_ROLES[st.mode] || TOUCH_STRIP_ROLES.pedalboard;
+        setTouchStripValue(cfg.bipolar ? (u * 2 - 1) : u, touched);
+      };
+      applyFromEvent(e, true);
+      const onMove = (me) => applyFromEvent(me, true);
+      const onUp = (ue) => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        applyFromEvent(ue, false);
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+    });
+    const stripCol = el('div', { className: 'p3-strip-col' }, stripLblEl, stripTrack);
+
+    // Pedalboard Chain sub-controls (Board View / Parallel Split / Reorder Left/Right)
+    const boardBtn = el('button', {
+      type: 'button', className: 'p3-btn', text: 'Board View',
+      onclick: () => {
+        st.pedalboard.view = st.pedalboard.view === 'board' ? 'single' : 'board';
+        boardBtn.classList.toggle('is-active', st.pedalboard.view === 'board');
+        apiPost('/api/daw/push/pedalboard', { view: st.pedalboard.view });
+        renderNow(true);
+      },
+    });
+    const parBtn = el('button', {
+      type: 'button', className: 'p3-btn', text: 'Parallel Split',
+      onclick: () => {
+        st.pedalboard.parallel_split = !st.pedalboard.parallel_split;
+        parBtn.classList.toggle('is-active', st.pedalboard.parallel_split);
+        apiPost('/api/daw/push/pedalboard', { parallel_split: st.pedalboard.parallel_split });
+        renderNow(true);
+      },
+    });
+    const moveLBtn = el('button', { type: 'button', className: 'p3-btn', text: '◀ Move FX', onclick: () => reorderSelectedDevice(-1) });
+    const moveRBtn = el('button', { type: 'button', className: 'p3-btn', text: 'Move FX ▶', onclick: () => reorderSelectedDevice(1) });
+    pbSubbarEl = el('div', { className: 'p3-pb-subbar' }, boardBtn, parBtn, moveLBtn, moveRBtn);
 
     padsHostEl = el('div', { className: 'p3-pads-grid', hidden: true });
     mappingsHostEl = el('div', { className: 'p3-map-panel', hidden: true });
@@ -889,8 +1151,14 @@
     );
 
     const bezel = el('div', { className: 'p3-bezel' },
-      encStrip,
-      el('div', { className: 'p3-lcd-frame' }, canvasEl)
+      pbSubbarEl,
+      el('div', { className: 'p3-deck-row' },
+        stripCol,
+        el('div', { className: 'p3-lcd-col' },
+          encStrip,
+          el('div', { className: 'p3-lcd-frame' }, canvasEl)
+        )
+      )
     );
 
     dockEl = el('section', {

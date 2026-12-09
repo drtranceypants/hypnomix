@@ -49,6 +49,7 @@ from hypnomix.app.push3_midi import (
     build_sysex_set_led_color_entry,
     build_sysex_set_midi_mode,
     build_sysex_set_mpe_mode,
+    build_sysex_touch_strip_config,
     coords_to_pad_note,
     decode_relative_encoder,
     pad_note_to_coords,
@@ -293,12 +294,14 @@ class TestPush3MidiBridge:
             mpath = Path(td) / "push3_mappings.json"
             m = Push3MidiBridge(mappings_path=mpath)
 
-            # Context-aware auto-mode switching
+            # Context-aware auto-mode switching (all views including review & create)
             assert m.sync_view_context("dj") == "dj"
             assert m.sync_view_context("modular") == "modular"
             assert m.sync_view_context("mixer") == "mixer"
             assert m.sync_view_context("session") == "session"
             assert m.sync_view_context("record") == "looper"
+            assert m.sync_view_context("review") == "review"
+            assert m.sync_view_context("create") == "drummer"
             assert m.sync_view_context("arrange") == "pedalboard"
 
             # DJ Mode momentary Touch FX pad engage & release
@@ -342,6 +345,56 @@ class TestPush3MidiBridge:
             m2.reset_mappings()
             assert m2.mappings["encoder_sensitivity"] == 1.0
 
+    def test_five_creative_push3_power_features(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            sent: List[bytes] = []
+            m = Push3MidiBridge(mappings_path=Path(td) / "map.json", midi_out_sink=sent.append)
+
+            # 1. Pedalboard Board View toggle (Layout CC 31) + Shift+Enc8 device reorder
+            m.set_mode("pedalboard")
+            ev_lay = m.handle_midi_message(bytes([0xB0, 31, 127]))
+            assert ev_lay["kind"] == "pedalboard_view" and ev_lay["view"] == "board"
+            m.handle_midi_message(bytes([0xB0, 49, 127]))  # Shift down
+            ev_reord = m.handle_midi_message(bytes([0xB0, ENCODER_CCS[7], 1]))
+            assert ev_reord["kind"] == "device_reorder" and ev_reord["direction"] == 1
+            m.handle_midi_message(bytes([0xB0, 49, 0]))  # Shift up
+
+            # 2. MPE X/Y/Z Touch-FX Morph Pad
+            m.set_mode("morph")
+            ev_m = m.handle_midi_message(bytes([0x90, coords_to_pad_note(6, 5), 112]))
+            assert ev_m["kind"] == "morph_xy" and ev_m["active"] is True
+            assert ev_m["x"] > 0.6 and ev_m["y"] > 0.7 and ev_m["z"] > 0.8
+            ev_at = m.handle_midi_message(bytes([0xA0, coords_to_pad_note(6, 5), 127]))
+            assert m.morph_state["z"] == 1.0
+
+            # 3. Dynamic Push 3 Touch Strip Ribbon (Pitch Bend ch 0 + Note 12 touch + SysEx 0x17)
+            ts_sysex = build_sysex_touch_strip_config(True, True)
+            assert ts_sysex[0] == 0xF0 and ts_sysex[6] == 0x17 and ts_sysex[-1] == 0xF7
+            m.set_mode("looper")
+            assert m.touch_strip["role"] == "tape_speed"
+            ev_ts = m.handle_midi_message(bytes([0xE0, 0x7F, 0x7F]))  # full +1.0 -> 2.0x speed
+            assert ev_ts["kind"] == "touch_strip" and m.looper.slots[0].speed == 2.0
+            m.handle_midi_message(bytes([0x90, 12, 0]))  # release touch strip -> spring back to 1.0x
+            assert m.looper.slots[0].speed == 1.0
+
+            # 4. Hands-Free AI Mix Review Approval Mode (A/B, Approve, Decline, Amount %)
+            m.set_mode("review")
+            ev_ab = m.handle_midi_message(bytes([0x90, coords_to_pad_note(6, 0), 100]))
+            assert ev_ab["kind"] == "review_ab" and m.review_state["ab_bypass"] is True
+            ev_app = m.handle_midi_message(bytes([0x90, coords_to_pad_note(6, 3), 100]))
+            assert ev_app["kind"] == "review_decide" and ev_app["decision"] == "approved"
+            ev_amt = m.handle_midi_message(bytes([0xB0, ENCODER_CCS[0], 5]))
+            assert ev_amt["kind"] == "review_amount" and m.review_state["amount"] == 85
+
+            # 5. Groove Drummer & Smart Chord-Pack Mode
+            m.set_mode("drummer")
+            ev_st = m.handle_midi_message(bytes([0x90, coords_to_pad_note(7, 1), 110]))
+            assert ev_st["kind"] == "drummer_step" and ev_st["step"] == 1 and ev_st["state"] == 1
+            ev_dr = m.handle_midi_message(bytes([0x90, coords_to_pad_note(0, 0), 120]))
+            assert ev_dr["kind"] == "drummer_hit" and ev_dr["drum"] == "kick"
+            ev_ch = m.handle_midi_message(bytes([0x90, coords_to_pad_note(0, 4), 100]))
+            assert ev_ch["kind"] == "drummer_chord" and len(ev_ch["notes"]) >= 3
+
 
 # ── 3. Server-Side 960x160 Pedalboard Renderer & REST Bridge Tests ───────────
 
@@ -382,10 +435,12 @@ class TestPedalboardRendererAndBridge:
         assert not np.array_equal(rendered_by_cat["sat"], rendered_by_cat["eq"])
         assert not np.array_equal(rendered_by_cat["reverb"], rendered_by_cat["entrancer"])
 
-        # All 7 context-aware modes render valid 960x160 frames & PNGs
+        # All 10 context-aware modes + Pedalboard multi-pedal board view render valid 960x160 PNGs
         for mode in PUSH_MODES:
             png = r.render_png({"mode": mode, "track_name": "Master"})
             assert png[:8] == b"\x89PNG\r\n\x1a\n"
+        png_board = r.render_png({"mode": "pedalboard", "pedalboard": {"view": "board", "parallel_split": True, "parallel_mix": 0.65}})
+        assert png_board[:8] == b"\x89PNG\r\n\x1a\n"
 
     def test_bridge_and_daw_http_routes(self) -> None:
         from hypnomix.app import push3_bridge as P3
@@ -467,7 +522,7 @@ vm.createContext(ctxObj);
 vm.runInContext(fs.readFileSync({json.dumps(str(DAW_JS / "push_pedalboard.js"))}, 'utf8'), ctxObj);
 
 const PB = ctxObj.HX.pushPedalboard;
-const modes = ['pedalboard', 'dj', 'looper', 'modular', 'mpe', 'mixer', 'session'];
+const modes = ['pedalboard', 'dj', 'morph', 'looper', 'modular', 'drummer', 'mpe', 'review', 'mixer', 'session'];
 for (const m of modes) {{
   const ok = PB.render(canvas, {{
     mode: m,
@@ -476,6 +531,9 @@ for (const m of modes) {{
     touched_encoders: [true, false, false, false, false, false, false, false],
   }});
   if (!ok) throw new Error('render failed for ' + m);
+}}
+if (!PB.render(canvas, {{ mode: 'pedalboard', pedalboard: {{ view: 'board', parallel_split: true, parallel_mix: 0.6 }} }})) {{
+  throw new Error('render failed for pedalboard board view');
 }}
 const bgr = PB.packCanvasToBgr565(canvas);
 const u16 = new Uint16Array(bgr.buffer);

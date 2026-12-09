@@ -98,6 +98,11 @@ class Push3Bridge:
         st["active_dj_fx"] = ms["active_dj_fx"]
         st["mpe"] = ms["mpe"]
         st["looper"] = ms["looper"]
+        st["pedalboard"] = ms["pedalboard"]
+        st["morph"] = ms["morph"]
+        st["touch_strip"] = ms["touch_strip"]
+        st["review"] = ms["review"]
+        st["drummer"] = ms["drummer"]
         return st
 
     def render_and_push(self, *, force: bool = False) -> bool:
@@ -135,6 +140,11 @@ class Push3Bridge:
                 "active_dj_fx": ms["active_dj_fx"],
                 "mpe": ms["mpe"],
                 "looper": ms["looper"],
+                "pedalboard": ms["pedalboard"],
+                "morph": ms["morph"],
+                "touch_strip": ms["touch_strip"],
+                "review": ms["review"],
+                "drummer": ms["drummer"],
                 "mappings": ms["mappings"],
                 "led_grid": ms["led_grid"],
                 "event_seq": ms["event_seq"],
@@ -210,6 +220,8 @@ class Push3Bridge:
             cc = int(body.get("cc", 0)) & 0x7F
             val = 127 if body.get("pressed", True) else 0
             ev = self.midi.handle_midi_message(bytes([0xB0, cc, val]))
+        elif kind == "touch_strip":
+            ev = self.midi.set_touch_strip(float(body.get("value", 0.0)), touched=body.get("touched"))
         else:
             raise ValueError(f"unknown Push input kind: {kind}")
 
@@ -338,6 +350,60 @@ def handle_post(path: str, body: Dict[str, Any]) -> Optional[Tuple]:
             return 200, bridge.handle_input(body)
         if path == "/api/daw/push/looper":
             return 200, bridge.handle_looper(body)
+        if path == "/api/daw/push/touchstrip":
+            ev = bridge.midi.set_touch_strip(float(body.get("value", 0.0)), touched=body.get("touched"))
+            bridge.render_and_push()
+            return 200, {"ok": True, "event": ev, "touch_strip": dict(bridge.midi.touch_strip)}
+        if path == "/api/daw/push/pedalboard":
+            if "view" in body and body["view"] in ("single", "board"):
+                bridge.midi.pedalboard_state["view"] = body["view"]
+            if "parallel_split" in body:
+                bridge.midi.pedalboard_state["parallel_split"] = bool(body["parallel_split"])
+            if "parallel_mix" in body:
+                bridge.midi.pedalboard_state["parallel_mix"] = max(0.0, min(1.0, float(body["parallel_mix"])))
+            bridge.render_and_push()
+            return 200, {"ok": True, "pedalboard": dict(bridge.midi.pedalboard_state)}
+        if path == "/api/daw/push/morph":
+            for k in ("x", "y", "z"):
+                if k in body:
+                    bridge.midi.morph_state[k] = round(max(0.0, min(1.0, float(body[k]))), 4)
+            if "active" in body:
+                bridge.midi.morph_state["active"] = bool(body["active"])
+            if "latch" in body:
+                bridge.midi.morph_state["latch"] = bool(body["latch"])
+            bridge.midi.refresh_led_grid()
+            bridge.render_and_push()
+            return 200, {"ok": True, "morph": dict(bridge.midi.morph_state), "led_grid": bridge.midi.get_led_grid_payload()}
+        if path == "/api/daw/push/review":
+            if isinstance(body.get("findings"), list):
+                bridge.midi.review_state["findings"] = body["findings"]
+            if "index" in body:
+                n = max(1, len(bridge.midi.review_state["findings"]))
+                bridge.midi.review_state["index"] = max(0, min(n - 1, int(body["index"])))
+            if "amount" in body:
+                amt = max(0, min(100, int(body["amount"])))
+                bridge.midi.review_state["amount"] = amt
+                if bridge.midi.review_state["findings"]:
+                    bridge.midi.review_state["findings"][bridge.midi.review_state["index"]]["amount"] = amt
+            if "ab_bypass" in body:
+                bridge.midi.review_state["ab_bypass"] = bool(body["ab_bypass"])
+            if "decision" in body and bridge.midi.review_state["findings"]:
+                dec = str(body["decision"])
+                cur = bridge.midi.review_state["findings"][bridge.midi.review_state["index"]]
+                cur["decision"] = dec
+                bridge.midi.review_state["decisions"][cur["id"]] = dec
+            bridge.midi.refresh_led_grid()
+            bridge.render_and_push()
+            return 200, {"ok": True, "review": bridge.midi.status()["review"], "led_grid": bridge.midi.get_led_grid_payload()}
+        if path == "/api/daw/push/drummer":
+            for k in ("swing", "humanize", "groove_lock", "velocity", "kick_punch", "hat_groove", "kit_drive", "repeat_div", "active_step", "last_hit", "last_chord"):
+                if k in body:
+                    bridge.midi.drummer_state[k] = body[k]
+            if isinstance(body.get("steps"), list) and len(body["steps"]) == 16:
+                bridge.midi.drummer_state["steps"] = [int(x) % 3 for x in body["steps"]]
+            bridge.midi.refresh_led_grid()
+            bridge.render_and_push()
+            return 200, {"ok": True, "drummer": bridge.midi.status()["drummer"], "led_grid": bridge.midi.get_led_grid_payload()}
         if path == "/api/daw/push/mappings":
             if body.get("reset") is True:
                 return 200, {"ok": True, "mappings": bridge.midi.reset_mappings()}
