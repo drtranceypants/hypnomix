@@ -56,6 +56,14 @@ teaser: Rather talk than click? The app's Assistant tab is a chat with the AI of
       <p><b>When the AI service is busy.</b> Free tiers often answer "high demand" or "too many requests". The Assistant tries again by itself (a line in the chat says how long it waits; <b>Stop</b> ends the wait). Stop also works while the AI is still thinking: it stops waiting at once, and an answer that arrives later is not used. When a daily quota is used up, waiting a minute will not help, so it says which quota ran out and when it resets, in the service's own words: pick another model (each has its own quota) or come back later. Any other refusal from the service is shown in its own words too, not just as an error number.</p>
     </div>
 
+    <h3 class="sub-h">Measuring the mix, and your own moves</h3>
+    <div class="prose paper">
+      <p><b>Render and measure.</b> Ask <em>how loud is the chorus?</em> or <em>would 3 dB more on the drums clip?</em> and the Assistant can bounce up to 30 seconds of the mix and report its loudness (integrated LUFS), true peak, sample peak, RMS and whether it clips. A card shows the stretch first and nothing runs until you click <b>Approve</b>. Stop playback before asking: the engine is busy while it renders, so nothing is bounced while the session is playing. The file is temporary and is deleted once it is read.</p>
+      <p><b>Trying a change first.</b> It can bounce the same stretch a second time with a fader, pan, mute, solo, send level or plug-in setting changed, and puts the setting back afterwards, also if the bounce fails. The card lists each tried value. The session will show as unsaved; don't save or edit while it runs. A control with automation playing is not tried (the automation would override it). If the tried mix goes over 0 dBTP, the card for that same change later says <b>CLIPS</b>.</p>
+      <p>The figures are of that stretch, not the whole song, and the bounce starts cold, so reverb and delay tails from before the start are not in it. Limiter gain reduction is not measured.</p>
+      <p><b>Your moves stand.</b> If you move a fader, pan, mute or solo after the Assistant has read it, it does not propose a change over yours: it is told what the value is now and has to decide again. And if what a card would change moves while the card is waiting, <b>Approve</b> does nothing and says why.</p>
+    </div>
+
     <h3 class="sub-h">Without the app</h3>
     <div class="term" data-label="listen from the terminal"><pre><span class="p">$</span> uv pip install -e ".[assistant,critique]"        <span class="c"># from source, in the HypnoMix folder; the installed app already has both</span>
 <span class="p">$</span> hypnomix critique "Song.wav" --estimate                 <span class="c"># what would be sent, and roughly what it costs</span>

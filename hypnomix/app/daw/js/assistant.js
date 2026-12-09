@@ -1280,33 +1280,33 @@
   /* One card of the real Assistant: what it will do in plain words, what it changes (before → after), the exact call under a
      disclosure, what undo can do for it, and the real outcome once answered (approved and done, failed, cancelled...). */
   function realCard(it) {
-    const live = R.pending && R.pending.id === it.id, daw = it.what === 'daw', hear = it.what === 'listen', scan = it.what === 'scan', budget = it.what === 'budget';
+    const live = R.pending && R.pending.id === it.id, daw = it.what === 'daw', hear = it.what === 'listen', scan = it.what === 'scan', budget = it.what === 'budget', measure = it.what === 'measure';
     const cls = live ? '' : it.answer === 'ran' ? '.done' : it.answer === 'failed' ? '.failed' : '.cancelled';
     const el = h('div.card' + cls);
     it._seen = it._seen || Date.now();
-    const title = daw ? (it.title || it.tool) : scan ? (it.title || 'Save the session and scan it') : budget ? (it.title || 'This message has used a lot: keep going?') : hear ? 'Listen to the song' : 'Run a HypnoMix command';
-    el.append(h('div.card-h', null, h('b', null, title), h('small', null, daw ? 'engine call' : budget ? 'tokens' : scan ? 'scan' : 'HypnoMix')));
-    if ((daw || scan || budget) && it.summary) el.append(h('p', { style: { margin: '6px 8px', color: 'var(--tx2)', fontSize: '11px' } }, it.summary));
+    const title = daw ? (it.title || it.tool) : scan ? (it.title || 'Save the session and scan it') : budget ? (it.title || 'This message has used a lot: keep going?') : measure ? (it.title || 'Measure the mix') : hear ? 'Listen to the song' : 'Run a HypnoMix command';
+    el.append(h('div.card-h', null, h('b', null, title), h('small', null, daw ? 'engine call' : budget ? 'tokens' : scan ? 'scan' : measure ? 'measure' : 'HypnoMix')));
+    if ((daw || scan || budget || measure) && it.summary) el.append(h('p', { style: { margin: '6px 8px', color: 'var(--tx2)', fontSize: '11px' } }, it.summary));
     /* what it changes, read from the engine just before the card was shown: before → after */
     if ((it.rows || []).length) el.append(h('table.rows', null, it.rows.map((r) => {
       const i = String(r.what).lastIndexOf(' · '), tk = i > 0 ? r.what.slice(0, i) : r.what, pm = i > 0 ? r.what.slice(i + 3) : '';
       return h('tr', null, h('td.tk', null, tk), h('td.pm', null, pm), h('td.v', null, String(r.before)), h('td.arrow', null, '→'), h('td.v.after', null, String(r.after)));
     })));
     if (daw) el.append(h('details', null, h('summary', null, 'The exact call to the engine'), h('pre', null, it.tool + ' ' + JSON.stringify(it.arguments || {}, null, 1))));
-    else if (!budget) el.append(h('pre', null, it.text));
+    else if (!budget && !measure) el.append(h('pre', null, it.text));
     const foot = h('div.card-f');
     if (live) {
       const note = daw ? 'nothing changes until you approve · ' + (it.undo_text || 'check the card before you approve')
-        : hear ? 'a reduced mono copy of this song only' : scan ? 'saves the session; the scan itself changes nothing' : budget ? 'Keep going gives it another token allowance' : 'writes a new file, never over yours';
+        : hear ? 'a reduced mono copy of this song only' : scan ? 'saves the session; the scan itself changes nothing' : measure ? 'the file is temporary; any tried setting is put back' : budget ? 'Keep going gives it another token allowance' : 'writes a new file, never over yours';
       foot.append(h('span.note', null, note));
       /* Approve is a plain button: Enter approves only while it has focus (and not as a held key, nor in the first moments
          after the card appears); there is no key that approves a card you have not looked at */
       foot.append(h('button.btn.ai', { 'data-approve': '1', onkeydown: noRepeat, onclick: (e) => { if (tooSoon(e, it._seen)) return; realAnswer(it, true); } },
-        daw || scan ? 'Approve' : budget ? 'Keep going' : hear ? 'Send it' : 'Run it'),
-        h('button.btn', { onclick: () => realAnswer(it, false) }, (daw || scan ? 'Cancel' : budget ? 'Stop here' : 'Don’t') + ' ', h('kbd', null, 'Esc')));
+        daw || scan || measure ? 'Approve' : budget ? 'Keep going' : hear ? 'Send it' : 'Run it'),
+        h('button.btn', { onclick: () => realAnswer(it, false) }, (daw || scan || measure ? 'Cancel' : budget ? 'Stop here' : 'Don’t') + ' ', h('kbd', null, 'Esc')));
     } else {
       const said = it.answer === 'sending' ? 'Approved · sending it to the engine…'
-        : it.answer === 'ran' ? (daw ? 'Approved · applied in the engine' + (it.now ? ' · reads back: ' + it.now : '') : budget ? 'You said keep going' : scan ? 'Approved · saved and scanned' : 'Done')
+        : it.answer === 'ran' ? (daw ? 'Approved · applied in the engine' + (it.now ? ' · reads back: ' + it.now : '') : budget ? 'You said keep going' : scan ? 'Approved · saved and scanned' : measure ? 'Measured · ' + (it.now || '') : 'Done')
         : it.answer === 'failed' ? 'Approved, but the engine said: ' + (it.error || 'it failed') + (/may or may not/.test(it.error || '') ? '' : ' · nothing changed')
         : it.answer === 'declined' ? (budget ? 'Stopped' : 'Cancelled · nothing changed')
         : it.answer === 'expired' ? 'Expired unanswered · nothing changed' : 'Not waiting any more';

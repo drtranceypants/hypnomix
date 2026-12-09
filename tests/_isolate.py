@@ -175,7 +175,7 @@ def fresh_chat():
         time.sleep(0.02)
     CH.CHAT.update(id=uuid.uuid4().hex[:8], items=[], history=[], provider=None, busy=False, pending=None, stop=False,
                    error="", usage=CH.new_usage(), msg={}, elided_at=0, engine_mark=None, daw_tools={},
-                   daw_groups=set(), view=None, foreign_said=False)
+                   daw_groups=set(), view=None, foreign_said=False, seen={}, clipped={})
     CH.PREVIEW.update(id=None, undo=[], title="")
 
 
