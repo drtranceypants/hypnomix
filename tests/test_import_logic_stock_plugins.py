@@ -131,8 +131,8 @@ class CarryTest(unittest.TestCase):
         self.assertIn("switched off", note)
 
     def test_a_third_party_instrument_that_is_missing_says_it_is_an_instrument(self):
-        got, _ = import_logic.carry_au(dict(name="Equator2", stock=False, kind="aumu",
-                                            au=dict(type="aumu", subtype="Eqt2", manufacturer="Roli"), state=b""))
+        got, _ = import_logic.carry_au(dict(name="MissingSynth", stock=False, kind="aumu",
+                                            au=dict(type="aumu", subtype="NoIx", manufacturer="Fake"), state=b""))
         self.assertIn("an instrument", got)
         self.assertIn("not installed", got)
 
