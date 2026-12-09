@@ -53,9 +53,9 @@ const ST_FMT_ORDER = ['LV2', 'VST3', 'AU', 'CLAP', 'VST', 'AAX', 'SFZ', 'SF2', '
   .store .st-score{font-size:12px;font-weight:700;color:#f2b84b;font-variant-numeric:tabular-nums}
   .store .st-pop-badge{font-size:11px;font-weight:600;padding:1px 7px;border-radius:999px;border:1px solid var(--line);background:var(--bg2,transparent);color:var(--mute)}
   .store .st-pop-badge.top{border-color:rgba(242,184,75,.55);color:#f2b84b;background:rgba(242,184,75,.11)}
-  .store .st-pop-badge.popular{border-color:color-mix(in srgb,var(--acc,var(--accent)) 45%,var(--line));color:var(--ink)}
+  .store .st-pop-badge.popular{border-color:var(--acc,var(--accent));border-color:color-mix(in srgb,var(--acc,var(--accent)) 45%,var(--line));color:var(--ink)}
   .store .st-user-rate{font-size:11px;font-weight:650;padding:2px 7px;min-height:0;border-radius:999px;border:1px solid var(--acc,var(--accent));background:var(--acc-bg,rgba(224,137,93,.15));color:var(--acc,var(--accent));cursor:pointer}
-  .store .tags{display:flex;gap:6px;flex-wrap:wrap}.store .tag.ptype{border-color:color-mix(in srgb,var(--acc,var(--accent)) 55%,var(--line));color:var(--ink);font-weight:600}.store .tag.oss{border-color:var(--ok);color:var(--ok)}.store .tag.free{border-color:var(--med);color:var(--med)}
+  .store .tags{display:flex;gap:6px;flex-wrap:wrap}.store .tag.ptype{border-color:var(--acc,var(--accent));border-color:color-mix(in srgb,var(--acc,var(--accent)) 55%,var(--line));color:var(--ink);font-weight:600}.store .tag.oss{border-color:var(--ok);color:var(--ok)}.store .tag.free{border-color:var(--med);color:var(--med)}
   .store .tag.ok{background:var(--ok);border-color:var(--ok);color:#fff}.store .tag.mpe{border-color:var(--accent);color:var(--accent);font-weight:600}.store .tag.mpe.partial{border-style:dashed;opacity:.88}.store .tag.note{border-style:dashed;color:var(--mute)}
   .store .acts{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:auto;padding-top:6px}
   .store .prog{height:6px;border-radius:3px;background:var(--line);overflow:hidden}.store .prog i{display:block;height:100%;background:var(--accent);transition:width .3s}

@@ -929,6 +929,7 @@ html[data-emulator="pt"] .strip .s-name {
 }
 
 html[data-emulator="pt"] .strip .s-foot-name {
+  background: #1d2129;
   background: color-mix(in srgb, var(--c, var(--acc)) 22%, #1d2129);
   border-top: 2px solid var(--c, var(--acc));
   border-bottom: 1px solid var(--line);

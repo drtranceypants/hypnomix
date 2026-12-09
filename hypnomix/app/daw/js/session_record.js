@@ -54,7 +54,8 @@
   function formatErrorSentence(err, fallback) {
     const raw = String((err && err.message) || err || fallback || 'Session Record failed.').replace(/\s+/g, ' ').trim();
     if (!raw) return fallback || 'Session Record failed.';
-    const first = raw.split(/(?<=[.!?])\s+/)[0].slice(0, 140);
+    const m = raw.match(/^.*?[.!?](?=\s+|$)/);
+    const first = (m ? m[0] : raw).slice(0, 140);
     return /[.!?]$/.test(first) ? first : (first + '.');
   }
 

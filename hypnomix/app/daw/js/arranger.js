@@ -800,9 +800,12 @@
     if (state.scanError) {
       resSec.append(h('div.arrg-banner.arrg-error#arrgError', {
         role: 'alert',
-        style: {
+        style: (typeof CSS !== 'undefined' && CSS.supports && CSS.supports('color', 'color-mix(in srgb, red, blue)')) ? {
           background: 'color-mix(in srgb, var(--bad, #e85a48) 14%, var(--bg2))',
           borderColor: 'color-mix(in srgb, var(--bad, #e85a48) 50%, var(--line))',
+        } : {
+          background: 'var(--bg2)',
+          borderColor: 'var(--bad, #e85a48)',
         },
       },
         h('strong.arrg-banner-title', null, 'Studio take scan failed'),

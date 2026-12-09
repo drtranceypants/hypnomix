@@ -561,6 +561,7 @@ html[data-emulator="ableton"] .br-cat.open {
 }
 
 html[data-emulator="ableton"] .br-item.sel {
+  background: var(--bg3);
   background: color-mix(in srgb, var(--live-cyan) 22%, var(--bg3));
   color: var(--tx0);
 }
@@ -860,6 +861,7 @@ html[data-emulator="ableton"] .slot.empty:hover::before {
 }
 
 html[data-emulator="ableton"] .slot.clip {
+  background: var(--c, var(--acc));
   background: color-mix(in srgb, var(--c, var(--acc)) 88%, #000);
   color: var(--clip-tx);
   border-right: 1px solid #181818;

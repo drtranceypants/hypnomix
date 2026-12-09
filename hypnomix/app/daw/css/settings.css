@@ -182,6 +182,7 @@
 }
 
 .st-lat-pill.is-warn {
+  border-color: var(--warn);
   border-color: color-mix(in srgb, var(--warn) 55%, var(--line2));
   color: var(--warn);
 }
@@ -191,6 +192,7 @@
 }
 
 .st-lat-pill.is-high {
+  border-color: var(--bad);
   border-color: color-mix(in srgb, var(--bad) 55%, var(--line2));
   color: var(--bad);
 }
@@ -274,6 +276,7 @@
 
 .st-nav-item.on {
   background: var(--acc-bg);
+  border-color: var(--acc);
   border-color: color-mix(in srgb, var(--acc) 55%, var(--line2));
   color: var(--tx0);
   font-weight: 650;
@@ -334,7 +337,9 @@
 }
 
 .st-badge.ok {
+  background: var(--bg2);
   background: color-mix(in srgb, var(--ok) 16%, var(--bg2));
+  border: 1px solid var(--ok);
   border: 1px solid color-mix(in srgb, var(--ok) 45%, var(--line2));
   color: var(--ok);
 }
@@ -671,11 +676,13 @@
 }
 
 .st-btn.danger {
+  border-color: var(--bad);
   border-color: color-mix(in srgb, var(--bad) 55%, var(--line2));
   color: var(--bad);
 }
 
 .st-btn.danger:hover {
+  background: var(--bg3);
   background: color-mix(in srgb, var(--bad) 15%, var(--bg3));
 }
 
@@ -742,7 +749,9 @@
 }
 
 .st-apply-bar.needs-restart {
+  border-color: var(--warn);
   border-color: color-mix(in srgb, var(--warn) 60%, var(--line2));
+  background: var(--bg2);
   background: color-mix(in srgb, var(--warn) 10%, var(--bg2));
 }
 
@@ -817,11 +826,13 @@
 }
 
 .st-dir-tag.in {
+  background: var(--bg2);
   background: color-mix(in srgb, var(--ok) 18%, var(--bg2));
   color: var(--ok);
 }
 
 .st-dir-tag.out {
+  background: var(--bg2);
   background: color-mix(in srgb, var(--acc) 18%, var(--bg2));
   color: var(--acc);
 }
@@ -987,19 +998,24 @@
 
 .ll-badge.ok {
   color: var(--ok);
+  border-color: var(--ok);
   border-color: color-mix(in srgb, var(--ok) 45%, var(--line2));
 }
 
 .ll-badge.warn {
   color: var(--warn);
+  border-color: var(--warn);
   border-color: color-mix(in srgb, var(--warn) 55%, var(--line2));
+  background: var(--bg0);
   background: color-mix(in srgb, var(--warn) 12%, var(--bg0));
 }
 
 .ll-badge.high,
 .ll-badge.bypassed {
   color: var(--bad);
+  border-color: var(--bad);
   border-color: color-mix(in srgb, var(--bad) 60%, var(--line2));
+  background: var(--bg0);
   background: color-mix(in srgb, var(--bad) 14%, var(--bg0));
 }
 
@@ -1024,6 +1040,7 @@
 
 .ll-track-lat.is-high {
   color: var(--warn);
+  border-color: var(--warn);
   border-color: color-mix(in srgb, var(--warn) 50%, var(--line2));
 }
 
@@ -1041,6 +1058,7 @@
   background: var(--ok, #45d178) !important;
   border-color: var(--ok, #45d178) !important;
   color: #061a0d !important;
+  box-shadow: 0 0 0 1px rgba(78, 204, 138, 0.45), 0 0 10px rgba(69, 209, 120, 0.38) !important;
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--ok, #45d178) 45%, transparent), 0 0 10px rgba(69, 209, 120, 0.38) !important;
 }
 
@@ -1141,6 +1159,7 @@
   padding: 7px 8px;
   margin-top: 6px;
   border-top: 1px solid var(--line);
+  background: var(--bg0);
   background: color-mix(in srgb, var(--bg0) 65%, var(--bg1));
   border-radius: var(--r2, 5px);
   min-width: 0;
@@ -1335,6 +1354,7 @@
 }
 .appbar-link.settings-btn:hover {
   color: var(--acc);
+  background: var(--bg3);
   background: color-mix(in srgb, var(--acc) 12%, var(--bg3));
 }
 .appbar-link.quick-save.dirty {
@@ -1355,7 +1375,9 @@
 
 .appbar a.ov-on {
   color: var(--acc);
+  background: var(--bg2);
   background: color-mix(in srgb, var(--acc) 14%, var(--bg2));
+  border-color: var(--acc);
   border-color: color-mix(in srgb, var(--acc) 45%, var(--line));
   font-weight: 600;
 }
@@ -1373,6 +1395,7 @@
 .as-llm-item.on {
   color: var(--acc);
   font-weight: 650;
+  background: var(--acc-bg, rgba(245, 166, 35, 0.16));
   background: color-mix(in srgb, var(--acc) 12%, transparent);
 }
 .as-llm-name {
@@ -1490,7 +1513,9 @@
   color: var(--tx0);
 }
 .hx-app-tab.on {
+  background: var(--bg2);
   background: color-mix(in srgb, var(--acc) 18%, var(--bg2));
+  border-color: var(--acc);
   border-color: color-mix(in srgb, var(--acc) 55%, var(--line2));
   color: var(--acc);
   font-weight: 650;
@@ -1691,8 +1716,10 @@
 }
 .hx-ov-pick:hover { background: var(--bg3); border-color: var(--line2); }
 .hx-ov-pick.on {
+  background: var(--bg2);
   background: color-mix(in srgb, var(--acc) 14%, var(--bg2));
   border-color: var(--acc);
+  box-shadow: 0 0 0 1px rgba(245, 166, 35, 0.35);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--acc) 35%, transparent);
 }
 .hx-ov-pick b { font-size: calc(12px * var(--ov-scale)); color: var(--tx0); }
@@ -1739,7 +1766,9 @@
   font-size: calc(10.5px * var(--ov-scale));
   font-weight: 700;
   color: var(--ok, #6cc488);
+  background: var(--bg0);
   background: color-mix(in srgb, var(--ok, #6cc488) 14%, var(--bg0));
+  border: 1px solid var(--ok, #6cc488);
   border: 1px solid color-mix(in srgb, var(--ok, #6cc488) 45%, var(--line));
   padding: 2px 8px;
   border-radius: 999px;
@@ -1766,6 +1795,7 @@
 .hx-ov-pick.on {
   background: var(--bg2);
   border-color: var(--ok, #6cc488);
+  box-shadow: inset 3px 0 0 var(--ok, #6cc488), 0 0 0 1px rgba(78, 204, 138, 0.28);
   box-shadow: inset 3px 0 0 var(--ok, #6cc488), 0 0 0 1px color-mix(in srgb, var(--ok, #6cc488) 28%, transparent);
 }
 .hx-ov-pick b { font-size: calc(12px * var(--ov-scale)); color: var(--tx0); }
@@ -1834,6 +1864,7 @@
 }
 .hx-ov-item:hover { background: var(--bg3); color: var(--tx0); }
 .hx-ov-item.on {
+  background: var(--bg3);
   background: color-mix(in srgb, var(--acc) 16%, var(--bg3));
   border-color: var(--acc);
   color: var(--tx0);
@@ -1870,6 +1901,7 @@
 .hx-wiki-nav {
   display: flex;
   flex-direction: column;
+  background: var(--bg0);
   background: color-mix(in srgb, var(--bg0) 65%, var(--bg1));
   border-right: 1px solid var(--line);
   min-height: 0;
@@ -2522,7 +2554,9 @@ footer.status #togAssistant {
   white-space: nowrap;
 }
 .dw-pwr-btn.on {
+  background: var(--bg2);
   background: color-mix(in srgb, var(--ok, #7cbf8e) 18%, var(--bg2));
+  border-color: var(--ok, #7cbf8e);
   border-color: color-mix(in srgb, var(--ok, #7cbf8e) 60%, var(--line2));
   color: var(--ok, #7cbf8e);
 }
@@ -2784,6 +2818,7 @@ footer.status #togAssistant {
 }
 .dw-chip-btn:hover { color: var(--tx0); border-color: var(--tx2); }
 .dw-chip-btn.on {
+  background: var(--bg3);
   background: color-mix(in srgb, var(--ai, #aa9ee0) 20%, var(--bg3));
   border-color: var(--ai, #aa9ee0);
   color: var(--tx0);
@@ -2829,7 +2864,9 @@ footer.status #togAssistant {
   gap: 8px;
   width: 100%;
   padding: 5px 10px;
+  background: var(--bg2);
   background: color-mix(in srgb, var(--ai, #aa9ee0) 14%, var(--bg2));
+  border-bottom: 1px solid var(--ai, #aa9ee0);
   border-bottom: 1px solid color-mix(in srgb, var(--ai, #aa9ee0) 38%, var(--line));
   flex-shrink: 0;
 }
@@ -2987,9 +3024,11 @@ footer.status #togAssistant {
   min-width: fit-content;
 }
 .top-mono-btn.on {
+  background: var(--bg2) !important;
   background: color-mix(in srgb, var(--acc) 26%, var(--bg2)) !important;
   border-color: var(--acc) !important;
   color: var(--acc) !important;
+  box-shadow: 0 0 0 1px rgba(245, 166, 35, 0.35);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--acc) 35%, transparent);
 }
 
@@ -3017,6 +3056,7 @@ footer.status #togAssistant {
   font: 700 10.5px/1.2 var(--mono);
   padding: 1px 5px;
   border-radius: 99px;
+  background: var(--bg3);
   background: color-mix(in srgb, #6fa3f5 24%, var(--bg3));
   color: var(--tx0);
 }
@@ -3206,6 +3246,7 @@ footer.status #togAssistant {
 }
 .cr-chip:hover { border-color: var(--tx2); color: var(--tx0); }
 .cr-chip.on {
+  background: var(--bg2);
   background: color-mix(in srgb, var(--acc) 22%, var(--bg2));
   border-color: var(--acc);
   color: var(--acc);
@@ -3265,6 +3306,7 @@ footer.status #togAssistant {
 .cr-eng:hover { border-color: var(--line2); color: var(--tx0); }
 .cr-eng.on {
   border-color: var(--acc);
+  background: var(--bg2);
   background: color-mix(in srgb, var(--acc) 14%, var(--bg2));
 }
 .cr-eng-n { font-size: calc(10.5px * var(--cr-scale)); font-weight: 650; color: var(--tx0); }
@@ -3308,6 +3350,7 @@ footer.status #togAssistant {
   cursor: pointer;
 }
 .cr-take-tab.on {
+  background: var(--bg2);
   background: color-mix(in srgb, var(--ai, #aa9ee0) 20%, var(--bg2));
   border-color: var(--ai, #aa9ee0);
   color: var(--tx0);
