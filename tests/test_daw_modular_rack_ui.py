@@ -492,6 +492,7 @@ class TestModularRackUI(unittest.TestCase):
         self.assertIn(".mr-pilot-lamp", css_text)
         self.assertIn(".mr-cable-canvas", css_text)
         self.assertIn(".mr-kbd", css_text)
+        self.assertIn(".mr-kbd[hidden]", css_text)
         self.assertIn('[data-theme="light"]', css_text)
         self.assertIn('[data-theme="paper"]', css_text)
 
@@ -530,6 +531,9 @@ return {
   hasUndo: !!container.querySelector('.mr-undo-btn'),
   hasRedo: !!container.querySelector('.mr-redo-btn'),
   hasCableCanvas: !!container.querySelector('.mr-cable-canvas'),
+  hasKbdToggle: !!container.querySelector('.mr-kbd-toggle-btn'),
+  kbdHiddenDefault: !!container.querySelector('.mr-kbd').hidden,
+  kbdVisibleApiDefault: HX.modularRack.isKeyboardVisible(),
   seqSteps,
   drumPads,
   mixerChannels,
@@ -556,6 +560,9 @@ return {
         self.assertTrue(out["hasUndo"])
         self.assertTrue(out["hasRedo"])
         self.assertTrue(out["hasCableCanvas"])
+        self.assertTrue(out["hasKbdToggle"])
+        self.assertTrue(out["kbdHiddenDefault"])
+        self.assertFalse(out["kbdVisibleApiDefault"])
         self.assertEqual(out["seqSteps"], 16)
         self.assertEqual(out["drumPads"], 3)
         self.assertEqual(out["mixerChannels"], 4)
@@ -624,6 +631,16 @@ ta.value = JSON.stringify(customPatch);
 container.querySelector('.mr-inline-bar .is-accent').click();
 const cutoffAfterImport = HX.modularAudio.getParam('vcf', 'cutoff');
 
+// Mini-keyboard toggle button reveals and hides .mr-kbd cleanly
+const kbdStrip = container.querySelector('.mr-kbd');
+const kbdToggle = container.querySelector('.mr-kbd-toggle-btn');
+const kbdInitiallyHidden = !!kbdStrip.hidden;
+kbdToggle.click();
+const kbdVisibleAfterClick = !kbdStrip.hidden && HX.modularRack.isKeyboardVisible();
+const kbdTogglePressed = kbdToggle.getAttribute('aria-pressed');
+kbdToggle.click();
+const kbdHiddenAfterSecondClick = !!kbdStrip.hidden && !HX.modularRack.isKeyboardVisible();
+
 // Drum pad + mini-keyboard + CRT mode switch + sequencer + mixer + cable controls
 container.querySelector('[data-drum-voice="kick"]').dispatchEvent({ type: 'pointerdown', button: 0 });
 const c3Key = container.querySelector('[data-midi="48"]');
@@ -668,6 +685,10 @@ return {
   presetsAfterSave,
   exportedCount,
   cutoffAfterImport,
+  kbdInitiallyHidden,
+  kbdVisibleAfterClick,
+  kbdTogglePressed,
+  kbdHiddenAfterSecondClick,
   keyActive,
   fftActive,
   gateBefore,
@@ -698,6 +719,10 @@ return {
         self.assertIn("My Test Patch", out["presetsAfterSave"])
         self.assertEqual(out["exportedCount"], 1)
         self.assertEqual(out["cutoffAfterImport"], 777)
+        self.assertTrue(out["kbdInitiallyHidden"])
+        self.assertTrue(out["kbdVisibleAfterClick"])
+        self.assertEqual(out["kbdTogglePressed"], "true")
+        self.assertTrue(out["kbdHiddenAfterSecondClick"])
         self.assertTrue(out["keyActive"])
         self.assertTrue(out["fftActive"])
         self.assertNotEqual(out["gateBefore"], out["gateAfter"])

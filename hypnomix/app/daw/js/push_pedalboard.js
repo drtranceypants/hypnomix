@@ -183,6 +183,8 @@
     return 'rgba(' + r + ',' + g + ',' + b + ',' + clamp(a, 0, 1).toFixed(3) + ')';
   }
 
+  const withAlpha = hexAlpha;
+
   function classifyCategory(device) {
     if (!device) return 'eq';
     const k = String(device.kind || device.category || '').toLowerCase().trim();

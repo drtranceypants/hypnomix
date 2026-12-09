@@ -532,7 +532,7 @@
   let recordSavedBottom = null;
   let mixerSavedBottom = null;
   let reviewSavedDock = null;
-  let modularSavedBottom = null;
+  let modularSavedPanels = null;
   let looperSavedBottom = null;
   let controllerSavedPanels = null;
   HX.setView = function (v) {
@@ -541,9 +541,11 @@
     if (prev === 'dj' && v !== 'dj' && djSavedPanels) {
       app.classList.toggle('bottom-min', djSavedPanels.bottom);
       djSavedPanels = null;
-    } else if (prev === 'modular' && v !== 'modular' && modularSavedBottom !== null) {
-      app.classList.toggle('bottom-min', modularSavedBottom);
-      modularSavedBottom = null;
+    } else if (prev === 'modular' && v !== 'modular' && modularSavedPanels) {
+      app.classList.toggle('browser-min', modularSavedPanels.browser);
+      app.classList.toggle('bottom-min', modularSavedPanels.bottom);
+      app.classList.toggle('dock-min', modularSavedPanels.dock);
+      modularSavedPanels = null;
     } else if (prev === 'looper' && v !== 'looper' && looperSavedBottom !== null) {
       app.classList.toggle('bottom-min', looperSavedBottom);
       looperSavedBottom = null;
@@ -589,8 +591,15 @@
       recordSavedBottom = app.classList.contains('bottom-min');
       app.classList.add('bottom-min');
     } else if (v === 'modular' && (prev !== 'modular' || !app.dataset.view)) {
-      if (modularSavedBottom === null) modularSavedBottom = app.classList.contains('bottom-min');
-      app.classList.add('bottom-min');
+      if (!modularSavedPanels) {
+        modularSavedPanels = {
+          browser: app.classList.contains('browser-min'),
+          bottom: app.classList.contains('bottom-min'),
+          dock: app.classList.contains('dock-min'),
+        };
+      }
+      app.classList.add('browser-min', 'bottom-min', 'dock-min');
+      if (HX.browserPopout && HX.browserPopout.close) HX.browserPopout.close();
       const mrHost = HX.$('#viewModular');
       if (mrHost && HX.modularRack && typeof HX.modularRack.mount === 'function') {
         HX.modularRack.mount(mrHost);

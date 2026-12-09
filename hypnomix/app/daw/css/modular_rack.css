@@ -414,12 +414,15 @@
 
 .mr-rack-stage {
   position: relative;
+  display: flex;
+  flex-direction: column;
   min-height: 100%;
   width: 100%;
 }
 
 .mr-rows {
   display: grid;
+  flex: 1 1 auto;
   grid-template-columns: repeat(auto-fit, minmax(clamp(178px, calc(194px * var(--mr-scale)), 244px), 1fr));
   gap: clamp(6px, calc(8px * var(--mr-scale)), 12px);
   align-items: stretch;
@@ -433,6 +436,10 @@
 @media (min-width: 1080px) {
   .mr-rows {
     grid-template-columns: repeat(20, minmax(0, 1fr));
+    grid-template-rows: minmax(0, 1.05fr) minmax(0, 1fr) auto;
+  }
+  .mr-mod-vco .mr-knob-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
   .mr-mod-vco    { grid-column: span 5; order: 1; }
   .mr-mod-lfo    { grid-column: span 4; order: 2; }
@@ -1291,7 +1298,7 @@
   white-space: nowrap;
 }
 
-/* ── Playable 2-Octave Mini-Keyboard Strip ── */
+/* ── Playable 2-Octave Mini-Keyboard Strip (hidden by default; toggled via toolbar Keys button) ── */
 .mr-kbd {
   flex: 0 0 auto;
   display: flex;
@@ -1300,6 +1307,10 @@
   padding: 6px clamp(8px, calc(12px * var(--mr-scale)), 16px) 8px;
   background: linear-gradient(180deg, #171c24 0%, #10141a 100%);
   border-top: 1px solid #2c3545;
+}
+
+.mr-kbd[hidden] {
+  display: none;
 }
 
 .mr-kbd-meta {
