@@ -1,4 +1,4 @@
-/* HypnoMix Studio · Studio-Grade 8-Slot Hardware Loop Station Audio Engine (window.HX.looperAudio)
+/* HypnoMix Studio · Studio-Grade Expandable 32-Track Hardware Loop Station Audio Engine (window.HX.looperAudio)
  * Boss RC-505 × TC Ditto ergonomics with:
  *   - Dedicated Per-Slot Zero-Bleed Audio/MIDI Routing Matrix:
  *     'drums' | 'synth' | 'input_1' | 'input_2' | 'stereo_1_2' | 'all'
@@ -7,7 +7,7 @@
  *   - Per-Slot assignedSource ('follow' or locked), auto-stamping on empty record, & 1-click Live Rig Preset.
  *   - Grid Mode (DAW BPM + fixed bars + non-bleeding metronome) vs Freeform Mode
  *     (exact millisecond masterDurationSec set by 1st loop; subsequent loops snap to 1x/2x/3x...).
- *   - Seamless delegation to HX.mpeDrums (24-pad MPE Drum Kit) & HX.mpeSynth (20-patch MPE Synth)
+ *   - Seamless delegation to HX.mpeDrums (24-pad MPE Drum Kit, 10 kits) & HX.mpeSynth (40-patch MPE & Classic Synth)
  *     with clean-room built-in WebAudio & headless/Node VM fallbacks.
  * Strict CSP safe: pure WebAudio DSP & state engine without dynamic HTML or script evaluation.
  */
@@ -18,6 +18,7 @@
   const HX = (root.HX = root.HX || {});
 
   const SLOT_COUNT = 8;
+  const MAX_SLOTS = 32;
   const PEAK_BINS = 64;
   const MAX_UNDO = 16;
   const DEFAULT_SR = 48000;
@@ -115,8 +116,11 @@
   }
 
   function softClip(x) {
-    if (x > 0.96 || x < -0.96) return Math.tanh(x);
-    return x;
+    // C1-continuous smooth soft limiter: exact unity below 0.90, smooth knee above (zero waveform discontinuity)
+    const ax = x < 0 ? -x : x;
+    if (ax <= 0.90) return x;
+    const limited = 0.90 + 0.095 * Math.tanh((ax - 0.90) / 0.095);
+    return x < 0 ? -limited : limited;
   }
 
   function sourceToBadge(src) {
@@ -165,16 +169,41 @@
     return out;
   }
 
-  function applyLoopCrossfade(pcmL, pcmR, lengthSamples) {
+  function applyLoopCrossfade(pcmL, pcmR, lengthSamples, overhangL, overhangR) {
     if (!pcmL || lengthSamples < 64) return;
-    const fade = Math.min(128, Math.floor(lengthSamples / 16));
-    for (let i = 0; i < fade; i++) {
-      const g = i / fade;
+    // Check if continuous post-loop overhang samples were captured past sample N-1
+    const ovLen = overhangL ? Math.min(overhangL.length, Math.min(2048, Math.floor(lengthSamples / 6))) : 0;
+    const hasOverhang = ovLen >= 64;
+
+    // 1. Short raised-cosine fade-in at sample 0 so start[0] === 0.0 ALWAYS without dulling Beat 1's kick attack:
+    //    64 samples (~1.3ms) when overhang wraps across the seam; 128 samples (~2.7ms) on hard manual cut.
+    const inFade = Math.min(hasOverhang ? 64 : 128, Math.floor(lengthSamples / 16));
+    for (let i = 0; i < inFade; i++) {
+      const g = 0.5 * (1 - Math.cos((Math.PI * i) / inFade));
       pcmL[i] *= g;
-      pcmL[lengthSamples - 1 - i] *= g;
-      if (pcmR) {
-        pcmR[i] *= g;
-        pcmR[lengthSamples - 1 - i] *= g;
+      if (pcmR) pcmR[i] *= g;
+    }
+
+    if (hasOverhang) {
+      // 2a. Sample-continuous wrap-tail blend: pcm[N-1] flows directly into overhang[0] with ZERO step discontinuity!
+      //     Do NOT fade pcm[N-1] down to 0 here — fading N-1 to 0 while adding overhang[0] at sample 0 causes a loud click.
+      for (let i = 0; i < ovLen; i++) {
+        const w = 0.5 * (1 + Math.cos((Math.PI * i) / ovLen));
+        pcmL[i] = softClip(pcmL[i] + overhangL[i] * w);
+        if (pcmR && overhangR) {
+          pcmR[i] = softClip(pcmR[i] + overhangR[i] * w);
+        }
+      }
+    } else {
+      // 2b. No overhang captured (e.g. manual/freeform stop right at the cut):
+      //     Smooth 256-sample (~5.3ms) raised-cosine fade-out at the loop end so N-1 -> 0 meets cleanly at 0.0
+      //     with zero pop even on a deep 50Hz 808 sub bass wave.
+      const endFade = Math.min(256, Math.floor(lengthSamples / 12));
+      for (let i = 0; i < endFade; i++) {
+        const g = 0.5 * (1 + Math.cos((Math.PI * (i + 1)) / endFade));
+        const idx = lengthSamples - endFade + i;
+        pcmL[idx] *= g;
+        if (pcmR) pcmR[idx] *= g;
       }
     }
   }
@@ -219,6 +248,7 @@
       quantize: '1 Bar',
       tempo: 120,
       selectedSlot: 0,
+      slotOffset: 0,
       masterLoopSamples: 0,
       masterOriginMs: nowMs(),
       inputDeviceId: '',
@@ -235,7 +265,20 @@
     let masterLimiter = null;
     let captureBus = null;
     let captureProc = null;
+    let captureWorklet = null;
+    let captureWorkletReady = false;
+    let captureWorkletLoading = false;
     let captureSink = null;
+    let arrangeRecEnabled = false;
+    let arrangeRecActive = false;
+    let arrangeRecBusy = false;
+    let arrangeRecStartMs = 0;
+    let arrangeRecStartBeat = 0;
+    let arrangeRecChunksL = [];
+    let arrangeRecChunksR = [];
+    let arrangeRecSamples = 0;
+    let arrangeRecProc = null;
+    let arrangeRecSink = null;
     let monitorGain = null;
     let synthBus = null;
     let synthMonitorGain = null;
@@ -264,49 +307,822 @@
     let metTimer = null;
     let metNextTime = 0;
     let metBeatIdx = 0;
+    let recWatchdogTimer = null;
     let connectedDrumsRef = null;
     let connectedSynthRef = null;
+    const LATE_TAP_GRACE = 0.35;
+    const TRACK_FX_SPECS = [
+      { id: 'smart_eq',     label: 'SMART EQ',  min: -1, max: 1, def: 0, bipolar: true },
+      { id: 'smart_comp',   label: 'SMART CMP', min: 0,  max: 1, def: 0, bipolar: false },
+      { id: 'drive',        label: 'DRIVE',     min: 0,  max: 1, def: 0, bipolar: false },
+      { id: 'filter',       label: 'FILTER',    min: -1, max: 1, def: 0, bipolar: true },
+      { id: 'width',        label: 'WIDTH',     min: 0,  max: 1, def: 0, bipolar: false },
+      { id: 'smart_delay',  label: 'SMART DLY', min: 0,  max: 1, def: 0, bipolar: false },
+      { id: 'smart_reverb', label: 'SMART REV', min: 0,  max: 1, def: 0, bipolar: false },
+      { id: 'pump',         label: 'PUMP',      min: 0,  max: 1, def: 0, bipolar: false },
+    ];
+    const MASTER_FX_SPECS = [
+      { id: 'filter', label: 'FILTER', min: -1, max: 1, def: 0, bipolar: true },
+      { id: 'reverb', label: 'REVERB', min: 0,  max: 1, def: 0, bipolar: false },
+      { id: 'delay',  label: 'DELAY',  min: 0,  max: 1, def: 0, bipolar: false },
+      { id: 'pump',   label: 'PUMP',   min: 0,  max: 1, def: 0, bipolar: false },
+      { id: 'trance', label: 'TRANCE', min: 0,  max: 1, def: 0, bipolar: false },
+      { id: 'drive',  label: 'DRIVE',  min: 0,  max: 1, def: 0, bipolar: false },
+      { id: 'crush',  label: 'LO-FI',  min: 0,  max: 1, def: 0, bipolar: false },
+      { id: 'width',  label: 'WIDTH',  min: -1, max: 1, def: 0, bipolar: true },
+    ];
+    function defaultTrackFx() {
+      const o = {};
+      for (let i = 0; i < TRACK_FX_SPECS.length; i++) o[TRACK_FX_SPECS[i].id] = TRACK_FX_SPECS[i].def;
+      return o;
+    }
+    function defaultMasterFx() {
+      const o = {};
+      for (let i = 0; i < MASTER_FX_SPECS.length; i++) o[MASTER_FX_SPECS[i].id] = MASTER_FX_SPECS[i].def;
+      return o;
+    }
+    config.fxMode = 'none';
+    config.masterFx = defaultMasterFx();
+    config.masterFxBypass = false;
+
+    let sharedDelayBus = null;
+    let sharedDelayL = null;
+    let sharedDelayR = null;
+    let sharedDelayFbL = null;
+    let sharedDelayFbR = null;
+    let sharedDelayFilt = null;
+    let sharedDelayOut = null;
+    let sharedRevBus = null;
+    let sharedRevConv = null;
+    let sharedRevOut = null;
+    let masterFxFilter = null;
+    let masterFxDrive = null;
+    let masterFxDriveGain = null;
+    let masterFxCrush = null;
+    let masterFxPumpGain = null;
+    let masterFxWidthDelay = null;
+    let masterFxWidthWet = null;
+    let masterFxDelaySend = null;
+    let masterFxRevSend = null;
+    let fxModTimer = null;
+
+    function buildDriveCurve(driveAmt, compAmt) {
+      const n = 1024;
+      const curve = new Float32Array(n);
+      const drv = 1.0 + clamp(driveAmt, 0, 1) * 7.5;
+      const cmp = clamp(compAmt, 0, 1);
+      const norm = Math.tanh(drv);
+      for (let i = 0; i < n; i++) {
+        let x = (i * 2) / (n - 1) - 1;
+        if (cmp > 0.005) {
+          const ax = Math.abs(x);
+          const lifted = Math.pow(ax, 1.0 - cmp * 0.44);
+          x = (x < 0 ? -lifted : lifted);
+        }
+        if (driveAmt > 0.005) {
+          x = Math.tanh((x + 0.06 * driveAmt * x * x) * drv) / Math.max(0.001, norm);
+        }
+        curve[i] = clamp(x, -1, 1);
+      }
+      return curve;
+    }
+
+    function buildCrushCurve(crushAmt) {
+      const n = 1024;
+      const curve = new Float32Array(n);
+      const amt = clamp(crushAmt, 0, 1);
+      if (amt <= 0.01) {
+        for (let i = 0; i < n; i++) curve[i] = (i * 2) / (n - 1) - 1;
+        return curve;
+      }
+      const steps = Math.max(4, Math.round(48 * Math.pow(1 - amt * 0.88, 2.0)));
+      for (let i = 0; i < n; i++) {
+        const x = (i * 2) / (n - 1) - 1;
+        const q = Math.round(x * steps) / steps;
+        curve[i] = x * (1 - amt) + q * amt;
+      }
+      return curve;
+    }
+
+    function buildReverbIr(ac) {
+      const sr = ac.sampleRate || DEFAULT_SR;
+      const len = Math.floor(sr * 2.2);
+      const buf = ac.createBuffer(2, len, sr);
+      for (let ch = 0; ch < 2; ch++) {
+        const d = buf.getChannelData(ch);
+        let lp = 0;
+        let seed = ch === 0 ? 1234567 : 7654321;
+        for (let i = 0; i < len; i++) {
+          seed = (seed * 1664525 + 1013904223) | 0;
+          const rnd = ((seed >>> 0) / 4294967295) * 2 - 1;
+          const t = i / len;
+          const env = Math.pow(1 - t, 2.75) * (i < 640 ? (i / 640) : 1.0);
+          lp = lp * 0.62 + rnd * 0.38;
+          d[i] = lp * env * 0.65;
+        }
+      }
+      return buf;
+    }
+
+    function updateSharedDelayTempo() {
+      if (!ctx || !sharedDelayL || !sharedDelayR) return;
+      const beatSec = 60 / clamp(getTempo(), 40, 240);
+      const tNow = ctx.currentTime;
+      try {
+        sharedDelayL.delayTime.setTargetAtTime(clamp(beatSec * 0.75, 0.06, 1.4), tNow, 0.03);
+        sharedDelayR.delayTime.setTargetAtTime(clamp(beatSec * 0.5, 0.06, 1.4), tNow, 0.03);
+      } catch (_) {}
+    }
+
+    function buildMasterFxBus() {
+      if (!ctx || !masterGain || !masterLimiter) return;
+      if (typeof ctx.createBiquadFilter !== 'function') return;
+
+      sharedDelayBus = ctx.createGain();
+      sharedDelayBus.gain.value = 1.0;
+      sharedDelayL = ctx.createDelay(2.0);
+      sharedDelayR = ctx.createDelay(2.0);
+      sharedDelayFbL = ctx.createGain();
+      sharedDelayFbR = ctx.createGain();
+      sharedDelayFbL.gain.value = 0.44;
+      sharedDelayFbR.gain.value = 0.44;
+      sharedDelayFilt = ctx.createBiquadFilter();
+      sharedDelayFilt.type = 'lowpass';
+      sharedDelayFilt.frequency.value = 3400;
+      sharedDelayOut = ctx.createGain();
+      sharedDelayOut.gain.value = 0.82;
+      const dMerger = ctx.createChannelMerger(2);
+      sharedDelayBus.connect(sharedDelayFilt);
+      sharedDelayFilt.connect(sharedDelayL);
+      sharedDelayL.connect(sharedDelayFbL);
+      sharedDelayFbL.connect(sharedDelayR);
+      sharedDelayR.connect(sharedDelayFbR);
+      sharedDelayFbR.connect(sharedDelayL);
+      sharedDelayL.connect(dMerger, 0, 0);
+      sharedDelayR.connect(dMerger, 0, 1);
+      dMerger.connect(sharedDelayOut);
+      sharedDelayOut.connect(masterLimiter);
+      updateSharedDelayTempo();
+
+      sharedRevBus = ctx.createGain();
+      sharedRevBus.gain.value = 1.0;
+      sharedRevOut = ctx.createGain();
+      sharedRevOut.gain.value = 0.85;
+      if (typeof ctx.createConvolver === 'function') {
+        sharedRevConv = ctx.createConvolver();
+        sharedRevConv.buffer = buildReverbIr(ctx);
+        sharedRevBus.connect(sharedRevConv);
+        sharedRevConv.connect(sharedRevOut);
+      } else {
+        sharedRevBus.connect(sharedRevOut);
+      }
+      sharedRevOut.connect(masterLimiter);
+
+      masterFxFilter = ctx.createBiquadFilter();
+      masterFxFilter.type = 'lowpass';
+      masterFxFilter.frequency.value = 20000;
+      masterFxFilter.Q.value = 0.7;
+
+      masterFxDrive = typeof ctx.createWaveShaper === 'function' ? ctx.createWaveShaper() : ctx.createGain();
+      if (masterFxDrive.curve !== undefined) masterFxDrive.curve = buildDriveCurve(0, 0);
+      masterFxDriveGain = ctx.createGain();
+      masterFxDriveGain.gain.value = 1.0;
+
+      masterFxCrush = typeof ctx.createWaveShaper === 'function' ? ctx.createWaveShaper() : ctx.createGain();
+      if (masterFxCrush.curve !== undefined) masterFxCrush.curve = buildCrushCurve(0);
+
+      masterFxPumpGain = ctx.createGain();
+      masterFxPumpGain.gain.value = 1.0;
+
+      masterFxWidthDelay = ctx.createDelay(0.05);
+      masterFxWidthDelay.delayTime.value = 0.011;
+      masterFxWidthWet = ctx.createGain();
+      masterFxWidthWet.gain.value = 0.0;
+
+      masterFxDelaySend = ctx.createGain();
+      masterFxDelaySend.gain.value = 0.0;
+      masterFxRevSend = ctx.createGain();
+      masterFxRevSend.gain.value = 0.0;
+
+      try { masterGain.disconnect(); } catch (_) {}
+      masterGain.connect(masterFxFilter);
+      masterFxFilter.connect(masterFxDrive);
+      masterFxDrive.connect(masterFxDriveGain);
+      masterFxDriveGain.connect(masterFxCrush);
+      masterFxCrush.connect(masterFxPumpGain);
+      masterFxPumpGain.connect(masterLimiter);
+      masterFxPumpGain.connect(masterFxWidthDelay);
+      masterFxWidthDelay.connect(masterFxWidthWet);
+      masterFxWidthWet.connect(masterLimiter);
+      masterFxPumpGain.connect(masterFxDelaySend);
+      masterFxDelaySend.connect(sharedDelayBus);
+      masterFxPumpGain.connect(masterFxRevSend);
+      masterFxRevSend.connect(sharedRevBus);
+
+      applyMasterFxNodes();
+    }
+
+    function ensureSlotFxNodes(s) {
+      if (!ctx || !masterGain || !s) return;
+      if (s.fxNodes) return;
+      if (!s.gainNode) {
+        s.gainNode = ctx.createGain();
+        s.gainNode.gain.value = s.level;
+      }
+      if (typeof ctx.createBiquadFilter !== 'function') {
+        try { s.gainNode.disconnect(); } catch (_) {}
+        s.gainNode.connect(masterGain);
+        return;
+      }
+      const eqLow = ctx.createBiquadFilter();
+      eqLow.type = 'lowshelf';
+      eqLow.frequency.value = 160;
+      eqLow.gain.value = 0;
+
+      const eqMid = ctx.createBiquadFilter();
+      eqMid.type = 'peaking';
+      eqMid.frequency.value = 2600;
+      eqMid.Q.value = 1.1;
+      eqMid.gain.value = 0;
+
+      const eqHigh = ctx.createBiquadFilter();
+      eqHigh.type = 'highshelf';
+      eqHigh.frequency.value = 7200;
+      eqHigh.gain.value = 0;
+
+      const flt = ctx.createBiquadFilter();
+      flt.type = 'lowpass';
+      flt.frequency.value = 20000;
+      flt.Q.value = 0.7;
+
+      const shaper = typeof ctx.createWaveShaper === 'function' ? ctx.createWaveShaper() : ctx.createGain();
+      if (shaper.curve !== undefined) shaper.curve = buildDriveCurve(0, 0);
+      const makeup = ctx.createGain();
+      makeup.gain.value = 1.0;
+
+      const pumpG = ctx.createGain();
+      pumpG.gain.value = 1.0;
+
+      const widthDel = ctx.createDelay(0.05);
+      widthDel.delayTime.value = 0.013;
+      const widthWet = ctx.createGain();
+      widthWet.gain.value = 0.0;
+
+      const dlySend = ctx.createGain();
+      dlySend.gain.value = 0.0;
+      const revSend = ctx.createGain();
+      revSend.gain.value = 0.0;
+
+      try { s.gainNode.disconnect(); } catch (_) {}
+      s.gainNode.connect(eqLow);
+      eqLow.connect(eqMid);
+      eqMid.connect(eqHigh);
+      eqHigh.connect(flt);
+      flt.connect(shaper);
+      shaper.connect(makeup);
+      makeup.connect(pumpG);
+      pumpG.connect(masterGain);
+      pumpG.connect(widthDel);
+      widthDel.connect(widthWet);
+      widthWet.connect(masterGain);
+      if (sharedDelayBus) {
+        pumpG.connect(dlySend);
+        dlySend.connect(sharedDelayBus);
+      }
+      if (sharedRevBus) {
+        pumpG.connect(revSend);
+        revSend.connect(sharedRevBus);
+      }
+      s.fxNodes = { eqLow, eqMid, eqHigh, flt, shaper, makeup, pumpG, widthDel, widthWet, dlySend, revSend };
+      applySlotFxNodes(s);
+    }
+
+    function applySlotFxNodes(s) {
+      if (!ctx || !s || !s.fxNodes) return;
+      const t = ctx.currentTime;
+      const n = s.fxNodes;
+      const byp = !!s.fx_bypass;
+      const fx = s.fx || defaultTrackFx();
+      const eq = byp ? 0 : clamp(fx.smart_eq || 0, -1, 1);
+      const cmp = byp ? 0 : clamp(fx.smart_comp || 0, 0, 1);
+      const drv = byp ? 0 : clamp(fx.drive || 0, 0, 1);
+      const flt = byp ? 0 : clamp(fx.filter || 0, -1, 1);
+      const wid = byp ? 0 : clamp(fx.width || 0, 0, 1);
+      const dly = byp ? 0 : clamp(fx.smart_delay || 0, 0, 1);
+      const rev = byp ? 0 : clamp(fx.smart_reverb || 0, 0, 1);
+
+      n.eqLow.gain.setTargetAtTime(-eq * 6.5 + cmp * 1.8, t, 0.015);
+      n.eqMid.gain.setTargetAtTime((eq > 0 ? eq * 4.0 : eq * 1.5) + cmp * 1.4, t, 0.015);
+      n.eqHigh.gain.setTargetAtTime(eq * 7.5 + cmp * 1.2, t, 0.015);
+
+      if (flt < -0.025) {
+        n.flt.type = 'lowpass';
+        const f = 140 * Math.pow(18500 / 140, 1 - Math.abs(flt));
+        n.flt.frequency.setTargetAtTime(clamp(f, 120, 20000), t, 0.015);
+        n.flt.Q.setTargetAtTime(0.8 + Math.abs(flt) * 5.2, t, 0.015);
+      } else if (flt > 0.025) {
+        n.flt.type = 'highpass';
+        const f = 35 * Math.pow(5200 / 35, flt);
+        n.flt.frequency.setTargetAtTime(clamp(f, 25, 6000), t, 0.015);
+        n.flt.Q.setTargetAtTime(0.8 + flt * 4.5, t, 0.015);
+      } else {
+        n.flt.type = 'lowpass';
+        n.flt.frequency.setTargetAtTime(20000, t, 0.015);
+        n.flt.Q.setTargetAtTime(0.7, t, 0.015);
+      }
+
+      if (n.shaper && n.shaper.curve !== undefined) {
+        n.shaper.curve = buildDriveCurve(drv, cmp);
+      }
+      n.makeup.gain.setTargetAtTime(1.0 + cmp * 0.25 - drv * 0.14, t, 0.02);
+      n.widthWet.gain.setTargetAtTime(wid * 0.52, t, 0.02);
+      n.dlySend.gain.setTargetAtTime(dly * 0.72, t, 0.02);
+      n.revSend.gain.setTargetAtTime(rev * 0.85, t, 0.02);
+      if (byp || (fx.pump || 0) <= 0.01) {
+        n.pumpG.gain.setTargetAtTime(1.0, t, 0.02);
+      }
+      syncPumpGateTimer();
+    }
+
+    function applyMasterFxNodes() {
+      if (!ctx || !masterFxFilter) return;
+      const t = ctx.currentTime;
+      const byp = !!config.masterFxBypass;
+      const mf = config.masterFx || defaultMasterFx();
+      const flt = byp ? 0 : clamp(mf.filter || 0, -1, 1);
+      const rev = byp ? 0 : clamp(mf.reverb || 0, 0, 1);
+      const dly = byp ? 0 : clamp(mf.delay || 0, 0, 1);
+      const drv = byp ? 0 : clamp(mf.drive || 0, 0, 1);
+      const cr = byp ? 0 : clamp(mf.crush || 0, 0, 1);
+      const wid = byp ? 0 : clamp(mf.width || 0, -1, 1);
+
+      if (flt < -0.025) {
+        masterFxFilter.type = 'lowpass';
+        const f = 130 * Math.pow(19000 / 130, 1 - Math.abs(flt));
+        masterFxFilter.frequency.setTargetAtTime(clamp(f, 110, 20000), t, 0.015);
+        masterFxFilter.Q.setTargetAtTime(0.85 + Math.abs(flt) * 6.0, t, 0.015);
+      } else if (flt > 0.025) {
+        masterFxFilter.type = 'highpass';
+        const f = 35 * Math.pow(5800 / 35, flt);
+        masterFxFilter.frequency.setTargetAtTime(clamp(f, 25, 6500), t, 0.015);
+        masterFxFilter.Q.setTargetAtTime(0.85 + flt * 5.0, t, 0.015);
+      } else {
+        masterFxFilter.type = 'lowpass';
+        masterFxFilter.frequency.setTargetAtTime(20000, t, 0.015);
+        masterFxFilter.Q.setTargetAtTime(0.7, t, 0.015);
+      }
+
+      if (masterFxDrive && masterFxDrive.curve !== undefined) {
+        masterFxDrive.curve = buildDriveCurve(drv, 0);
+      }
+      if (masterFxDriveGain) masterFxDriveGain.gain.setTargetAtTime(1.0 - drv * 0.16, t, 0.02);
+      if (masterFxCrush && masterFxCrush.curve !== undefined) {
+        masterFxCrush.curve = buildCrushCurve(cr);
+      }
+      if (masterFxDelaySend) masterFxDelaySend.gain.setTargetAtTime(dly * 0.78, t, 0.02);
+      if (masterFxRevSend) masterFxRevSend.gain.setTargetAtTime(rev * 0.92, t, 0.02);
+      if (masterFxWidthWet) masterFxWidthWet.gain.setTargetAtTime(wid > 0 ? wid * 0.52 : 0, t, 0.02);
+      if (byp || ((mf.pump || 0) <= 0.01 && (mf.trance || 0) <= 0.01)) {
+        if (masterFxPumpGain) masterFxPumpGain.gain.setTargetAtTime(1.0, t, 0.02);
+      }
+      syncPumpGateTimer();
+    }
+
+    function syncPumpGateTimer() {
+      const needMaster = !config.masterFxBypass && ((config.masterFx.pump || 0) > 0.01 || (config.masterFx.trance || 0) > 0.01);
+      const needSlot = slots.some((sl) => !sl.fx_bypass && sl.fx && (sl.fx.pump || 0) > 0.01);
+      if (!needMaster && !needSlot) {
+        if (fxModTimer !== null) {
+          clearInterval(fxModTimer);
+          fxModTimer = null;
+        }
+        return;
+      }
+      if (fxModTimer !== null || disposed) return;
+      fxModTimer = setInterval(() => {
+        if (disposed || !ctx) return;
+        const t = ctx.currentTime;
+        const beats = t * (clamp(getTempo(), 40, 240) / 60);
+        const beatFrac = beats - Math.floor(beats);
+        const step16 = Math.floor(beats * 4) % 16;
+        const gatePattern = [1, 0, 1, 1, 0, 1, 1, 0, 1, 0, 1, 1, 1, 0, 1, 0];
+        for (let i = 0; i < slots.length; i++) {
+          const sl = slots[i];
+          if (!sl.fxNodes) continue;
+          const p = (!sl.fx_bypass && sl.fx) ? clamp(sl.fx.pump || 0, 0, 1) : 0;
+          const gVal = p > 0.01 ? (1.0 - p * 0.82 * Math.pow(1.0 - beatFrac, 2.3)) : 1.0;
+          sl.fxNodes.pumpG.gain.setTargetAtTime(clamp(gVal, 0.08, 1.0), t, 0.008);
+        }
+        if (masterFxPumpGain) {
+          const mp = !config.masterFxBypass ? clamp(config.masterFx.pump || 0, 0, 1) : 0;
+          const mt = !config.masterFxBypass ? clamp(config.masterFx.trance || 0, 0, 1) : 0;
+          let mg = mp > 0.01 ? (1.0 - mp * 0.85 * Math.pow(1.0 - beatFrac, 2.2)) : 1.0;
+          if (mt > 0.01) {
+            const gOpen = gatePattern[step16] ? 1.0 : (1.0 - mt * 0.92);
+            mg *= gOpen;
+          }
+          masterFxPumpGain.gain.setTargetAtTime(clamp(mg, 0.06, 1.0), t, 0.006);
+        }
+      }, 24);
+    }
+
+    function setFxMode(mode, toggle) {
+      const m = ['none', 'track', 'master'].includes(String(mode || '').toLowerCase())
+        ? String(mode).toLowerCase()
+        : 'none';
+      config.fxMode = (toggle && config.fxMode === m) ? 'none' : m;
+      emit('state', getState());
+      return config.fxMode;
+    }
+
+    function setTrackFx(slotIdx, param, val, isDelta) {
+      const idx = clamp(slotIdx != null ? slotIdx : config.selectedSlot, 0, slots.length - 1);
+      const s = slots[idx];
+      if (!s) return null;
+      config.selectedSlot = idx;
+      let spec = null;
+      if (typeof param === 'number') spec = TRACK_FX_SPECS[param] || null;
+      else spec = TRACK_FX_SPECS.find((sp) => sp.id === String(param || '').toLowerCase()) || null;
+      if (!spec) return Object.assign({}, s.fx);
+      const cur = s.fx[spec.id] != null ? s.fx[spec.id] : spec.def;
+      const next = isDelta
+        ? clamp(cur + Number(val || 0) * (spec.max - spec.min), spec.min, spec.max)
+        : clamp(Number(val), spec.min, spec.max);
+      s.fx[spec.id] = Math.round(next * 10000) / 10000;
+      s.fx_bypass = false;
+      if (ctx) ensureSlotFxNodes(s);
+      applySlotFxNodes(s);
+      scheduleAutosave();
+      emit('slot', serializeSlot(s));
+      emit('state', getState());
+      return Object.assign({}, s.fx);
+    }
+
+    function toggleTrackFxBypass(slotIdx) {
+      const idx = clamp(slotIdx != null ? slotIdx : config.selectedSlot, 0, slots.length - 1);
+      const s = slots[idx];
+      if (!s) return false;
+      s.fx_bypass = !s.fx_bypass;
+      applySlotFxNodes(s);
+      scheduleAutosave();
+      emit('slot', serializeSlot(s));
+      emit('state', getState());
+      return s.fx_bypass;
+    }
+
+    function resetTrackFx(slotIdx) {
+      const idx = clamp(slotIdx != null ? slotIdx : config.selectedSlot, 0, slots.length - 1);
+      const s = slots[idx];
+      if (!s) return null;
+      s.fx = defaultTrackFx();
+      s.fx_bypass = false;
+      applySlotFxNodes(s);
+      scheduleAutosave();
+      emit('slot', serializeSlot(s));
+      emit('state', getState());
+      return Object.assign({}, s.fx);
+    }
+
+    function setMasterFx(param, val, isDelta) {
+      let spec = null;
+      if (typeof param === 'number') spec = MASTER_FX_SPECS[param] || null;
+      else spec = MASTER_FX_SPECS.find((sp) => sp.id === String(param || '').toLowerCase()) || null;
+      if (!spec) return Object.assign({}, config.masterFx);
+      const cur = config.masterFx[spec.id] != null ? config.masterFx[spec.id] : spec.def;
+      const next = isDelta
+        ? clamp(cur + Number(val || 0) * (spec.max - spec.min), spec.min, spec.max)
+        : clamp(Number(val), spec.min, spec.max);
+      config.masterFx[spec.id] = Math.round(next * 10000) / 10000;
+      config.masterFxBypass = false;
+      applyMasterFxNodes();
+      scheduleAutosave();
+      emit('state', getState());
+      return Object.assign({}, config.masterFx);
+    }
+
+    function toggleMasterFxBypass() {
+      config.masterFxBypass = !config.masterFxBypass;
+      applyMasterFxNodes();
+      scheduleAutosave();
+      emit('state', getState());
+      return config.masterFxBypass;
+    }
+
+    function resetMasterFx(dropOnly) {
+      if (dropOnly) {
+        config.masterFx.filter = 0;
+        config.masterFx.reverb = 0;
+        config.masterFx.delay = 0;
+        config.masterFx.trance = 0;
+      } else {
+        config.masterFx = defaultMasterFx();
+      }
+      config.masterFxBypass = false;
+      applyMasterFxNodes();
+      scheduleAutosave();
+      emit('state', getState());
+      return Object.assign({}, config.masterFx);
+    }
     const fallbackSynthVoices = new Map();
+    const clearAllUndoStack = [];
+    let lastUndoSlot = -1;
+    let lastActionWasClearAll = false;
+    let autosaveTimer = null;
+    let autosaveDbPromise = null;
+    let lastAutosaveAt = 0;
+    const AUTOSAVE_DB_NAME = 'hx_looper_autosave_v1';
+    const AUTOSAVE_STORE = 'sessions';
+    const AUTOSAVE_KEY = 'latest';
     let disposed = false;
 
-    const slots = Array.from({ length: SLOT_COUNT }, (_, idx) => ({
-      slot: idx,
-      name: 'LOOP ' + (idx + 1),
-      state: 'empty', // empty | armed | recording | overdubbing | playing | muted | stopped
-      bars: config.defaultBars || 4,
-      multiplier: 1,
-      phase: 0,
-      level: 0.85,
-      muted: false,
-      solo: false,
-      speed: 1,
-      reverse: false,
-      assignedSource: 'follow', // 'follow' | 'drums' | 'synth' | 'input_1' | 'input_2' | 'stereo_1_2' | 'all'
-      stampedSource: null, // auto-stamped capture source when recorded under 'follow'
-      sourceBadge: '', // e.g. 'DRUMS', 'BASS', 'LEAD', 'IN 1', 'IN 2', 'ST 1+2', 'ALL'
-      inputSource: null, // mirror for backward compat (null when follow)
-      layers: 0,
-      has_audio: false,
-      pcmL: null,
-      pcmR: null,
-      lengthSamples: 0,
-      sampleRate: DEFAULT_SR,
-      peaks: new Array(PEAK_BINS).fill(0),
-      undoStack: [],
-      recChunksL: [],
-      recChunksR: [],
-      recSamples: 0,
-      recStartMs: 0,
-      playStartMs: 0,
-      playStartCtxTime: 0,
-      playOffsetPhase: 0,
-      audioBuffer: null,
-      revAudioBuffer: null,
-      sourceNode: null,
-      gainNode: null,
-      lastTransitionMs: 0,
-      lastTransitionFrom: 'empty',
-    }));
+    function openAutosaveDb() {
+      if (autosaveDbPromise) return autosaveDbPromise;
+      if (typeof indexedDB === 'undefined' || !indexedDB || typeof indexedDB.open !== 'function') {
+        return Promise.resolve(null);
+      }
+      autosaveDbPromise = new Promise((resolve) => {
+        try {
+          const req = indexedDB.open(AUTOSAVE_DB_NAME, 1);
+          req.onupgradeneeded = () => {
+            try {
+              const db = req.result;
+              if (!db.objectStoreNames.contains(AUTOSAVE_STORE)) {
+                db.createObjectStore(AUTOSAVE_STORE);
+              }
+            } catch (_) {}
+          };
+          req.onsuccess = () => resolve(req.result || null);
+          req.onerror = () => resolve(null);
+        } catch (_) {
+          resolve(null);
+        }
+      });
+      return autosaveDbPromise;
+    }
+
+    function writeAutosaveNow() {
+      if (disposed) return Promise.resolve(false);
+      return openAutosaveDb().then((db) => {
+        if (!db) return false;
+        return new Promise((resolve) => {
+          try {
+            const payload = {
+              version: 1,
+              savedAt: Date.now(),
+              timingMode: config.timingMode,
+              tempo: config.tempo,
+              defaultBars: config.defaultBars,
+              slotOffset: config.slotOffset,
+              slotCount: slots.length,
+              masterLoopSamples: config.masterLoopSamples,
+              masterDurationSec: config.masterDurationSec,
+              impliedBpm: config.impliedBpm,
+              masterFx: Object.assign({}, config.masterFx),
+              masterFxBypass: !!config.masterFxBypass,
+              slots: slots.map((sl) => ({
+                slot: sl.slot,
+                name: sl.name,
+                bars: sl.bars,
+                multiplier: sl.multiplier,
+                level: sl.level,
+                muted: sl.muted,
+                speed: sl.speed,
+                reverse: sl.reverse,
+                fx: Object.assign({}, sl.fx),
+                fx_bypass: !!sl.fx_bypass,
+                assignedSource: sl.assignedSource,
+                stampedSource: sl.stampedSource,
+                sourceBadge: sl.sourceBadge,
+                layers: sl.layers,
+                has_audio: sl.has_audio,
+                lengthSamples: sl.lengthSamples,
+                sampleRate: sl.sampleRate,
+                peaks: sl.peaks.slice(),
+                pcmL: sl.has_audio && sl.pcmL ? new Float32Array(sl.pcmL) : null,
+                pcmR: sl.has_audio && sl.pcmR ? new Float32Array(sl.pcmR) : null,
+              })),
+            };
+            const tx = db.transaction(AUTOSAVE_STORE, 'readwrite');
+            tx.objectStore(AUTOSAVE_STORE).put(payload, AUTOSAVE_KEY);
+            tx.oncomplete = () => {
+              lastAutosaveAt = payload.savedAt;
+              resolve(true);
+            };
+            tx.onerror = () => resolve(false);
+          } catch (_) {
+            resolve(false);
+          }
+        });
+      });
+    }
+
+    function scheduleAutosave() {
+      if (disposed || typeof indexedDB === 'undefined') return;
+      if (autosaveTimer !== null) clearTimeout(autosaveTimer);
+      autosaveTimer = setTimeout(() => {
+        autosaveTimer = null;
+        writeAutosaveNow();
+      }, 350);
+    }
+
+    function restoreAutosave() {
+      return openAutosaveDb().then((db) => {
+        if (!db || disposed) return false;
+        return new Promise((resolve) => {
+          try {
+            const tx = db.transaction(AUTOSAVE_STORE, 'readonly');
+            const req = tx.objectStore(AUTOSAVE_STORE).get(AUTOSAVE_KEY);
+            req.onsuccess = () => {
+              const data = req.result;
+              if (!data || !Array.isArray(data.slots) || !data.slots.some((x) => x && x.has_audio && x.pcmL)) {
+                resolve(false);
+                return;
+              }
+              // Never overwrite live loops recorded during this session
+              if (slots.some((sl) => sl.has_audio || sl.state === 'recording' || sl.state === 'overdubbing')) {
+                resolve(false);
+                return;
+              }
+              const wantCount = Math.min(MAX_SLOTS, Math.max(SLOT_COUNT, data.slotCount || data.slots.length));
+              while (slots.length < wantCount) {
+                slots.push(makeSlot(slots.length, 'input_1'));
+              }
+              if (data.timingMode && VALID_TIMING_MODES.includes(data.timingMode)) config.timingMode = data.timingMode;
+              if (typeof data.defaultBars === 'number' && data.defaultBars >= 1) config.defaultBars = clamp(data.defaultBars, 1, 16);
+              if (typeof data.slotOffset === 'number') config.slotOffset = clamp(data.slotOffset, 0, Math.max(0, slots.length - 8));
+              if (typeof data.masterLoopSamples === 'number' && data.masterLoopSamples > 0) config.masterLoopSamples = data.masterLoopSamples;
+              if (typeof data.masterDurationSec === 'number') config.masterDurationSec = data.masterDurationSec;
+              if (typeof data.impliedBpm === 'number') config.impliedBpm = data.impliedBpm;
+              if (data.masterFx && typeof data.masterFx === 'object') {
+                config.masterFx = Object.assign(defaultMasterFx(), data.masterFx);
+                config.masterFxBypass = !!data.masterFxBypass;
+                applyMasterFxNodes();
+              }
+              lastAutosaveAt = Number(data.savedAt || Date.now());
+
+              for (let i = 0; i < Math.min(slots.length, data.slots.length); i++) {
+                const src = data.slots[i];
+                const dst = slots[i];
+                if (!src || !dst) continue;
+                dst.bars = src.bars || 4;
+                dst.multiplier = src.multiplier || 1;
+                dst.level = clamp(src.level != null ? src.level : 0.85, 0, 1);
+                dst.muted = !!src.muted;
+                dst.speed = VALID_SPEEDS.includes(src.speed) ? src.speed : 1;
+                dst.reverse = !!src.reverse;
+                if (src.fx && typeof src.fx === 'object') {
+                  dst.fx = Object.assign(defaultTrackFx(), src.fx);
+                  dst.fx_bypass = !!src.fx_bypass;
+                }
+                dst.assignedSource = src.assignedSource || 'follow';
+                dst.stampedSource = src.stampedSource || null;
+                dst.sourceBadge = src.sourceBadge || '';
+                dst.inputSource = dst.assignedSource === 'follow' ? null : dst.assignedSource;
+                if (src.has_audio && src.pcmL && src.lengthSamples > 0) {
+                  dst.pcmL = src.pcmL instanceof Float32Array ? src.pcmL : new Float32Array(src.pcmL);
+                  dst.pcmR = src.pcmR instanceof Float32Array ? src.pcmR : new Float32Array(src.pcmR || dst.pcmL);
+                  dst.lengthSamples = src.lengthSamples;
+                  dst.sampleRate = src.sampleRate || DEFAULT_SR;
+                  dst.has_audio = true;
+                  dst.layers = Math.max(1, src.layers || 1);
+                  dst.state = 'stopped'; // Restored safely stopped so audio never blasts unexpectedly on boot
+                  dst.peaks = Array.isArray(src.peaks) && src.peaks.length === PEAK_BINS
+                    ? src.peaks.slice()
+                    : computePeaks(dst.pcmL, dst.pcmR, dst.lengthSamples, PEAK_BINS);
+                  rebuildSlotBuffers(dst);
+                }
+              }
+              emit('autosave_restored', { savedAt: lastAutosaveAt, count: slots.filter((x) => x.has_audio).length });
+              emit('state', getState());
+              resolve(true);
+            };
+            req.onerror = () => resolve(false);
+          } catch (_) {
+            resolve(false);
+          }
+        });
+      });
+    }
+
+    function clearAutosave() {
+      return openAutosaveDb().then((db) => {
+        if (!db) return false;
+        return new Promise((resolve) => {
+          try {
+            const tx = db.transaction(AUTOSAVE_STORE, 'readwrite');
+            tx.objectStore(AUTOSAVE_STORE).delete(AUTOSAVE_KEY);
+            tx.oncomplete = () => { lastAutosaveAt = 0; resolve(true); };
+            tx.onerror = () => resolve(false);
+          } catch (_) { resolve(false); }
+        });
+      });
+    }
+
+    function makeSlot(idx, assignedSrc) {
+      const src = assignedSrc && VALID_SLOT_SOURCES.includes(assignedSrc) ? assignedSrc : 'follow';
+      const s = {
+        slot: idx,
+        name: 'LOOP ' + (idx + 1),
+        state: 'empty', // empty | armed | recording | overdubbing | playing | muted | stopped
+        bars: config.defaultBars || 4,
+        multiplier: 1,
+        phase: 0,
+        level: 0.85,
+        muted: false,
+        solo: false,
+        speed: 1,
+        reverse: false,
+        fx: defaultTrackFx(),
+        fx_bypass: false,
+        fxNodes: null,
+        assignedSource: src,
+        stampedSource: src === 'follow' ? null : src,
+        sourceBadge: src === 'follow' ? '' : sourceToBadge(src),
+        inputSource: src === 'follow' ? null : src,
+        layers: 0,
+        has_audio: false,
+        pcmL: null,
+        pcmR: null,
+        lengthSamples: 0,
+        sampleRate: DEFAULT_SR,
+        peaks: new Array(PEAK_BINS).fill(0),
+        undoStack: [],
+        recChunksL: [],
+        recChunksR: [],
+        recSamples: 0,
+        recStartMs: 0,
+        waitForOnset: false,
+        onsetSearchedSamples: 0,
+        overdubCursor: 0,
+        playStartMs: 0,
+        playStartCtxTime: 0,
+        playOffsetPhase: 0,
+        audioBuffer: null,
+        revAudioBuffer: null,
+        sourceNode: null,
+        gainNode: null,
+        lastTransitionMs: 0,
+        lastTransitionFrom: 'empty',
+      };
+      if (ctx && masterGain) {
+        const g = ctx.createGain();
+        g.gain.value = s.level;
+        s.gainNode = g;
+        ensureSlotFxNodes(s);
+      }
+      return s;
+    }
+
+    const slots = Array.from({ length: SLOT_COUNT }, (_, idx) => makeSlot(idx, 'follow'));
+
+    function addTrack(opts) {
+      if (slots.length >= MAX_SLOTS) return serializeSlot(slots[slots.length - 1]);
+      const defSrc = (opts && opts.inputSource)
+        || (isHardwareInputSource(config.globalInput) ? config.globalInput : 'input_1');
+      const s = makeSlot(slots.length, defSrc);
+      slots.push(s);
+      if (isHardwareInputSource(defSrc) && config.inputStatus !== 'ready' && config.inputStatus !== 'requesting') {
+        enableLiveInput();
+      }
+      emit('slot', serializeSlot(s));
+      emit('state', getState());
+      return serializeSlot(s);
+    }
+
+    function pageRight(opts) {
+      let created = false;
+      if (config.slotOffset + 8 >= slots.length && slots.length < MAX_SLOTS) {
+        addTrack(opts);
+        created = true;
+      }
+      const maxOff = Math.max(0, slots.length - 8);
+      config.slotOffset = Math.min(maxOff, config.slotOffset + 1);
+      config.selectedSlot = Math.min(slots.length - 1, config.slotOffset + 7);
+      emit('state', getState());
+      return {
+        slotOffset: config.slotOffset,
+        slotCount: slots.length,
+        selectedSlot: config.selectedSlot,
+        created,
+        newSlot: serializeSlot(slots[config.selectedSlot]),
+      };
+    }
+
+    function pageLeft() {
+      config.slotOffset = Math.max(0, config.slotOffset - 1);
+      if (config.selectedSlot > config.slotOffset + 7) {
+        config.selectedSlot = config.slotOffset + 7;
+      }
+      emit('state', getState());
+      return { slotOffset: config.slotOffset, slotCount: slots.length, selectedSlot: config.selectedSlot, created: false };
+    }
+
+    function setSlotOffset(off) {
+      const maxOff = Math.max(0, slots.length - 8);
+      config.slotOffset = clamp(Math.round(Number(off) || 0), 0, maxOff);
+      emit('state', getState());
+      return config.slotOffset;
+    }
 
     function emit(ev, payload) {
       const set = listeners.get(ev);
@@ -352,7 +1168,7 @@
     }
 
     function effectiveInputSource(slotIdx) {
-      const s = slots[clamp(slotIdx, 0, SLOT_COUNT - 1)];
+      const s = slots[clamp(slotIdx, 0, slots.length - 1)];
       if (!s) return config.globalInput;
       if (s.assignedSource && s.assignedSource !== 'follow') {
         return s.assignedSource;
@@ -366,7 +1182,7 @@
     }
 
     function activeRecordingSlot() {
-      for (let i = 0; i < SLOT_COUNT; i++) {
+      for (let i = 0; i < slots.length; i++) {
         if (slots[i].state === 'recording' || slots[i].state === 'overdubbing') return slots[i];
       }
       return null;
@@ -430,7 +1246,11 @@
         return null;
       }
       try {
-        ctx = new AC();
+        try {
+          ctx = new AC({ latencyHint: 'interactive' });
+        } catch (_) {
+          ctx = new AC();
+        }
         config.hasWebAudio = true;
       } catch (_) {
         config.hasWebAudio = false;
@@ -440,18 +1260,24 @@
       masterGain = ctx.createGain();
       masterGain.gain.value = 0.92;
 
-      if (typeof ctx.createDynamicsCompressor === 'function') {
-        masterLimiter = ctx.createDynamicsCompressor();
-        masterLimiter.threshold.value = -2.0;
-        masterLimiter.knee.value = 6.0;
-        masterLimiter.ratio.value = 12.0;
-        masterLimiter.attack.value = 0.002;
-        masterLimiter.release.value = 0.08;
+      // Zero-latency tanh soft-clipper on the live monitor bus instead of DynamicsCompressorNode
+      // (WebAudio DynamicsCompressorNode adds a hardcoded 6ms lookahead delay on every hit).
+      if (typeof ctx.createWaveShaper === 'function') {
+        masterLimiter = ctx.createWaveShaper();
+        const n = 2048;
+        const curve = new Float32Array(n);
+        for (let i = 0; i < n; i++) {
+          const x = (i * 2) / (n - 1) - 1;
+          curve[i] = Math.tanh(x * 1.15) / Math.tanh(1.15);
+        }
+        masterLimiter.curve = curve;
+        masterLimiter.oversample = 'none';
         masterGain.connect(masterLimiter);
         masterLimiter.connect(ctx.destination);
       } else {
         masterGain.connect(ctx.destination);
       }
+      buildMasterFxBus();
 
       // Dedicated zero-bleed capture & metering bus (stereo)
       captureBus = ctx.createGain();
@@ -481,9 +1307,9 @@
       // Dedicated Synth Bus (HX.mpeSynth + fallback synth):
       // Always heard live on masterGain; gated cleanly into captureBus via synthToCapture
       synthBus = ctx.createGain();
-      synthBus.gain.value = 0.88;
+      synthBus.gain.value = 1.08;
       synthMonitorGain = ctx.createGain();
-      synthMonitorGain.gain.value = 0.92;
+      synthMonitorGain.gain.value = 1.0;
       synthBus.connect(synthMonitorGain);
       synthMonitorGain.connect(masterGain);
 
@@ -508,22 +1334,66 @@
 
       noiseBuffer = buildNoiseBuffer(ctx);
 
-      // Per-slot playback gains -> masterGain (never loop back into captureBus!)
-      for (let i = 0; i < SLOT_COUNT; i++) {
+      // Per-slot playback gains -> Per-Slot Smart FX -> masterGain (never loop back into captureBus!)
+      for (let i = 0; i < slots.length; i++) {
         const g = ctx.createGain();
         g.gain.value = slots[i].level;
-        g.connect(masterGain);
         slots[i].gainNode = g;
+        ensureSlotFxNodes(slots[i]);
+        if (slots[i].has_audio && slots[i].pcmL && !slots[i].audioBuffer) {
+          rebuildSlotBuffers(slots[i]);
+        }
       }
 
+      // Install ScriptProcessor fallback immediately so capture works synchronously on frame 0,
+      // then seamlessly upgrade to the real-time AudioWorklet thread (zero main-thread glitches!).
       if (typeof ctx.createScriptProcessor === 'function') {
-        captureProc = ctx.createScriptProcessor(1024, 2, 2);
+        captureProc = ctx.createScriptProcessor(2048, 2, 2);
         captureSink = ctx.createGain();
         captureSink.gain.value = 0.0;
         captureProc.onaudioprocess = handleAudioProcess;
         captureBus.connect(captureProc);
         captureProc.connect(captureSink);
         captureSink.connect(ctx.destination);
+      }
+
+      if (ctx.audioWorklet && typeof ctx.audioWorklet.addModule === 'function' && typeof root.AudioWorkletNode === 'function' && !captureWorkletLoading) {
+        captureWorkletLoading = true;
+        ctx.audioWorklet.addModule('js/looper_worklet.js').then(() => {
+          if (disposed || !ctx || !captureBus) return;
+          try {
+            const node = new root.AudioWorkletNode(ctx, 'hx-looper-capture', {
+              numberOfInputs: 1,
+              numberOfOutputs: 1,
+              outputChannelCount: [2],
+            });
+            node.port.onmessage = (ev) => {
+              const msg = ev && ev.data;
+              if (!msg || msg.type !== 'chunk') return;
+              ingestAudioBlock(msg.l, msg.r, msg.n, msg.peakL, msg.peakR);
+            };
+            captureBus.connect(node);
+            if (!captureSink) {
+              captureSink = ctx.createGain();
+              captureSink.gain.value = 0.0;
+              captureSink.connect(ctx.destination);
+            }
+            node.connect(captureSink);
+            captureWorklet = node;
+            captureWorkletReady = true;
+            // Detach main-thread ScriptProcessor now that real-time AudioWorklet is live!
+            if (captureProc) {
+              try { captureProc.disconnect(); } catch (_) {}
+              captureProc.onaudioprocess = null;
+              captureProc = null;
+            }
+            syncWorkletCaptureActive();
+          } catch (_) {
+            captureWorkletReady = false;
+          }
+        }).catch(() => {
+          captureWorkletReady = false;
+        });
       }
 
       connectExternalEngines();
@@ -549,7 +1419,7 @@
     }
 
     /* ── Zero-Bleed Bus Gating Matrix ── */
-    function updateInputRouting() {
+    function updateInputRouting(immediate) {
       const active = activeRecordingSlot();
       const src = active ? effectiveInputSource(active.slot) : config.globalInput;
       const gates = computeGateMatrix(src);
@@ -562,7 +1432,15 @@
       const setG = (node, val) => {
         if (!node) return;
         try {
-          node.gain.setTargetAtTime(val, t, 0.005);
+          if (immediate && typeof node.gain.setValueAtTime === 'function') {
+            if (typeof node.gain.cancelScheduledValues === 'function') {
+              node.gain.cancelScheduledValues(t);
+            }
+            node.gain.setValueAtTime(val, t);
+            node.gain.value = val;
+          } else {
+            node.gain.setTargetAtTime(val, t, 0.005);
+          }
         } catch (_) {
           node.gain.value = val;
         }
@@ -736,51 +1614,150 @@
       return Promise.resolve(true);
     }
 
-    /* ── Real-Time Capture & Seamless Overdubbing ── */
-    function handleAudioProcess(ev) {
-      if (disposed) return;
-      const inBuf = ev.inputBuffer;
-      const inL = inBuf.getChannelData(0);
-      const inR = inBuf.numberOfChannels > 1 ? inBuf.getChannelData(1) : inL;
-      const n = inL.length;
+    function syncWorkletCaptureActive() {
+      const need = slots.some((sl) => sl.state === 'recording' || sl.state === 'overdubbing');
+      if (captureWorklet && captureWorkletReady && captureWorklet.port) {
+        try {
+          captureWorklet.port.postMessage({ type: 'active', value: need });
+        } catch (_) {}
+      }
+    }
 
-      let pkL = 0;
-      let pkR = 0;
-      for (let i = 0; i < n; i += 2) {
-        const aL = Math.abs(inL[i]);
-        const aR = Math.abs(inR[i]);
-        if (aL > pkL) pkL = aL;
-        if (aR > pkR) pkR = aR;
+    function stopRecWatchdog() {
+      if (recWatchdogTimer !== null) {
+        clearInterval(recWatchdogTimer);
+        recWatchdogTimer = null;
+      }
+    }
+
+    function startRecWatchdog() {
+      if (recWatchdogTimer !== null) return;
+      recWatchdogTimer = setInterval(() => {
+        if (disposed) {
+          stopRecWatchdog();
+          return;
+        }
+        if (ctx && ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+          try { ctx.resume(); } catch (_) {}
+        }
+        let anyRec = false;
+        const sr = getSampleRate();
+        for (let si = 0; si < slots.length; si++) {
+          const s = slots[si];
+          if (s.state !== 'recording') continue;
+          anyRec = true;
+          const elapsedSec = Math.max(0, (nowMs() - s.recStartMs) / 1000);
+          const isFirstLoop = config.masterLoopSamples <= 0;
+          if (config.timingMode === 'grid' && isFirstLoop) {
+            const targetSamples = barsToSamples(s.bars);
+            const targetSec = targetSamples / sr;
+            // When real audio samples are flowing from AudioWorklet/WebAudio, let the exact
+            // audio-thread sample counter own the loop end (never cut short by wall-clock drift!).
+            // Only use wall-clock auto-close when headless (!ctx) or audio capture stalled (recSamples === 0).
+            const audioThreadActive = !!(ctx && (s.recSamples > 0 || s.waitForOnset));
+            if ((!audioThreadActive && elapsedSec >= targetSec) || (audioThreadActive && elapsedSec >= targetSec + 0.35)) {
+              finalizeRecording(si, true);
+              continue;
+            }
+          } else if (!isFirstLoop && config.masterLoopSamples > 0) {
+            const masterSec = Math.max(0.05, config.masterLoopSamples / sr);
+            const curMult = Math.max(1, Math.floor(elapsedSec / masterSec) + 1);
+            const masterBars = Math.max(1, Math.round(masterSec / (4 * (60 / getTempo()))));
+            const liveBars = clamp(masterBars * curMult, 1, 64);
+            if (s.multiplier !== curMult || s.bars !== liveBars) {
+              s.multiplier = curMult;
+              s.bars = liveBars;
+              emit('slot', serializeSlot(s));
+              emit('state', getState());
+            }
+          }
+          if (elapsedSec >= MAX_LOOP_SEC || s.recSamples >= sr * MAX_LOOP_SEC) {
+            finalizeRecording(si, true);
+          }
+        }
+        if (!anyRec) {
+          stopRecWatchdog();
+        }
+      }, 30);
+    }
+
+    /* ── Real-Time Capture & Seamless Overdubbing (AudioWorklet + ScriptProcessor fallback) ── */
+    function ingestAudioBlock(inL, inR, n, prePeakL, prePeakR) {
+      if (disposed || !inL || n <= 0) return;
+      const sr = getSampleRate();
+      let pkL = prePeakL != null ? prePeakL : 0;
+      let pkR = prePeakR != null ? prePeakR : 0;
+      if (prePeakL == null) {
+        for (let i = 0; i < n; i += 2) {
+          const aL = Math.abs(inL[i]);
+          const aR = Math.abs(inR[i]);
+          if (aL > pkL) pkL = aL;
+          if (aR > pkR) pkR = aR;
+        }
       }
       inputLevelL = Math.max(pkL, inputLevelL * 0.72);
       inputLevelR = Math.max(pkR, inputLevelR * 0.72);
 
-      for (let si = 0; si < SLOT_COUNT; si++) {
+      for (let si = 0; si < slots.length; si++) {
         const s = slots[si];
         if (s.state === 'recording') {
-          const copyL = new Float32Array(n);
-          const copyR = new Float32Array(n);
-          copyL.set(inL);
-          copyR.set(inR);
+          let srcL = inL;
+          let srcR = inR;
+          let takeN = n;
+
+          // Onset-lock for L1 first-hit recording: skip pre-roll pipeline latency silence (up to 160ms)
+          // so Beat 1 of Bar 1 lands DEAD ON SAMPLE 0 instead of 30-80ms late!
+          if (s.waitForOnset) {
+            let onsetIdx = -1;
+            const thresh = 0.0025;
+            for (let i = 0; i < n; i++) {
+              if (Math.abs(inL[i]) > thresh || Math.abs(inR[i]) > thresh) {
+                onsetIdx = i;
+                break;
+              }
+            }
+            if (onsetIdx >= 0) {
+              const startIdx = Math.max(0, onsetIdx - 16); // 0.33ms micro pre-roll preserves full kick transient
+              srcL = inL.subarray(startIdx, n);
+              srcR = inR.subarray(startIdx, n);
+              takeN = n - startIdx;
+              s.waitForOnset = false;
+              s.recStartMs = nowMs() - Math.round((takeN / sr) * 1000);
+            } else {
+              s.onsetSearchedSamples += n;
+              if (s.onsetSearchedSamples >= Math.round(sr * 0.16)) {
+                s.waitForOnset = false;
+              } else {
+                continue;
+              }
+            }
+          }
+
+          const copyL = new Float32Array(takeN);
+          const copyR = new Float32Array(takeN);
+          copyL.set(srcL.subarray(0, takeN));
+          copyR.set(srcR.subarray(0, takeN));
           s.recChunksL.push(copyL);
           s.recChunksR.push(copyR);
-          s.recSamples += n;
+          s.recSamples += takeN;
 
           const bin = Math.floor(getSlotPhase(si) * PEAK_BINS) % PEAK_BINS;
           s.peaks[bin] = Math.max(s.peaks[bin] * 0.6, clamp(Math.max(pkL, pkR) * 1.4, 0, 1));
 
-          if (config.timingMode === 'grid') {
+          const isFirstLoop = config.masterLoopSamples <= 0;
+          if (config.timingMode === 'grid' && isFirstLoop) {
             const target = barsToSamples(s.bars);
-            if (s.recSamples >= target) {
+            // Capture 2048 extra overhang samples (~42ms) past bar end for seamless wrap-tail crossfade!
+            const overhang = Math.min(2048, Math.floor(target / 12));
+            if (s.recSamples >= target + overhang) {
               finalizeRecording(si, true);
             }
-          } else if (s.recSamples >= getSampleRate() * MAX_LOOP_SEC) {
+          } else if (s.recSamples >= sr * MAX_LOOP_SEC) {
             finalizeRecording(si, true);
           }
         } else if (s.state === 'overdubbing' && s.pcmL && s.lengthSamples > 0) {
           const len = s.lengthSamples;
-          const phase = getSlotPhase(si);
-          const baseIdx = Math.floor(phase * len) % len;
+          const baseIdx = s.overdubCursor % len;
           const bufL = s.audioBuffer ? s.audioBuffer.getChannelData(0) : null;
           const bufR = s.audioBuffer && s.audioBuffer.numberOfChannels > 1 ? s.audioBuffer.getChannelData(1) : null;
           const revL = s.revAudioBuffer ? s.revAudioBuffer.getChannelData(0) : null;
@@ -798,11 +1775,21 @@
             if (revL) revL[len - 1 - fwdIdx] = mixedL;
             if (revR) revR[len - 1 - fwdIdx] = mixedR;
           }
+          s.overdubCursor = (baseIdx + n) % len;
 
+          const phase = baseIdx / len;
           const bin = Math.floor((s.reverse ? (1 - phase) : phase) * PEAK_BINS) % PEAK_BINS;
           s.peaks[bin] = clamp(Math.max(s.peaks[bin], Math.max(pkL, pkR) * 1.25), 0, 1);
         }
       }
+    }
+
+    function handleAudioProcess(ev) {
+      if (disposed || captureWorkletReady) return;
+      const inBuf = ev.inputBuffer;
+      const inL = inBuf.getChannelData(0);
+      const inR = inBuf.numberOfChannels > 1 ? inBuf.getChannelData(1) : inL;
+      ingestAudioBlock(inL, inR, inL.length);
     }
 
     /* ── Playback AudioBuffer & Source Node Management ── */
@@ -843,7 +1830,7 @@
 
     function updateAllSlotGains() {
       const anySolo = slots.some((sl) => sl.solo);
-      for (let i = 0; i < SLOT_COUNT; i++) {
+      for (let i = 0; i < slots.length; i++) {
         const s = slots[i];
         const audible = !s.muted && s.state !== 'muted' && (!anySolo || s.solo);
         const gainVal = audible ? clamp(s.level, 0, 1) : 0;
@@ -883,6 +1870,8 @@
 
     /* ── Undo Snapshots ── */
     function pushUndo(s) {
+      lastUndoSlot = s.slot;
+      lastActionWasClearAll = false;
       const snap = {
         state: s.state,
         bars: s.bars,
@@ -923,7 +1912,7 @@
     }
 
     /* ── Recording Start (with Auto-Stamp) & Finalization (Grid vs Freeform) ── */
-    function startRecording(slotIdx) {
+    function startRecording(slotIdx, opts) {
       const s = slots[slotIdx];
       ensureContext();
       stopSlotSource(s);
@@ -938,6 +1927,8 @@
       s.recChunksR = [];
       s.recSamples = 0;
       s.recStartMs = nowMs();
+      s.waitForOnset = !!(opts && opts.fromFirstHit && config.masterLoopSamples <= 0 && ctx);
+      s.onsetSearchedSamples = 0;
       s.peaks = new Array(PEAK_BINS).fill(0);
       config.selectedSlot = slotIdx;
 
@@ -954,56 +1945,123 @@
       if (isHardwareInputSource(src) && config.inputStatus !== 'ready' && config.inputStatus !== 'requesting') {
         enableLiveInput();
       }
-      updateInputRouting();
+      updateInputRouting(true);
+      syncWorkletCaptureActive();
+      startRecWatchdog();
       emit('slot', serializeSlot(s));
       emit('state', getState());
       return serializeSlot(s);
+    }
+
+    function snapLayeredMultiplier(ratio) {
+      if (!Number.isFinite(ratio) || ratio <= 1 + LATE_TAP_GRACE + 1e-6) return 1;
+      const k = Math.max(1, Math.floor(ratio));
+      const frac = ratio - k;
+      return frac <= LATE_TAP_GRACE + 1e-6 ? k : (k + 1);
+    }
+
+    function snapFirstLoopBars(elapsedBars, fallbackBars) {
+      const candidates = [1, 2, 4, 8, 16];
+      if (!Number.isFinite(elapsedBars) || elapsedBars <= 0.15) {
+        return Math.max(1, fallbackBars || 4);
+      }
+      // Late-tap grace: if user tapped slightly after a bar candidate (<= 35% of that bar count, capped at 1 bar), cut there!
+      for (let i = candidates.length - 1; i >= 0; i--) {
+        const c = candidates[i];
+        const grace = Math.min(1.0, c * LATE_TAP_GRACE);
+        if (elapsedBars >= c && elapsedBars <= c + grace) return c;
+      }
+      // Otherwise pick nearest musical bar length
+      let best = candidates[0];
+      let bestDist = Infinity;
+      for (let i = 0; i < candidates.length; i++) {
+        const d = Math.abs(elapsedBars - candidates[i]);
+        if (d < bestDist) {
+          bestDist = d;
+          best = candidates[i];
+        }
+      }
+      return best;
     }
 
     function finalizeRecording(slotIdx, autoFromCycle) {
       const s = slots[slotIdx];
       const sr = getSampleRate();
       const captured = s.recSamples;
+      const elapsedSec = Math.max(0.05, (nowMs() - s.recStartMs) / 1000);
+      const exactSec = captured > 0 ? Math.max(0.05, captured / sr) : elapsedSec;
+      const exactSamples = captured > 0 ? captured : Math.max(1024, Math.round(elapsedSec * sr));
       let targetLen;
       let startPhase = 0;
 
-      if (config.timingMode === 'freeform') {
-        const elapsedSec = Math.max(0.05, (nowMs() - s.recStartMs) / 1000);
-        const exactSec = captured > 0 ? Math.max(0.05, captured / sr) : elapsedSec;
+      if (config.masterLoopSamples > 0) {
+        // Layered loop (L2..L8) in EITHER Grid or Freeform mode:
+        // Keeps recording past L1's length (1x, 2x, 3x...) until stopped, with smart late-tap trim
+        // (stopping up to 35% past a cycle boundary cuts cleanly at that boundary and starts looping in phase!).
+        const masterSamples = config.masterLoopSamples;
+        const ratio = exactSamples / masterSamples;
+        const mult = snapLayeredMultiplier(ratio);
+        s.multiplier = mult;
+        targetLen = Math.max(1024, Math.min(masterSamples * mult, sr * MAX_LOOP_SEC));
+        const masterSec = masterSamples / sr;
+        const bpmRef = (config.timingMode === 'freeform' && config.impliedBpm) ? config.impliedBpm : getTempo();
+        const masterBars = Math.max(1, Math.round(masterSec / (4 * (60 / bpmRef))));
+        s.bars = clamp(Math.max(1, Math.round(masterBars * mult)), 1, 64);
 
-        if (config.masterDurationSec === null) {
-          const masterSamples = Math.max(1024, Math.min(Math.round(exactSec * sr), sr * MAX_LOOP_SEC));
-          config.masterDurationSec = Number((masterSamples / sr).toFixed(4));
-          config.masterLoopSamples = masterSamples;
-          config.masterOriginMs = nowMs();
-          config.impliedBpm = estimateImpliedBpm(config.masterDurationSec);
-          s.multiplier = 1;
-          s.bars = clamp(Math.max(1, Math.round(config.masterDurationSec / (4 * (60 / config.impliedBpm)))), 1, 16);
-          targetLen = masterSamples;
-          startPhase = 0;
-        } else {
-          const masterSec = Math.max(0.05, config.masterDurationSec);
-          const masterSamples = config.masterLoopSamples > 0
-            ? config.masterLoopSamples
-            : Math.max(1024, Math.round(masterSec * sr));
-          const mult = Math.max(1, Math.round(exactSec / masterSec));
-          s.multiplier = mult;
-          targetLen = Math.min(masterSamples * mult, sr * MAX_LOOP_SEC);
-          const implied = config.impliedBpm || estimateImpliedBpm(masterSec);
-          s.bars = clamp(Math.max(1, Math.round((targetLen / sr) / (4 * (60 / implied)))), 1, 16);
-          const totalDurSec = targetLen / sr;
-          const sinceOrigin = Math.max(0, (nowMs() - config.masterOriginMs) / 1000);
-          startPhase = (sinceOrigin % totalDurSec) / totalDurSec;
-        }
-      } else {
-        const bars = Math.max(1, s.bars || config.defaultBars || 4);
-        s.bars = bars;
+        // Phase-lock seamlessly to where recStartMs landed in the loop cycle
+        const totalDurSec = targetLen / sr;
+        const sinceRecStart = Math.max(0, (nowMs() - s.recStartMs) / 1000);
+        startPhase = totalDurSec > 0 ? ((sinceRecStart % totalDurSec) / totalDurSec) : 0;
+      } else if (config.timingMode === 'freeform') {
+        const masterSamples = Math.max(1024, Math.min(Math.round(exactSec * sr), sr * MAX_LOOP_SEC));
+        config.masterDurationSec = Number((masterSamples / sr).toFixed(4));
+        config.masterLoopSamples = masterSamples;
+        config.masterOriginMs = nowMs();
+        config.impliedBpm = estimateImpliedBpm(config.masterDurationSec);
         s.multiplier = 1;
-        targetLen = barsToSamples(bars);
-        if (config.masterLoopSamples <= 0) {
-          config.masterLoopSamples = targetLen;
-          config.masterOriginMs = nowMs();
+        s.bars = clamp(Math.max(1, Math.round(config.masterDurationSec / (4 * (60 / config.impliedBpm)))), 1, 16);
+        targetLen = masterSamples;
+        startPhase = 0;
+      } else {
+        // First loop (L1) in Grid mode:
+        // - Auto-close at s.bars (exact grid cycle): lock to exact bar length (capped at captured if audio was shorter).
+        // - Manual stop (!autoFromCycle): NEVER pad dead silence past captured audio!
+        //   If tapped slightly late after a completed musical bar boundary (captured >= barLen), trim back cleanly
+        //   to that exact bar (using the extra audio as seamless wrap-tail crossfade). Otherwise cut right at
+        //   captured so the loop restarts IMMEDIATELY on Beat 1 with zero trailing silence!
+        const barSec = 4 * (60 / getTempo());
+        if (autoFromCycle) {
+          const bars = Math.max(1, s.bars || config.defaultBars || 4);
+          s.bars = bars;
+          s.multiplier = 1;
+          targetLen = barsToSamples(bars);
+          if (captured >= 2048 && captured < targetLen) {
+            targetLen = captured;
+          }
+        } else {
+          const elapsedBars = exactSec / barSec;
+          const candidates = [1, 2, 4, 8, 16];
+          let snappedBars = 0;
+          for (let i = candidates.length - 1; i >= 0; i--) {
+            const c = candidates[i];
+            const grace = Math.min(1.0, c * LATE_TAP_GRACE);
+            if (elapsedBars >= c && elapsedBars <= c + grace) {
+              snappedBars = c;
+              break;
+            }
+          }
+          if (snappedBars > 0 && captured >= barsToSamples(snappedBars)) {
+            s.bars = snappedBars;
+            targetLen = barsToSamples(snappedBars);
+          } else {
+            targetLen = Math.max(1024, Math.min(exactSamples, sr * MAX_LOOP_SEC));
+            s.bars = clamp(Math.max(1, Math.round(exactSec / barSec)), 1, 16);
+          }
+          s.multiplier = 1;
         }
+        startPhase = 0;
+        config.masterLoopSamples = targetLen;
+        config.masterOriginMs = nowMs();
       }
 
       let pcmL;
@@ -1011,16 +2069,37 @@
       if (captured > 0 && s.recChunksL.length > 0) {
         pcmL = new Float32Array(targetLen);
         pcmR = new Float32Array(targetLen);
+        // Extract up to 2048 overhang tail samples past targetLen for seamless wrap-tail crossfade
+        const ovAvail = Math.max(0, captured - targetLen);
+        const ovTake = Math.min(ovAvail, 2048);
+        const overhangL = ovTake >= 16 ? new Float32Array(ovTake) : null;
+        const overhangR = ovTake >= 16 ? new Float32Array(ovTake) : null;
         let offset = 0;
-        for (let c = 0; c < s.recChunksL.length && offset < targetLen; c++) {
+        let ovOffset = 0;
+        for (let c = 0; c < s.recChunksL.length; c++) {
           const cL = s.recChunksL[c];
           const cR = s.recChunksR[c];
-          const take = Math.min(cL.length, targetLen - offset);
-          pcmL.set(cL.subarray(0, take), offset);
-          pcmR.set(cR.subarray(0, take), offset);
-          offset += take;
+          let chunkPos = 0;
+          if (offset < targetLen) {
+            const take = Math.min(cL.length, targetLen - offset);
+            pcmL.set(cL.subarray(0, take), offset);
+            pcmR.set(cR.subarray(0, take), offset);
+            offset += take;
+            chunkPos = take;
+          }
+          if (overhangL && chunkPos < cL.length && ovOffset < ovTake) {
+            const rem = Math.min(cL.length - chunkPos, ovTake - ovOffset);
+            overhangL.set(cL.subarray(chunkPos, chunkPos + rem), ovOffset);
+            overhangR.set(cR.subarray(chunkPos, chunkPos + rem), ovOffset);
+            ovOffset += rem;
+          }
+          if (offset >= targetLen && (!overhangL || ovOffset >= ovTake)) break;
         }
-        applyLoopCrossfade(pcmL, pcmR, targetLen);
+        applyLoopCrossfade(pcmL, pcmR, targetLen, overhangL, overhangR);
+      } else if (ctx) {
+        // Live WebAudio active without any input signal yet: keep clean silence rather than synthetic beep
+        pcmL = new Float32Array(targetLen);
+        pcmR = new Float32Array(targetLen);
       } else {
         const sim = buildSynthesizedMockPcm(targetLen, slotIdx, 1);
         pcmL = sim.L;
@@ -1035,6 +2114,8 @@
       s.recChunksL = [];
       s.recChunksR = [];
       s.recSamples = 0;
+      s.waitForOnset = false;
+      s.onsetSearchedSamples = 0;
       s.has_audio = true;
       s.layers = Math.max(1, s.layers);
       rebuildSlotBuffers(s);
@@ -1043,10 +2124,16 @@
       if (nextState === 'overdubbing') {
         pushUndo(s);
         s.layers += 1;
+        s.overdubCursor = Math.floor(clamp(startPhase, 0, 0.9999) * targetLen) % targetLen;
       }
       s.state = nextState;
       startSlotPlayback(s, startPhase);
+      if (!slots.some((sl) => sl.state === 'recording')) {
+        stopRecWatchdog();
+      }
       updateInputRouting();
+      syncWorkletCaptureActive();
+      scheduleAutosave();
       emit('slot', serializeSlot(s));
       emit('state', getState());
       return serializeSlot(s);
@@ -1054,7 +2141,7 @@
 
     /* ── Public One-Button Ditto / Boss Loop Cycle ── */
     function tap(slotIdx) {
-      const idx = clamp(slotIdx, 0, SLOT_COUNT - 1);
+      const idx = clamp(slotIdx, 0, slots.length - 1);
       const s = slots[idx];
       const prevState = s.state;
       s.lastTransitionFrom = prevState;
@@ -1069,6 +2156,9 @@
       }
 
       if (s.state === 'recording') {
+        if (captureWorklet && captureWorkletReady && captureWorklet.port) {
+          try { captureWorklet.port.postMessage({ type: 'flush' }); } catch (_) {}
+        }
         return finalizeRecording(idx, false);
       }
 
@@ -1076,6 +2166,7 @@
         pushUndo(s);
         s.state = 'overdubbing';
         s.layers += 1;
+        s.overdubCursor = s.lengthSamples > 0 ? (Math.floor(getSlotPhase(idx) * s.lengthSamples) % s.lengthSamples) : 0;
         if (!ctx && s.pcmL && s.lengthSamples > 0) {
           const add = buildSynthesizedMockPcm(s.lengthSamples, idx, s.layers);
           for (let i = 0; i < s.lengthSamples; i++) {
@@ -1088,7 +2179,8 @@
         if (isHardwareInputSource(src) && config.inputStatus !== 'ready' && config.inputStatus !== 'requesting') {
           enableLiveInput();
         }
-        updateInputRouting();
+        updateInputRouting(true);
+        syncWorkletCaptureActive();
         emit('slot', serializeSlot(s));
         emit('state', getState());
         return serializeSlot(s);
@@ -1100,6 +2192,7 @@
           s.peaks = computePeaks(s.pcmL, s.pcmR, s.lengthSamples, PEAK_BINS);
         }
         updateInputRouting();
+        syncWorkletCaptureActive();
         emit('slot', serializeSlot(s));
         emit('state', getState());
         return serializeSlot(s);
@@ -1131,7 +2224,7 @@
     }
 
     function doubleTap(slotIdx) {
-      const idx = clamp(slotIdx, 0, SLOT_COUNT - 1);
+      const idx = clamp(slotIdx, 0, slots.length - 1);
       const s = slots[idx];
       config.selectedSlot = idx;
 
@@ -1163,15 +2256,309 @@
     }
 
     function arm(slotIdx) {
-      const idx = clamp(slotIdx, 0, SLOT_COUNT - 1);
+      const idx = clamp(slotIdx, 0, slots.length - 1);
       const s = slots[idx];
       config.selectedSlot = idx;
-      pushUndo(s);
-      stopSlotSource(s);
-      s.state = 'armed';
+      ensureContext();
+
+      // If this slot already has a recorded loop, ARM adds a new layer on top (overdub)
+      // instead of stopping or deleting the existing loop!
+      if (s.has_audio && s.lengthSamples > 0) {
+        if (s.state === 'overdubbing') {
+          s.state = 'playing';
+          updateInputRouting();
+          syncWorkletCaptureActive();
+          emit('slot', serializeSlot(s));
+          emit('state', getState());
+          return serializeSlot(s);
+        }
+        if (s.state === 'recording') {
+          return finalizeRecording(idx, false);
+        }
+        pushUndo(s);
+        s.muted = false;
+        const wasPlaying = s.state === 'playing' && !!s.sourceNode;
+        const syncPhase = wasPlaying ? getSlotPhase(idx) : computeMasterSyncPhase(s);
+        s.layers += 1;
+        s.state = 'overdubbing';
+        s.lastTransitionMs = nowMs();
+        s.lastTransitionFrom = wasPlaying ? 'playing' : 'stopped';
+        s.overdubCursor = Math.floor(clamp(syncPhase, 0, 0.9999) * s.lengthSamples) % s.lengthSamples;
+        if (!wasPlaying) {
+          startSlotPlayback(s, syncPhase);
+        } else {
+          updateAllSlotGains();
+        }
+        updateInputRouting(true);
+        syncWorkletCaptureActive();
+        emit('slot', serializeSlot(s));
+        emit('state', getState());
+        return serializeSlot(s);
+      }
+
+      // Empty slot: toggle armed-for-first-hit state (never wipes existing audio)
+      if (s.state === 'armed') {
+        s.state = 'empty';
+      } else {
+        pushUndo(s);
+        stopSlotSource(s);
+        s.state = 'armed';
+      }
       emit('slot', serializeSlot(s));
       emit('state', getState());
       return serializeSlot(s);
+    }
+
+    function getArmedSlot() {
+      for (let i = 0; i < slots.length; i++) {
+        if (slots[i].state === 'armed') return i;
+      }
+      return -1;
+    }
+
+    function armForFirstHit(slotIdx) {
+      let idx;
+      if (slotIdx != null && Number.isFinite(Number(slotIdx))) {
+        idx = clamp(Math.round(Number(slotIdx)), 0, slots.length - 1);
+      } else {
+        const sel = clamp(config.selectedSlot || 0, 0, slots.length - 1);
+        if (slots[sel].state === 'empty') {
+          idx = sel;
+        } else {
+          const firstEmpty = slots.findIndex((sl) => sl.state === 'empty');
+          idx = firstEmpty >= 0 ? firstEmpty : sel;
+        }
+      }
+      for (let i = 0; i < slots.length; i++) {
+        if (i !== idx && slots[i].state === 'armed') {
+          slots[i].state = slots[i].has_audio ? 'stopped' : 'empty';
+        }
+      }
+      return arm(idx);
+    }
+
+    function disarmAll() {
+      let changed = false;
+      for (let i = 0; i < slots.length; i++) {
+        if (slots[i].state === 'armed') {
+          slots[i].state = slots[i].has_audio ? 'stopped' : 'empty';
+          emit('slot', serializeSlot(slots[i]));
+          changed = true;
+        }
+      }
+      if (changed) emit('state', getState());
+      return changed;
+    }
+
+    function encodeStereoWavBlob(chunksL, chunksR, totalSamples, sr) {
+      const numSamples = Math.max(0, totalSamples | 0);
+      const dataBytes = numSamples * 4; // 2 channels * 16-bit PCM
+      const buf = new ArrayBuffer(44 + dataBytes);
+      const view = new DataView(buf);
+      const writeStr = (off, str) => {
+        for (let i = 0; i < str.length; i++) view.setUint8(off + i, str.charCodeAt(i));
+      };
+      writeStr(0, 'RIFF');
+      view.setUint32(4, 36 + dataBytes, true);
+      writeStr(8, 'WAVE');
+      writeStr(12, 'fmt ');
+      view.setUint32(16, 16, true);
+      view.setUint16(20, 1, true); // PCM
+      view.setUint16(22, 2, true); // stereo
+      view.setUint32(24, sr, true);
+      view.setUint32(28, sr * 4, true);
+      view.setUint16(32, 4, true);
+      view.setUint16(34, 16, true);
+      writeStr(36, 'data');
+      view.setUint32(40, dataBytes, true);
+      let outOff = 44;
+      let written = 0;
+      for (let ci = 0; ci < chunksL.length && written < numSamples; ci++) {
+        const cL = chunksL[ci];
+        const cR = chunksR[ci];
+        const n = Math.min(cL.length, numSamples - written);
+        for (let i = 0; i < n; i++) {
+          const sl = clamp(cL[i], -1, 1);
+          const sR = clamp(cR[i], -1, 1);
+          view.setInt16(outOff, sl < 0 ? Math.round(sl * 32768) : Math.round(sl * 32767), true);
+          view.setInt16(outOff + 2, sR < 0 ? Math.round(sR * 32768) : Math.round(sR * 32767), true);
+          outOff += 4;
+        }
+        written += n;
+      }
+      return new Blob([buf], { type: 'audio/wav' });
+    }
+
+    function detachArrangeRecorder() {
+      if (arrangeRecProc) {
+        try { arrangeRecProc.disconnect(); } catch (_) {}
+        arrangeRecProc.onaudioprocess = null;
+        arrangeRecProc = null;
+      }
+      if (arrangeRecSink) {
+        try { arrangeRecSink.disconnect(); } catch (_) {}
+        arrangeRecSink = null;
+      }
+    }
+
+    function startArrangeCapture() {
+      if (arrangeRecActive) return true;
+      const c = ensureContext();
+      arrangeRecChunksL = [];
+      arrangeRecChunksR = [];
+      arrangeRecSamples = 0;
+      arrangeRecStartMs = nowMs();
+      arrangeRecStartBeat = (HX.S && HX.S.ui && typeof HX.S.ui.insertBeat === 'number')
+        ? HX.S.ui.insertBeat
+        : ((HX.S && HX.S.transport && typeof HX.S.transport.pos === 'number') ? HX.S.transport.pos : 0);
+      arrangeRecActive = true;
+      if (c && masterGain && typeof c.createScriptProcessor === 'function') {
+        detachArrangeRecorder();
+        arrangeRecProc = c.createScriptProcessor(2048, 2, 2);
+        arrangeRecSink = c.createGain();
+        arrangeRecSink.gain.value = 0.0;
+        arrangeRecProc.onaudioprocess = (ev) => {
+          if (!arrangeRecActive) return;
+          const inL = ev.inputBuffer.getChannelData(0);
+          const inR = ev.inputBuffer.numberOfChannels > 1 ? ev.inputBuffer.getChannelData(1) : inL;
+          arrangeRecChunksL.push(new Float32Array(inL));
+          arrangeRecChunksR.push(new Float32Array(inR));
+          arrangeRecSamples += inL.length;
+        };
+        masterGain.connect(arrangeRecProc);
+        arrangeRecProc.connect(arrangeRecSink);
+        arrangeRecSink.connect(c.destination);
+      }
+      emit('state', getState());
+      return true;
+    }
+
+    async function stopArrangeRecord(importToArrange) {
+      if (!arrangeRecActive) {
+        arrangeRecEnabled = false;
+        emit('state', getState());
+        return { ok: false, samples: 0 };
+      }
+      arrangeRecActive = false;
+      detachArrangeRecorder();
+      const chunksL = arrangeRecChunksL;
+      const chunksR = arrangeRecChunksR;
+      const samples = arrangeRecSamples;
+      const sr = getSampleRate();
+      const durSec = samples > 0 ? (samples / sr) : Math.max(0, (nowMs() - arrangeRecStartMs) / 1000);
+      const startBeat = arrangeRecStartBeat;
+      arrangeRecChunksL = [];
+      arrangeRecChunksR = [];
+      arrangeRecSamples = 0;
+      arrangeRecEnabled = false;
+      emit('state', getState());
+
+      if (importToArrange === false || samples < 512) {
+        if (HX.toast) HX.toast('Stopped Arrangement loop capture (too short to save)', 1800);
+        return { ok: false, samples };
+      }
+
+      if (typeof Blob === 'undefined' || typeof HX.uploadForImport !== 'function' || typeof HX.importAudio !== 'function') {
+        if (HX.toast) HX.toast('Recorded ' + durSec.toFixed(1) + 's Looper performance', 2000);
+        return { ok: true, samples, durationSec: durSec, imported: false };
+      }
+
+      arrangeRecBusy = true;
+      emit('state', getState());
+      try {
+        const wavBlob = encodeStereoWavBlob(chunksL, chunksR, samples, sr);
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+        const fname = 'Looper_Performance_' + stamp + '.wav';
+        const fileObj = (typeof File === 'function')
+          ? new File([wavBlob], fname, { type: 'audio/wav' })
+          : Object.assign(wavBlob, { name: fname });
+        if (HX.toast) HX.toast('Saving ' + durSec.toFixed(1) + 's Looper performance to Arrangement…', 2400);
+        const up = await HX.uploadForImport(fileObj);
+        if (up && up.path) {
+          await HX.importAudio([up.path], { beat: startBeat });
+          if (HX.toast) HX.toast('Saved Looper performance (' + durSec.toFixed(1) + 's) to Arrangement!', 2800);
+          return { ok: true, samples, durationSec: durSec, imported: true, path: up.path };
+        }
+        return { ok: false, samples, durationSec: durSec, imported: false };
+      } catch (err) {
+        if (HX.toast) HX.toast('Could not save Looper capture to Arrangement: ' + (err && err.message ? err.message : 'engine offline'), 3000);
+        return { ok: false, samples, durationSec: durSec, error: String(err && err.message || err) };
+      } finally {
+        arrangeRecBusy = false;
+        emit('state', getState());
+      }
+    }
+
+    function setArrangeRecordEnabled(on) {
+      const want = !!on;
+      if (!want) {
+        if (arrangeRecActive) {
+          return stopArrangeRecord(true);
+        }
+        arrangeRecEnabled = false;
+        emit('state', getState());
+        return Promise.resolve({ ok: true, enabled: false });
+      }
+      arrangeRecEnabled = true;
+      // If any loop is already active/recording, begin capturing live performance right away;
+      // otherwise wait cleanly until the first armed pad hit starts the performance!
+      const alreadyRolling = slots.some((sl) => sl.state === 'recording' || sl.state === 'overdubbing' || sl.state === 'playing');
+      if (alreadyRolling) {
+        startArrangeCapture();
+      } else if (getArmedSlot() < 0) {
+        armForFirstHit();
+      }
+      emit('state', getState());
+      return Promise.resolve({ ok: true, enabled: true, active: arrangeRecActive });
+    }
+
+    function toggleArrangeRecord() {
+      return setArrangeRecordEnabled(!arrangeRecEnabled);
+    }
+
+    function getArrangeRecordState() {
+      const sr = getSampleRate();
+      const sec = arrangeRecActive
+        ? (arrangeRecSamples > 0 ? (arrangeRecSamples / sr) : Math.max(0, (nowMs() - arrangeRecStartMs) / 1000))
+        : 0;
+      return {
+        enabled: arrangeRecEnabled,
+        active: arrangeRecActive,
+        busy: arrangeRecBusy,
+        durationSec: Number(sec.toFixed(1)),
+      };
+    }
+
+    function triggerArmedOnFirstHit(sourceHint) {
+      const armedIdx = getArmedSlot();
+      let startedSlot = -1;
+      if (armedIdx >= 0) {
+        const s = slots[armedIdx];
+        if ((sourceHint === 'drums' || sourceHint === 'synth') && s.assignedSource === 'follow') {
+          config.globalInput = sourceHint;
+        }
+        startRecording(armedIdx, { fromFirstHit: true });
+        startedSlot = armedIdx;
+      }
+      if (arrangeRecEnabled && !arrangeRecActive) {
+        startArrangeCapture();
+      }
+      return startedSlot;
+    }
+
+    function toggleRecord(slotIdx) {
+      const activeRec = slots.findIndex((sl) => sl.state === 'recording' || sl.state === 'overdubbing');
+      if (activeRec >= 0) {
+        tap(activeRec);
+        return { action: 'finalized', slot: activeRec, state: slots[activeRec].state };
+      }
+      const armedIdx = getArmedSlot();
+      if (armedIdx >= 0) {
+        disarmAll();
+        return { action: 'disarmed', slot: armedIdx, state: slots[armedIdx].state };
+      }
+      const armed = armForFirstHit(slotIdx);
+      return { action: 'armed', slot: armed.index, state: armed.state };
     }
 
     function resetMasterIfAllEmpty() {
@@ -1183,7 +2570,7 @@
     }
 
     function clear(slotIdx) {
-      const idx = clamp(slotIdx, 0, SLOT_COUNT - 1);
+      const idx = clamp(slotIdx, 0, slots.length - 1);
       const s = slots[idx];
       config.selectedSlot = idx;
       if (s.has_audio || s.state !== 'empty') {
@@ -1212,6 +2599,7 @@
       resetMasterIfAllEmpty();
       updateAllSlotGains();
       updateInputRouting();
+      scheduleAutosave();
       emit('clear', { slot: idx });
       emit('slot', serializeSlot(s));
       emit('state', getState());
@@ -1219,9 +2607,56 @@
     }
 
     function undo(slotIdx) {
-      const idx = slotIdx === undefined || slotIdx === null
+      // If user just pressed Clear All, Undo restores ALL cleared loops at once!
+      if ((slotIdx === undefined || slotIdx === null) && lastActionWasClearAll && clearAllUndoStack.length > 0) {
+        const batch = clearAllUndoStack.pop();
+        lastActionWasClearAll = false;
+        config.masterLoopSamples = batch.masterLoopSamples || 0;
+        config.masterDurationSec = batch.masterDurationSec != null ? batch.masterDurationSec : null;
+        config.impliedBpm = batch.impliedBpm != null ? batch.impliedBpm : null;
+        for (let i = 0; i < batch.slots.length; i++) {
+          const prev = batch.slots[i];
+          const sl = slots[prev.slot];
+          if (!sl) continue;
+          stopSlotSource(sl);
+          sl.state = prev.has_audio ? (prev.state === 'playing' || prev.state === 'overdubbing' ? 'playing' : 'stopped') : 'empty';
+          sl.bars = prev.bars;
+          sl.multiplier = prev.multiplier || 1;
+          sl.layers = prev.layers;
+          sl.has_audio = prev.has_audio;
+          sl.level = prev.level;
+          sl.muted = prev.muted;
+          sl.solo = prev.solo;
+          sl.speed = prev.speed;
+          sl.reverse = prev.reverse;
+          sl.stampedSource = prev.stampedSource || null;
+          sl.sourceBadge = prev.sourceBadge || '';
+          sl.lengthSamples = prev.lengthSamples;
+          sl.sampleRate = prev.sampleRate;
+          sl.pcmL = prev.pcmL;
+          sl.pcmR = prev.pcmR;
+          sl.peaks = prev.peaks ? prev.peaks.slice() : new Array(PEAK_BINS).fill(0);
+          rebuildSlotBuffers(sl);
+          if (sl.has_audio && sl.state === 'playing') {
+            startSlotPlayback(sl, 0);
+          }
+          emit('slot', serializeSlot(sl));
+        }
+        updateAllSlotGains();
+        updateInputRouting();
+        scheduleAutosave();
+        emit('undo', { slot: config.selectedSlot, restoredAll: true });
+        emit('state', getState());
+        return serializeSlot(slots[config.selectedSlot] || slots[0]);
+      }
+
+      let idx = slotIdx === undefined || slotIdx === null
         ? config.selectedSlot
-        : clamp(slotIdx, 0, SLOT_COUNT - 1);
+        : clamp(slotIdx, 0, slots.length - 1);
+      // If selected slot has no undo history (e.g. user cleared L1 then clicked L2), fall back to most recently modified/deleted slot!
+      if ((slotIdx === undefined || slotIdx === null) && !slots[idx].undoStack.length && lastUndoSlot >= 0 && lastUndoSlot < slots.length && slots[lastUndoSlot].undoStack.length) {
+        idx = lastUndoSlot;
+      }
       const s = slots[idx];
       config.selectedSlot = idx;
       if (!s.undoStack.length) return serializeSlot(s);
@@ -1249,11 +2684,13 @@
       s.peaks = prev.peaks ? prev.peaks.slice() : new Array(PEAK_BINS).fill(0);
       rebuildSlotBuffers(s);
 
-      if (s.has_audio && config.timingMode === 'freeform' && config.masterDurationSec === null && s.lengthSamples > 0) {
+      if (s.has_audio && s.lengthSamples > 0 && config.masterLoopSamples <= 0) {
         const baseSamples = Math.max(1024, Math.round(s.lengthSamples / Math.max(1, s.multiplier)));
         config.masterLoopSamples = baseSamples;
-        config.masterDurationSec = Number((baseSamples / (s.sampleRate || DEFAULT_SR)).toFixed(4));
-        config.impliedBpm = estimateImpliedBpm(config.masterDurationSec);
+        if (config.timingMode === 'freeform') {
+          config.masterDurationSec = Number((baseSamples / (s.sampleRate || DEFAULT_SR)).toFixed(4));
+          config.impliedBpm = estimateImpliedBpm(config.masterDurationSec);
+        }
       } else {
         resetMasterIfAllEmpty();
       }
@@ -1267,6 +2704,7 @@
 
       updateAllSlotGains();
       updateInputRouting();
+      scheduleAutosave();
       emit('undo', { slot: idx });
       emit('slot', serializeSlot(s));
       emit('state', getState());
@@ -1275,7 +2713,7 @@
 
     /* ── Per-Slot & Global Source Routing Matrix Controls ── */
     function setSlotSource(slotIdx, src) {
-      const idx = clamp(slotIdx, 0, SLOT_COUNT - 1);
+      const idx = clamp(slotIdx, 0, slots.length - 1);
       const s = slots[idx];
       const norm = (src === null || src === undefined || src === '' || src === 'global' || src === 'follow')
         ? 'follow'
@@ -1336,9 +2774,9 @@
         'stereo_1_2', // L7
         'all',        // L8
       ];
-      for (let i = 0; i < SLOT_COUNT; i++) {
+      for (let i = 0; i < slots.length; i++) {
         const s = slots[i];
-        const src = presetSources[i];
+        const src = presetSources[i] || 'input_1';
         s.assignedSource = src;
         s.inputSource = src;
         s.stampedSource = src;
@@ -1386,7 +2824,7 @@
     }
 
     function setLevel(slotIdx, level) {
-      const idx = clamp(slotIdx, 0, SLOT_COUNT - 1);
+      const idx = clamp(slotIdx, 0, slots.length - 1);
       const s = slots[idx];
       s.level = clamp(level, 0, 1);
       updateAllSlotGains();
@@ -1396,7 +2834,7 @@
     }
 
     function setMuted(slotIdx, muted) {
-      const idx = clamp(slotIdx, 0, SLOT_COUNT - 1);
+      const idx = clamp(slotIdx, 0, slots.length - 1);
       const s = slots[idx];
       s.muted = !!muted;
       if (s.has_audio) {
@@ -1410,12 +2848,12 @@
     }
 
     function toggleMute(slotIdx) {
-      const idx = clamp(slotIdx, 0, SLOT_COUNT - 1);
+      const idx = clamp(slotIdx, 0, slots.length - 1);
       return setMuted(idx, !slots[idx].muted);
     }
 
     function setSolo(slotIdx, solo) {
-      const idx = clamp(slotIdx, 0, SLOT_COUNT - 1);
+      const idx = clamp(slotIdx, 0, slots.length - 1);
       const s = slots[idx];
       s.solo = !!solo;
       updateAllSlotGains();
@@ -1425,12 +2863,12 @@
     }
 
     function toggleSolo(slotIdx) {
-      const idx = clamp(slotIdx, 0, SLOT_COUNT - 1);
+      const idx = clamp(slotIdx, 0, slots.length - 1);
       return setSolo(idx, !slots[idx].solo);
     }
 
     function setSpeed(slotIdx, speed) {
-      const idx = clamp(slotIdx, 0, SLOT_COUNT - 1);
+      const idx = clamp(slotIdx, 0, slots.length - 1);
       const s = slots[idx];
       const sp = VALID_SPEEDS.includes(Number(speed)) ? Number(speed) : 1;
       const curPhase = getSlotPhase(idx);
@@ -1451,7 +2889,7 @@
     }
 
     function setReverse(slotIdx, rev) {
-      const idx = clamp(slotIdx, 0, SLOT_COUNT - 1);
+      const idx = clamp(slotIdx, 0, slots.length - 1);
       const s = slots[idx];
       const next = !!rev;
       if (s.reverse === next) return serializeSlot(s);
@@ -1466,7 +2904,7 @@
     }
 
     function toggleReverse(slotIdx) {
-      const idx = clamp(slotIdx, 0, SLOT_COUNT - 1);
+      const idx = clamp(slotIdx, 0, slots.length - 1);
       return setReverse(idx, !slots[idx].reverse);
     }
 
@@ -1498,10 +2936,10 @@
       const b = clamp(Math.round(raw || 4), 1, 16);
       config.defaultBars = b;
       if (slotIdx !== undefined && slotIdx !== null) {
-        const s = slots[clamp(slotIdx, 0, SLOT_COUNT - 1)];
+        const s = slots[clamp(slotIdx, 0, slots.length - 1)];
         s.bars = b;
       } else {
-        for (let i = 0; i < SLOT_COUNT; i++) {
+        for (let i = 0; i < slots.length; i++) {
           if (!slots[i].has_audio) slots[i].bars = b;
         }
       }
@@ -1523,13 +2961,13 @@
     }
 
     function setSelectedSlot(slotIdx) {
-      config.selectedSlot = clamp(slotIdx, 0, SLOT_COUNT - 1);
+      config.selectedSlot = clamp(slotIdx, 0, slots.length - 1);
       emit('state', getState());
       return config.selectedSlot;
     }
 
     function stopAll() {
-      for (let i = 0; i < SLOT_COUNT; i++) {
+      for (let i = 0; i < slots.length; i++) {
         const s = slots[i];
         if (s.state === 'recording') finalizeRecording(i, false);
         stopSlotSource(s);
@@ -1546,19 +2984,51 @@
     }
 
     function clearAll() {
-      for (let i = 0; i < SLOT_COUNT; i++) {
+      const nonEmpty = slots.filter((sl) => sl.has_audio || sl.state !== 'empty');
+      if (nonEmpty.length > 0) {
+        clearAllUndoStack.push({
+          masterLoopSamples: config.masterLoopSamples,
+          masterDurationSec: config.masterDurationSec,
+          impliedBpm: config.impliedBpm,
+          slots: nonEmpty.map((s) => ({
+            slot: s.slot,
+            state: s.state,
+            bars: s.bars,
+            multiplier: s.multiplier,
+            layers: s.layers,
+            has_audio: s.has_audio,
+            level: s.level,
+            muted: s.muted,
+            solo: s.solo,
+            speed: s.speed,
+            reverse: s.reverse,
+            stampedSource: s.stampedSource,
+            sourceBadge: s.sourceBadge,
+            lengthSamples: s.lengthSamples,
+            sampleRate: s.sampleRate,
+            pcmL: s.pcmL ? new Float32Array(s.pcmL) : null,
+            pcmR: s.pcmR ? new Float32Array(s.pcmR) : null,
+            peaks: s.peaks.slice(),
+          })),
+        });
+        if (clearAllUndoStack.length > 8) clearAllUndoStack.shift();
+      }
+      for (let i = 0; i < slots.length; i++) {
         clear(i);
       }
+      if (nonEmpty.length > 0) lastActionWasClearAll = true;
+      config.selectedSlot = 0;
       config.masterLoopSamples = 0;
       config.masterDurationSec = null;
       config.impliedBpm = null;
+      scheduleAutosave();
       emit('state', getState());
       return getState();
     }
 
     /* ── Synth Delegation (HX.mpeSynth) + Built-in Warm Polyphonic Fallback ── */
     function injectPeakForBus(busKind, vel) {
-      for (let i = 0; i < SLOT_COUNT; i++) {
+      for (let i = 0; i < slots.length; i++) {
         const s = slots[i];
         if (s.state === 'recording' || s.state === 'overdubbing') {
           if (sourceAllowsBus(effectiveInputSource(i), busKind)) {
@@ -1616,6 +3086,14 @@
     }
 
     function noteOnSynth(voiceId, midiNote, velocity, mpe) {
+      triggerArmedOnFirstHit('synth');
+      // Guard against 2/3-arg callers passing (midiNote, velocity, channel) instead of (voiceId, midiNote, velocity, mpe)
+      if (typeof voiceId === 'number' && typeof midiNote === 'number' && midiNote > 0 && midiNote <= 1.0 && voiceId >= 12) {
+        mpe = (typeof velocity === 'object' && velocity) ? velocity : { channel: velocity || 0 };
+        velocity = midiNote;
+        midiNote = voiceId;
+        voiceId = 'note:' + midiNote;
+      }
       const vid = String(voiceId != null ? voiceId : ('v-' + midiNote));
       const note = clamp(midiNote == null ? 60 : midiNote, 24, 108);
       const vel = clamp(velocity == null ? 0.8 : velocity, 0.05, 1.0);
@@ -1817,7 +3295,18 @@
       osc.stop(atTime + ampDur + 0.02);
     }
 
+    function panicSynth() {
+      if (HX.mpeSynth && typeof HX.mpeSynth.panic === 'function') {
+        try { HX.mpeSynth.panic(); } catch (_) {}
+      }
+      for (const vid of Array.from(fallbackSynthVoices.keys())) {
+        noteOffSynth(vid);
+      }
+      return true;
+    }
+
     function triggerDrum(drumId, velocity, mpe) {
+      triggerArmedOnFirstHit('drums');
       const spec = resolveDrumPad(drumId);
       if (!spec) return null;
 
@@ -1990,7 +3479,7 @@
     }
 
     function getSlotPhase(slotIdx) {
-      const s = slots[clamp(slotIdx, 0, SLOT_COUNT - 1)];
+      const s = slots[clamp(slotIdx, 0, slots.length - 1)];
       if (s.state === 'empty' || s.state === 'stopped' || s.state === 'armed') {
         s.phase = 0;
         return 0;
@@ -2022,7 +3511,7 @@
     }
 
     function getSlotPeaks(slotIdx) {
-      const s = slots[clamp(slotIdx, 0, SLOT_COUNT - 1)];
+      const s = slots[clamp(slotIdx, 0, slots.length - 1)];
       return s.peaks.slice();
     }
 
@@ -2057,6 +3546,8 @@
         solo: s.solo,
         speed: s.speed,
         reverse: s.reverse,
+        fx: Object.assign({}, s.fx || defaultTrackFx()),
+        fx_bypass: !!s.fx_bypass,
         assignedSource: s.assignedSource,
         sourceBadge: s.sourceBadge || (s.assignedSource === 'follow' ? '' : sourceToBadge(s.assignedSource)),
         inputSource: s.assignedSource === 'follow' ? null : s.assignedSource,
@@ -2084,12 +3575,24 @@
         quantize: config.quantize,
         tempo: getTempo(),
         selectedSlot: config.selectedSlot,
+        slotOffset: config.slotOffset,
+        slotCount: slots.length,
+        fxMode: config.fxMode,
+        masterFx: Object.assign({}, config.masterFx),
+        masterFxBypass: !!config.masterFxBypass,
         inputStatus: config.inputStatus,
         inputError: config.inputError,
         inputDeviceId: config.inputDeviceId,
         availableInputs: config.availableInputs.slice(),
         hasWebAudio: config.hasWebAudio,
         lastDrumHit: config.lastDrumHit,
+        armedSlot: getArmedSlot(),
+        arrangeRecEnabled,
+        arrangeRecActive,
+        arrangeRecBusy,
+        arrangeRecSec: getArrangeRecordState().durationSec,
+        lastAutosaveAt,
+        canUndoClearAll: lastActionWasClearAll && clearAllUndoStack.length > 0,
         slots: slots.map(serializeSlot),
       };
     }
@@ -2105,11 +3608,24 @@
         config.defaultBars = clamp(remoteLooper.default_bars, 1, 16);
         changed = true;
       }
+      if (typeof remoteLooper.slot_count === 'number' && remoteLooper.slot_count > slots.length) {
+        const want = Math.min(MAX_SLOTS, Math.round(remoteLooper.slot_count));
+        while (slots.length < want) {
+          const rsNew = remoteLooper.slots[slots.length];
+          const srcNew = rsNew && rsNew.input_source && VALID_SLOT_SOURCES.includes(rsNew.input_source) ? rsNew.input_source : 'input_1';
+          slots.push(makeSlot(slots.length, srcNew));
+          changed = true;
+        }
+      }
+      if (typeof remoteLooper.slot_offset === 'number') {
+        const nextOff = clamp(Math.round(remoteLooper.slot_offset), 0, Math.max(0, slots.length - 8));
+        if (nextOff !== config.slotOffset) { config.slotOffset = nextOff; changed = true; }
+      }
       if (typeof remoteLooper.selected_slot === 'number') {
-        config.selectedSlot = clamp(remoteLooper.selected_slot, 0, SLOT_COUNT - 1);
+        config.selectedSlot = clamp(remoteLooper.selected_slot, 0, slots.length - 1);
       }
 
-      for (let i = 0; i < Math.min(SLOT_COUNT, remoteLooper.slots.length); i++) {
+      for (let i = 0; i < Math.min(slots.length, remoteLooper.slots.length); i++) {
         const rs = remoteLooper.slots[i];
         const ls = slots[i];
         if (!rs || !ls) continue;
@@ -2149,8 +3665,19 @@
     function dispose() {
       disposed = true;
       stopMetronomeScheduler();
+      stopRecWatchdog();
+      if (fxModTimer !== null) {
+        clearInterval(fxModTimer);
+        fxModTimer = null;
+      }
       Array.from(fallbackSynthVoices.keys()).forEach((vid) => noteOffSynth(vid));
-      for (let i = 0; i < SLOT_COUNT; i++) stopSlotSource(slots[i]);
+      for (let i = 0; i < slots.length; i++) stopSlotSource(slots[i]);
+      if (captureWorklet) {
+        try { captureWorklet.port.postMessage({ type: 'active', value: false }); } catch (_) {}
+        try { captureWorklet.disconnect(); } catch (_) {}
+        captureWorklet = null;
+        captureWorkletReady = false;
+      }
       if (captureProc) {
         try { captureProc.disconnect(); } catch (_) {}
         captureProc.onaudioprocess = null;
@@ -2171,21 +3698,50 @@
       listeners.clear();
     }
 
-    return {
-      SLOT_COUNT,
-      PEAK_BINS,
-      VALID_INPUTS,
-      VALID_SLOT_SOURCES,
-      VALID_CYCLES,
-      VALID_QUANTIZE,
-      VALID_TIMING_MODES,
-      DRUM_KIT_PADS,
-      getAudioContext,
+      if (typeof root.addEventListener === 'function') {
+        const unlockAudio = () => {
+          if (ctx && ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+            try { ctx.resume(); } catch (_) {}
+          }
+        };
+        try {
+          root.addEventListener('pointerdown', unlockAudio, { passive: true });
+          root.addEventListener('keydown', unlockAudio, { passive: true });
+        } catch (_) {}
+      }
+      // Crash-safe IndexedDB auto-restore on launch (non-blocking; restores loops in stopped state)
+      if (typeof indexedDB !== 'undefined') {
+        try { restoreAutosave(); } catch (_) {}
+      }
+      return {
+        SLOT_COUNT,
+        PEAK_BINS,
+        VALID_INPUTS,
+        VALID_SLOT_SOURCES,
+        VALID_CYCLES,
+        VALID_QUANTIZE,
+        VALID_TIMING_MODES,
+        DRUM_KIT_PADS,
+        TRACK_FX_SPECS,
+        MASTER_FX_SPECS,
+        LATE_TAP_GRACE,
+        snapLayeredMultiplier,
+        snapFirstLoopBars,
+        getAudioContext,
       getDrumBus,
       getSynthBus,
       tap,
       doubleTap,
       arm,
+      armForFirstHit,
+      disarmAll,
+      getArmedSlot,
+      triggerArmedOnFirstHit,
+      toggleRecord,
+      setArrangeRecordEnabled,
+      toggleArrangeRecord,
+      stopArrangeRecord,
+      getArrangeRecordState,
       clear,
       undo,
       setTimingMode,
@@ -2210,6 +3766,22 @@
       setQuantize,
       setTempo,
       setSelectedSlot,
+      addTrack,
+      pageRight,
+      pageLeft,
+      setSlotOffset,
+      setFxMode,
+      setTrackFx,
+      toggleTrackFxBypass,
+      resetTrackFx,
+      setMasterFx,
+      toggleMasterFxBypass,
+      resetMasterFx,
+      getTrackFx: (idx) => {
+        const s = slots[clamp(idx != null ? idx : config.selectedSlot, 0, slots.length - 1)];
+        return s ? { slot: s.slot, fx: Object.assign({}, s.fx), fx_bypass: !!s.fx_bypass } : null;
+      },
+      getMasterFx: () => ({ masterFx: Object.assign({}, config.masterFx), masterFxBypass: !!config.masterFxBypass }),
       stopAll,
       clearAll,
       playTestNote,
@@ -2220,6 +3792,7 @@
       noteOnSynth,
       modulateSynth,
       noteOffSynth,
+      panicSynth,
       enableLiveInput,
       listAudioInputs,
       setAudioInputDevice,
@@ -2228,6 +3801,9 @@
       getSlotPhase,
       getSlotPeaks,
       getState,
+      writeAutosaveNow,
+      restoreAutosave,
+      clearAutosave,
       syncFromExternalState,
       on,
       off,

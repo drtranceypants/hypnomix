@@ -152,7 +152,7 @@ class StripWords(unittest.TestCase):
         # 3. Device bar knobs never squish or slice parameter labels / values vertically
         self.assertIn("const scRowH =", dev_js)
         self.assertIn("cardHasSc ? scRowH : 0", dev_js)
-        self.assertIn("HX.clamp(Math.floor(availForKnobs / maxRows), 18, 34)", dev_js)
+        self.assertIn("HX.clamp(Math.floor(availForKnobs / effRows), 18, knobMax)", dev_js)
         self.assertIn(".param .label { flex-shrink: 0;", app_css)
         self.assertIn(".param .pv { flex-shrink: 0;", app_css)
         self.assertIn("minmax(min-content, 1fr)", live_css)

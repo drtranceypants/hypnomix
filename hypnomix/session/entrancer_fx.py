@@ -694,25 +694,25 @@ def _pump_env(n, sr, bpm, downbeat_s, depth, rate="1/4", shift_beat=False):
     """Rhythmic sidechain bus pump envelope (1/4, 1/8, or 1/2) with optional +1 beat downbeat guard."""
     if np.max(depth) <= 1e-4:
         return np.ones((n, 1))
-    depth = np.clip(depth, 0.0, 1.0)
+    depth = np.clip(1.0 - (1.0 - np.clip(depth, 0.0, 1.0)) ** 1.65, 0.0, 0.98)
     mult = PUMP_RATES.get(rate, 1.0) if isinstance(rate, str) else (2.0 if rate == 1 else (0.5 if rate == 2 else 1.0))
     if shift_beat:
         beats = ((np.arange(n) / sr) - downbeat_s) * (bpm / 60.0)
         bar_beat = beats % 4.0
         ph = ((bar_beat - 1.0) * mult) % 1.0
-        d = 0.5 - 0.5 * np.cos(math.pi * np.clip(ph / 0.12, 0.0, 1.0))
-        u = np.clip((ph - 0.12) / 0.88, 0.0, 1.0)
-        swell = 0.5 - 0.5 * np.cos(math.pi * (u ** 0.85))
-        pumped = np.where(ph < 0.12, 1.0 - depth * d, (1.0 - depth) + depth * swell)
+        d = 0.5 - 0.5 * np.cos(math.pi * np.clip(ph / 0.06, 0.0, 1.0))
+        u = np.clip((ph - 0.14) / 0.86, 0.0, 1.0)
+        swell = 0.5 - 0.5 * np.cos(math.pi * (u ** 1.35))
+        pumped = np.where(ph < 0.06, 1.0 - depth * d, np.where(ph < 0.14, 1.0 - depth, (1.0 - depth) + depth * swell))
         env = np.where(bar_beat < 1.0, 1.0, pumped)
     else:
         cyc = (sr * 60.0 / bpm) / mult
         ph = (((np.arange(n) - downbeat_s * sr) % cyc) / cyc)
-        d = 0.5 - 0.5 * np.cos(math.pi * np.clip(ph / 0.12, 0.0, 1.0))
-        u = np.clip((ph - 0.12) / 0.88, 0.0, 1.0)
-        swell = 0.5 - 0.5 * np.cos(math.pi * (u ** 0.85))
-        env = np.where(ph < 0.12, 1.0 - depth * d, (1.0 - depth) + depth * swell)
-    env = _smooth(env, sr, ms=15.0)
+        d = 0.5 - 0.5 * np.cos(math.pi * np.clip(ph / 0.06, 0.0, 1.0))
+        u = np.clip((ph - 0.14) / 0.86, 0.0, 1.0)
+        swell = 0.5 - 0.5 * np.cos(math.pi * (u ** 1.35))
+        env = np.where(ph < 0.06, 1.0 - depth * d, np.where(ph < 0.14, 1.0 - depth, (1.0 - depth) + depth * swell))
+    env = _smooth(env, sr, ms=4.5)
     return np.clip(env, 0.0, 1.0)[:, None]
 
 

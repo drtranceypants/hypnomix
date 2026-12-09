@@ -196,11 +196,11 @@ class TestDjEntrancerEngine(unittest.TestCase):
         self.assertEqual(v["30"], 0)       # pump rate 1/4
         self.assertEqual(v["31"], 0)       # sat mode tape
         self.assertEqual(v["32"], 0)       # dist mode soft/tube
-        self.assertEqual(v["34"], 1)       # pump_drums_dry default on
-        self.assertEqual(v["35"], 1)       # pump_auto_beat default on
+        self.assertEqual(v["34"], 0)       # pump_drums_dry default off (full-bus club pump)
+        self.assertEqual(v["35"], 0)       # pump_auto_beat default off (grid-locked, glitch-free)
         self.assertEqual(v["36"], 0.0)     # trance gate OFF
         self.assertEqual(v["37"], 7)       # trance gate default: Trance 1/16
-        self.assertEqual(out["defaults"], {"fmix": 0.85, "pmix": 0.50, "pdd": True, "pab": True})
+        self.assertEqual(out["defaults"], {"fmix": 0.85, "pmix": 1.0, "pdd": False, "pab": False})
         self.assertTrue(out["connected"])
         self.assertEqual(out["post"]["preset"], "clean_flat")
         self.assertEqual(out["post"]["owner"], "engine")
@@ -472,7 +472,7 @@ class TestDjEntrancerEngine(unittest.TestCase):
         """)
         rec = out["recWet"]
         self.assertAlmostEqual(rec["filter_pos"], 0.85, places=2)
-        self.assertAlmostEqual(rec["pump_depth"], 0.50, places=2)
+        self.assertAlmostEqual(rec["pump_depth"], 1.00, places=2)
         self.assertAlmostEqual(rec["reverb_mix"], 0.70, places=2)
         self.assertAlmostEqual(rec["saturation"], 0.65, places=2)
         self.assertIn(round(rec["delay_mix"], 2), (0.65, 0.70))
@@ -802,7 +802,7 @@ class TestDjEntrancerEngine(unittest.TestCase):
         self.assertEqual(out["initialWet"], "85%")
         self.assertEqual(out["afterSlide"], {"mix": 0.42, "txt": "42%"})
         self.assertIn(out["afterReset"], ({"mix": 0.85, "txt": "85%"}, {"mix": 1.0, "txt": "100%"}))
-        self.assertEqual(out["initialPumpWet"], "50%")
+        self.assertEqual(out["initialPumpWet"], "100%")
         self.assertEqual(out["afterPumpSlide"], {"mix": 0.55, "txt": "55%"})
         self.assertIn(out["afterPumpReset"], ({"mix": 0.5, "txt": "50%"}, {"mix": 1.0, "txt": "100%"}))
         self.assertTrue(out["hasDelayFull"])
@@ -1037,7 +1037,7 @@ class TestDjEntrancerEngine(unittest.TestCase):
         self.assertEqual(out["optsCount"], 30)
         self.assertEqual(out["wetCount"], 30)
         self.assertEqual(out["filterWetVal"], "85")
-        self.assertEqual(out["pumpWetVal"], "50")
+        self.assertEqual(out["pumpWetVal"], "100")
 
     def test_slowmo_speed_slider_and_curated_preset_groups(self):
         out = self.run_js("""

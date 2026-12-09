@@ -32,7 +32,7 @@
     'mod_wheel', 'repeat_swing', 'pitch_bend', 'review_amount',
     'master_vol', 'scene_xfade', 'viz_hue',
   ];
-  const LOOPER_INPUT_SOURCES = ['input_1', 'input_2', 'stereo_1_2', 'synth', 'daw_bus'];
+  const LOOPER_INPUT_SOURCES = ['drums', 'synth', 'input_1', 'input_2', 'stereo_1_2', 'all'];
   const EXTERNAL_MODES = ['auto', 'learn', 'off'];
 
   const MODES = [
@@ -208,6 +208,11 @@
     activeDjFx: new Set(),
     looper: {
       selected_slot: 0,
+      slot_offset: 0,
+      slot_count: 8,
+      fx_mode: 'none',
+      master_fx: { filter: 0, reverb: 0, delay: 0, pump: 0, trance: 0, drive: 0, crush: 0, width: 0 },
+      master_fx_bypass: false,
       default_bars: 4,
       quantize: '1 Bar',
       tempo: 120,
@@ -269,6 +274,7 @@
     },
     layout: 'pedalboard',
     looperSublayout: 'drums',
+    djDetailIdx: -1,
     drumEditor: {
       active: false,
       pad_id: null,
@@ -287,6 +293,7 @@
       octave: 3,
       editor_open: false,
       editor_page: 0,
+      scale_menu_open: false,
     },
     controllers: [],
     externalMidi: {
@@ -300,27 +307,71 @@
     ledGrid: null,
     mappings: { encoders: {}, pads: {}, encoder_sensitivity: 1.0, auto_switch_modes: initAuto },
     eventSeq: 0,
+    lastProcessedSeq: 0,
     phase: 0,
     lastFramePushMs: 0,
     lastStatePushMs: 0,
     lastBgRenderMs: 0,
     lastPollMs: 0,
     frameInFlight: false,
+    framePending: false,
     frameSeq: 0,
+    eventsInFlight: false,
     clientId: 'tab-' + Math.random().toString(36).slice(2, 10),
   };
 
-  // Per-slot looper press/hold/double-tap gesture trackers (0..7)
-  const looperGestures = Array.from({ length: 8 }, () => ({
-    down: false,
-    downTs: 0,
-    lastTapTs: 0,
-    lastHwTapTs: 0,
-    lastBrowserActionTs: 0,
-    holdTriggered: false,
-    holdTimer: null,
-    holdProgress: 0,
-  }));
+  // Per-slot looper press/hold/double-tap gesture trackers (grows dynamically up to 32 tracks)
+  function makeLooperGesture() {
+    return {
+      down: false,
+      downTs: 0,
+      lastTapTs: 0,
+      lastHwTapTs: 0,
+      lastBrowserActionTs: 0,
+      holdTriggered: false,
+      holdTimer: null,
+      holdProgress: 0,
+    };
+  }
+  const looperGestures = Array.from({ length: 8 }, makeLooperGesture);
+
+  function ensureLooperGesture(slotIdx) {
+    const idx = Math.max(0, Math.min(31, Math.round(Number(slotIdx) || 0)));
+    while (looperGestures.length <= idx) looperGestures.push(makeLooperGesture());
+    return looperGestures[idx];
+  }
+
+  function ensureLooperSlotCount(count) {
+    const target = clamp(Math.round(Number(count) || 8), 8, 32);
+    while (st.looper.slots.length < target) {
+      const i = st.looper.slots.length;
+      st.looper.slots.push({
+        slot: i,
+        name: 'LOOP ' + (i + 1),
+        state: 'empty',
+        bars: st.looper.default_bars || 4,
+        phase: 0,
+        level: 0.85,
+        layers: 0,
+        has_audio: false,
+        hold_progress: 0,
+        input_source: 'input_1',
+        source: 'input_1',
+        source_badge: 'IN 1',
+      });
+    }
+    while (looperGestures.length < st.looper.slots.length) looperGestures.push(makeLooperGesture());
+    st.looper.slot_count = st.looper.slots.length;
+  }
+
+  function maxLooperSlotIdx() {
+    return Math.max(7, st.looper.slots.length - 1);
+  }
+
+  function visibleLooperSlot(col) {
+    const off = Math.max(0, Number(st.looper.slot_offset || 0));
+    return clamp(off + clamp(col, 0, 7), 0, maxLooperSlotIdx());
+  }
 
   let vizStyleAccum = 0;
   let optionStepAccum = [0, 0, 0, 0, 0, 0, 0, 0];
@@ -357,6 +408,7 @@
   let extCcBadgeEl = null;
   let rafId = null;
   let pollTimer = null;
+  let eventsTimer = null;
 
   /* ── Helpers: Active Track, Visualizer Bands, Ripples, Options, Looper Sync ── */
   function getActiveTrack() {
@@ -683,9 +735,13 @@
     renderNow(true);
   }
 
+  const ENUM_DETENT = 0.18;
+  const BOOL_DETENT = 0.14;
+  let devEnumAccum = [0, 0, 0, 0, 0, 0, 0, 0];
+
   function stepOptionDiscrete(idx, deltaNorm, list, curVal) {
     optionStepAccum[idx] += deltaNorm;
-    if (Math.abs(optionStepAccum[idx]) < 0.03) return curVal;
+    if (Math.abs(optionStepAccum[idx]) < ENUM_DETENT) return curVal;
     const dir = optionStepAccum[idx] > 0 ? 1 : -1;
     optionStepAccum[idx] = 0;
     const ci = list.indexOf(curVal);
@@ -779,8 +835,17 @@
     if (!HX.looperAudio || typeof HX.looperAudio.getState !== 'function') return;
     const as = HX.looperAudio.getState();
     if (!as || !Array.isArray(as.slots)) return;
-    st.looper.selected_slot = clamp(as.selectedSlot != null ? as.selectedSlot : st.looper.selected_slot, 0, 7);
+    ensureLooperSlotCount(as.slots.length);
+    st.looper.slot_count = as.slots.length;
+    st.looper.slot_offset = clamp(as.slotOffset != null ? as.slotOffset : (st.looper.slot_offset || 0), 0, Math.max(0, as.slots.length - 8));
+    st.looper.selected_slot = clamp(as.selectedSlot != null ? as.selectedSlot : st.looper.selected_slot, 0, Math.max(0, as.slots.length - 1));
+    if (as.fxMode) st.looper.fx_mode = as.fxMode;
+    if (as.masterFx && typeof as.masterFx === 'object') st.looper.master_fx = Object.assign({}, st.looper.master_fx, as.masterFx);
+    if (typeof as.masterFxBypass === 'boolean') st.looper.master_fx_bypass = as.masterFxBypass;
     if (as.defaultBars != null) st.looper.default_bars = as.defaultBars;
+    if (as.timingMode) st.looper.timing_mode = as.timingMode;
+    if (as.masterDurationSec != null) st.looper.master_duration_s = as.masterDurationSec;
+    if (as.impliedBpm != null) st.looper.freeform_bpm = as.impliedBpm;
     if (as.quantize) st.looper.quantize = as.quantize;
     if (as.tempo) st.looper.tempo = as.tempo;
     if (as.globalInput) {
@@ -788,7 +853,7 @@
       st.options.looper_input = as.globalInput;
     }
     if (as.cycleOrder) st.looper.cycle_order = as.cycleOrder;
-    for (let i = 0; i < Math.min(8, as.slots.length); i++) {
+    for (let i = 0; i < as.slots.length; i++) {
       const src = as.slots[i];
       const dst = st.looper.slots[i];
       if (!src || !dst) continue;
@@ -801,29 +866,35 @@
       dst.has_audio = !!src.has_audio;
       dst.muted = !!src.muted;
       dst.solo = !!src.solo;
+      if (src.sourceBadge) dst.source_badge = src.sourceBadge;
+      if (src.effectiveInput) dst.input_source = src.effectiveInput;
+      if (src.multiplier != null) dst.multiplier = src.multiplier;
       dst.speed = src.speed != null ? src.speed : 1;
       dst.reverse = !!src.reverse;
+      if (src.fx && typeof src.fx === 'object') dst.fx = Object.assign({}, dst.fx || {}, src.fx);
+      if (typeof src.fx_bypass === 'boolean') dst.fx_bypass = src.fx_bypass;
       const slotSrc = src.inputSource || src.input_source || src.effectiveInput || st.looper.input_source || 'synth';
       dst.input_source = slotSrc;
       dst.source = slotSrc;
       dst.multiplier = src.multiplier != null ? Number(src.multiplier) : (src.barsMult != null ? Number(src.barsMult) : (dst.multiplier != null ? dst.multiplier : 1));
-      dst.hold_progress = looperGestures[i].holdProgress;
+      dst.hold_progress = ensureLooperGesture(i).holdProgress;
     }
   }
 
-  function updateLooperPadHoldVisual(col, progress, holding) {
-    if (st.looper.slots[col]) {
-      st.looper.slots[col].hold_progress = clamp(progress, 0, 1);
+  function updateLooperPadHoldVisual(slotIdx, progress, holding) {
+    if (st.looper.slots[slotIdx]) {
+      st.looper.slots[slotIdx].hold_progress = clamp(progress, 0, 1);
     }
-    if (padEls && padEls[7] && padEls[7][col]) {
-      const btn = padEls[7][col];
+    const visCol = slotIdx - (st.looper.slot_offset || 0);
+    if (visCol >= 0 && visCol < 8 && padEls && padEls[7] && padEls[7][visCol]) {
+      const btn = padEls[7][visCol];
       btn.classList.toggle('is-holding', !!holding);
       btn.style.setProperty('--hold-pct', Math.round(clamp(progress, 0, 1) * 100) + '%');
     }
   }
 
-  function clearLooperHoldTimer(col) {
-    const g = looperGestures[col];
+  function clearLooperHoldTimer(slotIdx) {
+    const g = ensureLooperGesture(slotIdx);
     if (!g) return;
     if (g.holdTimer) {
       clearTimeout(g.holdTimer);
@@ -831,11 +902,11 @@
     }
     g.down = false;
     g.holdProgress = 0;
-    updateLooperPadHoldVisual(col, 0, false);
+    updateLooperPadHoldVisual(slotIdx, 0, false);
   }
 
-  function triggerLooperClear(col) {
-    const c = clamp(col, 0, 7);
+  function triggerLooperClear(slotIdx) {
+    const c = clamp(slotIdx, 0, maxLooperSlotIdx());
     const slot = st.looper.slots[c];
     lastLocalLooperActionMs = Date.now();
     if (HX.looperAudio && typeof HX.looperAudio.clear === 'function') {
@@ -851,17 +922,18 @@
     apiPost('/api/daw/push/looper', { action: 'clear', slot: c }).then((res) => {
       if (res && res.led_grid) { st.ledGrid = res.led_grid; if (st.showPads) renderPadMatrix(); }
     });
-    if (padEls && padEls[7] && padEls[7][c]) {
-      const btn = padEls[7][c];
+    const visCol = c - (st.looper.slot_offset || 0);
+    if (visCol >= 0 && visCol < 8 && padEls && padEls[7] && padEls[7][visCol]) {
+      const btn = padEls[7][visCol];
       btn.classList.add('is-cleared');
       setTimeout(() => btn.classList.remove('is-cleared'), 260);
     }
-    if (HX.toast) HX.toast('Cleared Loop ' + (c + 1), 1100);
+    if (HX.toast) HX.toast('Cleared Loop ' + (c + 1) + ' (press Undo to restore)', 1500);
     renderNow(true);
   }
 
-  function triggerLooperDoubleTap(col) {
-    const c = clamp(col, 0, 7);
+  function triggerLooperDoubleTap(slotIdx) {
+    const c = clamp(slotIdx, 0, maxLooperSlotIdx());
     const slot = st.looper.slots[c];
     lastLocalLooperActionMs = Date.now();
     if (HX.looperAudio && typeof HX.looperAudio.doubleTap === 'function') {
@@ -878,8 +950,8 @@
     renderNow(true);
   }
 
-  function triggerLooperTap(col) {
-    const c = clamp(col, 0, 7);
+  function triggerLooperTap(slotIdx) {
+    const c = clamp(slotIdx, 0, maxLooperSlotIdx());
     const slot = st.looper.slots[c];
     lastLocalLooperActionMs = Date.now();
     if (HX.looperAudio && typeof HX.looperAudio.tap === 'function') {
@@ -899,9 +971,9 @@
     renderNow(true);
   }
 
-  function startLooperHoldWatcher(col, onHoldComplete) {
-    const c = clamp(col, 0, 7);
-    const g = looperGestures[c];
+  function startLooperHoldWatcher(slotIdx, onHoldComplete) {
+    const c = clamp(slotIdx, 0, maxLooperSlotIdx());
+    const g = ensureLooperGesture(c);
     clearLooperHoldTimer(c);
     g.down = true;
     g.downTs = Date.now();
@@ -922,8 +994,8 @@
   }
 
   function handleLooperSlotPress(col, pressed) {
-    const c = clamp(col, 0, 7);
-    const g = looperGestures[c];
+    const c = visibleLooperSlot(col);
+    const g = ensureLooperGesture(c);
     const now = Date.now();
     if (pressed) {
       g.lastBrowserActionTs = now;
@@ -950,8 +1022,8 @@
 
   function tickLooperHoldAnimations() {
     const now = Date.now();
-    for (let c = 0; c < 8; c++) {
-      const g = looperGestures[c];
+    for (let c = 0; c < st.looper.slots.length; c++) {
+      const g = ensureLooperGesture(c);
       if (g.down && !g.holdTriggered) {
         const pct = clamp((now - g.downTs) / LOOPER_HOLD_DELETE_MS, 0, 1);
         g.holdProgress = pct;
@@ -1030,7 +1102,7 @@
           const totalBeats = Math.max(1, (s.bars || 4) * 4);
           s.phase = ((beatPosFallback % totalBeats) + totalBeats) % totalBeats / totalBeats;
         }
-        s.hold_progress = looperGestures[i].holdProgress;
+        s.hold_progress = ensureLooperGesture(i).holdProgress;
       }
     }
 
@@ -1110,6 +1182,7 @@
       tracks: trackSummaries,
       dj: djHw || { A: { bpm: tempo, playing: false, eqLow: 0.5, eqMid: 0.5, eqHigh: 0.5, filter: 0.5 }, B: { bpm: tempo, playing: false, eqLow: 0.5, eqMid: 0.5, eqHigh: 0.5, filter: 0.5 }, crossfader: 0 },
       djState: HX.djState || {},
+      dj_detail_idx: st.djDetailIdx,
       active_dj_fx: Array.from(st.activeDjFx),
       looper: Object.assign({}, st.looper, { slots: looperSlotsSnapshot }),
       mpe: st.mpe,
@@ -1130,6 +1203,52 @@
       scope,
       phase: st.phase,
     };
+  }
+
+  let djEnumAccum = [0, 0, 0, 0, 0, 0, 0, 0];
+
+  function setDjDetail(idx) {
+    const pedals = HX.pushPedalboard && Array.isArray(HX.pushPedalboard.DJ_PEDALS) ? HX.pushPedalboard.DJ_PEDALS : [];
+    if (idx == null || idx < 0 || idx >= pedals.length) {
+      st.djDetailIdx = -1;
+    } else {
+      st.djDetailIdx = Math.round(idx);
+    }
+    djEnumAccum = [0, 0, 0, 0, 0, 0, 0, 0];
+    renderNow(true);
+    return st.djDetailIdx;
+  }
+
+  function toggleDjPedal(idx) {
+    const pedals = HX.pushPedalboard && Array.isArray(HX.pushPedalboard.DJ_PEDALS) ? HX.pushPedalboard.DJ_PEDALS : [];
+    const i = clamp(idx != null ? idx : st.djDetailIdx, 0, pedals.length - 1);
+    const pedal = pedals[i];
+    if (!pedal || !HX.djState) return;
+    if (typeof HX.djToggleKnobEnabled === 'function') {
+      HX.djToggleKnobEnabled(pedal.key);
+    } else {
+      HX.djState.knobEnabled = HX.djState.knobEnabled || {};
+      HX.djState.knobEnabled[pedal.key] = HX.djState.knobEnabled[pedal.key] === false;
+      if (typeof HX.djPushState === 'function') HX.djPushState(true);
+      if (typeof HX.renderDj === 'function') HX.renderDj();
+    }
+    renderNow(true);
+  }
+
+  function resetDjPedal(idx) {
+    const pedals = HX.pushPedalboard && Array.isArray(HX.pushPedalboard.DJ_PEDALS) ? HX.pushPedalboard.DJ_PEDALS : [];
+    const i = clamp(idx != null ? idx : st.djDetailIdx, 0, pedals.length - 1);
+    const pedal = pedals[i];
+    if (!pedal || !HX.djState) return;
+    pedal.params.forEach((spec) => {
+      if (spec.k !== 'mix' && spec.k !== 'keep_lows' && spec.action !== 'drop') {
+        HX.djState[spec.k] = spec.def;
+      }
+    });
+    if (HX.djState.knobEnabled) HX.djState.knobEnabled[pedal.key] = true;
+    if (typeof HX.djPushState === 'function') HX.djPushState(true);
+    if (typeof HX.renderDj === 'function') HX.renderDj();
+    renderNow(true);
   }
 
   /* ── Apply Push 3 Encoder Turn (Relative & Absolute) / Bypass / Pad Actions ── */
@@ -1164,7 +1283,7 @@
       const v = st.visualizer;
       if (idx === 0) {
         vizStyleAccum += deltaNorm;
-        if (Math.abs(vizStyleAccum) >= 0.03) {
+        if (Math.abs(vizStyleAccum) >= ENUM_DETENT) {
           const dir = vizStyleAccum > 0 ? 1 : -1;
           vizStyleAccum = 0;
           const curI = VIZ_STYLES.indexOf(v.style);
@@ -1191,33 +1310,124 @@
       return;
     }
 
+    // Active Push 3 Scale Selector LCD screen intercepts Encoders 1-4 (Root / Scale / In-Key / Octave)
+    if (st.synth && st.synth.scale_menu_open) {
+      const ROOTS = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+      const SCALES = ['minor', 'major', 'dorian', 'phrygian', 'lydian', 'mixolydian', 'harmonic_minor', 'pentatonic_minor', 'pentatonic_major', 'blues', 'hirajoshi', 'chromatic'];
+      if (idx === 0) {
+        devEnumAccum[0] = (devEnumAccum[0] || 0) + deltaNorm;
+        if (Math.abs(devEnumAccum[0]) >= ENUM_DETENT) {
+          const dir = devEnumAccum[0] > 0 ? 1 : -1;
+          devEnumAccum[0] = 0;
+          const ci = ROOTS.indexOf(st.synth.root || 'A');
+          setSynthScale(ROOTS[((ci >= 0 ? ci : 9) + dir + ROOTS.length) % ROOTS.length], null, null);
+        }
+      } else if (idx === 1) {
+        devEnumAccum[1] = (devEnumAccum[1] || 0) + deltaNorm;
+        if (Math.abs(devEnumAccum[1]) >= ENUM_DETENT) {
+          const dir = devEnumAccum[1] > 0 ? 1 : -1;
+          devEnumAccum[1] = 0;
+          const curS = String(st.synth.scale || 'minor').toLowerCase().replace(/\s+/g, '_');
+          const ci = SCALES.indexOf(curS);
+          setSynthScale(null, SCALES[((ci >= 0 ? ci : 0) + dir + SCALES.length) % SCALES.length], null);
+        }
+      } else if (idx === 2) {
+        devEnumAccum[2] = (devEnumAccum[2] || 0) + deltaNorm;
+        if (Math.abs(devEnumAccum[2]) >= BOOL_DETENT) {
+          const dir = devEnumAccum[2] > 0 ? 1 : -1;
+          devEnumAccum[2] = 0;
+          setSynthScale(null, null, dir > 0);
+        }
+      } else if (idx === 3) {
+        devEnumAccum[3] = (devEnumAccum[3] || 0) + deltaNorm;
+        if (Math.abs(devEnumAccum[3]) >= ENUM_DETENT) {
+          const dir = devEnumAccum[3] > 0 ? 1 : -1;
+          devEnumAccum[3] = 0;
+          setSynthOctave((st.synth.octave != null ? st.synth.octave : 3) + dir);
+        }
+      }
+      return;
+    }
+
     if (st.mode === 'looper') {
-      const slot = st.looper.slots[idx];
+      if (st.looper.fx_mode === 'track') {
+        const sIdx = clamp(st.looper.selected_slot || 0, 0, maxLooperSlotIdx());
+        if (HX.looperAudio && typeof HX.looperAudio.setTrackFx === 'function') {
+          HX.looperAudio.setTrackFx(sIdx, idx, deltaNorm, true);
+          syncLooperFromAudioEngine();
+        }
+        apiPost('/api/daw/push/looper', { action: 'track_fx', slot: sIdx, encoder: idx, delta: deltaNorm });
+        if (typeof HX.emit === 'function') { try { HX.emit('push3_looper_fx', st.looper); } catch (_) {} }
+        return;
+      }
+      if (st.looper.fx_mode === 'master') {
+        if (HX.looperAudio && typeof HX.looperAudio.setMasterFx === 'function') {
+          HX.looperAudio.setMasterFx(idx, deltaNorm, true);
+          syncLooperFromAudioEngine();
+        }
+        apiPost('/api/daw/push/looper', { action: 'master_fx', encoder: idx, delta: deltaNorm });
+        if (typeof HX.emit === 'function') { try { HX.emit('push3_looper_fx', st.looper); } catch (_) {} }
+        return;
+      }
+      const slotIdx = visibleLooperSlot(idx);
+      const slot = st.looper.slots[slotIdx];
       if (slot) {
         slot.level = clamp((slot.level != null ? slot.level : 0.85) + deltaNorm, 0, 1);
         if (HX.looperAudio && typeof HX.looperAudio.setLevel === 'function') {
-          HX.looperAudio.setLevel(idx, slot.level);
+          HX.looperAudio.setLevel(slotIdx, slot.level);
         }
-        apiPost('/api/daw/push/looper', { action: 'level', slot: idx, delta: deltaNorm, level: slot.level });
+        apiPost('/api/daw/push/looper', { action: 'level', slot: slotIdx, delta: deltaNorm, level: slot.level });
       }
       return;
     }
 
     if (st.mode === 'dj') {
-      if (st.bank === 0 && HX.djHardware && typeof HX.djHardware.getState === 'function' && typeof HX.djHardware.setState === 'function') {
-        const cur = HX.djHardware.getState();
-        const deckKey = idx < 4 ? 'A' : 'B';
-        const keys = ['eqLow', 'eqMid', 'eqHigh', 'filter'];
-        const prop = keys[idx % 4];
-        const nv = clamp(Number(cur[deckKey][prop] || 0.5) + deltaNorm, 0, 1);
-        HX.djHardware.setState({ [deckKey]: { [prop]: nv } });
-      } else if (HX.djState) {
-        const keys = ['filter_pos', 'filter_res', 'washout', 'reverb_mix', 'delay_mix', 'pump_depth', 'warmth', 'trance'];
-        const k = keys[idx];
-        const lo = k === 'filter_pos' ? -1 : 0;
-        const hi = 1;
-        HX.djState[k] = clamp(Number(HX.djState[k] || 0) + deltaNorm * (hi - lo), lo, hi);
-        if (typeof HX.renderDj === 'function') HX.renderDj();
+      const pedals = HX.pushPedalboard && Array.isArray(HX.pushPedalboard.DJ_PEDALS) ? HX.pushPedalboard.DJ_PEDALS : null;
+      const ent = HX.djState;
+      if (pedals && ent) {
+        // Auto-enable DJ Mode (Entrancer on Master) when turning a Push 3 DJ knob so audio responds immediately!
+        if (!ent.djEnabled && typeof HX.setDjEnabled === 'function') {
+          try { HX.setDjEnabled(true); } catch (_) { ent.djEnabled = true; }
+        } else if (!ent.djEnabled) {
+          ent.djEnabled = true;
+        }
+        const inDetail = st.djDetailIdx >= 0 && st.djDetailIdx < pedals.length;
+        const pedal = inDetail ? pedals[st.djDetailIdx] : pedals[idx];
+        const spec = inDetail ? (pedal && pedal.params && pedal.params[idx]) : (pedal && pedal.params && pedal.params[0]);
+        if (spec) {
+          if (spec.bool) {
+            djEnumAccum[idx] = (djEnumAccum[idx] || 0) + deltaNorm;
+            if (Math.abs(djEnumAccum[idx]) >= BOOL_DETENT) {
+              const dir = djEnumAccum[idx] > 0 ? 1 : -1;
+              djEnumAccum[idx] = 0;
+              if (spec.action === 'drop' && typeof HX.djArmDrop === 'function') {
+                HX.djArmDrop();
+              } else {
+                ent[spec.k] = dir > 0;
+              }
+            }
+          } else if (Array.isArray(spec.opts) && spec.opts.length) {
+            djEnumAccum[idx] = (djEnumAccum[idx] || 0) + deltaNorm;
+            if (Math.abs(djEnumAccum[idx]) >= ENUM_DETENT) {
+              const dir = djEnumAccum[idx] > 0 ? 1 : -1;
+              djEnumAccum[idx] = 0;
+              const curIdx = spec.opts.findIndex((o) => String(o) === String(ent[spec.k]));
+              const baseIdx = curIdx >= 0 ? curIdx : 0;
+              ent[spec.k] = spec.opts[(baseIdx + dir + spec.opts.length) % spec.opts.length];
+            }
+          } else {
+            const lo = Number(spec.min != null ? spec.min : 0);
+            const hi = Number(spec.max != null ? spec.max : 1);
+            const cur = Number(ent[spec.k] != null ? ent[spec.k] : spec.def);
+            const nv = Math.round(clamp(cur + deltaNorm * (hi - lo), lo, hi) * 1000) / 1000;
+            ent[spec.k] = nv;
+            if (ent.knobEnabled && ent.knobEnabled[pedal.key] === false) {
+              ent.knobEnabled[pedal.key] = true;
+            }
+          }
+          if (typeof HX.djPushState === 'function') HX.djPushState();
+          if (typeof HX.djSyncDial === 'function') HX.djSyncDial(spec.k, ent[spec.k]);
+        }
       }
       return;
     }
@@ -1289,7 +1499,18 @@
     const lo = Number(p.min != null ? p.min : 0);
     const hi = Number(p.max != null ? p.max : 1);
     const cur = Number(p.v != null ? p.v : lo);
-    const nv = Math.round(clamp(cur + deltaNorm * (hi - lo), lo, hi) * 1000) / 1000;
+    const isDiscrete = !!(p.enum || p.toggled || p.integer || (Array.isArray(p.scalePoints) && p.scalePoints.length > 0) || (Number.isInteger(lo) && Number.isInteger(hi) && hi > lo && (hi - lo) <= 12 && Number.isInteger(cur)));
+    let nv;
+    if (isDiscrete) {
+      const thresh = (hi - lo === 1) ? BOOL_DETENT : ENUM_DETENT;
+      devEnumAccum[idx] = (devEnumAccum[idx] || 0) + deltaNorm;
+      if (Math.abs(devEnumAccum[idx]) < thresh) return;
+      const dir = devEnumAccum[idx] > 0 ? 1 : -1;
+      devEnumAccum[idx] = 0;
+      nv = clamp(Math.round(cur) + dir, lo, hi);
+    } else {
+      nv = Math.round(clamp(cur + deltaNorm * (hi - lo), lo, hi) * 1000) / 1000;
+    }
     const op = Object.assign({ trackId: track.id, param: 'devParam', key: [di, pi], realIndex: p.realIndex }, d.real ? { pluginIndex: d.index } : null);
     if (typeof HX.live === 'function') HX.live(op, nv);
     else if (typeof HX.edit === 'function') HX.edit(op, nv, d.name + ' ' + p.n);
@@ -1338,26 +1559,73 @@
     }
 
     if (st.mode === 'looper') {
-      const slot = st.looper.slots[idx];
+      if (st.looper.fx_mode === 'track') {
+        const sIdx = clamp(st.looper.selected_slot || 0, 0, maxLooperSlotIdx());
+        const sp = HX.looperAudio && Array.isArray(HX.looperAudio.TRACK_FX_SPECS) ? HX.looperAudio.TRACK_FX_SPECS[idx] : null;
+        const v = sp ? (sp.min + u * (sp.max - sp.min)) : u;
+        if (HX.looperAudio && typeof HX.looperAudio.setTrackFx === 'function') {
+          HX.looperAudio.setTrackFx(sIdx, idx, v, false);
+          syncLooperFromAudioEngine();
+        }
+        apiPost('/api/daw/push/looper', { action: 'track_fx', slot: sIdx, encoder: idx, value: v });
+        if (typeof HX.emit === 'function') { try { HX.emit('push3_looper_fx', st.looper); } catch (_) {} }
+        return;
+      }
+      if (st.looper.fx_mode === 'master') {
+        const sp = HX.looperAudio && Array.isArray(HX.looperAudio.MASTER_FX_SPECS) ? HX.looperAudio.MASTER_FX_SPECS[idx] : null;
+        const v = sp ? (sp.min + u * (sp.max - sp.min)) : u;
+        if (HX.looperAudio && typeof HX.looperAudio.setMasterFx === 'function') {
+          HX.looperAudio.setMasterFx(idx, v, false);
+          syncLooperFromAudioEngine();
+        }
+        apiPost('/api/daw/push/looper', { action: 'master_fx', encoder: idx, value: v });
+        if (typeof HX.emit === 'function') { try { HX.emit('push3_looper_fx', st.looper); } catch (_) {} }
+        return;
+      }
+      const slotIdx = visibleLooperSlot(idx);
+      const slot = st.looper.slots[slotIdx];
       if (slot) {
         const delta = u - (slot.level != null ? slot.level : 0.85);
         slot.level = u;
-        if (HX.looperAudio && typeof HX.looperAudio.setLevel === 'function') HX.looperAudio.setLevel(idx, u);
-        apiPost('/api/daw/push/looper', { action: 'level', slot: idx, delta, level: u });
+        if (HX.looperAudio && typeof HX.looperAudio.setLevel === 'function') HX.looperAudio.setLevel(slotIdx, u);
+        apiPost('/api/daw/push/looper', { action: 'level', slot: slotIdx, delta, level: u });
       }
       return;
     }
 
     if (st.mode === 'dj') {
-      if (st.bank === 0 && HX.djHardware && typeof HX.djHardware.setState === 'function') {
-        const deckKey = idx < 4 ? 'A' : 'B';
-        const keys = ['eqLow', 'eqMid', 'eqHigh', 'filter'];
-        HX.djHardware.setState({ [deckKey]: { [keys[idx % 4]]: u } });
-      } else if (HX.djState) {
-        const keys = ['filter_pos', 'filter_res', 'washout', 'reverb_mix', 'delay_mix', 'pump_depth', 'warmth', 'trance'];
-        const k = keys[idx];
-        HX.djState[k] = k === 'filter_pos' ? (u * 2 - 1) : u;
-        if (typeof HX.renderDj === 'function') HX.renderDj();
+      const pedals = HX.pushPedalboard && Array.isArray(HX.pushPedalboard.DJ_PEDALS) ? HX.pushPedalboard.DJ_PEDALS : null;
+      const ent = HX.djState;
+      if (pedals && ent) {
+        if (!ent.djEnabled && typeof HX.setDjEnabled === 'function') {
+          try { HX.setDjEnabled(true); } catch (_) { ent.djEnabled = true; }
+        } else if (!ent.djEnabled) {
+          ent.djEnabled = true;
+        }
+        const inDetail = st.djDetailIdx >= 0 && st.djDetailIdx < pedals.length;
+        const pedal = inDetail ? pedals[st.djDetailIdx] : pedals[idx];
+        const spec = inDetail ? (pedal && pedal.params && pedal.params[idx]) : (pedal && pedal.params && pedal.params[0]);
+        if (spec) {
+          if (spec.bool) {
+            if (spec.action === 'drop' && typeof HX.djArmDrop === 'function') {
+              if (u >= 0.5) HX.djArmDrop();
+            } else {
+              ent[spec.k] = u >= 0.5;
+            }
+          } else if (Array.isArray(spec.opts) && spec.opts.length) {
+            const oi = Math.min(spec.opts.length - 1, Math.floor(u * spec.opts.length));
+            ent[spec.k] = spec.opts[oi];
+          } else {
+            const lo = Number(spec.min != null ? spec.min : 0);
+            const hi = Number(spec.max != null ? spec.max : 1);
+            ent[spec.k] = Math.round(clamp(lo + u * (hi - lo), lo, hi) * 1000) / 1000;
+            if (ent.knobEnabled && ent.knobEnabled[pedal.key] === false) {
+              ent.knobEnabled[pedal.key] = true;
+            }
+          }
+          if (typeof HX.djPushState === 'function') HX.djPushState();
+          if (typeof HX.djSyncDial === 'function') HX.djSyncDial(spec.k, ent[spec.k]);
+        }
       }
       return;
     }
@@ -1663,25 +1931,30 @@
     }
 
     if (st.mode === 'looper' && pressed) {
-      const slot = st.looper.slots[col];
+      const slotIdx = visibleLooperSlot(col);
+      const slot = st.looper.slots[slotIdx];
       lastLocalLooperActionMs = Date.now();
       if (row === 6 && slot) {
-        if (HX.looperAudio && typeof HX.looperAudio.arm === 'function') { HX.looperAudio.arm(col); syncLooperFromAudioEngine(); }
+        if (HX.looperAudio && typeof HX.looperAudio.arm === 'function') { HX.looperAudio.arm(slotIdx); syncLooperFromAudioEngine(); }
         else slot.state = 'armed';
-        st.looper.selected_slot = col;
+        st.looper.selected_slot = slotIdx;
       } else if (row === 5 && slot && slot.has_audio) {
-        if (HX.looperAudio && typeof HX.looperAudio.toggleMute === 'function') { HX.looperAudio.toggleMute(col); syncLooperFromAudioEngine(); }
+        if (HX.looperAudio && typeof HX.looperAudio.toggleMute === 'function') { HX.looperAudio.toggleMute(slotIdx); syncLooperFromAudioEngine(); }
         else slot.state = slot.state === 'muted' ? 'playing' : 'muted';
-      } else if (row === 4 && slot) {
-        triggerLooperClear(col);
-        return;
-      } else if (row === 3) {
-        const bars = [1, 2, 4, 8, 16];
-        if (col < 5) {
+      } else if (row === 4) {
+        // Row 4 matches Push 3 hardware & Companion matrix: 1B | 2B | 4B | 8B | CLR SEL | UNDO | METRO | STOP ALL
+        const bars = [1, 2, 4, 8];
+        if (col < 4) {
           st.looper.default_bars = bars[col];
           if (HX.looperAudio && typeof HX.looperAudio.setBars === 'function') HX.looperAudio.setBars(bars[col]);
-        } else if (col === 6) {
+        } else if (col === 4) {
+          triggerLooperClear(clamp(st.looper.selected_slot || 0, 0, maxLooperSlotIdx()));
+          return;
+        } else if (col === 5) {
           if (HX.looperAudio && typeof HX.looperAudio.undo === 'function') { HX.looperAudio.undo(); syncLooperFromAudioEngine(); }
+        } else if (col === 6) {
+          if (HX.looperAudio && typeof HX.looperAudio.toggleMetronome === 'function') { HX.looperAudio.toggleMetronome(); syncLooperFromAudioEngine(); }
+          else if (typeof HX.toggleMetro === 'function') HX.toggleMetro();
         } else if (col === 7) {
           if (HX.looperAudio && typeof HX.looperAudio.stopAll === 'function') { HX.looperAudio.stopAll(); syncLooperFromAudioEngine(); }
           else st.looper.slots.forEach((s) => { if (s.has_audio) s.state = 'stopped'; });
@@ -1802,11 +2075,49 @@
     if (!btn) return;
 
     if (btn === 'play') {
+      if (st.mode === 'looper' && HX.looperAudio && typeof HX.looperAudio.getState === 'function') {
+        const ls = HX.looperAudio.getState();
+        const recIdx = ls && Array.isArray(ls.slots)
+          ? ls.slots.findIndex((sl) => sl && (sl.state === 'recording' || sl.state === 'overdubbing'))
+          : -1;
+        if (recIdx >= 0 && typeof HX.looperAudio.tap === 'function') {
+          HX.looperAudio.tap(recIdx);
+          syncLooperFromAudioEngine();
+          renderNow(true);
+          if (HX.toast) HX.toast('Loop L' + (recIdx + 1) + ' playing', 1400);
+          return;
+        }
+        const hasPlaying = ls && Array.isArray(ls.slots) && ls.slots.some((sl) => sl && sl.state === 'playing');
+        const hasStopped = ls && Array.isArray(ls.slots) && ls.slots.some((sl) => sl && sl.has_audio && (sl.state === 'stopped' || sl.state === 'muted'));
+        if (hasPlaying && typeof HX.looperAudio.stopAll === 'function') {
+          HX.looperAudio.stopAll();
+          syncLooperFromAudioEngine();
+          renderNow(true);
+          return;
+        }
+        if (hasStopped && typeof HX.looperAudio.tap === 'function') {
+          ls.slots.forEach((sl) => { if (sl && sl.has_audio && sl.state === 'stopped') HX.looperAudio.tap(sl.slot); });
+          syncLooperFromAudioEngine();
+          renderNow(true);
+          return;
+        }
+      }
       if (typeof HX.toggle === 'function') HX.toggle();
       else if (HX.T && typeof HX.T.toggle === 'function') HX.T.toggle();
       return;
     }
     if (btn === 'record') {
+      if (st.mode === 'looper' && HX.looperAudio && typeof HX.looperAudio.toggleRecord === 'function') {
+        const res = HX.looperAudio.toggleRecord();
+        syncLooperFromAudioEngine();
+        renderNow(true);
+        if (HX.toast) {
+          if (res.action === 'armed') HX.toast('Loop L' + (res.slot + 1) + ' ARMED — hit any Drum or Synth pad to start recording', 2400);
+          else if (res.action === 'disarmed') HX.toast('Loop L' + (res.slot + 1) + ' disarmed', 1400);
+          else HX.toast('Loop L' + (res.slot + 1) + ' playing', 1400);
+        }
+        return;
+      }
       if (typeof HX.toggleRec === 'function') HX.toggleRec();
       return;
     }
@@ -1842,6 +2153,10 @@
       return;
     }
     if (btn === 'capture') {
+      if (HX.captureMidi && typeof HX.captureMidi.capture === 'function') {
+        HX.captureMidi.capture({ autoCreateMidiTrack: true });
+        return;
+      }
       const capEl = document.getElementById('btnCaptureMidi');
       if (capEl) capEl.click();
       return;
@@ -1889,10 +2204,18 @@
       return;
     }
     if (btn === 'page_left') {
+      if (st.mode === 'looper') {
+        pageLooper(-1);
+        return;
+      }
       st.bank = Math.max(0, st.bank - 1);
       return;
     }
     if (btn === 'page_right') {
+      if (st.mode === 'looper') {
+        pageLooper(1);
+        return;
+      }
       st.bank = Math.min(7, st.bank + 1);
       return;
     }
@@ -2086,8 +2409,159 @@
       HX.mpeSynth.setOctave(oct);
     }
     apiPost('/api/daw/push/synth', { action: 'octave', octave: oct });
+    if (typeof HX.emit === 'function') {
+      try { HX.emit('push3_scale_change', Object.assign({}, st.synth)); } catch (_) {}
+    }
     renderNow(true);
     return oct;
+  }
+
+  function setScaleMenuOpen(open) {
+    const next = typeof open === 'boolean' ? open : !st.synth.scale_menu_open;
+    st.synth.scale_menu_open = next;
+    apiPost('/api/daw/push/synth', { action: 'scale_menu', open: next });
+    if (typeof HX.emit === 'function') {
+      try { HX.emit('push3_scale_change', Object.assign({}, st.synth)); } catch (_) {}
+    }
+    renderNow(true);
+    return next;
+  }
+
+  function pageLooper(dir, opts) {
+    const d = Number(dir || 1) >= 0 ? 1 : -1;
+    let res = null;
+    if (d > 0) {
+      const curIn = st.looper.input_source;
+      const audioSrc = (opts && opts.inputSource) || (curIn === 'input_2' || curIn === 'stereo_1_2' ? curIn : 'input_1');
+      if (HX.looperAudio && typeof HX.looperAudio.pageRight === 'function') {
+        res = HX.looperAudio.pageRight({ inputSource: audioSrc });
+        syncLooperFromAudioEngine();
+      } else {
+        if (st.looper.slot_offset + 8 >= st.looper.slots.length && st.looper.slots.length < 32) {
+          ensureLooperSlotCount(st.looper.slots.length + 1);
+        }
+        st.looper.slot_offset = Math.min(Math.max(0, st.looper.slots.length - 8), (st.looper.slot_offset || 0) + 1);
+      }
+      apiPost('/api/daw/push/looper', { action: 'page_right', input_source: audioSrc }).then((r) => {
+        if (r && r.led_grid) { st.ledGrid = r.led_grid; if (st.showPads) renderPadMatrix(); }
+      });
+      if (res && res.created && HX.toast) {
+        const num = (res.newSlot && res.newSlot.slot != null ? res.newSlot.slot : (st.looper.slots.length - 1)) + 1;
+        const badge = (res.newSlot && res.newSlot.sourceBadge) || (audioSrc === 'stereo_1_2' ? 'ST 1+2' : (audioSrc === 'input_2' ? 'IN 2' : 'IN 1'));
+        HX.toast('Added Loop Track L' + num + ' (' + badge + ' live audio input)', 1800);
+      }
+    } else {
+      if (HX.looperAudio && typeof HX.looperAudio.pageLeft === 'function') {
+        res = HX.looperAudio.pageLeft();
+        syncLooperFromAudioEngine();
+      } else {
+        st.looper.slot_offset = Math.max(0, (st.looper.slot_offset || 0) - 1);
+      }
+      apiPost('/api/daw/push/looper', { action: 'page_left' }).then((r) => {
+        if (r && r.led_grid) { st.ledGrid = r.led_grid; if (st.showPads) renderPadMatrix(); }
+      });
+    }
+    if (typeof HX.emit === 'function') {
+      try {
+        HX.emit('push3_looper_page', {
+          direction: d > 0 ? 'right' : 'left',
+          slot_offset: st.looper.slot_offset,
+          slot_count: st.looper.slots.length,
+          selected_slot: st.looper.selected_slot,
+          created: !!(res && res.created),
+        });
+      } catch (_) {}
+    }
+    renderNow(true);
+    return res;
+  }
+
+  function setLooperFxMode(mode, toggle, slotIdx) {
+    const m = ['none', 'track', 'master'].includes(String(mode || '').toLowerCase()) ? String(mode).toLowerCase() : 'none';
+    const nextMode = (toggle && st.looper.fx_mode === m) ? 'none' : m;
+    st.looper.fx_mode = nextMode;
+    if (slotIdx != null) {
+      st.looper.selected_slot = clamp(slotIdx, 0, maxLooperSlotIdx());
+      if (HX.looperAudio && typeof HX.looperAudio.setSelectedSlot === 'function') {
+        HX.looperAudio.setSelectedSlot(st.looper.selected_slot);
+      }
+    }
+    if (HX.looperAudio && typeof HX.looperAudio.setFxMode === 'function') {
+      HX.looperAudio.setFxMode(nextMode, false);
+      syncLooperFromAudioEngine();
+    }
+    const payload = { action: 'set_fx_mode', fx_mode: nextMode };
+    if (slotIdx != null) payload.slot = st.looper.selected_slot;
+    apiPost('/api/daw/push/looper', payload);
+    if (typeof HX.emit === 'function') { try { HX.emit('push3_looper_fx', st.looper); } catch (_) {} }
+    renderNow(true);
+    return nextMode;
+  }
+
+  function setLooperTrackFx(slotIdx, param, val, isDelta) {
+    const sIdx = clamp(slotIdx != null ? slotIdx : (st.looper.selected_slot || 0), 0, maxLooperSlotIdx());
+    if (HX.looperAudio && typeof HX.looperAudio.setTrackFx === 'function') {
+      HX.looperAudio.setTrackFx(sIdx, param, val, !!isDelta);
+      syncLooperFromAudioEngine();
+    }
+    apiPost('/api/daw/push/looper', isDelta
+      ? { action: 'track_fx', slot: sIdx, param, delta: val }
+      : { action: 'track_fx', slot: sIdx, param, value: val });
+    if (typeof HX.emit === 'function') { try { HX.emit('push3_looper_fx', st.looper); } catch (_) {} }
+    renderNow(true);
+  }
+
+  function setLooperMasterFx(param, val, isDelta) {
+    if (HX.looperAudio && typeof HX.looperAudio.setMasterFx === 'function') {
+      HX.looperAudio.setMasterFx(param, val, !!isDelta);
+      syncLooperFromAudioEngine();
+    }
+    apiPost('/api/daw/push/looper', isDelta
+      ? { action: 'master_fx', param, delta: val }
+      : { action: 'master_fx', param, value: val });
+    if (typeof HX.emit === 'function') { try { HX.emit('push3_looper_fx', st.looper); } catch (_) {} }
+    renderNow(true);
+  }
+
+  function toggleLooperFxBypass(scope, slotIdx) {
+    const isMaster = scope === 'master' || (scope == null && st.looper.fx_mode === 'master');
+    if (isMaster) {
+      if (HX.looperAudio && typeof HX.looperAudio.toggleMasterFxBypass === 'function') {
+        HX.looperAudio.toggleMasterFxBypass();
+        syncLooperFromAudioEngine();
+      }
+      apiPost('/api/daw/push/looper', { action: 'master_fx_bypass' });
+    } else {
+      const sIdx = clamp(slotIdx != null ? slotIdx : (st.looper.selected_slot || 0), 0, maxLooperSlotIdx());
+      if (HX.looperAudio && typeof HX.looperAudio.toggleTrackFxBypass === 'function') {
+        HX.looperAudio.toggleTrackFxBypass(sIdx);
+        syncLooperFromAudioEngine();
+      }
+      apiPost('/api/daw/push/looper', { action: 'track_fx_bypass', slot: sIdx });
+    }
+    if (typeof HX.emit === 'function') { try { HX.emit('push3_looper_fx', st.looper); } catch (_) {} }
+    renderNow(true);
+  }
+
+  function resetLooperFx(scope, opts) {
+    const isMaster = scope === 'master' || (scope == null && st.looper.fx_mode === 'master');
+    const dropOnly = !!(opts && opts.dropOnly);
+    if (isMaster) {
+      if (HX.looperAudio && typeof HX.looperAudio.resetMasterFx === 'function') {
+        HX.looperAudio.resetMasterFx(dropOnly);
+        syncLooperFromAudioEngine();
+      }
+      apiPost('/api/daw/push/looper', { action: 'master_fx_reset', drop_only: dropOnly });
+    } else {
+      const sIdx = clamp((opts && opts.slot != null) ? opts.slot : (st.looper.selected_slot || 0), 0, maxLooperSlotIdx());
+      if (HX.looperAudio && typeof HX.looperAudio.resetTrackFx === 'function') {
+        HX.looperAudio.resetTrackFx(sIdx);
+        syncLooperFromAudioEngine();
+      }
+      apiPost('/api/daw/push/looper', { action: 'track_fx_reset', slot: sIdx });
+    }
+    if (typeof HX.emit === 'function') { try { HX.emit('push3_looper_fx', st.looper); } catch (_) {} }
+    renderNow(true);
   }
 
   function applyLiveRig(rigConfig) {
@@ -2175,9 +2649,21 @@
         }
       } else {
         lastActiveDrumPad = ev.drum;
+        if (HX.captureMidi && typeof HX.captureMidi.recordNote === 'function') {
+          const padsList = HX.looperAudio && Array.isArray(HX.looperAudio.DRUM_KIT_PADS) ? HX.looperAudio.DRUM_KIT_PADS : [];
+          const dSpec = padsList.find((p) => p && (p.id === ev.drum || p.label === ev.drum));
+          const midiPitch = ev.note != null ? Number(ev.note) : (dSpec && dSpec.note != null ? dSpec.note : 36);
+          HX.captureMidi.recordNote({ pitch: midiPitch, vel: ev.velocity != null ? ev.velocity : 100 });
+        }
+        if (HX.looperAudio && typeof HX.looperAudio.getAudioContext === 'function') {
+          HX.looperAudio.getAudioContext();
+        }
+        if (st.mode === 'looper' && HX.looperAudio && typeof HX.looperAudio.triggerArmedOnFirstHit === 'function') {
+          if (HX.looperAudio.triggerArmedOnFirstHit('drums') >= 0) syncLooperFromAudioEngine();
+        }
         const velNorm = clamp(Number(ev.velocity != null ? ev.velocity : 100) / 127, 0.05, 1.0);
         if (HX.mpeDrums && typeof HX.mpeDrums.trigger === 'function') {
-          HX.mpeDrums.trigger(ev.drum, ev.velocity, ev.mpe);
+          HX.mpeDrums.trigger(ev.drum, velNorm, ev.mpe);
         } else if (HX.looperAudio && typeof HX.looperAudio.triggerDrum === 'function') {
           HX.looperAudio.triggerDrum(ev.drum, velNorm);
         } else if (HX.modularAudio && typeof HX.modularAudio.triggerDrum === 'function') {
@@ -2223,22 +2709,44 @@
       emitDrumEditorUpdate();
     } else if (ev.kind === 'synth_note') {
       lastActiveSynthNote = ev.note;
-      if (ev.channel != null) lastActiveSynthChannel = Number(ev.channel);
+      const ch = ev.channel != null ? Number(ev.channel) : 0;
+      lastActiveSynthChannel = ch;
+      const voiceId = 'p3:' + ch + ':' + ev.note;
+      if (ev.patch_id && st.synth.patch_id !== String(ev.patch_id)) {
+        st.synth.patch_id = String(ev.patch_id);
+        if (ev.patch_name) st.synth.patch_name = String(ev.patch_name);
+        if (ev.category) st.synth.category = String(ev.category);
+        if (HX.mpeSynth && typeof HX.mpeSynth.selectPatch === 'function') {
+          try { HX.mpeSynth.selectPatch(st.synth.patch_id); } catch (_) {}
+        }
+      }
       if (ev.pressed) {
+        if (HX.captureMidi && typeof HX.captureMidi.recordNoteOn === 'function' && ev.note != null) {
+          HX.captureMidi.recordNoteOn(ev.note, ev.velocity != null ? ev.velocity : 100, { key: voiceId });
+        }
+        if (HX.looperAudio && typeof HX.looperAudio.getAudioContext === 'function') {
+          HX.looperAudio.getAudioContext();
+        }
+        if (st.mode === 'looper' && HX.looperAudio && typeof HX.looperAudio.triggerArmedOnFirstHit === 'function') {
+          if (HX.looperAudio.triggerArmedOnFirstHit('synth') >= 0) syncLooperFromAudioEngine();
+        }
         const rawVel = Number(ev.velocity != null ? ev.velocity : 100);
-        const velNorm = rawVel > 1 ? clamp(rawVel / 127, 0.02, 1.0) : clamp(rawVel, 0.02, 1.0);
+        const velNorm = rawVel > 1 ? clamp(rawVel / 127, 0.05, 1.0) : clamp(rawVel, 0.05, 1.0);
         if (HX.looperAudio && typeof HX.looperAudio.noteOnSynth === 'function') {
-          HX.looperAudio.noteOnSynth(ev.note, velNorm, ev.channel);
+          HX.looperAudio.noteOnSynth(voiceId, ev.note, velNorm, { channel: ch });
         } else if (HX.mpeSynth && typeof HX.mpeSynth.noteOn === 'function') {
-          HX.mpeSynth.noteOn(ev.note, velNorm, ev.channel);
+          HX.mpeSynth.noteOn(voiceId, ev.note, velNorm, { channel: ch });
         } else if (HX.modularAudio && typeof HX.modularAudio.noteOn === 'function') {
           HX.modularAudio.noteOn(ev.note, velNorm);
         }
       } else {
+        if (HX.captureMidi && typeof HX.captureMidi.recordNoteOff === 'function' && ev.note != null) {
+          HX.captureMidi.recordNoteOff(ev.note, { key: voiceId });
+        }
         if (HX.looperAudio && typeof HX.looperAudio.noteOffSynth === 'function') {
-          HX.looperAudio.noteOffSynth(ev.note, ev.channel);
+          HX.looperAudio.noteOffSynth(voiceId);
         } else if (HX.mpeSynth && typeof HX.mpeSynth.noteOff === 'function') {
-          HX.mpeSynth.noteOff(ev.note, ev.channel);
+          HX.mpeSynth.noteOff(voiceId);
         } else if (HX.modularAudio && typeof HX.modularAudio.noteOff === 'function') {
           HX.modularAudio.noteOff(ev.note);
         }
@@ -2272,11 +2780,199 @@
       }
       const inSynthLayout = st.layout === 'looper_synth' || st.layout === 'mpe_synth' || st.mode === 'mpe' || (st.mode === 'looper' && st.looperSublayout === 'synth');
       if (inSynthLayout && HX.mpeSynth && typeof HX.mpeSynth.modulate === 'function') {
-        const synthTarget = ev.channel != null ? ev.channel : (ev.note != null ? ev.note : lastActiveSynthChannel);
+        const mCh = ev.channel != null ? Number(ev.channel) : (lastActiveSynthChannel != null ? lastActiveSynthChannel : 0);
+        const mNote = ev.note != null ? ev.note : lastActiveSynthNote;
+        const synthTarget = mNote != null ? ('p3:' + mCh + ':' + mNote) : mCh;
         HX.mpeSynth.modulate(synthTarget, expr);
       }
+    } else if (ev.kind === 'looper_source') {
+      // 1-Tap Row 3 Live Instrument & Input Source Switcher from physical Push 3 (DRUMS / BASS / LEAD / PAD / STR/KEY / IN 1 / IN 2 / ST 1+2)
+      const nextLayout = ev.layout ? String(ev.layout).toLowerCase() : null;
+      if (nextLayout) {
+        st.layout = nextLayout;
+        const sub = ev.looper_sublayout || deriveLooperSublayout(nextLayout);
+        if (sub) st.looperSublayout = sub;
+      }
+      const inSrc = String(ev.input_source || ev.source || 'drums');
+      st.looper.input_source = inSrc;
+      st.options.looper_input = inSrc;
+      if (ev.category) st.synth.category = String(ev.category);
+      if (ev.patch_id) st.synth.patch_id = String(ev.patch_id);
+      if (ev.patch_name) st.synth.patch_name = String(ev.patch_name);
+      if (ev.octave != null) st.synth.octave = clamp(Number(ev.octave), 0, 7);
+      if (inSrc === 'synth') {
+        if (HX.mpeSynth) {
+          try {
+            if (ev.patch_id && typeof HX.mpeSynth.selectPatch === 'function') HX.mpeSynth.selectPatch(ev.patch_id);
+            else if (ev.category && typeof HX.mpeSynth.selectCategory === 'function') HX.mpeSynth.selectCategory(ev.category);
+            if (ev.octave != null && typeof HX.mpeSynth.setScaleConfig === 'function') {
+              HX.mpeSynth.setScaleConfig({ octave: st.synth.octave });
+            }
+          } catch (_) {}
+        }
+        if (HX.looperAudio && typeof HX.looperAudio.setActiveInstrumentSource === 'function') {
+          HX.looperAudio.setActiveInstrumentSource('synth', ev.source_label || String(ev.category || 'SYNTH').toUpperCase());
+        } else if (HX.looperAudio && typeof HX.looperAudio.setGlobalInput === 'function') {
+          HX.looperAudio.setGlobalInput('synth');
+        }
+      } else {
+        if (HX.looperAudio && typeof HX.looperAudio.setActiveInstrumentSource === 'function') {
+          HX.looperAudio.setActiveInstrumentSource(inSrc, ev.source_label || inSrc.toUpperCase());
+        } else if (HX.looperAudio && typeof HX.looperAudio.setGlobalInput === 'function') {
+          HX.looperAudio.setGlobalInput(inSrc);
+        }
+      }
+      syncLooperFromAudioEngine();
+      renderNow(true);
+      if (typeof HX.emit === 'function') {
+        try { HX.emit('push3_looper_source', ev); } catch (_) {}
+        try { HX.emit('push3_layout', { layout: st.layout, looper_sublayout: st.looperSublayout, mode: st.mode, source: ev }); } catch (_) {}
+      }
+    } else if (ev.kind === 'synth_patch') {
+      if (ev.category) st.synth.category = String(ev.category);
+      if (ev.patch_id) st.synth.patch_id = String(ev.patch_id);
+      if (ev.patch_name) st.synth.patch_name = String(ev.patch_name);
+      if (ev.octave != null) st.synth.octave = clamp(Number(ev.octave), 0, 7);
+      if (HX.mpeSynth) {
+        try {
+          if (ev.patch_id && typeof HX.mpeSynth.selectPatch === 'function') HX.mpeSynth.selectPatch(ev.patch_id);
+          if (ev.octave != null && typeof HX.mpeSynth.setScaleConfig === 'function') {
+            HX.mpeSynth.setScaleConfig({ octave: st.synth.octave });
+          }
+        } catch (_) {}
+      }
+      renderNow(true);
+      if (typeof HX.emit === 'function') {
+        try { HX.emit('push3_preset_change', { kind: 'synth', patch_id: st.synth.patch_id, patch_name: st.synth.patch_name, category: st.synth.category, octave: st.synth.octave, mpe: ev.mpe !== false }); } catch (_) {}
+      }
+    } else if (ev.kind === 'drum_editor_kit' && ev.kit) {
+      const kitId = String(ev.kit);
+      st.drumEditor.kit = kitId;
+      if (st.drummer) st.drummer.kit = kitId;
+      if (HX.mpeDrums && typeof HX.mpeDrums.setKit === 'function') {
+        try { HX.mpeDrums.setKit(kitId); } catch (_) {}
+      }
+      renderNow(true);
+      if (typeof HX.emit === 'function') {
+        try { HX.emit('push3_preset_change', { kind: 'drums', kit: kitId, kit_name: ev.kit_name || kitId, mpe: ev.mpe !== false }); } catch (_) {}
+      }
+    } else if (ev.kind === 'synth_scale_menu') {
+      st.synth.scale_menu_open = !!ev.open;
+      if (ev.root) { st.synth.root = String(ev.root); st.mpe.scale_root = st.synth.root; }
+      if (ev.scale) { st.synth.scale = String(ev.scale); st.mpe.scale_name = st.synth.scale; }
+      if (typeof ev.in_key === 'boolean') st.synth.in_key = ev.in_key;
+      if (ev.octave != null) { st.synth.octave = clamp(Number(ev.octave), 0, 7); st.mpe.octave = st.synth.octave; }
+      renderNow(true);
+      if (typeof HX.emit === 'function') {
+        try { HX.emit('push3_scale_change', Object.assign({}, st.synth)); } catch (_) {}
+      }
+    } else if (ev.kind === 'synth_scale') {
+      if (ev.root) { st.synth.root = String(ev.root); st.mpe.scale_root = st.synth.root; }
+      if (ev.scale) { st.synth.scale = String(ev.scale); st.mpe.scale_name = st.synth.scale; }
+      if (typeof ev.in_key === 'boolean') st.synth.in_key = ev.in_key;
+      if (ev.octave != null) { st.synth.octave = clamp(Number(ev.octave), 0, 7); st.mpe.octave = st.synth.octave; }
+      if (typeof ev.scale_menu_open === 'boolean') st.synth.scale_menu_open = ev.scale_menu_open;
+      if (HX.mpeSynth && typeof HX.mpeSynth.setScaleConfig === 'function') {
+        try {
+          HX.mpeSynth.setScaleConfig({
+            root: st.synth.root,
+            scale: st.synth.scale,
+            inKey: st.synth.in_key,
+            octave: st.synth.octave,
+          });
+        } catch (_) {}
+      }
+      renderNow(true);
+      if (typeof HX.emit === 'function') {
+        try { HX.emit('push3_scale_change', Object.assign({}, st.synth)); } catch (_) {}
+      }
+    } else if (ev.kind === 'looper_page') {
+      const targetCount = clamp(Number(ev.slot_count || st.looper.slots.length || 8), 8, 32);
+      const targetOff = clamp(Number(ev.slot_offset || 0), 0, Math.max(0, targetCount - 8));
+      if (HX.looperAudio) {
+        if (ev.direction === 'right' || Number(ev.direction) > 0) {
+          if (typeof HX.looperAudio.getState === 'function') {
+            const curLen = (HX.looperAudio.getState().slots || []).length;
+            if (targetCount > curLen && typeof HX.looperAudio.addTrack === 'function') {
+              const src = (ev.new_slot && ev.new_slot.input_source) || 'input_1';
+              while ((HX.looperAudio.getState().slots || []).length < targetCount) {
+                HX.looperAudio.addTrack({ inputSource: src, enableAudio: true });
+              }
+            }
+          }
+          if (typeof HX.looperAudio.setSlotOffset === 'function') HX.looperAudio.setSlotOffset(targetOff);
+        } else if (typeof HX.looperAudio.setSlotOffset === 'function') {
+          HX.looperAudio.setSlotOffset(targetOff);
+        }
+        syncLooperFromAudioEngine();
+      } else {
+        ensureLooperSlotCount(targetCount);
+        st.looper.slot_offset = targetOff;
+      }
+      if (ev.created && HX.toast) {
+        const nIdx = (ev.new_slot && ev.new_slot.slot != null ? ev.new_slot.slot : (targetCount - 1)) + 1;
+        const badge = (ev.new_slot && ev.new_slot.source_label) || 'IN 1';
+        HX.toast('Added Loop Track L' + nIdx + ' (' + badge + ' live audio input)', 1800);
+      }
+      renderNow(true);
+      if (typeof HX.emit === 'function') {
+        try { HX.emit('push3_looper_page', ev); } catch (_) {}
+      }
+    } else if (ev.kind === 'looper_fx_mode') {
+      const nextM = ['none', 'track', 'master'].includes(String(ev.fx_mode || '').toLowerCase()) ? String(ev.fx_mode).toLowerCase() : 'none';
+      st.looper.fx_mode = nextM;
+      if (ev.selected_slot != null) {
+        st.looper.selected_slot = clamp(Number(ev.selected_slot), 0, maxLooperSlotIdx());
+        if (HX.looperAudio && typeof HX.looperAudio.setSelectedSlot === 'function') {
+          HX.looperAudio.setSelectedSlot(st.looper.selected_slot);
+        }
+      }
+      if (HX.looperAudio && typeof HX.looperAudio.setFxMode === 'function') {
+        HX.looperAudio.setFxMode(nextM, false);
+        syncLooperFromAudioEngine();
+      }
+      renderNow(true);
+      if (typeof HX.emit === 'function') { try { HX.emit('push3_looper_fx', st.looper); } catch (_) {} }
+    } else if (ev.kind === 'looper_track_fx') {
+      const sIdx = clamp(ev.slot != null ? ev.slot : (st.looper.selected_slot || 0), 0, maxLooperSlotIdx());
+      if (ev.fx && typeof ev.fx === 'object' && HX.looperAudio && typeof HX.looperAudio.setTrackFx === 'function') {
+        for (const k in ev.fx) HX.looperAudio.setTrackFx(sIdx, k, ev.fx[k], false);
+        if (typeof ev.fx_bypass === 'boolean' && HX.looperAudio.getTrackFx) {
+          const cur = HX.looperAudio.getTrackFx(sIdx);
+          if (cur && cur.fx_bypass !== ev.fx_bypass) HX.looperAudio.toggleTrackFxBypass(sIdx);
+        }
+        syncLooperFromAudioEngine();
+      }
+      renderNow(true);
+      if (typeof HX.emit === 'function') { try { HX.emit('push3_looper_fx', st.looper); } catch (_) {} }
+    } else if (ev.kind === 'looper_master_fx') {
+      if (ev.master_fx && typeof ev.master_fx === 'object' && HX.looperAudio && typeof HX.looperAudio.setMasterFx === 'function') {
+        for (const k in ev.master_fx) HX.looperAudio.setMasterFx(k, ev.master_fx[k], false);
+        if (typeof ev.master_fx_bypass === 'boolean' && HX.looperAudio.getMasterFx) {
+          const cur = HX.looperAudio.getMasterFx();
+          if (cur && cur.masterFxBypass !== ev.master_fx_bypass) HX.looperAudio.toggleMasterFxBypass();
+        }
+        syncLooperFromAudioEngine();
+      }
+      renderNow(true);
+      if (typeof HX.emit === 'function') { try { HX.emit('push3_looper_fx', st.looper); } catch (_) {} }
+    } else if (ev.kind === 'looper_timing_mode' && ev.timing_mode) {
+      if (HX.looperAudio && typeof HX.looperAudio.setTimingMode === 'function') {
+        HX.looperAudio.setTimingMode(ev.timing_mode);
+        syncLooperFromAudioEngine();
+      }
+    } else if (ev.kind === 'looper_metronome') {
+      if (HX.looperAudio && typeof HX.looperAudio.setMetronome === 'function') {
+        HX.looperAudio.setMetronome(!!ev.metronome);
+        syncLooperFromAudioEngine();
+      }
+    } else if (ev.kind === 'looper_clear_all') {
+      if (HX.looperAudio && typeof HX.looperAudio.clearAll === 'function') {
+        HX.looperAudio.clearAll();
+        syncLooperFromAudioEngine();
+      }
     } else if (ev.kind === 'looper_slot_source') {
-      const sl = clamp(ev.slot != null ? ev.slot : st.looper.selected_slot, 0, 7);
+      const sl = clamp(ev.slot != null ? ev.slot : st.looper.selected_slot, 0, maxLooperSlotIdx());
       const src = String(ev.input_source || ev.source || 'synth');
       if (st.looper.slots[sl]) {
         st.looper.slots[sl].input_source = src;
@@ -2304,11 +3000,43 @@
       }
     } else if (ev.kind === 'mode_change' && ev.target_mode) {
       st.mode = ev.target_mode;
+      if (st.drumEditor && st.drumEditor.active) {
+        st.drumEditor.active = false;
+        emitDrumEditorUpdate();
+      }
       syncModeButtons();
+      if (typeof HX.emit === 'function') {
+        try { HX.emit('push3_layout', { layout: ev.layout || st.layout, mode: st.mode }); } catch (_) {}
+      }
     } else if (ev.kind === 'upper_button') {
-      st.selectedDeviceIdx = clamp(ev.index, 0, 7);
-    } else if (ev.kind === 'lower_button' && st.mode === 'pedalboard') {
-      toggleSelectedDeviceBypass();
+      const idx = clamp(ev.index, 0, 7);
+      if (st.synth && st.synth.scale_menu_open) {
+        // Handled server-side by _handle_scale_menu_button -> synth_scale / synth_scale_menu
+      } else if (st.mode === 'dj') {
+        // Clicking the button for a DJ pedal opens its detail screen; clicking it again returns to the 8-pedal board
+        setDjDetail(st.djDetailIdx === idx ? -1 : idx);
+      } else {
+        st.selectedDeviceIdx = idx;
+      }
+    } else if (ev.kind === 'lower_button') {
+      const idx = clamp(ev.index, 0, 7);
+      if (st.synth && st.synth.scale_menu_open) {
+        // Handled server-side by _handle_scale_menu_button -> synth_scale / synth_scale_menu
+      } else if (st.mode === 'dj') {
+        if (st.djDetailIdx < 0) {
+          setDjDetail(idx);
+        } else if (idx === 0 || idx === st.djDetailIdx) {
+          setDjDetail(-1);
+        } else if (idx === 1) {
+          toggleDjPedal(st.djDetailIdx);
+        } else if (idx === 7) {
+          resetDjPedal(st.djDetailIdx);
+        } else {
+          setDjDetail(idx);
+        }
+      } else if (st.mode === 'pedalboard') {
+        toggleSelectedDeviceBypass();
+      }
     } else if (ev.kind === 'device_reorder') {
       reorderSelectedDevice(Number(ev.direction || 1));
     } else if (ev.kind === 'pedalboard_view' && ev.view) {
@@ -2343,11 +3071,14 @@
       st.morph.x = Number(ev.x); st.morph.y = Number(ev.y); st.morph.z = Number(ev.z); st.morph.active = !!ev.active;
       applyMorphToDj();
     } else if (ev.kind === 'looper_trigger' || ev.kind === 'looper_tap') {
-      const sl = clamp(ev.slot != null ? ev.slot : 0, 0, 7);
-      const g = looperGestures[sl];
+      const sl = clamp(ev.slot != null ? ev.slot : 0, 0, maxLooperSlotIdx());
+      const g = ensureLooperGesture(sl);
       const now = Date.now();
       if (now - g.lastBrowserActionTs > 160) {
-        startLooperHoldWatcher(sl, (slotIdx) => triggerLooperClear(slotIdx));
+        // NOTE: push3_midi.py owns the hardware hold-to-clear timer and emits 'looper_clear'
+        // only when the physical pad is genuinely held; never start a duplicate browser-side
+        // clear timer here (previously caused every tap to auto-delete after 650ms!).
+        clearLooperHoldTimer(sl);
         if (g.lastHwTapTs > 0 && (now - g.lastHwTapTs) <= LOOPER_DOUBLE_TAP_MS) {
           g.lastHwTapTs = 0;
           triggerLooperDoubleTap(sl);
@@ -2359,38 +3090,42 @@
           }
         }
       }
-    } else if (ev.kind === 'looper_double_tap' || ev.kind === 'looper_stop') {
-      const sl = clamp(ev.slot != null ? ev.slot : 0, 0, 7);
+    } else if (ev.kind === 'looper_pad_release') {
+      const sl = clamp(ev.slot != null ? ev.slot : 0, 0, maxLooperSlotIdx());
       clearLooperHoldTimer(sl);
-      looperGestures[sl].lastHwTapTs = 0;
+    } else if (ev.kind === 'looper_double_tap' || ev.kind === 'looper_stop') {
+      const sl = clamp(ev.slot != null ? ev.slot : 0, 0, maxLooperSlotIdx());
+      clearLooperHoldTimer(sl);
+      ensureLooperGesture(sl).lastHwTapTs = 0;
       if (HX.looperAudio && typeof HX.looperAudio.doubleTap === 'function') {
         HX.looperAudio.doubleTap(sl);
         syncLooperFromAudioEngine();
       }
     } else if (ev.kind === 'looper_clear' || ev.kind === 'looper_hold_clear') {
-      const sl = clamp(ev.slot != null ? ev.slot : 0, 0, 7);
+      const sl = clamp(ev.slot != null ? ev.slot : 0, 0, maxLooperSlotIdx());
       clearLooperHoldTimer(sl);
-      looperGestures[sl].lastHwTapTs = 0;
+      ensureLooperGesture(sl).lastHwTapTs = 0;
       if (HX.looperAudio && typeof HX.looperAudio.clear === 'function') {
         HX.looperAudio.clear(sl);
         syncLooperFromAudioEngine();
       }
     } else if (ev.kind === 'looper_mute') {
-      const sl = clamp(ev.slot != null ? ev.slot : 0, 0, 7);
+      const sl = clamp(ev.slot != null ? ev.slot : 0, 0, maxLooperSlotIdx());
       if (HX.looperAudio && typeof HX.looperAudio.toggleMute === 'function') {
         HX.looperAudio.toggleMute(sl);
         syncLooperFromAudioEngine();
       }
     } else if (ev.kind === 'looper_arm') {
-      const sl = clamp(ev.slot != null ? ev.slot : 0, 0, 7);
+      const sl = clamp(ev.slot != null ? ev.slot : 0, 0, maxLooperSlotIdx());
       if (HX.looperAudio && typeof HX.looperAudio.arm === 'function') {
         HX.looperAudio.arm(sl);
         syncLooperFromAudioEngine();
       }
     } else if (ev.kind === 'looper_undo') {
       if (HX.looperAudio && typeof HX.looperAudio.undo === 'function') {
-        HX.looperAudio.undo(ev.slot);
+        const ok = HX.looperAudio.undo(ev.slot);
         syncLooperFromAudioEngine();
+        if (ok && HX.toast) HX.toast('Undid last loop edit / deletion', 1400);
       }
     } else if (ev.kind === 'looper_stop_all') {
       if (HX.looperAudio && typeof HX.looperAudio.stopAll === 'function') {
@@ -2418,7 +3153,7 @@
         HX.looperAudio.setMonitor(ev.monitor_input);
       }
     } else if (ev.kind === 'looper_reverse') {
-      const sl = clamp(ev.slot != null ? ev.slot : st.looper.selected_slot, 0, 7);
+      const sl = clamp(ev.slot != null ? ev.slot : st.looper.selected_slot, 0, maxLooperSlotIdx());
       if (HX.looperAudio && typeof HX.looperAudio.setReverse === 'function' && typeof ev.reverse === 'boolean') {
         HX.looperAudio.setReverse(sl, ev.reverse);
         syncLooperFromAudioEngine();
@@ -2427,13 +3162,61 @@
         syncLooperFromAudioEngine();
       }
     } else if (ev.kind === 'pad' || ev.kind === 'looper_pad') {
+      if (ev.kind === 'pad' && ev.note != null && HX.captureMidi) {
+        if (ev.pressed && typeof HX.captureMidi.recordNoteOn === 'function') {
+          HX.captureMidi.recordNoteOn(ev.note, ev.velocity != null ? ev.velocity : 100, { key: 'pad:' + ev.note });
+        } else if (!ev.pressed && typeof HX.captureMidi.recordNoteOff === 'function') {
+          HX.captureMidi.recordNoteOff(ev.note, { key: 'pad:' + ev.note });
+        }
+      }
       if (st.mode === 'visualizer' && ev.pressed) {
         spawnVisualizerRipple(ev.row, ev.col);
       } else if (st.mode === 'looper' && ev.row === 7 && ev.pressed === false) {
-        clearLooperHoldTimer(clamp(ev.col, 0, 7));
+        clearLooperHoldTimer(visibleLooperSlot(ev.col));
       }
     } else if (ev.kind === 'button') {
       handleHardwareButton(ev);
+    }
+  }
+
+  /* Coalesce bursts of relative encoder turns for the same knob into 1 summed update */
+  function processPushEvents(events, displayOwnerClient) {
+    if (!Array.isArray(events) || !events.length) return;
+    // Prevent duplicate audio / looper recording when a second browser tab is open alongside the main app
+    const otherTabOwnsHardware = !!(displayOwnerClient && displayOwnerClient !== st.clientId);
+    const AUDIO_OWNED_KINDS = new Set(['looper_drum', 'synth_note', 'looper_trigger', 'looper_tap', 'looper_double_tap', 'looper_stop', 'looper_arm', 'looper_clear', 'looper_clear_all', 'looper_undo']);
+    let i = 0;
+    while (i < events.length) {
+      const ev = events[i];
+      if (ev && typeof ev.seq === 'number') {
+        if (ev.seq <= st.lastProcessedSeq) {
+          i++;
+          continue;
+        }
+        st.lastProcessedSeq = ev.seq;
+      }
+      if (otherTabOwnsHardware && ev && (AUDIO_OWNED_KINDS.has(ev.kind) || (ev.kind === 'button' && (ev.button === 'record' || ev.button === 'play')))) {
+        i++;
+        continue;
+      }
+      if (ev && ev.kind === 'encoder_turn') {
+        const enc = ev.encoder;
+        let totalDelta = Number(ev.delta || 0);
+        let j = i + 1;
+        while (j < events.length && events[j] && events[j].kind === 'encoder_turn' && events[j].encoder === enc) {
+          if (typeof events[j].seq === 'number') {
+            if (events[j].seq <= st.lastProcessedSeq) { j++; continue; }
+            st.lastProcessedSeq = events[j].seq;
+          }
+          totalDelta += Number(events[j].delta || 0);
+          j++;
+        }
+        applyEncoderDelta(enc, totalDelta);
+        i = j;
+      } else {
+        handlePushEvent(ev);
+        i++;
+      }
     }
   }
 
@@ -2495,7 +3278,11 @@
     }
 
     if (data.looper && Array.isArray(data.looper.slots)) {
-      if (Date.now() - lastLocalLooperActionMs > 450) {
+      // HX.looperAudio is the live authoritative WebAudio loop engine; never let a stale
+      // server poll clobber client-side armed / recording / playing loop slots!
+      if (HX.looperAudio && typeof HX.looperAudio.getState === 'function') {
+        syncLooperFromAudioEngine();
+      } else if (Date.now() - lastLocalLooperActionMs > 450) {
         st.looper = data.looper;
       }
     }
@@ -2538,9 +3325,8 @@
     }
 
     if (Array.isArray(data.events) && data.events.length) {
-      for (let i = 0; i < data.events.length; i++) {
-        handlePushEvent(data.events[i]);
-      }
+      processPushEvents(data.events, data.display_owner_client);
+      renderNow(true);
     }
 
     // Automatically keep single-flight background Push 3 USB & MIDI sync alive whenever hardware is connected
@@ -2602,28 +3388,61 @@
     return true;
   }
 
+  function sendRawFrame(bgr565, seq, force) {
+    const isFocused = (typeof document !== 'undefined' && typeof document.hasFocus === 'function')
+      ? (document.hasFocus() && !document.hidden)
+      : true;
+    const url = '/api/daw/push/frame-raw?client_id=' + encodeURIComponent(st.clientId)
+      + '&seq=' + encodeURIComponent(String(seq))
+      + '&force=' + (force ? '1' : '0')
+      + '&focused=' + (isFocused ? '1' : '0');
+    const hdrs = Object.assign({}, apiHeaders(false), { 'Content-Type': 'application/octet-stream' });
+    return fetch(url, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: hdrs,
+      body: bgr565,
+    }).then((r) => {
+      if (r && r.status === 404) {
+        return apiPost('/api/daw/push/frame', {
+          format: 'bgr565',
+          data_b64: bytesToBase64(bgr565),
+          client_id: st.clientId,
+          seq,
+          force: !!force,
+          focused: isFocused,
+        });
+      }
+      return null;
+    }).catch(() => null);
+  }
+
   function maybePushToHardware(renderState, force) {
     if (!st.streamToHardware) return;
     // Never let a background/hidden tab fight the foreground tab for the physical Push 3 LCD
     if (typeof document !== 'undefined' && document.hidden) return;
     const now = performance.now ? performance.now() : Date.now();
     const activeCanvas = getActiveCanvas();
-    // Sole single-flight serialized BGR565 streaming (~25fps max) so frames never arrive out-of-order
+    // Single-flight raw binary BGR565 streaming (up to 60fps) with pending-frame coalescing so rapid knob turns never lag or drop
     if (st.hardwareConnected && activeCanvas && HX.pushPedalboard) {
-      if (st.frameInFlight) return;
-      if (!force && now - st.lastFramePushMs < 40) return;
+      if (st.frameInFlight) {
+        if (force) st.framePending = true;
+        return;
+      }
+      if (!force && now - st.lastFramePushMs < 16) return;
       st.lastFramePushMs = now;
+      st.framePending = false;
       const bgr565 = HX.pushPedalboard.packCanvasToBgr565(activeCanvas);
       if (bgr565) {
         st.frameInFlight = true;
         st.frameSeq += 1;
-        apiPost('/api/daw/push/frame', {
-          format: 'bgr565',
-          data_b64: bytesToBase64(bgr565),
-          client_id: st.clientId,
-          seq: st.frameSeq,
-          force: !!force,
-        }).finally(() => { st.frameInFlight = false; });
+        sendRawFrame(bgr565, st.frameSeq, !!force).finally(() => {
+          st.frameInFlight = false;
+          if (st.framePending) {
+            st.framePending = false;
+            renderNow(true);
+          }
+        });
       }
     } else if (force || now - st.lastStatePushMs >= 400) {
       st.lastStatePushMs = now;
@@ -2662,15 +3481,20 @@
       return;
     }
     const now = performance.now ? performance.now() : Date.now();
-    const bgOnly = !attachedCanvasEl && !st.open && st.hardwareConnected;
-    if (bgOnly) {
-      // Lightweight background Push 3 hardware stream (~25fps max, skipped when tab hidden or frame in-flight)
-      if ((typeof document !== 'undefined' && document.hidden) || st.frameInFlight || (now - st.lastBgRenderMs) < 38) {
-        rafId = requestAnimationFrame(tickLoop);
-        return;
-      }
-      st.lastBgRenderMs = now;
+    // Skip idle redraws while tab is hidden or a hardware frame upload is already in flight
+    if ((typeof document !== 'undefined' && document.hidden) || st.frameInFlight) {
+      rafId = requestAnimationFrame(tickLoop);
+      return;
     }
+    // Keep animated modes fluid (~20-30fps idle) while static modes (DJ / Pedalboard / Mixer)
+    // rest at ~8fps idle so interactive knob turns always get an uncontested ~16ms frame via renderNow(true).
+    const animated = st.mode === 'visualizer' || st.mode === 'looper' || st.mode === 'mpe' || st.mode === 'modular' || st.mode === 'morph' || st.mode === 'drummer';
+    const minIdleMs = animated ? 34 : 120;
+    if ((now - st.lastBgRenderMs) < minIdleMs) {
+      rafId = requestAnimationFrame(tickLoop);
+      return;
+    }
+    st.lastBgRenderMs = now;
     st.phase += 0.08;
     tickLooperHoldAnimations();
     const activeCanvas = getActiveCanvas();
@@ -2682,22 +3506,180 @@
     rafId = requestAnimationFrame(tickLoop);
   }
 
+  let sseSource = null;
+  let sseConnected = false;
+  let pendingHitRenderRaf = null;
+
+  function scheduleHitRender() {
+    if (pendingHitRenderRaf != null) return;
+    if (typeof requestAnimationFrame === 'function') {
+      pendingHitRenderRaf = requestAnimationFrame(() => {
+        pendingHitRenderRaf = null;
+        renderNow(true);
+      });
+    } else {
+      renderNow(true);
+    }
+  }
+
+  function applyFastEventPayload(res) {
+    if (!res || !res.ok) return;
+    if (typeof res.hardware_connected === 'boolean') st.hardwareConnected = res.hardware_connected;
+    if (Array.isArray(res.touched_encoders) && res.touched_encoders.length === 8) {
+      let touchChanged = false;
+      for (let i = 0; i < 8; i++) {
+        const nextT = !!res.touched_encoders[i];
+        if (st.touchedEncoders[i] !== nextT) {
+          st.touchedEncoders[i] = nextT;
+          touchChanged = true;
+        }
+      }
+      if (touchChanged) syncEncoderHighlightUI();
+    }
+    if (typeof res.event_seq === 'number' && res.event_seq > st.eventSeq) {
+      st.eventSeq = res.event_seq;
+    }
+    if (Array.isArray(res.events) && res.events.length) {
+      // Process audio triggers FIRST before any Canvas/DOM redraw
+      processPushEvents(res.events, res.display_owner_client);
+      scheduleHitRender();
+    }
+  }
+
+  // Global 1-click / Shift+Esc MIDI Panic (silences all synth, drum, modular & fallback voices)
+  HX.midiPanic = function midiPanic() {
+    try { if (HX.mpeSynth && typeof HX.mpeSynth.panic === 'function') HX.mpeSynth.panic(); } catch (_) {}
+    try { if (HX.mpeDrums && typeof HX.mpeDrums.stopAll === 'function') HX.mpeDrums.stopAll(); } catch (_) {}
+    try { if (HX.mpeDrums && typeof HX.mpeDrums.releaseAll === 'function') HX.mpeDrums.releaseAll(); } catch (_) {}
+    try { if (HX.looperAudio && typeof HX.looperAudio.panicSynth === 'function') HX.looperAudio.panicSynth(); } catch (_) {}
+    try { if (HX.modularAudio && typeof HX.modularAudio.panic === 'function') HX.modularAudio.panic(); } catch (_) {}
+    try { if (HX.modularAudio && typeof HX.modularAudio.allNotesOff === 'function') HX.modularAudio.allNotesOff(); } catch (_) {}
+    if (typeof document !== 'undefined') {
+      const btn = document.getElementById('btnMidiPanic');
+      if (btn) {
+        btn.classList.add('is-flashing');
+        setTimeout(() => btn.classList.remove('is-flashing'), 260);
+      }
+    }
+    if (HX.toast) HX.toast('MIDI Panic — All Notes Off', 1400);
+    return true;
+  };
+  if (typeof document !== 'undefined') {
+    const wirePanicBtn = () => {
+      const btn = document.getElementById('btnMidiPanic');
+      if (btn && !btn._hxPanicWired) {
+        btn._hxPanicWired = true;
+        btn.addEventListener('click', () => HX.midiPanic());
+      }
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wirePanicBtn);
+    else wirePanicBtn();
+  }
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && e.shiftKey) {
+        e.preventDefault();
+        HX.midiPanic();
+      }
+    });
+  }
+
+  // Direct zero-HTTP MIDI fast-path hook (for native WKWebView CoreMIDI or browser WebMIDI)
+  HX._onFastMidi = function onFastMidi(b0, b1, b2) {
+    const cmd = b0 & 0xf0;
+    const ch = b0 & 0x0f;
+    if (cmd === 0x90 && b2 > 0) {
+      const vel = clamp(b2 / 127, 0.05, 1.0);
+      if (st.mode === 'looper' && st.layout === 'looper_drums' && b1 >= 36 && b1 <= 59) {
+        const idx = b1 - 36;
+        const pad = HX.mpeDrums && typeof HX.mpeDrums.getPadByCoords === 'function'
+          ? HX.mpeDrums.getPadByCoords(Math.floor(idx / 8), idx % 8) : null;
+        if (pad && HX.mpeDrums && typeof HX.mpeDrums.trigger === 'function') {
+          HX.mpeDrums.trigger(pad.id, vel, { channel: ch });
+          return true;
+        }
+      }
+      if (HX.mpeSynth && typeof HX.mpeSynth.noteOn === 'function' && (st.mode === 'mpe' || st.layout === 'looper_synth')) {
+        HX.mpeSynth.noteOn('fast-' + ch + '-' + b1, b1, vel, { channel: ch });
+        return true;
+      }
+    } else if (cmd === 0x80 || (cmd === 0x90 && b2 === 0)) {
+      if (HX.mpeSynth && typeof HX.mpeSynth.noteOff === 'function') {
+        HX.mpeSynth.noteOff('fast-' + ch + '-' + b1);
+      }
+    }
+    return false;
+  };
+
+  function startSseStream() {
+    if (sseSource || typeof EventSource !== 'function') return;
+    try {
+      const sinceParam = st.eventSeq > 0 ? String(st.eventSeq) : 'latest';
+      const es = new EventSource('/api/daw/push/stream?since=' + sinceParam);
+      sseSource = es;
+      es.onopen = () => { sseConnected = true; };
+      es.onmessage = (msg) => {
+        sseConnected = true;
+        try {
+          applyFastEventPayload(JSON.parse(msg.data));
+        } catch (_) {}
+      };
+      es.onerror = () => {
+        sseConnected = false;
+      };
+    } catch (_) {
+      sseConnected = false;
+    }
+  }
+
+  function stopSseStream() {
+    sseConnected = false;
+    if (sseSource) {
+      try { sseSource.close(); } catch (_) {}
+      sseSource = null;
+    }
+  }
+
   function startLoop() {
     if (rafId == null && typeof requestAnimationFrame === 'function') {
       rafId = requestAnimationFrame(tickLoop);
+    }
+    startSseStream();
+    if (!eventsTimer) {
+      eventsTimer = setInterval(async () => {
+        if (sseConnected && sseSource && sseSource.readyState === 1) return; // Instant SSE push active (<2ms); skip redundant HTTP polling
+        if (st.eventsInFlight) return;
+        if (typeof document !== 'undefined' && document.hidden) return;
+        st.eventsInFlight = true;
+        try {
+          const res = await apiGet('/api/daw/push/events?since=' + st.eventSeq);
+          applyFastEventPayload(res);
+        } finally {
+          st.eventsInFlight = false;
+        }
+      }, 16);
     }
     if (!pollTimer) {
       pollTimer = setInterval(async () => {
         const res = await apiGet('/api/daw/push/status?since=' + st.eventSeq);
         if (res) ingestServerStatus(res);
-      }, 250);
+      }, 750);
     }
   }
 
   function stopLoop() {
+    stopSseStream();
+    if (pendingHitRenderRaf != null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(pendingHitRenderRaf);
+      pendingHitRenderRaf = null;
+    }
     if (rafId != null && typeof cancelAnimationFrame === 'function') {
       cancelAnimationFrame(rafId);
       rafId = null;
+    }
+    if (eventsTimer) {
+      clearInterval(eventsTimer);
+      eventsTimer = null;
     }
     if (pollTimer) {
       clearInterval(pollTimer);
@@ -2767,6 +3749,12 @@
     if (!MODES.some((m) => m.id === mode)) return;
     st.mode = mode;
     st.bank = 0;
+    if (mode === 'dj') {
+      st.djDetailIdx = -1;
+      if (HX.djState && !HX.djState.connected && typeof HX.djSyncEngine === 'function') {
+        try { HX.djSyncEngine(false, { quiet: true }); } catch (_) {}
+      }
+    }
     syncModeButtons();
     apiPost('/api/daw/push/mode', { mode, auto_switch: st.autoSwitch, bank: 0 }).then((res) => {
       if (res) ingestServerStatus(res);
@@ -3147,7 +4135,7 @@
       enc.addEventListener('pointerleave', () => touchEncoder(i, false));
       enc.addEventListener('wheel', (e) => {
         e.preventDefault();
-        const step = e.deltaY < 0 ? 0.035 : -0.035;
+        const step = e.deltaY < 0 ? 0.015 : -0.015;
         applyEncoderDelta(i, step);
         renderNow(true);
       }, { passive: false });
@@ -3191,7 +4179,7 @@
       const rect = canvasEl.getBoundingClientRect();
       const x = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 960;
       const y = ((e.clientY - rect.top) / Math.max(1, rect.height)) * 160;
-      const hit = HX.pushPedalboard.hitTest(x, y, { mode: st.mode, pedalboard: st.pedalboard });
+      const hit = HX.pushPedalboard.hitTest(x, y, { mode: st.mode, pedalboard: st.pedalboard, dj_detail_idx: st.djDetailIdx, synth: st.synth, looper: st.looper });
       if (!hit) {
         if (st.mode === 'visualizer') {
           const col = clamp(Math.floor(x / 120), 0, 7);
@@ -3202,6 +4190,27 @@
         }
         return;
       }
+      if (hit.kind === 'scale_close') { setScaleMenuOpen(false); return; }
+      if (hit.kind === 'scale_root' && hit.root) { setSynthScale(hit.root, null, null); if (typeof HX.emit === 'function') { try { HX.emit('push3_scale_change', Object.assign({}, st.synth)); } catch (_) {} } return; }
+      if (hit.kind === 'scale_select' && hit.scale) { setSynthScale(null, hit.scale, null); if (typeof HX.emit === 'function') { try { HX.emit('push3_scale_change', Object.assign({}, st.synth)); } catch (_) {} } return; }
+      if (hit.kind === 'scale_in_key_toggle') { setSynthScale(null, null, !st.synth.in_key); if (typeof HX.emit === 'function') { try { HX.emit('push3_scale_change', Object.assign({}, st.synth)); } catch (_) {} } return; }
+      if (hit.kind === 'scale_next') {
+        const SCALES = ['minor', 'major', 'dorian', 'phrygian', 'lydian', 'mixolydian', 'harmonic_minor', 'pentatonic_minor', 'pentatonic_major', 'blues', 'hirajoshi', 'chromatic'];
+        const curS = String(st.synth.scale || 'minor').toLowerCase().replace(/\s+/g, '_');
+        const nxt = SCALES[((SCALES.indexOf(curS) >= 0 ? SCALES.indexOf(curS) : 0) + 1) % SCALES.length];
+        setSynthScale(null, nxt, null);
+        if (typeof HX.emit === 'function') { try { HX.emit('push3_scale_change', Object.assign({}, st.synth)); } catch (_) {} }
+        return;
+      }
+      if (hit.kind === 'looper_fx_bypass') { toggleLooperFxBypass(); return; }
+      if (hit.kind === 'looper_fx_reset') { resetLooperFx(); return; }
+      if (hit.kind === 'looper_fx_switch' && hit.fx_mode) { setLooperFxMode(hit.fx_mode, false); return; }
+      if (hit.kind === 'looper_fx_drop') { resetLooperFx('master', { dropOnly: true }); return; }
+      if (hit.kind === 'looper_fx_close') { setLooperFxMode('none', false); return; }
+      if (hit.kind === 'dj_pedal_open') { setDjDetail(hit.index); return; }
+      if (hit.kind === 'dj_pedal_back') { setDjDetail(-1); return; }
+      if (hit.kind === 'dj_pedal_toggle') { toggleDjPedal(hit.index); return; }
+      if (hit.kind === 'dj_pedal_reset') { resetDjPedal(hit.index); return; }
       if (hit.kind === 'options_close') { setOptionsOpen(false); return; }
       if (hit.kind === 'options_toggle') { setOptionsOpen(!st.pedalboard.options_open); return; }
       if (hit.kind === 'option_tile' && hit.index != null) {
@@ -3266,16 +4275,16 @@
       const y0 = ((e.clientY - rect.top) / Math.max(1, rect.height)) * 160;
 
       // Support tap / double-tap / hold-to-clear directly on LCD Looper slot rings!
-      if (st.mode === 'looper') {
-        const hit = HX.pushPedalboard.hitTest(x0, y0, { mode: 'looper', pedalboard: st.pedalboard });
+      if (st.mode === 'looper' && !(st.synth && st.synth.scale_menu_open)) {
+        const hit = HX.pushPedalboard.hitTest(x0, y0, { mode: 'looper', pedalboard: st.pedalboard, synth: st.synth, looper: st.looper });
         if (hit && hit.kind === 'looper_slot') {
           e.preventDefault();
-          const slotIdx = clamp(hit.slot, 0, 7);
-          handleLooperSlotPress(slotIdx, true);
+          const slotCol = clamp(hit.slot, 0, 7);
+          handleLooperSlotPress(slotCol, true);
           const onUp = () => {
             window.removeEventListener('pointerup', onUp);
             window.removeEventListener('pointercancel', onUp);
-            handleLooperSlotPress(slotIdx, false);
+            handleLooperSlotPress(slotCol, false);
           };
           window.addEventListener('pointerup', onUp);
           window.addEventListener('pointercancel', onUp);
@@ -3512,8 +4521,19 @@
       HX.on('devices', () => { if (shouldLoopRun()) renderNow(true); });
     }
     if (HX.looperAudio && typeof HX.looperAudio.on === 'function') {
-      HX.looperAudio.on('state', () => {
+      const lastSyncedSlotStates = [];
+      HX.looperAudio.on('state', (ls) => {
+        lastLocalLooperActionMs = Date.now();
         syncLooperFromAudioEngine();
+        // Mirror slot state transitions to Python so Push 3 hardware Row 8 pad LEDs stay live
+        const srcSlots = (ls && Array.isArray(ls.slots)) ? ls.slots : (st.looper && st.looper.slots) || [];
+        for (let si = 0; si < srcSlots.length; si++) {
+          const nextSt = srcSlots[si] && srcSlots[si].state ? String(srcSlots[si].state) : 'empty';
+          if (nextSt !== lastSyncedSlotStates[si]) {
+            lastSyncedSlotStates[si] = nextSt;
+            apiPost('/api/daw/push/looper', { action: 'set_state', slot: si, state: nextSt });
+          }
+        }
         if (shouldLoopRun() && st.mode === 'looper') {
           if (st.showPads) renderPadMatrix();
           renderNow(true);
@@ -3531,6 +4551,7 @@
     init,
     toggle,
     isOpen: () => Boolean(st.open || attachedCanvasEl || isCompanionOpen()),
+    isStreaming: () => Boolean(attachedCanvasEl || st.open || st.hardwareConnected),
     attachCanvas,
     detachCanvas,
     setMode,
@@ -3547,6 +4568,13 @@
     selectSynthCategory,
     setSynthScale,
     setSynthOctave,
+    setScaleMenuOpen,
+    pageLooper,
+    setLooperFxMode,
+    setLooperTrackFx,
+    setLooperMasterFx,
+    toggleLooperFxBypass,
+    resetLooperFx,
     getSynthState: () => Object.assign({}, st.synth),
     applyLiveRig,
     touchEncoder,
@@ -3557,6 +4585,9 @@
     setPedalboardView,
     cyclePedalboardView,
     setOptionsOpen,
+    setDjDetail,
+    toggleDjPedal,
+    resetDjPedal,
     spawnVisualizerRipple,
     syncView,
     renderNow,

@@ -221,14 +221,14 @@ class TestStudioLuaDspStatic(unittest.TestCase):
         ent_names = [ent_meta["params"][str(i)]["name"] for i in range(len(ENTRANCER_EXPECTED_PARAMS))]
         self.assertEqual(ent_names, ENTRANCER_EXPECTED_PARAMS)
         self.assertEqual(ent_meta["params"]["34"]["name"], "Pump Drums Dry")
-        self.assertEqual(ent_meta["params"]["34"]["def"], 1)
+        self.assertEqual(ent_meta["params"]["34"]["def"], 0)
         self.assertEqual(ent_meta["params"]["35"]["name"], "Pump Auto Beat")
-        self.assertEqual(ent_meta["params"]["35"]["def"], 1)
+        self.assertEqual(ent_meta["params"]["35"]["def"], 0)
         raw_params = daw_plugins._lua_table(ent_path.read_text(encoding="utf-8"), "dsp_params")
         self.assertIsNotNone(raw_params)
-        self.assertEqual(raw_params[34]["default"], 1)
+        self.assertEqual(raw_params[34]["default"], 0)
         self.assertIs(raw_params[34]["toggled"], True)
-        self.assertEqual(raw_params[35]["default"], 1)
+        self.assertEqual(raw_params[35]["default"], 0)
         self.assertIs(raw_params[35]["toggled"], True)
         self.assertEqual(daw_plugins.describe({"name": "HypnoMix Entrancer", "type": "lua"}), ("hypnotic bus FX", "stock"))
 

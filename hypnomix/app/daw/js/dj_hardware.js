@@ -26,11 +26,12 @@
     try {
       if (typeof localStorage !== 'undefined' && localStorage) {
         const v = localStorage.getItem(COLLAPSED_LS_KEY);
-        if (v === '1' || v === 'true') return true;
         if (v === '0' || v === 'false') return false;
+        if (v === '1' || v === 'true') return true;
       }
     } catch (_) {}
-    return false;
+    // Hidden by default so DJ effects knobs take the full screen (toggleable via DJ Decks button)
+    return true;
   }
 
   function writeCollapsedPref(val) {
@@ -390,7 +391,14 @@
     state.collapsed = !!next;
     writeCollapsedPref(state.collapsed);
     syncCollapseDom();
+    if (typeof HX.emit === 'function') {
+      try { HX.emit('dj-decks-toggle', { visible: !state.collapsed, collapsed: state.collapsed }); } catch (_) {}
+    }
     return state.collapsed;
+  }
+
+  function toggleDecks() {
+    return setCollapsed(!state.collapsed);
   }
 
   /* ── Formatters ── */
@@ -420,14 +428,25 @@
   /* ── DOM Sync Helpers ── */
   function syncCollapseDom() {
     if (!activeView) return;
-    const { panel, grid, collapseBtn } = activeView;
+    const { panel, grid, collapseBtn, viewDjEl } = activeView;
     const c = !!state.collapsed;
-    if (panel && panel.classList) panel.classList.toggle('is-collapsed', c);
+    if (panel) {
+      panel.hidden = c;
+      if (panel.classList) panel.classList.toggle('is-collapsed', c);
+    }
     if (grid) grid.hidden = c;
     if (collapseBtn) {
-      collapseBtn.textContent = c ? 'Expand Decks' : 'Collapse Decks';
+      collapseBtn.textContent = c ? 'Show Decks' : 'Hide Decks';
       if (typeof collapseBtn.setAttribute === 'function') {
         collapseBtn.setAttribute('aria-expanded', String(!c));
+      }
+    }
+    const barBtn = viewDjEl && viewDjEl.querySelector ? viewDjEl.querySelector('#djDecksToggle') : null;
+    if (barBtn) {
+      if (barBtn.classList) barBtn.classList.toggle('active', !c);
+      if (typeof barBtn.setAttribute === 'function') {
+        barBtn.setAttribute('aria-pressed', String(!c));
+        barBtn.setAttribute('aria-expanded', String(!c));
       }
     }
   }
@@ -1169,7 +1188,7 @@
     const collapseBtn = el('button.dj-keeplows.dj-hw-collapse-btn', {
       type: 'button',
       'aria-expanded': String(!state.collapsed),
-      text: state.collapsed ? 'Expand Decks' : 'Collapse Decks',
+      text: state.collapsed ? 'Show Decks' : 'Hide Decks',
     });
     collapseBtn.addEventListener('click', (e) => {
       if (e && e.stopPropagation) e.stopPropagation();
@@ -1224,6 +1243,8 @@
     mount,
     getState,
     setState,
+    setCollapsed,
+    toggleDecks,
     setCrossfader,
     togglePlay,
     triggerCue,

@@ -736,6 +736,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func alert(_ text: String) { let a = NSAlert(); a.messageText = text; a.runModal() }
 
+    // Route Edit menu shortcuts (⌘C/⌘X/⌘V/⌘A/⌘Z/⇧⌘Z) to Studio when not typing or selecting page text,
+    // because AppKit/WKWebView otherwise disables Copy/Cut on Canvas clips and swallows keydown before JS sees it.
+    func dispatchEdit(_ op: String, native: Selector) {
+        let js = """
+        (function() {
+          var el = document.activeElement;
+          var typing = !!(el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable));
+          if (typing) return 'native';
+          var op = '\(op)';
+          if (op === 'copy' || op === 'cut') {
+            var sel = window.getSelection && window.getSelection();
+            if (sel && !sel.isCollapsed && String(sel).length > 0) return 'native';
+          }
+          if (window.HX && typeof window.HX.menuEdit === 'function' && window.HX.menuEdit(op)) return 'handled';
+          return 'native';
+        })()
+        """
+        web.evaluateJavaScript(js) { res, _ in
+            if (res as? String) != "handled" {
+                NSApp.sendAction(native, to: self.web, from: nil)
+            }
+        }
+    }
+
+    @objc func editUndo() { dispatchEdit("undo", native: Selector(("undo:"))) }
+    @objc func editRedo() { dispatchEdit("redo", native: Selector(("redo:"))) }
+    @objc func editCut() { dispatchEdit("cut", native: #selector(NSText.cut(_:))) }
+    @objc func editCopy() { dispatchEdit("copy", native: #selector(NSText.copy(_:))) }
+    @objc func editPaste() { dispatchEdit("paste", native: #selector(NSText.paste(_:))) }
+    @objc func editSelectAll() { dispatchEdit("selectAll", native: #selector(NSText.selectAll(_:))) }
+
     func buildMenu() {
         let main = NSMenu()
         let app = NSMenuItem(); main.addItem(app)
@@ -756,11 +787,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         let edit = NSMenuItem(); main.addItem(edit)
         let editMenu = NSMenu(title: "Edit")
-        editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
-        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        let u = editMenu.addItem(withTitle: "Undo", action: #selector(editUndo), keyEquivalent: "z"); u.target = self
+        let rd = editMenu.addItem(withTitle: "Redo", action: #selector(editRedo), keyEquivalent: "Z"); rd.keyEquivalentModifierMask = [.command, .shift]; rd.target = self
+        editMenu.addItem(.separator())
+        let cx = editMenu.addItem(withTitle: "Cut", action: #selector(editCut), keyEquivalent: "x"); cx.target = self
+        let cc = editMenu.addItem(withTitle: "Copy", action: #selector(editCopy), keyEquivalent: "c"); cc.target = self
+        let cv = editMenu.addItem(withTitle: "Paste", action: #selector(editPaste), keyEquivalent: "v"); cv.target = self
+        let ca = editMenu.addItem(withTitle: "Select All", action: #selector(editSelectAll), keyEquivalent: "a"); ca.target = self
         edit.submenu = editMenu
         let view = NSMenuItem(); main.addItem(view)
         let viewMenu = NSMenu(title: "View")

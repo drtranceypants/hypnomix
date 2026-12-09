@@ -35,7 +35,7 @@
 
   const HEADER_INPUT_ITEMS = [
     { id: 'drums',      label: 'Drums',      tip: '24-Pad MPE Drum Kit bus (zero bleed)' },
-    { id: 'synth',      label: 'MPE Synth',  tip: '20-Patch MPE Synth bus (zero bleed)' },
+    { id: 'synth',      label: 'MPE Synth',  tip: '40-Patch MPE & Classic Synth bus (zero bleed)' },
     { id: 'input_1',    label: 'Input 1',    tip: 'Mono Channel 0 from audio interface' },
     { id: 'input_2',    label: 'Input 2',    tip: 'Mono Channel 1 (Push 3 Audio Input 2)' },
     { id: 'stereo_1_2', label: 'Stereo 1+2', tip: 'Stereo Channels 0 + 1' },
@@ -64,10 +64,16 @@
   ];
 
   const KIT_PRESETS = [
-    { id: 'modern_club',     label: 'Modern Club' },
-    { id: 'trap_808',        label: 'Trap 808' },
-    { id: 'organic_lofi',    label: 'Organic Lo-Fi' },
-    { id: 'industrial_tech', label: 'Industrial Tech' },
+    { id: 'modern_club',         label: 'Modern Club' },
+    { id: 'trap_808',            label: 'Trap 808' },
+    { id: 'organic_lofi',        label: 'Organic Lo-Fi' },
+    { id: 'industrial_tech',     label: 'Industrial Tech' },
+    { id: 'classic_909_trance',  label: 'Classic 909 Trance [Classic]' },
+    { id: 'classic_808_electro', label: 'Classic 808 Electro [Classic]' },
+    { id: 'deep_house_groove',   label: 'Deep House Groove [Classic]' },
+    { id: 'liquid_dnb_break',    label: 'Liquid DnB Break' },
+    { id: 'psytrance_punch',     label: 'Psytrance Punch [Classic]' },
+    { id: 'synthwave_linn',      label: 'Synthwave Linn [Classic]' },
   ];
 
   const BAR_OPTIONS = [
@@ -901,6 +907,16 @@
           const ev = pushStatus.events[i];
           if (!ev) continue;
           if ((ev.kind === 'looper_drum' || ev.kind === 'drum_hit' || ev.kind === 'drummer_hit') && ev.drum) {
+            if (ev.pressed === false) {
+              if (typeof audio.releaseDrum === 'function') audio.releaseDrum(String(ev.drum));
+              continue;
+            }
+            // push_bridge.js already fires HX.mpeDrums.trigger for live Push 3 looper_drum events;
+            // avoid double-triggering audio here and just flash the pad UI.
+            if (ev.kind === 'looper_drum' && HX.push3 && typeof HX.push3.getState === 'function') {
+              flashDrumPad(String(ev.drum), ev.label || String(ev.drum));
+              continue;
+            }
             const vel = ev.velocity != null ? clamp(Number(ev.velocity) > 1 ? Number(ev.velocity) / 127 : Number(ev.velocity), 0.1, 1) : 0.88;
             audio.triggerDrum(String(ev.drum), vel, ev.mpe);
           } else if (ev.kind === 'drum_editor_open' && ev.pad_id) {
@@ -1035,6 +1051,7 @@
       btn.addEventListener('pointercancel', (e) => release(e, true));
 
       btn.addEventListener('keydown', (e) => {
+        if (e.repeat) return;
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           const rt = slotRuntime[slotIdx];
@@ -1914,6 +1931,7 @@
         openDrumEditor(pad.id, pad.row, pad.col);
       });
       btn.addEventListener('keydown', (e) => {
+        if (e.repeat) return;
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           const audio = engine();
@@ -1987,6 +2005,7 @@
       btn.addEventListener('pointerup', endNote);
       btn.addEventListener('pointercancel', endNote);
       btn.addEventListener('keydown', (e) => {
+        if (e.repeat) return;
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           const audio = engine();
@@ -2133,8 +2152,11 @@
           if (ui.drumLastBadge) ui.drumLastBadge.textContent = 'KIT: ' + perf.kitId.replace(/_/g, ' ').toUpperCase();
         },
       });
-      KIT_PRESETS.forEach((k) => {
-        ui.kitSelect.append(el('option', { value: k.id, text: k.label }));
+      const availableKits = (HX.mpeDrums && Array.isArray(HX.mpeDrums.KITS) && HX.mpeDrums.KITS.length)
+        ? HX.mpeDrums.KITS
+        : KIT_PRESETS;
+      availableKits.forEach((k) => {
+        ui.kitSelect.append(el('option', { value: k.id, text: k.label || k.name || k.id }));
       });
       ui.kitSelect.value = perf.kitId;
 

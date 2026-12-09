@@ -273,6 +273,7 @@
       shortName: cfg.shortName || cfg.name.slice(0, 12).toUpperCase(),
       category: cfg.category,
       categoryName: cat ? cat.name : cfg.category,
+      mpe: cfg.mpe !== false,
       color: cat ? cat.color : '#38e8ff',
       rgb: cat ? cat.rgb : Object.freeze([56, 232, 255]),
       description: cfg.description,
@@ -353,7 +354,7 @@
     });
   }
 
-  /* ── 20 Studio-Grade MPE Synth Patches (4 Categories x 5 Patches) ── */
+  /* ── 40 Studio-Grade MPE & Classic Synth Patches (4 Categories x 10 Patches) ── */
   const PATCHES = Object.freeze([
     /* ═══ CATEGORY 1: BASS (#b06bff) ═══ */
     makePatch({
@@ -361,21 +362,22 @@
       name: 'Sub 808 Glide',
       shortName: '808 GLIDE',
       category: 'bass',
-      description: 'Clean tuned sine+tri sub with punchy pitch drop; Z adds warm tape harmonics, Y opens saturation.',
+      mpe: true,
+      description: 'Fat saturated 808 sub+triangle bass with punchy attack; Z adds warm tape harmonics, Y opens cutoff & drive.',
       mpeHints: { x: '808 Glide', y: 'Tape Sat + Warmth', z: 'Harmonic Drive' },
       recipe: {
-        osc1Type: 'sine',
-        osc2Type: 'triangle',
-        osc2Mix: 0.24,
+        osc1Type: 'triangle',
+        osc2Type: 'sawtooth',
+        osc2Mix: 0.36,
         osc2Semitones: 0,
         unisonVoices: 1,
         subType: 'sine',
         subSemitones: -12,
-        pitchDropSemitones: 14,
-        pitchDropTime: 0.048,
+        pitchDropSemitones: 7,
+        pitchDropTime: 0.032,
         filterType: 'lowpass',
         filterSlope: 12,
-        filterKeyTrack: 0.25,
+        filterKeyTrack: 0.45,
         driveCurve: 'tape',
         voiceDrive: true,
         yCutoffOct: 2.3,
@@ -383,16 +385,16 @@
         zCutoffOct: 1.4,
         zDrive: 0.74,
         zHarmonic: 0.60,
-        zSubBoost: 0.25,
-        zVibrato: 0.08,
-        zGainBoost: 0.22,
+        zSubBoost: 0.35,
+        zVibrato: 0.06,
+        zGainBoost: 0.24,
       },
       defaults: {
-        cutoff: 380, resonance: 0.16, detune: 0.04, sub_level: 0.28, fm_amount: 0.0,
-        attack: 0.004, release: 0.42, level: 0.88,
-        filter_env: 0.34, env_decay: 0.22, sustain: 0.84, glide: 0.14,
-        vibrato_rate: 4.5, vibrato_depth: 0.04, noise_air: 0.0, drive: 0.28,
-        chorus: 0.0, delay_mix: 0.0, reverb_mix: 0.04, stereo_width: 0.14,
+        cutoff: 880, resonance: 0.18, detune: 0.04, sub_level: 0.58, fm_amount: 0.0,
+        attack: 0.004, release: 0.38, level: 0.96,
+        filter_env: 0.38, env_decay: 0.24, sustain: 0.86, glide: 0.07,
+        vibrato_rate: 4.5, vibrato_depth: 0.03, noise_air: 0.0, drive: 0.48,
+        chorus: 0.0, delay_mix: 0.0, reverb_mix: 0.03, stereo_width: 0.16,
         mpe_pitch_range: 12, mpe_y_depth: 0.88, mpe_z_depth: 0.88, hypno_shimmer: 0.0,
       },
     }),
@@ -1201,6 +1203,444 @@
         mpe_pitch_range: 12, mpe_y_depth: 0.92, mpe_z_depth: 0.94, hypno_shimmer: 0.72,
       },
     }),
+
+    /* ═══ CLASSIC NON-MPE PRESETS (20 Rock-Solid Locked-Pitch Club & Studio Patches) ═══ */
+    // Classic Bass (5)
+    makePatch({
+      id: 'moog_sub_punch',
+      name: 'Moog Sub Punch [Classic]',
+      shortName: 'MOOG PUNCH',
+      category: 'bass',
+      mpe: false,
+      description: 'Classic non-MPE fat 24dB Moog ladder bass with tight punchy attack and locked pitch.',
+      mpeHints: { x: 'Locked Pitch', y: 'Fixed Tone', z: 'Velocity Punch' },
+      recipe: {
+        osc1Type: 'sawtooth', osc2Type: 'square', osc2Mix: 0.38, osc2Semitones: 0,
+        unisonVoices: 2, unisonSpreadCents: 10, subType: 'sine', subSemitones: -12,
+        filterType: 'lowpass', filterSlope: 24, filterKeyTrack: 0.4, driveCurve: 'warm', voiceDrive: true,
+      },
+      defaults: {
+        cutoff: 680, resonance: 0.26, detune: 0.14, sub_level: 0.62, fm_amount: 0.0,
+        attack: 0.003, release: 0.22, level: 0.96, filter_env: 0.55, env_decay: 0.22, sustain: 0.72,
+        glide: 0.0, vibrato_rate: 4.0, vibrato_depth: 0.0, noise_air: 0.0, drive: 0.42,
+        chorus: 0.0, delay_mix: 0.0, reverb_mix: 0.02, stereo_width: 0.18,
+        mpe_pitch_range: 2, mpe_y_depth: 0.0, mpe_z_depth: 0.0, hypno_shimmer: 0.0,
+      },
+    }),
+    makePatch({
+      id: 'house_organ_bass',
+      name: 'House Organ Bass [Classic]',
+      shortName: 'ORGAN BASS',
+      category: 'bass',
+      mpe: false,
+      description: 'Classic 90s house M1 percussive organ bass with octave+fifth punch.',
+      mpeHints: { x: 'Locked Pitch', y: 'Fixed Tone', z: 'Velocity Punch' },
+      recipe: {
+        osc1Type: 'triangle', osc2Type: 'sine', osc2Mix: 0.55, osc2Semitones: 19,
+        unisonVoices: 1, subType: 'sine', subSemitones: -12, fmRatio: 2.0, fmDecay: 0.08, fmSustainRatio: 0.1,
+        filterType: 'lowpass', filterSlope: 12, filterKeyTrack: 0.5, driveCurve: 'warm',
+      },
+      defaults: {
+        cutoff: 1650, resonance: 0.14, detune: 0.02, sub_level: 0.68, fm_amount: 0.28,
+        attack: 0.002, release: 0.14, level: 0.96, filter_env: 0.45, env_decay: 0.16, sustain: 0.35,
+        glide: 0.0, vibrato_rate: 4.0, vibrato_depth: 0.0, noise_air: 0.0, drive: 0.26,
+        chorus: 0.08, delay_mix: 0.0, reverb_mix: 0.04, stereo_width: 0.22,
+        mpe_pitch_range: 2, mpe_y_depth: 0.0, mpe_z_depth: 0.0, hypno_shimmer: 0.0,
+      },
+    }),
+    makePatch({
+      id: 'trance_rolling_saw',
+      name: 'Trance Rolling Saw [Classic]',
+      shortName: 'TRANCE SAW',
+      category: 'bass',
+      mpe: false,
+      description: 'Tight 16th-note trance rolling sawtooth bass with snappy resonant filter pluck.',
+      mpeHints: { x: 'Locked Pitch', y: 'Fixed Tone', z: 'Velocity Punch' },
+      recipe: {
+        osc1Type: 'sawtooth', osc2Type: 'sawtooth', osc2Mix: 0.42, osc2Semitones: 0,
+        unisonVoices: 2, unisonSpreadCents: 14, subType: 'sine', subSemitones: -12,
+        filterType: 'lowpass', filterSlope: 24, filterKeyTrack: 0.35, driveCurve: 'tube', voiceDrive: true,
+      },
+      defaults: {
+        cutoff: 520, resonance: 0.32, detune: 0.18, sub_level: 0.58, fm_amount: 0.0,
+        attack: 0.002, release: 0.12, level: 0.95, filter_env: 0.74, env_decay: 0.14, sustain: 0.42,
+        glide: 0.0, vibrato_rate: 4.0, vibrato_depth: 0.0, noise_air: 0.0, drive: 0.38,
+        chorus: 0.0, delay_mix: 0.0, reverb_mix: 0.02, stereo_width: 0.24,
+        mpe_pitch_range: 2, mpe_y_depth: 0.0, mpe_z_depth: 0.0, hypno_shimmer: 0.0,
+      },
+    }),
+    makePatch({
+      id: 'juno_106_bass',
+      name: 'Juno 106 Bass [Classic]',
+      shortName: 'JUNO BASS',
+      category: 'bass',
+      mpe: false,
+      description: 'Warm vintage Juno pulse+sub bass with subtle stereo BBD chorus width.',
+      mpeHints: { x: 'Locked Pitch', y: 'Fixed Tone', z: 'Velocity Punch' },
+      recipe: {
+        osc1Type: 'square', osc2Type: 'sawtooth', osc2Mix: 0.34, osc2Semitones: 0,
+        unisonVoices: 1, subType: 'square', subSemitones: -12,
+        filterType: 'lowpass', filterSlope: 24, filterKeyTrack: 0.45, driveCurve: 'tape',
+      },
+      defaults: {
+        cutoff: 820, resonance: 0.22, detune: 0.06, sub_level: 0.55, fm_amount: 0.0,
+        attack: 0.004, release: 0.24, level: 0.94, filter_env: 0.48, env_decay: 0.28, sustain: 0.68,
+        glide: 0.0, vibrato_rate: 4.0, vibrato_depth: 0.0, noise_air: 0.0, drive: 0.24,
+        chorus: 0.34, delay_mix: 0.0, reverb_mix: 0.04, stereo_width: 0.45,
+        mpe_pitch_range: 2, mpe_y_depth: 0.0, mpe_z_depth: 0.0, hypno_shimmer: 0.0,
+      },
+    }),
+    makePatch({
+      id: 'donk_fm_bass',
+      name: 'Donk FM Club Bass [Classic]',
+      shortName: 'DONK FM',
+      category: 'bass',
+      mpe: false,
+      description: 'Snappy hollow 2-op FM bounce/donk bass built to cut straight through heavy drums.',
+      mpeHints: { x: 'Locked Pitch', y: 'Fixed Tone', z: 'Velocity Punch' },
+      recipe: {
+        osc1Type: 'sine', osc2Type: 'triangle', osc2Mix: 0.22, osc2Semitones: 0,
+        unisonVoices: 1, subType: 'sine', subSemitones: -12,
+        fmRatio: 3.0, fmHarmonicRatio: 2.0, fmDecay: 0.11, fmSustainRatio: 0.08,
+        filterType: 'lowpass', filterSlope: 12, filterKeyTrack: 0.5, driveCurve: 'tube', voiceDrive: true,
+      },
+      defaults: {
+        cutoff: 2400, resonance: 0.20, detune: 0.0, sub_level: 0.60, fm_amount: 0.72,
+        attack: 0.002, release: 0.16, level: 0.96, filter_env: 0.36, env_decay: 0.18, sustain: 0.32,
+        glide: 0.0, vibrato_rate: 4.0, vibrato_depth: 0.0, noise_air: 0.0, drive: 0.44,
+        chorus: 0.0, delay_mix: 0.0, reverb_mix: 0.05, stereo_width: 0.20,
+        mpe_pitch_range: 2, mpe_y_depth: 0.0, mpe_z_depth: 0.0, hypno_shimmer: 0.0,
+      },
+    }),
+
+    // Classic Leads (5)
+    makePatch({
+      id: 'trance_anthem_pluck',
+      name: 'Trance Anthem Pluck [Classic]',
+      shortName: 'TRANCE PLK',
+      category: 'lead',
+      mpe: false,
+      description: 'Uplifting unison supersaw trance pluck with sparkling dotted ping-pong delay.',
+      mpeHints: { x: 'Locked Pitch', y: 'Fixed Tone', z: 'Velocity Pluck' },
+      recipe: {
+        osc1Type: 'sawtooth', osc2Type: 'sawtooth', osc2Mix: 0.35, osc2Semitones: 12,
+        unisonVoices: 4, unisonSpreadCents: 24, subType: 'sine', subSemitones: -12,
+        filterType: 'lowpass', filterSlope: 24, filterKeyTrack: 0.55, airShelfDb: 3.0, driveCurve: 'warm',
+      },
+      defaults: {
+        cutoff: 920, resonance: 0.24, detune: 0.42, sub_level: 0.14, fm_amount: 0.0,
+        attack: 0.002, release: 0.38, level: 0.90, filter_env: 0.78, env_decay: 0.24, sustain: 0.16,
+        glide: 0.0, vibrato_rate: 5.0, vibrato_depth: 0.0, noise_air: 0.0, drive: 0.20,
+        chorus: 0.32, delay_mix: 0.44, reverb_mix: 0.36, stereo_width: 0.86,
+        mpe_pitch_range: 2, mpe_y_depth: 0.0, mpe_z_depth: 0.0, hypno_shimmer: 0.25,
+      },
+    }),
+    makePatch({
+      id: 'festival_bigroom_saw',
+      name: 'Festival Bigroom Saw [Classic]',
+      shortName: 'BIGROOM SAW',
+      category: 'lead',
+      mpe: false,
+      description: 'Massive 5-voice detuned stadium supersaw lead with huge stereo spread.',
+      mpeHints: { x: 'Locked Pitch', y: 'Fixed Tone', z: 'Velocity Power' },
+      recipe: {
+        osc1Type: 'sawtooth', osc2Type: 'square', osc2Mix: 0.26, osc2Semitones: 12,
+        unisonVoices: 5, unisonSpreadCents: 38, subType: 'sawtooth', subSemitones: -12,
+        filterType: 'lowpass', filterSlope: 12, filterKeyTrack: 0.5, airShelfDb: 4.0, driveCurve: 'tube', voiceDrive: true,
+      },
+      defaults: {
+        cutoff: 7600, resonance: 0.18, detune: 0.62, sub_level: 0.26, fm_amount: 0.0,
+        attack: 0.005, release: 0.34, level: 0.90, filter_env: 0.32, env_decay: 0.35, sustain: 0.88,
+        glide: 0.0, vibrato_rate: 5.2, vibrato_depth: 0.02, noise_air: 0.05, drive: 0.36,
+        chorus: 0.45, delay_mix: 0.24, reverb_mix: 0.34, stereo_width: 0.96,
+        mpe_pitch_range: 2, mpe_y_depth: 0.0, mpe_z_depth: 0.0, hypno_shimmer: 0.18,
+      },
+    }),
+    makePatch({
+      id: 'retro_chiptune_lead',
+      name: 'Retro 8-Bit Chiptune [Classic]',
+      shortName: '8-BIT CHIP',
+      category: 'lead',
+      mpe: false,
+      description: 'Crisp classic NES/GameBoy square lead with zero mush and instant attack.',
+      mpeHints: { x: 'Locked Pitch', y: 'Fixed Tone', z: 'Velocity Snap' },
+      recipe: {
+        osc1Type: 'square', osc2Type: 'square', osc2Mix: 0.22, osc2Semitones: 12,
+        unisonVoices: 1, subType: 'triangle', subSemitones: -12,
+        filterType: 'lowpass', filterSlope: 12, filterKeyTrack: 0.6, driveCurve: 'warm',
+      },
+      defaults: {
+        cutoff: 11000, resonance: 0.10, detune: 0.0, sub_level: 0.18, fm_amount: 0.0,
+        attack: 0.002, release: 0.10, level: 0.88, filter_env: 0.12, env_decay: 0.18, sustain: 0.78,
+        glide: 0.0, vibrato_rate: 6.2, vibrato_depth: 0.04, noise_air: 0.0, drive: 0.14,
+        chorus: 0.0, delay_mix: 0.22, reverb_mix: 0.10, stereo_width: 0.35,
+        mpe_pitch_range: 2, mpe_y_depth: 0.0, mpe_z_depth: 0.0, hypno_shimmer: 0.0,
+      },
+    }),
+    makePatch({
+      id: 'classic_mono_square',
+      name: 'Classic Mono Square [Classic]',
+      shortName: 'MONO SQUARE',
+      category: 'lead',
+      mpe: false,
+      description: 'Woody resonant analog square lead with creamy portamento glide.',
+      mpeHints: { x: 'Locked Pitch', y: 'Fixed Tone', z: 'Velocity Warmth' },
+      recipe: {
+        osc1Type: 'square', osc2Type: 'triangle', osc2Mix: 0.28, osc2Semitones: 0,
+        unisonVoices: 2, unisonSpreadCents: 12, subType: 'sine', subSemitones: -12,
+        filterType: 'lowpass', filterSlope: 24, filterKeyTrack: 0.5, driveCurve: 'tape',
+      },
+      defaults: {
+        cutoff: 2400, resonance: 0.26, detune: 0.16, sub_level: 0.20, fm_amount: 0.0,
+        attack: 0.006, release: 0.24, level: 0.90, filter_env: 0.34, env_decay: 0.32, sustain: 0.82,
+        glide: 0.06, vibrato_rate: 5.0, vibrato_depth: 0.05, noise_air: 0.0, drive: 0.22,
+        chorus: 0.20, delay_mix: 0.26, reverb_mix: 0.22, stereo_width: 0.55,
+        mpe_pitch_range: 2, mpe_y_depth: 0.0, mpe_z_depth: 0.0, hypno_shimmer: 0.0,
+      },
+    }),
+    makePatch({
+      id: 'acid_arp_stab',
+      name: 'Acid Arp Stab [Classic]',
+      shortName: 'ACID STAB',
+      category: 'lead',
+      mpe: false,
+      description: 'Punchy 24dB resonant 303 acid stab lead for hypnotic rave hooks.',
+      mpeHints: { x: 'Locked Pitch', y: 'Fixed Tone', z: 'Velocity Bite' },
+      recipe: {
+        osc1Type: 'sawtooth', osc2Type: 'square', osc2Mix: 0.25, osc2Semitones: 0,
+        unisonVoices: 1, subType: 'sine', subSemitones: -12,
+        filterType: 'lowpass', filterSlope: 24, filterKeyTrack: 0.45, driveCurve: 'acid', voiceDrive: true,
+      },
+      defaults: {
+        cutoff: 740, resonance: 0.68, detune: 0.04, sub_level: 0.18, fm_amount: 0.0,
+        attack: 0.002, release: 0.18, level: 0.90, filter_env: 0.86, env_decay: 0.20, sustain: 0.26,
+        glide: 0.03, vibrato_rate: 4.0, vibrato_depth: 0.0, noise_air: 0.0, drive: 0.56,
+        chorus: 0.08, delay_mix: 0.34, reverb_mix: 0.18, stereo_width: 0.42,
+        mpe_pitch_range: 2, mpe_y_depth: 0.0, mpe_z_depth: 0.0, hypno_shimmer: 0.0,
+      },
+    }),
+
+    // Classic Pads (5)
+    makePatch({
+      id: 'juno_warm_strings',
+      name: 'Juno Warm Strings [Classic]',
+      shortName: 'JUNO STR',
+      category: 'pad',
+      mpe: false,
+      description: 'Iconic lush vintage Juno-60 chorus string pad with silky slow swell.',
+      mpeHints: { x: 'Locked Pitch', y: 'Fixed Tone', z: 'Velocity Swell' },
+      recipe: {
+        osc1Type: 'sawtooth', osc2Type: 'square', osc2Mix: 0.28, osc2Semitones: 0,
+        unisonVoices: 3, unisonSpreadCents: 20, subType: 'sine', subSemitones: -12,
+        filterType: 'lowpass', filterSlope: 24, filterKeyTrack: 0.4, driveCurve: 'tape',
+      },
+      defaults: {
+        cutoff: 2600, resonance: 0.16, detune: 0.34, sub_level: 0.22, fm_amount: 0.0,
+        attack: 0.28, release: 1.4, level: 0.88, filter_env: 0.24, env_decay: 0.85, sustain: 0.88,
+        glide: 0.0, vibrato_rate: 4.2, vibrato_depth: 0.04, noise_air: 0.04, drive: 0.12,
+        chorus: 0.72, delay_mix: 0.16, reverb_mix: 0.48, stereo_width: 0.92,
+        mpe_pitch_range: 2, mpe_y_depth: 0.0, mpe_z_depth: 0.0, hypno_shimmer: 0.14,
+      },
+    }),
+    makePatch({
+      id: 'trance_gate_pad',
+      name: 'Trance Gate Pad [Classic]',
+      shortName: 'TRANCE GATE',
+      category: 'pad',
+      mpe: false,
+      description: 'Rhythmic pulsing euphoric trance chord pad with shimmering wide tail.',
+      mpeHints: { x: 'Locked Pitch', y: 'Fixed Tone', z: 'Velocity Pulse' },
+      recipe: {
+        osc1Type: 'sawtooth', osc2Type: 'sawtooth', osc2Mix: 0.32, osc2Semitones: 12,
+        unisonVoices: 4, unisonSpreadCents: 30, subType: 'sine', subSemitones: -12,
+        pulseRate: 8.0, pulseDepth: 0.46, shimmerBaseMix: 0.24,
+        filterType: 'lowpass', filterSlope: 12, filterKeyTrack: 0.45, airShelfDb: 3.5, driveCurve: 'warm',
+      },
+      defaults: {
+        cutoff: 3800, resonance: 0.22, detune: 0.48, sub_level: 0.16, fm_amount: 0.0,
+        attack: 0.04, release: 0.95, level: 0.88, filter_env: 0.28, env_decay: 0.65, sustain: 0.86,
+        glide: 0.0, vibrato_rate: 4.5, vibrato_depth: 0.02, noise_air: 0.06, drive: 0.16,
+        chorus: 0.55, delay_mix: 0.38, reverb_mix: 0.54, stereo_width: 0.95,
+        mpe_pitch_range: 2, mpe_y_depth: 0.0, mpe_z_depth: 0.0, hypno_shimmer: 0.48,
+      },
+    }),
+    makePatch({
+      id: 'euphoric_air_pad',
+      name: 'Euphoric Air Pad [Classic]',
+      shortName: 'EUPHORIC',
+      category: 'pad',
+      mpe: false,
+      description: 'Bright airy cathedral supersaw pad designed for hands-in-the-air breakdowns.',
+      mpeHints: { x: 'Locked Pitch', y: 'Fixed Tone', z: 'Velocity Air' },
+      recipe: {
+        osc1Type: 'sawtooth', osc2Type: 'triangle', osc2Mix: 0.34, osc2Semitones: 12,
+        unisonVoices: 5, unisonSpreadCents: 32, subType: 'sine', subSemitones: -12,
+        shimmerBaseMix: 0.36, filterType: 'lowpass', filterSlope: 12, filterKeyTrack: 0.5,
+        airShelfDb: 5.0, driveCurve: 'warm',
+      },
+      defaults: {
+        cutoff: 5200, resonance: 0.16, detune: 0.52, sub_level: 0.14, fm_amount: 0.0,
+        attack: 0.35, release: 1.8, level: 0.86, filter_env: 0.22, env_decay: 1.1, sustain: 0.90,
+        glide: 0.0, vibrato_rate: 3.8, vibrato_depth: 0.03, noise_air: 0.12, drive: 0.08,
+        chorus: 0.62, delay_mix: 0.32, reverb_mix: 0.66, stereo_width: 0.98,
+        mpe_pitch_range: 2, mpe_y_depth: 0.0, mpe_z_depth: 0.0, hypno_shimmer: 0.68,
+      },
+    }),
+    makePatch({
+      id: 'dark_techno_texture',
+      name: 'Dark Techno Texture [Classic]',
+      shortName: 'DARK TECH',
+      category: 'pad',
+      mpe: false,
+      description: 'Gritty Berlin warehouse chord drone with resonant lowpass movement and tape grit.',
+      mpeHints: { x: 'Locked Pitch', y: 'Fixed Tone', z: 'Velocity Dark' },
+      recipe: {
+        osc1Type: 'sawtooth', osc2Type: 'square', osc2Mix: 0.44, osc2Semitones: 7,
+        unisonVoices: 3, unisonSpreadCents: 28, subType: 'sine', subSemitones: -12,
+        secondaryFilterType: 'notch', secondaryFreqRatio: 0.8, secondaryQ: 2.8,
+        filterType: 'lowpass', filterSlope: 24, filterKeyTrack: 0.28, driveCurve: 'neuro', voiceDrive: true,
+      },
+      defaults: {
+        cutoff: 1150, resonance: 0.38, detune: 0.44, sub_level: 0.42, fm_amount: 0.08,
+        attack: 0.18, release: 1.25, level: 0.88, filter_env: 0.34, env_decay: 0.95, sustain: 0.84,
+        glide: 0.0, vibrato_rate: 2.8, vibrato_depth: 0.04, noise_air: 0.14, drive: 0.50,
+        chorus: 0.36, delay_mix: 0.36, reverb_mix: 0.52, stereo_width: 0.84,
+        mpe_pitch_range: 2, mpe_y_depth: 0.0, mpe_z_depth: 0.0, hypno_shimmer: 0.10,
+      },
+    }),
+    makePatch({
+      id: 'subliminal_fifths',
+      name: 'Subliminal Fifths [Classic]',
+      shortName: 'FIFTHS PAD',
+      category: 'pad',
+      mpe: false,
+      description: 'Hypnotic power-fifth analog poly pad that makes single-finger pads sound like lush chords.',
+      mpeHints: { x: 'Locked Pitch', y: 'Fixed Tone', z: 'Velocity Swell' },
+      recipe: {
+        osc1Type: 'sawtooth', osc2Type: 'triangle', osc2Mix: 0.62, osc2Semitones: 7,
+        unisonVoices: 3, unisonSpreadCents: 22, subType: 'sine', subSemitones: -12,
+        filterType: 'lowpass', filterSlope: 12, filterKeyTrack: 0.42, driveCurve: 'tape',
+      },
+      defaults: {
+        cutoff: 2200, resonance: 0.18, detune: 0.32, sub_level: 0.28, fm_amount: 0.0,
+        attack: 0.22, release: 1.45, level: 0.88, filter_env: 0.26, env_decay: 0.90, sustain: 0.86,
+        glide: 0.0, vibrato_rate: 3.6, vibrato_depth: 0.03, noise_air: 0.06, drive: 0.16,
+        chorus: 0.54, delay_mix: 0.28, reverb_mix: 0.54, stereo_width: 0.90,
+        mpe_pitch_range: 2, mpe_y_depth: 0.0, mpe_z_depth: 0.0, hypno_shimmer: 0.26,
+      },
+    }),
+
+    // Classic Strings & Keys (5)
+    makePatch({
+      id: 'house_m1_piano',
+      name: 'House M1 Piano [Classic]',
+      shortName: 'M1 PIANO',
+      category: 'strings_keys',
+      mpe: false,
+      description: 'Bright percussive 90s house rave piano for energetic chord stabs.',
+      mpeHints: { x: 'Locked Pitch', y: 'Fixed Tone', z: 'Velocity Attack' },
+      recipe: {
+        osc1Type: 'triangle', osc2Type: 'sawtooth', osc2Mix: 0.36, osc2Semitones: 12,
+        unisonVoices: 2, unisonSpreadCents: 10, subType: 'sine', subSemitones: -12,
+        fmRatio: 2.0, fmDecay: 0.12, fmSustainRatio: 0.06,
+        noiseFilterType: 'bandpass', noiseFilterFreq: 3200, noiseFilterQ: 1.8, noiseBurst: true, noiseBurstDur: 0.02,
+        filterType: 'lowpass', filterSlope: 12, filterKeyTrack: 0.6, airShelfDb: 4.5, driveCurve: 'warm',
+      },
+      defaults: {
+        cutoff: 6400, resonance: 0.12, detune: 0.12, sub_level: 0.16, fm_amount: 0.42,
+        attack: 0.002, release: 0.42, level: 0.92, filter_env: 0.44, env_decay: 0.45, sustain: 0.24,
+        glide: 0.0, vibrato_rate: 4.0, vibrato_depth: 0.0, noise_air: 0.18, drive: 0.18,
+        chorus: 0.22, delay_mix: 0.14, reverb_mix: 0.28, stereo_width: 0.72,
+        mpe_pitch_range: 2, mpe_y_depth: 0.0, mpe_z_depth: 0.0, hypno_shimmer: 0.0,
+      },
+    }),
+    makePatch({
+      id: 'fm_epiano',
+      name: 'FM Tine Electric Piano [Classic]',
+      shortName: 'FM EP',
+      category: 'strings_keys',
+      mpe: false,
+      description: 'Classic 80s crystal FM bell-tine electric piano with warm stereo chorus.',
+      mpeHints: { x: 'Locked Pitch', y: 'Fixed Tone', z: 'Velocity Tine' },
+      recipe: {
+        osc1Type: 'sine', osc2Type: 'sine', osc2Mix: 0.32, osc2Semitones: 12,
+        unisonVoices: 2, unisonSpreadCents: 8, subType: 'sine', subSemitones: -12,
+        fmRatio: 14.0, fmHarmonicRatio: 1.0, fmDecay: 0.18, fmSustainRatio: 0.08,
+        filterType: 'lowpass', filterSlope: 12, filterKeyTrack: 0.5, airShelfDb: 3.0, driveCurve: 'warm',
+      },
+      defaults: {
+        cutoff: 7800, resonance: 0.10, detune: 0.10, sub_level: 0.10, fm_amount: 0.46,
+        attack: 0.002, release: 0.65, level: 0.90, filter_env: 0.22, env_decay: 0.75, sustain: 0.36,
+        glide: 0.0, vibrato_rate: 4.6, vibrato_depth: 0.02, noise_air: 0.0, drive: 0.08,
+        chorus: 0.46, delay_mix: 0.18, reverb_mix: 0.34, stereo_width: 0.80,
+        mpe_pitch_range: 2, mpe_y_depth: 0.0, mpe_z_depth: 0.0, hypno_shimmer: 0.12,
+      },
+    }),
+    makePatch({
+      id: 'classic_clavinet',
+      name: 'Classic Clavinet [Classic]',
+      shortName: 'CLAVINET',
+      category: 'strings_keys',
+      mpe: false,
+      description: 'Funky snapping Hohner clavinet with biting midrange resonance.',
+      mpeHints: { x: 'Locked Pitch', y: 'Fixed Tone', z: 'Velocity Bite' },
+      recipe: {
+        osc1Type: 'sawtooth', osc2Type: 'square', osc2Mix: 0.48, osc2Semitones: 0,
+        unisonVoices: 1, subType: 'sine', subSemitones: -12,
+        secondaryFilterType: 'peaking', secondaryFreqHz: 1800, secondaryQ: 2.4, secondaryGainDb: 6.0,
+        filterType: 'lowpass', filterSlope: 12, filterKeyTrack: 0.65, driveCurve: 'tube', voiceDrive: true,
+      },
+      defaults: {
+        cutoff: 4800, resonance: 0.28, detune: 0.02, sub_level: 0.08, fm_amount: 0.16,
+        attack: 0.002, release: 0.14, level: 0.92, filter_env: 0.62, env_decay: 0.22, sustain: 0.18,
+        glide: 0.0, vibrato_rate: 4.0, vibrato_depth: 0.0, noise_air: 0.06, drive: 0.34,
+        chorus: 0.10, delay_mix: 0.08, reverb_mix: 0.16, stereo_width: 0.45,
+        mpe_pitch_range: 2, mpe_y_depth: 0.0, mpe_z_depth: 0.0, hypno_shimmer: 0.0,
+      },
+    }),
+    makePatch({
+      id: 'church_pipe_organ',
+      name: 'Church Pipe Organ [Classic]',
+      shortName: 'PIPE ORGAN',
+      category: 'strings_keys',
+      mpe: false,
+      description: 'Full-drawbar cathedral pipe organ with rich harmonics and grand hall reverb.',
+      mpeHints: { x: 'Locked Pitch', y: 'Fixed Tone', z: 'Full Drawbar' },
+      recipe: {
+        osc1Type: 'sawtooth', osc2Type: 'triangle', osc2Mix: 0.48, osc2Semitones: 12,
+        unisonVoices: 3, unisonSpreadCents: 14, subType: 'triangle', subSemitones: -12,
+        shimmerBaseMix: 0.26, filterType: 'lowpass', filterSlope: 12, filterKeyTrack: 0.5, driveCurve: 'warm',
+      },
+      defaults: {
+        cutoff: 4600, resonance: 0.12, detune: 0.18, sub_level: 0.46, fm_amount: 0.0,
+        attack: 0.025, release: 0.55, level: 0.88, filter_env: 0.08, env_decay: 0.40, sustain: 0.96,
+        glide: 0.0, vibrato_rate: 5.5, vibrato_depth: 0.02, noise_air: 0.08, drive: 0.12,
+        chorus: 0.24, delay_mix: 0.08, reverb_mix: 0.62, stereo_width: 0.82,
+        mpe_pitch_range: 2, mpe_y_depth: 0.0, mpe_z_depth: 0.0, hypno_shimmer: 0.24,
+      },
+    }),
+    makePatch({
+      id: 'staccato_strings',
+      name: 'Staccato Strings [Classic]',
+      shortName: 'STACC STR',
+      category: 'strings_keys',
+      mpe: false,
+      description: 'Tight cinematic rhythmic staccato string section with woody bow attack.',
+      mpeHints: { x: 'Locked Pitch', y: 'Fixed Tone', z: 'Velocity Bow' },
+      recipe: {
+        osc1Type: 'sawtooth', osc2Type: 'sawtooth', osc2Mix: 0.32, osc2Semitones: 12,
+        unisonVoices: 4, unisonSpreadCents: 22, subType: 'sine', subSemitones: -12,
+        noiseFilterType: 'bandpass', noiseFilterFreq: 2600, noiseFilterQ: 1.5, noiseBurst: true, noiseBurstDur: 0.035,
+        filterType: 'lowpass', filterSlope: 12, filterKeyTrack: 0.55, driveCurve: 'warm',
+      },
+      defaults: {
+        cutoff: 3600, resonance: 0.16, detune: 0.34, sub_level: 0.14, fm_amount: 0.0,
+        attack: 0.012, release: 0.26, level: 0.90, filter_env: 0.42, env_decay: 0.24, sustain: 0.32,
+        glide: 0.0, vibrato_rate: 5.4, vibrato_depth: 0.04, noise_air: 0.22, drive: 0.12,
+        chorus: 0.32, delay_mix: 0.12, reverb_mix: 0.42, stereo_width: 0.84,
+        mpe_pitch_range: 2, mpe_y_depth: 0.0, mpe_z_depth: 0.0, hypno_shimmer: 0.0,
+      },
+    }),
   ]);
 
   const PATCH_MAP = {};
@@ -1968,15 +2408,20 @@
       }
       prev.connect(masterLevelGain);
 
+      // Zero-latency smooth waveshaper limiter (replaces DynamicsCompressorNode which adds 6ms lookahead latency!)
       let limiter = null;
-      if (typeof c.createDynamicsCompressor === 'function') {
+      if (typeof c.createWaveShaper === 'function') {
         try {
-          limiter = track(c.createDynamicsCompressor());
-          if (limiter.threshold) limiter.threshold.value = -3.0;
-          if (limiter.knee) limiter.knee.value = 6.0;
-          if (limiter.ratio) limiter.ratio.value = 10.0;
-          if (limiter.attack) limiter.attack.value = 0.003;
-          if (limiter.release) limiter.release.value = 0.09;
+          limiter = track(c.createWaveShaper());
+          const nLim = 2048;
+          const limCurve = new Float32Array(nLim);
+          for (let i = 0; i < nLim; i++) {
+            const x = (i * 2) / (nLim - 1) - 1;
+            const ax = x < 0 ? -x : x;
+            limCurve[i] = ax <= 0.86 ? x : (x < 0 ? -1 : 1) * (0.86 + 0.13 * Math.tanh((ax - 0.86) / 0.13));
+          }
+          limiter.curve = limCurve;
+          limiter.oversample = 'none';
           masterLevelGain.connect(limiter);
           limiter.connect(masterOut);
         } catch (_) {
@@ -2074,7 +2519,7 @@
         safeSetTarget(graph.airShelf.gain, airDb, t, 0.03);
       }
 
-      safeSetTarget(graph.masterLevelGain.gain, level * 0.86, t, 0.015);
+      safeSetTarget(graph.masterLevelGain.gain, level * 1.08, t, 0.015);
     }
 
     function ensureAudioContext() {
@@ -2091,7 +2536,7 @@
       const AC = root.AudioContext || root.webkitAudioContext;
       if (typeof AC !== 'function') return null;
       try {
-        ownAudioCtx = new AC();
+        try { ownAudioCtx = new AC({ latencyHint: 'interactive' }); } catch (_) { ownAudioCtx = new AC(); }
         ctx = ownAudioCtx;
         destinationNode = ctx.destination;
         cachedNoiseBuffer = buildNoiseBuffer(ctx);
@@ -2145,9 +2590,10 @@
       const tc = immediate ? 0.004 : 0.018;
       const rec = voice.patch.recipe;
 
-      const x = clamp(voice.mpe.x, -1, 1);
-      const y = clamp(voice.mpe.y, 0, 1) * clamp(params.mpe_y_depth, 0, 1);
-      const z = clamp(voice.mpe.z, 0, 1) * clamp(params.mpe_z_depth, 0, 1);
+      const isMpePatch = voice.patch && voice.patch.mpe !== false;
+      const x = isMpePatch ? clamp(voice.mpe.x, -1, 1) : 0;
+      const y = isMpePatch ? clamp(voice.mpe.y, 0, 1) * clamp(params.mpe_y_depth, 0, 1) : 0;
+      const z = isMpePatch ? clamp(voice.mpe.z, 0, 1) * clamp(params.mpe_z_depth, 0, 1) : 0;
 
       // 1. Pitch Bend (X axis -> +-mpe_pitch_range semitones) + Unison Detune Spread (Y-reactive on supersaw)
       const bendCents = x * clamp(params.mpe_pitch_range, 1, 48) * 100;
@@ -2163,7 +2609,7 @@
         safeSetTarget(voice.osc2.detune, bendCents + (rec.osc2Semitones || 0) * 100 + spreadCents * 0.25, t, tc);
       }
       if (voice.subOsc) {
-        safeSetTarget(voice.subOsc.detune, bendCents + (rec.subSemitones || -12) * 100, t, tc);
+        safeSetTarget(voice.subOsc.detune, bendCents, t, tc);
       }
       if (voice.shimmerOsc) {
         safeSetTarget(voice.shimmerOsc.detune, bendCents + (rec.shimmerSemitones || 12) * 100, t, tc);
@@ -2366,7 +2812,10 @@
 
       const baseHz = voice.baseHz;
       const glideSec = clamp(params.glide, 0, 0.6);
-      const startHz = (glideSec > 0.002 && prevMidiNote != null && prevMidiNote !== voice.midiNote)
+      // True legato glide: only glide from prevMidiNote when a previous voice is actively held;
+      // otherwise strike the new pad's pitch cleanly (with optional short 808 punch pitch drop).
+      const useLegatoGlide = glideSec > 0.002 && activeVoices.size > 0 && prevMidiNote != null && prevMidiNote !== voice.midiNote;
+      const startHz = useLegatoGlide
         ? midiToHz(prevMidiNote)
         : (rec.pitchDropSemitones ? baseHz * Math.pow(2, rec.pitchDropSemitones / 12) : baseHz);
 
@@ -2374,11 +2823,13 @@
         const mult = freqMult || 1;
         const sHz = Math.max(10, startHz * mult);
         const eHz = Math.max(10, baseHz * mult);
+        // Set .value explicitly before automation so WebKit never falls back to default 440Hz
+        try { osc.frequency.value = eHz; } catch (_) {}
         safeSetValue(osc.frequency, sHz, t);
-        if (rec.pitchDropSemitones && rec.pitchDropTime > 0) {
-          safeExpRamp(osc.frequency, eHz, t + rec.pitchDropTime);
-        } else if (glideSec > 0.002 && sHz !== eHz) {
+        if (useLegatoGlide && sHz !== eHz) {
           safeExpRamp(osc.frequency, eHz, t + glideSec);
+        } else if (rec.pitchDropSemitones && rec.pitchDropTime > 0 && sHz !== eHz) {
+          safeExpRamp(osc.frequency, eHz, t + rec.pitchDropTime);
         }
       }
 
@@ -2425,13 +2876,14 @@
         voice.osc2Gain = osc2Gain;
       }
 
-      // 3. Sub Oscillator
+      // 3. Sub Oscillator (directly tuned to subSemitones frequency multiplier — zero detune ramp lag!)
       if (params.sub_level > 0.001 || (rec.zSubBoost && rec.zSubBoost > 0)) {
         const subOsc = trackSrc(c.createOscillator());
         subOsc.type = rec.subType || 'sine';
-        applyPitchStart(subOsc, 1);
+        const subMult = Math.pow(2, (rec.subSemitones != null ? rec.subSemitones : -12) / 12);
+        applyPitchStart(subOsc, subMult);
         const subGain = trackNode(c.createGain());
-        subGain.gain.value = clamp(params.sub_level, 0, 1) * 0.55;
+        subGain.gain.value = clamp(params.sub_level, 0, 1) * 0.62;
         subOsc.connect(subGain);
         subGain.connect(oscSum);
         voice.subOsc = subOsc;
@@ -2688,7 +3140,8 @@
       const atk = Math.max(0.002, clamp(params.attack, 0.002, 3.0));
       const dec = Math.max(0.02, clamp(params.env_decay, 0.02, 4.0));
       const sus = clamp(params.sustain, 0.02, 1.0);
-      const peakAmp = clamp(0.18 + voice.velocity * 0.42, 0.08, 0.65);
+      const velCurve = Math.pow(clamp(voice.velocity, 0.05, 1), 0.55);
+      const peakAmp = clamp(0.32 + velCurve * 0.52, 0.20, 0.85);
       const susAmp = Math.max(0.0002, peakAmp * sus);
 
       safeSetValue(envGain.gain, 0.0001, t);
@@ -2908,6 +3361,7 @@
         shortName: p.shortName,
         category: p.category,
         categoryName: p.categoryName,
+        mpe: p.mpe !== false,
         color: p.color,
         rgb: p.rgb.slice(),
         description: p.description,
@@ -2972,6 +3426,15 @@
     function selectCategory(catId, cycleIfSame) {
       const list = PATCHES_BY_CATEGORY[catId];
       if (!list || !list.length) return getActivePatch();
+
+      // Auto-fit octave into musical range when switching into Bass vs melodic categories
+      if (catId === 'bass' && scaleState.octave > 1) {
+        scaleState.octave = 1;
+        emit('scale', getScaleConfig());
+      } else if (catId !== 'bass' && scaleState.octave < 2) {
+        scaleState.octave = 3;
+        emit('scale', getScaleConfig());
+      }
 
       if (activePatch.category === catId) {
         if (!cycleIfSame) return getActivePatch();

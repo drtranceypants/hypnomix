@@ -83,8 +83,8 @@ function dsp_params ()
 			["Wavefold Grit"]  = 4,
 		  } },
 		{ ["type"] = "input", name = "Pump Shift +1 Beat",   min = 0,    max = 1,     default = 0,    toggled = true },
-		{ ["type"] = "input", name = "Pump Drums Dry",       min = 0,    max = 1,     default = 1,    toggled = true },
-		{ ["type"] = "input", name = "Pump Auto Beat",       min = 0,    max = 1,     default = 1,    toggled = true },
+		{ ["type"] = "input", name = "Pump Drums Dry",       min = 0,    max = 1,     default = 0,    toggled = true },
+		{ ["type"] = "input", name = "Pump Auto Beat",       min = 0,    max = 1,     default = 0,    toggled = true },
 		{ ["type"] = "input", name = "Trance Gate",          min = 0.0,  max = 1.0,   default = 0.00 },
 		{ ["type"] = "input", name = "Gate Mode",            min = 0,    max = 11,    default = 7,    enum = true,
 		  scalepoints = {
@@ -549,7 +549,7 @@ function dsp_init (rate)
 	smooth_pump_blk_f = 1.0 - math.exp(-FILT_BLOCK / math.max(0.034 * srate, 1.0))
 	filt_blk_slew_f   = 1.0 - math.exp(-FILT_BLOCK / math.max(0.0050 * srate, 1.0))
 	filt_slew       = 1.0 - math.exp(-1.0 / math.max(0.0050 * srate, 1.0))
-	pump_slew       = 1.0 - math.exp(-1.0 / math.max(0.0150 * srate, 1.0))
+	pump_slew       = 1.0 - math.exp(-1.0 / math.max(0.0045 * srate, 1.0))
 	gate_slew       = 1.0 - math.exp(-1.0 / math.max(0.0040 * srate, 1.0))
 	len_slew        = 1.0 - math.exp(-1.0 / math.max(0.0200 * srate, 1.0))
 
@@ -686,8 +686,8 @@ function dsp_run (ins, outs, n_samples)
 	local p_smode   = clamp(floor((ctrl[32] or 0) + 0.5), 0, 2)
 	local p_distm   = clamp(floor((ctrl[33] or 0) + 0.5), 0, 4)
 	local p_pshift  = (ctrl[34] or 0) >= 0.5
-	local p_pddry   = (ctrl[35] == nil and 1 or ctrl[35]) >= 0.5
-	local p_pauto   = (ctrl[36] == nil and 1 or ctrl[36]) >= 0.5
+	local p_pddry   = (ctrl[35] or 0) >= 0.5
+	local p_pauto   = (ctrl[36] or 0) >= 0.5
 	local raw_gmode = clamp(floor((ctrl[38] == nil and 7 or ctrl[38]) + 0.5), 0, 11)
 	local p_gpat    = floor(raw_gmode / 4)
 	local p_grate   = raw_gmode - p_gpat * 4
@@ -735,8 +735,11 @@ function dsp_run (ins, outs, n_samples)
 				end
 				local b_err = hb - mod_s[13]
 				if b_err > 0.5 * bar_beats then b_err = b_err - bar_beats elseif b_err < -0.5 * bar_beats then b_err = b_err + bar_beats end
-				if abs(b_err) > 0.02 then
-					local nb = mod_s[13] + 0.08 * b_err
+				if abs(b_err) > 0.25 then
+					-- Large transport seek or loop jump: snap immediately to the DAW beat grid
+					mod_s[13] = hb
+				elseif abs(b_err) > 0.005 then
+					local nb = mod_s[13] + 0.25 * b_err
 					if nb >= bar_beats then nb = nb - bar_beats elseif nb < 0.0 then nb = nb + bar_beats end
 					mod_s[13] = nb
 				end
@@ -916,20 +919,22 @@ function dsp_run (ins, outs, n_samples)
 			p[20] = p[20] + sm * (t_fmix  - p[20])
 			p[21] = p[21] + sm * (clamp(ctrl[37] or 0.00, 0.0, 1.0) - p[21])
 
-			local trance_mod = 0.65 + 0.70 * p[1]
+			local s_tr = clamp(p[1], 0.0, 1.0)
+			local trance_mod = 0.65 + 0.70 * s_tr
 
 			local drift_lfo = sin(_ms[5])
 			_ms[5] = _ms[5] + c.drift_inc * blk
 			if _ms[5] >= TWO_PI then _ms[5] = _ms[5] - TWO_PI end
 
 			local s_fpos, s_fres, s_fdrift, s_wash, s_fmix = p[2], p[3], p[4], p[13], p[20]
+			local eff_fdrift = math.max(s_fdrift, 0.52 * s_tr)
 			local end_taper = 1.0 - clamp((abs(s_fpos) - 0.82) / 0.18, 0.0, 1.0)
 			local is_fast_wob = p_dbars <= 0.5001
-			local center_scale = (is_fast_wob or p_fmode > 0 or abs(s_fpos) > 0.03) and 1.0 or (0.45 * s_fdrift)
-			local wob_span = is_fast_wob and 0.46 or 0.30
-			local drift_amt = wob_span * s_fdrift * trance_mod * drift_lfo * center_scale * end_taper
+			local center_scale = (is_fast_wob or p_fmode > 0 or abs(s_fpos) > 0.03 or s_tr > 0.01) and 1.0 or (0.45 * eff_fdrift)
+			local wob_span = is_fast_wob and 0.46 or 0.34
+			local drift_amt = wob_span * eff_fdrift * trance_mod * drift_lfo * center_scale * end_taper
 			local eff_fpos  = clamp(s_fpos + drift_amt + 0.56 * s_wash, -1.0, 1.0)
-			local eff_res   = clamp(s_fres * 0.86 * (1.0 - 0.55 * s_wash), 0.0, 0.86)
+			local eff_res   = clamp((s_fres + 0.30 * s_tr * (1.0 - 0.5 * s_fres)) * 0.86 * (1.0 - 0.55 * s_wash), 0.0, 0.86)
 			local af        = abs(eff_fpos)
 
 			local f_engage_u = clamp(math.max((af - 0.002) / 0.023, s_wash / 0.002), 0.0, 1.0)
@@ -1029,7 +1034,7 @@ function dsp_run (ins, outs, n_samples)
 				_cf[7], _cf[8], _cf[16], _cf[19], _cf[20] = 1.0, 0.0, 0.0, 0.0, 0.0
 			end
 
-			local sat_amt = clamp(clamp(p[15], 0.0, 1.0) + 0.65 * clamp(p[12], 0.0, 1.0), 0.0, 1.25)
+			local sat_amt = clamp(clamp(p[15], 0.0, 1.0) + 0.65 * clamp(p[12], 0.0, 1.0) + 0.30 * s_tr, 0.0, 1.25)
 			c.sat_amt = sat_amt
 			c.sat_on  = sat_amt > 0.0005
 			if c.sat_on then
@@ -1056,7 +1061,7 @@ function dsp_run (ins, outs, n_samples)
 				c.cab_a2 = g_cab * c.cab_a1; c.cab_a3 = g_cab * c.cab_a2
 			end
 
-			local eff_phmix = clamp(p[9], 0.0, 1.0)
+			local eff_phmix = clamp(p[9] + 0.54 * (s_tr ^ 0.95) * (1.0 - 0.45 * p[9]), 0.0, 1.0)
 			c.ph_on = eff_phmix > 0.0005
 			if c.ph_on then
 				local lfo_l = 0.5 + 0.5 * sin(_ms[6])
@@ -1076,17 +1081,17 @@ function dsp_run (ins, outs, n_samples)
 			local w_lfo = 0.5 + 0.5 * sin(_ms[7])
 			_ms[7] = _ms[7] + c.drift_inc * blk
 			if _ms[7] >= TWO_PI then _ms[7] = _ms[7] - TWO_PI end
-			c.side_gain = (p[10] <= 0.15) and (p[10] / 0.15)
-				or (1.0 + ((p[10] - 0.15) / 0.85) * (1.05 + 0.30 * trance_mod * w_lfo))
+			c.side_gain = (p[10] < 0.149) and (p[10] / 0.15)
+				or (1.0 + ((p[10] - 0.15) / 0.85) * (1.05 + 0.30 * trance_mod * w_lfo) + 0.68 * s_tr * (0.65 + 0.35 * w_lfo))
 			c.width_on = abs(c.side_gain - 1.0) > 0.001
 
-			local eff_rmix = clamp(p[5] + 0.68 * s_wash * (1.0 - 0.45 * p[5]), 0.0, 1.0)
-			local wash_pad = 1.0 / (1.0 + 0.42 * s_wash)
+			local eff_rmix = clamp(p[5] + 0.68 * s_wash * (1.0 - 0.45 * p[5]) + 0.58 * (s_tr ^ 0.9) * (1.0 - 0.50 * p[5]), 0.0, 1.0)
+			local wash_pad = 1.0 / (1.0 + 0.42 * s_wash + 0.24 * s_tr)
 			c.tgt_rev_gain = (eff_rmix > 0.0002) and ((eff_rmix ^ 0.76) * 1.52 * wash_pad) or 0.0
 			c.rev_active   = (c.tgt_rev_gain > 0.0001) or (_cf[12] > 0.0001)
 			c.is_shim_rev  = c.rev_active and (p_rmode == 2)
 			if c.rev_active then
-				local eff_rsize = clamp(p[6] + 0.22 * s_wash, 0.1, 1.0)
+				local eff_rsize = clamp(p[6] + 0.22 * s_wash + 0.28 * s_tr, 0.1, 1.0)
 				local r_scale   = (p_rmode == 1) and (0.52 + 0.58 * eff_rsize) or ((p_rmode == 2) and (0.72 + 0.88 * eff_rsize) or (0.66 + 0.72 * eff_rsize))
 				c.r_fb     = (p_rmode == 1) and (0.66 + 0.215 * eff_rsize) or ((p_rmode == 2) and (0.75 + 0.175 * eff_rsize) or (0.70 + 0.210 * eff_rsize))
 				c.ap_g     = (p_rmode == 1) and 0.68 or ((p_rmode == 2) and 0.65 or 0.67)
@@ -1120,7 +1125,7 @@ function dsp_run (ins, outs, n_samples)
 
 			local d_ramp   = clamp(p[7] / 0.16, 0.0, 1.0)
 			local d_boost  = (p[8] > 0.50) and (0.26 * d_ramp * ((p[8] - 0.50) / 0.40)) or 0.0
-			local eff_dmix = clamp(p[7] + d_boost + 0.24 * s_wash * (1.0 - 0.5 * p[7]), 0.0, 1.0)
+			local eff_dmix = clamp(p[7] + d_boost + 0.24 * s_wash * (1.0 - 0.5 * p[7]) + 0.40 * (s_tr ^ 1.05) * (1.0 - 0.50 * p[7]), 0.0, 1.0)
 			c.tgt_dly_gain = (eff_dmix > 0.0002) and ((eff_dmix ^ 0.92) * 1.05 * wash_pad) or 0.0
 			c.dly_active   = (c.tgt_dly_gain > 0.0001) or (_cf[13] > 0.0001)
 			if c.dly_active then
@@ -1139,44 +1144,50 @@ function dsp_run (ins, outs, n_samples)
 				end
 				c.dly_lp_a = 1.0 - math.exp(-TWO_PI * math.max(2400.0, bdly - 2600.0 * s_wash) / srate)
 				c.dly_hp_a = 1.0 - math.exp(-TWO_PI * ((p_dmode == 2) and 240.0 or (195.0 + 120.0 * s_wash)) / srate)
-				local eff_dfb = clamp(p[8] * (1.0 - 0.22 * s_wash) + 0.14 * s_wash, 0.0, 0.88)
+				local eff_dfb = clamp(p[8] * (1.0 - 0.22 * s_wash) + 0.14 * s_wash + 0.20 * s_tr, 0.0, 0.88)
 				if p_dmode == 4 then eff_dfb = eff_dfb * 0.42 end
 				c.eff_dfb = eff_dfb
 			end
 			c.tgt_dly_drums = p_ddrums and 1.0 or 0.0
 
-			c.eff_pdep = clamp(p[11], 0.0, 1.0)
+			c.eff_pdep = clamp(p[11] + 0.45 * (s_tr ^ 1.1) * (1.0 - 0.55 * p[11]), 0.0, 1.0)
 			c.pump_on  = c.eff_pdep > 0.0005
 			c.p_shift  = p_pshift
 			c.tgt_pump_ddry = p_pddry and 1.0 or 0.0
 
-			-- Audio Kick / Downbeat Phase Detector (at CTRL_BLOCK rate: <0.08% CPU, aligns pump to real song kicks!)
+			-- Audio Kick / Downbeat Phase Detector (only when AUTO BT is explicitly enabled)
 			if c.pump_on and p_pauto then
-				local blk_mid = 0.25 * (in_l[pos] + in_r[pos] + in_l[blk_end] + in_r[blk_end])
-				kd_lp = kd_lp + 0.28 * (blk_mid - kd_lp)
+				local bsum = 0.0
+				local bcnt = 0
+				for ki = pos, blk_end, 4 do
+					bsum = bsum + 0.5 * (in_l[ki] + in_r[ki])
+					bcnt = bcnt + 1
+				end
+				local blk_mid = bcnt > 0 and (bsum / bcnt) or 0.0
+				kd_lp = kd_lp + 0.22 * (blk_mid - kd_lp)
 				local ke = abs(kd_lp)
-				kd_fast = kd_fast + (ke > kd_fast and 0.35 or 0.06) * (ke - kd_fast)
-				kd_slow = kd_slow + 0.015 * (ke - kd_slow)
-				local flux = kd_fast - 1.18 * kd_slow
-				if flux > 0.008 then
+				kd_fast = kd_fast + (ke > kd_fast and 0.28 or 0.05) * (ke - kd_fast)
+				kd_slow = kd_slow + 0.012 * (ke - kd_slow)
+				local flux = kd_fast - 1.22 * kd_slow
+				if flux > 0.010 then
 					local b_frac = _ms[13] - floor(_ms[13])
 					local ang = TWO_PI * b_frac
-					kd_cos = 0.988 * kd_cos + flux * cos(ang)
-					kd_sin = 0.988 * kd_sin + flux * sin(ang)
+					kd_cos = 0.992 * kd_cos + flux * cos(ang)
+					kd_sin = 0.992 * kd_sin + flux * sin(ang)
 					local mag = sqrt(kd_cos * kd_cos + kd_sin * kd_sin)
-					if mag > 0.022 then
-						local raw_off = (atan2(kd_sin, kd_cos) / TWO_PI) - 0.05
+					if mag > 0.028 then
+						local raw_off = (atan2(kd_sin, kd_cos) / TWO_PI) - 0.04
 						if raw_off < 0.0 then raw_off = raw_off + 1.0 end
 						local derr = raw_off - kd_beat_off
 						if derr > 0.5 then derr = derr - 1.0 elseif derr < -0.5 then derr = derr + 1.0 end
-						kd_beat_off = kd_beat_off + 0.06 * derr
+						kd_beat_off = kd_beat_off + 0.025 * derr
 						if kd_beat_off < 0.0 then kd_beat_off = kd_beat_off + 1.0 elseif kd_beat_off >= 1.0 then kd_beat_off = kd_beat_off - 1.0 end
 					end
 					if bar_beats >= 3.5 and bar_beats <= 4.5 then
 						local adj_b = _ms[13] - kd_beat_off
 						if adj_b < 0.0 then adj_b = adj_b + bar_beats end
 						local slot = (floor(adj_b + 0.5) % 4) + 1
-						for bi = 1, 4 do kd_bar_bins[bi] = kd_bar_bins[bi] * 0.992 end
+						for bi = 1, 4 do kd_bar_bins[bi] = kd_bar_bins[bi] * 0.994 end
 						kd_bar_bins[slot] = kd_bar_bins[slot] + flux
 						local best_i, best_v, sec_v = 1, kd_bar_bins[1], 0.0
 						for bi = 2, 4 do
@@ -1184,14 +1195,14 @@ function dsp_run (ins, outs, n_samples)
 							if bv > best_v then sec_v = best_v; best_v = bv; best_i = bi
 							elseif bv > sec_v then sec_v = bv end
 						end
-						if best_v > 0.03 and best_v > sec_v * 1.18 then
+						if best_v > 0.04 and best_v > sec_v * 1.25 then
 							kd_bar_off = (best_i - 1)
 						end
 					end
 				end
 			end
 
-			-- Block-rate raised-cosine Pump target (smoothed per-sample by pump_slew = 15ms)
+			-- Punchy, click-free club sidechain Pump target (smoothed per-sample by pump_slew = 4.5ms)
 			blk_tgt_penv = 1.0
 			if c.pump_on then
 				local beat_off = p_pauto and kd_beat_off or 0.0
@@ -1210,13 +1221,16 @@ function dsp_run (ins, outs, n_samples)
 						local pcyc = (_ms[13] - beat_off) * pump_mult
 						ph = pcyc - floor(pcyc)
 					end
-					local eff_pdep = c.eff_pdep
-					if ph < 0.12 then
-						local d = 0.5 - 0.5 * cos(PI * (ph / 0.12))
+					-- Perceptual depth shaping: 50% knob -> ~-10 dB groove, 100% knob -> ~-34 dB deep club duck
+					local eff_pdep = clamp(1.0 - (1.0 - c.eff_pdep) ^ 1.65, 0.0, 0.98)
+					if ph < 0.06 then
+						local d = 0.5 - 0.5 * cos(PI * (ph / 0.06))
 						blk_tgt_penv = 1.0 - eff_pdep * d
+					elseif ph < 0.14 then
+						blk_tgt_penv = 1.0 - eff_pdep
 					else
-						local u = (ph - 0.12) / 0.88
-						local swell = 0.5 - 0.5 * cos(PI * (u ^ 0.85))
+						local u = (ph - 0.14) / 0.86
+						local swell = 0.5 - 0.5 * cos(PI * (u ^ 1.35))
 						blk_tgt_penv = 1.0 - eff_pdep * (1.0 - swell)
 					end
 				end

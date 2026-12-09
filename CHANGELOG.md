@@ -3,6 +3,66 @@
 All notable changes to HypnoMix are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the version numbers follow [Semantic Versioning](https://semver.org/).
 
+## [1.3.0] - 2026-12-09
+
+`1.2.0` was superseded before public release, making `1.3.0` the first public release delivering both the `1.2.0`
+features (**HypnoMix Modular Rack**, **Hardware Craft + P31 CRT** metering, **DJ Hardware Console**, live `.logicx`
+DAW readback/control beta, and **Intel macOS 12.7.6 Monterey** compatibility) and the `1.3.0` additions below.
+
+### Added
+
+- **Ableton Push 3 USB Display & MIDI Bridge, Pedalboard LCD Cards, Full-Screen Companion, MPE Instruments & 32-Track Loop Station**
+  (`app/push3_bridge.py`, `app/push3_display.py`, `app/push3_midi.py`, `app/push_pedalboard.py`, `daw/js/push_bridge.js`,
+  `daw/js/push_pedalboard.js`, `daw/js/controller_companion.js`, `daw/js/mpe_drums.js`, `daw/js/mpe_synth.js`,
+  `daw/js/looper_audio.js`, `daw/js/looper_worklet.js`, `daw/js/looper_view.js`):
+  - Sub-2 ms Server-Sent Events (`/api/daw/push/stream`) MIDI/encoder event bridge + flicker-free up-to-60 Hz USB LCD
+    frame stream (`0xFF 0xCC 0xAA 0x88` display header, raw binary BGR565 upload via `/api/daw/push/frame-raw`,
+    event-driven USB wake, 19 px top encoder-label strip across all modes) and Live Port 1 MIDI bridge with
+    hardware-calibrated RGB pad LEDs and External Port 3/USB MIDI Learn.
+  - 960×160 guitar-pedalboard-style device cards with a live browser mirror, Close-Up full plug-in editors,
+    On-Screen Setup/Options overlay, 5-style Rainbow Visualizer, and an 8-pedal DJ Mode stompbox rack
+    (**FILTER, WASHOUT, REVERB, DELAY, PUMP, DRIVE, GATE, TRANCE**) pre-loaded into the top 8 knobs with per-pedal
+    8-knob Detail Screens wired directly to the live Entrancer engine plug-in (with wider encoder detents for stepped
+    mode/timing parameters and stronger default **Pump** and **Trance** DSP response).
+  - Full-screen **Control Surface Companion** (`⌥⇧P`, plus an auto-lighting **Controllers ▾** status-bar pill that
+    left-clicks straight into the Companion when connected and right-clicks for the device menu, supporting Push 3,
+    Push 2, and external USB MIDI knob boxes) exposing 10 Companion pad layouts in its `Layout ▾` switcher alongside
+    11 mode pills, 13 Push 3 hardware layouts in `app/push3_midi.py`, Board/Parallel pedalboard routing views,
+    a **Show LCD** toggle in Looper mode, and a mode-adaptive Touch Strip ribbon.
+  - 24-pad 3D **MPE Drum Kit** (3 rows of 8 pads across **10 kits** with X/Y/Z expression, buzz-roll, and a 1.2 s
+    hold-to-edit 3-page Drum Sound Editor on the 960×160 LCD / Companion, 450 ms in the Looper drawer) and a **40-patch** polyphonic 3D
+    **MPE & Classic Synth** (20 expressive MPE + 20 locked-pitch Classic patches across Bass, Leads, Pads, Strings/Keys)
+    browsable directly via Push 3's left scroll wheel (`CC 70`) on an isomorphic 4ths pad grid with a hardware
+    **Scale Selector** (`Scale` button `CC 58`, 12 roots × 12 scales + In-Key/Chromatic + octave).
+  - Expandable **32-track Loop Station** (`⌘9`, auto-opening the Controller Looper when Push 3 is connected):
+    Page Left / Page Right (`CC 62` / `CC 63`) dynamically reveal additional loop tracks for live audio inputs and
+    instruments, with first-hit Armed Loop Recording, zero-click crossfaded instant loop boundaries, Grid vs Freeform
+    master-cycle timing, zero-bleed Drums / Synth / IN1 / IN2 / ST1+2 bus routing, **Undo Delete** & **Clear-All Undo**,
+    crash-safe IndexedDB session autosave, **Per-Track Smart FX** (`Add Device` `CC 52` / `✦ Track FX`: Smart EQ,
+    Smart Comp, Drive, Filter, Width, Smart Delay, Smart Reverb, Pump), and **Master Session DJ FX** (`Master` `CC 28`
+    / `◆ Master DJ FX`: Filter, Reverb, Delay, Pump, Trance Gate, Drive, Bitcrush, Width + instant `DROP!`).
+- **DJ Mode Full-Screen FX Focus, Top-Bar MIDI Panic & Arrangement Ergonomics**:
+  - DJ Mode hides the Dual-Deck Hardware Console by default behind a 1-click **Decks** toggle so full-screen DJ FX
+    knobs and the Master Arrangement strip stay prominent; added a top-bar **Panic** (All Notes Off) button, hid the
+    redundant Record tab, wired double-clicking an Arrangement clip to open the Clip Editor, and fixed Arrangement
+    clip drag-move and cross-track copy/paste.
+- **Two-way Copy / Cut / Paste (`⌘C` / `⌘X` / `⌘V`) between Arrangement view and Session view (and within Session view)**:
+  copying a click-drag time range across one or more tracks in Arrangement and pasting into a Session scene
+  consolidates/slices each track into one exact-length loopable clip in its respective scene slot without altering the
+  Arrangement; copying individually selected clips stacks them per track; copying or cutting Session slots pastes into
+  other Session slots or back onto the Arrangement timeline (`cue_capture_to_arrangement`), all undoable in one step.
+
+### Fixed
+
+- **Responsive Device Bar scaling**: stock visualizers, P31 CRT scopes, Simpler/Sampler waveforms, LFO canvases, and
+  knob grids now stretch proportionally to fill the full available height and width across skinny, compact, normal, and
+  tall resized bottom Device bars (`>= 220px` minimum height scaling with UI zoom) with unclipped tabs and no
+  second-row wrapping.
+- **Packaging & CI**: updated `packaging/mac/build_dmg.sh` (and `packaging/README.md` / `tests/test_macos12_compat.py`)
+  to pass `--max-minos 12.7` to `packaging/mac/check_minos.py` so `scipy` arm64 wheels (12.3) pass macOS 12.7.6
+  Monterey verification, and added cross-platform Windows `.cmd` spawning and process-tree teardown in
+  `hypnomix/logic/mcp.py` (`_spawn_argv`, `Stdio.close()`) and `tests/test_logic_live.py`.
+
 ## [1.2.0] - 2026-12-08
 
 Brings a clean-room Eurorack **HypnoMix Modular Rack**, photorealistic studio hardware craft + **P31 Phosphor CRT**
@@ -41,11 +101,6 @@ metering across Studio synth/FX cards and **DJ Mode**, live `.logicx` DAW readba
   forward or saves. Checked live: fader and pan moves written, read back and put back; see `docs/LOGIC.md`.
 - Roadmap: live control for that DAW is in progress (beta), and a new later entry for a pattern-based DAW driven
   through the flstudio-mcp controller script.
-- Two-way Copy / Cut / Paste (`⌘C` / `⌘X` / `⌘V`) between Arrangement view and Session view (and within Session view):
-  copying a click-drag time range across one or more tracks in Arrangement and pasting into a Session scene consolidates/slices
-  each track into one exact-length loopable clip in its respective scene slot without altering the Arrangement; copying
-  individually selected clips stacks them per track; copying or cutting Session slots pastes into other Session slots or
-  back onto the Arrangement timeline (`cue_capture_to_arrangement`), all undoable in one step.
 - Intel macOS 12.7.6 (Monterey) compatibility: replaced Studio JS RegExp lookbehinds that failed to parse in macOS 12's
   system WKWebView (Safari 15.6.1), precomputed `--glass-pop` theme tokens, added Safari 15.6.1 fallbacks for every
   `color-mix()` rule, `-webkit-backdrop-filter` prefixes on modal overlays, and `@supports not (container-type: inline-size)`

@@ -10,7 +10,7 @@
  *       * push2         : Ableton Push 2 compatible full-screen layout with 960x160 LCD,
  *                         64-pad matrix, Touch Strip, and Push 2 pressure / aftertouch notes
  *       * external_midi : Full-screen 8-Knob Bank (3 banks = 24 assignable rotary SVG dials)
- *                         for Akai LPD8, Korg nanoKONTROL2, Behringer X-Touch Mini, MIDI Fighter
+ *                         for Akai LPD8, Korg nanoKONTROL2, X-Touch Mini, MIDI Fighter
  *                         Twister, Arturia BeatStep, Novation Launch Control, or any USB/TRS
  *                         controller via Mac USB or Push 3 Port 3, with per-knob Learn CC,
  *                         live incoming MIDI CC monitor, and active plugin target selector
@@ -36,7 +36,7 @@
 
   const LOOPER_HOLD_DELETE_MS = 650;
   const LOOPER_DOUBLE_TAP_MS = 320;
-  const DRUM_HOLD_EDIT_MS = 450;
+  const DRUM_HOLD_EDIT_MS = 1200;
   const MENU_POLL_MS = 4000;
   const SURFACE_POLL_MS = 300;
   const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -98,7 +98,7 @@
       short: 'Looper + MPE Drums',
       mode: 'looper',
       subtitle: 'Rows 7..4 Looper · Row 3 Live Input Bar · Rows 2..0 = 24-Pad MPE Drum Kit',
-      legend: 'Row 8: Tap/2×Stop/Hold Clear · Row 4: Live Source · Rows 1–3: 24-Pad MPE Drums (Hold 450ms → LCD Sound Editor · Drag = MPE X/Y)',
+      legend: 'Row 8: Tap/2×Stop/Hold Clear · Row 4: Live Source · Rows 1–3: 24-Pad MPE Drums (Hold 1.2s → LCD Sound Editor · Drag = MPE X/Y)',
     },
     {
       id: 'looper_synth',
@@ -179,34 +179,40 @@
     PUSH_LAYOUT_BY_ID[PUSH_LAYOUTS[_li].id] = PUSH_LAYOUTS[_li];
   }
 
-  /* ── Row 3 / Right-Deck 1-Tap Live Input & Instrument Switcher ── */
+  /* ── Row 3 / Right-Deck 1-Tap Live Input & Instrument Switcher (1:1 Push 3 LED_PALETTE_RGB) ── */
   const LIVE_SOURCES = [
-    { id: 'drums',        padLabel: 'DRUMS',   label: 'Drums',   kind: 'drum',  looperInput: 'drums',      rgb: [244, 72, 82],  category: null },
-    { id: 'bass',         padLabel: 'BASS',    label: 'Bass',    kind: 'synth', looperInput: 'synth',      rgb: [176, 98, 252], category: 'Bass' },
-    { id: 'lead',         padLabel: 'LEAD',    label: 'Lead',    kind: 'synth', looperInput: 'synth',      rgb: [72, 178, 255], category: 'Lead' },
-    { id: 'pad',          padLabel: 'PAD',     label: 'Pad',     kind: 'synth', looperInput: 'synth',      rgb: [52, 224, 198], category: 'Pad' },
-    { id: 'strings_keys', padLabel: 'STR/KEY', label: 'Str/Key', kind: 'synth', looperInput: 'synth',      rgb: [246, 178, 52], category: 'Keys' },
-    { id: 'input_1',      padLabel: 'IN 1',    label: 'IN 1',    kind: 'audio', looperInput: 'input_1',    rgb: [64, 228, 128], category: null },
-    { id: 'input_2',      padLabel: 'IN 2',    label: 'IN 2',    kind: 'audio', looperInput: 'input_2',    rgb: [50, 208, 168], category: null },
-    { id: 'stereo_1_2',   padLabel: 'ST 1+2',  label: 'ST 1+2',  kind: 'audio', looperInput: 'stereo_1_2', rgb: [82, 152, 248], category: null },
+    { id: 'drums',        padLabel: 'DRUMS',   label: 'Drums',   kind: 'drum',  looperInput: 'drums',      rgb: [238, 58, 68],  category: null },
+    { id: 'bass',         padLabel: 'BASS',    label: 'Bass',    kind: 'synth', looperInput: 'synth',      rgb: [146, 98, 240], category: 'Bass' },
+    { id: 'lead',         padLabel: 'LEAD',    label: 'Lead',    kind: 'synth', looperInput: 'synth',      rgb: [46, 212, 232], category: 'Lead' },
+    { id: 'pad',          padLabel: 'PAD',     label: 'Pad',     kind: 'synth', looperInput: 'synth',      rgb: [52, 138, 245], category: 'Pad' },
+    { id: 'strings_keys', padLabel: 'STR/KEY', label: 'Str/Key', kind: 'synth', looperInput: 'synth',      rgb: [54, 216, 118], category: 'Keys' },
+    { id: 'input_1',      padLabel: 'IN 1',    label: 'IN 1',    kind: 'audio', looperInput: 'input_1',    rgb: [54, 216, 118], category: null },
+    { id: 'input_2',      padLabel: 'IN 2',    label: 'IN 2',    kind: 'audio', looperInput: 'input_2',    rgb: [246, 148, 42], category: null },
+    { id: 'stereo_1_2',   padLabel: 'ST 1+2',  label: 'ST 1+2',  kind: 'audio', looperInput: 'stereo_1_2', rgb: [36, 184, 178], category: null },
   ];
 
+  // Exact match to push3_midi.py LED_PALETTE_RGB so Companion pads match Push 3 hardware LEDs 1:1
   const MPE_DRUM_COLOR_RGB = {
-    crimson: [228, 42, 66],
-    red:     [244, 62, 58],
-    orange:  [244, 114, 42],
-    amber:   [246, 168, 44],
-    yellow:  [248, 212, 54],
-    brass:   [212, 168, 72],
-    magenta: [232, 74, 188],
-    pink:    [244, 102, 168],
-    cyan:    [52, 214, 246],
-    teal:    [42, 212, 196],
-    white:   [222, 232, 246],
-    emerald: [58, 226, 144],
-    lime:    [146, 228, 68],
-    cobalt:  [72, 144, 246],
-    violet:  [172, 102, 250],
+    crimson: [238, 58, 68],
+    red:     [238, 58, 68],
+    orange:  [246, 148, 42],
+    amber:   [246, 148, 42],
+    yellow:  [246, 212, 58],
+    brass:   [218, 172, 68],
+    magenta: [224, 64, 196],
+    pink:    [236, 98, 168],
+    cyan:    [46, 212, 232],
+    teal:    [36, 184, 178],
+    white:   [242, 244, 248],
+    emerald: [54, 216, 118],
+    green:   [54, 216, 118],
+    lime:    [152, 232, 74],
+    cobalt:  [52, 138, 245],
+    blue:    [52, 138, 245],
+    indigo:  [98, 114, 238],
+    violet:  [146, 98, 240],
+    slate:   [116, 132, 152],
+    dim_white: [48, 54, 64],
   };
 
   /* Exact fallback 24-pad Push 3 lower-3-row layout matching HX.mpeDrums.PADS */
@@ -241,10 +247,16 @@
   ];
 
   const MPE_DRUM_KITS = [
-    { id: 'modern_club',     label: 'Modern Club' },
-    { id: 'trap_808',        label: 'Trap 808' },
-    { id: 'organic_lofi',    label: 'Organic Lo-Fi' },
-    { id: 'industrial_tech', label: 'Industrial Tech' },
+    { id: 'modern_club',        label: 'Modern Club (MPE)' },
+    { id: 'trap_808',           label: 'Trap 808 (MPE)' },
+    { id: 'organic_lofi',       label: 'Organic Lo-Fi (MPE)' },
+    { id: 'industrial_tech',    label: 'Industrial Tech (MPE)' },
+    { id: 'classic_909_trance', label: 'Classic 909 Trance [Classic]' },
+    { id: 'classic_808_electro',label: 'Classic 808 Electro [Classic]' },
+    { id: 'deep_house_groove',  label: 'Deep House Groove [Classic]' },
+    { id: 'liquid_dnb_break',   label: 'Liquid DnB Break (MPE)' },
+    { id: 'psytrance_punch',    label: 'Psytrance Punch [Classic]' },
+    { id: 'synthwave_linn',     label: 'Synthwave Linn [Classic]' },
   ];
 
   const DRUM_EDITOR_PAGES = [
@@ -255,17 +267,49 @@
 
   const SCALE_ROOTS = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
   const SCALE_INTERVALS = {
-    'Minor':          [0, 2, 3, 5, 7, 8, 10],
-    'Major':          [0, 2, 4, 5, 7, 9, 11],
-    'Dorian':         [0, 2, 3, 5, 7, 9, 10],
-    'Phrygian':       [0, 1, 3, 5, 7, 8, 10],
-    'Lydian':         [0, 2, 4, 6, 7, 9, 11],
-    'Mixolydian':     [0, 2, 4, 5, 7, 9, 10],
-    'Harmonic Minor': [0, 2, 3, 5, 7, 8, 11],
-    'Pentatonic':     [0, 3, 5, 7, 10],
-    'Blues':          [0, 3, 5, 6, 7, 10],
-    'Whole Tone':     [0, 2, 4, 6, 8, 10],
+    'Minor':            [0, 2, 3, 5, 7, 8, 10],
+    'Major':            [0, 2, 4, 5, 7, 9, 11],
+    'Dorian':           [0, 2, 3, 5, 7, 9, 10],
+    'Phrygian':         [0, 1, 3, 5, 7, 8, 10],
+    'Lydian':           [0, 2, 4, 6, 7, 9, 11],
+    'Mixolydian':       [0, 2, 4, 5, 7, 9, 10],
+    'Harmonic Minor':   [0, 2, 3, 5, 7, 8, 11],
+    'Pentatonic':       [0, 3, 5, 7, 10],
+    'Pentatonic Major': [0, 2, 4, 7, 9],
+    'Blues':            [0, 3, 5, 6, 7, 10],
+    'Hirajoshi':        [0, 2, 3, 7, 8],
+    'Chromatic':        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+    'Whole Tone':       [0, 2, 4, 6, 8, 10],
   };
+
+  function normalizeScaleDisplayName(raw) {
+    const k = String(raw || 'minor').trim().toLowerCase().replace(/[\s-]+/g, '_');
+    const map = {
+      minor: 'Minor',
+      major: 'Major',
+      dorian: 'Dorian',
+      phrygian: 'Phrygian',
+      lydian: 'Lydian',
+      mixolydian: 'Mixolydian',
+      harmonic_minor: 'Harmonic Minor',
+      pentatonic_minor: 'Pentatonic',
+      pentatonic: 'Pentatonic',
+      pentatonic_major: 'Pentatonic Major',
+      blues: 'Blues',
+      hirajoshi: 'Hirajoshi',
+      chromatic: 'Chromatic',
+      whole_tone: 'Whole Tone',
+    };
+    if (map[k]) return map[k];
+    if (SCALE_INTERVALS[raw]) return raw;
+    return 'Minor';
+  }
+
+  function normalizeScaleId(raw) {
+    const k = String(raw || 'minor').trim().toLowerCase().replace(/[\s-]+/g, '_');
+    if (k === 'pentatonic') return 'pentatonic_minor';
+    return k || 'minor';
+  }
 
   const FALLBACK_MPE_SYNTH_PATCHES = [
     // Bass (4)
@@ -346,16 +390,17 @@
     { id: 'undo',        label: 'Undo',          cc: 119, glyph: '↶', accent: 'neutral' },
     { id: 'quantize',    label: 'Quantize',      cc: 116, glyph: '⊞', accent: 'cyan' },
     { id: 'double_loop', label: 'Double Loop',   cc: 117, glyph: '×2', accent: 'amber' },
-    { id: 'capture',     label: 'Capture MIDI',  cc: 70,  glyph: '◎', accent: 'violet' },
+    { id: 'capture',     label: 'Capture MIDI',  cc: 68,  glyph: '◎', accent: 'violet' },
     { id: 'setup',       label: 'Setup/Options', cc: 30,  glyph: '⚙', accent: 'amber' },
     { id: 'automation',  label: 'Auto Arm',      cc: 89,  glyph: 'A', accent: 'red' },
   ];
 
   const LOOPER_INPUTS = [
+    { id: 'drums',      label: 'Drums' },
+    { id: 'synth',      label: 'Synth' },
     { id: 'input_1',    label: 'Input 1' },
     { id: 'input_2',    label: 'Input 2' },
     { id: 'stereo_1_2', label: 'Stereo 1+2' },
-    { id: 'synth',      label: 'Synth' },
   ];
 
   const EXTERNAL_LEARN_TARGETS = [
@@ -402,7 +447,7 @@
     },
     xtouch_mini: {
       id: 'xtouch_mini',
-      label: 'Behringer X-Touch Mini',
+      label: 'X-Touch Mini',
       banks: [
         [1, 2, 3, 4, 5, 6, 7, 8],
         [11, 12, 13, 14, 15, 16, 17, 18],
@@ -694,6 +739,7 @@
     pedalboardView: 'single',
     optionsOpen: false,
     parallelSplit: false,
+    showLooperLcd: false,
     touchedEncoders: [false, false, false, false, false, false, false, false],
     touchStripValue: 0,
     touchStripTouched: false,
@@ -780,6 +826,15 @@
     autoBtn: null,
     scanBtn: null,
     pbSubbar: null,
+    pbGroup: null,
+    looperTopBar: null,
+    looperBar: null,
+    looperArmBtn: null,
+    looperArrRecBtn: null,
+    looperLayoutBtns: {},
+    looperPadGuide: null,
+    encStrip: null,
+    lcdCol: null,
     pbViewBtns: {},
     pbOptionsBtn: null,
     pbParallelBtn: null,
@@ -1640,12 +1695,13 @@
 
   function syncScaleToEngines() {
     const ms = HX.mpeSynth;
+    const scaleId = normalizeScaleId(st.mpeScale.scale);
     if (ms) {
       try {
         if (typeof ms.setScaleConfig === 'function') {
           ms.setScaleConfig({
             root: st.mpeScale.root,
-            scale: st.mpeScale.scale,
+            scale: scaleId,
             inKey: st.mpeScale.inKey,
             octave: st.mpeScale.octave,
           });
@@ -1655,11 +1711,11 @@
           if (typeof ms.setOctave === 'function') ms.setOctave(st.mpeScale.octave);
           if (typeof ms.setScale === 'function') {
             if (ms.setScale.length >= 2) {
-              ms.setScale(st.mpeScale.root, st.mpeScale.scale, st.mpeScale.inKey);
+              ms.setScale(st.mpeScale.root, scaleId, st.mpeScale.inKey);
             } else {
-              ms.setScale(typeof ms.setRoot === 'function' ? st.mpeScale.scale : {
+              ms.setScale(typeof ms.setRoot === 'function' ? scaleId : {
                 root: st.mpeScale.root,
-                scale: st.mpeScale.scale,
+                scale: scaleId,
                 inKey: st.mpeScale.inKey,
                 octave: st.mpeScale.octave,
               });
@@ -1669,12 +1725,12 @@
       } catch (_) {}
     }
     if (HX.push3 && typeof HX.push3.setSynthScale === 'function') {
-      try { HX.push3.setSynthScale(st.mpeScale.root, st.mpeScale.scale, st.mpeScale.inKey); } catch (_) {}
+      try { HX.push3.setSynthScale(st.mpeScale.root, scaleId, st.mpeScale.inKey); } catch (_) {}
     } else {
       apiPost('/api/daw/push/synth', {
         action: 'scale',
         root: st.mpeScale.root,
-        scale: st.mpeScale.scale,
+        scale: scaleId,
         in_key: st.mpeScale.inKey,
       });
     }
@@ -1694,6 +1750,7 @@
   function selectMpeSynthPatch(patchId) {
     if (!patchId) return;
     st.mpeSynthPatch = String(patchId);
+    if (ui.looperSynthSelect) ui.looperSynthSelect.value = st.mpeSynthPatch;
     if (HX.mpeSynth) {
       try {
         if (typeof HX.mpeSynth.selectPatch === 'function') HX.mpeSynth.selectPatch(st.mpeSynthPatch);
@@ -1711,6 +1768,7 @@
   function selectDrumKit(kitId) {
     if (!kitId) return;
     st.drumKit = String(kitId);
+    if (ui.looperKitSelect) ui.looperKitSelect.value = st.drumKit;
     if (HX.mpeDrums && typeof HX.mpeDrums.setKit === 'function') {
       try { HX.mpeDrums.setKit(st.drumKit); } catch (_) {}
     }
@@ -1812,8 +1870,16 @@
     } else if (spec.kind === 'synth') {
       if (spec.category) {
         st.mpeSynthCategory = spec.category;
+        const catLow = spec.category.toLowerCase();
+        if (catLow === 'bass' && st.mpeScale.octave > 1) {
+          st.mpeScale.octave = 1;
+          syncScaleToEngines();
+        } else if (catLow !== 'bass' && st.mpeScale.octave < 2) {
+          st.mpeScale.octave = 3;
+          syncScaleToEngines();
+        }
         const patches = getMpeSynthPatches();
-        const match = patches.find((p) => p.category.toLowerCase().includes(spec.category.toLowerCase()));
+        const match = patches.find((p) => p.category.toLowerCase().includes(catLow));
         if (match) selectMpeSynthPatch(match.id);
       }
       if (st.mode === 'looper' && st.layout !== 'looper_synth') {
@@ -1990,37 +2056,255 @@
     }
   }
 
+  function getLooperSlotOffset(rs) {
+    if (rs && rs.looper && typeof rs.looper.slot_offset === 'number') {
+      return Math.max(0, Math.round(rs.looper.slot_offset));
+    }
+    if (HX.looperAudio && typeof HX.looperAudio.getState === 'function') {
+      const ls = HX.looperAudio.getState();
+      if (ls && typeof ls.slotOffset === 'number') return Math.max(0, Math.round(ls.slotOffset));
+    }
+    return 0;
+  }
+
+  function pageLooperTracks(dir) {
+    if (HX.push3 && typeof HX.push3.pageLooper === 'function') {
+      HX.push3.pageLooper(dir);
+    } else if (dir > 0) {
+      if (HX.looperAudio && typeof HX.looperAudio.pageRight === 'function') HX.looperAudio.pageRight();
+      apiPost('/api/daw/push/looper', { action: 'page_right' });
+    } else {
+      if (HX.looperAudio && typeof HX.looperAudio.pageLeft === 'function') HX.looperAudio.pageLeft();
+      apiPost('/api/daw/push/looper', { action: 'page_left' });
+    }
+    syncQuickLooperUI();
+    renderPadMatrix();
+    renderCanvasNow();
+  }
+
+  function toggleLooperLcd(force) {
+    st.showLooperLcd = typeof force === 'boolean' ? force : !st.showLooperLcd;
+    syncPedalboardSubbarUI();
+    syncQuickLooperUI();
+    renderCanvasNow();
+    return st.showLooperLcd;
+  }
+
+  function setLooperFxModeUI(mode, toggle, slotIdx) {
+    if (HX.push3 && typeof HX.push3.setLooperFxMode === 'function') {
+      HX.push3.setLooperFxMode(mode, !!toggle, slotIdx);
+    } else if (HX.looperAudio && typeof HX.looperAudio.setFxMode === 'function') {
+      HX.looperAudio.setFxMode(mode, !!toggle);
+      if (slotIdx != null && typeof HX.looperAudio.setSelectedSlot === 'function') {
+        HX.looperAudio.setSelectedSlot(slotIdx);
+      }
+      apiPost('/api/daw/push/looper', { action: 'set_fx_mode', fx_mode: mode, toggle: !!toggle, slot: slotIdx });
+    }
+    syncQuickLooperUI();
+    renderLooperFxPanel();
+    renderCanvasNow();
+  }
+
+  function formatSmartFxVal(spec, rawVal) {
+    const v = clamp(Number(rawVal != null ? rawVal : spec.def), spec.min, spec.max);
+    if (spec.bipolar) {
+      if (Math.abs(v) < 0.025) return 'FLAT';
+      if (spec.id === 'filter') return (v < 0 ? 'LP ' : 'HP ') + Math.round(Math.abs(v) * 100) + '%';
+      return (v > 0 ? '+' : '') + Math.round(v * 100) + '%';
+    }
+    return Math.round(v * 100) + '%';
+  }
+
+  function renderLooperFxPanel() {
+    if (!ui.looperFxPanel) return;
+    const ls = (HX.looperAudio && typeof HX.looperAudio.getState === 'function') ? HX.looperAudio.getState() : null;
+    const fxMode = (st.mode === 'looper' && ls && ls.fxMode) ? ls.fxMode : 'none';
+    const show = st.mode === 'looper' && (fxMode === 'track' || fxMode === 'master');
+    ui.looperFxPanel.hidden = !show;
+    if (!show) return;
+
+    const isMaster = fxMode === 'master';
+    const slots = (ls && Array.isArray(ls.slots)) ? ls.slots : [];
+    const slotOff = (ls && typeof ls.slotOffset === 'number') ? Math.max(0, ls.slotOffset) : 0;
+    const selSlot = clamp((ls && ls.selectedSlot != null) ? ls.selectedSlot : 0, 0, Math.max(0, slots.length - 1));
+    const curSlotObj = slots[selSlot] || { slot: selSlot, fx: {}, fx_bypass: false };
+    const trackSpecs = (HX.pushPedalboard && HX.pushPedalboard.LOOPER_TRACK_FX_SPECS)
+      || (HX.looperAudio && HX.looperAudio.TRACK_FX_SPECS) || [];
+    const masterSpecs = (HX.pushPedalboard && HX.pushPedalboard.LOOPER_MASTER_FX_SPECS)
+      || (HX.looperAudio && HX.looperAudio.MASTER_FX_SPECS) || [];
+    const specs = isMaster ? masterSpecs : trackSpecs;
+    const vals = isMaster ? ((ls && ls.masterFx) || {}) : (curSlotObj.fx || {});
+    const isByp = isMaster ? !!(ls && ls.masterFxBypass) : !!curSlotObj.fx_bypass;
+
+    clearNode(ui.looperFxPanel);
+    ui.looperFxPanel.className = 'cc-looper-fx-panel ' + (isMaster ? 'is-master' : 'is-track');
+
+    const titleEl = el('span', {
+      className: 'cc-looper-fx-title',
+      text: isMaster ? '◆ MASTER SESSION DJ FX (Push 3: Master)' : ('✦ TRACK L' + (selSlot + 1) + ' SMART FX (Push 3: Add Device)'),
+    });
+
+    const trackTabs = !isMaster ? el('div', { className: 'cc-looper-fx-tracks', role: 'group', 'aria-label': 'Select Loop Track for Smart FX' }) : null;
+    if (trackTabs) {
+      const visEnd = Math.min(slots.length || 8, slotOff + 8);
+      for (let idx = slotOff; idx < visEnd; idx++) {
+        const s = slots[idx];
+        const hasFx = s && !s.fx_bypass && s.fx && Object.keys(s.fx).some((k) => Math.abs(Number(s.fx[k] || 0)) > 0.02);
+        trackTabs.appendChild(el('button', {
+          type: 'button',
+          className: 'cc-btn cc-fx-trk-pill' + (idx === selSlot ? ' is-active' : '') + (hasFx ? ' has-fx' : ''),
+          text: 'L' + (idx + 1),
+          onclick: () => setLooperFxModeUI('track', false, idx),
+        }));
+      }
+    }
+
+    const bypBtn = el('button', {
+      type: 'button',
+      className: 'cc-btn' + (isByp ? ' is-bypassed' : ' is-active'),
+      text: isByp ? 'Bypassed' : 'Active',
+      onclick: () => {
+        if (HX.push3 && typeof HX.push3.toggleLooperFxBypass === 'function') HX.push3.toggleLooperFxBypass(fxMode, selSlot);
+        else if (isMaster && HX.looperAudio) HX.looperAudio.toggleMasterFxBypass();
+        else if (HX.looperAudio) HX.looperAudio.toggleTrackFxBypass(selSlot);
+        renderLooperFxPanel();
+        renderCanvasNow();
+      },
+    });
+    const resetBtn = el('button', {
+      type: 'button',
+      className: 'cc-btn',
+      text: 'Reset',
+      onclick: () => {
+        if (HX.push3 && typeof HX.push3.resetLooperFx === 'function') HX.push3.resetLooperFx(fxMode, { slot: selSlot });
+        else if (isMaster && HX.looperAudio) HX.looperAudio.resetMasterFx(false);
+        else if (HX.looperAudio) HX.looperAudio.resetTrackFx(selSlot);
+        renderLooperFxPanel();
+        renderCanvasNow();
+      },
+    });
+    const dropBtn = isMaster ? el('button', {
+      type: 'button',
+      className: 'cc-btn cc-fx-drop-btn',
+      title: 'Instant Drop Reset — clears Filter, Reverb, Delay & Trance Gate right on the drop',
+      text: 'DROP!',
+      onclick: () => {
+        if (HX.push3 && typeof HX.push3.resetLooperFx === 'function') HX.push3.resetLooperFx('master', { dropOnly: true });
+        else if (HX.looperAudio) HX.looperAudio.resetMasterFx(true);
+        renderLooperFxPanel();
+        renderCanvasNow();
+      },
+    }) : null;
+    const switchBtn = el('button', {
+      type: 'button',
+      className: 'cc-btn',
+      text: isMaster ? '→ Track FX' : '→ Master DJ FX',
+      onclick: () => setLooperFxModeUI(isMaster ? 'track' : 'master', false),
+    });
+    const closeBtn = el('button', {
+      type: 'button',
+      className: 'cc-btn',
+      text: '✕',
+      title: 'Close FX Chain',
+      onclick: () => setLooperFxModeUI('none', false),
+    });
+
+    const head = el('div', { className: 'cc-looper-fx-head' },
+      el('div', { className: 'cc-looper-fx-head-left' }, titleEl, trackTabs),
+      el('div', { className: 'cc-looper-fx-head-right' }, bypBtn, resetBtn, dropBtn, switchBtn, closeBtn)
+    );
+
+    const grid = el('div', { className: 'cc-looper-fx-grid' });
+    for (let i = 0; i < specs.length; i++) {
+      const sp = specs[i];
+      const v = vals[sp.id] != null ? Number(vals[sp.id]) : sp.def;
+      const engaged = !isByp && (sp.bipolar ? Math.abs(v) > 0.025 : v > 0.02);
+      const col = sp.accent || (isMaster ? '#ff64d8' : '#3ad8ff');
+      const valEl = el('span', { className: 'cc-fx-knob-val', text: isByp ? 'BYP' : formatSmartFxVal(sp, v) });
+      const range = el('input', {
+        type: 'range',
+        min: String(sp.min),
+        max: String(sp.max),
+        step: '0.01',
+        value: String(v),
+        className: 'cc-fx-range',
+        'aria-label': (isMaster ? 'Master DJ ' : ('Track L' + (selSlot + 1) + ' ')) + (sp.n || sp.label),
+      });
+      range.addEventListener('input', () => {
+        const nv = parseFloat(range.value);
+        if (isMaster) {
+          if (HX.push3 && typeof HX.push3.setLooperMasterFx === 'function') HX.push3.setLooperMasterFx(sp.id, nv, false);
+          else if (HX.looperAudio && HX.looperAudio.setMasterFx) HX.looperAudio.setMasterFx(sp.id, nv, false);
+        } else {
+          if (HX.push3 && typeof HX.push3.setLooperTrackFx === 'function') HX.push3.setLooperTrackFx(selSlot, sp.id, nv, false);
+          else if (HX.looperAudio && HX.looperAudio.setTrackFx) HX.looperAudio.setTrackFx(selSlot, sp.id, nv, false);
+        }
+        valEl.textContent = formatSmartFxVal(sp, nv);
+        card.classList.toggle('is-engaged', sp.bipolar ? Math.abs(nv) > 0.025 : nv > 0.02);
+        renderCanvasNow();
+      });
+      range.addEventListener('dblclick', () => {
+        range.value = String(sp.def);
+        range.dispatchEvent(new Event('input'));
+      });
+      const card = el('div', {
+        className: 'cc-fx-pedal-card' + (engaged ? ' is-engaged' : ''),
+        style: { '--fx-accent': col },
+        title: 'Drag or double-click to reset · Push 3 Encoder ' + (i + 1),
+      },
+        el('div', { className: 'cc-fx-card-top' },
+          el('span', { className: 'cc-fx-led' }),
+          el('span', { className: 'cc-fx-knob-name', text: sp.n || sp.label }),
+          valEl
+        ),
+        range,
+        el('div', { className: 'cc-fx-knob-sub', text: sp.sub || ('ENC ' + (i + 1)) })
+      );
+      grid.appendChild(card);
+    }
+
+    ui.looperFxPanel.appendChild(head);
+    ui.looperFxPanel.appendChild(grid);
+  }
+
   function fallbackPadVisual(r, c, mode, rs) {
     // 1. Looper + MPE Drums / Looper + MPE Synth / Pure Looper layouts
     if (mode === 'looper') {
       const slots = (rs && rs.looper && Array.isArray(rs.looper.slots)) ? rs.looper.slots : [];
-      const sl = slots[c] || { state: 'empty' };
+      const off = getLooperSlotOffset(rs);
+      const slotIdx = off + c;
+      const sl = slots[slotIdx] || { state: 'empty' };
       const stateRgb = {
-        empty: [48, 56, 72],
-        armed: [244, 58, 68],
-        recording: [255, 52, 64],
-        playing: [58, 228, 122],
-        overdubbing: [248, 162, 42],
-        stopped: [72, 136, 246],
-        muted: [52, 88, 160],
+        empty: [48, 54, 64],
+        armed: [246, 148, 42],
+        recording: [238, 58, 68],
+        playing: [54, 216, 118],
+        overdubbing: [246, 148, 42],
+        stopped: [52, 138, 245],
+        muted: [116, 132, 152],
       };
       if (r === 7) {
         return {
           rgb: stateRgb[sl.state] || [48, 56, 72],
-          label: 'L' + (c + 1) + ' ' + String(sl.state || 'EMP').slice(0, 3).toUpperCase(),
+          label: 'L' + (slotIdx + 1) + ' ' + String(sl.state || 'EMP').slice(0, 3).toUpperCase(),
         };
       }
-      if (r === 6) return { rgb: [186, 46, 56], label: 'ARM ' + (c + 1) };
-      if (r === 5) return { rgb: sl.muted ? [72, 136, 246] : [50, 74, 118], label: sl.muted ? 'UNMT' : 'MUTE' };
-      if (r === 4) return { rgb: [128, 36, 44], label: 'CLR' };
+      if (r === 6) return { rgb: [186, 46, 56], label: 'ARM ' + (slotIdx + 1) };
+      if (r === 5) return { rgb: sl.muted ? [72, 136, 246] : [50, 74, 118], label: sl.muted ? ('UNMT ' + (slotIdx + 1)) : ('MUTE ' + (slotIdx + 1)) };
+      if (r === 4) {
+        const r4Lbls = ['1B', '2B', '4B', '8B', 'CLR SEL', 'UNDO', 'METRO', 'STOP ALL'];
+        const r4Cols = [[48, 54, 64], [48, 54, 64], [246, 148, 42], [48, 54, 64], [48, 54, 64], [246, 212, 58], [48, 54, 64], [238, 58, 68]];
+        return { rgb: r4Cols[c], label: r4Lbls[c] };
+      }
 
       // Row 3: 1-Tap Live Input & Instrument Switcher in looper_drums / looper_synth
       if (r === 3 && (st.layout === 'looper_drums' || st.layout === 'looper_synth')) {
+        // Row 3 inactive pads match Push 3 hardware dim_white (48, 54, 64)
         const src = LIVE_SOURCES[c];
         if (src) {
           const active = st.liveSource === src.id;
           return {
-            rgb: active ? src.rgb : [Math.round(src.rgb[0] * 0.42), Math.round(src.rgb[1] * 0.42), Math.round(src.rgb[2] * 0.42)],
+            rgb: active ? src.rgb : [48, 54, 64],
             label: src.padLabel,
             activeSource: active,
           };
@@ -2164,11 +2448,55 @@
   /* ── Physical Button Dispatch (Zero Double-Fire) ── */
   function dispatchLocalHardwareButton(btnId) {
     if (btnId === 'play') {
+      if (st.mode === 'looper' && HX.looperAudio && typeof HX.looperAudio.getState === 'function') {
+        const ls = HX.looperAudio.getState();
+        const recIdx = ls && Array.isArray(ls.slots)
+          ? ls.slots.findIndex((sl) => sl && (sl.state === 'recording' || sl.state === 'overdubbing'))
+          : -1;
+        if (recIdx >= 0 && typeof HX.looperAudio.tap === 'function') {
+          HX.looperAudio.tap(recIdx);
+          syncQuickLooperUI();
+          syncPhysicalButtonLeds();
+          renderPadMatrix();
+          renderCanvasNow();
+          if (typeof HX.toast === 'function') HX.toast('Loop L' + (recIdx + 1) + ' playing', 1400);
+          return;
+        }
+        const hasPlaying = ls && Array.isArray(ls.slots) && ls.slots.some((sl) => sl && sl.state === 'playing');
+        const hasStopped = ls && Array.isArray(ls.slots) && ls.slots.some((sl) => sl && sl.has_audio && sl.state === 'stopped');
+        if (hasPlaying && typeof HX.looperAudio.stopAll === 'function') {
+          HX.looperAudio.stopAll();
+          syncQuickLooperUI();
+          renderPadMatrix();
+          renderCanvasNow();
+          return;
+        }
+        if (hasStopped && typeof HX.looperAudio.tap === 'function') {
+          ls.slots.forEach((sl) => { if (sl && sl.has_audio && sl.state === 'stopped') HX.looperAudio.tap(sl.slot); });
+          syncQuickLooperUI();
+          renderPadMatrix();
+          renderCanvasNow();
+          return;
+        }
+      }
       if (typeof HX.toggle === 'function') HX.toggle();
       else if (HX.T && typeof HX.T.toggle === 'function') HX.T.toggle();
       return;
     }
     if (btnId === 'record') {
+      if (st.mode === 'looper' && HX.looperAudio && typeof HX.looperAudio.toggleRecord === 'function') {
+        const res = HX.looperAudio.toggleRecord();
+        syncQuickLooperUI();
+        syncPhysicalButtonLeds();
+        renderPadMatrix();
+        renderCanvasNow();
+        if (typeof HX.toast === 'function') {
+          if (res.action === 'armed') HX.toast('Loop L' + (res.slot + 1) + ' ARMED — hit any Drum or Synth pad to start recording', 2400);
+          else if (res.action === 'disarmed') HX.toast('Loop L' + (res.slot + 1) + ' disarmed', 1400);
+          else HX.toast('Loop L' + (res.slot + 1) + ' playing', 1400);
+        }
+        return;
+      }
       if (typeof HX.toggleRec === 'function') HX.toggleRec();
       return;
     }
@@ -2219,6 +2547,10 @@
       return;
     }
     if (btnId === 'capture') {
+      if (HX.captureMidi && typeof HX.captureMidi.capture === 'function') {
+        HX.captureMidi.capture({ autoCreateMidiTrack: true });
+        return;
+      }
       const capEl = typeof document !== 'undefined' && document.getElementById('btnCaptureMidi');
       if (capEl && typeof capEl.click === 'function') capEl.click();
       else if (typeof HX.toast === 'function') HX.toast('Capture MIDI', 1100);
@@ -2369,7 +2701,11 @@
     if (cfg.role === 'crossfader' && HX.djHardware && typeof HX.djHardware.setState === 'function') {
       HX.djHardware.setState({ crossfader: st.touchStripValue });
     } else if (cfg.role === 'master_filter' && HX.djState) {
+      if (!HX.djState.djEnabled && typeof HX.setDjEnabled === 'function') {
+        try { HX.setDjEnabled(true); } catch (_) { HX.djState.djEnabled = true; }
+      }
       HX.djState.filter_pos = st.touchStripValue;
+      if (typeof HX.djPushState === 'function') HX.djPushState(true);
       if (typeof HX.renderDj === 'function') HX.renderDj();
     }
     apiPost('/api/daw/push/touchstrip', { value: st.touchStripValue, touched: st.touchStripTouched });
@@ -2389,8 +2725,9 @@
           st.padClearedFlash[c] = Date.now() + 300;
           // If push3 is absent, clear looper directly as fallback
           if (!(HX.push3 && typeof HX.push3.handlePadInteraction === 'function')) {
-            if (HX.looperAudio && typeof HX.looperAudio.clear === 'function') HX.looperAudio.clear(c);
-            apiPost('/api/daw/push/looper', { action: 'clear', slot: c });
+            const actualSlot = getLooperSlotOffset() + c;
+            if (HX.looperAudio && typeof HX.looperAudio.clear === 'function') HX.looperAudio.clear(actualSlot);
+            apiPost('/api/daw/push/looper', { action: 'clear', slot: actualSlot });
           }
           renderPadMatrix();
         }, LOOPER_HOLD_DELETE_MS);
@@ -2407,15 +2744,16 @@
         }
         // Standalone fallback tap / double-tap when push_bridge is not loaded
         if (!(HX.push3 && typeof HX.push3.handlePadInteraction === 'function') && heldMs < LOOPER_HOLD_DELETE_MS) {
+          const actualSlot = getLooperSlotOffset() + c;
           const now = Date.now();
           if (st.padLastTapTs[c] && (now - st.padLastTapTs[c]) <= LOOPER_DOUBLE_TAP_MS) {
             st.padLastTapTs[c] = 0;
-            if (HX.looperAudio && typeof HX.looperAudio.doubleTap === 'function') HX.looperAudio.doubleTap(c);
-            apiPost('/api/daw/push/looper', { action: 'set_state', slot: c, state: 'stopped' });
+            if (HX.looperAudio && typeof HX.looperAudio.doubleTap === 'function') HX.looperAudio.doubleTap(actualSlot);
+            apiPost('/api/daw/push/looper', { action: 'set_state', slot: actualSlot, state: 'stopped' });
           } else {
             st.padLastTapTs[c] = now;
-            if (HX.looperAudio && typeof HX.looperAudio.tap === 'function') HX.looperAudio.tap(c);
-            apiPost('/api/daw/push/looper', { action: 'trigger', slot: c });
+            if (HX.looperAudio && typeof HX.looperAudio.tap === 'function') HX.looperAudio.tap(actualSlot);
+            apiPost('/api/daw/push/looper', { action: 'trigger', slot: actualSlot });
           }
         }
       }
@@ -2453,10 +2791,10 @@
     if (!ui.canvasEl) return;
 
     // When push_bridge.js owns this canvas via attachCanvas(), it is the SOLE single-flight
-    // /api/daw/push/frame poster so two competing USB frame loops never fight over hardware!
+    // /api/daw/push/frame-raw poster so two competing USB frame loops never fight over hardware!
     if (st.attachedCanvas && st.attachedCanvas === ui.canvasEl) {
       if (HX.push3 && typeof HX.push3.renderNow === 'function') {
-        try { HX.push3.renderNow(false); } catch (_) {}
+        try { HX.push3.renderNow(true); } catch (_) {}
       }
       return;
     }
@@ -2614,7 +2952,7 @@
     }
     if (ui.scaleOctVal) ui.scaleOctVal.textContent = 'Oct ' + st.mpeScale.octave;
 
-    // 5. Drum Kit Selector (4 kits)
+    // 5. Drum Kit Selector (10 kits)
     for (const kid in ui.drumKitBtns) {
       const b = ui.drumKitBtns[kid];
       const on = kid === st.drumKit;
@@ -2628,6 +2966,32 @@
   }
 
   function syncPedalboardSubbarUI() {
+    const isLooper = st.mode === 'looper';
+    if (st.rootEl) {
+      st.rootEl.classList.toggle('cc-mode-looper', isLooper);
+    }
+    if (ui.pbSubbar) {
+      ui.pbSubbar.hidden = isLooper;
+    }
+    if (ui.looperTopBar) {
+      ui.looperTopBar.hidden = !isLooper;
+    }
+    if (ui.looperPadGuide) {
+      ui.looperPadGuide.hidden = !isLooper;
+    }
+    // In Looper mode, hide the top 8 encoders above the LCD and collapse the LCD recreation
+    // by default (toggleable via Show LCD button while keeping the canvas alive & streaming 60fps to Push 3!)
+    if (ui.encStrip) {
+      ui.encStrip.hidden = isLooper;
+    }
+    if (ui.heroDeck) {
+      ui.heroDeck.classList.toggle('cc-lcd-collapsed', isLooper && !st.showLooperLcd);
+    }
+    if (ui.looperLcdToggleBtn) {
+      ui.looperLcdToggleBtn.classList.toggle('is-active', !!st.showLooperLcd);
+      ui.looperLcdToggleBtn.setAttribute('aria-pressed', String(!!st.showLooperLcd));
+      ui.looperLcdToggleBtn.textContent = st.showLooperLcd ? 'Hide LCD' : 'Show LCD';
+    }
     for (const v in ui.pbViewBtns) {
       const b = ui.pbViewBtns[v];
       const on = st.pedalboardView === v;
@@ -2643,7 +3007,7 @@
       ui.pbParallelBtn.setAttribute('aria-pressed', String(!!st.parallelSplit));
     }
     if (ui.looperHint) {
-      ui.looperHint.hidden = st.mode !== 'looper';
+      ui.looperHint.hidden = !isLooper;
     }
   }
 
@@ -2669,7 +3033,13 @@
     const S = HX.S || {};
     const T = HX.T || {};
     const playing = !!(T.playing || S.playing);
-    const recording = !!(T.recording || S.recording);
+    const ls = (HX.looperAudio && typeof HX.looperAudio.getState === 'function') ? HX.looperAudio.getState() : null;
+    const looperRecOrArmed = !!(st.mode === 'looper' && ls && (
+      ls.armedSlot >= 0
+      || (Array.isArray(ls.slots) && ls.slots.some((sl) => sl && (sl.state === 'recording' || sl.state === 'overdubbing')))
+      || ls.arrangeRecActive
+    ));
+    const recording = st.mode === 'looper' ? looperRecOrArmed : !!(T.recording || S.recording);
     const metro = !!(S.metronome || (HX.looperAudio && HX.looperAudio.getState && HX.looperAudio.getState().metronome));
     const autoArm = !!(S.ui && S.ui.autoArm);
 
@@ -2712,8 +3082,95 @@
       b.classList.toggle('is-active', on);
       b.setAttribute('aria-pressed', String(on));
     }
+    const totalSlots = (ls && Array.isArray(ls.slots) && ls.slots.length) ? ls.slots.length : 8;
+    const slotOff = (ls && typeof ls.slotOffset === 'number') ? Math.max(0, ls.slotOffset) : 0;
     if (ui.looperCountPill) {
-      ui.looperCountPill.textContent = activeLoops + '/8 Loops';
+      ui.looperCountPill.textContent = activeLoops + '/' + totalSlots + ' Loops';
+    }
+    if (ui.looperPagePill) {
+      const startN = slotOff + 1;
+      const endN = Math.min(totalSlots, slotOff + 8);
+      ui.looperPagePill.textContent = totalSlots > 8
+        ? ('L' + startN + '–L' + endN + ' / ' + totalSlots)
+        : ('L1–L8');
+    }
+    if (ui.looperPageLeftBtn) {
+      ui.looperPageLeftBtn.disabled = slotOff <= 0;
+    }
+    if (ui.looperPageRightBtn) {
+      const atMax = totalSlots >= 32 && (slotOff + 8 >= totalSlots);
+      ui.looperPageRightBtn.disabled = atMax;
+      ui.looperPageRightBtn.textContent = (slotOff + 8 >= totalSlots && totalSlots < 32) ? '▶ +Track' : '▶';
+    }
+    if (ui.looperAutosavePill) {
+      const savedTs = ls && ls.lastAutosaveTs ? ls.lastAutosaveTs : 0;
+      ui.looperAutosavePill.textContent = savedTs > 0
+        ? ('Autosaved · ' + activeLoops + ' loop' + (activeLoops === 1 ? '' : 's'))
+        : 'Crash-Safe Autosave ON';
+      ui.looperAutosavePill.classList.toggle('is-saved', savedTs > 0);
+    }
+    const curFxMode = (ls && ls.fxMode) || 'none';
+    if (ui.looperTrackFxBtn) {
+      const on = curFxMode === 'track';
+      ui.looperTrackFxBtn.classList.toggle('is-active', on);
+      ui.looperTrackFxBtn.setAttribute('aria-pressed', String(on));
+    }
+    if (ui.looperMasterFxBtn) {
+      const on = curFxMode === 'master';
+      ui.looperMasterFxBtn.classList.toggle('is-active', on);
+      ui.looperMasterFxBtn.setAttribute('aria-pressed', String(on));
+    }
+    renderLooperFxPanel();
+    if (ui.looperTimingToggleBtn) {
+      const isFree = curTiming === 'freeform';
+      ui.looperTimingToggleBtn.classList.toggle('is-active', isFree);
+      ui.looperTimingToggleBtn.setAttribute('aria-pressed', String(isFree));
+      ui.looperTimingToggleBtn.textContent = isFree ? 'Freeform' : ('Grid ' + (ls && ls.defaultBars ? ls.defaultBars : 4) + 'B');
+    }
+    // Sync top Looper Action Bar buttons (Arm Loop + Rec → Arrange + Layout Pills)
+    const armedSlot = ls && typeof ls.armedSlot === 'number' ? ls.armedSlot : -1;
+    const recSlot = (ls && Array.isArray(ls.slots))
+      ? ls.slots.findIndex((sl) => sl && (sl.state === 'recording' || sl.state === 'overdubbing'))
+      : -1;
+    if (ui.looperArmBtn) {
+      const isRec = recSlot >= 0;
+      const isArmed = armedSlot >= 0;
+      ui.looperArmBtn.classList.toggle('is-recording', isRec);
+      ui.looperArmBtn.classList.toggle('is-armed', !isRec && isArmed);
+      ui.looperArmBtn.setAttribute('aria-pressed', String(isRec || isArmed));
+      const recBars = isRec && ls && ls.slots && ls.slots[recSlot] ? (ls.slots[recSlot].bars || 4) : 4;
+      ui.looperArmBtn.textContent = isRec
+        ? ('■ Loop L' + (recSlot + 1) + ' (' + recBars + 'B)')
+        : (isArmed ? ('● L' + (armedSlot + 1) + ' Armed · Hit Pad') : '● Arm Loop (1st Hit)');
+    }
+    if (ui.looperArrRecBtn) {
+      const arrOn = !!(ls && ls.arrangeRecEnabled);
+      const arrLive = !!(ls && ls.arrangeRecActive);
+      const arrBusy = !!(ls && ls.arrangeRecBusy);
+      const arrSec = ls && typeof ls.arrangeRecSec === 'number' ? ls.arrangeRecSec : 0;
+      const mm = Math.floor(arrSec / 60);
+      const ss = String(Math.floor(arrSec % 60)).padStart(2, '0');
+      ui.looperArrRecBtn.classList.toggle('is-recording', arrLive);
+      ui.looperArrRecBtn.classList.toggle('is-armed', arrOn && !arrLive);
+      ui.looperArrRecBtn.disabled = arrBusy;
+      ui.looperArrRecBtn.setAttribute('aria-pressed', String(arrOn || arrLive));
+      ui.looperArrRecBtn.textContent = arrBusy
+        ? 'Saving to Arrange…'
+        : (arrLive ? ('■ Save Arrange (' + mm + ':' + ss + ')') : (arrOn ? '● Rec → Arrange (Armed)' : '● Rec → Arrange'));
+    }
+    for (const lid in ui.looperLayoutBtns) {
+      const lb = ui.looperLayoutBtns[lid];
+      const on = st.layout === lid;
+      lb.classList.toggle('is-active', on);
+      lb.setAttribute('aria-pressed', String(on));
+    }
+    if (ui.looperKitSelect) {
+      ui.looperKitSelect.hidden = st.layout !== 'looper_drums';
+      if (st.drumKit) ui.looperKitSelect.value = st.drumKit;
+    }
+    if (ui.looperSynthSelect) {
+      ui.looperSynthSelect.hidden = st.layout !== 'looper_synth';
+      if (st.mpeSynthPatch) ui.looperSynthSelect.value = st.mpeSynthPatch;
     }
   }
 
@@ -2798,9 +3255,12 @@
           (synthRows > 0 && r < synthRows) ||
           (row3IsLiveSource && r === 3);
 
-        let rgb = (!clientAuthoritative && cell && Array.isArray(cell.rgb) && (cell.rgb[0] > 18 || cell.rgb[1] > 18 || cell.rgb[2] > 24))
-          ? cell.rgb
-          : fb.rgb;
+        // For RGB color: ALWAYS mirror Push 3 hardware's exact st.ledGrid RGB when present
+        // (except Row 7 looper slots where client HX.looperAudio is live-authoritative for instant armed/rec/play flash).
+        // Keep clientAuthoritative for crisp MPE Drum/Synth pad labels!
+        const isLiveLooperSlotRow = (st.mode === 'looper' && r === 7);
+        const hasHwRgb = cell && Array.isArray(cell.rgb) && cell.rgb.length >= 3;
+        let rgb = (!isLiveLooperSlotRow && hasHwRgb) ? cell.rgb : fb.rgb;
         const label = (!clientAuthoritative && cell && cell.label) ? cell.label : fb.label;
 
         pad.style.setProperty('--pad-rgb', rgb[0] + ',' + rgb[1] + ',' + rgb[2]);
@@ -2816,7 +3276,8 @@
 
         if (st.mode === 'looper' && r === 7) {
           // Looper Row 7 650ms hold-to-delete crimson bar
-          const rsSlot = rs && rs.looper && rs.looper.slots && rs.looper.slots[c];
+          const looperOff = getLooperSlotOffset(rs);
+          const rsSlot = rs && rs.looper && rs.looper.slots && rs.looper.slots[looperOff + c];
           const remoteHold = rsSlot && typeof rsSlot.hold_progress === 'number' ? rsSlot.hold_progress : 0;
           const localHold = st.padHoldStart[c] ? clamp((now - st.padHoldStart[c]) / LOOPER_HOLD_DELETE_MS, 0, 1) : 0;
           const holdPct = Math.max(remoteHold, localHold);
@@ -2968,6 +3429,14 @@
 
     const rightGroup = el('div', { className: 'cc-top-right' },
       ctrl.layout === 'push' ? ui.autoBtn : null,
+      el('button', {
+        type: 'button',
+        className: 'cc-btn cc-panic-btn',
+        text: 'PANIC',
+        title: 'MIDI Panic — All Notes Off (Shift+Esc)',
+        style: 'background:rgba(255,65,85,0.2);border-color:rgba(255,85,105,0.65);color:#ffd5da;font-weight:700;',
+        onclick: () => { if (HX.midiPanic) HX.midiPanic(); else if (HX.mpeSynth && HX.mpeSynth.panic) HX.mpeSynth.panic(); },
+      }),
       ui.scanBtn,
       exitBtn
     );
@@ -3054,19 +3523,216 @@
     ui.looperHint = el('span', {
       className: 'cc-looper-hint',
       hidden: st.mode !== 'looper',
-      text: 'Tap: Rec/Play/Overdub · 2×Tap (≤320ms): Stop · Hold (650ms): Clear',
+      text: 'Arm → hit any Drum or Synth pad to start loop · Row 8 taps Rec/Play/Overdub',
     });
+
+    ui.looperArmBtn = el('button', {
+      type: 'button',
+      className: 'cc-btn cc-looper-rec-btn',
+      'aria-pressed': 'false',
+      title: 'Arm loop slot so recording starts cleanly on your first Drum or Synth pad hit (without starting Arrangement playback)',
+      text: '● Arm Loop (1st Hit)',
+      onclick: () => dispatchLocalHardwareButton('record'),
+    });
+
+    ui.looperArrRecBtn = el('button', {
+      type: 'button',
+      className: 'cc-btn cc-looper-arr-btn',
+      'aria-pressed': 'false',
+      title: 'Record your entire live Looper performance stereo output straight into Arrangement View as an audio clip',
+      text: '● Rec → Arrange',
+      onclick: () => {
+        if (HX.looperAudio && typeof HX.looperAudio.toggleArrangeRecord === 'function') {
+          Promise.resolve(HX.looperAudio.toggleArrangeRecord()).finally(() => {
+            syncQuickLooperUI();
+            syncPhysicalButtonLeds();
+            renderPadMatrix();
+            renderCanvasNow();
+          });
+        }
+      },
+    });
+
+    ui.looperLayoutBtns = {};
+    const looperLayoutSpecs = [
+      { id: 'looper_drums', label: 'Drums + Loop' },
+      { id: 'looper_synth', label: 'Synth + Loop' },
+      { id: 'looper_pure',  label: '8-Slot Pure' },
+    ];
+    const looperLayoutGroup = el('div', { className: 'cc-looper-layout-pills', role: 'group', 'aria-label': 'Looper Pad Layout' });
+    for (let i = 0; i < looperLayoutSpecs.length; i++) {
+      const ls = looperLayoutSpecs[i];
+      const lb = el('button', {
+        type: 'button',
+        className: 'cc-btn' + (st.layout === ls.id ? ' is-active' : ''),
+        'aria-pressed': String(st.layout === ls.id),
+        text: ls.label,
+        onclick: () => setPushLayout(ls.id),
+      });
+      ui.looperLayoutBtns[ls.id] = lb;
+      looperLayoutGroup.appendChild(lb);
+    }
+
+    // Quick Drum Kit & Synth Patch preset selectors right inside the top Looper Action Bar
+    ui.looperKitSelect = el('select', {
+      className: 'cc-select cc-looper-preset-sel',
+      'aria-label': 'Drum Kit Preset',
+      title: 'Switch 24-Pad MPE Drum Kit Preset',
+      hidden: st.layout !== 'looper_drums',
+      onchange: (e) => selectDrumKit(e.target.value),
+    });
+    for (let i = 0; i < MPE_DRUM_KITS.length; i++) {
+      const k = MPE_DRUM_KITS[i];
+      const opt = el('option', { value: k.id, text: 'Drum Kit: ' + k.label });
+      if (k.id === st.drumKit) opt.selected = true;
+      ui.looperKitSelect.appendChild(opt);
+    }
+
+    ui.looperSynthSelect = el('select', {
+      className: 'cc-select cc-looper-preset-sel',
+      'aria-label': 'MPE Synth Patch Preset',
+      title: 'Switch MPE Synth Patch Preset',
+      hidden: st.layout !== 'looper_synth',
+      onchange: (e) => selectMpeSynthPatch(e.target.value),
+    });
+    const quickPatches = getMpeSynthPatches();
+    for (let i = 0; i < quickPatches.length; i++) {
+      const sp = quickPatches[i];
+      const opt = el('option', { value: sp.id, text: 'Synth: ' + sp.name + ' (' + sp.category + ')' });
+      if (sp.id === st.mpeSynthPatch) opt.selected = true;
+      ui.looperSynthSelect.appendChild(opt);
+    }
+
+    ui.looperTimingToggleBtn = el('button', {
+      type: 'button',
+      className: 'cc-btn',
+      'aria-pressed': 'false',
+      title: 'Toggle Grid (fixed bars at session BPM) vs Freeform (1st loop length sets the groove — tap Rec, Play, or L1 to loop immediately)',
+      text: 'Grid 4B',
+      onclick: () => {
+        const cur = (HX.looperAudio && HX.looperAudio.getState) ? HX.looperAudio.getState().timingMode : 'grid';
+        const next = cur === 'freeform' ? 'grid' : 'freeform';
+        if (HX.looperAudio && typeof HX.looperAudio.setTimingMode === 'function') {
+          HX.looperAudio.setTimingMode(next);
+        }
+        apiPost('/api/daw/push/looper', { action: 'timing_mode', timing_mode: next });
+        syncQuickLooperUI();
+        renderPadMatrix();
+        renderCanvasNow();
+      },
+    });
+
+    ui.looperPageLeftBtn = el('button', {
+      type: 'button',
+      className: 'cc-btn cc-looper-page-btn',
+      title: 'Page Left (Push 3 Page Left CC 62) — slide visible 8 loop tracks left',
+      text: '◀',
+      disabled: true,
+      onclick: () => pageLooperTracks(-1),
+    });
+
+    ui.looperPagePill = el('span', {
+      className: 'cc-looper-page-pill',
+      text: 'L1–L8',
+    });
+
+    ui.looperPageRightBtn = el('button', {
+      type: 'button',
+      className: 'cc-btn cc-looper-page-btn',
+      title: 'Page Right (Push 3 Page Right CC 63) — reveal one more live audio-input track at a time (up to 32)',
+      text: '▶ +Track',
+      onclick: () => pageLooperTracks(1),
+    });
+
+    const looperPageGroup = el('div', { className: 'cc-looper-page-group', role: 'group', 'aria-label': 'Looper Track Window' },
+      ui.looperPageLeftBtn,
+      ui.looperPagePill,
+      ui.looperPageRightBtn
+    );
+
+    const looperUndoBtn = el('button', {
+      type: 'button',
+      className: 'cc-btn',
+      title: 'Undo last loop overdub, deletion, or Clear All (also Push 3 Undo button)',
+      text: '↶ Undo',
+      onclick: () => {
+        if (HX.looperAudio && typeof HX.looperAudio.undo === 'function') {
+          const ok = HX.looperAudio.undo();
+          if (ok && typeof HX.toast === 'function') HX.toast('Restored previous loop state', 1400);
+          syncQuickLooperUI();
+          renderPadMatrix();
+          renderCanvasNow();
+        }
+        apiPost('/api/daw/push/looper', { action: 'undo' });
+      },
+    });
+
+    ui.looperTrackFxBtn = el('button', {
+      type: 'button',
+      className: 'cc-btn cc-looper-fx-btn',
+      'data-looper-fx-btn': 'track',
+      'aria-pressed': 'false',
+      title: 'Per-Track Smart FX Chain — Smart EQ, Smart Comp, Drive, Filter, Width, Delay, Reverb & Pump (Push 3: Add Device CC 52)',
+      text: '✦ Track FX',
+      onclick: () => setLooperFxModeUI('track', true),
+    });
+
+    ui.looperMasterFxBtn = el('button', {
+      type: 'button',
+      className: 'cc-btn cc-looper-master-fx-btn',
+      'data-looper-fx-btn': 'master',
+      'aria-pressed': 'false',
+      title: 'Master Session DJ FX — Filter, Reverb Wash, Dub Delay, Pump, Trance Gate, Drive, Lo-Fi & Width across all loops (Push 3: Master CC 28)',
+      text: '◆ Master DJ FX',
+      onclick: () => setLooperFxModeUI('master', true),
+    });
+
+    ui.looperLcdToggleBtn = el('button', {
+      type: 'button',
+      className: 'cc-btn' + (st.showLooperLcd ? ' is-active' : ''),
+      'data-looper-lcd-toggle': 'true',
+      'aria-pressed': String(!!st.showLooperLcd),
+      title: 'Toggle on-screen Push 3 960×160 LCD recreation (physical Push 3 OLED always stays live)',
+      text: st.showLooperLcd ? 'Hide LCD' : 'Show LCD',
+      onclick: () => toggleLooperLcd(),
+    });
+
+    ui.looperBar = el('div', { className: 'cc-looper-bar' },
+      ui.looperArmBtn,
+      ui.looperArrRecBtn,
+      ui.looperTimingToggleBtn,
+      looperUndoBtn,
+      ui.looperTrackFxBtn,
+      ui.looperMasterFxBtn,
+      looperPageGroup,
+      looperLayoutGroup,
+      ui.looperKitSelect,
+      ui.looperSynthSelect,
+      ui.looperLcdToggleBtn
+    );
+
+    ui.looperFxPanel = el('section', {
+      className: 'cc-looper-fx-panel',
+      'aria-label': 'Looper Smart FX & Master Session DJ FX',
+      hidden: true,
+    });
+
+    ui.looperTopBar = el('div', { className: 'cc-looper-top-bar', hidden: st.mode !== 'looper' },
+      ui.looperBar,
+      ui.looperHint
+    );
 
     const hwModelStamp = el('span', {
       className: 'cc-deck-stamp',
       text: ctrl.id === 'push2' ? 'PUSH 2 · 960×160 USB LCD' : 'PUSH 3 · 960×160 LIVE LCD',
     });
 
-    ui.pbSubbar = el('div', { className: 'cc-pb-subbar' },
-      el('div', { className: 'cc-pb-group' },
-        pbBtns, ui.pbOptionsBtn, ui.pbParallelBtn, moveL, moveR
-      ),
-      ui.looperHint,
+    ui.pbGroup = el('div', { className: 'cc-pb-group' },
+      pbBtns, ui.pbOptionsBtn, ui.pbParallelBtn, moveL, moveR
+    );
+
+    ui.pbSubbar = el('div', { className: 'cc-pb-subbar', hidden: st.mode === 'looper' },
+      ui.pbGroup,
       hwModelStamp
     );
 
@@ -3130,17 +3796,19 @@
       enc.addEventListener('pointerleave', () => touchEncoder(i, false));
       enc.addEventListener('wheel', (e) => {
         e.preventDefault();
-        turnEncoder(i, e.deltaY < 0 ? 0.035 : -0.035);
+        turnEncoder(i, e.deltaY < 0 ? 0.015 : -0.015);
       }, { passive: false });
       enc.addEventListener('pointerdown', (e) => {
         e.preventDefault();
         touchEncoder(i, true);
         let lastY = e.clientY;
+        let movedPx = 0;
         const onMove = (me) => {
           const dy = lastY - me.clientY;
           lastY = me.clientY;
+          movedPx += Math.abs(dy);
           if (Math.abs(dy) > 0) {
-            turnEncoder(i, dy * (me.shiftKey ? 0.0018 : 0.006));
+            turnEncoder(i, dy * (me.shiftKey ? 0.001 : 0.0032));
           }
         };
         const onUp = () => {
@@ -3149,6 +3817,11 @@
             root.removeEventListener('pointerup', onUp);
           }
           touchEncoder(i, false);
+          if (movedPx < 4 && st.mode === 'dj' && HX.push3 && typeof HX.push3.setDjDetail === 'function') {
+            const p3st = HX.push3.getState ? HX.push3.getState() : {};
+            HX.push3.setDjDetail(p3st.djDetailIdx === i ? -1 : i);
+            renderCanvasNow();
+          }
         };
         if (typeof root.addEventListener === 'function') {
           root.addEventListener('pointermove', onMove);
@@ -3184,7 +3857,12 @@
       if (draggingCanvasEnc >= 0) return;
       if (!HX.pushPedalboard || typeof HX.pushPedalboard.hitTest !== 'function') return;
       const pt = canvasCoords(e);
-      const hit = HX.pushPedalboard.hitTest(pt.x, pt.y, { mode: st.mode, pedalboard: { view: st.pedalboardView } });
+      const p3State = HX.push3 && typeof HX.push3.getState === 'function' ? HX.push3.getState() : {};
+      const hit = HX.pushPedalboard.hitTest(pt.x, pt.y, {
+        mode: st.mode,
+        pedalboard: { view: st.pedalboardView, options_open: st.optionsOpen },
+        dj_detail_idx: p3State.djDetailIdx != null ? p3State.djDetailIdx : -1,
+      });
       const nextEnc = (hit && hit.kind === 'encoder') ? clamp(hit.index, 0, 7) : -1;
       if (nextEnc !== hoveredEnc) {
         if (hoveredEnc >= 0) touchEncoder(hoveredEnc, false);
@@ -3212,10 +3890,54 @@
         return;
       }
       if (!HX.pushPedalboard || typeof HX.pushPedalboard.hitTest !== 'function') return;
-      const hit = HX.pushPedalboard.hitTest(pt.x, pt.y, { mode: st.mode, pedalboard: { view: st.pedalboardView, options_open: st.optionsOpen } });
+      const p3State = HX.push3 && typeof HX.push3.getState === 'function' ? HX.push3.getState() : {};
+      const hit = HX.pushPedalboard.hitTest(pt.x, pt.y, {
+        mode: st.mode,
+        pedalboard: { view: st.pedalboardView, options_open: st.optionsOpen },
+        dj_detail_idx: p3State.djDetailIdx != null ? p3State.djDetailIdx : -1,
+        synth: p3State.synth || null,
+        looper: p3State.looper || null,
+      });
       if (!hit) return;
 
-      if (hit.kind === 'bypass') {
+      if (hit.kind === 'looper_fx_bypass') {
+        if (HX.push3 && typeof HX.push3.toggleLooperFxBypass === 'function') HX.push3.toggleLooperFxBypass();
+        renderLooperFxPanel();
+      } else if (hit.kind === 'looper_fx_reset') {
+        if (HX.push3 && typeof HX.push3.resetLooperFx === 'function') HX.push3.resetLooperFx();
+        renderLooperFxPanel();
+      } else if (hit.kind === 'looper_fx_switch' && hit.fx_mode) {
+        setLooperFxModeUI(hit.fx_mode, false);
+      } else if (hit.kind === 'looper_fx_drop') {
+        if (HX.push3 && typeof HX.push3.resetLooperFx === 'function') HX.push3.resetLooperFx('master', { dropOnly: true });
+        renderLooperFxPanel();
+      } else if (hit.kind === 'looper_fx_close') {
+        setLooperFxModeUI('none', false);
+      } else if (hit.kind === 'scale_close') {
+        if (HX.push3 && typeof HX.push3.setScaleMenuOpen === 'function') HX.push3.setScaleMenuOpen(false);
+      } else if (hit.kind === 'scale_root' && hit.root) {
+        st.mpeScale.root = hit.root;
+        syncScaleToEngines();
+      } else if (hit.kind === 'scale_select' && hit.scale) {
+        st.mpeScale.scale = normalizeScaleDisplayName(hit.scale);
+        syncScaleToEngines();
+      } else if (hit.kind === 'scale_in_key_toggle') {
+        st.mpeScale.inKey = !st.mpeScale.inKey;
+        syncScaleToEngines();
+      } else if (hit.kind === 'scale_next') {
+        const order = ['Minor', 'Major', 'Dorian', 'Phrygian', 'Lydian', 'Mixolydian', 'Harmonic Minor', 'Pentatonic', 'Pentatonic Major', 'Blues', 'Hirajoshi', 'Chromatic'];
+        const ci = order.indexOf(st.mpeScale.scale);
+        st.mpeScale.scale = order[((ci >= 0 ? ci : 0) + 1) % order.length];
+        syncScaleToEngines();
+      } else if (hit.kind === 'dj_pedal_open') {
+        if (HX.push3 && typeof HX.push3.setDjDetail === 'function') HX.push3.setDjDetail(hit.index);
+      } else if (hit.kind === 'dj_pedal_back') {
+        if (HX.push3 && typeof HX.push3.setDjDetail === 'function') HX.push3.setDjDetail(-1);
+      } else if (hit.kind === 'dj_pedal_toggle') {
+        if (HX.push3 && typeof HX.push3.toggleDjPedal === 'function') HX.push3.toggleDjPedal(hit.index);
+      } else if (hit.kind === 'dj_pedal_reset') {
+        if (HX.push3 && typeof HX.push3.resetDjPedal === 'function') HX.push3.resetDjPedal(hit.index);
+      } else if (hit.kind === 'bypass') {
         if (HX.push3 && typeof HX.push3.toggleSelectedDeviceBypass === 'function') HX.push3.toggleSelectedDeviceBypass();
       } else if (hit.kind === 'board_bypass') {
         if (HX.push3 && typeof HX.push3.toggleSelectedDeviceBypass === 'function') HX.push3.toggleSelectedDeviceBypass(hit.index);
@@ -3245,7 +3967,14 @@
     ui.canvasEl.addEventListener('pointerdown', (e) => {
       if (!HX.pushPedalboard || typeof HX.pushPedalboard.hitTest !== 'function') return;
       const pt = canvasCoords(e);
-      const hit = HX.pushPedalboard.hitTest(pt.x, pt.y, { mode: st.mode, pedalboard: { view: st.pedalboardView } });
+      const p3State = HX.push3 && typeof HX.push3.getState === 'function' ? HX.push3.getState() : {};
+      const hit = HX.pushPedalboard.hitTest(pt.x, pt.y, {
+        mode: st.mode,
+        pedalboard: { view: st.pedalboardView, options_open: st.optionsOpen },
+        dj_detail_idx: p3State.djDetailIdx != null ? p3State.djDetailIdx : -1,
+        synth: p3State.synth || null,
+        looper: p3State.looper || null,
+      });
       if (!hit) return;
 
       if (st.mode === 'looper' && hit.kind === 'looper_slot') {
@@ -3322,13 +4051,19 @@
       }
     });
 
+    ui.encStrip = encStrip;
     const lcdCol = el('div', { className: 'cc-lcd-col' },
       encStrip,
       el('div', { className: 'cc-lcd-frame' }, ui.canvasEl)
     );
+    ui.lcdCol = lcdCol;
 
     const stage = el('div', { className: 'cc-hero-stage' }, stripCol, lcdCol);
-    return el('section', { className: 'cc-hero-deck', 'aria-label': 'Hardware LCD & Touch Encoders' }, ui.pbSubbar, stage);
+    ui.heroDeck = el('section', {
+      className: 'cc-hero-deck' + (st.mode === 'looper' && !st.showLooperLcd ? ' cc-lcd-collapsed' : ''),
+      'aria-label': 'Hardware LCD & Touch Encoders',
+    }, ui.pbSubbar, stage);
+    return ui.heroDeck;
   }
 
   /* ── Build 8x8 (64-Pad) Vivid RGB Backlit Matrix ── */
@@ -3337,6 +4072,12 @@
     const header = el('div', { className: 'cc-panel-head' },
       el('span', { className: 'cc-panel-title', text: ctrl.id === 'push2' ? '64-PAD RGB MATRIX (PRESSURE)' : '64-PAD VIVID RGB MATRIX (MPE)' }),
       ui.padLegend
+    );
+
+    ui.looperPadGuide = el('div', { className: 'cc-looper-pad-guide', hidden: st.mode !== 'looper' },
+      el('span', { className: 'cc-guide-pill cc-guide-loops', text: 'Row 8 · Loop Slots 1–8 (Tap Rec/Play · 2×Tap Stop · Hold Clear)' }),
+      el('span', { className: 'cc-guide-pill cc-guide-src', text: 'Row 4 · Input Source' }),
+      el('span', { className: 'cc-guide-pill cc-guide-play', text: 'Rows 1–3 · Hit Drums / Synth Pads (Starts Armed Loop)' })
     );
 
     const grid = el('div', { className: 'cc-pads-grid', role: 'group', 'aria-label': '8x8 RGB Pad Matrix' });
@@ -3375,6 +4116,18 @@
               const startX = e.clientX != null ? e.clientX : (rect.left + rect.width * 0.5);
               const startY = e.clientY != null ? e.clientY : (rect.top + rect.height * 0.5);
               const initY = clamp(1 - (startY - rect.top) / Math.max(1, rect.height), 0, 1);
+
+              // Ensure shared Looper AudioContext + drumBus are connected BEFORE first drum hit!
+              if (HX.looperAudio && typeof HX.looperAudio.getAudioContext === 'function') {
+                HX.looperAudio.getAudioContext();
+              }
+              // Start any armed loop slot on the very first drum pad hit (sample 0!)
+              if (st.mode === 'looper' && HX.looperAudio && typeof HX.looperAudio.triggerArmedOnFirstHit === 'function') {
+                HX.looperAudio.triggerArmedOnFirstHit('drums');
+              }
+              if (HX.captureMidi && typeof HX.captureMidi.recordNote === 'function') {
+                HX.captureMidi.recordNote({ pitch: dPad.note != null ? dPad.note : (36 + r * 8 + c), vel: 112 });
+              }
 
               // Fire drum hit immediately via MPE Drums engine (and capture bus / fallback)
               if (HX.mpeDrums && typeof HX.mpeDrums.trigger === 'function') {
@@ -3453,6 +4206,17 @@
               let voiceHandle = 'cc_pad_' + r + '_' + c;
               if (HX.mpeSynth && typeof HX.mpeSynth.noteOn === 'function') {
                 try {
+                  // Ensure shared Looper AudioContext + synthBus are connected BEFORE first synth note!
+                  if (HX.looperAudio && typeof HX.looperAudio.getAudioContext === 'function') {
+                    HX.looperAudio.getAudioContext();
+                  }
+                  // Start any armed loop slot on the very first synth pad hit (sample 0!)
+                  if (st.mode === 'looper' && HX.looperAudio && typeof HX.looperAudio.triggerArmedOnFirstHit === 'function') {
+                    HX.looperAudio.triggerArmedOnFirstHit('synth');
+                  }
+                  if (HX.captureMidi && typeof HX.captureMidi.recordNoteOn === 'function' && cell.note != null) {
+                    HX.captureMidi.recordNoteOn(cell.note, 110, { key: 'cc:' + r + ':' + c });
+                  }
                   const mpeOpts = { x: 0, y: initY, z: 0.4, pitchBend: 0, slideY: initY, pressureZ: 0.4, row: r, col: c, routeToLooper: st.mode === 'looper' };
                   // HX.mpeSynth.noteOn(voiceId, midiNote, velocity, mpe) vs 2-arg mock(note, opts)
                   if (HX.mpeSynth.noteOn.length >= 3) {
@@ -3488,6 +4252,9 @@
                   root.removeEventListener('pointercancel', onUp);
                 }
                 pad.classList.remove('is-pressed');
+                if (HX.captureMidi && typeof HX.captureMidi.recordNoteOff === 'function' && cell.note != null) {
+                  HX.captureMidi.recordNoteOff(cell.note, { key: 'cc:' + r + ':' + c });
+                }
                 if (HX.mpeSynth && typeof HX.mpeSynth.noteOff === 'function') {
                   try { HX.mpeSynth.noteOff(voiceHandle); } catch (_) {}
                 }
@@ -3531,7 +4298,7 @@
       }
     }
 
-    return el('section', { className: 'cc-panel cc-pads-panel' }, header, grid);
+    return el('section', { className: 'cc-panel cc-pads-panel' }, header, ui.looperPadGuide, grid);
   }
 
   /* ── Build Right (~34%) Push Hardware Controls & Settings Deck ── */
@@ -3738,7 +4505,7 @@
       kitGrid.appendChild(kb);
     }
     ui.drumKitSection = el('div', { className: 'cc-drum-kit-sec' },
-      el('div', { className: 'cc-field-lbl', text: 'MPE Drum Kit (Hold Pad 450ms → LCD Editor)' }),
+      el('div', { className: 'cc-field-lbl', text: 'MPE Drum Kit (Hold Pad 1.2s → LCD Editor)' }),
       kitGrid
     );
 
@@ -3835,7 +4602,10 @@
           if (HX.looperAudio && typeof HX.looperAudio.setTimingMode === 'function') {
             HX.looperAudio.setTimingMode(ts.id);
           }
+          apiPost('/api/daw/push/looper', { action: 'timing_mode', timing_mode: ts.id });
           syncQuickLooperUI();
+          renderPadMatrix();
+          renderCanvasNow();
         },
       });
       ui.looperTimingBtns[ts.id] = b;
@@ -3843,15 +4613,7 @@
     }
 
     ui.looperCountPill = el('span', { className: 'cc-card-meta', text: '0/8 Loops' });
-
-    const openLooperBtn = el('button', {
-      type: 'button',
-      className: 'cc-cta-btn',
-      text: 'Open Full Looper Station',
-      onclick: () => {
-        if (typeof HX.setView === 'function') HX.setView('looper');
-      },
-    });
+    ui.looperAutosavePill = el('span', { className: 'cc-autosave-pill', text: 'Crash-Safe Autosave ON' });
 
     cards.push(
       el('div', { className: 'cc-card' },
@@ -3863,7 +4625,7 @@
         inRow,
         el('div', { className: 'cc-field-lbl', text: 'Sync Mode' }),
         timingRow,
-        openLooperBtn
+        el('div', { className: 'cc-looper-safety-row' }, ui.looperAutosavePill)
       )
     );
 
@@ -4250,7 +5012,7 @@
         e.preventDefault();
         const params = resolveExternalBankParams(st.extBank);
         const cur = params[i] && !params[i].macro ? paramNorm(params[i]) : st.extBanks[st.extBank][i].value;
-        const next = clamp(cur + (e.deltaY < 0 ? 0.035 : -0.035), 0, 1);
+        const next = clamp(cur + (e.deltaY < 0 ? 0.015 : -0.015), 0, 1);
         applyExternalKnobValue(st.extBank, i, next);
         syncExternalBoxUI();
       }, { passive: false });
@@ -4436,7 +5198,7 @@
         buildPadMatrixPanel(ctrl),
         buildControlsDeck(ctrl)
       );
-      bodyNode = el('div', { className: 'cc-push-body' }, heroDeck, splitStage);
+      bodyNode = el('div', { className: 'cc-push-body' }, ui.looperTopBar, ui.looperFxPanel, heroDeck, splitStage);
     }
 
     st.rootEl = el('div', {
@@ -4449,22 +5211,33 @@
     syncSurfaceUI();
   }
 
+  let lastSurfaceDomTickMs = 0;
   function animationTick() {
     if (!st.mounted) {
       st.rafId = null;
       return;
     }
+    const now = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
     st.phase += 0.075;
-    syncFromPush3Bridge();
 
-    const ctrl = CONTROLLERS[st.selectedController] || CONTROLLERS.push3;
-    if (ctrl.layout === 'push') {
-      renderCanvasNow();
-      renderPadMatrix();
-      syncPhysicalButtonLeds();
-    } else if (st.extLastFlashMs && (Date.now() - st.extLastFlashMs) > 950) {
-      st.extLastFlashMs = 0;
-      syncExternalLearnPanelUI();
+    // Only throttle DOM pad/LED updates (~8 Hz during idle) and NEVER duplicate-render
+    // the 960x160 canvas when push_bridge.js owns it via attachCanvas() — eliminates main-thread lag!
+    const domIntervalMs = (st.mode === 'visualizer' || st.mode === 'looper') ? 66 : 140;
+    if (now - lastSurfaceDomTickMs >= domIntervalMs) {
+      lastSurfaceDomTickMs = now;
+      syncFromPush3Bridge();
+      const ctrl = CONTROLLERS[st.selectedController] || CONTROLLERS.push3;
+      if (ctrl.layout === 'push') {
+        if (!st.attachedCanvas || st.attachedCanvas !== ui.canvasEl) {
+          renderCanvasNow();
+        }
+        renderPadMatrix();
+        syncPhysicalButtonLeds();
+        if (st.mode === 'looper') syncQuickLooperUI();
+      } else if (st.extLastFlashMs && (Date.now() - st.extLastFlashMs) > 950) {
+        st.extLastFlashMs = 0;
+        syncExternalLearnPanelUI();
+      }
     }
 
     if (typeof root.requestAnimationFrame === 'function') {
@@ -4479,8 +5252,12 @@
     if (!st.pollTimer) {
       st.pollTimer = setInterval(() => {
         if (!st.mounted) return;
-        const dockPolling = !!(HX.push3 && typeof HX.push3.isOpen === 'function' && HX.push3.isOpen());
-        if (dockPolling) {
+        const bridgeStreaming = !!(
+          st.attachedCanvas
+          || (HX.push3 && typeof HX.push3.isStreaming === 'function' && HX.push3.isStreaming())
+          || (HX.push3 && typeof HX.push3.isOpen === 'function' && HX.push3.isOpen())
+        );
+        if (bridgeStreaming) {
           syncFromPush3Bridge();
           syncConnectionBadgeUI();
           return;
@@ -4517,12 +5294,77 @@
     unsubscribeSurfaceEvents();
     if (typeof HX.on === 'function') {
       mountUnsubs.push(HX.on('push3_status', (data) => ingestStatus(data)));
+      mountUnsubs.push(HX.on('push3_looper_source', (ev) => {
+        if (!ev || typeof ev !== 'object') return;
+        const src = String(ev.source || ev.input_source || 'drums');
+        if (src === 'synth' && ev.category) {
+          const catMap = { bass: 'bass', lead: 'lead', pad: 'pad', strings_keys: 'strings_keys' };
+          st.liveSource = catMap[String(ev.category).toLowerCase()] || 'bass';
+          st.mpeSynthCategory = st.liveSource;
+          if (ev.patch_id) st.mpeSynthPatch = String(ev.patch_id);
+          if (ev.octave != null) st.mpeScale.octave = clamp(Number(ev.octave), 0, 7);
+        } else {
+          st.liveSource = src;
+        }
+        if (ev.layout && PUSH_LAYOUT_BY_ID[ev.layout]) {
+          st.layout = ev.layout;
+          if (ev.layout.startsWith('looper_')) st.lastLooperLayout = ev.layout;
+        }
+        if (st.mounted) {
+          syncInstrumentDeckUI();
+          syncQuickLooperUI();
+          syncSurfaceUI();
+        }
+      }));
+      mountUnsubs.push(HX.on('push3_preset_change', (ev) => {
+        if (!ev || typeof ev !== 'object') return;
+        if (ev.kind === 'drums' && ev.kit) {
+          st.drumKit = String(ev.kit);
+        } else if (ev.kind === 'synth' && ev.patch_id) {
+          st.mpeSynthPatch = String(ev.patch_id);
+          if (ev.category) st.mpeSynthCategory = String(ev.category);
+          if (ev.octave != null) st.mpeScale.octave = clamp(Number(ev.octave), 0, 7);
+        }
+        if (st.mounted) {
+          syncInstrumentDeckUI();
+          syncQuickLooperUI();
+          renderPadMatrix();
+          renderCanvasNow();
+        }
+      }));
       mountUnsubs.push(HX.on('push3_layout', (info) => {
         if (info && info.layout && PUSH_LAYOUT_BY_ID[info.layout]) {
           st.layout = info.layout;
           if (info.layout.startsWith('looper_')) st.lastLooperLayout = info.layout;
           if (info.mode) st.mode = info.mode;
           if (st.mounted) syncSurfaceUI();
+        }
+      }));
+      mountUnsubs.push(HX.on('push3_looper_fx', () => {
+        if (st.mounted) {
+          syncQuickLooperUI();
+          renderLooperFxPanel();
+          renderCanvasNow();
+        }
+      }));
+      mountUnsubs.push(HX.on('push3_looper_page', () => {
+        if (st.mounted) {
+          syncQuickLooperUI();
+          renderPadMatrix();
+          renderCanvasNow();
+        }
+      }));
+      mountUnsubs.push(HX.on('push3_scale_change', (sc) => {
+        if (sc && typeof sc === 'object') {
+          if (sc.root) st.mpeScale.root = String(sc.root);
+          if (sc.scale) st.mpeScale.scale = normalizeScaleDisplayName(sc.scale);
+          if (typeof sc.in_key === 'boolean') st.mpeScale.inKey = sc.in_key;
+          if (sc.octave != null) st.mpeScale.octave = clamp(Number(sc.octave), 0, 7);
+          if (st.mounted) {
+            syncInstrumentDeckUI();
+            renderPadMatrix();
+            renderCanvasNow();
+          }
         }
       }));
       mountUnsubs.push(HX.on('push3_drum_editor', (de) => {
@@ -4577,6 +5419,17 @@
 
   function mount(hostEl, controllerId) {
     if (!hostEl) return null;
+    // Sync initial scale (root + scale + inKey + octave) to HX.mpeSynth so pad note labels match the dropdown from frame 0
+    if (HX.mpeSynth && typeof HX.mpeSynth.setScaleConfig === 'function') {
+      try {
+        HX.mpeSynth.setScaleConfig({
+          root: st.mpeScale.root,
+          scale: String(st.mpeScale.scale || 'minor').toLowerCase().replace(/\s+/g, '_'),
+          inKey: !!st.mpeScale.inKey,
+          octave: st.mpeScale.octave,
+        });
+      } catch (_) {}
+    }
     if (st.mounted && st.hostEl === hostEl && st.rootEl) {
       const targetCtrl = (controllerId && CONTROLLERS[controllerId]) ? controllerId : st.selectedController;
       if (targetCtrl !== st.selectedController) {
@@ -4633,12 +5486,15 @@
     ui.extBoxKnobs = [];
   }
 
-  function open(controllerId) {
+  function open(controllerId, initialMode) {
     if (controllerId && CONTROLLERS[controllerId]) {
       selectController(controllerId);
     }
     if (typeof HX.setView === 'function') {
       HX.setView('controller');
+    }
+    if (initialMode && typeof initialMode === 'string') {
+      setMode(initialMode);
     }
   }
 
@@ -4680,24 +5536,44 @@
     return false;
   }
 
+  function getConnectedControllerId() {
+    if (st.hardwareConnected) {
+      return st.hardwareKind === 'push2' ? 'push2' : 'push3';
+    }
+    const extPorts = getExternalOnlyControllers();
+    if (extPorts.some((p) => p && p.connected)) {
+      return 'external_midi';
+    }
+    return null;
+  }
+
   function syncMenuButtonUI() {
     const btn = menu.btnEl;
     if (!btn) return;
     clearNode(btn);
 
-    const pushLive = !!st.hardwareConnected;
-    const detectedLabel = st.hardwareKind === 'push2' ? 'Push 2' : 'Push 3';
+    const connId = getConnectedControllerId();
+    const hwLive = !!connId;
+    const detectedLabel = connId === 'push2'
+      ? 'Push 2'
+      : (connId === 'push3' ? 'Push 3' : 'Controller');
 
-    btn.classList.toggle('is-hw-live', pushLive);
-    btn.classList.toggle('on', menu.open || pushLive);
+    btn.classList.toggle('is-hw-live', hwLive);
+    btn.classList.toggle('on', menu.open || hwLive || !!st.mounted);
     btn.setAttribute('aria-haspopup', 'menu');
     btn.setAttribute('aria-expanded', String(!!menu.open));
 
-    if (pushLive) {
+    if (hwLive) {
       btn.appendChild(el('span', { className: 'cc-menu-live-dot', 'aria-hidden': 'true', text: '●' }));
-      btn.appendChild(document.createTextNode(' ' + detectedLabel + ' ▾'));
+      btn.appendChild(document.createTextNode(' ' + detectedLabel));
+      const tip = 'Click to open ' + detectedLabel + ' Companion · Right-click for Controllers menu';
+      btn.title = tip;
+      btn.setAttribute('data-info', tip);
     } else {
       btn.appendChild(document.createTextNode('Controllers ▾'));
+      const tip = 'Hardware control surfaces & MIDI controllers';
+      btn.title = tip;
+      btn.setAttribute('data-info', tip);
     }
   }
 
@@ -4825,7 +5701,7 @@
     menu.popEl.appendChild(el('div', { className: 'cc-menu-sep', role: 'separator' }));
     menu.popEl.appendChild(el('div', { className: 'cc-menu-sec-hdr', text: 'QUICK SHORTCUTS' }));
 
-    // Shortcut 1: Open Looper Station
+    // Shortcut 1: Open Looper Station (opens Push 3 Looper when Push is connected!)
     menu.popEl.appendChild(
       el('button', {
         type: 'button',
@@ -4834,7 +5710,12 @@
         'data-cc-action': 'looper',
         onclick: () => {
           closeMenu();
-          if (typeof HX.setView === 'function') HX.setView('looper');
+          const connId = getConnectedControllerId();
+          if (connId === 'push3' || connId === 'push2') {
+            open(connId, 'looper');
+          } else if (typeof HX.setView === 'function') {
+            HX.setView('looper');
+          }
         },
       },
         el('span', { className: 'cc-menu-item-title', text: 'Open Looper Station' }),
@@ -4927,6 +5808,9 @@
     if (menu.btnEl && menu.onBtnClick) {
       menu.btnEl.removeEventListener('click', menu.onBtnClick);
     }
+    if (menu.btnEl && menu.onBtnContextMenu) {
+      menu.btnEl.removeEventListener('contextmenu', menu.onBtnContextMenu);
+    }
     if (typeof document !== 'undefined') {
       if (menu.onDocPointer) document.removeEventListener('pointerdown', menu.onDocPointer);
       if (menu.onDocKey) document.removeEventListener('keydown', menu.onDocKey);
@@ -4948,6 +5832,7 @@
     menu.btnEl = null;
     menu.popEl = null;
     menu.onBtnClick = null;
+    menu.onBtnContextMenu = null;
     menu.onDocPointer = null;
     menu.onDocKey = null;
     menu.onResize = null;
@@ -4973,9 +5858,28 @@
 
     menu.onBtnClick = (e) => {
       if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+      const connId = getConnectedControllerId();
+      if (connId) {
+        closeMenu();
+        if (st.mounted && HX.S && HX.S.ui && HX.S.ui.view === 'controller') {
+          close();
+        } else {
+          open(connId);
+        }
+        syncMenuButtonUI();
+      } else {
+        toggleMenu();
+      }
+    };
+    menu.onBtnContextMenu = (e) => {
+      if (e) {
+        if (typeof e.preventDefault === 'function') e.preventDefault();
+        if (typeof e.stopPropagation === 'function') e.stopPropagation();
+      }
       toggleMenu();
     };
     btnEl.addEventListener('click', menu.onBtnClick);
+    btnEl.addEventListener('contextmenu', menu.onBtnContextMenu);
 
     menu.onDocPointer = (e) => {
       if (!menu.open) return;
@@ -5057,6 +5961,10 @@
     closeDrumEditor,
     registerController,
     open,
+    setMode,
+    toggleLooperLcd,
+    pageLooperTracks,
+    getConnectedControllerId,
     mountMenu,
     unmountMenu,
     openMenu,
@@ -5089,6 +5997,7 @@
       pedalboardView: st.pedalboardView,
       optionsOpen: st.optionsOpen,
       parallelSplit: st.parallelSplit,
+      showLooperLcd: !!st.showLooperLcd,
       extBank: st.extBank,
       extProfile: st.extProfile,
       extTarget: st.extTarget,

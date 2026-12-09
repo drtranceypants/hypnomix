@@ -525,14 +525,21 @@ var viewDj = document.createElement('div');
 var inst = HX.djHardware.mount(viewDj);
 var collapseBtn = viewDj.querySelector('.dj-hw-collapse-btn');
 var grid = viewDj.querySelector('.dj-hw-grid');
+var panel = viewDj.querySelector('.dj-hw-decks-panel');
 
+// Hidden by default so DJ effects knobs take the full screen
+var hiddenByDefault = HX.djHardware.getState().collapsed && panel.hidden && grid.hidden;
+
+// First click expands decks
+collapseBtn.dispatchEvent({ type: 'click' });
+var expandedAfterClick = !HX.djHardware.getState().collapsed && !panel.hidden && !grid.hidden;
+var lsExpanded = localStorage.getItem('hx.djHwDecksCollapsed');
+
+// Second click hides decks again
 collapseBtn.dispatchEvent({ type: 'click' });
 var collapsedAfterClick = HX.djHardware.getState().collapsed;
-var gridHidden = grid.hidden;
+var gridHidden = grid.hidden && panel.hidden;
 var lsStored = localStorage.getItem('hx.djHwDecksCollapsed');
-
-collapseBtn.dispatchEvent({ type: 'click' });
-var expandedAfterClick = !HX.djHardware.getState().collapsed;
 
 // Exercise EQ knob dblclick reset + arrow key
 var eqDial = viewDj.querySelector('[data-deck="A"][data-hw-param="eqLow"]');
@@ -548,6 +555,8 @@ inst.destroy();
 console.log(JSON.stringify({
   crtMountedCalls: crtMountedCalls,
   crtDestroyed: crtDestroyed,
+  hiddenByDefault: hiddenByDefault,
+  lsExpanded: lsExpanded,
   collapsedAfterClick: collapsedAfterClick,
   gridHidden: gridHidden,
   lsStored: lsStored,
@@ -562,6 +571,8 @@ console.log(JSON.stringify({
 """)
         self.assertEqual(out["crtMountedCalls"], 1)
         self.assertTrue(out["crtDestroyed"])
+        self.assertTrue(out["hiddenByDefault"])
+        self.assertEqual(out["lsExpanded"], "0")
         self.assertTrue(out["collapsedAfterClick"])
         self.assertTrue(out["gridHidden"])
         self.assertEqual(out["lsStored"], "1")

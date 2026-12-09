@@ -97,7 +97,7 @@
     {
       genre: 'Neutral / Bypass',
       items: [
-        { id: 'clean_flat',     label: 'Clean Flat (Off)',     cfg: { filter_pos: 0.0,   filter_mix: 0.85, filter_mode: 'lp_hp', filter_res: 0.0,  filter_drift: 0.0,  drift_bars: 16, washout: 0.0,  reverb_mix: 0.0,  reverb_size: 0.70, reverb_mode: 'hall',    delay_mix: 0.0,  delay_fb: 0.45, delay_mode: 'pingpong', delay_div: '3/16', delayDrumsOnly: false, phaser_mix: 0.0,  phaser_stages: 4, width_mod: 0.0,  pump_depth: 0.0,  pump_mix: 0.50, pump_rate: '1/4', pump_drums_dry: true, pump_auto_beat: true, saturation: 0.0,  sat_mode: 'tape', distortion: 0.0,  dist_mode: 'soft', gate_depth: 0.0, gate_rate: '1/16', gate_pattern: 'trance', warmth: 0.0,  mix: 1.0, trance: 0.0 } },
+        { id: 'clean_flat',     label: 'Clean Flat (Off)',     cfg: { filter_pos: 0.0,   filter_mix: 0.85, filter_mode: 'lp_hp', filter_res: 0.0,  filter_drift: 0.0,  drift_bars: 16, washout: 0.0,  reverb_mix: 0.0,  reverb_size: 0.70, reverb_mode: 'hall',    delay_mix: 0.0,  delay_fb: 0.45, delay_mode: 'pingpong', delay_div: '3/16', delayDrumsOnly: false, phaser_mix: 0.0,  phaser_stages: 4, width_mod: 0.0,  pump_depth: 0.0,  pump_mix: 1.0, pump_rate: '1/4', pump_drums_dry: false, pump_auto_beat: false, saturation: 0.0,  sat_mode: 'tape', distortion: 0.0,  dist_mode: 'soft', gate_depth: 0.0, gate_rate: '1/16', gate_pattern: 'trance', warmth: 0.0,  mix: 1.0, trance: 0.0 } },
       ],
     },
     {
@@ -378,7 +378,7 @@
     delay_fb:     0.75,
     phaser_mix:   0.60,
     width_mod:    0.75,
-    pump_depth:   0.50,
+    pump_depth:   1.00,
     saturation:   0.65,
     distortion:   0.50,
     gate_depth:   0.75,
@@ -736,7 +736,7 @@
     delay_mix: 0.0, delay_fb: 0.45, delay_mode: 'pingpong', delay_div: '3/16', delayDrumsOnly: false,
     reverb_mode: 'hall', phaser_stages: 4, pump_rate: '1/4', sat_mode: 'tape', dist_mode: 'soft',
     phaser_mix: 0.0, width_mod: 0.0, _forceMonoWidth: false,
-    pump_depth: 0.0, pump_mix: 0.50, pump_shift_beat: false, pump_drums_dry: true, pump_auto_beat: true,
+    pump_depth: 0.0, pump_mix: 1.0, pump_shift_beat: false, pump_drums_dry: false, pump_auto_beat: false,
     warmth: 0.0,
     saturation: 0.0, distortion: 0.0,
     gate_depth: 0.0, gate_rate: '1/16', gate_pattern: 'trance',
@@ -787,7 +787,7 @@
   function getKnobWet(knobId, stObj) {
     const src = stObj || state;
     if (knobId === 'filter_pos') return Math.max(0, Math.min(1, Number.isFinite(+src.filter_mix) ? +src.filter_mix : 0.85));
-    if (knobId === 'pump_depth') return Math.max(0, Math.min(1, Number.isFinite(+src.pump_mix) ? +src.pump_mix : 0.50));
+    if (knobId === 'pump_depth') return Math.max(0, Math.min(1, Number.isFinite(+src.pump_mix) ? +src.pump_mix : 1.0));
     const map = src.knobWet || state.knobWet || {};
     const v = map[knobId];
     return Math.max(0, Math.min(1, Number.isFinite(+v) ? +v : recommendedWetForKnob(knobId, src.preset)));
@@ -1825,7 +1825,7 @@
         bus: state.bus,
         bpm,
         preset: state.preset,
-        trance: state.trance,
+        trance: effectiveParamValue('trance', state, null),
         mix: state.mix,
         iso_low: state.iso_low,
         iso_mid: state.iso_mid,
@@ -4001,12 +4001,12 @@
 
   function toggleKnobEnabled(knobId, forceVal) {
     const spec = KNOBS.find((x) => x.id === knobId);
-    if (!spec) return false;
+    if (!spec && knobId !== 'trance') return false;
     if (!state.knobEnabled) state.knobEnabled = {};
     const prevSnap = Object.assign({}, state, { knobEnabled: Object.assign({}, state.knobEnabled) });
     const next = forceVal == null ? !isKnobEnabled(knobId) : !!forceVal;
     state.knobEnabled[knobId] = next;
-    applyMacroMappings(spec, next ? state[knobId] : bypassValueForKnob(knobId));
+    if (spec) applyMacroMappings(spec, next ? state[knobId] : bypassValueForKnob(knobId));
     link.sent = {};
     Object.values(link.companions || {}).forEach((c) => { if (c) c.sent = {}; });
     render();
@@ -5117,6 +5117,19 @@
               ? 'DJ Track Player & File Browser: switch between tracks/cues/scenes within the session, open saved songs/snapshots, or preview & load audio files'
               : undefined,
           }, lbl))),
+        h('button#djDecksToggle', {
+          type: 'button',
+          class: cls('dj-decks-toggle-btn', HX.djHardware && HX.djHardware.getState && !HX.djHardware.getState().collapsed && 'active'),
+          'data-pin': '1',
+          'aria-pressed': String(!!(HX.djHardware && HX.djHardware.getState && !HX.djHardware.getState().collapsed)),
+          'aria-expanded': String(!!(HX.djHardware && HX.djHardware.getState && !HX.djHardware.getState().collapsed)),
+          title: 'Show or hide the Dual-Deck Hardware Console (hidden by default so DJ effects knobs take the full screen)',
+          onclick: () => {
+            if (HX.djHardware && typeof HX.djHardware.toggleDecks === 'function') {
+              HX.djHardware.toggleDecks();
+            }
+          },
+        }, 'DJ Decks'),
         h('label', null, 'Bus: ', h('select#djBus', null,
           opt('master', 'Master', state.bus), opt('drums', 'Drums Group', state.bus),
           opt('music', 'Music Group', state.bus), opt('vocals', 'Vocals Group', state.bus))),
@@ -5698,6 +5711,11 @@
   }
   HX.renderDj = render;
   HX.djPushState = pushState;
+  HX.djSyncDial = (kid, val) => {
+    if (_dialSyncFns && typeof _dialSyncFns[kid] === 'function') {
+      try { _dialSyncFns[kid](val); } catch (_) {}
+    }
+  };
 
   /* Global momentary pad release, responsive DJ bar check, & keyboard hotkeys 1..8 */
   if (typeof window !== 'undefined' && window.addEventListener) {

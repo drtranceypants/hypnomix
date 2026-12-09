@@ -2292,6 +2292,8 @@ def make_handler(port):
                                 r.append(None)
                             r[3] = dict(r[3] or {}, **{"Set-Cookie": AC.session_cookie_header(AC.new_session())})
                         return self.send(*r)
+                if u.path == "/api/daw/push/stream":
+                    return self.push_event_stream(q)
                 if u.path == "/daw" or u.path.startswith("/daw/") or u.path.startswith("/api/daw/"):   # DAW mode (an import's status needs its random job id)
                     from hypnomix.app import daw as DW
                     r = DW.handle_get(u.path, q, TOKEN)             # the DAW view's page comes with its own nonce
@@ -2505,18 +2507,89 @@ def make_handler(port):
             except OSError:
                 pass
 
+        def push_event_stream(self, q):
+            """Low-latency SSE stream for Push 3 / MIDI events (<1ms wake on CoreMIDI input)."""
+            import socket as _sock
+            from hypnomix.app import push3_bridge as P3B
+            raw_seq = (q or {}).get("since")
+            if isinstance(raw_seq, (list, tuple)):
+                raw_seq = raw_seq[0] if raw_seq else 0
+            bridge = P3B.get_bridge()
+            if str(raw_seq or "").strip().lower() == "latest":
+                since = int(getattr(bridge.midi, "_event_seq", 0) or 0)
+            else:
+                try:
+                    since = int(raw_seq or 0)
+                except (TypeError, ValueError):
+                    since = 0
+            try:
+                self.connection.setsockopt(_sock.IPPROTO_TCP, _sock.TCP_NODELAY, 1)
+            except OSError:
+                pass
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache, no-store")
+            self.send_header("Connection", "keep-alive")
+            self.send_header("X-Accel-Buffering", "no")
+            self.end_headers()
+            try:
+                # Flush an initial SSE comment immediately so WKWebView/Safari marks EventSource open with zero buffering
+                self.wfile.write(b": connected\n\n")
+                self.wfile.flush()
+                while True:
+                    payload = bridge.wait_events_fast(since_seq=since, timeout=10.0)
+                    seq = int(payload.get("event_seq") or since)
+                    if payload.get("events"):
+                        since = seq
+                        line = f"data: {json.dumps(payload, separators=(',', ':'))}\n\n".encode("utf-8")
+                        self.wfile.write(line)
+                        self.wfile.flush()
+                    else:
+                        self.wfile.write(b": keepalive\n\n")
+                        self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                return
+            except Exception:
+                return
+
         def do_POST(self):
             u = urlparse(self.path)
             if not self.local():
                 return self.send(403, {"error": "this computer only"}, close=True)
             from hypnomix.app import access as AC
-            if u.path in ("/mcp", "/api/daw/upload"):       # DAW mode: bodies of their own (JSON-RPC, a dropped audio file)
+            if u.path in ("/mcp", "/api/daw/upload", "/api/daw/push/frame-raw"):       # DAW mode: bodies of their own (JSON-RPC, upload, raw Push 3 BGR565 frame)
                 if self.headers.get("Transfer-Encoding"):
                     return self.send(400, {"error": "bad request: send the body with a Content-Length (chunked bodies are not taken)"}, close=True)
                 if not AC.is_authorized(self.headers, TOKEN):  # checked before a byte of the body is read
                     return self.send(403, {"error": "open the app's own page to do this"}, close=True)
                 try:
-                    return self.mcp_proxy() if u.path == "/mcp" else self.daw_upload(u)
+                    if u.path == "/mcp":
+                        return self.mcp_proxy()
+                    if u.path == "/api/daw/upload":
+                        return self.daw_upload(u)
+                    cl_raw = (self.headers.get("Content-Length") or "0").strip()
+                    if not (cl_raw.isascii() and cl_raw.isdigit()):
+                        return self.send(400, {"error": "bad request: Content-Length is not a number"}, close=True)
+                    n_raw = int(cl_raw) if len(cl_raw) < 19 else MAX_BODY + 1
+                    if n_raw > MAX_BODY:
+                        return self.send(413, {"error": f"that request is too large (the limit is {MAX_BODY // 1000} KB)"}, close=True)
+                    buf = self.rfile.read(n_raw) if n_raw else b""
+                    self._disarm()
+                    if len(buf) < n_raw:
+                        return self.send(400, {"error": "bad request: the body ended early"}, close=True)
+                    from hypnomix.app import push3_bridge as P3
+                    q = parse_qs(u.query)
+                    cid = (q.get("client_id") or [""])[0]
+                    try:
+                        seq = int((q.get("seq") or ["0"])[0])
+                    except (TypeError, ValueError):
+                        seq = 0
+                    force_flag = (q.get("force") or ["0"])[0] in ("1", "true", "yes")
+                    focused_flag = (q.get("focused") or ["0"])[0] in ("1", "true", "yes")
+                    try:
+                        return self.send(200, P3.get_bridge().ingest_raw_bgr565(buf, client_id=cid, seq=seq, force=force_flag, focused=focused_flag))
+                    except ValueError as ve:
+                        return self.send(400, {"ok": False, "error": str(ve)})
                 except (ConnectionError, TimeoutError, socket.timeout):
                     raise
                 except Exception as e:

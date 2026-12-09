@@ -43,6 +43,7 @@ from hypnomix.app.push3_midi import (
     LED_CH_SOLID,
     PUSH_MODES,
     Push3MidiBridge,
+    PushLooperEngine,
     build_pad_led_message,
     build_sysex_reapply_palette,
     build_sysex_set_display_brightness,
@@ -551,7 +552,7 @@ console.log(JSON.stringify({{
   opCount: ops.length,
 }}));
 """
-        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
+        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", check=True)
         out = json.loads(proc.stdout.strip())
         assert out["byteLen"] == 960 * 160 * 2
         # Bit-for-bit parity with Python pack_bgr565!
@@ -576,16 +577,17 @@ class TestPush3ExpandedEcosystem:
         assert len(BUTTON_CCS) >= 44
         assert BUTTON_CCS[30] == "setup"
         assert BUTTON_CCS[35] == "convert"
+        assert BUTTON_CCS[68] == "capture"
         assert BUTTON_CCS[69] == "lock"
-        assert BUTTON_CCS[70] == "capture"
 
-        # Logic Pro / IAC virtual ports excluded by default
-        assert CoreMidiPortDiscovery.is_virtual_daw_port("Logic Pro Virtual Out") is True
+        # DAW virtual / IAC virtual ports excluded by default
+        assert CoreMidiPortDiscovery.is_virtual_daw_port("DAW Virtual Out") is True
+        assert CoreMidiPortDiscovery.is_virtual_daw_port("DAW Virtual In") is True
         assert CoreMidiPortDiscovery.is_virtual_daw_port("IAC Driver Bus 1") is True
         assert CoreMidiPortDiscovery.is_virtual_daw_port("Ableton Push 3 Port 3") is False
         assert CoreMidiPortDiscovery.classify_port_kind("Ableton Push 3 Port 3") == "push3_ext"
         assert CoreMidiPortDiscovery.classify_port_kind("Akai LPD8") == "external_midi"
-        assert CoreMidiPortDiscovery.classify_port_kind("Logic Pro Virtual Out") is None
+        assert CoreMidiPortDiscovery.classify_port_kind("DAW Virtual Out") is None
 
         with tempfile.TemporaryDirectory() as td:
             mpath = Path(td) / "ext_map.json"
@@ -631,7 +633,7 @@ class TestPush3ExpandedEcosystem:
         assert LOOPER_MPE_DRUM_PADS[(1, 0)]["drum"] == "snare_crisp"
         assert LOOPER_MPE_DRUM_PADS[(2, 0)]["drum"] == "hat_closed"
         assert len(DRUM_EDITOR_PAGES) == 3
-        assert sum(len(v) for v in SYNTH_PATCH_CATALOG.values()) == 20
+        assert sum(len(v) for v in SYNTH_PATCH_CATALOG.values()) == 40
         assert len(SCALE_INTERVALS) >= 10
 
         with tempfile.TemporaryDirectory() as td:
@@ -806,7 +808,8 @@ for (const fp of {[str(DAW_JS / f) for f in ("mpe_drums.js", "mpe_synth.js", "lo
 }}
 const HX = ctx.HX;
 if (HX.mpeDrums.PADS.length !== 24) throw new Error('expected 24 drum pads');
-if (HX.mpeSynth.getPatchList().length !== 20) throw new Error('expected 20 synth patches');
+if (HX.mpeDrums.KITS.length !== 10) throw new Error('expected 10 drum kits');
+if (HX.mpeSynth.getPatchList().length !== 40) throw new Error('expected 40 synth patches');
 if (HX.mpeSynth.getPadGrid(3, 8).length !== 24) throw new Error('expected 24 looper synth pads');
 if (HX.mpeSynth.getPadGrid(8, 8).length !== 64) throw new Error('expected 64 mpe synth pads');
 HX.mpeDrums.setPadParam('kick_808', 'boom', 82);
@@ -824,7 +827,507 @@ console.log(JSON.stringify({{
   rigSources: slots.map((s) => s.assignedSource),
 }}));
 """
-        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
+        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", check=True)
         res = json.loads(proc.stdout.strip())
-        assert res["ok"] is True and res["drums"] == 24 and res["synths"] == 20 and res["boom"] == 82
+        assert res["ok"] is True and res["drums"] == 24 and res["synths"] == 40 and res["boom"] == 82
         assert res["rigSources"] == ["drums", "drums", "synth", "synth", "input_1", "input_2", "stereo_1_2", "all"]
+
+    def test_low_latency_events_raw_bgr565_and_dj_8_pedal_rack(self):
+        # 1. Python low-latency fast events + raw binary BGR565 ingest
+        transport = FakeUsbTransport()
+        bridge = Push3Bridge(display_transport=transport, auto_start=False)
+        assert bridge.display.stats.target_fps == 60.0
+
+        # Emit an encoder turn and verify events_fast returns only the lightweight event delta
+        bridge.handle_input({"kind": "encoder_turn", "encoder": 2, "steps": 3})
+        ev_res = bridge.events_fast(since_seq=0)
+        assert ev_res["ok"] is True
+        assert ev_res["event_seq"] >= 1
+        assert any(e.get("kind") == "encoder_turn" and e.get("encoder") == 2 for e in ev_res["events"])
+        assert bridge.events_fast(since_seq=ev_res["event_seq"])["events"] == []
+
+        # Raw 307,200-byte BGR565 ingest (zero base64/JSON)
+        raw_frame = bytes(DISPLAY_WIDTH * DISPLAY_HEIGHT * 2)
+        r1 = bridge.ingest_raw_bgr565(raw_frame, client_id="tab-a", seq=5, force=True)
+        assert r1["ok"] is True and r1["dirty"] is True
+        r_stale = bridge.ingest_raw_bgr565(raw_frame, client_id="tab-a", seq=4, force=True)
+        assert r_stale["dropped_stale"] is True
+        with pytest.raises(ValueError):
+            bridge.ingest_raw_bgr565(b"\x00" * 100)
+
+        # 2. JS DJ Mode 8 pre-loaded guitar pedals + Detail Screen labels & hitTest
+        script = f"""
+const fs = require('fs');
+const vm = require('vm');
+const ctx = {{ window: {{}}, console, Math, Number, String, Array, Object, Date, JSON, Uint8Array, Uint16Array }};
+ctx.window = ctx; ctx.globalThis = ctx;
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync({str(DAW_JS / "push_pedalboard.js")!r}, 'utf8'), ctx);
+const PB = ctx.HX.pushPedalboard;
+if (!Array.isArray(PB.DJ_PEDALS) || PB.DJ_PEDALS.length !== 8) throw new Error('expected 8 DJ pedals');
+const names = PB.DJ_PEDALS.map((p) => p.name);
+const ent = {{ filter_pos: -0.5, washout: 0.4, reverb_mix: 0.3, reverb_size: 0.8, reverb_mode: 'shimmer', delay_mix: 0.2, pump_depth: 0.5, saturation: 0.25, gate_depth: 0.1, trance: 0.6 }};
+const ovLabels = PB.resolveTopEncoderLabels({{ mode: 'dj', djState: ent, dj_detail_idx: -1 }});
+const detLabels = PB.resolveTopEncoderLabels({{ mode: 'dj', djState: ent, dj_detail_idx: 2 }});
+const hOpen = PB.hitTest(300, 90, {{ mode: 'dj', dj_detail_idx: -1 }});
+const hBack = PB.hitTest(50, 36, {{ mode: 'dj', dj_detail_idx: 2 }});
+const hTog = PB.hitTest(770, 36, {{ mode: 'dj', dj_detail_idx: 2 }});
+const hRst = PB.hitTest(880, 36, {{ mode: 'dj', dj_detail_idx: 2 }});
+console.log(JSON.stringify({{
+  names,
+  ov0: ovLabels[0],
+  det2: detLabels[2],
+  hOpen, hBack, hTog, hRst,
+}}));
+"""
+        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", check=True)
+        out = json.loads(proc.stdout.strip())
+        assert out["names"] == ["FILTER", "WASHOUT", "REVERB", "DELAY", "PUMP", "DRIVE", "GATE", "TRANCE"]
+        assert out["ov0"]["n"] == "FILTER" and out["ov0"]["v"] == "LP 50%"
+        assert out["det2"]["n"] == "MODE" and out["det2"]["v"] == "SHIM"
+        assert out["hOpen"] == {"kind": "dj_pedal_open", "index": 2}
+        assert out["hBack"] == {"kind": "dj_pedal_back"}
+        assert out["hTog"] == {"kind": "dj_pedal_toggle", "index": 2}
+        assert out["hRst"] == {"kind": "dj_pedal_reset", "index": 2}
+
+    def test_wait_events_fast_sse_wakeup(self):
+        import threading
+        import time
+
+        transport = FakeUsbTransport()
+        bridge = Push3Bridge(display_transport=transport, auto_start=False)
+        # 1. Idle timeout path must never raise AttributeError (regression for _looper_hold_start typo)
+        idle = bridge.wait_events_fast(since_seq=bridge.midi._event_seq, timeout=0.06)
+        assert idle["ok"] is True
+        assert idle["events"] == []
+
+        # 2. Event emitted from another thread wakes wait_events_fast immediately
+        start_seq = bridge.midi._event_seq
+        t_fire = [0.0]
+
+        def _fire():
+            time.sleep(0.03)
+            t_fire[0] = time.monotonic()
+            bridge.handle_input({"kind": "encoder_turn", "encoder": 0, "steps": 1})
+
+        th = threading.Thread(target=_fire, daemon=True)
+        th.start()
+        res = bridge.wait_events_fast(since_seq=start_seq, timeout=2.0)
+        elapsed_ms = (time.monotonic() - t_fire[0]) * 1000.0
+        th.join(timeout=1.0)
+        assert res["ok"] is True
+        assert len(res["events"]) >= 1
+        assert res["events"][-1]["kind"] == "encoder_turn"
+        assert elapsed_ms < 250.0
+
+    def test_left_scroll_encoder_presets_bass_octave_arm_overdub_and_clickfree_loop(self):
+        with tempfile.TemporaryDirectory() as td:
+            m = Push3MidiBridge(mappings_path=Path(td) / "scroll.json")
+
+            # 1. Push 3 real left/browse scroll encoder (CC 70) & CC 15 in looper_drums cycle 10 Drum Kits
+            m.set_layout("looper_drums")
+            assert m.drum_editor_state["kit"] == "modern_club"
+            ev_kit = m.handle_midi_message(bytes([0xB0, 70, 1]))
+            assert ev_kit["kind"] == "drum_editor_kit" and ev_kit["kit"] == "trap_808"
+            ev_kit2 = m.handle_midi_message(bytes([0xB0, 15, 1]))
+            assert ev_kit2["kind"] == "drum_editor_kit" and ev_kit2["kit"] == "organic_lofi"
+
+            # 2. Selecting Bass category auto-tunes octave to 1 (deep bass range); CC 70 cycles Bass presets (MPE + Classic)
+            ev_bass = m.select_synth_category("bass")
+            assert ev_bass["octave"] == 1 and m.synth_state["octave"] == 1
+            m.set_layout("looper_synth")
+            ev_p1 = m.handle_midi_message(bytes([0xB0, 70, 1]))
+            assert ev_p1["kind"] == "synth_patch" and ev_p1["patch_id"] == "reese_neuro"
+            ev_p0 = m.handle_midi_message(bytes([0xB0, 70, 127]))
+            assert ev_p0["kind"] == "synth_patch" and ev_p0["patch_id"] == "sub_808_glide"
+            # Switch to lead restores melodic octave 3
+            ev_lead = m.select_synth_category("lead")
+            assert ev_lead["octave"] == 3 and m.synth_state["octave"] == 3
+
+            # 3. ARM on an existing playing loop enters overdubbing (NEVER stops/deletes!)
+            m.looper.trigger(0)  # recording
+            m.looper.trigger(0)  # playing (has_audio=True, layers=1)
+            assert m.looper.slots[0].state == "playing" and m.looper.slots[0].has_audio is True
+            sd_ov = m.looper.arm(0)
+            assert sd_ov["state"] == "overdubbing" and sd_ov["has_audio"] is True and sd_ov["layers"] == 2
+            # Tapping ARM again cleanly returns to playing
+            sd_pl = m.looper.arm(0)
+            assert sd_pl["state"] == "playing" and sd_pl["has_audio"] is True
+
+        # 4. JS verification: ARM overdub on existing loop + MPE/Classic preset counts + bass octave + click-free loop seam
+        script = f"""
+const fs = require('fs');
+const vm = require('vm');
+const ctx = {{ window: {{}}, console, Math, Number, String, Array, Object, Date, JSON, Float32Array, Uint8Array, Uint16Array, Map, Set, setTimeout, clearTimeout, setInterval, clearInterval }};
+ctx.window = ctx; ctx.globalThis = ctx;
+vm.createContext(ctx);
+for (const fp of {[str(DAW_JS / f) for f in ("mpe_drums.js", "mpe_synth.js", "looper_audio.js")]}) {{
+  vm.runInContext(fs.readFileSync(fp, 'utf8'), ctx);
+}}
+const HX = ctx.HX;
+const patches = HX.mpeSynth.getPatchList();
+const mpeCount = patches.filter((p) => p.mpe === true).length;
+const classicCount = patches.filter((p) => p.mpe === false).length;
+HX.mpeSynth.selectCategory('bass');
+const bassOct = HX.mpeSynth.getScaleConfig().octave;
+HX.mpeSynth.selectCategory('lead');
+const leadOct = HX.mpeSynth.getScaleConfig().octave;
+
+// Record L1 -> playing -> ARM L1 -> must overdub (not wipe/stop!)
+HX.looperAudio.clearAll();
+HX.looperAudio.tap(0);
+HX.looperAudio.tap(0);
+const beforeArm = HX.looperAudio.getState().slots[0];
+const afterArm = HX.looperAudio.arm(0);
+const afterArm2 = HX.looperAudio.arm(0);
+
+console.log(JSON.stringify({{
+  totalPatches: patches.length,
+  mpeCount,
+  classicCount,
+  drumKits: HX.mpeDrums.KITS.length,
+  bassOct,
+  leadOct,
+  beforeState: beforeArm.state,
+  afterArmState: afterArm.state,
+  afterArmLayers: afterArm.layers,
+  afterArmHasAudio: afterArm.has_audio,
+  afterArm2State: afterArm2.state,
+}}));
+"""
+        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", check=True)
+        out = json.loads(proc.stdout.strip())
+        assert out["totalPatches"] == 40 and out["mpeCount"] == 20 and out["classicCount"] == 20
+        assert out["drumKits"] == 10
+        assert out["bassOct"] == 1 and out["leadOct"] == 3
+        assert out["beforeState"] == "playing"
+        assert out["afterArmState"] == "overdubbing" and out["afterArmHasAudio"] is True and out["afterArmLayers"] >= 2
+        assert out["afterArm2State"] == "playing"
+
+    def test_first_loop_manual_stop_never_pads_trailing_silence(self):
+        # Verify that stopping L1 manually at 3.2 bars (e.g. 7.25s at 106 BPM when 4B grid = 9.05s)
+        # cuts right at captured duration with ZERO trailing silence padded!
+        script = f"""
+const fs = require('fs');
+const vm = require('vm');
+let fakeNow = 1000;
+const ctx = {{
+  window: {{}}, console, Math, Number, String, Array, Object, Date, JSON,
+  Float32Array, Uint8Array, Uint16Array, Map, Set,
+  performance: {{ now: () => fakeNow }},
+  setTimeout, clearTimeout, setInterval, clearInterval,
+}};
+ctx.window = ctx; ctx.globalThis = ctx;
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync({str(DAW_JS / "looper_audio.js")!r}, 'utf8'), ctx);
+const L = ctx.HX.looperAudio;
+L.clearAll();
+L.setTimingMode('grid');
+L.setTempo(106);
+L.setBars(4);
+L.tap(0); // start recording L1 at t=1000ms
+fakeNow += 7250; // user plays 7.25s (~3.2 bars at 106 BPM) and hits stop!
+L.tap(0); // finalize manual stop
+const s = L.getState().slots[0];
+console.log(JSON.stringify({{ state: s.state, durSec: s.durationSec }}));
+"""
+        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", check=True)
+        out = json.loads(proc.stdout.strip())
+        assert out["state"] == "playing"
+        assert 7.0 <= out["durSec"] <= 7.5, f"Expected ~7.25s (zero silence padding), got {out['durSec']}s"
+
+    def test_looper_page_right_expands_audio_tracks_and_page_left_slides(self):
+        midi = Push3MidiBridge()
+        midi.set_mode("looper", manual=True)
+        assert len(midi.looper.slots) == 8
+        assert midi.looper.slot_offset == 0
+
+        # Page Right (CC 63) reveals track 9 pre-routed to IN 1 live audio input
+        ev1 = midi.handle_midi_message(bytes([0xB0, 63, 127]))
+        assert ev1["kind"] == "looper_page"
+        assert ev1["direction"] == "right"
+        assert ev1["created"] is True
+        assert ev1["slot_count"] == 9
+        assert ev1["slot_offset"] == 1
+        assert midi.looper.slots[8].input_source == "input_1"
+        assert midi.looper.slots[8].source_label == "IN 1"
+
+        # Page Right again reveals track 10 (L3..L10 visible)
+        ev2 = midi.handle_midi_message(bytes([0xB0, 63, 127]))
+        assert ev2["slot_count"] == 10
+        assert ev2["slot_offset"] == 2
+        assert midi.looper.visible_slot_index(7) == 9
+
+        # Row 7 col 7 pad (note 99) must target slot 9 (L10), NOT slot 7
+        ev_pad = midi.handle_midi_message(bytes([0x90, 99, 100]))
+        assert ev_pad["slot"] == 9
+        assert midi.looper.slots[9].state == "recording"
+
+        # Page Left (CC 62) slides back without deleting created tracks
+        ev_l = midi.handle_midi_message(bytes([0xB0, 62, 127]))
+        assert ev_l["kind"] == "looper_page"
+        assert ev_l["direction"] == "left"
+        assert ev_l["slot_offset"] == 1
+        assert ev_l["slot_count"] == 10
+
+        # HTTP /api/daw/push/looper page_right / page_left parity
+        bridge = Push3Bridge()
+        bridge.midi.set_mode("looper", manual=True)
+        r_right = bridge.handle_looper({"action": "page_right", "input_source": "input_2"})
+        assert r_right["ok"] is True
+        assert r_right["looper"]["slot_count"] == 9
+        assert r_right["looper"]["slot_offset"] == 1
+        assert r_right["looper"]["slots"][8]["input_source"] == "input_2"
+        r_left = bridge.handle_looper({"action": "page_left"})
+        assert r_left["looper"]["slot_offset"] == 0
+        assert r_left["looper"]["slot_count"] == 9
+
+    def test_push3_scale_button_opens_lcd_scale_selector(self):
+        midi = Push3MidiBridge()
+        midi.set_mode("looper", manual=True)
+        assert midi.synth_state["scale_menu_open"] is False
+
+        # Scale button (CC 58) opens interactive LCD Scale Selector
+        ev_open = midi.handle_midi_message(bytes([0xB0, 58, 127]))
+        assert ev_open["kind"] == "synth_scale_menu"
+        assert ev_open["open"] is True
+        assert midi.synth_state["scale_menu_open"] is True
+
+        # Upper display button 0 (CC 20) sets root C, re-tap toggles C#
+        ev_r1 = midi.handle_midi_message(bytes([0xB0, 20, 127]))
+        assert ev_r1["kind"] == "synth_scale"
+        assert ev_r1["root"] == "C"
+        ev_r2 = midi.handle_midi_message(bytes([0xB0, 20, 127]))
+        assert ev_r2["root"] == "C#"
+
+        # Lower display button 2 (CC 104) selects Dorian; button 6 (CC 108) toggles In-Key/Chromatic
+        ev_sc = midi.handle_midi_message(bytes([0xB0, 104, 127]))
+        assert ev_sc["scale"] == "dorian"
+        ev_ik = midi.handle_midi_message(bytes([0xB0, 108, 127]))
+        assert ev_ik["in_key"] is False
+
+        # Scroll wheel (CC 70) cycles scales while Scale Selector is open
+        ev_wheel = midi.handle_midi_message(bytes([0xB0, 70, 1]))
+        assert ev_wheel["kind"] == "synth_scale"
+        assert ev_wheel["scale"] != "dorian"
+
+        # Upper display button 7 (CC 27) closes Scale Selector
+        ev_close = midi.handle_midi_message(bytes([0xB0, 27, 127]))
+        assert ev_close["kind"] == "synth_scale_menu"
+        assert ev_close["open"] is False
+        assert midi.synth_state["scale_menu_open"] is False
+
+        # Verify push_pedalboard.js renders encoder labels & hit-tests Scale Selector
+        script = f"""
+const fs = require('fs');
+const vm = require('vm');
+const ctx = {{ window: {{}}, console, Math, Number, String, Array, Object, Date, JSON }};
+ctx.window = ctx; ctx.globalThis = ctx;
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync({str(DAW_JS / "push_pedalboard.js")!r}, 'utf8'), ctx);
+const PB = ctx.HX.pushPedalboard;
+const st = {{ mode: 'looper', synth: {{ scale_menu_open: true, root: 'A', scale: 'minor', in_key: true, octave: 3 }} }};
+const labels = PB.resolveTopEncoderLabels(st);
+const hitRoot = PB.hitTest(30, 62, st);
+const hitScale = PB.hitTest(40, 96, st);
+const hitInKey = PB.hitTest(780, 148, st);
+const hitClose = PB.hitTest(910, 32, st);
+console.log(JSON.stringify({{ labels, hitRoot, hitScale, hitInKey, hitClose }}));
+"""
+        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", check=True)
+        out = json.loads(proc.stdout.strip())
+        assert out["labels"][0]["n"] == "ROOT"
+        assert out["labels"][1]["n"] == "SCALE"
+        assert out["labels"][2]["n"] == "LAYOUT"
+        assert out["labels"][3]["n"] == "OCTAVE"
+        assert out["hitRoot"]["kind"] == "scale_root" and out["hitRoot"]["root"] == "C"
+        assert out["hitScale"]["kind"] == "scale_select" and out["hitScale"]["scale"] == "minor"
+        assert out["hitInKey"]["kind"] == "scale_in_key_toggle"
+        assert out["hitClose"]["kind"] == "scale_close"
+
+    def test_looper_undo_deletions_and_clear_all_and_autosave_exports(self):
+        # Python PushLooperEngine undo after delete + slot switch & after clear_all
+        eng = PushLooperEngine()
+        eng.trigger(0)
+        eng.trigger(0)
+        eng.trigger(1)
+        eng.trigger(1)
+        assert eng.slots[0].has_audio and eng.slots[1].has_audio
+        eng.clear(0)
+        assert eng.slots[0].has_audio is False
+        eng.selected_slot = 2  # user clicked an empty slot after accidental delete
+        eng.undo()
+        assert eng.slots[0].has_audio is True, "Undo must restore last deleted slot even after selecting another slot"
+        eng.clear_all()
+        assert not any(s.has_audio for s in eng.slots)
+        eng.undo()
+        assert eng.slots[0].has_audio and eng.slots[1].has_audio, "Undo after clear_all must restore all cleared loops"
+
+        # JS looper_audio.js single-slot deletion undo, Clear-All undo, track expansion, and autosave API
+        script = f"""
+const fs = require('fs');
+const vm = require('vm');
+let fakeNow = 2000;
+const ctx = {{
+  window: {{}}, console, Math, Number, String, Array, Object, Date, JSON,
+  Float32Array, Uint8Array, Uint16Array, Map, Set,
+  performance: {{ now: () => fakeNow }},
+  setTimeout, clearTimeout, setInterval, clearInterval,
+}};
+ctx.window = ctx; ctx.globalThis = ctx;
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync({str(DAW_JS / "looper_audio.js")!r}, 'utf8'), ctx);
+const L = ctx.HX.looperAudio;
+L.clearAll();
+L.setTimingMode('grid');
+L.setTempo(120);
+L.setBars(2);
+L.tap(0); fakeNow += 2000; L.tap(0);
+L.tap(1); fakeNow += 2000; L.tap(1);
+const beforeClear0 = L.getState().slots[0].has_audio;
+L.clear(0);
+const afterClear0 = L.getState().slots[0].has_audio;
+L.setSelectedSlot(3); // switch to empty slot before pressing Undo!
+const undoSingleOk = L.undo();
+const restored0 = L.getState().slots[0].has_audio;
+
+L.clearAll();
+const afterClearAll = L.getState().slots.some(s => s.has_audio);
+const undoAllOk = L.undo();
+const restoredAll = L.getState().slots[0].has_audio && L.getState().slots[1].has_audio;
+
+// Page Right expands tracks with audio input
+const pg1 = L.pageRight();
+const pgLeft = L.pageLeft();
+
+console.log(JSON.stringify({{
+  beforeClear0, afterClear0, undoSingleOk, restored0,
+  afterClearAll, undoAllOk, restoredAll,
+  pg1Count: pg1.slotCount, pg1Off: pg1.slotOffset, pg1Src: pg1.newSlot && pg1.newSlot.inputSource,
+  pgLeftOff: pgLeft.slotOffset,
+  hasAutosaveApi: typeof L.writeAutosaveNow === 'function' && typeof L.restoreAutosave === 'function' && typeof L.clearAutosave === 'function',
+}}));
+"""
+        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", check=True)
+        out = json.loads(proc.stdout.strip())
+        assert out["beforeClear0"] is True and out["afterClear0"] is False
+        assert bool(out["undoSingleOk"]) is True and out["restored0"] is True
+        assert out["afterClearAll"] is False and bool(out["undoAllOk"]) is True and out["restoredAll"] is True
+        assert out["pg1Count"] == 9 and out["pg1Off"] == 1 and out["pg1Src"] == "input_1"
+        assert out["pgLeftOff"] == 0
+        assert out["hasAutosaveApi"] is True
+
+    def test_controller_companion_looper_lcd_toggle_and_no_open_full_looper_btn(self):
+        js_text = (DAW_JS / "controller_companion.js").read_text(encoding="utf-8")
+        css_text = (DAW_JS.parent / "css" / "controller_companion.css").read_text(encoding="utf-8")
+        assert "Open Full Looper Station" not in js_text
+        assert "showLooperLcd: false" in js_text
+        assert "data-looper-lcd-toggle" in js_text
+        assert "toggleLooperLcd" in js_text
+        assert ".cc-hero-deck.cc-lcd-collapsed" in css_text
+        # Collapsed LCD must NOT use display: none (keeps 960x160 canvas streaming to Push 3 OLED!)
+        idx = css_text.index(".cc-hero-deck.cc-lcd-collapsed")
+        block = css_text[idx:css_text.index("}", idx)]
+        assert "display: none" not in block
+
+    def test_looper_per_track_smart_fx_and_master_dj_fx(self):
+        midi = Push3MidiBridge()
+        midi.set_mode("looper", manual=True)
+        assert midi.looper.fx_mode == "none"
+
+        # 1. Add Device button (CC 52) opens Per-Track Smart FX on selected slot
+        ev_trk = midi.handle_midi_message(bytes([0xB0, 52, 127]))
+        assert ev_trk["kind"] == "looper_fx_mode"
+        assert ev_trk["fx_mode"] == "track"
+        assert midi.looper.fx_mode == "track"
+
+        # Upper display button 2 (CC 22) switches target loop track to L3 (slot 2)
+        ev_sel = midi.handle_midi_message(bytes([0xB0, 22, 127]))
+        assert ev_sel["kind"] == "looper_fx_mode"
+        assert ev_sel["selected_slot"] == 2
+
+        # Encoder 1 (CC 72 -> smart_comp) and Encoder 6 (CC 77 -> smart_reverb) sculpt Track L3 FX
+        ev_cmp = midi.handle_midi_message(bytes([0xB0, 72, 10]))
+        assert ev_cmp["kind"] == "looper_track_fx"
+        assert ev_cmp["slot"] == 2 and ev_cmp["param"] == "smart_comp" and ev_cmp["value"] > 0
+        ev_rev = midi.handle_midi_message(bytes([0xB0, 77, 12]))
+        assert ev_rev["param"] == "smart_reverb" and ev_rev["value"] > 0
+
+        # Lower display button 0 (CC 102) toggles Track FX bypass; button 1 (CC 103) resets Track FX
+        ev_byp = midi.handle_midi_message(bytes([0xB0, 102, 127]))
+        assert ev_byp["fx_bypass"] is True
+        ev_rst = midi.handle_midi_message(bytes([0xB0, 103, 127]))
+        assert ev_rst["fx_bypass"] is False and ev_rst["fx"]["smart_comp"] == 0.0
+
+        # 2. Master button (CC 28) switches directly to Master Session DJ FX
+        ev_mst = midi.handle_midi_message(bytes([0xB0, 28, 127]))
+        assert ev_mst["kind"] == "looper_fx_mode"
+        assert ev_mst["fx_mode"] == "master"
+
+        # Encoder 0 (CC 71 -> filter) and Encoder 4 (CC 75 -> trance) sculpt Master Session DJ FX
+        ev_mf = midi.handle_midi_message(bytes([0xB0, 71, 118]))  # CCW (-10) -> LPF
+        assert ev_mf["kind"] == "looper_master_fx" and ev_mf["param"] == "filter" and ev_mf["value"] < 0
+        ev_tr = midi.handle_midi_message(bytes([0xB0, 75, 16]))
+        assert ev_tr["param"] == "trance" and ev_tr["value"] > 0
+
+        # Lower button 3 (CC 105) triggers instant DROP reset (clears filter/reverb/delay/trance)
+        ev_drp = midi.handle_midi_message(bytes([0xB0, 105, 127]))
+        assert ev_drp["master_fx"]["filter"] == 0.0 and ev_drp["master_fx"]["trance"] == 0.0
+
+        # Master button again closes FX overlay back to normal Looper
+        ev_off = midi.handle_midi_message(bytes([0xB0, 28, 127]))
+        assert ev_off["fx_mode"] == "none"
+
+        # 3. Verify HTTP bridge + JS looper_audio.js & push_pedalboard.js FX parity
+        bridge = Push3Bridge()
+        bridge.midi.set_mode("looper", manual=True)
+        r1 = bridge.handle_looper({"action": "set_fx_mode", "fx_mode": "track", "slot": 1})
+        assert r1["looper"]["fx_mode"] == "track" and r1["looper"]["selected_slot"] == 1
+        r2 = bridge.handle_looper({"action": "track_fx", "slot": 1, "param": "smart_eq", "value": 0.65})
+        assert abs(r2["looper"]["slots"][1]["fx"]["smart_eq"] - 0.65) < 1e-3
+        r3 = bridge.handle_looper({"action": "master_fx", "param": "reverb", "value": 0.45})
+        assert abs(r3["looper"]["master_fx"]["reverb"] - 0.45) < 1e-3
+
+        script = f"""
+const fs = require('fs');
+const vm = require('vm');
+const ctx = {{
+  window: {{}}, console, Math, Number, String, Array, Object, Date, JSON,
+  Float32Array, Uint8Array, Uint16Array, Map, Set,
+  performance: {{ now: () => 1000 }},
+  setTimeout, clearTimeout, setInterval, clearInterval,
+}};
+ctx.window = ctx; ctx.globalThis = ctx;
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync({str(DAW_JS / "looper_audio.js")!r}, 'utf8'), ctx);
+vm.runInContext(fs.readFileSync({str(DAW_JS / "push_pedalboard.js")!r}, 'utf8'), ctx);
+const L = ctx.HX.looperAudio;
+const PB = ctx.HX.pushPedalboard;
+L.setFxMode('track');
+L.setTrackFx(0, 'smart_comp', 0.72, false);
+L.setTrackFx(0, 'smart_reverb', 0.48, false);
+const trkFx = L.getTrackFx(0);
+L.setFxMode('master');
+L.setMasterFx('pump', 0.65, false);
+L.setMasterFx('trance', 0.5, false);
+const mstFx = L.getMasterFx();
+L.resetMasterFx(true); // DROP!
+const afterDrop = L.getMasterFx();
+
+const trkLabels = PB.resolveTopEncoderLabels({{ mode: 'looper', looper: {{ fx_mode: 'track', selected_slot: 0, slots: [{{ fx: trkFx.fx }}] }} }});
+const mstLabels = PB.resolveTopEncoderLabels({{ mode: 'looper', looper: {{ fx_mode: 'master', master_fx: mstFx.masterFx }} }});
+const hitDrop = PB.hitTest(800, 32, {{ mode: 'looper', looper: {{ fx_mode: 'master' }} }});
+const hitClose = PB.hitTest(900, 32, {{ mode: 'looper', looper: {{ fx_mode: 'track' }} }});
+console.log(JSON.stringify({{ trkFx, mstFx, afterDrop, trkLabels, mstLabels, hitDrop, hitClose }}));
+"""
+        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", check=True)
+        out = json.loads(proc.stdout.strip())
+        assert abs(out["trkFx"]["fx"]["smart_comp"] - 0.72) < 1e-3
+        assert abs(out["trkFx"]["fx"]["smart_reverb"] - 0.48) < 1e-3
+        assert abs(out["mstFx"]["masterFx"]["pump"] - 0.65) < 1e-3
+        assert out["afterDrop"]["masterFx"]["trance"] == 0
+        assert abs(out["afterDrop"]["masterFx"]["pump"] - 0.65) < 1e-3  # DROP keeps pump intact!
+        assert out["trkLabels"][0]["n"] == "SMART EQ" and out["trkLabels"][1]["n"] == "SMART CMP"
+        assert out["mstLabels"][0]["n"] == "FILTER" and out["mstLabels"][4]["n"] == "TRANCE"
+        assert out["hitDrop"]["kind"] == "looper_fx_drop"
+        assert out["hitClose"]["kind"] == "looper_fx_close"

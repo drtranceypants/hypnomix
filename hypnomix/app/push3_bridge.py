@@ -49,12 +49,15 @@ class Push3Bridge:
         auto_start: bool = False,
     ) -> None:
         self._lock = threading.RLock()
-        self.display = Push3DisplayDriver(transport=display_transport, target_fps=30.0)
+        self.display = Push3DisplayDriver(transport=display_transport, target_fps=60.0)
         self.midi = Push3MidiBridge()
         self.renderer = PushPedalboardRenderer()
         self._last_browser_frame_ts: float = 0.0
         self._last_browser_client: Optional[str] = None
         self._last_browser_seq: int = 0
+        self._display_owner_client: Optional[str] = None
+        self._display_owner_ts: float = 0.0
+        self._display_owner_focused: bool = False
         self._studio_state: Dict[str, Any] = {
             "view": "arrange",
             "track_name": "Lead Vocal",
@@ -200,6 +203,7 @@ class Push3Bridge:
                 "led_grid": ms["led_grid"],
                 "event_seq": ms["event_seq"],
                 "events": self.midi.drain_events(since_seq),
+                "display_owner_client": self._display_owner_client,
             }
 
     def update_state(self, body: Dict[str, Any]) -> Dict[str, Any]:
@@ -234,6 +238,86 @@ class Push3Bridge:
             dirty = self.render_and_push()
             return {"ok": True, "dirty": dirty, "mode": self.midi.mode, "display": self.display.status()}
 
+    def events_fast(self, since_seq: int = 0) -> Dict[str, Any]:
+        """Lightweight high-rate MIDI event drain (~100 bytes) for 60Hz knob/pad responsiveness."""
+        with self._lock:
+            self.midi.check_looper_holds()
+            evs = self.midi.drain_events(since_seq)
+            return {
+                "ok": True,
+                "event_seq": self.midi._event_seq,
+                "events": evs,
+                "touched_encoders": list(self.midi.touched_encoders),
+                "hardware_connected": bool(
+                    self.display.stats.connected or self.midi._connected_in or self.midi._connected_out
+                ),
+                "display_owner_client": self._display_owner_client,
+            }
+
+    def wait_events_fast(self, since_seq: int = 0, timeout: float = 15.0) -> Dict[str, Any]:
+        """Event-driven low-latency wait for SSE push stream (wakes <1ms on CoreMIDI input)."""
+        evs = self.midi.wait_for_events(since_seq=since_seq, timeout=timeout)
+        with self._lock:
+            return {
+                "ok": True,
+                "event_seq": self.midi._event_seq,
+                "events": evs,
+                "touched_encoders": list(self.midi.touched_encoders),
+                "hardware_connected": bool(
+                    self.display.stats.connected or self.midi._connected_in or self.midi._connected_out
+                ),
+                "display_owner_client": self._display_owner_client,
+            }
+
+    def _claim_or_check_display_owner(
+        self, client_id: str, focused: bool, now: float
+    ) -> bool:
+        """Arbitrate multi-tab LCD ownership so two open windows never fight/flicker the Push 3 screen."""
+        if not client_id:
+            return True
+        owner = self._display_owner_client
+        age = now - self._display_owner_ts
+        if not owner or owner == client_id or age > 1.5:
+            self._display_owner_client = client_id
+            self._display_owner_ts = now
+            self._display_owner_focused = bool(focused)
+            return True
+        # A different tab owns the display and streamed recently:
+        # only yield if the incoming tab is actively focused and the old owner is unfocused (or quiet > 0.4s)
+        if focused and (not self._display_owner_focused or age > 0.4):
+            self._display_owner_client = client_id
+            self._display_owner_ts = now
+            self._display_owner_focused = True
+            return True
+        return False
+
+    def ingest_raw_bgr565(
+        self,
+        raw: bytes,
+        *,
+        client_id: str = "",
+        seq: int = 0,
+        force: bool = False,
+        focused: bool = False,
+    ) -> Dict[str, Any]:
+        """Accept raw 307,200-byte BGR565 bytes directly (zero base64/JSON overhead) and push to USB."""
+        expected = DISPLAY_WIDTH * DISPLAY_HEIGHT * 2
+        if len(raw) != expected:
+            raise ValueError(f"bgr565 frame must be {expected} bytes, got {len(raw)}")
+        now = time.monotonic()
+        with self._lock:
+            if not self._claim_or_check_display_owner(client_id, focused, now):
+                return {"ok": True, "dirty": False, "dropped_other_owner": True}
+            if client_id and client_id == self._last_browser_client and seq > 0 and seq < self._last_browser_seq:
+                return {"ok": True, "dirty": False, "dropped_stale": True}
+            if client_id:
+                self._last_browser_client = client_id
+                self._last_browser_seq = seq
+            self._last_browser_frame_ts = now
+            arr = np.frombuffer(raw, dtype="<u2").reshape((DISPLAY_HEIGHT, DISPLAY_WIDTH))
+            dirty = self.display.submit_bgr565(arr, force=force)
+            return {"ok": True, "dirty": dirty}
+
     def ingest_browser_frame(self, body: Dict[str, Any]) -> Dict[str, Any]:
         """Accept a 960x160 RGB565/RGBA frame from the browser canvas mirror and push to USB."""
         fmt = str(body.get("format") or "bgr565").lower()
@@ -243,14 +327,18 @@ class Push3Bridge:
         raw = base64.b64decode(b64)
         client_id = str(body.get("client_id") or "")
         seq = int(body.get("seq") or 0)
+        focused = bool(body.get("focused", False))
+        now = time.monotonic()
         with self._lock:
+            if not self._claim_or_check_display_owner(client_id, focused, now):
+                return {"ok": True, "dirty": False, "dropped_other_owner": True, "display": self.display.status()}
             # Drop stale out-of-order frames from the same browser tab
             if client_id and client_id == self._last_browser_client and seq > 0 and seq < self._last_browser_seq:
                 return {"ok": True, "dirty": False, "dropped_stale": True, "display": self.display.status()}
             if client_id:
                 self._last_browser_client = client_id
                 self._last_browser_seq = seq
-            self._last_browser_frame_ts = time.monotonic()
+            self._last_browser_frame_ts = now
             if fmt == "bgr565":
                 expected = DISPLAY_WIDTH * DISPLAY_HEIGHT * 2
                 if len(raw) != expected:
@@ -379,6 +467,38 @@ class Push3Bridge:
             res = self.midi.looper.set_state(slot, str(body.get("state", "stopped")))
         elif action == "level":
             res = self.midi.looper.adjust_level(slot, float(body.get("delta", 0.0)))
+        elif action == "page_right":
+            src = str(body.get("input_source") or "input_1")
+            lbl = str(body.get("source_label") or ("ST 1+2" if src == "stereo_1_2" else ("IN 2" if src == "input_2" else "IN 1")))
+            res = self.midi.looper.page_right(input_source=src, source_label=lbl)
+        elif action == "page_left":
+            res = self.midi.looper.page_left()
+        elif action in ("set_fx_mode", "fx_mode"):
+            res = self.midi.looper.set_fx_mode(
+                str(body.get("fx_mode") or body.get("mode") or "none"),
+                toggle=bool(body.get("toggle", False)),
+            )
+            if "slot" in body and body.get("slot") is not None:
+                self.midi.looper.selected_slot = self.midi.looper._slot(int(body["slot"])).slot
+                res["selected_slot"] = self.midi.looper.selected_slot
+        elif action == "track_fx":
+            param = body.get("param") if body.get("param") is not None else body.get("encoder")
+            val = float(body["value"]) if "value" in body and body["value"] is not None else None
+            delta = float(body["delta"]) if "delta" in body and body["delta"] is not None else None
+            res = self.midi.looper.adjust_track_fx(slot, param, delta=delta, value=val)
+        elif action == "track_fx_bypass":
+            res = self.midi.looper.toggle_track_fx_bypass(slot if "slot" in body else None)
+        elif action == "track_fx_reset":
+            res = self.midi.looper.reset_track_fx(slot if "slot" in body else None)
+        elif action == "master_fx":
+            param = body.get("param") if body.get("param") is not None else body.get("encoder")
+            val = float(body["value"]) if "value" in body and body["value"] is not None else None
+            delta = float(body["delta"]) if "delta" in body and body["delta"] is not None else None
+            res = self.midi.looper.adjust_master_fx(param, delta=delta, value=val)
+        elif action == "master_fx_bypass":
+            res = self.midi.looper.toggle_master_fx_bypass()
+        elif action == "master_fx_reset":
+            res = self.midi.looper.reset_master_fx(drop_only=bool(body.get("drop_only", False)))
         elif action == "config":
             if "timing_mode" in body:
                 self.midi.looper.set_timing_mode(str(body["timing_mode"]))
@@ -488,6 +608,19 @@ class Push3Bridge:
                 ev = self.midi.toggle_synth_editor(
                     editor_open=body.get("editor_open"),
                     editor_page=body.get("editor_page"),
+                )
+            elif action in ("scale_menu", "toggle_scale_menu"):
+                want_open = body.get("open")
+                nxt = (not bool(self.midi.synth_state.get("scale_menu_open", False))) if want_open is None else bool(want_open)
+                self.midi.synth_state["scale_menu_open"] = nxt
+                self.midi.push_button_leds_to_hardware()
+                ev = self.midi._emit_event(
+                    "synth_scale_menu",
+                    open=nxt,
+                    root=self.midi.synth_state["root"],
+                    scale=self.midi.synth_state["scale"],
+                    in_key=self.midi.synth_state["in_key"],
+                    octave=self.midi.synth_state["octave"],
                 )
             else:
                 raise ValueError(f"unknown synth action: {action or '(missing)'}")
@@ -740,6 +873,15 @@ def handle_get(path: str, q: Optional[dict] = None) -> Optional[Tuple]:
     if not path.startswith("/api/daw/push"):
         return None
     bridge = get_bridge()
+    if path == "/api/daw/push/events":
+        raw_seq = (q or {}).get("since")
+        if isinstance(raw_seq, (list, tuple)):
+            raw_seq = raw_seq[0] if raw_seq else 0
+        try:
+            since = int(raw_seq or 0)
+        except (TypeError, ValueError):
+            since = 0
+        return 200, bridge.events_fast(since_seq=since)
     if path == "/api/daw/push/status":
         raw_seq = (q or {}).get("since")
         if isinstance(raw_seq, (list, tuple)):

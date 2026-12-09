@@ -22,6 +22,8 @@
   const HX = (root.HX = root.HX || {});
 
   const BUZZ_PRESSURE_THRESHOLD = 0.72;
+  const BUZZ_ENGAGE_HOLD_MS = 140;
+  const LIVE_RETRIGGER_GUARD_MS = 28;
   const MAX_BUZZ_DURATION_MS = 10000;
   const WAVESHAPER_SAMPLES = 2048;
   const OVERRIDES_STORAGE_KEY = 'hx.mpeDrums.overrides.v1';
@@ -123,7 +125,7 @@
     Object.freeze({ id: 'crash_ride',    row: 2, col: 7, label: 'CRASH',    category: 'acc',   color: 'yellow',  note: 59 }),
   ]);
 
-  /* ── 4 Global Selectable MPE Kit Presets ── */
+  /* ── 10 Global Selectable MPE & Classic Kit Presets ── */
   const KITS = Object.freeze([
     Object.freeze({
       id: 'modern_club',
@@ -192,6 +194,7 @@
       id: 'industrial_tech',
       label: 'Industrial Tech',
       name: 'Industrial Tech',
+      mpe: true,
       subtitle: 'Overdriven techno kicks, biting metallic snares & surgical clicks',
       tuningSemitones: 1.0,
       kickTune: 0.6,
@@ -208,6 +211,138 @@
       punch: 1.32,
       noiseMix: 1.20,
       subBoost: 1.14,
+    }),
+    Object.freeze({
+      id: 'classic_909_trance',
+      label: 'Classic 909 Trance [Classic]',
+      name: 'Classic 909 Trance [Classic]',
+      mpe: false,
+      subtitle: 'Punchy 909 festival kicks, crisp open hats & classic trance claps',
+      tuningSemitones: 0.5,
+      kickTune: 0.4,
+      snareTune: 0.8,
+      accTune: 1.2,
+      drive: 1.22,
+      saturationCurve: 'warm',
+      decayScale: 0.92,
+      kickDecayScale: 0.94,
+      snareDecayScale: 0.88,
+      accDecayScale: 1.05,
+      filterScale: 1.18,
+      toneCutoffHz: 16800,
+      punch: 1.28,
+      noiseMix: 1.12,
+      subBoost: 1.15,
+    }),
+    Object.freeze({
+      id: 'classic_808_electro',
+      label: 'Classic 808 Electro [Classic]',
+      name: 'Classic 808 Electro [Classic]',
+      mpe: false,
+      subtitle: 'Iconic Roland TR-808 deep sub booms, snappy claps & bright cowbells',
+      tuningSemitones: -0.5,
+      kickTune: -1.0,
+      snareTune: 0.5,
+      accTune: 0.0,
+      drive: 1.16,
+      saturationCurve: 'tape',
+      decayScale: 1.16,
+      kickDecayScale: 1.38,
+      snareDecayScale: 0.86,
+      accDecayScale: 0.94,
+      filterScale: 1.08,
+      toneCutoffHz: 15000,
+      punch: 1.12,
+      noiseMix: 1.05,
+      subBoost: 1.28,
+    }),
+    Object.freeze({
+      id: 'deep_house_groove',
+      label: 'Deep House Groove [Classic]',
+      name: 'Deep House Groove [Classic]',
+      mpe: false,
+      subtitle: 'Warm rounded club kicks, swung rimshots & silky shaker tops',
+      tuningSemitones: -1.0,
+      kickTune: -0.8,
+      snareTune: -0.6,
+      accTune: 0.4,
+      drive: 1.18,
+      saturationCurve: 'tape',
+      decayScale: 0.90,
+      kickDecayScale: 0.92,
+      snareDecayScale: 0.84,
+      accDecayScale: 0.96,
+      filterScale: 0.92,
+      toneCutoffHz: 11800,
+      punch: 1.06,
+      noiseMix: 0.96,
+      subBoost: 1.12,
+    }),
+    Object.freeze({
+      id: 'liquid_dnb_break',
+      label: 'Liquid DnB Break',
+      name: 'Liquid DnB Break',
+      mpe: true,
+      subtitle: 'Tight pitched-up breakbeat snares, punchy fast kicks & airy MPE hats',
+      tuningSemitones: 2.0,
+      kickTune: 1.6,
+      snareTune: 3.0,
+      accTune: 1.8,
+      drive: 1.36,
+      saturationCurve: 'warm',
+      decayScale: 0.72,
+      kickDecayScale: 0.68,
+      snareDecayScale: 0.74,
+      accDecayScale: 0.82,
+      filterScale: 1.22,
+      toneCutoffHz: 17400,
+      punch: 1.26,
+      noiseMix: 1.16,
+      subBoost: 1.02,
+    }),
+    Object.freeze({
+      id: 'psytrance_punch',
+      label: 'Psytrance Punch [Classic]',
+      name: 'Psytrance Punch [Classic]',
+      mpe: false,
+      subtitle: 'Laser-tight psy kicks, fast gated snares & razor-sharp 16th hats',
+      tuningSemitones: 1.2,
+      kickTune: 0.8,
+      snareTune: 1.6,
+      accTune: 2.4,
+      drive: 1.55,
+      saturationCurve: 'hard',
+      decayScale: 0.74,
+      kickDecayScale: 0.76,
+      snareDecayScale: 0.72,
+      accDecayScale: 0.70,
+      filterScale: 1.30,
+      toneCutoffHz: 18000,
+      punch: 1.40,
+      noiseMix: 1.08,
+      subBoost: 1.18,
+    }),
+    Object.freeze({
+      id: 'synthwave_linn',
+      label: 'Synthwave Linn [Classic]',
+      name: 'Synthwave Linn [Classic]',
+      mpe: false,
+      subtitle: 'Big 80s gated-reverb snares, fat retro kicks & sparkling vintage rides',
+      tuningSemitones: -1.5,
+      kickTune: -1.2,
+      snareTune: -1.8,
+      accTune: -0.6,
+      drive: 1.28,
+      saturationCurve: 'tape',
+      decayScale: 1.18,
+      kickDecayScale: 1.04,
+      snareDecayScale: 1.38,
+      accDecayScale: 1.20,
+      filterScale: 0.88,
+      toneCutoffHz: 12400,
+      punch: 1.22,
+      noiseMix: 1.18,
+      subBoost: 1.10,
     }),
   ]);
 
@@ -781,7 +916,7 @@
       const AC = root.AudioContext || root.webkitAudioContext;
       if (typeof AC !== 'function') return null;
       try {
-        ownAudioCtx = new AC();
+        try { ownAudioCtx = new AC({ latencyHint: 'interactive' }); } catch (_) { ownAudioCtx = new AC(); }
         return ownAudioCtx;
       } catch (_) {
         return null;
@@ -2313,7 +2448,7 @@
           gain: vel * 0.32 * noiseMix,
         });
       } else if (id === 'woodblock') {
-        // Hollow Resonant Woodblock / Clave (±12st melodic MPE bend!)
+        // Resonant woodblock / clave (hollow body, ±12st melodic MPE bend!)
         const dur = lerp(0.042, 0.11, slideY) * decay;
         addPitchOsc(voice, ctx, vIn, t, {
           wave: 'sine',
@@ -2973,6 +3108,26 @@
       const meta = PAD_DSP_META[pad.id] || { bendSemitones: 12, buzzRoll: false, sustainHold: false, chokeGroup: null, releaseFade: 0.06 };
       const chokeGroup = chokeGroupForPad(pad.id);
 
+      const ctx = ensureContext(options);
+      const res = ctx ? getContextResources(ctx) : null;
+      const destNode = ctx ? resolveOutputNode(ctx, res, options) : null;
+      const hasAudio = !!(ctx && destNode && typeof ctx.createOscillator === 'function' && typeof ctx.createGain === 'function');
+      const startTime = hasAudio ? Math.max(ctx.currentTime || 0, Number(options.time) || 0) : 0;
+      const ts = nowMs();
+
+      // Guard live audio playback against duplicate pad triggers (hardware bounce / dual listeners)
+      const prevState = padStates[pad.id];
+      if (
+        hasAudio &&
+        !options.allowFastRetrigger &&
+        !(Number(options.time) > 0) &&
+        prevState &&
+        prevState.lastTriggeredAt &&
+        (ts - prevState.lastTriggeredAt) < LIVE_RETRIGGER_GUARD_MS
+      ) {
+        return lastHit;
+      }
+
       // Choke previous instance of same pad cleanly
       const prev = activeVoices.get(pad.id);
       if (prev) {
@@ -2986,13 +3141,6 @@
       if (options.choke !== false && chokeGroup) {
         chokeGroupVoices(chokeGroup, pad.id);
       }
-
-      const ctx = ensureContext(options);
-      const res = ctx ? getContextResources(ctx) : null;
-      const destNode = ctx ? resolveOutputNode(ctx, res, options) : null;
-      const hasAudio = !!(ctx && destNode && typeof ctx.createOscillator === 'function' && typeof ctx.createGain === 'function');
-      const startTime = hasAudio ? Math.max(ctx.currentTime || 0, Number(options.time) || 0) : 0;
-      const ts = nowMs();
 
       const voice = {
         id: pad.id,
@@ -3125,8 +3273,9 @@
 
         // Engage, update, or disengage buzz-roll based on Z-axis pressure threshold (> 0.72)
         const pressEnabled = !voice.params || voice.params.mpe_press == null || voice.params.mpe_press > 0;
+        const heldLongEnough = voice.headless || (nowMs() - (voice.triggeredAt || 0)) >= BUZZ_ENGAGE_HOLD_MS;
         if (voice.buzzEnabled) {
-          if (pressEnabled && nextPress > BUZZ_PRESSURE_THRESHOLD) {
+          if (pressEnabled && nextPress > BUZZ_PRESSURE_THRESHOLD && heldLongEnough) {
             const rate = computeBuzzRateHz(nextPress);
             voice.buzzActive = true;
             voice.buzzRateHz = rate;

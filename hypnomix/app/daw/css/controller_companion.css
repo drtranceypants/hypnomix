@@ -124,7 +124,7 @@
 }
 
 .cc-brand-tag {
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: 800;
   letter-spacing: 0.12em;
   color: #ffffff;
@@ -340,7 +340,7 @@
 }
 
 .cc-deck-stamp {
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: 800;
   letter-spacing: 0.08em;
   color: #7d8ba4;
@@ -364,7 +364,7 @@
 
 .cc-strip-lbl,
 .cc-strip-val {
-  font-size: 9px;
+  font-size: 10.5px;
   font-weight: 800;
   letter-spacing: 0.06em;
   color: #93a4bf;
@@ -555,7 +555,7 @@
 
 .cc-panel-title,
 .cc-card-title {
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: 800;
   letter-spacing: 0.1em;
   color: #a9b8d0;
@@ -569,7 +569,7 @@
 }
 
 .cc-card-meta {
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: 700;
   color: #7cc6ff;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -600,7 +600,7 @@
   background:
     radial-gradient(circle at 50% 35%, rgba(var(--pad-rgb, 72, 86, 112), 0.44) 0%, rgba(var(--pad-rgb, 72, 86, 112), 0.22) 72%, rgba(8, 10, 15, 0.7) 100%);
   color: #f6f8fd;
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: 800;
   letter-spacing: 0.03em;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -704,7 +704,7 @@
 
 .cc-sub-lbl,
 .cc-field-lbl {
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -876,7 +876,7 @@
 .cc-chip {
   display: inline-flex;
   align-items: center;
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: 700;
   padding: 3px 8px;
   border-radius: 999px;
@@ -1098,7 +1098,7 @@
 }
 
 .cc-knob-slot-tag {
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: 800;
   color: #7d8ca8;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -1111,7 +1111,7 @@
 }
 
 .cc-knob-cc-tag {
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: 800;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   color: #a8bbd6;
@@ -1252,7 +1252,7 @@
 
 .cc-menu-live-dot {
   display: inline-block;
-  font-size: 9px;
+  font-size: 10.5px;
   line-height: 1;
   color: #4dff88;
   text-shadow: 0 0 8px rgba(77, 255, 136, 0.85);
@@ -1283,7 +1283,7 @@
 }
 
 .cc-menu-sec-hdr {
-  font-size: 9.5px;
+  font-size: 10.5px;
   font-weight: 800;
   letter-spacing: 0.1em;
   color: #7e8da6;
@@ -1343,7 +1343,7 @@
 }
 
 .cc-menu-item-sub {
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: 500;
   color: #8f9eb8;
   white-space: nowrap;
@@ -1353,7 +1353,7 @@
 
 .cc-menu-pill {
   flex-shrink: 0;
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: 700;
   color: #9ba8bf;
   background: rgba(255, 255, 255, 0.06);
@@ -1375,7 +1375,7 @@
 
 .cc-menu-kbd {
   flex-shrink: 0;
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: 700;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   color: #9ba9c2;
@@ -1534,7 +1534,7 @@
   border: 1px solid rgba(255, 255, 255, 0.12);
   background: rgba(255, 255, 255, 0.04);
   color: #a6b4ca;
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: 700;
   padding: 3px 7px;
   border-radius: 5px;
@@ -1657,4 +1657,388 @@
   .cc-ext-pad-row {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
+}
+
+/* ── 10. Push 3 Looper Mode Full-Screen Pad-First Layout:
+ *    1) Compact Looper Action Bar (Arm Loop / Rec → Arrange / Pad Layouts)
+ *    2) Full-Width Hero 64-Pad Matrix up top
+ *    3) Settings & Controls Cards in a multi-column grid below the pads
+ *    4) Un-squished 960x160 LCD Recreation cleanly at the very bottom (no top knobs!)
+ */
+.cc-looper-top-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(16, 21, 30, 0.92);
+  flex: 0 0 auto;
+}
+
+.cc-looper-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cc-looper-layout-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding-left: 6px;
+  border-left: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.cc-looper-preset-sel {
+  min-width: 170px;
+  max-width: 248px;
+  height: 28px;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.cc-looper-rec-btn.is-armed,
+.cc-looper-arr-btn.is-armed {
+  background: rgba(255, 173, 51, 0.22);
+  border-color: rgba(255, 173, 51, 0.72);
+  color: #ffd38a;
+  font-weight: 700;
+}
+
+.cc-looper-rec-btn.is-recording,
+.cc-looper-arr-btn.is-recording {
+  background: rgba(244, 58, 68, 0.26);
+  border-color: rgba(244, 58, 68, 0.85);
+  color: #ff989e;
+  font-weight: 700;
+}
+
+.cc-looper-pad-guide {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0 4px;
+}
+
+.cc-guide-pill {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+  color: #cdd8e8;
+}
+
+.cc-guide-pill.cc-guide-loops {
+  border-color: rgba(58, 228, 122, 0.45);
+  color: #8bf3b2;
+}
+
+.cc-guide-pill.cc-guide-src {
+  border-color: rgba(88, 182, 255, 0.45);
+  color: #9dd5ff;
+}
+
+.cc-guide-pill.cc-guide-play {
+  border-color: rgba(255, 173, 51, 0.45);
+  color: #ffd088;
+}
+
+/* Reorder .cc-push-body in Looper Mode: Action Bar (1) -> Full-Width Pads + Cards Below (2) -> LCD at Very Bottom (3) */
+.cc-console.cc-mode-looper .cc-push-body {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  gap: 12px;
+}
+
+.cc-console.cc-mode-looper .cc-looper-top-bar {
+  order: 1;
+}
+
+.cc-console.cc-mode-looper .cc-looper-fx-panel {
+  order: 2;
+}
+
+.cc-console.cc-mode-looper .cc-split-stage {
+  order: 3;
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  min-height: 0;
+  gap: 12px;
+}
+
+.cc-looper-fx-btn.is-active {
+  background: rgba(58, 216, 255, 0.24);
+  border-color: rgba(58, 216, 255, 0.78);
+  color: #dff8ff;
+}
+
+.cc-looper-master-fx-btn.is-active {
+  background: rgba(255, 100, 216, 0.24);
+  border-color: rgba(255, 100, 216, 0.78);
+  color: #ffe2f8;
+}
+
+.cc-looper-fx-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(58, 216, 255, 0.35);
+  background: linear-gradient(180deg, rgba(16, 23, 34, 0.96), rgba(10, 14, 22, 0.98));
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+}
+
+.cc-looper-fx-panel.is-master {
+  border-color: rgba(255, 100, 216, 0.42);
+}
+
+.cc-looper-fx-panel[hidden] {
+  display: none;
+}
+
+.cc-looper-fx-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.cc-looper-fx-head-left,
+.cc-looper-fx-head-right,
+.cc-looper-fx-tracks {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cc-looper-fx-title {
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #8ee4ff;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.cc-looper-fx-panel.is-master .cc-looper-fx-title {
+  color: #ff9ce8;
+}
+
+.cc-fx-trk-pill {
+  padding: 3px 8px;
+  font-size: 11px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.cc-fx-trk-pill.has-fx {
+  border-color: rgba(58, 216, 255, 0.55);
+}
+
+.cc-fx-drop-btn {
+  background: rgba(255, 158, 64, 0.24);
+  border-color: rgba(255, 158, 64, 0.78);
+  color: #ffe2b8;
+  font-weight: 800;
+}
+
+.cc-looper-fx-grid {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 1120px) {
+  .cc-looper-fx-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .cc-looper-fx-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.cc-fx-pedal-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 9px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(11, 15, 23, 0.9);
+}
+
+.cc-fx-pedal-card.is-engaged {
+  border-color: var(--fx-accent, #3ad8ff);
+  background: rgba(22, 30, 44, 0.95);
+  box-shadow: inset 0 0 12px rgba(58, 216, 255, 0.14);
+}
+
+.cc-fx-card-top {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.cc-fx-led {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #354055;
+  flex: 0 0 auto;
+}
+
+.cc-fx-pedal-card.is-engaged .cc-fx-led {
+  background: var(--fx-accent, #3ad8ff);
+  box-shadow: 0 0 8px var(--fx-accent, #3ad8ff);
+}
+
+.cc-fx-knob-name {
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #e4edf8;
+  letter-spacing: 0.04em;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cc-fx-knob-val {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #a8d8ff;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.cc-fx-range {
+  width: 100%;
+  accent-color: var(--fx-accent, #3ad8ff);
+  cursor: pointer;
+}
+
+.cc-fx-knob-sub {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #8898b2;
+  text-align: center;
+  letter-spacing: 0.04em;
+}
+
+.cc-console.cc-mode-looper .cc-pads-panel {
+  flex: 0 0 auto;
+  width: 100%;
+}
+
+.cc-console.cc-mode-looper .cc-pads-grid {
+  grid-template-rows: repeat(8, minmax(46px, 56px));
+  gap: 7px;
+  padding: 10px;
+}
+
+.cc-console.cc-mode-looper .cc-controls-deck {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  align-items: start;
+  gap: 12px;
+  flex: 0 0 auto;
+  width: 100%;
+}
+
+.cc-console.cc-mode-looper .cc-hero-deck {
+  order: 4;
+  flex: 0 0 auto;
+  padding: 10px 14px;
+  gap: 6px;
+}
+
+/* Collapse on-screen LCD recreation in Looper mode while keeping <canvas> live for 60 FPS Push 3 USB OLED streaming */
+.cc-console.cc-mode-looper .cc-hero-deck.cc-lcd-collapsed {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  box-shadow: none;
+}
+
+.cc-looper-page-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding-left: 6px;
+  border-left: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.cc-looper-page-pill {
+  font-size: 11px;
+  font-weight: 700;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #9ad8ff;
+  background: rgba(88, 182, 255, 0.12);
+  border: 1px solid rgba(88, 182, 255, 0.32);
+  border-radius: 5px;
+  padding: 3px 8px;
+  white-space: nowrap;
+}
+
+.cc-looper-page-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.cc-looper-safety-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 4px;
+}
+
+.cc-autosave-pill {
+  font-size: 11px;
+  font-weight: 600;
+  color: #88d8a8;
+  background: rgba(54, 216, 118, 0.1);
+  border: 1px solid rgba(54, 216, 118, 0.28);
+  border-radius: 999px;
+  padding: 2px 10px;
+}
+
+.cc-autosave-pill.is-saved {
+  color: #74f9a6;
+  background: rgba(54, 216, 118, 0.18);
+  border-color: rgba(77, 255, 136, 0.5);
+}
+
+.cc-console.cc-mode-looper .cc-lcd-frame {
+  max-width: 960px;
+  width: 100%;
+  margin: 0 auto;
+  aspect-ratio: 6 / 1;
+  height: auto;
+  max-height: none;
+}
+
+.cc-console.cc-mode-looper .cc-lcd-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
 }

@@ -60,6 +60,8 @@
   const buffer = [];
   /* Currently held keys: key (lowercase) -> { pitch, vel, startMs, trackId } */
   const active = new Map();
+  /* Currently held external/hardware notes (Push 3 / MIDI): id -> { pitch, vel, startMs, trackId } */
+  const extActive = new Map();
 
   let nowFn = () => Date.now();
 
@@ -212,13 +214,67 @@
     for (const ev of active.values()) {
       out.push({ pitch: ev.pitch, vel: ev.vel, startMs: ev.startMs, endMs: Math.max(t, ev.startMs + 30), trackId: ev.trackId });
     }
+    for (const ev of extActive.values()) {
+      out.push({ pitch: ev.pitch, vel: ev.vel, startMs: ev.startMs, endMs: Math.max(t, ev.startMs + 30), trackId: ev.trackId });
+    }
     out.sort((a, b) => a.startMs - b.startMs);
     return out;
+  }
+
+  function recordNote(ev) {
+    if (!ev || ev.pitch == null) return null;
+    const now = nowFn();
+    const startMs = typeof ev.startMs === 'number' ? ev.startMs : now;
+    const endMs = Math.max(typeof ev.endMs === 'number' ? ev.endMs : (startMs + 140), startMs + 30);
+    const velRaw = ev.vel != null ? Number(ev.vel) : DEFAULT_VEL;
+    const vel = clamp(Math.round(velRaw <= 1 && velRaw > 0 ? velRaw * 127 : velRaw), 1, 127);
+    const rec = {
+      pitch: clamp(Math.round(Number(ev.pitch)), 0, 127),
+      vel,
+      startMs,
+      endMs,
+      trackId: ev.trackId || previewTrackId(),
+    };
+    buffer.push(rec);
+    pruneBuffer(now);
+    syncButtons();
+    return rec;
+  }
+
+  function recordNoteOn(pitch, vel, opts) {
+    if (pitch == null) return null;
+    const p = clamp(Math.round(Number(pitch)), 0, 127);
+    const now = (opts && typeof opts.now === 'number') ? opts.now : nowFn();
+    const key = String((opts && opts.key != null) ? opts.key : ('p:' + p));
+    const vRaw = vel != null ? Number(vel) : DEFAULT_VEL;
+    const v = clamp(Math.round(vRaw <= 1 && vRaw > 0 ? vRaw * 127 : vRaw), 1, 127);
+    pruneBuffer(now);
+    const ev = { pitch: p, vel: v, startMs: now, trackId: (opts && opts.trackId) || previewTrackId() };
+    extActive.set(key, ev);
+    syncButtons();
+    return ev;
+  }
+
+  function recordNoteOff(pitch, opts) {
+    const p = pitch != null ? clamp(Math.round(Number(pitch)), 0, 127) : null;
+    const key = String((opts && opts.key != null) ? opts.key : (p != null ? ('p:' + p) : ''));
+    const ev = extActive.get(key);
+    if (!ev) return null;
+    extActive.delete(key);
+    const now = (opts && typeof opts.now === 'number') ? opts.now : nowFn();
+    return recordNote({
+      pitch: ev.pitch,
+      vel: ev.vel,
+      startMs: ev.startMs,
+      endMs: Math.max(now, ev.startMs + 30),
+      trackId: ev.trackId,
+    });
   }
 
   function clearBuffer() {
     buffer.length = 0;
     active.clear();
+    extActive.clear();
     syncButtons();
   }
 
@@ -286,12 +342,27 @@
   /* ── Capture MIDI: convert rolling buffer -> new MIDI clip at playhead ── */
   async function captureMidi(opts) {
     const now = (opts && typeof opts.now === 'number') ? opts.now : nowFn();
-    const t = selectedMidiTrack(opts && opts.trackId);
+    const autoCreate = !!(opts && opts.autoCreateMidiTrack);
+    let t = selectedMidiTrack(opts && opts.trackId);
+    const events = getBuffer(now);
+    if (!t && autoCreate) {
+      if (!events.length) {
+        if (HX.toast) HX.toast('No recent MIDI notes — play Push 3 pads, MIDI controller, or QWERTY keys first', 2600);
+        return null;
+      }
+      // Pick an existing MIDI track if present, else automatically create a new MIDI track (Ableton Live parity)
+      t = allTracks().find((x) => x && x.kind === 'midi' && !x.isMaster && !x.isReturn) || null;
+      if (!t && typeof HX.addTrack === 'function') {
+        try {
+          await HX.addTrack('midi');
+          t = selectedMidiTrack() || allTracks().find((x) => x && x.kind === 'midi' && !x.isMaster && !x.isReturn) || null;
+        } catch (_) {}
+      }
+    }
     if (!t) {
       if (HX.toast) HX.toast('Select a MIDI track to capture MIDI', 2400);
       return null;
     }
-    const events = getBuffer(now);
     if (!events.length) {
       if (HX.toast) HX.toast('No recent MIDI notes to capture', 2200);
       return null;
@@ -412,7 +483,7 @@
       btnKbd.setAttribute('aria-pressed', enabled ? 'true' : 'false');
       btnKbd.title = 'Computer MIDI Keyboard (' + (enabled ? 'ON' : 'OFF') + ' · C' + octave + ' · vel ' + velocity + ')';
     }
-    const hasNotes = buffer.length > 0 || active.size > 0;
+    const hasNotes = buffer.length > 0 || active.size > 0 || extActive.size > 0;
     if (btnCap) btnCap.classList.toggle('has-notes', hasNotes);
     if (btnCapTop && btnCapTop !== btnCap) btnCapTop.classList.toggle('has-notes', hasNotes);
   }
@@ -429,7 +500,7 @@
     [btnCap, btnCapTop].forEach((b) => {
       if (b && !b._hxCaptureMidiBound) {
         b._hxCaptureMidiBound = true;
-        b.addEventListener('click', () => { captureMidi(); });
+        b.addEventListener('click', () => { captureMidi({ autoCreateMidiTrack: true }); });
       }
     });
     syncButtons();
@@ -478,6 +549,9 @@
 
   HX.captureMidi = {
     capture: captureMidi,
+    recordNote,
+    recordNoteOn,
+    recordNoteOff,
     getBuffer,
     clearBuffer,
     WINDOW_MS,

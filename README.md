@@ -24,6 +24,15 @@ prep pass (clicks, clipping, plosives, breaths, noise, silence, fades) …
 → My Song (automix).wav · My Song (master).wav · MIX NOTES.md · recipe.json
 ```
 
+## What's new in v1.3.0
+
+`v1.3.0` is the first public release delivering both the `1.2.0` and `1.3.0` Studio upgrades (see [CHANGELOG.md](CHANGELOG.md)):
+
+- **Ableton Push 3 Pedalboard LCD, Full-Screen Companion, 40-Patch MPE Synth & 32-Track Smart-FX Loop Station:** sub-2 ms SSE MIDI bridge and up-to-60 Hz 960×160 USB LCD display for Ableton Push 3 (plus Push 2 and external USB MIDI knob boxes), 8-pedalboard DJ FX rack with per-pedal Detail screens (plus upgraded Pump and Trance Entrancer DSP and a collapsible DJ Dual-Deck toggle), full-screen Control Surface Companion (`⌥⇧P`) with 10 pad layouts, 11 mode pills, 13 hardware layouts, 24-pad 3D MPE Drum Kit (**10 kits** + 3-page LCD Drum Sound Editor), **40-patch** MPE & Classic Synth browsable on Push 3's scroll wheel with a live hardware **Scale Selector**, and an expandable **32-track Loop Station** (`⌘9`, Page Left/Right audio-input tracks, first-hit Armed Record, zero-click instant loops, Per-Track 8-knob **Smart FX** via `Add Device`, Master Session **DJ FX** via `Master`, Deletion/Clear-All Undo, and crash-safe IndexedDB autosave).
+- **Two-way Arrangement ↔ Session Copy / Cut / Paste (`⌘C` / `⌘X` / `⌘V`):** copying a click-drag time range across tracks in Arrangement consolidates/slices each track into an exact-length loopable Session slot without altering the Arrangement; Session slots paste into other slots or back onto the Arrangement timeline in one undo step.
+- **Responsive Device Bar Scaling:** stock visualizers, P31 CRT scopes, Simpler/Sampler waveforms, LFO canvases, and knob grids scale cleanly to fill resized bottom Device bars with unclipped tabs and no second-row wrapping.
+- **HypnoMix Modular Rack, Hardware Craft + P31 CRT, DJ Console & Live `.logicx` Control (beta):** clean-room 10-module Eurorack synthesizer (`⌘8`) with braided physics patch cables, brushed aluminum & walnut hardware faceplates with P31 green phosphor CRT metering across Studio devices and DJ Mode (`⌘6`), `hypnomix logic status | read | set` (beta), and Intel macOS 12.7.6 (Monterey) compatibility.
+
 ## What it takes off your plate
 
 The slow, technical jobs get found for you, explained in plain words, and fixed only with your yes. That

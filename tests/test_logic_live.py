@@ -17,17 +17,20 @@ from unittest import mock
 from hypnomix.logic import cli as LC
 from hypnomix.logic import client as C
 from hypnomix.logic import merge as M
-from hypnomix.logic.mcp import McpError, Stdio
+from hypnomix.logic.mcp import McpError, Stdio, _spawn_argv
 
 FAKE = r'''
 import json, sys, time
 state_path, log_path = sys.argv[1], sys.argv[2]
 def load():
-    return json.load(open(state_path))
+    with open(state_path, encoding="utf-8") as _f:
+        return json.load(_f)
 def save(s):
-    json.dump(s, open(state_path, "w"))
+    with open(state_path, "w", encoding="utf-8") as _f:
+        json.dump(s, _f)
 def log(m):
-    open(log_path, "a").write(json.dumps(m) + "\n")
+    with open(log_path, "a", encoding="utf-8") as _f:
+        _f.write(json.dumps(m) + "\n")
 def text(obj, err=False):
     return {"content": [{"type": "text", "text": json.dumps(obj)}], "isError": err}
 reads = 0
@@ -115,10 +118,16 @@ class Fake:
         self.log = self.dir / "log.jsonl"
         script = self.dir / "fake_server.py"
         script.write_text(FAKE, encoding="utf-8")
-        self.bin = self.dir / "LogicProMCP"
-        self.bin.write_text(f"#!/bin/sh\nexec {json.dumps(sys.executable)} {json.dumps(str(script))} "
-                            f"{json.dumps(str(self.state))} {json.dumps(str(self.log))}\n", encoding="utf-8")
-        self.bin.chmod(self.bin.stat().st_mode | stat.S_IEXEC)
+        if sys.platform == "win32":
+            self.bin = self.dir / "LogicProMCP.cmd"
+            self.bin.write_bytes(
+                f'@echo off\r\n"{sys.executable}" "{script}" "{self.state}" "{self.log}"\r\n'.encode("utf-8")
+            )
+        else:
+            self.bin = self.dir / "LogicProMCP"
+            self.bin.write_text(f"#!/bin/sh\nexec {json.dumps(sys.executable)} {json.dumps(str(script))} "
+                                f"{json.dumps(str(self.state))} {json.dumps(str(self.log))}\n", encoding="utf-8")
+            self.bin.chmod(self.bin.stat().st_mode | stat.S_IEXEC)
         base = {"tracks": [
             {"id": 0, "name": "Lead Vox", "type": "audio", "isMuted": False, "isSoloed": False, "isSelected": False,
              "volume": pos(-6.0), "pan": 0.0, "automationMode": "read", "track_ref": "trk_a"},
@@ -259,6 +268,27 @@ class Stdio_(unittest.TestCase):
         with self.assertRaises(McpError):
             stdio = Stdio(["/nonexistent/LogicProMCP"])
             stdio.open()
+
+    def test_spawn_argv_wraps_batch_files_only_on_windows(self):
+        self.assertEqual(_spawn_argv(["C:\\tmp\\LogicProMCP.cmd"], platform="win32"),
+                         ["cmd.exe", "/c", "C:\\tmp\\LogicProMCP.cmd"])
+        self.assertEqual(_spawn_argv(["C:\\tmp\\LogicProMCP.BAT", "--flag"], platform="win32"),
+                         ["cmd.exe", "/c", "C:\\tmp\\LogicProMCP.BAT", "--flag"])
+        self.assertEqual(_spawn_argv(["C:\\tmp\\LogicProMCP.exe"], platform="win32"),
+                         ["C:\\tmp\\LogicProMCP.exe"])
+        self.assertEqual(_spawn_argv(["/tmp/LogicProMCP.cmd"], platform="darwin"),
+                         ["/tmp/LogicProMCP.cmd"])
+        self.assertEqual(_spawn_argv(["/tmp/LogicProMCP"], platform="darwin"),
+                         ["/tmp/LogicProMCP"])
+
+    def test_fake_writes_cmd_wrapper_on_windows(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(sys, "platform", "win32"):
+            f = Fake(tmp)
+            self.assertEqual(f.bin.name, "LogicProMCP.cmd")
+            raw = f.bin.read_bytes()
+            self.assertTrue(raw.startswith(b"@echo off\r\n"))
+            self.assertIn(f'"{sys.executable}"'.encode("utf-8"), raw)
+            self.assertNotIn(b"\r\r\n", raw)
 
 
 class Reads(unittest.TestCase):

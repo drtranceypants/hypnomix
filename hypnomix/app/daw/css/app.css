@@ -4090,7 +4090,7 @@ body:has(#hxMappingPanel:not([hidden])) .toast { top: calc(var(--app-h, 28px) + 
   #app .topbar-left .connect { padding: 0 6px; }
   #app .topbar-left .hx-more-btn { padding: 0 5px; }
   #app .topbar-row1 > #viewTabs { flex: 0 0 auto; }
-  #app .topbar-row1 > #viewTabs button { padding: 0 6px; }
+  #app .topbar-row1 > #viewTabs button { padding: 0 5px; font-size: 12px; }
   #app .topbar-right-slot { flex: 1 1 0; min-width: 0; gap: 4px; padding-left: 0; }
   #app .topbar-left .cpu { display: none; }
   #app footer.status, #app .status { flex-wrap: wrap; height: auto; min-height: 30px; gap: 4px; row-gap: 2px; padding: 2px 8px 2px 4px !important; }
@@ -5158,6 +5158,7 @@ html[data-ui-zoom="130"] .topbar-left .hx-more-btn { padding: 0 6px; font-size: 
 #app .topbar .top-lib-btn,
 #app .topbar .top-tools-btn,
 #app .topbar .capture-midi-btn,
+#app .topbar .midi-panic-btn,
 #app .topbar .tour-btn {
   height: calc(25px * var(--chrome-scale));
   min-height: calc(25px * var(--chrome-scale));
@@ -5170,6 +5171,16 @@ html[data-ui-zoom="130"] .topbar-left .hx-more-btn { padding: 0 6px; font-size: 
   margin-right: 0;
   white-space: nowrap;
   flex-shrink: 0;
+}
+#app .topbar .midi-panic-btn {
+  border-color: rgba(255, 85, 105, 0.45);
+  color: #ffb8c0;
+}
+#app .topbar .midi-panic-btn:hover,
+#app .topbar .midi-panic-btn.is-flashing {
+  background: rgba(255, 65, 85, 0.25);
+  border-color: rgba(255, 95, 115, 0.85);
+  color: #ffe6e9;
 }
 #app .topbar .top-lib-btn:hover,
 #app .topbar .top-tools-btn:hover,

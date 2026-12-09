@@ -642,7 +642,27 @@
   HX.toggleSessionArrange = function () {
     return HX.setView(S.ui.view === 'session' ? 'arrange' : 'session');
   };
-  HX.$$('#viewTabs button').forEach((b) => b.addEventListener('click', () => HX.setView(b.dataset.view)));
+  HX.openLooperView = function () {
+    if (
+      HX.controllerCompanion &&
+      typeof HX.controllerCompanion.getConnectedControllerId === 'function' &&
+      typeof HX.controllerCompanion.open === 'function'
+    ) {
+      const connId = HX.controllerCompanion.getConnectedControllerId();
+      if (connId) {
+        HX.controllerCompanion.open(connId, 'looper');
+        return;
+      }
+    }
+    HX.setView('looper');
+  };
+  HX.$$('#viewTabs button').forEach((b) => b.addEventListener('click', () => {
+    if (b.dataset.view === 'looper') {
+      HX.openLooperView();
+      return;
+    }
+    HX.setView(b.dataset.view);
+  }));
 
   /* ── theme & color scheme ── */
   if (!HX.setTheme) {
@@ -1111,7 +1131,14 @@
         tog('btnViewFloatAssistant', app.classList.contains('as-floating'));
       };
       HX.$$('[data-view-menu]', viewMenu.pop).forEach((b) => {
-        b.addEventListener('click', () => HX.setView && HX.setView(b.dataset.viewMenu));
+        b.addEventListener('click', () => {
+          const tv = b.dataset.viewMenu;
+          if (tv === 'looper' && HX.openLooperView) {
+            HX.openLooperView();
+            return;
+          }
+          HX.setView && HX.setView(tv);
+        });
       });
     }
     bindClick('btnViewToggleBrowser', () => HX.toggleBrowser && HX.toggleBrowser());
@@ -4636,7 +4663,7 @@
     if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'm' && (!HX.getKeymap || HX.getKeymap() === 'ableton')) {   /* MIDI Map: the Live-style keymap only (FL/Logic-style use ⌘M) */ e.preventDefault(); const b = HX.$('#btnMidiMap'); if (b) b.click(); return; }
     if (mod && !e.altKey && !e.shiftKey && e.key === '7' && HX.getGenerativeMode && HX.getGenerativeMode()) { e.preventDefault(); HX.setView('create'); return; }
     if (mod && !e.altKey && !e.shiftKey && e.key === '8') { e.preventDefault(); HX.setView('modular'); return; }
-    if (mod && !e.altKey && !e.shiftKey && e.key === '9') { e.preventDefault(); HX.setView('looper'); return; }
+    if (mod && !e.altKey && !e.shiftKey && e.key === '9') { e.preventDefault(); HX.openLooperView(); return; }
     if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') {
       e.preventDefault();
       if (app.classList.contains('browser-min') && HX.toggleBrowser) HX.toggleBrowser();

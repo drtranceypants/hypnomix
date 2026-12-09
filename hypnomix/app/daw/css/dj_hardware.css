@@ -336,6 +336,10 @@
     url('../assets/hw/panel-silver.webp');
 }
 
+.dj-hw-decks-panel[hidden] {
+  display: none !important;
+}
+
 .dj-hw-decks-panel.is-collapsed {
   padding-bottom: clamp(5px, calc(6px * var(--dj-ui, 1)), 8px);
 }

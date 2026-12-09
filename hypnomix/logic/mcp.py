@@ -14,11 +14,21 @@ import json
 import os
 import queue
 import subprocess
+import sys
 import threading
 import time
 
 PROTOCOL = "2025-06-18"
 CLIENT = {"name": "hypnomix", "version": "1"}
+
+
+def _spawn_argv(argv, platform=None):
+    """Return the argv list for subprocess.Popen; wrap .cmd/.bat with cmd.exe on Windows."""
+    plat = sys.platform if platform is None else platform
+    args = list(argv)
+    if plat == "win32" and args and str(args[0]).lower().endswith((".cmd", ".bat")):
+        return ["cmd.exe", "/c", str(args[0]), *args[1:]]
+    return args
 
 
 class McpError(RuntimeError):
@@ -42,7 +52,8 @@ class Stdio:
         if self.proc:
             return self
         try:
-            self.proc = subprocess.Popen(self.argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            self.proc = subprocess.Popen(_spawn_argv(self.argv), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                         stderr=subprocess.PIPE,
                                          env=self.env if self.env is not None else os.environ.copy())
         except OSError as e:
             raise McpError(f"could not start {self.argv[0]}: {e}") from None
@@ -64,11 +75,24 @@ class Stdio:
         try:
             p.wait(timeout=3)
         except subprocess.TimeoutExpired:
-            p.terminate()
+            if sys.platform == "win32":
+                try:
+                    subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+                except (OSError, subprocess.SubprocessError):
+                    pass
+            if p.poll() is None:
+                try:
+                    p.terminate()
+                except OSError:
+                    pass
             try:
                 p.wait(timeout=3)
             except subprocess.TimeoutExpired:
-                p.kill()
+                try:
+                    p.kill()
+                except OSError:
+                    pass
                 p.wait()
         for f in (p.stdout, p.stderr):
             try:

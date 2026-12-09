@@ -1218,8 +1218,6 @@
     }
     ctx.strokeStyle = P31_CORE;
     ctx.lineWidth = 1.9;
-    ctx.shadowColor = P31_CORE;
-    ctx.shadowBlur = 5;
     ctx.stroke();
     ctx.restore();
 
@@ -1720,8 +1718,6 @@
     }
     ctx.strokeStyle = bypassed ? '#9ea6b2' : accent;
     ctx.lineWidth = 2.4;
-    ctx.shadowColor = accent;
-    ctx.shadowBlur = bypassed ? 0 : 8;
     ctx.stroke();
     ctx.restore();
 
@@ -1852,8 +1848,6 @@
     }
     ctx.strokeStyle = accent;
     ctx.lineWidth = 2.4;
-    ctx.shadowColor = accent;
-    ctx.shadowBlur = 7;
     ctx.stroke();
     ctx.restore();
 
@@ -2051,8 +2045,6 @@
     }
     ctx.strokeStyle = accent;
     ctx.lineWidth = 2.4;
-    ctx.shadowColor = accent;
-    ctx.shadowBlur = 7;
     ctx.stroke();
     ctx.restore();
 
@@ -2338,8 +2330,6 @@
     }
     ctx.strokeStyle = P31_CORE;
     ctx.lineWidth = 2.2;
-    ctx.shadowColor = P31_CORE;
-    ctx.shadowBlur = 7;
     ctx.stroke();
     ctx.restore();
 
@@ -2409,8 +2399,6 @@
     }
     ctx.strokeStyle = accent;
     ctx.lineWidth = 2.2;
-    ctx.shadowColor = accent;
-    ctx.shadowBlur = 6;
     ctx.stroke();
     ctx.restore();
 
@@ -3049,83 +3037,468 @@
     drawVisHudTag(ctx, 'PAD SHOCKWAVE RIPPLES', cfg);
   }
 
-  /* ── Mode 4: DJ Performance Mode (Dual Deck HUD + Waveforms + Touch FX) ── */
+  /* ── Mode 4: DJ Performance Mode — 8 Pre-loaded Guitar Stompbox FX Pedals + Per-Pedal Detail Editor ── */
+  const DJ_PEDALS = [
+    {
+      id: 'filter', name: 'FILTER', sub: 'LP/HP SWEEP', accent: '#38d9f5', body: '#0d2633', key: 'filter_pos', min: -1, max: 1, def: 0, bipolar: true,
+      params: [
+        { k: 'filter_pos', n: 'SWEEP', min: -1, max: 1, def: 0, bipolar: true },
+        { k: 'filter_res', n: 'RESO', min: 0, max: 1, def: 0 },
+        { k: 'filter_mix', n: 'MIX', min: 0, max: 1, def: 0.85 },
+        { k: 'filter_drift', n: 'DRIFT', min: 0, max: 1, def: 0 },
+        { k: 'drift_bars', n: 'BARS', opts: [0.125, 0.25, 0.5, 1, 2, 4, 8, 16, 32], def: 16 },
+        { k: 'filter_mode', n: 'MODE', opts: ['lp_hp', 'wah', 'vowel'], labels: ['LP/HP', 'WAH', 'VOWEL'], def: 'lp_hp' },
+        { k: 'keep_lows', n: 'KEEP LO', bool: true, def: true },
+        { k: 'mix', n: 'WET', min: 0, max: 1, def: 1 },
+      ],
+    },
+    {
+      id: 'washout', name: 'WASHOUT', sub: 'FADE-TO-GREY', accent: '#f5a623', body: '#33220b', key: 'washout', min: 0, max: 1, def: 0,
+      params: [
+        { k: 'washout', n: 'WASHOUT', min: 0, max: 1, def: 0 },
+        { k: 'reverb_mix', n: 'REVERB', min: 0, max: 1, def: 0 },
+        { k: 'reverb_size', n: 'SIZE', min: 0, max: 1, def: 0.7 },
+        { k: 'delay_mix', n: 'DELAY', min: 0, max: 1, def: 0 },
+        { k: 'delay_fb', n: 'FEEDBK', min: 0, max: 1, def: 0.45 },
+        { k: 'filter_pos', n: 'FILTER', min: -1, max: 1, def: 0, bipolar: true },
+        { k: 'trance', n: 'TRANCE', min: 0, max: 1, def: 0 },
+        { k: 'dropArmed', n: 'DROP', bool: true, action: 'drop', def: false },
+      ],
+    },
+    {
+      id: 'reverb', name: 'REVERB', sub: 'SPACE VERB', accent: '#8b85ff', body: '#1a173b', key: 'reverb_mix', min: 0, max: 1, def: 0,
+      params: [
+        { k: 'reverb_mix', n: 'MIX', min: 0, max: 1, def: 0 },
+        { k: 'reverb_size', n: 'SIZE', min: 0, max: 1, def: 0.7 },
+        { k: 'reverb_mode', n: 'MODE', opts: ['hall', 'plate', 'shimmer'], labels: ['HALL', 'PLATE', 'SHIM'], def: 'hall' },
+        { k: 'width_mod', n: 'WIDTH', min: 0, max: 1, def: 0 },
+        { k: 'washout', n: 'WASHOUT', min: 0, max: 1, def: 0 },
+        { k: 'warmth', n: 'WARMTH', min: 0, max: 1, def: 0 },
+        { k: 'keep_lows', n: 'KEEP LO', bool: true, def: true },
+        { k: 'mix', n: 'WET', min: 0, max: 1, def: 1 },
+      ],
+    },
+    {
+      id: 'delay', name: 'DELAY', sub: 'SYNC ECHO', accent: '#2ee6b8', body: '#0b2d26', key: 'delay_mix', min: 0, max: 1, def: 0,
+      params: [
+        { k: 'delay_mix', n: 'MIX', min: 0, max: 1, def: 0 },
+        { k: 'delay_fb', n: 'FEEDBK', min: 0, max: 1, def: 0.45 },
+        { k: 'delay_div', n: 'TIME', opts: ['1/8', '3/16', '1/4', '1/8T', '1/2', '1 bar', '2 bar'], def: '3/16' },
+        { k: 'delay_mode', n: 'MODE', opts: ['pingpong', 'tape', 'dub', 'shimmer'], labels: ['P-PONG', 'TAPE', 'DUB', 'SHIM'], def: 'pingpong' },
+        { k: 'delayDrumsOnly', n: 'DRUMS', bool: true, def: false },
+        { k: 'filter_pos', n: 'FILTER', min: -1, max: 1, def: 0, bipolar: true },
+        { k: 'washout', n: 'WASHOUT', min: 0, max: 1, def: 0 },
+        { k: 'mix', n: 'WET', min: 0, max: 1, def: 1 },
+      ],
+    },
+    {
+      id: 'pump', name: 'PUMP', sub: 'SIDECHAIN', accent: '#f255b8', body: '#330f26', key: 'pump_depth', min: 0, max: 1, def: 0,
+      params: [
+        { k: 'pump_depth', n: 'DEPTH', min: 0, max: 1, def: 0 },
+        { k: 'pump_mix', n: 'MIX', min: 0, max: 1, def: 1.0 },
+        { k: 'pump_rate', n: 'RATE', opts: ['1/4', '1/8', '1/2'], def: '1/4' },
+        { k: 'pump_drums_dry', n: 'DRM DRY', bool: true, def: false },
+        { k: 'pump_auto_beat', n: 'AUTO BT', bool: true, def: false },
+        { k: 'pump_shift_beat', n: 'SHIFT', bool: true, def: false },
+        { k: 'keep_lows', n: 'KEEP LO', bool: true, def: true },
+        { k: 'mix', n: 'WET', min: 0, max: 1, def: 1 },
+      ],
+    },
+    {
+      id: 'drive', name: 'DRIVE', sub: 'TAPE / TUBE', accent: '#ff6633', body: '#36160b', key: 'saturation', min: 0, max: 1, def: 0,
+      params: [
+        { k: 'saturation', n: 'DRIVE', min: 0, max: 1, def: 0 },
+        { k: 'sat_mode', n: 'SAT TYP', opts: ['tape', 'tube', 'warm'], labels: ['TAPE', 'TUBE', 'WARM'], def: 'tape' },
+        { k: 'distortion', n: 'DISTORT', min: 0, max: 1, def: 0 },
+        { k: 'dist_mode', n: 'DST TYP', opts: ['soft', 'hard', 'fold', 'tape_crunch'], labels: ['SOFT', 'HARD', 'FOLD', 'CRUNCH'], def: 'soft' },
+        { k: 'warmth', n: 'WARMTH', min: 0, max: 1, def: 0 },
+        { k: 'filter_pos', n: 'FILTER', min: -1, max: 1, def: 0, bipolar: true },
+        { k: 'keep_lows', n: 'KEEP LO', bool: true, def: true },
+        { k: 'mix', n: 'WET', min: 0, max: 1, def: 1 },
+      ],
+    },
+    {
+      id: 'gate', name: 'GATE', sub: 'TRANCE GATE', accent: '#5ce65c', body: '#0f2d13', key: 'gate_depth', min: 0, max: 1, def: 0,
+      params: [
+        { k: 'gate_depth', n: 'DEPTH', min: 0, max: 1, def: 0 },
+        { k: 'gate_rate', n: 'RATE', opts: ['1/4', '1/8', '1/8T', '1/16'], def: '1/16' },
+        { k: 'gate_pattern', n: 'PATTERN', opts: ['pulse', 'trance', 'chop'], labels: ['PULSE', 'TRANCE', 'CHOP'], def: 'trance' },
+        { k: 'phaser_mix', n: 'PHASER', min: 0, max: 1, def: 0 },
+        { k: 'phaser_stages', n: 'STAGES', opts: [2, 4, 6, 8], def: 4 },
+        { k: 'width_mod', n: 'WIDTH', min: 0, max: 1, def: 0 },
+        { k: 'pump_depth', n: 'PUMP', min: 0, max: 1, def: 0 },
+        { k: 'mix', n: 'WET', min: 0, max: 1, def: 1 },
+      ],
+    },
+    {
+      id: 'trance', name: 'TRANCE', sub: 'ENTRANCER', accent: '#c074ff', body: '#231238', key: 'trance', min: 0, max: 1, def: 0,
+      params: [
+        { k: 'trance', n: 'TRANCE', min: 0, max: 1, def: 0 },
+        { k: 'warmth', n: 'WARMTH', min: 0, max: 1, def: 0 },
+        { k: 'phaser_mix', n: 'PHASER', min: 0, max: 1, def: 0 },
+        { k: 'width_mod', n: 'WIDTH', min: 0, max: 1, def: 0 },
+        { k: 'iso_low', n: 'ISO LO', min: 0, max: 1.5, def: 1 },
+        { k: 'iso_mid', n: 'ISO MID', min: 0, max: 1.5, def: 1 },
+        { k: 'iso_high', n: 'ISO HI', min: 0, max: 1.5, def: 1 },
+        { k: 'mix', n: 'WET', min: 0, max: 1, def: 1 },
+      ],
+    },
+  ];
+
+  function djParamRaw(ent, spec) {
+    if (!ent || !spec) return spec ? spec.def : 0;
+    const raw = ent[spec.k];
+    return raw !== undefined && raw !== null ? raw : spec.def;
+  }
+
+  function djParamNorm(ent, spec) {
+    const raw = djParamRaw(ent, spec);
+    if (spec.bool) return raw ? 1 : 0;
+    if (Array.isArray(spec.opts)) {
+      const idx = spec.opts.findIndex((o) => String(o) === String(raw));
+      return spec.opts.length > 1 ? Math.max(0, idx) / (spec.opts.length - 1) : 0;
+    }
+    const lo = Number(spec.min != null ? spec.min : 0);
+    const hi = Number(spec.max != null ? spec.max : 1);
+    return hi > lo ? clamp((Number(raw) - lo) / (hi - lo), 0, 1) : 0;
+  }
+
+  function formatDjParamVal(ent, spec) {
+    const raw = djParamRaw(ent, spec);
+    if (spec.bool) return raw ? 'ON' : 'OFF';
+    if (Array.isArray(spec.opts)) {
+      const idx = spec.opts.findIndex((o) => String(o) === String(raw));
+      if (idx >= 0 && Array.isArray(spec.labels) && spec.labels[idx]) return spec.labels[idx];
+      return String(raw).toUpperCase().slice(0, 7);
+    }
+    const n = Number(raw);
+    if (spec.bipolar) {
+      if (Math.abs(n) < 0.02) return 'FLAT';
+      return (n < 0 ? 'LP ' : 'HP ') + Math.round(Math.abs(n) * 100) + '%';
+    }
+    return Math.round(n * 100) + '%';
+  }
+
+  function isDjPedalActive(ent, pedal) {
+    if (!ent || !pedal) return false;
+    if (ent.knobEnabled && ent.knobEnabled[pedal.key] === false) return false;
+    const v = Number(ent[pedal.key] != null ? ent[pedal.key] : pedal.def);
+    return pedal.bipolar ? Math.abs(v) >= 0.02 : v >= 0.015;
+  }
+
   function renderDj(ctx, state) {
-    const theme = STOMPBOX_THEMES.entrancer;
-    drawAnodizedChassis(ctx, theme, false);
-
-    const dj = state.dj || {};
-    const deckA = dj.A || { bpm: 128, playing: false, eqLow: 0.5, eqMid: 0.5, eqHigh: 0.5, filter: 0.5 };
-    const deckB = dj.B || { bpm: 128, playing: false, eqLow: 0.5, eqMid: 0.5, eqHigh: 0.5, filter: 0.5 };
-    const xf = clamp(Number(dj.crossfader || 0), -1, 1);
-    const activeFx = Array.isArray(state.active_dj_fx) ? state.active_dj_fx : [];
-    const phase = Number(state.phase || 0);
-
-    roundRect(ctx, 16, 7, W - 32, 47, 5);
-    ctx.fillStyle = 'rgba(9, 11, 16, 0.9)';
-    ctx.fill();
-    ctx.strokeStyle = theme.accent;
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
-
-    ctx.fillStyle = '#4adbf2';
-    ctx.font = '800 12px ui-monospace, SFMono-Regular, Menlo, monospace';
-    ctx.fillText('DECK A ' + Number(deckA.bpm || 128).toFixed(1) + ' ' + (deckA.playing ? '▶' : '■'), 24, 24);
-
-    ctx.textAlign = 'right';
-    ctx.fillStyle = '#ec6cd8';
-    ctx.fillText('DECK B ' + Number(deckB.bpm || 128).toFixed(1) + ' ' + (deckB.playing ? '▶' : '■'), W - 24, 24);
-    ctx.textAlign = 'left';
-
-    // Vivid Dual-Deck Mini Waveforms in header pockets flanking crossfader
-    drawMiniWaveform(ctx, 176, 10, 202, 20, '#4adbf2', phase, deckA.playing !== false, 0.3);
-    drawMiniWaveform(ctx, 582, 10, 202, 20, '#ec6cd8', phase, deckB.playing !== false, 2.1);
-
-    ctx.fillStyle = '#1d222d';
-    ctx.fillRect(390, 14, 180, 12);
-    ctx.strokeStyle = 'rgba(255,255,255,0.28)';
-    ctx.strokeRect(390, 14, 180, 12);
-    const xfX = 480 + xf * 82;
-    ctx.fillStyle = '#fcce58';
-    ctx.fillRect(xfX - 7, 11, 14, 18);
-
-    ctx.fillStyle = activeFx.length ? '#fcce58' : '#b7af9a';
-    ctx.font = '700 9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
-    const fxLine = activeFx.length
-      ? 'ACTIVE TOUCH FX:  ' + activeFx.join('  •  ').toUpperCase()
-      : '64-PAD DJ MATRIX ARMED  •  TOUCH FX  •  HOT CUES  •  LOOPS  •  STEMS';
-    ctx.fillText(fxLine.slice(0, 72), 24, 45);
-
-    // Master rainbow FFT pocket beside Touch FX readout
-    drawMiniRainbowFft(ctx, 756, 33, 180, 17, state, { bars: 16 });
-
-    const bank = Number(state.bank || 0);
-    const ent = state.djState || {};
-    const knobs = bank === 0
-      ? [
-          { n: 'A LOW', v: Math.round((deckA.eqLow != null ? deckA.eqLow : 0.5) * 100), min: 0, max: 100, unit: '%' },
-          { n: 'A MID', v: Math.round((deckA.eqMid != null ? deckA.eqMid : 0.5) * 100), min: 0, max: 100, unit: '%' },
-          { n: 'A HIGH', v: Math.round((deckA.eqHigh != null ? deckA.eqHigh : 0.5) * 100), min: 0, max: 100, unit: '%' },
-          { n: 'A FILT', v: Math.round((deckA.filter != null ? deckA.filter : 0.5) * 100), min: 0, max: 100, unit: '%' },
-          { n: 'B LOW', v: Math.round((deckB.eqLow != null ? deckB.eqLow : 0.5) * 100), min: 0, max: 100, unit: '%' },
-          { n: 'B MID', v: Math.round((deckB.eqMid != null ? deckB.eqMid : 0.5) * 100), min: 0, max: 100, unit: '%' },
-          { n: 'B HIGH', v: Math.round((deckB.eqHigh != null ? deckB.eqHigh : 0.5) * 100), min: 0, max: 100, unit: '%' },
-          { n: 'B FILT', v: Math.round((deckB.filter != null ? deckB.filter : 0.5) * 100), min: 0, max: 100, unit: '%' },
-        ]
-      : [
-          { n: 'FILTER', v: Math.round(((ent.filter_pos || 0) + 1) * 50), min: 0, max: 100, unit: '%' },
-          { n: 'RESO', v: Math.round((ent.filter_res || 0) * 100), min: 0, max: 100, unit: '%' },
-          { n: 'WASHOUT', v: Math.round((ent.washout || 0) * 100), min: 0, max: 100, unit: '%' },
-          { n: 'REVERB', v: Math.round((ent.reverb_mix || 0) * 100), min: 0, max: 100, unit: '%' },
-          { n: 'DELAY', v: Math.round((ent.delay_mix || 0) * 100), min: 0, max: 100, unit: '%' },
-          { n: 'PUMP', v: Math.round((ent.pump_depth || 0) * 100), min: 0, max: 100, unit: '%' },
-          { n: 'WARMTH', v: Math.round((ent.warmth || 0) * 100), min: 0, max: 100, unit: '%' },
-          { n: 'TRANCE', v: Math.round((ent.trance || 0) * 100), min: 0, max: 100, unit: '%' },
-        ];
+    const ent = (state && state.djState) || {};
+    const detailIdx = (state && state.dj_detail_idx != null && Number(state.dj_detail_idx) >= 0)
+      ? clamp(Math.round(Number(state.dj_detail_idx)), 0, DJ_PEDALS.length - 1)
+      : -1;
     const touched = Array.isArray(state.touched_encoders) ? state.touched_encoders : [];
+
+    // ── Detail View: full-width stompbox editor for the selected DJ effect pedal ──
+    if (detailIdx >= 0) {
+      const pedal = DJ_PEDALS[detailIdx];
+      const bypassed = ent.knobEnabled && ent.knobEnabled[pedal.key] === false;
+      const active = isDjPedalActive(ent, pedal);
+      const customTheme = Object.assign({}, STOMPBOX_THEMES.entrancer, {
+        bodyTop: pedal.body,
+        bodyBot: '#090b10',
+        accent: pedal.accent,
+        knobRing: pedal.accent,
+      });
+      drawAnodizedChassis(ctx, customTheme, bypassed);
+
+      // Top detail bar (y = 5..44): [◀ ALL FX]  ● PEDAL NAME — SUB  [ACTIVE/BYPASS]  [RESET]
+      roundRect(ctx, 12, 6, W - 24, 38, 6);
+      ctx.fillStyle = 'rgba(7, 9, 14, 0.92)';
+      ctx.fill();
+      ctx.strokeStyle = pedal.accent;
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+
+      // Back pill
+      roundRect(ctx, 18, 12, 92, 26, 4);
+      ctx.fillStyle = hexAlpha(pedal.accent, 0.22);
+      ctx.fill();
+      ctx.strokeStyle = pedal.accent;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '800 10.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('◀ ALL FX', 64, 29);
+
+      // Glowing status LED + pedal title
+      ctx.beginPath();
+      ctx.arc(130, 25, 6, 0, Math.PI * 2);
+      ctx.fillStyle = bypassed ? '#3a414f' : (active ? pedal.accent : '#6a7486');
+      ctx.fill();
+      if (active && !bypassed) {
+        ctx.beginPath();
+        ctx.arc(130, 25, 10, 0, Math.PI * 2);
+        ctx.fillStyle = hexAlpha(pedal.accent, 0.32);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(130, 25, 4, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffffff';
+        ctx.fill();
+      }
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#f6f8fc';
+      ctx.font = '900 14px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.fillText(pedal.name + ' PEDAL', 146, 25);
+      ctx.fillStyle = pedal.accent;
+      ctx.font = '700 9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.fillText(pedal.sub + '  •  PRESS KNOB BTN TO RETURN', 146, 39);
+
+      // Mini FFT / activity visualizer pocket
+      drawMiniRainbowFft(ctx, 560, 14, 150, 22, state, { bars: 14 });
+
+      // ON / BYPASS pill
+      roundRect(ctx, 724, 12, 108, 26, 4);
+      ctx.fillStyle = bypassed ? 'rgba(235, 82, 82, 0.26)' : hexAlpha(pedal.accent, 0.24);
+      ctx.fill();
+      ctx.strokeStyle = bypassed ? '#ff6464' : pedal.accent;
+      ctx.stroke();
+      ctx.fillStyle = bypassed ? '#ff9696' : '#ffffff';
+      ctx.font = '800 10.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(bypassed ? '○ BYPASSED' : '● ACTIVE', 778, 29);
+
+      // RESET pill
+      roundRect(ctx, 842, 12, 98, 26, 4);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+      ctx.stroke();
+      ctx.fillStyle = '#dce4f0';
+      ctx.fillText('↺ RESET', 891, 29);
+      ctx.textAlign = 'left';
+
+      // 8 Deep Parameter Knobs mapped 1:1 to Push 3 top encoders
+      for (let col = 0; col < 8; col++) {
+        const spec = pedal.params[col];
+        if (!spec) continue;
+        const norm = djParamNorm(ent, spec);
+        const valText = formatDjParamVal(ent, spec);
+        const pseudo = { n: spec.n, v: norm, min: 0, max: 1, unit: '', _labelOverride: valText };
+        const cx = col * COL_W + COL_W / 2;
+        const isTouched = !!touched[col];
+        const cardX = col * COL_W + 6;
+        const cardY = 52;
+        const cardW = COL_W - 12;
+        const cardH = 102;
+        roundRect(ctx, cardX, cardY, cardW, cardH, 6);
+        ctx.fillStyle = isTouched ? hexAlpha(pedal.accent, 0.16) : 'rgba(8, 10, 15, 0.72)';
+        ctx.fill();
+        ctx.strokeStyle = isTouched ? pedal.accent : 'rgba(255, 255, 255, 0.14)';
+        ctx.lineWidth = isTouched ? 1.8 : 1;
+        ctx.stroke();
+
+        // Knob title
+        ctx.textAlign = 'center';
+        ctx.fillStyle = isTouched ? '#ffffff' : '#b7c2d6';
+        ctx.font = '800 9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+        ctx.fillText(spec.n, cx, cardY + 15);
+
+        if (spec.bool) {
+          const on = !!djParamRaw(ent, spec);
+          roundRect(ctx, cx - 32, cardY + 30, 64, 32, 16);
+          ctx.fillStyle = on ? hexAlpha(pedal.accent, 0.34) : '#181c26';
+          ctx.fill();
+          ctx.strokeStyle = on ? pedal.accent : '#434d60';
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(on ? cx + 14 : cx - 14, cardY + 46, 10, 0, Math.PI * 2);
+          ctx.fillStyle = on ? pedal.accent : '#6a7488';
+          ctx.fill();
+        } else {
+          // Rotary knob dial
+          const r = 20;
+          const ky = cardY + 48;
+          const a0 = Math.PI * 0.75;
+          const a1 = Math.PI * 2.25;
+          const ang = a0 + norm * (a1 - a0);
+          ctx.beginPath();
+          ctx.arc(cx, ky, r + 4, a0, a1);
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+          ctx.lineWidth = 3.5;
+          ctx.lineCap = 'round';
+          ctx.stroke();
+
+          ctx.beginPath();
+          if (spec.bipolar) {
+            const aMid = Math.PI * 1.5;
+            ctx.arc(cx, ky, r + 4, Math.min(aMid, ang), Math.max(aMid, ang));
+          } else {
+            ctx.arc(cx, ky, r + 4, a0, ang);
+          }
+          ctx.strokeStyle = pedal.accent;
+          ctx.lineWidth = 3.5;
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.arc(cx, ky, r - 2, 0, Math.PI * 2);
+          ctx.fillStyle = '#1b202b';
+          ctx.fill();
+          ctx.strokeStyle = isTouched ? '#ffffff' : 'rgba(255,255,255,0.26)';
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.moveTo(cx + Math.cos(ang) * 5, ky + Math.sin(ang) * 5);
+          ctx.lineTo(cx + Math.cos(ang) * (r - 4), ky + Math.sin(ang) * (r - 4));
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 2.4;
+          ctx.stroke();
+        }
+
+        // Value readout
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '800 11.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+        ctx.fillText(valText, cx, cardY + 91);
+        ctx.textAlign = 'left';
+      }
+      return;
+    }
+
+    // ── Overview: 8 Mini Guitar Stompbox Pedals aligned 1:1 with the 8 Push 3 Top Knobs ──
+    const bgGrad = ctx.createLinearGradient(0, 0, 0, H);
+    bgGrad.addColorStop(0, '#0f1218');
+    bgGrad.addColorStop(1, '#07090d');
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, W, H);
+
+    // Subtle pedalboard rail lines
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.035)';
+    ctx.fillRect(0, 28, W, 6);
+    ctx.fillRect(0, 122, W, 6);
+
     for (let col = 0; col < 8; col++) {
-      const acc = bank === 0 ? (col < 4 ? '#4adbf2' : '#ec6cd8') : theme.knobRing;
-      drawStompboxKnob(ctx, col, knobs[col], acc, theme.knobCap, !!touched[col], false);
+      const pedal = DJ_PEDALS[col];
+      const spec = pedal.params[0];
+      const norm = djParamNorm(ent, spec);
+      const valText = formatDjParamVal(ent, spec);
+      const active = isDjPedalActive(ent, pedal);
+      const bypassed = ent.knobEnabled && ent.knobEnabled[pedal.key] === false;
+      const isTouched = !!touched[col];
+
+      const px = col * COL_W + 6;
+      const py = 5;
+      const pw = COL_W - 12;
+      const ph = H - 10;
+      const cx = px + pw / 2;
+
+      // Painted anodized stompbox enclosure
+      const pGrad = ctx.createLinearGradient(px, py, px, py + ph);
+      pGrad.addColorStop(0, bypassed ? '#1c2028' : pedal.body);
+      pGrad.addColorStop(1, '#0b0e14');
+      roundRect(ctx, px, py, pw, ph, 8);
+      ctx.fillStyle = pGrad;
+      ctx.fill();
+      ctx.strokeStyle = isTouched ? '#ffffff' : (active ? pedal.accent : hexAlpha(pedal.accent, 0.42));
+      ctx.lineWidth = isTouched ? 2.2 : (active ? 1.8 : 1.1);
+      ctx.stroke();
+
+      // Top colored stompbox stripe + corner screws
+      roundRect(ctx, px + 3, py + 3, pw - 6, 20, 5);
+      ctx.fillStyle = bypassed ? 'rgba(120,130,148,0.16)' : hexAlpha(pedal.accent, active ? 0.30 : 0.16);
+      ctx.fill();
+
+      // Status LED dot (top-left of pedal)
+      ctx.beginPath();
+      ctx.arc(px + 13, py + 13, 4.2, 0, Math.PI * 2);
+      ctx.fillStyle = bypassed ? '#363d4a' : (active ? pedal.accent : '#3e4756');
+      ctx.fill();
+      if (active && !bypassed) {
+        ctx.beginPath();
+        ctx.arc(px + 13, py + 13, 7.5, 0, Math.PI * 2);
+        ctx.fillStyle = hexAlpha(pedal.accent, 0.34);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(px + 13, py + 13, 2.4, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffffff';
+        ctx.fill();
+      }
+
+      // Pedal name inside top stripe
+      ctx.textAlign = 'center';
+      ctx.fillStyle = bypassed ? '#8b95a8' : '#ffffff';
+      ctx.font = '900 10.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.fillText(pedal.name, cx + 5, py + 17);
+
+      // Subtitle tag
+      ctx.fillStyle = bypassed ? '#626b7c' : hexAlpha(pedal.accent, 0.92);
+      ctx.font = '700 8px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.fillText(pedal.sub, cx, py + 34);
+
+      // Stompbox rotary knob in middle of pedal
+      const ky = py + 64;
+      const r = 19;
+      const a0 = Math.PI * 0.75;
+      const a1 = Math.PI * 2.25;
+      const ang = a0 + norm * (a1 - a0);
+
+      ctx.beginPath();
+      ctx.arc(cx, ky, r + 4, a0, a1);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+      ctx.lineWidth = 3.2;
+      ctx.lineCap = 'round';
+      ctx.stroke();
+
+      ctx.beginPath();
+      if (pedal.bipolar) {
+        const aMid = Math.PI * 1.5;
+        ctx.arc(cx, ky, r + 4, Math.min(aMid, ang), Math.max(aMid, ang));
+      } else {
+        ctx.arc(cx, ky, r + 4, a0, ang);
+      }
+      ctx.strokeStyle = bypassed ? '#606978' : pedal.accent;
+      ctx.lineWidth = 3.4;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(cx, ky, r - 2, 0, Math.PI * 2);
+      ctx.fillStyle = '#171b24';
+      ctx.fill();
+      ctx.strokeStyle = isTouched ? '#ffffff' : 'rgba(255, 255, 255, 0.28)';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(ang) * 4, ky + Math.sin(ang) * 4);
+      ctx.lineTo(cx + Math.cos(ang) * (r - 4), ky + Math.sin(ang) * (r - 4));
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
+
+      // Live value readout
+      ctx.fillStyle = active && !bypassed ? '#ffffff' : '#c6d0e0';
+      ctx.font = '800 11px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.fillText(valText, cx, py + 102);
+
+      // Chrome stompbox footswitch / "EDIT" button at bottom of pedal
+      roundRect(ctx, px + 14, py + 114, pw - 28, 26, 5);
+      ctx.fillStyle = isTouched ? hexAlpha(pedal.accent, 0.28) : 'rgba(255, 255, 255, 0.07)';
+      ctx.fill();
+      ctx.strokeStyle = isTouched ? pedal.accent : 'rgba(255, 255, 255, 0.22)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      // Little metallic stomp ring + EDIT label
+      ctx.beginPath();
+      ctx.arc(px + 27, py + 127, 5, 0, Math.PI * 2);
+      ctx.fillStyle = '#9aa5b8';
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(px + 27, py + 127, 2.5, 0, Math.PI * 2);
+      ctx.fillStyle = '#e6edf8';
+      ctx.fill();
+
+      ctx.fillStyle = '#e8eef8';
+      ctx.font = '800 9px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.fillText('EDIT', cx + 8, py + 130);
+      ctx.textAlign = 'left';
     }
   }
 
@@ -3193,8 +3566,6 @@
     }
     ctx.strokeStyle = accent;
     ctx.lineWidth = 2.2;
-    ctx.shadowColor = accent;
-    ctx.shadowBlur = 6;
     ctx.stroke();
     ctx.restore();
 
@@ -3372,8 +3743,6 @@
     }
     ctx.strokeStyle = hot;
     ctx.lineWidth = 2;
-    ctx.shadowColor = acc;
-    ctx.shadowBlur = 7;
     ctx.stroke();
     ctx.restore();
 
@@ -3513,13 +3882,166 @@
   }
 
   /* ── Mode 5: Multi-Slot Hardware Looper (Grid/Freeform + Live Instrument/Source + Per-Slot Badges + Hold-to-Delete) ── */
+  const LOOPER_TRACK_FX_SPECS = [
+    { id: 'smart_eq',     n: 'SMART EQ',  min: -1, max: 1, def: 0, bipolar: true,  accent: '#58b6ff', sub: 'WARM ↔ AIR' },
+    { id: 'smart_comp',   n: 'SMART CMP', min: 0,  max: 1, def: 0, bipolar: false, accent: '#ff9e40', sub: 'PUNCH/GLUE' },
+    { id: 'drive',        n: 'DRIVE',     min: 0,  max: 1, def: 0, bipolar: false, accent: '#ff5268', sub: 'TUBE WARM' },
+    { id: 'filter',       n: 'FILTER',    min: -1, max: 1, def: 0, bipolar: true,  accent: '#3ad8ff', sub: 'LPF ↔ HPF' },
+    { id: 'width',        n: 'WIDTH',     min: 0,  max: 1, def: 0, bipolar: false, accent: '#4dff88', sub: 'STEREO WID' },
+    { id: 'smart_delay',  n: 'SMART DLY', min: 0,  max: 1, def: 0, bipolar: false, accent: '#c078ff', sub: 'SYNC DUB' },
+    { id: 'smart_reverb', n: 'SMART REV', min: 0,  max: 1, def: 0, bipolar: false, accent: '#6ce8d4', sub: 'HALL SPACE' },
+    { id: 'pump',         n: 'PUMP',      min: 0,  max: 1, def: 0, bipolar: false, accent: '#fcce58', sub: 'SIDECHAIN' },
+  ];
+
+  const LOOPER_MASTER_FX_SPECS = [
+    { id: 'filter', n: 'FILTER', min: -1, max: 1, def: 0, bipolar: true,  accent: '#3ad8ff', sub: 'DJ SWEEP' },
+    { id: 'reverb', n: 'REVERB', min: 0,  max: 1, def: 0, bipolar: false, accent: '#6ce8d4', sub: 'WASHOUT' },
+    { id: 'delay',  n: 'DELAY',  min: 0,  max: 1, def: 0, bipolar: false, accent: '#c078ff', sub: 'DUB ECHO' },
+    { id: 'pump',   n: 'PUMP',   min: 0,  max: 1, def: 0, bipolar: false, accent: '#fcce58', sub: 'CLUB PUMP' },
+    { id: 'trance', n: 'TRANCE', min: 0,  max: 1, def: 0, bipolar: false, accent: '#ff64d8', sub: '1/16 GATE' },
+    { id: 'drive',  n: 'DRIVE',  min: 0,  max: 1, def: 0, bipolar: false, accent: '#ff5268', sub: 'ANALOG' },
+    { id: 'crush',  n: 'LO-FI',  min: 0,  max: 1, def: 0, bipolar: false, accent: '#ff9e40', sub: 'BITCRUSH' },
+    { id: 'width',  n: 'WIDTH',  min: -1, max: 1, def: 0, bipolar: true,  accent: '#4dff88', sub: 'MONO↔WIDE' },
+  ];
+
+  function formatLooperFxVal(spec, rawVal) {
+    const v = clamp(Number(rawVal != null ? rawVal : spec.def), spec.min, spec.max);
+    if (spec.bipolar) {
+      if (Math.abs(v) < 0.025) return 'FLAT';
+      if (spec.id === 'filter') return (v < 0 ? 'LP ' : 'HP ') + Math.round(Math.abs(v) * 100) + '%';
+      return (v > 0 ? '+' : '') + Math.round(v * 100) + '%';
+    }
+    return Math.round(v * 100) + '%';
+  }
+
+  function renderLooperFx(ctx, state) {
+    const looper = state.looper || {};
+    const isMaster = looper.fx_mode === 'master';
+    const allSlots = Array.isArray(looper.slots) ? looper.slots : [];
+    const selIdx = clamp(Number(looper.selected_slot || 0), 0, Math.max(0, allSlots.length - 1));
+    const selSlot = allSlots[selIdx] || { slot: selIdx, fx: {}, fx_bypass: false };
+    const specs = isMaster ? LOOPER_MASTER_FX_SPECS : LOOPER_TRACK_FX_SPECS;
+    const fxVals = isMaster ? (looper.master_fx || {}) : (selSlot.fx || {});
+    const isBypass = isMaster ? !!looper.master_fx_bypass : !!selSlot.fx_bypass;
+    const hdrAccent = isMaster ? '#ff64d8' : '#3ad8ff';
+
+    drawAnodizedChassis(ctx, { top: '#1c2432', mid: '#141a24', bottom: '#0b0e15', accent: hdrAccent }, false);
+
+    // Header bar (y=5..32)
+    roundRect(ctx, 6, 5, W - 12, 27, 4);
+    ctx.fillStyle = '#090c12';
+    ctx.fill();
+    ctx.strokeStyle = withAlpha(hdrAccent, 0.55);
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.font = 'bold 12px "SF Pro Display", -apple-system, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = hdrAccent;
+    ctx.fillText(isMaster ? '◆ MASTER SESSION · DJ FX' : ('◆ TRACK L' + (selIdx + 1) + ' · SMART FX'), 14, 19);
+
+    // Header action pills (Bypass / Reset / Switch / Drop / Done)
+    const pills = [
+      { x: 458, w: 94,  label: isBypass ? 'BYPASSED' : 'ACTIVE', color: isBypass ? '#ff5268' : '#3ae47a' },
+      { x: 558, w: 84,  label: 'RESET',  color: '#fcce58' },
+      { x: 648, w: 122, label: isMaster ? '→ TRACK FX' : '→ MASTER DJ', color: isMaster ? '#3ad8ff' : '#ff64d8' },
+      isMaster ? { x: 776, w: 78, label: 'DROP!', color: '#ff9e40' } : { x: 776, w: 78, label: 'UPPER: TRK', color: '#7a8ca8' },
+      { x: 860, w: 88,  label: '✕ DONE', color: '#ff546c' },
+    ];
+    for (let pi = 0; pi < pills.length; pi++) {
+      const p = pills[pi];
+      roundRect(ctx, p.x, 8, p.w, 21, 3);
+      ctx.fillStyle = withAlpha(p.color, 0.16);
+      ctx.fill();
+      ctx.strokeStyle = withAlpha(p.color, 0.72);
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.font = 'bold 10px "SF Mono", Menlo, monospace';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#eef5ff';
+      ctx.fillText(p.label, p.x + p.w * 0.5, 19);
+    }
+
+    // 8 Glowing Smart FX Pedal Cards (aligned 1:1 with Encoders 1..8)
+    const cardY = 38;
+    const cardH = 116;
+    for (let i = 0; i < 8; i++) {
+      const sp = specs[i];
+      const rawV = fxVals[sp.id] != null ? Number(fxVals[sp.id]) : sp.def;
+      const norm = clamp((rawV - sp.min) / Math.max(0.0001, sp.max - sp.min), 0, 1);
+      const engaged = !isBypass && (sp.bipolar ? Math.abs(rawV) > 0.025 : rawV > 0.02);
+      const col = isBypass ? '#5e6b80' : sp.accent;
+      const x0 = i * COL_W + 4;
+      const cw = COL_W - 8;
+
+      roundRect(ctx, x0, cardY, cw, cardH, 6);
+      ctx.fillStyle = engaged ? withAlpha(col, 0.16) : '#0d111a';
+      ctx.fill();
+      ctx.strokeStyle = engaged ? withAlpha(col, 0.88) : 'rgba(255,255,255,0.14)';
+      ctx.lineWidth = engaged ? 1.6 : 1;
+      ctx.stroke();
+
+      // Pedal header + active LED
+      ctx.beginPath();
+      ctx.arc(x0 + 11, cardY + 13, 3.3, 0, Math.PI * 2);
+      ctx.fillStyle = engaged ? col : '#343c4c';
+      ctx.fill();
+      ctx.font = 'bold 10px "SF Mono", Menlo, monospace';
+      ctx.textAlign = 'left';
+      ctx.fillStyle = engaged ? '#ffffff' : '#9fb0c8';
+      ctx.fillText(sp.n, x0 + 19, cardY + 14);
+
+      // Rotary dial arc
+      const cx = x0 + cw * 0.5;
+      const cy = cardY + 56;
+      const rad = 24;
+      const aStart = Math.PI * 0.75;
+      const aSpan = Math.PI * 1.5;
+      ctx.beginPath();
+      ctx.arc(cx, cy, rad, aStart, aStart + aSpan);
+      ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+      ctx.lineWidth = 4.5;
+      ctx.stroke();
+
+      ctx.beginPath();
+      if (sp.bipolar) {
+        const aMid = aStart + aSpan * 0.5;
+        const aVal = aStart + aSpan * norm;
+        ctx.arc(cx, cy, rad, Math.min(aMid, aVal), Math.max(aMid, aVal));
+      } else {
+        ctx.arc(cx, cy, rad, aStart, aStart + aSpan * Math.max(0.02, norm));
+      }
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 4.5;
+      ctx.stroke();
+
+      // Value inside dial + subtitle below
+      ctx.font = 'bold 11px "SF Mono", Menlo, monospace';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(formatLooperFxVal(sp, rawV), cx, cy + 1);
+
+      ctx.font = '600 9px "SF Mono", Menlo, monospace';
+      ctx.fillStyle = withAlpha(col, 0.9);
+      ctx.fillText(sp.sub, cx, cardY + 98);
+    }
+  }
+
   function renderLooper(ctx, state) {
+    if (state && state.looper && (state.looper.fx_mode === 'track' || state.looper.fx_mode === 'master')) {
+      renderLooperFx(ctx, state);
+      return;
+    }
     drawAnodizedChassis(ctx, { top: '#1c2432', mid: '#141a24', bottom: '#0b0e15', accent: '#48d4ff' }, false);
 
     const looper = state.looper || {};
-    const slots = Array.isArray(looper.slots) && looper.slots.length === 8
+    const allSlots = Array.isArray(looper.slots) && looper.slots.length >= 8
       ? looper.slots
       : Array.from({ length: 8 }, (_, i) => ({ slot: i, name: 'LOOP ' + (i + 1), state: 'empty', bars: 4, phase: 0, level: 0.85 }));
+    const slotCount = Math.max(8, Number(looper.slot_count || allSlots.length));
+    const slotOffset = clamp(Number(looper.slot_offset || 0), 0, Math.max(0, allSlots.length - 8));
+    const slots = allSlots.slice(slotOffset, slotOffset + 8);
     const tempo = Number(looper.tempo || state.tempo || 120);
     const timingMode = String(looper.timing_mode || 'grid').toLowerCase().trim();
     const isFreeform = timingMode === 'freeform';
@@ -3543,7 +4065,7 @@
     ctx.fill();
     ctx.fillStyle = '#f4f7fc';
     ctx.font = '800 13px -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif';
-    ctx.fillText('LOOPER', 25, 24);
+    ctx.fillText(slotCount > 8 ? ('L' + (slotOffset + 1) + '–' + (slotOffset + 8) + '/' + slotCount) : 'LOOPER', 25, 24);
 
     // Active Timing Mode Pill (GRID 120 BPM vs FREEFORM · M:3.84s)
     let tmTxt;
@@ -3600,17 +4122,19 @@
 
     const STATE_COLORS = {
       recording: '#f43a44',
-      armed: '#ff6454',
+      armed: '#ffad33',
       overdubbing: '#f8a22a',
       playing: '#3ae47a',
       muted: '#4888f6',
       stopped: '#6092d4',
       empty: '#4c5464',
     };
-    const STATE_LABELS = { recording: 'REC', armed: 'ARM', overdubbing: 'OVDB', playing: 'PLAY', muted: 'MUTE', stopped: 'STOP', empty: 'EMPTY' };
+    const STATE_LABELS = { recording: 'REC', armed: 'HIT PAD', overdubbing: 'OVDB', playing: 'PLAY', muted: 'MUTE', stopped: 'STOP', empty: 'EMPTY' };
 
     for (let i = 0; i < 8; i++) {
-      const s = slots[i];
+      const s = slots[i] || { slot: slotOffset + i, state: 'empty', bars: 4, phase: 0, level: 0.85 };
+      const realIdx = s.slot != null ? Number(s.slot) : (slotOffset + i);
+      const isSel = realIdx === sel;
       const x0 = i * COL_W;
       const cx = x0 + 60;
       const cy = 94;
@@ -3620,15 +4144,15 @@
       const holding = holdP > 0;
 
       roundRect(ctx, x0 + 4, 38, COL_W - 8, 116, 6);
-      ctx.fillStyle = holding ? 'rgba(46, 12, 18, 0.96)' : (i === sel ? 'rgba(18, 24, 36, 0.92)' : 'rgba(12, 16, 24, 0.82)');
+      ctx.fillStyle = holding ? 'rgba(46, 12, 18, 0.96)' : (isSel ? 'rgba(18, 24, 36, 0.92)' : 'rgba(12, 16, 24, 0.82)');
       ctx.fill();
-      ctx.strokeStyle = holding ? '#ff3444' : (i === sel ? col : 'rgba(255,255,255,0.12)');
-      ctx.lineWidth = (holding || i === sel) ? 2.2 : 1;
+      ctx.strokeStyle = holding ? '#ff3444' : (isSel ? col : 'rgba(255,255,255,0.12)');
+      ctx.lineWidth = (holding || isSel) ? 2.2 : 1;
       ctx.stroke();
 
       // Top slot row: Left = L1 · 4B (grid) or L1 · 2× (freeform), Right = per-slot source micro-badge
       const mult = Math.max(1, Math.floor(Number(s.multiplier || 1)));
-      const slotHdr = isFreeform ? ('L' + (i + 1) + ' · ' + mult + '×') : ('L' + (i + 1) + ' · ' + (s.bars || 4) + 'B');
+      const slotHdr = isFreeform ? ('L' + (realIdx + 1) + ' · ' + mult + '×') : ('L' + (realIdx + 1) + ' · ' + (s.bars || 4) + 'B');
       ctx.textAlign = 'left';
       ctx.fillStyle = holding ? '#ffdce0' : (isFreeform ? '#78f6a8' : '#dce2ee');
       ctx.font = '700 9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
@@ -3662,8 +4186,6 @@
         ctx.strokeStyle = '#ff2a3e';
         ctx.lineWidth = 5;
         ctx.lineCap = 'round';
-        ctx.shadowColor = '#ff2a3e';
-        ctx.shadowBlur = 10;
         ctx.stroke();
         ctx.restore();
       }
@@ -3702,8 +4224,6 @@
         ctx.strokeStyle = col;
         ctx.lineWidth = 5;
         ctx.lineCap = 'round';
-        ctx.shadowColor = col;
-        ctx.shadowBlur = 8;
         ctx.stroke();
         ctx.restore();
       }
@@ -4150,8 +4670,6 @@
         ctx.save();
         ctx.strokeStyle = parallel ? '#4dff88' : '#f4a82e';
         ctx.lineWidth = 4;
-        ctx.shadowColor = parallel ? '#4dff88' : '#f4a82e';
-        ctx.shadowBlur = 7;
         ctx.beginPath();
         ctx.moveTo(x0 + cardW, cy);
         ctx.bezierCurveTo(x0 + cardW + 12, cy + 8, x0 + cardW + gap - 12, cy - 8, x0 + cardW + gap, cy);
@@ -4291,8 +4809,6 @@
     ctx.arc(px, py, rad, 0, Math.PI * 2);
     ctx.strokeStyle = P31_HOT;
     ctx.lineWidth = 2;
-    ctx.shadowColor = P31_CORE;
-    ctx.shadowBlur = 10;
     ctx.stroke();
     ctx.beginPath();
     ctx.arc(px, py, 5, 0, Math.PI * 2);
@@ -4491,6 +5007,24 @@
       return res.items.map((it) => ({ n: it.n, v: String(it.val).slice(0, 8), c: th.accent }));
     }
 
+    const syn = (state && state.synth) || {};
+    if (syn.scale_menu_open) {
+      const root = String(syn.root || 'A');
+      const scName = String(syn.scale || 'minor').replace(/_/g, ' ').toUpperCase().slice(0, 8);
+      const oct = syn.octave != null ? Number(syn.octave) : 3;
+      const inKey = syn.in_key !== false;
+      return [
+        { n: 'ROOT', v: root, c: '#48e0ff' },
+        { n: 'SCALE', v: scName, c: '#b078ff' },
+        { n: 'LAYOUT', v: inKey ? 'IN KEY' : 'CHROM', c: inKey ? '#3ae47a' : '#ff9e40' },
+        { n: 'OCTAVE', v: 'OCT ' + oct, c: '#58b6ff' },
+        { n: 'UPPER', v: 'C–B ROOT', c: '#8aa0c2' },
+        { n: 'WHEEL', v: 'SCALES', c: '#8aa0c2' },
+        { n: 'LOWER', v: 'FAVORITE', c: '#8aa0c2' },
+        { n: 'CLOSE', v: 'BTN 8', c: '#ff546c' },
+      ];
+    }
+
     const mode = String((state && state.mode) || 'pedalboard').toLowerCase();
     const bank = Number((state && state.bank) || 0);
     if (mode === 'visualizer') {
@@ -4508,36 +5042,44 @@
       ];
     }
     if (mode === 'dj') {
-      const dj = (state && state.dj) || {};
-      const a = dj.A || {}; const b = dj.B || {}; const ent = (state && state.djState) || {};
-      if (bank === 0) {
-        return [
-          { n: 'A LOW', v: Math.round((a.eqLow != null ? a.eqLow : 0.5) * 100) + '%', c: '#4adbf2' },
-          { n: 'A MID', v: Math.round((a.eqMid != null ? a.eqMid : 0.5) * 100) + '%', c: '#4adbf2' },
-          { n: 'A HIGH', v: Math.round((a.eqHigh != null ? a.eqHigh : 0.5) * 100) + '%', c: '#4adbf2' },
-          { n: 'A FILT', v: Math.round((a.filter != null ? a.filter : 0.5) * 100) + '%', c: '#4adbf2' },
-          { n: 'B LOW', v: Math.round((b.eqLow != null ? b.eqLow : 0.5) * 100) + '%', c: '#ec6cd8' },
-          { n: 'B MID', v: Math.round((b.eqMid != null ? b.eqMid : 0.5) * 100) + '%', c: '#ec6cd8' },
-          { n: 'B HIGH', v: Math.round((b.eqHigh != null ? b.eqHigh : 0.5) * 100) + '%', c: '#ec6cd8' },
-          { n: 'B FILT', v: Math.round((b.filter != null ? b.filter : 0.5) * 100) + '%', c: '#ec6cd8' },
-        ];
+      const ent = (state && state.djState) || {};
+      const detailIdx = (state && state.dj_detail_idx != null && Number(state.dj_detail_idx) >= 0)
+        ? clamp(Math.round(Number(state.dj_detail_idx)), 0, DJ_PEDALS.length - 1)
+        : -1;
+      if (detailIdx >= 0) {
+        const pedal = DJ_PEDALS[detailIdx];
+        return pedal.params.map((spec) => ({
+          n: spec.n,
+          v: formatDjParamVal(ent, spec),
+          c: pedal.accent,
+        }));
       }
-      return [
-        { n: 'FILTER', v: Math.round(((ent.filter_pos || 0) + 1) * 50) + '%', c: '#fcce58' },
-        { n: 'RESO', v: Math.round((ent.filter_res || 0) * 100) + '%', c: '#fcce58' },
-        { n: 'WASHOUT', v: Math.round((ent.washout || 0) * 100) + '%', c: '#fcce58' },
-        { n: 'REVERB', v: Math.round((ent.reverb_mix || 0) * 100) + '%', c: '#fcce58' },
-        { n: 'DELAY', v: Math.round((ent.delay_mix || 0) * 100) + '%', c: '#fcce58' },
-        { n: 'PUMP', v: Math.round((ent.pump_depth || 0) * 100) + '%', c: '#fcce58' },
-        { n: 'WARMTH', v: Math.round((ent.warmth || 0) * 100) + '%', c: '#fcce58' },
-        { n: 'TRANCE', v: Math.round((ent.trance || 0) * 100) + '%', c: '#fcce58' },
-      ];
+      return DJ_PEDALS.map((pedal) => ({
+        n: pedal.name,
+        v: formatDjParamVal(ent, pedal.params[0]),
+        c: pedal.accent,
+      }));
     }
+
     if (mode === 'looper') {
-      const slots = (state && state.looper && state.looper.slots) || [];
+      const lp = (state && state.looper) || {};
+      const allSlots = lp.slots || [];
+      if (lp.fx_mode === 'track' || lp.fx_mode === 'master') {
+        const isMaster = lp.fx_mode === 'master';
+        const specs = isMaster ? LOOPER_MASTER_FX_SPECS : LOOPER_TRACK_FX_SPECS;
+        const selIdx = clamp(Number(lp.selected_slot || 0), 0, Math.max(0, allSlots.length - 1));
+        const fxVals = isMaster ? (lp.master_fx || {}) : ((allSlots[selIdx] && allSlots[selIdx].fx) || {});
+        const byp = isMaster ? !!lp.master_fx_bypass : !!(allSlots[selIdx] && allSlots[selIdx].fx_bypass);
+        return specs.map((sp) => ({
+          n: sp.n,
+          v: byp ? 'BYP' : formatLooperFxVal(sp, fxVals[sp.id]),
+          c: byp ? '#6c778b' : sp.accent,
+        }));
+      }
+      const off = clamp(Number(lp.slot_offset || 0), 0, Math.max(0, allSlots.length - 8));
       return Array.from({ length: 8 }, (_, i) => {
-        const s = slots[i] || { level: 0.85, state: 'empty' };
-        return { n: 'L' + (i + 1) + ' LVL', v: Math.round((s.level != null ? s.level : 0.85) * 100) + '%', c: '#58d4ff' };
+        const s = allSlots[off + i] || { level: 0.85, state: 'empty' };
+        return { n: 'L' + (off + i + 1) + ' LVL', v: Math.round((s.level != null ? s.level : 0.85) * 100) + '%', c: '#58d4ff' };
       });
     }
     if (mode === 'morph') {
@@ -4639,17 +5181,155 @@
     ctx.textAlign = 'left';
   }
 
+  const SCALE_MENU_ROOTS = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+  const SCALE_MENU_LIST = [
+    { id: 'minor',            label: 'Minor' },
+    { id: 'major',            label: 'Major' },
+    { id: 'dorian',           label: 'Dorian' },
+    { id: 'phrygian',         label: 'Phrygian' },
+    { id: 'lydian',           label: 'Lydian' },
+    { id: 'mixolydian',       label: 'Mixolydian' },
+    { id: 'harmonic_minor',   label: 'Harm Minor' },
+    { id: 'pentatonic_minor', label: 'Pent Minor' },
+    { id: 'pentatonic_major', label: 'Pent Major' },
+    { id: 'blues',            label: 'Blues' },
+    { id: 'hirajoshi',        label: 'Hirajoshi' },
+    { id: 'chromatic',        label: 'Chromatic' },
+  ];
+  const SCALE_MENU_INTERVALS = {
+    minor: [0, 2, 3, 5, 7, 8, 10],
+    major: [0, 2, 4, 5, 7, 9, 11],
+    dorian: [0, 2, 3, 5, 7, 9, 10],
+    phrygian: [0, 1, 3, 5, 7, 8, 10],
+    lydian: [0, 2, 4, 6, 7, 9, 11],
+    mixolydian: [0, 2, 4, 5, 7, 9, 10],
+    harmonic_minor: [0, 2, 3, 5, 7, 8, 11],
+    pentatonic_minor: [0, 3, 5, 7, 10],
+    pentatonic_major: [0, 2, 4, 7, 9],
+    blues: [0, 3, 5, 6, 7, 10],
+    hirajoshi: [0, 2, 3, 7, 8],
+    chromatic: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+  };
+
+  function renderScaleSelector(ctx, state) {
+    drawAnodizedChassis(ctx, { top: '#171d2c', mid: '#101522', bottom: '#090c14', accent: '#48e0ff' }, false);
+    const syn = (state && state.synth) || {};
+    const root = String(syn.root || 'A');
+    const scId = String(syn.scale || 'minor').toLowerCase();
+    const inKey = syn.in_key !== false;
+    const oct = syn.octave != null ? Number(syn.octave) : 3;
+    const rootIdx = Math.max(0, SCALE_MENU_ROOTS.indexOf(root));
+    const intervals = SCALE_MENU_INTERVALS[scId] || SCALE_MENU_INTERVALS.minor;
+    const inScaleSet = new Set(intervals.map((iv) => (rootIdx + iv) % 12));
+
+    // Top banner (y=22..44)
+    roundRect(ctx, 8, 22, W - 16, 22, 4);
+    ctx.fillStyle = 'rgba(12, 18, 30, 0.94)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(72, 224, 255, 0.55)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#48e0ff';
+    ctx.font = '800 11px ui-monospace, SFMono-Regular, Menlo, monospace';
+    const scObj = SCALE_MENU_LIST.find((x) => x.id === scId) || SCALE_MENU_LIST[0];
+    ctx.fillText('SCALE SELECTOR  ·  ' + root + ' ' + scObj.label.toUpperCase() + '  ·  ' + (inKey ? 'IN KEY' : 'CHROMATIC') + '  ·  OCT ' + oct, 18, 36.5);
+
+    // Close pill on top right (x=864..948)
+    roundRect(ctx, 864, 25, 84, 16, 3);
+    ctx.fillStyle = 'rgba(255, 72, 96, 0.22)';
+    ctx.fill();
+    ctx.strokeStyle = '#ff546c';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#ffdce0';
+    ctx.font = '800 9px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.fillText('DONE [✕]', 906, 36);
+
+    // 12 Root Note illuminated pills (y=49..83)
+    const pillGap = 6;
+    const pillW = Math.floor((W - 16 - pillGap * 11) / 12);
+    for (let i = 0; i < 12; i++) {
+      const rx = 8 + i * (pillW + pillGap);
+      const isRoot = i === rootIdx;
+      const inSc = inScaleSet.has(i);
+      const isSharp = SCALE_MENU_ROOTS[i].includes('#');
+      roundRect(ctx, rx, 49, pillW, 32, 5);
+      ctx.fillStyle = isRoot ? '#7c3aed' : (inSc ? 'rgba(56, 189, 248, 0.18)' : (isSharp ? 'rgba(10, 13, 20, 0.9)' : 'rgba(18, 22, 34, 0.72)'));
+      ctx.fill();
+      ctx.strokeStyle = isRoot ? '#c4b5fd' : (inSc ? 'rgba(72, 224, 255, 0.65)' : 'rgba(255,255,255,0.12)');
+      ctx.lineWidth = isRoot ? 2 : 1;
+      ctx.stroke();
+      ctx.textAlign = 'center';
+      ctx.fillStyle = isRoot ? '#ffffff' : (inSc ? '#e6f6ff' : '#64748b');
+      ctx.font = (isRoot ? '800 ' : '700 ') + '12px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.fillText(SCALE_MENU_ROOTS[i], rx + pillW * 0.5, 69);
+    }
+
+    // 12 Scale selector pills in 2 rows of 6 (y=87..134)
+    const scW = Math.floor((W - 16 - 5 * 6) / 6);
+    for (let i = 0; i < SCALE_MENU_LIST.length; i++) {
+      const row = Math.floor(i / 6);
+      const col = i % 6;
+      const sx = 8 + col * (scW + 6);
+      const sy = 87 + row * 24;
+      const item = SCALE_MENU_LIST[i];
+      const active = item.id === scId;
+      roundRect(ctx, sx, sy, scW, 20, 4);
+      ctx.fillStyle = active ? 'rgba(72, 224, 255, 0.24)' : 'rgba(14, 18, 28, 0.85)';
+      ctx.fill();
+      ctx.strokeStyle = active ? '#48e0ff' : 'rgba(255,255,255,0.14)';
+      ctx.lineWidth = active ? 1.8 : 1;
+      ctx.stroke();
+      ctx.textAlign = 'center';
+      ctx.fillStyle = active ? '#ffffff' : '#94a3b8';
+      ctx.font = (active ? '800 ' : '600 ') + '9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.fillText(item.label.toUpperCase(), sx + scW * 0.5, sy + 13.5);
+    }
+
+    // Bottom 8-column hardware button bar legend (y=138..158)
+    const bottomBtns = [
+      { l: 'MINOR', act: scId === 'minor', c: '#48e0ff' },
+      { l: 'MAJOR', act: scId === 'major', c: '#48e0ff' },
+      { l: 'DORIAN', act: scId === 'dorian', c: '#48e0ff' },
+      { l: 'PENT MIN', act: scId === 'pentatonic_minor', c: '#48e0ff' },
+      { l: 'HARM MIN', act: scId === 'harmonic_minor', c: '#48e0ff' },
+      { l: 'NEXT SCALE ›', act: false, c: '#f8a834' },
+      { l: inKey ? 'IN KEY' : 'CHROMATIC', act: true, c: inKey ? '#3ae47a' : '#c084fc' },
+      { l: 'OCT ' + oct + ' · CLOSE', act: false, c: '#ff546c' },
+    ];
+    for (let i = 0; i < 8; i++) {
+      const bx = i * COL_W + 4;
+      const b = bottomBtns[i];
+      roundRect(ctx, bx, 138, COL_W - 8, 18, 3);
+      ctx.fillStyle = b.act ? 'rgba(30, 41, 59, 0.95)' : 'rgba(12, 16, 24, 0.85)';
+      ctx.fill();
+      ctx.strokeStyle = b.act ? b.c : 'rgba(255,255,255,0.14)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.textAlign = 'center';
+      ctx.fillStyle = b.act ? b.c : '#94a3b8';
+      ctx.font = '800 8.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.fillText(b.l, bx + (COL_W - 8) * 0.5, 150.5);
+    }
+    ctx.textAlign = 'left';
+  }
+
   function render(canvas, state) {
     if (!canvas) return false;
     if (canvas.width !== W) canvas.width = W;
     if (canvas.height !== H) canvas.height = H;
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true, alpha: false });
     if (!ctx) return false;
     const st = state || {};
     const mode = String(st.mode || 'pedalboard').toLowerCase();
     const pbView = String((st.pedalboard && st.pedalboard.view) || 'single').toLowerCase().trim();
 
-    if (st.drum_editor && st.drum_editor.active) {
+    if (st.synth && st.synth.scale_menu_open) {
+      renderScaleSelector(ctx, st);
+    } else if (st.drum_editor && st.drum_editor.active) {
       renderDrumEditor(ctx, st);
     } else {
       ctx.save();
@@ -4683,20 +5363,26 @@
     return true;
   }
 
+  /* Pre-allocated double-buffered BGR565 output (avoids 307 KB GC churn per frame) */
+  const _bgr565Pair = [new Uint16Array(W * H), new Uint16Array(W * H)];
+  const _bgr565Bytes = [new Uint8Array(_bgr565Pair[0].buffer), new Uint8Array(_bgr565Pair[1].buffer)];
+  let _bgr565Flip = 0;
+
   /* Pack Canvas RGBA pixels -> Push 3 16-bit LE BGR565 Uint8Array (307,200 bytes) */
   function packCanvasToBgr565(canvas) {
-    const ctx = canvas && canvas.getContext && canvas.getContext('2d');
+    const ctx = canvas && canvas.getContext && canvas.getContext('2d', { willReadFrequently: true, alpha: false });
     if (!ctx) return null;
     const img = ctx.getImageData(0, 0, W, H);
     const rgbaData = img.data;
-    const out = new Uint16Array(W * H);
+    _bgr565Flip ^= 1;
+    const out = _bgr565Pair[_bgr565Flip];
     for (let i = 0, p = 0; i < out.length; i++, p += 4) {
       const r = rgbaData[p];
       const g = rgbaData[p + 1];
       const b = rgbaData[p + 2];
       out[i] = ((b & 0xf8) << 8) | ((g & 0xfc) << 3) | (r >> 3);
     }
-    return new Uint8Array(out.buffer);
+    return _bgr565Bytes[_bgr565Flip];
   }
 
   /* Hit-test helper for interactive clicks on the 960x160 LCD mirror */
@@ -4721,6 +5407,33 @@
         return { kind: 'option_tile', index: idx, option: OPTION_KEYS[idx] };
       }
       return { kind: 'options_backdrop' };
+    }
+
+    // Push 3 Scale Selector LCD overlay intercepts native y=19..160 when open
+    if (st.synth && st.synth.scale_menu_open) {
+      if (y >= 20 && y <= 46 && x >= 855) return { kind: 'scale_close' };
+      if (y >= 47 && y <= 84) {
+        const pillGap = 6;
+        const pillW = Math.floor((W - 16 - pillGap * 11) / 12);
+        const rIdx = clamp(Math.floor((x - 8) / (pillW + pillGap)), 0, 11);
+        return { kind: 'scale_root', root: SCALE_MENU_ROOTS[rIdx] };
+      }
+      if (y >= 85 && y <= 136) {
+        const row = y < 111 ? 0 : 1;
+        const scW = Math.floor((W - 16 - 5 * 6) / 6);
+        const col = clamp(Math.floor((x - 8) / (scW + 6)), 0, 5);
+        const item = SCALE_MENU_LIST[row * 6 + col];
+        if (item) return { kind: 'scale_select', scale: item.id };
+      }
+      if (y >= 137 && y <= H) {
+        const bi = clamp(Math.floor(x / COL_W), 0, 7);
+        if (bi === 7) return { kind: 'scale_close' };
+        if (bi === 6) return { kind: 'scale_in_key_toggle' };
+        if (bi === 5) return { kind: 'scale_next' };
+        const favs = ['minor', 'major', 'dorian', 'pentatonic_minor', 'harmonic_minor'];
+        return { kind: 'scale_select', scale: favs[bi] || 'minor' };
+      }
+      return null;
     }
 
     // Click-and-Hold Drum Pad Sound Editor intercepts native y=19..160 when active
@@ -4802,7 +5515,40 @@
       if (x >= 392 && x <= 588) return { kind: 'review_decline' };
     }
 
+    if (mode === 'dj') {
+      const detailIdx = (st.dj_detail_idx != null && Number(st.dj_detail_idx) >= 0)
+        ? clamp(Math.round(Number(st.dj_detail_idx)), 0, DJ_PEDALS.length - 1)
+        : -1;
+      if (detailIdx >= 0) {
+        if (by >= 6 && by <= 44) {
+          if (x >= 12 && x <= 116) return { kind: 'dj_pedal_back' };
+          if (x >= 720 && x <= 836) return { kind: 'dj_pedal_toggle', index: detailIdx };
+          if (x >= 840 && x <= W - 12) return { kind: 'dj_pedal_reset', index: detailIdx };
+        }
+        if (by >= 50) {
+          return { kind: 'encoder', index: clamp(Math.floor(x / COL_W), 0, 7) };
+        }
+        return null;
+      }
+      const col = clamp(Math.floor(x / COL_W), 0, 7);
+      return { kind: 'dj_pedal_open', index: col };
+    }
+
     if (mode === 'looper') {
+      const lpFxMode = st.looper && st.looper.fx_mode;
+      if (lpFxMode === 'track' || lpFxMode === 'master') {
+        if (by >= 5 && by <= 34) {
+          if (x >= 458 && x <= 552) return { kind: 'looper_fx_bypass' };
+          if (x >= 558 && x <= 642) return { kind: 'looper_fx_reset' };
+          if (x >= 648 && x <= 770) return { kind: 'looper_fx_switch', fx_mode: lpFxMode === 'master' ? 'track' : 'master' };
+          if (lpFxMode === 'master' && x >= 776 && x <= 854) return { kind: 'looper_fx_drop' };
+          if (x >= 860 && x <= W - 6) return { kind: 'looper_fx_close' };
+        }
+        if (by >= 38) {
+          return { kind: 'encoder', index: clamp(Math.floor(x / COL_W), 0, 7) };
+        }
+        return null;
+      }
       if (by >= 5 && by <= 34) {
         if (x >= 108 && x <= 286) return { kind: 'looper_timing' };
         if (x >= 292 && x <= 614) return { kind: 'looper_input' };
@@ -4824,6 +5570,9 @@
     STOMPBOX_THEMES,
     VISUALIZER_STYLES,
     OPTION_KEYS,
+    DJ_PEDALS,
+    LOOPER_TRACK_FX_SPECS,
+    LOOPER_MASTER_FX_SPECS,
     classifyCategory,
     formatParamValue,
     paramNorm,

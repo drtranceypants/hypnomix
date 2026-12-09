@@ -515,15 +515,16 @@ class Push3DisplayDriver:
     def __init__(
         self,
         transport: Optional[UsbBulkTransport] = None,
-        target_fps: float = 30.0,
+        target_fps: float = 60.0,
         hotplug_interval_s: float = 2.0,
-        keepalive_interval_s: float = 1.0 / 30.0,
+        keepalive_interval_s: float = 0.5,
     ) -> None:
         self._transport = transport if transport is not None else LibusbDisplayTransport()
         self._target_fps = max(1.0, min(60.0, float(target_fps)))
         self._hotplug_interval_s = max(0.25, float(hotplug_interval_s))
         self._keepalive_interval_s = max(1.0 / 60.0, float(keepalive_interval_s))
         self._lock = threading.RLock()
+        self._io_lock = threading.Lock()
         self._stats = DisplayStats(
             target_fps=self._target_fps,
             backend=getattr(self._transport, "backend_name", "custom"),
@@ -575,7 +576,8 @@ class Push3DisplayDriver:
             if self._transport.is_open and self._device_info is not None:
                 return True
             self._stats.hotplug_scans += 1
-            info = self._transport.open()
+            transport = self._transport
+            info = transport.open()
             if info is not None:
                 self._device_info = info
                 self._stats.connected = True
@@ -648,40 +650,48 @@ class Push3DisplayDriver:
     def push_now(self, *, force: bool = False) -> bool:
         """Synchronously send the latest dirty frame over USB if hardware is connected.
 
-        Returns True when a frame was transmitted to hardware, False when skipped or virtual.
+        Snapshots the pending payload under _lock and performs USB bulk I/O under _io_lock
+        so incoming submit_bgr565/submit_rgb frames never stall behind an active USB write.
         """
-        with self._lock:
-            payload = self._pending_payload or self._latest_payload
-            digest = self._pending_digest or (frame_digest(payload) if payload is not None else None)
-            if payload is None:
-                return False
-            if not force and digest == self._last_sent_digest:
-                self._stats.frames_skipped_clean += 1
-                self._pending_payload = None
-                return False
-            if not self._transport.is_open:
-                self._last_sent_digest = digest
-                self._pending_payload = None
-                return False
+        with self._io_lock:
+            with self._lock:
+                payload = self._pending_payload or self._latest_payload
+                digest = self._pending_digest or (frame_digest(payload) if payload is not None else None)
+                if payload is None:
+                    return False
+                if not force and digest == self._last_sent_digest:
+                    self._stats.frames_skipped_clean += 1
+                    self._pending_payload = None
+                    return False
+                if not self._transport.is_open:
+                    self._last_sent_digest = digest
+                    self._pending_payload = None
+                    return False
+                # Clear pending only if nothing newer arrives while USB bulk writes run
+                sent_payload = payload
+                sent_digest = digest
             try:
                 # Standard Push 2/3 transfer: 16-byte header followed by 327,680-byte payload
                 self._transport.write_bulk(FRAME_HEADER, DISPLAY_USB_TIMEOUT_MS)
-                self._transport.write_bulk(payload, DISPLAY_USB_TIMEOUT_MS)
+                self._transport.write_bulk(sent_payload, DISPLAY_USB_TIMEOUT_MS)
                 now = time.monotonic()
-                self._last_sent_digest = digest
-                self._pending_payload = None
-                self._stats.frames_sent += 1
-                self._stats.last_push_ts = now
-                self._stats._fps_window.append(now)
-                cutoff = now - 1.0
-                self._stats._fps_window = [t for t in self._stats._fps_window if t >= cutoff]
-                self._stats.measured_fps = float(len(self._stats._fps_window))
-                self._stats.last_error = ""
+                with self._lock:
+                    self._last_sent_digest = sent_digest
+                    if self._pending_digest == sent_digest:
+                        self._pending_payload = None
+                    self._stats.frames_sent += 1
+                    self._stats.last_push_ts = now
+                    self._stats._fps_window.append(now)
+                    cutoff = now - 1.0
+                    self._stats._fps_window = [t for t in self._stats._fps_window if t >= cutoff]
+                    self._stats.measured_fps = float(len(self._stats._fps_window))
+                    self._stats.last_error = ""
                 return True
             except Exception as exc:
-                self._stats.usb_errors += 1
-                self._stats.last_error = str(exc)
-                self.disconnect()
+                with self._lock:
+                    self._stats.usb_errors += 1
+                    self._stats.last_error = str(exc)
+                    self.disconnect()
                 return False
 
     def get_latest_rgb(self) -> Optional[np.ndarray]:
@@ -719,7 +729,7 @@ class Push3DisplayDriver:
         self.disconnect()
 
     def _run_loop(self) -> None:
-        """Steady pace-locked USB display loop (prevents Push 2/3 flicker and tearing)."""
+        """Low-latency event-driven USB display loop with 2Hz idle keepalive (prevents flicker & lag)."""
         while not self._stop_event.is_set():
             tick_start = time.monotonic()
             # Hot-plug reconnect check when disconnected
@@ -730,26 +740,34 @@ class Push3DisplayDriver:
                 except Exception:
                     pass
 
-            interval = 1.0 / max(1.0, self._target_fps)
+            min_gap = 1.0 / max(1.0, self._target_fps)
             if self._transport.is_open:
-                # Hardware connected: continuously push the latest framebuffer at steady target_fps
-                # so Push 2/3's internal display controller never glitches, tears, or blanks.
+                # Wake immediately on newly submitted dirty frames (sub-ms dispatch) while
+                # maintaining a steady keepalive at keepalive_interval_s when idle so Push 2/3 never blanks.
                 self._frame_event.clear()
                 has_dirty = self._pending_payload is not None
+                since_push = tick_start - self._stats.last_push_ts
                 need_keepalive = (
                     self._latest_payload is not None
-                    and (tick_start - self._stats.last_push_ts) >= self._keepalive_interval_s
+                    and since_push >= self._keepalive_interval_s
                 )
                 if has_dirty:
+                    if since_push < min_gap:
+                        wait_s = min_gap - since_push
+                        if wait_s > 0.001:
+                            self._stop_event.wait(timeout=wait_s)
+                        if self._stop_event.is_set():
+                            break
                     self.push_now(force=False)
                 elif need_keepalive:
                     self.push_now(force=True)
-                elapsed = time.monotonic() - tick_start
-                rem = interval - elapsed
-                if rem > 0.001:
-                    self._stop_event.wait(timeout=rem)
+                # Sleep until either a fresh dirty frame arrives OR the next keepalive is due
+                if self._pending_payload is None:
+                    now = time.monotonic()
+                    until_keepalive = max(0.004, self._keepalive_interval_s - (now - self._stats.last_push_ts))
+                    self._frame_event.wait(timeout=min(0.05, until_keepalive))
             else:
-                triggered = self._frame_event.wait(timeout=min(0.25, interval))
+                triggered = self._frame_event.wait(timeout=min(0.25, min_gap))
                 if self._stop_event.is_set():
                     break
                 if triggered:
