@@ -3317,47 +3317,73 @@ button { cursor: default; }
 .dev-t .dev-pre { height: auto !important; min-height: 18px; padding: 1px 6px; font-size: clamp(10.5px, calc(10.5px * min(1.15, var(--ui-scale))), 11.5px); line-height: 1.2; flex-shrink: 0; }
 .dev-t .dev-ed { height: auto; min-height: 18px; padding: 1px 6px; font-size: clamp(10.5px, calc(10.5px * min(1.15, var(--ui-scale))), 11.5px); line-height: 1.2; flex-shrink: 0; }
 .dev-t .dev-x.arm { font-size: clamp(10.5px, calc(11px * min(1.15, var(--ui-scale))), 12px); }
-.dev-b { flex: 1 1 0; display: flex; flex-wrap: wrap; align-content: flex-start; gap: clamp(4px, calc(6px * var(--dev-scale, 1)), 10px); padding: clamp(3px, calc(5px * var(--dev-scale, 1)), 7px) clamp(5px, calc(6px * var(--dev-scale, 1)), 10px); align-items: stretch; min-height: 0; min-width: 0; overflow-x: hidden; overflow-y: auto; }
-.dev-b.compact { justify-content: center; align-items: center; align-content: center; }
+.dev-b { flex: 1 1 0; display: flex; flex-wrap: nowrap; gap: clamp(4px, calc(6px * var(--dev-scale, 1)), 10px); padding: clamp(3px, calc(5px * var(--dev-scale, 1)), 8px) clamp(5px, calc(7px * var(--dev-scale, 1)), 10px); align-items: stretch; min-height: 0; min-width: 0; overflow-x: auto; overflow-y: hidden; }
+.dev-b.compact { justify-content: center; align-items: stretch; }
 .dev-b .viz {
-  flex: 0 1 clamp(104px, calc(128px * var(--dev-scale, 1)), 176px);
-  min-width: clamp(96px, calc(112px * var(--dev-scale, 1)), 156px);
-  max-width: 184px;
-  height: 100%; min-height: 0; align-self: stretch;
+  flex: 1 1 clamp(128px, calc(156px * var(--dev-scale, 1)), 220px);
+  min-width: clamp(112px, calc(132px * var(--dev-scale, 1)), 172px);
+  max-width: 240px;
+  height: 100%; min-height: 0; max-height: none; align-self: stretch;
   background: var(--bg0); border: 1px solid var(--line); border-radius: var(--r1); display: block;
 }
-.dev:not(.drum-rack-dev):not(:has(.drum-rack)) > .dev-b:has(.pgroup, .params) > .viz,
+.dev:not(.drum-rack-dev):not(:has(.drum-rack)) > .dev-b:has(.pgroup, .params) > .viz {
+  flex: 1 1 clamp(128px, calc(152px * var(--dev-scale, 1)), 196px);
+  min-width: clamp(114px, calc(132px * var(--dev-scale, 1)), 164px);
+  max-width: 204px;
+  max-height: none;
+  height: 100%;
+}
 .dev:not(.drum-rack-dev):not(:has(.drum-rack)) > .dev-b:has(.pgroup, .params) > .sv-root:not(.sv-expanded) {
-  flex: 0 1 clamp(132px, 160px, 180px);
-  max-width: 180px;
-  max-height: 168px;
+  flex: 1 1 clamp(228px, calc(238px * var(--dev-scale, 1)), 256px);
+  min-width: 224px;
+  max-width: 260px;
+  max-height: none;
+  height: 100%;
+}
+.dev-b > .hx-sampler-panel {
+  flex: 0 1 clamp(196px, calc(224px * var(--dev-scale, 1)), 268px);
+  width: auto !important;
+  height: 100%;
+  min-height: 0;
+  padding: 2px 8px 2px 2px !important;
+  border-top: 0 !important;
+  border-right: 1px solid var(--line);
+}
+.dev-b > .hx-sampler-panel > canvas {
+  flex: 1 1 0;
+  min-height: 48px;
+  width: 100% !important;
+  max-width: none !important;
+  height: 100% !important;
 }
 .dev-b .outs { max-width: 124px; padding-left: 6px; gap: 2px 6px; font-size: 10.5px; }
 .params {
-  flex: 1 1 auto;
-  display: flex;
-  flex-wrap: wrap;
-  gap: clamp(3px, calc(4px * var(--dev-scale, 1)), 7px) clamp(5px, calc(7px * var(--dev-scale, 1)), 12px);
-  align-content: flex-start;
-  justify-content: flex-start;
+  flex: 0 1 auto;
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(var(--eff-rows, var(--dev-rows, 2)), minmax(0, 1fr));
+  grid-auto-columns: minmax(var(--dev-col-w, 60px), max-content);
+  gap: clamp(3px, calc(5px * var(--dev-scale, 1)), 9px) clamp(5px, calc(7px * var(--dev-scale, 1)), 12px);
+  align-content: stretch;
+  align-items: center;
+  justify-items: center;
   min-height: 0;
   min-width: 0;
-  max-width: 100%;
-  height: auto;
-  overflow-y: auto;
+  height: 100%;
+  overflow: hidden;
 }
 .dev:not(.drum-rack-dev):not(:has(.drum-rack)) .param {
   flex: 0 0 auto;
-  min-width: clamp(56px, calc(64px * var(--dev-scale, 1)), 84px);
+  min-width: clamp(54px, calc(62px * var(--dev-scale, 1)), 82px);
 }
 .dev .knob {
-  width: var(--dev-knob, clamp(19px, calc(24px * var(--dev-scale, 1)), 30px));
-  height: var(--dev-knob, clamp(19px, calc(24px * var(--dev-scale, 1)), 30px));
-  aspect-ratio: 1 / 1; flex: 0 1 auto;
+  width: var(--dev-knob, clamp(20px, calc(28px * var(--dev-scale, 1)), 46px));
+  height: var(--dev-knob, clamp(20px, calc(28px * var(--dev-scale, 1)), 46px));
+  aspect-ratio: 1 / 1; flex: none;
 }
 .param { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 1px 2px; min-height: min-content; min-width: 0; }
-.param .label { flex-shrink: 0; font-size: max(10.5px, min(11.5px, calc(var(--fs-2xs) * min(1, var(--dev-scale, 1))))); line-height: 1.15; letter-spacing: .02em; white-space: nowrap; max-width: clamp(62px, calc(80px * var(--dev-scale, 1)), 112px); max-height: calc(2.4em + 2px); overflow: hidden; text-overflow: ellipsis; }
-.param .pv { flex-shrink: 0; font: 500 max(10.5px, min(11.5px, calc(var(--fs-xs) * min(1, var(--dev-scale, 1)))))/1.15 var(--mono); color: var(--tx1); white-space: nowrap; max-width: clamp(62px, calc(80px * var(--dev-scale, 1)), 112px); overflow: hidden; text-overflow: ellipsis; }
+.param .label { flex-shrink: 0; font-size: clamp(10.5px, calc(var(--fs-2xs) * min(1.12, var(--dev-scale, 1))), 12px); line-height: 1.15; letter-spacing: .02em; white-space: nowrap; max-width: clamp(60px, calc(74px * var(--dev-scale, 1)), 96px); max-height: calc(2.4em + 2px); overflow: hidden; text-overflow: ellipsis; }
+.param .pv { flex-shrink: 0; font: 500 clamp(10.5px, calc(var(--fs-xs) * min(1.12, var(--dev-scale, 1))), 12px)/1.15 var(--mono); color: var(--tx1); white-space: nowrap; max-width: clamp(60px, calc(74px * var(--dev-scale, 1)), 96px); overflow: hidden; text-overflow: ellipsis; }
 .param .ptog { flex-shrink: 0; padding: 0 8px; min-height: 22px; white-space: nowrap; }
 .mx-grp-fold {
   height: 15px; padding: 0 4px; margin-right: 2px; border: 1px solid var(--line2); border-radius: 3px;
@@ -3606,6 +3632,8 @@ button { cursor: default; }
 .clip-fx-head b { color: var(--tx0); font-size: var(--fs-s); }
 .clip-fx-head small { color: var(--tx2); font-size: var(--fs-xs); }
 .clip-fx-list { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: flex-start; }
+.clip-fx-list .dev { max-width: 100%; height: auto; }
+.clip-fx-list .dev > .dev-b { flex-wrap: wrap; align-content: flex-start; overflow-y: auto; }
 .clip-fx-add { width: auto; padding: var(--s2) var(--s4); align-self: flex-start; cursor: pointer; }
 
 /* ───────────── browser ───────────── */
@@ -4682,10 +4710,10 @@ button.cue-chip { border: 0; font: inherit; font-size: var(--fs-s); line-height:
 .hx-swatches .swatch-action:hover, .hx-swatches .swatch-action:focus-visible { border-color: var(--acc); color: var(--acc); }
 .scene .scene-edit { position: absolute; inset: 2px 4px; width: calc(100% - 8px); height: auto; background: var(--bg0); border: 1px solid var(--acc); border-radius: var(--r1); color: var(--tx0); font: 500 clamp(11px, var(--fs-xs), 14px)/1.2 var(--ui); padding: 0 4px; z-index: 3; }
 /* LFO / Envelope Follower modulator card (js/auto_shapes_lfo.js, js/devices.js) */
-.dev-lfo { min-width: 184px; max-width: 224px; display: flex; flex-direction: column; gap: 0; }
+.dev-lfo { min-width: clamp(184px, calc(204px * var(--dev-scale, 1)), 260px); max-width: clamp(224px, calc(256px * var(--dev-scale, 1)), 320px); display: flex; flex-direction: column; gap: 0; }
 .dev-lfo .lfo-mode { margin-left: auto; background: var(--bg2); border: 1px solid var(--line2); border-radius: var(--r1); color: var(--tx1); font-size: clamp(10.5px, calc(10.5px * min(1.15, var(--ui-scale))), 11.5px); padding: 1px 5px; cursor: pointer; flex-shrink: 0; }
 .dev-lfo .lfo-mode:hover { border-color: var(--acc); color: var(--tx0); }
-.dev-lfo .lfo-cv { width: 100%; height: 36px; background: var(--bg0); border: 1px solid var(--line); border-radius: var(--r1); display: block; flex: none; }
+.dev-lfo .lfo-cv { width: 100%; height: clamp(34px, calc(44px * var(--dev-scale, 1)), 84px); background: var(--bg0); border: 1px solid var(--line); border-radius: var(--r1); display: block; flex: none; }
 .dev-lfo .lfo-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 3px var(--s2); font-size: clamp(10.5px, calc(10.5px * min(1.15, var(--ui-scale))), 11.5px); color: var(--tx2); padding: 4px 6px; overflow-y: auto; flex: 1 1 0; min-height: 0; }
 .dev-lfo .lfo-grid label { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .dev-lfo .lfo-grid .lfo-map-row { grid-column: 1 / -1; }

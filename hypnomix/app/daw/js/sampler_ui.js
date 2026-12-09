@@ -57,38 +57,43 @@
   }
 
   function drawWave(cv, d) {
-    const ctx = cv.getContext && cv.getContext('2d');
+    if (!cv) return;
+    if (cv.style) { cv.style.width = '100%'; cv.style.height = ''; }
+    const w = Math.max(120, Math.round(cv.clientWidth || W));
+    const ht = Math.max(48, Math.round(cv.clientHeight || H));
+    const ctx = typeof HX.fitCanvas === 'function' ? HX.fitCanvas(cv, w, ht) : (cv.getContext && cv.getContext('2d'));
+    if (cv.style) { cv.style.width = '100%'; cv.style.height = ''; }
     if (!ctx) return;
+    if (typeof HX.fitCanvas !== 'function') { cv.width = w; cv.height = ht; }
     const s = st(d), L = layout(d);
-    cv.width = W; cv.height = H;
-    ctx.clearRect(0, 0, W, H);
+    ctx.clearRect(0, 0, w, ht);
     ctx.fillStyle = 'rgba(18,22,30,0.9)';
-    ctx.fillRect(0, 0, W, H);
-    if (L.loop) { ctx.fillStyle = 'rgba(90,220,150,0.18)'; ctx.fillRect(L.start * W, 0, (L.end - L.start) * W, H); }
-    else { ctx.fillStyle = 'rgba(90,175,255,0.12)'; ctx.fillRect(L.start * W, 0, (L.end - L.start) * W, H); }
+    ctx.fillRect(0, 0, w, ht);
+    if (L.loop) { ctx.fillStyle = 'rgba(90,220,150,0.18)'; ctx.fillRect(L.start * w, 0, (L.end - L.start) * w, ht); }
+    else { ctx.fillStyle = 'rgba(90,175,255,0.12)'; ctx.fillRect(L.start * w, 0, (L.end - L.start) * w, ht); }
     const pk = s.peaks;
     if (pk && pk.length) {
       ctx.strokeStyle = 'rgba(120,210,255,0.85)'; ctx.lineWidth = 1;
       ctx.beginPath();
-      for (let x = 0; x < W; x++) {
-        const q = pk[Math.min(pk.length - 1, Math.floor((x / W) * pk.length))];
-        ctx.moveTo(x + 0.5, H / 2 - clamp(q[1], -1, 1) * (H / 2 - 3));
-        ctx.lineTo(x + 0.5, H / 2 - clamp(q[0], -1, 1) * (H / 2 - 3) + 1);
+      for (let x = 0; x < w; x++) {
+        const q = pk[Math.min(pk.length - 1, Math.floor((x / w) * pk.length))];
+        ctx.moveTo(x + 0.5, ht / 2 - clamp(q[1], -1, 1) * (ht / 2 - 3));
+        ctx.lineTo(x + 0.5, ht / 2 - clamp(q[0], -1, 1) * (ht / 2 - 3) + 1);
       }
       ctx.stroke();
     } else {
       ctx.fillStyle = 'rgba(174,184,204,0.8)'; ctx.font = '11px sans-serif'; ctx.textAlign = 'center';
-      ctx.fillText(s.busy ? 'Loading…' : 'No sample: Load sample, or drop a file here', W / 2, H / 2 + 4);
+      ctx.fillText(s.busy ? 'Loading…' : 'No sample: Load sample, or drop a file here', w / 2, ht / 2 + 4);
     }
     if (L.slices.length) {
       ctx.strokeStyle = 'rgba(255,195,75,0.85)'; ctx.setLineDash([2, 2]);
-      L.slices.forEach((x) => { ctx.beginPath(); ctx.moveTo(Math.round(x * W) + 0.5, 0); ctx.lineTo(Math.round(x * W) + 0.5, H); ctx.stroke(); });
+      L.slices.forEach((x) => { ctx.beginPath(); ctx.moveTo(Math.round(x * w) + 0.5, 0); ctx.lineTo(Math.round(x * w) + 0.5, ht); ctx.stroke(); });
       ctx.setLineDash([]);
     }
     ctx.strokeStyle = '#5ad8ff'; ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(L.start * W, 0); ctx.lineTo(L.start * W, H);
-    ctx.moveTo(Math.min(W - 1, L.end * W), 0); ctx.lineTo(Math.min(W - 1, L.end * W), H);
+    ctx.moveTo(L.start * w, 0); ctx.lineTo(L.start * w, ht);
+    ctx.moveTo(Math.min(w - 1, L.end * w), 0); ctx.lineTo(Math.min(w - 1, L.end * w), ht);
     ctx.stroke();
   }
 
@@ -335,6 +340,7 @@
       if (typeof requestAnimationFrame === 'function') requestAnimationFrame(drawM); else drawM();
     } else mounted.set(d, redraw);
 
+    wrap._redraw = mounted.get(d);
     body.prepend(wrap);
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(redraw); else redraw();
     readSample(t, d, mounted.get(d), nameEl);

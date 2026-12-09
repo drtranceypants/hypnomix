@@ -190,6 +190,13 @@
     return guardCtxPaths(ctx);
   }
 
+  function stageSize(cv, fallbackW, fallbackH) {
+    const host = cv && cv.parentElement;
+    const w = Math.max(88, Math.round((host && host.clientWidth) || (cv && cv.clientWidth) || fallbackW || 240));
+    const h = Math.max(38, Math.round((host && host.clientHeight) || (cv && cv.clientHeight) || fallbackH || 110));
+    return { w, h };
+  }
+
   /* ── parameter access helpers (supports {n} and {k, l}) ── */
   function paramName(p) {
     if (!p) return '';
@@ -2517,11 +2524,12 @@
 
     function canvasRect() {
       const r = cv.getBoundingClientRect ? cv.getBoundingClientRect() : null;
+      const host = cv && cv.parentElement;
       return {
         left: r ? r.left : 0,
         top: r ? r.top : 0,
-        width: (r && r.width) || cv.clientWidth || 240,
-        height: (r && r.height) || cv.clientHeight || 110,
+        width: (r && r.width) || (host && host.clientWidth) || cv.clientWidth || 240,
+        height: (r && r.height) || (host && host.clientHeight) || cv.clientHeight || 110,
       };
     }
 
@@ -2613,8 +2621,7 @@
 
     function draw(now, dt) {
       if (!cv.isConnected) return;
-      const w = Math.max(88, Math.round(cv.clientWidth || 240));
-      const h = Math.max(38, Math.round(cv.clientHeight || 110));
+      const { w, h } = stageSize(cv, 240, 110);
       const ctx = fitCanvas(cv, w, h);
       if (!ctx) return;
 
@@ -2951,8 +2958,7 @@
     function draw(now) {
       if (!cv.isConnected) return;
       syncControls();
-      const w = Math.max(88, Math.round(cv.clientWidth || 240));
-      const h = Math.max(38, Math.round(cv.clientHeight || 110));
+      const { w, h } = stageSize(cv, 240, 110);
       const ctx = fitCanvas(cv, w, h);
       if (!ctx) return;
 
@@ -3118,8 +3124,7 @@
 
     function draw(now) {
       if (!cv.isConnected) return;
-      const w = Math.max(88, Math.round(cv.clientWidth || 240));
-      const h = Math.max(38, Math.round(cv.clientHeight || 110));
+      const { w, h } = stageSize(cv, 240, 110);
       const ctx = fitCanvas(cv, w, h);
       if (!ctx) return;
 
@@ -3277,8 +3282,7 @@
 
     function draw(now) {
       if (!cv.isConnected) return;
-      const w = Math.max(88, Math.round(cv.clientWidth || 240));
-      const h = Math.max(38, Math.round(cv.clientHeight || 110));
+      const { w, h } = stageSize(cv, 240, 110);
       const ctx = fitCanvas(cv, w, h);
       if (!ctx) return;
 
@@ -3477,8 +3481,7 @@
     function draw(now) {
       if (!cv.isConnected) return;
       syncCurveMode();
-      const w = Math.max(88, Math.round(cv.clientWidth || 240));
-      const h = Math.max(38, Math.round(cv.clientHeight || 110));
+      const { w, h } = stageSize(cv, 240, 110);
       const ctx = fitCanvas(cv, w, h);
       if (!ctx) return;
 
@@ -3608,8 +3611,7 @@
 
     function draw(now) {
       if (!cv.isConnected) return;
-      const w = Math.max(88, Math.round(cv.clientWidth || 240));
-      const h = Math.max(38, Math.round(cv.clientHeight || 110));
+      const { w, h } = stageSize(cv, 240, 110);
       const ctx = fitCanvas(cv, w, h);
       if (!ctx) return;
 
@@ -3708,8 +3710,7 @@
 
     function draw(now) {
       if (!cv.isConnected) return;
-      const w = Math.max(88, Math.round(cv.clientWidth || 240));
-      const h = Math.max(38, Math.round(cv.clientHeight || 110));
+      const { w, h } = stageSize(cv, 240, 110);
       const ctx = fitCanvas(cv, w, h);
       if (!ctx) return;
 
@@ -3853,8 +3854,7 @@
 
     function draw(now) {
       if (!cv.isConnected) return;
-      const w = Math.max(88, Math.round(cv.clientWidth || 240));
-      const h = Math.max(38, Math.round(cv.clientHeight || 110));
+      const { w, h } = stageSize(cv, 240, 110);
       const ctx = fitCanvas(cv, w, h);
       if (!ctx) return;
 
@@ -3956,7 +3956,7 @@
       const loopBar = loop ? Math.floor(loop.start / 4) : 0;
       const inLoop = loop && pos >= loop.start && pos < loop.end;
       const from = loop ? loopBar + (inLoop ? Math.floor((posBar - loopBar) / TA_BARS) * TA_BARS : 0) : Math.floor(posBar / TA_BARS) * TA_BARS;
-      const w = Math.max(88, Math.round(cv.clientWidth || 240)), h = Math.max(38, Math.round(cv.clientHeight || 110));
+      const { w, h } = stageSize(cv, 240, 110);
       const key = [w, h, from, device.on, loop && loop.start, loop && loop.end, JSON.stringify(device.params), cssVar('--acc', ''), Math.round(pos * 20)].join('|');
       if (key === lastKey) return;      // nothing moved: no repaint (the playhead repaints only while it moves)
       lastKey = key;

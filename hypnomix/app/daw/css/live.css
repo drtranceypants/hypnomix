@@ -94,9 +94,9 @@
 .dev-what { color: var(--tx3); font-size: var(--fs-xs); white-space: nowrap; }
 .dev-t .dev-pre { height: 14px; padding: 0 5px; border: 1px solid var(--line2); border-radius: var(--r1); background: transparent; color: var(--tx2); font-size: var(--fs-2xs); cursor: pointer; flex: none; }
 .dev-t .dev-pre:hover { color: var(--tx0); border-color: var(--acc); }
-.dev-b > .params, .pgroup > .params { flex: 1 1 auto; display: flex; flex-wrap: wrap; height: auto; min-height: min-content; max-width: 100%; align-content: flex-start; justify-content: flex-start; column-gap: clamp(8px, calc(10px * var(--dev-scale, 1)), 18px); row-gap: clamp(3px, calc(5px * var(--dev-scale, 1)), 8px); }
-.pgroup .param .label, .dev-b > .params .param .label { max-width: clamp(72px, calc(96px * var(--dev-scale, 1)), 136px); letter-spacing: 0; flex-shrink: 0; }
-.pgroup { display: flex; flex-direction: column; justify-content: flex-start; gap: var(--s1); flex: 1 1 180px; align-self: stretch; min-height: 0; min-width: 0; max-width: 100%; height: auto; }
+.dev-b > .params, .pgroup > .params { flex: 1 1 0; display: grid; grid-auto-flow: column; grid-template-rows: repeat(var(--eff-rows, var(--dev-rows, 2)), minmax(0, 1fr)); grid-auto-columns: minmax(var(--dev-col-w, 60px), max-content); height: 100%; min-height: 0; align-content: stretch; align-items: center; justify-items: center; column-gap: clamp(6px, calc(8px * var(--dev-scale, 1)), 14px); row-gap: clamp(2px, calc(4px * var(--dev-scale, 1)), 8px); overflow: hidden; }
+.pgroup .param .label, .dev-b > .params .param .label { max-width: clamp(62px, calc(76px * var(--dev-scale, 1)), 98px); letter-spacing: 0; flex-shrink: 0; }
+.pgroup { display: flex; flex-direction: column; justify-content: flex-start; gap: var(--s1); flex: 0 1 auto; align-self: stretch; min-height: 0; min-width: 0; height: 100%; }
 .pgroup + .pgroup { border-left: 1px solid var(--line2); border-left: 1px solid color-mix(in srgb, var(--line2) 72%, transparent); padding-left: var(--s3); }
 .dev.drum-rack-dev .dev-b > .params, .dev.drum-rack-dev .pgroup > .params { display: grid; grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(var(--dev-col-w, 74px), max-content); grid-template-rows: repeat(var(--eff-rows, var(--dev-rows, var(--rows, 2))), minmax(min-content, 1fr)); height: 100%; align-content: space-evenly; }
 .dev.drum-rack-dev .pgroup { justify-content: center; flex: 1 1 auto; height: 100%; }
@@ -110,7 +110,7 @@ button.pg-h:hover .pg-chev { color: var(--dev-cat, var(--acc)); }
 .param.wide .label { cursor: default; }
 .psel { width: clamp(68px, calc(76px * var(--dev-scale, 1)), 112px); height: clamp(20px, calc(22px * min(1.25, var(--ui-scale))), 26px); margin-top: 4px; padding: 0 2px; border: 1px solid var(--line2); border-radius: var(--r1); background: var(--bg3); color: var(--tx1); font-size: clamp(10.5px, calc(10.5px * min(1.2, var(--ui-scale))), 12px); }
 .psel:focus { outline: 1px solid var(--acc); }
-.dev-b .viz.real { flex: 1 1 clamp(160px, calc(190px * var(--dev-scale, 1)), 300px); min-width: 148px; width: auto; height: 100%; min-height: 0; }
+.dev-b .viz.real { flex: 1 1 clamp(132px, calc(156px * var(--dev-scale, 1)), 210px); min-width: 118px; max-width: 224px; width: auto; height: 100%; max-height: none; min-height: 0; align-self: stretch; }
 .hx-pick .pick-item.none { cursor: default; }
 .hx-pick > .label { color: var(--tx3); font-size: var(--fs-xs); }
 .dev-b > .pmore { align-self: flex-start; white-space: nowrap; }

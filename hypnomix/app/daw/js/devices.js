@@ -421,31 +421,40 @@
     root.append(chain);
     let vizRaf = 0;
     const syncDensity = () => {
-      if (!root || !root.dataset) return;
+      if (!root || !root.dataset) return 'normal';
       const rh = root.clientHeight || (root.getBoundingClientRect ? root.getBoundingClientRect().height : 0) || 220;
       const density = rh >= 176 ? 'normal' : rh >= 128 ? 'compact' : 'skinny';
       if (root.dataset.density !== density) root.dataset.density = density;
+      return density;
     };
     const syncDevScale = () => {
-      syncDensity();
+      const density = syncDensity();
       if (!chain || !chain.style || !chain.style.setProperty) return;
       const ch = chain.clientHeight || 195;
       const uiSc = HX.getUiScaleValue ? HX.getUiScaleValue() : 1;
-      const headH = Math.round((ch < 130 ? 18 : 20) * Math.min(1.35, uiSc));
-      const scRowH = Math.round(28 * Math.min(1.35, uiSc));
-      const labelAndValPerRow = 48;
-      const calcMetrics = (extraH) => {
+      const headH = Math.round((density === 'skinny' ? 18 : density === 'compact' ? 19 : 24) * Math.min(1.25, uiSc));
+      const scRowH = Math.round(26 * Math.min(1.25, uiSc));
+      const padH = density === 'skinny' ? 6 : density === 'compact' ? 10 : 14;
+      const labelAndValPerRow = density === 'skinny' ? 6 : density === 'compact' ? 30 : 40;
+      const rowGapPx = density === 'skinny' ? 2 : density === 'compact' ? 4 : 6;
+      const knobMax = density === 'skinny' ? 24 : density === 'compact' ? 30 : 46;
+      const calcMetrics = (extraH, rowCap) => {
         /* Inner vertical space actually available inside .params after card title, optional sidechain bar, group header, and padding */
-        const innerH = Math.max(36, ch - headH - extraH - 22);
-        const maxRows = innerH >= 248 ? 3 : innerH >= 146 ? 2 : 1;
-        const rowGaps = Math.max(0, maxRows - 1) * 6;
-        const availForKnobs = Math.max(18, innerH - maxRows * labelAndValPerRow - rowGaps);
-        const knobPx = HX.clamp(Math.floor(availForKnobs / maxRows), 18, 34);
-        const sc = HX.clamp(innerH / 156, 0.62, 1.45);
-        const colW = Math.round(HX.clamp(76 * Math.min(1.22, uiSc) * Math.min(1.12, Math.max(0.84, sc)), 66, 128));
-        return { innerH, maxRows, knobPx, sc, colW };
+        const innerH = Math.max(36, ch - headH - extraH - padH);
+        const maxRows = density === 'skinny'
+          ? (innerH >= 48 ? 2 : 1)
+          : density === 'compact'
+            ? (innerH >= 96 ? 2 : 1)
+            : (innerH >= 196 ? 3 : innerH >= 116 ? 2 : 1);
+        const effRows = rowCap ? Math.max(1, Math.min(rowCap, maxRows)) : maxRows;
+        const rowGaps = Math.max(0, effRows - 1) * rowGapPx;
+        const availForKnobs = Math.max(18, innerH - effRows * labelAndValPerRow - rowGaps);
+        const knobPx = HX.clamp(Math.floor(availForKnobs / effRows), 18, knobMax);
+        const sc = HX.clamp(innerH / 156, 0.62, 1.65);
+        const colW = Math.round(HX.clamp(Math.max(knobPx + 24, 62 * Math.min(1.12, uiSc) * Math.min(1.15, Math.max(0.84, sc))), 58, 92));
+        return { innerH, maxRows, effRows, knobPx, sc, colW };
       };
-      const base = calcMetrics(0);
+      const base = calcMetrics(0, 0);
       chain.style.setProperty('--dev-scale', base.sc.toFixed(3));
       chain.style.setProperty('--dev-knob', base.knobPx.toFixed(1) + 'px');
       chain.style.setProperty('--dev-rows', String(base.maxRows));
@@ -455,13 +464,26 @@
         cards.forEach((card) => {
           const cardHasSc = !!(card.querySelector && card.querySelector('.dev-sc-row:not([hidden]), .sc-row:not([hidden])'));
           const cardHasPg = !!(card.querySelector && card.querySelector('.pgroup > .pg-h'));
-          const extraH = (cardHasSc ? scRowH : 0) + (cardHasPg ? 15 : 0);
-          const m = extraH ? calcMetrics(extraH) : base;
+          const extraH = (cardHasSc ? scRowH : 0) + (cardHasPg && density !== 'skinny' ? 18 : 0);
+          const paramLists = card.querySelectorAll ? Array.from(card.querySelectorAll('.params')) : [];
+          const readMaxRows = (ps) => {
+            const attr = (ps.dataset && ps.dataset.maxRows) || (ps.getAttribute && ps.getAttribute('data-max-rows')) || (ps.attrs && ps.attrs['data-max-rows']);
+            const raw = attr ? parseInt(attr, 10) : 0;
+            if (raw > 0) return raw;
+            const n = (ps.children && ps.children.length) || (ps.kids && ps.kids.length) || 0;
+            return n <= 3 ? 1 : n <= 4 ? 2 : 3;
+          };
+          let cardWantRows = 0;
+          paramLists.forEach((ps) => {
+            const want = readMaxRows(ps);
+            if (want > cardWantRows) cardWantRows = want;
+          });
+          const m = (extraH || cardWantRows) ? calcMetrics(extraH, cardWantRows) : base;
           if (card.style && card.style.setProperty) {
-            if (extraH) {
+            if (extraH || (cardWantRows && m.knobPx !== base.knobPx) || m.sc !== base.sc) {
               card.style.setProperty('--dev-scale', m.sc.toFixed(3));
               card.style.setProperty('--dev-knob', m.knobPx.toFixed(1) + 'px');
-              card.style.setProperty('--dev-rows', String(m.maxRows));
+              card.style.setProperty('--dev-rows', String(m.effRows));
               card.style.setProperty('--dev-col-w', m.colW + 'px');
             } else if (card.style.removeProperty) {
               card.style.removeProperty('--dev-scale');
@@ -470,12 +492,12 @@
               card.style.removeProperty('--dev-col-w');
             }
           }
-          if (card.querySelectorAll) {
-            card.querySelectorAll('.params[data-max-rows]').forEach((ps) => {
-              const want = parseInt(ps.dataset.maxRows, 10) || 2;
+          paramLists.forEach((ps) => {
+            const want = readMaxRows(ps);
+            if (ps.style && ps.style.setProperty) {
               ps.style.setProperty('--eff-rows', String(Math.max(1, Math.min(want, m.maxRows))));
-            });
-          }
+            }
+          });
         });
       }
       if (!vizRaf && typeof requestAnimationFrame === 'function') {
@@ -484,7 +506,15 @@
           chain.querySelectorAll('.dev').forEach((card) => {
             if (card._viz) drawViz(card._viz.cv, card._viz.d, card._viz.t);
             if (card._stockVis && card._stockVis.sync) card._stockVis.sync();
+            if (card._hxCrtWidget && card._hxCrtWidget.sync) card._hxCrtWidget.sync();
+            if (card._samplerRedraw) card._samplerRedraw();
           });
+          if (chain.querySelectorAll) {
+            const lfoCvs = chain.querySelectorAll('canvas.lfo-cv');
+            for (let i = 0; i < lfoCvs.length; i++) {
+              if (lfoCvs[i]._lfo) drawLfoCanvas(lfoCvs[i], lfoCvs[i]._lfo, Date.now() / 1000);
+            }
+          }
           if (S.ui.bottom === 'clip' && chain._redrawClip) chain._redrawClip();
         });
       }
@@ -781,9 +811,12 @@
   let lfoRaf = null;
   function drawLfoCanvas(cv, mod, timeSec) {
     if (!cv || !cv.getContext || !HX.lfo) return;
-    const ctx = cv.getContext('2d');
+    if (cv.style) { cv.style.width = ''; cv.style.height = ''; }
+    const w = Math.max(80, Math.round(cv.clientWidth || cv.width || 156));
+    const ht = Math.max(24, Math.round(cv.clientHeight || cv.height || 38));
+    const ctx = typeof HX.fitCanvas === 'function' ? HX.fitCanvas(cv, w, ht) : cv.getContext('2d');
+    if (cv.style) { cv.style.width = ''; cv.style.height = ''; }
     if (!ctx) return;
-    const w = cv.width, ht = cv.height;
     ctx.clearRect(0, 0, w, ht);
     const bpm = (S.session && S.session.tempo) || 120;
     const pts = HX.lfo.samplePreview(mod, 48, timeSec, bpm);
@@ -2162,7 +2195,7 @@
         box.append(hd);
       }
       if (isOpen) {
-        const rows = compactCard ? (g.items.length <= 3 ? 1 : 2) : (g.items.length <= 6 ? Math.min(2, g.items.length) : Math.min(ROWS, g.items.length));
+        const rows = g.items.length <= 3 ? 1 : g.items.length <= 4 ? 2 : Math.min(ROWS, g.items.length);
         const ps = h('div.params', { 'data-max-rows': String(rows), style: { '--rows': rows, '--eff-rows': Math.min(rows, 2) } });
         g.items.forEach((x) => ps.append(control(t, d, di, x.p, x.pi, el, x.short || x.p.n)));
         box.append(ps);
@@ -2180,7 +2213,10 @@
         syncOuts(d);
       }
     }
-    if (HX.samplerUI) HX.samplerUI.decorate(t, d, body);   /* Simpler/Sampler waveform & MPE panel: js/sampler_ui.js */
+    if (HX.samplerUI) {
+      const smp = HX.samplerUI.decorate(t, d, body);   /* Simpler/Sampler waveform & MPE panel: js/sampler_ui.js */
+      if (smp && smp._redraw) el._samplerRedraw = smp._redraw;
+    }
     if (HX.drumRack) HX.drumRack.decorate(t, d, body);     /* 16-pad GM drum rack: js/drum_rack.js */
     el.append(body);
     const scBar = buildSidechainBar(t, d, di);

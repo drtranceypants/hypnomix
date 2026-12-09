@@ -5,12 +5,13 @@
 .sv-root {
   display: flex;
   flex-direction: column;
-  flex: 0 1 clamp(152px, calc(176px * var(--dev-scale, 1)), 232px);
+  flex: 1 1 clamp(228px, calc(238px * var(--dev-scale, 1)), 256px);
   width: auto;
-  min-width: 144px;
-  max-width: 244px;
+  min-width: 224px;
+  max-width: 264px;
   min-height: 0;
   height: 100%;
+  align-self: stretch;
   background: var(--bg0);
   border: 1px solid var(--line);
   border-radius: var(--r2);
@@ -48,20 +49,21 @@
 }
 
 .dev-b.eq-viz-only .sv-root {
-  flex: 1 1 clamp(210px, calc(264px * var(--dev-scale, 1)), 360px);
+  flex: 1 1 clamp(232px, calc(290px * var(--dev-scale, 1)), 430px);
   width: auto;
-  min-width: 196px;
+  min-width: 210px;
   max-width: none;
+  height: 100%;
 }
 
 /* Top compact control / mode strip */
 .sv-bar {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   flex: none;
   min-height: 24px;
-  padding: 3px 6px;
+  padding: 2px 4px;
   background: var(--bg2);
   border-bottom: 1px solid var(--line);
   overflow-x: auto;
@@ -72,7 +74,7 @@
 
 .sv-spacer {
   flex: 1 1 auto;
-  min-width: 4px;
+  min-width: 2px;
 }
 
 .sv-pills {
@@ -125,7 +127,7 @@
   background: transparent;
   color: var(--tx2);
   font: 600 max(10.5px, min(11px, var(--fs-2xs)))/1 var(--ui);
-  padding: 3px 6px;
+  padding: 2px 4px;
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
@@ -145,13 +147,13 @@
   appearance: none;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   border: 1px solid var(--line2);
   border-radius: var(--r1);
   background: var(--bg3);
   color: var(--tx1);
   font: 600 max(10.5px, min(11px, var(--fs-2xs)))/1 var(--mono);
-  padding: 3px 6px;
+  padding: 2px 4px;
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
@@ -193,18 +195,20 @@
 /* Canvas stage + floating HUD */
 .sv-stage {
   position: relative;
-  flex: 1 1 auto;
-  min-height: 86px;
+  flex: 1 1 0;
+  min-height: 64px;
   min-width: 0;
   background: var(--bg0);
   overflow: hidden;
 }
 
 .sv-canvas {
+  position: absolute;
+  inset: 0;
   display: block;
   width: 100%;
   height: 100%;
-  min-height: 86px;
+  min-height: 0;
   touch-action: none;
   cursor: crosshair;
 }
@@ -664,15 +668,16 @@
 /* Max-zoom (145%-160% / xlarge) safety */
 :root[data-scale="xlarge"] .sv-root,
 :root[data-scale="large"] .sv-root {
-  width: clamp(220px, calc(236px * var(--dev-scale, 1)), 330px);
+  flex: 1 1 clamp(228px, calc(238px * var(--dev-scale, 1)), 260px);
+  width: auto;
 }
 :root[data-scale="xlarge"] .sv-bar {
-  gap: 3px;
-  padding: 2px 5px;
+  gap: 2px;
+  padding: 2px 4px;
 }
 :root[data-scale="xlarge"] .sv-pill,
 :root[data-scale="xlarge"] .sv-seg-btn {
-  padding: 2px 5px;
+  padding: 2px 4px;
   font-size: 10.5px;
 }
 
@@ -709,9 +714,9 @@
   padding: 3px 6px;
 }
 .devices[data-density="compact"] .sv-root {
-  flex: 0 0 184px;
-  min-width: 176px;
-  max-width: 204px;
+  flex: 0 0 clamp(176px, calc(196px * var(--dev-scale, 1)), 236px);
+  min-width: 172px;
+  max-width: 244px;
   height: 100%;
 }
 .devices[data-density="compact"] .sv-bar {
@@ -726,31 +731,36 @@
   margin-left: auto;
   z-index: 2;
 }
-.devices[data-density="compact"] .sv-stage,
+.devices[data-density="compact"] .sv-stage {
+  min-height: 44px;
+}
 .devices[data-density="compact"] .sv-canvas {
-  min-height: 52px !important;
+  min-height: 0;
 }
 .devices[data-density="compact"] .dev-b .viz,
 .devices[data-density="compact"] .dev-b .viz.real {
   flex: 0 0 156px;
-  min-width: 140px;
-  max-width: 172px;
+  min-width: 136px;
+  max-width: 184px;
+  height: 100%;
+  max-height: none;
 }
 .devices[data-density="compact"] .dev-b > .params,
 .devices[data-density="compact"] .pgroup > .params {
   display: grid;
   grid-auto-flow: column;
-  grid-template-rows: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(var(--eff-rows, 2), minmax(0, 1fr));
   grid-auto-columns: minmax(58px, max-content);
-  align-content: center;
+  align-content: stretch;
   align-items: center;
-  gap: 4px 8px;
+  justify-items: center;
+  gap: 3px 8px;
   height: 100%;
   min-height: 0;
 }
 .devices[data-density="compact"] .dev .knob {
-  width: 24px;
-  height: 24px;
+  width: var(--dev-knob, 24px);
+  height: var(--dev-knob, 24px);
 }
 .devices[data-density="compact"] .param {
   min-width: 46px;
@@ -798,14 +808,14 @@
 }
 .devices[data-density="skinny"] .dev-b {
   flex-direction: row;
-  align-items: center;
+  align-items: stretch;
   gap: 6px;
   padding: 2px 5px;
 }
 .devices[data-density="skinny"] .sv-root {
-  flex: 0 0 112px;
-  min-width: 104px;
-  max-width: 120px;
+  flex: 0 0 124px;
+  min-width: 112px;
+  max-width: 144px;
   height: 100%;
 }
 .devices[data-density="skinny"] .sv-bar {
@@ -819,18 +829,21 @@
   font-size: 10.5px;
   padding: 1px 4px;
 }
-.devices[data-density="skinny"] .sv-stage,
+.devices[data-density="skinny"] .sv-stage {
+  min-height: 32px;
+  max-height: none;
+}
 .devices[data-density="skinny"] .sv-canvas {
-  min-height: 40px !important;
-  max-height: 68px;
+  min-height: 0;
+  max-height: none;
 }
 .devices[data-density="skinny"] .dev-b .viz,
 .devices[data-density="skinny"] .dev-b .viz.real {
-  flex: 0 0 112px;
-  min-width: 104px;
-  max-width: 120px;
+  flex: 0 0 120px;
+  min-width: 108px;
+  max-width: 140px;
   height: 100%;
-  max-height: 68px;
+  max-height: none;
 }
 .devices[data-density="skinny"] .pg-h {
   display: none;
@@ -839,11 +852,12 @@
 .devices[data-density="skinny"] .pgroup > .params {
   display: grid;
   grid-auto-flow: column;
-  grid-template-rows: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(var(--eff-rows, 2), minmax(0, 1fr));
   grid-auto-columns: minmax(78px, auto);
   gap: 2px 8px;
   align-items: center;
-  align-content: center;
+  align-content: stretch;
+  justify-items: start;
   height: 100%;
   min-height: 0;
 }
@@ -855,8 +869,8 @@
   min-width: 0;
 }
 .devices[data-density="skinny"] .dev .knob {
-  width: 22px;
-  height: 22px;
+  width: var(--dev-knob, 22px);
+  height: var(--dev-knob, 22px);
 }
 .devices[data-density="skinny"] .param .label {
   display: block;
