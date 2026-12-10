@@ -410,12 +410,35 @@ def threshold_for_gr(y, sr, target_gr_db, ratio, attack_ms=10, release_ms=120, k
 
 def limit(y, sr, ceiling_dbtp=-1.0, lookahead_ms=5.0, release_ms=80.0):
     """Look-ahead brickwall limiter on true peaks (4x oversampled detection). Returns (out, gr_db)."""
+    y = np.asarray(y, dtype=np.float64)
+    n = len(y)
+    if n == 0:
+        return y.copy(), np.zeros(0, dtype=np.float64)
+    if not np.all(np.isfinite(y)):
+        y = np.nan_to_num(y, nan=0.0, posinf=0.0, neginf=0.0)
     L = max(1, int(lookahead_ms / 1000 * sr))
     ceil = undb(ceiling_dbtp - 0.15)                               # small margin for inter-sample peaks
-    up = np.max(np.abs(_sig().resample_poly(y, 4, 1, axis=0)), axis=1)
-    pk = up[: (len(up) // 4) * 4].reshape(-1, 4).max(axis=1)
-    pk = np.pad(pk, (0, len(y) - len(pk)), mode="edge") if len(pk) < len(y) else pk[: len(y)]
-    pk = np.maximum(pk, np.max(np.abs(y), axis=1))
+    chunk_n, pad = int(20.0 * sr), 2048
+    if sr >= 176400:
+        pk = np.max(np.abs(y), axis=1)
+    elif n <= chunk_n + 2 * pad:
+        up = np.max(np.abs(_sig().resample_poly(y, 4, 1, axis=0)), axis=1)
+        pk = up[: (len(up) // 4) * 4].reshape(-1, 4).max(axis=1)
+        pk = np.pad(pk, (0, n - len(pk)), mode="edge") if len(pk) < n else pk[:n]
+        pk = np.maximum(pk, np.max(np.abs(y), axis=1))
+    else:
+        # Chunked 4x true-peak detection (matches true_peak()): keeps peak RAM small on full songs.
+        pk = np.empty(n, dtype=np.float64)
+        for a in range(0, n, chunk_n):
+            b = min(n, a + chunk_n)
+            lo, hi = max(0, a - pad), min(n, b + pad)
+            up = np.max(np.abs(_sig().resample_poly(y[lo:hi], 4, 1, axis=0)), axis=1)
+            seg = up[(a - lo) * 4:(b - lo) * 4]
+            m = len(seg) // 4
+            p_seg = seg[: m * 4].reshape(m, 4).max(axis=1)
+            if m < (b - a):
+                p_seg = np.pad(p_seg, (0, (b - a) - m), mode="edge")
+            pk[a:b] = np.maximum(p_seg, np.max(np.abs(y[a:b]), axis=1))
     req = db(np.minimum(1.0, ceil / np.maximum(pk, 1e-12)))      # dB gain needed per sample (<= 0)
     # h[k] = min(req[k … k+L]): forward-looking hold, so the gain is already down when the peak arrives
     h = _ndi().minimum_filter1d(req, size=L + 1, origin=-(L // 2) if L > 1 else 0, mode="nearest")
@@ -452,11 +475,59 @@ def deess(y, sr, freq=6500, threshold_db=-30, ratio=4, max_gr_db=8):
     return (y - hp) + hp * undb(g)[:, None], g
 
 
-def saturate(y, drive_db=3.0, mix=1.0):
-    """tanh soft saturation, level-compensated. Adds harmonics that help small speakers hear bass."""
-    d = undb(drive_db)
-    wet = np.tanh(y * d) / np.tanh(d)
-    return y * (1 - mix) + wet * mix
+_SAT_OS_FILT: dict[int, np.ndarray] = {}
+
+
+def _sat_os_filter(factor: int) -> np.ndarray:
+    h = _SAT_OS_FILT.get(factor)
+    if h is None:
+        ntaps = 120 * factor + 1
+        h = _sig().firwin(ntaps, 0.95 / factor, window=("kaiser", 10.0))[:, None]
+        _SAT_OS_FILT[factor] = h
+    return h
+
+
+def saturate(y, drive_db=3.0, mix=1.0, oversample=4, block=1 << 18, context=512):
+    """tanh soft saturation, level-compensated and oversampled to suppress aliasing."""
+    y = np.asarray(y, dtype=np.float64)
+    if not y.size:
+        return y.copy()
+    if not np.all(np.isfinite(y)):
+        y = np.nan_to_num(y, nan=0.0, posinf=0.0, neginf=0.0)
+    mix = float(mix)
+    if mix <= 0.0:
+        return y.copy()
+    d = float(undb(drive_db))
+    inv = 1.0 / math.tanh(d) if abs(d) > 1e-9 else 1.0
+    osf = int(oversample) if oversample else 1
+    if osf > 1 and len(y) >= 16:
+        was_1d = y.ndim == 1
+        y2 = y[:, None] if was_1d else y
+        h = _sat_os_filter(osf)
+        oaconvolve = _sig().oaconvolve
+        n = len(y2)
+        blk = max(1, min(int(block), (1 << 20) // osf))
+        ctx = max(int(context), (len(h) // (2 * osf)) + 64)
+        wet = np.empty_like(y2)
+        for a in range(0, n, blk):
+            b = min(n, a + blk)
+            lo, hi = max(0, a - ctx), min(n, b + ctx)
+            seg = np.ascontiguousarray(y2[lo:hi], dtype=np.float64)
+            up = np.zeros((osf * len(seg), seg.shape[1]), dtype=np.float64)
+            up[::osf] = float(osf) * seg
+            up = oaconvolve(up, h, axes=0, mode="same")
+            np.multiply(up, d, out=up)
+            np.tanh(up, out=up)
+            np.multiply(up, inv, out=up)
+            dn = oaconvolve(up, h, axes=0, mode="same")[::osf]
+            wet[a:b] = dn[a - lo:a - lo + (b - a)]
+        if was_1d:
+            wet = wet[:, 0]
+    else:
+        wet = np.tanh(y * d) * inv
+    if mix >= 1.0:
+        return wet
+    return y * (1.0 - mix) + wet * mix
 
 
 # ---------------------------------------------------------------- space
