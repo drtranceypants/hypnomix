@@ -63,7 +63,7 @@ READ_ONLY = {
     "check": ("--against", "--allow-removed"),
     "takes": ("--bpm", "--start-beat", "--section-bars", "--beats-per-bar", "--no-pitch"),
     "scan": ("--mix", "--ref", "--backing", "--key", "--like", "--only", "--vocal-track", "--lead-track",
-             "--timing-track", "--jobs", "--deep", "--quick", "--since"),
+             "--timing-track", "--jobs", "--deep", "--quick", "--quick-mix", "--since"),
     "distortion": ("--post", "--mix", "--track", "--include-off", "--no-harmonics", "--min-severity"),
     "edges": ("--tracks", "--names", "--all-tracks", "--look", "--range", "--max-fade-ms", "--loss", "--cut-range",
               "--swell-s", "--fix-fade-ms"),

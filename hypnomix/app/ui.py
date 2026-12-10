@@ -406,6 +406,7 @@ function homeView() {
     <div class="row"><label for="mixp">Bounce of the mix <span class="note">(optional)</span></label><input type="text" id="mixp" data-form="mix" placeholder="paste its path: adds loudness, release checks and the key" value="${esc(f.mix)}">${ch ? '<button data-pick="mix:audio">Choose…</button>' : ''}${f.mix ? '<button data-clear="mix">Clear</button>' : ''}</div>
     <div class="row"><label for="likep">A song you love <span class="note">(optional)</span></label><input type="text" id="likep" data-form="like" placeholder="paste its path: compare tone, dynamics and width with it" value="${esc(f.like)}">${ch ? '<button data-pick="like:audio">Choose…</button>' : ''}${f.like ? '<button data-clear="like">Clear</button>' : ''}</div>
     <div class="row"><label for="key">Key <span class="note">(optional)</span></label><input type="text" id="key" placeholder='e.g. F# major: needed before any vocal tuning is applied' value="${esc(f.key)}"></div>
+    <div class="row"><label for="quick_mix">Quick Mix / Master</label><input type="checkbox" id="quick_mix" ${f.quick_mix ? 'checked' : ''}> <span class="note">Skip slow review &amp; repair checks (pitch, timing, clicks, breaths) and jump straight to mixing &amp; mastering fixes</span></div>
     <div class="row"><label for="deep">Deep scan</label><input type="checkbox" id="deep" ${f.deep ? 'checked' : ''}> <span class="note">Also render every track to check frequency clashes and mic phase (slower)</span></div>
     ${(() => {
       const src = (f.source || '').trim();
@@ -836,7 +837,7 @@ document.addEventListener('click', async e => {
     else if (b.id === 'scan') {
       const src = $('#src'); if (src && src.value) S.form.source = barePath(src.value);
       if (!S.form.source) { showMsg('Choose a song first, or paste the path of one.', 'hint'); return; }
-      S.form.key = $('#key').value; S.form.deep = $('#deep').checked; if ($('#devices')) S.form.devices = $('#devices').checked; saveForm();
+      S.form.key = $('#key').value; S.form.deep = $('#deep').checked; if ($('#quick_mix')) S.form.quick_mix = $('#quick_mix').checked; if ($('#devices')) S.form.devices = $('#devices').checked; saveForm();
       await post('/api/scan', S.form); await startJob();
     }
     else if (ds.open) await openReview(ds.open);

@@ -289,6 +289,7 @@ def _is_true_peak_finding(f):
 
 _VALID_PITCH_ROLES = frozenset(("vocals", "strings", "brass", "guitar", "bass", "keys", "all"))
 _VALID_TIMING_ROLES = frozenset(("drums", "bass", "melodic", "vocals", "all"))
+_VALID_SCAN_MODES = frozenset(("quick", "quick_mix", "mastering"))
 
 
 def _map_song_sections(session, meta, say=None):
@@ -312,11 +313,12 @@ def _map_song_sections(session, meta, say=None):
     return meta
 
 
-def start_scan(srv, save=True, only=None, options=None):
+def start_scan(srv, save=True, only=None, options=None, scan_mode=None):
     """Start the scan job. A session with unsaved changes is saved first when `save` (the route passes only the
     person's explicit "save": true; the Assistant's scan_session passes the default, after its card, which says it saves,
     was approved); with save False it raises Unsaved and nothing is done. When `only` is a list of scan groups
-    without 'mix', the slow full mix bounce is skipped."""
+    without 'mix', the slow full mix bounce is skipped. When `scan_mode` is 'quick_mix', slow review/repair checks
+    (pitch, timing, clicks, recordings, hygiene) are skipped in favor of mixing/mastering checks."""
     engine = _engine()
     try:                                # a value the Assistant's Hear it is trying is put back first: never saved, never bounced
         from hypnomix.app import chat as _chat
@@ -366,8 +368,12 @@ def start_scan(srv, save=True, only=None, options=None):
         if clip_warn:
             say(clip_warn)
         from hypnomix.core import atomic
-        meta = dict(session=str(session), mix=str(mix), when=time.time(), scan_mode="mastering")
+        meta = dict(session=str(session), mix=str(mix), when=time.time(), scan_mode=resolved_mode)
+        if only_clean:
+            meta["only"] = only_clean
         _map_song_sections(session, meta, say)
+        if resolved_mode == "quick_mix":
+            say("quick mix & master scan — skipped slow repair checks (pitch, timing, clicks, breaths); focusing on mix balance, loudness, EQ & compression")
         if clip_warn:
             meta["clip_warning"] = clip_warn
             meta["bounce_clipped"] = "clipped copy" in clip_warn
@@ -375,11 +381,24 @@ def start_scan(srv, save=True, only=None, options=None):
 
     from hypnomix.workflow import scan_project as _SP
     valid_groups = set(_SP.GROUPS)
+    mode_clean = str(scan_mode).strip().lower() if isinstance(scan_mode, str) else ""
+    if mode_clean not in _VALID_SCAN_MODES:
+        mode_clean = ""
     only_clean = []
     if isinstance(only, (list, tuple)):
         only_clean = [str(g).strip().lower() for g in only if str(g).strip().lower() in valid_groups]
         only_clean = list(dict.fromkeys(only_clean))
+    if mode_clean == "quick_mix" and not only_clean:
+        only_clean = list(_SP.QUICK_MIX_GROUPS)
     need_mix_bounce = (not only_clean) or ("mix" in only_clean)
+    if mode_clean:
+        resolved_mode = mode_clean
+    elif not need_mix_bounce:
+        resolved_mode = "quick"
+    elif only_clean and set(only_clean).issubset(set(_SP.QUICK_MIX_GROUPS)):
+        resolved_mode = "quick_mix"
+    else:
+        resolved_mode = "mastering"
 
     opts = options if isinstance(options, dict) else {}
     pitch_roles = [str(r).strip().lower() for r in (opts.get("pitch_roles") or []) if str(r).strip().lower() in _VALID_PITCH_ROLES]
@@ -416,7 +435,7 @@ def start_scan(srv, save=True, only=None, options=None):
     ]
     srv.run_job("scan", f"Review: {session.name}", steps, d)
     return {"job": job["id"], "dir": str(d), "session": str(session), "only": only_clean,
-            "scan_mode": "mastering" if need_mix_bounce else "quick"}
+            "scan_mode": resolved_mode}
 
 
 # ---------------------------------------------------------------- findings
@@ -1126,7 +1145,10 @@ def handle_post(srv, path, body):
             options = body.get("options")
             if options is not None and not isinstance(options, dict):
                 raise ValueError("options must be an object")
-            return 200, start_scan(srv, body.get("save") is True, only=only, options=options)
+            scan_mode = body.get("scan_mode")
+            if scan_mode is not None and not isinstance(scan_mode, str):
+                raise ValueError("scan_mode must be a string")
+            return 200, start_scan(srv, body.get("save") is True, only=only, options=options, scan_mode=scan_mode)
         except Unsaved:
             return 409, {"error": "unsaved", "dirty": True}
     if path == "/api/dawreview/decide":
