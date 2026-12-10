@@ -1275,7 +1275,7 @@ def note_ran(prog):
             return []
         gone = []
         with _addon_lock(create=False):
-            if ver == manifest()["engine"]:
+            if ver == target_version():
                 for p in root().iterdir():
                     # only OLDER versions: a newer one belongs to a newer app (someone who opened an older copy of HypnoMix
                     # must not lose the engine the newer app added)

@@ -38,31 +38,29 @@ def flat(text):
 
 
 # ================================================================ DOCS
-class OneDownloadToday(unittest.TestCase):
-    """There is one app and one installer for everyone; HypnoMix Studio is an add-on, not a second download, and it is not
-    available yet. Nothing in the repository says otherwise."""
-    CLAIMS = re.compile(r"\btwo downloads\b|download page (asks|offers the same)|offers the same (choice|two)"
-                        r"|choose (the )?Hypnomix Assistant|(page|setup) offers? two\b|\bboth downloads\b|offer two:", re.I)
+class TwoInstallersContract(unittest.TestCase):
+    """HypnoMix ships two separate installers per platform: HypnoMix (DAW, verified engine built in) and
+    HypnoMix Standalone (pure MIT, with HypnoMix Studio still available as an optional add-on from Setup)."""
 
-    def test_no_file_in_the_repository_claims_a_second_download_is_on_offer(self):
-        for p in repo_text_files():
-            if p.relative_to(ROOT).parts[0] == "tests":                 # the tests quote the old wording to forbid it
-                continue
-            for m in self.CLAIMS.finditer(flat(p.read_text(encoding="utf-8", errors="replace"))):
-                self.fail(f"{p.relative_to(ROOT)}: {m.group(0)!r} says or implies a second download")
-
-    def test_the_first_sentences_say_there_is_one_download_and_the_daw_is_an_add_on(self):
+    def test_docs_and_setup_describe_both_installers_consistently(self):
         a = flat(read("hypnomix/app/wiki/articles/20-install.html"))
-        self.assertRegex(a, r"One download\.</b> The download page has one installer for each computer, the same for everyone")
-        self.assertRegex(a, r"add-on you add from the app's Setup only if you want it")
+        self.assertRegex(a, r"Two separate installers\.</b> The download page has two installers for each computer")
+        self.assertIn("HypnoMix Standalone", a)
+        self.assertIn("optional add-on in Setup", a)
         g = flat(read("docs/guides/09-setup-and-ai.md"))
-        self.assertIn("It is an **add-on**, not a second download", g)
+        self.assertIn("two separate installers", g.lower())
+        self.assertIn("HypnoMix Standalone", g)
         self.assertIn("Add HypnoMix Studio", g)
         s = flat(read("hypnomix/app/setup.py"))
-        self.assertIn("There is one app and one installer for everyone", s)
+        self.assertIn("two installers per platform", s.lower())
+        self.assertIn("HypnoMix Standalone", s)
         self.assertIn("Add HypnoMix Studio", read("hypnomix/app/setup.js"))
-        self.assertIn("One download for everyone", read("README.md"))
-        self.assertIn("one app and one installer", flat(read("packaging/README.md")))
+        r = read("README.md")
+        self.assertIn("Two separate installers", r)
+        self.assertIn("HypnoMix Standalone", r)
+        p = flat(read("packaging/README.md"))
+        self.assertIn("two separate installers per platform", p.lower())
+        self.assertIn("HypnoMix Standalone", p)
 
 
 class VocalLevelByHand(unittest.TestCase):
@@ -139,11 +137,12 @@ class RoadmapAndPages(unittest.TestCase):
         self.assertIn("`--kind reaper`, the one with the full scan, hear, apply loop", r)
         self.assertIn("gives the full loop", flat(read("hypnomix/app/wiki/articles/25-chores.html")))
 
-    def test_the_guide_says_the_daw_is_added_from_setup_and_not_a_download(self):
+    def test_the_guide_says_the_daw_is_bundled_in_daw_edition_and_optional_in_standalone(self):
         g = flat(read("docs/guides/09-setup-and-ai.md"))
         self.assertNotIn("it will be offered there once it is released", g)
         self.assertNotIn("the download page will offer it", g)
-        self.assertIn("not a second download", g)
+        self.assertIn("two separate installers", g.lower())
+        self.assertIn("Add HypnoMix Studio", g)
 
     def test_the_roadmap_gives_the_app_and_the_standalone_page_their_own_thresholds(self):
         r = flat(read("docs/ROADMAP.md"))

@@ -78,7 +78,7 @@ STUDIO_FEATURES = (
             "Start a fresh session right away with one-click New Project (creates a uniquely named "
             "Untitled set) or open File -> New Set… (⌘N) to pick a custom folder and name."
         ),
-        ui_action={"action": "open_dialog", "params": {"dialog": "new_project"}},
+        ui_action={"action": "open_dialog", "params": {"dialog": "new_set_dialog"}},
     ),
     dict(
         id="open_existing_session",
@@ -286,7 +286,7 @@ STUDIO_FEATURES = (
             "1-click in-timeline AI stem separation splits any audio clip into color-coded Drums, Bass, "
             "Vocals, Guitar, Piano, and Other tracks aligned on the timeline in one undo step."
         ),
-        ui_action={"action": "open_dialog", "params": {"dialog": "stem_separate"}},
+        ui_action=None,
     ),
     dict(
         id="slice_midi",
@@ -302,7 +302,7 @@ STUDIO_FEATURES = (
             "Convert any audio clip into editable MIDI notes (transients, drums, monophonic melody, "
             "or polyphonic chords) on a new MIDI track in one undo step."
         ),
-        ui_action={"action": "open_dialog", "params": {"dialog": "slice_midi"}},
+        ui_action=None,
     ),
     dict(
         id="arranger",
@@ -328,7 +328,7 @@ STUDIO_FEATURES = (
             "Automatically analyzes Arrangement tracks to slice loopable song sections into "
             "ready-to-launch Session scenes."
         ),
-        ui_action={"action": "open_dialog", "params": {"dialog": "auto_scenes"}},
+        ui_action={"action": "set_view", "params": {"view": "session"}},
     ),
     dict(
         id="groove_drummer",
@@ -413,7 +413,7 @@ STUDIO_FEATURES = (
             "Play/Stop (Space), Record (F9), Go to Start (Home), Metronome (K or O), Loop (L), "
             "Follow Playhead (F), Low-Latency Monitoring (⌥L), Undo (⌘Z), Redo (⇧⌘Z), Save (⌘S), Save As (⇧⌘S)."
         ),
-        ui_action={"action": "transport", "params": {"command": "toggle_play"}},
+        ui_action=None,
     ),
     dict(
         id="export_audio",
@@ -605,16 +605,15 @@ _PANEL_ALIASES = {
 }
 
 _DIALOGS = (
-    "open_session", "new_project", "new_set_dialog", "import_project", "export",
+    "open_session", "new_set_dialog", "import_project", "export",
     "settings", "shortcuts", "templates", "tour", "setup", "hypnojam",
-    "stem_separate", "slice_midi", "arranger", "groove_drummer", "auto_scenes", "theme",
+    "arranger", "groove_drummer", "theme",
 )
 _DIALOG_ALIASES = {
     "open": "open_session",
     "open_existing_session": "open_session",
     "scan_projects": "open_session",
     "scan_local_projects": "open_session",
-    "new": "new_project",
     "new_set": "new_set_dialog",
     "import": "import_project",
     "export_audio": "export",
@@ -627,34 +626,12 @@ _DIALOG_ALIASES = {
     "setup_wizard": "setup",
     "mrt3": "hypnojam",
     "jam": "hypnojam",
-    "stems": "stem_separate",
-    "stem_split": "stem_separate",
-    "separate_stems": "stem_separate",
-    "audio_to_midi": "slice_midi",
-    "basic_pitch": "slice_midi",
     "drummer": "groove_drummer",
-    "autoscenes": "auto_scenes",
     "themes": "theme",
     "colors": "theme",
 }
 
 _SETTINGS_TABS = ("audio", "midi", "plugins", "monitoring", "general", "record_warp_launch", "generative", "templates")
-_STEM_MODES = ("4stem", "6stem", "vocals")
-_MIDI_MODES = ("transients", "drums", "melody", "harmony")
-
-_TRANSPORT_CMDS = ("play", "stop", "toggle_play", "record", "metronome", "loop", "follow")
-_TRANSPORT_ALIASES = {
-    "start": "play",
-    "pause": "stop",
-    "toggle": "toggle_play",
-    "play_stop": "toggle_play",
-    "rec": "record",
-    "arm": "record",
-    "click": "metronome",
-    "metro": "metronome",
-    "cycle": "loop",
-    "follow_playhead": "follow",
-}
 
 _VOICE_CMDS = ("start", "stop", "speak_on", "speak_off")
 _VOICE_ALIASES = {
@@ -668,7 +645,6 @@ _VOICE_ALIASES = {
     "mute": "speak_off",
 }
 
-_HISTORY_CMDS = ("undo", "redo")
 _ZOOM_CMDS = ("in", "out", "reset", "fit")
 _THEMES = (
     "dark", "session-classic", "session-mid-dark", "midnight", "forest", "crimson",
@@ -708,21 +684,12 @@ UI_ACTIONS = {
         "params": {
             "dialog": _DIALOGS,
             "tab": "optional_settings_tab",
-            "mode": "optional_tool_mode",
         },
-        "description": "Open a Studio dialog or workflow tool.",
-    },
-    "transport": {
-        "params": {"command": _TRANSPORT_CMDS},
-        "description": "Control transport playback, record, metronome, loop, or follow.",
+        "description": "Open a passive Studio dialog or tool panel (waits for user confirmation; never mutates session state).",
     },
     "voice": {
         "params": {"command": _VOICE_CMDS},
         "description": "Start/stop Voice Mode or toggle Read Replies Aloud.",
-    },
-    "history": {
-        "params": {"command": _HISTORY_CMDS},
-        "description": "Trigger Undo or Redo in Studio.",
     },
     "zoom": {
         "params": {"command": _ZOOM_CMDS},
@@ -766,7 +733,6 @@ _LABELS = {
     },
     "dialog": {
         "open_session": "Open Existing Session",
-        "new_project": "New Project",
         "new_set_dialog": "New Set dialog",
         "import_project": "Import Project",
         "export": "Export Audio / Stems",
@@ -776,11 +742,8 @@ _LABELS = {
         "tour": "Guided Interactive Tour",
         "setup": "Setup Wizard",
         "hypnojam": "HypnoJam (MRT3)",
-        "stem_separate": "AI Stem Separation",
-        "slice_midi": "Audio-to-MIDI",
         "arranger": "Arranger",
         "groove_drummer": "Groove Drummer",
-        "auto_scenes": "Auto Scenes",
         "theme": "Theme & Colors",
     },
     "tab": {
@@ -872,24 +835,7 @@ def validate_ui_action(action, params=None):
         if raw.get("tab") not in (None, ""):
             t = _pick_enum(raw["tab"], _SETTINGS_TABS, {}, "tab")
             clean["tab"] = t
-        if raw.get("mode") not in (None, ""):
-            modes = _STEM_MODES if d == "stem_separate" else _MIDI_MODES if d == "slice_midi" else (_STEM_MODES + _MIDI_MODES)
-            md = _pick_enum(raw["mode"], modes, {}, "mode")
-            clean["mode"] = md
         summary = f"Opened {_LABELS['dialog'][d]}"
-    elif act == "transport":
-        cmd = _pick_enum(raw.get("command"), _TRANSPORT_CMDS, _TRANSPORT_ALIASES, "command")
-        clean["command"] = cmd
-        labels = {
-            "play": "Started playback",
-            "stop": "Stopped playback",
-            "toggle_play": "Toggled playback",
-            "record": "Toggled recording",
-            "metronome": "Toggled metronome",
-            "loop": "Toggled loop playback",
-            "follow": "Toggled follow playhead",
-        }
-        summary = labels[cmd]
     elif act == "voice":
         cmd = _pick_enum(raw.get("command"), _VOICE_CMDS, _VOICE_ALIASES, "command")
         clean["command"] = cmd
@@ -900,10 +846,6 @@ def validate_ui_action(action, params=None):
             "speak_off": "Turned Read Replies Aloud off",
         }
         summary = labels[cmd]
-    elif act == "history":
-        cmd = _pick_enum(raw.get("command"), _HISTORY_CMDS, {}, "command")
-        clean["command"] = cmd
-        summary = "Undid last change" if cmd == "undo" else "Redid last change"
     elif act == "zoom":
         cmd = _pick_enum(raw.get("command"), _ZOOM_CMDS, {}, "command")
         clean["command"] = cmd
@@ -1022,12 +964,15 @@ def system_prompt_guide():
         "HypnoMix Studio UI Guide & Direct Actions:\n"
         "- Answering 'where is X?' / 'how do I Y?': give a short plain-English answer naming the exact menu path, "
         "button, and shortcut. Call studio_help(query) whenever you want to verify any Studio feature location.\n"
-        "- Doing UI actions directly: call studio_ui_action(action, params) to switch views, change Simple/Advanced "
-        "layout or DAW Emulator, open any tool/dialog, toggle panels, control transport/voice/zoom/theme, undo/redo, "
-        "or open app tabs immediately without asking the user to click.\n"
-        "- Safety: studio_ui_action only runs allowlisted non-destructive UI actions. Any edit to session tracks, "
-        "faders, plug-ins, regions, saves, scans, or files MUST still use the daw_* / scan_session / run_hypnomix "
-        "tools with their normal Approve / Cancel card.\n"
+        "- Doing UI actions directly: when in Studio, call studio_ui_action(action, params) to switch views, "
+        "change Simple/Advanced layout or DAW Emulator, open passive dialogs/panels (Open Existing Session, New Set "
+        "dialog, Import Project, Export, Settings, Shortcuts, Templates, Tour, Setup, HypnoJam, Arranger, Groove "
+        "Drummer, Theme), toggle panels, control Voice Mode / Read Replies Aloud, zoom, theme, or open app tabs "
+        "immediately without asking the user to click.\n"
+        "- Safety: studio_ui_action ONLY controls non-destructive UI chrome and passive dialogs — it NEVER runs "
+        "transport, recording, undo/redo, immediate project creation, stem separation, audio-to-MIDI, or auto-scenes. "
+        "Any engine/transport/undo/track/mix/plugin/region/save/scan/file action MUST use the daw_* / scan_session / "
+        "run_hypnomix tools with their normal Approve / Cancel card.\n"
         "- Views: Arrange (⌘1), Session (⌘2), Mixer & Groups (⌘3, ⌘G), Review/Scan (⌘4), Record (⌘5, F9), "
         "DJ Mode (⌘6), Modular Rack (⌘8), 32-Track Loop Station (⌘9), Control Surface Companion/Push 3 (⌥⇧P).\n"
         "- Modes & Emulators: Simple vs Advanced mode (set_layout_mode); DAW Emulators (set_emulator · ⇧⌘E): "

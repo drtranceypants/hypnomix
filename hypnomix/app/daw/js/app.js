@@ -3739,12 +3739,18 @@
     HX.userMock = true; HX.engineLost = false; HX.dirty = false;
     HX.loadMock(); setMode('demo'); setConn(null, idleLabel());
     HX.$('#sessionName').textContent = S.session.name;
-    /* Load demo song with AI Chat + Devices visible in the bottom bar by default */
+    /* Load demo song: in Simple Mode keep Devices & Library collapsed (AI-first); in Advanced Mode show AI + Devices */
+    const simpleLayout = (HX.layoutMode && typeof HX.layoutMode.get === 'function')
+      ? (HX.layoutMode.get() === 'simple')
+      : (typeof document !== 'undefined' && document.documentElement && document.documentElement.dataset && document.documentElement.dataset.layoutMode === 'simple');
     S.ui.bottom = 'devices';
     if (S.ui.view !== 'record' && S.ui.view !== 'dj') {
-      app.classList.remove('dock-min', 'bottom-min', 'as-clip-hide', 'as-view-hide');
+      app.classList.remove('dock-min', 'as-clip-hide', 'as-view-hide');
       HX.prefs.set('dockMin', false);
-      HX.prefs.set('bottomMin', false);
+      if (!simpleLayout) {
+        app.classList.remove('bottom-min');
+        HX.prefs.set('bottomMin', false);
+      }
     }
     HX.emit('bottom');
     HX.syncPanelToggles();

@@ -85,13 +85,12 @@ class TestStudioGuide(unittest.TestCase):
             ("toggle_panel", {"panel": "library", "visible": True}, "toggle_panel", {"panel": "browser", "visible": True}),
             ("toggle_panel", {"panel": "devices"}, "toggle_panel", {"panel": "devices"}),
             ("open_dialog", {"dialog": "open_session"}, "open_dialog", {"dialog": "open_session"}),
+            ("open_dialog", {"dialog": "new_set_dialog"}, "open_dialog", {"dialog": "new_set_dialog"}),
             ("open_dialog", {"dialog": "settings", "tab": "audio"}, "open_dialog", {"dialog": "settings", "tab": "audio"}),
-            ("open_dialog", {"dialog": "stem_separate", "mode": "6stem"}, "open_dialog", {"dialog": "stem_separate", "mode": "6stem"}),
-            ("open_dialog", {"dialog": "slice_midi", "mode": "harmony"}, "open_dialog", {"dialog": "slice_midi", "mode": "harmony"}),
-            ("transport", {"command": "play"}, "transport", {"command": "play"}),
-            ("transport", {"command": "click"}, "transport", {"command": "metronome"}),
+            ("open_dialog", {"dialog": "hypnojam"}, "open_dialog", {"dialog": "hypnojam"}),
+            ("open_dialog", {"dialog": "arranger"}, "open_dialog", {"dialog": "arranger"}),
+            ("open_dialog", {"dialog": "groove_drummer"}, "open_dialog", {"dialog": "groove_drummer"}),
             ("voice", {"command": "speak_on"}, "voice", {"command": "speak_on"}),
-            ("history", {"command": "undo"}, "history", {"command": "undo"}),
             ("zoom", {"command": "fit"}, "zoom", {"command": "fit"}),
             ("set_theme", {"theme": "midnight", "scheme": "cyan"}, "set_theme", {"theme": "midnight", "scheme": "cyan"}),
             ("open_app_tab", {"tab": "workshop"}, "open_app_tab", {"tab": "workshop"}),
@@ -101,6 +100,32 @@ class TestStudioGuide(unittest.TestCase):
             self.assertEqual(res["action"], want_act, (action, params))
             self.assertEqual(res["params"], want_params, (action, params))
             self.assertTrue(res["summary"])
+
+    def test_validate_ui_action_rejects_mutating_session_and_transport_actions(self):
+        mutating_cases = [
+            ("history", {"command": "undo"}),
+            ("history", {"command": "redo"}),
+            ("transport", {"command": "record"}),
+            ("transport", {"command": "play"}),
+            ("transport", {"command": "stop"}),
+            ("transport", {"command": "toggle_play"}),
+            ("transport", {"command": "metronome"}),
+            ("transport", {"command": "loop"}),
+            ("transport", {"command": "follow"}),
+            ("open_dialog", {"dialog": "new_project"}),
+            ("open_dialog", {"dialog": "new"}),
+            ("open_dialog", {"dialog": "stem_separate"}),
+            ("open_dialog", {"dialog": "stem_separate", "mode": "6stem"}),
+            ("open_dialog", {"dialog": "stems"}),
+            ("open_dialog", {"dialog": "slice_midi"}),
+            ("open_dialog", {"dialog": "slice_midi", "mode": "harmony"}),
+            ("open_dialog", {"dialog": "basic_pitch"}),
+            ("open_dialog", {"dialog": "auto_scenes"}),
+            ("open_dialog", {"dialog": "autoscenes"}),
+        ]
+        for action, params in mutating_cases:
+            with self.assertRaises(ValueError, msg=f"Must reject mutating action {(action, params)}"):
+                SG.validate_ui_action(action, params)
 
     def test_validate_ui_action_rejects_arbitrary_js_and_invalid_inputs(self):
         bad_cases = [
@@ -164,12 +189,18 @@ class TestChatStudioIntegration(unittest.TestCase):
         self.assertIn("HypnoMix Studio UI Guide & Direct Actions", sp)
         self.assertIn("studio_help", sp)
         self.assertIn("studio_ui_action", sp)
-        tools = CH.anthropic_tools()
-        names = {t["name"] for t in tools}
+        # Outside Studio (Standalone main-app tab), studio_help is offered but studio_ui_action is hidden
+        standalone_tools = CH.anthropic_tools()
+        standalone_names = {t["name"] for t in standalone_tools}
+        self.assertIn("studio_help", standalone_names)
+        self.assertNotIn("studio_ui_action", standalone_names)
+        # Inside Studio, both studio_help and studio_ui_action are offered with strict schemas
+        studio_tools = CH.anthropic_tools(studio=True)
+        names = {t["name"] for t in studio_tools}
         self.assertIn("studio_help", names)
         self.assertIn("studio_ui_action", names)
         for name in ("studio_help", "studio_ui_action"):
-            t = next(x for x in tools if x["name"] == name)
+            t = next(x for x in studio_tools if x["name"] == name)
             self.assertTrue(t["strict"])
             self.assertFalse(t["input_schema"]["additionalProperties"])
 
@@ -192,10 +223,33 @@ class TestChatStudioIntegration(unittest.TestCase):
         self.assertEqual(queued[0]["action"], "set_emulator")
         self.assertEqual(queued[0]["params"], {"emulator": "gb"})
 
-        # Invalid actions are rejected cleanly and never queued
-        bad = CH.tool("studio_ui_action", {"action": "run_js", "params": '{"js":"alert(1)"}'})
-        self.assertTrue(bad.startswith("error:"))
+        # Mutating session/transport/job actions are rejected cleanly and never queued
+        for act, prm in (
+            ("history", '{"command":"undo"}'),
+            ("history", '{"command":"redo"}'),
+            ("transport", '{"command":"record"}'),
+            ("transport", '{"command":"play"}'),
+            ("open_dialog", '{"dialog":"new_project"}'),
+            ("open_dialog", '{"dialog":"stem_separate"}'),
+            ("open_dialog", '{"dialog":"slice_midi"}'),
+            ("open_dialog", '{"dialog":"auto_scenes"}'),
+            ("run_js", '{"js":"alert(1)"}'),
+        ):
+            bad = CH.tool("studio_ui_action", {"action": act, "params": prm})
+            self.assertTrue(bad.startswith("error:"), f"Expected error for {(act, prm)}, got {bad!r}")
         self.assertEqual(len(CH.state()["ui_actions"]), 1)
+
+        # Server-side acknowledgement clears executed actions so second tabs never replay them
+        code, ack_res = CH.handle_post("/api/chat/ui-actions/ack", {"ids": [data["id"]]})
+        self.assertEqual(code, 200)
+        self.assertEqual(ack_res["removed"], 1)
+        self.assertEqual(CH.state()["ui_actions"], [])
+
+        # Existing Gemini key is preserved on restore_prev_key rollback
+        CH.update_settings({"provider": "gemini", "key": "AIzaOldWorkingKey1111"})
+        CH.update_settings({"provider": "gemini", "key": "AIzaBadReplacement2222"})
+        CH.update_settings({"provider": "gemini", "restore_prev_key": True})
+        self.assertEqual(CH.active("gemini")[4], "AIzaOldWorkingKey1111")
 
         CH.reset()
         self.assertEqual(CH.state()["ui_actions"], [])
@@ -530,7 +584,7 @@ const actions = [
   { id: 'a5', action: 'toggle_panel', params: { panel: 'browser', visible: false } },
   { id: 'a6', action: 'toggle_panel', params: { panel: 'push3', visible: true } },
   { id: 'a7', action: 'open_dialog', params: { dialog: 'open_session' } },
-  { id: 'a8', action: 'open_dialog', params: { dialog: 'new_project' } },
+  { id: 'a8', action: 'open_dialog', params: { dialog: 'new_set_dialog' } },
   { id: 'a9', action: 'open_dialog', params: { dialog: 'export' } },
   { id: 'a10', action: 'open_dialog', params: { dialog: 'settings', tab: 'audio' } },
   { id: 'a11', action: 'open_dialog', params: { dialog: 'shortcuts' } },
@@ -538,33 +592,35 @@ const actions = [
   { id: 'a13', action: 'open_dialog', params: { dialog: 'tour' } },
   { id: 'a14', action: 'open_dialog', params: { dialog: 'setup' } },
   { id: 'a15', action: 'open_dialog', params: { dialog: 'hypnojam' } },
-  { id: 'a16', action: 'open_dialog', params: { dialog: 'stem_separate', mode: '6stem' } },
-  { id: 'a17', action: 'open_dialog', params: { dialog: 'slice_midi', mode: 'drums' } },
   { id: 'a18', action: 'open_dialog', params: { dialog: 'arranger' } },
   { id: 'a19', action: 'open_dialog', params: { dialog: 'groove_drummer' } },
-  { id: 'a20', action: 'open_dialog', params: { dialog: 'auto_scenes' } },
   { id: 'a21', action: 'open_dialog', params: { dialog: 'theme' } },
-  { id: 'a22', action: 'transport', params: { command: 'play' } },
-  { id: 'a23', action: 'transport', params: { command: 'metronome' } },
-  { id: 'a24', action: 'transport', params: { command: 'follow' } },
   { id: 'a25', action: 'voice', params: { command: 'speak_on' } },
   { id: 'a26', action: 'voice', params: { command: 'start' } },
-  { id: 'a27', action: 'history', params: { command: 'undo' } },
-  { id: 'a28', action: 'history', params: { command: 'redo' } },
   { id: 'a29', action: 'zoom', params: { command: 'in' } },
   { id: 'a30', action: 'zoom', params: { command: 'fit' } },
   { id: 'a31', action: 'set_theme', params: { theme: 'midnight', scheme: 'cyan' } },
   { id: 'a32', action: 'open_app_tab', params: { tab: 'store' } },
 ];
 const results = actions.map((x) => HX.executeAssistantUiAction(x));
+const blocked = [
+  HX.executeAssistantUiAction({ id: 'b1', action: 'history', params: { command: 'undo' } }),
+  HX.executeAssistantUiAction({ id: 'b2', action: 'transport', params: { command: 'record' } }),
+  HX.executeAssistantUiAction({ id: 'b3', action: 'open_dialog', params: { dialog: 'new_project' } }),
+  HX.executeAssistantUiAction({ id: 'b4', action: 'open_dialog', params: { dialog: 'stem_separate' } }),
+  HX.executeAssistantUiAction({ id: 'b5', action: 'open_dialog', params: { dialog: 'slice_midi' } }),
+  HX.executeAssistantUiAction({ id: 'b6', action: 'open_dialog', params: { dialog: 'auto_scenes' } }),
+];
 console.log(JSON.stringify({
   secondSkipped: !!results[1].skipped,
   calls: calls.filter((c) => c[0] !== 'emit' && c[0] !== 'toast'),
   allOk: results.every((r) => r.ok),
+  allBlockedRejected: blocked.every((r) => r.ok === false),
 }));
 """)
         self.assertTrue(out["allOk"])
         self.assertTrue(out["secondSkipped"])
+        self.assertTrue(out["allBlockedRejected"])
         c = out["calls"]
         self.assertIn(["setView", "dj"], c)
         self.assertNotIn(["setView", "mixer"], c)  # deduped duplicate a1!
@@ -574,7 +630,8 @@ console.log(JSON.stringify({
         self.assertIn(["toggleBrowser"], c)
         self.assertIn(["push3.toggle", True], c)
         self.assertIn(["openExistingSessionDialog"], c)
-        self.assertIn(["startQuickNewProject"], c)
+        self.assertIn(["openNewSetDialog"], c)
+        self.assertNotIn(["startQuickNewProject"], c)
         self.assertIn(["exportDialog.open"], c)
         self.assertIn(["settings.open", "audio"], c)
         self.assertIn(["showHelp"], c)
@@ -582,24 +639,18 @@ console.log(JSON.stringify({
         self.assertIn(["tour.open"], c)
         self.assertIn(["window.openSetup"], c)
         self.assertIn(["hypnoJam.open"], c)
-        self.assertIn(["stemSeparate", "6stem"], c)
-        self.assertIn(["sliceMidi.convert", "drums"], c)
         self.assertIn(["arranger.open"], c)
         self.assertIn(["openGrooveDrummer"], c)
-        self.assertIn(["autoScenesRun"], c)
         self.assertIn(["themes.openPopover"], c)
-        self.assertIn(["play"], c)
-        self.assertIn(["toggleMetro"], c)
-        self.assertIn(["toggleFollow"], c)
         self.assertIn(["voice.speakEnabled", True], c)
         self.assertIn(["voice.start"], c)
-        self.assertIn(["undo"], c)
-        self.assertIn(["redo"], c)
         self.assertIn(["zoomBy", 1.25], c)
         self.assertIn(["zoomFit"], c)
         self.assertIn(["setTheme", "midnight"], c)
         self.assertIn(["setScheme", "cyan"], c)
         self.assertIn(["openAppOverlay", "store"], c)
+        for forbidden_call in (["undo"], ["toggleRec"], ["play"], ["stemSeparate", "4stem"], ["autoScenesRun"]):
+            self.assertNotIn(forbidden_call, c)
 
     def test_offline_help_and_action_router_and_simple_mode_voice_ux(self):
         out = self._run_assistant_node(r"""
@@ -738,10 +789,20 @@ const liveCliState = Object.assign({}, unconfState, {
   const keyOnlyInSettings = posts.every((p) => p[0] === '/api/chat/settings' || JSON.stringify(p[1]).indexOf(goodSecret) < 0);
   const newActionRan = calls.some((c) => c[0] === 'setView' && c[1] === 'modular');
 
-  // 4. Reopen card and test 1-click CLI activation
+  // 4. Reopen card when Gemini key is already saved: bad replacement uses restore_prev_key (never forget:true!)
   posts.length = 0;
   A.openQuickAiCard();
   const cardReopened = !!findAll(dockEl, '#asQuickAiCard')[0];
+  postHandler = (u, b) => {
+    if (u === '/api/chat/models') return Promise.reject(new Error('Refused replacement key'));
+    return Promise.resolve({ ok: true });
+  };
+  const replaceBadOk = await A.submitQuickGeminiKey('AIzaSyBadReplacementKey9999', false);
+  const hadRestorePrevKey = posts.some((p) => p[0] === '/api/chat/settings' && p[1] && p[1].provider === 'gemini' && p[1].restore_prev_key === true);
+  const hadForgetOnReplace = posts.some((p) => p[0] === '/api/chat/settings' && p[1] && p[1].forget === true);
+
+  // 5. Test 1-click CLI activation
+  posts.length = 0;
   postHandler = (u, b) => {
     if (u === '/api/chat/settings') { chatStateMock = () => liveCliState; return Promise.resolve(liveCliState.settings); }
     if (u === '/api/chat/models') return Promise.resolve({ models: ['claude'] });
@@ -750,7 +811,7 @@ const liveCliState = Object.assign({}, unconfState, {
   const cliOk = await A.activateQuickCli({ id: 'claude', name: 'Claude Code' });
   const cliSettingsPost = posts.find((p) => p[0] === '/api/chat/settings');
 
-  // 5. Skip for now dismisses cleanly
+  // 6. Skip for now dismisses cleanly
   A.openQuickAiCard();
   const skipBtn = findAll(dockEl, '#asQuickAiSkip')[0];
   skipBtn.click();
@@ -778,6 +839,9 @@ const liveCliState = Object.assign({}, unconfState, {
     keyOnlyInSettings,
     newActionRan,
     cardReopened,
+    replaceBadOk,
+    hadRestorePrevKey,
+    hadForgetOnReplace,
     cliOk,
     cliSettingsPost: cliSettingsPost && cliSettingsPost[1],
     cardAfterSkip: !!cardAfterSkip,
@@ -810,6 +874,9 @@ const liveCliState = Object.assign({}, unconfState, {
         self.assertTrue(out["newActionRan"])
 
         self.assertTrue(out["cardReopened"])
+        self.assertFalse(out["replaceBadOk"])
+        self.assertTrue(out["hadRestorePrevKey"])
+        self.assertFalse(out["hadForgetOnReplace"])
         self.assertTrue(out["cliOk"])
         self.assertEqual(out["cliSettingsPost"], {"provider": "cli", "model": "claude"})
         self.assertFalse(out["cardAfterSkip"])

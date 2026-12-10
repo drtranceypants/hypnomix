@@ -1236,6 +1236,7 @@
       return false;
     }
     const prevProvider = quickAi.prevProvider || 'anthropic';
+    const hadGeminiKey = !!quickAi.hadGeminiKey;
     quickAi.busy = true;
     quickAi.error = '';
     quickAi.listenEnabled = !!listenChecked;
@@ -1250,6 +1251,7 @@
       if (testRes && testRes.error) throw new Error(testRes.error);
       quickAi.busy = false;
       quickAi.unconfigured = false;
+      quickAi.hadGeminiKey = true;
       quickAi.forceOpen = false;
       quickAi.dismissed = false;
       quickAi.error = '';
@@ -1265,7 +1267,7 @@
       return true;
     } catch (err) {
       if (saved) {
-        const revert = { provider: 'gemini', forget: true };
+        const revert = hadGeminiKey ? { provider: 'gemini', restore_prev_key: true } : { provider: 'gemini', forget: true };
         if (listenChecked) revert.listen_provider = '';
         await HX.api.post('/api/chat/settings', revert).catch(() => {});
         if (prevProvider && prevProvider !== 'gemini') {
@@ -1468,22 +1470,7 @@
     return card;
   }
 
-  /* ── Safe Allowlisted Studio UI Action Executor (deduped by item.id) ── */
-  function findSelectedOrFirstAudioClip() {
-    if (S && S.ui && S.ui.clipId && HX.findClip) {
-      const hit = HX.findClip(S.ui.clipId);
-      if (hit && hit.clip && hit.clip.kind === 'audio') return hit;
-    }
-    const tracks = (S && S.session && Array.isArray(S.session.tracks)) ? S.session.tracks : [];
-    for (let i = 0; i < tracks.length; i++) {
-      const t = tracks[i];
-      const clips = (t && Array.isArray(t.clips)) ? t.clips : [];
-      for (let j = 0; j < clips.length; j++) {
-        if (clips[j] && clips[j].kind === 'audio') return { track: t, clip: clips[j] };
-      }
-    }
-    return null;
-  }
+  /* ── Safe Allowlisted Studio UI Chrome Action Executor (deduped by item.id) ── */
   function executeAssistantUiAction(item) {
     if (!item || typeof item !== 'object' || typeof item.action !== 'string') {
       return { ok: false, error: 'Invalid UI action' };
@@ -1578,12 +1565,8 @@
         if (dlg === 'open_session') {
           if (typeof HX.openExistingSessionDialog === 'function') { HX.openExistingSessionDialog(); ran = true; }
           else if (typeof HX.openOpenSetDialog === 'function') { HX.openOpenSetDialog(); ran = true; }
-        } else if (dlg === 'new_project') {
-          if (typeof HX.startQuickNewProject === 'function') { HX.startQuickNewProject(); ran = true; }
-          else if (typeof HX.openNewSetDialog === 'function') { HX.openNewSetDialog(); ran = true; }
         } else if (dlg === 'new_set_dialog') {
           if (typeof HX.openNewSetDialog === 'function') { HX.openNewSetDialog(); ran = true; }
-          else if (typeof HX.startQuickNewProject === 'function') { HX.startQuickNewProject(); ran = true; }
         } else if (dlg === 'import_project') {
           if (typeof HX.importProject === 'function') { HX.importProject('', false); ran = true; }
           else { const b = HX.$('#btnFileImportProject'); if (b && b.click) { b.click(); ran = true; } }
@@ -1609,54 +1592,15 @@
         } else if (dlg === 'hypnojam') {
           if (typeof HX.openHypnoJam === 'function') { HX.openHypnoJam(); ran = true; }
           else if (HX.hypnoJam && typeof HX.hypnoJam.open === 'function') { HX.hypnoJam.open(); ran = true; }
-        } else if (dlg === 'stem_separate') {
-          if (typeof HX.openStemSeparate === 'function') { HX.openStemSeparate(p.mode || '4stem'); ran = true; }
-          else if (HX.stemSeparate && typeof HX.stemSeparate.separateClip === 'function') {
-            const hit = findSelectedOrFirstAudioClip();
-            if (hit) { HX.stemSeparate.separateClip(hit.track, hit.clip, p.mode || '4stem'); ran = true; }
-            else { HX.toast && HX.toast('Select an audio clip first to separate stems', 3000); ran = true; }
-          }
-        } else if (dlg === 'slice_midi') {
-          if (typeof HX.openSliceMidi === 'function') { HX.openSliceMidi(p.mode || 'melody'); ran = true; }
-          else if (HX.sliceMidi) {
-            const hit = findSelectedOrFirstAudioClip();
-            if (hit) {
-              const md = p.mode || 'melody';
-              if (md === 'transients' && typeof HX.sliceMidi.sliceClip === 'function') HX.sliceMidi.sliceClip(hit.track, hit.clip, 'transients');
-              else if (typeof HX.sliceMidi.convertClip === 'function') HX.sliceMidi.convertClip(hit.track, hit.clip, md);
-              ran = true;
-            } else { HX.toast && HX.toast('Select an audio clip first for Audio-to-MIDI', 3000); ran = true; }
-          }
         } else if (dlg === 'arranger') {
           if (typeof HX.openArranger === 'function') { HX.openArranger(); ran = true; }
           else if (HX.arranger && typeof HX.arranger.open === 'function') { HX.arranger.open(); ran = true; }
         } else if (dlg === 'groove_drummer') {
           if (typeof HX.openGrooveDrummer === 'function') { HX.openGrooveDrummer(); ran = true; }
           else if (HX.grooveDrummer && typeof HX.grooveDrummer.open === 'function') { HX.grooveDrummer.open(); ran = true; }
-        } else if (dlg === 'auto_scenes') {
-          if (typeof HX.autoScenesRun === 'function') { HX.autoScenesRun(); ran = true; }
-          else if (typeof HX.setView === 'function') { HX.setView('session'); ran = true; }
         } else if (dlg === 'theme') {
           if (HX.themes && typeof HX.themes.openPopover === 'function') { HX.themes.openPopover(HX.$('#btnTheme')); ran = true; }
           else { const b = HX.$('#btnTheme'); if (b && b.click) { b.click(); ran = true; } }
-        }
-        break;
-      }
-      case 'transport': {
-        const cmd = String(p.command || '').trim().toLowerCase();
-        if (cmd === 'play' && typeof HX.play === 'function') { HX.play(); ran = true; }
-        else if (cmd === 'stop' && typeof HX.stop === 'function') { HX.stop(); ran = true; }
-        else if (cmd === 'toggle_play') {
-          if (typeof HX.togglePlay === 'function') { HX.togglePlay(); ran = true; }
-          else if (typeof HX.toggle === 'function') { HX.toggle(); ran = true; }
-        } else if (cmd === 'record') {
-          if (typeof HX.toggleRecord === 'function') { HX.toggleRecord(); ran = true; }
-          else if (typeof HX.toggleRec === 'function') { HX.toggleRec(); ran = true; }
-        } else if (cmd === 'metronome' && typeof HX.toggleMetro === 'function') { HX.toggleMetro(); ran = true; }
-        else if (cmd === 'loop' && typeof HX.toggleLoop === 'function') { HX.toggleLoop(); ran = true; }
-        else if (cmd === 'follow') {
-          if (HX.arrange && typeof HX.arrange.toggleFollow === 'function') { HX.arrange.toggleFollow(); ran = true; }
-          else { const b = HX.$('#btnFollow'); if (b && b.click) { b.click(); ran = true; } }
         }
         break;
       }
@@ -1677,12 +1621,6 @@
           if (window.HXVoice && window.HXVoice.isSpeakEnabled() && typeof HX.toggleAssistantSpeak === 'function') HX.toggleAssistantSpeak();
           ran = true;
         }
-        break;
-      }
-      case 'history': {
-        const cmd = String(p.command || '').trim().toLowerCase();
-        if (cmd === 'undo' && typeof HX.undo === 'function') { HX.undo(); ran = true; }
-        else if (cmd === 'redo' && typeof HX.redo === 'function') { HX.redo(); ran = true; }
         break;
       }
       case 'zoom': {
@@ -1858,9 +1796,11 @@
       return runUi('voice', { command: 'stop' }, 'Stopped Voice Mode');
     }
 
-    /* Files & Project Dialogs */
+    /* Files & Project Dialogs (offline user-typed demo commands only) */
     if (/^(create\s+(a\s+)?)?(new\s+project|start\s+(a\s+)?new\s+(project|song))$/i.test(q) || /\b(create|start|make|open)\s+(a\s+)?new\s+project\b/i.test(q)) {
-      return runUi('open_dialog', { dialog: 'new_project' }, 'Created New Project', ['Open existing session', 'Open Templates']);
+      if (typeof HX.startQuickNewProject === 'function') HX.startQuickNewProject();
+      else if (typeof HX.openNewSetDialog === 'function') HX.openNewSetDialog();
+      return { say: 'Started New Project.', chips: ['Open existing session', 'Open Templates'] };
     }
     if (/\b(new\s+set(\s+dialog)?)\b/i.test(q)) {
       return runUi('open_dialog', { dialog: 'new_set_dialog' }, 'Opened New Set dialog');
@@ -1893,12 +1833,10 @@
       return runUi('open_dialog', { dialog: 'hypnojam' }, 'Opened HypnoJam (MRT3)');
     }
     if (/\b(separate\s+stems|stem\s+split|split\s+stems|open\s+stem\s+sep\w*)\b/i.test(q)) {
-      const mode = /\b6[\s-]*stem\b/i.test(q) ? '6stem' : /\bvocal/i.test(q) ? 'vocals' : '4stem';
-      return runUi('open_dialog', { dialog: 'stem_separate', mode: mode }, 'Started AI Stem Separation (' + mode + ')');
+      return { say: 'Right-click any audio clip in Arrangement -> <b>Separate Stems</b> (or use <b>Tools ▾ -> AI Stem Separation</b>).' };
     }
     if (/\b(audio\s*(to|->|→)\s*midi|slice\s+to\s+midi|basic\s+pitch)\b/i.test(q)) {
-      const mode = /\bdrums?\b/i.test(q) ? 'drums' : /\bharmony|chords?\b/i.test(q) ? 'harmony' : /\bslice|transient\b/i.test(q) ? 'transients' : 'melody';
-      return runUi('open_dialog', { dialog: 'slice_midi', mode: mode }, 'Started Audio-to-MIDI (' + mode + ')');
+      return { say: 'Right-click any audio clip -> <b>Slice to MIDI</b> / Audio-to-MIDI (or use <b>Tools ▾ -> Audio-to-MIDI</b>).' };
     }
     if (/^(open|show)\s+arranger$/i.test(q)) {
       return runUi('open_dialog', { dialog: 'arranger' }, 'Opened Arranger');
@@ -1907,7 +1845,7 @@
       return runUi('open_dialog', { dialog: 'groove_drummer' }, 'Opened Groove Drummer');
     }
     if (/\b(run|open|build|create)\s+auto\s*scenes\b|^auto\s*scenes$/i.test(q)) {
-      return runUi('open_dialog', { dialog: 'auto_scenes' }, 'Started Auto Scenes');
+      return runUi('set_view', { view: 'session' }, 'Switched to Session view (click ✦ Auto Scenes in the toolbar)');
     }
     if (/\b(open|show)\s+(theme|themes|colors)(\s+picker|\s+menu)?\b/i.test(q)) {
       return runUi('open_dialog', { dialog: 'theme' }, 'Opened Theme & Colors (⇧T)');
@@ -1973,14 +1911,28 @@
     if (/\breset\s+(ui\s+)?zoom\b/i.test(q)) return runUi('zoom', { command: 'reset' }, 'Reset UI zoom to 100%');
     if (/\bzoom\s+(to\s+)?fit\b/i.test(q)) return runUi('zoom', { command: 'fit' }, 'Zoomed arrangement to fit');
 
-    /* Transport & History */
-    if (/^(record|start\s+recording|toggle\s+record)$/i.test(q)) return runUi('transport', { command: 'record' }, 'Toggled recording (F9)');
-    if (/^(toggle\s+)?(metronome|click)(\s+on|\s+off)?$/i.test(q)) return runUi('transport', { command: 'metronome' }, 'Toggled metronome (K)');
-    if (/^(toggle\s+)?loop(\s+playback|\s+on|\s+off)?$/i.test(q)) return runUi('transport', { command: 'loop' }, 'Toggled loop playback (L)');
-    if (/^(toggle\s+)?follow(\s+playhead)?$/i.test(q)) return runUi('transport', { command: 'follow' }, 'Toggled follow playhead (F)');
+    /* Offline Demo Transport & History (user-typed local commands only; never via server studio_ui_action) */
+    if (/^(record|start\s+recording|toggle\s+record)$/i.test(q)) {
+      if (typeof HX.toggleRecord === 'function') HX.toggleRecord();
+      else if (typeof HX.toggleRec === 'function') HX.toggleRec();
+      return { say: 'Toggled recording (F9).' };
+    }
+    if (/^(toggle\s+)?(metronome|click)(\s+on|\s+off)?$/i.test(q)) {
+      if (typeof HX.toggleMetro === 'function') HX.toggleMetro();
+      return { say: 'Toggled metronome (K).' };
+    }
+    if (/^(toggle\s+)?loop(\s+playback|\s+on|\s+off)?$/i.test(q)) {
+      if (typeof HX.toggleLoop === 'function') HX.toggleLoop();
+      return { say: 'Toggled loop playback (L).' };
+    }
+    if (/^(toggle\s+)?follow(\s+playhead)?$/i.test(q)) {
+      if (HX.arrange && typeof HX.arrange.toggleFollow === 'function') HX.arrange.toggleFollow();
+      return { say: 'Toggled follow playhead (F).' };
+    }
     if (/^(redo|redo\s+(that|last))$/i.test(q)) {
       if (!S.future || !S.future.length) return { say: 'There is nothing to redo yet.' };
-      return runUi('history', { command: 'redo' }, 'Redid last change (⇧⌘Z)');
+      if (typeof HX.redo === 'function') HX.redo();
+      return { say: 'Redid last change (⇧⌘Z).' };
     }
     return null;
   }
@@ -2001,7 +1953,7 @@
     if (/^undo(\s+(that|last(\s+change)?))?$/i.test(q)) {
       const hst = S.history[S.history.length - 1];
       if (!hst) return { say: 'There is nothing to undo yet.' };
-      executeAssistantUiAction({ action: 'history', params: { command: 'undo' }, summary: 'Undid “' + hst.label + '”' });
+      if (typeof HX.undo === 'function') HX.undo();
       return { say: 'Undid <b>' + HX.esc(hst.label) + '</b>.' };
     }
     if (/^(play|start)\b/.test(q)) { HX.play(); return { say: 'Playing from ' + HX.bbtStr(HX.pos()).replace(/ /g, '') + '. (Transport is not a session change, so no card.)' }; }
@@ -2225,16 +2177,23 @@
     const prevUnconf = quickAi.unconfigured;
     quickAi.checked = true;
     if (st && st.settings && st.settings.provider) quickAi.prevProvider = st.settings.provider;
+    const gemProv = st && st.settings && Array.isArray(st.settings.providers)
+      ? st.settings.providers.find((x) => x && x.id === 'gemini') : null;
+    quickAi.hadGeminiKey = !!(gemProv && gemProv.key_hint);
     quickAi.unconfigured = isAiUnconfigured(st);
     const rawClis = Array.isArray(st.clis) ? st.clis : (st.settings && Array.isArray(st.settings.clis) ? st.settings.clis : []);
     quickAi.clis = rawClis.filter((c) => c && c.available);
     if (!quickAi.unconfigured && !quickAi.forceOpen) quickAi.error = '';
     R.why = !p ? 'no model key: paste a free Google Gemini key above or pick an AI in Assistant ▾' : !HX.mcp.connected ? 'the engine is not connected' : '';
     if (Array.isArray(st.ui_actions)) {
-      if (!uiActionsBootstrapped && full) {
+      if (!uiActionsBootstrapped) {
         st.ui_actions.forEach((a) => { if (a && a.id) executedUiActionIds[String(a.id)] = true; });
       } else {
-        drainUiActions(st.ui_actions);
+        const ranList = drainUiActions(st.ui_actions);
+        const ackIds = ranList.filter((r) => r && r.id && !r.skipped).map((r) => r.id);
+        if (ackIds.length && HX.api && typeof HX.api.post === 'function') {
+          HX.api.post('/api/chat/ui-actions/ack', { ids: ackIds }).catch(() => {});
+        }
       }
     }
     uiActionsBootstrapped = true;
@@ -2457,7 +2416,7 @@
       { k: 'Layout', n: 'DAW Emulator: Logic-style', kb: '⇧⌘E', run: () => executeAssistantUiAction({ action: 'set_emulator', params: { emulator: 'logic' }, summary: 'Switched to Logic-style layout' }) },
       { k: 'Layout', n: 'DAW Emulator: PT-style', kb: '⇧⌘E', run: () => executeAssistantUiAction({ action: 'set_emulator', params: { emulator: 'pt' }, summary: 'Switched to PT-style layout' }) },
       { k: 'Layout', n: 'DAW Emulator: Ableton Live', kb: '⇧⌘E', run: () => executeAssistantUiAction({ action: 'set_emulator', params: { emulator: 'ableton' }, summary: 'Switched to Ableton Live layout' }) },
-      { k: 'File', n: 'New Project', kb: '⌘N', run: () => executeAssistantUiAction({ action: 'open_dialog', params: { dialog: 'new_project' }, summary: 'Created New Project' }) },
+      { k: 'File', n: 'New Project', kb: '⌘N', run: () => { if (typeof HX.startQuickNewProject === 'function') HX.startQuickNewProject(); else if (typeof HX.openNewSetDialog === 'function') HX.openNewSetDialog(); } },
       { k: 'File', n: 'Open Existing Session / Scan Local Projects', kb: '⌘O', run: () => executeAssistantUiAction({ action: 'open_dialog', params: { dialog: 'open_session' }, summary: 'Opened Open Existing Session' }) },
       { k: 'File', n: 'Export Audio / Stems', kb: '⇧⌘R', run: () => executeAssistantUiAction({ action: 'open_dialog', params: { dialog: 'export' }, summary: 'Opened Export Audio / Stems' }) },
       { k: 'File', n: 'New from Template', kb: '', run: () => executeAssistantUiAction({ action: 'open_dialog', params: { dialog: 'templates' }, summary: 'Opened Session Templates' }) },

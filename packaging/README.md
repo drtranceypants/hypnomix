@@ -13,7 +13,7 @@ the `assistant` and `critique` extras, and an ffmpeg program. The GPL extras (`r
 | `Hypnomix-<v>-windows-x64-setup.exe` | `packaging/windows/build.ps1 -Edition daw` (on Windows; Inno Setup 6) | **HypnoMix (DAW installer)**: per-user install to `%LOCALAPPDATA%\Programs\Hypnomix` with bundled `engine\` (GPLv2 `COPYING` + `SOURCE.txt`) so Studio opens straight away |
 | `Hypnomix-Standalone-<v>-windows-x64-setup.exe` | `packaging/windows/build.ps1 -Edition standalone` (on Windows; Inno Setup 6) | **HypnoMix Standalone**: pure MIT per-user install (no engine bundled), Start menu entries, optional Live setup |
 
-Output lands in `packaging/dist/` (ignored by git). Both Mac architectures build on one Apple silicon Mac; Standalone DMGs and the Intel DAW DMG target macOS 12 (`LSMinimumSystemVersion = 12.0`, including Intel macOS 12.7.6 Monterey, verified at most `minos 12.7` by `packaging/mac/check_minos.py`), while the Apple-silicon DAW DMG verifies the app at most `minos 12.7` and the bundled Apple-silicon engine at most `minos 13.0` (`LSMinimumSystemVersion = 13.0`).
+Output lands in `packaging/dist/` (ignored by git). Both Mac architectures build on one Apple silicon Mac; all Mac DMGs target macOS 12 (`LSMinimumSystemVersion = 12.0`, including Intel macOS 12.7.6 Monterey, verified at most `minos 12.7` by `packaging/mac/check_minos.py`), while the bundled Apple-silicon engine inside the arm64 DAW DMG targets macOS 13 (`minos 13.0`) and is skipped automatically on macOS 12 so Apple-silicon Monterey users fall back cleanly to the Intel Rosetta add-on.
 
 ## HypnoMix Studio, bundled DAW installer & Standalone add-on
 

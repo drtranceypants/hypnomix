@@ -74,12 +74,17 @@ class StandaloneEngineShutdownTests(unittest.TestCase):
     def test_pause_engine_for_m4l_saves_stops_process_and_blocks_auto_respawn(self):
         eng = DW.Engine()
         DW.ENGINE = eng
-        proc = subprocess.Popen(
-            [sys.executable, "-c", "import time; time.sleep(30)"],
+        popen_kw = dict(
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
             encoding="utf-8",
+        )
+        if hasattr(subprocess, "CREATE_NEW_PROCESS_GROUP"):
+            popen_kw["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+        proc = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(30)"],
+            **popen_kw,
         )
         saved_calls = []
 

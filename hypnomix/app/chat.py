@@ -123,8 +123,9 @@ def new_usage():
 
 
 CHAT = {"id": uuid.uuid4().hex[:8], "items": [], "history": [], "provider": None, "busy": False, "pending": None,
-        "stop": False, "error": "", "usage": new_usage(), "msg": {}, "elided_at": 0, "ui_actions": []}
+        "stop": False, "error": "", "usage": new_usage(), "msg": {}, "elided_at": 0, "ui_actions": [], "in_studio": False}
 UI_ACTIONS_MAX = 60
+_PREV_KEYS = {}          # in-memory backup while a replaced provider key is verified; never written to disk or returned
 
 
 def queue_ui_action(action, params=None):
@@ -139,6 +140,20 @@ def queue_ui_action(action, params=None):
         if len(q) > UI_ACTIONS_MAX:
             del q[:-UI_ACTIONS_MAX]
     return entry
+
+
+def ack_ui_actions(ids):
+    """Remove acknowledged Studio UI action IDs from the pending queue so other tabs never replay them."""
+    if not isinstance(ids, (list, tuple, set)):
+        return 0
+    wanted = {str(x) for x in ids if x}
+    if not wanted:
+        return 0
+    with LOCK:
+        q = CHAT.get("ui_actions") or []
+        before = len(q)
+        CHAT["ui_actions"] = [it for it in q if str(it.get("id") or "") not in wanted]
+        return before - len(CHAT["ui_actions"])
 
 
 def count(model, provider, inp=0, out=0, cw=0, cr=0):
@@ -301,8 +316,20 @@ def update_settings(body):
             raise ValueError(f"the token limit must be between {BUDGET_MIN:,} and {BUDGET_MAX:,}")
         c["budget_tokens"] = n
     if body.get("key"):
+        prev_k = (c.get("keys") or {}).get(p)
+        if prev_k:
+            _PREV_KEYS[p] = prev_k
+        else:
+            _PREV_KEYS.pop(p, None)
         c.setdefault("keys", {})[p] = str(body["key"]).strip()
+    if body.get("restore_prev_key"):
+        prev_k = _PREV_KEYS.pop(p, None)
+        if prev_k:
+            c.setdefault("keys", {})[p] = prev_k
+        else:
+            c.setdefault("keys", {}).pop(p, None)
     if body.get("forget"):
+        _PREV_KEYS.pop(p, None)
         c.setdefault("keys", {}).pop(p, None)
     if "listen_provider" in body:                   # '' switches Listening off
         from hypnomix.ears import critique as L
@@ -348,6 +375,7 @@ def list_models(provider=None):
         import openai
         ids = [m.id for m in openai.OpenAI(api_key=key, base_url=base or None).models.list()]
     # a provider (or a stand-in) that puts the key into a model name must not get it back out to the page
+    _PREV_KEYS.pop(p, None)
     return sorted(scrub(str(i), sorted({*saved_keys(), key}, key=len, reverse=True)) for i in ids)
 
 
@@ -434,8 +462,9 @@ TOOLS = [
          description="Search HypnoMix Studio features, menus, buttons, and shortcuts in plain English.",
          params={"query": ("string", "feature, button, or task to look up")}),
     dict(name="studio_ui_action",
-         description=("Run an allowlisted non-destructive Studio UI action (view, layout, emulator, panel, dialog, "
-                      "transport, voice, undo/redo, zoom, theme, or app tab). Never modifies session files."),
+         description=("Run an allowlisted non-destructive Studio UI chrome action (view, layout mode, DAW emulator, "
+                      "panel visibility, passive dialog, voice mode, zoom, theme, or app tab). Never runs transport, "
+                      "recording, undo/redo, or any session/file edit."),
          params={"action": ("string", "UI action name from the Studio guide"),
                  "params": ("string", "JSON object of params, e.g. '{\"view\":\"dj\"}'")}),
 ]
@@ -715,10 +744,13 @@ def _set_item(pid, **k):
                 it.update(k)
 
 
-def anthropic_tools(daw=()):
+def anthropic_tools(daw=(), studio=None):
+    in_studio = (bool(daw) or bool(CHAT.get("in_studio"))) if studio is None else bool(studio)
     out = []
     for t in TOOLS:
         if t["name"] in ("scan_session", "measure_mix") and not daw:     # only with a session open in the engine
+            continue
+        if t["name"] == "studio_ui_action" and not in_studio:            # only when a Studio tab is driving the turn
             continue
         if t["name"] in ("make_part", "daw_render_and_measure", "show_in_live") and daw:  # in Studio DAW mode, measure_mix owns approved session bounces
             continue                                    # and the tool list stays small (the engine's own tools come first there)
@@ -732,9 +764,9 @@ def anthropic_tools(daw=()):
     return out
 
 
-def openai_tools(daw=()):
+def openai_tools(daw=(), studio=None):
     return [dict(type="function", function=dict(name=a["name"], description=a["description"], parameters=a["input_schema"]))
-            for a in anthropic_tools(daw)]
+            for a in anthropic_tools(daw, studio=studio)]
 
 
 def _name_of(kind, ident):
@@ -2451,7 +2483,8 @@ CLI_TIMEOUT = 180.0
 
 def _cli_tool_guide(daw_tools):
     """Concise tool reference for CLI subprocesses so they can invoke HypnoMix tools safely."""
-    all_tools = list(TOOLS) + list(daw_tools or [])
+    in_studio = bool(daw_tools) or bool(CHAT.get("in_studio"))
+    all_tools = [t for t in TOOLS if t.get("name") != "studio_ui_action" or in_studio] + list(daw_tools or [])
     lines = [
         "When you need to inspect or change a project, call a HypnoMix tool by outputting a fenced block:",
         "```hypnomix_tool",
@@ -2765,7 +2798,9 @@ def send(text, view=None):
             CHAT["usage"] = new_usage()
             CHAT["elided_at"] = 0
             say("note", f"Switched to {d['label']}: a new conversation starts here.")
-        CHAT.update(provider=p, busy=True, stop=False, error="", view=view if view in ("arrange", "session", "mixer", "review") else None)
+        CHAT.update(provider=p, busy=True, stop=False, error="",
+                    view=view if view in ("arrange", "session", "mixer", "review") else None,
+                    in_studio=bool(view and str(view).strip()))
         _repair_in_place()                      # a half-finished earlier turn must not make the provider refuse this one
         text = scrub(text)
         CHAT["history"].append({"role": "user", "content": text})
@@ -2928,7 +2963,7 @@ def reset():
             raise RuntimeError("stop the assistant first")
         CHAT.update(id=uuid.uuid4().hex[:8], items=[], history=[], provider=None, pending=None, error="", usage=new_usage(),
                     msg={}, elided_at=0, engine_mark=None, daw_groups=set(), daw_group_order=[], view=None, seen={}, clipped={},
-                    ui_actions=[])
+                    ui_actions=[], in_studio=False)
     _save()
 
 
@@ -3085,6 +3120,8 @@ def handle_post(path, body):
     if path == "/api/chat/stop":
         stop()
         return 200, {"ok": True}
+    if path == "/api/chat/ui-actions/ack":
+        return 200, {"ok": True, "removed": ack_ui_actions(body.get("ids") or [])}
     if path == "/api/chat/reset":
         reset()
         return 200, {"ok": True}

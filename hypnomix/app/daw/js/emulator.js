@@ -1139,7 +1139,7 @@
     syncUI();
 
     const ref = anchor || btn;
-    const inMorePop = !!(ref && ref.closest && ref.closest('.hx-more-pop'));
+    const morePop = (ref && ref.closest) ? ref.closest('.hx-more-pop') : null;
     if (typeof document !== 'undefined' && document.body && pop.parentNode && pop.parentNode !== document.body && typeof pop.parentNode.removeChild === 'function') {
       popOrigParent = pop.parentNode;
       popOrigNext = pop.nextSibling || null;
@@ -1155,6 +1155,12 @@
       const vh = rootWin.innerHeight || 800;
       const getRect = (el) => (el && typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null);
       let r = getRect(ref);
+      if (morePop && !morePop.hidden) {
+        morePop.hidden = true;
+        if (typeof document !== 'undefined' && document.querySelectorAll) {
+          document.querySelectorAll('.hx-more-btn[aria-expanded="true"]').forEach((b) => b.setAttribute('aria-expanded', 'false'));
+        }
+      }
       if (!r || (r.width === 0 && r.height === 0)) {
         const pill = query('#emuStatusPill');
         const prPill = pill && !pill.hidden ? getRect(pill) : null;
@@ -1164,7 +1170,7 @@
       pop.style.position = 'fixed';
       pop.style.right = 'auto';
       pop.style.bottom = 'auto';
-      pop.style.zIndex = inMorePop ? '920' : '110';
+      pop.style.zIndex = '110';
       pop.style.maxWidth = Math.max(180, vw - 16) + 'px';
       pop.style.maxHeight = Math.max(120, vh - 24) + 'px';
       pop.style.overflowY = 'auto';

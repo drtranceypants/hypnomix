@@ -301,6 +301,10 @@ function measure(d) {
   document.body.appendChild(f);
   await new Promise(function (ok) { f.onload = ok; f.src = SRC; });
   await wait(1000);
+  if (f.contentWindow && f.contentWindow.HX && f.contentWindow.HX.layoutMode && typeof f.contentWindow.HX.layoutMode.set === 'function') {
+    f.contentWindow.HX.layoutMode.set('advanced', { silent: true });
+    await wait(250);
+  }
   var d = f.contentDocument;
   var out = {};
   var appEl = d.getElementById('app') || d.documentElement;

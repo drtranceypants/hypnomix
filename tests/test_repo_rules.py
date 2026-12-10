@@ -285,7 +285,6 @@ OLD_SPELLING_IN_TESTS = {
     "tests/test_app.py": (3, "the naming test of the app's pages: the patterns that find the old spelling"),
     "tests/test_lessons.py": (1, "the lessons' naming test: the pattern that finds the old spelling"),
     "tests/test_dawfix_packaging.py": (2, "asserts that two retired page texts are gone"),
-    "tests/test_release_gate.py": (1, "asserts that a retired page text is gone"),
 }
 
 
