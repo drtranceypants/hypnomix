@@ -31,10 +31,15 @@
     return !!tools[name];
   }
 
-  function beatToSample(beat) {
-    const sr = (S.session && S.session.sampleRate) || 48000;
-    const sec = HX.beatsToSec ? HX.beatsToSec(beat) : (beat * 60) / ((S.session && S.session.tempo) || 120);
-    return Math.max(0, Math.round(sec * sr));
+  function beatToBarBeat(totalBeat) {
+    const sig = (S.session && (S.session.sig || S.session.meter || S.session.timeSig)) || [4, 4];
+    const bpb = (Array.isArray(sig) && Number(sig[0]) > 0) ? Number(sig[0]) : 4;
+    const b = Math.max(0, Number(totalBeat) || 0);
+    let bar = Math.floor(b / bpb) + 1;
+    let beat = Math.round(((b - (bar - 1) * bpb) + 1) * 10000) / 10000;
+    if (beat >= bpb + 1) { bar += 1; beat = 1; }
+    if (beat < 1) beat = 1;
+    return { bar, beat };
   }
 
   function nextDefaultName(list) {
@@ -108,7 +113,8 @@
   }
 
   async function sendAdd(loc, op) {
-    const args = { name: loc.name, sample: beatToSample(loc.beat) };
+    const bbt = beatToBarBeat(loc.beat);
+    const args = { name: loc.name, bar: bbt.bar, beat: bbt.beat };
     if (!HX.mcp || !HX.mcp.connected) { logMock('markers_add', args); return; }
     if (!hasTool('markers_add')) return;
     const res = await HX.mcp.call('markers_add', args);

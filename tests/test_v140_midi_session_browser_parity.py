@@ -440,6 +440,38 @@ console.log(JSON.stringify({{
         self.assertIn("high-contrast", themes_src)
         self.assertIn('html[data-theme="high-contrast"]', css_src)
 
+        out = _run_node(f"""
+const fs = require('fs');
+const calls = [];
+global.window = global;
+global.HX = {{
+  S: {{ session: {{ tempo: 120, sampleRate: 48000, sig: [4, 4], locators: [] }}, history: [], future: [] }},
+  h: () => ({{}}),
+  opHandlers: {{}},
+  mcp: {{
+    connected: true,
+    tools: ['markers_add'],
+    call: (tool, args) => {{ calls.push({{ tool, args }}); return Promise.resolve({{ locationId: 7 }}); }},
+  }},
+  commit: (label, ops) => {{
+    let p = Promise.resolve();
+    (ops || []).forEach((op) => {{
+      const hd = HX.opHandlers[op.param];
+      if (hd && hd.apply) hd.apply(op, op.after);
+      if (hd && hd.send) p = p.then(() => hd.send(op, op.after));
+    }});
+    return p;
+  }},
+  emit: () => {{}},
+  log: () => {{}},
+}};
+eval(fs.readFileSync({json.dumps(str(JS_DIR / 'locators.js'))}, 'utf8'));
+HX.locators.add(8, 'Verse').then(() => {{
+  console.log(JSON.stringify({{ calls }}));
+}});
+""")
+        self.assertEqual(out["calls"], [{"tool": "markers_add", "args": {"name": "Verse", "bar": 3, "beat": 1}}])
+
 
 class TestBrowserSimilarityProjectTracksAndMissingFiles(unittest.TestCase):
     def setUp(self):
@@ -645,8 +677,8 @@ global.HX = {{
   }},
   mcp: {{
     connected: true,
-    tools: ['midi_virtual_note'],
-    has: (n) => n === 'midi_virtual_note',
+    tools: ['midi_virtual_note', 'midi_virtual_route'],
+    has: (n) => n === 'midi_virtual_note' || n === 'midi_virtual_route',
     call: (tool, args) => {{ mcpCalls.push({{ tool, args }}); return Promise.resolve({{ ok: true }}); }},
   }},
 }};
@@ -659,13 +691,18 @@ console.log(JSON.stringify({{
   mode: HX.mpeSynth.getAudioMode(),
 }}));
 """)
-        self.assertEqual(len(out["calls"]), 2)
-        self.assertEqual(out["calls"][0]["tool"], "midi_virtual_note")
-        self.assertEqual(out["calls"][0]["args"]["track_id"], "mt1")
-        self.assertEqual(out["calls"][0]["args"]["note"], 60)
-        self.assertTrue(out["calls"][0]["args"]["on"])
+        self.assertEqual(len(out["calls"]), 3)
+        self.assertEqual(out["calls"][0]["tool"], "midi_virtual_route")
+        self.assertEqual(out["calls"][0]["args"], {"track_id": "mt1"})
         self.assertEqual(out["calls"][1]["tool"], "midi_virtual_note")
-        self.assertFalse(out["calls"][1]["args"]["on"])
+        self.assertEqual(out["calls"][1]["args"]["note"], 60)
+        self.assertTrue(out["calls"][1]["args"]["on"])
+        self.assertEqual(out["calls"][1]["args"]["channel"], 1)
+        self.assertGreaterEqual(out["calls"][1]["args"]["velocity"], 1)
+        self.assertEqual(set(out["calls"][1]["args"].keys()), {"note", "velocity", "on", "channel"})
+        self.assertEqual(out["calls"][2]["tool"], "midi_virtual_note")
+        self.assertFalse(out["calls"][2]["args"]["on"])
+        self.assertEqual(out["calls"][2]["args"]["channel"], 1)
         self.assertEqual(out["mode"]["mode"], "engine-bridged")
 
     def test_safari_15_compatibility_no_lookbehind_and_prefixed_backdrop(self):

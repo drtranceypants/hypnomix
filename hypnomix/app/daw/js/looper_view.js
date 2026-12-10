@@ -1617,7 +1617,7 @@
         const desc = { name: 'hx-looper', pluginId: 'hx-looper', uniqueId: 'hx-looper', type: 'CLAP', format: 'CLAP', isEffect: true };
         if (typeof HX.insertPlugin === 'function') await HX.insertPlugin(t, desc);
         else if (HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function') {
-          await HX.mcp.call('plugin_add', { id: t.id, name: 'hx-looper', pluginId: 'hx-looper', type: 'CLAP' });
+          await HX.mcp.call('plugin_add', { id: t.id, pluginId: 'hx-looper', uniqueId: 'hx-looper', type: 'CLAP' });
         }
         if (HX.toast) HX.toast('Loaded Native Engine hx-looper on ' + t.name);
         return true;
@@ -2743,7 +2743,7 @@
         const desc = { name: 'hx-looper', pluginId: 'hx-looper', uniqueId: 'hx-looper', type: 'CLAP', format: 'CLAP', isEffect: true };
         if (typeof HX.insertPlugin === 'function') await HX.insertPlugin(t, desc);
         else if (HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function') {
-          await HX.mcp.call('plugin_add', { id: t.id, name: 'hx-looper', pluginId: 'hx-looper', type: 'CLAP' });
+          await HX.mcp.call('plugin_add', { id: t.id, pluginId: 'hx-looper', uniqueId: 'hx-looper', type: 'CLAP' });
         }
         return true;
       },

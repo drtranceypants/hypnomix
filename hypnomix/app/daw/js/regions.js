@@ -448,7 +448,7 @@
     const M = HX.prMpeMulti;
     if (!M || !M.applyEngineLists || !HX.mcp.tools.includes('midi_cc_list') || !c.notes || !c.notes.length) return;
     try {
-      const r = await HX.mcp.call('midi_cc_list', { region_id: c.id, controllers: [74], include_bend: true, include_pressure: true, include_poly_pressure: true }, { quiet: true });
+      const r = await HX.mcp.call('midi_cc_list', { region_id: c.id, controllers: [74], include_bend: true, include_pressure: true }, { quiet: true });
       const f = HX.findClip && HX.findClip(c.id);
       const range = HX.pianoRoll && HX.pianoRoll.bendRangeFor && f ? HX.pianoRoll.bendRangeFor(f.track.id) : 48;
       M.applyEngineLists(c.notes, r, range);
@@ -1256,7 +1256,7 @@
   }
   async function findRegionAtSample(trackId, targetSample, excludeIds) {
     try {
-      const r = await HX.mcp.call('track_list_regions', { track_id: trackId });
+      const r = await HX.mcp.call('track_get_regions', { id: trackId });
       const list = (r && (r.regions || r)) || [];
       let best = null, bestDist = Infinity;
       for (const g of list) {
@@ -1417,7 +1417,7 @@
       const hasCarve = !!(v.carveActions && v.carveActions.length);
       if (isSlice || hasCarve) {
         try {
-          const pre = await HX.mcp.call('track_list_regions', { track_id: targetId });
+          const pre = await HX.mcp.call('track_get_regions', { id: targetId });
           ((pre && (pre.regions || pre)) || []).forEach((g) => { const id = g && (g.regionId || g.id); if (id) beforeIds.add(id); });
         } catch (_) {}
       }

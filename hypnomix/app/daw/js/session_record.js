@@ -379,9 +379,9 @@
     try {
       const disarm = await ensureTrackDisarmedForCueRecord(trackId);
       wasEnabled = !!disarm.wasEnabled;
-      const quant = L.toEngineQuantize(L.getEffectiveQuantize(trackId, slot)) || 'bar';
-      const args = { track_id: trackId, slot, quantize: quant };
-      if (o.overdub) args.overdub = true;
+      const args = { track_id: trackId, slot };
+      if (Number.isInteger(o.bars) && o.bars >= 0) args.bars = o.bars;
+      if (o.startTransport) args.start_transport = true;
       await HX.mcp.call('cue_record_arm', args, { quiet: true });
 
       /* Only mark active & light button AFTER cue_record_arm succeeds! */

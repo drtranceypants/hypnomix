@@ -2352,7 +2352,7 @@
       const desc = { name: 'hx-synth', pluginId: 'hx-synth', uniqueId: 'hx-synth', type: 'CLAP', format: 'CLAP', isInstrument: true };
       if (typeof HX.insertPlugin === 'function') await HX.insertPlugin(t, desc);
       else if (HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function') {
-        await HX.mcp.call('plugin_add', { id: t.id, name: 'hx-synth', pluginId: 'hx-synth', type: 'CLAP' });
+        await HX.mcp.call('plugin_add', { id: t.id, pluginId: 'hx-synth', uniqueId: 'hx-synth', type: 'CLAP' });
       }
       if (HX.toast) HX.toast('Loaded Native Engine hx-synth on ' + t.name);
       return true;
