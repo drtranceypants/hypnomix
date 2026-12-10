@@ -167,6 +167,15 @@ local was_iso_on  = false
 local was_filt_on = false
 local was_kl_on   = false
 local was_sat_on  = false
+-- Tape and Warm saturation run at twice the sample rate through a halfband filter made of two first-order allpasses, so far less
+-- folds back into the audible band. With nothing driven, up and down together are a plain allpass (flat level, about
+-- a sample), so the dry signal goes through the same allpass and Wet/Dry doesn't comb. Tube keeps its original
+-- saturator, which was preferred by ear, and uses none of this.
+local HB_A, HB_B = 0.157605609, 0.614840477
+local sat_os_l, sat_os_r = {}, {}  -- filter state: 13 numbers a channel
+for i = 1, 13 do sat_os_l[i], sat_os_r[i] = 0.0, 0.0 end
+local sat_xf, sat_step = 0.0, 1.0  -- crossfade in and out of the saturator, and its step per sample
+local sat_fill = true  -- the filters need filling before their next sample
 local was_dist_on = false
 local was_ph_on   = false
 local was_rev_on  = false
@@ -268,6 +277,31 @@ local function soft_sat (x)
 	if x < -3.0 then return -1.0 end
 	local x2 = x * x
 	return x * (27.0 + x2) / (27.0 + 9.0 * x2)
+end
+
+-- One sample of one channel: up to twice the rate, through the curve and back down. Each allpass is
+-- y = x_before + a * (x - y_before), written out to save calls. Also returns the signal and the raw input through the
+-- allpass that up and down add up to, to keep the dry parts in step.
+local function sat_2x (st, mode, x, proc, raw)
+	local x1 = st[1]
+	local u0 = x1 + HB_A * (x - st[2])
+	local u1 = x1 + HB_B * (x - st[3])
+	st[1], st[2], st[3] = x, u0, u1
+	if mode == 2 then
+		u0, u1 = u0 / math.sqrt(1.0 + u0 * u0), u1 / math.sqrt(1.0 + u1 * u1)
+	else
+		u0, u1 = soft_sat(u0), soft_sat(u1)
+	end
+	local v1 = st[4] + HB_A * (u1 - st[5])
+	local v0 = st[6] + HB_B * (u0 - st[7])
+	st[4], st[5], st[6], st[7] = u1, v1, u0, v0
+	local r1 = st[8] + HB_A * (proc - st[9])
+	local ref = st[9] + HB_B * (r1 - st[10])
+	st[8], st[9], st[10] = proc, r1, ref
+	local w1 = st[11] + HB_A * (raw - st[12])
+	local dry = st[12] + HB_B * (w1 - st[13])
+	st[11], st[12], st[13] = raw, w1, dry
+	return 0.5 * (v1 + v0), ref, dry
 end
 
 local function shape_dist (u, mode, amt)
@@ -575,6 +609,8 @@ function dsp_init (rate)
 	for i = 1, 5 do prev_modes[i] = -1 end
 	was_iso_on, was_filt_on, was_kl_on = false, false, false
 	was_sat_on, was_dist_on, was_ph_on, was_rev_on, was_dly_on = false, false, false, false, false
+	sat_xf, sat_step, sat_fill = 0.0, 1.0 / (0.005 * srate), true
+	for i = 1, 13 do sat_os_l[i], sat_os_r[i] = 0.0, 0.0 end
 	rev_toggle = false
 	rev_prev_l, rev_prev_r, rev_curr_l, rev_curr_r = 0.0, 0.0, 0.0, 0.0
 	kd_lp, kd_fast, kd_slow = 0.0, 0.0, 0.0
@@ -1297,10 +1333,11 @@ function dsp_run (ins, outs, n_samples)
 				_cf[18] = c.tgt_ceil_eng
 				_cf[21] = c.tgt_pump_ddry
 				_cf[25] = 1.0
+				sat_xf = (c.sat_on and p_smode ~= 1) and 1.0 or 0.0
 				for k = 1, 4 do fdn_cur[k] = fdn_tgt[k] end
 			end
 
-			c.bypass = not c.any_active and _cf[18] <= 0.0001 and warmup_pos >= warmup_len and c.proc_dry >= 0.9999
+			c.bypass = not c.any_active and sat_xf <= 0.0 and _cf[18] <= 0.0001 and warmup_pos >= warmup_len and c.proc_dry >= 0.9999
 			c.tenv_tog = false
 			ctl.kd_sum, ctl.kd_cnt, ctl.kd_len = 0.0, 0, blk
 		end
@@ -1316,6 +1353,7 @@ function dsp_run (ins, outs, n_samples)
 		if c.bypass then
 			was_iso_on, was_filt_on, was_sat_on, was_kl_on, was_dist_on, was_ph_on, was_rev_on, was_dly_on = false, false, false, false, false, false, false, false
 			_cf[11], _cf[12], _cf[13], _cf[18], _cf[25] = 1.0, 0.0, 0.0, 0.0, 1.0
+			sat_xf = 0.0
 			for s = pos, blk_end do
 				local rl, rr = in_l[s], in_r[s]
 				if rl ~= rl or rl > 64.0 or rl < -64.0 then rl = (rl ~= rl or rl == math.huge or rl == -math.huge) and 0.0 or clamp(rl, -64.0, 64.0) end
@@ -1532,10 +1570,11 @@ function dsp_run (ins, outs, n_samples)
 					proc_r = ref_dry_r * _cf[7] + filt_r * _cf[8]
 				end
 
-				-- 2x-Oversampled Analog Saturation (Tape / Tube / Warm) with inlined Padé shaper
-				if sat_on then
+				-- 2x-oversampled analog saturation (Tape / Tube / Warm); the Tape and Warm shapers are in sat_2x
+				local mdry_l, mdry_r = raw_l, raw_r   -- the dry side of Wet/Dry, kept in step with the saturator
+				if sat_on or sat_xf > 0.0 then
 					if not was_sat_on then
-						was_sat_on = true
+						was_sat_on, sat_fill = true, true
 						_drv[1], _drv[2] = proc_l, proc_r
 						_drv[23], _drv[24] = proc_l, proc_r
 						_drv[3], _drv[4] = proc_l, proc_r
@@ -1556,11 +1595,10 @@ function dsp_run (ins, outs, n_samples)
 					end
 					local xl = (base_l + c.sat_lo_g * d1) * c.sat_drv
 					local xr = (base_r + c.sat_lo_g * d2) * c.sat_drv
-					local mxl = 0.5 * (_drv[5] + xl)
-					local mxr = 0.5 * (_drv[6] + xr)
-					_drv[5], _drv[6] = xl, xr
-					local sh_l_out, sh_r_out
 					if p_smode == 1 then
+						-- Tube, as released: the second sample halfway between inputs, no filter, dry signal untouched
+						local mxl = 0.5 * (_drv[5] + xl)
+						local mxr = 0.5 * (_drv[6] + xr)
 						local b = 0.22 * sat_amt
 						local sb = soft_sat(b)
 						local raw_sl = 0.5 * ((soft_sat(mxl + b + 0.12 * mxl * abs(mxl)) - sb) + (soft_sat(xl + b + 0.12 * xl * abs(xl)) - sb))
@@ -1577,40 +1615,42 @@ function dsp_run (ins, outs, n_samples)
 						_drv[3] = _drv[3] + sat_hi_a * (dcl - _drv[3])
 						_drv[4] = _drv[4] + sat_hi_a * (dcr - _drv[4])
 						local hf_m = 0.36 * sat_amt
-						sh_l_out = dcl * (1.0 - hf_m) + _drv[3] * hf_m
-						sh_r_out = dcr * (1.0 - hf_m) + _drv[4] * hf_m
-					elseif p_smode == 2 then
-						c._seed_sat_dc = false
-						local raw_sl = 0.5 * (mxl / sqrt(1.0 + mxl * mxl) + xl / sqrt(1.0 + xl * xl)) * 1.16 * sat_trm
-						local raw_sr = 0.5 * (mxr / sqrt(1.0 + mxr * mxr) + xr / sqrt(1.0 + xr * xr)) * 1.16 * sat_trm
-						_drv[3] = _drv[3] + sat_hi_a * (raw_sl - _drv[3])
-						_drv[4] = _drv[4] + sat_hi_a * (raw_sr - _drv[4])
-						local hf_m = 0.30 * sat_amt
-						sh_l_out = raw_sl * (1.0 - hf_m) + _drv[3] * hf_m
-						sh_r_out = raw_sr * (1.0 - hf_m) + _drv[4] * hf_m
+						local sh_l_out = dcl * (1.0 - hf_m) + _drv[3] * hf_m
+						local sh_r_out = dcr * (1.0 - hf_m) + _drv[4] * hf_m
+						proc_l = proc_l + c.sat_wet * (sh_l_out - proc_l)
+						proc_r = proc_r + c.sat_wet * (sh_r_out - proc_r)
+						sat_xf, sat_fill = 0.0, true
 					else
 						c._seed_sat_dc = false
-						local u1l = mxl > 3.0 and 3.0 or (mxl < -3.0 and -3.0 or mxl)
-						local u2l = xl  > 3.0 and 3.0 or (xl  < -3.0 and -3.0 or xl)
-						local u1r = mxr > 3.0 and 3.0 or (mxr < -3.0 and -3.0 or mxr)
-						local u2r = xr  > 3.0 and 3.0 or (xr  < -3.0 and -3.0 or xr)
-						local u1l2, u2l2 = u1l * u1l, u2l * u2l
-						local u1r2, u2r2 = u1r * u1r, u2r * u2r
-						local s1l = u1l * (27.0 + u1l2) / (27.0 + 9.0 * u1l2)
-						local s2l = u2l * (27.0 + u2l2) / (27.0 + 9.0 * u2l2)
-						local s1r = u1r * (27.0 + u1r2) / (27.0 + 9.0 * u1r2)
-						local s2r = u2r * (27.0 + u2r2) / (27.0 + 9.0 * u2r2)
-						local raw_sl = 0.5 * (s1l + s2l) * 1.06 * sat_trm
-						local raw_sr = 0.5 * (s1r + s2r) * 1.06 * sat_trm
-						local d3 = _drv[3] + sat_hi_a * (raw_sl - _drv[3])
-						local d4 = _drv[4] + sat_hi_a * (raw_sr - _drv[4])
-						_drv[3], _drv[4] = d3, d4
-						local hf_m = 0.38 * sat_amt
-						sh_l_out = raw_sl * (1.0 - hf_m) + d3 * hf_m
-						sh_r_out = raw_sr * (1.0 - hf_m) + d4 * hf_m
+						if sat_fill then
+							-- start the filters as if this value had been there all along
+							sat_fill = false
+							for ch = 1, 2 do
+								local st, x, pr, rw = sat_os_l, xl, proc_l, raw_l
+								if ch == 2 then st, x, pr, rw = sat_os_r, xr, proc_r, raw_r end
+								local y = (p_smode == 2) and x / sqrt(1.0 + x * x) or soft_sat(x)
+								for i = 1, 3 do st[i] = x end
+								for i = 4, 7 do st[i] = y end
+								for i = 8, 10 do st[i] = pr end
+								for i = 11, 13 do st[i] = rw end
+							end
+						end
+						local raw_sl, al, dl = sat_2x(sat_os_l, p_smode, xl, proc_l, raw_l)
+						local raw_sr, ar, dr = sat_2x(sat_os_r, p_smode, xr, proc_r, raw_r)
+						local gain = ((p_smode == 2) and 1.16 or 1.06) * sat_trm
+						local hf_m = ((p_smode == 2) and 0.30 or 0.38) * sat_amt
+						raw_sl, raw_sr = raw_sl * gain, raw_sr * gain
+						_drv[3] = _drv[3] + sat_hi_a * (raw_sl - _drv[3])
+						_drv[4] = _drv[4] + sat_hi_a * (raw_sr - _drv[4])
+						local sh_l_out = raw_sl * (1.0 - hf_m) + _drv[3] * hf_m
+						local sh_r_out = raw_sr * (1.0 - hf_m) + _drv[4] * hf_m
+						sat_xf = sat_on and math.min(1.0, sat_xf + sat_step) or math.max(0.0, sat_xf - sat_step)
+						proc_l = proc_l + sat_xf * (al + c.sat_wet * (sh_l_out - al) - proc_l)
+						proc_r = proc_r + sat_xf * (ar + c.sat_wet * (sh_r_out - ar) - proc_r)
+						mdry_l = raw_l + sat_xf * (dl - raw_l)
+						mdry_r = raw_r + sat_xf * (dr - raw_r)
 					end
-					proc_l = proc_l + c.sat_wet * (sh_l_out - proc_l)
-					proc_r = proc_r + c.sat_wet * (sh_r_out - proc_r)
+					_drv[5], _drv[6] = xl, xr
 				else
 					was_sat_on = false
 				end
@@ -1888,8 +1928,8 @@ function dsp_run (ins, outs, n_samples)
 					bus_r = proc_r * proc_dry + send_r
 				end
 
-				local mix_l = raw_l * mix_dry + bus_l * mix_wet
-				local mix_r = raw_r * mix_dry + bus_r * mix_wet
+				local mix_l = mdry_l * mix_dry + bus_l * mix_wet
+				local mix_r = mdry_r * mix_dry + bus_r * mix_wet
 				local final_l, final_r = mix_l, mix_r
 				if tgt_ceil_eng > 0.0001 or cf18 > 0.0001 then
 					cf18 = cf18 + filt_slew * (tgt_ceil_eng - cf18)
@@ -1950,6 +1990,10 @@ function dsp_run (ins, outs, n_samples)
 	for i = 1, 3 do local v = _denv[i]; if v ~= v or (v < DENORM and v > -DENORM) then _denv[i] = 0.0 end end
 	for i = 1, 12 do local v = _xov[i]; if v ~= v or (v < DENORM and v > -DENORM) then _xov[i] = 0.0 end end
 	for i = 1, 24 do local v = _drv[i]; if v ~= v or (v < DENORM and v > -DENORM) then _drv[i] = 0.0 end end
+	for i = 1, 13 do
+		local vl = sat_os_l[i]; if vl ~= vl or (vl < DENORM and vl > -DENORM) then sat_os_l[i] = 0.0 end
+		local vr = sat_os_r[i]; if vr ~= vr or (vr < DENORM and vr > -DENORM) then sat_os_r[i] = 0.0 end
+	end
 	for i = 1, 32 do
 		local vs = _spc[i];  if vs ~= vs or (vs < DENORM and vs > -DENORM) then _spc[i] = 0.0 end
 		local vi = iso_s[i]; if vi ~= vi or (vi < DENORM and vi > -DENORM) then iso_s[i] = 0.0 end

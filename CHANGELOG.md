@@ -5,6 +5,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Cleaner saturation in the Entrancer (HypnoMix Studio):** the Tape and Warm modes, and Warmth with either of them selected, now run at twice the sample rate, so driving them folds far less false tone back into the audible band (about 25 to 30 dB less on high notes at full drive). The very top is a little brighter than before, and these modes use somewhat more processor. Tube mode sounds exactly as before.
+
 ## [1.3.2] - 2026-12-09
 
 `1.3.2` builds on `1.3.1` with 100% green macOS and Windows CI (no `skip_checks`), consolidating the full Studio v1.3.2 feature, UX, dual-installer, and Engine `0.5.2` wave below.
