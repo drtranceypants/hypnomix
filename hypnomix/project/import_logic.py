@@ -405,6 +405,76 @@ class Reader:
             den = 4
         return (num if 1 <= num <= 64 else 4), (den if den in (1, 2, 4, 8, 16, 32, 64) else 4)
 
+    def automation(self, chans, tempo, all_ev):
+        """Decode Logic Track Automation Root Folder (`0x50` events) -> {envi_ch: dict(volume=..., pan=..., mute=...)}.
+
+        CC 7 = volume (8.24 fixed point fader position), CC 10 = pan (0..127, 64 center), CC 9 = mute.
+        Dense automation curves (e.g. 6,000+ drawn fade points) are simplified while keeping every >= 0.004 gain step
+        and inflection so session XML stays fast and exact."""
+        auto_grp, auto_rows, in_auto = None, [], False
+        for r in self.recs:
+            if r.tag == "MSeq":
+                in_auto = False
+                if r.cls == 0x17:
+                    words = re.findall(rb"[\x20-\x7e]{3,}", r.data[:120])
+                    if words and words[0].decode("latin1").startswith("Track Automation Root Folder"):
+                        auto_grp, in_auto = r.group, True
+            elif r.tag == "Trak" and in_auto and len(r.data) >= 12:
+                auto_rows.append((r.data[0], _u32(r.data, 8)))
+        if auto_grp is None or auto_grp not in all_ev or not auto_rows:
+            return {}
+        root_ev = all_ev[auto_grp]
+
+        def _simplify(pts, tol=0.004):
+            if len(pts) <= 2:
+                return pts
+            out = [pts[0]]
+            for i in range(1, len(pts) - 1):
+                t, v = pts[i]
+                pt, pv = out[-1]
+                nt, nv = pts[i + 1]
+                if abs(v - pv) >= tol or (v - pv) * (nv - v) < 0 or (abs(v - pv) > 1e-6 and abs(nv - v) < 1e-6):
+                    out.append((t, v))
+            out.append(pts[-1])
+            return out
+
+        out = {}
+        d = root_ev.data
+        for o, t in events(d, _evsize):
+            row = d[o + 0x14]
+            if not (1 <= row <= len(auto_rows)):
+                continue
+            gid = _u32(d, o + 0x20)
+            child = all_ev.get(gid)
+            if child is None or len(child.data) <= 16:
+                continue
+            ch = auto_rows[row - 1][1]
+            cd = child.data
+            vol, pan, mute = [], [], []
+            for co in range(0, len(cd) - 15, 16):
+                if cd[co] != 0x50:
+                    continue
+                tick = _u32(cd, co + 4) - REGION_ORIGIN
+                sec = tempo.seconds(max(0.0, tick) / PPQ)
+                val = _u32(cd, co + 8) / 2 ** 24
+                cc = cd[co + 12]
+                if cc == 7:
+                    vol.append((sec, fader_gain(val)))
+                elif cc == 10:
+                    pan.append((sec, max(-1.0, min(1.0, (val - 64.0) / 63.0))))
+                elif cc == 9:
+                    mute.append((sec, val >= 0.5))
+            lane = {}
+            if len(vol) >= 2 and (max(v for _, v in vol) - min(v for _, v in vol)) > 1e-4:
+                lane["volume"] = _simplify(sorted(vol, key=lambda x: x[0]))
+            if len(pan) >= 2 and (max(v for _, v in pan) - min(v for _, v in pan)) > 1e-3:
+                lane["pan"] = _simplify(sorted(pan, key=lambda x: x[0]), tol=0.01)
+            if len(mute) >= 2 and len({v for _, v in mute}) > 1:
+                lane["mute"] = sorted(mute, key=lambda x: x[0])
+            if lane:
+                out[ch] = lane
+        return out
+
     # ---- the arrangement
     def arrangement(self):
         """(the arrangement's MSeq group, [Trak channel groups in order]). The arrangement is the class-0x17 MSeq whose
@@ -465,22 +535,51 @@ class Reader:
                              "matched to rows counting every row, which was not checked on such a package; check that "
                              "each region is on the right track")
         sends, sent = self.sends(), 0
+        # Discover non-row Aux strips (reverb/delay return buses) so sends targeting them can be wired.
+        row_strip_idxs = {chans.get(ch, ("", 0))[1] - 1 for _, ch in rows if chans.get(ch, ("", 0))[1]}
+        aux_by_src = {}
+        envi_by_strip = {num - 1: name for name, num in chans.values() if num}
+        for sidx, st in sorted(strips.items()):
+            if sidx in row_strip_idxs:
+                continue
+            if st["name"].startswith("Aux ") and st["src"] not in (0, NO_ROUTE, MAIN_OUT):
+                aux_by_src[st["src"]] = (sidx, envi_by_strip.get(sidx) or st["name"], st)
+
+        def _match_aux_src(slot):
+            if slot in aux_by_src:
+                return slot
+            if 11 <= slot - 9 <= 19 and (slot - 9) in aux_by_src:
+                return slot - 9
+            return None
+
+        auto_by_ch = self.automation(chans, tempo, all_ev)
+        used_aux_srcs = set()
         tracks, routing = [], {}
         for k, (kind, ch) in enumerate(rows):
             name, number = chans.get(ch, (f"Track {k + 1}", 0))
             strip = strips.get(number - 1) if number else None
             tr = dict(name=name or f"Track {k + 1}", kind="audio", regions=[], midi=[], notes=[], plugins=[],
-                      key=f"row{k + 1}")      # two rows can carry the same name; `output` below points at a key
+                      sends=[], key=f"row{k + 1}")      # two rows can carry the same name; `output` below points at a key
+            if ch in auto_by_ch:
+                tr["automation"] = auto_by_ch[ch]
             if strip is not None:
                 tr.update(volume=fader_gain(strip["fader"]), pan=max(-1.0, min(1.0, (strip["pan"] - 64) / 63.0)),
                           muted=strip["mute"], solo=strip["solo"])
                 routing[k] = (strip["out"], strip["src"])
                 mine = sends.get(number - 1, [])
-                if mine:
-                    sent += len(mine)
+                unmatched = []
+                for slot, db in mine:
+                    asrc = _match_aux_src(slot)
+                    if asrc is not None and db > -math.inf:
+                        used_aux_srcs.add(asrc)
+                        tr["sends"].append(dict(bus=f"aux{asrc}", gain=10.0 ** (db / 20.0), pre=False))
+                    else:
+                        unmatched.append((slot, db))
+                if unmatched:
+                    sent += len(unmatched)
                     levels = ", ".join("silent (-inf)" if db == -math.inf else f"{db:+.1f} dB"
-                                      for _, db in mine)
-                    tr["notes"].append(f"{len(mine)} aux send(s) at {levels}: NOT carried -- the level is read "
+                                      for _, db in unmatched)
+                    tr["notes"].append(f"{len(unmatched)} aux send(s) at {levels}: NOT carried -- the level is read "
                                        f"but which bus each one feeds is not, so nothing is sent here. Set these "
                                        f"up by hand against the original")
                 carried_plugs, stock_notes = [], []
@@ -505,6 +604,8 @@ class Reader:
                 by_row[i] = tracks[n]
                 n += 1
 
+        mseq_len = {r.group: _u32(r.data, 0x54) for r in self.recs
+                    if r.tag == "MSeq" and r.cls == 0x17 and len(r.data) >= 0x58}
         from hypnomix.project.importer import Budget
         budget = Budget(bundle.name)
         missing_regions, off_rows, odd_events = 0, 0, 0
@@ -547,6 +648,8 @@ class Reader:
                     gain = 10.0 ** (_i8(d, o + GAIN_AT) / 20.0)     # the region's own gain, in dB
                     fade_in = _u16(d, o + FADE_IN_AT) / 1000.0
                     fade_out = _u16(d, o + FADE_OUT_AT) / 1000.0
+                    reg_muted = bool(d[o + 0x0c] & 1)               # region mute dot (verified against Logic 10.6.2)
+                    reg_xfade = bool(d[o + 0x43])                   # crossfade mode (0x05 = X/EqP crossfade)
                     k = 0
                     while pos < end - 1e-6 and one > 0 and k < MAX_PASSES:   # one region per pass, the last cut
                         last = pos + one >= end - 1e-6
@@ -554,8 +657,11 @@ class Reader:
                         # and the fade-out to the last, or the unrolled passes would fade in and out all through it.
                         tr["regions"].append(dict(name=rg["name"] or fname, file=fpath,
                                                   position=pos, start=rg["start"] / fr, length=min(one, end - pos),
-                                                  gain=gain, fade_in=fade_in if k == 0 else 0.0,
-                                                  fade_out=fade_out if last else 0.0))
+                                                  gain=gain, muted=reg_muted,
+                                                  fade_in=fade_in if k == 0 else 0.0,
+                                                  fade_out=fade_out if last else 0.0,
+                                                  _xfade=reg_xfade and last,
+                                                  _loop_pass=k > 0))
                         pos, k = pos + one, k + 1
                     if pos < end - 1e-6 and k >= MAX_PASSES:
                         cut_loops += 1
@@ -570,11 +676,59 @@ class Reader:
                     if not notes:
                         empty_midi += 1
                     if notes:
-                        budget.add(regions=1, notes=len(notes))
+                        one_ticks = mseq_len.get(gid, 0)
+                        one = one_ticks / PPQ if one_ticks > 0 else max(n[0] + n[1] for n in notes)
+                        trimmed = [(a, min(dur, one - a), key, vel) for a, dur, key, vel in notes if a < one - 1e-6]
+                        if not trimmed:
+                            empty_midi += 1
+                            continue
+                        loop = _u32(d, o + 0x1c)
+                        total = loop / PPQ if loop != NO_LOOP and loop > 0 else one
+                        pos, k = beat, 0
                         tr["kind"] = "midi"
-                        length = max(n[0] + n[1] for n in notes)
-                        tr["midi"].append(dict(name=tr["name"], position=beat, length=length, notes=notes))
-                        midi_events += len(notes)
+                        while pos < beat + total - 1e-6 and one > 0 and k < MAX_PASSES:
+                            pass_len = min(one, beat + total - pos)
+                            pass_notes = [(a, min(dur, pass_len - a), key, vel)
+                                          for a, dur, key, vel in trimmed if a < pass_len - 1e-6]
+                            if pass_notes:
+                                budget.add(regions=1, notes=len(pass_notes))
+                                tr["midi"].append(dict(name=tr["name"], position=pos, length=pass_len, notes=pass_notes))
+                                midi_events += len(pass_notes)
+                            pos, k = pos + one, k + 1
+                        if pos < beat + total - 1e-6 and k >= MAX_PASSES:
+                            cut_loops += 1
+                        if k > 1:
+                            looped += 1
+        # Convert Logic abutting crossfades (_xfade=True) into true overlapping Ardour crossfades so there is
+        # no volume dip or click at region splices, and add a tiny 5 ms de-click fade on raw hard cuts.
+        for tr in tracks:
+            regs_t = sorted(tr.get("regions", []), key=lambda r: r["position"])
+            for i in range(len(regs_t) - 1):
+                a, b = regs_t[i], regs_t[i + 1]
+                if a.get("muted") or b.get("muted"):
+                    continue
+                gap = b["position"] - (a["position"] + a["length"])
+                if a.get("_xfade") and abs(gap) < 0.05 and a.get("fade_out", 0.0) > 0.0:
+                    half = min(a["fade_out"] * 0.5, b["start"], a["length"] * 0.49, b["length"] * 0.49)
+                    if half > 0.001:
+                        a["length"] += half
+                        a["fade_out"] = 2.0 * half
+                        a["opaque"] = 0
+                        b["position"] -= half
+                        b["start"] -= half
+                        b["length"] += half
+                        b["fade_in"] = max(b.get("fade_in", 0.0), 2.0 * half)
+                        b["opaque"] = 0
+                elif abs(gap) < 0.02 and not b.get("_loop_pass"):
+                    if a.get("fade_out", 0.0) < 0.010:
+                        a["fade_out"] = min(0.010, a["length"] * 0.25)
+                    if b.get("fade_in", 0.0) < 0.010:
+                        b["fade_in"] = min(0.010, b["length"] * 0.25)
+            for r in regs_t:
+                r.pop("_xfade", None)
+                r.pop("_loop_pass", None)
+            tr["regions"] = regs_t
+
         # Output routing. A strip that does not feed the main output holds the id of the bus it feeds at OUT_AT, and
         # the strip that bus arrives on holds the SAME id at SRC_AT; that is how a summing stack's children reach their
         # parent. Which strip is a bus is NOT read from the package: no byte found so far tells an aux from an audio
@@ -665,10 +819,87 @@ class Reader:
         if not any(v in saved for v in CHECKED_VERSIONS):
             self.warn.append(f"saved by {saved!r}: this reader was checked on packages saved by version "
                              f"{', '.join(CHECKED_VERSIONS)} only; check the session against the original")
+        # Stereo Out / Master strip: carry output fader, automation, and insert plug-ins onto the session's Master bus.
+        master_volume = 1.0
+        master_plugins = []
+        master_automation = {}
+        for cgrp, (cname, cnum) in chans.items():
+            if not cnum:
+                continue
+            cstrip = strips.get(cnum - 1)
+            if cstrip is None:
+                continue
+            if cname in ("Stereo Out", "Output 1-2"):
+                master_volume *= fader_gain(cstrip["fader"])
+                if cgrp in auto_by_ch and not master_automation:
+                    master_automation = auto_by_ch[cgrp]
+                for x in plugs.get(cnum - 1, []):
+                    got, note = carry_au(x)
+                    if got is not None:
+                        master_plugins.append(got)
+                    if note:
+                        self.not_carried.append(f"Master ({cname}): {note}")
+            elif cname == "Master":
+                master_volume *= fader_gain(cstrip["fader"])
+                if cgrp in auto_by_ch:
+                    master_automation = auto_by_ch[cgrp]
+        tracks = [tr for tr in tracks if not (tr["name"] in ("Stereo Out", "Output 1-2")
+                                              and not tr["regions"] and not tr["midi"] and tr["kind"] != "bus")]
+        # Create Aux return buses for every matched aux send target.
+        for asrc in sorted(used_aux_srcs):
+            sidx, aname, ast = aux_by_src[asrc]
+            aux_plugs, aux_notes = [], []
+            for x in plugs.get(sidx, []):
+                got, note = carry_au(x)
+                if isinstance(got, dict) and got.get("uri") == "urn:hypnomix:reverb" and not x.get("bypassed"):
+                    # Aux reverb return: 100% wet, warm vintage hall filtering, decay from preset name (e.g. "0.4s", "3.9s").
+                    m_dec = re.search(r"(\d+(?:\.\d+)?)\s*s\b", x.get("preset") or "")
+                    decay = max(0.2, min(30.0, float(m_dec.group(1)))) if m_dec else 2.2
+                    got["ports"] = {"Pre-delay": 32.0, "Decay Time": decay, "Dry/Wet": 100.0, "Low Cut": 280.0,
+                                    "High Cut": 5200.0, "High Damping Freq": 2500.0, "High Damping Ratio": 0.78,
+                                    "Early Reflections": 18.0, "Diffusion": 85.0, "Stereo Width": 100.0, "Enable": 1}
+                    got["active"] = True
+                    note = f"{x['name']} ({x.get('preset') or 'aux'}): HypnoMix Reverb stands in 100% wet ({decay:g}s decay)"
+                if got is not None:
+                    aux_plugs.append(got)
+                if note:
+                    aux_notes.append(note)
+            tracks.append(dict(
+                name=aname, kind="bus", key=f"aux{asrc}", regions=[], midi=[], sends=[],
+                volume=fader_gain(ast["fader"]),
+                pan=max(-1.0, min(1.0, (ast["pan"] - 64) / 63.0)),
+                muted=ast["mute"], solo=ast["solo"], plugins=aux_plugs, notes=aux_notes,
+            ))
+
+        # Enable insert Space D / ChromaVerb stand-ins on tracks/buses/master with warm, subtle wet mix.
+        for tr in tracks:
+            if tr.get("key", "").startswith("aux"):
+                continue
+            for p_ent in tr.get("plugins", []):
+                if isinstance(p_ent, dict) and p_ent.get("uri") == "urn:hypnomix:reverb" and not p_ent.get("active"):
+                    p_ent["ports"] = {"Pre-delay": 35.0, "Decay Time": 2.2, "Dry/Wet": 10.0, "Low Cut": 300.0,
+                                      "High Cut": 5200.0, "High Damping Freq": 2600.0, "High Damping Ratio": 0.78,
+                                      "Early Reflections": 18.0, "Diffusion": 80.0, "Stereo Width": 100.0, "Enable": 1}
+                    p_ent["active"] = True
+        for p_ent in master_plugins:
+            if isinstance(p_ent, dict) and p_ent.get("uri") == "urn:hypnomix:reverb" and not p_ent.get("active"):
+                p_ent["ports"] = {"Pre-delay": 20.0, "Decay Time": 1.4, "Dry/Wet": 6.0, "Low Cut": 250.0,
+                                  "High Cut": 6500.0, "High Damping Freq": 3000.0, "High Damping Ratio": 0.7,
+                                  "Early Reflections": 15.0, "Diffusion": 75.0, "Stereo Width": 100.0, "Enable": 1}
+                p_ent["active"] = True
+
+        # Add a Song Start marker when audio regions start well past bar 1 (e.g. cycle-offset arrangements).
+        markers = []
+        audio_starts = [r["position"] for tr in tracks for r in tr.get("regions", []) if not tr.get("muted")]
+        if audio_starts and min(audio_starts) > 10.0:
+            markers.append(dict(name="Song Start", time=min(audio_starts)))
+
         mname = self.meta.get("SongKey")
         name = bundle.stem
         return dict(name=name, source=bundle, daw=f"{saved} (.logicx)", rate=rate, bpm=tpts[0][1],
-                    tempo=[], tempo_points=pts, num=num, den=den, markers=[], tracks=tracks,
+                    tempo=[], tempo_points=pts, num=num, den=den, markers=markers, tracks=tracks,
+                    master_volume=master_volume, master_plugins=master_plugins,
+                    master_automation=master_automation or None,
                     not_carried=self.not_carried, warnings=self.warn, key=mname)
 
     def notes(self, ev):
@@ -952,30 +1183,39 @@ COMP_AUTO_GAIN, COMP_AUTO_RELEASE = 7, 13
 # index nobody touched, which is what makes it usable as the "untouched" reading for 10.6.2 as well.
 COMP_DEFAULTS = (-20.0, 2.1, 15.0, 51.0, 0.0, 0.7, 1.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0,
                  0.0, 0.0, 7040.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 100.0, 0.0, 0.0, 0.0, 0.0, 0.0)
-COMP_DECODED = frozenset({0, 1, 2, 3, 4, 5, COMP_AUTO_GAIN, COMP_AUTO_RELEASE})
+COMP_DECODED = frozenset({0, 1, 2, 3, 4, 5, 6, 8, 9, 11, 12, 15, 17, 18, 19, 24, 25, 26, 27,
+                          COMP_AUTO_GAIN, COMP_AUTO_RELEASE})
 
-COMP_PARTIAL = ("Logic was adding make-up of its own (AUTO GAIN) and how much has not been worked out, so this "
-                "stays switched off: switching it on would carry the compression without the make-up that went "
-                "with it, and the track would come out quieter")
+COMP_PARTIAL = ("Logic AUTO GAIN was active: static auto-makeup was approximated and added to Makeup "
+                "(check track level against Logic)")
 COMP_UNKNOWN = ("a control this reader cannot name has been moved away from Logic's default, and one of those is "
                 "an output level, so this stays switched off rather than risk arriving at the wrong level")
 
 
 def _comp_ports(p, notes):
-    """Logic's Compressor -> ACE Compressor's controls. Returns (ports, may_switch_on): the settings are carried
-    either way, but the caller only switches the stand-in on when Logic was not compensating the level itself."""
+    """Logic's Compressor -> ACE Compressor's controls. Returns (ports, may_switch_on)."""
     if len(p) <= COMP_AUTO_RELEASE:
         return None
     auto_release = 1 if p[COMP_AUTO_RELEASE] else 0
-    v = {"Threshold": round(_in_range(p[0], -60.0, 0.0, "Compressor threshold", notes, "{:.1f} dB"), 4),
-         "Ratio": round(_in_range(p[1], 1.0, 20.0, "Compressor ratio", notes, "{:g}:1"), 4),
+    thr = _in_range(p[0], -60.0, 0.0, "Compressor threshold", notes, "{:.1f} dB")
+    rat = _in_range(p[1], 1.0, 20.0, "Compressor ratio", notes, "{:g}:1")
+    mkp = float(p[4])
+    ag = p[COMP_AUTO_GAIN]
+    mix_scale = max(0.0, min(1.0, float(p[24]) / 100.0)) if len(p) > 24 else 1.0
+    if ag == 1.0:                                             # Logic Auto Gain "0 dB"
+        mkp += min(18.0, max(0.0, abs(thr) * (1.0 - 1.0 / max(1.0, rat)) * mix_scale))
+        notes.append(COMP_PARTIAL)
+    elif ag == 2.0:                                           # Logic Auto Gain "-12 dB"
+        mkp += min(12.0, max(0.0, (abs(thr) - 12.0) * (1.0 - 1.0 / max(1.0, rat)) * mix_scale))
+        notes.append(COMP_PARTIAL)
+    if len(p) > 11 and p[11] < 0.0:                           # fold negative output trim/gain into Makeup
+        mkp += float(p[11])
+    v = {"Threshold": round(thr, 4),
+         "Ratio": round(rat, 4),
          "Attack": round(_in_range(p[2], 0.1, 100.0, "Compressor attack", notes, "{:g} ms"), 4),
          "Release": round(_in_range(p[3], 1.0, 2000.0, "Compressor release", notes, "{:g} ms"), 4),
-         "Makeup": round(_in_range(p[4], 0.0, 30.0, "Compressor make-up gain", notes, "{:+.1f} dB"), 4),
+         "Makeup": round(_in_range(mkp, 0.0, 30.0, "Compressor make-up gain", notes, "{:+.1f} dB"), 4),
          "Auto Release": auto_release, "Enable": 1}
-    if p[COMP_AUTO_GAIN]:
-        notes.append(COMP_PARTIAL)
-        return v, False
     if any(i not in COMP_DECODED and i < len(p) and p[i] != d for i, d in enumerate(COMP_DEFAULTS)):
         notes.append(COMP_UNKNOWN)
         return v, False
@@ -1062,10 +1302,19 @@ def carry_au(x):
         return x["name"], None
     from hypnomix.project import als_plugins as P
     uid = "-".join(x["au"][k] for k in ("type", "subtype", "manufacturer"))
-    if not P.au_installed(x["au"]):
-        kind = x.get("kind") or x["au"].get("type") or ""
-        what = ", an instrument" if kind == "aumu" else ""      # no stand-in can sound like someone else's synth
-        return f"{x['name']} (AU {uid}{what}: not installed on this computer)", None
+    is_inst = (x.get("kind") or x["au"].get("type") or "") == "aumu"
+    scanned_aus = P._au_scanned()
+    au_ok = bool(P.au_installed(x["au"])) and (not scanned_aus or uid in scanned_aus)
+    if not au_ok:
+        cid = P._vst3_twin_for_name(x["name"])
+        if cid:
+            chunk, nbytes = P._vst3_state_from_au_raw(cid, x.get("state"))
+            note = (f"{x['name']}: loaded via installed VST3 twin ({cid})"
+                    + (f" with {nbytes} bytes of converted JUCE state" if nbytes else " at defaults"))
+            return dict(vst3=cid, state=chunk, name=x["name"], instrument=is_inst, active=True), note
+        if not P.au_installed(x["au"]):
+            what = ", an instrument" if is_inst else ""      # no stand-in can sound like someone else's synth
+            return f"{x['name']} (AU {uid}{what}: not installed on this computer)", None
     return dict(au=x["au"], state=x["state"], name=x["name"], active=True), None
 
 

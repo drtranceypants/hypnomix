@@ -3519,11 +3519,15 @@ button { cursor: default; }
 .clip-card-hdr .clip-dot { width: 8px; height: 8px; border-radius: 2px; background: var(--c, var(--acc)); flex: none; }
 .clip-card-hdr .clip-card-name { flex: 1 1 auto; min-width: 0; font-size: var(--fs-s); font-weight: 650; color: var(--tx0); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .clip-card-hdr .clip-len-tag { font: 600 10.5px/1 var(--mono); color: var(--tx2); padding: 2px 5px; border-radius: 3px; background: var(--bg0); border: 1px solid var(--line); flex: none; }
-.clip-card-hdr .clip-play-btn {
+.clip-card-hdr .clip-play-btn,
+.clip-card-hdr .clip-mute-btn {
   width: 22px; height: 20px; padding: 0; border-radius: 4px; border: 1px solid var(--line2);
   background: var(--bg3); color: var(--tx0); font-size: 10.5px; cursor: pointer; flex: none;
   display: inline-flex; align-items: center; justify-content: center;
 }
+.clip-card-hdr .clip-mute-btn { font-weight: 700; color: var(--tx1); }
+.clip-card-hdr .clip-mute-btn:hover { border-color: var(--warn, #e59922); color: var(--warn, #e59922); }
+.clip-card-hdr .clip-mute-btn.on { background: var(--warn, #e59922); border-color: var(--warn, #e59922); color: #111; }
 .clip-card-hdr .clip-play-btn:hover { border-color: var(--acc); color: var(--acc); }
 .clip-side-tabs {
   display: flex; gap: 2px; padding: 3px 6px; background: var(--bg0);
@@ -5272,12 +5276,11 @@ html[data-ui-zoom="130"] .topbar-left .hx-more-btn { padding: 0 6px; font-size: 
 .th.th-mini-muted:hover { opacity: .96; background: var(--bg2); }
 .th.th-mini-muted .th-r2,
 .th.th-mini-muted .th-r3,
-.th.th-mini-muted .meter-v,
 .th.th-mini-muted .th-size,
 .th.th-mini-muted small { display: none !important; }
+.th.th-mini-muted .meter-v { visibility: hidden !important; }
 .th.th-mini-muted .th-r1 { height: 19px; min-height: 19px; gap: 4px; }
 .th.th-mini-muted .th-name { font-size: 10.5px; line-height: 1; color: var(--tx2); }
-.th.th-mini-muted .th-name::after { content: " · muted (2×click)"; font-size: 10.5px; color: var(--tx3); font-weight: 400; }
 .th.th-mini-muted .arr-fold-btn { width: 20px !important; height: 18px !important; font-size: 14px !important; line-height: 1; }
 .th.th-3row {
   align-content: space-between;

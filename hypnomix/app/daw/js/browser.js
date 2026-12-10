@@ -1909,7 +1909,7 @@
       const row = h('div.br-item' + (selItem === key ? '.sel' : '') + (it.current ? '.cur' : '') + (it.off ? '.off' : '') + (bad ? '.plugin-bad' : '') + (it.kind === 'kit' ? '.kit' : ''), {
         'data-info': hint(k, it),
         'aria-current': it.current ? 'true' : undefined,
-        draggable: snd ? 'true' : undefined,
+        draggable: (snd || (it.plugin && !bad)) ? 'true' : undefined,
         tabIndex: interactive ? 0 : undefined,
         role: interactive ? 'button' : undefined,
         'aria-label': snd ? it.name + ' · Space previews, Enter puts it on the selected track' : (interactive ? it.name + ' · Enter to add' : undefined),
@@ -1933,6 +1933,17 @@
           if (!e.dataTransfer) return;
           e.dataTransfer.effectAllowed = 'copy';
           e.dataTransfer.setData(DRAG_TYPE, JSON.stringify({ id: it.id, name: it.name }));
+        });
+      } else if (it.plugin && !bad) {
+        row.addEventListener('dragstart', (e) => {
+          if (!e.dataTransfer) return;
+          e.dataTransfer.effectAllowed = 'copy';
+          e.dataTransfer.setData('application/x-hx-plugin', JSON.stringify({
+            uniqueId: it.plugin.uniqueId || '',
+            pluginId: it.plugin.pluginId || '',
+            name: it.plugin.name || it.name || '',
+            type: it.plugin.type || '',
+          }));
         });
       }
       row.addEventListener('click', () => select(row, key));

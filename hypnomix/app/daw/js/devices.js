@@ -419,6 +419,43 @@
     root.append(h('div.dev-head', null, headT, h('span.sub#devSub'), h('span', { style: { marginLeft: 'auto' } }), chainsBtn, tabs));
     chain = h('div.dev-chain');
     root.append(chain);
+    const hasPluginDrag = (e) => {
+      const types = e.dataTransfer && e.dataTransfer.types;
+      return !!(types && (typeof types.includes === 'function' ? types.includes('application/x-hx-plugin') : Array.from(types).includes('application/x-hx-plugin')));
+    };
+    const onPlugDragOver = (e) => {
+      if (!hasPluginDrag(e)) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+      chain.classList.add('drop-plug');
+    };
+    const onPlugDragLeave = (e) => {
+      if (!e.relatedTarget || !root.contains(e.relatedTarget)) chain.classList.remove('drop-plug');
+    };
+    const onPlugDrop = (e) => {
+      if (!hasPluginDrag(e)) return;
+      e.preventDefault();
+      chain.classList.remove('drop-plug');
+      let raw = '';
+      try { raw = e.dataTransfer.getData('application/x-hx-plugin'); } catch (_) {}
+      if (!raw) return;
+      let info = null;
+      try { info = JSON.parse(raw); } catch (_) { return; }
+      const t = HX.track(S.ui.trackId);
+      if (!t || !info) return;
+      const catalog = HX.mcp.connected ? (HX.liveEngine.plugins || []) : (HX.MOCK_FX_PLUGINS || []);
+      const found = catalog.find((p) => (info.uniqueId && p.uniqueId === info.uniqueId)
+        || (info.pluginId && p.pluginId === info.pluginId)
+        || (info.name && p.name === info.name)) || info;
+      if (HX.mcp.connected && HX.liveEngine && HX.liveEngine.addPlugin) {
+        HX.liveEngine.addPlugin(t, found);
+      } else if (HX.liveEngine && HX.liveEngine.addPlugin) {
+        HX.liveEngine.addPlugin(t, found);
+      }
+    };
+    root.addEventListener('dragover', onPlugDragOver);
+    root.addEventListener('dragleave', onPlugDragLeave);
+    root.addEventListener('drop', onPlugDrop);
     let vizRaf = 0;
     const syncDensity = () => {
       if (!root || !root.dataset) return 'normal';
@@ -2920,8 +2957,12 @@
     const ul = h('div.pick-list');
     let sel = 0, shown = [];
     const draw = () => {
-      const s = q.value.toLowerCase();
-      shown = list.filter((p) => !s || (p.name + ' ' + (p.what || '') + ' ' + (p.creator || '') + ' ' + p.typeLabel).toLowerCase().includes(s)).slice(0, 60);
+      const toks = q.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      shown = list.filter((p) => {
+        if (!toks.length) return true;
+        const hay = (p.name + ' ' + (p.what || '') + ' ' + (p.creator || '') + ' ' + (p.typeLabel || p.type || '')).toLowerCase();
+        return toks.every((tok) => hay.includes(tok));
+      }).slice(0, 300);
       sel = Math.min(sel, Math.max(0, shown.length - 1));
       ul.innerHTML = '';
       shown.forEach((p, i) => ul.append(h('div.pick-item' + (i === sel ? '.sel' : ''), { onclick: () => { closePick(); choose(p); } },
@@ -3340,21 +3381,29 @@
     }
     const gain = h('span.val.clip-gain-val', { 'data-info': 'Clip gain · drag up/down, double-click = 0 dB' }, HX.fmtDb(c.gainDb, true) + ' dB');
     HX.bindDrag(gain, () => ({ trackId: t.id, param: 'clipGain', key: c.id }), { min: -48, max: 12, sens: 0.1, step: 0.1, reset: 0, label: (o, v) => c.name + ' clip gain ' + HX.fmtDb(v, true) + ' dB' });
+    let gainBefore = null;
     const gainSlider = h('input.clip-gain-slider', {
       type: 'range', min: '-48', max: '12', step: '0.1', value: String(c.gainDb || 0),
       'aria-label': 'Clip gain (dB)',
       'data-info': 'Adjust clip gain (−48 to +12 dB) · double-click resets to 0.0 dB',
+      onpointerdown: () => { if (gainBefore === null) gainBefore = Number(c.gainDb || 0); },
       oninput: (e) => {
+        if (gainBefore === null) gainBefore = Number(c.gainDb || 0);
         const v = Math.round((parseFloat(e.target.value) || 0) * 10) / 10;
-        HX.setLocal({ trackId: t.id, param: 'clipGain', key: c.id }, v);
+        HX.live({ trackId: t.id, param: 'clipGain', key: c.id }, v);
         gain.textContent = HX.fmtDb(v, true) + ' dB';
         drawClipDetail(cv, t, c);
       },
       onchange: (e) => {
         const v = Math.round((parseFloat(e.target.value) || 0) * 10) / 10;
-        HX.edit({ trackId: t.id, param: 'clipGain', key: c.id }, v, c.name + ' clip gain ' + HX.fmtDb(v, true) + ' dB');
+        const before = gainBefore !== null ? gainBefore : Number(c.gainDb || 0);
+        gainBefore = null;
+        HX.commit(c.name + ' clip gain ' + HX.fmtDb(v, true) + ' dB', [
+          { trackId: t.id, param: 'clipGain', key: c.id, before, after: v },
+        ]);
       },
       ondblclick: () => {
+        gainBefore = null;
         gainSlider.value = '0';
         HX.edit({ trackId: t.id, param: 'clipGain', key: c.id }, 0, c.name + ' clip gain 0.0 dB');
       },
@@ -3540,10 +3589,23 @@
     const fxList = c.fx || [];
     if (!fxAllowed && clipSideTab === 'fx') clipSideTab = 'sample';
 
+    const clipMuteBtn = h('button.clip-mute-btn#clipMuteBtn' + (c.muted ? '.on' : ''), {
+      type: 'button',
+      'aria-label': c.muted ? 'Unmute clip' : 'Mute clip',
+      'aria-pressed': c.muted ? 'true' : 'false',
+      title: (c.muted ? 'Unmute ' : 'Mute ') + c.name + ' (0)',
+      'data-info': (c.muted ? 'Unmute ' : 'Mute ') + c.name + ' · shortcut 0',
+      onclick: () => {
+        HX.commit((c.muted ? 'Unmute ' : 'Mute ') + c.name, [
+          { trackId: t.id, param: 'regionMute', key: c.id, before: !!c.muted, after: !c.muted },
+        ]);
+      },
+    }, 'M');
     const clipHdr = h('div.clip-card-hdr', { style: { '--c': t.color || 'var(--acc)' } },
       h('i.clip-dot'),
       h('b.clip-card-name', { title: c.name }, c.name),
       h('span.clip-len-tag', null, (c.len / 4).toFixed(1) + 'b'),
+      clipMuteBtn,
       h('button.clip-play-btn', {
         type: 'button', 'aria-label': 'Audition clip from start',
         'data-info': 'Play from the start of ' + c.name,

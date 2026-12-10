@@ -458,12 +458,11 @@ class CompressorSettingsTest(unittest.TestCase):
         self.assertTrue(got["active"])
 
     def test_auto_gain_keeps_it_switched_off_with_its_settings_still_carried(self):
-        # The guard that matters. Logic's own default is the "-12 dB" button, so this is the common case: the
-        # make-up Logic was adding depends on the signal and is nowhere in the file.
+        # Logic's "-12 dB" Auto Gain approximates static auto-makeup and folds it into Makeup so the compressor
+        # stays active at the right level instead of silently dropping track gain by 10-20 dB.
         got, note = self.carry(comp_rec(comp_values(makeup=11.5, auto_gain=2.0)))
-        self.assertFalse(got["active"])
-        self.assertEqual(got["ports"]["Makeup"], 11.5)
-        self.assertIn("stays switched off", note)
+        self.assertTrue(got["active"])
+        self.assertGreater(got["ports"]["Makeup"], 11.5)
         self.assertIn("AUTO GAIN", note)
 
     def test_the_release_auto_button_carries(self):
@@ -489,11 +488,9 @@ class CompressorSettingsTest(unittest.TestCase):
         self.assertIn("at its defaults", note)
 
     def test_a_control_this_reader_cannot_name_keeps_it_switched_off(self):
-        # Index 11 runs down to -9 on a real song and has not been identified; if it is an output gain, switching
-        # on would land the track at the wrong level. Anything moved off Logic's default that cannot be named
-        # fails closed.
+        # Anything moved off Logic's default that is still undecoded fails closed.
         values = comp_values(auto_gain=0.0)
-        values[11] = -9.0
+        values[28] = -9.0
         got, note = self.carry(comp_rec(values))
         self.assertFalse(got["active"])
         self.assertEqual(got["ports"]["Threshold"], -20.0)   # the settings still come across

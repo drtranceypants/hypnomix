@@ -115,6 +115,43 @@ def _db_of(g):
 CAP_DB = _db_of(2.0)                # +6.02 dB: where the new session's faders stop
 
 
+def _clean_plugins(specs):
+    """Sanitize a list of carried LV2/AU plug-in dicts and report-only name strings."""
+    cleaned = []
+    for x in specs or []:
+        if isinstance(x, dict) and clean(x.get("uri")):
+            entry = dict(uri=clean(x.get("uri")), ports=dict(x.get("ports") or {}),
+                         active=bool(x.get("active", True)))
+            if x.get("name"):
+                entry["name"] = clean(x.get("name"))
+            cleaned.append(entry)
+        elif isinstance(x, dict) and isinstance(x.get("au"), dict) and isinstance(x.get("state"), bytes) and \
+                all(isinstance(x["au"].get(k), str) and len(x["au"][k]) == 4 for k in AU_CODES):
+            from hypnomix.project import als_plugins
+            aname = clean(x.get("name")) or "-".join(x["au"][k] for k in AU_CODES)
+            if als_plugins.au_plist(x["state"]) is None:        # listed, with the reason, rather than lost
+                cleaned.append(f"{aname} (its saved state is not a property list the engine can load)")
+            else:
+                cleaned.append(dict(au={k: x["au"][k] for k in AU_CODES}, state=x["state"], name=aname,
+                                    active=bool(x.get("active", True))))
+        elif isinstance(x, dict) and clean(x.get("vst3")):
+            aname = clean(x.get("name")) or clean(x["vst3"])
+            st = x.get("state")
+            cleaned.append(dict(vst3=clean(x["vst3"]), state=bytes(st) if isinstance(st, (bytes, bytearray)) else None,
+                                name=aname, instrument=bool(x.get("instrument")), active=bool(x.get("active", True))))
+        elif isinstance(x, str) and clean(x):
+            cleaned.append(clean(x))
+    return cleaned
+
+
+def _has_carried_instrument(tr):
+    """True when a MIDI track carries an installed AU (`aumu`) or VST3 instrument that will produce audio."""
+    return any(isinstance(x, dict) and (
+        (isinstance(x.get("au"), dict) and x["au"].get("type") == "aumu")
+        or (x.get("vst3") and x.get("instrument"))
+    ) for x in tr.get("plugins", []))
+
+
 def sanitize(p):
     """Make every name and number in the model safe to write, in place: names cleaned (see clean), gains, pans,
     positions, tempo and time signature finite and in range. A fader, send or master above +6 dB (the new session's
@@ -181,6 +218,17 @@ def sanitize(p):
             mv = 2.0
         n += bad
         p["master_volume"] = mv
+    if "master_plugins" in p:
+        p["master_plugins"] = _clean_plugins(p.get("master_plugins"))
+    if p.get("master_automation"):
+        ma = dict(p["master_automation"])
+        if ma.get("volume"):
+            ma["volume"] = [(lim(t, 0.0, 1e6, 0.0), lim(v, 0.0, 2.0, 1.0)) for t, v in ma["volume"]]
+        if ma.get("pan"):
+            ma["pan"] = [(lim(t, 0.0, 1e6, 0.0), lim(v, -1.0, 1.0, 0.0)) for t, v in ma["pan"]]
+        if ma.get("mute"):
+            ma["mute"] = [(lim(t, 0.0, 1e6, 0.0), bool(v)) for t, v in ma["mute"]]
+        p["master_automation"] = ma
     for m in p.get("markers", []):
         renamed += clean(m.get("name")) != str(m.get("name") or "")
         m["name"] = clean(m.get("name")) or "marker"
@@ -196,26 +244,7 @@ def sanitize(p):
                          f"{NAME_CHARS} characters: written as {tr['name']!r}")
         if tr.get("group") is not None:
             tr["group"] = clean(tr["group"]) or None
-        cleaned_plugins = []
-        for x in tr.get("plugins", []):
-            if isinstance(x, dict) and clean(x.get("uri")):
-                entry = dict(uri=clean(x.get("uri")), ports=dict(x.get("ports") or {}),
-                             active=bool(x.get("active", True)))
-                if x.get("name"):
-                    entry["name"] = clean(x.get("name"))
-                cleaned_plugins.append(entry)
-            elif isinstance(x, dict) and isinstance(x.get("au"), dict) and isinstance(x.get("state"), bytes) and \
-                    all(isinstance(x["au"].get(k), str) and len(x["au"][k]) == 4 for k in AU_CODES):
-                from hypnomix.project import als_plugins
-                aname = clean(x.get("name")) or "-".join(x["au"][k] for k in AU_CODES)
-                if als_plugins.au_plist(x["state"]) is None:        # listed, with the reason, rather than lost
-                    cleaned_plugins.append(f"{aname} (its saved state is not a property list the engine can load)")
-                else:
-                    cleaned_plugins.append(dict(au={k: x["au"][k] for k in AU_CODES}, state=x["state"], name=aname,
-                                                active=bool(x.get("active", True))))
-            elif isinstance(x, str) and clean(x):
-                cleaned_plugins.append(clean(x))
-        tr["plugins"] = cleaned_plugins
+        tr["plugins"] = _clean_plugins(tr.get("plugins"))
         tr["volume"] = fader(tr.get("volume", 1.0), "its fader", notes)
         tr["pan"] = lim(tr.get("pan", 0.0), -1.0, 1.0, 0.0)
         for s in tr.get("sends", []):
@@ -385,6 +414,15 @@ def _insert_plugins(rt, specs, ids, channels=2):
                 rt.insert(at, el)
                 at += 1
             continue
+        if "vst3" in spec:
+            from hypnomix.project import als_plugins as P
+            holder = ET.Element("Route")
+            el = P.write(holder, P.PluginPlan(spec["name"], "VST3", spec["vst3"], spec.get("state"),
+                                              spec.get("active", True), spec.get("instrument", False)), ids)
+            if el is not None:
+                rt.insert(at, el)
+                at += 1
+            continue
         found = _plugin_spec(spec["uri"], spec.get("name"))
         if found is None:
             continue
@@ -515,7 +553,8 @@ class Writer(A.Writer):
                     tr.setdefault("notes", []).append(f"region {r.get('name') or path.stem!r}: {warp_err}")
             self.region(playlist, r.get("name") or path.stem, sids, float(r["position"]), length, start,
                         float(r.get("gain", 1.0)), bool(r.get("muted")), float(r.get("fade_in") or 0.0),
-                        float(r.get("fade_out") or 0.0), env, warp_anchors=warp_anchors)
+                        float(r.get("fade_out") or 0.0), env, warp_anchors=warp_anchors,
+                        opaque=int(r.get("opaque", 1)))
             tr.setdefault("notes", []).extend(r.get("notes") or [])     # lines about a region, only once it is placed
             made += 1
         return made
@@ -625,27 +664,38 @@ class Writer(A.Writer):
             if tr["kind"] == "bus":
                 buses.setdefault(tr.get("key") or tr["name"], tr)
 
+        mauto = p.get("master_automation") or {}
+        master_auto = {}
+        if mauto.get("volume"):
+            master_auto["volume"] = [(float(t), float(v)) for t, v in mauto["volume"]]
+        if mauto.get("pan"):
+            master_auto["pan"] = [(float(t), float(v)) for t, v in mauto["pan"]]
+        if mauto.get("mute"):
+            master_auto["speaker"] = [(float(t), 0.0 if v else 1.0) for t, v in mauto["mute"]]
         master = dict(name="Master", ardour_name="Master", colour=None, rid=self.ids(), volume=float(p.get("master_volume", 1.0)),
-                      pan=0.0, muted=False, solo=False, auto={}, aux=[], inputs={0: [], 1: []})
+                      pan=0.0, muted=False, solo=False, auto=master_auto, aux=[], inputs={0: [], 1: []})
         ins = {}
         out_of = {}
         for tr in tracks:
             tr["rid"] = tr.get("rid") or self.ids()
             if tr["kind"] == "midi":
-                from hypnomix.project import drum_kit as DK
-                if DK.is_drum_track(tr):
-                    try:
-                        DK.ensure_session_kit(out)
-                        tr["_default_kit"] = DK.DEFAULT_KIT_REL
-                        self.made["drum_kits"].append(tr["ardour_name"])
-                    except RuntimeError as e:
-                        tr["_default_kit_fallback"] = str(e)
-                        self.made["drum_kit_fallback"].append((tr["ardour_name"], str(e)))
-                        out_of[tr["ardour_name"]] = None
-                        continue
+                if _has_carried_instrument(tr):
+                    tr["_inst"] = True
                 else:
-                    out_of[tr["ardour_name"]] = None     # no instrument is carried: nothing to feed yet
-                    continue
+                    from hypnomix.project import drum_kit as DK
+                    if DK.is_drum_track(tr):
+                        try:
+                            DK.ensure_session_kit(out)
+                            tr["_default_kit"] = DK.DEFAULT_KIT_REL
+                            self.made["drum_kits"].append(tr["ardour_name"])
+                        except RuntimeError as e:
+                            tr["_default_kit_fallback"] = str(e)
+                            self.made["drum_kit_fallback"].append((tr["ardour_name"], str(e)))
+                            out_of[tr["ardour_name"]] = None
+                            continue
+                    else:
+                        out_of[tr["ardour_name"]] = None     # no instrument is carried: nothing to feed yet
+                        continue
             dest = buses.get(tr.get("output")) if tr.get("output") else None
             if dest is tr:
                 dest = None
@@ -664,7 +714,7 @@ class Writer(A.Writer):
         for tr in tracks:                                     # aux sends to buses
             for s in tr.get("sends", []):
                 b = buses.get(s.get("bus"))
-                if b is None or b is tr or tr["kind"] == "midi":
+                if b is None or b is tr or (tr["kind"] == "midi" and not (tr.get("_inst") or tr.get("_default_kit"))):
                     if b is None:
                         tr.setdefault("notes", []).append(f"a send to {self.key_name(s.get('bus'))!r}, which is not "
                                                           f"a bus here: not carried")
@@ -673,6 +723,7 @@ class Writer(A.Writer):
                                                           f"instrument here): not carried")
                     continue
                 slot += 1
+                b["is_return"] = True
                 s_auto = [(float(t), float(v)) for t, v in s["automation"]] if s.get("automation") else None
                 tr["aux"].append(dict(value=float(s.get("gain", 1.0)), pre=bool(s.get("pre")), auto=s_auto,
                                       target_id=b["rid"], target_name=b["ardour_name"], bitslot=slot))
@@ -696,7 +747,7 @@ class Writer(A.Writer):
             if kind in ("audio", "midi"):
                 tr["playlist_id"] = self.ids()
             rt = self.route(routes, tr, kind, order, out_of.get(tr["ardour_name"]))
-            if kind != "midi":
+            if kind != "midi" or tr.get("_inst") or tr.get("_default_kit"):
                 _insert_plugins(rt, [x for x in tr.get("plugins", []) if isinstance(x, dict)], self.ids, channels=2)
             elif any(isinstance(x, dict) for x in tr.get("plugins", [])):
                 # no instrument on a MIDI track here, so no audio for an effect: list it rather than drop it

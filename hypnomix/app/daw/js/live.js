@@ -1141,7 +1141,24 @@
   async function loadPlugins() {
     try {
       const r = await quiet('plugin_list_available', {});
-      const all = ((r && r.plugins) || []).filter((p) => !p.hidden && p.status !== 'hidden' && p.status !== 'concealed');
+      const raw = ((r && r.plugins) || []).filter((p) => !p.hidden && p.status !== 'hidden' && p.status !== 'concealed');
+      /* Deduplicate plugins installed in multiple formats (e.g. both VST3 and AU of the same plug-in):
+         keep one clean entry per (name, instrument/effect), preferring working LV2 > VST3 > AU. */
+      const fmtRank = (p) => {
+        const bad = p.status === 'failed' || p.status === 'blocklisted' ? 10 : 0;
+        const t = String(p.typeLabel || p.type || '').toLowerCase();
+        if (t.includes('lv2')) return bad + 0;
+        if (t.includes('vst3')) return bad + 1;
+        if (t.includes('au')) return bad + 2;
+        return bad + 3;
+      };
+      const bestByKey = new Map();
+      for (const p of raw) {
+        const key = String(p.name || '').trim().toLowerCase() + '|' + (p.isInstrument ? 'i' : 'e');
+        const prev = bestByKey.get(key);
+        if (!prev || fmtRank(p) < fmtRank(prev)) bestByKey.set(key, p);
+      }
+      const all = Array.from(bestByKey.values());
       /* what each one is, in 1 to 3 words, and what its own files declare (units, defaults, groups, presets) */
       try { L.plugInfo = HX.api.inApp ? await HX.api.post('/api/daw/plugins', {}) : null; } catch (e) { L.plugInfo = null; HX.log('err', 'plug-in descriptions · ' + e.message); }
       const what = (L.plugInfo && L.plugInfo.what) || {};
