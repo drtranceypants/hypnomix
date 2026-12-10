@@ -18,6 +18,9 @@ import numpy as np
 
 REPO = Path(__file__).resolve().parent.parent
 LUA = shutil.which("lua")
+# the stand-in host needs string.unpack (5.3); an older lua on the PATH is skipped like no lua at all
+if LUA and subprocess.run([LUA, "-e", "os.exit(string.unpack and 0 or 1)"], capture_output=True).returncode:
+    LUA = None
 LUA_DIR = REPO / "hypnomix" / "ardour" / "lua"
 HOST = REPO / "tests" / "lua" / "dsp_host.lua"
 RATE = 48000
