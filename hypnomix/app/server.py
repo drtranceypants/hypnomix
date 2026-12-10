@@ -47,7 +47,7 @@ Shared computers (see hypnomix/app/access.py for the full threat model and route
   unauthenticated browsers see an unlock screen and every data route (GET and POST) refuses requests without the token
   or session cookie.
 """
-import argparse, errno, json, math, os, re, secrets, select, shlex, shutil, signal, socket, subprocess, sys, threading, time
+import argparse, errno, gzip, hashlib, json, math, os, re, secrets, select, shlex, shutil, signal, socket, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
@@ -2069,6 +2069,28 @@ def state_reply(state, had=None):
 
 GZIP_MIN = 4096                                   # a smaller answer is not worth compressing
 GZIP_TYPES = ("application/json", "text/javascript", "text/css", "text/plain", "text/html", "image/svg+xml")
+_STATIC_RESP_CACHE_MAX = 192
+_STATIC_RESP_LOCK = threading.Lock()
+_STATIC_RESP_CACHE = {}   # (url_path, ctype) -> [raw_bytes, raw_len, etag_raw, etag_gz, gz_bytes]
+_STATIC_FILE_LOCK = threading.Lock()
+_STATIC_FILE_CACHE = {}   # str(path) -> (mtime_ns, size, raw_bytes)
+
+
+def _read_static_file_cached(path):
+    """Mtime+size validated file read so repeated GET /review.js (etc.) skip disk reads and trigger O(1) ETag/gzip cache hits."""
+    key = str(path)
+    st = os.stat(key)
+    sig = (st.st_mtime_ns, st.st_size)
+    with _STATIC_FILE_LOCK:
+        hit = _STATIC_FILE_CACHE.get(key)
+        if hit is not None and hit[0] == sig:
+            return hit[1]
+    data = Path(key).read_bytes()
+    with _STATIC_FILE_LOCK:
+        if len(_STATIC_FILE_CACHE) >= _STATIC_RESP_CACHE_MAX:
+            _STATIC_FILE_CACHE.clear()
+        _STATIC_FILE_CACHE[key] = (sig, data)
+    return data
 
 
 def is_text_type(ctype):
@@ -2078,10 +2100,7 @@ def is_text_type(ctype):
 STATIC_TYPES = ("text/javascript", "application/javascript", "text/css")
 
 
-def static_etag(path, code, ctype, body, extra, gzipped):
-    """The strong ETag (a hash of the file's bytes) for a page's own script, style sheet or picture, else None.
-    Pages (HTML, which carry the per-start token), every /api/ answer and anything with a Cache-Control of its own
-    (other than no-cache) are left out: they stay no-store. The hash changes with the content, so an update shows at once."""
+def _static_etag_eligible(path, code, ctype, extra):
     p = urlparse(path).path
     if code != 200 or p.startswith("/api/") or p in ("/", "/daw", "/daw/", "/m4l-chat", "/m4l-chat/"):
         return None
@@ -2091,7 +2110,15 @@ def static_etag(path, code, ctype, body, extra, gzipped):
     for k, v in (extra or {}).items():
         if k.lower() in ("content-range", "set-cookie", "content-encoding") or (k.lower() == "cache-control" and str(v).strip() != "no-cache"):
             return None
-    import hashlib
+    return p
+
+
+def static_etag(path, code, ctype, body, extra, gzipped):
+    """The strong ETag (a hash of the file's bytes) for a page's own script, style sheet or picture, else None.
+    Pages (HTML, which carry the per-start token), every /api/ answer and anything with a Cache-Control of its own
+    (other than no-cache) are left out: they stay no-store. The hash changes with the content, so an update shows at once."""
+    if _static_etag_eligible(path, code, ctype, extra) is None:
+        return None
     h = hashlib.blake2b(bytes(body), digest_size=16).hexdigest()
     return '"%s%s"' % (h, "-gz" if gzipped else "")
 
@@ -2107,24 +2134,102 @@ def static_unchanged(header, etag):
     return False
 
 
+def accepts_gzip(accept):
+    """Fast check whether an Accept-Encoding header permits gzip (q > 0) without compressing anything."""
+    if not accept:
+        return False
+    s = str(accept)
+    if "gzip" not in s.lower():
+        return False
+    for part in s.split(","):
+        name, _, params = part.strip().partition(";")
+        if name.strip().lower() in ("gzip", "x-gzip"):
+            if params:
+                q = re.search(r"q\s*=\s*([\d.]+)", params)
+                try:
+                    if q and float(q.group(1)) <= 0:
+                        return False
+                except ValueError:
+                    return False
+            return True
+    return False
+
+
 def gzip_body(body, ctype, accept):
     """The answer gzip-compressed (bytes) when it is a big text one (JSON, script) and the browser's Accept-Encoding takes
     gzip; else None. The same bytes come out of a browser's inflate, so nothing the page reads changes. A review of a
     big scan is megabytes of repeated words: about a tenth of that goes over the wire."""
-    if len(body) < GZIP_MIN or not is_text_type(ctype) or not accept:
+    if len(body) < GZIP_MIN or not is_text_type(ctype) or not accepts_gzip(accept):
         return None
-    for part in str(accept).split(","):
-        name, _, params = part.strip().partition(";")
-        if name.strip().lower() in ("gzip", "x-gzip"):
-            q = re.search(r"q\s*=\s*([\d.]+)", params)
-            try:
-                if q and float(q.group(1)) <= 0:
-                    return None
-            except ValueError:
-                return None
-            import gzip
-            return gzip.compress(bytes(body), compresslevel=5, mtime=0)
-    return None
+    return gzip.compress(bytes(body), compresslevel=5, mtime=0)
+
+
+class _ReadDeadlineWatchdog:
+    """Single shared daemon watchdog replacing per-request threading.Timer OS thread creation.
+
+    Provides exact slow-drip READ_SECONDS protection with O(1) arm/disarm and zero per-request threads.
+    """
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._cond = threading.Condition(self._lock)
+        self._seq = 0
+        self._deadlines = {}   # token -> (monotonic_deadline, cb)
+        self._next_wake = None
+        self._started = False
+
+    def _ensure_started(self):
+        if not self._started:
+            self._started = True
+            t = threading.Thread(target=self._run, name="hypnomix-read-watchdog", daemon=True)
+            t.start()
+
+    def arm(self, seconds, cb):
+        deadline = time.monotonic() + max(0.01, float(seconds))
+        with self._cond:
+            self._ensure_started()
+            self._seq += 1
+            tok = self._seq
+            self._deadlines[tok] = (deadline, cb)
+            if self._next_wake is None or deadline < self._next_wake:
+                self._next_wake = deadline
+                self._cond.notify()
+            return tok
+
+    def disarm(self, tok):
+        if tok is None:
+            return
+        with self._lock:
+            self._deadlines.pop(tok, None)
+
+    def _run(self):
+        while True:
+            expired = []
+            with self._cond:
+                while not self._deadlines:
+                    self._next_wake = None
+                    self._cond.wait()
+                now = time.monotonic()
+                earliest = None
+                for tok, (dl, cb) in list(self._deadlines.items()):
+                    if dl <= now:
+                        expired.append(cb)
+                        self._deadlines.pop(tok, None)
+                    elif earliest is None or dl < earliest:
+                        earliest = dl
+                if not expired and earliest is not None:
+                    self._next_wake = earliest
+                    self._cond.wait(timeout=max(0.005, earliest - now))
+                    continue
+                self._next_wake = earliest
+            for cb in expired:
+                try:
+                    cb()
+                except Exception:
+                    pass
+
+
+_READ_WATCHDOG = _ReadDeadlineWatchdog()
 
 
 _M4L_EXACT = frozenset({"/m4l-chat", "/m4l-chat/"})
@@ -2182,6 +2287,7 @@ def make_handler(port):
             pass
 
         timeout = IDLE_SECONDS
+        disable_nagle_algorithm = True
         _timer = _nonce = None
 
         def handle_one_request(self):
@@ -2192,9 +2298,7 @@ def make_handler(port):
                 if not self.rfile.peek(1):                      # the client hung up, or sent nothing for IDLE_SECONDS
                     self.close_connection = True
                     return
-                self._timer = threading.Timer(READ_SECONDS, self._give_up)
-                self._timer.daemon = True
-                self._timer.start()
+                self._timer = _READ_WATCHDOG.arm(READ_SECONDS, self._give_up)
                 super().handle_one_request()
             except (OSError, ValueError):                       # a reset, or the clock ran out mid-request
                 self.close_connection = True
@@ -2209,8 +2313,8 @@ def make_handler(port):
 
         def _disarm(self):
             t, self._timer = self._timer, None
-            if t:
-                t.cancel()
+            if t is not None:
+                _READ_WATCHDOG.disarm(t)
 
         def end_headers(self):
             for k, v in security_headers(self._nonce).items():     # on everything: pages, data, refusals and the library's own error pages
@@ -2221,18 +2325,48 @@ def make_handler(port):
         def send(self, code, body, ctype="application/json", extra=None, nonce=None, close=False):
             if not isinstance(body, (bytes, bytearray)):
                 body = _json_dumps_safe(body, default=str).encode("utf-8")
+            has_ce_or_cr = bool(extra) and any(k.lower() in ("content-encoding", "content-range") for k in extra)
+            accept = self.headers.get("Accept-Encoding")
+            want_gz = code == 200 and not has_ce_or_cr and len(body) >= GZIP_MIN and is_text_type(ctype) and accepts_gzip(accept)
+            etag_path = _static_etag_eligible(self.path, code, ctype, extra) if self.command == "GET" else None
+            etag = None
             packed = None
-            if code == 200 and not any(k.lower() in ("content-encoding", "content-range") for k in (extra or {})):
-                packed = gzip_body(body, ctype, self.headers.get("Accept-Encoding"))
-            etag = static_etag(self.path, code, ctype, body, extra, packed is not None) if self.command == "GET" else None
-            if etag and static_unchanged(self.headers.get("If-None-Match"), etag):
-                self.send_response(304)                  # the browser's copy is the file: no body
-                self.send_header("ETag", etag)
-                self.send_header("Cache-Control", "no-cache")
-                self.send_header("Vary", "Accept-Encoding")
-                self._nonce = nonce
-                self.end_headers()
-                return
+
+            if etag_path is not None:
+                cache_key = (etag_path, ctype)
+                with _STATIC_RESP_LOCK:
+                    entry = _STATIC_RESP_CACHE.get(cache_key)
+                if entry is not None and entry[0] is body:
+                    etag = entry[3] if want_gz else entry[2]
+                else:
+                    h_hex = hashlib.blake2b(bytes(body), digest_size=16).hexdigest()
+                    etag_raw = f'"{h_hex}"'
+                    etag_gz = f'"{h_hex}-gz"'
+                    gz_cached = entry[4] if (entry is not None and entry[2] == etag_raw) else None
+                    entry = [body, len(body), etag_raw, etag_gz, gz_cached]
+                    with _STATIC_RESP_LOCK:
+                        if len(_STATIC_RESP_CACHE) >= _STATIC_RESP_CACHE_MAX:
+                            _STATIC_RESP_CACHE.clear()
+                        _STATIC_RESP_CACHE[cache_key] = entry
+                    etag = etag_gz if want_gz else etag_raw
+
+                if static_unchanged(self.headers.get("If-None-Match"), etag):
+                    self.send_response(304)                  # the browser's copy is the file: no body, zero gzip
+                    self.send_header("ETag", etag)
+                    self.send_header("Cache-Control", "no-cache")
+                    self.send_header("Vary", "Accept-Encoding")
+                    self._nonce = nonce
+                    self.end_headers()
+                    return
+
+                if want_gz:
+                    packed = entry[4]
+                    if packed is None:
+                        packed = gzip.compress(bytes(body), compresslevel=5, mtime=0)
+                        entry[4] = packed
+            elif want_gz:
+                packed = gzip.compress(bytes(body), compresslevel=5, mtime=0)
+
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             if packed is not None:                      # a big text answer, to a browser that said it takes gzip
@@ -2442,7 +2576,7 @@ def make_handler(port):
                     if r:
                         return self.send(*r)
                 if u.path == "/review.js":                # the review screen's own script (keyboard, one player per card, batches)
-                    return self.send(200, Path(__file__).with_name("review.js").read_bytes(), "text/javascript; charset=utf-8")
+                    return self.send(200, _read_static_file_cached(Path(__file__).with_name("review.js")), "text/javascript; charset=utf-8")
                 if u.path.startswith("/api/chat/") or u.path == "/chat.js":   # the Assistant tab
                     from hypnomix.app import chat as CH
                     r = CH.handle_get(u.path, q)

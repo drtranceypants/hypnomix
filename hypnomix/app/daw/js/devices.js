@@ -6,7 +6,19 @@
 (function () {
   'use strict';
   const HX = window.HX, S = HX.S, h = HX.h;
-  let root, headT, chain, tabs, chainsBtn, knobRefs = [];
+  let root, headT, chain, tabs, chainsBtn, knobRefs = [], knobRefMap = new Map(), devResizeObs = null;
+  function addKnobRef(ref) {
+    knobRefs.push(ref);
+    const key = ref.di + ':' + ref.pi;
+    let list = knobRefMap.get(key);
+    if (!list) { list = []; knobRefMap.set(key, list); }
+    list.push(ref);
+  }
+  function syncKnobRef(di, pi) {
+    const list = knobRefMap.get(di + ':' + pi);
+    if (!list) return;
+    for (let i = 0; i < list.length; i++) list[i].sync();
+  }
 
   const SVG_NS = 'http://www.w3.org/2000/svg';
   function svgNode(tag, attrs, kids) {
@@ -374,11 +386,15 @@
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) {
         if (rafId != null && typeof cancelAnimationFrame === 'function') { cancelAnimationFrame(rafId); rafId = null; }
+        if (lfoRaf != null && typeof cancelAnimationFrame === 'function') { cancelAnimationFrame(lfoRaf); lfoRaf = null; }
         unwatchAll(false);   /* no taps cost the engine while nobody can see them; showing the tab again watches again */
       } else {
         const t = HX.track(S.ui.trackId);
         syncWatches(t);
         scheduleDraw();
+        if (chain && S.ui.bottom === 'devices' && chain.querySelectorAll && chain.querySelectorAll('canvas.lfo-cv').length) {
+          startLfoAnim();
+        }
       }
     });
   }
@@ -557,6 +573,7 @@
       }
     };
     root._syncDevScale = syncDevScale;
+    if (devResizeObs) { try { devResizeObs.disconnect(); } catch (_) {} devResizeObs = null; }
     if (typeof ResizeObserver === 'function') {
       let devRoRaf = 0;
       const ro = new ResizeObserver(() => {
@@ -569,6 +586,7 @@
       });
       ro.observe(root);
       ro.observe(chain);
+      devResizeObs = ro;
     }
     if (HX.on) HX.on('scale', () => { if (typeof requestAnimationFrame === 'function') requestAnimationFrame(syncDevScale); });
     const MIN_BOTTOM_H = 220;
@@ -622,7 +640,7 @@
     headT.innerHTML = ''; headT.append(h('i', { style: { background: t.color } }), t.name);
     HX.prefs.set('bottom', S.ui.bottom);
     HX.$$('button', tabs).forEach((b) => b.classList.toggle('on', b.dataset.b === S.ui.bottom));
-    chain.innerHTML = ''; knobRefs = [];
+    chain.innerHTML = ''; knobRefs = []; knobRefMap.clear();
     if (S.ui.bottom === 'clip') {
       if (chainsBtn) chainsBtn.hidden = true;
       syncWatches(null);
@@ -1021,6 +1039,9 @@
     if (openDeviceModal) {
       if (openDeviceModal.onKey && typeof document !== 'undefined' && document.removeEventListener) {
         document.removeEventListener('keydown', openDeviceModal.onKey);
+      }
+      if (openDeviceModal.onVis && typeof document !== 'undefined' && document.removeEventListener) {
+        document.removeEventListener('visibilitychange', openDeviceModal.onVis);
       }
       if (openDeviceModal.meterRaf) cancelAnimationFrame(openDeviceModal.meterRaf);
       if (openDeviceModal.sv && openDeviceModal.sv.destroy) openDeviceModal.sv.destroy();
@@ -1562,24 +1583,43 @@
 
     /* Demo-only IN / OUT meter preview animation (never rendered or run when connected to the real engine) */
     let meterRaf = 0;
+    let onVis = null;
     if (!isLiveEngine && inBar && outBar && typeof requestAnimationFrame === 'function') {
       const tickMeters = () => {
-        if (!ov.isConnected) return;
-        if (!document.hidden) {
-          const m = t && t.meter;
-          const playing = !!((HX.T && HX.T.playing) || (HX.S && HX.S.transport && HX.S.transport.playing));
-          const rawDb = m ? Math.max(m.l, m.r) : -90;
-          const active = playing && rawDb > -60;
-          const base = active ? (HX.meterPos ? HX.meterPos(rawDb) : 0.2) : 0;
-          const inH = active ? HX.clamp(base + (d._dsp.inGain || 0) / 48, 0, 1) : 0;
-          const outH = active ? (d.on ? HX.clamp(inH + (d._dsp.outGain || 0) / 48, 0, 1) : inH) : 0;
-          inBar.style.height = Math.round(inH * 100) + '%';
-          outBar.style.height = Math.round(outH * 100) + '%';
-        }
+        meterRaf = 0;
+        if (openDeviceModal) openDeviceModal.meterRaf = 0;
+        if (!ov.isConnected || (typeof document !== 'undefined' && document.hidden)) return;
+        const m = t && t.meter;
+        const playing = !!((HX.T && HX.T.playing) || (HX.S && HX.S.transport && HX.S.transport.playing));
+        const rawDb = m ? Math.max(m.l, m.r) : -90;
+        const active = playing && rawDb > -60;
+        const base = active ? (HX.meterPos ? HX.meterPos(rawDb) : 0.2) : 0;
+        const inH = active ? HX.clamp(base + (d._dsp.inGain || 0) / 48, 0, 1) : 0;
+        const outH = active ? (d.on ? HX.clamp(inH + (d._dsp.outGain || 0) / 48, 0, 1) : inH) : 0;
+        const inStr = Math.round(inH * 100) + '%';
+        const outStr = Math.round(outH * 100) + '%';
+        if (inBar.style.height !== inStr) inBar.style.height = inStr;
+        if (outBar.style.height !== outStr) outBar.style.height = outStr;
         meterRaf = requestAnimationFrame(tickMeters);
         if (openDeviceModal) openDeviceModal.meterRaf = meterRaf;
       };
-      meterRaf = requestAnimationFrame(tickMeters);
+      onVis = () => {
+        if (!ov.isConnected) return;
+        if (document.hidden) {
+          if (meterRaf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(meterRaf);
+          meterRaf = 0;
+          if (openDeviceModal) openDeviceModal.meterRaf = 0;
+        } else if (!meterRaf) {
+          meterRaf = requestAnimationFrame(tickMeters);
+          if (openDeviceModal) openDeviceModal.meterRaf = meterRaf;
+        }
+      };
+      if (typeof document !== 'undefined' && document.addEventListener) {
+        document.addEventListener('visibilitychange', onVis);
+      }
+      if (!(typeof document !== 'undefined' && document.hidden)) {
+        meterRaf = requestAnimationFrame(tickMeters);
+      }
     }
 
     const onKey = (e) => {
@@ -1594,7 +1634,7 @@
       document.addEventListener('keydown', onKey);
     }
 
-    openDeviceModal = { el: ov, sv, t, d, meterRaf, onKey };
+    openDeviceModal = { el: ov, sv, t, d, meterRaf, onKey, onVis };
     HX.closeDeviceWindow = () => { closeInAppDeviceWindow(t, d); render(); };
     if (d._editor) d._editor.open = true;
     return true;
@@ -1759,7 +1799,7 @@
     const scPi = findScSwitchParamIndex(d);
     if (scPi < 0) return;
     d.params[scPi].v = nextVal ? 1 : 0;
-    knobRefs.filter((k) => k.di === di && k.pi === scPi).forEach((k) => k.sync());
+    syncKnobRef(di, scPi);
   }
 
   function syncDeviceSidechainRow(di, d) {
@@ -2369,7 +2409,7 @@
       const on = () => p.v > (p.min + p.max) / 2;
       const b = h('button.ptog' + (on() ? '.on' : ''), { 'aria-pressed': String(on()), title: name, 'data-info': tip(d, p, 'click to switch') }, name);
       b.addEventListener('click', () => HX.edit(op(), on() ? p.min : p.max, t.name + ' · ' + d.name + ' ' + p.n));
-      knobRefs.push({ t, di, pi, sync: () => { b.classList.toggle('on', on()); b.setAttribute('aria-pressed', String(on())); }, el });
+      addKnobRef({ t, di, pi, sync: () => { b.classList.toggle('on', on()); b.setAttribute('aria-pressed', String(on())); }, el });
       return attachMapHook(h('div.param' + (ai ? '.ai' : ''), null, b));
     }
     if (p.menu) {
@@ -2380,7 +2420,7 @@
       sel.value = String(near(p.v));
       sel.addEventListener('change', () => HX.edit(op(), pts[+sel.value].value, t.name + ' · ' + d.name + ' ' + p.n + ' ' + pts[+sel.value].label));
       sel.addEventListener('pointerdown', (e) => e.stopPropagation());
-      knobRefs.push({ t, di, pi, sync: () => { sel.value = String(near(p.v)); }, el });
+      addKnobRef({ t, di, pi, sync: () => { sel.value = String(near(p.v)); }, el });
       const lab = h('span.label', { title: p.n }, name);
       if (p.def !== undefined) lab.addEventListener('dblclick', () => HX.edit(op(), p.def, t.name + ' · ' + d.name + ' ' + p.n + ' default'));
       return attachMapHook(h('div.param.wide' + (ai ? '.ai' : ''), null, lab, sel));
@@ -2392,7 +2432,7 @@
     const wrap = h('div.param' + (ai ? '.ai' : ''), null, h('span.label', { title: p.n }, name), k, pv);
     const sync = () => { k.style.setProperty('--v', HX.clamp(toN(p, p.v), 0, 1)); pv.textContent = fmt(p, p.v); };
     sync();
-    knobRefs.push({ t, di, pi, sync, el });
+    addKnobRef({ t, di, pi, sync, el });
     const pts = p.points;
     const ix = (v) => { let b = 0; pts.forEach((q, i) => { if (Math.abs(q.value - v) < Math.abs(pts[b].value - v)) b = i; }); return b; };
     HX.bindDrag(k, op, {
@@ -2951,29 +2991,60 @@
     const midi = t.kind === 'midi';
     const rank = (p) => (/^hypnomix/i.test(p.name) ? 0 : p.isEffect ? 1 : p.isInstrument ? (midi ? 1 : 3) : 2);
     const list = all.filter((p) => midi || !p.isInstrument && !p.needsMidiInput).sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+    const indexed = list.map((p) => ({
+      p,
+      hay: (p.name + ' ' + (p.what || '') + ' ' + (p.creator || '') + ' ' + (p.typeLabel || p.type || '')).toLowerCase(),
+      sub: (p.what ? p.what + ' · ' : '') + (p.mpe ? p.mpe + ' · ' : '') + (p.typeLabel || p.type) + (p.creator ? ' · ' + p.creator : ''),
+    }));
     const choose = onPick || ((p) => HX.liveEngine.addPlugin(t, p));
     const r = anchor.getBoundingClientRect();
     const q = h('input', { placeholder: 'Search by name or kind (reverb, synth…)', spellcheck: 'false' });
     const ul = h('div.pick-list');
-    let sel = 0, shown = [];
+    let sel = 0, shown = [], rowEls = [];
+    const updateSel = (nextSel) => {
+      if (!rowEls.length) { sel = 0; return; }
+      const clamped = HX.clamp(nextSel, 0, rowEls.length - 1);
+      if (clamped === sel) return;
+      if (rowEls[sel] && rowEls[sel].classList) rowEls[sel].classList.remove('sel');
+      sel = clamped;
+      if (rowEls[sel]) {
+        if (rowEls[sel].classList) rowEls[sel].classList.add('sel');
+        if (typeof rowEls[sel].scrollIntoView === 'function') rowEls[sel].scrollIntoView({ block: 'nearest' });
+      }
+    };
     const draw = () => {
-      const toks = q.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-      shown = list.filter((p) => {
-        if (!toks.length) return true;
-        const hay = (p.name + ' ' + (p.what || '') + ' ' + (p.creator || '') + ' ' + (p.typeLabel || p.type || '')).toLowerCase();
-        return toks.every((tok) => hay.includes(tok));
-      }).slice(0, 300);
-      sel = Math.min(sel, Math.max(0, shown.length - 1));
+      const raw = q.value.trim().toLowerCase();
+      const toks = raw ? raw.split(/\s+/) : null;
+      const matches = [];
+      for (let i = 0; i < indexed.length && matches.length < 300; i++) {
+        const entry = indexed[i];
+        const hay = entry.hay;
+        if (toks && !toks.every((tok) => hay.includes(tok))) continue;
+        matches.push(entry);
+      }
+      shown = matches.map((m) => m.p);
+      sel = Math.min(sel, Math.max(0, matches.length - 1));
       ul.innerHTML = '';
-      shown.forEach((p, i) => ul.append(h('div.pick-item' + (i === sel ? '.sel' : ''), { onclick: () => { closePick(); choose(p); } },
-        h('span', null, p.name), h('small', null, (p.what ? p.what + ' · ' : '') + (p.mpe ? p.mpe + ' · ' : '') + (p.typeLabel || p.type) + (p.creator ? ' · ' + p.creator : '')))));
-      if (!shown.length) ul.append(h('div.pick-item', { style: { color: 'var(--tx3)' } }, 'No matches'));
+      rowEls = [];
+      const frag = (typeof document !== 'undefined' && typeof document.createDocumentFragment === 'function')
+        ? document.createDocumentFragment()
+        : ul;
+      for (let i = 0; i < matches.length; i++) {
+        const entry = matches[i];
+        const p = entry.p;
+        const row = h('div.pick-item' + (i === sel ? '.sel' : ''), { onclick: () => { closePick(); choose(p); } },
+          h('span', null, p.name), h('small', null, entry.sub));
+        rowEls.push(row);
+        frag.append(row);
+      }
+      if (!matches.length) frag.append(h('div.pick-item', { style: { color: 'var(--tx3)' } }, 'No matches'));
+      if (frag !== ul) ul.append(frag);
     };
     q.addEventListener('input', () => { sel = 0; draw(); });
     q.addEventListener('keydown', (e) => {
       e.stopPropagation();
       if (e.key === 'Escape') { closePick(); if (anchor && anchor.focus) anchor.focus(); }
-      else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); sel = HX.clamp(sel + (e.key === 'ArrowDown' ? 1 : -1), 0, shown.length - 1); draw(); }
+      else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); updateSel(sel + (e.key === 'ArrowDown' ? 1 : -1)); }
       else if (e.key === 'Enter' && shown[sel]) { const p = shown[sel]; closePick(); choose(p); }
     });
     const margin = 8;
@@ -4111,7 +4182,7 @@
     if (S.ui.bottom === 'clip' && /^(regionMove|regionTrim|regionFades|regionMute|regionLoop|regionReverse|clipPitch|clipDetune|clipStart)$/.test(op.param) && op.key === S.ui.clipId && !HX.dragging) return render();
     if (op.trackId !== S.ui.trackId) return;
     if (op.param === 'devParam') {
-      knobRefs.filter((k) => k.di === op.key[0] && k.pi === op.key[1]).forEach((k) => k.sync());
+      syncKnobRef(op.key[0], op.key[1]);
       const el = findDeviceCard(op.key[0]);
       if (el) {
         if (typeof requestAnimationFrame === 'function') {

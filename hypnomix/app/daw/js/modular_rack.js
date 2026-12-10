@@ -1196,12 +1196,19 @@
 
   function renderCrtFrame() {
     if (!uiRefs || !uiRefs.crtCanvas) return;
-    const fit = fitCanvasHiDpi(uiRefs.crtCanvas, 220, 128);
-    if (!fit) return;
+    let fit = uiRefs._crtFit;
+    if (!fit || fit.cv !== uiRefs.crtCanvas) {
+      fit = fitCanvasHiDpi(uiRefs.crtCanvas, 220, 128);
+      if (!fit) return;
+      fit.cv = uiRefs.crtCanvas;
+      uiRefs._crtFit = fit;
+    }
     const { ctx, w, h } = fit;
 
     const audio = getAudio();
-    const tel = (audio && typeof audio.getTelemetry === 'function' ? audio.getTelemetry() : null) || {};
+    const tel = (audio && typeof audio.getTelemetryFast === 'function'
+      ? audio.getTelemetryFast()
+      : (audio && typeof audio.getTelemetry === 'function' ? audio.getTelemetry() : null)) || {};
     const gain = Number(safeGetParam('crt', 'gain', 1.0)) || 1.0;
     const persistence = clamp(Number(safeGetParam('crt', 'persistence', 45)) || 45, 0, 95) / 100;
     const alpha = Math.max(0.28, 1 - persistence * 0.65);
@@ -1248,19 +1255,33 @@
       uiRefs.midiLed.classList.toggle('is-active', now < midiFlashUntil);
     }
     if (uiRefs.drumPads) {
-      Object.keys(uiRefs.drumPads).forEach((v) => {
-        uiRefs.drumPads[v].classList.toggle('is-hit', now < (drumHitUntil[v] || 0));
-      });
+      let entries = uiRefs._drumPadList;
+      if (!entries) {
+        entries = Object.keys(uiRefs.drumPads).map((v) => [v, uiRefs.drumPads[v]]);
+        uiRefs._drumPadList = entries;
+      }
+      for (let i = 0; i < entries.length; i++) {
+        const pair = entries[i];
+        pair[1].classList.toggle('is-hit', now < (drumHitUntil[pair[0]] || 0));
+      }
     }
   }
 
-  /* ── Shared Animation Loop ── */
+  function isRackVisible() {
+    if (!mounted) return false;
+    if (typeof document !== 'undefined' && document.hidden) return false;
+    return isModularViewActive();
+  }
+
+  /* ── Shared Animation Loop (pauses automatically when hidden or view inactive) ── */
   function startAnimLoop() {
     stopAnimLoop();
+    if (!isRackVisible()) return;
     const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : null;
     if (!raf) return;
     const tick = () => {
-      if (!mounted) return;
+      rafId = 0;
+      if (!isRackVisible()) return;
       renderCrtFrame();
       rafId = raf(tick);
     };
@@ -2776,8 +2797,17 @@
       cleanups.push(HX.on('tempo-change', () => syncWithStudioTransport()));
       cleanups.push(HX.on('session-change', () => refreshSongMidiTracks()));
       cleanups.push(HX.on('tracks-change', () => refreshSongMidiTracks()));
-      cleanups.push(HX.on('scale', () => updateOverlayLayout()));
-      cleanups.push(HX.on('zoom', () => updateOverlayLayout()));
+      cleanups.push(HX.on('scale', () => { if (uiRefs) uiRefs._crtFit = null; updateOverlayLayout(); }));
+      cleanups.push(HX.on('zoom', () => { if (uiRefs) uiRefs._crtFit = null; updateOverlayLayout(); }));
+      cleanups.push(HX.on('view', () => {
+        if (isRackVisible()) {
+          if (uiRefs) uiRefs._crtFit = null;
+          renderCrtFrame();
+          startAnimLoop();
+        } else {
+          stopAnimLoop();
+        }
+      }));
       cleanups.push(HX.on('midi-note', (ev) => {
         if (!ev || !isModularViewActive() || !uiRefs) return;
         flashMidiLed();
@@ -2786,6 +2816,23 @@
         if (ev.on) uiRefs.triggerNoteOn(note);
         else uiRefs.triggerNoteOff(note);
       }));
+    }
+
+    const onVisChange = () => {
+      if (isRackVisible()) {
+        renderCrtFrame();
+        startAnimLoop();
+      } else {
+        stopAnimLoop();
+      }
+    };
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', onVisChange);
+      cleanups.push(() => {
+        if (typeof document.removeEventListener === 'function') {
+          document.removeEventListener('visibilitychange', onVisChange);
+        }
+      });
     }
 
     const onKeyDown = (e) => {
@@ -2928,13 +2975,17 @@
         opacity: Number(uiRefs.opacityInput.value),
         slack: Number(uiRefs.slackInput.value),
         getSignalLevel: (cable) => {
-          const tel = audio && typeof audio.getTelemetry === 'function' ? audio.getTelemetry() : null;
-          const map = tel && tel.signalLevels;
+          const sig = audio && typeof audio.getSignalLevels === 'function'
+            ? audio.getSignalLevels()
+            : (audio && typeof audio.getTelemetryFast === 'function'
+              ? audio.getTelemetryFast()
+              : (audio && typeof audio.getTelemetry === 'function' ? audio.getTelemetry() : null));
+          const map = sig && sig.signalLevels;
           if (map && cable) {
             const v = map[cable.id] ?? map[cable.from] ?? map[cable.to];
             if (Number.isFinite(v)) return v;
           }
-          if (tel && (tel.playing || tel.running)) return cable && cable.type === 'gate' ? 0.55 : 0.4;
+          if (sig && (sig.playing || sig.running)) return cable && cable.type === 'gate' ? 0.55 : 0.4;
           return 0.22;
         },
         onConnect: (fromAddr, toAddr) => {
@@ -2975,6 +3026,7 @@
     // Keep cable jack positions synchronized on resize & scroll
     if (typeof ResizeObserver === 'function') {
       resizeObs = new ResizeObserver(() => {
+        if (uiRefs) uiRefs._crtFit = null;
         updateOverlayLayout();
         renderFilterCurve();
         renderCrtFrame();
@@ -2988,6 +3040,7 @@
 
     if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
       const onWinResize = () => {
+        if (uiRefs) uiRefs._crtFit = null;
         updateOverlayLayout();
         renderFilterCurve();
       };

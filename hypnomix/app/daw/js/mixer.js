@@ -1780,6 +1780,17 @@
     if (el && el.getAttribute && el.getAttribute(k) !== v) el.setAttribute(k, v);
   }
 
+  function capTop(q) {
+    return 'calc(4px + ' + ((1 - q) * 100).toFixed(3) + '% - ' + ((1 - q) * 8).toFixed(2) + 'px)';
+  }
+  function findSendByIndex(sends, idx) {
+    if (!sends || idx == null) return null;
+    for (let i = 0; i < sends.length; i++) {
+      if (sends[i] && sends[i].index === idx) return sends[i];
+    }
+    return null;
+  }
+
   function sync(t) {
     const r = refs[t.id]; if (!r) return;
     r.el.classList.toggle('sel', HX.isTrackSelected(t.id));
@@ -1793,8 +1804,8 @@
       }
     }
     const p = HX.dbToPos(t.faderDb);
-    const capTop = (q) => 'calc(4px + ' + ((1 - q) * 100).toFixed(3) + '% - ' + ((1 - q) * 8).toFixed(2) + 'px)';
-    r.cap.style.top = capTop(p);
+    const nextCapTop = capTop(p);
+    if (r.cap.style.top !== nextCapTop) r.cap.style.top = nextCapTop;
     const g = HX.preview && HX.preview.target(t.id, 'fader');
     r.ghost.classList.toggle('on', g != null);
     if (g != null) r.ghost.style.top = capTop(HX.dbToPos(g));
@@ -1807,8 +1818,9 @@
     HX.markHeld(r.pan, { trackId: t.id, param: 'pan' });
     r.fader.classList.toggle('ai', !!(HX.preview && HX.preview.touches(t.id, 'vol')));
     r.vol.classList.toggle('ai', !!(HX.preview && HX.preview.touches(t.id, 'vol')));
-    r.sends.forEach((x) => {
-      const s = x.index != null ? t.sends.find((s) => s.index === x.index) : null;
+    for (let si = 0; si < r.sends.length; si++) {
+      const x = r.sends[si];
+      const s = findSendByIndex(t.sends, x.index);
       if (!s) {
         x.k._set(0);
         setAttrIfChanged(x.k, 'aria-valuenow', '-193');
@@ -1816,7 +1828,7 @@
         if (x.setSendValText) x.setSendValText(-193); else setTextIfChanged(x.v, '-∞');
         if (x.rowTop) x.rowTop.classList.add('unassigned');
         if (x.rowBot) x.rowBot.classList.add('unassigned');
-        return;
+        continue;
       }
       if (x.rowTop) x.rowTop.classList.remove('unassigned');
       if (x.rowBot) x.rowBot.classList.remove('unassigned');
@@ -1833,7 +1845,7 @@
         setAttrIfChanged(x.pos, 'aria-pressed', String(!post));
         setAttrIfChanged(x.pos, 'aria-label', 'Send to ' + s.name + ': ' + (post ? 'post-fader' : 'pre-fader'));
       }
-    });
+    }
     if (r.pan) {
       r.pan._set((t.pan + 1) / 2);
       setAttrIfChanged(r.pan, 'aria-valuenow', String(Number.isFinite(t.pan) ? t.pan : 0));
@@ -1957,22 +1969,28 @@
 
   /* a WeakMap: a strip that is re-built (every structural change) takes its canvas context with it */
   const ctxs = new WeakMap();
+  const SILENT_METER = Object.freeze({ l: -100, r: -100, pk: -100, pkL: -100, pkR: -100, clip: false });
+  const _visR = [], _visT = [], _visCv = [], _visW = [], _visH = [];
   HX.onFrame((beat, dt, now) => {
-    if (S.ui.view !== 'mixer' || !root) return;
-    /* Pass 1: read layout sizes only when not yet cached (prevents N-strip synchronous reflow thrashing) */
-    const visibleJobs = [];
+    if ((typeof document !== 'undefined' && document.hidden) || S.ui.view !== 'mixer' || !root) return;
+    /* Pass 1: read layout sizes only when not yet cached (zero per-frame object allocations) */
+    let visCount = 0;
     for (const id in refs) {
       const r = refs[id], t = HX.track(id); if (!t) continue;
       if (!HX.isVisible(r.el)) continue;               // a strip scrolled out of view costs nothing
       const cv = r.meter;
       const w = r._mw || (r._mw = cv.clientWidth);
       const hh = r._mh || (r._mh = cv.clientHeight);
-      visibleJobs.push({ r, t, cv, w, hh });
+      _visR[visCount] = r;
+      _visT[visCount] = t;
+      _visCv[visCount] = cv;
+      _visW[visCount] = w;
+      _visH[visCount] = hh;
+      visCount++;
     }
-    const SILENT_METER = { l: -100, r: -100, pk: -100, pkL: -100, pkR: -100, clip: false };
     /* Pass 2: draw canvases and write changed DOM/style values only */
-    for (let i = 0; i < visibleJobs.length; i++) {
-      const { r, t, cv, w, hh } = visibleJobs[i];
+    for (let i = 0; i < visCount; i++) {
+      const r = _visR[i], t = _visT[i], cv = _visCv[i], w = _visW[i], hh = _visH[i];
       const muted = !!t.mute;
       const mData = muted ? SILENT_METER : t.meter;
       if (w > 0 && hh > 0) {
@@ -1989,6 +2007,9 @@
       const clipped = !muted && (pk > -0.1 || !!t.meter.clip);
       if (r._clipped !== clipped) { r._clipped = clipped; r.peak.classList.toggle('clip', clipped); }
       if (r.streamUpdate) r.streamUpdate(t);
+    }
+    for (let i = visCount; i < _visR.length; i++) {
+      _visR[i] = null; _visT[i] = null; _visCv[i] = null;
     }
   });
 })();

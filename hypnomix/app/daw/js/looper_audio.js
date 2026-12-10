@@ -688,6 +688,8 @@
       syncPumpGateTimer();
     }
 
+    const TRANCE_GATE_PATTERN = [1, 0, 1, 1, 0, 1, 1, 0, 1, 0, 1, 1, 1, 0, 1, 0];
+
     function syncPumpGateTimer() {
       const needMaster = !config.masterFxBypass && ((config.masterFx.pump || 0) > 0.01 || (config.masterFx.trance || 0) > 0.01);
       const needSlot = slots.some((sl) => !sl.fx_bypass && sl.fx && (sl.fx.pump || 0) > 0.01);
@@ -705,7 +707,6 @@
         const beats = t * (clamp(getTempo(), 40, 240) / 60);
         const beatFrac = beats - Math.floor(beats);
         const step16 = Math.floor(beats * 4) % 16;
-        const gatePattern = [1, 0, 1, 1, 0, 1, 1, 0, 1, 0, 1, 1, 1, 0, 1, 0];
         for (let i = 0; i < slots.length; i++) {
           const sl = slots[i];
           if (!sl.fxNodes) continue;
@@ -718,7 +719,7 @@
           const mt = !config.masterFxBypass ? clamp(config.masterFx.trance || 0, 0, 1) : 0;
           let mg = mp > 0.01 ? (1.0 - mp * 0.85 * Math.pow(1.0 - beatFrac, 2.2)) : 1.0;
           if (mt > 0.01) {
-            const gOpen = gatePattern[step16] ? 1.0 : (1.0 - mt * 0.92);
+            const gOpen = TRANCE_GATE_PATTERN[step16] ? 1.0 : (1.0 - mt * 0.92);
             mg *= gOpen;
           }
           masterFxPumpGain.gain.setTargetAtTime(clamp(mg, 0.06, 1.0), t, 0.006);
@@ -1438,6 +1439,18 @@
               const msg = ev && ev.data;
               if (!msg || msg.type !== 'chunk') return;
               ingestAudioBlock(msg.l, msg.r, msg.n, msg.peakL, msg.peakR);
+              // Return full-sized buffers to the AudioWorklet pool so the real-time audio thread stays zero-GC.
+              if (
+                msg.l && msg.r &&
+                msg.l.buffer && msg.r.buffer &&
+                msg.l.buffer !== msg.r.buffer &&
+                msg.l.length === 256 && msg.r.length === 256 &&
+                node.port && typeof node.port.postMessage === 'function'
+              ) {
+                try {
+                  node.port.postMessage({ type: 'recycle', l: msg.l, r: msg.r }, [msg.l.buffer, msg.r.buffer]);
+                } catch (_) {}
+              }
             };
             captureBus.connect(node);
             if (!captureSink) {

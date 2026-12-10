@@ -216,25 +216,48 @@
     const w = ST.ws; ST.ws = null; ST.live = false; ST.layout = null;
     if (w) { try { w.close(); } catch (e) {} }
   }
-  function streamChans(rt) {
-    const v = (x) => (x == null || !isFinite(x) ? -120 : x);
-    const pk = rt.peakDb || [], rm = rt.rmsDb || [];
-    const l = v(pk[0]), r = v(pk[1] != null ? pk[1] : pk[0]);
-    return { l, r, rl: v(rm[0]), rr: v(rm[1] != null ? rm[1] : rm[0]), max: Math.max(l, r) };
+  function writeStreamChans(t, rt) {
+    const pk = rt.peakDb, rm = rt.rmsDb;
+    const p0 = pk && pk[0] != null && isFinite(pk[0]) ? pk[0] : -120;
+    const p1 = pk && pk[1] != null ? (isFinite(pk[1]) ? pk[1] : -120) : p0;
+    const r0 = rm && rm[0] != null && isFinite(rm[0]) ? rm[0] : -120;
+    const r1 = rm && rm[1] != null ? (isFinite(rm[1]) ? rm[1] : -120) : r0;
+    const dst = t._mt;
+    if (dst) {
+      dst.l = p0; dst.r = p1; dst.rl = r0; dst.rr = r1; dst.max = p0 > p1 ? p0 : p1;
+    } else {
+      t._mt = { l: p0, r: p1, rl: r0, rr: r1, max: p0 > p1 ? p0 : p1 };
+    }
   }
-  function loudOf(rt) {
+  function writeLoudOf(dst, rt) {
+    if (dst) {
+      dst.m = rt.momentaryLufs; dst.s = rt.shortTermLufs; dst.i = rt.integratedLufs;
+      dst.tp = rt.truePeakDb; dst.tpMax = rt.maxTruePeakDb; dst.corr = rt.correlation; dst.bands = rt.bandsDb;
+      return dst;
+    }
     return { m: rt.momentaryLufs, s: rt.shortTermLufs, i: rt.integratedLufs, tp: rt.truePeakDb, tpMax: rt.maxTruePeakDb, corr: rt.correlation, bands: rt.bandsDb };
   }
+  const _streamSeen = new Set();
   /* the Hypnomix devices' readings (Probe, Main): the stream sends a device's values when they change */
   function applyStreamDevices(t, rt) {
     if (!t || !rt.devices) return;
-    for (const sd of rt.devices) {
-      const di = t.devices.findIndex((d) => d.real && d.index === sd.pluginIndex);
-      const d = di >= 0 ? t.devices[di] : null;
+    const devs = t.devices;
+    if (!devs || !devs.length) return;
+    const sdevs = rt.devices;
+    for (let si = 0; si < sdevs.length; si++) {
+      const sd = sdevs[si];
+      let di = -1;
+      for (let j = 0; j < devs.length; j++) {
+        if (devs[j].real && devs[j].index === sd.pluginIndex) { di = j; break; }
+      }
+      const d = di >= 0 ? devs[di] : null;
       if (!d || !d.outs || !d.outs.length || !sd.values) continue;
       let changed = false;
-      for (const o of d.outs) {
-        const v = sd.values[o.realIndex];
+      const outs = d.outs;
+      const vals = sd.values;
+      for (let oi = 0; oi < outs.length; oi++) {
+        const o = outs[oi];
+        const v = vals[o.realIndex];
         if (v !== undefined && v !== o.v) { o.v = v; changed = true; }
       }
       if (changed) HX.emit('device-outs', { trackId: t.id, di });
@@ -255,47 +278,57 @@
     ST.times.push(now); while (ST.times.length && now - ST.times[0] > 2000) ST.times.shift();
     L.rateHz = ST.times.length / 2;
     const routes = m.routes || [];
-    const seen = new Set();
+    _streamSeen.clear();
     for (let i = 0; i < routes.length; i++) {
       const rt = routes[i];
       const t = fastTrack(rt.id);
       if (!t) continue;
-      seen.add(t);
-      t._mt = streamChans(rt); t._loud = loudOf(rt);
+      _streamSeen.add(t);
+      writeStreamChans(t, rt);
+      t._loud = writeLoudOf(t._loud, rt);
       applyStreamDevices(t, rt);
     }
     if (S.session) {
       const trs = S.session.tracks || [];
-      for (let i = 0; i < trs.length; i++) { if (!seen.has(trs[i])) trs[i]._mt = null; }
+      for (let i = 0; i < trs.length; i++) { if (!_streamSeen.has(trs[i])) trs[i]._mt = null; }
       const rets = S.session.returns || [];
-      for (let i = 0; i < rets.length; i++) { if (!seen.has(rets[i])) rets[i]._mt = null; }
+      for (let i = 0; i < rets.length; i++) { if (!_streamSeen.has(rets[i])) rets[i]._mt = null; }
     }
     if (m.master) {
       const t = fastTrack(m.master.id) || S.session.master;
-      if (t) { t._mt = streamChans(m.master); t._loud = loudOf(m.master); applyStreamDevices(t, m.master); }
-      L.master = loudOf(m.master);
+      if (t) { writeStreamChans(t, m.master); t._loud = writeLoudOf(t._loud, m.master); applyStreamDevices(t, m.master); }
+      L.master = writeLoudOf(L.master, m.master);
     }
     /* the frame left the engine timeMs ago (same computer, same clock): count that as half a round trip */
     const age = Math.max(0, Math.min(200, Date.now() - (m.timeMs || Date.now())));
     if (m.exporting && !L.exporting && now - expAskedAt > 1000) { expAskedAt = now; L.readExport(); }   /* at most once a second, not on every frame */
     applyTransport(m.rolling, m.sample, 2 * age);
     HX.emit('meter-frame', m);
-    if (now - loudT > 200) { loudT = now; showLoudness(L.master); }
+    if (now - loudT > 200) { loudT = now; if (!(typeof document !== 'undefined' && document.hidden)) showLoudness(L.master); }
   }
   /* the master's loudness (only with the stream): one number in the transport bar (short-term LUFS); momentary LUFS,
      true peak and correlation in the status bar, so the top bar stays narrow at every width (no width rule hides it) */
+  let _loudDom = null;
   function showLoudness(x) {
-    const el = HX.$ && HX.$('#loudField');
-    const st = HX.$ && HX.$('#loudStatus');
+    if (!HX.$) return;
+    if (!_loudDom || (_loudDom.el && _loudDom.el.isConnected === false)) {
+      const el = HX.$('#loudField');
+      if (!el) return;
+      _loudDom = { el, st: HX.$('#loudStatus'), m: HX.$('#loudM'), s: HX.$('#loudS'), tp: HX.$('#loudTP'), c: HX.$('#loudC') };
+    }
+    const { el, st, m, s, tp, c } = _loudDom;
     if (!el) return;
-    if (st) st.hidden = !x;
-    if (!x) { el.hidden = true; return; }
-    el.hidden = false;
-    const f = (v, d) => (v == null || !isFinite(v) || v <= -120 ? '–' : v.toFixed(d == null ? 1 : d));
-    HX.$('#loudM').textContent = f(x.m);
-    HX.$('#loudS').textContent = f(x.s);
-    HX.$('#loudTP').textContent = f(x.tp);
-    HX.$('#loudC').textContent = f(x.corr, 2);
+    if (st && st.hidden !== !x) st.hidden = !x;
+    if (!x) { if (!el.hidden) el.hidden = true; return; }
+    if (el.hidden) el.hidden = false;
+    const fm = x.m == null || !isFinite(x.m) || x.m <= -120 ? '–' : x.m.toFixed(1);
+    const fs = x.s == null || !isFinite(x.s) || x.s <= -120 ? '–' : x.s.toFixed(1);
+    const ft = x.tp == null || !isFinite(x.tp) || x.tp <= -120 ? '–' : x.tp.toFixed(1);
+    const fc = x.corr == null || !isFinite(x.corr) || x.corr <= -120 ? '–' : x.corr.toFixed(2);
+    if (m && m.textContent !== fm) m.textContent = fm;
+    if (s && s.textContent !== fs) s.textContent = fs;
+    if (tp && tp.textContent !== ft) tp.textContent = ft;
+    if (c && c.textContent !== fc) c.textContent = fc;
   }
 
   /* the playhead: the engine's sample, corrected for half the round trip, re-anchors the local clock;

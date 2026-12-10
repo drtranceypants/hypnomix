@@ -685,6 +685,7 @@
   ];
 
   const ALL_PARAMS = [...KNOBS, ...MASTER_FADERS, ...ISO_FADERS];
+  const KNOB_BY_ID = new Map(KNOBS.map((k) => [k.id, k]));
 
   const PADS = [
     { id: 'roll_4',    label: 'Roll 1/4',    key: '1' },
@@ -696,6 +697,7 @@
     { id: 'echo_out',  label: 'Echo Out',    key: '7' },
     { id: 'riser',     label: 'Riser',       key: '8' },
   ];
+  const PAD_BY_KEY = new Map(PADS.map((p) => [p.key, p]));
 
   function loadMidiMap() {
     try { const raw = localStorage.getItem('hx_dj_midimap'); return raw ? JSON.parse(raw) : {}; } catch (e) { return {}; }
@@ -2567,13 +2569,14 @@
   }
 
   function updatePlayerFrame() {
-    if (!inDj() || state.peek !== 'player') return;
+    if ((typeof document !== 'undefined' && document.hidden) || !inDj() || state.peek !== 'player') return;
     const s = sess();
     if (!s) return;
     const beat = typeof HX.pos === 'function' ? HX.pos() : 0;
     const maxBeat = Math.max(barBeats() * 4, s.lengthBeats || 128);
     const pct = Math.max(0, Math.min(100, (beat / maxBeat) * 100));
-    if (_playerScrubFill) _playerScrubFill.style.width = pct.toFixed(2) + '%';
+    const pctStr = pct.toFixed(2) + '%';
+    if (_playerScrubFill && _playerScrubFill.style.width !== pctStr) _playerScrubFill.style.width = pctStr;
     const playing = !!(HX.T && HX.T.playing);
     if (_playerPlayBtn) {
       const want = playing ? '■' : '▶';
@@ -2582,9 +2585,15 @@
     }
     const sec = HX.beatsToSec ? HX.beatsToSec(beat) : (beat * 60 / tempo());
     const totSec = HX.beatsToSec ? HX.beatsToSec(maxBeat) : (maxBeat * 60 / tempo());
-    if (_playerPosEl) _playerPosEl.textContent = `${fmtBbt(beat)} · ${fmtClock(sec)} / ${fmtClock(totSec)}`;
+    if (_playerPosEl) {
+      const posTxt = `${fmtBbt(beat)} · ${fmtClock(sec)} / ${fmtClock(totSec)}`;
+      if (_playerPosEl.textContent !== posTxt) _playerPosEl.textContent = posTxt;
+    }
     const cues = collectSessionCues();
-    const activeCue = [...cues].reverse().find((c) => beat + 0.05 >= c.beat);
+    let activeCue = null;
+    for (let i = cues.length - 1; i >= 0; i--) {
+      if (beat + 0.05 >= cues[i].beat) { activeCue = cues[i]; break; }
+    }
     if (_playerCuePill) {
       const label = activeCue ? `${s.name || 'Session'} · ${activeCue.name}` : (s.name || 'Session');
       if (_playerCuePill.textContent !== label) _playerCuePill.textContent = label;
@@ -3840,16 +3849,17 @@
     const bottomClosed = !!(appEl && appEl.classList && appEl.classList.contains('bottom-min'));
     let anyMoved = false;
 
+    const hiddenTab = typeof document !== 'undefined' && document.hidden;
     Object.keys(targets).forEach((kid) => {
       if (_activeGestureControl === kid) return;
-      const spec = KNOBS.find((x) => x.id === kid);
+      const spec = KNOB_BY_ID.get(kid);
       if (!spec) return;
       const baseV = (_slowMoSaved && typeof _slowMoSaved[kid] === 'number') ? _slowMoSaved[kid] : state[kid];
       const nextRaw = smoothEnv < 0.999 ? (baseV + (targets[kid] - baseV) * smoothEnv) : targets[kid];
       const v = +(Math.max(spec.min, Math.min(spec.max, nextRaw))).toFixed(spec.step >= 1 ? 0 : 2);
       if (Math.abs((+state[kid] || 0) - v) >= 0.003 || forceImmediate) {
         state[kid] = v;
-        if (_dialSyncFns && typeof _dialSyncFns[kid] === 'function') _dialSyncFns[kid](v);
+        if (!hiddenTab && _dialSyncFns && typeof _dialSyncFns[kid] === 'function') _dialSyncFns[kid](v);
         const hasCustomMacro = !!(state.macroMap && state.macroMap[kid] && state.macroMap[kid].length);
         if (!bottomClosed || hasCustomMacro) {
           applyMacroMappings(spec, isKnobEnabled(kid) && !isKnobShedByLoad(kid) ? v : bypassValueForKnob(kid));
@@ -5732,13 +5742,13 @@
       if (!inDjView() || state.midiLearn || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
       const tgt = e.target;
       if (tgt && (tgt.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/i.test(tgt.tagName || ''))) return;
-      const pad = PADS.find((p) => p.key === e.key);
+      const pad = PAD_BY_KEY.get(e.key);
       if (!pad) return;
       e.preventDefault();
       engagePad(pad.id);
     });
     window.addEventListener('keyup', (e) => {
-      const pad = PADS.find((p) => p.key === e.key);
+      const pad = PAD_BY_KEY.get(e.key);
       if (pad && state.activePads && state.activePads[pad.id]) {
         e.preventDefault();
         releasePad(pad.id);
