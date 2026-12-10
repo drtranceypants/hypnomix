@@ -1321,7 +1321,8 @@
     try { await HX.api.post('/api/chat/answer', { id: it.id, ok: ok === true, digest: it.digest || (R.pending && R.pending.id === it.id ? R.pending.digest : undefined) }); }
     catch (e) { it._sent = false; HX.toast(e.message, 3000); return; }
     it.answer = ok ? (it.what === 'daw' ? 'sending' : 'ran') : 'declined';
-    if (ok && it.what === 'daw') { R.ranDaw = true; R.ranTools.push(it.tool); }
+    /* a measurement tries settings and puts them back: read the mix again too, or the page can keep showing a tried value */
+    if (ok && (it.what === 'daw' || it.what === 'measure')) { R.ranDaw = true; R.ranTools.push(it.what === 'daw' ? it.tool : 'track_set_ (tried, then put back)'); }
     R.pending = null; renderBody(); realPoll(false);
     HX.emit('assistant', { what: 'answered', how: ok ? 'approved' : 'cancelled' });
   }
