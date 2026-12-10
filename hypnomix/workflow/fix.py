@@ -777,19 +777,18 @@ def main():
                      "Re-scan it (recommended), or pass --stale-ok if the change cannot affect these findings.")
     reaper_ = orig is not None and orig.suffix.lower() == ".rpp"
     ardour_ = orig is not None and orig.suffix.lower() == ".ardour"
-    if ardour_ and any(f.get("tool") == "tune" for f in audio_items):
-        sys.exit("tuning is not written into a HypnoMix Studio session yet: untick the tune items (the other fixes can go ahead)")
     # harmony balance is written as volume automation into a LIVE set only; in a REAPER project or an Ardour session
     # it is balanced copies of the parts (SCAN_DIR/fixed/voices) like in a folder of stems
     voices_in_set = bool(orig) and not reaper_ and not ardour_ and any(f.get("tool") == "voices" for f in audio_items)
     if folder_mode and any(f.get("run") for f in audio_items) and not Path(data.get("set") or "").exists():
         sys.exit(f"the scanned folder is gone: {data.get('set')}. Move it back, or scan it again where it is now.")
     tune_rpp = reaper_ and any(f.get("tool") == "tune" for f in audio_items)
+    tune_ardour = ardour_ and any(f.get("tool") == "tune" for f in audio_items)
     # tuning in a Live set also writes a new set (the comp clips play the tuned takes), so it needs --out too
-    tune_als = orig is not None and not reaper_ and any(f.get("tool") == "tune" for f in audio_items)
+    tune_als = orig is not None and not reaper_ and not ardour_ and any(f.get("tool") == "tune" for f in audio_items)
     ardour_audio_out = bool(ardour_ and a.out and any(f.get("run") for f in audio_items))
     target_dir, redirected = None, None
-    if set_items or name_items or voices_in_set or tune_rpp or tune_als or ardour_audio_out:
+    if set_items or name_items or voices_in_set or tune_rpp or tune_als or tune_ardour or ardour_audio_out:
         if not orig:
             sys.exit("this scan has no Live set: set changes cannot be applied")
         if not a.out:
@@ -866,13 +865,27 @@ def main():
         set_items = []
         out = wrote
         wrote_any = wrote_any or bool(wrote)
-    if ardour_ and (set_items or name_items):    # Ardour: one pass into one new .ardour (fix_ardour.py)
+    if ardour_ and (set_items or name_items or tune_ardour):    # Ardour: one pass into one new .ardour (fix_ardour.py)
         from hypnomix.workflow import fix_ardour as FA
-        wrote, l2, f2, s2 = FA.run(sd, scan, src, out, set_items + name_items, dec, verify=not a.no_verify)
+        tune_items = [f for f in audio_items if f.get("tool") == "tune"]
+        ard_answers = list(scan.get("answers", [])) + list(a.answer or [])
+        for f_q in findings:
+            if f_q.get("applies") == "answer" and decision_of(dec, f_q["id"]) == "approve":
+                q_note = ((dec.get(f_q["id"]) or {}).get("note") or "").strip()
+                if q_note and q_note not in ard_answers:
+                    ard_answers.append(q_note)
+        wrote, l2, f2, s2 = FA.run(
+            sd, scan, src, out, set_items + name_items, dec,
+            verify=not a.no_verify,
+            tune_items=tune_items,
+            key=a.key or scan.get("key"),
+            answers=ard_answers,
+        )
         name_items = []
         log += l2
         failed += f2
         skipped_all += s2
+        audio_items = [f for f in audio_items if f.get("tool") != "tune"]
         set_items = []
         out = wrote
         wrote_any = wrote_any or bool(wrote)

@@ -697,18 +697,16 @@ def archive_name(source):
         return re.sub(r" \([^()]*\)$", "", Path(source).stem) + " (archive, all takes).als"
 
 
-ARDOUR_OPS = ("fade", "cut", "dip", "mixer")        # what fix writes into an Ardour session (workflow/fix_ardour.py)
+ARDOUR_OPS = ("fade", "cut", "dip", "timing", "mixer", "mpe-discrete", "ace-comp", "ace-sidechain", "masking")        # what fix writes into an Ardour session (workflow/fix_ardour.py)
 
 
 def applies_here(kind, f):
     """How `fix` treats this finding for this kind of project, where that differs from what the finding says: a HypnoMix Studio
-    session takes fades, cuts, spikes and mixer moves only (the rest stays by hand), and tuning is refused outright."""
+    session writes fades, cuts, spikes, timing nudges, tuning, mixer moves, compressors, masking cuts and MPE glide fixes."""
     a = f.get("applies")
     if kind == "ardour":
         if a == "set" and (f.get("edit") or {}).get("op") not in ARDOUR_OPS:
             return "manual"
-        if a == "audio" and f.get("tool") == "tune":
-            return "blocked"
     return a
 
 
@@ -1945,7 +1943,14 @@ def start_fix(body):
     answers = body.get("answers") or []
     if not isinstance(answers, list) or not all(isinstance(x, str) and len(x) <= 300 for x in answers):
         raise ValueError("answers must be a list of short text answers")
-    if any(f.get("tool") == "tune" for f in plan["auto"]) and not str(body.get("key") or "").strip() and not (read_scan_json(d) or {}).get("key"):
+    tune_auto = [f for f in plan["auto"] if f.get("tool") == "tune"]
+    has_key_source = (
+        bool(str(body.get("key") or "").strip())
+        or bool((read_scan_json(d) or {}).get("key"))
+        or (d / "raw" / "key.json").is_file()
+        or (p["kind"] == "ardour" and all(str(f.get("key") or "").strip() for f in tune_auto))
+    )
+    if tune_auto and not has_key_source:
         raise RuntimeError("Vocal tuning is approved, and it needs the song's key: type it in \"Confirmed key\" (for example F# major), "
                            "or turn the tuning off, then apply.")
     kind, src = p["kind"], Path(p["source"])

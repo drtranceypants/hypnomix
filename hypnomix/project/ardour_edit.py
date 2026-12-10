@@ -556,18 +556,66 @@ def backup_track_playlist(p, track, suffix=" (Before Fix)"):
                 before_name=bak_name, after_name=orig_name)
 
 
-def _stripped(root, automation=False, tempo=False, timing=False, backups=False, added_tracks=None):
+def add_tuned_source(p, orig_sid, new_name):
+    """Clone `<Source id=orig_sid>` in `<Sources>` with a fresh unique ID and `name=new_name`, leaving the original
+    source intact so backup playlists (Before Fix) keep playing the untuned recording."""
+    root = p.native
+    srcs = root.find("Sources") if root is not None else None
+    if srcs is None:
+        raise ValueError("session has no <Sources> element")
+    orig = next((s for s in srcs.findall("Source") if s.get("id") == str(orig_sid)), None)
+    if orig is None:
+        raise ValueError(f"source id {orig_sid} not found in <Sources>")
+    clone = copy.deepcopy(orig)
+    nxt = _next_id(root)
+    new_sid = str(nxt)
+    clone.set("id", new_sid)
+    clone.set("name", str(new_name))
+    if "origin" in clone.attrib:
+        clone.set("origin", str(new_name))
+    srcs.append(clone)
+    if "id-counter" in root.attrib:
+        root.set("id-counter", str(nxt + 10))
+    return new_sid
+
+
+def repoint_region_source(clip, old_sid, new_sid):
+    """Update a region's `source-N` and `master-source-N` attributes from `old_sid` to `new_sid`."""
+    rg = clip.native
+    if rg is None:
+        raise ValueError("region has no native session XML element")
+    old_s, new_s = str(old_sid), str(new_sid)
+    changed = 0
+    for k, v in list(rg.attrib.items()):
+        if (k.startswith("source-") or k.startswith("master-source-")) and v == old_s:
+            rg.set(k, new_s)
+            changed += 1
+    return changed
+
+
+def _stripped(root, automation=False, tempo=False, timing=False, backups=False, added_tracks=None, tuned=False):
     """A copy of the session with everything an edit may change taken out: what is left must be identical.
     automation: a route's processor automation lists (their events and state: ardour_automation's writers);
     tempo: the tempo points (the meters and BBT markers stay);
     timing: region positions (when timing nudges were written);
     backups: added '(Before Fix)' in-session backup playlists;
-    added_tracks: names of newly added tracks (their Route and Playlist, id-counter, and PresentationInfo order shifts)."""
+    added_tracks: names of newly added tracks (their Route and Playlist, id-counter, and PresentationInfo order shifts);
+    tuned: added '(tuned...)' audio sources and repointed region source attributes."""
     r = copy.deepcopy(root)
     r.attrib.pop("name", None)
     added = set(added_tracks or ())
-    if backups or added:
+    if backups or added or tuned:
         r.attrib.pop("id-counter", None)
+    if tuned:
+        srcs = r.find("Sources")
+        if srcs is not None:
+            for s in list(srcs.findall("Source")):
+                if " (tuned" in (s.get("name") or ""):
+                    srcs.remove(s)
+        for rg in r.iter("Region"):
+            for k in list(rg.attrib):
+                if k.startswith("source-") or k.startswith("master-source-"):
+                    rg.attrib.pop(k, None)
     if backups:
         pls = r.find("Playlists")
         if pls is not None:
@@ -700,7 +748,7 @@ def _source_errors(p):
     return errs
 
 
-def _model_diff(a, b, music_moves=False, timing_moves=False, added_tracks=None):
+def _model_diff(a, b, music_moves=False, timing_moves=False, added_tracks=None, tuned=False):
     """-> (structure errors, [changes]) between two loaded projects with the same layout. music_moves: a region placed
     in music time may move (a new tempo map); added_tracks: names of newly added tracks allowed in b."""
     errs, changes = [], []
@@ -743,9 +791,11 @@ def _model_diff(a, b, music_moves=False, timing_moves=False, added_tracks=None):
             moved = not music and not timing_moves and (abs(c.start - d.start) > 1e-9 or abs(c.length - d.length) > 1e-9)
             if timing_moves and abs(c.start - d.start) > 1e-9:
                 changes.append(f"{tag}: timing nudge {(d.start - c.start) * 1000:+.1f} ms")
+            if tuned and c.path != d.path and c.path is not None and d.path is not None:
+                changes.append(f"{tag}: tuned source {Path(c.path).name} -> {Path(d.path).name}")
             if (c.name, c.kind, c.layer, c.muted, c.opaque) != (d.name, d.kind, d.layer, d.muted, d.opaque) \
                     or moved \
-                    or (c.take and abs(c.take.offset - d.take.offset) > 1e-9) or c.path != d.path:
+                    or (c.take and abs(c.take.offset - d.take.offset) > 1e-9) or (not tuned and c.path != d.path):
                 errs.append(f"{tag}: a region moved, changed length, source or layer")
                 continue
             if abs(c.level - d.level) > 1e-9:
@@ -762,22 +812,23 @@ def _model_diff(a, b, music_moves=False, timing_moves=False, added_tracks=None):
     return errs, changes
 
 
-def check(src, out, automation=False, tempo=False, timing=False, backups=False, added_tracks=None):
+def check(src, out, automation=False, tempo=False, timing=False, backups=False, added_tracks=None, tuned=False):
     """Structure check of the written session against the original: [errors]. It must read back; ids stay
     unique; fade and envelope times are well-formed; regions stay inside their files; and nothing outside what an
     approved edit may change differs (tracks, folders, regions, positions, lengths, plug-ins, routing).
     automation=True also allows new route automation (its points must be well-formed); tempo=True a new tempo map
     (regions in music time then move with the bars, as they play; audio-time regions must not move);
     timing=True allows region timing nudges; backups=True allows '(Before Fix)' backup playlists;
-    added_tracks: names of newly added tracks allowed in out."""
+    added_tracks: names of newly added tracks allowed in out;
+    tuned=True allows newly added '(tuned...)' audio sources and repointed region sources."""
     from hypnomix import project as PJ
     errs = []
     try:
         a, b = PJ.load(src), PJ.load(out)
     except (Exception, SystemExit) as e:
         return [f"the new session does not read back ({e})"]
-    where = _same(_stripped(a.native, automation, tempo, timing, backups, added_tracks),
-                  _stripped(b.native, automation, tempo, timing, backups, added_tracks))
+    where = _same(_stripped(a.native, automation, tempo, timing, backups, added_tracks, tuned=tuned),
+                  _stripped(b.native, automation, tempo, timing, backups, added_tracks, tuned=tuned))
     if where:
         errs.append("something outside the approved edits differs (" + where[0] + ")")
     new = set(_problems(b, b.native)) - set(_problems(a, a.native))
@@ -785,7 +836,7 @@ def check(src, out, automation=False, tempo=False, timing=False, backups=False, 
     if automation:
         errs += _automation_problems(b.native)
     errs += sorted(set(_source_errors(b)) - set(_source_errors(a)))
-    e2, _ = _model_diff(a, b, music_moves=tempo, timing_moves=timing, added_tracks=added_tracks)
+    e2, _ = _model_diff(a, b, music_moves=tempo, timing_moves=timing, added_tracks=added_tracks, tuned=tuned)
     errs += e2
     return errs
 
@@ -814,9 +865,9 @@ def _automation_problems(root):
     return errs
 
 
-def diff(src, out, timing=False, added_tracks=None):
+def diff(src, out, timing=False, added_tracks=None, tuned=False):
     """What changed between the original and the written session, as the reader sees it: [one line each]."""
     from hypnomix import project as PJ
     a, b = PJ.load(src), PJ.load(out)
-    _, changes = _model_diff(a, b, timing_moves=timing, added_tracks=added_tracks)
+    _, changes = _model_diff(a, b, timing_moves=timing, added_tracks=added_tracks, tuned=tuned)
     return changes + MP.style_changes(a.native, b.native)

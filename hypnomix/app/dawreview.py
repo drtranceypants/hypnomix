@@ -36,7 +36,7 @@ import re
 import time
 from pathlib import Path
 
-WRITTEN = ("fade", "cut", "dip", "mixer", "mpe-discrete", "ace-comp", "ace-sidechain", "masking")      # what fix_ardour writes into the new snapshot
+WRITTEN = ("fade", "cut", "dip", "timing", "mixer", "mpe-discrete", "ace-comp", "ace-sidechain", "masking")      # what fix_ardour writes into the new snapshot
 MIX_NAME = "mix (engine bounce).wav"
 _GRID = {}
 _MEDIA_IDX = {}
@@ -579,13 +579,13 @@ def handling(f, ardour=True, names=None):
     if a == "manual":
         return "manual", "by hand: Apply does not change this"
     if f.get("tool") == "tune":
-        return "blocked", "tuning is not written into a HypnoMix Studio session yet: tune by hand (Approve is off)"
+        return "written", "Apply writes tuned takes into the new snapshot (with the original playlist kept for A/B)"
     if a == "audio":
         return "file", "Apply makes a repaired copy of the recording beside it; put it in the session by hand"
     op = (f.get("edit") or {}).get("op")
     if op in WRITTEN:
         return "written", "Apply writes this into the new snapshot"
-    return "manual", "a HypnoMix Studio session is written for fades, cuts, spikes, mixer moves and the MPE glide fix only: do this one by hand"
+    return "manual", "a HypnoMix Studio session is written for fades, cuts, spikes, timing nudges, tuning, mixer moves, compressors, masking cuts and the MPE glide fix only: do this one by hand"
 
 
 def applied_ids(log):
@@ -1656,6 +1656,27 @@ def _matching_regions(regions, t0_s, t1_s, sr, item=None):
     return hits
 
 
+def _apply_timing_live(engine, f, tr, regions, sr, frac):
+    ed = f.get("edit") if isinstance(f.get("edit"), dict) else {}
+    move_s = float(ed.get("move") or 0.0) * frac
+    if abs(move_s) < 1e-6:
+        return None, "timing nudge is 0 ms at this strength"
+    at_s = f.get("at_s") if isinstance(f.get("at_s"), (int, float)) else float(ed.get("t") or 0.0)
+    hits = _matching_regions(regions, max(0.0, at_s - 0.05), at_s + 0.05, sr, item=ed.get("item"))
+    if not hits:
+        return None, "no matching audio region found on track"
+    r = hits[0]
+    rid = str(r.get("regionId") or "")
+    if not rid:
+        return None, "region has no id"
+    orig_samp = int(r.get("startSample") or 0)
+    new_samp = max(0, orig_samp + int(round(move_s * sr)))
+    _tool(engine, "region_move_to_sample", {"regionId": rid, "sample": new_samp})
+    r["startSample"] = new_samp
+    undo_ops = [{"tool": "region_move_to_sample", "args": {"regionId": rid, "sample": orig_samp}}]
+    return f"timing nudge {move_s * 1000:+.1f} ms on {tr['name']}", undo_ops
+
+
 def _apply_fade_live(engine, f, tr, regions, sr, frac, info_cache):
     ed = f.get("edit") if isinstance(f.get("edit"), dict) else {}
     fx = f.get("fix") if isinstance(f.get("fix"), dict) else {}
@@ -2070,6 +2091,11 @@ def apply_live(srv, body):
                     summary, undo_ops = _apply_cut_comp_live(engine, f, tr, regions, sr, frac, info_cache, env_cache, session_path)
                 elif action == "ace-comp" or ed.get("op") == "ace-comp":
                     summary, undo_ops = _apply_ace_comp_live(engine, f, tr, frac, avail_tools)
+                elif action == "timing" or ed.get("op") == "timing":
+                    regions = _regions_for_track(engine, tr["id"], reg_cache)
+                    summary, undo_ops = _apply_timing_live(engine, f, tr, regions, sr, frac)
+                elif f.get("tool") == "tune":
+                    summary, undo_ops = None, "tuning writes tuned audio files into a snapshot (handled by Apply All / Save Snapshot)"
                 elif action == "mixer":
                     summary, undo_ops = _apply_mixer_live(engine, f, tr, frac)
                 else:

@@ -9,9 +9,38 @@
 (function () {
   'use strict';
   const HX = window.HX, S = HX.S, h = HX.h;
+  const _EXCLUDED_KEY = 'hx.review.excludedGroups';
+  const _AUTO_APPLY_KEY = 'hx.review.autoApply';
+  function _loadExcludedGroups() {
+    try {
+      const raw = window.localStorage && window.localStorage.getItem(_EXCLUDED_KEY);
+      const obj = raw ? JSON.parse(raw) : {};
+      return (obj && typeof obj === 'object') ? obj : {};
+    } catch (_) { return {}; }
+  }
+  function _loadAutoApply() {
+    try { return !!(window.localStorage && window.localStorage.getItem(_AUTO_APPLY_KEY) === '1'); }
+    catch (_) { return false; }
+  }
   const R = { st: null, data: null, cur: 0, job: null, busy: '', confirm: null, note: false, ev: {}, lastOut: '', err: '', log: [], applied: {}, liveApplied: {}, liveSnapSaved: false, abPlay: null, loading: false,
     ab: null, flip: null, want: null, blind: null, moreOpen: false, summaryCollapsed: true, mixRecsOpen: false, masterRecsOpen: false,
-    viewMode: 'grouped', openGroups: {}, amounts: {}, groupAmounts: {}, itemOverrides: {}, globalAmount: 100 };
+    viewMode: 'grouped', openGroups: {}, amounts: {}, groupAmounts: {}, itemOverrides: {}, globalAmount: 100,
+    excludedGroups: _loadExcludedGroups(), autoApply: _loadAutoApply() };
+
+  function isGroupIncluded(gk) { return !R.excludedGroups || !R.excludedGroups[gk]; }
+  function toggleGroupIncluded(gk) {
+    if (!gk) return;
+    if (!R.excludedGroups) R.excludedGroups = {};
+    if (R.excludedGroups[gk]) delete R.excludedGroups[gk];
+    else R.excludedGroups[gk] = true;
+    try { if (window.localStorage) window.localStorage.setItem(_EXCLUDED_KEY, JSON.stringify(R.excludedGroups)); } catch (_) {}
+    draw();
+  }
+  function setAutoApply(on) {
+    R.autoApply = !!on;
+    try { if (window.localStorage) window.localStorage.setItem(_AUTO_APPLY_KEY, R.autoApply ? '1' : '0'); } catch (_) {}
+    draw();
+  }
 
   function buildListenerMixMasterSummary(findings, models, extraNotes) {
     const items = Array.isArray(findings) ? findings : [];
@@ -128,7 +157,12 @@
       '.rv-global-slider { width: 68px; accent-color: var(--ai); cursor: pointer; margin: 0; height: 14px; }',
       '.rv-global-str-val { font-size: var(--fs-2xs); color: var(--tx1); min-width: 30px; text-align: right; white-space: nowrap; }',
       '.rv-group { border-bottom: 1px solid var(--line); background: var(--bg1); }',
+      '.rv-group.is-manual { background: var(--bg0); }',
+      '.rv-group.is-manual .rv-grp-ti b { color: var(--tx2); }',
       '.rv-group-head { display: flex; align-items: center; gap: 8px; padding: 7px 12px 5px; cursor: pointer; min-width: 0; }',
+      '.rv-grp-chk { flex: none; width: 14px; height: 14px; margin: 0; accent-color: var(--acc); cursor: pointer; }',
+      '.rv-auto-row { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; font-size: var(--fs-xs); color: var(--tx1); cursor: pointer; user-select: none; }',
+      '.rv-auto-row input { width: 14px; height: 14px; margin: 0; accent-color: var(--acc); cursor: pointer; }',
       '.rv-grp-ti { display: flex; flex-direction: column; min-width: 0; flex: 1; gap: 1px; }',
       '.rv-grp-one-pill { flex: none; height: 18px; min-height: 18px; padding: 0 7px; font: 500 var(--fs-2xs)/16px var(--ui); color: var(--tx2); background: transparent; border: 1px solid var(--line2); border-radius: 9px; cursor: pointer; white-space: nowrap; }',
       '.rv-grp-one-pill:hover { background: var(--bg3); color: var(--tx0); border-color: var(--tx3); }',
@@ -409,6 +443,13 @@
       HX.toast(list().length + ' findings');
       HX.emit('review', { what: 'scanned' });
       draw(); select(R.cur);
+      if (R.autoApply) {
+        const autoReady = list().filter((f) => !R.applied[f.id] && !isLiveApplied(f) && (f.handling === 'written' || f.handling === 'file') && isGroupIncluded(groupKeyOf(f)));
+        if (autoReady.length) {
+          HX.toast('Auto-applying ' + autoReady.length + ' fix' + (autoReady.length === 1 ? '' : 'es') + '…', 2600);
+          await applyAll();
+        }
+      }
     };
   }
 
@@ -909,9 +950,19 @@
       }
     }
 
+    const autoRow = h('label.rv-auto-row', {
+      'data-info': 'When on, HypnoMix automatically approves and applies all checked fix categories right after the scan finishes (unchecked categories stay open for manual review)',
+    },
+      h('input#rvAutoApplyScanChk', {
+        type: 'checkbox',
+        checked: !!R.autoApply,
+        onchange: (e) => setAutoApply(!!(e && e.target && e.target.checked)),
+      }),
+      h('span', null, 'Auto-apply selected fix categories after scan'));
+
     return h('div.rv-scan-cats', {
       style: { display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center', margin: '6px 0 8px', width: '100%' },
-    }, modeCards, ...pills, subDrawer);
+    }, modeCards, ...pills, subDrawer, autoRow);
   }
 
   /* ── scan ── */
@@ -1137,7 +1188,7 @@
   }
 
   /* ── live in-place apply & undo (zero engine restart) ── */
-  const canApplyLive = (f) => f.handling === 'written' && !R.applied[f.id];
+  const canApplyLive = (f) => f.handling === 'written' && f.tool !== 'tune' && !R.applied[f.id];
   const isLiveDirty = (f) => { const ls = liveStrengthOf(f); return ls != null && Math.round(amountOf(f)) !== ls; };
   function refreshEngineAfterLive(trackNames) {
     if (HX.liveEngine && HX.liveEngine.refresh) HX.liveEngine.refresh().catch(() => {});
@@ -1242,13 +1293,14 @@
     if (R.busy || !R.data) return;
     R.confirm = null; R.err = '';
     const L = list();
-    let curLiveReady = L.filter((f) => decOf(f) === 'approve' && canApplyLive(f) && (!isLiveApplied(f) || isLiveDirty(f)));
-    let curOffline = L.filter((f) => appliable(f) && !canApplyLive(f));
-    const curOpenFixable = L.filter((f) => !R.applied[f.id] && !isLiveApplied(f) && (f.handling === 'written' || f.handling === 'file') && decOf(f) !== 'approve');
+    const inScope = (f) => isGroupIncluded(groupKeyOf(f));
+    let curLiveReady = L.filter((f) => inScope(f) && decOf(f) === 'approve' && canApplyLive(f) && (!isLiveApplied(f) || isLiveDirty(f)));
+    let curOffline = L.filter((f) => inScope(f) && appliable(f) && !canApplyLive(f));
+    const curOpenFixable = L.filter((f) => inScope(f) && !R.applied[f.id] && !isLiveApplied(f) && (f.handling === 'written' || f.handling === 'file') && decOf(f) !== 'approve');
     if (!curLiveReady.length && !curOffline.length && !Object.keys(R.liveApplied || {}).length && curOpenFixable.length) {
       await decideBatch(curOpenFixable.map((f) => f.id), 'approve', 'perItem', false);
-      curLiveReady = list().filter((f) => decOf(f) === 'approve' && canApplyLive(f) && (!isLiveApplied(f) || isLiveDirty(f)));
-      curOffline = list().filter((f) => appliable(f) && !canApplyLive(f));
+      curLiveReady = list().filter((f) => inScope(f) && decOf(f) === 'approve' && canApplyLive(f) && (!isLiveApplied(f) || isLiveDirty(f)));
+      curOffline = list().filter((f) => inScope(f) && appliable(f) && !canApplyLive(f));
     }
     const dirtyApprovedIds = curLiveReady.filter((f) => R.amounts[f.id] != null).map((f) => f.id);
     if (dirtyApprovedIds.length) {
@@ -1581,10 +1633,10 @@
     root = el; el.innerHTML = '';
     const L = list(), nApp = approvedN();
     const groups = L.length ? buildGroups(L) : [];
-    const fixableOpen = L.filter((f) => !R.applied[f.id] && !isLiveApplied(f) && (f.handling === 'written' || f.handling === 'file') && decOf(f) !== 'approve');
+    const fixableOpen = L.filter((f) => isGroupIncluded(groupKeyOf(f)) && !R.applied[f.id] && !isLiveApplied(f) && (f.handling === 'written' || f.handling === 'file') && decOf(f) !== 'approve');
     const rejectableOpen = L.filter((f) => !R.applied[f.id] && !isLiveApplied(f) && decOf(f) !== 'skip');
-    const liveReady = L.filter((f) => decOf(f) === 'approve' && canApplyLive(f) && (!isLiveApplied(f) || isLiveDirty(f)));
-    const offlineOnly = L.filter((f) => appliable(f) && !canApplyLive(f));
+    const liveReady = L.filter((f) => isGroupIncluded(groupKeyOf(f)) && decOf(f) === 'approve' && canApplyLive(f) && (!isLiveApplied(f) || isLiveDirty(f)));
+    const offlineOnly = L.filter((f) => isGroupIncluded(groupKeyOf(f)) && appliable(f) && !canApplyLive(f));
     const liveAppliedCount = Object.keys(R.liveApplied || {}).length;
     const actionableApproved = liveReady.length + offlineOnly.length;
     const applyAllCount = actionableApproved > 0
@@ -1614,6 +1666,12 @@
         onclick: (e) => { e.stopPropagation(); R.moreOpen = false; undoLive(null, true); },
         'data-info': 'Undo All Live (' + liveAppliedCount + ') — undo all live-applied changes in place without restarting the engine',
       }, 'Undo Live' + (liveAppliedCount ? ' (' + liveAppliedCount + ')' : '')),
+      h('button.rv-more-item#rvAutoApplyToggle', {
+        type: 'button', role: 'menuitemcheckbox',
+        'aria-checked': String(!!R.autoApply),
+        onclick: (e) => { e.stopPropagation(); R.moreOpen = false; setAutoApply(!R.autoApply); HX.toast('Auto-apply after scan: ' + (R.autoApply ? 'On' : 'Off'), 2200); },
+        'data-info': 'Toggle automatic review: when On, scans automatically apply all checked fix categories (unchecked categories stay open for manual review)',
+      }, (R.autoApply ? '✓ ' : '') + 'Auto-apply after scan: ' + (R.autoApply ? 'On' : 'Off')),
       h('button.rv-more-item#rvBuild', {
         type: 'button', role: 'menuitem',
         disabled: !L.length || !!R.busy,
@@ -1794,7 +1852,8 @@
         const allSkipped = g.items.every((x) => decOf(x.f) === 'skip');
         const liveInGroup = g.items.filter((x) => isLiveApplied(x.f));
         const liveFixableInGroup = g.fixableItems.filter((x) => canApplyLive(x.f) && (!isLiveApplied(x.f) || isLiveDirty(x.f)));
-        const handlingTag = g.approvableItems.some((x) => x.f.handling === 'written') ? 'Live fix'
+        const handlingTag = g.approvableItems.some((x) => canApplyLive(x.f)) ? 'Live fix'
+          : g.approvableItems.some((x) => x.f.handling === 'written') ? 'Snapshot fix'
           : g.approvableItems.some((x) => x.f.handling === 'file') ? 'Audio file fix' : 'Info / Manual';
         const parts = [];
         if (liveInGroup.length === g.total && g.total > 0) parts.push('All applied');
@@ -1806,6 +1865,8 @@
           if (g.openCount) parts.push(g.openCount + ' open');
           if (g.skippedCount) parts.push(g.skippedCount + ' skipped');
         }
+        const included = isGroupIncluded(g.key);
+        if (!included && g.fixableItems.length > 0) parts.push('manual review');
         parts.push(handlingTag);
 
         const head = h('div.rv-group-head', {
@@ -1818,6 +1879,16 @@
             draw();
           },
         },
+          g.fixableItems.length > 0 ? h('input.rv-grp-chk', {
+            type: 'checkbox',
+            checked: included,
+            disabled: !!R.busy,
+            'aria-label': 'Include ' + g.title + ' in Apply All',
+            'data-info': included
+              ? g.title + ' is included in Approve All / Apply All / Auto-Apply — uncheck to review manually'
+              : g.title + ' is excluded from Apply All (manual review) — check to include',
+            onclick: (e) => { e.stopPropagation(); toggleGroupIncluded(g.key); },
+          }) : null,
           h('span.rv-grp-chev', null, expanded ? '▾' : '▸'),
           h('i.sev.' + g.sev),
           h('div.rv-grp-ti', null, h('b', null, g.title), h('small', null, parts.join(' · '))),
@@ -1877,7 +1948,7 @@
         }
 
         const itemsEl = expanded ? h('div.rv-group-items', null, g.items.map(({ f: itemF, idx }) => renderRow(itemF, idx))) : null;
-        lst.append(h('div.rv-group' + (hasCur ? '.has-cur' : ''), null, head, ctls, itemsEl));
+        lst.append(h('div.rv-group' + (hasCur ? '.has-cur' : '') + (!included && g.fixableItems.length > 0 ? '.is-manual' : ''), null, head, ctls, itemsEl));
       });
     }
     const f = L[R.cur] || L[0], det = h('div.rv-detail');

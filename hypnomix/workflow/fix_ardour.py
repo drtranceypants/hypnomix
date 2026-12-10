@@ -26,6 +26,8 @@ outside the approved edits differs. A failing file is renamed "(BROKEN, do not o
 
 Written and re-read by HypnoMix; not yet opened in Ardour.
 """
+from pathlib import Path
+
 from hypnomix import project as PJ
 from hypnomix.project import ardour_edit as E
 from hypnomix.project import mpe as MP
@@ -262,7 +264,165 @@ def apply_edits(p, items, dec, log, failed, skipped, backups=None):
     return done
 
 
-def run(sd, scan, src, out, set_items, dec, verify=True):
+def _session_audio_dir(src, take_path):
+    """Best folder inside the Ardour session for a newly tuned WAV (never outside the session)."""
+    src_p = Path(src).resolve()
+    sess_root = src_p.parent
+    take_p = Path(take_path)
+    if take_p.parent.is_dir() and sess_root in take_p.resolve().parents:
+        return take_p.parent
+    inter = next((sess_root / "interchange").glob("*/audiofiles"), None)
+    if inter is not None and inter.is_dir():
+        return inter
+    d = sess_root / "interchange" / src_p.stem / "audiofiles"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def tune_takes(p, f, key, scan, sd, dec, log, failed, backups=None, answers=None, src=None):
+    """Pitch-correct every audio take file played by this track's regions in an Ardour session.
+    Writes new non-overwriting '(tuned).wav' files into the session's audiofiles folder, backs up the track's
+    playlist as '(Before Fix)', clones each `<Source>` with a fresh ID, and repoints the track's active regions."""
+    import soundfile as sf
+    from hypnomix.studio import chords as CHD
+    from hypnomix.workflow import oversight as O
+    from hypnomix.workflow.fix import hx, last_line, safe_name, take_scales
+
+    tr = _find_route(p, f.get("track")) or next(
+        (t for t in p.tracks if t.name.lower() == str(f.get("track") or "").lower()), None
+    )
+    if tr is None or tr.kind != "audio":
+        failed.append(f"{f['id']}: audio track '{f.get('track')}' is no longer in the session")
+        return 0
+
+    sd_p = Path(sd) if sd else None
+    key_json = (sd_p / "raw" / "key.json") if sd_p is not None else None
+    eff_key = (key or "").strip()
+    by_section = False
+    if eff_key and eff_key != "sections":
+        base_key_flags = ["--key", eff_key]
+    elif key_json is not None and key_json.exists():
+        by_section = True
+        base_key_flags = None
+    elif (scan.get("key") or "").strip():
+        base_key_flags = ["--key", str(scan["key"]).strip()]
+    elif (f.get("key") or "").strip():
+        base_key_flags = ["--key", str(f["key"]).strip()]
+    else:
+        failed.append(f"{f['id']}: not tuned: no key detected or confirmed (pass --key \"<key>\")")
+        print(f"tune       REFUSED  {f.get('track')}: no key available")
+        return 0
+
+    chord_src = scan.get("backing") or scan.get("ref")
+    song_ch = CHD.chroma(chord_src) if chord_src and Path(chord_src).exists() else None
+    ref_flags = ["--ref", scan["ref"]] if scan.get("ref") and Path(scan["ref"]).exists() else []
+    amt = O.effective_amount(f, dec.get(f["id"]))
+    amt_flags = O.amount_flags("tune", amt)
+
+    # Collect sounding audio regions grouped by (take_path) -> {orig_sid: [clips]}
+    srcs_map = {}
+    for s_el in p.native.findall("./Sources/Source"):
+        sid = s_el.get("id")
+        if sid is not None:
+            srcs_map[sid] = s_el
+    from hypnomix.project import ardour as AR
+    resolved = AR.sources(p.native, Path(src or p.path).parent)
+
+    by_path = {}
+    for c in tr.clips:
+        if c.muted or c.kind != "audio" or c.native is None:
+            continue
+        i = 0
+        while c.native.get(f"source-{i}") is not None:
+            sid = c.native.get(f"source-{i}")
+            info = resolved.get(sid)
+            if info and info[0] == "audio" and info[1] is not None:
+                tp = Path(info[1])
+                by_path.setdefault(tp, {}).setdefault(sid, []).append(c)
+            i += 1
+    if not by_path:
+        failed.append(f"{f['id']}: {tr.name} has no sounding audio regions to tune")
+        return 0
+
+    work_dir = (sd_p / "raw" / "tune_work") if sd_p is not None else (Path(src or p.path).parent / ".tune_work")
+    work_dir.mkdir(parents=True, exist_ok=True)
+    ans_list = list(answers or ())
+
+    backed_up = False
+    n_tuned = 0
+    for take_path, sid_clips in by_path.items():
+        if not take_path.exists():
+            failed.append(f"{f['id']}: take file not found: {take_path.name}")
+            continue
+        audio_dir = _session_audio_dir(src or p.path, take_path)
+        dest, k = audio_dir / f"{safe_name(take_path.stem)} (tuned).wav", 1
+        while dest.exists():
+            k += 1
+            dest = audio_dir / f"{safe_name(take_path.stem)} (tuned {k}).wav"
+        sfx = "" if k == 1 else f" {k}"
+
+        all_clips = []
+        seen_ids = set()
+        for clist in sid_clips.values():
+            for c in clist:
+                if id(c) not in seen_ids:
+                    seen_ids.add(id(c))
+                    all_clips.append(c)
+        spans = [
+            (c.start, c.end, c.take.offset, c.take.offset + c.length * (getattr(c.take, "rate", 1.0) or 1.0))
+            for c in all_clips
+        ]
+
+        if song_ch is not None:
+            npz = work_dir / f"{safe_name(take_path.stem)} (chords{sfx}).npz"
+            CHD.save(npz, CHD.take_time(song_ch, spans, int(sf.info(str(take_path)).duration / CHD.HOP_S) + 1))
+            chord_flags = ["--chords", npz]
+        else:
+            chord_flags = ["--no-chord-check"]
+
+        if by_section:
+            tk_json = work_dir / f"{safe_name(take_path.stem)} (key map{sfx}).json"
+            secs_t = take_scales(key_json, spans, tk_json)
+            from hypnomix.studio.tune import _pc
+            uns = [x for x in secs_t if x.get("unsure") and x.get("disputed")]
+
+            def _about(ans):
+                bars, _, note = ans.rpartition("=")
+                if bars:
+                    return any(x["bars"] == bars.strip() for x in uns)
+                if note.strip().lower() == "both":
+                    return bool(uns)
+                return any(_pc(note.strip()) in {_pc(n) for d_ in x["disputed"] for n in d_.split(",")} for x in uns)
+
+            take_key = ["--scales", tk_json] + [y for ans in ans_list if _about(ans) for y in ("--answer", ans)]
+        else:
+            take_key = list(base_key_flags)
+
+        code, txt = hx("tune", take_path, dest, *take_key, *chord_flags, *ref_flags, *amt_flags)
+        ok = code == 0 and dest.exists()
+        log += [f"### tune {tr.name}, take {take_path.name}: {'written ' + dest.name if ok else 'FAILED'}", "",
+                "```", txt.strip()[-1200:], "```", ""]
+        if not ok:
+            failed.append(f"{f['id']}: tune failed on take {take_path.name}: {last_line(txt)}")
+            continue
+
+        if not backed_up and backups is not None:
+            info_b = E.backup_track_playlist(p, tr)
+            if info_b:
+                backups[tr.name] = info_b
+            backed_up = True
+
+        for orig_sid, clist in sid_clips.items():
+            new_sid = E.add_tuned_source(p, orig_sid, dest.name)
+            for c in clist:
+                E.repoint_region_source(c, orig_sid, new_sid)
+        n_tuned += 1
+        log.append(f"- {f['id']}: {tr.name}: tuned {take_path.name} -> {dest.name} ({len(all_clips)} region(s), {amt}%)")
+        print(f"tune       ok  {tr.name}: {take_path.name} -> {dest.name} ({len(all_clips)} region(s), {amt}%)")
+    return n_tuned
+
+
+def run(sd, scan, src, out, set_items, dec, verify=True, tune_items=None, key=None, answers=None):
     """Returns (out or None, log lines, failed, skipped)."""
     from hypnomix.core import atomic as AT
     log, failed, skipped = [], [], []
@@ -306,12 +466,20 @@ def run(sd, scan, src, out, set_items, dec, verify=True):
                 else:
                     skipped.append((of[pr["id"]], "its part or its regions in those bars are no longer in the "
                                                   "session (changed since the scan?)"))
-    print(f"edits      {len(done)} of {len(set_items)} approved written")
+    tuned_count = 0
+    for f in (tune_items or ()):
+        n_t = tune_takes(p, f, key, scan, sd, dec, log, failed, backups=backups, answers=answers, src=src)
+        if n_t:
+            tuned_count += n_t
+            done.append(f["id"])
+    total_requested = len(set_items) + len(tune_items or ())
+    print(f"edits      {len(done)} of {total_requested} approved written")
     if not done:
         return None, log, failed, skipped
     has_timing = any(f["id"] in done and (f.get("edit") or {}).get("op") == "timing" for f in set_items)
+    has_tuned = tuned_count > 0
     E.save(p, out)
-    errs = E.check(src, out, timing=has_timing, backups=bool(backups), added_tracks=added_tracks)
+    errs = E.check(src, out, timing=has_timing, backups=bool(backups), added_tracks=added_tracks, tuned=has_tuned)
     if errs:
         bad = out.with_name(out.stem + " (BROKEN, do not open).ardour")
         out.rename(bad)
@@ -325,7 +493,7 @@ def run(sd, scan, src, out, set_items, dec, verify=True):
         except Exception:
             pass
     print(f"check      structure OK; wrote {out}")
-    changes = E.diff(src, out, timing=has_timing, added_tracks=added_tracks)
+    changes = E.diff(src, out, timing=has_timing, added_tracks=added_tracks, tuned=has_tuned)
     log += ["### structure check: OK (same tracks, folders, regions, positions and lengths; nothing else differs)", "",
             "### what changed (the new session read back)", ""] + [f"- {c}" for c in changes] + [""]
     print("changed    read back from the new file:")
