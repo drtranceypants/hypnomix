@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DAW_DIR = ROOT / "hypnomix" / "app" / "daw"
 APP_CSS = DAW_DIR / "css" / "app.css"
 SIMPLE_CSS = DAW_DIR / "css" / "simple_mode.css"
+LIVE_PARITY_CSS = DAW_DIR / "css" / "live_parity.css"
 ASSISTANT_JS = DAW_DIR / "js" / "assistant.js"
 INDEX_HTML = DAW_DIR / "index.html"
 
@@ -63,6 +64,17 @@ class DawUiGeometryStaticInvariants(unittest.TestCase):
         z_top, z_rv, z_app = int(m_top.group(1)), int(m_rv.group(1)), int(m_app.group(1))
         self.assertGreater(z_top, z_rv, f".topbar z-index ({z_top}) must exceed .rv-bar ({z_rv}) so topbar popovers are never clipped in Review mode")
         self.assertGreater(z_app, z_top, f".appbar z-index ({z_app}) must exceed .topbar ({z_top}) so appbar menus paint above topbar")
+
+    def test_floating_info_view_hidden_by_default_and_in_simple_mode(self) -> None:
+        lp = LIVE_PARITY_CSS.read_text(encoding="utf-8")
+        sm = SIMPLE_CSS.read_text(encoding="utf-8")
+        self.assertIn(".hx-info-view:not(.open)", lp)
+        closed_rule = lp[lp.index(".hx-info-view:not(.open)"):lp.index(".hx-info-view:not(.open)") + 120]
+        self.assertIn("display: none;", closed_rule)
+        toggle_rule = lp[lp.index(".hx-iv-toggle"):lp.index(".hx-iv-toggle") + 220]
+        self.assertIn("white-space: nowrap;", toggle_rule)
+        self.assertIn(':root[data-layout-mode="simple"] .hx-info-view', sm)
+        self.assertIn("display: none !important;", sm[sm.index(':root[data-layout-mode="simple"] .hx-info-view'):sm.index(':root[data-layout-mode="simple"] .hx-info-view') + 120])
 
     def test_theme_button_pinned_and_ordered_before_overflow_items(self) -> None:
         html = INDEX_HTML.read_text(encoding="utf-8")
@@ -245,7 +257,10 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
                                 }
                                 moreBtn.click();
                             }
-                            return { asClipped, asZeroSvg, asOverlaps, themeOnBar, simpleW, visibleViews, blockedMoreItems };
+                            // 4. Floating #hxInfoView must never appear unprompted (hover tooltips already cover controls)
+                            const infoBox = document.getElementById('hxInfoView');
+                            const infoVisible = !!(infoBox && vis(infoBox));
+                            return { asClipped, asZeroSvg, asOverlaps, themeOnBar, simpleW, visibleViews, blockedMoreItems, infoVisible };
                         }""")
 
                         ctx_msg = f"vp={vw}x{vh} mode={mode} view=review"
@@ -253,6 +268,7 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
                         self.assertEqual(res["asZeroSvg"], [], f"{ctx_msg}: assistant SVGs collapsed: {res['asZeroSvg']}")
                         self.assertEqual(res["asOverlaps"], [], f"{ctx_msg}: assistant controls overlapped: {res['asOverlaps']}")
                         self.assertTrue(res["themeOnBar"], f"{ctx_msg}: #btnTheme must stay directly visible on #topbarRight")
+                        self.assertFalse(res["infoVisible"], f"{ctx_msg}: floating #hxInfoView pill must stay hidden by default")
                         for v in ("arrange", "session", "mixer", "review", "dj", "looper", "modular"):
                             self.assertIn(v, res["visibleViews"], f"{ctx_msg}: view tab '{v}' must remain visible in #viewTabs")
                         max_simple = 72 if mode == "simple" else 88

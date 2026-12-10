@@ -998,9 +998,8 @@
   }
   A.syncSrClipMirror = syncSrClipMirror;
 
-  /* ── Collapsible Live-style Info View (? bottom-left panel) ── */
+  /* ── Optional Info View panel (hidden by default; hover tooltips already cover controls) ── */
   const infoViewState = { open: false, title: 'Info View', body: 'Hover or focus any control to see what it does and its keyboard shortcut.', shortcut: '' };
-  try { infoViewState.open = localStorage.getItem('hx.infoview.open') === '1'; } catch (_) {}
   function parseInfoText(raw, fallbackTitle) {
     const text = String(raw || '').trim();
     if (!text) return null;
@@ -1038,6 +1037,7 @@
       id: 'hxInfoView',
       role: 'region',
       'aria-label': 'Info View',
+      hidden: !infoViewState.open,
     },
       h('div.hx-iv-head', null,
         h('button.hx-iv-toggle#btnInfoViewToggle', {
@@ -1055,6 +1055,7 @@
     if (!infoViewBound && document.addEventListener) {
       infoViewBound = true;
       const inspectEl = (target) => {
+        if (!infoViewState.open) return;
         if (!target || !target.closest) return;
         const el = target.closest('[data-info], [title], [aria-label]');
         if (!el || (infoViewEl && infoViewEl.contains && infoViewEl.contains(el))) return;
@@ -1072,8 +1073,8 @@
     show(title, bodyText, shortcut) { updateInfoViewDisplay(title, bodyText, shortcut); },
     toggle(force) {
       infoViewState.open = force === undefined ? !infoViewState.open : !!force;
-      try { localStorage.setItem('hx.infoview.open', infoViewState.open ? '1' : '0'); } catch (_) {}
       if (infoViewEl) {
+        infoViewEl.hidden = !infoViewState.open;
         infoViewEl.classList.toggle('open', infoViewState.open);
         const btn = infoViewEl.querySelector && infoViewEl.querySelector('#btnInfoViewToggle');
         const bd = infoViewEl.querySelector && infoViewEl.querySelector('.hx-iv-body');

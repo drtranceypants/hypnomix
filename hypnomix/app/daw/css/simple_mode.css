@@ -178,7 +178,23 @@
 :root[data-layout-mode="simple"] #transport #btnGlobalFollow,
 :root[data-layout-mode="simple"] #transport #globalQuant,
 :root[data-layout-mode="simple"] #transport #btnMidiMap,
+:root[data-layout-mode="simple"] #transport #transportExtras,
 :root[data-layout-mode="simple"] #transport #transportMenuWrap {
+  display: none;
+}
+
+/* Arrangement toolbar in Simple Mode: keep Zoom, Fit, Height, Snap, Groove Drummer & Arranger spacious;
+   hide advanced time-ops, locators, triplet, bars/timecode, automation, video, tempo & inline mixer toggles. */
+:root[data-layout-mode="simple"] .arr-tools #tracksFoldBtn,
+:root[data-layout-mode="simple"] .arr-tools #gridTripletBtn,
+:root[data-layout-mode="simple"] .arr-tools #rulerModeBtn,
+:root[data-layout-mode="simple"] .arr-tools #autoModeBtn,
+:root[data-layout-mode="simple"] .arr-tools #timeBtn,
+:root[data-layout-mode="simple"] .arr-tools .arr-loc,
+:root[data-layout-mode="simple"] .arr-tools #arrMixerBtn,
+:root[data-layout-mode="simple"] .arr-tools #videoTrackBtn,
+:root[data-layout-mode="simple"] .arr-tools #tempoBtn,
+:root[data-layout-mode="simple"] .arr-tools #followBtn {
   display: none;
 }
 
@@ -189,6 +205,11 @@
 :root[data-layout-mode="simple"] footer.status #btnLayoutMenu,
 :root[data-layout-mode="simple"] footer.status #monCtls {
   display: none;
+}
+
+/* Keep Simple Mode free of floating helper cards (native hover tooltips already describe controls) */
+:root[data-layout-mode="simple"] .hx-info-view {
+  display: none !important;
 }
 
 /* Front-and-center Voice-Mode AI Assistant subtle anchor accent in Simple Mode */
