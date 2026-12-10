@@ -183,19 +183,26 @@
     )) || null;
   }
 
-  async function openSafeSession() {
+  async function openSafeSession(opts) {
     if (!(HX.api && typeof HX.api.post === 'function')) return null;
     try {
-      const res = await HX.api.post('/api/daw/open-safe', {});
+      const payload = (opts && typeof opts === 'object') ? opts : {};
+      const res = await HX.api.post('/api/daw/open-safe', payload);
       const count = res && Array.isArray(res.removed) ? res.removed.length : 0;
-      const modeVerb = (res && res.mode === 'strip') ? 'removed' : 'turned off so you can re-enable them one at a time';
-      const msg = count
-        ? 'Opening safe copy with ' + count + ' plug-in' + (count === 1 ? '' : 's') + ' ' + modeVerb + ' (original untouched)\u2026'
-        : 'Opening safe copy with plug-ins off (original untouched)\u2026';
+      let msg;
+      if (res && res.mode === 'isolate' && count) {
+        const who = res.crashed_plugin || res.removed[0] || 'crashing plug-in';
+        msg = 'Opening safe copy without "' + who + '" — all other plug-ins stay on (original untouched)\u2026';
+      } else {
+        const modeVerb = (res && res.mode === 'strip') ? 'removed' : 'turned off';
+        msg = count
+          ? 'Opening safe copy with ' + count + ' plug-in' + (count === 1 ? '' : 's') + ' ' + modeVerb + ' (original untouched)\u2026'
+          : 'Opening safe copy with plug-ins off (original untouched)\u2026';
+      }
       HX.toast && HX.toast(msg, 5000);
       return res;
     } catch (e) {
-      HX.toast && HX.toast('Could not open with plug-ins off: ' + ((e && e.message) || 'error'), 6000);
+      HX.toast && HX.toast('Could not open safe copy: ' + ((e && e.message) || 'error'), 6000);
       return null;
     }
   }
@@ -228,20 +235,26 @@
       }
       return;
     }
-    if (existing) return;
+    const rawPlug = String((st && st.crashed_plugin) || '').trim();
+    const plugName = rawPlug ? friendlyName({ id: rawPlug, name: rawPlug }) : '';
+    const btnLabel = plugName ? ('Open without ' + plugName) : 'Open with plug-ins off';
+    if (existing) {
+      if (existing.textContent !== btnLabel) existing.textContent = btnLabel;
+      return;
+    }
     let safeBtn = null;
     if (typeof HX.h === 'function') {
       safeBtn = HX.h('button.btn.primary.hx-open-safe-btn#btnOpenSafeNoEngine', {
         type: 'button',
-        onclick: () => openSafeSession(),
-      }, 'Open with plug-ins off');
+        onclick: () => openSafeSession(rawPlug ? { mode: 'isolate', plugin: rawPlug } : {}),
+      }, btnLabel);
     } else if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
       safeBtn = document.createElement('button');
       safeBtn.id = 'btnOpenSafeNoEngine';
       safeBtn.className = 'btn primary hx-open-safe-btn';
       safeBtn.type = 'button';
-      safeBtn.textContent = 'Open with plug-ins off';
-      safeBtn.addEventListener('click', () => openSafeSession());
+      safeBtn.textContent = btnLabel;
+      safeBtn.addEventListener('click', () => openSafeSession(rawPlug ? { mode: 'isolate', plugin: rawPlug } : {}));
     }
     if (!safeBtn) return;
     const kids = Array.from(btns.children || btns.kids || []);
@@ -274,12 +287,16 @@
       const plugName = rawPlug ? friendlyName({ id: rawPlug, name: rawPlug }) : '';
       const title = 'Plug-in crash prevented session load';
       const lead = plugName
-        ? ('Plug-in "' + plugName + '" may have crashed while loading ' + (sessName || 'this session') + ' (marked in your local crash report).')
+        ? ('Plug-in "' + plugName + '" crashed while loading ' + (sessName || 'this session') + '.')
         : ('A plug-in may have crashed while loading ' + (sessName || 'this session') + '.');
-      const actionDesc = (st.safe_mode_active || (st.safe_mode_tier || 0) >= 1)
-        ? 'Your original session file is untouched. Opening with plug-ins off again will remove crashing third-party plug-ins from the safe copy so the session can load.'
-        : 'Your original session file is untouched. Open with every plug-in deactivated so the session loads and you can re-enable them one at a time, or try loading again.';
+      const primaryLabel = plugName ? ('Open without ' + plugName) : 'Open with plug-ins off';
+      const actionDesc = plugName
+        ? ('Your original session file is untouched. Open without "' + plugName + '" so every other plug-in stays on, or try loading again.')
+        : ((st.safe_mode_active || (st.safe_mode_tier || 0) >= 1)
+          ? 'Your original session file is untouched. Opening with plug-ins off again will remove crashing third-party plug-ins from the safe copy so the session can load.'
+          : 'Your original session file is untouched. Open with plug-ins off so the session can load safely, or try loading again.');
       const body = [lead, actionDesc];
+      const safeOpts = rawPlug ? { mode: 'isolate', plugin: rawPlug } : {};
       if (typeof HX.dialog === 'function') {
         const choice = await HX.dialog({
           title,
@@ -288,24 +305,24 @@
           buttons: [
             { label: 'Keep closed', value: 'cancel' },
             { label: 'Try again', value: 'retry' },
-            { label: 'Open with plug-ins off', value: 'safe', kind: 'primary', focus: true },
+            { label: primaryLabel, value: 'safe', kind: 'primary', focus: true },
           ],
         });
-        if (choice === 'safe') return await openSafeSession();
+        if (choice === 'safe') return await openSafeSession(safeOpts);
         if (choice === 'retry') return await retrySessionLoad();
         return choice;
       }
       if (typeof HX.showEngineNotice === 'function') {
         const extra = (typeof HX.h === 'function')
           ? [
-              HX.h('button.btn.sm.primary', { type: 'button', onclick: () => openSafeSession() }, 'Open with plug-ins off'),
+              HX.h('button.btn.sm.primary', { type: 'button', onclick: () => openSafeSession(safeOpts) }, primaryLabel),
               HX.h('button.btn.sm', { type: 'button', onclick: () => retrySessionLoad() }, 'Try again'),
             ]
           : [];
         HX.showEngineNotice(body.join(' '), extra);
       }
       HX.toast && HX.toast(title + ': ' + body.join(' '), 8000, {
-        action: { label: 'Open with plug-ins off', onClick: () => openSafeSession() },
+        action: { label: primaryLabel, onClick: () => openSafeSession(safeOpts) },
       });
       return 'toast';
     } finally {

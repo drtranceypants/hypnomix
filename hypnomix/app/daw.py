@@ -2044,8 +2044,129 @@ _CRASH_PLUGIN_PATTERNS = (
 MISSING_MEDIA_MAX = 50
 
 
-def _detect_crashed_plugin(log_lines, env_map=None):
-    """Best-effort identification of the plug-in that crashed the engine from log lines or stale load markers."""
+_IPS_IGNORE_NAMES = frozenset({
+    "hypnomix-engine", "dyld", "pluginhooksau", "audiotoolbox", "audiotoolboxcore",
+    "coreaudio", "corefoundation", "foundation", "appkit", "carbon", "cocoa",
+    "libsystem_kernel.dylib", "libsystem_c.dylib", "libsystem_pthread.dylib",
+    "libsystem_platform.dylib", "libsystem_malloc.dylib", "libobjc.a.dylib",
+    "libc++.1.dylib", "libc++abi.dylib",
+})
+
+
+def _norm_plugin_key(raw):
+    """Normalize a plugin display name, bundle name, or dylib name for fuzzy matching
+    (e.g. 'iZOzone12Core' / 'iZOzone12AUHook.component' / 'Ozone 12' -> 'ozone12')."""
+    s = str(raw or "").strip()
+    if not s:
+        return ""
+    s = re.sub(r"\.(component|vst3|vst|clap|dylib|bundle|framework)$", "", s, flags=re.IGNORECASE)
+    s = re.sub(r"^(?:iz|lib)", "", s, flags=re.IGNORECASE)
+    s = re.sub(r"(?:auhook|aucore|vst3hook|vsthook|claphook|core|plugin|au|vst3|vst|clap)$", "", s, flags=re.IGNORECASE)
+    return re.sub(r"[^a-z0-9]+", "", s.lower())
+
+
+def _is_third_party_plugin_image(name, path):
+    nl = (name or "").strip().lower()
+    pl = (path or "").strip().lower()
+    if not nl and not pl:
+        return False
+    if nl in _IPS_IGNORE_NAMES:
+        return False
+    if any(pl.startswith(p) for p in ("/system/library/", "/usr/lib/", "/usr/bin/")):
+        return False
+    if "hypnomix.app/" in pl or "hypnomix-engine" in pl or "libardour" in nl or "libevoral" in nl or "libpbd" in nl or "libglib" in nl:
+        return False
+    if any(tok in pl for tok in ("/plug-ins/", ".component/", ".vst3/", ".vst/", ".clap/", "/izotope/", "/application support/")):
+        return True
+    return False
+
+
+def _match_session_plugin(session_path, image_name, image_path=""):
+    """Match a crashing binary/bundle name against <Processor> plug-ins in `session_path`."""
+    candidates = []
+    if image_name:
+        candidates.append(image_name)
+    if image_path:
+        for part in Path(image_path).parts:
+            if re.search(r"\.(component|vst3|vst|clap)$", part, re.IGNORECASE):
+                candidates.append(part)
+    cand_norms = [k for k in (_norm_plugin_key(c) for c in candidates) if len(k) >= 3]
+    if not cand_norms:
+        return image_name or ""
+    if session_path:
+        try:
+            p = Path(str(session_path)).expanduser()
+            if p.is_dir():
+                p = snapshot(p)
+            if p.is_file() and p.suffix.lower() == ".ardour":
+                root = ET.parse(p).getroot()
+                best_name, best_score = "", 0
+                for proc in root.iter("Processor"):
+                    ptype = (proc.get("type") or "").strip().lower()
+                    if ptype not in _PLUGIN_PROCESSOR_TYPES:
+                        continue
+                    pname = (proc.get("name") or "").strip()
+                    uid = (proc.get("unique-id") or "").strip()
+                    pnorm = _norm_plugin_key(pname)
+                    if not pnorm:
+                        continue
+                    for cn in cand_norms:
+                        if cn == pnorm:
+                            return pname
+                        if len(pnorm) >= 4 and (pnorm in cn or cn in pnorm):
+                            score = min(len(pnorm), len(cn))
+                            if score > best_score:
+                                best_score = score
+                                best_name = pname
+                    if uid and any(uid.lower() in c.lower() for c in candidates):
+                        return pname or uid
+                if best_name:
+                    return best_name
+        except Exception:
+            pass
+    return image_name or (candidates[0] if candidates else "")
+
+
+def _detect_crashed_plugin_from_ips(session_path=None, since_ts=None, report_dir=None):
+    """Inspect recent macOS hypnomix-engine .ips crash reports to identify the exact third-party plug-in on the faulting thread."""
+    rdir = Path(report_dir) if report_dir is not None else (Path.home() / "Library" / "Logs" / "DiagnosticReports")
+    if not rdir.is_dir():
+        return ""
+    cutoff = (float(since_ts) - 5.0) if since_ts else (time.time() - 45.0)
+    try:
+        reports = sorted(rdir.glob("hypnomix-engine-*.ips"), key=lambda x: x.stat().st_mtime, reverse=True)
+    except OSError:
+        return ""
+    for rp in reports[:4]:
+        try:
+            if rp.stat().st_mtime < cutoff:
+                break
+            raw = rp.read_text(encoding="utf-8", errors="replace")
+            if "\n" not in raw:
+                continue
+            body = json.loads(raw.split("\n", 1)[1])
+            imgs = body.get("usedImages") or []
+            threads = body.get("threads") or []
+            fault_idx = int(body.get("faultingThread", 0) or 0)
+            if not (0 <= fault_idx < len(threads)):
+                continue
+            frames = threads[fault_idx].get("frames") or []
+            for fr in frames[:20]:
+                idx = fr.get("imageIndex", -1)
+                if not isinstance(idx, int) or not (0 <= idx < len(imgs)):
+                    continue
+                im = imgs[idx] or {}
+                iname = str(im.get("name") or "").strip()
+                ipath = str(im.get("path") or "").strip()
+                if _is_third_party_plugin_image(iname, ipath):
+                    return _match_session_plugin(session_path, iname, ipath)
+        except Exception:
+            continue
+    return ""
+
+
+def _detect_crashed_plugin(log_lines, env_map=None, session_path=None, since_ts=None):
+    """Best-effort identification of the plug-in that crashed the engine from log lines, load markers, or macOS .ips crash logs."""
     for line in reversed(log_lines or ()):
         s = str(line or "")
         for rx in _CRASH_PLUGIN_PATTERNS:
@@ -2076,6 +2197,9 @@ def _detect_crashed_plugin(log_lines, env_map=None):
                         return cand
         except OSError:
             pass
+    ips_plug = _detect_crashed_plugin_from_ips(session_path=session_path, since_ts=since_ts)
+    if ips_plug:
+        return ips_plug
     return ""
 
 
@@ -2091,6 +2215,8 @@ def _valid_ardour_file(session_path):
 
 def write_safe_snapshot(session_path, strip_ids=None, mode="deactivate"):
     """Write a safe copy of `session_path` beside the original.
+    - mode="isolate": removes ONLY the plug-in <Processor> elements matching `strip_ids`, leaving every other plug-in
+      in the session active and untouched.
     - mode="deactivate" (default): marks every plug-in <Processor> inactive (`active="0"`) so the user can
       re-enable plug-ins one at a time while preserving settings, removing only explicitly matched `strip_ids`.
     - mode="strip": removes third-party plug-in <Processor> elements (used as automatic second-stage fallback if
@@ -2112,8 +2238,24 @@ def write_safe_snapshot(session_path, strip_ids=None, mode="deactivate"):
     if root is None or root.tag != "Session":
         raise ValueError(f"invalid session XML ({p.name}): expected <Session> root")
 
-    strip_set = {str(x).strip().lower() for x in (strip_ids or ()) if str(x).strip()}
+    strip_raw = [str(x).strip() for x in (strip_ids or ()) if str(x).strip()]
+    strip_set = {x.lower() for x in strip_raw}
+    strip_norms = {k for k in (_norm_plugin_key(x) for x in strip_raw) if len(k) >= 3}
     affected_names = []
+
+    def _matches_strip(pname, uid):
+        if not strip_set:
+            return False
+        pl = pname.lower()
+        ul = uid.lower() if uid else ""
+        if pl in strip_set or (ul and ul in strip_set):
+            return True
+        pnorm = _norm_plugin_key(pname)
+        if pnorm and len(pnorm) >= 4:
+            for sn in strip_norms:
+                if pnorm == sn or pnorm in sn or sn in pnorm:
+                    return True
+        return False
 
     def _transform(el):
         for child in list(el):
@@ -2122,18 +2264,28 @@ def write_safe_snapshot(session_path, strip_ids=None, mode="deactivate"):
                 if ptype in _PLUGIN_PROCESSOR_TYPES:
                     pname = (child.get("name") or "").strip() or (child.get("unique-id") or "").strip() or ptype
                     uid = (child.get("unique-id") or "").strip()
-                    matched_strip = bool(strip_set and (pname.lower() in strip_set or (uid and uid.lower() in strip_set)))
-                    if matched_strip or (mode == "strip" and ptype in _THIRD_PARTY_PLUGIN_TYPES):
+                    matched_strip = _matches_strip(pname, uid)
+                    if mode == "isolate":
+                        if matched_strip:
+                            affected_names.append(pname)
+                            el.remove(child)
+                            continue
+                    elif matched_strip or (mode == "strip" and ptype in _THIRD_PARTY_PLUGIN_TYPES):
                         affected_names.append(pname)
                         el.remove(child)
                         continue
-                    child.set("active", "0")
-                    affected_names.append(pname)
+                    else:
+                        child.set("active", "0")
+                        affected_names.append(pname)
             _transform(child)
 
     _transform(root)
 
-    base_stem = f"{p.stem} (Safe - Plug-ins Off)"
+    if mode == "isolate" and affected_names:
+        safe_label = re.sub(r'[\\/:*?"<>|]+', "", affected_names[0]).strip() or "Plug-in"
+        base_stem = f"{p.stem} (Without {safe_label})"
+    else:
+        base_stem = f"{p.stem} (Safe - Plug-ins Off)"
     cand = p.parent / f"{base_stem}.ardour"
     idx = 2
     while cand.exists():
@@ -3123,7 +3275,7 @@ class Engine:
         with self.lock:
             if gen != self._gen or self._stopping or _PAUSED_FOR_M4L:     # stopped, paused for M4L, or opened elsewhere in the meantime
                 return
-            detected_plug = _detect_crashed_plugin(self.log)
+            detected_plug = _detect_crashed_plugin(self.log, session_path=self.session, since_ts=time.time() - 15.0)
             if detected_plug:
                 self.crashed_plugin = detected_plug
             if was_starting:
@@ -3511,6 +3663,11 @@ class Engine:
             load_crashed = bool(self.load_crashed)
             load_crashed_at = self.load_crashed_at if load_crashed else 0
             crashed_plug = str(self.crashed_plugin or "")
+            if load_crashed and not crashed_plug and sess:
+                late_plug = _detect_crashed_plugin_from_ips(session_path=sess, since_ts=load_crashed_at or (time.time() - 30.0))
+                if late_plug:
+                    self.crashed_plugin = late_plug
+                    crashed_plug = late_plug
             safe_active = bool(self.safe_mode_active)
             safe_tier = int(getattr(self, "_safe_mode_tier", 0) or 0)
             out = dict(state=self.state, mode=self.mode, connected=self.connected(), url=self.url(),
@@ -5585,10 +5742,32 @@ def handle_post(path, body):
         if not raw_target:
             return 400, {"error": "no session to open with plug-ins off"}
         target_session = snapshot(raw_target)
-        mode = "strip" if (ENGINE.safe_mode_active or getattr(ENGINE, "_safe_mode_tier", 0) >= 1) else "deactivate"
-        c_plug = str(getattr(ENGINE, "crashed_plugin", "") or "")
+        req_mode = _text(body, "mode", required=False) or ""
+        c_plug = _text(body, "plugin", required=False) or str(getattr(ENGINE, "crashed_plugin", "") or "")
+        if not c_plug:
+            c_plug = _detect_crashed_plugin_from_ips(
+                session_path=target_session,
+                since_ts=getattr(ENGINE, "load_crashed_at", 0.0) or (time.time() - 45.0),
+            )
+            if c_plug:
+                with ENGINE.lock:
+                    ENGINE.crashed_plugin = c_plug
         strip_ids = [c_plug] if c_plug else None
+        if req_mode in ("isolate", "deactivate", "strip"):
+            mode = req_mode
+        elif c_plug and not (ENGINE.safe_mode_active and getattr(ENGINE, "_safe_mode_tier", 0) >= 2):
+            mode = "isolate"
+        else:
+            mode = "strip" if (ENGINE.safe_mode_active or getattr(ENGINE, "_safe_mode_tier", 0) >= 1) else "deactivate"
         safe_path, affected_names = write_safe_snapshot(target_session, strip_ids=strip_ids, mode=mode)
+        if mode == "isolate" and not affected_names:
+            # Crashing plug-in name did not match any Processor in this session: fall back cleanly
+            try:
+                safe_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            mode = "strip" if (ENGINE.safe_mode_active or getattr(ENGINE, "_safe_mode_tier", 0) >= 1) else "deactivate"
+            safe_path, affected_names = write_safe_snapshot(target_session, strip_ids=strip_ids, mode=mode)
         _clear_m4l_pause()
         with ENGINE._transition():
             ENGINE._stop()
