@@ -1,6 +1,6 @@
 /* HypnoMix Studio · DAW Emulator Core Styles
    Menu chrome, active status pill, context toolbar, and shared left-side track header
-   layout flip for PT-style & Logic-style emulator modes. */
+   layout flip for GB-style, PT-style & Logic-style emulator modes. */
 
 /* ── Top appbar Emulator menu button & dropdown ── */
 .emu-menu-btn {
@@ -16,6 +16,9 @@
 }
 .emu-menu-pop {
   min-width: 248px;
+}
+.emu-menu-pop[hidden] {
+  display: none !important;
 }
 .emu-opt {
   position: relative;
@@ -85,13 +88,15 @@
 
 :root[data-emulator="ableton"] .main,
 :root[data-emulator="pt"] .main,
-:root[data-emulator="logic"] .main {
+:root[data-emulator="logic"] .main,
+:root[data-emulator="gb"] .main {
   display: flex;
   flex-direction: column;
 }
-:root[data-emulator="ableton"] .main > .view,
-:root[data-emulator="pt"] .main > .view,
-:root[data-emulator="logic"] .main > .view {
+:root[data-emulator="ableton"] .app:not([data-view="dj"]) .main > .view,
+:root[data-emulator="pt"] .app:not([data-view="dj"]) .main > .view,
+:root[data-emulator="logic"] .app:not([data-view="dj"]) .main > .view,
+:root[data-emulator="gb"] .app:not([data-view="dj"]) .main > .view {
   position: relative;
   inset: auto;
   flex: 1 1 0;
@@ -101,7 +106,8 @@
 
 :root[data-emulator="ableton"] #emulatorToolbar.emu-toolbar,
 :root[data-emulator="pt"] #emulatorToolbar.emu-toolbar,
-:root[data-emulator="logic"] #emulatorToolbar.emu-toolbar {
+:root[data-emulator="logic"] #emulatorToolbar.emu-toolbar,
+:root[data-emulator="gb"] #emulatorToolbar.emu-toolbar {
   display: flex;
 }
 
@@ -109,15 +115,28 @@
   display: none;
   align-items: center;
   gap: 6px;
+  flex: 1 1 auto;
   width: 100%;
   min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
   flex-wrap: nowrap;
 }
 
 :root[data-emulator="ableton"] #emulatorToolbar .emu-bar-ableton,
 :root[data-emulator="pt"] #emulatorToolbar .emu-bar-pt,
-:root[data-emulator="logic"] #emulatorToolbar .emu-bar-logic {
+:root[data-emulator="logic"] #emulatorToolbar .emu-bar-logic,
+:root[data-emulator="gb"] #emulatorToolbar .emu-bar-gb {
   display: flex;
+}
+
+[data-layout-mode="simple"] #emulatorToolbar.emu-toolbar {
+  min-height: 30px;
+  padding: 3px 8px;
 }
 
 .emu-bar-tag {
@@ -235,58 +254,68 @@
   text-overflow: ellipsis;
 }
 
-/* ── Shared Arrangement Track Header Flip: Right -> Left for PT-style & Logic-style ── */
+/* ── Shared Arrangement Track Header Flip: Right -> Left for GB-style, PT-style & Logic-style ── */
 :root[data-emulator="pt"] .arr-top,
-:root[data-emulator="logic"] .arr-top {
+:root[data-emulator="logic"] .arr-top,
+:root[data-emulator="gb"] .arr-top {
   grid-template-columns: var(--hdr-col) minmax(0, 1fr);
 }
 :root[data-emulator="pt"] .arr-top > div:first-child,
-:root[data-emulator="logic"] .arr-top > div:first-child {
+:root[data-emulator="logic"] .arr-top > div:first-child,
+:root[data-emulator="gb"] .arr-top > div:first-child {
   grid-column: 2;
 }
 :root[data-emulator="pt"] .arr-top .arr-corner,
-:root[data-emulator="logic"] .arr-top .arr-corner {
+:root[data-emulator="logic"] .arr-top .arr-corner,
+:root[data-emulator="gb"] .arr-top .arr-corner {
   grid-column: 1;
   border-left: 0;
   border-right: 1px solid var(--line);
 }
 
 :root[data-emulator="pt"] .arr-grid,
-:root[data-emulator="logic"] .arr-grid {
+:root[data-emulator="logic"] .arr-grid,
+:root[data-emulator="gb"] .arr-grid {
   grid-template-columns: var(--hdr-col) minmax(0, 1fr);
 }
 :root[data-emulator="pt"] .arr-headers,
-:root[data-emulator="logic"] .arr-headers {
+:root[data-emulator="logic"] .arr-headers,
+:root[data-emulator="gb"] .arr-headers {
   grid-column: 1;
   grid-row: 1;
   border-left: 0;
   border-right: 1px solid var(--line);
 }
 :root[data-emulator="pt"] .arr-lanes,
-:root[data-emulator="logic"] .arr-lanes {
+:root[data-emulator="logic"] .arr-lanes,
+:root[data-emulator="gb"] .arr-lanes {
   grid-column: 2;
   grid-row: 1;
 }
 
 :root[data-emulator="pt"] .arr-foot,
-:root[data-emulator="logic"] .arr-foot {
+:root[data-emulator="logic"] .arr-foot,
+:root[data-emulator="gb"] .arr-foot {
   grid-template-columns: var(--hdr-col) minmax(0, 1fr);
 }
 :root[data-emulator="pt"] .arr-foot .hint,
-:root[data-emulator="logic"] .arr-foot .hint {
+:root[data-emulator="logic"] .arr-foot .hint,
+:root[data-emulator="gb"] .arr-foot .hint {
   grid-column: 1;
   grid-row: 1;
   border-left: 0;
   border-right: 1px solid var(--line);
 }
 :root[data-emulator="pt"] .arr-foot .arr-hscroll-wrap,
-:root[data-emulator="logic"] .arr-foot .arr-hscroll-wrap {
+:root[data-emulator="logic"] .arr-foot .arr-hscroll-wrap,
+:root[data-emulator="gb"] .arr-foot .arr-hscroll-wrap {
   grid-column: 2;
   grid-row: 1;
 }
 
 :root[data-emulator="pt"] .th.sel::after,
-:root[data-emulator="logic"] .th.sel::after {
+:root[data-emulator="logic"] .th.sel::after,
+:root[data-emulator="gb"] .th.sel::after {
   border-left: 0;
   border-right: 1px solid var(--acc);
 }

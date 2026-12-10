@@ -1,0 +1,1010 @@
+/* ============================================================================
+   HypnoMix DAW Emulator — GB-style (.band Home Studio)
+   Strictly scoped under html[data-emulator="gb"] so default and other
+   emulators remain completely untouched.
+
+   Aesthetic: Warm dark-charcoal + subtle brushed-aluminum chrome & warm walnut
+   side-trim, centered green/teal backlit LCD transport readout, rounded left
+   track headers with bold instrument color badges, uncluttered single-row
+   Home Studio toolbar, and Smart Controls console strip.
+
+   WCAG AA Verification (all >= 5.93:1 on --bg0..--bg3):
+     Surfaces: --bg0 #1b1a19 | --bg1 #252422 | --bg2 #2f2e2b | --bg3 #3b3936 | --bg4 #494642
+     Text/Acc: --tx0 #faf7f2 | --tx1 #e8e3dc | --tx2 #d2cbc2 | --tx3 #c1b9ae | --acc #52dca0
+   ============================================================================ */
+
+/* ── 1. Core GB-style Home Studio Palette & Design Tokens ─────────────────── */
+html:root[data-emulator="gb"],
+html:root[data-emulator="gb"][data-theme],
+html:root[data-emulator="gb"][data-scheme],
+html:root[data-emulator="gb"][data-theme][data-scheme] {
+  color-scheme: dark;
+
+  /* Warm dark-charcoal & satin brushed-aluminum surfaces */
+  --bg0: #1b1a19;   /* timeline lanes, recessed panels, inset wells */
+  --bg1: #252422;   /* primary chrome panels, track headers, mixer strips */
+  --bg2: #2f2e2b;   /* raised satin control bars, device headers */
+  --bg3: #3b3936;   /* tactile rounded buttons, inactive pills */
+  --bg4: #494642;   /* brushed aluminum hover highlight */
+
+  /* Warm charcoal hairlines */
+  --line: #141312;
+  --line2: #5a554f;
+  --grid1: rgba(245, 236, 224, 0.05);
+  --grid2: rgba(245, 236, 224, 0.11);
+
+  /* Crisp macOS Home Studio typography (WCAG AA >= 5.93:1 on --bg0..--bg3) */
+  --ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Helvetica Neue", "Inter", system-ui, sans-serif;
+  --mono: "SF Mono", ui-monospace, "JetBrains Mono", Menlo, monospace;
+  --tx0: #faf7f2;
+  --tx1: #e8e3dc;
+  --tx2: #d2cbc2;
+  --tx3: #c1b9ae;
+
+  /* Luminous studio teal-emerald accent (LCD & Smart Controls glow) */
+  --acc: #52dca0;
+  --acc-dim: #2fb87d;
+  --acc-bg: rgba(82, 220, 160, 0.18);
+  --acc-2: rgba(82, 220, 160, 0.24);
+  --acc-ink: #0b1c14;
+  --focus: #7de9ba;
+
+  --btn-blue: #2d7ff9;
+  --btn-blue-hi: #5ca2ff;
+  --btn-blue-ink: #ffffff;
+
+  /* Warm walnut woodgrain side-trim & Home Studio semantic colors */
+  --gb-walnut-hi: #6b4226;
+  --gb-walnut-mid: #4e2f19;
+  --gb-walnut-lo: #2e1a0c;
+  --gb-lcd-top: #0b1915;
+  --gb-lcd-mid: #0f241e;
+  --gb-lcd-bot: #132d25;
+  --gb-lcd-fg: #9ff7d4;
+  --gb-lcd-sub: #76ddb4;
+  --gb-lcd-unit: #5fc79e;
+  --gb-cycle: #f0c929;
+  --gb-cycle-ink: #1a1500;
+  --gb-mute: #2563eb;
+  --gb-solo: #facc15;
+  --gb-rec: #dc2626;
+  --gb-input: #f97316;
+  --gb-metro: #8b3be0;
+  --gb-countin: #9b59f6;
+
+  --ok: #3cd070;
+  --warn: #f0c929;
+  --bad: #ef4444;
+
+  /* Smooth green-gold-coral studio meters */
+  --m-bg: #111110;
+  --m-lo: #3cd070;
+  --m-mid: #f0c929;
+  --m-hi: #f04b42;
+
+  /* Friendly rounded Home Studio geometry */
+  --r1: 5px;
+  --r2: 7px;
+  --r3: 10px;
+
+  --hl-top: rgba(255, 250, 244, 0.09);
+  --hl-edge: rgba(255, 250, 244, 0.05);
+  --shadow: 0 2px 8px rgba(0, 0, 0, 0.36), 0 14px 34px rgba(0, 0, 0, 0.46);
+  --elev-0: inset 0 1px 2px rgba(0, 0, 0, 0.48);
+  --elev-1: inset 0 1px 0 rgba(255, 250, 244, 0.09), 0 1px 3px rgba(0, 0, 0, 0.28);
+  --elev-2: inset 0 1px 0 rgba(255, 250, 244, 0.11), 0 12px 30px rgba(0, 0, 0, 0.50);
+  --elev-3: inset 0 1px 0 rgba(255, 250, 244, 0.13), 0 22px 54px rgba(0, 0, 0, 0.64);
+  --glass-pop: rgba(39, 37, 35, 0.92);
+  --clip-tx: rgba(16, 15, 14, 0.92);
+  --wave-a: 0.88;
+}
+
+/* ── 2. App Shell, Warm Charcoal Chrome & Subtle Walnut Side-Trim ─────────── */
+html[data-emulator="gb"] body {
+  background: var(--bg1);
+  color: var(--tx1);
+}
+
+html[data-emulator="gb"] .app {
+  background: var(--line);
+  box-sizing: border-box;
+  border-left: 4px solid var(--gb-walnut-mid);
+  border-right: 4px solid var(--gb-walnut-mid);
+  box-shadow:
+    inset 1px 0 0 var(--gb-walnut-hi),
+    inset -1px 0 0 var(--gb-walnut-lo);
+}
+
+html[data-emulator="gb"] .appbar,
+html:root[data-emulator="gb"][data-theme] .appbar {
+  background: linear-gradient(180deg, #353330 0%, #282624 100%);
+  animation: none;
+  border-bottom: 1px solid var(--line);
+  box-shadow: inset 0 1px 0 rgba(255, 250, 244, 0.08);
+}
+
+html:root[data-emulator="gb"][data-theme] .appbar::after,
+html:root[data-emulator="gb"][data-theme] .topbar::after {
+  content: none;
+  display: none;
+}
+
+html[data-emulator="gb"] .appbar a,
+html[data-emulator="gb"] .appbar .appbar-link {
+  border-radius: var(--r2);
+}
+
+html[data-emulator="gb"] .appbar a.on {
+  background: linear-gradient(180deg, #474440 0%, #393734 100%);
+  border-color: var(--line2);
+  color: var(--tx0);
+  box-shadow: inset 0 1px 0 rgba(255, 250, 244, 0.12);
+}
+
+/* Brushed-aluminum top control bar */
+html[data-emulator="gb"] .topbar,
+html:root[data-emulator="gb"][data-theme] .topbar {
+  background:
+    repeating-linear-gradient(180deg, rgba(255, 250, 244, 0.014) 0 1px, transparent 1px 3px),
+    linear-gradient(180deg, #3c3a37 0%, #2f2d2a 54%, #262522 100%);
+  animation: none;
+  border-bottom: 1px solid var(--line);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 250, 244, 0.11),
+    0 1px 4px rgba(0, 0, 0, 0.32);
+}
+
+html[data-emulator="gb"] .transport,
+html:root[data-emulator="gb"][data-theme] .transport {
+  border-top: 1px solid rgba(20, 19, 18, 0.72);
+  box-shadow: inset 0 1px 0 rgba(255, 250, 244, 0.07);
+}
+
+/* Soft brushed-satin buttons & segmented controls */
+html[data-emulator="gb"] .tbtn,
+html[data-emulator="gb"] .btn {
+  border-radius: var(--r2);
+  background: linear-gradient(180deg, #474440 0%, #393733 100%);
+  border-color: #1c1b19;
+  color: var(--tx1);
+  box-shadow: inset 0 1px 0 rgba(255, 250, 244, 0.11), 0 1px 1px rgba(0, 0, 0, 0.28);
+  transition: background 100ms ease, border-color 100ms ease, color 100ms ease, box-shadow 100ms ease;
+}
+
+html[data-emulator="gb"] .tbtn:hover:not(:disabled),
+html[data-emulator="gb"] .btn:hover:not(:disabled) {
+  background: linear-gradient(180deg, #54504b 0%, #44413c 100%);
+  color: var(--tx0);
+  border-color: var(--line2);
+}
+
+html[data-emulator="gb"] .tbtn.on,
+html[data-emulator="gb"] .btn.on,
+html[data-emulator="gb"] #app .topbar .top-lib-btn.on {
+  background: linear-gradient(180deg, #52dca0 0%, #2cb87c 100%);
+  border-color: #7de9ba;
+  color: var(--acc-ink);
+  font-weight: 700;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34), 0 0 8px rgba(82, 220, 160, 0.36);
+}
+
+html[data-emulator="gb"] .seg {
+  background: #1a1917;
+  border: 1px solid #121110;
+  border-radius: var(--r2);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.50), 0 1px 0 rgba(255, 250, 244, 0.08);
+}
+
+html[data-emulator="gb"] .seg button {
+  border-radius: calc(var(--r2) - 1px);
+  color: var(--tx2);
+}
+
+html[data-emulator="gb"] .seg button:hover {
+  color: var(--tx0);
+}
+
+html[data-emulator="gb"] .seg button.on {
+  background: linear-gradient(180deg, #4f4c47 0%, #3d3b37 100%);
+  color: var(--tx0);
+  box-shadow: inset 0 1px 0 rgba(255, 250, 244, 0.16), 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+/* ── 3. Iconic Centered Green/Teal Backlit LCD Transport Readout ──────────── */
+html[data-emulator="gb"] .tr-island {
+  background: linear-gradient(180deg, #292725 0%, #21201e 100%);
+  border: 1px solid #141312;
+  border-radius: var(--r3);
+  padding: 2px 5px;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.44), 0 1px 0 rgba(255, 250, 244, 0.08);
+}
+
+html[data-emulator="gb"] .tr-island-lcd {
+  background: linear-gradient(180deg, var(--gb-lcd-top) 0%, var(--gb-lcd-mid) 52%, var(--gb-lcd-bot) 100%);
+  border: 1px solid #08120f;
+  border-radius: var(--r3);
+  padding: 2px 12px;
+  gap: 8px;
+  box-shadow:
+    inset 0 2px 6px rgba(0, 0, 0, 0.78),
+    inset 0 0 0 1px rgba(82, 220, 160, 0.24),
+    0 1px 0 rgba(255, 250, 244, 0.12);
+  position: relative;
+}
+
+html[data-emulator="gb"] .tr-island-lcd::before {
+  content: "";
+  position: absolute;
+  left: 5px;
+  right: 5px;
+  top: 1px;
+  height: 44%;
+  border-radius: 6px 6px 14px 14px;
+  background: linear-gradient(180deg, rgba(159, 247, 212, 0.12) 0%, rgba(159, 247, 212, 0) 100%);
+  pointer-events: none;
+}
+
+html[data-emulator="gb"] .tr-island-lcd .field {
+  background: transparent;
+  border-color: transparent;
+  color: var(--gb-lcd-fg);
+  text-shadow: 0 0 8px rgba(82, 220, 160, 0.32);
+}
+
+html[data-emulator="gb"] .tr-island-lcd .field .num,
+html[data-emulator="gb"] .tr-island-lcd .field .num.big {
+  color: var(--gb-lcd-fg);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.03em;
+}
+
+html[data-emulator="gb"] .tr-island-lcd .field.pos + .field.pos {
+  border-left: 1px solid rgba(82, 220, 160, 0.22);
+  border-radius: 0;
+  padding-left: 9px;
+}
+
+html[data-emulator="gb"] .tr-island-lcd .field.pos + .field.pos .num {
+  color: var(--gb-lcd-sub);
+}
+
+html[data-emulator="gb"] .tr-island-lcd .field .unit {
+  color: var(--gb-lcd-unit);
+}
+
+html[data-emulator="gb"] .transport .field.tempo,
+html[data-emulator="gb"] .transport .field.meter {
+  background: linear-gradient(180deg, var(--gb-lcd-top) 0%, var(--gb-lcd-bot) 100%);
+  border: 1px solid #08120f;
+  border-radius: var(--r2);
+  color: var(--gb-lcd-fg);
+  box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.72), inset 0 0 0 1px rgba(82, 220, 160, 0.18);
+}
+
+html[data-emulator="gb"] .transport .field.tempo .num,
+html[data-emulator="gb"] .transport .field.meter .num {
+  color: var(--gb-lcd-fg);
+  font-weight: 700;
+}
+
+html[data-emulator="gb"] .transport .field.tempo .unit {
+  color: var(--gb-lcd-unit);
+}
+
+/* Home Studio Transport States: Play (emerald), Record (red), Cycle (gold), Metronome (violet) */
+html[data-emulator="gb"] #btnPlay.on,
+html[data-emulator="gb"] .tbtn.play.on {
+  background: linear-gradient(180deg, #49e07c 0%, #24b354 100%);
+  border-color: #7bf0a3;
+  color: #061c0d;
+  box-shadow: 0 0 10px rgba(60, 208, 112, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.34);
+}
+
+html[data-emulator="gb"] #btnRec.on,
+html[data-emulator="gb"] .tbtn.rec.on {
+  background: linear-gradient(180deg, #f85a5a 0%, #dc2626 100%);
+  border-color: #fca5a5;
+  color: #ffffff;
+  box-shadow: 0 0 12px rgba(220, 38, 38, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+html[data-emulator="gb"] #btnLoop.on {
+  background: linear-gradient(180deg, #f7d640 0%, #d9b20a 100%);
+  border-color: #fce574;
+  color: var(--gb-cycle-ink);
+  box-shadow: 0 0 11px rgba(240, 201, 41, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.36);
+}
+
+html[data-emulator="gb"] #btnMetro.on {
+  background: linear-gradient(180deg, #a864f7 0%, #7c35d4 100%);
+  border-color: #cfa6ff;
+  color: #ffffff;
+  box-shadow: 0 0 10px rgba(139, 59, 224, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+/* ── 4. Uncluttered Single-Row Home Studio Toolbar (#emulatorToolbar) ─────── */
+html[data-emulator="gb"] #emulatorToolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 8px;
+  min-height: 34px;
+  padding: 4px 10px;
+  background:
+    repeating-linear-gradient(180deg, rgba(255, 250, 244, 0.012) 0 1px, transparent 1px 3px),
+    linear-gradient(180deg, #353330 0%, #2a2926 100%);
+  border-bottom: 1px solid var(--line);
+  box-shadow: inset 0 1px 0 rgba(255, 250, 244, 0.09);
+  color: var(--tx1);
+  font-size: var(--fs-xs);
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+html[data-emulator="gb"] #emulatorToolbar[hidden] {
+  display: none !important;
+}
+
+html[data-emulator="gb"] #emulatorToolbar::-webkit-scrollbar {
+  display: none;
+}
+
+html[data-emulator="gb"] .emu-bar-gb {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 7px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+
+html[data-emulator="gb"] .emu-bar-gb .emu-bar-tag {
+  background: linear-gradient(180deg, var(--gb-lcd-top) 0%, var(--gb-lcd-bot) 100%);
+  border: 1px solid rgba(82, 220, 160, 0.38);
+  color: var(--gb-lcd-fg);
+  border-radius: 999px;
+  padding: 3px 9px;
+  letter-spacing: 0.07em;
+}
+
+html[data-emulator="gb"] .emu-bar-gb .emu-btn {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--r2);
+  border: 1px solid #1b1a18;
+  background: linear-gradient(180deg, #45423e 0%, #373531 100%);
+  color: var(--tx1);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  box-shadow: inset 0 1px 0 rgba(255, 250, 244, 0.10);
+  flex-shrink: 0;
+}
+
+html[data-emulator="gb"] .emu-bar-gb .emu-btn:hover {
+  background: linear-gradient(180deg, #524f4a 0%, #423f3b 100%);
+  color: var(--tx0);
+  border-color: var(--line2);
+}
+
+html[data-emulator="gb"] .emu-bar-gb .emu-btn.on,
+html[data-emulator="gb"] .emu-bar-gb .emu-btn[aria-pressed="true"] {
+  background: linear-gradient(180deg, #52dca0 0%, #2cb87c 100%);
+  border-color: #7de9ba;
+  color: var(--acc-ink);
+  font-weight: 700;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34), 0 0 8px rgba(82, 220, 160, 0.35);
+}
+
+html[data-emulator="gb"] .emu-bar-gb #btnGbCycle.on,
+html[data-emulator="gb"] .emu-bar-gb #btnGbCycle[aria-pressed="true"] {
+  background: linear-gradient(180deg, #f7d640 0%, #d9b20a 100%);
+  border-color: #fce574;
+  color: var(--gb-cycle-ink);
+  box-shadow: 0 0 9px rgba(240, 201, 41, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.36);
+}
+
+html[data-emulator="gb"] .emu-bar-gb #btnGbMetro.on,
+html[data-emulator="gb"] .emu-bar-gb #btnGbMetro[aria-pressed="true"],
+html[data-emulator="gb"] .emu-bar-gb #btnGbCountIn.on,
+html[data-emulator="gb"] .emu-bar-gb #btnGbCountIn[aria-pressed="true"] {
+  background: linear-gradient(180deg, #a864f7 0%, #7c35d4 100%);
+  border-color: #cfa6ff;
+  color: #ffffff;
+  box-shadow: 0 0 9px rgba(139, 59, 224, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+html[data-emulator="gb"] .emu-bar-gb kbd {
+  font: 600 10.5px/1 var(--mono);
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.26);
+  border: 1px solid rgba(255, 250, 244, 0.12);
+  color: inherit;
+}
+
+html[data-emulator="gb"] .emu-bar-gb .emu-btn.on kbd,
+html[data-emulator="gb"] .emu-bar-gb .emu-btn[aria-pressed="true"] kbd {
+  background: rgba(0, 0, 0, 0.16);
+  border-color: rgba(0, 0, 0, 0.24);
+}
+
+/* Segmented Track / Master Smart Controls Scope Pill */
+html[data-emulator="gb"] .emu-gb-scope-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  background: #181716;
+  border: 1px solid #121110;
+  border-radius: 999px;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.55), 0 1px 0 rgba(255, 250, 244, 0.08);
+  flex-shrink: 0;
+}
+
+html[data-emulator="gb"] .emu-gb-scope-pill .emu-gb-scope-btn {
+  height: 20px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--tx2);
+  font: 600 var(--fs-2xs, 11px)/1 var(--ui);
+  box-shadow: none;
+  cursor: pointer;
+}
+
+html[data-emulator="gb"] .emu-gb-scope-pill .emu-gb-scope-btn:hover {
+  color: var(--tx0);
+  background: rgba(255, 250, 244, 0.08);
+}
+
+html[data-emulator="gb"] .emu-gb-scope-pill .emu-gb-scope-btn.on,
+html[data-emulator="gb"] .emu-gb-scope-pill .emu-gb-scope-btn[aria-pressed="true"] {
+  background: linear-gradient(180deg, #52dca0 0%, #2cb87c 100%);
+  color: var(--acc-ink);
+  font-weight: 700;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34);
+}
+
+html[data-emulator="gb"] .emu-bar-gb .emu-gb-right {
+  margin-left: auto;
+}
+
+/* ── 5. Floating GB Quick Help Popover (#gbQuickHelpPop) ──────────────────── */
+html[data-emulator="gb"] .emu-gb-quickhelp-pop {
+  position: fixed;
+  background: rgba(37, 36, 34, 0.94);
+  -webkit-backdrop-filter: blur(16px) saturate(145%);
+  backdrop-filter: blur(16px) saturate(145%);
+  border: 1px solid rgba(193, 185, 174, 0.30);
+  border-top: 2px solid var(--acc);
+  border-radius: 11px;
+  padding: 10px 12px;
+  width: min(352px, calc(100vw - 24px));
+  max-height: min(440px, calc(100vh - 90px));
+  overflow-y: auto;
+  box-shadow:
+    0 18px 44px rgba(0, 0, 0, 0.62),
+    0 3px 10px rgba(0, 0, 0, 0.40),
+    inset 0 1px 0 rgba(255, 250, 244, 0.12);
+  color: var(--tx0);
+  z-index: 110;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+html[data-emulator="gb"] .emu-gb-quickhelp-pop[hidden] {
+  display: none !important;
+}
+
+html[data-emulator="gb"] .emu-gb-quickhelp-pop .gb-qh-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 5px;
+  border-bottom: 1px solid rgba(255, 250, 244, 0.10);
+}
+
+html[data-emulator="gb"] .emu-gb-quickhelp-pop .gb-qh-title {
+  font-size: var(--fs-s);
+  font-weight: 700;
+  color: var(--acc);
+  letter-spacing: 0.01em;
+}
+
+html[data-emulator="gb"] .emu-gb-quickhelp-pop .gb-qh-close {
+  border: 1px solid var(--line2);
+  background: var(--bg3);
+  color: var(--tx0);
+  border-radius: 5px;
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+html[data-emulator="gb"] .emu-gb-quickhelp-pop .gb-qh-close:hover {
+  background: var(--bg4);
+  border-color: var(--acc);
+}
+
+html[data-emulator="gb"] .emu-gb-quickhelp-pop .gb-qh-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 3px 0;
+  font-size: var(--fs-xs);
+  color: var(--tx1);
+  border-bottom: 1px solid rgba(255, 250, 244, 0.06);
+}
+
+html[data-emulator="gb"] .emu-gb-quickhelp-pop .gb-qh-row:last-child {
+  border-bottom: 0;
+}
+
+html[data-emulator="gb"] .emu-gb-quickhelp-pop kbd {
+  font: 600 10.5px/1 var(--mono);
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: #171615;
+  border: 1px solid rgba(255, 250, 244, 0.16);
+  color: var(--gb-lcd-fg);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* ── 6. LEFT-Side Rounded Track Headers with Bold Instrument Color Badges ─── */
+html[data-emulator="gb"] .view-arrange {
+  background: var(--bg0);
+}
+
+html[data-emulator="gb"] .arr-top {
+  grid-template-columns: var(--hdr-col) minmax(0, 1fr);
+  background: var(--bg1);
+  border-bottom: 1px solid var(--line);
+}
+
+html[data-emulator="gb"] .arr-top .arr-corner {
+  grid-row: 2;
+  grid-column: 1;
+  border-left: 0;
+  border-right: 1px solid var(--line);
+  background: linear-gradient(180deg, #33312e 0%, #282624 100%);
+}
+
+html[data-emulator="gb"] .arr-top > div:first-child {
+  grid-row: 2;
+  grid-column: 2;
+  position: relative;
+  background: linear-gradient(180deg, #272523 0%, #1e1d1b 100%);
+}
+
+html[data-emulator="gb"] .arr-grid {
+  grid-template-columns: var(--hdr-col) minmax(0, 1fr);
+}
+
+html[data-emulator="gb"] .arr-headers {
+  grid-column: 1;
+  grid-row: 1;
+  border-left: 0;
+  border-right: 1px solid var(--line);
+  background: var(--bg1);
+  padding: 2px 3px;
+}
+
+html[data-emulator="gb"] .arr-lanes {
+  grid-column: 2;
+  grid-row: 1;
+  background: var(--bg0);
+}
+
+html[data-emulator="gb"] .arr-foot {
+  grid-template-columns: var(--hdr-col) minmax(0, 1fr);
+  background: var(--bg1);
+  border-top: 1px solid var(--line);
+}
+
+html[data-emulator="gb"] .arr-foot .hint {
+  grid-column: 1;
+  grid-row: 1;
+  border-left: 0;
+  border-right: 1px solid var(--line);
+  color: var(--tx2);
+}
+
+html[data-emulator="gb"] .arr-foot .arr-hscroll-wrap {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+/* Iconic Yellow Cycle Strip along Timeline Ruler when Loop is active */
+html[data-emulator="gb"]:has(#btnLoop.on) .arr-top > div:first-child::before,
+html[data-emulator="gb"] .arr-top.loop-on > div:first-child::before,
+html[data-emulator="gb"] .arr-top[data-loop="1"] > div:first-child::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 10px;
+  background: linear-gradient(180deg, #fae04b 0%, #f0c929 60%, #c9a30c 100%);
+  border-bottom: 1px solid #8a7000;
+  box-shadow: 0 1px 6px rgba(240, 201, 41, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  pointer-events: none;
+  z-index: 4;
+}
+
+/* Crisp Home Studio Playhead */
+html[data-emulator="gb"] .playhead {
+  width: 1.5px;
+  background: #faf7f2;
+  box-shadow: 0 0 6px rgba(250, 247, 242, 0.42);
+}
+
+html[data-emulator="gb"] .playhead.ruler::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: -5px;
+  width: 0;
+  height: 0;
+  border-left: 5.5px solid transparent;
+  border-right: 5.5px solid transparent;
+  border-top: 8px solid #faf7f2;
+}
+
+/* Rounded Track Header Cards with Bold Instrument Color Badge */
+html[data-emulator="gb"] .th:not(.auto):not(.tempo):not(.take) {
+  grid-template-columns: 10px 1fr auto 10px;
+  background: linear-gradient(180deg, #32302d 0%, #282624 100%);
+  border: 1px solid #1b1a18;
+  border-radius: 7px;
+  margin-bottom: 2px;
+  padding-left: 4px;
+  box-shadow: inset 0 1px 0 rgba(255, 250, 244, 0.08);
+}
+
+html[data-emulator="gb"] .th:not(.auto):not(.tempo):not(.take):hover {
+  background: linear-gradient(180deg, #3b3835 0%, #302e2b 100%);
+}
+
+html[data-emulator="gb"] .th.sel:not(.auto):not(.tempo):not(.take) {
+  background: linear-gradient(180deg, #43403c 0%, #363330 100%);
+  border-color: rgba(82, 220, 160, 0.55);
+}
+
+html[data-emulator="gb"] .th.sel::after {
+  border: 0;
+  border-radius: 7px;
+  box-shadow: inset 0 0 0 1px rgba(82, 220, 160, 0.45), inset -2px 0 0 var(--acc);
+  opacity: 1;
+}
+
+html[data-emulator="gb"] .th .chip {
+  margin: 4px 0;
+  width: 8px;
+  border-radius: 5px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.36),
+    0 1px 3px rgba(0, 0, 0, 0.42);
+}
+
+html[data-emulator="gb"] .th .th-name b {
+  font-weight: 650;
+  color: var(--tx0);
+  letter-spacing: -0.01em;
+}
+
+html[data-emulator="gb"] .th .th-ctl2 .val {
+  border-radius: 999px;
+  background: linear-gradient(180deg, #171615 0%, #1f1e1c 100%);
+  border: 1px solid #121110;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.55), 0 1px 0 rgba(255, 250, 244, 0.06);
+  padding: 0 7px;
+  color: var(--tx1);
+}
+
+html[data-emulator="gb"] .th .th-ctl2 .val:hover {
+  border-color: var(--acc);
+  color: var(--tx0);
+}
+
+/* Friendly Rounded Track Buttons: Blue Mute, Gold Solo, Red Arm, Orange Monitor */
+html[data-emulator="gb"] .tog {
+  border-radius: 5px;
+  border: 1px solid #1a1917;
+  background: linear-gradient(180deg, #44413d 0%, #353330 100%);
+  color: var(--tx2);
+  box-shadow: inset 0 1px 0 rgba(255, 250, 244, 0.09);
+  font-family: var(--ui);
+  font-weight: 700;
+}
+
+html[data-emulator="gb"] .tog:hover {
+  background: linear-gradient(180deg, #524e49 0%, #423f3b 100%);
+  color: var(--tx0);
+}
+
+html[data-emulator="gb"] .tog.m.on {
+  background: linear-gradient(180deg, #4c8ef7 0%, #2563eb 100%);
+  border-color: #82b4ff;
+  color: #ffffff;
+  box-shadow: 0 0 7px rgba(37, 99, 235, 0.50), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+html[data-emulator="gb"] .tog.s.on {
+  background: linear-gradient(180deg, #facc15 0%, #d49f06 100%);
+  border-color: #fde047;
+  color: #1a1400;
+  box-shadow: 0 0 7px rgba(250, 204, 21, 0.50), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+html[data-emulator="gb"] .tog.r.on {
+  background: linear-gradient(180deg, #f85a5a 0%, #dc2626 100%);
+  border-color: #fca5a5;
+  color: #ffffff;
+  box-shadow: 0 0 8px rgba(220, 38, 38, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+html[data-emulator="gb"] .tog.i.on,
+html[data-emulator="gb"] .tog.mon.on,
+html[data-emulator="gb"] .strip .mon-pill.mon-in.on,
+html[data-emulator="gb"] .th .mon-btn.on {
+  background: linear-gradient(180deg, #fb923c 0%, #ea580c 100%);
+  border-color: #fdba74;
+  color: #1c0b00;
+  box-shadow: 0 0 7px rgba(249, 115, 22, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.30);
+}
+
+/* Rounded Regions & Clips */
+html[data-emulator="gb"] .clip,
+html[data-emulator="gb"] .slot.clip {
+  border-radius: 6px;
+  border: 1px solid rgba(0, 0, 0, 0.42);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 1px 3px rgba(0, 0, 0, 0.34);
+  overflow: hidden;
+}
+
+html[data-emulator="gb"] .clip .clip-hdr,
+html[data-emulator="gb"] .clip-card-hdr {
+  background: linear-gradient(180deg, var(--c, #52dca0) 0%, var(--c, #2fb87d) 100%);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--c, #52dca0) 86%, #ffffff) 0%, var(--c, #2fb87d) 100%);
+  border-bottom: 1px solid rgba(0, 0, 0, 0.28);
+  color: #0e1310;
+  font-weight: 600;
+}
+
+/* ── 7. Smart Controls Bottom Console Strip (#devices) with Walnut Cheeks ─── */
+html[data-emulator="gb"] .devices {
+  background: linear-gradient(180deg, #272523 0%, #1c1b19 100%);
+  border-top: 1px solid var(--line);
+  border-left: 5px solid var(--gb-walnut-mid);
+  border-right: 5px solid var(--gb-walnut-mid);
+  box-sizing: border-box;
+  box-shadow:
+    inset 1px 0 0 rgba(107, 66, 38, 0.65),
+    inset -1px 0 0 rgba(46, 26, 12, 0.85);
+}
+
+html[data-emulator="gb"] .dev-head {
+  background:
+    repeating-linear-gradient(180deg, rgba(255, 250, 244, 0.015) 0 1px, transparent 1px 3px),
+    linear-gradient(180deg, #383531 0%, #2b2926 100%);
+  border-bottom: 1px solid var(--line);
+  box-shadow: inset 0 1px 0 rgba(255, 250, 244, 0.09);
+}
+
+html[data-emulator="gb"] .dev-chain {
+  background: radial-gradient(circle at 50% 0%, #262421 0%, #191816 100%);
+  gap: 8px;
+  padding: 6px 10px;
+}
+
+html[data-emulator="gb"] .dev,
+html[data-emulator="gb"] .dev-card {
+  background: linear-gradient(180deg, #32302c 0%, #252320 100%);
+  border: 1px solid #171614;
+  border-radius: var(--r3);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 250, 244, 0.10),
+    0 4px 14px rgba(0, 0, 0, 0.38);
+}
+
+html[data-emulator="gb"] .dev-t {
+  background: linear-gradient(180deg, #413e3a 0%, #322f2c 100%);
+  border-bottom: 1px solid #1a1917;
+  border-radius: var(--r3) var(--r3) 0 0;
+}
+
+html[data-emulator="gb"] .dev-t .led {
+  background: var(--acc);
+  border-color: #16402e;
+  box-shadow: 0 0 7px rgba(82, 220, 160, 0.65);
+}
+
+html[data-emulator="gb"] .dev .knob {
+  --c: var(--acc);
+}
+
+html[data-emulator="gb"] .dev-add {
+  border-radius: var(--r3);
+  border-color: var(--line2);
+  background: rgba(255, 250, 244, 0.02);
+}
+
+/* ── 8. Mixer Console, Library, AI Assistant & Status Footer ──────────────── */
+html[data-emulator="gb"] .view-mixer {
+  background: #171615;
+}
+
+html[data-emulator="gb"] .mx-bar,
+html[data-emulator="gb"] .sg-bar {
+  background: linear-gradient(180deg, #34322f 0%, #282624 100%);
+  border-bottom: 1px solid var(--line);
+}
+
+html[data-emulator="gb"] .strip {
+  background: linear-gradient(180deg, #2d2b28 0%, #242320 55%, #1f1e1c 100%);
+  border-right: 1px solid #141312;
+  box-shadow: inset 1px 0 0 rgba(255, 250, 244, 0.04);
+}
+
+html[data-emulator="gb"] .strip.sel {
+  background: linear-gradient(180deg, #383531 0%, #2e2c29 55%, #272522 100%);
+}
+
+html[data-emulator="gb"] .strip.sel::before {
+  border-color: var(--acc);
+  opacity: 0.65;
+}
+
+html[data-emulator="gb"] .strip .s-name {
+  background: linear-gradient(180deg, #363330 0%, #2b2926 100%);
+  border-top: 4px solid var(--c, var(--acc));
+  border-bottom: 1px solid var(--line);
+  font-weight: 600;
+}
+
+html[data-emulator="gb"] .strip .ins {
+  border-radius: 999px;
+  background: linear-gradient(180deg, #357ad6 0%, #245ca8 100%);
+  border: 1px solid #183d73;
+  color: #f5f9ff;
+  padding: 0 8px;
+}
+
+html[data-emulator="gb"] .strip .ins.off {
+  background: linear-gradient(180deg, #3d3a36 0%, #2f2d2a 100%);
+  border-color: #1c1b19;
+  color: var(--tx3);
+}
+
+html[data-emulator="gb"] .strip .ins.empty {
+  background: rgba(20, 19, 18, 0.55);
+  border: 1px dashed #55504a;
+  color: var(--tx3);
+}
+
+html[data-emulator="gb"] .strip .fader .track {
+  width: 5px;
+  border-radius: 999px;
+  background: #100f0e;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.88), 0 0 0 1px rgba(255, 250, 244, 0.06);
+}
+
+html[data-emulator="gb"] .strip .fader .cap {
+  width: 22px;
+  margin-left: -11px;
+  border-radius: 5px;
+  background: linear-gradient(180deg, #d8d4cd 0%, #b0aaa0 20%, #807b73 50%, #9b958c 84%, #c4bfb7 100%);
+  border: 1px solid #161514;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.55);
+}
+
+html[data-emulator="gb"] .strip .fader .cap::after {
+  background: #151413;
+  height: 2px;
+}
+
+html[data-emulator="gb"] .browser,
+html[data-emulator="gb"] .assistant {
+  background: #22211f;
+}
+
+html[data-emulator="gb"] .app.ai-float .assistant {
+  background: rgba(34, 33, 31, 0.94);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  border: 1px solid rgba(82, 220, 160, 0.48);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.58);
+}
+
+html[data-emulator="gb"] .top-pop,
+html[data-emulator="gb"] .layout-pop,
+html[data-emulator="gb"] .theme-pop,
+html[data-emulator="gb"] .zoom-pop,
+html[data-emulator="gb"] .connect-pop,
+html[data-emulator="gb"] .grid-pop,
+html[data-emulator="gb"] .hx-more-pop,
+html[data-emulator="gb"] .hx-ctx-menu,
+html[data-emulator="gb"] .clip-menu,
+html[data-emulator="gb"] .br-popout {
+  background: rgba(39, 37, 35, 0.94);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  backdrop-filter: blur(16px) saturate(140%);
+  border: 1px solid rgba(193, 185, 174, 0.28);
+  border-radius: var(--r3);
+  box-shadow: var(--elev-2);
+}
+
+html[data-emulator="gb"] footer.status,
+html[data-emulator="gb"] .status,
+html:root[data-emulator="gb"][data-theme] footer.status,
+html:root[data-emulator="gb"][data-theme] .status {
+  background: linear-gradient(180deg, #302e2b 0%, #242320 100%);
+  animation: none;
+  border-top: 1px solid var(--line);
+}
+
+html[data-emulator="gb"] .ptog,
+html[data-emulator="gb"] .mtog {
+  border-radius: var(--r2);
+}
+
+html[data-emulator="gb"] .ptog.on {
+  background: linear-gradient(180deg, #52dca0 0%, #2cb87c 100%);
+  border-color: #7de9ba;
+  color: var(--acc-ink);
+  font-weight: 700;
+}
+
+/* ── 9. Simple Mode & Responsive Compaction (1024px–1920px+ & 600px) ──────── */
+html[data-emulator="gb"][data-layout-mode="simple"] #emulatorToolbar,
+html[data-emulator="gb"] [data-layout-mode="simple"] #emulatorToolbar {
+  min-height: 32px;
+  padding: 3px 8px;
+}
+
+@media (max-width: 1320px) {
+  html[data-emulator="gb"] .emu-bar-gb kbd {
+    display: none;
+  }
+  html[data-emulator="gb"] .emu-bar-gb .emu-btn {
+    padding: 0 7px;
+  }
+}
+
+@media (max-width: 1080px) {
+  html[data-emulator="gb"] .emu-bar-gb .emu-bar-tag {
+    display: none;
+  }
+  html[data-emulator="gb"] .emu-bar-gb {
+    gap: 5px;
+  }
+}
+
+@media (max-width: 600px) {
+  html[data-emulator="gb"] .app {
+    border-left-width: 2px;
+    border-right-width: 2px;
+  }
+  html[data-emulator="gb"] .devices {
+    border-left-width: 2px;
+    border-right-width: 2px;
+  }
+}
