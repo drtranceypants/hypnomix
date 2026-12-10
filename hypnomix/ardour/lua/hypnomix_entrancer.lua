@@ -200,7 +200,7 @@ local cf = {}
 local djf_s = { 0.0,0.0,0.0,0.0, 0.0,0.0,0.0,0.0, 0.0,0.0,0.0,0.0, 0.0,0.0,0.0,0.0 }
 local djf_ap = { 0.0,0.0,0.0,0.0, 0.0,0.0,0.0,0.0 }
 local djf_w = { 0.0,0.0,0.0,0.0, 0.0,0.0,0.0,0.0 }
-local dly_env = { 0.0, 0.0, 0.0, false }
+local dly_env = { 0.0, 0.0, 0.0 }
 local xov_s = { 0.0,0.0,0.0,0.0, 0.0,0.0,0.0,0.0, 0.0,0.0,0.0,0.0 }
 local drv_s = {
 	0.0,0.0, 0.0,0.0, 0.0,0.0, 0.0,0.0,0.0,0.0,
@@ -212,8 +212,6 @@ local mod_s = { 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 
 local spc_s = {
 	0.0,0.0, 0.0,0.0,0.0,0.0, 0.0,0.0,0.0,0.0, 0.0,0.0,0.0,0.0, 0.0,0.0,
 	0.0,0.0,0.0,0.0, 0.0,0.0,0.0,0.0, 0.0,0.0,0.0,0.0, 0.0,0.0, 0.0,0.0,
-	0.0,0.0,0.0,0.0, 0.0,0.0,0.0,0.0, 0.0,0.0,
-	0.0,0.0,0.0,0.0, 0.0,0.0,0.0,0.0,
 }
 local iso_s = {
 	0.0,0.0, 0.0,0.0, 0.0,0.0, 0.0,0.0, 0.0,0.0, 0.0,0.0, 0.0,0.0, 0.0,0.0,
@@ -557,8 +555,6 @@ function dsp_init (rate)
 	pump_slew       = 1.0 - math.exp(-1.0 / math.max(0.0045 * srate, 1.0))
 	gate_slew       = 1.0 - math.exp(-1.0 / math.max(0.0040 * srate, 1.0))
 	len_slew        = 1.0 - math.exp(-1.0 / math.max(0.0200 * srate, 1.0))
-	DLY_WR_STEP     = 1.0 / math.max(0.010 * srate, 1.0)
-	XF_STEP         = 1.0 / math.max(0.005 * srate, 1.0)
 
 	tr_fast_att = 1.0 - math.exp(-1.0 / math.max(0.0015 * srate, 1.0))
 	tr_fast_rel = 1.0 - math.exp(-1.0 / math.max(0.0300 * srate, 1.0))
@@ -614,11 +610,9 @@ function dsp_init (rate)
 	for i = 1, 16 do djf_s[i] = 0.0 end
 	for i = 1, 8 do djf_ap[i] = 0.0; djf_w[i] = 0.0; ph_zl[i] = 0.0; ph_zr[i] = 0.0 end
 	for i = 1, 3 do dly_env[i] = 0.0 end
-	dly_env[4] = false
 	for i = 1, 12 do xov_s[i] = 0.0 end
 	for i = 1, 24 do drv_s[i] = 0.0 end
 	for i = 1, 32 do iso_s[i] = 0.0; spc_s[i] = 0.0 end
-	for i = 33, 50 do spc_s[i] = 0.0 end
 	for i = 1, 4 do
 		fdn_ap[i], fdn_lp[i], fdn_hp[i], fdn_out[i] = 0.0, 0.0, 0.0, 0.0
 		fdn_cur[i] = FDN_MS[i] * rrate * 1.16
@@ -788,7 +782,6 @@ function dsp_run (ins, outs, n_samples)
 		c.sat_lo_a  = 1.0 - math.exp(-TWO_PI * ((p_smode == 0) and 130.0 or 230.0) / srate)
 		c.sat_pre_a = 1.0 - math.exp(-TWO_PI * 4800.0 / srate)
 		c.sat_hi_a  = 1.0 - math.exp(-TWO_PI * ((p_smode == 0) and 10500.0 or ((p_smode == 1) and 8200.0 or 9200.0)) / srate)
-		c.dc_r      = 0.996 ^ (48000.0 / srate)
 		c.dst_php_a = 1.0 - math.exp(-TWO_PI * ((p_distm == 1) and 480.0 or ((p_distm == 3) and 340.0 or 280.0)) / srate)
 		c.dst_plp_a = 1.0 - math.exp(-TWO_PI * ((p_distm == 1) and 1550.0 or 2000.0) / srate)
 		c.dst_ilp_a = 1.0 - math.exp(-TWO_PI * ((p_distm == 4) and 2900.0 or ((p_distm == 3 or p_distm == 1) and 4200.0 or 4800.0)) / srate)
@@ -910,7 +903,7 @@ function dsp_run (ins, outs, n_samples)
 				sm, sm_p11, fslew_blk = smooth_blk_f, smooth_pump_blk_f, filt_blk_slew_f
 			else
 				sm = 1.0 - math.exp(-blk / math.max(tau_s * srate, 1.0))
-				sm_p11 = 1.0 - math.exp(-blk / math.max(0.034 * srate, 1.0))
+				sm_p11 = 1.0 - math.exp(-blk / math.max(0.036 * srate, 1.0))
 				fslew_blk = 1.0 - math.exp(-blk / math.max(0.0050 * srate, 1.0))
 			end
 
@@ -1177,35 +1170,31 @@ function dsp_run (ins, outs, n_samples)
 				local blk_mid = ctl.kd_sum / ctl.kd_cnt
 				local kd_at = _ms[13] - c.beat_inc * ctl.kd_len  -- beat position of the block it heard
 				if kd_at < 0.0 then kd_at = kd_at + bar_beats end
-				local kd_scale = (ctl.kd_len / 32.0) * (48000.0 / srate)
-				kd_lp = kd_lp + (1.0 - 0.78 ^ kd_scale) * (blk_mid - kd_lp)
+				kd_lp = kd_lp + 0.22 * (blk_mid - kd_lp)
 				local ke = abs(kd_lp)
-				kd_fast = kd_fast + (ke > kd_fast and (1.0 - 0.72 ^ kd_scale) or (1.0 - 0.95 ^ kd_scale)) * (ke - kd_fast)
-				kd_slow = kd_slow + (1.0 - 0.988 ^ kd_scale) * (ke - kd_slow)
+				kd_fast = kd_fast + (ke > kd_fast and 0.28 or 0.05) * (ke - kd_fast)
+				kd_slow = kd_slow + 0.012 * (ke - kd_slow)
 				local flux = kd_fast - 1.22 * kd_slow
 				if flux > 0.010 then
 					local b_frac = kd_at - floor(kd_at)
 					local ang = TWO_PI * b_frac
-					local kd_dec = 0.992 ^ kd_scale
-					local kd_fw  = flux * kd_scale
-					kd_cos = kd_dec * kd_cos + kd_fw * cos(ang)
-					kd_sin = kd_dec * kd_sin + kd_fw * sin(ang)
+					kd_cos = 0.992 * kd_cos + flux * cos(ang)
+					kd_sin = 0.992 * kd_sin + flux * sin(ang)
 					local mag = sqrt(kd_cos * kd_cos + kd_sin * kd_sin)
 					if mag > 0.028 then
 						local raw_off = (atan2(kd_sin, kd_cos) / TWO_PI) - 0.04
 						if raw_off < 0.0 then raw_off = raw_off + 1.0 end
 						local derr = raw_off - kd_beat_off
 						if derr > 0.5 then derr = derr - 1.0 elseif derr < -0.5 then derr = derr + 1.0 end
-						kd_beat_off = kd_beat_off + (1.0 - 0.975 ^ kd_scale) * derr
+						kd_beat_off = kd_beat_off + 0.025 * derr
 						if kd_beat_off < 0.0 then kd_beat_off = kd_beat_off + 1.0 elseif kd_beat_off >= 1.0 then kd_beat_off = kd_beat_off - 1.0 end
 					end
 					if bar_beats >= 3.5 and bar_beats <= 4.5 then
 						local adj_b = kd_at - kd_beat_off
 						if adj_b < 0.0 then adj_b = adj_b + bar_beats end
 						local slot = (floor(adj_b + 0.5) % 4) + 1
-						local kb_dec = 0.994 ^ kd_scale
-						for bi = 1, 4 do kd_bar_bins[bi] = kd_bar_bins[bi] * kb_dec end
-						kd_bar_bins[slot] = kd_bar_bins[slot] + kd_fw
+						for bi = 1, 4 do kd_bar_bins[bi] = kd_bar_bins[bi] * 0.994 end
+						kd_bar_bins[slot] = kd_bar_bins[slot] + flux
 						local best_i, best_v, sec_v = 1, kd_bar_bins[1], 0.0
 						for bi = 2, 4 do
 							local bv = kd_bar_bins[bi]
@@ -1366,11 +1355,9 @@ function dsp_run (ins, outs, n_samples)
 			if c.rev_active and not was_rev_on then
 				was_rev_on = true
 				rev_prev_l, rev_prev_r, rev_curr_l, rev_curr_r = 0.0, 0.0, 0.0, 0.0
-				for i = 33, 50 do _spc[i] = 0.0 end
 			elseif not c.rev_active and was_rev_on then
 				was_rev_on = false
 				rev_prev_l, rev_prev_r, rev_curr_l, rev_curr_r = 0.0, 0.0, 0.0, 0.0
-				for i = 33, 50 do _spc[i] = 0.0 end
 			end
 
 			if dly_run and not was_dly_on then
@@ -1583,8 +1570,8 @@ function dsp_run (ins, outs, n_samples)
 							_drv[7], _drv[8] = raw_sl, raw_sl
 							_drv[9], _drv[10] = raw_sr, raw_sr
 						else
-							_drv[8]  = raw_sl - _drv[7] + c.dc_r * _drv[8];  _drv[7] = raw_sl
-							_drv[10] = raw_sr - _drv[9] + c.dc_r * _drv[10]; _drv[9] = raw_sr
+							_drv[8]  = raw_sl - _drv[7] + 0.996 * _drv[8];  _drv[7] = raw_sl
+							_drv[10] = raw_sr - _drv[9] + 0.996 * _drv[10]; _drv[9] = raw_sr
 						end
 						local dcl, dcr = _drv[8] * sat_trm, _drv[10] * sat_trm
 						_drv[3] = _drv[3] + sat_hi_a * (dcl - _drv[3])
@@ -1701,8 +1688,8 @@ function dsp_run (ins, outs, n_samples)
 						_drv[19], _drv[20] = raw_dl, raw_dl
 						_drv[21], _drv[22] = raw_dr, raw_dr
 					else
-						_drv[20] = raw_dl - _drv[19] + c.dc_r * _drv[20]; _drv[19] = raw_dl
-						_drv[22] = raw_dr - _drv[21] + c.dc_r * _drv[22]; _drv[21] = raw_dr
+						_drv[20] = raw_dl - _drv[19] + 0.996 * _drv[20]; _drv[19] = raw_dl
+						_drv[22] = raw_dr - _drv[21] + 0.996 * _drv[22]; _drv[21] = raw_dr
 					end
 
 					local ca1, ca2, ca3 = c.cab_a1, c.cab_a2, c.cab_a3
@@ -1786,28 +1773,13 @@ function dsp_run (ins, outs, n_samples)
 					cf12 = cf12 + filt_slew * (tgt_rev_gain - cf12)
 					local rl, rr
 					rev_toggle = not rev_toggle
-					-- Polyphase elliptic half-band IIR anti-alias decimator & interpolator (passband <= 0.21*sr, -63.8 dB stopband >= 0.29*sr)
 					if rev_toggle then
-						local t1 = _spc[33] + 0.0919947238 * fx_in_l; _spc[33] = fx_in_l - 0.0919947238 * t1
-						local al = _spc[34] + 0.5844608270 * t1;      _spc[34] = t1 - 0.5844608270 * al
-						local t2 = _spc[37] + 0.0919947238 * fx_in_r; _spc[37] = fx_in_r - 0.0919947238 * t2
-						local ar = _spc[38] + 0.5844608270 * t2;      _spc[38] = t2 - 0.5844608270 * ar
 						rev_prev_l, rev_prev_r = rev_curr_l, rev_curr_r
-						rev_curr_l, rev_curr_r = step_reverb_tank(0.5 * (al + _spc[41]), 0.5 * (ar + _spc[42]), c)
-						local u1 = _spc[43] + 0.0919947238 * rev_curr_l; _spc[43] = rev_curr_l - 0.0919947238 * u1
-						rl = _spc[44] + 0.5844608270 * u1;               _spc[44] = u1 - 0.5844608270 * rl
-						local u2 = _spc[47] + 0.0919947238 * rev_curr_r; _spc[47] = rev_curr_r - 0.0919947238 * u2
-						rr = _spc[48] + 0.5844608270 * u2;               _spc[48] = u2 - 0.5844608270 * rr
+						rev_curr_l, rev_curr_r = step_reverb_tank(fx_in_l, fx_in_r, c)
+						rl = 0.5 * (rev_prev_l + rev_curr_l)
+						rr = 0.5 * (rev_prev_r + rev_curr_r)
 					else
-						local t1 = _spc[35] + 0.3171081174 * fx_in_l; _spc[35] = fx_in_l - 0.3171081174 * t1
-						local bl = _spc[36] + 0.8541800687 * t1;      _spc[36] = t1 - 0.8541800687 * bl
-						local t2 = _spc[39] + 0.3171081174 * fx_in_r; _spc[39] = fx_in_r - 0.3171081174 * t2
-						local br = _spc[40] + 0.8541800687 * t2;      _spc[40] = t2 - 0.8541800687 * br
-						_spc[41], _spc[42] = bl, br
-						local u1 = _spc[45] + 0.3171081174 * rev_curr_l; _spc[45] = rev_curr_l - 0.3171081174 * u1
-						rl = _spc[46] + 0.8541800687 * u1;               _spc[46] = u1 - 0.8541800687 * rl
-						local u2 = _spc[49] + 0.3171081174 * rev_curr_r; _spc[49] = rev_curr_r - 0.3171081174 * u2
-						rr = _spc[50] + 0.8541800687 * u2;               _spc[50] = u2 - 0.8541800687 * rr
+						rl, rr = rev_curr_l, rev_curr_r
 					end
 					send_l = rl * cf12
 					send_r = rr * cf12
@@ -1981,9 +1953,6 @@ function dsp_run (ins, outs, n_samples)
 	for i = 1, 32 do
 		local vs = _spc[i];  if vs ~= vs or (vs < DENORM and vs > -DENORM) then _spc[i] = 0.0 end
 		local vi = iso_s[i]; if vi ~= vi or (vi < DENORM and vi > -DENORM) then iso_s[i] = 0.0 end
-	end
-	for i = 33, 50 do
-		local vs = _spc[i];  if vs ~= vs or (vs < DENORM and vs > -DENORM) then _spc[i] = 0.0 end
 	end
 	for k = 1, 4 do
 		local fa = fdn_ap[k]; if fa ~= fa or (fa < DENORM and fa > -DENORM) then fdn_ap[k] = 0.0 end

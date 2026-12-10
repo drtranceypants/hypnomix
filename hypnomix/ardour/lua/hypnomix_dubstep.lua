@@ -297,16 +297,13 @@ local prev_g, prev_side_g, prev_low_g = 0.0, 1.0, 1.0
 --  83-84 OTT gains   85 sample-hold counter   86 sample-hold value   87 low-gate smooth
 --  88-91 high-band phase match   92 limiter gain
 --  103-110 vocal room: growl / song voice band, envelopes, depth   111-116 air band
---  117-118 high-band wobble R   119-120 post-filter DC blocker   121-124 post-clip DC blockers L/R
---  125-130 cavern reverb half-rate prev/curr/in state   131-134 output safety DC blockers L/R
-local NST = 136
+local NST = 120
 local st = {}
 for i = 1, NST do st[i] = 0.0 end
 local dz = {}
 for i = 1, 16 do dz[i] = 0.0 end
 local P = {}
 local C = {}
-local KSR = {}
 
 -- Bass-note tracker: YIN on the low-passed, decimated bass band (robust on full mixes)
 local YN, YW = 160, 96
@@ -418,40 +415,6 @@ end
 
 function dsp_init(rate)
 	srate = (rate and rate > 8000) and rate or 48000.0
-	local r48 = 48000.0 / srate
-	local function sra(c) return 1.0 - (1.0 - c) ^ r48 end
-	KSR.dc_r       = exp(-TWO_PI * 15.0 / srate)
-	KSR.dc_out_r   = exp(-TWO_PI * 10.0 / srate)
-	KSR.dly_lp     = sra(0.22)
-	local gw       = tan(PI * 3970.48 / srate)
-	KSR.wid_a      = (1.0 - gw) / (1.0 + gw)
-	KSR.env_slow   = sra(0.0010)
-	KSR.tr_fast    = sra(0.012)
-	KSR.tr_slow    = sra(0.00018)
-	KSR.hit_att    = sra(0.09)
-	KSR.hit_rel    = sra(0.0032)
-	KSR.vox_att    = sra(0.008)
-	KSR.vox_rel    = sra(0.0006)
-	KSR.bass_att   = sra(0.018)
-	KSR.bass_rel   = sra(0.0006)
-	KSR.pres_att   = sra(0.01)
-	KSR.pres_rel   = sra(0.00012)
-	KSR.conf_dec   = 0.99986 ^ r48
-	KSR.rect_dc    = sra(0.002)
-	KSR.crush_sr   = srate / 48000.0
-	KSR.agc_sm     = sra(0.000025)
-	KSR.ott_att    = sra(0.02)
-	KSR.ott_rel    = sra(0.0006)
-	KSR.room_slow  = sra(0.00002)
-	KSR.room_datt  = sra(0.01)
-	KSR.room_drel  = sra(0.0008)
-	KSR.sub_att    = sra(0.01)
-	KSR.sub_rel    = sra(0.0003)
-	KSR.rpl_sm     = sra(0.004)
-	KSR.lim1_att   = sra(0.5)
-	KSR.lim1_rel   = sra(0.0012)
-	KSR.lim2_att   = sra(0.45)
-	KSR.lim2_rel   = sra(0.0005)
 	Y.dec = floor(srate / 1500.0 + 0.5)
 	fdn_l1 = floor(srate * 0.0279)
 	fdn_l2 = floor(srate * 0.0373)
@@ -471,7 +434,7 @@ function dsp_init(rate)
 end
 
 local function clamp(x, lo, hi)
-	if x ~= x or x < lo then return lo elseif x > hi then return hi else return x end
+	if x < lo then return lo elseif x > hi then return hi else return x end
 end
 
 local function soft_tanh(x)
@@ -479,7 +442,6 @@ local function soft_tanh(x)
 	local x2 = x * x
 	return x * (27.0 + x2) / (27.0 + 9.0 * x2)
 end
-local BIAS0 = soft_tanh(0.20)
 
 local function svf_coeff(fc, k)
 	local g = tan(PI * clamp(fc, 25.0, srate * 0.42) / srate)
@@ -565,11 +527,10 @@ local function read_params(ctrl)
 		C.db1 = -2.0 * cos(w0) / a0
 	end
 	C.trim = 1.0 - 0.10 * P.mix_wet
-	C.level = (P.level <= 0.001) and 0.0 or (0.35 * (5.6 ^ P.level) * clamp(P.level / 0.05, 0.0, 1.0)) -- 0 at 0; 0.35 .. 1.96 above 0.05, 0.83 at the centre
+	C.level = 0.35 * (5.6 ^ P.level) -- 0.35 .. 1.96, 0.83 at the centre
 end
 
 local function eval_block(blk)
-	local bs = (blk / 32.0) * (48000.0 / srate)
 	-- the nudge keeps a step that starts exactly on this sample from flipping with the host's rounding
 	local bp = (beat_phase + 1e-9) * C.feel
 	local w = P.wobble * P.mix_wet
@@ -619,7 +580,7 @@ local function eval_block(blk)
 		st[81] = st[81] + 1.0
 	end
 	st[79] = st[79] * C.decay
-	local fill_sm = st[76] + (1.0 - 0.82 ^ bs) * (fill_tgt - st[76])
+	local fill_sm = st[76] + 0.18 * (fill_tgt - st[76])
 	st[76] = fill_sm
 
 	local raw_lfo
@@ -637,7 +598,7 @@ local function eval_block(blk)
 	else
 		raw_lfo = 1.0
 	end
-	local lfo = st[77] + (1.0 - 0.76 ^ bs) * (raw_lfo - st[77])
+	local lfo = st[77] + 0.24 * (raw_lfo - st[77])
 	st[77] = lfo
 
 	-- Voice A / B
@@ -733,12 +694,12 @@ local function eval_block(blk)
 
 	-- Gains
 	local gs = st[78]
-	gs = gs + ((gate_tgt > gs) and (1.0 - 0.70 ^ bs) or (1.0 - 0.90 ^ bs)) * (gate_tgt - gs)
+	gs = gs + ((gate_tgt > gs) and 0.30 or 0.10) * (gate_tgt - gs)
 	st[78] = gs
 	local am = 0.50 * w
 	local tgt_g = gs * duck * chop_g * ((1.0 - am) + am * lfo) * (1.0 + fill_sm * 0.25) * (1.0 + tone * 0.5) * C.level * P.mix_wet
 	local low_gate = 1.0 - P.gate_d * 0.55 * P.mix_wet * (1.0 - gs)
-	local lg = st[87] + (1.0 - 0.70 ^ bs) * (low_gate - st[87])
+	local lg = st[87] + 0.30 * (low_gate - st[87])
 	st[87] = lg
 	local tgt_low = lg * (0.40 + 0.60 * duck) * chop_g
 	local tgt_side = (P.apply_to == 2) and 1.0 or ((1.0 - w * 0.40 * (1.0 - lfo)) * (0.45 + 0.55 * duck) * chop_g)
@@ -751,9 +712,8 @@ local function eval_block(blk)
 		local e = 0.70 * P.ott_m
 		local glo = clamp((0.30 / (st[71] + 0.004)) ^ e, 0.4, 4.0)
 		local ghi = clamp((0.26 / (st[72] + 0.003)) ^ e, 0.4, 8.0) * (1.0 + P.bite * 1.2)
-		local ott_sm = 1.0 - 0.75 ^ bs
-		st[83] = st[83] + ott_sm * (glo - st[83])
-		st[84] = st[84] + ott_sm * (ghi - st[84])
+		st[83] = st[83] + 0.25 * (glo - st[83])
+		st[84] = st[84] + 0.25 * (ghi - st[84])
 	else
 		st[83], st[84] = 1.0, 1.0
 	end
@@ -782,12 +742,7 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 
 	read_params(ctrl)
 	if P.mix_wet <= 0.001 then
-		for s = 1, n_samples do
-			local rl, rr = in_l[s], in_r[s]
-			if rl ~= rl or abs(rl) > 1.0e6 then rl = 0.0 end
-			if rr ~= rr or abs(rr) > 1.0e6 then rr = 0.0 end
-			out_l[s] = rl; out_r[s] = rr
-		end
+		for s = 1, n_samples do out_l[s] = in_l[s]; out_r[s] = in_r[s] end
 		return
 	end
 
@@ -808,7 +763,6 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 	local sub_wt  = P.sub_wt * P.mix_wet
 	local dn, db0, db1 = C.dn, C.db0, C.db1
 	local min_per, max_per = srate / 230.0, srate / 28.0
-	local dc_r, dc_out_r, dly_lp, wid_a = KSR.dc_r, KSR.dc_out_r, KSR.dly_lp, KSR.wid_a
 	local pos = 1
 
 	while pos <= n_samples do
@@ -831,8 +785,6 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 		for s = pos, blk_end do
 			cg = cg + dg; csd = csd + dsd; cl = cl + dl
 			local rl, rr = in_l[s], in_r[s]
-			if rl ~= rl or abs(rl) > 1.0e6 then rl = 0.0 end
-			if rr ~= rr or abs(rr) > 1.0e6 then rr = 0.0 end
 
 			-- 1. Crossover: bass band below 380 Hz, everything else above
 			v3 = rl - st[2]; v1 = C.ba1 * st[1] + C.ba2 * v3; v2 = st[2] + C.ba2 * st[1] + C.ba3 * v3
@@ -859,13 +811,13 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 
 			-- 2. Kick / snare detector (full-mix modes only)
 			local mag = abs(rl) + abs(rr)
-			st[30] = st[30] + KSR.env_slow * (mag - st[30])
+			st[30] = st[30] + 0.0010 * (mag - st[30])
 			local drum_hit = 0.0
 			if master then
-				st[29] = st[29] + KSR.tr_fast * (mag - st[29])
-				st[94] = st[94] + KSR.tr_slow * (mag - st[94])
+				st[29] = st[29] + 0.012 * (mag - st[29])
+				st[94] = st[94] + 0.00018 * (mag - st[94])
 				local raw_hit = clamp((st[29] - st[94] * 1.45) / (st[94] + 1.0e-4) * 2.4, 0.0, 1.0)
-				st[44] = st[44] + ((raw_hit > st[44]) and KSR.hit_att or KSR.hit_rel) * (raw_hit - st[44])
+				st[44] = st[44] + ((raw_hit > st[44]) and 0.09 or 0.0032) * (raw_hit - st[44])
 				drum_hit = st[44]
 				if drum_hit > 0.30 then st[96] = srate * 0.13 elseif st[96] > 0.0 then st[96] = st[96] - 1.0 end
 			end
@@ -877,16 +829,16 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 				v3 = mid_s - st[22]; v1 = C.va1 * st[21] + C.va2 * v3; v2 = st[22] + C.va2 * st[21] + C.va3 * v3
 				st[21] = 2.0 * v1 - st[21]; st[22] = 2.0 * v2 - st[22]
 				local vmag = abs(v1)
-				st[43] = st[43] + ((vmag > st[43]) and KSR.vox_att or KSR.vox_rel) * (vmag - st[43])
+				st[43] = st[43] + ((vmag > st[43]) and 0.008 or 0.0006) * (vmag - st[43])
 				vox_notch = clamp((st[43] - 0.03) * 6.5, 0.0, 0.88)
 			end
 
 			-- 3. Bass follower: envelope, presence and pitch
 			local bm = 0.5 * (bl0 + br0)
 			local bmag = abs(bm)
-			st[31] = st[31] + ((bmag > st[31]) and KSR.bass_att or KSR.bass_rel) * (bmag - st[31])
+			st[31] = st[31] + ((bmag > st[31]) and 0.018 or 0.0006) * (bmag - st[31])
 			local praw = clamp(st[31] * 26.0 - 0.15, 0.0, 1.0)
-			st[66] = st[66] + ((praw > st[66]) and KSR.pres_att or KSR.pres_rel) * (praw - st[66])
+			st[66] = st[66] + ((praw > st[66]) and 0.01 or 0.00012) * (praw - st[66])
 			local pres = st[66]
 			local in_lvl = clamp(st[30] * 0.55, 0.05, 0.48)
 			local act = clamp((st[30] - 0.003) * 120.0, 0.0, 1.0)
@@ -896,7 +848,7 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 			v3 = v2 - st[54]; v1 = C.ta1 * st[53] + C.ta2 * v3; v2 = st[54] + C.ta2 * st[53] + C.ta3 * v3
 			st[53] = 2.0 * v1 - st[53]; st[54] = 2.0 * v2 - st[54]
 			st[58] = st[58] + 1.0
-			st[65] = st[65] * KSR.conf_dec
+			st[65] = st[65] * 0.99986
 			if st[58] >= Y.dec then
 				st[58] = 0.0
 				local w = Y.w + 1; if w > YN then w = 1 end
@@ -915,7 +867,7 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 			local nm = bm * agc
 			nm = nm + (soft_tanh(nm * (2.0 + harm * 10.0)) * 0.9 - nm) * harm
 			local am = abs(nm)
-			st[32] = st[32] + KSR.rect_dc * (am - st[32])
+			st[32] = st[32] + 0.002 * (am - st[32])
 			local xm = (nm * 0.85 + (am - st[32]) * (0.68 + grit * 0.45) * (1.0 + C.tone * 0.9)) * clamp(st[31] * 26.0, 0.0, 1.0)
 
 			-- 5. Disperser (allpass chain) before the drive: the liquid "laser whip" on note attacks
@@ -937,8 +889,7 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 			elseif grit_mode == 2 then
 				xm = clamp(xm * drive * 1.6, -0.82, 0.82) * 1.05
 			elseif grit_mode == 3 then
-				local div = floor((4.0 + grit * 10.0) * KSR.crush_sr + 0.5)
-				if div < 1 then div = 1 end
+				local div = floor(4.0 + grit * 10.0)
 				st[85] = st[85] + 1.0
 				if st[85] >= div then
 					st[85] = 0.0
@@ -946,7 +897,7 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 				end
 				xm = soft_tanh(xm * drive) * 0.30 + st[86] * 0.70
 			else
-				xm = soft_tanh(xm * drive + 0.20) - BIAS0
+				xm = soft_tanh(xm * drive + 0.20) - 0.18
 			end
 
 			-- 7. Growl high-pass and mud scoop
@@ -986,12 +937,8 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 
 			-- 9b. Post-filter drive: the filter and vowel peaks hit the clipper, which is what makes a growl talk
 			local xa = abs(xm)
-			st[95] = st[95] + KSR.agc_sm * (xa - st[95])
+			st[95] = st[95] + 0.000025 * (xa - st[95])
 			xm = soft_tanh(xm * C.agc * C.post) * C.post_g
-			do
-				local dcy = xm - st[119] + dc_r * st[120]
-				st[119] = xm; st[120] = dcy; xm = dcy
-			end
 
 			-- 10. Vocal-band notch while the singer is active, then the ceiling
 			if master then
@@ -1032,17 +979,17 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 				st[69] = 2.0 * v1 - st[69]; st[70] = 2.0 * v2 - st[70]
 				local hi = xm - 1.4142 * v1 - v2
 				local a = abs(v2)
-				st[71] = st[71] + ((a > st[71]) and KSR.ott_att or KSR.ott_rel) * (a - st[71])
+				st[71] = st[71] + ((a > st[71]) and 0.02 or 0.0006) * (a - st[71])
 				a = abs(hi)
-				st[72] = st[72] + ((a > st[72]) and KSR.ott_att or KSR.ott_rel) * (a - st[72])
+				st[72] = st[72] + ((a > st[72]) and 0.02 or 0.0006) * (a - st[72])
 				xm = xm + (v2 * st[83] + hi * st[84] - xm) * ott_mix
 			end
 
-			-- 13. Level: gate, pump and wobble envelope, ducked by the drums; then soft clip + DC block
+			-- 13. Level: gate, pump and wobble envelope, ducked by the drums; then soft clip
 			local g = xm * cg * (1.0 - drum_hit * 0.50) * (0.30 + in_lvl * 4.2)
 			local gl, gr = g, g
 			if do_wid then
-				v1 = -wid_a * g + st[37]; st[37] = g + wid_a * v1
+				v1 = -0.58 * g + st[37]; st[37] = g + 0.58 * v1
 				local sp = (g - v1) * (P.wid_m * 0.38 * C.wsp)
 				gl = g + sp
 				gr = g - sp
@@ -1055,36 +1002,36 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 				v3 = mid_s - st[109]; v1 = C.ra1 * st[108] + C.ra2 * v3; v2 = st[109] + C.ra2 * st[108] + C.ra3 * v3
 				st[108] = 2.0 * v1 - st[108]; st[109] = 2.0 * v2 - st[109]
 				local ea = abs(v1) * 1.4
-				st[110] = st[110] + ((ea > st[110]) and KSR.vox_att or KSR.vox_rel) * (ea - st[110])
-				st[106] = st[106] + KSR.room_slow * (st[110] - st[106])
+				st[110] = st[110] + ((ea > st[110]) and 0.008 or 0.0006) * (ea - st[110])
+				st[106] = st[106] + 0.00002 * (st[110] - st[106])
 				local gm = 0.5 * (gl + gr)
 				v3 = gm - st[104]; v1 = C.ra1 * st[103] + C.ra2 * v3; v2 = st[104] + C.ra2 * st[103] + C.ra3 * v3
 				st[103] = 2.0 * v1 - st[103]; st[104] = 2.0 * v2 - st[104]
 				local bp = v1 * 1.4
 				ea = abs(bp)
-				st[105] = st[105] + ((ea > st[105]) and KSR.vox_att or KSR.vox_rel) * (ea - st[105])
+				st[105] = st[105] + ((ea > st[105]) and 0.008 or 0.0006) * (ea - st[105])
 				local allow = (st[110] + 0.3 * st[106]) * C.room_r
 				local dt = 0.0
 				if st[105] > allow then dt = 1.0 - allow / (st[105] + 1.0e-9) end
 				if dt > 0.9 then dt = 0.9 end
-				st[107] = st[107] + ((dt > st[107]) and KSR.room_datt or KSR.room_drel) * (dt - st[107])
+				st[107] = st[107] + ((dt > st[107]) and 0.01 or 0.0008) * (dt - st[107])
 				gm = bp * st[107]
 				gl = gl - gm; gr = gr - gm
 				-- air band
 				st[111] = st[111] + C.air_a * (mid_s - st[111])
 				ea = abs(mid_s - st[111])
-				st[112] = st[112] + ((ea > st[112]) and KSR.vox_att or KSR.vox_rel) * (ea - st[112])
-				st[116] = st[116] + KSR.room_slow * (st[112] - st[116])
+				st[112] = st[112] + ((ea > st[112]) and 0.008 or 0.0006) * (ea - st[112])
+				st[116] = st[116] + 0.00002 * (st[112] - st[116])
 				gm = 0.5 * (gl + gr)
 				st[113] = st[113] + C.air_a * (gm - st[113])
 				local gh = gm - st[113]
 				ea = abs(gh)
-				st[114] = st[114] + ((ea > st[114]) and KSR.vox_att or KSR.vox_rel) * (ea - st[114])
+				st[114] = st[114] + ((ea > st[114]) and 0.008 or 0.0006) * (ea - st[114])
 				allow = (st[112] + 0.15 * st[116]) * C.room_rh
 				dt = 0.0
 				if st[114] > allow then dt = 1.0 - allow / (st[114] + 1.0e-9) end
 				if dt > 0.9 then dt = 0.9 end
-				st[115] = st[115] + ((dt > st[115]) and KSR.room_datt or KSR.room_drel) * (dt - st[115])
+				st[115] = st[115] + ((dt > st[115]) and 0.01 or 0.0008) * (dt - st[115])
 				gh = gh * st[115]
 				gl = gl - gh; gr = gr - gh
 			end
@@ -1094,8 +1041,8 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 			local keep = drum_hit * 0.88
 			local low_env = keep + (1.0 - keep) * cl
 			local sa = abs(sub_m)
-			st[67] = st[67] + ((sa > st[67]) and KSR.sub_att or KSR.sub_rel) * (sa - st[67])
-			st[93] = st[93] + KSR.rpl_sm * (st[78] - st[93])
+			st[67] = st[67] + ((sa > st[67]) and 0.01 or 0.0003) * (sa - st[67])
+			st[93] = st[93] + 0.004 * (st[78] - st[93])
 			-- when the pattern rests the growl, most of the song's own bass comes back (no hole in the mix)
 			local rpl = replace * (0.30 + 0.70 * st[93])
 			low_env = 0.5 + 0.5 * low_env
@@ -1123,21 +1070,18 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 				bl = low_l + hm + hs + gl
 				br = low_r + hm - hs + gr
 			else
+				local src = (P.apply_to == 0) and hl0 or hs
+				v3 = src - st[39]; v1 = C.swa1 * st[38] + C.swa2 * v3; v2 = st[39] + C.swa2 * st[38] + C.swa3 * v3
+				st[38] = 2.0 * v1 - st[38]; st[39] = 2.0 * v2 - st[39]
 				local sw = P.wobble * P.mix_wet * 0.65
 				if P.apply_to == 0 then
-					-- isolated stem: independent L and R wobble SVFs so left never leaks into right
-					v3 = hl0 - st[39]; v1 = C.swa1 * st[38] + C.swa2 * v3; v2 = st[39] + C.swa2 * st[38] + C.swa3 * v3
-					st[38] = 2.0 * v1 - st[38]; st[39] = 2.0 * v2 - st[39]
+					-- isolated stem: its own upper harmonics wobble and thin out under the growl
 					local k = csd * (1.0 - replace * 0.55 * pres) * cl
 					local hl = (hl0 * (1.0 - sw) + (v2 + v1 * 0.25) * sw) * k
-					v3 = hr0 - st[118]; v1 = C.swa1 * st[117] + C.swa2 * v3; v2 = st[118] + C.swa2 * st[117] + C.swa3 * v3
-					st[117] = 2.0 * v1 - st[117]; st[118] = 2.0 * v2 - st[118]
-					local hr = (hr0 * (1.0 - sw) + (v2 + v1 * 0.25) * sw) * k
+					local hr = hr0 * (1.0 - sw) * k + (hl - hl0 * (1.0 - sw) * k)
 					bl = low_l + hl + gl
 					br = low_r + hr + gr
 				else
-					v3 = hs - st[39]; v1 = C.swa1 * st[38] + C.swa2 * v3; v2 = st[39] + C.swa2 * st[38] + C.swa3 * v3
-					st[38] = 2.0 * v1 - st[38]; st[39] = 2.0 * v2 - st[39]
 					hm = hm * C.mid_g * (1.0 + drum_hit * 0.18 * P.mix_wet)
 					local side = hs * (1.0 - sw) + (v2 + v1 * 0.25) * csd * sw
 					bl = low_l + hm + side + gl
@@ -1152,10 +1096,8 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 				local room = 0.93 - pk; if room < 0.07 then room = 0.07 end
 				local gp = abs(gl); p2 = abs(gr); if p2 > gp then gp = p2 end
 				local lt = (gp > room) and (room / gp) or 1.0
-				st[92] = st[92] + ((lt < st[92]) and KSR.lim1_att or KSR.lim1_rel) * (lt - st[92])
+				st[92] = st[92] + ((lt < st[92]) and 0.5 or 0.0012) * (lt - st[92])
 				gl = gl * st[92]; gr = gr * st[92]
-				local dcl = gl - st[121] + dc_r * st[122]; st[121] = gl; st[122] = dcl; gl = dcl
-				local dcr = gr - st[123] + dc_r * st[124]; st[123] = gr; st[124] = dcr; gr = dcr
 				bl = sl + gl; br = sr + gr
 			end
 
@@ -1163,7 +1105,7 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 			if do_dly then
 				local rd = dly_idx - C.dly_d; if rd < 1 then rd = rd + DLY_MAX end
 				local dl2, dr2 = dly_l[rd], dly_r[rd]
-				st[36] = st[36] + dly_lp * (dl2 - st[36])
+				st[36] = st[36] + 0.22 * (dl2 - st[36])
 				dly_l[dly_idx] = gl * 0.55 + dr2 * 0.85 * P.dly_fb
 				dly_r[dly_idx] = gr * 0.55 + st[36] * P.dly_fb
 				dly_idx = dly_idx + 1; if dly_idx > DLY_MAX then dly_idx = 1 end
@@ -1174,20 +1116,12 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 				cav_tog = not cav_tog
 				if cav_tog then
 					local y1, y2 = fdn_b1[fdn_p1], fdn_b2[fdn_p2]
-					local cl_in = 0.5 * (st[129] + gl)
-					local cr_in = 0.5 * (st[130] + gr)
-					fdn_b1[fdn_p1] = cl_in * 0.45 + (y1 + y2) * 0.5 * C.cav_fb
-					fdn_b2[fdn_p2] = cr_in * 0.45 + (y1 - y2) * 0.5 * C.cav_fb
+					fdn_b1[fdn_p1] = gl * 0.45 + (y1 + y2) * 0.5 * C.cav_fb
+					fdn_b2[fdn_p2] = gr * 0.45 + (y1 - y2) * 0.5 * C.cav_fb
 					fdn_p1 = fdn_p1 + 1; if fdn_p1 > fdn_l1 then fdn_p1 = 1 end
 					fdn_p2 = fdn_p2 + 1; if fdn_p2 > fdn_l2 then fdn_p2 = 1 end
-					st[125], st[126] = st[127], st[128]
-					st[127], st[128] = y1, y2
-					bl = bl + 0.5 * (st[125] + y1) * C.eff_cav
-					br = br + 0.5 * (st[126] + y2) * C.eff_cav
-				else
-					st[129], st[130] = gl, gr
-					bl = bl + st[127] * C.eff_cav
-					br = br + st[128] * C.eff_cav
+					bl = bl + y1 * C.eff_cav
+					br = br + y2 * C.eff_cav
 				end
 			end
 
@@ -1195,18 +1129,12 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 			-- 16. Soft safety ceiling just under full scale
 			local pk = abs(bl); local pk2 = abs(br); if pk2 > pk then pk = pk2 end
 			local lt = (pk > 0.97) and (0.97 / pk) or 1.0
-			st[99] = st[99] + ((lt < st[99]) and KSR.lim2_att or KSR.lim2_rel) * (lt - st[99])
+			st[99] = st[99] + ((lt < st[99]) and 0.45 or 0.0005) * (lt - st[99])
 			bl = bl * st[99]; br = br * st[99]
 			if bl > 0.91 then local ov = bl - 0.91; bl = 0.91 + 0.06 * (ov / (0.06 + ov))
 			elseif bl < -0.91 then local ov = -bl - 0.91; bl = -(0.91 + 0.06 * (ov / (0.06 + ov))) end
 			if br > 0.91 then local ov = br - 0.91; br = 0.91 + 0.06 * (ov / (0.06 + ov))
 			elseif br < -0.91 then local ov = -br - 0.91; br = -(0.91 + 0.06 * (ov / (0.06 + ov))) end
-			do
-				local odl = bl - st[131] + dc_out_r * st[132]; st[131] = bl; st[132] = odl; bl = clamp(odl, -0.98, 0.98)
-				local odr = br - st[133] + dc_out_r * st[134]; st[133] = br; st[134] = odr; br = clamp(odr, -0.98, 0.98)
-			end
-			if bl ~= bl or abs(bl) > 1.0e6 then bl = 0.0 end
-			if br ~= br or abs(br) > 1.0e6 then br = 0.0 end
 			out_l[s], out_r[s] = bl, br
 		end
 

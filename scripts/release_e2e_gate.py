@@ -175,12 +175,21 @@ class EngineClient:
         raise RuntimeError("Timed out waiting for export")
 
     def close(self):
-        if self.proc.poll() is None:
+        rc = self.proc.poll()
+        if rc is None:
             self.proc.terminate()
             try:
                 self.proc.wait(timeout=5)
             except Exception:
                 self.proc.kill()
+                try:
+                    self.proc.wait(timeout=3)
+                except Exception:
+                    pass
+        else:
+            # Engine died unexpectedly before close(); negative returncode on POSIX indicates fatal signal (e.g. -11 SIGSEGV)
+            if rc < 0 or rc in (134, 138, 139):
+                raise RuntimeError(f"hypnomix-engine exited abnormally before shutdown (exit code {rc})")
         if self.proc.stdout:
             self.proc.stdout.close()
         shutil.rmtree(self._iso, ignore_errors=True)
@@ -191,6 +200,7 @@ def layer1_ui_wiring():
     js_targets = (
         "devices.js", "browser.js", "live.js", "store.js", "clips.js", "push_bridge.js", "looper_audio.js",
         "hypnojam.js", "stem_separate.js", "slice_midi.js", "looper_view.js", "controller_companion.js", "warp_ui.js",
+        "app.js", "assistant.js", "layout_mode.js", "emulator.js", "emulator_behaviors.js",
     )
     checked = 0
     for name in js_targets:
@@ -305,6 +315,10 @@ def layer3_plugin_editors(engine_bin: Path, plugin_names: list[str] | None = Non
                     if cl.get("open"):
                         raise RuntimeError(f"Editor did not close for {lbl}: {cl}")
                     tested.append(f"{lbl} {op['width']}x{op['height']}")
+            if targets and not tested:
+                raise RuntimeError(f"0 of {min(len(targets), 6)} target plug-in editors opened successfully")
+            if not targets:
+                raise RuntimeError("No target plug-ins available for Layer 3 editor verification")
         finally:
             eng.close()
     after_crashes = set(CRASH_DIR.glob("hypnomix-engine*")) if CRASH_DIR.is_dir() else set()
@@ -315,30 +329,45 @@ def layer3_plugin_editors(engine_bin: Path, plugin_names: list[str] | None = Non
 
 
 def layer4_binary_hygiene(engine_bin: Path):
-    """Layer 4: Verify zero hardcoded home-folder dylib links and valid codesign across engine kit."""
+    """Layer 4: Verify zero hardcoded home/Homebrew dylib links and valid codesign across engine kit."""
     kit_root = engine_bin.parent.parent
     bad_refs = []
+    bad_sigs = []
     checked = 0
-    home_prefix = "/Users/"
+    bad_prefixes = ("/Users/", "/opt/homebrew/", "/usr/local/")
+    macho_magics = {
+        b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe",
+        b"\xfe\xed\xfa\xcf", b"\xfe\xed\xfa\xce",
+        b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca",
+    }
     for f in sorted(kit_root.rglob("*")):
         if not f.is_file() or f.is_symlink():
             continue
         if f.suffix == ".dylib" or f.name in ("hypnomix-engine", "ardour-au-scanner", "ardour-vst3-scanner"):
+            try:
+                with open(f, "rb") as fh:
+                    magic = fh.read(4)
+            except OSError:
+                continue
+            if magic not in macho_magics:
+                continue
             checked += 1
-            out = subprocess.check_output(["otool", "-L", str(f)], text=True)
+            out = subprocess.check_output(["otool", "-L", str(f)], text=True, encoding="utf-8")
             for line in out.splitlines()[1:]:
                 dep = line.strip().split(" (")[0]
-                if dep.startswith(home_prefix):
+                if any(dep.startswith(pfx) for pfx in bad_prefixes):
                     bad_refs.append(f"{f.relative_to(kit_root)} -> {dep}")
-    if bad_refs:
-        raise RuntimeError(f"Hardcoded home-folder dylib paths found: {bad_refs[:5]}")
-    for target in (kit_root / "lib" / "hypnomix-engine", kit_root / "lib" / "surfaces" / "libardour_mcp_http.dylib"):
-        if target.is_file():
-            subprocess.check_call(
-                ["codesign", "--verify", "--strict", str(target)],
+            r_sig = subprocess.run(
+                ["codesign", "--verify", "--strict", str(f)],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
-    return f"PASS ({checked} binaries/dylibs checked: 0 hardcoded home paths, codesign valid)"
+            if r_sig.returncode != 0:
+                bad_sigs.append(str(f.relative_to(kit_root)))
+    if bad_refs:
+        raise RuntimeError(f"Hardcoded home/Homebrew dylib paths found: {bad_refs[:5]}")
+    if bad_sigs:
+        raise RuntimeError(f"codesign --verify --strict failed on {len(bad_sigs)} binary(ies): {bad_sigs[:5]}")
+    return f"PASS ({checked} binaries/dylibs checked: 0 hardcoded home/Homebrew paths, all {checked} codesign valid)"
 
 
 def layer5_transport_stress(engine_bin: Path):

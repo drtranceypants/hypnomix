@@ -499,7 +499,12 @@ def saturate(y, drive_db=3.0, mix=1.0, oversample=4, block=1 << 18, context=512)
         return y.copy()
     d = float(undb(drive_db))
     inv = 1.0 / math.tanh(d) if abs(d) > 1e-9 else 1.0
-    osf = int(oversample) if oversample else 1
+    if oversample is True:
+        osf = 4
+    elif oversample:
+        osf = int(oversample)
+    else:
+        osf = 1
     if osf > 1 and len(y) >= 16:
         was_1d = y.ndim == 1
         y2 = y[:, None] if was_1d else y

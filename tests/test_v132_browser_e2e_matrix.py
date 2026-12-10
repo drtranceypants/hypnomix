@@ -713,8 +713,21 @@ with sync_playwright() as p:
         };
     }""")
 
-    # 3. Device Bar responsive scaling, Library -> Device Chain D&D, multi-word plug-in picker search
+    # 3. Simple Mode default -> Advanced toggle, Emulators, Tools menu, Quick Gemini AI card, Device Bar & Picker
     report["workflows"]["device_bar_and_picker"] = page.evaluate("""() => {
+        const simpleDefault = document.documentElement.dataset.layoutMode === 'simple';
+        const quickAiCardPresent = !!document.getElementById('asQuickAiCard');
+        const toolsMenuPresent = !!document.getElementById('btnToolsMenu') && document.querySelectorAll('#toolsPop [data-tool-action]').length >= 14;
+        const emuChecks = {};
+        if (HX.emulator && typeof HX.emulator.set === 'function') {
+            for (const eid of ['gb', 'logic', 'pt', 'ableton', 'default']) {
+                HX.emulator.set(eid);
+                emuChecks[eid] = (document.documentElement.dataset.emulator || 'default') === eid;
+            }
+        }
+        const simpleBtn = document.getElementById('btnSimpleMode');
+        if (simpleBtn && document.documentElement.dataset.layoutMode === 'simple') simpleBtn.click();
+        const advancedAfterToggle = document.documentElement.dataset.layoutMode === 'advanced';
         const tracks = HX.S.session.tracks || [];
         const audioTrack = tracks.find(t => t.kind === 'audio');
         if (audioTrack) HX.select(audioTrack.id, null);
@@ -738,6 +751,7 @@ with sync_playwright() as p:
         const draggables = document.querySelectorAll('[draggable="true"]').length;
         const devRect = document.getElementById('devices')?.getBoundingClientRect();
         return {
+            simpleDefault, quickAiCardPresent, toolsMenuPresent, emuChecks, advancedAfterToggle,
             pickerOpened, multiWordItems, draggables,
             devW: devRect ? Math.round(devRect.width) : 0,
             devH: devRect ? Math.round(devRect.height) : 0,
@@ -1177,7 +1191,15 @@ class TestV132LiveBrowserE2EMatrix(unittest.TestCase):
             self.assertIn("Slice to MIDI Track", wf["clip_menu_mpe_freeze"]["menuLabels"])
             self.assertTrue(wf["clip_menu_mpe_freeze"]["hasFreeze"])
             self.assertTrue(wf["clip_menu_mpe_freeze"]["mpeVisible"])
-            # Device bar & Picker
+            # Device bar, Simple/Advanced mode, Emulators, Tools menu & Quick Gemini AI card
+            self.assertTrue(wf["device_bar_and_picker"]["simpleDefault"])
+            self.assertTrue(wf["device_bar_and_picker"]["advancedAfterToggle"])
+            self.assertTrue(wf["device_bar_and_picker"]["toolsMenuPresent"])
+            self.assertTrue(wf["device_bar_and_picker"]["quickAiCardPresent"])
+            self.assertEqual(
+                wf["device_bar_and_picker"]["emuChecks"],
+                {"gb": True, "logic": True, "pt": True, "ableton": True, "default": True},
+            )
             self.assertTrue(wf["device_bar_and_picker"]["pickerOpened"])
             self.assertGreater(wf["device_bar_and_picker"]["devW"], 200)
             self.assertGreater(wf["device_bar_and_picker"]["draggables"], 0)

@@ -26,9 +26,17 @@ class FullLayoutOnlyTests(unittest.TestCase):
         self.assertNotIn("HX_TEACHER", body)
 
     def test_js_modules_have_no_simple_mode_gates(self):
+        # Legacy teacher-gated Simple mode (setLayout/readLayout/simpleHiddenFeatures/HX_TEACHER) stays retired;
+        # core DSP/store/mixer/arrange/devices modules never hide capabilities. Only the non-destructive v1.3.2
+        # panel/toolbar layout switcher (layout_mode.js) and its UI listeners (assistant.js, emulator.js) may
+        # read HX.layoutMode.isSimple().
+        non_destructive_ui = {"layout_mode.js", "assistant.js", "emulator.js"}
         for p in sorted((DAW / "js").glob("*.js")):
             src = p.read_text(encoding="utf-8")
-            for retired in ("isSimple", "setLayout", "readLayout", "saveLayout", "simpleHiddenFeatures", "syncSimpleNotice", "layoutSwitch"):
+            retired_list = ("setLayout", "readLayout", "saveLayout", "simpleHiddenFeatures", "syncSimpleNotice", "layoutSwitch")
+            if p.name not in non_destructive_ui:
+                retired_list = ("isSimple",) + retired_list
+            for retired in retired_list:
                 self.assertIsNone(re.search(rf"\b{retired}\b", src), f"{retired} still present in {p.name}")
 
     @unittest.skipUnless(NODE, "node is needed to run the JS state check")
@@ -161,6 +169,9 @@ function runCase(name, w, h, fn) {
 }
 
 runCase('phone_390', 390, 844, async (d, w, h) => {
+  /* Switch to Advanced mode to verify full Devices + Assistant stacking alongside Simple default */
+  var smBtn = d.getElementById('btnSimpleMode');
+  if (smBtn && d.documentElement.dataset.layoutMode === 'simple') { smBtn.click(); await wait(120); }
   var res = { docSw: d.documentElement.scrollWidth };
   var nav = d.getElementById('appNav');
   res.navSw = nav.scrollWidth; res.navCw = nav.clientWidth;
@@ -203,6 +214,8 @@ runCase('phone_390', 390, 844, async (d, w, h) => {
 });
 
 runCase('tablet_1024', 1024, 700, async (d, w, h) => {
+  var smBtn = d.getElementById('btnSimpleMode');
+  if (smBtn && d.documentElement.dataset.layoutMode === 'simple') { smBtn.click(); await wait(120); }
   var rv1024 = null;
   d.querySelector('#viewTabs [data-view="review"]').click();
   await wait(120);
