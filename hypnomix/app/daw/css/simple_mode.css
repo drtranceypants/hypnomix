@@ -1,0 +1,214 @@
+/* HypnoMix Studio · Simple Mode & Unified Layout / Tools Menu Styles
+   Scoped under :root[data-layout-mode="simple"] so Advanced Mode stays 100% full-featured.
+   Safari 15.6.1 / macOS 12.7.6 compatible: plain fallbacks before every color-mix(),
+   -webkit-user-select / -webkit-backdrop-filter prefixes, no :has() or CSS nesting. */
+
+/* ── Top-bar Simple / Advanced 1-click toggle pill (always visible in both modes) ── */
+#btnSimpleMode.simple-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: auto;
+  min-width: 0;
+  padding: 0 10px;
+  border-radius: 99px;
+  border: 1px solid var(--line2);
+  background: var(--bg2);
+  color: var(--tx1);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  -webkit-user-select: none;
+  user-select: none;
+  transition: background 110ms ease, border-color 110ms ease, color 110ms ease;
+}
+
+#btnSimpleMode.simple-mode-btn:hover {
+  background: var(--bg4);
+  color: var(--tx0);
+  border-color: var(--tx2);
+}
+
+#btnSimpleMode.simple-mode-btn:focus-visible {
+  outline: 2px solid var(--acc);
+  outline-offset: 1px;
+}
+
+#btnSimpleMode.simple-mode-btn .sm-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--tx3);
+  transition: background 110ms ease, box-shadow 110ms ease;
+}
+
+#btnSimpleMode.simple-mode-btn.on {
+  background: var(--bg3);
+  background: color-mix(in srgb, var(--acc) 16%, var(--bg3));
+  border-color: var(--acc);
+  border-color: color-mix(in srgb, var(--acc) 55%, var(--line2));
+  color: var(--acc);
+}
+
+#btnSimpleMode.simple-mode-btn.on .sm-dot {
+  background: var(--acc);
+  box-shadow: 0 0 0 2px rgba(245, 166, 35, 0.25);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--acc) 26%, transparent);
+}
+
+#btnSimpleMode.simple-mode-btn .sm-label {
+  white-space: nowrap;
+  line-height: 1;
+}
+
+/* Light / paper / classic theme contrast polish for the mode toggle pill */
+:root[data-theme="light"] #btnSimpleMode.simple-mode-btn.on,
+:root[data-theme="paper"] #btnSimpleMode.simple-mode-btn.on,
+:root[data-theme="session-classic"] #btnSimpleMode.simple-mode-btn.on {
+  background: var(--bg2);
+  background: color-mix(in srgb, var(--acc) 14%, var(--bg2));
+  color: var(--tx0);
+  border-color: var(--acc);
+}
+
+/* ── Unified Layout ▾ menu (HypnoMix Mode + DAW Emulator Layouts) ── */
+.layout-mode-opt {
+  position: relative;
+}
+
+.layout-mode-opt.on {
+  background: var(--bg3);
+  background: color-mix(in srgb, var(--acc) 15%, var(--bg3));
+  color: var(--acc);
+  font-weight: 600;
+}
+
+.layout-mode-opt.on kbd {
+  color: var(--acc);
+}
+
+:root[data-theme="light"] .layout-mode-opt.on,
+:root[data-theme="paper"] .layout-mode-opt.on,
+:root[data-theme="session-classic"] .layout-mode-opt.on {
+  color: var(--tx0);
+}
+
+/* ── Top Appbar Complete Tools ▾ menu ── */
+.tools-menu-btn {
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.tools-menu-btn[aria-expanded="true"] {
+  background: var(--bg3);
+  background: color-mix(in srgb, var(--acc) 16%, var(--bg3));
+  color: var(--acc);
+  border-color: var(--acc);
+  border-color: color-mix(in srgb, var(--acc) 48%, var(--line2));
+}
+
+.tools-menu-pop {
+  min-width: 268px;
+  max-height: min(76vh, 560px);
+  overflow-y: auto;
+}
+
+.tools-menu-pop .top-pop-item.on,
+.tools-menu-pop .top-pop-item.checked {
+  background: var(--bg3);
+  background: color-mix(in srgb, var(--acc) 15%, var(--bg3));
+  color: var(--acc);
+  font-weight: 600;
+}
+
+:root[data-theme="light"] .tools-menu-pop .top-pop-item.on,
+:root[data-theme="paper"] .tools-menu-pop .top-pop-item.on,
+:root[data-theme="session-classic"] .tools-menu-pop .top-pop-item.on,
+:root[data-theme="light"] .tools-menu-pop .top-pop-item.checked,
+:root[data-theme="paper"] .tools-menu-pop .top-pop-item.checked,
+:root[data-theme="session-classic"] .tools-menu-pop .top-pop-item.checked {
+  color: var(--tx0);
+}
+
+/* ── Simple Mode: calm, uncluttered top bar & workspace chrome ── */
+/* Row 1 left: hide Library button (still accessible via footer Library, View ▾, ⌘⌥B),
+   CPU meter, LL pill, and Song Key picker; keep Brand, Session Name, Engine status & Master meter. */
+:root[data-layout-mode="simple"] #topbarLeft #btnTopLibrary,
+:root[data-layout-mode="simple"] #topbarLeft #cpuMeter,
+:root[data-layout-mode="simple"] #topbarLeft #btnLowLatency,
+:root[data-layout-mode="simple"] #topbarLeft #songKeyWrap {
+  display: none;
+}
+
+/* Row 1 center: keep core Arrange / Mixer / Review tabs crisp; hide extra pro view tabs
+   unless the user or AI explicitly opens one of those views (where it gets .on). */
+:root[data-layout-mode="simple"] #viewTabs button[data-view="session"]:not(.on),
+:root[data-layout-mode="simple"] #viewTabs button[data-view="dj"]:not(.on),
+:root[data-layout-mode="simple"] #viewTabs button[data-view="looper"]:not(.on),
+:root[data-layout-mode="simple"] #viewTabs button[data-view="modular"]:not(.on),
+:root[data-layout-mode="simple"] #viewTabs button[data-view="create"]:not(.on) {
+  display: none;
+}
+
+/* Row 1 right: keep Simple/Advanced toggle, Undo/Redo, Tour, Theme, Help, and Dock restore;
+   hide redundant mini Tools popover, version string, Capture MIDI, MIDI Panic, and Zoom. */
+:root[data-layout-mode="simple"] #topbarRight #verLabel,
+:root[data-layout-mode="simple"] #topbarRight #topToolsMenuWrap,
+:root[data-layout-mode="simple"] #topbarRight #btnCaptureMidi,
+:root[data-layout-mode="simple"] #topbarRight #btnMidiPanic,
+:root[data-layout-mode="simple"] #topbarRight #btnZoom {
+  display: none;
+}
+
+/* Row 2 transport: keep BPM, Metronome, Play/Stop/Record/Start/Loop, and Clock/LCD;
+   hide Tap, Time Sig, Click settings, Count-In, Session Rec, Overdub, Automation Arm,
+   Re-enable Auto, Back to Arr, Follow Actions, Global Quantize, MIDI Map, and More (Draw/Follow/Punch/Key Map/Sync). */
+:root[data-layout-mode="simple"] #transport {
+  justify-content: center;
+  gap: var(--s4);
+}
+
+:root[data-layout-mode="simple"] #transport #btnTap,
+:root[data-layout-mode="simple"] #transport #meterField,
+:root[data-layout-mode="simple"] #transport #btnClickOpts,
+:root[data-layout-mode="simple"] #transport #topCountIn,
+:root[data-layout-mode="simple"] #transport #btnSessionRec,
+:root[data-layout-mode="simple"] #transport #btnOverdub,
+:root[data-layout-mode="simple"] #transport > .sep,
+:root[data-layout-mode="simple"] #transport #btnAutoArm,
+:root[data-layout-mode="simple"] #transport #btnReenableAuto,
+:root[data-layout-mode="simple"] #transport #btnBackToArr,
+:root[data-layout-mode="simple"] #transport #btnGlobalFollow,
+:root[data-layout-mode="simple"] #transport #globalQuant,
+:root[data-layout-mode="simple"] #transport #btnMidiMap,
+:root[data-layout-mode="simple"] #transport #transportMenuWrap {
+  display: none;
+}
+
+/* Footer status bar in Simple Mode: keep Ask AI, Library, Devices & Fit toggles crisp;
+   hide pro Knobs/Controllers/Layout-presets/Monitor buttons (all remain reachable in menus). */
+:root[data-layout-mode="simple"] footer.status #togControls,
+:root[data-layout-mode="simple"] footer.status #btnControllers,
+:root[data-layout-mode="simple"] footer.status #btnLayoutMenu,
+:root[data-layout-mode="simple"] footer.status #monCtls {
+  display: none;
+}
+
+/* Front-and-center Voice-Mode AI Assistant subtle anchor accent in Simple Mode */
+:root[data-layout-mode="simple"] .app:not(.dock-min) #assistant {
+  border-top: 1px solid var(--acc);
+  border-top: 1px solid color-mix(in srgb, var(--acc) 36%, var(--line));
+}
+
+@media (max-width: 720px) {
+  #btnSimpleMode.simple-mode-btn {
+    padding: 0 7px;
+    gap: 4px;
+  }
+  :root[data-layout-mode="simple"] #transport {
+    gap: var(--s2);
+    flex-wrap: wrap;
+  }
+}
