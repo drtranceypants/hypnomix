@@ -913,7 +913,10 @@ eval(fs.readFileSync({json.dumps(str(JS_DIR / 'templates.js'))}, 'utf8'));
         self.assertIn("HypnoMix Plugins", ps1)
 
         yml = (REPO / ".github" / "workflows" / "installers.yml").read_text(encoding="utf-8")
-        self.assertIn("-NativePluginsDir", yml)
+        # PowerShell named-parameter splatting must use a hashtable (@{ ... }), never a positional array (@("-Edition", ...)).
+        self.assertIn("NativePluginsDir", yml)
+        self.assertIn('@{ Edition =', yml)
+        self.assertNotIn('@("-Edition"', yml)
         self.assertIn("--bundle-native-plugins", yml)
 
 
