@@ -93,9 +93,9 @@ else
   volname="HypnoMix Standalone"
 fi
 min_os="12.0"
-if [ "$edition" = "daw" ] && [ "$arch" = "arm64" ]; then
-  min_os="13.0"
-fi
+# Keep LSMinimumSystemVersion at 12.0 for ALL editions (including arm64 DAW) so existing macOS 12
+# Apple-silicon installs upgrading via the one-click updater still launch cleanly and automatically
+# fall back to the macOS 11+ Intel (Rosetta) engine add-on at runtime instead of failing to open.
 
 echo "== HypnoMix $version ($edition) for macOS $arch"
 rm -rf "$work"; mkdir -p "$res" "$app/Contents/MacOS" "$dist"

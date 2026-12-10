@@ -144,7 +144,7 @@ console.log(JSON.stringify({
         nm = data["nativeMac"]
         self.assertEqual(nm["cap"]["backend"], "native-mac")
         self.assertTrue(nm["started"])
-        self.assertEqual(nm["posted"], [{"op": "start", "lang": "en-US"}])
+        self.assertEqual(nm["posted"], [{"op": "start", "sessionId": 1, "lang": "en-US"}])
         self.assertEqual(nm["spoken"], ["Turn Lead Vocal up 2 dB. link"])
         self.assertGreaterEqual(nm["canceledTts"], 2)  # speak + barge-in on start
         self.assertIn(["partial", "turn the bass"], nm["events"])

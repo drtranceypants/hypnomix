@@ -72,42 +72,57 @@ final class NativeVoiceController {
     private var silenceTimer: Timer?
     private var latestText: String = ""
     private var active: Bool = false
+    private var currentSessionId: Int = 0
     private let emit: ([String: Any]) -> Void
 
     init(emit: @escaping ([String: Any]) -> Void) {
         self.emit = emit
     }
 
-    func start(lang: String) {
+    private func emitEvent(_ payload: [String: Any], sessionId: Int) {
+        var out = payload
+        if sessionId > 0 { out["sessionId"] = sessionId }
+        emit(out)
+    }
+
+    func start(lang: String, sessionId: Int = 0) {
         stop(deliver: false)
+        let sid = sessionId > 0 ? sessionId : (currentSessionId + 1)
+        currentSessionId = sid
         let locale = Locale(identifier: lang.isEmpty ? Locale.current.identifier : lang)
         SFSpeechRecognizer.requestAuthorization { [weak self] status in
             DispatchQueue.main.async {
-                guard let self = self else { return }
+                guard let self = self, self.currentSessionId == sid else { return }
                 guard status == .authorized else {
-                    self.emit(["type": "error", "error": "Speech Recognition permission was denied. Allow HypnoMix in System Settings → Privacy & Security → Speech Recognition."])
+                    self.currentSessionId = 0
+                    self.emitEvent(["type": "error", "error": "Speech Recognition permission was denied. Allow HypnoMix in System Settings → Privacy & Security → Speech Recognition."], sessionId: sid)
                     return
                 }
                 AVCaptureDevice.requestAccess(for: .audio) { granted in
                     DispatchQueue.main.async {
+                        guard self.currentSessionId == sid else { return }
                         guard granted else {
-                            self.emit(["type": "error", "error": "Microphone permission was denied. Allow HypnoMix in System Settings → Privacy & Security → Microphone."])
+                            self.currentSessionId = 0
+                            self.emitEvent(["type": "error", "error": "Microphone permission was denied. Allow HypnoMix in System Settings → Privacy & Security → Microphone."], sessionId: sid)
                             return
                         }
-                        self.beginCapture(locale: locale)
+                        self.beginCapture(locale: locale, sessionId: sid)
                     }
                 }
             }
         }
     }
 
-    private func beginCapture(locale: Locale) {
+    private func beginCapture(locale: Locale, sessionId: Int) {
+        guard self.currentSessionId == sessionId else { return }
         guard let recognizer = SFSpeechRecognizer(locale: locale) ?? SFSpeechRecognizer() else {
-            emit(["type": "error", "error": "Apple Speech Recognition is not available for this language."])
+            currentSessionId = 0
+            emitEvent(["type": "error", "error": "Apple Speech Recognition is not available for this language."], sessionId: sessionId)
             return
         }
         guard recognizer.isAvailable else {
-            emit(["type": "error", "error": "Speech Recognition is temporarily unavailable. Check macOS Dictation settings and try again."])
+            currentSessionId = 0
+            emitEvent(["type": "error", "error": "Speech Recognition is temporarily unavailable. Check macOS Dictation settings and try again."], sessionId: sessionId)
             return
         }
         let engine = AVAudioEngine()
@@ -116,7 +131,8 @@ final class NativeVoiceController {
         let inputNode = engine.inputNode
         let format = inputNode.outputFormat(forBus: 0)
         guard format.channelCount > 0 && format.sampleRate > 0 else {
-            emit(["type": "error", "error": "No microphone input device is available."])
+            currentSessionId = 0
+            emitEvent(["type": "error", "error": "No microphone input device is available."], sessionId: sessionId)
             return
         }
         inputNode.removeTap(onBus: 0)
@@ -128,22 +144,24 @@ final class NativeVoiceController {
             try engine.start()
         } catch {
             inputNode.removeTap(onBus: 0)
-            emit(["type": "error", "error": "Could not start microphone: \(error.localizedDescription)"])
+            currentSessionId = 0
+            emitEvent(["type": "error", "error": "Could not start microphone: \(error.localizedDescription)"], sessionId: sessionId)
             return
         }
         self.audioEngine = engine
         self.request = req
         self.latestText = ""
         self.active = true
+        self.resetSilenceTimer(seconds: 8.0, sessionId: sessionId)
         self.task = recognizer.recognitionTask(with: req) { [weak self] result, err in
             DispatchQueue.main.async {
-                guard let self = self, self.active else { return }
+                guard let self = self, self.active, self.currentSessionId == sessionId else { return }
                 if let result = result {
                     let txt = result.bestTranscription.formattedString.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !txt.isEmpty {
                         self.latestText = txt
-                        self.emit(["type": "partial", "text": txt])
-                        self.resetSilenceTimer()
+                        self.emitEvent(["type": "partial", "text": txt], sessionId: sessionId)
+                        self.resetSilenceTimer(seconds: 1.6, sessionId: sessionId)
                     }
                     if result.isFinal {
                         self.finish(deliver: true)
@@ -156,7 +174,7 @@ final class NativeVoiceController {
                     } else {
                         let ns = err as NSError
                         if ns.code != 216 && ns.code != 301 {
-                            self.emit(["type": "error", "error": err.localizedDescription])
+                            self.emitEvent(["type": "error", "error": err.localizedDescription], sessionId: sessionId)
                         }
                         self.finish(deliver: false)
                     }
@@ -165,17 +183,20 @@ final class NativeVoiceController {
         }
     }
 
-    private func resetSilenceTimer() {
+    private func resetSilenceTimer(seconds: TimeInterval, sessionId: Int) {
         silenceTimer?.invalidate()
-        silenceTimer = Timer.scheduledTimer(withTimeInterval: 1.6, repeats: false) { [weak self] _ in
-            self?.finish(deliver: true)
+        silenceTimer = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in
+            guard let self = self, self.currentSessionId == sessionId else { return }
+            self.finish(deliver: true)
         }
     }
 
     private func finish(deliver: Bool) {
         let wasActive = active
+        let sid = currentSessionId
         let finalStr = latestText
         active = false
+        currentSessionId = 0
         silenceTimer?.invalidate()
         silenceTimer = nil
         request?.endAudio()
@@ -190,9 +211,9 @@ final class NativeVoiceController {
         latestText = ""
         guard wasActive else { return }
         if deliver && !finalStr.isEmpty {
-            emit(["type": "final", "text": finalStr])
+            emitEvent(["type": "final", "text": finalStr], sessionId: sid)
         } else {
-            emit(["type": "end"])
+            emitEvent(["type": "end"], sessionId: sid)
         }
     }
 
@@ -358,9 +379,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             return
         }
         if message.name == "hxVoice" {
+            guard message.frameInfo.isMainFrame else { return }
             let body = message.body as? [String: Any] ?? [:]
             let op = (body["op"] as? String) ?? ""
             let lang = (body["lang"] as? String) ?? ""
+            let sid = (body["sessionId"] as? Int) ?? (body["sessionId"] as? NSNumber)?.intValue ?? 0
             DispatchQueue.main.async {
                 if self.voice == nil {
                     self.voice = NativeVoiceController { [weak self] payload in
@@ -370,7 +393,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                         self.web?.evaluateJavaScript("window.HXVoice && window.HXVoice._onNative(\(json));", completionHandler: nil)
                     }
                 }
-                if op == "start" { self.voice?.start(lang: lang) }
+                if op == "start" { self.voice?.start(lang: lang, sessionId: sid) }
                 else if op == "abort" { self.voice?.stop(deliver: false) }
                 else { self.voice?.stop(deliver: true) }
             }

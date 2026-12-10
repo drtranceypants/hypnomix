@@ -628,7 +628,7 @@ class OneNamePerPlatform(Base):
         with tempfile.TemporaryDirectory() as td:
             app = Path(td).resolve() / "Hypnomix.app"
             py = app / "Contents" / "Resources" / "python" / "bin" / "python3"
-            kit = app / "Contents" / "Resources" / "engine" / "bin" / daw.NAME
+            kit = app / "Contents" / "Resources" / "engine" / "bin" / "hypnomix-engine"
             kit.parent.mkdir(parents=True)
             kit.write_text("#!/bin/sh\n", encoding="utf-8")
             kit.chmod(0o755)
@@ -636,6 +636,7 @@ class OneNamePerPlatform(Base):
             with mock.patch.object(UP, "bundled_engine", UP.bundled_engine.__wrapped__ if hasattr(UP.bundled_engine, "__wrapped__") else
                                    (lambda: (UP.app_root() / "Contents" / "Resources" / "engine" / "bin" / "hypnomix-engine").is_file())), \
                     mock.patch.object(UP.sys, "executable", str(py)), mock.patch.object(UP.sys, "platform", "darwin"), \
+                    mock.patch.object(daw, "NAME", "hypnomix-engine"), \
                     mock.patch.object(daw.sys, "executable", str(py)), mock.patch.dict(os.environ, {"HYPNOMIX_ENGINE": ""}), \
                     mock.patch.object(daw, "_conf", lambda: {}):
                 v = self.release(NAME, standalone_name)

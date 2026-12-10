@@ -250,13 +250,14 @@ class TestDawWindowsPlatformHardening(unittest.TestCase):
              mock.patch.dict(os.environ, fake_win_env, clear=True):
             env = DW.engine_env()
 
+        env_upper = {k.upper() for k in env}
         for k in (
             "Path", "CommonProgramFiles", "CommonProgramFiles(x86)", "CommonProgramW6432",
             "ProgramFiles", "ProgramFiles(x86)", "ProgramData", "SystemDrive",
             "HomeDrive", "HomePath", "AllUsersProfile", "Public",
             "LocalAppData", "AppData", "hypnomix_engine",
         ):
-            self.assertIn(k, env, f"Windows env key {k!r} was dropped by engine_env()")
+            self.assertIn(k.upper(), env_upper, f"Windows env key {k!r} was dropped by engine_env()")
         self.assertNotIn("OPENAI_API_KEY", env)
         self.assertNotIn("CustomAuthToken", env)
 

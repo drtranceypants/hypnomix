@@ -2404,7 +2404,24 @@ def main():
         sys.exit(f"--since: no scan in {Path(a.since).expanduser().resolve()}")
     if reaper:
         PJ.load(als)                          # a damaged or wrong file ends here in one plain sentence (ProjectReadError)
-    elif not folder and not audio_file:
+    elif audio_file:
+        try:
+            sz = als.stat().st_size
+        except OSError as e:
+            sys.exit(f"{als.name}: could not open audio file ({e.strerror or e})")
+        if sz <= 0:
+            sys.exit(f"{als.name}: empty audio file (0 bytes)")
+        if AC.is_native_engine_audio(als):
+            try:
+                import soundfile as _sf
+                _info = _sf.info(str(als))
+                if _info.frames <= 0 or _info.channels <= 0:
+                    sys.exit(f"{als.name}: audio file contains no audio samples")
+            except SystemExit:
+                raise
+            except Exception:
+                sys.exit(f"{als.name}: could not read audio file (the file is damaged or not valid audio)")
+    elif not folder:
         from hypnomix.session import automation as _aa
         try:
             _aa.load(als)

@@ -3620,10 +3620,12 @@
 
   /* the no-engine screen: what is missing, and the ways on (look again, start the engine, the demo song by choice) */
   let noEngSig = '';
+  let noEngPollTimer = null;
   function renderNoEngine(st) {
     const sig = st ? [!!st.binary, st.state, st.error, !!st.connected, !!(st.session || st.new), JSON.stringify(st.addon || {})].join('|') : 'looking';
     if (sig === noEngSig) return;
     noEngSig = sig;
+    if (noEngPollTimer) { clearTimeout(noEngPollTimer); noEngPollTimer = null; }
     const title = HX.$('#noEngineTitle'), body = HX.$('#noEngineBody'), err = HX.$('#noEngineErr'), btns = HX.$('#noEngineBtns');
     if (!st) { title.textContent = 'Looking for the engine…'; body.textContent = ''; err.textContent = ''; btns.replaceChildren(); return; }
     const demo = mkBtn('Practice with the demo song', '', () => HX.enterDemo());
@@ -3715,7 +3717,7 @@
           const prog = h('div', { style: { width: '100%', maxWidth: '320px', height: '6px', background: 'var(--line)', borderRadius: '4px', overflow: 'hidden' } },
             h('div', { style: { width: pct + '%', height: '100%', background: 'var(--acc)' } }));
           btns.replaceChildren(prog, demo);
-          setTimeout(() => { noEngSig = ''; watchEngine(); }, 1200);
+          noEngPollTimer = setTimeout(() => { noEngPollTimer = null; noEngSig = ''; watchEngine(); }, 1200);
         } else {
           const add = mkBtn('Add HypnoMix Studio', 'primary', async () => {
             try {
@@ -4098,6 +4100,8 @@
   HX.startQuickNewProject = async function (opts) {
     const o = opts || {};
     if (!HX.api || !HX.api.inApp) { HX.enterDemo(); return false; }
+    if (HX.startQuickNewProject._busy) return false;
+    HX.startQuickNewProject._busy = true;
     try {
       const payload = { auto_name: true, name: o.name || 'Untitled' };
       if (o.folder) payload.folder = o.folder;
@@ -4119,10 +4123,14 @@
       if (!o.silentToast) HX.toast('Created ' + (S.session && S.session.name || 'New Project'), 2400);
       return true;
     } catch (e) {
-      setConn(null, idleLabel());
+      const stNow = await HX.api.get('/api/daw/state').catch(() => null);
+      if (stNow && stNow.connected && HX.mcp.connected) setConn('on', 'Engine');
+      else if (HX.mcp.connected) { HX.mcp.disconnect(); setConn('err', 'Start'); HX.engineLost = true; }
+      else setConn(null, idleLabel());
       HX.toast('Could not create project: ' + (e && e.message ? e.message : e), 8000);
       return false;
     } finally {
+      HX.startQuickNewProject._busy = false;
       watchEngine.busy = false;
       HX.mcp._starting = false;
       setTimeout(() => watchEngine(), 300);
@@ -4198,16 +4206,16 @@
         listEl.replaceChildren(...shown.slice(0, 80).map((it) => {
           const isStudio = it.is_studio || /\.ardour$/i.test(it.path || '') || it.ext === '.ardour';
           const folderShort = String(it.folder || it.path || '').split(/[\\/]/).slice(-3, -1).join('/') || '';
-          return h('button.hx-open-item', {
-            type: 'button',
-            role: 'listitem',
-            title: it.path,
-            onclick: () => openOrImportPath(it.path),
-          },
-          h('span.hx-open-item-main', null,
-            h('span.hx-open-item-name', null, it.name || it.path.split(/[\\/]/).pop()),
-            folderShort ? h('span.hx-open-item-dir', null, folderShort) : null),
-          h('span.hx-open-badge' + (isStudio ? '.studio' : ''), null, badgeFor(it)));
+          return h('div.hx-open-row', { role: 'listitem' },
+            h('button.hx-open-item', {
+              type: 'button',
+              title: it.path,
+              onclick: () => openOrImportPath(it.path),
+            },
+            h('span.hx-open-item-main', null,
+              h('span.hx-open-item-name', null, it.name || it.path.split(/[\\/]/).pop()),
+              folderShort ? h('span.hx-open-item-dir', null, folderShort) : null),
+            h('span.hx-open-badge' + (isStudio ? '.studio' : ''), null, badgeFor(it))));
         }));
       };
       filterIn.addEventListener('input', renderList);
@@ -4328,7 +4336,14 @@
         h('div.row.hx-open-foot', null, cancelBtn));
 
       const onKey = (e) => {
-        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(null); }
+        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(null); return; }
+        if (e.key === 'Tab') {
+          const focusables = [...dlg.querySelectorAll('button:not([disabled]), input:not([hidden]):not([disabled]), [tabindex="0"]')].filter((el) => !el.hidden);
+          if (!focusables.length) return;
+          const first = focusables[0], last = focusables[focusables.length - 1];
+          if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+          else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+        }
       };
       ov.append(dlg);
       ov.addEventListener('pointerdown', (e) => { if (e.target === ov) finish(null); });
@@ -5012,19 +5027,15 @@
     if (act('undo')) {
       e.preventDefault();
       if (HX.dragging) return;
-      if (S.ui.view === 'modular' && HX.modularRack && typeof HX.modularRack.undo === 'function') {
-        if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
-        return HX.modularRack.undo();
-      }
+      if (S.ui.view === 'modular' && HX.modularRack && typeof HX.modularRack.undo === 'function')
+        return (e.stopImmediatePropagation && e.stopImmediatePropagation(), HX.modularRack.undo());
       return HX.undo();
     }
     if (act('redo')) {
       e.preventDefault();
       if (HX.dragging) return;
-      if (S.ui.view === 'modular' && HX.modularRack && typeof HX.modularRack.redo === 'function') {
-        if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
-        return HX.modularRack.redo();
-      }
+      if (S.ui.view === 'modular' && HX.modularRack && typeof HX.modularRack.redo === 'function')
+        return (e.stopImmediatePropagation && e.stopImmediatePropagation(), HX.modularRack.redo());
       return HX.redo();
     }
     if (mod && e.altKey && e.code === 'KeyP') { e.preventDefault(); return HX.toggleBottom(); }

@@ -1338,9 +1338,12 @@ class Archive(Base):
     @unittest.skipUnless(BASH, "SKIPPED: no bash here, so this test was NOT run")
     def test_the_installer_script_no_longer_takes_the_engine(self):
         sh = (ROOT / "packaging/mac/build_dmg.sh").read_text(encoding="utf-8")
-        for word in ("--daw)", "check_kit", "edition", "Resources/engine", "LICENSES/engine", "-full-"):
-            self.assertNotIn(word, sh, word)
-        r = subprocess.run([BASH, str(ROOT / "packaging/mac/build_dmg.sh"), "--daw", "/nowhere"], capture_output=True, text=True, timeout=60, encoding="utf-8")
+        # Dual-installer contract: --edition daw bundles the verified engine kit via fetch_engine_kit + check_kit.sh,
+        # while --edition standalone keeps the pure MIT app free of any engine or -full- naming.
+        for word in ("--edition", "fetch_engine_kit.py", "check_kit.sh", "Resources/engine", "Hypnomix-Standalone-$version-mac-$arch.dmg"):
+            self.assertIn(word, sh, word)
+        self.assertNotIn("-full-", sh)
+        r = subprocess.run([BASH, str(ROOT / "packaging/mac/build_dmg.sh"), "--bogus-flag-999"], capture_output=True, text=True, timeout=60, encoding="utf-8")
         self.assertEqual(r.returncode, 1)
         self.assertIn("unknown option", r.stdout + r.stderr)
         self.assertEqual(subprocess.run([BASH, "-n", str(ROOT / "packaging/mac/build_engine_archive.sh")]).returncode, 0)

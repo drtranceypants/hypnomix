@@ -1342,9 +1342,10 @@ class TestBuildApp(unittest.TestCase):
         self.assertIn("'/api/daw/new' : '/api/daw/open'", js)
         self.assertIn("'To ' + what + ', the engine closes '", js)      # asks before closing an open session (HX.guardedPost: Save / Don't save / Cancel)
         sh = (root / "packaging" / "mac" / "build_dmg.sh").read_text(encoding="utf-8")
-        for word in ("--app-only)", 'codesign --verify --deep --strict "$app"', "Hypnomix-$version-mac-$arch.dmg"):
+        for word in ("--app-only)", 'codesign --verify --deep --strict "$app"', "Hypnomix-$version-mac-$arch.dmg",
+                     "Hypnomix-Standalone-$version-mac-$arch.dmg", "fetch_engine_kit.py"):
             self.assertIn(word, sh)
-        self.assertNotIn("--daw)", sh)                                  # the engine is not put inside the installer's app
+        self.assertNotIn("-full-", sh)
 
 
 class Attach(unittest.TestCase):

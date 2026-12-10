@@ -261,9 +261,22 @@ def manifest():
                 and isinstance(size, int) and not isinstance(size, bool) and size > 0):
             continue
         mos = e.get("min_os", "")
+        pver = e.get("engine")
+        pver = pver if isinstance(pver, str) and VERSION.fullmatch(pver) else ver
         out[key] = {"url": url, "sha256": sha.lower(), "size": size, "signature": sig.strip(),
-                    "beta": e.get("beta") is True, "min_os": mos.strip()[:60] if isinstance(mos, str) else ""}
+                    "engine": pver, "beta": e.get("beta") is True,
+                    "min_os": mos.strip()[:60] if isinstance(mos, str) else ""}
     return {"engine": ver, "platforms": out, "public_key": pub}
+
+
+def target_version(m=None, key=None):
+    """The engine version this app expects for `key` (per-platform override if set, else manifest['engine'])."""
+    m = manifest() if m is None else m
+    k = _canonical_key(key)
+    e = m["platforms"].get(k)
+    if e and e.get("engine"):
+        return e["engine"]
+    return m["engine"]
 
 
 def _https(url):
@@ -468,13 +481,31 @@ def _runnable(p):
     return p.is_file() and os.access(p, os.X_OK)
 
 
-def bundled_binary():
-    """Return the path to a HypnoMix Studio engine bundled inside the installed DAW app, or None."""
+def _bundled_arm64_incompatible_with_os():
+    """True on Apple-silicon macOS < 13 where the bundled arm64 engine (min_os macOS 13) cannot execute."""
+    if platform.system().lower() != "darwin":
+        return False
+    if platform.machine().lower() not in ("arm64", "aarch64"):
+        return False
+    maj = _macos_major()
+    return maj is not None and maj < 13
+
+
+def bundled_binary(check_os=True):
+    """Return the path to a HypnoMix Studio engine bundled inside the installed DAW app, or None.
+
+    When `check_os=True` (default), skips an arm64 macOS bundled engine on macOS < 13 so Apple-silicon
+    Monterey Macs cleanly fall back to the macOS 11+ Intel (Rosetta) add-on instead of failing to launch.
+    """
     exe = Path(sys.executable).resolve()
     for p in exe.parents:
         if p.name == "Contents" and p.parent.suffix == ".app":
-            cand = p / "Resources" / "engine" / "bin" / NAME
-            return cand if _runnable(cand) else None
+            cand = p / "Resources" / "engine" / "bin" / "hypnomix-engine"
+            if not (cand.is_file() and (os.name == "nt" or os.access(cand, os.X_OK))):
+                return None
+            if check_os and _bundled_arm64_incompatible_with_os():
+                return None
+            return cand
     if exe.parent.name.lower() == "python" and (exe.parent.parent / "launcher.pyw").is_file():
         cand = exe.parent.parent / "engine" / "bin" / (NAME + ".exe" if os.name == "nt" else NAME)
         return cand if cand.is_file() else None
@@ -484,7 +515,7 @@ def bundled_binary():
 def find():
     """The engine program this app uses from the add-on: the version the manifest names, else the newest other one on
     disk (kept until the new one has run once), or None."""
-    cur = manifest()["engine"]
+    cur = target_version()
     have = installed_versions()
     order = ([cur] if cur in have else []) + [v for v in have if v != cur]
     return program(order[0]) if order else None
@@ -716,17 +747,19 @@ def state():
     sup = studio_supported()
     e = m["platforms"].get(key) if sup else None
     have = installed_versions()
-    cur = m["engine"]
+    cur = target_version(m, key)
     f = find()
     bundled = bundled_binary()
     current = bool(cur) and cur in have and not _stale(cur, e)
     rebuilt = bool(cur) and cur in have and not current
     downgrade = bool(e) and bool(have) and not current and not rebuilt and _vkey(cur) < _vkey(have[0])
-    needs_update = bool(e) and bool(have) and not current and not downgrade
+    needs_update = False if bundled else (bool(e) and bool(have) and not current and not downgrade)
     selected_installed = cur if cur in have else (have[0] if have else "")
     job = dict(JOB)
     if not sup:
         msg = unavailable_message()
+    elif bundled:
+        msg = f"HypnoMix Studio {cur} is built in and ready."
     elif e and current:
         msg = f"HypnoMix Studio {cur} is added."
     elif e and rebuilt:
@@ -972,7 +1005,8 @@ def _install(progress, cancel):
     JOB.update(status="downloading", got=0, size=e["size"] if e else 0, error="")
     if not e:
         raise AddonError(unavailable_message())
-    ver, final = m["engine"], root() / m["engine"]
+    ver = target_version(m)
+    final = root() / ver
     if not kit_problems(final) and _runnable(program(ver)) and not _stale(ver, e):
         try:
             # App's Lua copy deliberately wins over the copy CI bundled in the kit (app and Lua ship together).

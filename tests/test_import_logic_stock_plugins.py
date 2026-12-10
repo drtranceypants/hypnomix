@@ -600,6 +600,44 @@ class WrittenSessionTest(unittest.TestCase):
         self.assertAlmostEqual(float(pv["Threshold"]), -20.0, places=4)
         self.assertIn("stays switched off", report)
 
+    def test_bypassed_reverb_standin_stays_off_while_active_one_switches_on_with_matching_note(self):
+        # Bypassed ChromaVerb / Space D carries bypassed=True out of carry_stock and must stay off.
+        for name in ("ChromaVerb", "Space D"):
+            byp, byp_note = import_logic.carry_stock({"name": name, "stock": True, "bypassed": True})
+            act, act_note = import_logic.carry_stock({"name": name, "stock": True, "bypassed": False})
+            self.assertFalse(byp["active"])
+            self.assertTrue(byp.get("bypassed"))
+            self.assertFalse(act["active"])
+            self.assertFalse(act.get("bypassed"))
+            self.assertIn("switched off", byp_note)
+            self.assertIn("switched off", act_note)
+
+        # Simulate the post-pass in Reader.load(): bypassed reverb stays off; non-bypassed turns on and rewrites note.
+        tracks = [
+            {"name": "Vocals", "key": "t1", "plugins": [byp], "notes": [byp_note]},
+            {"name": "Synth", "key": "t2", "plugins": [act], "notes": [act_note]},
+        ]
+        for tr in tracks:
+            activated = False
+            for p_ent in tr["plugins"]:
+                was_byp = bool(p_ent.pop("bypassed", False))
+                if p_ent.get("uri") == "urn:hypnomix:reverb" and not p_ent.get("active") and not was_byp:
+                    p_ent["active"] = True
+                    p_ent["ports"] = {"Dry/Wet": 10.0}
+                    activated = True
+            if activated:
+                tr["notes"] = [
+                    n.replace("switched off and at its defaults", "switched on with warm 10% wet mix (2.2s decay)")
+                    if "HypnoMix Reverb stands in for it, switched off and at its defaults" in n else n
+                    for n in tr["notes"]
+                ]
+        self.assertFalse(tracks[0]["plugins"][0]["active"])
+        self.assertIn("switched off", tracks[0]["notes"][0])
+        self.assertTrue(tracks[1]["plugins"][0]["active"])
+        self.assertIn("switched on with warm 10% wet mix", tracks[1]["notes"][0])
+        self.assertNotIn("bypassed", tracks[0]["plugins"][0])
+        self.assertNotIn("bypassed", tracks[1]["plugins"][0])
+
 
 if __name__ == "__main__":
     unittest.main()

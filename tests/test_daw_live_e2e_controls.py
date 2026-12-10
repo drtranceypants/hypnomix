@@ -10,6 +10,8 @@
    with Dummy audio backend and verifies `plugin_editor_open` / `plugin_editor_close` on installed
    VST3/AU plug-ins without crashing or touching real user preferences/caches.
 """
+from __future__ import annotations
+
 import json
 import os
 import shutil

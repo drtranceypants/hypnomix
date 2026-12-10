@@ -223,6 +223,7 @@ def transcode_to_wav(
     tmp_path = out_root_res / f".{stem}.{secrets.token_hex(4)}.part.wav"
     cmd = [
         ff, "-y", "-nostdin", "-hide_banner", "-loglevel", "error",
+        "-protocol_whitelist", "file",
         "-i", str(src_res),
         "-vn", "-sn", "-dn",
         "-map", "0:a:0",

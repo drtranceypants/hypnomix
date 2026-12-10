@@ -141,7 +141,7 @@ class StripWords(unittest.TestCase):
         self.assertIn("!(T.playing && !T.rec && streamFresh())", live_js)
         self.assertIn("if (!T.playing)", live_js)
         self.assertGreaterEqual(mcp_js.count("cache: 'no-store'"), 3)
-        self.assertIn("const visibleJobs = [];", mix_js)
+        self.assertIn("const _visR = [], _visT = [], _visCv = [], _visW = [], _visH = [];", mix_js)
 
         # 2. Mixer defaults to showing grouped tracks (collapsed to group buses even when unfolded in Arrange)
         self.assertIn("let mxGroupsOnly = true;", mix_js)

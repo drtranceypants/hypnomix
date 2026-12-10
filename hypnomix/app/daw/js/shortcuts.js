@@ -327,7 +327,7 @@
     { group: 'Views', label: 'Switch Arrange / Session', action: 'switchView', keys: 'Tab  (⌥Tab)', binds: ['Tab', 'Alt+Tab'] },
     { group: 'Views', label: 'Zoom in / out in time', keys: '+ −  (pinch, ⌘-scroll)', binds: ['+', '=', '-', '_'] },
     { group: 'Views', label: 'Zoom to fit the song', keys: 'Z', binds: ['Z'] },
-    { group: 'Views', label: 'UI Zoom in / out / reset 100%', keys: '⌘+ ⌘− ⌘0', binds: ['Mod+=', 'Mod+-', 'Mod+0'] },
+    { group: 'Views', label: 'UI size: Comfortable or Compact', keys: 'Preferences', binds: [] },
     { group: 'Views', label: 'Move in time', keys: '⇧-scroll', binds: [] },
     { group: 'Views', label: 'All tracks taller / shorter', keys: '⌥+ ⌥−  (⌥-scroll)', binds: ['Alt+=', 'Alt+-'] },
     { group: 'Views', label: 'One track taller / shorter', keys: 'drag its header’s lower edge', binds: [] },

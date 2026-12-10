@@ -1369,12 +1369,19 @@ def _unpack_zip_band(zip_path, media_dir):
     except OSError:
         free = MAX_ZIP_TOTAL
     total_budget = min(MAX_ZIP_TOTAL, int(free * 0.4))
-    unpacked, packed = 0, 0
+    unpacked, packed, entries = 0, 0, 0
+    max_entries = 2000
     try:
         with zipfile.ZipFile(zip_path) as z:
-            for info in z.infolist():
+            infolist = z.infolist()
+            if len(infolist) > max_entries:
+                raise SystemExit(f"{zip_path.name}: archive has too many entries (limit {max_entries})")
+            for info in infolist:
                 if info.is_dir():
                     continue
+                entries += 1
+                if entries > max_entries:
+                    raise SystemExit(f"{zip_path.name}: archive has too many entries (limit {max_entries})")
                 if ((info.external_attr >> 16) & 0o170000) == 0o120000:
                     continue                                  # never extract symlinks from a zip
                 parts = _zip_safe_parts(info.filename)

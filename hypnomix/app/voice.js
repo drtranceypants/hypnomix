@@ -18,6 +18,8 @@
   let activeCb = null;
   let latestText = '';
   let deliveredFinal = false;
+  let sessionSeq = 0;
+  let activeSessionId = 0;
 
   function hasNativeBridge() {
     try {
@@ -133,6 +135,7 @@
     activeBackend = null;
     recog = null;
     activeCb = null;
+    activeSessionId = 0;
     latestText = '';
     deliveredFinal = false;
     if (shouldDeliver && cb && typeof cb.onFinal === 'function') {
@@ -158,6 +161,8 @@
     activeCb = cb || {};
     latestText = '';
     deliveredFinal = false;
+    const sid = ++sessionSeq;
+    activeSessionId = sid;
 
     if (cap.backend === 'native-mac') {
       listening = true;
@@ -165,6 +170,7 @@
       try {
         window.webkit.messageHandlers.hxVoice.postMessage({
           op: 'start',
+          sessionId: sid,
           lang: (typeof navigator !== 'undefined' && navigator.language) ? navigator.language : 'en-US',
         });
         if (activeCb.onStart) activeCb.onStart('native-mac');
@@ -172,6 +178,7 @@
       } catch (err) {
         listening = false;
         activeBackend = null;
+        activeSessionId = 0;
         const msg = (err && err.message) ? err.message : 'Could not start macOS Speech Recognition.';
         if (activeCb.onError) activeCb.onError(msg);
         activeCb = null;
@@ -234,8 +241,9 @@
   function stop(abortOnly) {
     if (!listening) return;
     if (activeBackend === 'native-mac') {
+      const sid = activeSessionId;
       try {
-        window.webkit.messageHandlers.hxVoice.postMessage({ op: abortOnly ? 'abort' : 'stop' });
+        window.webkit.messageHandlers.hxVoice.postMessage({ op: abortOnly ? 'abort' : 'stop', sessionId: sid });
       } catch (_) {}
       finishSession(!abortOnly);
       return;
@@ -252,6 +260,7 @@
 
   function _onNative(ev) {
     if (!ev || typeof ev !== 'object') return;
+    if (ev.sessionId != null && (!activeSessionId || Number(ev.sessionId) !== activeSessionId)) return;
     const t = ev.type;
     if (t === 'partial') {
       const txt = String(ev.text || '').trim();

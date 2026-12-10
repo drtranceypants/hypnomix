@@ -156,9 +156,35 @@ class MacBuildMinosGateTest(unittest.TestCase):
         txt = BUILD_DMG_PATH.read_text(encoding="utf-8")
         self.assertIn("target=x86_64-apple-macos12", txt)
         self.assertIn('min_os="12.0"', txt)
+        self.assertNotIn('min_os="13.0"', txt)
         self.assertIn("<key>LSMinimumSystemVersion</key><string>$min_os</string>", txt)
         self.assertIn('check_minos.py" --max-minos 12.7 --arch "$arch"', txt)
         self.assertIn("--exclude Contents/Resources/engine", txt)
+
+    def test_macos12_apple_silicon_skips_bundled_arm64_engine_for_rosetta_fallback(self):
+        from hypnomix.app import daw, engine_addon as EA
+        with tempfile.TemporaryDirectory() as td:
+            app = Path(td).resolve() / "Hypnomix.app"
+            py = app / "Contents" / "Resources" / "python" / "bin" / "python3"
+            kit = app / "Contents" / "Resources" / "engine" / "bin" / "hypnomix-engine"
+            kit.parent.mkdir(parents=True)
+            kit.write_text("#!/bin/sh\n", encoding="utf-8")
+            kit.chmod(0o755)
+            with mock.patch.object(EA.sys, "executable", str(py)), \
+                 mock.patch.object(daw.sys, "executable", str(py)), \
+                 mock.patch.object(EA.platform, "system", lambda: "Darwin"), \
+                 mock.patch.object(EA.platform, "machine", lambda: "arm64"), \
+                 mock.patch.object(EA.platform, "mac_ver", lambda: ("12.7.6", ("", "", ""), "arm64")), \
+                 mock.patch.dict("os.environ", {"HYPNOMIX_ENGINE": "", "HYPNOMIX_HOME": td}):
+                self.assertEqual(EA.platform_key(), "darwin-x86_64")
+                self.assertIsNone(EA.bundled_binary(check_os=True))
+                self.assertEqual(EA.bundled_binary(check_os=False), kit)
+                self.assertNotIn(kit, daw.candidates())
+                # On macOS 13+, bundled arm64 engine IS used
+                with mock.patch.object(EA.platform, "mac_ver", lambda: ("13.6", ("", "", ""), "arm64")):
+                    self.assertEqual(EA.platform_key(), "darwin-arm64")
+                    self.assertEqual(EA.bundled_binary(check_os=True), kit)
+                    self.assertIn(kit, daw.candidates())
 
     def test_parse_minos_build_version_and_legacy(self):
         mod = _load_check_minos()

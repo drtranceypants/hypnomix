@@ -2297,7 +2297,7 @@ button { cursor: default; }
 .app[data-view="dj"].bottom-min.dock-min { grid-template-rows: var(--app-h) minmax(var(--top-h), auto) minmax(0, 1fr) 0px max(30px, var(--status-h)) !important; }
 .app[data-view="dj"].top-min.bottom-min.dock-min { grid-template-rows: var(--app-h) 0px minmax(0, 1fr) 0px max(30px, var(--status-h)) !important; }
 .app[data-view="dj"] #main { overflow: hidden; overflow: clip; }
-.app[data-view="dj"] .main { display: flex; flex-direction: column; overflow: hidden; overflow: clip; }
+.app[data-view="dj"] .main { display: flex; flex-direction: column; overflow: clip; }
 .app[data-view="dj"] .main > .view { position: relative; inset: auto; }
 .app[data-view="dj"][data-dj-peek="arrange"] .view-arrange {
   display: flex; flex: none; height: var(--dj-peek-arr-h, var(--dj-peek-arr-min, 128px)); min-height: var(--dj-peek-arr-min, 108px); max-height: 65vh;

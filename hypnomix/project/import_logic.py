@@ -891,22 +891,48 @@ class Reader:
                 muted=ast["mute"], solo=ast["solo"], plugins=aux_plugs, notes=aux_notes,
             ))
 
-        # Enable insert Space D / ChromaVerb stand-ins on tracks/buses/master with warm, subtle wet mix.
+        # Enable non-bypassed insert Space D / ChromaVerb stand-ins on tracks/buses/master with warm, subtle wet mix,
+        # leaving explicitly bypassed reverbs switched off and updating the import report notes to match.
         for tr in tracks:
             if tr.get("key", "").startswith("aux"):
+                for p_ent in tr.get("plugins", []):
+                    if isinstance(p_ent, dict):
+                        p_ent.pop("bypassed", None)
                 continue
+            activated_reverb = False
             for p_ent in tr.get("plugins", []):
-                if isinstance(p_ent, dict) and p_ent.get("uri") == "urn:hypnomix:reverb" and not p_ent.get("active"):
+                if not isinstance(p_ent, dict):
+                    continue
+                was_bypassed = bool(p_ent.pop("bypassed", False))
+                if p_ent.get("uri") == "urn:hypnomix:reverb" and not p_ent.get("active") and not was_bypassed:
                     p_ent["ports"] = {"Pre-delay": 35.0, "Decay Time": 2.2, "Dry/Wet": 10.0, "Low Cut": 300.0,
                                       "High Cut": 5200.0, "High Damping Freq": 2600.0, "High Damping Ratio": 0.78,
                                       "Early Reflections": 18.0, "Diffusion": 80.0, "Stereo Width": 100.0, "Enable": 1}
                     p_ent["active"] = True
+                    activated_reverb = True
+            if activated_reverb and tr.get("notes"):
+                tr["notes"] = [
+                    n.replace("switched off and at its defaults", "switched on with warm 10% wet mix (2.2s decay)")
+                    if "HypnoMix Reverb stands in for it, switched off and at its defaults" in n else n
+                    for n in tr["notes"]
+                ]
+        activated_master_reverb = False
         for p_ent in master_plugins:
-            if isinstance(p_ent, dict) and p_ent.get("uri") == "urn:hypnomix:reverb" and not p_ent.get("active"):
+            if not isinstance(p_ent, dict):
+                continue
+            was_bypassed = bool(p_ent.pop("bypassed", False))
+            if p_ent.get("uri") == "urn:hypnomix:reverb" and not p_ent.get("active") and not was_bypassed:
                 p_ent["ports"] = {"Pre-delay": 20.0, "Decay Time": 1.4, "Dry/Wet": 6.0, "Low Cut": 250.0,
                                   "High Cut": 6500.0, "High Damping Freq": 3000.0, "High Damping Ratio": 0.7,
                                   "Early Reflections": 15.0, "Diffusion": 75.0, "Stereo Width": 100.0, "Enable": 1}
                 p_ent["active"] = True
+                activated_master_reverb = True
+        if activated_master_reverb and self.not_carried:
+            self.not_carried = [
+                n.replace("switched off and at its defaults", "switched on with warm 6% wet mix (1.4s decay)")
+                if n.startswith("Master (") and "HypnoMix Reverb stands in for it, switched off and at its defaults" in n else n
+                for n in self.not_carried
+            ]
 
         # Add a Song Start marker when audio regions start well past bar 1 (e.g. cycle-offset arrangements).
         markers = []
@@ -1295,7 +1321,10 @@ def carry_stock(x):
     notes = []
     carried = to_ports(params, notes) if params and to_ports is not None else None
     if carried is None:                                     # no settings to carry, or fewer than the mapper needs
-        return (dict(uri=uri, name=label, ports={}, active=False),
+        ent = dict(uri=uri, name=label, ports={}, active=False)
+        if x.get("bypassed"):
+            ent["bypassed"] = True
+        return (ent,
                 f"{name}: {label} stands in for it, switched off and at its defaults -- Logic's own settings for a "
                 f"built-in plug-in are not read from this package")
     ports, may_switch_on = carried

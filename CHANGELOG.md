@@ -7,7 +7,7 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## [1.3.2] - 2026-12-09
 
-`1.3.1` was superseded before public release so `1.3.2` is the first public `1.3` release with 100% green macOS and Windows CI (no `skip_checks`), consolidating the full Studio v1.3.2 feature wave below.
+`1.3.2` builds on `1.3.1` with 100% green macOS and Windows CI (no `skip_checks`), consolidating the full Studio v1.3.2 feature, UX, dual-installer, and Engine `0.5.2` wave below.
 
 ### Added
 

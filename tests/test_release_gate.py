@@ -486,7 +486,7 @@ class Packaging(unittest.TestCase):
         yml = read(".github/workflows/installers.yml")
         step = yml[yml.index("- name: Stable names"):yml.index("- name: Build provenance")]
         loops = [l.strip() for l in step.splitlines() if l.strip().startswith("for f in")]
-        self.assertEqual(len(loops), 3)
+        self.assertEqual(len(loops), 6)
         with tempfile.TemporaryDirectory() as td:
             for name, content in files.items():
                 (Path(td) / name).write_text(content, encoding="utf-8")
@@ -497,11 +497,16 @@ class Packaging(unittest.TestCase):
     def test_the_stable_names_point_at_the_one_installer_of_each_platform(self):
         after = self.stable_names({
             "Hypnomix-0.3.0-mac-arm64.dmg": "ARM", "Hypnomix-0.3.0-mac-x86_64.dmg": "INTEL",
-            "Hypnomix-0.3.0-windows-x64-setup.exe": "WIN"})
+            "Hypnomix-0.3.0-windows-x64-setup.exe": "WIN",
+            "Hypnomix-Standalone-0.3.0-mac-arm64.dmg": "ARM_S", "Hypnomix-Standalone-0.3.0-mac-x86_64.dmg": "INTEL_S",
+            "Hypnomix-Standalone-0.3.0-windows-x64-setup.exe": "WIN_S"})
         self.assertEqual(after["Hypnomix-mac-arm64.dmg"], "ARM")
         self.assertEqual(after["Hypnomix-mac-intel.dmg"], "INTEL")
         self.assertEqual(after["Hypnomix-windows-setup.exe"], "WIN")
-        self.assertNotIn("-full-", read(".github/workflows/installers.yml"))        # there is no second image to skip
+        self.assertEqual(after["Hypnomix-Standalone-mac-arm64.dmg"], "ARM_S")
+        self.assertEqual(after["Hypnomix-Standalone-mac-intel.dmg"], "INTEL_S")
+        self.assertEqual(after["Hypnomix-Standalone-windows-setup.exe"], "WIN_S")
+        self.assertNotIn("-full-", read(".github/workflows/installers.yml"))
 
 
 if __name__ == "__main__":

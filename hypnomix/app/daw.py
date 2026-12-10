@@ -176,25 +176,29 @@ def candidates():
     env = os.environ.get("HYPNOMIX_ENGINE") or os.environ.get("HYPNOMIX_ENGINE_BIN") or _conf().get("engine")
     if env:
         out.append(Path(env).expanduser())
-    add_cur, add_old = None, None
+    add_cur, add_old, bundled = None, None, None
     try:
         from hypnomix.app import engine_addon
         add = engine_addon.find()                        # the version this app names (else the newest other one, kept until the new one ran)
-        cur = engine_addon.manifest().get("engine", "")
+        cur = engine_addon.target_version()
         if add:
             if cur and add == engine_addon.program(cur):
                 add_cur = add
             else:
                 add_old = add
+        bundled = engine_addon.bundled_binary(check_os=True)
+        incompatible_bundled = engine_addon._bundled_arm64_incompatible_with_os()
     except Exception:
-        pass
+        incompatible_bundled = False
     if add_cur:
         out.append(add_cur)
     exe = Path(sys.executable).resolve()
     contents = app_contents()
-    if contents:                                         # inside Hypnomix.app: …/Contents/Resources/python/bin/python3
+    if bundled:
+        out.append(bundled)
+    elif contents and not incompatible_bundled:          # inside Hypnomix.app: …/Contents/Resources/python/bin/python3
         out.append(contents / "Resources" / "engine" / "bin" / NAME)
-    else:                                                # Windows DAW install (<app>/engine/bin/hypnomix-engine.exe) or venv
+    elif not contents:                                   # Windows DAW install (<app>/engine/bin/hypnomix-engine.exe) or venv
         if exe.parent.name.lower() == "python" and (exe.parent.parent / "launcher.pyw").is_file():
             out.append(exe.parent.parent / "engine" / "bin" / NAME)
         out.append(exe.parent / NAME)
@@ -3567,6 +3571,16 @@ def _expand_import_paths(payload):
                     root = upload_dir()
                     root.mkdir(mode=0o700, parents=True, exist_ok=True)
                     tidy_uploads(root)
+                    try:
+                        need = max(100_000_000, p_obj.stat().st_size * 12)
+                        free = shutil.disk_usage(root).free
+                        if free < need:
+                            raise RuntimeError(
+                                f"not enough free disk space to convert '{p_obj.name}' to WAV "
+                                f"(need ~{need // 1_000_000} MB, {free // 1_000_000} MB free)"
+                            )
+                    except OSError:
+                        pass
                     sub = root / secrets.token_hex(6)
                     sub.mkdir(mode=0o700)
                     try:

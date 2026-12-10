@@ -177,7 +177,7 @@ function chatView() {
   <div class="card"><textarea id="ctext" rows="3" placeholder="${C.listening ? 'Listening… speak now' : ready ? 'Ask, speak with Voice, or tell it what to do…' : 'Add a key and a model above first'}">${esc(C.draft)}</textarea>
     <div class="row"><button class="primary" id="csend" ${ready && !C.busy ? '' : 'disabled'}>Send</button>
       <button type="button" id="cvoice" class="${C.listening ? 'listening' : ''}" aria-pressed="${C.listening ? 'true' : 'false'}" title="Talk to the AI Assistant (Voice Mode)">${C.listening ? '● Listening… (click to send)' : '🎤 Voice'}</button>
-      <button type="button" id="cspeak" class="${window.HXVoice && window.HXVoice.isSpeakEnabled() ? 'on' : ''}" aria-pressed="${window.HXVoice && window.HXVoice.isSpeakEnabled() ? 'true' : 'false'}" title="Read Assistant replies aloud">${window.HXVoice && window.HXVoice.isSpeakEnabled() ? '🔊 Replies aloud: On' : '🔇 Replies aloud: Off'}</button>
+      <button type="button" id="cspeak" class="${typeof window !== 'undefined' && window.HXVoice && window.HXVoice.isSpeakEnabled() ? 'on' : ''}" aria-pressed="${typeof window !== 'undefined' && window.HXVoice && window.HXVoice.isSpeakEnabled() ? 'true' : 'false'}" title="Read Assistant replies aloud">${typeof window !== 'undefined' && window.HXVoice && window.HXVoice.isSpeakEnabled() ? '🔊 Replies aloud: On' : '🔇 Replies aloud: Off'}</button>
       ${S.state && S.state.chooser === false ? '' : '<button data-cpick="set">Attach a set…</button><button data-cpick="folder">Attach a folder…</button><button data-cpick="audio">Attach audio…</button>'}
       ${C.busy ? `<button id="cstop" ${C.stopping ? 'disabled' : ''}>${C.stopping ? 'Stopping…' : 'Stop'}</button>` : ''}</div></div>`;
 }
@@ -229,20 +229,30 @@ document.addEventListener('click', async e => {
       try { await post('/api/chat/send', {text: t}); } catch (err) { C.draft = t; if ($('#ctext')) $('#ctext').value = t; throw err; }
       await chatPoll(); }
     else if (b.id === 'cspeak') {
-      if (window.HXVoice) {
-        window.HXVoice.setSpeakEnabled(!window.HXVoice.isSpeakEnabled());
+      const voice = typeof window !== 'undefined' ? window.HXVoice : null;
+      if (voice) {
+        voice.setSpeakEnabled(!voice.isSpeakEnabled());
         chatDraw();
       }
     }
     else if (b.id === 'cvoice') {
-      if (!window.HXVoice) { (typeof showMsg === 'function' ? showMsg : alert)('Voice Mode is unavailable.'); return; }
-      if (window.HXVoice.isListening()) { window.HXVoice.stop(false); C.listening = false; chatDraw(); return; }
-      const ok = window.HXVoice.start({
+      const voice = typeof window !== 'undefined' ? window.HXVoice : null;
+      if (!voice) { (typeof showMsg === 'function' ? showMsg : alert)('Voice Mode is unavailable.'); return; }
+      if (voice.isListening()) { voice.stop(false); C.listening = false; chatDraw(); return; }
+      const curEl = $('#ctext');
+      const baseDraft = ((curEl ? curEl.value : C.draft) || '').trim();
+      const joinDraft = (txt) => (baseDraft && txt ? (baseDraft + ' ' + txt) : (txt || baseDraft));
+      const ok = voice.start({
         onStart: () => { C.listening = true; chatDraw(); },
-        onPartial: (txt) => { C.draft = txt; const el = $('#ctext'); if (el) el.value = txt; },
+        onPartial: (txt) => {
+          const combined = joinDraft((txt || '').trim());
+          C.draft = combined;
+          const el = $('#ctext');
+          if (el) el.value = combined;
+        },
         onFinal: async (txt) => {
           C.listening = false;
-          const clean = (txt || '').trim();
+          const clean = joinDraft((txt || '').trim()).trim();
           if (!clean) { chatDraw(); return; }
           const st = C.settings, p = st && st.providers.find(x => x.id === st.provider);
           const canSend = p && (p.no_key || p.key_hint) && p.model && !C.busy;

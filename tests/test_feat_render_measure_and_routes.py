@@ -292,7 +292,7 @@ class TestPluginAutoScanAndAudioToMidiResolution(unittest.TestCase):
     def test_plugin_search_dirs_macos_and_windows(self):
         from hypnomix.app import daw as DW
 
-        mac_dirs = [str(p) for p in DW.plugin_search_dirs("darwin")]
+        mac_dirs = [p.as_posix() for p in DW.plugin_search_dirs("darwin")]
         self.assertIn("/Library/Audio/Plug-Ins/Components", mac_dirs)
         self.assertIn("/Library/Audio/Plug-Ins/VST3", mac_dirs)
         self.assertIn("/Library/Audio/Plug-Ins/CLAP", mac_dirs)

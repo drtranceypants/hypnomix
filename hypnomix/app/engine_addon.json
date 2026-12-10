@@ -5,13 +5,15 @@
   "public_key": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAhG+mxa+9jS/TASVtZY2zOO9S75/FuC0SMlTd7fV69Dc=\n-----END PUBLIC KEY-----\n",
   "platforms": {
     "darwin-arm64": {
-      "url": "https://github.com/drtranceypants/hypnomix/releases/download/v1.3.2/HypnoMix-engine-0.5.2-mac-arm64.tar.gz",
+      "engine": "0.5.2",
+      "url": "https://github.com/drtranceypants/hypnomix/releases/download/engine-0.5.2/HypnoMix-engine-0.5.2-mac-arm64.tar.gz",
       "sha256": "be735b3c5a517faf34c78c7e84ead24b88aede994b7a91adefd31a26a2efcc83",
       "size": 27116836,
       "signature": "",
       "min_os": "macOS 13"
     },
     "darwin-x86_64": {
+      "engine": "0.5.1",
       "url": "https://github.com/drtranceypants/hypnomix/releases/download/v1.1.1/HypnoMix-engine-0.5.1-mac-intel.tar.gz",
       "sha256": "c0afdc74066f7bba62a69b8f4eaa77bfaa01b3e4edec971af855e5d09bde6277",
       "size": 47994727,
@@ -20,6 +22,7 @@
       "min_os": "macOS 11"
     },
     "windows-x64": {
+      "engine": "0.5.1",
       "url": "https://github.com/drtranceypants/hypnomix/releases/download/v1.1.1/HypnoMix-engine-0.5.1-windows-x64.tar.gz",
       "sha256": "1526249063a51bb1a3253a15bd3b75bdeca837da0d1ebf7c2a081b2b6b11d441",
       "size": 94928760,
