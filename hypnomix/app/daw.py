@@ -1434,6 +1434,17 @@ def export_prepare_handle(body):
         except OSError as e:
             return _disk_error_response(e, f"create stems folder in {folder_p}", extra={"ok": False})
         stems_folder = str(tmp)
+    dither = (_text(body, "dither", required=False) or "none").strip().lower()
+    if dither not in ("none", "triangular", "shaped", "rectangular", "tri", "rect"):
+        dither = "none"
+    mono = bool(body.get("mono") or body.get("convert_to_mono"))
+    realtime = bool(body.get("realtime"))
+    normalize = bool(body.get("normalize"))
+    include_master_chain = bool(body.get("include_master_chain") or body.get("via_master"))
+    try:
+        tail_seconds = max(0.0, min(30.0, float(body.get("tail_seconds") or 0.0)))
+    except (TypeError, ValueError):
+        tail_seconds = 0.0
     return 200, {
         "stems_folder": stems_folder,
         "ok": True,
@@ -1443,16 +1454,51 @@ def export_prepare_handle(body):
         "wav_path": str(wav_path),
         "final_path": str(final_path),
         "needs_transcode": fmt != "wav",
+        "dither": dither,
+        "mono": mono,
+        "realtime": realtime,
+        "normalize": normalize,
+        "include_master_chain": include_master_chain,
+        "via_master": include_master_chain,
+        "tail_seconds": tail_seconds,
     }
 
 
-def _encode_cmd(ff, wav_p, final_p, fmt, bit_depth):
+def _encode_cmd(ff, wav_p, final_p, fmt, bit_depth, mono=False):
     cmd = [ff, "-y", "-hide_banner", "-loglevel", "error", "-i", str(wav_p)]
+    if mono:
+        cmd += ["-ac", "1"]
     if fmt == "flac":
         return cmd + ["-sample_fmt", "s16" if bit_depth <= 16 else "s32", str(final_p)]
     if fmt == "mp3":
         return cmd + ["-codec:a", "libmp3lame", "-b:a", "320k", str(final_p)]
     raise ValueError(f"unsupported export format: {fmt}")
+
+
+def _postprocess_wav_inplace(wav_p, mono=False, normalize=False, bit_depth=24):
+    """Optional mono downmix and/or 0 dBFS peak normalize on an exported WAV file."""
+    if not mono and not normalize:
+        return
+    import numpy as np
+    import soundfile as sf
+
+    info = sf.info(str(wav_p))
+    y, sr = sf.read(str(wav_p), always_2d=True, dtype="float64")
+    if mono and y.shape[1] > 1:
+        y = np.mean(y, axis=1, keepdims=True)
+    if normalize and y.size > 0:
+        peak = float(np.max(np.abs(y)))
+        if peak > 1e-9:
+            y = y * (0.9999 / peak)
+    subtype = info.subtype
+    if not sf.check_format("WAV", subtype):
+        subtype = {16: "PCM_16", 32: "FLOAT"}.get(int(bit_depth or 24), "PCM_24")
+    tmp = wav_p.parent / f".{wav_p.name}.post.wav"
+    try:
+        sf.write(str(tmp), y, sr, subtype=subtype)
+        os.replace(tmp, wav_p)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def _parse_export_bit_depth(raw):
@@ -1470,14 +1516,32 @@ def _parse_export_bit_depth(raw):
 
 
 def _finalize_stems(body, fmt):
-    """Stems in FLAC or MP3: the engine wrote WAV stems into a hidden ".stems-*" folder (export-prepare); each is encoded into
-    the folder above it under the same name, then the WAVs and that folder go. Only files in such a folder are read or removed."""
+    """Stems in FLAC/MP3 (or WAV with mono/normalize post-processing): encode or post-process exported stems."""
+    mono = bool(body.get("mono") or body.get("convert_to_mono"))
+    normalize = bool(body.get("normalize"))
+    bit_depth = _parse_export_bit_depth(body.get("bit_depth"))
+    if fmt == "wav":
+        wavs = []
+        for raw in body.get("wav_paths") or []:
+            if not isinstance(raw, str) or not raw.strip():
+                continue
+            p = Path(raw).expanduser().resolve()
+            if p.suffix.lower() != ".wav" or not p.is_file():
+                continue
+            wavs.append(p)
+        out, failed = [], []
+        for wav_p in wavs:
+            try:
+                _postprocess_wav_inplace(wav_p, mono=mono, normalize=normalize, bit_depth=bit_depth)
+                out.append(str(wav_p))
+            except Exception as e:
+                failed.append(f"{wav_p.name}: {e}")
+        return 200, {"ok": not failed, "paths": out, "failed": failed}
     if fmt not in ("flac", "mp3"):
         raise ValueError(f"unsupported stems format: {fmt}")
     ff = _find_ffmpeg()
     if not ff:
         raise RuntimeError("ffmpeg is required to encode FLAC or MP3 stems")
-    bit_depth = _parse_export_bit_depth(body.get("bit_depth"))
     wavs = []
     for raw in body.get("wav_paths") or []:
         if not isinstance(raw, str) or not raw.strip():
@@ -1495,7 +1559,9 @@ def _finalize_stems(body, fmt):
             failed.append(f"{wav_p.name}: not written")
             continue
         try:
-            proc = subprocess.run(_encode_cmd(ff, wav_p, final_p, fmt, bit_depth), capture_output=True, text=True,
+            if mono or normalize:
+                _postprocess_wav_inplace(wav_p, mono=mono, normalize=normalize, bit_depth=bit_depth)
+            proc = subprocess.run(_encode_cmd(ff, wav_p, final_p, fmt, bit_depth, mono=mono), capture_output=True, text=True,
                                   encoding="utf-8", errors="replace", timeout=300, **tools.no_window_kwargs())
             if proc.returncode != 0 or not final_p.is_file():
                 failed.append(f"{wav_p.name}: " + ((proc.stderr or "encoding failed").strip()[-200:]))
@@ -1518,10 +1584,12 @@ def _finalize_stems(body, fmt):
 
 
 def export_finalize_handle(body):
-    """POST /api/daw/export-finalize: transcode temporary bounced WAV(s) to FLAC or MP3 when requested."""
+    """POST /api/daw/export-finalize: transcode temporary bounced WAV(s) to FLAC or MP3 (and optional mono/normalize)."""
     if not isinstance(body, dict):
         raise ValueError("body must be a JSON object")
     fmt = (_text(body, "format", required=False) or "wav").strip().lower()
+    mono = bool(body.get("mono") or body.get("convert_to_mono"))
+    normalize = bool(body.get("normalize"))
     if "wav_paths" in body and body["wav_paths"] is not None:
         if not isinstance(body["wav_paths"], list):
             raise ValueError("wav_paths must be a list")
@@ -1529,7 +1597,12 @@ def export_finalize_handle(body):
     if fmt == "wav":
         final_raw = _text(body, "final_path", required=False)
         wav_raw = _text(body, "wav_path", required=False)
-        return 200, {"ok": True, "path": final_raw or wav_raw or ""}
+        target_raw = final_raw or wav_raw or ""
+        if target_raw and (mono or normalize):
+            p = Path(target_raw).expanduser().resolve()
+            if p.is_file() and p.suffix.lower() == ".wav":
+                _postprocess_wav_inplace(p, mono=mono, normalize=normalize, bit_depth=_parse_export_bit_depth(body.get("bit_depth")))
+        return 200, {"ok": True, "path": target_raw}
     if fmt not in ("flac", "mp3"):
         raise ValueError(f"unsupported export format: {fmt}")
 
@@ -1556,7 +1629,9 @@ def export_finalize_handle(body):
         raise RuntimeError("ffmpeg is required to encode FLAC or MP3 exports")
 
     final_p.parent.mkdir(parents=True, exist_ok=True)
-    cmd = _encode_cmd(ff, wav_p, final_p, fmt, bit_depth)
+    if mono or normalize:
+        _postprocess_wav_inplace(wav_p, mono=mono, normalize=normalize, bit_depth=bit_depth)
+    cmd = _encode_cmd(ff, wav_p, final_p, fmt, bit_depth, mono=mono)
 
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300,
@@ -1567,6 +1642,67 @@ def export_finalize_handle(body):
         if wav_p != final_p and wav_p.name.startswith(".") and wav_p.name.lower().endswith(".bounce.wav"):
             wav_p.unlink(missing_ok=True)
     return 200, {"ok": True, "path": str(final_p)}
+
+
+def export_project_handle(body):
+    """POST /api/daw/export-project: export the active Studio session to .als, .dawproject, or .rpp."""
+    if not isinstance(body, dict):
+        raise ValueError("body must be a JSON object")
+    from hypnomix.project import export_project as EP
+
+    fmt = (_text(body, "format", required=False) or "als").strip().lower().lstrip(".")
+    if fmt not in ("als", "dawproject", "rpp"):
+        raise ValueError(f"unsupported project export format: {fmt} (use als, dawproject, or rpp)")
+
+    session_raw = _text(body, "session", required=False) or ENGINE.session or (str(last_session()) if last_session() else "")
+    if not session_raw:
+        return 400, {"ok": False, "error": "no active Studio session to export"}
+    session_p = Path(session_raw).expanduser().resolve()
+    if not session_p.exists():
+        return 404, {"ok": False, "error": f"session not found: {session_p}"}
+
+    output_raw = _text(body, "output_path", required=False) or _text(body, "path", required=False)
+    if output_raw:
+        out_p = Path(output_raw).expanduser().resolve()
+        if out_p.suffix.lower() != f".{fmt}":
+            out_p = out_p.with_suffix(f".{fmt}")
+    else:
+        raw_folder = (_text(body, "folder", required=False) or "").strip()
+        if raw_folder:
+            cand = Path(raw_folder).expanduser()
+            if not cand.is_absolute():
+                cand = Path.home() / cand
+            folder_p = cand.resolve()
+        else:
+            folder_p = default_exports_dir()
+        raw_name = (_text(body, "name", required=False) or session_p.stem or "Untitled").strip()
+        safe_stem = re.sub(r'[\\/:*?"<>|]+', "_", raw_name).strip(" .") or "Untitled"
+        for known_ext in (".als", ".dawproject", ".rpp"):
+            if safe_stem.lower().endswith(known_ext):
+                safe_stem = safe_stem[:-len(known_ext)].strip(" .") or "Untitled"
+                break
+        folder_p.mkdir(parents=True, exist_ok=True)
+        out_p = folder_p / f"{safe_stem}.{fmt}"
+        k = 2
+        while out_p.exists():
+            out_p = folder_p / f"{safe_stem}_{k}.{fmt}"
+            k += 1
+
+    _fits(out_p)
+    try:
+        if fmt == "als":
+            written, rep, summary = EP.export_als(session_p, out_p)
+        else:
+            written, rep, summary = EP.export_session(session_p, out_p)
+    except SystemExit as e:
+        return 400, {"ok": False, "error": str(e)}
+    return 200, {
+        "ok": True,
+        "format": fmt,
+        "path": str(written),
+        "report": str(rep),
+        "summary": summary,
+    }
 
 
 def reveal_path(path_str=None):
@@ -5966,6 +6102,8 @@ def handle_post(path, body):
         return export_prepare_handle(body)
     if path == "/api/daw/export-finalize":
         return export_finalize_handle(body)
+    if path == "/api/daw/export-project":
+        return export_project_handle(body)
     if path == "/api/daw/modular-recording":
         return modular_recording_save(body)
     if path in ("/api/daw/pick-path", "/api/daw/pick"):

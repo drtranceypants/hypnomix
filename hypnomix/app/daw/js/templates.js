@@ -8,6 +8,63 @@
   'use strict';
   const HX = window.HX = window.HX || {};
   const DEFAULT_KEY = 'hx_default_template';
+  const ENGINE_DEFAULT_NAME = 'HypnoMix Default';
+  let engineTemplatesCache = [];
+
+  function hasEngineTool(name) {
+    if (!HX.mcp || !HX.mcp.connected || typeof HX.mcp.call !== 'function') return false;
+    const alt = name.includes('/') ? name.replace(/\//g, '_') : name.replace(/_/, '/');
+    if (Array.isArray(HX.mcp.tools)) return HX.mcp.tools.includes(name) || HX.mcp.tools.includes(alt);
+    return typeof HX.mcp.has === 'function' && !!(HX.mcp.has(name) || HX.mcp.has(alt));
+  }
+  function engineToolName(name) {
+    const alt = name.includes('/') ? name.replace(/\//g, '_') : name.replace(/_/, '/');
+    if (HX.mcp && Array.isArray(HX.mcp.tools) && !HX.mcp.tools.includes(name) && HX.mcp.tools.includes(alt)) return alt;
+    return name;
+  }
+
+  async function listEngineTemplates() {
+    if (!hasEngineTool('session_list_templates')) {
+      engineTemplatesCache = [];
+      return [];
+    }
+    try {
+      const res = await HX.mcp.call(engineToolName('session_list_templates'), {}, { quiet: true });
+      const raw = Array.isArray(res) ? res : ((res && (res.templates || res.items)) || []);
+      engineTemplatesCache = raw.map((item) => {
+        const name = typeof item === 'string' ? item : String((item && (item.name || item.id)) || '');
+        if (!name) return null;
+        return {
+          id: 'engine:' + name,
+          engineName: name,
+          engineTemplate: true,
+          name,
+          description: (item && item.description) || 'Saved engine session template (full tracks, plugins, sends & routing)',
+          path: (item && item.path) || '',
+          tempo: (item && item.tempo) || null,
+          tracks: (item && Array.isArray(item.tracks)) ? item.tracks : null,
+        };
+      }).filter(Boolean);
+      return engineTemplatesCache.slice();
+    } catch (_) {
+      return engineTemplatesCache.slice();
+    }
+  }
+
+  async function saveEngineTemplate(name, description, overwrite) {
+    const cleanName = String(name || '').trim() || ENGINE_DEFAULT_NAME;
+    const desc = String(description || 'HypnoMix Studio session template').trim();
+    if (!hasEngineTool('session_save_template')) {
+      return { ok: false, localOnly: true, name: cleanName };
+    }
+    const res = await HX.mcp.call(engineToolName('session_save_template'), {
+      name: cleanName,
+      description: desc,
+      overwrite: overwrite !== false,
+    });
+    await listEngineTemplates().catch(() => {});
+    return Object.assign({ ok: true, engineTemplate: true, name: cleanName }, res || {});
+  }
 
   const STARTERS = [
     {
@@ -106,19 +163,35 @@
         name: t.name || 'Track',
         kind: t.kind || 'audio',
         color: t.color || '#61afef',
+        faderDb: Number.isFinite(t.faderDb) ? t.faderDb : 0,
+        pan: Number.isFinite(t.pan) ? t.pan : 0,
+        ioRouting: t.ioRouting ? Object.assign({}, t.ioRouting) : null,
+        devices: Array.isArray(t.devices) ? t.devices.map((d) => ({ name: d.name, uri: d.uri, on: d.on !== false })) : [],
+        sends: Array.isArray(t.sends) ? t.sends.map((s) => ({ name: s.name, db: s.db, postFader: s.postFader !== false })) : [],
       }));
     const sig = Array.isArray(sess.sig) ? sess.sig : (Array.isArray(sess.timeSig) ? sess.timeSig : [4, 4]);
+    const useEngine = hasEngineTool('session_save_template');
     const tpl = {
       id: 'default',
       name: (sess.name ? sess.name + ' (Default)' : 'Default Template'),
-      description: 'Saved default template (' + tracks.length + ' tracks).',
+      engineName: useEngine ? ENGINE_DEFAULT_NAME : null,
+      engineTemplate: useEngine,
+      description: useEngine
+        ? 'Full engine default template (' + tracks.length + ' tracks, devices, routing & sends).'
+        : 'Saved default template (' + tracks.length + ' tracks).',
       tempo: Number(sess.tempo) || 120,
       timeSig: sig.slice(0, 2),
       tracks,
       savedAt: new Date().toISOString(),
     };
     const ok = saveDefault(tpl);
-    if (HX.toast) {
+    if (useEngine) {
+      saveEngineTemplate(ENGINE_DEFAULT_NAME, tpl.description, true).then(() => {
+        if (HX.toast) HX.toast('Saved full current set as Default Template (with devices, routing & sends)', 3500);
+      }).catch((err) => {
+        if (HX.toast) HX.toast('Saved local default; engine template failed: ' + (err && err.message ? err.message : err), 4200);
+      });
+    } else if (HX.toast) {
       HX.toast(ok ? 'Saved current session as Default Template' : 'Could not save Default Template', 3500);
     }
     return ok ? tpl : null;
@@ -171,10 +244,11 @@
     if (!tpl) return false;
     if (HX.mcp && HX.mcp.connected && HX.api && HX.api.inApp) {
       try {
+        const templateArg = (tpl.engineTemplate && (tpl.engineName || tpl.name)) ? (tpl.engineName || tpl.name) : tpl.id;
         const res = await HX.api.post('/api/daw/new', {
           folder: (HX.S && HX.S.session && HX.S.session.folder) || '',
           name: tpl.name + ' Session',
-          template: tpl.id,
+          template: templateArg,
         });
         if (HX.toast) HX.toast('Created session from template: ' + tpl.name, 3500);
         return res;
@@ -273,7 +347,15 @@
     list.style.margin = '12px 0';
 
     const savedDef = loadDefault();
-    const items = savedDef ? [savedDef].concat(STARTERS) : STARTERS.slice();
+    const engItems = engineTemplatesCache.filter((et) => !(savedDef && savedDef.engineName && et.engineName === savedDef.engineName));
+    const items = (savedDef ? [savedDef] : []).concat(engItems, STARTERS);
+    if (hasEngineTool('session_list_templates') && !openModal._refreshing) {
+      openModal._refreshing = true;
+      listEngineTemplates().then((loaded) => {
+        openModal._refreshing = false;
+        if (modalEl && loaded && loaded.length) openModal();
+      }).catch(() => { openModal._refreshing = false; });
+    }
 
     items.forEach((tpl) => {
       const row = document.createElement('button');
@@ -311,7 +393,9 @@
       meta.style.fontSize = '12px';
       meta.style.flexShrink = '0';
       meta.style.whiteSpace = 'nowrap';
-      meta.textContent = (tpl.tempo || 120) + ' BPM · ' + (tpl.tracks ? tpl.tracks.length : 0) + ' trk';
+      meta.textContent = tpl.engineTemplate && !tpl.tracks
+        ? 'Engine Template'
+        : ((tpl.tempo || 120) + ' BPM · ' + (tpl.tracks ? tpl.tracks.length : 0) + ' trk');
 
       row.appendChild(left);
       row.appendChild(meta);
@@ -399,9 +483,12 @@
 
   HX.templates = {
     DEFAULT_KEY,
+    ENGINE_DEFAULT_NAME,
     STARTERS,
     loadDefault,
     saveDefault,
+    listEngineTemplates,
+    saveEngineTemplate,
     snapshotCurrentAsDefault,
     applyTemplate,
     collectAll,

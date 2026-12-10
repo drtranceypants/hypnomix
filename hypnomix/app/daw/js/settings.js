@@ -100,6 +100,41 @@
   const LIVE_SWAP_AUDIO_KEYS = ['input_device', 'output_device', 'sample_rate', 'buffer_size'];
   const canSwapLive = () => !!(HX.mcp && HX.mcp.connected && typeof HX.mcp.has === 'function' && HX.mcp.has('audio_set_device'));
   const restartAudioKeys = () => (canSwapLive() ? ['backend'] : ['backend'].concat(LIVE_SWAP_AUDIO_KEYS));
+  function hasEngineTool(name) {
+    if (!HX.mcp || !HX.mcp.connected || typeof HX.mcp.call !== 'function') return false;
+    const alt = name.includes('/') ? name.replace(/\//g, '_') : name.replace(/_/, '/');
+    if (Array.isArray(HX.mcp.tools)) return HX.mcp.tools.includes(name) || HX.mcp.tools.includes(alt);
+    return typeof HX.mcp.has === 'function' && !!(HX.mcp.has(name) || HX.mcp.has(alt));
+  }
+  function engineToolName(name) {
+    const alt = name.includes('/') ? name.replace(/\//g, '_') : name.replace(/_/, '/');
+    if (HX.mcp && Array.isArray(HX.mcp.tools) && !HX.mcp.tools.includes(name) && HX.mcp.tools.includes(alt)) return alt;
+    return name;
+  }
+  function getEngineCapabilities() {
+    return {
+      surfaces: hasEngineTool('surface_list') && hasEngineTool('surface_set_active'),
+      surfacePorts: hasEngineTool('surface_set_ports'),
+      reducedLatencyMonitoring: hasEngineTool('session_set_reduced_latency_monitoring'),
+      pdcToggle: hasEngineTool('session_set_pdc') || hasEngineTool('engine_set_pdc'),
+      driverErrorComp: hasEngineTool('audio_set_latency_compensation') || hasEngineTool('engine_set_driver_error_comp'),
+      dspThreads: hasEngineTool('engine_set_dsp_threads'),
+      midiClockDelay: hasEngineTool('sync_set_midi_clock_delay') || hasEngineTool('transport_set_midi_clock_delay'),
+    };
+  }
+  function makeHonestBadge(live, liveLabel, fallbackLabel) {
+    return h('span.st-cap-badge' + (live ? '.live' : '.readonly'), {
+      style: {
+        display: 'inline-block',
+        marginLeft: '6px',
+        padding: '1px 6px',
+        borderRadius: '4px',
+        fontSize: '10px',
+        fontWeight: '600',
+        opacity: live ? '0.95' : '0.78',
+      },
+    }, live ? liveLabel : fallbackLabel);
+  }
   const DEFAULT_BACKENDS = ['CoreAudio', 'JACK', 'PortAudio', 'None (Dummy)'];
   const DEFAULT_SAMPLE_RATES = [44100, 48000, 88200, 96000];
   const DEFAULT_BUFFER_SIZES = [32, 64, 128, 256, 512, 1024, 2048];
@@ -296,10 +331,45 @@
     pluginBlocklist: [],
     pluginBypassed: [],
     pluginCount: null,
+    engineSurfaces: null,
     followMode: (HX.prefs && typeof HX.prefs.get === 'function' ? HX.prefs.get('followMode', 'page') : 'page') || 'page',
     masterMono: false,
   };
   state.appliedAudio = clone(state.settings.audio);
+
+  async function refreshEngineSurfaces() {
+    if (!hasEngineTool('surface_list')) {
+      state.engineSurfaces = null;
+      return null;
+    }
+    try {
+      const res = await HX.mcp.call(engineToolName('surface_list'), {}, { quiet: true });
+      const list = Array.isArray(res)
+        ? res
+        : (res && (res.surfaces || res.protocols || res.items)) || [];
+      const norm = list.map((s) => ({
+        name: String((s && (s.name || s.id)) || ''),
+        active: !!(s && (s.active || s.enabled)),
+        inputPort: String((s && (s.input_port || s.inputPort || s.input || '')) || ''),
+        outputPort: String((s && (s.output_port || s.outputPort || s.output || '')) || ''),
+      })).filter((s) => s.name);
+      state.engineSurfaces = norm;
+      const activeList = norm.filter((s) => s.active).slice(0, 6);
+      if (activeList.length) {
+        const slots = Array.from({ length: 6 }, (_, i) => {
+          const item = activeList[i];
+          return item
+            ? { slot: i + 1, surface: item.name, inputId: item.inputPort, outputId: item.outputPort }
+            : { slot: i + 1, surface: 'None', inputId: '', outputId: '' };
+        });
+        state.settings.midi.control_surfaces = slots;
+        saveStoredSettings(state.settings);
+      }
+      return norm;
+    } catch (_) {
+      return state.engineSurfaces;
+    }
+  }
 
   let prevFocus = null;
   let modalEl = null;
@@ -1128,6 +1198,15 @@
       'audio device driver coreaudio jack portaudio input output headphone cue'
     );
 
+    const caps = getEngineCapabilities();
+    const pushDriverErrorComp = (val) => {
+      const tool = hasEngineTool('audio_set_latency_compensation')
+        ? engineToolName('audio_set_latency_compensation')
+        : (hasEngineTool('engine_set_driver_error_comp') ? engineToolName('engine_set_driver_error_comp') : null);
+      if (tool) {
+        HX.mcp.call(tool, { ms: val, driver_error_comp_ms: val }, { quiet: true }).catch(() => {});
+      }
+    };
     const compRange = h('input.st-range#stErrCompRange', {
       type: 'range', min: '-50', max: '50', step: '0.1',
       'aria-label': 'Driver Error Compensation (ms)',
@@ -1139,7 +1218,11 @@
         updateLatencyHeaderPill();
         refreshLatencyCardsInPlace();
       },
-      onchange: (e) => setAudioDraft('driver_error_comp_ms', Number(e.target.value) || 0, true),
+      onchange: (e) => {
+        const val = Number(e.target.value) || 0;
+        setAudioDraft('driver_error_comp_ms', val, true);
+        pushDriverErrorComp(val);
+      },
     });
     compRange.value = String(a.driver_error_comp_ms || 0);
 
@@ -1149,9 +1232,11 @@
       onchange: (e) => {
         const val = Math.max(-500, Math.min(500, Number(e.target.value) || 0));
         setAudioDraft('driver_error_comp_ms', val, true);
+        pushDriverErrorComp(val);
       },
     });
     compNum.value = String(a.driver_error_comp_ms || 0);
+    const compNote = makeHonestBadge(caps.driverErrorComp, 'Engine synced', 'Readout offset only (engine driver offset is read-only)');
 
     const latencyGrid = h(
       'div.st-grid#stLatencyGrid',
@@ -1218,9 +1303,11 @@
         makeRow({
           tabLabel: 'Audio', sectionTitle: 'Sample Rate & Latency',
           title: 'Driver Error Compensation',
-          desc: 'Offset measured hardware loopback latency in milliseconds',
+          desc: caps.driverErrorComp
+            ? 'Offset measured hardware loopback latency in milliseconds (synced live to engine)'
+            : 'Offset measured hardware loopback latency in milliseconds (latency readout offset; engine driver offset is read-only)',
           keywords: 'driver error compensation ms loopback',
-          control: h('div.st-range-wrap', null, compRange, compNum, h('span.st-row-desc', null, 'ms')),
+          control: h('div.st-range-wrap', null, compRange, compNum, h('span.st-row-desc', null, 'ms'), compNote),
         }),
         h('div', { style: { paddingTop: '8px' } }, latencyGrid),
       ],
@@ -1628,9 +1715,16 @@
         const v = Math.max(-500, Math.min(500, Number(e.target.value) || 0));
         e.target.value = String(v);
         patchField('midi', 'midi_clock_delay_ms', v);
+        const clkTool = hasEngineTool('sync_set_midi_clock_delay')
+          ? engineToolName('sync_set_midi_clock_delay')
+          : (hasEngineTool('transport_set_midi_clock_delay') ? engineToolName('transport_set_midi_clock_delay') : null);
+        if (clkTool) {
+          HX.mcp.call(clkTool, { delay_ms: v, ms: v }, { quiet: true }).catch(() => {});
+        }
       },
     });
     delayNum.value = String(md.midi_clock_delay_ms || 0);
+    const midiCaps = getEngineCapabilities();
 
     const linkCard = makeCard(
       'Ableton Link & MIDI Clock',
@@ -1675,22 +1769,30 @@
         makeRow({
           tabLabel: 'Link & MIDI', sectionTitle: 'Ableton Link & MIDI Clock',
           title: 'MIDI Clock Delay',
-          desc: 'Fine timing offset for external MIDI clock receivers (ms)',
+          desc: midiCaps.midiClockDelay
+            ? 'Fine timing offset for external MIDI clock receivers (ms · synced live to engine)'
+            : 'Fine timing offset for external MIDI clock receivers (ms · saved preference; live offset requires engine 0.6.0+)',
           keywords: 'midi clock delay offset ms',
-          control: h('div.st-range-wrap', null, delayNum, h('span.st-row-desc', null, 'ms')),
+          control: h('div.st-range-wrap', null, delayNum, h('span.st-row-desc', null, 'ms'), makeHonestBadge(midiCaps.midiClockDelay, 'Engine live', 'Read-only on this engine')),
         }),
       ],
       'ableton link start stop sync midi clock delay'
     );
 
-    const surfaceProfiles = (HX.midiMap && Array.isArray(HX.midiMap.CONTROL_SURFACES) && HX.midiMap.CONTROL_SURFACES.length)
+    const baseProfiles = (HX.midiMap && Array.isArray(HX.midiMap.CONTROL_SURFACES) && HX.midiMap.CONTROL_SURFACES.length)
       ? HX.midiMap.CONTROL_SURFACES
       : FALLBACK_CONTROL_SURFACES;
-    const rawSurfaces = (HX.midiMap && typeof HX.midiMap.getSurfaces === 'function')
-      ? HX.midiMap.getSurfaces()
-      : (Array.isArray(md.control_surfaces) && md.control_surfaces.length === 6
-          ? md.control_surfaces
-          : Array.from({ length: 6 }, (_, i) => ({ slot: i + 1, surface: 'None', inputId: '', outputId: '' })));
+    const engineSurfNames = Array.isArray(state.engineSurfaces) ? state.engineSurfaces.map((s) => s.name) : [];
+    const surfaceProfiles = ['None'].concat(
+      Array.from(new Set(engineSurfNames.concat(baseProfiles).filter((n) => n && n !== 'None')))
+    );
+    const rawSurfaces = (Array.isArray(state.engineSurfaces) && Array.isArray(md.control_surfaces) && md.control_surfaces.length === 6)
+      ? md.control_surfaces
+      : ((HX.midiMap && typeof HX.midiMap.getSurfaces === 'function')
+        ? HX.midiMap.getSurfaces()
+        : (Array.isArray(md.control_surfaces) && md.control_surfaces.length === 6
+            ? md.control_surfaces
+            : Array.from({ length: 6 }, (_, i) => ({ slot: i + 1, surface: 'None', inputId: '', outputId: '' }))));
     const takeoverMode = (HX.midiMap && typeof HX.midiMap.getTakeoverMode === 'function')
       ? HX.midiMap.getTakeoverMode()
       : (md.takeover_mode || 'none');
@@ -1699,13 +1801,29 @@
     const outPortOpts = [{ value: '', label: 'None' }].concat(ports.outputs.map((p) => ({ value: p.id, label: p.name })));
 
     const updateSurfaceSlot = (slotNum, patch) => {
+      const prevSlot = rawSurfaces[slotNum - 1] || { slot: slotNum, surface: 'None', inputId: '', outputId: '' };
       if (HX.midiMap && typeof HX.midiMap.setSurface === 'function') {
         try { HX.midiMap.setSurface(slotNum, patch); } catch (_) {}
       }
-      const next = (HX.midiMap && typeof HX.midiMap.getSurfaces === 'function')
-        ? HX.midiMap.getSurfaces()
-        : rawSurfaces.map((s, idx) => (idx + 1 === slotNum ? Object.assign({}, s, patch) : s));
+      const next = rawSurfaces.map((s, idx) => (idx + 1 === slotNum ? Object.assign({}, s, patch) : s));
+      const updatedSlot = next[slotNum - 1] || {};
       patchField('midi', 'control_surfaces', next);
+      /* Wire directly to engine 0.6.0 surface_set_active & surface_set_ports */
+      if (hasEngineTool('surface_set_active') && patch.surface !== undefined && patch.surface !== prevSlot.surface) {
+        if (prevSlot.surface && prevSlot.surface !== 'None') {
+          HX.mcp.call(engineToolName('surface_set_active'), { name: prevSlot.surface, active: false }, { quiet: true }).catch(() => {});
+        }
+        if (updatedSlot.surface && updatedSlot.surface !== 'None') {
+          HX.mcp.call(engineToolName('surface_set_active'), { name: updatedSlot.surface, active: true }, { quiet: true }).catch(() => {});
+        }
+      }
+      if (hasEngineTool('surface_set_ports') && updatedSlot.surface && updatedSlot.surface !== 'None' && (patch.inputId !== undefined || patch.outputId !== undefined || patch.surface !== undefined)) {
+        HX.mcp.call(engineToolName('surface_set_ports'), {
+          name: updatedSlot.surface,
+          input_port: updatedSlot.inputId || '',
+          output_port: updatedSlot.outputId || '',
+        }, { quiet: true }).catch(() => {});
+      }
     };
 
     const surfaceRows = rawSurfaces.slice(0, 6).map((slotObj, i) => {
@@ -1726,7 +1844,7 @@
 
     const surfacesCard = makeCard(
       'Control Surfaces',
-      null,
+      makeHonestBadge(midiCaps.surfaces, 'Engine surfaces live', 'Local / Web MIDI profiles'),
       [
         h(
           'div.st-table-wrap',
@@ -1940,6 +2058,7 @@
       'plugins au vst3 vst2 lv2 rescan custom folder path'
     );
 
+    const plugCaps = getEngineCapabilities();
     const pdcCard = makeCard(
       'Delay Compensation (PDC)',
       null,
@@ -1947,21 +2066,41 @@
         makeRow({
           tabLabel: 'Plug-Ins', sectionTitle: 'Delay Compensation (PDC)',
           title: 'Plugin Delay Compensation (PDC)',
-          desc: 'Time-align tracks automatically to compensate for look-ahead & linear-phase plugins',
+          desc: plugCaps.pdcToggle
+            ? 'Time-align tracks automatically to compensate for look-ahead & linear-phase plugins'
+            : 'Engine always runs full automatic graph PDC (this toggle controls PDC readout in latency totals)',
           keywords: 'pdc delay compensation latency align',
-          control: makeSwitch('stPdc', p.pdc_enabled, 'Delay Compensation (PDC)', (v) => {
-            patchField('plugins', 'pdc_enabled', v);
-            updateLatencyHeaderPill();
-          }),
+          control: [
+            makeSwitch('stPdc', p.pdc_enabled, 'Delay Compensation (PDC)', (v) => {
+              patchField('plugins', 'pdc_enabled', v);
+              const pdcTool = hasEngineTool('session_set_pdc')
+                ? engineToolName('session_set_pdc')
+                : (hasEngineTool('engine_set_pdc') ? engineToolName('engine_set_pdc') : null);
+              if (pdcTool) HX.mcp.call(pdcTool, { enabled: !!v }, { quiet: true }).catch(() => {});
+              updateLatencyHeaderPill();
+            }),
+            makeHonestBadge(plugCaps.pdcToggle, 'Engine live', 'Engine-managed (always on)'),
+          ],
         }),
         makeRow({
           tabLabel: 'Plug-Ins', sectionTitle: 'Delay Compensation (PDC)',
           title: 'Reduced Latency When Monitoring',
-          desc: 'Minimize monitor path delay on live-monitored tracks (Ableton-style)',
+          desc: plugCaps.reducedLatencyMonitoring
+            ? 'Bypass monitor-path delay on live-monitored tracks via engine 0.6.0'
+            : 'Requires engine 0.6.0+ reduced-latency API; saved preference applies when supported',
           keywords: 'reduced latency monitoring live',
-          control: makeSwitch('stRedLat', p.reduced_latency_monitoring, 'Reduced Latency When Monitoring', (v) => {
-            patchField('plugins', 'reduced_latency_monitoring', v);
-          }),
+          control: [
+            makeSwitch('stRedLat', p.reduced_latency_monitoring, 'Reduced Latency When Monitoring', (v) => {
+              patchField('plugins', 'reduced_latency_monitoring', v);
+              if (hasEngineTool('session_set_reduced_latency_monitoring')) {
+                HX.mcp.call(engineToolName('session_set_reduced_latency_monitoring'), { enabled: !!v }, { quiet: true }).catch(() => {});
+              }
+              if (HX.lowLatency && typeof HX.lowLatency.configure === 'function') {
+                HX.lowLatency.configure({ reducedLatencyMonitoring: !!v });
+              }
+            }),
+            makeHonestBadge(plugCaps.reducedLatencyMonitoring, 'Engine 0.6.0 live', 'Requires engine 0.6.0+'),
+          ],
         }),
         makeRow({
           tabLabel: 'Plug-Ins', sectionTitle: 'Delay Compensation (PDC)',
@@ -2559,11 +2698,16 @@
         makeRow({
           tabLabel: 'Library & Files', sectionTitle: 'Project Files & History',
           title: 'Create Analysis Files',
-          desc: 'Cache waveform peaks and tempo/transient metadata beside audio files',
+          desc: 'Cache Studio waveform peak and transient analysis sidecars in session cache',
           keywords: 'create analysis files waveform cache asd',
-          control: makeSwitch('stAnalysisFiles', lib.create_analysis_files, 'Create Analysis Files', (v) => {
-            patchField('library', 'create_analysis_files', v);
-          }),
+          control: [
+            makeSwitch('stAnalysisFiles', lib.create_analysis_files, 'Create Analysis Files', (v) => {
+              patchField('library', 'create_analysis_files', v);
+              if (HX.prefs && typeof HX.prefs.set === 'function') HX.prefs.set('createAnalysisFiles', !!v);
+              emit('analysis-cache-pref', { enabled: !!v });
+            }),
+            makeHonestBadge(true, 'Studio cache', 'Studio cache'),
+          ],
         }),
       ],
       'library file folder collect external export autosave undo history analysis files'
@@ -2633,6 +2777,7 @@
     const activeBackend = (HX.engineState && HX.engineState.backend) || state.settings.audio.backend || 'CoreAudio';
     const cpuText = readCurrentCpuPct();
 
+    const engCaps = getEngineCapabilities();
     const perfCard = makeCard(
       'DSP & Metering',
       null,
@@ -2640,24 +2785,32 @@
         makeRow({
           tabLabel: 'CPU & Engine', sectionTitle: 'DSP & Metering',
           title: 'DSP Thread Count',
-          desc: 'Worker threads allocated for real-time audio graph processing',
+          desc: engCaps.dspThreads
+            ? 'Worker threads allocated for real-time audio graph processing (live engine control)'
+            : 'Worker thread preference (engine auto-manages DSP worker pool unless runtime thread API is exposed)',
           keywords: 'dsp threads cpu cores auto 2 4 8 12',
-          control: makeSeg(
-            [
-              { value: 'auto', label: 'Auto' },
-              { value: 2, label: '2' },
-              { value: 4, label: '4' },
-              { value: 8, label: '8' },
-              { value: 12, label: '12' },
-            ],
-            perf.dsp_threads,
-            (v) => {
-              const parsed = v === 'auto' ? 'auto' : Number(v);
-              patchField('performance', 'dsp_threads', parsed);
-              renderBody();
-            },
-            'DSP Thread Count'
-          ),
+          control: [
+            makeSeg(
+              [
+                { value: 'auto', label: 'Auto' },
+                { value: 2, label: '2' },
+                { value: 4, label: '4' },
+                { value: 8, label: '8' },
+                { value: 12, label: '12' },
+              ],
+              perf.dsp_threads,
+              (v) => {
+                const parsed = v === 'auto' ? 'auto' : Number(v);
+                patchField('performance', 'dsp_threads', parsed);
+                if (hasEngineTool('engine_set_dsp_threads')) {
+                  HX.mcp.call(engineToolName('engine_set_dsp_threads'), { threads: parsed === 'auto' ? 0 : parsed }, { quiet: true }).catch(() => {});
+                }
+                renderBody();
+              },
+              'DSP Thread Count'
+            ),
+            makeHonestBadge(engCaps.dspThreads, 'Engine live', 'Engine-managed (read-only)'),
+          ],
         }),
         makeRow({
           tabLabel: 'CPU & Engine', sectionTitle: 'DSP & Metering',
@@ -3251,6 +3404,9 @@
 
   async function refresh(refreshDevices) {
     const data = await fetchAudioState(!!refreshDevices);
+    if (hasEngineTool('surface_list')) {
+      await refreshEngineSurfaces().catch(() => {});
+    }
     if (state.open) {
       if (state.activeTab === 'plugins') {
         await refreshPluginHealth().catch(() => {});
@@ -3272,6 +3428,8 @@
     get,
     set,
     refresh,
+    refreshEngineSurfaces,
+    getEngineCapabilities,
     setTab,
     computeLatency,
     applyAudio,
@@ -3285,6 +3443,8 @@
       searchQuery: state.searchQuery,
       settings: clone(state.settings),
       devices: state.devices.slice(),
+      engineSurfaces: state.engineSurfaces ? clone(state.engineSurfaces) : null,
+      capabilities: getEngineCapabilities(),
       latency: computeLatency(),
       restartRequired: isAudioRestartNeeded(),
     }),

@@ -1473,9 +1473,9 @@
       const db = Math.round((-60 + n * 66) * 10) / 10;
       if (p.track) {
         if (typeof HX.edit === 'function') {
-          HX.edit({ trackId: p.track.id, param: 'vol' }, db, p.track.name + ' Volume');
+          HX.edit({ trackId: p.track.id, param: 'fader' }, db, p.track.name + ' Volume');
         } else {
-          p.track.vol = db;
+          p.track.faderDb = db;
         }
       }
       return;

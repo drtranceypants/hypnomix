@@ -11,6 +11,8 @@
   const holdingIds = new Set();
   let clipboardVal = null;
   let cleanupChain = Promise.resolve();
+  let rippleModeVal = false;
+  let rippleGuard = false;
 
   function ensureSessionHoldMap() {
     if (!S.session) return {};
@@ -131,6 +133,10 @@
     return out;
   }
 
+  function cloneMarker(m) {
+    return Object.assign({}, m);
+  }
+
   function snapshotTracks() {
     const tracks = {};
     let maxEnd = (S.session && S.session.lengthBeats) || 64;
@@ -143,6 +149,8 @@
     }
     return {
       tracks,
+      locators: (S.session && Array.isArray(S.session.locators)) ? S.session.locators.map(cloneMarker) : null,
+      sections: (S.session && Array.isArray(S.session.sections)) ? S.session.sections.map(cloneMarker) : null,
       lengthBeats: (S.session && S.session.lengthBeats) || maxEnd,
       clipId: S.ui ? S.ui.clipId : null,
     };
@@ -208,13 +216,22 @@
         t.clips.sort((a, b) => a.start - b.start);
       }
     }
-    if (snap.lengthBeats != null && S.session) S.session.lengthBeats = snap.lengthBeats;
+    if (S.session) {
+      if (Array.isArray(snap.locators)) S.session.locators = snap.locators.map(cloneMarker);
+      if (Array.isArray(snap.sections)) S.session.sections = snap.sections.map(cloneMarker);
+      if (snap.lengthBeats != null) S.session.lengthBeats = snap.lengthBeats;
+    }
     if (S.ui && snap.clipId !== undefined) S.ui.clipId = snap.clipId;
     if (HX.arrange) HX.arrange.dirty = true;
     HX.emit('clips');
+    if (Array.isArray(snap.locators) || Array.isArray(snap.sections)) HX.emit('locators');
   }
 
   const STEP_NAMES = {
+    session_insert_time: 'insert time',
+    'session/insert_time': 'insert time',
+    session_delete_time: 'delete time',
+    'session/delete_time': 'delete time',
     region_split: 'split region',
     region_move_to_sample: 'move region',
     region_copy_to_sample: 'copy region',
@@ -349,7 +366,7 @@
     try {
       const rg = (HX.mcp && typeof HX.mcp.trackRegions === 'function')
         ? await HX.mcp.trackRegions(trackId)
-        : await HX.mcp.call('track_get_regions', { track_id: trackId }, { quiet: true });
+        : await HX.mcp.call('track_get_regions', { id: trackId }, { quiet: true });
       for (const g of ((rg && (rg.regions || rg)) || [])) {
         const id = g && (g.regionId || g.region_id || g.id);
         if (id) out.add(id);
@@ -361,7 +378,7 @@
     try {
       const rg = (HX.mcp && typeof HX.mcp.trackRegions === 'function')
         ? await HX.mcp.trackRegions(trackId)
-        : await HX.mcp.call('track_get_regions', { track_id: trackId }, { quiet: true });
+        : await HX.mcp.call('track_get_regions', { id: trackId }, { quiet: true });
       let best = null, bestDist = Infinity;
       for (const g of ((rg && (rg.regions || rg)) || [])) {
         const id = g && (g.regionId || g.region_id || g.id);
@@ -405,8 +422,9 @@
       return !!(t && t.real);
     };
     const runInsertLive = async (at, dur) => {
-      if (hasTool('session_insert_time')) {
-        await step('session_insert_time', { start_samples: b2s(at), length_samples: b2s(dur) });
+      if (hasTool('session_insert_time') || hasTool('session/insert_time')) {
+        const toolName = hasTool('session_insert_time') ? 'session_insert_time' : 'session/insert_time';
+        await step(toolName, { at_sample: b2s(at), length_samples: b2s(dur) });
         return;
       }
       const beforeTracks = (op.before && op.before.tracks) || {};
@@ -445,8 +463,9 @@
       }
     };
     const runDeleteLive = async (start, end) => {
-      if (hasTool('session_delete_time')) {
-        await step('session_delete_time', { start_samples: b2s(start), end_samples: b2s(end) });
+      if (hasTool('session_delete_time') || hasTool('session/delete_time')) {
+        const toolName = hasTool('session_delete_time') ? 'session_delete_time' : 'session/delete_time';
+        await step(toolName, { start_sample: b2s(start), end_sample: b2s(end) });
         return;
       }
       const dur = end - start;
@@ -757,6 +776,15 @@
 
   function getRange() {
     const bEps = sampleEps();
+    const ts = S.ui && S.ui.timeSel;
+    if (ts && Number.isFinite(ts.start) && Number.isFinite(ts.end) && ts.end > ts.start + bEps) {
+      return {
+        start: ts.start,
+        end: ts.end,
+        source: 'marquee',
+        trackIds: Array.isArray(ts.trackIds) ? ts.trackIds.slice() : null,
+      };
+    }
     const lp = S.session && S.session.loop;
     if (lp && lp.on && lp.end > lp.start + bEps) {
       return { start: lp.start, end: lp.end, source: 'loop' };
@@ -772,10 +800,73 @@
     const bEps = sampleEps();
     const r = custom || getRange();
     if (!r || !(r.end > r.start + bEps)) {
-      if (HX.toast) HX.toast('Turn on Loop or select a clip to define a time range');
+      if (HX.toast) HX.toast('Select a time range, turn on Loop, or select a clip to define a time range');
       return null;
     }
     return r;
+  }
+
+  function rippleShiftMarkers(beforeSnap, at, deltaBeats) {
+    const bEps = sampleEps();
+    let locators = null;
+    if (Array.isArray(beforeSnap.locators)) {
+      locators = beforeSnap.locators.map((m) => {
+        const copy = cloneMarker(m);
+        if (typeof copy.beat === 'number' && copy.beat >= at - bEps) {
+          copy.beat = Math.max(0, copy.beat + deltaBeats);
+        }
+        return copy;
+      });
+    }
+    let sections = null;
+    if (Array.isArray(beforeSnap.sections)) {
+      sections = beforeSnap.sections.map((s) => {
+        const copy = cloneMarker(s);
+        if (typeof copy.start === 'number' && copy.start >= at - bEps) {
+          copy.start = Math.max(0, copy.start + deltaBeats);
+        } else if (typeof copy.start === 'number' && typeof copy.len === 'number' && copy.start + copy.len > at + bEps) {
+          copy.len = Math.max(0, copy.len + deltaBeats);
+        }
+        return copy;
+      });
+    }
+    return { locators, sections };
+  }
+
+  function rippleDeleteMarkers(beforeSnap, start, end) {
+    const bEps = sampleEps();
+    const dur = end - start;
+    let locators = null;
+    if (Array.isArray(beforeSnap.locators)) {
+      locators = [];
+      for (const m of beforeSnap.locators) {
+        const b = typeof m.beat === 'number' ? m.beat : 0;
+        if (b >= start - bEps && b < end - bEps) continue;
+        const copy = cloneMarker(m);
+        if (b >= end - bEps) copy.beat = Math.max(0, b - dur);
+        locators.push(copy);
+      }
+    }
+    let sections = null;
+    if (Array.isArray(beforeSnap.sections)) {
+      sections = [];
+      for (const s of beforeSnap.sections) {
+        const st = typeof s.start === 'number' ? s.start : 0;
+        const len = typeof s.len === 'number' ? s.len : 0;
+        const en = st + len;
+        if (st >= start - bEps && en <= end + bEps) continue;
+        const copy = cloneMarker(s);
+        if (st >= end - bEps) {
+          copy.start = Math.max(0, st - dur);
+        } else if (en > start + bEps) {
+          const overlap = Math.min(en, end) - Math.max(st, start);
+          copy.len = Math.max(0, len - overlap);
+          if (st > start) copy.start = start;
+        }
+        sections.push(copy);
+      }
+    }
+    return { locators, sections };
   }
 
   function rippleInsertGap(tracksMap, at, dur) {
@@ -857,13 +948,51 @@
     return r.start + '–' + r.end;
   }
 
-  function commitTime(label, key, before, nextTracks, plan) {
+  function commitTime(label, key, before, nextTracks, plan, markerState) {
     const after = {
       tracks: nextTracks,
+      locators: markerState ? markerState.locators : before.locators,
+      sections: markerState ? markerState.sections : before.sections,
       lengthBeats: computeMaxEnd(nextTracks, before.lengthBeats),
       clipId: before.clipId,
     };
     return HX.commit(label, [{ trackId: '', param: 'timeTracks', key, before, after, plan }]);
+  }
+
+  function setRippleMode(on) {
+    rippleModeVal = !!on;
+    if (S.ui) S.ui.rippleMode = rippleModeVal;
+    if (HX.emit) HX.emit('rippleMode', rippleModeVal);
+    if (HX.toast) HX.toast('Ripple Edit Mode ' + (rippleModeVal ? 'ON (clips & markers shift automatically)' : 'OFF'), 2000);
+    return rippleModeVal;
+  }
+
+  function toggleRippleMode() {
+    return setRippleMode(!rippleModeVal);
+  }
+
+  function rippleShiftAfter(atBeat, deltaBeats, opts) {
+    const bEps = sampleEps();
+    if (!(Math.abs(deltaBeats) > bEps)) return false;
+    const at = Math.max(0, Number(atBeat) || 0);
+    const before = snapshotTracks();
+    const next = deltaBeats > 0
+      ? rippleInsertGap(before.tracks, at, deltaBeats)
+      : rippleDeleteRange(before.tracks, at, at - deltaBeats);
+    const markers = deltaBeats > 0
+      ? rippleShiftMarkers(before, at, deltaBeats)
+      : rippleDeleteMarkers(before, at, at - deltaBeats);
+    const plan = deltaBeats > 0
+      ? { kind: 'insert', at, dur: deltaBeats }
+      : { kind: 'delete', start: at, end: at - deltaBeats, dur: -deltaBeats };
+    const label = (opts && opts.label) || (deltaBeats > 0 ? 'Ripple insert' : 'Ripple delete');
+    rippleGuard = true;
+    try {
+      commitTime(label, deltaBeats > 0 ? 'rippleInsert' : 'rippleDelete', before, next, plan, markers);
+    } finally {
+      rippleGuard = false;
+    }
+    return true;
   }
 
   const T = (HX.timeOps = {
@@ -894,13 +1023,18 @@
       return cleanupUnreferencedHolds({ scanTracks: false });
     },
 
+    setRippleMode,
+    toggleRippleMode,
+    rippleShiftAfter,
+
     insertSilence(customRange) {
       const r = requireRange(customRange);
       if (!r) return false;
       const before = snapshotTracks();
       const dur = r.end - r.start;
       const next = rippleInsertGap(before.tracks, r.start, dur);
-      commitTime('Insert silence (' + fmtRange(r) + ')', 'insertSilence', before, next, { kind: 'insert', at: r.start, dur });
+      const markers = rippleShiftMarkers(before, r.start, dur);
+      commitTime('Insert silence (' + fmtRange(r) + ')', 'insertSilence', before, next, { kind: 'insert', at: r.start, dur }, markers);
       return true;
     },
 
@@ -911,13 +1045,14 @@
       const dur = r.end - r.start;
       const slice = extractRange(before.tracks, r.start, r.end);
       const next = rippleInsertGap(before.tracks, r.end, dur);
+      const markers = rippleShiftMarkers(before, r.end, dur);
       for (const id of Object.keys(slice)) {
         for (const c of slice[id]) {
           next[id].push(shiftClip(c, r.end, true));
         }
         next[id].sort((a, b) => a.start - b.start);
       }
-      commitTime('Duplicate time (' + fmtRange(r) + ')', 'duplicateTime', before, next, { kind: 'duplicate', start: r.start, end: r.end, dur });
+      commitTime('Duplicate time (' + fmtRange(r) + ')', 'duplicateTime', before, next, { kind: 'duplicate', start: r.start, end: r.end, dur }, markers);
       return true;
     },
 
@@ -926,7 +1061,8 @@
       if (!r) return false;
       const before = snapshotTracks();
       const next = rippleDeleteRange(before.tracks, r.start, r.end);
-      commitTime('Delete time (' + fmtRange(r) + ')', 'deleteTime', before, next, { kind: 'delete', start: r.start, end: r.end, dur: r.end - r.start });
+      const markers = rippleDeleteMarkers(before, r.start, r.end);
+      commitTime('Delete time (' + fmtRange(r) + ')', 'deleteTime', before, next, { kind: 'delete', start: r.start, end: r.end, dur: r.end - r.start }, markers);
       return true;
     },
 
@@ -968,7 +1104,8 @@
       }
       clipboardVal = { dur, tracks: extractRange(before.tracks, r.start, r.end), clipSources };
       const next = rippleDeleteRange(before.tracks, r.start, r.end);
-      commitTime('Cut time (' + fmtRange(r) + ')', 'cutTime', before, next, { kind: 'cut', start: r.start, end: r.end, dur, clipSources });
+      const markers = rippleDeleteMarkers(before, r.start, r.end);
+      commitTime('Cut time (' + fmtRange(r) + ')', 'cutTime', before, next, { kind: 'cut', start: r.start, end: r.end, dur, clipSources }, markers);
       return true;
     },
 
@@ -985,6 +1122,7 @@
       const before = snapshotTracks();
       const dur = clipboardVal.dur;
       const next = rippleInsertGap(before.tracks, at, dur);
+      const markers = rippleShiftMarkers(before, at, dur);
       for (const id of Object.keys(next)) {
         const clips = clipboardVal.tracks[id] || [];
         for (const c of clips) {
@@ -993,10 +1131,47 @@
         next[id].sort((a, b) => a.start - b.start);
       }
       const label = 'Paste time at ' + (HX.bbtStr ? HX.bbtStr(at) : at);
-      commitTime(label, 'pasteTime', before, next, { kind: 'paste', at, dur, clipSources: clipboardVal.clipSources || null });
+      commitTime(label, 'pasteTime', before, next, { kind: 'paste', at, dur, clipSources: clipboardVal.clipSources || null }, markers);
       return true;
     },
   });
+
+  Object.defineProperty(T, 'rippleMode', {
+    configurable: true,
+    enumerable: true,
+    get() { return rippleModeVal; },
+    set(v) { setRippleMode(v); },
+  });
+
+  if (HX.on) {
+    HX.on('edit', (entry) => {
+      if (!rippleModeVal || rippleGuard || !entry || !Array.isArray(entry.ops)) return;
+      for (const op of entry.ops) {
+        if (!op || op.param === 'timeTracks') return;
+        if ((op.param === 'regionRemove' || op.param === 'clipRemove' || op.param === 'clipDelete') && op.before && !op.after) {
+          const c = op.before.clip || op.before;
+          if (c && Number.isFinite(c.start) && Number.isFinite(c.len) && c.len > sampleEps()) {
+            rippleShiftAfter(c.start, -c.len, { label: 'Ripple close gap' });
+            return;
+          }
+        } else if ((op.param === 'clipAdd' || op.param === 'regionAdd' || op.param === 'midiClipCapture') && !op.before && op.after) {
+          const c = op.after.clip || op.after;
+          if (c && Number.isFinite(c.start) && Number.isFinite(c.len) && c.len > sampleEps()) {
+            /* Only ripple downstream clips strictly after clip start (don't shift the newly added clip itself) */
+            const at = c.start + c.len;
+            const before = snapshotTracks();
+            const markers = rippleShiftMarkers(before, c.start + sampleEps(), c.len);
+            if (S.session) {
+              if (Array.isArray(markers.locators)) S.session.locators = markers.locators;
+              if (Array.isArray(markers.sections)) S.session.sections = markers.sections;
+              HX.emit('locators');
+            }
+            if (at > c.start) return;
+          }
+        }
+      }
+    });
+  }
 
   Object.defineProperty(T, 'clipboard', {
     configurable: true,
@@ -1040,11 +1215,23 @@
       'data-time-op': item.id,
       onclick: () => { closeMenu(); item.fn(); },
     }, h('span', null, item.label), h('kbd', { style: { marginLeft: 'auto', opacity: '0.7' } }, item.keys));
+    const rippleCb = h('input', {
+      type: 'checkbox',
+      'data-ripple-toggle': '1',
+      'aria-label': 'Ripple Edit Mode',
+      onchange: () => { T.setRippleMode(!!rippleCb.checked); closeMenu(); },
+    });
+    rippleCb.checked = !!rippleModeVal;
+    const rippleItem = h('label.grid-opt.ripple-opt' + (rippleModeVal ? '.on' : ''), {
+      role: 'menuitemcheckbox',
+      'aria-checked': String(!!rippleModeVal),
+      style: { cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '6px' },
+    }, rippleCb, h('span', null, 'Ripple Edit Mode'), h('kbd', { style: { marginLeft: 'auto', opacity: '0.7' } }, rippleModeVal ? 'ON' : 'OFF'));
     pop = h('div.grid-pop.time-ops-pop', {
       role: 'menu',
       'aria-label': 'Arrangement time editing',
       style: { top: top + 'px', left: left + 'px' },
-    }, ...MENU_ITEMS.map(opt));
+    }, ...MENU_ITEMS.map(opt), rippleItem);
     document.body.append(pop);
     if (btn) btn.setAttribute('aria-expanded', 'true');
     const first = pop.querySelector('button');

@@ -196,16 +196,38 @@
     return showDelay;
   };
 
-  /* ── A/B crossfader (equal-power law, -1.0 = full A, 0 = centre, +1.0 = full B) ── */
-  HX.crossfaderGains = function (pos) {
+  /* ── A/B crossfader (curves: constant_power, linear, transition, cut; -1.0 = full A, 0 = centre, +1.0 = full B) ── */
+  HX.CROSSFADER_CURVES = [
+    { id: 'constant_power', label: 'Constant Power' },
+    { id: 'linear', label: 'Linear' },
+    { id: 'transition', label: 'Transition' },
+    { id: 'cut', label: 'Cut' },
+  ];
+  HX.crossfaderGains = function (pos, curveArg) {
     const x = Math.max(-1, Math.min(1, Number(pos) || 0));
     const t = (x + 1) / 2;
+    const curve = curveArg || (S.session && S.session.crossfaderCurve) || 'constant_power';
+    if (curve === 'linear') {
+      return { a: 1 - t, b: t };
+    }
+    if (curve === 'transition') {
+      return { a: Math.min(1, 2 * (1 - t)), b: Math.min(1, 2 * t) };
+    }
+    if (curve === 'cut') {
+      const a = t <= 0.95 ? 1 : Math.max(0, (1 - t) / 0.05);
+      const b = t >= 0.05 ? 1 : Math.max(0, t / 0.05);
+      return { a, b };
+    }
     return { a: Math.cos(t * Math.PI / 2), b: Math.sin(t * Math.PI / 2) };
   };
-  HX.crossfaderTrackGain = function (track, pos) {
+  HX.setCrossfaderCurve = function (curve) {
+    const valid = HX.CROSSFADER_CURVES.some((c) => c.id === curve) ? curve : 'constant_power';
+    return HX.edit({ trackId: 'master', param: 'crossfaderCurve' }, valid, 'Crossfader curve ' + valid);
+  };
+  HX.crossfaderTrackGain = function (track, pos, curveArg) {
     if (!track || !track.crossfadeAssign) return 1;
     const x = pos != null ? pos : (S.session && S.session.crossfader != null ? S.session.crossfader : 0);
-    const g = HX.crossfaderGains(x);
+    const g = HX.crossfaderGains(x, curveArg);
     if (track.crossfadeAssign === 'A') return g.a;
     if (track.crossfadeAssign === 'B') return g.b;
     return 1;
@@ -216,13 +238,20 @@
     return (x < 0 ? 'A ' : 'B ') + Math.round(Math.abs(x) * 100) + '%';
   }
 
-  /* Real engine wiring for the A/B crossfader: coalesced (~40 ms) fader RPCs using equal-power law relative to
-     each track's nominal _xfadeBaseDb, restoring exact nominal baseDb when centered or unassigned. */
+  /* Real engine wiring for the A/B crossfader: uses native engine 0.6.0 session_set_crossfader when available,
+     falling back to coalesced (~40 ms) fader RPCs relative to each track's nominal _xfadeBaseDb on older engines. */
   const XFADE_THROTTLE_MS = 40;
   let xfadeTimer = null;
   let xfadeLastMs = 0;
   let xfadePendingPos = null;
   let xfadeWaiters = [];
+
+  function hasNativeCrossfader() {
+    if (!HX.mcp || !HX.mcp.connected) return false;
+    const tools = Array.isArray(HX.mcp.tools) ? HX.mcp.tools : [];
+    if (tools.length) return tools.includes('session_set_crossfader') || tools.includes('session/set_crossfader');
+    return typeof HX.mcp.has === 'function' && (HX.mcp.has('session_set_crossfader') || HX.mcp.has('session/set_crossfader'));
+  }
 
   function resolveCrossfaderFaderTool() {
     const tools = HX.mcp && Array.isArray(HX.mcp.tools) ? HX.mcp.tools : [];
@@ -237,6 +266,16 @@
       return Promise.resolve([]);
     }
     const x = Math.max(-1, Math.min(1, Number(targetPos) || 0));
+    const curve = (S.session && S.session.crossfaderCurve) || 'constant_power';
+    if (hasNativeCrossfader()) {
+      const tool = (Array.isArray(HX.mcp.tools) && HX.mcp.tools.includes('session/set_crossfader'))
+        ? 'session/set_crossfader'
+        : 'session_set_crossfader';
+      const entry = { native: true, position: Math.round(x * 1000) / 1000, curve };
+      return Promise.resolve(HX.mcp.call(tool, { position: entry.position, curve }, { quiet: true }))
+        .then(() => [entry])
+        .catch(() => []);
+    }
     const isCentered = Math.abs(x) < 1e-6;
     const faderTool = resolveCrossfaderFaderTool();
     const tracks = [...(S.session.tracks || []), ...(S.session.returns || [])]
@@ -257,7 +296,7 @@
       const nomDb = Math.max(-193, Math.min(6, Math.round(baseDb * 100) / 100));
       let effDb = nomDb;
       if (assigned && !isCentered) {
-        const g = HX.crossfaderTrackGain(t, x);
+        const g = HX.crossfaderTrackGain(t, x, curve);
         const rawDb = g <= 0.0005 ? -60 : Math.max(-60, Math.min(6, baseDb + 20 * Math.log10(g)));
         effDb = Math.round(rawDb * 100) / 100;
       }
@@ -353,6 +392,72 @@
       || null;
     return cand != null && String(cand) !== String(excludeId) ? String(cand) : null;
   }
+
+  const MIDI_FREEZE_STORE_KEY = 'hx.midiFreeze.v1';
+  function midiFreezeSessionKey() {
+    const s = S.session;
+    return (s && (s.dir || s.path || s.name)) || 'default';
+  }
+  function persistMidiFreezeMap() {
+    const s = S.session;
+    if (!s || !Array.isArray(s.tracks)) return;
+    const map = {};
+    for (let i = 0; i < s.tracks.length; i++) {
+      const tr = s.tracks[i];
+      if (tr && tr.kind === 'midi' && tr.frozen && tr._midiFreeze) {
+        map[String(tr.id)] = {
+          bounceTrackId: tr._midiFreeze.bounceTrackId || null,
+          bouncePath: tr._midiFreeze.bouncePath || null,
+          frozenName: tr._midiFreeze.frozenName || (tr.name + ' (Frozen)'),
+          prevMute: !!tr._midiFreeze.prevMute,
+          prevBypassed: Array.isArray(tr._midiFreeze.prevBypassed) ? tr._midiFreeze.prevBypassed : [],
+          demo: !!tr._midiFreeze.demo,
+        };
+      }
+    }
+    try {
+      if (typeof localStorage !== 'undefined') {
+        const all = JSON.parse(localStorage.getItem(MIDI_FREEZE_STORE_KEY) || '{}') || {};
+        const sk = midiFreezeSessionKey();
+        if (Object.keys(map).length) all[sk] = map;
+        else delete all[sk];
+        localStorage.setItem(MIDI_FREEZE_STORE_KEY, JSON.stringify(all));
+      }
+    } catch (_) {}
+    if (HX.mcp && HX.mcp.connected && Array.isArray(HX.mcp.tools) && HX.mcp.tools.includes('session_set_metadata') && typeof HX.mcp.call === 'function') {
+      HX.mcp.call('session_set_metadata', { key: 'midiFreeze', value: JSON.stringify(map) }, { quiet: true }).catch(() => {});
+    }
+  }
+  function restoreMidiFreezeMap() {
+    const s = S.session;
+    if (!s || !Array.isArray(s.tracks)) return;
+    let map = null;
+    if (HX.liveEngine && HX.liveEngine.meta && HX.liveEngine.meta.midiFreeze) {
+      const raw = HX.liveEngine.meta.midiFreeze;
+      try { map = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch (_) {}
+    }
+    if (!map && typeof localStorage !== 'undefined') {
+      try {
+        const all = JSON.parse(localStorage.getItem(MIDI_FREEZE_STORE_KEY) || '{}') || {};
+        map = all[midiFreezeSessionKey()] || null;
+      } catch (_) {}
+    }
+    if (!map || typeof map !== 'object') return;
+    for (let i = 0; i < s.tracks.length; i++) {
+      const tr = s.tracks[i];
+      if (!tr || tr.kind !== 'midi') continue;
+      const entry = map[String(tr.id)];
+      if (!entry) continue;
+      tr.frozen = true;
+      tr._midiFreeze = Object.assign({}, entry);
+      if (entry.bounceTrackId) {
+        const bt = s.tracks.find((x) => x && String(x.id) === String(entry.bounceTrackId));
+        if (bt) { bt._isFrozenBounce = true; bt._frozenSourceId = String(tr.id); }
+      }
+    }
+  }
+  HX.persistMidiFreezeMap = persistMidiFreezeMap;
+  HX.restoreMidiFreezeMap = restoreMidiFreezeMap;
 
   function emitMidiFreezeUi(t) {
     sync(t);
@@ -499,6 +604,7 @@
           }
           t.frozen = true;
           t._midiFreeze = { bounceTrackId, bouncePath, frozenName, prevMute, prevBypassed };
+          persistMidiFreezeMap();
           emitMidiFreezeUi(t);
           HX.toast && HX.toast('Frozen MIDI track ' + t.name, 3200);
           return { ok: true, frozen: true, trackId: t.id, bounceTrackId, midiFreeze: t._midiFreeze };
@@ -526,6 +632,7 @@
         };
         t.frozen = true;
         t._midiFreeze = { demo: true, prevMute, prevBypassed, frozenClip, frozenName, bounceTrackId: null };
+        persistMidiFreezeMap();
         HX.log && HX.log('mock', 'track_bounce ' + JSON.stringify({ track_id: String(t.id), frozen: true }));
         emitMidiFreezeUi(t);
         HX.toast && HX.toast('Frozen MIDI track ' + t.name + ' (Demo)', 2800);
@@ -592,6 +699,7 @@
 
       delete t._midiFreeze;
       t.frozen = false;
+      persistMidiFreezeMap();
       emitMidiFreezeUi(t);
       HX.toast && HX.toast('Unfrozen MIDI track ' + t.name, 2600);
       return { ok: true, frozen: false, trackId: t.id };
@@ -680,17 +788,44 @@
     };
 
     if (HX.mcp && HX.mcp.connected && t.real) {
+      const wantFlatten = !!(opts && opts.flatten);
+      const hasFlatten = Array.isArray(HX.mcp.tools)
+        ? (HX.mcp.tools.includes('track_flatten') || HX.mcp.tools.includes('track/flatten'))
+        : (typeof HX.mcp.has === 'function' && (HX.mcp.has('track_flatten') || HX.mcp.has('track/flatten')));
+      if (wantFlatten && hasFlatten) {
+        HX.toast && HX.toast('Flattening ' + t.name + ' in place…', 2400);
+        try {
+          const flatTool = (Array.isArray(HX.mcp.tools) && HX.mcp.tools.includes('track/flatten')) ? 'track/flatten' : 'track_flatten';
+          const flatArgs = {
+            track_id: String(t.id),
+            keep_original: !!(opts && opts.keepOriginal),
+            wait_ms: 60000,
+          };
+          const res = await HX.mcp.call(flatTool, flatArgs);
+          t.frozen = false;
+          delete t._midiFreeze;
+          persistMidiFreezeMap();
+          if (HX.liveEngine && typeof HX.liveEngine.refresh === 'function') {
+            await HX.liveEngine.refresh().catch(() => {});
+          }
+          HX.toast && HX.toast('Flattened ' + t.name + ' in place', 3200);
+          return res;
+        } catch (e) {
+          HX.toast && HX.toast('Flatten failed: ' + e.message, 4000);
+          throw e;
+        }
+      }
       if (HX.mcp.has && !HX.mcp.has('track_bounce')) {
         HX.toast && HX.toast('This engine does not support track_bounce yet', 3200);
         return null;
       }
-      HX.toast && HX.toast((opts && opts.flatten ? 'Flattening ' : 'Bouncing ') + t.name + '…', 2400);
+      HX.toast && HX.toast((wantFlatten ? 'Flattening ' : 'Bouncing ') + t.name + '…', 2400);
       try {
         const res = await HX.mcp.call('track_bounce', args);
         if (HX.liveEngine && typeof HX.liveEngine.refresh === 'function') {
           await HX.liveEngine.refresh().catch(() => {});
         }
-        HX.toast && HX.toast((opts && opts.flatten ? 'Flattened ' : 'Bounced ') + t.name + ' → ' + outPath, 3200);
+        HX.toast && HX.toast((wantFlatten ? 'Flattened ' : 'Bounced ') + t.name + ' → ' + outPath, 3200);
         return res;
       } catch (e) {
         HX.toast && HX.toast('Bounce failed: ' + e.message, 4000);
@@ -1552,10 +1687,15 @@
       }
       return true;
     });
-    if (!t.isMaster && !t.isReturn && sessionReturns.length) {
+    /* Regular tracks send to all Return buses; Return tracks can send to OTHER Return buses (never self, preventing feedback) */
+    const sendTargets = !t.isMaster
+      ? (t.isReturn ? sessionReturns.filter((ret) => ret && ret.id !== t.id) : sessionReturns)
+      : [];
+    if (!t.isMaster && sendTargets.length) {
       const used = new Set();
-      sessionReturns.forEach((ret, ri) => {
-        const letter = String.fromCharCode(65 + ri);
+      sendTargets.forEach((ret) => {
+        const ri = sessionReturns.indexOf(ret);
+        const letter = String.fromCharCode(65 + (ri >= 0 ? ri : 0));
         const retNorm = String(ret.name || '').trim().toLowerCase();
         const match = visibleSends.find((s) => !used.has(s.index) && (
           (s.targetId && s.targetId === ret.id) ||
@@ -1576,6 +1716,19 @@
       sp.append(h('div.sendrow', { style: { height: '20px' } }, h('span.label', { title: none }, t.isMaster ? 'Out 1/2' : '—')));
     }
     if (!t.isMaster) {
+      const isSplit = t.panMode === 'split';
+      r.panModeBtn = h('button.pan-mode-btn' + (isSplit ? '.on' : ''), {
+        type: 'button',
+        'aria-pressed': String(isSplit),
+        'aria-label': t.name + ' stereo pan mode (' + (isSplit ? 'Split L/R' : 'Stereo') + ')',
+        'data-info': 'Toggle Stereo / Split L-R pan mode for ' + t.name,
+        onclick: (e) => {
+          e.stopPropagation();
+          const nextMode = t.panMode === 'split' ? 'stereo' : 'split';
+          HX.edit({ trackId: t.id, param: 'panMode' }, nextMode, t.name + ' pan mode ' + (nextMode === 'split' ? 'Split L/R' : 'Stereo'));
+        },
+      }, isSplit ? 'L/R' : 'Pan');
+
       r.pan = knob('.bi', 'Pan · drag or arrows (Shift = fine), double-click / Home = centre');
       r.pan.setAttribute('role', 'slider');
       r.pan.setAttribute('tabindex', '0');
@@ -1598,7 +1751,40 @@
       });
       r.panV = h('span.mono.sv');
       HX.bindDrag(r.pan, () => ({ trackId: t.id, param: 'pan' }), { min: -1, max: 1, sens: 0.01, step: 0.02, reset: 0, label: (o, v) => t.name + ' pan ' + HX.fmtPan(v) });
-      sp.append(h('div.sendrow', null, h('span.label', null, 'Pan'), r.pan), h('div.sendrow', null, h('span'), r.panV));
+
+      r.panWidth = knob('.pan-width', 'Stereo width · 0% mono to 200% wide · double-click = 100%');
+      r.panWidth.setAttribute('role', 'slider');
+      r.panWidth.setAttribute('tabindex', '0');
+      r.panWidth.setAttribute('aria-label', t.name + ' stereo width');
+      r.panWidth.setAttribute('aria-valuemin', '0');
+      r.panWidth.setAttribute('aria-valuemax', '2');
+      r.panWidth.setAttribute('aria-valuenow', String(Number.isFinite(t.panWidth) ? t.panWidth : 1));
+      r.panWidthV = h('span.mono.sv');
+      HX.bindDrag(r.panWidth, () => ({ trackId: t.id, param: 'panWidth' }), { min: 0, max: 2, sens: 0.01, step: 0.02, reset: 1, label: (o, v) => t.name + ' width ' + Math.round(v * 100) + '%' });
+
+      r.panL = knob('.bi.pan-l', 'Split Pan Left channel · double-click = hard left');
+      r.panL.setAttribute('role', 'slider');
+      r.panL.setAttribute('tabindex', '0');
+      r.panL.setAttribute('aria-label', t.name + ' left channel pan');
+      HX.bindDrag(r.panL, () => ({ trackId: t.id, param: 'panL' }), { min: -1, max: 1, sens: 0.01, step: 0.02, reset: -1, label: (o, v) => t.name + ' pan L ' + HX.fmtPan(v) });
+      r.panR = knob('.bi.pan-r', 'Split Pan Right channel · double-click = hard right');
+      r.panR.setAttribute('role', 'slider');
+      r.panR.setAttribute('tabindex', '0');
+      r.panR.setAttribute('aria-label', t.name + ' right channel pan');
+      HX.bindDrag(r.panR, () => ({ trackId: t.id, param: 'panR' }), { min: -1, max: 1, sens: 0.01, step: 0.02, reset: 1, label: (o, v) => t.name + ' pan R ' + HX.fmtPan(v) });
+      r.panSplitV = h('span.mono.sv');
+
+      r.panStereoRow = h('div.sendrow.pan-stereo-row', { hidden: isSplit }, r.panModeBtn, r.pan);
+      r.panStereoValRow = h('div.sendrow.pan-stereo-val', { hidden: isSplit }, h('span.label', { title: 'Stereo Width' }, 'W'), r.panWidth, r.panV);
+      r.panSplitRow = h('div.sendrow.pan-split-row', { hidden: !isSplit },
+        h('button.pan-mode-btn.on', {
+          type: 'button',
+          'aria-label': 'Switch ' + t.name + ' to Stereo pan mode',
+          onclick: (e) => { e.stopPropagation(); HX.edit({ trackId: t.id, param: 'panMode' }, 'stereo', t.name + ' pan mode Stereo'); },
+        }, 'L/R'),
+        r.panL, r.panR);
+      r.panSplitValRow = h('div.sendrow.pan-split-val', { hidden: !isSplit }, h('span'), r.panSplitV);
+      sp.append(r.panStereoRow, r.panStereoValRow, r.panSplitRow, r.panSplitValRow);
     }
     el.append(sp);
     // I-O routing section (Ableton Live 12 style, shown when I-O toggle is active)
@@ -1670,7 +1856,9 @@
       xfRow = h('div.s-foot-xf.xf-assign', null, r.xfA, r.xfB);
     } else {
       const curXf = S.session && S.session.crossfader != null ? S.session.crossfader : 0;
+      const curCurve = (S.session && S.session.crossfaderCurve) || 'constant_power';
       r.xfSlider = h('input.xf-slider', {
+        id: 'xfSlider',
         type: 'range', min: '-1', max: '1', step: '0.01', value: String(curXf),
         'aria-label': 'Master A/B crossfader', 'data-info': 'Master A/B crossfader · double-click to centre',
         oninput: (e) => {
@@ -1679,9 +1867,25 @@
         },
         ondblclick: () => HX.edit({ trackId: 'master', param: 'crossfader' }, 0, 'Crossfader C'),
       });
+      r.xfCurveSel = h('select.xf-curve-sel', {
+        'aria-label': 'Crossfader curve',
+        'data-info': 'Crossfader response curve (Constant Power, Linear, Transition, Cut)',
+        onclick: (e) => e.stopPropagation(),
+        onpointerdown: (e) => e.stopPropagation(),
+        onchange: (e) => {
+          e.stopPropagation();
+          HX.setCrossfaderCurve(e.target.value);
+        },
+      });
+      HX.CROSSFADER_CURVES.forEach((c) => {
+        const opt = h('option', { value: c.id }, c.label);
+        if (c.id === curCurve) opt.selected = true;
+        r.xfCurveSel.append(opt);
+      });
       r.xfVal = h('span.mono.xf-val', { hidden: true }, fmtCrossfader(curXf));
       xfRow = h('div.xf-master', null,
         h('div.xf-bar', null, h('span.xf-lbl', null, 'A'), r.xfSlider, h('span.xf-lbl', null, 'B')),
+        r.xfCurveSel,
         r.xfVal);
     }
     const fw = h('div.fader-wrap' + (t.isMaster ? '.master-fw' : ''), null, scale, r.fader, h('div', { style: { position: 'relative' } }, r.meter), faderScale);
@@ -1847,10 +2051,27 @@
       }
     }
     if (r.pan) {
+      const isSplit = t.panMode === 'split';
+      if (r.panStereoRow) r.panStereoRow.hidden = isSplit;
+      if (r.panStereoValRow) r.panStereoValRow.hidden = isSplit;
+      if (r.panSplitRow) r.panSplitRow.hidden = !isSplit;
+      if (r.panSplitValRow) r.panSplitValRow.hidden = !isSplit;
       r.pan._set((t.pan + 1) / 2);
       setAttrIfChanged(r.pan, 'aria-valuenow', String(Number.isFinite(t.pan) ? t.pan : 0));
       setAttrIfChanged(r.pan, 'aria-valuetext', HX.fmtPan(t.pan));
       setTextIfChanged(r.panV, HX.fmtPan(t.pan));
+      if (r.panWidth) {
+        const w = Number.isFinite(t.panWidth) ? t.panWidth : 1;
+        r.panWidth._set(HX.clamp(w / 2, 0, 1));
+        setAttrIfChanged(r.panWidth, 'aria-valuenow', String(w));
+      }
+      if (r.panL && r.panR) {
+        const pl = Number.isFinite(t.panL) ? t.panL : -1;
+        const pr = Number.isFinite(t.panR) ? t.panR : 1;
+        r.panL._set((pl + 1) / 2);
+        r.panR._set((pr + 1) / 2);
+        if (r.panSplitV) setTextIfChanged(r.panSplitV, HX.fmtPan(pl) + '/' + HX.fmtPan(pr));
+      }
     }
     r.m && (r.m.classList.toggle('on', t.mute), setAttrIfChanged(r.m, 'aria-pressed', String(!!t.mute)));
     if (r.s) {
@@ -1885,6 +2106,9 @@
       const xf = S.session && S.session.crossfader != null ? S.session.crossfader : 0;
       r.xfSlider.value = String(xf);
       if (r.xfVal) setTextIfChanged(r.xfVal, fmtCrossfader(xf));
+    }
+    if (r.xfCurveSel) {
+      r.xfCurveSel.value = (S.session && S.session.crossfaderCurve) || 'constant_power';
     }
     if (r.delayInp) r.delayInp.value = String(t.delayMs || 0);
     if (r.delayRow) r.delayRow.hidden = !showDelay;
@@ -1928,7 +2152,7 @@
       if (HX.mcp && HX.mcp.connected) HX.applyCrossfaderToEngine();
       return;
     }
-    if (op.param === 'crossfader') {
+    if (op.param === 'crossfader' || op.param === 'crossfaderCurve') {
       S.session && S.session.master && sync(S.session.master);
       if (HX.mcp && HX.mcp.connected) HX.applyCrossfaderToEngine(S.session && S.session.crossfader);
       return;
@@ -1946,6 +2170,7 @@
     xfadeLastMs = 0;
     xfadeWaiters = [];
     if (HX.prefs && HX.prefs.get && HX.prefs.get('mixStripW', null) === 48) HX.prefs.set('mixStripW', null);
+    restoreMidiFreezeMap();
     syncClearSolo();
     root && render();
   });

@@ -1003,7 +1003,7 @@ def resolve_device_compatibility(
         if dev_sr in SUPPORTED_SAMPLE_RATES and out.get("sample_rate") != dev_sr:
             out["sample_rate"] = dev_sr
             notes.append(f"sample rate set to {dev_sr / 1000:g} kHz for Bluetooth output")
-        cur_buf = _coerce_int(out.get("buffer_size")) or DEFAULT_BUFFER_SIZE
+        cur_buf = _coerce_int(out.get("buffer_size")) or 256
         if cur_buf < 512:
             out["buffer_size"] = 512
             notes.append("buffer size raised to 512 samples for Bluetooth stability")
@@ -1068,6 +1068,50 @@ def engine_audio_args(
         out += ["-B", str(audio["buffer_size"])]
 
     return out
+
+
+def get_engine_param_capabilities(engine_tools: list[str] | set[str] | None = None) -> dict[str, dict[str, Any]]:
+    """Report honestly which Studio settings are live-writable on the connected engine vs read-only / preference-only."""
+    tools = {str(t) for t in (engine_tools or ())}
+
+    def _has(*names: str) -> bool:
+        for n in names:
+            alt = n.replace("_", "/", 1) if "_" in n else n.replace("/", "_")
+            if n in tools or alt in tools:
+                return True
+        return False
+
+    return {
+        "control_surfaces": {
+            "writable": _has("surface_list") and _has("surface_set_active"),
+            "ports_writable": _has("surface_set_ports"),
+            "mode": "engine_live" if (_has("surface_list") and _has("surface_set_active")) else "local_profile",
+        },
+        "reduced_latency_monitoring": {
+            "writable": _has("session_set_reduced_latency_monitoring"),
+            "mode": "engine_live" if _has("session_set_reduced_latency_monitoring") else "requires_engine_060",
+        },
+        "pdc_enabled": {
+            "writable": _has("session_set_pdc", "engine_set_pdc"),
+            "mode": "engine_live" if _has("session_set_pdc", "engine_set_pdc") else "engine_managed_always_on",
+        },
+        "driver_error_comp_ms": {
+            "writable": _has("audio_set_latency_compensation", "engine_set_driver_error_comp"),
+            "mode": "engine_live" if _has("audio_set_latency_compensation", "engine_set_driver_error_comp") else "readout_offset_only",
+        },
+        "dsp_threads": {
+            "writable": _has("engine_set_dsp_threads"),
+            "mode": "engine_live" if _has("engine_set_dsp_threads") else "engine_managed_readonly",
+        },
+        "midi_clock_delay_ms": {
+            "writable": _has("sync_set_midi_clock_delay", "transport_set_midi_clock_delay"),
+            "mode": "engine_live" if _has("sync_set_midi_clock_delay", "transport_set_midi_clock_delay") else "requires_engine_060",
+        },
+        "create_analysis_files": {
+            "writable": True,
+            "mode": "studio_cache",
+        },
+    }
 
 
 # ---------------------------------------------------------------- HTTP endpoint state

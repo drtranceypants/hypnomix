@@ -53,21 +53,63 @@
     const g = t && t.groupId ? t : G.ofBus(t);
     return g ? (g.members || []).map((m) => HX.track(m.trackId)).filter(Boolean) : [];
   };
-  /* solo and mute on a group bus are set and cleared on its members in the same step (one undo), so no member stays lit behind the bus */
+  /* Walk ancestor groups (supports nested groups while guarding against cycles) */
+  G.ancestors = function (t) {
+    const out = [];
+    const seen = new Set();
+    let cur = t;
+    while (cur) {
+      const parent = G.ofMember(cur);
+      if (!parent || seen.has(parent.groupId)) break;
+      seen.add(parent.groupId);
+      out.push(parent);
+      cur = parent.busId ? HX.track(parent.busId) : null;
+    }
+    return out;
+  };
+  G.depth = function (t) { return G.ancestors(t).length; };
+  G.isAncestor = function (maybeAncGroup, targetTrackOrId) {
+    if (!maybeAncGroup) return false;
+    const t = typeof targetTrackOrId === 'string' ? HX.track(targetTrackOrId) : targetTrackOrId;
+    if (!t) return false;
+    if (maybeAncGroup.busId && String(t.id) === String(maybeAncGroup.busId)) return true;
+    return G.ancestors(t).some((g) => g.groupId === maybeAncGroup.groupId);
+  };
+  /* solo and mute on a group bus are set and cleared on its members (recursively for nested groups) in one undo step */
   G.withMembers = function (op, after) {
     if (op.param !== 'solo' && op.param !== 'mute') return [];
-    const g = G.ofBus(HX.track(op.trackId)); if (!g) return [];
-    return (g.members || []).map((m) => HX.track(m.trackId)).filter((m) => m && m.id !== op.trackId).map((m) => ({ trackId: m.id, param: op.param, before: m[op.param], after }));
+    const rootG = G.ofBus(HX.track(op.trackId)); if (!rootG) return [];
+    const out = [];
+    const seen = new Set([op.trackId]);
+    const walk = (g) => {
+      for (const m of g.members || []) {
+        const tr = HX.track(m.trackId);
+        if (!tr || seen.has(tr.id)) continue;
+        seen.add(tr.id);
+        out.push({ trackId: tr.id, param: op.param, before: tr[op.param], after });
+        const sub = G.ofBus(tr);
+        if (sub) walk(sub);
+      }
+    };
+    walk(rootG);
+    return out;
   };
-  G.hidden = (t) => { const g = G.ofMember(t); return !!(g && g.folded && g.busId); };
+  G.hidden = (t) => G.ancestors(t).some((g) => !!(g && g.folded && g.busId));
   G.available = () => !!(HX.mcp.connected && HX.mcp.has('group_list') && HX.mcp.has('group_create'));
-  /* a track folded away is never the selected one: the selection moves to its group's header (the bus), which shows */
+  /* a track folded away is never the selected one: move selection to the topmost visible ancestor group header */
   G.keepVisible = function () {
-    const t = HX.track(S.ui.trackId), g = t && G.hidden(t) ? G.ofMember(t) : null;
-    if (g && HX.track(g.busId)) HX.select(g.busId);
+    const t = HX.track(S.ui.trackId);
+    if (!t || !G.hidden(t)) return;
+    const ancs = G.ancestors(t);
+    let pick = null;
+    for (let i = ancs.length - 1; i >= 0; i--) {
+      const bus = ancs[i].busId ? HX.track(ancs[i].busId) : null;
+      if (bus && !G.hidden(bus)) { pick = bus; break; }
+    }
+    if (pick) HX.select(pick.id);
   };
 
-  /* group_list → which strips are buses and members; the buses move from the returns to above their tracks */
+  /* group_list → which strips are buses and members; supports nested groups by placing each group's full subtree contiguously */
   function apply(groups) {
     G.list = groups; G.byBus = new Map(); G.byMember = new Map();
     for (const g of groups) {
@@ -76,6 +118,7 @@
     }
     const s = S.session; if (!s) return;
     for (const t of HX.allTracks()) { if (t.isGroup && !G.byBus.has(t.id)) { t.isGroup = false; if (t.kind === 'bus') { s.tracks = s.tracks.filter((x) => x !== t); s.returns.push(t); t.isReturn = true; } } }
+    /* Move every group bus out of s.returns into s.tracks first */
     for (const g of groups) {
       if (!g.busId) continue;
       const memberIds = new Set((g.members || []).map((m) => m.trackId));
@@ -86,20 +129,42 @@
         s.tracks.splice(j < 0 ? s.tracks.length : j, 0, b);
       }
       const b = HX.track(g.busId);
-      if (b) {
-        b.isGroup = true;
-        b.isReturn = false;
-        /* the member tracks sit together right under their group bus, in their own order (in this view: the engine's
-           order is left alone, as the bus's place is), so a track between two members never looks grouped */
-        const bIdx = s.tracks.indexOf(b);
-        if (bIdx >= 0 && memberIds.size > 0) {
-          const membersInOrder = s.tracks.filter((t) => t !== b && memberIds.has(t.id));
-          if (membersInOrder.length > 0) {
-            s.tracks = s.tracks.filter((t) => t === b || !memberIds.has(t.id));
-            const newBIdx = s.tracks.indexOf(b);
-            if (newBIdx >= 0) s.tracks.splice(newBIdx + 1, 0, ...membersInOrder);
-            if (membersInOrder[0].color && !(HX.liveEngine && HX.liveEngine.rememberedColour && HX.liveEngine.rememberedColour(b.id))) b.color = membersInOrder[0].color;   // as applyRainbowTrackColors does
-          }
+      if (b) { b.isGroup = true; b.isReturn = false; }
+    }
+    /* Sort groups deepest-first so inner sub-groups assemble their contiguous block before outer groups place them */
+    const ordered = groups.slice().sort((a, b) => {
+      const da = a.busId ? G.depth(HX.track(a.busId)) : 0;
+      const db = b.busId ? G.depth(HX.track(b.busId)) : 0;
+      return db - da;
+    });
+    const collectSubtreeIds = (g, seen) => {
+      const ids = new Set();
+      const vis = seen || new Set();
+      if (!g || vis.has(g.groupId)) return ids;
+      vis.add(g.groupId);
+      for (const m of g.members || []) {
+        if (!m || !m.trackId) continue;
+        ids.add(m.trackId);
+        const sub = G.byBus.get(m.trackId);
+        if (sub) {
+          for (const cid of collectSubtreeIds(sub, vis)) ids.add(cid);
+        }
+      }
+      return ids;
+    };
+    for (const g of ordered) {
+      if (!g.busId) continue;
+      const b = HX.track(g.busId);
+      if (!b) continue;
+      const subtreeIds = collectSubtreeIds(g);
+      const bIdx = s.tracks.indexOf(b);
+      if (bIdx >= 0 && subtreeIds.size > 0) {
+        const membersInOrder = s.tracks.filter((t) => t !== b && subtreeIds.has(t.id));
+        if (membersInOrder.length > 0) {
+          s.tracks = s.tracks.filter((t) => t === b || !subtreeIds.has(t.id));
+          const newBIdx = s.tracks.indexOf(b);
+          if (newBIdx >= 0) s.tracks.splice(newBIdx + 1, 0, ...membersInOrder);
+          if (membersInOrder[0].color && !(HX.liveEngine && HX.liveEngine.rememberedColour && HX.liveEngine.rememberedColour(b.id))) b.color = membersInOrder[0].color;
         }
       }
     }
@@ -222,12 +287,19 @@
   document.addEventListener('pointerdown', (e) => { if (menuPop && !menuPop.contains(e.target)) G.closeMenu(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && menuPop) G.closeMenu(true); });
 
-  G.setFlag = async function (g, flag, val) {
+  function recordGroupUndo(label, undoFn, redoFn) {
+    if (typeof HX.commitUndoable === 'function') {
+      HX.commitUndoable(label, { undo: undoFn, redo: redoFn, skipDo: true });
+    }
+  }
+
+  G.setFlag = async function (g, flag, val, _fromUndo) {
     if (HX.editBlocked()) return HX.toast(HX.editBlocked(), 3600);
     const was = !!g[flag];
-    g[flag] = !!val;
+    const next = !!val;
+    g[flag] = next;
     const args = { group_id: g.groupId };
-    args[flag] = !!val;
+    args[flag] = next;
     try {
       const r = await HX.mcp.call('group_set', args);
       const rg = r && r.group && G.norm(r.group);
@@ -239,12 +311,25 @@
     }
     sig = '';
     HX.emit('session-light');
+    if (!_fromUndo && was !== next) {
+      recordGroupUndo(
+        g.name + ' share ' + flag + (next ? ' on' : ' off'),
+        () => G.setFlag(g, flag, was, true),
+        () => G.setFlag(g, flag, next, true)
+      );
+    }
     return true;
   };
 
-  G.addMember = async function (g, trackId) {
+  G.addMember = async function (g, trackId, _fromUndo) {
     if (!trackId) return false;
     if (HX.editBlocked()) { HX.toast(HX.editBlocked(), 3600); return false; }
+    /* Guard against cycles when nesting a group bus inside another group */
+    const targetSub = G.byBus.get(trackId);
+    if (targetSub && G.isAncestor(targetSub, g.busId)) {
+      HX.toast('Cannot nest a group inside one of its own child groups', 3600);
+      return false;
+    }
     try {
       await HX.mcp.call('group_add', { group_id: g.groupId, track_ids: [trackId] });
     } catch (e) {
@@ -255,24 +340,38 @@
     HX.toast('Added ' + (tr ? tr.name : trackId) + ' to ' + g.name);
     sig = '';
     if (HX.loadFromEngine && HX.mcp.connected) {
-      try { await HX.loadFromEngine(); } catch (e) { await G.read(); }
+      try { await HX.loadFromEngine(); await G.read(); } catch (e) { await G.read(); }
     } else {
       g.members = (g.members || []).concat({ trackId });
       apply(G.list);
       HX.emit('session-light');
     }
+    if (!_fromUndo) {
+      recordGroupUndo(
+        'Add ' + (tr ? tr.name : trackId) + ' to ' + g.name,
+        async () => {
+          await HX.mcp.call('group_remove', { group_id: g.groupId, track_ids: [trackId], confirm: true });
+          sig = '';
+          if (HX.loadFromEngine && HX.mcp.connected) await HX.loadFromEngine().catch(() => {});
+          await G.read();
+        },
+        () => G.addMember(g, trackId, true)
+      );
+    }
     return true;
   };
 
-  G.removeMember = async function (g, trackId) {
+  G.removeMember = async function (g, trackId, _fromUndo) {
     if (!trackId) return false;
     if (HX.editBlocked()) { HX.toast(HX.editBlocked(), 3600); return false; }
     const tr = HX.track(trackId);
     const label = tr ? tr.name : trackId;
     const last = (g.members || []).length <= 1;
-    const yes = await HX.confirm('Remove “' + label + '” from “' + g.name + '”?',
-      label + ' leaves the group and routes back to the master' + (last ? '; it is the last track, so the group and its bus (with its plug-ins and sends) are removed too' : '') + '. The engine cannot undo this.', 'Remove');
-    if (!yes) return false;
+    if (!_fromUndo) {
+      const yes = await HX.confirm('Remove “' + label + '” from “' + g.name + '”?',
+        label + ' leaves the group and routes back to the master' + (last ? '; it is the last track, so the group and its bus (with its plug-ins and sends) are removed too' : '') + '. Undo will re-add the track to the group.', 'Remove');
+      if (!yes) return false;
+    }
     try {
       await HX.mcp.call('group_remove', { group_id: g.groupId, track_ids: [trackId], confirm: true });
     } catch (e) {
@@ -282,11 +381,18 @@
     HX.toast('Removed ' + label + ' from ' + g.name);
     sig = '';
     if (HX.loadFromEngine && HX.mcp.connected) {
-      try { await HX.loadFromEngine(); } catch (e) { await G.read(); }
+      try { await HX.loadFromEngine(); await G.read(); } catch (e) { await G.read(); }
     } else {
       g.members = (g.members || []).filter((m) => m.trackId !== trackId);
       apply(G.list);
       HX.emit('session-light');
+    }
+    if (!_fromUndo && !last) {
+      recordGroupUndo(
+        'Remove ' + label + ' from ' + g.name,
+        () => G.addMember(g, trackId, true),
+        () => G.removeMember(g, trackId, true)
+      );
     }
     return true;
   };
@@ -326,10 +432,17 @@
     });
     pop.append(memList);
 
-    const cand = (S.session && S.session.tracks || []).filter((t) => !t.isGroup && !t.isMaster && !G.ofMember(t));
+    /* Allow adding ungrouped audio tracks, MIDI tracks, or other non-ancestor group buses (nested groups) */
+    const cand = (S.session && S.session.tracks || []).filter((t) => {
+      if (!t || t.isMaster || G.ofMember(t)) return false;
+      if (t.id === g.busId) return false;
+      const sub = G.ofBus(t);
+      if (sub && G.isAncestor(sub, g.busId)) return false;
+      return true;
+    });
     if (cand.length) {
       const sel = h('select.grp-pop-sel', { 'aria-label': 'Add track to ' + g.name });
-      cand.forEach((t) => sel.append(h('option', { value: t.id }, t.name)));
+      cand.forEach((t) => sel.append(h('option', { value: t.id }, (t.isGroup ? 'Group: ' : '') + t.name)));
       const addBtn = h('button.grp-pop-add', {
         onclick: async () => { const id = sel.value; G.closeMenu(); await G.addMember(g, id); },
       }, 'Add');
@@ -370,15 +483,22 @@
       }
       const small = nameEl.querySelector('small');
       if (small) small.textContent = 'Group · ' + n + ' track' + (n === 1 ? '' : 's');
+      const depth = G.depth(t);
+      if (depth > 0) { el.classList.add('th-member'); el.dataset.groupDepth = String(depth); }
       return;
     }
-    if (G.ofMember(t)) el.classList.add('th-member');
+    if (G.ofMember(t)) {
+      el.classList.add('th-member');
+      el.dataset.groupDepth = String(G.depth(t));
+    }
   };
   /* a mixer strip: the bus gets a "group" tag, members a thin line in the group's colour */
   G.decorateStrip = function (t, el) {
     const g = G.ofBus(t);
     if (g) {
       el.classList.add('strip-group'); el.dataset.groupName = g.name;
+      const depth = G.depth(t);
+      if (depth > 0) { el.classList.add('strip-member'); el.dataset.groupDepth = String(depth); }
       const arm = el.querySelector('.tog.r'); if (arm) arm.remove();   // a bus is not recorded onto
       const n = el.querySelector('.s-name');
       if (n) {
@@ -391,7 +511,10 @@
       }
       return;
     }
-    if (G.ofMember(t)) el.classList.add('strip-member');
+    if (G.ofMember(t)) {
+      el.classList.add('strip-member');
+      el.dataset.groupDepth = String(G.depth(t));
+    }
   };
 
   /* ── make a group ── */
@@ -412,19 +535,20 @@
   G.create = async function (preselect) {
     if (!G.available()) return HX.toast('Groups need the engine (Start, top right)');
     if (HX.editBlocked()) return HX.toast(HX.editBlocked(), 3600);
-    const ungrouped = S.session.tracks.filter((t) => t.real && !t.isGroup && !G.ofMember(t));
-    const cand = ungrouped.filter((t) => t.kind !== 'midi');
-    if (cand.length < 1) return HX.toast(ungrouped.length ? 'MIDI tracks cannot be grouped yet' : 'Every track is in a group already');
+    /* Allow Audio tracks, MIDI tracks, AND existing top-level group buses (for Nested Groups) */
+    const cand = S.session.tracks.filter((t) => t && t.real && !t.isMaster && !G.ofMember(t));
+    if (cand.length < 1) return HX.toast('Every track is already in a group');
     const sel = new Set(preselect || HX.selectedTrackIds());   /* every selected track is ticked (shift-click, ⌘-click) */
     const name = h('input.grp-name', { type: 'text', value: 'Group', 'aria-label': 'Group name' });
     const list = h('div.grp-list');
     cand.forEach((t) => {
       const cb = h('input', { type: 'checkbox', value: t.id });
       cb.checked = sel.has(t.id);
-      list.append(h('label', null, cb, ' ', t.name));
+      const tag = t.isGroup ? ' [Group]' : (t.kind === 'midi' ? ' [MIDI]' : '');
+      list.append(h('label', null, cb, ' ', t.name + tag));
     });
     const body = h('div.grp-form', null, h('label', null, 'Name ', name), list,
-      h('small', null, 'The tracks go to a new bus with the group’s name (its fader is the group fader); they stay as they are otherwise. The engine cannot undo this: Ungroup puts it back.'));
+      h('small', null, 'Selected audio tracks, MIDI tracks, or groups route into a new group bus (its fader is the group fader). Recorded in Studio Undo History.'));
     const yes = await HX.confirm('Group tracks', body, 'Group');
     if (!yes) return;
     const ids = [...list.querySelectorAll('input:checked')].map((x) => x.value);
@@ -466,24 +590,50 @@
       }
     }
     const made = (r && r.group && r.group.name) || gName;
+    let liveGroupId = (r && r.group && r.group.groupId) || null;
     HX.log('mcp', 'group_create ' + made + ' · ' + groupedIds.length + ' track(s)');
     const skipNote = skipped.length ? ' (' + skipped.length + ' track' + (skipped.length > 1 ? 's' : '') + ' could not be grouped)' : '';
     HX.toast('Grouped ' + groupedIds.length + ' track' + (groupedIds.length > 1 ? 's' : '') + ' as ' + made + skipNote);
-    /* the group is made (and the engine cannot undo it): a failed read of the session is said as that, not as "Not grouped" */
+    /* the group is made: a failed read of the session is said as that, not as "Not grouped" */
     try {
       await HX.loadFromEngine();
       sig = '';
       await G.read();                                  // the new group's header shows now, not on the next 3 s read
+      if (!liveGroupId) {
+        const found = G.list.find((x) => x && x.name === made);
+        if (found) liveGroupId = found.groupId;
+      }
     }
     catch (e) { HX.toast('Grouped as ' + made + ', but the view could not read the session again: ' + e.message + ' (it tries again in a few seconds)', 5200); }
+    if (liveGroupId) {
+      recordGroupUndo(
+        'Group ' + made,
+        async () => {
+          if (!liveGroupId) return;
+          await HX.mcp.call('group_delete', { group_id: liveGroupId, confirm: true });
+          sig = '';
+          if (HX.loadFromEngine) await HX.loadFromEngine().catch(() => {});
+          await G.read();
+        },
+        async () => {
+          const recreated = await HX.mcp.call('group_create', { name: made, track_ids: groupedIds });
+          liveGroupId = (recreated && recreated.group && recreated.group.groupId) || liveGroupId;
+          sig = '';
+          if (HX.loadFromEngine) await HX.loadFromEngine().catch(() => {});
+          await G.read();
+        }
+      );
+    }
   };
 
   G.ungroup = async function (g) {
     if (HX.editBlocked()) return HX.toast(HX.editBlocked(), 3600);
     const bus = HX.track(g.busId);
     const work = bus && bus.devices && bus.devices.length;
-    const yes = await HX.confirm('Ungroup “' + g.name + '”?', 'Its ' + (g.members || []).length + ' track(s) go to the master again and the group bus is removed'
-      + (work ? ', with its ' + bus.devices.length + ' plug-in(s)' : '') + '. The engine cannot undo this.', 'Ungroup');
+    const prevName = g.name;
+    const prevMemberIds = (g.members || []).map((m) => m.trackId).filter(Boolean);
+    const yes = await HX.confirm('Ungroup “' + g.name + '”?', 'Its ' + prevMemberIds.length + ' track(s) go to the master again and the group bus is removed'
+      + (work ? ', with its ' + bus.devices.length + ' plug-in(s)' : '') + '. Undo will re-create the group.', 'Ungroup');
     if (!yes) return;
     try { await HX.mcp.call('group_delete', { group_id: g.groupId, confirm: true }); }
     catch (e) { return HX.toast('Not ungrouped: ' + e.message, 4200); }
@@ -491,6 +641,26 @@
     apply(G.list.filter((x) => x !== g)); sig = '';   // the tracks are free at once: Group… does not wait for the next read
     try { await HX.loadFromEngine(); }
     catch (e) { HX.toast('Ungrouped ' + g.name + ', but the view could not read the session again: ' + e.message + ' (it tries again in a few seconds)', 5200); }
+    if (prevMemberIds.length) {
+      let restoredGroupId = null;
+      recordGroupUndo(
+        'Ungroup ' + prevName,
+        async () => {
+          const recreated = await HX.mcp.call('group_create', { name: prevName, track_ids: prevMemberIds });
+          restoredGroupId = (recreated && recreated.group && recreated.group.groupId) || null;
+          sig = '';
+          if (HX.loadFromEngine) await HX.loadFromEngine().catch(() => {});
+          await G.read();
+        },
+        async () => {
+          if (!restoredGroupId) return;
+          await HX.mcp.call('group_delete', { group_id: restoredGroupId, confirm: true });
+          sig = '';
+          if (HX.loadFromEngine) await HX.loadFromEngine().catch(() => {});
+          await G.read();
+        }
+      );
+    }
   };
 
   document.addEventListener('keydown', (e) => {

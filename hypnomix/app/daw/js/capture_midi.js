@@ -64,6 +64,148 @@
   const extActive = new Map();
 
   let nowFn = () => Date.now();
+  let engineStatus = { capturable: false, noteOns: 0, events: 0, trackId: null, spanSeconds: 0, monitoring: false };
+  let statusPollTimer = null;
+
+  function hasEngineTool(name) {
+    if (!HX.mcp || !HX.mcp.connected) return false;
+    const alt = name.includes('/') ? name.replace(/\//g, '_') : name.replace(/_/, '/');
+    if (typeof HX.mcp.has === 'function') return !!(HX.mcp.has(name) || HX.mcp.has(alt));
+    return Array.isArray(HX.mcp.tools) && (HX.mcp.tools.includes(name) || HX.mcp.tools.includes(alt));
+  }
+
+  function isEmptyUnplayedSet() {
+    if (HX.T && HX.T.playing) return false;
+    const tracks = allTracks();
+    for (let i = 0; i < tracks.length; i++) {
+      const tr = tracks[i];
+      if (!tr || tr.isMaster || tr.isReturn) continue;
+      if (Array.isArray(tr.clips) && tr.clips.length > 0) return false;
+    }
+    return true;
+  }
+
+  /* Estimate BPM from inter-onset intervals of captured note-ons (Ableton Live auto-tempo detection). */
+  function detectTempo(events) {
+    if (!Array.isArray(events) || events.length < 3) return null;
+    const times = events
+      .map((e) => (typeof e === 'number' ? e : (e && typeof e.startMs === 'number' ? e.startMs : NaN)))
+      .filter((v) => Number.isFinite(v))
+      .sort((a, b) => a - b);
+    if (times.length < 3) return null;
+
+    /* Collapse simultaneous chord hits within 35 ms into one rhythmic onset */
+    const onsets = [times[0]];
+    for (let i = 1; i < times.length; i++) {
+      if (times[i] - onsets[onsets.length - 1] >= 35) onsets.push(times[i]);
+    }
+    if (onsets.length < 3) return null;
+
+    const foldIoi = (ms) => {
+      let v = ms;
+      while (v > 0 && v < 333) v *= 2;
+      while (v > 857) v /= 2;
+      return v;
+    };
+
+    const samples = [];
+    for (let i = 1; i < onsets.length; i++) {
+      const d1 = onsets[i] - onsets[i - 1];
+      if (d1 >= 90 && d1 <= 2500) samples.push({ ioi: foldIoi(d1), w: 1.0 });
+      if (i >= 2) {
+        const d2 = onsets[i] - onsets[i - 2];
+        if (d2 >= 180 && d2 <= 2500) samples.push({ ioi: foldIoi(d2), w: 0.45 });
+      }
+    }
+    if (!samples.length) return null;
+
+    let totalW = 0;
+    for (let i = 0; i < samples.length; i++) totalW += samples[i].w;
+
+    let bestScore = -1;
+    let bestMean = 500;
+    let bestClusterW = 0;
+    for (let i = 0; i < samples.length; i++) {
+      const center = samples[i].ioi;
+      let wSum = 0;
+      let valSum = 0;
+      for (let j = 0; j < samples.length; j++) {
+        if (Math.abs(samples[j].ioi - center) <= center * 0.06) {
+          wSum += samples[j].w;
+          valSum += samples[j].ioi * samples[j].w;
+        }
+      }
+      const mean = wSum > 0 ? valSum / wSum : center;
+      const candBpm = 60000 / mean;
+      /* Slight preference for common 80-160 BPM octave on ties */
+      const octavePref = (candBpm >= 80 && candBpm <= 160) ? 1.05 : 1.0;
+      const score = wSum * octavePref;
+      if (score > bestScore) {
+        bestScore = score;
+        bestMean = mean;
+        bestClusterW = wSum;
+      }
+    }
+
+    const rawBpm = 60000 / bestMean;
+    const rounded = Math.abs(rawBpm - Math.round(rawBpm)) <= 0.35
+      ? Math.round(rawBpm)
+      : Math.round(rawBpm * 10) / 10;
+    const confidence = totalW > 0 ? Math.min(1, Math.round((bestClusterW / totalW) * 100) / 100) : 0;
+    return {
+      bpm: clamp(rounded, 40, 240),
+      confidence,
+      onsetCount: onsets.length,
+    };
+  }
+
+  async function applyDetectedTempo(bpm) {
+    const clean = clamp(Math.round(Number(bpm) * 10) / 10, 40, 240);
+    const st = getS();
+    if (!st || !st.session) return false;
+    const prev = st.session.tempo || 120;
+    if (HX.tempo && typeof HX.tempo.setBpm === 'function') {
+      await HX.tempo.setBpm(clean);
+    } else {
+      st.session.tempo = clean;
+      if (HX.emit) HX.emit('tempo', clean);
+      if (HX.mcp && HX.mcp.connected && hasEngineTool('tempo_set_points')) {
+        try {
+          await HX.mcp.call('tempo_set_points', { points: [{ bar: 1, beat: 1, bpm: clean }], mode: 'replace-all' });
+        } catch (_) {}
+      }
+    }
+    if (HX.toast) HX.toast('Session tempo set to ' + clean + ' BPM (was ' + prev + ')', 2200);
+    return true;
+  }
+
+  async function pollEngineStatus(explicitTrackId) {
+    if (!hasEngineTool('midi_capture_status')) {
+      engineStatus = { capturable: false, noteOns: 0, events: 0, trackId: null, spanSeconds: 0, monitoring: false };
+      return engineStatus;
+    }
+    const t = selectedMidiTrack(explicitTrackId) || allTracks().find((x) => x && x.kind === 'midi' && x.real && !x.isMaster && !x.isReturn);
+    if (!t || !t.real) {
+      engineStatus = { capturable: false, noteOns: 0, events: 0, trackId: null, spanSeconds: 0, monitoring: false };
+      syncButtons();
+      return engineStatus;
+    }
+    try {
+      const r = await HX.mcp.call('midi_capture_status', { track_id: String(t.id) }, { quiet: true });
+      engineStatus = {
+        capturable: !!(r && (r.capturable || Number(r.noteOns || 0) > 0)),
+        noteOns: Number((r && r.noteOns) || 0),
+        events: Number((r && r.events) || 0),
+        trackId: String((r && r.trackId) || t.id),
+        spanSeconds: Number((r && r.spanSeconds) || 0),
+        monitoring: !!(r && r.monitoring),
+      };
+    } catch (_) {
+      engineStatus = { capturable: false, noteOns: 0, events: 0, trackId: String(t.id), spanSeconds: 0, monitoring: false };
+    }
+    syncButtons();
+    return engineStatus;
+  }
 
   function pruneBuffer(now) {
     const cutoff = now - WINDOW_MS;
@@ -271,10 +413,15 @@
     });
   }
 
-  function clearBuffer() {
+  function clearBuffer(opts) {
     buffer.length = 0;
     active.clear();
     extActive.clear();
+    engineStatus = { capturable: false, noteOns: 0, events: 0, trackId: null, spanSeconds: 0, monitoring: false };
+    const t = selectedMidiTrack(opts && opts.trackId);
+    if (t && t.real && hasEngineTool('midi_capture_clear')) {
+      HX.mcp.call('midi_capture_clear', { track_id: String(t.id) }, { quiet: true }).catch(() => {});
+    }
     syncButtons();
   }
 
@@ -339,14 +486,27 @@
     tracks: (op) => [op.trackId],
   };
 
-  /* ── Capture MIDI: convert rolling buffer -> new MIDI clip at playhead ── */
+  /* ── Capture MIDI: convert rolling buffer + engine hardware capture ring -> new MIDI clip at playhead ── */
   async function captureMidi(opts) {
     const now = (opts && typeof opts.now === 'number') ? opts.now : nowFn();
     const autoCreate = !!(opts && opts.autoCreateMidiTrack);
     let t = selectedMidiTrack(opts && opts.trackId);
     const events = getBuffer(now);
+
+    /* Query engine hardware MIDI capture ring when connected and supported */
+    let engStatus = null;
+    const canEngineCapture = !!(HX.mcp && HX.mcp.connected && hasEngineTool('midi_capture'));
+    if (canEngineCapture && (!t || !t.real) && autoCreate) {
+      const realMidi = allTracks().find((x) => x && x.kind === 'midi' && x.real && !x.isMaster && !x.isReturn);
+      if (realMidi) t = realMidi;
+    }
+    if (canEngineCapture && t && t.real && hasEngineTool('midi_capture_status')) {
+      engStatus = await pollEngineStatus(t.id);
+    }
+    const engineHasNotes = !!(engStatus && engStatus.capturable && engStatus.noteOns > 0);
+
     if (!t && autoCreate) {
-      if (!events.length) {
+      if (!events.length && !engineHasNotes) {
         if (HX.toast) HX.toast('No recent MIDI notes — play Push 3 pads, MIDI controller, or QWERTY keys first', 2600);
         return null;
       }
@@ -363,13 +523,69 @@
       if (HX.toast) HX.toast('Select a MIDI track to capture MIDI', 2400);
       return null;
     }
+
+    /* Hardware-only capture directly from engine lock-free MIDI capture ring */
+    let engineCaptured = null;
+    if (canEngineCapture && t.real && (engineHasNotes || (!events.length && !hasEngineTool('midi_capture_status')))) {
+      try {
+        const capArgs = {
+          track_id: String(t.id),
+          at: (opts && opts.at) || 'playhead',
+          trim_silence: opts && opts.trimSilence === false ? false : true,
+        };
+        engineCaptured = await HX.mcp.call('midi_capture', capArgs);
+        engineStatus = { capturable: false, noteOns: 0, events: 0, trackId: String(t.id), spanSeconds: 0, monitoring: engineStatus.monitoring };
+        syncButtons();
+        if (HX.refreshRegions) {
+          await HX.refreshRegions(t.id).catch(() => {});
+        } else if (HX.afterEngineOps) {
+          await HX.afterEngineOps([{ trackId: t.id, param: 'midiClipCapture' }]).catch(() => {});
+        }
+        if (engineCaptured && engineCaptured.regionId) {
+          const st = getS();
+          if (st && st.ui) st.ui.clipId = String(engineCaptured.regionId);
+          if (HX.commitUndoable && !events.length) {
+            const capNoteCount = Number(engineCaptured.noteOns || engineCaptured.events || 0);
+            await HX.commitUndoable(
+              'Capture MIDI (' + capNoteCount + (capNoteCount === 1 ? ' note)' : ' notes)'),
+              async () => { await HX.mcp.call('session_redo', { count: 1 }); if (HX.refreshRegions) await HX.refreshRegions(t.id).catch(() => {}); },
+              async () => { await HX.mcp.call('session_undo', { count: 1 }); if (HX.refreshRegions) await HX.refreshRegions(t.id).catch(() => {}); },
+              { alreadyApplied: true }
+            );
+          }
+          if (HX.emit) { HX.emit('session'); HX.emit('select'); }
+        }
+      } catch (e) {
+        if (!events.length) {
+          if (HX.toast) HX.toast('No recent MIDI notes to capture', 2200);
+          return null;
+        }
+      }
+    }
+
     if (!events.length) {
+      if (engineCaptured) {
+        const nCount = Number(engineCaptured.noteOns || engineCaptured.events || 0);
+        if (HX.toast) HX.toast('Captured ' + nCount + (nCount === 1 ? ' hardware MIDI note' : ' hardware MIDI notes') + ' to ' + (t.name || t.id), 2400);
+        return engineCaptured;
+      }
       if (HX.toast) HX.toast('No recent MIDI notes to capture', 2200);
       return null;
     }
+
     const st = getS();
     const tr = HX.T;
-    const tempo = (opts && opts.tempo) || (st && st.session && st.session.tempo) || 120;
+    let tempo = (opts && opts.tempo) || (st && st.session && st.session.tempo) || 120;
+    const emptyUnplayed = isEmptyUnplayedSet();
+    const detectedTempo = (emptyUnplayed && !(opts && opts.autoTempo === false)) ? detectTempo(events) : null;
+    const tempoDiffers = !!(detectedTempo && detectedTempo.onsetCount >= 4 && detectedTempo.confidence >= 0.5 && Math.abs(detectedTempo.bpm - tempo) >= 2);
+    let appliedAutoTempo = false;
+    if (tempoDiffers && ((opts && opts.applyAutoTempo === true) || HX.captureMidi.autoApplyTempo === true)) {
+      await applyDetectedTempo(detectedTempo.bpm);
+      tempo = detectedTempo.bpm;
+      appliedAutoTempo = true;
+    }
+
     const beatsPerMs = tempo / 60000;
     const t0 = events[0].startMs;
     let maxEndBeat = 0;
@@ -403,6 +619,8 @@
       fadeOut: 0,
       notes,
     };
+    if (detectedTempo) clip.detectedTempo = detectedTempo;
+    if (engineCaptured) clip.engineCapture = engineCaptured;
 
     const op = {
       trackId: t.id,
@@ -418,7 +636,17 @@
       H.midiClipCapture.apply(op, op.after);
     }
 
-    if (HX.toast) HX.toast('Captured ' + notes.length + (notes.length === 1 ? ' note' : ' notes') + ' to ' + (t.name || t.id), 2200);
+    if (HX.toast) {
+      if (appliedAutoTempo) {
+        HX.toast('Captured ' + notes.length + (notes.length === 1 ? ' note' : ' notes') + ' · Tempo set to ' + tempo + ' BPM', 2800);
+      } else if (tempoDiffers) {
+        HX.toast('Captured ' + notes.length + (notes.length === 1 ? ' note' : ' notes') + ' · Detected ~' + Math.round(detectedTempo.bpm) + ' BPM', 4200, {
+          action: { label: 'Apply ' + Math.round(detectedTempo.bpm) + ' BPM', onClick: () => applyDetectedTempo(detectedTempo.bpm) },
+        });
+      } else {
+        HX.toast('Captured ' + notes.length + (notes.length === 1 ? ' note' : ' notes') + ' to ' + (t.name || t.id), 2200);
+      }
+    }
     return clip;
   }
 
@@ -483,9 +711,21 @@
       btnKbd.setAttribute('aria-pressed', enabled ? 'true' : 'false');
       btnKbd.title = 'Computer MIDI Keyboard (' + (enabled ? 'ON' : 'OFF') + ' · C' + octave + ' · vel ' + velocity + ')';
     }
-    const hasNotes = buffer.length > 0 || active.size > 0 || extActive.size > 0;
+    const hasNotes = buffer.length > 0 || active.size > 0 || extActive.size > 0 || !!(engineStatus && engineStatus.capturable);
     if (btnCap) btnCap.classList.toggle('has-notes', hasNotes);
     if (btnCapTop && btnCapTop !== btnCap) btnCapTop.classList.toggle('has-notes', hasNotes);
+  }
+
+  function startStatusPolling() {
+    if (statusPollTimer || typeof setInterval !== 'function') return;
+    statusPollTimer = setInterval(() => {
+      if (hasEngineTool('midi_capture_status')) pollEngineStatus().catch(() => {});
+    }, 1500);
+    if (statusPollTimer && typeof statusPollTimer.unref === 'function') statusPollTimer.unref();
+  }
+
+  function stopStatusPolling() {
+    if (statusPollTimer) { clearInterval(statusPollTimer); statusPollTimer = null; }
   }
 
   function mount() {
@@ -503,6 +743,7 @@
         b.addEventListener('click', () => { captureMidi({ autoCreateMidiTrack: true }); });
       }
     });
+    startStatusPolling();
     syncButtons();
   }
 
@@ -554,6 +795,13 @@
     recordNoteOff,
     getBuffer,
     clearBuffer,
+    pollEngineStatus,
+    getEngineStatus: () => Object.assign({}, engineStatus),
+    startStatusPolling,
+    stopStatusPolling,
+    detectTempo,
+    applyDetectedTempo,
+    autoApplyTempo: false,
     WINDOW_MS,
   };
 })();

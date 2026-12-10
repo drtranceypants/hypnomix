@@ -85,6 +85,10 @@
     '.strip .tog.r',
     '.strip .knob',
     '.strip .xf-slider',
+    '.strip .xf-ab',
+    '.strip .xf-btn',
+    '[data-xf-assign]',
+    '#xfSlider',
     '#btnPlay',
     '#btnStop',
     '#btnRec',
@@ -98,6 +102,16 @@
     '#btnLowLatency',
     '#btnSceneUp',
     '#btnSceneDown',
+    '#tempoVal',
+    '#tempoBox',
+    '[data-tempo]',
+    '.loc-flag',
+    '[data-locator-id]',
+    '[data-locator]',
+    '.dev-on',
+    '.rack-macro',
+    '.macro-knob',
+    '[data-macro-idx]',
     '.dj-knob',
     '[data-learn]',
     '.knob',
@@ -245,7 +259,9 @@
     if (!b) return false;
     if (b.targetKind === 'devParam') return true;
     if (b.targetKind === 'send') return true;
+    if (b.targetKind === 'macro') return true;
     if (b.targetKind === 'dj') return !String(b.param || '').startsWith('pad:');
+    if (b.targetKind === 'transport' && b.param === 'tempo') return true;
     if (b.targetKind === 'track') {
       return b.param === 'fader' || b.param === 'pan' || b.param === 'crossfader';
     }
@@ -428,6 +444,8 @@
       velThreshold,
     };
     if (raw.key !== undefined && raw.key !== null) out.key = raw.key;
+    if (raw.engineId) out.engineId = String(raw.engineId);
+    if (raw.source) out.source = String(raw.source);
     return out;
   }
 
@@ -469,6 +487,185 @@
   let midiMapMode = false;
   let pendingMidiTarget = null;
   let pendingMidiEl = null;
+  let engineLearnActive = false;
+  let engineLearnPollTimer = null;
+
+  function mcpHasTool(name) {
+    if (!HX.mcp || !HX.mcp.connected) return false;
+    const alt = name.includes('/') ? name.replace(/\//g, '_') : name.replace(/_/, '/');
+    if (typeof HX.mcp.has === 'function') return !!(HX.mcp.has(name) || HX.mcp.has(alt));
+    return Array.isArray(HX.mcp.tools) && (HX.mcp.tools.includes(name) || HX.mcp.tools.includes(alt));
+  }
+
+  function engineMidiMapAvailable() {
+    return mcpHasTool('midi_map_learn_start') && mcpHasTool('midi_map_list');
+  }
+
+  function engineTargetFromUiTarget(target) {
+    if (!target || typeof target !== 'object') return null;
+    if (target.targetKind === 'transport') {
+      const actionMap = { play: 'play', stop: 'stop', rec: 'rec', loop: 'loop', start: 'goto_start', metro: 'click' };
+      const act = actionMap[target.param];
+      if (!act) return null;
+      return { kind: 'transport', action: act };
+    }
+    if (!target.trackId) return null;
+    const tid = String(target.trackId);
+    if (target.targetKind === 'track') {
+      if (target.param === 'fader' || target.param === 'vol') return { kind: 'gain', track_id: tid };
+      if (target.param === 'pan') return { kind: 'pan', track_id: tid };
+      if (target.param === 'mute') return { kind: 'mute', track_id: tid };
+      if (target.param === 'solo') return { kind: 'solo', track_id: tid };
+      if (target.param === 'arm') return { kind: 'rec_arm', track_id: tid };
+    }
+    if (target.targetKind === 'send') {
+      const si = Number(target.key);
+      if (Number.isInteger(si) && si >= 0) return { kind: 'send', track_id: tid, send_index: si };
+    }
+    if (target.targetKind === 'devParam' && Array.isArray(target.key) && target.key.length >= 2) {
+      const t = findTrack(tid);
+      const d = t && Array.isArray(t.devices) ? t.devices[target.key[0]] : null;
+      const p = d && Array.isArray(d.params) ? d.params[target.key[1]] : null;
+      const pluginIdx = d && typeof d.index === 'number' ? d.index : Number(target.key[0]);
+      const paramIdx = p && typeof p.realIndex === 'number' ? p.realIndex : Number(target.key[1]);
+      if (Number.isInteger(pluginIdx) && pluginIdx >= 0 && Number.isInteger(paramIdx) && paramIdx >= 0) {
+        return { kind: 'plugin', track_id: tid, plugin_index: pluginIdx, param_index: paramIdx };
+      }
+    }
+    return null;
+  }
+
+  function parseEngineEntryToBinding(e) {
+    if (!e || typeof e !== 'object') return null;
+    const desc = String(e.target || '');
+    const ch = clamp(Math.round(Number(e.channel || 1)) - 1, 0, 15);
+    const num = clamp(Math.round(Number(e.number || 0)), 0, 127);
+    const msgKind = String(e.kind || 'cc').toLowerCase();
+    const type = msgKind === 'note' ? 'note' : 'cc';
+    let targetKind = 'track';
+    let trackId = null;
+    let param = 'fader';
+    let key;
+    let label = desc || 'Engine Control';
+    let min = 0;
+    let max = 1;
+
+    if (desc.startsWith('transport:')) {
+      targetKind = 'transport';
+      param = desc.slice('transport:'.length);
+      label = 'Transport ' + param;
+    } else if (desc.startsWith('track:')) {
+      const parts = desc.split(':');
+      trackId = parts[1] || null;
+      const t = trackId ? findTrack(trackId) : null;
+      const tName = t ? t.name : (trackId || 'Track');
+      const sub = parts[2] || 'gain';
+      if (sub === 'gain' || sub === 'fader') {
+        param = 'fader';
+        label = tName + ' Volume';
+      } else if (sub === 'pan') {
+        param = 'pan';
+        min = -1;
+        max = 1;
+        label = tName + ' Pan';
+      } else if (sub === 'mute' || sub === 'solo') {
+        param = sub;
+        label = tName + ' ' + sub[0].toUpperCase() + sub.slice(1);
+      } else if (sub === 'rec_arm') {
+        param = 'arm';
+        label = tName + ' Arm';
+      } else if (sub === 'send') {
+        targetKind = 'send';
+        param = 'send';
+        key = Number(parts[3] || 0);
+        label = tName + ' Send ' + (key + 1);
+      } else if (sub === 'plugin') {
+        targetKind = 'devParam';
+        param = 'devParam';
+        const pi = Number(parts[3] || 0);
+        const pmi = Number(parts[5] || 0);
+        key = [pi, pmi];
+        label = tName + ' Plugin ' + (pi + 1) + ' · P' + (pmi + 1);
+      }
+    }
+
+    const rawMode = String(e.mode || '');
+    const modeMap = { absolute: 'abs', abs: 'abs', toggle: 'toggle', momentary: 'momentary', relative: 'rel_twos', rel_twos: 'rel_twos', rel_binoffset: 'rel_binoffset', rel_signed: 'rel_signed', rel_signed2: 'rel_signed2', abs14: 'abs14' };
+    return normalizeMidiBinding({
+      id: 'eng:' + String(e.id || genId('mb')),
+      engineId: String(e.id || ''),
+      source: 'engine',
+      type,
+      ch,
+      num,
+      targetKind,
+      trackId,
+      param,
+      key,
+      label,
+      min,
+      max,
+      mode: modeMap[rawMode] || undefined,
+      rangeMin: typeof e.min === 'number' ? clamp(e.min, 0, 1) : 0,
+      rangeMax: typeof e.max === 'number' ? clamp(e.max, 0, 1) : 1,
+    });
+  }
+
+  function stopEngineLearnPoll() {
+    if (engineLearnPollTimer) {
+      clearInterval(engineLearnPollTimer);
+      engineLearnPollTimer = null;
+    }
+    engineLearnActive = false;
+  }
+
+  async function syncEngineMidiMappings() {
+    if (!engineMidiMapAvailable()) return listMidiBindings();
+    try {
+      const res = await HX.mcp.call('midi_map_list', {}, { quiet: true });
+      const entries = (res && Array.isArray(res.mappings)) ? res.mappings : [];
+      const localOnly = midiBindings.filter((b) => b.source !== 'engine');
+      const fromEngine = entries.map(parseEngineEntryToBinding).filter(Boolean);
+      const prevIds = new Set(midiBindings.filter((b) => b.source === 'engine').map((b) => b.engineId));
+      midiBindings = localOnly.concat(fromEngine);
+      const newlyLearned = fromEngine.find((b) => b.engineId && !prevIds.has(b.engineId)) || null;
+      if (midiMapMode) {
+        renderMappingPanel('midi');
+        syncMappedBadges();
+      }
+      emit('midi-bindings', listMidiBindings());
+      return { learning: !!(res && res.learning), mappings: listMidiBindings(), newlyLearned };
+    } catch (_) {
+      return { learning: false, mappings: listMidiBindings(), newlyLearned: null };
+    }
+  }
+
+  function startEngineLearnPoll(expectedLabel) {
+    stopEngineLearnPoll();
+    engineLearnActive = true;
+    if (typeof setInterval !== 'function') return;
+    engineLearnPollTimer = setInterval(async () => {
+      if (!engineLearnActive || !midiMapMode) {
+        stopEngineLearnPoll();
+        return;
+      }
+      const snap = await syncEngineMidiMappings();
+      if (!snap.learning) {
+        stopEngineLearnPoll();
+        if (snap.newlyLearned) {
+          if (pendingMidiEl && pendingMidiEl.classList) pendingMidiEl.classList.add('midi-mapped');
+          clearPendingMidiTarget({ skipEngineCancel: true });
+          const created = snap.newlyLearned;
+          toast('Mapped ' + (created.type === 'cc' ? 'CC ' : 'Note ') + created.num + ' (Ch ' + (created.ch + 1) + ') → ' + (expectedLabel || created.label) + ' (saved in session)', 2600);
+          emit('midi-learned', created);
+        } else if (pendingMidiTarget) {
+          clearPendingMidiTarget({ skipEngineCancel: true });
+          if (midiMapMode) renderMappingPanel('midi');
+        }
+      }
+    }, 250);
+    if (engineLearnPollTimer && typeof engineLearnPollTimer.unref === 'function') engineLearnPollTimer.unref();
+  }
 
   let keyMapMode = false;
   let pendingKeyTarget = null;
@@ -753,6 +950,24 @@
         return clamp((p.v - pMin) / pSpan, 0, 1);
       }
     }
+    if (b.targetKind === 'transport' && b.param === 'tempo') {
+      const st = getS();
+      const bpm = st && st.session && typeof st.session.tempo === 'number' ? st.session.tempo : 120;
+      const tMin = typeof b.min === 'number' && b.min > 0 ? b.min : 40;
+      const tMax = typeof b.max === 'number' && b.max > tMin ? b.max : 240;
+      return clamp((bpm - tMin) / (tMax - tMin), 0, 1);
+    }
+    if (b.targetKind === 'macro') {
+      const t = b.trackId ? findTrack(b.trackId) : null;
+      const mIdx = Array.isArray(b.key) ? Number(b.key[1]) : Number(b.key || 0);
+      if (HX.racks && typeof HX.racks.getMacro === 'function') {
+        const v = HX.racks.getMacro(b.trackId, Array.isArray(b.key) ? b.key[0] : 0, mIdx);
+        if (typeof v === 'number' && isFinite(v)) return clamp(v, 0, 1);
+      }
+      const rackDev = t && Array.isArray(t.devices) ? t.devices[Array.isArray(b.key) ? Number(b.key[0]) : 0] : null;
+      const mac = rackDev && Array.isArray(rackDev.macros) ? rackDev.macros[mIdx] : null;
+      if (mac && typeof mac.v === 'number') return clamp(mac.v, 0, 1);
+    }
     if (b.targetKind === 'dj' && HX.djState && b.param in HX.djState) {
       const cur = Number(HX.djState[b.param]);
       if (isFinite(cur)) return clamp((cur - min) / span, 0, 1);
@@ -802,6 +1017,42 @@
         d && d.real ? { pluginIndex: d.index } : null
       );
       if (typeof HX.live === 'function') HX.live(op, val);
+      return { applied: true, value: val, norm };
+    }
+
+    if (b.targetKind === 'transport' && b.param === 'tempo') {
+      const tMin = typeof b.min === 'number' && b.min > 0 ? b.min : 40;
+      const tMax = typeof b.max === 'number' && b.max > tMin ? b.max : 240;
+      const bpm = Math.round((tMin + norm * (tMax - tMin)) * 10) / 10;
+      if (HX.tempo && typeof HX.tempo.setBpm === 'function') {
+        HX.tempo.setBpm(bpm);
+      } else if (HX.tempo && typeof HX.tempo.set === 'function') {
+        HX.tempo.set(bpm);
+      } else {
+        const st = getS();
+        if (st && st.session) st.session.tempo = bpm;
+        if (HX.mcp && HX.mcp.connected && (!HX.mcp.has || HX.mcp.has('tempo_set_points'))) {
+          HX.mcp.call('tempo_set_points', { points: [{ bar: 1, beat: 1, bpm }], mode: 'replace-all' }, { quiet: true }).catch(() => {});
+        }
+        emit('tempo', bpm);
+      }
+      return { applied: true, value: bpm, norm };
+    }
+
+    if (b.targetKind === 'macro') {
+      const devIdx = Array.isArray(b.key) ? Number(b.key[0]) : 0;
+      const mIdx = Array.isArray(b.key) ? Number(b.key[1]) : Number(b.key || 0);
+      const val = Math.round((min + norm * (max - min)) * 10000) / 10000;
+      if (HX.racks && typeof HX.racks.setMacro === 'function') {
+        HX.racks.setMacro(b.trackId, devIdx, mIdx, val);
+      } else {
+        const t = findTrack(b.trackId);
+        const rackDev = t && Array.isArray(t.devices) ? t.devices[devIdx] : null;
+        if (rackDev && Array.isArray(rackDev.macros) && rackDev.macros[mIdx]) {
+          rackDev.macros[mIdx].v = val;
+          emit('devices');
+        }
+      }
       return { applied: true, value: val, norm };
     }
 
@@ -1016,6 +1267,49 @@
       return writeContinuousNorm(b, isPress ? rMax : rMin);
     }
 
+    if (b.targetKind === 'track' && b.param === 'crossfadeAssign') {
+      if (!isPress) return { applied: false };
+      const t = findTrack(b.trackId);
+      const cur = t ? (t.crossfadeAssign || null) : null;
+      let next = null;
+      if (b.key === 'A' || b.key === 'B') {
+        next = cur === b.key ? null : b.key;
+      } else {
+        next = cur === null ? 'A' : (cur === 'A' ? 'B' : null);
+      }
+      if (typeof HX.edit === 'function') {
+        HX.edit({ trackId: b.trackId, param: 'crossfadeAssign' }, next, (t ? t.name : b.trackId) + ' Crossfade ' + (next || 'Off'));
+      }
+      return { applied: true, value: next };
+    }
+
+    if (b.targetKind === 'devOn') {
+      if (isToggleMode && !isPress) return { applied: false };
+      const devIdx = b.key != null ? Number(b.key) : Number(b.paramKey || 0);
+      const t = findTrack(b.trackId);
+      const d = t && Array.isArray(t.devices) ? t.devices[devIdx] : null;
+      const cur = d ? !!d.on : true;
+      const next = isToggleMode ? !cur : !!isPress;
+      if (typeof HX.edit === 'function') {
+        HX.edit({ trackId: b.trackId, param: 'devOn', key: devIdx }, next, (next ? 'Enable ' : 'Bypass ') + (d ? d.name : 'Device'));
+      }
+      return { applied: true, value: next };
+    }
+
+    if (b.targetKind === 'locator') {
+      if (!isPress) return { applied: false };
+      const locKey = b.key != null ? b.key : b.paramKey;
+      const st = getS();
+      const locs = (st && st.session && Array.isArray(st.session.locators)) ? st.session.locators : [];
+      const found = locs.find((l, i) => String(l.id) === String(locKey) || String(i) === String(locKey)) || null;
+      if (HX.locators && typeof HX.locators.jump === 'function') {
+        HX.locators.jump(found ? found.id : locKey);
+      } else if (found && typeof HX.locate === 'function') {
+        HX.locate(found.beat);
+      }
+      return { applied: true, locator: found ? found.id : locKey };
+    }
+
     if (b.targetKind === 'track' && (b.param === 'mute' || b.param === 'solo' || b.param === 'arm')) {
       const t = findTrack(b.trackId);
       const cur = t ? !!t[b.param] : false;
@@ -1029,6 +1323,49 @@
       return { applied: true, value: next };
     }
 
+    if (b.targetKind === 'locator') {
+      const locKey = b.paramKey != null ? b.paramKey : b.param;
+      const st = getS();
+      const locs = (st && st.session && Array.isArray(st.session.locators)) ? st.session.locators : [];
+      const found = locs.find((l, i) => String(l.id) === String(locKey) || String(i) === String(locKey)) || null;
+      if (HX.locators && typeof HX.locators.jump === 'function') {
+        HX.locators.jump(found ? found.id : locKey);
+      } else if (found && typeof HX.locate === 'function') {
+        HX.locate(found.beat);
+      }
+      return true;
+    }
+    if (b.targetKind === 'devOn') {
+      const devIdx = b.paramKey != null ? Number(b.paramKey) : Number(b.param || 0);
+      const t = findTrack(b.trackId);
+      const d = t && Array.isArray(t.devices) ? t.devices[devIdx] : null;
+      const next = !(d ? !!d.on : true);
+      if (typeof HX.edit === 'function') {
+        HX.edit({ trackId: b.trackId, param: 'devOn', key: devIdx }, next, (next ? 'Enable ' : 'Bypass ') + (d ? d.name : 'Device'));
+      }
+      return true;
+    }
+    if (b.targetKind === 'macro') {
+      const devIdx = Array.isArray(b.paramKey) ? Number(b.paramKey[0]) : 0;
+      const mIdx = Array.isArray(b.paramKey) ? Number(b.paramKey[1]) : Number(b.paramKey || 0);
+      const cur = readTargetNorm({ targetKind: 'macro', trackId: b.trackId, key: [devIdx, mIdx] });
+      writeContinuousNorm({ targetKind: 'macro', trackId: b.trackId, key: [devIdx, mIdx], min: 0, max: 1 }, cur >= 0.5 ? 0 : 1);
+      return true;
+    }
+    if (b.targetKind === 'track' && b.param === 'crossfadeAssign') {
+      const t = findTrack(b.trackId);
+      const cur = t ? (t.crossfadeAssign || null) : null;
+      const side = b.paramKey;
+      const next = (side === 'A' || side === 'B') ? (cur === side ? null : side) : (cur === null ? 'A' : (cur === 'A' ? 'B' : null));
+      if (typeof HX.edit === 'function') {
+        HX.edit({ trackId: b.trackId, param: 'crossfadeAssign' }, next, (t ? t.name : b.trackId) + ' Crossfade ' + (next || 'Off'));
+      }
+      return true;
+    }
+    if (b.targetKind === 'transport' && b.param === 'tempo') {
+      if (HX.tempo && typeof HX.tempo.tap === 'function') HX.tempo.tap();
+      return true;
+    }
     if (b.targetKind === 'transport') {
       if (!isPress) {
         if (!isToggleMode && b.param === 'play' && typeof HX.stop === 'function') {
@@ -1493,7 +1830,7 @@
       };
     }
 
-    const xfSlider = closest('.strip .xf-slider');
+    const xfSlider = closest('.strip .xf-slider, #xfSlider');
     if (xfSlider) {
       return {
         targetKind: 'track',
@@ -1503,6 +1840,98 @@
         min: -1,
         max: 1,
         el: xfSlider,
+      };
+    }
+
+    const xfAb = closest('.strip .xf-ab, .strip .xf-btn, [data-xf-assign]');
+    if (xfAb) {
+      const trackId = resolveTrackIdForEl(xfAb);
+      const t = findTrack(trackId);
+      const side = (typeof xfAb.getAttribute === 'function' && xfAb.getAttribute('data-xf-assign'))
+        || (xfAb.textContent && /^[AB]$/i.test(xfAb.textContent.trim()) ? xfAb.textContent.trim().toUpperCase() : null);
+      return {
+        targetKind: 'track',
+        trackId,
+        param: 'crossfadeAssign',
+        key: side || undefined,
+        label: (t ? t.name : trackId || 'Track') + ' Crossfade ' + (side || 'A/B'),
+        min: 0,
+        max: 1,
+        el: xfAb,
+      };
+    }
+
+    /* 3b. Tempo display/control */
+    const tempoEl = closest('#tempoVal, #tempoBox, [data-tempo]');
+    if (tempoEl) {
+      return {
+        targetKind: 'transport',
+        trackId: null,
+        param: 'tempo',
+        label: 'Session Tempo (BPM)',
+        min: 40,
+        max: 240,
+        el: tempoEl,
+      };
+    }
+
+    /* 3c. Arrangement Locators */
+    const locEl = closest('.loc-flag, [data-locator-id], [data-locator]');
+    if (locEl) {
+      const locId = (typeof locEl.getAttribute === 'function' && (locEl.getAttribute('data-locator-id') || locEl.getAttribute('data-locator'))) || '0';
+      const locName = (typeof locEl.getAttribute === 'function' && locEl.getAttribute('data-locator-name'))
+        || (locEl.textContent && locEl.textContent.trim()) || ('Locator ' + locId);
+      return {
+        targetKind: 'locator',
+        trackId: null,
+        param: 'jump',
+        key: locId,
+        label: 'Locator · ' + locName,
+        min: 0,
+        max: 1,
+        el: locEl,
+      };
+    }
+
+    /* 3d. Device On/Off toggle (.dev-on) */
+    const devOnEl = closest('.dev-on');
+    if (devOnEl) {
+      const trackId = resolveTrackIdForEl(devOnEl);
+      const devCard = typeof devOnEl.closest === 'function' ? devOnEl.closest('[data-dev-idx], .dev') : null;
+      const rawIdx = (typeof devOnEl.getAttribute === 'function' && devOnEl.getAttribute('data-dev-idx'))
+        || (devCard && typeof devCard.getAttribute === 'function' && devCard.getAttribute('data-dev-idx'));
+      const devIdx = rawIdx != null && rawIdx !== '' ? Number(rawIdx) : 0;
+      const t = findTrack(trackId);
+      const d = t && Array.isArray(t.devices) ? t.devices[devIdx] : null;
+      return {
+        targetKind: 'devOn',
+        trackId,
+        param: 'devOn',
+        key: devIdx,
+        label: (d ? d.name : 'Device ' + (devIdx + 1)) + ' On/Off',
+        min: 0,
+        max: 1,
+        el: devOnEl,
+      };
+    }
+
+    /* 3e. Rack Macros (.rack-macro, .macro-knob, [data-macro-idx]) */
+    const macroEl = closest('.rack-macro, .macro-knob, [data-macro-idx]');
+    if (macroEl) {
+      const trackId = resolveTrackIdForEl(macroEl);
+      const devIdx = Number((typeof macroEl.getAttribute === 'function' && macroEl.getAttribute('data-dev-idx')) || 0) || 0;
+      const mIdx = Number((typeof macroEl.getAttribute === 'function' && macroEl.getAttribute('data-macro-idx')) || 0) || 0;
+      const mLabel = (typeof macroEl.getAttribute === 'function' && macroEl.getAttribute('data-label'))
+        || ('Macro ' + (mIdx + 1));
+      return {
+        targetKind: 'macro',
+        trackId,
+        param: 'macro',
+        key: [devIdx, mIdx],
+        label: 'Rack · ' + mLabel,
+        min: 0,
+        max: 1,
+        el: macroEl,
       };
     }
 
@@ -1676,8 +2105,8 @@
     const style = document.createElement('style');
     style.id = 'hxMidiMapStyles';
     style.textContent = [
-      'body.midi-map-mode .strip .fader, body.midi-map-mode .strip .tog, body.midi-map-mode .strip .knob, body.midi-map-mode #btnPlay, body.midi-map-mode #btnStop, body.midi-map-mode #btnRec, body.midi-map-mode #btnSessionRec, body.midi-map-mode #btnBackToArr, body.midi-map-mode #btnGlobalFollow, body.midi-map-mode #btnLoop, body.midi-map-mode #btnTap, body.midi-map-mode #btnMetro, body.midi-map-mode #btnSceneUp, body.midi-map-mode #btnSceneDown, body.midi-map-mode .dj-knob, body.midi-map-mode .knob, body.midi-map-mode [data-midi-target], body.midi-map-mode [data-scene], body.midi-map-mode .scene, body.midi-map-mode .slot.clip, body.midi-map-mode .slot.empty, body.midi-map-mode .stoprow { outline: 1.5px solid rgba(72, 160, 255, 0.72); background-color: rgba(56, 132, 244, 0.16); cursor: crosshair !important; position: relative; }',
-      'body.key-map-mode .strip .tog, body.key-map-mode #btnPlay, body.key-map-mode #btnStop, body.key-map-mode #btnRec, body.key-map-mode #btnSessionRec, body.key-map-mode #btnBackToArr, body.key-map-mode #btnGlobalFollow, body.key-map-mode #btnLoop, body.key-map-mode #btnTap, body.key-map-mode #btnMetro, body.key-map-mode #btnLowLatency, body.key-map-mode #btnSceneUp, body.key-map-mode #btnSceneDown, body.key-map-mode [data-midi-target], body.key-map-mode [data-scene], body.key-map-mode .scene, body.key-map-mode .scene-btn, body.key-map-mode .slot.clip, body.key-map-mode .slot.empty, body.key-map-mode .stoprow { outline: 1.5px solid rgba(255, 168, 52, 0.78); background-color: rgba(255, 152, 32, 0.16); cursor: crosshair !important; position: relative; }',
+      'body.midi-map-mode .strip .fader, body.midi-map-mode .strip .tog, body.midi-map-mode .strip .knob, body.midi-map-mode .strip .xf-ab, body.midi-map-mode .strip .xf-btn, body.midi-map-mode .dev-on, body.midi-map-mode .rack-macro, body.midi-map-mode .macro-knob, body.midi-map-mode .loc-flag, body.midi-map-mode #tempoVal, body.midi-map-mode #tempoBox, body.midi-map-mode #btnPlay, body.midi-map-mode #btnStop, body.midi-map-mode #btnRec, body.midi-map-mode #btnSessionRec, body.midi-map-mode #btnBackToArr, body.midi-map-mode #btnGlobalFollow, body.midi-map-mode #btnLoop, body.midi-map-mode #btnTap, body.midi-map-mode #btnMetro, body.midi-map-mode #btnSceneUp, body.midi-map-mode #btnSceneDown, body.midi-map-mode .dj-knob, body.midi-map-mode .knob, body.midi-map-mode [data-midi-target], body.midi-map-mode [data-scene], body.midi-map-mode .scene, body.midi-map-mode .slot.clip, body.midi-map-mode .slot.empty, body.midi-map-mode .stoprow { outline: 1.5px solid rgba(72, 160, 255, 0.72); background-color: rgba(56, 132, 244, 0.16); cursor: crosshair !important; position: relative; }',
+      'body.key-map-mode .strip .tog, body.key-map-mode .strip .xf-ab, body.key-map-mode .strip .xf-btn, body.key-map-mode .dev-on, body.key-map-mode .loc-flag, body.key-map-mode #tempoVal, body.key-map-mode #tempoBox, body.key-map-mode #btnPlay, body.key-map-mode #btnStop, body.key-map-mode #btnRec, body.key-map-mode #btnSessionRec, body.key-map-mode #btnBackToArr, body.key-map-mode #btnGlobalFollow, body.key-map-mode #btnLoop, body.key-map-mode #btnTap, body.key-map-mode #btnMetro, body.key-map-mode #btnLowLatency, body.key-map-mode #btnSceneUp, body.key-map-mode #btnSceneDown, body.key-map-mode [data-midi-target], body.key-map-mode [data-scene], body.key-map-mode .scene, body.key-map-mode .scene-btn, body.key-map-mode .slot.clip, body.key-map-mode .slot.empty, body.key-map-mode .stoprow { outline: 1.5px solid rgba(255, 168, 52, 0.78); background-color: rgba(255, 152, 32, 0.16); cursor: crosshair !important; position: relative; }',
       '.midi-learn-armed { outline: 2px solid #4aa8ff !important; box-shadow: 0 0 0 3px rgba(74, 168, 255, 0.35); }',
       '.key-learn-armed { outline: 2px solid #ffa93a !important; box-shadow: 0 0 0 3px rgba(255, 169, 58, 0.35); }',
       '.hx-map-badge { position: absolute; top: -7px; right: -4px; z-index: 40; pointer-events: none; font: 700 9px/1.2 ui-monospace, Menlo, monospace; padding: 1px 4px; border-radius: 3px; background: #2674e8; color: #fff; box-shadow: 0 1px 3px rgba(0,0,0,0.5); white-space: nowrap; }',
@@ -2038,9 +2467,14 @@
   }
 
   /* ── Global MIDI Map Mode (⌘M) ── */
-  function clearPendingMidiTarget() {
+  function clearPendingMidiTarget(opts) {
     if (pendingMidiEl && pendingMidiEl.classList) {
       pendingMidiEl.classList.remove('midi-learn-armed');
+    }
+    const wasEngineLearning = engineLearnActive;
+    stopEngineLearnPoll();
+    if (wasEngineLearning && !(opts && opts.skipEngineCancel) && mcpHasTool('midi_map_learn_cancel')) {
+      HX.mcp.call('midi_map_learn_cancel', {}, { quiet: true }).catch(() => {});
     }
     pendingMidiTarget = null;
     pendingMidiEl = null;
@@ -2095,8 +2529,12 @@
     const onMsg = 'MIDI Map Mode ON — click any fader, knob, mute, solo, or transport button, then twist a MIDI knob';
     const offMsg = 'MIDI Map Mode OFF';
     updateModeBanner('midi', midiMapMode, onMsg);
-    if (midiMapMode) renderMappingPanel('midi');
-    else if (!keyMapMode) removeMappingPanel();
+    if (midiMapMode) {
+      renderMappingPanel('midi');
+      if (engineMidiMapAvailable()) syncEngineMidiMappings().catch(() => {});
+    } else if (!keyMapMode) {
+      removeMappingPanel();
+    }
     syncMappedBadges();
     toast(midiMapMode ? onMsg : offMsg, midiMapMode ? 3600 : 1600);
     info(midiMapMode ? onMsg : offMsg);
@@ -2125,6 +2563,15 @@
     if (target.el && target.el.classList) {
       pendingMidiEl = target.el;
       pendingMidiEl.classList.add('midi-learn-armed');
+    }
+    if (engineMidiMapAvailable()) {
+      const engTarget = engineTargetFromUiTarget(pendingMidiTarget);
+      if (engTarget) {
+        const expectedLabel = pendingMidiTarget.label;
+        HX.mcp.call('midi_map_learn_start', { target: engTarget, timeout_ms: 30000 })
+          .then(() => { startEngineLearnPoll(expectedLabel); })
+          .catch(() => {});
+      }
     }
     if (midiMapMode) renderMappingPanel('midi');
     info('MIDI Learn armed: ' + pendingMidiTarget.label + ' — move a MIDI knob, fader, or pad');
@@ -2193,6 +2640,14 @@
     midiBindings[idx] = merged;
     takeoverState.delete(cur.id);
     ccButtonPressed.delete(cur.id);
+    if (cur.engineId && mcpHasTool('midi_map_set')) {
+      HX.mcp.call('midi_map_set', {
+        id: cur.engineId,
+        min: merged.rangeMin,
+        max: merged.rangeMax,
+        mode: merged.mode,
+      }, { quiet: true }).catch(() => {});
+    }
     saveMidiBindings();
     if (midiMapMode) {
       renderMappingPanel('midi');
@@ -2213,10 +2668,14 @@
   }
 
   function removeMidiBinding(id) {
+    const found = midiBindings.find((b) => b.id === id);
     const before = midiBindings.length;
     midiBindings = midiBindings.filter((b) => b.id !== id);
     takeoverState.delete(id);
     ccButtonPressed.delete(id);
+    if (found && found.engineId && mcpHasTool('midi_map_remove')) {
+      HX.mcp.call('midi_map_remove', { id: found.engineId }, { quiet: true }).catch(() => {});
+    }
     if (midiBindings.length !== before) {
       saveMidiBindings();
       if (midiMapMode) {
@@ -2234,6 +2693,9 @@
     takeoverState.clear();
     cc14State.clear();
     ccButtonPressed.clear();
+    if (mcpHasTool('midi_map_clear')) {
+      HX.mcp.call('midi_map_clear', { confirm: true }, { quiet: true }).catch(() => {});
+    }
     saveMidiBindings();
     if (midiMapMode) {
       renderMappingPanel('midi');
@@ -2360,6 +2822,49 @@
       }
       return true;
     }
+    if (b.targetKind === 'locator') {
+      const locKey = b.paramKey != null ? b.paramKey : b.param;
+      const st = getS();
+      const locs = (st && st.session && Array.isArray(st.session.locators)) ? st.session.locators : [];
+      const found = locs.find((l, i) => String(l.id) === String(locKey) || String(i) === String(locKey)) || null;
+      if (HX.locators && typeof HX.locators.jump === 'function') {
+        HX.locators.jump(found ? found.id : locKey);
+      } else if (found && typeof HX.locate === 'function') {
+        HX.locate(found.beat);
+      }
+      return true;
+    }
+    if (b.targetKind === 'devOn') {
+      const devIdx = b.paramKey != null ? Number(b.paramKey) : Number(b.param || 0);
+      const t = findTrack(b.trackId);
+      const d = t && Array.isArray(t.devices) ? t.devices[devIdx] : null;
+      const next = !(d ? !!d.on : true);
+      if (typeof HX.edit === 'function') {
+        HX.edit({ trackId: b.trackId, param: 'devOn', key: devIdx }, next, (next ? 'Enable ' : 'Bypass ') + (d ? d.name : 'Device'));
+      }
+      return true;
+    }
+    if (b.targetKind === 'macro') {
+      const devIdx = Array.isArray(b.paramKey) ? Number(b.paramKey[0]) : 0;
+      const mIdx = Array.isArray(b.paramKey) ? Number(b.paramKey[1]) : Number(b.paramKey || 0);
+      const cur = readTargetNorm({ targetKind: 'macro', trackId: b.trackId, key: [devIdx, mIdx] });
+      writeContinuousNorm({ targetKind: 'macro', trackId: b.trackId, key: [devIdx, mIdx], min: 0, max: 1 }, cur >= 0.5 ? 0 : 1);
+      return true;
+    }
+    if (b.targetKind === 'track' && b.param === 'crossfadeAssign') {
+      const t = findTrack(b.trackId);
+      const cur = t ? (t.crossfadeAssign || null) : null;
+      const side = b.paramKey;
+      const next = (side === 'A' || side === 'B') ? (cur === side ? null : side) : (cur === null ? 'A' : (cur === 'A' ? 'B' : null));
+      if (typeof HX.edit === 'function') {
+        HX.edit({ trackId: b.trackId, param: 'crossfadeAssign' }, next, (t ? t.name : b.trackId) + ' Crossfade ' + (next || 'Off'));
+      }
+      return true;
+    }
+    if (b.targetKind === 'transport' && b.param === 'tempo') {
+      if (HX.tempo && typeof HX.tempo.tap === 'function') HX.tempo.tap();
+      return true;
+    }
     if (b.targetKind === 'transport') {
       dispatchTransportAction(b.param);
       return true;
@@ -2368,6 +2873,49 @@
       if (typeof HX.stopTrackClip === 'function') HX.stopTrackClip(b.trackId);
       return true;
     }
+    if (b.targetKind === 'track' && b.param === 'crossfadeAssign') {
+      if (!isPress) return { applied: false };
+      const t = findTrack(b.trackId);
+      const cur = t ? (t.crossfadeAssign || null) : null;
+      let next = null;
+      if (b.key === 'A' || b.key === 'B') {
+        next = cur === b.key ? null : b.key;
+      } else {
+        next = cur === null ? 'A' : (cur === 'A' ? 'B' : null);
+      }
+      if (typeof HX.edit === 'function') {
+        HX.edit({ trackId: b.trackId, param: 'crossfadeAssign' }, next, (t ? t.name : b.trackId) + ' Crossfade ' + (next || 'Off'));
+      }
+      return { applied: true, value: next };
+    }
+
+    if (b.targetKind === 'devOn') {
+      if (isToggleMode && !isPress) return { applied: false };
+      const devIdx = b.key != null ? Number(b.key) : Number(b.paramKey || 0);
+      const t = findTrack(b.trackId);
+      const d = t && Array.isArray(t.devices) ? t.devices[devIdx] : null;
+      const cur = d ? !!d.on : true;
+      const next = isToggleMode ? !cur : !!isPress;
+      if (typeof HX.edit === 'function') {
+        HX.edit({ trackId: b.trackId, param: 'devOn', key: devIdx }, next, (next ? 'Enable ' : 'Bypass ') + (d ? d.name : 'Device'));
+      }
+      return { applied: true, value: next };
+    }
+
+    if (b.targetKind === 'locator') {
+      if (!isPress) return { applied: false };
+      const locKey = b.key != null ? b.key : b.paramKey;
+      const st = getS();
+      const locs = (st && st.session && Array.isArray(st.session.locators)) ? st.session.locators : [];
+      const found = locs.find((l, i) => String(l.id) === String(locKey) || String(i) === String(locKey)) || null;
+      if (HX.locators && typeof HX.locators.jump === 'function') {
+        HX.locators.jump(found ? found.id : locKey);
+      } else if (found && typeof HX.locate === 'function') {
+        HX.locate(found.beat);
+      }
+      return { applied: true, locator: found ? found.id : locKey };
+    }
+
     if (b.targetKind === 'track' && (b.param === 'mute' || b.param === 'solo' || b.param === 'arm')) {
       const t = findTrack(b.trackId);
       const cur = t ? !!t[b.param] : false;
@@ -2616,6 +3164,10 @@
     handleMidiMessage,
     handleDocumentClick,
     resolveTargetElement,
+    MAPPABLE_SELECTORS,
+    engineMidiMapAvailable,
+    syncEngineMappings: syncEngineMidiMappings,
+    _engineTargetFromUiTarget: engineTargetFromUiTarget,
     _reloadFromStorage: reloadFromStorage,
     _setNowFn(fn) { nowFn = typeof fn === 'function' ? fn : () => Date.now(); },
     _resetTakeoverState() { takeoverState.clear(); cc14State.clear(); ccButtonPressed.clear(); },

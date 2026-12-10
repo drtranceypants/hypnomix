@@ -17,9 +17,16 @@
   let hwAudioInputs = [];
   let hwAudioHydrated = false;
   let hwMidiInputs = [];
+  let hwMidiOutputs = [];
   let hwMidiHydrated = false;
   let refreshAudioPromise = null;
   let refreshMidiPromise = null;
+
+  IO.AUDIO_FROM_TAPS = [
+    { value: 'pre_fx', label: 'Pre FX' },
+    { value: 'post_fx', label: 'Post FX' },
+    { value: 'post_mixer', label: 'Post Mixer' },
+  ];
 
   const isConnected = () => !!(HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function');
   const hasTool = (name) => isConnected() && (typeof HX.mcp.has !== 'function' || !!HX.mcp.has(name));
@@ -54,15 +61,26 @@
     return out;
   }
 
-  function parseMidiInputs(res) {
-    const raw = Array.isArray(res)
-      ? res
-      : (res && (res.inputs || res.ports)) || [];
+  function parseMidiPorts(res, wantDir) {
+    let raw = [];
+    if (Array.isArray(res)) {
+      raw = res;
+    } else if (res && typeof res === 'object') {
+      if (wantDir === 'output') {
+        raw = Array.isArray(res.outputs) ? res.outputs : (Array.isArray(res.ports) ? res.ports : []);
+      } else {
+        raw = Array.isArray(res.inputs) ? res.inputs : (Array.isArray(res.ports) ? res.ports : []);
+      }
+    }
     if (!Array.isArray(raw)) return [];
     const out = [];
     const seen = new Set();
     raw.forEach((item) => {
-      if (typeof item === 'object' && item && item.direction && String(item.direction).toLowerCase() === 'output') return;
+      if (typeof item === 'object' && item && item.direction) {
+        const dir = String(item.direction).toLowerCase();
+        if (wantDir === 'input' && dir === 'output') return;
+        if (wantDir === 'output' && dir === 'input') return;
+      }
       const port = typeof item === 'string'
         ? item
         : (item && (item.port || item.name || item.id)) || '';
@@ -82,6 +100,7 @@
 
   IO.getHardwareInputs = () => hwAudioInputs.map((p) => Object.assign({}, p));
   IO.getMidiInputs = () => hwMidiInputs.map((p) => Object.assign({}, p));
+  IO.getMidiOutputs = () => hwMidiOutputs.map((p) => Object.assign({}, p));
 
   IO.refreshHardwareInputs = function () {
     if (!isConnected()) {
@@ -117,28 +136,32 @@
 
   IO.refreshMidiInputs = function () {
     if (!isConnected()) {
-      const had = hwMidiInputs.length > 0 || hwMidiHydrated;
+      const had = hwMidiInputs.length > 0 || hwMidiOutputs.length > 0 || hwMidiHydrated;
       hwMidiInputs = [];
+      hwMidiOutputs = [];
       hwMidiHydrated = false;
       if (had) HX.emit('io-routing');
       return Promise.resolve([]);
     }
-    const tool = hasTool('midi_list_ports')
-      ? 'midi_list_ports'
-      : (hasTool('midi_ports_list') ? 'midi_ports_list' : null);
+    const tool = hasTool('midi_ports_list')
+      ? 'midi_ports_list'
+      : (hasTool('midi_list_ports') ? 'midi_list_ports' : null);
     if (!tool) {
       return Promise.resolve(hwMidiInputs.slice());
     }
     if (refreshMidiPromise) return refreshMidiPromise;
-    const args = tool === 'midi_ports_list' ? { direction: 'input' } : {};
-    const p = HX.mcp.call(tool, args, { quiet: true })
+    const p = HX.mcp.call(tool, {}, { quiet: true })
       .then((res) => {
-        const next = parseMidiInputs(res);
-        const changed = !hwMidiHydrated || JSON.stringify(next) !== JSON.stringify(hwMidiInputs);
-        hwMidiInputs = next;
+        const nextIn = parseMidiPorts(res, 'input');
+        const nextOut = parseMidiPorts(res, 'output');
+        const changed = !hwMidiHydrated
+          || JSON.stringify(nextIn) !== JSON.stringify(hwMidiInputs)
+          || JSON.stringify(nextOut) !== JSON.stringify(hwMidiOutputs);
+        hwMidiInputs = nextIn;
+        hwMidiOutputs = nextOut;
         hwMidiHydrated = true;
         if (changed) HX.emit('io-routing');
-        return next.slice();
+        return nextIn.slice();
       })
       .catch((e) => {
         HX.log && HX.log('err', 'io_routing ' + tool + ' · ' + e.message);
@@ -173,6 +196,7 @@
   function defaultState(t) {
     return {
       audioFrom: 'default',
+      audioFromTap: 'post_fx',
       audioTo: 'master',
       midiFrom: 'all',
       midiTo: 'none',
@@ -186,7 +210,31 @@
     return Object.assign(base, t.ioRouting);
   };
 
-  IO.listAudioFromOptions = function (t) {
+  IO.listAudioFromTapOptions = function () {
+    return IO.AUDIO_FROM_TAPS.map((x) => Object.assign({}, x));
+  };
+
+  IO.listTrackAudioFromOptions = function (t) {
+    const opts = [];
+    const sess = S.session;
+    if (!sess) return opts;
+    const selfId = t && t.id;
+    const seen = new Set();
+    const addSrc = (x, prefix) => {
+      if (!x || x.id === selfId || x.isMaster || seen.has(x.id)) return;
+      seen.add(x.id);
+      opts.push({
+        value: 'track:' + x.id,
+        label: (prefix ? prefix + ' ' : '') + (x.name || x.id),
+        trackId: x.id,
+      });
+    };
+    (sess.tracks || []).forEach((x) => addSrc(x, x && x.isGroup ? 'Grp:' : ''));
+    (sess.returns || []).forEach((b) => addSrc(b, 'Bus:'));
+    return opts;
+  };
+
+  IO.listAudioFromOptions = function (t, optsArg) {
     const opts = [{ value: 'default', label: 'Ext. In' }];
     const seenPorts = new Set();
     hwAudioInputs.forEach((p) => {
@@ -197,6 +245,19 @@
     if (t && t.input && !seenPorts.has(t.input)) {
       seenPorts.add(t.input);
       opts.push({ value: 'port:' + t.input, label: t.input, port: t.input });
+    }
+    const otherAudioCount = (S.session && Array.isArray(S.session.tracks))
+      ? S.session.tracks.filter((x) => x && x.id !== (t && t.id) && !x.isMaster && x.kind !== 'midi').length
+      : 0;
+    const includeTrackSources = !!(
+      (optsArg && optsArg.includeTracks) ||
+      isConnected() ||
+      hwAudioHydrated ||
+      otherAudioCount > 0 ||
+      (t && t.ioRouting && String(t.ioRouting.audioFrom || '').startsWith('track:'))
+    );
+    if (includeTrackSources) {
+      IO.listTrackAudioFromOptions(t).forEach((o) => opts.push(o));
     }
     opts.push({ value: 'resampling', label: 'Resampling' });
     const includeNoInput = hwAudioHydrated ||
@@ -281,6 +342,26 @@
 
   IO.listMidiToOptions = function (t) {
     const opts = [{ value: 'none', label: 'No Output' }];
+    const seen = new Set();
+    const addPort = (portVal, label) => {
+      if (!portVal || seen.has(portVal)) return;
+      seen.add(portVal);
+      opts.push({ value: 'midi:' + portVal, label: label || portVal, port: portVal });
+    };
+    if (HX.midiMap && typeof HX.midiMap.getPorts === 'function') {
+      try {
+        const snap = HX.midiMap.getPorts();
+        const outs = (snap && Array.isArray(snap.outputs)) ? snap.outputs : [];
+        outs.forEach((p) => {
+          const key = (p && (p.name || p.id)) || '';
+          const lbl = (p && (p.prettyName || p.pretty_name || p.name || p.id)) || key;
+          if (key) addPort(key, lbl);
+        });
+      } catch (e) {}
+    }
+    hwMidiOutputs.forEach((p) => {
+      if (p && p.port) addPort(p.port, p.label || p.port);
+    });
     if (S.session) {
       (S.session.tracks || []).forEach((x) => {
         if (x && x.kind === 'midi' && x.id !== (t && t.id)) {
@@ -406,8 +487,53 @@
 
     const prevFrom = (before && before.audioFrom) || 'default';
     const nextFrom = (after && after.audioFrom) || 'default';
-    if (nextFrom !== prevFrom) {
-      if (nextFrom.startsWith('port:')) {
+    const prevTap = (before && before.audioFromTap) || 'post_fx';
+    const nextTap = (after && after.audioFromTap) || 'post_fx';
+    if (nextFrom !== prevFrom || (nextFrom.startsWith('track:') && nextTap !== prevTap)) {
+      if (nextFrom.startsWith('track:')) {
+        const srcId = nextFrom.slice(6);
+        const srcTrack = HX.track && HX.track(srcId);
+        if (connected) {
+          if (hasDeclaredTool('track_set_audio_from')) {
+            await HX.mcp.call('track_set_audio_from', {
+              track_id: String(t.id),
+              source_track_id: String(srcId),
+              tap: nextTap,
+            }).catch((e) => {
+              HX.log && HX.log('err', 'track_set_audio_from · ' + e.message);
+              if (HX.toast) HX.toast('Track-to-track audio routing failed: ' + e.message, 3600);
+            });
+          } else if (srcTrack && hasTool('track_connect_input')) {
+            const io = await getTrackIo(t);
+            await disconnectAllAudioInputs(t, io);
+            const prefix = detectClientPrefix(io);
+            const p0 = prefix + srcTrack.name + '/audio_out 1';
+            const p1 = prefix + srcTrack.name + '/audio_out 2';
+            try {
+              await HX.mcp.call('track_connect_input', {
+                track_id: String(t.id),
+                channel: 0,
+                port: p0,
+                exclusive: true,
+              });
+              await HX.mcp.call('track_connect_input', {
+                track_id: String(t.id),
+                channel: 1,
+                port: p1,
+                exclusive: true,
+              }).catch(() => {});
+              t.input = p0;
+            } catch (e) {
+              HX.log && HX.log('err', 'track_connect_input (track-to-track) · ' + e.message);
+              if (HX.toast) HX.toast('Track-to-track audio routing failed: ' + e.message, 3600);
+            }
+          } else if (HX.toast) {
+            HX.toast('This engine does not expose track_connect_input', 3400);
+          }
+        } else if (HX.log) {
+          HX.log('mock', 'track_set_audio_from ' + JSON.stringify({ track_id: String(t.id), source_track_id: String(srcId), tap: nextTap }));
+        }
+      } else if (nextFrom.startsWith('port:')) {
         const port = nextFrom.slice(5);
         t.input = port;
         if (connected) {
@@ -644,10 +770,10 @@
             if (HX.toast) HX.toast(msg, 3600);
           }
         } else if (hasDeclaredTool('midi_track_connect_output')) {
-          await HX.mcp.call('midi_track_connect_output', {
-            track_id: String(t.id),
-            target: nextMidiTo,
-          }).catch((e) => {
+          const outArgs = nextMidiTo.startsWith('midi:')
+            ? { track_id: String(t.id), port: nextMidiTo.slice(5), target: nextMidiTo, exclusive: true }
+            : { track_id: String(t.id), target: nextMidiTo };
+          await HX.mcp.call('midi_track_connect_output', outArgs).catch((e) => {
             HX.log && HX.log('err', 'midi_track_connect_output · ' + e.message);
             if (HX.toast) HX.toast('MIDI output routing failed: ' + e.message, 3600);
           });
@@ -667,12 +793,15 @@
     const nextMidiCh = (after && after.midiChannel) || 'all';
     if (nextMidiCh !== prevMidiCh) {
       if (connected) {
-        if (hasDeclaredTool('midi_track_set_channel')) {
-          await HX.mcp.call('midi_track_set_channel', {
+        const chTool = hasDeclaredTool('midi_track_set_channel')
+          ? 'midi_track_set_channel'
+          : (hasDeclaredTool('midi_track_set_output_channel') ? 'midi_track_set_output_channel' : null);
+        if (chTool) {
+          await HX.mcp.call(chTool, {
             track_id: String(t.id),
             channel: nextMidiCh === 'all' ? 'all' : Number(nextMidiCh),
           }).catch((e) => {
-            HX.log && HX.log('err', 'midi_track_set_channel · ' + e.message);
+            HX.log && HX.log('err', chTool + ' · ' + e.message);
             if (HX.toast) HX.toast('MIDI channel routing failed: ' + e.message, 3600);
           });
         } else {
@@ -706,7 +835,10 @@
       if (op.param !== 'ioRouting') return describe0(op);
       const before = op.before || {};
       const after = op.after || {};
-      if (after.audioFrom && after.audioFrom !== before.audioFrom) {
+      if (after.audioFrom && (after.audioFrom !== before.audioFrom || after.audioFromTap !== before.audioFromTap)) {
+        if (after.audioFrom.startsWith('track:')) {
+          return { tool: 'track_set_audio_from', args: { track_id: String(op.trackId), source_track_id: after.audioFrom.slice(6), tap: after.audioFromTap || 'post_fx' } };
+        }
         if (after.audioFrom.startsWith('port:')) {
           return { tool: 'track_connect_input', args: { track_id: String(op.trackId), channel: 0, port: after.audioFrom.slice(5), exclusive: true } };
         }
@@ -761,7 +893,12 @@
   IO.setRouting = function (t, patch, label) {
     if (!t || t.isMaster) return Promise.resolve();
     const before = IO.getState(t);
-    const after = Object.assign({}, before, patch || {});
+    const nextPatch = Object.assign({}, patch || {});
+    /* Prevent Master feedback loop: selecting Resampling while routed to Master auto-switches Audio To → Sends Only */
+    if (nextPatch.audioFrom === 'resampling' && nextPatch.audioTo === undefined && (before.audioTo || 'master') === 'master') {
+      nextPatch.audioTo = 'sends-only';
+    }
+    const after = Object.assign({}, before, nextPatch);
     if (JSON.stringify(before) === JSON.stringify(after)) return Promise.resolve();
     const desc = label || (t.name + ' I/O routing');
     return HX.commit(desc, [{ trackId: t.id, param: 'ioRouting', before, after }]);
@@ -839,7 +976,7 @@
       const audioFrom = makeSelect(
         'io-audio-from',
         t.name + ' Audio From',
-        'Audio input source for ' + t.name + ' (Ext. In, hardware input, Resampling, or No Input)',
+        'Audio input source for ' + t.name + ' (Ext. In, hardware input, track/bus, Resampling, or No Input)',
         audioFromOpts,
         st.audioFrom,
         (val) => {
@@ -848,6 +985,17 @@
         }
       );
       sec.append(h('div.io-row', null, h('span.io-lbl', null, 'From'), audioFrom));
+      if (st.audioFrom && st.audioFrom.startsWith('track:')) {
+        const tapSel = makeSelect(
+          'io-audio-tap',
+          t.name + ' Audio From Tap',
+          'Signal tap point for track-to-track audio input (Pre FX, Post FX, Post Mixer)',
+          IO.listAudioFromTapOptions(),
+          st.audioFromTap || 'post_fx',
+          (val) => IO.setRouting(t, { audioFromTap: val }, t.name + ' Audio Tap ' + val)
+        );
+        sec.append(h('div.io-row.io-tap-row', null, h('span.io-lbl', null, 'Tap'), tapSel));
+      }
     }
 
     const audioTo = makeSelect(

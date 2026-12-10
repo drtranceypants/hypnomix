@@ -7,6 +7,11 @@
 #
 #   powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1 -Edition daw
 #   powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1 -Edition standalone
+#   powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1 -Edition daw -NativePluginsDir build\native-plugins
+#
+# Optional native plug-ins staging (zero effect when unset or folder absent):
+#   -NativePluginsDir <dir> or HYPNOMIX_NATIVE_PLUGINS_DIR=<dir>
+#     Copies native plug-in bundles (.clap, .vst3, .lv2, .dll) and hypnomix-mrt3d.exe into HypnoMix Plugins\
 #
 # Needs uv (https://docs.astral.sh/uv/) and Inno Setup 6 (iscc.exe; preinstalled on GitHub's Windows runners).
 # Optional signing: set HYPNOMIX_SIGNTOOL to a full signtool command line, e.g.
@@ -15,7 +20,8 @@ param(
   [ValidateSet("standalone", "daw")]
   [string]$Edition = "standalone",
   [string]$EngineArchive = "",
-  [string]$EngineKit = ""
+  [string]$EngineKit = "",
+  [string]$NativePluginsDir = $env:HYPNOMIX_NATIVE_PLUGINS_DIR
 )
 $ErrorActionPreference = "Stop"
 $PyVer = if ($env:HYPNOMIX_PYTHON) { $env:HYPNOMIX_PYTHON } else { "3.12" }
@@ -79,6 +85,29 @@ if ($Edition -eq "daw") {
   if ($EngineArchive) { $FetchArgs += @("--archive", $EngineArchive) }
   & $Py @FetchArgs
   if ($LASTEXITCODE) { throw "fetch_engine_kit.py failed" }
+}
+
+if ($NativePluginsDir -and (Test-Path $NativePluginsDir -PathType Container)) {
+  Write-Host "-- staging native plug-ins from $NativePluginsDir"
+  $PlugDst = "$App\HypnoMix Plugins"
+  $Staged = 0
+  $Items = Get-ChildItem -Path $NativePluginsDir -Force | Where-Object {
+    $_.Extension -in @(".clap", ".vst3", ".lv2", ".dll") -or $_.Name -in @("hypnomix-mrt3d.exe", "hypnomix-mrt3d")
+  }
+  foreach ($Item in $Items) {
+    New-Item -ItemType Directory -Force -Path $PlugDst | Out-Null
+    $Target = Join-Path $PlugDst $Item.Name
+    if (Test-Path $Target) { Remove-Item -Recurse -Force $Target }
+    if ($Item.PSIsContainer) {
+      Copy-Item -Recurse -Force $Item.FullName $Target
+    } else {
+      Copy-Item -Force $Item.FullName $Target
+    }
+    $Staged++
+  }
+  Write-Host "   staged $Staged native plug-in artifact(s) into $PlugDst"
+} elseif ($NativePluginsDir) {
+  Write-Host "-- native plug-ins directory '$NativePluginsDir' not found; skipping native plug-ins staging"
 }
 
 Write-Host "-- installer (Inno Setup)"

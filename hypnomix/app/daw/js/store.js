@@ -128,17 +128,24 @@
     const fa1 = s.followAction || s.follow_action || 'none';
     const fa2 = s.followAction2 || s.follow_action2 || 'none';
     const fBars = Number(s.followLengthBars || (s.useFollowLength && s.followLength && s.followLength.bars) || 1) || 1;
+    const rawProb = typeof s.followProbability === 'number' ? s.followProbability
+      : (typeof s.follow_probability === 'number' ? s.follow_probability : null);
+    const followObj = {
+      enabled: fa1 !== 'none',
+      bars: Math.max(1, Math.min(64, Math.round(fBars))),
+      actionA: fa1,
+      actionB: fa2,
+      chanceA: rawProb != null ? Math.max(0, Math.min(100, 100 - Math.round(rawProb))) : 100,
+    };
+    const jtA = s.jumpTargets || s.jump_targets;
+    const jtB = s.jumpTargets2 || s.jump_targets2;
+    if (Array.isArray(jtA) && jtA.length) followObj.jumpTargetsA = jtA.slice();
+    if (Array.isArray(jtB) && jtB.length) followObj.jumpTargetsB = jtB.slice();
     proxy.launch = {
       mode: CUE_STYLE_TO_MODE[s.launchStyle || s.launch_style] || 'trigger',
       quantize: s.quantize || 'global',
       legato: !!s.legato,
-      follow: {
-        enabled: fa1 !== 'none',
-        bars: Math.max(1, Math.min(64, Math.round(fBars))),
-        actionA: fa1 === 'jump' ? 'any' : fa1,
-        actionB: fa2 === 'jump' ? 'any' : fa2,
-        chanceA: typeof s.followProbability === 'number' ? Math.max(0, Math.min(100, Math.round(s.followProbability))) : 100,
-      },
+      follow: followObj,
     };
     return { track: t, clip: proxy };
   }
@@ -165,8 +172,13 @@
     if (x) return x;
     const t = HX.track(op.trackId);
     switch (op.param) {
+      case 'vol':
       case 'fader': return [t, 'faderDb'];
       case 'pan': return [t, 'pan'];
+      case 'panMode': return [t, 'panMode'];
+      case 'panL': return [t, 'panL'];
+      case 'panR': return [t, 'panR'];
+      case 'panWidth': return [t, 'panWidth'];
       case 'mute': return [t, 'mute'];
       case 'solo': return [t, 'solo'];
       case 'arm': return [t, 'arm'];
@@ -176,6 +188,7 @@
       case 'frozen': return [t, 'frozen'];
       case 'crossfadeAssign': return [t, 'crossfadeAssign'];
       case 'crossfader': return [S.session, 'crossfader'];
+      case 'crossfaderCurve': return [S.session, 'crossfaderCurve'];
       case 'devOn': return [t && t.devices && t.devices[op.key], 'on'];
       case 'devParam': { const d = t && t.devices && t.devices[op.key[0]]; return [d && d.params && d.params[op.key[1]], 'v']; }
       case 'clipGain': { const f = HX.findClip(op.key); return [f && f.clip, 'gainDb']; }
@@ -197,6 +210,71 @@
     HX.emit('param', op);
   };
 
+  function mcpHasTool(name) {
+    if (!HX.mcp) return false;
+    const alt = name.includes('/') ? name.replace(/\//g, '_') : name.replace(/_/, '/');
+    if (typeof HX.mcp.has === 'function') return !!(HX.mcp.has(name) || HX.mcp.has(alt));
+    return Array.isArray(HX.mcp.tools) && (HX.mcp.tools.includes(name) || HX.mcp.tools.includes(alt));
+  }
+  function mcpToolName(name) {
+    const alt = name.includes('/') ? name.replace(/\//g, '_') : name.replace(/_/, '/');
+    if (HX.mcp && Array.isArray(HX.mcp.tools)) {
+      if (HX.mcp.tools.includes(name)) return name;
+      if (HX.mcp.tools.includes(alt)) return alt;
+    }
+    return name;
+  }
+
+  function normalizePanModeForEngine(mode) {
+    const m = String(mode || '').toLowerCase();
+    if (m === 'split' || m === 'split_stereo') return 'split_stereo';
+    return 'stereo_balance';
+  }
+  function clampPanWidth(val) {
+    const n = Number(val != null ? val : 1);
+    if (!Number.isFinite(n)) return 1;
+    return Math.max(-1, Math.min(1, n));
+  }
+
+  /* Extend HX.describeOp with vol alias, trackDelay, split stereo pan, width & engine 0.6.0 crossfader tools */
+  if (typeof HX.describeOp === 'function') {
+    const baseDescribeOp = HX.describeOp;
+    HX.describeOp = function (op) {
+      if (!op) return baseDescribeOp(op);
+      if (op.param === 'vol') {
+        return { tool: 'track_set_fader_db', args: { id: op.trackId, db: +Number(op.after || 0).toFixed(2) } };
+      }
+      if (op.param === 'trackDelay') {
+        return { tool: 'track_set_delay', args: { id: op.trackId, ms: +Number(op.after || 0).toFixed(2) } };
+      }
+      if (op.param === 'panMode') {
+        return { tool: 'track_set_pan_mode', args: { id: op.trackId, mode: normalizePanModeForEngine(op.after) } };
+      }
+      if (op.param === 'panWidth') {
+        return { tool: 'track_set_pan_width', args: { id: op.trackId, width: +clampPanWidth(op.after).toFixed(3) } };
+      }
+      if (op.param === 'panL' || op.param === 'panR') {
+        const t = HX.track && HX.track(op.trackId);
+        const l = Math.max(-1, Math.min(1, op.param === 'panL' ? Number(op.after) : Number(t && t.panL != null ? t.panL : -1)));
+        const r = Math.max(-1, Math.min(1, op.param === 'panR' ? Number(op.after) : Number(t && t.panR != null ? t.panR : 1)));
+        return { tool: 'track_set_pan_mode', args: { id: op.trackId, mode: 'split_stereo', pan_l: +l.toFixed(3), pan_r: +r.toFixed(3) } };
+      }
+      if (op.param === 'crossfadeAssign') {
+        return { tool: 'track_set_crossfade_assign', args: { id: op.trackId, assign: op.after || 'none' } };
+      }
+      if (op.param === 'crossfader') {
+        const curve = (S.session && S.session.crossfaderCurve) || 'constant_power';
+        const pos = Math.max(-1, Math.min(1, Number(op.after || 0)));
+        return { tool: 'session_set_crossfader', args: { position: +pos.toFixed(3), curve } };
+      }
+      if (op.param === 'crossfaderCurve') {
+        const pos = Math.max(-1, Math.min(1, Number((S.session && S.session.crossfader) || 0)));
+        return { tool: 'session_set_crossfader', args: { position: +pos.toFixed(3), curve: op.after || 'constant_power' } };
+      }
+      return baseDescribeOp(op);
+    };
+  }
+
   /* ── engine adapter ── */
   async function send(op, value) {
     if (HX.isRegionOp && HX.isRegionOp(op)) return HX.sendRegionOp(op, value);
@@ -217,13 +295,70 @@
       if (HX.mcp.connected) return HX.mcp.setRecEnable(op.trackId, value);
       return HX.log('mock', 'track_set_rec_enable ' + JSON.stringify({ id: op.trackId, value }));
     }
-    if (op.param === 'crossfadeAssign' || op.param === 'crossfader') {
-      if (!HX.mcp.connected) HX.log('mock', d.tool + ' ' + JSON.stringify(d.args));
+    if (op.param === 'panMode') {
+      const args = { id: op.trackId, mode: normalizePanModeForEngine(value) };
+      const tr = HX.track(op.trackId);
+      if (HX.mcp.connected && tr && tr.real && mcpHasTool('track_set_pan_mode')) {
+        try { return await HX.mcp.call(mcpToolName('track_set_pan_mode'), args); } catch (e) { HX.log('mock', 'track_set_pan_mode fallback: ' + e.message); return; }
+      }
+      if (!HX.mcp.connected) HX.log('mock', 'track_set_pan_mode ' + JSON.stringify(args));
+      return;
+    }
+    if (op.param === 'panWidth') {
+      const args = { id: op.trackId, width: +clampPanWidth(value).toFixed(3) };
+      const tr = HX.track(op.trackId);
+      if (HX.mcp.connected && tr && tr.real && mcpHasTool('track_set_pan_width')) {
+        try { return await HX.mcp.call(mcpToolName('track_set_pan_width'), args); } catch (e) { HX.log('mock', 'track_set_pan_width fallback: ' + e.message); return; }
+      }
+      if (!HX.mcp.connected) HX.log('mock', 'track_set_pan_width ' + JSON.stringify(args));
+      return;
+    }
+    if (op.param === 'panL' || op.param === 'panR') {
+      const tr = HX.track(op.trackId);
+      const l = Math.max(-1, Math.min(1, op.param === 'panL' ? Number(value) : Number(tr && tr.panL != null ? tr.panL : -1)));
+      const r = Math.max(-1, Math.min(1, op.param === 'panR' ? Number(value) : Number(tr && tr.panR != null ? tr.panR : 1)));
+      const center = Math.max(-1, Math.min(1, (l + r) / 2));
+      const width = Math.max(-1, Math.min(1, (r - l) / 2));
+      if (tr) { tr.pan = center; tr.panWidth = width; }
+      if (!HX.mcp.connected) {
+        HX.log('mock', 'track_set_pan_mode ' + JSON.stringify({ id: op.trackId, mode: 'split_stereo', pan_l: +l.toFixed(3), pan_r: +r.toFixed(3) }));
+        return;
+      }
+      if (!tr || !tr.real) return;
+      if (mcpHasTool('track_set_pan_mode')) {
+        return HX.mcp.call(mcpToolName('track_set_pan_mode'), {
+          id: op.trackId, mode: 'split_stereo', pan_l: +l.toFixed(3), pan_r: +r.toFixed(3),
+        }).catch(() => {});
+      }
+      const calls = [];
+      if (mcpHasTool('track_set_pan_width')) calls.push(HX.mcp.call(mcpToolName('track_set_pan_width'), { id: op.trackId, width: +width.toFixed(3) }).catch(() => {}));
+      calls.push(HX.mcp.call('track_set_pan', { id: op.trackId, position: +((1 - center) / 2).toFixed(3) }).catch(() => {}));
+      return Promise.all(calls);
+    }
+    if (op.param === 'crossfadeAssign') {
+      const args = { id: op.trackId, assign: value || 'none' };
+      const tr = HX.track(op.trackId);
+      if (HX.mcp.connected && tr && tr.real && mcpHasTool('track_set_crossfade_assign')) {
+        try { return await HX.mcp.call(mcpToolName('track_set_crossfade_assign'), args); } catch (e) { HX.log('mock', 'track_set_crossfade_assign fallback: ' + e.message); return; }
+      }
+      if (!HX.mcp.connected) HX.log('mock', 'track_set_crossfade_assign ' + JSON.stringify(args));
+      return;
+    }
+    if (op.param === 'crossfader' || op.param === 'crossfaderCurve') {
+      const rawPos = op.param === 'crossfader' ? Number(value || 0) : Number((S.session && S.session.crossfader) || 0);
+      const position = +Math.max(-1, Math.min(1, Number.isFinite(rawPos) ? rawPos : 0)).toFixed(3);
+      const curve = op.param === 'crossfaderCurve' ? (value || 'constant_power') : ((S.session && S.session.crossfaderCurve) || 'constant_power');
+      const args = { position, curve };
+      if (HX.mcp.connected && mcpHasTool('session_set_crossfader')) {
+        try { return await HX.mcp.call(mcpToolName('session_set_crossfader'), args); } catch (e) { HX.log('mock', 'session_set_crossfader fallback: ' + e.message); return; }
+      }
+      if (!HX.mcp.connected) HX.log('mock', 'session_set_crossfader ' + JSON.stringify(args));
       return;
     }
     if (op.param === 'trackDelay') {
-      if (HX.mcp.connected && HX.mcp.tools && HX.mcp.tools.includes('track_set_delay')) return HX.mcp.call('track_set_delay', { id: op.trackId, delay_ms: value });
-      return HX.log('mock', 'track_set_delay ' + JSON.stringify({ id: op.trackId, delay_ms: value }));
+      const args = { id: op.trackId, ms: +Number(value || 0).toFixed(2) };
+      if (HX.mcp.connected && mcpHasTool('track_set_delay')) return HX.mcp.call(mcpToolName('track_set_delay'), args);
+      return HX.log('mock', 'track_set_delay ' + JSON.stringify(args));
     }
     if (op.param === 'clipColor') {
       if (HX.mcp.connected && HX.mcp.tools && HX.mcp.tools.includes('region_set_color')) return HX.mcp.call('region_set_color', { id: op.key, color: value });
@@ -443,6 +578,51 @@
     forwardCommits.add(commitP);
     commitP.finally(() => { forwardCommits.delete(commitP); });
     return commitP;
+  };
+  /* Commit any custom reversible action (groups, routing, racks, locators, freeze, tempo, scenes) into Studio Undo History.
+     Supports either HX.commitUndoable(label, doFn, undoFn, opts) or HX.commitUndoable(label, { do, undo, redo, source, ops, alreadyApplied }). */
+  HX.commitUndoable = function (label, doFnOrSpec, undoFn, opts) {
+    let doFn = doFnOrSpec;
+    let undo = undoFn;
+    let redo = null;
+    let o = opts || {};
+    if (doFnOrSpec && typeof doFnOrSpec === 'object') {
+      doFn = doFnOrSpec.do || doFnOrSpec.redo || null;
+      undo = doFnOrSpec.undo || null;
+      redo = doFnOrSpec.redo || doFn;
+      o = doFnOrSpec;
+    } else {
+      redo = (o && typeof o.redo === 'function') ? o.redo : doFn;
+    }
+    if (HX.editBlocked && HX.editBlocked()) {
+      const why = HX.editBlocked();
+      HX.toast && HX.toast(why, 3600);
+      HX.log && HX.log('err', 'edit refused · ' + why);
+      return Promise.resolve(null);
+    }
+    const run = async () => {
+      let result = null;
+      if (!o.alreadyApplied && !o.skipDo && typeof doFn === 'function') {
+        result = await doFn();
+      }
+      const entry = {
+        label: String(label || 'Edit'),
+        ops: Array.isArray(o.ops) ? o.ops : [],
+        source: o.source || 'you',
+        t: Date.now(),
+        undo: typeof undo === 'function' ? undo : undefined,
+        redo: typeof redo === 'function' ? redo : undefined,
+      };
+      S.history.push(entry);
+      S.future = [];
+      HX.emit('history');
+      HX.emit('edit', entry);
+      return result;
+    };
+    const p = serial(run);
+    forwardCommits.add(p);
+    p.finally(() => { forwardCommits.delete(p); });
+    return p;
   };
   HX.edit = function (op, after, label) {
     const before = op.before !== undefined ? op.before : HX.getVal(op);
@@ -756,6 +936,13 @@
       const t = {
         id: r.id, name: r.name, role, kind, color: isMaster ? '#bdb6aa' : kind === 'bus' ? '#9aa3ad' : PALETTE[ci++ % PALETTE.length],
         faderDb: ti.fader && ti.fader.db != null && isFinite(ti.fader.db) ? Math.max(-193, ti.fader.db) : ti.fader ? -193 : 0, pan: ti.pan ? 1 - 2 * ti.pan.position : 0,
+        panMode: (ti.pan && ti.pan.mode) || ti.panMode || 'stereo',
+        panWidth: (ti.pan && typeof ti.pan.width === 'number') ? ti.pan.width : (typeof ti.panWidth === 'number' ? ti.panWidth : 1),
+        panL: (ti.pan && typeof ti.pan.left === 'number') ? ti.pan.left : -1,
+        panR: (ti.pan && typeof ti.pan.right === 'number') ? ti.pan.right : 1,
+        delayMs: typeof ti.delayMs === 'number' ? ti.delayMs : (typeof ti.delay_ms === 'number' ? ti.delay_ms : 0),
+        frozen: !!(ti.frozen || ti.freezeState === 'frozen'),
+        crossfadeAssign: ti.crossfadeAssign || ti.crossfade_assign || null,
         mute: !!ti.mute, solo: !!ti.solo, arm: !!ti.recEnabled, monitor: ti.monitoring || 'auto', clips: [], height: 60,
         sends: (ti.sends || []).map((s) => ({ index: s.index, name: s.targetRouteName || s.name, rawName: s.name || '', targetRouteName: s.targetRouteName || '', db: s.db, postFader: s.postFader !== false })),
         devices: (ti.plugins || []).map((p) => ({ id: 'p' + p.index + ':' + (p.displayName || p.name), name: p.displayName || p.name, kind: 'plugin', on: !!p.enabled, params: [], outs: [], real: true, index: p.index, post: !!p.postFader })),
@@ -829,8 +1016,8 @@
      next read. The page keeps each track's automation states (t.auto: control → state, read by js/live.js) and
      refuses such a move before it is sent: the control is drawn held, says why, and a press on it asks whether to
      switch that automation off (its points are kept). */
-  const AUTO_CONTROL = { fader: () => 'gain', pan: () => 'pan_azimuth', mute: () => 'mute', send: (op) => 'send:' + op.key };
-  const AUTO_WORD = { fader: 'volume', pan: 'pan', mute: 'mute', send: 'send level' };
+  const AUTO_CONTROL = { fader: () => 'gain', vol: () => 'gain', pan: () => 'pan_azimuth', mute: () => 'mute', send: (op) => 'send:' + op.key };
+  const AUTO_WORD = { fader: 'volume', vol: 'volume', pan: 'pan', mute: 'mute', send: 'send level' };
   const AUTO_HOLDS = ['play', 'touch', 'latch'];
   HX.autoControl = (op) => (AUTO_CONTROL[op.param] ? AUTO_CONTROL[op.param](op) : null);
   HX.autoHeld = function (op) {

@@ -225,6 +225,8 @@ final class NativeVoiceController {
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandler {
     var window: NSWindow!
     var web: DropWebView!
+    var secondaryWindows: [NSWindow] = []
+    var secondaryWebs: [DropWebView] = []
     var voice: NativeVoiceController?
     var server: Process?
     var tries = 0
@@ -328,6 +330,81 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         return "null"
     }
 
+    func windowWillClose(_ notification: Notification) {
+        guard let closing = notification.object as? NSWindow else { return }
+        if let idx = secondaryWindows.firstIndex(of: closing) {
+            secondaryWindows.remove(at: idx)
+            if idx < secondaryWebs.count { secondaryWebs.remove(at: idx) }
+        }
+    }
+
+    func makeWebConfiguration(includeTestHook: Bool = false) -> WKWebViewConfiguration {
+        let cfg = WKWebViewConfiguration()
+        cfg.userContentController.add(self, name: "hxPickPath")
+        cfg.userContentController.add(self, name: "hxWindowChrome")
+        cfg.userContentController.add(self, name: "hxVoice")
+        let macFlagScript = "try { document.documentElement.dataset.macApp = '1'; document.documentElement.dataset.macVoice = '1'; } catch(e) {}"
+        cfg.userContentController.addUserScript(WKUserScript(source: macFlagScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        let env = ProcessInfo.processInfo.environment
+        if includeTestHook, let td = env["HYPNOMIX_TEST_DIR"], !td.isEmpty {
+            testDir = td
+            cfg.userContentController.add(self, name: "hxTestLog")
+            let hook = """
+            (function(){
+              var send = function(m){ try { window.webkit.messageHandlers.hxTestLog.postMessage(String(m)); } catch(e){} };
+              window.addEventListener('error', function(e){
+                if (e && e.message && String(e.message).indexOf('ResizeObserver loop') >= 0) return;
+                send('onerror: ' + (e && e.message ? e.message : e) + ' @ ' + (e && e.filename || '') + ':' + (e && e.lineno || 0));
+              });
+              window.addEventListener('unhandledrejection', function(e){
+                send('unhandledrejection: ' + (e && e.reason ? (e.reason.stack || e.reason.message || e.reason) : e));
+              });
+            })();
+            """
+            cfg.userContentController.addUserScript(WKUserScript(source: hook, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        }
+        return cfg
+    }
+
+    @objc func openSecondWindow() {
+        if let existing = secondaryWindows.first {
+            existing.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+        let cfg = makeWebConfiguration(includeTestHook: false)
+        let secondWeb = DropWebView(frame: .zero, configuration: cfg)
+        secondWeb.onNativeDrop = { [weak self] paths in self?.handleNativeDrop(paths) }
+        let env = ProcessInfo.processInfo.environment
+        if #available(macOS 13.3, *), (env["HYPNOMIX_INSPECT"] == "1" || testDir != nil) {
+            secondWeb.isInspectable = true
+        }
+        secondWeb.uiDelegate = self
+        secondWeb.navigationDelegate = self
+        let win = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1080, height: 760),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        win.title = "HypnoMix — Session"
+        win.titleVisibility = .hidden
+        win.titlebarAppearsTransparent = true
+        win.isReleasedWhenClosed = false
+        win.delegate = self
+        win.contentView = secondWeb
+        win.center()
+        win.setFrameAutosaveName("HypnomixSecondWindow")
+        if let bg = window?.backgroundColor { win.backgroundColor = bg }
+        if let app = window?.appearance { win.appearance = app }
+        secondaryWindows.append(win)
+        secondaryWebs.append(secondWeb)
+        let sessionURL = URL(string: "http://127.0.0.1:\(port)/daw/?view=session&popout=1") ?? home.appendingPathComponent("daw/")
+        secondWeb.load(authorizedRequest(sessionURL))
+        win.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
     func windowDidEnterFullScreen(_ notification: Notification) {
         web?.evaluateJavaScript("try { document.documentElement.dataset.macFullscreen = '1'; } catch(e) {}", completionHandler: nil)
     }
@@ -361,19 +438,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if message.name == "hxWindowChrome" {
             let body = message.body as? [String: Any] ?? [:]
             DispatchQueue.main.async {
+                if body["openSecondWindow"] as? Bool == true {
+                    self.openSecondWindow()
+                    return
+                }
                 if body["drag"] as? Bool == true {
-                    if let ev = NSApp.currentEvent { self.window.performDrag(with: ev) }
+                    if let ev = NSApp.currentEvent {
+                        let targetWin = message.webView?.window ?? self.window!
+                        targetWin.performDrag(with: ev)
+                    }
                     return
                 }
                 if body["doubleClickTitlebar"] as? Bool == true {
-                    self.window.performZoom(nil)
+                    let targetWin = message.webView?.window ?? self.window!
+                    targetWin.performZoom(nil)
                     return
                 }
                 if let bg = body["bg"] as? String, let col = Self.parseCssColor(bg) {
                     self.window.backgroundColor = col
+                    for w in self.secondaryWindows { w.backgroundColor = col }
                 }
                 if let isLight = body["light"] as? Bool {
-                    self.window.appearance = NSAppearance(named: isLight ? .aqua : .darkAqua)
+                    let app = NSAppearance(named: isLight ? .aqua : .darkAqua)
+                    self.window.appearance = app
+                    for w in self.secondaryWindows { w.appearance = app }
                 }
             }
             return
@@ -985,7 +1073,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         view.submenu = viewMenu
         let win = NSMenuItem(); main.addItem(win)
         let winMenu = NSMenu(title: "Window")
-        winMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        let secondWin = winMenu.addItem(withTitle: "Second Window", action: #selector(openSecondWindow), keyEquivalent: "W")
+        secondWin.keyEquivalentModifierMask = [.command, .shift]
+        secondWin.target = self
+        winMenu.addItem(.separator())
+        // Use ⌥⌘M for Minimize so plain ⌘M passes straight into WKWebView JS for Studio MIDI Map Mode.
+        let minItem = winMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        minItem.keyEquivalentModifierMask = [.command, .option]
         winMenu.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         win.submenu = winMenu
         NSApp.mainMenu = main

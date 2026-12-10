@@ -1436,9 +1436,10 @@
       const tracks = typeof HX.allTracks === 'function' ? HX.allTracks() : [];
       const tr = tracks[idx];
       if (tr) {
-        const nv = clamp(Number(tr.vol != null ? tr.vol : 0) + deltaNorm * 48, -60, 6);
-        if (typeof HX.live === 'function') HX.live({ trackId: tr.id, param: 'vol' }, nv);
-        else tr.vol = nv;
+        const curDb = Number(tr.faderDb != null ? tr.faderDb : (tr.vol != null ? tr.vol : 0));
+        const nv = clamp(curDb + deltaNorm * 48, -60, 6);
+        if (typeof HX.live === 'function') HX.live({ trackId: tr.id, param: 'fader' }, nv);
+        else tr.faderDb = nv;
       }
       return;
     }
@@ -1635,8 +1636,8 @@
       const tr = tracks[idx];
       if (tr) {
         const nv = clamp(-60 + u * 66, -60, 6);
-        if (typeof HX.live === 'function') HX.live({ trackId: tr.id, param: 'vol' }, nv);
-        else tr.vol = nv;
+        if (typeof HX.live === 'function') HX.live({ trackId: tr.id, param: 'fader' }, nv);
+        else tr.faderDb = nv;
       }
       return;
     }
@@ -1881,6 +1882,117 @@
     renderNow(true);
   }
 
+  function getSessionTracks() {
+    const sess = HX.S && HX.S.session;
+    if (sess && Array.isArray(sess.tracks) && sess.tracks.length) {
+      return sess.tracks.filter((t) => t && !t.isMaster && !t.isReturn);
+    }
+    const all = typeof HX.allTracks === 'function' ? HX.allTracks() : [];
+    return all.filter((t) => t && !t.isMaster && !t.isReturn);
+  }
+
+  function hexToRgbTriplet(hex) {
+    const s = String(hex || '').trim();
+    const m = /^#?([0-9a-f]{6})$/i.exec(s);
+    if (!m) return null;
+    const n = parseInt(m[1], 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+
+  function getSessionSlotInfo(tr, slotIdx) {
+    if (!tr) return { empty: true, state: 'empty', name: '', color: null };
+    const cueSlot = (HX.cues && typeof HX.cues.slot === 'function') ? HX.cues.slot(tr.id, slotIdx) : null;
+    const launched = HX.S && HX.S.launched && HX.S.launched[tr.id];
+    const isLaunchedPlaying = !!(launched && Number(launched.slot) === slotIdx && !launched.queued);
+    const isLaunchedQueued = !!(launched && Number(launched.slot) === slotIdx && launched.queued);
+    if (cueSlot) {
+      const empty = !!cueSlot.empty;
+      let state = String(cueSlot.state || (empty ? 'empty' : 'stopped')).toLowerCase();
+      if (isLaunchedPlaying && state !== 'recording') state = 'playing';
+      else if (isLaunchedQueued && state === 'stopped') state = 'queued';
+      return {
+        empty,
+        state,
+        name: String(cueSlot.name || ''),
+        color: cueSlot.color || tr.color || null,
+      };
+    }
+    const sc = HX.S && Array.isArray(HX.S.scenes) ? HX.S.scenes[slotIdx] : null;
+    const cell = sc && sc.cells ? sc.cells[tr.id] : null;
+    if (cell) {
+      return {
+        empty: false,
+        state: isLaunchedPlaying ? 'playing' : (isLaunchedQueued ? 'queued' : 'stopped'),
+        name: String(cell.name || ''),
+        color: cell.color || tr.color || null,
+      };
+    }
+    return { empty: true, state: 'empty', name: '', color: tr.color || null };
+  }
+
+  function handleSessionPad(row, col, pressed) {
+    const tracks = getSessionTracks();
+    const tr = tracks[col];
+    if (!tr) return;
+    const slotIdx = 7 - clamp(row, 0, 7);
+    if (!pressed) {
+      if (HX.launch && typeof HX.launch.triggerSlotUp === 'function') {
+        HX.launch.triggerSlotUp(tr.id, slotIdx, { source: 'push3' });
+      }
+      return;
+    }
+    const info = getSessionSlotInfo(tr, slotIdx);
+    if (info.state === 'playing' || info.state === 'queued' || info.state === 'recording') {
+      if (typeof HX.stopTrackClip === 'function') HX.stopTrackClip(tr.id);
+      else if (HX.mcp && HX.mcp.connected) HX.mcp.call('cue_stop', { track_id: tr.id }).catch(() => {});
+    } else if (info.empty) {
+      if (tr.arm) {
+        if (HX.launch && typeof HX.launch.recordSlot === 'function') {
+          HX.launch.recordSlot(tr.id, slotIdx);
+        } else if (HX.mcp && HX.mcp.connected) {
+          HX.mcp.call('cue_record_arm', { track_id: tr.id, slot: slotIdx }).catch(() => {});
+        }
+      } else {
+        if (typeof HX.stopTrackClip === 'function') HX.stopTrackClip(tr.id);
+        else if (HX.mcp && HX.mcp.connected) HX.mcp.call('cue_stop', { track_id: tr.id }).catch(() => {});
+      }
+    } else {
+      if (HX.launch && typeof HX.launch.triggerSlotDown === 'function') {
+        HX.launch.triggerSlotDown(tr.id, slotIdx, { source: 'push3' });
+      } else if (typeof HX.launch === 'function') {
+        HX.launch(tr.id, slotIdx);
+      } else if (HX.mcp && HX.mcp.connected) {
+        HX.mcp.call('cue_launch', { track_id: tr.id, slot: slotIdx }).catch(() => {});
+      }
+    }
+    if (st.showPads) renderPadMatrix();
+    renderNow(true);
+  }
+
+  function handleMixerPad(row, col, pressed) {
+    if (!pressed) return;
+    const tracks = getSessionTracks();
+    const tr = tracks[col];
+    if (!tr) return;
+    if (row === 7) {
+      if (typeof HX.select === 'function') HX.select(tr.id);
+    } else if (row === 2) {
+      const next = !tr.mute;
+      if (typeof HX.edit === 'function') HX.edit({ trackId: tr.id, param: 'mute' }, next, (next ? 'Mute ' : 'Unmute ') + tr.name);
+      else tr.mute = next;
+    } else if (row === 1) {
+      if (typeof HX.soloTrack === 'function') HX.soloTrack(tr, false);
+      else if (typeof HX.edit === 'function') HX.edit({ trackId: tr.id, param: 'solo' }, !tr.solo, (tr.solo ? 'Unsolo ' : 'Solo ') + tr.name);
+      else tr.solo = !tr.solo;
+    } else if (row === 0) {
+      const next = !tr.arm;
+      if (typeof HX.edit === 'function') HX.edit({ trackId: tr.id, param: 'arm' }, next, (next ? 'Arm ' : 'Disarm ') + tr.name);
+      else tr.arm = next;
+    }
+    if (st.showPads) renderPadMatrix();
+    renderNow(true);
+  }
+
   function handlePadInteraction(row, col, pressed) {
     // Looper Row 7 uses tap / double-tap (<=320ms) / hold-to-clear (>=650ms) state machine
     if (st.mode === 'looper' && row === 7) {
@@ -2008,6 +2120,16 @@
         });
       }
       renderNow(true);
+      return;
+    }
+
+    if (st.mode === 'session') {
+      handleSessionPad(row, col, pressed);
+      return;
+    }
+
+    if (st.mode === 'mixer') {
+      handleMixerPad(row, col, pressed);
       return;
     }
 
@@ -3164,7 +3286,16 @@
         HX.looperAudio.toggleReverse(sl);
         syncLooperFromAudioEngine();
       }
+    } else if (ev.kind === 'session_pad') {
+      handleSessionPad(Number(ev.row || 0), Number(ev.col || 0), ev.pressed !== false);
+    } else if (ev.kind === 'mixer_pad') {
+      handleMixerPad(Number(ev.row || 0), Number(ev.col || 0), ev.pressed !== false);
     } else if (ev.kind === 'pad' || ev.kind === 'looper_pad') {
+      if (ev.kind === 'pad' && st.mode === 'session') {
+        handleSessionPad(Number(ev.row || 0), Number(ev.col || 0), ev.pressed !== false);
+      } else if (ev.kind === 'pad' && st.mode === 'mixer') {
+        handleMixerPad(Number(ev.row || 0), Number(ev.col || 0), ev.pressed !== false);
+      }
       if (ev.kind === 'pad' && ev.note != null && HX.captureMidi) {
         if (ev.pressed && typeof HX.captureMidi.recordNoteOn === 'function') {
           HX.captureMidi.recordNoteOn(ev.note, ev.velocity != null ? ev.velocity : 100, { key: 'pad:' + ev.note });
@@ -3449,6 +3580,17 @@
       }
     } else if (force || now - st.lastStatePushMs >= 400) {
       st.lastStatePushMs = now;
+      const sessionTracksPayload = getSessionTracks().slice(0, 8).map((t) => ({
+        id: t.id,
+        name: t.name,
+        color: t.color || null,
+        mute: !!t.mute,
+        solo: !!t.solo,
+        arm: !!t.arm,
+        faderDb: Number(t.faderDb != null ? t.faderDb : 0),
+        selected: !!(HX.S && HX.S.ui && HX.S.ui.trackId === t.id),
+        slots: Array.from({ length: 8 }, (_, si) => getSessionSlotInfo(t, si)),
+      }));
       apiPost('/api/daw/push/state', {
         view: renderState.view,
         layout: renderState.layout,
@@ -3457,6 +3599,7 @@
         tempo: renderState.tempo,
         device: renderState.device,
         devices: renderState.devices,
+        tracks: sessionTracksPayload,
         selected_device_idx: renderState.selected_device_idx,
         dj: renderState.dj,
         pedalboard: renderState.pedalboard,
@@ -3832,6 +3975,60 @@
           const lit = clamp(0.28 + 0.32 * (st.visualizer.pad_bright || 1.0) * (st.visualizer.bands[c] || 0.5), 0.16, 0.62);
           rgb = hslToRgb(hue, st.visualizer.saturation != null ? st.visualizer.saturation : 1.0, lit);
           if (!label && r === 7) label = 'B' + (c + 1);
+        } else if (st.mode === 'session') {
+          const sTracks = getSessionTracks();
+          const tr = sTracks[c];
+          if (tr) {
+            const slotIdx = 7 - r;
+            const slotInfo = getSessionSlotInfo(tr, slotIdx);
+            if (slotInfo.state === 'playing') {
+              rgb = [54, 216, 118];
+              label = (slotInfo.name || ('S' + (slotIdx + 1))).slice(0, 7);
+            } else if (slotInfo.state === 'recording' || slotInfo.state === 'overdubbing') {
+              rgb = [238, 58, 68];
+              label = 'REC';
+            } else if (slotInfo.state === 'queued' || slotInfo.state === 'launching') {
+              rgb = [152, 232, 74];
+              label = (slotInfo.name || ('S' + (slotIdx + 1))).slice(0, 7);
+            } else if (!slotInfo.empty) {
+              rgb = hexToRgbTriplet(slotInfo.color) || [52, 138, 245];
+              label = (slotInfo.name || ('S' + (slotIdx + 1))).slice(0, 7);
+            } else if (tr.arm) {
+              rgb = [96, 28, 34];
+              label = '●';
+            } else {
+              rgb = [20, 24, 30];
+              label = '';
+            }
+          } else {
+            rgb = [12, 14, 18];
+            label = '';
+          }
+        } else if (st.mode === 'mixer') {
+          const mTracks = getSessionTracks();
+          const tr = mTracks[c];
+          if (tr) {
+            const selId = HX.S && HX.S.ui && HX.S.ui.trackId;
+            if (r === 7) {
+              rgb = tr.id === selId ? [242, 244, 248] : (hexToRgbTriplet(tr.color) || [52, 138, 245]);
+              label = String(tr.name || ('T' + (c + 1))).slice(0, 7);
+            } else if (r === 2) {
+              rgb = tr.mute ? [246, 148, 42] : [48, 54, 64];
+              label = 'MUTE';
+            } else if (r === 1) {
+              rgb = tr.solo ? [46, 212, 232] : [48, 54, 64];
+              label = 'SOLO';
+            } else if (r === 0) {
+              rgb = tr.arm ? [238, 58, 68] : [48, 54, 64];
+              label = 'ARM';
+            } else {
+              rgb = [22, 26, 32];
+              label = '';
+            }
+          } else {
+            rgb = [12, 14, 18];
+            label = '';
+          }
         } else if (st.mode === 'looper' && r === 7 && st.looper.slots[c]) {
           const sl = st.looper.slots[c];
           if (!label) label = 'L' + (c + 1) + ' ' + String(sl.state || 'empty').slice(0, 3).toUpperCase();

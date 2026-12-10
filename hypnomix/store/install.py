@@ -51,8 +51,8 @@ from pathlib import Path
 
 from hypnomix.store import catalogue as C
 
-PLUGIN_DIRS = {".vst3": "VST3", ".component": "Components", ".clap": "CLAP", ".lv2": "LV2", ".vst": "VST"}
-FORMAT_OF = {".vst3": "VST3", ".component": "AU", ".clap": "CLAP", ".lv2": "LV2", ".vst": "VST"}
+PLUGIN_DIRS = {".vst3": "VST3", ".component": "Components", ".clap": "CLAP", ".lv2": "LV2", ".vst": "VST", ".dll": "VST"}
+FORMAT_OF = {".vst3": "VST3", ".component": "AU", ".clap": "CLAP", ".lv2": "LV2", ".vst": "VST", ".dll": "VST"}
 KIND_DIRS = {"drum kit": "Drum Kits", "sample pack": "Sample Packs", "sfz instrument": "SFZ Instruments"}
 ARCHIVE_EXT = (".zip", ".tar", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.bz2", ".tbz2", ".7z", ".dmg")
 JUNK = {"__MACOSX", ".DS_Store", ".fseventsd", ".Trashes", ".background"}
@@ -103,14 +103,19 @@ class NeedsConfirm(StoreError):
 
 
 # ---------------------------------------------------------------- where things go
-PLATFORM_NOTE = ("The Store works on macOS only for now: it installs plug-ins into the Mac's Library folder and sounds "
-                 "into Music. On this computer it is not available yet, so nothing was installed. Free plug-ins can still "
-                 "be downloaded from their publishers' own pages (see the catalogue's homepage links).")
+PLATFORM_NOTE = ("The Store supports macOS, Windows, and Linux. On this unsupported operating system nothing was "
+                 "installed. Free plug-ins can still be downloaded from their publishers' own pages (see the "
+                 "catalogue's homepage links).")
 
 
-def supported():
-    """The store installs on macOS (or anywhere when HYPNOMIX_STORE_ROOT points it at a test folder)."""
-    return sys.platform == "darwin" or root() is not None
+def _platform(platform=None):
+    return str(sys.platform if platform is None else platform)
+
+
+def supported(platform=None):
+    """The store installs on macOS, Windows, and Linux (or anywhere when HYPNOMIX_STORE_ROOT is set)."""
+    plat = _platform(platform)
+    return plat == "darwin" or plat == "win32" or plat.startswith("linux") or root() is not None
 
 
 def check_platform():
@@ -127,8 +132,51 @@ def home():
     return root() or Path.home()
 
 
-def plugins_dir():
+def plugins_dir(platform=None):
+    """Base plug-in directory for the given platform (macOS: ~/Library/Audio/Plug-Ins; Windows: %CommonProgramFiles%; Linux: ~)."""
+    plat = _platform(platform)
+    if plat == "win32":
+        if root() is not None:
+            return root() / "CommonProgramFiles"
+        return Path(os.environ.get("CommonProgramFiles") or r"C:\Program Files\Common Files")
+    if plat.startswith("linux"):
+        return home()
     return home() / "Library" / "Audio" / "Plug-Ins"
+
+
+def plugin_dir_for_ext(ext, platform=None):
+    """Target directory for a plug-in extension ('.vst3', '.lv2', '.clap', '.component', '.vst', '.dll') on the platform."""
+    e = str(ext or "").lower()
+    if e not in PLUGIN_DIRS:
+        raise StoreError(f"unsupported plug-in format: {ext!r}")
+    plat = _platform(platform)
+    if plat == "win32":
+        if root() is not None:
+            if e == ".lv2":
+                return root() / "AppData" / "Roaming" / "LV2"
+            if e in (".vst", ".dll"):
+                return root() / "ProgramFiles" / "VSTPlugins"
+            return root() / "CommonProgramFiles" / PLUGIN_DIRS[e]
+        if e == ".lv2":
+            appdata = os.environ.get("APPDATA")
+            base = Path(appdata) if appdata else (Path.home() / "AppData" / "Roaming")
+            return base / "LV2"
+        if e in (".vst", ".dll"):
+            pf = os.environ.get("ProgramFiles") or r"C:\Program Files"
+            return Path(pf) / "VSTPlugins"
+        cpf = os.environ.get("CommonProgramFiles") or r"C:\Program Files\Common Files"
+        return Path(cpf) / PLUGIN_DIRS[e]
+    if plat.startswith("linux"):
+        linux_map = {
+            ".vst3": ".vst3",
+            ".lv2": ".lv2",
+            ".clap": ".clap",
+            ".vst": ".vst",
+            ".dll": ".vst",
+            ".component": ".component",
+        }
+        return home() / linux_map[e]
+    return plugins_dir(plat) / PLUGIN_DIRS[e]
 
 
 def library_dir():
@@ -145,8 +193,9 @@ def manifest_path():
     return state_dir() / "manifest.json"
 
 
-def target_for_bundle(bundle):
-    return plugins_dir() / PLUGIN_DIRS[bundle.suffix.lower()] / bundle.name
+def target_for_bundle(bundle, platform=None):
+    bundle = Path(bundle)
+    return plugin_dir_for_ext(bundle.suffix.lower(), platform=platform) / bundle.name
 
 
 def target_for_content(item):
@@ -169,7 +218,7 @@ def _inside_targets(p):
     if p.name in ("", ".", ".."):
         return False
     parent = _real(p.parent)
-    ok = {_real(plugins_dir() / d) for d in PLUGIN_DIRS.values()} | {_real(library_dir() / d) for d in KIND_DIRS.values()}
+    ok = {_real(plugin_dir_for_ext(ext)) for ext in PLUGIN_DIRS} | {_real(library_dir() / d) for d in KIND_DIRS.values()}
     if parent in ok:
         return True
     inst = _real(state_dir() / "installers")               # installers/<id>/<package>
@@ -730,8 +779,11 @@ def find(top):
             p = Path(dirpath) / f
             if f in JUNK or p.is_symlink():
                 continue
-            if p.suffix.lower() in (".pkg", ".mpkg"):
+            ext = p.suffix.lower()
+            if ext in (".pkg", ".mpkg", ".exe", ".msi"):
                 found["pkgs"].append(p)
+            elif ext in (".vst3", ".clap") or (sys.platform == "win32" and ext == ".dll"):
+                found["bundles"].append(p)
             elif archive_kind(f):
                 found["archives"].append(p)
     return found
@@ -901,7 +953,7 @@ def _place(pairs, item_id, confirm_overwrite):
     return [str(t) for t in done], kept
 
 
-PKG_EXT = (".pkg", ".mpkg")
+PKG_EXT = (".pkg", ".mpkg", ".exe", ".msi")
 PKG_NOTE = ("The publisher ships this as an installer package, so HypnoMix does not install it: "
             "{opened} An installer package puts files outside your home folder and asks for your password: read it first. "
             "Remove it later with the publisher's instructions.")
@@ -912,17 +964,28 @@ def _is_bare_pkg(path):
 
 
 def _starts_like_pkg(path):
-    with open(path, "rb") as f:
-        return f.read(4) == b"xar!"
+    p = Path(path)
+    ext = p.suffix.lower()
+    with open(p, "rb") as f:
+        hdr = f.read(8)
+    if ext == ".exe":
+        return hdr[:2] == b"MZ"
+    if ext == ".msi":
+        return hdr[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+    return hdr[:4] == b"xar!"
+
+
+def _is_sfx_zip_exe(path):
+    """True if a Windows .exe download is a self-extracting ZIP archive that can be safely extracted without running it."""
+    p = Path(path)
+    return p.suffix.lower() == ".exe" and p.is_file() and zipfile.is_zipfile(p)
 
 
 def _keep_installer(item, pkg, open_pkg, work=None):
     """Keep an installer package in the store's installers folder, marked as downloaded from the internet (so that macOS
-    checks it), and offer it to the person in Apple's Installer. It is NEVER run here. `pkg` is a file, or a folder
-    (an old-style package) found inside a download; a file that is the download itself is moved out of the work folder
-    instead of copied (the same disk, so it costs nothing)."""
+    checks it), and offer it to the person in Apple's Installer (or Explorer on Windows). It is NEVER run here."""
     pkg = Path(pkg)
-    if pkg.is_file() and not _starts_like_pkg(pkg):                    # every flat installer package starts like this
+    if pkg.is_file() and not _starts_like_pkg(pkg):
         raise StoreError(f"{pkg.name} is named like an installer package but is not one (it does not start the way an "
                          "installer package does), so it was refused and nothing was kept")
     keep = state_dir() / "installers" / item["id"] / pkg.name
@@ -936,19 +999,53 @@ def _keep_installer(item, pkg, open_pkg, work=None):
     else:
         shutil.copy2(pkg, keep)
     quarantined = _quarantine(keep)
-    if not quarantined:                                  # never hand macOS a file it has not been told came from the internet
-        opened = False
-        how = ("it could not be marked as downloaded from the internet (so macOS would not check it), and it was NOT "
-               "opened: use Show installer to try again, or open it yourself once you have read about it.")
+    if sys.platform == "darwin":
+        if not quarantined:                                  # never hand macOS a file it has not been told came from the internet
+            opened = False
+            how = ("it could not be marked as downloaded from the internet (so macOS would not check it), and it was NOT "
+                   "opened: use Show installer to try again, or open it yourself once you have read about it.")
+        else:
+            opened = _open_pkg(keep) if open_pkg is None else open_pkg(keep)
+            how = ("it is open in Apple's Installer for you to read and run." if opened else
+                   "open the installer yourself (Show installer) to read and run it.")
     else:
-        opened = _open_pkg(keep) if open_pkg is None else open_pkg(keep)
-        how = ("it is open in Apple's Installer for you to read and run." if opened else
-               "open the installer yourself (Show installer) to read and run it.")
+        opened = open_pkg(keep) if open_pkg is not None else False
+        how = (f"saved at {keep} — open and run the installer yourself after reviewing it.")
     return {"method": "pkg", "paths": [], "installer": str(keep), "opened": bool(opened), "quarantined": quarantined,
             "note": PKG_NOTE.format(opened=how)}
 
 
 def _install_plugins(item, archive, work, confirm_overwrite, open_pkg, progress, budget=None):
+    if _is_sfx_zip_exe(archive):
+        # Safe ZIP extraction of self-extracting .exe without executing the binary
+        budget = budget or Budget(Path(archive).stat().st_size)
+        sfx_dest = work / "unpacked"
+        sfx_dest.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(archive) as z:
+            infos = z.infolist()
+            budget.add(sum(i.file_size for i in infos), len(infos))
+            for i in infos:
+                if not _safe_name(i.filename):
+                    raise StoreError(f"refused: the archive has an unsafe path {i.filename!r}")
+            tick = budget.watch()
+            for i in infos:
+                tick()
+                z.extract(i, sfx_dest)
+        _check_links(sfx_dest)
+        found = find(sfx_dest)
+        if found["bundles"]:
+            pairs, seen = [], set()
+            for b in found["bundles"]:
+                t = target_for_bundle(b)
+                if t not in seen:
+                    seen.add(t)
+                    pairs.append((b, t))
+            _say(progress, "install", 0, len(pairs))
+            paths, kept = _place(pairs, item["id"], confirm_overwrite)
+            return {"method": "bundles", "paths": paths, "replaced_kept_in": kept,
+                    "formats": sorted({FORMAT_OF[Path(p).suffix.lower()] for p in paths}),
+                    "archs": {Path(p).name: archs(Path(p)) for p in paths}}
+        return _keep_installer(item, archive, open_pkg, work)
     if _is_bare_pkg(archive):                          # the download IS the installer package (nothing to unpack)
         _say(progress, "install", 0, 1)
         return _keep_installer(item, archive, open_pkg, work)
