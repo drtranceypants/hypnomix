@@ -88,7 +88,7 @@ class DawUiWiringRegressionTest(unittest.TestCase):
         onchange('-6.0');
         console.log(JSON.stringify({ liveCalls, commitCalls }));
         """
-        out = subprocess.check_output(["node", "-e", js], text=True)
+        out = subprocess.check_output(["node", "-e", js], text=True, encoding="utf-8")
         data = json.loads(out)
         self.assertEqual(data["liveCalls"], [["clipGain", -3.5], ["clipGain", -6.0]])
         self.assertEqual(len(data["commitCalls"]), 1)
@@ -143,7 +143,7 @@ class LiveEngineEditorSmokeTest(unittest.TestCase):
             proc = subprocess.Popen(
                 [str(engine), "--port", "56994", "--no-websockets", "-b", "None (Dummy)",
                  "--new", "--", str(sess), "e2e_smoke"],
-                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", env=env,
             )
 
             def call(mid, method, params):

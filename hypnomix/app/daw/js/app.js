@@ -3517,9 +3517,15 @@
     if (noEng && !noEng.hidden && nw) return nw;
     return null;
   }
+  const AUDIO_DROP_RE = /\.(wav|wave|bwf|aif|aiff|aifc|flac|mp3|ogg|oga|caf|w64|rf64|m4a|m4b|m4p|aac|opus|wma|alac|mp4|mov|webm|amr|ac3|wv|ape|mpc|mka)$/i;
+  const IMPORT_PROJ_RE = /\.(als|logicx|band|dawproject|rpp|ptx|aaf|mid|midi)$/i;
+  const PROJECT_DROP_RE = /\.(als|logicx|band|dawproject|rpp|ptx|aaf|mid|midi|ardour)$/i;
+  HX.AUDIO_DROP_RE = AUDIO_DROP_RE;
   HX.onNativeFileDrop = async function (paths) {
-    const list = Array.isArray(paths) ? paths : (paths ? [paths] : []);
-    const p = String(list[0] || '').trim();
+    const list = (Array.isArray(paths) ? paths : (paths ? [paths] : []))
+      .map((item) => String(item || '').trim())
+      .filter(Boolean);
+    const p = list[0] || '';
     if (!p) return;
     const inp = activePathInput();
     if (inp) {
@@ -3530,15 +3536,19 @@
       HX.toast('Selected: ' + p.split(/[\\/]/).pop(), 2400);
       return;
     }
-    if (/\.(als|logicx|dawproject|rpp|ptx|aaf|mid|midi)$/i.test(p)) {
+    if (IMPORT_PROJ_RE.test(p)) {
       await HX.importProject(p, false).catch((e) => HX.toast('Could not import: ' + e.message, 8000));
       return;
     }
-    if (/\.(wav|mp3|flac|aif|aiff|ogg|m4a|opus)$/i.test(p) && HX.importAudio) {
+    const audioPaths = list.filter((item) => AUDIO_DROP_RE.test(item));
+    if (audioPaths.length && HX.importAudio) {
       const beat = typeof HX.pos === 'function' ? HX.pos() : 0;
-      const r = await HX.importAudio([p], { beat });
+      const r = await HX.importAudio(audioPaths, { beat });
       if (r && r.imported && r.imported.length && HX.toast) {
-        HX.toast('Loaded ' + p.split(/[\\/]/).pop() + ' onto track', 3200);
+        const label = audioPaths.length === 1
+          ? audioPaths[0].split(/[\\/]/).pop()
+          : (audioPaths.length + ' audio files');
+        HX.toast('Loaded ' + label + ' onto track', 3200);
       }
       return;
     }
@@ -3556,12 +3566,13 @@
       return;
     }
     const files = ev.dataTransfer.files ? Array.from(ev.dataTransfer.files) : [];
-    const allowAudio = !!(S.ui && S.ui.view === 'dj');
+    const view = S.ui && S.ui.view;
+    const allowAudio = view === 'arrange' || view === 'session' || view === 'dj';
     const hasProjectOrSet = files.some((f) => f && (
-      /\.(als|logicx|dawproject|rpp|ptx|aaf|mid|midi|ardour)$/i.test(f.name || '')
-      || (allowAudio && /\.(wav|mp3|flac|aif|aiff|ogg|m4a|opus)$/i.test(f.name || ''))
+      PROJECT_DROP_RE.test(f.name || '')
+      || (allowAudio && AUDIO_DROP_RE.test(f.name || ''))
     ));
-    if (hasProjectOrSet) {
+    if (hasProjectOrSet || (allowAudio && types.includes('Files'))) {
       ev.preventDefault();
       ev.dataTransfer.dropEffect = 'copy';
     }
@@ -3569,17 +3580,33 @@
   document.addEventListener('drop', (ev) => {
     if (ev.defaultPrevented) return;
     const p = extractDroppedPath(ev);
-    const allowAudio = !!(S.ui && S.ui.view === 'dj');
-    if (p && (activePathInput() || /\.(als|logicx|dawproject|rpp|ptx|aaf|mid|midi|ardour)$/i.test(p) || (allowAudio && /\.(wav|mp3|flac|aif|aiff|ogg|m4a|opus)$/i.test(p)))) {
+    const view = S.ui && S.ui.view;
+    const allowAudio = view === 'arrange' || view === 'session' || view === 'dj';
+    if (p && (activePathInput() || PROJECT_DROP_RE.test(p) || (allowAudio && AUDIO_DROP_RE.test(p)))) {
       ev.preventDefault();
       HX.onNativeFileDrop([p]);
       return;
     }
     const files = ev.dataTransfer && ev.dataTransfer.files ? Array.from(ev.dataTransfer.files) : [];
-    const proj = files.find((f) => f && /\.(als|logicx|dawproject|rpp|ptx|aaf|mid|midi|ardour)$/i.test(f.name || ''));
+    const proj = files.find((f) => f && PROJECT_DROP_RE.test(f.name || ''));
     if (proj) {
       ev.preventDefault();
       HX.toast('Dropped ' + proj.name + ': click Browse Finder… or File → Import Project / Open Set to grant folder access.', 6000);
+      return;
+    }
+    if (allowAudio) {
+      const audioFiles = files.filter((f) => f && AUDIO_DROP_RE.test(f.name || ''));
+      if (audioFiles.length) {
+        ev.preventDefault();
+        if (!HX.mcp || !HX.mcp.connected) {
+          HX.toast('Importing needs the engine: open or create a session first', 4000);
+          return;
+        }
+        if (typeof HX.importAudioFiles === 'function') {
+          const beat = typeof HX.pos === 'function' ? HX.pos() : 0;
+          HX.importAudioFiles(audioFiles, { beat });
+        }
+      }
     }
   });
 

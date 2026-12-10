@@ -436,8 +436,11 @@
     chain = h('div.dev-chain');
     root.append(chain);
     const hasPluginDrag = (e) => {
+      if (HX._dragPlugin) return true;
       const types = e.dataTransfer && e.dataTransfer.types;
-      return !!(types && (typeof types.includes === 'function' ? types.includes('application/x-hx-plugin') : Array.from(types).includes('application/x-hx-plugin')));
+      if (!types) return false;
+      const list = typeof types.includes === 'function' ? types : Array.from(types);
+      return list.includes('application/x-hx-plugin') || list.includes('application/x-hypnomix-plugin');
     };
     const onPlugDragOver = (e) => {
       if (!hasPluginDrag(e)) return;
@@ -452,11 +455,16 @@
       if (!hasPluginDrag(e)) return;
       e.preventDefault();
       chain.classList.remove('drop-plug');
-      let raw = '';
-      try { raw = e.dataTransfer.getData('application/x-hx-plugin'); } catch (_) {}
-      if (!raw) return;
-      let info = null;
-      try { info = JSON.parse(raw); } catch (_) { return; }
+      let info = HX._dragPlugin || null;
+      HX._dragPlugin = null;
+      if (!info) {
+        let raw = '';
+        try {
+          raw = e.dataTransfer.getData('application/x-hx-plugin') || e.dataTransfer.getData('application/x-hypnomix-plugin');
+        } catch (_) {}
+        if (!raw) return;
+        try { info = JSON.parse(raw); } catch (_) { return; }
+      }
       const t = HX.track(S.ui.trackId);
       if (!t || !info) return;
       const catalog = HX.mcp.connected ? (HX.liveEngine.plugins || []) : (HX.MOCK_FX_PLUGINS || []);

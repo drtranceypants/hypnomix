@@ -143,7 +143,7 @@ const res = vm.runInNewContext(`(() => {{
 }})()`, sandbox);
 process.stdout.write(JSON.stringify(res));
 """
-    p = subprocess.run([NODE, "-e", harness], capture_output=True, text=True, check=True)
+    p = subprocess.run([NODE, "-e", harness], capture_output=True, text=True, encoding="utf-8", check=True)
     return json.loads(p.stdout)
 
 

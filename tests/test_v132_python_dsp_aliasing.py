@@ -266,7 +266,7 @@ class PythonDspAliasingAndQualityTests(unittest.TestCase):
         if ext_py.is_file() and clicks_py.is_file():
             r_clk = subprocess.run(
                 [str(ext_py), str(clicks_py), *[str(p) for p in wav_paths]],
-                capture_output=True, text=True, timeout=60,
+                capture_output=True, text=True, encoding="utf-8", timeout=60,
             )
             self.assertEqual(r_clk.returncode, 0, r_clk.stderr)
             print("\n[V132 ears/clicks.py]\n" + r_clk.stdout.strip())
@@ -279,7 +279,7 @@ class PythonDspAliasingAndQualityTests(unittest.TestCase):
             r_meas = subprocess.run(
                 [str(ext_py), str(measure_py), str(self.tmp / "dsp_limit_m1dbtp.wav"),
                  str(self.tmp / "degrade_blown_tape_nobeds.wav"), "--out", str(meas_out)],
-                capture_output=True, text=True, timeout=120,
+                capture_output=True, text=True, encoding="utf-8", timeout=120,
             )
             self.assertEqual(r_meas.returncode, 0, r_meas.stderr)
             print("\n[V132 ears/measure.py]\n" + r_meas.stdout.strip())

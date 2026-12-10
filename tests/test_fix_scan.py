@@ -195,9 +195,9 @@ class ScanInputs(Base):
         (self.base / "Bad.ardour").write_text("not xml\n", encoding="utf-8")
         (self.base / "Junk.als").write_text("junk\n", encoding="utf-8")
         (self.base / "Song.ptx").write_text("x\n", encoding="utf-8")
-        shutil.copy(stems / "bass.wav", self.base / "Keys.wav")
+        (self.base / "Notes.txt").write_text("just notes\n", encoding="utf-8")
         for name, word in (("Bad.rpp", "REAPER project"), ("Bad.ardour", "HypnoMix Studio session"), ("Junk.als", "Live set"),
-                           ("Song.ptx", "not something scan can read"), ("Keys.wav", "not something scan can read")):
+                           ("Song.ptx", "not something scan can read"), ("Notes.txt", "not something scan can read")):
             code, out = self.hx("scan", self.base / name)
             self.assertNotEqual(code, 0, out)
             self.assertOneLine(out)

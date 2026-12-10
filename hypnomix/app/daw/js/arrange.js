@@ -3445,10 +3445,18 @@
       return !!(e.dataTransfer.files && e.dataTransfer.files.length > 0);
     };
     const browserAudio = (e) => e && e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('application/x-hypnomix-audio');
-    const isPluginDrag = (e) => !!(HX._dragPlugin || (e && e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('application/x-hypnomix-plugin')));
+    const isPluginDrag = (e) => {
+      if (HX._dragPlugin) return true;
+      const types = Array.from((e && e.dataTransfer && e.dataTransfer.types) || []);
+      return types.includes('application/x-hypnomix-plugin') || types.includes('application/x-hx-plugin');
+    };
     const readDraggedPlugin = (e) => {
       if (HX._dragPlugin) return HX._dragPlugin;
-      try { const raw = e.dataTransfer && e.dataTransfer.getData('application/x-hypnomix-plugin'); return raw ? JSON.parse(raw) : null; } catch (err) { return null; }
+      try {
+        const dt = e && e.dataTransfer;
+        const raw = dt && (dt.getData('application/x-hypnomix-plugin') || dt.getData('application/x-hx-plugin'));
+        return raw ? JSON.parse(raw) : null;
+      } catch (err) { return null; }
     };
     const pluginRow = (e) => {
       const rect = lanesWrap && lanesWrap.getBoundingClientRect ? lanesWrap.getBoundingClientRect() : { left: 0, top: 0, width: 0 };
@@ -3556,6 +3564,7 @@
       return r;
     } catch (err) { HX.toast('Import failed: ' + HX.cleanEngineError(err.message), 4200); HX.log('err', 'import · ' + err.message); return null; }
   }
+  HX.importAudioFiles = importFiles;
   function reportImport(r) {
     const ok = (r && r.imported) || [], bad = (r && r.failed) || [];
     HX.toast(ok.length ? 'Imported ' + ok.length + ' file' + (ok.length > 1 ? 's' : '') + (bad.length ? ' · ' + bad.length + ' failed' : '') : 'Nothing imported' + (bad.length ? ': ' + HX.cleanEngineError(bad[0].error || bad[0].reason || JSON.stringify(bad[0])) : ''), 4200);

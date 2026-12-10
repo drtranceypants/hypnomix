@@ -1676,14 +1676,17 @@ def bounce_file(raw):
 
 from hypnomix.app import picker as PICKER
 from hypnomix.app.picker import PickUnavailable
+from hypnomix.core import audio_convert as _AC
 
 
 PICK_KINDS = ("set", "song", "audio", "midi", "folder")
 _PICK_SPECS = {
     "set": ("Choose a Live set", [("Live set", ("als",))]),
-    "song": ("Choose a Live set, REAPER project or HypnoMix Studio session",
-             [("Live set, REAPER project or HypnoMix Studio session", ("als", "rpp", "ardour"))]),
-    "audio": ("Choose an audio file", [("Audio", ("wav", "aif", "aiff", "flac", "mp3", "m4a"))]),
+    "song": ("Choose a song, project, or audio file",
+             [("Projects & audio", ("als", "rpp", "ardour") + _AC.PICKER_AUDIO_EXTS),
+              ("Audio files", _AC.PICKER_AUDIO_EXTS),
+              ("Live set, REAPER project or HypnoMix Studio session", ("als", "rpp", "ardour"))]),
+    "audio": ("Choose an audio file", [("Audio", _AC.PICKER_AUDIO_EXTS)]),
     "midi": ("Choose a .mid file", [("MIDI", ("mid", "midi"))]),
 }
 
@@ -1888,8 +1891,8 @@ def start_scan(body, title="First pass", folder=None):
     if not src.exists():
         raise ValueError(f"not found: {src}")
     src = src.resolve()
-    if src.is_file() and src.suffix.lower() not in SET_KINDS:
-        raise ValueError(f"{src.name} is not a Live set (.als), a REAPER project (.rpp) or a HypnoMix Studio session (.ardour): "
+    if src.is_file() and src.suffix.lower() not in SET_KINDS and not _AC.is_audio_file(src):
+        raise ValueError(f"{src.name} is not an audio file, Live set (.als), REAPER project (.rpp) or HypnoMix Studio session (.ardour): "
                          "choose one of those, or a folder of recordings")
     for k in SCAN_OPTS:
         if body.get(k) is not None and not isinstance(body[k], str):

@@ -1742,7 +1742,9 @@
               HX._dragPlugin = p;
               if (e.dataTransfer) {
                 e.dataTransfer.effectAllowed = 'copy';
-                e.dataTransfer.setData('application/x-hypnomix-plugin', JSON.stringify(p));
+                const payload = JSON.stringify(p);
+                e.dataTransfer.setData('application/x-hypnomix-plugin', payload);
+                e.dataTransfer.setData('application/x-hx-plugin', payload);
                 e.dataTransfer.setData('text/plain', p.name);
               }
             });
@@ -1980,15 +1982,20 @@
         });
       } else if (it.plugin && !bad) {
         row.addEventListener('dragstart', (e) => {
+          HX._dragPlugin = it.plugin;
           if (!e.dataTransfer) return;
           e.dataTransfer.effectAllowed = 'copy';
-          e.dataTransfer.setData('application/x-hx-plugin', JSON.stringify({
+          const payload = JSON.stringify({
             uniqueId: it.plugin.uniqueId || '',
             pluginId: it.plugin.pluginId || '',
             name: it.plugin.name || it.name || '',
             type: it.plugin.type || '',
-          }));
+          });
+          e.dataTransfer.setData('application/x-hx-plugin', payload);
+          e.dataTransfer.setData('application/x-hypnomix-plugin', payload);
+          e.dataTransfer.setData('text/plain', it.plugin.name || it.name || '');
         });
+        row.addEventListener('dragend', () => { HX._dragPlugin = null; });
       }
       row.addEventListener('click', () => select(row, key));
       row.addEventListener('dblclick', () => (it.plugin ? insertPlugin(null, it.plugin) : activate(k, it)));

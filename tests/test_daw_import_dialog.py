@@ -26,7 +26,7 @@ def call(name, **args):
 class ImportDialogSource(unittest.TestCase):
     def test_choose_files_button_runs_the_upload_then_import_path(self):
         a = read("js/arrange.js")
-        self.assertIn("accept: 'audio/*,.wav,.aif,.aiff,.flac,.mp3'", a)
+        self.assertIn("accept: 'audio/*,.wav,.wave,.aif,.aiff,.flac,.mp3,.m4a,.m4b,.aac,.ogg,.opus,.wma,.caf,.mp4,.webm'", a)
         self.assertIn("multiple: true", a)
         self.assertIn("'Choose files…'", a)
         self.assertIn("pick.addEventListener('change'", a)

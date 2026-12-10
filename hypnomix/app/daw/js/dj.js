@@ -59,7 +59,7 @@
     function pick(fn) { close(false); fn(); }
     const mkItem = (txt, on, isActive, title) => h('button.dj-genres-item', {
       type: 'button', role: 'menuitem', tabindex: '-1', title: title || null,
-      class: isActive ? 'active' : '', onclick: () => pick(on),
+      class: isActive ? 'dj-genres-item active' : 'dj-genres-item', onclick: () => pick(on),
     }, txt);
     menu.appendChild(mkItem('⚡ Dubstep Mode', () => setRackMode('dubstep'), rackMode === 'dubstep', 'Open Dubstep Mode (HypnoMix Dubstep FX rack)'));
     const groups = [];

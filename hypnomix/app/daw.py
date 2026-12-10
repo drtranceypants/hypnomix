@@ -3170,7 +3170,10 @@ class Engine:
             payload, self._meters_wanted = held, True          # a clean session stays clean: the switch waits for a change
         importing = _calls_tool(payload, "session_import_audio")
         if importing:
-            payload = _expand_import_paths(payload)           # a path typed with a leading ~ means the person's home
+            try:
+                payload = _expand_import_paths(payload)           # expand leading ~ and transcode M4A/AAC/etc. to WAV
+            except RuntimeError as e:
+                return 200, _refused(payload, str(e))
         elif self._imports:                                # the engine's one service thread is copying files: a call now would only
             return 503, _err(None, -32000, "busy importing; try again")   # wait out the 8 s timeout and come back as a 502
         edits0 = self._edits
@@ -3510,7 +3513,9 @@ def _calls_tool(payload, tool):
 
 
 def _expand_import_paths(payload):
-    """A session_import_audio call with a path that starts with ~ gets the person's home there (the engine does not know it)."""
+    """Expand leading ~ on session_import_audio paths and transcode non-native formats (M4A/AAC/Opus/WMA/MP4/etc.)
+    to lossless 24-bit WAV in a clean upload subfolder so the engine can read them natively without touching originals."""
+    from hypnomix.core import audio_convert as _AC
     try:
         msg = json.loads(payload) if isinstance(payload, (bytes, bytearray, str)) else payload
     except ValueError:
@@ -3523,8 +3528,25 @@ def _expand_import_paths(payload):
         paths = args.get("paths") if isinstance(args, dict) else None
         if isinstance(paths, list):
             for i, p in enumerate(paths):
-                if isinstance(p, str) and (p == "~" or p.startswith("~/")):
-                    paths[i], hit = str(Path(p).expanduser()), True
+                if not isinstance(p, str):
+                    continue
+                cur = p
+                if cur == "~" or cur.startswith("~/"):
+                    cur, hit = str(Path(cur).expanduser()), True
+                p_obj = Path(cur)
+                if _AC.needs_transcode(p_obj) and p_obj.is_file():
+                    root = upload_dir()
+                    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+                    tidy_uploads(root)
+                    sub = root / secrets.token_hex(6)
+                    sub.mkdir(mode=0o700)
+                    try:
+                        wav_p = _AC.transcode_to_wav(p_obj, sub, bit_depth=24)
+                    except Exception:
+                        shutil.rmtree(sub, ignore_errors=True)
+                        raise
+                    cur, hit = str(wav_p), True
+                paths[i] = cur
     if not hit:
         return payload
     return json.dumps(msg).encode() if isinstance(payload, (bytes, bytearray, str)) else msg
@@ -6617,7 +6639,9 @@ def import_status(job):
 # A browser page cannot give the path of a file dropped on it, so the DAW view sends the file here (POST
 # /api/daw/upload?name=..., the raw bytes, with the page's token); it is saved in a temp folder and the page then
 # asks the engine to import that path (session_import_audio), which copies it into the session's own folder.
-UPLOAD_TYPES = {".wav", ".wave", ".bwf", ".aif", ".aiff", ".aifc", ".flac", ".mp3", ".ogg", ".oga", ".caf", ".w64", ".rf64"}
+from hypnomix.core import audio_convert as _AUDIO_CONVERT
+
+UPLOAD_TYPES = set(_AUDIO_CONVERT.ALL_AUDIO_EXT)
 UPLOAD_MAX = 4 << 30              # 4 GB: a long multitrack stem is a few hundred MB
 UPLOAD_KEEP = 24 * 3600           # uploads are only needed until the engine has copied them; older ones are removed
 
@@ -6676,7 +6700,7 @@ def check_upload(name, length):
         or stem_head in _WIN_RESERVED_STEMS
         or Path(name).suffix.lower() not in UPLOAD_TYPES
     ):
-        raise ValueError("drop an audio file (wav, aiff, flac, mp3, ogg, caf, w64)")
+        raise ValueError("drop an audio file (wav, aiff, flac, mp3, m4a, aac, ogg, opus, wma, caf, w64)")
     if length <= 0 or length > UPLOAD_MAX:
         raise ValueError("the file is empty or larger than 4 GB" if length else "the file is empty")
     return name
@@ -6706,6 +6730,18 @@ def save_upload(rfile, length, name):
     except BaseException:                          # cut short, stalled, disk full: no half file is left behind
         shutil.rmtree(sub, ignore_errors=True)
         raise
+    if _AUDIO_CONVERT.needs_transcode(f):
+        try:
+            wav_f = _AUDIO_CONVERT.transcode_to_wav(f, sub, bit_depth=24)
+            try:
+                f.unlink(missing_ok=True)
+            except OSError:
+                pass
+            f = wav_f
+            name = wav_f.name
+        except RuntimeError as e:
+            shutil.rmtree(sub, ignore_errors=True)
+            raise ValueError(str(e)) from e
     return {"path": str(f), "name": name, "bytes": length}
 
 

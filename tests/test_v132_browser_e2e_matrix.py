@@ -1059,6 +1059,7 @@ class TestV132LiveBrowserE2EMatrix(unittest.TestCase):
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
+                encoding="utf-8",
                 env=iso_env,
             )
             rpc = _RpcClient(f"http://127.0.0.1:{ENGINE_SETUP_PORT}/mcp")
@@ -1138,6 +1139,7 @@ class TestV132LiveBrowserE2EMatrix(unittest.TestCase):
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
+                encoding="utf-8",
                 env=app_env,
                 cwd=str(ROOT),
             )

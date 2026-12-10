@@ -592,6 +592,7 @@ footer.status .ptog.gen-pill.on,
   color: var(--acc);
   display: block;
   margin-top: 3px;
+  -webkit-user-select: text;
   user-select: text;
 }
 

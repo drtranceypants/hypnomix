@@ -107,7 +107,7 @@ for (const f of {json.dumps(files)}) {{
   process.exit(1);
 }});
 """
-    proc = subprocess.run(["node", "-e", harness], capture_output=True, text=True, timeout=15)
+    proc = subprocess.run(["node", "-e", harness], capture_output=True, text=True, encoding="utf-8", timeout=15)
     if proc.returncode != 0:
         raise AssertionError(f"Node VM failed:\nSTDERR:\n{proc.stderr}\nSTDOUT:\n{proc.stdout}")
     return json.loads(proc.stdout)

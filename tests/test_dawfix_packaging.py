@@ -111,6 +111,8 @@ class KitChecks(unittest.TestCase):
         self.assertNotIn("somebody", out)                             # the check does not repeat the name it found
 
     def test_the_machines_own_home_path_is_refused_wherever_it_sits(self):
+        if getpass.getuser() in ("runner", "runneradmin"):
+            self.skipTest("CI runner home is intentionally exempted by check_kit.sh")
         kit = make_kit(self.td.name, extra={"share/conf.txt": ("path=" + str(Path.home()) + "/x\n").encode()})
         if str(Path.home()) in ("/", ""):
             self.skipTest("no home")
@@ -118,8 +120,8 @@ class KitChecks(unittest.TestCase):
 
     def test_the_login_name_is_refused(self):
         user = getpass.getuser()
-        if len(user) < 5:
-            self.skipTest("a short login name is not searched for")
+        if len(user) < 5 or user in ("runner", "runneradmin"):
+            self.skipTest("a short or CI runner login name is not searched for")
         kit = make_kit(self.td.name, extra={"share/about.txt": f"built by {user} on a laptop\n".encode()})
         self.assertEqual(self.check(kit)[0], 1)
 

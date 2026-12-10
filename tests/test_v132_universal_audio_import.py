@@ -299,14 +299,14 @@ class TestFirstPassUI(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             f = Path(td) / "ui_inline.js"
             f.write_text(m.group(1), encoding="utf-8")
-            chk = subprocess.run([cmd[0], "--check", str(f)], capture_output=True, text=True, timeout=30)
+            chk = subprocess.run([cmd[0], "--check", str(f)], capture_output=True, text=True, encoding="utf-8", timeout=30)
             self.assertEqual(chk.returncode, 0, chk.stderr)
 
 
 class TestArrangeDropAndImport(unittest.TestCase):
     def test_arrange_js_parses_with_node(self):
         cmd = _jscheck.need_runner(self)
-        r = subprocess.run([cmd[0], "--check", str(ARRANGE_JS)], capture_output=True, text=True, timeout=30)
+        r = subprocess.run([cmd[0], "--check", str(ARRANGE_JS)], capture_output=True, text=True, encoding="utf-8", timeout=30)
         self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_empty_project_drag_and_drop_m4a_and_import_dialog_accept(self):
@@ -412,6 +412,100 @@ Promise.resolve().then(function () { return Promise.resolve(); }).then(function 
         self.assertEqual(out["imported"][0]["opts"]["beat"], 0)
         for ext in ("audio/*", ".wav", ".wave", ".aif", ".aiff", ".flac", ".mp3", ".m4a", ".m4b", ".aac", ".ogg", ".opus", ".wma", ".caf", ".mp4", ".webm"):
             self.assertIn(ext, out["acceptAttr"])
+
+
+class TestServerAndDawUniversalAudioWiring(unittest.TestCase):
+    def test_server_pick_specs_include_m4a_and_universal_audio_formats(self):
+        from hypnomix.app import server as S
+        song_exts = set()
+        for _label, exts in S._PICK_SPECS["song"][1]:
+            song_exts.update(exts)
+        audio_exts = set()
+        for _label, exts in S._PICK_SPECS["audio"][1]:
+            audio_exts.update(exts)
+        for ext in ("wav", "mp3", "flac", "aiff", "m4a", "aac", "ogg", "opus", "wma", "caf", "mp4", "webm"):
+            self.assertIn(ext, song_exts)
+            self.assertIn(ext, audio_exts)
+        for proj in ("als", "rpp", "ardour"):
+            self.assertIn(proj, song_exts)
+
+    def test_server_start_scan_accepts_single_m4a_file(self):
+        from unittest import mock
+        from hypnomix.app import server as S
+        with tempfile.TemporaryDirectory() as td:
+            m4a = Path(td) / "Friend Song.m4a"
+            m4a.write_bytes(b"fake-m4a")
+            called = {}
+            def fake_run_job(kind, title, steps, d):
+                called["kind"] = kind
+                called["title"] = title
+                called["steps"] = steps
+                return "job-test-1"
+            with mock.patch.dict(S.JOB, {"status": "idle"}, clear=False), \
+                 mock.patch.object(S, "scan_slot", return_value=(Path(td) / "scan_out", False)), \
+                 mock.patch.object(S, "run_job", side_effect=fake_run_job):
+                res = S.start_scan({"source": str(m4a)})
+            self.assertEqual(res["job"], "job-test-1")
+            self.assertEqual(called["kind"], "scan")
+            self.assertIn("Friend Song.m4a", called["title"])
+
+    def test_daw_upload_types_and_save_upload_transcode_m4a_to_wav(self):
+        import io
+        from unittest import mock
+        from hypnomix.app import daw as DW
+        for ext in (".m4a", ".aac", ".opus", ".wma", ".mp4", ".webm", ".wav", ".mp3", ".flac"):
+            self.assertIn(ext, DW.UPLOAD_TYPES)
+        self.assertEqual(DW.check_upload("Voice Memo.m4a", 1024), "Voice Memo.m4a")
+        if not AC.find_ffmpeg():
+            self.skipTest("ffmpeg not available")
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            src_m4a = _make_m4a(td_p / "Guitar Idea.m4a", sr=44100, dur_s=0.35, channels=2)
+            raw_m4a = src_m4a.read_bytes()
+            up_root = td_p / "uploads"
+            with mock.patch.dict(os.environ, {"HYPNOMIX_DAW_UPLOADS": str(up_root)}):
+                res = DW.save_upload(io.BytesIO(raw_m4a), len(raw_m4a), "Guitar Idea.m4a")
+            out_p = Path(res["path"])
+            self.assertEqual(out_p.name, "Guitar Idea.wav")
+            self.assertEqual(res["name"], "Guitar Idea.wav")
+            self.assertTrue(out_p.is_file())
+            self.assertFalse((out_p.parent / "Guitar Idea.m4a").exists())
+            info = sf.info(str(out_p))
+            self.assertEqual(info.subtype, "PCM_24")
+            self.assertGreater(info.frames, 10000)
+
+    def test_expand_import_paths_transcodes_m4a_without_touching_original(self):
+        from unittest import mock
+        from hypnomix.app import daw as DW
+        if not AC.find_ffmpeg():
+            self.skipTest("ffmpeg not available")
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            src_m4a = _make_m4a(td_p / "Demo Take.m4a", sr=44100, dur_s=0.35, channels=1)
+            orig_bytes = src_m4a.read_bytes()
+            up_root = td_p / "uploads"
+            payload = json.dumps({
+                "jsonrpc": "2.0", "id": 7, "method": "tools/call",
+                "params": {"name": "session_import_audio", "arguments": {"paths": [str(src_m4a)]}},
+            }).encode("utf-8")
+            with mock.patch.dict(os.environ, {"HYPNOMIX_DAW_UPLOADS": str(up_root)}):
+                out_raw = DW._expand_import_paths(payload)
+            out_msg = json.loads(out_raw.decode("utf-8"))
+            out_path = Path(out_msg["params"]["arguments"]["paths"][0])
+            self.assertEqual(out_path.name, "Demo Take.wav")
+            self.assertTrue(out_path.is_file())
+            self.assertEqual(out_path.parent.parent, up_root)
+            self.assertEqual(src_m4a.read_bytes(), orig_bytes)
+
+    def test_app_js_parses_and_handles_document_audio_drop(self):
+        cmd = _jscheck.need_runner(self)
+        app_js = ROOT / "hypnomix" / "app" / "daw" / "js" / "app.js"
+        r = subprocess.run([cmd[0], "--check", str(app_js)], capture_output=True, text=True, encoding="utf-8", timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        txt = app_js.read_text(encoding="utf-8")
+        self.assertIn("AUDIO_DROP_RE", txt)
+        self.assertIn("view === 'arrange' || view === 'session' || view === 'dj'", txt)
+        self.assertIn("HX.importAudioFiles", txt)
 
 
 if __name__ == "__main__":
