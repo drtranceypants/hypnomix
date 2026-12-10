@@ -2127,41 +2127,47 @@ def _match_session_plugin(session_path, image_name, image_path=""):
     return image_name or (candidates[0] if candidates else "")
 
 
-def _detect_crashed_plugin_from_ips(session_path=None, since_ts=None, report_dir=None):
-    """Inspect recent macOS hypnomix-engine .ips crash reports to identify the exact third-party plug-in on the faulting thread."""
+def _detect_crashed_plugin_from_ips(session_path=None, since_ts=None, report_dir=None, wait_s=0.0):
+    """Inspect recent macOS hypnomix-engine .ips crash reports to identify the exact third-party plug-in on the faulting thread.
+    When `wait_s > 0`, polls briefly for macOS ReportCrash to finish flushing the .ips file (usually ~0.5-1.5 s)."""
     rdir = Path(report_dir) if report_dir is not None else (Path.home() / "Library" / "Logs" / "DiagnosticReports")
     if not rdir.is_dir():
         return ""
-    cutoff = (float(since_ts) - 5.0) if since_ts else (time.time() - 45.0)
-    try:
-        reports = sorted(rdir.glob("hypnomix-engine-*.ips"), key=lambda x: x.stat().st_mtime, reverse=True)
-    except OSError:
-        return ""
-    for rp in reports[:4]:
+    cutoff = (float(since_ts) - 5.0) if since_ts else (time.time() - 600.0)
+    deadline = time.time() + max(0.0, float(wait_s or 0.0))
+    while True:
         try:
-            if rp.stat().st_mtime < cutoff:
-                break
-            raw = rp.read_text(encoding="utf-8", errors="replace")
-            if "\n" not in raw:
-                continue
-            body = json.loads(raw.split("\n", 1)[1])
-            imgs = body.get("usedImages") or []
-            threads = body.get("threads") or []
-            fault_idx = int(body.get("faultingThread", 0) or 0)
-            if not (0 <= fault_idx < len(threads)):
-                continue
-            frames = threads[fault_idx].get("frames") or []
-            for fr in frames[:20]:
-                idx = fr.get("imageIndex", -1)
-                if not isinstance(idx, int) or not (0 <= idx < len(imgs)):
+            reports = sorted(rdir.glob("hypnomix-engine-*.ips"), key=lambda x: x.stat().st_mtime, reverse=True)
+        except OSError:
+            return ""
+        for rp in reports[:5]:
+            try:
+                if rp.stat().st_mtime < cutoff:
+                    break
+                raw = rp.read_text(encoding="utf-8", errors="replace")
+                if "\n" not in raw:
                     continue
-                im = imgs[idx] or {}
-                iname = str(im.get("name") or "").strip()
-                ipath = str(im.get("path") or "").strip()
-                if _is_third_party_plugin_image(iname, ipath):
-                    return _match_session_plugin(session_path, iname, ipath)
-        except Exception:
-            continue
+                body = json.loads(raw.split("\n", 1)[1])
+                imgs = body.get("usedImages") or []
+                threads = body.get("threads") or []
+                fault_idx = int(body.get("faultingThread", 0) or 0)
+                if not (0 <= fault_idx < len(threads)):
+                    continue
+                frames = threads[fault_idx].get("frames") or []
+                for fr in frames[:20]:
+                    idx = fr.get("imageIndex", -1)
+                    if not isinstance(idx, int) or not (0 <= idx < len(imgs)):
+                        continue
+                    im = imgs[idx] or {}
+                    iname = str(im.get("name") or "").strip()
+                    ipath = str(im.get("path") or "").strip()
+                    if _is_third_party_plugin_image(iname, ipath):
+                        return _match_session_plugin(session_path, iname, ipath)
+            except Exception:
+                continue
+        if time.time() >= deadline:
+            break
+        time.sleep(0.25)
     return ""
 
 
@@ -3272,10 +3278,20 @@ class Engine:
             self.start(wait=False, _restart_gen=gen)
             return
         crash_report_args = None
+        # Check for a crashing plug-in OUTSIDE self.lock so we can wait briefly (~2s) for macOS ReportCrash to flush .ips
+        with self.lock:
+            snap_log = list(self.log)
+            snap_sess = self.session
+            still_valid = (gen == self._gen and not self._stopping and not _PAUSED_FOR_M4L)
+        detected_plug = ""
+        if still_valid:
+            crash_ts = time.time()
+            detected_plug = _detect_crashed_plugin(snap_log, session_path=snap_sess, since_ts=crash_ts - 15.0)
+            if not detected_plug and was_starting and code not in (0, 1, 2):
+                detected_plug = _detect_crashed_plugin_from_ips(session_path=snap_sess, since_ts=crash_ts - 5.0, wait_s=2.5)
         with self.lock:
             if gen != self._gen or self._stopping or _PAUSED_FOR_M4L:     # stopped, paused for M4L, or opened elsewhere in the meantime
                 return
-            detected_plug = _detect_crashed_plugin(self.log, session_path=self.session, since_ts=time.time() - 15.0)
             if detected_plug:
                 self.crashed_plugin = detected_plug
             if was_starting:
@@ -5747,8 +5763,11 @@ def handle_post(path, body):
         if not c_plug:
             c_plug = _detect_crashed_plugin_from_ips(
                 session_path=target_session,
-                since_ts=getattr(ENGINE, "load_crashed_at", 0.0) or (time.time() - 45.0),
+                since_ts=getattr(ENGINE, "load_crashed_at", 0.0) or (time.time() - 600.0),
+                wait_s=2.0,
             )
+            if not c_plug:
+                c_plug = _detect_crashed_plugin_from_ips(session_path=target_session, since_ts=time.time() - 600.0)
             if c_plug:
                 with ENGINE.lock:
                     ENGINE.crashed_plugin = c_plug
