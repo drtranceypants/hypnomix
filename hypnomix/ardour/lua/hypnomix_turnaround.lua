@@ -67,7 +67,7 @@ function dsp_params ()
 			["Gate & Jet Turn"] = 15,
 			["Four-Bar Pocket Fill"] = 16,
 		  } },
-		{ ["type"] = "input", name = "Tempo (BPM)",         min = 40.0, max = 240.0,  default = 120.0, unit = "BPM" },
+		{ ["type"] = "input", name = "Tempo (BPM)",         min = 20.0, max = 999.0,  default = 120.0, unit = "BPM" },
 		{ ["type"] = "input", name = "Weight: Tape Echo",   min = 0,    max = 10,     default = 0,     integer = true },
 		{ ["type"] = "input", name = "Weight: Ping-Pong",   min = 0,    max = 10,     default = 0,     integer = true },
 		{ ["type"] = "input", name = "Weight: Dub",         min = 0,    max = 10,     default = 0,     integer = true },
@@ -465,7 +465,7 @@ local function load_effective_params (ctrl)
 		wts[11 + i] = max(0, floor((ctrl[24 + i] or DEF_WTS[11 + i]) + 0.5))
 	end
 
-	cur_bpm  = clamp(ctrl[24] or 120.0, 40.0, 240.0)
+	cur_bpm  = clamp(ctrl[24] or 120.0, 20.0, 999.0)
 	cur_mode = clamp(floor((ctrl[32] or 0) + 0.5), 0, 2)
 
 	local p_preset = floor((ctrl[23] or 0) + 0.5)
@@ -981,16 +981,20 @@ function dsp_run (ins, outs, n_samples)
 	load_effective_params(ctrl)
 
 	local bpm = cur_bpm
+	local bar_beats = 4.0
 	local cur_beat = run_beat
 
 	if type(time) == "table" then
-		if time.tempo ~= nil and time.tempo >= 40.0 and time.tempo <= 240.0 then
+		if time.beats_per_bar ~= nil and time.beats_per_bar >= 1.0 and time.beats_per_bar <= 16.0 then
+			bar_beats = time.beats_per_bar
+		end
+		if time.tempo ~= nil and time.tempo >= 20.0 and time.tempo <= 999.0 then
 			bpm = time.tempo
 		elseif time.beat ~= nil and time.beat_end ~= nil then
 			local dbeat = time.beat_end - time.beat
 			if dbeat > 0.0 then
 				local host_bpm = (dbeat / n_samples) * srate * 60.0
-				if host_bpm >= 40.0 and host_bpm <= 240.0 then
+				if host_bpm >= 20.0 and host_bpm <= 999.0 then
 					bpm = host_bpm
 				end
 			end
@@ -1017,11 +1021,12 @@ function dsp_run (ins, outs, n_samples)
 	local beat_inc = bpm / (srate * 60.0)
 	local spb = srate * 60.0 / bpm
 	local stp = spb * 0.25
-	local bar = stp * 16.0
+	local bar_steps = bar_beats * 4.0
+	local bar = stp * bar_steps
 	local fade_s = 0.003 * srate
 	local rfade = 0.002 * srate
-	local cyc = cur_phrase * 16
-	local off_steps = cur_offset * 16
+	local cyc = cur_phrase * bar_steps
+	local off_steps = cur_offset * bar_steps
 
 	local _mstart = mstart
 	local _mlen = mlen

@@ -227,7 +227,7 @@ function dsp_params()
 			["1/8"] = 0, ["3/16"] = 1, ["1/4"] = 2, ["1/8T"] = 3
 		}}, -- 24
 		{ ["type"] = "input", name = "Delay Feedback",   min = 0.0,  max = 0.85,  default = 0.42 }, -- 25
-		{ ["type"] = "input", name = "Host BPM",         min = 60.0, max = 220.0, default = 140.0, unit = "BPM" }, -- 26
+		{ ["type"] = "input", name = "Host BPM",         min = 20.0, max = 999.0, default = 140.0, unit = "BPM" }, -- 26
 		{ ["type"] = "input", name = "Pattern On",       min = 0,    max = 1,     default = 1, toggled = true }, -- 27
 		{ ["type"] = "input", name = "Fill Push",        min = 0.0,  max = 1.0,   default = 0.80 }, -- 28
 		{ ["type"] = "input", name = "Gate Depth",       min = 0.0,  max = 1.0,   default = 0.70 }, -- 29
@@ -514,7 +514,7 @@ local function read_params(ctrl)
 	P.chop_di   = clamp(floor((ctrl[23] or 2) + 0.5), 0, 3) + 1
 	P.dly_di    = clamp(floor((ctrl[24] or 1) + 0.5), 0, 3) + 1
 	P.dly_fb    = clamp(ctrl[25] or 0.42, 0.0, 0.85)
-	P.bpm       = clamp(ctrl[26] or 140.0, 60.0, 220.0)
+	P.bpm       = clamp(ctrl[26] or 140.0, 20.0, 999.0)
 	P.auto_on   = (ctrl[27] or 1) >= 0.5
 	P.push      = clamp(ctrl[28] or 0.80, 0.0, 1.0)
 	P.gate_d    = clamp(ctrl[29] or 0.70, 0.0, 1.0)
@@ -535,7 +535,7 @@ local function read_params(ctrl)
 	C.air_a     = 1.0 - exp(-TWO_PI * 4500.0 / srate)
 	C.ra1, C.ra2, C.ra3 = svf_coeff(2000.0, 1.4)    -- vocal room: wide voice band
 	if time ~= nil then
-		if time.tempo ~= nil and time.tempo >= 40.0 and time.tempo <= 240.0 then P.bpm = time.tempo end
+		if time.tempo ~= nil and time.tempo >= 20.0 and time.tempo <= 999.0 then P.bpm = time.tempo end
 		if time.beat ~= nil and time.beat_end ~= nil and time.beat_end > time.beat then beat_phase = time.beat end
 	end
 	-- Tempo feel: keep the pattern in the 98-196 BPM range a dubstep drop lives in

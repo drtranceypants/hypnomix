@@ -1,7 +1,6 @@
-/* HypnoMix · 16-Pad Drum Rack & MPE Sampler UI (GM drum map C1–D#2, MIDI 36–51 + dynamic bank) in the Device panel.
-   Renders a 4×4 MPC-style pad grid when a MIDI track has a drum kit / MPE sampler (a-fluidsynth / sfizz / hx-sampler)
-   or is a drum track. Pads light up in real time as MIDI notes play on the track and trigger immediate sound on
-   pointerdown / click (via midi_note_preview + WebAudio drum synthesis fallback when offline or track-muted). */
+/* HypnoMix · 128-Pad Drum Rack & MPE Sampler UI (8 banks × 16 pads, C-2..G8, default GM C1–D#2) in the Device panel.
+   Renders a 4×4 MPC-style pad grid + 8-bank selector + per-pad Choke Group / Gain / Pan / Tune / Mute / Solo
+   wired directly to hx-sampler zone properties (urn:hypnomix:sampler:zones), plus Extract Pad to Track. */
 (function () {
   'use strict';
   const HX = window.HX;
@@ -11,7 +10,24 @@
   const DEFAULT_VELOCITY = 112;
   const DRUM_CHANNEL = 10;
   const PREVIEW_DURATION_MS = 240;
+  const TOTAL_PADS = 128;
+  const BANK_COUNT = 8;
+  const PADS_PER_BANK = 16;
+  const SAMPLER_ZONES_URI = 'urn:hypnomix:sampler:zones';
   const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+
+  /* 8 banks × 16 pads = 128 pads spanning C-2 (0) .. G8 (127) */
+  const PAD_BANKS = Array.from({ length: BANK_COUNT }, (_, idx) => {
+    const start = idx * PADS_PER_BANK;
+    const end = start + PADS_PER_BANK - 1;
+    return {
+      index: idx,
+      start,
+      end,
+      label: NOTE_NAMES[start % 12] + (Math.floor(start / 12) - 2) + '–' + NOTE_NAMES[end % 12] + (Math.floor(end / 12) - 2),
+      shortLabel: 'B' + (idx + 1),
+    };
+  });
 
   /* 16-pad GM drum map (C1–D#2, MIDI 36–51) */
   const GM_PADS = [
@@ -42,27 +58,210 @@
   ];
   const PAD_BY_NOTE = new Map(GM_PADS.map((p) => [p.note, p]));
 
-  /* per-track mute/solo state (UI audition state, never dirties session) */
+  /* per-track rack state (bank, selected pad, mute/solo, per-pad gain/pan/tune/choke/sample) */
   const trackStates = new Map();
   const mountedRacks = new Set();
+  const activeVoicesByChoke = new Map(); /* key: trackId:chokeGroup -> Set<{ stop, padEl, note }> */
   let hadPlayingHits = false;
   let audioCtx = null;
   let noiseBuf = null;
+  let extractSeq = 0;
+
+  function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
 
   function midiNoteLabel(pitch) {
-    const p = Math.max(0, Math.min(127, Math.round(pitch)));
+    const p = clamp(Math.round(pitch), 0, 127);
     const oct = Math.floor(p / 12) - 2;
     return NOTE_NAMES[p % 12] + oct;
+  }
+
+  function defaultPadName(note) {
+    const gm = PAD_BY_NOTE.get(note);
+    return gm ? gm.name : ('Pad ' + (note + 1));
   }
 
   function getState(trackId) {
     const key = String(trackId);
     let st = trackStates.get(key);
     if (!st) {
-      st = { muted: new Set(), soloed: new Set() };
+      st = {
+        muted: new Set(),
+        soloed: new Set(),
+        bank: -1, /* -1 = GM C1–D#2 (36..51); 0..7 = 8 banks covering 0..127 */
+        selectedNote: 36,
+        padCfg: new Map(), /* note -> { gainDb, pan, tuneCents, chokeGroup, path, name } */
+      };
       trackStates.set(key, st);
     }
     return st;
+  }
+
+  function getPadConfig(trackId, note) {
+    const st = getState(trackId);
+    const n = clamp(Math.round(note), 0, 127);
+    let cfg = st.padCfg.get(n);
+    if (!cfg) {
+      cfg = {
+        note: n,
+        gainDb: 0,
+        pan: 0,
+        tuneCents: 0,
+        chokeGroup: 0,
+        path: '',
+        name: defaultPadName(n),
+      };
+      st.padCfg.set(n, cfg);
+    }
+    return cfg;
+  }
+
+  function findSamplerDevice(t) {
+    if (!t || !Array.isArray(t.devices)) return null;
+    for (let i = 0; i < t.devices.length; i++) {
+      const d = t.devices[i];
+      if (!d) continue;
+      const text = [d.name || '', d.uid || '', d.uri || '', d.id || ''].join(' ');
+      if (/\b(hx-sampler|hypnomix\s+sampler|urn:hypnomix:sampler)\b/i.test(text)) return d;
+    }
+    return null;
+  }
+
+  function serializePadZoneRow(z) {
+    return [
+      String(z.path || '').replace(/[\r\n|]/g, ''),
+      clamp(Math.round(z.loKey), 0, 127),
+      clamp(Math.round(z.hiKey), 0, 127),
+      clamp(Math.round(z.rootKey), 0, 127),
+      clamp(Math.round(z.loVel != null ? z.loVel : 0), 0, 127),
+      clamp(Math.round(z.hiVel != null ? z.hiVel : 127), 0, 127),
+      clamp(Math.round(z.rrGroup != null ? z.rrGroup : 0), 0, 16),
+      clamp(Math.round(z.rrIdx != null ? z.rrIdx : 0), 0, 15),
+      Math.round(clamp(Number(z.gainDb) || 0, -60, 24) * 100) / 100,
+      Math.round(clamp(Number(z.pan) || 0, -1, 1) * 1000) / 1000,
+      Math.round(clamp(Number(z.tuneCents) || 0, -4800, 4800) * 10) / 10,
+      Math.round(clamp(Number(z.start != null ? z.start : 0), 0, 1) * 10000) / 10000,
+      Math.round(clamp(Number(z.end != null ? z.end : 1), 0.001, 1) * 10000) / 10000,
+      z.loop != null ? Number(z.loop) : 0,
+    ].join('|');
+  }
+
+  /* Push real per-pad Gain/Pan/Tune/Mute/Solo/Choke to hx-sampler zone properties in Engine 0.6.0 */
+  function syncSamplerZonesForTrack(t) {
+    const d = findSamplerDevice(t);
+    if (!d) return Promise.resolve(false);
+    const st = getState(t.id);
+    const anySolo = st.soloed.size > 0;
+    const zones = Array.isArray(d.zones) ? d.zones.slice() : [];
+    const byNote = new Map();
+    zones.forEach((z, idx) => {
+      if (z && z.loKey === z.hiKey) byNote.set(z.loKey, idx);
+    });
+
+    /* Collect all notes touched by padCfg, mute, solo, or existing single-note zones */
+    const touched = new Set();
+    st.padCfg.forEach((_, n) => touched.add(n));
+    st.muted.forEach((n) => touched.add(n));
+    st.soloed.forEach((n) => touched.add(n));
+    zones.forEach((z) => { if (z && z.loKey === z.hiKey) touched.add(z.loKey); });
+
+    touched.forEach((note) => {
+      const cfg = getPadConfig(t.id, note);
+      const audible = !st.muted.has(note) && (!anySolo || st.soloed.has(note));
+      const effectiveGainDb = audible ? cfg.gainDb : -60;
+      const idx = byNote.has(note) ? byNote.get(note) : -1;
+      if (idx >= 0) {
+        const cur = zones[idx];
+        zones[idx] = Object.assign({}, cur, {
+          path: cfg.path || cur.path || d.samplePath || '',
+          loKey: note,
+          hiKey: note,
+          rootKey: note,
+          gainDb: effectiveGainDb,
+          pan: cfg.pan,
+          tuneCents: cfg.tuneCents,
+          chokeGroup: cfg.chokeGroup,
+          muted: !audible,
+        });
+      } else {
+        const newZone = {
+          path: cfg.path || d.samplePath || '',
+          loKey: note,
+          hiKey: note,
+          rootKey: note,
+          loVel: 0,
+          hiVel: 127,
+          rrGroup: 0,
+          rrIdx: 0,
+          gainDb: effectiveGainDb,
+          pan: cfg.pan,
+          tuneCents: cfg.tuneCents,
+          start: 0,
+          end: 1,
+          loop: 0,
+          chokeGroup: cfg.chokeGroup,
+          muted: !audible,
+        };
+        if (zones.length < 64) {
+          byNote.set(note, zones.length);
+          zones.push(newZone);
+        }
+      }
+    });
+
+    d.zones = zones;
+    const serialized = (HX.samplerUI && typeof HX.samplerUI.serializeZones === 'function')
+      ? HX.samplerUI.serializeZones(zones)
+      : zones.slice(0, 64).map(serializePadZoneRow).join('\n');
+
+    const hasSetProp = HX.mcp && HX.mcp.connected && (
+      typeof HX.mcp.has === 'function'
+        ? HX.mcp.has('plugin_set_property')
+        : Array.isArray(HX.mcp.tools) && HX.mcp.tools.includes('plugin_set_property')
+    );
+    if (hasSetProp && t.real !== false && d.real !== false) {
+      return HX.mcp.call('plugin_set_property', {
+        id: String(t.id),
+        pluginIndex: d.index != null ? d.index : (t.devices || []).indexOf(d),
+        property: SAMPLER_ZONES_URI,
+        value: serialized,
+      }, { quiet: true }).then(() => true).catch(() => false);
+    }
+    return Promise.resolve(true);
+  }
+
+  function hydratePadConfigsFromSampler(t) {
+    const d = findSamplerDevice(t);
+    if (!d || !Array.isArray(d.zones)) return;
+    d.zones.forEach((z) => {
+      if (!z || z.loKey !== z.hiKey) return;
+      const cfg = getPadConfig(t.id, z.loKey);
+      if (z.path && !cfg.path) cfg.path = z.path;
+      if (Number.isFinite(Number(z.gainDb)) && Number(z.gainDb) > -59.5) cfg.gainDb = Number(z.gainDb);
+      if (Number.isFinite(Number(z.pan))) cfg.pan = Number(z.pan);
+      if (Number.isFinite(Number(z.tuneCents))) cfg.tuneCents = Number(z.tuneCents);
+      if (Number.isFinite(Number(z.chokeGroup))) cfg.chokeGroup = clamp(Math.round(Number(z.chokeGroup)), 0, 16);
+    });
+  }
+
+  function setPadParam(t, note, patch) {
+    if (!t) return null;
+    const cfg = getPadConfig(t.id, note);
+    if (patch && typeof patch === 'object') {
+      if (patch.gainDb != null) cfg.gainDb = clamp(Number(patch.gainDb) || 0, -36, 12);
+      if (patch.pan != null) cfg.pan = clamp(Number(patch.pan) || 0, -1, 1);
+      if (patch.tuneCents != null) cfg.tuneCents = clamp(Number(patch.tuneCents) || 0, -2400, 2400);
+      if (patch.chokeGroup != null) cfg.chokeGroup = clamp(Math.round(Number(patch.chokeGroup) || 0), 0, 16);
+      if (patch.path != null) cfg.path = String(patch.path);
+      if (patch.name != null) cfg.name = String(patch.name);
+    }
+    syncSamplerZonesForTrack(t);
+    return cfg;
+  }
+
+  function setBank(trackId, bankIndex) {
+    const st = getState(trackId);
+    st.bank = bankIndex === -1 ? -1 : clamp(Math.round(Number(bankIndex) || 0), 0, BANK_COUNT - 1);
+    return st.bank;
   }
 
   function isAudible(trackId, note) {
@@ -72,18 +271,178 @@
     return true;
   }
 
-  function toggleMute(trackId, note) {
+  function toggleMute(trackId, note, trackObj) {
     const st = getState(trackId);
     if (st.muted.has(note)) st.muted.delete(note);
     else st.muted.add(note);
+    const t = trackObj || (HX.track && HX.track(trackId)) || null;
+    if (t && findSamplerDevice(t)) syncSamplerZonesForTrack(t);
     return st.muted.has(note);
   }
 
-  function toggleSolo(trackId, note) {
+  function toggleSolo(trackId, note, trackObj) {
     const st = getState(trackId);
     if (st.soloed.has(note)) st.soloed.delete(note);
     else st.soloed.add(note);
+    const t = trackObj || (HX.track && HX.track(trackId)) || null;
+    if (t && findSamplerDevice(t)) syncSamplerZonesForTrack(t);
     return st.soloed.has(note);
+  }
+
+  function chokePeers(t, note, padEl) {
+    if (!t) return;
+    const cfg = getPadConfig(t.id, note);
+    if (!cfg.chokeGroup) return;
+    const key = String(t.id) + ':' + cfg.chokeGroup;
+    const active = activeVoicesByChoke.get(key);
+    if (active) {
+      active.forEach((v) => {
+        if (v.note === note) return;
+        try { if (v.stop) v.stop(); } catch (_) {}
+        if (v.padEl && v.padEl.classList) {
+          v.padEl.classList.remove('hit');
+          v.padEl.classList.remove('playing-hit');
+        }
+      });
+      active.clear();
+    }
+    const bucket = active || new Set();
+    bucket.add({ note, padEl, stop: null });
+    activeVoicesByChoke.set(key, bucket);
+  }
+
+  /* Extract a single drum pad (its MIDI notes + sample path) onto its own new MIDI track */
+  async function extractPadToTrack(t, note, opts) {
+    if (!t) return null;
+    const n = clamp(Math.round(note), 0, 127);
+    const o = opts || {};
+    const move = o.move !== false;
+    const cfg = getPadConfig(t.id, n);
+    const padLabel = cfg.name || defaultPadName(n);
+    const newName = (t.name || 'Drums') + ' · ' + padLabel + ' (' + midiNoteLabel(n) + ')';
+    const extractedClips = [];
+
+    (t.clips || []).forEach((c) => {
+      if (!c || c.kind !== 'midi' || !Array.isArray(c.notes)) return;
+      const matching = c.notes.filter((ev) => Math.round(ev.pitch != null ? ev.pitch : ev.note) === n);
+      if (!matching.length) return;
+      extractedClips.push({
+        id: 'extract-clip-' + (++extractSeq),
+        name: (c.name || padLabel) + ' · ' + padLabel,
+        kind: 'midi',
+        start: Number(c.start) || 0,
+        len: Math.max(0.5, Number(c.len) || 4),
+        fadeIn: 0,
+        fadeOut: 0,
+        gainDb: 0,
+        muted: false,
+        real: false,
+        notes: matching.map((ev, idx) => Object.assign({}, ev, { noteId: 'ex-' + extractSeq + '-' + idx })),
+        notesLoaded: true,
+      });
+      if (move) {
+        c.notes = c.notes.filter((ev) => Math.round(ev.pitch != null ? ev.pitch : ev.note) !== n);
+      }
+    });
+
+    if (!extractedClips.length) {
+      extractedClips.push({
+        id: 'extract-clip-' + (++extractSeq),
+        name: padLabel,
+        kind: 'midi',
+        start: 0,
+        len: 4,
+        fadeIn: 0,
+        fadeOut: 0,
+        gainDb: 0,
+        muted: false,
+        real: false,
+        notes: [],
+        notesLoaded: true,
+      });
+    }
+
+    const samplerDev = {
+      name: 'HypnoMix Simpler',
+      uid: 'urn:hypnomix:simpler',
+      pluginId: 'lv2:urn:hypnomix:simpler',
+      kind: 'instrument',
+      isInstrument: true,
+      on: true,
+      real: false,
+      index: 0,
+      samplePath: cfg.path || '',
+      params: [
+        { n: 'Mode', symbol: 'mode', v: 1, min: 0, max: 2 },
+        { n: 'Start', symbol: 'start', v: 0, min: 0, max: 1 },
+        { n: 'End', symbol: 'end', v: 1, min: 0, max: 1 },
+        { n: 'Transpose', symbol: 'transpose', v: Math.round((cfg.tuneCents || 0) / 100), min: -48, max: 48 },
+        { n: 'Detune', symbol: 'detune', v: Math.round((cfg.tuneCents || 0) % 100), min: -50, max: 50 },
+      ],
+    };
+
+    const newTrack = {
+      id: 'pad-track-' + (++extractSeq),
+      name: newName,
+      color: t.color || '#e0895d',
+      kind: 'midi',
+      isBus: false,
+      real: false,
+      clips: extractedClips,
+      devices: [samplerDev],
+      sends: [],
+      faderDb: cfg.gainDb || 0,
+      pan: cfg.pan || 0,
+      mute: false,
+      solo: false,
+      arm: false,
+      height: 64,
+      extractedFrom: { trackId: t.id, note: n, padName: padLabel },
+      meter: { l: -100, r: -100, pk: -100, pkT: 0, clip: false },
+    };
+
+    if (HX.S && HX.S.session && Array.isArray(HX.S.session.tracks)) {
+      HX.S.session.tracks.push(newTrack);
+    }
+
+    if (HX.mcp && HX.mcp.connected) {
+      const hasTool = (name) => (typeof HX.mcp.has === 'function' ? HX.mcp.has(name) : (Array.isArray(HX.mcp.tools) && HX.mcp.tools.includes(name)));
+      if (hasTool('tracks_add')) {
+        try {
+          const res = await HX.mcp.call('tracks_add', { type: 'midi', count: 1, name: newName });
+          const made = res && ((res.created && res.created.routes && res.created.routes[0]) || res.route || res.track);
+          const id = res && (res.id || res.trackId || res.routeId || (res.ids && res.ids[0]) || (made && made.id));
+          if (id) {
+            newTrack.id = String(id);
+            newTrack.real = true;
+            if (hasTool('plugin_add_by_unique_id')) {
+              const pRes = await HX.mcp.call('plugin_add_by_unique_id', { id: newTrack.id, uniqueId: 'urn:hypnomix:simpler', position: 0 });
+              samplerDev.real = true;
+              if (pRes && Number.isFinite(Number(pRes.pluginIndex))) samplerDev.index = Number(pRes.pluginIndex);
+            } else if (hasTool('plugin_add_by_plugin_id')) {
+              const pRes = await HX.mcp.call('plugin_add_by_plugin_id', { id: newTrack.id, pluginId: 'lv2:urn:hypnomix:simpler', position: 0 });
+              samplerDev.real = true;
+              if (pRes && Number.isFinite(Number(pRes.pluginIndex))) samplerDev.index = Number(pRes.pluginIndex);
+            }
+            if (cfg.path && hasTool('plugin_set_file')) {
+              await HX.mcp.call('plugin_set_file', {
+                id: newTrack.id,
+                pluginIndex: samplerDev.index,
+                property: 'urn:hypnomix:simpler:sample',
+                path: cfg.path,
+              });
+            }
+          }
+        } catch (e) {
+          if (HX.log) HX.log('err', 'extractPadToTrack · ' + (e && e.message ? e.message : String(e)));
+        }
+      }
+    }
+
+    if (HX.select) HX.select(newTrack.id, extractedClips[0] ? extractedClips[0].id : null);
+    if (HX.emit) HX.emit('session-light');
+    if (HX.toast) HX.toast('Extracted ' + padLabel + ' (' + midiNoteLabel(n) + ') to new track', 2600);
+    return newTrack;
   }
 
   const DRUM_DEVICE_RE = /\b(a-fluidsynth|fluidsynth|sfizz|hx-sampler|mpe\s*sampler|kit\s*samples|\d+\/\d+\s*pads|drum\s*rack|drum\s*kit|drumkit)\b/i;
@@ -291,6 +650,7 @@
   function triggerPad(t, note, velocity, padEl, padName) {
     if (!t) return Promise.resolve(null);
     const vel = Math.max(1, Math.min(127, Math.round(velocity == null ? DEFAULT_VELOCITY : velocity)));
+    chokePeers(t, note, padEl);
     if (padEl) {
       padEl.classList.add('hit');
       if (padEl.style && typeof padEl.style.setProperty === 'function') {
@@ -320,10 +680,25 @@
     return Array.from(pitches).sort((a, b) => a - b);
   }
 
-  /* Maps GRID_ORDER slots (0..15) to { note, label, name }. Defaults to GM 36..51; if the track defines
-     t.drumRack.pads or its MIDI clips exclusively use another octave/range (e.g. 60..75), maps the pads
-     to those active pitches so both playback triggers and pad clicks match the sampler's actual notes. */
+  /* Maps 16 MPC-order slots (top row base+12..base+15, bottom row base..base+3) to { note, label, name }.
+     When st.bank is 0..7, displays that 16-pad bank out of the 128-pad (C-2..G8) grid.
+     When st.bank is -1 (default), displays GM 36..51 (or custom/clip octave mapping). */
   function computePadDescriptors(t) {
+    const st = t ? getState(t.id) : { bank: -1 };
+    if (st.bank >= 0 && st.bank < BANK_COUNT) {
+      const base = st.bank * PADS_PER_BANK;
+      const mpcOffsets = [12, 13, 14, 15, 8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3];
+      return mpcOffsets.map((off) => {
+        const pitch = base + off;
+        const cfg = t ? getPadConfig(t.id, pitch) : null;
+        const gm = PAD_BY_NOTE.get(pitch);
+        return {
+          note: pitch,
+          label: midiNoteLabel(pitch),
+          name: (cfg && cfg.name) || (gm && gm.name) || ('Pad ' + (pitch + 1)),
+        };
+      });
+    }
     if (t && t.drumRack && Array.isArray(t.drumRack.pads) && t.drumRack.pads.length) {
       const customBySlot = new Map();
       t.drumRack.pads.slice(0, 16).forEach((cp, idx) => {
@@ -387,22 +762,148 @@
   }
 
   function buildGrid(t) {
-    const wrap = h('div.drum-rack', { 'data-track-id': String(t.id), 'aria-label': 'Drum Rack 16-pad grid' });
+    hydratePadConfigsFromSampler(t);
+    const wrap = h('div.drum-rack', { 'data-track-id': String(t.id), 'aria-label': 'Drum Rack 128-pad 8-bank grid' });
     const grid = h('div.dr-grid');
     const slots = [];
     const byPitch = new Map();
+    const st = getState(t.id);
+
+    /* ── 8-Bank Selector (128 pads C-2..G8 + GM quick view) ── */
+    const bankBtns = [];
+    const bankBar = h('div.dr-banks', {
+      style: { display: 'flex', flexWrap: 'wrap', gap: '3px', marginBottom: '4px', alignItems: 'center' },
+      'aria-label': 'Drum Rack 8-bank selector (128 pads)',
+    });
+    function syncBankBtns() {
+      bankBtns.forEach((b) => {
+        const on = b._bankIdx === st.bank;
+        b.classList.toggle('on', on);
+        b.setAttribute('aria-pressed', String(on));
+      });
+    }
+    const gmBtn = h('button.dr-bank-btn', {
+      type: 'button',
+      'data-bank': 'gm',
+      'aria-pressed': String(st.bank === -1),
+      'data-info': 'GM Drum Map (C1–D#2, MIDI 36–51)',
+      style: { fontSize: '9.5px', padding: '1px 5px', borderRadius: '3px', cursor: 'pointer' },
+      onclick: (e) => {
+        if (e && e.stopPropagation) e.stopPropagation();
+        setBank(t.id, -1);
+        syncBankBtns();
+        refreshDescriptorsInPlace();
+      },
+    }, 'GM');
+    gmBtn._bankIdx = -1;
+    bankBtns.push(gmBtn);
+    bankBar.append(gmBtn);
+    PAD_BANKS.forEach((bk) => {
+      const b = h('button.dr-bank-btn', {
+        type: 'button',
+        'data-bank': String(bk.index),
+        'aria-pressed': String(st.bank === bk.index),
+        'data-info': 'Bank ' + (bk.index + 1) + ' (' + bk.label + ', MIDI ' + bk.start + '–' + bk.end + ')',
+        style: { fontSize: '9.5px', padding: '1px 4px', borderRadius: '3px', cursor: 'pointer' },
+        onclick: (e) => {
+          if (e && e.stopPropagation) e.stopPropagation();
+          setBank(t.id, bk.index);
+          syncBankBtns();
+          refreshDescriptorsInPlace();
+        },
+      }, bk.shortLabel);
+      b._bankIdx = bk.index;
+      bankBtns.push(b);
+      bankBar.append(b);
+    });
+    syncBankBtns();
+
+    /* ── Selected-Pad Inspector (Choke Group 1..16, Gain dB, Pan, Tune, Extract Pad → Track) ── */
+    const inspTitle = h('span.dr-insp-title', { style: { fontWeight: '600', fontSize: '10px' } }, '');
+    const chokeSel = h('select.dr-insp-choke', {
+      'aria-label': 'Pad Choke Group',
+      'data-info': 'Choke Group (Off, 1–16): triggering any pad cuts other pads in the same group',
+      style: { fontSize: '10px', padding: '1px 3px' },
+    },
+      h('option', { value: '0' }, 'Choke: Off'),
+      ...Array.from({ length: 16 }, (_, i) => h('option', { value: String(i + 1) }, 'Choke ' + (i + 1))));
+    const gainInp = h('input.dr-insp-gain', {
+      type: 'range', min: '-36', max: '12', step: '0.5', value: '0',
+      'aria-label': 'Pad Gain dB',
+      style: { width: '56px' },
+    });
+    const gainVal = h('span.mono', { style: { fontSize: '9.5px', minWidth: '34px' } }, '0 dB');
+    const panInp = h('input.dr-insp-pan', {
+      type: 'range', min: '-1', max: '1', step: '0.05', value: '0',
+      'aria-label': 'Pad Pan',
+      style: { width: '48px' },
+    });
+    const panVal = h('span.mono', { style: { fontSize: '9.5px', minWidth: '24px' } }, 'C');
+    const tuneInp = h('input.dr-insp-tune', {
+      type: 'range', min: '-2400', max: '2400', step: '10', value: '0',
+      'aria-label': 'Pad Tune cents',
+      style: { width: '52px' },
+    });
+    const tuneVal = h('span.mono', { style: { fontSize: '9.5px', minWidth: '34px' } }, '0 ct');
+    const extractBtn = h('button.dr-extract-btn', {
+      type: 'button',
+      'data-info': 'Extract selected pad notes & sample to a dedicated MIDI track',
+      style: { fontSize: '9.5px', padding: '1px 6px', borderRadius: '3px', cursor: 'pointer' },
+      onclick: (e) => {
+        if (e && e.stopPropagation) e.stopPropagation();
+        extractPadToTrack(t, st.selectedNote);
+      },
+    }, 'Extract → Track');
+
+    function syncInspector() {
+      const cfg = getPadConfig(t.id, st.selectedNote);
+      inspTitle.textContent = (cfg.name || defaultPadName(st.selectedNote)) + ' (' + midiNoteLabel(st.selectedNote) + ')';
+      chokeSel.value = String(cfg.chokeGroup || 0);
+      gainInp.value = String(cfg.gainDb || 0);
+      gainVal.textContent = (cfg.gainDb >= 0 ? '+' : '') + Number(cfg.gainDb || 0).toFixed(1) + ' dB';
+      panInp.value = String(cfg.pan || 0);
+      panVal.textContent = Math.abs(cfg.pan || 0) < 0.03 ? 'C' : (cfg.pan < 0 ? 'L' + Math.round(-cfg.pan * 100) : 'R' + Math.round(cfg.pan * 100));
+      tuneInp.value = String(cfg.tuneCents || 0);
+      tuneVal.textContent = (cfg.tuneCents >= 0 ? '+' : '') + Math.round(cfg.tuneCents || 0) + ' ct';
+    }
+    chokeSel.addEventListener('change', () => {
+      setPadParam(t, st.selectedNote, { chokeGroup: Number(chokeSel.value) || 0 });
+      syncInspector();
+    });
+    gainInp.addEventListener('input', () => {
+      setPadParam(t, st.selectedNote, { gainDb: Number(gainInp.value) || 0 });
+      syncInspector();
+    });
+    panInp.addEventListener('input', () => {
+      setPadParam(t, st.selectedNote, { pan: Number(panInp.value) || 0 });
+      syncInspector();
+    });
+    tuneInp.addEventListener('input', () => {
+      setPadParam(t, st.selectedNote, { tuneCents: Number(tuneInp.value) || 0 });
+      syncInspector();
+    });
+    const inspBar = h('div.dr-insp', {
+      style: { display: 'flex', flexWrap: 'wrap', gap: '5px', alignItems: 'center', marginTop: '5px', padding: '4px 5px', borderRadius: '4px', background: 'rgba(15,17,22,0.5)', fontSize: '10px' },
+    },
+      inspTitle,
+      chokeSel,
+      h('span', null, 'Gain'), gainInp, gainVal,
+      h('span', null, 'Pan'), panInp, panVal,
+      h('span', null, 'Tune'), tuneInp, tuneVal,
+      extractBtn);
 
     function syncPadClasses() {
-      const st = getState(t.id);
-      const anySolo = st.soloed.size > 0;
+      const curSt = getState(t.id);
+      const anySolo = curSt.soloed.size > 0;
       slots.forEach((refs) => {
         const note = refs.info.note;
-        const muted = st.muted.has(note);
-        const soloed = st.soloed.has(note);
+        const muted = curSt.muted.has(note);
+        const soloed = curSt.soloed.has(note);
         const dim = muted || (anySolo && !soloed);
         refs.pad.classList.toggle('muted', muted);
         refs.pad.classList.toggle('soloed', soloed);
         refs.pad.classList.toggle('dim', dim);
+        refs.pad.classList.toggle('selected', curSt.selectedNote === note);
         refs.mBtn.classList.toggle('on', muted);
         refs.mBtn.setAttribute('aria-pressed', String(muted));
         refs.sBtn.classList.toggle('on', soloed);
@@ -431,7 +932,7 @@
     }
 
     const descriptors = computePadDescriptors(t);
-    descriptors.forEach((info, idx) => {
+    descriptors.forEach((info) => {
       const slotRef = { info: Object.assign({}, info), pad: null, mBtn: null, sBtn: null, noteSpan: null, nameEl: null };
       const noteSpan = h('span.dr-note', null, slotRef.info.label);
       const nameEl = h('div.dr-name', null, slotRef.info.name);
@@ -442,7 +943,7 @@
         'data-info': 'Mute ' + slotRef.info.name + ' (' + slotRef.info.label + ')',
         onclick: (e) => {
           if (e && e.stopPropagation) e.stopPropagation();
-          toggleMute(t.id, slotRef.info.note);
+          toggleMute(t.id, slotRef.info.note, t);
           syncPadClasses();
         },
       }, 'M');
@@ -455,7 +956,7 @@
         'data-info': 'Solo ' + slotRef.info.name + ' (' + slotRef.info.label + ')',
         onclick: (e) => {
           if (e && e.stopPropagation) e.stopPropagation();
-          toggleSolo(t.id, slotRef.info.note);
+          toggleSolo(t.id, slotRef.info.note, t);
           syncPadClasses();
         },
       }, 'S');
@@ -472,12 +973,19 @@
         h('div.dr-pad-top', null, noteSpan, h('div.dr-ctl', null, mBtn, sBtn)),
         nameEl);
 
+      function selectAndTrigger(e, velOverride) {
+        st.selectedNote = slotRef.info.note;
+        syncPadClasses();
+        syncInspector();
+        const vel = velOverride != null ? velOverride : velocityFromClick(e, pad);
+        triggerPad(t, slotRef.info.note, vel, pad, slotRef.info.name);
+      }
+
       pad.addEventListener('pointerdown', (e) => {
         if (e && typeof e.button === 'number' && e.button !== 0) return;
         if (e && e.target && typeof e.target.closest === 'function' && e.target.closest('.dr-btn')) return;
         pad._lastPointerTriggerAt = Date.now();
-        const vel = velocityFromClick(e, pad);
-        triggerPad(t, slotRef.info.note, vel, pad, slotRef.info.name);
+        selectAndTrigger(e);
       });
       pad.addEventListener('click', (e) => {
         if (e && e.target && typeof e.target.closest === 'function' && e.target.closest('.dr-btn')) return;
@@ -485,13 +993,12 @@
           pad._lastPointerTriggerAt = 0;
           return;
         }
-        const vel = velocityFromClick(e, pad);
-        triggerPad(t, slotRef.info.note, vel, pad, slotRef.info.name);
+        selectAndTrigger(e);
       });
       pad.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
-          triggerPad(t, slotRef.info.note, DEFAULT_VELOCITY, pad, slotRef.info.name);
+          selectAndTrigger(e, DEFAULT_VELOCITY);
         }
       });
 
@@ -523,12 +1030,14 @@
       if (changed) {
         rebuildPitchIndex();
         syncPadClasses();
+        syncInspector();
       }
     }
 
     rebuildPitchIndex();
     syncPadClasses();
-    wrap.append(grid);
+    syncInspector();
+    wrap.append(bankBar, grid, inspBar);
 
     const rackEntry = {
       wrap,
@@ -679,7 +1188,7 @@
     const el = h('div.dev.drum-rack-dev', { 'data-drum-rack': String(t.id) });
     const title = h('div.dev-t', null,
       h('b', null, 'Drum Rack'),
-      h('small', null, 'GM C1–D#2'));
+      h('small', null, '128 Pads · C-2–G8'));
     const body = h('div.dev-b');
     body.append(buildGrid(t));
     el.append(title, body);
@@ -689,14 +1198,25 @@
   HX.drumRack = {
     GM_PADS,
     GRID_ORDER,
+    PAD_BANKS,
+    TOTAL_PADS,
+    BANK_COUNT,
+    PADS_PER_BANK,
+    SAMPLER_ZONES_URI,
     FLASH_MS,
     DRUM_CHANNEL,
+    midiNoteLabel,
     isDrumDevice,
     isDrumTrack,
     getState,
+    getPadConfig,
+    setPadParam,
+    setBank,
     isAudible,
     toggleMute,
     toggleSolo,
+    syncSamplerZonesForTrack,
+    extractPadToTrack,
     velocityFromClick,
     previewPad,
     triggerPad,

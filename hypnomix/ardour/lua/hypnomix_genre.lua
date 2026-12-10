@@ -1022,7 +1022,7 @@ function dsp_params()
 		{ ["type"] = "input", name = "Dry/Wet",         min = 0.0,  max = 1.0,   default = 1.00 }, -- 6
 		{ ["type"] = "input", name = "Keep Lows",       min = 0,    max = 1,     default = 1, integer = true, toggled = true }, -- 7
 		{ ["type"] = "input", name = "Split Hz",        min = 0.0,  max = 200.0, default = 110.0, unit = "Hz" }, -- 8 (0 = genre value)
-		{ ["type"] = "input", name = "Host BPM",        min = 40.0, max = 240.0, default = 120.0 }, -- 9
+		{ ["type"] = "input", name = "Host BPM",        min = 20.0, max = 999.0, default = 120.0 }, -- 9
 		{ ["type"] = "input", name = "Filter",          min = -1.0, max = 1.0,   default = 0.0 }, -- 10
 		{ ["type"] = "input", name = "Drive",           min = -1.0, max = 1.0,   default = 0.0 }, -- 11
 		{ ["type"] = "input", name = "Crush",           min = -1.0, max = 1.0,   default = 0.0 }, -- 12
@@ -2548,7 +2548,7 @@ local function read_params(ctrl)
 	P.wet = clamp(ctrl[7] or 1.0, 0.0, 1.0)
 	P.keep = (ctrl[8] or 1) >= 0.5
 	P.split = ctrl[9] or 110.0
-	P.bpm = clamp(ctrl[10] or 120.0, 40.0, 240.0)
+	P.bpm = clamp(ctrl[10] or 120.0, 20.0, 999.0)
 	for i = 1, 12 do P.trim[i] = clamp(ctrl[10 + i] or 0.0, -1.0, 1.0) end
 	P.ceil = clamp(ctrl[23] or -1.0, -6.0, 0.0)
 	P.c_thr, P.c_ts, P.c_snap = ctrl[24] or 0, ctrl[25] or 0, ctrl[26] or 0
@@ -2577,7 +2577,7 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 	local bpm = P.bpm
 	local rolling = false
 	if time ~= nil then
-		if time.tempo ~= nil and time.tempo >= 40.0 and time.tempo <= 240.0 then bpm = time.tempo end
+		if time.tempo ~= nil and time.tempo >= 20.0 and time.tempo <= 999.0 then bpm = time.tempo end
 		if time.beat ~= nil and time.beat_end ~= nil and time.beat_end > time.beat then
 			rolling = true
 			S.fbeat = time.beat

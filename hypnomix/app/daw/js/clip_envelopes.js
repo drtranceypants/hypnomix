@@ -27,8 +27,85 @@
   const SILENCE_DB = -47.9;
   const PREVIEW_ONLY_LABEL = 'Preview only (Gain writes to engine)';
 
+  function hasTool(name) {
+    if (!HX.mcp || !HX.mcp.connected) return false;
+    if (typeof HX.mcp.has === 'function') return !!HX.mcp.has(name);
+    if (Array.isArray(HX.mcp.tools)) return HX.mcp.tools.includes(name);
+    return false;
+  }
+
+  function isLegacySub060() {
+    if (!HX.mcp || !HX.mcp.connected) return false;
+    const hasExplicitTools = typeof HX.mcp.has === 'function' || Array.isArray(HX.mcp.tools);
+    if (!hasExplicitTools) return false;
+    if (hasTool('region_set_pitch') || hasTool('region_detect_transients') || hasTool('mod_add') || hasTool('rack_add_chain')) {
+      return false;
+    }
+    const ver = (HX.mcp.serverInfo && HX.mcp.serverInfo.version) || '';
+    if (/^(?:0\.[6-9]|[1-9]\d*\.)/.test(String(ver))) return false;
+    return true;
+  }
+
+  function maxGainDb() {
+    return isLegacySub060() ? 6 : 12;
+  }
+
+  function maxLinearGain() {
+    return isLegacySub060() ? 2.0 : 4.0;
+  }
+
+  function canWriteAutomation() {
+    return !!(HX.mcp && HX.mcp.connected && typeof HX.mcp.has === 'function'
+      && (HX.mcp.has('region_set_clip_envelope') || HX.mcp.has('automation_write')));
+  }
+
+  function canWriteTranspose() {
+    return !!(HX.mcp && HX.mcp.connected && typeof HX.mcp.has === 'function'
+      && (HX.mcp.has('region_set_clip_envelope') || HX.mcp.has('region_set_pitch')));
+  }
+
   function isEngineBacked(targetId) {
-    return targetId === 'gain';
+    if (targetId === 'gain') return true;
+    if (targetId === 'pan' || (typeof targetId === 'string' && targetId.indexOf('dev:') === 0)) {
+      return canWriteAutomation();
+    }
+    if (targetId === 'transpose') return canWriteTranspose();
+    if (HX.mcp && HX.mcp.connected && typeof HX.mcp.has === 'function' && HX.mcp.has('region_set_clip_envelope')) {
+      return true;
+    }
+    return false;
+  }
+
+  function engineCapabilityLabel(targetId) {
+    if (targetId === 'gain') {
+      return isLegacySub060()
+        ? 'Engine-backed (Gain · +6 dB max on Engine <0.6.0)'
+        : 'Engine-backed (Gain · -48..+12 dB)';
+    }
+    if (targetId === 'pan' || (typeof targetId === 'string' && targetId.indexOf('dev:') === 0)) {
+      return canWriteAutomation() ? 'Engine-backed (Clip-scoped automation)' : PREVIEW_ONLY_LABEL;
+    }
+    if (targetId === 'transpose') {
+      return canWriteTranspose() ? 'Engine-backed (Clip pitch)' : PREVIEW_ONLY_LABEL;
+    }
+    return isEngineBacked(targetId) ? 'Engine-backed (Clip envelope)' : PREVIEW_ONLY_LABEL;
+  }
+
+  function automationControlFor(track, targetId) {
+    if (targetId === 'pan') return 'pan_azimuth';
+    if (typeof targetId === 'string' && targetId.indexOf('dev:') === 0) {
+      const parts = targetId.split(':');
+      const di = parseInt(parts[1], 10);
+      const pi = parseInt(parts[2], 10);
+      const d = track && Array.isArray(track.devices) ? track.devices[di] : null;
+      const p = d && Array.isArray(d.params) ? d.params[pi] : null;
+      if (d && p) {
+        const plugIdx = d.index != null ? d.index : di;
+        const paramIdx = p.realIndex != null ? p.realIndex : pi;
+        return 'plugin:' + plugIdx + ':' + paramIdx;
+      }
+    }
+    return null;
   }
 
   function clamp(v, lo, hi) {
@@ -226,13 +303,15 @@
     return last.value;
   }
 
-  /* Convert a gain clip envelope to engine region_set_envelope points: [[sample, linearGain], ...]. */
+  /* Convert a gain clip envelope to engine region_set_envelope points: [[sample, linearGain], ...].
+     Supports full -48..+12 dB (0..4.0 linear) on Engine 0.6.0; safely clamps to +6 dB (2.0 linear) on <0.6.0 engines. */
   function toEnginePoints(env, clip) {
     if (!env || !Array.isArray(env.points) || !env.points.length) return [];
     const sr = (HX.S && HX.S.session && HX.S.session.sampleRate) || 48000;
     const beatsToSec = HX.beatsToSec || ((b) => (b * 60) / ((HX.S && HX.S.session && HX.S.session.tempo) || 120));
     const dbToGain = HX.dbToGain || ((db) => Math.pow(10, db / 20));
-    const gainOf = (db) => (db <= SILENCE_DB ? 0 : Math.round(dbToGain(db) * 1000000) / 1000000);
+    const maxLin = maxLinearGain();
+    const gainOf = (db) => (db <= SILENCE_DB ? 0 : Math.min(maxLin, Math.round(dbToGain(db) * 1000000) / 1000000));
     const len = clipLenBeats(clip);
     const pts = sortPoints(env.points);
     if (env.linked !== false) {
@@ -259,6 +338,41 @@
     return out;
   }
 
+  /* Convert a non-gain clip envelope into clip-scoped session-time points for automation_write */
+  function toSessionAutomationPoints(env, clip, targetId) {
+    if (!env || !Array.isArray(env.points) || !env.points.length || !clip) return [];
+    const beatsToSec = HX.beatsToSec || ((b) => (b * 60) / ((HX.S && HX.S.session && HX.S.session.tempo) || 120));
+    const startBeat = Number(clip.start) || 0;
+    const len = clipLenBeats(clip);
+    const pts = sortPoints(env.points);
+    const mapVal = (val) => {
+      /* pan_azimuth in engine automation_write uses 0..1 (0 = L, 0.5 = C, 1 = R) */
+      if (targetId === 'pan') return Math.round(((clamp(val, -1, 1) + 1) * 0.5) * 10000) / 10000;
+      return val;
+    };
+    if (env.linked !== false) {
+      return pts.map((p) => ({
+        time: Math.max(0, Math.round(beatsToSec(startBeat + clamp(p.beat, 0, len)) * 10000) / 10000),
+        value: mapVal(p.value),
+      }));
+    }
+    const L = effectiveLength(env, clip);
+    const out = [];
+    const reps = Math.max(1, Math.ceil(len / L));
+    for (let r = 0; r < reps; r++) {
+      const off = r * L;
+      for (let i = 0; i < pts.length; i++) {
+        const b = off + pts[i].beat;
+        if (b > len + 1e-6) break;
+        out.push({
+          time: Math.max(0, Math.round(beatsToSec(startBeat + clamp(b, 0, len)) * 10000) / 10000),
+          value: mapVal(pts[i].value),
+        });
+      }
+    }
+    return out;
+  }
+
   /* Register HX.opHandlers.clipEnvelope for single-step reversible undo via HX.commit */
   HX.opHandlers = HX.opHandlers || {};
   HX.opHandlers.clipEnvelope = {
@@ -278,18 +392,59 @@
       }
     },
     send(op, v) {
-      if (op.target !== 'gain') return Promise.resolve();
       const f = HX.findClip && HX.findClip(op.key);
       const clip = f && f.clip;
-      if (!HX.mcp || !HX.mcp.connected || !clip || !clip.real) {
-        if (HX.log) HX.log('mock', 'region_set_envelope ' + JSON.stringify({ region_id: op.key, target: op.target, points: toEnginePoints(v, clip) }));
+      const track = f && f.track;
+      if (op.target === 'gain') {
+        if (!HX.mcp || !HX.mcp.connected || !clip || !clip.real) {
+          if (HX.log) HX.log('mock', 'region_set_envelope ' + JSON.stringify({ region_id: op.key, target: op.target, points: toEnginePoints(v, clip) }));
+          return Promise.resolve();
+        }
+        if (HX.mcp.has && !HX.mcp.has('region_set_envelope')) return Promise.resolve();
+        return HX.mcp.call('region_set_envelope', {
+          region_id: op.key,
+          points: toEnginePoints(v, clip),
+        });
+      }
+      /* Non-gain clip envelopes on Engine 0.6.0+ (gated on explicit HX.mcp.has capability) */
+      if (!HX.mcp || !HX.mcp.connected || !clip || !clip.real || typeof HX.mcp.has !== 'function') {
         return Promise.resolve();
       }
-      if (HX.mcp.has && !HX.mcp.has('region_set_envelope')) return Promise.resolve();
-      return HX.mcp.call('region_set_envelope', {
-        region_id: op.key,
-        points: toEnginePoints(v, clip),
-      });
+      if (HX.mcp.has('region_set_clip_envelope')) {
+        return HX.mcp.call('region_set_clip_envelope', {
+          region_id: op.key,
+          target: op.target,
+          linked: v ? v.linked !== false : true,
+          length_beats: v ? effectiveLength(v, clip) : clipLenBeats(clip),
+          shape: effectiveShape(v, op.target),
+          points: (v && Array.isArray(v.points)) ? v.points : [],
+        });
+      }
+      if (op.target === 'transpose' && HX.mcp.has('region_set_pitch')) {
+        const pts = (v && Array.isArray(v.points)) ? v.points : [];
+        const avgSt = pts.length ? (pts.reduce((s, p) => s + Number(p.value || 0), 0) / pts.length) : 0;
+        const st = clamp(Math.round(avgSt), -48, 48);
+        const ct = clamp(Math.round((avgSt - st) * 100), -50, 50);
+        return HX.mcp.call('region_set_pitch', { region_id: op.key, semitones: st, cents: ct });
+      }
+      const ctrl = automationControlFor(track, op.target);
+      if (ctrl && track && track.id && HX.mcp.has('automation_write')) {
+        const beatsToSec = HX.beatsToSec || ((b) => (b * 60) / ((HX.S && HX.S.session && HX.S.session.tempo) || 120));
+        const startSec = Math.max(0, beatsToSec(Number(clip.start) || 0));
+        const endSec = Math.max(startSec + 0.01, beatsToSec((Number(clip.start) || 0) + clipLenBeats(clip)));
+        const pts = toSessionAutomationPoints(v, clip, op.target);
+        return HX.mcp.call('automation_write', {
+          track_id: String(track.id),
+          control: ctrl,
+          mode: 'replace-range',
+          start: startSec,
+          end: endSec,
+          guard: true,
+          curve: effectiveShape(v, op.target) === 's_curve' ? 's_curve' : 'linear',
+          points: pts,
+        });
+      }
+      return Promise.resolve();
     },
   };
 
@@ -593,11 +748,13 @@
       const pts = sortPoints(env.points);
 
       const backed = isEngineBacked(activeTarget);
+      const capLabel = engineCapabilityLabel(activeTarget);
       sec.setAttribute('data-engine-backed', backed ? 'true' : 'false');
       engineBadge.setAttribute('data-engine-backed', backed ? 'true' : 'false');
       engineBadge.classList.toggle('is-preview', !backed);
-      engineBadge.hidden = backed;
-      engineBadge.textContent = backed ? 'Engine-backed (Gain)' : PREVIEW_ONLY_LABEL;
+      engineBadge.hidden = backed && !isLegacySub060();
+      engineBadge.textContent = capLabel;
+      engineBadge.setAttribute('title', capLabel);
 
       pillBtns.forEach((b) => {
         const on = b.dataset.envTarget === activeTarget;
@@ -765,6 +922,11 @@
     TARGETS: BUILTIN_TARGETS,
     EXTRA_TARGETS,
     isEngineBacked,
+    isLegacySub060,
+    maxGainDb,
+    maxLinearGain,
+    engineCapabilityLabel,
+    automationControlFor,
     targetsFor,
     uiTargetsFor,
     targetSpec,
@@ -782,6 +944,7 @@
     clear,
     evalAt,
     toEnginePoints,
+    toSessionAutomationPoints,
     commit,
     mount,
   };

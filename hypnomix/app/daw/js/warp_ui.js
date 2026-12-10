@@ -24,8 +24,23 @@
     { id: 'smooth',  label: 'Smooth',   live: 'Complex Pro', desc: 'vocals, pads & mixes' },
     { id: 'repitch', label: 'Re-Pitch', live: 'Re-Pitch',    desc: 'varispeed: pitch follows speed' },
   ];
+  const ENGINE_WARP_MODES_060 = [
+    { id: 'beats',       label: 'Beats',       live: 'Beats',       desc: 'drums & percussive transients' },
+    { id: 'tones',       label: 'Tones',       live: 'Tones',       desc: 'vocals, bass & monophonic' },
+    { id: 'texture',     label: 'Texture',     live: 'Texture',     desc: 'pads & ambient textures' },
+    { id: 'repitch',     label: 'Re-Pitch',    live: 'Re-Pitch',    desc: 'varispeed: pitch follows speed' },
+    { id: 'complex',     label: 'Complex',     live: 'Complex',     desc: 'polyphonic mixes' },
+    { id: 'complex_pro', label: 'Complex Pro', live: 'Complex Pro', desc: 'polyphonic mixes with formants' },
+  ];
+  const BEATS_PRESERVE_OPTIONS = ['transients', '1/4', '1/8', '1/16', '1/32', 'bar'];
+  const BEATS_LOOP_OPTIONS = [
+    { id: 'off',      label: '→| Off' },
+    { id: 'forward',  label: '→ Loop' },
+    { id: 'pingpong', label: '⇄ Back-Forth' },
+  ];
   const UNBACKED_CPRO_TITLE = 'Not supported by current engine warp mode';
-  const modeSupportsFormants = () => false;
+  const isEngine060Warp = () => !!(HX.warpctl && typeof HX.warpctl.isEngine060 === 'function' && HX.warpctl.isEngine060());
+  const modeSupportsFormants = (engMode) => isEngine060Warp() || engMode === 'complex_pro';
   const MARKER_EPS = 0.01; /* minimum beat separation so markers stay strictly monotonic */
   const WARP_YELLOW = '#f2c94c';
   const WARP_YELLOW_STROKE = '#b88c14';
@@ -67,6 +82,9 @@
     }
     if (typeof clip.warpFormants !== 'number' || !Number.isFinite(clip.warpFormants)) clip.warpFormants = 100;
     if (typeof clip.warpEnvelope !== 'number' || !Number.isFinite(clip.warpEnvelope)) clip.warpEnvelope = 128;
+    if (typeof clip.warpPreserve !== 'string' || !BEATS_PRESERVE_OPTIONS.includes(clip.warpPreserve)) clip.warpPreserve = 'transients';
+    if (typeof clip.warpTransientLoop !== 'string' || !BEATS_LOOP_OPTIONS.some((x) => x.id === clip.warpTransientLoop)) clip.warpTransientLoop = 'off';
+    if (typeof clip.warpTransientEnvelope !== 'number' || !Number.isFinite(clip.warpTransientEnvelope)) clip.warpTransientEnvelope = 100;
     if (!Array.isArray(clip.warpMarkers)) clip.warpMarkers = [];
     return clip;
   }
@@ -122,7 +140,18 @@
     if (HX.warpctl && HX.warpctl.sync) HX.warpctl.sync(c);
   }
   function warpCall(op, c, anchorsFrom) {
-    return { tool: 'region_set_warp', args: { region_id: op.key, mode: engineMode(liveName(c)), anchors: markersToAnchors(c, anchorsFrom) } };
+    const mode = engineMode(liveName(c));
+    const args = { region_id: op.key, mode, anchors: markersToAnchors(c, anchorsFrom) };
+    if (c && isEngine060Warp()) {
+      if (mode === 'complex_pro' && typeof c.warpFormants === 'number') {
+        args.formants = clampNum(c.warpFormants, 0, 100);
+      } else if (mode === 'beats') {
+        if (c.warpPreserve) args.preserve = c.warpPreserve;
+        if (c.warpTransientLoop) args.transient_loop = c.warpTransientLoop;
+        if (typeof c.warpTransientEnvelope === 'number') args.transient_envelope = clampNum(c.warpTransientEnvelope, 0, 100);
+      }
+    }
+    return { tool: 'region_set_warp', args };
   }
   /* after an engine step: the shared warp state read back (warp.js handles, warpctl rows, clip.warpMarkers) */
   async function readBack(op, v, r) {
@@ -276,6 +305,134 @@
     ]);
   }
 
+  /* Beats mode sub-controls: Preserve (transients / 1/4..1/32 / bar), Loop Mode (off / forward / pingpong), Envelope (0..100) */
+  function setBeatsParams(clip, params) {
+    if (!clip || !params) return;
+    ensureWarpState(clip);
+    const before = {
+      preserve: clip.warpPreserve || 'transients',
+      transientLoop: clip.warpTransientLoop || 'off',
+      transientEnvelope: typeof clip.warpTransientEnvelope === 'number' ? clip.warpTransientEnvelope : 100,
+    };
+    const nextPreserve = params.preserve !== undefined && BEATS_PRESERVE_OPTIONS.includes(params.preserve)
+      ? params.preserve : before.preserve;
+    const rawLoop = params.transientLoop !== undefined ? params.transientLoop : params.transient_loop;
+    const nextLoop = rawLoop !== undefined && BEATS_LOOP_OPTIONS.some((x) => x.id === rawLoop)
+      ? rawLoop : before.transientLoop;
+    const rawEnv = params.transientEnvelope !== undefined ? params.transientEnvelope : params.transient_envelope;
+    const nextEnv = rawEnv !== undefined ? Math.round(clampNum(rawEnv, 0, 100)) : before.transientEnvelope;
+    const after = { preserve: nextPreserve, transientLoop: nextLoop, transientEnvelope: nextEnv };
+    if (before.preserve === after.preserve && before.transientLoop === after.transientLoop
+        && before.transientEnvelope === after.transientEnvelope) return;
+    return HX.commit('Beats warp params: ' + (clip.name || clip.id), [
+      { trackId: trackIdOf(clip), param: 'warpBeatsParams', key: clip.id, before, after },
+    ]);
+  }
+
+  /* Editable Seg. BPM (20..999 BPM) */
+  function setSegBpm(clip, bpm) {
+    if (!clip) return;
+    const f = HX.findClip && HX.findClip(clip.id);
+    if (HX.warpctl && typeof HX.warpctl.setSegBpm === 'function') {
+      return HX.warpctl.setSegBpm((f && f.track) || { id: trackIdOf(clip) }, clip, bpm);
+    }
+    const n = Math.round(clampNum(bpm, 20, 999) * 100) / 100;
+    clip.clipBpm = n;
+    syncInspector(clip);
+  }
+
+  /* Warp From Here / Warp From Here (Straight):
+     - straight=true: keeps anchors before `startBeat`, anchors `startBeat`, and places evenly spaced straight-tempo
+       beat anchors to clip end using clip's Seg. BPM (or session tempo) mapped onto the session grid.
+     - straight=false: uses Engine 0.6.0 region_detect_transients (or clip markers) from `startBeat` onward to snap
+       transients cleanly to the musical beat grid from `startBeat` onward in one reversible undo step. */
+  async function warpFromHere(t, clip, beat, opts) {
+    if (!clip || clip.kind !== 'audio') return { ok: false, reason: 'no audio clip' };
+    ensureWarpState(clip);
+    const straight = !!(opts && opts.straight);
+    const len = Math.max(0.25, Number(clip.len) || 4);
+    const fromBeat = clampNum(beat != null ? Number(beat) : 0, 0, Math.max(0, len - MARKER_EPS));
+    const sessTempo = (HX.S && HX.S.session && Number(HX.S.session.tempo)) || 120;
+    const segBpm = clampNum(
+      (opts && Number(opts.segBpm)) || clip.clipBpm || sessTempo,
+      20,
+      999
+    );
+    const before = cloneMarkers(clip.warpMarkers);
+    const kept = before.filter((m) => m.targetBeat < fromBeat - MARKER_EPS);
+    const next = kept.slice();
+
+    if (straight) {
+      const ratio = segBpm / sessTempo; /* source beats per timeline beat */
+      const step = len - fromBeat >= 8 ? 1 : 0.5;
+      const baseSrc = fromBeat;
+      for (let tb = fromBeat; tb <= len + 1e-6; tb += step) {
+        const clampedTb = Math.min(len, Math.round(tb * 1000) / 1000);
+        const sb = Math.round(Math.max(0, baseSrc + (clampedTb - fromBeat) * ratio) * 1000) / 1000;
+        if (next.length && (sb <= next[next.length - 1].sourceBeat + MARKER_EPS || clampedTb <= next[next.length - 1].targetBeat + MARKER_EPS)) {
+          continue;
+        }
+        next.push({ sourceBeat: sb, targetBeat: clampedTb });
+      }
+      if (next.length < 2) {
+        const endSrc = Math.round(Math.max(baseSrc + MARKER_EPS, baseSrc + (len - fromBeat) * ratio) * 1000) / 1000;
+        next.push({ sourceBeat: baseSrc, targetBeat: fromBeat });
+        next.push({ sourceBeat: endSrc, targetBeat: len });
+      }
+    } else {
+      let transBeats = [];
+      const canDetect = HX.mcp && HX.mcp.connected && clip.real && (
+        typeof HX.mcp.has === 'function' ? HX.mcp.has('region_detect_transients')
+          : Array.isArray(HX.mcp.tools) && HX.mcp.tools.includes('region_detect_transients')
+      );
+      if (canDetect) {
+        try {
+          const r = await HX.mcp.call('region_detect_transients', { region_id: clip.id, sensitivity: 0.5 }, { quiet: true });
+          if (r && Array.isArray(r.beats) && r.beats.length) {
+            transBeats = r.beats.map(Number).filter((b) => Number.isFinite(b) && b >= fromBeat && b <= len);
+          } else if (r && Array.isArray(r.timesSeconds) && r.timesSeconds.length) {
+            const clipStartSec = toSec(clip.start || 0);
+            transBeats = r.timesSeconds
+              .map((sec) => toBeats(clipStartSec + Number(sec)) - (clip.start || 0))
+              .filter((b) => Number.isFinite(b) && b >= fromBeat && b <= len);
+          }
+        } catch (_) {}
+      }
+      if (!transBeats.length) {
+        const existingAfter = before.filter((m) => m.sourceBeat >= fromBeat).map((m) => m.sourceBeat);
+        if (existingAfter.length) {
+          transBeats = existingAfter;
+        } else {
+          for (let b = fromBeat; b <= len; b += 1) transBeats.push(Math.round(b * 1000) / 1000);
+        }
+      }
+      const gridStep = (opts && Number(opts.gridStep)) || 0.5;
+      transBeats.sort((a, b) => a - b);
+      transBeats.forEach((sb) => {
+        const snapped = clampNum(Math.round(sb / gridStep) * gridStep, fromBeat, len);
+        if (next.length && (sb <= next[next.length - 1].sourceBeat + MARKER_EPS || snapped <= next[next.length - 1].targetBeat + MARKER_EPS)) {
+          return;
+        }
+        next.push({ sourceBeat: Math.round(sb * 1000) / 1000, targetBeat: Math.round(snapped * 1000) / 1000 });
+      });
+      if (!next.length || next[next.length - 1].targetBeat < len - MARKER_EPS) {
+        const last = next[next.length - 1];
+        const endSrc = last ? Math.max(last.sourceBeat + MARKER_EPS, len) : len;
+        next.push({ sourceBeat: Math.round(endSrc * 1000) / 1000, targetBeat: Math.round(len * 1000) / 1000 });
+      }
+    }
+
+    const after = normalizeMarkers(next, len);
+    const ops = [{ trackId: (t && t.id) || trackIdOf(clip), param: 'warpMarkers', key: clip.id, before, after }];
+    if (!clip.warped) {
+      ops.unshift({ trackId: (t && t.id) || trackIdOf(clip), param: 'warpToggle', key: clip.id, before: false, after: true });
+    }
+    const label = (straight ? 'Warp From Here (Straight): ' : 'Warp From Here: ') + (clip.name || clip.id);
+    await HX.commit(label, ops);
+    if (HX.toast) HX.toast(label + ' (' + after.length + ' markers)', 2400);
+    return { ok: true, straight, markers: after };
+  }
+
   /* ── opHandlers for HX.commit undo/redo + MCP region_set_warp ── */
   H.warpToggle = {
     undo: (op, v) => (v ? 'enable warp' : 'disable warp'),
@@ -329,7 +486,8 @@
     call: () => null,
   };
 
-  /* kept with the clip (Live round trips); the engine has no formant or envelope setting: app history only */
+  /* Complex Pro Formants % & Envelope: wired to Engine 0.6.0 region_set_warp { mode: 'complex_pro', formants };
+     on <0.6.0 engines / offline tests, kept locally in app history only (call returns null). */
   H.warpComplexPro = {
     get: (op) => {
       const c = clipOf(op.key);
@@ -343,7 +501,51 @@
       c.warpEnvelope = clampNum(v.envelope, 8, 256);
       syncInspector(c);
     },
-    call: () => null,
+    call: (op, v) => {
+      if (!isEngine060Warp() || !v) return null;
+      return {
+        tool: 'region_set_warp',
+        args: {
+          region_id: op.key,
+          mode: 'complex_pro',
+          formants: clampNum(v.formants, 0, 100),
+        },
+      };
+    },
+  };
+
+  /* Beats mode Preserve / Loop Mode / Transient Envelope: wired directly to Engine 0.6.0 region_set_warp */
+  H.warpBeatsParams = {
+    get: (op) => {
+      const c = clipOf(op.key);
+      return {
+        preserve: (c && c.warpPreserve) || 'transients',
+        transientLoop: (c && c.warpTransientLoop) || 'off',
+        transientEnvelope: (c && typeof c.warpTransientEnvelope === 'number') ? c.warpTransientEnvelope : 100,
+      };
+    },
+    apply(op, v) {
+      const c = clipOf(op.key);
+      if (!c || !v) return;
+      ensureWarpState(c);
+      c.warpPreserve = BEATS_PRESERVE_OPTIONS.includes(v.preserve) ? v.preserve : 'transients';
+      c.warpTransientLoop = BEATS_LOOP_OPTIONS.some((x) => x.id === v.transientLoop) ? v.transientLoop : 'off';
+      c.warpTransientEnvelope = clampNum(v.transientEnvelope, 0, 100);
+      syncInspector(c);
+    },
+    call: (op, v) => {
+      if (!isEngine060Warp() || !v) return null;
+      return {
+        tool: 'region_set_warp',
+        args: {
+          region_id: op.key,
+          mode: 'beats',
+          preserve: v.preserve || 'transients',
+          transient_loop: v.transientLoop || 'off',
+          transient_envelope: clampNum(v.transientEnvelope, 0, 100),
+        },
+      };
+    },
   };
 
   H.warpMarkers = {
@@ -394,6 +596,7 @@
     ui.toggle.setAttribute('aria-pressed', c.warped ? 'true' : 'false');
     ui.toggle.classList.toggle('on', c.warped);
     const isComplexPro = c.warped && liveName(c) === 'Complex Pro';
+    const isBeats = c.warped && liveName(c) === 'Beats';
     const curEngMode = engineMode(liveName(c));
     const hasFormants = modeSupportsFormants(curEngMode);
     ui.cproBox.hidden = !isComplexPro;
@@ -402,12 +605,25 @@
     ui.envelopeIn.disabled = !hasFormants;
     ui.formantsIn.setAttribute('data-engine-backed', hasFormants ? 'true' : 'false');
     ui.envelopeIn.setAttribute('data-engine-backed', hasFormants ? 'true' : 'false');
-    ui.formantsIn.setAttribute('title', hasFormants ? 'Formants %' : UNBACKED_CPRO_TITLE);
-    ui.envelopeIn.setAttribute('title', hasFormants ? 'Envelope' : UNBACKED_CPRO_TITLE);
+    ui.formantsIn.setAttribute('title', hasFormants ? 'Formants % (Complex Pro)' : UNBACKED_CPRO_TITLE);
+    ui.envelopeIn.setAttribute('title', hasFormants ? 'Envelope (Complex Pro)' : UNBACKED_CPRO_TITLE);
+    if (ui.cproBadge) ui.cproBadge.hidden = hasFormants;
     ui.formantsIn.value = String(c.warpFormants);
     ui.formantsVal.textContent = Math.round(c.warpFormants) + '%';
     ui.envelopeIn.value = String(c.warpEnvelope);
     ui.envelopeVal.textContent = String(Math.round(c.warpEnvelope));
+    if (ui.beatsBox) {
+      ui.beatsBox.hidden = !isBeats;
+      if (ui.preserveSel) ui.preserveSel.value = c.warpPreserve || 'transients';
+      if (ui.loopSel) ui.loopSel.value = c.warpTransientLoop || 'off';
+      if (ui.beatsEnvIn) ui.beatsEnvIn.value = String(Math.round(c.warpTransientEnvelope != null ? c.warpTransientEnvelope : 100));
+      if (ui.beatsEnvVal) ui.beatsEnvVal.textContent = String(Math.round(c.warpTransientEnvelope != null ? c.warpTransientEnvelope : 100));
+    }
+    if (ui.segBpmIn) {
+      const sessTempo = (HX.S && HX.S.session && Number(HX.S.session.tempo)) || 120;
+      ui.segBpmIn.value = String(Math.round(((typeof c.clipBpm === 'number' && Number.isFinite(c.clipBpm)) ? c.clipBpm : sessTempo) * 100) / 100);
+      ui.segBpmIn.disabled = c.warpEngine === 'render';
+    }
     if (ui.modeBtns) {
       const rendered = c.warpEngine === 'render';
       ui.modeBtns.forEach((item) => {
@@ -523,7 +739,8 @@
       },
     }, '+ Marker');
 
-    const modeBtns = ENGINE_WARP_MODES.map((m) => {
+    const beatsModeList = isEngine060Warp() ? ENGINE_WARP_MODES_060 : ENGINE_WARP_MODES;
+    const modeBtns = beatsModeList.map((m) => {
       const btn = h('button.btn.ghost.sm.warp-engine-mode-btn', {
         type: 'button',
         'data-engine-mode': m.id,
@@ -538,13 +755,76 @@
       role: 'group',
       'aria-label': 'Engine warp modes',
       'data-engine-backed': 'true',
-      style: { display: 'inline-flex', alignItems: 'center', gap: '3px' },
+      style: { display: 'inline-flex', alignItems: 'center', gap: '3px', flexWrap: 'wrap' },
     }, ...modeBtns.map((x) => x.btn));
 
-    const ctrlWrap = h('div.warp-ui-controls', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px' } },
-      toggle, addBtn, cproBox, markerList, engineModesWrap);
+    /* Beats mode sub-controls: Preserve, Loop Mode, Transient Envelope */
+    const preserveSel = h('select.warp-beats-preserve', {
+      'aria-label': 'Beats Preserve',
+      title: 'Beats Preserve division',
+      onchange: () => setBeatsParams(c, { preserve: preserveSel.value }),
+    }, BEATS_PRESERVE_OPTIONS.map((opt) => h('option', { value: opt, text: opt })));
+    const loopSel = h('select.warp-beats-loop', {
+      'aria-label': 'Beats Transient Loop',
+      title: 'Beats Transient Loop Mode',
+      onchange: () => setBeatsParams(c, { transientLoop: loopSel.value }),
+    }, BEATS_LOOP_OPTIONS.map((opt) => h('option', { value: opt.id, text: opt.label })));
+    const beatsEnvVal = h('span.warp-beats-env-val', null, String(Math.round(c.warpTransientEnvelope != null ? c.warpTransientEnvelope : 100)));
+    const beatsEnvIn = h('input.warp-beats-env', {
+      type: 'range', min: '0', max: '100', step: '1', value: String(Math.round(c.warpTransientEnvelope != null ? c.warpTransientEnvelope : 100)),
+      'aria-label': 'Beats Transient Envelope',
+      oninput: () => { beatsEnvVal.textContent = beatsEnvIn.value; },
+      onchange: () => setBeatsParams(c, { transientEnvelope: Number(beatsEnvIn.value) }),
+    });
+    const beatsBox = h('div.warp-beats-box', {
+      hidden: !(c.warped && liveName(c) === 'Beats'),
+      style: { display: 'inline-flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px' },
+    },
+      h('label', null, 'Preserve ', preserveSel),
+      h('label', null, 'Loop ', loopSel),
+      h('label', null, 'Env ', beatsEnvIn, ' ', beatsEnvVal));
 
-    ui = { clip: c, toggle, cproBox, formantsIn, formantsVal, envelopeIn, envelopeVal, markerList, modeBtns };
+    /* Editable Seg. BPM + Warp From Here / Warp From Here (Straight) */
+    const sessTempo = (HX.S && HX.S.session && Number(HX.S.session.tempo)) || 120;
+    const segBpmIn = h('input.warp-seg-bpm', {
+      type: 'number', min: '20', max: '999', step: '0.1',
+      value: String(Math.round(((typeof c.clipBpm === 'number' && Number.isFinite(c.clipBpm)) ? c.clipBpm : sessTempo) * 100) / 100),
+      'aria-label': 'Seg. BPM',
+      title: 'Editable clip Segment BPM (20..999 BPM)',
+      style: { width: '62px' },
+      onchange: () => setSegBpm(c, Number(segBpmIn.value)),
+    });
+    const currentFromBeat = () => {
+      if (HX.pos) {
+        const rel = HX.pos() - (Number(c.start) || 0);
+        if (rel > 0 && rel < (Number(c.len) || 4)) return rel;
+      }
+      return 0;
+    };
+    const wfhBtn = h('button.btn.ghost.sm.warp-from-here', {
+      type: 'button',
+      'data-info': 'Warp From Here · snap transients from the current beat onward to the grid',
+      onclick: () => warpFromHere(t, c, currentFromBeat(), { straight: false }),
+    }, 'Warp From Here');
+    const wfhStraightBtn = h('button.btn.ghost.sm.warp-from-here-straight', {
+      type: 'button',
+      'data-info': 'Warp From Here (Straight) · lay straight tempo grid from current beat onward using Seg. BPM',
+      onclick: () => warpFromHere(t, c, currentFromBeat(), { straight: true }),
+    }, 'Warp From Here (Straight)');
+    const extraBar = h('div.warp-extra-bar', {
+      style: { display: 'inline-flex', flexWrap: 'wrap', alignItems: 'center', gap: '5px' },
+    },
+      h('label', null, 'Seg. BPM ', segBpmIn),
+      wfhBtn,
+      wfhStraightBtn);
+
+    const ctrlWrap = h('div.warp-ui-controls', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px' } },
+      toggle, addBtn, cproBox, markerList, engineModesWrap, beatsBox, extraBar);
+
+    ui = {
+      clip: c, toggle, cproBox, cproBadge, formantsIn, formantsVal, envelopeIn, envelopeVal,
+      markerList, modeBtns, beatsBox, preserveSel, loopSel, beatsEnvIn, beatsEnvVal, segBpmIn,
+    };
     syncInspector(c);
     return [h('span', null, 'Live Warp'), ctrlWrap];
   }
@@ -610,6 +890,10 @@
   Object.assign(W, {
     WARP_MODES,
     ENGINE_WARP_MODES,
+    ENGINE_WARP_MODES_060,
+    BEATS_PRESERVE_OPTIONS,
+    BEATS_LOOP_OPTIONS,
+    isEngine060Warp,
     modeSupportsFormants,
     MARKER_EPS,
     WARP_YELLOW,
@@ -621,6 +905,9 @@
     setWarped,
     setMode,
     setComplexProParams,
+    setBeatsParams,
+    setSegBpm,
+    warpFromHere,
     inspectorRows,
     syncInspector,
     markersToAnchors,

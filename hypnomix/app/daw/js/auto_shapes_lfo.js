@@ -1,7 +1,9 @@
-/* HypnoMix · Automation Shapes & LFO / Envelope Follower Modulator (Live 12 style).
+/* HypnoMix · Automation Shapes & Real-Time Audio-Thread Modulators (LFO / Env Follower / MSEG Shaper).
    - HX.autoShapes: pure breakpoint curve generator for sine, triangle, saw_up, saw_down,
      square, ramp_up, ramp_down, and s_curve, plus one-undo-step insertion into an automation lane.
-   - HX.lfo: pure LFO and Envelope-Follower evaluator + per-track modulator state for the Device panel. */
+   - HX.lfo: LFO, Envelope Follower, and MSEG Shaper evaluator + real-time Engine 0.6.0 MCP wiring
+     (mod_list, mod_add, mod_set, mod_remove, mod_map, mod_unmap) with current-track and cross-track
+     parameter mapping, and honest legacy-engine detection on <0.6.0 engines. */
 (function () {
   'use strict';
   const HX = (window.HX = window.HX || {});
@@ -101,8 +103,8 @@
       for (let c = 0; c < nSteps; c++) {
         const cs = s + c * stepSpan;
         const ce = c === nSteps - 1 ? e : cs + stepSpan;
-        const h = Math.sin((c + 1) * 12.9898 + s * 78.233) * 43758.5453;
-        const norm = h - Math.floor(h);
+        const hv = Math.sin((c + 1) * 12.9898 + s * 78.233) * 43758.5453;
+        const norm = hv - Math.floor(hv);
         const val = lo + (hi - lo) * norm;
         push(c > 0 ? cs + EPS_BEAT : cs, val);
         push(c < nSteps - 1 ? ce - EPS_BEAT : ce, val);
@@ -123,7 +125,7 @@
     }
 
     if (kind === 'saw_up' || kind === 'ramp_up') {
-      const nCyc = kind === 'ramp_up' ? Math.max(1, Math.round(cyc)) : Math.max(1, Math.round(cyc));
+      const nCyc = Math.max(1, Math.round(cyc));
       const cSpan = span / nCyc;
       for (let c = 0; c < nCyc; c++) {
         const cs = s + c * cSpan;
@@ -267,7 +269,9 @@
     insertIntoLane,
   };
 
-  /* ── LFO / Envelope Follower Modulator ── */
+  /* ── Real-Time Modulators (LFO / Env Follower / MSEG Shaper) ── */
+  const MODES = ['lfo', 'env', 'shaper'];
+  const MODE_LABELS = { lfo: 'LFO', env: 'Env Follower', shaper: 'Shaper' };
   const LFO_SHAPES = ['sine', 'triangle', 'saw_up', 'saw_down', 'square', 'random_sh'];
   const LFO_SHAPE_LABELS = {
     sine: 'Sine',
@@ -287,6 +291,35 @@
     '1/16': 0.25,
   };
   const SYNC_RATES = ['free', '4/1', '2/1', '1/1', '1/2', '1/4', '1/8', '1/16'];
+  const LEGACY_MOD_NOTICE = 'Upgrade to Engine 0.6.0 for real-time modulation (or use Automation Shapes)';
+
+  function defaultShaperPoints() {
+    return [
+      { x: 0, y: 0 },
+      { x: 0.25, y: 1 },
+      { x: 0.6, y: 0.35 },
+      { x: 1, y: 0 },
+    ];
+  }
+
+  function normShaperPoints(pts) {
+    if (!Array.isArray(pts) || pts.length < 2) return defaultShaperPoints();
+    const out = pts.map((p) => ({
+      x: round4(clamp(Number(p && p.x), 0, 1)),
+      y: round4(clamp(Number(p && p.y), 0, 1)),
+    })).sort((a, b) => a.x - b.x);
+    out[0].x = 0;
+    out[out.length - 1].x = 1;
+    return out;
+  }
+
+  function hasEngineModTools() {
+    return !!(HX.mcp && HX.mcp.connected && HX.mcp.has && HX.mcp.has('mod_add'));
+  }
+
+  function isLegacyEngine() {
+    return !!(HX.mcp && HX.mcp.connected && !(HX.mcp.has && HX.mcp.has('mod_add')));
+  }
 
   function syncToHz(syncRate, bpm) {
     const beats = SYNC_BEATS[syncRate];
@@ -309,6 +342,33 @@
     return Math.sin(2 * Math.PI * p);
   }
 
+  function evalShaper(points, phase) {
+    const pts = normShaperPoints(points);
+    const p = ((phase % 1) + 1) % 1;
+    if (p <= pts[0].x) return pts[0].y;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i], b = pts[i + 1];
+      if (p >= a.x && p <= b.x) {
+        const span = b.x - a.x;
+        const u = span > 1e-6 ? (p - a.x) / span : 0;
+        return a.y + (b.y - a.y) * u;
+      }
+    }
+    return pts[pts.length - 1].y;
+  }
+
+  function readRealTrackAudioNorm(track) {
+    if (!track) return null;
+    const lm = HX.liveMeters && HX.liveMeters[track.id];
+    const m = (track && track.meter) || lm || null;
+    if (!m) return null;
+    const db = Number.isFinite(m.rms) ? m.rms
+      : (Number.isFinite(m.l) && Number.isFinite(m.r) ? Math.max(m.l, m.r)
+        : (Number.isFinite(m.pk) ? m.pk : -96));
+    if (db <= -72) return 0;
+    return clamp((db + 60) / 60, 0, 1);
+  }
+
   function evaluate(lfo, timeSec, opts) {
     if (!lfo || lfo.enabled === false) return lfo && typeof lfo.offset === 'number' ? clamp(lfo.offset, 0, 1) : 0.5;
     const o = opts || {};
@@ -316,7 +376,12 @@
     const offset = clamp(Number.isFinite(Number(lfo.offset)) ? Number(lfo.offset) : 0.5, 0, 1);
 
     if (lfo.mode === 'env') {
-      const inp = clamp(Number.isFinite(Number(o.inputLevel)) ? Number(o.inputLevel) : 0, 0, 1);
+      const rawIn = Number.isFinite(Number(o.inputLevel))
+        ? Number(o.inputLevel)
+        : (readRealTrackAudioNorm(o.track) || 0);
+      const gain = clamp(Number.isFinite(Number(lfo.gain)) ? Number(lfo.gain) : 1, 0, 4);
+      const sens = clamp(Number.isFinite(Number(lfo.sensitivity)) ? Number(lfo.sensitivity) : 0.5, 0.05, 1);
+      const inp = clamp(Math.pow(clamp(rawIn * gain, 0, 1), 1.5 - sens), 0, 1);
       const dt = Number.isFinite(Number(o.dtSec)) && Number(o.dtSec) > 0 ? Number(o.dtSec) : null;
       let env = inp;
       if (dt != null && typeof lfo._envState === 'number') {
@@ -334,20 +399,53 @@
       ? (syncToHz(lfo.syncRate, bpm) || 1)
       : Math.max(0.01, Number.isFinite(Number(lfo.rateHz)) ? Number(lfo.rateHz) : 1);
     const ph = (Number.isFinite(Number(lfo.phase)) ? Number(lfo.phase) : 0) + (Number(timeSec) || 0) * hz;
+
+    if (lfo.mode === 'shaper') {
+      const raw01 = evalShaper(lfo.points, ph);
+      return clamp(offset + (raw01 - 0.5) * depth, 0, 1);
+    }
+
     const raw = evalWaveform(lfo.shape || 'sine', ph);
-    return clamp(offset + raw * 0.5 * depth, 0, 1);
+    const smooth = clamp(Number.isFinite(Number(lfo.smooth)) ? Number(lfo.smooth) : 0, 0, 1);
+    const shaped = smooth > 0 ? raw * (1 - smooth * 0.35) : raw;
+    return clamp(offset + shaped * 0.5 * depth, 0, 1);
   }
 
-  function samplePreview(lfo, count, timeOffsetSec, bpm) {
+  function samplePreview(lfo, count, timeOffsetSec, bpm, track) {
     const n = clamp(Math.round(count || 48), 8, 256);
     const out = new Array(n);
     const t0 = Number(timeOffsetSec) || 0;
     const windowSec = 2.0;
+
+    if (lfo && lfo.mode === 'shaper') {
+      const depth = clamp(Number.isFinite(Number(lfo.depth)) ? Number(lfo.depth) : 0.5, 0, 1);
+      const offset = clamp(Number.isFinite(Number(lfo.offset)) ? Number(lfo.offset) : 0.5, 0, 1);
+      for (let i = 0; i < n; i++) {
+        const u = i / (n - 1);
+        const y = evalShaper(lfo.points, u);
+        out[i] = clamp(offset + (y - 0.5) * depth, 0, 1);
+      }
+      return out;
+    }
+
+    if (lfo && lfo.mode === 'env') {
+      const realLvl = readRealTrackAudioNorm(track);
+      if (track && realLvl != null) {
+        if (!Array.isArray(lfo._envHistory) || lfo._envHistory.length !== n) {
+          lfo._envHistory = new Array(n).fill(evaluate(lfo, t0, { bpm, inputLevel: 0 }));
+        }
+        const curVal = evaluate(lfo, t0, { bpm, inputLevel: realLvl, dtSec: 1 / 30 });
+        lfo._envHistory.push(curVal);
+        while (lfo._envHistory.length > n) lfo._envHistory.shift();
+        return lfo._envHistory.slice();
+      }
+    }
+
     for (let i = 0; i < n; i++) {
       const u = i / (n - 1);
       if (lfo && lfo.mode === 'env') {
-        const fakeIn = Math.max(0, Math.sin(Math.PI * ((u * 2 + t0 * 0.6) % 1)) * Math.exp(-((u * 2 + t0 * 0.6) % 1) * 1.4));
-        out[i] = evaluate(lfo, t0 + u * windowSec, { bpm, inputLevel: fakeIn });
+        const demoPulse = Math.max(0, Math.sin(Math.PI * ((u * 2 + t0 * 0.6) % 1)) * Math.exp(-((u * 2 + t0 * 0.6) % 1) * 1.4));
+        out[i] = evaluate(lfo, t0 + u * windowSec, { bpm, inputLevel: demoPulse });
       } else {
         out[i] = evaluate(lfo, t0 + u * windowSec, { bpm });
       }
@@ -356,24 +454,93 @@
   }
 
   let seq = 0;
+  let mapSeq = 0;
   const byTrack = {};
 
   function create(opts) {
     const o = opts || {};
+    const mode = MODES.includes(o.mode) ? o.mode : (MODES.includes(o.type) ? o.type : 'lfo');
     return {
       id: o.id || ('lfo_' + (++seq)),
-      mode: o.mode === 'env' ? 'env' : 'lfo',
+      engineModId: o.engineModId || o.mod_id || null,
+      mode,
       shape: LFO_SHAPES.includes(o.shape) ? o.shape : 'sine',
-      rateHz: Number.isFinite(Number(o.rateHz)) ? clamp(Number(o.rateHz), 0.05, 20) : 1.0,
-      syncRate: SYNC_RATES.includes(o.syncRate) ? o.syncRate : 'free',
+      rateHz: Number.isFinite(Number(o.rateHz != null ? o.rateHz : o.rate_hz)) ? clamp(Number(o.rateHz != null ? o.rateHz : o.rate_hz), 0.05, 30) : 1.0,
+      syncRate: SYNC_RATES.includes(o.syncRate || o.sync_rate) ? (o.syncRate || o.sync_rate) : 'free',
       depth: Number.isFinite(Number(o.depth)) ? clamp(Number(o.depth), 0, 1) : 0.5,
       offset: Number.isFinite(Number(o.offset)) ? clamp(Number(o.offset), 0, 1) : 0.5,
       phase: Number.isFinite(Number(o.phase)) ? clamp(Number(o.phase), 0, 1) : 0,
-      attackMs: Number.isFinite(Number(o.attackMs)) ? clamp(Number(o.attackMs), 1, 500) : 15,
-      releaseMs: Number.isFinite(Number(o.releaseMs)) ? clamp(Number(o.releaseMs), 5, 2000) : 120,
+      smooth: Number.isFinite(Number(o.smooth)) ? clamp(Number(o.smooth), 0, 1) : 0,
+      attackMs: Number.isFinite(Number(o.attackMs != null ? o.attackMs : o.attack_ms)) ? clamp(Number(o.attackMs != null ? o.attackMs : o.attack_ms), 1, 500) : 15,
+      releaseMs: Number.isFinite(Number(o.releaseMs != null ? o.releaseMs : o.release_ms)) ? clamp(Number(o.releaseMs != null ? o.releaseMs : o.release_ms), 5, 2000) : 120,
+      gain: Number.isFinite(Number(o.gain)) ? clamp(Number(o.gain), 0, 4) : 1.0,
+      sensitivity: Number.isFinite(Number(o.sensitivity)) ? clamp(Number(o.sensitivity), 0.05, 1) : 0.5,
+      points: normShaperPoints(o.points),
+      targetTrackId: typeof o.targetTrackId === 'string' ? o.targetTrackId : '',
       targetParam: typeof o.targetParam === 'string' ? o.targetParam : '',
+      mappings: Array.isArray(o.mappings) ? o.mappings.slice() : [],
       enabled: o.enabled !== false,
       _envState: 0,
+    };
+  }
+
+  function modToEngineArgs(trackId, mod, includeId) {
+    const args = {
+      track_id: String(trackId),
+      type: mod.mode,
+      enabled: mod.enabled !== false,
+      depth: mod.depth,
+      offset: mod.offset,
+    };
+    if (includeId) args.mod_id = String(mod.engineModId || mod.id);
+    if (mod.mode === 'env') {
+      args.attack_ms = mod.attackMs;
+      args.release_ms = mod.releaseMs;
+      args.gain = mod.gain;
+      args.sensitivity = mod.sensitivity;
+    } else if (mod.mode === 'shaper') {
+      args.rate_hz = mod.rateHz;
+      args.sync_rate = mod.syncRate;
+      args.phase = mod.phase;
+      args.smooth = mod.smooth;
+      args.points = normShaperPoints(mod.points);
+    } else {
+      args.shape = mod.shape;
+      args.rate_hz = mod.rateHz;
+      args.sync_rate = mod.syncRate;
+      args.phase = mod.phase;
+      args.smooth = mod.smooth;
+    }
+    return args;
+  }
+
+  function parseTargetKey(defaultTrackId, rawKey) {
+    const key = String(rawKey || '').trim();
+    if (!key) return null;
+    let targetTrackId = String(defaultTrackId || '');
+    let sub = key;
+    if (key.indexOf('track:') === 0) {
+      const rest = key.slice(6);
+      const sep = rest.indexOf(':');
+      if (sep > 0) {
+        targetTrackId = rest.slice(0, sep);
+        sub = rest.slice(sep + 1);
+      }
+    }
+    if (sub.indexOf('plugin:') === 0) {
+      const parts = sub.split(':');
+      return {
+        targetTrackId,
+        targetControl: sub,
+        pluginIndex: Number(parts[1]) || 0,
+        parameterIndex: Number(parts[2]) || 0,
+      };
+    }
+    return {
+      targetTrackId,
+      targetControl: sub,
+      pluginIndex: null,
+      parameterIndex: null,
     };
   }
 
@@ -383,63 +550,258 @@
     return byTrack[trackId];
   }
 
+  function hydrateTrack(trackId) {
+    if (!trackId || !HX.mcp || !HX.mcp.connected || !HX.mcp.call || !HX.mcp.has || !HX.mcp.has('mod_list')) {
+      return Promise.resolve(forTrack(trackId));
+    }
+    return HX.mcp.call('mod_list', { track_id: String(trackId) }, { quiet: true }).then((res) => {
+      const raw = Array.isArray(res) ? res : (res && (res.modulators || res.mods || res.items)) || [];
+      if (Array.isArray(raw)) {
+        byTrack[trackId] = raw.map((item) => {
+          const m = create(Object.assign({}, item, {
+            id: String(item.mod_id || item.id || ('lfo_' + (++seq))),
+            engineModId: String(item.mod_id || item.id || ''),
+          }));
+          if (Array.isArray(item.mappings) && item.mappings.length) {
+            const first = item.mappings[0];
+            const tid = String(first.target_track_id || trackId);
+            const ctl = first.plugin_index != null
+              ? ('plugin:' + first.plugin_index + ':' + (first.parameter_index != null ? first.parameter_index : 0))
+              : String(first.target_control || '');
+            m.targetTrackId = tid;
+            m.targetParam = tid !== String(trackId) ? ('track:' + tid + ':' + ctl) : ctl;
+          }
+          return m;
+        });
+        if (HX.renderDevices) HX.renderDevices();
+      }
+      return forTrack(trackId);
+    }).catch(() => forTrack(trackId));
+  }
+
   function add(trackId, opts) {
     if (!trackId) return null;
     const tr = HX.track && HX.track(trackId);
     if (trackId === 'master' || (tr && tr.isMaster)) return null;
+    if (isLegacyEngine()) {
+      if (opts && opts.fromUi && HX.toast) HX.toast(LEGACY_MOD_NOTICE, 3800);
+      return null;
+    }
     const list = forTrack(trackId);
     const mod = create(opts);
+    mod.targetTrackId = String(trackId);
     list.push(mod);
+    if (hasEngineModTools() && HX.mcp.call) {
+      const args = modToEngineArgs(trackId, mod, false);
+      mod._creatingPromise = HX.mcp.call('mod_add', args, { quiet: true }).then((res) => {
+        const mid = res && (res.mod_id != null ? res.mod_id : (res.id != null ? res.id : null));
+        if (mid != null) mod.engineModId = String(mid);
+        return mod;
+      }).catch((err) => {
+        HX.log && HX.log('err', 'mod_add · ' + ((err && err.message) || err));
+        return mod;
+      }).finally(() => {
+        mod._creatingPromise = null;
+      });
+    } else if (HX.log && (!HX.mcp || !HX.mcp.connected)) {
+      HX.log('mock', 'mod_add ' + JSON.stringify(modToEngineArgs(trackId, mod, false)));
+    }
     return mod;
   }
 
   function remove(trackId, lfoId) {
     const list = forTrack(trackId);
-    const idx = list.findIndex((m) => m.id === lfoId);
+    const idx = list.findIndex((m) => m.id === lfoId || m.engineModId === lfoId);
     if (idx < 0) return false;
+    const mod = list[idx];
     list.splice(idx, 1);
+    if (hasEngineModTools() && HX.mcp.has('mod_remove') && HX.mcp.call) {
+      const sendRemove = () => HX.mcp.call('mod_remove', {
+        track_id: String(trackId),
+        mod_id: String(mod.engineModId || mod.id),
+      }, { quiet: true }).catch((err) => {
+        HX.log && HX.log('err', 'mod_remove · ' + ((err && err.message) || err));
+      });
+      if (mod._creatingPromise) mod._creatingPromise.then(sendRemove, sendRemove);
+      else sendRemove();
+    } else if (HX.log && (!HX.mcp || !HX.mcp.connected)) {
+      HX.log('mock', 'mod_remove ' + JSON.stringify({ track_id: String(trackId), mod_id: mod.id }));
+    }
     return true;
   }
 
   function update(trackId, lfoId, patch) {
     const list = forTrack(trackId);
-    const mod = list.find((m) => m.id === lfoId);
+    const mod = list.find((m) => m.id === lfoId || m.engineModId === lfoId);
     if (!mod || !patch) return null;
+    if (patch.points) patch = Object.assign({}, patch, { points: normShaperPoints(patch.points) });
     Object.assign(mod, patch);
+    if (patch.targetParam !== undefined) {
+      mapTarget(trackId, mod.id, patch.targetParam);
+      return mod;
+    }
+    if (hasEngineModTools() && HX.mcp.has('mod_set') && HX.mcp.call) {
+      const sendSet = () => HX.mcp.call('mod_set', modToEngineArgs(trackId, mod, true), { quiet: true }).catch((err) => {
+        HX.log && HX.log('err', 'mod_set · ' + ((err && err.message) || err));
+      });
+      if (mod._creatingPromise) mod._creatingPromise.then(sendSet, sendSet);
+      else sendSet();
+    } else if (HX.log && (!HX.mcp || !HX.mcp.connected)) {
+      HX.log('mock', 'mod_set ' + JSON.stringify(modToEngineArgs(trackId, mod, true)));
+    }
     return mod;
   }
 
-  function mappableParams(track) {
+  function mapTarget(trackOrId, lfoId, rawTargetKey, opts) {
+    const trackId = (trackOrId && typeof trackOrId === 'object') ? String(trackOrId.id) : String(trackOrId);
+    const list = forTrack(trackId);
+    const mod = list.find((m) => m.id === lfoId || m.engineModId === lfoId);
+    if (!mod) return Promise.resolve(null);
+    const prevMappings = Array.isArray(mod.mappings) ? mod.mappings.slice() : [];
+    const targetKeyStr = (rawTargetKey && typeof rawTargetKey === 'object')
+      ? ((rawTargetKey.trackId ? 'track:' + rawTargetKey.trackId + ':' : '')
+         + 'plugin:'
+         + (rawTargetKey.deviceIndex != null ? rawTargetKey.deviceIndex : (rawTargetKey.pluginIndex || 0))
+         + ':'
+         + (rawTargetKey.paramIndex != null ? rawTargetKey.paramIndex : (rawTargetKey.parameterIndex || 0)))
+      : String(rawTargetKey || '');
+    const parsed = parseTargetKey(trackId, targetKeyStr);
+    mod.targetParam = targetKeyStr;
+    mod.targetTrackId = parsed ? parsed.targetTrackId : trackId;
+
+    if (!parsed) {
+      mod.mappings = [];
+      if (hasEngineModTools() && HX.mcp.has('mod_unmap') && HX.mcp.call) {
+        return Promise.all(prevMappings.map((mp) => HX.mcp.call('mod_unmap', {
+          track_id: String(trackId),
+          mod_id: String(mod.engineModId || mod.id),
+          mapping_id: String(mp.mappingId || mp.id),
+        }, { quiet: true }).catch(() => {}))).then(() => null);
+      }
+      return Promise.resolve(null);
+    }
+
+    const depth = opts && typeof opts.depth === 'number' ? clamp(opts.depth, -1, 1) : mod.depth;
+    const mapping = {
+      mappingId: 'mmap_' + (++mapSeq),
+      targetTrackId: parsed.targetTrackId,
+      targetControl: parsed.targetControl,
+      pluginIndex: parsed.pluginIndex,
+      parameterIndex: parsed.parameterIndex,
+      depth,
+    };
+    if (!(opts && opts.append)) mod.mappings = [mapping];
+    else mod.mappings.push(mapping);
+
+    const args = {
+      track_id: String(trackId),
+      mod_id: String(mod.engineModId || mod.id),
+      target_track_id: parsed.targetTrackId,
+      target_control: parsed.targetControl,
+      depth,
+    };
+    if (parsed.pluginIndex != null) {
+      args.plugin_index = parsed.pluginIndex;
+      args.parameter_index = parsed.parameterIndex;
+    }
+
+    if (hasEngineModTools() && HX.mcp.has('mod_map') && HX.mcp.call) {
+      const sendMap = () => {
+        args.mod_id = String(mod.engineModId || mod.id);
+        return HX.mcp.call('mod_map', args, { quiet: true }).then((res) => {
+          if (res && (res.mapping_id || res.id)) mapping.mappingId = String(res.mapping_id || res.id);
+          return mapping;
+        }).catch((err) => {
+          HX.log && HX.log('err', 'mod_map · ' + ((err && err.message) || err));
+          return mapping;
+        });
+      };
+      return mod._creatingPromise ? mod._creatingPromise.then(sendMap, sendMap) : sendMap();
+    }
+    if (HX.log && (!HX.mcp || !HX.mcp.connected)) {
+      HX.log('mock', 'mod_map ' + JSON.stringify(args));
+    }
+    return Promise.resolve(mapping);
+  }
+
+  function unmapTarget(trackId, lfoId, mappingId) {
+    const list = forTrack(trackId);
+    const mod = list.find((m) => m.id === lfoId || m.engineModId === lfoId);
+    if (!mod) return Promise.resolve(false);
+    mod.mappings = (mod.mappings || []).filter((mp) => mp.mappingId !== String(mappingId));
+    if (!mod.mappings.length) mod.targetParam = '';
+    if (hasEngineModTools() && HX.mcp.has('mod_unmap') && HX.mcp.call) {
+      return HX.mcp.call('mod_unmap', {
+        track_id: String(trackId),
+        mod_id: String(mod.engineModId || mod.id),
+        mapping_id: String(mappingId),
+      }, { quiet: true }).then(() => true).catch(() => false);
+    }
+    return Promise.resolve(true);
+  }
+
+  function mappableParams(track, opts) {
     const out = [
       { value: '', label: 'Unmapped' },
       { value: 'gain', label: 'Track Fader' },
       { value: 'pan_azimuth', label: 'Track Pan' },
     ];
-    if (!track || !Array.isArray(track.devices)) return out;
-    track.devices.forEach((d, di) => {
-      const params = Array.isArray(d.params) ? d.params : [];
-      params.forEach((p, pi) => {
-        const key = 'plugin:' + (d.real ? d.index : di) + ':' + (typeof p.index === 'number' ? p.index : pi);
-        out.push({ value: key, label: (d.name || 'Device') + ' · ' + (p.name || p.id || ('Param ' + pi)) });
+    if (track && Array.isArray(track.devices)) {
+      track.devices.forEach((d, di) => {
+        const params = Array.isArray(d.params) ? d.params : [];
+        params.forEach((p, pi) => {
+          const pIdx = typeof p.realIndex === 'number' ? p.realIndex : (typeof p.index === 'number' ? p.index : pi);
+          const key = 'plugin:' + (d.real ? d.index : di) + ':' + pIdx;
+          out.push({ value: key, label: (d.name || 'Device') + ' · ' + (p.n || p.name || p.id || ('Param ' + pi)) });
+        });
       });
-    });
+    }
+    if (opts && opts.crossTrack) {
+      const allTracks = (HX.allTracks && HX.allTracks()) || (HX.S && HX.S.session && HX.S.session.tracks) || [];
+      allTracks.forEach((ot) => {
+        if (!ot || (track && String(ot.id) === String(track.id))) return;
+        const prefix = (ot.name || ('Track ' + ot.id)) + ' → ';
+        out.push({ value: 'track:' + ot.id + ':gain', label: prefix + 'Track Fader' });
+        out.push({ value: 'track:' + ot.id + ':pan_azimuth', label: prefix + 'Track Pan' });
+        (ot.devices || []).forEach((d, di) => {
+          (d.params || []).forEach((p, pi) => {
+            const pIdx = typeof p.realIndex === 'number' ? p.realIndex : (typeof p.index === 'number' ? p.index : pi);
+            const key = 'track:' + ot.id + ':plugin:' + (d.real ? d.index : di) + ':' + pIdx;
+            out.push({ value: key, label: prefix + (d.name || 'Device') + ' · ' + (p.n || p.name || p.id || ('Param ' + pi)) });
+          });
+        });
+      });
+    }
     return out;
   }
 
   HX.lfo = {
+    MODES,
+    MODE_LABELS,
     SHAPES: LFO_SHAPES,
     SHAPE_LABELS: LFO_SHAPE_LABELS,
     SYNC_RATES,
+    LEGACY_MOD_NOTICE,
+    hasEngineModTools,
+    isLegacyEngine,
+    defaultShaperPoints,
+    normShaperPoints,
     syncToHz,
     evalWaveform,
+    evalShaper,
     evaluate,
     samplePreview,
     create,
     forTrack,
+    hydrateTrack,
     add,
     remove,
     update,
+    mapTarget,
+    unmapTarget,
+    parseTargetKey,
     mappableParams,
+    mappableParamsAllTracks: (track) => mappableParams(track, { crossTrack: true }),
     _byTrack: byTrack,
   };
 })();

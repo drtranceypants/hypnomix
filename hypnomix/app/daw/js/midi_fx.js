@@ -116,6 +116,184 @@
   const BY_TYPE = Object.create(null);
   CATALOG.forEach((def) => { BY_TYPE[def.type] = def; });
 
+  /* Engine 0.6.0 Real-Time Lua MIDI FX catalog (runs sample-accurately on the engine audio/MIDI thread
+     ahead of the track's instrument; Print to Clip remains available for explicit offline baking). */
+  const REALTIME_CATALOG = [
+    { type: 'arpeggiator', name: 'Arpeggiator', pluginName: 'Arpeggiator', script: 'simple_arp.lua', uniqueId: 'simple_arp.lua', offlineType: 'arpeggiator' },
+    { type: 'chord', name: 'HypnoMix Chord', pluginName: 'HypnoMix Chord', script: 'hx_chord.lua', uniqueId: 'hx_chord.lua', offlineType: 'chord' },
+    { type: 'scale', name: 'HypnoMix Scale', pluginName: 'HypnoMix Scale', script: 'hx_scale.lua', uniqueId: 'hx_scale.lua', offlineType: 'scale' },
+    { type: 'velocity', name: 'HypnoMix Velocity', pluginName: 'HypnoMix Velocity', script: 'hx_midi_velocity.lua', uniqueId: 'hx_midi_velocity.lua', offlineType: 'velocity' },
+    { type: 'note_length', name: 'HypnoMix Note Length', pluginName: 'HypnoMix Note Length', script: 'hx_midi_notelength.lua', uniqueId: 'hx_midi_notelength.lua', offlineType: 'note_length' },
+    { type: 'pitch', name: 'HypnoMix Pitch', pluginName: 'HypnoMix Pitch', script: 'hx_midi_pitch.lua', uniqueId: 'hx_midi_pitch.lua', offlineType: 'pitch' },
+    { type: 'random', name: 'HypnoMix Random', pluginName: 'HypnoMix Random', script: 'hx_midi_random.lua', uniqueId: 'hx_midi_random.lua', offlineType: null },
+    { type: 'midi_echo', name: 'HypnoMix MIDI Echo', pluginName: 'HypnoMix MIDI Echo', script: 'hx_midi_echo.lua', uniqueId: 'hx_midi_echo.lua', offlineType: null },
+    { type: 'midi_cc', name: 'HypnoMix MIDI CC', pluginName: 'HypnoMix MIDI CC', script: 'hx_midi_cc.lua', uniqueId: 'hx_midi_cc.lua', offlineType: null },
+    { type: 'mpe_control', name: 'HypnoMix MPE Control', pluginName: 'HypnoMix MPE Control', script: 'hx_midi_mpe.lua', uniqueId: 'hx_midi_mpe.lua', offlineType: null },
+    { type: 'microtuner', name: 'HypnoMix Microtuner', pluginName: 'HypnoMix Microtuner', script: 'hx_midi_microtuner.lua', uniqueId: 'hx_midi_microtuner.lua', offlineType: null },
+    { type: 'midi_monitor', name: 'ACE MIDI Monitor', pluginName: 'ACE MIDI Monitor', script: 'midimon.lua', uniqueId: 'midimon.lua', offlineType: null },
+  ];
+
+  const REALTIME_BY_TYPE = Object.create(null);
+  REALTIME_CATALOG.forEach((def) => {
+    REALTIME_BY_TYPE[def.type] = def;
+    REALTIME_BY_TYPE[def.script] = def;
+    REALTIME_BY_TYPE[def.script.replace(/\.lua$/i, '')] = def;
+  });
+
+  function isInstrumentDevice(d) {
+    if (!d) return false;
+    if (d.isInstrument || d.kind === 'instrument' || d.kind === 'drum_rack') return true;
+    const text = [d.name || '', d.uid || '', d.uri || '', d.pluginId || ''].join(' ');
+    return /\b(simpler|sampler|synth|fluidsynth|sfizz|vital|surge|dexed|helm|odin|piano|organ|drum\s*rack)\b/i.test(text);
+  }
+
+  function isRealtimeMidiFxDevice(d) {
+    if (!d) return false;
+    if (d.kind === 'midifx' || d.isMidiFx) return true;
+    const text = [d.name || '', d.uid || '', d.uniqueId || '', d.pluginId || ''].join(' ').toLowerCase();
+    return REALTIME_CATALOG.some((r) => text.includes(r.script.toLowerCase()) || text.includes(r.pluginName.toLowerCase()));
+  }
+
+  /* Compute the pre-instrument insertion slot on a MIDI track so real-time MIDI FX process notes BEFORE the synth/sampler */
+  function preInstrumentPosition(track) {
+    const devs = (track && Array.isArray(track.devices)) ? track.devices : [];
+    for (let i = 0; i < devs.length; i++) {
+      if (isInstrumentDevice(devs[i])) return i;
+    }
+    let lastMidiFx = -1;
+    for (let i = 0; i < devs.length; i++) {
+      if (isRealtimeMidiFxDevice(devs[i])) lastMidiFx = i;
+    }
+    return lastMidiFx >= 0 ? lastMidiFx + 1 : 0;
+  }
+
+  function resolveRealtimePlugin(def) {
+    const discovered = (HX.liveEngine && Array.isArray(HX.liveEngine.plugins)) ? HX.liveEngine.plugins : [];
+    const stem = def.script.replace(/\.lua$/i, '').toLowerCase();
+    const hit = discovered.find((p) => {
+      if (!p) return false;
+      const nm = String(p.name || '').toLowerCase();
+      const uid = String(p.uniqueId || '').toLowerCase();
+      const pid = String(p.pluginId || '').toLowerCase();
+      return nm === def.pluginName.toLowerCase()
+        || uid.includes(def.script.toLowerCase())
+        || uid.includes(stem)
+        || pid.includes(stem);
+    });
+    if (hit) {
+      return {
+        pluginId: hit.pluginId || ('lua:' + def.script),
+        uniqueId: hit.uniqueId || def.uniqueId || def.script,
+        type: hit.type || 'Lua',
+        name: hit.name || def.pluginName,
+      };
+    }
+    return {
+      pluginId: 'lua:' + def.script,
+      uniqueId: def.uniqueId || def.script,
+      type: 'Lua',
+      name: def.pluginName,
+    };
+  }
+
+  function hasMcpTool(name) {
+    if (!HX.mcp) return false;
+    if (typeof HX.mcp.has === 'function') return !!HX.mcp.has(name);
+    if (Array.isArray(HX.mcp.tools) && HX.mcp.tools.length) return HX.mcp.tools.includes(name);
+    return true;
+  }
+
+  /* Insert a real-time Engine 0.6.0 Lua MIDI FX processor ahead of the track's instrument */
+  async function addRealtimeEffect(track, type, opts) {
+    if (!track) return null;
+    const def = REALTIME_BY_TYPE[type] || REALTIME_CATALOG.find((r) => r.name.toLowerCase() === String(type || '').toLowerCase());
+    if (!def) {
+      if (BY_TYPE[type]) return addEffect(track, type, opts);
+      throw new Error('Unknown real-time MIDI FX type: ' + type);
+    }
+    const position = (opts && Number.isFinite(Number(opts.position))) ? Math.max(0, Math.round(Number(opts.position))) : preInstrumentPosition(track);
+    const resolved = resolveRealtimePlugin(def);
+
+    if (HX.mcp && HX.mcp.connected) {
+      let res = null;
+      if (hasMcpTool('plugin_add_by_unique_id')) {
+        try {
+          res = await HX.mcp.call('plugin_add_by_unique_id', {
+            id: String(track.id),
+            uniqueId: resolved.uniqueId,
+            type: resolved.type || 'Lua',
+            position,
+          });
+        } catch (err) {
+          if (hasMcpTool('plugin_add_by_plugin_id')) {
+            res = await HX.mcp.call('plugin_add_by_plugin_id', {
+              id: String(track.id),
+              pluginId: resolved.pluginId,
+              position,
+            });
+          } else {
+            throw err;
+          }
+        }
+      } else if (hasMcpTool('plugin_add_by_plugin_id')) {
+        res = await HX.mcp.call('plugin_add_by_plugin_id', {
+          id: String(track.id),
+          pluginId: resolved.pluginId,
+          position,
+        });
+      }
+      const insertedIdx = (res && Number.isFinite(Number(res.pluginIndex))) ? Number(res.pluginIndex) : position;
+      if (!Array.isArray(track.devices)) track.devices = [];
+      const devEntry = {
+        id: 'rt_mfx_' + def.type + '_' + (++seq),
+        name: resolved.name,
+        uid: resolved.uniqueId,
+        pluginId: resolved.pluginId,
+        script: def.script,
+        kind: 'midifx',
+        isMidiFx: true,
+        realtime: true,
+        real: true,
+        on: true,
+        index: insertedIdx,
+        params: [],
+      };
+      track.devices.splice(Math.min(position, track.devices.length), 0, devEntry);
+      if (HX.liveEngine && typeof HX.liveEngine.refreshTrackDevices === 'function') {
+        try { await HX.liveEngine.refreshTrackDevices(track); } catch (_) {}
+      }
+      if (HX.emit) {
+        HX.emit('devices', track.id);
+        HX.emit('session-light');
+      }
+      if (HX.toast) HX.toast('Inserted real-time MIDI FX: ' + def.name, 2200);
+      return devEntry;
+    }
+
+    /* Offline / Demo fallback: add to track.midiFx when offline processor exists, plus pre-instrument device entry */
+    if (def.offlineType && BY_TYPE[def.offlineType]) {
+      return addEffect(track, def.offlineType, opts);
+    }
+    if (!Array.isArray(track.devices)) track.devices = [];
+    const demoDev = {
+      id: 'rt_mfx_' + def.type + '_' + (++seq),
+      name: def.pluginName,
+      uid: def.uniqueId,
+      pluginId: 'lua:' + def.script,
+      script: def.script,
+      kind: 'midifx',
+      isMidiFx: true,
+      realtime: true,
+      real: false,
+      on: true,
+      index: position,
+      params: [],
+    };
+    track.devices.splice(Math.min(position, track.devices.length), 0, demoDev);
+    if (HX.emit) HX.emit('devices', track.id);
+    return demoDev;
+  }
+
   let seq = 0;
 
   function clamp(v, lo, hi) {
@@ -518,9 +696,15 @@
   HX.midiFx = {
     CATALOG,
     BY_TYPE,
+    REALTIME_CATALOG,
+    REALTIME_BY_TYPE,
     SCALES,
     NOTE_NAMES,
     createEffect,
+    preInstrumentPosition,
+    resolveRealtimePlugin,
+    addRealtimeEffect,
+    isRealtimeMidiFxDevice,
     applyArpeggiator,
     applyChord,
     applyScale,
