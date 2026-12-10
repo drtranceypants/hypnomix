@@ -1258,14 +1258,15 @@ local RGc = nil     -- resolved current genre
 local RPc = nil     -- resolved current program (nil = Static)
 
 local CFG = {}      -- block-constant coefficients
-local E = { env = 0.0 }  -- dry envelope for ducking
+local E = { env = 0.0, att = 0.02, rel = 0.0003 }  -- dry envelope for ducking
 
 -- module state tables
 local SPL = { st = { 0, 0, 0, 0, 0, 0, 0, 0 }, a1 = 0, a2 = 0, a3 = 0 }
 local F   = { on = false, st = { 0, 0, 0, 0, 0, 0, 0, 0 }, t = 0, two = false, a1 = 0, a2 = 0, a3 = 0, b1 = 0, b2 = 0, b3 = 0,
 	kA = 1.4142, kB = 1.0, gc = 1.0 }
-local D   = { on = false, g = 1.0, comp = 1.0, t = 0, ta = 0.5, m0 = 0.0, dm = 0.0,
-	lp1 = 0.0, lp2 = 0.0, xm1 = 0.0, ym1 = 0.0, xm2 = 0.0, ym2 = 0.0 }
+local D   = { on = false, g = 1.0, comp = 1.0, t = 0, ta = 0.5, m0 = 0.0, dm = 0.0, dcr = 0.995,
+	lp1 = 0.0, lp2 = 0.0, xm1 = 0.0, ym1 = 0.0, xm2 = 0.0, ym2 = 0.0,
+	os1 = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, os2 = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 } }
 local C   = { on = false, q = 1.0, div = 1, cnt = 0, hl = 0.0, hr = 0.0, m0 = 0.0, dm = 0.0 }
 local M   = { on = false, t = 0, ph = 0.0, inc = 0.0, depth = 0.3, fb = 0.2, m0 = 0.0, dm = 0.0, w = 1, n = 1024,
 	bl = nil, br = nil, fbl = 0.0, fbr = 0.0, nst = 4, ap = 0.0, apl = {}, apr = {}, fl = 0.0, fr = 0.0 }
@@ -1282,18 +1283,18 @@ local R   = { on = false, ty = 0, m0 = 0.0, dm = 0.0, dirty = false, nap = 2,
 	cb = nil, cn = 1, ci = {}, cl = {}, cd = {}, cf = {}, dmp = 0.3, an = 1, ai = {}, al = {}, apb = {},
 	pb = nil, pn = 1, pw = 1, pd = 100.0, hpa = 0.01, lpa = 0.5, hs = 0.0, ls = 0.0, duck = 0.0,
 	shim = false, sph = 0.0, ginc = 0.0, gate = false, gl = 0.0, gh = 0, gg = 0.0, gbeats = 1.0, lvl = 0.5,
-	oal = {}, oar = {}, oi = {}, oln = {}, ienv = 0.0 }
+	oal = {}, oar = {}, oi = {}, oln = {}, ienv = 0.0, gdec = 0.9995, gatt = 0.05, grel = 0.012 }
 local PM  = { on = false, rate = 1.0, rel = 0.6, curve = 1.0, depth = 0.0, d0 = 0.0, dd = 0.0, g = 1.0, ga = 0.1 }
 local GL  = { on = false, ratio = 2.0, thr = -18.0, aa = 0.01, ar = 0.001, mix = 1.0, m0 = 0.0, dm = 0.0,
 	pw = 0.0, gr = 0.0, g = 1.0, ap = 0.0, dcnt = 0, tg = 1.0, pa = 0.01, gs = 0.02, tgt = 1.0 }
 local W   = { on = false, a0 = 1.0, da = 0.0, keep = true, ls = 0.0, lc = 0.1 }
 local TP  = { on = false, wow = 0.0, flut = 0.0, noise = 0.0, crack = 0.0, w = 1, n = 1, bl = nil, br = nil,
 	pw = 0.0, pf = 0.0, inc_w = 0.0, inc_f = 0.0, aw = 0.0, af = 0.0, nl = 0.0, nr = 0.0, ck = 0.0, ckr = 0.0,
-	nlp = 0.0, nrp = 0.0, base = 100.0, mod = false, dirty = false }
+	nlp = 0.0, nrp = 0.0, base = 100.0, mod = false, dirty = false, ck_p = 6e-5, ck_d = 0.55 }
 local TS  = { st = 0, n = 1, w = 1, bl = nil, br = nil, r = 1.0, rd = 0.99, dly = 2.0, fade = 1.0, fa = 0.01, wait = false }
 local LM  = { d = 0.0, w = 0.0, g = 1.0, ad = 0.0, aw = 0.0, ag = 0.0 }
 local O   = { ceil = 0.891, c0 = 1.0, dc = 0.0, pk = 0.0, rel = 0.9998, lg = 1.0, gd0 = 1.0, gd1 = 0.0, gw0 = 0.0, gw1 = 0.0,
-	dwd = 0.0, dww = 0.0, wet_on = true }
+	dwd = 0.0, dww = 0.0, wet_on = true, w = 1.0, init = false }
 
 -- ---------------------------------------------------------------------------
 -- Audio memory
@@ -1347,6 +1348,7 @@ local function reset_audio()
 	zero(R.pb, R.pn); zero(M.bl, M.n); zero(M.br, M.n); zero(TP.bl, TP.n); zero(TP.br, TP.n)
 	for i = 1, 8 do SPL.st[i] = 0.0; F.st[i] = 0.0 end
 	D.lp1, D.lp2, D.xm1, D.ym1, D.xm2, D.ym2 = 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+	for i = 1, 12 do D.os1[i] = 0.0; D.os2[i] = 0.0 end
 	C.cnt, C.hl, C.hr = 0, 0.0, 0.0
 	M.fl, M.fr, M.ph = 0.0, 0.0, 0.0
 	for i = 1, 8 do M.apl[i] = 0.0; M.apr[i] = 0.0 end
@@ -1357,7 +1359,7 @@ local function reset_audio()
 	DL.w = 1; DL.dirty = false
 	TH.s1l, TH.s1r, TH.s2l, TH.s2r = 0.0, 0.0, 0.0, 0.0
 	TH.w = 1; TH.on = false; TH.snd = 0.0; TH.snd_t = 0.0; TH.og = 0.0; TH.dirty = false
-	R.hs, R.ls, R.pw, R.ienv, R.gg, R.gh = 0.0, 0.0, 1, 0.0, 0.0, 0
+	R.hs, R.ls, R.pw, R.ienv, R.gg, R.gh, R.sph = 0.0, 0.0, 1, 0.0, 0.0, 0, 0.0
 	for j = 1, 8 do R.ci[j] = 1; R.cd[j] = 0.0 end
 	for j = 1, 10 do R.ai[j] = 1 end
 	R.dirty = false
@@ -1367,7 +1369,7 @@ local function reset_audio()
 	TP.w, TP.pw, TP.pf, TP.ck, TP.ckr, TP.nlp, TP.nrp, TP.dirty = 1, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, false
 	TS.st, TS.w, TS.r, TS.fade, TS.wait = 0, 1, 1.0, 1.0, false
 	LM.d, LM.w, LM.g = 0.0, 0.0, 1.0
-	O.pk, O.lg = 0.0, 1.0
+	O.pk, O.lg, O.init = 0.0, 1.0, false
 	E.env = 0.0
 	DL.m0, DL.dm, R.m0, R.dm, M.m0, M.dm, D.m0, D.dm, C.m0, C.dm = 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
 	S.nanflag = false
@@ -1703,6 +1705,10 @@ local function control(m, b0, bps, bpm)
 		local a, mx = CUR[K.d_amt], CUR[K.d_mix]
 		local on = a > 0.01 and (mx > 0.01 or PRV[K.d_mix] > 0.01)
 		if on then
+			if not D.on then
+				D.lp1, D.lp2, D.xm1, D.ym1, D.xm2, D.ym2 = 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+				for i = 1, 12 do D.os1[i] = 0.0; D.os2[i] = 0.0 end
+			end
 			D.g = 1.0 + a * a * 10.0
 			D.comp = 1.0 / sqrt(D.g)
 			D.ta = 1.0 - exp(-TWO_PI * clamp(CUR[K.d_tone], 500.0, sr * 0.4) / sr)
@@ -1792,7 +1798,7 @@ local function control(m, b0, bps, bpm)
 			if ty == 3 then dt = clamp(0.075 * (CUR[K.y_div] / 0.5) ^ 0.5, 0.045, 0.11) * sr
 			elseif ty == 4 then dt = 0.1 * sr end
 			DL.dt = clamp(dt, 48.0, DL.n - 8.0)
-			DL.ds = 1.0 - exp(-m / (0.06 * sr))
+			DL.ds = 1.0 - exp(-1.0 / (0.06 * sr))
 			local fb = CUR[K.y_fb]
 			if ty == 2 then fb = fb * 1.15 elseif ty == 4 then fb = fb * 0.2 end
 			DL.fb = clamp(fb, 0.0, 0.85)
@@ -1908,11 +1914,22 @@ local function control(m, b0, bps, bpm)
 	do
 		O.ceil = 10.0 ^ (P.ceil / 20.0)
 		local w = clamp(P.wet, 0.0, 1.0)
-		local gd1, gw1 = cos(w * PI * 0.5), sin(w * PI * 0.5)
-		O.gd0, O.gw0 = O.gd1, O.gw1
-		O.gd1, O.gw1 = gd1, gw1
-		O.dwd, O.dww = (gd1 - O.gd0) * inv, (gw1 - O.gw0) * inv
-		O.wet_on = w > 0.004
+		if not O.init then
+			O.w = w
+			local gd1, gw1 = cos(w * PI * 0.5), sin(w * PI * 0.5)
+			O.gd0, O.gw0 = gd1, gw1
+			O.gd1, O.gw1 = gd1, gw1
+			O.dwd, O.dww = 0.0, 0.0
+			O.init = true
+		else
+			local wn = w + (O.w - w) * as
+			O.w = wn
+			local gd1, gw1 = cos(wn * PI * 0.5), sin(wn * PI * 0.5)
+			O.gd0, O.gw0 = O.gd1, O.gw1
+			O.gd1, O.gw1 = gd1, gw1
+			O.dwd, O.dww = (gd1 - O.gd0) * inv, (gw1 - O.gw0) * inv
+		end
+		O.wet_on = (w > 0.004) or (O.gw0 > 0.004) or (O.gw1 > 0.004)
 		LM.ad = 1.0 - exp(-m / (2.0 * sr))
 		LM.ag = 1.0 - exp(-m / (0.5 * sr))
 	end
@@ -1953,16 +1970,55 @@ local function f_filter(l, r)
 	return filt1(1, l), filt1(3, r)
 end
 
-local function drive1(x, which)
-	local u = x * D.g
-	local ty = D.t
-	local y
-	if ty == 0 then y = tanh_a(u)
-	elseif ty == 1 then y = tanh_a(u * 0.85 + 0.22) - TUBE_OFS
+-- 4x polyphase elliptic half-band IIR coefficients (Stage 1: 63.8 dB @ fp=0.21; Stage 2: 62.2 dB @ fp=0.125)
+local HB1A1, HB1A2 = 0.0919947238, 0.5844608270
+local HB1B1, HB1B2 = 0.3171081174, 0.8541800687
+local HB2A,  HB2B  = 0.1380249941, 0.5846832575
+
+local function shape_drv(u, ty)
+	if ty == 0 then return tanh_a(u)
+	elseif ty == 1 then return tanh_a(u * 0.85 + 0.22) - TUBE_OFS
 	elseif ty == 2 then
-		if u > 1.0 then y = 1.0 elseif u < -1.0 then y = -1.0 else y = 1.5 * (u - u * u * u * 0.33333333) end
-	else y = tanh_a(u * 2.5 + 0.3 * u * u) end
-	y = y * D.comp
+		if u > 1.0 then return 1.0 elseif u < -1.0 then return -1.0 else return 1.5 * (u - u * u * u * 0.33333333) end
+	else return tanh_a(u * 2.5 + 0.3 * u * u) end
+end
+
+local function drive1(x, which)
+	local os = (which == 1) and D.os1 or D.os2
+	local g, ty = D.g, D.t
+	local xi = x + DNRM
+
+	-- 1x -> 2x polyphase half-band upsample
+	local t0 = os[1] + HB1A1 * xi; os[1] = xi - HB1A1 * t0
+	local s0 = os[2] + HB1A2 * t0; os[2] = t0 - HB1A2 * s0
+	local t1 = os[3] + HB1B1 * xi; os[3] = xi - HB1B1 * t1
+	local s1 = os[4] + HB1B2 * t1; os[4] = t1 - HB1B2 * s1
+
+	-- 2x -> 4x, waveshape, 4x -> 2x (sample s0)
+	local q0 = os[5] + HB2A * s0; os[5] = s0 - HB2A * q0
+	local q1 = os[6] + HB2B * s0; os[6] = s0 - HB2B * q1
+	local w0 = shape_drv(q0 * g, ty)
+	local w1 = shape_drv(q1 * g, ty)
+	local da = os[7] + HB2A * w1; os[7] = w1 - HB2A * da
+	local db = os[8] + HB2B * w0; os[8] = w0 - HB2B * db
+	local r0 = 0.5 * (da + db)
+
+	-- 2x -> 4x, waveshape, 4x -> 2x (sample s1)
+	local q2 = os[5] + HB2A * s1; os[5] = s1 - HB2A * q2
+	local q3 = os[6] + HB2B * s1; os[6] = s1 - HB2B * q3
+	local w2 = shape_drv(q2 * g, ty)
+	local w3 = shape_drv(q3 * g, ty)
+	da = os[7] + HB2A * w3; os[7] = w3 - HB2A * da
+	db = os[8] + HB2B * w2; os[8] = w2 - HB2B * db
+	local r1 = 0.5 * (da + db)
+
+	-- 2x -> 1x polyphase half-band downsample
+	t0 = os[9]  + HB1A1 * r1; os[9]  = r1 - HB1A1 * t0
+	local ya = os[10] + HB1A2 * t0; os[10] = t0 - HB1A2 * ya
+	t1 = os[11] + HB1B1 * r0; os[11] = r0 - HB1B1 * t1
+	local yb = os[12] + HB1B2 * t1; os[12] = t1 - HB1B2 * yb
+	local y = 0.5 * (ya + yb) * D.comp
+
 	local lp
 	if which == 1 then
 		lp = D.lp1 + D.ta * (y - D.lp1) + DNRM
@@ -1973,10 +2029,11 @@ local function drive1(x, which)
 	end
 	if ty == 1 or ty == 3 then
 		local o
+		local dcr = D.dcr
 		if which == 1 then
-			o = lp - D.xm1 + 0.995 * D.ym1; D.xm1 = lp; D.ym1 = o
+			o = lp - D.xm1 + dcr * D.ym1; D.xm1 = lp; D.ym1 = o
 		else
-			o = lp - D.xm2 + 0.995 * D.ym2; D.xm2 = lp; D.ym2 = o
+			o = lp - D.xm2 + dcr * D.ym2; D.xm2 = lp; D.ym2 = o
 		end
 		lp = o
 	end
@@ -2202,15 +2259,16 @@ local function f_reverb(l, r)
 	local shim = R.shim
 	if shim then
 		R.sph = R.sph + R.ginc
-		if R.sph > 1.0 then R.sph = R.sph - 1.0 end
+		if R.sph >= 100.0 then R.sph = R.sph - 100.0 end
 	end
 	for j = 1, 8 do
 		local buf, len = R.cb[j], R.cl[j]
 		local i = R.ci[j]
 		local y
 		if shim then
-			local dly = len - 1.0 + 0.0006 * srate * sin(TWO_PI * (R.sph * (1.0 + j * 0.13) + j * 0.21))
-			y = rdf(buf, len + 2, i, clamp(dly, 4.0, len))
+			local mod_max = 0.0006 * srate
+			local dly = len - 1.0 - mod_max + mod_max * sin(TWO_PI * (R.sph * (1.0 + j * 0.13) + j * 0.21))
+			y = rdf(buf, len, i, clamp(dly, 4.0, max(4.0, len - 1.0)))
 		else
 			y = buf[i]
 		end
@@ -2230,11 +2288,11 @@ local function f_reverb(l, r)
 	local g = mx * R.lvl
 	if R.gate then
 		local lvl = abs(mn) * 4.0
-		R.ienv = max(lvl, R.ienv * 0.9995)
+		R.ienv = max(lvl, R.ienv * R.gdec)
 		if R.ienv > 0.03 then R.gh = floor(R.gbeats * 60.0 / S.bpm * srate) end
 		local tg = 0.0
 		if R.gh > 0 then R.gh = R.gh - 1; tg = 1.0 end
-		R.gg = R.gg + (tg - R.gg) * ((tg > R.gg) and 0.05 or 0.012)
+		R.gg = R.gg + (tg - R.gg) * ((tg > R.gg) and R.gatt or R.grel)
 		g = g * R.gg
 	end
 	if R.duck > 0.2 then g = g * 10.0 ^ (-R.duck * min(1.0, E.env * 4.0) / 20.0) end
@@ -2270,7 +2328,7 @@ local function f_glue(l, r)
 		else GL.gr = GL.gr + (tgt - GL.gr) * GL.ar end
 		GL.tgt = 10.0 ^ (-GL.gr / 20.0)
 	end
-	GL.g = GL.g + (GL.tgt - GL.g) * 0.02
+	GL.g = GL.g + (GL.tgt - GL.g) * GL.gs
 	local g = GL.g
 	return l + (l * g - l) * mx, r + (r * g - r) * mx
 end
@@ -2299,8 +2357,9 @@ local function f_tape(l, r)
 	if TP.mod then
 		TP.bl[w] = l + DNRM; TP.br[w] = r + DNRM
 		local pw, pf = TP.pw + TP.inc_w, TP.pf + TP.inc_f
-		if pw > TWO_PI then pw = pw - TWO_PI end
-		if pf > TWO_PI then pf = pf - TWO_PI end
+		local wrap100 = 100.0 * TWO_PI
+		if pw >= wrap100 then pw = pw - wrap100 end
+		if pf >= wrap100 then pf = pf - wrap100 end
 		TP.pw, TP.pf = pw, pf
 		local base = TP.base
 		local dl = base + TP.aw * sin(pw) + TP.af * sin(pf)
@@ -2317,12 +2376,12 @@ local function f_tape(l, r)
 		TP.nlp, TP.nrp = a, b
 	end
 	if TP.crack > 0.01 then
-		if lcg() < TP.crack * 6e-5 then
+		if lcg() < TP.crack * TP.ck_p then
 			TP.ck = (lcg() * 2.0 - 1.0) * (0.04 + 0.12 * TP.crack)
 			TP.ckr = (lcg() * 2.0 - 1.0) * (0.04 + 0.12 * TP.crack)
 		end
 		yl = yl + TP.ck; yr = yr + TP.ckr
-		TP.ck = TP.ck * 0.55; TP.ckr = TP.ckr * 0.55
+		TP.ck = TP.ck * TP.ck_d; TP.ckr = TP.ckr * TP.ck_d
 	end
 	return yl, yr
 end
@@ -2389,7 +2448,7 @@ local function run_sub(m, first, i0, il, ir, ol, or_)
 		if wet_on then
 			if duck_need then
 				local a = max(abs(hl), abs(hr))
-				if a > E.env then E.env = E.env + (a - E.env) * 0.02 else E.env = E.env + (a - E.env) * 0.0003 end
+				if a > E.env then E.env = E.env + (a - E.env) * E.att else E.env = E.env + (a - E.env) * E.rel end
 			end
 			if f_on then wl, wr = f_filter(wl, wr) end
 			if d_on then wl, wr = f_drive(wl, wr) end
@@ -2452,6 +2511,17 @@ end
 -- ---------------------------------------------------------------------------
 function dsp_init(rate)
 	srate = (rate and rate > 8000) and rate or 48000.0
+	local r48 = 48000.0 / srate
+	O.rel = exp(log(0.9998) * r48)
+	D.dcr = 0.995 ^ r48
+	GL.gs = 1.0 - 0.98 ^ r48
+	E.att = 1.0 - 0.98 ^ r48
+	E.rel = 1.0 - 0.9997 ^ r48
+	R.gdec = 0.9995 ^ r48
+	R.gatt = 1.0 - 0.95 ^ r48
+	R.grel = 1.0 - 0.988 ^ r48
+	TP.ck_p = 6e-5 * r48
+	TP.ck_d = 0.55 ^ r48
 	alloc_memory()
 	resolve_all()
 	reset_audio()
