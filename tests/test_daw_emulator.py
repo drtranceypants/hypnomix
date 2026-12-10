@@ -1,11 +1,13 @@
-"""Tests for HypnoMix Studio DAW Emulator (Ableton Live, PT-style, Logic-style).
+"""Tests for HypnoMix Studio DAW Emulator (GB-style, Ableton Live, PT-style, Logic-style).
 
 Verifies:
 - index.html wiring (CSS links, JS scripts, menu/status DOM, pre-paint hx_emulator restore)
-- CSS structure, balanced braces, strict [data-emulator="..."] scoping, and WCAG AA contrast
-- Node DOM runtime behavior for emulator switching, persistence, default restore, and all
-  three DAW emulator hotkey/tool/pointer workflows (Ableton Live, PT-style, Logic-style),
-  real HX.commit region ops, and keyboard accessibility/view guards.
+- CSS structure, balanced braces, strict [data-emulator="..."] scoping, Safari 15.6.1 compat,
+  z-index layering below modals, single-box toolbar rules, and WCAG AA contrast across all 5 layouts
+- Node DOM runtime behavior for 5-way emulator switching, persistence, default restore, toolbar
+  uniqueness, zero leaked classes/dataset flags, and all four DAW emulator hotkey/tool/pointer
+  workflows (GB-style, Ableton Live, PT-style, Logic-style), real HX.commit region ops, and
+  keyboard accessibility/noEngine/modal/view guards.
 """
 
 from __future__ import annotations
@@ -22,14 +24,22 @@ DAW_DIR = ROOT / "hypnomix" / "app" / "daw"
 CSS_DIR = DAW_DIR / "css"
 INDEX_HTML_PATH = DAW_DIR / "index.html"
 
-EMULATOR_CSS_FILES = (
+INDEX_HTML_CSS_FILES = (
     "emulator.css",
     "emulator_ableton.css",
     "emulator_pt.css",
     "emulator_logic.css",
 )
 
-EMULATOR_IDS = ("ableton", "pt", "logic")
+EMULATOR_CSS_FILES = (
+    "emulator.css",
+    "emulator_ableton.css",
+    "emulator_pt.css",
+    "emulator_logic.css",
+    "emulator_gb.css",
+)
+
+EMULATOR_IDS = ("gb", "ableton", "pt", "logic")
 
 
 def _hex_to_rgb(h: str) -> tuple[float, float, float]:
@@ -126,15 +136,29 @@ _EMU_HARNESS_EXTRA = r"""
       get() { return this.children[0] || null; },
       configurable: true,
     });
+    el.removeChild = function (c) {
+      if (!c) return c;
+      const idx = this.children.indexOf(c);
+      if (idx >= 0) this.children.splice(idx, 1);
+      if (c.parentNode === this) c.parentNode = null;
+      if (c.parentElement === this) c.parentElement = null;
+      return c;
+    };
     el.appendChild = function (c) {
       if (!c) return c;
+      if (c.parentNode && c.parentNode !== this && typeof c.parentNode.removeChild === 'function') {
+        c.parentNode.removeChild(c);
+      }
       c.parentNode = this;
       c.parentElement = this;
-      this.children.push(c);
+      if (!this.children.includes(c)) this.children.push(c);
       return c;
     };
     el.insertBefore = function (c, ref) {
       if (!c) return c;
+      if (c.parentNode && typeof c.parentNode.removeChild === 'function') {
+        c.parentNode.removeChild(c);
+      }
       c.parentNode = this;
       c.parentElement = this;
       const idx = ref ? this.children.indexOf(ref) : -1;
@@ -246,7 +270,8 @@ _EMU_HARNESS_EXTRA = r"""
   const btnStart = document.createElement('button'); btnStart.id = 'btnStart';
   const togDevices = document.createElement('button'); togDevices.id = 'togDevices';
   const togBrowser = document.createElement('button'); togBrowser.id = 'togBrowser';
-  body.append(app, emuWrap, btnViewEmu, statusPill, btnDraw, btnRec, btnLoop, btnMetro, btnStart, togDevices, togBrowser);
+  const topCountIn = document.createElement('select'); topCountIn.id = 'topCountIn'; topCountIn.value = '0';
+  body.append(app, emuWrap, btnViewEmu, statusPill, btnDraw, btnRec, btnLoop, btnMetro, btnStart, togDevices, togBrowser, topCountIn);
 })();
 """
 
@@ -259,7 +284,7 @@ class TestDawEmulatorWiring(unittest.TestCase):
     def test_index_html_links_css_scripts_dom_and_prepaint_restore(self) -> None:
         html = INDEX_HTML_PATH.read_text(encoding="utf-8")
 
-        for css_name in EMULATOR_CSS_FILES:
+        for css_name in INDEX_HTML_CSS_FILES:
             self.assertIn(f'href="css/{css_name}"', html, f"index.html missing CSS link for {css_name}")
 
         self.assertIn('<script src="js/emulator.js"></script>', html, "index.html missing js/emulator.js")
@@ -331,7 +356,7 @@ class TestDawEmulatorCSS(unittest.TestCase):
                     if depth == 0 and not in_keyframes:
                         buf.append(ch)
 
-    def test_wcag_aa_contrast_all_three_emulators(self) -> None:
+    def test_wcag_aa_contrast_all_four_emulators(self) -> None:
         for emu_id in EMULATOR_IDS:
             css = (CSS_DIR / f"emulator_{emu_id}.css").read_text(encoding="utf-8")
             v = _extract_emulator_vars(css, emu_id)
@@ -346,6 +371,37 @@ class TestDawEmulatorCSS(unittest.TestCase):
                         4.5,
                         f"Emulator {emu_id}: {tx} ({v[tx]}) on {bg} ({v[bg]}) contrast {ratio:.2f} < 4.5",
                     )
+
+    def test_no_double_boxed_toolbar_and_safe_z_index_and_webkit_order(self) -> None:
+        for emu_id in EMULATOR_IDS:
+            css = _strip_css_comments((CSS_DIR / f"emulator_{emu_id}.css").read_text(encoding="utf-8"))
+            # Never combine #emulatorToolbar and .emu-bar-<id> in the same padding/border rule
+            self.assertNotRegex(
+                css,
+                rf"#emulatorToolbar\s*,\s*html\[data-emulator=\"{emu_id}\"\]\s+\.emu-bar-{emu_id}",
+                f"emulator_{emu_id}.css double-boxes #emulatorToolbar and .emu-bar-{emu_id}",
+            )
+            # -webkit-backdrop-filter must always precede backdrop-filter
+            for m in re.finditer(r"\{([^{}]*)\}", css):
+                block = m.group(1)
+                bf = re.search(r"(?<!-webkit-)backdrop-filter\s*:", block)
+                if bf:
+                    wbf = re.search(r"-webkit-backdrop-filter\s*:", block)
+                    self.assertIsNotNone(wbf, f"emulator_{emu_id}.css missing -webkit-backdrop-filter")
+                    self.assertLess(
+                        wbf.start(),
+                        bf.start(),
+                        f"emulator_{emu_id}.css must place -webkit-backdrop-filter before backdrop-filter",
+                    )
+            # Every floating emulator popover z-index must stay strictly below modals (#settingsOverlay = 120, .overlay = 500)
+            for zm in re.finditer(r"z-index\s*:\s*(\d+)", css):
+                self.assertLess(int(zm.group(1)), 120, f"emulator_{emu_id}.css z-index {zm.group(1)} collides with modals (>=120)")
+
+        gb_css = (CSS_DIR / "emulator_gb.css").read_text(encoding="utf-8")
+        self.assertIn(".tr-island-lcd", gb_css)
+        self.assertIn(".emu-gb-scope-pill", gb_css)
+        self.assertIn(".emu-gb-quickhelp-pop", gb_css)
+        self.assertIn('data-layout-mode="simple"', gb_css)
 
 
 class TestDawEmulatorRuntime(unittest.TestCase):
@@ -374,7 +430,7 @@ const initial = {
 };
 
 const switches = {};
-for (const emu of ['ableton', 'pt', 'logic']) {
+for (const emu of ['ableton', 'pt', 'logic', 'gb']) {
   HX.emulator.set(emu, { silent: true });
   const bar = document.querySelector('#emulatorToolbar');
   const pill = document.querySelector('#emuStatusPill');
@@ -385,22 +441,39 @@ for (const emu of ['ableton', 'pt', 'logic']) {
     stored: window.localStorage.getItem('hx_emulator'),
     keymap: HX.getKeymap(),
     toolbarHidden: bar.hidden,
+    toolbarCount: document.querySelectorAll('#emulatorToolbar').length,
     pillHidden: pill.hidden,
     pillText: pill.textContent,
   };
 }
 
+// Verify 5-way cycle covers all 5 layouts and returns cleanly without duplicates or leaks
 HX.emulator.set('default', { silent: true });
+const cycled = [];
+for (let i = 0; i < 5; i++) {
+  cycled.push(HX.emulator.cycle({ silent: true }));
+}
+HX.emulator.ensureToolbar();
+HX.emulator.ensureMenuItems();
+const emuPopEl = document.querySelector('#emulatorPop');
+const gbMenuItems = emuPopEl ? emuPopEl.querySelectorAll('[data-emulator-pick="gb"]').length : 0;
+
 const restored = {
   id: HX.emulator.get(),
   isDefault: HX.emulator.isDefault(),
   dataset: document.documentElement.dataset.emulator,
+  emuCursor: document.documentElement.dataset.emuCursor || null,
   stored: window.localStorage.getItem('hx_emulator'),
   toolbarHidden: document.querySelector('#emulatorToolbar').hidden,
+  toolbarCount: document.querySelectorAll('#emulatorToolbar').length,
   pillHidden: document.querySelector('#emuStatusPill').hidden,
   theme: HX.themes.getTheme(),
   scheme: HX.themes.getScheme(),
   keymap: HX.getKeymap(),
+  cycled,
+  gbMenuItems,
+  emulatorIds: HX.emulator.EMULATORS.map((e) => e.id),
+  gbDef: HX.emulator.getDef('gb'),
 };
 
 console.log(JSON.stringify({ initial, switches, restored }));
@@ -411,7 +484,7 @@ console.log(JSON.stringify({ initial, switches, restored }));
         self.assertTrue(res["initial"]["toolbarHidden"])
         self.assertTrue(res["initial"]["pillHidden"])
 
-        expected_km = {"ableton": "ableton", "pt": "pt", "logic": "logic"}
+        expected_km = {"ableton": "ableton", "pt": "pt", "logic": "logic", "gb": "logic"}
         for emu, km in expected_km.items():
             sw = res["switches"][emu]
             self.assertEqual(sw["id"], emu)
@@ -420,17 +493,27 @@ console.log(JSON.stringify({ initial, switches, restored }));
             self.assertEqual(sw["stored"], emu)
             self.assertEqual(sw["keymap"], km)
             self.assertFalse(sw["toolbarHidden"])
+            self.assertEqual(sw["toolbarCount"], 1)
             self.assertFalse(sw["pillHidden"])
             self.assertTrue(len(sw["pillText"]) > 0)
 
         self.assertEqual(res["restored"]["id"], "default")
         self.assertTrue(res["restored"]["isDefault"])
         self.assertEqual(res["restored"]["stored"], "default")
+        self.assertIsNone(res["restored"]["emuCursor"])
         self.assertTrue(res["restored"]["toolbarHidden"])
+        self.assertEqual(res["restored"]["toolbarCount"], 1)
         self.assertTrue(res["restored"]["pillHidden"])
         self.assertEqual(res["restored"]["theme"], "midnight")
         self.assertEqual(res["restored"]["scheme"], "cyan")
         self.assertEqual(res["restored"]["keymap"], "reaper")
+        self.assertEqual(set(res["restored"]["cycled"]), {"default", "gb", "logic", "pt", "ableton"})
+        self.assertEqual(res["restored"]["cycled"][-1], "default")
+        self.assertEqual(res["restored"]["gbMenuItems"], 1)
+        self.assertEqual(res["restored"]["gbDef"]["name"], "GB-style")
+        self.assertEqual(res["restored"]["gbDef"]["shortName"], "GB")
+        self.assertEqual(res["restored"]["gbDef"]["badge"], "Home Studio")
+        self.assertEqual(res["restored"]["gbDef"]["keymap"], "logic")
 
     def test_ableton_hotkeys_and_click_behaviors(self) -> None:
         script = _emu_harness() + r"""
@@ -1014,6 +1097,193 @@ console.log(JSON.stringify({
         self.assertEqual(res["callsAfterGridClick"], 2)
         self.assertFalse(res["snapAfterF2"])
         self.assertEqual(res["callsAfterF2"], 3)
+
+    def test_gb_style_hotkeys_smart_controls_scope_quick_help_and_clean_switch(self) -> None:
+        script = _emu_harness() + r"""
+load('util.js');
+load('shortcuts.js');
+load('themes.js');
+load('emulator.js');
+load('emulator_behaviors.js');
+
+const HX = window.HX;
+const log = [];
+const commits = [];
+let beat = 8;
+const clip = { id: 'c1', name: 'Acoustic', start: 0, len: 16, muted: false };
+const t1 = { id: 't1', name: 'Guitar', clips: [clip] };
+const master = { id: 'master', name: 'Master', isMaster: true, clips: [] };
+HX.S = {
+  ui: { view: 'arrange', zoom: 1, clipId: 'c1', trackId: 't1', bottomOpen: false, countIn: '0' },
+  transport: { loop: false },
+  session: { tracks: [t1], master },
+};
+HX.findClip = (id) => (id === 'c1' ? { track: t1, clip } : null);
+HX.pos = () => beat;
+HX.locate = (b) => { beat = b; log.push(['locate', b]); };
+HX.select = (id) => { HX.S.ui.trackId = id; log.push(['select', id]); };
+HX.openMasterDevices = () => { HX.S.ui.trackId = master.id; HX.S.ui.bottomOpen = true; log.push(['openMasterDevices']); };
+HX.toggleBottom = () => { HX.S.ui.bottomOpen = !HX.S.ui.bottomOpen; log.push(['toggleBottom', HX.S.ui.bottomOpen]); };
+HX.zoomBy = (f) => { HX.S.ui.zoom *= f; log.push(['zoomBy', f > 1 ? 'in' : 'out']); };
+HX.toggleLoop = () => { HX.S.transport.loop = !HX.S.transport.loop; log.push(['loop', HX.S.transport.loop]); };
+HX.commit = (label, ops) => {
+  commits.push({ label, ops });
+  ops.forEach((o) => { if (o.param === 'regionMute') clip.muted = o.after; });
+};
+document.querySelector('#btnRec').addEventListener('click', () => log.push(['btnRec']));
+document.querySelector('#btnLoop').addEventListener('click', () => { HX.S.transport.loop = !HX.S.transport.loop; log.push(['btnLoop']); });
+document.querySelector('#btnMetro').addEventListener('click', () => log.push(['btnMetro']));
+document.querySelector('#togDevices').addEventListener('click', () => { HX.S.ui.bottomOpen = !HX.S.ui.bottomOpen; log.push(['togDevices']); });
+document.querySelector('#togBrowser').addEventListener('click', () => log.push(['togBrowser']));
+document.querySelector('#btnStart').addEventListener('click', () => { beat = 0; log.push(['btnStart']); });
+
+HX.emulator.set('gb', { silent: true });
+
+// Smart Controls Track / Master pill
+document.querySelector('#btnGbScopeMaster').click();
+const afterMasterClick = {
+  scope: HX.emulator.getToolState().gbSmartControlsTab,
+  trackId: HX.S.ui.trackId,
+  masterPressed: document.querySelector('#btnGbScopeMaster').getAttribute('aria-pressed'),
+  trackPressed: document.querySelector('#btnGbScopeTrack').getAttribute('aria-pressed'),
+};
+document.querySelector('#btnGbScopeTrack').click();
+const afterTrackClick = {
+  scope: HX.emulator.getToolState().gbSmartControlsTab,
+  trackId: HX.S.ui.trackId,
+  masterPressed: document.querySelector('#btnGbScopeMaster').getAttribute('aria-pressed'),
+  trackPressed: document.querySelector('#btnGbScopeTrack').getAttribute('aria-pressed'),
+};
+
+// Count-In toggle via Shift+K and button
+document.dispatchKey({ key: 'K', shiftKey: true });
+const ciAfterKey = document.querySelector('#topCountIn').value;
+const ciBtnOn = document.querySelector('#btnGbCountIn').getAttribute('aria-pressed');
+document.querySelector('#btnGbCountIn').click();
+const ciAfterBtn = document.querySelector('#topCountIn').value;
+
+// Quick Help open (I), viewport clamp when opened near bottom-right, Escape closes
+document.dispatchKey({ key: 'i' });
+const qhOpenAfterI = HX.emulatorBehaviors.isGbQuickHelpOpen();
+const qhClassOnApp = document.querySelector('#app').classList.contains('gb-quick-help-open');
+HX.emulatorBehaviors.openGbQuickHelp(1420, 880);
+const qhPop = document.querySelector('#gbQuickHelpPop');
+const qhClampedLeft = parseInt(qhPop.style.left, 10);
+const qhClampedTop = parseInt(qhPop.style.top, 10);
+document.dispatchKey({ key: 'Escape' });
+const qhAfterEsc = HX.emulatorBehaviors.isGbQuickHelpOpen();
+
+// Transport, views & region edits in GB-style
+document.dispatchKey({ key: 'r' });
+document.dispatchKey({ key: 'c' });
+document.dispatchKey({ key: 'k' });
+document.dispatchKey({ key: 'b' });
+document.dispatchKey({ key: 'y' });
+document.dispatchKey({ key: 't', metaKey: true });
+document.dispatchKey({ key: 'r', metaKey: true });
+document.dispatchKey({ key: 'j', metaKey: true });
+document.dispatchKey({ key: 'm', ctrlKey: true });
+document.dispatchKey({ key: '.' });
+const beatAfterDot = beat;
+document.dispatchKey({ key: 'Enter' });
+const beatAfterEnter = beat;
+
+// Click behavior: Alt-click duplicates on clip, default otherwise
+const clickNormal = HX.emulatorBehaviors.resolveClickBehavior('gb', { onClip: true, altKey: false });
+const clickAlt = HX.emulatorBehaviors.resolveClickBehavior('gb', { onClip: true, altKey: true });
+
+// Open Quick Help & Logic inspector class, then switch away -> zero leaked state
+HX.emulatorBehaviors.openGbQuickHelp();
+HX.emulator.set('logic', { silent: true });
+document.dispatchKey({ key: 'i' });
+const logicHadInspector = document.querySelector('#app').classList.contains('logic-inspector-open');
+// Also verify Logic tool menu clamps inside viewport when opened near edge
+HX.emulatorBehaviors.openLogicToolMenu(1420, 880);
+const logicPop = document.querySelector('#logicToolPopover');
+const logicClampedLeft = parseInt(logicPop.style.left, 10);
+const logicClampedTop = parseInt(logicPop.style.top, 10);
+
+HX.emulator.set('default', { silent: true });
+const cleanAfterDefault = {
+  qhOpen: HX.emulatorBehaviors.isGbQuickHelpOpen(),
+  logicPopOpen: HX.emulatorBehaviors.isLogicToolMenuOpen(),
+  hasLogicInspector: document.querySelector('#app').classList.contains('logic-inspector-open'),
+  hasGbQuickHelp: document.querySelector('#app').classList.contains('gb-quick-help-open'),
+  emuCursor: document.documentElement.dataset.emuCursor || null,
+  toolbarCount: document.querySelectorAll('#emulatorToolbar').length,
+};
+
+// Verify .hx-open-ov modal blocks GB-style keys even if HX.modalOpen isn't overriding it
+HX.emulator.set('gb', { silent: true });
+const openOv = document.createElement('div');
+openOv.classList.add('overlay', 'hx-open-ov');
+openOv.hidden = false;
+document.body.appendChild(openOv);
+const evBlockedByOpenOv = document.dispatchKey({ key: 'r' });
+openOv.hidden = true;
+
+console.log(JSON.stringify({
+  afterMasterClick,
+  afterTrackClick,
+  ciAfterKey,
+  ciBtnOn,
+  ciAfterBtn,
+  qhOpenAfterI,
+  qhClassOnApp,
+  qhClampedLeft,
+  qhClampedTop,
+  qhAfterEsc,
+  beatAfterDot,
+  beatAfterEnter,
+  clipMuted: clip.muted,
+  clickNormal,
+  clickAlt,
+  logicHadInspector,
+  logicClampedLeft,
+  logicClampedTop,
+  cleanAfterDefault,
+  blockedByOpenOv: !evBlockedByOpenOv.defaultPrevented,
+  shortcutsCount: HX.emulatorBehaviors.getShortcutsForEmulator('gb').length,
+  opParams: commits.flatMap((c) => c.ops.map((o) => o.param)),
+  actions: log.map((x) => x[0]),
+}));
+"""
+        res = _run_node(script)
+        self.assertEqual(res["afterMasterClick"]["scope"], "master")
+        self.assertEqual(res["afterMasterClick"]["trackId"], "master")
+        self.assertEqual(res["afterMasterClick"]["masterPressed"], "true")
+        self.assertEqual(res["afterMasterClick"]["trackPressed"], "false")
+        self.assertEqual(res["afterTrackClick"]["scope"], "track")
+        self.assertEqual(res["afterTrackClick"]["trackId"], "t1")
+        self.assertEqual(res["afterTrackClick"]["trackPressed"], "true")
+        self.assertEqual(res["ciAfterKey"], "1")
+        self.assertEqual(res["ciBtnOn"], "true")
+        self.assertEqual(res["ciAfterBtn"], "0")
+        self.assertTrue(res["qhOpenAfterI"])
+        self.assertTrue(res["qhClassOnApp"])
+        self.assertLessEqual(res["qhClampedLeft"], 1440 - 352)
+        self.assertLessEqual(res["qhClampedTop"], 900 - 260)
+        self.assertFalse(res["qhAfterEsc"])
+        self.assertEqual(res["beatAfterDot"], 12)
+        self.assertEqual(res["beatAfterEnter"], 0)
+        self.assertTrue(res["clipMuted"])
+        self.assertEqual(res["clickNormal"]["action"], "select-move")
+        self.assertEqual(res["clickAlt"]["action"], "duplicate-clip")
+        self.assertTrue(res["logicHadInspector"])
+        self.assertLessEqual(res["logicClampedLeft"], 1440 - 220)
+        self.assertLessEqual(res["logicClampedTop"], 900 - 250)
+        self.assertFalse(res["cleanAfterDefault"]["qhOpen"])
+        self.assertFalse(res["cleanAfterDefault"]["logicPopOpen"])
+        self.assertFalse(res["cleanAfterDefault"]["hasLogicInspector"])
+        self.assertFalse(res["cleanAfterDefault"]["hasGbQuickHelp"])
+        self.assertIsNone(res["cleanAfterDefault"]["emuCursor"])
+        self.assertEqual(res["cleanAfterDefault"]["toolbarCount"], 1)
+        self.assertTrue(res["blockedByOpenOv"])
+        self.assertGreaterEqual(res["shortcutsCount"], 6)
+        for op in ("regionSplit", "regionDuplicate", "regionConsolidate", "regionMute"):
+            self.assertIn(op, res["opParams"])
+        for act in ("openMasterDevices", "btnRec", "btnLoop", "btnMetro", "togDevices", "togBrowser", "btnStart"):
+            self.assertIn(act, res["actions"])
 
 
 if __name__ == "__main__":

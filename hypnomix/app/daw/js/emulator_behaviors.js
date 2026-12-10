@@ -1,4 +1,4 @@
-/* HypnoMix Studio · DAW Emulator Behaviors, Hotkeys & Pointer Tools (Ableton Live, PT-style, Logic-style). */
+/* HypnoMix Studio · DAW Emulator Behaviors, Hotkeys & Pointer Tools (GB-style, Ableton Live, PT-style, Logic-style). */
 (function () {
   'use strict';
 
@@ -13,6 +13,8 @@
     ptInsertionFollowsPlayback: false,
     logicMainTool: 'pointer',
     logicCmdTool: 'marquee',
+    gbSmartControlsTab: 'track',
+    gbQuickHelp: false,
   };
 
   const PT_TOOL_CYCLE = ['zoomer', 'trim', 'selector', 'grabber', 'scrubber', 'pencil', 'smart'];
@@ -51,6 +53,7 @@
   let lastAbletonZoomPrev = null;
   let lastPointerPos = { x: 240, y: 180 };
   let logicToolMenuOpen = false;
+  let gbQuickHelpOpen = false;
   let lastAction = null;
   let emuOpSeq = 0;
 
@@ -141,6 +144,14 @@
     return role === 'button' || role === 'menuitem';
   }
 
+  function isNoEngineScreen() {
+    if (typeof HX.noEngineScreen === 'function') {
+      try { if (HX.noEngineScreen()) return true; } catch (e) {}
+    }
+    const ne = qs('#noEngine');
+    return !!(ne && !ne.hidden);
+  }
+
   function isModalOpen() {
     if (typeof HX.modalOpen === 'function') {
       try { if (HX.modalOpen()) return true; } catch (e) {}
@@ -150,7 +161,8 @@
       const el = qs(ids[i]);
       if (el && !el.hidden) return true;
     }
-    return false;
+    const extra = qs('.overlay:not([hidden]), .hx-open-ov:not([hidden]), .hx-confirm:not([hidden]), .dev-win-ov:not([hidden]), .cr-part-ov:not([hidden])');
+    return !!(extra && !extra.hidden);
   }
 
   const EXEMPT_EMU_VIEWS = { review: true, modular: true, looper: true, dj: true, controller: true };
@@ -537,6 +549,13 @@
       };
     }
 
+    if (id === 'gb') {
+      if (c.onClip && c.altKey) {
+        return { emulator: 'gb', tool: 'duplicate', action: 'duplicate-clip', cursor: 'copy' };
+      }
+      return { emulator: 'gb', tool: 'pointer', action: 'select-move', cursor: 'default' };
+    }
+
     return { emulator: 'default', tool: 'default', action: 'default', cursor: 'default' };
   }
 
@@ -564,6 +583,8 @@
     } else if (id === 'logic') {
       const t = metaHeld ? (st.logicCmdTool || 'marquee') : (st.logicMainTool || 'pointer');
       cursor = (LOGIC_TOOL_BY_ID[t] && LOGIC_TOOL_BY_ID[t].cursor) || 'default';
+    } else if (id === 'gb') {
+      cursor = 'default';
     }
 
     ds.emuCursor = cursor;
@@ -622,6 +643,19 @@
       if (btn.classList) btn.classList.toggle('on', on);
       if (btn.setAttribute) btn.setAttribute('aria-pressed', String(on));
     });
+
+    qsa('[data-gb-scope]').forEach((btn) => {
+      const on = btn.dataset && btn.dataset.gbScope === (st.gbSmartControlsTab || 'track');
+      if (btn.classList) btn.classList.toggle('on', on);
+      if (btn.setAttribute) btn.setAttribute('aria-pressed', String(on));
+    });
+
+    const gbQh = qs('#btnGbQuickHelp');
+    if (gbQh) {
+      const on = isGbQuickHelpOpen();
+      if (gbQh.classList) gbQh.classList.toggle('on', on);
+      if (gbQh.setAttribute) gbQh.setAttribute('aria-pressed', String(on));
+    }
   }
 
   /* ── Floating Logic-style Tool Menu (#logicToolPopover) ── */
@@ -685,8 +719,15 @@
       const px = typeof x === 'number' ? x : lastPointerPos.x;
       const py = typeof y === 'number' ? y : lastPointerPos.y;
       if (pop.style) {
-        pop.style.left = Math.max(8, px) + 'px';
-        pop.style.top = Math.max(8, py) + 'px';
+        const vw = typeof window !== 'undefined' && typeof window.innerWidth === 'number' ? window.innerWidth : 1440;
+        const vh = typeof window !== 'undefined' && typeof window.innerHeight === 'number' ? window.innerHeight : 900;
+        const pr = typeof pop.getBoundingClientRect === 'function' ? pop.getBoundingClientRect() : null;
+        const pw = Math.min(Math.max(160, vw - 16), Math.max((pr && pr.width > 0) ? pr.width : 0, 220));
+        const ph = Math.min(Math.max(120, vh - 16), Math.max((pr && pr.height > 0) ? pr.height : 0, 250));
+        const left = Math.max(8, Math.min(Math.max(8, vw - pw - 8), Math.round(px)));
+        const top = Math.max(8, Math.min(Math.max(8, vh - ph - 8), Math.round(py)));
+        pop.style.left = left + 'px';
+        pop.style.top = top + 'px';
       }
       syncToolButtons('logic', getToolState());
     }
@@ -697,6 +738,119 @@
     logicToolMenuOpen = false;
     const pop = qs('#logicToolPopover');
     if (pop) pop.hidden = true;
+  }
+
+  /* ── Floating GB-style Quick Help Guide (#gbQuickHelpPop) ── */
+  const GB_QUICK_HELP_TIPS = [
+    { label: 'Play / Stop', keys: 'Space' },
+    { label: 'Record / Return to Bar 1', keys: 'R / ↩' },
+    { label: 'Cycle Loop / Metronome / Count-In', keys: 'C / K / ⇧K' },
+    { label: 'Smart Controls (Track / Master)', keys: 'B' },
+    { label: 'Sound Library / Editor / Automation', keys: 'Y / E / A' },
+    { label: 'Split / Repeat / Join Region', keys: '⌘T / ⌘R / ⌘J' },
+    { label: 'Rewind / Forward 1 Bar (⇧ = 8 Bars)', keys: ', / .' },
+    { label: 'Duplicate Region on Drag', keys: '⌥-Click' },
+  ];
+
+  function ensureGbQuickHelpPopover() {
+    let pop = qs('#gbQuickHelpPop');
+    if (pop) return pop;
+    if (typeof document === 'undefined' || !document.createElement || !document.body) return null;
+
+    pop = document.createElement('div');
+    pop.id = 'gbQuickHelpPop';
+    pop.className = 'emu-gb-quickhelp-pop';
+    pop.setAttribute('role', 'region');
+    pop.setAttribute('aria-label', 'GB-style Quick Help');
+    pop.hidden = true;
+
+    const head = document.createElement('div');
+    head.className = 'gb-qh-head';
+    const title = document.createElement('span');
+    title.className = 'gb-qh-title';
+    title.textContent = 'Home Studio Quick Help';
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'gb-qh-close';
+    closeBtn.setAttribute('aria-label', 'Close Quick Help');
+    closeBtn.textContent = '×';
+    closeBtn.addEventListener('click', (ev) => {
+      if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+      closeGbQuickHelp();
+    });
+    head.append(title, closeBtn);
+    pop.append(head);
+
+    for (let i = 0; i < GB_QUICK_HELP_TIPS.length; i++) {
+      const tip = GB_QUICK_HELP_TIPS[i];
+      const row = document.createElement('div');
+      row.className = 'gb-qh-row';
+      const lbl = document.createElement('span');
+      lbl.textContent = tip.label;
+      const kbd = document.createElement('kbd');
+      kbd.textContent = tip.keys;
+      row.append(lbl, kbd);
+      pop.append(row);
+    }
+
+    document.body.append(pop);
+    return pop;
+  }
+
+  function isGbQuickHelpOpen() {
+    const pop = qs('#gbQuickHelpPop');
+    if (pop) return !pop.hidden;
+    return gbQuickHelpOpen;
+  }
+
+  function openGbQuickHelp(x, y) {
+    const pop = ensureGbQuickHelpPopover();
+    gbQuickHelpOpen = true;
+    const appEl = qs('#app');
+    if (appEl && appEl.classList) appEl.classList.add('gb-quick-help-open');
+    if (pop) {
+      pop.hidden = false;
+      const btn = qs('#btnGbQuickHelp');
+      const br = (typeof x !== 'number' && btn && typeof btn.getBoundingClientRect === 'function')
+        ? btn.getBoundingClientRect()
+        : null;
+      const px = typeof x === 'number' ? x : (br && (br.width || br.height) ? br.left : 140);
+      const py = typeof y === 'number' ? y : (br && (br.width || br.height) ? br.bottom + 6 : 120);
+      if (pop.style) {
+        const vw = typeof window !== 'undefined' && typeof window.innerWidth === 'number' ? window.innerWidth : 1440;
+        const vh = typeof window !== 'undefined' && typeof window.innerHeight === 'number' ? window.innerHeight : 900;
+        const pr = typeof pop.getBoundingClientRect === 'function' ? pop.getBoundingClientRect() : null;
+        const pw = Math.min(Math.max(180, vw - 16), Math.max((pr && pr.width > 0) ? pr.width : 0, 352));
+        const ph = Math.min(Math.max(120, vh - 16), Math.max((pr && pr.height > 0) ? pr.height : 0, 260));
+        const left = Math.max(8, Math.min(Math.max(8, vw - pw - 8), Math.round(px)));
+        const top = Math.max(8, Math.min(Math.max(8, vh - ph - 8), Math.round(py)));
+        pop.style.left = left + 'px';
+        pop.style.top = top + 'px';
+      }
+    }
+    setToolState({ gbQuickHelp: true });
+    return pop;
+  }
+
+  function closeGbQuickHelp() {
+    const wasOpen = gbQuickHelpOpen;
+    gbQuickHelpOpen = false;
+    const pop = qs('#gbQuickHelpPop');
+    if (pop) pop.hidden = true;
+    const appEl = qs('#app');
+    if (appEl && appEl.classList) appEl.classList.remove('gb-quick-help-open');
+    if (wasOpen || getToolState().gbQuickHelp) {
+      setToolState({ gbQuickHelp: false });
+    }
+  }
+
+  function toggleGbQuickHelp(x, y) {
+    if (isGbQuickHelpOpen()) {
+      closeGbQuickHelp();
+      return false;
+    }
+    openGbQuickHelp(x, y);
+    return true;
   }
 
   /* ── Ableton Live Key Handler ── */
@@ -1145,21 +1299,150 @@
     return null;
   }
 
+  /* ── GB-style (.band Home Studio) Key Handler ── */
+  function handleGbKey(e) {
+    const mod = !!(e.metaKey || e.ctrlKey);
+    const alt = !!e.altKey;
+    const shift = !!e.shiftKey;
+    const key = String(e.key || '');
+    const low = key.toLowerCase();
+
+    /* Control+M: Mute/unmute selected region */
+    if (e.ctrlKey && !e.metaKey && !alt && !shift && low === 'm') {
+      toggleClipDeactivate(true);
+      return 'gb:region-mute';
+    }
+
+    /* Shift+K: Toggle Count-In */
+    if (!mod && !alt && shift && low === 'k') {
+      if (HX.emulator && typeof HX.emulator.toggleGbCountIn === 'function') {
+        HX.emulator.toggleGbCountIn();
+      }
+      return 'gb:toggle-count-in';
+    }
+
+    /* Modifier shortcuts (⌘T, ⌘R, ⌘J, ⌘U, ⌘←, ⌘→) */
+    if (mod && !alt && !shift) {
+      if (low === 't') {
+        splitSelectedClipAtPlayhead();
+        return 'gb:split-region';
+      }
+      if (low === 'r') {
+        duplicateSelectedClip();
+        return 'gb:repeat-region';
+      }
+      if (low === 'j') {
+        consolidateSelectedClip();
+        return 'gb:join-regions';
+      }
+      if (low === 'u') {
+        if (typeof HX.loopSelectedClips === 'function') HX.loopSelectedClips();
+        else if (typeof HX.loopToSelectedClip === 'function') HX.loopToSelectedClip();
+        const S = HX.S;
+        if (S && S.transport && !S.transport.loop) {
+          if (typeof HX.toggleLoop === 'function') HX.toggleLoop();
+          else clickEl('#btnLoop');
+        } else if (!S || !S.transport) {
+          if (typeof HX.toggleLoop === 'function') HX.toggleLoop();
+          else clickEl('#btnLoop');
+        }
+        return 'gb:cycle-by-selection';
+      }
+      if (key === 'ArrowLeft') {
+        if (typeof HX.zoomBy === 'function') HX.zoomBy(1 / zoomStep());
+        return 'gb:zoom-out';
+      }
+      if (key === 'ArrowRight') {
+        if (typeof HX.zoomBy === 'function') HX.zoomBy(zoomStep());
+        return 'gb:zoom-in';
+      }
+    }
+
+    /* Rewind / Forward 1 bar (,/.) or 8 bars (Shift+,/.) */
+    if (!mod && !alt) {
+      if (key === ',' || key === '<') {
+        const bars = (shift || key === '<') ? 8 : 1;
+        const pos = typeof HX.pos === 'function' ? HX.pos() : 0;
+        const nextBeat = Math.max(0, pos - bars * 4);
+        if (typeof HX.locate === 'function') HX.locate(nextBeat);
+        return bars === 8 ? 'gb:rewind-8' : 'gb:rewind-1';
+      }
+      if (key === '.' || key === '>') {
+        const bars = (shift || key === '>') ? 8 : 1;
+        const pos = typeof HX.pos === 'function' ? HX.pos() : 0;
+        const nextBeat = pos + bars * 4;
+        if (typeof HX.locate === 'function') HX.locate(nextBeat);
+        return bars === 8 ? 'gb:forward-8' : 'gb:forward-1';
+      }
+    }
+
+    /* Single-key GB-style Home Studio shortcuts */
+    if (!mod && !alt && !shift) {
+      if (low === 'r') {
+        if (!clickEl('#btnRec') && typeof HX.toggleRec === 'function') HX.toggleRec();
+        return 'gb:record';
+      }
+      if (low === 'c') {
+        if (!clickEl('#btnLoop') && typeof HX.toggleLoop === 'function') HX.toggleLoop();
+        return 'gb:cycle';
+      }
+      if (low === 'k') {
+        if (!clickEl('#btnMetro') && typeof HX.toggleMetro === 'function') HX.toggleMetro();
+        return 'gb:metronome';
+      }
+      if (low === 'b') {
+        if (!clickEl('#togDevices') && typeof HX.toggleBottom === 'function') HX.toggleBottom();
+        return 'gb:toggle-smart-controls';
+      }
+      if (low === 'y') {
+        if (!clickEl('#togBrowser') && typeof HX.toggleBrowser === 'function') HX.toggleBrowser();
+        return 'gb:toggle-library';
+      }
+      if (low === 'e') {
+        if (typeof HX.togglePianoRoll === 'function') HX.togglePianoRoll();
+        else if (typeof HX.toggleBottom === 'function') HX.toggleBottom();
+        return 'gb:toggle-editor';
+      }
+      if (low === 'i') {
+        toggleGbQuickHelp();
+        return 'gb:toggle-quick-help';
+      }
+      if (low === 'a') {
+        toggleAutomationMode();
+        return 'gb:toggle-automation';
+      }
+      if (key === 'Enter' || key === 'Return') {
+        if (!clickEl('#btnStart') && typeof HX.locate === 'function') HX.locate(0);
+        return 'gb:return-bar-1';
+      }
+    }
+
+    return null;
+  }
+
   /* ── Top-level keydown dispatcher ── */
   function handleKey(e) {
     if (!e) return false;
     if (!isEmulatorActive()) return false;
-    if (typeof HX.noEngineScreen === 'function' && HX.noEngineScreen()) return false;
+    if (isNoEngineScreen()) return false;
 
     const emu = activeEmulatorId();
 
-    /* Always allow Escape to close #logicToolPopover even if modal/focus check would skip */
+    /* Always allow Escape to close floating emulator popovers even if modal/focus check would skip */
     if (e.key === 'Escape' && isLogicToolMenuOpen()) {
       closeLogicToolMenu();
       if (typeof e.preventDefault === 'function') e.preventDefault();
       if (typeof e.stopPropagation === 'function') e.stopPropagation();
       if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
       lastAction = 'logic:tool-menu-close';
+      return true;
+    }
+    if (e.key === 'Escape' && isGbQuickHelpOpen()) {
+      closeGbQuickHelp();
+      if (typeof e.preventDefault === 'function') e.preventDefault();
+      if (typeof e.stopPropagation === 'function') e.stopPropagation();
+      if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+      lastAction = 'gb:quick-help-close';
       return true;
     }
 
@@ -1178,6 +1461,7 @@
     if (emu === 'ableton') action = handleAbletonKey(e);
     else if (emu === 'pt') action = handlePtKey(e);
     else if (emu === 'logic') action = handleLogicKey(e);
+    else if (emu === 'gb') action = handleGbKey(e);
 
     if (action) {
       if (typeof e.preventDefault === 'function') e.preventDefault();
@@ -1217,7 +1501,7 @@
       if (typeof e.clientX === 'number' && typeof e.clientY === 'number') {
         lastPointerPos = { x: e.clientX, y: e.clientY };
       }
-      if (!isEmulatorActive()) return;
+      if (!isEmulatorActive() || isNoEngineScreen() || isModalOpen()) return;
       const emu = activeEmulatorId();
       const st = getToolState();
       const info = getClipRelativeCoords(e);
@@ -1231,12 +1515,18 @@
         if (document.documentElement && document.documentElement.dataset) {
           document.documentElement.dataset.emuCursor = res.cursor;
         }
+      } else if (emu === 'gb') {
+        const res = resolveClickBehavior('gb', Object.assign({}, info, { altKey: !!e.altKey }));
+        if (document.documentElement && document.documentElement.dataset) {
+          document.documentElement.dataset.emuCursor = res.cursor;
+        }
       }
     });
 
     viewArrange.addEventListener('pointerdown', (e) => {
-      if (!isEmulatorActive()) return;
+      if (!isEmulatorActive() || isNoEngineScreen() || isModalOpen()) return;
       if (isLogicToolMenuOpen()) closeLogicToolMenu();
+      if (isGbQuickHelpOpen()) closeGbQuickHelp();
       const emu = activeEmulatorId();
       const info = getClipRelativeCoords(e);
       const res = resolveClickBehavior(emu, Object.assign({}, info, {
@@ -1256,7 +1546,7 @@
             ]);
           }
         }
-      } else if (emu === 'ableton' && info.onClip && res.action === 'duplicate-clip') {
+      } else if ((emu === 'ableton' || emu === 'gb') && info.onClip && res.action === 'duplicate-clip') {
         duplicateSelectedClip();
       }
     });
@@ -1302,6 +1592,16 @@
       { group: 'Editing', label: 'Mute / Unmute Region', keys: '⌃M' },
       { group: 'Views', label: 'Horizontal Zoom Out / In', keys: '⌘← / ⌘→' },
     ],
+    gb: [
+      { group: 'Transport', label: 'Play / Stop', keys: 'Space' },
+      { group: 'Transport', label: 'Record / Cycle / Metronome / Count-In', keys: 'R / C / K / ⇧K' },
+      { group: 'Transport', label: 'Return to Bar 1 / Rewind / Forward', keys: '↩ / , / .' },
+      { group: 'Views', label: 'Smart Controls / Library / Editor / Quick Help', keys: 'B / Y / E / I' },
+      { group: 'Automation', label: 'Toggle Automation', keys: 'A' },
+      { group: 'Editing', label: 'Split / Repeat / Join / Cycle by Selection', keys: '⌘T / ⌘R / ⌘J / ⌘U' },
+      { group: 'Editing', label: 'Mute / Unmute Region', keys: '⌃M' },
+      { group: 'Views', label: 'Horizontal Zoom Out / In', keys: '⌘← / ⌘→' },
+    ],
   };
 
   function getShortcutsForEmulator(emuId) {
@@ -1313,7 +1613,7 @@
   if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
     document.addEventListener('keydown', handleKey, true);
     document.addEventListener('keyup', (e) => {
-      if (!isEmulatorActive()) return;
+      if (!isEmulatorActive() || isNoEngineScreen() || isModalOpen()) return;
       if (activeEmulatorId() === 'logic' && (e.key === 'Meta' || e.key === 'Control')) {
         syncCursor('logic', getToolState(), null, false);
       }
@@ -1324,7 +1624,16 @@
       if (isLogicToolMenuOpen() && !t.closest('#logicToolPopover') && !t.closest('#btnLogicToolMenu')) {
         closeLogicToolMenu();
       }
+      if (isGbQuickHelpOpen() && !t.closest('#gbQuickHelpPop') && !t.closest('#btnGbQuickHelp')) {
+        closeGbQuickHelp();
+      }
     });
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('resize', () => {
+        if (isLogicToolMenuOpen()) closeLogicToolMenu();
+        if (isGbQuickHelpOpen()) closeGbQuickHelp();
+      });
+    }
     bindArrangePointers();
   }
 
@@ -1336,13 +1645,26 @@
       syncToolButtons(activeEmulatorId(), cur);
     });
     const onEmuChange = (emuId) => {
+      const next = emuId || activeEmulatorId();
       closeLogicToolMenu();
+      closeGbQuickHelp();
+      const appEl = qs('#app');
+      if (appEl && appEl.classList) {
+        if (next !== 'logic') appEl.classList.remove('logic-inspector-open');
+        if (next !== 'gb') appEl.classList.remove('gb-quick-help-open');
+      }
       const cur = getToolState();
-      syncCursor(emuId || activeEmulatorId(), cur);
-      syncToolButtons(emuId || activeEmulatorId(), cur);
+      syncCursor(next, cur);
+      syncToolButtons(next, cur);
     };
     HX.on('emulator', onEmuChange);
     HX.on('emulator:change', onEmuChange);
+    HX.on('mode', () => {
+      if (isNoEngineScreen()) {
+        closeLogicToolMenu();
+        closeGbQuickHelp();
+      }
+    });
   }
 
   HX.emulatorBehaviors = {
@@ -1352,6 +1674,10 @@
     openLogicToolMenu,
     closeLogicToolMenu,
     isLogicToolMenuOpen,
+    openGbQuickHelp,
+    closeGbQuickHelp,
+    toggleGbQuickHelp,
+    isGbQuickHelpOpen,
     getShortcutsForEmulator,
     syncCursor,
     syncToolButtons,

@@ -267,26 +267,44 @@ html[data-emulator="logic"] #btnMetro.on {
 }
 
 /* ───────────── Logic-style Tool Bar (#emulatorToolbar & .emu-bar-logic) ───────────── */
-html[data-emulator="logic"] #emulatorToolbar,
-html[data-emulator="logic"] .emu-bar-logic {
+html[data-emulator="logic"] #emulatorToolbar {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   padding: 4px 10px;
   background: linear-gradient(180deg, #32363f 0%, #282c33 100%);
   border-bottom: 1px solid var(--line);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
   color: var(--tx1);
   font-size: var(--fs-xs);
-  min-height: 32px;
+  min-height: 34px;
   flex-wrap: nowrap;
   overflow-x: auto;
+  overflow-y: hidden;
   scrollbar-width: none;
 }
 
-html[data-emulator="logic"] #emulatorToolbar::-webkit-scrollbar,
-html[data-emulator="logic"] .emu-bar-logic::-webkit-scrollbar {
+html[data-emulator="logic"] #emulatorToolbar[hidden] {
+  display: none !important;
+}
+
+html[data-emulator="logic"] #emulatorToolbar::-webkit-scrollbar {
   display: none;
+}
+
+html[data-emulator="logic"] .emu-bar-logic {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+  flex-wrap: nowrap;
 }
 
 /* Primary Tool + ⌘-Click Tool dual-selector boxes */
@@ -416,7 +434,7 @@ html[data-emulator="logic"] .emu-logic-tool-pop {
     0 3px 10px rgba(0, 0, 0, 0.42),
     inset 0 1px 0 rgba(255, 255, 255, 0.14);
   color: var(--tx0);
-  z-index: 980;
+  z-index: 110;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -601,7 +619,7 @@ html[data-emulator="logic"] .playhead.ruler::before {
 }
 
 /* Logic-style Track Headers (.th): Rounded left color bar, macOS graphite surface, M/S/R/I buttons & mini fader */
-html[data-emulator="logic"] .th {
+html[data-emulator="logic"] .th:not(.auto):not(.tempo):not(.take) {
   grid-template-columns: 6px 1fr auto 10px;
   background: linear-gradient(180deg, #2d3139 0%, #262a31 100%);
   border-bottom: 1px solid var(--line);
@@ -961,4 +979,39 @@ html[data-emulator="logic"] .ptog.on {
   background: linear-gradient(180deg, #3c86f5 0%, #2568d4 100%);
   border-color: var(--acc);
   color: #ffffff;
+}
+
+html[data-emulator="logic"] .app.ai-float .assistant {
+  background: rgba(33, 36, 42, 0.94);
+  -webkit-backdrop-filter: blur(16px) saturate(145%);
+  backdrop-filter: blur(16px) saturate(145%);
+  border: 1px solid rgba(110, 181, 255, 0.48);
+  box-shadow: var(--elev-2);
+}
+
+@media (max-width: 1280px) {
+  html[data-emulator="logic"] .emu-bar-logic kbd,
+  html[data-emulator="logic"] .emu-bar-logic .emu-kbd {
+    display: none;
+  }
+  html[data-emulator="logic"] .emu-bar-logic button,
+  html[data-emulator="logic"] .emu-bar-logic .emu-btn {
+    padding: 0 6px;
+    gap: 4px;
+  }
+  html[data-emulator="logic"] .emu-bar-logic select {
+    padding: 0 5px;
+  }
+}
+
+@media (max-width: 1120px) {
+  html[data-emulator="logic"] .emu-bar-logic .emu-bar-tag {
+    display: none;
+  }
+  html[data-emulator="logic"] .emu-bar-logic {
+    gap: 4px;
+  }
+  html[data-emulator="logic"] .emu-bar-logic .emu-sep {
+    margin: 0 1px;
+  }
 }

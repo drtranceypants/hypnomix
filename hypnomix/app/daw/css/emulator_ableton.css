@@ -154,8 +154,8 @@ html[data-emulator="ableton"] .hx-ctx-menu,
 html[data-emulator="ableton"] .clip-menu,
 html[data-emulator="ableton"] .br-popout {
   background: #333333;
-  backdrop-filter: none;
   -webkit-backdrop-filter: none;
+  backdrop-filter: none;
   border: 1px solid #181818;
   outline: 1px solid #4d4d4d;
   outline-offset: -2px;
@@ -399,25 +399,43 @@ html[data-emulator="ableton"] #app .topbar .top-lib-btn.on {
 }
 
 /* ── 5. Ableton Emulator Sub-Toolbar (#emulatorToolbar / .emu-bar-ableton) ─ */
-html[data-emulator="ableton"] #emulatorToolbar,
-html[data-emulator="ableton"] .emu-bar-ableton {
+html[data-emulator="ableton"] #emulatorToolbar {
   display: flex;
   align-items: center;
   flex-wrap: nowrap;
   gap: 5px;
-  min-height: 28px;
+  min-height: 30px;
   padding: 3px var(--s4);
   background: var(--bg2);
   border-bottom: 1px solid #181818;
   color: var(--tx1);
   font-size: var(--fs-xs);
   overflow-x: auto;
+  overflow-y: hidden;
   scrollbar-width: none;
 }
 
-html[data-emulator="ableton"] #emulatorToolbar::-webkit-scrollbar,
-html[data-emulator="ableton"] .emu-bar-ableton::-webkit-scrollbar {
+html[data-emulator="ableton"] #emulatorToolbar[hidden] {
+  display: none !important;
+}
+
+html[data-emulator="ableton"] #emulatorToolbar::-webkit-scrollbar {
   display: none;
+}
+
+html[data-emulator="ableton"] .emu-bar-ableton {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  flex-wrap: nowrap;
+  gap: 5px;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
 }
 
 html[data-emulator="ableton"] .emu-bar-ableton .emu-badge,
@@ -1218,4 +1236,22 @@ html[data-emulator="ableton"] .mtog.on {
   border-color: #181818;
   color: var(--acc-ink);
   font-weight: 700;
+}
+
+html[data-emulator="ableton"] .app.ai-float .assistant {
+  background: var(--bg1);
+  border: 1px solid var(--acc);
+  box-shadow: var(--elev-2);
+}
+
+@media (max-width: 1180px) {
+  html[data-emulator="ableton"] .emu-bar-ableton .emu-abl-hint {
+    display: none;
+  }
+}
+
+@media (max-width: 960px) {
+  html[data-emulator="ableton"] .emu-bar-ableton kbd {
+    display: none;
+  }
 }

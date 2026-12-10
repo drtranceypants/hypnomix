@@ -1,9 +1,10 @@
 /* HypnoMix Studio · DAW Emulator Core
    Switches complete UI theme, layout, keymap preset, toolbar chrome, and behavioral mode:
      default — HypnoMix Studio (Default)
-     ableton — Ableton Live (Live 12)
-     pt      — PT-style (PT Studio)
+     gb      — GB-style (Home Studio)
      logic   — Logic-style (Logic Studio)
+     pt      — PT-style (PT Studio)
+     ableton — Ableton Live (Live 12)
    Persists selection in localStorage (hx_emulator) and restores prior theme/scheme/keymap
    when returning to default. */
 (function () {
@@ -28,13 +29,22 @@
       accent: '#f5a623',
     },
     {
-      id: 'ableton',
-      name: 'Ableton Live',
-      shortName: 'Ableton',
-      badge: 'Live 12',
-      keymap: 'ableton',
-      description: 'Ableton Live 12 matte chrome, right-side track headers and Live hotkeys',
-      accent: '#ff764d',
+      id: 'gb',
+      name: 'GB-style',
+      shortName: 'GB',
+      badge: 'Home Studio',
+      keymap: 'logic',
+      description: 'GB-style warm charcoal & walnut Home Studio, centered LCD, Smart Controls and Quick Help',
+      accent: '#52dca0',
+    },
+    {
+      id: 'logic',
+      name: 'Logic-style',
+      shortName: 'Logic',
+      badge: 'Logic Studio',
+      keymap: 'logic',
+      description: 'Logic-style charcoal chrome, left-side track headers, Dual Tools and Cycle mode',
+      accent: '#4da3ff',
     },
     {
       id: 'pt',
@@ -46,13 +56,13 @@
       accent: '#5aa9e6',
     },
     {
-      id: 'logic',
-      name: 'Logic-style',
-      shortName: 'Logic',
-      badge: 'Logic Studio',
-      keymap: 'logic',
-      description: 'Logic-style charcoal chrome, left-side track headers, Dual Tools and Cycle mode',
-      accent: '#4da3ff',
+      id: 'ableton',
+      name: 'Ableton Live',
+      shortName: 'Ableton',
+      badge: 'Live 12',
+      keymap: 'ableton',
+      description: 'Ableton Live 12 matte chrome, right-side track headers and Live hotkeys',
+      accent: '#ff764d',
     },
   ];
 
@@ -95,10 +105,14 @@
     logicCmdTool: 'marquee',
     abletonDraw: false,
     abletonAuto: false,
+    gbSmartControlsTab: 'track',
+    gbQuickHelp: false,
   };
 
   let toolbarEl = null;
   let initialized = false;
+  let popOrigParent = null;
+  let popOrigNext = null;
 
   function readStorage(key) {
     try {
@@ -140,6 +154,30 @@
       return null;
     }
     try { return document.querySelector(sel); } catch (_) { return null; }
+  }
+
+  function queryAll(sel) {
+    if (typeof document === 'undefined' || !document || typeof document.querySelectorAll !== 'function') {
+      return [];
+    }
+    try { return Array.from(document.querySelectorAll(sel)); } catch (_) { return []; }
+  }
+
+  function isNoEngineActive() {
+    if (typeof HX.noEngineScreen === 'function') {
+      try { if (HX.noEngineScreen()) return true; } catch (_) {}
+    }
+    const ne = query('#noEngine');
+    return !!(ne && !ne.hidden);
+  }
+
+  function isModalActive() {
+    if (typeof HX.modalOpen === 'function') {
+      try { if (HX.modalOpen()) return true; } catch (_) {}
+    }
+    const sel = '#helpOverlay:not([hidden]), #exportOverlay:not([hidden]), #settingsOverlay:not([hidden]), #appOverlay:not([hidden]), .overlay:not([hidden]), .hx-open-ov:not([hidden]), .hx-confirm:not([hidden]), .dev-win-ov:not([hidden]), .cr-part-ov:not([hidden])';
+    const el = query(sel);
+    return !!(el && !el.hidden);
   }
 
   function get() {
@@ -516,13 +554,162 @@
     ]);
   }
 
+  function toggleGbCountIn() {
+    const sel = query('#topCountIn');
+    if (sel) {
+      const curVal = String(sel.value || '0');
+      const nextVal = curVal === '0' ? '1' : '0';
+      sel.value = nextVal;
+      if (typeof sel.dispatchEvent === 'function' && typeof Event === 'function') {
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+      } else if (typeof sel.onchange === 'function') {
+        sel.onchange({ target: sel });
+      } else if (HX.S && HX.S.ui) {
+        HX.S.ui.countIn = nextVal;
+      }
+      if (typeof HX.toast === 'function') HX.toast(nextVal === '0' ? 'Count-In: Off' : 'Count-In: 1 Bar');
+    } else if (HX.S && HX.S.ui) {
+      const curVal = String(HX.S.ui.countIn || '0');
+      HX.S.ui.countIn = curVal === '0' ? '1' : '0';
+      if (typeof HX.toast === 'function') HX.toast(HX.S.ui.countIn === '0' ? 'Count-In: Off' : 'Count-In: 1 Bar');
+    }
+    syncToolbarState();
+  }
+
+  function setGbSmartControlsScope(scope) {
+    const next = scope === 'master' ? 'master' : 'track';
+    setToolState({ gbSmartControlsTab: next });
+    const appEl = query('#app');
+    if (next === 'master') {
+      if (typeof HX.openMasterDevices === 'function') {
+        HX.openMasterDevices();
+      } else if (HX.S && HX.S.session && HX.S.session.master) {
+        if (typeof HX.select === 'function') HX.select(HX.S.session.master.id);
+        else if (HX.S.ui) HX.S.ui.trackId = HX.S.session.master.id;
+        if (appEl && appEl.classList && appEl.classList.contains('bottom-min') && typeof HX.toggleBottom === 'function') {
+          HX.toggleBottom();
+        }
+      }
+    } else {
+      const S = HX.S;
+      if (S && S.session && Array.isArray(S.session.tracks) && S.session.tracks.length) {
+        const curMaster = S.session.master && S.ui && S.ui.trackId === S.session.master.id;
+        if (curMaster) {
+          const firstTr = S.session.tracks.find((t) => t && !t.isMaster) || S.session.tracks[0];
+          if (firstTr) {
+            if (typeof HX.select === 'function') HX.select(firstTr.id);
+            else if (S.ui) S.ui.trackId = firstTr.id;
+          }
+        }
+      }
+      if (appEl && appEl.classList && appEl.classList.contains('bottom-min') && typeof HX.toggleBottom === 'function') {
+        HX.toggleBottom();
+      }
+    }
+    syncToolbarState();
+  }
+
+  function buildGbSection() {
+    const mkBtn = (id, label, key, title, onClick) => createEl('button', {
+      type: 'button',
+      id,
+      className: 'emu-btn emu-gb-btn',
+      'aria-pressed': 'false',
+      title: key ? (title + ' (' + key + ')') : title,
+      onClick,
+    }, key
+      ? [createEl('span', { textContent: label }), createEl('kbd', { textContent: key })]
+      : [createEl('span', { textContent: label })]);
+
+    const onLibrary = () => {
+      if (!clickEl('#togBrowser') && typeof HX.toggleBrowser === 'function') HX.toggleBrowser();
+      syncToolbarState();
+    };
+    const onQuickHelp = (ev) => {
+      if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+      const eb = HX.emulatorBehaviors;
+      if (eb && typeof eb.toggleGbQuickHelp === 'function') {
+        const btn = ev && ev.currentTarget;
+        const r = btn && typeof btn.getBoundingClientRect === 'function' ? btn.getBoundingClientRect() : null;
+        if (r && (r.width || r.height)) eb.toggleGbQuickHelp(Math.round(r.left), Math.round(r.bottom + 6));
+        else eb.toggleGbQuickHelp();
+      } else {
+        setToolState({ gbQuickHelp: !toolState.gbQuickHelp });
+      }
+      syncToolbarState();
+    };
+    const onSmartCtl = () => {
+      if (!clickEl('#togDevices') && typeof HX.toggleBottom === 'function') HX.toggleBottom();
+      syncToolbarState();
+    };
+    const onCycle = () => {
+      if (!clickEl('#btnLoop') && typeof HX.toggleLoop === 'function') HX.toggleLoop();
+      syncToolbarState();
+    };
+    const onMetro = () => {
+      if (!clickEl('#btnMetro') && typeof HX.toggleMetro === 'function') HX.toggleMetro();
+      syncToolbarState();
+    };
+
+    const btnTrack = createEl('button', {
+      type: 'button',
+      id: 'btnGbScopeTrack',
+      className: 'emu-gb-scope-btn' + (toolState.gbSmartControlsTab === 'track' ? ' on' : ''),
+      dataset: { gbScope: 'track' },
+      'aria-pressed': String(toolState.gbSmartControlsTab === 'track'),
+      title: 'Smart Controls: Selected Track',
+      textContent: 'Track',
+      onClick: () => setGbSmartControlsScope('track'),
+    });
+    const btnMaster = createEl('button', {
+      type: 'button',
+      id: 'btnGbScopeMaster',
+      className: 'emu-gb-scope-btn' + (toolState.gbSmartControlsTab === 'master' ? ' on' : ''),
+      dataset: { gbScope: 'master' },
+      'aria-pressed': String(toolState.gbSmartControlsTab === 'master'),
+      title: 'Smart Controls: Master Track',
+      textContent: 'Master',
+      onClick: () => setGbSmartControlsScope('master'),
+    });
+    const scopePill = createEl('div', {
+      id: 'gbScopePill',
+      className: 'emu-gb-scope-pill',
+      role: 'group',
+      'aria-label': 'Smart Controls Scope',
+    }, [btnTrack, btnMaster]);
+
+    return createEl('div', { className: 'emu-bar-section emu-bar-gb', 'aria-label': 'GB-style Home Studio Toolbar' }, [
+      createEl('span', { className: 'emu-bar-tag', textContent: 'HOME STUDIO' }),
+      createEl('div', { className: 'emu-grp emu-gb-panes', role: 'group', 'aria-label': 'Home Studio Panels' }, [
+        mkBtn('btnGbLibrary', 'Library', 'Y', 'Toggle Sound Library', onLibrary),
+        mkBtn('btnGbQuickHelp', 'Quick Help', 'I', 'Toggle Quick Help Guide', onQuickHelp),
+        mkBtn('btnGbSmartCtl', 'Smart Controls', 'B', 'Toggle Smart Controls Strip', onSmartCtl),
+      ]),
+      createEl('span', { className: 'emu-sep', 'aria-hidden': 'true' }),
+      scopePill,
+      createEl('div', { className: 'emu-grp emu-gb-right', role: 'group', 'aria-label': 'Cycle, Count-In and Metronome' }, [
+        mkBtn('btnGbCycle', 'Cycle', 'C', 'Toggle Cycle Loop', onCycle),
+        mkBtn('btnGbCountIn', '1234', '⇧K', 'Toggle 1-Bar Count-In', toggleGbCountIn),
+        mkBtn('btnGbMetro', 'Metronome', 'K', 'Toggle Metronome Click', onMetro),
+      ]),
+    ]);
+  }
+
   function ensureToolbar() {
     if (typeof document === 'undefined' || !document || typeof document.createElement !== 'function') {
       return null;
     }
-    const existing = query('#emulatorToolbar');
-    if (existing) {
-      toolbarEl = existing;
+    const existingList = queryAll('#emulatorToolbar');
+    if (existingList.length > 0) {
+      for (let i = 1; i < existingList.length; i++) {
+        if (existingList[i] && existingList[i].parentNode && typeof existingList[i].parentNode.removeChild === 'function') {
+          existingList[i].parentNode.removeChild(existingList[i]);
+        }
+      }
+      toolbarEl = existingList[0];
+      if (toolbarEl && typeof toolbarEl.querySelector === 'function' && !toolbarEl.querySelector('.emu-bar-gb')) {
+        toolbarEl.appendChild(buildGbSection());
+      }
       return toolbarEl;
     }
     const host = query('#main') || query('.main');
@@ -538,6 +725,7 @@
       buildAbletonSection(),
       buildPtSection(),
       buildLogicSection(),
+      buildGbSection(),
     ]);
 
     const arrangeEl = query('#viewArrange');
@@ -554,6 +742,32 @@
     toolbarEl = bar;
     syncToolbarState();
     return toolbarEl;
+  }
+
+  function ensureMenuItems() {
+    const pop = query('#emulatorPop');
+    if (!pop || typeof pop.querySelector !== 'function' || typeof document === 'undefined' || typeof document.createElement !== 'function') {
+      return;
+    }
+    const abletonItem = pop.querySelector('[data-emulator-pick="ableton"]');
+    EMULATORS.forEach((def) => {
+      if (pop.querySelector('[data-emulator-pick="' + def.id + '"]')) return;
+      const item = createEl('button', {
+        type: 'button',
+        className: 'top-pop-item emu-opt',
+        role: 'menuitemradio',
+        'aria-checked': 'false',
+        dataset: { emulatorPick: def.id },
+      }, [
+        createEl('span', { textContent: def.name }),
+        createEl('kbd', { textContent: def.badge }),
+      ]);
+      if (def.id === 'gb' && abletonItem && abletonItem.parentNode === pop) {
+        pop.insertBefore(item, abletonItem);
+      } else {
+        pop.appendChild(item);
+      }
+    });
   }
 
   function syncToolbarState() {
@@ -641,11 +855,99 @@
     const logicEditor = query('#btnLogicEditor');
     if (logicEditor) {
       const togDev = query('#togDevices');
+      const appEl = query('#app');
       const edOn = (HX.S && HX.S.ui && typeof HX.S.ui.bottomOpen === 'boolean')
         ? !!HX.S.ui.bottomOpen
+        : (togDev && togDev.classList && togDev.classList.contains('on'))
+          || !!(appEl && appEl.classList && !appEl.classList.contains('bottom-min') && !togDev);
+      logicEditor.classList.toggle('on', !!edOn);
+      logicEditor.setAttribute('aria-pressed', String(!!edOn));
+    }
+
+    const ablGrid = query('#ablGridLabel');
+    if (ablGrid) {
+      const snapBtn = query('#gridSnapBtn');
+      const tripBtn = query('#gridTripletBtn');
+      const divSel = query('#gridDivSel');
+      if (snapBtn && snapBtn.classList && !snapBtn.classList.contains('on')) {
+        ablGrid.textContent = 'Grid Off';
+      } else if (divSel && divSel.options && divSel.selectedIndex >= 0) {
+        const lbl = (divSel.options[divSel.selectedIndex].textContent || divSel.value || '1/16').trim();
+        ablGrid.textContent = lbl + (tripBtn && tripBtn.classList && tripBtn.classList.contains('on') ? 'T' : '');
+      }
+    }
+
+    const btnLoop = query('#btnLoop');
+    const loopOn = !!(HX.S && HX.S.session && HX.S.session.loop && HX.S.session.loop.on)
+      || !!(HX.S && HX.S.transport && HX.S.transport.loop)
+      || !!(btnLoop && btnLoop.classList && btnLoop.classList.contains('on'));
+    const arrTop = query('.arr-top');
+    if (arrTop && arrTop.dataset) {
+      if (cur === 'logic' || cur === 'gb') arrTop.dataset.loop = loopOn ? '1' : '0';
+      else delete arrTop.dataset.loop;
+    }
+
+    const gbLib = query('#btnGbLibrary');
+    if (gbLib) {
+      const togBr = query('#togBrowser');
+      const brOn = !!(togBr && togBr.classList && togBr.classList.contains('on'));
+      gbLib.classList.toggle('on', brOn);
+      gbLib.setAttribute('aria-pressed', String(brOn));
+    }
+    const gbQh = query('#btnGbQuickHelp');
+    if (gbQh) {
+      const eb = HX.emulatorBehaviors;
+      const qhOn = (eb && typeof eb.isGbQuickHelpOpen === 'function')
+        ? !!eb.isGbQuickHelpOpen()
+        : !!toolState.gbQuickHelp;
+      gbQh.classList.toggle('on', qhOn);
+      gbQh.setAttribute('aria-pressed', String(qhOn));
+    }
+    const gbSmart = query('#btnGbSmartCtl');
+    if (gbSmart) {
+      const togDev = query('#togDevices');
+      const devOn = (HX.S && HX.S.ui && typeof HX.S.ui.bottomOpen === 'boolean')
+        ? !!HX.S.ui.bottomOpen
         : !!(togDev && togDev.classList && togDev.classList.contains('on'));
-      logicEditor.classList.toggle('on', edOn);
-      logicEditor.setAttribute('aria-pressed', String(edOn));
+      gbSmart.classList.toggle('on', devOn);
+      gbSmart.setAttribute('aria-pressed', String(devOn));
+    }
+    const gbScopeTrack = query('#btnGbScopeTrack');
+    const gbScopeMaster = query('#btnGbScopeMaster');
+    if (gbScopeTrack || gbScopeMaster) {
+      const masterId = HX.S && HX.S.session && HX.S.session.master ? HX.S.session.master.id : null;
+      const onMaster = masterId && HX.S && HX.S.ui && HX.S.ui.trackId === masterId
+        ? true
+        : toolState.gbSmartControlsTab === 'master';
+      if (gbScopeTrack) {
+        gbScopeTrack.classList.toggle('on', !onMaster);
+        gbScopeTrack.setAttribute('aria-pressed', String(!onMaster));
+      }
+      if (gbScopeMaster) {
+        gbScopeMaster.classList.toggle('on', !!onMaster);
+        gbScopeMaster.setAttribute('aria-pressed', String(!!onMaster));
+      }
+    }
+    const gbCycle = query('#btnGbCycle');
+    if (gbCycle) {
+      gbCycle.classList.toggle('on', loopOn);
+      gbCycle.setAttribute('aria-pressed', String(loopOn));
+    }
+    const gbCountIn = query('#btnGbCountIn');
+    if (gbCountIn) {
+      const ciSel = query('#topCountIn');
+      const ciVal = ciSel ? String(ciSel.value || '0') : String((HX.S && HX.S.ui && HX.S.ui.countIn) || '0');
+      const ciOn = ciVal !== '0';
+      gbCountIn.classList.toggle('on', ciOn);
+      gbCountIn.setAttribute('aria-pressed', String(ciOn));
+    }
+    const gbMetro = query('#btnGbMetro');
+    if (gbMetro) {
+      const btnMetro = query('#btnMetro');
+      const metroOn = !!(HX.T && HX.T.metro)
+        || !!(btnMetro && btnMetro.classList && btnMetro.classList.contains('on'));
+      gbMetro.classList.toggle('on', metroOn);
+      gbMetro.setAttribute('aria-pressed', String(metroOn));
     }
     syncPtCounters();
   }
@@ -653,6 +955,8 @@
   function syncUI() {
     const cur = get();
     const def = getDef(cur);
+
+    ensureMenuItems();
 
     const btn = query('#btnEmulatorMenu');
     if (btn) {
@@ -722,6 +1026,23 @@
 
     if (docEl && docEl.dataset) {
       docEl.dataset.emulator = next;
+      if (next === 'default') delete docEl.dataset.emuCursor;
+    }
+    const appEl = query('#app');
+    if (appEl && appEl.classList) {
+      if (next !== 'logic') appEl.classList.remove('logic-inspector-open');
+      if (next !== 'gb') appEl.classList.remove('gb-quick-help-open');
+    }
+    if (next !== 'gb' && toolState.gbQuickHelp) {
+      toolState.gbQuickHelp = false;
+    }
+    if (HX.emulatorBehaviors) {
+      if (next !== 'logic' && typeof HX.emulatorBehaviors.closeLogicToolMenu === 'function') {
+        HX.emulatorBehaviors.closeLogicToolMenu();
+      }
+      if (next !== 'gb' && typeof HX.emulatorBehaviors.closeGbQuickHelp === 'function') {
+        HX.emulatorBehaviors.closeGbQuickHelp();
+      }
     }
     if (HX.S && HX.S.ui) {
       HX.S.ui.emulator = next;
@@ -787,6 +1108,22 @@
       pop.style.top = '';
       pop.style.right = '';
       pop.style.bottom = '';
+      pop.style.zIndex = '';
+      pop.style.maxWidth = '';
+      pop.style.maxHeight = '';
+      pop.style.overflowY = '';
+      if (popOrigParent && pop.parentNode !== popOrigParent && typeof popOrigParent.insertBefore === 'function') {
+        if (pop.parentNode && typeof pop.parentNode.removeChild === 'function') {
+          pop.parentNode.removeChild(pop);
+        }
+        if (popOrigNext && popOrigNext.parentNode === popOrigParent) {
+          popOrigParent.insertBefore(pop, popOrigNext);
+        } else if (typeof popOrigParent.appendChild === 'function') {
+          popOrigParent.appendChild(pop);
+        }
+      }
+      popOrigParent = null;
+      popOrigNext = null;
     }
     if (btn) {
       btn.setAttribute('aria-expanded', 'false');
@@ -800,22 +1137,43 @@
     if (!pop) return;
     closeOtherTopMenus(pop);
     syncUI();
+
+    const ref = anchor || btn;
+    const inMorePop = !!(ref && ref.closest && ref.closest('.hx-more-pop'));
+    if (typeof document !== 'undefined' && document.body && pop.parentNode && pop.parentNode !== document.body && typeof pop.parentNode.removeChild === 'function') {
+      popOrigParent = pop.parentNode;
+      popOrigNext = pop.nextSibling || null;
+      pop.parentNode.removeChild(pop);
+      document.body.appendChild(pop);
+    }
+
     pop.hidden = false;
     if (btn) btn.setAttribute('aria-expanded', 'true');
 
-    const ref = anchor || btn;
-    if (ref && typeof ref.getBoundingClientRect === 'function' && typeof rootWin.innerWidth === 'number') {
-      const r = ref.getBoundingClientRect();
+    if (typeof rootWin.innerWidth === 'number') {
       const vw = rootWin.innerWidth;
       const vh = rootWin.innerHeight || 800;
+      const getRect = (el) => (el && typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null);
+      let r = getRect(ref);
+      if (!r || (r.width === 0 && r.height === 0)) {
+        const pill = query('#emuStatusPill');
+        const prPill = pill && !pill.hidden ? getRect(pill) : null;
+        if (prPill && (prPill.width > 0 || prPill.height > 0)) r = prPill;
+        else r = { left: 12, right: 12, top: 30, bottom: 32, width: 0, height: 0 };
+      }
       pop.style.position = 'fixed';
       pop.style.right = 'auto';
       pop.style.bottom = 'auto';
-      const pr = typeof pop.getBoundingClientRect === 'function' ? pop.getBoundingClientRect() : { width: 240, height: 180 };
-      const pw = pr.width || 240;
-      const ph = pr.height || 180;
+      pop.style.zIndex = inMorePop ? '920' : '110';
+      pop.style.maxWidth = Math.max(180, vw - 16) + 'px';
+      pop.style.maxHeight = Math.max(120, vh - 24) + 'px';
+      pop.style.overflowY = 'auto';
+      const pr = getRect(pop) || { width: 260, height: 220 };
+      const pw = pr.width || 260;
+      const ph = pr.height || 220;
       let left = Math.round(r.left);
       if (left + pw > vw - 12) left = Math.max(12, Math.round(r.right - pw));
+      if (left + pw > vw - 12) left = Math.max(12, Math.round(vw - pw - 12));
       if (left < 12) left = 12;
       let top = Math.round(r.bottom + 4);
       if (top + ph > vh - 12) {
@@ -888,11 +1246,17 @@
     document.addEventListener('click', (ev) => {
       if (!pop || pop.hidden) return;
       const t = ev.target;
-      if (t && t.closest && (t.closest('#emulatorMenuWrap') || t.closest('#btnViewEmulator') || t.closest('#emuStatusPill'))) {
+      if (t && t.closest && (t.closest('#emulatorPop') || t.closest('#emulatorMenuWrap') || t.closest('#btnViewEmulator') || t.closest('#emuStatusPill'))) {
         return;
       }
       closeMenu(false);
     });
+
+    if (typeof rootWin.addEventListener === 'function') {
+      rootWin.addEventListener('resize', () => {
+        if (pop && !pop.hidden) closeMenu(false);
+      });
+    }
 
     document.addEventListener('keydown', (ev) => {
       if (ev.key === 'Escape' && pop && !pop.hidden) {
@@ -902,7 +1266,7 @@
       const mod = ev.metaKey || ev.ctrlKey;
       if (mod && ev.shiftKey && !ev.altKey && (ev.key === 'E' || ev.key === 'e')) {
         if (isEditableTarget(ev.target)) return;
-        if ((HX.modalOpen && HX.modalOpen()) || (HX.noEngineScreen && HX.noEngineScreen())) return;
+        if (isModalActive() || isNoEngineActive()) return;
         ev.preventDefault();
         cycle();
       }
@@ -916,6 +1280,14 @@
       });
       HX.on('tick', syncPtCounters);
       HX.on('view', syncToolbarState);
+      HX.on('ui', syncToolbarState);
+      HX.on('bottom', syncToolbarState);
+      HX.on('select', syncToolbarState);
+      HX.on('session', syncToolbarState);
+      HX.on('mode', () => {
+        if (isNoEngineActive() && pop && !pop.hidden) closeMenu(false);
+        syncToolbarState();
+      });
     }
     if (typeof HX.onFrame === 'function') {
       HX.onFrame(() => {
@@ -956,8 +1328,11 @@
     getToolState,
     setToolState,
     ensureToolbar,
+    ensureMenuItems,
     syncUI,
     syncToolbarState,
+    setGbSmartControlsScope,
+    toggleGbCountIn,
   };
   HX.setEmulator = set;
   HX.getEmulator = get;
