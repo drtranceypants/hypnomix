@@ -12,7 +12,7 @@ WHAT IT DOES
                  pitch and to its own length (the old tape trick); with --keep-slow it stays lower and longer (the new
                  length is said); with --keep-length it stays lower but is stretched back to the original length
     pump         compression pumping: the loud parts push the level down and it swells back (--pump-db, --pump-release-ms)
-    saturation   soft tape-style saturation, run at twice the sample rate so it does not alias (--drive)
+    saturation   soft tape-style saturation, oversampled (4x/8x) so it does not alias (--drive)
     wobble       wow (slow) and flutter (fast) pitch wobble from a modulated fractional delay (--wow-cents, --wow-hz,
                  --flutter-cents, --flutter-hz). The wobble is a few steady sine components with seeded phases: it moves the
                  timing both earlier and later and the report says by how many milliseconds at most. There is no random
@@ -95,7 +95,7 @@ PARAMS = {
     "pump_attack_ms": Param(8.0, 0.5, 60.0, 0.5, "float", "pump: how fast it grabs", unit="ms"),
     "pump_release_ms": Param(180.0, 20.0, 800.0, 10.0, "float", "pump: how slowly the level swells back", unit="ms"),
     # saturation
-    "saturation": Param(True, kind="bool", help="stage: tape-style saturation, 2x oversampled"),
+    "saturation": Param(True, kind="bool", help="stage: tape-style saturation, oversampled"),
     "drive": Param(0.3, 0.0, 1.0, 0.05, "float", "saturation: how hard the loudest parts are pushed into the curve (0 clean, 1 heavy)"),
     # wobble
     "wobble": Param(True, kind="bool", help="stage: wow and flutter pitch wobble"),
@@ -326,23 +326,29 @@ def frac_read(x, pos, chunk=1 << 16):
     return out_
 
 
-_HALF_BAND = []
+_OS_FILT = {}
+
+
+def _os_filter(factor):
+    """Linear-phase Kaiser FIR filter for `factor`x oversampling (~95 dB stopband, passing 95% of Nyquist)."""
+    h = _OS_FILT.get(factor)
+    if h is None:
+        from scipy.signal import firwin
+        ntaps = 481 if factor <= 4 else (120 * factor + 1)
+        h = firwin(ntaps, 0.95 / factor, window=("kaiser", 10.0))
+        _OS_FILT[factor] = h
+    return h
 
 
 def _half_band():
-    """The filter for the 2x oversampling: 481 taps (Kaiser, about 90 dB down; it is used by FFT convolution, which is far faster than a polyphase filter this long), passing up to 95 percent of the source's own
-    Nyquist and stopping at it, so the curve's harmonics above it are gone before the rate comes back down."""
-    if not _HALF_BAND:
-        from scipy.signal import firwin
-        _HALF_BAND.append(firwin(481, 0.475, window=("kaiser", 9.0)))
-    return _HALF_BAND[0]
+    return _os_filter(2)
 
 
 def saturate(x, drive, oversample=True, block=1 << 20, context=4096):
     """Soft tape-style saturation. `drive` 0..1 sets how far the loudest parts (the 99.9th percentile) are pushed into a tanh
-    curve (0 to 24 dB of gain ahead of it); small signals keep unity gain. With oversample the curve is run at twice the
-    sample rate, so its harmonics do not fold back. Long audio is worked in blocks (with context on both sides) to keep
-    the memory small."""
+    curve (0 to 24 dB of gain ahead of it); small signals keep unity gain. With oversample the curve runs at 4x (or 8x
+    above drive 0.45), so even heavy-drive harmonics do not fold back. Long audio is worked in blocks (with context on
+    both sides) to keep the memory small."""
     if not x.size:
         return x
     if not np.all(np.isfinite(x)):
@@ -354,23 +360,36 @@ def saturate(x, drive, oversample=True, block=1 << 20, context=4096):
     if ref < 1e-6:
         return x
     g = 10.0 ** (24.0 * float(drive) / 20.0)
+    scale_in = g / ref
+    scale_out = ref / g
 
     def shape(v):
-        return np.tanh(g * v / ref) * ref / g
+        return np.tanh(v * scale_in) * scale_out
+
     if not oversample:
         return shape(x)
     from scipy.signal import oaconvolve
-    h = _half_band()[:, None]
+    if isinstance(oversample, bool):
+        osf = 8 if float(drive) > 0.45 else 4
+    else:
+        osf = max(2, int(oversample))
+    h = _os_filter(osf)[:, None]
     out_ = np.empty(x.shape, np.float64)
     n = len(x)
-    for a in range(0, n, block):
-        lo, hi = max(0, a - context), min(n, a + block + context)
+    blk = max(1, min(int(block), (1 << 20) // osf))
+    ctx = max(int(context), (len(h) // (2 * osf)) + 64)
+    for a in range(0, n, blk):
+        b = min(n, a + blk)
+        lo, hi = max(0, a - ctx), min(n, b + ctx)
         seg = np.ascontiguousarray(x[lo:hi], dtype=np.float64)
-        up = np.zeros((2 * len(seg), seg.shape[1]))
-        up[::2] = 2.0 * seg                                              # zero-stuffed, then the half-band filter fills in the rest
+        up = np.zeros((osf * len(seg), seg.shape[1]), dtype=np.float64)
+        up[::osf] = float(osf) * seg
         up = oaconvolve(up, h, axes=0, mode="same")
-        dn = oaconvolve(shape(up), h, axes=0, mode="same")[::2]         # the filter again, then every second sample
-        out_[a:min(n, a + block)] = dn[a - lo:a - lo + min(block, n - a)]
+        np.multiply(up, scale_in, out=up)
+        np.tanh(up, out=up)
+        np.multiply(up, scale_out, out=up)
+        dn = oaconvolve(up, h, axes=0, mode="same")[::osf]
+        out_[a:b] = dn[a - lo:a - lo + (b - a)]
     return out_
 
 
@@ -476,22 +495,23 @@ def crush(x, sr, bits, rate_hz, smooth, jitter, g):
     """Sample-rate reduction (sample and hold, so the aliasing stays) then bit-depth reduction (rounding). With smooth the
     audio is band-limited before the rate is reduced and the held steps are smoothed after, and the bits are dithered
     (triangular, 1 LSB), so the damage becomes a plain softness and a steady noise instead of aliasing and distortion."""
+    if not np.all(np.isfinite(x)):
+        x = np.nan_to_num(x, nan=0.0, posinf=0.0, neginf=0.0)
     n, ch = x.shape
     y = x
     sig = dsp._sig()
     if rate_hz < sr * 0.999:
         r = sr / float(rate_hz)
+        sos_lp = sig.butter(8, 0.45 * rate_hz, "lowpass", fs=sr, output="sos") if smooth else None
         if smooth:
-            sos = sig.butter(8, 0.45 * rate_hz, "lowpass", fs=sr, output="sos")
-            y = sig.sosfiltfilt(sos, y, axis=0)
+            y = sig.sosfiltfilt(sos_lp, y, axis=0) if n > 27 else _sosfilt(sos_lp, y)
         k = np.arange(int(math.ceil(n / r)) + 1)
         jit = (g.uniform(-0.5, 0.5, len(k)) * jitter) if jitter > 0 else 0.0
         src = np.clip(np.round((k + jit) * r), 0, n - 1).astype(np.int64)
         held = y[src[np.minimum(np.floor(np.arange(n) / r).astype(np.int64), len(k) - 1)]]
         y = held
         if smooth:
-            sos = sig.butter(4, 0.5 * rate_hz, "lowpass", fs=sr, output="sos")
-            y = _sosfilt(sos, y)
+            y = sig.sosfiltfilt(sos_lp, y, axis=0) if n > 27 else _sosfilt(sos_lp, y)
     if bits < 23.99:
         q = 2.0 ** (float(bits) - 1.0)
         v = y * q
@@ -513,6 +533,8 @@ def narrow(x, width):
 def pump(x, sr, depth_db, attack_ms, release_ms):
     """Compression pumping: a 4:1 compressor whose threshold is set so the loudest parts (the 99th percentile of the level)
     are pushed down by about depth_db, with a slow release so the level swells back between hits. Returns (audio, gain curve dB)."""
+    if not np.all(np.isfinite(x)):
+        x = np.nan_to_num(x, nan=0.0, posinf=0.0, neginf=0.0)
     lvl = dsp.db(np.max(np.abs(x), axis=1))
     live = lvl[lvl > -70.0]
     if len(live) < 16:
@@ -812,8 +834,9 @@ def stage_lines(e, info, sr, seconds):
         L.append(f"pump         the loudest parts pushed down about {e['pump_db']:.1f} dB, grabbing in {e['pump_attack_ms']:.1f} ms and "
                  f"swelling back over {e['pump_release_ms']:.0f} ms" + (f"; the deepest push was {m:.1f} dB" if m is not None else ""))
     if on["saturation"]:
+        osf = 8 if e["drive"] > 0.45 else 4
         L.append(f"saturation   drive {e['drive']:.2f}: the loudest parts are pushed up to {24.0 * e['drive']:.1f} dB into a soft curve, "
-                 f"run at 2x the sample rate")
+                 f"run at {osf}x the sample rate")
     if on["wobble"]:
         w = info.get("wobble", {})
         L.append(f"wobble       wow up to {e['wow_cents']:.1f} cents at {e['wow_hz']:.2f} Hz, flutter up to {e['flutter_cents']:.1f} cents at "
