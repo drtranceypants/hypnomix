@@ -57,7 +57,7 @@ function dsp_params ()
 		{ ["type"] = "input", name = "Washout",              min = 0.0,  max = 1.0,   default = 0.00 },
 		{ ["type"] = "input", name = "Keep Lows (120 Hz)",   min = 0,    max = 1,     default = 1,    toggled = true },
 		{ ["type"] = "input", name = "Wet/Dry Mix",          min = 0.0,  max = 1.0,   default = 1.00 },
-		{ ["type"] = "input", name = "Tempo (BPM)",          min = 40.0, max = 240.0, default = 120.0, unit = "BPM" },
+		{ ["type"] = "input", name = "Tempo (BPM)",          min = 20.0, max = 999.0, default = 120.0, unit = "BPM" },
 		{ ["type"] = "input", name = "Saturation",           min = 0.0,  max = 1.0,   default = 0.00 },
 		{ ["type"] = "input", name = "Distortion",           min = 0.0,  max = 1.0,   default = 0.00 },
 		{ ["type"] = "input", name = "Reverb Mode",          min = 0,    max = 2,     default = 0,    enum = true,
@@ -722,7 +722,7 @@ function dsp_run (ins, outs, n_samples)
 	local p_dmode   = p_ddrums and (raw_dmode - 6) or raw_dmode
 	local p_ddiv    = clamp(floor((ctrl[10] or 1) + 0.5), 0, 6)
 	local p_klows   = (ctrl[17] or 1) >= 0.5
-	local bpm       = clamp(ctrl[19] or 120.0, 40.0, 240.0)
+	local bpm       = clamp(ctrl[19] or 120.0, 20.0, 999.0)
 	local p_rmode   = clamp(floor((ctrl[22] or 0) + 0.5), 0, 2)
 	local t_iso_l   = iso_target(ctrl[23] or 0.0, (ctrl[26] or 0) >= 0.5)
 	local t_iso_m   = iso_target(ctrl[24] or 0.0, (ctrl[27] or 0) >= 0.5)
@@ -754,13 +754,13 @@ function dsp_run (ins, outs, n_samples)
 		if time.beats_per_bar ~= nil and time.beats_per_bar >= 1.0 and time.beats_per_bar <= 16.0 then
 			bar_beats = time.beats_per_bar
 		end
-		if time.tempo ~= nil and time.tempo >= 40.0 and time.tempo <= 240.0 then
+		if time.tempo ~= nil and time.tempo >= 20.0 and time.tempo <= 999.0 then
 			bpm = time.tempo
 		elseif time.beat ~= nil and time.beat_end ~= nil then
 			local dbeat = time.beat_end - time.beat
 			if dbeat > 0.0 then
 				local host_bpm = (dbeat / n_samples) * srate * 60.0
-				if host_bpm >= 40.0 and host_bpm <= 240.0 then bpm = host_bpm end
+				if host_bpm >= 20.0 and host_bpm <= 999.0 then bpm = host_bpm end
 			end
 		end
 		local rolling = (time.sample_end ~= nil and time.sample ~= nil and time.sample_end > time.sample)

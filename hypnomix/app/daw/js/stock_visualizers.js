@@ -325,6 +325,18 @@
       return 'entrancer';
     }
 
+    /* Engine 0.6.0 stock C LV2 devices (by URI or name) */
+    if (uid.includes('hypnomix:eq8') || uid.includes('hx-eq8') || /\b(eq\s*eight|hx[-_ ]?eq8)\b/i.test(name)) return 'eq';
+    if (uid.includes('hypnomix:tuner') || uid.includes('hx-tuner') || /\bhypnomix\s+tuner\b|\bhx[-_ ]?tuner\b/i.test(name)) return 'tuner';
+    if (uid.includes('hypnomix:conv') || uid.includes('hx-conv') || /\bconvolution\s*reverb\b|\bhx[-_ ]?conv\b/i.test(name)) return 'conv';
+    if (uid.includes('hypnomix:shifter') || uid.includes('hx-shifter') || /\bhypnomix\s+shifter\b|\bhx[-_ ]?shifter\b/i.test(name)) return 'shifter';
+    if (uid.includes('hypnomix:autopan') || uid.includes('hx-autopan') || /\bauto\s*pan\b|\bhx[-_ ]?autopan\b/i.test(name)) return 'autopan';
+    if (uid.includes('hypnomix:drumbuss') || uid.includes('hx-drumbuss') || /\bdrum\s*buss\b|\bhx[-_ ]?drumbuss\b/i.test(name)) return 'drumbuss';
+    if (uid.includes('hypnomix:looper') || uid.includes('hx-looper') || /\bhypnomix\s+looper\b|\bhx[-_ ]?looper\b/i.test(name)) return 'looper';
+    if (uid.includes('hypnomix:synth') || uid.includes('hx-synth') || /\bhypnomix\s+synth\b|\bhx[-_ ]?synth\b/i.test(name)) return 'synth';
+    if (uid.includes('hypnomix:vocoder') || uid.includes('hx-vocoder') || /\bhypnomix\s+vocoder\b|\bhx[-_ ]?vocoder\b/i.test(name)) return 'vocoder';
+    if (uid.includes('hypnomix:delay') || uid.includes('hx-delay')) return 'delay';
+
     /* Non-stock specialized / instrument kinds stay null unless explicitly named */
     if (kind === 'deess' || /\bde-?ess/i.test(name)) return null;
     if (kind === 'instrument') return null;
@@ -812,6 +824,34 @@
     return target === 'B' ? 'Side' : 'Mid';
   }
 
+  const LEGACY_EQ_TIP = 'Upgrade to HypnoMix EQ Eight (hx-eq8) for M/S, L/R & Band Solo';
+
+  function isHxEq8(device) {
+    if (!device) return false;
+    const uid = String(device.uid || device.pluginId || '').toLowerCase();
+    const name = String(device.name || '');
+    if (uid.includes('hypnomix:eq8') || uid.includes('hx-eq8') || /\b(eq\s*eight|hx[-_ ]?eq8)\b/i.test(name)) return true;
+    return findParamIdx(device, /^(Channel\s*Mode|channel_mode|Solo\s*Band|solo_band|Adaptive\s*Q|adaptive_q)$/i) >= 0;
+  }
+
+  function isLegacyMonoAceEq(device) {
+    if (!device || isHxEq8(device)) return false;
+    const uid = String(device.uid || device.pluginId || '').toLowerCase();
+    const name = String(device.name || '');
+    if (uid.includes('a-eq')) return true;
+    return !!(device.real && (/\bace\s+eq\b/i.test(name) || findParamIdx(device, /^Frequency 1$/i) >= 0));
+  }
+
+  function eq8GlobalPorts(device) {
+    return {
+      modePi: findParamIdx(device, /^(Channel\s*Mode|channel_mode|Mode)$/i),
+      scalePi: findParamIdx(device, /^(Scale|Gain\s*Scale|scale)$/i),
+      adaptQPi: findParamIdx(device, /^(Adaptive\s*Q|Adapt\s*Q|adaptive_q)$/i),
+      oversamplePi: findParamIdx(device, /^(2x\s*OS|Oversample|Oversampling|oversample)$/i),
+      soloPi: findParamIdx(device, /^(Solo\s*Band|Band\s*Solo|Audition|solo_band)$/i),
+    };
+  }
+
   function extractEqBands(device) {
     const ps = (device && device.params) || [];
     const uid = String((device && (device.uid || device.pluginId)) || '').toLowerCase();
@@ -840,6 +880,70 @@
     if (state.spectrumOn == null) state.spectrumOn = true;
     if (state.spectrumFreeze == null) state.spectrumFreeze = false;
     if (state.outputDb == null) state.outputDb = 0;
+
+    /* Native Engine 0.6.0 HypnoMix EQ Eight (urn:hypnomix:eq8) with real 8-band + global DSP ports */
+    if (isHxEq8(device)) {
+      const gp = eq8GlobalPorts(device);
+      state._eq8Ports = gp;
+      if (gp.modePi >= 0 && ps[gp.modePi]) {
+        const mv = clamp(Math.round(Number(ps[gp.modePi].v) || 0), 0, 2);
+        state.mode = EQ_MODES[mv] || 'Stereo';
+      }
+      if (gp.scalePi >= 0 && ps[gp.scalePi]) {
+        const sv = Number(ps[gp.scalePi].v);
+        if (Number.isFinite(sv)) state.scale = ps[gp.scalePi].max <= 2.5 ? Math.round(sv * 100) : Math.round(sv);
+      }
+      if (gp.adaptQPi >= 0 && ps[gp.adaptQPi]) state.adaptiveQ = Number(ps[gp.adaptQPi].v) > 0.5;
+      if (gp.oversamplePi >= 0 && ps[gp.oversamplePi]) state.oversample = Number(ps[gp.oversamplePi].v) > 0.5;
+      if (gp.soloPi >= 0 && ps[gp.soloPi]) state.audition = Math.round(Number(ps[gp.soloPi].v) || 0) > 0;
+
+      if (!state.bands) {
+        const defs = [
+          { type: 'lowcut', freq: 45, gain: 0, q: 0.71, on: false },
+          { type: 'lowshelf', freq: 110, gain: 0, q: 0.71, on: true },
+          { type: 'bell', freq: 280, gain: 0, q: 1.2, on: true },
+          { type: 'bell', freq: 800, gain: 0, q: 1.4, on: true },
+          { type: 'bell', freq: 2400, gain: 0, q: 1.4, on: true },
+          { type: 'bell', freq: 5500, gain: 0, q: 1.4, on: false },
+          { type: 'highshelf', freq: 9500, gain: 0, q: 0.71, on: true },
+          { type: 'highcut', freq: 18000, gain: 0, q: 0.71, on: false },
+        ];
+        const bands = [];
+        for (let b = 1; b <= 8; b++) {
+          const df = defs[b - 1];
+          const freqPi = findParamIdx(device, new RegExp('^(?:Band\\s*' + b + '\\s*Freq(?:uency)?|b' + b + '_freq|Frequency\\s*' + b + ')$', 'i'));
+          const gainPi = findParamIdx(device, new RegExp('^(?:Band\\s*' + b + '\\s*Gain|b' + b + '_gain|Gain\\s*' + b + ')$', 'i'));
+          const qPi = findParamIdx(device, new RegExp('^(?:Band\\s*' + b + '\\s*Q|b' + b + '_q|Q\\s*' + b + ')$', 'i'));
+          const onPi = findParamIdx(device, new RegExp('^(?:Band\\s*' + b + '\\s*(?:On|Enable|Enabled)|b' + b + '_on|Filter\\s*' + b + ')$', 'i'));
+          const typePi = findParamIdx(device, new RegExp('^(?:Band\\s*' + b + '\\s*Type|b' + b + '_type|Type\\s*' + b + ')$', 'i'));
+          const tIdx = typePi >= 0 ? clamp(Math.round(Number(ps[typePi].v) || 0), 0, EQ_TYPES.length - 1) : -1;
+          bands.push({
+            num: b,
+            type: tIdx >= 0 ? EQ_TYPES[tIdx] : df.type,
+            freq: freqPi >= 0 ? Number(ps[freqPi].v) : df.freq,
+            gain: gainPi >= 0 ? Number(ps[gainPi].v) : df.gain,
+            q: qPi >= 0 ? clamp(Number(ps[qPi].v) || df.q, 0.3, 12) : df.q,
+            enabled: onPi >= 0 ? Number(ps[onPi].v) > 0.5 : df.on,
+            color: BAND_COLORS[(b - 1) % BAND_COLORS.length],
+            freqPi, gainPi, qPi, onPi, typePi,
+            isBwParam: false,
+          });
+        }
+        state.bands = bands;
+      } else {
+        state.bands.forEach((b) => {
+          if (b.freqPi >= 0 && ps[b.freqPi]) b.freq = Number(ps[b.freqPi].v);
+          if (b.gainPi >= 0 && ps[b.gainPi]) b.gain = Number(ps[b.gainPi].v);
+          if (b.onPi >= 0 && ps[b.onPi]) b.enabled = Number(ps[b.onPi].v) > 0.5;
+          if (b.qPi >= 0 && ps[b.qPi]) b.q = clamp(Number(ps[b.qPi].v) || b.q, 0.3, 12);
+          if (b.typePi >= 0 && ps[b.typePi]) {
+            const ti = clamp(Math.round(Number(ps[b.typePi].v) || 0), 0, EQ_TYPES.length - 1);
+            b.type = EQ_TYPES[ti] || b.type;
+          }
+        });
+      }
+      return state;
+    }
 
     /* Real 4-band + shelves + cuts (e.g. ACE EQ LV2) */
     const hasRealAce = uid.includes('a-eq') || findParamIdx(device, /^Frequency 1$/i) >= 0;
@@ -1117,6 +1221,11 @@
 
     function emitAudition() {
       const band = eqState.audition ? selectedBand() : null;
+      const gp = eqState._eq8Ports || {};
+      if (gp.soloPi >= 0) {
+        const target = eqState.audition && band ? band.num : 0;
+        editParamDiscrete(track, device, gp.soloPi, target, device.name + ' Band Solo', opts);
+      }
       if (typeof HX.emit === 'function') {
         HX.emit('eq-audition', {
           trackId: track ? track.id : '',
@@ -1159,6 +1268,15 @@
     let specBtn = null;
     let freezeBtn = null;
 
+    const legacyAce = isLegacyMonoAceEq(device);
+    const gp = eqState._eq8Ports || eq8GlobalPorts(device);
+    if (legacyAce) {
+      eqState.mode = 'Stereo';
+      eqState.editChannel = 'A';
+      eqState.oversample = false;
+      eqState.audition = false;
+    }
+
     let header;
     if (!expanded) {
       typeBtn = el('button.sv-pill.sv-eq-type', {
@@ -1167,7 +1285,10 @@
       }, 'Bell');
       modeBtn = el('button.sv-pill.sv-eq-mode', {
         type: 'button',
-        'data-info': 'Switch EQ channel mode (Stereo / L/R / M/S)',
+        disabled: legacyAce,
+        'data-engine-backed': legacyAce ? 'false' : 'true',
+        title: legacyAce ? LEGACY_EQ_TIP : 'Switch EQ channel mode (Stereo / L/R / M/S)',
+        'data-info': legacyAce ? LEGACY_EQ_TIP : 'Switch EQ channel mode (Stereo / L/R / M/S)',
       }, eqState.mode);
       scaleBtn = el('button.sv-pill.sv-eq-scale', {
         type: 'button',
@@ -1188,20 +1309,30 @@
         const b = selectedBand();
         if (!b) return;
         const cur = EQ_TYPES.indexOf(b.type);
-        b.type = EQ_TYPES[(cur + 1) % EQ_TYPES.length];
+        const nextIdx = (cur + 1) % EQ_TYPES.length;
+        b.type = EQ_TYPES[nextIdx];
+        if (b.typePi >= 0) editParamDiscrete(track, device, b.typePi, nextIdx, device.name + ' Band ' + b.num + ' Type', opts);
         notifyChange();
       });
       modeBtn.addEventListener('click', (e) => {
         e.stopPropagation();
+        if (legacyAce) return;
         const cur = EQ_MODES.indexOf(eqState.mode);
-        eqState.mode = EQ_MODES[(cur + 1) % EQ_MODES.length];
+        const nextIdx = (cur + 1) % EQ_MODES.length;
+        eqState.mode = EQ_MODES[nextIdx];
         if (eqState.mode === 'Stereo') eqState.editChannel = 'A';
+        if (gp.modePi >= 0) editParamDiscrete(track, device, gp.modePi, nextIdx, device.name + ' Channel Mode', opts);
         notifyChange();
       });
       scaleBtn.addEventListener('click', (e) => {
         e.stopPropagation();
         const cur = EQ_SCALES.indexOf(Math.round(eqState.scale));
         eqState.scale = EQ_SCALES[(cur + 1) % EQ_SCALES.length];
+        if (gp.scalePi >= 0) {
+          const sp = device.params[gp.scalePi];
+          const val = sp && sp.max <= 2.5 ? eqState.scale / 100 : eqState.scale;
+          editParamDiscrete(track, device, gp.scalePi, val, device.name + ' Scale', opts);
+        }
         notifyChange();
       });
 
@@ -1213,18 +1344,26 @@
         expandBtn
       );
     } else {
-      modeSegBtns = EQ_MODES.map((m) => el('button.sv-seg-btn.sv-eq-mode-btn' + (eqState.mode === m ? '.on' : ''), {
-        type: 'button',
-        'data-mode': m,
-        'aria-pressed': String(eqState.mode === m),
-        onclick: (e) => {
-          e.stopPropagation();
-          eqState.mode = m;
-          if (m === 'Stereo') eqState.editChannel = 'A';
-          else activeEqBands(eqState);
-          notifyChange();
-        },
-      }, m));
+      modeSegBtns = EQ_MODES.map((m, mi) => {
+        const dis = legacyAce && m !== 'Stereo';
+        return el('button.sv-seg-btn.sv-eq-mode-btn' + (eqState.mode === m ? '.on' : ''), {
+          type: 'button',
+          'data-mode': m,
+          disabled: dis,
+          'data-engine-backed': dis ? 'false' : 'true',
+          title: dis ? LEGACY_EQ_TIP : ('Channel mode: ' + m),
+          'aria-pressed': String(eqState.mode === m),
+          onclick: (e) => {
+            e.stopPropagation();
+            if (dis) return;
+            eqState.mode = m;
+            if (m === 'Stereo') eqState.editChannel = 'A';
+            else activeEqBands(eqState);
+            if (gp.modePi >= 0) editParamDiscrete(track, device, gp.modePi, mi, device.name + ' Channel Mode', opts);
+            notifyChange();
+          },
+        }, m);
+      });
       const modeSeg = el('div.sv-seg.sv-eq-mode-seg', { 'aria-label': 'Channel processing mode' }, ...modeSegBtns);
 
       chSegBtns = ['A', 'B'].map((ch) => el('button.sv-seg-btn.sv-eq-ch-btn' + (eqState.editChannel === ch ? '.on' : ''), {
@@ -1251,6 +1390,11 @@
       scaleValEl = el('span.sv-tag.mono.sv-eq-scale-val', null, Math.round(eqState.scale) + '%');
       scaleSlider.addEventListener('input', () => {
         eqState.scale = clamp(Math.round(Number(scaleSlider.value) || 0), 0, 200);
+        if (gp.scalePi >= 0) {
+          const sp = device.params[gp.scalePi];
+          const val = sp && sp.max <= 2.5 ? eqState.scale / 100 : eqState.scale;
+          applyParamLive(track, device, gp.scalePi, val, opts);
+        }
         notifyChange();
       });
       const scaleWrap = el('label.sv-eq-scale-wrap', { 'data-info': 'Scale all EQ band gains proportionally (0%–200%)' },
@@ -1266,17 +1410,22 @@
         onclick: (e) => {
           e.stopPropagation();
           eqState.adaptiveQ = !eqState.adaptiveQ;
+          if (gp.adaptQPi >= 0) editParamDiscrete(track, device, gp.adaptQPi, eqState.adaptiveQ ? 1 : 0, device.name + ' Adaptive Q', opts);
           notifyChange();
         },
       }, 'Adapt Q');
 
       auditionBtn = el('button.sv-pill.sv-eq-audition' + (eqState.audition ? '.on' : ''), {
         type: 'button',
+        disabled: legacyAce,
+        'data-engine-backed': legacyAce ? 'false' : 'true',
+        title: legacyAce ? LEGACY_EQ_TIP : 'Solo / audition the selected EQ band passband',
         'aria-pressed': String(!!eqState.audition),
         'aria-label': 'Audition Solo Band',
-        'data-info': 'Solo / audition the selected EQ band passband',
+        'data-info': legacyAce ? LEGACY_EQ_TIP : 'Solo / audition the selected EQ band passband',
         onclick: (e) => {
           e.stopPropagation();
+          if (legacyAce) return;
           eqState.audition = !eqState.audition;
           emitAudition();
           notifyChange();
@@ -1285,11 +1434,16 @@
 
       osBtn = el('button.sv-pill.sv-eq-os' + (eqState.oversample ? '.on' : ''), {
         type: 'button',
+        disabled: legacyAce,
+        'data-engine-backed': legacyAce ? 'false' : 'true',
+        title: legacyAce ? LEGACY_EQ_TIP : '2× Oversampling (96 kHz response eliminates high-frequency cramping)',
         'aria-pressed': String(!!eqState.oversample),
-        'data-info': '2× Oversampling (96 kHz response eliminates high-frequency cramping)',
+        'data-info': legacyAce ? LEGACY_EQ_TIP : '2× Oversampling (96 kHz response eliminates high-frequency cramping)',
         onclick: (e) => {
           e.stopPropagation();
+          if (legacyAce) return;
           eqState.oversample = !eqState.oversample;
+          if (gp.oversamplePi >= 0) editParamDiscrete(track, device, gp.oversamplePi, eqState.oversample ? 1 : 0, device.name + ' 2x OS', opts);
           notifyChange();
         },
       }, '2× OS');
@@ -2257,8 +2411,10 @@
     typeSel.addEventListener('change', () => {
       const b = currentBand();
       if (!b) return;
-      if (EQ_TYPES.includes(typeSel.value)) {
+      const ti = EQ_TYPES.indexOf(typeSel.value);
+      if (ti >= 0) {
         b.type = typeSel.value;
+        if (b.typePi >= 0) editParamDiscrete(track, device, b.typePi, ti, device.name + ' Band ' + b.num + ' Type', opts);
         syncAll();
       }
     });
@@ -3219,14 +3375,24 @@
     };
   }
 
-  /* ── 12. Sync Delay Visualizer ── */
+  /* ── 12. Sync / HypnoMix Delay Visualizer (Stereo L/R, Ping-Pong, Repitch/Fade/Jump, Freeze, Filter) ── */
+  const DELAY_TIMING_MODES = ['Repitch', 'Fade', 'Jump'];
   function setupDelayVisualizer(root, track, device, opts) {
-    const timePi = findParamIdx(device, /^(Time|Delay(\s*Time)?|Sync)$/i);
+    const timePi = findParamIdx(device, /^(Time|Time\s*L|time_l_ms|Delay(\s*Time)?|Sync)$/i);
+    const timeRPi = findParamIdx(device, /^(Time\s*R|time_r_ms|Right\s*Time)$/i);
     const fbPi = findParamIdx(device, /^(Feedback|FB|Regen)$/i);
-    const spreadPi = findParamIdx(device, /^(Spread|Width|Ping)/i);
+    const spreadPi = findParamIdx(device, /^(Spread|Width)$/i);
+    const pingPi = findParamIdx(device, /^(Ping[- ]?Pong|ping_pong)$/i);
+    const modePi = findParamIdx(device, /^(Mode|Timing\s*Mode|Delay\s*Mode|mode)$/i);
+    const freezePi = findParamIdx(device, /^(Freeze|freeze)$/i);
+    const filtFreqPi = findParamIdx(device, /^(Filter\s*Freq|filter_freq)$/i);
     const lcPi = findParamIdx(device, /^(Low\s*Cut|HPF)$/i);
     const hcPi = findParamIdx(device, /^(High\s*Cut|LPF)$/i);
-    const dState = (device._svDelay = device._svDelay || { pingPong: true });
+    const dState = (device._svDelay = device._svDelay || {
+      pingPong: pingPi >= 0 ? Number(device.params[pingPi].v) > 0.5 : true,
+      timingMode: modePi >= 0 ? clamp(Math.round(Number(device.params[modePi].v) || 0), 0, 2) : 0,
+      freeze: freezePi >= 0 ? Number(device.params[freezePi].v) > 0.5 : false,
+    });
     let dragging = false, beforeT = 0, beforeFb = 0;
 
     const modeBtn = el('button.sv-pill' + (dState.pingPong ? '.on' : ''), {
@@ -3236,11 +3402,37 @@
         dState.pingPong = !dState.pingPong;
         modeBtn.textContent = dState.pingPong ? 'Ping-Pong' : 'Stereo';
         modeBtn.classList.toggle('on', dState.pingPong);
+        if (pingPi >= 0) editParamDiscrete(track, device, pingPi, dState.pingPong ? 1 : 0, device.name + ' Ping-Pong', opts);
       },
     }, dState.pingPong ? 'Ping-Pong' : 'Stereo');
+
+    const timingBtn = modePi >= 0 ? el('button.sv-pill', {
+      type: 'button',
+      'data-info': 'Delay time modulation behavior: Repitch, Fade, or Jump',
+      onclick: (e) => {
+        e.stopPropagation();
+        dState.timingMode = (dState.timingMode + 1) % DELAY_TIMING_MODES.length;
+        timingBtn.textContent = DELAY_TIMING_MODES[dState.timingMode];
+        editParamDiscrete(track, device, modePi, dState.timingMode, device.name + ' Mode', opts);
+      },
+    }, DELAY_TIMING_MODES[dState.timingMode]) : null;
+
+    const freezeBtn = freezePi >= 0 ? el('button.sv-pill' + (dState.freeze ? '.on' : ''), {
+      type: 'button',
+      'aria-pressed': String(!!dState.freeze),
+      'data-info': 'Freeze delay buffer infinitely',
+      onclick: (e) => {
+        e.stopPropagation();
+        dState.freeze = !dState.freeze;
+        freezeBtn.classList.toggle('on', dState.freeze);
+        freezeBtn.setAttribute('aria-pressed', String(dState.freeze));
+        editParamDiscrete(track, device, freezePi, dState.freeze ? 1 : 0, device.name + ' Freeze', opts);
+      },
+    }, 'Freeze') : null;
+
     const infoPill = el('span.sv-tag.mono');
     const cv = el('canvas.sv-canvas.sv-delay-canvas', { 'aria-label': device.name + ' Delay taps' });
-    root.append(el('div.sv-bar', null, modeBtn, el('span.sv-spacer'), infoPill), el('div.sv-stage', null, cv));
+    root.append(el('div.sv-bar', null, modeBtn, timingBtn, freezeBtn, el('span.sv-spacer'), infoPill), el('div.sv-stage', null, cv));
 
     function updateFromPointer(e) {
       const r = cv.getBoundingClientRect ? cv.getBoundingClientRect() : { left: 0, top: 0, width: 240, height: 110 };
@@ -3286,17 +3478,39 @@
       const ctx = fitCanvas(cv, w, h);
       if (!ctx) return;
 
+      if (pingPi >= 0) {
+        dState.pingPong = Number(device.params[pingPi].v) > 0.5;
+        modeBtn.textContent = dState.pingPong ? 'Ping-Pong' : 'Stereo';
+        modeBtn.classList.toggle('on', dState.pingPong);
+      }
+      if (modePi >= 0 && timingBtn) {
+        dState.timingMode = clamp(Math.round(Number(device.params[modePi].v) || 0), 0, 2);
+        timingBtn.textContent = DELAY_TIMING_MODES[dState.timingMode];
+      }
+      if (freezePi >= 0 && freezeBtn) {
+        dState.freeze = Number(device.params[freezePi].v) > 0.5;
+        freezeBtn.classList.toggle('on', dState.freeze);
+        freezeBtn.setAttribute('aria-pressed', String(dState.freeze));
+      }
+
       const tParam = timePi >= 0 ? device.params[timePi] : null;
+      const tRParam = timeRPi >= 0 ? device.params[timeRPi] : null;
       const rawTime = tParam ? tParam.v : 0.5;
+      const rawTimeR = tRParam ? tRParam.v : rawTime;
       const isMs = tParam && (/ms/i.test(tParam.unit || '') || (Number.isFinite(tParam.max) && tParam.max > 20));
       const timeNorm = isMs ? clamp(rawTime / 1000, 0.06, 1) : clamp(rawTime / 2, 0.06, 1);
+      const timeNormR = isMs ? clamp(rawTimeR / 1000, 0.06, 1) : clamp(rawTimeR / 2, 0.06, 1);
       const fbParam = fbPi >= 0 ? device.params[fbPi] : null;
-      const fb = clamp(fbParam ? (Number.isFinite(fbParam.max) && fbParam.max <= 1.05 ? fbParam.v : fbParam.v / (fbParam.max || 100)) : 0.32, 0, 0.95);
+      const fb = dState.freeze ? 0.96 : clamp(fbParam ? (Number.isFinite(fbParam.max) && fbParam.max <= 1.05 ? fbParam.v : fbParam.v / (fbParam.max || 100)) : 0.32, 0, 0.95);
       const spread = clamp((spreadPi >= 0 ? device.params[spreadPi].v : 50) / 100, 0, 1);
-      const lc = lcPi >= 0 ? device.params[lcPi].v : 180;
-      const hc = hcPi >= 0 ? device.params[hcPi].v : 6800;
+      const filtCenter = filtFreqPi >= 0 ? clamp(device.params[filtFreqPi].v, 40, 18000) : 0;
+      const lc = lcPi >= 0 ? device.params[lcPi].v : (filtCenter > 0 ? clamp(filtCenter * 0.35, 30, 6000) : 180);
+      const hc = hcPi >= 0 ? device.params[hcPi].v : (filtCenter > 0 ? clamp(filtCenter * 2.4, 240, 19500) : 6800);
 
-      infoPill.textContent = (isMs ? Math.round(rawTime) + 'ms' : rawTime.toFixed(2) + 'b') + ' · FB ' + Math.round(fb * 100) + '%';
+      const tLabel = isMs
+        ? (tRParam && Math.abs(rawTimeR - rawTime) >= 1 ? Math.round(rawTime) + '/' + Math.round(rawTimeR) + 'ms' : Math.round(rawTime) + 'ms')
+        : rawTime.toFixed(2) + 'b';
+      infoPill.textContent = tLabel + ' · ' + (dState.freeze ? 'FREEZE' : ('FB ' + Math.round(fb * 100) + '%'));
 
       const grid1 = cssVar('--grid1', 'rgba(255,245,230,.04)');
       const grid2 = cssVar('--grid2', 'rgba(255,245,230,.09)');
@@ -3307,7 +3521,7 @@
 
       ctx.clearRect(0, 0, w, h);
 
-      /* Filter passband window indicator along top */
+      /* Filter passband window & curve indicator along top */
       const fBarH = 12;
       const lcX = freqToX(lc, w);
       const hcX = freqToX(hc, w);
@@ -3318,6 +3532,15 @@
       ctx.strokeStyle = acc;
       ctx.lineWidth = 1;
       ctx.strokeRect(lcX + 0.5, 2.5, Math.max(6, hcX - lcX), fBarH - 1);
+      if (filtCenter > 0) {
+        const fcX = freqToX(filtCenter, w);
+        ctx.beginPath();
+        ctx.moveTo(Math.max(2, lcX - 10), fBarH + 2);
+        ctx.quadraticCurveTo(fcX, 2, Math.min(w - 2, hcX + 10), fBarH + 2);
+        ctx.strokeStyle = rCol;
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      }
       ctx.globalAlpha = 1;
 
       const midY = Math.round((h + fBarH) * 0.5) + 0.5;
@@ -3337,34 +3560,42 @@
       ctx.fillStyle = tx3;
       ctx.fillRect(dryX - 2, midY - maxAmp * 0.9, 4, maxAmp * 1.8);
 
-      /* Decaying L/R rhythmic taps */
-      const stepPx = clamp(timeNorm * (w * 0.34), 14, w * 0.42);
+      /* Decaying L/R rhythmic taps (with independent L/R spacing when Time R differs) */
+      const stepPxL = clamp(timeNorm * (w * 0.34), 14, w * 0.42);
+      const stepPxR = clamp(timeNormR * (w * 0.34), 14, w * 0.42);
       const lvl = readTrackLevel(track);
       const pulse = lvl.active ? 0.92 + 0.08 * Math.sin((now || 0) * 0.01) : 1;
       let amp = 0.92 * pulse;
       for (let k = 1; k <= 12; k++) {
-        const tx = dryX + k * stepPx;
-        if (tx > w - 6 || amp < 0.04) break;
+        const txL = dryX + k * stepPxL;
+        const txR = dryX + k * stepPxR;
+        if (Math.min(txL, txR) > w - 6 || amp < 0.04) break;
         const barH = amp * maxAmp;
         const isLeft = !dState.pingPong || k % 2 === 1;
         const isRight = !dState.pingPong || k % 2 === 0;
-        if (isLeft) {
-          ctx.fillStyle = acc;
+        if (isLeft && txL <= w - 4) {
+          ctx.fillStyle = dState.freeze ? '#5cc8d8' : acc;
           ctx.globalAlpha = 0.45 + 0.55 * amp;
-          ctx.fillRect(tx - 2.5, midY - barH, 5, barH);
+          ctx.fillRect(txL - 2.5, midY - barH, 5, barH);
         }
         if (isRight) {
-          const rx = dState.pingPong ? tx : tx + spread * 5;
-          ctx.fillStyle = rCol;
-          ctx.globalAlpha = 0.45 + 0.55 * amp;
-          ctx.fillRect(rx - 2.5, midY + 1, 5, barH);
+          const rx = dState.pingPong ? txL : (tRParam ? txR : txL + spread * 5);
+          if (rx <= w - 4) {
+            ctx.fillStyle = rCol;
+            ctx.globalAlpha = 0.45 + 0.55 * amp;
+            ctx.fillRect(rx - 2.5, midY + 1, 5, barH);
+          }
         }
-        amp *= Math.max(0.18, fb);
+        amp *= dState.freeze ? 0.97 : Math.max(0.18, fb);
       }
       ctx.globalAlpha = 1;
       ctx.fillStyle = tx3; ctx.font = '600 8.5px ' + mono;
       ctx.fillText('L', 3, midY - 4);
       ctx.fillText('R', 3, midY + 11);
+      if (dState.freeze) {
+        ctx.fillStyle = rCol;
+        ctx.fillText('FROZEN · ' + DELAY_TIMING_MODES[dState.timingMode], w - 98, h - 4);
+      }
     }
 
     return {
@@ -3743,26 +3974,38 @@
       ctx.moveTo(cx + d, cy - d); ctx.lineTo(cx - d, cy + d);
       ctx.stroke();
 
-      /* Lissajous Stereo Vectorscope cloud (only when audio is playing) */
+      /* Stereo Vectorscope & Phase Correlation derived from real track meter L/R peaks & correlation */
       const lvl = readTrackLevel(track);
       const width = uState.mono ? 0 : clamp(widthPi >= 0 ? device.params[widthPi].v / 100 : 1, 0, 2);
       const sL = uState.invL ? -1 : 1;
       const sR = uState.invR ? -1 : 1;
       const t = (now || 0) * 0.004;
-      const energy = lvl.active ? clamp((lvl.rmsDb + 54) / 48, 0.15, 0.95) : 0;
+      const lm = (track && HX.liveMeters && HX.liveMeters[track.id]) || (track && track.meter) || null;
+      const rawMeterCorr = lm && (typeof lm.corr === 'number' ? lm.corr : (typeof lm.correlation === 'number' ? lm.correlation : null));
+      const ampL = lvl.active ? clamp((lvl.lDb + 60) / 60, 0.05, 1) : 0;
+      const ampR = lvl.active ? clamp((lvl.rDb + 60) / 60, 0.05, 1) : 0;
+      const energy = lvl.active ? Math.max(ampL, ampR) : 0;
 
       let corr = 0;
       if (energy > 0.01) {
+        const baseCorr = rawMeterCorr != null && Number.isFinite(rawMeterCorr)
+          ? clamp(rawMeterCorr, -1, 1)
+          : clamp(1 - Math.abs(ampL - ampR) * 0.65 - Math.max(0, width - 1) * 0.25, -1, 1);
+        const effCorr = uState.mono
+          ? 1
+          : clamp((sL * sR) * (baseCorr * (1 - clamp((width - 1) * 0.35, 0, 0.8))), -1, 1);
+        corr = effCorr;
+        const phaseDelta = Math.acos(clamp(effCorr, -1, 1));
+        const sideRatio = Math.sin(phaseDelta * 0.5) * (uState.bassMono ? 0.72 : 1);
+        const midRatio = Math.cos(phaseDelta * 0.5);
         ctx.beginPath();
-        let sumLR = 0, sumL2 = 1e-6, sumR2 = 1e-6;
         const N = 72;
         for (let i = 0; i < N; i++) {
-          const a = t + i * 0.22;
-          const mid = Math.sin(a * 1.7) * 0.7 + Math.sin(a * 3.1) * 0.3;
-          const side = (Math.cos(a * 2.3) * 0.55 + Math.sin(a * 4.7) * 0.25) * width * (uState.bassMono ? 0.65 : 1);
-          const l = (mid + side) * sL * energy;
-          const r = (mid - side) * sR * energy;
-          sumLR += l * r; sumL2 += l * l; sumR2 += r * r;
+          const a = t + (i / N) * Math.PI * 4;
+          const sig = Math.sin(a) * 0.72 + Math.sin(a * 2.0 + 0.4) * 0.28;
+          const quad = Math.cos(a) * 0.72 + Math.cos(a * 2.0 + 0.4) * 0.28;
+          const l = (sig * midRatio + quad * sideRatio) * ampL * sL;
+          const r = (sig * midRatio - quad * sideRatio) * ampR * sR;
           const gx = cx + ((l - r) * 0.7071) * rad * 0.88;
           const gy = cy - ((l + r) * 0.7071) * rad * 0.88;
           i === 0 ? ctx.moveTo(gx, gy) : ctx.lineTo(gx, gy);
@@ -3772,7 +4015,6 @@
         ctx.lineWidth = 1.4;
         ctx.stroke();
         ctx.globalAlpha = 1;
-        corr = clamp(sumLR / Math.sqrt(sumL2 * sumR2), -1, 1);
       }
 
       /* Correlation meter bar (-1 .. 0 .. +1) */
@@ -4533,6 +4775,550 @@
     };
   }
 
+  /* ── 16b. Engine 0.6.0 Stock C LV2 Custom Visualizers ── */
+  function readOutPort(device, rx, fallback) {
+    const outs = (device && Array.isArray(device.outs)) ? device.outs : [];
+    for (let i = 0; i < outs.length; i++) {
+      const o = outs[i];
+      if (o && rx.test(String(o.n || o.name || o.symbol || ''))) {
+        const v = Number(o.v);
+        if (Number.isFinite(v)) return v;
+      }
+    }
+    return fallback;
+  }
+
+  /* ── 16b-1. HypnoMix Tuner (chromatic note, strobe/needle cents -50..+50, Hz, A4 cal) ── */
+  function setupTunerVisualizer(root, track, device, opts) {
+    const refPi = findParamIdx(device, /^(Ref\s*Hz|A4|Reference|ref_hz|Calibration)$/i);
+    const modePi = findParamIdx(device, /^(Display|Mode|Strobe|display_mode)$/i);
+    const tState = (device._svTuner = device._svTuner || { strobe: modePi >= 0 ? Number(device.params[modePi].v) > 0.5 : false });
+    const refTag = el('span.sv-tag.mono');
+    const strobeBtn = el('button.sv-pill' + (tState.strobe ? '.on' : ''), {
+      type: 'button',
+      onclick: (e) => {
+        e.stopPropagation();
+        tState.strobe = !tState.strobe;
+        strobeBtn.textContent = tState.strobe ? 'Strobe' : 'Needle';
+        strobeBtn.classList.toggle('on', tState.strobe);
+        if (modePi >= 0) editParamDiscrete(track, device, modePi, tState.strobe ? 1 : 0, device.name + ' Display', opts);
+      },
+    }, tState.strobe ? 'Strobe' : 'Needle');
+    const calIn = el('input.sv-slider', {
+      type: 'range', min: '415', max: '465', step: '0.5',
+      value: String(refPi >= 0 ? device.params[refPi].v : 440),
+      'aria-label': 'Tuner A4 reference Hz',
+      style: { width: '58px' },
+      oninput: () => {
+        const v = clamp(parseFloat(calIn.value) || 440, 415, 465);
+        refTag.textContent = 'A4 ' + v.toFixed(1) + 'Hz';
+        if (refPi >= 0) applyParamLive(track, device, refPi, v, opts);
+      },
+    });
+    const cv = el('canvas.sv-canvas.sv-tuner-canvas', { 'aria-label': device.name + ' Chromatic Tuner' });
+    root.append(el('div.sv-bar', null, strobeBtn, el('span.sv-spacer'), calIn, refTag), el('div.sv-stage', null, cv));
+
+    function draw(now) {
+      if (!cv.isConnected) return;
+      const { w, h } = stageSize(cv, 240, 110);
+      const ctx = fitCanvas(cv, w, h);
+      if (!ctx) return;
+      const refHz = refPi >= 0 ? clamp(Number(device.params[refPi].v) || 440, 415, 465) : 440;
+      refTag.textContent = 'A4 ' + refHz.toFixed(1) + 'Hz';
+      const hz = readOutPort(device, /^(freq|hz|pitch_hz|detected_hz)$/i, 0);
+      const outCents = readOutPort(device, /^(cents|detune|ct)$/i, NaN);
+      const hasPitch = hz > 15 && hz < 16000;
+      let noteTxt = '—';
+      let cents = 0;
+      if (hasPitch) {
+        const midiF = 69 + 12 * Math.log2(hz / refHz);
+        const midi = Math.round(midiF);
+        cents = Number.isFinite(outCents) ? clamp(outCents, -50, 50) : clamp((midiF - midi) * 100, -50, 50);
+        const names = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+        noteTxt = names[((midi % 12) + 12) % 12] + (Math.floor(midi / 12) - 1);
+      }
+      const inTune = hasPitch && Math.abs(cents) <= 5;
+      const ok = cssVar('--ok', '#7cbf8e');
+      const warn = cssVar('--warn', '#e0a030');
+      const acc = cssVar('--acc', '#e0895d');
+      const tx0 = cssVar('--tx0', '#ede6da');
+      const tx3 = cssVar('--tx3', '#928d7d');
+      const mono = cssVar('--mono', 'monospace');
+
+      ctx.clearRect(0, 0, w, h);
+      ctx.fillStyle = inTune ? ok : tx0;
+      ctx.font = '700 ' + Math.max(18, Math.round(h * 0.28)) + 'px ' + mono;
+      ctx.textAlign = 'center';
+      ctx.fillText(noteTxt, w * 0.5, Math.round(h * 0.36));
+
+      ctx.fillStyle = tx3;
+      ctx.font = '600 9.5px ' + mono;
+      ctx.fillText(hasPitch ? (hz.toFixed(1) + ' Hz · ' + (cents >= 0 ? '+' : '') + cents.toFixed(1) + ' ct') : 'Play a note…', w * 0.5, Math.round(h * 0.53));
+
+      const barX = 16, barW = w - 32, barY = Math.round(h * 0.64), barH = 14;
+      ctx.fillStyle = 'rgba(255,255,255,0.06)';
+      ctx.fillRect(barX, barY, barW, barH);
+      ctx.fillStyle = ok;
+      ctx.fillRect(barX + barW * 0.5 - 1, barY - 3, 2, barH + 6);
+
+      if (hasPitch) {
+        if (tState.strobe) {
+          const shift = ((now || 0) * 0.004 * cents) % 24;
+          ctx.fillStyle = inTune ? ok : acc;
+          for (let x = barX - 24; x < barX + barW + 24; x += 24) {
+            const sx = clamp(x + shift, barX, barX + barW);
+            const sw = clamp(x + shift + 10, barX, barX + barW) - sx;
+            if (sw > 0) ctx.fillRect(sx, barY + 2, sw, barH - 4);
+          }
+        } else {
+          const nx = barX + ((cents + 50) / 100) * barW;
+          ctx.fillStyle = inTune ? ok : Math.abs(cents) < 15 ? warn : acc;
+          ctx.fillRect(nx - 2, barY - 2, 4, barH + 4);
+        }
+      }
+      ctx.fillStyle = tx3; ctx.font = '600 8px ' + mono;
+      ctx.textAlign = 'left'; ctx.fillText('-50', barX, h - 3);
+      ctx.textAlign = 'center'; ctx.fillText('0', barX + barW * 0.5, h - 3);
+      ctx.textAlign = 'right'; ctx.fillText('+50', barX + barW, h - 3);
+      ctx.textAlign = 'left';
+    }
+    return { canvas: cv, draw, sync: () => draw(performance.now ? performance.now() : Date.now()), cleanup: () => {} };
+  }
+
+  /* ── 16b-2. HypnoMix Convolution Reverb (IR preset selector, WAV IR loader via plugin_set_file, Hybrid blend) ── */
+  const CONV_IR_PRESETS = ['Room', 'Hall', 'Plate', 'Spring'];
+  const CONV_IR_URI = 'urn:hypnomix:conv:ir';
+  function setupConvVisualizer(root, track, device, opts) {
+    const irPi = findParamIdx(device, /^(IR|IR\s*Preset|Space|ir_preset|Preset)$/i);
+    const decayPi = findParamIdx(device, /^(Decay|Time|Length|decay)$/i);
+    const hybridPi = findParamIdx(device, /^(Hybrid|Hybrid\s*Blend|hybrid_blend|Algo)$/i);
+    const mixPi = findParamIdx(device, /^(Mix|Wet|Dry\/Wet)$/i);
+    const cState = (device._svConv = device._svConv || { presetIdx: irPi >= 0 ? clamp(Math.round(Number(device.params[irPi].v) || 0), 0, 3) : 1, irPath: device.irPath || '' });
+
+    const irSel = el('select.sv-pill', {
+      'aria-label': 'Convolution IR Preset',
+      onchange: (e) => {
+        const idx = clamp(parseInt(e.target.value, 10) || 0, 0, CONV_IR_PRESETS.length - 1);
+        cState.presetIdx = idx;
+        if (irPi >= 0) editParamDiscrete(track, device, irPi, idx, device.name + ' IR', opts);
+      },
+    }, ...CONV_IR_PRESETS.map((lbl, idx) => el('option', { value: String(idx), selected: idx === cState.presetIdx }, lbl)));
+
+    const loadIrBtn = el('button.sv-pill', {
+      type: 'button',
+      'data-info': 'Load external WAV impulse response via plugin_set_file (' + CONV_IR_URI + ')',
+      onclick: async (e) => {
+        e.stopPropagation();
+        const path = HX.pickPath ? await HX.pickPath('open') : '';
+        if (!path) return;
+        cState.irPath = path;
+        device.irPath = path;
+        if (HX.mcp && HX.mcp.connected && track && device.real) {
+          HX.mcp.call('plugin_set_file', { id: track.id, pluginIndex: device.index, property: CONV_IR_URI, path }).catch((err) => {
+            HX.toast && HX.toast('IR load failed: ' + ((err && err.message) || err), 3200);
+          });
+        }
+      },
+    }, 'Load IR…');
+
+    const infoTag = el('span.sv-tag.mono');
+    const cv = el('canvas.sv-canvas.sv-conv-canvas', { 'aria-label': device.name + ' Convolution IR Envelope' });
+    root.append(el('div.sv-bar', null, irSel, loadIrBtn, el('span.sv-spacer'), infoTag), el('div.sv-stage', null, cv));
+
+    function draw() {
+      if (!cv.isConnected) return;
+      const { w, h } = stageSize(cv, 240, 110);
+      const ctx = fitCanvas(cv, w, h);
+      if (!ctx) return;
+      const decay = clamp(decayPi >= 0 ? Number(device.params[decayPi].v) || 1.2 : 1.2, 0.1, 8);
+      const hybrid = clamp(hybridPi >= 0 ? Number(device.params[hybridPi].v) || 0 : 0, 0, 1);
+      const mix = clamp(mixPi >= 0 ? (device.params[mixPi].max > 1.5 ? Number(device.params[mixPi].v) / 100 : Number(device.params[mixPi].v)) : 0.35, 0, 1);
+      const irName = cState.irPath ? String(cState.irPath).split(/[\\/]/).pop() : CONV_IR_PRESETS[cState.presetIdx];
+      infoTag.textContent = irName + ' · Hyb ' + Math.round(hybrid * 100) + '%';
+
+      const acc = device.on !== false ? cssVar('--acc', '#e0895d') : cssVar('--tx3', '#928d7d');
+      const ai = cssVar('--ai', '#aa9ee0');
+      const midY = h * 0.54;
+      ctx.clearRect(0, 0, w, h);
+      ctx.beginPath();
+      for (let x = 0; x < w; x += 2) {
+        const u = x / w;
+        const env = Math.exp(-u * (4.2 / Math.max(0.25, decay))) * (0.45 + 0.55 * mix);
+        const grain = Math.sin(x * (0.9 + cState.presetIdx * 0.35)) * Math.cos(x * 0.27);
+        const amp = env * (h * 0.42) * (0.55 + 0.45 * Math.abs(grain));
+        ctx.moveTo(x + 0.5, midY - amp);
+        ctx.lineTo(x + 0.5, midY + amp);
+      }
+      ctx.strokeStyle = acc; ctx.lineWidth = 1.2; ctx.globalAlpha = 0.85; ctx.stroke(); ctx.globalAlpha = 1;
+
+      if (hybrid > 0.01) {
+        ctx.beginPath();
+        for (let x = 0; x <= w; x += 3) {
+          const u = x / w;
+          const env = Math.exp(-u * (2.6 / Math.max(0.3, decay))) * hybrid * (h * 0.38);
+          const y = midY - env;
+          x === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+        }
+        ctx.strokeStyle = ai; ctx.lineWidth = 1.6; ctx.stroke();
+      }
+    }
+    return { canvas: cv, draw, sync: () => draw(), cleanup: () => {} };
+  }
+
+  /* ── 16b-3. HypnoMix Synth (Dual Osc + Filter curve + Amp/Mod ADSR + 5D MPE badge) ── */
+  function setupSynthVisualizer(root, track, device) {
+    const cutPi = findParamIdx(device, /^(Filter\s*Cutoff|Cutoff|filter_cutoff)$/i);
+    const resPi = findParamIdx(device, /^(Filter\s*Res|Resonance|filter_res)$/i);
+    const mixPi = findParamIdx(device, /^(Osc\s*Mix|osc_mix|Mix)$/i);
+    const aPi = findParamIdx(device, /^(Amp\s*A|Attack|amp_a)$/i);
+    const dPi = findParamIdx(device, /^(Amp\s*D|Decay|amp_d)$/i);
+    const sPi = findParamIdx(device, /^(Amp\s*S|Sustain|amp_s)$/i);
+    const rPi = findParamIdx(device, /^(Amp\s*R|Release|amp_r)$/i);
+    const mpeBadge = el('span.sv-pill.on', { title: '5D MPE: per-note pitch bend, pressure, slide, strike & lift' }, '5D MPE');
+    const infoTag = el('span.sv-tag.mono');
+    const cv = el('canvas.sv-canvas.sv-synth-canvas', { 'aria-label': device.name + ' Dual Osc, Filter & ADSR' });
+    root.append(el('div.sv-bar', null, el('span.sv-tag', null, 'DUAL OSC'), mpeBadge, el('span.sv-spacer'), infoTag), el('div.sv-stage', null, cv));
+
+    function draw() {
+      if (!cv.isConnected) return;
+      const { w, h } = stageSize(cv, 240, 110);
+      const ctx = fitCanvas(cv, w, h);
+      if (!ctx) return;
+      const cutoff = clamp(cutPi >= 0 ? Number(device.params[cutPi].v) || 4200 : 4200, 20, 20000);
+      const res = clamp(resPi >= 0 ? Number(device.params[resPi].v) || 0.2 : 0.2, 0, 0.98);
+      const oscMix = clamp(mixPi >= 0 ? Number(device.params[mixPi].v) : 0.5, 0, 1);
+      const a = clamp(aPi >= 0 ? Number(device.params[aPi].v) : 0.05, 0.005, 2);
+      const d = clamp(dPi >= 0 ? Number(device.params[dPi].v) : 0.25, 0.01, 2);
+      const s = clamp(sPi >= 0 ? Number(device.params[sPi].v) : 0.7, 0, 1);
+      const r = clamp(rPi >= 0 ? Number(device.params[rPi].v) : 0.3, 0.01, 2);
+      infoTag.textContent = fmtFreq(cutoff) + ' · Osc ' + Math.round((1 - oscMix) * 100) + '/' + Math.round(oscMix * 100);
+
+      const acc = device.on !== false ? cssVar('--acc', '#e0895d') : cssVar('--tx3', '#928d7d');
+      const ai = cssVar('--ai', '#aa9ee0');
+      const ok = cssVar('--ok', '#7cbf8e');
+      ctx.clearRect(0, 0, w, h);
+
+      /* Left third: Dual Osc composite wave */
+      const w1 = w * 0.32;
+      ctx.beginPath();
+      for (let x = 2; x < w1; x += 2) {
+        const ph = ((x - 2) / Math.max(1, w1 - 4)) * 2;
+        const saw = 2 * (ph - Math.floor(ph + 0.5));
+        const sq = Math.sin(ph * Math.PI * 2) >= 0 ? 0.85 : -0.85;
+        const y = h * 0.5 - (saw * (1 - oscMix) + sq * oscMix) * (h * 0.32);
+        x === 2 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = ok; ctx.lineWidth = 1.5; ctx.stroke();
+
+      /* Middle third: Filter curve */
+      const f0 = w * 0.35, fw = w * 0.3;
+      ctx.beginPath();
+      for (let i = 0; i <= 32; i++) {
+        const u = i / 32;
+        const f = 20 * Math.pow(1000, u);
+        const ratio = f / cutoff;
+        const mag = 1 / Math.sqrt(Math.pow(1 - ratio * ratio, 2) + Math.pow(ratio / Math.max(0.5, 1 + res * 6), 2));
+        const db = clamp(20 * Math.log10(Math.max(1e-4, mag)), -24, 15);
+        const y = h * 0.52 - (db / 24) * (h * 0.38);
+        const x = f0 + u * fw;
+        i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = acc; ctx.lineWidth = 1.8; ctx.stroke();
+
+      /* Right third: Amp ADSR envelope */
+      const e0 = w * 0.68, ew = w * 0.3, bot = h - 10, top = 12;
+      const tot = a + d + 0.4 + r;
+      const xa = e0 + (a / tot) * ew;
+      const xd = xa + (d / tot) * ew;
+      const xs = xd + (0.4 / tot) * ew;
+      const xr = e0 + ew;
+      const ys = bot - s * (bot - top);
+      ctx.beginPath();
+      ctx.moveTo(e0, bot); ctx.lineTo(xa, top); ctx.lineTo(xd, ys); ctx.lineTo(xs, ys); ctx.lineTo(xr, bot);
+      ctx.strokeStyle = ai; ctx.lineWidth = 1.6; ctx.stroke();
+    }
+    return { canvas: cv, draw, sync: () => draw(), cleanup: () => {} };
+  }
+
+  /* ── 16b-4. HypnoMix Looper (Rec/Play/Overdub/Clear/Undo/Reverse/Speed + rotating phase wheel) ── */
+  const LOOPER_STATES = ['Stop', 'Rec', 'Play', 'Overdub'];
+  function setupLooperVisualizer(root, track, device, opts) {
+    const statePi = findParamIdx(device, /^(State|Transport|Mode|state)$/i);
+    const revPi = findParamIdx(device, /^(Reverse|Rev|reverse)$/i);
+    const speedPi = findParamIdx(device, /^(Speed|Rate|speed)$/i);
+    const clearPi = findParamIdx(device, /^(Clear|clear)$/i);
+    const undoPi = findParamIdx(device, /^(Undo|undo)$/i);
+    const lState = (device._svLooper = device._svLooper || {
+      state: statePi >= 0 ? clamp(Math.round(Number(device.params[statePi].v) || 0), 0, 3) : 0,
+      reverse: revPi >= 0 ? Number(device.params[revPi].v) > 0.5 : false,
+      speed: speedPi >= 0 ? Number(device.params[speedPi].v) || 1 : 1,
+    });
+    const setLoopState = (stIdx) => {
+      lState.state = stIdx;
+      if (statePi >= 0) editParamDiscrete(track, device, statePi, stIdx, device.name + ' ' + LOOPER_STATES[stIdx], opts);
+      syncBtns();
+    };
+    const mkStBtn = (lbl, idx) => el('button.sv-pill' + (lState.state === idx ? '.on' : ''), {
+      type: 'button',
+      onclick: (e) => { e.stopPropagation(); setLoopState(idx); },
+    }, lbl);
+    const bRec = mkStBtn('Rec', 1);
+    const bPlay = mkStBtn('Play', 2);
+    const bDub = mkStBtn('Overdub', 3);
+    const bClr = el('button.sv-pill', {
+      type: 'button',
+      onclick: (e) => {
+        e.stopPropagation();
+        lState.state = 0;
+        if (clearPi >= 0) editParamDiscrete(track, device, clearPi, 1, device.name + ' Clear', opts);
+        else if (statePi >= 0) editParamDiscrete(track, device, statePi, 0, device.name + ' Stop', opts);
+        syncBtns();
+      },
+    }, 'Clear');
+    const bUndo = el('button.sv-pill', {
+      type: 'button',
+      onclick: (e) => {
+        e.stopPropagation();
+        if (undoPi >= 0) editParamDiscrete(track, device, undoPi, 1, device.name + ' Undo', opts);
+      },
+    }, 'Undo');
+    const bRev = el('button.sv-pill' + (lState.reverse ? '.on' : ''), {
+      type: 'button',
+      onclick: (e) => {
+        e.stopPropagation();
+        lState.reverse = !lState.reverse;
+        if (revPi >= 0) editParamDiscrete(track, device, revPi, lState.reverse ? 1 : 0, device.name + ' Reverse', opts);
+        syncBtns();
+      },
+    }, 'Rev');
+    function syncBtns() {
+      bRec.classList.toggle('on', lState.state === 1);
+      bPlay.classList.toggle('on', lState.state === 2);
+      bDub.classList.toggle('on', lState.state === 3);
+      bRev.classList.toggle('on', !!lState.reverse);
+    }
+    const cv = el('canvas.sv-canvas.sv-looper-canvas', { 'aria-label': device.name + ' Phase Wheel' });
+    root.append(el('div.sv-bar', null, bRec, bPlay, bDub, bClr, bUndo, bRev), el('div.sv-stage', null, cv));
+
+    function draw(now) {
+      if (!cv.isConnected) return;
+      const { w, h } = stageSize(cv, 240, 110);
+      const ctx = fitCanvas(cv, w, h);
+      if (!ctx) return;
+      const spd = speedPi >= 0 ? clamp(Number(device.params[speedPi].v) || 1, 0.25, 4) : lState.speed;
+      const rad = Math.max(14, Math.min(w, h) * 0.36);
+      const cx = w * 0.5, cy = h * 0.5;
+      const col = lState.state === 1 ? cssVar('--bad', '#e2705f') : lState.state === 3 ? cssVar('--warn', '#e0a030') : lState.state === 2 ? cssVar('--ok', '#7cbf8e') : cssVar('--tx3', '#928d7d');
+      const dir = lState.reverse ? -1 : 1;
+      const phase = lState.state > 0 ? (((now || 0) * 0.0012 * spd * dir) % (Math.PI * 2)) : 0;
+
+      ctx.clearRect(0, 0, w, h);
+      ctx.strokeStyle = cssVar('--grid2', 'rgba(255,255,255,0.12)');
+      ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.arc(cx, cy, rad, 0, Math.PI * 2); ctx.stroke();
+
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.arc(cx, cy, rad, -Math.PI / 2, -Math.PI / 2 + ((phase % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)); ctx.stroke();
+
+      ctx.fillStyle = col;
+      ctx.font = '700 10px ' + cssVar('--mono', 'monospace');
+      ctx.textAlign = 'center';
+      ctx.fillText(LOOPER_STATES[lState.state].toUpperCase() + (lState.reverse ? ' ↺' : '') + ' · ' + spd.toFixed(2) + '×', cx, cy + 4);
+      ctx.textAlign = 'left';
+    }
+    return { canvas: cv, draw, sync: () => { syncBtns(); draw(performance.now ? performance.now() : Date.now()); }, cleanup: () => {} };
+  }
+
+  /* ── 16b-5. HypnoMix Shifter (Pitch / Frequency / Ring Mod visualizer) ── */
+  const SHIFTER_MODES = ['Pitch', 'Freq', 'Ring'];
+  function setupShifterVisualizer(root, track, device, opts) {
+    const modePi = findParamIdx(device, /^(Mode|mode)$/i);
+    const coarsePi = findParamIdx(device, /^(Coarse|Semi|Semitones|Pitch|coarse)$/i);
+    const freqPi = findParamIdx(device, /^(Freq|Frequency|Shift\s*Hz|freq_hz)$/i);
+    const sState = (device._svShifter = device._svShifter || { mode: modePi >= 0 ? clamp(Math.round(Number(device.params[modePi].v) || 0), 0, 2) : 0 });
+    const modeBtn = el('button.sv-pill.on', {
+      type: 'button',
+      onclick: (e) => {
+        e.stopPropagation();
+        sState.mode = (sState.mode + 1) % SHIFTER_MODES.length;
+        modeBtn.textContent = SHIFTER_MODES[sState.mode];
+        if (modePi >= 0) editParamDiscrete(track, device, modePi, sState.mode, device.name + ' Mode', opts);
+      },
+    }, SHIFTER_MODES[sState.mode]);
+    const infoTag = el('span.sv-tag.mono');
+    const cv = el('canvas.sv-canvas.sv-shifter-canvas', { 'aria-label': device.name + ' Pitch & Frequency Shift' });
+    root.append(el('div.sv-bar', null, modeBtn, el('span.sv-spacer'), infoTag), el('div.sv-stage', null, cv));
+    function draw() {
+      if (!cv.isConnected) return;
+      const { w, h } = stageSize(cv, 240, 110);
+      const ctx = fitCanvas(cv, w, h);
+      if (!ctx) return;
+      const semi = coarsePi >= 0 ? Number(device.params[coarsePi].v) || 0 : 0;
+      const hz = freqPi >= 0 ? Number(device.params[freqPi].v) || 0 : 0;
+      infoTag.textContent = sState.mode === 0 ? ((semi >= 0 ? '+' : '') + semi.toFixed(1) + ' st') : ((hz >= 0 ? '+' : '') + Math.round(hz) + ' Hz');
+      const acc = device.on !== false ? cssVar('--acc', '#e0895d') : cssVar('--tx3', '#928d7d');
+      const ai = cssVar('--ai', '#aa9ee0');
+      ctx.clearRect(0, 0, w, h);
+      const shiftPx = sState.mode === 0 ? (semi / 24) * (w * 0.35) : (clamp(hz / 1000, -1, 1)) * (w * 0.35);
+      for (let i = 1; i <= 7; i++) {
+        const bx = (i / 8) * w;
+        const bh = (h * 0.65) * Math.exp(-i * 0.16);
+        ctx.fillStyle = 'rgba(255,255,255,0.16)';
+        ctx.fillRect(bx - 2, h - 8 - bh, 4, bh);
+        const sx = clamp(bx + shiftPx, 6, w - 6);
+        ctx.fillStyle = sState.mode === 2 ? ai : acc;
+        ctx.fillRect(sx - 2, h - 8 - bh * 0.85, 4, bh * 0.85);
+      }
+    }
+    return { canvas: cv, draw, sync: () => draw(), cleanup: () => {} };
+  }
+
+  /* ── 16b-6. HypnoMix Auto Pan (L/R phase-offset LFO waves) ── */
+  function setupAutoPanVisualizer(root, track, device) {
+    const amtPi = findParamIdx(device, /^(Amount|Depth|amount)$/i);
+    const phasePi = findParamIdx(device, /^(Phase|phase)$/i);
+    const ratePi = findParamIdx(device, /^(Rate|Rate\s*Hz|rate_hz)$/i);
+    const infoTag = el('span.sv-tag.mono');
+    const cv = el('canvas.sv-canvas.sv-autopan-canvas', { 'aria-label': device.name + ' Stereo L/R LFO' });
+    root.append(el('div.sv-bar', null, el('span.sv-tag', null, 'AUTO PAN'), el('span.sv-spacer'), infoTag), el('div.sv-stage', null, cv));
+    function draw(now) {
+      if (!cv.isConnected) return;
+      const { w, h } = stageSize(cv, 240, 110);
+      const ctx = fitCanvas(cv, w, h);
+      if (!ctx) return;
+      const amt = clamp(amtPi >= 0 ? (device.params[amtPi].max > 1.5 ? Number(device.params[amtPi].v) / 100 : Number(device.params[amtPi].v)) : 0.5, 0, 1);
+      const phDeg = clamp(phasePi >= 0 ? Number(device.params[phasePi].v) : 180, 0, 360);
+      const rate = clamp(ratePi >= 0 ? Number(device.params[ratePi].v) || 2 : 2, 0.05, 20);
+      infoTag.textContent = Math.round(amt * 100) + '% · ' + Math.round(phDeg) + '°';
+      const acc = device.on !== false ? cssVar('--acc', '#e0895d') : cssVar('--tx3', '#928d7d');
+      const rCol = '#5cc8d8';
+      const t = (now || 0) * 0.002 * Math.min(4, rate);
+      ctx.clearRect(0, 0, w, h);
+      const drawCh = (phaseRad, col) => {
+        ctx.beginPath();
+        for (let x = 0; x <= w; x += 2) {
+          const u = (x / w) * Math.PI * 4 + t + phaseRad;
+          const y = h * 0.5 - Math.sin(u) * amt * (h * 0.36);
+          x === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+        }
+        ctx.strokeStyle = col; ctx.lineWidth = 1.7; ctx.stroke();
+      };
+      drawCh(0, acc);
+      drawCh((phDeg * Math.PI) / 180, rCol);
+    }
+    return { canvas: cv, draw, sync: () => draw(performance.now ? performance.now() : Date.now()), cleanup: () => {} };
+  }
+
+  /* ── 16b-7. HypnoMix Drum Buss (Drive/Crunch/Transients/Boom sub resonator) ── */
+  const DRUMBUSS_DRIVES = ['Soft', 'Med', 'Hard'];
+  function setupDrumBussVisualizer(root, track, device, opts) {
+    const dtPi = findParamIdx(device, /^(Drive\s*Type|drive_type)$/i);
+    const drivePi = findParamIdx(device, /^(Drive|drive)$/i);
+    const boomPi = findParamIdx(device, /^(Boom|boom)$/i);
+    const boomFreqPi = findParamIdx(device, /^(Boom\s*Freq|Freq|boom_freq)$/i);
+    const transPi = findParamIdx(device, /^(Transients|Transient|transients)$/i);
+    const dbState = (device._svDrumBuss = device._svDrumBuss || { driveType: dtPi >= 0 ? clamp(Math.round(Number(device.params[dtPi].v) || 0), 0, 2) : 0 });
+    const driveBtn = el('button.sv-pill.on', {
+      type: 'button',
+      onclick: (e) => {
+        e.stopPropagation();
+        dbState.driveType = (dbState.driveType + 1) % DRUMBUSS_DRIVES.length;
+        driveBtn.textContent = DRUMBUSS_DRIVES[dbState.driveType];
+        if (dtPi >= 0) editParamDiscrete(track, device, dtPi, dbState.driveType, device.name + ' Drive Type', opts);
+      },
+    }, DRUMBUSS_DRIVES[dbState.driveType]);
+    const infoTag = el('span.sv-tag.mono');
+    const cv = el('canvas.sv-canvas.sv-drumbuss-canvas', { 'aria-label': device.name + ' Drive & Boom Response' });
+    root.append(el('div.sv-bar', null, driveBtn, el('span.sv-spacer'), infoTag), el('div.sv-stage', null, cv));
+    function draw() {
+      if (!cv.isConnected) return;
+      const { w, h } = stageSize(cv, 240, 110);
+      const ctx = fitCanvas(cv, w, h);
+      if (!ctx) return;
+      const drive = clamp(drivePi >= 0 ? Number(device.params[drivePi].v) || 0.2 : 0.2, 0, 1);
+      const boom = clamp(boomPi >= 0 ? Number(device.params[boomPi].v) || 0 : 0, 0, 1);
+      const boomHz = clamp(boomFreqPi >= 0 ? Number(device.params[boomFreqPi].v) || 55 : 55, 30, 110);
+      const trans = clamp(transPi >= 0 ? Number(device.params[transPi].v) || 0 : 0, -1, 1);
+      infoTag.textContent = 'Boom ' + Math.round(boomHz) + 'Hz (' + Math.round(boom * 100) + '%) · Tr ' + (trans >= 0 ? '+' : '') + Math.round(trans * 100) + '%';
+      const acc = device.on !== false ? cssVar('--acc', '#e0895d') : cssVar('--tx3', '#928d7d');
+      const ok = cssVar('--ok', '#7cbf8e');
+      ctx.clearRect(0, 0, w, h);
+      /* Boom resonant peak on low frequency curve + Drive saturation arc */
+      ctx.beginPath();
+      const bx = freqToX(boomHz, w);
+      for (let x = 0; x <= w; x += 2) {
+        const d = (x - bx) / 16;
+        const peak = boom * Math.exp(-d * d) * (h * 0.45);
+        const y = h * 0.72 - peak;
+        x === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = ok; ctx.lineWidth = 1.8; ctx.stroke();
+      ctx.beginPath();
+      const k = 1 + drive * (2.5 + dbState.driveType * 2.5);
+      for (let i = 0; i <= 40; i++) {
+        const u = (i / 40) * 2 - 1;
+        const y = h * 0.5 - Math.tanh(u * k) / Math.tanh(k) * (h * 0.34);
+        const x = w * 0.55 + (i / 40) * (w * 0.4);
+        i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = acc; ctx.lineWidth = 1.8; ctx.stroke();
+    }
+    return { canvas: cv, draw, sync: () => draw(), cleanup: () => {} };
+  }
+
+  /* ── 16b-8. HypnoMix Vocoder (4–40 band formant filterbank bars) ── */
+  const VOCODER_CARRIERS = ['Noise', 'External', 'Pitch', 'Modulator'];
+  function setupVocoderVisualizer(root, track, device, opts) {
+    const carPi = findParamIdx(device, /^(Carrier|carrier)$/i);
+    const bandsPi = findParamIdx(device, /^(Bands|bands)$/i);
+    const formantPi = findParamIdx(device, /^(Formant|formant)$/i);
+    const depthPi = findParamIdx(device, /^(Depth|depth)$/i);
+    const vState = (device._svVocoder = device._svVocoder || { carrier: carPi >= 0 ? clamp(Math.round(Number(device.params[carPi].v) || 0), 0, 3) : 0 });
+    const carBtn = el('button.sv-pill.on', {
+      type: 'button',
+      onclick: (e) => {
+        e.stopPropagation();
+        vState.carrier = (vState.carrier + 1) % VOCODER_CARRIERS.length;
+        carBtn.textContent = VOCODER_CARRIERS[vState.carrier];
+        if (carPi >= 0) editParamDiscrete(track, device, carPi, vState.carrier, device.name + ' Carrier', opts);
+      },
+    }, VOCODER_CARRIERS[vState.carrier]);
+    const infoTag = el('span.sv-tag.mono');
+    const cv = el('canvas.sv-canvas.sv-vocoder-canvas', { 'aria-label': device.name + ' Vocoder Filterbank' });
+    root.append(el('div.sv-bar', null, carBtn, el('span.sv-spacer'), infoTag), el('div.sv-stage', null, cv));
+    function draw(now) {
+      if (!cv.isConnected) return;
+      const { w, h } = stageSize(cv, 240, 110);
+      const ctx = fitCanvas(cv, w, h);
+      if (!ctx) return;
+      const nBands = clamp(Math.round(bandsPi >= 0 ? Number(device.params[bandsPi].v) || 20 : 20), 4, 40);
+      const formant = clamp(formantPi >= 0 ? Number(device.params[formantPi].v) || 0 : 0, -24, 24);
+      const depth = clamp(depthPi >= 0 ? Number(device.params[depthPi].v) || 1 : 1, 0, 2);
+      infoTag.textContent = nBands + ' bands · Fmt ' + (formant >= 0 ? '+' : '') + formant.toFixed(1) + 'st';
+      const acc = device.on !== false ? cssVar('--acc', '#e0895d') : cssVar('--tx3', '#928d7d');
+      const lvl = readTrackLevel(track);
+      const activeScale = lvl.active ? clamp((lvl.rmsDb + 54) / 48, 0.25, 1) : 0.32;
+      const t = (now || 0) * 0.004;
+      ctx.clearRect(0, 0, w, h);
+      const gap = 2;
+      const bw = Math.max(2, (w - 12 - gap * (nBands - 1)) / nBands);
+      for (let i = 0; i < nBands; i++) {
+        const u = i / Math.max(1, nBands - 1);
+        const shift = clamp(u - formant / 48, 0, 1);
+        const env = (0.35 + 0.55 * Math.exp(-Math.pow((shift - 0.35) * 4.5, 2)) + 0.3 * Math.exp(-Math.pow((shift - 0.72) * 5.2, 2)))
+          * (lvl.active ? (0.85 + 0.15 * Math.sin(t + i * 0.7)) : 1) * activeScale * clamp(depth, 0.2, 1.4);
+        const bh = clamp(env * (h - 14), 3, h - 10);
+        const bx = 6 + i * (bw + gap);
+        ctx.fillStyle = acc;
+        ctx.globalAlpha = 0.55 + 0.4 * (bh / Math.max(1, h - 10));
+        ctx.fillRect(bx, h - 6 - bh, bw, bh);
+      }
+      ctx.globalAlpha = 1;
+    }
+    return { canvas: cv, draw, sync: () => draw(performance.now ? performance.now() : Date.now()), cleanup: () => {} };
+  }
+
   /* ── 17. Public Mount API ── */
   function mount(containerEl, track, device, opts) {
     if (!containerEl || !device) return null;
@@ -4558,6 +5344,14 @@
       case 'turnaround': impl = setupTurnaroundVisualizer(root, track, device, opts); break;
       case 'deess': impl = setupDeesserVisualizer(root, track, device, opts); break;
       case 'instrument': impl = setupInstrumentVisualizer(root, track, device, opts); break;
+      case 'tuner': impl = setupTunerVisualizer(root, track, device, opts); break;
+      case 'conv': impl = setupConvVisualizer(root, track, device, opts); break;
+      case 'synth': impl = setupSynthVisualizer(root, track, device, opts); break;
+      case 'looper': impl = setupLooperVisualizer(root, track, device, opts); break;
+      case 'shifter': impl = setupShifterVisualizer(root, track, device, opts); break;
+      case 'autopan': impl = setupAutoPanVisualizer(root, track, device, opts); break;
+      case 'drumbuss': impl = setupDrumBussVisualizer(root, track, device, opts); break;
+      case 'vocoder': impl = setupVocoderVisualizer(root, track, device, opts); break;
       case 'generic': impl = setupGenericPluginVisualizer(root, track, device, opts); break;
       default: return null;
     }
@@ -4613,6 +5407,10 @@
     dbToY,
     yToDb,
     extractEqBands,
+    isHxEq8,
+    isLegacyMonoAceEq,
+    LEGACY_EQ_TIP,
+    CONV_IR_URI,
     EQ_TYPES,
     EQ_MODES,
     get mountedCount() { return mounted.size; },

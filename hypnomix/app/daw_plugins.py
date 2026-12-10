@@ -71,6 +71,26 @@ STOCK = {
     "Hypnomix Limiter": "peak limiter", "Hypnomix Saturator": "saturation", "Hypnomix Utility": "gain and width",
     "HypnoMix Simpler": "one-sample instrument",
     "HypnoMix Sampler": "MPE multi-sampler",
+    "HypnoMix Delay": "stereo echo delay",
+    "HypnoMix EQ Eight": "8-band parametric EQ",
+    "HypnoMix Tuner": "chromatic tuner",
+    "HypnoMix Convolution Reverb": "convolution reverb",
+    "HypnoMix Shifter": "pitch/freq shifter",
+    "HypnoMix Auto Pan": "auto panner",
+    "HypnoMix Drum Buss": "drum bus processor",
+    "HypnoMix Looper": "live audio looper",
+    "HypnoMix Synth": "dual-osc MPE synth",
+    "HypnoMix Vocoder": "multi-band vocoder",
+    "HypnoMix Chord": "MIDI chord generator",
+    "HypnoMix Scale": "MIDI scale quantizer",
+    "HypnoMix MIDI Velocity": "MIDI velocity shaper",
+    "HypnoMix MIDI Note Length": "MIDI note length",
+    "HypnoMix MIDI Pitch": "MIDI pitch transposer",
+    "HypnoMix MIDI Random": "MIDI note randomizer",
+    "HypnoMix MIDI Echo": "MIDI note echo",
+    "HypnoMix MIDI CC Control": "MIDI CC mapper",
+    "HypnoMix MIDI MPE Control": "MPE expression shaper",
+    "HypnoMix MIDI Microtuner": "microtonal MIDI tuner",
     "LTC Reader": "timecode reader", "Lua IR Capture": "impulse capture", "MIDI Note Mapper": "note remapper",
     "SinGen": "sine tone", "Voice/Level Activate": "level-triggered record",
 }
@@ -81,7 +101,201 @@ MPE_NOTES = {
     "ACE Reasonable Synth": "not MPE: bend is fixed at 2 semitones; ignores pressure and slide",
     "HypnoMix Simpler": "MPE: per-note pitch bend only; ignores pressure and slide",
     "HypnoMix Sampler": "MPE: bend, pressure, slide, strike and lift -> filter, drive, LFO, FX",
+    "HypnoMix Synth": "MPE: 5D bend, pressure, slide, strike and lift -> oscillators & filter",
 }
+
+# Rich metadata, categories, plain-English descriptions, tags, and defaults for Engine 0.6.0 stock C LV2s
+# and real-time Lua MIDI FX processors.
+STOCK_LV2_060 = {
+    "urn:hypnomix:delay": {
+        "name": "HypnoMix Delay",
+        "what": "stereo echo delay",
+        "category": "Audio Effects",
+        "description": "Stereo L/R and Ping-Pong delay with Repitch, Fade, and Jump timing modes, Freeze hold, and feedback filter.",
+        "tags": ("delay", "echo", "ping-pong", "stereo", "freeze", "repitch", "filter"),
+        "defaults": {"sync": 1, "time_l_ms": 250.0, "time_r_ms": 375.0, "div_l": 4, "div_r": 4, "link": 1, "ping_pong": 0, "feedback": 0.35, "mode": 0, "freeze": 0, "filter_freq": 2000.0, "filter_width": 4.0, "mix": 0.35},
+        "aliases": ("hx-delay", "hx delay", "hypnomix delay"),
+    },
+    "urn:hypnomix:eq8": {
+        "name": "HypnoMix EQ Eight",
+        "what": "8-band parametric EQ",
+        "category": "Audio Effects",
+        "description": "8-band Stereo, L/R, and Mid/Side parametric EQ with selectable filter shapes, Gain Scale, Adaptive Q, 2x oversampling, and Band Solo.",
+        "tags": ("eq", "eq8", "eq eight", "parametric", "mid/side", "l/r", "adaptive q", "oversampling", "solo"),
+        "defaults": {"channel_mode": 0, "scale": 100.0, "adaptive_q": 0, "oversample": 0, "solo_band": 0, "output": 0.0},
+        "aliases": ("hx-eq8", "hx eq8", "eq eight", "hypnomix eq eight", "hypnomix eq8"),
+    },
+    "urn:hypnomix:tuner": {
+        "name": "HypnoMix Tuner",
+        "what": "chromatic tuner",
+        "category": "Audio Effects",
+        "description": "Real-time chromatic pitch tuner with strobe and needle cents gauge, Hz readout, and adjustable A4 reference calibration.",
+        "tags": ("tuner", "chromatic", "pitch", "calibration", "a4", "utility", "meter"),
+        "defaults": {"ref_hz": 440.0, "display_mode": 0},
+        "aliases": ("hx-tuner", "hx tuner", "hypnomix tuner"),
+    },
+    "urn:hypnomix:conv": {
+        "name": "HypnoMix Convolution Reverb",
+        "what": "convolution reverb",
+        "category": "Audio Effects",
+        "description": "Low-latency partitioned convolution reverb with built-in Room, Hall, Plate, and Spring spaces, custom WAV IR loading, and Hybrid blend.",
+        "tags": ("reverb", "convolution", "ir", "impulse", "room", "hall", "plate", "spring", "hybrid"),
+        "defaults": {"ir_preset": 1, "predelay_ms": 12.0, "decay": 1.0, "size": 100.0, "hybrid_blend": 0.0, "low_cut": 80.0, "high_cut": 14000.0, "mix": 0.3},
+        "aliases": ("hx-conv", "hx conv", "convolution reverb", "hypnomix convolution reverb", "hypnomix conv"),
+    },
+    "urn:hypnomix:shifter": {
+        "name": "HypnoMix Shifter",
+        "what": "pitch/freq shifter",
+        "category": "Audio Effects",
+        "description": "Real-time pitch shifter, frequency shifter, and ring modulator with coarse and fine shift, feedback delay, and stereo spread.",
+        "tags": ("shifter", "pitch shift", "frequency shift", "ring mod", "transpose", "spread"),
+        "defaults": {"mode": 0, "coarse": 0.0, "fine": 0.0, "freq_hz": 0.0, "feedback": 0.0, "spread": 0.0, "tone": 12000.0, "mix": 0.5},
+        "aliases": ("hx-shifter", "hx shifter", "hypnomix shifter"),
+    },
+    "urn:hypnomix:autopan": {
+        "name": "HypnoMix Auto Pan",
+        "what": "auto panner",
+        "category": "Audio Effects",
+        "description": "Tempo-synced LFO auto-panner and tremolo with phase offset, waveform shape, stereo spin, and smooth modulation.",
+        "tags": ("auto pan", "autopan", "panner", "tremolo", "lfo", "stereo", "modulation"),
+        "defaults": {"amount": 0.5, "rate_hz": 2.0, "sync": 1, "phase": 180.0, "shape": 0, "offset": 0.0, "spin": 0.0, "invert": 0},
+        "aliases": ("hx-autopan", "hx autopan", "auto pan", "hypnomix auto pan", "hypnomix autopan"),
+    },
+    "urn:hypnomix:drumbuss": {
+        "name": "HypnoMix Drum Buss",
+        "what": "drum bus processor",
+        "category": "Audio Effects",
+        "description": "Dedicated drum processor combining Soft/Medium/Hard Drive, Crunch saturation, Transient shaping, High Damp, and tuned Boom sub-resonator.",
+        "tags": ("drum buss", "drums", "drive", "crunch", "transients", "boom", "saturation", "compressor"),
+        "defaults": {"trim": 0.0, "comp": 0, "drive_type": 0, "drive": 0.2, "crunch": 0.15, "damp": 12000.0, "transients": 0.0, "boom": 0.0, "boom_freq": 55.0, "boom_decay": 0.5, "mix": 1.0, "output": 0.0},
+        "aliases": ("hx-drumbuss", "hx drumbuss", "drum buss", "hypnomix drum buss", "hypnomix drumbuss"),
+    },
+    "urn:hypnomix:looper": {
+        "name": "HypnoMix Looper",
+        "what": "live audio looper",
+        "category": "Audio Effects",
+        "description": "Live audio looper with Record, Play, Overdub, Clear, Undo, Reverse, variable Speed, and quantized loop length sync.",
+        "tags": ("looper", "live looping", "overdub", "reverse", "performance"),
+        "defaults": {"state": 0, "speed": 1.0, "reverse": 0, "feedback": 1.0, "quantize": 1, "bars": 4, "mix": 1.0},
+        "aliases": ("hx-looper", "hx looper", "hypnomix looper"),
+    },
+    "urn:hypnomix:synth": {
+        "name": "HypnoMix Synth",
+        "what": "dual-osc MPE synth",
+        "category": "Instruments",
+        "description": "Dual-oscillator polyphonic MPE synthesizer with multi-mode resonant filter, Amp and Mod ADSR envelopes, unison detune, and 5D MPE control.",
+        "tags": ("synth", "synthesizer", "mpe", "oscillator", "subtractive", "instrument", "adsr"),
+        "mpe": "MPE: 5D bend, pressure, slide, strike and lift -> oscillators & filter",
+        "defaults": {"osc1_wave": 1, "osc2_wave": 2, "osc_mix": 0.5, "osc2_semi": 0.0, "osc2_detune": 7.0, "filter_type": 0, "filter_cutoff": 4200.0, "filter_res": 0.2, "amp_a": 0.01, "amp_d": 0.25, "amp_s": 0.75, "amp_r": 0.3, "mod_a": 0.01, "mod_d": 0.35, "mod_s": 0.2, "mod_r": 0.25, "filter_env": 0.35, "voices": 8, "gain": -3.0},
+        "aliases": ("hx-synth", "hx synth", "hypnomix synth"),
+    },
+    "urn:hypnomix:vocoder": {
+        "name": "HypnoMix Vocoder",
+        "what": "multi-band vocoder",
+        "category": "Audio Effects",
+        "description": "4-to-40 band formant vocoder supporting Noise, External sidechain, Pitch-Tracked, and Modulator carriers with release, depth, and unvoiced detection.",
+        "tags": ("vocoder", "formant", "carrier", "voice", "spectral", "bands"),
+        "defaults": {"carrier": 0, "bands": 20, "range_lo": 80.0, "range_hi": 12000.0, "bw": 1.0, "formant": 0.0, "release": 0.08, "depth": 1.0, "unvoiced": 0.25, "mix": 1.0},
+        "aliases": ("hx-vocoder", "hx vocoder", "hypnomix vocoder"),
+    },
+}
+
+STOCK_MIDI_FX_060 = {
+    "hx_midi_velocity": {
+        "name": "HypnoMix MIDI Velocity",
+        "script": "hx_midi_velocity.lua",
+        "what": "MIDI velocity shaper",
+        "category": "MIDI Effects",
+        "description": "Real-time MIDI velocity curve shaper with output range clamp, drive curve, fixed mode, and velocity randomization.",
+        "tags": ("midi", "velocity", "dynamics", "humanize", "midi fx"),
+        "defaults": {"out_low": 1, "out_high": 127, "drive": 0.0, "compand": 0.0, "random": 0, "mode": 0},
+        "aliases": ("hx_midi_velocity", "hx_midi_velocity.lua", "hypnomix midi velocity", "midi velocity"),
+    },
+    "hx_midi_notelength": {
+        "name": "HypnoMix MIDI Note Length",
+        "script": "hx_midi_notelength.lua",
+        "what": "MIDI note length",
+        "category": "MIDI Effects",
+        "description": "Real-time MIDI gate and note duration processor supporting musical time, milliseconds, and release-velocity scaling.",
+        "tags": ("midi", "note length", "gate", "duration", "midi fx"),
+        "defaults": {"mode": 0, "gate_pct": 100.0, "length_ms": 250.0, "sync_div": 4, "decay_vel": 0.0},
+        "aliases": ("hx_midi_notelength", "hx_midi_notelength.lua", "hypnomix midi note length", "midi note length"),
+    },
+    "hx_midi_pitch": {
+        "name": "HypnoMix MIDI Pitch",
+        "script": "hx_midi_pitch.lua",
+        "what": "MIDI pitch transposer",
+        "category": "MIDI Effects",
+        "description": "Real-time MIDI note transposer with semitone shift, octave offset, and note range filter or fold.",
+        "tags": ("midi", "pitch", "transpose", "octave", "range", "midi fx"),
+        "defaults": {"semitones": 0, "lowest": 0, "highest": 127, "range_mode": 0},
+        "aliases": ("hx_midi_pitch", "hx_midi_pitch.lua", "hypnomix midi pitch", "midi pitch"),
+    },
+    "hx_midi_random": {
+        "name": "HypnoMix MIDI Random",
+        "script": "hx_midi_random.lua",
+        "what": "MIDI note randomizer",
+        "category": "MIDI Effects",
+        "description": "Real-time MIDI pitch randomizer with probability chance, choices count, scale step interval, and Add/Sub/Bi direction.",
+        "tags": ("midi", "random", "chance", "generative", "midi fx"),
+        "defaults": {"chance": 25.0, "choices": 4, "scale": 1, "sign": 0, "mode": 0},
+        "aliases": ("hx_midi_random", "hx_midi_random.lua", "hypnomix midi random", "midi random"),
+    },
+    "hx_midi_echo": {
+        "name": "HypnoMix MIDI Echo",
+        "script": "hx_midi_echo.lua",
+        "what": "MIDI note echo",
+        "category": "MIDI Effects",
+        "description": "Real-time tempo-synced MIDI note delay echo with repeat count, velocity decay, and per-repeat pitch shift.",
+        "tags": ("midi", "echo", "delay", "repeats", "midi fx"),
+        "defaults": {"sync_div": 4, "repeats": 3, "vel_decay": 0.72, "pitch_shift": 0, "gate_pct": 85.0},
+        "aliases": ("hx_midi_echo", "hx_midi_echo.lua", "hypnomix midi echo", "midi echo"),
+    },
+    "hx_midi_cc": {
+        "name": "HypnoMix MIDI CC Control",
+        "script": "hx_midi_cc.lua",
+        "what": "MIDI CC mapper",
+        "category": "MIDI Effects",
+        "description": "Real-time MIDI CC generator and remapper with assignable CC lanes, smoothing, and min/max scaling.",
+        "tags": ("midi", "cc", "control change", "mod wheel", "expression", "midi fx"),
+        "defaults": {"cc1_num": 1, "cc1_val": 0, "cc2_num": 11, "cc2_val": 127, "cc3_num": 74, "cc3_val": 64, "smooth_ms": 10.0},
+        "aliases": ("hx_midi_cc", "hx_midi_cc.lua", "hypnomix midi cc control", "midi cc control", "midi cc"),
+    },
+    "hx_midi_mpe": {
+        "name": "HypnoMix MIDI MPE Control",
+        "script": "hx_midi_mpe.lua",
+        "what": "MPE expression shaper",
+        "category": "MIDI Effects",
+        "description": "Real-time MPE expression processor for per-note pitch bend range, pressure curve, slide scaling, and zone filtering.",
+        "tags": ("midi", "mpe", "expression", "pressure", "slide", "pitch bend", "midi fx"),
+        "defaults": {"bend_range": 48, "pressure_curve": 0.0, "slide_scale": 1.0, "pressure_deadzone": 0.0},
+        "aliases": ("hx_midi_mpe", "hx_midi_mpe.lua", "hypnomix midi mpe control", "mpe control"),
+    },
+    "hx_midi_microtuner": {
+        "name": "HypnoMix MIDI Microtuner",
+        "script": "hx_midi_microtuner.lua",
+        "what": "microtonal MIDI tuner",
+        "category": "MIDI Effects",
+        "description": "Real-time microtonal MIDI tuning processor emitting per-note MPE pitch-bend offsets for Just Intonation, EDO, and custom Scala scales.",
+        "tags": ("midi", "microtuner", "microtonal", "tuning", "scala", "just intonation", "edo", "midi fx"),
+        "defaults": {"preset": 0, "root": 0, "bend_range": 48, "amount": 100.0},
+        "aliases": ("hx_midi_microtuner", "hx_midi_microtuner.lua", "hypnomix midi microtuner", "microtuner"),
+    },
+}
+
+_STOCK_060_BY_KEY = {}
+for _uri, _smeta in STOCK_LV2_060.items():
+    _entry = dict(_smeta, uri=_uri)
+    _STOCK_060_BY_KEY[_uri.lower()] = _entry
+    _STOCK_060_BY_KEY[_smeta["name"].lower()] = _entry
+    for _al in _smeta.get("aliases", ()):
+        _STOCK_060_BY_KEY[_al.lower()] = _entry
+for _sid, _mmeta in STOCK_MIDI_FX_060.items():
+    _entry = dict(_mmeta, script_id=_sid)
+    _STOCK_060_BY_KEY[_sid.lower()] = _entry
+    _STOCK_060_BY_KEY[_mmeta["name"].lower()] = _entry
+    for _al in _mmeta.get("aliases", ()):
+        _STOCK_060_BY_KEY[_al.lower()] = _entry
 
 NATIVE_CATEGORIES = ("Instruments", "Audio Effects", "Mastering", "AI Accompaniment")
 
@@ -247,6 +461,15 @@ KNOWN = {
     "valhalla-freq-echo": [("valhallafreqecho", "frequency-shift echo")],
     "valhalla-space-modulator": [("valhallaspacemodulator", "chorus and flanger")],
     "starlight-shimmer": [("starlight shimmer", "shimmer reverb"), ("starlight", "shimmer reverb")],
+    "dusk-multi-comp": [("dusk multi-comp", "multiband compressor"), ("dusk multicomp", "multiband compressor")],
+    "dusk-4k-eq": [("dusk 4k eq", "console EQ")],
+    "dusk-multi-q": [("dusk multi-q", "dynamic EQ")],
+    "dusk-tapemachine": [("dusk tapemachine", "tape saturation")],
+    "dusk-duskverb": [("duskverb", "reverb")],
+    "zl-warm": [("zl warm", "saturation")],
+    "satcomp-suite": [("satcomp", "compressor and saturator")],
+    "vst-craft-suite": [("vst_craft", "effect collection"), ("vst craft", "effect collection")],
+    "topology-audio-suite": [("topology audio", "effect collection")],
 }
 
 # A plug-in's own category, in the words its format uses (LV2 class local names, the VST3 sub-categories, the AU
@@ -348,9 +571,58 @@ def native_catalogue():
     return {name: native_info(name) for name in NATIVE_PLUGINS}
 
 
+def stock_info(info_or_key):
+    """Look up Engine 0.6.0 stock LV2 or Lua MIDI FX rich metadata by dict, URI, script id, or name."""
+    candidates = []
+    if isinstance(info_or_key, dict):
+        for field in ("uniqueId", "uri", "pluginId", "path", "name"):
+            v = info_or_key.get(field)
+            if v:
+                s = str(v).strip()
+                candidates.append(s)
+                if "/" in s or "\\" in s:
+                    base = Path(s).name
+                    candidates.append(base)
+                    candidates.append(Path(s).stem)
+    elif info_or_key:
+        s = str(info_or_key).strip()
+        candidates.append(s)
+        if "/" in s or "\\" in s:
+            candidates.append(Path(s).name)
+            candidates.append(Path(s).stem)
+    for raw in candidates:
+        cleaned = _FMT_SUFFIX.sub("", raw).strip().lower()
+        meta = _STOCK_060_BY_KEY.get(cleaned) or _STOCK_060_BY_KEY.get(_norm(cleaned))
+        if meta:
+            out = {
+                "name": meta["name"],
+                "what": meta["what"],
+                "category": meta["category"],
+                "description": meta["description"],
+                "tags": list(meta["tags"]),
+                "defaults": dict(meta.get("defaults") or {}),
+            }
+            if meta.get("uri"):
+                out["uri"] = meta["uri"]
+                out["uniqueId"] = meta["uri"]
+            if meta.get("script"):
+                out["script"] = meta["script"]
+            if meta.get("mpe"):
+                out["mpe"] = meta["mpe"]
+            return out
+    return None
+
+
 def describe(info, klass=None):
     """One plug-in of plugin_list_available -> (description, where it came from)."""
     name = str(info.get("name") or "")
+    s060 = stock_info(info)
+    if s060 and (
+        info.get("type") in ("lv2", "lua", "LV2", "Lua", None, "")
+        or str(info.get("typeLabel") or "") in ("LV2", "Lua", "")
+        or str(info.get("uniqueId") or "").startswith("urn:hypnomix:")
+    ):
+        return s060["what"], "stock"
     if name in STOCK and (info.get("type") in ("lv2", "lua", "LV2", "Lua") or str(info.get("typeLabel")) in ("LV2", "Lua")):
         return STOCK[name], "stock"
     nat = native_info(name)
@@ -932,8 +1204,18 @@ def catalogue(plugins, engine=None, dirs=None):
         w, src = describe(p, (m or {}).get("klass"))
         entry = {"what": w, "from": src}
         if src == "stock":
+            s060 = stock_info(p)
+            if s060:
+                entry["description"] = s060["description"]
+                entry["category"] = s060["category"]
+                entry["tags"] = list(s060["tags"])
+                entry["defaults"] = dict(s060["defaults"])
+                if s060.get("script"):
+                    entry["script"] = s060["script"]
+                if s060.get("mpe"):
+                    entry["mpe"] = s060["mpe"]
             note = MPE_NOTES.get(str(p.get("name") or ""))
-            if note:
+            if note and "mpe" not in entry:
                 entry["mpe"] = note
         elif src == "native":
             nat = native_info(str(p.get("name") or ""))

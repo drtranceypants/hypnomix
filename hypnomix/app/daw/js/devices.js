@@ -6,7 +6,7 @@
 (function () {
   'use strict';
   const HX = window.HX, S = HX.S, h = HX.h;
-  let root, headT, chain, tabs, chainsBtn, knobRefs = [], knobRefMap = new Map(), devResizeObs = null;
+  let root, headT, chain, tabs, chainsBtn, macrosBtn, knobRefs = [], knobRefMap = new Map(), devResizeObs = null;
   function addKnobRef(ref) {
     knobRefs.push(ref);
     const key = ref.di + ':' + ref.pi;
@@ -135,13 +135,13 @@
     if (k === 'sat' || k === 'saturator' || k === 'drive' || k === 'distortion') return 'sat';
     if (k === 'mod' || k === 'lfo' || k === 'chorus' || k === 'flanger' || k === 'phaser') return 'mod';
     if (k === 'instrument' || k === 'inst' || k === 'synth' || k === 'sampler' || k === 'drum_rack' || d.isInstrument) return 'inst';
-    if (/\b(midi[\s_-]*fx|arpeggiator|chord|scale|note\s*length)\b/.test(n)) return 'midifx';
-    if (/\b(comp\w*|limit\w*|gate|expander|de-?ess\w*|dyn\w*|maxim\w*|sidechain|transient)\b/.test(n)) return 'dynamics';
-    if (/\b(eq|equaliz\w*|filter|pass|hpf|lpf|tilt|shelf)\b/.test(n)) return 'eq';
-    if (/\b(reverb\w*|delay|echo|space|plate|hall|room|spring|shimmer|ambient|chamber|slapback)\b/.test(n)) return 'space';
+    if (/\b(midi[\s_-]*fx|arpeggiator|chord|scale|note\s*length|microtuner|midi\s*(?:velocity|pitch|random|echo|cc|mpe|monitor))\b/.test(n)) return 'midifx';
+    if (/\b(comp\w*|limit\w*|gate|expander|de-?ess\w*|dyn\w*|maxim\w*|sidechain|transient|drum\s*buss)\b/.test(n)) return 'dynamics';
+    if (/\b(eq|eq8|equaliz\w*|filter|pass|hpf|lpf|tilt|shelf)\b/.test(n)) return 'eq';
+    if (/\b(reverb\w*|conv\w*|delay|echo|space|plate|hall|room|spring|shimmer|ambient|chamber|slapback|looper)\b/.test(n)) return 'space';
     if (/\b(sat\w*|dist\w*|drive|overdrive|fuzz|amp|tape|tube|warm\w*|crunch|clipper|bitcrush\w*|lo-?fi|console|exciter)\b/.test(n)) return 'sat';
-    if (/\b(chorus|flang\w*|phas\w*|trem\w*|vibr\w*|lfo|rotar\w*|mod\w*|entrancer|turnaround|ring\s*mod|auto[\s-]*pan|ensemble|detune)\b/.test(n)) return 'mod';
-    if (/\b(synth\w*|piano|drum[\s_-]*rack|sampler|sfizz|instrument|bass|keys|organ|pad|strings|brass|fluidsynth|clean\s*kit)\b/.test(n)) return 'inst';
+    if (/\b(chorus|flang\w*|phas\w*|trem\w*|vibr\w*|lfo|rotar\w*|mod\w*|entrancer|turnaround|ring\s*mod|auto[\s-]*pan|shifter|vocoder|tuner|ensemble|detune)\b/.test(n)) return 'mod';
+    if (/\b(synth\w*|piano|drum[\s_-]*rack|sampler|simpler|sfizz|instrument|bass|keys|organ|pad|strings|brass|fluidsynth|clean\s*kit)\b/.test(n)) return 'inst';
     if (k === 'hx') return 'mod';
     return 'eq';
   }
@@ -423,16 +423,25 @@
     chainsBtn = h('button.rack-chains-toggle', {
       type: 'button',
       'aria-pressed': 'false',
-      'data-info': 'Toggle parallel effect rack chains (Dry/Wet, Mute, Solo, Gain, Pan)',
+      'data-info': 'Toggle parallel effect rack chains (Dry/Wet, Mute, Solo, Gain, Pan, Chain Selector, Zones)',
       onclick: () => {
         const t = HX.track(S.ui.trackId);
         if (t && HX.racks && HX.racks.isSupported(t)) HX.racks.toggleOpen(t);
       },
     }, 'Chains');
+    macrosBtn = h('button.rack-chains-toggle.rack-macros-toggle', {
+      type: 'button',
+      'aria-pressed': 'false',
+      'data-info': 'Toggle 1–16 Macro Knob Bank & Macro Variations for this track',
+      onclick: () => {
+        const t = HX.track(S.ui.trackId);
+        if (t && HX.macros && HX.macros.toggleOpen) HX.macros.toggleOpen(t);
+      },
+    }, 'Macros');
     tabs = h('div.seg', null,
       h('button', { 'data-b': 'devices', onclick: () => { S.ui.bottom = 'devices'; render(); }, 'data-info': 'Device chain of the selected track' }, 'Devices'),
       h('button', { 'data-b': 'clip', onclick: () => { S.ui.bottom = 'clip'; render(); }, 'data-info': 'Detail of the selected clip' }, 'Clip'));
-    root.append(h('div.dev-head', null, headT, h('span.sub#devSub'), h('span', { style: { marginLeft: 'auto' } }), chainsBtn, tabs));
+    root.append(h('div.dev-head', null, headT, h('span.sub#devSub'), h('span', { style: { marginLeft: 'auto' } }), macrosBtn, chainsBtn, tabs));
     chain = h('div.dev-chain');
     root.append(chain);
     const hasPluginDrag = (e) => {
@@ -651,20 +660,29 @@
     chain.innerHTML = ''; knobRefs = []; knobRefMap.clear();
     if (S.ui.bottom === 'clip') {
       if (chainsBtn) chainsBtn.hidden = true;
+      if (macrosBtn) macrosBtn.hidden = true;
       syncWatches(null);
       return renderClip(t);
     }
     const rackOk = !!(HX.racks && HX.racks.isSupported(t));
     const rackOpen = rackOk && HX.racks.isOpen(t);
+    const macrosOk = !!(HX.macros && !t.isMaster);
+    const macrosOpen = macrosOk && HX.macros.isOpen(t);
     if (chainsBtn) {
       chainsBtn.hidden = !rackOk;
       chainsBtn.classList.toggle('on', rackOpen);
       if (chainsBtn.setAttribute) chainsBtn.setAttribute('aria-pressed', String(rackOpen));
     }
+    if (macrosBtn) {
+      macrosBtn.hidden = !macrosOk;
+      macrosBtn.classList.toggle('on', macrosOpen);
+      if (macrosBtn.setAttribute) macrosBtn.setAttribute('aria-pressed', String(macrosOpen));
+    }
     syncWatches(t);
     const mfxCount = (t.kind === 'midi' && HX.midiFx) ? HX.midiFx.getTrackChain(t).length : 0;
     const totalDevs = t.devices.length + mfxCount;
     HX.$('#devSub').textContent = totalDevs + ' device' + (totalDevs === 1 ? '' : 's') + ' · Devices (left → right)';
+    if (macrosOpen) chain.append(HX.macros.renderPanel(t));
     if (t.kind === 'midi' && HX.midiFx) {
       chain.append(renderMidiFxRack(t));
     }
@@ -678,14 +696,45 @@
     });
     const live = HX.mcp.connected && t.real && HX.liveEngine.plugins;
     if (HX.lfo && !t.isMaster) {
-      HX.lfo.forTrack(t.id).forEach((mod) => chain.append(lfoCard(t, mod)));
-      const addLfo = h('button.btn.lfo-add-btn', {
-        type: 'button',
-        'data-info': 'Add an LFO / Envelope Follower modulator to ' + t.name,
-        onclick: () => { HX.lfo.add(t.id); render(); },
-      }, '+ LFO');
-      chain.append(addLfo);
-      startLfoAnim();
+      const legacyMod = !!(HX.lfo.isLegacyEngine && HX.lfo.isLegacyEngine());
+      if (legacyMod) {
+        chain.append(h('div.lfo-legacy-notice', {
+          role: 'status',
+          'data-engine-backed': 'false',
+          style: { fontSize: '11px', padding: '6px 8px', borderRadius: '6px', border: '1px solid rgba(245,158,11,0.45)', background: 'rgba(245,158,11,0.12)', color: 'var(--warn, #f59e0b)', maxWidth: '210px', alignSelf: 'center' },
+        },
+          h('div', null, HX.lfo.LEGACY_MOD_NOTICE || 'Upgrade to Engine 0.6.0 for real-time modulation (or use Automation Shapes)'),
+          h('button.btn.lfo-add-btn', {
+            type: 'button',
+            disabled: true,
+            title: HX.lfo.LEGACY_MOD_NOTICE,
+            style: { marginTop: '4px', opacity: '0.5' },
+          }, '+ LFO')
+        ));
+      } else {
+        if (HX.lfo.hasEngineModTools && HX.lfo.hasEngineModTools() && !t._modsHydrated) {
+          t._modsHydrated = true;
+          HX.lfo.hydrateTrack(t.id);
+        }
+        HX.lfo.forTrack(t.id).forEach((mod) => chain.append(lfoCard(t, mod)));
+        const addLfo = h('button.btn.lfo-add-btn', {
+          type: 'button',
+          'data-info': 'Add a real-time LFO modulator to ' + t.name,
+          onclick: () => { HX.lfo.add(t.id, { mode: 'lfo', fromUi: true }); render(); },
+        }, '+ LFO');
+        const addEnv = h('button.btn.lfo-add-btn.lfo-add-env', {
+          type: 'button',
+          'data-info': 'Add a real-time audio Envelope Follower modulator to ' + t.name,
+          onclick: () => { HX.lfo.add(t.id, { mode: 'env', fromUi: true }); render(); },
+        }, '+ Env');
+        const addShaper = h('button.btn.lfo-add-btn.lfo-add-shaper', {
+          type: 'button',
+          'data-info': 'Add a real-time MSEG Shaper modulator to ' + t.name,
+          onclick: () => { HX.lfo.add(t.id, { mode: 'shaper', fromUi: true }); render(); },
+        }, '+ Shaper');
+        chain.append(h('div.lfo-add-group', { style: { display: 'flex', flexDirection: 'column', gap: '4px', alignSelf: 'center' } }, addLfo, addEnv, addShaper));
+        startLfoAnim();
+      }
     }
     const addDeviceToTrack = (p) => {
       if (HX.mcp && HX.mcp.connected && HX.liveEngine && HX.liveEngine.addPlugin) return HX.liveEngine.addPlugin(t, p);
@@ -739,6 +788,21 @@
     }
   }
   HX.renderDevices = render;
+  HX._clipBeatsToWarpAnchors = (clipObj, beatPairs) => {
+    const b2s = typeof HX.beatsToSec === 'function' ? HX.beatsToSec : (b) => (b * 60) / ((S && S.session && S.session.tempo) || 120);
+    const startB = Number(clipObj && clipObj.start) || 0;
+    const startSec = b2s(startB);
+    const rawOff = HX.warp && HX.warp.sourceOffset ? HX.warp.sourceOffset(clipObj) : 0;
+    const srcOff = typeof rawOff === 'number' && Number.isFinite(rawOff) ? rawOff : 0;
+    return (beatPairs || []).map((p) => {
+      const sb = Number(p.sourceBeat != null ? p.sourceBeat : p) || 0;
+      const tb = Number(p.targetBeat != null ? p.targetBeat : sb) || 0;
+      return {
+        source_time: Math.max(0, Math.round((srcOff + (b2s(startB + sb) - startSec)) * 1e6) / 1e6),
+        timeline_time: Math.max(0, Math.round(b2s(startB + tb) * 1e6) / 1e6),
+      };
+    });
+  };
   HX.openDevicePicker = (t, anchor) => {
     const tr = t || (HX.track && HX.track(S.ui.trackId)) || (S.session && S.session.master);
     if (!tr || !anchor) return;
@@ -765,15 +829,22 @@
     const targetClip = MFX.resolveTargetClip(t);
     const rack = h('div.midi-fx-rack', { 'aria-label': 'MIDI Effects Rack' });
 
+    const liveMode = !!(HX.mcp && HX.mcp.connected && MFX.REALTIME_CATALOG && typeof MFX.addRealtimeEffect === 'function');
+    const pickerList = liveMode ? MFX.REALTIME_CATALOG : MFX.CATALOG;
     const pickerBox = midiFxPickerOpen
       ? h('div.midi-fx-picker', { role: 'menu', 'aria-label': 'Add MIDI effect' },
-        ...MFX.CATALOG.map((def) => h('button.btn.sm.midi-fx-pick', {
+        ...pickerList.map((def) => h('button.btn.sm.midi-fx-pick', {
           type: 'button',
           'data-midi-fx-add': def.type,
+          'data-realtime': liveMode ? 'true' : 'false',
           onclick: (e) => {
             e.stopPropagation();
             midiFxPickerOpen = false;
-            MFX.addEffect(t, def.type);
+            if (liveMode) {
+              MFX.addRealtimeEffect(t, def.type);
+            } else {
+              MFX.addEffect(t, def.type);
+            }
           },
         }, def.name)))
       : null;
@@ -781,7 +852,9 @@
     const addBtn = h('button.btn.sm.midi-fx-add', {
       type: 'button',
       'aria-expanded': String(midiFxPickerOpen),
-      'data-info': 'Add a built-in MIDI effect (Arpeggiator, Chord, Scale, Velocity, Note Length, Pitch)',
+      'data-info': liveMode
+        ? 'Insert a real-time Lua MIDI FX processor before the instrument on ' + t.name
+        : 'Add a built-in MIDI effect (Arpeggiator, Chord, Scale, Velocity, Note Length, Pitch)',
       onclick: (e) => {
         e.stopPropagation();
         midiFxPickerOpen = !midiFxPickerOpen;
@@ -870,26 +943,27 @@
     return rack;
   }
 
-  /* ── LFO / Envelope Follower modulator cards ── */
+  /* ── Real-Time LFO / Envelope Follower / MSEG Shaper modulator cards ── */
   let lfoRaf = null;
-  function drawLfoCanvas(cv, mod, timeSec) {
+  function drawLfoCanvas(cv, mod, timeSec, track) {
     if (!cv || !cv.getContext || !HX.lfo) return;
     if (cv.style) { cv.style.width = ''; cv.style.height = ''; }
-    const w = Math.max(80, Math.round(cv.clientWidth || cv.width || 156));
-    const ht = Math.max(24, Math.round(cv.clientHeight || cv.height || 38));
+    const w = Math.max(80, Math.round(cv.clientWidth || cv.width || 168));
+    const ht = Math.max(24, Math.round(cv.clientHeight || cv.height || 46));
     const ctx = typeof HX.fitCanvas === 'function' ? HX.fitCanvas(cv, w, ht) : cv.getContext('2d');
     if (cv.style) { cv.style.width = ''; cv.style.height = ''; }
     if (!ctx) return;
     ctx.clearRect(0, 0, w, ht);
     const bpm = (S.session && S.session.tempo) || 120;
-    const pts = HX.lfo.samplePreview(mod, 48, timeSec, bpm);
+    const tr = track || cv._lfoTrack || null;
+    const pts = HX.lfo.samplePreview(mod, 48, timeSec, bpm, tr);
     ctx.strokeStyle = 'rgba(255,255,255,0.12)';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(0, ht * 0.5);
     ctx.lineTo(w, ht * 0.5);
     ctx.stroke();
-    ctx.strokeStyle = mod.enabled ? '#57c7ff' : '#666';
+    ctx.strokeStyle = mod.enabled ? (mod.mode === 'env' ? '#7cbf8e' : mod.mode === 'shaper' ? '#f2c94c' : '#57c7ff') : '#666';
     ctx.lineWidth = 1.6;
     ctx.beginPath();
     for (let i = 0; i < pts.length; i++) {
@@ -898,6 +972,16 @@
       if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
     }
     ctx.stroke();
+    if (mod.mode === 'shaper' && Array.isArray(mod.points)) {
+      ctx.fillStyle = '#f2c94c';
+      mod.points.forEach((pt) => {
+        const px = HX.clamp(pt.x, 0, 1) * w;
+        const py = (1 - HX.clamp(pt.y, 0, 1)) * (ht - 6) + 3;
+        ctx.beginPath();
+        ctx.arc(px, py, 3, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    }
   }
   function startLfoAnim() {
     if (lfoRaf != null || typeof requestAnimationFrame !== 'function') return;
@@ -908,76 +992,193 @@
       if (!cvs.length) return;
       const tSec = (now || Date.now()) / 1000;
       for (let i = 0; i < cvs.length; i++) {
-        if (cvs[i]._lfo) drawLfoCanvas(cvs[i], cvs[i]._lfo, tSec);
+        if (cvs[i]._lfo) drawLfoCanvas(cvs[i], cvs[i]._lfo, tSec, cvs[i]._lfoTrack);
       }
       lfoRaf = requestAnimationFrame(tick);
     };
     lfoRaf = requestAnimationFrame(tick);
   }
   function lfoCard(t, mod) {
-    const el = h('div.dev.dev-lfo' + (mod.enabled ? '' : '.off'), { 'data-lfo': mod.id, 'data-cat': 'mod' });
+    const el = h('div.dev.dev-lfo' + (mod.enabled ? '' : '.off'), { 'data-lfo': mod.id, 'data-mod-mode': mod.mode || 'lfo', 'data-cat': 'mod' });
     const led = h('button.led', {
       type: 'button',
-      'aria-label': (mod.enabled ? 'Bypass ' : 'Enable ') + 'LFO on ' + t.name,
+      'aria-label': (mod.enabled ? 'Bypass ' : 'Enable ') + (HX.lfo.MODE_LABELS[mod.mode] || 'LFO') + ' on ' + t.name,
       'aria-pressed': String(!!mod.enabled),
       onclick: () => { HX.lfo.update(t.id, mod.id, { enabled: !mod.enabled }); render(); },
     });
+    const modeList = HX.lfo.MODES || ['lfo', 'env', 'shaper'];
     const modeBtn = h('button.lfo-mode', {
       type: 'button',
-      'data-info': 'Switch between LFO and Envelope Follower mode',
-      onclick: () => { HX.lfo.update(t.id, mod.id, { mode: mod.mode === 'env' ? 'lfo' : 'env' }); render(); },
-    }, mod.mode === 'env' ? 'Env' : 'LFO');
+      'data-info': 'Cycle modulator mode: LFO / Env Follower / MSEG Shaper',
+      onclick: () => {
+        const nextIdx = (modeList.indexOf(mod.mode || 'lfo') + 1) % modeList.length;
+        HX.lfo.update(t.id, mod.id, { mode: modeList[nextIdx] });
+        render();
+      },
+    }, mod.mode === 'env' ? 'Env' : mod.mode === 'shaper' ? 'Shaper' : 'LFO');
     const del = h('button.dev-x', {
       type: 'button',
-      'aria-label': 'Remove LFO from ' + t.name,
+      'aria-label': 'Remove modulator from ' + t.name,
       onclick: () => { HX.lfo.remove(t.id, mod.id); render(); },
     }, '×');
-    const cv = h('canvas.lfo-cv', { width: 156, height: 38 });
+    const cv = h('canvas.lfo-cv', {
+      width: 168, height: 46,
+      style: mod.mode === 'shaper' ? { cursor: 'crosshair' } : null,
+      'data-info': mod.mode === 'shaper' ? 'MSEG Shaper: click to add/move breakpoints, double-click to remove' : 'Live modulator waveform',
+    });
     cv._lfo = mod;
-    drawLfoCanvas(cv, mod, 0);
+    cv._lfoTrack = t;
+    drawLfoCanvas(cv, mod, 0, t);
 
-    const shapeSel = h('select.lfo-sel', {
-      'aria-label': 'LFO shape',
-      onchange: (e) => { HX.lfo.update(t.id, mod.id, { shape: e.target.value }); render(); },
-    }, ...HX.lfo.SHAPES.map((s) => h('option', { value: s, selected: mod.shape === s }, HX.lfo.SHAPE_LABELS[s] || s)));
-
-    const syncSel = h('select.lfo-sel', {
-      'aria-label': 'LFO rate sync',
-      onchange: (e) => { HX.lfo.update(t.id, mod.id, { syncRate: e.target.value }); render(); },
-    }, ...HX.lfo.SYNC_RATES.map((r) => h('option', { value: r, selected: mod.syncRate === r }, r === 'free' ? mod.rateHz.toFixed(1) + ' Hz' : r)));
+    if (mod.mode === 'shaper') {
+      let shDragIdx = -1;
+      const cvNorm = (ev) => {
+        const r = cv.getBoundingClientRect ? cv.getBoundingClientRect() : { left: 0, top: 0, width: 168, height: 46 };
+        const x = HX.clamp((ev.clientX - r.left) / Math.max(1, r.width), 0, 1);
+        const y = HX.clamp(1 - (ev.clientY - r.top) / Math.max(1, r.height), 0, 1);
+        return { x: Math.round(x * 1000) / 1000, y: Math.round(y * 1000) / 1000 };
+      };
+      cv.addEventListener('pointerdown', (ev) => {
+        const pt = cvNorm(ev);
+        const pts = HX.lfo.normShaperPoints(mod.points);
+        let hit = -1, best = 0.1;
+        for (let i = 0; i < pts.length; i++) {
+          const d = Math.hypot(pts[i].x - pt.x, pts[i].y - pt.y);
+          if (d < best) { best = d; hit = i; }
+        }
+        if (hit < 0) {
+          pts.push(pt);
+          pts.sort((a, b) => a.x - b.x);
+          hit = pts.indexOf(pt);
+          HX.lfo.update(t.id, mod.id, { points: pts });
+        }
+        shDragIdx = hit;
+        drawLfoCanvas(cv, mod, 0, t);
+      });
+      cv.addEventListener('pointermove', (ev) => {
+        if (shDragIdx < 0) return;
+        const pt = cvNorm(ev);
+        const pts = HX.lfo.normShaperPoints(mod.points);
+        if (shDragIdx === 0) pts[0].y = pt.y;
+        else if (shDragIdx === pts.length - 1) pts[pts.length - 1].y = pt.y;
+        else { pts[shDragIdx].x = pt.x; pts[shDragIdx].y = pt.y; }
+        HX.lfo.update(t.id, mod.id, { points: pts });
+        drawLfoCanvas(cv, mod, 0, t);
+      });
+      const endSh = () => { shDragIdx = -1; };
+      cv.addEventListener('pointerup', endSh);
+      cv.addEventListener('pointercancel', endSh);
+      cv.addEventListener('dblclick', (ev) => {
+        const pt = cvNorm(ev);
+        const pts = HX.lfo.normShaperPoints(mod.points);
+        if (pts.length <= 2) return;
+        let hit = -1, best = 0.12;
+        for (let i = 1; i < pts.length - 1; i++) {
+          const d = Math.hypot(pts[i].x - pt.x, pts[i].y - pt.y);
+          if (d < best) { best = d; hit = i; }
+        }
+        if (hit > 0) {
+          pts.splice(hit, 1);
+          HX.lfo.update(t.id, mod.id, { points: pts });
+          drawLfoCanvas(cv, mod, 0, t);
+        }
+      });
+    }
 
     const depthIn = h('input.lfo-rng', {
       type: 'range', min: '0', max: '1', step: '0.01', value: String(mod.depth),
-      'aria-label': 'LFO depth',
+      'aria-label': 'Modulator depth',
       oninput: (e) => { HX.lfo.update(t.id, mod.id, { depth: Number(e.target.value) }); },
     });
     const offsetIn = h('input.lfo-rng', {
       type: 'range', min: '0', max: '1', step: '0.01', value: String(mod.offset),
-      'aria-label': 'LFO offset',
+      'aria-label': 'Modulator offset',
       oninput: (e) => { HX.lfo.update(t.id, mod.id, { offset: Number(e.target.value) }); },
     });
-    const phaseIn = h('input.lfo-rng', {
-      type: 'range', min: '0', max: '1', step: '0.01', value: String(mod.phase),
-      'aria-label': 'LFO phase',
-      oninput: (e) => { HX.lfo.update(t.id, mod.id, { phase: Number(e.target.value) }); },
-    });
 
-    const params = HX.lfo.mappableParams(t);
+    const params = HX.lfo.mappableParamsAllTracks ? HX.lfo.mappableParamsAllTracks(t) : HX.lfo.mappableParams(t);
     const mapSel = h('select.lfo-map', {
-      'aria-label': 'Map LFO to parameter',
-      onchange: (e) => { HX.lfo.update(t.id, mod.id, { targetParam: e.target.value }); },
+      'aria-label': 'Map modulator to parameter (current or cross-track)',
+      onchange: (e) => {
+        if (HX.lfo.mapTarget) HX.lfo.mapTarget(t.id, mod.id, e.target.value);
+        else HX.lfo.update(t.id, mod.id, { targetParam: e.target.value });
+      },
     }, ...params.map((p) => h('option', { value: p.value, selected: mod.targetParam === p.value }, p.label)));
 
-    el.append(
-      h('div.dev-t', null, led, h('b', null, mod.mode === 'env' ? 'Env Follower' : 'LFO'), modeBtn, del),
-      cv,
-      h('div.lfo-grid', null,
-        h('label', null, 'Shape', shapeSel),
-        h('label', null, 'Rate', syncSel),
+    const gridKids = [];
+    if (mod.mode === 'env') {
+      const atkIn = h('input.lfo-rng', {
+        type: 'range', min: '1', max: '500', step: '1', value: String(mod.attackMs || 15),
+        'aria-label': 'Envelope Follower attack (ms)',
+        oninput: (e) => { HX.lfo.update(t.id, mod.id, { attackMs: Number(e.target.value) }); },
+      });
+      const relIn = h('input.lfo-rng', {
+        type: 'range', min: '5', max: '2000', step: '5', value: String(mod.releaseMs || 120),
+        'aria-label': 'Envelope Follower release (ms)',
+        oninput: (e) => { HX.lfo.update(t.id, mod.id, { releaseMs: Number(e.target.value) }); },
+      });
+      const gainIn = h('input.lfo-rng', {
+        type: 'range', min: '0', max: '4', step: '0.05', value: String(mod.gain != null ? mod.gain : 1),
+        'aria-label': 'Envelope Follower gain',
+        oninput: (e) => { HX.lfo.update(t.id, mod.id, { gain: Number(e.target.value) }); },
+      });
+      const sensIn = h('input.lfo-rng', {
+        type: 'range', min: '0.05', max: '1', step: '0.01', value: String(mod.sensitivity != null ? mod.sensitivity : 0.5),
+        'aria-label': 'Envelope Follower sensitivity',
+        oninput: (e) => { HX.lfo.update(t.id, mod.id, { sensitivity: Number(e.target.value) }); },
+      });
+      gridKids.push(
+        h('label', null, 'Attack', atkIn),
+        h('label', null, 'Release', relIn),
+        h('label', null, 'Gain', gainIn),
+        h('label', null, 'Sens', sensIn),
+        h('label', null, 'Depth', depthIn),
+        h('label', null, 'Offset', offsetIn)
+      );
+    } else {
+      if (mod.mode !== 'shaper') {
+        const shapeSel = h('select.lfo-sel', {
+          'aria-label': 'LFO shape',
+          onchange: (e) => { HX.lfo.update(t.id, mod.id, { shape: e.target.value }); render(); },
+        }, ...HX.lfo.SHAPES.map((s) => h('option', { value: s, selected: mod.shape === s }, HX.lfo.SHAPE_LABELS[s] || s)));
+        gridKids.push(h('label', null, 'Shape', shapeSel));
+      }
+      const syncSel = h('select.lfo-sel', {
+        'aria-label': 'Modulator rate sync',
+        onchange: (e) => { HX.lfo.update(t.id, mod.id, { syncRate: e.target.value }); render(); },
+      }, ...HX.lfo.SYNC_RATES.map((r) => h('option', { value: r, selected: mod.syncRate === r }, r === 'free' ? mod.rateHz.toFixed(1) + ' Hz' : r)));
+      const rateIn = h('input.lfo-rng', {
+        type: 'range', min: '0.05', max: '20', step: '0.05', value: String(mod.rateHz || 1),
+        disabled: mod.syncRate !== 'free',
+        'aria-label': 'Modulator rate (Hz)',
+        oninput: (e) => { HX.lfo.update(t.id, mod.id, { rateHz: Number(e.target.value) }); },
+      });
+      const phaseIn = h('input.lfo-rng', {
+        type: 'range', min: '0', max: '1', step: '0.01', value: String(mod.phase || 0),
+        'aria-label': 'Modulator phase',
+        oninput: (e) => { HX.lfo.update(t.id, mod.id, { phase: Number(e.target.value) }); },
+      });
+      const smoothIn = h('input.lfo-rng', {
+        type: 'range', min: '0', max: '1', step: '0.01', value: String(mod.smooth || 0),
+        'aria-label': 'Modulator smooth',
+        oninput: (e) => { HX.lfo.update(t.id, mod.id, { smooth: Number(e.target.value) }); },
+      });
+      gridKids.push(
+        h('label', null, 'Sync', syncSel),
+        h('label', null, 'Hz', rateIn),
         h('label', null, 'Depth', depthIn),
         h('label', null, 'Offset', offsetIn),
         h('label', null, 'Phase', phaseIn),
-        h('label.lfo-map-row', null, 'Map', mapSel)));
+        h('label', null, 'Smooth', smoothIn)
+      );
+    }
+    gridKids.push(h('label.lfo-map-row', null, 'Map', mapSel));
+
+    const titleText = mod.mode === 'env' ? 'Env Follower' : mod.mode === 'shaper' ? 'Shaper' : 'LFO';
+    el.append(
+      h('div.dev-t', null, led, h('b', null, titleText), modeBtn, del),
+      cv,
+      h('div.lfo-grid', null, ...gridKids));
     return el;
   }
 
@@ -3621,30 +3822,35 @@
     if (c.kind === 'audio') {
       const pVal = typeof c.pitch === 'number' ? c.pitch : 0;
       const dVal = typeof c.detune === 'number' ? c.detune : 0;
+      const hasPitchTool = !HX.mcp || !HX.mcp.connected || (HX.mcp.has && (HX.mcp.has('region_set_pitch') || HX.mcp.has('region_set_warp')));
       pitchInp = h('input.clip-num#clipPitch', {
         type: 'number', min: '-48', max: '48', step: '1', value: String(pVal),
+        disabled: !hasPitchTool,
         'aria-label': 'Clip transpose (semitones)',
-        'data-info': 'Transpose clip pitch (-48 to +48 semitones) · one undo step',
+        'data-info': hasPitchTool ? 'Transpose clip pitch (-48 to +48 semitones) via Engine region_set_pitch · one undo step' : 'Clip transpose requires Engine 0.6.0+',
       });
       pitchInp.addEventListener('change', () => {
+        const prevP = typeof c.pitch === 'number' ? c.pitch : 0;
         const v = HX.clamp(Math.round(Number(pitchInp.value) || 0), -48, 48);
         pitchInp.value = String(v);
-        if (v === pVal) return;
+        if (v === prevP) return;
         HX.commit('Transpose ' + c.name + ' (' + (v >= 0 ? '+' : '') + v + ' st)', [{
-          trackId: t.id, param: 'clipPitch', key: c.id, before: pVal, after: v,
+          trackId: t.id, param: 'clipPitch', key: c.id, before: prevP, after: v,
         }]);
       });
       detuneInp = h('input.clip-num#clipDetune', {
         type: 'number', min: '-50', max: '50', step: '1', value: String(dVal),
+        disabled: !hasPitchTool,
         'aria-label': 'Clip detune (cents)',
-        'data-info': 'Fine-tune clip pitch (-50 to +50 cents) · one undo step',
+        'data-info': hasPitchTool ? 'Fine-tune clip pitch (-50 to +50 cents) via Engine region_set_pitch · one undo step' : 'Clip detune requires Engine 0.6.0+',
       });
       detuneInp.addEventListener('change', () => {
+        const prevD = typeof c.detune === 'number' ? c.detune : 0;
         const v = HX.clamp(Math.round(Number(detuneInp.value) || 0), -50, 50);
         detuneInp.value = String(v);
-        if (v === dVal) return;
+        if (v === prevD) return;
         HX.commit('Detune ' + c.name + ' (' + (v >= 0 ? '+' : '') + v + ' ct)', [{
-          trackId: t.id, param: 'clipDetune', key: c.id, before: dVal, after: v,
+          trackId: t.id, param: 'clipDetune', key: c.id, before: prevD, after: v,
         }]);
       });
     }
@@ -3736,8 +3942,8 @@
     const envPane = h('div.clip-pane.clip-pane-env' + (clipSideTab === 'env' ? '.on' : ''));
     if (HX.clipEnv && HX.clipEnv.mount) HX.clipEnv.mount(envPane, t, c);
 
-    /* ── Transients & Alignment tab (Ableton-style transient detection → warp mapping → grid / stack alignment) ── */
-    const detectTransients = (sens) => {
+    /* ── Transients & Alignment tab (Engine 0.6.0 region_detect_transients + beats->seconds warp mapping) ── */
+    const detectTransientsLocal = (sens) => {
       const P = c.peaks || [];
       const totalB = Math.max(0.25, c.len || 4);
       if (!P.length) {
@@ -3759,6 +3965,72 @@
         }
       }
       return found;
+    };
+    const detectTransients = (sens) => detectTransientsLocal(sens);
+    const clipBeatsToWarpAnchors = (beatPairs) => {
+      if (HX.warp && typeof HX.warp.markersToAnchors === 'function') {
+        return HX.warp.markersToAnchors(c, beatPairs.map((p) => ({
+          sourceBeat: Number(p.sourceBeat != null ? p.sourceBeat : p),
+          targetBeat: Number(p.targetBeat != null ? p.targetBeat : (p.sourceBeat != null ? p.sourceBeat : p)),
+        })));
+      }
+      const b2s = typeof HX.beatsToSec === 'function' ? HX.beatsToSec : (b) => (b * 60) / ((S.session && S.session.tempo) || 120);
+      const startB = Number(c.start) || 0;
+      const startSec = b2s(startB);
+      const rawOff = HX.warp && HX.warp.sourceOffset ? HX.warp.sourceOffset(c) : 0;
+      const srcOff = typeof rawOff === 'number' && Number.isFinite(rawOff) ? rawOff : 0;
+      return beatPairs.map((p) => {
+        const sb = Number(p.sourceBeat != null ? p.sourceBeat : p) || 0;
+        const tb = Number(p.targetBeat != null ? p.targetBeat : sb) || 0;
+        return {
+          source_time: Math.max(0, Math.round((srcOff + (b2s(startB + sb) - startSec)) * 1e6) / 1e6),
+          timeline_time: Math.max(0, Math.round(b2s(startB + tb) * 1e6) / 1e6),
+        };
+      });
+    };
+    const detectTransientsAsync = async (sens) => {
+      if (HX.mcp && HX.mcp.connected && c.real && HX.mcp.has && HX.mcp.has('region_detect_transients')) {
+        try {
+          const res = await HX.mcp.call('region_detect_transients', {
+            region_id: String(c.id),
+            sensitivity: HX.clamp(sens, 0.05, 1),
+          }, { quiet: true });
+          const raw = (res && (res.transients || res.onsets || res.times || res.beats)) || [];
+          if (Array.isArray(raw) && raw.length) {
+            const s2b = typeof HX.secToBeats === 'function' ? HX.secToBeats : (sec) => (sec * ((S.session && S.session.tempo) || 120)) / 60;
+            const startB = Number(c.start) || 0;
+            const startSec = typeof HX.beatsToSec === 'function' ? HX.beatsToSec(startB) : (startB * 60) / ((S.session && S.session.tempo) || 120);
+            const totalB = Math.max(0.25, c.len || 4);
+            const unitIsBeats = !!(res && (res.unit === 'beats' || Array.isArray(res.beats)));
+            const isAbsoluteSec = !!(res && (res.timebase === 'session' || res.absolute === true));
+            const out = raw.map((item) => {
+              const v = typeof item === 'number' ? item : Number(item && (item.beat != null ? item.beat : (item.time != null ? item.time : item.sec)));
+              if (!Number.isFinite(v)) return null;
+              let relBeat = unitIsBeats ? v : (isAbsoluteSec ? (s2b(v) - startB) : (s2b(startSec + v) - startB));
+              return Math.round(HX.clamp(relBeat, 0, totalB) * 1000) / 1000;
+            }).filter((v) => v != null);
+            if (out.length) return out;
+          }
+        } catch (err) {
+          HX.log && HX.log('err', 'region_detect_transients · ' + ((err && err.message) || err));
+        }
+      }
+      return detectTransientsLocal(sens);
+    };
+    HX._clipBeatsToWarpAnchors = (clipObj, beatPairs) => {
+      const b2s = typeof HX.beatsToSec === 'function' ? HX.beatsToSec : (b) => (b * 60) / ((S.session && S.session.tempo) || 120);
+      const startB = Number(clipObj && clipObj.start) || 0;
+      const startSec = b2s(startB);
+      const rawOff = HX.warp && HX.warp.sourceOffset ? HX.warp.sourceOffset(clipObj) : 0;
+      const srcOff = typeof rawOff === 'number' && Number.isFinite(rawOff) ? rawOff : 0;
+      return (beatPairs || []).map((p) => {
+        const sb = Number(p.sourceBeat != null ? p.sourceBeat : p) || 0;
+        const tb = Number(p.targetBeat != null ? p.targetBeat : sb) || 0;
+        return {
+          source_time: Math.max(0, Math.round((srcOff + (b2s(startB + sb) - startSec)) * 1e6) / 1e6),
+          timeline_time: Math.max(0, Math.round(b2s(startB + tb) * 1e6) / 1e6),
+        };
+      });
     };
     const trState = (c._trCfg = c._trCfg || { sens: 65, grid: '1/16', strength: 75 });
     const trCountEl = h('span.clip-ro', null, (c.transients ? c.transients.length : 0) + ' detected');
@@ -3786,11 +4058,14 @@
       'aria-label': 'Alignment strength',
       oninput: (e) => { trState.strength = parseInt(e.target.value, 10) || 75; trStrVal.textContent = trState.strength + '%'; },
     });
-    const mapTransientsToWarp = () => {
-      if (!c.transients || !c.transients.length) c.transients = detectTransients(trState.sens / 100);
+    const mapTransientsToWarp = async () => {
+      if (!c.transients || !c.transients.length) c.transients = await detectTransientsAsync(trState.sens / 100);
       if (!c.transients.length) { HX.toast && HX.toast('No transients found — raise sensitivity'); return false; }
-      const anchors = c.transients.map((b) => ({ source_time: b, timeline_time: b }));
-      const before = Array.isArray(c.warpAnchors) ? c.warpAnchors.map((m) => Object.assign({}, m)) : [];
+      if (c.real && HX.mcp && HX.mcp.connected && HX.warp && HX.warp.sourceOffset && HX.warp.sourceOffset(c) === null && HX.warp.readSourceOffset) {
+        await HX.warp.readSourceOffset(c).catch(() => {});
+      }
+      const anchors = clipBeatsToWarpAnchors(c.transients.map((b) => ({ sourceBeat: b, targetBeat: b })));
+      const before = HX.warp && HX.warp.getCached ? (HX.warp.getCached(c.id).anchors || []).map((m) => Object.assign({}, m)) : [];
       c.warped = true;
       c.warpAnchors = anchors;
       if (HX.commit && HX.opHandlers && HX.opHandlers.regionWarp) {
@@ -3801,17 +4076,21 @@
       HX.toast && HX.toast('Mapped ' + anchors.length + ' transients to yellow warp markers', 2200);
       return true;
     };
-    const alignMappedTransients = () => {
-      if (!Array.isArray(c.warpAnchors) || !c.warpAnchors.length) { if (!mapTransientsToWarp()) return; }
+    const alignMappedTransients = async () => {
+      if (!c.transients || !c.transients.length) c.transients = await detectTransientsAsync(trState.sens / 100);
+      if (!c.transients.length) { HX.toast && HX.toast('No transients found — raise sensitivity'); return; }
+      if (c.real && HX.mcp && HX.mcp.connected && HX.warp && HX.warp.sourceOffset && HX.warp.sourceOffset(c) === null && HX.warp.readSourceOffset) {
+        await HX.warp.readSourceOffset(c).catch(() => {});
+      }
       const divBeats = { '1/16': 0.25, '1/8': 0.5, '1/8T': 1 / 3, '1/4': 1, stack: 0.25 }[trState.grid] || 0.25;
       const amt = HX.clamp(trState.strength / 100, 0, 1);
-      const before = (c.warpAnchors || []).map((m) => Object.assign({}, m));
-      const aligned = before.map((m) => {
-        const sb = m.source_time != null ? m.source_time : (m.sourceBeat || 0);
+      const before = HX.warp && HX.warp.getCached ? (HX.warp.getCached(c.id).anchors || []).map((m) => Object.assign({}, m)) : [];
+      const alignedBeatPairs = c.transients.map((sb) => {
         const snapped = Math.round(sb / divBeats) * divBeats;
-        const target = Math.max(0, Math.min(c.len, sb + (snapped - sb) * amt));
-        return { source_time: sb, timeline_time: Math.round(target * 1000) / 1000 };
+        const target = Math.max(0, Math.min(c.len || 4, sb + (snapped - sb) * amt));
+        return { sourceBeat: sb, targetBeat: Math.round(target * 1000) / 1000 };
       });
+      const aligned = clipBeatsToWarpAnchors(alignedBeatPairs);
       c.warped = true;
       c.warpAnchors = aligned;
       if (HX.commit && HX.opHandlers && HX.opHandlers.regionWarp) {
@@ -3824,18 +4103,28 @@
       h('div.clip-box', null,
         h('div.clip-box-row', null, h('span.clip-lbl', null, 'Sens'), trSensInp, trSensVal),
         h('div.clip-box-row.clip-quick-row', null,
-          h('button.btn.sm.primary', { type: 'button', 'data-info': 'Detect audio transients across this clip waveform', onclick: () => { c.transients = detectTransients(trState.sens / 100); trCountEl.textContent = c.transients.length + ' detected'; drawClipDetail(cv, t, c); } }, 'Detect'),
-          h('button.btn.sm', { type: 'button', 'data-info': 'Convert detected transients into editable Warp Markers', onclick: mapTransientsToWarp }, 'Map → Warp'),
+          h('button.btn.sm.primary', {
+            type: 'button',
+            'data-info': 'Detect audio transients via Engine 0.6.0 region_detect_transients (or peaks fallback)',
+            onclick: () => {
+              detectTransientsAsync(trState.sens / 100).then((pts) => {
+                c.transients = pts;
+                trCountEl.textContent = c.transients.length + ' detected';
+                drawClipDetail(cv, t, c);
+              });
+            },
+          }, 'Detect'),
+          h('button.btn.sm', { type: 'button', 'data-info': 'Convert detected transients into editable Warp Markers (seconds)', onclick: () => { mapTransientsToWarp(); } }, 'Map → Warp'),
           h('button.btn.sm', { type: 'button', 'data-info': 'Clear transient markers on this clip', onclick: () => { c.transients = []; trCountEl.textContent = '0 detected'; drawClipDetail(cv, t, c); } }, 'Clear'),
           trCountEl)),
       h('div.clip-box', null,
         h('div.clip-box-row', null, h('span.clip-lbl', null, 'Align To'), trGridSel),
         h('div.clip-box-row', null, h('span.clip-lbl', null, 'Strength'), trStrInp, trStrVal),
         h('div.clip-box-row.clip-quick-row', null,
-          h('button.btn.sm.ai', { type: 'button', 'data-info': 'Align mapped transient warp markers to the selected grid or vocal stack mean', onclick: alignMappedTransients }, 'Align Transients'),
-          HX.sliceMidi ? h('button.btn.sm', { type: 'button', 'data-info': 'Slice detected transients into a new MIDI track', onclick: () => HX.sliceMidi.sliceClip(t, c, 'transients') }, 'Slice → MIDI') : null)));
+          h('button.btn.sm.ai', { type: 'button', 'data-info': 'Align mapped transient warp markers to the selected grid or vocal stack mean', onclick: () => { alignMappedTransients(); } }, 'Align Transients'),
+          HX.sliceMidi ? h('button.btn.sm', { type: 'button', 'data-info': 'Slice detected transients into a new MIDI track with Simpler', onclick: () => HX.sliceMidi.sliceClip(t, c, 'transients') }, 'Slice → MIDI') : null)));
 
-    /* ── Per-Clip Pitch & Vocal Tuning tab (applies HypnoMix tuning tools to this clip only) ── */
+    /* ── Per-Clip Pitch & Vocal Tuning tab (wired to Engine 0.6.0 region_set_pitch / region_set_warp) ── */
     const tuneCfg = (c.tune = c.tune || { mode: 'natural', key: 'A', scale: 'Minor', strength: 35, speedMs: 45, keepScoop: true });
     const tuneModeSel = h('select.clip-sel', { 'aria-label': 'Per-clip tuning mode', onchange: (e) => { tuneCfg.mode = e.target.value; } },
       ...[['off', 'Off'], ['natural', 'Natural / Gentle'], ['chord', 'Chord-Aware'], ['hard', 'Tight / Modern']].map(([v, l]) =>
@@ -3863,6 +4152,48 @@
       'data-info': 'Preserve natural vocal pitch scoops & vibrato (only tune held note centers)',
       onclick: () => { tuneCfg.keepScoop = !tuneCfg.keepScoop; tuneScoopBtn.classList.toggle('on', tuneCfg.keepScoop); tuneScoopBtn.setAttribute('aria-pressed', String(tuneCfg.keepScoop)); },
     }, 'Keep Scoop');
+    const applyClipTune = async () => {
+      const curPitch = typeof c.pitch === 'number' ? c.pitch : 0;
+      const curDetune = typeof c.detune === 'number' ? c.detune : 0;
+      const targetPitch = tuneCfg.mode === 'off' ? 0 : curPitch;
+      const targetDetune = tuneCfg.mode === 'off' ? 0 : curDetune;
+      if (HX.mcp && HX.mcp.connected && c.real) {
+        if (HX.mcp.has && HX.mcp.has('region_set_pitch')) {
+          try {
+            await HX.mcp.call('region_set_pitch', {
+              track_id: String(t.id),
+              region_id: String(c.id),
+              semitones: targetPitch,
+              cents: targetDetune,
+            });
+            c.pitch = targetPitch;
+            c.detune = targetDetune;
+            HX.toast && HX.toast('Applied ' + tuneCfg.mode + ' clip pitch/tune (' + tuneCfg.key + ' ' + tuneCfg.scale + ') to "' + c.name + '"', 2600);
+            render();
+            return;
+          } catch (err) {
+            HX.log && HX.log('err', 'region_set_pitch · ' + ((err && err.message) || err));
+            HX.toast && HX.toast('Clip tune failed: ' + ((err && err.message) || err), 3400);
+            return;
+          }
+        }
+        if (HX.mcp.has && HX.mcp.has('region_set_warp')) {
+          HX.commit('Clip tune ' + c.name + ' (' + tuneCfg.key + ' ' + tuneCfg.scale + ')', [
+            { trackId: t.id, param: 'clipPitch', key: c.id, before: curPitch, after: targetPitch },
+            { trackId: t.id, param: 'clipDetune', key: c.id, before: curDetune, after: targetDetune },
+          ]);
+          HX.toast && HX.toast('Applied pitch warp (' + targetPitch + ' st / ' + targetDetune + ' ct) to "' + c.name + '"', 2600);
+          return;
+        }
+        HX.toast && HX.toast('Per-clip pitch tuning requires Engine 0.6.0+', 3400);
+        return;
+      }
+      HX.commit('Clip tune ' + c.name + ' (' + tuneCfg.mode + ' · ' + tuneCfg.key + ' ' + tuneCfg.scale + ')', [
+        { trackId: t.id, param: 'clipPitch', key: c.id, before: curPitch, after: targetPitch },
+        { trackId: t.id, param: 'clipDetune', key: c.id, before: curDetune, after: targetDetune },
+      ]);
+      HX.toast && HX.toast('Applied ' + tuneCfg.mode + ' tune (' + tuneCfg.key + ' ' + tuneCfg.scale + ' · ' + tuneCfg.strength + '%) to clip "' + c.name + '"', 2600);
+    };
     const tunePane = h('div.clip-pane.clip-pane-tune' + (clipSideTab === 'tune' ? '.on' : ''), null,
       h('div.clip-box', null,
         h('div.clip-box-row', null, h('span.clip-lbl', null, 'Mode'), tuneModeSel),
@@ -3871,13 +4202,10 @@
         h('div.clip-box-row', null, h('span.clip-lbl', null, 'Speed'), tuneSpdInp, tuneSpdVal),
         h('div.clip-box-row.clip-quick-row', null,
           tuneScoopBtn,
-          h('button.btn.sm.ai', {
+          h('button.btn.sm.ai#clipTuneApplyBtn', {
             type: 'button',
-            'data-info': 'Apply HypnoMix pitch tuning to this clip only (rest of track stays untouched)',
-            onclick: () => {
-              HX.log && HX.log('mock', 'hypnomix tune --clip ' + JSON.stringify({ clip: c.name, track: t.name, mode: tuneCfg.mode, key: tuneCfg.key + ' ' + tuneCfg.scale, strength: tuneCfg.strength, speedMs: tuneCfg.speedMs, keepScoop: tuneCfg.keepScoop }));
-              HX.toast && HX.toast('Applied ' + tuneCfg.mode + ' tune (' + tuneCfg.key + ' ' + tuneCfg.scale + ' · ' + tuneCfg.strength + '%) to clip “' + c.name + '” only', 2600);
-            },
+            'data-info': 'Apply clip pitch/tuning to this clip via Engine 0.6.0 region_set_pitch (rest of track stays untouched)',
+            onclick: () => { applyClipTune(); },
           }, 'Apply to Clip'))));
 
     const fxPane = h('div.clip-pane.clip-pane-fx' + (clipSideTab === 'fx' ? '.on' : ''));

@@ -515,7 +515,10 @@
   A.hasAutomation = hasAutomation;
 
   /* ── Lock Envelopes (Ableton style) ── */
-  A.isLocked = function () { return !!A.locked; };
+  A.isLocked = function () {
+    if (S && S.ui && typeof S.ui.lockEnvelopes === 'boolean') return S.ui.lockEnvelopes;
+    return !!A.locked;
+  };
   A.setLocked = function (on) {
     A.locked = !!on;
     if (S && S.ui) S.ui.lockEnvelopes = A.locked;
@@ -526,37 +529,75 @@
     A.refreshHeaders();
     return A.locked;
   };
-  A.toggleLocked = function () { return A.setLocked(!A.locked); };
+  A.toggleLocked = function () { return A.setLocked(!A.isLocked()); };
 
-  /* Shift or duplicate track automation when clips move (skipped when Lock Envelopes is ON) */
+  /* Shift or duplicate track automation when clips move (skipped when Lock Envelopes is ON).
+     Writes updated unlocked automation lanes to Engine via automation_write when connected. */
   A.onClipMoved = function (trackId, oldStartBeat, newStartBeat, lenBeats, opts) {
-    if (A.isLocked()) return { moved: false, locked: true, lanes: 0 };
+    if (A.isLocked()) return { moved: false, locked: true, lanes: 0, writes: 0 };
     const t = HX.track && HX.track(trackId);
     const d = t && A.data[trackId];
-    if (!d) return { moved: false, locked: false, lanes: 0 };
+    if (!d) return { moved: false, locked: false, lanes: 0, writes: 0 };
     const oldStart = HX.beatsToSec(Math.max(0, oldStartBeat));
     const oldEnd = HX.beatsToSec(Math.max(0, oldStartBeat + lenBeats));
     const delta = HX.beatsToSec(newStartBeat) - oldStart;
-    if (Math.abs(delta) < 1e-6) return { moved: false, locked: false, lanes: 0 };
+    const dstTrackId = (opts && opts.toTrackId) || trackId;
+    const crossTrack = String(dstTrackId) !== String(trackId);
+    if (Math.abs(delta) < 1e-6 && !crossTrack) return { moved: false, locked: false, lanes: 0, writes: 0 };
     const dup = !!(opts && opts.duplicate);
+    const dstTrack = crossTrack && HX.track ? HX.track(dstTrackId) : t;
+    const dstData = crossTrack && dstTrack ? ensureTrackData(dstTrack) : d;
+    const canWriteEngine = !!(HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function'
+      && (!Array.isArray(HX.mcp.tools) || !HX.mcp.tools.length || HX.mcp.tools.includes('automation_write')));
     let lanesMoved = 0;
+    let writes = 0;
+
+    const pushEngineLane = (trk, ctrl, laneObj) => {
+      if (!canWriteEngine || !trk || trk.real === false) return;
+      if (busRefusal(trk.id, ctrl)) return;
+      writes++;
+      Promise.resolve(HX.mcp.call('automation_write', {
+        track_id: String(trk.id),
+        control: ctrl,
+        points: (laneObj.points || []).map((p) => ({ time: p.t, value: p.v })),
+        mode: 'replace-all',
+        curve: 'linear',
+        state: laneObj.state || 'play',
+        guard: false,
+      })).catch((e) => { if (HX.log) HX.log('err', 'onClipMoved automation_write · ' + (e && e.message ? e.message : e)); });
+    };
+
     for (const control of Object.keys(d.lanes)) {
       const lane = d.lanes[control];
       if (!lane || !lane.points || !lane.points.length) continue;
       const inRange = lane.points.filter((p) => p.t >= oldStart - EPS && p.t <= oldEnd + EPS);
       if (!inRange.length) continue;
       const shifted = inRange.map((p) => Object.assign({}, p, { t: Math.max(0, Math.round((p.t + delta) * 1e4) / 1e4) }));
-      const base = dup ? lane.points.slice() : lane.points.filter((p) => p.t < oldStart - EPS || p.t > oldEnd + EPS);
       const dstLo = Math.max(0, oldStart + delta), dstHi = Math.max(dstLo, oldEnd + delta);
-      const cleaned = base.filter((p) => p.t < dstLo - EPS || p.t > dstHi + EPS);
-      lane.points = cleaned.concat(shifted).sort((a, b) => a.t - b.t);
+      if (crossTrack && dstData && dstTrack) {
+        ensureControl(dstTrack, control);
+        const dstLane = dstData.lanes[control];
+        if (!dup) {
+          lane.points = lane.points.filter((p) => p.t < oldStart - EPS || p.t > oldEnd + EPS);
+          pushEngineLane(t, control, lane);
+        }
+        const cleanedDst = (dstLane.points || []).filter((p) => p.t < dstLo - EPS || p.t > dstHi + EPS);
+        dstLane.points = cleanedDst.concat(shifted).sort((a, b) => a.t - b.t);
+        if (!PLAYING.includes(dstLane.state) && PLAYING.includes(lane.state)) dstLane.state = lane.state;
+        pushEngineLane(dstTrack, control, dstLane);
+      } else {
+        const base = dup ? lane.points.slice() : lane.points.filter((p) => p.t < oldStart - EPS || p.t > oldEnd + EPS);
+        const cleaned = base.filter((p) => p.t < dstLo - EPS || p.t > dstHi + EPS);
+        lane.points = cleaned.concat(shifted).sort((a, b) => a.t - b.t);
+        pushEngineLane(t, control, lane);
+      }
       lanesMoved++;
     }
     if (lanesMoved) {
       if (HX.arrange) HX.arrange.dirty = true;
       A.refreshHeaders();
     }
-    return { moved: lanesMoved > 0, locked: false, lanes: lanesMoved };
+    return { moved: lanesMoved > 0, locked: false, lanes: lanesMoved, writes };
   };
 
   /* ── Overridden Automation & Re-Enable Automation ── */
@@ -987,8 +1028,146 @@
     });
   };
 
-  /* the tempo track: a row above the tracks */
+  /* the editable Arrangement tempo track: a row above the tracks */
   const TEMPO_T = { id: '__tempo', name: 'Tempo', clips: [], devices: [], sends: [], color: '#888' };
+  const TEMPO_MIN_BPM = 20, TEMPO_MAX_BPM = 400;
+  const clampBpm = (b) => Math.round(HX.clamp(Number(b) || 120, TEMPO_MIN_BPM, TEMPO_MAX_BPM) * 100) / 100;
+  function barBeatsQ() {
+    const sig = (S && S.session && (S.session.sig || S.session.meter)) || [4, 4];
+    const num = Number(sig[0]) || 4, den = Number(sig[1]) || 4;
+    return num * (4 / den);
+  }
+  function beatToBarBeat(beat) {
+    const qBar = barBeatsQ();
+    const b = Math.max(0, Number(beat) || 0);
+    const bar = Math.floor(b / qBar + 1e-6) + 1;
+    const rem = Math.max(0, b - (bar - 1) * qBar);
+    return { bar, beat: Math.round((1 + rem) * 1000) / 1000 };
+  }
+  function barBeatToBeat(bar, beat) {
+    const qBar = barBeatsQ();
+    return Math.max(0, ((Math.max(1, Number(bar) || 1) - 1) * qBar) + Math.max(0, (Number(beat) || 1) - 1));
+  }
+  function normTempoPoints(list) {
+    const defBpm = clampBpm((S && S.session && S.session.tempo) || 120);
+    const raw = (Array.isArray(list) ? list : []).map((p) => {
+      const b = p.bar != null ? Math.max(1, Math.round(Number(p.bar) || 1)) : beatToBarBeat(HX.secToBeats(Number(p.time) || 0)).bar;
+      const bt = p.beat != null ? Math.max(1, Number(p.beat) || 1) : 1;
+      const absBeat = barBeatToBeat(b, bt);
+      const time = Number.isFinite(Number(p.time)) ? Math.max(0, Number(p.time)) : HX.beatsToSec(absBeat);
+      const bpm = clampBpm(p.bpm != null ? p.bpm : defBpm);
+      const bpmEnd = clampBpm(p.bpmEnd != null ? p.bpmEnd : (p.bpm_end != null ? p.bpm_end : bpm));
+      const ramped = !!(p.ramped || Math.abs(bpmEnd - bpm) > 1e-4);
+      return { time, bar: b, beat: bt, bpm, bpmEnd: ramped ? bpmEnd : bpm, ramped };
+    });
+    if (!raw.length) {
+      raw.push({ time: 0, bar: 1, beat: 1, bpm: defBpm, bpmEnd: defBpm, ramped: false });
+    }
+    raw.sort((a, b) => (a.bar - b.bar) || (a.beat - b.beat) || (a.time - b.time));
+    if (raw[0].bar !== 1 || raw[0].beat !== 1) {
+      raw.unshift({ time: 0, bar: 1, beat: 1, bpm: raw[0].bpm, bpmEnd: raw[0].bpm, ramped: false });
+    } else {
+      raw[0].time = 0;
+    }
+    /* Last point cannot ramp */
+    const last = raw[raw.length - 1];
+    last.ramped = false;
+    last.bpmEnd = last.bpm;
+    return raw;
+  }
+  function toEngineTempoPoints(pts) {
+    const list = normTempoPoints(pts);
+    return list.map((p, idx) => {
+      const o = { bar: p.bar, beat: p.beat || 1, bpm: p.bpm };
+      if (p.ramped && idx < list.length - 1 && Math.abs(p.bpmEnd - p.bpm) > 1e-4) {
+        o.bpm_end = p.bpmEnd;
+      }
+      return o;
+    });
+  }
+  function tempoBounds(pts) {
+    const list = pts && pts.length ? pts : [{ bpm: (S && S.session && S.session.tempo) || 120, bpmEnd: (S && S.session && S.session.tempo) || 120 }];
+    const all = list.flatMap((p) => [p.bpm, p.bpmEnd != null ? p.bpmEnd : p.bpm]);
+    const lo = Math.max(TEMPO_MIN_BPM, Math.min(...all) - 20);
+    const hi = Math.min(TEMPO_MAX_BPM, Math.max(...all) + 20);
+    return [lo, Math.max(lo + 10, hi)];
+  }
+  A.tempoEditable = () => (!HX.mcp.connected || !Array.isArray(HX.mcp.tools) || !HX.mcp.tools.length || HX.mcp.tools.includes('tempo_set_points'));
+  A.commitTempoPoints = function (nextPts, label) {
+    const before = normTempoPoints(A.tempo.points);
+    const after = normTempoPoints(nextPts);
+    return HX.commit(label || 'Edit tempo map', [
+      { trackId: TEMPO_T.id, param: 'tempoPoints', key: 'tempo', before, after },
+    ]);
+  };
+  A.addTempoPoint = function (beat, bpm, opts) {
+    const bb = beatToBarBeat(beat);
+    const nextBpm = clampBpm(bpm != null ? bpm : ((S && S.session && S.session.tempo) || 120));
+    const list = normTempoPoints(A.tempo.points);
+    const time = HX.beatsToSec(Math.max(0, Number(beat) || 0));
+    const existing = list.findIndex((p) => p.bar === bb.bar && Math.abs((p.beat || 1) - bb.beat) < 0.05);
+    const pt = {
+      time,
+      bar: bb.bar,
+      beat: bb.beat,
+      bpm: nextBpm,
+      bpmEnd: (opts && opts.ramped && opts.bpmEnd != null) ? clampBpm(opts.bpmEnd) : nextBpm,
+      ramped: !!(opts && opts.ramped),
+    };
+    if (existing >= 0) list[existing] = pt;
+    else list.push(pt);
+    return A.commitTempoPoints(list, 'Add tempo point: bar ' + bb.bar + ' (' + fmtBpm(nextBpm) + ' BPM)');
+  };
+  A.moveTempoPoint = function (idx, nextBeat, nextBpm, opts) {
+    const list = normTempoPoints(A.tempo.points);
+    if (idx < 0 || idx >= list.length) return Promise.resolve(null);
+    const p = Object.assign({}, list[idx]);
+    if (opts && opts.ramp) {
+      if (idx >= list.length - 1) {
+        HX.toast && HX.toast('The last tempo point cannot ramp (add another point after it first)', 3000);
+        return Promise.resolve(null);
+      }
+      const endBpm = clampBpm(nextBpm);
+      p.bpmEnd = endBpm;
+      p.ramped = Math.abs(endBpm - p.bpm) > 1e-4;
+    } else {
+      const bpm = clampBpm(nextBpm != null ? nextBpm : p.bpm);
+      if (idx > 0 && typeof nextBeat === 'number' && Number.isFinite(nextBeat)) {
+        const minBeat = barBeatToBeat(list[idx - 1].bar, list[idx - 1].beat) + 0.25;
+        const maxBeat = idx + 1 < list.length ? barBeatToBeat(list[idx + 1].bar, list[idx + 1].beat) - 0.25 : Infinity;
+        const clampedBeat = HX.clamp(nextBeat, minBeat, maxBeat);
+        const bb = beatToBarBeat(clampedBeat);
+        p.bar = bb.bar;
+        p.beat = bb.beat;
+        p.time = HX.beatsToSec(clampedBeat);
+      }
+      p.bpm = bpm;
+      if (!p.ramped) p.bpmEnd = bpm;
+    }
+    list[idx] = p;
+    return A.commitTempoPoints(list, 'Move tempo point: bar ' + p.bar + ' (' + fmtBpm(p.bpm) + (p.ramped ? '→' + fmtBpm(p.bpmEnd) : '') + ' BPM)');
+  };
+  A.removeTempoPoint = function (idx) {
+    const list = normTempoPoints(A.tempo.points);
+    if (idx <= 0 || idx >= list.length) {
+      HX.toast && HX.toast('Bar 1 tempo point cannot be deleted (drag it to change initial BPM)', 2800);
+      return Promise.resolve(null);
+    }
+    const removed = list.splice(idx, 1)[0];
+    return A.commitTempoPoints(list, 'Remove tempo point at bar ' + removed.bar);
+  };
+  A.toggleTempoRamp = function (idx) {
+    const list = normTempoPoints(A.tempo.points);
+    if (idx < 0 || idx >= list.length - 1) {
+      HX.toast && HX.toast('A tempo ramp needs a following tempo point', 2600);
+      return Promise.resolve(null);
+    }
+    const p = Object.assign({}, list[idx]);
+    p.ramped = !p.ramped;
+    p.bpmEnd = p.ramped ? list[idx + 1].bpm : p.bpm;
+    list[idx] = p;
+    return A.commitTempoPoints(list, (p.ramped ? 'Ramp tempo' : 'Step tempo') + ' at bar ' + p.bar);
+  };
   A.tempoRows = () => (A.tempo.shown ? [{ t: TEMPO_T, y: 0, hgt: TEMPO_H, tempoLane: true }] : []);
   A.tempoHeader = function () {
     if (!A.tempo.shown) return [];
@@ -996,7 +1175,7 @@
     const sub = pts.length ? pts.length + ' tempo' + (pts.length === 1 ? '' : 's') + (ramps ? ' · ' + ramps + ' ramp' + (ramps === 1 ? '' : 's') : '') : A.tempo.loaded ? 'no tempo map' : 'reading…';
     return [h('div.th.tempo', { style: { height: TEMPO_H + 'px' }, role: 'group', tabindex: '0', 'data-hk': 'tempo',
       'aria-label': 'Tempo track: ' + (pts.length ? pts.map(words).join('; ') : sub),
-      'data-info': 'The tempo map: each tempo, and a ramp as a slope to the tempo it reaches · change it with the Assistant, hypnomix tempomap --follow or hypnomix breathe' },
+      'data-info': 'Editable tempo lane · click to add breakpoint · drag to adjust BPM/bar · ⇧-drag to create ramp · double-click or ⌥-click point to delete' },
       h('i.chip', { style: { background: 'var(--tx2)' } }), h('div.th-name', null, h('b', null, 'Tempo'), h('small', null, sub)))];
   };
   const words = (p) => 'bar ' + p.bar + ': ' + (p.ramped ? fmtBpm(p.bpm) + ' to ' + fmtBpm(p.bpmEnd) + ' BPM' : fmtBpm(p.bpm) + ' BPM');
@@ -1173,11 +1352,10 @@
 
   A.drawTempo = function (ctx, r, g) {
     const { X, w, colors } = g;
-    const pts = A.tempo.points;
+    const pts = (A.drag && A.drag.tempoLane && A.drag.preview) ? A.drag.preview : A.tempo.points;
     ctx.fillStyle = colors['--bg1']; ctx.fillRect(0, r.y, w, r.hgt);
     if (pts.length) {
-      const all = pts.flatMap((p) => [p.bpm, p.bpmEnd]);
-      const lo = Math.min(...all) - 4, hi = Math.max(...all) + 4;
+      const [lo, hi] = tempoBounds(pts);
       const y0 = r.y + 6, hh = r.hgt - 12, Y = (b) => y0 + hh * (1 - (b - lo) / (hi - lo));
       const XS = (s) => X(HX.secToBeats(s));
       ctx.strokeStyle = colors['--acc']; ctx.lineWidth = 1.5; ctx.beginPath();
@@ -1186,18 +1364,40 @@
         const x0 = XS(p.time), x1 = i + 1 < pts.length ? XS(pts[i + 1].time) : w;
         if (i === 0) ctx.moveTo(Math.min(0, x0), Y(p.bpm)); else ctx.lineTo(x0, Y(p.bpm));
         const ramp = p.ramped && i + 1 < pts.length;
-        if (ramp && tm) for (let x = Math.max(x0, 0) + 3; x < Math.min(x1, w); x += 3) ctx.lineTo(x, Y(tm.bpmAt(tm.secToBeat(HX.beatsToSec(x / S.ui.zoom + S.ui.scrollX)))));
+        if (ramp && tm && !(A.drag && A.drag.tempoLane)) {
+          for (let x = Math.max(x0, 0) + 3; x < Math.min(x1, w); x += 3) {
+            ctx.lineTo(x, Y(tm.bpmAt(tm.secToBeat(HX.beatsToSec(x / S.ui.zoom + S.ui.scrollX)))));
+          }
+        }
         ctx.lineTo(x1, Y(ramp ? p.bpmEnd : p.bpm));
       });
       ctx.stroke();
-      ctx.font = '500 9.5px ' + HX.css('--mono'); ctx.textBaseline = 'top'; ctx.fillStyle = colors['--tx1'];
-      pts.forEach((p) => { const x = XS(p.time); if (x < w && x > -60) { ctx.fillRect(Math.round(x), r.y + 2, 1, r.hgt - 4); ctx.fillText(p.ramped ? fmtBpm(p.bpm) + '→' + fmtBpm(p.bpmEnd) : fmtBpm(p.bpm), Math.max(2, x + 3), r.y + 2); } });
+      ctx.font = '500 9.5px ' + HX.css('--mono'); ctx.textBaseline = 'top';
+      pts.forEach((p, i) => {
+        const x = XS(p.time), y = Y(p.bpm);
+        if (x < w + 8 && x > -60) {
+          const isSel = A.drag && A.drag.tempoLane && A.drag.idx === i;
+          ctx.fillStyle = colors['--tx1'];
+          ctx.fillRect(Math.round(x), r.y + 2, 1, r.hgt - 4);
+          ctx.fillStyle = isSel ? colors['--acc'] : colors['--bg0'];
+          ctx.strokeStyle = colors['--acc'];
+          ctx.lineWidth = 1.2;
+          ctx.fillRect(Math.round(x) - 3, Math.round(y) - 3, 7, 7);
+          ctx.strokeRect(Math.round(x) - 2.5, Math.round(y) - 2.5, 6, 6);
+          ctx.fillStyle = colors['--tx1'];
+          ctx.fillText(p.ramped ? fmtBpm(p.bpm) + '→' + fmtBpm(p.bpmEnd) : fmtBpm(p.bpm), Math.max(2, x + 5), r.y + 2);
+        }
+      });
+      if (A.drag && A.drag.tempoLane && A.drag.tooltip) {
+        ctx.fillStyle = colors['--tx0'];
+        ctx.fillText(A.drag.tooltip, Math.max(4, Math.min(w - 140, XS(A.drag.time || 0) + 8)), r.y + r.hgt - 12);
+      }
     }
     ctx.fillStyle = colors['--line']; ctx.fillRect(0, r.y + r.hgt - 1, w, 1);
   };
 
   A.info = function (hit) {
-    if (hit.row.tempoLane) return 'Tempo map · ramps are drawn as slopes · click to place the playhead';
+    if (hit.row.tempoLane) return 'Tempo lane · click to add breakpoint · drag point to change BPM/bar · ⇧-drag to create ramp · double-click or ⌥-click to delete';
     const info = infoOf(hit.row.t, hit.row.control) || { name: hit.row.control };
     return info.name + ' automation of ' + hit.row.t.name + ' · click curve to insert · drag (⌘ no snap, ⇧ fine) · double-click point to delete · ⌥-drag segment to bend curve · drag horizontally to select range · right-click for shapes & tools';
   };
@@ -1609,10 +1809,93 @@
   };
 
   /* ── the pointer ── */
+  function nearestTempo(xPx, yPx, row, X) {
+    const pts = normTempoPoints(A.tempo.points);
+    const [lo, hi] = tempoBounds(pts);
+    const y0 = row.y + 6, hh = row.hgt - 12;
+    let best = -1, bd = 10;
+    for (let i = 0; i < pts.length; i++) {
+      const px = X(HX.secToBeats(pts[i].time));
+      const py = y0 + hh * (1 - (pts[i].bpm - lo) / (hi - lo));
+      const d = Math.hypot(px - xPx, py - yPx);
+      if (d < bd) { bd = d; best = i; }
+    }
+    return best;
+  }
+
   A.pointerDown = function (e, hit, g) {
     const { rect, B, lanesWrap, X, snap } = g;
     const t = hit.row.t, control = hit.row.control;
-    if (hit.row.tempoLane) return HX.locate(snap ? snap(hit.beat) : hit.beat);
+    if (hit.row.tempoLane) {
+      if (!A.tempoEditable()) return HX.locate(snap ? snap(hit.beat) : hit.beat);
+      const tx = e.clientX - rect.left, ty = e.clientY - rect.top;
+      const pts0 = normTempoPoints(A.tempo.points);
+      const [lo, hi] = tempoBounds(pts0);
+      const y0 = hit.row.y + 6, hh = Math.max(8, hit.row.hgt - 12);
+      const bpmFromY = (cy) => clampBpm(lo + (1 - HX.clamp((cy - rect.top - y0) / hh, 0, 1)) * (hi - lo));
+      const beatFromX = (cx, bypass) => {
+        const raw = Math.max(0, B(cx - rect.left));
+        return (!bypass && typeof snap === 'function') ? snap(raw) : raw;
+      };
+      const idx = nearestTempo(tx, ty, hit.row, X);
+      if (idx >= 0) {
+        if (e.altKey) {
+          if (idx > 0) A.removeTempoPoint(idx);
+          return;
+        }
+        const rampDrag = !!e.shiftKey && idx < pts0.length - 1;
+        const startX = e.clientX, startY = e.clientY;
+        const p0 = pts0[idx];
+        A.drag = { tempoLane: true, idx, ramp: rampDrag, moved: false, preview: pts0.map((p) => Object.assign({}, p)), nextBeat: HX.secToBeats(p0.time), nextBpm: rampDrag ? p0.bpmEnd : p0.bpm, time: p0.time, tooltip: '' };
+        if (lanesWrap.setPointerCapture) lanesWrap.setPointerCapture(e.pointerId);
+        const mv = (ev) => {
+          if (!A.drag || !A.drag.tempoLane) return;
+          if (!A.drag.moved && Math.abs(ev.clientX - startX) < 2 && Math.abs(ev.clientY - startY) < 2) return;
+          A.drag.moved = true;
+          const nb = bpmFromY(ev.clientY);
+          const preview = pts0.map((p) => Object.assign({}, p));
+          if (rampDrag) {
+            preview[idx].bpmEnd = nb;
+            preview[idx].ramped = Math.abs(nb - preview[idx].bpm) > 1e-4;
+            A.drag.nextBpm = nb;
+            A.drag.tooltip = 'Bar ' + preview[idx].bar + ' · ' + fmtBpm(preview[idx].bpm) + '→' + fmtBpm(nb) + ' BPM (ramp)';
+          } else {
+            const bt = idx > 0 ? beatFromX(ev.clientX, !!(ev.metaKey || ev.ctrlKey)) : 0;
+            const minBeat = idx > 0 ? barBeatToBeat(pts0[idx - 1].bar, pts0[idx - 1].beat) + 0.25 : 0;
+            const maxBeat = idx + 1 < pts0.length ? barBeatToBeat(pts0[idx + 1].bar, pts0[idx + 1].beat) - 0.25 : Infinity;
+            const clampedBeat = idx > 0 ? HX.clamp(bt, minBeat, maxBeat) : 0;
+            const bb = beatToBarBeat(clampedBeat);
+            preview[idx].bar = idx > 0 ? bb.bar : 1;
+            preview[idx].beat = idx > 0 ? bb.beat : 1;
+            preview[idx].time = idx > 0 ? HX.beatsToSec(clampedBeat) : 0;
+            preview[idx].bpm = nb;
+            if (!preview[idx].ramped) preview[idx].bpmEnd = nb;
+            A.drag.nextBeat = clampedBeat;
+            A.drag.nextBpm = nb;
+            A.drag.time = preview[idx].time;
+            A.drag.tooltip = 'Bar ' + preview[idx].bar + ' · ' + fmtBpm(nb) + ' BPM';
+          }
+          A.drag.preview = preview;
+          if (HX.arrange) HX.arrange.dirty = true;
+        };
+        const up = () => {
+          lanesWrap.removeEventListener('pointermove', mv); lanesWrap.removeEventListener('pointerup', up); lanesWrap.removeEventListener('pointercancel', up);
+          const d = A.drag; A.drag = null; if (HX.arrange) HX.arrange.dirty = true;
+          if (d && d.moved) {
+            A.moveTempoPoint(idx, d.nextBeat, d.nextBpm, { ramp: d.ramp });
+          } else {
+            HX.locate(snap ? snap(hit.beat) : hit.beat);
+          }
+        };
+        lanesWrap.addEventListener('pointermove', mv); lanesWrap.addEventListener('pointerup', up); lanesWrap.addEventListener('pointercancel', up);
+        return;
+      }
+      /* Click on empty space in editable Tempo lane adds a tempo breakpoint */
+      const addBeat = beatFromX(e.clientX, !!(e.metaKey || e.ctrlKey));
+      const addBpm = bpmFromY(e.clientY);
+      A.addTempoPoint(addBeat, addBpm, { ramped: !!e.shiftKey });
+      return;
+    }
     HX.select(t.id);
     const info = infoOf(t, control), lane = laneOf(t, control);
     if (!info || !lane) return;
@@ -1897,7 +2180,25 @@
   };
 
   A.dblclick = function (hit, e) {
-    if (!hit || !hit.row.autoLane) return false;
+    if (!hit) return false;
+    if (hit.row.tempoLane) {
+      if (!A.tempoEditable()) return false;
+      const pts = normTempoPoints(A.tempo.points);
+      const sec = HX.beatsToSec(Math.max(0, hit.beat));
+      const tolSec = Math.max(0.15, 10 / Math.max(1, (S.ui && S.ui.zoom ? S.ui.zoom : 10) * 2));
+      const hitIdx = pts.findIndex((p) => Math.abs(p.time - sec) <= tolSec);
+      if (hitIdx > 0) {
+        A.removeTempoPoint(hitIdx);
+        return true;
+      }
+      if (e && e.shiftKey) {
+        const segIdx = pts.findIndex((p, i) => i < pts.length - 1 && sec >= p.time && sec <= pts[i + 1].time);
+        if (segIdx >= 0) { A.toggleTempoRamp(segIdx); return true; }
+      }
+      A.addTempoPoint(hit.beat, (S && S.session && S.session.tempo) || 120);
+      return true;
+    }
+    if (!hit.row.autoLane) return false;
     const t = hit.row.t, control = hit.row.control;
     const lane = laneOf(t, control);
     const sec = HX.beatsToSec(Math.max(0, hit.beat));
@@ -2215,6 +2516,29 @@
     },
     done: (op) => A.loadLane(op.trackId, op.key).then(A.refreshHeaders).catch(() => {}),
   };
+  H.tempoPoints = {
+    undo: 'tempo map',
+    tracks: () => [],
+    get: () => normTempoPoints(A.tempo.points),
+    apply(op, v) {
+      const next = normTempoPoints(v);
+      A.tempo.points = next;
+      A.tempo.loaded = true;
+      if (S && S.session && next.length) S.session.tempo = next[0].bpm;
+      if (HX.arrange) HX.arrange.dirty = true;
+      A.refreshHeaders();
+    },
+    call: (op, v) => {
+      if (HX.mcp && HX.mcp.connected && Array.isArray(HX.mcp.tools) && HX.mcp.tools.length && !HX.mcp.tools.includes('tempo_set_points')) {
+        return null;
+      }
+      return {
+        tool: 'tempo_set_points',
+        args: { mode: 'replace-all', points: toEngineTempoPoints(v) },
+      };
+    },
+    done: () => (HX.mcp && HX.mcp.connected ? A.loadTempo().catch(() => {}) : Promise.resolve()),
+  };
   H.autoState = {
     get: (op) => { const t = HX.track(op.trackId), l = t && laneOf(t, op.key); return l && l.state; },
     apply(op, v) {
@@ -2368,6 +2692,13 @@
       if (!btn) return;
       e.stopImmediatePropagation();
       A.reenableAll();
+    }, true);
+    /* Wire #btnLockEnv click to HX.auto.toggleLocked() */
+    document.addEventListener('click', (e) => {
+      const btn = e.target && e.target.closest ? e.target.closest('#btnLockEnv') : null;
+      if (!btn) return;
+      e.stopImmediatePropagation();
+      A.toggleLocked();
     }, true);
     /* Mirror HX.toggleAutoArm into S.ui.autoArm */
     document.addEventListener('click', (e) => {
@@ -2785,10 +3116,49 @@
   };
   HX.on('saved', () => A.checkMasterFadeoutOnSave());
 
+  let lastClipMoveSig = { key: '', at: 0 };
+  function handleClipMoveEvent(ev) {
+    if (!ev || ev.trackId == null) return null;
+    if (A.isLocked()) return { moved: false, locked: true, lanes: 0, writes: 0 };
+    const oldStart = Number(ev.oldStart != null ? ev.oldStart : ev.beforeStart);
+    const newStart = Number(ev.newStart != null ? ev.newStart : ev.afterStart);
+    const len = Number(ev.len != null ? ev.len : ev.lenBeats);
+    if (!Number.isFinite(oldStart) || !Number.isFinite(newStart) || !Number.isFinite(len) || len <= 0) return null;
+    const sig = [ev.trackId, ev.toTrackId || ev.trackId, oldStart.toFixed(4), newStart.toFixed(4), len.toFixed(4), ev.duplicate ? 1 : 0].join('|');
+    const now = Date.now();
+    if (lastClipMoveSig.key === sig && (now - lastClipMoveSig.at) < 120) return null;
+    const res = A.onClipMoved(ev.trackId, oldStart, newStart, len, {
+      duplicate: !!ev.duplicate,
+      toTrackId: ev.toTrackId || ev.trackId,
+    });
+    if (res && res.moved) lastClipMoveSig = { key: sig, at: now };
+    return res;
+  }
+  HX.on('clip-moved', handleClipMoveEvent);
+
   HX.on('edit', (entry) => {
     if (!entry || !Array.isArray(entry.ops)) return;
     for (const op of entry.ops) {
-      if (!op || op.param !== 'timeTracks' || !op.after || !op.after.tracks) continue;
+      if (!op) continue;
+      if ((op.param === 'regionMove' || op.param === 'regionCopy' || op.param === 'clipMove' || op.param === 'clipCopy') && op.before && op.after) {
+        const bStart = typeof op.before === 'number' ? op.before : Number(op.before.start);
+        const aStart = typeof op.after === 'number' ? op.after : Number(op.after.start);
+        const found = HX.findClip && op.key ? HX.findClip(op.key) : null;
+        const len = Number((op.after && op.after.len) || (op.before && op.before.len) || (found && found.clip && found.clip.len) || 0);
+        const srcTid = (op.before && op.before.trackId) || op.trackId || (found && found.track && found.track.id);
+        const dstTid = (op.after && op.after.trackId) || srcTid;
+        if (srcTid && Number.isFinite(bStart) && Number.isFinite(aStart) && len > 0) {
+          handleClipMoveEvent({
+            trackId: srcTid,
+            toTrackId: dstTid,
+            oldStart: bStart,
+            newStart: aStart,
+            len,
+            duplicate: op.param === 'regionCopy' || op.param === 'clipCopy',
+          });
+        }
+      }
+      if (op.param !== 'timeTracks' || !op.after || !op.after.tracks) continue;
       if (op.key !== 'duplicateTime' && op.key !== 'insertSilence' && op.key !== 'pasteTime') continue;
       const beforeTracks = (op.before && op.before.tracks) || {};
       let beforeMaxEnd = 0;

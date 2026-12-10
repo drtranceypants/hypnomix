@@ -150,6 +150,7 @@
   }
 
   async function requestEvents(action, mode, clip) {
+    const apiAction = action === 'slice_drum_rack' ? 'slice' : action;
     const bpm = (S && S.session && Number(S.session.tempo || S.session.bpm)) || 120;
     const clipPath = clip && (clip.path || clip.sourcePath || clip.source);
     const sessionDir = resolveSessionDir();
@@ -157,7 +158,7 @@
     if (canLive) {
       try {
         const payload = {
-          action,
+          action: apiAction,
           mode,
           bpm,
           max_slices: MAX_SLICES,
@@ -173,17 +174,163 @@
         /* fall back to local clip-based synthesis */
       }
     }
-    const notes = action === 'slice' ? demoSliceNotes(clip, mode) : demoConvertNotes(clip, mode);
+    const notes = apiAction === 'slice' ? demoSliceNotes(clip, mode) : demoConvertNotes(clip, mode);
     return { notes, engine: 'demo' };
   }
 
-  function buildMidiTrackSpec(srcTrack, clip, labelSuffix, events) {
+  const SIMPLER_UID = 'urn:hypnomix:simpler';
+  const SIMPLER_SAMPLE_URI = 'urn:hypnomix:simpler:sample';
+  const SIMPLER_SLICES_URI = 'urn:hypnomix:simpler:slices';
+  const SAMPLER_UID = 'urn:hypnomix:sampler';
+  const SAMPLER_SAMPLE_URI = 'urn:hypnomix:sampler:sample';
+  const SAMPLER_ZONES_URI = 'urn:hypnomix:sampler:zones';
+
+  function computeSliceFractions(events, clipLen) {
+    const total = Math.max(0.125, Number(clipLen) || 4);
+    const fracs = [];
+    const seen = new Set();
+    (events || []).forEach((ev) => {
+      const sb = Math.max(0, Number(ev && ev.startBeats) || 0);
+      const f = Math.max(0, Math.min(0.999, Math.round((sb / total) * 10000) / 10000));
+      const k = f.toFixed(4);
+      if (!seen.has(k) && fracs.length < 64) {
+        seen.add(k);
+        fracs.push(f);
+      }
+    });
+    fracs.sort((a, b) => a - b);
+    if (!fracs.length) fracs.push(0);
+    return fracs;
+  }
+
+  function serializeSliceZones(zones) {
+    if (HX.samplerUI && typeof HX.samplerUI.serializeZones === 'function') {
+      return HX.samplerUI.serializeZones(zones);
+    }
+    return (zones || []).slice(0, 64).map((z) => [
+      String(z.path || '').replace(/[\r\n|]/g, ''),
+      z.loKey, z.hiKey, z.rootKey,
+      0, 127, 0, 0,
+      0, 0, 0,
+      z.start, z.end, 0,
+    ].join('|')).join('\n');
+  }
+
+  function buildSimplerSliceDevice(clipPath, sliceCount, sliceFractions, baseNote) {
+    const count = Math.max(2, Math.min(64, Math.round(sliceCount || sliceFractions.length || 8)));
+    const bn = Math.max(0, Math.min(127, Math.round(baseNote != null ? baseNote : BASE_SLICE_NOTE)));
+    return {
+      name: 'HypnoMix Simpler',
+      uid: SIMPLER_UID,
+      pluginId: 'lv2:' + SIMPLER_UID,
+      kind: 'instrument',
+      isInstrument: true,
+      on: true,
+      real: false,
+      index: 0,
+      samplePath: clipPath || '',
+      slices: sliceFractions.slice(),
+      params: [
+        { n: 'Mode', symbol: 'mode', v: 2, min: 0, max: 2, realIndex: 13 },
+        { n: 'Start', symbol: 'start', v: 0, min: 0, max: 1, realIndex: 0 },
+        { n: 'End', symbol: 'end', v: 1, min: 0, max: 1, realIndex: 1 },
+        { n: 'Loop', symbol: 'loop', v: 0, min: 0, max: 1, realIndex: 2 },
+        { n: 'Slice Count', symbol: 'slice_count', v: count, min: 2, max: 64, realIndex: 14 },
+        { n: 'Slice Base Note', symbol: 'slice_base', v: bn, min: 0, max: 127, realIndex: 15 },
+      ],
+    };
+  }
+
+  function buildSamplerDrumRackDevice(clipPath, sliceFractions, baseNote) {
+    const bn = Math.max(0, Math.min(127, Math.round(baseNote != null ? baseNote : BASE_SLICE_NOTE)));
+    const zones = sliceFractions.slice(0, 64).map((startFrac, idx) => {
+      const nextFrac = idx + 1 < sliceFractions.length ? sliceFractions[idx + 1] : 1;
+      const endFrac = Math.max(Math.min(1, startFrac + 0.005), Math.min(1, nextFrac));
+      const note = Math.min(127, bn + idx);
+      return {
+        path: clipPath || '',
+        loKey: note,
+        hiKey: note,
+        rootKey: note,
+        loVel: 0,
+        hiVel: 127,
+        rrGroup: 0,
+        rrIdx: 0,
+        gainDb: 0,
+        pan: 0,
+        tuneCents: 0,
+        start: Math.round(startFrac * 10000) / 10000,
+        end: Math.round(endFrac * 10000) / 10000,
+        loop: 0,
+      };
+    });
+    return {
+      name: 'HypnoMix Sampler',
+      uid: SAMPLER_UID,
+      pluginId: 'lv2:' + SAMPLER_UID,
+      kind: 'drum_rack',
+      isInstrument: true,
+      on: true,
+      real: false,
+      index: 0,
+      samplePath: clipPath || '',
+      zones,
+      params: [
+        { n: 'Start', symbol: 'start', v: 0, min: 0, max: 1 },
+        { n: 'End', symbol: 'end', v: 1, min: 0, max: 1 },
+        { n: 'Loop', symbol: 'loop', v: 0, min: 0, max: 1 },
+      ],
+    };
+  }
+
+  function buildMidiTrackSpec(srcTrack, clip, labelSuffix, events, opts) {
     const id = 'slice-midi-track-' + (++seq);
     const clipId = 'slice-midi-clip-' + seq;
     const notes = toClipNotes(events);
     const start = Number(clip && clip.start) || 0;
     const len = Math.max(0.5, Number(clip && clip.len) || 4);
     const baseName = (clip && clip.name) || (srcTrack && srcTrack.name) || 'Audio';
+    const clipPath = String((clip && (clip.path || clip.sourcePath || clip.source)) || '');
+    const action = (opts && opts.action) || '';
+    const sliceFractions = computeSliceFractions(events, len);
+    const devices = [];
+    let slicePlan = null;
+    let role = null;
+    let drumRack = null;
+
+    if (action === 'slice_drum_rack') {
+      const samplerDev = buildSamplerDrumRackDevice(clipPath, sliceFractions, BASE_SLICE_NOTE);
+      devices.push(samplerDev);
+      role = 'drums';
+      drumRack = {
+        pads: samplerDev.zones.slice(0, 16).map((z, i) => ({
+          note: z.rootKey,
+          pitch: z.rootKey,
+          name: 'Slice ' + (i + 1),
+          path: clipPath,
+        })),
+      };
+      slicePlan = {
+        instrument: 'sampler',
+        clipPath,
+        baseNote: BASE_SLICE_NOTE,
+        sliceCount: samplerDev.zones.length,
+        sliceFractions,
+        zones: samplerDev.zones,
+      };
+    } else if (action === 'slice') {
+      const sliceCount = Math.max(2, Math.min(64, sliceFractions.length || notes.length || 8));
+      const simplerDev = buildSimplerSliceDevice(clipPath, sliceCount, sliceFractions, BASE_SLICE_NOTE);
+      devices.push(simplerDev);
+      slicePlan = {
+        instrument: 'simpler',
+        clipPath,
+        baseNote: BASE_SLICE_NOTE,
+        sliceCount,
+        sliceFractions,
+      };
+    }
+
     const midiClip = {
       id: clipId,
       name: baseName + ' (' + labelSuffix + ')',
@@ -201,7 +348,7 @@
       sourceClipId: clip ? clip.id : null,
       sourceClipName: baseName,
     };
-    return {
+    const track = {
       id,
       name: baseName + ' · ' + labelSuffix,
       color: '#a78bfa',
@@ -209,7 +356,7 @@
       isBus: false,
       real: false,
       clips: [midiClip],
-      devices: [],
+      devices,
       sends: [],
       faderDb: 0,
       pan: 0,
@@ -219,6 +366,76 @@
       height: 64,
       meter: { l: -100, r: -100, pk: -100, pkT: 0, clip: false },
     };
+    if (role) track.role = role;
+    if (drumRack) track.drumRack = drumRack;
+    if (slicePlan) track.slicePlan = slicePlan;
+    return track;
+  }
+
+  async function attachSliceInstrumentToEngineTrack(track) {
+    const plan = track && track.slicePlan;
+    if (!plan || !track.id) return false;
+    const canAddUid = hasTool('plugin_add_by_unique_id');
+    const canAddPid = hasTool('plugin_add_by_plugin_id');
+    if (!canAddUid && !canAddPid) return false;
+
+    const isSamplerPlan = plan.instrument === 'sampler';
+    const uid = isSamplerPlan ? SAMPLER_UID : SIMPLER_UID;
+    const dev = track.devices && track.devices[0];
+    let pluginIndex = 0;
+
+    try {
+      const addRes = canAddUid
+        ? await HX.mcp.call('plugin_add_by_unique_id', { id: String(track.id), uniqueId: uid, position: 0 })
+        : await HX.mcp.call('plugin_add_by_plugin_id', { id: String(track.id), pluginId: 'lv2:' + uid, position: 0 });
+      if (addRes && Number.isFinite(Number(addRes.pluginIndex))) pluginIndex = Number(addRes.pluginIndex);
+      else if (addRes && Number.isFinite(Number(addRes.index))) pluginIndex = Number(addRes.index);
+      if (dev) {
+        dev.real = true;
+        dev.index = pluginIndex;
+      }
+
+      if (plan.clipPath && hasTool('plugin_set_file')) {
+        await HX.mcp.call('plugin_set_file', {
+          id: String(track.id),
+          pluginIndex,
+          property: isSamplerPlan ? SAMPLER_SAMPLE_URI : SIMPLER_SAMPLE_URI,
+          path: plan.clipPath,
+        });
+      }
+
+      if (isSamplerPlan) {
+        if (plan.zones && plan.zones.length && hasTool('plugin_set_property')) {
+          await HX.mcp.call('plugin_set_property', {
+            id: String(track.id),
+            pluginIndex,
+            propertyUri: SAMPLER_ZONES_URI,
+            value: serializeSliceZones(plan.zones) || '\n',
+            valueType: 'string',
+          });
+        }
+      } else {
+        if (hasTool('plugin_set_parameter')) {
+          /* Set hx-simpler control ports: 4=mode (2=Slice), 18=slice_count, 19=slice_base */
+          await HX.mcp.call('plugin_set_parameter', { id: String(track.id), pluginIndex, controlId: 4, value: 2 });
+          await HX.mcp.call('plugin_set_parameter', { id: String(track.id), pluginIndex, controlId: 18, value: plan.sliceCount });
+          await HX.mcp.call('plugin_set_parameter', { id: String(track.id), pluginIndex, controlId: 19, value: plan.baseNote });
+        }
+        if (plan.sliceFractions && plan.sliceFractions.length && hasTool('plugin_set_property')) {
+          await HX.mcp.call('plugin_set_property', {
+            id: String(track.id),
+            pluginIndex,
+            propertyUri: SIMPLER_SLICES_URI,
+            value: plan.sliceFractions.map((f) => Number(f).toFixed(4)).join(','),
+            valueType: 'string',
+          });
+        }
+      }
+      return true;
+    } catch (e) {
+      if (HX.log) HX.log('err', 'slice_attach_instrument · ' + (e && e.message ? e.message : String(e)));
+      return false;
+    }
   }
 
   if (HX.opHandlers) {
@@ -341,9 +558,14 @@
               clip.pos = startSample;
               clip.lenS = Math.max(1, endSample - startSample);
               v.real = true;
+              if (v.slicePlan) {
+                await attachSliceInstrumentToEngineTrack(v);
+              }
               if (HX.select) HX.select(v.id, clip.id);
               if (HX.emit) HX.emit('session-light');
             }
+          } else if (v.id && v.slicePlan) {
+            await attachSliceInstrumentToEngineTrack(v);
           }
         } else if (op.after && op.after.id && hasTool('track_remove')) {
           await HX.mcp.call('track_remove', { track_id: op.after.id, confirm: true });
@@ -357,7 +579,7 @@
     const result = await requestEvents(action, mode, clip);
     const events = Array.isArray(result) ? result : ((result && result.notes) || []);
     const engine = (result && typeof result.engine === 'string' && result.engine) ? result.engine : 'builtin';
-    const trackSpec = buildMidiTrackSpec(srcTrack, clip, labelSuffix, events);
+    const trackSpec = buildMidiTrackSpec(srcTrack, clip, labelSuffix, events, { action, mode });
     trackSpec.engine = engine;
     if (trackSpec.clips && trackSpec.clips[0]) trackSpec.clips[0].engine = engine;
     const commitLabel = labelSuffix + ': ' + (clip.name || 'clip');
@@ -377,15 +599,20 @@
 
   HX.sliceMidi = {
     sliceClip: (t, c, mode) => runWorkflow('slice', mode || 'transients', t, c, 'Slice to MIDI'),
+    sliceToDrumRack: (t, c, mode) => runWorkflow('slice_drum_rack', mode || 'transients', t, c, 'Slice to Drum Rack'),
     convertClip: (t, c, mode) => {
       const m = mode || 'melody';
       const title = m === 'drums' ? 'Audio → Drums' : m === 'harmony' ? 'Audio → Harmony' : 'Audio → Melody';
       return runWorkflow('convert', m, t, c, title);
     },
+    computeSliceFractions,
+    buildSimplerSliceDevice,
+    buildSamplerDrumRackDevice,
     menuItems(t, c) {
       if (!c || c.kind !== 'audio') return [];
       const items = [
         { label: 'Slice to MIDI Track', run: () => HX.sliceMidi.sliceClip(t, c, 'transients') },
+        { label: 'Slice to Drum Rack', run: () => HX.sliceMidi.sliceToDrumRack(t, c, 'transients') },
         { label: 'Audio → Drums', run: () => HX.sliceMidi.convertClip(t, c, 'drums') },
         { label: 'Audio → Melody', run: () => HX.sliceMidi.convertClip(t, c, 'melody') },
         { label: 'Audio → Harmony', run: () => HX.sliceMidi.convertClip(t, c, 'harmony') },
@@ -410,7 +637,8 @@
       return [
         h('span', null, 'Audio → MIDI'),
         h('span.clip-actions', null,
-          mkBtn('clipSliceMidiBtn', 'Slice to MIDI Track', 'Slice audio transients to chromatic MIDI notes (C1–D#2) on a new MIDI track · one undo step', () => HX.sliceMidi.sliceClip(t, c, 'transients')),
+          mkBtn('clipSliceMidiBtn', 'Slice to MIDI Track', 'Slice audio transients into HypnoMix Simpler (Slice mode) on a new MIDI track · one undo step', () => HX.sliceMidi.sliceClip(t, c, 'transients')),
+          mkBtn('clipSliceDrumRackBtn', 'Slice to Drum Rack', 'Slice audio transients into a 128-pad Drum Rack (HypnoMix Sampler zones) on a new MIDI track · one undo step', () => HX.sliceMidi.sliceToDrumRack(t, c, 'transients')),
           mkBtn('clipToDrumsBtn', 'Audio → Drums', 'Convert percussive hits to Drum MIDI notes on a new MIDI track · one undo step', () => HX.sliceMidi.convertClip(t, c, 'drums')),
           mkBtn('clipToMelodyBtn', 'Audio → Melody', 'Convert monophonic pitch to MIDI notes on a new MIDI track · one undo step', () => HX.sliceMidi.convertClip(t, c, 'melody')),
           mkBtn('clipToHarmonyBtn', 'Audio → Harmony', 'Convert polyphonic chords to MIDI notes on a new MIDI track · one undo step', () => HX.sliceMidi.convertClip(t, c, 'harmony'))),

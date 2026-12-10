@@ -349,7 +349,36 @@
 
     const props = wrap.querySelector('.props');
     if (props) {
-      props.append(h('span', null, 'Warp'), h('span', null, clearBtn));
+      const fromBeatOf = () => {
+        const list = getCached(c.id).anchors;
+        if (selAnchor >= 0 && list[selAnchor] && typeof HX.secToBeats === 'function') {
+          return Math.max(0, HX.secToBeats(list[selAnchor].timeline_time) - (c.start || 0));
+        }
+        if (typeof HX.pos === 'function') {
+          const rel = HX.pos() - (c.start || 0);
+          if (rel > 0 && rel < (c.len || 4)) return rel;
+        }
+        return 0;
+      };
+      const wfhBtn = h('button.btn.sm.ghost.warp-from-here-btn', {
+        type: 'button',
+        'data-info': 'Warp From Here · snap transients from selected marker or playhead onward',
+      }, 'Warp From Here');
+      wfhBtn.addEventListener('click', () => {
+        if (HX.warp && typeof HX.warp.warpFromHere === 'function') {
+          HX.warp.warpFromHere(t, c, fromBeatOf(), { straight: false }).then(() => { if (overlay.isConnected) renderHandles(); });
+        }
+      });
+      const wfhStraightBtn = h('button.btn.sm.ghost.warp-from-here-straight-btn', {
+        type: 'button',
+        'data-info': 'Warp From Here (Straight) · lay straight tempo grid from selected marker or playhead onward',
+      }, 'Straight');
+      wfhStraightBtn.addEventListener('click', () => {
+        if (HX.warp && typeof HX.warp.warpFromHere === 'function') {
+          HX.warp.warpFromHere(t, c, fromBeatOf(), { straight: true }).then(() => { if (overlay.isConnected) renderHandles(); });
+        }
+      });
+      props.append(h('span', null, 'Warp'), h('span', null, clearBtn, ' ', wfhBtn, ' ', wfhStraightBtn));
     }
 
     let dragState = null;
