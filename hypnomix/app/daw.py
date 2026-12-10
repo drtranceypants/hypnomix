@@ -4286,9 +4286,48 @@ def detect_new_plugins(dirs=None, last_scan_ts=None):
     return new_plugins, latest, cur_mtimes
 
 
+def heal_hypnomix_plugin_signatures(dirs=None):
+    """On macOS, verify user-installed HypnoMix plug-in bundles and ad-hoc re-sign any with broken signatures."""
+    if sys.platform != "darwin":
+        return []
+    codesign_bin = shutil.which("codesign")
+    if not codesign_bin:
+        return []
+    user_plugs = Path.home() / "Library" / "Audio" / "Plug-Ins"
+    roots = list(dirs) if dirs is not None else [user_plugs / "VST3", user_plugs / "Components", user_plugs / "CLAP"]
+    repaired = []
+    for root in roots:
+        rp = Path(root)
+        if not rp.is_dir():
+            continue
+        try:
+            entries = list(rp.iterdir())
+        except OSError:
+            continue
+        for ent in entries:
+            nm = ent.name
+            if not nm.lower().startswith("hypno"):
+                continue
+            if ent.suffix.lower() not in (".vst3", ".component", ".clap"):
+                continue
+            if not os.access(ent, os.W_OK):
+                continue
+            try:
+                chk = subprocess.run([codesign_bin, "-v", str(ent)], capture_output=True, timeout=5)
+                if chk.returncode == 0:
+                    continue
+                fix = subprocess.run([codesign_bin, "--force", "--deep", "--sign", "-", str(ent)], capture_output=True, timeout=15)
+                if fix.returncode == 0:
+                    repaired.append(str(ent))
+            except Exception:
+                continue
+    return repaired
+
+
 def check_new_plugins_post(body=None, engine=None, dirs=None):
     """POST /api/daw/plugins/check-new: quietly detect newly installed/updated plug-ins and trigger incremental rescan."""
     eng = ENGINE if engine is None else engine
+    repaired_sigs = heal_hypnomix_plugin_signatures(dirs=dirs)
     rescan_started = False
     can_scan = (
         eng is not None
@@ -4310,7 +4349,7 @@ def check_new_plugins_post(body=None, engine=None, dirs=None):
             and bool(scanners.get("au"))
             and int(counts.get("au") or 0) == 0
         )
-        if (new_plugins or au_empty) and url and "plugin_rescan" in tool_names and not st.get("scanning"):
+        if (new_plugins or repaired_sigs or au_empty) and url and "plugin_rescan" in tool_names and not st.get("scanning"):
             eng._read_tool(url, "plugin_rescan", {"force": False})
             rescan_started = True
             _record_plugin_scan_state(cur_bundles)
@@ -4321,6 +4360,7 @@ def check_new_plugins_post(body=None, engine=None, dirs=None):
     return 200, {
         "ok": True,
         "new_plugins": new_plugins,
+        "repaired_signatures": repaired_sigs,
         "rescan_started": rescan_started,
     }
 
@@ -5497,7 +5537,7 @@ def handle_post(path, body):
         _clear_m4l_pause()
         return 200, ENGINE.start(session=_text(body, "session", required=False))
     if path == "/api/daw/focus-engine":
-        st = ENGINE.state()
+        st = ENGINE.status()
         pid = st.get("pid")
         focused = False
         if pid and sys.platform == "darwin":

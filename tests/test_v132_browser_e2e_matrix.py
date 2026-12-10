@@ -801,9 +801,48 @@ with sync_playwright() as p:
         };
     }""")
 
-    # 6. Review & Record views
+    # 6. Review & Record views (including Assistant bar geometry + Topbar More popover hit-test)
     switch_view("review")
-    report["workflows"]["review"] = page.evaluate("() => ({ visible: document.getElementById('app').dataset.view === 'review', textLen: (document.getElementById('viewReview')?.textContent || '').trim().length })")
+    page.wait_for_timeout(150)
+    report["workflows"]["review"] = page.evaluate("""() => {
+        const vis = el => {
+            if (!el || el.hidden) return false;
+            const cs = getComputedStyle(el);
+            if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+            const r = el.getBoundingClientRect();
+            return r.width > 0 || r.height > 0;
+        };
+        const asEl = document.getElementById('assistant');
+        const asBtns = asEl ? Array.from(asEl.querySelectorAll('button')).filter(vis) : [];
+        const asClipped = asBtns.filter(b => b.scrollWidth > b.clientWidth + 2).map(b => b.id || b.className);
+        const asZeroSvg = [];
+        for (const b of asBtns) {
+            for (const s of b.querySelectorAll('svg')) {
+                const sr = s.getBoundingClientRect();
+                if (sr.width < 8 || sr.height < 8) asZeroSvg.push(b.id || b.className);
+            }
+        }
+        const topRight = document.getElementById('topbarRight');
+        const btnTheme = document.getElementById('btnTheme');
+        const themeOnBar = !!(topRight && btnTheme && btnTheme.parentElement === topRight && vis(btnTheme));
+        const blockedMoreItems = [];
+        const moreBtn = topRight && topRight.querySelector('.hx-more-btn');
+        const morePop = topRight && topRight.querySelector('.hx-more-pop');
+        if (moreBtn && vis(moreBtn) && morePop) {
+            moreBtn.click();
+            for (const el of Array.from(morePop.children).filter(vis)) {
+                const er = el.getBoundingClientRect();
+                const hit = document.elementFromPoint(er.left + er.width / 2, er.top + er.height / 2);
+                if (!hit || (!morePop.contains(hit) && hit !== morePop)) blockedMoreItems.push(el.id || el.className);
+            }
+            moreBtn.click();
+        }
+        return {
+            visible: document.getElementById('app').dataset.view === 'review',
+            textLen: (document.getElementById('viewReview')?.textContent || '').trim().length,
+            asClipped, asZeroSvg, themeOnBar, blockedMoreItems,
+        };
+    }""")
     switch_view("record")
     report["workflows"]["record"] = page.evaluate("() => ({ visible: document.getElementById('app').dataset.view === 'record', textLen: (document.getElementById('viewRecord')?.textContent || '').trim().length })")
 
@@ -1210,6 +1249,12 @@ class TestV132LiveBrowserE2EMatrix(unittest.TestCase):
             self.assertGreaterEqual(wf["mixer"]["foldBtns"], 1)
             self.assertGreater(wf["mixer"]["stripsExpanded"], wf["mixer"]["stripsCollapsed"])
             self.assertTrue(wf["mixer"]["hasMute"] and wf["mixer"]["hasSolo"])
+            # Review Assistant bar geometry + More popover hit-test + Theme visibility
+            self.assertTrue(wf["review"]["visible"])
+            self.assertEqual(wf["review"]["asClipped"], [])
+            self.assertEqual(wf["review"]["asZeroSvg"], [])
+            self.assertTrue(wf["review"]["themeOnBar"])
+            self.assertEqual(wf["review"]["blockedMoreItems"], [])
             # DJ Mode
             self.assertTrue(wf["dj_mode"]["decksCollapsedDefault"])
             self.assertGreater(wf["dj_mode"]["crtW"], 50)

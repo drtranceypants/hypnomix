@@ -2301,6 +2301,7 @@
     const compactCard = !sv && !vk && !tk && groups.length === 1 && groups[0].items.length <= 4;
     if (compactCard) body.classList.add('compact');
     const fold = d.params.length > FOLD && groups.length > 1;
+    if (groups.length > 1 && body.classList) body.classList.add('has-multi-groups');
     groups.forEach((g, gi) => {
       const og = d.openGroups && d.openGroups[g.name];   // a group the person shut stays shut after "All"
       const open = !fold || gi === 0 || (og === undefined ? !!d.expanded : !!og);

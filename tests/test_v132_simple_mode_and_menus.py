@@ -387,11 +387,12 @@ class TestSimpleModeCss(unittest.TestCase):
             ':root[data-layout-mode="simple"] #transport #globalQuant',
             ':root[data-layout-mode="simple"] #transport #btnMidiMap',
             ':root[data-layout-mode="simple"] #transport #transportMenuWrap',
-            ':root[data-layout-mode="simple"] #viewTabs button[data-view="modular"]:not(.on)',
-            ':root[data-layout-mode="simple"] #viewTabs button[data-view="looper"]:not(.on)',
-            ':root[data-layout-mode="simple"] #viewTabs button[data-view="dj"]:not(.on)',
         ):
             self.assertIn(sel, clean, f"Missing Simple Mode rule for {sel}")
+
+        # Simple Mode keeps all center topbar view mode tabs visible
+        for view in ("session", "dj", "looper", "modular"):
+            self.assertNotIn(f'#viewTabs button[data-view="{view}"]', clean)
 
         # Must NEVER hide loudness readouts in @media or anywhere in simple_mode.css
         self.assertNotIn("loudField", clean)

@@ -1319,7 +1319,7 @@ button { cursor: default; }
 /* ───────────── top bar (balanced 2-row engine bar: song title left, view tabs centered, actions right; transport centered below) ───────────── */
 .topbar {
   display: flex; flex-direction: column; align-items: stretch; align-content: flex-start;
-  gap: 5px; padding: 6px var(--s4); overflow: visible; min-width: 0; max-width: 100%; position: relative; z-index: 20;
+  gap: 5px; padding: 6px var(--s4); overflow: visible; min-width: 0; max-width: 100%; position: relative; z-index: 50;
 }
 #app .topbar { padding: 5px var(--s4); gap: 5px; }
 .topbar-row1 {
@@ -1337,7 +1337,29 @@ button { cursor: default; }
 #app .topbar .brand .session-name { min-width: 0; max-width: 78px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .topbar-right-slot {
   display: flex; flex-wrap: nowrap; align-items: center; justify-content: flex-end;
-  gap: 5px; padding-left: 6px; min-width: 0; max-width: 100%; overflow: hidden;
+  gap: 3px; padding-left: 4px; min-width: 0; max-width: 100%; overflow: hidden;
+}
+.topbar-right-slot > .tbtn,
+.topbar-right-slot > .top-menu > .tbtn {
+  padding: 0 6px;
+  font-size: clamp(10.5px, calc(11px * var(--chrome-scale)), 13px);
+}
+.topbar-right-slot > .top-undo-grp .tbtn {
+  min-width: 24px;
+  width: 24px;
+  padding: 0;
+}
+.topbar-right-slot > .tbtn#btnTheme,
+.topbar-right-slot > .tbtn#btnHelp {
+  width: calc(26px * var(--chrome-scale));
+  min-width: 26px;
+  padding: 0;
+}
+.topbar-right-slot > .tbtn#btnZoom {
+  width: auto;
+  min-width: 0;
+  padding: 0 5px;
+  gap: 3px;
 }
 .topbar-row1 > #viewTabs { justify-self: center; position: relative; z-index: 3; flex: none; }
 .topbar-left > .hx-more-wrap,
@@ -1599,6 +1621,18 @@ button { cursor: default; }
   width: 100%; justify-content: flex-start; box-sizing: border-box;
 }
 .hx-more-pop > .top-menu > .song-key-btn { justify-content: space-between; }
+.topbar .hx-more-pop > .tbtn,
+.topbar .hx-more-pop > .tbtn#btnTheme,
+.topbar .hx-more-pop > .tbtn#btnZoom,
+.topbar .hx-more-pop > .tbtn#btnHelp {
+  width: 100%; min-width: 0; padding: 0 8px; justify-content: flex-start; gap: 6px;
+}
+.topbar .hx-more-pop > .tbtn#btnTheme::after,
+.topbar .hx-more-pop > .tbtn#btnHelp::after {
+  content: attr(aria-label);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+}
 .hx-more-pop > label { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: var(--fs-xs); color: var(--tx1); }
 .hx-more-pop > .mx-bar-grp, .hx-more-pop > .arr-zoom, .hx-more-pop > .arr-grid-ctl { flex-wrap: wrap; }
 .status .info { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1619,7 +1653,7 @@ button { cursor: default; }
 .top-status-cluster { display: flex; align-items: center; justify-content: space-evenly; gap: 6px; min-width: 0; flex: 1 1 auto; }
 .top-util-cluster { display: flex; align-items: center; justify-content: flex-end; gap: 4px; flex: 0 0 auto; margin-left: 0; }
 .views { margin: 0; flex: 0 0 auto; flex-shrink: 0; }
-.views.seg button { white-space: nowrap; padding: 0 9px; }
+.views.seg button { white-space: nowrap; padding: 0 7px; }
 
 /* ── Topbar Scan Mix, A/B Compare, Key/Scale pill + Mini Stereo Master Meter ── */
 .top-scan-btn {
@@ -2160,7 +2194,7 @@ button { cursor: default; }
 }
 /* the Browser pop-out: docked to the column's right edge, full column height, its own scroll; folders stay in the column */
 .br-popout {
-  position: fixed; z-index: 80; width: 320px; min-width: 260px; max-width: 560px;
+  position: fixed; z-index: 80; width: 380px; min-width: 300px; max-width: 640px;
   background: var(--bg1); border: 1px solid var(--line2); border-left: 0; border-radius: 0 10px 10px 0;
   box-shadow: 10px 0 28px rgba(0,0,0,.38); display: flex; flex-direction: column; overflow: hidden;
 }
@@ -3696,9 +3730,11 @@ button { cursor: default; }
 .br-item .ico { width: 10px; height: 10px; border-radius: 2px; border: 1px solid var(--tx3); flex: none; }
 .br-item .ico.fx { border-radius: 50%; }
 .br-item .ico.snap { border-color: var(--ai); background: var(--ai-2); }
-.br-item small { flex: 0 1 auto; max-width: 48%; min-width: 0; overflow: hidden; text-overflow: ellipsis; margin-left: auto; color: var(--tx3); font-family: var(--mono); font-size: var(--fs-xs); }
+.br-item small { flex: 0 2 auto; max-width: 34%; min-width: 0; overflow: hidden; text-overflow: ellipsis; margin-left: auto; color: var(--tx3); font-family: var(--mono); font-size: var(--fs-xs); }
+.br-item .what { flex: 0 3 auto; max-width: 24%; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--tx3); font-size: var(--fs-xs); }
+.br-popout .br-item .what { display: none; }
 .br-item.folder { color: var(--tx2); font-weight: 600; font-size: var(--fs-xs); letter-spacing: .06em; text-transform: uppercase; height: 22px; }
-.br-item .br-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.br-item .br-name { flex: 1 1 62%; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .br-item[draggable]:focus-visible { outline: 1px solid var(--acc); outline-offset: -1px; }
 .br-play { width: 16px; height: 16px; padding: 0; border: 1px solid var(--line); border-radius: var(--r2); background: var(--bg1); color: var(--tx1); font-size: var(--fs-2xs); line-height: 1; flex: none; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
 .br-play:hover, .br-play:focus-visible { border-color: var(--acc); color: var(--tx0); outline: none; }
@@ -4379,7 +4415,7 @@ body:has(#hxMappingPanel:not([hidden])) .toast { top: calc(var(--app-h, 28px) + 
 }
 
 /* the hypnomix app around the DAW view: links to its other tabs, and the engine panel */
-.appbar { grid-area: appbar; display: flex; align-items: center; justify-content: flex-start; gap: 2px; padding: 0 var(--s4); background: var(--bg0); min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; position: relative; z-index: 30; white-space: nowrap; }
+.appbar { grid-area: appbar; display: flex; align-items: center; justify-content: flex-start; gap: 2px; padding: 0 var(--s4); background: var(--bg0); min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; position: relative; z-index: 60; white-space: nowrap; }
 .appbar::after {
   content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1.5px; pointer-events: none;
   background: linear-gradient(90deg, #d9967a, #c8b37c, #93b39a, #8eaab8, #a9a0c4, #b098f0, #d9967a);
@@ -5701,6 +5737,38 @@ html .app.as-bottom-dock[data-view="dj"]:not(.as-view-hide):not(.dock-min):not(.
   justify-content: center;
   flex: none;
   transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+.as-float-btn svg {
+  width: 13px;
+  height: 13px;
+  display: block;
+  flex: none;
+}
+.as-float-btn.as-talk-cta {
+  width: auto;
+  min-width: 0;
+  padding: 0 8px;
+  gap: 4px;
+  border-radius: 99px;
+  border: 1px solid rgba(176, 152, 240, 0.45);
+  border-color: color-mix(in srgb, #b098f0 45%, var(--line2));
+  background: rgba(176, 152, 240, 0.14);
+  background: color-mix(in srgb, #b098f0 14%, var(--bg2));
+  color: var(--tx0);
+  font-size: clamp(10.5px, calc(11px * var(--chrome-scale)), 12.5px);
+  font-weight: 600;
+  white-space: nowrap;
+  flex: none;
+}
+.as-float-btn.as-talk-cta.listening {
+  border-color: var(--bad, #e05a54);
+  background: rgba(224, 90, 84, 0.22);
+  background: color-mix(in srgb, var(--bad, #e05a54) 22%, var(--bg2));
+  color: #fff;
+}
+@media (max-width: 560px) {
+  .as-float-btn.as-talk-cta { padding: 0 5px; }
+  .as-float-btn.as-talk-cta .as-talk-lbl { display: none; }
 }
 .as-float-btn:hover,
 .as-float-btn.on {

@@ -472,6 +472,12 @@ same rules as Live: ask before every move, one driver at a time, and never save 
   `-s tests -t . -p 'test_NAME.py'`: without `-t .` the run is not isolated and writes into the real folders.
   `.github/workflows/tests.yml` runs the suite on macOS and Windows (Python 3.9 and 3.12) for every push and pull request, so a test
   that only passes on a Mac shows up there (Windows has no Rubber Band, so the tests that need it are skipped, each saying so; the project does not test on Linux); read a red run before blaming the change.
+- **UI & CSS testing gate (mandatory for every DAW/app UI change):** Node DOM mocks and CSS regexes cannot catch real layout, SVG collapse, or stacking-context clipping bugs. Every change to `hypnomix/app/daw/` CSS, HTML, toolbars, popovers, or the Assistant bar MUST pass real-browser geometry verification (`tests/test_daw_ui_geometry_browser.py` in a Playwright-enabled Python env, plus screenshot review) across both Simple and Advanced modes, Review and Arrange views, and desktop widths (`1440x900` and `1280x800`), asserting:
+  1. Zero button/pill text clipping (`scrollWidth <= clientWidth + 2`) on visible controls.
+  2. Zero collapsed SVGs (`width >= 8` and `height >= 8`, plus explicit `width`/`height` attributes so WebKit flex containers never collapse icons to `0x0`).
+  3. Zero pairwise bounding-box overlaps between sibling toolbar / Assistant bar controls.
+  4. Real `document.elementFromPoint()` hit-testing on every visible item of every opened `More ▾` or dropdown popover (verifying no view header such as `.rv-bar` covers or clips it).
+  5. Direct topbar visibility of pinned controls (such as `#btnTheme`) and compact mode-toggle sizing in default views.
 - A tool that makes many moves gets a `--plan` (see `hypnomix/workflow/plan.py`): each move is a finding with a
   `plan` dict (`tool`, `file`, and a `step` or `key`), and the tool accepts "only these moves" so `fix` can run
   the approved subset.

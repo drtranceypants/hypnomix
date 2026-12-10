@@ -8,14 +8,16 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 4px;
   width: auto;
   min-width: 0;
-  padding: 0 10px;
+  height: calc(22px * var(--chrome-scale));
+  padding: 0 6px;
   border-radius: 99px;
   border: 1px solid var(--line2);
   background: var(--bg2);
   color: var(--tx1);
+  font-size: clamp(10px, calc(10.5px * var(--chrome-scale)), 12px);
   font-weight: 600;
   letter-spacing: 0.01em;
   cursor: pointer;
@@ -36,8 +38,8 @@
 }
 
 #btnSimpleMode.simple-mode-btn .sm-dot {
-  width: 7px;
-  height: 7px;
+  width: 5px;
+  height: 5px;
   border-radius: 50%;
   flex: none;
   background: var(--tx3);
@@ -142,15 +144,8 @@
   display: none;
 }
 
-/* Row 1 center: keep core Arrange / Mixer / Review tabs crisp; hide extra pro view tabs
-   unless the user or AI explicitly opens one of those views (where it gets .on). */
-:root[data-layout-mode="simple"] #viewTabs button[data-view="session"]:not(.on),
-:root[data-layout-mode="simple"] #viewTabs button[data-view="dj"]:not(.on),
-:root[data-layout-mode="simple"] #viewTabs button[data-view="looper"]:not(.on),
-:root[data-layout-mode="simple"] #viewTabs button[data-view="modular"]:not(.on),
-:root[data-layout-mode="simple"] #viewTabs button[data-view="create"]:not(.on) {
-  display: none;
-}
+/* Row 1 center: keep all view mode tabs (Arrange, Session, Mixer, Review, DJ, Looper, Modular)
+   directly visible in Simple Mode so users can switch views in one click. */
 
 /* Row 1 right: keep Simple/Advanced toggle, Undo/Redo, Tour, Theme, Help, and Dock restore;
    hide redundant mini Tools popover, version string, Capture MIDI, MIDI Panic, and Zoom. */
