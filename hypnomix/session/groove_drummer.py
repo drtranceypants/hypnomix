@@ -1869,19 +1869,40 @@ def _kit_biquad(sig: np.ndarray, kind: str, cutoff_hz: float, sr: int = KIT_SR) 
 
 
 def _kit_stereo_pan(mono: np.ndarray, pan: float, width_ms: float = 0.0, sr: int = KIT_SR) -> np.ndarray:
+    sig = np.asarray(mono, dtype=np.float64).copy()
+    n = len(sig)
+    if n == 0:
+        return np.zeros((0, 2), dtype=np.float32)
+    # Short 0.5 ms half-cosine start micro-fade before stereo delay: eliminates
+    # sample-0 start clicks on both L and delayed R while preserving drum attack.
+    fi = min(n // 4, max(4, int(round(0.0005 * sr))))
+    if fi > 1:
+        sig[:fi] *= 0.5 - 0.5 * np.cos(np.pi * np.linspace(0.0, 1.0, fi, dtype=np.float64))
     ang = (max(-1.0, min(1.0, pan)) + 1.0) * (math.pi * 0.25)
     lg, rg = math.cos(ang), math.sin(ang)
-    left = mono * lg
-    right = mono * rg
+    left = sig * lg
+    right = sig * rg
     if width_ms > 0.05:
         shift = max(1, int(round(width_ms * 0.001 * sr)))
-        if shift < len(right):
-            right = np.concatenate([np.zeros(shift, dtype=np.float32), right[:-shift]])
-    fade = min(len(mono), int(0.008 * sr))
-    out = np.stack([left, right], axis=1).astype(np.float32)
+        if shift < n:
+            right = np.concatenate([np.zeros(shift, dtype=np.float64), right[:-shift]])
+    out = np.stack([left, right], axis=1)
+    fade = min(n, int(0.008 * sr))
     if fade > 2:
-        out[-fade:] *= np.linspace(1.0, 0.0, fade, dtype=np.float32)[:, None]
-    return np.clip(out, -0.98, 0.98)
+        out[-fade:] *= (0.5 + 0.5 * np.cos(np.pi * np.linspace(0.0, 1.0, fade, dtype=np.float64)))[:, None]
+    # True-peak-safe ceiling (<= -1.05 dBTP at 4x oversampling) instead of bare clipping.
+    ceil_dbtp = -1.05
+    ceil_lin = 10.0 ** (ceil_dbtp / 20.0)
+    try:
+        from hypnomix.core import dsp as _dsp
+        tp = _dsp.true_peak(out, int(sr))
+        if tp > ceil_dbtp:
+            out *= 10.0 ** ((ceil_dbtp - tp) / 20.0)
+    except Exception:
+        pk = float(np.max(np.abs(out)))
+        if pk > ceil_lin:
+            out *= ceil_lin / pk
+    return np.clip(out, -ceil_lin, ceil_lin).astype(np.float32)
 
 
 def _synth_kit_voice(voice: str, vel_norm: float, kc: dict[str, Any], seed: int) -> tuple[np.ndarray, float, float]:

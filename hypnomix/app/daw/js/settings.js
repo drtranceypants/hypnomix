@@ -426,7 +426,21 @@
       }
       if (typeof HX.lowLatency.getSummary === 'function') {
         const s = HX.lowLatency.getSummary();
-        if (s && Number.isFinite(Number(s.pdcMs))) return Number(s.pdcMs);
+        if (s) {
+          if (s.pdcMs != null && Number.isFinite(Number(s.pdcMs))) return Number(s.pdcMs);
+          if (s.engineLatency && typeof s.engineLatency === 'object') {
+            const el = s.engineLatency;
+            const rawMs = el.pdcMs != null ? el.pdcMs : el.pdc_ms;
+            if (rawMs != null && Number.isFinite(Number(rawMs)) && Number(rawMs) > 0) {
+              return Number(rawMs);
+            }
+            const pdcSmp = Number(el.pdcSamples);
+            const sr = Number(el.sampleRate) || Number(s.sampleRate) || Number(state.settings.audio.sample_rate) || 48000;
+            if (Number.isFinite(pdcSmp) && pdcSmp > 0 && sr > 0) {
+              return (pdcSmp / sr) * 1000;
+            }
+          }
+        }
       }
     }
     if (state.serverLatency && Number.isFinite(Number(state.serverLatency.pdc_ms))) {
@@ -696,7 +710,7 @@
           enabled: !!m.low_latency_mode,
           thresholdMs: Number(m.low_latency_threshold_ms) || 10,
           includeMaster: !!m.low_latency_include_master,
-          autoArmed: !!m.low_latency_auto_armed,
+          autoOnArmed: !!m.low_latency_auto_armed,
           showBadges: !!p.show_latency_badges,
         });
       }
@@ -732,8 +746,8 @@
       if (patch.low_latency_include_master !== undefined && typeof HX.lowLatency.setIncludeMaster === 'function') {
         HX.lowLatency.setIncludeMaster(!!patch.low_latency_include_master);
       }
-      if (patch.low_latency_auto_armed !== undefined && typeof HX.lowLatency.setAutoArmed === 'function') {
-        HX.lowLatency.setAutoArmed(!!patch.low_latency_auto_armed);
+      if (patch.low_latency_auto_armed !== undefined && typeof HX.lowLatency.setAutoOnArmed === 'function') {
+        HX.lowLatency.setAutoOnArmed(!!patch.low_latency_auto_armed);
       }
       if (patch.show_latency_badges !== undefined && typeof HX.lowLatency.setShowBadges === 'function') {
         HX.lowLatency.setShowBadges(!!patch.show_latency_badges);
@@ -743,7 +757,7 @@
           enabled: !!m.low_latency_mode,
           thresholdMs: Number(m.low_latency_threshold_ms) || 10,
           includeMaster: !!m.low_latency_include_master,
-          autoArmed: !!m.low_latency_auto_armed,
+          autoOnArmed: !!m.low_latency_auto_armed,
           showBadges: !!p.show_latency_badges,
         });
       }
@@ -752,7 +766,7 @@
       enabled: !!m.low_latency_mode,
       thresholdMs: Number(m.low_latency_threshold_ms) || 10,
       includeMaster: !!m.low_latency_include_master,
-      autoArmed: !!m.low_latency_auto_armed,
+      autoOnArmed: !!m.low_latency_auto_armed,
       showBadges: !!p.show_latency_badges,
     });
   }
@@ -762,10 +776,11 @@
       if (typeof HX.lowLatency.getSummary === 'function') {
         const s = HX.lowLatency.getSummary();
         if (s && typeof s === 'object') {
+          const bypassed = Array.isArray(s.bypassedList) ? s.bypassedList : (Array.isArray(s.bypassed) ? s.bypassed : []);
           return {
-            bypassedCount: Number(s.bypassedCount || (Array.isArray(s.bypassed) ? s.bypassed.length : 0)) || 0,
+            bypassedCount: Number(s.bypassedCount || bypassed.length) || 0,
             savedMs: Number(s.savedMs || s.savedLatencyMs || 0) || 0,
-            names: Array.isArray(s.bypassed) ? s.bypassed.map((x) => (typeof x === 'string' ? x : (x.name || x.pluginName || 'Plug-in'))) : [],
+            names: bypassed.map((x) => (typeof x === 'string' ? x : (x.name || x.pluginName || 'Plug-in'))),
           };
         }
       }

@@ -902,13 +902,23 @@
                 pcmR: sl.has_audio && sl.pcmR ? new Float32Array(sl.pcmR) : null,
               })),
             };
+            let settled = false;
+            const finish = (ok) => {
+              if (settled) return;
+              settled = true;
+              resolve(ok);
+            };
             const tx = db.transaction(AUTOSAVE_STORE, 'readwrite');
-            tx.objectStore(AUTOSAVE_STORE).put(payload, AUTOSAVE_KEY);
+            const req = tx.objectStore(AUTOSAVE_STORE).put(payload, AUTOSAVE_KEY);
             tx.oncomplete = () => {
               lastAutosaveAt = payload.savedAt;
-              resolve(true);
+              finish(true);
             };
-            tx.onerror = () => resolve(false);
+            tx.onerror = () => finish(false);
+            tx.onabort = () => finish(false);
+            if (req && typeof req === 'object') {
+              req.onerror = () => finish(false);
+            }
           } catch (_) {
             resolve(false);
           }
@@ -925,80 +935,130 @@
       }, 350);
     }
 
+    function sanitizeSampleRate(sr) {
+      const n = Number(sr);
+      if (Number.isFinite(n) && n >= 8000 && n <= 384000) return Math.round(n);
+      const ctxSr = ctx && Number.isFinite(ctx.sampleRate) && ctx.sampleRate >= 8000 && ctx.sampleRate <= 384000
+        ? Math.round(ctx.sampleRate)
+        : DEFAULT_SR;
+      return ctxSr;
+    }
+
+    function coerceFloat32Array(raw) {
+      if (!raw) return null;
+      if (raw instanceof Float32Array) return raw;
+      if (Array.isArray(raw) || (ArrayBuffer.isView(raw) && !(raw instanceof DataView))) {
+        try {
+          return new Float32Array(raw);
+        } catch (_) {
+          return null;
+        }
+      }
+      return null;
+    }
+
     function restoreAutosave() {
       return openAutosaveDb().then((db) => {
         if (!db || disposed) return false;
         return new Promise((resolve) => {
+          let settled = false;
+          const finish = (ok) => {
+            if (settled) return;
+            settled = true;
+            resolve(ok);
+          };
           try {
             const tx = db.transaction(AUTOSAVE_STORE, 'readonly');
             const req = tx.objectStore(AUTOSAVE_STORE).get(AUTOSAVE_KEY);
+            tx.onabort = () => finish(false);
+            tx.onerror = () => finish(false);
             req.onsuccess = () => {
-              const data = req.result;
-              if (!data || !Array.isArray(data.slots) || !data.slots.some((x) => x && x.has_audio && x.pcmL)) {
-                resolve(false);
-                return;
-              }
-              // Never overwrite live loops recorded during this session
-              if (slots.some((sl) => sl.has_audio || sl.state === 'recording' || sl.state === 'overdubbing')) {
-                resolve(false);
-                return;
-              }
-              const wantCount = Math.min(MAX_SLOTS, Math.max(SLOT_COUNT, data.slotCount || data.slots.length));
-              while (slots.length < wantCount) {
-                slots.push(makeSlot(slots.length, 'input_1'));
-              }
-              if (data.timingMode && VALID_TIMING_MODES.includes(data.timingMode)) config.timingMode = data.timingMode;
-              if (typeof data.defaultBars === 'number' && data.defaultBars >= 1) config.defaultBars = clamp(data.defaultBars, 1, 16);
-              if (typeof data.slotOffset === 'number') config.slotOffset = clamp(data.slotOffset, 0, Math.max(0, slots.length - 8));
-              if (typeof data.masterLoopSamples === 'number' && data.masterLoopSamples > 0) config.masterLoopSamples = data.masterLoopSamples;
-              if (typeof data.masterDurationSec === 'number') config.masterDurationSec = data.masterDurationSec;
-              if (typeof data.impliedBpm === 'number') config.impliedBpm = data.impliedBpm;
-              if (data.masterFx && typeof data.masterFx === 'object') {
-                config.masterFx = Object.assign(defaultMasterFx(), data.masterFx);
-                config.masterFxBypass = !!data.masterFxBypass;
-                applyMasterFxNodes();
-              }
-              lastAutosaveAt = Number(data.savedAt || Date.now());
+              try {
+                const data = req.result;
+                if (!data || !Array.isArray(data.slots) || !data.slots.some((x) => x && x.has_audio && x.pcmL)) {
+                  finish(false);
+                  return;
+                }
+                // Never overwrite live loops recorded during this session
+                if (slots.some((sl) => sl.has_audio || sl.state === 'recording' || sl.state === 'overdubbing')) {
+                  finish(false);
+                  return;
+                }
+                const wantCount = Math.min(MAX_SLOTS, Math.max(SLOT_COUNT, data.slotCount || data.slots.length));
+                while (slots.length < wantCount) {
+                  slots.push(makeSlot(slots.length, 'input_1'));
+                }
+                if (data.timingMode && VALID_TIMING_MODES.includes(data.timingMode)) config.timingMode = data.timingMode;
+                if (typeof data.defaultBars === 'number' && Number.isFinite(data.defaultBars) && data.defaultBars >= 1) config.defaultBars = clamp(data.defaultBars, 1, 16);
+                if (typeof data.slotOffset === 'number' && Number.isFinite(data.slotOffset)) config.slotOffset = clamp(data.slotOffset, 0, Math.max(0, slots.length - 8));
+                if (typeof data.masterLoopSamples === 'number' && Number.isFinite(data.masterLoopSamples) && data.masterLoopSamples > 0) config.masterLoopSamples = Math.floor(data.masterLoopSamples);
+                if (typeof data.masterDurationSec === 'number' && Number.isFinite(data.masterDurationSec) && data.masterDurationSec > 0) config.masterDurationSec = data.masterDurationSec;
+                if (typeof data.impliedBpm === 'number' && Number.isFinite(data.impliedBpm) && data.impliedBpm > 0) config.impliedBpm = data.impliedBpm;
+                if (data.masterFx && typeof data.masterFx === 'object') {
+                  config.masterFx = Object.assign(defaultMasterFx(), data.masterFx);
+                  config.masterFxBypass = !!data.masterFxBypass;
+                  applyMasterFxNodes();
+                }
+                lastAutosaveAt = Number(data.savedAt || Date.now());
 
-              for (let i = 0; i < Math.min(slots.length, data.slots.length); i++) {
-                const src = data.slots[i];
-                const dst = slots[i];
-                if (!src || !dst) continue;
-                dst.bars = src.bars || 4;
-                dst.multiplier = src.multiplier || 1;
-                dst.level = clamp(src.level != null ? src.level : 0.85, 0, 1);
-                dst.muted = !!src.muted;
-                dst.speed = VALID_SPEEDS.includes(src.speed) ? src.speed : 1;
-                dst.reverse = !!src.reverse;
-                if (src.fx && typeof src.fx === 'object') {
-                  dst.fx = Object.assign(defaultTrackFx(), src.fx);
-                  dst.fx_bypass = !!src.fx_bypass;
+                for (let i = 0; i < Math.min(slots.length, data.slots.length); i++) {
+                  const src = data.slots[i];
+                  const dst = slots[i];
+                  if (!src || !dst) continue;
+                  dst.bars = Number.isFinite(Number(src.bars)) && Number(src.bars) >= 1 ? clamp(Math.round(src.bars), 1, 16) : 4;
+                  dst.multiplier = Number.isFinite(Number(src.multiplier)) && Number(src.multiplier) >= 1 ? clamp(Math.round(src.multiplier), 1, 16) : 1;
+                  dst.level = clamp(src.level != null ? src.level : 0.85, 0, 1);
+                  dst.muted = !!src.muted;
+                  dst.speed = VALID_SPEEDS.includes(src.speed) ? src.speed : 1;
+                  dst.reverse = !!src.reverse;
+                  if (src.fx && typeof src.fx === 'object') {
+                    dst.fx = Object.assign(defaultTrackFx(), src.fx);
+                    dst.fx_bypass = !!src.fx_bypass;
+                  }
+                  dst.assignedSource = src.assignedSource || 'follow';
+                  dst.stampedSource = src.stampedSource || null;
+                  dst.sourceBadge = src.sourceBadge || '';
+                  dst.inputSource = dst.assignedSource === 'follow' ? null : dst.assignedSource;
+                  if (src.has_audio && src.pcmL) {
+                    const rawL = coerceFloat32Array(src.pcmL);
+                    const rawR = coerceFloat32Array(src.pcmR) || rawL;
+                    const declaredLen = Number.isFinite(Number(src.lengthSamples)) ? Math.floor(Number(src.lengthSamples)) : 0;
+                    const maxLen = Math.min(DEFAULT_SR * MAX_LOOP_SEC, rawL ? rawL.length : 0, rawR ? rawR.length : 0);
+                    const len = declaredLen > 0 ? Math.min(declaredLen, maxLen) : 0;
+                    if (rawL && rawR && len > 0) {
+                      const cleanL = new Float32Array(len);
+                      const cleanR = new Float32Array(len);
+                      for (let k = 0; k < len; k++) {
+                        const vL = rawL[k];
+                        const vR = rawR[k];
+                        cleanL[k] = Number.isFinite(vL) ? vL : 0;
+                        cleanR[k] = Number.isFinite(vR) ? vR : 0;
+                      }
+                      dst.pcmL = cleanL;
+                      dst.pcmR = cleanR;
+                      dst.lengthSamples = len;
+                      dst.sampleRate = sanitizeSampleRate(src.sampleRate);
+                      dst.has_audio = true;
+                      dst.layers = Math.max(1, Number.isFinite(Number(src.layers)) ? Math.floor(Number(src.layers)) : 1);
+                      dst.state = 'stopped'; // Restored safely stopped so audio never blasts unexpectedly on boot
+                      const validPeaks = Array.isArray(src.peaks) && src.peaks.length === PEAK_BINS && src.peaks.every((p) => Number.isFinite(Number(p)));
+                      dst.peaks = validPeaks
+                        ? src.peaks.map((p) => clamp(p, 0, 1))
+                        : computePeaks(dst.pcmL, dst.pcmR, dst.lengthSamples, PEAK_BINS);
+                      rebuildSlotBuffers(dst);
+                    }
+                  }
                 }
-                dst.assignedSource = src.assignedSource || 'follow';
-                dst.stampedSource = src.stampedSource || null;
-                dst.sourceBadge = src.sourceBadge || '';
-                dst.inputSource = dst.assignedSource === 'follow' ? null : dst.assignedSource;
-                if (src.has_audio && src.pcmL && src.lengthSamples > 0) {
-                  dst.pcmL = src.pcmL instanceof Float32Array ? src.pcmL : new Float32Array(src.pcmL);
-                  dst.pcmR = src.pcmR instanceof Float32Array ? src.pcmR : new Float32Array(src.pcmR || dst.pcmL);
-                  dst.lengthSamples = src.lengthSamples;
-                  dst.sampleRate = src.sampleRate || DEFAULT_SR;
-                  dst.has_audio = true;
-                  dst.layers = Math.max(1, src.layers || 1);
-                  dst.state = 'stopped'; // Restored safely stopped so audio never blasts unexpectedly on boot
-                  dst.peaks = Array.isArray(src.peaks) && src.peaks.length === PEAK_BINS
-                    ? src.peaks.slice()
-                    : computePeaks(dst.pcmL, dst.pcmR, dst.lengthSamples, PEAK_BINS);
-                  rebuildSlotBuffers(dst);
-                }
+                emit('autosave_restored', { savedAt: lastAutosaveAt, count: slots.filter((x) => x.has_audio).length });
+                emit('state', getState());
+                finish(true);
+              } catch (_) {
+                finish(false);
               }
-              emit('autosave_restored', { savedAt: lastAutosaveAt, count: slots.filter((x) => x.has_audio).length });
-              emit('state', getState());
-              resolve(true);
             };
-            req.onerror = () => resolve(false);
+            req.onerror = () => finish(false);
           } catch (_) {
-            resolve(false);
+            finish(false);
           }
         });
       });
@@ -1008,12 +1068,19 @@
       return openAutosaveDb().then((db) => {
         if (!db) return false;
         return new Promise((resolve) => {
+          let settled = false;
+          const finish = (ok) => {
+            if (settled) return;
+            settled = true;
+            resolve(ok);
+          };
           try {
             const tx = db.transaction(AUTOSAVE_STORE, 'readwrite');
             tx.objectStore(AUTOSAVE_STORE).delete(AUTOSAVE_KEY);
-            tx.oncomplete = () => { lastAutosaveAt = 0; resolve(true); };
-            tx.onerror = () => resolve(false);
-          } catch (_) { resolve(false); }
+            tx.oncomplete = () => { lastAutosaveAt = 0; finish(true); };
+            tx.onerror = () => finish(false);
+            tx.onabort = () => finish(false);
+          } catch (_) { finish(false); }
         });
       });
     }
@@ -1794,28 +1861,43 @@
 
     /* ── Playback AudioBuffer & Source Node Management ── */
     function rebuildSlotBuffers(s) {
-      if (!s.pcmL || s.lengthSamples <= 0) {
+      const srcL = coerceFloat32Array(s.pcmL);
+      const srcR = coerceFloat32Array(s.pcmR) || srcL;
+      const declaredLen = Number.isFinite(Number(s.lengthSamples)) ? Math.floor(Number(s.lengthSamples)) : 0;
+      const len = srcL && srcR ? Math.max(0, Math.min(declaredLen, srcL.length, srcR.length)) : 0;
+      if (!srcL || !srcR || len <= 0) {
+        s.lengthSamples = 0;
         s.audioBuffer = null;
         s.revAudioBuffer = null;
         s.peaks = new Array(PEAK_BINS).fill(0);
         return;
       }
-      s.peaks = computePeaks(s.pcmL, s.pcmR, s.lengthSamples, PEAK_BINS);
+      s.pcmL = srcL;
+      s.pcmR = srcR;
+      s.lengthSamples = len;
+      s.sampleRate = sanitizeSampleRate(s.sampleRate);
+      for (let i = 0; i < len; i++) {
+        if (!Number.isFinite(srcL[i])) srcL[i] = 0;
+        if (!Number.isFinite(srcR[i])) srcR[i] = 0;
+      }
+      s.peaks = computePeaks(srcL, srcR, len, PEAK_BINS);
       if (!ctx) return;
-      const len = s.lengthSamples;
-      const sr = s.sampleRate || getSampleRate();
+      const sr = s.sampleRate;
       const buf = ctx.createBuffer(2, len, sr);
-      buf.getChannelData(0).set(s.pcmL.subarray(0, len));
-      buf.getChannelData(1).set((s.pcmR || s.pcmL).subarray(0, len));
+      buf.getChannelData(0).set(srcL.subarray(0, len));
+      buf.getChannelData(1).set(srcR.subarray(0, len));
       s.audioBuffer = buf;
 
       const rev = ctx.createBuffer(2, len, sr);
       const rL = rev.getChannelData(0);
       const rR = rev.getChannelData(1);
-      const srcR = s.pcmR || s.pcmL;
-      for (let i = 0; i < len; i++) {
-        rL[i] = s.pcmL[len - 1 - i];
-        rR[i] = srcR[len - 1 - i];
+      const revLen = Math.min(len, rL.length, rR.length, srcL.length, srcR.length);
+      for (let i = 0; i < revLen; i++) {
+        const revIdx = revLen - 1 - i;
+        const vL = srcL[revIdx];
+        const vR = srcR[revIdx];
+        rL[i] = Number.isFinite(vL) ? vL : 0;
+        rR[i] = Number.isFinite(vR) ? vR : 0;
       }
       s.revAudioBuffer = rev;
     }
@@ -2569,11 +2651,12 @@
       }
     }
 
-    function clear(slotIdx) {
+    function clear(slotIdx, opts) {
+      const skipUndo = !!(opts && opts.skipUndo);
       const idx = clamp(slotIdx, 0, slots.length - 1);
       const s = slots[idx];
       config.selectedSlot = idx;
-      if (s.has_audio || s.state !== 'empty') {
+      if (!skipUndo && (s.has_audio || s.state !== 'empty')) {
         pushUndo(s);
       }
       stopSlotSource(s);
@@ -2619,7 +2702,11 @@
           const sl = slots[prev.slot];
           if (!sl) continue;
           stopSlotSource(sl);
-          sl.state = prev.has_audio ? (prev.state === 'playing' || prev.state === 'overdubbing' ? 'playing' : 'stopped') : 'empty';
+          sl.state = prev.has_audio
+            ? (prev.state === 'playing' || prev.state === 'overdubbing'
+              ? 'playing'
+              : (prev.state === 'muted' ? 'muted' : 'stopped'))
+            : 'empty';
           sl.bars = prev.bars;
           sl.multiplier = prev.multiplier || 1;
           sl.layers = prev.layers;
@@ -2637,7 +2724,7 @@
           sl.pcmR = prev.pcmR;
           sl.peaks = prev.peaks ? prev.peaks.slice() : new Array(PEAK_BINS).fill(0);
           rebuildSlotBuffers(sl);
-          if (sl.has_audio && sl.state === 'playing') {
+          if (sl.has_audio && (sl.state === 'playing' || sl.state === 'muted')) {
             startSlotPlayback(sl, 0);
           }
           emit('slot', serializeSlot(sl));
@@ -2697,6 +2784,8 @@
 
       if (s.has_audio && (s.state === 'playing' || s.state === 'overdubbing')) {
         s.state = 'playing';
+        startSlotPlayback(s, curPhase);
+      } else if (s.has_audio && s.state === 'muted') {
         startSlotPlayback(s, curPhase);
       } else if (s.state === 'recording') {
         s.state = s.has_audio ? 'stopped' : 'empty';
@@ -2838,8 +2927,16 @@
       const s = slots[idx];
       s.muted = !!muted;
       if (s.has_audio) {
-        if (s.muted && s.state === 'playing') s.state = 'muted';
-        else if (!s.muted && s.state === 'muted') s.state = 'playing';
+        if (s.muted && s.state === 'playing') {
+          s.state = 'muted';
+        } else if (!s.muted && s.state === 'muted') {
+          s.state = 'playing';
+          if (!s.sourceNode) {
+            ensureContext();
+            if (!s.audioBuffer && s.pcmL && s.lengthSamples > 0) rebuildSlotBuffers(s);
+            startSlotPlayback(s, getSlotPhase(idx));
+          }
+        }
       }
       updateAllSlotGains();
       emit('slot', serializeSlot(s));
@@ -3014,7 +3111,7 @@
         if (clearAllUndoStack.length > 8) clearAllUndoStack.shift();
       }
       for (let i = 0; i < slots.length; i++) {
-        clear(i);
+        clear(i, { skipUndo: true });
       }
       if (nonEmpty.length > 0) lastActionWasClearAll = true;
       config.selectedSlot = 0;

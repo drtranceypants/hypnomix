@@ -66,7 +66,7 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
-from hypnomix.core import atomic
+from hypnomix.core import atomic, tools
 
 SCPS = 282240000                 # Ardour superclock ticks per second
 TICKS = 1920                     # Ardour ticks per beat
@@ -236,13 +236,24 @@ def targets(el, ids):
     return {i.get("Id"): lab for lab, i in ids if i is not None and i.get("Id")}
 
 
+def _valid_bpm(val, default=120.0):
+    if val is None or isinstance(val, bool):
+        return default
+    try:
+        v = float(val)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return v if (math.isfinite(v) and 1.0 <= v <= 999.0) else default
+
+
 class Tempo:
     """Live's tempo over beats: [(beat, bpm)] with Live's straight lines between points (a pair of points at one
     beat is a step). Beats -> seconds exactly, by integrating."""
 
     def __init__(self, bpm, points=None):
+        bpm = _valid_bpm(bpm, 120.0)
         pts = sorted(points or [], key=lambda p: p[0])      # stable: a step is two points at one beat
-        pts = [(b, v) for b, v in pts if v > 0]
+        pts = [(b, v) for b, v in pts if math.isfinite(b) and math.isfinite(v) and 1.0 <= v <= 999.0]
         if not pts:
             pts = [(0.0, bpm)]
         if pts[0][0] > 0:
@@ -406,7 +417,10 @@ def read_set(path):
     if main is None:
         main = root.find(".//MasterTrack")
     tempo_el = main.find(".//Mixer/Tempo") if main is not None else None
-    bpm = _v(tempo_el, "./Manual", float, None) or _v(root, ".//Tempo/Manual", float, 120.0)
+    raw_bpm = _v(tempo_el, "./Manual", float, None)
+    if raw_bpm is None or not (math.isfinite(raw_bpm) and 1.0 <= raw_bpm <= 999.0):
+        raw_bpm = _v(root, ".//Tempo/Manual", float, 120.0)
+    bpm = _valid_bpm(raw_bpm, 120.0)
     ts = _v(main, ".//Mixer/TimeSignature/Manual", int, None) if main is not None else None
     if ts is not None:
         num, den = ts % 99 + 1, 2 ** (ts // 99)
@@ -1012,11 +1026,14 @@ def _probe_seconds(path):
         return None
     try:
         cp = subprocess.run([exe, "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1",
-                             str(path)], capture_output=True, timeout=30)
+                             str(path)], capture_output=True, timeout=30, **tools.no_window_kwargs())
         v = float(cp.stdout.decode("ascii", "replace").strip() or "nan")
         return v if math.isfinite(v) else None
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
+
+
+_WIN_RESERVED = frozenset({"CON", "PRN", "AUX", "NUL"} | {f"{p}{n}" for p in ("COM", "LPT") for n in range(1, 10)})
 
 
 class Sources:
@@ -1033,6 +1050,8 @@ class Sources:
     def _name(self, stem):
         stem = re.sub(r"[\x00-\x1f\x7f\ufffe\uffff]|[\ud800-\udfff]", "", stem)   # XML cannot hold these
         stem = short_stem(re.sub(r'[\\/:*?"<>|%]', "-", stem).strip() or "audio")
+        if stem.split(".", 1)[0].rstrip(" .").upper() in _WIN_RESERVED:
+            stem = short_stem("_" + stem)
         name, i = stem, self.next.get(stem.lower(), 2)
         while name.lower() in self.used:          # macOS volumes ignore case: Vox.wav would overwrite vox.wav
             name, i = f"{stem}-{i}", i + 1
@@ -1095,7 +1114,7 @@ class Sources:
                                      "-t", str(MAX_FILE_SECONDS), "-ar", str(self.sr), "-c:a", "pcm_f32le",
                                      "-rf64", "auto", str(tmp)], stdin=subprocess.DEVNULL,
                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=FFMPEG_TIMEOUT,
-                                    preexec_fn=limit if os.name == "posix" else None)
+                                    preexec_fn=limit if os.name == "posix" else None, **tools.no_window_kwargs())
             except subprocess.TimeoutExpired as e:
                 raise ValueError(f"converting it took longer than {FFMPEG_TIMEOUT // 60} minutes: stopped") from e
             except (OSError, subprocess.SubprocessError) as e:
@@ -1279,7 +1298,7 @@ def stretch(y, sr, k):
             fi, fo = Path(td) / "i.wav", Path(td) / "o.wav"
             sf.write(str(fi), y.astype(np.float32, copy=False), sr, subtype="FLOAT")
             subprocess.run(["rubberband", "-3", "-q", "-t", f"{k:.9f}", str(fi), str(fo)], check=True,
-                           capture_output=True)
+                           capture_output=True, **tools.no_window_kwargs())
             return sf.read(str(fo), always_2d=True, dtype="float32")[0]
     except (subprocess.CalledProcessError, OSError, RuntimeError) as e:
         raise StretchError(str(e) or type(e).__name__) from e

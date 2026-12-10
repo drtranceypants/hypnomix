@@ -109,3 +109,13 @@
   .strip.strip-group .s-name:hover .grp-menu.in-strip,
   .strip.is-group .s-name:hover .grp-menu.in-strip { margin-right: 0; }
 }
+/* macOS 12 (WKWebView / Safari 15.6.1) fallback where @container queries are unsupported */
+@supports not (container-type: inline-size) {
+  @media (max-width: 900px) {
+    .strip .grp-menu.in-strip { padding: 0 2px; font-size: 10.5px; }
+    .strip.strip-group:hover .grp-menu.in-strip,
+    .strip.is-group:hover .grp-menu.in-strip,
+    .strip.strip-group .s-name:hover .grp-menu.in-strip,
+    .strip.is-group .s-name:hover .grp-menu.in-strip { margin-right: 0; }
+  }
+}

@@ -2264,7 +2264,10 @@
       syncModeButtons();
     }
     apiPost('/api/daw/push/layout', { layout: st.layout, looper_sublayout: st.looperSublayout }).then((res) => {
-      if (res && res.status) ingestServerStatus(res.status);
+      if (res && typeof res === 'object') {
+        const payload = (res.status && typeof res.status === 'object') ? res.status : res;
+        ingestServerStatus(payload);
+      }
     });
     if (typeof HX.emit === 'function') {
       try { HX.emit('push3_layout', { layout: st.layout, looper_sublayout: st.looperSublayout, mode: st.mode }); } catch (_) {}
@@ -3577,10 +3580,16 @@
   }
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
     window.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && e.shiftKey) {
-        e.preventDefault();
-        HX.midiPanic();
-      }
+      if (!e || e.defaultPrevented) return;
+      if (e.key !== 'Escape' || !e.shiftKey) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const t = e.target;
+      const tag = t && t.tagName ? String(t.tagName).toUpperCase() : '';
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (t && t.isContentEditable)) return;
+      if (HX.modalOpen && HX.modalOpen()) return;
+      if (typeof e.preventDefault === 'function') e.preventDefault();
+      if (typeof e.stopPropagation === 'function') e.stopPropagation();
+      HX.midiPanic();
     });
   }
 

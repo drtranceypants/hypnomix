@@ -243,9 +243,15 @@
     wrap.setAttribute('aria-modal', 'true');
     wrap.setAttribute('aria-label', 'New from Template');
 
+    wrap.style.padding = '12px';
+    wrap.style.boxSizing = 'border-box';
+    wrap.style.overflowY = 'auto';
+
     const box = document.createElement('div');
     box.className = 'noeng-box';
-    box.style.maxWidth = '560px';
+    box.style.width = '100%';
+    box.style.maxWidth = 'min(560px, calc(100vw - 24px))';
+    box.style.boxSizing = 'border-box';
 
     const title = document.createElement('h2');
     title.textContent = 'New from Template…';
@@ -268,13 +274,23 @@
       row.type = 'button';
       row.className = 'btn';
       row.style.display = 'flex';
+      row.style.flexWrap = 'wrap';
       row.style.justifyContent = 'space-between';
       row.style.alignItems = 'center';
+      row.style.gap = '4px 8px';
+      row.style.width = '100%';
+      row.style.height = 'auto';
+      row.style.minHeight = '36px';
+      row.style.whiteSpace = 'normal';
       row.style.textAlign = 'left';
       row.style.padding = '8px 12px';
+      row.style.boxSizing = 'border-box';
       row.dataset.templateId = tpl.id;
 
       const left = document.createElement('span');
+      left.style.minWidth = '0';
+      left.style.flex = '1 1 180px';
+      left.style.overflowWrap = 'anywhere';
       const strong = document.createElement('strong');
       strong.textContent = tpl.name;
       const desc = document.createElement('span');
@@ -287,6 +303,8 @@
       const meta = document.createElement('span');
       meta.style.opacity = '0.7';
       meta.style.fontSize = '12px';
+      meta.style.flexShrink = '0';
+      meta.style.whiteSpace = 'nowrap';
       meta.textContent = (tpl.tempo || 120) + ' BPM · ' + (tpl.tracks ? tpl.tracks.length : 0) + ' trk';
 
       row.appendChild(left);
@@ -302,6 +320,7 @@
     const actions = document.createElement('div');
     actions.className = 'row';
     actions.style.display = 'flex';
+    actions.style.flexWrap = 'wrap';
     actions.style.gap = '8px';
     actions.style.justifyContent = 'flex-end';
     actions.style.marginTop = '12px';

@@ -372,6 +372,10 @@ def _smooth_db(target_db, sr, attack_ms, release_ms, block):
 def compress(y, sr, threshold_db=-18, ratio=3.0, attack_ms=10, release_ms=120, knee_db=6, makeup_db=0.0,
              sidechain=None, detector="peak", block=32):
     """Feed-forward compressor, stereo-linked. Returns (out, gain_reduction_db_curve)."""
+    if not np.all(np.isfinite(y)):
+        y = np.nan_to_num(y, nan=0.0, posinf=0.0, neginf=0.0)
+    if sidechain is not None and not np.all(np.isfinite(sidechain)):
+        sidechain = np.nan_to_num(sidechain, nan=0.0, posinf=0.0, neginf=0.0)
     sc = y if sidechain is None else sidechain
     if detector == "rms":
         # running averages drift slightly negative over millions of samples of silence: clamp before the log
@@ -386,14 +390,16 @@ def compress(y, sr, threshold_db=-18, ratio=3.0, attack_ms=10, release_ms=120, k
     return y * undb(g + makeup_db)[:, None], g
 
 
-def threshold_for_gr(y, sr, target_gr_db, ratio, attack_ms=10, release_ms=120, knee_db=6, detector="peak"):
+def threshold_for_gr(y, sr, target_gr_db, ratio, attack_ms=10, release_ms=120, knee_db=6, detector="peak", block=32):
     """Find the threshold that gives about `target_gr_db` of average gain reduction while the stem plays."""
+    if not np.all(np.isfinite(y)):
+        y = np.nan_to_num(y, nan=0.0, posinf=0.0, neginf=0.0)
     lvl = db(np.max(np.abs(y), axis=1))
     active = lvl > lvl.max() - 40
     lo, hi = lvl.max() - 40, lvl.max()
     for _ in range(14):
         mid = (lo + hi) / 2
-        _, g = compress(y, sr, mid, ratio, attack_ms, release_ms, knee_db, detector=detector, block=256)
+        _, g = compress(y, sr, mid, ratio, attack_ms, release_ms, knee_db, detector=detector, block=block)
         avg = -np.mean(g[active]) if active.any() else 0
         if avg > target_gr_db:
             lo = mid
@@ -436,6 +442,8 @@ def deess(y, sr, freq=6500, threshold_db=-30, ratio=4, max_gr_db=8):
     The high band is split off with a zero-phase filter, so `y - hp` really is the rest of the sound and turning
     `hp` down can only turn the S band down. (With an ordinary filter the two halves are out of phase around the
     crossover and the "de-essed" band came out up to 3-4 dB LOUDER.)"""
+    if not np.all(np.isfinite(y)):
+        y = np.nan_to_num(y, nan=0.0, posinf=0.0, neginf=0.0)
     from scipy.signal import sosfiltfilt
     hp = sosfiltfilt(highpass(freq * 0.75, sr, 4), y, axis=0)
     sc = filt(y, _sig().butter(4, [freq * 0.8, min(freq * 1.6, sr * 0.45)], "bandpass", fs=sr, output="sos"))

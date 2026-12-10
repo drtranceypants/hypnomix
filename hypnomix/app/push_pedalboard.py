@@ -30,11 +30,20 @@ from __future__ import annotations
 
 import io
 import math
+import struct
 import time
+import zlib
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
+try:
+    from PIL import Image, ImageDraw, ImageFont
+    _HAS_PIL = True
+except ImportError:
+    Image = None  # type: ignore[assignment]
+    ImageDraw = None  # type: ignore[assignment]
+    ImageFont = None  # type: ignore[assignment]
+    _HAS_PIL = False
 
 from hypnomix.app.push3_display import DISPLAY_HEIGHT, DISPLAY_WIDTH
 
@@ -205,6 +214,7 @@ def _rgb_rgba(rgb: Tuple[int, int, int], alpha: int) -> Tuple[int, int, int, int
 
 def classify_stompbox_category(device: Optional[Dict[str, Any]]) -> str:
     """Resolve a HypnoMix device/plugin/module into its anodized stompbox colorway key."""
+    device = device if isinstance(device, dict) else {}
     if not device:
         return "eq"
     kind = str(device.get("kind") or device.get("category") or "").lower().strip()
@@ -248,11 +258,16 @@ def classify_stompbox_category(device: Optional[Dict[str, Any]]) -> str:
     return "eq"
 
 
-def _load_font(size: int) -> ImageFont.ImageFont:
+def _load_font(size: int) -> Any:
+    if ImageFont is None:
+        return None
     for path in (
         "/System/Library/Fonts/SFNSMono.ttf",
         "/System/Library/Fonts/Menlo.ttc",
         "/System/Library/Fonts/Helvetica.ttc",
+        r"C:\Windows\Fonts\segoeui.ttf",
+        r"C:\Windows\Fonts\arial.ttf",
+        r"C:\Windows\Fonts\consola.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
     ):
@@ -400,7 +415,7 @@ def _resolve_visualizer_cfg(state: Dict[str, Any]) -> Dict[str, Any]:
     gain = _clamp(raw_gain / 100.0 if raw_gain > 10.0 else raw_gain, 0.1, 4.0)
     raw_decay = float(vis.get("decay", 0.72))
     decay = _clamp(raw_decay / 100.0 if raw_decay > 1.0 else raw_decay, 0.0, 1.0)
-    raw_hue = float(vis.get("hue_shift", vis.get("hue", 0.0)))
+    raw_hue = _clamp(vis.get("hue_shift", vis.get("hue", 0.0)), -360000.0, 360000.0)
     hue_shift = (raw_hue / 360.0) % 1.0 if abs(raw_hue) > 1.0 else (raw_hue % 1.0)
     raw_sat = float(vis.get("sat", vis.get("saturation", 0.95)))
     sat = _clamp(raw_sat / 100.0 if raw_sat > 1.0 else raw_sat, 0.0, 1.0)
@@ -423,10 +438,12 @@ def _resolve_visualizer_cfg(state: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _resolve_active_device(state: Dict[str, Any]) -> Dict[str, Any]:
-    device = state.get("device") or {}
+    raw_dev = state.get("device")
+    device = raw_dev if isinstance(raw_dev, dict) else {}
     if not device and isinstance(state.get("devices"), list) and state["devices"]:
         idx = int(state.get("selected_device_idx") or 0)
-        device = state["devices"][max(0, min(len(state["devices"]) - 1, idx))]
+        cand = state["devices"][max(0, min(len(state["devices"]) - 1, idx))]
+        device = cand if isinstance(cand, dict) else {}
     return device
 
 
@@ -1102,6 +1119,8 @@ class PushPedalboardRenderer:
 
     def render(self, state: Dict[str, Any]) -> np.ndarray:
         """Render the current Push 3 LCD state into a (160, 960, 3) uint8 RGB array."""
+        if not _HAS_PIL or Image is None or ImageDraw is None:
+            return _make_anodized_backdrop((20, 32, 46), (10, 14, 22))
         de = state.get("drum_editor") or {}
         if de.get("active"):
             rgb = self._render_drum_editor(state)
@@ -1144,9 +1163,19 @@ class PushPedalboardRenderer:
 
     def render_png(self, state: Dict[str, Any]) -> bytes:
         rgb = self.render(state)
-        buf = io.BytesIO()
-        Image.fromarray(rgb, mode="RGB").save(buf, format="PNG")
-        return buf.getvalue()
+        if _HAS_PIL and Image is not None:
+            buf = io.BytesIO()
+            Image.fromarray(rgb, mode="RGB").save(buf, format="PNG")
+            return buf.getvalue()
+        h, w = int(rgb.shape[0]), int(rgb.shape[1])
+        raw = b"".join(b"\x00" + rgb[y].tobytes() for y in range(h))
+
+        def _chunk(tag: bytes, payload: bytes) -> bytes:
+            crc = zlib.crc32(tag + payload) & 0xFFFFFFFF
+            return struct.pack(">I", len(payload)) + tag + payload + struct.pack(">I", crc)
+
+        ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+        return b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", zlib.compress(raw, level=1)) + _chunk(b"IEND", b"")
 
     # ── Reusable Vivid Audio-Reactive Pocket Mini Visualizers ────────────────
 

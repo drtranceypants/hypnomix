@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import math
 import os
 import random
 from pathlib import Path
@@ -531,6 +532,37 @@ def get_status(daw_name: str | None = None) -> dict[str, Any]:
     }
 
 
+def _parse_finite_float(body: dict[str, Any], key: str, default: float, lo: float, hi: float) -> float:
+    if key not in body:
+        return max(lo, min(hi, float(default)))
+    raw = body[key]
+    if raw is None or isinstance(raw, bool):
+        raise ValueError(f"{key}: must be a finite number")
+    try:
+        v = float(raw)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError(f"{key}: must be a finite number")
+    if not math.isfinite(v):
+        raise ValueError(f"{key}: must be a finite number")
+    return max(lo, min(hi, v))
+
+
+def _parse_finite_int(body: dict[str, Any], key: str, default: int, lo: int, hi: int) -> int:
+    if key not in body:
+        return max(lo, min(hi, int(default)))
+    raw = body[key]
+    if raw is None or isinstance(raw, bool):
+        raise ValueError(f"{key}: must be a finite whole number")
+    try:
+        v = float(raw)
+        if not math.isfinite(v):
+            raise ValueError(f"{key}: must be a finite whole number")
+        n = int(v)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError(f"{key}: must be a finite whole number")
+    return max(lo, min(hi, n))
+
+
 def generate(body: dict[str, Any]) -> dict[str, Any]:
     """Generate 3 musical takes (full song stems, matching instrument part, or MIDI loop)."""
     if not isinstance(body, dict):
@@ -548,23 +580,10 @@ def generate(body: dict[str, Any]) -> dict[str, Any]:
 
     root_name, root_pc = _parse_root(body.get("root"))
     scale_name, ivs = _parse_scale(body.get("scale"))
-    try:
-        bpm = max(50.0, min(200.0, float(body.get("bpm") or style["bpm"])))
-    except (TypeError, ValueError):
-        bpm = float(style["bpm"])
-    try:
-        bars = int(body.get("bars") or (8 if mode == "song" else 4))
-    except (TypeError, ValueError):
-        bars = 8
-    bars = max(2, min(32, bars))
-    try:
-        energy = max(0.0, min(1.0, float(body.get("energy") if body.get("energy") is not None else 0.65)))
-    except (TypeError, ValueError):
-        energy = 0.65
-    try:
-        swing = max(0.0, min(0.6, float(body.get("swing") if body.get("swing") is not None else style["swing"])))
-    except (TypeError, ValueError):
-        swing = float(style["swing"])
+    bpm = _parse_finite_float(body, "bpm", float(style["bpm"]), 50.0, 200.0)
+    bars = _parse_finite_int(body, "bars", 8 if mode == "song" else 4, 2, 32)
+    energy = _parse_finite_float(body, "energy", 0.65, 0.0, 1.0)
+    swing = _parse_finite_float(body, "swing", float(style["swing"]), 0.0, 0.6)
 
     instrument = str(body.get("instrument") or "bass").strip().lower()
     if instrument not in INSTRUMENT_META:

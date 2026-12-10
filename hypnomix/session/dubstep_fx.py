@@ -212,6 +212,8 @@ def process_dubstep(
     n = x.shape[0]
     if n == 0:
         return x.astype(np.float32)
+    if not np.all(np.isfinite(x)):
+        x = np.nan_to_num(x, nan=0.0, posinf=0.0, neginf=0.0)
 
     mix = float(np.clip(cfg["mix"], 0.0, 1.0))
     if mix < 1e-4:
@@ -272,10 +274,14 @@ def process_dubstep(
             shaped = (np.round(np.tanh(g) * steps) / steps) * trim * 1.15
         else:
             shaped = np.tanh(g + 0.16 * g * g) * trim
+            dc_r = math.exp(-2.0 * math.pi * 20.0 / float(sr))
+            dc_g = 0.5 * (1.0 + dc_r)
+            shaped = signal.lfilter([dc_g, -dc_g], [1.0, -dc_r], shaped, axis=0)
         proc = proc * (1.0 - grit * 0.85) + shaped * (grit * 0.85)
 
     # 2 & 3. Block-rate Rhythmic Wobble Filter (24 dB/oct, clickless) + Dual Talking Formant
-    block = 64
+    block = max(1, int(cfg.get("block", 64)))
+    wobble_tau = -64.0 / (48000.0 * math.log(1.0 - 0.35))
     base_div = str(cfg.get("wobble_div", "1/8"))
     base_idx = WOBBLE_DIVISIONS.index(base_div) if base_div in WOBBLE_DIVISIONS else 4
     auto_on = bool(cfg.get("auto_pump", True))
@@ -321,8 +327,9 @@ def process_dubstep(
             else:
                 raw_lfo = 0.5 + 0.5 * math.tanh(6.0 * math.sin(2.0 * math.pi * lfo_ph))
 
-            # Smooth LFO across blocks (~3 ms slew) -> zero zipper/wrap clicks
-            lfo_smooth += 0.35 * (raw_lfo - lfo_smooth)
+            # Smooth LFO across blocks (block-size & SR-invariant ~3.1 ms slew) -> zero zipper/wrap clicks
+            lfo_alpha = 1.0 - math.exp(-float(blen) / (wobble_tau * float(sr)))
+            lfo_smooth += lfo_alpha * (raw_lfo - lfo_smooth)
             lfo_01 = lfo_smooth
 
             seg_l = proc[start:end, 0]
@@ -377,7 +384,10 @@ def process_dubstep(
         proc = proc * (1.0 - comb_amt * 0.45) + comb_out * (comb_amt * 0.68)
 
     if disp_amt > 0.01:
-        a_ap = 0.35 + disp_amt * 0.52
+        a_ref = 0.35 + disp_amt * 0.52
+        w_sr = min(0.49 * math.pi, math.atan((1.0 - a_ref) / (1.0 + a_ref)) * (48000.0 / float(sr)))
+        t_sr = math.tan(w_sr)
+        a_ap = (1.0 - t_sr) / (1.0 + t_sr)
         b_ap = np.array([-a_ap, 1.0])
         a_ap_den = np.array([1.0, -a_ap])
         disp = proc
@@ -405,15 +415,15 @@ def process_dubstep(
             eff_g = 1.0 + ott_amt * (g - 1.0)
             return band * eff_g[:, None]
 
-        # Low-mid mud dip (~200 Hz) before OTT so sub + talking growl stay crisp and punchy
-        b_mud, a_mud = _rbj_bpf(200.0, 1.4, sr)
-        proc = proc - 0.24 * ott_amt * signal.lfilter(b_mud, a_mud, proc, axis=0)
-
         proc = (
             _ott_band(b_lo, 0.24, 0.36, 0.58, 0.96)
             + _ott_band(b_mid, 0.20, 0.42, 0.64, 0.96)
             + _ott_band(b_hi, 0.16, 0.40, 0.54, 1.12)
         )
+
+        # Low-mid mud dip (~200 Hz) after OTT recombination so sub + talking growl stay crisp and punchy
+        b_mud, a_mud = _rbj_bpf(200.0, 1.4, sr)
+        proc = proc - 0.24 * ott_amt * signal.lfilter(b_mud, a_mud, proc, axis=0)
 
     proc = proc + keep
 

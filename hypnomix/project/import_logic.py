@@ -194,11 +194,12 @@ def pick_alternative(bundle):
         raise SystemExit(f"{bundle.name}: no project data inside (Alternatives/*/ProjectData)")
     try:
         info = plistlib.loads((bundle / "Resources" / "ProjectInformation.plist").read_bytes())
-        active = info.get("ActiveVariant")
-        if isinstance(active, int):
-            want = bundle / "Alternatives" / f"{active:03d}"
-            if (want / "ProjectData").is_file():
-                return want
+        if isinstance(info, dict):
+            active = info.get("ActiveVariant")
+            if isinstance(active, int) and not isinstance(active, bool):
+                want = bundle / "Alternatives" / f"{active:03d}"
+                if (want / "ProjectData").is_file():
+                    return want
     except (OSError, plistlib.InvalidFileException, ValueError):
         pass
     return alts[0]
@@ -213,7 +214,8 @@ class Reader:
             raise SystemExit(f"{bundle.name}: the project data is too big to read")
         self.recs = records(data.read_bytes())
         try:
-            self.meta = plistlib.loads((self.alt / "MetaData.plist").read_bytes())
+            meta = plistlib.loads((self.alt / "MetaData.plist").read_bytes())
+            self.meta = meta if isinstance(meta, dict) else {}
         except (OSError, plistlib.InvalidFileException, ValueError):
             self.meta = {}
         self.not_carried, self.warn = [], []
@@ -374,7 +376,15 @@ class Reader:
                             pts.append((max(0, tick) / PPQ, bpm))
                 break
         if not pts:
-            bpm = float(self.meta.get("BeatsPerMinute") or 120.0)
+            bpm = 120.0
+            raw_bpm = self.meta.get("BeatsPerMinute") if isinstance(self.meta, dict) else None
+            if raw_bpm is not None and not isinstance(raw_bpm, bool):
+                try:
+                    cand = float(raw_bpm)
+                    if math.isfinite(cand) and 10.0 <= cand <= 999.0:
+                        bpm = cand
+                except (TypeError, ValueError, OverflowError):
+                    pass
             pts = [(0.0, bpm)]
         return sorted(pts)
 
@@ -384,7 +394,16 @@ class Reader:
                 exp, num = r.data[0x0b], r.data[0x0c]
                 if 0 <= exp <= 6 and 1 <= num <= 64:
                     return num, 2 ** exp
-        return int(self.meta.get("SongSignatureNumerator") or 4), int(self.meta.get("SongSignatureDenominator") or 4)
+        meta = self.meta if isinstance(self.meta, dict) else {}
+        try:
+            num = int(meta.get("SongSignatureNumerator") or 4)
+        except (TypeError, ValueError, OverflowError):
+            num = 4
+        try:
+            den = int(meta.get("SongSignatureDenominator") or 4)
+        except (TypeError, ValueError, OverflowError):
+            den = 4
+        return (num if 1 <= num <= 64 else 4), (den if den in (1, 2, 4, 8, 16, 32, 64) else 4)
 
     # ---- the arrangement
     def arrangement(self):
@@ -418,7 +437,17 @@ class Reader:
         files, regs, strips, plugs, chans = self.files(), self.regions(), self.strips(), self.plugins(), self.channels()
         tpts = self.tempo()
         num, den = self.meter()
-        rate = int(self.meta.get("SampleRate") or 0) or None
+        raw_sr = self.meta.get("SampleRate") if isinstance(self.meta, dict) else None
+        rate = 48000
+        if raw_sr is not None and not isinstance(raw_sr, bool):
+            try:
+                sr_f = float(raw_sr)
+                if math.isfinite(sr_f):
+                    sr_i = int(round(sr_f))
+                    if 8000 <= sr_i <= 384000:
+                        rate = sr_i
+            except (TypeError, ValueError, OverflowError):
+                pass
         seq, evsq, all_ev = self.arrangement()
         from hypnomix.project import als2ardour as A
         from hypnomix.project import importer
@@ -485,11 +514,11 @@ class Reader:
         if evsq is not None:
             for o, t in events(evsq.data, _evsize):
                 d = evsq.data
-                tick = _u32(d, o + 4) + _u16(d, o + 2) / 65536.0 - REGION_ORIGIN
-                row = d[o + 0x14]
-                if t not in (0x24, 0x20):
+                if t not in (0x24, 0x20) or o + 0x14 >= len(d):
                     odd_events += 1
                     continue
+                tick = _u32(d, o + 4) + _u16(d, o + 2) / 65536.0 - REGION_ORIGIN
+                row = d[o + 0x14]
                 tr = by_row.get(row)
                 if tr is None:
                     off_rows += 1
@@ -680,6 +709,8 @@ class Reader:
     def last_saved(self):
         try:
             info = plistlib.loads((self.bundle / "Resources" / "ProjectInformation.plist").read_bytes())
+            if not isinstance(info, dict):
+                return "version unknown"
             return str(info.get("LastSavedFrom") or "version unknown")
         except (OSError, plistlib.InvalidFileException, ValueError):
             return "version unknown"

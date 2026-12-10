@@ -1879,7 +1879,8 @@
   }
   function getSessionPasteTarget(explicitTid, explicitRow) {
     if (explicitTid != null && explicitRow != null) {
-      return { tid: explicitTid, row: Math.max(0, Math.min(15, Number(explicitRow) || 0)) };
+      const r = Number(explicitRow);
+      return { tid: explicitTid, row: Math.max(0, Math.min(15, Number.isFinite(r) ? Math.floor(r) : 0)) };
     }
     if (selectedSlots.size > 0) {
       const parsed = [];
@@ -2112,8 +2113,17 @@
       let dstTrack = null;
       if (multiTrack) {
         dstTrack = compatibleSessionTrack(sl.trackId, sl.kind);
+      } else if (targetTid != null) {
+        dstTrack = compatibleSessionTrack(targetTid, sl.kind);
+        if (!dstTrack) {
+          const targetObj = HX.track ? HX.track(targetTid) : null;
+          const wantLabel = sl.kind === 'midi' ? 'MIDI' : 'audio';
+          const gotLabel = targetObj ? (targetObj.name + ' (' + (targetObj.kind === 'midi' ? 'MIDI' : 'audio') + ')') : 'selected track';
+          HX.toast && HX.toast('Cannot paste ' + wantLabel + ' clip onto ' + gotLabel + ' — track types do not match', 3000);
+          return false;
+        }
       } else {
-        dstTrack = compatibleSessionTrack(targetTid, sl.kind) || compatibleSessionTrack(sl.trackId, sl.kind);
+        dstTrack = compatibleSessionTrack(sl.trackId, sl.kind);
       }
       if (!dstTrack) continue;
       plan.push({ sl, dstTid: dstTrack.id, dstRow });
@@ -2222,9 +2232,21 @@
     for (let i = 0; i < groups.length; i++) {
       const g = groups[i];
       const kind = (g.entries[0].clip && g.entries[0].clip.kind === 'midi') ? 'midi' : 'audio';
-      const dstTrack = multiTrack
-        ? compatibleSessionTrack(g.srcTid, kind)
-        : (compatibleSessionTrack(targetTid, kind) || compatibleSessionTrack(g.srcTid, kind));
+      let dstTrack = null;
+      if (multiTrack) {
+        dstTrack = compatibleSessionTrack(g.srcTid, kind);
+      } else if (targetTid != null) {
+        dstTrack = compatibleSessionTrack(targetTid, kind);
+        if (!dstTrack) {
+          const targetObj = HX.track ? HX.track(targetTid) : null;
+          const wantLabel = kind === 'midi' ? 'MIDI' : 'audio';
+          const gotLabel = targetObj ? (targetObj.name + ' (' + (targetObj.kind === 'midi' ? 'MIDI' : 'audio') + ')') : 'selected track';
+          HX.toast && HX.toast('Cannot paste ' + wantLabel + ' clip onto ' + gotLabel + ' — track types do not match', 3000);
+          return false;
+        }
+      } else {
+        dstTrack = compatibleSessionTrack(g.srcTid, kind);
+      }
       if (!dstTrack) continue;
       resolved.push({ srcTid: g.srcTid, dstTid: dstTrack.id, dstTrack, kind, entries: g.entries });
     }
@@ -4101,11 +4123,9 @@
                 return match ? { name: match.name || t.name, len: match.len || sec.len || 16, clipId: match.id } : null;
               }),
             }));
-          } else if (HX.buildScenesFromSession) {
-            HX.buildScenesFromSession();
           }
           render();
-          HX.toast && HX.toast(secs.length ? `Created ${secs.length} unique loopable scenes across ${tracksWithClips.length} tracks` : 'Loaded scenes from song', 2800);
+          HX.toast && HX.toast(secs.length ? `Created ${secs.length} unique loopable scenes across ${tracksWithClips.length} tracks` : 'Auto Scenes: no loopable song sections detected', 2800);
         }
       }
     };

@@ -51,6 +51,7 @@
   background: radial-gradient(circle at 50% 0%, color-mix(in srgb, var(--bg2, #1d222c) 55%, #090b0f), #07090d 85%);
   color: #e8edf5;
   font-family: var(--ui, "Inter", system-ui, sans-serif);
+  -webkit-user-select: none;
   user-select: none;
   overflow: hidden;
   padding: clamp(4px, calc(8px * var(--mr-scale)), 12px);
@@ -537,6 +538,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+  min-width: 0;
   padding: 2px 10px 4px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.14);
 }
@@ -554,6 +556,8 @@
   border-radius: 3px;
   background: rgba(0, 0, 0, 0.35);
   color: #f5a623;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .mr-finish-silver .mr-mod-code {
@@ -566,6 +570,8 @@
   font-weight: 700;
   letter-spacing: 0.05em;
   text-transform: uppercase;
+  min-width: 0;
+  flex: 0 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -715,13 +721,18 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
+  min-width: 0;
+  width: 100%;
 }
 
 .mr-sw-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 3px 5px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .mr-sw-lbl {
@@ -730,10 +741,15 @@
   text-transform: uppercase;
   letter-spacing: 0.04em;
   opacity: 0.85;
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 .mr-sw-seg {
   display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
+  min-width: 0;
   background: rgba(0, 0, 0, 0.32);
   border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 4px;
@@ -754,7 +770,10 @@
   font-family: var(--mono, monospace);
   font-size: var(--mr-fs-2xs);
   font-weight: 600;
-  padding: 2px 5px;
+  padding: 2px 3.5px;
+  line-height: 1.15;
+  white-space: nowrap;
+  flex: 0 1 auto;
   cursor: pointer;
 }
 

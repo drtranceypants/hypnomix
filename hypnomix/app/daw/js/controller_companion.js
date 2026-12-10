@@ -716,6 +716,7 @@
   const st = {
     selectedController: CONTROLLERS[savedCtrl] ? savedCtrl : 'push3',
     mounted: false,
+    previousView: 'arrange',
     hostEl: null,
     rootEl: null,
     rafId: null,
@@ -1218,6 +1219,7 @@
 
     syncMenuButtonUI();
     if (menu.open) renderMenuPopoverContents();
+    syncLooperTourConnectionState();
     if (st.mounted) {
       syncSurfaceUI();
       if (st.mode === 'looper') maybePromptLooperTour();
@@ -3271,6 +3273,11 @@
 
         pad.style.setProperty('--pad-rgb', rgb[0] + ',' + rgb[1] + ',' + rgb[2]);
         pad.textContent = label;
+        const cleanPadLabel = label ? String(label).replace(/\s+/g, ' ').trim() : '';
+        pad.setAttribute(
+          'aria-label',
+          cleanPadLabel ? (cleanPadLabel + ' (Row ' + (r + 1) + ' Col ' + (c + 1) + ')') : ('Pad Row ' + (r + 1) + ' Col ' + (c + 1))
+        );
         pad.classList.toggle('is-root-pad', !!fb.isRoot);
         pad.classList.toggle('is-src-active', !!fb.activeSource);
 
@@ -3384,7 +3391,12 @@
         closeLayoutMenu();
       };
       ui.layoutDocKey = (e) => {
-        if (ui.layoutMenuOpen && e && e.key === 'Escape') closeLayoutMenu();
+        if (ui.layoutMenuOpen && e && e.key === 'Escape' && !e.shiftKey) {
+          if (typeof e.preventDefault === 'function') e.preventDefault();
+          if (typeof e.stopPropagation === 'function') e.stopPropagation();
+          if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+          closeLayoutMenu();
+        }
       };
       if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
         document.addEventListener('pointerdown', ui.layoutDocPointer);
@@ -4107,6 +4119,7 @@
           className: 'cc-pad',
           'data-row': String(r),
           'data-col': String(c),
+          'aria-label': 'Pad Row ' + (r + 1) + ' Col ' + (c + 1),
         });
         pad.style.setProperty('--pad-rgb', '48,58,76');
         pad.style.setProperty('--hold-pct', '0%');
@@ -5415,6 +5428,25 @@
         }
       }));
     }
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      const onSurfaceKeyDown = (e) => {
+        if (!e || e.defaultPrevented) return;
+        if (e.key !== 'Escape' || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey) return;
+        if (!st.mounted) return;
+        const curView = HX.S && HX.S.ui && HX.S.ui.view;
+        if (curView && curView !== 'controller') return;
+        if (HX.modalOpen && HX.modalOpen()) return;
+        const t = e.target;
+        const tag = t && t.tagName ? String(t.tagName).toUpperCase() : '';
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (t && t.isContentEditable)) return;
+        if (looperTour.open || ui.layoutMenuOpen || menu.open) return;
+        if (typeof e.preventDefault === 'function') e.preventDefault();
+        if (typeof e.stopPropagation === 'function') e.stopPropagation();
+        close();
+      };
+      document.addEventListener('keydown', onSurfaceKeyDown);
+      mountUnsubs.push(() => document.removeEventListener('keydown', onSurfaceKeyDown));
+    }
   }
 
   function unsubscribeSurfaceEvents() {
@@ -5438,6 +5470,10 @@
 
   function mount(hostEl, controllerId) {
     if (!hostEl) return null;
+    const curView = HX.S && HX.S.ui && HX.S.ui.view;
+    if (curView && curView !== 'controller') {
+      st.previousView = curView;
+    }
     // Sync initial scale (root + scale + inKey + octave) to HX.mpeSynth so pad note labels match the dropdown from frame 0
     if (HX.mpeSynth && typeof HX.mpeSynth.setScaleConfig === 'function') {
       try {
@@ -5509,6 +5545,10 @@
   }
 
   function open(controllerId, initialMode) {
+    const curView = HX.S && HX.S.ui && HX.S.ui.view;
+    if (curView && curView !== 'controller') {
+      st.previousView = curView;
+    }
     if (controllerId && CONTROLLERS[controllerId]) {
       selectController(controllerId);
     }
@@ -5518,6 +5558,19 @@
     if (initialMode && typeof initialMode === 'string') {
       setMode(initialMode);
     }
+  }
+
+  function close() {
+    const target = (st.previousView && st.previousView !== 'controller') ? st.previousView : 'arrange';
+    if (typeof HX.setView === 'function') {
+      HX.setView(target);
+      return true;
+    }
+    if (st.mounted) {
+      unmount();
+      return true;
+    }
+    return false;
   }
 
   function registerController(spec) {
@@ -5911,7 +5964,12 @@
       closeMenu();
     };
     menu.onDocKey = (e) => {
-      if (menu.open && e && e.key === 'Escape') closeMenu();
+      if (menu.open && e && e.key === 'Escape' && !e.shiftKey) {
+        if (typeof e.preventDefault === 'function') e.preventDefault();
+        if (typeof e.stopPropagation === 'function') e.stopPropagation();
+        if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+        closeMenu();
+      }
     };
     menu.onResize = () => {
       if (menu.open) positionMenuPopover();
@@ -5957,11 +6015,13 @@
   }
 
   /* ── First-Time Pad-Controller Looper Guided Tour ── */
+  const _seenLooperToursMem = new Set();
   const looperTour = {
     open: false,
     phase: 'closed', // 'closed' | 'prompt' | 'steps'
     stepIdx: 0,
     controller: null,
+    openedWhileConnected: false,
     overlayEl: null,
     highlightedEl: null,
     keyHandler: null,
@@ -5998,12 +6058,26 @@
 
   function hasSeenLooperTour(ctrlKey) {
     if (!ctrlKey) return false;
+    if (_seenLooperToursMem.has(ctrlKey)) return true;
     return readLS(LS_LOOPER_TOUR_PREFIX + ctrlKey, '') === '1';
   }
 
   function markLooperTourSeen(ctrlKey) {
     if (!ctrlKey) return;
+    _seenLooperToursMem.add(ctrlKey);
     writeLS(LS_LOOPER_TOUR_PREFIX + ctrlKey, '1');
+  }
+
+  function syncLooperTourConnectionState() {
+    if (!looperTour.open) return;
+    const liveCtrl = detectConnectedPadController();
+    const tourKey = looperTour.controller && looperTour.controller.key;
+    const tourFamily = looperTour.controller && looperTour.controller.family;
+    const pushDisconnected = !st.hardwareConnected && (tourFamily === 'push3' || tourFamily === 'push2');
+    const controllerGone = !liveCtrl || (tourKey && liveCtrl.key !== tourKey);
+    if ((looperTour.openedWhileConnected || looperTour.phase === 'prompt') && (pushDisconnected || controllerGone)) {
+      closeLooperTour(false);
+    }
   }
 
   function buildLooperTourSteps(ctrl) {
@@ -6142,6 +6216,7 @@
     }
     looperTour.overlayEl = null;
     looperTour.open = false;
+    looperTour.openedWhileConnected = false;
     looperTour.phase = 'closed';
   }
 
@@ -6269,7 +6344,13 @@
 
     if (!looperTour.keyHandler && typeof document.addEventListener === 'function') {
       looperTour.keyHandler = (e) => {
-        if (e && e.key === 'Escape' && looperTour.open) closeLooperTour(true);
+        if (!e || e.defaultPrevented) return;
+        if (e.key === 'Escape' && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && looperTour.open) {
+          if (typeof e.preventDefault === 'function') e.preventDefault();
+          if (typeof e.stopPropagation === 'function') e.stopPropagation();
+          if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+          closeLooperTour(true);
+        }
       };
       document.addEventListener('keydown', looperTour.keyHandler);
     }
@@ -6282,6 +6363,7 @@
     if (!ctrl) return false;
     if (!force && hasSeenLooperTour(ctrl.key)) return false;
     looperTour.controller = ctrl;
+    looperTour.openedWhileConnected = true;
     looperTour.phase = 'prompt';
     looperTour.stepIdx = 0;
     renderLooperTourCard();
@@ -6289,7 +6371,8 @@
   }
 
   function startLooperTour(controllerOverride) {
-    let ctrl = controllerOverride || detectConnectedPadController();
+    const detected = detectConnectedPadController();
+    let ctrl = controllerOverride || detected;
     if (!ctrl) {
       const sel = CONTROLLERS[st.selectedController] || CONTROLLERS.push3;
       ctrl = {
@@ -6300,6 +6383,7 @@
       };
     }
     looperTour.controller = ctrl;
+    looperTour.openedWhileConnected = !!(detected && (!controllerOverride || detected.key === ctrl.key));
     looperTour.phase = 'steps';
     looperTour.stepIdx = 0;
     renderLooperTourCard();
@@ -6342,6 +6426,7 @@
     closeDrumEditor,
     registerController,
     open,
+    close,
     setMode,
     toggleLooperLcd,
     pageLooperTracks,
@@ -6361,10 +6446,11 @@
     refresh: () => {
       syncFromPush3Bridge();
       syncMenuButtonUI();
+      syncLooperTourConnectionState();
       if (st.mounted) {
-      syncSurfaceUI();
-      if (st.mode === 'looper') maybePromptLooperTour();
-    }
+        syncSurfaceUI();
+        if (st.mode === 'looper') maybePromptLooperTour();
+      }
     },
     getState: () => ({
       selectedController: st.selectedController,

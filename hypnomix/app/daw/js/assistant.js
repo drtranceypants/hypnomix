@@ -300,6 +300,8 @@
       vResizer.classList.add('dragging');
       try { if (vResizer.setPointerCapture && e.pointerId != null) vResizer.setPointerCapture(e.pointerId); } catch (_) {}
       if (typeof document !== 'undefined' && document && document.body && document.body.style) {
+        document.body.style.webkitUserSelect = 'none';
+        if (typeof document.body.style.setProperty === 'function') document.body.style.setProperty('-webkit-user-select', 'none');
         document.body.style.userSelect = 'none';
         document.body.style.cursor = 'row-resize';
       }
@@ -338,6 +340,8 @@
         const pid = (ev && ev.pointerId != null) ? ev.pointerId : e.pointerId;
         try { if (vResizer.releasePointerCapture && pid != null) vResizer.releasePointerCapture(pid); } catch (_) {}
         if (typeof document !== 'undefined' && document && document.body && document.body.style) {
+          document.body.style.webkitUserSelect = '';
+          if (typeof document.body.style.removeProperty === 'function') document.body.style.removeProperty('-webkit-user-select');
           document.body.style.userSelect = '';
           document.body.style.cursor = '';
         }
@@ -371,6 +375,8 @@
       wResizer.classList.add('dragging');
       try { if (wResizer.setPointerCapture && e.pointerId != null) wResizer.setPointerCapture(e.pointerId); } catch (_) {}
       if (typeof document !== 'undefined' && document && document.body && document.body.style) {
+        document.body.style.webkitUserSelect = 'none';
+        if (typeof document.body.style.setProperty === 'function') document.body.style.setProperty('-webkit-user-select', 'none');
         document.body.style.userSelect = 'none';
         document.body.style.cursor = 'col-resize';
       }
@@ -385,6 +391,8 @@
         const pid = (ev && ev.pointerId != null) ? ev.pointerId : e.pointerId;
         try { if (wResizer.releasePointerCapture && pid != null) wResizer.releasePointerCapture(pid); } catch (_) {}
         if (typeof document !== 'undefined' && document && document.body && document.body.style) {
+          document.body.style.webkitUserSelect = '';
+          if (typeof document.body.style.removeProperty === 'function') document.body.style.removeProperty('-webkit-user-select');
           document.body.style.userSelect = '';
           document.body.style.cursor = '';
         }
@@ -581,6 +589,8 @@
         isResizingAs = true;
         try { if (rh.setPointerCapture && e.pointerId != null) rh.setPointerCapture(e.pointerId); } catch (_) {}
         if (typeof document !== 'undefined' && document && document.body && document.body.style) {
+          document.body.style.webkitUserSelect = 'none';
+          if (typeof document.body.style.setProperty === 'function') document.body.style.setProperty('-webkit-user-select', 'none');
           document.body.style.userSelect = 'none';
           document.body.style.cursor = cur || '';
         }
@@ -617,6 +627,8 @@
           const pid = (ev && ev.pointerId != null) ? ev.pointerId : e.pointerId;
           try { if (rh.releasePointerCapture && pid != null) rh.releasePointerCapture(pid); } catch (_) {}
           if (typeof document !== 'undefined' && document && document.body && document.body.style) {
+            document.body.style.webkitUserSelect = '';
+            if (typeof document.body.style.removeProperty === 'function') document.body.style.removeProperty('-webkit-user-select');
             document.body.style.userSelect = '';
             document.body.style.cursor = '';
           }
@@ -1359,6 +1371,7 @@
       HX.emit('session-light'); HX.emit('select'); HX.emit('devices');
     } catch (e) { HX.log('err', 'reading the mix again · ' + e.message); }
   }
+  HX.refreshFromEngine = refreshFromEngine;
 
   HX.assistantAsk = function (text) {
     if (!text.trim()) return;

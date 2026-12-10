@@ -221,9 +221,12 @@
         opts.push({ value: 'bus:' + b.id, label: (prefix ? prefix + ' ' : '') + b.name });
       };
       // Group buses (if HX.groups is present)
-      if (HX.groups && typeof HX.groups.all === 'function') {
+      if (HX.groups) {
         try {
-          (HX.groups.all() || []).forEach((g) => {
+          const groupList = Array.isArray(HX.groups.list)
+            ? HX.groups.list
+            : (typeof HX.groups.all === 'function' ? (HX.groups.all() || []) : []);
+          groupList.forEach((g) => {
             const bus = g && g.busId && HX.track(g.busId);
             if (bus) addBus(bus, 'Grp:');
           });

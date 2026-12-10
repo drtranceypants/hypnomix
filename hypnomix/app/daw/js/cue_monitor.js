@@ -85,6 +85,7 @@
     metronomeOutput: 'master',
     dimDb: -12,
     mono: false,
+    defaultInputMonitoring: 'auto',
     hardwareOutputs: makeDefaultOutputs(false),
     hardwareChannelCount: 0,
     hasDedicatedCueOut: false,
@@ -117,6 +118,10 @@
       if (METRO_OUTPUTS.includes(saved.metronomeOutput)) state.metronomeOutput = saved.metronomeOutput;
       if (DIM_OPTIONS.includes(Number(saved.dimDb))) state.dimDb = Number(saved.dimDb);
       if (typeof saved.mono === 'boolean') state.mono = saved.mono;
+      if (saved.defaultInputMonitoring != null) {
+        const normMon = normalizeMonitorMode(saved.defaultInputMonitoring);
+        if (normMon) state.defaultInputMonitoring = normMon;
+      }
     } catch (e) {}
   }
 
@@ -132,6 +137,7 @@
         metronomeOutput: state.metronomeOutput,
         dimDb: state.dimDb,
         mono: state.mono,
+        defaultInputMonitoring: state.defaultInputMonitoring,
       }));
     } catch (e) {}
   }
@@ -146,6 +152,7 @@
       metronomeOutput: state.metronomeOutput,
       dimDb: state.dimDb,
       mono: state.mono,
+      defaultInputMonitoring: state.defaultInputMonitoring,
       hardwareOutputs: state.hardwareOutputs.map((p) => ({
         id: p.id,
         label: p.label,
@@ -630,7 +637,7 @@
 
     const clickArgs = {
       enabled: !!(HX.T && HX.T.metro),
-      gain_db: (HX.T && typeof HX.T.clickGainDb === 'number' && isFinite(HX.T.clickGainDb)) ? HX.T.clickGainDb : 0,
+      gain_db: (HX.T && typeof HX.T.clickGainDb === 'number' && isFinite(HX.T.clickGainDb)) ? HX.T.clickGainDb : -12,
     };
 
     if (HX.mcp && HX.mcp.connected && HX.mcp.has && HX.mcp.has('transport_set_click')) {
@@ -830,7 +837,7 @@
       '.cue-vol-row{display:flex;align-items:center;gap:3px;width:100%;}',
       '.cue-mute-btn{flex:none;padding:2px 4px;font-weight:600;}',
       '.cue-mute-btn.on{background:var(--bg3,#262930);background:color-mix(in srgb,var(--warn,#f59e0b) 24%,var(--bg3,#262930));color:var(--warn,#f59e0b);border-color:var(--warn,#f59e0b);}',
-      '.cue-vol-val{flex:1 1 auto;text-align:center;padding:2px 3px;border-radius:4px;border:1px solid var(--line,#2c2e34);background:var(--bg1,#17191d);color:var(--tx0,#f4f6fb);cursor:ns-resize;user-select:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
+      '.cue-vol-val{flex:1 1 auto;text-align:center;padding:2px 3px;border-radius:4px;border:1px solid var(--line,#2c2e34);background:var(--bg1,#17191d);color:var(--tx0,#f4f6fb);cursor:ns-resize;-webkit-user-select:none;user-select:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
       '.cue-vol-val.muted{opacity:0.5;text-decoration:line-through;}',
       '.cue-click-btn{width:100%;text-align:center;font-size:9.5px;}',
       '.cue-click-btn.is-cue,.cue-click-btn.is-both{border-color:var(--acc,#3b82f6);border-color:color-mix(in srgb,var(--acc,#3b82f6) 55%,var(--line2,#3b3e46));color:var(--tx0,#f4f6fb);}',
@@ -1151,6 +1158,59 @@
     return sec;
   }
 
+  function setDefaultInputMonitoring(mode) {
+    const norm = normalizeMonitorMode(mode);
+    if (!norm) return state.defaultInputMonitoring;
+    state.defaultInputMonitoring = norm;
+    persist();
+    emitChange();
+    return state.defaultInputMonitoring;
+  }
+
+  async function configure(opts) {
+    if (!opts || typeof opts !== 'object') return getState();
+    if (opts.soloMode !== undefined && SOLO_MODES.includes(opts.soloMode) && opts.soloMode !== state.soloMode) {
+      await setSoloMode(opts.soloMode);
+    }
+    if (opts.cueOutPair !== undefined) {
+      const normPair = normalizePairId(opts.cueOutPair);
+      if (normPair && normPair !== state.cueOutPair) await setCueOutPair(normPair);
+    }
+    const volRaw = opts.cueVolume !== undefined ? opts.cueVolume : opts.cueVolumeDb;
+    if (volRaw !== undefined && Number.isFinite(Number(volRaw))) {
+      const v = round1(clamp(Number(volRaw), -48, 6));
+      if (v !== state.cueVolumeDb) await setCueVolume(v);
+    }
+    if (opts.cueMute !== undefined && !!opts.cueMute !== state.cueMute) {
+      await setCueMute(!!opts.cueMute);
+    }
+    if (opts.metronomeOutput !== undefined && METRO_OUTPUTS.includes(opts.metronomeOutput) && opts.metronomeOutput !== state.metronomeOutput) {
+      await setMetronomeOutput(opts.metronomeOutput);
+    }
+    if (opts.dimDb !== undefined && DIM_OPTIONS.includes(Number(opts.dimDb)) && Number(opts.dimDb) !== state.dimDb) {
+      setDimDb(Number(opts.dimDb));
+    }
+    if (opts.mono !== undefined && !!opts.mono !== state.mono) {
+      await setMono(!!opts.mono);
+    }
+    const defMon = opts.inputMonitoringDefault !== undefined ? opts.inputMonitoringDefault : opts.defaultInputMonitoring;
+    if (defMon !== undefined) {
+      const normMon = normalizeMonitorMode(defMon);
+      if (normMon && normMon !== state.defaultInputMonitoring) setDefaultInputMonitoring(normMon);
+    }
+    return getState();
+  }
+
+  function init() {
+    loadPersisted();
+    ensureStyles();
+    syncDomIndicators();
+    if (isConnected()) {
+      refreshOutputs().catch(() => {});
+    }
+    return getState();
+  }
+
   /* ── Init & Lifecycle Listeners ── */
   loadPersisted();
   syncDomIndicators();
@@ -1171,6 +1231,8 @@
     DIM_OPTIONS,
     MON_MODES,
     MON_LABELS,
+    init,
+    configure,
     getState,
     parseHardwareOutputs,
     refreshOutputs,
@@ -1186,6 +1248,7 @@
     setMetronomeOutput,
     setDimDb,
     setMono,
+    setDefaultInputMonitoring,
     setTrackMonitor,
     renderMonitorPills,
     renderMonitorCycleBtn,

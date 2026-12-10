@@ -605,7 +605,15 @@
   let lastTickMs = 0;
   let seqTimer = null;
   let telemetryTimer = null;
+  const gateTimers = new Set();
   let cableSeq = 1;
+
+  function clearGateTimers() {
+    gateTimers.forEach((id) => {
+      try { clearTimeout(id); } catch (_) {}
+    });
+    gateTimers.clear();
+  }
 
   const signalLevels = Object.create(null);
   const drumLevels = { kick: 0, snare: 0, hat: 0 };
@@ -681,8 +689,50 @@
     return { from: b, to: a };
   }
 
+  const DELAY_MODULES = { delay: true, reverb: true };
+
+  function wouldCreateZeroDelayCycle(fromJack, toJack, cablesList) {
+    if (!fromJack || !toJack) return false;
+    const fromMod = fromJack.modId;
+    const toMod = toJack.modId;
+    if (fromMod === toMod) return true;
+    /* Cycles that traverse delay or reverb have non-zero delay and are valid in WebAudio */
+    if (DELAY_MODULES[fromMod] || DELAY_MODULES[toMod]) return false;
+
+    const adj = Object.create(null);
+    const list = Array.isArray(cablesList) ? cablesList : state.cables;
+    for (let i = 0; i < list.length; i++) {
+      const c = list[i];
+      const src = parseJack(c && c.from);
+      const dst = parseJack(c && c.to);
+      if (!src || !dst) continue;
+      if (DELAY_MODULES[src.modId] || DELAY_MODULES[dst.modId]) continue;
+      if (!adj[src.modId]) adj[src.modId] = [];
+      adj[src.modId].push(dst.modId);
+    }
+
+    const visited = new Set([toMod]);
+    const queue = [toMod];
+    while (queue.length > 0) {
+      const cur = queue.shift();
+      const nexts = adj[cur];
+      if (!nexts) continue;
+      for (let i = 0; i < nexts.length; i++) {
+        const nxt = nexts[i];
+        if (nxt === fromMod) return true;
+        if (!visited.has(nxt)) {
+          visited.add(nxt);
+          queue.push(nxt);
+        }
+      }
+    }
+    return false;
+  }
+
   function canConnect(addrA, addrB) {
-    return normalizePair(addrA, addrB) !== null;
+    const pair = normalizePair(addrA, addrB);
+    if (!pair) return false;
+    return !wouldCreateZeroDelayCycle(pair.from, pair.to, state.cables);
   }
 
   /* ── Web Audio Graph State ── */
@@ -743,6 +793,7 @@
       try { o.stop(); o.disconnect(); } catch (_) {}
     });
     nodes.vcoOscs = [];
+    try { nodes.vcoFmGain.disconnect(); } catch (_) {}
 
     const count = Math.round(clamp(v.unison, 1, 7));
     const baseHz = clamp(midiToHz(lastMidiNote + v.coarse + v.fine / 100), 16, 16000);
@@ -807,8 +858,11 @@
     nodes.delayDampR.frequency.setTargetAtTime(clamp(d.damp, 800, 16000), now, 0.02);
     nodes.delayWowGain.gain.setTargetAtTime(clamp(d.wow, 0, 1) * 0.004, now, 0.03);
     const mix = clamp(d.mix, 0, 1);
-    nodes.delayDryGain.gain.setTargetAtTime(1 - mix * 0.5, now, 0.02);
+    const dryGain = 1 - mix * 0.5;
+    nodes.delayDryGain.gain.setTargetAtTime(dryGain, now, 0.02);
+    nodes.delayDryGainR.gain.setTargetAtTime(dryGain, now, 0.02);
     nodes.delayWetGain.gain.setTargetAtTime(mix, now, 0.02);
+    nodes.delayWetGainR.gain.setTargetAtTime(mix, now, 0.02);
   }
 
   function updateReverbGraph(rebuildIR) {
@@ -818,7 +872,9 @@
     nodes.reverbPredelay.delayTime.setTargetAtTime(clamp(r.predelay, 0, 0.12), now, 0.02);
     nodes.reverbDamp.frequency.setTargetAtTime(clamp(r.damp, 1200, 16000), now, 0.02);
     const mix = clamp(r.mix, 0, 1);
-    nodes.reverbDryGain.gain.setTargetAtTime(1 - mix * 0.5, now, 0.02);
+    const dryGain = 1 - mix * 0.5;
+    nodes.reverbDryGain.gain.setTargetAtTime(dryGain, now, 0.02);
+    nodes.reverbDryGainR.gain.setTargetAtTime(dryGain, now, 0.02);
     nodes.reverbWetGain.gain.setTargetAtTime(mix, now, 0.02);
     if (rebuildIR) {
       try {
@@ -924,10 +980,12 @@
     const adsrSrc = audioCtx.createConstantSource();
     adsrSrc.offset.value = 0;
     adsrSrc.start();
+    const adsrEnvTap = audioCtx.createGain();
     const adsrInv = audioCtx.createGain();
     adsrInv.gain.value = -1;
+    adsrSrc.connect(adsrEnvTap);
     adsrSrc.connect(adsrInv);
-    outJacks['adsr.env_out'] = adsrSrc;
+    outJacks['adsr.env_out'] = adsrEnvTap;
     outJacks['adsr.inv_out'] = adsrInv;
     inJacks['adsr.gate_in'] = audioCtx.createGain();
     inJacks['adsr.retrig_in'] = audioCtx.createGain();
@@ -981,9 +1039,11 @@
     /* Drums */
     const drumsMix = audioCtx.createGain();
     const drumsKickOut = audioCtx.createGain();
+    const drumsKickTap = audioCtx.createGain();
     drumsKickOut.connect(drumsMix);
+    drumsKickOut.connect(drumsKickTap);
     outJacks['drums.mix_out'] = drumsMix;
-    outJacks['drums.kick_out'] = drumsKickOut;
+    outJacks['drums.kick_out'] = drumsKickTap;
     inJacks['drums.kick_in'] = audioCtx.createGain();
     inJacks['drums.snare_in'] = audioCtx.createGain();
     inJacks['drums.hat_in'] = audioCtx.createGain();
@@ -993,7 +1053,9 @@
     const delayInL = audioCtx.createGain();
     const delayInR = audioCtx.createGain();
     const delayDryGain = audioCtx.createGain();
+    const delayDryGainR = audioCtx.createGain();
     const delayWetGain = audioCtx.createGain();
+    const delayWetGainR = audioCtx.createGain();
     const delayL = audioCtx.createDelay(2.0);
     const delayR = audioCtx.createDelay(2.0);
     const delayFbL = audioCtx.createGain();
@@ -1022,14 +1084,16 @@
 
     delayInL.connect(delayDryGain);
     delayDryGain.connect(delayOutL);
-    delayInR.connect(delayOutR); /* dry R */
+    delayInR.connect(delayDryGainR);
+    delayDryGainR.connect(delayOutR);
     delayInL.connect(delayL);
     delayInR.connect(delayR);
     delayL.connect(delayDampL);
     delayR.connect(delayDampR);
     delayDampL.connect(delayWetGain);
     delayWetGain.connect(delayOutL);
-    delayDampR.connect(delayOutR);
+    delayDampR.connect(delayWetGainR);
+    delayWetGainR.connect(delayOutR);
     delayDampL.connect(delayFbL);
     delayDampR.connect(delayFbR);
     delayFbL.connect(delayR);
@@ -1046,6 +1110,7 @@
     const reverbInL = audioCtx.createGain();
     const reverbInR = audioCtx.createGain();
     const reverbDryGain = audioCtx.createGain();
+    const reverbDryGainR = audioCtx.createGain();
     const reverbWetGain = audioCtx.createGain();
     const reverbPredelay = audioCtx.createDelay(0.25);
     const reverbConvolver = audioCtx.createConvolver();
@@ -1060,7 +1125,8 @@
 
     reverbInL.connect(reverbDryGain);
     reverbDryGain.connect(reverbOutL);
-    reverbInR.connect(reverbOutR);
+    reverbInR.connect(reverbDryGainR);
+    reverbDryGainR.connect(reverbOutR);
     reverbInL.connect(reverbPredelay);
     reverbInR.connect(reverbPredelay);
     reverbPredelay.connect(reverbDamp);
@@ -1153,6 +1219,11 @@
       lfoUniGain,
       lfoOffset,
       adsrSrc,
+      adsrInv,
+      seqPitch,
+      seqAccent,
+      drumsMix,
+      drumsKickOut,
       vcfDrive,
       vcf1,
       vcf2,
@@ -1165,13 +1236,17 @@
       delayFbR,
       delayDampL,
       delayDampR,
+      delayWowOsc,
       delayWowGain,
       delayDryGain,
+      delayDryGainR,
       delayWetGain,
+      delayWetGainR,
       reverbPredelay,
       reverbConvolver,
       reverbDamp,
       reverbDryGain,
+      reverbDryGainR,
       reverbWetGain,
       mixerChGains,
       mixerPans,
@@ -1284,12 +1359,17 @@
         const dec = clamp(d.kickDecay, 0.08, 0.8);
         osc.frequency.setValueAtTime(f0 * 3.6, now);
         osc.frequency.exponentialRampToValueAtTime(f0, now + 0.045);
-        gain.gain.setValueAtTime(0.001, now);
-        gain.gain.linearRampToValueAtTime(level, now + 0.003);
-        gain.gain.exponentialRampToValueAtTime(0.0005, now + dec);
+        if (level > 0.0001) {
+          gain.gain.setValueAtTime(0.0001, now);
+          gain.gain.linearRampToValueAtTime(level, now + 0.003);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + dec);
+        } else {
+          gain.gain.setValueAtTime(0, now);
+          gain.gain.linearRampToValueAtTime(0, now + dec);
+        }
         osc.connect(shaper);
         shaper.connect(gain);
-        gain.connect(nodes.outJacks['drums.kick_out']);
+        gain.connect(nodes.drumsKickOut);
         osc.start(now);
         osc.stop(now + dec + 0.02);
       } else if (vName === 'snare') {
@@ -1302,8 +1382,14 @@
         toneA.frequency.exponentialRampToValueAtTime(st, now + 0.05);
         toneB.frequency.setValueAtTime(st * 1.72, now);
         const bodyGain = ctx.createGain();
-        bodyGain.gain.setValueAtTime(level * 0.5, now);
-        bodyGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+        const bodyLevel = level * 0.5;
+        if (bodyLevel > 0.0001) {
+          bodyGain.gain.setValueAtTime(bodyLevel, now);
+          bodyGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+        } else {
+          bodyGain.gain.setValueAtTime(0, now);
+          bodyGain.gain.linearRampToValueAtTime(0, now + 0.14);
+        }
         toneA.connect(bodyGain);
         toneB.connect(bodyGain);
         bodyGain.connect(nodes.outJacks['drums.mix_out']);
@@ -1319,8 +1405,14 @@
         bp.frequency.setValueAtTime(1800 + clamp(d.snareSnap, 0, 1) * 1800, now);
         bp.Q.value = 1.2;
         const nGain = ctx.createGain();
-        nGain.gain.setValueAtTime(level * clamp(d.snareSnap, 0.05, 1) * 0.85, now);
-        nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+        const noiseLevel = level * clamp(d.snareSnap, 0.05, 1) * 0.85;
+        if (noiseLevel > 0.0001) {
+          nGain.gain.setValueAtTime(noiseLevel, now);
+          nGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
+        } else {
+          nGain.gain.setValueAtTime(0, now);
+          nGain.gain.linearRampToValueAtTime(0, now + 0.18);
+        }
         noise.connect(bp);
         bp.connect(nGain);
         nGain.connect(nodes.outJacks['drums.mix_out']);
@@ -1334,8 +1426,14 @@
         hpf.type = 'highpass';
         hpf.frequency.setValueAtTime(clamp(d.hatTone, 4000, 12000), now);
         const hGain = ctx.createGain();
-        hGain.gain.setValueAtTime(level * 0.28, now);
-        hGain.gain.exponentialRampToValueAtTime(0.0008, now + dec);
+        const hatLevel = level * 0.28;
+        if (hatLevel > 0.0001) {
+          hGain.gain.setValueAtTime(hatLevel, now);
+          hGain.gain.exponentialRampToValueAtTime(0.0001, now + dec);
+        } else {
+          hGain.gain.setValueAtTime(0, now);
+          hGain.gain.linearRampToValueAtTime(0, now + dec);
+        }
         hpf.connect(hGain);
         hGain.connect(nodes.outJacks['drums.mix_out']);
         ratios.forEach((r) => {
@@ -1461,8 +1559,10 @@
         const stepBeats = SEQ_RATE_BEATS[state.modules.seq.rate] || 0.25;
         const gateMs = Math.max(25, (60000 / bpm) * stepBeats * clamp(state.modules.seq.gateLen, 0.1, 0.95));
         const gTimer = setTimeout(() => {
+          gateTimers.delete(gTimer);
           if (playing && heldNotes.length === 0) triggerAdsrGate(false, false);
         }, gateMs);
+        gateTimers.add(gTimer);
         if (gTimer && typeof gTimer.unref === 'function') gTimer.unref();
       }
       /* Trigger connected drum voices when seq clock/gate drives drums */
@@ -1658,6 +1758,7 @@
     if (Array.isArray(src.cables)) {
       const nextCables = [];
       const seen = new Set();
+      const seenIds = new Set();
       for (let i = 0; i < src.cables.length; i++) {
         const raw = src.cables[i];
         if (!raw || typeof raw !== 'object') continue;
@@ -1665,9 +1766,17 @@
         if (!pair) continue;
         const key = pair.from.addr + '->' + pair.to.addr;
         if (seen.has(key)) continue;
+        if (wouldCreateZeroDelayCycle(pair.from, pair.to, nextCables)) continue;
         seen.add(key);
+        let id = raw.id ? String(raw.id) : '';
+        if (!id || seenIds.has(id)) {
+          do {
+            id = 'c_' + cableSeq++;
+          } while (seenIds.has(id));
+        }
+        seenIds.add(id);
         nextCables.push({
-          id: raw.id ? String(raw.id) : 'c_' + cableSeq++,
+          id,
           from: pair.from.addr,
           to: pair.to.addr,
           type: pair.from.type,
@@ -1789,8 +1898,16 @@
     if (!pair) return null;
     const existing = state.cables.find((c) => c.from === pair.from.addr && c.to === pair.to.addr);
     if (existing) return clone(existing);
+    if (wouldCreateZeroDelayCycle(pair.from, pair.to, state.cables)) return null;
+    const usedIds = new Set(state.cables.map((c) => c.id));
+    let id = (opts && opts.id) ? String(opts.id) : '';
+    if (!id || usedIds.has(id)) {
+      do {
+        id = 'c_' + cableSeq++;
+      } while (usedIds.has(id));
+    }
     const cable = {
-      id: (opts && opts.id) ? String(opts.id) : 'c_' + cableSeq++,
+      id,
       from: pair.from.addr,
       to: pair.to.addr,
       type: pair.from.type,
@@ -1967,13 +2084,19 @@
 
   function stopAudio() {
     setPlaying(false);
+    clearGateTimers();
     if (telemetryTimer) { clearInterval(telemetryTimer); telemetryTimer = null; }
     if (nodes) {
-      try { nodes.vcoOscs.forEach((o) => { o.stop(); o.disconnect(); }); } catch (_) {}
+      nodes.vcoOscs.forEach((o) => {
+        try { o.stop(); o.disconnect(); } catch (_) {}
+      });
       try { nodes.vcoSubOsc.stop(); } catch (_) {}
       try { nodes.lfoOsc.stop(); } catch (_) {}
       try { nodes.lfoOffset.stop(); } catch (_) {}
       try { nodes.adsrSrc.stop(); } catch (_) {}
+      try { if (nodes.seqPitch) nodes.seqPitch.stop(); } catch (_) {}
+      try { if (nodes.seqAccent) nodes.seqAccent.stop(); } catch (_) {}
+      try { if (nodes.delayWowOsc) nodes.delayWowOsc.stop(); } catch (_) {}
     }
     if (ctx && typeof ctx.close === 'function') {
       try { ctx.close().catch(() => {}); } catch (_) {}
@@ -1986,6 +2109,34 @@
     emit('audio-state', { running: false, playing: false });
   }
 
+  function allNotesOff() {
+    clearGateTimers();
+    heldNotes.length = 0;
+    midiActive = false;
+    triggerAdsrGate(false, false);
+    emit('midi', { note: -1, on: false, active: false, allNotesOff: true });
+    return true;
+  }
+
+  function panic() {
+    setPlaying(false);
+    clearGateTimers();
+    heldNotes.length = 0;
+    midiActive = false;
+    adsrStage = 'idle';
+    envVal = 0;
+    envStartLevel = 0;
+    if (ctx && nodes && nodes.adsrSrc && nodes.adsrSrc.offset) {
+      const t = ctx.currentTime;
+      try {
+        nodes.adsrSrc.offset.cancelScheduledValues(t);
+        nodes.adsrSrc.offset.setValueAtTime(0, t);
+      } catch (_) {}
+    }
+    emit('midi', { note: -1, on: false, active: false, panic: true });
+    return true;
+  }
+
   function setPlaying(flag) {
     const next = Boolean(flag);
     if (next === playing) return playing;
@@ -1996,6 +2147,7 @@
       scheduleSeqLoop();
     } else {
       if (seqTimer) { clearTimeout(seqTimer); seqTimer = null; }
+      clearGateTimers();
       if (heldNotes.length === 0) triggerAdsrGate(false, false);
     }
     emit('audio-state', { running, playing });
@@ -2066,6 +2218,8 @@
     deleteUserPreset,
     noteOn,
     noteOff,
+    allNotesOff,
+    panic,
     triggerDrum,
     getFilterResponse,
     getTelemetry,

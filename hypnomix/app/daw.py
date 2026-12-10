@@ -56,7 +56,7 @@ import concurrent.futures, contextlib, errno, hashlib, http.client, io, json, ma
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from hypnomix.core import loopback
+from hypnomix.core import loopback, tools
 _ORIG_LOOPBACK_URLOPEN = loopback.urlopen
 from . import daw_audio
 
@@ -1308,12 +1308,6 @@ def export_prepare_handle(body):
         if not cand.is_absolute():
             cand = Path.home() / cand
         folder_p = cand.resolve()
-    _fits(folder_p)
-    try:
-        folder_p.mkdir(parents=True, exist_ok=True)
-        _probe_dir_writable(folder_p)
-    except OSError as e:
-        return _disk_error_response(e, f"export into {folder_p}", extra={"ok": False})
 
     raw_name = (_text(body, "name", required=False) or "Untitled").strip()
     safe_stem = re.sub(r'[\\/:*?"<>|]+', "_", raw_name).strip() or "Untitled"
@@ -1330,6 +1324,15 @@ def export_prepare_handle(body):
         wav_path = final_path
     else:
         wav_path = folder_p / f".{safe_stem}.{secrets.token_hex(3)}.bounce.wav"
+    _fits(folder_p)
+    _fits(final_path)
+    _fits(wav_path)
+    try:
+        folder_p.mkdir(parents=True, exist_ok=True)
+        _probe_dir_writable(folder_p)
+    except OSError as e:
+        return _disk_error_response(e, f"export into {folder_p}", extra={"ok": False})
+
     mode = (_text(body, "mode", required=False) or "").strip().lower()
     stems_folder = ""
     if mode in ("all", "selected") and fmt != "wav":
@@ -1361,6 +1364,20 @@ def _encode_cmd(ff, wav_p, final_p, fmt, bit_depth):
     raise ValueError(f"unsupported export format: {fmt}")
 
 
+def _parse_export_bit_depth(raw):
+    if raw in (None, ""):
+        return 24
+    if isinstance(raw, bool):
+        raise ValueError("bit_depth: must be a finite whole number")
+    try:
+        v = float(raw)
+        if not math.isfinite(v):
+            raise ValueError("bit_depth: must be a finite whole number")
+        return int(v)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("bit_depth: must be a finite whole number")
+
+
 def _finalize_stems(body, fmt):
     """Stems in FLAC or MP3: the engine wrote WAV stems into a hidden ".stems-*" folder (export-prepare); each is encoded into
     the folder above it under the same name, then the WAVs and that folder go. Only files in such a folder are read or removed."""
@@ -1369,7 +1386,7 @@ def _finalize_stems(body, fmt):
     ff = _find_ffmpeg()
     if not ff:
         raise RuntimeError("ffmpeg is required to encode FLAC or MP3 stems")
-    bit_depth = int(body.get("bit_depth") or 24)
+    bit_depth = _parse_export_bit_depth(body.get("bit_depth"))
     wavs = []
     for raw in body.get("wav_paths") or []:
         if not isinstance(raw, str) or not raw.strip():
@@ -1388,7 +1405,7 @@ def _finalize_stems(body, fmt):
             continue
         try:
             proc = subprocess.run(_encode_cmd(ff, wav_p, final_p, fmt, bit_depth), capture_output=True, text=True,
-                                  encoding="utf-8", errors="replace", timeout=300)
+                                  encoding="utf-8", errors="replace", timeout=300, **tools.no_window_kwargs())
             if proc.returncode != 0 or not final_p.is_file():
                 failed.append(f"{wav_p.name}: " + ((proc.stderr or "encoding failed").strip()[-200:]))
                 continue
@@ -1414,39 +1431,49 @@ def export_finalize_handle(body):
     if not isinstance(body, dict):
         raise ValueError("body must be a JSON object")
     fmt = (_text(body, "format", required=False) or "wav").strip().lower()
-    if isinstance(body.get("wav_paths"), list):
+    if "wav_paths" in body and body["wav_paths"] is not None:
+        if not isinstance(body["wav_paths"], list):
+            raise ValueError("wav_paths must be a list")
         return _finalize_stems(body, fmt)
     if fmt == "wav":
-        return 200, {"ok": True, "path": _text(body, "final_path", required=False) or _text(body, "wav_path", required=False) or ""}
+        final_raw = _text(body, "final_path", required=False)
+        wav_raw = _text(body, "wav_path", required=False)
+        return 200, {"ok": True, "path": final_raw or wav_raw or ""}
+    if fmt not in ("flac", "mp3"):
+        raise ValueError(f"unsupported export format: {fmt}")
+
+    bit_depth = _parse_export_bit_depth(body.get("bit_depth"))
+    wav_raw = _text(body, "wav_path")
+    final_raw = _text(body, "final_path")
+    _fits(wav_raw)
+    _fits(final_raw)
+    wav_p = Path(wav_raw).expanduser().resolve()
+    final_p = Path(final_raw).expanduser().resolve()
+    _fits(wav_p)
+    _fits(final_p)
+    if not (wav_p.name.startswith(".") and wav_p.name.lower().endswith(".bounce.wav")):
+        raise ValueError(f"not a temporary bounce file this export wrote: {wav_p.name}")
+    if wav_p.parent != final_p.parent:
+        raise ValueError("final_path must be in the same folder as wav_path")
+    if final_p.suffix.lower() != f".{fmt}":
+        raise ValueError(f"final_path must end with .{fmt}")
+    if not wav_p.is_file():
+        return 404, {"ok": False, "error": f"bounced WAV file not found: {wav_p.name}"}
 
     ff = _find_ffmpeg()
     if not ff:
         raise RuntimeError("ffmpeg is required to encode FLAC or MP3 exports")
 
-    bit_depth = int(body.get("bit_depth") or 24)
-    wav_p = Path(_text(body, "wav_path")).expanduser().resolve()
-    final_p = Path(_text(body, "final_path")).expanduser().resolve()
-    if not wav_p.is_file():
-        raise FileNotFoundError(f"bounced WAV file not found: {wav_p.name}")
     final_p.parent.mkdir(parents=True, exist_ok=True)
-    cmd = [ff, "-y", "-hide_banner", "-loglevel", "error", "-i", str(wav_p)]
-    if fmt == "flac":
-        if bit_depth <= 16:
-            cmd += ["-sample_fmt", "s16"]
-        else:
-            cmd += ["-sample_fmt", "s32"]
-        cmd += [str(final_p)]
-    elif fmt == "mp3":
-        cmd += ["-codec:a", "libmp3lame", "-b:a", "320k", str(final_p)]
-    else:
-        raise ValueError(f"unsupported export format: {fmt}")
+    cmd = _encode_cmd(ff, wav_p, final_p, fmt, bit_depth)
 
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
+        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300,
+                              **tools.no_window_kwargs())
         if proc.returncode != 0 or not final_p.is_file():
             raise RuntimeError((proc.stderr or "encoding failed").strip()[-400:])
     finally:
-        if wav_p != final_p and wav_p.name.startswith(".") and wav_p.name.endswith(".bounce.wav"):
+        if wav_p != final_p and wav_p.name.startswith(".") and wav_p.name.lower().endswith(".bounce.wav"):
             wav_p.unlink(missing_ok=True)
     return 200, {"ok": True, "path": str(final_p)}
 
@@ -1465,11 +1492,15 @@ def reveal_path(path_str=None):
         if sys.platform == "darwin":
             cmd = ["open", "-R", str(p)] if p.is_file() else ["open", str(p)]
             subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        elif os.name == "nt":
+        elif sys.platform == "win32" or os.name == "nt":
             if p.is_file():
-                subprocess.Popen(["explorer", "/select,", str(p)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            else:
+                subprocess.Popen(["explorer", f"/select,{p}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                 **tools.no_window_kwargs())
+            elif hasattr(os, "startfile"):
                 os.startfile(str(p))
+            else:
+                subprocess.Popen(["explorer", str(p)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                 **tools.no_window_kwargs())
         else:
             subprocess.Popen(["xdg-open", str(p.parent if p.is_file() else p)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except OSError as e:
@@ -1484,7 +1515,13 @@ def extra_args():
     env_raw = os.environ.get("HYPNOMIX_ENGINE_ARGS")
     conf = _conf()
     raw = env_raw if env_raw is not None else (conf.get("args") or "")
-    args = shlex.split(raw) if isinstance(raw, str) else [str(x) for x in raw]
+    if isinstance(raw, str):
+        is_posix = os.name != "nt"
+        args = shlex.split(raw, posix=is_posix)
+        if not is_posix:
+            args = [a[1:-1] if len(a) >= 2 and a[0] == a[-1] and a[0] in ("'", '"') else a for a in args]
+    else:
+        args = [str(x) for x in raw]
     studio = conf.get("studio_settings")
     if isinstance(studio, dict) and studio:
         args = args + daw_audio.engine_audio_args(settings=studio, existing_args=args)
@@ -1492,9 +1529,9 @@ def extra_args():
 
 
 def _fits(path):
-    """ValueError when a part of this path is longer than any file system holds (255 characters). A Mac says so by itself;
-    Windows answers "not found" for such a name, which would read as an ordinary missing folder."""
-    if any(len(part) > 255 for part in re.split(r"[\\/]", str(path))):
+    """ValueError when a part of this path is longer than any file system holds (255 characters / UTF-8 bytes). A Mac
+    says so by itself; Windows answers "not found" for such a name, which would read as an ordinary missing folder."""
+    if any(len(part) > 255 or len(part.encode("utf-8")) > 255 for part in re.split(r"[\\/]", str(path))):
         raise ValueError("not a usable path (a name in it is longer than a file system allows)")
 
 
@@ -1870,12 +1907,24 @@ def _failed_ids(code, raw):
 # What the engine is given of the app's environment: no keys, tokens or passwords (the engine loads other people's
 # plug-ins in its own process), whatever else the app's shell had.
 ENV_KEEP = frozenset("""PATH HOME USER LOGNAME LANG LANGUAGE TZ TMPDIR TMP TEMP SHELL TERM __CF_USER_TEXT_ENCODING
-                        SYSTEMROOT WINDIR COMSPEC PATHEXT USERPROFILE APPDATA LOCALAPPDATA""".split())
+                        SYSTEMROOT WINDIR COMSPEC PATHEXT USERPROFILE APPDATA LOCALAPPDATA
+                        COMMONPROGRAMFILES COMMONPROGRAMFILES(X86) COMMONPROGRAMW6432
+                        PROGRAMFILES PROGRAMFILES(X86) PROGRAMDATA SYSTEMDRIVE
+                        HOMEDRIVE HOMEPATH ALLUSERSPROFILE PUBLIC""".split())
+ENV_KEEP_UPPER = frozenset(k.upper() for k in ENV_KEEP)
 ENV_PREFIXES = ("LC_", "HYPNOMIX_", "ARDOUR_", "JACK_", "PIPEWIRE_", "PULSE_", "XDG_")
+ENV_PREFIXES_UPPER = tuple(p.upper() for p in ENV_PREFIXES)
 ENV_SECRET = re.compile(r"KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH", re.I)
 
 
 def engine_env():
+    if os.name == "nt":
+        out = {k: v for k, v in os.environ.items()
+               if (k.upper() in ENV_KEEP_UPPER or k.upper().startswith(ENV_PREFIXES_UPPER))
+               and not ENV_SECRET.search(k)}
+        if not any(k.upper() == "PATH" for k in out):
+            out["PATH"] = os.defpath
+        return out
     out = {k: v for k, v in os.environ.items()
            if (k in ENV_KEEP or k.startswith(ENV_PREFIXES)) and not ENV_SECRET.search(k)}
     out.setdefault("PATH", os.defpath)
@@ -2476,7 +2525,17 @@ class Engine:
     def _signal(p, sig):
         try:
             if os.name == "nt":
-                p.kill() if sig == getattr(signal, "SIGKILL", 9) else p.terminate()
+                if sig == getattr(signal, "SIGKILL", 9):
+                    p.kill()
+                else:
+                    ctrl_break = getattr(signal, "CTRL_BREAK_EVENT", None)
+                    if ctrl_break is not None and hasattr(p, "send_signal"):
+                        try:
+                            p.send_signal(ctrl_break)
+                            return
+                        except (ProcessLookupError, PermissionError, OSError, ValueError, TypeError, AttributeError):
+                            pass
+                    p.terminate()
             else:
                 try:
                     os.killpg(p.pid, sig)
@@ -5350,10 +5409,29 @@ def entrancer_get():
     return _entrancer_reply()
 
 
+_ENTRANCER_UI_PRESETS = frozenset({
+    "clean_flat", "custom", "",
+    "genre_dubstep", "genre_house", "genre_trance", "genre_dnb",
+    "genre_trap", "genre_synthwave", "genre_lofi", "genre_ambient",
+    "trance_drift", "acid_tunnel", "euphoric_riser", "hypnotic_dub",
+    "deep_house_warm", "berlin_warehouse", "tech_house_pump", "minimal_filter",
+    "liquid_roller", "neuro_grit", "jungle_dub_echo",
+    "lofi_tape_haze", "trap_dark_wash", "boom_bap_crunch",
+    "dubstep_wobble", "triplet_wobble", "wah_auto_funk", "vowel_talk_bass",
+    "sub_cavern", "wobble_phaser", "riddim_crush",
+    "shoegaze_wall", "ambient_shimmer", "dream_pop_drift",
+})
+
+
 def entrancer_post(body):
     """POST /api/daw/entrancer: update live DJ Mode / Entrancer state and optionally render audio via entrancer_fx.render."""
     if not isinstance(body, dict):
         raise ValueError("body must be a JSON object")
+    from hypnomix.session import entrancer_fx
+    valid_presets = frozenset(entrancer_fx.SECTION_PRESETS) | _ENTRANCER_UI_PRESETS
+    valid_delay_modes = frozenset(entrancer_fx.DELAY_MODES) | {"slap"}
+    valid_delay_divs = frozenset(entrancer_fx.DELAY_DIVS)
+
     params_in = body.get("params") if isinstance(body.get("params"), dict) else body
     owner = body.get("owner")
     track, pix = body.get("engine_track"), body.get("engine_plugin_index")
@@ -5372,7 +5450,7 @@ def entrancer_post(body):
                 staged[k] = bool(v)
             elif isinstance(cur, (int, float)):
                 f = float(v)
-                if f != f or f in (float("inf"), float("-inf")):
+                if not math.isfinite(f):
                     raise ValueError
                 if k == "bpm":
                     if f <= 0.0:
@@ -5384,9 +5462,26 @@ def entrancer_post(body):
                     f = max(0.25, min(512.0, f))
                 staged[k] = int(f) if isinstance(cur, int) else f
             else:
-                staged[k] = str(v)[:32]
-        except (TypeError, ValueError):
-            raise ValueError(f"{k}: bad value")
+                if not isinstance(v, str):
+                    raise ValueError
+                s = v.strip()
+                if k == "preset":
+                    if s not in valid_presets:
+                        raise ValueError(f"preset: unknown preset {v!r}")
+                    staged[k] = s
+                elif k == "delay_mode":
+                    if s not in valid_delay_modes:
+                        raise ValueError(f"delay_mode: unknown delay mode {v!r}")
+                    staged[k] = s
+                elif k == "delay_div":
+                    if s not in valid_delay_divs:
+                        raise ValueError(f"delay_div: unknown delay division {v!r}")
+                    staged[k] = s
+                else:
+                    staged[k] = v[:32]
+        except (TypeError, ValueError, OverflowError) as e:
+            msg = str(e)
+            raise ValueError(msg if msg.startswith(f"{k}:") else f"{k}: bad value")
 
     samples = body.get("samples")
     x = None
@@ -5396,11 +5491,20 @@ def entrancer_post(body):
         import numpy as np
         try:
             x = np.asarray(samples, dtype=np.float64)
-            sr = int(body.get("sr") or 44100)
+            raw_sr = body.get("sr")
+            if raw_sr is None or raw_sr == "":
+                sr = 44100
+            else:
+                if isinstance(raw_sr, bool):
+                    raise ValueError
+                sr_f = float(raw_sr)
+                if not math.isfinite(sr_f):
+                    raise ValueError
+                sr = int(sr_f)
             downbeat_s = float(body.get("downbeat_s") or 0.0)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             raise ValueError("samples: bad value")
-        if downbeat_s != downbeat_s or downbeat_s in (float("inf"), float("-inf")):
+        if not math.isfinite(downbeat_s):
             raise ValueError("downbeat_s: bad value")
         if x.ndim == 1:
             x = np.stack([x, x], axis=1)
@@ -5417,7 +5521,6 @@ def entrancer_post(body):
     out = _entrancer_reply()
     if x is not None:
         import numpy as np
-        from hypnomix.session import entrancer_fx
         bpm = max(20.0, min(400.0, float(_ENTRANCER_STATE.get("bpm") or 124.0)))
         if x.shape[0] == 0:
             y = x.copy()
@@ -5429,6 +5532,7 @@ def entrancer_post(body):
             eff_trance = float(_ENTRANCER_STATE["trance"])
             if eff_trance <= 1e-6 and any_fx:
                 eff_trance = 1.0
+            raw_dmode = str(_ENTRANCER_STATE["delay_mode"])
             render_kw = {
                 "trance": eff_trance,
                 "mix": float(_ENTRANCER_STATE["mix"]),
@@ -5444,7 +5548,7 @@ def entrancer_post(body):
                 "reverb_size": float(_ENTRANCER_STATE["reverb_size"]),
                 "delay_mix": float(_ENTRANCER_STATE["delay_mix"]),
                 "delay_fb": float(_ENTRANCER_STATE["delay_fb"]),
-                "delay_mode": str(_ENTRANCER_STATE["delay_mode"]),
+                "delay_mode": "slapback" if raw_dmode == "slap" else raw_dmode,
                 "delay_div": str(_ENTRANCER_STATE["delay_div"]),
                 "delay_drums_only": bool(_ENTRANCER_STATE["delay_drums_only"]),
                 "phaser_mix": float(_ENTRANCER_STATE["phaser_mix"]),

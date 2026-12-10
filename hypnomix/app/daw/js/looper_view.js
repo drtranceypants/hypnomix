@@ -2572,12 +2572,15 @@
       }
 
       keyHandler = (e) => {
+        if (!e || e.defaultPrevented) return;
         if (!mounted || !isViewActive()) return;
+        if (HX.modalOpen && HX.modalOpen()) return;
         const tag = e.target && e.target.tagName ? e.target.tagName.toLowerCase() : '';
         if (tag === 'input' || tag === 'textarea' || tag === 'select' || (e.target && e.target.isContentEditable)) return;
         if (e.metaKey || e.ctrlKey || e.altKey) return;
         if (e.code && /^Digit[1-8]$/.test(e.code)) {
           e.preventDefault();
+          if (typeof e.stopPropagation === 'function') e.stopPropagation();
           const slotIdx = Number(e.code.slice(5)) - 1;
           if (e.shiftKey) handleDoubleTap(slotIdx);
           else handleSingleTap(slotIdx);

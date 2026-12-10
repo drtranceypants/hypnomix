@@ -47,7 +47,7 @@ Shared computers (see hypnomix/app/access.py for the full threat model and route
   unauthenticated browsers see an unlock screen and every data route (GET and POST) refuses requests without the token
   or session cookie.
 """
-import argparse, errno, json, os, re, secrets, shlex, shutil, signal, socket, subprocess, sys, threading, time
+import argparse, errno, json, math, os, re, secrets, select, shlex, shutil, signal, socket, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
@@ -2150,6 +2150,27 @@ def _pause_for_m4l_if_needed(path):
         dw.pause_engine_for_m4l("m4l")
 
 
+def _sanitize_json_value(obj):
+    if isinstance(obj, float):
+        return obj if math.isfinite(obj) else None
+    if isinstance(obj, dict):
+        return {k: _sanitize_json_value(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_sanitize_json_value(v) for v in obj]
+    if isinstance(obj, tuple):
+        return [_sanitize_json_value(v) for v in obj]
+    return obj
+
+
+def _json_dumps_safe(obj, **kwargs):
+    try:
+        return json.dumps(obj, allow_nan=False, **kwargs)
+    except ValueError as exc:
+        if "not JSON compliant" not in str(exc):
+            raise
+        return json.dumps(_sanitize_json_value(obj), allow_nan=False, **kwargs)
+
+
 def make_handler(port):
     from hypnomix.app.ui import PAGE
     origins = {f"http://127.0.0.1:{port}", f"http://localhost:{port}"}
@@ -2199,7 +2220,7 @@ def make_handler(port):
 
         def send(self, code, body, ctype="application/json", extra=None, nonce=None, close=False):
             if not isinstance(body, (bytes, bytearray)):
-                body = json.dumps(body, default=str).encode()
+                body = _json_dumps_safe(body, default=str).encode("utf-8")
             packed = None
             if code == 200 and not any(k.lower() in ("content-encoding", "content-range") for k in (extra or {})):
                 packed = gzip_body(body, ctype, self.headers.get("Accept-Encoding"))
@@ -2509,7 +2530,6 @@ def make_handler(port):
 
         def push_event_stream(self, q):
             """Low-latency SSE stream for Push 3 / MIDI events (<1ms wake on CoreMIDI input)."""
-            import socket as _sock
             from hypnomix.app import push3_bridge as P3B
             raw_seq = (q or {}).get("since")
             if isinstance(raw_seq, (list, tuple)):
@@ -2523,7 +2543,7 @@ def make_handler(port):
                 except (TypeError, ValueError):
                     since = 0
             try:
-                self.connection.setsockopt(_sock.IPPROTO_TCP, _sock.TCP_NODELAY, 1)
+                self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             except OSError:
                 pass
             self.send_response(200)
@@ -2532,25 +2552,59 @@ def make_handler(port):
             self.send_header("Connection", "keep-alive")
             self.send_header("X-Accel-Buffering", "no")
             self.end_headers()
+            self.close_connection = True
+
+            def _peer_closed():
+                conn = getattr(self, "connection", None)
+                if conn is None:
+                    return True
+                if not hasattr(conn, "fileno"):
+                    return False
+                try:
+                    if conn.fileno() < 0:
+                        return True
+                    r, _, x = select.select([conn], [], [conn], 0)
+                    if x:
+                        return True
+                    if r:
+                        peek = conn.recv(1, socket.MSG_PEEK)
+                        if peek == b"":
+                            return True
+                except (BlockingIOError, InterruptedError):
+                    return False
+                except (OSError, ValueError):
+                    return True
+                return False
+
             try:
                 # Flush an initial SSE comment immediately so WKWebView/Safari marks EventSource open with zero buffering
                 self.wfile.write(b": connected\n\n")
                 self.wfile.flush()
+                last_ka = time.monotonic()
                 while True:
-                    payload = bridge.wait_events_fast(since_seq=since, timeout=10.0)
+                    if _peer_closed():
+                        return
+                    payload = bridge.wait_events_fast(since_seq=since, timeout=0.5)
+                    if _peer_closed():
+                        return
                     seq = int(payload.get("event_seq") or since)
                     if payload.get("events"):
                         since = seq
-                        line = f"data: {json.dumps(payload, separators=(',', ':'))}\n\n".encode("utf-8")
+                        encoded = _json_dumps_safe(payload, default=str, separators=(",", ":"))
+                        line = f"data: {encoded}\n\n".encode("utf-8")
                         self.wfile.write(line)
                         self.wfile.flush()
-                    else:
+                        last_ka = time.monotonic()
+                    elif time.monotonic() - last_ka >= 10.0:
                         self.wfile.write(b": keepalive\n\n")
                         self.wfile.flush()
+                        last_ka = time.monotonic()
             except (BrokenPipeError, ConnectionResetError, OSError):
                 return
             except Exception:
                 return
+            finally:
+                self.close_connection = True
 
         def do_POST(self):
             u = urlparse(self.path)

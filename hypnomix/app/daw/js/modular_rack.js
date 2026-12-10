@@ -2408,7 +2408,9 @@
     }
 
     const onKeyDown = (e) => {
+      if (!e || e.defaultPrevented) return;
       if (!isModularViewActive()) return;
+      if (HX.modalOpen && HX.modalOpen()) return;
       const target = e.target;
       const tag = target && target.tagName ? String(target.tagName).toUpperCase() : '';
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (target && target.isContentEditable)) {
@@ -2419,6 +2421,7 @@
       const key = String(e.key || '').toLowerCase();
       if (mod && !e.altKey && key === 'z') {
         e.preventDefault();
+        if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
         if (typeof e.stopPropagation === 'function') e.stopPropagation();
         if (e.shiftKey) redo();
         else undo();
@@ -2426,27 +2429,32 @@
       }
       if (mod && !e.altKey && key === 'y') {
         e.preventDefault();
+        if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
         if (typeof e.stopPropagation === 'function') e.stopPropagation();
         redo();
         return;
       }
 
-      if (!mod && !e.altKey && !e.repeat) {
-        if (e.code === 'KeyZ') {
-          qwertyOctaveOffset = clamp(qwertyOctaveOffset - 1, -2, 2);
-          if (uiRefs && uiRefs.kbdOctLabel) {
-            uiRefs.kbdOctLabel.textContent = midiToName(KEYBOARD_MIN_MIDI + qwertyOctaveOffset * 12) + '–' + midiToName(KEYBOARD_MAX_MIDI + qwertyOctaveOffset * 12);
+      if (!mod && !e.altKey && !e.shiftKey) {
+        if (e.code === 'KeyZ' || e.code === 'KeyX' || (e.code in QWERTY_NOTE_OFFSETS && uiRefs && uiRefs.triggerNoteOn)) {
+          e.preventDefault();
+          if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+          if (typeof e.stopPropagation === 'function') e.stopPropagation();
+          if (e.repeat) return;
+          if (e.code === 'KeyZ') {
+            qwertyOctaveOffset = clamp(qwertyOctaveOffset - 1, -2, 2);
+            if (uiRefs && uiRefs.kbdOctLabel) {
+              uiRefs.kbdOctLabel.textContent = midiToName(KEYBOARD_MIN_MIDI + qwertyOctaveOffset * 12) + '–' + midiToName(KEYBOARD_MAX_MIDI + qwertyOctaveOffset * 12);
+            }
+            return;
           }
-          return;
-        }
-        if (e.code === 'KeyX') {
-          qwertyOctaveOffset = clamp(qwertyOctaveOffset + 1, -2, 2);
-          if (uiRefs && uiRefs.kbdOctLabel) {
-            uiRefs.kbdOctLabel.textContent = midiToName(KEYBOARD_MIN_MIDI + qwertyOctaveOffset * 12) + '–' + midiToName(KEYBOARD_MAX_MIDI + qwertyOctaveOffset * 12);
+          if (e.code === 'KeyX') {
+            qwertyOctaveOffset = clamp(qwertyOctaveOffset + 1, -2, 2);
+            if (uiRefs && uiRefs.kbdOctLabel) {
+              uiRefs.kbdOctLabel.textContent = midiToName(KEYBOARD_MIN_MIDI + qwertyOctaveOffset * 12) + '–' + midiToName(KEYBOARD_MAX_MIDI + qwertyOctaveOffset * 12);
+            }
+            return;
           }
-          return;
-        }
-        if (e.code in QWERTY_NOTE_OFFSETS && uiRefs && uiRefs.triggerNoteOn) {
           const midi = clamp(KEYBOARD_MIN_MIDI + qwertyOctaveOffset * 12 + QWERTY_NOTE_OFFSETS[e.code], 24, 108);
           uiRefs.triggerNoteOn(midi);
         }

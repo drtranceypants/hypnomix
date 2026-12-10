@@ -189,6 +189,10 @@ def _shimmer_plate_reverb(
     drop_cut_samples: list[int] | None = None,
 ) -> np.ndarray:
     """Lush modulated 4-tap Hadamard FDN shimmer/plate reverb with Drop Beat 1 hard-cut."""
+    if not np.all(np.isfinite(stereo)):
+        stereo = np.nan_to_num(stereo, nan=0.0, posinf=0.0, neginf=0.0)
+    if not np.all(np.isfinite(wet_curve)):
+        wet_curve = np.nan_to_num(wet_curve, nan=0.0, posinf=0.0, neginf=0.0)
     n = stereo.shape[0]
     if n == 0:
         return stereo.copy()
@@ -201,14 +205,21 @@ def _shimmer_plate_reverb(
         max(64, int(round(0.0537 * sr))),
     ]
     block = 256
-    buf_len = max(base_delays) + block + 32
+    mod_scale = float(sr) / 48000.0
+    buf_len = max(base_delays) + block + max(32, int(math.ceil(8.0 * mod_scale)) + 16)
     lines = np.zeros((4, buf_len), dtype=np.float64)
     write_pos = 0
 
-    # Pre-damp input slightly so reverb tail is silky warm
+    # Pre-damp input + 20 Hz 1st-order DC blocker so reverb tail is silky warm and never builds DC
     nyq = 0.5 * sr
     sos_pre = signal.butter(2, min(4200.0 / nyq, 0.9), btype="lowpass", output="sos")
     pre_in = _sos_filter_stereo(stereo, sos_pre)
+    dc_r = math.exp(-2.0 * math.pi * 20.0 / float(sr))
+    dc_g = 0.5 * (1.0 + dc_r)
+    dc_b = np.array([dc_g, -dc_g], dtype=np.float64)
+    dc_a = np.array([1.0, -dc_r], dtype=np.float64)
+    pre_in[:, 0] = signal.lfilter(dc_b, dc_a, pre_in[:, 0])
+    pre_in[:, 1] = signal.lfilter(dc_b, dc_a, pre_in[:, 1])
 
     # Sort drop cut points
     cuts = sorted(int(c) for c in (drop_cut_samples or []) if 0 < int(c) < n)
@@ -223,9 +234,12 @@ def _shimmer_plate_reverb(
         [1.0, -1.0, -1.0,  1.0],
     ], dtype=np.float64)
 
-    # 1-pole damping state per delay line
+    # 1-pole damping + DC-blocker state per delay line (SR-scaled pole radius matches 48 kHz centroid)
     lp_state = np.zeros(4, dtype=np.float64)
-    damp_a = 0.42  # warm high-frequency absorption
+    dc_zi = np.zeros((4, 1), dtype=np.float64)
+    damp_a = 0.42 ** (48000.0 / float(sr))
+    b_damp = np.array([1.0 - damp_a], dtype=np.float64)
+    a_damp = np.array([1.0, -damp_a], dtype=np.float64)
     fb_gain = 0.78
 
     for start in range(0, n, block):
@@ -236,42 +250,46 @@ def _shimmer_plate_reverb(
         while cut_idx < len(cuts) and cuts[cut_idx] < end:
             lines.fill(0.0)
             lp_state.fill(0.0)
+            dc_zi.fill(0.0)
             cut_idx += 1
 
-        # Read 4 delayed blocks with subtle chorus modulation on taps 1 & 3
-        t_sec = start / sr
-        mod1 = int(round(4.0 * math.sin(2.0 * math.pi * 0.43 * t_sec)))
-        mod3 = int(round(5.0 * math.cos(2.0 * math.pi * 0.31 * t_sec)))
-        delays = [
-            base_delays[0],
-            max(32, base_delays[1] + mod1),
-            base_delays[2],
-            max(32, base_delays[3] + mod3),
-        ]
+        # Read 4 delayed blocks with continuous fractional linear interpolation on modulated taps 1 & 3
+        idx_i = np.arange(blen, dtype=np.int64)
+        idx_f = idx_i.astype(np.float64)
+        t_vec = (start + idx_f) / float(sr)
+        mod1_vec = 4.0 * mod_scale * np.sin(2.0 * math.pi * 0.43 * t_vec)
+        mod3_vec = 5.0 * mod_scale * np.cos(2.0 * math.pi * 0.31 * t_vec)
+        delay_vecs = (
+            np.full(blen, float(base_delays[0]), dtype=np.float64),
+            np.maximum(32.0, float(base_delays[1]) + mod1_vec),
+            np.full(blen, float(base_delays[2]), dtype=np.float64),
+            np.maximum(32.0, float(base_delays[3]) + mod3_vec),
+        )
 
-        idx_range = np.arange(blen)
         read_vecs = np.empty((4, blen), dtype=np.float64)
         for ch in range(4):
-            rpos = (write_pos - delays[ch] + idx_range) % buf_len
-            read_vecs[ch] = lines[ch, rpos]
+            fpos = (write_pos + idx_f - delay_vecs[ch]) % buf_len
+            f_floor = np.floor(fpos)
+            i0 = f_floor.astype(np.int64) % buf_len
+            i1 = (i0 + 1) % buf_len
+            frac = fpos - f_floor
+            read_vecs[ch] = (1.0 - frac) * lines[ch, i0] + frac * lines[ch, i1]
 
-        # Apply Hadamard feedback mixing + warm damping
+        # Apply Hadamard feedback mixing + warm SR-scaled damping + feedback DC blocker
         mixed = H @ read_vecs
-        # Simple block damping (1-pole approximation per channel)
         damped = np.empty_like(mixed)
         for ch in range(4):
             prev = lp_state[ch]
-            b_coef = np.array([1.0 - damp_a], dtype=np.float64)
-            a_coef = np.array([1.0, -damp_a], dtype=np.float64)
-            damped[ch], zf = signal.lfilter(b_coef, a_coef, mixed[ch], zi=np.array([prev * damp_a]))
-            lp_state[ch] = float(damped[ch, -1]) if blen > 0 else prev
+            d_ch, _ = signal.lfilter(b_damp, a_damp, mixed[ch], zi=np.array([prev * damp_a]))
+            lp_state[ch] = float(d_ch[-1]) if blen > 0 else prev
+            damped[ch], dc_zi[ch] = signal.lfilter(dc_b, dc_a, d_ch, zi=dc_zi[ch])
 
         in_l = pre_in[start:end, 0]
         in_r = pre_in[start:end, 1]
         in_mid = 0.5 * (in_l + in_r)
         in_side = 0.5 * (in_l - in_r)
 
-        wpos = (write_pos + idx_range) % buf_len
+        wpos = (write_pos + idx_i) % buf_len
         lines[0, wpos] = in_l * 0.5 + fb_gain * damped[0]
         lines[1, wpos] = in_r * 0.5 + fb_gain * damped[1]
         lines[2, wpos] = in_mid * 0.5 + fb_gain * damped[2]
@@ -298,31 +316,67 @@ def _shimmer_plate_reverb(
     return stereo * (1.0 - 0.35 * w) + wet_total * w
 
 
-def _soft_ceiling_limiter(stereo: np.ndarray, ceiling_dbfs: float = PEAK_CEILING_DBFS) -> np.ndarray:
-    """True-peak-safe soft ceiling limiter guaranteeing peak <= ceiling_dbfs."""
+def _soft_ceiling_limiter(
+    stereo: np.ndarray,
+    ceiling_dbfs: float = PEAK_CEILING_DBFS,
+    sr: int = DEFAULT_SR,
+) -> np.ndarray:
+    """4x true-peak-safe soft ceiling limiter guaranteeing 4x dBTP <= ceiling_dbfs."""
     if stereo.size == 0:
         return stereo.copy()
+    buf = np.asarray(stereo, dtype=np.float64)
+    if not np.all(np.isfinite(buf)):
+        buf = np.nan_to_num(buf, nan=0.0, posinf=0.0, neginf=0.0)
+    n = buf.shape[0]
     ceil_lin = _db_to_lin(ceiling_dbfs)
-    peak = float(np.max(np.abs(stereo)))
-    if peak <= ceil_lin:
-        return stereo.copy()
+    use_os = int(sr) < 176400
 
-    # Smooth envelope-following gain reduction for transparent peak control
-    abs_sig = np.max(np.abs(stereo), axis=1)
-    # Fast attack (1 ms), smooth release (60 ms) envelope via max-filter + smoothing
-    win = max(1, int(0.004 * DEFAULT_SR))
-    over = np.maximum(abs_sig, ceil_lin)
-    desired_gain = ceil_lin / np.maximum(over, 1e-12)
-    alpha = math.exp(-1.0 / max(1.0, 0.015 * DEFAULT_SR))
-    smooth_gain = _smooth_onepole(desired_gain, alpha)
-    # Never let smooth_gain exceed instant desired_gain on fast transients
-    gain = np.minimum(desired_gain, smooth_gain)
-    out = stereo * gain[:, None]
+    # Measure 4x oversampled true peak before early-exit check so inter-sample peaks are caught
+    up = signal.resample_poly(buf, 4, 1, axis=0) if use_os else buf
+    tp_peak = max(float(np.max(np.abs(buf))), float(np.max(np.abs(up))))
+    if tp_peak <= ceil_lin:
+        return buf.copy()
 
-    # Final soft tanh safety net strictly bounded by ceil_lin
-    final_peak = float(np.max(np.abs(out)))
-    if final_peak > ceil_lin:
-        out = ceil_lin * np.tanh(out / ceil_lin)
+    # Per-sample 4x true-peak envelope + lookahead hold + smooth release (SR-aware)
+    from scipy.ndimage import minimum_filter1d
+
+    if use_os:
+        up_abs = np.max(np.abs(up), axis=1)
+        pk4 = up_abs[: (len(up_abs) // 4) * 4].reshape(-1, 4).max(axis=1)
+        if len(pk4) < n:
+            pk4 = np.pad(pk4, (0, n - len(pk4)), mode="edge")
+        else:
+            pk4 = pk4[:n]
+        abs_sig = np.maximum(np.max(np.abs(buf), axis=1), pk4)
+    else:
+        abs_sig = np.max(np.abs(buf), axis=1)
+
+    target_lin = _db_to_lin(ceiling_dbfs - 0.15)
+    req_db = 20.0 * np.log10(np.minimum(1.0, target_lin / np.maximum(abs_sig, 1e-12)))
+    lookahead = max(1, int(round(0.004 * float(sr))))
+    hold_db = minimum_filter1d(req_db, size=lookahead + 1, origin=-(lookahead // 2) if lookahead > 1 else 0, mode="nearest")
+
+    # Smooth 60 ms release in dB domain + trailing lookahead average -> zero cycle-rate clipping/aliasing
+    rel_step = 20.0 * math.log10(math.e) / max(1.0, 0.060 * float(sr))
+    idx = np.arange(n, dtype=np.float64)
+    g_db = np.minimum(0.0, rel_step * idx + np.minimum.accumulate(hold_db - rel_step * idx))
+    csum = np.cumsum(np.concatenate([[0.0], g_db]))
+    idx_i = np.arange(n, dtype=np.int64)
+    lo = np.maximum(0, idx_i - lookahead)
+    g_db = (csum[idx_i + 1] - csum[lo]) / (idx_i + 1 - lo)
+    out = buf * np.power(10.0, g_db / 20.0)[:, None]
+
+    # 4x oversampled soft-knee tanh safety stage (suppresses harmonic aliasing)
+    up_out = signal.resample_poly(out, 4, 1, axis=0) if use_os else out
+    if max(float(np.max(np.abs(out))), float(np.max(np.abs(up_out)))) > ceil_lin:
+        up_soft = ceil_lin * np.tanh(up_out / ceil_lin)
+        out = signal.resample_poly(up_soft, 1, 4, axis=0)[:n] if use_os else up_soft
+
+    # Final 4x true-peak trim guarantees strict <= ceiling_dbfs even on extreme ISP square edges
+    up_chk = signal.resample_poly(out, 4, 1, axis=0) if use_os else out
+    tp_final = max(float(np.max(np.abs(out))), float(np.max(np.abs(up_chk))))
+    if tp_final > ceil_lin:
+        out *= (ceil_lin * 0.997) / tp_final
     return out
 
 
@@ -675,14 +729,22 @@ def _synth_atmospheric_pad(
     out = _sos_filter_stereo(out, sos_hpf)
     out = _sos_filter_stereo(out, sos_lpf)
 
-    # Stereo chorus / width enhancement (short L/R modulated delay ~11 ms)
-    delay_base = int(0.011 * sr)
-    t_all = np.arange(n_samples, dtype=np.float64) / sr
-    mod_l = (delay_base + np.round(0.0022 * sr * np.sin(2.0 * np.pi * 0.35 * t_all))).astype(np.int64)
-    mod_r = (delay_base + np.round(0.0022 * sr * np.cos(2.0 * np.pi * 0.29 * t_all))).astype(np.int64)
-    idx_all = np.arange(n_samples, dtype=np.int64)
-    chorus_l = out[np.clip(idx_all - mod_l, 0, n_samples - 1), 0]
-    chorus_r = out[np.clip(idx_all - mod_r, 0, n_samples - 1), 1]
+    # Stereo chorus / width enhancement (short L/R modulated delay ~11 ms, fractional linear interpolation)
+    delay_base = 0.011 * float(sr)
+    t_all = np.arange(n_samples, dtype=np.float64) / float(sr)
+    mod_l = delay_base + (0.0022 * float(sr)) * np.sin(2.0 * np.pi * 0.35 * t_all)
+    mod_r = delay_base + (0.0022 * float(sr)) * np.cos(2.0 * np.pi * 0.29 * t_all)
+    idx_f = np.arange(n_samples, dtype=np.float64)
+    pos_l = np.clip(idx_f - mod_l, 0.0, float(n_samples - 1))
+    pos_r = np.clip(idx_f - mod_r, 0.0, float(n_samples - 1))
+    i0_l = np.floor(pos_l).astype(np.int64)
+    i1_l = np.minimum(i0_l + 1, n_samples - 1)
+    fr_l = pos_l - i0_l
+    chorus_l = (1.0 - fr_l) * out[i0_l, 0] + fr_l * out[i1_l, 0]
+    i0_r = np.floor(pos_r).astype(np.int64)
+    i1_r = np.minimum(i0_r + 1, n_samples - 1)
+    fr_r = pos_r - i0_r
+    chorus_r = (1.0 - fr_r) * out[i0_r, 1] + fr_r * out[i1_r, 1]
     out[:, 0] = 0.72 * out[:, 0] + 0.28 * chorus_r
     out[:, 1] = 0.72 * out[:, 1] + 0.28 * chorus_l
 
@@ -693,6 +755,12 @@ def _synth_atmospheric_pad(
     # Sidechain ducking during drops
     sc = _sidechain_gain_curve(n_samples, sr, bpm, automation, depth_scale=0.80)
     out *= sc[:, None]
+
+    # Clean 15 ms half-cosine fade-out so truncated reverb tail ends cleanly at 0.0
+    fade_out_n = min(n_samples, max(2, int(round(0.015 * sr))))
+    if fade_out_n > 1:
+        ramp = 0.5 * (1.0 + np.cos(np.pi * np.linspace(0.0, 1.0, fade_out_n, dtype=np.float64)))
+        out[-fade_out_n:] *= ramp[:, None]
     return out
 
 
@@ -1216,7 +1284,13 @@ def auto_blend_stems(
             )
 
         # True-peak soft ceiling limiter (-1.5 dBFS)
-        buf = _soft_ceiling_limiter(buf, ceiling_dbfs=ceiling_dbfs)
+        buf = _soft_ceiling_limiter(buf, ceiling_dbfs=ceiling_dbfs, sr=sr)
+
+        # Ensure truncated reverb tails (e.g. pad stem after STFT unmask / M-S filter) end cleanly at 0.0
+        if role == "pad" and buf.shape[0] > 1:
+            fade_out_n = min(buf.shape[0], max(2, int(round(0.015 * sr))))
+            ramp = 0.5 * (1.0 + np.cos(np.pi * np.linspace(0.0, 1.0, fade_out_n, dtype=np.float64)))
+            buf[-fade_out_n:] *= ramp[:, None]
 
         final_lufs = measure_lufs(buf, sr=sr)
         # Guarantee stem never exceeds target_lufs + 0.5 dB (and stays strictly below host_lufs)

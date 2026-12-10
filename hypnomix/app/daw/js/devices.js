@@ -1463,7 +1463,7 @@
       h('div.dw-dsp-left', null, chModeGrp, osGrp, h('div.dw-dsp-chips', null, autoGainBtn, deltaBtn)),
       h('div.dw-dsp-right', null, inKnob, mixKnob, outKnob, ioMeters));
 
-    const latMs = (HX.lowLatency && HX.lowLatency.deviceLatencyMs) ? HX.lowLatency.deviceLatencyMs(d) : 0;
+    const latMs = (HX.lowLatency && typeof HX.lowLatency.getDeviceLatencyMs === 'function') ? HX.lowLatency.getDeviceLatencyMs(d) : 0;
     const box = h('div.dev-win-box' + (d.on ? '' : '.bypassed'), null,
       h('div.dev-win-head', null,
         h('div.dev-win-title-row', null,

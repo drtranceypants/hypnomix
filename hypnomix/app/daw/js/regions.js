@@ -1659,11 +1659,19 @@
     if (HX.arrange) HX.arrange.dirty = true;
     return true;
   };
+  function resolvePasteBeat(atBeat, ts) {
+    const raw = (atBeat != null && Number.isFinite(Number(atBeat))) ? Number(atBeat)
+      : (ts && Number.isFinite(Number(ts.start)) ? Number(ts.start)
+        : (S.ui && typeof S.ui.insertBeat === 'number' && Number.isFinite(S.ui.insertBeat) ? S.ui.insertBeat
+          : (S.transport && typeof S.transport.pos === 'number' && Number.isFinite(S.transport.pos) ? S.transport.pos
+            : (HX.pos && Number.isFinite(Number(HX.pos())) ? Number(HX.pos()) : 0))));
+    return Math.max(0, Number.isFinite(raw) ? raw : 0);
+  }
   function pasteSessionClipboardToArrangement(cb, trackId, atBeat) {
     const slots = (cb && Array.isArray(cb.slots)) ? cb.slots : [];
     if (!slots.length) return false;
     const ts = activeTimeSel();
-    const at = Math.max(0, atBeat != null ? atBeat : (ts ? ts.start : (S.ui && typeof S.ui.insertBeat === 'number' ? S.ui.insertBeat : (S.transport && typeof S.transport.pos === 'number' ? S.transport.pos : (HX.pos ? HX.pos() : 0)))));
+    const at = resolvePasteBeat(atBeat, ts);
     /* Group copied Session slots by source track, ordered by row */
     const byTrack = new Map();
     for (const sl of slots) {
@@ -1677,15 +1685,14 @@
     for (const [srcTid, group] of byTrack.entries()) {
       group.sort((a, b) => (a.row - b.row));
       const firstKind = group[0].kind || ((HX.track(srcTid) || {}).kind) || 'audio';
-      const wantTarget = multiTrack
-        ? (HX.track(srcTid) || HX.track(trackId || S.ui.trackId))
-        : (HX.track(trackId || S.ui.trackId) || HX.track(srcTid));
-      const t = (wantTarget && !wantTarget.isReturn && !wantTarget.isMaster && (firstKind === 'midi' ? wantTarget.kind === 'midi' : wantTarget.kind !== 'midi'))
-        ? wantTarget
-        : (!multiTrack ? HX.track(srcTid) : null);
-      if (!t || t.isReturn || t.isMaster || (firstKind === 'midi' ? t.kind !== 'midi' : t.kind === 'midi')) {
-        if (slots.length === 1) {
-          HX.toast('Select a ' + (firstKind === 'midi' ? 'MIDI' : 'audio') + ' track to paste ' + (group[0].name || 'clip'));
+      const explicitTid = trackId || S.ui.trackId;
+      const t = multiTrack
+        ? (HX.track(srcTid) || HX.track(explicitTid))
+        : (explicitTid ? HX.track(explicitTid) : HX.track(srcTid));
+      if (!t || t.isReturn || t.isMaster || t.isGroup || (firstKind === 'midi' ? t.kind !== 'midi' : t.kind === 'midi')) {
+        if (!multiTrack) {
+          const wantLabel = firstKind === 'midi' ? 'MIDI' : 'audio';
+          HX.toast('Cannot paste ' + wantLabel + ' clip onto ' + (t ? t.name : 'selected track') + ' — select a ' + wantLabel + ' track');
           return false;
         }
         continue;
@@ -1777,7 +1784,7 @@
       ? cb.clips
       : [{ clip: cb.clip, sourceTrackId: cb.sourceTrackId, sourceClipId: cb.sourceClipId, offset: 0, trimLeft: 0, srcLen: cb.clip.len }];
     const ts = activeTimeSel();
-    const at = Math.max(0, atBeat != null ? atBeat : (ts ? ts.start : (S.ui && typeof S.ui.insertBeat === 'number' ? S.ui.insertBeat : (S.transport && typeof S.transport.pos === 'number' ? S.transport.pos : (HX.pos ? HX.pos() : 0)))));
+    const at = resolvePasteBeat(atBeat, ts);
     const multiTrack = new Set(entries.map((e) => e.sourceTrackId)).size > 1;
     const ops = [];
     const newIds = [];

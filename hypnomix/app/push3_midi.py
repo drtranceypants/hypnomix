@@ -23,6 +23,7 @@ from __future__ import annotations
 import ctypes
 import json
 import math
+import platform
 import sys
 import threading
 import time
@@ -1835,16 +1836,8 @@ class CoreMidiTransport:
                         meta = self._source_meta.get(src_id)
                         cb_source = meta[1] if meta else self._connected_name
                         cb_is_ext = meta[2] if meta else False
-                        num_pkts = ctypes.c_uint32.from_address(pktlist_ptr).value
-                        addr = pktlist_ptr + 4
-                        for _ in range(min(num_pkts, 64)):
-                            length = ctypes.c_uint16.from_address(addr + 8).value
-                            if 0 < length <= 512:
-                                raw = ctypes.string_at(addr + 10, length)
-                                self._dispatch_raw_bytes(raw, source_name=cb_source, is_external=cb_is_ext)
-                            step = 10 + length
-                            step = (step + 3) & ~3
-                            addr += step
+                        for raw in _parse_midi_packet_list(pktlist_ptr):
+                            self._dispatch_raw_bytes(raw, source_name=cb_source, is_external=cb_is_ext)
                     except Exception:
                         pass
 
@@ -1970,6 +1963,34 @@ DEFAULT_CUSTOM_MAPPINGS: Dict[str, Any] = {
 }
 
 
+def _midi_packet_step(length: int, arch: Optional[str] = None) -> int:
+    """Return byte stride to the next CoreMIDI MIDIPacket (CoreMIDI/MIDIServices.h).
+
+    On arm64/aarch64, MIDIPacketNext rounds up to a 4-byte boundary: ((10 + length + 3) & ~3).
+    On x86_64 (Intel Mac), MIDIPacketNext advances unaligned by 10 + length.
+    """
+    machine = (platform.machine() if arch is None else str(arch)).strip().lower()
+    step = 10 + int(length)
+    if machine in ("x86_64", "amd64", "i386", "i686", "x86"):
+        return step
+    return (step + 3) & ~3
+
+
+def _parse_midi_packet_list(pktlist_ptr: int, arch: Optional[str] = None) -> List[bytes]:
+    """Extract raw MIDI byte slices from a CoreMIDI MIDIPacketList pointer."""
+    if not pktlist_ptr:
+        return []
+    out: List[bytes] = []
+    num_pkts = ctypes.c_uint32.from_address(pktlist_ptr).value
+    addr = pktlist_ptr + 4
+    for _ in range(min(num_pkts, 64)):
+        length = ctypes.c_uint16.from_address(addr + 8).value
+        if 0 < length <= 512:
+            out.append(ctypes.string_at(addr + 10, length))
+        addr += _midi_packet_step(length, arch=arch)
+    return out
+
+
 def load_custom_mappings(path: Optional[Path] = None) -> Dict[str, Any]:
     target = path or (Path.home() / ".hypnomix" / "push3_mappings.json")
     merged = json.loads(json.dumps(DEFAULT_CUSTOM_MAPPINGS))
@@ -1980,6 +2001,20 @@ def load_custom_mappings(path: Optional[Path] = None) -> Dict[str, Any]:
                 merged.update(data)
         except Exception:
             pass
+    try:
+        pbr = merged.get("mpe_pitch_bend_range", 48)
+        if isinstance(pbr, bool) or not math.isfinite(float(pbr)):
+            raise ValueError("invalid mpe_pitch_bend_range")
+        merged["mpe_pitch_bend_range"] = max(1, min(96, int(pbr)))
+    except (TypeError, ValueError, OverflowError):
+        merged["mpe_pitch_bend_range"] = 48
+    try:
+        sens = merged.get("encoder_sensitivity", 1.0)
+        if isinstance(sens, bool) or not math.isfinite(float(sens)) or float(sens) <= 0:
+            raise ValueError("invalid encoder_sensitivity")
+        merged["encoder_sensitivity"] = float(sens)
+    except (TypeError, ValueError, OverflowError):
+        merged["encoder_sensitivity"] = 1.0
     return merged
 
 
@@ -2361,11 +2396,19 @@ class Push3MidiBridge:
             return dict(self.touch_strip)
 
     def set_touch_strip(self, value: float, *, touched: Optional[bool] = None) -> dict:
+        if isinstance(value, bool):
+            raise ValueError("touch_strip value must be a finite number")
+        try:
+            fv = float(value)
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError("touch_strip value must be a finite number") from None
+        if not math.isfinite(fv):
+            raise ValueError("touch_strip value must be a finite number")
         with self._lock:
             if touched is not None:
                 self.touch_strip["touched"] = bool(touched)
             bipolar = bool(self.touch_strip["bipolar"])
-            v = max(-1.0, min(1.0, float(value))) if bipolar else max(0.0, min(1.0, float(value)))
+            v = max(-1.0, min(1.0, fv)) if bipolar else max(0.0, min(1.0, fv))
             self.touch_strip["value"] = round(v, 4)
             role = self.touch_strip["role"]
             if role == "tape_speed":
@@ -2504,14 +2547,35 @@ class Push3MidiBridge:
         else:
             self.layout = self.mode
 
-    def set_layout(self, layout_name: str) -> str:
+    def set_layout(self, layout_name: str, *, looper_sublayout: Optional[str] = None) -> str:
         """Switch Push 3 hardware layout across all 13 layouts (looper_drums, looper_synth, looper_pure, mpe_synth, etc.)."""
+        if layout_name is not None and not isinstance(layout_name, str):
+            raise ValueError("layout must be a string")
+        sub: Optional[str] = None
+        if looper_sublayout is not None:
+            if not isinstance(looper_sublayout, str):
+                raise ValueError("looper_sublayout must be a string")
+            sub_clean = looper_sublayout.strip().lower()
+            if sub_clean:
+                if sub_clean not in LOOPER_SUBLAYOUTS:
+                    raise ValueError(
+                        f"Unknown looper_sublayout '{looper_sublayout}'. Valid: {', '.join(LOOPER_SUBLAYOUTS)}"
+                    )
+                sub = sub_clean
+
         l = str(layout_name or "").strip().lower()
+        if not l and sub is not None:
+            l = f"looper_{sub}"
+        elif l == "looper":
+            l = f"looper_{sub or self.looper_sublayout}"
+        elif l.startswith("looper_") and sub is not None:
+            l = f"looper_{sub}"
         if l not in PUSH_LAYOUTS:
             raise ValueError(f"Unknown Push 3 layout '{layout_name}'. Valid: {', '.join(PUSH_LAYOUTS)}")
         with self._lock:
             prev_layout = self.layout
             prev_mode = self.mode
+            prev_sub = self.looper_sublayout
             if l == "looper_drums":
                 self.mode = "looper"
                 self.looper_sublayout = "drums"
@@ -2523,8 +2587,12 @@ class Push3MidiBridge:
                 self.looper_sublayout = "pure"
             elif l == "mpe_synth":
                 self.mode = "mpe"
+                if sub is not None:
+                    self.looper_sublayout = sub
             else:
                 self.mode = l
+                if sub is not None:
+                    self.looper_sublayout = sub
             self.layout = l
             if self.mode != prev_mode:
                 self.bank = 0
@@ -2532,7 +2600,7 @@ class Push3MidiBridge:
             self.refresh_led_grid()
             self.push_led_grid_to_hardware()
             self.push_button_leds_to_hardware()
-            if self.layout != prev_layout or self.mode != prev_mode:
+            if self.layout != prev_layout or self.mode != prev_mode or self.looper_sublayout != prev_sub:
                 self._emit_event(
                     "layout_change",
                     layout=self.layout,
@@ -2632,14 +2700,22 @@ class Push3MidiBridge:
         pid_param = str(param_id or "").strip().lower()
         if pid_param not in DRUM_EDITOR_PARAM_SPEC:
             raise ValueError(f"Unknown drum editor parameter '{param_id}'")
+        if isinstance(value, bool):
+            raise ValueError(f"drum editor parameter '{param_id}' value must be a finite number")
+        try:
+            fv = float(value)
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError(f"drum editor parameter '{param_id}' value must be a finite number") from None
+        if not math.isfinite(fv):
+            raise ValueError(f"drum editor parameter '{param_id}' value must be a finite number")
         spec = DRUM_EDITOR_PARAM_SPEC[pid_param]
         with self._lock:
             target_pad = str(pad_id or self.drum_editor_state.get("pad_id") or "kick_808")
-            if pid_param == "reset" and float(value) >= 0.5:
+            if pid_param == "reset" and fv >= 0.5:
                 return self.reset_drum_pad(target_pad)
             lo = float(spec["min"])
             hi = float(spec["max"])
-            clamped = max(lo, min(hi, float(value)))
+            clamped = max(lo, min(hi, fv))
             val_clean: Any = int(round(clamped)) if spec.get("integer") else round(clamped, 2)
             ov = self.drum_pad_overrides.setdefault(target_pad, {})
             ov[pid_param] = val_clean
@@ -2918,18 +2994,45 @@ class Push3MidiBridge:
             return self.mode
 
     def update_mappings(self, patch: Dict[str, Any]) -> Dict[str, Any]:
+        if patch is None:
+            patch = {}
+        if not isinstance(patch, dict):
+            raise ValueError("mappings patch must be a JSON object")
         with self._lock:
             merged = dict(self.mappings)
-            for k, v in (patch or {}).items():
-                if k in ("encoders", "pads", "external_cc") and isinstance(v, dict):
+            for k, v in patch.items():
+                if k in ("encoders", "pads", "external_cc"):
+                    if not isinstance(v, dict):
+                        raise ValueError(f"mappings.{k} must be a JSON object")
                     merged[k] = dict(merged.get(k) or {})
                     merged[k].update(v)
+                elif k == "mpe_pitch_bend_range":
+                    if isinstance(v, bool):
+                        raise ValueError("mpe_pitch_bend_range must be an integer")
+                    try:
+                        fv = float(v)
+                    except (TypeError, ValueError, OverflowError):
+                        raise ValueError("mpe_pitch_bend_range must be an integer") from None
+                    if not math.isfinite(fv) or isinstance(v, str) and not v.strip().lstrip("+-").isdigit():
+                        raise ValueError("mpe_pitch_bend_range must be an integer")
+                    merged[k] = max(1, min(96, int(fv)))
+                elif k == "encoder_sensitivity":
+                    if isinstance(v, bool):
+                        raise ValueError("encoder_sensitivity must be a positive finite number")
+                    try:
+                        fv = float(v)
+                    except (TypeError, ValueError, OverflowError):
+                        raise ValueError("encoder_sensitivity must be a positive finite number") from None
+                    if not math.isfinite(fv) or fv <= 0:
+                        raise ValueError("encoder_sensitivity must be a positive finite number")
+                    merged[k] = fv
                 else:
                     merged[k] = v
+            pbr = int(merged.get("mpe_pitch_bend_range", 48))
             self.mappings = save_custom_mappings(merged, self._mappings_path)
             self.auto_switch = bool(self.mappings.get("auto_switch_modes", True))
             self.mpe_state["enabled"] = bool(self.mappings.get("mpe_enabled", True))
-            self.mpe_state["pitch_bend_range"] = int(self.mappings.get("mpe_pitch_bend_range", 48))
+            self.mpe_state["pitch_bend_range"] = pbr
             self.external_state["cc_map"] = dict(self.mappings.get("external_cc") or {})
             self.refresh_led_grid()
             return dict(self.mappings)

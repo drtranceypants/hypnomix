@@ -343,7 +343,11 @@ def saturate(x, drive, oversample=True, block=1 << 20, context=4096):
     curve (0 to 24 dB of gain ahead of it); small signals keep unity gain. With oversample the curve is run at twice the
     sample rate, so its harmonics do not fold back. Long audio is worked in blocks (with context on both sides) to keep
     the memory small."""
-    if drive <= 0 or not x.size:
+    if not x.size:
+        return x
+    if not np.all(np.isfinite(x)):
+        x = np.nan_to_num(x, nan=0.0, posinf=0.0, neginf=0.0)
+    if drive <= 0:
         return x
     step = max(1, len(x) // 2_000_000)
     ref = float(np.percentile(np.abs(x[::step]), 99.9))
@@ -693,6 +697,14 @@ def process(x, sr, v, seed=1, take=1, keep=None):
             last = (gain, g)
             gain = min(60.0, gain + g / slope)
     s = sig * 10.0 ** (gain / 20.0) + bed
+    # Clean 5 ms half-cosine end fade-out when continuous/ringing/bed stages are active
+    # so degraded takes end cleanly at 0.0 without breaking dry bypass, wet linearity, or in-place stages.
+    if len(s) >= 8 and any(
+        on.get(st) for st in ("print", "pump", "saturation", "wobble", "tone", "band_limit", "hiss", "hum", "crackle")
+    ):
+        fade_n = min(len(s) // 4, max(2, int(round(0.005 * sr))))
+        ramp = 0.5 * (1.0 + np.cos(np.pi * np.linspace(0.0, 1.0, fade_n, dtype=np.float64)))
+        s[-fade_n:] *= ramp[:, None]
     if dry is not None:
         s += dry
     del sig, dry

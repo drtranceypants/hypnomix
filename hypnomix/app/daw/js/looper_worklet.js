@@ -41,7 +41,7 @@ class HxLooperCaptureProcessor extends AudioWorkletProcessor {
     };
   }
 
-  _flush() {
+  _flush(nextStartFrame) {
     const n = this._pos;
     if (n <= 0) return;
     const outL = this._bufL.slice(0, n);
@@ -52,7 +52,7 @@ class HxLooperCaptureProcessor extends AudioWorkletProcessor {
     this._pos = 0;
     this._peakL = 0;
     this._peakR = 0;
-    this._chunkStartFrame = currentFrame;
+    this._chunkStartFrame = nextStartFrame != null ? nextStartFrame : currentFrame;
     this.port.postMessage(
       { type: 'chunk', l: outL, r: outR, n, peakL: pL, peakR: pR, startFrame: sf },
       [outL.buffer, outR.buffer]
@@ -63,18 +63,22 @@ class HxLooperCaptureProcessor extends AudioWorkletProcessor {
     if (!this._active) return true;
     const input = inputs && inputs[0];
     if (!input || !input.length) return true;
-    const inL = input[0];
-    const inR = input.length > 1 && input[1] ? input[1] : inL;
-    if (!inL || !inL.length) return true;
+    const rawL = input[0];
+    const rawR = input.length > 1 && input[1] ? input[1] : rawL;
+    const lenL = rawL && rawL.length ? rawL.length : 0;
+    const lenR = rawR && rawR.length ? rawR.length : 0;
+    const len = lenL > lenR ? lenL : lenR;
+    if (len <= 0) return true;
 
-    const len = inL.length;
     if (this._pos === 0) {
       this._chunkStartFrame = currentFrame;
     }
 
     for (let i = 0; i < len; i++) {
-      const sL = inL[i];
-      const sR = inR[i];
+      const rL = i < lenL ? rawL[i] : 0;
+      const rR = i < lenR ? rawR[i] : 0;
+      const sL = Number.isFinite(rL) ? rL : 0;
+      const sR = Number.isFinite(rR) ? rR : 0;
       const aL = sL < 0 ? -sL : sL;
       const aR = sR < 0 ? -sR : sR;
       if (aL > this._peakL) this._peakL = aL;
@@ -83,7 +87,7 @@ class HxLooperCaptureProcessor extends AudioWorkletProcessor {
       this._bufR[this._pos] = sR;
       this._pos += 1;
       if (this._pos >= this._chunkSize) {
-        this._flush();
+        this._flush(currentFrame + i + 1);
       }
     }
     return true;

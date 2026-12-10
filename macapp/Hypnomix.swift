@@ -423,7 +423,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func serverEnv() -> [String: String] {
         var env = ProcessInfo.processInfo.environment
-        var path = "/opt/homebrew/bin:/usr/local/bin:" + (env["PATH"] ?? "/usr/bin:/bin")   // ffmpeg, rubberband
+        var path = "/opt/homebrew/bin:/usr/local/bin:" + (env["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin")   // ffmpeg, rubberband
         if bundled != nil, let res = Bundle.main.resourcePath {
             path = "\(res)/bin:" + path                   // the bundled ffmpeg first
             env["PYTHONDONTWRITEBYTECODE"] = "1"          // compiled at build time; never write inside the signed app

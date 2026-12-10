@@ -153,6 +153,23 @@
     return false;
   }
 
+  const EXEMPT_EMU_VIEWS = { review: true, modular: true, looper: true, dj: true, controller: true };
+  function currentView() {
+    return (HX.S && HX.S.ui && HX.S.ui.view) || 'arrange';
+  }
+  function isExemptView() {
+    return !!EXEMPT_EMU_VIEWS[currentView()];
+  }
+  function hasOpenPopoverOrTour() {
+    if (isModalOpen()) return true;
+    if (HX.tour && typeof HX.tour.isOpen === 'function') {
+      try { if (HX.tour.isOpen()) return true; } catch (e) {}
+    }
+    const popSel = '.top-pop:not([hidden]), .connect-pop:not([hidden]), .clip-menu:not([hidden]), .hx-more-pop:not([hidden]), .tour-card:not([hidden]), .tour-list:not([hidden]), .tour-offer:not([hidden]), .hx-ctx-menu:not([hidden]), [role="dialog"]:not([hidden]), [role="alertdialog"]:not([hidden]), [aria-modal="true"]:not([hidden])';
+    const hit = qs(popSel);
+    return !!(hit && !hit.hidden);
+  }
+
   function getSelectedClipInfo() {
     const S = HX.S;
     if (!S || !S.ui || !S.ui.clipId) return null;
@@ -707,25 +724,27 @@
     }
 
     if (mod && !alt && !shift) {
-      if (key === '1' || e.code === 'Digit1') {
-        if (HX.arrange && typeof HX.arrange.stepGrid === 'function') HX.arrange.stepGrid(1);
-        else toast('Narrow Grid');
-        return 'ableton:grid-narrow';
-      }
-      if (key === '2' || e.code === 'Digit2') {
-        if (HX.arrange && typeof HX.arrange.stepGrid === 'function') HX.arrange.stepGrid(-1);
-        else toast('Widen Grid');
-        return 'ableton:grid-widen';
-      }
-      if (key === '3' || e.code === 'Digit3') {
-        if (HX.arrange && typeof HX.arrange.toggleTriplet === 'function') HX.arrange.toggleTriplet();
-        else toast('Triplet Grid');
-        return 'ableton:grid-triplet';
-      }
-      if (key === '4' || e.code === 'Digit4') {
-        if (HX.arrange && typeof HX.arrange.toggleSnap === 'function') HX.arrange.toggleSnap();
-        else setGridSnap(!(HX.S && HX.S.ui && HX.S.ui.snap));
-        return 'ableton:grid-snap-toggle';
+      if (!isExemptView()) {
+        if (key === '1' || e.code === 'Digit1') {
+          if (HX.arrange && typeof HX.arrange.stepGrid === 'function') HX.arrange.stepGrid(1);
+          else toast('Narrow Grid');
+          return 'ableton:grid-narrow';
+        }
+        if (key === '2' || e.code === 'Digit2') {
+          if (HX.arrange && typeof HX.arrange.stepGrid === 'function') HX.arrange.stepGrid(-1);
+          else toast('Widen Grid');
+          return 'ableton:grid-widen';
+        }
+        if (key === '3' || e.code === 'Digit3') {
+          if (HX.arrange && typeof HX.arrange.toggleTriplet === 'function') HX.arrange.toggleTriplet();
+          else toast('Triplet Grid');
+          return 'ableton:grid-triplet';
+        }
+        if (key === '4' || e.code === 'Digit4') {
+          if (HX.arrange && typeof HX.arrange.toggleSnap === 'function') HX.arrange.toggleSnap();
+          else setGridSnap(!(HX.S && HX.S.ui && HX.S.ui.snap));
+          return 'ableton:grid-snap-toggle';
+        }
       }
       if (low === 'l') {
         if (typeof HX.loopSelectedClips === 'function') HX.loopSelectedClips();
@@ -886,6 +905,7 @@
         return 'pt:record';
       }
       if (key === 'Escape') {
+        if (isExemptView() || hasOpenPopoverOrTour()) return null;
         const idx = PT_TOOL_CYCLE.indexOf(state.ptTool);
         const nextTool = PT_TOOL_CYCLE[(idx + 1) % PT_TOOL_CYCLE.length];
         setToolState({ ptTool: nextTool });
@@ -933,15 +953,27 @@
         return 'pt:az-undo';
       }
       if (low === 'x') {
-        if (typeof HX.cutClip === 'function') HX.cutClip();
+        if (currentView() === 'session') {
+          if (typeof HX.cutSessionSlots === 'function') HX.cutSessionSlots();
+        } else if (typeof HX.cutClip === 'function') {
+          HX.cutClip();
+        }
         return 'pt:az-cut';
       }
       if (low === 'c') {
-        if (typeof HX.copyClip === 'function') HX.copyClip();
+        if (currentView() === 'session') {
+          if (typeof HX.copySessionSlots === 'function') HX.copySessionSlots();
+        } else if (typeof HX.copyClip === 'function') {
+          HX.copyClip();
+        }
         return 'pt:az-copy';
       }
       if (low === 'v') {
-        if (typeof HX.pasteClip === 'function') HX.pasteClip();
+        if (currentView() === 'session') {
+          if (typeof HX.pasteToSession === 'function') HX.pasteToSession();
+        } else if (typeof HX.pasteClip === 'function') {
+          HX.pasteClip();
+        }
         return 'pt:az-paste';
       }
       if (low === 'n') {
@@ -1137,9 +1169,8 @@
     const isSpaceOrEnter = e.key === ' ' || e.code === 'Space' || e.key === 'Enter' || e.key === 'Return';
     if (isSpaceOrEnter && isInteractiveControl(e)) return false;
 
-    const isReviewView = !!(HX.S && HX.S.ui && HX.S.ui.view === 'review');
     const keyStr = String(e.key || '');
-    if (isReviewView && !e.metaKey && !e.ctrlKey && !e.altKey && keyStr.length === 1) {
+    if (isExemptView() && !e.metaKey && !e.ctrlKey && !e.altKey && keyStr.length === 1) {
       return false;
     }
 

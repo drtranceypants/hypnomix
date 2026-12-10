@@ -499,8 +499,14 @@ def _add(buf, y, at, gain=1.0, pan=0.0, wrap=True):
         buf[:len(rest), 1] += rest * gr
 
 
-def _finish(buf, peak=RENDER_PEAK, edge_fade=False):
+def _finish(buf, peak=RENDER_PEAK, edge_fade=False, loop_wrap_ms=0.0):
     buf = np.tanh(buf * 0.9) / 0.9
+    if loop_wrap_ms > 0.0 and len(buf) >= 16:
+        # Periodic loop seam cosine taper so wrapped tails join smoothly across loop repeat boundaries
+        fo = min(len(buf) // 8, max(2, int(round(loop_wrap_ms * 0.001 * SR))))
+        fi = min(len(buf) // 8, max(2, int(round(min(loop_wrap_ms, 2.0) * 0.001 * SR))))
+        buf[:fi] *= (0.5 - 0.5 * np.cos(np.pi * np.linspace(0.0, 1.0, fi)))[:, None]
+        buf[-fo:] *= (0.5 + 0.5 * np.cos(np.pi * np.linspace(0.0, 1.0, fo)))[:, None]
     if edge_fade and len(buf) >= 2:
         fi = min(len(buf) // 4, max(2, int(0.002 * SR)))
         fo = min(len(buf) // 4, max(2, int(0.010 * SR)))
@@ -524,7 +530,7 @@ def drum_loop(kit, pattern, bpm, bars=None, wrap=True):
             if c in VEL:
                 at = (i + (swing if i % 2 else 0.0)) * step
                 _add(buf, y, at, VEL[c] * LEVEL[voice], PAN.get(voice, 0.0), wrap)
-    return _finish(buf)
+    return _finish(buf, loop_wrap_ms=4.0 if wrap else 0.0)
 
 
 # ---------------------------------------------------------------- built in: notes
@@ -739,7 +745,7 @@ def synth_loop(which, bpm, bars=None):
                 buf[a:a + first, ch] += seg[:first]
                 rest = seg[first:first + n]
                 buf[:len(rest), ch] += rest
-    return _finish(buf)
+    return _finish(buf, loop_wrap_ms=4.0)
 
 
 # ---------------------------------------------------------------- built in: fills and transitions
@@ -1157,16 +1163,28 @@ def place(item_id, bpm=120.0, bars=None, session=None, rate=None):
     import soundfile as sf
     bpm = _check_tempo(bpm)
     if (item_id or "").startswith("gen:"):
-        y, name, _ = render(item_id, bpm, bars)
+        y, name, is_loop = render(item_id, bpm, bars)
         try:
             rate = int(rate) if rate else SR
         except (TypeError, ValueError):
             rate = SR
         if rate != SR and rate in RATES:
-            from math import gcd
+            from math import ceil, gcd
             from scipy.signal import resample_poly
             g = gcd(rate, SR)
-            y = np.clip(resample_poly(y, rate // g, SR // g, axis=0), -1.0, 1.0).astype(np.float32)
+            up, down = rate // g, SR // g
+            n_in = len(y)
+            target_len = int(ceil(n_in * up / down))
+            if is_loop and n_in >= 16:
+                # Circular wrap padding preserves periodic loop continuity across resampling
+                pad_blocks = max(2, int(ceil(min(n_in, 512) / down)))
+                pad_in = pad_blocks * down
+                pad_out = pad_blocks * up
+                y_pad = np.pad(y.astype(np.float64), ((pad_in, pad_in), (0, 0)), mode="wrap")
+                y_rs = resample_poly(y_pad, up, down, axis=0)
+                y = np.clip(y_rs[pad_out : pad_out + target_len], -1.0, 1.0).astype(np.float32)
+            else:
+                y = np.clip(resample_poly(y, up, down, axis=0), -1.0, 1.0).astype(np.float32)
         else:
             rate = SR
         f = _out_folder() / (_safe_name(name) + ".wav")

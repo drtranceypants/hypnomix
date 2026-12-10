@@ -1157,9 +1157,9 @@
         if (info && info.path) return info;
       } catch (_) {}
     }
-    // Fallback: discover a built-in kit id from GET /api/daw/sounds or POST /api/daw/sounds/list
+    // Fallback: discover a built-in kit id from POST /api/daw/sounds/list
     try {
-      const cat = await apiGet('/api/daw/sounds').catch(() => apiPost('/api/daw/sounds/list', {}));
+      const cat = await apiPost('/api/daw/sounds/list', {});
       const items = (cat && (cat.items || cat.kits || cat.drums)) || [];
       const kitItem = Array.isArray(items)
         ? items.find((it) => it && typeof it.id === 'string' && it.id.startsWith('gen:kit:'))
@@ -1335,7 +1335,7 @@
               }));
             } catch (_e) { /* fallback */ }
           }
-          const plan = await postJSON('/api/daw/remix/transform_existing_fx', {
+          const plan = await apiPost('/api/daw/remix/transform_existing_fx', {
             genre: state.prefs.genre,
             substyle: state.prefs.substyle,
             tracks: sessionTracks,
@@ -3013,6 +3013,11 @@
       keyListenerBound = true;
       document.addEventListener('keydown', (e) => {
         if (HX.modalOpen() || HX.noEngineScreen()) return;
+        const isEditable = (el) => !!(el && (
+          /^(INPUT|TEXTAREA|SELECT)$/.test(String(el.tagName || '').toUpperCase()) ||
+          el.isContentEditable
+        ));
+        if (isEditable(e && e.target) || isEditable(document.activeElement)) return;
         if (!state.allowed || state.disabledForDaw === 'reaper') return;
         const isG = e.code === 'KeyG' || e.key === 'g' || e.key === 'G' || e.key === '©';
         if (e.altKey && (e.metaKey || e.ctrlKey) && isG) {

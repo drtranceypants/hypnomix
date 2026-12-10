@@ -276,6 +276,7 @@
     { group: 'Transport', label: 'Record arm', action: 'record', keys: 'F9', binds: ['F9'] },
     { group: 'Transport', label: 'Metronome', action: 'metronome', keys: 'O  (K)', binds: ['O', 'K'] },
     { group: 'Transport', label: 'Tap tempo', keys: 'T', binds: ['T'] },
+    { group: 'Transport', label: 'MIDI Panic (All Notes Off)', keys: '⇧Esc', binds: ['Shift+Escape'] },
 
     /* Editing */
     { group: 'Editing', label: 'Undo / redo', actions: ['undo', 'redo'], keys: '⌘Z  ⇧⌘Z  (⌘Y)', binds: ['Mod+Z', 'Mod+Shift+Z', 'Mod+Y'] },
@@ -327,6 +328,7 @@
     { group: 'Views', label: 'Triplet grid · Snap on/off', keys: '⌥3 ⌥4', binds: ['Alt+3', 'Alt+4'] },
     { group: 'Views', label: 'Follow playhead', keys: 'F', binds: ['F'] },
     { group: 'Views', label: 'Hide / show the Devices / Clip panel', keys: '⌘⌥P', binds: ['Mod+Alt+P'] },
+    { group: 'Views', label: 'Control Surface Companion', keys: '⌥⇧P', binds: ['Alt+Shift+P'] },
     { group: 'Views', label: 'Light / dark theme', keys: '⇧T', binds: ['Shift+T'] },
     { group: 'Views', label: 'Keyboard shortcuts', action: 'help', keys: '?', binds: ['?'] },
     { group: 'Views', label: 'Close overlay / dialog', keys: 'Esc', binds: ['Escape'] },

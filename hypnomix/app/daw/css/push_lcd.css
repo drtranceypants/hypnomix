@@ -18,6 +18,7 @@
   padding: 10px 14px 12px;
   color: #edf1f7;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", sans-serif;
+  -webkit-user-select: none;
   user-select: none;
 }
 

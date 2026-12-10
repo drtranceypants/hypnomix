@@ -51,6 +51,7 @@
   gap: 10px;
   color: var(--cc-ink, #eef3fb);
   font-family: var(--ui, -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", sans-serif);
+  -webkit-user-select: none;
   user-select: none;
   background-color: #0a0d13;
   background-image:
