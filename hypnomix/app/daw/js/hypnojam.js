@@ -781,7 +781,7 @@
     stopPolling();
     if (typeof setInterval !== 'function' || typeof fetch !== 'function') return;
     pollTimer = setInterval(function () {
-      if (state.open) refresh();
+      if (state.open && !(typeof document !== 'undefined' && document.hidden)) refresh();
     }, 2000);
     if (pollTimer && typeof pollTimer.unref === 'function') {
       pollTimer.unref();

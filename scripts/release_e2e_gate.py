@@ -119,6 +119,7 @@ class EngineClient:
             "HYPNOMIX_APP_HOME": str(self._iso / "hxwork"),
             "HYPNOMIX_USER_HOME": str(fake_home),
             "HYPNOMIX_DISKCARE": "off",
+            "OPENBLAS_NUM_THREADS": "1",
         })
         cmd = [str(engine_bin), "--port", str(port), "--no-websockets", "-b", "None (Dummy)"]
         if new:
@@ -187,15 +188,21 @@ class EngineClient:
 
 def layer1_ui_wiring():
     """Layer 1: JS syntax + Clip Gain slider before!=after + Clip Mute + Plugin D&D + Search + Dedupe + CSS."""
-    for name in ("devices.js", "browser.js", "live.js", "store.js", "clips.js", "push_bridge.js", "looper_audio.js"):
+    js_targets = (
+        "devices.js", "browser.js", "live.js", "store.js", "clips.js", "push_bridge.js", "looper_audio.js",
+        "hypnojam.js", "stem_separate.js", "slice_midi.js", "looper_view.js", "controller_companion.js", "warp_ui.js",
+    )
+    checked = 0
+    for name in js_targets:
         p = DAW_JS / name
         if p.exists():
             subprocess.check_call(["node", "--check", str(p)])
+            checked += 1
     subprocess.check_call(
         [sys.executable, "-m", "unittest", "tests.test_daw_live_e2e_controls.DawUiWiringRegressionTest", "-q"],
         cwd=str(ROOT),
     )
-    return "PASS (7 JS files syntax-checked + Clip Gain/Mute/D&D/Search/Dedupe/CSS wiring verified)"
+    return f"PASS ({checked} JS files syntax-checked + Clip Gain/Mute/D&D/Search/Dedupe/CSS wiring verified)"
 
 
 def layer2_audio_proof(engine_bin: Path):

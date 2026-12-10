@@ -146,6 +146,7 @@
 }
 
 .cc-switch-pill {
+  -webkit-appearance: none;
   appearance: none;
   border: 1px solid transparent;
   background: transparent;
@@ -207,6 +208,7 @@
 }
 
 .cc-mode-pill {
+  -webkit-appearance: none;
   appearance: none;
   flex: 1 0 auto;
   border: 1px solid transparent;
@@ -241,6 +243,7 @@
 
 /* Shared Hardware Tactile Buttons */
 .cc-btn {
+  -webkit-appearance: none;
   appearance: none;
   border: 1px solid rgba(255, 255, 255, 0.15);
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.03));
@@ -431,6 +434,7 @@
 }
 
 .cc-enc {
+  -webkit-appearance: none;
   appearance: none;
   background: transparent;
   border: none;
@@ -592,6 +596,7 @@
 
 .cc-pad {
   position: relative;
+  -webkit-appearance: none;
   appearance: none;
   width: 100%;
   height: 100%;
@@ -720,6 +725,7 @@
 }
 
 .cc-phys-btn {
+  -webkit-appearance: none;
   appearance: none;
   display: flex;
   align-items: center;
@@ -820,6 +826,7 @@
 }
 
 .cc-seg-btn {
+  -webkit-appearance: none;
   appearance: none;
   border: 1px solid transparent;
   background: transparent;
@@ -847,6 +854,7 @@
 }
 
 .cc-cta-btn {
+  -webkit-appearance: none;
   appearance: none;
   width: 100%;
   padding: 8px 12px;
@@ -898,6 +906,7 @@
 }
 
 .cc-select {
+  -webkit-appearance: none;
   appearance: none;
   flex: 1 1 120px;
   background: #0f131b;
@@ -997,9 +1006,10 @@
 .cc-ext-tool-group {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
-  min-width: 240px;
-  flex: 1 1 260px;
+  min-width: 0;
+  flex: 1 1 240px;
 }
 
 .cc-ext-target-select {
@@ -1017,6 +1027,7 @@
 }
 
 .cc-bank-btn {
+  -webkit-appearance: none;
   appearance: none;
   border: 1px solid transparent;
   background: transparent;
@@ -1129,6 +1140,7 @@
 }
 
 .cc-knob-clear {
+  -webkit-appearance: none;
   appearance: none;
   border: 1px solid rgba(255, 255, 255, 0.14);
   background: rgba(255, 255, 255, 0.05);
@@ -1213,6 +1225,7 @@
 }
 
 .cc-ext-pad {
+  -webkit-appearance: none;
   appearance: none;
   height: 44px;
   border-radius: 6px;
@@ -1299,6 +1312,7 @@
 }
 
 .cc-menu-item {
+  -webkit-appearance: none;
   appearance: none;
   width: 100%;
   border: 1px solid transparent;
@@ -1531,6 +1545,7 @@
 }
 
 .cc-cat-tab {
+  -webkit-appearance: none;
   appearance: none;
   border: 1px solid rgba(255, 255, 255, 0.12);
   background: rgba(255, 255, 255, 0.04);
@@ -1689,6 +1704,8 @@
 .cc-looper-layout-pills {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
+  max-width: 100%;
   gap: 4px;
   padding-left: 6px;
   border-left: 1px solid rgba(255, 255, 255, 0.14);
@@ -1952,7 +1969,7 @@
 
 .cc-console.cc-mode-looper .cc-controls-deck {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
   align-items: start;
   gap: 12px;
   flex: 0 0 auto;
@@ -1984,6 +2001,8 @@
 .cc-looper-page-group {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
+  max-width: 100%;
   gap: 4px;
   padding-left: 6px;
   border-left: 1px solid rgba(255, 255, 255, 0.14);
@@ -2085,6 +2104,7 @@
 }
 
 .cc-tour-close {
+  -webkit-appearance: none;
   appearance: none;
   border: 0;
   background: transparent;
@@ -2145,5 +2165,18 @@
   outline: 2px solid #4dff9e !important;
   outline-offset: 2px;
   box-shadow: 0 0 0 4px rgba(77, 255, 158, 0.22) !important;
+}
+
+@media (max-width: 560px) {
+  .cc-looper-preset-sel {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .cc-tour-layer {
+    left: 16px;
+    right: 16px;
+    width: auto;
+  }
 }
 
