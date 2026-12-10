@@ -1333,7 +1333,7 @@ class ConvertFindingsTest(unittest.TestCase):                    # findings 33, 
             fh.write(b"<Ableton/>")
         self.assertEqual(import_project.kind_of(self.d / "x.als"), "live")
         (self.d / "B.band").mkdir()
-        self.assertEqual(import_project.kind_of(self.d / "B.band"), "logicx")
+        self.assertEqual(import_project.kind_of(self.d / "B.band"), "band")
         if hasattr(os, "mkfifo"):
             os.mkfifo(self.d / "pipe.rpp")
             self.assertIsNone(import_project.kind_of(self.d / "pipe.rpp"))

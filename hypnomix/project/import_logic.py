@@ -206,28 +206,46 @@ def pick_alternative(bundle):
 
 
 class Reader:
-    def __init__(self, bundle):
+    def __init__(self, bundle, project_data=None, meta_path=None):
         self.bundle = bundle
-        self.alt = pick_alternative(bundle)
-        data = self.alt / "ProjectData"
+        if project_data is not None:
+            data = Path(project_data)
+            self.alt = data.parent
+        else:
+            self.alt = pick_alternative(bundle)
+            data = self.alt / "ProjectData"
         if data.stat().st_size > MAX_BYTES:
             raise SystemExit(f"{bundle.name}: the project data is too big to read")
         self.recs = records(data.read_bytes())
-        try:
-            meta = plistlib.loads((self.alt / "MetaData.plist").read_bytes())
-            self.meta = meta if isinstance(meta, dict) else {}
-        except (OSError, plistlib.InvalidFileException, ValueError):
-            self.meta = {}
+        self.meta = {}
+        meta_cands = [Path(meta_path)] if meta_path is not None else [self.alt / "MetaData.plist", bundle / "MetaData.plist"]
+        for mp in meta_cands:
+            try:
+                meta = plistlib.loads(mp.read_bytes())
+                if isinstance(meta, dict):
+                    self.meta = meta
+                    break
+            except (OSError, plistlib.InvalidFileException, ValueError):
+                continue
         self.not_carried, self.warn = [], []
         self.cut_seqs = 0                 # MIDI sequences holding a note line with no length line after it
         self._index = None
+
+    def _extra_media_dirs(self):
+        return ()
+
+    def _carry_plugin(self, x):
+        return carry_au(x)
+
+    def _prepare_audio(self, p):
+        return p
 
     # ---- files
     def locate(self, name):
         if Path(name).is_absolute() or ".." in Path(name).parts:     # never touched here: the importer decides
             return Path(name) if Path(name).is_absolute() else None
         for d in (self.bundle / "Media" / "Audio Files", self.bundle / "Audio Files", self.bundle.parent / "Audio Files",
-                  self.bundle / "Media", self.bundle.parent):
+                  self.bundle / "Media", *self._extra_media_dirs(), self.bundle.parent):
             p = d / name
             if p.is_file():
                 return p
@@ -584,7 +602,7 @@ class Reader:
                                        f"up by hand against the original")
                 carried_plugs, stock_notes = [], []
                 for x in plugs.get(number - 1, []):
-                    got, note = carry_au(x)
+                    got, note = self._carry_plugin(x)
                     if got is not None:
                         carried_plugs.append(got)
                     if note:
@@ -635,6 +653,8 @@ class Reader:
                     fname, fpath = f
                     if fpath is None:                              # not found: a path that is surely not there, so
                         fpath = bundle / "Media" / "Audio Files" / Path(fname).name   # the report names the file
+                    else:
+                        fpath = self._prepare_audio(fpath)
                     fr = self.file_rate(fpath) or rate or 48000
                     pos = tempo.seconds(beat)
                     one = rg["length"] / fr
@@ -834,7 +854,7 @@ class Reader:
                 if cgrp in auto_by_ch and not master_automation:
                     master_automation = auto_by_ch[cgrp]
                 for x in plugs.get(cnum - 1, []):
-                    got, note = carry_au(x)
+                    got, note = self._carry_plugin(x)
                     if got is not None:
                         master_plugins.append(got)
                     if note:
@@ -850,7 +870,7 @@ class Reader:
             sidx, aname, ast = aux_by_src[asrc]
             aux_plugs, aux_notes = [], []
             for x in plugs.get(sidx, []):
-                got, note = carry_au(x)
+                got, note = self._carry_plugin(x)
                 if isinstance(got, dict) and got.get("uri") == "urn:hypnomix:reverb" and not x.get("bypassed"):
                     # Aux reverb return: 100% wet, warm vintage hall filtering, decay from preset name (e.g. "0.4s", "3.9s").
                     m_dec = re.search(r"(\d+(?:\.\d+)?)\s*s\b", x.get("preset") or "")
