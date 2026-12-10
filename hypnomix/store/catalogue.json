@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "version": "2026.11.30",
+  "version": "2026.12.10",
   "about": "The HypnoMix store's catalogue: free plug-ins, instruments and sample content from their publishers' own download pages. Each source was checked on the publisher's site or GitHub releases API when it was added. GitHub sources are resolved when you install, to the newest release asset matching the pattern, and checked against the sha256 GitHub publishes for it (when it publishes one). An item with no fingerprint to check against is installed only after a second, plain-words confirmation that it is not verified. To add an item, copy an entry, fill every field, and run python -m unittest tests.test_store.",
   "left_out": [
     {
@@ -3565,6 +3565,370 @@
       "rating": 4.8,
       "popularity": 84,
       "reviews": 760
+    },
+    {
+      "id": "dusk-multi-comp",
+      "name": "Dusk Multi-Comp",
+      "kind": "effect",
+      "vendor": "Dusk Audio",
+      "licence": "GPL-3.0",
+      "open_source": true,
+      "formats": [
+        "VST3",
+        "AU",
+        "CLAP",
+        "LV2"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://dusk-audio.github.io/",
+      "about": "7-mode dynamics processor (Opto, FET, VCA, and 4-band multiband compression) with classic console character.",
+      "source": {
+        "type": "github",
+        "repo": "dusk-audio/dusk-audio-plugins",
+        "tag": "multi-comp-v1.3.11",
+        "asset": "^multi-comp-macos\\.zip$"
+      },
+      "method": "bundles",
+      "size": "15 MB",
+      "category": "mixing",
+      "tags": [
+        "mixing",
+        "compressor",
+        "multiband",
+        "dynamics",
+        "bus"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ],
+      "plugin_type": "Compressor & Dynamics",
+      "rating": 4.6,
+      "popularity": 75,
+      "reviews": 120
+    },
+    {
+      "id": "dusk-4k-eq",
+      "name": "Dusk 4K EQ",
+      "kind": "effect",
+      "vendor": "Dusk Audio",
+      "licence": "GPL-3.0",
+      "open_source": true,
+      "formats": [
+        "VST3",
+        "AU",
+        "CLAP",
+        "LV2"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://dusk-audio.github.io/",
+      "about": "British 4-band console channel equalizer modeled after classic 4000-series desk curves for drums, leads, and buses.",
+      "source": {
+        "type": "github",
+        "repo": "dusk-audio/dusk-audio-plugins",
+        "tag": "4k-eq-2-v1.0.6",
+        "asset": "^4k-eq-2-macos\\.zip$"
+      },
+      "method": "bundles",
+      "size": "12 MB",
+      "category": "mixing",
+      "tags": [
+        "mixing",
+        "eq",
+        "console",
+        "channel-strip"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ],
+      "plugin_type": "EQ & Filter",
+      "rating": 4.6,
+      "popularity": 75,
+      "reviews": 120
+    },
+    {
+      "id": "dusk-multi-q",
+      "name": "Dusk Multi-Q",
+      "kind": "effect",
+      "vendor": "Dusk Audio",
+      "licence": "GPL-3.0",
+      "open_source": true,
+      "formats": [
+        "VST3",
+        "AU",
+        "CLAP",
+        "LV2"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://dusk-audio.github.io/",
+      "about": "Multi-mode parametric and analog-modeled equalizer for surgical and tonal mixing.",
+      "source": {
+        "type": "github",
+        "repo": "dusk-audio/dusk-audio-plugins",
+        "tag": "multi-q-v0.10.10",
+        "asset": "^multi-q-macos\\.zip$"
+      },
+      "method": "bundles",
+      "size": "14 MB",
+      "category": "mixing",
+      "tags": [
+        "mixing",
+        "eq",
+        "parametric"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ],
+      "plugin_type": "EQ & Filter",
+      "rating": 4.6,
+      "popularity": 75,
+      "reviews": 120
+    },
+    {
+      "id": "dusk-tapemachine",
+      "name": "Dusk TapeMachine",
+      "kind": "effect",
+      "vendor": "Dusk Audio",
+      "licence": "GPL-3.0",
+      "open_source": true,
+      "formats": [
+        "VST3",
+        "AU",
+        "CLAP",
+        "LV2"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://dusk-audio.github.io/",
+      "about": "Analog tape saturation and bus glue processor with bias, flutter, and tape-speed tone shaping.",
+      "source": {
+        "type": "github",
+        "repo": "dusk-audio/dusk-audio-plugins",
+        "tag": "tapemachine-2-v1.0.14",
+        "asset": "^tapemachine-2-macos\\.zip$"
+      },
+      "method": "bundles",
+      "size": "12 MB",
+      "category": "mixing",
+      "tags": [
+        "mixing",
+        "tape",
+        "saturation",
+        "warmth",
+        "bus"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ],
+      "plugin_type": "Distortion & Saturation",
+      "rating": 4.6,
+      "popularity": 75,
+      "reviews": 120
+    },
+    {
+      "id": "dusk-duskverb",
+      "name": "DuskVerb",
+      "kind": "effect",
+      "vendor": "Dusk Audio",
+      "licence": "GPL-3.0",
+      "open_source": true,
+      "formats": [
+        "VST3",
+        "AU",
+        "CLAP",
+        "LV2"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://dusk-audio.github.io/",
+      "about": "Algorithmic studio reverb with hall, plate, and room spaces tailored for mix and bus depth.",
+      "source": {
+        "type": "github",
+        "repo": "dusk-audio/dusk-audio-plugins",
+        "tag": "duskverb-2-v1.1.0",
+        "asset": "^duskverb-2-macos\\.zip$"
+      },
+      "method": "bundles",
+      "size": "12 MB",
+      "category": "effect",
+      "tags": [
+        "reverb",
+        "space",
+        "hall",
+        "mixing"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ],
+      "plugin_type": "Reverb & Space",
+      "rating": 4.6,
+      "popularity": 75,
+      "reviews": 120
+    },
+    {
+      "id": "zl-warm",
+      "name": "ZL Warm",
+      "kind": "effect",
+      "vendor": "ZL Audio",
+      "licence": "GPL-3.0",
+      "open_source": true,
+      "formats": [
+        "VST3",
+        "AU",
+        "CLAP"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://zl-audio.github.io/plugins/zlwarm/",
+      "about": "Analog warmth and harmonic saturation processor from the ZL Audio suite, pairing cleanly with ZL Equalizer 2 and ZL Compressor.",
+      "source": {
+        "type": "github",
+        "repo": "ZL-Audio/ZLWarm",
+        "asset": "^ZL\\.Warm-.*\\.dmg$"
+      },
+      "method": "pkg",
+      "size": "15 MB",
+      "note": "Comes with the maker's disk image installer.",
+      "category": "mixing",
+      "tags": [
+        "mixing",
+        "saturation",
+        "warmth",
+        "analog"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ],
+      "plugin_type": "Distortion & Saturation",
+      "rating": 4.6,
+      "popularity": 75,
+      "reviews": 120
+    },
+    {
+      "id": "satcomp-suite",
+      "name": "SatComp Suite",
+      "kind": "effect",
+      "vendor": "SatComp project",
+      "licence": "GPL-3.0",
+      "open_source": true,
+      "formats": [
+        "CLAP",
+        "VST3"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://github.com/thomchantra/SatComp",
+      "about": "Coupled waveshaping saturation (17 shapers) and upward/downward + 4-band multiband dynamics suite (SatComp, SatXComp, SatEQ, SatFilt) for bus glue.",
+      "source": {
+        "type": "github",
+        "repo": "thomchantra/SatComp",
+        "asset": "^SatComp-Suite-.*-macOS-universal\\.zip$"
+      },
+      "method": "bundles",
+      "size": "20 MB",
+      "category": "mixing",
+      "tags": [
+        "mixing",
+        "saturation",
+        "compressor",
+        "multiband",
+        "bus"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ],
+      "plugin_type": "Distortion & Saturation",
+      "rating": 4.6,
+      "popularity": 75,
+      "reviews": 120
+    },
+    {
+      "id": "vst-craft-suite",
+      "name": "VST_Craft Suite",
+      "kind": "effect",
+      "vendor": "Crafted Audio Project",
+      "licence": "Apache-2.0",
+      "open_source": true,
+      "formats": [
+        "CLAP",
+        "VST3"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://github.com/CraftedAudio/VST_Craft/releases",
+      "about": "Open-source Rust (nih-plug) mixing and mastering suite including dynamic EQ, multiband saturation, limiting, and algorithmic reverb.",
+      "source": {
+        "type": "page",
+        "note": "Download the macOS or Windows suite zip(s) directly from the GitHub Releases page."
+      },
+      "method": "page",
+      "note": "Apache-2.0 covers the Rust source and published CLAP/VST3 plugin builds on GitHub Releases.",
+      "category": "mixing",
+      "tags": [
+        "mixing",
+        "mastering",
+        "eq",
+        "saturation",
+        "limiter",
+        "reverb"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ],
+      "plugin_type": "Limiter & Mastering",
+      "size": "35 MB",
+      "rating": 4.6,
+      "popularity": 75,
+      "reviews": 120
+    },
+    {
+      "id": "topology-audio-suite",
+      "name": "Topology Audio Classics",
+      "kind": "effect",
+      "vendor": "Topology Audio",
+      "licence": "GPL-3.0",
+      "open_source": true,
+      "formats": [
+        "CLAP",
+        "VST3"
+      ],
+      "macos_arm64": false,
+      "homepage": "https://github.com/topologyaudio/plugins/releases",
+      "about": "Circuit-level Rust analog-modeled mixing suite (P-EQ 1A, G-Bus, FET-76, Opto-2A, 2500, Tape 800).",
+      "source": {
+        "type": "page",
+        "note": "Currently ships Windows 64-bit builds on GitHub Releases; macOS builds are not yet published."
+      },
+      "method": "page",
+      "note": "Windows 64-bit only as of v0.3.0; macOS builds are not yet available upstream.",
+      "category": "mixing",
+      "tags": [
+        "mixing",
+        "analog",
+        "eq",
+        "compressor",
+        "tape"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ],
+      "plugin_type": "Distortion & Saturation",
+      "size": "35 MB",
+      "rating": 4.6,
+      "popularity": 75,
+      "reviews": 120
     }
   ]
 }

@@ -302,4 +302,57 @@
       default: return (HX.describeRegionOp && HX.describeRegionOp(op)) || { tool: '(local)', args: {} };
     }
   };
+
+  /* Reversible MCP mix batch (DAWZY / ai-daw pattern): runs an ordered list of
+     { label, tool, args, undoTool, undoArgs } mutations, returning a structured diff and
+     a one-call rollback() function. If any step throws, already-applied steps roll back
+     in reverse order before rethrowing. */
+  mcp.runReversibleBatch = async function (steps, opts) {
+    const list = Array.isArray(steps) ? steps : [];
+    const callFn = (opts && typeof opts.call === 'function') ? opts.call : mcp.call.bind(mcp);
+    const applied = [];
+
+    async function rollbackApplied() {
+      const errors = [];
+      for (let i = applied.length - 1; i >= 0; i--) {
+        const entry = applied[i];
+        if (!entry.undoTool) continue;
+        try {
+          await callFn(entry.undoTool, entry.undoArgs || {});
+        } catch (err) {
+          errors.push({ step: entry.label || entry.undoTool, error: err && err.message ? err.message : String(err) });
+        }
+      }
+      return { ok: errors.length === 0, rolledBack: applied.length, errors };
+    }
+
+    for (let i = 0; i < list.length; i++) {
+      const s = list[i] || {};
+      if (!s.tool) throw new Error('runReversibleBatch step ' + i + ' missing tool');
+      try {
+        const result = await callFn(s.tool, s.args || {});
+        applied.push({
+          label: s.label || s.tool,
+          tool: s.tool,
+          args: s.args || {},
+          undoTool: s.undoTool || null,
+          undoArgs: s.undoArgs || null,
+          result,
+        });
+      } catch (err) {
+        const rb = await rollbackApplied();
+        const wrapped = new Error('Reversible MCP batch failed at step ' + i + ' (' + (s.label || s.tool) + '): ' + (err && err.message ? err.message : String(err)));
+        wrapped.rollback = rb;
+        wrapped.cause = err;
+        throw wrapped;
+      }
+    }
+
+    return {
+      ok: true,
+      count: applied.length,
+      diff: applied.map((a) => ({ label: a.label, tool: a.tool, args: a.args, undoTool: a.undoTool, undoArgs: a.undoArgs })),
+      rollback: rollbackApplied,
+    };
+  };
 })();

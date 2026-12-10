@@ -27,7 +27,7 @@ first minutes (--minutes N): an agent passes --minutes 12 unless the person chos
 The notes are kept (in the HypnoMix home folder, cache/listen) for the same file, model, question and context: asking
 again shows them for free, and --again listens afresh.
 """
-import argparse, base64, hashlib, json, os, subprocess, sys, tempfile, time, urllib.parse, urllib.request, warnings
+import argparse, base64, hashlib, json, os, re, shutil, subprocess, sys, tempfile, time, urllib.parse, urllib.request, warnings
 from pathlib import Path
 
 from hypnomix.core import paths, prices
@@ -47,6 +47,11 @@ CACHE_KEEP = 200
 PICKS = [("gemini-4-carbon", "best ear in our test; slowest (a few minutes a song), about 5 cents"),
          ("gemini-4-hydrogen", "nearly as good, faster, about 3 cents"),
          ("gemini-3.5-flash", "quick (under a minute) and cheapest, about a cent")]
+LOCAL_MODEL_DEFAULT = "gemma-4-E4B-it-Q4_0"
+LOCAL_CTX_SIZE = 24576                       # 9+ min audio (~25 tok/s) + prompt/JSON overflows 16384
+LOCAL_MAX_TOKENS = 4096                      # headroom so Gemma 4's <|channel>thought block never truncates notes
+_THOUGHT_RE = re.compile(r"<\|channel>thought.*?<channel\|>", re.DOTALL)
+
 LISTENERS = {
     # id: label, address, default model, env var
     "gemini": dict(label="Google Gemini", base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
@@ -55,6 +60,12 @@ LISTENERS = {
     "openrouter": dict(label="OpenRouter", base_url="https://openrouter.ai/api/v1", model="google/" + PICKS[0][0],
                        env="OPENROUTER_API_KEY", keys_at="openrouter.ai/keys",
                        picks=[("google/" + m, n) for m, n in PICKS]),
+    "local": dict(label="Local Offline (Gemma 4 E4B Beta)", base_url="http://127.0.0.1:8080/v1",
+                  model=LOCAL_MODEL_DEFAULT, env="HYPNOMIX_LOCAL_LLM_KEY",
+                  keys_at="offline (llama.cpp Metal/CPU — no cloud key needed)",
+                  local=True,
+                  picks=[(LOCAL_MODEL_DEFAULT,
+                          "Apache-2.0, ~4.8 GB, offline spectral/balance advice Beta (measure.py + pitch_check.py win on numbers & tuning)")]),
 }
 SKIP = ("tts", "image", "banana", "robotics", "computer-use", "transcribe", "embedding", "customtools", "live")
 
@@ -86,20 +97,35 @@ def listener(provider=None, model=None):
     keys = c.get("keys") or {}
 
     def key_for(p):
+        if LISTENERS[p].get("local"):
+            return keys.get(p) or os.environ.get(LISTENERS[p]["env"], "") or "local-no-key"
         return keys.get(p) or os.environ.get(LISTENERS[p]["env"], "")
     if not provider:
         want = ls.get("provider")
         if want in LISTENERS:
             provider = want
-        elif c.get("provider") in LISTENERS and key_for(c["provider"]):
+        elif c.get("provider") in LISTENERS and not LISTENERS[c["provider"]].get("local") and key_for(c["provider"]):
             provider = c["provider"]
         else:
-            provider = next((p for p in LISTENERS if key_for(p)), "openrouter")
+            provider = next((p for p in LISTENERS if not LISTENERS[p].get("local") and key_for(p)), "openrouter")
     if provider not in LISTENERS:
         raise ValueError(f"listening works with {' or '.join(LISTENERS)}, not {provider!r}")
     d = LISTENERS[provider]
+    base_url = os.environ.get("HYPNOMIX_LOCAL_LLM_URL", d["base_url"]) if d.get("local") else d["base_url"]
     model = model or (ls.get("models") or {}).get(provider) or d["model"]
-    return provider, d["base_url"], model, key_for(provider)
+    return provider, base_url, model, key_for(provider)
+
+
+def strip_thought_channel(text):
+    """Strip Gemma 4's <|channel>thought...<channel|> reasoning block before displaying mix notes."""
+    if not text:
+        return ""
+    cleaned = _THOUGHT_RE.sub("", text).strip()
+    if "<|channel>thought" in cleaned:
+        # Unclosed thought block (e.g., hit token cap): keep whatever precedes it, else fall back to stripped body
+        before, _, after = cleaned.partition("<|channel>thought")
+        cleaned = before.strip() or after.strip()
+    return cleaned
 
 
 def duration(path):
@@ -177,6 +203,9 @@ def estimate(path, provider, model, context="", question="", seconds_limit=None)
     elif provider == "gemini":
         out["cost"] = round(prices.gemini_cost(tin, NOTES_TOKENS), 4)
         out["basis"] = "Gemini Flash's paid-tier price; the free tier costs nothing"
+    elif provider == "local":
+        out["cost"] = 0.0
+        out["basis"] = "runs locally on this computer via llama.cpp (no cloud upload, $0)"
     return out
 
 
@@ -309,10 +338,46 @@ def context(scan=None, measure=None, profile=None):
     return "\n\n".join(parts)
 
 
+def _listen_local_cli(path, prompt, model, seconds_limit=None):
+    """Run local Gemma 4 E4B (or configured GGUF) via llama-mtmd-cli on Apple Silicon Metal / CPU."""
+    cli = shutil.which("llama-mtmd-cli")
+    model_path = os.environ.get("HYPNOMIX_LOCAL_MODEL", "")
+    mmproj_path = os.environ.get("HYPNOMIX_LOCAL_MMPROJ", "")
+    if not cli or not model_path or not mmproj_path:
+        raise ValueError("local CLI listening needs llama-mtmd-cli on PATH plus HYPNOMIX_LOCAL_MODEL and HYPNOMIX_LOCAL_MMPROJ")
+    with tempfile.TemporaryDirectory(prefix="hypnomix-local-") as td:
+        wav = Path(td) / "listen.wav"
+        pf = Path(td) / "prompt.txt"
+        cut = ["-t", str(seconds_limit)] if seconds_limit else []
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(path), "-vn", "-ac", "1", "-ar", "16000",
+                        *cut, str(wav)], check=True)
+        pf.write_text(prompt, encoding="utf-8")
+        r = subprocess.run(
+            [cli, "--jinja", "-m", model_path, "--mmproj", mmproj_path, "--audio", str(wav),
+             "-c", str(LOCAL_CTX_SIZE), "-n", str(LOCAL_MAX_TOKENS), "--temp", "0.2", "-f", str(pf)],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900,
+        )
+        if r.returncode != 0:
+            raise ValueError(f"llama-mtmd-cli failed (rc={r.returncode}): {(r.stderr or '')[-300:]}")
+    text = strip_thought_channel(r.stdout)
+    if not text:
+        raise ValueError(f"local model {model} returned no notes")
+    return text, dict(provider="local", model=model, input=0, output=0, cost=0.0)
+
+
 def listen(path, question="", notes="", provider=None, model=None, seconds_limit=None):
     """Send a reduced copy of the song (only its first seconds_limit seconds, when given) and the notes; return (text,
     usage dict). The notes are kept for the next time the same listen is asked for (see cached)."""
     provider, base, model, key = listener(provider, model)
+    prompt = PROMPT
+    if question:
+        prompt += "\n\nThe artist's question (answer it first):\n" + question
+    if notes:
+        prompt += "\n\n" + notes
+    if provider == "local" and os.environ.get("HYPNOMIX_LOCAL_MODEL") and os.environ.get("HYPNOMIX_LOCAL_MMPROJ"):
+        text, usage = _listen_local_cli(path, prompt, model, seconds_limit=seconds_limit)
+        remember(path, provider, model, question, notes, seconds_limit, text, usage)
+        return text, usage
     if not key:
         d = LISTENERS[provider]
         raise ValueError(f"no {d['label']} key: save one in the app's Assistant settings, or set {d['env']} "
@@ -328,20 +393,16 @@ def listen(path, question="", notes="", provider=None, model=None, seconds_limit
         subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(path), "-vn", "-ac", "1", "-ar", "22050",
                         "-b:a", "64k", *cut, str(mp3)], check=True)
         data = base64.b64encode(mp3.read_bytes()).decode()
-    prompt = PROMPT
-    if question:
-        prompt += "\n\nThe artist's question (answer it first):\n" + question
-    if notes:
-        prompt += "\n\n" + notes
     client = openai.OpenAI(api_key=key, base_url=base, max_retries=2, timeout=600)
+    extra = {"max_tokens": LOCAL_MAX_TOKENS} if provider == "local" else {}
     r = client.chat.completions.create(model=model, messages=[{"role": "user", "content": [
         {"type": "text", "text": prompt},
-        {"type": "input_audio", "input_audio": {"data": data, "format": "mp3"}}]}])
+        {"type": "input_audio", "input_audio": {"data": data, "format": "mp3"}}]}], **extra)
     u = getattr(r, "usage", None)
     usage = dict(provider=provider, model=model,
                  input=getattr(u, "prompt_tokens", 0) or 0, output=getattr(u, "completion_tokens", 0) or 0,
-                 cost=getattr(u, "cost", None))                      # OpenRouter reports the real cost
-    text = (r.choices[0].message.content or "").strip()
+                 cost=0.0 if provider == "local" else getattr(u, "cost", None))
+    text = strip_thought_channel(r.choices[0].message.content or "") if provider == "local" else (r.choices[0].message.content or "").strip()
     if not text:
         raise ValueError(f"{LISTENERS[provider]['label']} sent back no notes (does {model} take audio?)")
     remember(path, provider, model, question, notes, seconds_limit, text, usage)

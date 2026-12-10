@@ -34,6 +34,15 @@
       'Dragonfly Hall Reverb': { cat: 'Dragonfly Reverbs', type: 'Free / Open Source', sub: 'FOSS · VST3/CLAP/LV2 · GPL-3.0', vendor: 'Dragonfly Reverb project', license: 'GPL-3.0', storeId: 'dragonfly-reverb', foss: true },
       'Calf Vintage Delay': { cat: 'Calf Studio Gear', type: 'Free / Open Source', sub: 'FOSS · LV2 · LGPL-2.1', vendor: 'Calf Studio Gear', license: 'LGPL-2.1', foss: true },
       'Stereo Chorus LX': { cat: 'Modulation · Freeware', type: 'Freeware', sub: 'Freeware · VST3/AU/CLAP', vendor: 'TAL Software', license: 'freeware', storeId: 'tal-chorus-lx', foss: false },
+      'Dusk Multi-Comp': { cat: 'Dusk Audio', type: 'Free / Open Source', sub: 'FOSS · VST3/AU/CLAP/LV2 · GPL-3.0', vendor: 'Dusk Audio', license: 'GPL-3.0', storeId: 'dusk-multi-comp', foss: true },
+      'Dusk 4K EQ': { cat: 'Dusk Audio', type: 'Free / Open Source', sub: 'FOSS · VST3/AU/CLAP/LV2 · GPL-3.0', vendor: 'Dusk Audio', license: 'GPL-3.0', storeId: 'dusk-4k-eq', foss: true },
+      'Dusk Multi-Q': { cat: 'Dusk Audio', type: 'Free / Open Source', sub: 'FOSS · VST3/AU/CLAP/LV2 · GPL-3.0', vendor: 'Dusk Audio', license: 'GPL-3.0', storeId: 'dusk-multi-q', foss: true },
+      'Dusk TapeMachine': { cat: 'Dusk Audio', type: 'Free / Open Source', sub: 'FOSS · VST3/AU/CLAP/LV2 · GPL-3.0', vendor: 'Dusk Audio', license: 'GPL-3.0', storeId: 'dusk-tapemachine', foss: true },
+      'DuskVerb': { cat: 'Dusk Audio', type: 'Free / Open Source', sub: 'FOSS · VST3/AU/CLAP/LV2 · GPL-3.0', vendor: 'Dusk Audio', license: 'GPL-3.0', storeId: 'dusk-duskverb', foss: true },
+      'ZL Warm': { cat: 'ZL Audio', type: 'Free / Open Source', sub: 'FOSS · VST3/AU/CLAP · GPL-3.0', vendor: 'ZL Audio', license: 'GPL-3.0', storeId: 'zl-warm', foss: true },
+      'SatComp Suite': { cat: 'Dynamics & Saturation', type: 'Free / Open Source', sub: 'FOSS · CLAP/VST3 · GPL-3.0', vendor: 'SatComp project', license: 'GPL-3.0', storeId: 'satcomp-suite', foss: true },
+      'VST_Craft Suite': { cat: 'Crafted Audio', type: 'Free / Open Source', sub: 'FOSS · CLAP/VST3 · Apache-2.0', vendor: 'Crafted Audio Project', license: 'Apache-2.0', storeId: 'vst-craft-suite', foss: true },
+      'Topology Audio Classics': { cat: 'Analog Modeling', type: 'Free / Open Source', sub: 'FOSS · CLAP/VST3 (Win64) · GPL-3.0', vendor: 'Topology Audio', license: 'GPL-3.0', storeId: 'topology-audio-suite', foss: true },
     },
     hx: {
       'hx Align (vocal stacks)': { cat: 'Vocal & Timing', type: 'HypnoMix Tool', sub: 'HypnoMix · Vocal Align', foss: true },
@@ -415,6 +424,19 @@
       /* ZL Audio */
       { name: 'ZL Equalizer 2', cat: 'ZL Audio', type: 'Free / Open Source', sub: 'FOSS · VST3/AU · AGPL-3.0', vendor: 'ZL Audio', license: 'AGPL-3.0', storeId: 'zl-equalizer-2', foss: true },
       { name: 'ZL Compressor', cat: 'ZL Audio', type: 'Free / Open Source', sub: 'FOSS · VST3/AU · AGPL-3.0', vendor: 'ZL Audio', license: 'AGPL-3.0', storeId: 'zl-compressor', foss: true },
+      { name: 'ZL Warm', cat: 'ZL Audio', type: 'Free / Open Source', sub: 'FOSS · VST3/AU/CLAP · GPL-3.0', vendor: 'ZL Audio', license: 'GPL-3.0', storeId: 'zl-warm', foss: true },
+
+      /* Dusk Audio */
+      { name: 'Dusk Multi-Comp', cat: 'Dusk Audio', type: 'Free / Open Source', sub: 'FOSS · VST3/AU/CLAP/LV2 · GPL-3.0', vendor: 'Dusk Audio', license: 'GPL-3.0', storeId: 'dusk-multi-comp', foss: true },
+      { name: 'Dusk 4K EQ', cat: 'Dusk Audio', type: 'Free / Open Source', sub: 'FOSS · VST3/AU/CLAP/LV2 · GPL-3.0', vendor: 'Dusk Audio', license: 'GPL-3.0', storeId: 'dusk-4k-eq', foss: true },
+      { name: 'Dusk Multi-Q', cat: 'Dusk Audio', type: 'Free / Open Source', sub: 'FOSS · VST3/AU/CLAP/LV2 · GPL-3.0', vendor: 'Dusk Audio', license: 'GPL-3.0', storeId: 'dusk-multi-q', foss: true },
+      { name: 'Dusk TapeMachine', cat: 'Dusk Audio', type: 'Free / Open Source', sub: 'FOSS · VST3/AU/CLAP/LV2 · GPL-3.0', vendor: 'Dusk Audio', license: 'GPL-3.0', storeId: 'dusk-tapemachine', foss: true },
+      { name: 'DuskVerb', cat: 'Dusk Audio', type: 'Free / Open Source', sub: 'FOSS · VST3/AU/CLAP/LV2 · GPL-3.0', vendor: 'Dusk Audio', license: 'GPL-3.0', storeId: 'dusk-duskverb', foss: true },
+
+      /* Radar v1.4.0 FOSS Mixing Suites */
+      { name: 'SatComp Suite', cat: 'Dynamics & Saturation', type: 'Free / Open Source', sub: 'FOSS · CLAP/VST3 · GPL-3.0', vendor: 'SatComp project', license: 'GPL-3.0', storeId: 'satcomp-suite', foss: true },
+      { name: 'VST_Craft Suite', cat: 'Crafted Audio', type: 'Free / Open Source', sub: 'FOSS · CLAP/VST3 · Apache-2.0', vendor: 'Crafted Audio Project', license: 'Apache-2.0', storeId: 'vst-craft-suite', foss: true },
+      { name: 'Topology Audio Classics', cat: 'Analog Modeling', type: 'Free / Open Source', sub: 'FOSS · CLAP/VST3 (Win64) · GPL-3.0', vendor: 'Topology Audio', license: 'GPL-3.0', storeId: 'topology-audio-suite', foss: true },
 
       /* Calf Studio Gear */
       { name: 'Calf Multiband Compressor', cat: 'Calf Studio Gear', type: 'Free / Open Source', sub: 'FOSS · LV2 · LGPL-2.1', vendor: 'Calf Studio Gear', license: 'LGPL-2.1', foss: true },

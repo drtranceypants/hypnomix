@@ -218,6 +218,92 @@
     return { notes: out, edits, label: 'Set note probability' };
   }
 
+  /* ── Human-First MIDI Co-Pilot Ops (v1.4.0 — MidiPilot / maidi patterns) ── */
+  function _mulberry32(seed) {
+    let a = (seed >>> 0) || 1;
+    return function () {
+      a = (a + 0x6D2B79F5) >>> 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  function humanize(notes, opts) {
+    const o = opts || {};
+    const timingBeats = Math.max(0, Math.min(0.125, Number(o.timingBeats != null ? o.timingBeats : 0.015)));
+    const velocitySpread = Math.max(0, Math.min(32, Number(o.velocitySpread != null ? o.velocitySpread : 8)));
+    const preserveDownbeats = o.preserveDownbeats !== false;
+    const rng = _mulberry32(o.seed != null ? o.seed : 140);
+    const out = (notes || []).map(cloneNote);
+    const edits = [];
+
+    out.forEach((n) => {
+      const isDownbeat = Math.abs(n.t - Math.round(n.t)) < 0.02 && (Math.round(n.t) % 4 === 0);
+      const dt = (preserveDownbeats && isDownbeat) ? 0 : (rng() * 2 - 1) * timingBeats;
+      const dv = Math.round((rng() * 2 - 1) * velocitySpread);
+      const newT = round6(Math.max(0, n.t + dt));
+      const newVel = clamp(n.vel + dv, 1, 127);
+      const tChanged = Math.abs(newT - n.t) > EPS;
+      const vChanged = newVel !== n.vel;
+      if (tChanged || vChanged) {
+        n.t = newT;
+        n.vel = newVel;
+        const ed = { noteId: n.noteId };
+        if (tChanged) ed.start = newT;
+        if (vChanged) ed.velocity = newVel;
+        edits.push(ed);
+      }
+    });
+    return { notes: out, edits, label: 'Humanize feel (preserve groove)' };
+  }
+
+  function repairOverlaps(notes, opts) {
+    const o = opts || {};
+    const minGap = Math.max(0, Number(o.minGapBeats != null ? o.minGapBeats : 0.005));
+    const out = (notes || []).map(cloneNote);
+    const byPitch = new Map();
+    out.forEach((n) => {
+      if (!byPitch.has(n.pitch)) byPitch.set(n.pitch, []);
+      byPitch.get(n.pitch).push(n);
+    });
+    const edits = [];
+    byPitch.forEach((group) => {
+      group.sort((a, b) => a.t - b.t);
+      for (let i = 0; i < group.length - 1; i++) {
+        const cur = group[i];
+        const nxt = group[i + 1];
+        const maxEnd = Math.max(cur.t + MIN_LEN, nxt.t - minGap);
+        if (cur.t + cur.len > maxEnd + EPS) {
+          const newLen = round6(Math.max(MIN_LEN, maxEnd - cur.t));
+          if (Math.abs(newLen - cur.len) > EPS) {
+            cur.len = newLen;
+            edits.push({ noteId: cur.noteId, length: newLen });
+          }
+        }
+      }
+    });
+    return { notes: out, edits, label: 'Repair same-pitch overlaps' };
+  }
+
+  function voiceLeadChords(notes, opts) {
+    const o = opts || {};
+    const center = clamp(Math.round(o.centerPitch != null ? o.centerPitch : 60), 24, 96);
+    const maxSpread = clamp(Math.round(o.maxSpread != null ? o.maxSpread : 12), 6, 24);
+    const out = (notes || []).map(cloneNote);
+    const edits = [];
+    out.forEach((n) => {
+      let p = n.pitch;
+      while (p - center > maxSpread / 2 && p - 12 >= MIN_PITCH) p -= 12;
+      while (center - p > maxSpread / 2 && p + 12 <= MAX_PITCH) p += 12;
+      if (p !== n.pitch) {
+        n.pitch = p;
+        edits.push({ noteId: n.noteId, pitch: p });
+      }
+    });
+    return { notes: out, edits, label: 'Voice-lead chords around center' };
+  }
+
   HX.midiOps = {
     GROOVES,
     normalizeProbability,
@@ -229,5 +315,8 @@
     doubleTime,
     halfTime,
     setProbability,
+    humanize,
+    repairOverlaps,
+    voiceLeadChords,
   };
 })();

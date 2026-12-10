@@ -263,3 +263,33 @@ def build_strips(r, recipe, dry=False):
         out.append(f"- {t['stem']}: " + ", ".join(done) + (f"; pan {t['pan']}" if isinstance(t["pan"], (int, float)) else "")
                    + "".join(f"\n  ! {n}" for n in b.notes))
     return out
+
+
+# ---------------------------------------------------------------- cross-DAW MCP inspection (v1.4.0)
+def inspect_tracks_mcp(r):
+    """Return a unified cross-DAW track & FX snapshot (aligned with HypnoMix Studio / daw-mcp schema).
+
+    Works with any REAPER bridge object exposing `tracks()` and optional `track_fx(track_index)`.
+    Never mutates the project.
+    """
+    tracks = []
+    fx_fn = getattr(r, "track_fx", None)
+    for t in (r.tracks() or []):
+        tid = t.get("index")
+        raw_fx = fx_fn(tid) if callable(fx_fn) and tid is not None else (t.get("fx") or [])
+        fx_list = [
+            {
+                "index": int(f.get("index", idx)),
+                "name": str(f.get("name", "")),
+                "enabled": bool(f.get("enabled", True)),
+            }
+            for idx, f in enumerate(raw_fx or [])
+        ]
+        tracks.append({
+            "id": tid,
+            "name": str(t.get("name", "")),
+            "volume_db": t.get("volume_db"),
+            "pan": t.get("pan"),
+            "fx": fx_list,
+        })
+    return {"daw": "reaper", "track_count": len(tracks), "tracks": tracks}
