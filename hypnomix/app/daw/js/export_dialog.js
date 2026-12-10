@@ -12,6 +12,12 @@
     { value: 'none', label: 'None' },
     { value: 'triangular', label: 'Triangular' },
     { value: 'shaped', label: 'Shaped' },
+    { value: 'rectangular', label: 'Rectangular' },
+  ];
+  const PROJECT_FORMATS = [
+    { value: 'als', label: 'Ableton Live (.als)' },
+    { value: 'dawproject', label: 'DAWproject (.dawproject)' },
+    { value: 'rpp', label: 'REAPER (.rpp)' },
   ];
   const FORMATS = [
     { value: 'wav', label: 'WAV' },
@@ -133,7 +139,12 @@
     const bitDepth = Number(els.bitDepth.value) || 24;
     const dither = bitDepth === 32 ? 'none' : els.dither.value;
     const normalize = !!els.normalize.checked;
+    const convertMono = !!(els.convertMono && els.convertMono.checked);
+    const realtime = !!(els.realtime && els.realtime.checked);
+    const includeMasterChain = !!(els.includeMasterChain && els.includeMasterChain.checked);
+    const tailSeconds = Math.max(0, Math.min(30, Number(els.tailSeconds && els.tailSeconds.value) || 0));
     const format = els.format.value || 'wav';
+    const projectFormat = (els.projectFormat && els.projectFormat.value) || 'als';
     const folder = (els.folder.value || '').trim() || '~/Music/HypnoMix Exports';
     const name = sanitizeName(els.name.value);
     const tracks = renderedTrack === 'selected' ? selectedTracks()
@@ -148,7 +159,12 @@
       bitDepth,
       dither,
       normalize,
+      convertMono,
+      realtime,
+      includeMasterChain,
+      tailSeconds,
       format,
+      projectFormat,
       folder,
       name,
       tracks,
@@ -160,48 +176,66 @@
     const o = opts || readOptions();
     const startSec = beatsToSec(o.startBeat);
     const endSec = beatsToSec(o.startBeat + o.lengthBeats);
-    const sr = o.sampleRate;
-    const startSample = Math.max(0, Math.round(startSec * sr));
-    const endSample = Math.max(startSample + 1, Math.round(endSec * sr));
+    /* Always compute start_samples / end_samples in the SESSION sample rate (not target output sampleRate) */
+    const sessSr = Number(HX.S && HX.S.session && HX.S.session.sampleRate) || o.sampleRate || 48000;
+    const startSample = Math.max(0, Math.round(startSec * sessSr));
+    const endSample = Math.max(startSample + 1, Math.round(endSec * sessSr));
     const baseFolder = o.folder.replace(/[\\/]+$/, '');
     const sep = (baseFolder.includes('\\') || /^[A-Za-z]:/.test(baseFolder)) ? '\\' : '/';
     const ext = '.' + o.format;
 
     if (o.renderedTrack === 'master') {
       const filename = o.name.toLowerCase().endsWith(ext) ? o.name : (o.name + ext);
+      const args = {
+        path: baseFolder + sep + filename,
+        sample_rate: o.sampleRate,
+        bit_depth: o.bitDepth,
+        dither: o.dither,
+        normalize: o.normalize,
+        format: o.format,
+        /* Engine schema names (plural): the singular forms were silently ignored, exporting the whole song. */
+        start_samples: startSample,
+        end_samples: endSample,
+      };
+      if (o.convertMono) args.mono = true;
+      if (o.realtime) args.realtime = true;
+      if (o.tailSeconds > 0) args.tail_seconds = o.tailSeconds;
       return {
         tool: 'session_export_mix',
-        args: {
-          path: baseFolder + sep + filename,
-          sample_rate: o.sampleRate,
-          bit_depth: o.bitDepth,
-          dither: o.dither,
-          normalize: o.normalize,
-          format: o.format,
-          /* Engine schema names (plural): the singular forms were silently ignored, exporting the whole song. */
-          start_samples: startSample,
-          end_samples: endSample,
-        },
+        args,
       };
     }
 
-    /* stems_export's schema is strict (additionalProperties false): send only its own keys. It writes WAV
-       stems named by name_pattern (FLAC / MP3 are encoded from them by the app afterwards, /api/daw/export-finalize);
-       the dialog's scope/prefix stay in `meta` for the summary. */
-    const STEM_DITHER = { none: 'none', triangular: 'tri', shaped: 'shaped' };
+    /* stems_export's schema is strict (additionalProperties false): keep default args strictly within its schema.
+       It writes WAV stems named by name_pattern (FLAC / MP3 / Mono / Normalize post-processing happens in /api/daw/export-finalize);
+       the dialog's scope/prefix/options stay in `meta` for summary and post-processing. */
+    const STEM_DITHER = { none: 'none', triangular: 'tri', shaped: 'shaped', rectangular: 'rect' };
+    const stemArgs = {
+      tracks: o.trackIds,
+      folder: baseFolder,
+      name_pattern: o.name + '_{name}',
+      sample_rate: o.sampleRate,
+      bit_depth: o.bitDepth,
+      dither: STEM_DITHER[o.dither] || 'none',
+      start_samples: startSample,
+      end_samples: endSample,
+    };
+    if (o.includeMasterChain) stemArgs.include_master_chain = true;
+    if (o.tailSeconds > 0) stemArgs.tail_seconds = o.tailSeconds;
     return {
       tool: 'stems_export',
-      meta: { scope: o.renderedTrack === 'selected' ? 'selected' : 'all', prefix: o.name, directory: baseFolder },
-      args: {
-        tracks: o.trackIds,
-        folder: baseFolder,
-        name_pattern: o.name + '_{name}',
-        sample_rate: o.sampleRate,
-        bit_depth: o.bitDepth,
-        dither: STEM_DITHER[o.dither] || 'none',
-        start_samples: startSample,
-        end_samples: endSample,
+      meta: {
+        scope: o.renderedTrack === 'selected' ? 'selected' : 'all',
+        prefix: o.name,
+        directory: baseFolder,
+        normalize: !!o.normalize,
+        mono: !!o.convertMono,
+        realtime: !!o.realtime,
+        via_master: !!o.includeMasterChain,
+        include_master_chain: !!o.includeMasterChain,
+        tail_seconds: o.tailSeconds || 0,
       },
+      args: stemArgs,
     };
   }
 
@@ -217,6 +251,9 @@
       const isFloat = o.bitDepth === 32;
       els.dither.disabled = running || isFloat;
       if (isFloat) els.dither.value = 'none';
+    }
+    if (els.includeMasterChain) {
+      els.includeMasterChain.disabled = running || o.renderedTrack === 'master';
     }
     if (els.trackHint) {
       if (o.renderedTrack === 'master') {
@@ -247,7 +284,7 @@
     if (!els) return;
     els.exportBtn.disabled = running;
     els.exportBtn.textContent = running ? 'Exporting…' : 'Export';
-    [els.renderedTrack, els.startBar, els.lengthBars, els.sampleRate, els.bitDepth, els.dither, els.normalize, els.format, els.folder, els.folderBrowse, els.name].forEach((el) => {
+    [els.renderedTrack, els.startBar, els.lengthBars, els.sampleRate, els.bitDepth, els.dither, els.normalize, els.convertMono, els.realtime, els.includeMasterChain, els.tailSeconds, els.format, els.folder, els.folderBrowse, els.name, els.projectFormat, els.projectExportBtn].forEach((el) => {
       if (el) el.disabled = running;
     });
     if (!running) updateDerived();
@@ -298,7 +335,12 @@
       showSummary([
         'Demo mode summary — no files were written to disk.',
         'Source: ' + targetLabel,
-        'Format: ' + opts.format.toUpperCase() + ' · ' + opts.sampleRate + ' Hz · ' + opts.bitDepth + '-bit · Dither: ' + opts.dither + (opts.normalize ? ' · Normalized' : ''),
+        'Format: ' + opts.format.toUpperCase() + ' · ' + opts.sampleRate + ' Hz · ' + opts.bitDepth + '-bit · Dither: ' + opts.dither
+          + (opts.normalize ? ' · Normalized' : '')
+          + (opts.convertMono ? ' · Mono' : '')
+          + (opts.realtime ? ' · Real-Time' : '')
+          + (opts.includeMasterChain && opts.renderedTrack !== 'master' ? ' · Via Master FX' : '')
+          + (opts.tailSeconds > 0 ? ' · Tail ' + opts.tailSeconds + 's' : ''),
         'Range: Bar ' + opts.startBar + ', length ' + opts.lengthBars + ' bars (' + fmtDur(beatsToSec(opts.lengthBeats)) + ')',
         'RPC: ' + payload.tool,
       ]);
@@ -318,6 +360,13 @@
           name: opts.name,
           format: opts.format,
           mode: opts.renderedTrack,
+          dither: opts.dither,
+          mono: opts.convertMono,
+          realtime: opts.realtime,
+          normalize: opts.normalize,
+          include_master_chain: opts.includeMasterChain,
+          via_master: opts.includeMasterChain,
+          tail_seconds: opts.tailSeconds,
         });
         if (prep && prep.folder) {
           if (els && els.folder) els.folder.value = prep.folder;
@@ -330,7 +379,22 @@
           rpcArgs = Object.assign({}, rpcArgs, { folder: prep.stems_folder || prep.folder });
         }
       }
-      const res = await HX.mcp.call(payload.tool, rpcArgs);
+      let res;
+      try {
+        res = await HX.mcp.call(payload.tool, rpcArgs);
+      } catch (rpcErr) {
+        const msg = String((rpcErr && rpcErr.message) || rpcErr || '');
+        if (/-32602|unknown argument|unexpected|additional/i.test(msg)) {
+          const fallbackArgs = Object.assign({}, rpcArgs);
+          delete fallbackArgs.mono;
+          delete fallbackArgs.realtime;
+          delete fallbackArgs.tail_seconds;
+          delete fallbackArgs.via_master;
+          res = await HX.mcp.call(payload.tool, fallbackArgs);
+        } else {
+          throw rpcErr;
+        }
+      }
       const jobId = res && (res.jobId || res.job_id);
       let lastJob = res || null;
       if (HX.liveEngine && HX.liveEngine.readExport) HX.liveEngine.readExport();
@@ -368,27 +432,33 @@
       /* a MIDI track with no instrument is left out by the engine (stems_export "skipped"), not a failed export */
       const skipped = (lastJob && Array.isArray(lastJob.skipped)) ? lastJob.skipped : [];
       let encodeNote = '';
-      if (opts.renderedTrack !== 'master' && prep && prep.stems_folder && HX.api && HX.api.inApp) {
+      const needStemPost = (prep && prep.stems_folder) || opts.convertMono || opts.normalize;
+      if (opts.renderedTrack !== 'master' && needStemPost && HX.api && HX.api.inApp) {
         const wavs = ((lastJob && lastJob.stems) || []).filter((st) => st.state === 'done' && st.path).map((st) => st.path);
         if (wavs.length) {
-          setProgress(95, 'Encoding ' + wavs.length + ' stem' + (wavs.length === 1 ? '' : 's') + ' to ' + opts.format.toUpperCase() + '…');
+          setProgress(95, 'Finalizing ' + wavs.length + ' stem' + (wavs.length === 1 ? '' : 's') + '…');
           const fin = await HX.api.post('/api/daw/export-finalize', {
             wav_paths: wavs,
             format: opts.format,
             bit_depth: opts.bitDepth,
             sample_rate: opts.sampleRate,
+            mono: opts.convertMono,
+            normalize: opts.normalize,
           });
-          if (fin && Array.isArray(fin.failed) && fin.failed.length) encodeNote = 'Not encoded: ' + fin.failed.join('; ');
+          if (fin && Array.isArray(fin.failed) && fin.failed.length) encodeNote = 'Not finalized: ' + fin.failed.join('; ');
         }
       }
-      if (opts.renderedTrack === 'master' && prep && prep.needs_transcode && HX.api && HX.api.inApp) {
-        setProgress(95, 'Encoding ' + opts.format.toUpperCase() + '…');
+      const needMasterPost = (prep && prep.needs_transcode) || (opts.convertMono && prep && prep.wav_path);
+      if (opts.renderedTrack === 'master' && needMasterPost && HX.api && HX.api.inApp) {
+        setProgress(95, 'Finalizing ' + opts.format.toUpperCase() + '…');
         const fin = await HX.api.post('/api/daw/export-finalize', {
           wav_path: prep.wav_path,
           final_path: prep.final_path,
           format: opts.format,
           bit_depth: opts.bitDepth,
           sample_rate: opts.sampleRate,
+          mono: opts.convertMono,
+          normalize: opts.normalize,
         });
         if (fin && fin.path) finalDest = fin.path;
       }
@@ -407,6 +477,49 @@
     } finally {
       clearTimers();
       setBusy(false);
+    }
+  }
+
+  async function exportProject(formatOverride, extraOpts) {
+    if (running) return null;
+    const o = els ? readOptions() : null;
+    const fmt = String(formatOverride || (o && o.projectFormat) || 'als').toLowerCase().replace(/^\./, '');
+    const folder = (extraOpts && extraOpts.folder) || (o && o.folder) || '~/Music/HypnoMix Exports';
+    const name = sanitizeName((extraOpts && extraOpts.name) || (o && o.name) || (HX.S && HX.S.session && HX.S.session.name) || 'Untitled');
+    if (els) { els.summary.hidden = true; setBusy(true); setProgress(15, 'Exporting project (.' + fmt + ')…'); }
+    try {
+      if (!HX.api || typeof HX.api.post !== 'function' || !isLive()) {
+        const sep = (folder.includes('\\') || /^[A-Za-z]:/.test(folder)) ? '\\' : '/';
+        const dest = folder.replace(/[\\/]+$/, '') + sep + name + '.' + fmt;
+        if (els) {
+          setProgress(100, 'Demo project export ready (.' + fmt + ')', 'done');
+          showSummary([
+            'Demo mode summary — no project file was written to disk.',
+            'Project format: .' + fmt.toUpperCase(),
+            'Target path: ' + dest,
+            'Endpoint: POST /api/daw/export-project',
+          ]);
+        }
+        return { ok: true, demo: true, format: fmt, path: dest };
+      }
+      const res = await HX.api.post('/api/daw/export-project', { format: fmt, folder, name });
+      if (els) {
+        setProgress(100, 'Project export complete', 'done');
+        showSummary([
+          'Exported project (.' + fmt + ')',
+          'Destination: ' + (res && res.path ? res.path : folder),
+          (res && res.summary ? 'Summary: ' + res.summary : ''),
+          (res && res.report ? 'Report: ' + res.report : ''),
+        ].filter(Boolean));
+      }
+      if (HX.toast) HX.toast('Exported .' + fmt + ' project', 2800);
+      return res;
+    } catch (err) {
+      if (els) setProgress(0, 'Project export failed: ' + formatExportError(err), 'err');
+      if (HX.toast) HX.toast('Project export failed', 3000);
+      throw err;
+    } finally {
+      if (els) setBusy(false);
     }
   }
 
@@ -464,10 +577,26 @@
     dither.value = 'none';
 
     const normalize = h('input', { id: 'expNormalize', type: 'checkbox', 'aria-label': 'Normalize' });
+    const convertMono = h('input', { id: 'expMono', type: 'checkbox', 'aria-label': 'Convert to Mono' });
+    const realtime = h('input', { id: 'expRealtime', type: 'checkbox', 'aria-label': 'Real-Time Export' });
+    const includeMasterChain = h('input', { id: 'expIncludeMaster', type: 'checkbox', 'aria-label': 'Include Return and Master FX' });
+    const tailSeconds = h('input', {
+      id: 'expTailSec', type: 'number', min: '0', max: '30', step: '0.5', value: '0',
+      'aria-label': 'Tail Seconds', oninput: updateDerived,
+    });
 
     const format = h('select', { id: 'expFormat', 'aria-label': 'Format', onchange: updateDerived },
       ...FORMATS.map((f) => h('option', { value: f.value }, f.label)));
     format.value = 'wav';
+
+    const projectFormat = h('select', { id: 'expProjectFormat', 'aria-label': 'Project Export Format' },
+      ...PROJECT_FORMATS.map((f) => h('option', { value: f.value }, f.label)));
+    projectFormat.value = 'als';
+    const projectExportBtn = h('button.btn', {
+      type: 'button',
+      id: 'expProjectBtn',
+      onclick: () => exportProject(projectFormat.value).catch(() => {}),
+    }, 'Export Project');
 
     const savedFolder = (HX.prefs && HX.prefs.get && HX.prefs.get('exportFolder', '')) || '';
     const folder = h('input', {
@@ -545,7 +674,18 @@
       h('div.exp-field', null, dither),
 
       h('label', { for: 'expNormalize' }, 'Normalize'),
-      h('div.exp-field', null, h('label.exp-chk', null, normalize, h('span', null, 'Normalize peak to 0 dBFS'))),
+      h('div.exp-field', null, h('label.exp-chk', null, normalize, h('span', null, 'Normalize peak to 0 dBFS (Master & Stems)'))),
+
+      h('label', { for: 'expMono' }, 'Channels & Mode'),
+      h('div.exp-field', null,
+        h('label.exp-chk', null, convertMono, h('span', null, 'Convert to Mono')),
+        h('label.exp-chk', null, realtime, h('span', null, 'Real-Time Export'))),
+
+      h('label', { for: 'expIncludeMaster' }, 'Stems FX & Tail'),
+      h('div.exp-field', null,
+        h('label.exp-chk', null, includeMasterChain, h('span', null, 'Include Return & Master FX')),
+        h('span.exp-sep', null, 'Tail (s)'),
+        tailSeconds),
 
       h('label', { for: 'expFormat' }, 'Format'),
       h('div.exp-field', null, format),
@@ -555,6 +695,9 @@
 
       h('label', { for: 'expName' }, 'Output Name'),
       h('div.exp-field', null, name),
+
+      h('label', { for: 'expProjectFormat' }, 'Project Export'),
+      h('div.exp-field.exp-folder-row', null, projectFormat, projectExportBtn),
     );
 
     const dialog = h('div.export-dlg', {
@@ -572,7 +715,8 @@
 
     els = {
       renderedTrack, trackHint, startBar, lengthBars, rangeHint,
-      sampleRate, bitDepth, dither, normalize, format, folder, folderBrowse, name,
+      sampleRate, bitDepth, dither, normalize, convertMono, realtime, includeMasterChain, tailSeconds,
+      format, projectFormat, projectExportBtn, folder, folderBrowse, name,
       progWrap, progBar, progText, summary, closeBtn, exportBtn, dialog,
     };
 
@@ -582,7 +726,12 @@
       if (overrides.bitDepth) bitDepth.value = String(overrides.bitDepth);
       if (overrides.dither) dither.value = overrides.dither;
       if (overrides.normalize !== undefined) normalize.checked = !!overrides.normalize;
+      if (overrides.convertMono !== undefined) convertMono.checked = !!overrides.convertMono;
+      if (overrides.realtime !== undefined) realtime.checked = !!overrides.realtime;
+      if (overrides.includeMasterChain !== undefined) includeMasterChain.checked = !!overrides.includeMasterChain;
+      if (overrides.tailSeconds !== undefined) tailSeconds.value = String(overrides.tailSeconds);
       if (overrides.format) format.value = overrides.format;
+      if (overrides.projectFormat) projectFormat.value = overrides.projectFormat;
       if (overrides.folder) folder.value = overrides.folder;
       if (overrides.name) name.value = overrides.name;
     }
@@ -644,6 +793,7 @@
     getOptions: readOptions,
     buildPayload,
     run: runExport,
+    exportProject,
   };
 
   HX.exportDialog = api;

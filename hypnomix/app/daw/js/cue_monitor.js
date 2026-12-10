@@ -17,6 +17,8 @@
 
   const SOLO_MODES = ['sip', 'cue'];
   const METRO_OUTPUTS = ['master', 'cue', 'both'];
+  const CLICK_SOUNDS = ['classic', 'wood', 'digital'];
+  const CLICK_SUBDIVISIONS = ['quarter', 'eighth', 'sixteenth', 'triplet'];
   const DIM_OPTIONS = [-24, -18, -12];
   const MON_MODES = ['input', 'auto', 'disk'];
   const MON_CYCLE = ['auto', 'input', 'disk'];
@@ -83,6 +85,8 @@
     cueMute: false,
     headphoneMix: 0.5,
     metronomeOutput: 'master',
+    clickSound: 'classic',
+    clickSubdivision: 'quarter',
     dimDb: -12,
     mono: false,
     defaultInputMonitoring: 'auto',
@@ -116,6 +120,8 @@
         state.headphoneMix = round2(clamp(saved.headphoneMix, 0, 1));
       }
       if (METRO_OUTPUTS.includes(saved.metronomeOutput)) state.metronomeOutput = saved.metronomeOutput;
+      if (CLICK_SOUNDS.includes(saved.clickSound)) state.clickSound = saved.clickSound;
+      if (CLICK_SUBDIVISIONS.includes(saved.clickSubdivision)) state.clickSubdivision = saved.clickSubdivision;
       if (DIM_OPTIONS.includes(Number(saved.dimDb))) state.dimDb = Number(saved.dimDb);
       if (typeof saved.mono === 'boolean') state.mono = saved.mono;
       if (saved.defaultInputMonitoring != null) {
@@ -135,6 +141,8 @@
         cueMute: state.cueMute,
         headphoneMix: state.headphoneMix,
         metronomeOutput: state.metronomeOutput,
+        clickSound: state.clickSound,
+        clickSubdivision: state.clickSubdivision,
         dimDb: state.dimDb,
         mono: state.mono,
         defaultInputMonitoring: state.defaultInputMonitoring,
@@ -150,6 +158,8 @@
       cueMute: state.cueMute,
       headphoneMix: state.headphoneMix,
       metronomeOutput: state.metronomeOutput,
+      clickSound: state.clickSound,
+      clickSubdivision: state.clickSubdivision,
       dimDb: state.dimDb,
       mono: state.mono,
       defaultInputMonitoring: state.defaultInputMonitoring,
@@ -528,13 +538,16 @@
 
     if (HX.mcp && HX.mcp.connected) {
       const engMode = mode === 'cue' ? 'pre_fader' : 'in_place';
+      // Enable the Monitor Section BEFORE requesting pre_fader (PFL) solo mode so Ardour accepts it!
+      if (mode === 'cue' && HX.mcp.has && HX.mcp.has('session_set_monitor_section')) {
+        await HX.mcp.call('session_set_monitor_section', { on: true }).catch((e) => {
+          if (HX.log) HX.log('err', 'session_set_monitor_section · ' + e.message);
+        });
+      }
       if (HX.mcp.has && HX.mcp.has('session_set_solo_mode')) {
         await HX.mcp.call('session_set_solo_mode', { mode: engMode }).catch((e) => {
           if (HX.log) HX.log('err', 'session_set_solo_mode · ' + e.message);
         });
-      }
-      if (mode === 'cue' && HX.mcp.has && HX.mcp.has('session_set_monitor_section')) {
-        await HX.mcp.call('session_set_monitor_section', { on: true }).catch(() => {});
       }
       if (mode === 'cue' && state.cueOutPair !== '1-2') {
         await ensureCueBus(state.cueOutPair).catch((e) => {
@@ -629,27 +642,76 @@
     return state.cueOutPair;
   }
 
+  function resolveClickOutputPorts(dest) {
+    const mainPair = state.hardwareOutputs.find((p) => p.id === '1-2') || makeDefaultOutputs(false)[0];
+    const cuePair = state.hardwareOutputs.find((p) => p.id === state.cueOutPair && p.available !== false) || mainPair;
+    if (dest === 'cue') return (cuePair && cuePair.ports ? cuePair.ports.slice() : ['system:playback_1', 'system:playback_2']);
+    if (dest === 'both') {
+      const combined = [].concat(mainPair ? mainPair.ports : [], cuePair ? cuePair.ports : []);
+      return Array.from(new Set(combined));
+    }
+    return (mainPair && mainPair.ports ? mainPair.ports.slice() : ['system:playback_1', 'system:playback_2']);
+  }
+
+  async function pushClickConfig() {
+    const baseArgs = {
+      enabled: !!(HX.T && HX.T.metro),
+      gain_db: (HX.T && typeof HX.T.clickGainDb === 'number' && isFinite(HX.T.clickGainDb)) ? HX.T.clickGainDb : -12,
+    };
+    const extArgs = Object.assign({}, baseArgs, {
+      output_ports: resolveClickOutputPorts(state.metronomeOutput),
+      sound: state.clickSound,
+      subdivision: state.clickSubdivision,
+    });
+
+    if (HX.mcp && HX.mcp.connected && HX.mcp.has && HX.mcp.has('transport_set_click')) {
+      try {
+        await HX.mcp.call('transport_set_click', extArgs);
+      } catch (e) {
+        // Older (<0.6.0) engines reject extended click args with -32602 "Unknown argument"; retry base args cleanly.
+        if (e && (e.code === -32602 || /unknown argument/i.test(String(e.message || '')))) {
+          await HX.mcp.call('transport_set_click', baseArgs).catch((err2) => {
+            if (HX.log) HX.log('err', 'transport_set_click · ' + err2.message);
+          });
+        } else if (HX.log) {
+          HX.log('err', 'transport_set_click · ' + e.message);
+        }
+      }
+    } else if (HX.log) {
+      HX.log('mock', 'transport_set_click ' + JSON.stringify(Object.assign({ output: state.metronomeOutput }, extArgs)));
+    }
+  }
+
   async function setMetronomeOutput(dest) {
     if (!METRO_OUTPUTS.includes(dest)) return state.metronomeOutput;
     state.metronomeOutput = dest;
     if (HX.T) HX.T.clickOutput = dest;
     persist();
-
-    const clickArgs = {
-      enabled: !!(HX.T && HX.T.metro),
-      gain_db: (HX.T && typeof HX.T.clickGainDb === 'number' && isFinite(HX.T.clickGainDb)) ? HX.T.clickGainDb : -12,
-    };
-
-    if (HX.mcp && HX.mcp.connected && HX.mcp.has && HX.mcp.has('transport_set_click')) {
-      await HX.mcp.call('transport_set_click', clickArgs).catch((e) => {
-        if (HX.log) HX.log('err', 'transport_set_click · ' + e.message);
-      });
-    } else if (HX.log) {
-      HX.log('mock', 'transport_set_click ' + JSON.stringify(Object.assign({ output: dest }, clickArgs)));
-    }
-
+    await pushClickConfig();
     emitChange();
     return state.metronomeOutput;
+  }
+
+  async function setMetronomeSound(sound) {
+    const norm = String(sound || '').trim().toLowerCase();
+    if (!CLICK_SOUNDS.includes(norm)) return state.clickSound;
+    state.clickSound = norm;
+    if (HX.T) HX.T.clickSound = norm;
+    persist();
+    await pushClickConfig();
+    emitChange();
+    return state.clickSound;
+  }
+
+  async function setMetronomeSubdivision(subdivision) {
+    const norm = String(subdivision || '').trim().toLowerCase();
+    if (!CLICK_SUBDIVISIONS.includes(norm)) return state.clickSubdivision;
+    state.clickSubdivision = norm;
+    if (HX.T) HX.T.clickSubdivision = norm;
+    persist();
+    await pushClickConfig();
+    emitChange();
+    return state.clickSubdivision;
   }
 
   function setDimDb(db) {
@@ -1187,6 +1249,12 @@
     if (opts.metronomeOutput !== undefined && METRO_OUTPUTS.includes(opts.metronomeOutput) && opts.metronomeOutput !== state.metronomeOutput) {
       await setMetronomeOutput(opts.metronomeOutput);
     }
+    if (opts.clickSound !== undefined && CLICK_SOUNDS.includes(opts.clickSound) && opts.clickSound !== state.clickSound) {
+      await setMetronomeSound(opts.clickSound);
+    }
+    if (opts.clickSubdivision !== undefined && CLICK_SUBDIVISIONS.includes(opts.clickSubdivision) && opts.clickSubdivision !== state.clickSubdivision) {
+      await setMetronomeSubdivision(opts.clickSubdivision);
+    }
     if (opts.dimDb !== undefined && DIM_OPTIONS.includes(Number(opts.dimDb)) && Number(opts.dimDb) !== state.dimDb) {
       setDimDb(Number(opts.dimDb));
     }
@@ -1228,6 +1296,8 @@
     CUE_BUS_NAME,
     SOLO_MODES,
     METRO_OUTPUTS,
+    CLICK_SOUNDS,
+    CLICK_SUBDIVISIONS,
     DIM_OPTIONS,
     MON_MODES,
     MON_LABELS,
@@ -1246,6 +1316,8 @@
     setHeadphoneMix,
     setCueOutPair,
     setMetronomeOutput,
+    setMetronomeSound,
+    setMetronomeSubdivision,
     setDimDb,
     setMono,
     setDefaultInputMonitoring,

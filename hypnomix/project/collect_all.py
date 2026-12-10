@@ -12,6 +12,7 @@ references to relative `externals/...` paths, and returns a summary dict:
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -29,7 +30,25 @@ MEDIA_EXTS = frozenset({
 
 SF_EXTS = frozenset({".sf2", ".sfz"})
 
-_TTL_SF2_RE = re.compile(r"(<[^>\s]*:sf2file>\s*)<([^>\r\n]+)>")
+# Match LV2 Turtle path properties for SoundFonts, SFZ, hx-simpler, hx-sampler, and hx-conv IRs
+_TTL_URI_PROP_RE = re.compile(
+    r"(<[^>\s]*(?::sf2file|:sfzfile|urn:hypnomix:simpler:sample|urn:hypnomix:sampler:sample|urn:hypnomix:conv:ir)>\s*)<([^>\r\n]+)>"
+)
+_TTL_QUOTED_PATH_RE = re.compile(
+    r'(<[^>\s]*(?::sf2file|:sfzfile|urn:hypnomix:simpler:sample|urn:hypnomix:sampler:sample|urn:hypnomix:conv:ir)>\s*)"((?:[^"\\]|\\.)*)"'
+)
+_TTL_ZONES_RE = re.compile(
+    r'(<urn:hypnomix:sampler:zones>\s*)("(?:[^"\\]|\\.)*")'
+)
+_KNOWN_HYPNOMIX_PATH_PROPS = frozenset({
+    "urn:hypnomix:simpler:sample",
+    "urn:hypnomix:sampler:sample",
+    "urn:hypnomix:conv:ir",
+})
+_SAMPLER_ZONES_PROP = "urn:hypnomix:sampler:zones"
+_SFZ_DEFAULT_PATH_RE = re.compile(r"(?:^|\s)default_path\s*=\s*([^\r\n]+)", re.IGNORECASE)
+_SFZ_SAMPLE_RE = re.compile(r"(?:^|\s)sample\s*=\s*([^\r\n]+)", re.IGNORECASE)
+_SFZ_NEXT_OPCODE_RE = re.compile(r"\s+[a-zA-Z_][a-zA-Z0-9_]*\s*=")
 
 
 def _sha256(path: Path) -> str:
@@ -209,14 +228,60 @@ def _ttl_uri_to_path(uri: str, state_dir_path: Path) -> tuple[Path, bool] | None
 
 
 def _is_lv2_path_value(el: ET.Element) -> bool:
+    prop = (el.get("property") or "").strip().lower()
+    if prop == _SAMPLER_ZONES_PROP:
+        return True
     val = el.get("value") or ""
     if not _looks_like_path_ref(val):
         return False
+    if prop in _KNOWN_HYPNOMIX_PATH_PROPS:
+        return True
     lv2_type = (el.get("type") or "").lower()
-    prop = (el.get("property") or "").lower()
-    if "atom#path" in lv2_type or "sf2" in prop or "sfz" in prop or "file" in prop or "path" in prop:
+    if (
+        "atom#path" in lv2_type
+        or "sf2" in prop
+        or "sfz" in prop
+        or "file" in prop
+        or "path" in prop
+        or "sample" in prop
+        or prop.endswith(":ir")
+    ):
         return True
     return any(val.lower().endswith(ext) for ext in SF_EXTS)
+
+
+def _strip_sfz_value(raw_val: str) -> str:
+    """Trim trailing SFZ opcodes (e.g. `lokey=36`) and inline comments from an opcode value."""
+    val = raw_val.split("//", 1)[0]
+    m = _SFZ_NEXT_OPCODE_RE.search(val)
+    if m:
+        val = val[:m.start()]
+    return val.strip().strip('"').strip("'")
+
+
+def _copy_to_relative_dest(src: Path, dest: Path) -> Path:
+    """Copy `src` to an exact destination path inside externals/ without clobbering differing content."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    src_resolved = src.resolve()
+    src_hash = _sha256(src_resolved)
+    if dest.is_symlink() and dest.exists() and dest.resolve() == src_resolved:
+        _copy_file_atomic(src_resolved, dest)
+        return dest
+    if dest.exists() or dest.is_symlink():
+        if not dest.is_symlink() and dest.is_file() and _sha256(dest) == src_hash:
+            return dest
+        stem, suffix = dest.stem, dest.suffix
+        short = src_hash[:8]
+        cand = dest.parent / f"{stem}-{short}{suffix}"
+        n = 2
+        while cand.exists() or cand.is_symlink():
+            if not cand.is_symlink() and cand.is_file() and _sha256(cand) == src_hash:
+                return cand
+            cand = dest.parent / f"{stem}-{short}-{n}{suffix}"
+            n += 1
+        dest = cand
+    _copy_file_atomic(src_resolved, dest)
+    return dest
 
 
 def collect_all_and_save(session_dir: str | Path) -> dict:
@@ -245,6 +310,161 @@ def collect_all_and_save(session_dir: str | Path) -> dict:
     seen_local: set[str] = set()
     seen_missing: set[str] = set()
     seen_state_ttls: set[Path] = set()
+    seen_sfz: set[Path] = set()
+
+    def _collect_sfz_dependencies(orig_sfz: Path, dest_sfz: Path) -> None:
+        """Parse an .sfz file (`default_path=` + `sample=`) and copy referenced samples with preserved relative paths."""
+        sfz_key = dest_sfz.resolve()
+        if sfz_key in seen_sfz or not dest_sfz.is_file():
+            return
+        seen_sfz.add(sfz_key)
+        try:
+            text = dest_sfz.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return
+
+        src_base = orig_sfz.parent
+        dest_base = dest_sfz.parent
+        default_path = ""
+        lines = text.splitlines(keepends=True)
+        out_lines: list[str] = []
+        sfz_rewritten = False
+
+        for line in lines:
+            code = line.split("//", 1)[0]
+            dp_m = _SFZ_DEFAULT_PATH_RE.search(code)
+            if dp_m:
+                raw_dp = _strip_sfz_value(dp_m.group(1)).replace("\\", "/")
+                default_path = raw_dp
+            sm_m = _SFZ_SAMPLE_RE.search(code)
+            if not sm_m:
+                out_lines.append(line)
+                continue
+            raw_sample = _strip_sfz_value(sm_m.group(1))
+            if not raw_sample or raw_sample.startswith("*"):
+                out_lines.append(line)
+                continue
+            norm_sample = raw_sample.replace("\\", "/")
+            sample_p = Path(norm_sample)
+            if sample_p.is_absolute():
+                cand_src = sample_p
+                rel_under_sfz = Path(sample_p.name)
+                needs_rewrite = True
+            else:
+                rel_str = (default_path.rstrip("/") + "/" + norm_sample.lstrip("/")) if default_path else norm_sample
+                rel_under_sfz = Path(rel_str)
+                cand_src = (src_base / rel_under_sfz).resolve()
+                needs_rewrite = False
+
+            if not cand_src.is_file():
+                # Check if already present relative to dest_sfz
+                local_cand = (dest_base / rel_under_sfz)
+                if _is_inside(local_cand, root_dir) and local_cand.is_file():
+                    rel_l = local_cand.resolve().relative_to(root_dir.resolve()).as_posix()
+                    if rel_l not in seen_local:
+                        seen_local.add(rel_l)
+                        already_local.append(rel_l)
+                    out_lines.append(line)
+                    continue
+                miss_key = str(cand_src) if sample_p.is_absolute() else rel_under_sfz.as_posix()
+                if miss_key not in seen_missing:
+                    seen_missing.add(miss_key)
+                    missing.append(miss_key)
+                out_lines.append(line)
+                continue
+
+            if _is_inside(cand_src, root_dir):
+                rel_l = cand_src.resolve().relative_to(root_dir.resolve()).as_posix()
+                if rel_l not in seen_local:
+                    seen_local.add(rel_l)
+                    already_local.append(rel_l)
+                out_lines.append(line)
+                continue
+
+            resolved_src = cand_src.resolve()
+            desired_dest = (dest_base / rel_under_sfz)
+            # Never allow ../ traversal outside externals_dir
+            if not _is_inside(desired_dest, externals_dir):
+                safe_sub = externals_dir / f"{dest_sfz.stem}_samples" / resolved_src.name
+                desired_dest = safe_sub
+                needs_rewrite = True
+
+            actual_dest = _copy_to_relative_dest(resolved_src, desired_dest)
+            rel_session = actual_dest.resolve().relative_to(root_dir.resolve()).as_posix()
+            if resolved_src not in seen_copied:
+                seen_copied[resolved_src] = rel_session
+                copied.append({"source": str(resolved_src), "dest": rel_session})
+
+            if needs_rewrite or actual_dest.resolve() != (dest_base / rel_under_sfz).resolve():
+                new_rel = os.path.relpath(actual_dest.resolve(), dest_base.resolve()).replace("\\", "/")
+                if default_path and new_rel.startswith(default_path.rstrip("/") + "/"):
+                    new_sample_val = new_rel[len(default_path.rstrip("/") + "/"):]
+                else:
+                    new_sample_val = new_rel
+                line = line.replace(raw_sample, new_sample_val, 1)
+                sfz_rewritten = True
+            out_lines.append(line)
+
+        if sfz_rewritten:
+            _atomic_write_text("".join(out_lines), dest_sfz)
+
+    def _process_sampler_zones(raw_zones: str) -> str | None:
+        """Collect all external sample paths inside an `urn:hypnomix:sampler:zones` payload (JSON or delimited text)."""
+        text = raw_zones.strip()
+        if not text:
+            return None
+        changed_any = False
+
+        # Case 1: JSON array / object of zones (e.g. [{"path": "/ext/a.wav", ...}] or {"zones": [...]})
+        if text[0] in "[{":
+            try:
+                parsed = json.loads(text)
+            except ValueError:
+                parsed = None
+            if parsed is not None:
+                def _walk(obj):
+                    nonlocal changed_any
+                    if isinstance(obj, list):
+                        return [_walk(v) for v in obj]
+                    if isinstance(obj, dict):
+                        out_d = {}
+                        for k, v in obj.items():
+                            if isinstance(v, str) and _looks_like_path_ref(v):
+                                nr = _process_ref(v)
+                                if nr is not None and nr != v:
+                                    changed_any = True
+                                    out_d[k] = nr
+                                else:
+                                    out_d[k] = v
+                            else:
+                                out_d[k] = _walk(v)
+                        return out_d
+                    if isinstance(obj, str) and _looks_like_path_ref(obj):
+                        nr = _process_ref(obj)
+                        if nr is not None and nr != obj:
+                            changed_any = True
+                            return nr
+                    return obj
+
+                updated = _walk(parsed)
+                if changed_any:
+                    return json.dumps(updated, separators=(",", ":"))
+                return None
+
+        # Case 2: Line/semicolon/pipe-delimited zone spec (e.g. "36|48|/abs/kick.wav;49|60|/abs/snare.wav")
+        def _repl_token(m: re.Match[str]) -> str:
+            nonlocal changed_any
+            tok = m.group(0)
+            if not _looks_like_path_ref(tok):
+                return tok
+            nr = _process_ref(tok)
+            if nr is not None and nr != tok:
+                changed_any = True
+                return nr
+            return tok
+
+        updated_text = re.sub(r'[^|;,\r\n"\'=]+(?:\.[A-Za-z0-9]{2,5})', _repl_token, raw_zones)
+        return updated_text if changed_any else None
 
     def _process_ref(raw: str) -> str | None:
         """Process a single path reference. Returns new relative path if repointed, else None."""
@@ -258,6 +478,8 @@ def collect_all_and_save(session_dir: str | Path) -> dict:
             if rel not in seen_local:
                 seen_local.add(rel)
                 already_local.append(rel)
+            if local.suffix.lower() == ".sfz":
+                _collect_sfz_dependencies(local, local)
             # If the reference was an absolute path pointing inside session_dir, normalize to relative
             if Path(raw).is_absolute():
                 return rel
@@ -267,11 +489,16 @@ def collect_all_and_save(session_dir: str | Path) -> dict:
         if ext_path.is_file():
             resolved = ext_path.resolve()
             if resolved in seen_copied:
-                return seen_copied[resolved]
+                dest_rel = seen_copied[resolved]
+                if resolved.suffix.lower() == ".sfz":
+                    _collect_sfz_dependencies(resolved, root_dir / dest_rel)
+                return dest_rel
             dest = _copy_to_externals(resolved, externals_dir)
             rel = dest.resolve().relative_to(root_dir.resolve()).as_posix()
             seen_copied[resolved] = rel
             copied.append({"source": str(resolved), "dest": rel})
+            if resolved.suffix.lower() == ".sfz":
+                _collect_sfz_dependencies(resolved, dest)
             return rel
 
         if raw not in seen_missing:
@@ -279,8 +506,8 @@ def collect_all_and_save(session_dir: str | Path) -> dict:
             missing.append(raw)
         return None
 
-    def _process_ttl_sf2(uri: str, state_dir_path: Path) -> str | None:
-        """Process a single `sf2file` URI from `state.ttl`. Returns new Turtle URI if rewritten, else None."""
+    def _process_ttl_path(uri: str, state_dir_path: Path) -> str | None:
+        """Process a single LV2 path URI from `state.ttl`. Returns new Turtle URI if rewritten, else None."""
         decoded = _ttl_uri_to_path(uri, state_dir_path)
         if decoded is None:
             return None
@@ -291,6 +518,8 @@ def collect_all_and_save(session_dir: str | Path) -> dict:
             if rel not in seen_local:
                 seen_local.add(rel)
                 already_local.append(rel)
+            if path.suffix.lower() == ".sfz":
+                _collect_sfz_dependencies(path, path)
             if is_abs_uri:
                 return drum_kit._ttl_path_uri(root_dir, state_dir_path, rel)
             return None
@@ -299,11 +528,15 @@ def collect_all_and_save(session_dir: str | Path) -> dict:
             resolved = path.resolve()
             if resolved in seen_copied:
                 rel = seen_copied[resolved]
+                if resolved.suffix.lower() == ".sfz":
+                    _collect_sfz_dependencies(resolved, root_dir / rel)
             else:
                 dest = _copy_to_externals(resolved, externals_dir)
                 rel = dest.resolve().relative_to(root_dir.resolve()).as_posix()
                 seen_copied[resolved] = rel
                 copied.append({"source": str(resolved), "dest": rel})
+                if resolved.suffix.lower() == ".sfz":
+                    _collect_sfz_dependencies(resolved, dest)
             new_uri = drum_kit._ttl_path_uri(root_dir, state_dir_path, rel)
             return new_uri if new_uri != uri else None
 
@@ -331,11 +564,18 @@ def collect_all_and_save(session_dir: str | Path) -> dict:
                         src_el.set(attr, new_rel)
                         changed = True
 
-        # 2. LV2 / plugin <Value property="..." type="...atom#Path" value="..."/>
+        # 2. LV2 / plugin <Value property="..." type="...atom#Path" value="..."/> (incl. hx-simpler, hx-sampler, hx-conv)
         for val_el in root.iter("Value"):
             if not _is_lv2_path_value(val_el):
                 continue
+            prop = (val_el.get("property") or "").strip().lower()
             raw = val_el.get("value") or ""
+            if prop == _SAMPLER_ZONES_PROP:
+                new_zones = _process_sampler_zones(raw)
+                if new_zones is not None and new_zones != raw:
+                    val_el.set("value", new_zones)
+                    changed = True
+                continue
             new_rel = _process_ref(raw)
             if new_rel is not None and new_rel != raw:
                 val_el.set("value", new_rel)
@@ -366,16 +606,45 @@ def collect_all_and_save(session_dir: str | Path) -> dict:
                 ttl_text = orig_bytes.decode("utf-8")
                 ttl_changed = False
 
-                def _replace_sf2(m: re.Match[str]) -> str:
+                def _replace_uri(m: re.Match[str]) -> str:
                     nonlocal ttl_changed
                     prefix, uri = m.group(1), m.group(2)
-                    new_uri = _process_ttl_sf2(uri, state_dir_path)
+                    new_uri = _process_ttl_path(uri, state_dir_path)
                     if new_uri is not None and new_uri != uri:
                         ttl_changed = True
                         return f"{prefix}<{new_uri}>"
                     return m.group(0)
 
-                new_ttl = _TTL_SF2_RE.sub(_replace_sf2, ttl_text)
+                def _replace_quoted_path(m: re.Match[str]) -> str:
+                    nonlocal ttl_changed
+                    prefix, raw_esc = m.group(1), m.group(2)
+                    try:
+                        decoded_str = json.loads(f'"{raw_esc}"')
+                    except ValueError:
+                        decoded_str = raw_esc
+                    new_rel = _process_ref(decoded_str)
+                    if new_rel is not None and new_rel != decoded_str:
+                        ttl_changed = True
+                        new_esc = json.dumps(new_rel)
+                        return f"{prefix}{new_esc}"
+                    return m.group(0)
+
+                def _replace_zones_literal(m: re.Match[str]) -> str:
+                    nonlocal ttl_changed
+                    prefix, quoted_lit = m.group(1), m.group(2)
+                    try:
+                        decoded_str = json.loads(quoted_lit)
+                    except ValueError:
+                        return m.group(0)
+                    new_zones = _process_sampler_zones(decoded_str)
+                    if new_zones is not None and new_zones != decoded_str:
+                        ttl_changed = True
+                        return f"{prefix}{json.dumps(new_zones)}"
+                    return m.group(0)
+
+                new_ttl = _TTL_URI_PROP_RE.sub(_replace_uri, ttl_text)
+                new_ttl = _TTL_QUOTED_PATH_RE.sub(_replace_quoted_path, new_ttl)
+                new_ttl = _TTL_ZONES_RE.sub(_replace_zones_literal, new_ttl)
                 if ttl_changed:
                     pending_ttls.append((state_ttl, new_ttl, orig_bytes))
 

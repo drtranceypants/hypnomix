@@ -12,6 +12,8 @@
   const SYNC_SOURCES = [
     { value: 'internal', label: 'Internal' },
     { value: 'midi_clock', label: 'MIDI Clock' },
+    { value: 'mtc', label: 'MIDI Timecode (MTC)' },
+    { value: 'ltc', label: 'Linear Timecode (LTC)' },
     { value: 'link', label: 'Ableton Link' },
   ];
 
@@ -112,14 +114,23 @@
 
     async refreshPorts() {
       let res = null;
-      if (hasTool('midi_list_ports')) {
-        res = await callTool('midi_list_ports', {}, { quiet: true }).catch(() => null);
-      } else if (hasTool('io_list_hardware')) {
-        res = await callTool('io_list_hardware', { type: 'midi' }, { quiet: true }).catch(() => null);
+      if (HX.mcp && HX.mcp.connected) {
+        if (hasTool('midi_ports_list')) {
+          res = await callTool('midi_ports_list', {}, { quiet: true }).catch(() => null);
+        } else if (hasTool('midi_list_ports')) {
+          res = await callTool('midi_list_ports', {}, { quiet: true }).catch(() => null);
+        }
+      } else if (HX.mockSyncTools) {
+        res = await callTool('midi_ports_list', {}, { quiet: true }).catch(() => null);
+        if (!res || (!res.inputs && !res.outputs && !res.ports)) {
+          res = await callTool('midi_list_ports', {}, { quiet: true }).catch(() => null);
+        }
       }
       if (res && typeof res === 'object') {
-        state.midiInputs = normalizePorts(res.inputs || res.ports || []);
-        state.midiOutputs = normalizePorts(res.outputs || res.ports || []);
+        const rawInputs = res.inputs || (Array.isArray(res.ports) ? res.ports.filter((p) => !p || p.direction !== 'output') : []);
+        const rawOutputs = res.outputs || (Array.isArray(res.ports) ? res.ports.filter((p) => !p || p.direction !== 'input') : []);
+        state.midiInputs = normalizePorts(rawInputs);
+        state.midiOutputs = normalizePorts(rawOutputs);
       }
       return { inputs: state.midiInputs, outputs: state.midiOutputs };
     },
@@ -281,7 +292,7 @@
             state.midiInputs.map((p) => h('option', { value: p.id, text: p.name }))
           ));
         inSel.value = state.syncInputPort || '';
-        const updateInEnabled = () => { inSel.disabled = srcSel.value !== 'midi_clock'; };
+        const updateInEnabled = () => { inSel.disabled = !(srcSel.value === 'midi_clock' || srcSel.value === 'mtc' || srcSel.value === 'ltc'); };
         updateInEnabled();
         srcSel.addEventListener('change', () => {
           updateInEnabled();

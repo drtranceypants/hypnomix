@@ -218,6 +218,8 @@
     bypassed: new Map(),     // `${trackId}:${pluginKey}` -> { trackId, pluginKey, pluginIndex, deviceIndex, deviceId, name, prevEnabled, latencyMs, real, isMaster }
     frozenByLL: new Map(),   // trackId -> { trackId, name, prevFrozen, latencyMs, latencySamples, real }
     swappedByLL: [],         // [{ trackId, trackName, origIndex, origName, repIndex, repName, role }]
+    nativeReducedLatency: false,
+    actualPdcReducedMs: 0,
   };
 
   /* ── Fallback heuristic estimator ── */
@@ -410,6 +412,14 @@
     if (typeof HX.mcp.has === 'function') return !!HX.mcp.has(toolName);
     if (Array.isArray(HX.mcp.tools)) return HX.mcp.tools.includes(toolName);
     return true;
+  }
+
+  function mcpHasExplicit(toolName) {
+    if (!mcpConnected()) return false;
+    const alt = toolName.includes('/') ? toolName.replace(/\//g, '_') : toolName.replace(/_/, '/');
+    if (typeof HX.mcp.has === 'function') return !!(HX.mcp.has(toolName) || HX.mcp.has(alt));
+    if (Array.isArray(HX.mcp.tools)) return HX.mcp.tools.includes(toolName) || HX.mcp.tools.includes(alt);
+    return false;
   }
 
   async function refreshTrackLatency(t) {
@@ -894,16 +904,22 @@
   }
 
   function buildHint(bypassedCount, frozenCount, masterBypassed) {
+    if (state.nativeReducedLatency) {
+      return (
+        'Engine Reduced Latency When Monitoring is ON' +
+        (bypassedCount > 0 ? ' (bypassed ' + bypassedCount + ' high-latency plug-in' + (bypassedCount === 1 ? '' : 's') + ')' : '')
+      );
+    }
     if (bypassedCount > 0 && masterBypassed) {
       return (
         'Bypassed ' + bypassedCount + ' high-latency plug-in' + (bypassedCount === 1 ? '' : 's') +
-        ' (~50% CPU saved; freeze tracks or use Cue Out / 128 buffer for lowest monitoring latency)'
+        ' (CPU relieved; this engine retains bypass-delay PDC — freeze tracks or use Cue Out / 128 buffer for lowest monitoring latency)'
       );
     }
     if (bypassedCount > 0) {
       return (
         'Bypassed ' + bypassedCount + ' high-latency plug-in' + (bypassedCount === 1 ? '' : 's') +
-        ' (~50% CPU saved; freeze tracks to eliminate bypass-delay PDC)'
+        ' (CPU relieved; this engine retains bypass-delay PDC — freeze tracks to eliminate PDC)'
       );
     }
     if (frozenCount > 0) {
@@ -919,6 +935,11 @@
     const frozenCount = state.frozenByLL.size;
     const masterBypassed = hasMasterBypassed();
     const cpuRelieved = bypassedCount > 0 || frozenCount > 0;
+    const frozenMs = frozenList.reduce((acc, e) => acc + (Number(e.latencyMs) || 0), 0);
+    const pdcBypassed = !!(state.nativeReducedLatency || frozenCount > 0);
+    const actualPdcReducedMs = state.nativeReducedLatency
+      ? Math.max(round1(state.actualPdcReducedMs), computeSavedMs())
+      : round1(frozenMs);
     return {
       enabled: !!state.enabled,
       thresholdMs: state.thresholdMs,
@@ -929,6 +950,9 @@
       bypassedCount,
       frozenCount,
       savedMs: computeSavedMs(),
+      nativeReducedLatency: !!state.nativeReducedLatency,
+      pdcBypassed,
+      actualPdcReducedMs,
       masterBypassed,
       cpuRelieved,
       hint: buildHint(bypassedCount, frozenCount, masterBypassed),
@@ -1012,9 +1036,23 @@
 
     if (targetOn) {
       state.enabled = true;
+      state.nativeReducedLatency = false;
+      state.actualPdcReducedMs = 0;
       persist();
       syncButton();
       await refreshLatency();
+      const beforePdcMs = samplesToMs(state.engineLatency.pdcSamples || 0);
+
+      /* Engine 0.6.0 native Reduced Latency When Monitoring (true PDC bypass on armed/monitored tracks) */
+      if (mcpHasExplicit('session_set_reduced_latency_monitoring')) {
+        try {
+          await HX.mcp.call('session_set_reduced_latency_monitoring', { enabled: true, threshold_ms: state.thresholdMs });
+          state.nativeReducedLatency = true;
+        } catch (e) {
+          state.nativeReducedLatency = false;
+          if (HX.log) HX.log('err', 'session_set_reduced_latency_monitoring · ' + e.message);
+        }
+      }
 
       const targets = getTargetTracks();
       for (let i = 0; i < targets.length; i++) {
@@ -1025,22 +1063,38 @@
         }
       }
 
+      if (state.nativeReducedLatency && mcpConnected() && mcpHasExplicit('engine_get_latency')) {
+        try {
+          const afterRes = await HX.mcp.call('engine_get_latency', {}, { quiet: true });
+          if (afterRes && typeof afterRes === 'object') {
+            parseEngineLatency(afterRes);
+            const afterPdcMs = samplesToMs(state.engineLatency.pdcSamples || 0);
+            state.actualPdcReducedMs = Math.max(0, round1(beforePdcMs - afterPdcMs));
+          }
+        } catch (_) {}
+      }
+
       const summary = emitAll();
       if (!silent && typeof HX.toast === 'function') {
-        if (summary.bypassedCount > 0 && summary.masterBypassed) {
+        if (summary.nativeReducedLatency) {
+          HX.toast(
+            'Low-Latency Mode ON · Engine Reduced Latency Monitoring active' +
+            (summary.bypassedCount > 0 ? ' (' + summary.bypassedCount + ' plug-in' + (summary.bypassedCount === 1 ? '' : 's') + ' bypassed)' : ''),
+            3400
+          );
+        } else if (summary.bypassedCount > 0 && summary.masterBypassed) {
           HX.toast(
             'Low-Latency Mode ON · Bypassed ' + summary.bypassedCount +
             ' high-latency plug-in' + (summary.bypassedCount === 1 ? '' : 's') +
-            ' (' + summary.savedMs.toFixed(1) +
-            ' ms · ~50% CPU saved; freeze tracks or use Cue Out / 128 buffer for lowest monitoring latency)',
+            ' (' + summary.savedMs.toFixed(1) + ' ms nominal; CPU relieved — engine keeps bypass-delay PDC, freeze tracks or use Cue Out / 128 buffer)',
             4200
           );
         } else if (summary.bypassedCount > 0) {
           HX.toast(
             'Low-Latency Mode ON · bypassed ' + summary.bypassedCount +
             ' high-latency plug-in' + (summary.bypassedCount === 1 ? '' : 's') +
-            ' (saved ' + summary.savedMs.toFixed(1) + ' ms · ~50% CPU saved)',
-            3200
+            ' (' + summary.savedMs.toFixed(1) + ' ms nominal; CPU relieved — engine keeps bypass-delay PDC, freeze tracks to zero PDC)',
+            3600
           );
         } else {
           HX.toast('Low-Latency Mode ON · all active plug-ins under ' + state.thresholdMs + ' ms', 2400);
@@ -1049,11 +1103,18 @@
       return summary;
     }
 
-    // Turning OFF: restore every plugin bypassed and every track frozen by Low-Latency Mode
+    // Turning OFF: disable native Reduced Latency When Monitoring and restore every plugin bypassed & track frozen
     const wasEnabled = state.enabled;
     const entries = Array.from(state.bypassed.entries());
     const frozenEntries = Array.from(state.frozenByLL.entries());
     state.enabled = false;
+    if (state.nativeReducedLatency && mcpHasExplicit('session_set_reduced_latency_monitoring')) {
+      try {
+        await HX.mcp.call('session_set_reduced_latency_monitoring', { enabled: false });
+      } catch (_) {}
+    }
+    state.nativeReducedLatency = false;
+    state.actualPdcReducedMs = 0;
     persist();
 
     let restoredCount = 0;

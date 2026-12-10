@@ -1477,8 +1477,114 @@ class PushLooperEngine:
 
 # ── macOS CoreMIDI ctypes Backend (Zero Third-Party Dependencies) ────────────
 
+def _color_to_led_name(color: Optional[str], fallback: str = "cobalt") -> str:
+    """Map a semantic LED name or #rrggbb hex string to the closest Push 3 LED_COLOR_INDEX key."""
+    if not color:
+        return fallback
+    raw = str(color).strip().lower()
+    if raw in LED_COLOR_INDEX:
+        return raw
+    if raw.startswith("#") and len(raw) == 7:
+        try:
+            r = int(raw[1:3], 16)
+            g = int(raw[3:5], 16)
+            b = int(raw[5:7], 16)
+        except ValueError:
+            return fallback
+        best_name = fallback
+        best_dist = 10**9
+        for name, idx in LED_COLOR_INDEX.items():
+            if name in ("off", "dim_white"):
+                continue
+            pr, pg, pb = LED_PALETTE_RGB.get(idx, (0, 0, 0))
+            dist = (r - pr) ** 2 + (g - pg) ** 2 + (b - pb) ** 2
+            if dist < best_dist:
+                best_dist = dist
+                best_name = name
+        return best_name
+    return fallback
+
+
+def _winmm_list_ports() -> Tuple[List[str], List[str]]:
+    """Enumerate Windows MIDI input & output device names via ctypes.windll.winmm."""
+    if sys.platform != "win32":
+        return ([], [])
+    try:
+        winmm = ctypes.windll.winmm  # type: ignore[attr-defined]
+    except Exception:
+        return ([], [])
+
+    class _MIDIINCAPSW(ctypes.Structure):
+        _fields_ = [
+            ("wMid", ctypes.c_uint16),
+            ("wPid", ctypes.c_uint16),
+            ("vDriverVersion", ctypes.c_uint32),
+            ("szPname", ctypes.c_wchar * 32),
+            ("dwSupport", ctypes.c_uint32),
+        ]
+
+    class _MIDIOUTCAPSW(ctypes.Structure):
+        _fields_ = [
+            ("wMid", ctypes.c_uint16),
+            ("wPid", ctypes.c_uint16),
+            ("vDriverVersion", ctypes.c_uint32),
+            ("szPname", ctypes.c_wchar * 32),
+            ("wTechnology", ctypes.c_uint16),
+            ("wVoices", ctypes.c_uint16),
+            ("wNotes", ctypes.c_uint16),
+            ("wChannelMask", ctypes.c_uint16),
+            ("dwSupport", ctypes.c_uint32),
+        ]
+
+    ins: List[str] = []
+    outs: List[str] = []
+    try:
+        n_in = int(winmm.midiInGetNumDevs())
+        for i in range(n_in):
+            caps = _MIDIINCAPSW()
+            if winmm.midiInGetDevCapsW(i, ctypes.byref(caps), ctypes.sizeof(caps)) == 0 and caps.szPname:
+                ins.append(str(caps.szPname))
+    except Exception:
+        pass
+    try:
+        n_out = int(winmm.midiOutGetNumDevs())
+        for i in range(n_out):
+            caps = _MIDIOUTCAPSW()
+            if winmm.midiOutGetDevCapsW(i, ctypes.byref(caps), ctypes.sizeof(caps)) == 0 and caps.szPname:
+                outs.append(str(caps.szPname))
+    except Exception:
+        pass
+    return (ins, outs)
+
+
+def _rtmidi_or_mido_list_ports() -> Tuple[str, List[str], List[str]]:
+    """Cross-platform port enumeration fallback via python-rtmidi or mido."""
+    try:
+        import rtmidi  # type: ignore
+        mi = rtmidi.MidiIn()
+        mo = rtmidi.MidiOut()
+        ins = [str(p) for p in mi.get_ports() if p]
+        outs = [str(p) for p in mo.get_ports() if p]
+        try:
+            mi.delete()
+            mo.delete()
+        except Exception:
+            pass
+        return ("rtmidi", ins, outs)
+    except Exception:
+        pass
+    try:
+        import mido  # type: ignore
+        ins = [str(p) for p in mido.get_input_names() if p]
+        outs = [str(p) for p in mido.get_output_names() if p]
+        return ("mido", ins, outs)
+    except Exception:
+        pass
+    return ("virtual", [], [])
+
+
 class CoreMidiPortDiscovery:
-    """Zero-dependency CoreMIDI port scanner for Ableton Push 3 / Push 2 & external USB/TRS MIDI on macOS."""
+    """Cross-platform MIDI port scanner (CoreMIDI on macOS, WinMM/rtmidi/mido fallback on Windows/Linux)."""
 
     PUSH_PORT_KEYWORDS = ("ableton push 3", "ableton push 2", "push 3", "push 2")
     VIRTUAL_PORT_EXCLUDES = (
@@ -1523,6 +1629,7 @@ class CoreMidiPortDiscovery:
     def __init__(self) -> None:
         self._cm = None
         self._cf = None
+        self.backend: str = "virtual"
         if sys.platform == "darwin":
             try:
                 cm = ctypes.cdll.LoadLibrary("/System/Library/Frameworks/CoreMIDI.framework/CoreMIDI")
@@ -1547,9 +1654,14 @@ class CoreMidiPortDiscovery:
                 self._cm = cm
                 self._cf = cf
                 self._k_display_name = cf.CFStringCreateWithCString(None, b"displayName", 0x08000100)
+                self.backend = "coremidi"
             except Exception:
                 self._cm = None
                 self._cf = None
+        elif sys.platform == "win32":
+            self.backend = "winmm"
+        else:
+            self.backend = "rtmidi"
 
     def _obj_name(self, obj: int) -> str:
         if not self._cm or not self._cf or not obj:
@@ -1567,19 +1679,18 @@ class CoreMidiPortDiscovery:
         return ""
 
     def list_ports(self, *, include_virtual: bool = False) -> Dict[str, List[str]]:
-        if not self._cm:
-            return {
-                "inputs": [],
-                "outputs": [],
-                "push_inputs": [],
-                "push_outputs": [],
-                "push3_ext_inputs": [],
-                "external_inputs": [],
-            }
-        ins = [self._obj_name(self._cm.MIDIGetSource(i)) for i in range(self._cm.MIDIGetNumberOfSources())]
-        outs = [self._obj_name(self._cm.MIDIGetDestination(i)) for i in range(self._cm.MIDIGetNumberOfDestinations())]
-        ins = [n for n in ins if n]
-        outs = [n for n in outs if n]
+        if self._cm:
+            ins = [self._obj_name(self._cm.MIDIGetSource(i)) for i in range(self._cm.MIDIGetNumberOfSources())]
+            outs = [self._obj_name(self._cm.MIDIGetDestination(i)) for i in range(self._cm.MIDIGetNumberOfDestinations())]
+            ins = [n for n in ins if n]
+            outs = [n for n in outs if n]
+        else:
+            bk, ins, outs = _rtmidi_or_mido_list_ports()
+            if not ins and not outs and sys.platform == "win32":
+                ins, outs = _winmm_list_ports()
+                self.backend = "winmm"
+            else:
+                self.backend = bk
 
         # Prefer Push 3 Port 1 (Live control surface port) ahead of Port 2 / Push 2
         def _rank(name: str) -> Tuple[int, int, str]:
@@ -1679,10 +1790,43 @@ class CoreMidiTransport:
         self._read_proc_ref = None  # prevent GC of ctypes callback
         self._lock = threading.RLock()
         self._event_cond = threading.Condition(self._lock)
+        self.backend: str = "virtual"
+        self._rtmidi_in: Any = None
+        self._rtmidi_out: Any = None
+        self._rtmidi_ext_ins: List[Any] = []
+        self._mido_in: Any = None
+        self._mido_out: Any = None
+        self._winmm: Any = None
+        self._winmm_out = ctypes.c_void_p(0)
+        self._winmm_in = ctypes.c_void_p(0)
+        self._winmm_cb_ref = None
         self._init_frameworks()
 
     def _init_frameworks(self) -> None:
         if sys.platform != "darwin":
+            # Cross-platform MIDI fallback: try python-rtmidi -> mido -> Windows WinMM (ctypes.windll.winmm)
+            try:
+                import rtmidi  # type: ignore
+                _ = rtmidi.MidiIn
+                self.backend = "rtmidi"
+                return
+            except Exception:
+                pass
+            try:
+                import mido  # type: ignore
+                _ = mido.open_input
+                self.backend = "mido"
+                return
+            except Exception:
+                pass
+            if sys.platform == "win32":
+                try:
+                    self._winmm = ctypes.windll.winmm  # type: ignore[attr-defined]
+                    self.backend = "winmm"
+                    return
+                except Exception:
+                    self._winmm = None
+            self.backend = "virtual"
             return
         try:
             cm = ctypes.cdll.LoadLibrary("/System/Library/Frameworks/CoreMIDI.framework/CoreMIDI")
@@ -1733,9 +1877,11 @@ class CoreMidiTransport:
             self._cm = cm
             self._cf = cf
             self._k_display_name = cf.CFStringCreateWithCString(None, b"displayName", 0x08000100)
+            self.backend = "coremidi"
         except Exception:
             self._cm = None
             self._cf = None
+            self.backend = "virtual"
 
     def _cfstr(self, s: str) -> ctypes.c_void_p:
         return self._cf.CFStringCreateWithCString(None, s.encode("utf-8"), 0x08000100)
@@ -1757,12 +1903,133 @@ class CoreMidiTransport:
 
     @property
     def is_open(self) -> bool:
-        return bool(self._dst_ep.value or self._src_ep.value or self._external_sources)
+        return bool(
+            self._dst_ep.value
+            or self._src_ep.value
+            or self._external_sources
+            or self._rtmidi_in is not None
+            or self._rtmidi_out is not None
+            or self._mido_in is not None
+            or self._mido_out is not None
+            or self._winmm_out.value
+            or self._winmm_in.value
+        )
 
     @property
     def connected_external_names(self) -> List[str]:
         with self._lock:
             return [s["name"] for s in self._external_sources]
+
+    def _open_cross_platform(
+        self,
+        preferred_name: Optional[str] = None,
+        *,
+        include_virtual: bool = False,
+    ) -> Tuple[Optional[str], Optional[str]]:
+        """Open Push / external MIDI ports using rtmidi, mido, or Windows WinMM when not on macOS."""
+        def _pick_idx(names: List[str]) -> Tuple[Optional[int], Optional[str]]:
+            cands = []
+            for idx, nm in enumerate(names):
+                if preferred_name and nm == preferred_name:
+                    return (idx, nm)
+                kind = CoreMidiPortDiscovery.classify_port_kind(nm)
+                if kind in ("push3", "push2"):
+                    low = nm.lower()
+                    p3 = 0 if kind == "push3" else 1
+                    pr = 0 if ("port 1" in low or "live port" in low) else (1 if ("port 2" in low or "user port" in low) else 2)
+                    cands.append(((p3, pr, low), idx, nm))
+            if cands:
+                cands.sort(key=lambda x: x[0])
+                return (cands[0][1], cands[0][2])
+            return (None, None)
+
+        if self.backend == "rtmidi":
+            try:
+                import rtmidi  # type: ignore
+                mi = rtmidi.MidiIn()
+                mo = rtmidi.MidiOut()
+                in_names = [str(p) for p in mi.get_ports()]
+                out_names = [str(p) for p in mo.get_ports()]
+                si, sname = _pick_idx(in_names)
+                di, dname = _pick_idx(out_names)
+                if si is not None:
+                    mi.ignore_types(sysex=False, timing=True, active_sense=True)
+                    mi.open_port(si)
+                    if self._on_message is not None:
+                        mi.set_callback(lambda msg_t, _d=None: self._dispatch_raw_bytes(bytes(msg_t[0]), source_name=sname, is_external=False))
+                    self._rtmidi_in = mi
+                else:
+                    mi.delete()
+                if di is not None:
+                    mo.open_port(di)
+                    self._rtmidi_out = mo
+                else:
+                    mo.delete()
+                # Also open external MIDI input ports (e.g., Push 3 Port 3 / USB knob boxes)
+                for idx, nm in enumerate(in_names):
+                    if idx == si:
+                        continue
+                    kind = CoreMidiPortDiscovery.classify_port_kind(nm, include_virtual=include_virtual)
+                    if kind in ("push3_ext", "external_midi"):
+                        try:
+                            emi = rtmidi.MidiIn()
+                            emi.ignore_types(sysex=False, timing=True, active_sense=True)
+                            emi.open_port(idx)
+                            if self._on_message is not None:
+                                emi.set_callback(lambda msg_t, _d=None, _nm=nm: self._dispatch_raw_bytes(bytes(msg_t[0]), source_name=_nm, is_external=True))
+                            self._rtmidi_ext_ins.append(emi)
+                            self._external_sources.append({"ep": idx, "name": nm, "kind": kind})
+                        except Exception:
+                            pass
+                self._connected_name = sname or dname
+                return (sname, dname)
+            except Exception:
+                return (None, None)
+
+        if self.backend == "mido":
+            try:
+                import mido  # type: ignore
+                in_names = [str(p) for p in mido.get_input_names()]
+                out_names = [str(p) for p in mido.get_output_names()]
+                _, sname = _pick_idx(in_names)
+                _, dname = _pick_idx(out_names)
+                if sname:
+                    cb = (lambda msg: self._dispatch_raw_bytes(bytes(msg.bytes()), source_name=sname, is_external=False)) if self._on_message else None
+                    self._mido_in = mido.open_input(sname, callback=cb)
+                if dname:
+                    self._mido_out = mido.open_output(dname)
+                self._connected_name = sname or dname
+                return (sname, dname)
+            except Exception:
+                return (None, None)
+
+        if self.backend == "winmm" and self._winmm is not None:
+            in_names, out_names = _winmm_list_ports()
+            si, sname = _pick_idx(in_names)
+            di, dname = _pick_idx(out_names)
+            if di is not None:
+                hout = ctypes.c_void_p(0)
+                if self._winmm.midiOutOpen(ctypes.byref(hout), di, 0, 0, 0) == 0:
+                    self._winmm_out = hout
+            if si is not None and self._on_message is not None:
+                CALLBACK_FUNCTION = 0x30000
+                MIM_DATA = 0x3C3
+                WINMM_CB = ctypes.WINFUNCTYPE(None, ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong) if hasattr(ctypes, "WINFUNCTYPE") else ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong)
+
+                def _win_cb(_h, msg, _inst, p1, _p2):
+                    if msg == MIM_DATA:
+                        raw = bytes([p1 & 0xFF, (p1 >> 8) & 0xFF, (p1 >> 16) & 0xFF])
+                        self._dispatch_raw_bytes(raw, source_name=sname, is_external=False)
+
+                self._winmm_cb_ref = WINMM_CB(_win_cb)
+                hin = ctypes.c_void_p(0)
+                if self._winmm.midiInOpen(ctypes.byref(hin), si, self._winmm_cb_ref, 0, CALLBACK_FUNCTION) == 0:
+                    self._winmm.midiInStart(hin)
+                    self._winmm_in = hin
+            self._connected_name = sname or dname
+            return (sname, dname)
+
+        return (None, None)
 
     def open(
         self,
@@ -1771,7 +2038,9 @@ class CoreMidiTransport:
         include_virtual: bool = False,
     ) -> Tuple[Optional[str], Optional[str]]:
         if not self._cm or not self._cf:
-            return (None, None)
+            with self._lock:
+                self.close()
+                return self._open_cross_platform(preferred_name, include_virtual=include_virtual)
         with self._lock:
             self.close()
 
@@ -1903,12 +2172,32 @@ class CoreMidiTransport:
                 i += 1
 
     def send(self, raw: bytes) -> bool:
-        if not self._cm or not self._out_port.value or not self._dst_ep.value:
-            return False
         data = bytes(raw)
         if not data:
             return False
         with self._lock:
+            if self._rtmidi_out is not None:
+                try:
+                    self._rtmidi_out.send_message(list(data))
+                    return True
+                except Exception:
+                    return False
+            if self._mido_out is not None:
+                try:
+                    import mido  # type: ignore
+                    self._mido_out.send(mido.Message.from_bytes(list(data)))
+                    return True
+                except Exception:
+                    return False
+            if self._winmm is not None and self._winmm_out.value:
+                try:
+                    if len(data) <= 3 and data[0] != 0xF0:
+                        packed = data[0] | ((data[1] if len(data) > 1 else 0) << 8) | ((data[2] if len(data) > 2 else 0) << 16)
+                        return self._winmm.midiOutShortMsg(self._winmm_out, packed) == 0
+                except Exception:
+                    return False
+            if not self._cm or not self._out_port.value or not self._dst_ep.value:
+                return False
             buf_size = max(1024, len(data) + 64)
             pkt_buf = ctypes.create_string_buffer(buf_size)
             pkt = self._cm.MIDIPacketListInit(pkt_buf)
@@ -1926,6 +2215,53 @@ class CoreMidiTransport:
 
     def close(self) -> None:
         with self._lock:
+            if self._rtmidi_in is not None:
+                try:
+                    self._rtmidi_in.close_port()
+                    self._rtmidi_in.delete()
+                except Exception:
+                    pass
+                self._rtmidi_in = None
+            if self._rtmidi_out is not None:
+                try:
+                    self._rtmidi_out.close_port()
+                    self._rtmidi_out.delete()
+                except Exception:
+                    pass
+                self._rtmidi_out = None
+            for emi in self._rtmidi_ext_ins:
+                try:
+                    emi.close_port()
+                    emi.delete()
+                except Exception:
+                    pass
+            self._rtmidi_ext_ins.clear()
+            if self._mido_in is not None:
+                try:
+                    self._mido_in.close()
+                except Exception:
+                    pass
+                self._mido_in = None
+            if self._mido_out is not None:
+                try:
+                    self._mido_out.close()
+                except Exception:
+                    pass
+                self._mido_out = None
+            if self._winmm is not None:
+                if self._winmm_in.value:
+                    try:
+                        self._winmm.midiInStop(self._winmm_in)
+                        self._winmm.midiInClose(self._winmm_in)
+                    except Exception:
+                        pass
+                    self._winmm_in = ctypes.c_void_p(0)
+                if self._winmm_out.value:
+                    try:
+                        self._winmm.midiOutClose(self._winmm_out)
+                    except Exception:
+                        pass
+                    self._winmm_out = ctypes.c_void_p(0)
             if self._cm:
                 if self._in_port.value:
                     for ep, _nm, _ext in list(self._source_meta.values()):
@@ -2077,6 +2413,14 @@ class Push3MidiBridge:
         self.pad_led_grid: List[List[str]] = [["off"] * 8 for _ in range(8)]
         self.pad_led_anim: List[List[int]] = [[LED_CH_SOLID] * 8 for _ in range(8)]
         self.active_dj_fx: set[str] = set()
+
+        # Live Session clip grid & Mixer track states synced from Studio / Engine
+        self.session_grid: Dict[str, Any] = {
+            "tracks": [],
+            "track_offset": 0,
+            "scene_offset": 0,
+        }
+        self.mixer_tracks: List[Dict[str, Any]] = []
 
         # MPE live expression telemetry
         self.mpe_state: Dict[str, Any] = {
@@ -4068,6 +4412,57 @@ class Push3MidiBridge:
                     fired.append(self.open_drum_editor(row=dr, col=dc))
         return fired
 
+    def update_session_grid(
+        self,
+        tracks: List[Dict[str, Any]],
+        *,
+        track_offset: int = 0,
+        scene_offset: int = 0,
+    ) -> dict:
+        """Sync live Session View clip slots/colors/play-state + Mixer states onto Push 3 pads."""
+        with self._lock:
+            clean: List[Dict[str, Any]] = []
+            for item in (tracks or []):
+                if not isinstance(item, dict):
+                    continue
+                slots_in = item.get("slots") if isinstance(item.get("slots"), list) else []
+                clean_slots = []
+                for s in slots_in:
+                    if not isinstance(s, dict):
+                        clean_slots.append({"empty": True, "state": "empty", "name": "", "color": None})
+                    else:
+                        clean_slots.append({
+                            "empty": bool(s.get("empty", s.get("state") == "empty")),
+                            "state": str(s.get("state") or ("empty" if s.get("empty") else "stopped")).lower(),
+                            "name": str(s.get("name") or ""),
+                            "color": s.get("color"),
+                        })
+                clean.append({
+                    "id": str(item.get("id") or ""),
+                    "name": str(item.get("name") or ""),
+                    "color": item.get("color"),
+                    "mute": bool(item.get("mute", False)),
+                    "solo": bool(item.get("solo", False)),
+                    "arm": bool(item.get("arm", False)),
+                    "selected": bool(item.get("selected", False)),
+                    "faderDb": float(item.get("faderDb", 0.0) or 0.0),
+                    "level": float(item.get("level", 0.0) or 0.0),
+                    "slots": clean_slots,
+                })
+            self.session_grid = {
+                "tracks": clean,
+                "track_offset": max(0, int(track_offset)),
+                "scene_offset": max(0, int(scene_offset)),
+            }
+            self.mixer_tracks = clean
+            self.refresh_led_grid()
+            return dict(self.session_grid)
+
+    def update_mixer_tracks(self, tracks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Sync live Mixer track mute/solo/arm/select states onto Push 3 Mixer pads."""
+        self.update_session_grid(tracks)
+        return list(self.mixer_tracks)
+
     def _handle_pad(self, row: int, col: int, vel: int, pressed: bool, channel: int) -> dict:
         # Check custom user pad mapping override first
         pad_key = f"{self.mode}:{row},{col}"
@@ -4521,6 +4916,89 @@ class Push3MidiBridge:
                 in_scale=in_scale,
             )
 
+        if self.mode == "session":
+            t_off = int(self.session_grid.get("track_offset", 0))
+            s_off = int(self.session_grid.get("scene_offset", 0))
+            track_idx = t_off + col
+            slot_idx = s_off + (7 - row)
+            tracks = self.session_grid.get("tracks") or []
+            tr = tracks[track_idx] if 0 <= track_idx < len(tracks) else None
+            track_id = tr.get("id") if isinstance(tr, dict) else None
+            slots = (tr.get("slots") or []) if isinstance(tr, dict) else []
+            slot = slots[slot_idx] if 0 <= slot_idx < len(slots) else None
+            action = "release"
+            if pressed:
+                if isinstance(slot, dict) and slot.get("state") in ("playing", "queued", "launching", "recording", "overdubbing"):
+                    action = "stop"
+                    slot["state"] = "stopped"
+                elif not isinstance(slot, dict) or slot.get("empty", True):
+                    if isinstance(tr, dict) and tr.get("arm"):
+                        action = "record"
+                        if isinstance(slot, dict):
+                            slot["empty"] = False
+                            slot["state"] = "recording"
+                    else:
+                        action = "stop"
+                else:
+                    action = "launch"
+                    slot["state"] = "playing"
+                self.refresh_led_grid()
+            return self._emit_event(
+                "session_pad",
+                row=row,
+                col=col,
+                track_idx=track_idx,
+                slot_idx=slot_idx,
+                track_id=track_id,
+                action=action,
+                velocity=vel,
+                pressed=pressed,
+                channel=channel,
+            )
+
+        if self.mode == "mixer":
+            tracks = self.mixer_tracks or []
+            tr = tracks[col] if 0 <= col < len(tracks) else None
+            track_id = tr.get("id") if isinstance(tr, dict) else None
+            action = "pad"
+            new_val: Any = None
+            if pressed:
+                if row == 7:
+                    action = "select"
+                    self.selected_track_idx = col
+                    for ti, item in enumerate(tracks):
+                        if isinstance(item, dict):
+                            item["selected"] = (ti == col)
+                    new_val = col
+                elif row == 2:
+                    action = "mute"
+                    if isinstance(tr, dict):
+                        tr["mute"] = not bool(tr.get("mute", False))
+                        new_val = tr["mute"]
+                elif row == 1:
+                    action = "solo"
+                    if isinstance(tr, dict):
+                        tr["solo"] = not bool(tr.get("solo", False))
+                        new_val = tr["solo"]
+                elif row == 0:
+                    action = "arm"
+                    if isinstance(tr, dict):
+                        tr["arm"] = not bool(tr.get("arm", False))
+                        new_val = tr["arm"]
+                self.refresh_led_grid()
+            return self._emit_event(
+                "mixer_pad",
+                row=row,
+                col=col,
+                track_idx=col,
+                track_id=track_id,
+                action=action,
+                value=new_val,
+                velocity=vel,
+                pressed=pressed,
+                channel=channel,
+            )
+
         if self.mode == "pedalboard":
             # Isometric 4ths layout (Push standard: +5 semitones per row, +1 per col)
             base = (int(self.mpe_state.get("octave", 3)) + 1) * 12
@@ -4812,20 +5290,69 @@ class Push3MidiBridge:
                         grid[r][c] = "dim_white"
 
         elif self.mode == "mixer":
-            # 8 columns = 8 mixer tracks; top rows = meter/select, row 2 = Mute, row 1 = Solo, row 0 = Arm
+            # 8 columns = 8 mixer tracks; row 7 = track select, rows 3..6 = level meter, row 2 = Mute, row 1 = Solo, row 0 = Arm
             track_cols = ("crimson", "amber", "yellow", "emerald", "cyan", "cobalt", "violet", "magenta")
-            for c in range(8):
-                grid[7][c] = track_cols[c]
-                grid[2][c] = "amber"
-                grid[1][c] = "cyan"
-                grid[0][c] = "crimson"
+            tracks = self.mixer_tracks or []
+            if tracks:
+                for c in range(8):
+                    if c >= len(tracks):
+                        continue
+                    tr = tracks[c]
+                    tcol = _color_to_led_name(tr.get("color"), track_cols[c])
+                    grid[7][c] = "white" if tr.get("selected") or c == self.selected_track_idx else tcol
+                    grid[2][c] = "amber" if tr.get("mute") else "dim_white"
+                    grid[1][c] = "cyan" if tr.get("solo") else "dim_white"
+                    grid[0][c] = "crimson" if tr.get("arm") else "dim_white"
+                    lvl = max(0.0, min(1.0, float(tr.get("level", 0.0) or 0.0)))
+                    lit_rows = int(round(lvl * 4.0))
+                    for mr in range(lit_rows):
+                        grid[3 + mr][c] = "crimson" if mr == 3 else ("amber" if mr == 2 else "emerald")
+            else:
+                for c in range(8):
+                    grid[7][c] = track_cols[c]
+                    grid[2][c] = "amber"
+                    grid[1][c] = "cyan"
+                    grid[0][c] = "crimson"
 
         elif self.mode == "session":
-            # 8x8 Session clip grid
+            # 8x8 real Session clip grid (row 7 = Scene 1 down to row 0 = Scene 8; cols 0..7 = Tracks)
             track_cols = ("crimson", "amber", "yellow", "emerald", "cyan", "cobalt", "violet", "magenta")
-            for r in range(8):
+            tracks = self.session_grid.get("tracks") or []
+            t_off = int(self.session_grid.get("track_offset", 0))
+            s_off = int(self.session_grid.get("scene_offset", 0))
+            if tracks:
                 for c in range(8):
-                    grid[r][c] = track_cols[c] if r >= 4 else "dim_white"
+                    ti = t_off + c
+                    if ti >= len(tracks):
+                        continue
+                    tr = tracks[ti]
+                    tcol = _color_to_led_name(tr.get("color"), track_cols[c])
+                    slots = tr.get("slots") or []
+                    for r in range(8):
+                        si = s_off + (7 - r)
+                        slot = slots[si] if si < len(slots) else None
+                        if not isinstance(slot, dict) or slot.get("empty", True):
+                            grid[r][c] = "crimson" if tr.get("arm") else "off"
+                        else:
+                            st_s = str(slot.get("state") or "stopped").lower()
+                            if st_s == "playing":
+                                grid[r][c] = "green"
+                                anim[r][c] = LED_CH_PULSE_QUARTER
+                            elif st_s in ("queued", "launching"):
+                                grid[r][c] = "lime"
+                                anim[r][c] = LED_CH_BLINK_FAST
+                            elif st_s in ("recording", "overdubbing"):
+                                grid[r][c] = "red"
+                                anim[r][c] = LED_CH_BLINK_FAST
+                            elif st_s == "stopping":
+                                grid[r][c] = "amber"
+                                anim[r][c] = LED_CH_BLINK_FAST
+                            else:
+                                grid[r][c] = _color_to_led_name(slot.get("color"), tcol)
+            else:
+                for r in range(8):
+                    for c in range(8):
+                        grid[r][c] = "off"
 
         else:  # pedalboard
             # Top row = 8 stompbox quick-select / bypass pedals, lower rows = chromatic/scale note pads
@@ -5119,6 +5646,25 @@ class Push3MidiBridge:
                         label = "DECLINE"
                     elif r == 3 and c < len(self.review_state["findings"]):
                         label = f"FIX {c + 1}"
+                elif self.mode == "session":
+                    tracks = self.session_grid.get("tracks") or []
+                    ti = int(self.session_grid.get("track_offset", 0)) + c
+                    si = int(self.session_grid.get("scene_offset", 0)) + (7 - r)
+                    if ti < len(tracks):
+                        slots = tracks[ti].get("slots") or []
+                        slot = slots[si] if si < len(slots) else None
+                        if isinstance(slot, dict) and not slot.get("empty", True):
+                            label = (str(slot.get("name") or f"S{si + 1}"))[:7]
+                elif self.mode == "mixer":
+                    tracks = self.mixer_tracks or []
+                    if r == 7:
+                        label = (str(tracks[c].get("name") or f"T{c + 1}") if c < len(tracks) else f"T{c + 1}")[:7]
+                    elif r == 2:
+                        label = "MUTE"
+                    elif r == 1:
+                        label = "SOLO"
+                    elif r == 0:
+                        label = "ARM"
                 elif self.mode == "drummer":
                     if r in (7, 6):
                         label = f"S{(0 if r == 7 else 8) + c + 1}"

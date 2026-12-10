@@ -13,6 +13,7 @@ volume/pan automation. Plug-ins are named, never translated. EXPORT-REPORT.md ne
 plug-in and anything else that was not carried.
 """
 import argparse
+import gzip
 import math
 import os
 import re
@@ -704,6 +705,339 @@ def _write_rpp(data, out):
     return not_carried
 
 
+def _write_als(data, out):
+    """Write a valid gzipped Ableton Live 12 XML (.als) set with copied media under Samples/Imported/."""
+    proj = data["proj"]
+    clock = data["clock"]
+    tracks = data["tracks"]
+    master = data["master"]
+    info = data["info"]
+    not_carried = []
+
+    pid = [100]
+
+    def next_id():
+        pid[0] += 1
+        return str(pid[0])
+
+    def sv(parent, tag, value):
+        return ET.SubElement(parent, tag, {"Value": str(value)})
+
+    root = ET.Element(
+        "Ableton",
+        {
+            "MajorVersion": "5",
+            "MinorVersion": "12.0_12049",
+            "SchemaChangeCount": "3",
+            "Creator": "Ableton Live 12.0",
+            "Revision": "",
+        },
+    )
+    live_set = ET.SubElement(root, "LiveSet")
+    next_pid_el = sv(live_set, "NextPointeeId", "100")
+
+    # Arrangement Locators (converted from seconds to beats via the session clock)
+    locs_wrap = ET.SubElement(live_set, "Locators")
+    locs_el = ET.SubElement(locs_wrap, "Locators")
+    for idx, m in enumerate(data["markers"]):
+        loc = ET.SubElement(locs_el, "Locator", {"Id": str(idx)})
+        beat_t = clock.s_to_beats(m["time"])
+        sv(loc, "Time", f"{beat_t:.6f}")
+        sv(loc, "Name", m["name"])
+        sv(loc, "Annotation", "")
+        sv(loc, "IsSongStart", "true" if idx == 0 else "false")
+        if m["end"] is not None:
+            not_carried.append(f"range marker {m['name']!r}: exported as a point locator at {beat_t:.2f} beats")
+
+    # Separate regular/group tracks and return tracks (Live puts ReturnTracks after regular/group tracks)
+    returns = [t for t in tracks if t.kind == "return"]
+    non_returns = [t for t in tracks if t.kind != "return"]
+    ordered_tracks = non_returns + returns
+    return_index = {id(r): i for i, r in enumerate(returns)}
+
+    # Live's global SendsPre flags (one per return track)
+    sends_pre_flags = [False] * len(returns)
+    for t in non_returns:
+        for s in info[id(t)]["sends"]:
+            ri = return_index.get(id(s["target"]))
+            if ri is not None and s["active"] and s["pre"]:
+                sends_pre_flags[ri] = True
+    sends_pre_el = ET.SubElement(live_set, "SendsPre")
+    for i, is_pre in enumerate(sends_pre_flags):
+        ET.SubElement(sends_pre_el, "SendPreBool", {"Id": str(i), "Value": "true" if is_pre else "false"})
+
+    # Assign stable numeric Ableton track Ids so GroupTrack -> TrackGroupId references stay valid
+    live_tid = {id(t): str(i + 1) for i, t in enumerate(ordered_tracks)}
+
+    media_rel_dir = "Samples/Imported"
+    media_dir = out.parent / "Samples" / "Imported"
+    cache = {}
+
+    tracks_el = ET.SubElement(live_set, "Tracks")
+    for idx, t in enumerate(ordered_tracks):
+        ti = info[id(t)]
+        tag = {
+            "audio": "AudioTrack",
+            "midi": "MidiTrack",
+            "folder": "GroupTrack",
+            "return": "ReturnTrack",
+        }.get(t.kind, "AudioTrack")
+        t_el = ET.SubElement(tracks_el, tag, {"Id": live_tid[id(t)]})
+        name_el = ET.SubElement(t_el, "Name")
+        sv(name_el, "EffectiveName", t.name)
+        sv(name_el, "UserName", t.name)
+        sv(name_el, "Annotation", "")
+        sv(t_el, "Color", str(idx % 70))
+        parent_gid = live_tid[id(t.parent)] if (t.parent is not None and id(t.parent) in live_tid and t.parent.kind == "folder") else "-1"
+        sv(t_el, "TrackGroupId", parent_gid)
+        if tag == "GroupTrack":
+            sv(t_el, "TrackUnfolded", "true")
+
+        dc = ET.SubElement(t_el, "DeviceChain")
+        mixer_el = ET.SubElement(dc, "Mixer")
+
+        vol_el = ET.SubElement(mixer_el, "Volume")
+        vol_tid = next_id()
+        sv(vol_el, "Manual", f"{max(0.0, min(2.0, float(t.volume))):.8g}")
+        ET.SubElement(vol_el, "AutomationTarget", {"Id": vol_tid})
+
+        pan_el = ET.SubElement(mixer_el, "Pan")
+        pan_tid = next_id()
+        sv(pan_el, "Manual", f"{max(-1.0, min(1.0, float(t.pan))):.8g}")
+        ET.SubElement(pan_el, "AutomationTarget", {"Id": pan_tid})
+
+        spk_el = ET.SubElement(mixer_el, "Speaker")
+        sv(spk_el, "Manual", "false" if t.muted else "true")
+        ET.SubElement(spk_el, "AutomationTarget", {"Id": next_id()})
+
+        sv(mixer_el, "SoloSink", "true" if t.solo else "false")
+
+        # Aux sends mapped to Live's ReturnTrack slots
+        sends_el = ET.SubElement(mixer_el, "Sends")
+        send_vals = [0.0] * len(returns)
+        for s in ti["sends"]:
+            if not s["active"]:
+                not_carried.append(f"{t.name}: switched-off send to {s['target'].name}")
+                continue
+            ri = return_index.get(id(s["target"]))
+            if ri is not None:
+                send_vals[ri] = max(0.0, min(2.0, float(s["gain"])))
+            else:
+                not_carried.append(f"{t.name}: send to non-return bus {s['target'].name}")
+        for ri, sval in enumerate(send_vals):
+            holder = ET.SubElement(sends_el, "TrackSendHolder", {"Id": str(ri)})
+            send_node = ET.SubElement(holder, "Send")
+            sv(send_node, "Manual", f"{sval:.8g}")
+            ET.SubElement(send_node, "AutomationTarget", {"Id": next_id()})
+
+        # Volume / Pan automation envelopes
+        auto_envs_wrap = ET.SubElement(t_el, "AutomationEnvelopes")
+        auto_envs = ET.SubElement(auto_envs_wrap, "Envelopes")
+        env_idx = 0
+        for env_name, pts in t.envelopes.items():
+            if not pts:
+                continue
+            target_tid = vol_tid if env_name == "Volume" else (pan_tid if env_name == "Pan" else None)
+            if target_tid is None:
+                not_carried.append(f"{t.name}: {env_name} automation (not carried)")
+                continue
+            aenv = ET.SubElement(auto_envs, "AutomationEnvelope", {"Id": str(env_idx)})
+            env_idx += 1
+            etgt = ET.SubElement(aenv, "EnvelopeTarget")
+            sv(etgt, "PointeeId", target_tid)
+            auto = ET.SubElement(aenv, "Automation")
+            evs = ET.SubElement(auto, "Events")
+            for p_idx, (pt_t, pt_v) in enumerate(pts):
+                ET.SubElement(evs, "FloatEvent", {
+                    "Id": str(p_idx),
+                    "Time": f"{clock.s_to_beats(pt_t):.6f}",
+                    "Value": f"{float(pt_v):.8g}",
+                })
+
+        if t.polarity:
+            not_carried.append(f"{t.name}: polarity flip (not carried in .als)")
+
+        # MainSequencer clips
+        if t.kind == "audio":
+            mseq = ET.SubElement(dc, "MainSequencer")
+            sample_el = ET.SubElement(mseq, "Sample")
+            arr_auto = ET.SubElement(sample_el, "ArrangerAutomation")
+            evs = ET.SubElement(arr_auto, "Events")
+            for ci, c in enumerate(t.clips):
+                if ardour.is_holding_region_name(c.name):
+                    continue
+                tk = c.take
+                if tk is None or tk.kind != "audio" or tk.path is None:
+                    continue
+                prepared = _prepare_audio_file(tk, media_dir, cache)
+                if prepared is None:
+                    not_carried.append(f"{t.name} / {c.name or 'region'}: missing audio file {tk.path.name}")
+                    continue
+                fname, nch, sr, dur = prepared
+                start_b = clock.s_to_beats(c.start)
+                end_b = clock.s_to_beats(c.start + c.length)
+                len_b = max(1e-4, end_b - start_b)
+                off_b = clock.s_to_beats(max(0.0, tk.offset))
+                clip_el = ET.SubElement(evs, "AudioClip", {"Id": str(ci), "Time": f"{start_b:.6f}"})
+                sv(clip_el, "CurrentStart", f"{start_b:.6f}")
+                sv(clip_el, "CurrentEnd", f"{start_b + len_b:.6f}")
+                sv(clip_el, "Name", c.name or Path(fname).stem)
+                sv(clip_el, "Disabled", "true" if c.muted else "false")
+                sv(clip_el, "IsWarped", "false")
+                sv(clip_el, "SampleVolume", f"{max(0.0, min(4.0, float(c.level))):.8g}")
+                loop_el = ET.SubElement(clip_el, "Loop")
+                sv(loop_el, "LoopStart", f"{off_b:.6f}")
+                sv(loop_el, "LoopEnd", f"{off_b + len_b:.6f}")
+                sv(loop_el, "StartRelative", "0")
+                sv(loop_el, "LoopOn", "false")
+                fades_el = ET.SubElement(clip_el, "Fades")
+                spb = 60.0 / max(1.0, float(data["bpm"]))
+                sv(fades_el, "IsFadeInEnabled", "true" if c.fade_in > 0 else "false")
+                sv(fades_el, "FadeInLength", f"{c.fade_in / spb:.6f}")
+                sv(fades_el, "IsDefaultFadeIn", "false")
+                sv(fades_el, "IsFadeOutEnabled", "true" if c.fade_out > 0 else "false")
+                sv(fades_el, "FadeOutLength", f"{c.fade_out / spb:.6f}")
+                sv(fades_el, "IsDefaultFadeOut", "false")
+                sref = ET.SubElement(clip_el, "SampleRef")
+                fref = ET.SubElement(sref, "FileRef")
+                rel_p = f"{media_rel_dir}/{fname}"
+                sv(fref, "RelativePathType", "3")
+                sv(fref, "RelativePath", rel_p)
+                sv(fref, "Path", rel_p)
+                sv(fref, "Type", "1")
+                sv(fref, "LivePackName", "")
+                sv(fref, "LivePackId", "")
+                sv(sref, "DefaultDuration", str(max(1, int(round(dur * sr)))))
+                sv(sref, "DefaultSampleRate", str(int(sr)))
+        elif t.kind == "midi":
+            mseq = ET.SubElement(dc, "MainSequencer")
+            ct = ET.SubElement(mseq, "ClipTimeable")
+            arr_auto = ET.SubElement(ct, "ArrangerAutomation")
+            evs = ET.SubElement(arr_auto, "Events")
+            note_uid = 1
+            for ci, mc in enumerate(ti["midi_clips"]):
+                start_b = float(mc["position"])
+                len_b = max(1e-4, float(mc["length"]))
+                clip_el = ET.SubElement(evs, "MidiClip", {"Id": str(ci), "Time": f"{start_b:.6f}"})
+                sv(clip_el, "CurrentStart", f"{start_b:.6f}")
+                sv(clip_el, "CurrentEnd", f"{start_b + len_b:.6f}")
+                sv(clip_el, "Name", mc["name"])
+                sv(clip_el, "Disabled", "true" if mc["muted"] else "false")
+                loop_el = ET.SubElement(clip_el, "Loop")
+                sv(loop_el, "LoopStart", "0")
+                sv(loop_el, "LoopEnd", f"{len_b:.6f}")
+                sv(loop_el, "StartRelative", "0")
+                sv(loop_el, "LoopOn", "false")
+                notes_wrap = ET.SubElement(clip_el, "Notes")
+                kts = ET.SubElement(notes_wrap, "KeyTracks")
+                by_key = {}
+                for nt, nd, nk, nv, _nch in mc["notes"]:
+                    by_key.setdefault(int(nk), []).append((nt, nd, nv))
+                for k_idx, (midi_key, k_notes) in enumerate(sorted(by_key.items())):
+                    kt = ET.SubElement(kts, "KeyTrack", {"Id": str(k_idx)})
+                    n_el = ET.SubElement(kt, "Notes")
+                    for nt, nd, nv in sorted(k_notes):
+                        ET.SubElement(n_el, "MidiNoteEvent", {
+                            "Time": f"{float(nt):.6f}",
+                            "Duration": f"{max(1e-4, float(nd)):.6f}",
+                            "Velocity": f"{max(1, min(127, int(round(nv))))}",
+                            "VelocityDeviation": "0",
+                            "OffVelocity": "64",
+                            "Probability": "1",
+                            "IsEnabled": "true",
+                            "NoteId": str(note_uid),
+                        })
+                        note_uid += 1
+                    sv(kt, "MidiKey", str(midi_key))
+
+    # MainTrack (Master volume, Tempo + tempo automation, TimeSignature)
+    main_track = ET.SubElement(live_set, "MainTrack")
+    mt_name = ET.SubElement(main_track, "Name")
+    sv(mt_name, "EffectiveName", "Main")
+    sv(mt_name, "UserName", "")
+    mt_dc = ET.SubElement(main_track, "DeviceChain")
+    mt_mixer = ET.SubElement(mt_dc, "Mixer")
+    m_vol = master.volume if master is not None else 1.0
+    m_vol_el = ET.SubElement(mt_mixer, "Volume")
+    sv(m_vol_el, "Manual", f"{max(0.0, min(2.0, float(m_vol))):.8g}")
+    ET.SubElement(m_vol_el, "AutomationTarget", {"Id": next_id()})
+
+    tempo_el = ET.SubElement(mt_mixer, "Tempo")
+    tempo_tid = next_id()
+    sv(tempo_el, "Manual", f"{float(data['bpm']):.4f}")
+    ET.SubElement(tempo_el, "AutomationTarget", {"Id": tempo_tid})
+
+    num = max(1, min(99, int(data["meter"][0])))
+    den = max(1, int(data["meter"][1]))
+    den_pow = int(round(math.log2(den))) if den > 0 and (den & (den - 1)) == 0 else 2
+    encoded_ts = (num - 1) + den_pow * 99
+    ts_el = ET.SubElement(mt_mixer, "TimeSignature")
+    sv(ts_el, "Manual", str(encoded_ts))
+    ET.SubElement(ts_el, "AutomationTarget", {"Id": next_id()})
+    ts_wrap = ET.SubElement(mt_mixer, "TimeSignatures")
+    rts = ET.SubElement(ts_wrap, "RemoteableTimeSignature", {"Id": "0"})
+    sv(rts, "Numerator", str(num))
+    sv(rts, "Denominator", str(den))
+
+    if len(data["tempos"]) > 1:
+        mt_envs_wrap = ET.SubElement(main_track, "AutomationEnvelopes")
+        mt_envs = ET.SubElement(mt_envs_wrap, "Envelopes")
+        tenv = ET.SubElement(mt_envs, "AutomationEnvelope", {"Id": "0"})
+        etgt = ET.SubElement(tenv, "EnvelopeTarget")
+        sv(etgt, "PointeeId", tempo_tid)
+        tauto = ET.SubElement(tenv, "Automation")
+        tevs = ET.SubElement(tauto, "Events")
+        for idx, (q, _, qpm, _) in enumerate(data["tempos"]):
+            ET.SubElement(tevs, "FloatEvent", {
+                "Id": str(idx),
+                "Time": f"{float(q):.6f}",
+                "Value": f"{float(qpm):.6f}",
+            })
+
+    next_pid_el.set("Value", str(pid[0] + 10))
+
+    try:
+        from hypnomix.session import liveversion as LV
+        LV.guard_write(root)
+    except Exception:
+        pass
+
+    xml_bytes = b'<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="utf-8")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        fh = open(out, "xb")
+    except FileExistsError:
+        raise SystemExit(f"{out.name} already exists: choose a new name (nothing is ever overwritten)") from None
+    try:
+        with fh, gzip.GzipFile(filename=out.stem, mode="wb", fileobj=fh) as gz:
+            gz.write(xml_bytes)
+    except BaseException:
+        try:
+            os.unlink(out)
+        except OSError:
+            pass
+        raise
+    return not_carried
+
+
+def export_als(session, out):
+    """Export SESSION (.ardour or session folder) to a valid gzipped Ableton Live 12 .als file. -> (out_path, report_path, summary)."""
+    out_p = Path(out).expanduser().resolve()
+    if out_p.suffix.lower() != ".als":
+        raise SystemExit(f"{out_p.name}: expected a .als output path")
+    rpp.check_new(out_p)
+    data = _extract_session(session)
+    if _inside(out_p, data["session_dir"]):
+        raise SystemExit(f"{out_p.name}: refusing to write inside the session folder; choose a folder outside it")
+    not_carried = _write_als(data, out_p)
+    rep = _write_report(data, out_p, "als", not_carried)
+    n_tracks = len(data["tracks"])
+    n_audio = sum(len(t.clips) for t in data["tracks"] if t.kind == "audio")
+    n_midi = sum(len(data["info"][id(t)]["midi_clips"]) for t in data["tracks"] if t.kind == "midi")
+    summary = f"als: {n_tracks} track(s), {n_audio} audio region(s), {n_midi} MIDI region(s)"
+    return out_p, rep, summary
+
+
 def _write_report(data, out, fmt, not_carried):
     """Write EXPORT-REPORT.md next to the output file."""
     proj = data["proj"]
@@ -782,8 +1116,11 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="hypnomix export-project", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("session", help="the HypnoMix Studio session (.ardour file or session folder; only read)")
-    ap.add_argument("out", help="the new output file (.dawproject or .rpp; must not exist yet)")
+    ap.add_argument("out", help="the new output file (.als, .dawproject, or .rpp; must not exist yet)")
     a = ap.parse_args(argv)
-    out_p, rep, summary = export_session(a.session, a.out)
+    if Path(a.out).suffix.lower() == ".als":
+        out_p, rep, summary = export_als(a.session, a.out)
+    else:
+        out_p, rep, summary = export_session(a.session, a.out)
     print(f"wrote {out_p}")
     print(f"  {summary}; report: {rep}")
