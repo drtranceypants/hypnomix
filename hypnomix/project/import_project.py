@@ -5,7 +5,10 @@
 PROJECT is any of these (the kind is found from the file itself, or named with --from):
 
   live        a .als set                                  -> hypnomix als2ardour's full import
-  logicx      a .logicx project (a folder; a .band too)   read natively (decoded from packages saved by version 10.7)
+  logicx      a .logicx project (a folder)                read natively (decoded from packages saved by version 10.7)
+  band        a .band project (a folder or zipped .band)  read natively: modern binary, root-level mobile binary, and
+                                                          legacy XML / gzipped-XML packages (with compressed-audio
+                                                          transcoding and freeze-file handling)
   ptx         a .ptx / .ptf / .pts session                read by a reader that comes with the HypnoMix Studio add-on
                                                           (Apple-silicon Macs, and a beta for Intel Macs and Windows): without it this kind cannot run
   dawproject  a .dawproject file: the open project format several DAWs save and open
@@ -38,11 +41,11 @@ import zipfile
 from pathlib import Path
 
 KINDS = {
-    "live": ".als set", "logicx": ".logicx project", "ptx": ".ptx session",
+    "live": ".als set", "logicx": ".logicx project", "band": ".band project", "ptx": ".ptx session",
     "dawproject": ".dawproject file", "reaper": ".rpp project", "aaf": ".aaf export",
     "midi": ".mid file",
 }
-EXT = {".als": "live", ".logicx": "logicx", ".band": "logicx", ".ptx": "ptx", ".ptf": "ptx",
+EXT = {".als": "live", ".logicx": "logicx", ".band": "band", ".ptx": "ptx", ".ptf": "ptx",
        ".pts": "ptx", ".dawproject": "dawproject", ".rpp": "reaper", ".aaf": "aaf",
        ".mid": "midi", ".midi": "midi"}
 FOLDER_KINDS = ("live", "reaper", "ptx")       # projects whose whole folder belongs to them (audio beside the file)
@@ -52,8 +55,12 @@ def kind_of(path):
     """What a project is: from its contents first (a renamed file still works), then its name."""
     p = Path(path)
     if p.is_dir():
-        if (p / "Alternatives").is_dir() or p.suffix.lower() in (".logicx", ".band"):
+        if p.suffix.lower() == ".band":
+            return "band"
+        if p.suffix.lower() == ".logicx" or (p / "Alternatives").is_dir():
             return "logicx"
+        if (p / "projectData").is_file() or (p / "ProjectData").is_file():
+            return "band"
         return None
     try:
         if not stat.S_ISREG(p.stat().st_mode):            # a pipe or a device would block or never end
@@ -73,6 +80,9 @@ def kind_of(path):
                     return "dawproject"
         except zipfile.BadZipFile:
             return None
+        from hypnomix.project import import_band as _IB
+        if _IB.is_zip_band(p):
+            return "band"
     if h[:4] == b"MThd":                                       # a standard MIDI file
         return "midi"
     if h.lstrip().startswith(b"<REAPER_PROJECT"):
@@ -101,7 +111,8 @@ def default_out(project, kind=None):
     guard = guard_of(p, kind)
     if where == guard or guard in where.parents or not can_write(where) or where.parent == where:
         where = Path.home() / "Documents" / "HypnoMix" / "Imported"
-    base = where / f"{p.stem} (HypnoMix)"
+    base_stem = p.name[:-len(".band.zip")] if p.name.lower().endswith(".band.zip") else p.stem
+    base = where / f"{base_stem} (HypnoMix)"
     out, i = base, 2
     while out.exists():
         out, i = Path(f"{base} {i}"), i + 1
@@ -134,8 +145,8 @@ def can_write(folder):
 def roots_of(project, kind):
     """Where a project's own audio may be: its folder, the package, the zip's unpacked media."""
     p = Path(project).expanduser().resolve()
-    if kind == "logicx":
-        return [p, p.parent / "Audio Files"]
+    if kind in ("logicx", "band"):
+        return [p, p.parent / "Audio Files"] if p.is_dir() else [p.parent]
     return [p.parent]
 
 
@@ -267,6 +278,9 @@ def read(path, kind, media, session_info=None):
     if kind == "logicx":
         from hypnomix.project import import_logic as M
         return M.read(path)
+    if kind == "band":
+        from hypnomix.project import import_band as M
+        return M.read(path, media)
     if kind == "midi":
         from hypnomix.project import import_midi as M
         return M.read(path)
@@ -292,7 +306,10 @@ def convert(project, out, sr=None, kind=None, log=print, allow_outside=False, st
                          + ", ".join(KINDS.values()) + " (see `hypnomix import --help`)")
     if kind == "logicx" and not project.is_dir():
         raise SystemExit(f"{project.name}: a .logicx project is a folder (package)")
-    if kind != "logicx" and not project.is_file():
+    if kind == "band":
+        if not project.is_dir() and not (project.is_file() and zipfile.is_zipfile(project)):
+            raise SystemExit(f"{project.name}: a .band project is a folder (package) or zipped .band archive")
+    if kind not in ("logicx", "band") and not project.is_file():
         what = "a folder" if project.is_dir() else "not a regular file"
         raise SystemExit(f"{project.name}: not a {KINDS[kind]} ({what})")
     if session_info is not None and kind not in SIDECAR_KINDS:
