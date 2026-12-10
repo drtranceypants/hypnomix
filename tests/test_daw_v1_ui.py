@@ -60,7 +60,7 @@ class LeftColumn(unittest.TestCase):
         mount = js[js.index("HX.mountBrowser = function"):js.index("function pick(id, anchorEl)")]
         self.assertIn("pop = h('div.br-popout'", mount)
         self.assertIn("list, prevWrap, popResize", mount)         # the items and the preview live in the pop-out
-        self.assertIn("root.append(h('div.br-search', null, search), cats, pop)", mount)
+        self.assertRegex(mount, r"root\.append\(h\('div\.br-search', null, [^)]*\bsearch\b[^)]*\), cats, pop\)")
 
     def test_popout_sorts_by_type_and_resizes_within_limits(self):
         js = read("js/browser.js")

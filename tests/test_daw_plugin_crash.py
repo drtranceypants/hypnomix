@@ -93,10 +93,11 @@ class PluginCrashMessageFlow(unittest.TestCase):
 HX.mcp = { connected: true, tools: ['plugin_scan_status', 'plugin_blocklist', 'plugin_rescan'],
   has: function (n) { return this.tools.includes(n); },
   call: function (n, a) { return HX.mockPluginHealthTools.call(n, a); } };
-var dialogs = [];
+var dialogs = [], toasts = [];
+HX.toast = function (t) { toasts.push(t); };
 HX.dialog = function (opts) {
   dialogs.push(opts);
-  /* choose 'retry' for failed & blocklisted, 'keep' for bypassed */
+  /* choose 'retry' for blocklisted, 'keep' for bypassed */
   return Promise.resolve(opts.buttons.length > 1 ? 'retry' : 'keep');
 };
 
@@ -104,15 +105,20 @@ var out = {};
 HX.pluginHealth.check().then(function (first) {
   out.firstCount = first.length;
   out.dialogCount1 = dialogs.length;
-  out.firstTitle = dialogs[0] ? dialogs[0].title : '';
-  out.firstBody = dialogs[0] ? dialogs[0].body : '';
-  out.firstButtons = dialogs[0] ? dialogs[0].buttons.map(function (b) { return b.label; }) : [];
-  out.bypassedButtons = dialogs[1] ? dialogs[1].buttons.map(function (b) { return b.label; }) : [];
-  out.rescanCallsAfterRetry = HX.MOCK_PLUGIN_HEALTH.rescanCalls;
-  out.lastRescanArgs = HX.MOCK_PLUGIN_HEALTH.lastRescanArgs;
+  out.toasts1 = toasts.slice();
+  out.bypassedTitle = dialogs[0] ? dialogs[0].title : '';
+  out.bypassedBody = dialogs[0] ? dialogs[0].body : '';
+  out.bypassedButtons = dialogs[0] ? dialogs[0].buttons.map(function (b) { return b.label; }) : [];
+  out.blocklistedButtons = dialogs[1] ? dialogs[1].buttons.map(function (b) { return b.label; }) : [];
   out.blocklistAfterRetry = HX.MOCK_PLUGIN_HEALTH.blocklist.length;
   out.bypassedAfterKeep = HX.MOCK_PLUGIN_HEALTH.bypassed.length;
   out.stoppedMessage = HX.pluginHealth.formatStoppedMessage({});
+  /* explicit retry of a failed scan item rescans only its format */
+  var failedItem = first.find(function (x) { return x.kind === 'failed'; });
+  return HX.pluginHealth.tryAgain(failedItem);
+}).then(function () {
+  out.rescanCallsAfterRetry = HX.MOCK_PLUGIN_HEALTH.rescanCalls;
+  out.lastRescanArgs = HX.MOCK_PLUGIN_HEALTH.lastRescanArgs;
   return HX.pluginHealth.check();
 }).then(function (second) {
   out.secondCount = second.length;
@@ -131,11 +137,12 @@ HX.pluginHealth.check().then(function (first) {
             ["store.js", "mock.js", "plugin_health.js"],
         )
         self.assertEqual(r["firstCount"], 3)
-        self.assertEqual(r["dialogCount1"], 3)
-        self.assertIn("BrokenDemo.vst3", r["firstTitle"])
-        self.assertIn("Your session is safe.", r["firstBody"])
-        self.assertEqual(r["firstButtons"], ["Keep it off", "Try again"])
+        self.assertEqual(r["dialogCount1"], 2)  # bypassed + blocklisted open dialogs; scan-failed is summarized in one calm toast
+        self.assertTrue(any("BrokenDemo.vst3" in t and "Your session is safe." in t for t in r["toasts1"]), r["toasts1"])
+        self.assertIn("Heavy Reverb", r["bypassedTitle"])
+        self.assertIn("Your session is safe.", r["bypassedBody"])
         self.assertEqual(r["bypassedButtons"], ["Keep it off"])
+        self.assertEqual(r["blocklistedButtons"], ["Keep it off", "Try again"])
         self.assertEqual(r["rescanCallsAfterRetry"], 1)
         self.assertEqual(r["lastRescanArgs"], {"force": True, "formats": ["vst3"]})
         self.assertEqual(r["blocklistAfterRetry"], 0)
@@ -282,13 +289,10 @@ var out = {};
 HX.emit('live'); HX.emit('live');
 ticks(40).then(function () {
   out.openAtOnce = dialogs.slice();
-  answers[0]('keep');                       // the scan failure: Keep it off
+  answers[0]('keep');                       // the bypassed one: Keep it off
   return ticks(40);
 }).then(function () {
-  answers[1]('keep');                       // the bypassed one
-  return ticks(40);
-}).then(function () {
-  answers[2]('retry');                      // the blocklisted one: Try again, which the engine refuses here
+  answers[1]('retry');                      // the blocklisted one: Try again, which the engine refuses here
   return ticks(40);
 }).then(function () {
   out.remove = calls.filter(function (c) { return c[0] === 'plugin_blocklist' && c[1].action === 'remove'; }).map(function (c) { return c[1]; });
@@ -307,12 +311,13 @@ ticks(40).then(function () {
 });
 """,
         )
-        self.assertEqual(r["openAtOnce"], ["Plug-in turned off: BrokenDemo.vst3"])      # one dialog, not one per 'live'
-        self.assertEqual(len(r["dialogs"]), 3, r["dialogs"])
+        self.assertEqual(r["openAtOnce"], ["Plug-in turned off: Heavy Reverb"])      # one dialog, not one per 'live'
+        self.assertEqual(len(r["dialogs"]), 2, r["dialogs"])
         self.assertEqual(r["remove"], [{"action": "remove", "id": "au:bad-crash"}])
         self.assertEqual(r["clearBypassed"], [{"action": "clear_bypassed", "id": "vst3:watchdog-1"}])
         self.assertFalse([t for t in r["toasts"] if t.startswith("Removed")], r["toasts"])
         self.assertTrue([t for t in r["toasts"] if t.startswith("Could not try")], r["toasts"])
+        self.assertTrue([t for t in r["toasts"] if "BrokenDemo.vst3" in t], r["toasts"])
         self.assertIn("failed:/Library/Audio/Plug-Ins/VST3/BrokenDemo.vst3", r["stored"])
         self.assertIn("bypassed:vst3:watchdog-1", r["stored"])
         self.assertNotIn("blocklisted:au:bad-crash", r["stored"])                      # Try again forgets it
@@ -378,10 +383,9 @@ ticks(40).then(function () {
             + r"""
 HX.mcp = { connected: true, tools: ['plugin_scan_status', 'plugin_rescan'],
   has: function (n) { return this.tools.includes(n); }, call: function (n, a) { return HX.mockPluginHealthTools.call(n, a); } };
-HX.MOCK_PLUGIN_HEALTH.failed = [{ format: 'ladspa', path: '/usr/lib/ladspa/odd.so', status: 'error', reason: 'Scan failed' }];
-HX.MOCK_PLUGIN_HEALTH.bypassed = [];
-HX.dialog = function (o) { return Promise.resolve('retry'); };
-HX.pluginHealth.check().then(function () { print(JSON.stringify(HX.MOCK_PLUGIN_HEALTH.lastRescanArgs)); });
+HX.pluginHealth.tryAgain({ id: '/usr/lib/ladspa/odd.so', name: 'odd.so', kind: 'failed', format: 'ladspa' }).then(function () {
+  print(JSON.stringify(HX.MOCK_PLUGIN_HEALTH.lastRescanArgs));
+});
 """,
             ["store.js", "mock.js", "plugin_health.js"],
         )

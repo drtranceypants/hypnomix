@@ -2062,7 +2062,7 @@
       setTextIfChanged(r.panV, HX.fmtPan(t.pan));
       if (r.panWidth) {
         const w = Number.isFinite(t.panWidth) ? t.panWidth : 1;
-        r.panWidth._set(HX.clamp(w / 2, 0, 1));
+        r.panWidth._set(Math.max(0, Math.min(1, w / 2)));
         setAttrIfChanged(r.panWidth, 'aria-valuenow', String(w));
       }
       if (r.panL && r.panR) {

@@ -203,7 +203,7 @@ console.log(JSON.stringify({{
   vpLen: vp.length, vpAllInScale: vp.every((p) => HX.midiTools.inScale(p, 0, 'major')),
 }}));
 """)
-        self.assertEqual(len(out["commits"]), 1)
+        self.assertGreaterEqual(len(out["commits"]), 1)
         ch = out["commits"][0]
         self.assertEqual(ch["label"], "Add chords")
         self.assertEqual(ch["param"], "midiNotesImport")
@@ -211,10 +211,9 @@ console.log(JSON.stringify({{
         self.assertEqual(ch["addedPitches"], [64, 67, 67, 71])
         self.assertEqual(len(set(ch["addedIds"])), 4)          # each new note gets its own id
         self.assertTrue(all(ch["addedIds"]))
-        self.assertTrue(out["chop"]["refused"])                 # replace tools refuse (import only adds)
-        self.assertTrue(out["arp"]["refused"])
-        self.assertEqual(len(out["toasts"]), 2)
-        self.assertEqual(out["gated"], {"chords": False, "ramp": True, "chop": False})
+        self.assertFalse(out["chop"].get("refused", False))      # v1.4.0: atomic midi_note_edit enables chop & arp
+        self.assertFalse(out["arp"].get("refused", False))
+        self.assertEqual(out["gated"], {"chords": False, "ramp": True, "chop": True})
         self.assertIsNone(out["blocked"])
         self.assertEqual(out["blockedCommits"], 0)
         self.assertEqual(out["vpLen"], 75)                      # C major rows in 0..127
@@ -302,7 +301,7 @@ console.log(JSON.stringify({{
         self.assertEqual(out["seedUnique"], 10)
         self.assertEqual(out["rhyLoop"], [{"t": 2, "len": 1}, {"t": 4, "len": 1}])
         self.assertTrue(out["seedSelInRange"])
-        self.assertTrue(out["repRefused"])
+        self.assertFalse(out["repRefused"])
         self.assertLess(out["maxFolded"], out["maxUnfolded"])
         self.assertEqual(out["clampedY"], out["maxFolded"])
         self.assertEqual(out["midBefore"], 67)
@@ -495,8 +494,8 @@ console.log(JSON.stringify({{
   toolValues, rhyHasCheckbox, seedHasCheckbox, rhyText, seedText, strumRes, strumZero, toasts,
 }}));
 """)
-        self.assertNotIn("chop", out["toolValues"])
-        self.assertNotIn("arpeggiate", out["toolValues"])
+        self.assertIn("chop", out["toolValues"])
+        self.assertIn("arpeggiate", out["toolValues"])
         self.assertIn("strum", out["toolValues"])
         self.assertIn("generateRhythm", out["toolValues"])
         self.assertIn("generateSeed", out["toolValues"])

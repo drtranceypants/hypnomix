@@ -689,7 +689,7 @@ class Page(unittest.TestCase):
     def test_the_review_scan_ends_hear_it_and_sends_save_true(self):
         rv = self.js("review.js")
         scan = rv[rv.index("function scan(skipAsk"):rv.index("/* ── select")]
-        self.assertIn("{ save: true }", scan)                                           # never {} : a dirty session is saved on purpose
+        self.assertRegex(scan, r"\{\s*save:\s*true\b")                                  # never {} : a dirty session is saved on purpose
         self.assertLess(scan.index("HX.endAuditions('scanning')"), scan.index("'/api/dawreview/scan'"))
         self.assertIn("Save and scan", rv)
         self.assertRegex(scan, r"error === 'unsaved'")                                   # a 409 is a sentence, not a raw error

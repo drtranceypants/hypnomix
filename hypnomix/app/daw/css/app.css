@@ -3734,7 +3734,7 @@ button { cursor: default; }
 .br-item .what { flex: 0 3 auto; max-width: 24%; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--tx3); font-size: var(--fs-xs); }
 .br-popout .br-item .what { display: none; }
 .br-item.folder { color: var(--tx2); font-weight: 600; font-size: var(--fs-xs); letter-spacing: .06em; text-transform: uppercase; height: 22px; }
-.br-item .br-name { flex: 1 1 62%; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.br-item .br-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .br-item[draggable]:focus-visible { outline: 1px solid var(--acc); outline-offset: -1px; }
 .br-play { width: 16px; height: 16px; padding: 0; border: 1px solid var(--line); border-radius: var(--r2); background: var(--bg1); color: var(--tx1); font-size: var(--fs-2xs); line-height: 1; flex: none; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
 .br-play:hover, .br-play:focus-visible { border-color: var(--acc); color: var(--tx0); outline: none; }
@@ -5471,10 +5471,21 @@ html[data-ui-zoom="130"] .topbar-left .hx-more-btn { padding: 0 6px; font-size: 
 .appbar-menu-pop {
   min-width: 248px;
   max-width: min(380px, calc(100vw - 16px));
-  max-height: min(76vh, 620px);
+  max-height: calc(100vh - 56px);
   overflow-y: auto;
-  gap: 2px;
-  padding: 6px;
+  gap: 1px;
+  padding: 5px;
+}
+.appbar-menu-pop .top-pop-item {
+  padding: 3px 10px;
+  line-height: 1.25;
+}
+.appbar-menu-pop .top-pop-h {
+  padding: 3px 8px 1px;
+  font-size: 10.5px;
+}
+.appbar-menu-pop .top-pop-sep {
+  margin: 2px 0;
 }
 .top-pop-group {
   display: flex;
@@ -5751,6 +5762,7 @@ html .app.as-bottom-dock[data-view="dj"]:not(.as-view-hide):not(.dock-min):not(.
   gap: 4px;
   border-radius: 99px;
   border: 1px solid rgba(176, 152, 240, 0.45);
+  border-color: rgba(176, 152, 240, 0.45);
   border-color: color-mix(in srgb, #b098f0 45%, var(--line2));
   background: rgba(176, 152, 240, 0.14);
   background: color-mix(in srgb, #b098f0 14%, var(--bg2));

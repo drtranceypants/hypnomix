@@ -1084,7 +1084,7 @@ def _stretch_preview_audio(y, rate, ratio):
     if rb:
         try:
             import soundfile as sf
-            with tempfile.TemporaryDirectory(prefix="hx-prev-") as td:
+            with tempfile.TemporaryDirectory(prefix="hypnomix-prev-") as td:
                 src_wav = Path(td) / "in.wav"
                 dst_wav = Path(td) / "out.wav"
                 sf.write(str(src_wav), np.asarray(y, dtype=np.float32), int(rate), subtype="PCM_16")

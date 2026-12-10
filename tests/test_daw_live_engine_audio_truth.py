@@ -80,21 +80,6 @@ NEW_V060_LUA_MIDI_FX = (
 )
 
 
-def _real_user_home() -> Path | None:
-    """Return the invoking user's real home folder even after tests/_isolate.py moves HOME."""
-    if sys.platform != "win32":
-        try:
-            import pwd
-            return Path(pwd.getpwuid(os.getuid()).pw_dir)
-        except Exception:
-            pass
-    for key in ("USERPROFILE", "HOME"):
-        v = os.environ.get(key)
-        if v:
-            return Path(v)
-    return None
-
-
 def _is_exec(p: Path) -> bool:
     return p.is_file() and (sys.platform == "win32" or os.access(p, os.X_OK))
 
@@ -121,20 +106,6 @@ def _locate_engine_binary() -> Path | None:
         if _is_exec(raw_bin):
             return raw_bin
 
-    real_home = _real_user_home()
-    if real_home:
-        eng_root = real_home / ".hypnomix" / "engine"
-        if eng_root.is_dir():
-            vers = sorted(
-                (d for d in eng_root.iterdir() if d.is_dir() and not d.name.startswith(".")),
-                key=lambda d: d.name,
-                reverse=True,
-            )
-            for d in vers:
-                for rel in ("bin/hypnomix-engine", "lib/hypnomix-engine", "bin/hypnomix-engine.cmd"):
-                    cand = d / rel
-                    if _is_exec(cand):
-                        return cand
     return None
 
 
@@ -492,21 +463,24 @@ class TestLiveEngineAudioTruthAndRoundTrip(unittest.TestCase):
             tid_fx = str(next(t["id"] for t in tracks if t["name"] == "FXAudit"))
             tid_midi = str(next(t["id"] for t in tracks if t["name"] == "MidiLead"))
 
-            imp_sine = eng.call("session_import_audio", {"track_id": tid_sine, "path": str(sine440), "position_samples": 0})
-            reg_sine = str(imp_sine["regionId"])
-            imp_ms = eng.call("session_import_audio", {"track_id": tid_ms, "path": str(ms_wav), "position_samples": 0})
-            self.assertTrue(imp_ms.get("regionId"))
+            imp_sine = eng.call("session_import_audio", {"paths": [str(sine440)], "mode": "to_track", "track_id": tid_sine, "position_samples": 0})
+            regs_s0 = eng.call("track_get_regions", {"id": tid_sine}).get("regions", [])
+            self.assertTrue(regs_s0, f"no region after session_import_audio on Sine440: {imp_sine}")
+            reg_sine = str(regs_s0[0].get("regionId") or regs_s0[0].get("id"))
+            imp_ms = eng.call("session_import_audio", {"paths": [str(ms_wav)], "mode": "to_track", "track_id": tid_ms, "position_samples": 0})
+            regs_ms0 = eng.call("track_get_regions", {"id": tid_ms}).get("regions", [])
+            self.assertTrue(regs_ms0, f"no region after session_import_audio on MSAudio: {imp_ms}")
 
             # Mute MSAudio & FXAudit during Sine440 solo-free audio truth bounces
-            eng.call("track_set_mute", {"id": tid_ms, "muted": True})
-            eng.call("track_set_mute", {"id": tid_fx, "muted": True})
+            eng.call("track_set_mute", {"id": tid_ms, "value": True})
+            eng.call("track_set_mute", {"id": tid_fx, "value": True})
 
             # Create 1-bar MIDI clip on MidiLead
-            mr = eng.call("midi_region_create", {"trackId": tid_midi, "startBeats": 0, "lengthBeats": 4, "name": "Bar1Midi"})
-            mreg_id = str(mr["region"]["id"])
-            eng.call("midi_note_add", {"regionId": mreg_id, "note": 60, "velocity": 100, "startBeats": 0, "lengthBeats": 1})
-            eng.call("midi_note_add", {"regionId": mreg_id, "note": 64, "velocity": 96, "startBeats": 1, "lengthBeats": 1})
-            eng.call("midi_note_add", {"regionId": mreg_id, "note": 67, "velocity": 92, "startBeats": 2, "lengthBeats": 1})
+            mr = eng.call("midi_region_add_samples", {"trackId": tid_midi, "startSample": 0, "endSample": sr * 2, "name": "Bar1Midi"})
+            mreg_id = str((mr.get("created") or {}).get("regionId") or mr.get("regionId") or (mr.get("region") or {}).get("id") or mr.get("id"))
+            eng.call("midi_note_add_region_beat", {"regionId": mreg_id, "note": 60, "velocity": 100, "regionBeat": 0, "lengthBeats": 1})
+            eng.call("midi_note_add_region_beat", {"regionId": mreg_id, "note": 64, "velocity": 96, "regionBeat": 1, "lengthBeats": 1})
+            eng.call("midi_note_add_region_beat", {"regionId": mreg_id, "note": 67, "velocity": 92, "regionBeat": 2, "lengthBeats": 1})
 
             # ---- 1. Time Ops (session_insert_time, session_delete_time) + Undo ----
             shift = sr // 2
@@ -564,7 +538,7 @@ class TestLiveEngineAudioTruthAndRoundTrip(unittest.TestCase):
 
             # ---- 4. Clip Pitch Transpose (region_set_pitch +12 st -> 880 Hz +/- 25 Hz) ----
             p_res = eng.call("region_set_pitch", {
-                "region_id": reg_sine, "semitones": 12, "cents": 0, "mode": "complex_pro", "formants": 50,
+                "region_id": reg_sine, "semitones": 12, "cents": 0, "mode": "complex",
             })
             reg_sine = str(p_res.get("regionId", reg_sine))
             pitched_wav = scratch / "bounce_pitched_oct.wav"
@@ -575,14 +549,29 @@ class TestLiveEngineAudioTruthAndRoundTrip(unittest.TestCase):
             p_sr, _, _, p_ch = _read_wav_channels(pitched_wav)
             p_seg = _slice_steady(p_ch[0], p_sr, skip_sec=0.3, dur_sec=0.8)
             p_hz = _fft_peak_hz(p_seg, p_sr)
-            self.assertGreater(_rms(p_seg), 0.02, "pitched bounce was silent")
+            p_rms = _rms(p_seg)
+            self.assertGreater(p_rms, 0.02, "pitched complex bounce was silent")
             self.assertAlmostEqual(p_hz, 880.0, delta=25.0, msg=f"+12 st FFT peak was {p_hz:.1f} Hz (expected 880 +/- 25 Hz)")
+            # Also verify complex_pro enables RubberBand OptionFormantPreserved (distinct envelope at 880 Hz)
+            p_pro = eng.call("region_set_pitch", {
+                "region_id": reg_sine, "semitones": 12, "cents": 0, "mode": "complex_pro", "formants": 85,
+            })
+            reg_sine = str(p_pro.get("regionId", reg_sine))
+            pro_wav = scratch / "bounce_pitched_pro.wav"
+            eng.call("session_export_mix", {
+                "path": str(pro_wav), "start_samples": 0, "end_samples": sr * 2,
+                "bit_depth": 16, "wait_ms": 30000,
+            })
+            pro_sr, _, _, pro_ch = _read_wav_channels(pro_wav)
+            pro_seg = _slice_steady(pro_ch[0], pro_sr, skip_sec=0.3, dur_sec=0.8)
+            self.assertAlmostEqual(_fft_peak_hz(pro_seg, pro_sr), 880.0, delta=25.0)
+            self.assertLess(_rms(pro_seg), p_rms * 0.5, "complex_pro did not apply formant preservation")
             wc = eng.call("region_clear_warp", {"region_id": reg_sine})
             reg_sine = str(wc.get("regionId", reg_sine))
 
             # ---- 5. EQ Eight (urn:hypnomix:eq8) M/S Mode Audio Truth ----
-            eng.call("track_set_mute", {"id": tid_sine, "muted": True})
-            eng.call("track_set_mute", {"id": tid_ms, "muted": False})
+            eng.call("track_set_mute", {"id": tid_sine, "value": True})
+            eng.call("track_set_mute", {"id": tid_ms, "value": False})
 
             ms_dry_wav = scratch / "bounce_ms_dry.wav"
             eng.call("session_export_mix", {
@@ -625,7 +614,7 @@ class TestLiveEngineAudioTruthAndRoundTrip(unittest.TestCase):
                 (p_b4_gain, 12.0),    # +12 dB Side boost
                 (p_b4_ch, 2.0),       # R / Side
             ):
-                eng.call("plugin_set_parameter", {
+                eng.call("plugin_set_parameter_by_index_value", {
                     "id": tid_ms, "pluginIndex": eq8_idx, "parameterIndex": pidx, "value": val,
                 })
 
@@ -652,10 +641,10 @@ class TestLiveEngineAudioTruthAndRoundTrip(unittest.TestCase):
             )
 
             # ---- 6. All 10 New Engine 0.6.0 C99 LV2 Plug-ins + Tuner 440 Hz Truth ----
-            eng.call("track_set_mute", {"id": tid_ms, "muted": True})
-            eng.call("track_set_mute", {"id": tid_sine, "muted": False})
-            eng.call("track_set_mute", {"id": tid_fx, "muted": False})
-            eng.call("session_import_audio", {"track_id": tid_fx, "path": str(sine440), "position_samples": 0})
+            eng.call("track_set_mute", {"id": tid_ms, "value": True})
+            eng.call("track_set_mute", {"id": tid_sine, "value": False})
+            eng.call("track_set_mute", {"id": tid_fx, "value": False})
+            eng.call("session_import_audio", {"paths": [str(sine440)], "mode": "to_track", "track_id": tid_fx, "position_samples": 0})
 
             missing_lv2 = [u for u in NEW_V060_LV2_URIS if u not in by_uri]
             self.assertEqual(missing_lv2, [], f"Missing Engine 0.6.0 C99 LV2 plug-ins: {missing_lv2}")
@@ -670,7 +659,7 @@ class TestLiveEngineAudioTruthAndRoundTrip(unittest.TestCase):
                     # Put tuner on Sine440 and roll transport so YIN tracks 440 Hz
                     tuner_add = eng.call("plugin_add_by_plugin_id", {"id": tid_sine, "pluginId": by_uri[uri]["pluginId"]})
                     tuner_idx = int(tuner_add.get("pluginIndex", tuner_add.get("index", 0)))
-                    eng.call("transport_locate", {"sample": 0})
+                    eng.call("transport_locate_sample", {"sample": 0})
                     eng.call("transport_play")
                     measured_hz = 0.0
                     for _ in range(25):
@@ -765,7 +754,7 @@ class TestLiveEngineAudioTruthAndRoundTrip(unittest.TestCase):
                 "target_track_id": tid_fx, "plugin_index": eq_fx_idx, "parameter_index": out_gain_idx,
                 "min": -8.0, "max": 8.0, "depth": 1.0,
             })
-            eng.call("transport_locate", {"sample": 0})
+            eng.call("transport_locate_sample", {"sample": 0})
             eng.call("transport_play")
             env_samples = []
             for _ in range(8):
@@ -787,8 +776,8 @@ class TestLiveEngineAudioTruthAndRoundTrip(unittest.TestCase):
             self.assertTrue(0.1 < weights[ch1["chainId"]] < 0.9 and 0.1 < weights[ch2["chainId"]] < 0.9, weights)
 
             # ---- 10. Export Audio Truth (mono, 44.1 kHz resample, stems via_master) ----
-            eng.call("track_set_mute", {"id": tid_fx, "muted": True})
-            eng.call("track_set_mute", {"id": tid_sine, "muted": False})
+            eng.call("track_set_mute", {"id": tid_fx, "value": True})
+            eng.call("track_set_mute", {"id": tid_sine, "value": False})
 
             mono_wav = scratch / "export_mono.wav"
             eng.call("session_export_mix", {
@@ -826,22 +815,23 @@ class TestLiveEngineAudioTruthAndRoundTrip(unittest.TestCase):
 
             # MIDI Comping (comp_range on MIDI track)
             pl0 = eng.call("playlist_list", {"track_id": tid_midi})
-            comp_pl = pl0["activePlaylistId"]
-            take_pl = eng.call("playlist_new", {"track_id": tid_midi, "name": "MidiLead.take 1"})["playlistId"]
-            eng.call("playlist_select", {"track_id": tid_midi, "playlist_id": take_pl})
-            mr_take = eng.call("midi_region_create", {"trackId": tid_midi, "startBeats": 0, "lengthBeats": 4, "name": "Take1"})
-            eng.call("midi_note_add", {"regionId": str(mr_take["region"]["id"]), "note": 72, "velocity": 110, "startBeats": 0.5, "lengthBeats": 1})
+            comp_pl = str(pl0.get("activePlaylistId") or next(p["id"] for p in pl0["playlists"] if p.get("active")))
+            take_pl_res = eng.call("playlist_new", {"track_id": tid_midi, "name": "MidiLead.take 1", "select": True})
+            take_pl = str(take_pl_res.get("playlistId") or take_pl_res["id"])
+            mr_take = eng.call("midi_region_add_samples", {"trackId": tid_midi, "startSample": 0, "endSample": sr * 2, "name": "Take1"})
+            take_reg_id = str((mr_take.get("created") or {}).get("regionId") or mr_take.get("regionId") or (mr_take.get("region") or {}).get("id") or mr_take.get("id"))
+            eng.call("midi_note_add_region_beat", {"regionId": take_reg_id, "note": 72, "velocity": 110, "regionBeat": 0.5, "lengthBeats": 1})
             eng.call("playlist_select", {"track_id": tid_midi, "playlist_id": comp_pl})
             comp_res = eng.call("comp_range", {
                 "track_id": tid_midi, "take_playlist_id": take_pl,
-                "start_samples": sr // 4, "end_samples": sr, "xfade_ms": 5.0,
+                "start_sample": sr // 4, "end_sample": sr, "xfade_ms": 5.0,
             })
-            self.assertGreaterEqual(len(comp_res.get("addedRegionIds", [])), 1, f"MIDI comp_range failed: {comp_res}")
+            self.assertGreaterEqual(len(comp_res.get("addedRegionIds", comp_res.get("added", []))), 1, f"MIDI comp_range failed: {comp_res}")
 
             # Track Flatten on dedicated audio track with an insert FX
             eng.call("tracks_add", {"type": "audio", "name": "FlattenMe", "count": 1})
             tid_flat = str(next(t["id"] for t in eng.call("tracks_list")["tracks"] if t["name"] == "FlattenMe"))
-            eng.call("session_import_audio", {"track_id": tid_flat, "path": str(sine440), "position_samples": 0})
+            eng.call("session_import_audio", {"paths": [str(sine440)], "mode": "to_track", "track_id": tid_flat, "position_samples": 0})
             eng.call("plugin_add_by_plugin_id", {"id": tid_flat, "pluginId": by_uri["urn:hypnomix:delay"]["pluginId"]})
             flat_res = eng.call("track_flatten", {"track_id": tid_flat})
             self.assertTrue(flat_res.get("flattened"), f"track_flatten failed: {flat_res}")
@@ -860,7 +850,7 @@ class TestLiveEngineAudioTruthAndRoundTrip(unittest.TestCase):
             self.assertEqual(int(n0.get("velRange", 0)), -18)
 
             # 64 Scenes + scene_set_tempo + scene_set_follow_action
-            sc_list = eng.call("scene_list")
+            sc_list = eng.call("scene/list")
             self.assertEqual(int(sc_list.get("count", 0)), 64, "Session View must support 64 scenes")
             eng.call("scene_set_tempo", {"scene": 5, "bpm": 134.0, "meter_num": 4, "meter_den": 4})
             eng.call("scene_set_follow_action", {
@@ -902,7 +892,7 @@ class TestLiveEngineAudioTruthAndRoundTrip(unittest.TestCase):
             )
 
             # Verify Scene Tempo & Follow Action persisted
-            sc5 = eng.call("scene_list")["scenes"][5]
+            sc5 = eng.call("scene/list")["scenes"][5]
             self.assertAlmostEqual(float(sc5.get("bpm") or 0.0), 134.0, delta=0.05)
             self.assertEqual((sc5.get("followAction") or {}).get("action"), "next")
 

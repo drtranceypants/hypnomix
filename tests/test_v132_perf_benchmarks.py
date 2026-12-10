@@ -496,7 +496,7 @@ vm.runInNewContext(fs.readFileSync({json.dumps(str(DAW_JS / "browser.js"))}, 'ut
 }});
 HX.mountBrowser();
 Promise.resolve(HX.refreshBrowserPlugins()).then(() => {{
-  const catsWrap = browserEl.children[1];
+  const catsWrap = browserEl.children.find(c => c.classList && c.classList.contains('br-cats')) || browserEl.children[1];
   const plugRow = catsWrap.children.find(c => c.getAttribute('data-cat') === 'plug');
   if (plugRow) plugRow.dispatch('click', {{ currentTarget: plugRow }});
   liveListAppends = 0;
@@ -504,8 +504,8 @@ Promise.resolve(HX.refreshBrowserPlugins()).then(() => {{
     HX.browserSearch.value = q;
     HX.browserSearch.dispatch('input', {{ target: HX.browserSearch }});
   }}
-  const pop = browserEl.children[2];
-  const listEl = pop.children[1];
+  const pop = browserEl.children.find(c => c.classList && c.classList.contains('br-popout')) || browserEl.children[2];
+  const listEl = pop.children.find(c => c.classList && c.classList.contains('br-items')) || pop.children[1];
   const matchedPlugs = listEl.children.filter(c => c.getAttribute('data-plugin-id')).length;
   console.log(JSON.stringify({{ liveListAppends, matchedPlugs }}));
 }});

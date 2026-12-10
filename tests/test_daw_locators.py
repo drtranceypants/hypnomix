@@ -154,7 +154,8 @@ HX.locators.add(8, 'Verse').then(function () {
         tools = [c["tool"] for c in r["calls"]]
         self.assertEqual(tools, ["markers_add", "markers_rename_by_location_id", "markers_delete_by_location_id"])
         self.assertEqual(r["calls"][0]["args"]["name"], "Verse")
-        self.assertEqual(r["calls"][0]["args"]["sample"], 192000)
+        self.assertEqual(r["calls"][0]["args"]["bar"], 3)
+        self.assertEqual(r["calls"][0]["args"]["beat"], 1)
         self.assertEqual(r["calls"][1]["args"], {"locationId": 42, "newName": "Verse 1"})
         self.assertEqual(r["calls"][2]["args"], {"locationId": 42})
 

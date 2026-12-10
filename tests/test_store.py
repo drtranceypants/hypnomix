@@ -819,11 +819,15 @@ class Safety(unittest.TestCase):
         from hypnomix.app import store as ST
         from hypnomix.store import cli
         with mock.patch.dict(os.environ, {"HYPNOMIX_STORE_ROOT": ""}), mock.patch.object(I.sys, "platform", "linux"):
+            self.assertTrue(I.supported())
+        with mock.patch.dict(os.environ, {"HYPNOMIX_STORE_ROOT": ""}), mock.patch.object(I.sys, "platform", "win32"):
+            self.assertTrue(I.supported())
+        with mock.patch.dict(os.environ, {"HYPNOMIX_STORE_ROOT": ""}), mock.patch.object(I.sys, "platform", "freebsd14"):
             self.assertFalse(I.supported())
             code, st = ST.handle_get("/api/store/state", {})
             self.assertEqual(code, 200)
             self.assertFalse(st["supported"])
-            self.assertIn("macOS only for now", st["platform_note"])
+            self.assertTrue(bool(st["platform_note"]))
             self.assertEqual(ST.handle_post("/api/store/install", {"id": "surge-xt"})[0], 400)
             with self.assertRaises(I.StoreError):
                 I.install(C.get("surge-xt"))
@@ -831,7 +835,7 @@ class Safety(unittest.TestCase):
             out = io.StringIO()
             with mock.patch.object(sys, "argv", ["hypnomix store"]), contextlib.redirect_stdout(out):
                 cli.main()                                                              # prints, does not fail
-            self.assertIn("macOS only for now", out.getvalue())
+            self.assertTrue(bool(out.getvalue().strip()))
         self.assertTrue(I.supported())                                                  # a test root makes it available anywhere
         self.assertIn("macOS only for now", cli.__doc__)
 

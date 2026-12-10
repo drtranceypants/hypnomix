@@ -20,7 +20,7 @@ class EnginePluginIndexInDescribeOp(unittest.TestCase):
     def _describe_src(self):
         mcp = read("mcp.js")
         start = mcp.index("  function opPluginIndex(")
-        end = mcp.rindex("})();")
+        end = mcp.index("  mcp.runReversibleBatch =", start) if "  mcp.runReversibleBatch =" in mcp[start:] else mcp.rindex("})();")
         return mcp[start:end]
 
     def test_describe_op_uses_engine_plugin_index(self):

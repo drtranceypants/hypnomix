@@ -89,7 +89,95 @@ def _write_test_wav(path: Path, sr: int = 48000, secs: float = 2.0, freq: float 
     return path
 
 
-def _make_strict_fake_engine_handler():
+class _FakeWsMetersServer:
+    """Minimal loopback RFC-6455 WebSocket server so /api/daw/meters relays cleanly in mock mode."""
+
+    def __init__(self) -> None:
+        self._stop = threading.Event()
+        self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self._sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self._sock.bind(("127.0.0.1", 0))
+        self.port = int(self._sock.getsockname()[1])
+        self._sock.listen(8)
+        self._sock.settimeout(0.25)
+        self._conns: list[socket.socket] = []
+        self._thread = threading.Thread(target=self._serve, daemon=True)
+        self._thread.start()
+
+    @staticmethod
+    def _ws_text_frame(payload: bytes) -> bytes:
+        n = len(payload)
+        if n < 126:
+            return bytes([0x81, n]) + payload
+        return bytes([0x81, 126]) + struct.pack("!H", n) + payload
+
+    def _serve(self) -> None:
+        from hypnomix.app import daw_meters
+        while not self._stop.is_set():
+            try:
+                conn, _ = self._sock.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            self._conns.append(conn)
+            threading.Thread(target=self._handle, args=(conn, daw_meters.accept_key), daemon=True).start()
+
+    def _handle(self, conn: socket.socket, accept_key_fn) -> None:
+        try:
+            conn.settimeout(2.0)
+            req = b""
+            while b"\r\n\r\n" not in req and len(req) < 8192:
+                chunk = conn.recv(4096)
+                if not chunk:
+                    return
+                req += chunk
+            key = ""
+            for line in req.decode("latin-1").split("\r\n"):
+                if line.lower().startswith("sec-websocket-key:"):
+                    key = line.split(":", 1)[1].strip()
+                    break
+            if not key:
+                return
+            resp = (
+                "HTTP/1.1 101 Switching Protocols\r\n"
+                "Upgrade: websocket\r\n"
+                "Connection: Upgrade\r\n"
+                f"Sec-WebSocket-Accept: {accept_key_fn(key)}\r\n\r\n"
+            ).encode("ascii")
+            conn.sendall(resp)
+            hello = json.dumps({"type": "hello", "hz": 10, "sampleRate": 48000}).encode("utf-8")
+            conn.sendall(self._ws_text_frame(hello))
+            while not self._stop.is_set():
+                frame = json.dumps({
+                    "type": "meters", "rolling": False, "sample": 0,
+                    "master": {"peakDb": [-90.0, -90.0], "rmsDb": [-90.0, -90.0]},
+                    "routes": [],
+                }).encode("utf-8")
+                conn.sendall(self._ws_text_frame(frame))
+                self._stop.wait(0.25)
+        except Exception:
+            pass
+        finally:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    def close(self) -> None:
+        self._stop.set()
+        try:
+            self._sock.close()
+        except Exception:
+            pass
+        for c in list(self._conns):
+            try:
+                c.close()
+            except Exception:
+                pass
+
+
+def _make_strict_fake_engine_handler(ws_port: int = 0):
     """Create a strict-contract Engine 0.6.0 fake MCP server handler."""
     tool_names = [
         "session_get_info", "session_save", "session_undo", "session_redo",
@@ -102,7 +190,7 @@ def _make_strict_fake_engine_handler():
         "track_set_pan_mode", "track_set_pan_width", "track_set_mute", "track_set_solo",
         "track_set_rec_enable", "track_set_delay", "track_set_crossfade_assign",
         "track_get_mpe", "track_set_mpe", "track_freeze", "track_unfreeze", "track_flatten",
-        "midi_note_list", "midi_note_add", "midi_note_edit", "midi_note_import_json_to_new_region_samples",
+        "midi_note_list", "midi_note_add", "midi_note_edit", "midi_note_import_json_into_region", "midi_note_import_json_to_new_region_samples",
         "midi_region_create", "midi_cc_list", "midi_ports_list",
         "midi_capture", "midi_capture_status", "midi_capture_clear",
         "midi_map_list", "midi_map_learn_start", "midi_map_learn_cancel", "midi_map_set", "midi_map_remove",
@@ -117,7 +205,7 @@ def _make_strict_fake_engine_handler():
         "surface_list", "surface_set_active", "surface_set_ports",
         "scene_list", "scene_launch", "scene_set_tempo", "scene_set_follow_action",
         "cue_list", "cue_set_clip", "cue_set_props", "cue_launch", "cue_stop",
-        "meters_get", "meters_stream_info", "transport_get_state", "transport_play",
+        "meters_get", "transport_get_state", "transport_play",
         "transport_stop", "transport_locate", "transport_set_click",
         "tempo_get_map", "markers_list", "group_list", "group_create",
         "playlist_list", "playlist_new", "playlist_select", "comp_range",
@@ -143,12 +231,12 @@ def _make_strict_fake_engine_handler():
     }
 
     audio_track = {
-        "id": "101", "name": "Lead Vox", "kind": "audio_track", "type": "audio",
+        "id": "101", "name": "Lead Vox", "kind": "audio_track", "type": "audio_track",
         "faderDb": 0.0, "pan": 0.5, "muted": False, "soloed": False, "recEnabled": False,
         "delayMs": 0.0, "plugins": [], "sends": [],
     }
     midi_track = {
-        "id": "102", "name": "Synth Lead", "kind": "midi_track", "type": "midi",
+        "id": "102", "name": "Synth Lead", "kind": "midi_track", "type": "midi_track",
         "faderDb": -2.0, "pan": 0.5, "muted": False, "soloed": False, "recEnabled": True,
         "delayMs": 0.0, "plugins": [], "sends": [],
     }
@@ -202,9 +290,9 @@ def _make_strict_fake_engine_handler():
         if norm == "track_get_regions":
             tid = str(args.get("id") or args.get("track_id") or "")
             if tid == "101":
-                return {"regions": [{"id": "r_aud_1", "regionId": "r_aud_1", "name": "Vox Take 1", "positionSamples": 0, "lengthSamples": 96000, "gainDb": 0.0, "muted": False}]}, None
+                return {"regions": [{"id": "r_aud_1", "regionId": "r_aud_1", "name": "Vox Take 1", "type": "audio", "startSample": 0, "positionSamples": 0, "lengthSamples": 96000, "gainDb": 0.0, "muted": False}]}, None
             if tid == "102":
-                return {"regions": [{"id": "r_mid_1", "regionId": "r_mid_1", "name": "Lead Motif", "positionSamples": 0, "lengthSamples": 96000, "isMidi": True, "muted": False}]}, None
+                return {"regions": [{"id": "r_mid_1", "regionId": "r_mid_1", "name": "Lead Motif", "type": "midi", "startSample": 0, "positionSamples": 0, "lengthSamples": 96000, "isMidi": True, "muted": False}]}, None
             return {"regions": []}, None
         if norm == "midi_note_list":
             return {"notes": midi_notes}, None
@@ -242,7 +330,9 @@ def _make_strict_fake_engine_handler():
         if norm == "meters_get":
             return {"sample": 0, "rolling": False, "tracks": {}, "master": {"peakL": -90.0, "peakR": -90.0}}, None
         if norm == "meters_stream_info":
-            return {"wsPort": 0, "enabled": False}, None
+            if ws_port:
+                return {"running": True, "port": ws_port, "token": "qa-fake-token"}, None
+            return {"running": False, "port": 0, "token": ""}, None
         if norm == "transport_get_state":
             return {"rolling": False, "sample": 0, "bpm": state["tempo"], "syncSource": "internal", "externalSync": False, "locked": False}, None
         if norm == "scene_list":
@@ -272,7 +362,7 @@ def _make_strict_fake_engine_handler():
         if norm == "export_status":
             return {"state": "idle"}, None
         if norm == "session_list_snapshots":
-            return {"snapshots": ["QA Browser Session"]}, None
+            return {"snapshots": [{"name": "QA Browser Session", "current": True, "file": ""}], "dirty": False}, None
         if norm == "automation_list":
             return {"lanes": []}, None
         if norm == "warp_status":
@@ -501,7 +591,11 @@ with sync_playwright() as p:
 
     page.goto(base_url, wait_until="load", timeout=30000)
     page.wait_for_function("() => !!(window.HX && window.HX.S && window.HX.S.session)", timeout=20000)
-    page.wait_for_timeout(500)
+    page.wait_for_function(
+        "() => !!(window.HX && window.HX.mode === 'engine' && window.HX.S && window.HX.S.session && Array.isArray(window.HX.S.session.tracks) && window.HX.S.session.tracks.length > 0)",
+        timeout=60000,
+    )
+    page.wait_for_timeout(400)
 
     def raf_settle():
         page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
@@ -595,7 +689,6 @@ with sync_playwright() as p:
     report["features"]["midi_map_wkwebview"] = page.evaluate("""() => {
       try {
         Object.defineProperty(navigator, 'requestMIDIAccess', { value: undefined, configurable: true, writable: true });
-        delete navigator.requestMIDIAccess;
       } catch (_) {}
       const hasWebMidi = typeof navigator.requestMIDIAccess === 'function';
       const btn = document.getElementById('btnMidiMap');
@@ -653,10 +746,14 @@ with sync_playwright() as p:
       // Select a MIDI clip so Piano Roll renders its full toolbar
       const tracks = (HX.S && HX.S.session && HX.S.session.tracks) || [];
       const mt = tracks.find((t) => t && t.kind === 'midi' && Array.isArray(t.clips) && t.clips.length);
-      if (mt && HX.selectClip) HX.selectClip(mt.id, mt.clips[0].id);
-      else if (mt && HX.S && HX.S.ui) { HX.S.ui.trackId = mt.id; HX.S.ui.clipId = mt.clips[0].id; }
-      if (HX.setBottom) HX.setBottom('clip');
-      if (HX.emit) HX.emit('select');
+      if (mt && HX.S && HX.S.ui) {
+        HX.S.ui.trackId = mt.id;
+        HX.S.ui.clipId = mt.clips[0].id;
+        HX.S.ui.bottom = 'clip';
+      }
+      const appEl = document.getElementById('app');
+      if (appEl) appEl.classList.remove('bottom-min');
+      if (HX.emit) { HX.emit('bottom'); HX.emit('select'); }
       const scaleSel = document.querySelector('.pr-scale-sel');
       const tuningSel = document.querySelector('.pr-tuning-sel');
       const toolsSel = document.querySelector('.pr-tools-sel');
@@ -672,8 +769,8 @@ with sync_playwright() as p:
         tuningCount,
         hasArpeggiate: joined.includes('arpeggiate'),
         hasChop: joined.includes('chop'),
-        hasShape: joined.includes('shape'),
-        hasStacks: joined.includes('stacks'),
+        hasShape: joined.includes('generate: shape'),
+        hasStacks: joined.includes('generate: stacks'),
         hasRecombine: joined.includes('recombine'),
         hasTimeWarp: joined.includes('time warp'),
         hasVelocityShaper: joined.includes('velocity shaper'),
@@ -731,8 +828,12 @@ with sync_playwright() as p:
       if (typeof HX.openMissingFileManager !== 'function') return { present: false, opened: false };
       // Open without awaiting modal dismissal
       const p = HX.openMissingFileManager();
-      await new Promise((r) => setTimeout(r, 120));
-      const mgr = document.querySelector('.hx-missing-mgr');
+      let mgr = null;
+      for (let i = 0; i < 30; i++) {
+        mgr = document.querySelector('.hx-missing-mgr');
+        if (mgr) break;
+        await new Promise((r) => setTimeout(r, 80));
+      }
       const opened = !!mgr;
       const closeBtn = Array.from(document.querySelectorAll('.hx-dlg button, .dialog button, button')).find((b) => (b.textContent || '').trim() === 'Close');
       if (closeBtn) closeBtn.click();
@@ -776,6 +877,7 @@ class TestDawFullBrowserE2EQa(unittest.TestCase):
             d.mkdir(parents=True, exist_ok=True)
 
         fake_srv = None
+        fake_ws = None
         fake_thread = None
         real_eng_proc = None
         app_proc = None
@@ -843,15 +945,18 @@ class TestDawFullBrowserE2EQa(unittest.TestCase):
                 trks = _rpc("tracks_list", {}).get("tracks", [])
                 mt = next((t for t in trks if t.get("name") == "Synth Lead"), None)
                 if mt:
-                    mr = _rpc("midi_region_create", {"trackId": str(mt["id"]), "startBeats": 0, "lengthBeats": 4, "name": "Motif"})
-                    if mr.get("region"):
-                        _rpc("midi_note_add", {"regionId": str(mr["region"]["id"]), "note": 60, "velocity": 100, "startBeats": 0, "lengthBeats": 1})
+                    mr = _rpc("midi_region_add_samples", {"trackId": str(mt["id"]), "startSample": 0, "endSample": 96000, "name": "Motif"})
+                    mrid = str((mr.get("created") or {}).get("regionId") or mr.get("regionId") or (mr.get("region") or {}).get("id") or mr.get("id") or "")
+                    if mrid:
+                        _rpc("midi_note_add_region_beat", {"regionId": mrid, "note": 60, "velocity": 100, "regionBeat": 0, "lengthBeats": 1})
                 _rpc("session_save", {})
                 real_eng_proc.terminate()
                 try:
                     real_eng_proc.wait(timeout=8)
                 except Exception:
                     real_eng_proc.kill()
+                if real_eng_proc.stdout:
+                    real_eng_proc.stdout.close()
                 real_eng_proc = None
                 sess_files = sorted(sess_dir.glob("*.ardour"))
                 self.assertTrue(sess_files, "failed to create setup session for live browser QA")
@@ -859,9 +964,10 @@ class TestDawFullBrowserE2EQa(unittest.TestCase):
                 iso_env["HYPNOMIX_ENGINE_ARGS"] = '-b "None (Dummy)"'
                 extra_app_args = ["--session", str(sess_files[0])]
             else:
-                # Boot strict-contract in-process fake Engine 0.6.0 MCP server
+                # Boot strict-contract in-process fake Engine 0.6.0 MCP server + loopback WebSocket meter stub
+                fake_ws = _FakeWsMetersServer()
                 fake_port = _pick_free_port()
-                fake_srv = http.server.ThreadingHTTPServer(("127.0.0.1", fake_port), _make_strict_fake_engine_handler())
+                fake_srv = http.server.ThreadingHTTPServer(("127.0.0.1", fake_port), _make_strict_fake_engine_handler(ws_port=fake_ws.port))
                 fake_thread = threading.Thread(target=fake_srv.serve_forever, daemon=True)
                 fake_thread.start()
                 iso_env["HYPNOMIX_ENGINE_URL"] = f"http://127.0.0.1:{fake_port}/mcp"
@@ -971,6 +1077,8 @@ class TestDawFullBrowserE2EQa(unittest.TestCase):
             if fake_srv is not None:
                 fake_srv.shutdown()
                 fake_srv.server_close()
+            if fake_ws is not None:
+                fake_ws.close()
             shutil.rmtree(scratch, ignore_errors=True)
 
 

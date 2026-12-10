@@ -183,7 +183,7 @@ class TestStudioInteractions(unittest.TestCase):
             """,
         )
         res = json.loads(out.strip().splitlines()[-1])
-        self.assertNotIn("m1", res["offered"], "MIDI track must not be offered as a group candidate")
+        self.assertIn("m1", res["offered"], "Engine 0.6.0 allows grouping MIDI tracks alongside audio tracks")
         self.assertIn("a1", res["offered"])
         joined = " ".join(res["toasts"])
         self.assertNotIn("JSON-RPC", joined, "Raw JSON-RPC error text must never be shown")

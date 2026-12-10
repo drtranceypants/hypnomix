@@ -241,7 +241,7 @@ html[data-theme="high-contrast"] [tabindex]:focus-visible {
   border: 0;
   padding: 0;
   background: transparent;
-  font-size: 9px;
+  font-size: 10.5px;
   color: transparent;
 }
 body.midi-map-mode .locator-flag,
@@ -302,7 +302,7 @@ body.key-map-mode .locator-flag,
   border-radius: 6px;
   background: var(--bg2, #1c202a);
   border: 1px solid var(--line, rgba(255, 255, 255, 0.1));
-  font-size: 10px;
+  font-size: 10.5px;
 }
 .arr-mix-strip.sel {
   border-color: var(--acc, #f5a623);
@@ -333,7 +333,7 @@ body.key-map-mode .locator-flag,
 }
 .arr-mix-val {
   font-family: var(--mono, monospace);
-  font-size: 9.5px;
+  font-size: 10.5px;
   color: var(--tx2, #a8b2c3);
 }
 
@@ -387,7 +387,7 @@ body.key-map-mode .locator-flag,
   background: var(--bg0, #0d1016);
   border: 1px solid var(--line, rgba(255, 255, 255, 0.16));
   font-family: var(--mono, monospace);
-  font-size: 10px;
+  font-size: 10.5px;
   color: var(--acc, #f5a623);
 }
 .hx-iv-body {
@@ -570,7 +570,7 @@ body.key-map-mode .locator-flag,
   background: rgba(255, 255, 255, 0.02);
 }
 .br-pt-kind {
-  font-size: 9px;
+  font-size: 10.5px;
   font-weight: 700;
   padding: 1px 4px;
   border-radius: 3px;
@@ -634,7 +634,7 @@ body.key-map-mode .locator-flag,
   font-size: 11px;
 }
 .hx-missing-badge {
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: 700;
   padding: 2px 6px;
   border-radius: 999px;
@@ -654,7 +654,7 @@ body.key-map-mode .locator-flag,
   gap: 4px;
   padding: 2px 7px;
   border-radius: 999px;
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: 700;
   letter-spacing: 0.02em;
   white-space: nowrap;
@@ -678,4 +678,22 @@ body.key-map-mode .locator-flag,
 .hx-load-native-btn:hover {
   background: rgba(56, 189, 248, 0.18) !important;
   color: #ffffff !important;
+}
+[data-theme="light"] .hx-engine-badge.is-webaudio {
+  background: rgba(180, 83, 9, 0.12);
+  color: #78350f;
+  border-color: rgba(180, 83, 9, 0.4);
+}
+[data-theme="light"] .hx-engine-badge.is-bridge {
+  background: rgba(4, 120, 87, 0.12);
+  color: #065f46;
+  border-color: rgba(4, 120, 87, 0.4);
+}
+[data-theme="light"] .hx-load-native-btn {
+  border-color: rgba(3, 105, 161, 0.5) !important;
+  color: #075985 !important;
+}
+[data-theme="light"] .hx-load-native-btn:hover {
+  background: rgba(3, 105, 161, 0.14) !important;
+  color: #0c4a6e !important;
 }

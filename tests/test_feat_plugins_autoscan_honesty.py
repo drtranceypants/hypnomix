@@ -625,7 +625,7 @@ const HX = window.HX = {{
   h: makeH,
   S: {{ session: {{ tempo: 120, sampleRate: 48000, tracks: [] }}, history: [], future: [], ui: {{}} }},
   opHandlers: {{}},
-  mcp: {{ connected: true, has: function () {{ return true; }}, call: function () {{ return Promise.resolve({{}}); }} }},
+  mcp: {{ connected: true, has: function (t) {{ return t === 'region_set_envelope'; }}, call: function () {{ return Promise.resolve({{}}); }} }},
   findClip: function () {{ return {{ track: tr, clip: clip }}; }},
   commit: function (_l, ops) {{ ops.forEach(function (o) {{ HX.opHandlers[o.param].apply(o, o.after); }}); return Promise.resolve(); }},
 }};

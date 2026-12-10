@@ -26,6 +26,7 @@
 <link rel="stylesheet" href="css/emulator_logic.css">
 <link rel="stylesheet" href="css/emulator_gb.css">
 <link rel="stylesheet" href="css/simple_mode.css">
+<link rel="stylesheet" href="css/live_parity.css">
 <script>
   /* served by the hypnomix app (/daw/): its token goes with every engine call (POST /mcp) and Assistant request */
   window.HX_TOKEN = "__TOKEN__";
@@ -34,7 +35,7 @@
 <script>
   /* theme, color scheme & UI text scale before first paint: saved choice, else original Studio Dark + Amber */
   (function () {
-    var themes = { dark: 1, 'session-classic': 1, 'session-mid-dark': 1, midnight: 1, forest: 1, crimson: 1, slate: 1, analog: 1, psychedelic: 1, rainbow: 1, light: 1, paper: 1 };
+    var themes = { dark: 1, 'session-classic': 1, 'session-mid-dark': 1, midnight: 1, forest: 1, crimson: 1, slate: 1, analog: 1, psychedelic: 1, rainbow: 1, light: 1, paper: 1, 'high-contrast': 1 };
     var schemes = { amber: 1, cyan: 1, emerald: 1, violet: 1, rose: 1, cobalt: 1 };
     var scales = { comfortable: 1, compact: 1 };
     var t = null, s = null;
@@ -572,6 +573,7 @@
 <script src="js/stem_separate.js"></script>
 <script src="js/pr_mpe_multi.js"></script>
 <script src="js/pianoroll.js"></script>
+<script src="js/groove_pool.js"></script>
 <script src="js/groups.js"></script>
 <script src="js/sidechain.js"></script>
 <script src="js/snapshots.js"></script>

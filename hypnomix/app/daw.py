@@ -2191,7 +2191,7 @@ _IPS_IGNORE_NAMES = frozenset({
 
 def _norm_plugin_key(raw):
     """Normalize a plugin display name, bundle name, or dylib name for fuzzy matching
-    (e.g. 'iZOzone12Core' / 'iZOzone12AUHook.component' / 'Ozone 12' -> 'ozone12')."""
+    (e.g. 'izMasterSuite12Core' / 'izMasterSuite12AUHook.component' / 'Master Suite 12' -> 'mastersuite12')."""
     s = str(raw or "").strip()
     if not s:
         return ""
@@ -2212,7 +2212,7 @@ def _is_third_party_plugin_image(name, path):
         return False
     if "hypnomix.app/" in pl or "hypnomix-engine" in pl or "libardour" in nl or "libevoral" in nl or "libpbd" in nl or "libglib" in nl:
         return False
-    if any(tok in pl for tok in ("/plug-ins/", ".component/", ".vst3/", ".vst/", ".clap/", "/izotope/", "/application support/")):
+    if any(tok in pl for tok in ("/plug-ins/", ".component/", ".vst3/", ".vst/", ".clap/", "/application support/")):
         return True
     return False
 
@@ -6175,6 +6175,9 @@ def handle_post(path, body):
     if path.startswith("/api/daw/sounds/"):           # the Browser's one list of sounds and files: list, hear, put on a track
         from hypnomix.app import daw_sounds
         return daw_sounds.handle_post(path, body, session_ref())
+    if path.startswith("/api/daw/groove/"):           # Live Non-Destructive Groove Pool: library, extract, apply, save, delete
+        from hypnomix.app import daw_groove
+        return daw_groove.handle_post(path, body, session_ref())
     if path == "/api/daw/places":
         action = _text(body, "action")
         if action == "add":

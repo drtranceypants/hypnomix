@@ -131,7 +131,7 @@ def open_session(engine=None):
         raise RuntimeError("the engine is not running: start it (Engine at the top right) and open a session")
     try:
         snaps = _tool(engine, "session_list_snapshots")
-        cur = next((s for s in snaps.get("snapshots", []) if s.get("current")), None)
+        cur = next((s for s in snaps.get("snapshots", []) if isinstance(s, dict) and s.get("current")), None)
         if cur and cur.get("file"):
             return Path(cur["file"]), bool(snaps.get("dirty"))
     except RuntimeError:

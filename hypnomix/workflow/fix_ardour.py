@@ -265,7 +265,7 @@ def apply_edits(p, items, dec, log, failed, skipped, backups=None):
 
 
 def _session_audio_dir(src, take_path):
-    """Best folder inside the Ardour session for a newly tuned WAV (never outside the session)."""
+    """Best folder inside the HypnoMix Studio session for a newly tuned WAV (never outside the session)."""
     src_p = Path(src).resolve()
     sess_root = src_p.parent
     take_p = Path(take_path)
@@ -280,7 +280,7 @@ def _session_audio_dir(src, take_path):
 
 
 def tune_takes(p, f, key, scan, sd, dec, log, failed, backups=None, answers=None, src=None):
-    """Pitch-correct every audio take file played by this track's regions in an Ardour session.
+    """Pitch-correct every audio take file played by this track's regions in a HypnoMix Studio session.
     Writes new non-overwriting '(tuned).wav' files into the session's audiofiles folder, backs up the track's
     playlist as '(Before Fix)', clones each `<Source>` with a fresh ID, and repoints the track's active regions."""
     import soundfile as sf

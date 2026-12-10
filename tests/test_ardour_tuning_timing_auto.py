@@ -17,7 +17,7 @@ from hypnomix.workflow import fix_ardour as FA
 
 
 def _make_ardour_session(root_dir: Path):
-    """Create a minimal valid Ardour 8 session with one audio track ('Vocals') and one WAV source."""
+    """Create a minimal valid HypnoMix Studio (.ardour) session with one audio track ('Vocals') and one WAV source."""
     audio_dir = root_dir / "interchange" / "Song" / "audiofiles"
     audio_dir.mkdir(parents=True, exist_ok=True)
     sr = 48000

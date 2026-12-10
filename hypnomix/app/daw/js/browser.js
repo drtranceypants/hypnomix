@@ -392,18 +392,22 @@
         });
       });
     }
-    if (HX.api && HX.api.inApp && typeof HX.api.post === 'function') {
+    const canScanApi = !!(HX.api && HX.api.inApp && typeof HX.api.post === 'function');
+    const hasDialog = typeof HX.dialog === 'function';
+    if (!canScanApi) {
+      missingList = sessionSources.filter((s) => !s.path || s.path.includes('missing'));
+    } else if (!hasDialog) {
       try {
         const res = await HX.api.post('/api/daw/sounds/missing', { sources: sessionSources });
         if (res && Array.isArray(res.missing)) missingList = res.missing;
       } catch (_) {}
-    } else {
-      missingList = sessionSources.filter((s) => !s.path || s.path.includes('missing'));
     }
 
     const folderInp = h('input', { type: 'text', placeholder: '/path/to/folder-to-search', 'aria-label': 'Folder to search for missing audio files', spellcheck: 'false' });
     const listBox = h('div.hx-missing-list');
-    const statusEl = h('div.hx-missing-status', null, missingList.length ? (missingList.length + ' missing file(s) found') : 'All session audio files are online.');
+    const statusEl = h('div.hx-missing-status', null,
+      (canScanApi && hasDialog) ? 'Checking session audio files…'
+        : (missingList.length ? (missingList.length + ' missing file(s) found') : 'All session audio files are online.'));
 
     function renderMissing() {
       if (listBox.replaceChildren) listBox.replaceChildren();
@@ -456,30 +460,35 @@
       h('div.hx-missing-bar', null, folderInp, searchBtn),
       listBox);
 
-    if (typeof HX.dialog !== 'function') return { missing: missingList, matches: Array.from(matchedMap.values()) };
+    if (!hasDialog) return { missing: missingList, matches: Array.from(matchedMap.values()) };
+    if (canScanApi) {
+      HX.api.post('/api/daw/sounds/missing', { sources: sessionSources }).then((res) => {
+        if (res && Array.isArray(res.missing)) missingList = res.missing;
+        statusEl.textContent = missingList.length ? (missingList.length + ' missing file(s) found') : 'All session audio files are online.';
+        renderMissing();
+      }).catch(() => {
+        statusEl.textContent = 'All session audio files are online.';
+      });
+    }
     const choice = await HX.dialog({
       title: 'Missing File Manager',
       body,
       buttons: [
         { label: 'Close', value: false },
-        {
-          label: 'Relink Matched Files',
-          value: true,
-          kind: 'primary',
-          onClick: async () => {
-            const relinks = Array.from(matchedMap.values());
-            if (!relinks.length) { HX.toast && HX.toast('No matched files to relink yet'); return false; }
-            if (HX.api && HX.api.inApp && typeof HX.api.post === 'function') {
-              const r = await HX.api.post('/api/daw/sounds/relink', { relinks });
-              const n = (r && r.relinked && r.relinked.length) || 0;
-              HX.toast && HX.toast('Relinked ' + n + ' file' + (n === 1 ? '' : 's'));
-              if (n > 0 && HX.reloadKeepingHistory) HX.reloadKeepingHistory().catch(() => {});
-            }
-            return true;
-          },
-        },
+        { label: 'Relink Matched Files', value: true, kind: 'primary' },
       ],
     });
+    if (choice) {
+      const relinks = Array.from(matchedMap.values());
+      if (!relinks.length) {
+        HX.toast && HX.toast('No matched files to relink yet');
+      } else if (HX.api && HX.api.inApp && typeof HX.api.post === 'function') {
+        const r = await HX.api.post('/api/daw/sounds/relink', { relinks });
+        const n = (r && r.relinked && r.relinked.length) || 0;
+        HX.toast && HX.toast('Relinked ' + n + ' file' + (n === 1 ? '' : 's'));
+        if (n > 0 && HX.reloadKeepingHistory) HX.reloadKeepingHistory().catch(() => {});
+      }
+    }
     return { choice, missing: missingList, matches: Array.from(matchedMap.values()) };
   };
 

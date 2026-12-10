@@ -750,9 +750,10 @@
       const backed = isEngineBacked(activeTarget);
       const capLabel = engineCapabilityLabel(activeTarget);
       sec.setAttribute('data-engine-backed', backed ? 'true' : 'false');
+      sec.setAttribute('data-gain-cap', String(maxGainDb()));
       engineBadge.setAttribute('data-engine-backed', backed ? 'true' : 'false');
       engineBadge.classList.toggle('is-preview', !backed);
-      engineBadge.hidden = backed && !isLegacySub060();
+      engineBadge.hidden = backed;
       engineBadge.textContent = capLabel;
       engineBadge.setAttribute('title', capLabel);
 

@@ -18,9 +18,9 @@ class TestPluginCrashIsolation(unittest.TestCase):
 <Session version="7004" name="Song" sample-rate="48000">
   <Routes>
     <Route id="10" name="Master">
-      <Processor id="11" name="Pro-Q 3" active="1" type="audiounit" unique-id="aufx-FQ3p-FabF"/>
-      <Processor id="12" name="Ozone 12" active="0" type="audiounit" unique-id="aufx-ZBOZ-iZtp"/>
-      <Processor id="13" name="ValhallaVintageVerb" active="1" type="audiounit" unique-id="aufx-V3V2-Valh"/>
+      <Processor id="11" name="Channel EQ 3" active="1" type="audiounit" unique-id="aufx-CEQ3-Test"/>
+      <Processor id="12" name="Master Suite 12" active="0" type="audiounit" unique-id="aufx-MS12-Test"/>
+      <Processor id="13" name="Hall Verb" active="1" type="audiounit" unique-id="aufx-HVRB-Test"/>
     </Route>
   </Routes>
 </Session>
@@ -33,7 +33,7 @@ class TestPluginCrashIsolation(unittest.TestCase):
                 "faultingThread": 0,
                 "usedImages": [
                     {"name": "libardour.dylib", "path": "/Applications/Hypnomix.app/Contents/Resources/engine/lib/libardour.dylib"},
-                    {"name": "iZOzone12Core", "path": "/Library/Audio/Plug-Ins/Components/iZOzone12AUHook.component/Contents/Resources/iZOzone12Core.bundle/Contents/MacOS/iZOzone12Core"},
+                    {"name": "izMasterSuite12Core", "path": "/Library/Audio/Plug-Ins/Components/izMasterSuite12AUHook.component/Contents/Resources/izMasterSuite12Core.bundle/Contents/MacOS/izMasterSuite12Core"},
                 ],
                 "threads": [
                     {"frames": [{"imageIndex": 1}, {"imageIndex": 0}]}
@@ -45,15 +45,15 @@ class TestPluginCrashIsolation(unittest.TestCase):
             )
 
             plug = daw._detect_crashed_plugin_from_ips(session_path=sess, report_dir=ips_dir)
-            self.assertEqual(plug, "Ozone 12")
+            self.assertEqual(plug, "Master Suite 12")
 
             safe_p, affected = daw.write_safe_snapshot(sess, strip_ids=[plug], mode="isolate")
-            self.assertEqual(safe_p.name, "Song (Without Ozone 12).ardour")
-            self.assertEqual(affected, ["Ozone 12"])
+            self.assertEqual(safe_p.name, "Song (Without Master Suite 12).ardour")
+            self.assertEqual(affected, ["Master Suite 12"])
 
             root = ET.parse(safe_p).getroot()
             procs = [(p.get("name"), p.get("active")) for p in root.iter("Processor")]
-            self.assertEqual(procs, [("Pro-Q 3", "1"), ("ValhallaVintageVerb", "1")])
+            self.assertEqual(procs, [("Channel EQ 3", "1"), ("Hall Verb", "1")])
 
 
 if __name__ == "__main__":

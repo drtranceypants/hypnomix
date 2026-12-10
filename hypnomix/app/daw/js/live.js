@@ -743,6 +743,9 @@
   /* time signature (and colours) from the saved session file */
   async function loadMeta() {
     if (!HX.api.inApp) return;
+    if (HX.engineState && !HX.engineState.session && !HX.engineState.new && HX.engineState.state === 'attached') {
+      L.meta = null; showMeter(); return;
+    }
     try {
       L.meta = await HX.api.post('/api/daw/meta', {});
       if (L.meta.meter) S.session.meter = L.meta.meter;

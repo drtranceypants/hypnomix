@@ -10,7 +10,7 @@ REPO = Path(__file__).resolve().parent.parent
 
 
 def _run_node(js_code):
-    r = subprocess.run(["node", "-e", js_code], capture_output=True, text=True, check=True)
+    r = subprocess.run(["node", "-e", js_code], capture_output=True, text=True, encoding="utf-8", check=True)
     return json.loads(r.stdout.strip())
 
 

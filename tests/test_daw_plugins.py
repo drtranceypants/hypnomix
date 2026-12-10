@@ -557,7 +557,8 @@ class Page(unittest.TestCase):
 
     def test_the_page_shows_and_searches_the_description(self):
         br = (JS / "browser.js").read_text(encoding="utf-8")
-        self.assertIn("(n + ' ' + what(n)).toLowerCase().includes(query)", br)
+        self.assertIn("+ ' ' + what(it.name) +", br)
+        self.assertIn("matchesTokens(hay, toks)", br)
         self.assertIn("h('span.what', null, w)", br)
         dv = (JS / "devices.js").read_text(encoding="utf-8")
         for word in ("span.dev-what", "button.dev-pre", "'Default settings'", "reset: p.def"):

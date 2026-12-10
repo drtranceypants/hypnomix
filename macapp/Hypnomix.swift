@@ -394,7 +394,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         win.delegate = self
         win.contentView = secondWeb
         win.center()
-        win.setFrameAutosaveName("HypnomixSecondWindow")
+        win.setFrameAutosaveName("HypnoMixSecondWindow")
         if let bg = window?.backgroundColor { win.backgroundColor = bg }
         if let app = window?.appearance { win.appearance = app }
         secondaryWindows.append(win)

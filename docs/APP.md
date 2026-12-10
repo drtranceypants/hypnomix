@@ -784,6 +784,7 @@ cut). On the demo song, Review's findings are scripted.
 | `HYPNOMIX_ENGINE_SRC` | developers only: the folder of a source build of the engine, run with its own environment script (nothing is guessed when it is not set) |
 | `HYPNOMIX_ENGINE_URL` | the MCP address to attach to when no engine program is found (default `http://127.0.0.1:4820/mcp`) |
 | `HYPNOMIX_ENGINE_CONFIG` | optional engine configuration directory checked alongside `XDG_CONFIG_HOME` for `plugin_loading*.marker` crash markers when identifying a crashed plug-in |
+| `HYPNOMIX_AU_SCAN_DEFER_SEC` | seconds to defer background AU/VST3/LV2 plug-in discovery after the session is live and idle so scanning never competes with initial session load |
 | `HYPNOMIX_MRT3D_PORT`, `HYPNOMIX_MRT3D_URL`, `HYPNOMIX_MRT3D_BIN`, `HYPNOMIX_MRT3_WEIGHTS` | optional overrides for embedded HypnoJam (Magenta RealTime 3 on Apple Silicon): local loopback port (default `17393`), loopback URL, `hypnomix-mrt3d` binary path, and local MRT3 model weights directory |
 | `HYPNOMIX_MCP_URL` | the MCP address `chain master --ardour` talks to (default the same; `--mcp-url` for one run) |
 | `HYPNOMIX_DAW_UPLOADS` | where dropped audio waits for the engine (default `daw-uploads` in the app's work folder) |

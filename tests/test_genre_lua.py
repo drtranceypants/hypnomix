@@ -22,7 +22,7 @@ BPM = 124
 PORTS = [
     ("Genre", 0, None, 0), ("Program", 0, 7, 1), ("Intensity", 0, 1, 0.6), ("Phrase Bars", 0, 5, 0),
     ("Call & Response", 0, 1, 0.5), ("Throw Chance", 0, 1, 0.5), ("Dry/Wet", 0, 1, 1), ("Keep Lows", 0, 1, 1),
-    ("Split Hz", None, 200, 110), ("Host BPM", 40, 240, 120),
+    ("Split Hz", None, 200, 110), ("Host BPM", 20, 999, 120),
     ("Filter", -1, 1, 0), ("Drive", -1, 1, 0), ("Crush", -1, 1, 0), ("Mod", -1, 1, 0), ("Tremolo", -1, 1, 0),
     ("Gate", -1, 1, 0), ("Delay", -1, 1, 0), ("Reverb", -1, 1, 0), ("Pump", -1, 1, 0), ("Width", -1, 1, 0),
     ("Tape", -1, 1, 0), ("Glue", -1, 1, 0), ("Ceiling dB", -6, 0, -1),

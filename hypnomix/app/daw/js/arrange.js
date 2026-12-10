@@ -759,7 +759,9 @@
     hScrollEl = null;
     /* Compact Arrangement Mixer drawer (⌥⌘M), Screen-Reader Clip Mirror, and Collapsible Info View */
     arrMixerEl = h('div.arr-mixer-drawer#arrMixerDrawer', { hidden: true, role: 'region', 'aria-label': 'Arrangement Mixer' });
+    arrMixerEl.hidden = true;
     srGridEl = h('div.sr-only.hx-sr-grid', { role: 'grid', 'aria-label': 'Arrangement tracks and clips' });
+    srGridEl.addEventListener && srGridEl.addEventListener('focusin', () => syncSrClipMirror());
     root.append(body, arrMixerEl, srGridEl);
     mountInfoView();
     if (HX.bindToolbarOverflow) HX.bindToolbarOverflow(tools, { keepFirst: 1, label: 'More' });
@@ -782,7 +784,7 @@
     syncFollow();
     syncGrid();
     syncRulerModeBtn();
-    syncSrClipMirror();
+    scheduleSrClipMirror();
     if (HX.auto && HX.auto.syncMode) HX.auto.syncMode();
   };
   function syncTempo() {
@@ -855,7 +857,7 @@
 
   /* ── Arrangement Mixer drawer (⌥⌘M, Live 12 compact embedded mixer) ── */
   function renderArrangeMixer() {
-    if (!arrMixerEl || arrMixerEl.hidden || !S.session) return;
+    if (!arrMixerEl || arrMixerEl.hidden || !S.ui.arrangeMixerOpen || !S.session) return;
     if (arrMixerEl.replaceChildren) arrMixerEl.replaceChildren();
     else arrMixerEl.innerHTML = '';
     const hdr = h('div.arr-mixer-head', null,
@@ -923,10 +925,34 @@
   };
 
   /* ── Screen-Reader Accessible Clip Mirror (WCAG keyboard grid mirror of canvas clips) ── */
-  function syncSrClipMirror() {
+  let srMirrorSig = '', srMirrorTimer = null;
+  function srClipMirrorSignature() {
+    if (!S.session) return '';
+    const tracks = S.session.tracks || [];
+    let s = String(tracks.length);
+    for (let ti = 0; ti < tracks.length; ti++) {
+      const t = tracks[ti];
+      const clips = t.clips || [];
+      s += '|' + t.id + ':' + (t.name || '') + ':' + clips.length;
+      for (let ci = 0; ci < clips.length; ci++) {
+        const c = clips[ci];
+        s += ',' + c.id + '@' + (c.start || 0) + ':' + (c.len || 0) + ':' + (c.name || '') + (c.muted ? 'M' : '');
+      }
+    }
+    return s;
+  }
+  function syncSrClipMirror(force) {
+    if (srMirrorTimer) { clearTimeout(srMirrorTimer); srMirrorTimer = null; }
     if (!srGridEl || !S.session) return;
-    if (srGridEl.replaceChildren) srGridEl.replaceChildren();
-    else srGridEl.innerHTML = '';
+    const sig = srClipMirrorSignature();
+    if (!force && sig === srMirrorSig) return;
+    srMirrorSig = sig;
+    const frag = (typeof document !== 'undefined' && document.createDocumentFragment) ? document.createDocumentFragment() : null;
+    const target = frag || srGridEl;
+    if (!frag) {
+      if (srGridEl.replaceChildren) srGridEl.replaceChildren();
+      else srGridEl.innerHTML = '';
+    }
     const tracks = S.session.tracks || [];
     for (let ti = 0; ti < tracks.length; ti++) {
       const t = tracks[ti];
@@ -954,7 +980,20 @@
           rowEl.append(cell);
         }
       }
-      srGridEl.append(rowEl);
+      target.append(rowEl);
+    }
+    if (frag) {
+      if (srGridEl.replaceChildren) srGridEl.replaceChildren(frag);
+      else { srGridEl.innerHTML = ''; srGridEl.append(frag); }
+    }
+  }
+  function scheduleSrClipMirror() {
+    if (!srGridEl || !S.session) return;
+    if (srMirrorTimer) return;
+    if (typeof setTimeout === 'function') {
+      srMirrorTimer = setTimeout(() => { srMirrorTimer = null; syncSrClipMirror(); }, 80);
+    } else {
+      syncSrClipMirror();
     }
   }
   A.syncSrClipMirror = syncSrClipMirror;
@@ -1448,8 +1487,8 @@
     if (emptyHint) emptyHint.hidden = S.session.tracks.length > 0;
     syncTempo();
     syncFoldBtn();
-    syncSrClipMirror();
-    if (arrMixerEl && !arrMixerEl.hidden) renderArrangeMixer();
+    scheduleSrClipMirror();
+    if (S.ui.arrangeMixerOpen && arrMixerEl && !arrMixerEl.hidden) renderArrangeMixer();
     A.dirty = true;
   }
   HX.renderArrangeHeaders = renderHeaders;
@@ -4625,7 +4664,14 @@
 
   let wasPlaying = false;
   HX.on('session', () => { S.ui.followPaused = false; if (root) { loadViewState(); renderHeaders(); HX.zoomFit(); syncFollow(); } });
-  HX.on('history', () => { A.dirty = true; syncSrClipMirror(); if (arrMixerEl && !arrMixerEl.hidden) renderArrangeMixer(); });
+  const SR_IGNORE_PARAMS = new Set(['fader', 'pan', 'panMode', 'panWidth', 'panL', 'panR', 'mute', 'solo', 'rec', 'send', 'dev', 'devOn', 'delay', 'crossfader', 'crossfaderCurve']);
+  HX.on('history', () => {
+    A.dirty = true;
+    const last = S.history && S.history.length ? S.history[S.history.length - 1] : null;
+    const ops = last && Array.isArray(last.ops) ? last.ops : null;
+    if (!ops || !ops.length || ops.some((o) => !o || !SR_IGNORE_PARAMS.has(o.param))) scheduleSrClipMirror();
+    if (S.ui.arrangeMixerOpen && arrMixerEl && !arrMixerEl.hidden) renderArrangeMixer();
+  });
   HX.on('transport', () => {
     if (HX.T.playing && !wasPlaying) A.resumeFollow();
     wasPlaying = !!HX.T.playing;

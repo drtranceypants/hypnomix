@@ -312,9 +312,11 @@
             type: 'audio',
             count: 1,
             name: tr.name,
-            color: tr.color,
           });
           const createdId = extractCreatedTrackId(addRes);
+          if (createdId && tr.color && mcpHasTool('track_set_color')) {
+            try { await HX.mcp.call('track_set_color', { track_id: createdId, color: tr.color }); } catch (_) {}
+          }
           if (createdId) {
             tr.id = createdId;
             tr.real = true;
