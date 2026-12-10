@@ -2558,7 +2558,7 @@ def make_handler(port):
                     r = DC.handle_get(u.path, q)
                     if r:
                         return self.send(*r)
-                if u.path in ("/update.js", "/api/update/state"):  # updates: a new version is out, one-click install
+                if u.path in ("/update.js", "/api/update/state", "/api/update/plugins"):  # updates: a new version is out, one-click install
                     from hypnomix.app import update as UP
                     r = UP.handle_get(u.path, q)
                     if r:

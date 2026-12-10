@@ -5,6 +5,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Update the app and every installed plug-in from inside HypnoMix** (`app/plugin_updates.py`, `app/update.py`, `app/update.js`, `app/daw/js/updates.js`): HypnoMix now notices when an installed Max for Live device, the REAPER effects, the AbletonOSC remote script or the added Studio engine is older than the app, and offers **Update all**; **Update app and plug-ins** installs the new version and brings the plug-ins up to date on its first start. Old files are kept in `~/.hypnomix/backups`, nothing that wasn't installed is added, and a part updated by a newer version is never put back. The check repeats while the app stays open (GitHub is still asked at most once a day), and the Studio view now shows update notices too.
+
 ## [1.3.2] - 2026-12-09
 
 `1.3.2` builds on `1.3.1` with 100% green macOS and Windows CI (no `skip_checks`), consolidating the full Studio v1.3.2 feature, UX, dual-installer, and Engine `0.5.2` wave below.
