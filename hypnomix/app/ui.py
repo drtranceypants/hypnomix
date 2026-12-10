@@ -76,6 +76,10 @@ background:linear-gradient(90deg,var(--btn-blue,#3b82f6),var(--acc,#f5a623),var(
 animation:hx-prism-bar 14s ease-in-out infinite;transition:opacity 200ms ease}
 .card:hover::before,.card.cur::before{opacity:.88}
 .card:hover{border-color:var(--line2,var(--line))}
+.card.drop-over{border-color:var(--acc);box-shadow:inset 0 1px 0 rgba(255,255,255,.06),0 0 0 2px var(--acc-bg),var(--shadow);background:var(--bg2)}
+.card.drop-over::before{opacity:1}
+.drop-banner{display:none;margin:0 0 10px;padding:7px 12px;border:1px dashed var(--acc);border-radius:var(--r3,7px);background:var(--acc-bg);color:var(--ink);font-size:.88rem;font-weight:600;pointer-events:none}
+.card.drop-over .drop-banner{display:block}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0}.row label{min-width:150px;color:var(--ink2)}
 input[type=text],input[type=search],select,textarea{font:inherit;padding:7px 10px;border:1px solid var(--line);border-radius:var(--r3,7px);
 background:var(--bg0,var(--bg));color:var(--ink);flex:1;min-width:200px;box-shadow:inset 0 1px 2px rgba(0,0,0,.22);transition:border-color 140ms ease,box-shadow 140ms ease}
@@ -353,7 +357,8 @@ async function refresh() {
 }
 
 // ---------------------------------------------------------------- home
-const KIND_WORD = {als:'Live set', rpp:'REAPER project', ardour:'HypnoMix Studio session', folder:'folder of recordings'};
+const KIND_WORD = {als:'Live set', rpp:'REAPER project', ardour:'HypnoMix Studio session', folder:'folder of recordings', file:'audio file'};
+const AUDIO_FILE_RE = /\.(wav|wave|bwf|aif|aiff|aifc|flac|mp3|ogg|oga|caf|w64|rf64|m4a|m4b|m4p|aac|opus|wma|alac|mp4|mov|webm|amr|ac3|wv|ape|mpc|mka)$/i;
 function songCard(s) {
   const tags = [];
   if (s.damaged) tags.push(`<span class="tag prot">${s.damaged === 'decisions.json' ? "this song's decisions file is damaged" : "this scan's results file is damaged"}</span>`);
@@ -372,10 +377,11 @@ function homeView() {
   return `<h1>First pass on a song</h1>
   <p class="sub">Every check runs at once. Nothing is changed. You then hear each proposed fix and decide.</p>
   ${st.unanswered ? `<div class="prefs">${st.unanswered} preference question(s) not answered yet. <button data-view="prefs">Answer them</button> so the review starts from how you work.</div>` : ''}
-  <div class="card">
-    <div class="row"><label>Song</label><span class="path">${esc(f.source) || 'a Live set (.als), REAPER project (.rpp), HypnoMix Studio session (.ardour), or a folder of recordings or stems from any DAW'}</span>
-      ${ch ? '<button data-pick="source:song">Choose project…</button><button data-pick="source:folder">Choose folder…</button>' : ''}</div>
-    <div class="row"><label for="src">Path</label><input type="text" id="src" placeholder="or paste the path here" value="${esc(f.source)}"></div>
+  <div class="card firstpass-drop" id="firstpass">
+    <div class="drop-banner" aria-hidden="true">Drop any audio file, DAW project, or folder here</div>
+    <div class="row"><label>Song</label><span class="path">${esc(f.source) || 'a Live set (.als), REAPER project (.rpp), HypnoMix Studio session (.ardour), a folder of stems, or any audio file (.wav, .m4a, .mp3, .flac, .aiff, .aac, .ogg, .opus, etc.)'}</span>
+      ${ch ? '<button data-pick="source:song">Choose project…</button><button data-pick="source:audio">Choose audio file…</button><button data-pick="source:folder">Choose folder…</button>' : ''}</div>
+    <div class="row"><label for="src">Path</label><input type="text" id="src" placeholder="paste a path, or drop any audio file or project onto this card" value="${esc(f.source)}"></div>
     <div class="row"><label for="mixp">Bounce of the mix <span class="note">(optional)</span></label><input type="text" id="mixp" data-form="mix" placeholder="paste its path: adds loudness, release checks and the key" value="${esc(f.mix)}">${ch ? '<button data-pick="mix:audio">Choose…</button>' : ''}${f.mix ? '<button data-clear="mix">Clear</button>' : ''}</div>
     <div class="row"><label for="likep">A song you love <span class="note">(optional)</span></label><input type="text" id="likep" data-form="like" placeholder="paste its path: compare tone, dynamics and width with it" value="${esc(f.like)}">${ch ? '<button data-pick="like:audio">Choose…</button>' : ''}${f.like ? '<button data-clear="like">Clear</button>' : ''}</div>
     <div class="row"><label for="key">Key <span class="note">(optional)</span></label><input type="text" id="key" placeholder='e.g. F# major: needed before any vocal tuning is applied' value="${esc(f.key)}"></div>
@@ -866,6 +872,79 @@ document.addEventListener('click', async e => {
   } catch (err) { showMsg(err.message, errKind(err)); }
 });
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('tr.cmd')) e.target.click(); });
+function dropPathFromEvent(e) {
+  const dt = e.dataTransfer;
+  if (!dt) return '';
+  const files = dt.files ? Array.from(dt.files) : [];
+  if (files[0] && typeof files[0].path === 'string' && files[0].path.trim()) return barePath(files[0].path);
+  for (const mime of ['text/uri-list', 'text/plain']) {
+    let raw = '';
+    try { raw = dt.getData(mime) || ''; } catch (_) {}
+    const line = raw.split(/\r?\n/).map(s => s.trim()).find(s => s && !s.startsWith('#')) || '';
+    if (!line) continue;
+    const p = barePath(line);
+    if (/^(?:\/|[A-Za-z]:[\\/]|\\\\[^\\/]+[\\/]|~[\\/])/.test(p)) return p;
+  }
+  return '';
+}
+document.addEventListener('dragover', e => {
+  const card = e.target && e.target.closest ? e.target.closest('#firstpass') : null;
+  if (!card || !e.dataTransfer) return;
+  const types = Array.from(e.dataTransfer.types || []);
+  if (!types.includes('Files') && !types.includes('text/uri-list') && !types.includes('text/plain')) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = 'copy';
+  card.classList.add('drop-over');
+});
+document.addEventListener('dragleave', e => {
+  const card = e.target && e.target.closest ? e.target.closest('#firstpass') : null;
+  if (card && !card.contains(e.relatedTarget)) card.classList.remove('drop-over');
+});
+document.addEventListener('drop', async e => {
+  const card = e.target && e.target.closest ? e.target.closest('#firstpass') : null;
+  if (!card || !e.dataTransfer) return;
+  e.preventDefault();
+  card.classList.remove('drop-over');
+  const inp = e.target && e.target.closest ? e.target.closest('#mixp, #likep') : null;
+  const field = (inp && inp.dataset && inp.dataset.form) ? inp.dataset.form : 'source';
+  const direct = dropPathFromEvent(e);
+  if (direct) {
+    S.form[field] = direct; saveForm(); render();
+    showMsg('Selected: ' + direct.split(/[\\/]/).pop(), 'ok');
+    return;
+  }
+  const files = e.dataTransfer.files ? Array.from(e.dataTransfer.files) : [];
+  if (!files.length) return;
+  const file = files[0];
+  if (AUDIO_FILE_RE.test(file.name || '')) {
+    showMsg('Preparing ' + file.name + '…', 'ok');
+    try {
+      const up = await apiJson(fetch('/api/daw/upload?name=' + encodeURIComponent(file.name), {
+        method: 'POST',
+        headers: {'X-Hypnomix': TOKEN, 'Content-Type': 'application/octet-stream'},
+        body: file,
+      }));
+      if (up && up.path) {
+        S.form[field] = up.path; saveForm(); render();
+        showMsg('Ready for first pass: ' + file.name, 'ok');
+      }
+    } catch (err) {
+      showMsg((err && err.message) || 'Could not load that audio file.', errKind(err));
+    }
+    return;
+  }
+  showMsg('Dropped ' + file.name + ': click Choose project… or paste its full path into Path.', 'hint');
+});
+window.HX = window.HX || {};
+if (!window.HX.onNativeFileDrop) {
+  window.HX.onNativeFileDrop = function (paths) {
+    const raw = Array.isArray(paths) ? paths[0] : paths;
+    const p = barePath(raw);
+    if (!p || S.view !== 'home') return;
+    S.form.source = p; saveForm(); render();
+    showMsg('Selected: ' + p.split(/[\\/]/).pop(), 'ok');
+  };
+}
 const withSuffix = (v, suf) => { v = String(v || '').trim().replace(/\.(als|rpp|ardour)$/i, ''); return v ? v + suf : ''; };
 document.addEventListener('input', e => {
   const t = e.target;

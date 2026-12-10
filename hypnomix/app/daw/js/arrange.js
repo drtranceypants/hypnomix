@@ -615,7 +615,7 @@
     lanesCv = h('canvas');
     ph = h('div.playhead');
     insEl = h('div.insert-marker');
-    emptyHint = h('div.arr-empty', { role: 'status' }, 'No tracks yet: Add track, or drop audio files here');
+    emptyHint = h('div.arr-empty', { role: 'status', style: { pointerEvents: 'none' } }, 'No tracks yet: Add track, or drop audio files here');
     lanesWrap = h('div.arr-lanes', null, lanesCv, insEl, ph, emptyHint);
     headers = h('div.arr-headers');
     body = h('div.arr-body', null, h('div.arr-grid', null, lanesWrap, headers));
@@ -3417,32 +3417,56 @@
   });
 
   /* ── import: drop files from the Finder (uploaded to the app, then imported), or type their paths ── */
+  const EMPTY_HINT_IDLE = 'No tracks yet: Add track, or drop audio files here';
+  const EMPTY_HINT_DROP = 'Drop audio files here to create tracks at bar 1';
   function bindDrop() {
     const mark = h('div', { style: { position: 'absolute', left: 0, right: 0, pointerEvents: 'none', display: 'none', background: 'var(--acc-2)', borderTop: '1px solid var(--acc)', borderBottom: '1px solid var(--acc)' } });
     const line = h('div', { style: { position: 'absolute', top: 0, bottom: 0, width: '1px', pointerEvents: 'none', display: 'none', background: 'var(--acc)' } });
     lanesWrap.append(mark, line);
+    const isEmptySession = () => !(S.session && Array.isArray(S.session.tracks) && S.session.tracks.length > 0);
     const target = (e) => {
-      const rect = lanesWrap.getBoundingClientRect();
-      const x = e.clientX - rect.left, y = e.clientY - rect.top;
-      const row = rows().find((r) => y >= r.y && y < r.y + r.hgt);
-      const t = row && !row.lane && !row.autoLane && !row.tempoLane && row.t.kind === 'audio' && !row.t.isReturn && !row.t.isMaster ? row.t : null;
-      return { t, row, x, beat: x > lanesWrap.clientWidth ? HX.pos() : Math.max(0, snap(B(x))) };   // on a track header: at the playhead
+      const rect = lanesWrap && lanesWrap.getBoundingClientRect ? lanesWrap.getBoundingClientRect() : { left: 0, top: 0, width: 0 };
+      const cx = Number.isFinite(e.clientX) ? e.clientX : rect.left;
+      const cy = Number.isFinite(e.clientY) ? e.clientY : rect.top;
+      const x = cx - rect.left, y = cy - rect.top;
+      const empty = isEmptySession();
+      const allRows = (typeof rows === 'function' ? rows() : []) || [];
+      const row = empty ? null : allRows.find((r) => y >= r.y && y < r.y + r.hgt);
+      const t = row && !row.lane && !row.autoLane && !row.tempoLane && row.t && row.t.kind === 'audio' && !row.t.isReturn && !row.t.isMaster ? row.t : null;
+      if (empty) return { t: null, row: null, x: 0, beat: 0, empty: true };
+      const w = (lanesWrap && lanesWrap.clientWidth) || rect.width || 0;
+      const rawBeat = (w > 0 && x > w) ? (typeof HX.pos === 'function' ? HX.pos() : 0) : Math.max(0, snap(B(Math.max(0, x))));   // on a track header: at the playhead
+      return { t, row, x, beat: Number.isFinite(rawBeat) ? rawBeat : 0, empty: false };
     };
-    const files = (e) => e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files');
-    const browserAudio = (e) => e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('application/x-hypnomix-audio');
-    const isPluginDrag = (e) => !!(HX._dragPlugin || (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('application/x-hypnomix-plugin')));
+    const files = (e) => {
+      if (!e || !e.dataTransfer) return false;
+      const types = Array.from(e.dataTransfer.types || []);
+      if (types.includes('Files')) return true;
+      return !!(e.dataTransfer.files && e.dataTransfer.files.length > 0);
+    };
+    const browserAudio = (e) => e && e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('application/x-hypnomix-audio');
+    const isPluginDrag = (e) => !!(HX._dragPlugin || (e && e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('application/x-hypnomix-plugin')));
     const readDraggedPlugin = (e) => {
       if (HX._dragPlugin) return HX._dragPlugin;
       try { const raw = e.dataTransfer && e.dataTransfer.getData('application/x-hypnomix-plugin'); return raw ? JSON.parse(raw) : null; } catch (err) { return null; }
     };
     const pluginRow = (e) => {
-      const rect = lanesWrap.getBoundingClientRect();
-      const y = e.clientY - rect.top;
-      const row = rows().find((r) => y >= r.y && y < r.y + r.hgt);
+      const rect = lanesWrap && lanesWrap.getBoundingClientRect ? lanesWrap.getBoundingClientRect() : { left: 0, top: 0, width: 0 };
+      const y = (Number.isFinite(e.clientY) ? e.clientY : rect.top) - rect.top;
+      const row = ((typeof rows === 'function' ? rows() : []) || []).find((r) => y >= r.y && y < r.y + r.hgt);
       return row && !row.lane && !row.autoLane && !row.tempoLane && row.t ? row : null;
     };
-    const hide = () => { mark.style.display = line.style.display = 'none'; };
-    /* the whole lane area takes drops, also the empty space under the tracks (new tracks) */
+    const hide = () => {
+      mark.style.display = line.style.display = 'none';
+      if (body && body.classList) body.classList.remove('hx-drop-active');
+      if (lanesWrap && lanesWrap.classList) lanesWrap.classList.remove('hx-drop-active');
+      if (emptyHint && emptyHint.dataset && emptyHint.dataset.dropActive === '1') {
+        emptyHint.dataset.dropActive = '';
+        emptyHint.textContent = EMPTY_HINT_IDLE;
+        if (emptyHint.style) emptyHint.style.color = '';
+      }
+    };
+    /* the whole lane area takes drops, also the empty space under the tracks or a brand-new empty session (new tracks) */
     body.addEventListener('dragover', (e) => {
       if (isPluginDrag(e)) {
         const row = pluginRow(e);
@@ -3455,14 +3479,27 @@
         return;
       }
       if (!files(e) && !browserAudio(e)) return;
-      e.preventDefault(); e.dataTransfer.dropEffect = 'copy';
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
       const tg = target(e);
-      line.style.display = ''; line.style.left = X(tg.beat) + 'px';
+      if (body && body.classList) body.classList.add('hx-drop-active');
+      if (lanesWrap && lanesWrap.classList) lanesWrap.classList.add('hx-drop-active');
+      line.style.display = ''; line.style.left = Math.max(0, X(tg.beat)) + 'px';
       if (tg.t) { mark.style.display = ''; mark.style.top = tg.row.y + 'px'; mark.style.height = tg.row.hgt + 'px'; }
       else mark.style.display = 'none';
-      HX.info(tg.t ? 'Drop to import onto ' + tg.t.name + ' at ' + HX.bbtStr(tg.beat) : 'Drop to import as new tracks at ' + HX.bbtStr(tg.beat));
+      if (tg.empty) {
+        if (emptyHint) {
+          if (emptyHint.dataset) emptyHint.dataset.dropActive = '1';
+          emptyHint.textContent = EMPTY_HINT_DROP;
+          if (emptyHint.style) emptyHint.style.color = 'var(--acc)';
+        }
+        HX.info(EMPTY_HINT_DROP);
+      } else {
+        HX.info(tg.t ? 'Drop to import onto ' + tg.t.name + ' at ' + HX.bbtStr(tg.beat) : 'Drop to import as new tracks at ' + HX.bbtStr(tg.beat));
+      }
     });
-    body.addEventListener('dragleave', (e) => { if (!body.contains(e.relatedTarget)) hide(); });
+    body.addEventListener('dragleave', (e) => { if (!e.relatedTarget || !body.contains(e.relatedTarget)) hide(); });
+    body.addEventListener('dragend', hide);
     body.addEventListener('drop', async (e) => {
       if (isPluginDrag(e)) {
         e.preventDefault(); hide();
@@ -3482,7 +3519,9 @@
         HX.browserPlace(f, { trackId: tg.t && tg.t.id, beat: tg.beat });      /* the app works the file out from the row's id */
         return;
       }
-      await importFiles(Array.from(e.dataTransfer.files), { trackId: tg.t && tg.t.id, beat: tg.beat });
+      const list = Array.from((e.dataTransfer && e.dataTransfer.files) || []);
+      if (!list.length) return;
+      await importFiles(list, { trackId: tg.t && tg.t.id, beat: tg.beat });
     });
   }
   /* files from a drop or from the Choose files button: MIDI is turned away (the engine imports audio only), the rest is
@@ -3533,7 +3572,7 @@
       onto ? h('option', { value: 'onto' }, 'Onto ' + onto.name + ', at the playhead') : h('option', { value: 'new', disabled: true }, '(select an audio track to import onto it)'));
     const err = h('p.err');
     const go = h('button.btn.primary', null, 'Import');
-    const pick = h('input', { type: 'file', multiple: true, accept: 'audio/*,.wav,.aif,.aiff,.flac,.mp3', style: { display: 'none' } });
+    const pick = h('input', { type: 'file', multiple: true, accept: 'audio/*,.wav,.wave,.aif,.aiff,.flac,.mp3,.m4a,.m4b,.aac,.ogg,.opus,.wma,.caf,.mp4,.webm', style: { display: 'none' } });
     const choose = h('button.btn', { onclick: () => pick.click() }, 'Choose files…');
     const close = () => { if (importPop) { importPop.remove(); importPop = null; } };
     importPop = h('div.connect-pop', { style: { top: r.bottom + 6 + 'px', right: Math.max(8, innerWidth - r.right) + 'px', width: '360px' } },

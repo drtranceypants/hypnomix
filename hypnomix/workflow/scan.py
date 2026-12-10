@@ -6,6 +6,7 @@
   hypnomix scan SONG.ardour          (a HypnoMix Studio session, or its session folder: the same groups as REAPER; a folder with
                                      several snapshots and none named like it is read from the newest, and it says so)
   hypnomix scan FOLDER               (raw recordings or exported stems, any DAW: no Live set needed)
+  hypnomix scan SONG.wav|SONG.m4a|…  (any single audio file: wav, m4a, mp3, flac, aiff, aac, ogg, opus, wma, caf, mp4…)
   hypnomix scan --merge DIR          (rebuild REVIEW.md from group results, e.g. after parallel agents)
 
 Your saved preferences (`hypnomix prefs`) are read first: the loudness target, tracks you protected,
@@ -45,12 +46,19 @@ A FOLDER of audio files is scanned in two groups instead:
   stems       how the files sit together: each frequency fight between two parts as its own finding
               (masking), and phase / polarity between files that record the same source (align)
 
+A single audio file is scanned in two groups (non-PCM formats such as .m4a, .aac, .opus, .wma, or .mp4 are decoded
+to a lossless 24-bit WAV copy inside the scan folder; the original file is never modified):
+
+  mix         loudness, true peak, release checks, translation, and (if --like is given) reference comparison
+  recordings  clipping, hot or very quiet levels, noise floor, DC offset, clicks, sibilance and breaths
+
 A folder is measured file by file: --mix, --ref, --key, --like, --backing, --deep, --devices and the track options
 are not used for it (the scan says so, once on screen and once in REVIEW.md, and does not record them); --since and
 --quick are for a Live set. A file that cannot be measured (no audio, NaN samples, more than five channels) is a
 finding of its own, and is left out of the comparison of how the files sit together instead of stopping it. Anything
-that is not a Live set, a REAPER project, a HypnoMix Studio session or a folder of recordings, and any project that cannot be
-read, ends in one plain sentence (before any scan folder is made). `--merge DIR` needs a folder a scan wrote.
+that is not a Live set, a REAPER project, a HypnoMix Studio session, an audio file, or a folder of recordings, and any
+project that cannot be read, ends in one plain sentence (before any scan folder is made). `--merge DIR` needs a folder
+a scan wrote.
 
 Output folder (default hypnomix-out/scan/<song>/):
   <group>.json      normalised findings from that group (id, severity, track, where, problem, fix, applies)
@@ -85,10 +93,12 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from hypnomix.core import atomic as AT
+from hypnomix.core import audio_convert as AC
 
 GROUPS = ["names", "files", "clips", "timing", "vocals", "effects", "devices", "mix", "recordings", "noise", "intent", "structure", "stems"]
 FOLDER_GROUPS = ["recordings", "stems"]
-AUDIO_EXT = (".wav", ".aif", ".aiff", ".flac")
+FILE_GROUPS = ["mix", "recordings"]
+AUDIO_EXT = tuple(sorted(AC.ALL_AUDIO_EXT))
 PLAN_GROUPS = ["prep", "automix", "master", "motion", "borrow", "balance", "colour", "album", "preflight"]         # written by `prep|automix|master|balance|colour|album|preflight --plan`
 ALL_GROUPS = list(dict.fromkeys(GROUPS + FOLDER_GROUPS + PLAN_GROUPS + ["recordings", "live", "mpe"]))
 SEV = {"high": 0, "medium": 1, "low": 2, "info": 3}
@@ -807,12 +817,35 @@ def g_effects(als, od, a):
     return findings, notes
 
 
-def g_mix(als, od, a, tempo=None):
-    if not a.mix:
+def _prepare_scan_audio(path, od, sub="source"):
+    """Return a soundfile/engine-readable path for `path`, transcoding non-PCM formats into `od/raw/<sub>/`.
+
+    Never modifies the original file. Native formats are returned untouched unless a container such as .caf/.aifc
+    carries a compressed codec that libsndfile cannot open directly.
+    """
+    p = Path(path)
+    if AC.needs_transcode(p):
+        return AC.transcode_to_wav(p, Path(od) / "raw" / sub)
+    if p.suffix.lower() in (".caf", ".aifc"):
+        try:
+            import soundfile as sf
+            sf.info(str(p))
+            return p
+        except Exception:
+            return AC.transcode_to_wav(p, Path(od) / "raw" / sub)
+    return p
+
+
+def g_mix(als, od, a, tempo=None, mix_path=None):
+    mix = mix_path or a.mix
+    if not mix:
         return [], ["mix: skipped (give --mix MIX.wav for loudness, true peak, qc and translation)"]
+    orig_mix = Path(mix)
+    work_mix = _prepare_scan_audio(orig_mix, od, sub="mix-source") if mix_path is None else Path(mix)
+    mix_str = str(work_mix)
     findings = []
-    for n, (tool, args) in enumerate([("measure", [a.mix, "--out", od / "raw" / "measure"]), ("qc", [a.mix]),
-                                      ("translate", [a.mix])], 1):
+    for n, (tool, args) in enumerate([("measure", [mix_str, "--out", od / "raw" / "measure"]), ("qc", [mix_str]),
+                                      ("translate", [mix_str])], 1):
         code, out = hx(tool, *args)
         out = strip_warnings(out)
         save(od / "raw" / f"{tool}.txt", out)
@@ -824,7 +857,7 @@ def g_mix(als, od, a, tempo=None):
                              fix=out.strip()[:1500], applies="manual" if sev == "high" else "info"))
     notes = []
     if profile_wanted(a):               # the mix against the person's OWN ranges, from the numbers measure just wrote
-        f, notes = profile_check(od / "raw" / "measure" / (Path(a.mix).stem + ".json"), skip={x["id"] for x in findings})
+        f, notes = profile_check(od / "raw" / "measure" / (work_mix.stem + ".json"), skip={x["id"] for x in findings})
         findings += f
     try:  # sections: needs the tempo, which a set knows
         from hypnomix.session import automation as aa
@@ -832,7 +865,7 @@ def g_mix(als, od, a, tempo=None):
         if tempo is None and Path(als).is_file() and Path(als).suffix.lower() == ".als":
             tempo = float(aa.load(als).getroot().find(".//Tempo/Manual").get("Value"))
         if tempo:
-            r = SE.analyse(a.mix, bpm=tempo)
+            r = SE.analyse(mix_str, bpm=tempo)
             save(od / "raw" / "sections.json", json.dumps(r, indent=1, default=str))
             findings += [f for f in r["findings"] if f.get("severity") != "info"]
     except Exception as e:
@@ -841,7 +874,8 @@ def g_mix(als, od, a, tempo=None):
     if a.like:
         try:
             from hypnomix.ears import match as MA
-            r = MA.analyse(a.mix, a.like)
+            like_path = _prepare_scan_audio(Path(a.like), od, sub="like-source")
+            r = MA.analyse(mix_str, str(like_path))
             save(od / "raw" / "match.json", json.dumps(r, indent=1, default=str))
             findings += r["findings"]
         except Exception as e:
@@ -1033,14 +1067,20 @@ def profile_check(measure_json, skip=(), path=None):
 
 # ---------------------------------------------------------------- folder of recordings (no Live set)
 def audio_files(folder):
-    return sorted(p for p in Path(folder).iterdir() if p.suffix.lower() in AUDIO_EXT and not p.name.startswith("."))
+    return sorted(p for p in Path(folder).iterdir() if p.is_file() and p.suffix.lower() in AUDIO_EXT and not p.name.startswith("."))
 
 
 def check_recording(path):
     """Plain measurements of one recording: (list of (kind, severity, problem, fix, run), facts)."""
     import numpy as np
     import soundfile as sf
-    y, sr = sf.read(str(path), dtype="float32", always_2d=True)
+    path = Path(path)
+    try:
+        y, sr = sf.read(str(path), dtype="float32", always_2d=True)
+    except Exception:
+        from hypnomix.core import dsp
+        y64, sr = dsp.read(path)
+        y = y64.astype(np.float32, copy=False)
     if not len(y):
         return [("empty", "high", "the file has no audio", "export it again", None)], {}
     pre = []
@@ -1154,7 +1194,12 @@ def warm_one_file(p, skip_named=True):
         from hypnomix.session.names import audio_features
         if skip_named and roles.by_name(Path(p).stem):   # the name already says what it is: nothing to measure
             return False
-        y, sr = sf.read(str(p), dtype="float32", always_2d=True)
+        try:
+            y, sr = sf.read(str(p), dtype="float32", always_2d=True)
+        except Exception:
+            from hypnomix.core import dsp
+            y64, sr = dsp.read(p)
+            y = y64.astype(np.float32, copy=False)
         audio_features(y.mean(axis=1), sr)
         return True
     except Exception:
@@ -1201,9 +1246,40 @@ def g_recordings(folder, od, a):
     files = audio_files(folder)
     findings, notes, facts = [], [], {}
 
+    # Transcode any non-PCM files (e.g. .m4a, .aac, .opus, .wma) into od/raw/source/ so every downstream tool can read them.
+    work_items = []
+    pre_errors = {}
+    decoded_n = 0
+    seen_stems = set()
+    for idx, p in enumerate(files, 1):
+        if AC.needs_transcode(p):
+            stem_key = p.stem.lower()
+            sub = "source" if stem_key not in seen_stems else f"source/{idx:03d}"
+            seen_stems.add(stem_key)
+            try:
+                wp = AC.transcode_to_wav(p, Path(od) / "raw" / sub)
+                decoded_n += 1
+                work_items.append((p, wp))
+            except Exception as e:
+                pre_errors[p] = str(e)
+        else:
+            work_items.append((p, p))
+
+    measured = {wp: res for wp, res in measure_files([wp for _, wp in work_items], a.jobs)}
     n = 0
-    for p, (rows, fact) in measure_files(files, a.jobs):
+    click_paths = []
+    for p in files:
+        if p in pre_errors:
+            facts[p.name] = {}
+            n += 1
+            findings.append(dict(id=f"rec-{n}", tool="recording", kind="unreadable", severity="high", track=p.name,
+                                 where="", problem=f"could not be read ({pre_errors[p]})",
+                                 fix="export it again as WAV", applies="manual"))
+            continue
+        wp = next(w for orig, w in work_items if orig == p)
+        rows, fact = measured[wp]
         facts[p.name] = fact
+        click_paths.append(wp)
         for kind, sev, problem, fix, run in rows:
             n += 1
             f = dict(id=f"rec-{n}", tool=(run[0] if run else "recording"), kind=kind, severity=sev, track=p.name,
@@ -1211,10 +1287,13 @@ def g_recordings(folder, od, a):
             if run:
                 f["run"] = [str(x) for x in run]
             findings.append(f)
-    code, out = hx("clicks", *files) if files else (0, "")
+    code, out = hx("clicks", *click_paths) if click_paths else (0, "")
     save(od / "raw" / "clicks.txt", strip_warnings(out))
     save(od / "raw" / "recordings.json", json.dumps(facts, indent=1))
     notes.append(f"recordings: {len(files)} files measured; click report in raw/clicks.txt")
+    if decoded_n:
+        notes.append(f"source: decoded {decoded_n} non-PCM audio file{'s' if decoded_n != 1 else ''} to 24-bit WAV in raw/source/ "
+                     "for analysis (originals untouched)")
     ign = getattr(a, "ignored_opts", None)
     if ign:
         notes.append(f"{', '.join(ign)} {'was' if len(ign) == 1 else 'were'} given but {'is' if len(ign) == 1 else 'are'} not used for a "
@@ -1222,6 +1301,32 @@ def g_recordings(folder, od, a):
                      "`translate` on it")
     notes.append("the whole folder can be prepared in one go (`hypnomix prep FOLDER`: copies, never the originals) "
                  "once the person has seen this list")
+    return findings, notes
+
+
+def g_recordings_file(orig_path, work_path, od, a):
+    """Recording health checks (clipping, levels, DC offset, hiss, sibilance, breaths, clicks) for a single audio file."""
+    orig_path, work_path = Path(orig_path), Path(work_path)
+    findings, notes, facts = [], [], {}
+    _, (rows, fact) = check_one_file(work_path)
+    facts[orig_path.name] = fact
+    for n, (kind, sev, problem, fix, run) in enumerate(rows, 1):
+        f = dict(id=f"rec-{n}", tool=(run[0] if run else "recording"), kind=kind, severity=sev, track=orig_path.name,
+                 where="", problem=problem, fix=fix, applies="audio" if run else "manual")
+        if run:
+            f["run"] = [str(x) for x in run]
+        findings.append(f)
+    code, out = hx("clicks", work_path)
+    save(od / "raw" / "clicks.txt", strip_warnings(out))
+    save(od / "raw" / "recordings.json", json.dumps(facts, indent=1))
+    notes.append(f"recordings: 1 file measured ({orig_path.name}); click report in raw/clicks.txt")
+    if work_path != orig_path:
+        notes.append(f"source: decoded {orig_path.name} to a 24-bit WAV working copy in raw/source/ for analysis "
+                     "(your original file was not changed)")
+    ign = getattr(a, "ignored_opts", None)
+    if ign:
+        notes.append(f"{', '.join(ign)} {'was' if len(ign) == 1 else 'were'} given but "
+                     f"{'is' if len(ign) == 1 else 'are'} not used for a single audio file")
     return findings, notes
 
 
@@ -1313,19 +1418,43 @@ def stem_findings(stems, sr, paths=None, top=8, writable=None):
 
 
 def g_stems(folder, od, a):
+    from hypnomix.core import dsp
     from hypnomix.engineer import masking as M
     files = audio_files(folder)
     if len(files) < 2:
         return [], ["stems: fewer than two files, nothing to compare"]
     bad = []
-    stems, sr = M.load_stems(folder, skipped=bad, lazy=True)
+    scan_dir = Path(folder)
+    path_map = {p.stem: p for p in files}
+    if any(p.suffix.lower() not in dsp.AUDIO_EXT for p in files):
+        staged = Path(od) / "raw" / "stems-source"
+        if staged.exists():
+            shutil.rmtree(staged, ignore_errors=True)
+        staged.mkdir(parents=True, exist_ok=True)
+        path_map = {}
+        for p in files:
+            if AC.needs_transcode(p):
+                try:
+                    wp = AC.transcode_to_wav(p, staged)
+                    path_map[wp.stem] = wp
+                except Exception as e:
+                    bad.append((p.name, str(e)))
+            else:
+                link = staged / p.name
+                try:
+                    os.symlink(str(p.resolve()), str(link))
+                except OSError:
+                    shutil.copy2(str(p), str(link))
+                path_map[p.stem] = p
+        scan_dir = staged
+    stems, sr = M.load_stems(scan_dir, skipped=bad, lazy=True)
     silent = [p.name for p in files if p.stem not in {n for n, _ in stems} and p.name not in {n for n, _ in bad}]
     lead = [f"stems: {n} was left out of the comparison ({why}); the recordings group lists it" for n, why in bad]
     if silent:
         lead.append(f"stems: left out of the comparison (silent): {', '.join(silent)}")
     if len(stems) < 2:
         return [], lead + ["stems: fewer than two files with sound, nothing to compare"]
-    found, notes = stem_findings(stems, sr, {p.stem: p for p in files})
+    found, notes = stem_findings(stems, sr, path_map)
     return found, lead + notes
 
 
@@ -1898,8 +2027,9 @@ def write_review(od, setp, findings, notes, meta, pref_lines=(), prefs=None):
     daw = PJ.daw_of(setp) if setp else None
     rpp_ = daw in ("reaper", "ardour", "session_info")
     files_ = bool(setp) and not rpp_ and not str(setp).lower().endswith(".als")      # a folder of recordings (or one file)
+    single_audio_ = files_ and AC.is_audio_file(setp)
     L = [f"# First-pass review: {Path(setp).stem if setp else od.name}", "",
-         f"{'Project' if rpp_ else 'Folder' if files_ else 'Set'}: `{setp}`  ", "Nothing has been changed. Go through the items one at a time: "
+         f"{'Project' if rpp_ else 'Audio file' if single_audio_ else 'Folder' if files_ else 'Set'}: `{setp}`  ", "Nothing has been changed. Go through the items one at a time: "
          "**approve**, **skip** or **change** each" + (", then `hypnomix fix` writes them into ONE new project." if daw == "reaper" else
                                                        ", then make the approved changes (see Apply)." if rpp_ else
                                                        ", then `hypnomix fix` writes a repaired copy of each approved file (see Apply)." if files_ else
@@ -2195,7 +2325,7 @@ def scan_folder(custom, als, name=None):
 def main():
     ap = argparse.ArgumentParser(prog="hypnomix scan", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("als", nargs="?", metavar="SET.als|SONG.rpp|SONG.ardour|FOLDER")
+    ap.add_argument("als", nargs="?", metavar="SET.als|SONG.rpp|SONG.ardour|AUDIO|FOLDER")
     ap.add_argument("--mix", help="a bounce of the full mix (loudness, true peak, release checks)")
     ap.add_argument("--ref", help="mix or instrumental for tuning and key (vocals); defaults to --mix")
     ap.add_argument("--backing", metavar="INSTRUMENTAL.wav", help="the song without vocals (sample-aligned): the chord "
@@ -2258,22 +2388,23 @@ def main():
     daw = PJ.daw_of(als)
     reaper = daw in ("reaper", "ardour", "session_info")      # a project read through the shared model (an Ardour or session-info folder too)
     folder = als.is_dir() and not reaper
+    audio_file = als.is_file() and daw is None and AC.is_audio_file(als)
     # everything that can be refused is refused here, before a scan folder is made
-    if not folder and daw is None:             # a single file that is neither a set nor a project
+    if not folder and not audio_file and daw is None:         # a single file that is neither a set, a project, nor audio
         sys.exit(f"{als.name}: not something scan can read: give a Live set (.als), a REAPER project (.rpp), a HypnoMix Studio "
-                 "session (.ardour, or its folder) or a folder of recordings" + ("; to look at one audio file use `hypnomix measure`"
-                                                         if als.suffix.lower() in AUDIO_EXT + (".mp3", ".m4a", ".aac", ".ogg") else ""))
-    if a.since and folder:
-        sys.exit("--since is for a Live set (.als), REAPER project (.rpp) or HypnoMix Studio session (.ardour): "
-                 "a folder of recordings is scanned in full each time, so leave it out "
+                 "session (.ardour, or its folder), an audio file, or a folder of recordings")
+    if a.since and (folder or audio_file):
+        what = "an audio file" if audio_file else "a folder of recordings"
+        sys.exit(f"--since is for a Live set (.als), REAPER project (.rpp) or HypnoMix Studio session (.ardour): "
+                 f"{what} is scanned in full each time, so leave it out "
                  "(your decisions are kept by what each finding is about).")
     if folder and not audio_files(als):
-        sys.exit(f"no audio files (wav, aif, flac) in {als}")
+        sys.exit(f"no audio files found in {als}")
     if a.since and not (Path(a.since).expanduser().resolve() / "findings.json").exists():
         sys.exit(f"--since: no scan in {Path(a.since).expanduser().resolve()}")
     if reaper:
         PJ.load(als)                          # a damaged or wrong file ends here in one plain sentence (ProjectReadError)
-    elif not folder:
+    elif not folder and not audio_file:
         from hypnomix.session import automation as _aa
         try:
             _aa.load(als)
@@ -2284,12 +2415,14 @@ def main():
     if reaper:
         from hypnomix.workflow import scan_project as SP
         mine = SP.GROUPS
+    elif audio_file:
+        mine = FILE_GROUPS
     else:
         mine = FOLDER_GROUPS if folder else GROUPS
     groups = a.only or mine
     if a.quick:
-        if folder:
-            sys.exit("--quick is for a project (a folder of audio is always measured)")
+        if folder or audio_file:
+            sys.exit("--quick is for a project (audio files are always measured)")
         if reaper:
             quick_groups = SP.QUICK_GROUPS
         else:
@@ -2297,23 +2430,41 @@ def main():
         groups = [g for g in groups if g in quick_groups] or list(quick_groups)
     wrong = [g for g in groups if g not in mine]
     if wrong:
-        sys.exit(f"{', '.join(wrong)}: not a group for a {'folder' if folder else PJ.NAMES[daw] + ' project' if reaper else 'Live set'} (use {', '.join(mine)})")
-    a.ignored_opts = given if folder else []
-    if a.ignored_opts:                         # a folder of recordings is measured file by file: say so, and do not record them
-        print(f"note: {', '.join(a.ignored_opts)} {'is' if len(a.ignored_opts) == 1 else 'are'} not used for a folder of "
-              "recordings (it is measured file by file); to check a bounce, run `hypnomix qc` or `translate` on it")
+        kind_lbl = "an audio file" if audio_file else "a folder" if folder else PJ.NAMES[daw] + " project" if reaper else "a Live set"
+        sys.exit(f"{', '.join(wrong)}: not a group for {kind_lbl} (use {', '.join(mine)})")
+    a.ignored_opts = given if folder else [o for o in given if o != "--like"] if audio_file else []
+    if a.ignored_opts:
+        if audio_file:
+            print(f"note: {', '.join(a.ignored_opts)} {'is' if len(a.ignored_opts) == 1 else 'are'} not used for a single audio file")
+        else:
+            print(f"note: {', '.join(a.ignored_opts)} {'is' if len(a.ignored_opts) == 1 else 'are'} not used for a folder of "
+                  "recordings (it is measured file by file); to check a bounce, run `hypnomix qc` or `translate` on it")
         a.mix = a.ref = a.backing = a.key = None
     alts = PJ.ardour_alternatives(als) if daw == "ardour" else []
     if alts:
         print(f"note: {als.name} holds several HypnoMix Studio snapshots and none is named like the folder: scanning the newest, "
               f"{PJ.ardour_session(als).name} (the others: {', '.join(x.name for x in alts[:4])}); give a .ardour file to choose")
+    od_existed = bool(a.out and Path(a.out).expanduser().exists())
     od = scan_folder(a.out, als)
+    work_audio = None
+    if audio_file:
+        try:
+            work_audio = _prepare_scan_audio(als, od, sub="source")
+        except RuntimeError as e:
+            if not od_existed and not (od / "scan.json").exists():
+                shutil.rmtree(od, ignore_errors=True)
+            sys.exit(str(e))
     from hypnomix.core import paths as _paths
     _paths.OUT = od / "raw" / "tools"                   # a scan writes only under its own folder: a tool that
     os.environ["HYPNOMIX_OUT"] = str(_paths.OUT)        # defaults to hypnomix-out/ (audit does) lands here instead
-    told = told_in_live(als, a) if not folder and not reaper else {}
-    info = {"set": str(als), "scan_dir": str(od.resolve()), "mode": "folder" if folder else daw if reaper else "set", "mix": a.mix, "ref": a.ref, "backing": a.backing, "key": a.key, "lead": None,
-            "set_mtime": als.stat().st_mtime}
+    told = told_in_live(als, a) if not folder and not audio_file and not reaper else {}
+    info = {"set": str(als), "scan_dir": str(od.resolve()),
+            "mode": "file" if audio_file else "folder" if folder else daw if reaper else "set",
+            "mix": None if audio_file else a.mix, "ref": None if audio_file else a.ref,
+            "backing": None if audio_file else a.backing, "key": None if audio_file else a.key,
+            "lead": None, "set_mtime": als.stat().st_mtime}
+    if work_audio is not None and work_audio != als:
+        info["decoded_source"] = str(work_audio)
     if told:
         info["told"] = told
     (od / "raw").mkdir(exist_ok=True)
@@ -2325,7 +2476,7 @@ def main():
             if old.get("group_seconds"):        # the last scan's times stay until this one's replace them
                 info["group_seconds"] = old["group_seconds"]
     since = None
-    if a.since and not folder:
+    if a.since and not folder and not audio_file:
         since = (incremental_plan_project(als, od, Path(a.since).expanduser(), groups, a) if reaper
                  else incremental_plan(als, od, Path(a.since).expanduser(), groups, a))
         groups = since["rerun"]
@@ -2334,7 +2485,7 @@ def main():
     AT.write_json(sj, info)
     if reaper and not a.since:
         SP.save_signatures(PJ.load(als), od)
-    elif not folder and not reaper:
+    elif not folder and not audio_file and not reaper:
         from hypnomix.workflow.quick import keep_snapshot
         keep_snapshot(als, od)              # the next `--since` compares against this copy
     print(f"scanning {als.name}: {', '.join(groups) or 'nothing changed'} → {od}")
@@ -2352,10 +2503,12 @@ def main():
         t0 = time.time()
         fn = {"devices": lambda: g_devices(als, od, a), "names": lambda: g_names(als, od, a), "files": lambda: g_files(als, od, a), "clips": lambda: g_clips(als, od, a),
               "timing": lambda: g_timing(als, od, a, role), "vocals": lambda: g_vocals(als, od, a, role),
-              "effects": lambda: g_effects(als, od, a), "mix": lambda: g_mix(als, od, a),
+              "effects": lambda: g_effects(als, od, a),
+              "mix": lambda: g_mix(als, od, a, mix_path=work_audio if audio_file else None),
               "noise": lambda: g_noise(als, od, a), "intent": lambda: g_intent(als, od, a),
               "structure": lambda: __import__("hypnomix.workflow.quick", fromlist=["g_structure"]).g_structure(als, od, a),
-              "recordings": lambda: g_recordings(als, od, a) if folder else g_recordings_set(als, od, a),
+              "recordings": lambda: (g_recordings_file(als, work_audio, od, a) if audio_file
+                                     else g_recordings(als, od, a) if folder else g_recordings_set(als, od, a)),
               "stems": lambda: (g_stems(als, od, a) if folder else g_stems_set(als, od, a))}[g]
         try:
             f, notes = fn()
@@ -2376,7 +2529,7 @@ def main():
     with ThreadPoolExecutor(max_workers=max(1, min(a.jobs, len(groups) or 1))) as ex:
         list(ex.map(run, groups))
     finish(od, since)
-    if a.devices:
+    if a.devices and not audio_file:
         add_devices(als)
 
 
