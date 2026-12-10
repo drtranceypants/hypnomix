@@ -502,14 +502,13 @@ class AppFlow(unittest.TestCase):
                                     F("tune-Lead", "tune", "pitch", applies="audio")], mode="ardour")
         r = self.review(d)
         by = {f["id"]: f for f in r["findings"]}
-        self.assertEqual((by["clips-1"]["applies_here"], by["order-1"]["applies_here"], by["tune-Lead"]["applies_here"]), ("set", "manual", "blocked"))
+        self.assertEqual((by["clips-1"]["applies_here"], by["order-1"]["applies_here"], by["tune-Lead"]["applies_here"]), ("set", "manual", "audio"))
         plan = self.S.apply_plan(r["findings"], r["decisions"])
         self.assertEqual(([f["id"] for f in plan["auto"]], [f["id"] for f in plan["defmanual"]]), ([], ["order-1"]))
         self.post("/api/decide", dict(dir=str(d), id="tune-Lead", decision="approve"))
         self.post("/api/decide", dict(dir=str(d), id="clips-1", decision="approve"))
-        code, j, _ = self.post("/api/fix", dict(dir=str(d)))
-        self.assertEqual(code, 409)
-        self.assertIn("tune-Lead", j["error"])
+        code, j, _ = self.post("/api/fix", dict(dir=str(d), key="C major"))
+        self.assertEqual(code, 200)
 
     # ---- 3. the song chooser and the file manager
     def test_the_chooser_takes_every_kind_of_project_and_never_fails_silently(self):

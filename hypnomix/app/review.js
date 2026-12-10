@@ -318,7 +318,7 @@ function applyHTML(R) {
       <button type="button" ${nAuto ? '' : 'class="primary" '}data-handoff="${esc(R.dir)}">Make the handoff list</button></p>`;
   }
   if (pl.defManual.length) t += `<p class="banner"><b>${pl.defManual.length} on-by-default step${pl.defManual.length === 1 ? '' : 's'} cannot be written into ${R.kind === 'ardour' ? 'a HypnoMix Studio session' : 'this kind of project'} and will not run:</b> ${pl.defManual.map(f => esc(f.id)).join(', ')}. Do ${pl.defManual.length === 1 ? 'it' : 'them'} by hand (see the handoff list).</p>`;
-  if (pl.blocked.length) t += `<p class="banner bad"><b>${pl.blocked.map(f => esc(f.id)).join(', ')}: tuning is not written into a HypnoMix Studio session yet.</b> Turn ${pl.blocked.length === 1 ? 'it' : 'them'} off (Skip) before applying; the other fixes can go ahead. <button type="button" data-report="banner">Report this</button></p>`;
+  if (pl.blocked.length) t += `<p class="banner bad"><b>${pl.blocked.map(f => esc(f.id)).join(', ')}: cannot be applied automatically here.</b> Turn ${pl.blocked.length === 1 ? 'it' : 'them'} off (Skip) before applying; the other fixes can go ahead. <button type="button" data-report="banner">Report this</button></p>`;
   if (pl.zero.length) t += `<p class="note">${pl.zero.length} item(s) are approved at 0%, so nothing is applied for them: ${pl.zero.map(f => esc(f.id)).join(', ')}.</p>`;
   if (!nAuto) t += `<p><b>Nothing here can be applied automatically.</b>${pl.manual.length ? ' Use the handoff list above.' : ' Approve a fix above (or leave an on-by-default step on).'}</p>`;
   const given = answersGiven();

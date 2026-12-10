@@ -194,8 +194,8 @@ class GroupMetadataAndBatch(unittest.TestCase):
         self.assertEqual(by_id["mpe-1"]["group_key"], by_id["mpe-2"]["group_key"])
         self.assertFalse(by_id["mpe-1"]["scalable"])
 
-        self.assertEqual(by_id["tune-1"]["handling"], "blocked")
-        self.assertFalse(by_id["tune-1"]["scalable"])
+        self.assertEqual(by_id["tune-1"]["handling"], "written")
+        self.assertTrue(by_id["tune-1"]["scalable"])
 
         self.assertEqual(by_id["clips-1"]["handling"], "written")
         self.assertTrue(by_id["clips-1"]["scalable"])
@@ -227,7 +227,7 @@ class GroupMetadataAndBatch(unittest.TestCase):
         self.assertEqual(res["decision"], "approve")
         self.assertEqual(res["amount"], 65)
 
-        # Batch approve at Low (35%), Medium (65%), High (100%) and safe skipping of blocked/info items
+        # Batch approve at Low (35%), Medium (65%), High (100%) and safe skipping of info items (tuning is now approvable!)
         for amt in (35, 65, 100):
             code, batch = DR.handle_post(SV, "/api/dawreview/decide_batch", {
                 "dir": str(d),
@@ -237,8 +237,8 @@ class GroupMetadataAndBatch(unittest.TestCase):
                 "by": "Pat",
             })
             self.assertEqual(code, 200)
-            self.assertEqual(batch["updated"], ["clips-1", "clips-2"])
-            self.assertEqual(batch["skipped_ids"], ["tune-1", "info-1"])
+            self.assertEqual(batch["updated"], ["clips-1", "clips-2", "tune-1"])
+            self.assertEqual(batch["skipped_ids"], ["info-1"])
             self.assertEqual(batch["entries"]["clips-1"]["amount"], amt)
             self.assertEqual(batch["entries"]["clips-1"]["via"], "DAW group")
 

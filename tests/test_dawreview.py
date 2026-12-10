@@ -29,8 +29,9 @@ class Where(unittest.TestCase):
 
     def test_handling(self):
         self.assertEqual(DR.handling({"applies": "set", "edit": {"op": "dip"}})[0], "written")
+        self.assertEqual(DR.handling({"applies": "set", "edit": {"op": "timing"}})[0], "written")
         self.assertEqual(DR.handling({"applies": "set", "track_order": ["0"]})[0], "manual")
-        self.assertEqual(DR.handling({"applies": "audio", "tool": "tune"})[0], "blocked")
+        self.assertEqual(DR.handling({"applies": "audio", "tool": "tune"})[0], "written")
         self.assertEqual(DR.handling({"applies": "audio", "tool": "deess", "run": ["deess"]})[0], "file")
         self.assertEqual(DR.handling({"applies": "answer"})[0], "question")
         self.assertEqual(DR.handling({"applies": "manual"})[0], "manual")
@@ -168,8 +169,8 @@ class Routes(unittest.TestCase):
         dec = json.loads((d / "decisions.json").read_text(encoding="utf-8"))
         self.assertEqual(dec["clips-1"]["decision"], "approve")
         self.assertEqual(dec["tune-Vocals"]["note"], "gentler")
-        with self.assertRaises(ValueError):           # tuning is not written into an Ardour session: no Approve
-            post("/api/dawreview/decide", dict(id="tune-Vocals", decision="approve"))
+        post("/api/dawreview/decide", dict(id="tune-Vocals", decision="approve"))
+        self.assertEqual(json.loads((d / "decisions.json").read_text(encoding="utf-8"))["tune-Vocals"]["decision"], "approve")
         post("/api/dawreview/decide", dict(id="tune-Vocals", decision="clear"))
         self.assertNotIn("tune-Vocals", json.loads((d / "decisions.json").read_text(encoding="utf-8")))
         r = post("/api/dawreview/apply", {})
@@ -196,8 +197,8 @@ class Routes(unittest.TestCase):
         self.assertEqual((dec["key-1"]["decision"], dec["key-1"]["note"]), ("approve", "F#"))
         r = post("/api/dawreview/decide_batch", dict(items=[dict(id="key-1", decision="approve")]))
         self.assertIn("key-1", json.dumps(r))      # skipped without an answer in the batch
-        with self.assertRaises(ValueError):           # tuning stays blocked, answer or not
-            post("/api/dawreview/decide", dict(id="tune-Vocals", decision="approve", note="F#"))
+        post("/api/dawreview/decide", dict(id="tune-Vocals", decision="approve", note="F#"))
+        self.assertEqual(json.loads((d / "decisions.json").read_text(encoding="utf-8"))["tune-Vocals"]["decision"], "approve")
 
     def test_live_fixes_follow_the_new_snapshot(self):
         d = self._scan()
