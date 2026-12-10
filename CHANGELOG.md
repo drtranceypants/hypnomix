@@ -5,6 +5,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Update the app and every installed plug-in from inside HypnoMix** (`app/plugin_updates.py`, `app/update.py`, `app/update.js`, `app/daw/js/updates.js`): HypnoMix now notices when an installed Max for Live device, the REAPER effects, the AbletonOSC remote script or the added Studio engine is older than the app, and offers **Update all**; **Update app and plug-ins** installs the new version and brings the plug-ins up to date on its first start. Old files are kept in `~/.hypnomix/backups`, nothing that wasn't installed is added, and a part updated by a newer version is never put back. The check repeats while the app stays open (GitHub is still asked at most once a day), and the Studio view now shows update notices too.
+
 ### Fixed
 
 - **Cleaner saturation in the Entrancer (HypnoMix Studio):** the Tape and Warm modes, and Warmth with either of them selected, now run at twice the sample rate, so driving them folds far less false tone back into the audible band (about 25 to 30 dB less on high notes at full drive). The very top is a little brighter than before, and these modes use somewhat more processor. Tube mode sounds exactly as before.

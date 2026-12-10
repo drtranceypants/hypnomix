@@ -309,6 +309,7 @@ def view():
                 kind=kind(), no_download=no_download,
                 one_click=bool(newer and a), size=size if isinstance(size, int) else 0, page=page,
                 notes=str(s.get("notes", "")), published=str(s.get("published", "")), checked=s.get("checked", 0),
+                plugins_after=bool(s.get("plugins_after")), plugins_result=s.get("plugins_result"),
                 error=str(s.get("error", "")), job=dict(JOB))
 
 
@@ -318,6 +319,11 @@ def settings(body):
         s["auto"] = bool(body["auto"])
     if body.get("skip"):
         s["skip"] = s.get("latest", "")
+        s.pop("plugins_after", None)
+    if body.get("plugins_after"):                               # "Update app and plug-ins": the new version does the rest
+        s["plugins_after"] = s.get("latest", "")
+    if body.get("seen_result"):
+        s.pop("plugins_result", None)
     save(s)
     return view()
 
@@ -330,15 +336,42 @@ def prune():
             f.unlink(missing_ok=True)
 
 
+def apply_pending():
+    """The first start of a new version after "Update app and plug-ins": update the installed plug-ins too."""
+    want = load().get("plugins_after")
+    if not good_tag(want) or vkey(current()) < vkey(want):      # not asked for, or the new version isn't installed yet
+        return None
+    from hypnomix.app import plugin_updates as PU
+    res = PU.update_all()
+    s = load()
+    s.pop("plugins_after", None)
+    s["plugins_result"] = {k: res[k] for k in ("updated", "failed", "restart")}
+    save(s)
+    return res
+
+
+RECHECK_S = 3600                          # an app left open looks again hourly; check() still asks GitHub once a day at most
+
+
 def check_in_background():
-    """At app start: remove installed installers, then a quiet daily check that never slows the page down."""
+    """At app start: remove installed installers, finish "Update app and plug-ins", then a quiet daily check, repeated
+    while the app stays open, that never slows the page down."""
     def run():
         paths.tighten_home()
         try:
             prune()
         except OSError:
             pass
-        check(False)
+        try:
+            apply_pending()
+        except Exception as e:
+            print(f"hypnomix: couldn't update the plug-ins: {e}")
+        while True:
+            try:
+                check(False)
+            except Exception as e:
+                print(f"hypnomix: couldn't check for updates: {e}")
+            time.sleep(RECHECK_S)
     threading.Thread(target=run, daemon=True).start()
 
 
@@ -648,6 +681,9 @@ def install(path=None):
 def handle_get(path, q):
     if path == "/api/update/state":
         return 200, view()
+    if path == "/api/update/plugins":
+        from hypnomix.app import plugin_updates as PU
+        return 200, PU.state()
     if path == "/update.js":
         return 200, Path(__file__).with_name("update.js").read_bytes(), "text/javascript; charset=utf-8"
     return None
@@ -659,6 +695,9 @@ def handle_post(path, body):
             return 200, check(True)
         if path == "/api/update/settings":
             return 200, settings(body)
+        if path == "/api/update/plugins":
+            from hypnomix.app import plugin_updates as PU
+            return 200, PU.skip() if body.get("skip") else PU.update_all()
         if path == "/api/update/download":
             return 200, download()
         if path == "/api/update/install":
