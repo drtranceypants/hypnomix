@@ -11,10 +11,24 @@
   const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent || '');
   const MOD = IS_MAC ? '⌘' : 'Ctrl+';
   const ALT_MOD = IS_MAC ? '⌥⌘' : 'Ctrl+Alt+';
-  let root, body, input, pal, tagEl, modeEl, expandBtn, workingPill, voiceBtn, speakBtn, voiceBar, voiceBarText, inputBoxEl, tab = 'chat', palItems = [], palIdx = 0, palOpen = false;
+  let root, body, input, pal, tagEl, modeEl, expandBtn, workingPill, voiceBtn, talkCtaBtn, speakBtn, voiceBar, voiceBarText, inputBoxEl, tab = 'chat', palItems = [], palIdx = 0, palOpen = false;
   let soloChatExpanded = false;
   let awaitingReplyPopup = false;
   let lastSpokenRealId = 0;
+  let uiActionsBootstrapped = false;
+  const executedUiActionIds = Object.create(null);
+  const quickAi = {
+    checked: false,
+    unconfigured: false,
+    prevProvider: 'anthropic',
+    clis: [],
+    dismissed: false,
+    forceOpen: false,
+    busy: false,
+    error: '',
+    connectedMsg: '',
+    listenEnabled: false,
+  };
   const msgs = []; // { role, html | card }
   const cards = [];
 
@@ -99,6 +113,7 @@
           { sep: true },
           { label: (window.HXVoice && window.HXVoice.isListening()) ? 'Stop Voice Mode (' + (IS_MAC ? '⌥⇧V' : 'Alt+Shift+V') + ')' : 'Voice Mode — Talk to Assistant (' + (IS_MAC ? '⌥⇧V' : 'Alt+Shift+V') + ')', checked: !!(window.HXVoice && window.HXVoice.isListening()), run: () => toggleVoice() },
           { label: 'Read Replies Aloud', checked: !!(window.HXVoice && window.HXVoice.isSpeakEnabled()), run: () => toggleSpeak() },
+          { label: 'Connect Free Google AI…', run: () => openQuickAiCard() },
           { sep: true },
           { label: isFloat ? 'Dock window' : 'Float window', checked: isFloat, run: () => HX.toggleAssistantFloat && HX.toggleAssistantFloat() },
           { label: isBot ? 'Move to sidebar' : 'Move to bottom bar', run: () => { if (isFloat && HX.toggleAssistantFloat) HX.toggleAssistantFloat(false); HX.toggleAssistantBottomDock && HX.toggleAssistantBottomDock(); } },
@@ -125,6 +140,12 @@
         voiceBtn.classList.toggle('listening', !!active);
         voiceBtn.setAttribute('aria-pressed', String(!!active));
         voiceBtn.title = active ? 'Listening… click to send/stop (' + (IS_MAC ? '⌥⇧V' : 'Alt+Shift+V') + ')' : 'Voice Mode: talk to AI Assistant (' + (IS_MAC ? '⌥⇧V' : 'Alt+Shift+V') + ')';
+      }
+      if (talkCtaBtn) {
+        if (talkCtaBtn.classList) talkCtaBtn.classList.toggle('listening', !!active);
+        if (talkCtaBtn.setAttribute) talkCtaBtn.setAttribute('aria-pressed', String(!!active));
+        const lbl = talkCtaBtn.querySelector && talkCtaBtn.querySelector('.as-talk-lbl');
+        if (lbl) lbl.textContent = active ? 'Listening…' : 'Talk to AI';
       }
       if (inputBoxEl) inputBoxEl.classList.toggle('listening', !!active);
       if (voiceBar) {
@@ -179,6 +200,29 @@
     HX.toggleAssistantVoice = toggleVoice;
     HX.toggleAssistantSpeak = toggleSpeak;
 
+    talkCtaBtn = h('button.as-float-btn.as-talk-cta#asTalkCta', {
+      type: 'button',
+      'aria-label': 'Talk to AI (Voice Mode)',
+      'aria-pressed': 'false',
+      title: 'Talk to AI Assistant with your voice (' + (IS_MAC ? '⌥⇧V' : 'Alt+Shift+V') + ')',
+      'data-info': 'Talk to AI: speak any question or Studio command (' + (IS_MAC ? '⌥⇧V' : 'Alt+Shift+V') + ')',
+      style: {
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: '4px',
+        padding: '0 8px',
+        borderRadius: '99px',
+        border: '1px solid rgba(176,152,240,0.45)',
+        background: 'rgba(176,152,240,0.14)',
+        color: 'var(--tx0, #f2eee6)',
+        fontSize: '11px',
+        fontWeight: '600',
+        whiteSpace: 'nowrap',
+        flexShrink: '0',
+      },
+      onclick: (e) => { e.stopPropagation(); toggleVoice(); },
+    }, micSvg(), h('span.as-talk-lbl', null, 'Talk to AI'));
+
     speakBtn = h('button.as-float-btn.as-speak-btn#asSpeakBtn', {
       type: 'button',
       title: 'Read Replies Aloud: OFF (click to hear Assistant replies)',
@@ -196,7 +240,7 @@
       'data-info': 'Minimize AI Chat · ' + ALT_MOD + 'A brings it back',
       onclick: (e) => { e.stopPropagation(); HX.toggleDock && HX.toggleDock(); },
     }, '−');
-    const headEl = h('div.as-head', null, titleBtn, modeEl, tagEl, workingPill, expandBtn, speakBtn, floatBtn, menuBtn, minBtn);
+    const headEl = h('div.as-head', null, titleBtn, modeEl, tagEl, workingPill, talkCtaBtn, expandBtn, speakBtn, floatBtn, menuBtn, minBtn);
     root.append(headEl);
     body = h('div.as-body');
     root.append(body);
@@ -631,7 +675,7 @@
 
     /* Header pointer drag: drags when floating, OR auto-undocks into floating window when dragged > 7px from ANY dock */
     headEl.ondblclick = (e) => {
-      if (e.target && e.target.closest && e.target.closest('#asFloatBtn, #asMenuBtn, #asMinBtn')) return;
+      if (e.target && e.target.closest && e.target.closest('#asTalkCta, #asExpandBtn, #asSpeakBtn, #asFloatBtn, #asMenuBtn, #asMinBtn')) return;
       if (app && app.classList.contains('as-floating')) {
         setFloating(false);
         HX.toast && HX.toast('Assistant docked', 1400);
@@ -640,7 +684,7 @@
     headEl.onpointerdown = (e) => {
       if (isResizingAs) return;
       if (e.button !== 0) return;
-      if (e.target && e.target.closest && e.target.closest('#asFloatBtn, #asMenuBtn, #asMinBtn, .as-resize, .as-w-resize, .as-float-resize, input, select')) return;
+      if (e.target && e.target.closest && e.target.closest('#asTalkCta, #asExpandBtn, #asSpeakBtn, #asFloatBtn, #asMenuBtn, #asMinBtn, .as-resize, .as-w-resize, .as-float-resize, input, select')) return;
       if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
       const startX = e.clientX, startY = e.clientY;
       const wasFloating = !!(app && app.classList.contains('as-floating'));
@@ -873,7 +917,7 @@
     /* a Hear it left by an earlier copy of this page (a reload) is put back now, not only when its heartbeat runs out */
     if (HX.api.inApp) HX.api.post('/api/chat/preview', { end: true, why: 'the page was opened' }).catch(() => {});
     window.addEventListener('pagehide', () => { if (PV.id && HX.api.inApp) HX.api.post('/api/chat/preview', { id: PV.id, end: true, why: 'the page closed' }).catch(() => {}); });
-    ai('<b>' + HX.esc(S.session.name) + '</b> · ' + S.session.tracks.length + ' tracks, ' + S.session.tempo + ' BPM. Try one:', ['Make the lead vocal sit forward', 'More space on the harmonies', 'Check the vocal levels line to line', 'Turn the keys down 2 dB', 'Scan the mix']);
+    ai('<b>' + HX.esc(S.session.name) + '</b> · ' + S.session.tracks.length + ' tracks, ' + S.session.tempo + ' BPM. Ask me how to find anything or tell me what to open:', starterChips());
     greeting = msgs[msgs.length - 1];
     renderBody();
     const rafFit = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => setTimeout(fn, 0);
@@ -938,7 +982,11 @@
       if (!S.log.length) log.append(h('div.msg.sys', null, 'No engine calls yet. Press Space, move a fader, or approve a change.'));
       S.log.slice(-200).forEach((r) => log.append(h('div.row', null, h('span.ts', null, r.ts), h('span.src.' + r.src, null, r.src === 'mcp' ? 'MCP' : r.src === 'err' ? 'ERR' : 'mock'), h('span.body', null, r.text))));
       body.append(log);
-    } else msgs.forEach((m) => body.append(m.card ? cardEl(m.card) : msgEl(m)));
+    } else {
+      if (shouldShowQuickAiCard()) body.append(buildQuickAiCard());
+      if (quickAi.connectedMsg) body.append(buildQuickAiSuccessBanner());
+      msgs.forEach((m) => body.append(m.card ? cardEl(m.card) : msgEl(m)));
+    }
     body.scrollTop = body.scrollHeight;
   }
   function msgEl(m) {
@@ -1134,17 +1182,827 @@
   }
   const clipOp = (t, name, add) => { const c = t && t.clips.find((c) => c.name === name); return c ? { trackId: t.id, param: 'clipGain', key: c.id, after: Math.round((c.gainDb + add) * 10) / 10 } : null; };
 
+  /* ── Inline 2-step Free Google Gemini Setup Card & beginner starter chips ── */
+  function isSimpleLayoutActive() {
+    if (HX.layoutMode && typeof HX.layoutMode.get === 'function') return HX.layoutMode.get() === 'simple';
+    if (typeof document !== 'undefined' && document && document.documentElement && document.documentElement.dataset) {
+      return document.documentElement.dataset.layoutMode === 'simple';
+    }
+    return false;
+  }
+  function starterChips() {
+    const modeChip = isSimpleLayoutActive() ? 'Switch to Advanced mode' : 'Switch to Simple mode';
+    return ['New project', 'Open existing session', modeChip, 'Switch to GB-style', 'Where is Export?', 'Open DJ Mode'];
+  }
+  function isAiUnconfigured(st) {
+    if (!st || !st.settings) return false;
+    const s = st.settings;
+    const provs = Array.isArray(s.providers) ? s.providers : [];
+    const cur = provs.find((x) => x && x.id === s.provider);
+    const clis = Array.isArray(st.clis) ? st.clis : (Array.isArray(s.clis) ? s.clis : []);
+    if (cur && cur.id === 'cli') {
+      return !clis.some((c) => c && c.available && (!cur.model || c.id === cur.model));
+    }
+    if (cur && (cur.key_hint || cur.no_key)) return false;
+    if (provs.some((x) => x && x.key_hint)) return false;
+    return true;
+  }
+  function shouldShowQuickAiCard() {
+    return !!(HX.api && HX.api.inApp && ((quickAi.unconfigured && !quickAi.dismissed) || quickAi.forceOpen));
+  }
+  function openQuickAiCard() {
+    quickAi.forceOpen = true;
+    quickAi.dismissed = false;
+    quickAi.error = '';
+    const appEl = HX.$('#app');
+    if (appEl && appEl.classList && appEl.classList.contains('dock-min') && HX.toggleDock) HX.toggleDock();
+    if (HX.showAssistantInClip) HX.showAssistantInClip();
+    if (appEl && appEl.classList && appEl.classList.contains('as-solo-compact') && HX.setSoloAssistantExpanded) HX.setSoloAssistantExpanded(true);
+    setTab('chat');
+    renderBody();
+  }
+  function sanitizeKeyError(err, rawKey) {
+    let msg = String((err && err.message) || err || 'Could not connect. Check your key and try again.');
+    if (rawKey && rawKey.length >= 4) msg = msg.split(rawKey).join('[key]');
+    msg = msg.replace(/AIza[0-9A-Za-z_-]{8,}/g, '[key]');
+    const m = msg.match(/^.*?[.!?](?=\s+|$)/);
+    return (m ? m[0] : msg).slice(0, 180);
+  }
+  async function submitQuickGeminiKey(rawKeyInput, listenChecked) {
+    const key = String(rawKeyInput || '').trim();
+    if (!key) {
+      quickAi.error = 'Paste your Google Gemini API key first.';
+      renderBody();
+      return false;
+    }
+    const prevProvider = quickAi.prevProvider || 'anthropic';
+    quickAi.busy = true;
+    quickAi.error = '';
+    quickAi.listenEnabled = !!listenChecked;
+    renderBody();
+    const payload = { provider: 'gemini', key: key, model: 'gemini-flash-latest' };
+    if (listenChecked) payload.listen_provider = 'gemini';
+    let saved = false;
+    try {
+      const savedView = await HX.api.post('/api/chat/settings', payload);
+      saved = true;
+      const testRes = await HX.api.post('/api/chat/models', { provider: 'gemini' });
+      if (testRes && testRes.error) throw new Error(testRes.error);
+      quickAi.busy = false;
+      quickAi.unconfigured = false;
+      quickAi.forceOpen = false;
+      quickAi.dismissed = false;
+      quickAi.error = '';
+      quickAi.connectedMsg = 'Free Google Gemini AI is live! Talk or type anything below.';
+      if (HX.emit) HX.emit('chat-settings', savedView);
+      await realPoll(true);
+      if (!R.on) {
+        R.on = true;
+        R.label = 'Google Gemini · gemini-flash-latest';
+        setTag();
+      }
+      renderBody();
+      return true;
+    } catch (err) {
+      if (saved) {
+        const revert = { provider: 'gemini', forget: true };
+        if (listenChecked) revert.listen_provider = '';
+        await HX.api.post('/api/chat/settings', revert).catch(() => {});
+        if (prevProvider && prevProvider !== 'gemini') {
+          await HX.api.post('/api/chat/settings', { provider: prevProvider }).catch(() => {});
+        }
+      }
+      quickAi.busy = false;
+      quickAi.error = sanitizeKeyError(err, key);
+      renderBody();
+      return false;
+    }
+  }
+  async function activateQuickCli(cli) {
+    if (!cli || !cli.id) return false;
+    const prevProvider = quickAi.prevProvider || 'anthropic';
+    quickAi.busy = true;
+    quickAi.error = '';
+    renderBody();
+    let saved = false;
+    try {
+      const savedView = await HX.api.post('/api/chat/settings', { provider: 'cli', model: cli.id });
+      saved = true;
+      const testRes = await HX.api.post('/api/chat/models', { provider: 'cli' });
+      if (testRes && testRes.error) throw new Error(testRes.error);
+      quickAi.busy = false;
+      quickAi.unconfigured = false;
+      quickAi.forceOpen = false;
+      quickAi.dismissed = false;
+      quickAi.error = '';
+      quickAi.connectedMsg = (cli.name || cli.id) + ' is live! Talk or type anything below.';
+      if (HX.emit) HX.emit('chat-settings', savedView);
+      await realPoll(true);
+      if (!R.on) {
+        R.on = true;
+        R.label = 'Installed AI CLI · ' + cli.id;
+        setTag();
+      }
+      renderBody();
+      return true;
+    } catch (err) {
+      if (saved && prevProvider && prevProvider !== 'cli') {
+        await HX.api.post('/api/chat/settings', { provider: prevProvider }).catch(() => {});
+      }
+      quickAi.busy = false;
+      quickAi.error = sanitizeKeyError(err, '');
+      renderBody();
+      return false;
+    }
+  }
+  function buildQuickAiSuccessBanner() {
+    return h('div.msg.ai#asQuickAiSuccess', {
+      role: 'status',
+      style: {
+        border: '1px solid rgba(86,185,134,0.55)',
+        background: 'rgba(86,185,134,0.12)',
+        color: 'var(--tx0, #f2eee6)',
+        borderRadius: '8px',
+        padding: '8px 10px',
+      },
+    }, h('b', { style: { color: '#56b986' } }, '✓ '), quickAi.connectedMsg);
+  }
+  function buildQuickAiCard() {
+    const keyInput = h('input#asQuickGeminiKey', {
+      type: 'password',
+      placeholder: 'Paste your key (starts with AIza…)',
+      autocomplete: 'off',
+      spellcheck: 'false',
+      'aria-label': 'Google Gemini API key',
+      disabled: quickAi.busy ? true : undefined,
+      style: {
+        flex: '1 1 160px',
+        minWidth: '0',
+        height: '28px',
+        padding: '0 8px',
+        borderRadius: '6px',
+        border: '1px solid var(--line2, #3a3f4b)',
+        background: 'var(--bg0, #12151c)',
+        color: 'var(--tx0, #f2eee6)',
+        fontSize: '12px',
+      },
+      onkeydown: (e) => {
+        if (e && e.key === 'Enter') {
+          e.preventDefault();
+          const v = keyInput.value;
+          keyInput.value = '';
+          submitQuickGeminiKey(v, !!(listenCb && listenCb.checked));
+        }
+      },
+    });
+    const listenCb = h('input#asQuickGeminiListen', {
+      type: 'checkbox',
+      checked: quickAi.listenEnabled ? true : undefined,
+      onchange: (e) => { quickAi.listenEnabled = !!(e && e.target && e.target.checked); },
+    });
+    const saveBtn = h('button.btn.ai#asQuickGeminiSave', {
+      type: 'button',
+      disabled: quickAi.busy ? true : undefined,
+      onclick: () => {
+        const v = keyInput.value;
+        keyInput.value = '';
+        submitQuickGeminiKey(v, !!(listenCb && listenCb.checked));
+      },
+    }, quickAi.busy ? 'Connecting…' : 'Activate Free AI');
+
+    const card = h('div.card.as-quick-ai#asQuickAiCard', {
+      style: {
+        border: '1px solid rgba(176,152,240,0.45)',
+        borderRadius: '8px',
+        background: 'var(--bg1, #191d26)',
+        padding: '10px',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '8px',
+      },
+    });
+    card.append(
+      h('div.card-h', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', padding: '0', borderBottom: 'none' } },
+        h('b', null, 'Turn on Free AI (Google Gemini)'),
+        h('span', {
+          style: {
+            fontSize: '10px',
+            fontWeight: '600',
+            padding: '2px 7px',
+            borderRadius: '99px',
+            background: 'rgba(86,185,134,0.18)',
+            border: '1px solid rgba(86,185,134,0.5)',
+            color: '#56b986',
+            whiteSpace: 'nowrap',
+          },
+        }, 'Free · No card')),
+      h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } },
+        h('a.btn#asQuickGeminiLink', {
+          href: 'https://aistudio.google.com/apikey',
+          target: '_blank',
+          rel: 'noopener',
+          style: {
+            display: 'inline-flex',
+            alignItems: 'center',
+            textDecoration: 'none',
+            fontWeight: '600',
+            padding: '4px 10px',
+            borderRadius: '6px',
+            border: '1px solid rgba(176,152,240,0.5)',
+            background: 'rgba(176,152,240,0.14)',
+            color: 'var(--tx0, #f2eee6)',
+          },
+        }, '1. Get Free Google Key ↗')),
+      h('div', { style: { display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' } },
+        keyInput,
+        saveBtn),
+      h('label', { style: { display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '11px', color: 'var(--tx2, #a8b0bf)', cursor: 'pointer' } },
+        listenCb,
+        'Let AI listen to my mixes too (optional)'),
+      h('div#asQuickGeminiErr', {
+        role: 'alert',
+        hidden: !quickAi.error,
+        style: { color: '#e05a54', fontSize: '11px', lineHeight: '1.35' },
+      }, quickAi.error || '')
+    );
+
+    if (quickAi.clis && quickAi.clis.length) {
+      const primaryCli = quickAi.clis[0];
+      const cliRow = h('div', { style: { display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' } },
+        h('button.btn.ghost#asQuickCliBtn', {
+          type: 'button',
+          disabled: quickAi.busy ? true : undefined,
+          onclick: () => activateQuickCli(primaryCli),
+        }, 'Or use installed ' + (primaryCli.name || primaryCli.id) + ' (no key needed)'));
+      quickAi.clis.slice(1).forEach((extraCli) => {
+        cliRow.append(h('button.btn.ghost', {
+          type: 'button',
+          disabled: quickAi.busy ? true : undefined,
+          onclick: () => activateQuickCli(extraCli),
+        }, 'Use ' + (extraCli.name || extraCli.id)));
+      });
+      card.append(cliRow);
+    }
+
+    card.append(
+      h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', paddingTop: '4px', borderTop: '1px solid var(--line, rgba(255,255,255,0.08))', fontSize: '11px' } },
+        h('button.btn.ghost#asQuickAiOther', {
+          type: 'button',
+          style: { fontSize: '11px', padding: '2px 6px' },
+          onclick: () => {
+            if (typeof window.openSetup === 'function') window.openSetup();
+            else if (HX.openAppOverlay) HX.openAppOverlay('setup');
+          },
+        }, 'Other AI / Ollama…'),
+        h('button.btn.ghost#asQuickAiSkip', {
+          type: 'button',
+          style: { fontSize: '11px', padding: '2px 6px' },
+          onclick: () => {
+            quickAi.dismissed = true;
+            quickAi.forceOpen = false;
+            quickAi.error = '';
+            renderBody();
+          },
+        }, 'Skip for now'))
+    );
+    return card;
+  }
+
+  /* ── Safe Allowlisted Studio UI Action Executor (deduped by item.id) ── */
+  function findSelectedOrFirstAudioClip() {
+    if (S && S.ui && S.ui.clipId && HX.findClip) {
+      const hit = HX.findClip(S.ui.clipId);
+      if (hit && hit.clip && hit.clip.kind === 'audio') return hit;
+    }
+    const tracks = (S && S.session && Array.isArray(S.session.tracks)) ? S.session.tracks : [];
+    for (let i = 0; i < tracks.length; i++) {
+      const t = tracks[i];
+      const clips = (t && Array.isArray(t.clips)) ? t.clips : [];
+      for (let j = 0; j < clips.length; j++) {
+        if (clips[j] && clips[j].kind === 'audio') return { track: t, clip: clips[j] };
+      }
+    }
+    return null;
+  }
+  function executeAssistantUiAction(item) {
+    if (!item || typeof item !== 'object' || typeof item.action !== 'string') {
+      return { ok: false, error: 'Invalid UI action' };
+    }
+    const id = item.id ? String(item.id) : '';
+    if (id && executedUiActionIds[id]) {
+      return { ok: true, skipped: true, id: id, action: item.action };
+    }
+    if (id) executedUiActionIds[id] = true;
+    const act = String(item.action).trim().toLowerCase();
+    const p = (item.params && typeof item.params === 'object') ? item.params : {};
+    const appEl = HX.$('#app');
+    let ran = false;
+
+    switch (act) {
+      case 'set_view': {
+        const v = String(p.view || '').trim().toLowerCase();
+        if (!v) return { ok: false, error: 'Missing view' };
+        if (v === 'looper' && typeof HX.openLooperView === 'function') { HX.openLooperView(); ran = true; }
+        else if (typeof HX.setView === 'function') { HX.setView(v); ran = true; }
+        break;
+      }
+      case 'set_layout_mode': {
+        const m = String(p.mode || '').trim().toLowerCase();
+        if (m !== 'simple' && m !== 'advanced') return { ok: false, error: 'Invalid layout mode' };
+        if (HX.layoutMode && typeof HX.layoutMode.set === 'function') { HX.layoutMode.set(m); ran = true; }
+        else if (typeof HX.setLayoutMode === 'function') { HX.setLayoutMode(m); ran = true; }
+        else {
+          if (typeof document !== 'undefined' && document && document.documentElement && document.documentElement.dataset) {
+            document.documentElement.dataset.layoutMode = m;
+          }
+          try { if (typeof localStorage !== 'undefined' && localStorage) localStorage.setItem('hx_layout_mode', m); } catch (_) {}
+          if (HX.emit) HX.emit('layout-mode', m);
+          ran = true;
+        }
+        break;
+      }
+      case 'set_emulator': {
+        const emu = String(p.emulator || '').trim().toLowerCase();
+        if (!emu) return { ok: false, error: 'Missing emulator' };
+        if (HX.emulator && typeof HX.emulator.set === 'function') { HX.emulator.set(emu); ran = true; }
+        else if (typeof HX.setEmulator === 'function') { HX.setEmulator(emu); ran = true; }
+        else {
+          if (typeof document !== 'undefined' && document && document.documentElement && document.documentElement.dataset) {
+            document.documentElement.dataset.emulator = emu;
+          }
+          try { if (typeof localStorage !== 'undefined' && localStorage) localStorage.setItem('hx_emulator', emu); } catch (_) {}
+          ran = true;
+        }
+        break;
+      }
+      case 'toggle_panel': {
+        const panel = String(p.panel || '').trim().toLowerCase();
+        const hasVis = typeof p.visible === 'boolean';
+        if (panel === 'browser') {
+          const isHidden = !!(appEl && appEl.classList && appEl.classList.contains('browser-min'));
+          if (!hasVis || (p.visible && isHidden) || (!p.visible && !isHidden)) {
+            if (typeof HX.toggleBrowser === 'function') HX.toggleBrowser();
+            else if (appEl && appEl.classList) appEl.classList.toggle('browser-min');
+          }
+          ran = true;
+        } else if (panel === 'devices') {
+          const isHidden = !!(appEl && appEl.classList && appEl.classList.contains('bottom-min'));
+          if (!hasVis || (p.visible && isHidden) || (!p.visible && !isHidden)) {
+            if (typeof HX.toggleBottom === 'function') HX.toggleBottom();
+          }
+          ran = true;
+        } else if (panel === 'assistant') {
+          const isHidden = !!(appEl && appEl.classList && appEl.classList.contains('dock-min'));
+          if (!hasVis || (p.visible && isHidden) || (!p.visible && !isHidden)) {
+            if (typeof HX.toggleDock === 'function') HX.toggleDock();
+          }
+          ran = true;
+        } else if (panel === 'push3') {
+          if (HX.push3 && typeof HX.push3.toggle === 'function') {
+            const isOpen = !!(HX.push3.isOpen && HX.push3.isOpen());
+            if (!hasVis || (p.visible && !isOpen) || (!p.visible && isOpen)) HX.push3.toggle();
+            ran = true;
+          } else if (HX.controllerCompanion && typeof HX.controllerCompanion.open === 'function') {
+            if (hasVis && !p.visible && typeof HX.controllerCompanion.close === 'function') HX.controllerCompanion.close();
+            else HX.controllerCompanion.open('push3');
+            ran = true;
+          } else if (typeof HX.setView === 'function') {
+            HX.setView('controller');
+            ran = true;
+          }
+        }
+        break;
+      }
+      case 'open_dialog': {
+        const dlg = String(p.dialog || '').trim().toLowerCase();
+        if (dlg === 'open_session') {
+          if (typeof HX.openExistingSessionDialog === 'function') { HX.openExistingSessionDialog(); ran = true; }
+          else if (typeof HX.openOpenSetDialog === 'function') { HX.openOpenSetDialog(); ran = true; }
+        } else if (dlg === 'new_project') {
+          if (typeof HX.startQuickNewProject === 'function') { HX.startQuickNewProject(); ran = true; }
+          else if (typeof HX.openNewSetDialog === 'function') { HX.openNewSetDialog(); ran = true; }
+        } else if (dlg === 'new_set_dialog') {
+          if (typeof HX.openNewSetDialog === 'function') { HX.openNewSetDialog(); ran = true; }
+          else if (typeof HX.startQuickNewProject === 'function') { HX.startQuickNewProject(); ran = true; }
+        } else if (dlg === 'import_project') {
+          if (typeof HX.importProject === 'function') { HX.importProject('', false); ran = true; }
+          else { const b = HX.$('#btnFileImportProject'); if (b && b.click) { b.click(); ran = true; } }
+        } else if (dlg === 'export') {
+          if (HX.exportDialog && typeof HX.exportDialog.open === 'function') { HX.exportDialog.open(); ran = true; }
+          else { const b = HX.$('#btnQuickExport'); if (b && b.click) { b.click(); ran = true; } }
+        } else if (dlg === 'settings') {
+          if (typeof HX.openSettings === 'function') { HX.openSettings(p.tab); ran = true; }
+          else if (HX.settings && typeof HX.settings.open === 'function') { HX.settings.open(p.tab); ran = true; }
+          else { const b = HX.$('#btnSettings'); if (b && b.click) { b.click(); ran = true; } }
+        } else if (dlg === 'shortcuts') {
+          if (typeof HX.openShortcuts === 'function') { HX.openShortcuts(); ran = true; }
+          else if (typeof HX.showHelp === 'function') { HX.showHelp(); ran = true; }
+        } else if (dlg === 'templates') {
+          if (HX.templates && typeof HX.templates.open === 'function') { HX.templates.open(); ran = true; }
+          else if (HX.templates && typeof HX.templates.openModal === 'function') { HX.templates.openModal(); ran = true; }
+        } else if (dlg === 'tour') {
+          if (HX.tour && typeof HX.tour.open === 'function') { HX.tour.open(); ran = true; }
+          else { const b = HX.$('#btnTour'); if (b && b.click) { b.click(); ran = true; } }
+        } else if (dlg === 'setup') {
+          if (typeof window.openSetup === 'function') { window.openSetup(); ran = true; }
+          else if (typeof HX.openAppOverlay === 'function') { HX.openAppOverlay('setup'); ran = true; }
+        } else if (dlg === 'hypnojam') {
+          if (typeof HX.openHypnoJam === 'function') { HX.openHypnoJam(); ran = true; }
+          else if (HX.hypnoJam && typeof HX.hypnoJam.open === 'function') { HX.hypnoJam.open(); ran = true; }
+        } else if (dlg === 'stem_separate') {
+          if (typeof HX.openStemSeparate === 'function') { HX.openStemSeparate(p.mode || '4stem'); ran = true; }
+          else if (HX.stemSeparate && typeof HX.stemSeparate.separateClip === 'function') {
+            const hit = findSelectedOrFirstAudioClip();
+            if (hit) { HX.stemSeparate.separateClip(hit.track, hit.clip, p.mode || '4stem'); ran = true; }
+            else { HX.toast && HX.toast('Select an audio clip first to separate stems', 3000); ran = true; }
+          }
+        } else if (dlg === 'slice_midi') {
+          if (typeof HX.openSliceMidi === 'function') { HX.openSliceMidi(p.mode || 'melody'); ran = true; }
+          else if (HX.sliceMidi) {
+            const hit = findSelectedOrFirstAudioClip();
+            if (hit) {
+              const md = p.mode || 'melody';
+              if (md === 'transients' && typeof HX.sliceMidi.sliceClip === 'function') HX.sliceMidi.sliceClip(hit.track, hit.clip, 'transients');
+              else if (typeof HX.sliceMidi.convertClip === 'function') HX.sliceMidi.convertClip(hit.track, hit.clip, md);
+              ran = true;
+            } else { HX.toast && HX.toast('Select an audio clip first for Audio-to-MIDI', 3000); ran = true; }
+          }
+        } else if (dlg === 'arranger') {
+          if (typeof HX.openArranger === 'function') { HX.openArranger(); ran = true; }
+          else if (HX.arranger && typeof HX.arranger.open === 'function') { HX.arranger.open(); ran = true; }
+        } else if (dlg === 'groove_drummer') {
+          if (typeof HX.openGrooveDrummer === 'function') { HX.openGrooveDrummer(); ran = true; }
+          else if (HX.grooveDrummer && typeof HX.grooveDrummer.open === 'function') { HX.grooveDrummer.open(); ran = true; }
+        } else if (dlg === 'auto_scenes') {
+          if (typeof HX.autoScenesRun === 'function') { HX.autoScenesRun(); ran = true; }
+          else if (typeof HX.setView === 'function') { HX.setView('session'); ran = true; }
+        } else if (dlg === 'theme') {
+          if (HX.themes && typeof HX.themes.openPopover === 'function') { HX.themes.openPopover(HX.$('#btnTheme')); ran = true; }
+          else { const b = HX.$('#btnTheme'); if (b && b.click) { b.click(); ran = true; } }
+        }
+        break;
+      }
+      case 'transport': {
+        const cmd = String(p.command || '').trim().toLowerCase();
+        if (cmd === 'play' && typeof HX.play === 'function') { HX.play(); ran = true; }
+        else if (cmd === 'stop' && typeof HX.stop === 'function') { HX.stop(); ran = true; }
+        else if (cmd === 'toggle_play') {
+          if (typeof HX.togglePlay === 'function') { HX.togglePlay(); ran = true; }
+          else if (typeof HX.toggle === 'function') { HX.toggle(); ran = true; }
+        } else if (cmd === 'record') {
+          if (typeof HX.toggleRecord === 'function') { HX.toggleRecord(); ran = true; }
+          else if (typeof HX.toggleRec === 'function') { HX.toggleRec(); ran = true; }
+        } else if (cmd === 'metronome' && typeof HX.toggleMetro === 'function') { HX.toggleMetro(); ran = true; }
+        else if (cmd === 'loop' && typeof HX.toggleLoop === 'function') { HX.toggleLoop(); ran = true; }
+        else if (cmd === 'follow') {
+          if (HX.arrange && typeof HX.arrange.toggleFollow === 'function') { HX.arrange.toggleFollow(); ran = true; }
+          else { const b = HX.$('#btnFollow'); if (b && b.click) { b.click(); ran = true; } }
+        }
+        break;
+      }
+      case 'voice': {
+        const cmd = String(p.command || '').trim().toLowerCase();
+        if (cmd === 'start') {
+          if (!(window.HXVoice && window.HXVoice.isListening()) && typeof HX.toggleAssistantVoice === 'function') HX.toggleAssistantVoice();
+          ran = true;
+        } else if (cmd === 'stop') {
+          if (window.HXVoice && window.HXVoice.isListening() && typeof HX.toggleAssistantVoice === 'function') HX.toggleAssistantVoice();
+          ran = true;
+        } else if (cmd === 'speak_on') {
+          if (!window.HXVoice || !window.HXVoice.isSpeakEnabled()) {
+            if (typeof HX.toggleAssistantSpeak === 'function') HX.toggleAssistantSpeak();
+          }
+          ran = true;
+        } else if (cmd === 'speak_off') {
+          if (window.HXVoice && window.HXVoice.isSpeakEnabled() && typeof HX.toggleAssistantSpeak === 'function') HX.toggleAssistantSpeak();
+          ran = true;
+        }
+        break;
+      }
+      case 'history': {
+        const cmd = String(p.command || '').trim().toLowerCase();
+        if (cmd === 'undo' && typeof HX.undo === 'function') { HX.undo(); ran = true; }
+        else if (cmd === 'redo' && typeof HX.redo === 'function') { HX.redo(); ran = true; }
+        break;
+      }
+      case 'zoom': {
+        const cmd = String(p.command || '').trim().toLowerCase();
+        if (cmd === 'in') {
+          if (typeof HX.zoomBy === 'function') { HX.zoomBy(1.25); ran = true; }
+          else if (typeof HX.getUiZoomPct === 'function' && typeof HX.setUiZoomPct === 'function') { HX.setUiZoomPct(Math.min(130, HX.getUiZoomPct() + 10)); ran = true; }
+        } else if (cmd === 'out') {
+          if (typeof HX.zoomBy === 'function') { HX.zoomBy(0.8); ran = true; }
+          else if (typeof HX.getUiZoomPct === 'function' && typeof HX.setUiZoomPct === 'function') { HX.setUiZoomPct(Math.max(70, HX.getUiZoomPct() - 10)); ran = true; }
+        } else if (cmd === 'reset') {
+          if (typeof HX.setScale === 'function') { HX.setScale('xlarge'); ran = true; }
+          else if (typeof HX.setUiZoomPct === 'function') { HX.setUiZoomPct(100); ran = true; }
+        } else if (cmd === 'fit') {
+          if (typeof HX.setView === 'function') HX.setView('arrange');
+          if (typeof HX.zoomFit === 'function') { HX.zoomFit(); ran = true; }
+        }
+        break;
+      }
+      case 'set_theme': {
+        const th = String(p.theme || '').trim().toLowerCase();
+        if (th === 'toggle' && typeof HX.toggleTheme === 'function') { HX.toggleTheme(); ran = true; }
+        else if (th && typeof HX.setTheme === 'function') { HX.setTheme(th); ran = true; }
+        if (p.scheme && typeof HX.setScheme === 'function') { HX.setScheme(String(p.scheme)); ran = true; }
+        break;
+      }
+      case 'open_app_tab': {
+        const tb = String(p.tab || '').trim().toLowerCase();
+        const hashMap = { songs: 'home', prefs: 'prefs', wiki: 'wiki', teach: 'teach', store: 'store', workshop: 'create' };
+        const hash = hashMap[tb];
+        if (!hash) return { ok: false, error: 'Invalid app tab' };
+        if (typeof HX.openAppOverlay === 'function') { HX.openAppOverlay(hash); ran = true; }
+        else if (typeof HX.leavePage === 'function') { HX.leavePage('/#' + hash); ran = true; }
+        break;
+      }
+      default:
+        return { ok: false, error: 'Unsupported UI action: ' + act };
+    }
+
+    if (ran && item.summary && typeof HX.toast === 'function') HX.toast(item.summary, 2200);
+    if (HX.emit) HX.emit('assistant-ui-action', item);
+    return { ok: ran, id: id, action: act, params: p, summary: item.summary || '' };
+  }
+  HX.executeAssistantUiAction = executeAssistantUiAction;
+  function drainUiActions(list) {
+    const results = [];
+    if (!Array.isArray(list)) return results;
+    for (let i = 0; i < list.length; i++) {
+      const it = list[i];
+      if (!it || !it.action) continue;
+      if (it.id && executedUiActionIds[String(it.id)]) continue;
+      results.push(executeAssistantUiAction(it));
+    }
+    return results;
+  }
+
+  /* ── Local / Offline Omniscient Studio Guide & Direct Action Router ── */
+  const STUDIO_GUIDE_INDEX = [
+    { id: 'simple_advanced', name: 'Simple & Advanced Mode', where: 'Top bar -> Simple / Advanced switcher', key: '', info: 'Simple Mode shows a clean, voice-first beginner layout; Advanced Mode reveals every pro view and rack.', kw: ['simple', 'advanced', 'beginner', 'pro mode', 'layout mode'], chip: 'Switch to Simple mode' },
+    { id: 'emulators', name: 'DAW Emulator Layouts', where: 'Top bar -> Emulator ▾ (or View -> DAW Emulator Mode…)', key: '⇧⌘E', info: 'Switch complete look, track header side, and shortcuts between HypnoMix Native, GB-style, Logic-style, PT-style, and Ableton Live.', kw: ['emulator', 'gb', 'gb-style', 'home studio', 'logic', 'logic-style', 'pt', 'pt-style', 'ableton', 'live 12', 'keymap'], chip: 'Switch to GB-style' },
+    { id: 'voice', name: 'Voice Mode & Read Replies Aloud', where: 'Assistant dock -> Talk to AI / mic button & speaker icon (Menu ▾ -> Read Replies Aloud)', key: '⌥⇧V', info: 'Talk to the AI hands-free and optionally hear replies read aloud. Approvals still require a click.', kw: ['voice', 'mic', 'talk', 'speak', 'read aloud', 'tts', 'dictate'], chip: 'Turn on read aloud' },
+    { id: 'new_project', name: 'New Project & New Set', where: 'Top bar -> File -> New Set… (⌘N) or Start screen New Project', key: '⌘N', info: 'Start a fresh Untitled project immediately or pick a custom folder and name.', kw: ['new project', 'new set', 'new song', 'create project', 'blank'], chip: 'New project' },
+    { id: 'open_session', name: 'Open Existing Session & Scan Local Projects', where: 'Top bar -> File -> Open Set… (⌘O) or Open Existing Session popup', key: '⌘O', info: 'Scan your computer for .ardour, .als, .logicx, .band, .rpp, .dawproject, and .mid projects, browse files, or drag and drop.', kw: ['open session', 'open set', 'existing session', 'scan local projects', 'scan projects', 'recent'], chip: 'Open existing session' },
+    { id: 'import', name: 'Import Audio & External DAW Projects', where: 'File -> Import Project (.als / Stems)… or drag & drop .m4a/.mp3/.wav/.flac onto Arrangement', key: '', info: 'Import multi-format audio (.m4a, .mp3, .wav, .flac, .aif, .ogg) or .band/.logicx/.als/.rpp/.dawproject/.mid sessions.', kw: ['import', 'm4a', 'mp3', 'wav', 'flac', 'band', 'logicx', 'als', 'rpp', 'dawproject', 'audio import'], chip: 'Open Import Project' },
+    { id: 'export', name: 'Export Audio & Stems', where: 'Top bar -> Export button (or File -> Export Audio / Stems…)', key: '⇧⌘R', info: 'Export full mix or individual stems to WAV, FLAC, or MP3 with loudness normalization.', kw: ['export', 'bounce', 'render', 'wav', 'mp3', 'flac', 'export stems'], chip: 'Open Export' },
+    { id: 'arrange', name: 'Arrangement View', where: 'Top bar -> Arrange tab (or View -> Arrange View)', key: '⌘1', info: 'Main horizontal timeline for audio/MIDI tracks, fades, warp, locators, and automation. Tab switches Arrange/Session.', kw: ['arrange', 'arrangement', 'timeline'], chip: 'Open Arrange' },
+    { id: 'session', name: 'Session View & Auto Scenes', where: 'Top bar -> Session tab (View -> Session View) · toolbar ✦ Auto Scenes', key: '⌘2', info: 'Live clip-launching matrix and scenes, plus Auto Scenes to auto-slice song sections from Arrangement.', kw: ['session', 'clips', 'scenes', 'auto scenes'], chip: 'Open Session' },
+    { id: 'mixer', name: 'Mixer & Track Groups', where: 'Top bar -> Mixer tab (View -> Mixer View); Create -> Group Selected Tracks (⌘G)', key: '⌘3', info: 'Channel strips, faders, sends, insert FX, Master strip, Mix A/B, Mono check, and Track Groups.', kw: ['mixer', 'faders', 'groups', 'track groups', 'bus', 'sends'], chip: 'Open Mixer' },
+    { id: 'review', name: 'Review & Mix Scan', where: 'Top bar -> Review tab (or Tools ▾ -> Scan Mix)', key: '⌘4', info: 'Scan vocal levels, harmony balance, comp edges, pitch, timing, masking, and loudness, then A/B and approve fixes.', kw: ['review', 'scan mix', 'findings', 'vocal level'], chip: 'Open Review' },
+    { id: 'record', name: 'Record View', where: 'Top bar -> View -> Record View (global Record arm: F9)', key: '⌘5', info: 'Focused recording mode with inputs, big transport clock, meter bridge, soundcheck, count-in, and punch in/out.', kw: ['record', 'recording', 'soundcheck', 'meter bridge', 'punch', 'count-in'], chip: 'Open Record' },
+    { id: 'dj', name: 'DJ Mode (Entrancer)', where: 'Top bar -> DJ tab (or View -> DJ View)', key: '⌘6', info: 'Live DJ performance rack with 3-band kill EQ, washout transitions, and momentary FX.', kw: ['dj', 'dj mode', 'entrancer', 'kill eq', 'washout'], chip: 'Open DJ Mode' },
+    { id: 'modular', name: 'Modular Rack', where: 'Top bar -> Modular tab (or View -> Modular Rack / Create -> Open Modular Rack…)', key: '⌘8', info: '10-module Eurorack synthesizer with braided patch cables, keyboard strip, Follow Song MIDI, and Record to Song Track.', kw: ['modular', 'modular rack', 'eurorack', 'patch cables', 'synth'], chip: 'Open Modular Rack' },
+    { id: 'looper', name: '32-Track Loop Station', where: 'Top bar -> Looper tab (or View -> Loop Station)', key: '⌘9', info: 'Expandable 32-track live looper with Grid/Freeform timing, 24-pad Drum Kit, 40-patch Synth, Smart FX, and Master DJ FX.', kw: ['looper', 'loop station', '32-track', 'live looper'], chip: 'Open Looper' },
+    { id: 'controller', name: 'Control Surface Companion & Push 3', where: 'Top bar -> View -> Control Surface Companion (or View -> Toggle Push 3 Pedalboard LCD)', key: '⌥⇧P', info: 'Interactive Push 3 Pedalboard LCD & Control Surface Companion for pads, encoders, pedalboard FX, and looper.', kw: ['push', 'push 3', 'push3', 'control surface', 'companion', 'pedalboard', 'controller'], chip: 'Open Push 3' },
+    { id: 'hypnojam', name: 'HypnoJam (MRT3 Live AI Bandmate)', where: 'Top bar -> Create -> AI Jam Track (HypnoJam)…', key: '', info: 'Embedded Magenta RealTime 3 live AI accompaniment that listens to your playing and follows your human tempo locally.', kw: ['hypnojam', 'mrt3', 'magenta', 'jam track', 'bandmate', 'accompaniment'], chip: 'Open HypnoJam' },
+    { id: 'stems', name: 'AI Stem Separation', where: 'Right-click any audio clip in Arrangement -> Separate Stems (4-Stem / 6-Stem / Vocals)', key: '', info: 'Splits an audio clip into color-coded Drums, Bass, Vocals, Guitar, Piano, and Other tracks in one undo step.', kw: ['stem', 'stems', 'stem split', 'separate stems', 'extract vocals', 'isolate drums', 'demucs'], chip: 'Separate stems' },
+    { id: 'slice_midi', name: 'Basic Pitch Audio-to-MIDI', where: 'Right-click any audio clip -> Slice to MIDI / Audio → Melody, Harmony, Drums (or Bottom Clip Editor)', key: '', info: 'Converts audio clips into editable MIDI notes on a new MIDI track in one undo step.', kw: ['audio to midi', 'audio-to-midi', 'basic pitch', 'slice to midi', 'convert to midi', 'transcribe'], chip: 'Audio to MIDI' },
+    { id: 'arranger', name: 'Arranger (Best Loops -> Session)', where: 'Arrangement toolbar -> Arranger button (or ⌘K -> Arrange loops)', key: '', info: 'Finds your best bar-aligned 2/4/8-bar loops grouped by Verse/Chorus/Bridge and sends them to Session view.', kw: ['arranger', 'best loops', 'find loops', 'takes to session'], chip: 'Open Arranger' },
+    { id: 'groove_drummer', name: 'Groove Drummer', where: 'Devices / Library -> Groove Drummer', key: '', info: 'Interactive drum pattern & groove designer with swing, fills, and MIDI export.', kw: ['groove drummer', 'drum machine', 'drummer', 'drum pattern', 'beat maker'], chip: 'Open Groove Drummer' },
+    { id: 'midi_freeze', name: 'MIDI Track Freeze', where: 'Right-click a MIDI/instrument track header -> Freeze Track / Unfreeze Track', key: '', info: 'Freezes heavy MIDI tracks to audio to save CPU while keeping the original MIDI editable upon unfreeze.', kw: ['freeze', 'midi freeze', 'unfreeze', 'save cpu'], chip: '' },
+    { id: 'clip_editor', name: 'Clip Editor & Bottom Device Rack', where: 'Select a clip -> Bottom panel (View -> Toggle Bottom Device Rack)', key: '⌘⌥P', info: 'Edit Clip Gain (dB), Clip Mute, Fades, Warp, and track insert devices.', kw: ['clip editor', 'clip gain', 'clip mute', 'devices', 'device rack', 'bottom panel'], chip: 'Show devices' },
+    { id: 'library', name: 'Library Browser', where: 'Top bar -> Library button (or View -> Toggle Library Browser; ⌘F to search)', key: '⌘⌥B', info: 'Browse and drag instruments, effects, samples, and plug-ins onto tracks.', kw: ['library', 'browser', 'plugins', 'samples', 'instruments', 'effects'], chip: 'Show library' },
+    { id: 'settings', name: 'Studio Settings', where: 'Top bar -> Settings button (or Options -> Audio, MIDI & Plug-In Settings…)', key: '⌘,', info: 'Audio Interface, Buffer/Latency, Headphone Cue, MIDI & Control Surfaces, and Plug-In Scanner.', kw: ['settings', 'audio interface', 'buffer', 'latency', 'sample rate', 'midi settings', 'plugin scanner'], chip: 'Open Settings' },
+    { id: 'templates', name: 'Session Templates', where: 'Top bar -> File -> New from Template…', key: '', info: 'Start from Empty, Band, Vocal + Beat, Electronic, or Podcast templates, or save your default template.', kw: ['template', 'templates', 'starter', 'podcast'], chip: 'Open Templates' },
+    { id: 'shortcuts', name: 'Keyboard Shortcuts', where: 'Top bar -> ? button (or Help -> Keyboard Shortcuts)', key: '?', info: 'View all Studio keyboard shortcuts and change keymaps.', kw: ['shortcuts', 'hotkeys', 'keyboard', 'keybindings'], chip: 'Open Shortcuts' },
+    { id: 'tour', name: 'Guided Interactive Tour', where: 'Top bar -> Tour button (or Help -> Guided Interactive Tour)', key: '', info: 'Interactive on-screen walkthroughs: First look, Edit a region, Mix, Scan and review, Ask the Assistant, Save and export.', kw: ['tour', 'guided tour', 'walkthrough', 'tutorial'], chip: 'Open Tour' },
+    { id: 'theme_zoom', name: 'Themes, Colors & UI Zoom', where: 'Top bar -> Theme button (⇧T) & UI Zoom button / View -> UI Zoom: Reset (⌘0)', key: '⇧T', info: 'Pick from 12 themes + 6 color schemes or adjust UI Zoom from 70% to 130%.', kw: ['theme', 'dark mode', 'light mode', 'color', 'zoom', 'text size'], chip: 'Open Theme' },
+    { id: 'setup_tabs', name: 'Setup, Wiki, Teacher, Store, Workshop, Songs & Preferences', where: 'Top navigation bar -> Songs | Preferences | Wiki | Teacher | Workshop | Store | Setup', key: '', info: 'Access Setup Wizard, Production Wiki, Step-by-Step Teacher, free Store plug-ins/soundpacks, and Workshop.', kw: ['setup', 'wiki', 'teacher', 'store', 'workshop', 'songs', 'preferences', 'prefs', 'free plugins'], chip: 'Open Setup' },
+  ];
+
+  const HELP_STOP = { a: 1, an: 1, and: 1, are: 1, button: 1, can: 1, do: 1, find: 1, for: 1, get: 1, how: 1, i: 1, in: 1, is: 1, it: 1, me: 1, menu: 1, my: 1, of: 1, on: 1, open: 1, or: 1, please: 1, see: 1, shortcut: 1, show: 1, the: 1, to: 1, use: 1, what: 1, where: 1, which: 1, with: 1, you: 1 };
+  function localStudioHelp(text) {
+    const q = String(text || '').toLowerCase().trim();
+    const isQuestion = /^(where\b|how\s+(do|can|to)\b|what\s+(is|are|does)\b|which\s+menu|find\s+(the\s+)?(button|menu|setting|tool)|shortcut\s+for\b)/i.test(q) || /\?\s*$/.test(q);
+    if (!isQuestion) return null;
+    if (/what.*(wrong|fix)|what needs/.test(q)) return null;
+    const rawToks = q.split(/[^a-z0-9.+-]+/).filter((w) => w.length > 1);
+    const toks = rawToks.filter((w) => !HELP_STOP[w]);
+    const useToks = toks.length ? toks : rawToks;
+    const scored = [];
+    for (let i = 0; i < STUDIO_GUIDE_INDEX.length; i++) {
+      const it = STUDIO_GUIDE_INDEX[i];
+      let sc = 0;
+      const nm = it.name.toLowerCase();
+      const wh = it.where.toLowerCase();
+      const inf = it.info.toLowerCase();
+      for (let j = 0; j < it.kw.length; j++) {
+        const kw = it.kw[j];
+        if (q.indexOf(kw) >= 0) sc += 24;
+      }
+      for (let j = 0; j < useToks.length; j++) {
+        const t = useToks[j];
+        if (it.kw.indexOf(t) >= 0) sc += 18;
+        else if (it.kw.some((k) => k.indexOf(t) >= 0)) sc += 10;
+        if (nm.indexOf(t) >= 0) sc += 14;
+        if (wh.indexOf(t) >= 0) sc += 6;
+        if (inf.indexOf(t) >= 0) sc += 5;
+      }
+      if (sc > 0) scored.push({ sc: sc, it: it });
+    }
+    if (!scored.length) return null;
+    scored.sort((a, b) => b.sc - a.sc);
+    const top = scored.slice(0, 3).map((x) => x.it);
+    const html = top.map((it) => '<b>' + HX.esc(it.name) + '</b>' + (it.key ? ' (<code>' + HX.esc(it.key) + '</code>)' : '')
+      + '<br><b>Where:</b> ' + HX.esc(it.where) + '<br>' + HX.esc(it.info)).join('<br><br>');
+    const chips = top.map((it) => it.chip).filter(Boolean);
+    return { say: html, chips: chips.length ? chips : starterChips().slice(0, 4) };
+  }
+
+  function localStudioCommand(text) {
+    const q = String(text || '').toLowerCase().trim();
+    const runUi = (action, params, summary, extraChips) => {
+      executeAssistantUiAction({ action: action, params: params, summary: summary });
+      return { say: HX.esc(summary) + '.', chips: extraChips };
+    };
+
+    /* Layout modes */
+    if (/\b(switch|change|go|set|enable|turn\s+on|use)\b.*\b(simple|beginner|easy|basic)\s*(mode|layout|view)?\b|^(simple\s*mode|beginner\s*mode)$/i.test(q)) {
+      return runUi('set_layout_mode', { mode: 'simple' }, 'Switched to Simple Mode', ['Switch to Advanced mode', 'New project', 'Open existing session']);
+    }
+    if (/\b(switch|change|go|set|enable|turn\s+on|use)\b.*\b(advanced|pro|full|expert)\s*(mode|layout|view)?\b|^(advanced\s*mode|pro\s*mode)$/i.test(q)) {
+      return runUi('set_layout_mode', { mode: 'advanced' }, 'Switched to Advanced Mode', ['Switch to Simple mode', 'Open Mixer', 'Open Modular Rack']);
+    }
+
+    /* DAW Emulator layouts */
+    if (/\b(gb(?:-style)?|home\s*studio)\b/i.test(q) && /\b(switch|emulator|layout|style|mode|use|set|change)\b|^gb(?:-style)?$/i.test(q)) {
+      return runUi('set_emulator', { emulator: 'gb' }, 'Switched to GB-style layout', ['Switch to HypnoMix Native', 'Switch to Logic-style', 'Switch to Ableton']);
+    }
+    if (/\b(logic(?:-style)?)\b/i.test(q) && /\b(switch|emulator|layout|style|mode|use|set|change)\b|^logic(?:-style)?$/i.test(q)) {
+      return runUi('set_emulator', { emulator: 'logic' }, 'Switched to Logic-style layout', ['Switch to HypnoMix Native', 'Switch to GB-style', 'Switch to PT-style']);
+    }
+    if (/\b(pt(?:-style)?|pt\s+studio)\b/i.test(q) && /\b(switch|emulator|layout|style|mode|use|set|change)\b|^pt(?:-style)?$/i.test(q)) {
+      return runUi('set_emulator', { emulator: 'pt' }, 'Switched to PT-style layout', ['Switch to HypnoMix Native', 'Switch to Logic-style', 'Switch to Ableton']);
+    }
+    if (/\b(ableton|live\s*12)\b/i.test(q) && /\b(switch|emulator|layout|style|mode|use|set|change)\b|^ableton$/i.test(q)) {
+      return runUi('set_emulator', { emulator: 'ableton' }, 'Switched to Ableton Live layout', ['Switch to HypnoMix Native', 'Switch to GB-style', 'Open Session']);
+    }
+    if (/\b(hypnomix\s+native|default\s+(emulator|layout|daw\s+layout)|native\s+layout)\b/i.test(q)) {
+      return runUi('set_emulator', { emulator: 'default' }, 'Switched to HypnoMix Native layout', ['Switch to GB-style', 'Switch to Logic-style', 'Switch to Ableton']);
+    }
+
+    /* Voice & Read Aloud */
+    if (/\b(turn\s+on|enable|start)\s+(read(\s+replies)?\s+aloud|spoken\s+replies|tts)\b/i.test(q)) {
+      return runUi('voice', { command: 'speak_on' }, 'Turned Read Replies Aloud on', ['Turn off read aloud']);
+    }
+    if (/\b(turn\s+off|disable|mute|stop)\s+(read(\s+replies)?\s+aloud|spoken\s+replies|tts)\b/i.test(q)) {
+      return runUi('voice', { command: 'speak_off' }, 'Turned Read Replies Aloud off', ['Turn on read aloud']);
+    }
+    if (/\b(start|enable|turn\s+on)\s+voice(\s+mode)?\b|^voice\s+mode$/i.test(q)) {
+      return runUi('voice', { command: 'start' }, 'Started Voice Mode');
+    }
+    if (/\b(stop|disable|turn\s+off)\s+voice(\s+mode)?\b/i.test(q)) {
+      return runUi('voice', { command: 'stop' }, 'Stopped Voice Mode');
+    }
+
+    /* Files & Project Dialogs */
+    if (/^(create\s+(a\s+)?)?(new\s+project|start\s+(a\s+)?new\s+(project|song))$/i.test(q) || /\b(create|start|make|open)\s+(a\s+)?new\s+project\b/i.test(q)) {
+      return runUi('open_dialog', { dialog: 'new_project' }, 'Created New Project', ['Open existing session', 'Open Templates']);
+    }
+    if (/\b(new\s+set(\s+dialog)?)\b/i.test(q)) {
+      return runUi('open_dialog', { dialog: 'new_set_dialog' }, 'Opened New Set dialog');
+    }
+    if (/\b(open\s+(an?\s+)?(existing\s+)?(session|project|set)|scan\s+(local\s+)?projects|find\s+(my\s+)?projects)\b/i.test(q)) {
+      return runUi('open_dialog', { dialog: 'open_session' }, 'Opened Open Existing Session (Scan Local Projects)');
+    }
+    if (/\b(open\s+)?import\s+(a\s+)?(project|als|band|logicx|rpp|dawproject)\b/i.test(q)) {
+      return runUi('open_dialog', { dialog: 'import_project' }, 'Opened Import Project');
+    }
+    if (/\b(open\s+)?export(\s+(audio|stems|mix|dialog))?$/i.test(q) || /^(export|bounce\s+mix)$/i.test(q)) {
+      return runUi('open_dialog', { dialog: 'export' }, 'Opened Export Audio / Stems (⇧⌘R)');
+    }
+    if (/\b(open|show)\s+(studio\s+|audio\s+|midi\s+)?settings\b|^settings$/i.test(q)) {
+      return runUi('open_dialog', { dialog: 'settings' }, 'Opened Studio Settings (⌘,)');
+    }
+    if (/\b(open|show)\s+(keyboard\s+)?shortcuts\b|^shortcuts$/i.test(q)) {
+      return runUi('open_dialog', { dialog: 'shortcuts' }, 'Opened Keyboard Shortcuts (?)');
+    }
+    if (/\b(open|show|new\s+from)\s+templates?\b|^templates$/i.test(q)) {
+      return runUi('open_dialog', { dialog: 'templates' }, 'Opened Session Templates');
+    }
+    if (/\b(open|start|show)\s+(the\s+)?(guided\s+)?tour\b|^tour$/i.test(q)) {
+      return runUi('open_dialog', { dialog: 'tour' }, 'Opened Guided Interactive Tour');
+    }
+    if (/\b(open|show|run)\s+(the\s+)?setup(\s+wizard)?\b|^setup$/i.test(q)) {
+      return runUi('open_dialog', { dialog: 'setup' }, 'Opened Setup Wizard');
+    }
+    if (/\b(open|launch|start)\s+(hypnojam|mrt3|ai\s+jam)\b|^hypnojam$/i.test(q)) {
+      return runUi('open_dialog', { dialog: 'hypnojam' }, 'Opened HypnoJam (MRT3)');
+    }
+    if (/\b(separate\s+stems|stem\s+split|split\s+stems|open\s+stem\s+sep\w*)\b/i.test(q)) {
+      const mode = /\b6[\s-]*stem\b/i.test(q) ? '6stem' : /\bvocal/i.test(q) ? 'vocals' : '4stem';
+      return runUi('open_dialog', { dialog: 'stem_separate', mode: mode }, 'Started AI Stem Separation (' + mode + ')');
+    }
+    if (/\b(audio\s*(to|->|→)\s*midi|slice\s+to\s+midi|basic\s+pitch)\b/i.test(q)) {
+      const mode = /\bdrums?\b/i.test(q) ? 'drums' : /\bharmony|chords?\b/i.test(q) ? 'harmony' : /\bslice|transient\b/i.test(q) ? 'transients' : 'melody';
+      return runUi('open_dialog', { dialog: 'slice_midi', mode: mode }, 'Started Audio-to-MIDI (' + mode + ')');
+    }
+    if (/^(open|show)\s+arranger$/i.test(q)) {
+      return runUi('open_dialog', { dialog: 'arranger' }, 'Opened Arranger');
+    }
+    if (/\b(open|show)\s+groove\s+drummer\b|^groove\s+drummer$/i.test(q)) {
+      return runUi('open_dialog', { dialog: 'groove_drummer' }, 'Opened Groove Drummer');
+    }
+    if (/\b(run|open|build|create)\s+auto\s*scenes\b|^auto\s*scenes$/i.test(q)) {
+      return runUi('open_dialog', { dialog: 'auto_scenes' }, 'Started Auto Scenes');
+    }
+    if (/\b(open|show)\s+(theme|themes|colors)(\s+picker|\s+menu)?\b/i.test(q)) {
+      return runUi('open_dialog', { dialog: 'theme' }, 'Opened Theme & Colors (⇧T)');
+    }
+
+    /* Views */
+    const viewVerb = /\b(open|show|switch\s+to|go\s+to)\b/i.test(q);
+    if ((viewVerb && /\b(modular(\s+rack)?|eurorack)\b/i.test(q)) || /^modular(\s+rack)?$/i.test(q)) {
+      return runUi('set_view', { view: 'modular' }, 'Switched to Modular Rack (⌘8)');
+    }
+    if ((viewVerb && /\b(looper|loop\s+station)\b/i.test(q)) || /^(looper|loop\s+station)$/i.test(q)) {
+      return runUi('set_view', { view: 'looper' }, 'Switched to 32-Track Loop Station (⌘9)');
+    }
+    if ((viewVerb && /\b(dj(\s+mode|\s+view)?|entrancer)\b/i.test(q)) || /^dj(\s+mode|\s+view)?$/i.test(q)) {
+      return runUi('set_view', { view: 'dj' }, 'Switched to DJ Mode (⌘6)');
+    }
+    if ((viewVerb && /\b(control\s+surface(\s+companion)?|push\s*3)\b/i.test(q)) || /^(control\s+surface|push\s*3)$/i.test(q)) {
+      return runUi('set_view', { view: 'controller' }, 'Switched to Control Surface Companion (⌥⇧P)');
+    }
+    if ((viewVerb && /\bmixer(\s+view)?\b/i.test(q)) || /^mixer(\s+view)?$/i.test(q)) {
+      return runUi('set_view', { view: 'mixer' }, 'Switched to Mixer view (⌘3)');
+    }
+    if ((viewVerb && /\bsession(\s+view)?\b/i.test(q) && !/existing|open\s+session/.test(q)) || /^session(\s+view)?$/i.test(q)) {
+      return runUi('set_view', { view: 'session' }, 'Switched to Session view (⌘2)');
+    }
+    if ((viewVerb && /\barrange(ment)?(\s+view)?\b/i.test(q) && !/loops?/.test(q)) || /^arrange(ment)?(\s+view)?$/i.test(q)) {
+      return runUi('set_view', { view: 'arrange' }, 'Switched to Arrangement view (⌘1)');
+    }
+    if ((viewVerb && /\breview(\s+view)?\b/i.test(q)) || /^review(\s+view)?$/i.test(q)) {
+      return runUi('set_view', { view: 'review' }, 'Switched to Review view (⌘4)');
+    }
+    if ((viewVerb && /\brecord\s+view\b/i.test(q)) || /^record\s+view$/i.test(q)) {
+      return runUi('set_view', { view: 'record' }, 'Switched to Record view (⌘5)');
+    }
+
+    /* Panels */
+    const panelAct = q.match(/\b(show|hide|toggle|open|close)\s+(the\s+)?(library|browser|devices?|device\s+rack|clip\s+editor|assistant|push\s*3(\s+lcd|\s+pedalboard)?)\b/i);
+    if (panelAct) {
+      const verb = panelAct[1].toLowerCase();
+      const target = panelAct[3].toLowerCase();
+      const panel = /lib|browser/.test(target) ? 'browser' : /dev|clip/.test(target) ? 'devices' : /push/.test(target) ? 'push3' : 'assistant';
+      const params = { panel: panel };
+      if (verb === 'show' || verb === 'open') params.visible = true;
+      else if (verb === 'hide' || verb === 'close') params.visible = false;
+      const label = panel === 'browser' ? 'Library Browser' : panel === 'devices' ? 'Device / Clip Rack' : panel === 'push3' ? 'Push 3 Pedalboard LCD' : 'AI Assistant';
+      return runUi('toggle_panel', params, (params.visible === true ? 'Showed ' : params.visible === false ? 'Hid ' : 'Toggled ') + label);
+    }
+
+    /* App Tabs */
+    const tabMatch = q.match(/\b(open|show|go\s+to)\s+(the\s+)?(songs|preferences|prefs|wiki|teacher|store|workshop)\b/i);
+    if (tabMatch) {
+      const raw = tabMatch[3].toLowerCase();
+      const tb = raw === 'preferences' ? 'prefs' : raw === 'teacher' ? 'teach' : raw;
+      return runUi('open_app_tab', { tab: tb }, 'Opened ' + raw.charAt(0).toUpperCase() + raw.slice(1));
+    }
+
+    /* Theme & Zoom */
+    if (/\b(light|daylight)\s+(mode|theme)\b/i.test(q)) return runUi('set_theme', { theme: 'light' }, 'Switched theme to Crisp Daylight');
+    if (/\b(dark|studio\s+dark)\s+(mode|theme)\b/i.test(q)) return runUi('set_theme', { theme: 'dark' }, 'Switched theme to Studio Dark');
+    if (/\btoggle\s+theme\b/i.test(q)) return runUi('set_theme', { theme: 'toggle' }, 'Toggled light/dark theme');
+    if (/\bzoom\s+in\b/i.test(q)) return runUi('zoom', { command: 'in' }, 'Zoomed in');
+    if (/\bzoom\s+out\b/i.test(q)) return runUi('zoom', { command: 'out' }, 'Zoomed out');
+    if (/\breset\s+(ui\s+)?zoom\b/i.test(q)) return runUi('zoom', { command: 'reset' }, 'Reset UI zoom to 100%');
+    if (/\bzoom\s+(to\s+)?fit\b/i.test(q)) return runUi('zoom', { command: 'fit' }, 'Zoomed arrangement to fit');
+
+    /* Transport & History */
+    if (/^(record|start\s+recording|toggle\s+record)$/i.test(q)) return runUi('transport', { command: 'record' }, 'Toggled recording (F9)');
+    if (/^(toggle\s+)?(metronome|click)(\s+on|\s+off)?$/i.test(q)) return runUi('transport', { command: 'metronome' }, 'Toggled metronome (K)');
+    if (/^(toggle\s+)?loop(\s+playback|\s+on|\s+off)?$/i.test(q)) return runUi('transport', { command: 'loop' }, 'Toggled loop playback (L)');
+    if (/^(toggle\s+)?follow(\s+playhead)?$/i.test(q)) return runUi('transport', { command: 'follow' }, 'Toggled follow playhead (F)');
+    if (/^(redo|redo\s+(that|last))$/i.test(q)) {
+      if (!S.future || !S.future.length) return { say: 'There is nothing to redo yet.' };
+      return runUi('history', { command: 'redo' }, 'Redid last change (⇧⌘Z)');
+    }
+    return null;
+  }
+
   function brain(text) {
     const q = text.toLowerCase().trim();
     const lead = T('Lead Vocal'), h1 = T('Harmony 1'), h2 = T('Harmony 2');
     const num = q.match(/(-?\d+(?:\.\d+)?)\s*(db|decibel)?/);
 
-    if (/^(help|what can you do|\?)/.test(q)) return { say: 'In this demo I understand a few requests, and I always show the change before making it:', chips: ['Make the lead vocal sit forward', 'More space on the harmonies', 'Tighten the drums', 'Clean up the low end', 'Find my best loops and put them in Session view', 'Widen the harmonies', 'Mute the guitar', 'Undo that'] };
+    const helpHit = localStudioHelp(text);
+    if (helpHit) return helpHit;
 
-    if (/undo/.test(q)) {
+    const cmdHit = localStudioCommand(text);
+    if (cmdHit) return cmdHit;
+
+    if (/^(help|what can you do|\?)/.test(q)) return { say: 'Ask me how to find any button or shortcut, ask me to open any view/tool/layout, or ask for a mix edit (always shown as an Approve / Cancel card):', chips: starterChips() };
+
+    if (/^undo(\s+(that|last(\s+change)?))?$/i.test(q)) {
       const hst = S.history[S.history.length - 1];
       if (!hst) return { say: 'There is nothing to undo yet.' };
-      return { say: 'The last change was <b>' + HX.esc(hst.label) + '</b>. Undo it?', card: { title: 'Undo “' + hst.label + '”', ops: [], action: async () => { await HX.undo(); return 'Undone'; } } };
+      executeAssistantUiAction({ action: 'history', params: { command: 'undo' }, summary: 'Undid “' + hst.label + '”' });
+      return { say: 'Undid <b>' + HX.esc(hst.label) + '</b>.' };
     }
     if (/^(play|start)\b/.test(q)) { HX.play(); return { say: 'Playing from ' + HX.bbtStr(HX.pos()).replace(/ /g, '') + '. (Transport is not a session change, so no card.)' }; }
     if (/^(stop|pause)\b/.test(q)) { HX.stop(); return { say: 'Stopped.' }; }
@@ -1330,23 +2188,56 @@
   /* ── the real Assistant: the app's (chat.py), with the engine's tools; every change is an Approve / Cancel card ── */
   const R = { on: false, total: 0, items: [], pending: null, busy: false, label: '', why: '', ranDaw: false, ranTools: [] };
   HX.realAssistant = R;
-  HX._assistant = { realCard, realAnswer, propose, audition, approve, cancel, cards, brain, commands };      /* a seam for the tests (tests/test_daw_assistant.py runs this file with stand-ins) */
+  HX._assistant = {
+    realCard, realAnswer, propose, audition, approve, cancel, cards, brain, commands,
+    executeUiAction: executeAssistantUiAction,
+    drainUiActions,
+    localStudioHelp,
+    localStudioCommand,
+    quickAi,
+    isAiUnconfigured,
+    buildQuickAiCard,
+    submitQuickGeminiKey,
+    activateQuickCli,
+    openQuickAiCard,
+    realPoll,
+  };      /* a seam for the tests (tests/test_daw_assistant.py runs this file with stand-ins) */
   function setTag() {
     if (!tagEl) return;
     tagEl.textContent = R.on ? 'LIVE' : 'DEMO';
-    tagEl.dataset.info = R.on ? 'The app’s Assistant (' + R.label + '): it reads the session through the engine and asks before every change. Same conversation as the Assistant tab.'
+    tagEl.dataset.info = R.on ? 'The app’s Assistant (' + R.label + '): ' + (HX.mcp.connected ? 'it reads the session through the engine and asks before every change. Same conversation as the Assistant tab.' : 'Studio UI actions & help ready (connect the engine for live track/mix control).')
       : 'Scripted demo replies' + (R.why ? ' (' + R.why + ')' : '') + '. The edits they propose are real ops.';
   }
   function readyProvider(st) {
     const s = st && st.settings, p = s && s.providers.find((x) => x.id === s.provider);
-    return p && (p.no_key || p.key_hint) && p.model ? p : null;
+    if (!p) return null;
+    if (p.id === 'cli') {
+      const clis = Array.isArray(st.clis) ? st.clis : (Array.isArray(s.clis) ? s.clis : []);
+      return clis.some((c) => c && c.available && (!p.model || c.id === p.model)) ? p : null;
+    }
+    return (p.no_key || p.key_hint) && p.model ? p : null;
   }
   async function realPoll(full) {
     if (!HX.api.inApp) return;
     let st;
     try { st = await HX.api.get('/api/chat/state?since=' + (full ? 0 : R.total)); } catch (e) { return; }
-    const p = readyProvider(st), on = !!p && HX.mcp.connected;
-    R.why = !p ? 'no model key: set one in the Assistant tab' : !HX.mcp.connected ? 'the engine is not connected' : '';
+    const p = readyProvider(st), on = !!p;
+    const prevUnconf = quickAi.unconfigured;
+    quickAi.checked = true;
+    if (st && st.settings && st.settings.provider) quickAi.prevProvider = st.settings.provider;
+    quickAi.unconfigured = isAiUnconfigured(st);
+    const rawClis = Array.isArray(st.clis) ? st.clis : (st.settings && Array.isArray(st.settings.clis) ? st.settings.clis : []);
+    quickAi.clis = rawClis.filter((c) => c && c.available);
+    if (!quickAi.unconfigured && !quickAi.forceOpen) quickAi.error = '';
+    R.why = !p ? 'no model key: paste a free Google Gemini key above or pick an AI in Assistant ▾' : !HX.mcp.connected ? 'the engine is not connected' : '';
+    if (Array.isArray(st.ui_actions)) {
+      if (!uiActionsBootstrapped && full) {
+        st.ui_actions.forEach((a) => { if (a && a.id) executedUiActionIds[String(a.id)] = true; });
+      } else {
+        drainUiActions(st.ui_actions);
+      }
+    }
+    uiActionsBootstrapped = true;
     if (!full && st.total < R.total) { R.total = 0; return realPoll(true); }   // a new conversation (another tab reset it)
     if (full) R.items = [];
     R.items.push(...st.items);
@@ -1368,7 +2259,7 @@
     if (st.asks) R.items.forEach((x) => { const a = x.id && st.asks[x.id]; if (a) Object.assign(x, a); });
     /* a card answered, or the turn finished: read every item again (a card's state is updated in place) */
     if (!full && ((R.busy && !st.busy) || ((R.pending && R.pending.id) || null) !== ((st.pending && st.pending.id) || null))) return realPoll(true);
-    const changed = full || st.items.length || on !== R.on || st.busy !== R.busy || JSON.stringify(st.pending) !== JSON.stringify(R.pending);
+    const changed = full || st.items.length || on !== R.on || prevUnconf !== quickAi.unconfigured || st.busy !== R.busy || JSON.stringify(st.pending) !== JSON.stringify(R.pending);
     const finished = R.busy && !st.busy;
     R.total = st.total; R.busy = st.busy; R.pending = st.pending; R.label = p ? p.label + ' · ' + p.model : '';
     if (awaitingReplyPopup && st.items && st.items.some((x) => x.kind === 'assistant' || x.kind === 'ask')) {
@@ -1396,8 +2287,10 @@
     return x.split('\n').map((l) => /^\s*#{1,6} /.test(l) ? '<b>' + l.replace(/^\s*#{1,6} /, '') + '</b>' : /^\s*[-*] /.test(l) ? '• ' + l.replace(/^\s*[-*] /, '') : l).join('<br>');
   }
   function renderReal() {
-    const promptChips = ['Summarize this mix', 'Check the vocal levels', 'What needs EQ cleanup?', 'Balance drums & bass', 'Scan the mix'];
-    if (!R.items.length) body.append(msgEl({ role: 'ai', html: '<b>' + HX.esc(R.label || 'Assistant') + '</b> · Ask anything about this session:', chips: promptChips }));
+    const promptChips = ['Summarize this mix', 'Check the vocal levels', 'Where is Export?', 'Open DJ Mode', 'Scan the mix'];
+    if (shouldShowQuickAiCard()) body.append(buildQuickAiCard());
+    if (quickAi.connectedMsg) body.append(buildQuickAiSuccessBanner());
+    if (!R.items.length) body.append(msgEl({ role: 'ai', html: '<b>' + HX.esc(R.label || 'Assistant') + '</b> · Ask anything about HypnoMix Studio or tell me what to open or mix:', chips: starterChips() }));
     R.items.forEach((it) => {
       if (it.kind === 'user') body.append(h('div.msg.me', null, it.text));
       else if (it.kind === 'assistant') body.append(h('div.msg.ai', { html: md(it.text) }));
@@ -1499,6 +2392,7 @@
     if (!text.trim()) return;
     HX.emit('assistant', { what: 'asked' });                 // the guided tours listen for these (what: asked, card, hear, answered)
     if (R.on) {
+      uiActionsBootstrapped = true;
       if (HX.$('#app').classList.contains('dock-min')) HX.toggleDock();
       setTab('chat');
       if (R.busy) { HX.toast('The Assistant is still working on the last message'); return; }
@@ -1549,16 +2443,34 @@
   /* ── palette ── */
   function commands() {
     const c = [
-      { k: 'Assistant', n: 'Voice Mode (Talk to Assistant)', kb: IS_MAC ? '⌥⇧V' : 'Alt+Shift+V', run: () => HX.toggleAssistantVoice && HX.toggleAssistantVoice() },
-      { k: 'Assistant', n: 'Toggle Read Replies Aloud', kb: '', run: () => HX.toggleAssistantSpeak && HX.toggleAssistantSpeak() },
       { k: 'Transport', n: 'Play / Stop', kb: 'Space', run: HX.toggle },
       { k: 'Transport', n: 'Go to start', kb: 'Home', run: () => HX.locate(0) },
       { k: 'Transport', n: 'Toggle loop', kb: 'L', run: HX.toggleLoop },
       { k: 'Transport', n: 'Toggle metronome', kb: 'K', run: () => HX.toggleMetro() },
+      { k: 'Assistant', n: 'Voice Mode (Talk to Assistant)', kb: IS_MAC ? '⌥⇧V' : 'Alt+Shift+V', run: () => HX.toggleAssistantVoice && HX.toggleAssistantVoice() },
+      { k: 'Assistant', n: 'Toggle Read Replies Aloud', kb: '', run: () => HX.toggleAssistantSpeak && HX.toggleAssistantSpeak() },
+      { k: 'Assistant', n: 'Connect Free Google AI', kb: '', run: () => openQuickAiCard() },
+      { k: 'Layout', n: 'Switch to Simple Mode', kb: '', run: () => executeAssistantUiAction({ action: 'set_layout_mode', params: { mode: 'simple' }, summary: 'Switched to Simple Mode' }) },
+      { k: 'Layout', n: 'Switch to Advanced Mode', kb: '', run: () => executeAssistantUiAction({ action: 'set_layout_mode', params: { mode: 'advanced' }, summary: 'Switched to Advanced Mode' }) },
+      { k: 'Layout', n: 'DAW Emulator: HypnoMix Native', kb: '⇧⌘E', run: () => executeAssistantUiAction({ action: 'set_emulator', params: { emulator: 'default' }, summary: 'Switched to HypnoMix Native layout' }) },
+      { k: 'Layout', n: 'DAW Emulator: GB-style', kb: '⇧⌘E', run: () => executeAssistantUiAction({ action: 'set_emulator', params: { emulator: 'gb' }, summary: 'Switched to GB-style layout' }) },
+      { k: 'Layout', n: 'DAW Emulator: Logic-style', kb: '⇧⌘E', run: () => executeAssistantUiAction({ action: 'set_emulator', params: { emulator: 'logic' }, summary: 'Switched to Logic-style layout' }) },
+      { k: 'Layout', n: 'DAW Emulator: PT-style', kb: '⇧⌘E', run: () => executeAssistantUiAction({ action: 'set_emulator', params: { emulator: 'pt' }, summary: 'Switched to PT-style layout' }) },
+      { k: 'Layout', n: 'DAW Emulator: Ableton Live', kb: '⇧⌘E', run: () => executeAssistantUiAction({ action: 'set_emulator', params: { emulator: 'ableton' }, summary: 'Switched to Ableton Live layout' }) },
+      { k: 'File', n: 'New Project', kb: '⌘N', run: () => executeAssistantUiAction({ action: 'open_dialog', params: { dialog: 'new_project' }, summary: 'Created New Project' }) },
+      { k: 'File', n: 'Open Existing Session / Scan Local Projects', kb: '⌘O', run: () => executeAssistantUiAction({ action: 'open_dialog', params: { dialog: 'open_session' }, summary: 'Opened Open Existing Session' }) },
+      { k: 'File', n: 'Export Audio / Stems', kb: '⇧⌘R', run: () => executeAssistantUiAction({ action: 'open_dialog', params: { dialog: 'export' }, summary: 'Opened Export Audio / Stems' }) },
+      { k: 'File', n: 'New from Template', kb: '', run: () => executeAssistantUiAction({ action: 'open_dialog', params: { dialog: 'templates' }, summary: 'Opened Session Templates' }) },
       { k: 'View', n: 'Show Arrangement', kb: '⌘1', run: () => HX.setView('arrange') },
       { k: 'View', n: 'Show Session clips', kb: '⌘2', run: () => HX.setView('session') },
       { k: 'View', n: 'Show Mixer', kb: '⌘3', run: () => HX.setView('mixer') },
       { k: 'View', n: 'Show Review', kb: '⌘4', run: () => HX.setView('review') },
+      { k: 'View', n: 'Show DJ Mode', kb: '⌘6', run: () => HX.setView('dj') },
+      { k: 'View', n: 'Show Modular Rack', kb: '⌘8', run: () => HX.setView('modular') },
+      { k: 'View', n: 'Show Loop Station', kb: '⌘9', run: () => executeAssistantUiAction({ action: 'set_view', params: { view: 'looper' }, summary: 'Switched to 32-Track Loop Station' }) },
+      { k: 'View', n: 'Show Control Surface Companion (Push 3)', kb: '⌥⇧P', run: () => HX.setView('controller') },
+      { k: 'View', n: 'Open Studio Settings', kb: '⌘,', run: () => executeAssistantUiAction({ action: 'open_dialog', params: { dialog: 'settings' }, summary: 'Opened Studio Settings' }) },
+      { k: 'View', n: 'Open Guided Tour', kb: '', run: () => executeAssistantUiAction({ action: 'open_dialog', params: { dialog: 'tour' }, summary: 'Opened Guided Interactive Tour' }) },
       { k: 'View', n: 'Zoom to fit', kb: 'Z', run: () => { HX.setView('arrange'); HX.zoomFit(); } },
       { k: 'View', n: 'Toggle theme (light / dark)', kb: '⇧T', run: HX.toggleTheme },
       { k: 'View', n: 'Toggle Assistant', kb: '⌥⌘A', run: HX.toggleDock },
@@ -1569,6 +2481,7 @@
       { k: 'Edit', n: 'Redo', kb: '⇧⌘Z', run: HX.redo },
       { k: 'HypnoMix', n: 'Scan session', kb: '', run: () => HX.runScan() },
       { k: 'HypnoMix', n: 'Arrange loops', kb: '', run: () => HX.arranger && HX.arranger.open() },
+      { k: 'HypnoMix', n: 'Open HypnoJam (MRT3)', kb: '', run: () => executeAssistantUiAction({ action: 'open_dialog', params: { dialog: 'hypnojam' }, summary: 'Opened HypnoJam (MRT3)' }) },
       { k: 'Engine', n: HX.mcp.connected ? 'Disconnect from engine' : 'Connect to engine (MCP)', kb: '', run: () => HX.$('#btnConnect').click() },
     ];
     HX.allTracks().forEach((t) => {
@@ -1620,8 +2533,20 @@
     input.addEventListener('blur', () => { palOpen = false; pal.hidden = true; palMoved = false; });
     input.addEventListener('input', () => { palOpen = true; palIdx = 0; palMoved = false; renderPal(); });
     input.addEventListener('keydown', (e) => {
-      if (e.key === 'ArrowDown') { e.preventDefault(); palMoved = true; palIdx = Math.min(palItems.length - 1, palIdx + 1); renderPal(); }
-      else if (e.key === 'ArrowUp') { e.preventDefault(); palMoved = true; palIdx = Math.max(0, palIdx - 1); renderPal(); }
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        palMoved = true;
+        if (!palOpen || !palItems.length) { palOpen = true; palIdx = 0; renderPal(); }
+        palIdx = Math.min(Math.max(0, palItems.length - 1), palIdx + 1);
+        renderPal();
+      }
+      else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        palMoved = true;
+        if (!palOpen || !palItems.length) { palOpen = true; palIdx = 0; renderPal(); }
+        palIdx = Math.max(0, palIdx - 1);
+        renderPal();
+      }
       else if (e.key === 'Enter') { e.preventDefault(); if (!input.value.trim() && !palMoved) return; run(); }
       else if (e.key === 'Escape') { e.preventDefault(); if (input.value) { input.value = ''; palMoved = false; renderPal(); } else input.blur(); }
       e.stopPropagation();
