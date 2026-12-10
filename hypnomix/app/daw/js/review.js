@@ -624,16 +624,34 @@
   function currentScanMode() {
     const cats = R.scanCats || (R.scanCats = loadScanCats());
     const opts = getScanOpts();
-    return (cats.mix !== false && opts.groups.mix !== false) ? 'mastering' : 'quick';
+    if (cats.mix !== false && opts.groups.mix !== false) {
+      const repairOff = cats.artifacts === false && cats.vocals === false && cats.timing === false && cats.hygiene === false;
+      return repairOff ? 'quick_mix' : 'mastering';
+    }
+    return 'quick';
+  }
+  function scanModeRunLabel(mode) {
+    if (mode === 'quick_mix') return 'Quick Mix & Master ';
+    if (mode === 'mastering') return 'Full Mastering Scan (Full Bounce) ';
+    return 'Initial / Quick Scan ';
   }
   function applyScanMode(mode) {
     const cats = R.scanCats || (R.scanCats = loadScanCats());
     const opts = getScanOpts();
     const def = defaultScanOpts();
-    SCAN_CATS.forEach((c) => { cats[c.id] = true; });
-    Object.assign(opts.groups, def.groups);
-    Object.assign(opts.timingRoles, def.timingRoles);
-    opts.groups.mix = (mode === 'mastering');
+    if (mode === 'quick_mix') {
+      cats.artifacts = false;
+      cats.vocals = false;
+      cats.timing = false;
+      cats.hygiene = false;
+      cats.mix = true;
+      Object.assign(opts.groups, def.groups, { mix: true, devices: true, effects: true, stems: true });
+    } else {
+      SCAN_CATS.forEach((c) => { cats[c.id] = true; });
+      Object.assign(opts.groups, def.groups);
+      Object.assign(opts.timingRoles, def.timingRoles);
+      opts.groups.mix = (mode === 'mastering');
+    }
     saveScanCats();
     saveScanOpts();
   }
@@ -716,8 +734,22 @@
     const modeCards = h('div.rv-scan-modes', {
       role: 'radiogroup',
       'aria-label': 'Scan mode',
-      style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', width: '100%', marginBottom: '8px' },
+      style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(128px, 1fr))', gap: '8px', width: '100%', marginBottom: '8px' },
     },
+      h('button', {
+        type: 'button',
+        class: 'btn' + (mode === 'quick_mix' ? ' on' : ''),
+        role: 'radio',
+        'aria-checked': String(mode === 'quick_mix'),
+        style: {
+          display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '2px',
+          padding: '8px 10px', textAlign: 'left', height: 'auto', lineHeight: '1.3',
+          borderColor: mode === 'quick_mix' ? 'var(--acc)' : 'var(--line2)',
+        },
+        onclick: () => { applyScanMode('quick_mix'); draw(); },
+      },
+        h('span', { style: { fontWeight: '700', fontSize: '12px' } }, (mode === 'quick_mix' ? '✓ ' : '') + '🎚 Quick Mix & Master'),
+        h('span', { style: { fontSize: '10.5px', opacity: '0.82', fontWeight: '400' } }, 'Skips slow repair work (pitch, timing, clicks, breaths). Jumps straight to mix balance, loudness, EQ & compression.')),
       h('button', {
         type: 'button',
         class: 'btn' + (mode === 'quick' ? ' on' : ''),
@@ -731,7 +763,7 @@
         onclick: () => { applyScanMode('quick'); draw(); },
       },
         h('span', { style: { fontWeight: '700', fontSize: '12px' } }, (mode === 'quick' ? '✓ ' : '') + '⚡ Initial / Quick Scan'),
-        h('span', { style: { fontSize: '10.5px', opacity: '0.82', fontWeight: '400' } }, 'Fast · skips full mix bounce. Checks artifacts, vocals, timing, devices & hygiene.')),
+        h('span', { style: { fontSize: '10.5px', opacity: '0.82', fontWeight: '400' } }, 'No mix bounce · checks artifacts, vocals, timing, devices & hygiene while editing.')),
       h('button', {
         type: 'button',
         class: 'btn' + (mode === 'mastering' ? ' on' : ''),
@@ -744,8 +776,8 @@
         },
         onclick: () => { applyScanMode('mastering'); draw(); },
       },
-        h('span', { style: { fontWeight: '700', fontSize: '12px' } }, (mode === 'mastering' ? '✓ ' : '') + '✦ Mastering Scan'),
-        h('span', { style: { fontSize: '10.5px', opacity: '0.82', fontWeight: '400' } }, 'Full mix bounce · adds LUFS, true peak, release QC & translation for final review.')));
+        h('span', { style: { fontWeight: '700', fontSize: '12px' } }, (mode === 'mastering' ? '✓ ' : '') + '✦ Full Mastering Scan'),
+        h('span', { style: { fontSize: '10.5px', opacity: '0.82', fontWeight: '400' } }, 'Full review + mix bounce · every repair check plus LUFS, true peak, release QC & translation.')));
 
     const pills = SCAN_CATS.map((c) => {
       const on = cats[c.id] !== false;
@@ -886,13 +918,13 @@
   function scan(skipAsk, mode) {
     HX.setView('review');
     if (R.busy) return HX.toast('Wait for the ' + R.busy + ' to finish');
-    if (mode === 'quick' || mode === 'mastering') applyScanMode(mode);
+    if (mode === 'quick' || mode === 'quick_mix' || mode === 'mastering') applyScanMode(mode);
     if (!skipAsk) { R.confirm = 'scan'; return draw(); }
     R.confirm = null; R.err = ''; R.busy = 'scan'; R.job = null; R.log = []; draw();   /* busy at once: a double click starts one scan */
     const listeners = HX.getSelectedListenerModels ? HX.getSelectedListenerModels() : [];
     const only = selectedScanGroups();
     const options = selectedScanOptions();
-    const payload = { save: true };
+    const payload = { save: true, scan_mode: currentScanMode() };
     if (listeners && listeners.length) payload.listeners = listeners;
     if (only && only.length) payload.only = only;
     if (options) payload.options = options;
@@ -1642,8 +1674,8 @@
         L.length ? h('button.btn.rv-approve-all#rvApproveAll', { type: 'button', disabled: !fixableOpen.length || !!R.busy, onclick: () => decideBatch(fixableOpen.map((f) => f.id), 'approve', 'perItem', false), 'data-info': 'Approve all ' + fixableOpen.length + ' fixable items (respecting per-clip & per-group strength overrides)' }, 'Approve (' + fixableOpen.length + ')') : null,
         L.length ? h('button.btn.rv-reject-all#rvRejectAll', { type: 'button', disabled: !rejectableOpen.length || !!R.busy, onclick: () => decideBatch(rejectableOpen.map((f) => f.id), 'skip', undefined, false), 'data-info': 'Reject / skip remaining open items' }, 'Reject') : null,
         h('button.btn.primary.rv-apply-all#rvApplyAll', { type: 'button', disabled: !applyAllCount || !!R.busy, onclick: () => applyAll(), 'data-info': 'Apply All (' + applyAllCount + ') — one click: apply approved fixes live, save session & create snapshot' }, 'Apply All (' + applyAllCount + ')'),
-        (R.data && R.data.scan_mode === 'quick') ? h('button.btn.ai.rv-master-scan-btn', { type: 'button', disabled: !!R.busy, onclick: () => scan(false, 'mastering'), 'data-info': 'Ready to master? Run a full-bounce Mastering Scan for integrated LUFS, true peak, release QC & translation' }, '✦ Mastering Scan') : null,
-        h('button.btn.rv-scan-btn', { type: 'button', disabled: !!R.busy, onclick: () => scan(), 'data-info': 'Choose Initial / Quick Scan (fast, no mix bounce) or Mastering Scan (full mix bounce & final review)' }, R.data ? 'Rescan' : 'Scan'),
+        (R.data && R.data.scan_mode === 'quick') ? h('button.btn.ai.rv-master-scan-btn', { type: 'button', disabled: !!R.busy, onclick: () => scan(false, 'quick_mix'), 'data-info': 'Jump straight to mixing & mastering fixes (LUFS, true peak, EQ, compression) without re-running slow repair checks' }, '🎚 Quick Mix & Master') : null,
+        h('button.btn.rv-scan-btn', { type: 'button', disabled: !!R.busy, onclick: () => scan(), 'data-info': 'Choose Quick Mix & Master (fast mix/master fixes), Initial / Quick Scan (no mix bounce), or Full Mastering Scan' }, R.data ? 'Rescan' : 'Scan'),
         h('div.rv-more-wrap', null, moreBtn, moreMenu))));
     if (HX.buildListenerBar) el.append(HX.buildListenerBar(() => render(el)));
 
@@ -1665,9 +1697,9 @@
       if (R.busy === 'scan') add(box, h('h3.hx-empty-title', null, 'Scanning ' + (R.st && R.st.session ? R.st.session.split(/[\\/]/).pop().replace(/\.ardour$/, '') : '')), h('div.scanbar', null, h('i', { style: { width: pct().toFixed(1) + '%' } })), h('span.scanstage', null, scanStageText()),
         h('pre.rv-log.mono', { style: { textAlign: 'left', fontSize: '10.5px', color: 'var(--tx3)', whiteSpace: 'pre-wrap', margin: 0, maxWidth: '440px', minHeight: '6em' } }, R.log.slice(-6).join('\n')));
       else if (R.confirm === 'scan') {
-        const isMaster = currentScanMode() === 'mastering';
-        const btnLabel = (R.st && R.st.dirty ? 'Save & ' : 'Run ') + (isMaster ? 'Mastering Scan (Full Bounce) ' : 'Initial / Quick Scan ');
-        add(box, h('h3.hx-empty-title', null, 'Choose scan type'), h('p.hx-empty-sub', null, 'Start with Initial / Quick Scan while editing or mixing, then run Mastering Scan when you are ready to master and do the final review.'),
+        const curMode = currentScanMode();
+        const btnLabel = (R.st && R.st.dirty ? 'Save & ' : 'Run ') + scanModeRunLabel(curMode);
+        add(box, h('h3.hx-empty-title', null, 'Choose scan type'), h('p.hx-empty-sub', null, 'Use Quick Mix & Master to skip slow repair checks and jump straight to mix & master fixes, Initial / Quick Scan while editing, or Full Mastering Scan for the complete review.'),
           renderScanCatPicker(),
           R.st && R.st.dirty ? h('p.hx-empty-sub', { style: { color: 'var(--warn)' } }, 'The session has unsaved changes: they are saved first.') : null,
           h('div.rv-actions.hx-empty-acts', null,
@@ -1676,16 +1708,18 @@
             guideBtn,
             h('button.btn', { type: 'button', onclick: () => { R.confirm = null; draw(); } }, 'Cancel')));
       }
-      else if (R.opened && R.st && R.st.session && (R.st.session.endsWith('/' + R.opened) || R.st.session.endsWith('\\' + R.opened))) add(box, h('h3.hx-empty-title', null, R.opened.replace(/\.ardour$/, '') + ' is open'), h('p.hx-empty-sub', null, 'The engine is on the new snapshot with your approved fixes; the original snapshot is unchanged. Run a Quick Scan to verify edits, or a Mastering Scan for final loudness & translation.'),
+      else if (R.opened && R.st && R.st.session && (R.st.session.endsWith('/' + R.opened) || R.st.session.endsWith('\\' + R.opened))) add(box, h('h3.hx-empty-title', null, R.opened.replace(/\.ardour$/, '') + ' is open'), h('p.hx-empty-sub', null, 'The engine is on the new snapshot with your approved fixes; the original snapshot is unchanged. Run Quick Mix & Master for fast sound fixes, Quick Scan to verify edits, or Full Mastering Scan for the complete check.'),
         h('div.hx-empty-acts', null,
-          h('button.btn.ai', { type: 'button', onclick: () => scan(false, 'quick') }, '⚡ Initial / Quick Scan'),
-          h('button.btn', { type: 'button', onclick: () => scan(false, 'mastering') }, '✦ Mastering Scan'),
+          h('button.btn.ai', { type: 'button', onclick: () => scan(false, 'quick_mix') }, '🎚 Quick Mix & Master'),
+          h('button.btn', { type: 'button', onclick: () => scan(false, 'quick') }, '⚡ Initial / Quick Scan'),
+          h('button.btn', { type: 'button', onclick: () => scan(false, 'mastering') }, '✦ Full Mastering Scan'),
           keyBtn,
           guideBtn));
-      else add(box, h('h3.hx-empty-title', null, 'Find what needs fixing'), h('p.hx-empty-sub', null, 'Run an Initial / Quick Scan (fast, no mix bounce) while editing & mixing, then run a Mastering Scan (full mix bounce + LUFS, true peak, QC & translation) when you are ready to master.'),
+      else add(box, h('h3.hx-empty-title', null, 'Find what needs fixing'), h('p.hx-empty-sub', null, 'Run Quick Mix & Master to skip slow repair checks and jump straight to mix & master fixes, Initial / Quick Scan (no mix bounce) while editing, or Full Mastering Scan for every repair + mastering check.'),
         R.loading ? h('span.stat', null, 'Reading…') : h('div.hx-empty-acts', null,
-          h('button.btn.ai', { type: 'button', onclick: () => scan(false, 'quick') }, '⚡ Initial / Quick Scan'),
-          h('button.btn', { type: 'button', onclick: () => scan(false, 'mastering') }, '✦ Mastering Scan'),
+          h('button.btn.ai', { type: 'button', onclick: () => scan(false, 'quick_mix') }, '🎚 Quick Mix & Master'),
+          h('button.btn', { type: 'button', onclick: () => scan(false, 'quick') }, '⚡ Initial / Quick Scan'),
+          h('button.btn', { type: 'button', onclick: () => scan(false, 'mastering') }, '✦ Full Mastering Scan'),
           keyBtn,
           guideBtn));
       if (err) box.prepend(err);
@@ -1699,8 +1733,9 @@
           h('h3.hx-empty-title', null, 'Nothing to fix'),
           h('p.hx-empty-sub', null, 'The scan found nothing in this session.'),
           h('div.hx-empty-acts', null,
-            h('button.btn.ai', { type: 'button', onclick: () => scan(false, 'quick') }, '⚡ Initial / Quick Scan'),
-            h('button.btn', { type: 'button', onclick: () => scan(false, 'mastering') }, '✦ Mastering Scan'),
+            h('button.btn.ai', { type: 'button', onclick: () => scan(false, 'quick_mix') }, '🎚 Quick Mix & Master'),
+            h('button.btn', { type: 'button', onclick: () => scan(false, 'quick') }, '⚡ Initial / Quick Scan'),
+            h('button.btn', { type: 'button', onclick: () => scan(false, 'mastering') }, '✦ Full Mastering Scan'),
             h('button.btn.ghost', { type: 'button', onclick: () => { if (HX.openListenerWiki) HX.openListenerWiki(); } }, 'AI Listener Guide')))));
       return;
     }
@@ -1874,10 +1909,10 @@
         ...pills));
     }
     if (R.confirm === 'scan') {
-      const isMaster = currentScanMode() === 'mastering';
-      const btnLabel = (R.st && R.st.dirty ? 'Save & ' : 'Run ') + (isMaster ? 'Mastering Scan (Full Bounce) ' : 'Initial / Quick Scan ');
+      const curMode = currentScanMode();
+      const btnLabel = (R.st && R.st.dirty ? 'Save & ' : 'Run ') + scanModeRunLabel(curMode);
       det.append(h('div.rv-confirm', { style: { flexDirection: 'column', alignItems: 'flex-start', gap: '6px' } },
-        h('span', null, 'Choose Initial / Quick Scan (fast, no mix bounce) or Mastering Scan (full mix bounce for final review):' + (R.st && R.st.dirty ? ' Unsaved changes are saved first.' : '')),
+        h('span', null, 'Choose Quick Mix & Master (skips slow repair checks), Initial / Quick Scan (no mix bounce), or Full Mastering Scan:' + (R.st && R.st.dirty ? ' Unsaved changes are saved first.' : '')),
         renderScanCatPicker(),
         h('div', { style: { display: 'flex', gap: '8px' } },
           h('button.btn.primary', { onclick: () => scan(true) }, btnLabel, h('kbd', null, '⏎')),
@@ -3498,8 +3533,9 @@
             ? ('Active AI Listeners: ' + activeNames + '. Click Scan session to read each model’s individual comments + a combined summary, and auto-populate Arrangement View sections & chords via TinyMU.')
             : 'HypnoMix scans the mix the way an engineer would: vocal level line to line, harmonies over the melody, comp edges, pitch against the chord, stack timing, masking, noise and true peak after AAC.'),
           h('div.hx-empty-acts', null,
-            h('button.btn.ai', { type: 'button', onclick: () => HX.runScan() }, '⚡ Initial / Quick Scan'),
-            h('button.btn', { type: 'button', onclick: () => HX.runScan() }, '✦ Mastering Scan'),
+            h('button.btn.ai', { type: 'button', onclick: () => HX.runScan() }, '🎚 Quick Mix & Master'),
+            h('button.btn', { type: 'button', onclick: () => HX.runScan() }, '⚡ Initial / Quick Scan'),
+            h('button.btn', { type: 'button', onclick: () => HX.runScan() }, '✦ Full Mastering Scan'),
             keyBtn,
             guideBtn));
       }

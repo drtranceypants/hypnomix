@@ -1799,6 +1799,8 @@ def scan_steps(src, d, opts, reused):
     for k in SCAN_OPTS:
         if opts.get(k):
             argv += [f"--{k}", str(opts[k])]
+    if opts.get("quick_mix"):
+        argv.append("--quick-mix")
     if opts.get("deep"):
         argv.append("--deep")
     steps = []
@@ -1807,7 +1809,7 @@ def scan_steps(src, d, opts, reused):
         d.mkdir(parents=True, exist_ok=True)
         JOB["prior"] = prior_times(d)                   # what the last scan of this folder took: the estimate for this one
         old_times = (read_json(d / "app-scan.json", {}) or {}).get("times")
-        kept = dict({k: opts.get(k) for k in SCAN_OPTS + ("deep", "devices")}, source=str(src))
+        kept = dict({k: opts.get(k) for k in SCAN_OPTS + ("deep", "devices", "quick_mix")}, source=str(src))
         if old_times:
             kept["times"] = old_times
         write_json_atomic(d / "app-scan.json", kept)

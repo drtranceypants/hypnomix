@@ -96,6 +96,7 @@ from hypnomix.core import atomic as AT
 from hypnomix.core import audio_convert as AC
 
 GROUPS = ["names", "files", "clips", "timing", "vocals", "effects", "devices", "mix", "recordings", "noise", "intent", "structure", "stems"]
+QUICK_MIX_GROUPS = ["mix", "devices", "effects", "stems"]
 FOLDER_GROUPS = ["recordings", "stems"]
 FILE_GROUPS = ["mix", "recordings"]
 AUDIO_EXT = tuple(sorted(AC.ALL_AUDIO_EXT))
@@ -2353,6 +2354,8 @@ def main():
                     "that key (only the tuning check runs again) and save it as the song's confirmed key")
     ap.add_argument("--quick", action="store_true", help="only the checks that read the set itself (files, intent, "
                     "structure): no rendering or audio analysis, seconds")
+    ap.add_argument("--quick-mix", action="store_true", help="skip slow review/repair checks (pitch, timing, clicks, "
+                    "recordings, hygiene) and jump straight to mixing & mastering fixes (mix, devices, effects, stems)")
     ap.add_argument("--since", metavar="DIR", help="incremental: re-run only the groups whose tracks changed since "
                     "the scan in DIR, and keep its other findings")
     a = ap.parse_args()
@@ -2445,6 +2448,11 @@ def main():
         else:
             from hypnomix.workflow.quick import QUICK_GROUPS as quick_groups
         groups = [g for g in groups if g in quick_groups] or list(quick_groups)
+    if a.quick_mix:
+        if folder or audio_file:
+            sys.exit("--quick-mix is for a project (audio files are always measured)")
+        mix_groups = SP.QUICK_MIX_GROUPS if reaper else QUICK_MIX_GROUPS
+        groups = [g for g in groups if g in mix_groups] or list(mix_groups)
     wrong = [g for g in groups if g not in mine]
     if wrong:
         kind_lbl = "an audio file" if audio_file else "a folder" if folder else PJ.NAMES[daw] + " project" if reaper else "a Live set"

@@ -80,6 +80,7 @@ W = dict(WORDS["reaper"])
 GROUPS = ["names", "files", "clips", "timing", "vocals", "effects", "devices", "recordings", "noise", "intent", "structure",
           "mix", "stems", "mpe"]
 QUICK_GROUPS = ["files", "clips", "intent", "structure"]
+QUICK_MIX_GROUPS = ["mix", "devices", "effects", "stems"]
 SIG_FILE = "project-sigs.json"
 SR = 44100
 LIMITER_WORDS = ("limit", "maximi", "loudmax", "clipper")
