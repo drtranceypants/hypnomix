@@ -457,6 +457,8 @@ async function withFrame(w, h, fn) {
 
   out.tablet_1024 = await withFrame(1024, 700, async (win, d, w, h) => {
     var rv = await checkReview(d);
+    var smBtn = d.getElementById('btnSimpleMode');
+    if (smBtn && d.documentElement.dataset.layoutMode === 'simple') { smBtn.click(); await wait(120); }
     d.querySelector('#viewTabs [data-view="arrange"]').click();
     await wait(80);
     async function measureArrTools() {
@@ -512,6 +514,8 @@ async function withFrame(w, h, fn) {
 
   out.desktop_1440 = await withFrame(1440, 900, async (win, d, w, h) => {
     var rv = await checkReview(d);
+    var smBtn = d.getElementById('btnSimpleMode');
+    if (smBtn && d.documentElement.dataset.layoutMode === 'simple') { smBtn.click(); await wait(120); }
     d.querySelector('#viewTabs [data-view="arrange"]').click();
     await wait(80);
     var zeroNames = [];
