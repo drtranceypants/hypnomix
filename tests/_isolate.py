@@ -44,8 +44,8 @@ EXTRAS = (
      "the Assistant's approval flow and provider loops (test_chat, test_daw, test_daw_assistant)"),
 )
 # how to get a program, by system (the project tests on macOS and Windows; the Linux words help a person who runs the tests there)
-_HOW = {"darwin": {"rubberband": "brew install rubberband", "ffmpeg": "brew install ffmpeg"},
-        "win32": {"rubberband": "no reliable package on Windows: the command-line program from breakfastquay.com/rubberband, "
+_HOW = {"darwin": {"rubberband": "brew install rubberband", "ffmpeg": "brew install ffmpeg", "lua": "brew install lua"},
+        "win32": {"lua": "choco install lua53", "rubberband": "no reliable package on Windows: the command-line program from breakfastquay.com/rubberband, "
                                 "its folder on PATH", "ffmpeg": "choco install ffmpeg"}}
 
 
@@ -57,6 +57,7 @@ TOOLS = (
     ("rubberband", _how("rubberband", "install rubberband-cli with your package manager"), "the tune, vocalign and align tests"),
     ("ffmpeg", _how("ffmpeg", "install ffmpeg with your package manager"), "the release and preflight tests"),
     ("node", "install Node.js", "the check that every page script parses"),
+    ("lua", _how("lua", "install lua 5.3 or newer with your package manager"), "the Studio effect quality tests"),
 )
 
 # The reason a test gives when it needs Rubber Band and it is not installed: a visible skip that names the tool (like
@@ -175,7 +176,7 @@ def fresh_chat():
         time.sleep(0.02)
     CH.CHAT.update(id=uuid.uuid4().hex[:8], items=[], history=[], provider=None, busy=False, pending=None, stop=False,
                    error="", usage=CH.new_usage(), msg={}, elided_at=0, engine_mark=None, daw_tools={},
-                   daw_groups=set(), view=None, foreign_said=False)
+                   daw_groups=set(), view=None, foreign_said=False, seen={}, clipped={})
     CH.PREVIEW.update(id=None, undo=[], title="")
 
 

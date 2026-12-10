@@ -1487,6 +1487,15 @@ print(JSON.stringify(out));
         self.assertTrue(r["handled"])
         self.assertEqual(r["posts"], ['{"id":"k1","ok":false,"digest":"abc123"}'])
 
+    def test_after_an_approved_measurement_the_mix_is_read_again(self):
+        # a tried fader is put back in the engine; without a re-read the open page kept showing the tried value
+        r = self.run_js(self.CARD + r"""
+var it = item({ what: 'measure', tool: undefined }); R.items = [it]; R.pending = { id: 'k1', digest: 'abc123' }; R.on = true;
+A.realAnswer(it, true).then(function () { print(JSON.stringify({ ran: R.ranDaw, tools: R.ranTools })); });
+""")
+        self.assertTrue(r["ran"])
+        self.assertTrue(all(x.startswith("track_set_") for x in r["tools"]), r)   # faders, mutes and sends: the light read
+
     def test_every_outcome_is_shown_as_it_happened(self):
         r = self.run_js(self.CARD + r"""
 R.pending = null;

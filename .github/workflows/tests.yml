@@ -73,14 +73,14 @@ jobs:
         with:
           enable-cache: true
           cache-dependency-glob: "pyproject.toml"
-      - name: System programs the tests use (ffmpeg, and Rubber Band on the Mac)
+      - name: System programs the tests use (ffmpeg; Rubber Band and Lua on the Mac)
         shell: bash
         run: |
           # libsndfile and PortAudio come inside the soundfile and sounddevice wheels on both systems
           if [ "$RUNNER_OS" = "Windows" ]; then
             choco install ffmpeg -y --no-progress
           else
-            brew install ffmpeg rubberband
+            brew install ffmpeg rubberband lua
           fi
       - name: Install hypnomix with the Assistant extra
         shell: bash
@@ -93,6 +93,8 @@ jobs:
           "$PY" --version
           node --version
           v="$(ffmpeg -version)"; echo "${v%%$'\n'*}"
+          # the Studio effects are plain Lua, so one system is enough to test them: the Macs
+          if [ "$RUNNER_OS" = "macOS" ]; then lua -v; fi
           if command -v rubberband >/dev/null; then
             rubberband --version 2>&1 || true
           else

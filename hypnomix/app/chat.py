@@ -382,6 +382,13 @@ TOOLS = [
                       "scan, call this even if list_songs already shows one of this session (it may have changed "
                       "since); never say you scanned when you only read an earlier scan."),
          params={}),
+    dict(name="measure_mix",
+         description=("DAW mode: bounce up to 30 s of the mix and report LUFS, true peak and clipping (the person approves; "
+                      "transport stopped; nothing is changed). try_changes tries mixer settings in a second bounce and "
+                      "puts them back: use it before proposing a change that could clip."),
+         params={"start": ("number", "seconds; -1: the playhead"),
+                 "seconds": ("number", "1 to 30"),
+                 "try_changes": ("string", '\'\' or JSON [{"tool": "track_set_fader_db", "arguments": {...}}]')}),
     dict(name="show_in_live",
          description="Make Live jump to a finding (select the track, move the playhead and loop there). Needs the "
                      "HypnoMix Max for Live device loaded in the set.",
@@ -696,10 +703,10 @@ def _set_item(pid, **k):
 def anthropic_tools(daw=()):
     out = []
     for t in TOOLS:
-        if t["name"] == "scan_session" and not daw:     # only with a session open in the engine
+        if t["name"] in ("scan_session", "measure_mix") and not daw:     # only with a session open in the engine
             continue
-        if t["name"] == "make_part" and daw:            # the Workshop tools live on the app's own page: in HypnoMix Studio the
-            continue                                    # list stays small (the engine's own tools come first there)
+        if t["name"] in ("make_part", "daw_render_and_measure") and daw:  # in Studio DAW mode, measure_mix owns approved session bounces
+            continue                                    # and the tool list stays small (the engine's own tools come first there)
         props = {k: ({"type": "array", "items": {"type": "string"}, "description": d} if ty == "array"
                      else {"type": ty, "description": d}) for k, (ty, d) in t["params"].items()}
         out.append(dict(name=t["name"], description=t["description"], strict=True,
@@ -752,7 +759,12 @@ def daw_tool(name, inp):
     if t.get("local") == "more":
         return more_tools(inp)
     if t.get("local"):
-        return engine_text(session_overview())
+        overview = session_overview()
+        try:
+            _saw([r for r in json.loads(overview).get("tracks") or [] if isinstance(r, dict)])
+        except ValueError:
+            pass
+        return engine_text(overview)
     inp, fixed = DA.fix_args(t["input_schema"], inp,
                              _tracks() if any(isinstance(inp.get(k), str) and not inp[k].isdigit()
                                             for k in DA.ID_KEYS) else None)   # a name where an id goes
@@ -784,7 +796,14 @@ def daw_tool(name, inp):
                 bad = engine_text(bad)
         if bad:                                      # a card that cannot work is not shown: the model is told why
             return "error (nothing was proposed): " + bad
+        stale = _moved_since_read(t["engine"], inp)
+        if stale:
+            return "error (nothing was proposed): " + engine_text(stale)
         rows = DA.preview(t["engine"], inp, _engine_read)
+        read_then = [r.get("before") for r in rows]
+        clipped = CHAT.get("clipped", {}).get(_change_key(t["engine"], inp))
+        if clipped is not None:
+            rows = rows + [dict(what="when tried", before="-", after=f"the mix peaked at {clipped:+.1f} dBTP: CLIPS")]
         title, summary = DA.describe(t["engine"], inp, rows, _name_of)
         undo, undo_text = DA.undo_info(t["engine"])
         digest = DA.digest(t["engine"], inp)
@@ -814,6 +833,14 @@ def daw_tool(name, inp):
                     "this change was NOT made. Read the session again (daw_session_overview) and propose it again.")
         if t["engine"] == "session_save":
             preview_end("the session is being saved")      # a tried value must not be written into the person's file
+        else:
+            preview_end("its card was approved", pid)      # compare the person's value, not the one being tried
+        now_rows = DA.preview(t["engine"], inp, _engine_read)
+        if [r.get("before") for r in now_rows] != read_then:
+            changed = "; ".join(f"{r['what']} is now {r['before']}" for r in now_rows) or "it could not be read"
+            _set_item(pid, answer="failed", error="what this changes was moved while the card waited (" + changed + ")")
+            return ("error: what this changes was moved while the card waited, so nothing was done and the person's value "
+                    "stands. " + engine_text(changed) + ". Read it again before proposing anything.")
         late = ""                                   # what the person approved is what is sent: checked, not assumed
         try:
             wire = json.loads(json.dumps(inp, ensure_ascii=False))          # exactly what goes to the engine
@@ -854,12 +881,15 @@ def daw_tool(name, inp):
         except ValueError:
             sc = None
     out = engine_text(DA.trim(t["engine"], sc) if sc is not None else (text[:DA.MAX_CHARS] or "done"))   # the session's names are data
+    if t["engine"] in ("track_get_info", "track_get_fader") and isinstance(sc, dict):
+        _saw([dict(sc, id=inp.get("id"))])
     if fixed:
         out = f"(arguments corrected before the call: {', '.join(fixed)})\n" + out
     if t["engine"] == "export_status" and '"state":"running"' in out.replace(" ", ""):
         _nap(POLL_WAIT)                              # a bounce takes a while: the model's steps are not spent on waiting for it
     if pid:
         now = DA.readback(t["engine"], inp, _engine_read)
+        _saw_own_change(t["engine"], inp)
         _set_item(pid, answer="ran", now=scrub(DA.home_short(now)))
         if now:
             out += "\nRead back from the engine: " + engine_text(now)
@@ -1191,6 +1221,8 @@ def _tool(name, inp):
             return listen_tool(inp)
         if name == "scan_session":
             return scan_session()
+        if name == "measure_mix":
+            return measure_mix_tool(inp)
         if name == "make_part":
             return make_part_tool(inp)
         if name == "show_in_live":
@@ -1207,6 +1239,202 @@ def _tool(name, inp):
             return (f"error: {e}. The app lists only scans inside {_scan_root()}: run scan with --out "
                     f"{_scan_root()}/<Song> to make one it can see (list_songs shows what is there).")
         return f"error: {e}"
+
+
+def measure_mix_tool(inp):
+    """measure_mix: one click, then a bounce of at most 30 s (two with try_changes), measured and deleted. Tried mixer
+    settings are put back whatever happens in between."""
+    from hypnomix.app import daw as DW, daw_assist as DA, dawreview as DR, measure_mix as MM
+    if not _engine_back():
+        return "error: the HypnoMix Studio engine is not connected, so there is nothing to measure."
+    if not _engine_is_ours(DW.ENGINE):
+        return "error: what answers as the engine is not the HypnoMix Studio engine, so nothing was sent to it."
+
+    def call(tool, args):
+        return DR._tool(DW.ENGINE, tool, args, timeout=ENGINE_TIMEOUT if tool != "session_export_mix" else 60) or {}
+
+    def rolling():
+        return bool((_engine_read("transport_get_state", {}) or {}).get("rolling"))
+
+    playing = ("not measured: the session is playing, and bouncing would interrupt it. Ask the person to stop the "
+               "transport, then call this again.")
+    try:
+        transport = _engine_read("transport_get_state", {})
+        if transport is None:
+            return "error: the engine did not answer, so nothing was measured."
+        if transport.get("rolling"):
+            return playing
+        rate = (_engine_read("session_get_info", {}) or {}).get("sampleRate")
+        if not rate:
+            return "error: the session's sample rate could not be read, so nothing was measured."
+        first, last = MM.window(inp.get("start", -1), inp.get("seconds", 30), rate, transport.get("sample") or 0)
+        listed = {t.get("name"): t for t in DW.ENGINE.tools() or [] if isinstance(t, dict)}
+        changes, undos, rows = [], [], []
+        for tool, args in MM.parse_changes(inp.get("try_changes"), DA.PREVIEW_TOOLS, DAW_PREFIX):
+            sch = DA.schema(listed[tool]) if tool in listed else None
+            if sch:
+                args, _ = DA.fix_args(sch, args, _tracks())
+                bad = DA.invalid(sch, args)
+                if bad:
+                    return f"error (nothing was tried): {tool}: {bad}"
+            undos.append(MM.undo_for(_engine_read, tool, args))
+            changes.append((tool, args))
+            rows += [dict(r, what=f"{r['what']} (tried, then put back)") for r in DA.preview(tool, args, _engine_read)]
+    except MM.NotMeasured as e:
+        return "error (nothing was measured): " + engine_text(e)
+
+    secs, begin = round((last - first) / rate, 1), round(first / rate, 1)
+    span = f"{secs:g} s from {_clock(begin)}"
+    title = "Try a change and measure it" if changes else "Measure the mix"
+    rows.insert(0, dict(what="the mix", before="-", after=f"{span} bounced, measured, then the file is deleted"))
+    pid = uuid.uuid4().hex[:8]
+    ok = ask_ok("measure", [span], text=f"{title}: {span}", what="measure", pid=pid, timeout=ASK_TIMEOUT, title=title,
+                summary=("Bounces that stretch of the mix to a temporary file and reads its peaks and loudness. "
+                         + ("Bounces it a second time with the settings below, then puts them back (the session will show "
+                            "as unsaved). Don't save or edit while it runs." if changes else "The session is not changed.")),
+                undo="none", undo_text="The file is temporary and is deleted.", rows=rows)
+    if ok is None:
+        return "Nobody answered within the time allowed, so nothing was measured."
+    if not ok:
+        return "The person chose not to measure now. Nothing was bounced or changed."
+    preview_end("the mix is being measured")
+    if rolling():                                   # it was stopped when the card was shown, not necessarily now
+        _set_item(pid, answer="failed", error="the session was playing")
+        return playing
+    say("tool", f"bouncing {span} to measure it…")
+    out = dict(range=dict(startSeconds=begin, seconds=secs))
+    stop = lambda: CHAT["stop"]
+    try:
+        out["asIs"] = MM.bounce_and_measure(call, first, last, stop)
+        if changes:
+            now = [MM.undo_for(_engine_read, t, a) for t, a in changes]
+            if now != undos:
+                raise MM.NotMeasured("the settings changed while the card waited, so nothing was tried: read the session "
+                                     "again")
+            done = []
+            try:
+                for (tool, args), undo in zip(changes, undos):
+                    done.append(undo)               # before the call: one that times out may still have happened
+                    call(tool, args)
+                time.sleep(0.2)                     # mute and solo are queued: the engine applies them a moment later
+                out["withChanges"] = MM.bounce_and_measure(call, first, last, stop)
+                out["changes"] = [dict(tool=t, arguments=a) for t, a in changes]
+            finally:
+                failed = []
+                for tool, args in reversed(done):
+                    try:
+                        call(tool, args)
+                    except RuntimeError:
+                        failed.append(f"{tool} {json.dumps(args)}")
+                if failed:
+                    say("note", "A tried setting could NOT be put back: " + "; ".join(failed)[:300] + ". Check it, or "
+                                "close the session without saving.")
+                    out["notPutBack"] = failed
+    except (MM.NotMeasured, RuntimeError, OSError) as e:
+        _set_item(pid, answer="failed", error=DA.plain(e, "session_export_mix", {}))
+        left = f" NOT put back: {out['notPutBack']} (tell the person)." if out.get("notPutBack") else ""
+        return "error: " + engine_text(e) + "." + left
+    out["notes"] = ["figures of this stretch only, not the whole song",
+                    "the bounce starts cold: reverb and delay tails from before the start are not in it",
+                    "limiter gain reduction is not measured"]
+    for k in ("asIs", "withChanges"):
+        if (out.get(k) or {}).get("clips"):
+            out["notes"].append(f"{k} is over 0 dBTP: a 16- or 24-bit export or an MP3 of it will clip")
+    after = out.get("withChanges") or {}
+    if after.get("clips"):
+        with LOCK:
+            for tool, args in changes:
+                CHAT.setdefault("clipped", {})[_change_key(tool, args)] = after["truePeakDbtp"]
+    said = _levels_line(out["asIs"]) + (f"; with the change: {_levels_line(after)}" if after else "")
+    _set_item(pid, answer="ran", now=said)
+    return data(json.dumps(out))
+
+
+def _clock(seconds):
+    return f"{int(seconds // 60)}:{seconds % 60:04.1f}"
+
+
+def _levels_line(m):
+    if m.get("silent"):
+        return "silent"
+    lufs = "?" if m.get("integratedLufs") is None else f"{m['integratedLufs']:.1f}"
+    return f"true peak {m['truePeakDbtp']:+.1f} dBTP, {lufs} LUFS" + (" (clips)" if m.get("clips") else "")
+
+
+def _change_key(tool, args):
+    num = lambda v: float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else v
+    return tool + " " + json.dumps({k: num(v) for k, v in args.items()}, sort_keys=True)
+
+
+# Compare-and-set. The mixer values the model has read, per track: a change to one that has since moved is not proposed
+# over it (the model would be working from a value that is gone), and one that moves while its card waits is not sent.
+SEEN_FIELDS = {"track_set_fader_db": "fader", "track_set_fader_position": "fader", "track_set_pan": "pan",
+               "track_set_mute": "mute", "track_set_solo": "solo"}
+SEEN_NAMES = {"fader": "fader", "pan": "pan", "mute": "mute", "solo": "solo"}
+
+
+def _values(info):
+    """The comparable mixer values in a track_get_info, track_get_fader or overview row (what it does not say: absent)."""
+    out = {}
+    fader = info.get("fader") if isinstance(info.get("fader"), dict) else info
+    if "db" in fader or "faderDb" in info:
+        out["fader"] = info.get("faderDb") if "faderDb" in info else fader.get("db")
+    pan = info.get("pan")
+    if isinstance(pan, dict):
+        pan = pan.get("position")
+    if pan is not None:
+        out["pan"] = pan
+    for k in ("mute", "solo"):
+        if isinstance(info.get(k), bool):
+            out[k] = info[k]
+    return out
+
+
+def _saw(rows):
+    with LOCK:
+        seen = CHAT.setdefault("seen", {})
+        for r in rows:
+            if isinstance(r, dict) and r.get("id") is not None:
+                seen.setdefault(str(r["id"]), {}).update(_values(r))
+
+
+def _shown(field, v):
+    from hypnomix.app import daw_assist as DA
+    return (DA._db(v) if v is not None else "-inf dB") if field == "fader" else DA._pan(v) if field == "pan" else DA._onoff(v)
+
+
+def _moved_since_read(tool, inp):
+    """'' or why this change must not be proposed: the value it replaces is not the one the model last read."""
+    field = SEEN_FIELDS.get(tool)
+    rid = str((inp or {}).get("id") or "")
+    with LOCK:
+        had = dict(CHAT.get("seen", {}).get(rid) or {})
+    if not field or field not in had or PREVIEW["id"]:      # a value being tried is not the person's
+        return ""
+    info = _engine_read("track_get_info", {"id": rid})
+    now = _values(info or {})
+    if field not in now or _shown(field, now[field]) == _shown(field, had[field]):
+        return ""
+    _saw([dict(info, id=rid)])                             # told now: the next proposal is made knowing it
+    return (f"since you last read it, the {SEEN_NAMES[field]} of {info.get('name') or 'track ' + rid} went from "
+            f"{_shown(field, had[field])} to {_shown(field, now[field])} (the person moved it, or something else did). "
+            "Decide again from the value it has now, and tell the person; don't just put your old value back.")
+
+
+def _saw_own_change(tool, inp):
+    """After an approved change: a tried measurement is stale, and what the change left (the read-back the model gets) is
+    now the value it has read."""
+    rid, field = str(inp.get("id") or ""), SEEN_FIELDS.get(tool)
+    now = _values(_engine_read("track_get_info", {"id": rid}) or {}) if field else {}
+    with LOCK:
+        CHAT["clipped"] = {}
+        if tool in ("session_undo", "session_redo", "session_recall_mixer_scene"):
+            CHAT["seen"] = {}                       # many values moved at once: read them again
+        elif field:
+            seen = CHAT.setdefault("seen", {}).setdefault(rid, {})
+            seen.pop(field, None)
+            if field in now:
+                seen[field] = now[field]
 
 
 def scan_session():
@@ -2652,7 +2880,7 @@ def reset():
         if CHAT["busy"]:
             raise RuntimeError("stop the assistant first")
         CHAT.update(id=uuid.uuid4().hex[:8], items=[], history=[], provider=None, pending=None, error="", usage=new_usage(),
-                    msg={}, elided_at=0, engine_mark=None, daw_groups=set(), daw_group_order=[], view=None)
+                    msg={}, elided_at=0, engine_mark=None, daw_groups=set(), daw_group_order=[], view=None, seen={}, clipped={})
     _save()
 
 

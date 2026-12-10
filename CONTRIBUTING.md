@@ -99,7 +99,7 @@ Library. To try a change safely, run it in an instance that cannot reach any of 
 5. **The unit tests need none of this:** `python -m unittest discover -s tests` builds synthetic audio and sets in a
    temp folder, and moves itself onto temporary folders of its own when the four variables above are not set
    (`tests/_isolate.py`; it removes them at the end). A tool or extra the tests use that is not installed (the
-   `assistant` extra, Node.js, Rubber Band, ffmpeg) is named in the first lines of the run, because the tests that
+   `assistant` extra, Node.js, Rubber Band, ffmpeg, Lua) is named in the first lines of the run, because the tests that
    need it are skipped, and a skip still says OK. With `CI=true` a missing extra or Node.js fails the run instead.
    The page scripts are all parsed by one helper (`tests/_jscheck.py`): with Node.js, else with the JavaScript engine
    macOS ships (osascript), else the test is skipped and says that nothing could parse them. The tests that RUN a page

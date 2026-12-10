@@ -32,14 +32,15 @@ function chatItem(it) {
   if (it.kind === 'user') return `<div class="msg me">${esc(it.text)}</div>`;
   if (it.kind === 'assistant') return `<div class="msg ai">${chatMd(it.text)}</div>`;
   if (it.kind === 'tool') return `<div class="act">↳ ${esc(it.text)}</div>`;
-  if (it.kind === 'ask' && (it.what === 'daw' || it.what === 'scan')) {   // DAW mode: a change to the open session, through the engine
+  if (it.kind === 'ask' && (it.what === 'daw' || it.what === 'scan' || it.what === 'measure')) {   // DAW mode: a change to the open session, through the engine
     const live = C.pending && C.pending.id === it.id, daw = it.what === 'daw';
     const rows = (it.rows || []).length ? `<table class="rows">${it.rows.map(r => `<tr><td>${esc(r.what)}</td><td>${esc(r.before)}</td><td>→</td><td><b>${esc(r.after)}</b></td></tr>`).join('')}</table>` : '';
-    const call = daw ? `<details><summary>The exact call to the engine</summary><pre>${esc(it.tool || '')} ${esc(JSON.stringify(it.arguments || {}, null, 1))}</pre></details>` : `<pre>${esc(it.text || '')}</pre>`;
+    const measure = it.what === 'measure';
+    const call = daw ? `<details><summary>The exact call to the engine</summary><pre>${esc(it.tool || '')} ${esc(JSON.stringify(it.arguments || {}, null, 1))}</pre></details>` : measure ? '' : `<pre>${esc(it.text || '')}</pre>`;
     return `<div class="card ask"><b>${esc(it.title || (daw ? it.tool : 'Save the session and scan it') || '')}</b>
       ${it.summary ? `<p class="note">${esc(it.summary)}</p>` : ''}${rows}${call}
       ${live ? `<button class="primary" data-chatok="${esc(it.id)}" data-digest="${esc(it.digest || '')}">Approve</button> <button data-chatno="${esc(it.id)}">Cancel</button>
-        <span class="note">Nothing changes until you approve. ${esc(it.undo_text || (daw ? '' : 'Saving writes the session file; the scan itself changes nothing.'))}</span>`
+        <span class="note">Nothing changes until you approve. ${esc(it.undo_text || (daw || measure ? '' : 'Saving writes the session file; the scan itself changes nothing.'))}</span>`
         : `<span class="note">${esc(chatOutcome(it))}</span>`}</div>`;
   }
   if (it.kind === 'ask') {
@@ -68,7 +69,7 @@ function chatItem(it) {
 function chatOutcome(it) {
   const a = it.answer;
   if (a === 'sending') return 'Approved · sending it to the engine…';
-  if (a === 'ran') return it.what === 'daw' ? 'Approved · applied in the engine' + (it.now ? ' · reads back: ' + it.now : '') : 'Approved · done';
+  if (a === 'ran') return it.what === 'daw' ? 'Approved · applied in the engine' + (it.now ? ' · reads back: ' + it.now : '') : it.what === 'measure' ? 'Measured · ' + (it.now || '') : 'Approved · done';
   if (a === 'failed') return 'Approved, but the engine said: ' + (it.error || 'it failed') + (/may or may not/.test(it.error || '') ? '' : ' · nothing changed');
   if (a === 'declined') return 'Cancelled · nothing changed';
   if (a === 'expired') return 'Expired unanswered · nothing changed';
