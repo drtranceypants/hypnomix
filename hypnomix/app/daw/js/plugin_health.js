@@ -515,12 +515,26 @@
           }
         } catch (e) {}
       }
+      const scanFailed = [];
       for (const item of byKey.values()) {
         const key = seenKey(item);
-        if (!seen.has(key) && !showing.has(key)) {
-          items.push(item);
+        if (seen.has(key) || showing.has(key)) continue;
+        items.push(item);
+        if ((item.kind || item.status) === 'failed') {
+          scanFailed.push(item);
+          seen.add(key);
+        } else {
           await PH.notifyOne(item);
         }
+      }
+      if (scanFailed.length) {
+        saveKeptOff(seen);
+        const sample = scanFailed.slice(0, 3).map(friendlyName).join(', ');
+        const more = scanFailed.length > 3 ? (' +' + (scanFailed.length - 3) + ' more') : '';
+        const msg = scanFailed.length === 1
+          ? ('1 plug-in skipped during scan (' + sample + '). Your session is safe.')
+          : (scanFailed.length + ' plug-ins skipped during scan (' + sample + more + '). Your session is safe.');
+        HX.toast && HX.toast(msg, 5000);
       }
       return items;
     },
