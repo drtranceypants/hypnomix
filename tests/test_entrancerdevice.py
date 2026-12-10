@@ -82,6 +82,51 @@ class EntrancerDeviceTests(unittest.TestCase):
                 self.assertIn(f"c-{param}-p", by_id)
                 self.assertEqual(by_id[f"c-{param}-p"]["text"], f"prepend {param}")
 
+    def test_saturation_and_warmth_run_at_twice_the_rate_except_in_tube_mode(self):
+        """Tape and Console Warmth, and Warmth with either, go through the 2x path; the dry signals take the same
+        allpass; everything else keeps the original objects."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tpl = _write_fake_template(root / "Max Audio Effect.amxd")
+            _, patch = D.read_amxd(ED.build(root / "out", tpl) / ED.DEVICE_FILE)
+        text = {b["box"]["id"]: b["box"].get("text", "") for b in patch["patcher"]["boxes"]}
+        feeds = {}
+        for l in patch["patcher"]["lines"]:
+            src, dst = l["patchline"]["source"], l["patchline"]["destination"]
+            feeds.setdefault((dst[0], dst[1]), []).append((src[0], src[1]))
+
+        def into(box, inlet=0):
+            (source,) = feeds[(box, inlet)]
+            return source
+
+        for ch, n in (("l", 0), ("r", 1)):
+            # each pick is off + (on - off) * flag, and the stage after it is fed by the pick
+            for pick, after, off, flag in ((f"sat-sh-{ch}", f"sat-dc-{ch}", f"sat-th-{ch}", "sat-x2-ln"),
+                                           (f"sat-dr-{ch}", f"sat-dg-{ch}", f"flt-out-{ch}", "sat-x2-ln"),
+                                           (f"wrm-sh-{ch}", f"wrm-tr-{ch}", f"wrm-th-{ch}", "wrm-x2-ln"),
+                                           (f"wrm-dr-{ch}", f"wrm-dg-{ch}", f"bus-pmp-{ch}", "wrm-x2-ln")):
+                with self.subTest(pick=pick):
+                    self.assertEqual(into(after)[0], f"{pick}-s")
+                    self.assertEqual(into(f"{pick}-s")[0], off)
+                    self.assertEqual(into(f"{pick}-d", 1)[0], off)
+                    self.assertEqual(into(f"{pick}-m", 1)[0], flag)
+            # the master dry passes one allpass for each stage that is running at twice the rate
+            self.assertEqual(into(f"mst-dg-{ch}")[0], f"mst-wrm-{ch}-s")
+            self.assertEqual(into(f"mst-wrm-{ch}-s")[0], f"mst-sat-{ch}-s")
+            self.assertEqual(into(f"mst-sat-{ch}-s"), ("obj-1", n))
+            # up through both allpasses, the curve twice, and down through the other one of the pair
+            for branch, up, down in (("0", "ua", "db"), ("1", "ub", "da")):
+                self.assertEqual(into(f"sat-2x-{ch}-{down}")[0], f"sat-2x-{ch}-{branch}-th")
+                self.assertEqual(into(f"sat-2x-{ch}-{branch}-b")[0], f"sat-2x-{ch}-{up}")
+                self.assertEqual(into(f"wrm-2x-{ch}-{down}")[0], f"wrm-2x-{ch}-{branch}-th")
+            coefs = [text[f"sat-2x-{ch}-{k}"].split()[1] for k in ("ua", "ub", "da", "db")]
+            self.assertEqual(coefs[0], coefs[2])
+            self.assertEqual(coefs[1], coefs[3])
+            self.assertNotEqual(coefs[0], coefs[1])
+        for flag in ("sat-x2", "wrm-x2"):
+            self.assertEqual(text[f"{flag}-ex"], "expr ($i1 != 1) && ($f2 > 0.)")
+            self.assertEqual(into(f"{flag}-pak", 0)[0], "c-sat_mode-val")
+
     def test_name_lookup(self):
         self.assertTrue(ED.is_entrancer_device("HypnoMix Entrancer"))
         self.assertTrue(ED.is_entrancer_device("HypnoMix Entrancer.amxd"))

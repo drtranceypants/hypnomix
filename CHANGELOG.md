@@ -5,6 +5,13 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Cleaner saturation in the Entrancer (HypnoMix Studio):** the Tape and Warm modes, and Warmth with either of them selected, now run at twice the sample rate, so driving them folds far less false tone back into the audible band (about 25 to 30 dB less on high notes at full drive). The very top is a little brighter than before, and these modes use somewhat more processor. Tube mode sounds exactly as before.
+- **Cleaner Warmth in the Entrancer (REAPER):** Warmth now runs at twice the sample rate too, so driving it folds about 5 to 12 dB less false tone back into high notes. With Warmth off the effect sounds exactly as before.
+- **Cleaner saturation and Warmth in the Entrancer (Ableton Live):** the device's Tape and Console Warmth saturation, and Warmth with either, now run at twice the sample rate, which folds about 18 to 34 dB less false tone back into high notes at the same level, with no added delay. With everything at full, the range above 14 kHz is about 1 dB softer, as the false tone that padded it is gone. Triode Tube sounds as before. Run `hypnomix entrancerdevice` again to update the installed device.
+- **Anti-aliased Entrancer reverb tank, Genre FX 4× oversampled drive/limiter/shimmer, and Dubstep Mode DSP hardening (HypnoMix Studio):** added a half-band anti-alias filter around the Entrancer reverb tank (`-96` to `-105 dBFS` 15 kHz alias suppression) and sample-rate/block-invariant envelope detection; upgraded Genre FX with 4× oversampled Tape/Tube/Softclip/Fuzz drive (`-79` to `-82 dBFS` 11→15 kHz aliasing), sample-rate-invariant limiter release, and click-free shimmer reverb; and hardened Dubstep Mode with asymmetric growl DC blocking (`< -94 dBFS`), Cavern Reverb Nyquist image suppression (`-98.8 dBFS`), stereo wobble crosstalk isolation (`-84.4 dBFS`), exact zero silence, and NaN/Inf guards (`tests/test_swarm133_lua_dsp.py`).
+
 ## [1.3.2] - 2026-12-09
 
 `1.3.2` builds on `1.3.1` with 100% green macOS and Windows CI (no `skip_checks`), consolidating the full Studio v1.3.2 feature, UX, dual-installer, and Engine `0.5.2` wave below.

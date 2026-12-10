@@ -62,5 +62,27 @@ class JsfxReviewFixes(unittest.TestCase):
                 self.assertNotIn("Hypnomix", s)
 
 
+
+class JsfxFunctionScope(unittest.TestCase):
+    """A function defined outside @init exists only in its own section; using it elsewhere stops the whole
+    effect compiling, and REAPER then passes the audio through untouched."""
+
+    def test_functions_are_defined_where_they_are_used(self):
+        for path in sorted(JSFX.glob("*.jsfx*")):
+            sections, name = {}, ""
+            for line in path.read_text(encoding="utf-8").splitlines():
+                if line.startswith("@"):
+                    name = line.split()[0]
+                sections[name] = sections.get(name, "") + re.sub(r"//.*", "", line) + "\n"
+            for home, body in sections.items():
+                if home in ("", "@init"):
+                    continue
+                for fn in re.findall(r"^function (\w+)", body, re.M):
+                    for other, text in sections.items():
+                        if other != home:
+                            with self.subTest(file=path.name, function=fn, used_in=other):
+                                self.assertNotRegex(text, r"\b%s\(" % fn)
+
+
 if __name__ == "__main__":
     unittest.main()

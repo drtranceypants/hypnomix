@@ -167,6 +167,15 @@ local was_iso_on  = false
 local was_filt_on = false
 local was_kl_on   = false
 local was_sat_on  = false
+-- Tape and Warm saturation run at twice the sample rate through a halfband filter made of two first-order allpasses, so far less
+-- folds back into the audible band. With nothing driven, up and down together are a plain allpass (flat level, about
+-- a sample), so the dry signal goes through the same allpass and Wet/Dry doesn't comb. Tube keeps its original
+-- saturator, which was preferred by ear, and uses none of this.
+local HB_A, HB_B = 0.157605609, 0.614840477
+local sat_os_l, sat_os_r = {}, {}  -- filter state: 13 numbers a channel
+for i = 1, 13 do sat_os_l[i], sat_os_r[i] = 0.0, 0.0 end
+local sat_xf, sat_step = 0.0, 1.0  -- crossfade in and out of the saturator, and its step per sample
+local sat_fill = true  -- the filters need filling before their next sample
 local was_dist_on = false
 local was_ph_on   = false
 local was_rev_on  = false
@@ -200,7 +209,7 @@ local cf = {}
 local djf_s = { 0.0,0.0,0.0,0.0, 0.0,0.0,0.0,0.0, 0.0,0.0,0.0,0.0, 0.0,0.0,0.0,0.0 }
 local djf_ap = { 0.0,0.0,0.0,0.0, 0.0,0.0,0.0,0.0 }
 local djf_w = { 0.0,0.0,0.0,0.0, 0.0,0.0,0.0,0.0 }
-local dly_env = { 0.0, 0.0, 0.0 }
+local dly_env = { 0.0, 0.0, 0.0, false }
 local xov_s = { 0.0,0.0,0.0,0.0, 0.0,0.0,0.0,0.0, 0.0,0.0,0.0,0.0 }
 local drv_s = {
 	0.0,0.0, 0.0,0.0, 0.0,0.0, 0.0,0.0,0.0,0.0,
@@ -212,6 +221,8 @@ local mod_s = { 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 
 local spc_s = {
 	0.0,0.0, 0.0,0.0,0.0,0.0, 0.0,0.0,0.0,0.0, 0.0,0.0,0.0,0.0, 0.0,0.0,
 	0.0,0.0,0.0,0.0, 0.0,0.0,0.0,0.0, 0.0,0.0,0.0,0.0, 0.0,0.0, 0.0,0.0,
+	0.0,0.0,0.0,0.0, 0.0,0.0,0.0,0.0, 0.0,0.0,
+	0.0,0.0,0.0,0.0, 0.0,0.0,0.0,0.0,
 }
 local iso_s = {
 	0.0,0.0, 0.0,0.0, 0.0,0.0, 0.0,0.0, 0.0,0.0, 0.0,0.0, 0.0,0.0, 0.0,0.0,
@@ -268,6 +279,31 @@ local function soft_sat (x)
 	if x < -3.0 then return -1.0 end
 	local x2 = x * x
 	return x * (27.0 + x2) / (27.0 + 9.0 * x2)
+end
+
+-- One sample of one channel: up to twice the rate, through the curve and back down. Each allpass is
+-- y = x_before + a * (x - y_before), written out to save calls. Also returns the signal and the raw input through the
+-- allpass that up and down add up to, to keep the dry parts in step.
+local function sat_2x (st, mode, x, proc, raw)
+	local x1 = st[1]
+	local u0 = x1 + HB_A * (x - st[2])
+	local u1 = x1 + HB_B * (x - st[3])
+	st[1], st[2], st[3] = x, u0, u1
+	if mode == 2 then
+		u0, u1 = u0 / math.sqrt(1.0 + u0 * u0), u1 / math.sqrt(1.0 + u1 * u1)
+	else
+		u0, u1 = soft_sat(u0), soft_sat(u1)
+	end
+	local v1 = st[4] + HB_A * (u1 - st[5])
+	local v0 = st[6] + HB_B * (u0 - st[7])
+	st[4], st[5], st[6], st[7] = u1, v1, u0, v0
+	local r1 = st[8] + HB_A * (proc - st[9])
+	local ref = st[9] + HB_B * (r1 - st[10])
+	st[8], st[9], st[10] = proc, r1, ref
+	local w1 = st[11] + HB_A * (raw - st[12])
+	local dry = st[12] + HB_B * (w1 - st[13])
+	st[11], st[12], st[13] = raw, w1, dry
+	return 0.5 * (v1 + v0), ref, dry
 end
 
 local function shape_dist (u, mode, amt)
@@ -555,6 +591,8 @@ function dsp_init (rate)
 	pump_slew       = 1.0 - math.exp(-1.0 / math.max(0.0045 * srate, 1.0))
 	gate_slew       = 1.0 - math.exp(-1.0 / math.max(0.0040 * srate, 1.0))
 	len_slew        = 1.0 - math.exp(-1.0 / math.max(0.0200 * srate, 1.0))
+	DLY_WR_STEP     = 1.0 / math.max(0.010 * srate, 1.0)
+	XF_STEP         = 1.0 / math.max(0.005 * srate, 1.0)
 
 	tr_fast_att = 1.0 - math.exp(-1.0 / math.max(0.0015 * srate, 1.0))
 	tr_fast_rel = 1.0 - math.exp(-1.0 / math.max(0.0300 * srate, 1.0))
@@ -575,6 +613,8 @@ function dsp_init (rate)
 	for i = 1, 5 do prev_modes[i] = -1 end
 	was_iso_on, was_filt_on, was_kl_on = false, false, false
 	was_sat_on, was_dist_on, was_ph_on, was_rev_on, was_dly_on = false, false, false, false, false
+	sat_xf, sat_step, sat_fill = 0.0, 1.0 / (0.005 * srate), true
+	for i = 1, 13 do sat_os_l[i], sat_os_r[i] = 0.0, 0.0 end
 	rev_toggle = false
 	rev_prev_l, rev_prev_r, rev_curr_l, rev_curr_r = 0.0, 0.0, 0.0, 0.0
 	kd_lp, kd_fast, kd_slow = 0.0, 0.0, 0.0
@@ -610,9 +650,11 @@ function dsp_init (rate)
 	for i = 1, 16 do djf_s[i] = 0.0 end
 	for i = 1, 8 do djf_ap[i] = 0.0; djf_w[i] = 0.0; ph_zl[i] = 0.0; ph_zr[i] = 0.0 end
 	for i = 1, 3 do dly_env[i] = 0.0 end
+	dly_env[4] = false
 	for i = 1, 12 do xov_s[i] = 0.0 end
 	for i = 1, 24 do drv_s[i] = 0.0 end
 	for i = 1, 32 do iso_s[i] = 0.0; spc_s[i] = 0.0 end
+	for i = 33, 50 do spc_s[i] = 0.0 end
 	for i = 1, 4 do
 		fdn_ap[i], fdn_lp[i], fdn_hp[i], fdn_out[i] = 0.0, 0.0, 0.0, 0.0
 		fdn_cur[i] = FDN_MS[i] * rrate * 1.16
@@ -782,6 +824,7 @@ function dsp_run (ins, outs, n_samples)
 		c.sat_lo_a  = 1.0 - math.exp(-TWO_PI * ((p_smode == 0) and 130.0 or 230.0) / srate)
 		c.sat_pre_a = 1.0 - math.exp(-TWO_PI * 4800.0 / srate)
 		c.sat_hi_a  = 1.0 - math.exp(-TWO_PI * ((p_smode == 0) and 10500.0 or ((p_smode == 1) and 8200.0 or 9200.0)) / srate)
+		c.dc_r      = 0.996 ^ (48000.0 / srate)
 		c.dst_php_a = 1.0 - math.exp(-TWO_PI * ((p_distm == 1) and 480.0 or ((p_distm == 3) and 340.0 or 280.0)) / srate)
 		c.dst_plp_a = 1.0 - math.exp(-TWO_PI * ((p_distm == 1) and 1550.0 or 2000.0) / srate)
 		c.dst_ilp_a = 1.0 - math.exp(-TWO_PI * ((p_distm == 4) and 2900.0 or ((p_distm == 3 or p_distm == 1) and 4200.0 or 4800.0)) / srate)
@@ -903,7 +946,7 @@ function dsp_run (ins, outs, n_samples)
 				sm, sm_p11, fslew_blk = smooth_blk_f, smooth_pump_blk_f, filt_blk_slew_f
 			else
 				sm = 1.0 - math.exp(-blk / math.max(tau_s * srate, 1.0))
-				sm_p11 = 1.0 - math.exp(-blk / math.max(0.036 * srate, 1.0))
+				sm_p11 = 1.0 - math.exp(-blk / math.max(0.034 * srate, 1.0))
 				fslew_blk = 1.0 - math.exp(-blk / math.max(0.0050 * srate, 1.0))
 			end
 
@@ -1170,31 +1213,35 @@ function dsp_run (ins, outs, n_samples)
 				local blk_mid = ctl.kd_sum / ctl.kd_cnt
 				local kd_at = _ms[13] - c.beat_inc * ctl.kd_len  -- beat position of the block it heard
 				if kd_at < 0.0 then kd_at = kd_at + bar_beats end
-				kd_lp = kd_lp + 0.22 * (blk_mid - kd_lp)
+				local kd_scale = (ctl.kd_len / 32.0) * (48000.0 / srate)
+				kd_lp = kd_lp + (1.0 - 0.78 ^ kd_scale) * (blk_mid - kd_lp)
 				local ke = abs(kd_lp)
-				kd_fast = kd_fast + (ke > kd_fast and 0.28 or 0.05) * (ke - kd_fast)
-				kd_slow = kd_slow + 0.012 * (ke - kd_slow)
+				kd_fast = kd_fast + (ke > kd_fast and (1.0 - 0.72 ^ kd_scale) or (1.0 - 0.95 ^ kd_scale)) * (ke - kd_fast)
+				kd_slow = kd_slow + (1.0 - 0.988 ^ kd_scale) * (ke - kd_slow)
 				local flux = kd_fast - 1.22 * kd_slow
 				if flux > 0.010 then
 					local b_frac = kd_at - floor(kd_at)
 					local ang = TWO_PI * b_frac
-					kd_cos = 0.992 * kd_cos + flux * cos(ang)
-					kd_sin = 0.992 * kd_sin + flux * sin(ang)
+					local kd_dec = 0.992 ^ kd_scale
+					local kd_fw  = flux * kd_scale
+					kd_cos = kd_dec * kd_cos + kd_fw * cos(ang)
+					kd_sin = kd_dec * kd_sin + kd_fw * sin(ang)
 					local mag = sqrt(kd_cos * kd_cos + kd_sin * kd_sin)
 					if mag > 0.028 then
 						local raw_off = (atan2(kd_sin, kd_cos) / TWO_PI) - 0.04
 						if raw_off < 0.0 then raw_off = raw_off + 1.0 end
 						local derr = raw_off - kd_beat_off
 						if derr > 0.5 then derr = derr - 1.0 elseif derr < -0.5 then derr = derr + 1.0 end
-						kd_beat_off = kd_beat_off + 0.025 * derr
+						kd_beat_off = kd_beat_off + (1.0 - 0.975 ^ kd_scale) * derr
 						if kd_beat_off < 0.0 then kd_beat_off = kd_beat_off + 1.0 elseif kd_beat_off >= 1.0 then kd_beat_off = kd_beat_off - 1.0 end
 					end
 					if bar_beats >= 3.5 and bar_beats <= 4.5 then
 						local adj_b = kd_at - kd_beat_off
 						if adj_b < 0.0 then adj_b = adj_b + bar_beats end
 						local slot = (floor(adj_b + 0.5) % 4) + 1
-						for bi = 1, 4 do kd_bar_bins[bi] = kd_bar_bins[bi] * 0.994 end
-						kd_bar_bins[slot] = kd_bar_bins[slot] + flux
+						local kb_dec = 0.994 ^ kd_scale
+						for bi = 1, 4 do kd_bar_bins[bi] = kd_bar_bins[bi] * kb_dec end
+						kd_bar_bins[slot] = kd_bar_bins[slot] + kd_fw
 						local best_i, best_v, sec_v = 1, kd_bar_bins[1], 0.0
 						for bi = 2, 4 do
 							local bv = kd_bar_bins[bi]
@@ -1297,10 +1344,11 @@ function dsp_run (ins, outs, n_samples)
 				_cf[18] = c.tgt_ceil_eng
 				_cf[21] = c.tgt_pump_ddry
 				_cf[25] = 1.0
+				sat_xf = (c.sat_on and p_smode ~= 1) and 1.0 or 0.0
 				for k = 1, 4 do fdn_cur[k] = fdn_tgt[k] end
 			end
 
-			c.bypass = not c.any_active and _cf[18] <= 0.0001 and warmup_pos >= warmup_len and c.proc_dry >= 0.9999
+			c.bypass = not c.any_active and sat_xf <= 0.0 and _cf[18] <= 0.0001 and warmup_pos >= warmup_len and c.proc_dry >= 0.9999
 			c.tenv_tog = false
 			ctl.kd_sum, ctl.kd_cnt, ctl.kd_len = 0.0, 0, blk
 		end
@@ -1316,6 +1364,7 @@ function dsp_run (ins, outs, n_samples)
 		if c.bypass then
 			was_iso_on, was_filt_on, was_sat_on, was_kl_on, was_dist_on, was_ph_on, was_rev_on, was_dly_on = false, false, false, false, false, false, false, false
 			_cf[11], _cf[12], _cf[13], _cf[18], _cf[25] = 1.0, 0.0, 0.0, 0.0, 1.0
+			sat_xf = 0.0
 			for s = pos, blk_end do
 				local rl, rr = in_l[s], in_r[s]
 				if rl ~= rl or rl > 64.0 or rl < -64.0 then rl = (rl ~= rl or rl == math.huge or rl == -math.huge) and 0.0 or clamp(rl, -64.0, 64.0) end
@@ -1355,9 +1404,11 @@ function dsp_run (ins, outs, n_samples)
 			if c.rev_active and not was_rev_on then
 				was_rev_on = true
 				rev_prev_l, rev_prev_r, rev_curr_l, rev_curr_r = 0.0, 0.0, 0.0, 0.0
+				for i = 33, 50 do _spc[i] = 0.0 end
 			elseif not c.rev_active and was_rev_on then
 				was_rev_on = false
 				rev_prev_l, rev_prev_r, rev_curr_l, rev_curr_r = 0.0, 0.0, 0.0, 0.0
+				for i = 33, 50 do _spc[i] = 0.0 end
 			end
 
 			if dly_run and not was_dly_on then
@@ -1532,10 +1583,11 @@ function dsp_run (ins, outs, n_samples)
 					proc_r = ref_dry_r * _cf[7] + filt_r * _cf[8]
 				end
 
-				-- 2x-Oversampled Analog Saturation (Tape / Tube / Warm) with inlined Padé shaper
-				if sat_on then
+				-- 2x-oversampled analog saturation (Tape / Tube / Warm); the Tape and Warm shapers are in sat_2x
+				local mdry_l, mdry_r = raw_l, raw_r   -- the dry side of Wet/Dry, kept in step with the saturator
+				if sat_on or sat_xf > 0.0 then
 					if not was_sat_on then
-						was_sat_on = true
+						was_sat_on, sat_fill = true, true
 						_drv[1], _drv[2] = proc_l, proc_r
 						_drv[23], _drv[24] = proc_l, proc_r
 						_drv[3], _drv[4] = proc_l, proc_r
@@ -1556,11 +1608,10 @@ function dsp_run (ins, outs, n_samples)
 					end
 					local xl = (base_l + c.sat_lo_g * d1) * c.sat_drv
 					local xr = (base_r + c.sat_lo_g * d2) * c.sat_drv
-					local mxl = 0.5 * (_drv[5] + xl)
-					local mxr = 0.5 * (_drv[6] + xr)
-					_drv[5], _drv[6] = xl, xr
-					local sh_l_out, sh_r_out
 					if p_smode == 1 then
+						-- Tube, as released: the second sample halfway between inputs, no filter, dry signal untouched
+						local mxl = 0.5 * (_drv[5] + xl)
+						local mxr = 0.5 * (_drv[6] + xr)
 						local b = 0.22 * sat_amt
 						local sb = soft_sat(b)
 						local raw_sl = 0.5 * ((soft_sat(mxl + b + 0.12 * mxl * abs(mxl)) - sb) + (soft_sat(xl + b + 0.12 * xl * abs(xl)) - sb))
@@ -1570,47 +1621,49 @@ function dsp_run (ins, outs, n_samples)
 							_drv[7], _drv[8] = raw_sl, raw_sl
 							_drv[9], _drv[10] = raw_sr, raw_sr
 						else
-							_drv[8]  = raw_sl - _drv[7] + 0.996 * _drv[8];  _drv[7] = raw_sl
-							_drv[10] = raw_sr - _drv[9] + 0.996 * _drv[10]; _drv[9] = raw_sr
+							_drv[8]  = raw_sl - _drv[7] + c.dc_r * _drv[8];  _drv[7] = raw_sl
+							_drv[10] = raw_sr - _drv[9] + c.dc_r * _drv[10]; _drv[9] = raw_sr
 						end
 						local dcl, dcr = _drv[8] * sat_trm, _drv[10] * sat_trm
 						_drv[3] = _drv[3] + sat_hi_a * (dcl - _drv[3])
 						_drv[4] = _drv[4] + sat_hi_a * (dcr - _drv[4])
 						local hf_m = 0.36 * sat_amt
-						sh_l_out = dcl * (1.0 - hf_m) + _drv[3] * hf_m
-						sh_r_out = dcr * (1.0 - hf_m) + _drv[4] * hf_m
-					elseif p_smode == 2 then
-						c._seed_sat_dc = false
-						local raw_sl = 0.5 * (mxl / sqrt(1.0 + mxl * mxl) + xl / sqrt(1.0 + xl * xl)) * 1.16 * sat_trm
-						local raw_sr = 0.5 * (mxr / sqrt(1.0 + mxr * mxr) + xr / sqrt(1.0 + xr * xr)) * 1.16 * sat_trm
-						_drv[3] = _drv[3] + sat_hi_a * (raw_sl - _drv[3])
-						_drv[4] = _drv[4] + sat_hi_a * (raw_sr - _drv[4])
-						local hf_m = 0.30 * sat_amt
-						sh_l_out = raw_sl * (1.0 - hf_m) + _drv[3] * hf_m
-						sh_r_out = raw_sr * (1.0 - hf_m) + _drv[4] * hf_m
+						local sh_l_out = dcl * (1.0 - hf_m) + _drv[3] * hf_m
+						local sh_r_out = dcr * (1.0 - hf_m) + _drv[4] * hf_m
+						proc_l = proc_l + c.sat_wet * (sh_l_out - proc_l)
+						proc_r = proc_r + c.sat_wet * (sh_r_out - proc_r)
+						sat_xf, sat_fill = 0.0, true
 					else
 						c._seed_sat_dc = false
-						local u1l = mxl > 3.0 and 3.0 or (mxl < -3.0 and -3.0 or mxl)
-						local u2l = xl  > 3.0 and 3.0 or (xl  < -3.0 and -3.0 or xl)
-						local u1r = mxr > 3.0 and 3.0 or (mxr < -3.0 and -3.0 or mxr)
-						local u2r = xr  > 3.0 and 3.0 or (xr  < -3.0 and -3.0 or xr)
-						local u1l2, u2l2 = u1l * u1l, u2l * u2l
-						local u1r2, u2r2 = u1r * u1r, u2r * u2r
-						local s1l = u1l * (27.0 + u1l2) / (27.0 + 9.0 * u1l2)
-						local s2l = u2l * (27.0 + u2l2) / (27.0 + 9.0 * u2l2)
-						local s1r = u1r * (27.0 + u1r2) / (27.0 + 9.0 * u1r2)
-						local s2r = u2r * (27.0 + u2r2) / (27.0 + 9.0 * u2r2)
-						local raw_sl = 0.5 * (s1l + s2l) * 1.06 * sat_trm
-						local raw_sr = 0.5 * (s1r + s2r) * 1.06 * sat_trm
-						local d3 = _drv[3] + sat_hi_a * (raw_sl - _drv[3])
-						local d4 = _drv[4] + sat_hi_a * (raw_sr - _drv[4])
-						_drv[3], _drv[4] = d3, d4
-						local hf_m = 0.38 * sat_amt
-						sh_l_out = raw_sl * (1.0 - hf_m) + d3 * hf_m
-						sh_r_out = raw_sr * (1.0 - hf_m) + d4 * hf_m
+						if sat_fill then
+							-- start the filters as if this value had been there all along
+							sat_fill = false
+							for ch = 1, 2 do
+								local st, x, pr, rw = sat_os_l, xl, proc_l, raw_l
+								if ch == 2 then st, x, pr, rw = sat_os_r, xr, proc_r, raw_r end
+								local y = (p_smode == 2) and x / sqrt(1.0 + x * x) or soft_sat(x)
+								for i = 1, 3 do st[i] = x end
+								for i = 4, 7 do st[i] = y end
+								for i = 8, 10 do st[i] = pr end
+								for i = 11, 13 do st[i] = rw end
+							end
+						end
+						local raw_sl, al, dl = sat_2x(sat_os_l, p_smode, xl, proc_l, raw_l)
+						local raw_sr, ar, dr = sat_2x(sat_os_r, p_smode, xr, proc_r, raw_r)
+						local gain = ((p_smode == 2) and 1.16 or 1.06) * sat_trm
+						local hf_m = ((p_smode == 2) and 0.30 or 0.38) * sat_amt
+						raw_sl, raw_sr = raw_sl * gain, raw_sr * gain
+						_drv[3] = _drv[3] + sat_hi_a * (raw_sl - _drv[3])
+						_drv[4] = _drv[4] + sat_hi_a * (raw_sr - _drv[4])
+						local sh_l_out = raw_sl * (1.0 - hf_m) + _drv[3] * hf_m
+						local sh_r_out = raw_sr * (1.0 - hf_m) + _drv[4] * hf_m
+						sat_xf = sat_on and math.min(1.0, sat_xf + sat_step) or math.max(0.0, sat_xf - sat_step)
+						proc_l = proc_l + sat_xf * (al + c.sat_wet * (sh_l_out - al) - proc_l)
+						proc_r = proc_r + sat_xf * (ar + c.sat_wet * (sh_r_out - ar) - proc_r)
+						mdry_l = raw_l + sat_xf * (dl - raw_l)
+						mdry_r = raw_r + sat_xf * (dr - raw_r)
 					end
-					proc_l = proc_l + c.sat_wet * (sh_l_out - proc_l)
-					proc_r = proc_r + c.sat_wet * (sh_r_out - proc_r)
+					_drv[5], _drv[6] = xl, xr
 				else
 					was_sat_on = false
 				end
@@ -1688,8 +1741,8 @@ function dsp_run (ins, outs, n_samples)
 						_drv[19], _drv[20] = raw_dl, raw_dl
 						_drv[21], _drv[22] = raw_dr, raw_dr
 					else
-						_drv[20] = raw_dl - _drv[19] + 0.996 * _drv[20]; _drv[19] = raw_dl
-						_drv[22] = raw_dr - _drv[21] + 0.996 * _drv[22]; _drv[21] = raw_dr
+						_drv[20] = raw_dl - _drv[19] + c.dc_r * _drv[20]; _drv[19] = raw_dl
+						_drv[22] = raw_dr - _drv[21] + c.dc_r * _drv[22]; _drv[21] = raw_dr
 					end
 
 					local ca1, ca2, ca3 = c.cab_a1, c.cab_a2, c.cab_a3
@@ -1773,13 +1826,28 @@ function dsp_run (ins, outs, n_samples)
 					cf12 = cf12 + filt_slew * (tgt_rev_gain - cf12)
 					local rl, rr
 					rev_toggle = not rev_toggle
+					-- Polyphase elliptic half-band IIR anti-alias decimator & interpolator (passband <= 0.21*sr, -63.8 dB stopband >= 0.29*sr)
 					if rev_toggle then
+						local t1 = _spc[33] + 0.0919947238 * fx_in_l; _spc[33] = fx_in_l - 0.0919947238 * t1
+						local al = _spc[34] + 0.5844608270 * t1;      _spc[34] = t1 - 0.5844608270 * al
+						local t2 = _spc[37] + 0.0919947238 * fx_in_r; _spc[37] = fx_in_r - 0.0919947238 * t2
+						local ar = _spc[38] + 0.5844608270 * t2;      _spc[38] = t2 - 0.5844608270 * ar
 						rev_prev_l, rev_prev_r = rev_curr_l, rev_curr_r
-						rev_curr_l, rev_curr_r = step_reverb_tank(fx_in_l, fx_in_r, c)
-						rl = 0.5 * (rev_prev_l + rev_curr_l)
-						rr = 0.5 * (rev_prev_r + rev_curr_r)
+						rev_curr_l, rev_curr_r = step_reverb_tank(0.5 * (al + _spc[41]), 0.5 * (ar + _spc[42]), c)
+						local u1 = _spc[43] + 0.0919947238 * rev_curr_l; _spc[43] = rev_curr_l - 0.0919947238 * u1
+						rl = _spc[44] + 0.5844608270 * u1;               _spc[44] = u1 - 0.5844608270 * rl
+						local u2 = _spc[47] + 0.0919947238 * rev_curr_r; _spc[47] = rev_curr_r - 0.0919947238 * u2
+						rr = _spc[48] + 0.5844608270 * u2;               _spc[48] = u2 - 0.5844608270 * rr
 					else
-						rl, rr = rev_curr_l, rev_curr_r
+						local t1 = _spc[35] + 0.3171081174 * fx_in_l; _spc[35] = fx_in_l - 0.3171081174 * t1
+						local bl = _spc[36] + 0.8541800687 * t1;      _spc[36] = t1 - 0.8541800687 * bl
+						local t2 = _spc[39] + 0.3171081174 * fx_in_r; _spc[39] = fx_in_r - 0.3171081174 * t2
+						local br = _spc[40] + 0.8541800687 * t2;      _spc[40] = t2 - 0.8541800687 * br
+						_spc[41], _spc[42] = bl, br
+						local u1 = _spc[45] + 0.3171081174 * rev_curr_l; _spc[45] = rev_curr_l - 0.3171081174 * u1
+						rl = _spc[46] + 0.8541800687 * u1;               _spc[46] = u1 - 0.8541800687 * rl
+						local u2 = _spc[49] + 0.3171081174 * rev_curr_r; _spc[49] = rev_curr_r - 0.3171081174 * u2
+						rr = _spc[50] + 0.8541800687 * u2;               _spc[50] = u2 - 0.8541800687 * rr
 					end
 					send_l = rl * cf12
 					send_r = rr * cf12
@@ -1888,8 +1956,8 @@ function dsp_run (ins, outs, n_samples)
 					bus_r = proc_r * proc_dry + send_r
 				end
 
-				local mix_l = raw_l * mix_dry + bus_l * mix_wet
-				local mix_r = raw_r * mix_dry + bus_r * mix_wet
+				local mix_l = mdry_l * mix_dry + bus_l * mix_wet
+				local mix_r = mdry_r * mix_dry + bus_r * mix_wet
 				local final_l, final_r = mix_l, mix_r
 				if tgt_ceil_eng > 0.0001 or cf18 > 0.0001 then
 					cf18 = cf18 + filt_slew * (tgt_ceil_eng - cf18)
@@ -1950,9 +2018,16 @@ function dsp_run (ins, outs, n_samples)
 	for i = 1, 3 do local v = _denv[i]; if v ~= v or (v < DENORM and v > -DENORM) then _denv[i] = 0.0 end end
 	for i = 1, 12 do local v = _xov[i]; if v ~= v or (v < DENORM and v > -DENORM) then _xov[i] = 0.0 end end
 	for i = 1, 24 do local v = _drv[i]; if v ~= v or (v < DENORM and v > -DENORM) then _drv[i] = 0.0 end end
+	for i = 1, 13 do
+		local vl = sat_os_l[i]; if vl ~= vl or (vl < DENORM and vl > -DENORM) then sat_os_l[i] = 0.0 end
+		local vr = sat_os_r[i]; if vr ~= vr or (vr < DENORM and vr > -DENORM) then sat_os_r[i] = 0.0 end
+	end
 	for i = 1, 32 do
 		local vs = _spc[i];  if vs ~= vs or (vs < DENORM and vs > -DENORM) then _spc[i] = 0.0 end
 		local vi = iso_s[i]; if vi ~= vi or (vi < DENORM and vi > -DENORM) then iso_s[i] = 0.0 end
+	end
+	for i = 33, 50 do
+		local vs = _spc[i];  if vs ~= vs or (vs < DENORM and vs > -DENORM) then _spc[i] = 0.0 end
 	end
 	for k = 1, 4 do
 		local fa = fdn_ap[k]; if fa ~= fa or (fa < DENORM and fa > -DENORM) then fdn_ap[k] = 0.0 end

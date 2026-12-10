@@ -821,6 +821,58 @@ def build_patch(patch):
 
     plugin, plugout = ids["plugin~"], ids["plugout~"]
 
+    # Tape and Console Warmth saturation, and Warmth with either, run at twice the sample rate so heavy drive folds
+    # far less false tone back into the audible band. The half-band filter is two first-order allpasses
+    # (y = x1 + a * (x - y1)), so every object still runs at the normal rate: no poly~, no gen~, no added latency.
+    # Up and down together are one plain allpass, which the dry signals pass too so the dry/wet mixes don't comb.
+    # Triode Tube keeps the original path.
+    hb_a, hb_b = 0.157605609, 0.614840477
+
+    def allpass(bid, coef, src, x=20.0, y=20.0):
+        sig_obj(bid, f"biquad~ {coef} 1. 0. {coef} 0.", 6, 1, x=x, y=y)
+        line(src[0], src[1], bid, 0)
+        return (bid, 0)
+
+    def as_resampled(bid, src, x=20.0, y=20.0):
+        return allpass(f"{bid}-b", hb_b, allpass(f"{bid}-a", hb_a, src, x=x, y=y), x=x, y=y + 26.0)
+
+    def twice(bid, src, curve, x=20.0, y=20.0):
+        """`curve(tag, src)` applied at twice the rate: up through both branches, shaped, and back down."""
+        ua = allpass(f"{bid}-ua", hb_a, src, x=x, y=y)
+        ub = allpass(f"{bid}-ub", hb_b, src, x=x + 60.0, y=y)
+        da = allpass(f"{bid}-da", hb_a, curve(f"{bid}-1", ub), x=x, y=y + 104.0)
+        db = allpass(f"{bid}-db", hb_b, curve(f"{bid}-0", ua), x=x + 60.0, y=y + 104.0)
+        sig_obj(f"{bid}-sum", "+~", 2, 1, x=x, y=y + 130.0)
+        sig_obj(f"{bid}-half", "*~ 0.5", 2, 1, x=x, y=y + 156.0)
+        line(da[0], 0, f"{bid}-sum", 0)
+        line(db[0], 0, f"{bid}-sum", 1)
+        line(f"{bid}-sum", 0, f"{bid}-half", 0)
+        return (f"{bid}-half", 0)
+
+    def pick(bid, off, on, flag, x=20.0, y=20.0):
+        """`off` while the flag signal is 0 (sample for sample), `on` while it is 1, and a crossfade between."""
+        sig_obj(f"{bid}-d", "-~", 2, 1, x=x, y=y)
+        sig_obj(f"{bid}-m", "*~", 2, 1, x=x, y=y + 26.0)
+        sig_obj(f"{bid}-s", "+~", 2, 1, x=x, y=y + 52.0)
+        line(on[0], on[1], f"{bid}-d", 0)
+        line(off[0], off[1], f"{bid}-d", 1)
+        line(f"{bid}-d", 0, f"{bid}-m", 0)
+        line(flag, 0, f"{bid}-m", 1)
+        line(off[0], off[1], f"{bid}-s", 0)
+        line(f"{bid}-m", 0, f"{bid}-s", 1)
+        return (f"{bid}-s", 0)
+
+    def twice_flag(bid, amount, init, x=20.0, y=20.0):
+        """1 while the stage has some `amount` and the saturation mode isn't Triode Tube."""
+        obj(f"{bid}-pak", "pak 0 0.", 2, [""], x=x, y=y)
+        obj(f"{bid}-ex", "expr ($i1 != 1) && ($f2 > 0.)", 2, [""], x=x, y=y + 26.0)
+        pk, ln = smooth(bid, init, ramp_ms=5, x=x, y=y + 52.0)
+        line(ctrl_out["sat_mode"], 0, f"{bid}-pak", 0)
+        line(ctrl_out[amount], 0, f"{bid}-pak", 1)
+        line(f"{bid}-pak", 0, f"{bid}-ex", 0)
+        line(f"{bid}-ex", 0, pk, 0)
+        return ln
+
     # ------------------------------------------------------------------ Transport, Sync & Chain Unfold Helper
     obj("e-lb", "loadbang", 1, ["bang"], x=280.0, y=16.0)
     obj("e-dev", SEL, 1, ["bang", "int", "int"], x=360.0, y=16.0)
@@ -1372,6 +1424,8 @@ def build_patch(patch):
     line(ctrl_out["saturation"], 0, "sat-dry-inv", 0)
     line("sat-dry-inv", 0, sat_dry_pk, 0)
 
+    sat_x2 = twice_flag("sat-x2", "saturation", 1.0, x=900.0, y=1930.0)
+
     for ch, cx_pos in (("l", 20.0), ("r", 160.0)):
         sig_obj(f"sat-in-g-{ch}", "*~ 1.72", 2, 1, x=cx_pos, y=2095.0)
         sig_obj(f"sat-in-b-{ch}", "+~ 0.", 2, 1, x=cx_pos, y=2121.0)
@@ -1389,12 +1443,28 @@ def build_patch(patch):
         line(sat_bi_ln, 0, f"sat-in-b-{ch}", 1)
         line(f"sat-in-b-{ch}", 0, f"sat-ovd-{ch}", 0)
         line(f"sat-ovd-{ch}", 0, f"sat-th-{ch}", 0)
-        line(f"sat-th-{ch}", 0, f"sat-dc-{ch}", 0)
+
+        def sat_curve(tag, src, ch=ch):
+            sig_obj(f"{tag}-b", "+~ 0.", 2, 1, x=900.0, y=2095.0)
+            sig_obj(f"{tag}-ovd", "overdrive~ 1.15", 2, 1, x=900.0, y=2121.0)
+            sig_obj(f"{tag}-th", "tanh~", 1, 1, x=900.0, y=2147.0)
+            line(src[0], src[1], f"{tag}-b", 0)
+            line(sat_bi_ln, 0, f"{tag}-b", 1)
+            line(f"{tag}-b", 0, f"{tag}-ovd", 0)
+            line(f"{tag}-ovd", 0, f"{tag}-th", 0)
+            return (f"{tag}-th", 0)
+
+        shaped_2x = twice(f"sat-2x-{ch}", (f"sat-in-g-{ch}", 0), sat_curve, x=900.0, y=2070.0)
+        shaped = pick(f"sat-sh-{ch}", (f"sat-th-{ch}", 0), shaped_2x, sat_x2, x=900.0, y=2250.0)
+        line(shaped[0], 0, f"sat-dc-{ch}", 0)
         line(f"sat-dc-{ch}", 1, f"sat-tr-{ch}", 0)
         line(sat_trm_ln, 0, f"sat-tr-{ch}", 1)
         line(f"sat-tr-{ch}", 0, f"sat-wg-{ch}", 0)
         line(sat_wet_ln, 0, f"sat-wg-{ch}", 1)
-        line(f"flt-out-{ch}", 0, f"sat-dg-{ch}", 0)
+        sat_dry = pick(f"sat-dr-{ch}", (f"flt-out-{ch}", 0),
+                       as_resampled(f"sat-ap-{ch}", (f"flt-out-{ch}", 0), x=1040.0, y=2070.0), sat_x2,
+                       x=1040.0, y=2250.0)
+        line(sat_dry[0], 0, f"sat-dg-{ch}", 0)
         line(sat_dry_ln, 0, f"sat-dg-{ch}", 1)
         line(f"sat-wg-{ch}", 0, f"sat-out-{ch}", 0)
         line(f"sat-dg-{ch}", 0, f"sat-out-{ch}", 1)
@@ -1978,6 +2048,8 @@ def build_patch(patch):
     line(ctrl_out["wet"], 0, "mst-dry-inv", 0)
     line("mst-dry-inv", 0, dry_pk, 0)
 
+    wrm_x2 = twice_flag("wrm-x2", "warmth", 0.0, x=900.0, y=4740.0)
+
     for ch_idx, (ch, cx_pos) in enumerate((("l", 20.0), ("r", 160.0))):
         sig_obj(f"bus-dryp-{ch}", "*~ 1.", 2, 1, x=cx_pos, y=4940.0)
         sig_obj(f"bus-s1-{ch}", "+~", 2, 1, x=cx_pos, y=4966.0)
@@ -2013,18 +2085,33 @@ def build_patch(patch):
         line(f"bus-pmp-{ch}", 0, f"wrm-in-{ch}", 0)
         line(wrm_drv_ln, 0, f"wrm-in-{ch}", 1)
         line(f"wrm-in-{ch}", 0, f"wrm-th-{ch}", 0)
-        line(f"wrm-th-{ch}", 0, f"wrm-tr-{ch}", 0)
+
+        def wrm_curve(tag, src):
+            sig_obj(f"{tag}-th", "tanh~", 1, 1, x=900.0, y=5070.0)
+            line(src[0], src[1], f"{tag}-th", 0)
+            return (f"{tag}-th", 0)
+
+        warmed_2x = twice(f"wrm-2x-{ch}", (f"wrm-in-{ch}", 0), wrm_curve, x=900.0, y=5044.0)
+        warmed = pick(f"wrm-sh-{ch}", (f"wrm-th-{ch}", 0), warmed_2x, wrm_x2, x=900.0, y=5226.0)
+        line(warmed[0], 0, f"wrm-tr-{ch}", 0)
         line(wrm_trm_ln, 0, f"wrm-tr-{ch}", 1)
         line(f"wrm-tr-{ch}", 0, f"wrm-wg-{ch}", 0)
         line(wrm_wet_ln, 0, f"wrm-wg-{ch}", 1)
-        line(f"bus-pmp-{ch}", 0, f"wrm-dg-{ch}", 0)
+        wrm_dry = pick(f"wrm-dr-{ch}", (f"bus-pmp-{ch}", 0),
+                       as_resampled(f"wrm-ap-{ch}", (f"bus-pmp-{ch}", 0), x=1040.0, y=5044.0), wrm_x2,
+                       x=1040.0, y=5226.0)
+        line(wrm_dry[0], 0, f"wrm-dg-{ch}", 0)
         line(wrm_dry_ln, 0, f"wrm-dg-{ch}", 1)
         line(f"wrm-wg-{ch}", 0, f"wrm-out-{ch}", 0)
         line(f"wrm-dg-{ch}", 0, f"wrm-out-{ch}", 1)
 
         line(f"wrm-out-{ch}", 0, f"mst-wg-{ch}", 0)
         line(wet_ln, 0, f"mst-wg-{ch}", 1)
-        line(plugin, ch_idx, f"mst-dg-{ch}", 0)
+        dry = (plugin, ch_idx)
+        for stage, flag, x in (("sat", sat_x2, 1180.0), ("wrm", wrm_x2, 1320.0)):
+            dry = pick(f"mst-{stage}-{ch}", dry, as_resampled(f"mst-{stage}ap-{ch}", dry, x=x, y=5044.0), flag,
+                       x=x, y=5226.0)
+        line(dry[0], dry[1], f"mst-dg-{ch}", 0)
         line(dry_ln, 0, f"mst-dg-{ch}", 1)
         line(f"mst-wg-{ch}", 0, f"mst-mix-{ch}", 0)
         line(f"mst-dg-{ch}", 0, f"mst-mix-{ch}", 1)

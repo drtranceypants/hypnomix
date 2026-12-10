@@ -58,15 +58,15 @@ DUB_ONLY = ["Wobble Depth=0", "Formant Growl=0", "OTT Squash=0", "Half-Time Pump
             "Hyper Width=0", "Apply To=0", "Pattern On=0", "Pre-Grit / Crunch=1"]
 ALIAS_CASES = [
     # effect, settings, limit at 3001 Hz, limit at 5001 Hz
-    ("entrancer", ["Saturation=1", "Saturation Mode=0"], -55.0, -38.0),
+    ("entrancer", ["Saturation=1", "Saturation Mode=0"], -80.0, -67.0),
     ("entrancer", ["Saturation=1", "Saturation Mode=1"], -64.0, -44.0),
-    ("entrancer", ["Saturation=1", "Saturation Mode=2"], -55.0, -40.0),
+    ("entrancer", ["Saturation=1", "Saturation Mode=2"], -80.0, -69.0),
     ("entrancer", ["Distortion=1", "Distortion Mode=0"], -83.0, -59.0),
     ("entrancer", ["Distortion=1", "Distortion Mode=1"], -61.0, -42.0),
     ("entrancer", ["Distortion=1", "Distortion Mode=2"], -69.0, -47.0),
     ("entrancer", ["Distortion=1", "Distortion Mode=3"], -59.0, -45.0),
     ("entrancer", ["Distortion=1", "Distortion Mode=4"], -110.0, -86.0),
-    ("entrancer", ["Warmth=1"], -75.0, -51.0),
+    ("entrancer", ["Warmth=1"], -100.0, -80.0),
     ("genre", ["Intensity=0", "Drive=1"], -64.0, -43.0),
     ("dubstep", DUB_ONLY + ["Grit Mode=0"], -46.0, -43.0),
     ("dubstep", DUB_ONLY + ["Grit Mode=1"], -48.0, -46.0),
@@ -172,6 +172,19 @@ class Aliasing(_Rendered):
 
     def test_at_5_khz(self):
         self.check(5001, 3)
+
+
+class WetDry(_Rendered):
+    """The Entrancer's saturator filters its signal, so the dry side has to pass the same filter or the two comb."""
+
+    def test_half_wet_keeps_the_highs(self):
+        for hz in (1000, 8000, 12000, 16000):
+            quiet = 0.02 * tone(hz)
+            self.feed(quiet)
+            y = self.render("entrancer", ["Saturation=0.001", "Wet/Dry Mix=0.5"], rolling=False)
+            change = db(np.std(y[-RATE:, 0]) / np.std(quiet[-RATE:, 0]))
+            with self.subTest(hz=hz):
+                self.assertLess(abs(change), 0.1, f"{hz} Hz moved {change:.2f} dB")
 
 
 if __name__ == "__main__":
