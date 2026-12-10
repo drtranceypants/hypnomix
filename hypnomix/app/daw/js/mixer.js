@@ -271,8 +271,8 @@
       const tool = (Array.isArray(HX.mcp.tools) && HX.mcp.tools.includes('session/set_crossfader'))
         ? 'session/set_crossfader'
         : 'session_set_crossfader';
-      const entry = { native: true, value: Math.round(x * 1000) / 1000, curve };
-      return Promise.resolve(HX.mcp.call(tool, { value: entry.value, curve }, { quiet: true }))
+      const entry = { native: true, position: Math.round(x * 1000) / 1000, curve };
+      return Promise.resolve(HX.mcp.call(tool, { position: entry.position, curve }, { quiet: true }))
         .then(() => [entry])
         .catch(() => []);
     }
@@ -798,9 +798,8 @@
           const flatTool = (Array.isArray(HX.mcp.tools) && HX.mcp.tools.includes('track/flatten')) ? 'track/flatten' : 'track_flatten';
           const flatArgs = {
             track_id: String(t.id),
-            start_samples: startSamples,
-            end_samples: endSamples,
-            tail_seconds: (opts && Number(opts.tailSeconds)) || 0,
+            keep_original: !!(opts && opts.keepOriginal),
+            wait_ms: 60000,
           };
           const res = await HX.mcp.call(flatTool, flatArgs);
           t.frozen = false;

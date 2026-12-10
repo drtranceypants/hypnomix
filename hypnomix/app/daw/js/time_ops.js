@@ -366,7 +366,7 @@
     try {
       const rg = (HX.mcp && typeof HX.mcp.trackRegions === 'function')
         ? await HX.mcp.trackRegions(trackId)
-        : await HX.mcp.call('track_get_regions', { track_id: trackId }, { quiet: true });
+        : await HX.mcp.call('track_get_regions', { id: trackId }, { quiet: true });
       for (const g of ((rg && (rg.regions || rg)) || [])) {
         const id = g && (g.regionId || g.region_id || g.id);
         if (id) out.add(id);
@@ -378,7 +378,7 @@
     try {
       const rg = (HX.mcp && typeof HX.mcp.trackRegions === 'function')
         ? await HX.mcp.trackRegions(trackId)
-        : await HX.mcp.call('track_get_regions', { track_id: trackId }, { quiet: true });
+        : await HX.mcp.call('track_get_regions', { id: trackId }, { quiet: true });
       let best = null, bestDist = Infinity;
       for (const g of ((rg && (rg.regions || rg)) || [])) {
         const id = g && (g.regionId || g.region_id || g.id);

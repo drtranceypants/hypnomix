@@ -1024,13 +1024,15 @@
       const tMin = typeof b.min === 'number' && b.min > 0 ? b.min : 40;
       const tMax = typeof b.max === 'number' && b.max > tMin ? b.max : 240;
       const bpm = Math.round((tMin + norm * (tMax - tMin)) * 10) / 10;
-      if (HX.tempo && typeof HX.tempo.set === 'function') {
+      if (HX.tempo && typeof HX.tempo.setBpm === 'function') {
+        HX.tempo.setBpm(bpm);
+      } else if (HX.tempo && typeof HX.tempo.set === 'function') {
         HX.tempo.set(bpm);
       } else {
         const st = getS();
         if (st && st.session) st.session.tempo = bpm;
-        if (HX.mcp && HX.mcp.connected) {
-          HX.mcp.call('transport_set_tempo', { bpm }, { quiet: true }).catch(() => {});
+        if (HX.mcp && HX.mcp.connected && (!HX.mcp.has || HX.mcp.has('tempo_set_points'))) {
+          HX.mcp.call('tempo_set_points', { points: [{ bar: 1, beat: 1, bpm }], mode: 'replace-all' }, { quiet: true }).catch(() => {});
         }
         emit('tempo', bpm);
       }

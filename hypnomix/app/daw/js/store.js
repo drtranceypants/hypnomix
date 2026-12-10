@@ -225,6 +225,17 @@
     return name;
   }
 
+  function normalizePanModeForEngine(mode) {
+    const m = String(mode || '').toLowerCase();
+    if (m === 'split' || m === 'split_stereo') return 'split_stereo';
+    return 'stereo_balance';
+  }
+  function clampPanWidth(val) {
+    const n = Number(val != null ? val : 1);
+    if (!Number.isFinite(n)) return 1;
+    return Math.max(-1, Math.min(1, n));
+  }
+
   /* Extend HX.describeOp with vol alias, trackDelay, split stereo pan, width & engine 0.6.0 crossfader tools */
   if (typeof HX.describeOp === 'function') {
     const baseDescribeOp = HX.describeOp;
@@ -237,28 +248,28 @@
         return { tool: 'track_set_delay', args: { id: op.trackId, ms: +Number(op.after || 0).toFixed(2) } };
       }
       if (op.param === 'panMode') {
-        return { tool: 'track_set_pan_mode', args: { id: op.trackId, mode: op.after || 'stereo' } };
+        return { tool: 'track_set_pan_mode', args: { id: op.trackId, mode: normalizePanModeForEngine(op.after) } };
       }
       if (op.param === 'panWidth') {
-        return { tool: 'track_set_pan_width', args: { id: op.trackId, width: +Number(op.after != null ? op.after : 1).toFixed(3) } };
+        return { tool: 'track_set_pan_width', args: { id: op.trackId, width: +clampPanWidth(op.after).toFixed(3) } };
       }
       if (op.param === 'panL' || op.param === 'panR') {
         const t = HX.track && HX.track(op.trackId);
-        const l = op.param === 'panL' ? Number(op.after) : Number(t && t.panL != null ? t.panL : -1);
-        const r = op.param === 'panR' ? Number(op.after) : Number(t && t.panR != null ? t.panR : 1);
-        const center = HX.clamp ? HX.clamp((l + r) / 2, -1, 1) : Math.max(-1, Math.min(1, (l + r) / 2));
-        return { tool: 'track_set_pan', args: { id: op.trackId, position: +((1 - center) / 2).toFixed(3) } };
+        const l = Math.max(-1, Math.min(1, op.param === 'panL' ? Number(op.after) : Number(t && t.panL != null ? t.panL : -1)));
+        const r = Math.max(-1, Math.min(1, op.param === 'panR' ? Number(op.after) : Number(t && t.panR != null ? t.panR : 1)));
+        return { tool: 'track_set_pan_mode', args: { id: op.trackId, mode: 'split_stereo', pan_l: +l.toFixed(3), pan_r: +r.toFixed(3) } };
       }
       if (op.param === 'crossfadeAssign') {
         return { tool: 'track_set_crossfade_assign', args: { id: op.trackId, assign: op.after || 'none' } };
       }
       if (op.param === 'crossfader') {
         const curve = (S.session && S.session.crossfaderCurve) || 'constant_power';
-        return { tool: 'session_set_crossfader', args: { value: +Number(op.after || 0).toFixed(3), curve } };
+        const pos = Math.max(-1, Math.min(1, Number(op.after || 0)));
+        return { tool: 'session_set_crossfader', args: { position: +pos.toFixed(3), curve } };
       }
       if (op.param === 'crossfaderCurve') {
-        const val = +Number((S.session && S.session.crossfader) || 0).toFixed(3);
-        return { tool: 'session_set_crossfader', args: { value: val, curve: op.after || 'constant_power' } };
+        const pos = Math.max(-1, Math.min(1, Number((S.session && S.session.crossfader) || 0)));
+        return { tool: 'session_set_crossfader', args: { position: +pos.toFixed(3), curve: op.after || 'constant_power' } };
       }
       return baseDescribeOp(op);
     };
@@ -285,7 +296,7 @@
       return HX.log('mock', 'track_set_rec_enable ' + JSON.stringify({ id: op.trackId, value }));
     }
     if (op.param === 'panMode') {
-      const args = { id: op.trackId, mode: value || 'stereo' };
+      const args = { id: op.trackId, mode: normalizePanModeForEngine(value) };
       const tr = HX.track(op.trackId);
       if (HX.mcp.connected && tr && tr.real && mcpHasTool('track_set_pan_mode')) {
         try { return await HX.mcp.call(mcpToolName('track_set_pan_mode'), args); } catch (e) { HX.log('mock', 'track_set_pan_mode fallback: ' + e.message); return; }
@@ -294,7 +305,7 @@
       return;
     }
     if (op.param === 'panWidth') {
-      const args = { id: op.trackId, width: +Number(value != null ? value : 1).toFixed(3) };
+      const args = { id: op.trackId, width: +clampPanWidth(value).toFixed(3) };
       const tr = HX.track(op.trackId);
       if (HX.mcp.connected && tr && tr.real && mcpHasTool('track_set_pan_width')) {
         try { return await HX.mcp.call(mcpToolName('track_set_pan_width'), args); } catch (e) { HX.log('mock', 'track_set_pan_width fallback: ' + e.message); return; }
@@ -304,18 +315,22 @@
     }
     if (op.param === 'panL' || op.param === 'panR') {
       const tr = HX.track(op.trackId);
-      const l = op.param === 'panL' ? Number(value) : Number(tr && tr.panL != null ? tr.panL : -1);
-      const r = op.param === 'panR' ? Number(value) : Number(tr && tr.panR != null ? tr.panR : 1);
+      const l = Math.max(-1, Math.min(1, op.param === 'panL' ? Number(value) : Number(tr && tr.panL != null ? tr.panL : -1)));
+      const r = Math.max(-1, Math.min(1, op.param === 'panR' ? Number(value) : Number(tr && tr.panR != null ? tr.panR : 1)));
       const center = Math.max(-1, Math.min(1, (l + r) / 2));
       const width = Math.max(-1, Math.min(1, (r - l) / 2));
       if (tr) { tr.pan = center; tr.panWidth = width; }
       if (!HX.mcp.connected) {
-        HX.log('mock', 'track_set_pan_split ' + JSON.stringify({ id: op.trackId, panL: +l.toFixed(3), panR: +r.toFixed(3), position: +((1 - center) / 2).toFixed(3), width: +width.toFixed(3) }));
+        HX.log('mock', 'track_set_pan_mode ' + JSON.stringify({ id: op.trackId, mode: 'split_stereo', pan_l: +l.toFixed(3), pan_r: +r.toFixed(3) }));
         return;
       }
       if (!tr || !tr.real) return;
+      if (mcpHasTool('track_set_pan_mode')) {
+        return HX.mcp.call(mcpToolName('track_set_pan_mode'), {
+          id: op.trackId, mode: 'split_stereo', pan_l: +l.toFixed(3), pan_r: +r.toFixed(3),
+        }).catch(() => {});
+      }
       const calls = [];
-      if (mcpHasTool('track_set_pan_mode')) calls.push(HX.mcp.call(mcpToolName('track_set_pan_mode'), { id: op.trackId, mode: 'split' }).catch(() => {}));
       if (mcpHasTool('track_set_pan_width')) calls.push(HX.mcp.call(mcpToolName('track_set_pan_width'), { id: op.trackId, width: +width.toFixed(3) }).catch(() => {}));
       calls.push(HX.mcp.call('track_set_pan', { id: op.trackId, position: +((1 - center) / 2).toFixed(3) }).catch(() => {}));
       return Promise.all(calls);
@@ -330,9 +345,10 @@
       return;
     }
     if (op.param === 'crossfader' || op.param === 'crossfaderCurve') {
-      const val = op.param === 'crossfader' ? +Number(value || 0).toFixed(3) : +Number((S.session && S.session.crossfader) || 0).toFixed(3);
+      const rawPos = op.param === 'crossfader' ? Number(value || 0) : Number((S.session && S.session.crossfader) || 0);
+      const position = +Math.max(-1, Math.min(1, Number.isFinite(rawPos) ? rawPos : 0)).toFixed(3);
       const curve = op.param === 'crossfaderCurve' ? (value || 'constant_power') : ((S.session && S.session.crossfaderCurve) || 'constant_power');
-      const args = { value: val, curve };
+      const args = { position, curve };
       if (HX.mcp.connected && mcpHasTool('session_set_crossfader')) {
         try { return await HX.mcp.call(mcpToolName('session_set_crossfader'), args); } catch (e) { HX.log('mock', 'session_set_crossfader fallback: ' + e.message); return; }
       }

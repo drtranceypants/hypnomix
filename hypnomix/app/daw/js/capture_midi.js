@@ -164,16 +164,16 @@
     const st = getS();
     if (!st || !st.session) return false;
     const prev = st.session.tempo || 120;
-    st.session.tempo = clean;
-    if (HX.emit) HX.emit('tempo', clean);
-    if (HX.mcp && HX.mcp.connected && hasEngineTool('transport_set_tempo')) {
-      try {
-        await HX.mcp.call('transport_set_tempo', { bpm: clean });
-      } catch (_) {}
-    } else if (HX.mcp && HX.mcp.connected && hasEngineTool('session_set_tempo')) {
-      try {
-        await HX.mcp.call('session_set_tempo', { bpm: clean });
-      } catch (_) {}
+    if (HX.tempo && typeof HX.tempo.setBpm === 'function') {
+      await HX.tempo.setBpm(clean);
+    } else {
+      st.session.tempo = clean;
+      if (HX.emit) HX.emit('tempo', clean);
+      if (HX.mcp && HX.mcp.connected && hasEngineTool('tempo_set_points')) {
+        try {
+          await HX.mcp.call('tempo_set_points', { points: [{ bar: 1, beat: 1, bpm: clean }], mode: 'replace-all' });
+        } catch (_) {}
+      }
     }
     if (HX.toast) HX.toast('Session tempo set to ' + clean + ' BPM (was ' + prev + ')', 2200);
     return true;

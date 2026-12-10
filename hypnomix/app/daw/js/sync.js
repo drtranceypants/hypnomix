@@ -117,14 +117,9 @@
       if (HX.mcp && HX.mcp.connected) {
         if (hasTool('midi_ports_list')) {
           res = await callTool('midi_ports_list', {}, { quiet: true }).catch(() => null);
-        } else if (hasTool('midi_list_ports')) {
-          res = await callTool('midi_list_ports', {}, { quiet: true }).catch(() => null);
         }
       } else if (HX.mockSyncTools) {
         res = await callTool('midi_ports_list', {}, { quiet: true }).catch(() => null);
-        if (!res || (!res.inputs && !res.outputs && !res.ports)) {
-          res = await callTool('midi_list_ports', {}, { quiet: true }).catch(() => null);
-        }
       }
       if (res && typeof res === 'object') {
         const rawInputs = res.inputs || (Array.isArray(res.ports) ? res.ports.filter((p) => !p || p.direction !== 'output') : []);

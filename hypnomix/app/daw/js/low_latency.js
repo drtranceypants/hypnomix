@@ -1046,7 +1046,7 @@
       /* Engine 0.6.0 native Reduced Latency When Monitoring (true PDC bypass on armed/monitored tracks) */
       if (mcpHasExplicit('session_set_reduced_latency_monitoring')) {
         try {
-          await HX.mcp.call('session_set_reduced_latency_monitoring', { enabled: true, threshold_ms: state.thresholdMs });
+          await HX.mcp.call('session_set_reduced_latency_monitoring', { enabled: true });
           state.nativeReducedLatency = true;
         } catch (e) {
           state.nativeReducedLatency = false;
