@@ -7,11 +7,10 @@
 The engine is HypnoMix Studio's audio engine (headless) with its MCP surface. The app finds it:
 
   1. HYPNOMIX_ENGINE (or HYPNOMIX_ENGINE_BIN), or "engine" in daw.json in the HypnoMix home (~/.hypnomix, or HYPNOMIX_HOME): the path of a `hypnomix-engine` program
-  2. the add-on: <HypnoMix home>/engine/<the version engine_addon.json names>/bin/hypnomix-engine, put there from Setup
-     (hypnomix/app/engine_addon.py: fetched once, on a click, checked against a SHA-256 before it is used). There is one
-     app for everyone; the engine is not inside it
-  3. `hypnomix-engine` inside the app bundle (Contents/Resources/engine, a test build made with the old --daw option:
-     found for one more version so such a build still works; nothing depends on it), or next to Python
+  2. the add-on (for HypnoMix Standalone): <HypnoMix home>/engine/<the version engine_addon.json names>/bin/hypnomix-engine,
+     put there from Setup (hypnomix/app/engine_addon.py: fetched once, on a click, checked against a SHA-256 before it is used)
+  3. the bundled engine inside the HypnoMix (DAW) app: Contents/Resources/engine/bin/hypnomix-engine on macOS, or
+     <install>/engine/bin/hypnomix-engine.exe on Windows (checked ahead of older add-on versions), or next to Python
   4. for developers only: a source build of the engine, named by HYPNOMIX_ENGINE_SRC (the folder of the checkout;
      hypnomix/engine/engine-dev there, once build/hypnomix/engine/hypnomix-engine is built). Nothing is guessed.
 
@@ -177,19 +176,30 @@ def candidates():
     env = os.environ.get("HYPNOMIX_ENGINE") or os.environ.get("HYPNOMIX_ENGINE_BIN") or _conf().get("engine")
     if env:
         out.append(Path(env).expanduser())
+    add_cur, add_old = None, None
     try:
         from hypnomix.app import engine_addon
         add = engine_addon.find()                        # the version this app names (else the newest other one, kept until the new one ran)
+        cur = engine_addon.manifest().get("engine", "")
         if add:
-            out.append(add)
+            if cur and add == engine_addon.program(cur):
+                add_cur = add
+            else:
+                add_old = add
     except Exception:
         pass
+    if add_cur:
+        out.append(add_cur)
     exe = Path(sys.executable).resolve()
     contents = app_contents()
     if contents:                                         # inside Hypnomix.app: …/Contents/Resources/python/bin/python3
-        out.append(contents / "Resources" / "engine" / "bin" / NAME)      # a test build's kit: found for one more version, then this line goes
-    if not contents:                                                     # a venv or install: next to Python (never inside an app)
+        out.append(contents / "Resources" / "engine" / "bin" / NAME)
+    else:                                                # Windows DAW install (<app>/engine/bin/hypnomix-engine.exe) or venv
+        if exe.parent.name.lower() == "python" and (exe.parent.parent / "launcher.pyw").is_file():
+            out.append(exe.parent.parent / "engine" / "bin" / NAME)
         out.append(exe.parent / NAME)
+    if add_old:
+        out.append(add_old)
     src = os.environ.get("HYPNOMIX_ENGINE_SRC")                          # a developer's source build: run it with its env script
     if src:
         out.append(Path(src).expanduser() / "hypnomix" / "engine" / "engine-dev")
@@ -599,8 +609,9 @@ def discover_imports(limit=60, budget_sec=0.8):
     return _scan_projects_tree(roots, imp_specs, max_depth=4, limit=limit, budget_sec=budget_sec)
 
 
-def scan_daw_projects(custom_folder=None, limit=250, budget_sec=3.0):
+def scan_daw_projects(custom_folder=None, limit=250, budget_sec=3.0, include_studio=False):
     """Scan a custom folder or ~/Music, ~/Desktop, ~/Documents and ~/Downloads (depth <= 5) for all major DAW projects."""
+    skip_default = not bool(include_studio)
     if custom_folder is not None and str(custom_folder).strip():
         raw = str(custom_folder).strip()
         _fits(raw)
@@ -615,14 +626,32 @@ def scan_daw_projects(custom_folder=None, limit=250, budget_sec=3.0):
         except OSError:
             skip_ext = True
         return _scan_projects_tree(roots, _DAW_PROJECT_SPECS, max_depth=5, limit=limit, budget_sec=budget_sec,
-                                   skip_default_sessions=True, skip_external_dir=skip_ext)
+                                   skip_default_sessions=skip_default, skip_external_dir=skip_ext)
     roots = [
         Path("~/Music").expanduser(),
         Path("~/Desktop").expanduser(),
         Path("~/Documents").expanduser(),
         Path("~/Downloads").expanduser(),
     ]
-    return _scan_projects_tree(roots, _DAW_PROJECT_SPECS, max_depth=5, limit=limit, budget_sec=budget_sec)
+    if include_studio:
+        ds = default_sessions_dir()
+        if ds not in roots:
+            roots.insert(0, ds)
+    return _scan_projects_tree(roots, _DAW_PROJECT_SPECS, max_depth=5, limit=limit, budget_sec=budget_sec,
+                               skip_default_sessions=skip_default)
+
+
+def _next_session_name(folder, base="Untitled"):
+    """Pick the first unused session folder name under folder (Untitled, Untitled 2, ...)."""
+    clean = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", str(base or "Untitled")).strip().lstrip("-.") or "Untitled"
+    d = Path(str(folder)).expanduser().absolute()
+    if not (d / clean).exists():
+        return clean
+    for n in range(2, 10000):
+        cand = f"{clean} {n}"
+        if not (d / cand).exists():
+            return cand
+    return f"{clean} {int(time.time())}"
 
 
 def recent_sessions(limit=20, include_discovered_imports=None):
@@ -5665,7 +5694,12 @@ def handle_post(path, body):
         snapshot(target)                              # a path that is not a session is refused before anything is asked or saved
         return _unsaved(body) or (200, ENGINE.open(target))
     if path == "/api/daw/new":
-        folder, name = _text(body, "folder"), _text(body, "name")
+        if body.get("auto_name") is True:
+            folder = _text(body, "folder", required=False) or str(default_sessions_dir())
+            base_name = _text(body, "name", required=False) or "Untitled"
+            name = _next_session_name(folder, base_name)
+        else:
+            folder, name = _text(body, "folder"), _text(body, "name")
         template = _text(body, "template", required=False)
         ENGINE.check_new(folder, name)                # a name that cannot be used is refused before anything is asked or saved
         return _unsaved(body) or (200, ENGINE.new_session(folder, name, template=template))
@@ -6370,7 +6404,8 @@ def external_projects_handle(body):
                         existing_resolved.add(str(Path(v).expanduser().resolve(strict=False)))
                     except OSError:
                         existing_resolved.add(v)
-        scanned = scan_daw_projects(custom_folder=folder)
+        include_studio = body.get("include_studio") is True
+        scanned = scan_daw_projects(custom_folder=folder, include_studio=include_studio)
         for proj in scanned:
             try:
                 rp = str(Path(proj["path"]).expanduser().resolve(strict=False))

@@ -3527,6 +3527,10 @@
       .filter(Boolean);
     const p = list[0] || '';
     if (!p) return;
+    if (typeof HX._openModalDropHandler === 'function') {
+      const handled = await HX._openModalDropHandler(list);
+      if (handled) return;
+    }
     const inp = activePathInput();
     if (inp) {
       inp.value = p;
@@ -3542,6 +3546,10 @@
     }
     const audioPaths = list.filter((item) => AUDIO_DROP_RE.test(item));
     if (audioPaths.length && HX.importAudio) {
+      if ((!HX.mcp || !HX.mcp.connected) && HX.engineState && HX.engineState.binary && typeof HX.startQuickNewProject === 'function') {
+        const created = await HX.startQuickNewProject({ silentToast: true });
+        if (!created) return;
+      }
       const beat = typeof HX.pos === 'function' ? HX.pos() : 0;
       const r = await HX.importAudio(audioPaths, { beat });
       if (r && r.imported && r.imported.length && HX.toast) {
@@ -3652,29 +3660,39 @@
       /* the engine is on its way (a New or Open is waiting for it): the same state as the top bar, and nothing to press but Look again */
       const nm = st.new ? st.new[1] : st.session ? st.session.split('/').pop() : '';
       title.textContent = 'Starting the engine' + (nm ? ' and ' + (st.new ? 'creating ' : 'opening ') + nm : '') + '…';
-      body.textContent = 'This can take a little while the first time. The page connects by itself when the engine is ready. The demo song is made up: it plays no sound, saves nothing and sends nothing.';
+      body.textContent = 'Opening Studio automatically as soon as the engine is ready.';
       btns.replaceChildren(again, demo);
     } else if (st.connected && st.state === 'running') {
       /* the engine is up and the page is on its way in (after a reload): not "not running", which the top bar would contradict */
       title.textContent = 'Connecting to the engine…';
-      body.textContent = 'The engine is running. The page connects by itself in a moment.';
+      body.textContent = 'Loading your session…';
       btns.replaceChildren(again, demo);
     } else if (st.binary && !(st.session || st.new)) {
-      /* the engine starts with a session, so with none known "Start" can only fail: offer the two ways to get one */
-      title.textContent = 'No session is open yet';
-      body.textContent = 'HypnoMix Studio starts its engine when a session is open. Make a new one (saved in ~/Music/HypnoMix/ by default), or open one you already have below. The demo song is made up: it plays no sound, saves nothing and sends nothing.';
-      const { where, browse, go } = makePathControls('~/Music/HypnoMix/My Song', true);
-      btns.replaceChildren(where, browse, mkBtn('New session', 'primary', () => go(true)), mkBtn('Open session', '', () => go(false)), again, demo);
+      /* Simple, uncluttered Studio start screen: immediate New Project or Open Existing Session popup */
+      title.textContent = 'HypnoMix Studio';
+      body.textContent = 'Start a new project or open an existing session.';
+      const newBtn = mkBtn('New Project', 'primary noeng-hero-btn', () => HX.startQuickNewProject());
+      newBtn.id = 'btnIntroNew';
+      const openBtn = mkBtn('Open Existing Session', 'noeng-hero-btn', () => HX.openExistingSessionDialog());
+      openBtn.id = 'btnIntroOpen';
+      const heroRow = h('div.noeng-hero', null, newBtn, openBtn);
+      const demoLink = mkBtn('Try Demo', 'noeng-sub-btn', () => HX.enterDemo());
+      const tplLink = mkBtn('Templates…', 'noeng-sub-btn', () => {
+        if (HX.templates && typeof HX.templates.open === 'function') HX.templates.open();
+        else HX.openNewSetDialog();
+      });
+      const subRow = h('div.noeng-sub-row', null, demoLink, tplLink);
+      btns.replaceChildren(heroRow, subRow);
     } else if (st.binary && st.state === 'failed') {
       /* failed to start (e.g. session path moved or renamed): let the person open another session right here */
-      title.textContent = 'The engine could not start';
-      body.textContent = 'The session could not be opened. Type or browse to a session to open (or a folder and name for a new one) below, or try starting again.';
+      title.textContent = 'Could not open session';
+      body.textContent = 'Choose another session below or start a new project.';
       const { where, browse, go } = makePathControls(st.session || '~/Music/HypnoMix/My Song', false);
-      btns.replaceChildren(where, browse, mkBtn('Open session', 'primary', () => go(false)), mkBtn('New session', '', () => go(true)), mkBtn('Start the engine', '', () => startAgain()), again, demo);
+      btns.replaceChildren(where, browse, mkBtn('Open session', 'primary', () => go(false)), mkBtn('New Project', '', () => HX.startQuickNewProject()), mkBtn('Open Existing Session', '', () => HX.openExistingSessionDialog()), mkBtn('Start the engine', '', () => startAgain()), again, demo);
     } else if (st.binary) {
       title.textContent = 'The engine is not running';
-      body.textContent = 'The DAW view shows and edits what the HypnoMix Studio engine has open: it plays, records and saves nothing by itself. Start the engine, then open or make a session. The demo song is made up: it plays no sound, saves nothing and sends nothing.';
-      btns.replaceChildren(mkBtn('Start the engine', 'primary', () => startAgain()), again, demo);
+      body.textContent = 'Start the engine, or open a new or existing project.';
+      btns.replaceChildren(mkBtn('Start the engine', 'primary', () => startAgain()), mkBtn('New Project', '', () => HX.startQuickNewProject()), mkBtn('Open Existing Session', '', () => HX.openExistingSessionDialog()), demo);
     } else {
       const ad = st.addon || {};
       if (st.studio_supported === false || ad.supported === false || !ad.available) {
@@ -3683,18 +3701,15 @@
         const standalone = mkBtn('Open Standalone', 'primary', () => { location.href = '/'; });
         btns.replaceChildren(standalone, again, demo);
       } else {
-        title.textContent = 'There is no engine on this computer';
+        title.textContent = 'Add HypnoMix Studio';
         const j = ad.job || {};
         const mb = (n) => Math.round((n || 0) / 1e6) + ' MB';
         const busyText = ad.busy
-          ? ({ downloading: 'Downloading ' + mb(j.got) + ' of ' + mb(j.size) + '…', verifying: 'Checking the fingerprint…', unpacking: 'Unpacking…', checking: 'Checking the kit…' }[j.status] || 'Installing HypnoMix Studio…')
+          ? ({ downloading: 'Downloading ' + mb(j.got) + ' of ' + mb(j.size) + '…', verifying: 'Checking fingerprint…', unpacking: 'Unpacking…', checking: 'Checking kit…' }[j.status] || 'Installing…')
           : '';
         body.textContent = busyText
-          ? ('Adding HypnoMix Studio: ' + busyText + ' Studio opens automatically when it finishes.')
-          : ('The DAW view drives the HypnoMix Studio engine, a separate audio program (under the GNU General Public License) that is not part of the app: it is added from Setup, only when you choose to. '
-            + (ad.beta ? 'On this computer it is a beta: it has not been tested on many computers yet. ' : '')
-            + 'It is ready to add: press Add HypnoMix Studio (' + (ad.size_text || 'about 100 MB') + ', fetched once and checked against a fingerprint), or use Setup → Extras. '
-            + 'If you run an engine in a window of its own, switch on Preferences → Control Surfaces → MCPHttp there and press Look again. The demo song is made up: it plays no sound, saves nothing and sends nothing.');
+          ? ('Installing HypnoMix Studio: ' + busyText)
+          : ('Download the HypnoMix Studio audio engine once (' + (ad.size_text || 'about 27 MB') + ', separate GPLv2 program)' + (ad.beta ? ' — beta on this platform.' : '.'));
         if (ad.busy) {
           const pct = j.size ? Math.min(100, Math.round(100 * (j.got || 0) / j.size)) : 0;
           const prog = h('div', { style: { width: '100%', maxWidth: '320px', height: '6px', background: 'var(--line)', borderRadius: '4px', overflow: 'hidden' } },
@@ -4079,6 +4094,263 @@
       HX.toast('Could not ' + what + ': ' + e.message, 6000); HX.log('err', 'session · ' + e.message);
     } finally { watchEngine.busy = false; HX.mcp._starting = false; }
   };
+  /* One-click New Project: immediately creates a uniquely named Untitled session and opens it in Studio */
+  HX.startQuickNewProject = async function (opts) {
+    const o = opts || {};
+    if (!HX.api || !HX.api.inApp) { HX.enterDemo(); return false; }
+    try {
+      const payload = { auto_name: true, name: o.name || 'Untitled' };
+      if (o.folder) payload.folder = o.folder;
+      if (o.template) payload.template = o.template;
+      const now = await HX.guardedPost('/api/daw/new', payload, 'Creating a new project closes the open session.', {
+        before: () => {
+          setConn('busy', 'Creating project…');
+          watchEngine.busy = true;
+          HX.mcp._starting = true;
+        },
+      });
+      if (now == null) return false;
+      if (!now.connected) throw new Error(now.error || ('the engine is ' + now.state));
+      HX.mcp.disconnect();
+      HX.engineLost = false; HX.userMock = false; HX.mcp._starting = false;
+      await connectNow();
+      watchEngine.pid = now.pid;
+      if (now.notice) { watchEngine.said = now.notice; showEngineNotice(now.notice); }
+      if (!o.silentToast) HX.toast('Created ' + (S.session && S.session.name || 'New Project'), 2400);
+      return true;
+    } catch (e) {
+      setConn(null, idleLabel());
+      HX.toast('Could not create project: ' + (e && e.message ? e.message : e), 8000);
+      return false;
+    } finally {
+      watchEngine.busy = false;
+      HX.mcp._starting = false;
+      setTimeout(() => watchEngine(), 300);
+    }
+  };
+
+  /* Open Existing Session popup: Scan Local Projects | Select from File Browser | Drag & Drop */
+  HX.openExistingSessionDialog = function () {
+    return new Promise((resolve) => {
+      const before = document.activeElement;
+      const ov = h('div.overlay.hx-open-ov', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Open Existing Session' });
+      let closed = false;
+      const finish = (val) => {
+        if (closed) return;
+        closed = true;
+        if (HX._openModalDropHandler === onDropPaths) HX._openModalDropHandler = null;
+        ov.remove();
+        document.removeEventListener('keydown', onKey, true);
+        try { if (before && before.focus) before.focus(); } catch (e) {}
+        resolve(val);
+      };
+
+      const openOrImportPath = async (rawPath) => {
+        const p = String(rawPath || '').trim();
+        if (!p) return;
+        finish(p);
+        if (IMPORT_PROJ_RE.test(p)) {
+          await HX.importProject(p, false).catch((e) => HX.toast('Could not import: ' + e.message, 8000));
+          return;
+        }
+        if (AUDIO_DROP_RE.test(p)) {
+          await HX.onNativeFileDrop([p]);
+          return;
+        }
+        await HX.menuSession({ op: 'open', path: p });
+      };
+
+      const onDropPaths = async (paths) => {
+        const list = Array.isArray(paths) ? paths : (paths ? [paths] : []);
+        const first = String(list[0] || '').trim();
+        if (!first) return false;
+        if (list.every((it) => AUDIO_DROP_RE.test(String(it || '')))) {
+          finish(first);
+          await HX.onNativeFileDrop(list);
+          return true;
+        }
+        await openOrImportPath(first);
+        return true;
+      };
+      HX._openModalDropHandler = onDropPaths;
+
+      const statusLine = h('div.hx-open-status', null, 'Recent sessions & compatible DAW projects (.ardour, .als, .logicx, .band, .rpp, .dawproject, .mid)');
+      const filterIn = h('input.hx-open-filter', { type: 'search', placeholder: 'Filter projects…', 'aria-label': 'Filter projects', hidden: true });
+      const listEl = h('div.hx-open-list', { id: 'hxOpenProjList', role: 'list' }, h('div.hx-open-empty', null, 'Click Scan Local Projects to find DAW sessions on this computer, or browse / drop a file below.'));
+
+      let allItems = [];
+      const badgeFor = (it) => {
+        if (it.is_studio || /\.ardour$/i.test(it.path || '') || it.ext === '.ardour') return 'Studio';
+        if (it.daw) return it.daw;
+        const m = String(it.path || '').match(/\.([a-z0-9]+)$/i);
+        return m ? ('.' + m[1].toLowerCase()) : 'Session';
+      };
+      const renderList = () => {
+        const q = String(filterIn.value || '').trim().toLowerCase();
+        const shown = q
+          ? allItems.filter((it) => (it.name + ' ' + it.path + ' ' + badgeFor(it)).toLowerCase().includes(q))
+          : allItems;
+        filterIn.hidden = allItems.length < 4;
+        if (!shown.length) {
+          listEl.replaceChildren(h('div.hx-open-empty', null, allItems.length ? 'No matching projects.' : 'No local DAW projects found yet.'));
+          return;
+        }
+        listEl.replaceChildren(...shown.slice(0, 80).map((it) => {
+          const isStudio = it.is_studio || /\.ardour$/i.test(it.path || '') || it.ext === '.ardour';
+          const folderShort = String(it.folder || it.path || '').split(/[\\/]/).slice(-3, -1).join('/') || '';
+          return h('button.hx-open-item', {
+            type: 'button',
+            role: 'listitem',
+            title: it.path,
+            onclick: () => openOrImportPath(it.path),
+          },
+          h('span.hx-open-item-main', null,
+            h('span.hx-open-item-name', null, it.name || it.path.split(/[\\/]/).pop()),
+            folderShort ? h('span.hx-open-item-dir', null, folderShort) : null),
+          h('span.hx-open-badge' + (isStudio ? '.studio' : ''), null, badgeFor(it)));
+        }));
+      };
+      filterIn.addEventListener('input', renderList);
+
+      const mergeProjects = (recentArr, scannedArr) => {
+        const seen = new Map();
+        const add = (it, isStudio) => {
+          if (!it || !it.path) return;
+          const key = String(it.path).replace(/[\\/]+$/, '');
+          if (!seen.has(key)) seen.set(key, Object.assign({}, it, { is_studio: isStudio || /\.ardour$/i.test(key) }));
+        };
+        (Array.isArray(recentArr) ? recentArr : []).forEach((it) => add(it, true));
+        (Array.isArray(scannedArr) ? scannedArr : []).forEach((it) => add(it, it.ext === '.ardour'));
+        allItems = [...seen.values()].sort((a, b) => (Number(b.mtime) || 0) - (Number(a.mtime) || 0));
+        renderList();
+      };
+
+      const scanBtn = h('button.btn.primary', {
+        type: 'button',
+        id: 'btnScanLocalProjects',
+        onclick: async () => {
+          if (!HX.api || !HX.api.inApp) { HX.toast('Scanning requires the HypnoMix app'); return; }
+          scanBtn.disabled = true;
+          scanBtn.textContent = 'Scanning…';
+          statusLine.textContent = 'Scanning ~/Music, ~/Desktop, ~/Documents, and ~/Downloads for compatible DAW sessions…';
+          try {
+            const [rec, ext] = await Promise.all([
+              HX.api.get('/api/daw/recent').catch(() => null),
+              HX.api.post('/api/daw/external-projects', { action: 'scan', include_studio: true }).catch(() => null),
+            ]);
+            const recItems = (rec && Array.isArray(rec.recent)) ? rec.recent : [];
+            const scanItems = (ext && Array.isArray(ext.projects)) ? ext.projects : ((rec && Array.isArray(rec.ableton_projects)) ? rec.ableton_projects : []);
+            mergeProjects(recItems, scanItems);
+            statusLine.textContent = allItems.length
+              ? ('Found ' + allItems.length + ' compatible project' + (allItems.length === 1 ? '' : 's') + '. Click any project to open or import.')
+              : 'No compatible projects found in default folders. Use Browse Files… or drag a file below.';
+          } catch (e) {
+            statusLine.textContent = 'Scan failed: ' + (e && e.message ? e.message : e);
+          } finally {
+            scanBtn.disabled = false;
+            scanBtn.textContent = 'Scan Local Projects';
+          }
+        },
+      }, 'Scan Local Projects');
+
+      const fileFallback = h('input', {
+        type: 'file',
+        hidden: true,
+        accept: '.ardour,.als,.logicx,.band,.rpp,.dawproject,.mid,.midi,.ptx,.aaf,audio/*',
+        onchange: async () => {
+          const files = fileFallback.files ? Array.from(fileFallback.files) : [];
+          if (!files.length) return;
+          const first = files[0];
+          if (first.path) { await openOrImportPath(first.path); return; }
+          if (files.every((f) => AUDIO_DROP_RE.test(f.name || ''))) {
+            finish(first.name);
+            if ((!HX.mcp || !HX.mcp.connected) && HX.engineState && HX.engineState.binary) {
+              const ok = await HX.startQuickNewProject({ silentToast: true });
+              if (!ok) return;
+            }
+            if (typeof HX.importAudioFiles === 'function') await HX.importAudioFiles(files, { beat: 0 });
+            return;
+          }
+          HX.toast('In a web browser, use Browse Files in the HypnoMix desktop app or paste the project path below.', 6000);
+        },
+      });
+
+      const browseBtn = h('button.btn', {
+        type: 'button',
+        id: 'btnBrowseSessionFile',
+        onclick: async () => {
+          const p = await HX.pickPath('open');
+          if (p) { await openOrImportPath(p); return; }
+          if (!HX.api || !HX.api.inApp) fileFallback.click();
+        },
+      }, 'Browse Files…');
+
+      const dropZone = h('div.hx-open-drop', { id: 'hxOpenDropZone', tabindex: '0', role: 'button', 'aria-label': 'Drop a project or audio file here, or click to browse' },
+        h('div.hx-open-drop-title', null, 'Drag & drop a project or audio file here'),
+        h('div.hx-open-drop-sub', null, '.ardour · .als · .logicx · .band · .rpp · .dawproject · .mid · any audio file'));
+      dropZone.addEventListener('click', () => browseBtn.click());
+      dropZone.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); browseBtn.click(); } });
+      dropZone.addEventListener('dragover', (ev) => {
+        if (!ev.dataTransfer) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        ev.dataTransfer.dropEffect = 'copy';
+        dropZone.classList.add('over');
+      });
+      dropZone.addEventListener('dragleave', () => dropZone.classList.remove('over'));
+      dropZone.addEventListener('drop', async (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        dropZone.classList.remove('over');
+        const p = extractDroppedPath(ev);
+        if (p) { await openOrImportPath(p); return; }
+        const files = ev.dataTransfer && ev.dataTransfer.files ? Array.from(ev.dataTransfer.files) : [];
+        if (files.length && files.every((f) => AUDIO_DROP_RE.test(f.name || ''))) {
+          finish(files[0].name);
+          if ((!HX.mcp || !HX.mcp.connected) && HX.engineState && HX.engineState.binary) {
+            const ok = await HX.startQuickNewProject({ silentToast: true });
+            if (!ok) return;
+          }
+          if (typeof HX.importAudioFiles === 'function') await HX.importAudioFiles(files, { beat: 0 });
+          return;
+        }
+        if (files.length) HX.toast('Click Browse Files… to open ' + files[0].name, 5000);
+      });
+
+      const cancelBtn = h('button.btn', { type: 'button', onclick: () => finish(null) }, 'Cancel');
+      const dlg = h('div.confirm.hx-open-dlg', null,
+        h('h3', null, 'Open Existing Session'),
+        h('div.hx-open-actions', null, scanBtn, browseBtn, fileFallback),
+        dropZone,
+        statusLine,
+        filterIn,
+        listEl,
+        h('div.row.hx-open-foot', null, cancelBtn));
+
+      const onKey = (e) => {
+        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(null); }
+      };
+      ov.append(dlg);
+      ov.addEventListener('pointerdown', (e) => { if (e.target === ov) finish(null); });
+      document.body.append(ov);
+      document.addEventListener('keydown', onKey, true);
+      scanBtn.focus();
+
+      /* Pre-load recent HypnoMix Studio sessions immediately so returning users can open in 1 click */
+      if (HX.api && HX.api.inApp) {
+        HX.api.get('/api/daw/recent').then((rec) => {
+          if (closed || !rec) return;
+          const recItems = Array.isArray(rec.recent) ? rec.recent : [];
+          const discItems = Array.isArray(rec.ableton_projects) ? rec.ableton_projects : [];
+          if (recItems.length || discItems.length) {
+            mergeProjects(recItems, discItems);
+            statusLine.textContent = 'Recent & detected projects (click Scan Local Projects to search deeper):';
+          }
+        }).catch(() => {});
+      }
+    });
+  };
+
   /* Open New Set / Open Set dialogs with ~/Music/HypnoMix default, Finder Browse, and drag-and-drop */
   HX.openNewSetDialog = async function () {
     const nameIn = h('input', { type: 'text', value: 'My Song', placeholder: 'Session name', spellcheck: 'false', 'aria-label': 'New session name' });
@@ -4112,30 +4384,7 @@
     return true;
   };
   HX.openOpenSetDialog = async function () {
-    const pathIn = h('input', { type: 'text', value: '', placeholder: 'Click to browse Finder, drop a .ardour set, or type path…', spellcheck: 'false', 'aria-label': 'Session file path' });
-    attachPathInputHelpers(pathIn, 'open');
-    const browseBtn = h('button.btn.sm', {
-      type: 'button',
-      onclick: async () => {
-        const p = await HX.pickPath('open');
-        if (p) pathIn.value = p;
-        pathIn.focus();
-      },
-    }, 'Browse Finder…');
-    const ok = await HX.dialog({
-      title: 'Open Set…',
-      cancel: null,
-      body: [
-        'Choose an existing HypnoMix Studio session (.ardour or session folder).',
-        h('div.hx-path-row', null, pathIn, browseBtn),
-      ],
-      buttons: [{ label: 'Cancel', value: null }, { label: 'Open Set', value: 'open', kind: 'primary', focus: true }],
-    });
-    if (ok !== 'open') return false;
-    const p = String(pathIn.value || '').trim();
-    if (!p) { HX.toast('Choose or enter a session path first'); return false; }
-    await HX.menuSession({ op: 'open', path: p });
-    return true;
+    return !!(await HX.openExistingSessionDialog());
   };
 
   /* Open playable AI EDM Demo Song (in engine via /api/daw/demo-session when available, else WebAudio offline) */

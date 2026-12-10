@@ -468,6 +468,19 @@ def _runnable(p):
     return p.is_file() and os.access(p, os.X_OK)
 
 
+def bundled_binary():
+    """Return the path to a HypnoMix Studio engine bundled inside the installed DAW app, or None."""
+    exe = Path(sys.executable).resolve()
+    for p in exe.parents:
+        if p.name == "Contents" and p.parent.suffix == ".app":
+            cand = p / "Resources" / "engine" / "bin" / NAME
+            return cand if _runnable(cand) else None
+    if exe.parent.name.lower() == "python" and (exe.parent.parent / "launcher.pyw").is_file():
+        cand = exe.parent.parent / "engine" / "bin" / (NAME + ".exe" if os.name == "nt" else NAME)
+        return cand if cand.is_file() else None
+    return None
+
+
 def find():
     """The engine program this app uses from the add-on: the version the manifest names, else the newest other one on
     disk (kept until the new one has run once), or None."""
@@ -705,6 +718,7 @@ def state():
     have = installed_versions()
     cur = m["engine"]
     f = find()
+    bundled = bundled_binary()
     current = bool(cur) and cur in have and not _stale(cur, e)
     rebuilt = bool(cur) and cur in have and not current
     downgrade = bool(e) and bool(have) and not current and not rebuilt and _vkey(cur) < _vkey(have[0])
@@ -735,6 +749,7 @@ def state():
         msg += (f" HypnoMix Studio for {'Intel Macs' if key == 'darwin-x86_64' else _place(key)} is a beta: it has not been tested on many computers yet. If it gives you"
                 " trouble, HypnoMix Standalone works with Live, REAPER or another DAW.")
     return dict(available=bool(e), supported=sup, beta=beta, min_os=(e.get("min_os") or "") if e else "", platform=key, version=cur, installed=selected_installed, versions=have, current=current,
+                bundled=bool(bundled), bundled_program=str(bundled) if bundled else "",
                 needs_update=needs_update, downgrade=downgrade, size=e["size"] if e else 0, size_text=_size_text(e["size"] if e else 0),
                 where=str(root() / cur) if cur else str(root()), program=str(f) if f else "", running=running(),
                 message=msg, what=_what(e, key), licence=LICENCE, job=job, busy=job["status"] in _BUSY)
@@ -747,11 +762,11 @@ def brief():
     """What the DAW view needs: is there an engine from the add-on, and is a newer one wanted."""
     try:
         s = state()
-        return dict(available=s["available"], supported=s["supported"], beta=s["beta"], installed=s["installed"], version=s["version"], current=s["current"],
+        return dict(available=s["available"], supported=s["supported"], beta=s["beta"], bundled=s["bundled"], installed=s["installed"], version=s["version"], current=s["current"],
                     needs_update=s["needs_update"], size_text=s["size_text"], job=s["job"], busy=s["busy"],
-                    message=s["message"] if (s["needs_update"] or s["available"] or not s["supported"]) else "")
+                    message=s["message"] if (s["needs_update"] or (s["available"] and not s["bundled"]) or not s["supported"]) else "")
     except Exception:
-        return dict(available=False, supported=False, beta=False, installed="", version="", current=False, needs_update=False,
+        return dict(available=False, supported=False, beta=False, bundled=False, installed="", version="", current=False, needs_update=False,
                     size_text="", job=dict(status="idle", got=0, size=0, error=""), busy=False, message="")
 
 

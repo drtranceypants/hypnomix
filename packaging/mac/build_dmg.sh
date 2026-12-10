@@ -1,15 +1,14 @@
 #!/bin/bash
-# Build the Mac installer: Hypnomix-<version>-mac-<arch>.dmg, a drag-to-Applications disk image whose app
-# carries its own Python, hypnomix (with the Assistant and Listening extras) and ffmpeg. Nothing else to install.
+# Build the Mac installers:
+#   - HypnoMix (DAW, --edition daw):        Hypnomix-<version>-mac-<arch>.dmg — bundles the verified HypnoMix Studio
+#     engine (built on Ardour, a separate program under the GNU General Public License, version 2 or later, with COPYING
+#     and SOURCE.txt) inside Hypnomix.app/Contents/Resources/engine so Studio opens immediately with zero download step.
+#   - HypnoMix Standalone (--edition standalone): Hypnomix-Standalone-<version>-mac-<arch>.dmg — pure MIT app for Ableton
+#     Live, REAPER or any other DAW (no engine inside; Studio can still be added later from Setup).
 #
-#   packaging/mac/build_dmg.sh            # this Mac's architecture
-#   packaging/mac/build_dmg.sh x86_64     # an Intel build (works from an Apple silicon Mac too)
-#
-# There is ONE installer per platform. HypnoMix Studio (HypnoMix's own DAW, built on Ardour) is not inside the app: it is an
-# add-on that people fetch once from Setup (hypnomix/app/engine_addon.py). Its engine is a separate program under the GNU
-# General Public License (version 2 or later) and is packaged on its own by packaging/mac/build_engine_archive.sh.
-#
-#   packaging/mac/build_dmg.sh x86_64 --app-only DIR   # just DIR/Hypnomix.app, no disk image (e.g. to try it beside an installed copy)
+#   packaging/mac/build_dmg.sh [arm64|x86_64] --edition daw [--engine-kit DIR | --engine-archive FILE]
+#   packaging/mac/build_dmg.sh [arm64|x86_64] --edition standalone
+#   packaging/mac/build_dmg.sh x86_64 --app-only DIR   # just DIR/Hypnomix.app, no disk image
 #   packaging/mac/build_dmg.sh --bundle-native-plugins DIR   # also stage .clap/.vst3/.component/hypnomix-mrt3d into HypnoMix Plugins/
 #
 # Optional native plug-ins staging (zero effect when unset):
@@ -22,10 +21,18 @@
 #   HYPNOMIX_NOTARY_PROFILE=hypnomix                             then notarise and staple, using a profile saved
 #                                                               with: xcrun notarytool store-credentials hypnomix
 set -euo pipefail
-arch="" appout="" native_plugins_dir="${HYPNOMIX_NATIVE_PLUGINS_DIR:-}"
+arch="" appout="" edition="standalone" engine_kit="" engine_archive="" native_plugins_dir="${HYPNOMIX_NATIVE_PLUGINS_DIR:-}"
 here="$(cd "$(dirname "$0")" && pwd)"
 while [ $# -gt 0 ]; do
   case "$1" in
+    --edition) edition="${2:?--edition needs daw or standalone}"; shift 2 ;;
+    --edition=*) edition="${1#--edition=}"; shift ;;
+    --daw) edition="daw"; shift ;;
+    --standalone) edition="standalone"; shift ;;
+    --engine-kit) engine_kit="${2:?--engine-kit needs a directory}"; edition="daw"; shift 2 ;;
+    --engine-kit=*) engine_kit="${1#--engine-kit=}"; edition="daw"; shift ;;
+    --engine-archive) engine_archive="${2:?--engine-archive needs a file}"; edition="daw"; shift 2 ;;
+    --engine-archive=*) engine_archive="${1#--engine-archive=}"; edition="daw"; shift ;;
     --app-only) appout="${2:?--app-only needs a folder for Hypnomix.app}"; shift 2 ;;
     --bundle-native-plugins)
       if [ $# -ge 2 ] && [ "${2#-}" = "$2" ] && [ "$2" != "arm64" ] && [ "$2" != "x86_64" ] && [ "$2" != "aarch64" ]; then
@@ -37,10 +44,11 @@ while [ $# -gt 0 ]; do
       ;;
     --bundle-native-plugins=*) native_plugins_dir="${1#--bundle-native-plugins=}"; shift ;;
     -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
-    -*) echo "unknown option $1 (the engine is no longer put inside the app: see packaging/mac/build_engine_archive.sh)"; exit 1 ;;
+    -*) echo "unknown option $1"; exit 1 ;;
     *) arch="$1"; shift ;;
   esac
 done
+case "$edition" in daw|standalone) ;; *) echo "unknown --edition $edition (daw or standalone)"; exit 1 ;; esac
 
 stage_native_plugins() {
   local src_dir="$1" dst_stage="$2"
@@ -74,12 +82,22 @@ EXTRAS="assistant,critique"            # the GPL extras (reference, plugins) and
 repo="$(cd "$here/../.." && pwd)"
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$repo/pyproject.toml" | head -1)"
 dist="$repo/packaging/dist"
-work="$repo/packaging/build/mac-$arch"
+work="$repo/packaging/build/mac-$arch-$edition"
 app="$work/Hypnomix.app"
 res="$app/Contents/Resources"
-dmg="$dist/Hypnomix-$version-mac-$arch.dmg"
+if [ "$edition" = "daw" ]; then
+  dmg="$dist/Hypnomix-$version-mac-$arch.dmg"
+  volname="HypnoMix"
+else
+  dmg="$dist/Hypnomix-Standalone-$version-mac-$arch.dmg"
+  volname="HypnoMix Standalone"
+fi
+min_os="12.0"
+if [ "$edition" = "daw" ] && [ "$arch" = "arm64" ]; then
+  min_os="13.0"
+fi
 
-echo "== HypnoMix $version for macOS $arch"
+echo "== HypnoMix $version ($edition) for macOS $arch"
 rm -rf "$work"; mkdir -p "$res" "$app/Contents/MacOS" "$dist"
 
 echo "-- Python $PYVER (python-build-standalone, through uv)"
@@ -125,7 +143,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$version</string>
   <key>CFBundleVersion</key><string>$version</string>
-  <key>LSMinimumSystemVersion</key><string>12.0</string>
+  <key>LSMinimumSystemVersion</key><string>$min_os</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
   <key>NSAppleEventsUsageDescription</key><string>HypnoMix shows a file chooser so you can pick a song.</string>
@@ -138,8 +156,22 @@ echo "-- compiling Python files ahead (the app never writes inside itself)"
 "$py" -m compileall -q -j 0 "$res/python/lib" >/dev/null 2>&1 || "$py" -m compileall -q "$res/python/lib" >/dev/null 2>&1 || true
 # an Intel build made on Apple silicon runs its Python through Rosetta, or not at all: then it ships without .pyc
 
-echo "-- verifying macOS 12.7 minimum OS and $arch slices"
-python3 "$here/check_minos.py" --max-minos 12.7 --arch "$arch" "$app"
+if [ "$edition" = "daw" ]; then
+  echo "-- bundling HypnoMix Studio engine kit (darwin-$arch, separate GPLv2 program)"
+  fetch_args=(--platform "darwin-$arch" --dest "$res/engine")
+  [ -n "$engine_kit" ] && fetch_args+=(--kit "$engine_kit")
+  [ -n "$engine_archive" ] && fetch_args+=(--archive "$engine_archive")
+  python3 "$repo/packaging/fetch_engine_kit.py" "${fetch_args[@]}"
+  bash "$here/check_kit.sh" "$res/engine"
+fi
+
+echo "-- verifying macOS minimum OS and $arch slices"
+if [ "$edition" = "daw" ] && [ "$arch" = "arm64" ]; then
+  python3 "$here/check_minos.py" --max-minos 12.7 --arch "$arch" --exclude Contents/Resources/engine "$app"
+  python3 "$here/check_minos.py" --max-minos 13.0 --arch "$arch" "$res/engine"
+else
+  python3 "$here/check_minos.py" --max-minos 12.7 --arch "$arch" "$app"
+fi
 
 echo "-- signing"
 # every Mach-O inside (Python, its packages and ffmpeg), innermost first, then the app; with a Developer ID under the hardened runtime, otherwise ad hoc
@@ -180,7 +212,7 @@ if [ -n "$native_plugins_dir" ]; then
   stage_native_plugins "$native_plugins_dir" "$stage"
 fi
 rm -f "$dmg"
-hdiutil create -quiet -volname "HypnoMix" -srcfolder "$stage" -fs HFS+ -format UDZO -imagekey zlib-level=9 "$dmg"
+hdiutil create -quiet -volname "$volname" -srcfolder "$stage" -fs HFS+ -format UDZO -imagekey zlib-level=9 "$dmg"
 if [ -n "${HYPNOMIX_SIGN_ID:-}" ]; then
   codesign --force --timestamp --sign "$HYPNOMIX_SIGN_ID" "$dmg"
   if [ -n "${HYPNOMIX_NOTARY_PROFILE:-}" ]; then

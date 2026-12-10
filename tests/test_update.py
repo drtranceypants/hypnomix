@@ -146,9 +146,9 @@ class Names(Base):
         self.assertEqual(list(UP._clean_assets({"assets": a})), [NAME])
 
 
-class OneInstaller(unittest.TestCase):
-    """There is one installer per platform for everyone: no edition changes its name, and HypnoMix Studio is not inside it."""
-    def test_the_names_are_the_ordinary_ones_whatever_is_inside_the_app(self):
+class DualInstallers(unittest.TestCase):
+    """Two installers per platform: HypnoMix (with bundled Studio engine) updates to Hypnomix-*, while HypnoMix Standalone (no bundled engine) updates to Hypnomix-Standalone-*."""
+    def test_asset_name_matches_bundled_daw_vs_standalone_on_mac_and_windows(self):
         import tempfile
         from pathlib import Path
         with tempfile.TemporaryDirectory() as td:
@@ -156,18 +156,46 @@ class OneInstaller(unittest.TestCase):
             py = app / "Contents" / "Resources" / "python" / "bin" / "python3"
             with mock.patch.object(UP.sys, "executable", str(py)), mock.patch.object(UP.sys, "platform", "darwin"), \
                     mock.patch.object(UP.platform, "machine", lambda: "arm64"):
-                self.assertEqual(UP.asset_name(), "Hypnomix-mac-arm64.dmg")
-                kit = app / "Contents" / "Resources" / "engine" / "bin" / "hypnomix-engine"     # an old test build that carried the engine
+                self.assertFalse(UP.bundled_engine())
+                self.assertEqual(UP.asset_name(), "Hypnomix-Standalone-mac-arm64.dmg")
+                with mock.patch.object(UP.platform, "machine", lambda: "x86_64"):
+                    self.assertEqual(UP.asset_name(), "Hypnomix-Standalone-mac-intel.dmg")
+                kit = app / "Contents" / "Resources" / "engine" / "bin" / "hypnomix-engine"
                 kit.parent.mkdir(parents=True)
                 kit.write_text("#!/bin/sh\n", encoding="utf-8")
                 kit.chmod(0o755)
-                self.assertEqual(UP.asset_name(), "Hypnomix-mac-arm64.dmg")                    # it updates to the ordinary app
+                self.assertTrue(UP.bundled_engine())
+                self.assertEqual(UP.asset_name(), "Hypnomix-mac-arm64.dmg")
                 with mock.patch.object(UP.platform, "machine", lambda: "x86_64"):
                     self.assertEqual(UP.asset_name(), "Hypnomix-mac-intel.dmg")
-        self.assertEqual(sorted(UP.ASSETS), ["Hypnomix-mac-arm64.dmg", "Hypnomix-mac-intel.dmg", "Hypnomix-windows-setup.exe",
-                                             "SHA256SUMS.txt", "SHA256SUMS.txt.sig"])
 
-    def test_the_edition_idea_is_gone(self):
+            win_app = Path(td).resolve() / "WinApp"
+            win_py = win_app / "python" / "python.exe"
+            win_py.parent.mkdir(parents=True)
+            win_py.write_text("", encoding="utf-8")
+            (win_app / "launcher.pyw").write_text("", encoding="utf-8")
+            with mock.patch.object(UP.sys, "executable", str(win_py)), mock.patch.object(UP.sys, "platform", "win32"):
+                self.assertEqual(UP.kind(), "windows")
+                self.assertFalse(UP.bundled_engine())
+                self.assertEqual(UP.asset_name(), "Hypnomix-Standalone-windows-setup.exe")
+                wkit = win_app / "engine" / "bin" / "hypnomix-engine.exe"
+                wkit.parent.mkdir(parents=True)
+                wkit.write_text("", encoding="utf-8")
+                self.assertTrue(UP.bundled_engine())
+                self.assertEqual(UP.asset_name(), "Hypnomix-windows-setup.exe")
+
+        self.assertEqual(sorted(UP.ASSETS), [
+            "Hypnomix-Standalone-mac-arm64.dmg",
+            "Hypnomix-Standalone-mac-intel.dmg",
+            "Hypnomix-Standalone-windows-setup.exe",
+            "Hypnomix-mac-arm64.dmg",
+            "Hypnomix-mac-intel.dmg",
+            "Hypnomix-windows-setup.exe",
+            "SHA256SUMS.txt",
+            "SHA256SUMS.txt.sig",
+        ])
+
+    def test_old_full_prefix_stays_gone(self):
         self.assertFalse(hasattr(UP, "edition"))
         self.assertNotIn("edition", UP.view())
         self.assertNotIn("no_full_download", UP.view())
@@ -527,6 +555,7 @@ class OneNamePerPlatform(Base):
     def setUp(self):
         super().setUp()
         self.extra = [mock.patch.object(UP, "asset_name", REAL_ASSET_NAME),
+                      mock.patch.object(UP, "bundled_engine", lambda: True),
                       mock.patch.object(UP.platform, "machine", lambda: "arm64")]
         for p in self.extra:
             p.start()
@@ -587,9 +616,15 @@ class OneNamePerPlatform(Base):
         self.assertIn("no checksum", UP.JOB["error"])
         self.assertEqual(list(UP.DIR.glob("*.dmg")), [])
 
-    def test_an_app_that_was_a_test_build_with_the_engine_inside_updates_like_any_other(self):
-        """Its bundle is replaced by the ordinary app; HypnoMix Studio is then found at the add-on's place or offered from Setup."""
+    def test_daw_and_standalone_bundles_update_to_their_matching_installer(self):
+        """A DAW bundle updates to Hypnomix-<platform>; a Standalone bundle updates to Hypnomix-Standalone-<platform>."""
         from hypnomix.app import daw
+        standalone_name = "Hypnomix-Standalone-mac-arm64.dmg"
+        Feed.sums = (
+            SUMS_OK
+            + f"{hashlib.sha256(BLOB).hexdigest()}  {standalone_name}\n"
+            + f"{hashlib.sha256(OLD_BLOB).hexdigest()}  {OLD_FULL}\n"
+        )
         with tempfile.TemporaryDirectory() as td:
             app = Path(td).resolve() / "Hypnomix.app"
             py = app / "Contents" / "Resources" / "python" / "bin" / "python3"
@@ -597,14 +632,19 @@ class OneNamePerPlatform(Base):
             kit.parent.mkdir(parents=True)
             kit.write_text("#!/bin/sh\n", encoding="utf-8")
             kit.chmod(0o755)
-            with mock.patch.object(UP.sys, "executable", str(py)), mock.patch.object(UP.sys, "platform", "darwin"), \
+            # Undo the bundled_engine stub from setUp so the real filesystem check runs
+            with mock.patch.object(UP, "bundled_engine", UP.bundled_engine.__wrapped__ if hasattr(UP.bundled_engine, "__wrapped__") else
+                                   (lambda: (UP.app_root() / "Contents" / "Resources" / "engine" / "bin" / "hypnomix-engine").is_file())), \
+                    mock.patch.object(UP.sys, "executable", str(py)), mock.patch.object(UP.sys, "platform", "darwin"), \
                     mock.patch.object(daw.sys, "executable", str(py)), mock.patch.dict(os.environ, {"HYPNOMIX_ENGINE": ""}), \
                     mock.patch.object(daw, "_conf", lambda: {}):
-                v = self.release(NAME)
+                v = self.release(NAME, standalone_name)
                 self.assertEqual((UP.asset_name(), v["one_click"]), (NAME, True))
-                self.assertEqual(daw.find_engine(), kit)                    # until the swap, it keeps working from its own bundle
-                kit.unlink()                                                # after the swap there is no bundled engine
-                self.assertIsNone(daw.find_engine())                        # ...and Setup offers HypnoMix Studio as the add-on
+                self.assertEqual(daw.find_engine(), kit)
+                kit.unlink()
+                v2 = self.release(NAME, standalone_name)
+                self.assertEqual((UP.asset_name(), v2["one_click"]), (standalone_name, True))
+                self.assertIsNone(daw.find_engine())
 
 
 class UnsavedSession(Base):

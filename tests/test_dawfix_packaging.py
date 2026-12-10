@@ -186,23 +186,33 @@ class MacAppQuit(unittest.TestCase):
 
 
 class DownloadWording(unittest.TestCase):
-    """There is one app and one installer; HypnoMix Studio is an add-on, for Apple-silicon Macs only so far. The pages say only that."""
+    """Two separate installers per platform: HypnoMix (DAW, bundled verified GPLv2 engine) and HypnoMix Standalone (pure MIT, optional Studio add-on in Setup)."""
     PLAIN = [ROOT / f for f in ("hypnomix/app/setup.py", "hypnomix/app/setup.js", "packaging/README.md", "THIRD_PARTY.md",
                                 "hypnomix/app/wiki/articles/18-setup.html", "hypnomix/app/wiki/articles/20-install.html")]
 
-    def test_no_page_still_offers_two_downloads_or_a_full_app(self):
-        gone = re.compile(r"(?i)two downloads|full download|the full (hypnomix|app)|hypnomix assistant|which hypnomix do you want|"
-                          r"your download|full-mac|replaces (this|the) app|coming soon")
+    def test_no_page_still_uses_retired_full_app_wording(self):
+        gone = re.compile(r"(?i)full download|the full (hypnomix|app)|hypnomix assistant|which hypnomix do you want|"
+                          r"full-mac|replaces (this|the) app|coming soon")
         for f in self.PLAIN + [ROOT / "hypnomix/app/wiki/articles/18-daw.html", ROOT / "hypnomix/app/wiki/articles/26-features.html",
                                ROOT / "hypnomix/app/wiki/articles/27-next.html", ROOT / "README.md", ROOT / "docs/APP.md", ROOT / "AGENTS.md"]:
             for m in gone.finditer(f.read_text(encoding="utf-8")):
-                self.fail(f"{f.name}: still describes the old plan of two downloads: {m.group(0)!r}")
+                self.fail(f"{f.name}: still describes retired download wording: {m.group(0)!r}")
 
-    def test_the_app_asks_for_the_microphone_in_words_that_cover_the_daw_if_it_is_added(self):
-        sh = (ROOT / "packaging/mac/build_dmg.sh").read_text(encoding="utf-8")                # only read as text: no shell needed
+    def test_dual_installer_scripts_enforce_kit_validation_and_mic_wording(self):
+        sh = (ROOT / "packaging/mac/build_dmg.sh").read_text(encoding="utf-8")
         self.assertIn("NSMicrophoneUsageDescription</key><string>$mictext", sh)
         self.assertRegex(sh, r'mictext="[^"]*HypnoMix Studio[^"]*records from the audio input')
         self.assertNotIn("HypnomixEdition", sh)
+        self.assertIn("fetch_engine_kit.py", sh)
+        self.assertIn("check_kit.sh", sh)
+        self.assertIn("Hypnomix-Standalone-$version-mac-$arch.dmg", sh)
+        self.assertIn("Hypnomix-$version-mac-$arch.dmg", sh)
+        ps1 = (ROOT / "packaging/windows/build.ps1").read_text(encoding="utf-8")
+        self.assertIn("fetch_engine_kit.py", ps1)
+        self.assertIn("Hypnomix-Standalone-$Version-windows-x64-setup", ps1)
+        self.assertIn("Hypnomix-$Version-windows-x64-setup", ps1)
+        iss = (ROOT / "packaging/windows/hypnomix.iss").read_text(encoding="utf-8")
+        self.assertIn(r'Name: "{app}\engine"', iss)
 
     def test_setup_has_no_download_step_and_asks_which_daw(self):
         from hypnomix.app import setup as SU
@@ -227,8 +237,9 @@ class DownloadWording(unittest.TestCase):
                   "hypnomix/app/wiki/articles/20-install.html", "hypnomix/app/wiki/articles/18-daw.html"):
             t = " ".join(re.sub(r"<[^>]+>", " ", (ROOT / f).read_text(encoding="utf-8")).split())
             self.assertRegex(t, r"(?i)Apple[- ]silicon", f)
-            self.assertRegex(t, r"(?i)(not available (for [^.]{1,40} |there )?yet|coming later)", f)
-            self.assertRegex(t, r"(?i)one (app|download|installer)", f)
+            self.assertRegex(t, r"(?i)(not available (for [^.]{1,40} |there )?yet|coming later|no engine for Linux)", f)
+            self.assertRegex(t, r"(?i)two (separate )?installers", f)
+            self.assertIn("HypnoMix Standalone", t, f)
 
     def test_what_was_not_verified_is_said_plainly(self):
         t = " ".join((ROOT / "packaging/README.md").read_text(encoding="utf-8").split())

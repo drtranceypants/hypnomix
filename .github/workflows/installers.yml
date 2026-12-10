@@ -1,4 +1,8 @@
-# Builds the one-click installers: a .dmg for Apple silicon and Intel Macs, and a Windows setup .exe.
+# Builds two separate installers per platform:
+#   - HypnoMix (DAW, edition=daw): Hypnomix-<v>-mac-<arch>.dmg / Hypnomix-<v>-windows-x64-setup.exe
+#     Bundles the verified HypnoMix Studio engine so Studio opens straight away with zero engine download step.
+#   - HypnoMix Standalone (edition=standalone): Hypnomix-Standalone-<v>-mac-<arch>.dmg / -windows-x64-setup.exe
+#     Pure MIT install (no engine inside) for Ableton Live, REAPER, or other DAW users.
 # Run it by hand (Actions → installers → Run workflow) to get them as downloadable build artifacts, or push a
 # version tag (git tag v0.1.0 && git push origin v0.1.0) to also attach them to a GitHub release. The website's
 # download buttons point at https://github.com/drtranceypants/hypnomix/releases/latest/download/<file>.
@@ -30,8 +34,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Build both Apple silicon (arm64) and Intel Mac (x86_64) installers.
+        # Build both Apple silicon (arm64) and Intel Mac (x86_64), in both DAW and Standalone editions.
         arch: [arm64, x86_64]
+        edition: [daw, standalone]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
@@ -66,15 +71,21 @@ jobs:
         env:
           HYPNOMIX_SIGN_ID: ${{ secrets.MACOS_SIGN_ID }}
           ARCH: ${{ matrix.arch }}
-        run: packaging/mac/build_dmg.sh "$ARCH"
+          EDITION: ${{ matrix.edition }}
+          GH_TOKEN: ${{ github.token }}
+        run: packaging/mac/build_dmg.sh "$ARCH" --edition "$EDITION"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: mac-${{ matrix.arch }}
+          name: mac-${{ matrix.arch }}-${{ matrix.edition }}
           path: packaging/dist/*.dmg
           if-no-files-found: error
 
   windows:
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: [daw, standalone]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
@@ -89,13 +100,29 @@ jobs:
           }
       - name: Build
         shell: pwsh
-        run: ./packaging/windows/build.ps1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./packaging/windows/build.ps1 -Edition "${{ matrix.edition }}"
       - name: Smoke test (silent install, the app answers, uninstall)
         shell: pwsh
+        env:
+          EDITION: ${{ matrix.edition }}
         run: |
           $setup = (Get-ChildItem packaging/dist/*-setup.exe | Select-Object -First 1).FullName
           Set-Location $env:RUNNER_TEMP          # away from the checkout, so python -m imports the INSTALLED hypnomix
           Start-Process $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/TASKS=", "/DIR=$env:RUNNER_TEMP\hx" -Wait
+          if ($env:EDITION -eq "daw") {
+            if (-not (Test-Path "$env:RUNNER_TEMP\hx\engine\bin\hypnomix-engine.exe")) {
+              throw "DAW installer missing bundled engine\bin\hypnomix-engine.exe"
+            }
+            if (-not (Test-Path "$env:RUNNER_TEMP\hx\engine\COPYING") -or -not (Test-Path "$env:RUNNER_TEMP\hx\engine\SOURCE.txt")) {
+              throw "DAW installer missing GPLv2 engine COPYING or SOURCE.txt"
+            }
+          } else {
+            if (Test-Path "$env:RUNNER_TEMP\hx\engine") {
+              throw "Standalone installer must not bundle engine\"
+            }
+          }
           $env:PATH = "$env:RUNNER_TEMP\hx\bin;" + $env:PATH     # as the Start menu launcher sets it
           $doc = & "$env:RUNNER_TEMP\hx\python\python.exe" -m hypnomix.cli doctor 2>&1 | Out-String
           Write-Host $doc
@@ -179,7 +206,7 @@ jobs:
           exit 0
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: windows-x64
+          name: windows-x64-${{ matrix.edition }}
           path: packaging/dist/*-setup.exe
           if-no-files-found: error
 
@@ -194,22 +221,37 @@ jobs:
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: mac-arm64
+          name: mac-arm64-daw
           path: dist
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: mac-x86_64
+          name: mac-arm64-standalone
           path: dist
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: windows-x64
+          name: mac-x86_64-daw
+          path: dist
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: mac-x86_64-standalone
+          path: dist
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: windows-x64-daw
+          path: dist
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: windows-x64-standalone
           path: dist
       - name: Stable names for the website's download buttons
         run: |
           cd dist
-          for f in *-mac-arm64.dmg;  do cp "$f" Hypnomix-mac-arm64.dmg; done
-          for f in *-mac-x86_64.dmg; do [ -e "$f" ] && cp "$f" Hypnomix-mac-intel.dmg; done
-          for f in *-windows-x64-setup.exe; do cp "$f" Hypnomix-windows-setup.exe; done
+          for f in Hypnomix-[0-9]*-mac-arm64.dmg; do cp "$f" Hypnomix-mac-arm64.dmg; done
+          for f in Hypnomix-[0-9]*-mac-x86_64.dmg; do [ -e "$f" ] && cp "$f" Hypnomix-mac-intel.dmg; done
+          for f in Hypnomix-[0-9]*-windows-x64-setup.exe; do cp "$f" Hypnomix-windows-setup.exe; done
+          for f in Hypnomix-Standalone-[0-9]*-mac-arm64.dmg; do cp "$f" Hypnomix-Standalone-mac-arm64.dmg; done
+          for f in Hypnomix-Standalone-[0-9]*-mac-x86_64.dmg; do [ -e "$f" ] && cp "$f" Hypnomix-Standalone-mac-intel.dmg; done
+          for f in Hypnomix-Standalone-[0-9]*-windows-x64-setup.exe; do cp "$f" Hypnomix-Standalone-windows-setup.exe; done
           sha256sum Hypnomix-*.dmg Hypnomix-*.exe > SHA256SUMS.txt
           cat SHA256SUMS.txt
       - name: Build provenance (gh attestation verify FILE -R drtranceypants/hypnomix)

@@ -27,12 +27,19 @@ def is_macho(path):
         return False
 
 
-def iter_machos(paths):
+def iter_machos(paths, excludes=()):
+    norm_ex = [Path(e).as_posix().strip("/") for e in (excludes or ()) if e]
     for raw in paths:
         root = Path(raw)
         items = [root] if root.is_file() else sorted(root.rglob("*"))
         for p in items:
-            if p.is_file() and not p.is_symlink() and is_macho(p):
+            if not (p.is_file() and not p.is_symlink()):
+                continue
+            if norm_ex and root.is_dir():
+                rel = p.relative_to(root).as_posix()
+                if any(rel == ex or rel.startswith(ex + "/") for ex in norm_ex):
+                    continue
+            if is_macho(p):
                 yield p
 
 
@@ -69,10 +76,10 @@ def parse_version(text):
     return tuple(parts)
 
 
-def check_paths(paths, max_minos, arch=None, strict_single_arch=False):
+def check_paths(paths, max_minos, arch=None, strict_single_arch=False, excludes=()):
     limit = parse_version(max_minos)
     counts, bad = Counter(), []
-    for p in iter_machos(paths):
+    for p in iter_machos(paths, excludes=excludes):
         ar = read_archs(p)
         if arch:
             if strict_single_arch and ar != [arch]:
@@ -95,10 +102,11 @@ def main(argv=None):
     ap.add_argument("--max-minos", required=True, help="highest allowed minimum macOS, e.g. 12.0")
     ap.add_argument("--arch", help="required architecture slice (arm64 or x86_64)")
     ap.add_argument("--strict-single-arch", action="store_true", help="reject universal2 binaries")
+    ap.add_argument("--exclude", action="append", default=[], help="relative subpath(s) under checked directory to exclude")
     ap.add_argument("paths", nargs="+")
     args = ap.parse_args(argv)
 
-    counts, bad = check_paths(args.paths, args.max_minos, arch=args.arch, strict_single_arch=args.strict_single_arch)
+    counts, bad = check_paths(args.paths, args.max_minos, arch=args.arch, strict_single_arch=args.strict_single_arch, excludes=args.exclude)
     total = sum(counts.values())
     dist = ", ".join(f"{k}: {n}" for k, n in sorted(counts.items(), key=lambda kv: (kv[0] == "unknown", kv[0])))
     print(f"{total} Mach-O files; minos {dist or 'none'}")

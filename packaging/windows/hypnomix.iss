@@ -3,6 +3,12 @@
 #ifndef AppVersion
   #define AppVersion "0.0.0"
 #endif
+#ifndef OutputBase
+  #define OutputBase "Hypnomix-0.0.0-windows-x64-setup"
+#endif
+#ifndef Edition
+  #define Edition "standalone"
+#endif
 
 [Setup]
 AppId={{7E3B5C1A-5A0B-4F7E-9C59-8A1F2B6D4E21}
@@ -18,7 +24,7 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#OutDir}
-OutputBaseFilename=Hypnomix-{#AppVersion}-windows-x64-setup
+OutputBaseFilename={#OutputBase}
 SetupIconFile={#SourceDir}\hypnomix.ico
 UninstallDisplayIcon={app}\hypnomix.ico
 LicenseFile={#SourceDir}\LICENSE.txt
@@ -33,11 +39,16 @@ SignedUninstaller=yes
 
 [Tasks]
 Name: "desktopicon"; Description: "Make a desktop shortcut"; Flags: unchecked
+#if Edition == "daw"
+Name: "live"; Description: "Also set up Ableton Live (copy the AbletonOSC remote script into Live's User Library)"; Flags: unchecked
+#else
 Name: "live"; Description: "Set up Ableton Live (copy the AbletonOSC remote script into Live's User Library)"
+#endif
 
 [InstallDelete]
-; an upgrade replaces the whole Python tree, so packages a new version dropped do not linger
+; an upgrade replaces the whole Python tree and any bundled engine tree, so stale files never linger
 Type: filesandordirs; Name: "{app}\python"
+Type: filesandordirs; Name: "{app}\engine"
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -56,6 +67,7 @@ Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\launcher.pyw"" --stop
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\python"
+Type: filesandordirs; Name: "{app}\engine"
 
 [Code]
 // stop a running copy before files are replaced on an upgrade

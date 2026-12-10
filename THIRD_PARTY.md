@@ -53,27 +53,30 @@ The Mac .dmg and Windows setup .exe also carry, unchanged, each under its own li
 - DejaVu fonts (Bitstream Vera licence, with DejaVu's additions in the public domain), shipped in matplotlib's `mpl-data`
 - pip (MIT), so Setup's extras install with the app's own Python
 
-## HypnoMix Studio: built on Ardour (the add-on; engine 0.4.0, Apple-silicon Macs only)
+## HypnoMix Studio: built on Ardour (DAW installer & Standalone add-on)
 HypnoMix Studio is HypnoMix's own DAW, built on **Ardour** (https://ardour.org), a free open-source DAW under the GNU General
-Public License. This is the notice of that origin and of its licence. HypnoMix Studio is an add-on to the one HypnoMix app,
-not a second download: its engine is published as an archive of its own and added from Setup on a click. The engine is a
-separate program, a rebranded fork of Ardour, under the **GNU General Public License, version 2 or later** (plus the
-licences of the libraries in its kit, GPL and LGPL ones among them). HypnoMix itself stays **MIT**.
+Public License. This is the notice of that origin and of its licence. HypnoMix ships two separate installers per platform:
+**HypnoMix** (which bundles the verified engine kit inside the app alongside its `COPYING` and `SOURCE.txt` so Studio opens
+immediately) and **HypnoMix Standalone** (pure MIT, with no engine bundled — Studio remains available on demand from Setup).
+The engine is a separate program, a rebranded fork of Ardour, under the **GNU General Public License, version 2 or later**
+(plus the licences of the libraries in its kit, GPL and LGPL ones among them). HypnoMix itself stays **MIT**.
 
 - It is a program of its own, started by the app as a separate process and spoken to over a local connection (MCP over
   HTTP on this computer, loopback only). HypnoMix contains none of the engine's code and none of its libraries, and
-  nothing of HypnoMix is linked into it. The installer does not carry it. `hypnomix/app/engine_addon.py` fetches it
-  (https, a size limit and a deadline, only from the address and with the SHA-256 in the manifest shipped inside the app,
-  checked before anything is unpacked), unpacks it safely and puts it under `engine/<version>/` in HypnoMix's own folder (`~/.hypnomix` unless `HYPNOMIX_HOME` says otherwise);
-  `hypnomix/app/daw.py` only starts, watches and stops it.
+  nothing of HypnoMix is linked into it. The Standalone installer does not carry it; the DAW installer bundles the verified
+  kit as a separate program alongside `COPYING` and `SOURCE.txt`. `hypnomix/app/engine_addon.py` fetches it on demand in
+  Standalone installs (https, a size limit and a deadline, only from the address and with the SHA-256 in the manifest shipped
+  inside the app, checked before anything is unpacked), unpacks it safely and puts it under `engine/<version>/` in HypnoMix's
+  own folder (`~/.hypnomix` unless `HYPNOMIX_HOME` says otherwise); `hypnomix/app/daw.py` only starts, watches and stops it.
 - The kit is built in the engine's own source tree (`tools/osx_build --hypnomix`, which writes `HypnomixEngine`).
-  `packaging/mac/build_engine_archive.sh` refuses to package it unless the kit carries its licence text (`COPYING`) and a
-  source notice (`SOURCE.txt`), and refuses a kit with the builder's home path or login name inside it; the app checks the
-  licence text and the source notice again on what it downloaded, and does not put the engine in place without them.
+  `packaging/mac/build_engine_archive.sh` and `packaging/fetch_engine_kit.py` refuse to package or bundle a kit unless it
+  carries its licence text (`COPYING`) and a source notice (`SOURCE.txt`), and refuse a kit with the builder's home path or
+  login name inside it; the app checks the licence text and the source notice again on what it downloaded, and does not put
+  the engine in place without them.
 - **Source:** the engine's source is public at https://github.com/drtranceypants/hypnomix-daw (GNU General Public
-  License, version 2 or later). The archive, engine 0.4.0, is on the HypnoMix release page for Apple-silicon Macs
-  (`mac-arm64`) only; there is no engine for Intel Macs, Windows or Linux yet. Its `SOURCE.txt` says where the exact
-  source of that build is.
+  License, version 2 or later). The archives — engine 0.5.2 for Apple-silicon Macs (`mac-arm64`) and 0.5.1 beta for Intel Macs
+  (`mac-intel`) and Windows (`windows-x64`) — are on the HypnoMix release page; there is no engine for Linux yet. Each
+  archive's `SOURCE.txt` says where the exact source of that build is.
 - Not checked yet, and said so in the docs: playback and recording through a real sound card, real MPE controllers, signing and
   notarising the engine, and Intel Macs.
 

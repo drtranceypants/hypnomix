@@ -865,7 +865,7 @@ class Shipped(unittest.TestCase):
                 mac = EA.state()
             with mock.patch.object(EA, "platform_key", lambda: "windows-x64"):
                 win = EA.state()
-        self.assertEqual((mac["size"], mac["size_text"]), (27116479, "27 MB"))
+        self.assertEqual((mac["size"], mac["size_text"]), (27116836, "27 MB"))
         self.assertIn("27 MB (about 105 MB once unpacked)", mac["what"])
         self.assertEqual((win["size"], win["size_text"]), (94928760, "95 MB"))
         self.assertIn("95 MB", win["what"])
@@ -937,6 +937,51 @@ class Shipped(unittest.TestCase):
         daw_html = (root / "hypnomix" / "app" / "wiki" / "articles" / "18-daw.html").read_text(encoding="utf-8")
         self.assertNotIn("engine/0.1.0/", daw_html)
         self.assertIn("checked when the engine is added, not again when it is started", daw_html)
+
+    def test_fetch_engine_kit_validates_kit_and_archive_sha(self):
+        helper = ROOT / "packaging" / "fetch_engine_kit.py"
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            good_kit = make_kit(td_p / "good-src")
+            out_dir = td_p / "staged"
+            r = subprocess.run([sys.executable, str(helper), "--platform", "darwin-arm64", "--dest", str(out_dir), "--kit", str(good_kit)],
+                               capture_output=True, text=True, encoding="utf-8", timeout=60)
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+            self.assertTrue((out_dir / "COPYING").is_file())
+            self.assertTrue((out_dir / "SOURCE.txt").is_file())
+            bad_kit = make_kit(td_p / "bad-src", licence=False)
+            r_bad = subprocess.run([sys.executable, str(helper), "--platform", "darwin-arm64", "--dest", str(td_p / "staged-bad"), "--kit", str(bad_kit)],
+                                   capture_output=True, text=True, encoding="utf-8", timeout=60)
+            self.assertNotEqual(r_bad.returncode, 0)
+            # Archive with wrong SHA against shipped manifest is refused
+            bad_arc = td_p / "wrong.tar.gz"
+            EA.pack(good_kit, bad_arc)
+            r_sha = subprocess.run([sys.executable, str(helper), "--platform", "darwin-arm64", "--dest", str(td_p / "staged-sha"), "--archive", str(bad_arc)],
+                                   capture_output=True, text=True, encoding="utf-8", timeout=60)
+            self.assertNotEqual(r_sha.returncode, 0)
+            self.assertIn("SHA-256 mismatch", r_sha.stderr)
+
+    def test_windows_bundled_engine_discovered_in_candidates_and_state(self):
+        with tempfile.TemporaryDirectory() as td:
+            win_app = Path(td).resolve() / "WinApp"
+            win_py = win_app / "python" / "python.exe"
+            win_py.parent.mkdir(parents=True)
+            win_py.write_text("", encoding="utf-8")
+            (win_app / "launcher.pyw").write_text("", encoding="utf-8")
+            eng_name = DW.NAME
+            bundled = win_app / "engine" / "bin" / eng_name
+            bundled.parent.mkdir(parents=True)
+            bundled.write_text("#!/bin/sh\n", encoding="utf-8")
+            bundled.chmod(0o755)
+            with mock.patch.object(DW.sys, "executable", str(win_py)), \
+                 mock.patch.object(EA.sys, "executable", str(win_py)), \
+                 mock.patch.dict(os.environ, {"HYPNOMIX_ENGINE": "", "HYPNOMIX_HOME": str(Path(td) / "hx-home")}), \
+                 mock.patch.object(DW, "_conf", lambda: {}):
+                self.assertIn(bundled, DW.candidates())
+                self.assertEqual(DW.find_engine(), bundled)
+                if os.name == "nt" or eng_name == EA.NAME:
+                    self.assertEqual(EA.bundled_binary(), bundled)
+                    self.assertTrue(EA.state()["bundled"])
 
 
 class Command(Base):

@@ -28,12 +28,12 @@ What the check protects against, and what it does not
   app, which only shows the bundle is whole and unmodified since it was signed (ad hoc or not): it does not show who
   made it. If you want to inspect changes before updating, update from source with git pull.
 
-One installer per platform, the same for everyone (asset_name()): there are no editions. HypnoMix Studio is not inside the
-app; it is an add-on fetched from Setup (hypnomix/app/engine_addon.py), so an update swaps the app and leaves the engine
-where it is. A release that does not carry this computer's installer is reported plainly (no_download) and nothing is
-offered. Install and restart is refused (HTTP 409) while the DAW session has unsaved changes (daw.dirty()), and the Mac
-helper waits for the app, the server and the engine to be gone, well past the engine's own stop time, before it swaps
-the app.
+Two installers per platform (asset_name()): HypnoMix (with the HypnoMix Studio engine bundled inside) updates to
+HypnoMix-<platform>, while HypnoMix Standalone (no bundled engine, for Live/REAPER/other DAWs) updates to
+HypnoMix-Standalone-<platform>. A release that does not carry this computer's matching installer is reported plainly
+(no_download) and nothing is offered. Install and restart is refused (HTTP 409) while the DAW session has unsaved
+changes (daw.dirty()), and the Mac helper waits for the app, the server and the engine to be gone, well past the
+engine's own stop time, before it swaps the app.
 
 Only the installed app (the Mac .dmg or the Windows setup) updates itself. A source checkout is told about the new
 version and how to update (git pull). Nothing is downloaded or installed without a click; the daily check can be
@@ -54,8 +54,16 @@ API = os.environ.get("HYPNOMIX_UPDATE_URL") or f"https://api.github.com/repos/{R
 STATE = paths.HOME / "update.json"       # the same home as the rest of HypnoMix: HYPNOMIX_HOME moves these (default ~/.hypnomix)
 DIR = paths.HOME / "updates"
 TAG = re.compile(r"v?[0-9]{1,6}(?:\.[0-9]{1,6}){0,3}", re.ASCII)  # a release name must be a plain version: ASCII digits and dots only
-ASSETS = {"Hypnomix-windows-setup.exe", "Hypnomix-mac-arm64.dmg", "Hypnomix-mac-intel.dmg",
-          "SHA256SUMS.txt", "SHA256SUMS.txt.sig"}
+ASSETS = {
+    "Hypnomix-windows-setup.exe",
+    "Hypnomix-mac-arm64.dmg",
+    "Hypnomix-mac-intel.dmg",
+    "Hypnomix-Standalone-windows-setup.exe",
+    "Hypnomix-Standalone-mac-arm64.dmg",
+    "Hypnomix-Standalone-mac-intel.dmg",
+    "SHA256SUMS.txt",
+    "SHA256SUMS.txt.sig",
+}
 # Placeholder Ed25519 publisher public key (32 bytes, hex). Replace with the real publisher public key
 # before cutting a release; check_release_key() and `tools/sign_sums.py --check-release-key` fail while
 # this placeholder is in place.
@@ -99,12 +107,31 @@ def kind():
     return ""
 
 
+def bundled_engine():
+    """True when this installed app carries the HypnoMix Studio engine inside its bundle or install folder."""
+    k = kind()
+    if not k:
+        return False
+    try:
+        root = app_root()
+    except StopIteration:
+        return False
+    if k == "mac":
+        return (root / "Contents" / "Resources" / "engine" / "bin" / "hypnomix-engine").is_file()
+    if k == "windows":
+        return (root / "engine" / "bin" / "hypnomix-engine.exe").is_file()
+    return False
+
+
 def asset_name():
     k = kind()
+    if not k:
+        return ""
+    prefix = "Hypnomix" if bundled_engine() else "Hypnomix-Standalone"
     if k == "windows":
-        return "Hypnomix-windows-setup.exe"
+        return f"{prefix}-windows-setup.exe"
     if k == "mac":
-        return "Hypnomix-mac-arm64.dmg" if platform.machine() in ("arm64", "aarch64") else "Hypnomix-mac-intel.dmg"
+        return f"{prefix}-mac-arm64.dmg" if platform.machine() in ("arm64", "aarch64") else f"{prefix}-mac-intel.dmg"
     return ""
 
 

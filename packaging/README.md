@@ -7,22 +7,17 @@ the `assistant` and `critique` extras, and an ffmpeg program. The GPL extras (`r
 
 | file | built by | what it is |
 |---|---|---|
-| `Hypnomix-<v>-mac-arm64.dmg` / `-mac-x86_64.dmg` | `packaging/mac/build_dmg.sh [arm64\|x86_64]` | drag-to-Applications disk image; `Hypnomix.app` is `macapp/Hypnomix.swift` with Python inside `Contents/Resources/python` |
-| `HypnoMix-engine-<engine version>-<platform>.tar.gz` | `packaging/mac/build_engine_archive.sh KIT` | the **HypnoMix Studio add-on**, not an installer: the engine kit as an archive of its own, uploaded by hand to a release and added from Setup on a click. The first one, engine 0.1.0, is published for `mac-arm64` only (see "HypnoMix Studio, the add-on") |
-| `Hypnomix-<v>-windows-x64-setup.exe` | `packaging/windows/build.ps1` (on Windows; Inno Setup 6) | per-user install to `%LOCALAPPDATA%\Programs\Hypnomix`, Start menu entries, optional Live setup |
+| `Hypnomix-<v>-mac-arm64.dmg` / `-mac-x86_64.dmg` | `packaging/mac/build_dmg.sh [arm64\|x86_64] --edition daw` | **HypnoMix (DAW installer)**: drag-to-Applications disk image; `Hypnomix.app` bundles Python, ffmpeg, and the verified HypnoMix Studio engine (`Contents/Resources/engine/` with GPLv2 `COPYING` + `SOURCE.txt`) so Studio opens straight away |
+| `Hypnomix-Standalone-<v>-mac-arm64.dmg` / `-mac-x86_64.dmg` | `packaging/mac/build_dmg.sh [arm64\|x86_64] --edition standalone` | **HypnoMix Standalone**: pure MIT drag-to-Applications disk image (no engine bundled) for Ableton Live, REAPER, or other DAW users; Studio can still be added later from Setup |
+| `HypnoMix-engine-<engine version>-<platform>.tar.gz` | `packaging/mac/build_engine_archive.sh KIT` | the **HypnoMix Studio engine archive**, uploaded to a release and both bundled into the DAW installers by `packaging/fetch_engine_kit.py` and offered on demand in Setup for Standalone installs |
+| `Hypnomix-<v>-windows-x64-setup.exe` | `packaging/windows/build.ps1 -Edition daw` (on Windows; Inno Setup 6) | **HypnoMix (DAW installer)**: per-user install to `%LOCALAPPDATA%\Programs\Hypnomix` with bundled `engine\` (GPLv2 `COPYING` + `SOURCE.txt`) so Studio opens straight away |
+| `Hypnomix-Standalone-<v>-windows-x64-setup.exe` | `packaging/windows/build.ps1 -Edition standalone` (on Windows; Inno Setup 6) | **HypnoMix Standalone**: pure MIT per-user install (no engine bundled), Start menu entries, optional Live setup |
 
-Output lands in `packaging/dist/` (ignored by git). Both Mac architectures build on one Apple silicon Mac, target macOS 12 (`LSMinimumSystemVersion = 12.0`, including Intel macOS 12.7.6 Monterey), and are verified by `packaging/mac/check_minos.py` before signing so no bundled Python wheel or binary exceeds `minos 12.7` (allowing `scipy`'s `macosx_12_0_arm64` wheels built at `minos 12.3` while blocking macOS 13.0+ Ventura wheels).
+Output lands in `packaging/dist/` (ignored by git). Both Mac architectures build on one Apple silicon Mac; Standalone DMGs and the Intel DAW DMG target macOS 12 (`LSMinimumSystemVersion = 12.0`, including Intel macOS 12.7.6 Monterey, verified at most `minos 12.7` by `packaging/mac/check_minos.py`), while the Apple-silicon DAW DMG verifies the app at most `minos 12.7` and the bundled Apple-silicon engine at most `minos 13.0` (`LSMinimumSystemVersion = 13.0`).
 
-## HypnoMix Studio, the add-on (its own DAW)
+## HypnoMix Studio, bundled DAW installer & Standalone add-on
 
-There is **one app and one installer** for everyone (the three files above). HypnoMix Studio, HypnoMix's own DAW built on
-Ardour, a free open-source DAW, is not inside them. Its engine is published as an archive of its own for each platform
-and added from Setup (**Add HypnoMix Studio**, on a click), or with `hypnomix engine install --yes`, only when the person
-wants it: someone who keeps their own DAW never downloads it. The archives, engine **0.5.1**, are published on the
-HypnoMix release page for **Apple-silicon Macs** (`mac-arm64`, macOS 13 or later) and as **beta** builds for **Intel Macs** (`mac-intel`, macOS 11 or later) and **Windows 10/11** (`windows-x64`), and the manifest shipped in the app,
-`hypnomix/app/engine_addon.json`, names its address, size and SHA-256. Nothing in the workflows builds or publishes the
-engine: the archive is built and uploaded by hand (below). There is no engine for Linux yet: there the manifest names no archive, the app says "HypnoMix Studio is not available for <place> yet" and
-downloads nothing.
+There are **two separate installers per platform** (above): **HypnoMix** (which bundles the verified HypnoMix Studio engine so DAW users open straight into Studio with zero download step) and **HypnoMix Standalone** (pure MIT, no engine bundled, for people who use Ableton Live, REAPER, or another DAW). HypnoMix Studio, HypnoMix's own DAW built on Ardour, a free open-source DAW, is also available as an optional add-on inside HypnoMix Standalone (**Add HypnoMix Studio**, on a click in Setup, or with `hypnomix engine install --yes`). The engine archives — engine **0.5.2** on **Apple-silicon Macs** (`mac-arm64`, macOS 13 or later) and **0.5.1** as **beta** builds for **Intel Macs** (`mac-intel`, macOS 11 or later) and **Windows 10/11** (`windows-x64`) — are published on the HypnoMix release page, and `hypnomix/app/engine_addon.json` names each archive's address, size, and SHA-256. `packaging/fetch_engine_kit.py` fetches, SHA-256-verifies, safely unpacks, and runs `kit_problems()` before bundling the engine into the DAW installers. There is no engine for Linux yet: there the manifest names no archive, the app says "HypnoMix Studio is not available for <place> yet" and downloads nothing.
 
 **Licence.** The engine is a separate program under the GNU General Public License (version 2 or later), a rebranded
 fork of Ardour; HypnoMix stays MIT and contains none of its code. The app starts the engine as a process of its own and
@@ -123,9 +118,9 @@ artifacts), or push a tag to publish a release:
 git tag v0.1.0 && git push origin v0.1.0
 ```
 
-The release also gets stable names (`Hypnomix-mac-arm64.dmg`, `Hypnomix-mac-intel.dmg`, `Hypnomix-windows-setup.exe`),
+The release also gets stable names for both installers: `Hypnomix-mac-arm64.dmg`, `Hypnomix-mac-intel.dmg`, `Hypnomix-windows-setup.exe` (DAW) and `Hypnomix-Standalone-mac-arm64.dmg`, `Hypnomix-Standalone-mac-intel.dmg`, `Hypnomix-Standalone-windows-setup.exe` (Standalone),
 so `https://github.com/drtranceypants/hypnomix/releases/latest/download/<name>` always points at the newest one. The
-Windows job installs the result silently, checks that the app answers, and uninstalls it.
+Windows job installs both editions silently, checks that the app answers (and that the DAW edition bundles `engine\bin\hypnomix-engine.exe`), and uninstalls them.
 
 A tagged release starts as a **draft**, so nobody gets it yet. Once `SHA256SUMS.txt` is signed offline and
 `SHA256SUMS.txt.sig` is uploaded to the draft (see below), `.github/workflows/publish-release.yml` verifies the

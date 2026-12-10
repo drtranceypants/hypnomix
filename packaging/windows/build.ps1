@@ -1,12 +1,22 @@
-# Build the Windows installer: packaging\dist\Hypnomix-<version>-windows-x64-setup.exe
-# It installs for the current user (no administrator needed): its own Python, hypnomix (with the Assistant and
-# Listening extras), ffmpeg, Start menu entries, and optionally copies the AbletonOSC remote script into Live.
+# Build the Windows installers:
+#   - HypnoMix (DAW, -Edition daw):             packaging\dist\Hypnomix-<version>-windows-x64-setup.exe
+#     Bundles the verified HypnoMix Studio engine (separate GPLv2 program, with COPYING and SOURCE.txt) inside engine\
+#     so Studio opens straight away with zero download step.
+#   - HypnoMix Standalone (-Edition standalone): packaging\dist\Hypnomix-Standalone-<version>-windows-x64-setup.exe
+#     Pure MIT install (no engine inside) for Ableton Live, REAPER, or any other DAW; Studio can still be added later from Setup.
 #
-#   powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1
+#   powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1 -Edition daw
+#   powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1 -Edition standalone
 #
 # Needs uv (https://docs.astral.sh/uv/) and Inno Setup 6 (iscc.exe; preinstalled on GitHub's Windows runners).
 # Optional signing: set HYPNOMIX_SIGNTOOL to a full signtool command line, e.g.
 #   signtool sign /fd sha256 /tr http://timestamp.digicert.com /td sha256 /f cert.pfx /p PASSWORD
+param(
+  [ValidateSet("standalone", "daw")]
+  [string]$Edition = "standalone",
+  [string]$EngineArchive = "",
+  [string]$EngineKit = ""
+)
 $ErrorActionPreference = "Stop"
 $PyVer = if ($env:HYPNOMIX_PYTHON) { $env:HYPNOMIX_PYTHON } else { "3.12" }
 $Extras = "assistant,critique"
@@ -14,10 +24,11 @@ $Extras = "assistant,critique"
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Repo = (Resolve-Path "$Here\..\..").Path
 $Version = (Select-String -Path "$Repo\pyproject.toml" -Pattern '^version = "(.*)"').Matches[0].Groups[1].Value
-$Work = "$Repo\packaging\build\windows-x64"
+$Work = "$Repo\packaging\build\windows-x64-$Edition"
 $App = "$Work\Hypnomix"
 $Dist = "$Repo\packaging\dist"
-Write-Host "== HypnoMix $Version for Windows x64"
+$OutputBase = if ($Edition -eq "daw") { "Hypnomix-$Version-windows-x64-setup" } else { "Hypnomix-Standalone-$Version-windows-x64-setup" }
+Write-Host "== HypnoMix $Version ($Edition) for Windows x64"
 if (Test-Path $Work) { Remove-Item -Recurse -Force $Work }
 New-Item -ItemType Directory -Force -Path $App, $Dist, "$App\bin" | Out-Null
 
@@ -61,13 +72,22 @@ Write-Host "-- compiling Python files ahead"
 Get-ChildItem -Path "$App\python" -Recurse -Directory -Filter "__pycache__" | Remove-Item -Recurse -Force
 & $Py -m compileall -q -j 0 "$App\python\Lib" | Out-Null
 
+if ($Edition -eq "daw") {
+  Write-Host "-- bundling HypnoMix Studio engine kit (windows-x64, separate GPLv2 program)"
+  $FetchArgs = @("$Repo\packaging\fetch_engine_kit.py", "--platform", "windows-x64", "--dest", "$App\engine")
+  if ($EngineKit) { $FetchArgs += @("--kit", $EngineKit) }
+  if ($EngineArchive) { $FetchArgs += @("--archive", $EngineArchive) }
+  & $Py @FetchArgs
+  if ($LASTEXITCODE) { throw "fetch_engine_kit.py failed" }
+}
+
 Write-Host "-- installer (Inno Setup)"
 $Iscc = (Get-Command iscc.exe -ErrorAction SilentlyContinue).Source
 if (-not $Iscc) { $Iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
 if (-not (Test-Path $Iscc)) { throw "Inno Setup 6 (iscc.exe) not found: https://jrsoftware.org/isdl.php" }
 $SignArgs = @()
 if ($env:HYPNOMIX_SIGNTOOL) { $SignArgs = @("/Ssigntool=$($env:HYPNOMIX_SIGNTOOL) `$f", "/DSIGN=1") }
-& $Iscc /Q "/DAppVersion=$Version" "/DSourceDir=$App" "/DOutDir=$Dist" @SignArgs "$Here\hypnomix.iss"
+& $Iscc /Q "/DAppVersion=$Version" "/DSourceDir=$App" "/DOutDir=$Dist" "/DOutputBase=$OutputBase" "/DEdition=$Edition" @SignArgs "$Here\hypnomix.iss"
 if ($LASTEXITCODE) { throw "iscc failed" }
-$Out = "$Dist\Hypnomix-$Version-windows-x64-setup.exe"
+$Out = "$Dist\$OutputBase.exe"
 Write-Host ("built $Out ({0:N0} MB)" -f ((Get-Item $Out).Length / 1MB))

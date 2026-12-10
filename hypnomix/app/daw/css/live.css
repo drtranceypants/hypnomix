@@ -88,6 +88,32 @@
 .noeng-box .row input[type=text] { flex: 1 1 100%; min-width: 0; font: inherit; padding: 6px 10px; color: var(--tx0); background: var(--bg1); border: 1px solid var(--line); border-radius: 6px; }
 .noeng-box pre.eng { margin: 0; white-space: pre-wrap; color: var(--tx3); font: 500 var(--fs-xs)/1.5 var(--mono); }
 .noeng-box pre.eng:empty { display: none; }
+.noeng-hero { display: flex; gap: var(--s3); flex-wrap: wrap; width: 100%; }
+.noeng-hero-btn { flex: 1 1 200px; padding: 14px 20px; font-size: var(--fs-m, 15px); font-weight: 600; border-radius: 10px; justify-content: center; }
+.noeng-sub-row { display: flex; gap: var(--s3); align-items: center; flex-wrap: wrap; width: 100%; margin-top: 2px; }
+.noeng-sub-btn { background: transparent; border: 1px solid var(--line); color: var(--tx2); font-size: var(--fs-s, 12px); padding: 6px 12px; border-radius: 7px; }
+.noeng-sub-btn:hover { color: var(--tx0); border-color: var(--acc); }
+
+.hx-open-dlg { width: min(560px, calc(100vw - 28px)); max-height: min(82vh, 660px); display: flex; flex-direction: column; gap: 12px; }
+.hx-open-dlg h3 { margin: 0; font-size: var(--fs-l, 18px); }
+.hx-open-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.hx-open-actions .btn { flex: 1 1 180px; justify-content: center; padding: 10px 14px; font-weight: 600; }
+.hx-open-drop { border: 1.5px dashed var(--line2, var(--line)); border-radius: 10px; padding: 16px 14px; text-align: center; cursor: pointer; background: var(--bg1); transition: border-color .15s, background .15s; }
+.hx-open-drop:hover, .hx-open-drop.over, .hx-open-drop:focus-visible { border-color: var(--acc); background: rgba(235, 168, 72, 0.08); outline: none; }
+.hx-open-drop-title { font-weight: 600; color: var(--tx0); font-size: var(--fs-s, 13px); }
+.hx-open-drop-sub { color: var(--tx3); font-size: var(--fs-xs, 11px); margin-top: 4px; }
+.hx-open-status { color: var(--tx2); font-size: var(--fs-xs, 12px); }
+.hx-open-filter { width: 100%; box-sizing: border-box; font: inherit; padding: 7px 10px; border-radius: 7px; border: 1px solid var(--line); background: var(--bg1); color: var(--tx0); }
+.hx-open-list { display: flex; flex-direction: column; gap: 6px; max-height: 240px; overflow: auto; }
+.hx-open-empty { color: var(--tx3); font-size: var(--fs-xs, 12px); padding: 12px 4px; text-align: center; }
+.hx-open-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; text-align: left; padding: 9px 11px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg1); color: var(--tx0); cursor: pointer; font: inherit; }
+.hx-open-item:hover, .hx-open-item:focus-visible { border-color: var(--acc); background: var(--bg2); outline: none; }
+.hx-open-item-main { display: flex; flex-direction: column; min-width: 0; }
+.hx-open-item-name { font-weight: 600; font-size: var(--fs-s, 13px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hx-open-item-dir { color: var(--tx3); font-size: var(--fs-xs, 11px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hx-open-badge { flex: 0 0 auto; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--tx2); background: var(--bg0); }
+.hx-open-badge.studio { border-color: var(--acc); color: var(--acc); }
+.hx-open-foot { justify-content: flex-end; margin-top: 2px; }
 .hx-confirm .confirm-body { display: flex; flex-direction: column; gap: var(--s3); }
 
 /* the device strip: what a plug-in is, its presets, every control in its groups (js/devices.js) */

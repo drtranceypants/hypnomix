@@ -264,7 +264,7 @@ OLD_NAMES = [
     (r"(?<![^\x00])Hypnomix(?![^\x00])", "a string that is exactly the name: the review device, the executable and the folders of the app"),
     (r"(?<![^\x00])/Hypnomix(?![^\x00])", "the app's executable, tested by its path ending"),
     (r"Hypnomix\.(?:app|amxd|swift|icns|iconset)", "the Mac app bundle, the review device file, the Swift source, the icon files"),
-    (r"Hypnomix-(?:\d|mac|windows|full|\$|<|\{|\*)[^\s\"'`)\]|,;]*|-Hypnomix-", "the installer file names, which the updater matches"),
+    (r"Hypnomix-(?:\d|mac|windows|Standalone|full|\$|<|\{|\*|\[)[^\s\"'`)\]|,;]*|-Hypnomix-", "the installer file names, which the updater matches"),
     (r"Hypnomix Library", "the folder in the person's Music folder that the Store fills"),
     (r"X-Hypnomix", "the request header that proves a request comes from the app's own page"),
     (r"Hypnomix Demo Song", "the demo project's folder and file names"),

@@ -445,6 +445,11 @@ function dawStep() {
     <p>HypnoMix reads HypnoMix Studio sessions (<code>.ardour</code>) and scans them: on the Songs tab, choose the session folder (or its <code>.ardour</code> file). In these pages the changes you approve are listed for you to make by hand.</p>
     ${teach ? '<p>The Teacher tab shows you where to click in HypnoMix Studio for every step.</p>' : ''}<p class="small">See Wiki → HypnoMix Studio.</p>`;
   if (daw === 'hypnomix') {
+    if (U.engine && U.engine.bundled) {
+      return `<h2>HypnoMix Studio</h2><p class="sub">Built right into this HypnoMix installer — ready to record, mix, and master with no extra download.</p>
+      <div class="msg ok">HypnoMix Studio is included and ready to open.</div>${msgHtml()}
+      <p class="small">${_esc(U.engine.licence)}</p>`;
+    }
     const needAdd = !!(U.engine && U.engine.available && !U.engine.busy && !(U.engine.versions && U.engine.versions.length));
     return `<h2>HypnoMix Studio${U.engine.beta ? ' <span class="small" style="border:1px solid currentColor;border-radius:4px;padding:0 4px;vertical-align:middle">beta</span>' : ''}</h2><p class="sub">${_esc(engineWhat())}</p>
     ${engineAct(true)}${needAdd ? '<div class="msg"><b>Click Add HypnoMix Studio above</b> to download and install the built-in DAW engine now — or click Next to add it later from <b>Setup → Extras</b>.</div>' : ''}${msgHtml()}
@@ -502,6 +507,9 @@ function engineAct(rich) {
   }
   const errText = engPollErr || (j.status === 'error' && j.error ? j.error : '');
   const err = errText ? `<div class="msg bad" style="margin:4px 0">${_esc(errText)}</div>` : '';
+  if (E.bundled && !(E.versions && E.versions.length)) {
+    return `<div class="msg ok" style="margin:4px 0">HypnoMix Studio is built into this app — ready to use with no extra download.</div>${err}`;
+  }
   const rm = E.versions.length ? `<button class="act" style="background:transparent;color:var(--tx0,var(--ink,#f2f5fa));border:1px solid var(--line2,var(--line,#374357))" data-engine="remove" ${E.running ? 'disabled' : ''}>Remove HypnoMix Studio</button>${E.running ? ' <span class="small">Close the DAW view first: it is running.</span>' : ''}` : '';
   if (E.available && E.current) return `<div class="msg ok" style="margin:4px 0">${_esc(E.message)}</div>${err}${rm}`;
   if (E.available) return `<p style="margin:4px 0">${_esc(E.message)}</p>${err}<button class="act" data-engine="install">${E.needs_update ? 'Update HypnoMix Studio' : 'Add HypnoMix Studio'}</button> ${rm}`;

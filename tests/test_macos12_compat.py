@@ -155,8 +155,10 @@ class MacBuildMinosGateTest(unittest.TestCase):
     def test_build_dmg_targets_macos12_and_runs_check_minos(self):
         txt = BUILD_DMG_PATH.read_text(encoding="utf-8")
         self.assertIn("target=x86_64-apple-macos12", txt)
-        self.assertIn("<key>LSMinimumSystemVersion</key><string>12.0</string>", txt)
+        self.assertIn('min_os="12.0"', txt)
+        self.assertIn("<key>LSMinimumSystemVersion</key><string>$min_os</string>", txt)
         self.assertIn('check_minos.py" --max-minos 12.7 --arch "$arch"', txt)
+        self.assertIn("--exclude Contents/Resources/engine", txt)
 
     def test_parse_minos_build_version_and_legacy(self):
         mod = _load_check_minos()

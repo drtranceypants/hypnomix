@@ -167,9 +167,10 @@ class SessionRenameTrackingTest(unittest.TestCase):
         i = app_js.index("async function connectNow()")
         self.assertIn("HX.mcp._starting = false", app_js[i:app_js.index("HX.loadFromEngine()", i)])
 
-    def test_enter_in_the_path_box_keeps_new_on_the_no_session_screen(self):
+    def test_no_session_intro_and_failed_path_enter_behavior(self):
         app_js = (JS / "app.js").read_text(encoding="utf-8")
-        self.assertIn("makePathControls('~/Music/HypnoMix/My Song', true)", app_js)
+        self.assertIn("btnIntroNew", app_js)
+        self.assertIn("btnIntroOpen", app_js)
         self.assertIn("go(!!enterNew)", app_js)
 
 class McpErrorsAndStartingGuardTest(unittest.TestCase):
