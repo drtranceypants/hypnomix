@@ -621,7 +621,32 @@
   const scopeIdle = new Float32Array(128);
   const fftIdle = new Uint8Array(64);
   let scopeLive = null;
+  let scopeLiveR = null;
   let fftLive = null;
+  const _IS_LITTLE_ENDIAN = (function () {
+    const b = new ArrayBuffer(2);
+    new DataView(b).setInt16(0, 1, true);
+    return new Int16Array(b)[0] === 1;
+  })();
+  const _fastTel = {
+    running: false,
+    playing: false,
+    step: 0,
+    bpm: 120,
+    lastMidiNote: -1,
+    midiActive: false,
+    scope: scopeIdle,
+    fft: fftIdle,
+    vuL: 0,
+    vuR: 0,
+    peakL: 0,
+    peakR: 0,
+    envVal: 0,
+    lfoVal: 0,
+    signalLevels,
+    adsrStage: 'idle',
+  };
+  const _fastSig = { running: false, playing: false, signalLevels };
 
   /* ── Pub/Sub ── */
   const listeners = Object.create(null);
@@ -1204,6 +1229,7 @@
     inJacks['crt.trig_in'] = audioCtx.createGain();
 
     scopeLive = new Float32Array(analyserL.fftSize);
+    scopeLiveR = new Float32Array(analyserR.fftSize);
     fftLive = new Uint8Array(analyserL.frequencyBinCount);
 
     return {
@@ -1651,7 +1677,7 @@
   }
 
   /* ── Telemetry ── */
-  function getTelemetry() {
+  function _sampleTelemetryCore() {
     updateTelemetryPhysics();
     let scope = scopeIdle;
     let fft = fftIdle;
@@ -1663,21 +1689,25 @@
     if (running && nodes && nodes.analyserL && nodes.analyserR && scopeLive && fftLive) {
       nodes.analyserL.getFloatTimeDomainData(scopeLive);
       nodes.analyserL.getByteFrequencyData(fftLive);
-      const bufR = new Float32Array(nodes.analyserR.fftSize);
-      nodes.analyserR.getFloatTimeDomainData(bufR);
+      if (!scopeLiveR || scopeLiveR.length !== nodes.analyserR.fftSize) {
+        scopeLiveR = new Float32Array(nodes.analyserR.fftSize);
+      }
+      nodes.analyserR.getFloatTimeDomainData(scopeLiveR);
 
       let sumL = 0;
       let sumR = 0;
-      for (let i = 0; i < scopeLive.length; i++) {
+      const len = scopeLive.length;
+      const lenR = scopeLiveR.length;
+      for (let i = 0; i < len; i++) {
         const sL = Math.abs(scopeLive[i]);
-        const sR = Math.abs(bufR[i]);
+        const sR = i < lenR ? Math.abs(scopeLiveR[i]) : sL;
         sumL += sL * sL;
         sumR += sR * sR;
         if (sL > peakL) peakL = sL;
         if (sR > peakR) peakR = sR;
       }
-      vuL = clamp(Math.sqrt(sumL / scopeLive.length) * 2.2, 0, 1);
-      vuR = clamp(Math.sqrt(sumR / bufR.length) * 2.2, 0, 1);
+      vuL = clamp(Math.sqrt(sumL / len) * 2.2, 0, 1);
+      vuR = clamp(Math.sqrt(sumR / Math.max(1, lenR)) * 2.2, 0, 1);
       peakL = clamp(peakL, 0, 1);
       peakR = clamp(peakR, 0, 1);
       scope = scopeLive;
@@ -1690,23 +1720,55 @@
       peakR = level;
     }
 
+    _fastTel.running = running;
+    _fastTel.playing = playing;
+    _fastTel.step = currentStep;
+    _fastTel.bpm = getEffectiveBpm();
+    _fastTel.lastMidiNote = lastMidiNote;
+    _fastTel.midiActive = midiActive;
+    _fastTel.scope = scope;
+    _fastTel.fft = fft;
+    _fastTel.vuL = vuL;
+    _fastTel.vuR = vuR;
+    _fastTel.peakL = peakL;
+    _fastTel.peakR = peakR;
+    _fastTel.envVal = envVal;
+    _fastTel.lfoVal = lfoVal;
+    _fastTel.signalLevels = signalLevels;
+    _fastTel.adsrStage = adsrStage;
+    return _fastTel;
+  }
+
+  function getTelemetryFast() {
+    return _sampleTelemetryCore();
+  }
+
+  function getSignalLevels() {
+    _fastSig.running = running;
+    _fastSig.playing = playing;
+    _fastSig.signalLevels = signalLevels;
+    return _fastSig;
+  }
+
+  function getTelemetry() {
+    const t = _sampleTelemetryCore();
     return {
-      running,
-      playing,
-      step: currentStep,
-      bpm: getEffectiveBpm(),
-      lastMidiNote,
-      midiActive,
-      scope: Array.from(scope),
-      fft: Array.from(fft),
-      vuL,
-      vuR,
-      peakL,
-      peakR,
-      envVal,
-      lfoVal,
+      running: t.running,
+      playing: t.playing,
+      step: t.step,
+      bpm: t.bpm,
+      lastMidiNote: t.lastMidiNote,
+      midiActive: t.midiActive,
+      scope: Array.from(t.scope),
+      fft: Array.from(t.fft),
+      vuL: t.vuL,
+      vuR: t.vuR,
+      peakL: t.peakL,
+      peakR: t.peakR,
+      envVal: t.envVal,
+      lfoVal: t.lfoVal,
       signalLevels: Object.assign({}, signalLevels),
-      adsrStage,
+      adsrStage: t.adsrStage,
     };
   }
 
@@ -2058,7 +2120,11 @@
       return { ok: false, reason: 'AudioContext unavailable' };
     }
     if (!ctx) {
-      ctx = new AudioCtx();
+      try {
+        ctx = new AudioCtx({ latencyHint: 'interactive' });
+      } catch (_) {
+        ctx = new AudioCtx();
+      }
       nodes = buildAudioGraph(ctx);
       rebuildVcoOscillators();
       updateVcfGraph();
@@ -2075,7 +2141,11 @@
     running = true;
     if (!telemetryTimer) {
       telemetryTimer = setInterval(() => {
-        if (running || playing) emit('telemetry', getTelemetry());
+        if (!running && !playing) return;
+        if (typeof document !== 'undefined' && document.hidden) return;
+        const subs = listeners.telemetry;
+        if (!subs || !subs.length) return;
+        emit('telemetry', getTelemetry());
       }, 50);
       if (telemetryTimer && typeof telemetryTimer.unref === 'function') telemetryTimer.unref();
     }
@@ -2116,17 +2186,41 @@
     view.setUint16(34, 16, true);       // bits per sample
     writeStr(36, 'data');
     view.setUint32(40, dataBytes, true);
-    let offset = 44;
-    for (let c = 0; c < lList.length; c++) {
-      const chL = lList[c];
-      const chR = rList[c] || chL;
-      if (!chL) continue;
-      for (let i = 0; i < chL.length; i++) {
-        const sl = clamp(chL[i], -1, 1);
-        const srVal = clamp(chR[i] != null ? chR[i] : sl, -1, 1);
-        view.setInt16(offset, sl < 0 ? Math.round(sl * 32768) : Math.round(sl * 32767), true);
-        view.setInt16(offset + 2, srVal < 0 ? Math.round(srVal * 32768) : Math.round(srVal * 32767), true);
-        offset += 4;
+    if (_IS_LITTLE_ENDIAN) {
+      const pcm = new Int16Array(buf, 44, totalFrames * 2);
+      let idx = 0;
+      for (let c = 0; c < lList.length; c++) {
+        const chL = lList[c];
+        const chR = rList[c] || chL;
+        if (!chL) continue;
+        const len = chL.length;
+        for (let i = 0; i < len; i++) {
+          let sl = chL[i];
+          if (sl > 1) sl = 1;
+          else if (sl < -1) sl = -1;
+          else if (sl !== sl) sl = 0;
+          let srVal = chR[i];
+          if (srVal == null) srVal = sl;
+          else if (srVal > 1) srVal = 1;
+          else if (srVal < -1) srVal = -1;
+          else if (srVal !== srVal) srVal = 0;
+          pcm[idx++] = sl < 0 ? Math.round(sl * 32768) : Math.round(sl * 32767);
+          pcm[idx++] = srVal < 0 ? Math.round(srVal * 32768) : Math.round(srVal * 32767);
+        }
+      }
+    } else {
+      let offset = 44;
+      for (let c = 0; c < lList.length; c++) {
+        const chL = lList[c];
+        const chR = rList[c] || chL;
+        if (!chL) continue;
+        for (let i = 0; i < chL.length; i++) {
+          const sl = clamp(chL[i], -1, 1);
+          const srVal = clamp(chR[i] != null ? chR[i] : sl, -1, 1);
+          view.setInt16(offset, sl < 0 ? Math.round(sl * 32768) : Math.round(sl * 32767), true);
+          view.setInt16(offset + 2, srVal < 0 ? Math.round(srVal * 32768) : Math.round(srVal * 32767), true);
+          offset += 4;
+        }
       }
     }
     return new Uint8Array(buf);
@@ -2136,12 +2230,12 @@
     if (typeof Buffer !== 'undefined' && typeof Buffer.from === 'function') {
       return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64');
     }
-    let bin = '';
+    const parts = [];
     const chunk = 0x8000;
     for (let i = 0; i < bytes.length; i += chunk) {
-      bin += String.fromCharCode.apply(null, bytes.subarray(i, Math.min(i + chunk, bytes.length)));
+      parts.push(String.fromCharCode.apply(null, bytes.subarray(i, Math.min(i + chunk, bytes.length))));
     }
-    return typeof btoa === 'function' ? btoa(bin) : '';
+    return typeof btoa === 'function' ? btoa(parts.join('')) : '';
   }
 
   function disconnectRecorderNodes() {
@@ -2259,6 +2353,7 @@
     ctx = null;
     nodes = null;
     scopeLive = null;
+    scopeLiveR = null;
     fftLive = null;
     running = false;
     emit('audio-state', { running: false, playing: false });
@@ -2382,6 +2477,8 @@
     encodeWavPCM16,
     getFilterResponse,
     getTelemetry,
+    getTelemetryFast,
+    getSignalLevels,
     on,
     off,
   };

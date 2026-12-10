@@ -13,6 +13,7 @@ Provides:
 """
 from __future__ import annotations
 
+import functools
 import json
 import math
 import shutil
@@ -35,10 +36,15 @@ _EXPORT_POLL_INTERVAL_SEC = 0.1
 _BS1770_WEIGHTS = (1.0, 1.0, 1.0, 1.41, 1.41)
 _SILENCE_LUFS = -70.0
 _SPECTRUM_FLOOR_DB = -120.0
+_FFT_BATCH_FRAMES = 16
+_CORR_BLOCK = 65536
 
 
 def _to_2d_audio(audio: Any) -> np.ndarray:
-    arr = np.asarray(audio, dtype=np.float64)
+    if isinstance(audio, np.ndarray) and audio.dtype in (np.float32, np.float64):
+        arr = audio
+    else:
+        arr = np.asarray(audio, dtype=np.float64)
     if arr.ndim == 1:
         arr = arr[:, None]
     elif arr.ndim != 2:
@@ -50,7 +56,7 @@ def _to_2d_audio(audio: Any) -> np.ndarray:
     bad_count, first = dsp.broken_samples(arr)
     if bad_count:
         raise ValueError(f"audio contains {bad_count} non-finite sample(s) (first at sample {first})")
-    return np.ascontiguousarray(arr, dtype=np.float64)
+    return np.ascontiguousarray(arr)
 
 
 def _validate_sr(sr: Any) -> int:
@@ -62,25 +68,89 @@ def _validate_sr(sr: Any) -> int:
     return int(round(sr_f))
 
 
-def _k_weighted_max_lufs(y: np.ndarray, sr: int) -> tuple[float, float]:
-    """Return (short_term_max_lufs, momentary_max_lufs) via ITU-R BS.1770 K-weighting."""
+@functools.lru_cache(maxsize=16)
+def _cached_k_meter_spec(sr: int) -> tuple[np.ndarray, float, float]:
+    """Return (fused_2x6_sos_float64, block_size_sec, overlap) matching pyloudnorm.Meter(sr)."""
+    meter = dsp.pyln.Meter(sr)
+    sos_rows = []
+    for f in meter._filters.values():
+        b = np.asarray(f.b, dtype=np.float64)
+        a = np.asarray(f.a, dtype=np.float64)
+        sos_rows.append(np.concatenate([b / a[0], a / a[0]]))
+    return np.ascontiguousarray(np.vstack(sos_rows), dtype=np.float64), float(meter.block_size), float(meter.overlap)
+
+
+@functools.lru_cache(maxsize=1)
+def _polyphase_4x_kernel() -> tuple[np.ndarray, float, float]:
+    """Exact 4x polyphase FIR kernel matching scipy.signal.resample_poly(x, 4, 1) -> (H123_f32, h0_center, l1_max)."""
+    from scipy import signal as sp_sig
+    half_len = 40
+    h = sp_sig.firwin(2 * half_len + 1, 0.25, window=("kaiser", 5.0)) * 4.0
+    h123 = np.ascontiguousarray(
+        np.column_stack([h[1::4][::-1], h[2::4][::-1], h[3::4][::-1]]),
+        dtype=np.float32,
+    )
+    h0_center = float(h[half_len])
+    l1_max = float(max(np.sum(np.abs(h[1::4])), np.sum(np.abs(h[2::4])), np.sum(np.abs(h[3::4]))))
+    return h123, h0_center, l1_max
+
+
+def _k_weighted_loudness(y: np.ndarray, sr: int) -> tuple[float, float, float]:
+    """Return (integrated_lufs, short_term_max_lufs, momentary_max_lufs) in ONE fused SOS BS.1770 pass."""
     n_samples, n_ch = y.shape
     mom_win = int(round(0.4 * sr))
-    if n_samples < mom_win:
-        return _SILENCE_LUFS, _SILENCE_LUFS
+    if n_samples < int(0.4 * sr) or n_samples < mom_win:
+        return _SILENCE_LUFS, _SILENCE_LUFS, _SILENCE_LUFS
 
-    meter = dsp.pyln.Meter(sr)
-    kw = y.copy()
-    for _, filter_stage in meter._filters.items():
-        for ch in range(n_ch):
-            kw[:, ch] = filter_stage.apply_filter(kw[:, ch])
-
+    sos, t_g, overlap = _cached_k_meter_spec(sr)
+    sosfilt = dsp.sosfilt
     wsq = np.zeros(n_samples, dtype=np.float64)
     for ch in range(n_ch):
+        ch_buf = sosfilt(sos, np.asarray(y[:, ch], dtype=np.float64))
         g = _BS1770_WEIGHTS[ch] if ch < len(_BS1770_WEIGHTS) else 1.0
-        wsq += g * (kw[:, ch] ** 2)
+        np.multiply(ch_buf, ch_buf, out=ch_buf)
+        if g != 1.0:
+            ch_buf *= g
+        wsq += ch_buf
 
-    cs = np.concatenate((np.zeros(1, dtype=np.float64), np.cumsum(wsq, dtype=np.float64)))
+    cs = np.empty(n_samples + 1, dtype=np.float64)
+    cs[0] = 0.0
+    np.cumsum(wsq, dtype=np.float64, out=cs[1:])
+
+    # 1) ITU-R BS.1770-4 gated integrated loudness (vectorized, exact match to pyloudnorm.Meter.integrated_loudness)
+    step = 1.0 - overlap                # 0.25 -> 100 ms hop
+    dur_s = n_samples / float(sr)
+    num_blocks = int(np.round((dur_s - t_g) / (t_g * step)) + 1)
+    if num_blocks <= 0:
+        int_lufs = _SILENCE_LUFS
+    else:
+        j_range = np.arange(num_blocks, dtype=np.float64)
+        lo_idx = (t_g * (j_range * step) * sr).astype(np.int64)
+        hi_idx = np.minimum(n_samples, (t_g * (j_range * step + 1.0) * sr).astype(np.int64))
+        wz = (cs[hi_idx] - cs[lo_idx]) / (t_g * float(sr))
+        with np.errstate(divide="ignore", invalid="ignore"):
+            block_l = -0.691 + 10.0 * np.log10(wz)
+        abs_mask = block_l >= -70.0
+        if not np.any(abs_mask):
+            int_lufs = _SILENCE_LUFS
+        else:
+            mean_abs = float(np.mean(wz[abs_mask]))
+            if not math.isfinite(mean_abs) or mean_abs <= 0.0:
+                int_lufs = _SILENCE_LUFS
+            else:
+                gamma_r = -0.691 + 10.0 * math.log10(mean_abs) - 10.0
+                rel_mask = (block_l > gamma_r) & (block_l > -70.0)
+                if not np.any(rel_mask):
+                    int_lufs = _SILENCE_LUFS
+                else:
+                    mean_rel = float(np.mean(wz[rel_mask]))
+                    if not math.isfinite(mean_rel) or mean_rel <= 0.0:
+                        int_lufs = _SILENCE_LUFS
+                    else:
+                        v = -0.691 + 10.0 * math.log10(mean_rel)
+                        int_lufs = v if math.isfinite(v) else _SILENCE_LUFS
+
+    # 2) Short-term max (3.0 s) and Momentary max (0.4 s) sliding windows
     hop = max(1, int(round(0.1 * sr)))
 
     def _window_max(win_sec: float) -> float:
@@ -100,73 +170,191 @@ def _k_weighted_max_lufs(y: np.ndarray, sr: int) -> tuple[float, float]:
 
     short_term = _window_max(3.0)
     momentary = _window_max(0.4)
+    return int_lufs, short_term, momentary
+
+
+def _k_weighted_max_lufs(y: np.ndarray, sr: int) -> tuple[float, float]:
+    """Return (short_term_max_lufs, momentary_max_lufs) via ITU-R BS.1770 K-weighting."""
+    _, short_term, momentary = _k_weighted_loudness(y, sr)
     return short_term, momentary
+
+
+@functools.lru_cache(maxsize=16)
+def _spectral_plan(sr: int, n_fft: int) -> tuple[np.ndarray, np.ndarray, tuple[tuple[int, float, float, float, int, int, int, float], ...]]:
+    """Precompute Hann window (float32), Parseval bin weights (float64), and 32 log-band bin ranges."""
+    win_f64 = np.hanning(n_fft)
+    win_energy = float(np.sum(win_f64 ** 2))
+    window_f32 = win_f64.astype(np.float32)
+
+    weights = np.full(n_fft // 2 + 1, 2.0, dtype=np.float64)
+    weights[0] = 1.0
+    weights[-1] = 1.0
+    norm_weights = weights / (float(n_fft) * win_energy)
+
+    freqs = np.fft.rfftfreq(n_fft, 1.0 / float(sr))
+    nyquist = sr * 0.5
+    bin_df = float(sr) / float(n_fft)
+    edges = np.geomspace(SPECTRAL_MIN_HZ, SPECTRAL_MAX_HZ, SPECTRAL_BANDS + 1)
+
+    bands_meta = []
+    for idx in range(SPECTRAL_BANDS):
+        lo = float(edges[idx])
+        hi = float(edges[idx + 1])
+        center = math.sqrt(lo * hi)
+        if lo >= nyquist:
+            bands_meta.append((idx, round(lo, 2), round(hi, 2), round(center, 2), -1, -1, -1, 0.0))
+            continue
+        if idx == SPECTRAL_BANDS - 1:
+            mask = (freqs >= lo) & (freqs <= min(hi, nyquist))
+        else:
+            mask = (freqs >= lo) & (freqs < hi)
+        hits = np.flatnonzero(mask)
+        if hits.size:
+            bands_meta.append((idx, round(lo, 2), round(hi, 2), round(center, 2), int(hits[0]), int(hits[-1]) + 1, -1, 0.0))
+        else:
+            nearest = int(np.argmin(np.abs(freqs - center)))
+            scale = max(0.0, (hi - lo) / max(bin_df, 1e-9))
+            bands_meta.append((idx, round(lo, 2), round(hi, 2), round(center, 2), -1, -1, nearest, scale))
+    return window_f32, norm_weights, tuple(bands_meta)
 
 
 def _spectral_balance_32(y: np.ndarray, sr: int) -> list[dict[str, float | int]]:
     """Compute 32-band log-spaced (20 Hz..20 kHz) RMS spectral balance in dBFS.
 
     Averages channel power spectra so out-of-phase stereo content is preserved
-    instead of cancelling on mono sum.
+    instead of cancelling on mono sum. Processes frames in bounded float32 batches
+    to keep peak memory tiny while maintaining < 0.001 dB parity with float64.
     """
+    from scipy import fft as sp_fft
     n_fft = 32768 if sr > 96000 else 16384
-    window = np.hanning(n_fft)
-    win_energy = float(np.sum(window ** 2))
+    window_f32, norm_weights, bands_meta = _spectral_plan(sr, n_fft)
     hop = n_fft // 2
 
     n_samples, n_ch = y.shape
     spec_acc = np.zeros(n_fft // 2 + 1, dtype=np.float64)
+    batch_buf = np.empty((_FFT_BATCH_FRAMES, n_fft), dtype=np.float32)
+
     for ch in range(n_ch):
-        sig = y[:, ch]
+        sig = np.asarray(y[:, ch], dtype=np.float32)
         if len(sig) < n_fft:
             sig = np.pad(sig, (0, n_fft - len(sig)))
         frames = np.lib.stride_tricks.sliding_window_view(sig, n_fft)[::hop]
         if frames.shape[0] == 0:
             frames = sig[:n_fft][None, :]
-        windowed = frames * window[None, :]
-        power = (np.abs(np.fft.rfft(windowed, axis=1)) ** 2).mean(axis=0)
-        spec_acc += power
-    spec_avg = spec_acc / float(n_ch)
+        n_frames = frames.shape[0]
+        ch_acc = np.zeros(n_fft // 2 + 1, dtype=np.float64)
+        for a in range(0, n_frames, _FFT_BATCH_FRAMES):
+            b = min(n_frames, a + _FFT_BATCH_FRAMES)
+            k = b - a
+            wb = batch_buf[:k]
+            np.multiply(frames[a:b], window_f32, out=wb)
+            X = sp_fft.rfft(wb, axis=1)
+            re = X.real
+            im = X.imag
+            # Accumulate real^2 + imag^2 in float64 directly (native float32 SIMD pocketfft, no sqrt)
+            ch_acc += np.sum(re * re + im * im, axis=0, dtype=np.float64)
+        spec_acc += ch_acc / float(n_frames)
 
-    # One-sided Parseval normalization: sum(spec_norm) == mean(y**2)
-    weights = np.full_like(spec_avg, 2.0)
-    weights[0] = 1.0
-    weights[-1] = 1.0
-    spec_norm = spec_avg * weights / (float(n_fft) * win_energy)
-    freqs = np.fft.rfftfreq(n_fft, 1.0 / float(sr))
-    nyquist = sr * 0.5
-    bin_df = float(sr) / float(n_fft)
+    spec_norm = (spec_acc / float(n_ch)) * norm_weights
 
-    edges = np.geomspace(SPECTRAL_MIN_HZ, SPECTRAL_MAX_HZ, SPECTRAL_BANDS + 1)
     bands: list[dict[str, float | int]] = []
-    for idx in range(SPECTRAL_BANDS):
-        lo = float(edges[idx])
-        hi = float(edges[idx + 1])
-        center = math.sqrt(lo * hi)
-        if lo >= nyquist:
+    for idx, lo_r, hi_r, center_r, b0, b1, nearest, scale in bands_meta:
+        if b0 >= 0:
+            p = float(np.sum(spec_norm[b0:b1]))
+        elif nearest >= 0:
+            p = float(spec_norm[nearest]) * scale
+        else:
+            p = 0.0
+        if p <= 0.0 or not math.isfinite(p):
             band_db = _SPECTRUM_FLOOR_DB
         else:
-            if idx == SPECTRAL_BANDS - 1:
-                mask = (freqs >= lo) & (freqs <= min(hi, nyquist))
-            else:
-                mask = (freqs >= lo) & (freqs < hi)
-            if np.any(mask):
-                p = float(np.sum(spec_norm[mask]))
-            else:
-                nearest = int(np.argmin(np.abs(freqs - center)))
-                p = float(spec_norm[nearest]) * max(0.0, (hi - lo) / max(bin_df, 1e-9))
-            if p <= 0.0 or not math.isfinite(p):
-                band_db = _SPECTRUM_FLOOR_DB
-            else:
-                band_db = max(_SPECTRUM_FLOOR_DB, 10.0 * math.log10(p))
+            band_db = max(_SPECTRUM_FLOOR_DB, 10.0 * math.log10(p))
         bands.append({
             "band": idx,
-            "low_hz": round(lo, 2),
-            "high_hz": round(hi, 2),
-            "center_hz": round(center, 2),
+            "low_hz": lo_r,
+            "high_hz": hi_r,
+            "center_hz": center_r,
             "db": round(band_db, 2),
         })
     return bands
+
+
+def _true_peak_4x(y: np.ndarray, sr: int, peak_lin: float | None = None) -> float:
+    """Polyphase BLAS 4x oversampled True Peak (dBTP), matching dsp.true_peak within < 0.001 dB."""
+    base_peak = peak_lin if peak_lin is not None else max(abs(float(y.min())), abs(float(y.max())))
+    if sr >= 176400 or base_peak <= 1e-12:
+        return float(dsp.db(base_peak))
+
+    h123, h0_center, l1_max = _polyphase_4x_kernel()
+    best = base_peak * h0_center
+    n_samples, n_ch = y.shape
+    chunk = 32768
+    pad_l = 9
+    pad_r = 10
+    buf = np.empty(chunk + pad_l + pad_r, dtype=np.float32)
+
+    for ch in range(n_ch):
+        col = y[:, ch]
+        for a in range(0, n_samples, chunk):
+            b = min(n_samples, a + chunk)
+            k = b - a
+            lo = a - pad_l
+            hi = b + pad_r
+            src_lo = 0 if lo < 0 else lo
+            src_hi = n_samples if hi > n_samples else hi
+            # Mathematical upper bound via Hölder's inequality: skip quiet chunks with zero error
+            raw_slice = col[src_lo:src_hi]
+            seg_max = max(abs(float(raw_slice.min())), abs(float(raw_slice.max())))
+            if seg_max * l1_max <= best:
+                continue
+            seg = buf[: k + pad_l + pad_r]
+            dst_lo = src_lo - lo
+            dst_hi = dst_lo + (src_hi - src_lo)
+            if dst_lo > 0:
+                seg[:dst_lo] = 0.0
+            seg[dst_lo:dst_hi] = raw_slice
+            if dst_hi < seg.size:
+                seg[dst_hi:] = 0.0
+            win = np.lib.stride_tricks.sliding_window_view(seg, 20)
+            out123 = win @ h123
+            pk = max(abs(float(out123.min())), abs(float(out123.max())))
+            if pk > best:
+                best = pk
+    return float(dsp.db(best))
+
+
+def _stereo_correlation_fast(y: np.ndarray, mean_ch: np.ndarray) -> float:
+    """Zero-copy, numerically stable stereo phase correlation matching dsp.correlation."""
+    if y.shape[1] < 2:
+        return 1.0
+    a = y[:, 0]
+    b = y[:, 1]
+    n = y.shape[0]
+    ma = float(mean_ch[0])
+    mb = float(mean_ch[1])
+    saa = 0.0
+    sbb = 0.0
+    sab = 0.0
+    for i in range(0, n, _CORR_BLOCK):
+        j = min(n, i + _CORR_BLOCK)
+        da = a[i:j].astype(np.float64, copy=True)
+        da -= ma
+        db_ = b[i:j].astype(np.float64, copy=True)
+        db_ -= mb
+        saa += float(np.dot(da, da))
+        sbb += float(np.dot(db_, db_))
+        sab += float(np.dot(da, db_))
+    std_a = math.sqrt(max(0.0, saa / float(n)))
+    std_b = math.sqrt(max(0.0, sbb / float(n)))
+    if std_a < 1e-9 or std_b < 1e-9:
+        return 1.0
+    denom = math.sqrt(saa * sbb)
+    if denom <= 0.0 or not math.isfinite(denom):
+        return 1.0
+    corr = sab / denom
+    if not math.isfinite(corr):
+        return 1.0
+    return max(-1.0, min(1.0, corr))
 
 
 def measure_audio_array(audio: Any, sr: int) -> dict[str, Any]:
@@ -175,20 +363,27 @@ def measure_audio_array(audio: Any, sr: int) -> dict[str, Any]:
     y = _to_2d_audio(audio)
     n_samples, n_ch = y.shape
 
-    int_lufs = float(dsp.lufs(y, sr_int))
-    st_max_lufs, mom_max_lufs = _k_weighted_max_lufs(y, sr_int)
-    tp_dbtp = float(dsp.true_peak(y, sr_int))
-    sp_dbfs = float(dsp.sample_peak(y))
-    rms = float(dsp.rms_db(y))
-    peak_lin = float(np.max(np.abs(y)))
+    # Peak, RMS, and DC without allocating full-buffer copies of np.abs(y) or y**2
+    peak_lin = max(abs(float(y.min())), abs(float(y.max())))
+    int_lufs, st_max_lufs, mom_max_lufs = _k_weighted_loudness(y, sr_int)
+    tp_dbtp = _true_peak_4x(y, sr_int, peak_lin=peak_lin)
+    sp_dbfs = float(dsp.db(peak_lin))
+    if y.dtype == np.float64:
+        flat = y.ravel()
+        mean_sq = float(np.dot(flat, flat)) / float(y.size)
+    else:
+        # Accumulate in float64 blocks to avoid float32 dot precision loss on long clips
+        sq_sum = 0.0
+        for i in range(0, n_samples, _CORR_BLOCK):
+            blk = y[i : i + _CORR_BLOCK].astype(np.float64, copy=False).ravel()
+            sq_sum += float(np.dot(blk, blk))
+        mean_sq = sq_sum / float(y.size)
+    rms = float(10.0 * math.log10(mean_sq + 1e-20))
     crest_db = 0.0 if peak_lin <= 1e-12 else max(0.0, sp_dbfs - rms)
 
-    corr = float(dsp.correlation(y, sr_int))
-    if not math.isfinite(corr):
-        corr = 1.0
-    corr = max(-1.0, min(1.0, corr))
-
-    dc_lin = float(np.max(np.abs(np.mean(y, axis=0))))
+    mean_ch = np.mean(y, axis=0, dtype=np.float64)
+    corr = _stereo_correlation_fast(y, mean_ch)
+    dc_lin = float(np.max(np.abs(mean_ch)))
     dc_dbfs = float(dsp.db(dc_lin))
     spectrum = _spectral_balance_32(y, sr_int)
 
@@ -214,8 +409,48 @@ def measure_wav_file(
     start_sec: float | None = None,
     end_sec: float | None = None,
 ) -> dict[str, Any]:
-    """Load an audio file via ``hypnomix.core.dsp`` and measure an optional excerpt."""
-    y, sr = dsp.load(str(wav_path))
+    """Load an audio file (or just the requested excerpt via SoundFile seek) and measure it."""
+    path_str = str(wav_path)
+    p = Path(path_str)
+    if p.is_file():
+        try:
+            with dsp.sf.SoundFile(path_str) as sf_f:
+                sr = int(sf_f.samplerate)
+                n_samples = int(sf_f.frames)
+                n_ch = int(sf_f.channels)
+                if n_samples <= 0:
+                    raise dsp.AudioReadError(
+                        f"can't read '{p}' as audio: it has no audio in it (zero length); export it again"
+                    )
+                if n_ch > dsp.MAX_CHANNELS:
+                    raise dsp.AudioReadError(
+                        f"can't read '{p}' as audio: it has {n_ch} channels and HypnoMix reads up to "
+                        f"{dsp.MAX_CHANNELS}; export it as stereo or mono"
+                    )
+                lo = 0
+                hi = n_samples
+                if start_sec is not None:
+                    lo = int(round(start_sec * sr))
+                    if lo >= n_samples:
+                        raise ValueError(
+                            f"start_sec ({start_sec:.2f} s) is past the end of the audio ({n_samples / sr:.2f} s)"
+                        )
+                if end_sec is not None:
+                    hi = min(n_samples, int(round(end_sec * sr)))
+                if hi <= lo:
+                    raise ValueError("requested audio excerpt is empty")
+                sf_f.seek(lo)
+                seg = sf_f.read(hi - lo, dtype="float32", always_2d=True)
+            if len(seg) == 0:
+                raise ValueError("requested audio excerpt is empty")
+            return measure_audio_array(seg, sr)
+        except (ValueError, dsp.AudioReadError):
+            raise
+        except Exception:
+            # Non-soundfile formats (e.g. mp3/m4a decoded via ffmpeg): fall back to dsp.load()
+            pass
+
+    y, sr = dsp.load(path_str)
     n_samples = len(y)
     lo = 0
     hi = n_samples

@@ -173,7 +173,10 @@
       if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error || r.statusText); }
       const raw = await r.arrayBuffer();
       if (my !== audSeq) return;
-      actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+      if (!actx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        try { actx = new AC({ latencyHint: 'interactive' }); } catch (_) { actx = new AC(); }
+      }
       if (actx.state === 'suspended') await actx.resume();
       const buf = await actx.decodeAudioData(raw);
       if (my !== audSeq) return;
@@ -1634,7 +1637,52 @@
     if (cat === 'snaps') return (S.session.snapshots || []).map((s) => ({ name: s.name, sub: s.current ? 'current' : (s.when || ''), snap: true, current: !!s.current, raw: s }));
     return (HX.BROWSER.items[cat] || []).map(asItem);
   }
+  let _plugIdxRef = null, _plugIdxLive = false, _plugIdxGroups = [];
+  function getPluginIndex() {
+    const liveReady = !!(HX.liveEngine && HX.liveEngine.plugins);
+    if (_plugIdxRef === scannedPlugins && _plugIdxLive === liveReady) return _plugIdxGroups;
+    _plugIdxRef = scannedPlugins;
+    _plugIdxLive = liveReady;
+    const byFormat = new Map();
+    for (let i = 0; i < scannedPlugins.length; i++) {
+      const p = scannedPlugins[i];
+      const fmt = p.format || 'Other';
+      const c = p.category || 'Other';
+      const bad = p.status === 'failed' || p.status === 'blocklisted';
+      const reason = p.reason || (p.status === 'failed' ? 'Scan failed' : p.status === 'blocklisted' ? 'Blocklisted' : '');
+      const pw = what(p.name);
+      const pd = descOf(p.name);
+      const pt = tagsOf(p.name);
+      const entry = {
+        p, fmt, c, bad, reason,
+        pw: bad ? '' : pw,
+        info: bad ? p.name + ' · ' + reason : p.name + (pd ? ' · ' + pd : (pw ? ' · ' + pw : '')) + ' (' + fmt + ' · ' + c + ') · double-click or drag onto a track',
+        hay: ((p.name || '') + ' ' + fmt + ' ' + c + ' ' + (p.maker || '') + ' ' + (p.reason || '') + ' ' + pw + ' ' + pd + ' ' + pt).toLowerCase(),
+      };
+      let byCat = byFormat.get(fmt);
+      if (!byCat) { byCat = new Map(); byFormat.set(fmt, byCat); }
+      let arr = byCat.get(c);
+      if (!arr) { arr = []; byCat.set(c, arr); }
+      arr.push(entry);
+    }
+    const groups = [];
+    Array.from(byFormat.keys()).sort().forEach((fmt) => {
+      const byCat = byFormat.get(fmt);
+      const catsOut = [];
+      Array.from(byCat.keys()).sort().forEach((cName) => {
+        const itemsSorted = byCat.get(cName).sort((a, b) => a.p.name.localeCompare(b.p.name));
+        catsOut.push({ cName, items: itemsSorted });
+      });
+      groups.push({ fmt, cats: catsOut });
+    });
+    _plugIdxGroups = groups;
+    return groups;
+  }
+
   function renderPluginsSection() {
+    const frag = (typeof document !== 'undefined' && typeof document.createDocumentFragment === 'function')
+      ? document.createDocumentFragment()
+      : list;
     const bar = h('div.br-plug-bar');
     const pct = scanStatus.total > 0 ? Math.min(100, Math.round((scanStatus.scanned / scanStatus.total) * 100)) : 0;
     const label = scanStatus.scanning
@@ -1648,67 +1696,36 @@
         'data-info': 'Rescan installed plug-ins',
       }, scanStatus.scanning ? 'Scanning…' : 'Rescan'));
     }
-    list.append(bar);
+    frag.append(bar);
     if (scanStatus.scanning) {
       const prog = h('div.br-plug-prog', null, h('i', { style: { width: pct + '%' } }));
-      list.append(prog);
+      frag.append(prog);
     }
-    const filtered = scannedPlugins.filter((p) => {
-      if (!query) return true;
-      const pw = what(p.name);
-      const pd = descOf(p.name);
-      const pt = tagsOf(p.name);
-      return (p.name || '').toLowerCase().includes(query)
-        || (p.format || '').toLowerCase().includes(query)
-        || (p.category || '').toLowerCase().includes(query)
-        || (p.maker || '').toLowerCase().includes(query)
-        || (p.reason || '').toLowerCase().includes(query)
-        || pw.toLowerCase().includes(query)
-        || pd.toLowerCase().includes(query)
-        || pt.toLowerCase().includes(query);
-    });
-    if (!filtered.length) {
-      if (query) {
-        list.append(emptyCard('search', 'No matching plug-ins',
-          'Nothing in your scanned plug-ins matched "' + query + '".',
-          [
-            h('button.btn', { type: 'button', onclick: clearSearch }, 'Clear Search'),
-            h('button.btn.ghost', { type: 'button', onclick: openStore }, 'Open Store ↗'),
-          ]));
-      } else {
-        list.append(emptyCard('plug', 'No scanned plug-ins',
-          'Scan installed plug-ins or grab free instruments and effects from the Store.',
-          [
-            hasTool('plugin_rescan') ? h('button.btn.primary', {
-              type: 'button',
-              disabled: !!scanStatus.scanning,
-              onclick: () => rescanPlugins(),
-            }, scanStatus.scanning ? 'Scanning…' : 'Rescan Plug-ins') : null,
-            h('button.btn', { type: 'button', onclick: openStore }, 'Get Free Plug-ins'),
-          ]));
-      }
-      return;
-    }
-    const byFormat = new Map();
-    filtered.forEach((p) => {
-      const fmt = p.format || 'Other';
-      const c = p.category || 'Other';
-      if (!byFormat.has(fmt)) byFormat.set(fmt, new Map());
-      const byCat = byFormat.get(fmt);
-      if (!byCat.has(c)) byCat.set(c, []);
-      byCat.get(c).push(p);
-    });
-    Array.from(byFormat.keys()).sort().forEach((fmt) => {
-      list.append(h('div.br-item.folder', { 'data-format': fmt }, fmt));
-      const byCat = byFormat.get(fmt);
-      Array.from(byCat.keys()).sort().forEach((cName) => {
-        list.append(h('div.br-item.subcat', { 'data-category': cName }, cName));
-        byCat.get(cName).slice().sort((a, b) => a.name.localeCompare(b.name)).forEach((p) => {
-          const bad = p.status === 'failed' || p.status === 'blocklisted';
-          const reason = p.reason || (p.status === 'failed' ? 'Scan failed' : p.status === 'blocklisted' ? 'Blocklisted' : '');
-          const pw = bad ? '' : what(p.name);
-          const pd = bad ? '' : descOf(p.name);
-          const info = bad ? p.name + ' · ' + reason : p.name + (pd ? ' · ' + pd : (pw ? ' · ' + pw : '')) + ' (' + fmt + ' · ' + cName + ') · double-click or drag onto a track';
+    const groups = getPluginIndex();
+    let totalMatched = 0;
+    for (let gi = 0; gi < groups.length; gi++) {
+      const g = groups[gi];
+      let fmtHeader = null;
+      for (let ci = 0; ci < g.cats.length; ci++) {
+        const cObj = g.cats[ci];
+        let catHeader = null;
+        for (let ii = 0; ii < cObj.items.length; ii++) {
+          const entry = cObj.items[ii];
+          if (query && !entry.hay.includes(query)) continue;
+          totalMatched++;
+          if (!fmtHeader) {
+            fmtHeader = h('div.br-item.folder', { 'data-format': g.fmt }, g.fmt);
+            frag.append(fmtHeader);
+          }
+          if (!catHeader) {
+            catHeader = h('div.br-item.subcat', { 'data-category': cObj.cName }, cObj.cName);
+            frag.append(catHeader);
+          }
+          const p = entry.p;
+          const bad = entry.bad;
+          const reason = entry.reason;
+          const pw = entry.pw;
+          const info = entry.info;
           const row = h('div.br-item' + (selItem === p.pluginId ? '.sel' : '') + (bad ? '.plugin-bad' : ''), {
             draggable: bad ? 'false' : 'true',
             tabindex: bad ? '-1' : '0',
@@ -1731,10 +1748,32 @@
             });
             row.addEventListener('dragend', () => { HX._dragPlugin = null; });
           }
-          list.append(row);
-        });
-      });
-    });
+          frag.append(row);
+        }
+      }
+    }
+    if (!totalMatched) {
+      if (query) {
+        frag.append(emptyCard('search', 'No matching plug-ins',
+          'Nothing in your scanned plug-ins matched "' + query + '".',
+          [
+            h('button.btn', { type: 'button', onclick: clearSearch }, 'Clear Search'),
+            h('button.btn.ghost', { type: 'button', onclick: openStore }, 'Open Store ↗'),
+          ]));
+      } else {
+        frag.append(emptyCard('plug', 'No scanned plug-ins',
+          'Scan installed plug-ins or grab free instruments and effects from the Store.',
+          [
+            hasTool('plugin_rescan') ? h('button.btn.primary', {
+              type: 'button',
+              disabled: !!scanStatus.scanning,
+              onclick: () => rescanPlugins(),
+            }, scanStatus.scanning ? 'Scanning…' : 'Rescan Plug-ins') : null,
+            h('button.btn', { type: 'button', onclick: openStore }, 'Get Free Plug-ins'),
+          ]));
+      }
+    }
+    if (frag !== list) list.append(frag);
   }
 
   function renderExternalProjectsSection() {
@@ -1883,15 +1922,20 @@
     if (more) arr = arr.slice(0, ROWS_MAX);
     if (!arr.length) emptyState();
     let lastCat = null, lastGroup = null;
+    const catNameById = new Map();
+    (HX.BROWSER.cats || []).forEach((c) => catNameById.set(c.id, c.name));
+    (HX.BROWSER.places || []).forEach((c) => catNameById.set(c.id, c.name));
+    const frag = (typeof document !== 'undefined' && typeof document.createDocumentFragment === 'function')
+      ? document.createDocumentFragment()
+      : list;
     arr.forEach((it) => {
       const hdr = query ? it._cat : it.cat;
       if (hdr && hdr !== lastCat) {
         lastCat = hdr;
-        const c = [...HX.BROWSER.cats, ...HX.BROWSER.places].find((c) => c.id === hdr);
-        list.append(h('div.br-item.folder', null, placeName(hdr) || (c ? c.name : hdr)));
+        frag.append(h('div.br-item.folder', null, placeName(hdr) || catNameById.get(hdr) || hdr));
       }
       const grp = it._type || it.group;
-      if (!hdr && grp && grp !== lastGroup) { lastGroup = grp; list.append(h('div.br-item.folder', { title: grp }, grp)); }
+      if (!hdr && grp && grp !== lastGroup) { lastGroup = grp; frag.append(h('div.br-item.folder', { title: grp }, grp)); }
       const k = it._cat || cat, snd = isSound(it), key = it.id || it.name;
       const ico = h('i.ico' + (k === 'afx' || k === 'mfx' || k === 'plug' || k === 'hx' ? '.fx' : '') + (it.snap ? '.snap' : ''));
       const sub = snd ? fmtMeta(it) : it.sub;
@@ -1948,8 +1992,9 @@
       }
       row.addEventListener('click', () => select(row, key));
       row.addEventListener('dblclick', () => (it.plugin ? insertPlugin(null, it.plugin) : activate(k, it)));
-      list.append(row);
+      frag.append(row);
     });
+    if (frag !== list) list.append(frag);
     if (more) list.append(h('div.br-note', null, more + ' more here: type in Search to find them'));
     if (!query && SN.data) footNote();
   }

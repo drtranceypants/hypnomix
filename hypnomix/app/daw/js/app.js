@@ -2491,6 +2491,7 @@
     let lastValT = 0, lastWL = -1, lastWR = -1, lastClip = null, lastValTxt = '';
     if (HX.onFrame && fillL && fillR) {
       HX.onFrame((beat, dt, now) => {
+        if (typeof document !== 'undefined' && document.hidden) return;
         const ms = S.session && S.session.master;
         if (!ms || !ms.meter) return;
         const pL = HX.meterPos ? HX.meterPos(ms.meter.l) : 0;
@@ -3089,6 +3090,7 @@
   const bbtEl = HX.$('#posBBT'), timeEl = HX.$('#posTime');
   if (HX.cpuMeter) HX.cpuMeter.init();
   HX.onFrame((beat, dt, now) => {
+    if (typeof document !== 'undefined' && document.hidden) return;
     const b = HX.bbtStr(beat); if (bbtEl.textContent !== b) bbtEl.textContent = b;
     const t = HX.timeStr(HX.beatsToSec(beat)); if (timeEl.textContent !== t) timeEl.textContent = t;
   });
@@ -4561,6 +4563,11 @@
   }
   setInterval(watchEngine, 3000);
   setTimeout(watchEngine, 300);
+  if (typeof document !== 'undefined' && document.addEventListener) {
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && HX.api && HX.api.inApp) watchEngine();
+    });
+  }
   document.addEventListener('pointerdown', (e) => { if (pop && !pop.contains(e.target) && e.target !== btnC && !btnC.contains(e.target)) closePop(); });
 
   /* ── help (table + overlay live in js/shortcuts.js) ── */

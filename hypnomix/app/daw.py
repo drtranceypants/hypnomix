@@ -52,7 +52,7 @@ stops or restarts that window, and opening a session is done in its own window.
 The browser talks to the engine only through the app (POST /mcp, same origin, the page's token), and the
 Assistant uses the engine's own tools through the same path, asking before anything that changes the session.
 """
-import concurrent.futures, contextlib, errno, hashlib, http.client, io, json, math, os, re, secrets, select, shlex, shutil, signal, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request
+import concurrent.futures, contextlib, errno, hashlib, http.client, io, json, math, os, re, secrets, select, shlex, shutil, signal, socket, stat, subprocess, sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -1690,6 +1690,13 @@ def _post_json_keepalive(host, port, target, data, timeout):
                 conn = http.client.HTTPConnection(host, port, timeout=timeout)
                 reused = False
         try:
+            if not reused and conn.sock is None:
+                conn.connect()
+                if conn.sock is not None:
+                    try:
+                        conn.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                    except OSError:
+                        pass
             conn.request("POST", target, body=data, headers=headers)
         except _MCP_SEND_RETRY_ERRORS:
             _close_conn_quietly(conn)
@@ -1730,7 +1737,7 @@ def post_json(url, payload, timeout=RPC_TIMEOUT):
     """POST bytes or a dict to an MCP endpoint -> (HTTP status, reply bytes). Never raises on HTTP errors."""
     if not loopback.is_loopback(url):
         raise ValueError(f"only this computer is called here: {url}")
-    data = payload if isinstance(payload, (bytes, bytearray)) else json.dumps(payload).encode()
+    data = payload if isinstance(payload, (bytes, bytearray)) else json.dumps(payload, separators=(",", ":")).encode()
     parsed = _parse_loopback_http(url)
     if parsed is not None:
         return _post_json_keepalive(*parsed, data, timeout)
@@ -2114,9 +2121,22 @@ def write_safe_snapshot(session_path, strip_ids=None, mode="deactivate"):
     return cand, affected_names
 
 
+_MISSING_MEDIA_CACHE_LOCK = threading.Lock()
+_MISSING_MEDIA_CACHE = {}   # (resolved_path_str, limit) -> (ardour_sig, watched_dirs_sig, result_tuple)
+_MISSING_MEDIA_CACHE_MAX = 32
+
+
+def _stat_mtime_ns_safe(path_obj):
+    try:
+        return os.stat(path_obj).st_mtime_ns
+    except OSError:
+        return -1
+
+
 def find_missing_media(session_path, limit=MISSING_MEDIA_MAX):
     """Fast stat-only check of audio <Source> entries in an .ardour session against interchange/<name>/audiofiles/
-    and session-local media folders. Returns deduplicated missing filenames (capped at `limit`)."""
+    and session-local media folders. Cached by .ardour (mtime_ns, size) + watched audio folder mtimes so repeated
+    status polls skip XML parsing when nothing on disk changed."""
     if not session_path:
         return []
     try:
@@ -2126,10 +2146,22 @@ def find_missing_media(session_path, limit=MISSING_MEDIA_MAX):
                 p = snapshot(p)
             except ValueError:
                 return []
-        if p.suffix.lower() != ".ardour" or not p.is_file():
+        if p.suffix.lower() != ".ardour":
+            return []
+        st_ar = os.stat(p)
+        if not stat.S_ISREG(st_ar.st_mode):
             return []
     except (OSError, ValueError):
         return []
+
+    ar_sig = (st_ar.st_mtime_ns, st_ar.st_size)
+    cache_key = (str(p.resolve()), int(limit))
+    with _MISSING_MEDIA_CACHE_LOCK:
+        hit = _MISSING_MEDIA_CACHE.get(cache_key)
+    if hit is not None and hit[0] == ar_sig:
+        watched_paths, prev_mtimes, cached_missing = hit[1], hit[2], hit[3]
+        if all(_stat_mtime_ns_safe(wp) == pm for wp, pm in zip(watched_paths, prev_mtimes)):
+            return list(cached_missing)
 
     try:
         tree = ET.parse(p)
@@ -2145,20 +2177,38 @@ def find_missing_media(session_path, limit=MISSING_MEDIA_MAX):
 
     session_dir = p.parent
     search_dirs = []
+    watched_set = [session_dir]
     inter = session_dir / "interchange"
     if inter.is_dir():
+        watched_set.append(inter)
         try:
             for sub in sorted(inter.iterdir()):
                 if sub.is_dir():
                     af = sub / "audiofiles"
                     if af.is_dir():
                         search_dirs.append(af)
+                        watched_set.append(af)
         except OSError:
             pass
     for extra in (session_dir / "externals", session_dir / "sounds", session_dir / "audiofiles", session_dir):
         if extra.is_dir():
             search_dirs.append(extra)
+            if extra is not session_dir:
+                watched_set.append(extra)
 
+    # Pre-index filenames inside each search_dir with a single os.scandir pass (O(1) lookup per Source!)
+    dir_files = []
+    for d in search_dirs:
+        names_set = set()
+        try:
+            with os.scandir(d) as it:
+                for ent in it:
+                    names_set.add(ent.name)
+        except OSError:
+            pass
+        dir_files.append((d, names_set))
+
+    ext_parents = set()
     missing = []
     seen = set()
     for src in sources_el.findall("Source"):
@@ -2177,6 +2227,7 @@ def find_missing_media(session_path, limit=MISSING_MEDIA_MAX):
             cp = Path(norm)
             try:
                 if cp.is_absolute():
+                    ext_parents.add(cp.parent)
                     if cp.is_file():
                         found = True
                         break
@@ -2186,11 +2237,17 @@ def find_missing_media(session_path, limit=MISSING_MEDIA_MAX):
             except OSError:
                 pass
         if not found:
-            rel_name = Path(name.replace("\\", "/"))
+            norm_name = name.replace("\\", "/")
+            rel_name = Path(norm_name)
             if not rel_name.is_absolute():
-                for d in search_dirs:
+                base_name = rel_name.name
+                has_slash = "/" in norm_name
+                for d, names_set in dir_files:
                     try:
-                        if (d / rel_name).is_file() or (d / rel_name.name).is_file():
+                        if base_name in names_set and (d / base_name).is_file():
+                            found = True
+                            break
+                        if has_slash and (d / rel_name).is_file():
                             found = True
                             break
                     except OSError:
@@ -2202,6 +2259,16 @@ def find_missing_media(session_path, limit=MISSING_MEDIA_MAX):
                 missing.append(display)
                 if len(missing) >= limit:
                     break
+
+    for ep in sorted(ext_parents, key=str):
+        watched_set.append(ep)
+    watched_paths = tuple(watched_set)
+    watched_mtimes = tuple(_stat_mtime_ns_safe(wp) for wp in watched_paths)
+    res_tuple = tuple(missing)
+    with _MISSING_MEDIA_CACHE_LOCK:
+        if len(_MISSING_MEDIA_CACHE) >= _MISSING_MEDIA_CACHE_MAX:
+            _MISSING_MEDIA_CACHE.clear()
+        _MISSING_MEDIA_CACHE[cache_key] = (ar_sig, watched_paths, watched_mtimes, res_tuple)
     return missing
 
 
@@ -3634,13 +3701,45 @@ def _personal(name):
     return f if f.is_file() else None
 
 
+_STATIC_CACHE_LOCK = threading.Lock()
+_STATIC_CACHE = {}   # str(resolved_path) -> (mtime_ns, size, raw_bytes)
+_STATIC_CACHE_MAX = 256
+_STATIC_HEADERS = {"Cache-Control": "no-cache"}
+_ROOT_RESOLVED = None
+
+
 def static(rel):
     """A file of the DAW view, only from inside its folder, only known types, and never its page raw (the page is
-    only served with the token and the nonce put in: see page())."""
+    only served with the token and the nonce put in: see page()). Cached by (mtime_ns, size) for instant 200/304."""
+    global _ROOT_RESOLVED
+    root_res = _ROOT_RESOLVED
+    if root_res is None:
+        root_res = ROOT.resolve()
+        _ROOT_RESOLVED = root_res
     f = (ROOT / rel).resolve()
-    if ROOT.resolve() not in f.parents or not f.is_file() or f.suffix not in TYPES or f.suffix == ".html":
+    if root_res not in f.parents or f.suffix not in TYPES or f.suffix == ".html":
         return None
-    return 200, f.read_bytes(), TYPES[f.suffix], {"Cache-Control": "no-cache"}
+    key = str(f)
+    try:
+        st = os.stat(key)
+    except OSError:
+        return None
+    if not stat.S_ISREG(st.st_mode):
+        return None
+    sig = (st.st_mtime_ns, st.st_size)
+    with _STATIC_CACHE_LOCK:
+        hit = _STATIC_CACHE.get(key)
+        if hit is not None and hit[0] == sig:
+            return 200, hit[1], TYPES[f.suffix], _STATIC_HEADERS
+    try:
+        raw = f.read_bytes()
+    except OSError:
+        return None
+    with _STATIC_CACHE_LOCK:
+        if len(_STATIC_CACHE) >= _STATIC_CACHE_MAX:
+            _STATIC_CACHE.clear()
+        _STATIC_CACHE[key] = (sig, raw)
+    return 200, raw, TYPES[f.suffix], _STATIC_HEADERS
 
 
 def available(probe=False):
@@ -4005,17 +4104,26 @@ def _plugin_status_timestamp(st):
     return None
 
 
-def _plugin_bundle_mtime(path):
+def _plugin_bundle_mtime(path, _st=None):
+    p_str = str(path)
     try:
-        mt = float(path.stat().st_mtime)
+        st = _st if _st is not None else os.stat(p_str)
     except OSError:
         return 0.0
-    if path.is_dir():
-        for sub in ("Contents/Info.plist", "Contents/MacOS", "Contents"):
-            cand = path / sub
+    mt = float(st.st_mtime)
+    if stat.S_ISDIR(st.st_mode):
+        contents_p = os.path.join(p_str, "Contents")
+        try:
+            cst = os.stat(contents_p)
+            if cst.st_mtime > mt:
+                mt = float(cst.st_mtime)
+        except OSError:
+            return mt
+        for sub in ("Info.plist", "MacOS"):
             try:
-                if cand.exists():
-                    mt = max(mt, float(cand.stat().st_mtime))
+                sst = os.stat(os.path.join(contents_p, sub))
+                if sst.st_mtime > mt:
+                    mt = float(sst.st_mtime)
             except OSError:
                 pass
     return mt
@@ -4031,33 +4139,38 @@ def scan_plugin_bundles(dirs=None):
             return
         try:
             with os.scandir(cur_dir) as it:
-                entries = list(it)
+                for ent in it:
+                    name = ent.name
+                    if name.startswith("."):
+                        continue
+                    dot = name.rfind(".")
+                    suf = name[dot:].lower() if dot > 0 else ""
+                    if suf in _PLUGIN_BUNDLE_SUFFIXES:
+                        ep = ent.path
+                        try:
+                            st = ent.stat(follow_symlinks=True)
+                        except OSError:
+                            st = None
+                        mt = _plugin_bundle_mtime(ep, _st=st)
+                        found[ep] = {
+                            "name": name,
+                            "path": ep,
+                            "format": suf[1:],
+                            "mtime": round(mt, 3),
+                            "_mtime_raw": mt,
+                        }
+                    elif depth < 2:
+                        try:
+                            if ent.is_dir(follow_symlinks=False):
+                                _walk(ent.path, depth + 1)
+                        except OSError:
+                            continue
         except OSError:
             return
-        for ent in entries:
-            if ent.name.startswith("."):
-                continue
-            p = Path(ent.path)
-            suf = p.suffix.lower()
-            if suf in _PLUGIN_BUNDLE_SUFFIXES:
-                mt = _plugin_bundle_mtime(p)
-                found[str(p)] = {
-                    "name": p.name,
-                    "path": str(p),
-                    "format": suf.lstrip("."),
-                    "mtime": round(mt, 3),
-                    "_mtime_raw": mt,
-                }
-            elif depth < 2:
-                try:
-                    if ent.is_dir(follow_symlinks=False):
-                        _walk(p, depth + 1)
-                except OSError:
-                    continue
 
     for root in roots:
-        rp = Path(root).expanduser()
-        if rp.is_dir():
+        rp = os.path.expanduser(str(root))
+        if os.path.isdir(rp):
             _walk(rp, 0)
     return found
 
