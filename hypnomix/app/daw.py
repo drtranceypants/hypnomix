@@ -2522,6 +2522,7 @@ class Engine:
         self._safe_mode_tier = 0                   # 0 = normal, 1 = deactivated plugins (active="0"), 2 = stripped fallback
         self._safe_snapshot_path = None
         self._last_crash_reported_at = 0.0
+        self._au_scan_timer = None                 # deferred background plug-in scan timer (cancelled on stop/restart)
 
     # ---------------------------------------------------------------- where
     def binary(self):
@@ -2819,6 +2820,7 @@ class Engine:
                 self._clean()
                 return self.status()
             self._stopping = True
+            self._cancel_au_scan_timer()
             p = self.proc
             clean_sess = self.session if (self.mode == "engine" and self.session and not self.dirty and not self.edirty
                                           and not self._pending_expected and not self._pending_loaded
@@ -3196,7 +3198,7 @@ class Engine:
                     threading.Thread(target=self._check_pending, args=(gen,), daemon=True).start()
                     threading.Thread(target=self.restore_click, daemon=True).start()
                     threading.Thread(target=self.restore_record_format, daemon=True).start()
-                    threading.Thread(target=self._ensure_macos_au_scanned, daemon=True).start()
+                    self._schedule_macos_au_scan(gen)
         except Exception as ex:                        # whatever happens to the pipe, the exit below is still handled
             self._say(f"(reading the engine's output stopped: {ex})")
             try:
@@ -3512,6 +3514,47 @@ class Engine:
             return None
         sc = r.get("structuredContent") if isinstance(r, dict) and not r.get("isError") else None
         return sc if isinstance(sc, dict) else None
+
+    AU_SCAN_DEFER_SEC = 8.0
+
+    def _cancel_au_scan_timer(self):
+        """Cancel any pending deferred background plug-in scan timer."""
+        with self.lock:
+            t = getattr(self, "_au_scan_timer", None)
+            self._au_scan_timer = None
+        if t is not None:
+            try:
+                t.cancel()
+            except Exception:
+                pass
+
+    def _schedule_macos_au_scan(self, gen, delay_sec=None):
+        """Defer background AU/VST3/LV2 plug-in scan until after the session is live and idle,
+        so plug-in discovery never competes with session load or initial UI hydration."""
+        if delay_sec is None:
+            raw = os.environ.get("HYPNOMIX_AU_SCAN_DEFER_SEC", "").strip()
+            try:
+                delay_sec = float(raw) if raw else self.AU_SCAN_DEFER_SEC
+            except ValueError:
+                delay_sec = self.AU_SCAN_DEFER_SEC
+        delay_sec = max(0.0, float(delay_sec))
+
+        def _run_deferred():
+            with self.lock:
+                self._au_scan_timer = None
+                if gen != self._gen or self._stopping or self.state != "running":
+                    return
+            self._ensure_macos_au_scanned()
+
+        self._cancel_au_scan_timer()
+        timer = threading.Timer(delay_sec, _run_deferred)
+        timer.daemon = True
+        with self.lock:
+            if gen != self._gen or self._stopping:
+                return None
+            self._au_scan_timer = timer
+        timer.start()
+        return timer
 
     def _ensure_macos_au_scanned(self, dirs=None):
         """On macOS/Windows with a real audio backend, auto-scan plug-ins if the AU cache is empty or new/updated
