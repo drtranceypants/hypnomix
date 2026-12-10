@@ -5,24 +5,27 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Added
-
-- **Render and measure (HypnoMix Studio):** the Assistant can bounce up to 30 seconds of the mix and report integrated LUFS, true peak, sample peak, RMS and clipping, after your click. It can bounce the stretch a second time with mixer settings tried and then put back, and a later card for a change that measured as clipping says so.
-
-### Changed
-
-- **Your moves stand:** the Assistant no longer proposes a change over a fader, pan, mute or solo you moved since it read it, and approving a card does nothing if what it changes moved while it waited.
-
-### Fixed
-
-- **Same sound at any buffer size (HypnoMix Studio):** the Entrancer, Genre FX and Dubstep effects no longer change their sound when the host's buffer isn't a multiple of 32 samples (a render at 441 or 1000 samples could differ audibly). At 64, 128, 256 or 512 they sound as before.
-
 ## [1.3.2] - 2026-12-09
 
-`1.3.1` was superseded before public release so `1.3.2` is the first public `1.3` release with 100% green macOS and Windows CI (no `skip_checks`).
+`1.3.1` was superseded before public release so `1.3.2` is the first public `1.3` release with 100% green macOS and Windows CI (no `skip_checks`), consolidating the full Studio v1.3.2 feature wave below.
+
+### Added
+
+- **Embedded Zero-Daemon HypnoJam (Magenta RealTime 3)** (`app/daw_hypnojam.py`, `daw/js/hypnojam.js`, `daw/css/hypnojam.css`, `/api/daw/hypnojam/*`): open **Create ▾ → AI Jam Track (HypnoJam)...** for a live local Apple Silicon MLX accompaniment bandmate that follows your human tempo, auto-supervises `hypnomix-mrt3d` and shuts down cleanly when Studio stops, with role presets (Drums, Analog Synth Bass, Keys/Pads/Chords, Bass + Drums, Full Band, Texture), live conditioning sliders (`Audio Follow`, `Role Strength`, `Style Strength`, `Creativity`), vibe chips, and 1-click zero-feedback jam & record track routing.
+- **1-Click AI Stem Separation & Basic Pitch Audio-to-MIDI** (`app/daw_stems.py`, `daw/js/stem_separate.js`, `studio/audio_to_midi.py`, `daw/js/slice_midi.js`): right-click any audio clip in Arrangement to split into 4-stem (Drums/Bass/Vocals/Other), 6-stem (+Guitar/Piano), or Vocals/Instrumental color-coded, bar-aligned tracks in one undo step, or transcribe Drums, Melody, or Harmony via Spotify Basic Pitch (with seamless built-in fallback, automatic session audio path resolution, and real engine MIDI region/note writes).
+- **MIDI Track Freeze, MPE Move & Equal-Power Mixer Crossfader** (`daw/js/mixer.js`, `daw/js/pianoroll.js`): 1-click reversible **MIDI Track Freeze** (`❄`) bounces heavy software-instrument tracks to audio to free CPU and restores the original MIDI/plug-ins on unfreeze; **MPE Move** keeps per-note Pitch Bend, Slide, and Pressure lanes aligned with moved MIDI notes (with Undo/Redo); and the Mixer A/B crossfader applies real equal-power engine gain curves.
+- **Modular Rack Full-Screen Workspace, Song MIDI Follow & WAV Capture** (`daw/js/modular_rack.js`, `daw/js/modular_audio.js`, `app/daw.py`): Modular view (`⌘8`) collapses the Library, Devices bar, and Assistant dock on entry (restoring all three on exit), hides the 2-octave audition mini-keyboard behind a toolbar **Keys** toggle by default (while QWERTY `A–K` and `Z`/`X` always play), and adds **Follow Song MIDI Track** and **Record to Song Track** stereo WAV capture.
+- **Looper First-Time Pad-Controller Guided Tour** (`daw/js/controller_companion.js`, `daw/js/looper_view.js`): detects connected Ableton Push 3, Push 2, and external USB MIDI pad controllers on entering Looper mode (`⌘9`) and offers a 5-step controller-tailored guided tour once per controller (replayable anytime via **? Tour**), alongside the expandable 32-track Smart-FX Loop Station.
+- **Clip Editor Live Clip Gain, Clip Mute (`M`), Plug-in Drag-and-Drop, Multi-Word Search, Deduplication, Auto-Scan & Native Editor Windows** (`daw/js/devices.js`, `daw/js/browser.js`, `daw/js/live.js`, `app/daw_plugins.py`, `app/daw.py`): live audible Clip Gain dragging with single-step undo on release, a Clip Mute (`M`) button in the Clip header (paired with `0`), **Library → Device Chain** plug-in drag-and-drop, multi-word 300-item plug-in picker search, automatic **VST3/AU deduplication** (preferring working LV2 → VST3 → AU), incremental background **Plug-in Auto-Scan** on engine start & window focus (`POST /api/daw/plugins/check-new`), native floating VST3/AU plug-in editor windows via **Open Window** (`/api/daw/focus-engine`), and rich metadata cards for all 7 native HypnoMix plug-ins.
+- **Closed-Loop Assistant Measurement & Mix Protection** (`app/measure_mix.py`, `app/daw_measure_render.py`, `app/chat.py`, `daw/js/assistant.js`): `measure_mix` bounces up to 30 seconds of the mix (after your click) and reports integrated LUFS, true peak, sample peak, RMS, and clipping — optionally trying mixer settings, putting them back automatically, re-reading the mix so no tried value lingers on screen, and tagging clipping cards **CLIPS** — alongside read-only `daw_render_and_measure` (ITU-R BS.1770 LUFS, 4× true peak, crest factor, stereo correlation, DC offset, and 32-band spectrum). Compare-and-set protection ensures the Assistant never overwrites a fader, pan, mute, or solo you moved since it read it.
+- **`.logicx` Importer Upgrades** (`project/import_logic.py`, `project/importer.py`): carries installed third-party AU (and automatic VST3 twin) software instruments and effects, trimmed MIDI region lengths with loop unrolling, region mute flags, overlapping crossfades (plus 10 ms de-click fades on raw hard cuts), Track and Master Volume/Pan/Mute automation, matched Aux reverb return buses and sends (with 100%-wet HypnoMix Reverb stand-ins using preset decay times), and an automatic **Song Start** marker for cycle-offset arrangements.
+- **Ableton Live Parity, Shortcuts Overlay, Starter Templates & Docs Sync** (`daw/js/shortcuts.js`, `daw/js/templates.js`, `daw/index.html`, `docs/`, `hypnomix/app/wiki/`, `THIRD_PARTY.md`): completed the `?` Shortcuts overlay with Modular Rack, Looper, Session quantise/follow-action, `⇧⌘M`, `⇧⌘G`, `⌘+`/`⌘−`/`⌘0`, `⇧⌘E`, `⌥⌘G`, and HypnoJam entries (fixing the split `Assistant`/`Interface` group), sharpened plain-English starter template descriptions with keyboard focus restore, documented all v1.3.2 features across the wiki and docs, and added Magenta RealTime 3 & Apple MLX notices to `THIRD_PARTY.md`.
+- **Isolated 5-Layer Release E2E Gate** (`scripts/release_e2e_gate.py`, `tests/test_daw_live_e2e_controls.py`, `tests/test_studio_lua_quality.py`): added automated end-to-end verification across UI, API, importers, and locked Lua DSP quality tests (with Lua installed on macOS CI runners).
 
 ### Fixed
 
+- **Same sound at any buffer size (HypnoMix Studio):** the Entrancer, Genre FX, and Dubstep Lua effects carry their 32-sample control block cleanly across host buffers so arbitrary buffer sizes (such as 441 or 1000 samples) sound identical to 64/128/256/512 renders, locked by `tests/test_studio_lua_quality.py`.
+- **Studio UI, WebAudio, Seam, API & Importer Audit Fixes:** fixed cross-module `HX.*` seams, Arrangement/Session track-type copy/paste guards, Modular/Looper/emulator shortcut collision guards, Safari 15.6.1 drag-selection prefixing, default `-12 dB` metronome click gain, and Assistant post-measurement mix refresh.
 - **CI test isolation:** updated `tests/test_daw.py` (`test_a_new_session_goes_after_the_double_dash`) to inspect the first three engine log lines so GitHub-hosted macOS VMs with a CoreAudio virtual audio bridge notice on line 0 don't mask the `--new -- ` argv line, and updated `tests/test_review3_paths.py` to scrub the temporary directory path before asserting `"bug"` is absent from CLI errors.
 
 ## [1.3.1] - 2026-12-09

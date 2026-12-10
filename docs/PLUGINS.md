@@ -127,3 +127,13 @@ have installed first (from the saved list above), then the DAW's own device, the
 nothing for the job. `--with-defaults` counts HypnoMix Main as covering what it builds on Main; it is on by itself
 when Main carries HypnoMix Main. The app's first pass runs it as its last step and Review shows the result under
 **Plug-ins to consider**; a re-scan removes the earlier advice first, so what Review shows is always from that scan.
+
+## Plug-ins inside HypnoMix Studio (v1.3.2)
+
+When working in HypnoMix Studio (`hypnomix app --daw`):
+
+- **Automatic incremental Plug-in Auto-Scan:** on engine start and whenever you switch back to Studio (window focus), HypnoMix compares your macOS or Windows plug-in folders against the last recorded scan timestamp (`POST /api/daw/plugins/check-new`) and kicks off a quiet incremental background scan whenever newly installed or updated plug-in bundles appear (or when the macOS Audio Units cache is empty).
+- **VST3/AU deduplication & multi-word 300-item search:** plug-ins installed in more than one format (such as both VST3 and AU) appear once cleanly (preferring working LV2 → VST3 → AU), and the Device Chain's `+` picker matches multi-word searches across plug-in name, plain-English role, maker, and format up to 300 results.
+- **Library → Device Chain drag-and-drop:** drag any plug-in straight from the Library pop-out onto the bottom Device Chain to load it onto the selected track, or double-click / press Enter.
+- **Native floating VST3/AU editor windows:** external VST3 and Audio Unit plug-in cards show an **Open Window** button that launches the plug-in's native editor window and brings it straight to the front (`/api/daw/focus-engine`), alongside a toggle to expose raw parameters for automation and custom-titled preset saving.
+- **Native HypnoMix plug-in metadata:** Studio ships plain-English descriptions, functional categories, and searchable tags (`hypnomix/app/daw_plugins.py`) for all seven native HypnoMix plug-ins (**HypnoMaster**, **HypnoChannel**, **HypnoVocal**, **HypnoBalance**, **HypnoBass**, **The Hypnotizer**, and **HypnoJam**).

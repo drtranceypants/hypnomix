@@ -21,8 +21,22 @@ numpy, scipy (BSD) · soundfile (BSD) · sounddevice (MIT) · pyloudnorm (MIT) �
 matplotlib (PSF-based) · python-osc (Unlicense) · noisereduce (MIT).
 
 Optional extras install separately and keep their own licences: matchering (GPL-3.0),
-audio-separator (MIT), basic-pitch (Apache-2.0),
-pedalboard (GPL-3.0; the `plugins` extra, used by `hypnomix plugrender` to host VST3 and AU plug-ins).
+audio-separator / BS-RoFormer (MIT; optional `ml` extra for vocal/instrumental and stem separation, alongside Demucs, MIT, when used for 4-/6-stem separation),
+basic-pitch (Apache-2.0; Spotify Audio Intelligence Lab, optional `ml` extra for audio-to-MIDI transcription),
+pedalboard (GPL-3.0; Spotify Audio Intelligence Lab, optional `plugins` extra used by `hypnomix plugrender` to host VST3 and AU plug-ins).
+
+External and companion open-source audio tools and standards supported by HypnoMix (installed separately by the user or bundled in the Studio engine kit under their own licences):
+- [Rubber Band Library](https://breakfastquay.com/rubberband/) (GPL-2.0 or later) — time-stretching and pitch-shifting (`tune`, `vocalign`, warp rendering)
+- [sfizz](https://sfz.tools/sfizz/) (BSD-2-Clause) — SFZ instrument sampler (`sfizz.lv2` in the Studio engine kit)
+- [Dragonfly Reverb](https://michaelwillis.github.io/dragonfly-reverb/) (GPL-3.0) — open-source Hall, Room, Plate and Early Reflections reverb suite
+- [Ableton Link](https://ableton.github.io/link/) (GPL-2.0 or later) — local network tempo, beat and phase sync
+- [CLAP](https://github.com/free-audio/clap) (MIT) — open audio plug-in standard
+
+## Embedded HypnoJam: Magenta RealTime 3 & Apple MLX (optional Apple Silicon sidecar)
+HypnoMix Studio's embedded **HypnoJam** live accompaniment mode (`hypnomix/app/daw_hypnojam.py`) talks over local loopback HTTP to an optional local sidecar (`hypnomix-mrt3d`, kept outside this MIT repository) that runs open-weights **Magenta RealTime 3 (MRT3)** locally on Apple Silicon:
+- **Magenta RealTime 3 (MRT3)** by the Google DeepMind Magenta Team — code under the **Apache License 2.0**, open model weights under **Creative Commons Attribution 4.0 International (CC-BY-4.0)**. Model card, code, and paper: https://magenta.withgoogle.com/mrt3 · https://github.com/magenta/magenta-realtime · https://arxiv.org/abs/2508.04651.
+- **Apple MLX** by Apple ML Research (`ml-explore`) — **MIT licence**, local Apple Silicon array/inference runtime: https://github.com/ml-explore/mlx.
+- Neither the MRT3 model weights nor the MLX binary are checked into this repository; HypnoMix itself stays **MIT** and only supervises a locally installed sidecar when the person opens HypnoJam.
 
 ## In the installers (packaging/)
 The Mac .dmg and Windows setup .exe also carry, unchanged, each under its own licence:

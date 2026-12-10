@@ -125,16 +125,16 @@
       <div class="top-menu" id="createMenuWrap">
         <button class="appbar-link top-menu-btn" id="btnCreateMenu" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="createPop" data-info="Create menu: Insert Audio/MIDI/Return tracks, Group, Locator, AI Part &amp; Browser">Create ▾</button>
         <div class="top-pop appbar-menu-pop" id="createPop" role="menu" aria-label="Create menu" hidden>
-          <button class="top-pop-item" id="btnCreateAudio" type="button" role="menuitem"><span>Insert Audio Track</span><kbd>⌘T</kbd></button>
-          <button class="top-pop-item" id="btnCreateMidi" type="button" role="menuitem"><span>Insert MIDI Track</span><kbd>⇧⌘T</kbd></button>
-          <button class="top-pop-item" id="btnCreateBus" type="button" role="menuitem"><span>Insert Return Bus</span><kbd>⌥⌘T</kbd></button>
-          <button class="top-pop-item" id="btnCreateGroup" type="button" role="menuitem"><span>Group Selected Tracks</span><kbd>⌘G</kbd></button>
+          <button class="top-pop-item" id="btnCreateAudio" type="button" role="menuitem" data-info="Insert a new stereo audio track · ⌘T"><span>Insert Audio Track</span><kbd>⌘T</kbd></button>
+          <button class="top-pop-item" id="btnCreateMidi" type="button" role="menuitem" data-info="Insert a new MIDI / instrument track · ⇧⌘T"><span>Insert MIDI Track</span><kbd>⇧⌘T</kbd></button>
+          <button class="top-pop-item" id="btnCreateBus" type="button" role="menuitem" data-info="Insert a new Return / Aux bus track · ⌥⌘T"><span>Insert Return Bus</span><kbd>⌥⌘T</kbd></button>
+          <button class="top-pop-item" id="btnCreateGroup" type="button" role="menuitem" data-info="Group selected tracks under a shared bus · ⌘G (⇧⌘G to ungroup)"><span>Group Selected Tracks</span><kbd>⌘G</kbd></button>
           <div class="top-pop-sep" role="separator"></div>
-          <button class="top-pop-item" id="btnCreateLocator" type="button" role="menuitem"><span>Add Locator at Playhead</span></button>
-          <button class="top-pop-item" id="btnCreateAiPart" type="button" role="menuitem"><span>AI Compose / Add Instrument Part…</span></button>
-          <button class="top-pop-item" id="btnCreateHypnoJam" type="button" role="menuitem"><span>AI Jam Track (HypnoJam)...</span></button>
-          <button class="top-pop-item" id="btnCreateModular" type="button" role="menuitem"><span>Open Modular Rack…</span><kbd>⌘8</kbd></button>
-          <button class="top-pop-item" id="btnCreateBrowse" type="button" role="menuitem"><span>Browse Instruments &amp; Effects</span><kbd>⌘F</kbd></button>
+          <button class="top-pop-item" id="btnCreateLocator" type="button" role="menuitem" data-info="Drop a named timeline locator at the playhead"><span>Add Locator at Playhead</span></button>
+          <button class="top-pop-item" id="btnCreateAiPart" type="button" role="menuitem" data-info="Open AI Compose to generate key- and tempo-locked instrument parts"><span>AI Compose / Add Instrument Part…</span></button>
+          <button class="top-pop-item" id="btnCreateHypnoJam" type="button" role="menuitem" data-info="Open embedded HypnoJam (Magenta RealTime 3) live AI accompaniment — listens to your playing and follows your human tempo locally"><span>AI Jam Track (HypnoJam)...</span></button>
+          <button class="top-pop-item" id="btnCreateModular" type="button" role="menuitem" data-info="Open the full-screen 10-module Eurorack Modular Rack with Follow Song MIDI &amp; Record to Song Track · ⌘8"><span>Open Modular Rack…</span><kbd>⌘8</kbd></button>
+          <button class="top-pop-item" id="btnCreateBrowse" type="button" role="menuitem" data-info="Search instruments, effects, samples and plug-ins in the Library · ⌘F"><span>Browse Instruments &amp; Effects</span><kbd>⌘F</kbd></button>
         </div>
       </div>
       <div class="top-menu" id="viewMenuWrap">
@@ -279,8 +279,8 @@
         <button data-view="review" data-info="HypnoMix review loop: scan findings, A/B, approve · ⌘4">Review <span class="badge" id="reviewBadge"></span></button>
         <button data-view="record" hidden data-info="Record mode: inputs, big clock, meter bridge, soundcheck · ⌘5">Record</button>
         <button data-view="dj" data-info="DJ mode: Entrancer live performance rack, 3-band kill EQ, washout &amp; momentary FX · ⌘6">DJ</button>
-        <button data-view="looper" id="tabLooper" data-info="Loop Station: expandable 32-track live looper with Grid/Freeform timing, 24-pad MPE Drum Kit (10 kits), 40-patch MPE &amp; Classic Synth, Per-Track Smart FX, Master DJ FX &amp; Input 1/2 routing · ⌘9">Looper</button>
-        <button data-view="modular" id="tabModular" data-info="Modular Rack: clean-room Eurorack synthesizer with 22-node Verlet braided patch cables, 10 modules &amp; P31 CRT monitor · ⌘8">Modular</button>
+        <button data-view="looper" id="tabLooper" data-info="Loop Station: expandable 32-track live looper with first-time pad-controller Guided Tour, Grid/Freeform timing, 24-pad MPE Drum Kit (10 kits), 40-patch MPE &amp; Classic Synth, Per-Track Smart FX, Master DJ FX &amp; Input 1/2 routing · ⌘9">Looper</button>
+        <button data-view="modular" id="tabModular" data-info="Modular Rack: full-screen clean-room 10-module Eurorack synthesizer with braided patch cables, collapsible Keys strip, Follow Song MIDI Track &amp; Record to Song Track · ⌘8">Modular</button>
         <button data-view="create" id="tabCreate" hidden data-info="Compose: Generative Music Studio — compose from scratch or add key- and tempo-locked instruments · ⌘7 (enabled in Settings)">✦ Compose</button>
       </nav>
 

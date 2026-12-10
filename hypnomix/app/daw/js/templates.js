@@ -13,7 +13,7 @@
     {
       id: 'empty',
       name: 'Empty',
-      description: 'Clean slate with no tracks.',
+      description: 'Clean blank canvas at 120 BPM — add tracks as you go or drop in stems.',
       tempo: 120,
       timeSig: [4, 4],
       tracks: [],
@@ -21,7 +21,7 @@
     {
       id: 'band',
       name: 'Band',
-      description: 'Live rhythm section: Drums, Bass, Guitar, Keys, Lead Vocal.',
+      description: 'Record or mix a full band: Drums, Bass, Guitar, Keys (MIDI), and Lead Vocal.',
       tempo: 112,
       timeSig: [4, 4],
       tracks: [
@@ -35,7 +35,7 @@
     {
       id: 'vocal-beat',
       name: 'Vocal + Beat',
-      description: '2-track instrumental beat with Lead, Doubles, and Ad-libs.',
+      description: 'Sing or rap over a stereo beat: Beat track plus Lead Vocal, Doubles, and Ad-libs.',
       tempo: 94,
       timeSig: [4, 4],
       tracks: [
@@ -48,7 +48,7 @@
     {
       id: 'electronic',
       name: 'Electronic',
-      description: 'Kick, Perc, Sub Bass, Lead Synth, Pad, and FX.',
+      description: 'Club and synth production at 128 BPM: Kick, Perc, Sub Bass, Lead Synth, Pad, and FX.',
       tempo: 128,
       timeSig: [4, 4],
       tracks: [
@@ -63,7 +63,7 @@
     {
       id: 'podcast',
       name: 'Podcast',
-      description: 'Host, Guest, Intro/Outro Music, and SFX bed.',
+      description: 'Voice recording and spoken-word editing: Host, Guest, Intro / Music bed, and SFX.',
       tempo: 100,
       timeSig: [4, 4],
       tracks: [
@@ -226,16 +226,22 @@
   }
 
   let modalEl = null;
+  let prevFocusEl = null;
 
   function closeModal() {
     if (modalEl && modalEl.parentNode) {
       modalEl.parentNode.removeChild(modalEl);
     }
     modalEl = null;
+    const back = prevFocusEl;
+    prevFocusEl = null;
+    try { if (back && typeof back.focus === 'function') back.focus(); } catch (e) {}
   }
 
   function openModal() {
-    closeModal();
+    if (!modalEl && typeof document !== 'undefined') prevFocusEl = document.activeElement || null;
+    if (modalEl && modalEl.parentNode) modalEl.parentNode.removeChild(modalEl);
+    modalEl = null;
     const wrap = document.createElement('div');
     wrap.className = 'overlay';
     wrap.id = 'templatesModal';
@@ -258,7 +264,7 @@
     box.appendChild(title);
 
     const sub = document.createElement('p');
-    sub.textContent = 'Choose a starter template, save the current session as your default template, or collect external audio and SF2 files into the session folder.';
+    sub.textContent = 'Pick a starter layout to jump straight into making music, save your current track setup as your Default Template, or collect external audio and SoundFonts into this session folder.';
     box.appendChild(sub);
 
     const list = document.createElement('div');
@@ -361,6 +367,10 @@
     });
     document.body.appendChild(wrap);
     modalEl = wrap;
+    try {
+      const firstRow = list.children && list.children[0];
+      if (firstRow && typeof firstRow.focus === 'function') firstRow.focus();
+    } catch (e) {}
   }
 
   function wireButtons() {
