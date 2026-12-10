@@ -99,16 +99,30 @@
 
   /* a region from track_get_regions → a clip of the view's model */
   const baseName = (s) => (typeof s === 'string' ? s.split(/[\\/]/).pop() : '');   // the file's name, not where it lives
+  const hasPathSep = (s) => typeof s === 'string' && /[\\/]/.test(s);
+  function mergeSourcePath(clip, candidate) {
+    if (!clip || typeof candidate !== 'string') return;
+    const raw = candidate.trim();
+    if (!raw) return;
+    const prev = clip.sourcePath || clip.path || '';
+    if (!prev || hasPathSep(raw) || !hasPathSep(prev)) {
+      clip.sourcePath = raw;
+      clip.path = raw;
+    }
+  }
   HX.regionToClip = function (g, sr, bpm, sessionName) {
     const sb = (sr * 60) / bpm, start = g.startSample / sb, len = Math.max(1 / 64, g.lengthSamples / sb);
     const memo = readFadeMemo(g.regionId, sessionName);
     const hasLengths = !!(memo && memo.finS != null && memo.foutS != null);
+    const rawSource = String(g.sourcePath || g.filePath || g.path || g.sourceName || '').trim();
     const c = {
       id: g.regionId, name: g.name, start, len, gainDb: 0, kind: g.type === 'midi' ? 'midi' : 'audio', seed: HX.hash(g.regionId),
       source: baseName(g.sourceName), real: true, muted: !!g.muted, pos: g.startSample, lenS: g.lengthSamples, offS: 0,
       fadeIn: (hasLengths ? memo.finS : 64) / sb, fadeOut: (hasLengths ? memo.foutS : 64) / sb, fadesKnown: hasLengths,
       warped: !!g.warped, warpEngine: g.warpEngine || null, followTempo: !!g.followTempo,   /* live warp (js/warpctl.js) */
     };
+    if (!c.source && rawSource) c.source = baseName(rawSource);
+    mergeSourcePath(c, rawSource);
     if (memo && memo.shapeIn) c.fadeInShape = memo.shapeIn;
     if (memo && memo.shapeOut) c.fadeOutShape = memo.shapeOut;
     if (revIdMap.has(g.regionId)) c.reversed = !!revIdMap.get(g.regionId);
@@ -485,8 +499,17 @@
     const info = await HX.mcp.call('region_get_info', { regionId: c.id }, { quiet: true });
     if (!info) return;
     const f = findClipSafe(c.id);
+    const rawInfoSource = String(
+      info.sourcePath || info.filePath || info.path
+      || (info.audio && (info.audio.sourcePath || info.audio.filePath || info.audio.path))
+      || info.sourceName
+      || (info.audio && (info.audio.sourceName || info.audio.fileName))
+      || ''
+    ).trim();
     const src = baseName(info.sourceName || (info.audio && (info.audio.sourceName || info.audio.fileName)));   // the audio file the region plays, when the engine says
     if (src) c.source = src;
+    else if (!c.source && rawInfoSource) c.source = baseName(rawInfoSource);
+    mergeSourcePath(c, rawInfoSource);
     if (info.audio && typeof info.audio.gainDb === 'number') {
       const db = Math.round(info.audio.gainDb * 100) / 100;
       c.gainKnown = true;
@@ -613,6 +636,7 @@
     }
     HX.allTracks().forEach((t) => (t && t.clips || []).forEach((c) => {
       const o = keep && keep.get(c.id);
+      if (o && (o.sourcePath || o.path)) mergeSourcePath(c, o.sourcePath || o.path);
       if (o && o.reversed) c.reversed = true;
       if (o && o.fadeInShape && !c.fadeInShape) c.fadeInShape = o.fadeInShape;
       if (o && o.fadeOutShape && !c.fadeOutShape) c.fadeOutShape = o.fadeOutShape;
@@ -755,6 +779,7 @@
             name: n.name, start: n.start, len: lmInfo ? lmInfo.len : n.len, muted: n.muted, pos: n.pos, lenS: n.lenS,
             warped: n.warped, warpEngine: n.warpEngine, followTempo: n.followTempo,
           }, n.source ? { source: n.source } : {});
+          mergeSourcePath(o, n.sourcePath || n.path);
           if (lmInfo) {
             o.loop = true; o.loopBaseLen = lmInfo.baseLen; o.loopRepeats = lmInfo.repeats; o._loopCopyIds = lmInfo.copyIds;
           } else if (o.loop) {
@@ -2411,6 +2436,20 @@
     const ok = (r && r.imported) || [];
     if (ok.length) {
       await reloadKeepingHistory();
+      /* Preserve imported real disk paths on newly created audio clips when the engine returns only basenames. */
+      const newAudioClips = [];
+      for (const trk of HX.allTracks()) {
+        if (!trk || trk.isMaster || trk.isReturn) continue;
+        for (const c of (trk.clips || [])) {
+          if (!beforeClipIds.has(c.id) && c.kind === 'audio') newAudioClips.push(c);
+        }
+      }
+      for (const c of newAudioClips) {
+        if (hasPathSep(c.sourcePath || c.path)) continue;
+        const match = (paths || []).find((p) => baseName(p) === c.source || baseName(p).replace(/\.[^.]+$/, '') === c.name)
+          || ((paths && paths.length === 1 && newAudioClips.length === 1) ? paths[0] : '');
+        if (match) mergeSourcePath(c, match);
+      }
       const fresh = HX.allTracks().filter((t) => !before.has(t.id)).map((t) => t.id);
       const op = { trackId: t ? t.id : (fresh[0] || ''), param: 'regionImport', key: paths.join('\n'), before: null, after: { paths, trackIds: fresh, mode: args.mode } };
       S.history.push({ label: 'Import ' + paths.map((p) => p.split(/[\\/]/).pop()).join(', '), ops: [op], source: 'you', t: Date.now() });
@@ -2441,5 +2480,42 @@
       }
     }
     return r;
+  };
+
+  /* Audio clip context-menu extensions (Audio → MIDI + Stem Separation).
+     Deduplicates by label when HX.sliceMidi.menuItems also includes HX.stemSeparate.menuItems. */
+  HX.audioClipMenuItems = function (t, c) {
+    if (!c || c.kind !== 'audio') return [];
+    const out = [];
+    const seen = new Set();
+    const appendItems = (list) => {
+      if (!Array.isArray(list)) return;
+      for (let i = 0; i < list.length; i++) {
+        const item = list[i];
+        if (!item) continue;
+        if (item.sep) {
+          if (out.length && !out[out.length - 1].sep) out.push(item);
+          continue;
+        }
+        const key = item.label ? ('L:' + item.label) : '';
+        if (key && seen.has(key)) continue;
+        if (key) seen.add(key);
+        out.push(item);
+      }
+    };
+    if (HX.sliceMidi && typeof HX.sliceMidi.menuItems === 'function') {
+      appendItems(HX.sliceMidi.menuItems(t, c));
+    }
+    if (HX.stemSeparate && typeof HX.stemSeparate.menuItems === 'function') {
+      const stemItems = HX.stemSeparate.menuItems(t, c);
+      if (Array.isArray(stemItems) && stemItems.length) {
+        const hasNew = stemItems.some((si) => si && !si.sep && (!si.label || !seen.has('L:' + si.label)));
+        if (hasNew && out.length && !out[out.length - 1].sep && !(stemItems[0] && stemItems[0].sep)) {
+          out.push({ sep: true });
+        }
+        appendItems(stemItems);
+      }
+    }
+    return out;
   };
 })();

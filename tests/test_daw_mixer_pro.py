@@ -162,16 +162,21 @@ HX.toggleFreeze(t).then(function () {
   out.liveUnfreezeCall = HX._calls[1];
   /* master and return tracks cannot be frozen */
   out.masterIgnored = HX.toggleFreeze(HX.S.session.master) === undefined;
-  /* the engine freezes audio tracks only: a MIDI track is not sent, the toast points to Bounce in Place */
+  /* MIDI tracks now freeze in one click via track_bounce + mute/bypass and unfreeze cleanly */
   HX._calls = [];
   var toasts = [];
   HX.toast = function (m) { toasts.push(m); };
+  HX.S.session.dir = '/tmp/hypnomix-test-session';
   t.kind = 'midi';
-  out.midiIgnored = HX.toggleFreeze(t) === undefined;
-  out.midiCalls = HX._calls.length;
-  out.midiToast = toasts[0] || '';
-  out.midiFrozen = !!t.frozen;
-  print(JSON.stringify(out));
+  return HX.toggleFreeze(t).then(function () {
+    out.midiFreezeCalls = HX._calls.map(function (c) { return c[0]; });
+    out.midiToast = toasts[0] || '';
+    out.midiFrozen = !!t.frozen;
+    return HX.toggleFreeze(t);
+  }).then(function () {
+    out.midiUnfrozen = !!t.frozen;
+    print(JSON.stringify(out));
+  });
 });
 """, self.FILES)
         self.assertTrue(r["demoFrozen"])
@@ -181,10 +186,10 @@ HX.toggleFreeze(t).then(function () {
         self.assertEqual(r["liveFreezeCall"], ["track_freeze", {"track_id": "a"}])
         self.assertEqual(r["liveUnfreezeCall"], ["track_unfreeze", {"track_id": "a"}])
         self.assertTrue(r["masterIgnored"])
-        self.assertTrue(r["midiIgnored"])
-        self.assertEqual(r["midiCalls"], 0)
-        self.assertFalse(r["midiFrozen"])
-        self.assertIn("Bounce Track in Place", r["midiToast"])
+        self.assertIn("track_bounce", r["midiFreezeCalls"])
+        self.assertTrue(r["midiFrozen"])
+        self.assertFalse(r["midiUnfrozen"])
+        self.assertIn("Frozen MIDI track", r["midiToast"])
 
     def test_freeze_ui_and_badge_present(self):
         mx = read("js/mixer.js")

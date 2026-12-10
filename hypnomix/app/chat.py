@@ -408,6 +408,14 @@ TOOLS = [
                  "sheet": ("string", "full path of the song's lead sheet (sheet.json) inside the songs folder"),
                  "request": ("string", "the part request as JSON text ('' for summary)"),
                  "out": ("string", "make only: full path of a folder to write the takes into (new files), or '' to preview only")}),
+    dict(name="daw_render_and_measure",
+         description=("Read-only loudness and spectrum check: render a short mix excerpt (or read wav_path) and return "
+                      "LUFS, true peak, crest factor, stereo correlation, DC offset, and 32-band spectrum."),
+         params={
+             "start_sec": ("number", "Start time in seconds (0 for beginning)."),
+             "end_sec": ("number", "End time in seconds (0 for auto excerpt up to 30 s)."),
+             "wav_path": ("string", "Existing audio file path to measure, or '' to bounce the open session."),
+         }),
 ]
 
 
@@ -1089,8 +1097,33 @@ def tool(name, inp):
     return scrub(out if isinstance(out, str) else str(out))
 
 
+def _daw_render_and_measure_tool(inp):
+    from hypnomix.app import daw as DW, daw_assist as DA, daw_measure_render as DMR
+    raw = inp if isinstance(inp, dict) else {}
+    body = {}
+    wp = raw.get("wav_path")
+    if isinstance(wp, str) and wp.strip():
+        body["wav_path"] = wp.strip()
+    elif wp not in (None, ""):
+        body["wav_path"] = wp
+    if "start_sec" in raw and raw["start_sec"] not in (None, ""):
+        body["start_sec"] = raw["start_sec"]
+    if "end_sec" in raw and raw["end_sec"] not in (None, ""):
+        if not (isinstance(raw["end_sec"], (int, float)) and not isinstance(raw["end_sec"], bool) and float(raw["end_sec"]) == 0.0):
+            body["end_sec"] = raw["end_sec"]
+    for k in ("start_bar", "end_bar", "duration_sec", "bpm", "beats_per_bar"):
+        if k in raw and raw[k] not in (None, ""):
+            body[k] = raw[k]
+    code, res = DMR.render_and_measure(body, engine=DW.ENGINE)
+    if code != 200 or not res.get("ok"):
+        return f"error: {res.get('error') or 'could not measure audio'}"
+    return data(DA.home_short(json.dumps(res, ensure_ascii=False, separators=(",", ":"))))
+
+
 def _tool(name, inp):
     from hypnomix.app import server as S
+    if name == "daw_render_and_measure":
+        return _daw_render_and_measure_tool(inp)
     if name.startswith(DAW_PREFIX):
         return daw_tool(name, inp)
     try:
@@ -2381,6 +2414,9 @@ def _label(name, inp):
 def _label_text(name, inp):
     if name == "make_part":
         return f"make part ({inp.get('action', '')})"
+    if name == "daw_render_and_measure":
+        wp = inp.get("wav_path") if isinstance(inp, dict) else ""
+        return "render and measure" + (f" ({Path(str(wp)).name})" if wp else "")
     if name.startswith(DAW_PREFIX):
         t = (CHAT.get("daw_tools") or {}).get(name) or {}
         return f"engine: {t.get('engine') or name[len(DAW_PREFIX):]} " + json.dumps(inp or {}, ensure_ascii=False)[:200]

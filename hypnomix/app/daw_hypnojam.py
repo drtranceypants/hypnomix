@@ -1,0 +1,1247 @@
+"""HypnoMix Studio · Embedded Zero-Daemon HypnoJam (Magenta RealTime 3) Backend.
+
+Supervises the local Apple Silicon `hypnomix-mrt3d` accompaniment sidecar daemon
+and exposes the Studio HTTP routes:
+
+  GET  /api/daw/hypnojam/status  -> daemon status, availability, config, telemetry
+  GET  /api/daw/hypnojam/tracks  -> list open Studio tracks via engine MCP
+  POST /api/daw/hypnojam/start   -> auto-start daemon (or reuse running instance)
+  POST /api/daw/hypnojam/stop    -> cleanly stop Studio-managed daemon
+  POST /api/daw/hypnojam/config  -> validate & forward prompt/role/sliders
+  POST /api/daw/hypnojam/reset   -> reset live accompaniment groove context
+  POST /api/daw/hypnojam/setup   -> 1-click zero-feedback DAW jam & record setup
+"""
+from __future__ import annotations
+
+import atexit
+import json
+import math
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+from hypnomix.core import loopback, tools
+
+DEFAULT_PORT = 17393
+START_WAIT_TIMEOUT = 5.0
+POLL_INTERVAL = 0.15
+HTTP_TIMEOUT = 2.0
+BUDGET_MS = 40.0
+
+# Plugin parameter indices for HypnoJam (CLAP / VST3 / AUv2)
+PARAM_ROLE = 0
+PARAM_WET_MIX = 2
+PARAM_DRY_MIX = 3
+PARAM_INPUT_SOURCE = 4  # 0.0 = Main In, 1.0 = Sidechain
+
+# 0..7 Studio / plugin role index <-> daemon target_role (-1..6)
+ROLE_CATALOG: list[dict[str, Any]] = [
+    {"id": 0, "slug": "auto", "label": "Auto", "daemon_role": -1},
+    {"id": 1, "slug": "bass", "label": "Bass", "daemon_role": 0},
+    {"id": 2, "slug": "drums", "label": "Drums", "daemon_role": 1},
+    {"id": 3, "slug": "other", "label": "Keys / Pads / Chords", "daemon_role": 2},
+    {"id": 4, "slug": "bass_drums", "label": "Bass + Drums", "daemon_role": 3},
+    {"id": 5, "slug": "bass_other", "label": "Bass + Keys", "daemon_role": 4},
+    {"id": 6, "slug": "drums_other", "label": "Texture / Percussion", "daemon_role": 5},
+    {"id": 7, "slug": "full_band", "label": "Full Band", "daemon_role": 6},
+]
+
+_ROLE_TO_DAEMON = {r["id"]: r["daemon_role"] for r in ROLE_CATALOG}
+_DAEMON_TO_ROLE = {r["daemon_role"]: r["id"] for r in ROLE_CATALOG}
+
+DEFAULT_CONFIG: dict[str, Any] = {
+    "prompt": "tight organic acoustic drums following my groove",
+    "role": 2,
+    "role_strength": 3.6,
+    "audio_follow": 0.6,
+    "style_strength": 1.4,
+    "creativity": 1.0,
+    "temperature": 1.0,
+    "mirror": 0.0,
+}
+
+_SLIDER_BOUNDS: dict[str, tuple[float, float]] = {
+    "temperature": (0.05, 2.0),
+    "creativity": (0.05, 2.0),
+    "role_strength": (-1.0, 6.0),
+    "audio_follow": (0.0, 4.0),
+    "style_strength": (0.0, 4.0),
+    "mirror": (0.0, 1.0),
+}
+
+_LOCK = threading.RLock()
+_MANAGED_PROC: subprocess.Popen[Any] | None = None
+_MANAGED_PID: int | None = None
+_MANAGED_LOG_FH: Any = None
+_CONFIG: dict[str, Any] = dict(DEFAULT_CONFIG)
+_LAST_ERROR: str = ""
+_LEGACY_DAEMON_API: bool = False
+
+
+# ---------------------------------------------------------------------------
+# Platform, Binary & Weights Discovery
+# ---------------------------------------------------------------------------
+
+def is_apple_silicon() -> bool:
+    """True on Apple Silicon macOS (M1/M2/M3/M4) where MLX real-time inference runs."""
+    return sys.platform == "darwin" and platform.machine().lower() in ("arm64", "aarch64")
+
+
+def daemon_port() -> int:
+    """Configured loopback port for hypnomix-mrt3d (default 17393)."""
+    raw = os.environ.get("HYPNOMIX_MRT3D_PORT", "").strip()
+    if raw:
+        try:
+            port = int(raw)
+            if 1 <= port <= 65535:
+                return port
+        except ValueError:
+            pass
+    return DEFAULT_PORT
+
+
+def daemon_base_url() -> str:
+    """Loopback base URL for hypnomix-mrt3d (respects HYPNOMIX_MRT3D_URL & HYPNOMIX_MRT3D_PORT)."""
+    raw = os.environ.get("HYPNOMIX_MRT3D_URL", "").strip().rstrip("/")
+    if raw:
+        if not loopback.is_loopback(raw):
+            raise ValueError(f"HYPNOMIX_MRT3D_URL must point to loopback (got {raw!r})")
+        return raw
+    return f"http://127.0.0.1:{daemon_port()}"
+
+
+def _effective_port(base_url: str) -> int:
+    parsed = urllib.parse.urlparse(base_url)
+    if parsed.port:
+        return int(parsed.port)
+    return daemon_port()
+
+
+def _hypnomix_home() -> Path:
+    env_home = os.environ.get("HYPNOMIX_HOME", "").strip()
+    if env_home:
+        return Path(env_home).expanduser()
+    return Path.home() / ".hypnomix"
+
+
+def find_daemon_binary() -> str | None:
+    """Locate the `hypnomix-mrt3d` binary across env override, app bundle, PATH, and App Support."""
+    candidates: list[Path] = []
+
+    env_bin = os.environ.get("HYPNOMIX_MRT3D_BIN", "").strip()
+    if env_bin:
+        candidates.append(Path(env_bin).expanduser())
+
+    try:
+        exe_parent = Path(sys.executable).resolve().parent
+        candidates.append(exe_parent / "hypnomix-mrt3d")
+        candidates.append(exe_parent / "bin" / "hypnomix-mrt3d")
+        candidates.append(exe_parent.parent / "Resources" / "bin" / "hypnomix-mrt3d")
+    except OSError:
+        pass
+
+    try:
+        repo_bin = Path(__file__).resolve().parents[2] / "bin" / "hypnomix-mrt3d"
+        candidates.append(repo_bin)
+    except (IndexError, OSError):
+        pass
+
+    which_bin = shutil.which("hypnomix-mrt3d")
+    if which_bin:
+        candidates.append(Path(which_bin))
+
+    candidates.append(
+        Path.home() / "Library" / "Application Support" / "HypnoMix" / "bin" / "hypnomix-mrt3d"
+    )
+    candidates.append(_hypnomix_home() / "bin" / "hypnomix-mrt3d")
+
+    for cand in candidates:
+        try:
+            if cand.is_file():
+                return str(cand)
+        except OSError:
+            continue
+    return None
+
+
+def _weights_dir_valid(path: Path) -> bool:
+    """True when `path` is a directory containing Magenta RealTime 3 model files."""
+    try:
+        if not path.is_dir():
+            return False
+        if (path / "models" / "mrt3_base" / "mrt3_base.mlxfn").is_file():
+            return True
+        if (path / "mrt3_base.mlxfn").is_file():
+            return True
+        models_sub = path / "models"
+        if models_sub.is_dir() and any(models_sub.iterdir()):
+            return True
+        for child in path.iterdir():
+            if child.is_file() and child.suffix.lower() in (".mlxfn", ".tflite", ".safetensors", ".bin"):
+                return True
+    except OSError:
+        return False
+    return False
+
+
+def find_weights_dir() -> str | None:
+    """Locate the Magenta RealTime 3 weights directory."""
+    candidates: list[Path] = []
+    env_weights = os.environ.get("HYPNOMIX_MRT3_WEIGHTS", "").strip()
+    if env_weights:
+        candidates.append(Path(env_weights).expanduser())
+    candidates.append(Path.home() / "Documents" / "Magenta" / "magenta-rt-v3")
+
+    for cand in candidates:
+        if _weights_dir_valid(cand):
+            return str(cand)
+    return None
+
+
+def _unavailable_details(
+    apple_silicon: bool,
+    binary: str | None,
+    weights_dir: str | None,
+) -> tuple[str, str]:
+    if not apple_silicon:
+        return (
+            "HypnoJam real-time accompaniment requires an Apple Silicon Mac (M1/M2/M3/M4) for local MLX inference.",
+            "Explore the HypnoJam workflow in Demo mode on this computer, or use Groove Drummer and Studio instruments.",
+        )
+    if not binary:
+        return (
+            "HypnoJam sidecar binary (hypnomix-mrt3d) was not found.",
+            "Install hypnomix-mrt3d into ~/Library/Application Support/HypnoMix/bin/hypnomix-mrt3d or set HYPNOMIX_MRT3D_BIN.",
+        )
+    if not weights_dir:
+        return (
+            "Magenta RealTime 3 weights were not found.",
+            "Place Magenta RealTime 3 weights in ~/Documents/Magenta/magenta-rt-v3/ or set HYPNOMIX_MRT3_WEIGHTS.",
+        )
+    return "", ""
+
+
+# ---------------------------------------------------------------------------
+# Loopback HTTP Client to hypnomix-mrt3d
+# ---------------------------------------------------------------------------
+
+def _daemon_http_get(path: str, timeout: float = HTTP_TIMEOUT) -> tuple[int, dict[str, Any] | None]:
+    url = f"{daemon_base_url()}{path}"
+    req = urllib.request.Request(url, method="GET")
+    try:
+        with loopback.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            data = json.loads(raw) if raw.strip() else {}
+            return int(resp.status), data if isinstance(data, dict) else {"value": data}
+    except urllib.error.HTTPError as exc:
+        try:
+            raw = exc.read().decode("utf-8", errors="replace")
+            data = json.loads(raw) if raw.strip() else {}
+        except Exception:
+            data = {"error": str(exc)}
+        return int(exc.code), data if isinstance(data, dict) else {"error": str(exc)}
+    except Exception:
+        return 0, None
+
+
+def _daemon_http_post(
+    path: str,
+    payload: dict[str, Any],
+    timeout: float = HTTP_TIMEOUT,
+) -> tuple[int, dict[str, Any] | None]:
+    url = f"{daemon_base_url()}{path}"
+    raw_body = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=raw_body,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with loopback.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            data = json.loads(raw) if raw.strip() else {}
+            return int(resp.status), data if isinstance(data, dict) else {"value": data}
+    except urllib.error.HTTPError as exc:
+        try:
+            raw = exc.read().decode("utf-8", errors="replace")
+            data = json.loads(raw) if raw.strip() else {}
+        except Exception:
+            data = {"error": str(exc)}
+        return int(exc.code), data if isinstance(data, dict) else {"error": str(exc)}
+    except Exception:
+        return 0, None
+
+
+def _probe_daemon(timeout: float = 0.8) -> dict[str, Any] | None:
+    code, data = _daemon_http_get("/status", timeout=timeout)
+    if code == 200 and isinstance(data, dict):
+        return data
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Input Validation
+# ---------------------------------------------------------------------------
+
+def _parse_finite_float(val: Any, name: str, lo: float | None = None, hi: float | None = None) -> float:
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        raise ValueError(f"{name} must be a finite number")
+    num = float(val)
+    if not math.isfinite(num):
+        raise ValueError(f"{name} must be finite")
+    if lo is not None and num < lo:
+        raise ValueError(f"{name} must be >= {lo}")
+    if hi is not None and num > hi:
+        raise ValueError(f"{name} must be <= {hi}")
+    return num
+
+
+def _parse_role(val: Any) -> int:
+    if isinstance(val, bool) or not isinstance(val, int):
+        raise ValueError("role must be an integer between 0 and 7")
+    if val < 0 or val > 7:
+        raise ValueError(f"role must be between 0 and 7 (got {val})")
+    return int(val)
+
+
+def _parse_prompt(val: Any) -> str:
+    if not isinstance(val, str):
+        raise ValueError("prompt must be a string")
+    cleaned = val.strip()
+    if len(cleaned) > 512:
+        raise ValueError("prompt is too long (max 512 characters)")
+    return cleaned[:255]
+
+
+def _validate_config_patch(body: Any) -> dict[str, Any]:
+    if not isinstance(body, dict):
+        raise ValueError("request body must be a JSON object")
+
+    patch: dict[str, Any] = {}
+    if "prompt" in body and body["prompt"] is not None:
+        patch["prompt"] = _parse_prompt(body["prompt"])
+    if "role" in body and body["role"] is not None:
+        patch["role"] = _parse_role(body["role"])
+
+    for key, (lo, hi) in _SLIDER_BOUNDS.items():
+        if key in body and body[key] is not None:
+            patch[key] = _parse_finite_float(body[key], key, lo=lo, hi=hi)
+
+    if "creativity" in patch and "temperature" not in patch:
+        patch["temperature"] = patch["creativity"]
+    elif "temperature" in patch and "creativity" not in patch:
+        patch["creativity"] = patch["temperature"]
+
+    return patch
+
+
+# ---------------------------------------------------------------------------
+# Process Supervision & Lifecycle
+# ---------------------------------------------------------------------------
+
+def _is_managed_alive_locked() -> bool:
+    global _MANAGED_PROC, _MANAGED_PID, _MANAGED_LOG_FH
+    if _MANAGED_PROC is None:
+        return False
+    if _MANAGED_PROC.poll() is not None:
+        _MANAGED_PROC = None
+        _MANAGED_PID = None
+        if _MANAGED_LOG_FH is not None:
+            try:
+                _MANAGED_LOG_FH.close()
+            except Exception:
+                pass
+            _MANAGED_LOG_FH = None
+        return False
+    return True
+
+
+def _open_daemon_log() -> tuple[Any, str]:
+    log_dir = _hypnomix_home()
+    try:
+        log_dir.mkdir(parents=True, exist_ok=True)
+        log_path = log_dir / "hypnomix-mrt3d.log"
+        fh = open(log_path, "a", encoding="utf-8")
+        return fh, str(log_path)
+    except OSError:
+        fallback = Path(tempfile.gettempdir()) / "hypnomix-mrt3d.log"
+        fh = open(fallback, "a", encoding="utf-8")
+        return fh, str(fallback)
+
+
+def shutdown() -> bool:
+    """Cleanly terminate any hypnomix-mrt3d process spawned by Studio.
+
+    Never terminates an externally started daemon that Studio did not spawn.
+    Returns True if a managed process was terminated, False otherwise.
+    """
+    global _MANAGED_PROC, _MANAGED_PID, _MANAGED_LOG_FH
+    with _LOCK:
+        proc = _MANAGED_PROC
+        log_fh = _MANAGED_LOG_FH
+        _MANAGED_PROC = None
+        _MANAGED_PID = None
+        _MANAGED_LOG_FH = None
+
+    stopped = False
+    if proc is not None:
+        try:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=3.0)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    try:
+                        proc.wait(timeout=1.5)
+                    except Exception:
+                        pass
+                stopped = True
+        except Exception:
+            pass
+
+    if log_fh is not None:
+        try:
+            log_fh.close()
+        except Exception:
+            pass
+    return stopped
+
+
+atexit.register(shutdown)
+
+
+def _normalize_daemon_role(raw_role: Any) -> int:
+    try:
+        r = int(raw_role)
+    except (TypeError, ValueError):
+        return int(_CONFIG["role"])
+    if r == -1:
+        return 0
+    if _LEGACY_DAEMON_API and r in _DAEMON_TO_ROLE:
+        return _DAEMON_TO_ROLE[r]
+    if 0 <= r <= 7:
+        return r
+    return int(_CONFIG["role"])
+
+
+def _safe_float_or_none(val: Any) -> float | None:
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        return None
+    f = float(val)
+    return round(f, 2) if math.isfinite(f) else None
+
+
+def get_status() -> dict[str, Any]:
+    """Return structured HypnoJam daemon availability, state, config, and telemetry."""
+    apple_silicon = is_apple_silicon()
+    binary = find_daemon_binary()
+    weights_dir = find_weights_dir()
+    base_url = daemon_base_url()
+    port = _effective_port(base_url)
+
+    with _LOCK:
+        managed = _is_managed_alive_locked()
+        cfg = dict(_CONFIG)
+        last_err = _LAST_ERROR
+
+    remote = _probe_daemon(timeout=0.8)
+    running = remote is not None
+    available = bool(running or (apple_silicon and binary and weights_dir))
+    reason = ""
+    setup_hint = ""
+    if not available:
+        reason, setup_hint = _unavailable_details(apple_silicon, binary, weights_dir)
+
+    busy_ms: float | None = None
+    frame_ms: float | None = None
+    latency_ms: float | None = None
+    frames_generated = 0
+    resync_events = 0
+    text_encoder_status = 0
+    daemon_pid: int | None = None
+    state = "standby" if available else "unavailable"
+    starting = False
+
+    if remote is not None:
+        remote_state = str(remote.get("state") or "running").strip().lower()
+        state = remote_state or "running"
+        starting = state in ("loading", "priming")
+        if isinstance(remote.get("prompt"), str) and remote["prompt"].strip():
+            cfg["prompt"] = remote["prompt"].strip()
+        if "role" in remote and remote["role"] is not None:
+            cfg["role"] = _normalize_daemon_role(remote["role"])
+        for k, rkey in (
+            ("role_strength", "role_strength"),
+            ("audio_follow", "audio_follow"),
+            ("style_strength", "style_strength"),
+            ("temperature", "temperature"),
+            ("creativity", "creativity"),
+            ("mirror", "mirror"),
+        ):
+            rv = _safe_float_or_none(remote.get(rkey))
+            if rv is not None:
+                cfg[k] = rv
+        busy_ms = _safe_float_or_none(remote.get("busy_ms"))
+        frame_ms = _safe_float_or_none(remote.get("frame_ms"))
+        latency_ms = _safe_float_or_none(remote.get("latency_ms"))
+        if latency_ms is None and frame_ms is not None:
+            latency_ms = frame_ms
+        elif latency_ms is None and busy_ms is not None:
+            latency_ms = busy_ms
+        try:
+            frames_generated = int(remote.get("frames_generated") or 0)
+        except (TypeError, ValueError):
+            frames_generated = 0
+        try:
+            resync_events = int(remote.get("resync_events") or 0)
+        except (TypeError, ValueError):
+            resync_events = 0
+        try:
+            text_encoder_status = int(remote.get("text_encoder_status") or 0)
+        except (TypeError, ValueError):
+            text_encoder_status = 0
+        try:
+            pid_val = int(remote.get("pid") or 0)
+            daemon_pid = pid_val if pid_val > 0 else None
+        except (TypeError, ValueError):
+            daemon_pid = None
+    elif managed:
+        state = "loading"
+        starting = True
+        with _LOCK:
+            daemon_pid = _MANAGED_PID
+    elif last_err and available:
+        state = "error"
+
+    return {
+        "ok": True,
+        "available": available,
+        "running": running,
+        "starting": starting,
+        "managed": bool(managed),
+        "state": state,
+        "apple_silicon": apple_silicon,
+        "binary": binary,
+        "weights_dir": weights_dir,
+        "url": base_url,
+        "port": port,
+        "reason": reason,
+        "setup_hint": setup_hint,
+        "prompt": cfg["prompt"],
+        "role": cfg["role"],
+        "roles": list(ROLE_CATALOG),
+        "config": cfg,
+        "telemetry": {
+            "busy_ms": busy_ms,
+            "frame_ms": frame_ms,
+            "latency_ms": latency_ms,
+            "frames_generated": frames_generated,
+            "resync_events": resync_events,
+            "text_encoder_status": text_encoder_status,
+            "pid": daemon_pid,
+            "budget_ms": BUDGET_MS,
+        },
+        "busy_ms": busy_ms,
+        "frame_ms": frame_ms,
+        "latency_ms": latency_ms,
+        "error": last_err,
+    }
+
+
+def _forward_config_to_daemon(patch: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    """Forward validated config patch to daemon `/config`, with fallback to `/prompt` + `/params`."""
+    global _LEGACY_DAEMON_API
+    if not patch:
+        return 200, {"ok": True}
+
+    code, data = _daemon_http_post("/config", patch, timeout=HTTP_TIMEOUT)
+    if code == 200:
+        _LEGACY_DAEMON_API = False
+        return 200, data or {"ok": True}
+
+    if code == 404:
+        # Backward compatibility with builds that expose /prompt and /params instead of /config
+        _LEGACY_DAEMON_API = True
+        if "prompt" in patch and patch["prompt"]:
+            pcode, pdata = _daemon_http_post("/prompt", {"text": patch["prompt"]}, timeout=HTTP_TIMEOUT)
+            if pcode not in (200, 0):
+                return pcode, pdata or {"ok": False, "error": f"daemon /prompt returned HTTP {pcode}"}
+        params_payload: dict[str, Any] = {}
+        if "role" in patch:
+            params_payload["role"] = _ROLE_TO_DAEMON.get(int(patch["role"]), 0)
+        if "role_strength" in patch:
+            params_payload["cfg_role"] = patch["role_strength"]
+        if "audio_follow" in patch:
+            params_payload["cfg_audio"] = patch["audio_follow"]
+        if "style_strength" in patch:
+            params_payload["cfg_style"] = patch["style_strength"]
+        if "temperature" in patch:
+            params_payload["temperature"] = patch["temperature"]
+        if "mirror" in patch:
+            params_payload["mirror"] = patch["mirror"]
+        if params_payload:
+            rcode, rdata = _daemon_http_post("/params", params_payload, timeout=HTTP_TIMEOUT)
+            if rcode != 200:
+                return rcode or 502, rdata or {"ok": False, "error": "daemon /params request failed"}
+        return 200, {"ok": True, "compat": "legacy_params"}
+
+    if code == 0:
+        return 0, {"ok": False, "error": "daemon not reachable"}
+    return code, data or {"ok": False, "error": f"daemon returned HTTP {code}"}
+
+
+def ensure_started(
+    prompt: str | None = None,
+    role: int | None = None,
+    wait_timeout: float | None = None,
+) -> dict[str, Any]:
+    """Ensure the HypnoJam daemon is running (reusing external or spawning managed on Apple Silicon)."""
+    global _MANAGED_PROC, _MANAGED_PID, _MANAGED_LOG_FH, _LAST_ERROR
+
+    patch: dict[str, Any] = {}
+    if prompt is not None:
+        patch["prompt"] = _parse_prompt(prompt)
+    if role is not None:
+        patch["role"] = _parse_role(role)
+
+    with _LOCK:
+        _CONFIG.update(patch)
+        active_prompt = str(_CONFIG["prompt"])
+        active_role = int(_CONFIG["role"])
+
+    # 1. Reuse already-running daemon if reachable (managed=False if external)
+    existing = _probe_daemon(timeout=0.8)
+    if existing is not None:
+        if patch:
+            _forward_config_to_daemon(patch)
+        return get_status()
+
+    # 2. Check platform + binary + weights before attempting spawn
+    apple_silicon = is_apple_silicon()
+    binary = find_daemon_binary()
+    weights_dir = find_weights_dir()
+    if not (apple_silicon and binary and weights_dir):
+        return get_status()
+
+    base_url = daemon_base_url()
+    port = _effective_port(base_url)
+    daemon_role = _ROLE_TO_DAEMON.get(active_role, 1)
+
+    cmd = [
+        binary,
+        "--port", str(port),
+        "--prompt", active_prompt,
+        "--role", str(daemon_role),
+    ]
+    wpath = Path(weights_dir)
+    if (wpath / "models" / "mrt3_base").is_dir():
+        cmd.extend(["--model-dir", str(wpath / "models" / "mrt3_base")])
+    if (wpath / "resources").is_dir():
+        cmd.extend(["--resources-dir", str(wpath / "resources")])
+
+    with _LOCK:
+        # Double-check inside lock so concurrent callers do not double-spawn
+        if _is_managed_alive_locked():
+            proc = _MANAGED_PROC
+        else:
+            _LAST_ERROR = ""
+            log_fh, _ = _open_daemon_log()
+            try:
+                proc = subprocess.Popen(
+                    cmd,
+                    stdout=log_fh,
+                    stderr=log_fh,
+                    start_new_session=True,
+                    **tools.no_window_kwargs(),
+                )
+            except OSError as exc:
+                try:
+                    log_fh.close()
+                except Exception:
+                    pass
+                _LAST_ERROR = f"Failed to launch hypnomix-mrt3d: {exc}"
+                return get_status()
+            _MANAGED_PROC = proc
+            _MANAGED_PID = proc.pid
+            _MANAGED_LOG_FH = log_fh
+
+    # 3. Wait briefly for readiness without blocking indefinitely
+    limit = START_WAIT_TIMEOUT if wait_timeout is None else max(0.0, float(wait_timeout))
+    deadline = time.monotonic() + limit
+    while True:
+        if proc is not None and proc.poll() is not None:
+            rc = proc.returncode
+            with _LOCK:
+                _is_managed_alive_locked()
+                _LAST_ERROR = f"hypnomix-mrt3d exited early with status {rc}"
+            break
+        st = _probe_daemon(timeout=0.4)
+        if st is not None:
+            st_name = str(st.get("state") or "running").lower()
+            if st_name == "running" or time.monotonic() >= deadline:
+                break
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(min(POLL_INTERVAL, max(0.01, deadline - time.monotonic())))
+
+    return get_status()
+
+
+def stop_daemon() -> dict[str, Any]:
+    """Stop the Studio-managed daemon process cleanly (never kills external user daemons)."""
+    with _LOCK:
+        was_managed = _is_managed_alive_locked()
+
+    if not was_managed:
+        st = get_status()
+        note = (
+            "HypnoJam daemon was started externally; Studio left it running."
+            if st["running"]
+            else "HypnoJam daemon is already stopped."
+        )
+        return {**st, "stopped": False, "note": note}
+
+    stopped = shutdown()
+    st = get_status()
+    return {**st, "stopped": bool(stopped), "note": "Stopped Studio-managed HypnoJam daemon."}
+
+
+def apply_config(body: Any) -> tuple[int, dict[str, Any]]:
+    """Validate conditioning config and forward to hypnomix-mrt3d `/config`."""
+    try:
+        patch = _validate_config_patch(body)
+    except ValueError as exc:
+        return 400, {"ok": False, "error": str(exc)}
+
+    with _LOCK:
+        _CONFIG.update(patch)
+        current_cfg = dict(_CONFIG)
+
+    code, resp = _forward_config_to_daemon(patch)
+    if code == 200:
+        return 200, {
+            "ok": True,
+            "applied": True,
+            "running": True,
+            "config": current_cfg,
+            "daemon_response": resp,
+        }
+    if code == 0:
+        return 200, {
+            "ok": True,
+            "applied": False,
+            "running": False,
+            "config": current_cfg,
+            "note": "Configuration saved; it will apply automatically when HypnoJam starts.",
+        }
+    return (400 if code == 400 else 502), {
+        "ok": False,
+        "error": str(resp.get("error") or f"daemon config update failed (HTTP {code})"),
+        "config": current_cfg,
+    }
+
+
+def reset_context() -> tuple[int, dict[str, Any]]:
+    """Reset live accompaniment groove context on hypnomix-mrt3d."""
+    code, resp = _daemon_http_post("/reset", {}, timeout=HTTP_TIMEOUT)
+    if code == 200:
+        return 200, {"ok": True, "reset": True, "running": True, "daemon_response": resp}
+    if code == 404:
+        # Fallback for legacy daemon builds without /reset: briefly pause/unpause
+        _daemon_http_post("/params", {"paused": 1}, timeout=HTTP_TIMEOUT)
+        rcode, rdata = _daemon_http_post("/params", {"paused": 0}, timeout=HTTP_TIMEOUT)
+        if rcode == 200:
+            return 200, {"ok": True, "reset": True, "running": True, "compat": "pause_resume", "daemon_response": rdata}
+    if code == 0:
+        return 200, {
+            "ok": True,
+            "reset": True,
+            "running": False,
+            "note": "HypnoJam daemon is not running; local groove state reset.",
+        }
+    return 502, {"ok": False, "error": str((resp or {}).get("error") or f"reset failed (HTTP {code})")}
+
+
+# ---------------------------------------------------------------------------
+# Engine MCP Bridge & 1-Click Zero-Feedback DAW Jam & Record Setup
+# ---------------------------------------------------------------------------
+
+def _resolve_engine(engine: Any = None) -> Any:
+    if engine is not None:
+        return engine
+    try:
+        from hypnomix.app import daw as DW
+        return getattr(DW, "ENGINE", None)
+    except Exception:
+        return None
+
+
+def _engine_connected(engine: Any) -> bool:
+    if engine is None:
+        return False
+    conn = getattr(engine, "connected", None)
+    if callable(conn):
+        try:
+            return bool(conn())
+        except Exception:
+            return False
+    return bool(conn)
+
+
+def _unwrap_mcp_result(res: Any, tool_name: str) -> dict[str, Any]:
+    if isinstance(res, tuple) and len(res) == 2:
+        raw = res[1]
+        if isinstance(raw, (bytes, bytearray)):
+            raw = raw.decode("utf-8", errors="replace")
+        if isinstance(raw, str):
+            res = json.loads(raw or "{}")
+        elif isinstance(raw, dict):
+            res = raw
+    if isinstance(res, dict) and "result" in res and isinstance(res["result"], dict):
+        res = res["result"]
+    if not isinstance(res, dict):
+        return {"value": res}
+    if res.get("isError"):
+        txt = ""
+        for item in res.get("content") or []:
+            if isinstance(item, dict) and item.get("type") == "text":
+                txt += str(item.get("text") or "")
+        raise RuntimeError(f"Tool {tool_name} failed: {txt or res}")
+    if "structuredContent" in res and res["structuredContent"] is not None:
+        sc = res["structuredContent"]
+        return sc if isinstance(sc, dict) else {"value": sc}
+    for item in res.get("content") or []:
+        if isinstance(item, dict) and item.get("type") == "text":
+            txt = str(item.get("text") or "")
+            try:
+                parsed = json.loads(txt)
+                return parsed if isinstance(parsed, dict) else {"value": parsed}
+            except ValueError:
+                return {"text": txt}
+    return res
+
+
+def _engine_mcp_call(
+    engine: Any,
+    name: str,
+    arguments: dict[str, Any] | None = None,
+    timeout: float | None = None,
+) -> dict[str, Any]:
+    params = {"name": name, "arguments": arguments or {}}
+    if timeout is not None:
+        try:
+            raw = engine.call("tools/call", params, timeout=timeout)
+        except TypeError:
+            raw = engine.call("tools/call", params)
+    else:
+        raw = engine.call("tools/call", params)
+    return _unwrap_mcp_result(raw, name)
+
+
+def _fetch_engine_tracks(engine: Any) -> list[dict[str, Any]]:
+    data = _engine_mcp_call(engine, "tracks_list", {"includeHidden": False})
+    tracks = data.get("tracks")
+    return tracks if isinstance(tracks, list) else []
+
+
+def list_tracks(engine: Any = None) -> dict[str, Any]:
+    """List open Studio tracks via engine MCP when connected, else empty list."""
+    eng = _resolve_engine(engine)
+    if not _engine_connected(eng):
+        return {"ok": True, "connected": False, "tracks": []}
+    try:
+        tracks = _fetch_engine_tracks(eng)
+    except Exception as exc:
+        return {"ok": True, "connected": False, "tracks": [], "error": str(exc)}
+    simple = [
+        {
+            "id": str(t["id"]),
+            "name": str(t.get("name") or ""),
+            "type": str(t.get("type") or ""),
+        }
+        for t in tracks
+        if isinstance(t, dict) and "id" in t and t.get("name") != "Master"
+    ]
+    return {"ok": True, "connected": True, "tracks": simple}
+
+
+def _find_hypnojam_plugin(engine: Any) -> dict[str, Any] | None:
+    res = _engine_mcp_call(engine, "plugin_list_available", {"search": "HypnoJam"})
+    plugs = res.get("plugins") or []
+    if not plugs:
+        try:
+            _engine_mcp_call(engine, "plugin_rescan", {"force": False, "timeoutSec": 45}, timeout=60.0)
+        except Exception:
+            pass
+        res = _engine_mcp_call(engine, "plugin_list_available", {"search": "HypnoJam"})
+        plugs = res.get("plugins") or []
+    if not plugs:
+        return None
+    for pref in ("CLAP", "AudioUnit", "AU", "VST3"):
+        for plug in plugs:
+            if pref.lower() in str(plug.get("type") or "").lower():
+                return plug
+    return plugs[0]
+
+
+def _extract_created_id(resp: dict[str, Any], engine: Any, fallback_name: str) -> str:
+    created = resp.get("buses") or resp.get("tracks") or resp.get("created") or []
+    if isinstance(created, list) and created and isinstance(created[0], dict) and created[0].get("id") is not None:
+        return str(created[0]["id"])
+    if resp.get("id") is not None:
+        return str(resp["id"])
+    tracks = _fetch_engine_tracks(engine)
+    matches = [t for t in tracks if t.get("name") == fallback_name]
+    if not matches:
+        raise RuntimeError(f"Could not find newly created route '{fallback_name}'")
+    return str(matches[-1]["id"])
+
+
+def run_setup(body: Any, engine: Any = None) -> tuple[int, dict[str, Any]]:
+    """1-Click Zero-Feedback DAW Jam & Record Setup inside HypnoMix Studio."""
+    if body is None:
+        body = {}
+    if not isinstance(body, dict):
+        return 400, {"ok": False, "error": "request body must be a JSON object"}
+
+    try:
+        cfg_patch = _validate_config_patch(body)
+    except ValueError as exc:
+        return 400, {"ok": False, "error": str(exc)}
+
+    source_track = str(body.get("source_track") or "all_music").strip() or "all_music"
+    if "arm_record" in body:
+        arm_record = bool(body.get("arm_record"))
+    elif "record_jam" in body:
+        arm_record = bool(body.get("record_jam"))
+    else:
+        arm_record = True
+    auto_start = bool(body.get("auto_start", True))
+
+    with _LOCK:
+        _CONFIG.update(cfg_patch)
+        active_prompt = str(_CONFIG["prompt"])
+        active_role = int(_CONFIG["role"])
+
+    # Auto-start local daemon if available (gracefully reports status if unavailable)
+    if auto_start:
+        daemon_st = ensure_started(prompt=active_prompt, role=active_role)
+    else:
+        daemon_st = get_status()
+
+    if daemon_st.get("running") and cfg_patch:
+        _forward_config_to_daemon(cfg_patch)
+
+    eng = _resolve_engine(engine)
+    if not _engine_connected(eng):
+        steps = [
+            "Studio engine is offline (Demo mode): previewing zero-feedback HypnoJam routing locally.",
+            "Prepared 'HypnoJam AI' stereo bus (HypnoJam plugin: Input=Sidechain, Dry=0%, Wet=100%).",
+        ]
+        if source_track == "new":
+            steps.insert(1, "Prepared stereo 'Jam Input' track feeding 'HypnoJam AI' post-fader at 0 dB.")
+        else:
+            steps.insert(1, "Routed music tracks to 'HypnoJam AI' (excluding Master, AI bus, and Rec track).")
+        if arm_record:
+            steps.append("Prepared armed 'HypnoJam Rec' track recording from 'HypnoJam AI' (monitoring=disk).")
+        return 200, {
+            "ok": True,
+            "connected": False,
+            "demo": True,
+            "source_track": source_track,
+            "arm_record": arm_record,
+            "ai_bus_id": "hypnojam_ai",
+            "rec_track_id": "hypnojam_rec" if arm_record else None,
+            "source_ids": [],
+            "plugin_inserted": False,
+            "sends_added": 0,
+            "armed": arm_record,
+            "daemon": daemon_st,
+            "steps": steps,
+            "note": "HypnoMix Studio engine is not connected; created local Demo routing.",
+        }
+
+    # Live connected engine: perform zero-feedback MCP setup
+    steps: list[str] = []
+    try:
+        tracks = _fetch_engine_tracks(eng)
+        by_name = {str(t.get("name") or ""): t for t in tracks if isinstance(t, dict)}
+        by_id = {str(t["id"]): t for t in tracks if isinstance(t, dict) and "id" in t}
+
+        # 1. Resolve source track(s) that feed HypnoJam (strictly zero feedback)
+        source_ids: list[str] = []
+        if source_track == "new":
+            if "Jam Input" in by_name:
+                src_id = str(by_name["Jam Input"]["id"])
+                steps.append(f"Reused existing 'Jam Input' track (id {src_id})")
+            else:
+                created = _engine_mcp_call(
+                    eng,
+                    "tracks_add",
+                    {"type": "audio", "count": 1, "name": "Jam Input", "inputChannels": 2, "outputChannels": 2},
+                )
+                src_id = _extract_created_id(created, eng, "Jam Input")
+                try:
+                    _engine_mcp_call(eng, "track_set_monitoring", {"track_id": src_id, "mode": "in"})
+                except Exception:
+                    pass
+                steps.append(f"Created stereo audio track 'Jam Input' (id {src_id})")
+            source_ids = [src_id]
+        elif source_track == "all_music":
+            for tr in tracks:
+                nm = str(tr.get("name") or "")
+                tp = str(tr.get("type") or "")
+                if nm in ("Master", "HypnoJam AI", "HypnoJam Rec"):
+                    continue
+                if tp in ("audio_track", "midi_track", "audio", "midi"):
+                    source_ids.append(str(tr["id"]))
+            if not source_ids:
+                # Session has no music tracks yet: create 'Jam Input' so there is a live feed
+                created = _engine_mcp_call(
+                    eng,
+                    "tracks_add",
+                    {"type": "audio", "count": 1, "name": "Jam Input", "inputChannels": 2, "outputChannels": 2},
+                )
+                src_id = _extract_created_id(created, eng, "Jam Input")
+                try:
+                    _engine_mcp_call(eng, "track_set_monitoring", {"track_id": src_id, "mode": "in"})
+                except Exception:
+                    pass
+                source_ids = [src_id]
+                steps.append(f"No music tracks found; created 'Jam Input' track (id {src_id})")
+            else:
+                steps.append(f"Selected {len(source_ids)} music track(s) to feed HypnoJam")
+        else:
+            if source_track not in by_id:
+                return 404, {"ok": False, "error": f"Source track id '{source_track}' not found in session."}
+            target_name = str(by_id[source_track].get("name") or "")
+            if target_name in ("Master", "HypnoJam AI", "HypnoJam Rec"):
+                return 400, {
+                    "ok": False,
+                    "error": f"Cannot feed HypnoJam from '{target_name}' (would create an audio feedback loop).",
+                }
+            source_ids = [source_track]
+            steps.append(f"Using source track '{target_name}' (id {source_track})")
+
+        # 2. Create or reuse 'HypnoJam AI' stereo aux bus
+        tracks = _fetch_engine_tracks(eng)
+        by_name = {str(t.get("name") or ""): t for t in tracks if isinstance(t, dict)}
+        if "HypnoJam AI" in by_name:
+            ai_bus_id = str(by_name["HypnoJam AI"]["id"])
+            steps.append(f"Reused existing 'HypnoJam AI' bus (id {ai_bus_id})")
+        else:
+            created_bus = _engine_mcp_call(
+                eng,
+                "buses_add",
+                {"type": "audio", "count": 1, "name": "HypnoJam AI", "inputChannels": 2, "outputChannels": 2},
+            )
+            ai_bus_id = _extract_created_id(created_bus, eng, "HypnoJam AI")
+            steps.append(f"Created stereo aux bus 'HypnoJam AI' (id {ai_bus_id})")
+
+        # 3. Ensure HypnoJam plugin is inserted on 'HypnoJam AI'
+        bus_info = _engine_mcp_call(eng, "track_get_info", {"id": ai_bus_id})
+        existing_plugs = bus_info.get("plugins") or []
+        jam_plug_idx: int | None = None
+        for idx, plug in enumerate(existing_plugs):
+            if "hypnojam" in str(plug.get("name") or "").lower():
+                jam_plug_idx = idx
+                break
+
+        plugin_inserted = jam_plug_idx is not None
+        if jam_plug_idx is not None:
+            steps.append(f"HypnoJam plugin already on 'HypnoJam AI' (slot {jam_plug_idx})")
+        else:
+            plug = _find_hypnojam_plugin(eng)
+            if not plug:
+                steps.append(
+                    "Note: HypnoJam plugin not yet visible to the engine — click Rescan Plugins, then insert HypnoJam on 'HypnoJam AI'."
+                )
+            else:
+                uid = plug.get("uniqueId") or plug.get("unique_id")
+                ptype = plug.get("type")
+                pid = plug.get("pluginId") or plug.get("id")
+                if uid and ptype:
+                    _engine_mcp_call(
+                        eng,
+                        "plugin_add_by_unique_id",
+                        {"id": ai_bus_id, "uniqueId": uid, "type": ptype, "position": 0, "enabled": True},
+                    )
+                elif pid:
+                    _engine_mcp_call(
+                        eng,
+                        "plugin_add_by_plugin_id",
+                        {"id": ai_bus_id, "pluginId": pid, "position": 0, "enabled": True},
+                    )
+                jam_plug_idx = 0
+                plugin_inserted = True
+                steps.append(f"Inserted '{plug.get('name', 'HypnoJam')}' ({ptype or 'plugin'}) on 'HypnoJam AI'")
+
+        # Configure HypnoJam plugin: Input Source=Sidechain (1.0), Dry=0.0, Wet=1.0, Role=active_role
+        if jam_plug_idx is not None:
+            param_pairs = (
+                (PARAM_WET_MIX, 1.0),
+                (PARAM_DRY_MIX, 0.0),
+                (PARAM_INPUT_SOURCE, 1.0),
+                (PARAM_ROLE, float(active_role)),
+            )
+            for pidx, val in param_pairs:
+                try:
+                    _engine_mcp_call(
+                        eng,
+                        "plugin_set_parameter_by_index_value",
+                        {"id": ai_bus_id, "pluginIndex": jam_plug_idx, "parameterIndex": pidx, "value": val},
+                    )
+                except Exception:
+                    pass
+            steps.append("Configured HypnoJam plugin: Sidechain input, Dry=0%, Wet=100% (zero feedback)")
+
+        # 4. Create or reuse 'HypnoJam Rec' track first so we never send from it
+        rec_id: str | None = None
+        if arm_record:
+            tracks = _fetch_engine_tracks(eng)
+            by_name = {str(t.get("name") or ""): t for t in tracks if isinstance(t, dict)}
+            if "HypnoJam Rec" in by_name:
+                rec_id = str(by_name["HypnoJam Rec"]["id"])
+                steps.append(f"Reused existing 'HypnoJam Rec' track (id {rec_id})")
+            else:
+                created_rec = _engine_mcp_call(
+                    eng,
+                    "tracks_add",
+                    {"type": "audio", "count": 1, "name": "HypnoJam Rec", "inputChannels": 2, "outputChannels": 2},
+                )
+                rec_id = _extract_created_id(created_rec, eng, "HypnoJam Rec")
+                steps.append(f"Created stereo audio track 'HypnoJam Rec' (id {rec_id})")
+
+        # 5. Add post-fader 0 dB sends from source track(s) -> 'HypnoJam AI' (strictly excluding AI bus & Rec)
+        sends_added = 0
+        for sid in source_ids:
+            if sid == ai_bus_id or (rec_id is not None and sid == rec_id):
+                continue
+            try:
+                _engine_mcp_call(
+                    eng,
+                    "track_add_send",
+                    {"id": sid, "targetId": ai_bus_id, "db": 0.0, "enabled": True, "postFader": True},
+                )
+                sends_added += 1
+            except Exception:
+                pass
+        if sends_added:
+            steps.append(f"Routed {sends_added} post-fader 0 dB send(s) -> 'HypnoJam AI'")
+
+        # 6. Wire 'HypnoJam AI' stereo output -> 'HypnoJam Rec' input, disk monitoring, arm record
+        if arm_record and rec_id is not None:
+            try:
+                bus_io = _engine_mcp_call(eng, "track_get_io", {"track_id": ai_bus_id})
+                out_ports = bus_io.get("output_ports") or bus_io.get("outputs") or []
+                wired = 0
+                for ch, port in enumerate(out_ports[:2]):
+                    pname = port if isinstance(port, str) else (port.get("name") or port.get("port"))
+                    if pname:
+                        _engine_mcp_call(
+                            eng,
+                            "track_connect_input",
+                            {"track_id": rec_id, "channel": ch, "port": pname, "exclusive": True},
+                        )
+                        wired += 1
+                if wired:
+                    steps.append(f"Wired 'HypnoJam AI' stereo output ({wired} ch) -> 'HypnoJam Rec' input")
+            except Exception as exc:
+                steps.append(f"Note: connect 'HypnoJam Rec' input from 'HypnoJam AI' manually ({exc})")
+
+            try:
+                _engine_mcp_call(eng, "track_set_monitoring", {"track_id": rec_id, "mode": "disk"})
+            except Exception:
+                pass
+
+            try:
+                _engine_mcp_call(eng, "track_set_rec_enable", {"id": rec_id, "value": True})
+                steps.append("Armed 'HypnoJam Rec' for recording — press Record in HypnoMix Studio to capture the jam.")
+            except Exception as exc:
+                steps.append(f"Note: arm 'HypnoJam Rec' manually ({exc})")
+
+        return 200, {
+            "ok": True,
+            "connected": True,
+            "demo": False,
+            "source_track": source_track,
+            "arm_record": arm_record,
+            "ai_bus_id": ai_bus_id,
+            "rec_track_id": rec_id,
+            "source_ids": source_ids,
+            "plugin_inserted": plugin_inserted,
+            "sends_added": sends_added,
+            "armed": bool(arm_record and rec_id is not None),
+            "daemon": daemon_st,
+            "steps": steps,
+        }
+    except Exception as exc:
+        return 500, {"ok": False, "connected": True, "error": str(exc), "steps": steps, "daemon": daemon_st}
+
+
+# ---------------------------------------------------------------------------
+# Studio HTTP Route Dispatchers
+# ---------------------------------------------------------------------------
+
+def handle_get(
+    path: str,
+    query: dict[str, Any] | None = None,
+    engine: Any = None,
+) -> tuple[int, dict[str, Any]] | None:
+    """Dispatch GET /api/daw/hypnojam/* routes."""
+    del query
+    if not path.startswith("/api/daw/hypnojam"):
+        return None
+    if path == "/api/daw/hypnojam/status":
+        return 200, get_status()
+    if path == "/api/daw/hypnojam/tracks":
+        return 200, list_tracks(engine=engine)
+    return 404, {"ok": False, "error": "not found"}
+
+
+def handle_post(
+    path: str,
+    body: Any,
+    engine: Any = None,
+) -> tuple[int, dict[str, Any]] | None:
+    """Dispatch POST /api/daw/hypnojam/* routes."""
+    if not path.startswith("/api/daw/hypnojam"):
+        return None
+    if body is None:
+        body = {}
+    if not isinstance(body, dict):
+        return 400, {"ok": False, "error": "request body must be a JSON object"}
+
+    if path == "/api/daw/hypnojam/start":
+        try:
+            prompt = _parse_prompt(body["prompt"]) if "prompt" in body and body["prompt"] is not None else None
+            role = _parse_role(body["role"]) if "role" in body and body["role"] is not None else None
+        except ValueError as exc:
+            return 400, {"ok": False, "error": str(exc)}
+        return 200, ensure_started(prompt=prompt, role=role)
+
+    if path == "/api/daw/hypnojam/stop":
+        return 200, stop_daemon()
+
+    if path == "/api/daw/hypnojam/config":
+        return apply_config(body)
+
+    if path == "/api/daw/hypnojam/reset":
+        return reset_context()
+
+    if path == "/api/daw/hypnojam/setup":
+        return run_setup(body, engine=engine)
+
+    return 404, {"ok": False, "error": "not found"}

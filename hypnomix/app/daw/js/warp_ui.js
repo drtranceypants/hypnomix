@@ -18,6 +18,14 @@
   const H = (HX.opHandlers = HX.opHandlers || {});
 
   const WARP_MODES = ['Beats', 'Tones', 'Texture', 'Re-Pitch', 'Complex', 'Complex Pro'];
+  const ENGINE_WARP_MODES = [
+    { id: 'crisp',   label: 'Crisp',    live: 'Beats',       desc: 'drums & transients' },
+    { id: 'mixed',   label: 'Mixed',    live: 'Tones',       desc: 'guitars, keys & bass' },
+    { id: 'smooth',  label: 'Smooth',   live: 'Complex Pro', desc: 'vocals, pads & mixes' },
+    { id: 'repitch', label: 'Re-Pitch', live: 'Re-Pitch',    desc: 'varispeed: pitch follows speed' },
+  ];
+  const UNBACKED_CPRO_TITLE = 'Not supported by current engine warp mode';
+  const modeSupportsFormants = () => false;
   const MARKER_EPS = 0.01; /* minimum beat separation so markers stay strictly monotonic */
   const WARP_YELLOW = '#f2c94c';
   const WARP_YELLOW_STROKE = '#b88c14';
@@ -386,11 +394,29 @@
     ui.toggle.setAttribute('aria-pressed', c.warped ? 'true' : 'false');
     ui.toggle.classList.toggle('on', c.warped);
     const isComplexPro = c.warped && liveName(c) === 'Complex Pro';
+    const curEngMode = engineMode(liveName(c));
+    const hasFormants = modeSupportsFormants(curEngMode);
     ui.cproBox.hidden = !isComplexPro;
+    ui.cproBox.setAttribute('data-engine-backed', hasFormants ? 'true' : 'false');
+    ui.formantsIn.disabled = !hasFormants;
+    ui.envelopeIn.disabled = !hasFormants;
+    ui.formantsIn.setAttribute('data-engine-backed', hasFormants ? 'true' : 'false');
+    ui.envelopeIn.setAttribute('data-engine-backed', hasFormants ? 'true' : 'false');
+    ui.formantsIn.setAttribute('title', hasFormants ? 'Formants %' : UNBACKED_CPRO_TITLE);
+    ui.envelopeIn.setAttribute('title', hasFormants ? 'Envelope' : UNBACKED_CPRO_TITLE);
     ui.formantsIn.value = String(c.warpFormants);
     ui.formantsVal.textContent = Math.round(c.warpFormants) + '%';
     ui.envelopeIn.value = String(c.warpEnvelope);
     ui.envelopeVal.textContent = String(Math.round(c.warpEnvelope));
+    if (ui.modeBtns) {
+      const rendered = c.warpEngine === 'render';
+      ui.modeBtns.forEach((item) => {
+        const active = curEngMode === item.mode.id;
+        item.btn.classList.toggle('on', active);
+        item.btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+        item.btn.disabled = rendered;
+      });
+    }
     ui.markerList.textContent = '';
     c.warpMarkers.forEach((m, idx) => {
       const chip = h('span.warp-marker-chip', { style: { display: 'inline-flex', alignItems: 'center', gap: '3px', padding: '1px 5px', borderRadius: '3px', background: 'rgba(242,201,76,0.18)', border: '1px solid ' + WARP_YELLOW, color: WARP_YELLOW, fontSize: '11px', marginRight: '4px' } },
@@ -453,6 +479,9 @@
     const formantsIn = h('input.warp-cpro-formants', {
       type: 'range', min: '0', max: '100', step: '1', value: String(c.warpFormants),
       'aria-label': 'Formants %',
+      'data-engine-backed': 'false',
+      title: UNBACKED_CPRO_TITLE,
+      disabled: !modeSupportsFormants(engineMode(liveName(c))),
       oninput: () => { formantsVal.textContent = formantsIn.value + '%'; },
       onchange: () => setComplexProParams(c, { formants: Number(formantsIn.value) }),
     });
@@ -460,13 +489,23 @@
     const envelopeIn = h('input.warp-cpro-envelope', {
       type: 'range', min: '8', max: '256', step: '1', value: String(c.warpEnvelope),
       'aria-label': 'Envelope',
+      'data-engine-backed': 'false',
+      title: UNBACKED_CPRO_TITLE,
+      disabled: !modeSupportsFormants(engineMode(liveName(c))),
       oninput: () => { envelopeVal.textContent = envelopeIn.value; },
       onchange: () => setComplexProParams(c, { envelope: Number(envelopeIn.value) }),
     });
+    const cproBadge = h('span.warp-cpro-badge', {
+      'data-engine-backed': 'false',
+      title: UNBACKED_CPRO_TITLE,
+    }, UNBACKED_CPRO_TITLE);
     const cproBox = h('div.warp-complex-pro', { hidden: !(c.warped && liveName(c) === 'Complex Pro'),
-      'data-info': 'Complex Pro · Formants and Envelope are kept with the clip; HypnoMix Studio plays Complex Pro with its smooth stretcher' },
-      h('label', null, 'Formants ', formantsIn, ' ', formantsVal),
-      h('label', null, 'Envelope ', envelopeIn, ' ', envelopeVal));
+      'data-engine-backed': 'false',
+      title: UNBACKED_CPRO_TITLE,
+      'data-info': 'Complex Pro · Formants and Envelope are not supported by current engine warp mode (HypnoMix Studio plays Complex Pro with its Smooth engine mode)' },
+      h('label', { title: UNBACKED_CPRO_TITLE }, 'Formants ', formantsIn, ' ', formantsVal),
+      h('label', { title: UNBACKED_CPRO_TITLE }, 'Envelope ', envelopeIn, ' ', envelopeVal),
+      cproBadge);
 
     const markerList = h('span.warp-marker-list');
     const addBtn = h('button.btn.ghost.sm.warp-add-marker', {
@@ -479,10 +518,28 @@
       },
     }, '+ Marker');
 
-    const ctrlWrap = h('div.warp-ui-controls', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px' } },
-      toggle, addBtn, cproBox, markerList);
+    const modeBtns = ENGINE_WARP_MODES.map((m) => {
+      const btn = h('button.btn.ghost.sm.warp-engine-mode-btn', {
+        type: 'button',
+        'data-engine-mode': m.id,
+        'data-engine-backed': 'true',
+        'aria-pressed': 'false',
+        title: 'Engine warp mode: ' + m.label + ' (' + m.desc + ')',
+        onclick: () => setMode(c, m.live),
+      }, m.label);
+      return { mode: m, btn };
+    });
+    const engineModesWrap = h('div.warp-engine-modes', {
+      role: 'group',
+      'aria-label': 'Engine warp modes',
+      'data-engine-backed': 'true',
+      style: { display: 'inline-flex', alignItems: 'center', gap: '3px' },
+    }, ...modeBtns.map((x) => x.btn));
 
-    ui = { clip: c, toggle, cproBox, formantsIn, formantsVal, envelopeIn, envelopeVal, markerList };
+    const ctrlWrap = h('div.warp-ui-controls', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px' } },
+      toggle, addBtn, cproBox, markerList, engineModesWrap);
+
+    ui = { clip: c, toggle, cproBox, formantsIn, formantsVal, envelopeIn, envelopeVal, markerList, modeBtns };
     syncInspector(c);
     return [h('span', null, 'Live Warp'), ctrlWrap];
   }
@@ -547,6 +604,8 @@
 
   Object.assign(W, {
     WARP_MODES,
+    ENGINE_WARP_MODES,
+    modeSupportsFormants,
     MARKER_EPS,
     WARP_YELLOW,
     ensureWarpState,

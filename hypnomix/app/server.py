@@ -2315,6 +2315,11 @@ def make_handler(port):
                         return self.send(*r)
                 if u.path == "/api/daw/push/stream":
                     return self.push_event_stream(q)
+                if u.path.startswith("/api/daw/hypnojam/") or u.path == "/api/daw/separate-stems/status":
+                    from hypnomix.app import daw as DW
+                    r = DW.handle_get(u.path, q, TOKEN)
+                    if r:
+                        return self.send(*r)
                 if u.path == "/daw" or u.path.startswith("/daw/") or u.path.startswith("/api/daw/"):   # DAW mode (an import's status needs its random job id)
                     from hypnomix.app import daw as DW
                     r = DW.handle_get(u.path, q, TOKEN)             # the DAW view's page comes with its own nonce
@@ -2815,6 +2820,12 @@ def make_handler(port):
                 if u.path.startswith("/api/dawreview/"):   # the DAW view's Review: scan, decide, apply, A/B
                     from hypnomix.app import dawreview as DRV
                     r = DRV.handle_post(sys.modules[__name__], u.path, body)
+                    if r:
+                        return self.send(*r)
+                if (u.path.startswith("/api/daw/hypnojam/")
+                        or u.path in ("/api/daw/separate-stems", "/api/daw/render-and-measure", "/api/daw/plugins/check-new")):
+                    from hypnomix.app import daw as DW
+                    r = DW.handle_post(u.path, body)
                     if r:
                         return self.send(*r)
                 if u.path.startswith("/api/daw/"):         # DAW mode: start, stop, restart the engine, open / new session

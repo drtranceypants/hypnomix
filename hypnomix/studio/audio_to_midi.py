@@ -1,16 +1,22 @@
-"""Pure-DSP audio-to-MIDI conversion and slicing for HypnoMix Studio.
+"""Audio-to-MIDI conversion and slicing for HypnoMix Studio.
 
-Provides Ableton Live 12–style:
+Provides:
 - ``slice_audio_to_midi``: Slice audio by transients, beats, or bars into
   chromatic MIDI notes starting at C1 (MIDI 36) up to D#2 (MIDI 51 by default).
-- ``convert_audio_to_midi``: Convert audio to MIDI note events in ``drums``,
-  ``melody``, or ``harmony`` mode using onset detection and autocorrelation /
-  FFT pitch estimation (pure NumPy, no extra dependencies).
+- ``convert_audio_to_midi`` / ``convert_audio_to_midi_result``: Convert audio to
+  MIDI note events in ``drums``, ``melody``, or ``harmony`` mode. For ``melody``
+  and ``harmony``, tries neural transcription via ``hypnomix.ears.midi`` (Basic
+  Pitch) when installed and enabled, falling back seamlessly to pure-NumPy onset
+  + autocorrelation / FFT pitch estimation with zero extra dependencies.
 """
 
 from __future__ import annotations
 
+import importlib.util
 import math
+import tempfile
+import wave
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -278,7 +284,14 @@ def slice_audio_to_midi(
 
     mono = _to_mono_float(samples)
     if mono.size == 0 or float(np.max(np.abs(mono))) < 1e-6:
-        return {"mode": mode, "bpm": float(bpm), "sr": int(sr), "slices": [], "notes": []}
+        return {
+            "mode": mode,
+            "bpm": float(bpm),
+            "sr": int(sr),
+            "slices": [],
+            "notes": [],
+            "engine": "builtin",
+        }
 
     duration = float(mono.size) / float(sr)
     global_peak = float(np.max(np.abs(mono)))
@@ -334,37 +347,123 @@ def slice_audio_to_midi(
         "sr": int(sr),
         "slices": slices,
         "notes": notes,
+        "engine": "builtin",
     }
 
 
-def convert_audio_to_midi(
-    samples: Any,
+def basic_pitch_available() -> bool:
+    """Return True if the optional Basic Pitch neural transcription package is installed."""
+    try:
+        return importlib.util.find_spec("basic_pitch") is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def _write_temp_wav(mono: np.ndarray, sr: int, path: Path) -> None:
+    """Write a mono float64 buffer to a 16-bit PCM WAV file using stdlib wave."""
+    peak = float(np.max(np.abs(mono))) if mono.size else 0.0
+    scaled = (mono / peak) if peak > 1.0 else mono
+    pcm = np.clip(scaled * 32767.0, -32768.0, 32767.0).astype("<i2")
+    with wave.open(str(path), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(int(sr))
+        wf.writeframes(pcm.tobytes())
+
+
+def _notes_from_basic_pitch(raw_notes: Any, bpm: float, mode: str) -> list[dict[str, Any]]:
+    """Normalize ``hypnomix.ears.midi.transcribe`` note tuples into Studio MIDI event dicts."""
+    events: list[dict[str, Any]] = []
+    beats_per_sec = float(bpm) / 60.0
+    for item in raw_notes or ():
+        if isinstance(item, dict):
+            start_s = float(item.get("startSec", item.get("start", 0.0)))
+            end_s = float(item.get("endSec", item.get("end", start_s + 0.1)))
+            pitch = float(item.get("note", item.get("pitch", 60)))
+            amp = float(item.get("velocity", item.get("amplitude", 0.8)))
+        else:
+            if len(item) < 4:
+                continue
+            start_s = float(item[0])
+            end_s = float(item[1])
+            pitch = float(item[2])
+            amp = float(item[3])
+        if not (math.isfinite(start_s) and math.isfinite(end_s) and math.isfinite(pitch)):
+            continue
+        start_beats = round(max(0.0, start_s) * beats_per_sec, 6)
+        length_beats = round(max(0.0625, max(0.0, end_s - start_s) * beats_per_sec), 6)
+        note_num = max(0, min(127, int(round(pitch))))
+        if not math.isfinite(amp) or amp <= 0.0:
+            vel = 80
+        elif amp <= 1.0:
+            vel = max(1, min(127, int(round(amp * 127.0))))
+        else:
+            vel = max(1, min(127, int(round(amp))))
+        events.append(
+            {
+                "note": note_num,
+                "startBeats": start_beats,
+                "lengthBeats": length_beats,
+                "velocity": vel,
+            }
+        )
+
+    events.sort(key=lambda e: (e["startBeats"], e["note"]))
+    if mode != "melody" or len(events) <= 1:
+        return events
+
+    # Reduce polyphonic neural output to a clean monophonic melody line:
+    # keep the strongest note per simultaneous onset cluster and prevent overlap.
+    mono_events: list[dict[str, Any]] = []
+    for ev in events:
+        if mono_events and abs(ev["startBeats"] - mono_events[-1]["startBeats"]) < 0.0625:
+            prev = mono_events[-1]
+            if (ev["velocity"], ev["note"]) > (prev["velocity"], prev["note"]):
+                mono_events[-1] = ev
+        else:
+            if mono_events:
+                prev = mono_events[-1]
+                gap = ev["startBeats"] - prev["startBeats"]
+                if prev["lengthBeats"] > gap:
+                    prev["lengthBeats"] = round(max(0.0625, gap), 6)
+            mono_events.append(ev)
+    return mono_events
+
+
+def _try_basic_pitch(
+    mono: np.ndarray,
     sr: int,
-    mode: str = "melody",
-    bpm: float = 120.0,
+    mode: str,
+    bpm: float,
+    audio_path: str | Path | None = None,
+) -> list[dict[str, Any]] | None:
+    """Attempt neural transcription via ``hypnomix.ears.midi``; return None on any failure."""
+    if mode not in ("melody", "harmony"):
+        return None
+    try:
+        from hypnomix.ears import midi as ears_midi
+
+        existing = Path(audio_path) if audio_path is not None else None
+        if existing is not None and existing.is_file():
+            _, raw_notes = ears_midi.transcribe(str(existing), bpm=float(bpm))
+        else:
+            with tempfile.TemporaryDirectory(prefix="hypnomix-a2m-") as td:
+                wav_path = Path(td) / "input.wav"
+                _write_temp_wav(mono, int(sr), wav_path)
+                _, raw_notes = ears_midi.transcribe(str(wav_path), bpm=float(bpm))
+        events = _notes_from_basic_pitch(raw_notes, float(bpm), mode)
+        return events if events else None
+    except Exception:
+        return None
+
+
+def _convert_builtin(
+    mono: np.ndarray,
+    sr: int,
+    mode: str,
+    bpm: float,
 ) -> list[dict[str, Any]]:
-    """Convert audio to MIDI note events in ``drums``, ``melody``, or ``harmony`` mode.
-
-    Args:
-        samples: 1D or 2D audio samples.
-        sr: Sample rate in Hz (> 0).
-        mode: ``'drums'``, ``'melody'``, or ``'harmony'``.
-        bpm: Tempo in beats per minute (> 0).
-
-    Returns:
-        List of MIDI note dicts ``{note, startBeats, lengthBeats, velocity}``.
-    """
-    if mode not in CONVERT_MODES:
-        raise ValueError(f"mode must be one of {CONVERT_MODES}, got {mode!r}")
-    if sr <= 0:
-        raise ValueError(f"sr must be > 0, got {sr}")
-    if bpm <= 0:
-        raise ValueError(f"bpm must be > 0, got {bpm}")
-
-    mono = _to_mono_float(samples)
-    if mono.size == 0 or float(np.max(np.abs(mono))) < 1e-6:
-        return []
-
+    """Pure-NumPy onset + pitch/chord/drum Audio-to-MIDI fallback extractor."""
     duration = float(mono.size) / float(sr)
     global_peak = float(np.max(np.abs(mono)))
     onsets = _detect_onsets(mono, int(sr))
@@ -418,3 +517,94 @@ def convert_audio_to_midi(
                 )
 
     return events
+
+
+def convert_audio_to_midi_result(
+    samples: Any,
+    sr: int,
+    mode: str = "melody",
+    bpm: float = 120.0,
+    audio_path: str | Path | None = None,
+    use_neural: bool = True,
+) -> dict[str, Any]:
+    """Convert audio to MIDI note events and return a dict including ``engine`` metadata.
+
+    Returns:
+        Dict ``{mode, bpm, sr, notes, engine}`` where ``engine`` is
+        ``'basic_pitch'`` when neural transcription succeeded or ``'builtin'``
+        when using the pure-NumPy extractor.
+    """
+    if mode not in CONVERT_MODES:
+        raise ValueError(f"mode must be one of {CONVERT_MODES}, got {mode!r}")
+    if sr <= 0:
+        raise ValueError(f"sr must be > 0, got {sr}")
+    if bpm <= 0:
+        raise ValueError(f"bpm must be > 0, got {bpm}")
+
+    mono = _to_mono_float(samples)
+    if mono.size == 0 or float(np.max(np.abs(mono))) < 1e-6:
+        return {
+            "mode": mode,
+            "bpm": float(bpm),
+            "sr": int(sr),
+            "notes": [],
+            "engine": "builtin",
+        }
+
+    if use_neural and mode in ("melody", "harmony"):
+        neural_events = _try_basic_pitch(mono, int(sr), mode, float(bpm), audio_path=audio_path)
+        if neural_events:
+            return {
+                "mode": mode,
+                "bpm": float(bpm),
+                "sr": int(sr),
+                "notes": neural_events,
+                "engine": "basic_pitch",
+            }
+
+    events = _convert_builtin(mono, int(sr), mode, float(bpm))
+    return {
+        "mode": mode,
+        "bpm": float(bpm),
+        "sr": int(sr),
+        "notes": events,
+        "engine": "builtin",
+    }
+
+
+def convert_audio_to_midi(
+    samples: Any,
+    sr: int,
+    mode: str = "melody",
+    bpm: float = 120.0,
+    audio_path: str | Path | None = None,
+    use_neural: bool = True,
+    return_meta: bool = False,
+) -> list[dict[str, Any]] | dict[str, Any]:
+    """Convert audio to MIDI note events in ``drums``, ``melody``, or ``harmony`` mode.
+
+    Args:
+        samples: 1D or 2D audio samples.
+        sr: Sample rate in Hz (> 0).
+        mode: ``'drums'``, ``'melody'``, or ``'harmony'``.
+        bpm: Tempo in beats per minute (> 0).
+        audio_path: Optional path to the source WAV file (passed to Basic Pitch
+            directly when available to avoid writing a temporary WAV).
+        use_neural: When True (default), attempt Basic Pitch neural transcription
+            for ``melody`` and ``harmony`` modes before falling back to builtin DSP.
+        return_meta: When False (default), return ``list[dict]`` for full backwards
+            compatibility. When True, return ``{mode, bpm, sr, notes, engine}``.
+
+    Returns:
+        List of MIDI note dicts ``{note, startBeats, lengthBeats, velocity}``, or
+        the result metadata dict when ``return_meta=True``.
+    """
+    res = convert_audio_to_midi_result(
+        samples,
+        sr,
+        mode=mode,
+        bpm=bpm,
+        audio_path=audio_path,
+        use_neural=use_neural,
+    )
+    return res if return_meta else res["notes"]

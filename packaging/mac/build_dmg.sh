@@ -10,6 +10,10 @@
 # General Public License (version 2 or later) and is packaged on its own by packaging/mac/build_engine_archive.sh.
 #
 #   packaging/mac/build_dmg.sh x86_64 --app-only DIR   # just DIR/Hypnomix.app, no disk image (e.g. to try it beside an installed copy)
+#   packaging/mac/build_dmg.sh --bundle-native-plugins DIR   # also stage .clap/.vst3/.component/hypnomix-mrt3d into HypnoMix Plugins/
+#
+# Optional native plug-ins staging (zero effect when unset):
+#   HYPNOMIX_NATIVE_PLUGINS_DIR=/path/to/plugins   copy native plug-in bundles and hypnomix-mrt3d into HypnoMix Plugins/ in the DMG
 #
 # Needs uv and the Swift compiler (xcode-select --install). Output goes to packaging/dist/.
 #
@@ -18,16 +22,48 @@
 #   HYPNOMIX_NOTARY_PROFILE=hypnomix                             then notarise and staple, using a profile saved
 #                                                               with: xcrun notarytool store-credentials hypnomix
 set -euo pipefail
-arch="" appout=""
+arch="" appout="" native_plugins_dir="${HYPNOMIX_NATIVE_PLUGINS_DIR:-}"
 here="$(cd "$(dirname "$0")" && pwd)"
 while [ $# -gt 0 ]; do
   case "$1" in
     --app-only) appout="${2:?--app-only needs a folder for Hypnomix.app}"; shift 2 ;;
-    -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
+    --bundle-native-plugins)
+      if [ $# -ge 2 ] && [ "${2#-}" = "$2" ] && [ "$2" != "arm64" ] && [ "$2" != "x86_64" ] && [ "$2" != "aarch64" ]; then
+        native_plugins_dir="$2"; shift 2
+      else
+        native_plugins_dir="${native_plugins_dir:-$here/../../build/native-plugins}"
+        shift 1
+      fi
+      ;;
+    --bundle-native-plugins=*) native_plugins_dir="${1#--bundle-native-plugins=}"; shift ;;
+    -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
     -*) echo "unknown option $1 (the engine is no longer put inside the app: see packaging/mac/build_engine_archive.sh)"; exit 1 ;;
     *) arch="$1"; shift ;;
   esac
 done
+
+stage_native_plugins() {
+  local src_dir="$1" dst_stage="$2"
+  [ -n "$src_dir" ] && [ -d "$src_dir" ] || return 0
+  local plug_dst="$dst_stage/HypnoMix Plugins"
+  local count=0 item base
+  while IFS= read -r -d '' item; do
+    [ -e "$item" ] || continue
+    mkdir -p "$plug_dst"
+    base="$(basename "$item")"
+    rm -rf "$plug_dst/$base"
+    if [ -d "$item" ]; then
+      ditto "$item" "$plug_dst/$base" 2>/dev/null || cp -R "$item" "$plug_dst/$base"
+    else
+      cp "$item" "$plug_dst/$base"
+      chmod +x "$plug_dst/$base"
+    fi
+    count=$((count + 1))
+  done < <(find "$src_dir" -maxdepth 3 \( -name '*.clap' -o -name '*.vst3' -o -name '*.component' -o -name 'hypnomix-mrt3d' \) -prune -print0)
+  if [ "$count" -gt 0 ]; then
+    echo "   staged $count native plug-in artifact(s) into HypnoMix Plugins/"
+  fi
+}
 arch="${arch:-$(uname -m)}"
 case "$arch" in arm64|aarch64) arch=arm64; pyarch=aarch64; target=arm64-apple-macos12; plat=aarch64-apple-darwin ;;
                 x86_64)        pyarch=x86_64; target=x86_64-apple-macos12; plat=x86_64-apple-darwin ;;
@@ -139,6 +175,9 @@ echo "-- disk image"
 stage="$work/dmg"; mkdir -p "$stage"
 mv "$app" "$stage/"
 ln -s /Applications "$stage/Applications"
+if [ -n "$native_plugins_dir" ]; then
+  stage_native_plugins "$native_plugins_dir" "$stage"
+fi
 rm -f "$dmg"
 hdiutil create -quiet -volname "HypnoMix" -srcfolder "$stage" -fs HFS+ -format UDZO -imagekey zlib-level=9 "$dmg"
 if [ -n "${HYPNOMIX_SIGN_ID:-}" ]; then

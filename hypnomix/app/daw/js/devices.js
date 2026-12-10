@@ -1180,8 +1180,11 @@
       return true;
     }
 
+    const isLiveEngine = !!(HX.mcp && HX.mcp.connected);
     const popupKind = (HX.stockVis && HX.stockVis.classifyForPopup) ? HX.stockVis.classifyForPopup(d) : (svKind || 'generic');
     const mixParamIdx = (d.params || []).findIndex((p) => /^(mix|wet|dry\/wet|dry\s*wet)$/i.test(String(p.n || '')));
+    const hasEngineMix = mixParamIdx >= 0;
+    const UI_PREVIEW_HINT = "UI preview — use plugin's native controls for DSP";
     if (!d._dsp) {
       d._dsp = {
         mode: 'Stereo',
@@ -1189,7 +1192,7 @@
         autoGain: false,
         delta: false,
         inGain: 0,
-        mix: mixParamIdx >= 0 ? Number(d.params[mixParamIdx].v) : 100,
+        mix: hasEngineMix ? Number(d.params[mixParamIdx].v) : 100,
         outGain: 0,
       };
     }
@@ -1260,7 +1263,9 @@
       paramsGrid.append(cell);
     });
     if (!(d.params || []).length) {
-      paramsGrid.append(h('div.dw-empty-note', null, 'Use the interactive visualizer and Studio Output controls below to shape this device.'));
+      paramsGrid.append(h('div.dw-empty-note', null, isLiveEngine
+        ? "Use this plugin's native controls or rack parameters to shape DSP."
+        : 'Use the interactive visualizer and Studio Output controls below to shape this device.'));
     }
 
     const syncAllControls = () => {
@@ -1407,61 +1412,96 @@
       onclick: () => { closeInAppDeviceWindow(t, d); render(); },
     }, 'Close ×');
 
-    /* Added Studio DSP Settings & Output Strip */
+    /* Studio DSP Strip: when connected to the real engine, omit unbacked preview-only controls & fake IN/OUT bars
+       (keep engine-backed Dry/Wet only when the plugin exposes a Mix/Wet parameter). */
     const mkSeg = (label, options, getVal, setVal) => {
       const btns = options.map((opt) => h('button.dw-seg-btn' + (getVal() === opt ? '.on' : ''), {
         type: 'button',
+        'data-engine-backed': 'false',
+        title: UI_PREVIEW_HINT,
         onclick: () => {
           setVal(opt);
           btns.forEach((b, i) => b.classList.toggle('on', options[i] === opt));
           if (sv && sv.sync) sv.sync();
         },
       }, opt));
-      return h('div.dw-setting-grp', null, h('span.dw-set-lbl', null, label), h('div.dw-seg', null, btns));
+      return h('div.dw-setting-grp', { 'data-engine-backed': 'false', title: UI_PREVIEW_HINT }, h('span.dw-set-lbl', null, label), h('div.dw-seg', null, btns));
     };
-    const chModeGrp = mkSeg('Mode', ['Stereo', 'M/S', 'L/R'], () => d._dsp.mode, (v) => { d._dsp.mode = v; });
-    const osGrp = mkSeg('Quality', ['1x', '2x', '4x'], () => d._dsp.os, (v) => { d._dsp.os = v; });
-    const autoGainBtn = h('button.dw-chip-btn' + (d._dsp.autoGain ? '.on' : ''), {
-      type: 'button', 'aria-pressed': String(!!d._dsp.autoGain), title: 'Compensate output loudness automatically',
-      onclick: () => { d._dsp.autoGain = !d._dsp.autoGain; autoGainBtn.classList.toggle('on', d._dsp.autoGain); autoGainBtn.setAttribute('aria-pressed', String(d._dsp.autoGain)); },
-    }, 'Auto-Gain');
-    const deltaBtn = h('button.dw-chip-btn' + (d._dsp.delta ? '.on' : ''), {
-      type: 'button', 'aria-pressed': String(!!d._dsp.delta), title: 'Delta audition: hear only the signal added/removed by this device',
-      onclick: () => { d._dsp.delta = !d._dsp.delta; deltaBtn.classList.toggle('on', d._dsp.delta); deltaBtn.setAttribute('aria-pressed', String(d._dsp.delta)); },
-    }, 'Δ Delta');
+    const previewHint = h('span.dw-preview-hint', {
+      'data-engine-backed': 'false',
+      title: UI_PREVIEW_HINT,
+    }, UI_PREVIEW_HINT);
 
-    const inKnob = makePopupKnob({
-      label: 'Input', value: d._dsp.inGain || 0, min: -18, max: 18, def: 0, step: 0.1, mini: true,
-      format: (v) => (v >= 0 ? '+' : '') + v.toFixed(1) + ' dB',
-      onLive: (nv) => { d._dsp.inGain = nv; if (sv && sv.sync) sv.sync(); },
-    });
+    const mixParam = hasEngineMix ? d.params[mixParamIdx] : null;
+    const mixMin = mixParam && Number.isFinite(mixParam.min) ? mixParam.min : 0;
+    const mixMax = mixParam && Number.isFinite(mixParam.max) ? mixParam.max : 100;
+    const mixDef = mixParam && Number.isFinite(mixParam.def) ? mixParam.def : mixMax;
     const mixKnob = makePopupKnob({
-      label: 'Dry/Wet', value: d._dsp.mix != null ? d._dsp.mix : 100, min: 0, max: 100, def: 100, step: 1, mini: true,
-      format: (v) => Math.round(v) + '%',
+      label: 'Dry/Wet',
+      value: mixParam ? Number(mixParam.v) : (d._dsp.mix != null ? d._dsp.mix : 100),
+      min: mixMin,
+      max: mixMax,
+      def: mixDef,
+      step: mixParam && mixParam.step ? mixParam.step : (mixMax > mixMin ? (mixMax - mixMin) / 100 : 1),
+      mini: true,
+      format: (v) => (mixParam ? fmt(mixParam, v) : (Math.round(v) + '%')),
       onLive: (nv) => {
         d._dsp.mix = nv;
-        if (mixParamIdx >= 0) {
-          const p = d.params[mixParamIdx];
-          const op = Object.assign({ trackId: t.id, param: 'devParam', key: [di, mixParamIdx], realIndex: p.realIndex }, d.real ? { pluginIndex: d.index } : null);
-          if (HX.live) HX.live(op, nv); else p.v = nv;
+        if (hasEngineMix) {
+          const op = Object.assign({ trackId: t.id, param: 'devParam', key: [di, mixParamIdx], realIndex: mixParam.realIndex }, d.real ? { pluginIndex: d.index } : null);
+          if (HX.live) HX.live(op, nv); else mixParam.v = nv;
           syncAllControls();
         } else if (sv && sv.sync) sv.sync();
       },
+      onCommit: hasEngineMix ? (before, after) => {
+        const op = Object.assign({ trackId: t.id, param: 'devParam', key: [di, mixParamIdx], realIndex: mixParam.realIndex }, d.real ? { pluginIndex: d.index } : null);
+        if (HX.commit) HX.commit(d.name + ' ' + mixParam.n, [Object.assign({}, op, { before, after })]);
+        else if (HX.edit) HX.edit(op, after, d.name + ' ' + mixParam.n);
+        syncAllControls();
+      } : null,
     });
-    const outKnob = makePopupKnob({
-      label: 'Output', value: d._dsp.outGain || 0, min: -18, max: 18, def: 0, step: 0.1, mini: true,
-      format: (v) => (v >= 0 ? '+' : '') + v.toFixed(1) + ' dB',
-      onLive: (nv) => { d._dsp.outGain = nv; if (sv && sv.sync) sv.sync(); },
-    });
-    const inBar = h('i.dw-mbar-fill');
-    const outBar = h('i.dw-mbar-fill');
-    const ioMeters = h('div.dw-io-meters', { title: 'Input / Output level' },
-      h('div.dw-mcol', null, h('span.dw-mtrack', null, inBar), h('span.dw-mlbl', null, 'IN')),
-      h('div.dw-mcol', null, h('span.dw-mtrack', null, outBar), h('span.dw-mlbl', null, 'OUT')));
+    mixKnob.setAttribute('data-engine-backed', hasEngineMix ? 'true' : 'false');
+    if (!hasEngineMix) mixKnob.setAttribute('title', UI_PREVIEW_HINT);
 
-    const dspStrip = h('div.dev-win-dsp', null,
-      h('div.dw-dsp-left', null, chModeGrp, osGrp, h('div.dw-dsp-chips', null, autoGainBtn, deltaBtn)),
-      h('div.dw-dsp-right', null, inKnob, mixKnob, outKnob, ioMeters));
+    let inBar = null, outBar = null, dspStrip = null;
+    if (isLiveEngine) {
+      dspStrip = h('div.dev-win-dsp', { 'data-engine-backed': hasEngineMix ? 'partial' : 'false' },
+        h('div.dw-dsp-left', null, previewHint),
+        h('div.dw-dsp-right', null, hasEngineMix ? mixKnob : null));
+    } else {
+      const chModeGrp = mkSeg('Mode', ['Stereo', 'M/S', 'L/R'], () => d._dsp.mode, (v) => { d._dsp.mode = v; });
+      const osGrp = mkSeg('Quality', ['1x', '2x', '4x'], () => d._dsp.os, (v) => { d._dsp.os = v; });
+      const autoGainBtn = h('button.dw-chip-btn' + (d._dsp.autoGain ? '.on' : ''), {
+        type: 'button', 'aria-pressed': String(!!d._dsp.autoGain), 'data-engine-backed': 'false', title: UI_PREVIEW_HINT,
+        onclick: () => { d._dsp.autoGain = !d._dsp.autoGain; autoGainBtn.classList.toggle('on', d._dsp.autoGain); autoGainBtn.setAttribute('aria-pressed', String(d._dsp.autoGain)); },
+      }, 'Auto-Gain');
+      const deltaBtn = h('button.dw-chip-btn' + (d._dsp.delta ? '.on' : ''), {
+        type: 'button', 'aria-pressed': String(!!d._dsp.delta), 'data-engine-backed': 'false', title: UI_PREVIEW_HINT,
+        onclick: () => { d._dsp.delta = !d._dsp.delta; deltaBtn.classList.toggle('on', d._dsp.delta); deltaBtn.setAttribute('aria-pressed', String(d._dsp.delta)); },
+      }, 'Δ Delta');
+      const inKnob = makePopupKnob({
+        label: 'Input', value: d._dsp.inGain || 0, min: -18, max: 18, def: 0, step: 0.1, mini: true,
+        format: (v) => (v >= 0 ? '+' : '') + v.toFixed(1) + ' dB',
+        onLive: (nv) => { d._dsp.inGain = nv; if (sv && sv.sync) sv.sync(); },
+      });
+      inKnob.setAttribute('data-engine-backed', 'false');
+      inKnob.setAttribute('title', UI_PREVIEW_HINT);
+      const outKnob = makePopupKnob({
+        label: 'Output', value: d._dsp.outGain || 0, min: -18, max: 18, def: 0, step: 0.1, mini: true,
+        format: (v) => (v >= 0 ? '+' : '') + v.toFixed(1) + ' dB',
+        onLive: (nv) => { d._dsp.outGain = nv; if (sv && sv.sync) sv.sync(); },
+      });
+      outKnob.setAttribute('data-engine-backed', 'false');
+      outKnob.setAttribute('title', UI_PREVIEW_HINT);
+      inBar = h('i.dw-mbar-fill');
+      outBar = h('i.dw-mbar-fill');
+      const ioMeters = h('div.dw-io-meters', { 'data-engine-backed': 'false', title: UI_PREVIEW_HINT },
+        h('div.dw-mcol', null, h('span.dw-mtrack', null, inBar), h('span.dw-mlbl', null, 'IN')),
+        h('div.dw-mcol', null, h('span.dw-mtrack', null, outBar), h('span.dw-mlbl', null, 'OUT')));
+      dspStrip = h('div.dev-win-dsp', { 'data-engine-backed': hasEngineMix ? 'partial' : 'false' },
+        h('div.dw-dsp-left', null, chModeGrp, osGrp, h('div.dw-dsp-chips', null, autoGainBtn, deltaBtn), previewHint),
+        h('div.dw-dsp-right', null, inKnob, mixKnob, outKnob, ioMeters));
+    }
 
     const latMs = (HX.lowLatency && typeof HX.lowLatency.getDeviceLatencyMs === 'function') ? HX.lowLatency.getDeviceLatencyMs(d) : 0;
     const box = h('div.dev-win-box' + (d.on ? '' : '.bypassed'), null,
@@ -1483,25 +1523,27 @@
     ov.append(box);
     document.body.append(ov);
 
-    /* Lightweight IN / OUT meter animation while window is open */
+    /* Demo-only IN / OUT meter preview animation (never rendered or run when connected to the real engine) */
     let meterRaf = 0;
-    const tickMeters = (now) => {
-      if (!ov.isConnected) return;
-      if (!document.hidden) {
-        const m = t && t.meter;
-        const playing = !!((HX.T && HX.T.playing) || (HX.S && HX.S.transport && HX.S.transport.playing));
-        const rawDb = m ? Math.max(m.l, m.r) : -90;
-        const active = playing && rawDb > -60;
-        const base = active ? (HX.meterPos ? HX.meterPos(rawDb) : 0.2) : 0;
-        const inH = active ? HX.clamp(base + (d._dsp.inGain || 0) / 48, 0, 1) : 0;
-        const outH = active ? (d.on ? HX.clamp(inH + (d._dsp.outGain || 0) / 48, 0, 1) : inH) : 0;
-        inBar.style.height = Math.round(inH * 100) + '%';
-        outBar.style.height = Math.round(outH * 100) + '%';
-      }
+    if (!isLiveEngine && inBar && outBar && typeof requestAnimationFrame === 'function') {
+      const tickMeters = () => {
+        if (!ov.isConnected) return;
+        if (!document.hidden) {
+          const m = t && t.meter;
+          const playing = !!((HX.T && HX.T.playing) || (HX.S && HX.S.transport && HX.S.transport.playing));
+          const rawDb = m ? Math.max(m.l, m.r) : -90;
+          const active = playing && rawDb > -60;
+          const base = active ? (HX.meterPos ? HX.meterPos(rawDb) : 0.2) : 0;
+          const inH = active ? HX.clamp(base + (d._dsp.inGain || 0) / 48, 0, 1) : 0;
+          const outH = active ? (d.on ? HX.clamp(inH + (d._dsp.outGain || 0) / 48, 0, 1) : inH) : 0;
+          inBar.style.height = Math.round(inH * 100) + '%';
+          outBar.style.height = Math.round(outH * 100) + '%';
+        }
+        meterRaf = requestAnimationFrame(tickMeters);
+        if (openDeviceModal) openDeviceModal.meterRaf = meterRaf;
+      };
       meterRaf = requestAnimationFrame(tickMeters);
-      if (openDeviceModal) openDeviceModal.meterRaf = meterRaf;
-    };
-    if (typeof requestAnimationFrame === 'function') meterRaf = requestAnimationFrame(tickMeters);
+    }
 
     const onKey = (e) => {
       if (e && e.key === 'Escape') {
@@ -1520,6 +1562,7 @@
     if (d._editor) d._editor.open = true;
     return true;
   }
+  HX.openInAppDeviceWindow = openInAppDeviceWindow;
 
   async function toggleEditor(t, d, di) {
     if (!hasEditorTools()) {
