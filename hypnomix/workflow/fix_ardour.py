@@ -279,7 +279,38 @@ def _session_audio_dir(src, take_path):
     return d
 
 
-def tune_takes(p, f, key, scan, sd, dec, log, failed, backups=None, answers=None, src=None):
+_UNSET = object()
+
+
+def _is_readable_file(path):
+    if not path:
+        return False
+    p = Path(path)
+    try:
+        if not p.is_file():
+            return False
+        with open(p, "rb"):
+            return True
+    except OSError:
+        return False
+
+
+def _load_song_chroma(scan, log):
+    """Load song chroma once for all tune_items; fall back cleanly to None if the reference is unreadable."""
+    from hypnomix.studio import chords as CHD
+    chord_src = scan.get("backing") or scan.get("ref")
+    if not chord_src or not Path(chord_src).exists():
+        return None
+    try:
+        return CHD.chroma(chord_src)
+    except Exception as e:
+        msg = f"could not read chord reference '{Path(chord_src).name}' ({e}); tuning without chord check"
+        log.append(f"- tune: {msg}")
+        print(f"tune       note  {msg}")
+        return None
+
+
+def tune_takes(p, f, key, scan, sd, dec, log, failed, backups=None, answers=None, src=None, song_ch=_UNSET):
     """Pitch-correct every audio take file played by this track's regions in a HypnoMix Studio session.
     Writes new non-overwriting '(tuned).wav' files into the session's audiofiles folder, backs up the track's
     playlist as '(Before Fix)', clones each `<Source>` with a fresh ID, and repoints the track's active regions."""
@@ -313,9 +344,9 @@ def tune_takes(p, f, key, scan, sd, dec, log, failed, backups=None, answers=None
         print(f"tune       REFUSED  {f.get('track')}: no key available")
         return 0
 
-    chord_src = scan.get("backing") or scan.get("ref")
-    song_ch = CHD.chroma(chord_src) if chord_src and Path(chord_src).exists() else None
-    ref_flags = ["--ref", scan["ref"]] if scan.get("ref") and Path(scan["ref"]).exists() else []
+    if song_ch is _UNSET:
+        song_ch = _load_song_chroma(scan, log)
+    ref_flags = ["--ref", scan["ref"]] if _is_readable_file(scan.get("ref")) else []
     amt = O.effective_amount(f, dec.get(f["id"]))
     amt_flags = O.amount_flags("tune", amt)
 
@@ -467,11 +498,13 @@ def run(sd, scan, src, out, set_items, dec, verify=True, tune_items=None, key=No
                     skipped.append((of[pr["id"]], "its part or its regions in those bars are no longer in the "
                                                   "session (changed since the scan?)"))
     tuned_count = 0
-    for f in (tune_items or ()):
-        n_t = tune_takes(p, f, key, scan, sd, dec, log, failed, backups=backups, answers=answers, src=src)
-        if n_t:
-            tuned_count += n_t
-            done.append(f["id"])
+    if tune_items:
+        shared_ch = _load_song_chroma(scan, log)
+        for f in tune_items:
+            n_t = tune_takes(p, f, key, scan, sd, dec, log, failed, backups=backups, answers=answers, src=src, song_ch=shared_ch)
+            if n_t:
+                tuned_count += n_t
+                done.append(f["id"])
     total_requested = len(set_items) + len(tune_items or ())
     print(f"edits      {len(done)} of {total_requested} approved written")
     if not done:

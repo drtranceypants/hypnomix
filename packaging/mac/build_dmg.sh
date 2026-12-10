@@ -147,6 +147,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>NSHighResolutionCapable</key><true/>
   <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
   <key>NSAppleEventsUsageDescription</key><string>HypnoMix shows a file chooser so you can pick a song.</string>
+  <key>NSDesktopFolderUsageDescription</key><string>HypnoMix reads and exports audio mixes, stems, and project files stored on your Desktop when you choose them.</string>
+  <key>NSDocumentsFolderUsageDescription</key><string>HypnoMix stores scan reviews and reads project files in your Documents folder.</string>
   <key>NSMicrophoneUsageDescription</key><string>$mictext</string>
   <key>NSSpeechRecognitionUsageDescription</key><string>HypnoMix uses Apple Speech Recognition so you can talk to the AI Assistant in Voice Mode.</string>
 </dict></plist>

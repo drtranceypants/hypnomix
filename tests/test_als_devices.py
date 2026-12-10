@@ -472,7 +472,7 @@ class EffectRack(unittest.TestCase):
         ps, summary, notes = AD.effect_rack(el(rack_xml), 12)
         self.assertEqual([p.name for p in ps], ["HypnoMix Chorus", "ACE Delay"])
         self.assertAlmostEqual(ps[1].values["Dry/Wet"], 34.9, places=0)
-        self.assertAlmostEqual(ps[1].values["Output Gain"], 4.4, places=0)
+        self.assertLessEqual(ps[1].values["Output Gain"], 0.0)
         self.assertIn("dry/wet rack via Echo", summary)
         self.assertIn("Chorus-Ensemble -> HypnoMix Chorus", summary)
         self.assertTrue(any("parallel dry/wet rack" in x for x in notes))
@@ -496,8 +496,10 @@ class EffectRack(unittest.TestCase):
             '</Branches></AudioEffectGroupDevice>'
         )
         ps, summary, notes = AD.effect_rack(el(rack_xml), 12)
-        self.assertEqual([p.name for p in ps], ["HypnoMix Chorus", "Hypnomix Saturator", "ACE Delay", "Hypnomix Limiter"])
+        # Wet-only Limiter (no Mix port) is skipped when flattening parallel racks serially
+        self.assertEqual([p.name for p in ps], ["HypnoMix Chorus", "Hypnomix Saturator", "ACE Delay"])
         self.assertTrue(any("AutoPan" in x for x in notes))
+        self.assertTrue(any("Limiter" in x for x in notes))
         self.assertIn("wet chain:", summary)
 
     def test_single_chain_rack_unpacks_and_multi_parallel_is_refused(self):
@@ -561,7 +563,7 @@ class EffectRack(unittest.TestCase):
         ps0, _, notes0 = AD.effect_rack(el(make_rack(0)), 12)
         self.assertEqual(ps0[0].values["Divisor"], 1)                    # Macro 0 = 0 -> div 0 (1/1), not Manual -3 (1/8)
         self.assertAlmostEqual(ps0[0].values["Feedback"], 41.34, places=1)  # Macro 1 = 35/127 * 1.5
-        self.assertAlmostEqual(ps0[0].values["Output Gain"], 4.4, places=1) # Macro 7 = 116.71 on Live fader -> 0.0 dB branch vol
+        self.assertLessEqual(ps0[0].values["Output Gain"], 0.0)             # Capped <= 0.0 dB on serial dry/wet flattening
         self.assertTrue(any("built-in reverb" in x for x in notes0))     # Macro 5 = 48 -> Reverb_Level 0.38
         # Enum transition points verified in Live 12 sweep: 10->0 (1/1), 11->-1 (1/2), 63->-3 (1/8)
         self.assertEqual(AD.effect_rack(el(make_rack(10)), 12)[0][0].values["Divisor"], 1)

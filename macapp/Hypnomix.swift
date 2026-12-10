@@ -702,6 +702,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             env["PYTHONNOUSERSITE"] = "1"                 // the user's own pip packages stay out of it
         }
         env["PATH"] = path
+        if let td = env["TMPDIR"], !td.isEmpty {
+            var isDir: ObjCBool = false
+            if !FileManager.default.fileExists(atPath: td, isDirectory: &isDir) || !isDir.boolValue {
+                env["TMPDIR"] = NSTemporaryDirectory()
+            }
+        }
         // a developer build (macapp/build.sh --daw KIT) runs the checkout's Python, which can't see the kit from where
         // it is: name it. The installer's copy needs nothing (the server finds Contents/Resources/engine by itself).
         let kit = Bundle.main.bundlePath + "/Contents/Resources/engine/bin/hypnomix-engine"

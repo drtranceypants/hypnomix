@@ -275,7 +275,19 @@ def _audio_read_message(e):
         return f"{e.name}: {e}"
     if name == "LibsndfileError" and str(e).startswith("Error opening "):   # a command that opens the file itself
         path, _, why = str(e)[len("Error opening "):].partition(": ")
-        gone = "no such file" if not os.path.exists(path.strip("'\"")) else "not an audio file HypnoMix can decode"
+        clean = path.strip("'\"")
+        if not os.path.exists(clean):
+            gone = "no such file"
+        else:
+            try:
+                with open(clean, "rb"):
+                    pass
+                gone = "not an audio file HypnoMix can decode"
+            except PermissionError:
+                gone = ("permission denied (on macOS, allow HypnoMix access to that folder "
+                        "in System Settings -> Privacy & Security -> Files & Folders)")
+            except OSError as oe:
+                gone = (oe.strerror or "cannot open file").lower()
         return f"can't read {path} as audio: {gone}"
     if name == "BadGzipFile":                   # a Live-set command was given a file that is not a gzipped Live set
         return ("can't read that file as a Live set (.als): it is not a gzip file. This command reads Live sets only; "

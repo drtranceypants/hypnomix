@@ -161,7 +161,7 @@ _JUCE_PRIVATE_DATA_TRAILER = (
 
 def _vst3_state_from_au_raw(fb_cid, raw):
     """Extract JUCE VST3 processor state from an AU plist buffer when present.
-    Appends JUCE VST3's `JUCEPrivateData` trailer when absent so JUCE VST3 plug-ins (e.g. Equator2)
+    Appends JUCE VST3's `JUCEPrivateData` trailer when absent so JUCE VST3 plug-ins
     accept the converted AU chunk instead of rejecting it and resetting to a blank init state."""
     if not raw:
         return None, 0
@@ -180,7 +180,7 @@ def _vst3_state_from_au_raw(fb_cid, raw):
 
 def _read_au_preset_ref(au, als_path=None):
     """When `<AuPreset><Buffer />` is empty, try loading the referenced `.aupreset` file from
-    `<PresetRef><FilePresetRef><FileRef>` (e.g. iZotope Ozone 12 / Nectar 5)."""
+    `<PresetRef><FilePresetRef><FileRef>` (common in AU mastering and vocal suites)."""
     fref = au.find("./Preset/AuPreset/PresetRef/FilePresetRef/FileRef")
     if fref is None:
         return b"", None

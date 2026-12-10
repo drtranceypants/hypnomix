@@ -137,7 +137,7 @@ def _resample_f32(mono, src_sr, dst_sr):
 
 
 def sfizz_available() -> bool:
-    """True when the sfizz LV2 sampler bundle is available on this machine (or forced via env)."""
+    """True when the sfizz LV2 sampler bundle is available to the active engine (or forced via env)."""
     override = os.environ.get("HYPNOMIX_SFIZZ_AVAILABLE")
     if override is not None:
         v = override.strip().lower()
@@ -146,23 +146,36 @@ def sfizz_available() -> bool:
         if v in ("0", "false", "no", "off"):
             return False
     cands = []
-    hm_home = os.environ.get("HYPNOMIX_HOME")
-    home_base = Path(hm_home).expanduser() if hm_home else (Path.home() / ".hypnomix")
-    engine_dir = home_base / "engine"
-    cands.append(engine_dir / "lib" / "LV2" / "sfizz.lv2")
-    try:
-        if engine_dir.is_dir():
-            for sub in sorted(engine_dir.iterdir()):
-                if sub.is_dir():
-                    cands.append(sub / "lib" / "LV2" / "sfizz.lv2")
-    except OSError:
-        pass
+    # Check the active engine first so stale/hidden backup engine folders never cause a false positive.
+    active_engines = []
     for env_key in ("HYPNOMIX_ENGINE", "HYPNOMIX_LIVE_ENGINE"):
         ev = os.environ.get(env_key)
         if ev:
-            ep = Path(ev).expanduser()
+            active_engines.append(Path(ev).expanduser())
+    if not active_engines:
+        try:
+            from hypnomix.app import daw as _daw
+            eng = _daw.find_engine()
+            if eng is not None:
+                active_engines.append(Path(eng))
+        except Exception:
+            pass
+    if active_engines:
+        for ep in active_engines:
             cands.append(ep.parent.parent / "lib" / "LV2" / "sfizz.lv2")
             cands.append(ep.parent / "lib" / "LV2" / "sfizz.lv2")
+    else:
+        hm_home = os.environ.get("HYPNOMIX_HOME")
+        home_base = Path(hm_home).expanduser() if hm_home else (Path.home() / ".hypnomix")
+        engine_dir = home_base / "engine"
+        cands.append(engine_dir / "lib" / "LV2" / "sfizz.lv2")
+        try:
+            if engine_dir.is_dir():
+                for sub in sorted(engine_dir.iterdir()):
+                    if sub.is_dir() and not sub.name.startswith("."):
+                        cands.append(sub / "lib" / "LV2" / "sfizz.lv2")
+        except OSError:
+            pass
     for entry in (os.environ.get("LV2_PATH") or "").split(os.pathsep):
         if entry.strip():
             cands.append(Path(entry.strip()).expanduser() / "sfizz.lv2")

@@ -205,7 +205,14 @@ def tune_takes(p, f, key, scan, sd, log, failed, out_dir=None):
         failed.append(f"{f['id']}: track {f['track']} is no longer in the project")
         return 0
     chord_src = scan.get("backing") or scan.get("ref")
-    song_ch = CHD.chroma(chord_src) if chord_src and Path(chord_src).exists() else None
+    song_ch = None
+    if chord_src and Path(chord_src).exists():
+        try:
+            song_ch = CHD.chroma(chord_src)
+        except Exception as e:
+            failed.append(f"{f['id']}: not tuned: could not read chord reference '{Path(chord_src).name}' ({e})")
+            print(f"tune       REFUSED  {f['track']}: could not read chord reference ({e})")
+            return 0
     if song_ch is None:
         failed.append(f"{f['id']}: not tuned: no instrumental or mix in the scan to read the chords from "
                       "(re-scan with --backing INSTRUMENTAL.wav)")

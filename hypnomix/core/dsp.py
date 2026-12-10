@@ -5,7 +5,9 @@ cookbook biquads, dynamics are feed-forward designs written here, loudness is py
 """
 from __future__ import annotations
 
+import errno
 import math
+import os
 from pathlib import Path
 
 import numpy as np
@@ -97,13 +99,30 @@ def read(path):
     if path.is_dir():
         raise AudioReadError(f"can't read '{path}' as audio: it is a folder, not a file")
     try:
+        with open(path, "rb"):
+            pass
+    except OSError as e:
+        if isinstance(e, PermissionError) or e.errno in (errno.EACCES, errno.EPERM):
+            raise AudioReadError(
+                f"can't read '{path}' as audio: permission denied (on macOS, allow HypnoMix access to that folder "
+                f"in System Settings -> Privacy & Security -> Files & Folders)"
+            ) from e
+        raise AudioReadError(f"can't read '{path}' as audio: {(e.strerror or str(e)).lower()}") from e
+    try:
         y, file_sr = sf.read(str(path), always_2d=True, dtype="float64")
     except Exception as first:
         import shutil, subprocess, tempfile
         if shutil.which("ffmpeg") is None:
             raise AudioReadError(f"can't read '{path}' as audio: not a format the built-in reader opens, "
                                  f"and ffmpeg (needed for the rest, such as mp3 and m4a) is not installed") from first
-        with tempfile.TemporaryDirectory(prefix="hypnomix-work-") as td:
+        td_env = os.environ.get("TMPDIR")
+        tmp_base = None
+        if td_env and not os.path.isdir(td_env):
+            for cand in ("/tmp", os.environ.get("TEMP"), os.environ.get("TMP")):
+                if cand and os.path.isdir(cand):
+                    tmp_base = cand
+                    break
+        with tempfile.TemporaryDirectory(prefix="hypnomix-work-", dir=tmp_base) as td:
             tmp = Path(td) / "x.wav"
             try:
                 from hypnomix.core import tools
