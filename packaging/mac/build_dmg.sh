@@ -106,7 +106,7 @@ find "$res/python" -name '__pycache__' -type d -prune -exec rm -rf {} +
 rm -f "$res/python/bin/"{hypnomix,pip*,idle*,pydoc*,2to3*} 2>/dev/null || true   # their #! lines point at this build folder
 
 echo "-- the window (Swift)"
-swiftc -O -target "$target" -o "$app/Contents/MacOS/Hypnomix" "$repo/macapp/Hypnomix.swift" -framework Cocoa -framework WebKit
+swiftc -O -target "$target" -o "$app/Contents/MacOS/Hypnomix" "$repo/macapp/Hypnomix.swift" -framework Cocoa -framework WebKit -framework Speech -framework AVFoundation
 iconpy="$repo/.venv/bin/python"; [ "$arch" = "$(uname -m | sed s/aarch64/arm64/)" ] && iconpy="$py"
 [ -x "$iconpy" ] || iconpy="$py"
 "$iconpy" "$repo/macapp/icon.py" "$res/Hypnomix.icns" >/dev/null 2>&1 || echo "   (no icon: continuing)"
@@ -130,6 +130,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
   <key>NSAppleEventsUsageDescription</key><string>HypnoMix shows a file chooser so you can pick a song.</string>
   <key>NSMicrophoneUsageDescription</key><string>$mictext</string>
+  <key>NSSpeechRecognitionUsageDescription</key><string>HypnoMix uses Apple Speech Recognition so you can talk to the AI Assistant in Voice Mode.</string>
 </dict></plist>
 PLIST
 

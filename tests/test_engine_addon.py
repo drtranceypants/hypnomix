@@ -791,6 +791,21 @@ class Shipped(unittest.TestCase):
         self.assertGreater(e["size"], 10 << 20)
         self.assertTrue(e["url"].endswith(f"/HypnoMix-engine-{d['engine']}-mac-arm64.tar.gz"), e["url"])
 
+    def test_macos12_apple_silicon_falls_back_to_intel_engine_kit(self):
+        with mock.patch("platform.system", return_value="Darwin"), \
+             mock.patch("platform.machine", return_value="arm64"), \
+             mock.patch("platform.mac_ver", return_value=("12.7.6", ("", "", ""), "arm64")):
+            self.assertEqual(EA.platform_key(), "darwin-x86_64")
+        with mock.patch("platform.system", return_value="Darwin"), \
+             mock.patch("platform.machine", return_value="x86_64"), \
+             mock.patch.object(EA, "_is_rosetta", return_value=True), \
+             mock.patch("platform.mac_ver", return_value=("12.7.6", ("", "", ""), "x86_64")):
+            self.assertEqual(EA.platform_key(), "darwin-x86_64")
+        with mock.patch("platform.system", return_value="Darwin"), \
+             mock.patch("platform.machine", return_value="arm64"), \
+             mock.patch("platform.mac_ver", return_value=("13.6.9", ("", "", ""), "arm64")):
+            self.assertEqual(EA.platform_key(), "darwin-arm64")
+
     def test_a_platform_without_a_published_archive_cannot_add_it(self):
         import copy
         real = EA.manifest()

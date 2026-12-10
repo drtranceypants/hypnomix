@@ -21,32 +21,17 @@ import unittest
 import urllib.request
 from pathlib import Path
 
+from tests import _isolate
+
 ROOT = Path(__file__).resolve().parents[1]
 DAW_JS = ROOT / "hypnomix" / "app" / "daw" / "js"
-
-
-def _real_home() -> Path:
-    if sys.platform != "win32":
-        try:
-            import pwd
-            return Path(pwd.getpwuid(os.getuid()).pw_dir)
-        except Exception:
-            pass
-    return Path.home()
 
 
 def _find_installed_engine() -> Path | None:
     env_bin = os.environ.get("HYPNOMIX_E2E_ENGINE")
     if env_bin and Path(env_bin).is_file():
         return Path(env_bin)
-    eng_root = _real_home() / ".hypnomix" / "engine"
-    if not eng_root.is_dir():
-        return None
-    for ver in ("0.5.2", "0.5.1", "0.5.0"):
-        cand = eng_root / ver / "bin" / "hypnomix-engine"
-        if cand.is_file():
-            return cand
-    return None
+    return _isolate.real_engine_binary()
 
 
 class DawUiWiringRegressionTest(unittest.TestCase):
@@ -126,11 +111,11 @@ class LiveEngineEditorSmokeTest(unittest.TestCase):
             td_p = Path(td)
             fake_home = td_p / "home"
             fake_home.mkdir()
-            src_cache = _real_home() / "Library/Caches/Hypnomix9"
-            if src_cache.is_dir():
+            cache_src_env = os.environ.get("HYPNOMIX_E2E_PLUGIN_CACHE")
+            if cache_src_env and Path(cache_src_env).is_dir():
                 dst_cache = fake_home / "Library/Caches/Hypnomix9"
                 dst_cache.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copytree(src_cache, dst_cache, dirs_exist_ok=True)
+                shutil.copytree(cache_src_env, dst_cache, dirs_exist_ok=True)
             env = dict(os.environ)
             env.update({
                 "HOME": str(fake_home),

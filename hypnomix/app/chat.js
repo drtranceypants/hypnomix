@@ -1,6 +1,6 @@
 // The Assistant tab (served at /chat.js; uses the page's own helpers: $, esc, get, post, S, render).
 const C = {items: [], total: 0, busy: false, pending: null, settings: null, open: false, models: [], draft: '', usage: null,
-  lopen: false, lmodels: [], draftProv: null};
+  lopen: false, lmodels: [], draftProv: null, listening: false};
 
 (function () {   // the tab's own look, on top of the page's styles
   const st = document.createElement('style');
@@ -11,7 +11,9 @@ const C = {items: [], total: 0, busy: false, pending: null, settings: null, open
   .msg pre,.ask pre{white-space:pre-wrap;word-break:break-all;overflow-x:auto}.msg code{overflow-wrap:anywhere;word-break:break-all}.act{color:var(--mute);font-size:.9em;overflow-wrap:anywhere}
   #ctext{width:100%;box-sizing:border-box;font:inherit}
   #ckey,#clkey{font:inherit;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);flex:1;min-width:200px}
-  #cbudget{font:inherit;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}`;
+  #cbudget{font:inherit;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
+  #cvoice.listening{background:var(--hi,#e05a54);color:#fff;border-color:var(--hi,#e05a54)}
+  #cspeak.on{border-color:var(--accent,#f5a623);color:var(--accent,#f5a623)}`;
   document.head.appendChild(st);
 })();
 
@@ -21,6 +23,16 @@ async function chatPoll(full) {
     || JSON.stringify(r.settings) !== JSON.stringify(C.settings) || JSON.stringify(r.usage) !== JSON.stringify(C.usage);
   if (full || r.total < C.total) C.items = [];
   if (!r.busy) C.stopping = false;
+  if (!full && r.items && r.items.length && window.HXVoice && window.HXVoice.isSpeakEnabled()) {
+    const fresh = r.items.filter(x => x.kind === 'assistant' || x.kind === 'ask');
+    if (fresh.length) {
+      const last = fresh[fresh.length - 1];
+      const spoken = last.kind === 'ask'
+        ? ((last.title || 'Proposed change') + '. ' + (last.summary || '') + ' Click Approve to apply.')
+        : (last.text || '');
+      if (spoken.trim()) window.HXVoice.speak(spoken);
+    }
+  }
   C.items.push(...r.items); C.total = r.total; C.busy = r.busy; C.pending = r.pending; C.settings = r.settings; C.usage = r.usage;
   // a card drawn earlier keeps its place: how it ended (approved and done, failed, cancelled, expired) comes from the server
   if (r.asks) C.items.forEach(x => { const a = x.id && r.asks[x.id]; if (a) Object.assign(x, a); });
@@ -162,8 +174,10 @@ function chatView() {
   <div id="chatlog" aria-live="polite">${C.items.map(chatItem).join('') ||
     '<p class="note">Try: "Do a first pass on my song" (attach the set below), "What does the review say about the vocals?", or "Apply what I approved".</p>'}
     ${C.busy && !C.pending ? '<div class="act"><span class="spin"></span>working…</div>' : ''}</div>
-  <div class="card"><textarea id="ctext" rows="3" placeholder="${ready ? 'Ask, or tell it what to do…' : 'Add a key and a model above first'}">${esc(C.draft)}</textarea>
+  <div class="card"><textarea id="ctext" rows="3" placeholder="${C.listening ? 'Listening… speak now' : ready ? 'Ask, speak with Voice, or tell it what to do…' : 'Add a key and a model above first'}">${esc(C.draft)}</textarea>
     <div class="row"><button class="primary" id="csend" ${ready && !C.busy ? '' : 'disabled'}>Send</button>
+      <button type="button" id="cvoice" class="${C.listening ? 'listening' : ''}" aria-pressed="${C.listening ? 'true' : 'false'}" title="Talk to the AI Assistant (Voice Mode)">${C.listening ? '● Listening… (click to send)' : '🎤 Voice'}</button>
+      <button type="button" id="cspeak" class="${window.HXVoice && window.HXVoice.isSpeakEnabled() ? 'on' : ''}" aria-pressed="${window.HXVoice && window.HXVoice.isSpeakEnabled() ? 'true' : 'false'}" title="Read Assistant replies aloud">${window.HXVoice && window.HXVoice.isSpeakEnabled() ? '🔊 Replies aloud: On' : '🔇 Replies aloud: Off'}</button>
       ${S.state && S.state.chooser === false ? '' : '<button data-cpick="set">Attach a set…</button><button data-cpick="folder">Attach a folder…</button><button data-cpick="audio">Attach audio…</button>'}
       ${C.busy ? `<button id="cstop" ${C.stopping ? 'disabled' : ''}>${C.stopping ? 'Stopping…' : 'Stop'}</button>` : ''}</div></div>`;
 }
@@ -214,6 +228,35 @@ document.addEventListener('click', async e => {
     else if (b.id === 'csend') { const t = $('#ctext').value.trim(); if (!t) return; C.draft = ''; $('#ctext').value = '';
       try { await post('/api/chat/send', {text: t}); } catch (err) { C.draft = t; if ($('#ctext')) $('#ctext').value = t; throw err; }
       await chatPoll(); }
+    else if (b.id === 'cspeak') {
+      if (window.HXVoice) {
+        window.HXVoice.setSpeakEnabled(!window.HXVoice.isSpeakEnabled());
+        chatDraw();
+      }
+    }
+    else if (b.id === 'cvoice') {
+      if (!window.HXVoice) { (typeof showMsg === 'function' ? showMsg : alert)('Voice Mode is unavailable.'); return; }
+      if (window.HXVoice.isListening()) { window.HXVoice.stop(false); C.listening = false; chatDraw(); return; }
+      const ok = window.HXVoice.start({
+        onStart: () => { C.listening = true; chatDraw(); },
+        onPartial: (txt) => { C.draft = txt; const el = $('#ctext'); if (el) el.value = txt; },
+        onFinal: async (txt) => {
+          C.listening = false;
+          const clean = (txt || '').trim();
+          if (!clean) { chatDraw(); return; }
+          const st = C.settings, p = st && st.providers.find(x => x.id === st.provider);
+          const canSend = p && (p.no_key || p.key_hint) && p.model && !C.busy;
+          if (!canSend) { C.draft = clean; chatDraw(); return; }
+          C.draft = '';
+          chatDraw();
+          try { await post('/api/chat/send', {text: clean}); await chatPoll(); }
+          catch (err) { C.draft = clean; chatDraw(); (typeof showMsg === 'function' ? showMsg : alert)((err && err.message) || String(err)); }
+        },
+        onEnd: () => { C.listening = false; chatDraw(); },
+        onError: (msg) => { C.listening = false; chatDraw(); (typeof showMsg === 'function' ? showMsg : alert)(msg); },
+      });
+      if (!ok) { C.listening = false; chatDraw(); }
+    }
     else if (b.id === 'cstop') { C.stopping = true; chatDraw();
       try { await post('/api/chat/stop', {}); }
       catch (err) { C.stopping = false; b.disabled = false; if (b.textContent === 'Stopping…') b.textContent = 'Stop'; chatDraw(); throw err; } }

@@ -1363,7 +1363,11 @@ def convert_stems(project, out, mode="stems-wet", sr=None, kind=None, log=print,
         )
     if kind == "logicx" and not project_path.is_dir():
         raise SystemExit(f"{project_path.name}: a .logicx project is a folder (package)")
-    if kind != "logicx" and not project_path.is_file():
+    if kind == "band":
+        import zipfile as _zf
+        if not project_path.is_dir() and not (project_path.is_file() and _zf.is_zipfile(project_path)):
+            raise SystemExit(f"{project_path.name}: a .band project is a folder (package) or zipped .band archive")
+    if kind not in ("logicx", "band") and not project_path.is_file():
         what = "a folder" if project_path.is_dir() else "not a regular file"
         raise SystemExit(f"{project_path.name}: not a {import_project.KINDS[kind]} ({what})")
 

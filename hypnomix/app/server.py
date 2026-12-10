@@ -2580,7 +2580,7 @@ def make_handler(port):
                         return self.send(*r)
                 if u.path == "/review.js":                # the review screen's own script (keyboard, one player per card, batches)
                     return self.send(200, _read_static_file_cached(Path(__file__).with_name("review.js")), "text/javascript; charset=utf-8")
-                if u.path.startswith("/api/chat/") or u.path == "/chat.js":   # the Assistant tab
+                if u.path.startswith("/api/chat/") or u.path in ("/chat.js", "/voice.js"):   # the Assistant tab & Voice Mode
                     from hypnomix.app import chat as CH
                     r = CH.handle_get(u.path, q)
                     if r:

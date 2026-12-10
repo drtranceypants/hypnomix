@@ -53,6 +53,7 @@ const css = `
 @media (min-width: 1100px){#su .modes{grid-template-columns:repeat(5,minmax(0,1fr))}#su .modes .mode:last-child:nth-child(odd){grid-column:auto}#su .modes .two{grid-template-columns:1fr}}
 #su .mode{display:flex;flex-direction:column;justify-content:flex-start;align-items:stretch;text-align:left;border:1.5px solid var(--line,#283140);border-radius:10px;padding:14px 16px;background:var(--bg0,var(--bg,#0f1217));color:var(--tx0,var(--ink,#f2f5fa));cursor:pointer;font:inherit;min-width:0;gap:4px;box-shadow:inset 0 1px 0 rgba(255,255,255,.03)}
 #su .mode:hover:not(:disabled){background:var(--bg2,#1d222c);border-color:var(--acc,var(--accent,#f5a623))}#su .mode.sel{background:var(--bg2,#1d222c);border-color:var(--acc,var(--accent,#f5a623));box-shadow:0 0 0 2px var(--acc,var(--accent,#f5a623)) inset}
+#su .mode.choice{position:relative;padding-right:28px}#su .mode.choice::after{content:"→";position:absolute;top:14px;right:12px;color:var(--tx2,var(--mute,#9ca7b8));opacity:.45;transition:transform 140ms ease,opacity 140ms ease,color 140ms ease}#su .mode.choice:hover:not(:disabled)::after,#su .mode.choice.sel::after{opacity:1;color:var(--acc,var(--accent,#f5a623));transform:translateX(2px)}
 #su .mode b{font-size:1.02rem;line-height:1.3;color:var(--tx0,var(--ink,#f2f5fa))}#su .mode .tag{display:inline-block;align-self:flex-start;margin:2px 0 4px;padding:2px 9px;border:1px solid var(--acc,var(--accent,#f5a623));border:1px solid color-mix(in srgb,var(--acc,var(--accent,#f5a623)) 45%,var(--line,#283140));background:var(--acc-bg,rgba(245,166,35,.16));border-radius:99px;font-size:.72rem;color:var(--acc,var(--accent,#f5a623));font-weight:600;line-height:1.35}
 #su .mode p{margin:4px 0;font-size:.88rem;line-height:1.45;color:var(--tx1,var(--ink,#d2dae6))}#su .mode code,#su code{font:.86em var(--mono,"JetBrains Mono","SF Mono",ui-monospace,Menlo,Consolas,monospace);background:var(--bg2,var(--card,#1d222c));color:var(--tx0,var(--ink,#f2f5fa));border:1px solid var(--line,#283140);border-radius:4px;padding:0 4px}
 #su .cost{font-size:.82rem;line-height:1.4;color:var(--tx1,var(--ink,#d2dae6));background:var(--bg2,var(--card,#1d222c));border:1px solid var(--line,#283140);border-radius:8px;padding:7px 10px;margin:6px 0}
@@ -102,8 +103,11 @@ const st = document.createElement('style'); st.textContent = css; document.head.
 let U = null, step = 0, mode = '', daw = '', teach = '', prov = 'gemini', loc = 'ollama', cliPick = 'claude', key = '', model = '', listen = true, msg = null, busy = false, liveLog = '', cliDone = null;
 const DAWNAME = {live: 'Ableton Live', reaper: 'REAPER', hypnomix: 'HypnoMix Studio'};       // the DAWs the teacher courses exist for
 const STEPNAME = Object.assign({hypnomix: 'HypnoMix Studio'}, DAWNAME);
-const steps = () => ['Welcome', 'How you work', 'Standalone or Studio', 'Connect', STEPNAME[daw] || 'Connect your DAW', 'Extras', 'Done'];
-const LAST = 6, EXTRAS = 5, DAWSTEP = 4;
+const steps = () => ['Welcome', 'How you work', 'Your DAW', 'Guided course', 'Connect', STEPNAME[daw] || 'Connect your DAW', 'Extras', 'Done'];
+const TEACHSTEP = 3, CONNECTSTEP = 4, DAWSTEP = 5, EXTRAS = 6, LAST = 7;
+function skipStep(s) { return (s === TEACHSTEP && daw === 'other') || (s === CONNECTSTEP && mode === 'app'); }
+function nextStep(s) { let n = Math.min(LAST, s + 1); while (n < LAST && skipStep(n)) n += 1; return n; }
+function prevStep(s) { let n = Math.max(0, s - 1); while (n > 0 && skipStep(n)) n -= 1; return n; }
 let poll = null, engPoll = null, engErrs = 0, engPollErr = '', engCancelling = false, opener = null, inerted = [], lastStep = -1, tested = '', closeAction = 'close', studioObs = null;
 const ENG_POLL_MAX_ERR = 4;
 const STUDIO_OVERLAY_IDS = new Set(['helpOverlay', 'exportOverlay', 'settingsOverlay', 'appOverlay', 'templatesModal', 'grooveDrummerOverlay', 'toast']);
@@ -305,15 +309,19 @@ window.openSetup = () => open(true);
 
 function draw() {
   const d = document.getElementById('su'); if (!d) return;
-  const body = [welcome, choose, pickDaw, connect, dawStep, extras, done][step]();
+  const body = [welcome, choose, pickDaw, pickTeach, connect, dawStep, extras, done][step]();
+  const isChoiceStep = step === 1 || step === 2 || step === 3;
+  const hasSavedChoice = (step === 1 && !!mode) || (step === 2 && !!daw) || (step === 3);
   const canNext = (step !== 1 || mode) && (step !== 2 || daw);
+  const showNext = step < LAST && (!isChoiceStep || hasSavedChoice);
   const fk = _focusKey(d);
+  const visSteps = steps().map((s, i) => ({ s, i })).filter(x => !skipStep(x.i));
   d.innerHTML = `<div class="box" role="dialog" aria-modal="true" aria-label="HypnoMix setup">
-    <div class="su-head"><div class="steps">${steps().map((s, i) => `<span class="${i === step ? 'on' : ''}">${i + 1}. ${s}</span>`).join('')}</div><button type="button" class="su-close" data-su="close" aria-label="Close setup">×</button></div>
+    <div class="su-head"><div class="steps">${visSteps.map((x, idx) => `<span class="${x.i === step ? 'on' : ''}">${idx + 1}. ${x.s}</span>`).join('')}</div><button type="button" class="su-close" data-su="close" aria-label="Close setup">×</button></div>
     <div class="su-body">${body}</div>
     <div class="nav"><div>${step > 0 ? '<button class="ghost" data-su="back">Back</button>' : ''}
       <button class="ghost" data-su="skip">${step === LAST ? 'Close' : 'Skip setup'}</button></div>
-      <div>${step < LAST ? `<button class="primary" data-su="next" ${canNext ? '' : 'disabled'}>${step === 0 ? 'Start' : 'Next'}</button>` : '<button class="primary" data-su="finish">Finish</button>'}</div></div></div>`;
+      <div>${step < LAST ? (showNext ? `<button class="primary" data-su="next" ${canNext ? '' : 'disabled'}>${step === 0 ? 'Start' : 'Next'}</button>` : '<span class="small">Choose an option above to continue</span>') : '<button class="primary" data-su="finish">Finish</button>'}</div></div></div>`;
   // The keyboard stays in the dialog: on a new step it goes to the step's heading (a screen reader says where it is); within a step the control that had it gets it back.
   const same = step === lastStep && fk && _restoreFocus(d, fk);
   lastStep = step;
@@ -339,8 +347,8 @@ function welcome() {
 
 const fmtInline = (s) => _esc(s).replace(/`([^`]+)`/g, '<code>$1</code>');
 function choose() {
-  return `<h2>How do you want to work?</h2><p class="sub">Costs are rough estimates for one song, from scan to approved fixes (prices checked ${_esc(U.prices_checked)}).</p>
-  <div class="modes">${U.modes.map(m => `<button class="mode ${mode === m.id ? 'sel' : ''}" data-mode="${m.id}">
+  return `<h2>How do you want to work?</h2><p class="sub">Pick one option to continue. Costs are rough estimates for one song, from scan to approved fixes (prices checked ${_esc(U.prices_checked)}).</p>
+  <div class="modes">${U.modes.map(m => `<button class="mode choice ${mode === m.id ? 'sel' : ''}" data-mode="${m.id}">
     <b>${_esc(m.title)}</b><span class="tag">${_esc(m.tag)}</span><p>${fmtInline(m.what)}</p>
     <div class="cost">${_esc(m.cost)}</div><div class="two">${list(m.pros, 'pro')}${list(m.cons, 'con')}</div></button>`).join('')}</div>`;
 }
@@ -400,17 +408,20 @@ function connect() {
 }
 
 function pickDaw() {
-  const pick = d => `<button class="mode ${daw === d.id ? 'sel' : ''}" data-daw="${d.id}"><b>${_esc(d.title)}</b><p>${_esc(d.note)}</p></button>`;
-  return `<h2>Standalone or Studio?</h2><p class="sub">It is one app either way, and you can change this later. A DAW is the program you record and mix in; the Wiki and the lessons follow your choice. Choose <b>HypnoMix Studio</b> (built-in DAW add-on; downloads nothing until you click Add) or <b>HypnoMix Standalone</b> beside the DAW you already use.</p>
-  <div class="modes" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr))">${U.daws.map(pick).join('')}</div>
-  <h3 style="margin:20px 0 6px;font-size:1.05rem">Teacher mode</h3>
-  <p class="small" style="margin:0 0 8px">A guided course in the <b>Teacher</b> tab, in ${_esc(DAWNAME[daw] || 'your DAW')}. No AI needed${mode === 'key' || mode === 'local' || mode === 'cli' ? '; the Assistant can explain any step in more detail' : ''}. ${daw === 'live' || daw === 'reaper' ? `HypnoMix can do the hands-on steps in ${DAWNAME[daw]} for you, asking first each time.` : daw === 'hypnomix' ? 'For HypnoMix Studio it shows you where to click, and you make each change yourself.' : 'Courses exist for Live, REAPER and HypnoMix Studio.'}</p>
+  const pick = d => `<button class="mode choice ${daw === d.id ? 'sel' : ''}" data-daw="${d.id}"><b>${_esc(d.title)}</b><p>${_esc(d.note)}</p></button>`;
+  return `<h2>Which DAW do you use?</h2><p class="sub">Pick one option to continue — you can change this anytime. Choose <b>HypnoMix Studio</b> (built-in DAW add-on; downloads nothing until you click Add) or <b>HypnoMix Standalone</b> beside the DAW you already use.</p>
+  <div class="modes" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr))">${U.daws.map(pick).join('')}</div>`;
+}
+
+function pickTeach() {
+  return `<h2>Want a guided course?</h2>
+  <p class="sub">Pick one option to continue. Teacher mode opens a guided course in the <b>Teacher</b> tab for ${_esc(DAWNAME[daw] || 'your DAW')} — no AI needed${mode === 'key' || mode === 'local' || mode === 'cli' ? '; the Assistant can explain any step in more detail' : ''}. ${daw === 'live' || daw === 'reaper' ? `HypnoMix can do the hands-on steps in ${DAWNAME[daw]} for you, asking first each time.` : daw === 'hypnomix' ? 'For HypnoMix Studio it shows you where to click, and you make each change yourself.' : 'Courses exist for Live, REAPER and HypnoMix Studio.'}</p>
   <div class="modes" style="grid-template-columns:1fr 1fr">${[
     ['', 'No thanks', 'Straight to the app. You can start a course later from the Teacher tab.'],
     ['tour', 'Show me HypnoMix', `For people who already record and mix: HypnoMix with ${DAWNAME[daw] || 'your DAW'}, the devices we've built for it, the song card, A/B inside the DAW, the mastering chain.`],
     ['101', 'The 101 crash course', 'New to audio? The words and the screen, recording to a click (with a drum beat to play over, if you like), arming a track and setting the input gain, each effect as you add it, mastering, then the HypnoMix tour.'],
     ['az', 'The complete course, A to Z', 'Everything, from what sound is: gear and rooms, recording, editing, mixing and mastering in depth, releasing a song, troubleshooting and cheat sheets, with audio examples, quizzes and a glossary. The 101 crash course is inside it.'],
-  ].map(([id, t, d]) => `<button class="mode ${teach === id ? 'sel' : ''}" data-teach="${id}" ${daw === 'other' && id ? 'disabled' : ''}><b>${t}</b><p>${_esc(d)}</p></button>`).join('')}</div>`;
+  ].map(([id, t, d]) => `<button class="mode choice ${teach === id ? 'sel' : ''}" data-teach="${id}" ${daw === 'other' && id ? 'disabled' : ''}><b>${t}</b><p>${_esc(d)}</p></button>`).join('')}</div>`;
 }
 
 function engineWhat() {
@@ -433,9 +444,12 @@ function dawStep() {
   if (daw === 'ardour') return `<h2>HypnoMix Studio</h2><p class="sub">Nothing to install for scanning.</p>
     <p>HypnoMix reads HypnoMix Studio sessions (<code>.ardour</code>) and scans them: on the Songs tab, choose the session folder (or its <code>.ardour</code> file). In these pages the changes you approve are listed for you to make by hand.</p>
     ${teach ? '<p>The Teacher tab shows you where to click in HypnoMix Studio for every step.</p>' : ''}<p class="small">See Wiki → HypnoMix Studio.</p>`;
-  if (daw === 'hypnomix') return `<h2>HypnoMix Studio${U.engine.beta ? ' <span class="small" style="border:1px solid currentColor;border-radius:4px;padding:0 4px;vertical-align:middle">beta</span>' : ''}</h2><p class="sub">${_esc(engineWhat())}</p>
-    ${engineAct(true)}${msgHtml()}
+  if (daw === 'hypnomix') {
+    const needAdd = !!(U.engine && U.engine.available && !U.engine.busy && !(U.engine.versions && U.engine.versions.length));
+    return `<h2>HypnoMix Studio${U.engine.beta ? ' <span class="small" style="border:1px solid currentColor;border-radius:4px;padding:0 4px;vertical-align:middle">beta</span>' : ''}</h2><p class="sub">${_esc(engineWhat())}</p>
+    ${engineAct(true)}${needAdd ? '<div class="msg"><b>Click Add HypnoMix Studio above</b> to download and install the built-in DAW engine now — or click Next to add it later from <b>Setup → Extras</b>.</div>' : ''}${msgHtml()}
     <p class="small">${_esc(U.engine.licence)} Remove it any time here (Setup → Extras). The Studio tab starts working once it is added.</p>`;
+  }
   if (daw === 'other') return `<h2>Your DAW</h2><p class="sub">Nothing to install.</p>
     <p>Export every track as a WAV from the same start point (most DAWs call it "export stems" or "bounce tracks"), put them in one folder, and scan that folder on the Songs tab. Repaired audio comes back as new files.</p><p class="small">See Wiki → Any other DAW.</p>`;
   return live();
@@ -605,9 +619,9 @@ document.addEventListener('click', async e => {
     if (typeof dawTab === 'function') dawTab();
     return;
   }
-  if (t.dataset.teach !== undefined) { teach = t.dataset.teach; _post('/api/setup/daw', { teach_level: teach }).catch(() => {}); return draw(); }
-  if (t.dataset.daw) { daw = t.dataset.daw; if (daw === 'other') teach = ''; msg = null; _post('/api/setup/daw', { daw, teach_level: teach }).catch(() => {}); return draw(); }
-  if (t.dataset.mode) { mode = t.dataset.mode; model = ''; msg = null; tested = ''; return draw(); }
+  if (t.dataset.teach !== undefined) { teach = t.dataset.teach; _post('/api/setup/daw', { teach_level: teach }).catch(() => {}); step = nextStep(step); msg = null; return draw(); }
+  if (t.dataset.daw) { daw = t.dataset.daw; if (daw === 'other') teach = ''; msg = null; _post('/api/setup/daw', { daw, teach_level: teach }).catch(() => {}); step = nextStep(step); return draw(); }
+  if (t.dataset.mode) { mode = t.dataset.mode; model = ''; msg = null; tested = ''; step = nextStep(step); return draw(); }
   if (t.dataset.prov) { prov = t.dataset.prov; model = ''; key = ''; msg = null; tested = ''; return draw(); }
   if (t.dataset.extra) {
     msg = null;
@@ -617,8 +631,8 @@ document.addEventListener('click', async e => {
   if (t.dataset.loc) { loc = t.dataset.loc; model = ''; msg = null; tested = ''; return draw(); }
   if (t.dataset.clipick) { cliPick = t.dataset.clipick; msg = null; tested = ''; return draw(); }
   const a = t.dataset.su;
-  if (a === 'next') { step = Math.min(LAST, step + 1); msg = null; return draw(); }
-  if (a === 'back') { step = Math.max(0, step - 1); msg = null; return draw(); }
+  if (a === 'next') { step = nextStep(step); msg = null; return draw(); }
+  if (a === 'back') { step = prevStep(step); msg = null; return draw(); }
   if (a === 'test') return test();
   if (a === 'cli') {
     busy = true; draw();

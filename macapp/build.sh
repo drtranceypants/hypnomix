@@ -21,7 +21,7 @@ version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$repo/pyproject.toml" | head -1)
 [ -n "$version" ] || { echo "no version = \"...\" line in $repo/pyproject.toml"; exit 1; }
 rm -rf "$out"
 mkdir -p "$out/Contents/MacOS" "$out/Contents/Resources"
-swiftc -O -o "$out/Contents/MacOS/Hypnomix" "$here/Hypnomix.swift" -framework Cocoa -framework WebKit
+swiftc -O -o "$out/Contents/MacOS/Hypnomix" "$here/Hypnomix.swift" -framework Cocoa -framework WebKit -framework Speech -framework AVFoundation
 if "$py" "$here/icon.py" "$out/Contents/Resources/HypnoMixSpiral.icns"; then
   cp "$out/Contents/Resources/HypnoMixSpiral.icns" "$out/Contents/Resources/Hypnomix.icns"
 else
@@ -43,6 +43,8 @@ cat > "$out/Contents/Info.plist" <<PLIST
   <key>NSHighResolutionCapable</key><true/>
   <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
   <key>NSAppleEventsUsageDescription</key><string>HypnoMix shows a file chooser so you can pick a song.</string>
+  <key>NSMicrophoneUsageDescription</key><string>HypnoMix uses your microphone for AI Assistant Voice Mode and recording in HypnoMix Studio.</string>
+  <key>NSSpeechRecognitionUsageDescription</key><string>HypnoMix uses Apple Speech Recognition so you can talk to the AI Assistant in Voice Mode.</string>
   <key>HypnomixPython</key><string>$py</string>
 </dict></plist>
 PLIST

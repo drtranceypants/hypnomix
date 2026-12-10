@@ -2995,6 +2995,8 @@ def handle_get(path, q):
         return 200, state(int(q.get("since", 0)))
     if path == "/chat.js":
         return 200, (Path(__file__).with_name("chat.js")).read_bytes(), "text/javascript; charset=utf-8"
+    if path == "/voice.js":
+        return 200, (Path(__file__).with_name("voice.js")).read_bytes(), "text/javascript; charset=utf-8"
     return None
 
 

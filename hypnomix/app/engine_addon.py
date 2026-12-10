@@ -288,15 +288,30 @@ def _is_rosetta():
     return False
 
 
+def _macos_major():
+    """Major macOS version (e.g. 12 on Monterey, 13 on Ventura), or None when unavailable."""
+    try:
+        ver = platform.mac_ver()[0]
+        if ver:
+            return int(str(ver).split(".", 1)[0])
+    except Exception:
+        pass
+    return None
+
+
 def platform_key():
     """darwin-arm64, darwin-x86_64, windows-x64 or linux-x86_64 for this computer, or "" for any other."""
     s = platform.system().lower()
     m = platform.machine().lower()
     if s == "darwin":
+        mac_maj = _macos_major()
         if m in ("arm64", "aarch64"):
-            return "darwin-arm64"
+            # Apple-silicon engine kit targets macOS 13+; on macOS 12 Monterey fall back to the macOS 11+ Intel kit (Rosetta 2).
+            return "darwin-x86_64" if (mac_maj is not None and mac_maj < 13) else "darwin-arm64"
         if m in ("x86_64", "amd64"):
-            return "darwin-arm64" if _is_rosetta() else "darwin-x86_64"
+            if _is_rosetta():
+                return "darwin-x86_64" if (mac_maj is not None and mac_maj < 13) else "darwin-arm64"
+            return "darwin-x86_64"
         return ""
     if s == "windows":
         return "windows-x64" if m in ("amd64", "x86_64", "arm64", "aarch64") else ""

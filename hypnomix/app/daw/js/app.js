@@ -3518,8 +3518,8 @@
     return null;
   }
   const AUDIO_DROP_RE = /\.(wav|wave|bwf|aif|aiff|aifc|flac|mp3|ogg|oga|caf|w64|rf64|m4a|m4b|m4p|aac|opus|wma|alac|mp4|mov|webm|amr|ac3|wv|ape|mpc|mka)$/i;
-  const IMPORT_PROJ_RE = /\.(als|logicx|band|dawproject|rpp|ptx|aaf|mid|midi)$/i;
-  const PROJECT_DROP_RE = /\.(als|logicx|band|dawproject|rpp|ptx|aaf|mid|midi|ardour)$/i;
+  const IMPORT_PROJ_RE = /\.(als|logicx|band|dawproject|rpp|ptx|aaf|mid|midi)$|\.band\.zip$/i;
+  const PROJECT_DROP_RE = /\.(als|logicx|band|dawproject|rpp|ptx|aaf|mid|midi|ardour)$|\.band\.zip$/i;
   HX.AUDIO_DROP_RE = AUDIO_DROP_RE;
   HX.onNativeFileDrop = async function (paths) {
     const list = (Array.isArray(paths) ? paths : (paths ? [paths] : []))
@@ -3684,15 +3684,34 @@
         btns.replaceChildren(standalone, again, demo);
       } else {
         title.textContent = 'There is no engine on this computer';
-        body.textContent = 'The DAW view drives the HypnoMix Studio engine, a separate audio program (under the GNU General Public License) that is not part of the app: it is added from Setup, only when you choose to. '
-          + (ad.beta ? 'On this computer it is a beta: it has not been tested on many computers yet. ' : '')
-          + 'It is ready to add: press Add HypnoMix Studio (about 100 MB, fetched once and checked against a fingerprint), or use Setup → Extras. '
-          + 'If you run an engine in a window of its own, switch on Preferences → Control Surfaces → MCPHttp there and press Look again. The demo song is made up: it plays no sound, saves nothing and sends nothing.';
-        const add = mkBtn('Add HypnoMix Studio', 'primary', async () => {
-          try { await HX.api.post('/api/setup/engine/install', {}); HX.toast('Adding HypnoMix Studio: the progress is in Setup → Extras', 6000); }
-          catch (e) { HX.toast(e.message, 6000); }
-        });
-        btns.replaceChildren(add, again, demo);
+        const j = ad.job || {};
+        const mb = (n) => Math.round((n || 0) / 1e6) + ' MB';
+        const busyText = ad.busy
+          ? ({ downloading: 'Downloading ' + mb(j.got) + ' of ' + mb(j.size) + '…', verifying: 'Checking the fingerprint…', unpacking: 'Unpacking…', checking: 'Checking the kit…' }[j.status] || 'Installing HypnoMix Studio…')
+          : '';
+        body.textContent = busyText
+          ? ('Adding HypnoMix Studio: ' + busyText + ' Studio opens automatically when it finishes.')
+          : ('The DAW view drives the HypnoMix Studio engine, a separate audio program (under the GNU General Public License) that is not part of the app: it is added from Setup, only when you choose to. '
+            + (ad.beta ? 'On this computer it is a beta: it has not been tested on many computers yet. ' : '')
+            + 'It is ready to add: press Add HypnoMix Studio (' + (ad.size_text || 'about 100 MB') + ', fetched once and checked against a fingerprint), or use Setup → Extras. '
+            + 'If you run an engine in a window of its own, switch on Preferences → Control Surfaces → MCPHttp there and press Look again. The demo song is made up: it plays no sound, saves nothing and sends nothing.');
+        if (ad.busy) {
+          const pct = j.size ? Math.min(100, Math.round(100 * (j.got || 0) / j.size)) : 0;
+          const prog = h('div', { style: { width: '100%', maxWidth: '320px', height: '6px', background: 'var(--line)', borderRadius: '4px', overflow: 'hidden' } },
+            h('div', { style: { width: pct + '%', height: '100%', background: 'var(--acc)' } }));
+          btns.replaceChildren(prog, demo);
+          setTimeout(() => { noEngSig = ''; watchEngine(); }, 1200);
+        } else {
+          const add = mkBtn('Add HypnoMix Studio', 'primary', async () => {
+            try {
+              await HX.api.post('/api/setup/engine/install', {});
+              HX.toast('Downloading HypnoMix Studio engine…', 6000);
+              noEngSig = '';
+              await watchEngine();
+            } catch (e) { HX.toast(e.message, 6000); }
+          });
+          btns.replaceChildren(add, again, demo);
+        }
       }
     }
     err.textContent = st.binary && !(st.session || st.new) ? '' : (st.error || '');   /* "no session yet" is what the screen already says */
@@ -3878,7 +3897,7 @@
 
       const needPath = !String(path || '').trim();
       const pathInput = needPath ? h('input', {
-        type: 'text', placeholder: 'Click to browse Finder, drop a .als/.logicx/.rpp, or type path…',
+        type: 'text', placeholder: 'Click to browse Finder, drop a .als/.logicx/.band/.rpp, or type path…',
         spellcheck: 'false', 'aria-label': 'Project file path',
       }) : null;
       const browseBtn = needPath ? h('button.btn.sm', {
@@ -3954,7 +3973,7 @@
           const items = (d && Array.isArray(d.projects)) ? d.projects : [];
           if (!discList.isConnected) return;
           if (!items.length) {
-            discList.replaceChildren(h('div.top-pop-empty', null, 'No .als / .logicx / .rpp projects found in ~/Music, ~/Desktop, or ~/Documents'));
+            discList.replaceChildren(h('div.top-pop-empty', null, 'No .als / .logicx / .band / .rpp projects found in ~/Music, ~/Desktop, or ~/Documents'));
             return;
           }
           const btns = [];
@@ -3988,7 +4007,7 @@
       (needPath && pathInput ? pathInput : importBtn).focus();
     });
   };
-  /* another DAW's project (.als, .logicx, .ptx, .dawproject, .rpp, .aaf, .mid) -> a NEW session beside it, then open
+  /* another DAW's project (.als, .logicx, .band, .ptx, .dawproject, .rpp, .aaf, .mid) -> a NEW session beside it, then open
      it (asked first, like Open). The server runs it as a job (POST /api/daw/import, then GET ?job=); the project is
      only read. `allowOutside`: also copy audio the project points to outside its folder (left out by default).
      Resolves to the new session's path, or null. */
@@ -4327,7 +4346,7 @@
       btn('Stop', stopEngine, 'Stop the engine the app started (a HypnoMix Studio window is only let go of)'),
       btn('Open', () => panelGuarded((before) => HX.guardedPost('/api/daw/open', { path: sess.value.trim() }, 'Opening another session closes this one.', { before }), 'Opening…')(), 'Open this session in the engine'),
       btn('New', () => { const f = HX.splitNewPath(sess.value); return panelGuarded((before) => HX.guardedPost('/api/daw/new', f, 'Making a new session closes this one.', { before }), 'Making…')(); }, 'Make a new session: type the folder and the new name, e.g. ~/Music/HypnoMix/New Song'),
-      btn('Import project…', () => { const ao = outside.checked; closePop(); HX.importProject(sess.value, ao).catch((e) => HX.toast('Could not import: ' + e.message, 8000)); return null; }, 'Import a project from another DAW (.als, .logicx, .dawproject, .rpp, .mid; .ptx and .aaf with the HypnoMix Studio add-on) as a new session beside it, or beside its folder'),
+      btn('Import project…', () => { const ao = outside.checked; closePop(); HX.importProject(sess.value, ao).catch((e) => HX.toast('Could not import: ' + e.message, 8000)); return null; }, 'Import a project from another DAW (.als, .logicx, .band, .dawproject, .rpp, .mid; .ptx and .aaf with the HypnoMix Studio add-on) as a new session beside it, or beside its folder'),
       browseSess,
       ...(HX.batchd ? HX.batchd.templateButtons(sess, act, closePop) : [])) : null;
     const startBtn = HX.api.inApp ? ctl.firstChild : null;

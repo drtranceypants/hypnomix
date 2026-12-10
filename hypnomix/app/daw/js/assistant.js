@@ -11,9 +11,10 @@
   const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent || '');
   const MOD = IS_MAC ? '⌘' : 'Ctrl+';
   const ALT_MOD = IS_MAC ? '⌥⌘' : 'Ctrl+Alt+';
-  let root, body, input, pal, tagEl, modeEl, expandBtn, workingPill, tab = 'chat', palItems = [], palIdx = 0, palOpen = false;
+  let root, body, input, pal, tagEl, modeEl, expandBtn, workingPill, voiceBtn, speakBtn, voiceBar, voiceBarText, inputBoxEl, tab = 'chat', palItems = [], palIdx = 0, palOpen = false;
   let soloChatExpanded = false;
   let awaitingReplyPopup = false;
+  let lastSpokenRealId = 0;
   const msgs = []; // { role, html | card }
   const cards = [];
 
@@ -96,11 +97,98 @@
           { label: 'Undo History', checked: curTab === 'history', run: () => setTab('history') },
           { label: 'Engine Log', checked: curTab === 'log', run: () => setTab('log') },
           { sep: true },
+          { label: (window.HXVoice && window.HXVoice.isListening()) ? 'Stop Voice Mode (' + (IS_MAC ? '⌥⇧V' : 'Alt+Shift+V') + ')' : 'Voice Mode — Talk to Assistant (' + (IS_MAC ? '⌥⇧V' : 'Alt+Shift+V') + ')', checked: !!(window.HXVoice && window.HXVoice.isListening()), run: () => toggleVoice() },
+          { label: 'Read Replies Aloud', checked: !!(window.HXVoice && window.HXVoice.isSpeakEnabled()), run: () => toggleSpeak() },
+          { sep: true },
           { label: isFloat ? 'Dock window' : 'Float window', checked: isFloat, run: () => HX.toggleAssistantFloat && HX.toggleAssistantFloat() },
           { label: isBot ? 'Move to sidebar' : 'Move to bottom bar', run: () => { if (isFloat && HX.toggleAssistantFloat) HX.toggleAssistantFloat(false); HX.toggleAssistantBottomDock && HX.toggleAssistantBottomDock(); } },
         ], 'Assistant menu');
       },
     }, 'Menu ▾');
+    const speakSvg = () => svg('M2.5 6.2h2.6L8.8 3.2v9.6L5.1 9.8H2.5zM11.2 5.4c1 .9 1 4.3 0 5.2M13 3.7c1.9 2 1.9 6.6 0 8.6', false);
+    const micSvg = () => svg('M8 2a2.2 2.2 0 0 1 2.2 2.2v3.6a2.2 2.2 0 0 1-4.4 0V4.2A2.2 2.2 0 0 1 8 2zM4.2 7.8a3.8 3.8 0 0 0 7.6 0M8 11.6v2.6M5.8 14.2h4.4', false);
+    function syncSpeakBtn() {
+      if (!speakBtn) return;
+      const on = !!(window.HXVoice && window.HXVoice.isSpeakEnabled());
+      speakBtn.classList.toggle('on', on);
+      speakBtn.setAttribute('aria-pressed', String(on));
+      speakBtn.title = on ? 'Read Replies Aloud: ON (click to mute spoken replies)' : 'Read Replies Aloud: OFF (click to hear Assistant replies)';
+    }
+    function toggleSpeak() {
+      if (!window.HXVoice) return;
+      const on = window.HXVoice.setSpeakEnabled(!window.HXVoice.isSpeakEnabled());
+      syncSpeakBtn();
+      HX.toast && HX.toast(on ? 'Read Replies Aloud: on' : 'Read Replies Aloud: off', 2200);
+    }
+    function setVoiceUi(active, label) {
+      if (voiceBtn) {
+        voiceBtn.classList.toggle('listening', !!active);
+        voiceBtn.setAttribute('aria-pressed', String(!!active));
+        voiceBtn.title = active ? 'Listening… click to send/stop (' + (IS_MAC ? '⌥⇧V' : 'Alt+Shift+V') + ')' : 'Voice Mode: talk to AI Assistant (' + (IS_MAC ? '⌥⇧V' : 'Alt+Shift+V') + ')';
+      }
+      if (inputBoxEl) inputBoxEl.classList.toggle('listening', !!active);
+      if (voiceBar) {
+        voiceBar.hidden = !active;
+        if (voiceBarText) voiceBarText.textContent = label || 'Listening… speak to the Assistant';
+      }
+    }
+    function toggleVoice() {
+      if (!window.HXVoice) {
+        HX.toast && HX.toast('Voice Mode script is not loaded.', 3000);
+        return;
+      }
+      if (window.HXVoice.isListening()) {
+        window.HXVoice.stop(false);
+        setVoiceUi(false);
+        return;
+      }
+      const appEl = HX.$('#app');
+      if (appEl && appEl.classList.contains('dock-min') && HX.toggleDock) HX.toggleDock();
+      if (HX.showAssistantInClip) HX.showAssistantInClip();
+      if (appEl && appEl.classList.contains('as-solo-compact') && HX.setSoloAssistantExpanded) HX.setSoloAssistantExpanded(true);
+      setTab('chat');
+      const ok = window.HXVoice.start({
+        onStart: () => {
+          setVoiceUi(true, 'Listening… speak now (click mic to send)');
+          if (input) input.placeholder = 'Listening… speak now';
+        },
+        onPartial: (txt) => {
+          if (input) input.value = txt;
+          if (voiceBarText) voiceBarText.textContent = 'Hearing: “' + txt + '”';
+        },
+        onFinal: (txt) => {
+          setVoiceUi(false);
+          if (input) {
+            input.value = '';
+            input.placeholder = 'Ask, or type a command…';
+          }
+          if (txt && txt.trim()) HX.assistantAsk(txt.trim());
+        },
+        onEnd: () => {
+          setVoiceUi(false);
+          if (input) input.placeholder = 'Ask, or type a command…';
+        },
+        onError: (msg) => {
+          setVoiceUi(false);
+          if (input) input.placeholder = 'Ask, or type a command…';
+          HX.toast && HX.toast(msg, 5000);
+        },
+      });
+      if (!ok) setVoiceUi(false);
+    }
+    HX.toggleAssistantVoice = toggleVoice;
+    HX.toggleAssistantSpeak = toggleSpeak;
+
+    speakBtn = h('button.as-float-btn.as-speak-btn#asSpeakBtn', {
+      type: 'button',
+      title: 'Read Replies Aloud: OFF (click to hear Assistant replies)',
+      'aria-label': 'Toggle Read Replies Aloud',
+      'aria-pressed': 'false',
+      'data-info': 'Read AI Assistant replies aloud in Voice Mode (approvals still require a click)',
+      onclick: (e) => { e.stopPropagation(); toggleSpeak(); },
+    }, speakSvg());
+    syncSpeakBtn();
+
     const minBtn = h('button.as-min-btn#asMinBtn', {
       type: 'button',
       title: 'Minimize Assistant (' + ALT_MOD + 'A)',
@@ -108,7 +196,7 @@
       'data-info': 'Minimize AI Chat · ' + ALT_MOD + 'A brings it back',
       onclick: (e) => { e.stopPropagation(); HX.toggleDock && HX.toggleDock(); },
     }, '−');
-    const headEl = h('div.as-head', null, titleBtn, modeEl, tagEl, workingPill, expandBtn, floatBtn, menuBtn, minBtn);
+    const headEl = h('div.as-head', null, titleBtn, modeEl, tagEl, workingPill, expandBtn, speakBtn, floatBtn, menuBtn, minBtn);
     root.append(headEl);
     body = h('div.as-body');
     root.append(body);
@@ -116,7 +204,7 @@
     input = h('input', {
       placeholder: 'Ask, or type a command…',
       spellcheck: 'false',
-      'data-info': 'Command palette + chat · ' + MOD + 'K · click to expand AI suggestion prompts · ↑↓ choose · ⏎ run · Esc close',
+      'data-info': 'Command palette + chat · ' + MOD + 'K · click mic or ' + (IS_MAC ? '⌥⇧V' : 'Alt+Shift+V') + ' for Voice Mode · ↑↓ choose · ⏎ run · Esc close',
       onfocus: () => {
         const appEl = HX.$('#app');
         if (appEl && appEl.classList.contains('as-solo-compact') && HX.setSoloAssistantExpanded) {
@@ -130,8 +218,28 @@
         }
       },
     });
-    const inputWrap = h('div.as-input', null, pal, h('div.box', null, h('span.mode', null, '›'), input, h('span.kbd', null, MOD + 'K')));
+    voiceBtn = h('button.as-voice-btn#asVoiceBtn', {
+      type: 'button',
+      'aria-label': 'Talk to AI Assistant (Voice Mode)',
+      'aria-pressed': 'false',
+      title: 'Voice Mode: talk to AI Assistant (' + (IS_MAC ? '⌥⇧V' : 'Alt+Shift+V') + ')',
+      'data-info': 'Voice Mode: click and speak to the AI Assistant (' + (IS_MAC ? '⌥⇧V' : 'Alt+Shift+V') + ')',
+      onclick: (e) => { e.stopPropagation(); toggleVoice(); },
+    }, micSvg());
+    voiceBarText = h('span', null, 'Listening… speak now');
+    voiceBar = h('div.as-voice-bar#asVoiceBar', { hidden: true }, h('i.as-voice-dot'), voiceBarText);
+    inputBoxEl = h('div.box', null, h('span.mode', null, '›'), input, voiceBtn, h('span.kbd', null, MOD + 'K'));
+    const inputWrap = h('div.as-input', null, pal, voiceBar, inputBoxEl);
     root.append(inputWrap);
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function' && !HX._voiceKeyBound) {
+      HX._voiceKeyBound = true;
+      window.addEventListener('keydown', (e) => {
+        if (e.altKey && e.shiftKey && !e.metaKey && !e.ctrlKey && (e.code === 'KeyV' || String(e.key || '').toLowerCase() === 'v')) {
+          e.preventDefault();
+          if (HX.toggleAssistantVoice) HX.toggleAssistantVoice();
+        }
+      });
+    }
     bindInput();
     setTag();
     /* the splitter between Library (above) and AI Chat (below): AI Chat ALWAYS defaults to the exact height of the
@@ -1243,6 +1351,19 @@
     if (full) R.items = [];
     R.items.push(...st.items);
     if (!full && st.items.some((x) => x.kind === 'ask')) HX.emit('assistant', { what: 'card' });
+    if (full) {
+      lastSpokenRealId = R.items.length;
+    } else if (window.HXVoice && window.HXVoice.isSpeakEnabled() && st.items && st.items.length) {
+      const fresh = st.items.filter((x) => x.kind === 'assistant' || x.kind === 'ask');
+      if (fresh.length) {
+        const last = fresh[fresh.length - 1];
+        const spoken = last.kind === 'ask'
+          ? ((last.title || 'Proposed change') + '. ' + (last.summary || '') + ' Click Approve to apply.')
+          : (last.text || '');
+        if (spoken.trim()) window.HXVoice.speak(spoken);
+      }
+      lastSpokenRealId = R.items.length;
+    }
     /* a card that was drawn earlier keeps its place: how it ended (approved and done, failed, cancelled) comes from the app */
     if (st.asks) R.items.forEach((x) => { const a = x.id && st.asks[x.id]; if (a) Object.assign(x, a); });
     /* a card answered, or the turn finished: read every item again (a card's state is updated in place) */
@@ -1403,6 +1524,10 @@
         ai(r.say, r.chips, r.reads);
         const shown = r.card ? propose(r.card) : false;
         if (r.card && !shown) ai('Already there: nothing to change.');
+        if (window.HXVoice && window.HXVoice.isSpeakEnabled()) {
+          const spoken = (r.say || '') + (shown && r.card && r.card.title ? (' Proposed: ' + r.card.title + '. Click Approve to apply.') : '');
+          if (spoken.trim()) window.HXVoice.speak(spoken);
+        }
         awaitingReplyPopup = false;
         if (HX.setSoloAssistantExpanded) HX.setSoloAssistantExpanded(true);
         renderBody();
@@ -1424,6 +1549,8 @@
   /* ── palette ── */
   function commands() {
     const c = [
+      { k: 'Assistant', n: 'Voice Mode (Talk to Assistant)', kb: IS_MAC ? '⌥⇧V' : 'Alt+Shift+V', run: () => HX.toggleAssistantVoice && HX.toggleAssistantVoice() },
+      { k: 'Assistant', n: 'Toggle Read Replies Aloud', kb: '', run: () => HX.toggleAssistantSpeak && HX.toggleAssistantSpeak() },
       { k: 'Transport', n: 'Play / Stop', kb: 'Space', run: HX.toggle },
       { k: 'Transport', n: 'Go to start', kb: 'Home', run: () => HX.locate(0) },
       { k: 'Transport', n: 'Toggle loop', kb: 'L', run: HX.toggleLoop },

@@ -298,8 +298,28 @@ function saveNav() { LS.set('hx.nav', {view: ['job', 'result'].includes(S.view) 
 document.addEventListener('click', e => { const t = e.target.closest('button[data-view]'); if (t) go(t.dataset.view, t.dataset.view === 'tools' && t.classList.contains('tab') ? {tool: null} : undefined); });   // the Tools tab opens the list of tools, not the last one
 document.addEventListener('click', e => { if (e.target.closest('button.tab[data-daw]')) location.href = '/daw/'; });   // the nav tab only: Setup's DAW choices are buttons with data-daw too
 // The Studio tab is shown only when there is an engine to drive: `hypnomix app --daw`, an engine program found, or a window attached.
+function updateStudioBanner(st) {
+  const host = $('#studioAddonBanner');
+  if (!host) return;
+  const ad = (st && st.addon) || {};
+  const hasEngine = !!(DAW_MODE || (st && (st.daw_mode || st.binary || st.mode || st.connected)));
+  if (hasEngine || !ad.available || st.studio_supported === false) {
+    host.hidden = true;
+    host.innerHTML = '';
+    return;
+  }
+  host.hidden = false;
+  const busy = ad.busy;
+  host.innerHTML = `<div class="prefs"><span><b>HypnoMix Studio</b> (built-in DAW add-on${ad.size_text ? ' · ' + esc(ad.size_text) : ''}${ad.beta ? ' · beta' : ''}) is ready to add.${busy ? ' Downloading now — see Setup for progress.' : ' Click to download and unlock the Studio tab.'}</span> <button type="button" data-setup="1">${busy ? 'View progress…' : 'Add HypnoMix Studio…'}</button></div>`;
+}
 async function dawTab() {
-  try { const st = await get('/api/daw/state'); const b = $('button.tab[data-daw]'); if (b) b.hidden = (st.studio_supported === false) || !(DAW_MODE || st.daw_mode || st.binary || st.mode || st.connected); } catch (e) { /* no answer: the tab stays as it was */ }
+  try {
+    const st = await get('/api/daw/state');
+    S.dawState = st;
+    const b = $('button.tab[data-daw]');
+    if (b) b.hidden = (st.studio_supported === false) || !(DAW_MODE || st.daw_mode || st.binary || st.mode || st.connected);
+    updateStudioBanner(st);
+  } catch (e) { /* no answer: the tab stays as it was */ }
 }
 dawTab(); setInterval(dawTab, 15000);
 async function openTool(cmd, push) {
@@ -376,6 +396,7 @@ function homeView() {
   const songs =st.scans.map(songCard).join('') || `<p class="note">No songs yet.</p>${st.demo ? '<p><button data-demo="1">Try it on a demo song</button> <span class="note">makes a short song with problems planted in it, then scans it: nothing of yours is touched</span></p>' : ''}`;
   return `<h1>First pass on a song</h1>
   <p class="sub">Every check runs at once. Nothing is changed. You then hear each proposed fix and decide.</p>
+  <div id="studioAddonBanner" hidden></div>
   ${st.unanswered ? `<div class="prefs">${st.unanswered} preference question(s) not answered yet. <button data-view="prefs">Answer them</button> so the review starts from how you work.</div>` : ''}
   <div class="card firstpass-drop" id="firstpass">
     <div class="drop-banner" aria-hidden="true">Drop any audio file, DAW project, or folder here</div>
@@ -768,7 +789,7 @@ async function render() {
   if (gen !== S.rgen || !S.state) return;
   const m = $('#main'), fk = focusKey(m), v0 = S.view;
   try {
-  if (S.view === 'home') m.innerHTML = homeView();
+  if (S.view === 'home') { m.innerHTML = homeView(); updateStudioBanner(S.dawState); }
   else if (S.view === 'job') m.innerHTML = jobView();
   else if (S.view === 'review') { m.innerHTML = reviewView(); rvMounted(); }
   else if (S.view === 'result') m.innerHTML = resultView();
@@ -994,7 +1015,7 @@ const tick = () => {
 };
 setInterval(() => { if (!document.hidden) tick(); }, 1000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { quiet = 0; tick(); } });
-</script><script src="/review.js"></script><script src="/chat.js"></script><script src="/wiki.js"></script><script src="/teacher.js"></script><script src="/create.js"></script><script src="/setup.js"></script><script src="/update.js"></script><script src="/diskcare.js"></script><script src="/report.js"></script><script src="/store.js"></script></body></html>
+</script><script src="/review.js"></script><script src="/voice.js"></script><script src="/chat.js"></script><script src="/wiki.js"></script><script src="/teacher.js"></script><script src="/create.js"></script><script src="/setup.js"></script><script src="/update.js"></script><script src="/diskcare.js"></script><script src="/report.js"></script><script src="/store.js"></script></body></html>
 """
 
 from hypnomix.workflow.review import OVERSIGHT_CSS as _OC, OVERSIGHT_JS as _OJ   # noqa: E402

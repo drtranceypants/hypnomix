@@ -414,8 +414,8 @@ Promise.resolve().then(function () { return Promise.resolve(); }).then(function 
             self.assertIn(ext, out["acceptAttr"])
 
 
-class TestServerAndDawUniversalAudioWiring(unittest.TestCase):
-    def test_server_pick_specs_include_m4a_and_universal_audio_formats(self):
+class TestServerAndDawMultiFormatAudioWiring(unittest.TestCase):
+    def test_server_pick_specs_include_m4a_and_multi_format_audio_extensions(self):
         from hypnomix.app import server as S
         song_exts = set()
         for _label, exts in S._PICK_SPECS["song"][1]:

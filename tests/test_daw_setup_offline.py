@@ -243,11 +243,9 @@ async function flushNextPollTimer() {
 (async () => {
   await flushMicrotasks();
   await clickTarget({ su: 'next' });
-  await clickTarget({ mode: 'app' });
-  await clickTarget({ su: 'next' });
-  await clickTarget({ daw: 'hypnomix' });
-  await clickTarget({ su: 'next' });
-  await clickTarget({ su: 'next' });
+  await clickTarget({ mode: 'app' });       // auto-advances to DAW step
+  await clickTarget({ daw: 'hypnomix' });   // auto-advances to Guided course step
+  await clickTarget({ teach: '' });         // auto-advances past Connect (mode=app) to HypnoMix Studio step
 
   await clickTarget({ engine: 'install' });
   const duringHtml = document.getElementById('su').innerHTML;
@@ -313,6 +311,50 @@ class SetupJsOfflineAndCancel(unittest.TestCase):
         self.assertNotIn('data-engine="cancel"', out["finalHtml"])
         self.assertNotIn("Downloading", out["finalHtml"])
         self.assertIn('<button class="act" data-engine="install">Add HypnoMix Studio</button>', out["finalHtml"])
+
+    def test_one_choice_at_a_time_auto_advances_and_skips_unused_steps(self):
+        node = shutil.which("node")
+        self.assertIsNotNone(node)
+        src = (
+            "const fs = require('fs'), vm = require('vm');\n"
+            "const code = fs.readFileSync(process.argv[1], 'utf8');\n"
+            "const listeners = {};\n"
+            "let suEl = null;\n"
+            "const makeNode = (tag) => ({ tagName: String(tag).toUpperCase(), id: '', className: '', innerHTML: '', textContent: '', hidden: false, inert: false, style: {}, classList: { add(){}, remove(){}, contains(){return false;} }, attributes: [], focus(){}, querySelector(){return null;}, querySelectorAll(){return [];}, remove(){ if (this === suEl) suEl = null; }, contains(){return false;}, setAttribute(){} });\n"
+            "const document = { head: { appendChild(){} }, body: { children: [], appendChild(el){ if (el.id === 'su') suEl = el; } }, createElement: makeNode, getElementById(id){ return id === 'su' && suEl ? suEl : null; }, querySelector(){return null;}, activeElement: null, addEventListener(t, fn){ (listeners[t] = listeners[t] || []).push(fn); } };\n"
+            "const state = { done: false, mode: '', daw: '', teach_level: '', prices_checked: '2026-12', platform: 'mac', bundled: true, modes: [{ id: 'app', title: 'Just the app', tag: 'free', what: 'w', cost: '$0', pros: ['p'], cons: ['c'] }, { id: 'key', title: 'API key', tag: 'key', what: 'w', cost: '$0', pros: ['p'], cons: ['c'] }], daws: [{ id: 'hypnomix', title: 'HypnoMix Studio', note: 'n' }, { id: 'other', title: 'Something else', note: 'n' }], providers: { gemini: { label: 'Gemini', model: 'g', url: 'https://x', steps: ['s'], listen: true } }, local: { ollama: { label: 'Ollama', model: 'm', url: 'https://x', steps: ['s'] }, lmstudio: { label: 'LM', model: '', url: 'https://x', base_url: 'http://localhost:1234/v1', steps: ['s'] } }, settings: { provider: 'gemini', providers: [] }, clis: [], live: { installed: false }, reaper: { found: false, running: false }, cli: { agent_dir: '/tmp', agent_ready: false }, extras: { extras: [], bundled: true, pip: true, where: '/tmp' }, engine: { available: true, supported: true, current: false, busy: false, versions: [], size_text: '48 MB', min_os: 'macOS 11', what: 'w', licence: 'GPL', message: 'm', job: { status: 'idle', got: 0, size: 0, error: '' } } };\n"
+            "const ctx = { window: {}, document, location: { pathname: '/' }, setTimeout: () => 1, clearTimeout(){}, fetch: async () => ({ ok: true, json: async () => ({}) }), get: async () => JSON.parse(JSON.stringify(state)), post: async () => ({}), esc: (s) => String(s == null ? '' : s), TOKEN: 'tok', console };\n"
+            "ctx.window = ctx;\n"
+            "vm.runInNewContext(code, ctx);\n"
+            "const flush = async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); };\n"
+            "const click = async (dataset) => { const t = { dataset, closest(s){ return s === '#su' ? suEl : this; } }; for (const fn of (listeners.click || [])) await fn({ target: t }); await flush(); };\n"
+            "const h2 = () => { const m = (suEl ? suEl.innerHTML : '').match(/<h2>([^<]+)/); return m ? m[1] : ''; };\n"
+            "(async () => {\n"
+            "  await flush();\n"
+            "  const log = [h2()];\n"
+            "  await click({ su: 'next' }); log.push(h2());\n"
+            "  await click({ mode: 'app' }); log.push(h2());\n"
+            "  await click({ daw: 'hypnomix' }); log.push(h2());\n"
+            "  await click({ teach: '' }); log.push(h2());\n"
+            "  await click({ su: 'back' }); log.push(h2());\n"
+            "  await click({ su: 'back' }); log.push(h2());\n"
+            "  await click({ daw: 'other' }); log.push(h2());\n"
+            "  console.log(JSON.stringify(log));\n"
+            "})();\n"
+        )
+        r = subprocess.run([node, "-e", src, str(SETUP_JS)], capture_output=True, text=True, encoding="utf-8", timeout=20)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        headings = json.loads(r.stdout.strip())
+        self.assertEqual(headings, [
+            "Welcome to HypnoMix",
+            "How do you want to work?",
+            "Which DAW do you use?",
+            "Want a guided course?",
+            "HypnoMix Studio",
+            "Want a guided course?",
+            "Which DAW do you use?",
+            "Your DAW",
+        ])
 
 
 class SetupCancelRoute(EngineBase):

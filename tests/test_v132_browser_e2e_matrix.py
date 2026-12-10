@@ -39,6 +39,8 @@ import urllib.request
 import wave
 from pathlib import Path
 
+from tests import _isolate
+
 ROOT = Path(__file__).resolve().parents[1]
 DAW = ROOT / "hypnomix" / "app" / "daw"
 DAW_JS = DAW / "js"
@@ -64,28 +66,11 @@ ENGINE_SETUP_PORT = 56981
 APP_HTTP_PORT = 18791
 
 
-def _real_home() -> Path:
-    if sys.platform != "win32":
-        try:
-            import pwd
-            return Path(pwd.getpwuid(os.getuid()).pw_dir)
-        except Exception:
-            pass
-    return Path.home()
-
-
 def _find_installed_engine() -> Path | None:
     env_bin = os.environ.get("HYPNOMIX_E2E_ENGINE")
     if env_bin and Path(env_bin).is_file():
         return Path(env_bin)
-    eng_root = _real_home() / ".hypnomix" / "engine"
-    if not eng_root.is_dir():
-        return None
-    for ver in ("0.5.2", "0.5.1", "0.5.0"):
-        cand = eng_root / ver / "bin" / "hypnomix-engine"
-        if cand.is_file():
-            return cand
-    return None
+    return _isolate.real_engine_binary()
 
 
 def _strip_css_comments(css: str) -> str:
@@ -1020,7 +1005,7 @@ class TestV132LiveBrowserE2EMatrix(unittest.TestCase):
     def test_live_chrome_and_engine_full_studio_matrix(self) -> None:
         engine_bin = _find_installed_engine()
         assert engine_bin is not None
-        real_user = _real_home().name
+        real_user = os.environ.get("USER") or os.environ.get("USERNAME") or ""
 
         # Put temp scratch under /tmp on POSIX so fakehome never embeds the real user's home path
         tmp_base = "/tmp" if sys.platform != "win32" and Path("/tmp").is_dir() else None

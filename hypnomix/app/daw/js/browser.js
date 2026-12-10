@@ -1612,7 +1612,7 @@
     cats.append(h('div.br-cat' + (cat === 'extproj' ? '.on' : '') + (popOpen && cat === 'extproj' ? '.open' : ''), {
       'data-cat': 'extproj', tabIndex: 0, role: 'button',
       onclick: (e) => pick('extproj', e.currentTarget), onkeydown: keyPick('extproj'),
-      'data-info': 'External Projects · ' + extProjectsDir + ' · external DAW project files (.als, .logicx, .rpp, .ptx, .dawproject, .flp, .cpr, .bwproject, .song, .aaf)',
+      'data-info': 'External Projects · ' + extProjectsDir + ' · external DAW project files (.als, .logicx, .band, .rpp, .ptx, .dawproject, .flp, .cpr, .bwproject, .song, .aaf)',
     }, svg('other'), 'External Projects', h('small', null, String(extProjects.length))));
     if (d) {
       cats.append(h('button.br-cat.br-add-place', {
@@ -1622,7 +1622,7 @@
     }
     cats.append(h('button.br-cat.br-scan-daws#btnScanDawProjects', {
       type: 'button', onclick: () => askScanDawProjects(),
-      'data-info': 'Scan your computer for external DAW projects (.als, .logicx, .ptx, .rpp, .dawproject, .flp, .bwproject, .song, .cpr, .aaf) to bring into External Projects and import into HypnoMix Studio',
+      'data-info': 'Scan your computer for external DAW projects (.als, .logicx, .band, .ptx, .rpp, .dawproject, .flp, .bwproject, .song, .cpr, .aaf) to bring into External Projects and import into HypnoMix Studio',
     }, svg('other'), 'Scan DAW Projects…'));
     /* the app's Store tab (hypnomix/app/store.js): free and open-source plug-ins, instruments, drum kits, sample packs */
     cats.append(h('div.br-cat', { onclick: () => HX.leavePage('/#store'), 'data-info': 'Store · get free plug-ins, instruments, drum kits and sample packs' }, svg('plug'), 'Store', h('small', null, '↗')));
@@ -1790,7 +1790,7 @@
     if (!extProjects.length) {
       if (popCount) popCount.textContent = '';
       list.append(emptyCard('folder', 'No external DAW projects yet',
-        'Scan your computer for external DAW project files (.als, .logicx, .ptx, .rpp, .dawproject, .flp, .bwproject, .song, .cpr, .aaf) to bring them into External Projects and import into a new HypnoMix Studio session.',
+        'Scan your computer for external DAW project files (.als, .logicx, .band, .ptx, .rpp, .dawproject, .flp, .bwproject, .song, .cpr, .aaf) to bring them into External Projects and import into a new HypnoMix Studio session.',
         [h('button.btn.primary', { type: 'button', onclick: () => askScanDawProjects() }, 'Scan DAW Projects…')]));
       return;
     }

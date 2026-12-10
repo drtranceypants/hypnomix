@@ -1135,7 +1135,7 @@ def pick_path(mode="open", initial_dir=None):
             title = "Choose Export Output Folder" if mode == "export_folder" else "Choose Folder"
             chosen = picker.open_folder(title, initial_dir=init_dir)
         elif mode == "import":
-            chosen = picker.open_file("Import DAW Project (.als, .logicx, .dawproject, .rpp, .mid, .ptx, .aaf)", filetypes=None, initial_dir=str(Path("~/Music").expanduser()))
+            chosen = picker.open_file("Import DAW Project (.als, .logicx, .band, .dawproject, .rpp, .mid, .ptx, .aaf)", filetypes=None, initial_dir=str(Path("~/Music").expanduser()))
         elif mode == "audio":
             chosen = picker.open_file("Select Audio File", filetypes=None, initial_dir=str(Path("~/Music").expanduser()))
         else:
@@ -6591,7 +6591,7 @@ def import_start(project, out=None, allow_outside=False, mode="full"):
     if not p.exists():
         raise ValueError(f"{project}: no such project")
     if import_project.kind_of(p) is None:
-        raise ValueError(f"{p.name}: not a project HypnoMix can import (.als, .logicx, .ptx, .dawproject, .rpp, "
+        raise ValueError(f"{p.name}: not a project HypnoMix can import (.als, .logicx, .band, .ptx, .dawproject, .rpp, "
                          f".aaf or .mid)")
     target = Path(out).expanduser() if out else import_out(p)
     with IMPORT_LOCK:

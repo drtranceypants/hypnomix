@@ -352,6 +352,7 @@
 
     /* Assistant */
     { group: 'Assistant', label: 'Palette + chat', keys: '⌘K', binds: ['Mod+K'] },
+    { group: 'Assistant', label: 'Voice Mode (talk to Assistant)', keys: '⌥⇧V', binds: ['Alt+Shift+V'] },
     { group: 'Assistant', label: 'Approve / cancel newest card', keys: '⏎  Esc', binds: ['Enter', 'Escape'] },
     { group: 'Assistant', label: 'Hide / show the Assistant', keys: '⌥⌘A', binds: ['Mod+Alt+A'] },
     { group: 'Assistant', label: 'HypnoJam (AI Jam Track)', keys: 'Create ▾ → AI Jam Track', binds: [] },

@@ -1,6 +1,8 @@
 // Hypnomix.app: a window around the local hypnomix app (`hypnomix app`). No network beyond this computer.
 // Build: ./build.sh   (needs the Swift compiler from Xcode's command line tools)
+import AVFoundation
 import Cocoa
+import Speech
 import WebKit
 
 let port = Int(ProcessInfo.processInfo.environment["HYPNOMIX_PORT"] ?? "") ?? 8791   // a test copy can run beside the real one
@@ -9,8 +11,10 @@ let home = URL(string: "http://127.0.0.1:\(port)/")!
 final class DropWebView: WKWebView {
     var onNativeDrop: (([String]) -> Void)?
     static let dropExts: Set<String> = [
-        "ardour", "als", "logicx", "dawproject", "rpp", "ptx", "aaf",
-        "mid", "midi", "wav", "aif", "aiff", "flac", "mp3", "ogg", "m4a"
+        "ardour", "als", "logicx", "band", "dawproject", "rpp", "ptx", "aaf",
+        "mid", "midi",
+        "wav", "wave", "bwf", "aif", "aiff", "aifc", "flac", "mp3", "ogg", "oga", "caf", "w64", "rf64",
+        "m4a", "m4b", "m4p", "aac", "opus", "wma", "alac", "mp4", "mov", "webm", "amr", "ac3", "wv", "ape", "mpc", "mka"
     ]
     static func supportedPaths(_ urls: [URL]) -> [String] {
         let fm = FileManager.default
@@ -61,9 +65,146 @@ final class ClearDockTileView: NSView {
     }
 }
 
+final class NativeVoiceController {
+    private var audioEngine: AVAudioEngine?
+    private var request: SFSpeechAudioBufferRecognitionRequest?
+    private var task: SFSpeechRecognitionTask?
+    private var silenceTimer: Timer?
+    private var latestText: String = ""
+    private var active: Bool = false
+    private let emit: ([String: Any]) -> Void
+
+    init(emit: @escaping ([String: Any]) -> Void) {
+        self.emit = emit
+    }
+
+    func start(lang: String) {
+        stop(deliver: false)
+        let locale = Locale(identifier: lang.isEmpty ? Locale.current.identifier : lang)
+        SFSpeechRecognizer.requestAuthorization { [weak self] status in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                guard status == .authorized else {
+                    self.emit(["type": "error", "error": "Speech Recognition permission was denied. Allow HypnoMix in System Settings → Privacy & Security → Speech Recognition."])
+                    return
+                }
+                AVCaptureDevice.requestAccess(for: .audio) { granted in
+                    DispatchQueue.main.async {
+                        guard granted else {
+                            self.emit(["type": "error", "error": "Microphone permission was denied. Allow HypnoMix in System Settings → Privacy & Security → Microphone."])
+                            return
+                        }
+                        self.beginCapture(locale: locale)
+                    }
+                }
+            }
+        }
+    }
+
+    private func beginCapture(locale: Locale) {
+        guard let recognizer = SFSpeechRecognizer(locale: locale) ?? SFSpeechRecognizer() else {
+            emit(["type": "error", "error": "Apple Speech Recognition is not available for this language."])
+            return
+        }
+        guard recognizer.isAvailable else {
+            emit(["type": "error", "error": "Speech Recognition is temporarily unavailable. Check macOS Dictation settings and try again."])
+            return
+        }
+        let engine = AVAudioEngine()
+        let req = SFSpeechAudioBufferRecognitionRequest()
+        req.shouldReportPartialResults = true
+        let inputNode = engine.inputNode
+        let format = inputNode.outputFormat(forBus: 0)
+        guard format.channelCount > 0 && format.sampleRate > 0 else {
+            emit(["type": "error", "error": "No microphone input device is available."])
+            return
+        }
+        inputNode.removeTap(onBus: 0)
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+            req.append(buffer)
+        }
+        engine.prepare()
+        do {
+            try engine.start()
+        } catch {
+            inputNode.removeTap(onBus: 0)
+            emit(["type": "error", "error": "Could not start microphone: \(error.localizedDescription)"])
+            return
+        }
+        self.audioEngine = engine
+        self.request = req
+        self.latestText = ""
+        self.active = true
+        self.task = recognizer.recognitionTask(with: req) { [weak self] result, err in
+            DispatchQueue.main.async {
+                guard let self = self, self.active else { return }
+                if let result = result {
+                    let txt = result.bestTranscription.formattedString.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !txt.isEmpty {
+                        self.latestText = txt
+                        self.emit(["type": "partial", "text": txt])
+                        self.resetSilenceTimer()
+                    }
+                    if result.isFinal {
+                        self.finish(deliver: true)
+                        return
+                    }
+                }
+                if let err = err {
+                    if !self.latestText.isEmpty {
+                        self.finish(deliver: true)
+                    } else {
+                        let ns = err as NSError
+                        if ns.code != 216 && ns.code != 301 {
+                            self.emit(["type": "error", "error": err.localizedDescription])
+                        }
+                        self.finish(deliver: false)
+                    }
+                }
+            }
+        }
+    }
+
+    private func resetSilenceTimer() {
+        silenceTimer?.invalidate()
+        silenceTimer = Timer.scheduledTimer(withTimeInterval: 1.6, repeats: false) { [weak self] _ in
+            self?.finish(deliver: true)
+        }
+    }
+
+    private func finish(deliver: Bool) {
+        let wasActive = active
+        let finalStr = latestText
+        active = false
+        silenceTimer?.invalidate()
+        silenceTimer = nil
+        request?.endAudio()
+        if let engine = audioEngine {
+            engine.inputNode.removeTap(onBus: 0)
+            engine.stop()
+        }
+        task?.cancel()
+        audioEngine = nil
+        request = nil
+        task = nil
+        latestText = ""
+        guard wasActive else { return }
+        if deliver && !finalStr.isEmpty {
+            emit(["type": "final", "text": finalStr])
+        } else {
+            emit(["type": "end"])
+        }
+    }
+
+    func stop(deliver: Bool) {
+        finish(deliver: deliver)
+    }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandler {
     var window: NSWindow!
     var web: DropWebView!
+    var voice: NativeVoiceController?
     var server: Process?
     var tries = 0
     var quitting = false       // a quit is under way (the question asked, the server being stopped)
@@ -109,7 +250,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let cfg = WKWebViewConfiguration()
         cfg.userContentController.add(self, name: "hxPickPath")
         cfg.userContentController.add(self, name: "hxWindowChrome")
-        let macFlagScript = "try { document.documentElement.dataset.macApp = '1'; } catch(e) {}"
+        cfg.userContentController.add(self, name: "hxVoice")
+        let macFlagScript = "try { document.documentElement.dataset.macApp = '1'; document.documentElement.dataset.macVoice = '1'; } catch(e) {}"
         cfg.userContentController.addUserScript(WKUserScript(source: macFlagScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         let env = ProcessInfo.processInfo.environment
         if let td = env["HYPNOMIX_TEST_DIR"], !td.isEmpty {
@@ -215,6 +357,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             }
             return
         }
+        if message.name == "hxVoice" {
+            let body = message.body as? [String: Any] ?? [:]
+            let op = (body["op"] as? String) ?? ""
+            let lang = (body["lang"] as? String) ?? ""
+            DispatchQueue.main.async {
+                if self.voice == nil {
+                    self.voice = NativeVoiceController { [weak self] payload in
+                        guard let self = self,
+                              let data = try? JSONSerialization.data(withJSONObject: payload),
+                              let json = String(data: data, encoding: .utf8) else { return }
+                        self.web?.evaluateJavaScript("window.HXVoice && window.HXVoice._onNative(\(json));", completionHandler: nil)
+                    }
+                }
+                if op == "start" { self.voice?.start(lang: lang) }
+                else if op == "abort" { self.voice?.stop(deliver: false) }
+                else { self.voice?.stop(deliver: true) }
+            }
+            return
+        }
         if message.name == "hxPickPath" {
             let body = message.body as? [String: Any] ?? [:]
             let reqId = body["id"] ?? ""
@@ -228,7 +389,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         panel.allowsMultipleSelection = false
         switch mode {
         case "import":
-            panel.title = "Choose Project to Import (.als, .logicx, .dawproject, .rpp, .mid)"
+            panel.title = "Choose Project to Import (.als, .logicx, .band, .dawproject, .rpp, .mid)"
             panel.prompt = "Import"
             panel.canChooseFiles = true
             panel.canChooseDirectories = false
@@ -532,7 +693,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         return .terminateLater
     }
 
-    func applicationWillTerminate(_ note: Notification) { server?.terminate() }
+    func applicationWillTerminate(_ note: Notification) { voice?.stop(deliver: false); server?.terminate() }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     /// Ends the server this app started and calls `done` on the main queue once it has exited (after 25 s it is killed).
