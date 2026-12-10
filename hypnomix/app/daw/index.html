@@ -24,6 +24,8 @@
 <link rel="stylesheet" href="css/emulator_ableton.css">
 <link rel="stylesheet" href="css/emulator_pt.css">
 <link rel="stylesheet" href="css/emulator_logic.css">
+<link rel="stylesheet" href="css/emulator_gb.css">
+<link rel="stylesheet" href="css/simple_mode.css">
 <script>
   /* served by the hypnomix app (/daw/): its token goes with every engine call (POST /mcp) and Assistant request */
   window.HX_TOKEN = "__TOKEN__";
@@ -42,11 +44,16 @@
     if (!schemes[s]) s = 'amber';
     document.documentElement.dataset.theme = t;
     document.documentElement.dataset.scheme = s;
-    var emulators = { default: 1, ableton: 1, pt: 1, logic: 1 };
+    var emulators = { default: 1, gb: 1, ableton: 1, pt: 1, logic: 1 };
     var emu = null;
     try { emu = localStorage.getItem('hx_emulator'); } catch (e) {}
     if (!emulators[emu]) emu = 'default';
     document.documentElement.dataset.emulator = emu;
+    var layoutModes = { simple: 1, advanced: 1 };
+    var lm = null;
+    try { lm = localStorage.getItem('hx_layout_mode'); } catch (e) {}
+    if (!layoutModes[lm]) lm = 'simple';
+    document.documentElement.dataset.layoutMode = lm;
     var scales = { compact: 1, comfortable: 1, large: 1, xlarge: 1 };
     var legacy = { normal: 'compact', xl: 'large', xxl: 'xlarge' };
     var sc = null, zm = null, zPct = null;
@@ -164,14 +171,44 @@
         </div>
       </div>
       <div class="top-menu" id="emulatorMenuWrap">
-        <button class="appbar-link top-menu-btn emu-menu-btn" id="btnEmulatorMenu" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="emulatorPop" data-info="DAW Emulator: switch complete UI theme, layout, hotkeys &amp; timeline behaviors (Default, Live 12, PT-style, Logic-style) · ⇧⌘E">Emulator ▾</button>
-        <div class="top-pop appbar-menu-pop emu-menu-pop" id="emulatorPop" role="menu" aria-label="DAW Emulator menu" hidden>
-          <div class="top-pop-h">DAW Emulator Mode</div>
-          <button class="top-pop-item emu-opt" data-emulator-pick="default" type="button" role="menuitemradio" aria-checked="true"><span>HypnoMix Studio (Default)</span><kbd>Default</kbd></button>
+        <button class="appbar-link top-menu-btn emu-menu-btn" id="btnEmulatorMenu" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="emulatorPop" data-info="Layout: switch HypnoMix Simple / Advanced mode or DAW Emulator layouts (GB-style, Logic-style, PT-style, Ableton Live) · ⇧⌘E">Layout ▾</button>
+        <div class="top-pop appbar-menu-pop emu-menu-pop" id="emulatorPop" role="menu" aria-label="Layout and DAW Emulator menu" hidden>
+          <div class="top-pop-h">HypnoMix Mode</div>
+          <button class="top-pop-item layout-mode-opt on" data-layout-mode="simple" type="button" role="menuitemradio" aria-checked="true"><span>HypnoMix Simple (Default)</span><kbd>Simple</kbd></button>
+          <button class="top-pop-item layout-mode-opt" data-layout-mode="advanced" type="button" role="menuitemradio" aria-checked="false"><span>HypnoMix Advanced</span><kbd>Full</kbd></button>
           <div class="top-pop-sep" role="separator"></div>
-          <button class="top-pop-item emu-opt" data-emulator-pick="ableton" type="button" role="menuitemradio" aria-checked="false"><span>Live 12 Style</span><kbd>Live 12</kbd></button>
-          <button class="top-pop-item emu-opt" data-emulator-pick="pt" type="button" role="menuitemradio" aria-checked="false"><span>PT-style</span><kbd>PT Studio</kbd></button>
-          <button class="top-pop-item emu-opt" data-emulator-pick="logic" type="button" role="menuitemradio" aria-checked="false"><span>Logic-style</span><kbd>Logic Studio</kbd></button>
+          <div class="top-pop-h">DAW Emulator Layouts</div>
+          <button class="top-pop-item emu-opt on" data-emulator-pick="default" type="button" role="menuitemradio" aria-checked="true"><span>HypnoMix Native</span><kbd>Native</kbd></button>
+          <button class="top-pop-item emu-opt" data-emulator-pick="gb" type="button" role="menuitemradio" aria-checked="false"><span>GB-style (Home Studio)</span><kbd>GB-style</kbd></button>
+          <button class="top-pop-item emu-opt" data-emulator-pick="logic" type="button" role="menuitemradio" aria-checked="false"><span>Logic-style</span><kbd>Logic</kbd></button>
+          <button class="top-pop-item emu-opt" data-emulator-pick="pt" type="button" role="menuitemradio" aria-checked="false"><span>PT-style</span><kbd>PT</kbd></button>
+          <button class="top-pop-item emu-opt" data-emulator-pick="ableton" type="button" role="menuitemradio" aria-checked="false"><span>Ableton Live (Live 12)</span><kbd>Live 12</kbd></button>
+        </div>
+      </div>
+      <div class="top-menu" id="toolsMenuWrap">
+        <button class="appbar-link top-menu-btn tools-menu-btn" id="btnToolsMenu" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="toolsPop" data-info="HypnoMix Studio Tools: AI Mix Scan &amp; Review, Arranger, Auto Scenes, Groove Drummer, AI Stem Separation, Audio-to-MIDI, HypnoJam, Modular Rack, Loop Station, DJ Mode, Control Surface Companion, Voice Mode, Workshop &amp; Free Plug-In Store">Tools ▾</button>
+        <div class="top-pop appbar-menu-pop tools-menu-pop" id="toolsPop" role="menu" aria-label="HypnoMix Studio Tools menu" hidden>
+          <div class="top-pop-h">AI Mix &amp; Arrangement</div>
+          <button class="top-pop-item" id="btnToolReview" data-tool-action="review" type="button" role="menuitem"><span>AI Mix Scan &amp; Review</span><kbd>⌘4</kbd></button>
+          <button class="top-pop-item" id="btnToolArranger" data-tool-action="arranger" type="button" role="menuitem"><span>Arranger — Takes to Loops</span></button>
+          <button class="top-pop-item" id="btnToolAutoScenes" data-tool-action="auto-scenes" type="button" role="menuitem"><span>Auto Scenes</span></button>
+          <button class="top-pop-item" id="btnToolGrooveDrummer" data-tool-action="groove-drummer" type="button" role="menuitem"><span>Groove Drummer</span></button>
+          <div class="top-pop-sep" role="separator"></div>
+          <div class="top-pop-h">AI Audio &amp; Accompaniment</div>
+          <button class="top-pop-item" id="btnToolStemSeparate" data-tool-action="stem-separate" type="button" role="menuitem"><span>AI Stem Separation</span></button>
+          <button class="top-pop-item" id="btnToolSliceMidi" data-tool-action="slice-midi" type="button" role="menuitem"><span>Audio-to-MIDI</span></button>
+          <button class="top-pop-item" id="btnToolHypnoJam" data-tool-action="hypnojam" type="button" role="menuitem"><span>AI Jam Track — HypnoJam</span></button>
+          <button class="top-pop-item" id="btnToolVoiceMode" data-tool-action="voice-mode" type="button" role="menuitem"><span>AI Assistant Voice Mode</span><kbd>⌥⇧V</kbd></button>
+          <div class="top-pop-sep" role="separator"></div>
+          <div class="top-pop-h">Instruments &amp; Live Performance</div>
+          <button class="top-pop-item" id="btnToolModular" data-tool-action="modular" type="button" role="menuitem"><span>Modular Rack</span><kbd>⌘8</kbd></button>
+          <button class="top-pop-item" id="btnToolLooper" data-tool-action="looper" type="button" role="menuitem"><span>32-Track Loop Station</span><kbd>⌘9</kbd></button>
+          <button class="top-pop-item" id="btnToolDj" data-tool-action="dj" type="button" role="menuitem"><span>DJ Mode</span><kbd>⌘6</kbd></button>
+          <button class="top-pop-item" id="btnToolController" data-tool-action="controller" type="button" role="menuitem"><span>Control Surface Companion</span><kbd>⌥⇧P</kbd></button>
+          <div class="top-pop-sep" role="separator"></div>
+          <div class="top-pop-h">HypnoMix Studio Hub</div>
+          <button class="top-pop-item" id="btnToolWorkshop" data-tool-action="workshop" type="button" role="menuitem"><span>Workshop</span><kbd>/#create</kbd></button>
+          <button class="top-pop-item" id="btnToolStore" data-tool-action="store" type="button" role="menuitem"><span>Free Plug-In Store</span><kbd>/#store</kbd></button>
         </div>
       </div>
       <div class="top-menu" id="optionsMenuWrap">
@@ -285,6 +322,7 @@
       </nav>
 
       <div class="topbar-right-slot" id="topbarRight">
+        <button class="tbtn simple-mode-btn on" id="btnSimpleMode" data-pin="1" type="button" aria-pressed="true" aria-label="Simple Mode active — switch to Advanced Mode" data-info="Simple Mode active — click for Advanced Mode (Library, Devices &amp; full pro toolbar) · ⌥⇧S"><span class="sm-dot" aria-hidden="true"></span><span class="sm-label" id="simpleModeLabel">Simple</span></button>
         <button class="tbtn" id="btnShowDock" hidden data-info="Show the Assistant · ⌥⌘A" aria-label="Show the Assistant">
           <svg viewBox="0 0 16 16"><path d="M8 1.5l1.6 4.2 4.4.3-3.4 2.8 1.1 4.3L8 10.7l-3.7 2.4 1.1-4.3L2 6l4.4-.3z" fill="currentColor"/></svg>
         </button>
@@ -569,6 +607,7 @@
 <script src="js/settings.js"></script>
 <script src="js/gen_sidebar.js"></script>
 <script src="js/app.js"></script>
+<script src="js/layout_mode.js"></script>
 <script src="js/emulator.js"></script>
 <script src="js/emulator_behaviors.js"></script>
 <script src="js/tours.js"></script>
