@@ -102,6 +102,26 @@
     chanceInp.addEventListener('change', () => L.setSceneFollowConfig(idx, { chanceA: Math.max(0, Math.min(100, Math.round(Number(chanceInp.value) || 0))) }));
     mkRow('Chance A %', chanceInp);
 
+    /* Engine 0.6.0 quantized Scene Tempo / Meter (scene_set_tempo) */
+    const bpmInp = doc.createElement('input');
+    bpmInp.id = 'sceneTempoBpm'; bpmInp.type = 'number'; bpmInp.min = '20'; bpmInp.max = '999'; bpmInp.step = '0.5'; bpmInp.placeholder = 'Keep';
+    const meterInp = doc.createElement('input');
+    meterInp.id = 'sceneTempoMeter'; meterInp.type = 'text'; meterInp.placeholder = '4/4'; meterInp.style.width = '54px';
+    const sendSceneTempo = () => {
+      const bpmVal = parseFloat(bpmInp.value);
+      const mMatch = String(meterInp.value || '').trim().match(/^(\d{1,2})\s*\/\s*(1|2|4|8|16)$/);
+      const bpm = isFinite(bpmVal) && bpmVal >= 20 && bpmVal <= 999 ? bpmVal : null;
+      const num = mMatch ? parseInt(mMatch[1], 10) : null;
+      const den = mMatch ? parseInt(mMatch[2], 10) : null;
+      if (typeof HX.setSceneTempo === 'function' && (bpm != null || num != null)) {
+        HX.setSceneTempo(idx, bpm, num, den);
+      }
+    };
+    bpmInp.addEventListener('change', sendSceneTempo);
+    meterInp.addEventListener('change', sendSceneTempo);
+    mkRow('Scene BPM', bpmInp);
+    mkRow('Scene Meter', meterInp);
+
     scenePopoverAnchorEl = anchorEl || (doc.activeElement || null);
     scenePopoverKeyHandler = (ev) => {
       if (ev && ev.key === 'Escape') {

@@ -218,7 +218,84 @@
     S.ui.followPaused = false;
     syncFollow();
   };
-  let root, topCv, lanesWrap, lanesCv, headers, ph, phTop, insEl, body, zoomSliderEl = null, hScrollEl = null, hdrRefs = {}, colors = {};
+  let root, topCv, locOverlayEl = null, lanesWrap, lanesCv, headers, ph, phTop, insEl, body, zoomSliderEl = null, hScrollEl = null, hdrRefs = {}, colors = {};
+  let arrMixerEl = null, srGridEl = null, infoViewEl = null, videoPanelEl = null;
+
+  /* ── Linked-Track Editing (Ableton Live 12 phase-locked multi-track editing) ── */
+  const linkedState = { groups: [], seq: 1 };
+  const LT = (HX.linkedTracks = {
+    groups() { return linkedState.groups.map((g) => ({ id: g.id, color: g.color, trackIds: g.trackIds.slice() })); },
+    groupOf(trackId) {
+      if (!trackId) return null;
+      return linkedState.groups.find((g) => g.trackIds.includes(trackId)) || null;
+    },
+    isLinked(trackId) { return !!LT.groupOf(trackId); },
+    groupTracks(trackId) {
+      const g = LT.groupOf(trackId);
+      if (!g) return [];
+      return g.trackIds.map((id) => HX.track && HX.track(id)).filter(Boolean);
+    },
+    link(trackIds) {
+      const clean = [...new Set((trackIds || []).filter((id) => {
+        const t = HX.track && HX.track(id);
+        return t && !t.isMaster && !t.isReturn;
+      }))];
+      if (clean.length < 2) {
+        HX.toast && HX.toast('Select 2 or more tracks to link for phase-locked editing');
+        return null;
+      }
+      LT.unlink(clean, { silent: true });
+      const palette = ['#38bdf8', '#f5a623', '#a78bfa', '#34d399', '#fb7185'];
+      const grp = { id: 'link-' + (linkedState.seq++), color: palette[(linkedState.seq - 2) % palette.length], trackIds: clean };
+      linkedState.groups.push(grp);
+      if (HX.renderArrangeHeaders) HX.renderArrangeHeaders();
+      HX.emit && HX.emit('linked-tracks', grp);
+      HX.toast && HX.toast('Linked ' + clean.length + ' tracks for phase-locked editing');
+      return grp;
+    },
+    unlink(trackIds, opts) {
+      const drop = new Set(Array.isArray(trackIds) ? trackIds : [trackIds]);
+      let changed = false;
+      for (let i = linkedState.groups.length - 1; i >= 0; i--) {
+        const g = linkedState.groups[i];
+        const next = g.trackIds.filter((id) => !drop.has(id));
+        if (next.length !== g.trackIds.length) {
+          changed = true;
+          if (next.length < 2) linkedState.groups.splice(i, 1);
+          else g.trackIds = next;
+        }
+      }
+      if (changed && !(opts && opts.silent)) {
+        if (HX.renderArrangeHeaders) HX.renderArrangeHeaders();
+        HX.emit && HX.emit('linked-tracks', null);
+        HX.toast && HX.toast('Unlinked tracks');
+      }
+      return changed;
+    },
+    toggleLinkSelected() {
+      const sel = (HX.selectedTrackIds && HX.selectedTrackIds()) || (S.ui.trackId ? [S.ui.trackId] : []);
+      if (sel.length && sel.every((id) => LT.isLinked(id))) return LT.unlink(sel);
+      return LT.link(sel);
+    },
+    /* Find sibling clips on linked tracks overlapping [start, end] for phase-locked trim/fade/delete/mute */
+    linkedClipsFor(trackId, clip) {
+      if (!clip) return [];
+      const grp = LT.groupTracks(trackId);
+      if (!grp.length) return [];
+      const out = [];
+      const c0 = clip.start, c1 = clip.start + clip.len;
+      for (const tr of grp) {
+        if (tr.id === trackId) continue;
+        const match = (tr.clips || []).find((oc) => oc && oc.start < c1 - 1e-6 && oc.start + oc.len > c0 + 1e-6);
+        if (match) out.push({ track: tr, clip: match });
+      }
+      return out;
+    },
+  });
+
+  function emitClipMoved(payload) {
+    if (HX.emit) HX.emit('clip-moved', payload);
+  }
 
   HX.on('theme', readColors);
   function readColors() {
@@ -290,7 +367,17 @@
 
   /* ── grid and snap (kept per session in localStorage) ── */
   const VIEW_KEY = 'hx.arrange.view';
+  const ADAPTIVE_GRIDS = [
+    { id: 'adaptive_widest',    label: 'Auto: Widest',    short: 'Auto 4×',  mult: 4 },
+    { id: 'adaptive_wide',      label: 'Auto: Wide',      short: 'Auto 2×',  mult: 2 },
+    { id: 'adaptive',           label: 'Auto: Medium',    short: 'Auto',     mult: 1 },
+    { id: 'adaptive_narrow',    label: 'Auto: Narrow',    short: 'Auto ½×',  mult: 0.5 },
+    { id: 'adaptive_narrowest', label: 'Auto: Narrowest', short: 'Auto ¼×',  mult: 0.25 },
+  ];
   const FIXED_GRID = [
+    { id: '8bar', label: '8 bars', beats: 32 },
+    { id: '4bar', label: '4 bars', beats: 16 },
+    { id: '2bar', label: '2 bars', beats: 8 },
     { id: '1bar', label: '1 bar', beats: 4 },
     { id: '1/2', label: '1/2', beats: 2 },
     { id: '1/4', label: '1/4', beats: 1 },
@@ -298,33 +385,42 @@
     { id: '1/16', label: '1/16', beats: 0.25 },
     { id: '1/32', label: '1/32', beats: 0.125 },
   ];
+  const isAdaptiveGrid = (g) => ADAPTIVE_GRIDS.some((a) => a.id === g);
   const viewMemo = (() => { try { return JSON.parse(localStorage.getItem(VIEW_KEY) || '{}'); } catch (e) { return {}; } })();
   const sessionKey = () => (S.session && S.session.name) || '';
   function saveViewState() {
     const k = sessionKey();
     if (!k) return;
-    viewMemo[k] = { grid: S.ui.grid, triplet: !!S.ui.triplet, snap: !!S.ui.snap };
+    viewMemo[k] = { grid: S.ui.grid, triplet: !!S.ui.triplet, snap: !!S.ui.snap, rulerMode: S.ui.rulerMode || 'bars' };
     try { localStorage.setItem(VIEW_KEY, JSON.stringify(viewMemo)); } catch (e) {}
   }
   function loadViewState() {
     const k = sessionKey(), saved = k && viewMemo[k];
-    S.ui.grid = (saved && (saved.grid === 'adaptive' || FIXED_GRID.some((g) => g.id === saved.grid))) ? saved.grid : 'adaptive';
+    S.ui.grid = (saved && (isAdaptiveGrid(saved.grid) || FIXED_GRID.some((g) => g.id === saved.grid))) ? saved.grid : 'adaptive';
     S.ui.triplet = !!(saved && saved.triplet);
     S.ui.snap = saved && typeof saved.snap === 'boolean' ? saved.snap : true;
+    S.ui.rulerMode = (saved && (saved.rulerMode === 'time' || saved.rulerMode === 'bars')) ? saved.rulerMode : (S.ui.rulerMode || 'bars');
     syncGrid();
+    syncRulerModeBtn();
   }
-  function adaptiveBeats(zoom) { return zoom < 5 ? 4 : zoom < 16 ? 1 : 0.25; }
+  function adaptiveBeats(zoom, gridId) {
+    const base = zoom < 5 ? 4 : zoom < 16 ? 1 : 0.25;
+    const def = ADAPTIVE_GRIDS.find((a) => a.id === gridId);
+    return base * (def ? def.mult : 1);
+  }
   function snapBeats(zoom, grid, triplet) {
     const z = zoom == null ? S.ui.zoom : zoom;
     const g = grid == null ? S.ui.grid : grid;
     const tr = triplet == null ? S.ui.triplet : triplet;
     const fixed = FIXED_GRID.find((f) => f.id === g);
-    const base = fixed ? fixed.beats : adaptiveBeats(z);
+    const base = fixed ? fixed.beats : adaptiveBeats(z, g);
     return tr ? base * (2 / 3) : base;
   }
   function gridLabel() {
     if (!S.ui.snap) return 'Off';
-    const base = S.ui.grid === 'adaptive' ? 'Auto' : S.ui.grid === '1bar' ? '1 bar' : S.ui.grid;
+    const adapt = ADAPTIVE_GRIDS.find((a) => a.id === S.ui.grid);
+    const fixed = FIXED_GRID.find((f) => f.id === S.ui.grid);
+    const base = adapt ? adapt.short : (fixed ? fixed.label : S.ui.grid);
     return base + (S.ui.triplet ? 'T' : '');
   }
   function syncGrid() {
@@ -350,16 +446,26 @@
     }
   }
   function setGrid(g) {
-    if (g !== 'adaptive' && !FIXED_GRID.some((f) => f.id === g)) return;
+    if (!isAdaptiveGrid(g) && !FIXED_GRID.some((f) => f.id === g)) return;
     S.ui.grid = g;
     saveViewState(); syncGrid(); A.dirty = true;
   }
   function stepGrid(dir) {
-    /* dir > 0: narrower (1bar -> 1/16); dir < 0: wider (1/16 -> 1bar) */
+    /* dir > 0: narrower (8bar -> 1/32); dir < 0: wider (1/32 -> 8bar) */
+    if (isAdaptiveGrid(S.ui.grid)) {
+      const aIdx = ADAPTIVE_GRIDS.findIndex((a) => a.id === S.ui.grid);
+      const nextA = HX.clamp(aIdx + dir, 0, ADAPTIVE_GRIDS.length - 1);
+      if (nextA !== aIdx) {
+        setGrid(ADAPTIVE_GRIDS[nextA].id);
+        HX.toast('Grid ' + ADAPTIVE_GRIDS[nextA].label + (S.ui.triplet ? ' triplet' : ''));
+        return;
+      }
+    }
     let idx = FIXED_GRID.findIndex((f) => f.id === S.ui.grid);
     if (idx < 0) {
-      const ab = adaptiveBeats(S.ui.zoom);
-      idx = ab >= 4 ? 0 : ab >= 1 ? 2 : 4;
+      const ab = adaptiveBeats(S.ui.zoom, S.ui.grid);
+      idx = FIXED_GRID.findIndex((f) => f.beats <= ab);
+      if (idx < 0) idx = FIXED_GRID.length - 1;
     }
     const next = HX.clamp(idx + dir, 0, FIXED_GRID.length - 1);
     setGrid(FIXED_GRID[next].id);
@@ -375,8 +481,32 @@
     saveViewState(); syncGrid(); A.dirty = true;
     HX.toast('Snap ' + (S.ui.snap ? 'on' : 'off'));
   }
+  /* Min:Sec / Timecode ruler toggle */
+  function syncRulerModeBtn() {
+    const btn = HX.$('#rulerModeBtn');
+    if (!btn) return;
+    const isTime = S.ui.rulerMode === 'time';
+    btn.textContent = isTime ? 'Min:Sec' : 'Bars';
+    btn.classList.toggle('on', isTime);
+    btn.setAttribute('aria-pressed', String(isTime));
+  }
+  function setRulerMode(mode) {
+    S.ui.rulerMode = mode === 'time' ? 'time' : 'bars';
+    saveViewState();
+    syncRulerModeBtn();
+    A.dirty = true;
+    return S.ui.rulerMode;
+  }
+  function toggleRulerMode() {
+    const next = setRulerMode(S.ui.rulerMode === 'time' ? 'bars' : 'time');
+    HX.toast('Ruler: ' + (next === 'time' ? 'Min:Sec timecode' : 'Bars & Beats'));
+    return next;
+  }
+  A.ADAPTIVE_GRIDS = ADAPTIVE_GRIDS;
+  A.FIXED_GRID = FIXED_GRID;
   A.snapBeats = snapBeats;
   A.setGrid = setGrid; A.stepGrid = stepGrid; A.toggleTriplet = toggleTriplet; A.toggleSnap = toggleSnap;
+  A.setRulerMode = setRulerMode; A.toggleRulerMode = toggleRulerMode;
   A.saveViewState = saveViewState; A.loadViewState = loadViewState;
 
   let gridPop = null;
@@ -389,19 +519,22 @@
     if (gridPop) { closeGridMenu(); return; }
     const btn = HX.$('#gridBtn');
     const r = btn ? btn.getBoundingClientRect() : { bottom: 60, right: 200 };
-    const left = x != null ? Math.min(x, Math.max(8, innerWidth - 170)) : Math.max(8, r.right - 160);
-    const top = y != null ? Math.min(y, Math.max(8, innerHeight - 260)) : r.bottom + 6;
+    const left = x != null ? Math.min(x, Math.max(8, innerWidth - 190)) : Math.max(8, r.right - 180);
+    const top = y != null ? Math.min(y, Math.max(8, innerHeight - 360)) : r.bottom + 6;
     const opt = (label, active, key, fn) => h('button.grid-opt' + (active ? '.on' : ''), {
       type: 'button', role: 'menuitemradio', 'aria-checked': String(!!active),
       onclick: () => { fn(); closeGridMenu(); },
     }, h('span', null, (active ? '✓ ' : '') + label), key ? h('kbd', null, key) : null);
     gridPop = h('div.grid-pop', { role: 'menu', 'aria-label': 'Grid and snap', style: { top: top + 'px', left: left + 'px' } },
-      opt('Adaptive', S.ui.grid === 'adaptive', '', () => setGrid('adaptive')),
+      ...ADAPTIVE_GRIDS.map((g) => opt(g.label, S.ui.grid === g.id, '', () => setGrid(g.id))),
       h('div.grid-sep'),
       ...FIXED_GRID.map((g) => opt(g.label, S.ui.grid === g.id, '', () => setGrid(g.id))),
       h('div.grid-sep'),
       opt('Triplet', S.ui.triplet, '⌥3', toggleTriplet),
-      opt('Snap to grid', S.ui.snap, '⌥4', toggleSnap));
+      opt('Snap to grid', S.ui.snap, '⌥4', toggleSnap),
+      h('div.grid-sep'),
+      opt('Ruler: Bars & Beats', S.ui.rulerMode !== 'time', '', () => setRulerMode('bars')),
+      opt('Ruler: Min:Sec Timecode', S.ui.rulerMode === 'time', '', () => setRulerMode('time')));
     document.body.append(gridPop);
     if (btn) btn.setAttribute('aria-expanded', 'true');
     const first = gridPop.querySelector('button'); if (first) first.focus();
@@ -540,7 +673,8 @@
     readColors();
     topCv = h('canvas');
     phTop = h('div.playhead.ruler');
-    const topLeft = h('div', { style: { position: 'relative', overflow: 'hidden' } }, topCv, phTop);
+    locOverlayEl = h('div.arr-loc-overlay', { 'aria-label': 'Arrangement locators' });
+    const topLeft = h('div', { style: { position: 'relative', overflow: 'hidden' } }, topCv, phTop, locOverlayEl);
     /* a button of the tools: its words in the status line (data-info) and as a tooltip (title), so it explains itself on hover */
     const tool = (sel, label, info, fn, attrs) => h('button.btn.ghost' + sel, Object.assign({ type: 'button', title: info, 'data-info': info, onclick: fn }, attrs || {}), label);
     const ZOOM_MAX = 120;
@@ -578,7 +712,7 @@
         tool('.zb#zoomOutBtn', '−', 'Zoom out: more of the song · key −, or pinch, or ⌘-scroll over the lanes', () => zoomBy(1 / TV.ZOOM_STEP), { 'aria-label': 'Zoom out' }),
         zoomSliderEl,
         tool('.zb#zoomInBtn', '+', 'Zoom in: more detail · key +, or pinch, or ⌘-scroll over the lanes', () => zoomBy(TV.ZOOM_STEP), { 'aria-label': 'Zoom in' }),
-        tool('#zoomFitBtn', 'Fit', 'Zoom to fit the whole song horizontally and vertically · key Z', () => HX.zoomFit({ vertical: true }), { 'aria-label': 'Zoom to fit the whole song' })),
+        tool('#zoomFitBtn', 'Fit', 'Zoom to selection or fit whole song · key Z (restore previous zoom with X)', () => HX.zoomFit({ vertical: true }), { 'aria-label': 'Zoom to fit the whole song' })),
       h('div.arr-zoom', { role: 'group', 'aria-label': 'Track height' },
         h('span.label', { 'aria-hidden': 'true' }, 'Height'),
         tool('.zb#tracksShorterBtn', '−', 'All tracks shorter · ⌥− , or ⌥-scroll · one track: drag the lower edge of its header', () => HX.trackHeights(-1), { 'aria-label': 'All tracks shorter' }),
@@ -589,19 +723,22 @@
         h('select.grid-div#gridDivSel', {
           'aria-label': 'Grid division',
           title: 'Grid division · ⌥1 narrower · ⌥2 wider',
-          'data-info': 'Arrangement grid division · ⌥1 narrower · ⌥2 wider · right-click the ruler for the full grid menu',
+          'data-info': 'Arrangement grid division (5 Adaptive densities + Fixed 8 bars to 1/32) · ⌥1 narrower · ⌥2 wider · right-click the ruler for the full grid menu',
           onchange: (e) => setGrid(e.target.value),
         },
-          h('option', { value: 'adaptive' }, 'Auto'),
+          ...ADAPTIVE_GRIDS.map((g) => h('option', { value: g.id }, g.id === 'adaptive' ? 'Auto' : g.label)),
           ...FIXED_GRID.map((g) => h('option', { value: g.id }, g.label))),
         tool('#gridTripletBtn', 'T', 'Triplet grid · ⌥3', () => toggleTriplet(), { 'aria-label': 'Triplet grid', 'aria-pressed': 'false' }),
-        tool('#gridSnapBtn', 'Snap', 'Snap to grid · ⌥4 (hold ⌘ or ⌥ while dragging to bypass)', () => toggleSnap(), { 'aria-label': 'Snap to grid', 'aria-pressed': 'true' })),
+        tool('#gridSnapBtn', 'Snap', 'Snap to grid · ⌥4 (hold ⌘ or ⌥ while dragging to bypass)', () => toggleSnap(), { 'aria-label': 'Snap to grid', 'aria-pressed': 'true' }),
+        tool('#rulerModeBtn', S.ui.rulerMode === 'time' ? 'Min:Sec' : 'Bars', 'Toggle timeline ruler between Bars & Beats and Min:Sec timecode', () => toggleRulerMode(), { 'aria-label': 'Toggle ruler time format', 'aria-pressed': String(S.ui.rulerMode === 'time') })),
       tool('#autoModeBtn', 'Automation', 'Toggle global Arrangement automation mode · key A (hold ≥ 500 ms to peek)', () => { if (HX.auto) HX.auto.toggleMode(); }, { 'aria-pressed': 'false' }),
       tool('#timeBtn', 'Time…', 'Arrangement time editing: Insert Silence (⌘I), Duplicate Time (⇧⌘D), Delete Time (⇧⌘⌫), Cut Time (⇧⌘X), Paste Time (⇧⌘V)', () => { if (HX.timeOps) HX.timeOps.openMenu(HX.$('#timeBtn')); }, { 'aria-haspopup': 'menu', 'aria-expanded': 'false' }),
       h('div.arr-zoom.arr-loc', { role: 'group', 'aria-label': 'Locators' },
         tool('.zb#locPrevBtn', '◀', 'Jump to previous locator', () => { if (HX.locators) HX.locators.jumpPrev(); }, { 'aria-label': 'Previous locator' }),
         tool('#locSetBtn', 'Set', 'Add a locator at the playhead', () => { if (HX.locators) HX.locators.add(); }, { 'aria-label': 'Set locator at playhead' }),
         tool('.zb#locNextBtn', '▶', 'Jump to next locator', () => { if (HX.locators) HX.locators.jumpNext(); }, { 'aria-label': 'Next locator' })),
+      tool('#arrMixerBtn', 'Mix', 'Show or hide compact Arrangement Mixer drawer · ⌥⌘M', () => HX.toggleArrangeMixer && HX.toggleArrangeMixer(), { 'aria-label': 'Toggle Arrangement Mixer', 'aria-pressed': 'false' }),
+      tool('#videoTrackBtn', 'Video', 'Open floating Video Reference Track synchronized to the playhead for scoring to picture', () => HX.videoTrack && HX.videoTrack.toggle(), { 'aria-label': 'Toggle Video Reference Track', 'aria-pressed': 'false' }),
       tool('#tempoBtn', 'Tempo', 'Show or hide the tempo track: the tempo map, ramps drawn as slopes', () => { if (HX.auto) HX.auto.toggleTempo(); syncTempo(); }, { 'aria-pressed': 'false' }),
       /* trackFilter is applied from Mixer (#mixTrackFilter) via HX.trackMatchesFilter; Arrange toolbar stays uncluttered */
       tool('#followBtn', 'Follow', 'Follow the playhead by pages while the song plays · key F (scrolling by hand pauses it until Follow or Play)', () => A.toggleFollow()));
@@ -620,7 +757,11 @@
     headers = h('div.arr-headers');
     body = h('div.arr-body', null, h('div.arr-grid', null, lanesWrap, headers));
     hScrollEl = null;
-    root.append(body);
+    /* Compact Arrangement Mixer drawer (⌥⌘M), Screen-Reader Clip Mirror, and Collapsible Info View */
+    arrMixerEl = h('div.arr-mixer-drawer#arrMixerDrawer', { hidden: true, role: 'region', 'aria-label': 'Arrangement Mixer' });
+    srGridEl = h('div.sr-only.hx-sr-grid', { role: 'grid', 'aria-label': 'Arrangement tracks and clips' });
+    root.append(body, arrMixerEl, srGridEl);
+    mountInfoView();
     if (HX.bindToolbarOverflow) HX.bindToolbarOverflow(tools, { keepFirst: 1, label: 'More' });
     bindLanes(); bindTop();
     body.addEventListener('scroll', () => { A.dirty = true; }, { passive: true });   // only the rows in view are drawn: the ones scrolled in need drawing
@@ -640,6 +781,8 @@
     renderHeaders();
     syncFollow();
     syncGrid();
+    syncRulerModeBtn();
+    syncSrClipMirror();
     if (HX.auto && HX.auto.syncMode) HX.auto.syncMode();
   };
   function syncTempo() {
@@ -658,6 +801,381 @@
     const tb = HX.$('#btnFollow');
     if (tb) { tb.classList.toggle('on', active); tb.setAttribute('aria-pressed', String(active)); }
   }
+
+  /* Zoom-to-Selection stack (Z zooms into selection/clip, X restores previous zoom) */
+  const zoomStack = [];
+  function pushZoomState() {
+    if (zoomStack.length >= 16) zoomStack.shift();
+    zoomStack.push({ zoom: S.ui.zoom, scrollX: S.ui.scrollX });
+  }
+  HX.zoomToSelection = function () {
+    const w = (lanesWrap && lanesWrap.clientWidth) || 800;
+    const ts = S.ui && S.ui.timeSel && S.ui.timeSel.end > S.ui.timeSel.start + 1e-6 ? S.ui.timeSel : null;
+    let start = null, end = null;
+    if (ts) {
+      start = ts.start;
+      end = ts.end;
+    } else {
+      const selIds = HX.selectedClipIds ? HX.selectedClipIds() : (S.ui.clipId ? [S.ui.clipId] : []);
+      const found = selIds.map((id) => HX.findClip && HX.findClip(id)).filter(Boolean);
+      if (found.length) {
+        start = Math.min(...found.map((f) => f.clip.start));
+        end = Math.max(...found.map((f) => f.clip.start + f.clip.len));
+      }
+    }
+    pushZoomState();
+    if (start != null && end != null && end > start + 1e-4) {
+      const span = Math.max(0.5, end - start);
+      const pad = span * 0.08;
+      S.ui.zoom = HX.clamp(w / (span + pad * 2), 0.5, 120);
+      S.ui.scrollX = Math.max(0, start - pad);
+      clampScroll();
+      A.dirty = true;
+      HX.peaks && HX.peaks.hold && HX.peaks.hold();
+      HX.toast && HX.toast('Zoomed to selection (' + HX.bbtStr(start) + ' – ' + HX.bbtStr(end) + ') · X to restore');
+      return true;
+    }
+    HX.zoomFit({ vertical: true });
+    return true;
+  };
+  HX.zoomRestore = function () {
+    const prev = zoomStack.pop();
+    if (!prev) {
+      HX.toast && HX.toast('No previous zoom state to restore');
+      return false;
+    }
+    S.ui.zoom = prev.zoom;
+    S.ui.scrollX = prev.scrollX;
+    clampScroll();
+    A.dirty = true;
+    HX.peaks && HX.peaks.hold && HX.peaks.hold();
+    return true;
+  };
+  A.zoomStack = zoomStack;
+
+  /* ── Arrangement Mixer drawer (⌥⌘M, Live 12 compact embedded mixer) ── */
+  function renderArrangeMixer() {
+    if (!arrMixerEl || arrMixerEl.hidden || !S.session) return;
+    if (arrMixerEl.replaceChildren) arrMixerEl.replaceChildren();
+    else arrMixerEl.innerHTML = '';
+    const hdr = h('div.arr-mixer-head', null,
+      h('span.arr-mixer-title', null, 'Arrangement Mixer'),
+      h('button.btn.ghost.arr-mixer-close', { type: 'button', 'aria-label': 'Close Arrangement Mixer', onclick: () => HX.toggleArrangeMixer(false) }, '✕'));
+    const strips = h('div.arr-mixer-strips');
+    const list = [...(S.session.tracks || []), ...(S.session.returns || []), S.session.master].filter(Boolean);
+    for (const t of list) {
+      const db = typeof t.faderDb === 'number' ? t.faderDb : 0;
+      const fader = h('input.arr-mix-fader', {
+        type: 'range', min: '-60', max: '6', step: '0.5', value: String(HX.clamp(db, -60, 6)),
+        'aria-label': t.name + ' volume',
+        oninput: (e) => {
+          const val = parseFloat(e.target.value);
+          if (HX.live) HX.live({ trackId: t.id, param: 'fader' }, val);
+          else { t.faderDb = val; syncHeader(t); }
+          valLbl.textContent = HX.fmtDb(val) + ' dB';
+        },
+        onchange: (e) => {
+          const val = parseFloat(e.target.value);
+          HX.edit && HX.edit({ trackId: t.id, param: 'fader' }, val, t.name + ' volume');
+        },
+      });
+      const valLbl = h('span.arr-mix-val', null, HX.fmtDb(db) + ' dB');
+      const mBtn = !t.isMaster ? h('button.tog.m' + (t.mute ? '.on' : ''), {
+        type: 'button', 'aria-label': 'Mute ' + t.name, 'aria-pressed': String(!!t.mute),
+        onclick: () => { HX.edit && HX.edit({ trackId: t.id, param: 'mute' }, !t.mute, (t.mute ? 'Unmute ' : 'Mute ') + t.name); renderArrangeMixer(); },
+      }, 'M') : null;
+      const sBtn = !t.isMaster ? h('button.tog.s' + (t.solo ? '.on' : ''), {
+        type: 'button', 'aria-label': 'Solo ' + t.name, 'aria-pressed': String(!!t.solo),
+        onclick: () => { HX.soloTrack && HX.soloTrack(t, false); renderArrangeMixer(); },
+      }, 'S') : null;
+      const panInp = !t.isMaster ? h('input.arr-mix-pan', {
+        type: 'range', min: '-1', max: '1', step: '0.02', value: String(HX.clamp(t.pan || 0, -1, 1)),
+        'aria-label': t.name + ' pan',
+        oninput: (e) => {
+          const v = parseFloat(e.target.value);
+          if (HX.live) HX.live({ trackId: t.id, param: 'pan' }, v);
+          else { t.pan = v; syncHeader(t); }
+        },
+        onchange: (e) => { HX.edit && HX.edit({ trackId: t.id, param: 'pan' }, parseFloat(e.target.value), t.name + ' pan'); },
+      }) : null;
+      strips.append(h('div.arr-mix-strip' + (t.isMaster ? '.master' : '') + (HX.isTrackSelected && HX.isTrackSelected(t.id) ? '.sel' : ''), {
+        onclick: () => HX.select && HX.select(t.id),
+      },
+        h('div.arr-mix-chip', { style: { background: t.color || 'var(--acc)' } }),
+        h('div.arr-mix-name', { title: t.name }, t.name),
+        h('div.arr-mix-togs', null, mBtn, sBtn),
+        fader,
+        valLbl,
+        panInp));
+    }
+    arrMixerEl.append(hdr, strips);
+  }
+  HX.toggleArrangeMixer = function (force) {
+    if (!arrMixerEl) return false;
+    const next = force === undefined ? !!arrMixerEl.hidden : !!force;
+    arrMixerEl.hidden = !next;
+    S.ui.arrangeMixerOpen = next;
+    const btn = HX.$('#arrMixerBtn');
+    if (btn) { btn.classList.toggle('on', next); btn.setAttribute('aria-pressed', String(next)); }
+    if (next) renderArrangeMixer();
+    A.dirty = true;
+    return next;
+  };
+
+  /* ── Screen-Reader Accessible Clip Mirror (WCAG keyboard grid mirror of canvas clips) ── */
+  function syncSrClipMirror() {
+    if (!srGridEl || !S.session) return;
+    if (srGridEl.replaceChildren) srGridEl.replaceChildren();
+    else srGridEl.innerHTML = '';
+    const tracks = S.session.tracks || [];
+    for (let ti = 0; ti < tracks.length; ti++) {
+      const t = tracks[ti];
+      const rowEl = h('div.hx-sr-row', { role: 'row', 'aria-label': t.name + ' (' + (t.kind || 'audio') + ' track)' });
+      const clips = t.clips || [];
+      if (!clips.length) {
+        rowEl.append(h('span', { role: 'gridcell' }, t.name + ': empty track'));
+      } else {
+        for (let ci = 0; ci < clips.length; ci++) {
+          const c = clips[ci];
+          const bar = Math.floor((c.start || 0) / 4) + 1;
+          const bars = Math.round(((c.len || 0) / 4) * 100) / 100;
+          const cell = h('button', {
+            type: 'button',
+            role: 'gridcell',
+            'data-clip-id': c.id,
+            'data-track-id': t.id,
+            'aria-label': c.name + ' on ' + t.name + ', bar ' + bar + ', ' + bars + ' bars' + (c.muted ? ', muted' : ''),
+            onclick: () => {
+              HX.select && HX.select(t.id, c.id);
+              HX.locate && HX.locate(c.start || 0);
+              HX.scrollToBeat && HX.scrollToBeat(c.start || 0);
+            },
+          }, c.name + ' (Bar ' + bar + ', ' + bars + ' bars)');
+          rowEl.append(cell);
+        }
+      }
+      srGridEl.append(rowEl);
+    }
+  }
+  A.syncSrClipMirror = syncSrClipMirror;
+
+  /* ── Collapsible Live-style Info View (? bottom-left panel) ── */
+  const infoViewState = { open: false, title: 'Info View', body: 'Hover or focus any control to see what it does and its keyboard shortcut.', shortcut: '' };
+  try { infoViewState.open = localStorage.getItem('hx.infoview.open') === '1'; } catch (_) {}
+  function parseInfoText(raw, fallbackTitle) {
+    const text = String(raw || '').trim();
+    if (!text) return null;
+    const parts = text.split(/\s*[·—]\s*/).map((s) => s.trim()).filter(Boolean);
+    let shortcut = '';
+    const descParts = [];
+    for (let i = 0; i < parts.length; i++) {
+      const p = parts[i];
+      if (/^(?:key\s+|keys\s+)?[⌘⌥⇧⌃]?[A-Z0-9←→↑↓⌫⏎+\-?\/]+(?:\s+[⌘⌥⇧⌃]?[A-Z0-9←→↑↓⌫⏎+\-?\/]+)?$/i.test(p) || /^key\s+/i.test(p)) {
+        shortcut = shortcut ? (shortcut + ' · ' + p) : p;
+      } else {
+        descParts.push(p);
+      }
+    }
+    const title = fallbackTitle || (descParts[0] ? descParts[0].slice(0, 48) : 'Control');
+    const bodyText = descParts.length > 1 ? descParts.join(' — ') : (descParts[0] || text);
+    return { title, body: bodyText, shortcut };
+  }
+  function updateInfoViewDisplay(title, bodyText, shortcut) {
+    infoViewState.title = title || 'Info View';
+    infoViewState.body = bodyText || '';
+    infoViewState.shortcut = shortcut || '';
+    if (!infoViewEl) return;
+    const tEl = infoViewEl.querySelector && infoViewEl.querySelector('.hx-iv-title');
+    const bEl = infoViewEl.querySelector && infoViewEl.querySelector('.hx-iv-body');
+    const kEl = infoViewEl.querySelector && infoViewEl.querySelector('.hx-iv-kbd');
+    if (tEl) tEl.textContent = infoViewState.title;
+    if (bEl) bEl.textContent = infoViewState.body;
+    if (kEl) { kEl.textContent = infoViewState.shortcut; kEl.hidden = !infoViewState.shortcut; }
+  }
+  let infoViewBound = false;
+  function mountInfoView() {
+    if (!root || typeof document === 'undefined') return;
+    const box = h('aside.hx-info-view' + (infoViewState.open ? '.open' : ''), {
+      id: 'hxInfoView',
+      role: 'region',
+      'aria-label': 'Info View',
+    },
+      h('div.hx-iv-head', null,
+        h('button.hx-iv-toggle#btnInfoViewToggle', {
+          type: 'button',
+          'aria-expanded': String(infoViewState.open),
+          'aria-label': 'Toggle Info View help panel',
+          title: 'Toggle Info View',
+          onclick: () => HX.infoView.toggle(),
+        }, infoViewState.open ? '▾ ?' : '▸ ?'),
+        h('strong.hx-iv-title', null, infoViewState.title),
+        h('kbd.hx-iv-kbd', { hidden: !infoViewState.shortcut }, infoViewState.shortcut)),
+      h('div.hx-iv-body', { hidden: !infoViewState.open }, infoViewState.body));
+    infoViewEl = box;
+    root.append(box);
+    if (!infoViewBound && document.addEventListener) {
+      infoViewBound = true;
+      const inspectEl = (target) => {
+        if (!target || !target.closest) return;
+        const el = target.closest('[data-info], [title], [aria-label]');
+        if (!el || (infoViewEl && infoViewEl.contains && infoViewEl.contains(el))) return;
+        const raw = (el.getAttribute && (el.getAttribute('data-info') || el.getAttribute('title'))) || '';
+        const lbl = (el.getAttribute && el.getAttribute('aria-label')) || (el.textContent && el.textContent.trim().slice(0, 32)) || '';
+        const parsed = parseInfoText(raw || lbl, lbl || undefined);
+        if (parsed) updateInfoViewDisplay(parsed.title, parsed.body, parsed.shortcut);
+      };
+      document.addEventListener('mouseover', (ev) => inspectEl(ev.target), { passive: true });
+      document.addEventListener('focusin', (ev) => inspectEl(ev.target), { passive: true });
+    }
+  }
+  HX.infoView = {
+    isOpen: () => infoViewState.open,
+    show(title, bodyText, shortcut) { updateInfoViewDisplay(title, bodyText, shortcut); },
+    toggle(force) {
+      infoViewState.open = force === undefined ? !infoViewState.open : !!force;
+      try { localStorage.setItem('hx.infoview.open', infoViewState.open ? '1' : '0'); } catch (_) {}
+      if (infoViewEl) {
+        infoViewEl.classList.toggle('open', infoViewState.open);
+        const btn = infoViewEl.querySelector && infoViewEl.querySelector('#btnInfoViewToggle');
+        const bd = infoViewEl.querySelector && infoViewEl.querySelector('.hx-iv-body');
+        if (btn) { btn.textContent = infoViewState.open ? '▾ ?' : '▸ ?'; btn.setAttribute('aria-expanded', String(infoViewState.open)); }
+        if (bd) bd.hidden = !infoViewState.open;
+      }
+      return infoViewState.open;
+    },
+  };
+
+  /* ── Video Reference Track (floating scoring-to-picture player synced to playhead) ── */
+  const videoState = { open: false, srcUrl: '', name: '', offsetSec: 0, muted: true, opacity: 1, videoEl: null };
+  function syncVideoTime(beat, playing) {
+    const v = videoState.videoEl;
+    if (!v || !videoState.srcUrl) return;
+    const sec = (HX.beatsToSec ? HX.beatsToSec(beat) : (beat * 60) / ((S.session && S.session.tempo) || 120)) + (videoState.offsetSec || 0);
+    const target = Math.max(0, isFinite(sec) ? sec : 0);
+    if (playing) {
+      if (v.paused && typeof v.play === 'function') {
+        try { const p = v.play(); if (p && p.catch) p.catch(() => {}); } catch (_) {}
+      }
+      if (typeof v.currentTime === 'number' && Math.abs(v.currentTime - target) > 0.12) {
+        try { v.currentTime = target; } catch (_) {}
+      }
+    } else {
+      if (!v.paused && typeof v.pause === 'function') { try { v.pause(); } catch (_) {} }
+      if (typeof v.currentTime === 'number' && Math.abs(v.currentTime - target) > 0.02) {
+        try { v.currentTime = target; } catch (_) {}
+      }
+    }
+  }
+  function ensureVideoPanel() {
+    if (videoPanelEl) return videoPanelEl;
+    if (typeof document === 'undefined' || !document.body) return null;
+    const fileInp = h('input', {
+      type: 'file', accept: 'video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm', style: { display: 'none' },
+      onchange: (e) => {
+        const f = e.target && e.target.files && e.target.files[0];
+        if (!f) return;
+        HX.videoTrack.loadFile(f);
+        fileInp.value = '';
+      },
+    });
+    const vid = h('video.hx-video-el', { playsinline: 'true', muted: true, preload: 'auto' });
+    vid.muted = videoState.muted;
+    videoState.videoEl = vid;
+    const tcEl = h('span.hx-video-tc', null, '0:00.0');
+    const nameEl = h('span.hx-video-name', null, 'No video loaded');
+    const offInp = h('input.hx-video-off', {
+      type: 'number', step: '0.1', value: '0', title: 'Video start offset in seconds', 'aria-label': 'Video offset seconds',
+      onchange: (e) => {
+        videoState.offsetSec = Number(e.target.value) || 0;
+        syncVideoTime(HX.pos ? HX.pos() : 0, !!(HX.T && HX.T.playing));
+      },
+    });
+    const muteBtn = h('button.btn.ghost', {
+      type: 'button', 'aria-label': 'Mute reference video audio',
+      onclick: () => {
+        videoState.muted = !videoState.muted;
+        vid.muted = videoState.muted;
+        muteBtn.textContent = videoState.muted ? '🔇' : '🔊';
+      },
+    }, '🔇');
+    const head = h('div.hx-video-head', null,
+      h('strong', null, 'Video Reference'),
+      nameEl,
+      tcEl,
+      h('button.btn.ghost', { type: 'button', onclick: () => fileInp.click() }, 'Load…'),
+      muteBtn,
+      h('button.btn.ghost', { type: 'button', 'aria-label': 'Close video window', onclick: () => HX.videoTrack.close() }, '✕'));
+    const foot = h('div.hx-video-foot', null,
+      h('label', null, 'Offset (s) ', offInp),
+      h('small', null, 'Synced to Arrangement playhead'));
+    const panel = h('div.hx-video-panel#hxVideoPanel', { role: 'dialog', 'aria-label': 'Video Reference Track', hidden: true },
+      head, h('div.hx-video-stage', null, vid), foot, fileInp);
+    panel._nameEl = nameEl;
+    panel._tcEl = tcEl;
+    /* Draggable floating title bar */
+    head.addEventListener('pointerdown', (e) => {
+      if (e.target && e.target.closest && e.target.closest('button, input')) return;
+      const r = panel.getBoundingClientRect ? panel.getBoundingClientRect() : { left: 20, top: 80 };
+      const ox = e.clientX - r.left, oy = e.clientY - r.top;
+      const mv = (ev) => {
+        panel.style.left = Math.max(8, ev.clientX - ox) + 'px';
+        panel.style.top = Math.max(40, ev.clientY - oy) + 'px';
+        panel.style.right = 'auto';
+        panel.style.bottom = 'auto';
+      };
+      const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); };
+      window.addEventListener('pointermove', mv);
+      window.addEventListener('pointerup', up);
+    });
+    document.body.append(panel);
+    videoPanelEl = panel;
+    return panel;
+  }
+  HX.videoTrack = {
+    isOpen: () => videoState.open,
+    state: () => Object.assign({}, videoState, { videoEl: undefined }),
+    open() {
+      const p = ensureVideoPanel();
+      videoState.open = true;
+      if (p) p.hidden = false;
+      const btn = HX.$('#videoTrackBtn');
+      if (btn) { btn.classList.add('on'); btn.setAttribute('aria-pressed', 'true'); }
+      syncVideoTime(HX.pos ? HX.pos() : 0, !!(HX.T && HX.T.playing));
+      return true;
+    },
+    close() {
+      videoState.open = false;
+      if (videoPanelEl) videoPanelEl.hidden = true;
+      if (videoState.videoEl && typeof videoState.videoEl.pause === 'function') { try { videoState.videoEl.pause(); } catch (_) {} }
+      const btn = HX.$('#videoTrackBtn');
+      if (btn) { btn.classList.remove('on'); btn.setAttribute('aria-pressed', 'false'); }
+      return false;
+    },
+    toggle() { return videoState.open ? HX.videoTrack.close() : HX.videoTrack.open(); },
+    loadFile(fileOrUrl, name) {
+      const p = ensureVideoPanel();
+      if (videoState.srcUrl && videoState.srcUrl.startsWith('blob:') && typeof URL !== 'undefined' && URL.revokeObjectURL) {
+        try { URL.revokeObjectURL(videoState.srcUrl); } catch (_) {}
+      }
+      if (typeof fileOrUrl === 'string') {
+        videoState.srcUrl = fileOrUrl;
+        videoState.name = name || fileOrUrl.split(/[\\/]/).pop();
+      } else if (fileOrUrl && typeof URL !== 'undefined' && URL.createObjectURL) {
+        videoState.srcUrl = URL.createObjectURL(fileOrUrl);
+        videoState.name = name || fileOrUrl.name || 'Video';
+      }
+      if (videoState.videoEl) videoState.videoEl.src = videoState.srcUrl;
+      if (p && p._nameEl) p._nameEl.textContent = videoState.name;
+      HX.videoTrack.open();
+      syncVideoTime(HX.pos ? HX.pos() : 0, !!(HX.T && HX.T.playing));
+      return videoState.srcUrl;
+    },
+    setOffset(sec) {
+      videoState.offsetSec = Number(sec) || 0;
+      syncVideoTime(HX.pos ? HX.pos() : 0, !!(HX.T && HX.T.playing));
+    },
+    sync: syncVideoTime,
+  };
 
   /* zoom in time by a factor, around anchorX (px from the left of the lanes): the pointer for a wheel or a pinch, else
      the playhead when it is in view, else the middle */
@@ -930,6 +1448,8 @@
     if (emptyHint) emptyHint.hidden = S.session.tracks.length > 0;
     syncTempo();
     syncFoldBtn();
+    syncSrClipMirror();
+    if (arrMixerEl && !arrMixerEl.hidden) renderArrangeMixer();
     A.dirty = true;
   }
   HX.renderArrangeHeaders = renderHeaders;
@@ -989,9 +1509,18 @@
           style: { color: '#64d2ff', fontSize: '10px', lineHeight: '1', flexShrink: 0 },
         }, '❄')
       : null;
+    const linkGrp = !t.isMaster && !t.isReturn ? LT.groupOf(t.id) : null;
+    r.linkBadge = !t.isMaster && !t.isReturn
+      ? h('span.th-link-badge', {
+          title: linkGrp ? 'Linked track editing active (phase-locked split, trim, fade, delete, mute, comp)' : '',
+          'aria-label': 'Linked track',
+          hidden: !linkGrp,
+          style: { color: linkGrp ? linkGrp.color : 'var(--acc)', fontSize: '10px', lineHeight: '1', flexShrink: 0 },
+        }, '⛓')
+      : null;
     r.latSlot = h('span.th-lat-slot', { style: { display: 'inline-flex', alignItems: 'center', flexShrink: 0, marginLeft: '4px' } });
     r.nameEl = h('b', { style: { minWidth: 0, flex: '1 1 auto' }, title: t.name }, t.name);
-    const nameRow = h('div.th-name-row', null, r.foldBtn || null, r.nameEl, r.freezeBadge || null);
+    const nameRow = h('div.th-name-row', null, r.foldBtn || null, r.nameEl, r.linkBadge || null, r.freezeBadge || null);
     const subRow = h('div.th-sub-row', null, subEl, r.latSlot);
     r.nameWrap = nameRow;
     const ctl = h('div.th-ctl');
@@ -1126,6 +1655,14 @@
         !t.isMaster && !t.isReturn && {
           label: 'Flatten Track / Bounce in Place',
           run: () => bounceTrack(t),
+        },
+        !t.isMaster && !t.isReturn && {
+          label: LT.isLinked(t.id) ? 'Unlink Track Editing' : 'Link Selected Tracks (Phase-Locked)',
+          checked: LT.isLinked(t.id),
+          run: () => {
+            if (LT.isLinked(t.id)) LT.unlink([t.id]);
+            else LT.toggleLinkSelected();
+          },
         },
         !t.isMaster && { sep: true },
         !t.isMaster && { label: t.height <= TV.MIN + 4 ? 'Unfold Track Height' : 'Fold Track Height', run: () => toggleFoldTrack(t) },
@@ -2199,10 +2736,15 @@
     else if (xa < xb) {
       const span = xb - xa;
       const pks = new Float32Array(span).fill(-1), rmss = new Float32Array(span).fill(-1);
+      const loopSpan = (c.loop && c.loopBaseLen > 0) ? Math.max(1, Math.round(c.loopBaseLen * res)) : P.length;
       for (let px = xa; px < xb; px++) {
         const i0 = off + Math.floor((px - x) * perPx), i1 = Math.max(i0 + 1, off + Math.floor((px + 1 - x) * perPx));
         let m = 0, sum = 0, n = 0;
-        for (let i = i0; i < i1 && i < P.length; i++) { const v = P[i]; if (v > m) m = v; sum += v * v; n++; }
+        for (let i = i0; i < i1; i++) {
+          const idx = (c.loop && loopSpan > 0) ? ((i % loopSpan) + loopSpan) % loopSpan : i;
+          if (idx < 0 || idx >= P.length) continue;
+          const v = P[idx]; if (v > m) m = v; sum += v * v; n++;
+        }
         if (!n) continue;
         pks[px - xa] = Math.min(1, m * g) * half;
         rmss[px - xa] = Math.min(1, Math.sqrt(sum / n) * 0.72 * g) * half;
@@ -2277,8 +2819,11 @@
       }
       ctx.restore();
     });
-    // locator flags in the ruler
-    if (HX.locators) HX.locators.draw(ctx, w, X, TOP_OVW, TOP_SEC, colors);
+    // locator flags in the ruler + lightweight MIDI/Key mappable DOM targets
+    if (HX.locators) {
+      HX.locators.draw(ctx, w, X, TOP_OVW, TOP_SEC, colors);
+      if (locOverlayEl && HX.locators.syncMapTargets) HX.locators.syncMapTargets(locOverlayEl, X, TOP_OVW, TOP_SEC);
+    }
     /* loop brace: body and end handles (drag either end or the body) */
     const Lp = S.session.loop, ly = TOP_OVW + TOP_SEC;
     const lx0 = X(Lp.start), lx1 = X(Lp.end), lw = Math.max(0, lx1 - lx0);
@@ -2289,18 +2834,50 @@
       ctx.fillRect(lx1 - 3, ly, 3, 8);
     }
     ctx.globalAlpha = 1;
-    // bars
-    const GL = HX.grid.lines(S.ui.scrollX, B(w), z), RL = GL.filter((gl) => gl.kind === 'bar');
-    /* the filtered list loses barPx: read it from the full one, or every bar number is drawn and they overlap */
-    const barPx = GL.barPx || (RL.length > 1 ? (RL[1].at - RL[0].at) * z : 999);
-    const minPx = 44; let every = 1; while (every * barPx < minPx && every < 1024) every *= 2;
+    // bars OR Min:Sec timecode ruler
     ctx.font = '500 9.5px ' + HX.css('--mono'); ctx.textBaseline = 'alphabetic';
-    for (const gl of RL) {
-      const x = Math.round(X(gl.at)) + 0.5;
-      const major = (gl.bar - 1) % every === 0;
-      ctx.fillStyle = major ? colors['--tx2'] : colors['--tx3'];
-      ctx.fillRect(x, TOP_H - (major ? 8 : 4), 1, major ? 8 : 4);
-      if (major) { ctx.fillStyle = colors['--tx1']; ctx.fillText(String(gl.bar), x + 3, TOP_H - 6); }
+    if (S.ui.rulerMode === 'time') {
+      const bpm = (S.session && S.session.tempo) || 120;
+      const b2s = (b) => (HX.beatsToSec ? HX.beatsToSec(b) : (b * 60) / bpm);
+      const s2b = (s) => (HX.secToBeats ? HX.secToBeats(s) : (s * bpm) / 60);
+      const sec0 = Math.max(0, b2s(S.ui.scrollX)), sec1 = Math.max(sec0 + 0.5, b2s(B(w)));
+      const pxPerSec = Math.max(1, (bpm / 60) * z);
+      const steps = [0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120];
+      let secStep = steps[steps.length - 1];
+      for (let i = 0; i < steps.length; i++) {
+        if (steps[i] * pxPerSec >= 54) { secStep = steps[i]; break; }
+      }
+      const fmtTime = (s) => {
+        const m = Math.floor(s / 60);
+        const rem = s - m * 60;
+        const whole = Math.floor(rem);
+        const frac = Math.round((rem - whole) * 10);
+        const ss = (whole < 10 ? '0' : '') + whole;
+        return secStep < 1 ? (m + ':' + ss + '.' + frac) : (m + ':' + ss);
+      };
+      const k0 = Math.floor(sec0 / secStep), k1 = Math.ceil(sec1 / secStep);
+      for (let k = k0; k <= k1; k++) {
+        const tSec = k * secStep;
+        if (tSec < 0) continue;
+        const x = Math.round(X(s2b(tSec))) + 0.5;
+        if (x < -10 || x > w + 10) continue;
+        ctx.fillStyle = colors['--tx2'];
+        ctx.fillRect(x, TOP_H - 8, 1, 8);
+        ctx.fillStyle = colors['--tx1'];
+        ctx.fillText(fmtTime(tSec), x + 3, TOP_H - 6);
+      }
+    } else {
+      const GL = HX.grid.lines(S.ui.scrollX, B(w), z), RL = GL.filter((gl) => gl.kind === 'bar');
+      /* the filtered list loses barPx: read it from the full one, or every bar number is drawn and they overlap */
+      const barPx = GL.barPx || (RL.length > 1 ? (RL[1].at - RL[0].at) * z : 999);
+      const minPx = 44; let every = 1; while (every * barPx < minPx && every < 1024) every *= 2;
+      for (const gl of RL) {
+        const x = Math.round(X(gl.at)) + 0.5;
+        const major = (gl.bar - 1) % every === 0;
+        ctx.fillStyle = major ? colors['--tx2'] : colors['--tx3'];
+        ctx.fillRect(x, TOP_H - (major ? 8 : 4), 1, major ? 8 : 4);
+        if (major) { ctx.fillStyle = colors['--tx1']; ctx.fillText(String(gl.bar), x + 3, TOP_H - 6); }
+      }
     }
     // findings markers in the ruler
     S.findings.forEach((f) => {
@@ -2392,13 +2969,14 @@
         lanesWrap.addEventListener('pointercancel', upM);
         return;
       }
-      if (mod && zone === 'move' && HX.toggleClipSelection) {
+      const slipChord = !!(c && c.kind === 'audio' && (e.metaKey || e.ctrlKey) && e.altKey && (zone === 'move' || zone === 'select'));
+      if (mod && !slipChord && zone === 'move' && HX.toggleClipSelection) {
         HX.toggleClipSelection(row.t.id, c.id);
         return;
       }
       const alreadyInMulti = HX.isClipSelected && HX.isClipSelected(c.id) && (HX.selectedClipIds ? HX.selectedClipIds().length > 1 : false);
       if (!alreadyInMulti) HX.select(row.t.id, c.id);
-      if (zone === 'move' || zone === 'timeSel') {
+      if (!slipChord && (zone === 'move' || zone === 'timeSel')) {
         S.ui.insertBeat = clickBeat;
         A.dirty = true;
       }
@@ -2406,7 +2984,44 @@
       const sn = (b, ev) => HX.snapBeat(b, ev);                  // hold ⌘ (or ⌥) while dragging, or turn Snap off: no snapping
       const bx = (ev) => B(ev.clientX - rect.left);
       let moved = false, mv, up;
-      if (zone === 'move') {
+      if (slipChord) {
+        /* Ableton Live 12 ⌘⌥-Drag Interactive Canvas Slip Editing (shifts audio inside clip via region_slip) */
+        const sr = (S.session && S.session.sampleRate) || 48000;
+        const bpm = (S.session && S.session.tempo) || 120;
+        const spbVal = (sr * 60) / bpm;
+        const startBeat = hit.beat;
+        const origSlip = c.slipSamples || 0;
+        const origOffs = c.offs || 0;
+        const origOffS = c.offS || 0;
+        let curDeltaSamples = 0;
+        lanesWrap.style.cursor = 'ew-resize';
+        mv = (ev) => {
+          if (Math.abs(ev.clientX - e.clientX) > 2) moved = true;
+          if (!moved) return;
+          const deltaBeats = bx(ev) - startBeat;
+          /* Dragging right shifts audio later -> region_slip uses negative delta_samples (same sign as batchd.slipDelta) */
+          curDeltaSamples = -Math.round(deltaBeats * spbVal);
+          c.slipSamples = origSlip + curDeltaSamples;
+          c.offs = Math.max(0, origOffs - deltaBeats);
+          c.offS = Math.max(0, origOffS + curDeltaSamples);
+          A.dirty = true;
+          HX.info('Slip ' + c.name + ' · ' + (deltaBeats >= 0 ? '+' : '') + deltaBeats.toFixed(2) + ' beats');
+        };
+        up = () => {
+          lanesWrap.style.cursor = '';
+          if (!moved || curDeltaSamples === 0) return;
+          c.slipSamples = origSlip;
+          c.offs = origOffs;
+          c.offS = origOffS;
+          HX.commit('Slip ' + c.name + ' (' + curDeltaSamples + ' samples)', [{
+            trackId: row.t.id,
+            param: 'regionSlip',
+            key: c.id,
+            before: origSlip,
+            after: origSlip + curDeltaSamples,
+          }]);
+        };
+      } else if (zone === 'move') {
         S.ui.timeSel = null;
         A.dirty = true;
         const selIds = alreadyInMulti && HX.selectedClipIds ? HX.selectedClipIds() : [c.id];
@@ -2452,6 +3067,14 @@
             }).filter((o) => o.after.trackId !== o.before.trackId || Math.abs(o.after.start - o.before.start) > 1e-9);
             if (ops.length) {
               HX.commit('Move ' + ops.length + ' clips', ops);
+              ops.forEach((o) => {
+                const fc = HX.findClip && HX.findClip(o.key);
+                emitClipMoved({
+                  clipId: o.key, trackId: o.after.trackId, fromTrackId: o.before.trackId,
+                  start: o.after.start, beforeStart: o.before.start, deltaBeats: o.after.start - o.before.start,
+                  len: fc && fc.clip ? fc.clip.len : 0, isCopy: false,
+                });
+              });
               const minS = Math.min(...ops.map((o) => o.after.start));
               const maxE = Math.max(...ops.map((o) => {
                 const fc = HX.findClip && HX.findClip(o.key);
@@ -2483,29 +3106,94 @@
           const after = cur && { trackId: cur.track.id, start: c.start };
           if (after && (after.trackId !== before.trackId || Math.abs(after.start - before.start) > 1e-9)) {
             HX.commit('Move ' + c.name + (after.trackId !== before.trackId ? ' to ' + HX.track(after.trackId).name : ''), [Object.assign({}, op, { before, after })]);
+            emitClipMoved({
+              clipId: c.id, trackId: after.trackId, fromTrackId: before.trackId,
+              start: after.start, beforeStart: before.start, deltaBeats: after.start - before.start,
+              len: c.len || 0, isCopy: false,
+            });
             warnMasterFade(after.start, c.len);
           }
         };
         }
       } else if (zone === 'trimL' || zone === 'trimR') {
-        const before = { start: c.start, len: c.len }, end = c.start + c.len, minLen = 1 / 16;
-        const srcStart = c.real ? 0 : c.start - (c.offs || 0);                     // a mock clip cannot reach before its audio
-        const srcEnd = c.real || !c.peaks ? Infinity : c.start - (c.offs || 0) + c.peaks.length / HX.PEAK_RES;
-        const op = { trackId: row.t.id, param: 'regionTrim', key: c.id };
-        mv = (ev) => {
-          moved = true;
-          if (zone === 'trimL') { const ns = HX.clamp(sn(bx(ev), ev), Math.max(0, srcStart), end - minLen); HX.setLocal(op, { start: ns, len: end - ns }); }
-          else { const ne = HX.clamp(sn(bx(ev), ev), c.start + minLen, srcEnd); HX.setLocal(op, { start: c.start, len: ne - c.start }); }
-        };
-        up = () => {
-          if (moved && (c.start !== before.start || c.len !== before.len)) {
-            HX.commit('Trim ' + c.name, [Object.assign({}, op, { before, after: { start: c.start, len: c.len } })]);
-            if (c.start + c.len > before.start + before.len + 1e-9) warnMasterFade(c.start, c.len);
-          }
-        };
+        const stretchMode = !!(e.shiftKey && c.kind === 'audio');
+        const before = { start: c.start, len: c.len, stretchFactor: c.stretchFactor || 1, warped: !!c.warped };
+        const end = c.start + c.len, minLen = 1 / 16;
+        if (stretchMode) {
+          /* Ableton Live 12 Shift+Drag Audio Clip Edge Time-Stretch via region_set_warp */
+          const op = { trackId: row.t.id, param: 'regionStretch', key: c.id };
+          const origLen = before.len;
+          mv = (ev) => {
+            moved = true;
+            const ns = zone === 'trimL' ? HX.clamp(sn(bx(ev), ev), 0, end - minLen) : c.start;
+            const ne = zone === 'trimR' ? Math.max(c.start + minLen, sn(bx(ev), ev)) : end;
+            const newLen = Math.max(minLen, ne - ns);
+            const factor = Math.round((newLen / Math.max(minLen, origLen)) * 1000) / 1000;
+            HX.setLocal(op, { start: ns, len: newLen, origLen, stretchFactor: factor, warped: true });
+            HX.info('Time-stretch ' + c.name + ' · ' + Math.round(factor * 100) + '% (' + newLen.toFixed(2) + ' beats)');
+            A.dirty = true;
+          };
+          up = () => {
+            if (moved && (Math.abs(c.start - before.start) > 1e-6 || Math.abs(c.len - before.len) > 1e-6)) {
+              const factor = Math.round((c.len / Math.max(minLen, origLen)) * 1000) / 1000;
+              HX.commit('Time-stretch ' + c.name + ' (' + Math.round(factor * 100) + '%)', [{
+                trackId: row.t.id, param: 'regionStretch', key: c.id,
+                before: { start: before.start, len: before.len, stretchFactor: before.stretchFactor, warped: before.warped },
+                after: { start: c.start, len: c.len, origLen, stretchFactor: factor, warped: true },
+              }]);
+              if (c.start + c.len > before.start + before.len + 1e-9) warnMasterFade(c.start, c.len);
+            }
+          };
+        } else {
+          const srcStart = c.real ? 0 : c.start - (c.offs || 0);                     // a mock clip cannot reach before its audio
+          const srcEnd = (c.loop || c.real || !c.peaks) ? Infinity : c.start - (c.offs || 0) + c.peaks.length / HX.PEAK_RES;
+          const op = { trackId: row.t.id, param: 'regionTrim', key: c.id };
+          const linkedSibs = LT.linkedClipsFor(row.t.id, c).map((s) => ({
+            track: s.track, clip: s.clip, before: { start: s.clip.start, len: s.clip.len },
+          }));
+          if (zone === 'trimR' && c.loop && !c.loopBaseLen) c.loopBaseLen = before.len;
+          mv = (ev) => {
+            moved = true;
+            if (zone === 'trimL') {
+              const ns = HX.clamp(sn(bx(ev), ev), Math.max(0, srcStart), end - minLen);
+              const dStart = ns - before.start;
+              HX.setLocal(op, { start: ns, len: end - ns });
+              linkedSibs.forEach((s) => {
+                const sEnd = s.before.start + s.before.len;
+                const sns = HX.clamp(s.before.start + dStart, 0, sEnd - minLen);
+                HX.setLocal({ trackId: s.track.id, param: 'regionTrim', key: s.clip.id }, { start: sns, len: sEnd - sns });
+              });
+            } else {
+              const ne = HX.clamp(sn(bx(ev), ev), c.start + minLen, srcEnd);
+              const dEnd = ne - end;
+              HX.setLocal(op, { start: c.start, len: ne - c.start });
+              if (c.loop && c.loopBaseLen > 0) c.loopRepeats = Math.max(1, Math.ceil(c.len / c.loopBaseLen));
+              linkedSibs.forEach((s) => {
+                const sne = Math.max(s.before.start + minLen, s.before.start + s.before.len + dEnd);
+                HX.setLocal({ trackId: s.track.id, param: 'regionTrim', key: s.clip.id }, { start: s.before.start, len: sne - s.before.start });
+              });
+            }
+          };
+          up = () => {
+            if (moved && (c.start !== before.start || c.len !== before.len)) {
+              const ops = [Object.assign({}, op, { before: { start: before.start, len: before.len }, after: { start: c.start, len: c.len } })];
+              linkedSibs.forEach((s) => {
+                if (s.clip.start !== s.before.start || s.clip.len !== s.before.len) {
+                  ops.push({ trackId: s.track.id, param: 'regionTrim', key: s.clip.id, before: s.before, after: { start: s.clip.start, len: s.clip.len } });
+                }
+              });
+              HX.commit(ops.length > 1 ? ('Trim ' + ops.length + ' linked clips') : ('Trim ' + c.name), ops);
+              if (c.start + c.len > before.start + before.len + 1e-9) warnMasterFade(c.start, c.len);
+            }
+          };
+        }
       } else if (zone === 'fadeIn' || zone === 'fadeOut') {
         const before = { fin: c.fadeIn || 0, fout: c.fadeOut || 0, shapeIn: c.fadeInShape, shapeOut: c.fadeOutShape };
         const op = { trackId: row.t.id, param: 'regionFades', key: c.id };
+        const linkedSibs = LT.linkedClipsFor(row.t.id, c).map((s) => ({
+          track: s.track, clip: s.clip,
+          before: { fin: s.clip.fadeIn || 0, fout: s.clip.fadeOut || 0, shapeIn: s.clip.fadeInShape, shapeOut: s.clip.fadeOutShape },
+        }));
         fadeDrag = { clipId: c.id, zone, ms: A.fades.beatsToMs(zone === 'fadeIn' ? before.fin : before.fout) };
         A.dirty = true;
         mv = (ev) => {
@@ -2514,6 +3202,11 @@
           const fin = zone === 'fadeIn' ? A.fades.clampFadeIn(b - c.start, c) : (c.fadeIn || 0);
           const fout = zone === 'fadeOut' ? A.fades.clampFadeOut(c.start + c.len - b, c) : (c.fadeOut || 0);
           HX.setLocal(op, { fin, fout, shapeIn: c.fadeInShape, shapeOut: c.fadeOutShape });
+          linkedSibs.forEach((s) => {
+            const sFin = zone === 'fadeIn' ? A.fades.clampFadeIn(fin, s.clip) : (s.clip.fadeIn || 0);
+            const sFout = zone === 'fadeOut' ? A.fades.clampFadeOut(fout, s.clip) : (s.clip.fadeOut || 0);
+            HX.setLocal({ trackId: s.track.id, param: 'regionFades', key: s.clip.id }, { fin: sFin, fout: sFout, shapeIn: s.clip.fadeInShape, shapeOut: s.clip.fadeOutShape });
+          });
           const ms = A.fades.beatsToMs(zone === 'fadeIn' ? fin : fout);
           fadeDrag = { clipId: c.id, zone, ms };
           HX.info((zone === 'fadeIn' ? 'Fade in ' : 'Fade out ') + c.name + ' · ' + A.fades.formatMs(ms));
@@ -2524,7 +3217,11 @@
           A.dirty = true;
           if (moved && (c.fadeIn !== before.fin || c.fadeOut !== before.fout)) {
             const ms = A.fades.beatsToMs(zone === 'fadeIn' ? c.fadeIn : c.fadeOut);
-            HX.commit((zone === 'fadeIn' ? 'Fade in ' : 'Fade out ') + c.name + ' (' + A.fades.formatMs(ms) + ')', [Object.assign({}, op, { before, after: { fin: c.fadeIn, fout: c.fadeOut, shapeIn: c.fadeInShape, shapeOut: c.fadeOutShape } })]);
+            const ops = [Object.assign({}, op, { before, after: { fin: c.fadeIn, fout: c.fadeOut, shapeIn: c.fadeInShape, shapeOut: c.fadeOutShape } })];
+            linkedSibs.forEach((s) => {
+              ops.push({ trackId: s.track.id, param: 'regionFades', key: s.clip.id, before: s.before, after: { fin: s.clip.fadeIn || 0, fout: s.clip.fadeOut || 0, shapeIn: s.clip.fadeInShape, shapeOut: s.clip.fadeOutShape } });
+            });
+            HX.commit((zone === 'fadeIn' ? 'Fade in ' : 'Fade out ') + (ops.length > 1 ? (ops.length + ' linked clips') : c.name) + ' (' + A.fades.formatMs(ms) + ')', ops);
           }
         };
       } else if (zone === 'fadeInCurve' || zone === 'fadeOutCurve') {
@@ -3032,7 +3729,14 @@
       HX.toast('Click inside ' + c.name + ' where you want to split it, then press ⌘E');
       return false;
     }
-    HX.commit('Split ' + c.name + ' at ' + HX.bbtStr(at), [{ trackId: f.track.id, param: 'regionSplit', key: c.id, before: Object.assign({}, c), after: at }]);
+    const splitOps = [{ trackId: f.track.id, param: 'regionSplit', key: c.id, before: Object.assign({}, c), after: at }];
+    const linked = LT.groupTracks(f.track.id);
+    for (const lt of linked) {
+      if (lt.id === f.track.id) continue;
+      const lc = (lt.clips || []).find((x) => at > x.start + 1e-6 && at < x.start + x.len - 1e-6);
+      if (lc) splitOps.push({ trackId: lt.id, param: 'regionSplit', key: lc.id, before: Object.assign({}, lc), after: at });
+    }
+    HX.commit(splitOps.length > 1 ? ('Split ' + splitOps.length + ' linked clips at ' + HX.bbtStr(at)) : ('Split ' + c.name + ' at ' + HX.bbtStr(at)), splitOps);
     return true;
   }
   HX.duplicateClip = function (clipId) {
@@ -3122,9 +3826,15 @@
     const step = fine ? 0.05 : (S.ui.snap ? snapBeats() : 1 / 16);
     const nextStart = Math.max(0, Math.round((c.start + dir * step) * 1e6) / 1e6);
     if (Math.abs(nextStart - c.start) <= 1e-9) return true;
+    const prevStart = c.start;
     HX.commit('Nudge ' + c.name + (dir < 0 ? ' left' : ' right'), [
-      { trackId: f.track.id, param: 'regionMove', key: c.id, before: { trackId: f.track.id, start: c.start }, after: { trackId: f.track.id, start: nextStart } },
+      { trackId: f.track.id, param: 'regionMove', key: c.id, before: { trackId: f.track.id, start: prevStart }, after: { trackId: f.track.id, start: nextStart } },
     ]);
+    emitClipMoved({
+      clipId: c.id, trackId: f.track.id, fromTrackId: f.track.id,
+      start: nextStart, beforeStart: prevStart, deltaBeats: nextStart - prevStart,
+      len: c.len || 0, isCopy: false,
+    });
     if (dir > 0) warnMasterFade(nextStart, c.len);
     return true;
   }
@@ -3349,6 +4059,11 @@
     if (!inClipView || typingNow() || HX.modalOpen() || e.defaultPrevented || (HX.noEngineScreen && HX.noEngineScreen())) return;
     const f = S.ui.clipId && HX.findClip(S.ui.clipId);
     const mod = e.metaKey || e.ctrlKey;
+    if (S.ui.view === 'arrange' && mod && !e.shiftKey && e.altKey && (e.code === 'KeyM' || e.key.toLowerCase() === 'm')) {
+      e.preventDefault();
+      HX.toggleArrangeMixer && HX.toggleArrangeMixer();
+      return;
+    }
     if (S.ui.view === 'arrange' && mod && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'm') {
       e.preventDefault();
       HX.insertEmptyMidiClip();
@@ -3357,6 +4072,23 @@
     if (S.ui.view === 'arrange' && mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'u') {
       e.preventDefault();
       HX.quantizeSelectedClip();
+      return;
+    }
+    if (S.ui.view === 'arrange' && !mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'z') {
+      e.preventDefault();
+      if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+      HX.zoomToSelection();
+      return;
+    }
+    if (S.ui.view === 'arrange' && !mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'x' && !(HX.matchAction && HX.matchAction(e, 'switchView'))) {
+      e.preventDefault();
+      HX.zoomRestore();
+      return;
+    }
+    if (S.ui.view === 'arrange' && !mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'r' && f && f.clip && f.clip.kind === 'audio' && !(HX.matchAction && (HX.matchAction(e, 'record') || HX.matchAction(e, 'loop')))) {
+      e.preventDefault();
+      if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+      HX.reverseClip && HX.reverseClip(f.clip.id);
       return;
     }
     if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'a') {
@@ -3394,8 +4126,15 @@
       if (!f) return;
       const selIds = HX.selectedClipIds ? HX.selectedClipIds() : [f.clip.id];
       const found = selIds.map((id) => HX.findClip(id)).filter(Boolean);
-      const ops = found.map((x) => ({ trackId: x.track.id, param: 'regionRemove', key: x.clip.id, before: { clip: Object.assign({}, x.clip), index: x.track.clips.indexOf(x.clip) }, after: null }));
-      HX.commit(found.length > 1 ? ('Delete ' + found.length + ' clips') : ('Delete ' + f.clip.name), ops);
+      const expanded = found.slice();
+      const seenDel = new Set(expanded.map((x) => x.clip.id));
+      found.forEach((x) => {
+        LT.linkedClipsFor(x.track.id, x.clip).forEach((sib) => {
+          if (!seenDel.has(sib.clip.id)) { seenDel.add(sib.clip.id); expanded.push(sib); }
+        });
+      });
+      const ops = expanded.map((x) => ({ trackId: x.track.id, param: 'regionRemove', key: x.clip.id, before: { clip: Object.assign({}, x.clip), index: x.track.clips.indexOf(x.clip) }, after: null }));
+      HX.commit(expanded.length > 1 ? ('Delete ' + expanded.length + ' clips') : ('Delete ' + f.clip.name), ops);
       if (HX.setSelectedClips) HX.setSelectedClips([]);
     } else if (S.ui.view === 'arrange' && !mod && e.altKey && !e.shiftKey) {
       if (e.code === 'Digit1' || e.key === '1') { e.preventDefault(); stepGrid(1); }
@@ -3406,9 +4145,16 @@
       e.preventDefault();
       const selIds = HX.selectedClipIds ? HX.selectedClipIds() : [f.clip.id];
       const found = selIds.map((id) => HX.findClip(id)).filter(Boolean);
+      const expanded = found.slice();
+      const seenMute = new Set(expanded.map((x) => x.clip.id));
+      found.forEach((x) => {
+        LT.linkedClipsFor(x.track.id, x.clip).forEach((sib) => {
+          if (!seenMute.has(sib.clip.id)) { seenMute.add(sib.clip.id); expanded.push(sib); }
+        });
+      });
       const nextMute = !found.every((x) => !!x.clip.muted);
-      const ops = found.map((x) => ({ trackId: x.track.id, param: 'regionMute', key: x.clip.id, before: !!x.clip.muted, after: nextMute }));
-      HX.commit((nextMute ? 'Mute ' : 'Unmute ') + (found.length > 1 ? found.length + ' clips' : f.clip.name), ops);
+      const ops = expanded.map((x) => ({ trackId: x.track.id, param: 'regionMute', key: x.clip.id, before: !!x.clip.muted, after: nextMute }));
+      HX.commit((nextMute ? 'Mute ' : 'Unmute ') + (expanded.length > 1 ? expanded.length + ' clips' : f.clip.name), ops);
     } else if (e.key === 'Escape' && (S.ui.timeSel || (S.ui.clipSel && S.ui.clipSel.length > 1))) {
       S.ui.timeSel = null;
       if (HX.setSelectedClips) HX.setSelectedClips(S.ui.clipId ? [S.ui.clipId] : []);
@@ -3672,10 +4418,25 @@
       const x = e.clientX - rect.left, y = e.clientY - rect.top;
       topCv.setPointerCapture(e.pointerId);
       if (y < TOP_OVW) {
-        const L = S.session.lengthBeats, w = rect.width;
-        const go = (cx) => { S.ui.scrollX = (cx / w) * L - (w / S.ui.zoom) / 2; clampScroll(); A.pauseFollow(); A.dirty = true; };
-        go(x);
-        const mv = (ev) => go(ev.clientX - rect.left);
+        /* Overview Bar: horizontal drag pans AND vertical drag zooms smoothly (Ableton Live parity) */
+        const L = S.session.lengthBeats, w = Math.max(1, rect.width);
+        const startY = e.clientY;
+        const baseZoom = S.ui.zoom;
+        const anchorBeat = (x / w) * L;
+        const go = (cx, cy) => {
+          const dy = cy - startY;
+          if (Math.abs(dy) > 3) {
+            S.ui.zoom = HX.clamp(baseZoom * Math.pow(1.015, dy), 0.25, 120);
+          }
+          const targetBeat = Math.abs(dy) > 3 ? anchorBeat : (cx / w) * L;
+          S.ui.scrollX = targetBeat - (w / S.ui.zoom) / 2;
+          clampScroll();
+          A.pauseFollow();
+          A.dirty = true;
+          HX.peaks && HX.peaks.hold && HX.peaks.hold();
+        };
+        go(x, startY);
+        const mv = (ev) => go(ev.clientX - rect.left, ev.clientY);
         topCv.addEventListener('pointermove', mv);
         topCv.addEventListener('pointerup', () => topCv.removeEventListener('pointermove', mv), { once: true });
         return;
@@ -3831,14 +4592,23 @@
       if (!ctx || cv._h !== mh) { ctx = HX.fitCanvas(cv, 6, mh); meterCtx.set(cv, ctx); cv._h = mh; cv._ep = -1; }
       HX.drawMeterIfChanged(cv, ctx, 6, mh, m, { noTicks: true });
     }
+    if (videoState.open && videoState.srcUrl) {
+      syncVideoTime(beat, !!(HX.T && HX.T.playing));
+      if (videoPanelEl && videoPanelEl._tcEl) {
+        const sec = Math.max(0, (HX.beatsToSec ? HX.beatsToSec(beat) : (beat * 60) / ((S.session && S.session.tempo) || 120)) + (videoState.offsetSec || 0));
+        const m = Math.floor(sec / 60), s = sec - m * 60;
+        videoPanelEl._tcEl.textContent = m + ':' + (s < 10 ? '0' : '') + s.toFixed(1);
+      }
+    }
   });
 
   let wasPlaying = false;
   HX.on('session', () => { S.ui.followPaused = false; if (root) { loadViewState(); renderHeaders(); HX.zoomFit(); syncFollow(); } });
-  HX.on('history', () => (A.dirty = true));
+  HX.on('history', () => { A.dirty = true; syncSrClipMirror(); if (arrMixerEl && !arrMixerEl.hidden) renderArrangeMixer(); });
   HX.on('transport', () => {
     if (HX.T.playing && !wasPlaying) A.resumeFollow();
     wasPlaying = !!HX.T.playing;
+    if (videoState.open && videoState.srcUrl) syncVideoTime(HX.pos ? HX.pos() : 0, wasPlaying);
     A.dirty = true;
   });
   HX.on('view', () => (A.dirty = true));

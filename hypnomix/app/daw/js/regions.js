@@ -403,6 +403,17 @@
       const o = { t, len: Math.max(1 / 64, whole ? len : Math.min(t0 + len, lenBeats) - t), pitch, vel: isFinite(+n.velocity) ? +n.velocity : 100 };
       if (n.noteId != null) o.noteId = String(n.noteId);                             // the piano roll edits a note by its id
       if (typeof n.channel === 'number') o.channel = n.channel;                      // and keeps its channel (MPE member channels)
+      if (typeof n.probability === 'number' && isFinite(n.probability)) {
+        o.probability = Math.max(0, Math.min(100, Math.round(n.probability)));
+      }
+      const vr = n.vel_range != null ? n.vel_range : n.velRange;
+      if (typeof vr === 'number' && isFinite(vr) && vr > 0) {
+        o.velRange = Math.max(0, Math.min(127, Math.round(vr)));
+      }
+      const rv = n.release_velocity != null ? n.release_velocity : n.releaseVelocity;
+      if (typeof rv === 'number' && isFinite(rv)) {
+        o.releaseVelocity = Math.max(0, Math.min(127, Math.round(rv)));
+      }
       out.push(o);
     }
     return out.sort((a, b) => a.t - b.t || a.pitch - b.pitch);
@@ -437,7 +448,7 @@
     const M = HX.prMpeMulti;
     if (!M || !M.applyEngineLists || !HX.mcp.tools.includes('midi_cc_list') || !c.notes || !c.notes.length) return;
     try {
-      const r = await HX.mcp.call('midi_cc_list', { region_id: c.id, controllers: [74], include_bend: true, include_pressure: true }, { quiet: true });
+      const r = await HX.mcp.call('midi_cc_list', { region_id: c.id, controllers: [74], include_bend: true, include_pressure: true, include_poly_pressure: true }, { quiet: true });
       const f = HX.findClip && HX.findClip(c.id);
       const range = HX.pianoRoll && HX.pianoRoll.bendRangeFor && f ? HX.pianoRoll.bendRangeFor(f.track.id) : 48;
       M.applyEngineLists(c.notes, r, range);
@@ -871,10 +882,26 @@
     get: (op) => { const f = HX.findClip(op.key); return f && { trackId: f.track.id, start: f.clip.start }; },
     apply(op, v) {
       const f = HX.findClip(op.key); if (!f || !v) return;
+      const prevTrackId = f.track.id;
+      const prevStart = f.clip.start;
       f.clip.start = Math.max(0, v.start);
       f.clip.pos = Math.round(f.clip.start * spb());
       if (v.trackId !== f.track.id) { const t = HX.track(v.trackId); if (!t) return; f.track.clips.splice(f.track.clips.indexOf(f.clip), 1); t.clips.push(f.clip); }
       if (HX.arrange) HX.arrange.dirty = true;
+      if (!HX.dragging && HX.emit && (v.trackId !== prevTrackId || Math.abs(f.clip.start - prevStart) > 1e-6)) {
+        const refStart = (op.before && typeof op.before.start === 'number') ? op.before.start : prevStart;
+        const refTrack = (op.before && op.before.trackId) || prevTrackId;
+        HX.emit('clip-moved', {
+          clipId: op.key,
+          trackId: v.trackId || prevTrackId,
+          fromTrackId: refTrack,
+          start: f.clip.start,
+          beforeStart: refStart,
+          deltaBeats: f.clip.start - refStart,
+          len: f.clip.len || 0,
+          isCopy: false,
+        });
+      }
     },
     call: (op, v) => ({ tool: 'region_move_to_sample', args: Object.assign({ regionId: op.key, sample: b2s(v.start) }, op.before && v.trackId !== op.before.trackId ? { trackId: v.trackId } : {}) }),
     tracks: (op) => [op.trackId, op.before && op.before.trackId, op.after && op.after.trackId],
@@ -895,6 +922,77 @@
     },
     call: (op, v) => ({ tool: 'region_resize_samples', args: { regionId: op.key, startSample: b2s(v.start), endSample: b2s(v.start + v.len) } }),
   };
+  /* Shift+Drag Audio Clip Edge Time-Stretch via Engine region_set_warp (non-destructive warp anchors) */
+  H.regionStretch = {
+    undo: 'stretch region',
+    get: (op) => {
+      const c = findC(op.key);
+      return c && { start: c.start, len: c.len, stretchFactor: c.stretchFactor || 1, warped: !!c.warped };
+    },
+    apply(op, v) {
+      const c = findC(op.key); if (!c || !v) return;
+      c.start = Math.max(0, Number(v.start) || 0);
+      c.len = Math.max(1 / 16, Number(v.len) || c.len);
+      c.pos = Math.round(c.start * spb());
+      c.lenS = Math.round(c.len * spb());
+      c.stretchFactor = Number(v.stretchFactor) || 1;
+      c.warped = v.warped !== undefined ? !!v.warped : Math.abs(c.stretchFactor - 1) > 1e-4;
+      c.fadeIn = Math.min(c.fadeIn || 0, c.len / 2);
+      c.fadeOut = Math.min(c.fadeOut || 0, c.len / 2);
+      if (HX.arrange) HX.arrange.dirty = true;
+    },
+    call: (op, v) => {
+      const c = findC(op.key);
+      const bpm = (S.session && S.session.tempo) || 120;
+      const b2sec = (b) => (HX.beatsToSec ? HX.beatsToSec(b) : (Number(b) || 0) * (60 / bpm));
+      const baseLen = (v && v.origLen) || (op.before && op.before.len) || (c && c.len) || 4;
+      const srcOff = (c && typeof c.offS === 'number' && c.offS > 0)
+        ? (c.offS / ((S.session && S.session.sampleRate) || 48000))
+        : (c && typeof c.offs === 'number' && c.offs > 0 ? b2sec(c.offs) : 0);
+      const startSec = b2sec(v.start);
+      const newDurSec = Math.max(0.01, b2sec(v.len));
+      const srcDurSec = Math.max(0.01, b2sec(baseLen));
+      const mode = (c && c.warpMode)
+        || (HX.warpctl && c && c.abletonWarpMode && HX.warpctl.engineMode && HX.warpctl.engineMode(c.abletonWarpMode))
+        || 'smooth';
+      return {
+        tool: 'region_set_warp',
+        args: {
+          region_id: op.key,
+          anchors: [
+            { source_time: srcOff, timeline_time: startSec },
+            { source_time: srcOff + srcDurSec, timeline_time: startSec + newDurSec },
+          ],
+          semitones: (c && c.pitch) || 0,
+          cents: (c && c.detune) || 0,
+          mode,
+        },
+      };
+    },
+  };
+  if (!H.regionSlip) {
+    H.regionSlip = {
+      undo: 'slip region',
+      get: (op) => { const c = findC(op.key); return (c && c.slipSamples) || 0; },
+      apply(op, v) {
+        const c = findC(op.key); if (!c) return;
+        const prev = c.slipSamples || 0;
+        const next = Math.round(Number(v) || 0);
+        const deltaS = next - prev;
+        c.slipSamples = next;
+        c.offS = Math.max(0, (c.offS || 0) + deltaS);
+        c.offs = Math.max(0, (c.offs || 0) + deltaS / spb());
+        if (HX.arrange) HX.arrange.dirty = true;
+      },
+      call: (op, v) => ({
+        tool: 'region_slip',
+        args: {
+          region_id: op.key,
+          delta_samples: Math.round((v || 0) - (v === op.after ? (op.before || 0) : (op.after || 0))),
+        },
+      }),
+    };
+  }
   H.regionSplit = {
     undo: 'split region',
     /* before = the whole clip (a copy), after = the beat to split at */
@@ -983,6 +1081,21 @@
         }
         S.ui.clipId = v.id;
         HX.emit('select');
+        if (HX.emit) {
+          const srcClip = t.clips.find((c) => c.id === op.key) || v.clip;
+          const refStart = srcClip ? srcClip.start : 0;
+          HX.emit('clip-moved', {
+            clipId: v.id,
+            sourceClipId: op.key,
+            trackId: t.id,
+            fromTrackId: op.trackId || t.id,
+            start: v.start,
+            beforeStart: refStart,
+            deltaBeats: v.start - refStart,
+            len: v.len != null ? v.len : (srcClip ? srcClip.len : 0),
+            isCopy: true,
+          });
+        }
       } else if (op.after && op.after.id) {
         t.clips = t.clips.filter((c) => c.id !== op.after.id);
         if (S.ui.clipId === op.after.id) S.ui.clipId = t.clips.some((c) => c.id === op.key) ? op.key : null;
@@ -1992,6 +2105,12 @@
   }
   async function sendPitchOrDetune(op, v, isDetune) {
     const c = findC(op.key);
+    /* Session Cue Clips (proxy.isCue === true) support semitones/cents via Engine 0.6.0 cue_set_props */
+    if (c && c.isCue && typeof HX.cueSetProps === 'function') {
+      const semi = isDetune ? (c.pitch || 0) : HX.clamp(Math.round(Number(v) || 0), -48, 48);
+      const cnts = isDetune ? HX.clamp(Math.round(Number(v) || 0), -50, 50) : (c.detune || 0);
+      return HX.cueSetProps(c.trackId, c.slotIdx, { semitones: semi, cents: cnts });
+    }
     const d0 = isDetune ? H.clipDetune.call(op, v) : H.clipPitch.call(op, v);
     if (!d0) return null;
     if (!HX.mcp.connected) { HX.log('mock', d0.tool + ' ' + JSON.stringify(d0.args)); return null; }

@@ -18,18 +18,22 @@ PREVIEW_S seconds and is turned down to PREVIEW_PEAK; a render is at most MAX_BA
 
 The routes (POST, so the page's token is checked by the server): /api/daw/sounds/list, /preview, /place, /peaks, /settings.
 """
+import gzip
 import io
 import struct
 import itertools
 import json
+import math
 import os
 import re
 import secrets
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import wave
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import numpy as np
@@ -1066,13 +1070,55 @@ def _read_head(path, seconds):
     return y[:, :2], rate
 
 
-def preview(item_id, bpm=120.0, session=None):
-    """WAV bytes (16 bit) to hear an item: at most PREVIEW_S seconds, never above PREVIEW_PEAK."""
+def _stretch_preview_audio(y, rate, ratio):
+    """Time-stretch stereo float audio by `ratio` (own_bpm / target_bpm) for tempo-synced disk preview.
+    Uses Rubber Band CLI when available; falls back cleanly to linear/polyphase resampling."""
+    ratio = float(ratio)
+    if not (0.5 <= ratio <= 2.0) or abs(ratio - 1.0) < 1e-3 or len(y) < 32:
+        return y
+    try:
+        from hypnomix.core import tools
+        rb = tools.rubberband_path()
+    except Exception:
+        rb = None
+    if rb:
+        try:
+            import soundfile as sf
+            with tempfile.TemporaryDirectory(prefix="hx-prev-") as td:
+                src_wav = Path(td) / "in.wav"
+                dst_wav = Path(td) / "out.wav"
+                sf.write(str(src_wav), np.asarray(y, dtype=np.float32), int(rate), subtype="PCM_16")
+                subprocess.run(
+                    [rb, "-q", "-t", "%.8f" % ratio, str(src_wav), str(dst_wav)],
+                    check=True, capture_output=True, timeout=15,
+                )
+                stretched, _ = sf.read(str(dst_wav), dtype="float32", always_2d=True)
+                if stretched.size:
+                    return stretched[:, :2]
+        except Exception:
+            pass
+    # Lightweight numpy linear-interpolation resample fallback (zero external dependencies)
+    n_in = len(y)
+    n_out = max(16, int(round(n_in * ratio)))
+    x_old = np.linspace(0.0, 1.0, n_in, dtype=np.float64)
+    x_new = np.linspace(0.0, 1.0, n_out, dtype=np.float64)
+    ch = y.shape[1] if y.ndim > 1 else 1
+    out = np.zeros((n_out, ch), dtype=np.float32)
+    y2 = np.atleast_2d(y.T).T
+    for c in range(ch):
+        out[:, c] = np.interp(x_new, x_old, y2[:, c].astype(np.float64)).astype(np.float32)
+    return out
+
+
+def preview(item_id, bpm=120.0, session=None, warped=True):
+    """WAV bytes (16 bit) to hear an item: at most PREVIEW_S seconds, never above PREVIEW_PEAK.
+    When warped=True, disk loops with a detected BPM are time-stretched to session `bpm`."""
     if (item_id or "").startswith("gen:"):
         y, _, _ = render(item_id, bpm, 2 if ":loop:" in item_id or ":synth:" in item_id else None)
         rate = SR
     else:
-        y, rate = _read_head(resolve(item_id, session), PREVIEW_S)
+        src = resolve(item_id, session)
+        y, rate = _read_head(src, PREVIEW_S)
         if rate > PREVIEW_RATE_MAX:                           # band-limited polyphase downsample (no aliasing)
             from math import gcd
             from scipy.signal import resample_poly
@@ -1080,6 +1126,16 @@ def preview(item_id, bpm=120.0, session=None):
             g = gcd(int(target), int(rate))
             y = resample_poly(np.asarray(y, dtype=np.float64), int(target) // g, int(rate) // g, axis=0)
             rate = target
+        if warped:
+            own = file_bpm(src.stem)
+            try:
+                target_bpm = _check_tempo(bpm)
+            except ValueError:
+                target_bpm = None
+            if own and target_bpm and abs(own - target_bpm) >= 0.01:
+                ratio = own / target_bpm
+                if 0.5 <= ratio <= 2.0:
+                    y = _stretch_preview_audio(y, rate, ratio)
     y = np.nan_to_num(np.asarray(y, dtype=np.float32)[: int(PREVIEW_S * rate)]).copy()
     if len(y) >= 2 and float(np.max(np.abs(y[0]))) > 0.002:   # short de-click fade-in when starting mid-waveform
         fin = min(len(y) // 4, max(2, int(0.002 * rate)))
@@ -1287,14 +1343,648 @@ def kit_file(item_id=None):
     return dict(path=str(f), name=name, kit=kit, instrument=dict(KIT_PLAYER))
 
 
+# ---------------------------------------------------------------- Sound Similarity fingerprinting (Live 12 parity)
+FINGERPRINT_BANDS = 16
+FINGERPRINT_VERSION = 1
+
+
+def _fp_cache_path():
+    return home() / "fingerprints.json"
+
+
+def _load_fp_cache():
+    p = _fp_cache_path()
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and data.get("version") == FINGERPRINT_VERSION and isinstance(data.get("entries"), dict):
+            return data["entries"]
+    except Exception:
+        pass
+    return {}
+
+
+def _save_fp_cache(entries):
+    p = _fp_cache_path()
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        # Cap cache size so disk file stays small
+        if len(entries) > 6000:
+            keys = list(entries.keys())[-5000:]
+            entries = {k: entries[k] for k in keys}
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"version": FINGERPRINT_VERSION, "entries": entries}), encoding="utf-8")
+        os.replace(tmp, p)
+    except OSError:
+        pass
+
+
+def compute_audio_fingerprint(y, rate):
+    """Compute a compact 20-D audio timbre/envelope fingerprint:
+    [centroid_norm, rolloff_norm, zcr, attack_crest, 16 log-spaced spectral band energies]."""
+    arr = np.asarray(y, dtype=np.float64)
+    if arr.ndim > 1:
+        mono = arr.mean(axis=1)
+    else:
+        mono = arr
+    n = len(mono)
+    if n < 32 or not rate:
+        return [0.0] * (4 + FINGERPRINT_BANDS)
+    # Limit to first 4 seconds for fast fingerprinting
+    mono = np.nan_to_num(mono[: int(min(n, rate * 4.0))])
+    peak = float(np.max(np.abs(mono)))
+    if peak < 1e-7:
+        return [0.0] * (4 + FINGERPRINT_BANDS)
+    mono = mono / peak
+
+    # Zero-crossing rate
+    zcr = float(np.mean(np.abs(np.diff(np.signbit(mono).astype(np.float64)))))
+
+    # Attack crest factor (first 100 ms peak vs overall RMS)
+    att_n = max(16, min(len(mono), int(0.1 * rate)))
+    att_peak = float(np.max(np.abs(mono[:att_n])))
+    rms = float(np.sqrt(np.mean(mono * mono))) + 1e-6
+    crest = min(1.0, (att_peak / rms) / 10.0)
+
+    # Windowed power spectrum (Hann)
+    fft_n = 1
+    while fft_n < min(len(mono), 16384):
+        fft_n <<= 1
+    seg = mono[:fft_n]
+    if len(seg) < fft_n:
+        seg = np.pad(seg, (0, fft_n - len(seg)))
+    win = np.hanning(fft_n)
+    mag = np.abs(np.fft.rfft(seg * win))
+    freqs = np.fft.rfftfreq(fft_n, d=1.0 / float(rate))
+    mag_sum = float(np.sum(mag)) + 1e-9
+
+    # Spectral centroid (log-normalized)
+    centroid_hz = float(np.sum(freqs * mag) / mag_sum)
+    centroid_norm = max(0.0, min(1.0, math.log2(max(40.0, centroid_hz) / 40.0) / math.log2(16000.0 / 40.0)))
+
+    # Spectral rolloff (85% energy)
+    cdf = np.cumsum(mag) / mag_sum
+    idx_roll = int(np.searchsorted(cdf, 0.85))
+    roll_hz = float(freqs[min(idx_roll, len(freqs) - 1)])
+    roll_norm = max(0.0, min(1.0, math.log2(max(40.0, roll_hz) / 40.0) / math.log2(16000.0 / 40.0)))
+
+    # 16 log-spaced (mel-like) spectral bands from 40 Hz to Nyquist (capped at 16 kHz)
+    hi_f = min(16000.0, float(rate) * 0.48)
+    edges = np.geomspace(40.0, max(100.0, hi_f), FINGERPRINT_BANDS + 1)
+    bands = []
+    for i in range(FINGERPRINT_BANDS):
+        mask = (freqs >= edges[i]) & (freqs < edges[i + 1])
+        e = float(np.mean(mag[mask])) if np.any(mask) else 0.0
+        bands.append(math.log1p(e * 12.0))
+    b_norm = math.sqrt(sum(v * v for v in bands)) + 1e-9
+    bands = [v / b_norm for v in bands]
+
+    vec = [centroid_norm, roll_norm, min(1.0, zcr * 4.0), crest] + bands
+    v_norm = math.sqrt(sum(v * v for v in vec)) + 1e-9
+    return [round(v / v_norm, 5) for v in vec]
+
+
+def _fingerprint_for_item(item_id, session=None, cache=None):
+    cache = cache if cache is not None else _load_fp_cache()
+    if (item_id or "").startswith("gen:"):
+        hit_c = cache.get(item_id)
+        if hit_c and isinstance(hit_c.get("vec"), list):
+            return hit_c["vec"], False
+        y, _, _ = render(item_id, 120.0, 1 if ":loop:" in item_id or ":synth:" in item_id else None)
+        vec = compute_audio_fingerprint(y, SR)
+        cache[item_id] = {"stamp": "gen", "vec": vec}
+        return vec, True
+    src = resolve(item_id, session)
+    st = src.stat()
+    stamp = [st.st_size, st.st_mtime_ns]
+    hit_c = cache.get(item_id)
+    if hit_c and hit_c.get("stamp") == stamp and isinstance(hit_c.get("vec"), list):
+        return hit_c["vec"], False
+    y, rate = _read_head(src, 4.0)
+    vec = compute_audio_fingerprint(y, rate)
+    cache[item_id] = {"stamp": stamp, "vec": vec}
+    return vec, True
+
+
+def _cosine_sim(a, b):
+    if not a or not b or len(a) != len(b):
+        return 0.0
+    dot = sum(x * y for x, y in zip(a, b))
+    na = math.sqrt(sum(x * x for x in a))
+    nb = math.sqrt(sum(y * y for y in b))
+    if na < 1e-9 or nb < 1e-9:
+        return 0.0
+    return max(0.0, min(1.0, dot / (na * nb)))
+
+
+def similar_sounds(item_id, limit=12, session=None, path=None):
+    """Find sounds in the library spectrally and dynamically closest to `item_id` (or an audio `path`)."""
+    cache = _load_fp_cache()
+    dirty = False
+    target_id = str(item_id or "").strip()
+    if path and not target_id:
+        p = Path(str(path)).expanduser()
+        if not p.is_absolute() or not p.is_file() or p.suffix.lower() not in AUDIO:
+            raise ValueError("that is not an audio file")
+        y, rate = _read_head(p, 4.0)
+        target_vec = compute_audio_fingerprint(y, rate)
+        target_name = p.stem
+    else:
+        if not target_id:
+            raise ValueError("no sound id or path given")
+        target_vec, chg = _fingerprint_for_item(target_id, session=session, cache=cache)
+        dirty = dirty or chg
+        target_name = target_id.rsplit(":", 1)[-1].rsplit("|", 1)[-1]
+
+    cat_data = catalogue(session)
+    seen = set()
+    candidates = []
+    for cat_key in ("samples", "drums", "sounds", "clips", "user", "proj"):
+        for it in cat_data["cats"].get(cat_key, []):
+            iid = it.get("id")
+            if not iid or iid == target_id or iid in seen or it.get("kind") == "kit":
+                continue
+            seen.add(iid)
+            candidates.append(it)
+    for k, arr in cat_data["cats"].items():
+        if k.startswith("place:"):
+            for it in arr:
+                iid = it.get("id")
+                if not iid or iid == target_id or iid in seen:
+                    continue
+                seen.add(iid)
+                candidates.append(it)
+
+    # Bound candidate fingerprinting per request for responsiveness
+    scored = []
+    for it in candidates[:120]:
+        try:
+            vec, chg = _fingerprint_for_item(it["id"], session=session, cache=cache)
+            dirty = dirty or chg
+            sim = _cosine_sim(target_vec, vec)
+            scored.append(dict(it, similarity=round(sim, 4), score_pct=int(round(sim * 100))))
+        except Exception:
+            continue
+    if dirty:
+        _save_fp_cache(cache)
+
+    scored.sort(key=lambda x: (-x["similarity"], x.get("name", "")))
+    lim = max(1, min(40, int(limit or 12)))
+    return dict(ok=True, target=dict(id=target_id, name=target_name), items=scored[:lim])
+
+
+# ---------------------------------------------------------------- Expand / Import Individual Tracks from Projects
+def project_tracks(project_path):
+    """Parse individual tracks from an .ardour or .als (Ableton Live Set) project file so the user
+    can expand a project in the Browser and drag a single track into the open session."""
+    raw = str(project_path or "").strip()
+    if not raw or "\x00" in raw or len(raw) > 4096:
+        raise ValueError("no project path given")
+    p = Path(raw).expanduser()
+    if p.is_dir():
+        cands = list(p.glob("*.ardour")) + list(p.glob("*.als"))
+        if not cands:
+            raise ValueError("no .ardour or .als project found in folder")
+        p = sorted(cands)[0]
+    if not p.is_file():
+        raise ValueError("project file not found")
+    suf = p.suffix.lower()
+    if suf not in (".ardour", ".als"):
+        raise ValueError("only .ardour and .als projects can be expanded into tracks")
+
+    tracks = []
+    if suf == ".ardour":
+        tree = ET.parse(str(p))
+        root = tree.getroot()
+        sources_by_id = {}
+        for src in root.findall(".//Sources/Source"):
+            sid = src.attrib.get("id")
+            if sid:
+                sources_by_id[sid] = src.attrib.get("origin") or src.attrib.get("name") or ""
+        playlists = {}
+        for pl in root.findall(".//Playlists/Playlist"):
+            pname = pl.attrib.get("name") or ""
+            regions = pl.findall("./Region")
+            afiles = []
+            for reg in regions:
+                sid = reg.attrib.get("source-0") or reg.attrib.get("master-source-0")
+                if sid and sid in sources_by_id and sources_by_id[sid] not in afiles:
+                    afiles.append(sources_by_id[sid])
+            playlists[pname] = (len(regions), afiles)
+
+        idx = 0
+        for route in root.findall(".//Routes/Route"):
+            flags = route.attrib.get("flags", "")
+            if any(f in flags for f in ("MasterOut", "MonitorOut", "Auditioner")):
+                continue
+            rname = route.attrib.get("name") or ("Track %d" % (idx + 1))
+            dtype = (route.attrib.get("default-type") or "audio").lower()
+            kind = "midi" if "midi" in dtype else "audio"
+            pl_name = route.attrib.get("playlist") or rname
+            clip_count, afiles = playlists.get(pl_name, (0, []))
+            tracks.append(dict(
+                index=idx,
+                id=route.attrib.get("id") or ("ard-%d" % idx),
+                name=rname,
+                kind=kind,
+                clip_count=clip_count,
+                audio_files=afiles,
+                project_path=str(p),
+            ))
+            idx += 1
+        return dict(ok=True, project_name=p.stem, format="ardour", path=str(p), tracks=tracks)
+
+    # .als (Ableton Live Set — gzipped XML or plain XML)
+    raw_bytes = p.read_bytes()
+    if raw_bytes[:2] == b"\x1f\x8b":
+        xml_bytes = gzip.decompress(raw_bytes)
+    else:
+        xml_bytes = raw_bytes
+    root = ET.fromstring(xml_bytes)
+    idx = 0
+    for tag, kind in (("AudioTrack", "audio"), ("MidiTrack", "midi"), ("GroupTrack", "group")):
+        for tr in root.findall(".//Tracks/" + tag):
+            eff = tr.find("./Name/EffectiveName")
+            usr = tr.find("./Name/UserName")
+            rname = (usr.attrib.get("Value") if usr is not None else "") or (eff.attrib.get("Value") if eff is not None else "") or ("%s %d" % (kind.title(), idx + 1))
+            clip_tag = "AudioClip" if kind == "audio" else "MidiClip"
+            clips = tr.findall(".//" + clip_tag)
+            afiles = []
+            for fref in tr.findall(".//SampleRef/FileRef"):
+                pth_el = fref.find("./Path")
+                rel_el = fref.find("./RelativePath")
+                val = (pth_el.attrib.get("Value") if pth_el is not None else "") or (rel_el.attrib.get("Value") if rel_el is not None else "")
+                if val and val not in afiles:
+                    afiles.append(val)
+            tracks.append(dict(
+                index=idx,
+                id=tr.attrib.get("Id") or ("als-%d" % idx),
+                name=rname,
+                kind=kind,
+                clip_count=len(clips),
+                audio_files=afiles,
+                project_path=str(p),
+            ))
+            idx += 1
+    return dict(ok=True, project_name=p.stem, format="als", path=str(p), tracks=tracks)
+
+
+# ---------------------------------------------------------------- Custom Tags & 7 Color-Coded Collections
+def _tags_file():
+    return home().parent / "browser-tags.json"
+
+
+DEFAULT_COLLECTIONS = [
+    {"id": "1", "name": "Red", "color": "#ff4d5a"},
+    {"id": "2", "name": "Orange", "color": "#ff9e1b"},
+    {"id": "3", "name": "Yellow", "color": "#f5d020"},
+    {"id": "4", "name": "Green", "color": "#34d399"},
+    {"id": "5", "name": "Blue", "color": "#38bdf8"},
+    {"id": "6", "name": "Purple", "color": "#a78bfa"},
+    {"id": "7", "name": "Gray", "color": "#9ca3af"},
+]
+
+
+def load_browser_tags():
+    p = _tags_file()
+    base = {
+        "tags": {},
+        "collections": {c["id"]: [] for c in DEFAULT_COLLECTIONS},
+        "custom_tags": ["Punchy", "Warm", "Dark", "Bright", "Analog", "Drums", "Bass", "Synth", "Vocal", "FX"],
+        "collection_defs": DEFAULT_COLLECTIONS,
+    }
+    try:
+        raw = json.loads(p.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            if isinstance(raw.get("tags"), dict):
+                base["tags"] = {str(k): [str(t) for t in v if t] for k, v in raw["tags"].items() if isinstance(v, list)}
+            if isinstance(raw.get("collections"), dict):
+                for cid in base["collections"]:
+                    arr = raw["collections"].get(cid)
+                    if isinstance(arr, list):
+                        base["collections"][cid] = [str(x) for x in arr if x]
+            if isinstance(raw.get("custom_tags"), list):
+                merged = list(base["custom_tags"])
+                for t in raw["custom_tags"]:
+                    s = str(t).strip()
+                    if s and s not in merged:
+                        merged.append(s)
+                base["custom_tags"] = merged
+    except Exception:
+        pass
+    return base
+
+
+def save_browser_tags(data):
+    p = _tags_file()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    clean = {
+        "tags": data.get("tags", {}),
+        "collections": data.get("collections", {c["id"]: [] for c in DEFAULT_COLLECTIONS}),
+        "custom_tags": data.get("custom_tags", []),
+    }
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(clean, indent=2), encoding="utf-8")
+    os.replace(tmp, p)
+    return load_browser_tags()
+
+
+def handle_tags_action(body):
+    state = load_browser_tags()
+    action = str(body.get("action") or "get").lower()
+    if action == "get":
+        return state
+    if action == "toggle_tag":
+        key = str(body.get("key") or "").strip()
+        tag = str(body.get("tag") or "").strip()[:40]
+        if not key or not tag:
+            raise ValueError("key and tag are required")
+        cur = state["tags"].get(key, [])
+        if tag in cur:
+            cur = [t for t in cur if t != tag]
+        else:
+            cur = cur + [tag]
+            if tag not in state["custom_tags"]:
+                state["custom_tags"].append(tag)
+        if cur:
+            state["tags"][key] = cur
+        else:
+            state["tags"].pop(key, None)
+        return save_browser_tags(state)
+    if action == "toggle_collection":
+        key = str(body.get("key") or "").strip()
+        cid = str(body.get("collection") or "").strip()
+        if not key or cid not in state["collections"]:
+            raise ValueError("valid key and collection 1..7 required")
+        arr = state["collections"][cid]
+        if key in arr:
+            state["collections"][cid] = [x for x in arr if x != key]
+        else:
+            state["collections"][cid] = arr + [key]
+        return save_browser_tags(state)
+    if action == "save":
+        if isinstance(body.get("tags"), dict):
+            state["tags"] = body["tags"]
+        if isinstance(body.get("collections"), dict):
+            state["collections"] = body["collections"]
+        if isinstance(body.get("custom_tags"), list):
+            state["custom_tags"] = body["custom_tags"]
+        return save_browser_tags(state)
+    raise ValueError("unknown tags action")
+
+
+# ---------------------------------------------------------------- Missing File Manager
+def scan_missing_files(session=None, sources=None):
+    """Detect missing/offline audio source files in the active session XML and/or supplied source list."""
+    missing = []
+    seen = set()
+    sess_dir = None
+    sess_xml = None
+    if session:
+        sp = Path(str(session)).expanduser()
+        if sp.is_file() and sp.suffix.lower() == ".ardour":
+            sess_xml = sp
+            sess_dir = sp.parent
+        elif sp.is_dir():
+            sess_dir = sp
+            cands = list(sp.glob("*.ardour"))
+            if cands:
+                sess_xml = sorted(cands)[0]
+
+    audio_dirs = []
+    if sess_dir:
+        ic = sess_dir / "interchange"
+        if ic.is_dir():
+            for child in ic.iterdir():
+                af = child / "audiofiles"
+                if af.is_dir():
+                    audio_dirs.append(af)
+        audio_dirs.append(sess_dir)
+
+    def check_one(name, origin, size_bytes=None, source_id=None):
+        clean_name = str(name or "").strip()
+        clean_orig = str(origin or "").strip()
+        if not clean_name and clean_orig:
+            clean_name = Path(clean_orig).name
+        if not clean_name:
+            return
+        dedupe = (clean_name.lower(), clean_orig)
+        if dedupe in seen:
+            return
+        seen.add(dedupe)
+        found = False
+        if clean_orig:
+            op = Path(clean_orig).expanduser()
+            if op.is_file():
+                found = True
+        if not found:
+            for d in audio_dirs:
+                if (d / clean_name).is_file():
+                    found = True
+                    break
+        if not found:
+            missing.append(dict(
+                id=source_id or clean_name,
+                name=clean_name,
+                origin=clean_orig,
+                size_bytes=size_bytes,
+            ))
+
+    if sess_xml and sess_xml.is_file():
+        try:
+            tree = ET.parse(str(sess_xml))
+            root = tree.getroot()
+            for src in root.findall(".//Sources/Source"):
+                stype = (src.attrib.get("type") or "audio").lower()
+                if stype != "audio":
+                    continue
+                check_one(
+                    src.attrib.get("name"),
+                    src.attrib.get("origin"),
+                    source_id=src.attrib.get("id"),
+                )
+        except Exception:
+            pass
+
+    if isinstance(sources, list):
+        for s in sources:
+            if isinstance(s, dict):
+                check_one(s.get("name"), s.get("path") or s.get("origin"), s.get("size_bytes"), s.get("id"))
+            elif isinstance(s, str):
+                check_one(Path(s).name, s)
+
+    return dict(ok=True, session=str(sess_xml or sess_dir or ""), missing=missing)
+
+
+def search_missing_matches(missing_list, search_folder):
+    """Search `search_folder` recursively (capped, no symlink escapes) to auto-match missing files by filename & size."""
+    folder = Path(str(search_folder or "")).expanduser()
+    if not folder.is_dir():
+        raise ValueError("search folder does not exist")
+    wanted = {}
+    for item in (missing_list or []):
+        if isinstance(item, dict):
+            nm = str(item.get("name") or Path(str(item.get("origin") or "")).name).strip()
+            if nm:
+                wanted[nm.lower()] = item
+        elif isinstance(item, str) and item.strip():
+            nm = Path(item).name
+            wanted[nm.lower()] = {"name": nm, "origin": item}
+    if not wanted:
+        return dict(ok=True, matches=[])
+
+    matches = {}
+    scanned = 0
+    stack = [(folder, 0)]
+    while stack and scanned < MAX_SCAN and len(matches) < len(wanted):
+        cur, depth = stack.pop()
+        try:
+            entries = sorted(os.scandir(cur), key=lambda e: e.name.lower())
+        except OSError:
+            continue
+        for e in entries:
+            scanned += 1
+            if scanned >= MAX_SCAN:
+                break
+            if e.name.startswith("."):
+                continue
+            try:
+                if e.is_symlink():
+                    continue
+                if e.is_dir(follow_symlinks=False):
+                    if depth < MAX_DEPTH:
+                        stack.append((Path(e.path), depth + 1))
+                    continue
+                low = e.name.lower()
+                if low in wanted:
+                    st = e.stat(follow_symlinks=False)
+                    req = wanted[low]
+                    exp_size = req.get("size_bytes")
+                    conf = 1.0 if (exp_size and st.st_size == exp_size) else 0.9
+                    prev = matches.get(low)
+                    if not prev or conf > prev["confidence"]:
+                        matches[low] = dict(
+                            missing_name=req.get("name") or e.name,
+                            original_path=req.get("origin") or "",
+                            matched_path=str(Path(e.path).resolve()),
+                            size_bytes=st.st_size,
+                            confidence=conf,
+                        )
+            except OSError:
+                continue
+    return dict(ok=True, matches=list(matches.values()))
+
+
+def relink_missing_files(session, relinks):
+    """Copy or register matched files for missing session sources (never overwrites original raw audio)."""
+    if not isinstance(relinks, list) or not relinks:
+        raise ValueError("relinks list required")
+    sess_dir = None
+    sess_xml = None
+    if session:
+        sp = Path(str(session)).expanduser()
+        if sp.is_file() and sp.suffix.lower() == ".ardour":
+            sess_xml = sp
+            sess_dir = sp.parent
+        elif sp.is_dir():
+            sess_dir = sp
+            cands = list(sp.glob("*.ardour"))
+            if cands:
+                sess_xml = sorted(cands)[0]
+    audio_dir = None
+    if sess_dir:
+        ic = sess_dir / "interchange"
+        if ic.is_dir():
+            for child in ic.iterdir():
+                af = child / "audiofiles"
+                if af.is_dir():
+                    audio_dir = af
+                    break
+
+    relinked, failed = [], []
+    for item in relinks:
+        mname = str(item.get("missing_name") or item.get("name") or "").strip()
+        mpath = Path(str(item.get("matched_path") or "")).expanduser()
+        if not mname or not mpath.is_file():
+            failed.append({"name": mname, "error": "matched file not found"})
+            continue
+        if audio_dir:
+            dest = audio_dir / mname
+            try:
+                if not dest.exists():
+                    shutil.copy2(str(mpath), str(dest))
+                relinked.append({"name": mname, "path": str(dest), "source": str(mpath)})
+            except OSError as e:
+                failed.append({"name": mname, "error": str(e)})
+        else:
+            relinked.append({"name": mname, "path": str(mpath), "source": str(mpath)})
+    return dict(ok=True, relinked=relinked, failed=failed)
+
+
+# ---------------------------------------------------------------- User Library Presets (.alc / Track / Rack / Default Track)
+def _presets_dir():
+    return user_dir() / "presets"
+
+
+def list_user_presets():
+    d = _presets_dir()
+    if not d.is_dir():
+        return []
+    out = []
+    for f in sorted(d.glob("*.json")):
+        try:
+            data = json.loads(f.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and data.get("id"):
+                out.append(data)
+        except Exception:
+            continue
+    return out
+
+
+def save_user_preset(body):
+    name = str(body.get("name") or "").strip()[:80]
+    kind = str(body.get("kind") or "clip").lower()
+    if kind not in ("clip", "track", "rack", "default_track"):
+        raise ValueError("kind must be clip, track, rack, or default_track")
+    if not name:
+        name = "Default Track" if kind == "default_track" else ("Untitled " + kind.title())
+    d = _presets_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    pid = "default_track" if kind == "default_track" else ("preset_" + secrets.token_hex(5))
+    ext_label = ".alc" if kind == "clip" else (".hxtrack" if kind in ("track", "default_track") else ".hxrack")
+    entry = {
+        "id": pid,
+        "name": name,
+        "kind": kind,
+        "ext": ext_label,
+        "payload": body.get("payload") or {},
+        "saved_at": int(time.time()),
+    }
+    f = d / (pid + ".json")
+    tmp = f.with_suffix(".tmp")
+    tmp.write_text(json.dumps(entry, indent=2), encoding="utf-8")
+    os.replace(tmp, f)
+    return entry
+
+
+def delete_user_preset(pid):
+    clean = re.sub(r"[^a-zA-Z0-9_-]", "", str(pid or ""))
+    if not clean:
+        raise ValueError("invalid preset id")
+    f = _presets_dir() / (clean + ".json")
+    if f.is_file():
+        f.unlink()
+    return {"ok": True, "id": clean}
+
+
 # ---------------------------------------------------------------- the routes
 def handle_post(path, body, session=None):
     body = body if isinstance(body, dict) else {}
     try:
         if path == "/api/daw/sounds/list":
-            return 200, dict(catalogue(session), plugins=plugins_on_disk())
+            return 200, dict(catalogue(session), plugins=plugins_on_disk(), presets=list_user_presets())
         if path == "/api/daw/sounds/preview":
-            return 200, preview(str(body.get("id") or ""), body.get("bpm", 120), session), "audio/wav"
+            warped = bool(body.get("warped", True))
+            return 200, preview(str(body.get("id") or ""), body.get("bpm", 120), session, warped=warped), "audio/wav"
         if path == "/api/daw/sounds/place":
             return 200, place(str(body.get("id") or ""), body.get("bpm", 120), body.get("bars"), session, body.get("rate"))
         if path == "/api/daw/sounds/peaks":
@@ -1303,7 +1993,30 @@ def handle_post(path, body, session=None):
             return 200, kit_file(body.get("id") or None)
         if path == "/api/daw/sounds/settings":
             set_setting(str(body.get("key") or ""), body.get("value"))
-            return 200, dict(catalogue(session), plugins=plugins_on_disk())
+            return 200, dict(catalogue(session), plugins=plugins_on_disk(), presets=list_user_presets())
+        if path == "/api/daw/sounds/similar":
+            return 200, similar_sounds(body.get("id"), body.get("limit", 12), session=session, path=body.get("path"))
+        if path == "/api/daw/sounds/project_tracks":
+            return 200, project_tracks(body.get("path"))
+        if path == "/api/daw/sounds/tags":
+            return 200, handle_tags_action(body)
+        if path == "/api/daw/sounds/missing":
+            action = str(body.get("action") or "scan").lower()
+            if action == "search":
+                return 200, search_missing_matches(body.get("missing") or [], body.get("folder") or "")
+            return 200, scan_missing_files(session=body.get("session") or session, sources=body.get("sources"))
+        if path == "/api/daw/sounds/relink":
+            return 200, relink_missing_files(session=body.get("session") or session, relinks=body.get("relinks") or [])
+        if path == "/api/daw/sounds/presets":
+            action = str(body.get("action") or "list").lower()
+            if action == "list":
+                return 200, {"ok": True, "presets": list_user_presets()}
+            if action == "save":
+                return 200, {"ok": True, "preset": save_user_preset(body), "presets": list_user_presets()}
+            if action == "delete":
+                delete_user_preset(body.get("id"))
+                return 200, {"ok": True, "presets": list_user_presets()}
+            raise ValueError("unknown presets action")
     except ValueError as e:
         return 400, {"error": str(e)}
     return None

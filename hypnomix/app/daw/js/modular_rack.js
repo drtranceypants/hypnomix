@@ -2329,9 +2329,51 @@
       onclick: () => { toggleRecordToSong(); },
     }, el('span.mr-rec-dot', { 'aria-hidden': 'true' }), recSongLabel);
 
+    async function loadNativeSynthOnTrack() {
+      if (HX.mpeSynth && typeof HX.mpeSynth.loadNativeEngineOnTrack === 'function') {
+        const ok = await HX.mpeSynth.loadNativeEngineOnTrack();
+        if (ok) return true;
+      }
+      const sess = HX.S && HX.S.session;
+      const tracks = (sess && sess.tracks) || [];
+      let t = (HX.track && HX.S && HX.S.ui && HX.track(HX.S.ui.trackId)) || null;
+      if (!t || t.kind !== 'midi' || t.isMaster || t.isReturn) {
+        t = tracks.find((tr) => tr && tr.kind === 'midi' && !tr.isMaster && !tr.isReturn) || null;
+      }
+      if (!t && typeof HX.addTrack === 'function') {
+        await Promise.resolve(HX.addTrack('midi')).catch(() => {});
+        const updated = (HX.S && HX.S.session && HX.S.session.tracks) || [];
+        t = updated.slice().reverse().find((tr) => tr && tr.kind === 'midi') || null;
+      }
+      if (!t) {
+        if (HX.toast) HX.toast('Add or select a MIDI track first to load native hx-synth');
+        return false;
+      }
+      const desc = { name: 'hx-synth', pluginId: 'hx-synth', uniqueId: 'hx-synth', type: 'CLAP', format: 'CLAP', isInstrument: true };
+      if (typeof HX.insertPlugin === 'function') await HX.insertPlugin(t, desc);
+      else if (HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function') {
+        await HX.mcp.call('plugin_add', { id: t.id, name: 'hx-synth', pluginId: 'hx-synth', type: 'CLAP' });
+      }
+      if (HX.toast) HX.toast('Loaded Native Engine hx-synth on ' + t.name);
+      return true;
+    }
+
+    const engineConnected = !!(HX.mcp && HX.mcp.connected);
+    const audioModeBadge = el('span.hx-engine-badge' + (engineConnected ? '.is-bridge' : '.is-webaudio'), {
+      title: engineConnected ? 'WebAudio Modular Rack — Engine connected for track bounce & native hx-synth' : 'WebAudio Modular Rack — standalone browser DSP synthesis',
+      text: engineConnected ? 'WebAudio · Engine Ready' : 'WebAudio Synth',
+    });
+    const loadNativeBtn = el('button.mr-tb-btn.hx-load-native-btn', {
+      type: 'button',
+      'aria-label': 'Load Native Engine hx-synth on Track',
+      title: 'Insert the native real-time engine synthesizer (hx-synth) onto the selected MIDI track',
+      onclick: () => { loadNativeSynthOnTrack(); },
+      text: '+ Load Native hx-synth',
+    });
+
     const toolbar = el('header.mr-toolbar', { role: 'toolbar', 'aria-label': 'Modular Rack Controls' },
       el('div.mr-tb-group.is-power', {}, powerBtn, playBtn, bpmWrap, syncBtn, midiLed, kbdToggleBtn),
-      el('div.mr-tb-group.is-song-io', {}, followMidiSelect, recSongBtn),
+      el('div.mr-tb-group.is-song-io', {}, followMidiSelect, recSongBtn, audioModeBadge, loadNativeBtn),
       el('div.mr-tb-group.is-presets', {}, presetSelect, savePresetBtn, delPresetBtn, exportBtn, importBtn, fileInput),
       el('div.mr-tb-group.is-history', {}, undoBtn, redoBtn, histBadge),
       el('div.mr-tb-group.is-cables', {},
@@ -3179,5 +3221,11 @@
     isRecordingToSong: () => recToSongActive,
     setKeyboardVisible,
     isKeyboardVisible,
+    loadNativeSynthOnTrack: async () => {
+      if (HX.mpeSynth && typeof HX.mpeSynth.loadNativeEngineOnTrack === 'function') {
+        return HX.mpeSynth.loadNativeEngineOnTrack();
+      }
+      return false;
+    },
   };
 })();

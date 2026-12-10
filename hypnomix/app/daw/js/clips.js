@@ -6,6 +6,8 @@
   'use strict';
   const HX = window.HX, S = HX.S, h = HX.h;
   const COL = 118, SCN = 176;
+  const MAX_SCENES = 64, MAX_SCENE_IDX = 63;
+  HX.MAX_SCENES = MAX_SCENES;
   let root, sgBar, scrollBox, grid, mix, strip, propsPanel, propsHost = null, devObs = null, devObservedEl = null, dockPending = false, qbarEl = null, slotEls = {}, slotMeta = {}, colHeadEls = {}, statusRefs = {}, sceneEls = {}, navEls = {}, mixRefs = {}, engine = false;
   let playingSlotKeys = [], playingStatusTids = [];
   const slotPlayState = {};
@@ -125,8 +127,8 @@
       if (preEditMeta.sceneBeats) S.sceneBeats = Object.assign({}, preEditMeta.sceneBeats);
       else delete S.sceneBeats;
     }
-    minEngineRows = Math.min(16, Math.max(8, maxFilled + 1));
-    if (HX.cues) HX.cues.rows = Math.max(8, Math.min(res.scenes || 16, Math.max(maxFilled + 2, 8)));
+    minEngineRows = Math.min(MAX_SCENES, Math.max(8, maxFilled + 1));
+    if (HX.cues) HX.cues.rows = Math.max(8, Math.min(res.scenes || MAX_SCENES, Math.max(maxFilled + 2, 8)));
     if (HX.cueSources) {
       for (const k of Object.keys(HX.cueSources)) {
         const es = engByKey[k];
@@ -1018,8 +1020,21 @@
     return { bpm, meter, num, den };
   };
 
-  HX.applySceneHeader = function (name) {
+  HX.setSceneTempo = function (idx, bpm, num, den) {
+    const args = { scene: Number(idx) };
+    if (bpm != null && isFinite(Number(bpm))) args.bpm = Math.round(Number(bpm) * 100) / 100;
+    if (num != null && den != null) { args.meter_num = Number(num); args.meter_den = Number(den); }
+    if (HX.mcp && HX.mcp.connected && HX.mcp.has && HX.mcp.has('scene_set_tempo')) {
+      return HX.mcp.call('scene_set_tempo', args, { quiet: true }).catch(() => null);
+    }
+    return Promise.resolve(null);
+  };
+
+  HX.applySceneHeader = function (name, sceneIdx) {
     const parsed = HX.parseSceneHeader(name);
+    if (sceneIdx != null && (parsed.bpm != null || parsed.meter != null) && HX.mcp && HX.mcp.connected && HX.mcp.has && HX.mcp.has('scene_set_tempo')) {
+      HX.setSceneTempo(sceneIdx, parsed.bpm, parsed.num, parsed.den);
+    }
     if (parsed.bpm != null) {
       if (HX.tempo && HX.tempo.setBpm) HX.tempo.setBpm(parsed.bpm);
       else if (S.session) {
@@ -1041,6 +1056,7 @@
 
   function applySceneRenameLocal(idx, name) {
     const trimmed = String(name || '').trim();
+    const hdr = HX.parseSceneHeader(trimmed);
     if (live()) {
       if (!trimmed || isAutoSceneName(trimmed)) delete sceneNames[idx];
       else sceneNames[idx] = trimmed;
@@ -1052,6 +1068,9 @@
       saveGridState();
       if (HX.mcp && HX.mcp.has && HX.mcp.has('scene/rename')) {
         try { HX.mcp.call('scene/rename', { index: Number(idx), name: trimmed || ('Scene ' + (idx + 1)) }).catch(() => {}); } catch (_) {}
+      }
+      if ((hdr.bpm != null || hdr.meter != null) && HX.mcp && HX.mcp.has && HX.mcp.has('scene_set_tempo')) {
+        HX.setSceneTempo(idx, hdr.bpm, hdr.num, hdr.den);
       }
     } else if (S.scenes && S.scenes[idx]) {
       S.scenes[idx].name = trimmed || ('Scene ' + (idx + 1));
@@ -1096,9 +1115,9 @@
     const mapped = [];
     for (let i = 0; i < arr.length; i++) {
       const r = Number(arr[i]);
-      if (!Number.isInteger(r) || r < 0 || r > 15) continue;
+      if (!Number.isInteger(r) || r < 0 || r > MAX_SCENE_IDX) continue;
       const next = typeof rowMapFn === 'function' ? rowMapFn(r) : r;
-      if (Number.isInteger(next) && next >= 0 && next <= 15 && mapped.indexOf(next) < 0) mapped.push(next);
+      if (Number.isInteger(next) && next >= 0 && next <= MAX_SCENE_IDX && mapped.indexOf(next) < 0) mapped.push(next);
     }
     mapped.sort((a, b) => a - b);
     return mapped;
@@ -1115,7 +1134,15 @@
     const fc = prop(s, 'followCount', 'follow_count', null); if (fc != null && fc > 0) out.follow_count = fc;
     const fl = prop(s, 'followLengthBars', 'follow_length_bars', s.useFollowLength && s.followLength ? s.followLength.bars : null);
     if (fl != null && fl > 0) out.follow_length_bars = fl;
+    const flb = prop(s, 'followLengthBeats', 'follow_length_beats', s.useFollowLength && s.followLength ? s.followLength.beats : null);
+    if (flb != null && flb > 0) out.follow_length_beats = flb;
+    const fls = prop(s, 'followLengthSixteenths', 'follow_length_sixteenths', s.useFollowLength && s.followLength ? s.followLength.sixteenths : null);
+    if (fls != null && fls > 0) out.follow_length_sixteenths = fls;
     const g = prop(s, 'gainDb', 'gain_db', null); if (g != null) out.gain_db = g;
+    const semi = prop(s, 'semitones', 'semitones', null); if (semi != null && semi !== 0) out.semitones = semi;
+    const cnts = prop(s, 'cents', 'cents', null); if (cnts != null && cnts !== 0) out.cents = cnts;
+    const lsb = prop(s, 'loopStartBeats', 'loop_start_beats', null); if (lsb != null) out.loop_start_beats = lsb;
+    const leb = prop(s, 'loopEndBeats', 'loop_end_beats', null); if (leb != null) out.loop_end_beats = leb;
     const st = prop(s, 'stretchable', 'stretchable', null); if (st != null) out.stretchable = !!st;
     const tp = prop(s, 'tempo', 'tempo', null); if (st && tp != null && tp > 0) out.tempo = tp;
     const bt = prop(s, 'beats', 'beats', null); if (bt != null && bt > 0) out.beats = bt;
@@ -1289,7 +1316,7 @@
       if (i < 0) return;
       const tid = k.slice(0, i), r = +k.slice(i + 1);
       const nr = rowMapFn(r);
-      if (Number.isInteger(nr) && nr >= 0 && nr <= 15) next.add(tid + ':' + nr);
+      if (Number.isInteger(nr) && nr >= 0 && nr <= MAX_SCENE_IDX) next.add(tid + ':' + nr);
     });
     setObj.clear();
     next.forEach((k) => setObj.add(k));
@@ -1302,7 +1329,7 @@
       if (i < 0) continue;
       const tid = k.slice(0, i), r = +k.slice(i + 1);
       const nr = rowMapFn(r);
-      if (Number.isInteger(nr) && nr >= 0 && nr <= 15) next[tid + ':' + nr] = Object.assign({}, HX.cueSources[k]);
+      if (Number.isInteger(nr) && nr >= 0 && nr <= MAX_SCENE_IDX) next[tid + ':' + nr] = Object.assign({}, HX.cueSources[k]);
     }
     HX.cueSources = next;
   }
@@ -1356,7 +1383,7 @@
     const jobs = [];
     const expectedSlots = [];
     for (const tid of tids) {
-      for (let r = 0; r < 16; r++) {
+      for (let r = 0; r < MAX_SCENES; r++) {
         const cur = trks[tid] && trks[tid].slots && trks[tid].slots[r];
         const rawWant = snap.slots && snap.slots[tid] && snap.slots[tid][r];
         const want = rawWant ? effectiveSlotForSnapshot(rawWant, tid, r) : null;
@@ -1386,7 +1413,7 @@
     if (tok && tok.markMetaTouch) tok.markMetaTouch('sceneBeats');
     minEngineRows = snap.minEngineRows || 0;
     if (C()) C().rows = snap.rows || 8;
-    await persistSceneNamesRange(0, Math.min(15, Math.max(engineRowsCount() - 1, Object.keys(sceneNames).reduce((a, b) => Math.max(a, +b), 0))), tok);
+    await persistSceneNamesRange(0, Math.min(MAX_SCENE_IDX, Math.max(engineRowsCount() - 1, Object.keys(sceneNames).reduce((a, b) => Math.max(a, +b), 0))), tok);
     assertEditAlive(tok);
     saveGridState();
     if (C() && C().kick) C().kick();
@@ -1431,7 +1458,7 @@
     render();
   }
   function engineRowsCount() {
-    return Math.min(16, Math.max(inDjHost() ? 4 : 1, (C() && C().rows) || 0, minEngineRows));
+    return Math.min(MAX_SCENES, Math.max(inDjHost() ? 4 : 1, (C() && C().rows) || 0, minEngineRows));
   }
   function engineLastFilledRow() {
     let last = -1;
@@ -1677,7 +1704,7 @@
   function planMultiSlotDrop(anchorTid, anchorRow, items, dstTid, dstRow) {
     if (!Array.isArray(items) || !items.length) return null;
     const cols = visibleGridTracks();
-    const maxRows = engine ? 16 : ((S.scenes && S.scenes.length) || 0);
+    const maxRows = engine ? MAX_SCENES : ((S.scenes && S.scenes.length) || 0);
     const aCol = cols.findIndex((x) => x && x.id === anchorTid);
     const tCol = cols.findIndex((x) => x && x.id === dstTid);
     if (aCol < 0 || tCol < 0) return null;
@@ -1823,8 +1850,8 @@
         entries.forEach((e) => selectedSlots.add(e.dstKey));
         const maxDstRow = entries.reduce((m, e) => Math.max(m, e.dstRow), 0);
         if (C() && maxDstRow + 1 > (C().rows || 0)) {
-          minEngineRows = Math.min(16, Math.max(minEngineRows, maxDstRow + 1));
-          C().rows = Math.min(16, Math.max(C().rows || 8, maxDstRow + 1));
+          minEngineRows = Math.min(MAX_SCENES, Math.max(minEngineRows, maxDstRow + 1));
+          C().rows = Math.min(MAX_SCENES, Math.max(C().rows || 8, maxDstRow + 1));
         }
         if (HX.launch && typeof HX.launch._onSlotsMoved === 'function') { touchEdit(tok); await HX.launch._onSlotsMoved(plan, !!copy, moveSnap); if (tok && tok.markMetaTouch) tok.markMetaTouch('launchMaps'); }
         touchEdit(tok);
@@ -1874,19 +1901,19 @@
     if (idx <= 0) return null;
     const tid = key.slice(0, idx);
     const row = parseInt(key.slice(idx + 1), 10);
-    if (!tid || !Number.isInteger(row) || row < 0 || row > 15) return null;
+    if (!tid || !Number.isInteger(row) || row < 0 || row > MAX_SCENE_IDX) return null;
     return { tid, row };
   }
   function getSessionPasteTarget(explicitTid, explicitRow) {
     if (explicitTid != null && explicitRow != null) {
       const r = Number(explicitRow);
-      return { tid: explicitTid, row: Math.max(0, Math.min(15, Number.isFinite(r) ? Math.floor(r) : 0)) };
+      return { tid: explicitTid, row: Math.max(0, Math.min(MAX_SCENE_IDX, Number.isFinite(r) ? Math.floor(r) : 0)) };
     }
     if (selectedSlots.size > 0) {
       const parsed = [];
       selectedSlots.forEach((k) => { const p = parseSlotKey(k); if (p) parsed.push(p); });
       if (parsed.length) {
-        const minRow = parsed.reduce((m, p) => Math.min(m, p.row), 15);
+        const minRow = parsed.reduce((m, p) => Math.min(m, p.row), MAX_SCENE_IDX);
         if (selSlotAnchor && selectedSlots.has(selSlotAnchor.tid + ':' + selSlotAnchor.row)) {
           return { tid: selSlotAnchor.tid, row: minRow };
         }
@@ -1898,7 +1925,7 @@
     if (fk) return fk;
     const tracks = engine ? C().columns() : ((S.session && S.session.tracks) || []).filter((t) => t && !t.isMaster && !t.isReturn);
     const fallbackTid = (S.ui && S.ui.trackId) || (tracks[0] && tracks[0].id) || null;
-    const fallbackRow = Math.max(0, Math.min(15, currentSelectedScene() >= 0 ? currentSelectedScene() : 0));
+    const fallbackRow = Math.max(0, Math.min(MAX_SCENE_IDX, currentSelectedScene() >= 0 ? currentSelectedScene() : 0));
     return { tid: fallbackTid, row: fallbackRow };
   }
   function compatibleSessionTrack(tid, kind) {
@@ -2109,7 +2136,7 @@
     for (let i = 0; i < slots.length; i++) {
       const sl = slots[i];
       const dstRow = targetRow + (Number(sl.rowOffset) || 0);
-      if (dstRow < 0 || dstRow > 15) continue;
+      if (dstRow < 0 || dstRow > MAX_SCENE_IDX) continue;
       let dstTrack = null;
       if (multiTrack) {
         dstTrack = compatibleSessionTrack(sl.trackId, sl.kind);
@@ -2181,8 +2208,8 @@
         pastedKeys.forEach((k) => selectedSlots.add(k));
         const maxDstRow = plan.reduce((m, p) => Math.max(m, p.dstRow), 0);
         if (C() && maxDstRow + 1 > (C().rows || 0)) {
-          minEngineRows = Math.min(16, Math.max(minEngineRows, maxDstRow + 1));
-          C().rows = Math.min(16, Math.max(C().rows || 8, maxDstRow + 1));
+          minEngineRows = Math.min(MAX_SCENES, Math.max(minEngineRows, maxDstRow + 1));
+          C().rows = Math.min(MAX_SCENES, Math.max(C().rows || 8, maxDstRow + 1));
         }
         saveGridState();
         const afterSnap = captureEngineGridSnapshot();
@@ -2269,7 +2296,7 @@
         } else {
           for (let j = 0; j < g.entries.length; j++) {
             const row = targetRow + j;
-            if (row > 15) break;
+            if (row > MAX_SCENE_IDX) break;
             const e = g.entries[j];
             placements.push({
               dstTid: g.dstTid,
@@ -2317,7 +2344,7 @@
           const g = resolved[i];
           if (isRangeMerge) {
             const row = targetRow;
-            if (row > 15) continue;
+            if (row > MAX_SCENE_IDX) continue;
             const exact = isSingleExactArrangeRegion(g.entries, cb);
             const primary = longestEntry(g.entries) || g.entries[0];
             const clipName = g.entries.length === 1
@@ -2382,7 +2409,7 @@
           } else {
             for (let j = 0; j < g.entries.length; j++) {
               const row = targetRow + j;
-              if (row > 15) break;
+              if (row > MAX_SCENE_IDX) break;
               const e = g.entries[j];
               if (!e || !e.sourceClipId) continue;
               const props = {
@@ -2408,8 +2435,8 @@
         selectedSlots.clear();
         pastedKeys.forEach((k) => selectedSlots.add(k));
         if (C() && maxDstRow + 1 > (C().rows || 0)) {
-          minEngineRows = Math.min(16, Math.max(minEngineRows, maxDstRow + 1));
-          C().rows = Math.min(16, Math.max(C().rows || 8, maxDstRow + 1));
+          minEngineRows = Math.min(MAX_SCENES, Math.max(minEngineRows, maxDstRow + 1));
+          C().rows = Math.min(MAX_SCENES, Math.max(C().rows || 8, maxDstRow + 1));
         }
         if (isRangeMerge && cb.rangeLen > 0) {
           S.sceneBeats = S.sceneBeats || {};
@@ -2462,7 +2489,7 @@
     assertEditAlive(tok);
     const trks = (C() && C().tracks) || {};
     const tids = Object.keys(trks);
-    const mapRow = (r) => (r >= fromRow ? (r + 1 < 16 ? r + 1 : -1) : r);
+    const mapRow = (r) => (r >= fromRow ? (r + 1 < MAX_SCENES ? r + 1 : -1) : r);
     const snap = {};
     for (let r = fromRow; r < totalRows; r++) {
       snap[r] = {};
@@ -2549,18 +2576,18 @@
       const curRows = engineRowsCount();
       const lastFilled = engineLastFilledRow();
       const ins = afterIdx != null ? Math.max(0, Math.min(curRows, afterIdx + 1)) : (focusedSceneRow() != null ? Math.min(curRows, focusedSceneRow() + 1) : curRows);
-      if (ins >= 16 || (lastFilled >= 15 && ins <= lastFilled)) {
-        HX.toast && HX.toast('All 16 engine scene rows are full; clear the last row first', 3400);
+      if (ins >= MAX_SCENES || (lastFilled >= MAX_SCENE_IDX && ins <= lastFilled)) {
+        HX.toast && HX.toast('All ' + MAX_SCENES + ' engine scene rows are full; clear the last row first', 3400);
         return false;
       }
       sceneOpBusy = true;
       if (HX.launch && typeof HX.launch._setSceneOpBusy === 'function') HX.launch._setSceneOpBusy(true);
       try {
         const beforeSnap = captureEngineGridSnapshot();
-        const nextRows = Math.min(16, Math.max(curRows + (ins <= lastFilled || curRows < 16 ? 1 : 0), ins + 1));
+        const nextRows = Math.min(MAX_SCENES, Math.max(curRows + (ins <= lastFilled || curRows < MAX_SCENES ? 1 : 0), ins + 1));
         minEngineRows = nextRows;
         if (C()) C().rows = nextRows;
-        const mapIns = (r) => (r >= ins ? (r + 1 < 16 ? r + 1 : -1) : r);
+        const mapIns = (r) => (r >= ins ? (r + 1 < MAX_SCENES ? r + 1 : -1) : r);
         let shiftedExpected = null;
         if (ins <= lastFilled) {
           shiftedExpected = await shiftEngineRowsDown(ins, lastFilled + 1, tok);
@@ -2646,19 +2673,19 @@
       }
       const curRows = engineRowsCount();
       const lastFilled = engineLastFilledRow();
-      const ins = afterIdx != null ? Math.max(0, Math.min(curRows, afterIdx + 1)) : Math.min(15, Math.max(lastFilled + 1, focusedSceneRow() != null ? focusedSceneRow() + 1 : lastFilled + 1));
-      if (ins >= 16 || (lastFilled >= 15 && ins <= lastFilled)) {
-        HX.toast && HX.toast('All 16 engine scene rows are full; clear a row before capturing', 3400);
+      const ins = afterIdx != null ? Math.max(0, Math.min(curRows, afterIdx + 1)) : Math.min(MAX_SCENE_IDX, Math.max(lastFilled + 1, focusedSceneRow() != null ? focusedSceneRow() + 1 : lastFilled + 1));
+      if (ins >= MAX_SCENES || (lastFilled >= MAX_SCENE_IDX && ins <= lastFilled)) {
+        HX.toast && HX.toast('All ' + MAX_SCENES + ' engine scene rows are full; clear a row before capturing', 3400);
         return false;
       }
       sceneOpBusy = true;
       if (HX.launch && typeof HX.launch._setSceneOpBusy === 'function') HX.launch._setSceneOpBusy(true);
       try {
         const beforeSnap = captureEngineGridSnapshot();
-        const nextRows = Math.min(16, Math.max(curRows, ins + 1, lastFilled + (ins <= lastFilled ? 2 : 1)));
+        const nextRows = Math.min(MAX_SCENES, Math.max(curRows, ins + 1, lastFilled + (ins <= lastFilled ? 2 : 1)));
         minEngineRows = nextRows;
         if (C()) C().rows = nextRows;
-        const mapRow = (r) => (r >= ins ? (r + 1 < 16 ? r + 1 : -1) : r);
+        const mapRow = (r) => (r >= ins ? (r + 1 < MAX_SCENES ? r + 1 : -1) : r);
         const shiftedExpected = ins <= lastFilled ? await shiftEngineRowsDown(ins, lastFilled + 1, tok) : null;
         assertEditAlive(tok);
         const capturedExpected = [];
@@ -2735,8 +2762,8 @@
       const lastFilled = engineLastFilledRow();
       const curRows = engineRowsCount();
       const dst = idx + 1;
-      if (dst >= 16 || (lastFilled >= 15 && dst <= lastFilled)) {
-        HX.toast && HX.toast('All 16 engine scene rows are full; cannot duplicate scene', 3400);
+      if (dst >= MAX_SCENES || (lastFilled >= MAX_SCENE_IDX && dst <= lastFilled)) {
+        HX.toast && HX.toast('All ' + MAX_SCENES + ' engine scene rows are full; cannot duplicate scene', 3400);
         return false;
       }
       sceneOpBusy = true;
@@ -2744,7 +2771,7 @@
       try {
         const beforeSnap = captureEngineGridSnapshot();
         const trks = (C() && C().tracks) || {};
-        const mapRow = (r) => (r >= dst ? (r + 1 < 16 ? r + 1 : -1) : r);
+        const mapRow = (r) => (r >= dst ? (r + 1 < MAX_SCENES ? r + 1 : -1) : r);
         const srcRowSlots = [];
         const srcNoStopTids = [];
         for (const tid in trks) {
@@ -2759,7 +2786,7 @@
             srcRowSlots.push({ tid, slotObj: cloneSlotObj(effS, mapRow), spec, wasDeact, srcMeta });
           }
         }
-        const nextRows = Math.min(16, Math.max(curRows, dst + 1, lastFilled + (dst <= lastFilled ? 2 : 1)));
+        const nextRows = Math.min(MAX_SCENES, Math.max(curRows, dst + 1, lastFilled + (dst <= lastFilled ? 2 : 1)));
         minEngineRows = nextRows;
         if (C()) C().rows = nextRows;
         const shiftedExpected = dst <= lastFilled ? await shiftEngineRowsDown(dst, lastFilled + 1, tok) : null;
@@ -2900,7 +2927,7 @@
         if (minEngineRows > 8) minEngineRows = Math.max(8, curRows - 1);
         saveGridState();
         const afterSnap = captureEngineGridSnapshot();
-        const mapDelUndo = (r) => (r >= idx ? (r + 1 < 16 ? r + 1 : -1) : r);
+        const mapDelUndo = (r) => (r >= idx ? (r + 1 < MAX_SCENES ? r + 1 : -1) : r);
         pushGridUndo('Delete Scene ' + (idx + 1), (utok) => restoreEngineGridSnapshot(beforeSnap, mapDelUndo, utok), (utok) => restoreEngineGridSnapshot(afterSnap, mapRow, utok));
         focusKey = 'scene:' + Math.max(0, Math.min(idx, engineRowsCount() - 1));
         if (C() && C().kick) C().kick();
@@ -3910,7 +3937,7 @@
       return jobs;
     }
     async function loadSlicedScenes(res, s, onProgress) {
-      const scenes = res.scenes.slice(0, 16);
+      const scenes = res.scenes.slice(0, MAX_SCENES);
       // 1. clear old slots, 2. name the scene rows, 3. remember the arrangement order + per-scene lengths
       await clearCueSlots();
       Object.keys(sceneNames).forEach((k) => { delete sceneNames[k]; });
@@ -3925,7 +3952,7 @@
       if (HX.autoSwitch) HX.autoSwitch.setOrder(res.arrangement_order);
       else S.arrangementOrder = Array.isArray(res.arrangement_order) ? res.arrangement_order.map((e) => (e && typeof e === 'object' ? e.scene_index : e)) : null;
       s.sections = scenes.slice();
-      if (C()) C().rows = Math.max(8, Math.min(16, scenes.length));
+      if (C()) C().rows = Math.max(8, Math.min(MAX_SCENES, scenes.length));
       // 4. load every slice with its launch settings in the same cue_set_clip call
       const jobs = [];
       let skipped = 0;
@@ -3936,10 +3963,10 @@
         const wantName = String(c.track_name || '').toLowerCase();
         const t = s.tracks.find((x) => x && wantId && String(x.id) === wantId) || s.tracks.find((x) => x && wantName && String(x.name || '').toLowerCase() === wantName);
         const tid = t ? t.id : wantId;
-        if (!tid || !file || !Number.isFinite(slot) || slot < 0 || slot > 15) { skipped += 1; continue; }
+        if (!tid || !file || !Number.isFinite(slot) || slot < 0 || slot > MAX_SCENE_IDX) { skipped += 1; continue; }
         jobs.push({ tid, slot, file, beats: Number(c.beats) || beatsByScene[slot], name: c.name });
       }
-      midiRegionJobs(s, scenes).forEach((j) => { if (j.slot <= 15) jobs.push(j); });
+      midiRegionJobs(s, scenes).forEach((j) => { if (j.slot <= MAX_SCENE_IDX) jobs.push(j); });
       let done = 0, cursor = 0, filled = 0;
       const tracksFilled = new Set();
       async function worker() {
@@ -4033,7 +4060,7 @@
             for (let ri = 0; ri < secs.length; ri++) {
               sceneNames[ri] = (secs[ri] && secs[ri].name) || (`Scene ${ri + 1}`);
             }
-            if (C() && secs.length) C().rows = Math.max(8, Math.min(16, secs.length));
+            if (C() && secs.length) C().rows = Math.max(8, Math.min(MAX_SCENES, secs.length));
 
             // 4. Populate every track with clips and mark each loaded slot loopable (launch_style: 'repeat')
             // Guard against Ardour's 8192-byte MIDITrigger MidiBuffer overflow: skip MIDI tracks that already have a (stem) audio track or long (>64 beat) MIDI regions
@@ -4152,7 +4179,7 @@
       return n > 0 && d > 0 ? (n * 4) / d : 4;
     };
     const sessionKey = () => String((S.session && (S.session.path || S.session.file || S.session.name)) || '');
-    const validRow = (n) => Number.isInteger(n) && n >= 0 && n <= 15;
+    const validRow = (n) => Number.isInteger(n) && n >= 0 && n <= MAX_SCENE_IDX;
     /* arrangement_order entries are scene indices or {scene_index, bars, …}: -> {order: [row], beats: [beats|0]} */
     function normalizeOrder(raw) {
       const order = [], beats = [];
@@ -4359,7 +4386,7 @@
         const sceneIdx = Number(n);
         if (fnName === 'launchScene') {
           const sName = sceneNameForIndex(sceneIdx);
-          if (sName) HX.applySceneHeader(sName);
+          if (sName) HX.applySceneHeader(sName, sceneIdx);
         }
         let out;
         HX._sceneHeaderApplied = fnName === 'launchScene' ? sceneIdx : null;
@@ -4993,7 +5020,7 @@
               { label: 'Copy', kbd: '⌘C', run: () => Promise.resolve(HX.copySessionSlots(t.id, n)).catch(() => {}) },
               { label: 'Cut', kbd: '⌘X', run: () => Promise.resolve(HX.cutSessionSlots(t.id, n)).catch(() => {}) },
               hasPasteableClipboard() && { label: 'Paste', kbd: '⌘V', run: () => Promise.resolve(HX.pasteToSession(t.id, n)).catch(() => {}) },
-              n + 1 < 16 && { label: 'Duplicate to Next Scene', run: () => Promise.resolve(HX.moveOrCopySlot(t.id, n, t.id, n + 1, true)).catch(() => {}) },
+              n + 1 < MAX_SCENES && { label: 'Duplicate to Next Scene', run: () => Promise.resolve(HX.moveOrCopySlot(t.id, n, t.id, n + 1, true)).catch(() => {}) },
               { sep: true },
               { label: 'Clear Slot', kbd: '⌫', danger: true, run: () => HX.cueClear(t.id, n) },
             ].filter(Boolean), (s.name || 'Clip') + ' slot actions');
@@ -5144,7 +5171,7 @@
         if (selEl.value === 'jump') {
           const tk = field === 'follow_action' ? 'jump_targets' : 'jump_targets2';
           const had0 = prop(s, field === 'follow_action' ? 'jumpTargets' : 'jumpTargets2', tk, []);
-          const tg = Array.isArray(had0) && had0.length ? had0 : [(n + 1) % 16];
+          const tg = Array.isArray(had0) && had0.length ? had0 : [(n + 1) % Math.max(16, engineRowsCount())];
           HX.cueSetProps(tid, n, { [field]: 'jump', [tk]: tg });
         } else send(field, selEl.value);
       });
@@ -5166,9 +5193,10 @@
       return inp;
     };
     const mkJumps = (field, cur) => {
-      const set = new Set((Array.isArray(cur) ? cur : []).filter((x) => Number.isInteger(x) && x >= 0 && x <= 15));
+      const nSlots = Math.max(16, Math.min(MAX_SCENES, engineRowsCount()));
+      const set = new Set((Array.isArray(cur) ? cur : []).filter((x) => Number.isInteger(x) && x >= 0 && x <= MAX_SCENE_IDX));
       const row = h('div.cue-jumps', { 'data-prop': field, role: 'group', 'aria-label': field === 'jump_targets' ? 'Jump target slots' : 'Second jump target slots' });
-      for (let i = 0; i < 16; i++) {
+      for (let i = 0; i < nSlots; i++) {
         const on = set.has(i);
         const btn = h('button.cue-jump', { type: 'button', 'aria-pressed': String(on), 'aria-label': 'Slot ' + (i + 1) }, String(i + 1));
         btn.addEventListener('click', () => {
@@ -5223,14 +5251,28 @@
       }
       const count = prop(s, 'followCount', 'follow_count', 1);
       gridEl.append(wrap('cuePropCount', 'Follow after (plays)', mkNum('cuePropCount', 'follow_count', count, 1, 128, 1, { integer: true }), 'Number of plays (1–128) before the follow action runs'));
-      /* the engine reports useFollowLength and followLength {bars}; 0 bars means the clip's own length */
+      /* the engine reports useFollowLength and followLength {bars, beats, sixteenths}; 0 means the clip's own length */
       const lenBars = prop(s, 'followLengthBars', 'follow_length_bars', s.useFollowLength && s.followLength ? s.followLength.bars : 0);
       gridEl.append(wrap('cuePropLenBars', 'Follow length (bars)', mkNum('cuePropLenBars', 'follow_length_bars', lenBars, 0, 1024, 1, { integer: true }), 'Length in bars before following (0 = clip length)'));
+      const lenBeats = prop(s, 'followLengthBeats', 'follow_length_beats', s.useFollowLength && s.followLength ? (s.followLength.beats || 0) : 0);
+      gridEl.append(wrap('cuePropLenBeats', 'Follow length (beats)', mkNum('cuePropLenBeats', 'follow_length_beats', lenBeats, 0, 15, 1, { integer: true }), 'Additional beats before follow action fires'));
+      const len16 = prop(s, 'followLengthSixteenths', 'follow_length_sixteenths', s.useFollowLength && s.followLength ? (s.followLength.sixteenths || 0) : 0);
+      gridEl.append(wrap('cuePropLen16', 'Follow length (16ths)', mkNum('cuePropLen16', 'follow_length_sixteenths', len16, 0, 15, 1, { integer: true }), 'Additional sixteenth notes before follow action fires'));
     }
 
     /* gain_db */
     const gainDb = prop(s, 'gainDb', 'gain_db', 0);
     gridEl.append(wrap('cuePropGain', 'Gain (dB)', mkNum('cuePropGain', 'gain_db', gainDb, -60, 12, 0.5), 'Clip gain in decibels (-60 to +12 dB)'));
+
+    /* Session Clip View Pitch (semitones / cents) & Loop Start / End via cue_set_props */
+    const semiVal = prop(s, 'semitones', 'semitones', 0);
+    gridEl.append(wrap('cuePropSemi', 'Pitch (st)', mkNum('cuePropSemi', 'semitones', semiVal, -48, 48, 1, { integer: true }), 'Transpose Session clip pitch (-48 to +48 semitones)'));
+    const centsVal = prop(s, 'cents', 'cents', 0);
+    gridEl.append(wrap('cuePropCents', 'Detune (¢)', mkNum('cuePropCents', 'cents', centsVal, -50, 50, 1, { integer: true }), 'Fine-tune Session clip pitch (-50 to +50 cents)'));
+    const loopStartVal = prop(s, 'loopStartBeats', 'loop_start_beats', 0);
+    gridEl.append(wrap('cuePropLoopStart', 'Loop Start (beats)', mkNum('cuePropLoopStart', 'loop_start_beats', loopStartVal, 0, 4096, 0.25), 'Session clip loop start position in beats'));
+    const loopEndVal = prop(s, 'loopEndBeats', 'loop_end_beats', prop(s, 'beats', 'beats', 4));
+    gridEl.append(wrap('cuePropLoopEnd', 'Loop End (beats)', mkNum('cuePropLoopEnd', 'loop_end_beats', loopEndVal, 0.25, 4096, 0.25), 'Session clip loop end position in beats'));
 
     /* stretchable, tempo, beats */
     const stretchable = !!prop(s, 'stretchable', 'stretchable', false);
@@ -5498,11 +5540,151 @@
     return !!((HX.keyMap && typeof HX.keyMap.isMode === 'function' && HX.keyMap.isMode())
       || (HX.midiMap && typeof HX.midiMap.isMapMode === 'function' && HX.midiMap.isMapMode()));
   }
+  /* ── Consolidate Time to New Scene (Arrangement → Session) ── */
+  HX.consolidateTimeToNewScene = async function (opts) {
+    const o = opts || {};
+    const sess = S.session;
+    if (!sess || !Array.isArray(sess.tracks)) return false;
+    const loop = sess.loop;
+    const selHit = S.ui && S.ui.clipId && HX.findClip ? HX.findClip(S.ui.clipId) : null;
+    const startBeat = typeof o.startBeat === 'number'
+      ? Math.max(0, o.startBeat)
+      : (loop && loop.on && typeof loop.start === 'number' ? loop.start : (selHit && selHit.clip ? selHit.clip.start : 0));
+    const endBeat = typeof o.endBeat === 'number' && o.endBeat > startBeat
+      ? o.endBeat
+      : (loop && loop.on && typeof loop.end === 'number' && loop.end > startBeat ? loop.end : (selHit && selHit.clip ? (selHit.clip.start + (selHit.clip.len || 4)) : (startBeat + 16)));
+    const spanBeats = Math.max(0.25, endBeat - startBeat);
+    const barStart = Math.floor(startBeat / 4) + 1;
+    const barEnd = Math.max(barStart, Math.ceil(endBeat / 4));
+    const sceneName = o.name || ('Bars ' + barStart + '–' + barEnd);
+
+    const matches = [];
+    sess.tracks.forEach((t, ti) => {
+      if (!t || t.isMaster || t.isReturn || t.isGroup) return;
+      const overlapping = (t.clips || []).filter((c) => c && !c.muted && (c.start + (c.len || 0)) > startBeat + 1e-4 && c.start < endBeat - 1e-4);
+      if (overlapping.length) {
+        overlapping.sort((a, b) => a.start - b.start);
+        matches.push({ track: t, trackIdx: ti, clip: overlapping[0], all: overlapping });
+      }
+    });
+    if (!matches.length) {
+      HX.toast && HX.toast('No Arrangement clips overlap bars ' + barStart + '–' + barEnd, 2800);
+      return false;
+    }
+
+    if (!live()) {
+      S.scenes = S.scenes || [];
+      if (S.scenes.length >= MAX_SCENES) {
+        HX.toast && HX.toast('Maximum ' + MAX_SCENES + ' scenes reached', 3000);
+        return false;
+      }
+      const beforeSnap = captureDemoGridSnapshot();
+      const ins = S.scenes.length;
+      const slots = sess.tracks.map(() => null);
+      matches.forEach(({ track, trackIdx, clip }) => {
+        const offset = Math.max(0, startBeat - (clip.start || 0));
+        slots[trackIdx] = {
+          name: clip.name || track.name,
+          clipId: clip.id,
+          len: spanBeats,
+          loopStartBeats: offset,
+          loopEndBeats: offset + spanBeats,
+          clip: Object.assign({}, clip, { len: spanBeats }),
+        };
+      });
+      S.scenes.push({ name: sceneName, len: spanBeats, loopable: true, slots });
+      saveGridState();
+      const afterSnap = captureDemoGridSnapshot();
+      pushGridUndo('Consolidate Time to Scene ' + (ins + 1), () => restoreDemoGridSnapshot(beforeSnap), () => restoreDemoGridSnapshot(afterSnap));
+      render();
+      HX.toast && HX.toast('Consolidated ' + matches.length + ' clip' + (matches.length === 1 ? '' : 's') + ' into "' + sceneName + '" (Scene ' + (ins + 1) + ')', 2800);
+      return { sceneIndex: ins, count: matches.length, name: sceneName };
+    }
+
+    return enqueueCueEdit(async (tok) => {
+      const lastFilled = engineLastFilledRow();
+      const ins = Math.min(MAX_SCENE_IDX, lastFilled + 1);
+      if (lastFilled >= MAX_SCENE_IDX) {
+        HX.toast && HX.toast('All ' + MAX_SCENES + ' engine scene rows are full', 3200);
+        return false;
+      }
+      const beforeSnap = captureEngineGridSnapshot();
+      const nextRows = Math.min(MAX_SCENES, Math.max(engineRowsCount(), ins + 1));
+      minEngineRows = nextRows;
+      if (C()) C().rows = nextRows;
+      const jobs = matches.map(({ track, clip }) => {
+        const offset = Math.max(0, startBeat - (clip.start || 0));
+        return {
+          tid: track.id,
+          slot: ins,
+          src: {
+            regionId: clip.id,
+            props: {
+              name: clip.name || track.name,
+              beats: spanBeats,
+              loop_start_beats: offset,
+              loop_end_beats: offset + spanBeats,
+              launch_style: 'oneshot',
+              follow_action: 'again',
+              quantize: 'bar',
+            },
+          },
+        };
+      });
+      await runSlotBatch(jobs, tok);
+      assertEditAlive(tok);
+      sceneNames[ins] = sceneName;
+      S.sceneBeats = S.sceneBeats || {};
+      S.sceneBeats[ins] = spanBeats;
+      await persistSceneNamesRange(ins, ins, tok);
+      saveGridState();
+      const afterSnap = captureEngineGridSnapshot();
+      pushGridUndo('Consolidate Time to Scene ' + (ins + 1),
+        (utok) => restoreEngineGridSnapshot(beforeSnap, null, utok),
+        (utok) => restoreEngineGridSnapshot(afterSnap, null, utok));
+      if (C() && C().kick) C().kick();
+      render();
+      HX.toast && HX.toast('Consolidated ' + matches.length + ' clip' + (matches.length === 1 ? '' : 's') + ' into "' + sceneName + '" (Scene ' + (ins + 1) + ')', 2800);
+      return { sceneIndex: ins, count: matches.length, name: sceneName };
+    }, { structural: true });
+  };
+
+  function toggleEmptyStopShortcut(el) {
+    const targets = [];
+    if (selectedSlots.size > 0) {
+      selectedSlots.forEach((k) => {
+        const slotEl = slotEls[k];
+        if (slotEl && slotEl.classList.contains('slot') && slotEl.classList.contains('empty') && !slotEl.classList.contains('group-slot')) {
+          const p = parseSlotKey(k);
+          if (p) targets.push({ tid: p.tid, row: p.row, key: k, noStop: slotEl.classList.contains('no-stop') || noStopSlots.has(k) });
+        }
+      });
+    }
+    if (!targets.length && el && el.classList && el.classList.contains('slot') && el.classList.contains('empty') && !el.classList.contains('group-slot')) {
+      const p = parseSlotKey(el.dataset && el.dataset.key);
+      if (p) targets.push({ tid: p.tid, row: p.row, key: el.dataset.key, noStop: el.classList.contains('no-stop') || noStopSlots.has(el.dataset.key) });
+    }
+    if (!targets.length) return false;
+    const allNoStop = targets.every((t) => t.noStop);
+    const nextNoStop = !allNoStop;
+    targets.forEach((t) => { Promise.resolve(setEmptyStopButton(t.tid, t.row, nextNoStop)).catch(() => {}); });
+    return true;
+  }
+
   function slotKey(e) {
     if (inMapMode()) return;
     const el = e.target;
-    if (!el.classList || !el.classList.contains('cell-k') || e.altKey || e.metaKey) return;
+    if (!el.classList || !el.classList.contains('cell-k')) return;
     const k = e.key;
+    /* ⌘E / Ctrl+E on empty Session slots toggles Stop Button (Ableton Live parity) */
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && String(k).toLowerCase() === 'e') {
+      if (toggleEmptyStopShortcut(el)) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+    }
+    if (e.altKey || e.metaKey) return;
     /* Ctrl+ArrowUp / Ctrl+ArrowDown reorders the focused scene (Live 12 Spec 12.2) */
     if (e.ctrlKey) {
       if ((k === 'ArrowUp' || k === 'ArrowDown') && !e.repeat) {
@@ -6048,7 +6230,6 @@
   if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
     document.addEventListener('keydown', (e) => {
       if (!grid || !S.ui || S.ui.view !== 'session') return;
-      if (e.altKey || e.metaKey) return;
       if (HX.modalOpen && HX.modalOpen()) return;
       if (HX.noEngineScreen && HX.noEngineScreen()) return;
       if (inMapMode()) return;
@@ -6058,6 +6239,17 @@
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (act && act.isContentEditable)) return;
       if (act && act.closest && act.closest('#devices, .cue-props, .modal, .menu-pop, .top-pop')) return;
       const k = e.key;
+      /* ⌘E / Ctrl+E on empty Session slot toggles Stop Button even when grid lost focus */
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && String(k).toLowerCase() === 'e') {
+        const target = (focusKey && navEls[focusKey]) || null;
+        if (toggleEmptyStopShortcut(target)) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+          return;
+        }
+      }
+      if (e.altKey || e.metaKey) return;
       if (e.ctrlKey && k !== 'ArrowUp' && k !== 'ArrowDown') return;
       if (k !== '0' && k !== 'Enter' && k !== 'ArrowUp' && k !== 'ArrowDown' && k !== 'ArrowLeft' && k !== 'ArrowRight') return;
       const target = (focusKey && navEls[focusKey]) || (cells[0] && cells[0][0]);

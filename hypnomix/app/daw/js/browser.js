@@ -88,10 +88,437 @@
   const SOUND_CATS = ['sounds', 'drums', 'clips', 'samples'];
   const DRAG_TYPE = 'application/x-hypnomix-audio';
   const PREVIEW_GAIN = 0.7;      // on top of the app's own cap (a preview never peaks above -6 dBFS): about -9 dBFS at most
-  const ROWS_MAX = 400;          // rows drawn in one list: the rest is reached by typing in Search
+  const ROWS_MAX = 400;          // initial page size (lifted cleanly via paged "Show more" windowing)
   const SN = (HX.sounds = { data: null, error: '', at: 0, busy: null, byId: new Map() });
   const placeKey = (k) => k === 'proj' || k === 'user' || k === 'other' || k.startsWith('place:') || k.startsWith('xprj:');
   let extProjects = [], extProjectsDir = '~/Music/HypnoMix/External Projects', extLoading = false;
+
+  /* ── Live 12 Parity State: Tokenized Search, Paging, Tags, 7 Color Collections, History, Hot-Swap, Similarity, Project Tracks, Presets ── */
+  const COLLECTIONS = [
+    { id: '1', name: 'Red',    color: '#ff4d5a' },
+    { id: '2', name: 'Orange', color: '#ff9e1b' },
+    { id: '3', name: 'Yellow', color: '#f5d020' },
+    { id: '4', name: 'Green',  color: '#34d399' },
+    { id: '5', name: 'Blue',   color: '#38bdf8' },
+    { id: '6', name: 'Purple', color: '#a78bfa' },
+    { id: '7', name: 'Gray',   color: '#9ca3af' },
+  ];
+  const TAGS_STORAGE_KEY = 'hx.browser.tags.v1';
+  const PRESETS_STORAGE_KEY = 'hx.browser.presets.v1';
+  let tagState = {
+    tags: {},
+    collections: { '1': [], '2': [], '3': [], '4': [], '5': [], '6': [], '7': [] },
+    custom_tags: ['Punchy', 'Warm', 'Dark', 'Bright', 'Analog', 'Drums', 'Bass', 'Synth', 'Vocal', 'FX'],
+  };
+  try {
+    const savedT = JSON.parse(localStorage.getItem(TAGS_STORAGE_KEY) || 'null');
+    if (savedT && typeof savedT === 'object') {
+      if (savedT.tags) tagState.tags = savedT.tags;
+      if (savedT.collections) Object.assign(tagState.collections, savedT.collections);
+      if (Array.isArray(savedT.custom_tags)) tagState.custom_tags = savedT.custom_tags;
+    }
+  } catch (_) {}
+  let userPresets = [];
+  try {
+    const savedP = JSON.parse(localStorage.getItem(PRESETS_STORAGE_KEY) || '[]');
+    if (Array.isArray(savedP)) userPresets = savedP;
+  } catch (_) {}
+  const activeFilterTags = new Set();
+  let rowLimit = ROWS_MAX;
+  let previewWarped = true;
+  let previewStopOnPlay = false;   // Tempo-synced preview stays audible when Transport plays
+  let warpToggleBtn = null;
+  let hotSwapState = { active: false, target: null, original: null };
+  let similarState = null;         // { targetName, targetId, items: [...] }
+  const expandedProjects = new Map(); // path -> { open, loading, tracks, error }
+  const navHistory = [];
+  let navIdx = -1;
+  let navSuppress = false;
+  let navBackBtn = null, navFwdBtn = null, tagBarEl = null, hotSwapBarEl = null;
+
+  /* Multi-word tokenized AND search: "kick 808" matches iff BOTH "kick" AND "808" appear */
+  function queryTokens(q) {
+    return String(q || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  }
+  function matchesTokens(haystack, q) {
+    const toks = Array.isArray(q) ? q : queryTokens(q);
+    if (!toks.length) return true;
+    const hLow = String(haystack || '').toLowerCase();
+    for (let i = 0; i < toks.length; i++) {
+      if (!hLow.includes(toks[i])) return false;
+    }
+    return true;
+  }
+  HX.browserMatchesQuery = matchesTokens;
+
+  function persistTagStateLocal() {
+    try { localStorage.setItem(TAGS_STORAGE_KEY, JSON.stringify(tagState)); } catch (_) {}
+  }
+  function loadTagsFromServer() {
+    if (!HX.api || !HX.api.inApp || typeof HX.api.post !== 'function') return Promise.resolve(tagState);
+    return HX.api.post('/api/daw/sounds/tags', { action: 'get' }).then((r) => {
+      if (r && typeof r === 'object') {
+        if (r.tags) tagState.tags = r.tags;
+        if (r.collections) Object.assign(tagState.collections, r.collections);
+        if (Array.isArray(r.custom_tags)) tagState.custom_tags = r.custom_tags;
+        persistTagStateLocal();
+        if (root) { renderCats(); renderTagBar(); renderItems(); }
+      }
+      return tagState;
+    }, () => tagState);
+  }
+  function itemKeyOf(it) {
+    if (!it) return '';
+    if (typeof it === 'string') return it;
+    return String(it.id || it.pluginId || it.name || '');
+  }
+  const BT = (HX.browserTags = {
+    COLLECTIONS,
+    getState: () => tagState,
+    allTags: () => tagState.custom_tags.slice(),
+    getTags(key) { return (tagState.tags[String(key || '')] || []).slice(); },
+    getCollections(key) {
+      const k = String(key || '');
+      return COLLECTIONS.filter((c) => (tagState.collections[c.id] || []).includes(k));
+    },
+    toggleTag(key, tag) {
+      const k = String(key || '').trim(), t = String(tag || '').trim();
+      if (!k || !t) return false;
+      const cur = tagState.tags[k] ? tagState.tags[k].slice() : [];
+      const idx = cur.indexOf(t);
+      if (idx >= 0) cur.splice(idx, 1);
+      else {
+        cur.push(t);
+        if (!tagState.custom_tags.includes(t)) tagState.custom_tags.push(t);
+      }
+      if (cur.length) tagState.tags[k] = cur;
+      else delete tagState.tags[k];
+      persistTagStateLocal();
+      if (HX.api && HX.api.inApp && typeof HX.api.post === 'function') {
+        HX.api.post('/api/daw/sounds/tags', { action: 'toggle_tag', key: k, tag: t }).catch(() => {});
+      }
+      if (root) { renderTagBar(); renderItems(); }
+      return idx < 0;
+    },
+    toggleCollection(key, colId) {
+      const k = String(key || '').trim(), cid = String(colId || '').trim();
+      if (!k || !tagState.collections[cid]) return false;
+      const arr = tagState.collections[cid];
+      const idx = arr.indexOf(k);
+      if (idx >= 0) arr.splice(idx, 1);
+      else arr.push(k);
+      persistTagStateLocal();
+      if (HX.api && HX.api.inApp && typeof HX.api.post === 'function') {
+        HX.api.post('/api/daw/sounds/tags', { action: 'toggle_collection', key: k, collection: cid }).catch(() => {});
+      }
+      const def = COLLECTIONS.find((c) => c.id === cid);
+      if (HX.toast && def) HX.toast((idx < 0 ? 'Added to ' : 'Removed from ') + def.name + ' Collection');
+      if (root) { renderCats(); renderItems(); }
+      return idx < 0;
+    },
+    toggleFilterTag(tag) {
+      if (activeFilterTags.has(tag)) activeFilterTags.delete(tag);
+      else activeFilterTags.add(tag);
+      rowLimit = ROWS_MAX;
+      if (root) { renderTagBar(); renderItems(); }
+      return activeFilterTags.has(tag);
+    },
+    clearFilterTags() {
+      activeFilterTags.clear();
+      rowLimit = ROWS_MAX;
+      if (root) { renderTagBar(); renderItems(); }
+    },
+    activeFilterTags: () => Array.from(activeFilterTags),
+  });
+
+  function syncNavButtons() {
+    if (navBackBtn) navBackBtn.disabled = navIdx <= 0;
+    if (navFwdBtn) navFwdBtn.disabled = navIdx < 0 || navIdx >= navHistory.length - 1;
+  }
+  function pushNavState(nextCat, nextQuery) {
+    if (navSuppress) return;
+    const snap = { cat: nextCat != null ? nextCat : cat, query: nextQuery != null ? nextQuery : query };
+    const cur = navHistory[navIdx];
+    if (cur && cur.cat === snap.cat && cur.query === snap.query) return;
+    if (navIdx < navHistory.length - 1) navHistory.splice(navIdx + 1);
+    navHistory.push(snap);
+    if (navHistory.length > 50) navHistory.shift();
+    navIdx = navHistory.length - 1;
+    syncNavButtons();
+  }
+  function restoreNavAt(idx) {
+    if (idx < 0 || idx >= navHistory.length) return false;
+    navIdx = idx;
+    const st = navHistory[idx];
+    navSuppress = true;
+    cat = st.cat;
+    query = st.query;
+    similarState = null;
+    rowLimit = ROWS_MAX;
+    if (HX.browserSearch) HX.browserSearch.value = query;
+    renderCats();
+    renderTagBar();
+    renderItems();
+    openPopout();
+    navSuppress = false;
+    syncNavButtons();
+    return true;
+  }
+  HX.browserHistory = {
+    back: () => restoreNavAt(navIdx - 1),
+    forward: () => restoreNavAt(navIdx + 1),
+    state: () => ({ index: navIdx, length: navHistory.length }),
+  };
+
+  /* ── Hot-Swap Mode (Q): audition replacement samples/presets/devices in-place while transport plays ── */
+  function syncHotSwapUI() {
+    const btn = HX.$('#btnHotSwap');
+    if (btn) {
+      btn.classList.toggle('on', hotSwapState.active);
+      btn.setAttribute('aria-pressed', String(hotSwapState.active));
+    }
+    if (hotSwapBarEl) {
+      hotSwapBarEl.hidden = !hotSwapState.active;
+      const lbl = hotSwapBarEl.querySelector && hotSwapBarEl.querySelector('.br-hs-label');
+      if (lbl) lbl.textContent = 'Hot-Swap Active' + (hotSwapState.target ? ' · ' + hotSwapState.target : ' · Selected Track / Clip');
+    }
+  }
+  async function applyHotSwapItem(k, it) {
+    if (!it) return false;
+    const t = HX.track && HX.track(S.ui.trackId);
+    if (isSound(it)) {
+      playPreview(it);
+      const selClip = S.ui.clipId && HX.findClip && HX.findClip(S.ui.clipId);
+      if (selClip && selClip.clip) {
+        selClip.clip.name = it.name;
+        selClip.clip.hotSwapId = it.id;
+        if (HX.arrange) HX.arrange.dirty = true;
+      }
+      if (HX.emit) HX.emit('hot-swap-apply', { kind: 'sample', item: it, trackId: t && t.id });
+      HX.toast && HX.toast('Hot-Swap audition: ' + it.name + (t ? ' on ' + t.name : ''));
+      return true;
+    }
+    if (it.plugin) {
+      await insertPlugin(t, it.plugin);
+      HX.toast && HX.toast('Hot-Swapped plug-in: ' + it.plugin.name);
+      return true;
+    }
+    if (t && (k === 'afx' || k === 'mfx' || k === 'inst' || k === 'hx')) {
+      activate(k, it);
+      return true;
+    }
+    return false;
+  }
+  HX.hotSwap = {
+    isActive: () => hotSwapState.active,
+    enter(targetLabel) {
+      const t = HX.track && HX.track(S.ui.trackId);
+      hotSwapState.active = true;
+      hotSwapState.target = targetLabel || (t ? t.name : 'Selected Track');
+      openPopout();
+      syncHotSwapUI();
+      HX.toast && HX.toast('Hot-Swap ON (Q) — click any sound/device to audition in-place · Esc to exit');
+      return true;
+    },
+    exit() {
+      if (!hotSwapState.active) return false;
+      hotSwapState.active = false;
+      hotSwapState.target = null;
+      syncHotSwapUI();
+      HX.toast && HX.toast('Hot-Swap OFF');
+      return false;
+    },
+    toggle(targetLabel) {
+      return hotSwapState.active ? HX.hotSwap.exit() : HX.hotSwap.enter(targetLabel);
+    },
+    applyItem: applyHotSwapItem,
+  };
+
+  /* ── Sound Similarity Search UI ── */
+  HX.findSimilarSounds = async function (itemOrPath) {
+    const it = (itemOrPath && typeof itemOrPath === 'object') ? itemOrPath : null;
+    const targetId = it ? (it.id || '') : (typeof itemOrPath === 'string' && !itemOrPath.includes('/') ? itemOrPath : '');
+    const targetPath = (!targetId && typeof itemOrPath === 'string') ? itemOrPath : (it && it.path) || '';
+    const targetName = (it && it.name) || (targetPath ? targetPath.split(/[\\/]/).pop() : targetId) || 'Sound';
+    if (HX.api && HX.api.inApp && typeof HX.api.post === 'function' && (targetId || targetPath)) {
+      try {
+        const res = await HX.api.post('/api/daw/sounds/similar', { id: targetId || undefined, path: targetPath || undefined, limit: 18 });
+        if (res && Array.isArray(res.items)) {
+          similarState = { targetId, targetName: (res.target && res.target.name) || targetName, items: res.items };
+          openPopout();
+          renderItems();
+          HX.toast && HX.toast('Found ' + res.items.length + ' sounds similar to ' + similarState.targetName);
+          return similarState;
+        }
+      } catch (e) {
+        HX.toast && HX.toast('Similarity search: ' + e.message, 3200);
+      }
+    }
+    /* Offline/Demo fallback: score library items by shared timbre/category tokens */
+    const toks = queryTokens(targetName.replace(/[_.-]+/g, ' '));
+    const pool = [];
+    const seen = new Set([targetId]);
+    Object.keys(HX.BROWSER.items || {}).forEach((k) => {
+      (HX.BROWSER.items[k] || []).forEach((raw) => {
+        const cand = asItem(raw);
+        const key = itemKeyOf(cand);
+        if (!key || seen.has(key) || cand.off) return;
+        seen.add(key);
+        const hay = ((cand.name || '') + ' ' + (cand.sub || '') + ' ' + (cand.group || '') + ' ' + (cand.cat || '')).toLowerCase();
+        let score = 0.35;
+        toks.forEach((tk) => { if (hay.includes(tk)) score += 0.22; });
+        if (it && cand.kind && it.kind === cand.kind) score += 0.15;
+        pool.push(Object.assign({}, cand, { _cat: k, similarity: Math.min(0.99, score), score_pct: Math.min(99, Math.round(score * 100)) }));
+      });
+    });
+    pool.sort((a, b) => b.similarity - a.similarity);
+    similarState = { targetId, targetName, items: pool.slice(0, 16) };
+    openPopout();
+    renderItems();
+    return similarState;
+  };
+
+  /* ── Missing File Manager Modal ── */
+  HX.openMissingFileManager = async function () {
+    let missingList = [];
+    const matchedMap = new Map();
+    const sessionSources = [];
+    if (S.session && Array.isArray(S.session.tracks)) {
+      S.session.tracks.forEach((t) => {
+        (t.clips || []).forEach((c) => {
+          if (c && c.kind === 'audio' && (c.missing || c.offline || c.sourcePath)) {
+            sessionSources.push({ id: c.id, name: c.source || c.name, path: c.sourcePath || c.path || '' });
+          }
+        });
+      });
+    }
+    if (HX.api && HX.api.inApp && typeof HX.api.post === 'function') {
+      try {
+        const res = await HX.api.post('/api/daw/sounds/missing', { sources: sessionSources });
+        if (res && Array.isArray(res.missing)) missingList = res.missing;
+      } catch (_) {}
+    } else {
+      missingList = sessionSources.filter((s) => !s.path || s.path.includes('missing'));
+    }
+
+    const folderInp = h('input', { type: 'text', placeholder: '/path/to/folder-to-search', 'aria-label': 'Folder to search for missing audio files', spellcheck: 'false' });
+    const listBox = h('div.hx-missing-list');
+    const statusEl = h('div.hx-missing-status', null, missingList.length ? (missingList.length + ' missing file(s) found') : 'All session audio files are online.');
+
+    function renderMissing() {
+      if (listBox.replaceChildren) listBox.replaceChildren();
+      else listBox.innerHTML = '';
+      if (!missingList.length) {
+        listBox.append(h('div.br-note', null, 'No missing audio files detected in this session.'));
+        return;
+      }
+      missingList.forEach((m) => {
+        const match = matchedMap.get(m.name);
+        const manualInp = h('input.hx-missing-path', {
+          type: 'text',
+          value: match ? match.matched_path : '',
+          placeholder: 'Manual replacement path…',
+          'aria-label': 'Replacement path for ' + m.name,
+          onchange: (e) => {
+            const p = String(e.target.value || '').trim();
+            if (p) matchedMap.set(m.name, { missing_name: m.name, matched_path: p, confidence: 1.0 });
+            else matchedMap.delete(m.name);
+          },
+        });
+        listBox.append(h('div.hx-missing-row' + (match ? '.matched' : ''), null,
+          h('div.hx-missing-info', null,
+            h('b', null, m.name),
+            h('small', null, m.origin || 'Missing from session audio folder')),
+          manualInp,
+          match ? h('span.hx-missing-badge', null, 'Matched ' + Math.round((match.confidence || 0.9) * 100) + '%') : h('span.hx-missing-badge.off', null, 'Offline')));
+      });
+    }
+    renderMissing();
+
+    const searchBtn = h('button.btn', {
+      type: 'button',
+      onclick: async () => {
+        const folder = String(folderInp.value || '').trim();
+        if (!folder) { HX.toast && HX.toast('Enter a folder path to search'); return; }
+        if (HX.api && HX.api.inApp && typeof HX.api.post === 'function') {
+          try {
+            const r = await HX.api.post('/api/daw/sounds/missing', { action: 'search', missing: missingList, folder });
+            ((r && r.matches) || []).forEach((mt) => matchedMap.set(mt.missing_name, mt));
+            statusEl.textContent = matchedMap.size + ' of ' + missingList.length + ' matched in ' + folder;
+            renderMissing();
+          } catch (e) { HX.toast && HX.toast('Search failed: ' + e.message, 3400); }
+        }
+      },
+    }, 'Auto-Search Folder');
+
+    const body = h('div.hx-missing-mgr', null,
+      statusEl,
+      h('div.hx-missing-bar', null, folderInp, searchBtn),
+      listBox);
+
+    if (typeof HX.dialog !== 'function') return { missing: missingList, matches: Array.from(matchedMap.values()) };
+    const choice = await HX.dialog({
+      title: 'Missing File Manager',
+      body,
+      buttons: [
+        { label: 'Close', value: false },
+        {
+          label: 'Relink Matched Files',
+          value: true,
+          kind: 'primary',
+          onClick: async () => {
+            const relinks = Array.from(matchedMap.values());
+            if (!relinks.length) { HX.toast && HX.toast('No matched files to relink yet'); return false; }
+            if (HX.api && HX.api.inApp && typeof HX.api.post === 'function') {
+              const r = await HX.api.post('/api/daw/sounds/relink', { relinks });
+              const n = (r && r.relinked && r.relinked.length) || 0;
+              HX.toast && HX.toast('Relinked ' + n + ' file' + (n === 1 ? '' : 's'));
+              if (n > 0 && HX.reloadKeepingHistory) HX.reloadKeepingHistory().catch(() => {});
+            }
+            return true;
+          },
+        },
+      ],
+    });
+    return { choice, missing: missingList, matches: Array.from(matchedMap.values()) };
+  };
+
+  /* ── User Library Presets (.alc Clip / Track / Rack / Default Track) ── */
+  async function saveCurrentPreset(kind) {
+    const t = HX.track && HX.track(S.ui.trackId);
+    const f = S.ui.clipId && HX.findClip && HX.findClip(S.ui.clipId);
+    const defName = kind === 'default_track' ? 'Default Track'
+      : kind === 'clip' ? ((f && f.clip ? f.clip.name : 'Clip') + ' Preset')
+      : ((t ? t.name : 'Track') + ' ' + (kind === 'rack' ? 'Rack' : 'Preset'));
+    const name = (typeof prompt === 'function' && kind !== 'default_track') ? (prompt('Preset name:', defName) || '').trim() : defName;
+    if (!name) return null;
+    const payload = kind === 'clip' && f && f.clip
+      ? { clip: { name: f.clip.name, kind: f.clip.kind, len: f.clip.len, notes: f.clip.notes || [], pitch: f.clip.pitch || 0, gainDb: f.clip.gainDb || 0 } }
+      : { track: t ? { name: t.name, kind: t.kind, color: t.color, faderDb: t.faderDb, pan: t.pan, devices: (t.devices || []).map((d) => ({ name: d.name, on: d.on })) } : {} };
+    if (HX.api && HX.api.inApp && typeof HX.api.post === 'function') {
+      try {
+        const res = await HX.api.post('/api/daw/sounds/presets', { action: 'save', name, kind, payload });
+        if (res && Array.isArray(res.presets)) userPresets = res.presets;
+        try { localStorage.setItem(PRESETS_STORAGE_KEY, JSON.stringify(userPresets)); } catch (_) {}
+        HX.toast && HX.toast('Saved ' + name + ' to User Library');
+        if (root && cat === 'user') renderItems();
+        return res && res.preset;
+      } catch (e) { HX.toast && HX.toast('Preset save failed: ' + e.message, 3200); return null; }
+    }
+    const entry = {
+      id: kind === 'default_track' ? 'default_track' : ('preset_' + Date.now().toString(36)),
+      name, kind, ext: kind === 'clip' ? '.alc' : '.hxtrack', payload,
+    };
+    userPresets = userPresets.filter((p) => p.id !== entry.id).concat([entry]);
+    try { localStorage.setItem(PRESETS_STORAGE_KEY, JSON.stringify(userPresets)); } catch (_) {}
+    HX.toast && HX.toast('Saved ' + name + ' (' + entry.ext + ') to User Library');
+    if (root && cat === 'user') renderItems();
+    return entry;
+  }
+  HX.userPresets = {
+    list: () => userPresets.slice(),
+    save: saveCurrentPreset,
+  };
   const MOCK_SCAN_PROJECTS = [
     { path: '~/Music/Sets/Midnight Echoes Project/Midnight Echoes.als', name: 'Midnight Echoes', ext: '.als', daw: '.als Set', folder: '~/Music/Sets/Midnight Echoes Project', audio_folder: '~/Music/Sets/Midnight Echoes Project', importable: true, openable: false },
     { path: '~/Music/Projects/Velvet Horizon.logicx', name: 'Velvet Horizon', ext: '.logicx', daw: '.logicx Project', folder: '~/Music/Projects', audio_folder: '~/Music/Projects/Velvet Horizon.logicx', importable: true, openable: false },
@@ -141,7 +568,16 @@
     if (on) B.items.plug = (B.items.plug || []).filter((x) => typeof x === 'string').concat(off.map((p) => ({ name: p.name + ' (' + p.type + ')', sub: 'not scanned', off: true })));
     B.cats.forEach((c) => { if (HX.mcp.connected && B.items[c.id]) c.n = B.items[c.id].filter((x) => !x.off).length; });
   };
-  const took = (d) => { SN.data = d; SN.error = ''; SN.at = Date.now(); SN.fill(); if (cat.startsWith('place:') && !d.cats[cat]) cat = 'afx'; HX.emit('browser'); };
+  const took = (d) => {
+    SN.data = d; SN.error = ''; SN.at = Date.now();
+    if (d && Array.isArray(d.presets)) {
+      userPresets = d.presets;
+      try { localStorage.setItem(PRESETS_STORAGE_KEY, JSON.stringify(userPresets)); } catch (_) {}
+    }
+    SN.fill();
+    if (cat.startsWith('place:') && !d.cats[cat]) cat = 'afx';
+    HX.emit('browser');
+  };
   SN.load = function (force) {
     if (!HX.api || !HX.api.inApp) return Promise.resolve();
     if (SN.busy) return SN.busy;
@@ -169,7 +605,7 @@
     const my = audSeq;
     previewing = it; updatePreviewUI();
     try {
-      const r = await fetch('/api/daw/sounds/preview', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Hypnomix': window.HX_TOKEN || '' }, body: JSON.stringify({ id: it.id, bpm: S.session.tempo }) });
+      const r = await fetch('/api/daw/sounds/preview', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Hypnomix': window.HX_TOKEN || '' }, body: JSON.stringify({ id: it.id, bpm: S.session.tempo, warped: previewWarped }) });
       if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error || r.statusText); }
       const raw = await r.arrayBuffer();
       if (my !== audSeq) return;
@@ -203,6 +639,16 @@
   HX.playBrowserPreview = playPreview;
   HX.browserPreviewing = () => !!previewing;
   HX.browserPreviewId = () => (previewing && previewing.id) || null;
+  HX.setBrowserPreviewWarped = function (on) {
+    previewWarped = !!on;
+    if (warpToggleBtn) {
+      warpToggleBtn.textContent = previewWarped ? 'Warped' : 'Raw';
+      warpToggleBtn.classList.toggle('on', previewWarped);
+      warpToggleBtn.setAttribute('aria-pressed', String(previewWarped));
+    }
+    return previewWarped;
+  };
+  HX.getBrowserPreviewWarped = () => previewWarped;
 
   /* ── onto a track: the app gets the sound ready from its id (a built-in one is made at the session's tempo, a file
      is handed over or stretched), the engine imports it: one undo step ── */
@@ -997,8 +1443,13 @@
     pop.style.width = Math.round(Math.min(popWidth(), room, availMax)) + 'px';
   }
   function popTitleFor(id) {
+    if (similarState) return 'Similar to ' + similarState.targetName;
     if (query) return 'Search';
     if (id === 'extproj') return 'External Projects';
+    if (String(id).startsWith('col:')) {
+      const col = COLLECTIONS.find((c) => 'col:' + c.id === id);
+      return col ? (col.name + ' Collection') : id;
+    }
     const c = HX.BROWSER.cats.concat(HX.BROWSER.places).find((c) => c.id === id);
     return placeName(id) || (c ? c.name : id);
   }
@@ -1061,10 +1512,20 @@
     closePopout();
   });
   document.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape' || !popOpen) return;
     if ((HX.modalOpen && HX.modalOpen()) || (HX.noEngineScreen && HX.noEngineScreen())) return;   /* a dialog's Esc is its own */
-    if (document.activeElement === HX.browserSearch && query) return;      /* Esc in Search clears it first */
-    closePopout(true);
+    const a = typeof document !== 'undefined' ? document.activeElement : null;
+    const isTyping = !!(a && (/INPUT|TEXTAREA|SELECT/.test(a.tagName || '') || a.isContentEditable));
+    if (e.key === 'Escape') {
+      if (hotSwapState.active) { e.preventDefault(); HX.hotSwap.exit(); return; }
+      if (!popOpen) return;
+      if (document.activeElement === HX.browserSearch && query) return;      /* Esc in Search clears it first */
+      closePopout(true);
+      return;
+    }
+    if (!isTyping && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && (e.key === 'q' || e.key === 'Q')) {
+      e.preventDefault();
+      HX.hotSwap.toggle();
+    }
   });
   if (window.addEventListener) {
     window.addEventListener('resize', () => { syncSidebarWidth(); placePopout(); });
@@ -1379,15 +1840,43 @@
     if (app && app.classList) app.classList.remove('browser-full-h');
     syncSidebarWidth();
 
-    const search = h('input', { placeholder: 'Search  ⌘F', 'data-info': 'Search the browser · ⌘F or / · ArrowDown jumps to results · Esc clears', oninput: (e) => { query = e.target.value.toLowerCase(); renderItems(); if (query) openPopout(); else popTitle.textContent = popTitleFor(cat); } });
+    let searchPushT = null;
+    const search = h('input', {
+      placeholder: 'Search  ⌘F',
+      'data-info': 'Multi-word AND search (e.g. "kick 808") · ⌘F or / · ArrowDown jumps to results · Esc clears',
+      oninput: (e) => {
+        query = e.target.value.toLowerCase();
+        similarState = null;
+        rowLimit = ROWS_MAX;
+        renderItems();
+        if (query) openPopout();
+        else popTitle.textContent = popTitleFor(cat);
+        clearTimeout(searchPushT);
+        searchPushT = setTimeout(() => pushNavState(cat, query), 350);
+      },
+    });
     search.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') { search.value = ''; query = ''; renderItems(); search.blur(); return; }
+      if (e.key === 'Escape') { search.value = ''; query = ''; similarState = null; rowLimit = ROWS_MAX; renderItems(); search.blur(); return; }
       if (e.key === 'ArrowDown') {
         if (!popOpen) openPopout();
         if (moveItemFocus(null, 'first')) { e.preventDefault(); e.stopPropagation(); }
       }
     });
     HX.browserSearch = search;
+    navBackBtn = h('button.tbtn.br-nav-btn#btnBrowserBack', {
+      type: 'button', disabled: true, 'aria-label': 'Previous browser search or folder', title: 'Back',
+      onclick: () => HX.browserHistory.back(),
+    }, '◀');
+    navFwdBtn = h('button.tbtn.br-nav-btn#btnBrowserFwd', {
+      type: 'button', disabled: true, 'aria-label': 'Next browser search or folder', title: 'Forward',
+      onclick: () => HX.browserHistory.forward(),
+    }, '▶');
+    const hotSwapBtn = h('button.tbtn.br-hotswap-btn#btnHotSwap', {
+      type: 'button', 'aria-pressed': 'false', 'aria-label': 'Toggle Hot-Swap Mode (Q)',
+      title: 'Hot-Swap Mode (Q) — audition replacement sounds/devices in-place',
+      'data-info': 'Hot-Swap Mode (Q) · audition replacement samples, presets, or devices in-place while transport plays',
+      onclick: () => HX.hotSwap.toggle(),
+    }, 'Q');
     let tempBottomDockedForFullH = false;
     const fullHBtn = h('button.tbtn.br-fullh-btn#btnBrowserFullH', {
       type: 'button',
@@ -1454,7 +1943,24 @@
     }, '▶');
     prevName = h('span.br-prev-name', null, 'No sound selected');
     prevMeta = h('small.br-prev-meta');
-    const prevWrap = h('div.br-preview', { 'data-info': 'Preview of the selected sound: a few seconds, turned down · ■, Esc or transport Play stops it' }, prevBtn, prevName, prevMeta);
+    warpToggleBtn = h('button.btn.ghost.br-warp-btn#btnBrowserPreviewWarp', {
+      type: 'button',
+      'aria-pressed': String(previewWarped),
+      'aria-label': 'Toggle Warped or Raw tempo-synced preview',
+      title: 'Warped: tempo-sync loops to session BPM · Raw: original tempo',
+      'data-info': 'Tempo-synced preview: Warped matches session BPM during playback, Raw plays original speed',
+      onclick: () => {
+        HX.setBrowserPreviewWarped(!previewWarped);
+        if (previewing) { const cur = previewing; stopPreview(); playPreview(cur); }
+      },
+    }, previewWarped ? 'Warped' : 'Raw');
+    warpToggleBtn.classList.toggle('on', previewWarped);
+    const prevWrap = h('div.br-preview', { 'data-info': 'Tempo-synced preview of the selected sound · Warped matches session BPM and stays audible while Transport plays' }, prevBtn, prevName, prevMeta, warpToggleBtn);
+
+    tagBarEl = h('div.br-tag-bar', { role: 'toolbar', 'aria-label': 'Tag filters' });
+    hotSwapBarEl = h('div.br-hotswap-bar', { hidden: true, role: 'status' },
+      h('span.br-hs-label', null, 'Hot-Swap Active'),
+      h('button.btn.ghost', { type: 'button', onclick: () => HX.hotSwap.exit() }, 'Done (Esc)'));
 
     /* the pop-out (built once, shown beside the column) */
     popTitle = h('span.br-pop-title');
@@ -1502,7 +2008,7 @@
     pop = h('div.br-popout', { role: 'region', 'aria-label': 'Browser items' },
       h('div.br-popout-head', null, popTitle, popCount, sortSel,
         h('button.tbtn.br-pop-x', { type: 'button', 'aria-label': 'Close', 'data-info': 'Close · Esc', onclick: closePopout }, '×')),
-      list, prevWrap, popResize);
+      hotSwapBarEl, tagBarEl, list, prevWrap, popResize);
     pop.hidden = true;   /* position: fixed, so it sits beside the column though it is the Browser's own child */
 
     /* the column's right edge: its width (Library and AI Chat together), scale- and viewport-aware */
@@ -1561,7 +2067,7 @@
       window.addEventListener('pointercancel', end);
     };
 
-    root.append(h('div.br-search', null, search), cats, pop);
+    root.append(h('div.br-search', null, navBackBtn, navFwdBtn, search, hotSwapBtn), cats, pop);
     if (search.parentNode) search.parentNode.append(fullHBtn);
     col.append(resizer);
     if (sidecolRo) { sidecolRo.disconnect(); sidecolRo = null; }
@@ -1571,17 +2077,41 @@
     }
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(syncSidebarWidth);
     else syncSidebarWidth();
-    renderCats(); renderItems(); updatePreviewUI();
+    renderCats(); renderTagBar(); renderItems(); updatePreviewUI();
+    pushNavState(cat, query);
     SN.load();
+    loadTagsFromServer();
     loadExternalProjects();
     refreshPlugins();
   };
 
+  function renderTagBar() {
+    if (!tagBarEl) return;
+    if (tagBarEl.replaceChildren) tagBarEl.replaceChildren();
+    else tagBarEl.innerHTML = '';
+    const tags = tagState.custom_tags || [];
+    tags.forEach((tg) => {
+      const on = activeFilterTags.has(tg);
+      tagBarEl.append(h('button.br-tag-chip' + (on ? '.on' : ''), {
+        type: 'button',
+        'aria-pressed': String(on),
+        onclick: () => BT.toggleFilterTag(tg),
+      }, tg));
+    });
+    if (activeFilterTags.size) {
+      tagBarEl.append(h('button.br-tag-chip.clear', {
+        type: 'button',
+        onclick: () => BT.clearFilterTags(),
+      }, 'Clear tags'));
+    }
+  }
+
   function pick(id, anchorEl) {
-    if (popOpen && cat === id && !query && anchorEl) { closePopout(); return; }     /* the open folder again: close it */
-    cat = id; selItem = null;
+    if (popOpen && cat === id && !query && !similarState && anchorEl) { closePopout(); return; }     /* the open folder again: close it */
+    cat = id; selItem = null; similarState = null; rowLimit = ROWS_MAX;
     if (query && HX.browserSearch) { HX.browserSearch.value = ''; query = ''; }
-    renderCats(); renderItems(); updatePreviewUI();
+    pushNavState(cat, query);
+    renderCats(); renderTagBar(); renderItems(); updatePreviewUI();
     if (SOUND_CATS.includes(id) || placeKey(id)) SN.load();
     if (id === 'extproj') loadExternalProjects();
     openPopout();
@@ -1591,6 +2121,16 @@
   const keyPick = (id) => (e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); pick(id); } };
   function renderCats() {
     cats.innerHTML = '';
+    cats.append(h('div.br-group.label', null, 'Collections'));
+    COLLECTIONS.forEach((col) => {
+      const cid = 'col:' + col.id;
+      const cnt = (tagState.collections[col.id] || []).length;
+      cats.append(h('div.br-cat.br-col-row' + (cat === cid ? '.on' : '') + (popOpen && cat === cid ? '.open' : ''), {
+        'data-cat': cid, tabIndex: 0, role: 'button',
+        onclick: (e) => pick(cid, e.currentTarget), onkeydown: keyPick(cid),
+        'data-info': col.name + ' Collection · press key ' + col.id + ' on any Browser item to add or remove',
+      }, h('i.br-col-dot', { style: { background: col.color } }), col.name, h('small', null, String(cnt))));
+    });
     cats.append(h('div.br-group.label', null, 'Categories'));
     HX.BROWSER.cats.forEach((c) => { if (c.id !== 'plug' || pluginsFeatureEnabled()) cats.append(catRow(c)); });
     cats.append(h('div.br-group.label', null, 'Places'));
@@ -1624,6 +2164,10 @@
       type: 'button', onclick: () => askScanDawProjects(),
       'data-info': 'Scan your computer for external DAW projects (.als, .logicx, .band, .ptx, .rpp, .dawproject, .flp, .bwproject, .song, .cpr, .aaf) to bring into External Projects and import into HypnoMix Studio',
     }, svg('other'), 'Scan DAW Projects…'));
+    cats.append(h('button.br-cat.br-missing-btn#btnMissingFileMgr', {
+      type: 'button', onclick: () => HX.openMissingFileManager(),
+      'data-info': 'Missing File Manager · locate and relink offline audio files in this session',
+    }, svg('folder'), 'Missing Files…'));
     /* the app's Store tab (hypnomix/app/store.js): free and open-source plug-ins, instruments, drum kits, sample packs */
     cats.append(h('div.br-cat', { onclick: () => HX.leavePage('/#store'), 'data-info': 'Store · get free plug-ins, instruments, drum kits and sample packs' }, svg('plug'), 'Store', h('small', null, '↗')));
   }
@@ -1633,9 +2177,51 @@
     return h('div.br-cat' + (cat === c.id ? '.on' : '') + (popOpen && cat === c.id ? '.open' : ''), { 'data-cat': c.id, tabIndex: 0, role: 'button', onclick: (e) => pick(c.id, e.currentTarget), onkeydown: keyPick(c.id), 'data-info': c.name }, svg(c.id), c.name, h('small', null, String(n)));
   }
 
+  function allLibraryItems() {
+    const out = [];
+    const seen = new Set();
+    Object.keys(HX.BROWSER.items || {}).forEach((k) => {
+      (HX.BROWSER.items[k] || []).forEach((n) => {
+        const it = asItem(n);
+        const key = itemKeyOf(it);
+        if (!key || seen.has(key)) return;
+        seen.add(key);
+        out.push(Object.assign({}, it, { _cat: k }));
+      });
+    });
+    userPresets.forEach((pr) => {
+      if (!seen.has(pr.id)) {
+        seen.add(pr.id);
+        out.push({ id: pr.id, name: pr.name, sub: pr.ext || pr.kind, kind: 'preset', preset: pr, group: 'User Presets', _cat: 'user' });
+      }
+    });
+    if (pluginsFeatureEnabled()) {
+      scannedPlugins.forEach((p) => {
+        const key = itemKeyOf(p);
+        if (!seen.has(key)) {
+          seen.add(key);
+          out.push({ name: p.name, pluginId: p.pluginId, _cat: 'plug', plugin: p, sub: p.format });
+        }
+      });
+    }
+    return out;
+  }
+
   function items() {
+    if (String(cat).startsWith('col:')) {
+      const cid = String(cat).slice(4);
+      const memberSet = new Set(tagState.collections[cid] || []);
+      return allLibraryItems().filter((it) => memberSet.has(itemKeyOf(it)));
+    }
     if (cat === 'snaps') return (S.session.snapshots || []).map((s) => ({ name: s.name, sub: s.current ? 'current' : (s.when || ''), snap: true, current: !!s.current, raw: s }));
-    return (HX.BROWSER.items[cat] || []).map(asItem);
+    const base = (HX.BROWSER.items[cat] || []).map(asItem);
+    if (cat === 'user' && userPresets.length) {
+      const prRows = userPresets.map((pr) => ({
+        id: pr.id, name: pr.name, sub: pr.ext || pr.kind, kind: 'preset', preset: pr, group: 'Saved Presets (.alc / Tracks / Racks)',
+      }));
+      return prRows.concat(base);
+    }
+    return base;
   }
   let _plugIdxRef = null, _plugIdxLive = false, _plugIdxGroups = [];
   function getPluginIndex() {
@@ -1711,7 +2297,7 @@
         let catHeader = null;
         for (let ii = 0; ii < cObj.items.length; ii++) {
           const entry = cObj.items[ii];
-          if (query && !entry.hay.includes(query)) continue;
+          if (query && !matchesTokens(entry.hay, query)) continue;
           totalMatched++;
           if (!fmtHeader) {
             fmtHeader = h('div.br-item.folder', { 'data-format': g.fmt }, g.fmt);
@@ -1797,7 +2383,7 @@
     const filtered = extProjects.filter((it) => {
       if (!query) return true;
       const hay = ((it.name || '') + ' ' + (it.daw || '') + ' ' + (it.ext || '') + ' ' + (it.source_path || '') + ' ' + (it.path || '')).toLowerCase();
-      return hay.includes(query);
+      return matchesTokens(hay, query);
     });
     if (popCount) popCount.textContent = filtered.length ? String(filtered.length) : '';
     if (!filtered.length) {
@@ -1819,6 +2405,44 @@
       list.append(h('div.br-item.folder', { title: dawLabel }, dawLabel));
       byDaw.get(dawLabel).slice().sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), undefined, { sensitivity: 'base', numeric: true })).forEach((it) => {
         const key = it.id || it.path || it.name;
+        const projPath = it.source_path || it.path || '';
+        const canExpand = /\.(ardour|als)$/i.test(projPath) || it.ext === '.ardour' || it.ext === '.als';
+        const exp = expandedProjects.get(projPath);
+        const toggleExpandProject = async () => {
+          if (exp && exp.open) { exp.open = false; renderItems(); return; }
+          const rec = exp || { open: true, loading: false, tracks: null, error: '' };
+          rec.open = true;
+          expandedProjects.set(projPath, rec);
+          if (!rec.tracks && !rec.loading) {
+            rec.loading = true;
+            renderItems();
+            try {
+              if (HX.api && HX.api.inApp && typeof HX.api.post === 'function') {
+                const r = await HX.api.post('/api/daw/sounds/project_tracks', { path: projPath });
+                rec.tracks = (r && Array.isArray(r.tracks)) ? r.tracks : [];
+              } else {
+                rec.tracks = [
+                  { index: 0, id: key + '_t1', name: 'Drums', kind: 'audio', clip_count: 4, audio_files: [] },
+                  { index: 1, id: key + '_t2', name: 'Bass', kind: 'midi', clip_count: 2, audio_files: [] },
+                  { index: 2, id: key + '_t3', name: 'Lead Synth', kind: 'midi', clip_count: 3, audio_files: [] },
+                ];
+              }
+            } catch (err) {
+              rec.error = err.message || 'Could not inspect project tracks';
+              rec.tracks = [];
+            } finally {
+              rec.loading = false;
+            }
+          }
+          renderItems();
+        };
+        const expandBtn = canExpand ? h('button.br-proj-exp', {
+          type: 'button',
+          'aria-expanded': String(!!(exp && exp.open)),
+          'aria-label': 'Expand tracks in ' + it.name,
+          title: 'Expand project to browse and import individual tracks',
+          onclick: (e) => { e.stopPropagation(); toggleExpandProject(); },
+        }, (exp && exp.open) ? '▾' : '▸') : null;
         const acts = h('div.br-extproj-acts');
         if (it.openable) {
           acts.append(h('button.snap-go.br-imp-go', {
@@ -1859,10 +2483,42 @@
             if (e.target !== row) return;
             if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); select(row, key); openOrImportExtProject(it); }
           },
-        }, h('i.ico'), h('span.br-name', null, it.name), it.ext ? h('small', null, it.ext) : null, acts);
+        }, expandBtn || h('i.ico'), h('span.br-name', null, it.name), it.ext ? h('small', null, it.ext) : null, acts);
         row.addEventListener('click', () => select(row, key));
         row.addEventListener('dblclick', () => openOrImportExtProject(it));
         list.append(row);
+        if (exp && exp.open) {
+          if (exp.loading) {
+            list.append(h('div.br-proj-track-row.loading', null, 'Reading project tracks…'));
+          } else if (exp.error) {
+            list.append(h('div.br-proj-track-row.err', null, exp.error));
+          } else if (Array.isArray(exp.tracks)) {
+            if (!exp.tracks.length) {
+              list.append(h('div.br-proj-track-row.empty', null, 'No tracks found inside project file'));
+            } else {
+              exp.tracks.forEach((tr) => {
+                const importOneTrack = async () => {
+                  if (HX.addTrack) HX.addTrack(tr.kind === 'midi' ? 'midi' : 'audio');
+                  if (tr.audio_files && tr.audio_files.length && HX.importAudio && HX.mcp && HX.mcp.connected) {
+                    const abs = tr.audio_files.filter((af) => /^(?:\/|[A-Za-z]:[\\/])/.test(af));
+                    if (abs.length) await HX.importAudio(abs, { beat: HX.pos ? HX.pos() : 0 }).catch(() => {});
+                  }
+                  HX.toast && HX.toast('Imported track "' + tr.name + '" from ' + it.name);
+                };
+                list.append(h('div.br-proj-track-row', {
+                  draggable: 'true',
+                  'data-project-track': tr.name,
+                  title: 'Import track "' + tr.name + '" (' + tr.kind + ', ' + (tr.clip_count || 0) + ' clips)',
+                  ondblclick: () => importOneTrack(),
+                },
+                  h('span.br-pt-kind', null, tr.kind === 'midi' ? 'MIDI' : 'AUD'),
+                  h('span.br-name', null, tr.name),
+                  h('small', null, (tr.clip_count || 0) + ' clip' + (tr.clip_count === 1 ? '' : 's')),
+                  h('button.snap-go', { type: 'button', onclick: (ev) => { ev.stopPropagation(); importOneTrack(); } }, '+ Import')));
+              });
+            }
+          }
+        }
       });
     });
     if (!query) {
@@ -1877,13 +2533,46 @@
     const p = SN.data && SN.data.places.find((x) => x.id === k);
     return p ? p.name : null;
   };
+  function openItemTagMenu(x, y, it, key) {
+    if (!HX.openContextMenu) return;
+    const curTags = BT.getTags(key);
+    const itemsList = [
+      { header: it.name || key },
+      isSound(it) && { label: 'Find Similar Sounds…', run: () => HX.findSimilarSounds(it) },
+      { label: 'Add Custom Tag…', run: () => {
+        const ans = typeof prompt === 'function' ? prompt('Add tag to ' + (it.name || key) + ':', '') : null;
+        if (ans && ans.trim()) BT.toggleTag(key, ans.trim());
+      } },
+      { sep: true },
+      ...COLLECTIONS.map((col) => ({
+        label: 'Collection: ' + col.name,
+        kbd: col.id,
+        checked: (tagState.collections[col.id] || []).includes(key),
+        run: () => BT.toggleCollection(key, col.id),
+      })),
+      { sep: true },
+      ...(tagState.custom_tags || []).slice(0, 10).map((tg) => ({
+        label: 'Tag: ' + tg,
+        checked: curTags.includes(tg),
+        run: () => BT.toggleTag(key, tg),
+      })),
+    ];
+    HX.openContextMenu(x, y, itemsList, (it.name || 'Item') + ' tags and collections');
+  }
+
   function renderItems() {
     list.innerHTML = '';
-    if (cat === 'extproj') {
+    if (popTitle) popTitle.textContent = popTitleFor(cat);
+    if (similarState) {
+      list.append(h('div.br-plug-bar.br-sim-bar', null,
+        h('span.br-plug-status', null, 'Similar to: ' + similarState.targetName),
+        h('button.btn.ghost', { type: 'button', onclick: () => { similarState = null; renderItems(); } }, 'Back')));
+    }
+    if (!similarState && cat === 'extproj') {
       renderExternalProjectsSection();
       return;
     }
-    if (cat === 'plug' && pluginsFeatureEnabled()) {
+    if (!similarState && cat === 'plug' && pluginsFeatureEnabled()) {
       renderPluginsSection();
       /* plug-ins on the disk the engine does not list (SN.fill): greyed, never insertable */
       const off = query ? [] : (HX.BROWSER.items.plug || []).filter((x) => x && x.off);
@@ -1894,34 +2583,56 @@
       if (!query && SN.data) footNote();
       return;
     }
-    if (cat === 'snaps' && !query) {
+    if (!similarState && cat === 'snaps' && !query) {
       const bar = h('div.snap-bar', null,
         h('button.btn', { type: 'button', id: 'btnNewSnapshot', onclick: () => HX.newSnapshot && HX.newSnapshot(), 'data-info': 'Save a quick snapshot of the open session (session_quick_snapshot)' }, 'New snapshot'));
       list.append(bar);
     }
-    let arr = items();
-    if (!query) arr = withTurnaroundPresets(sortRows(arr, cat));   /* after the sort, so the presets stay under it */
-    if (query) {
+    if (!similarState && cat === 'user' && !query) {
+      list.append(h('div.snap-bar.br-preset-bar', null,
+        h('button.btn.ghost', { type: 'button', onclick: () => saveCurrentPreset('clip'), 'data-info': 'Save selected clip as a reusable .alc preset in User Library' }, '+ Clip (.alc)'),
+        h('button.btn.ghost', { type: 'button', onclick: () => saveCurrentPreset('track'), 'data-info': 'Save selected track and device chain to User Library' }, '+ Track'),
+        h('button.btn.ghost', { type: 'button', onclick: () => saveCurrentPreset('default_track'), 'data-info': 'Save selected track setup as Default Track template' }, 'Default Track')));
+    }
+    let arr = similarState ? similarState.items.slice() : items();
+    if (!similarState && !query) arr = withTurnaroundPresets(sortRows(arr, cat));   /* after the sort, so the presets stay under it */
+    const toks = queryTokens(query);
+    if (!similarState && toks.length) {
       arr = [];
       const seen = new Set();                 // a file is listed in its category and in its place: once is enough
       Object.keys(HX.BROWSER.items).forEach((k) => HX.BROWSER.items[k].forEach((n) => {
         const it = asItem(n);
-        const hit = it.id ? (it.name + ' ' + (it.group || '')).toLowerCase().includes(query)
-          : ((n + ' ' + what(n)).toLowerCase().includes(query) || ((it.cat || '') + ' ' + (it.type || '') + ' ' + (it.sub || '') + ' ' + (it.group || '') + ' ' + descOf(it.name) + ' ' + tagsOf(it.name)).toLowerCase().includes(query));      // a plug-in or built-in is found by its tags/description too
-        if (!hit || (it.id && seen.has(it.id))) return;
+        const key = itemKeyOf(it);
+        const userTagsStr = BT.getTags(key).join(' ');
+        const hay = it.id
+          ? (it.name + ' ' + (it.group || '') + ' ' + (it.sub || '') + ' ' + (it.kind || '') + ' ' + userTagsStr)
+          : ((typeof n === 'string' ? n : it.name) + ' ' + what(it.name) + ' ' + (it.cat || '') + ' ' + (it.type || '') + ' ' + (it.sub || '') + ' ' + (it.group || '') + ' ' + descOf(it.name) + ' ' + tagsOf(it.name) + ' ' + userTagsStr);
+        if (!matchesTokens(hay, toks) || (it.id && seen.has(it.id))) return;
         if (it.id) seen.add(it.id);
         arr.push(Object.assign({}, it, { _cat: k }));
       }));
       if (pluginsFeatureEnabled()) {
         scannedPlugins.forEach((p) => {
-          if (!((p.name || '') + ' ' + (p.format || '') + ' ' + (p.category || '')).toLowerCase().includes(query)) return;
+          const userTagsStr = BT.getTags(p.pluginId || p.name).join(' ');
+          const hay = (p.name || '') + ' ' + (p.format || '') + ' ' + (p.category || '') + ' ' + (p.maker || '') + ' ' + userTagsStr;
+          if (!matchesTokens(hay, toks)) return;
           arr.push({ name: p.name, _cat: 'plug', plugin: p, sub: p.status === 'failed' || p.status === 'blocklisted' ? (p.reason || p.status) : p.format });
         });
       }
     }
-    if (popCount) popCount.textContent = arr.length ? String(arr.length) : '';
-    const more = Math.max(0, arr.length - ROWS_MAX);
-    if (more) arr = arr.slice(0, ROWS_MAX);
+    if (activeFilterTags.size) {
+      const reqTags = Array.from(activeFilterTags);
+      arr = arr.filter((it) => {
+        const k = itemKeyOf(it);
+        const itemTags = BT.getTags(k);
+        const hay = ((it.name || '') + ' ' + (it.group || '') + ' ' + (it.cat || '') + ' ' + (it.sub || '') + ' ' + itemTags.join(' ')).toLowerCase();
+        return reqTags.every((tg) => itemTags.includes(tg) || hay.includes(tg.toLowerCase()));
+      });
+    }
+    const totalCount = arr.length;
+    if (popCount) popCount.textContent = totalCount ? String(totalCount) : '';
+    const more = Math.max(0, totalCount - rowLimit);
+    if (more) arr = arr.slice(0, rowLimit);
     if (!arr.length) emptyState();
     let lastCat = null, lastGroup = null;
     const catNameById = new Map();
@@ -1931,22 +2642,28 @@
       ? document.createDocumentFragment()
       : list;
     arr.forEach((it) => {
-      const hdr = query ? it._cat : it.cat;
+      const hdr = (!similarState && query) ? it._cat : it.cat;
       if (hdr && hdr !== lastCat) {
         lastCat = hdr;
         frag.append(h('div.br-item.folder', null, placeName(hdr) || catNameById.get(hdr) || hdr));
       }
       const grp = it._type || it.group;
       if (!hdr && grp && grp !== lastGroup) { lastGroup = grp; frag.append(h('div.br-item.folder', { title: grp }, grp)); }
-      const k = it._cat || cat, snd = isSound(it), key = it.id || it.name;
+      const k = it._cat || cat, snd = isSound(it), key = itemKeyOf(it);
       const ico = h('i.ico' + (k === 'afx' || k === 'mfx' || k === 'plug' || k === 'hx' ? '.fx' : '') + (it.snap ? '.snap' : ''));
-      const sub = snd ? fmtMeta(it) : it.sub;
-      const w = snd || it.snap || it.off ? '' : what(it.name);   /* a plug-in's 1 to 3 words; never for a sound or a snapshot that shares a name */
+      const sub = similarState && it.score_pct != null ? (it.score_pct + '% match') : (snd ? fmtMeta(it) : it.sub);
+      const w = snd || it.snap || it.off || it.preset ? '' : what(it.name);   /* a plug-in's 1 to 3 words; never for a sound or a snapshot that shares a name */
+      const colDots = BT.getCollections(key).map((col) => h('i.br-row-col-dot', { title: col.name + ' Collection', style: { background: col.color } }));
       const playBtn = snd ? h('button.br-play', {
         type: 'button', tabIndex: -1, 'aria-label': 'Preview ' + it.name, 'data-id': it.id,
         onclick: (e) => { e.stopPropagation(); select(row, key); playPreview(it); },
         ondblclick: (e) => e.stopPropagation(),
       }, previewing && previewing.id === it.id ? '■' : '▶') : null;
+      const simBtn = snd ? h('button.br-sim-btn', {
+        type: 'button', tabIndex: -1, 'aria-label': 'Find similar sounds to ' + it.name, title: 'Find Similar Sounds',
+        onclick: (e) => { e.stopPropagation(); HX.findSimilarSounds(it); },
+        ondblclick: (e) => e.stopPropagation(),
+      }, '≈') : null;
       const switchBtn = it.snap && !it.current
         ? h('button.snap-go', { type: 'button', onclick: (e) => { e.stopPropagation(); HX.switchSnapshot && HX.switchSnapshot(it.raw); }, 'data-info': 'Switch to snapshot ' + it.name }, 'Open')
         : null;
@@ -1954,6 +2671,7 @@
       const interactive = !it.off && !bad;
       const row = h('div.br-item' + (selItem === key ? '.sel' : '') + (it.current ? '.cur' : '') + (it.off ? '.off' : '') + (bad ? '.plugin-bad' : '') + (it.kind === 'kit' ? '.kit' : ''), {
         'data-info': hint(k, it),
+        'data-item-key': key,
         'aria-current': it.current ? 'true' : undefined,
         draggable: (snd || (it.plugin && !bad)) ? 'true' : undefined,
         tabIndex: interactive ? 0 : undefined,
@@ -1961,9 +2679,15 @@
         'aria-label': snd ? it.name + ' · Space previews, Enter puts it on the selected track' : (interactive ? it.name + ' · Enter to add' : undefined),
         onkeydown: interactive ? (e) => {
           if (e.target !== row) return;
+          if (!e.metaKey && !e.ctrlKey && !e.altKey && /^[1-7]$/.test(e.key)) {
+            e.preventDefault(); e.stopPropagation();
+            BT.toggleCollection(key, e.key);
+            return;
+          }
           if (e.key === 'Enter') {
             e.preventDefault(); e.stopPropagation();
             select(row, key);
+            if (hotSwapState.active) { applyHotSwapItem(k, it); return; }
             if (snd) HX.browserImport(it);
             else if (it.plugin) insertPlugin(null, it.plugin);
             else activate(k, it);
@@ -1973,7 +2697,7 @@
             playPreview(it);
           }
         } : undefined,
-      }, playBtn || ico, h('span.br-name', null, it.name), w ? h('span.what', null, w) : null, sub ? h('small', null, sub) : null, switchBtn);
+      }, playBtn || ico, ...colDots, h('span.br-name', null, it.name), w ? h('span.what', null, w) : null, sub ? h('small', null, sub) : null, simBtn, switchBtn);
       if (snd) {
         row.addEventListener('dragstart', (e) => {
           if (!e.dataTransfer) return;
@@ -1997,13 +2721,31 @@
         });
         row.addEventListener('dragend', () => { HX._dragPlugin = null; });
       }
-      row.addEventListener('click', () => select(row, key));
+      row.addEventListener('click', () => {
+        select(row, key);
+        if (hotSwapState.active && interactive) applyHotSwapItem(k, it);
+      });
+      row.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        select(row, key);
+        openItemTagMenu(e.clientX, e.clientY, it, key);
+      });
       row.addEventListener('dblclick', () => (it.plugin ? insertPlugin(null, it.plugin) : activate(k, it)));
       frag.append(row);
     });
     if (frag !== list) list.append(frag);
-    if (more) list.append(h('div.br-note', null, more + ' more here: type in Search to find them'));
-    if (!query && SN.data) footNote();
+    if (more) {
+      list.append(h('div.br-more-bar', null,
+        h('button.btn.ghost.br-show-more', {
+          type: 'button',
+          onclick: () => { rowLimit += ROWS_MAX; renderItems(); },
+        }, 'Show ' + Math.min(more, ROWS_MAX) + ' more (' + more + ' remaining)'),
+        more <= 2000 ? h('button.btn.ghost', {
+          type: 'button',
+          onclick: () => { rowLimit = totalCount; renderItems(); },
+        }, 'Show all ' + totalCount) : null));
+    }
+    if (!query && !similarState && SN.data) footNote();
   }
   function select(row, key) {
     selItem = key;
@@ -2146,6 +2888,31 @@
   }
   function activate(k, it) {
     if (it.off) return HX.toast(it.name + ' is installed, but the engine has not scanned it, so it cannot be added yet', 4200);
+    if (it.preset) {
+      const p = it.preset;
+      if (p.kind === 'clip' && p.payload && p.payload.clip) {
+        const t = HX.track && HX.track(S.ui.trackId);
+        if (t && !t.isMaster && !t.isReturn) {
+          const clipCopy = Object.assign({ id: 'preset_' + Date.now().toString(36), start: HX.pos ? HX.pos() : 0 }, JSON.parse(JSON.stringify(p.payload.clip)));
+          t.clips = t.clips || [];
+          t.clips.push(clipCopy);
+          if (HX.select) HX.select(t.id, clipCopy.id);
+          if (HX.arrange) HX.arrange.dirty = true;
+          HX.toast && HX.toast('Loaded clip preset ' + p.name + ' onto ' + t.name);
+        } else {
+          HX.toast && HX.toast('Select an audio or MIDI track to load ' + p.name);
+        }
+        return;
+      }
+      if ((p.kind === 'track' || p.kind === 'default_track') && p.payload && p.payload.track) {
+        const spec = p.payload.track;
+        if (HX.addTrack) HX.addTrack(spec.kind === 'midi' ? 'midi' : 'audio');
+        HX.toast && HX.toast('Loaded track preset ' + p.name);
+        return;
+      }
+      HX.toast && HX.toast('Loaded preset ' + p.name);
+      return;
+    }
     if (it.kind === 'kit' && HX.drumKit && HX.drumKit.ready()) return HX.drumKit.newTrack(it);
     if (it.id) return HX.browserPlace(it, { beat: HX.pos() });
     if (it.snap && it.raw) return HX.switchSnapshot && HX.switchSnapshot(it.raw);
@@ -2267,6 +3034,7 @@
     }
   });
   HX.on('snapshots', () => { if (root) { renderCats(); if (cat === 'snaps') renderItems(); } });
-  HX.on('transport', () => { if (HX.T && HX.T.playing && previewing) stopPreview(); });
+  /* Tempo-synced disk preview keeps playing alongside Transport by default (previewStopOnPlay=false) */
+  HX.on('transport', () => { if (HX.T && HX.T.playing && previewing && previewStopOnPlay) stopPreview(); });
   HX.showSnapshots = () => { cat = 'snaps'; renderCats(); renderItems(); };
 })();

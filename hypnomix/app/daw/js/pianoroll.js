@@ -67,8 +67,12 @@
     scaleTouched: false,
     foldToScale: false,
     foldUsed: false,
+    tuningId: '12tet',
     audition: true,
     quantStrength: 1,
+    quantAdjustStart: true,
+    quantAdjustEnd: false,
+    quantGrid: 'auto',
     activeKeyPitch: -1,
     focused: false,
     dirty: true,
@@ -80,7 +84,16 @@
     infoEl: null,
     mpeEl: null,
     gridSel: null,
+    multiClipBar: null,
+    chanceInp: null,
+    velRangeInp: null,
+    tuningSel: null,
     drag: null,
+    marquee: null,
+    hoverBeat: null,
+    hoverPitch: null,
+    hoverNoteId: null,
+    eKeyDown: false,
     mpeByTrack: {},
     ghostClips: [],
     expressionLane: 'velocity',
@@ -104,7 +117,9 @@
       if (!previewCtx) previewCtx = new AC();
       if (previewCtx.state === 'suspended' && previewCtx.resume) previewCtx.resume().catch(() => {});
       const now = previewCtx.currentTime;
-      const freq = 440 * Math.pow(2, (p - 69) / 12);
+      const freq = (HX.midiTools && HX.midiTools.midiNoteToFreq && state.tuningId && state.tuningId !== '12tet')
+        ? HX.midiTools.midiNoteToFreq(p, state.tuningId)
+        : (440 * Math.pow(2, (p - 69) / 12));
       const amp = Math.max(0.03, Math.min(0.22, ((vel != null ? vel : 100) / 127) * 0.18));
       const osc1 = previewCtx.createOscillator();
       const osc2 = previewCtx.createOscillator();
@@ -220,7 +235,54 @@
 
   function pitchName(p) {
     const n = Math.max(0, Math.min(127, Math.round(p)));
+    if (state.tuningId && state.tuningId !== '12tet' && HX.midiTools && HX.midiTools.microtonalPitchLabel) {
+      return HX.midiTools.microtonalPitchLabel(n, state.tuningId);
+    }
     return NOTE_NAMES[n % 12] + (Math.floor(n / 12) - 1);
+  }
+
+  function setTuningSystem(tuningId) {
+    const MT = HX.midiTools;
+    const tid = (MT && MT.TUNING_SYSTEMS && MT.TUNING_SYSTEMS[tuningId]) ? tuningId : '12tet';
+    state.tuningId = tid;
+    if (state.tuningSel) state.tuningSel.value = tid;
+    const tuning = MT && MT.getTuning ? MT.getTuning(tid) : { id: tid, count: 12, cents: [] };
+    if (S && S.session) S.session.tuningId = tid;
+    /* Sync with any hx_midi_microtuner plugin on the active track or session */
+    const pair = currentPair();
+    if (pair && pair.track && Array.isArray(pair.track.devices) && HX.mcp && HX.mcp.connected && HX.mcp.call) {
+      const mtDev = pair.track.devices.find((d) => d && /microtuner|hx_midi_microtuner/i.test(String(d.id || d.uri || d.name || '')));
+      if (mtDev && typeof mtDev.index === 'number') {
+        const idxMap = Object.keys((MT && MT.TUNING_SYSTEMS) || {});
+        const pIdx = Math.max(0, idxMap.indexOf(tid));
+        HX.mcp.call('plugin_set_parameter_by_index_value', {
+          id: pair.track.id,
+          pluginIndex: mtDev.index,
+          parameterIndex: 0,
+          value: pIdx,
+        }, { quiet: true }).catch(() => {});
+      }
+    }
+    if (HX.emit) HX.emit('tuning-system', tuning);
+    state.dirty = true;
+    draw();
+    return tuning;
+  }
+
+  function loadScalaFile(text, name) {
+    if (!HX.midiTools || !HX.midiTools.registerCustomTuning) return null;
+    const parsed = HX.midiTools.registerCustomTuning(text, name);
+    if (!parsed) {
+      if (HX.toast) HX.toast('Could not parse Scala (.scl/.ascl) tuning file', 3200);
+      return null;
+    }
+    if (state.tuningSel && typeof document !== 'undefined') {
+      const exists = Array.from(state.tuningSel.options || []).some((o) => o.value === parsed.id);
+      if (!exists) state.tuningSel.append(h('option', { value: parsed.id }, parsed.label));
+    }
+    setTuningSystem(parsed.id);
+    if (HX.toast) HX.toast('Loaded tuning: ' + parsed.label + ' (' + parsed.count + ' notes)', 2800);
+    return parsed;
   }
 
   function cloneNoteMpe(mpe) {
@@ -229,7 +291,7 @@
     const cp = (arr) => Array.isArray(arr)
       ? arr.map((pt) => ({ t: Math.max(0, Math.min(1, Number(pt.t) || 0)), v: Number(pt.v) || 0 }))
       : [];
-    return { bend: cp(mpe.bend), slide: cp(mpe.slide), pressure: cp(mpe.pressure) };
+    return { bend: cp(mpe.bend), slide: cp(mpe.slide), pressure: cp(mpe.pressure), poly_pressure: cp(mpe.poly_pressure) };
   }
 
   function cloneNotes(list) {
@@ -246,6 +308,9 @@
         out.probability = Math.max(0, Math.min(100, Math.round(n.probability)));
       }
       if (n.velRange != null && n.velRange > 0) out.velRange = n.velRange;
+      if (typeof n.releaseVelocity === 'number' && !isNaN(n.releaseVelocity)) {
+        out.releaseVelocity = Math.max(0, Math.min(127, Math.round(n.releaseVelocity)));
+      }
       if (n.mpe) {
         const cloned = cloneNoteMpe(n.mpe);
         if (cloned) out.mpe = cloned;
@@ -326,13 +391,27 @@
     const fallbackMpe = !hasCcList && v && Array.isArray(v.notes)
       ? new Map(v.notes.filter((n) => n && n.noteId != null && n.mpe).map((n) => [String(n.noteId), cloneNoteMpe(n.mpe)]))
       : null;
+    const fallbackMeta = v && Array.isArray(v.notes)
+      ? new Map(v.notes.filter((n) => n && n.noteId != null).map((n) => [String(n.noteId), {
+        probability: n.probability,
+        velRange: n.velRange,
+        releaseVelocity: n.releaseVelocity,
+      }]))
+      : null;
     await HX.loadClipNotes(c);
-    if (fallbackMpe && fallbackMpe.size && Array.isArray(c.notes)) {
+    if (Array.isArray(c.notes)) {
       let restored = false;
       c.notes.forEach((n) => {
-        if (!n.mpe && fallbackMpe.has(String(n.noteId))) {
-          n.mpe = cloneNoteMpe(fallbackMpe.get(String(n.noteId)));
+        const key = String(n.noteId);
+        if (fallbackMpe && !n.mpe && fallbackMpe.has(key)) {
+          n.mpe = cloneNoteMpe(fallbackMpe.get(key));
           restored = true;
+        }
+        if (fallbackMeta && fallbackMeta.has(key)) {
+          const m = fallbackMeta.get(key);
+          if (n.probability == null && typeof m.probability === 'number') { n.probability = m.probability; restored = true; }
+          if (n.velRange == null && m.velRange > 0) { n.velRange = m.velRange; restored = true; }
+          if (n.releaseVelocity == null && typeof m.releaseVelocity === 'number') { n.releaseVelocity = m.releaseVelocity; restored = true; }
         }
       });
       if (restored) {
@@ -409,7 +488,7 @@
     const c = pair.clip;
     const M = HX.prMpeMulti;
     const canWrite = c.real && HX.mcp && HX.mcp.connected && Array.isArray(HX.mcp.tools) && HX.mcp.tools.includes('midi_cc_write');
-    if (laneId === 'velocity' || !M || !M.laneWriteArgs || !canWrite) {   // velocity is the note's own (onVelocitySet); a sketch clip stays in the page
+    if (laneId === 'velocity' || laneId === 'release_vel' || !M || !M.laneWriteArgs || !canWrite) {
       state.dirty = true;
       draw();
       return null;
@@ -418,14 +497,14 @@
     const before = cloneNotes(c.notes);
     const b = before.find((n) => String(n.noteId) === String(note.noteId));
     if (b) {
-      b.mpe = b.mpe || { bend: [], slide: [], pressure: [] };
+      b.mpe = b.mpe || { bend: [], slide: [], pressure: [], poly_pressure: [] };
       b.mpe[laneId] = (beforePts || []).map((p) => ({ t: p.t, v: p.v }));
     }
     const target = after.find((n) => String(n.noteId) === String(note.noteId)) || note;
     const pts = (target.mpe && target.mpe[laneId]) || [];
     const write = M.laneWriteArgs(c.id, target, laneId, pts, bendRangeFor(pair.track.id));
     if (!write) { state.dirty = true; draw(); return null; }
-    const label = { bend: 'Edit pitch bend', slide: 'Edit slide', pressure: 'Edit pressure' }[laneId] || 'Edit expression';
+    const label = { bend: 'Edit pitch bend', slide: 'Edit slide', pressure: 'Edit pressure', poly_pressure: 'Edit poly aftertouch' }[laneId] || 'Edit expression';
     return HX.commit(label, [{
       trackId: pair.track.id,
       param: 'midiExpr',
@@ -460,6 +539,14 @@
     }
     if (state.infoEl && c) {
       state.infoEl.textContent = (c.notes ? c.notes.length : 0) + ' notes';
+    }
+    if (state.chanceInp) {
+      const pVal = sel.length ? (typeof sel[0].probability === 'number' ? sel[0].probability : 100) : 100;
+      state.chanceInp.value = String(Math.round(pVal));
+    }
+    if (state.velRangeInp) {
+      const vrVal = sel.length ? (sel[0].velRange != null ? sel[0].velRange : 0) : 0;
+      state.velRangeInp.value = String(Math.round(vrVal));
     }
   }
 
@@ -545,17 +632,32 @@
     const g = (opts && typeof opts.grid === 'number' && opts.grid > 0) ? opts.grid : (pageGridBeats() || 0.25);
     const rawStrength = opts && typeof opts.strength === 'number' ? opts.strength : (typeof state.quantStrength === 'number' ? state.quantStrength : 1);
     const strength = Math.max(0, Math.min(1, rawStrength));
+    const adjustStart = opts && typeof opts.adjustStart === 'boolean' ? opts.adjustStart : state.quantAdjustStart !== false;
+    const adjustEnd = opts && typeof opts.adjustEnd === 'boolean' ? opts.adjustEnd : !!state.quantAdjustEnd;
+    if (!adjustStart && !adjustEnd) return null;
     const before = cloneNotes(all);
     const next = cloneNotes(all);
     const edits = [];
     next.forEach((n) => {
       if (!targetIds.has(n.noteId)) return;
-      const snapped = Math.max(0, Math.round(n.t / g) * g);
-      const nextT = Math.max(0, n.t + (snapped - n.t) * strength);
-      if (Math.abs(nextT - n.t) > 1e-6) {
-        n.t = nextT;
-        edits.push({ noteId: n.noteId, startBeats: nextT });
+      const origT = n.t;
+      const origEnd = n.t + n.len;
+      let nextT = origT;
+      let nextLen = n.len;
+      if (adjustStart) {
+        const snapped = Math.max(0, Math.round(origT / g) * g);
+        nextT = Math.max(0, origT + (snapped - origT) * strength);
       }
+      if (adjustEnd) {
+        const snappedEnd = Math.max(nextT + MIN_LEN, Math.round(origEnd / g) * g);
+        const targetEnd = origEnd + (snappedEnd - origEnd) * strength;
+        nextLen = Math.max(MIN_LEN, targetEnd - nextT);
+      }
+      const ed = { noteId: n.noteId };
+      let ch = false;
+      if (Math.abs(nextT - origT) > 1e-6) { n.t = nextT; ed.startBeats = nextT; ch = true; }
+      if (Math.abs(nextLen - n.len) > 1e-6) { n.len = nextLen; ed.lengthBeats = nextLen; ch = true; }
+      if (ch) edits.push(ed);
     });
     if (!edits.length) {
       if (HX.toast) HX.toast('Already on the ' + gridDivisionLabel(g) + ' grid');
@@ -567,6 +669,194 @@
     const res = commitGesture(f.track, c, 'Quantise notes', before, { edits, afterNotes: next, extraOps });
     if (HX.toast) HX.toast(msg);
     return res;
+  }
+
+  /* ── Quantize Settings Dialog (⇧⌘U) ── */
+  let quantDlgEl = null;
+  function closeQuantizeDialog() {
+    if (quantDlgEl && quantDlgEl.parentNode) quantDlgEl.parentNode.removeChild(quantDlgEl);
+    quantDlgEl = null;
+  }
+  function openQuantizeDialog() {
+    if (typeof document === 'undefined' || !document.body) return null;
+    closeQuantizeDialog();
+    const gridSel = h('select.hx-lp-select', { 'aria-label': 'Quantize To grid' },
+      h('option', { value: 'auto' }, 'Current Grid'),
+      h('option', { value: '1' }, '1/4'),
+      h('option', { value: '0.5' }, '1/8'),
+      h('option', { value: String(1 / 3) }, '1/8 Triplet'),
+      h('option', { value: '0.25' }, '1/16'),
+      h('option', { value: String(1 / 6) }, '1/16 Triplet'),
+      h('option', { value: '0.125' }, '1/32'),
+      h('option', { value: String(1 / 12) }, '1/32 Triplet'));
+    gridSel.value = state.quantGrid || 'auto';
+    const chkStart = h('input', { type: 'checkbox', 'aria-label': 'Adjust Note Start' });
+    chkStart.checked = state.quantAdjustStart !== false;
+    const chkEnd = h('input', { type: 'checkbox', 'aria-label': 'Adjust Note End' });
+    chkEnd.checked = !!state.quantAdjustEnd;
+    const amtVal = h('span.hx-lp-val', null, Math.round((state.quantStrength != null ? state.quantStrength : 1) * 100) + '%');
+    const amtRange = h('input', {
+      type: 'range', min: '0', max: '100', step: '1',
+      value: String(Math.round((state.quantStrength != null ? state.quantStrength : 1) * 100)),
+      'aria-label': 'Quantize Amount',
+      oninput: (e) => { amtVal.textContent = e.target.value + '%'; },
+    });
+    const apply = () => {
+      state.quantGrid = gridSel.value;
+      state.quantAdjustStart = !!chkStart.checked;
+      state.quantAdjustEnd = !!chkEnd.checked;
+      state.quantStrength = Math.max(0, Math.min(1, Number(amtRange.value) / 100));
+      const g = gridSel.value === 'auto' ? (pageGridBeats() || 0.25) : (parseFloat(gridSel.value) || 0.25);
+      quantiseNotes({ grid: g, strength: state.quantStrength, adjustStart: state.quantAdjustStart, adjustEnd: state.quantAdjustEnd });
+      closeQuantizeDialog();
+    };
+    const box = h('div.hx-lp-dialog', { role: 'dialog', 'aria-label': 'Quantize Settings' },
+      h('div.hx-lp-dlg-hdr', null,
+        h('strong', null, 'Quantize Settings'),
+        h('button.btn.sm', { type: 'button', 'aria-label': 'Close', onclick: closeQuantizeDialog }, '×')),
+      h('div.hx-lp-dlg-row', null, h('span', null, 'Quantize To'), gridSel),
+      h('div.hx-lp-dlg-row', null,
+        h('span', null, 'Adjust Note'),
+        h('label.hx-lp-chk', null, chkStart, 'Start'),
+        h('label.hx-lp-chk', null, chkEnd, 'End')),
+      h('div.hx-lp-dlg-row', null, h('span', null, 'Amount'), amtRange, amtVal),
+      h('div.hx-lp-dlg-actions', null,
+        h('button.btn', { type: 'button', onclick: closeQuantizeDialog }, 'Cancel'),
+        h('button.btn.primary', { type: 'button', onclick: apply }, 'Quantize')));
+    const backdrop = h('div.hx-lp-modal-backdrop', {
+      onclick: (e) => { if (e.target === backdrop) closeQuantizeDialog(); },
+    }, box);
+    document.body.appendChild(backdrop);
+    quantDlgEl = backdrop;
+    return backdrop;
+  }
+
+  /* ── Note Stretch Marker: proportionally stretch/compress selected notes ── */
+  function selectionSpan(c) {
+    const sel = selectedNotes(c);
+    if (sel.length < 2) return null;
+    let minT = Infinity, maxEnd = -Infinity;
+    for (let i = 0; i < sel.length; i++) {
+      if (sel[i].t < minT) minT = sel[i].t;
+      if (sel[i].t + sel[i].len > maxEnd) maxEnd = sel[i].t + sel[i].len;
+    }
+    if (!isFinite(minT) || !isFinite(maxEnd) || maxEnd - minT <= 1e-6) return null;
+    return { minT, maxEnd, span: maxEnd - minT, count: sel.length };
+  }
+
+  function stretchSelected(factor, anchorSide) {
+    const f = currentPair();
+    if (!f) return null;
+    const c = f.clip;
+    const sp = selectionSpan(c);
+    if (!sp) return null;
+    const scale = Math.max(0.1, Math.min(8, Number(factor) || 1));
+    if (Math.abs(scale - 1) < 1e-5) return null;
+    const before = cloneNotes(c.notes);
+    const next = cloneNotes(c.notes);
+    const anchor = anchorSide === 'right' ? sp.maxEnd : sp.minT;
+    const edits = [];
+    next.forEach((n) => {
+      if (!state.selected.has(n.noteId)) return;
+      const newT = anchorSide === 'right'
+        ? Math.max(0, anchor - (anchor - n.t) * scale)
+        : Math.max(0, anchor + (n.t - anchor) * scale);
+      const newLen = Math.max(MIN_LEN, n.len * scale);
+      const ed = { noteId: n.noteId };
+      let ch = false;
+      if (Math.abs(newT - n.t) > 1e-6) { n.t = Number(newT.toFixed(6)); ed.startBeats = n.t; ch = true; }
+      if (Math.abs(newLen - n.len) > 1e-6) { n.len = Number(newLen.toFixed(6)); ed.lengthBeats = n.len; ch = true; }
+      if (ch) edits.push(ed);
+    });
+    if (!edits.length) return null;
+    const extraOps = moveLaneOps(f, c, before, next);
+    return commitGesture(f.track, c, 'Stretch notes', before, { edits, afterNotes: next, extraOps });
+  }
+
+  /* ── Interactive E Note Chop / Split (atomic delete+add via midi_note_edit) ── */
+  function buildAtomicReplaceEdits(deletes, added) {
+    const edits = [];
+    (deletes || []).forEach((d) => {
+      if (d && d.noteId != null && d.noteId !== '') {
+        edits.push({ noteId: d.noteId, delete: true });
+      }
+    });
+    (added || []).forEach((n) => {
+      const item = {
+        add: true,
+        note: Math.max(MIN_PITCH, Math.min(MAX_PITCH, Math.round(n.pitch))),
+        startBeats: Math.max(0, Number(n.t) || 0),
+        lengthBeats: Math.max(MIN_LEN, Number(n.len) || 0.25),
+        velocity: Math.max(1, Math.min(127, Math.round(n.vel != null ? n.vel : 100))),
+        channel: typeof n.channel === 'number' ? Math.max(1, Math.min(16, Math.round(n.channel))) : 1,
+      };
+      if (typeof n.probability === 'number') item.probability = Math.max(0, Math.min(100, Math.round(n.probability)));
+      if (n.velRange != null && n.velRange > 0) item.vel_range = Math.max(0, Math.min(127, Math.round(n.velRange)));
+      edits.push(item);
+    });
+    return edits;
+  }
+
+  function chopNoteAt(targetNotes, splitBeat, parts) {
+    const f = currentPair();
+    if (!f) return null;
+    const c = f.clip;
+    const list = Array.isArray(targetNotes) ? targetNotes : (targetNotes ? [targetNotes] : selectedNotes(c));
+    if (!list.length) return null;
+    const before = cloneNotes(c.notes);
+    const stamp = Date.now();
+    const delIds = new Set();
+    const deletes = [];
+    const added = [];
+    let seq = 0;
+    const splitParts = parts && parts >= 2 ? Math.max(2, Math.min(16, Math.round(parts))) : 0;
+
+    list.forEach((n) => {
+      if (!n || n.len < MIN_LEN * 2) return;
+      if (splitParts >= 2) {
+        const pieceLen = Math.max(MIN_LEN, n.len / splitParts);
+        delIds.add(n.noteId);
+        deletes.push({ noteId: n.noteId, delete: true });
+        for (let i = 0; i < splitParts; i++) {
+          added.push({
+            noteId: 'chop_' + stamp + '_' + (++seq),
+            t: Number((n.t + i * pieceLen).toFixed(6)),
+            len: Number(pieceLen.toFixed(6)),
+            pitch: n.pitch,
+            vel: n.vel,
+            channel: typeof n.channel === 'number' ? n.channel : 1,
+            probability: n.probability,
+            velRange: n.velRange,
+          });
+        }
+      } else {
+        let cut = typeof splitBeat === 'number' && splitBeat > n.t + MIN_LEN && splitBeat < n.t + n.len - MIN_LEN
+          ? splitBeat
+          : (n.t + n.len / 2);
+        const l1 = Number((cut - n.t).toFixed(6));
+        const l2 = Number((n.t + n.len - cut).toFixed(6));
+        if (l1 < MIN_LEN || l2 < MIN_LEN) return;
+        delIds.add(n.noteId);
+        deletes.push({ noteId: n.noteId, delete: true });
+        added.push({
+          noteId: 'chop_' + stamp + '_' + (++seq),
+          t: n.t, len: l1, pitch: n.pitch, vel: n.vel,
+          channel: typeof n.channel === 'number' ? n.channel : 1,
+          probability: n.probability, velRange: n.velRange,
+        });
+        added.push({
+          noteId: 'chop_' + stamp + '_' + (++seq),
+          t: Number(cut.toFixed(6)), len: l2, pitch: n.pitch, vel: n.vel,
+          channel: typeof n.channel === 'number' ? n.channel : 1,
+          probability: n.probability, velRange: n.velRange,
+        });
+      }
+    });
+    if (!added.length) return null;
+    const afterNotes = cloneNotes(c.notes).filter((n) => !delIds.has(n.noteId)).concat(added);
+    state.selected = new Set(added.map((n) => n.noteId));
+    const edits = buildAtomicReplaceEdits(deletes, added);
+    return commitGesture(f.track, c, 'Chop notes', before, { edits, afterNotes });
   }
 
   function transposeSelected(delta) {
@@ -607,13 +897,13 @@
   function copyLanes(item, src, canWrite) {
     if (!canWrite || !src || !src.mpe || !HX.prMpeMulti || !HX.prMpeMulti.cloneMpe) return;
     const m = HX.prMpeMulti.cloneMpe(src.mpe);
-    if (m && ['bend', 'slide', 'pressure'].some((k) => m[k] && m[k].length)) item.mpe = m;
+    if (m && MPE_LANES.some((k) => m[k] && m[k].length)) item.mpe = m;
   }
   function canWriteLanes(c) {
     const M = HX.prMpeMulti;
     return !c.real || !!(M && M.laneWriteArgs && HX.mcp && HX.mcp.connected && Array.isArray(HX.mcp.tools) && HX.mcp.tools.includes('midi_cc_write'));
   }
-  const MPE_LANES = ['bend', 'slide', 'pressure'];
+  const MPE_LANES = ['bend', 'slide', 'pressure', 'poly_pressure'];
 
   /* When notes move horizontally, clear each moved note's old [oldT, oldT + oldLen] controller span first and then
      write the shifted Pitch Bend / Slide (CC74) / Pressure curves at [nt, nt + len] in the same undoable gesture. */
@@ -711,7 +1001,7 @@
     const ops = [];
     added.forEach((n) => {
       if (!n.mpe) return;
-      ['bend', 'slide', 'pressure'].forEach((lane) => {
+      MPE_LANES.forEach((lane) => {
         const pts = n.mpe[lane];
         if (!pts || !pts.length) return;
         const write = M.laneWriteArgs(c.id, n, lane, pts, range);
@@ -968,8 +1258,9 @@
   const EDIT_TOOL = 'midi_note_edit', IMPORT_TOOL = 'midi_note_import_json_into_region';
   const MIDI_TOOL_NEEDS = {
     strum: [EDIT_TOOL], velocityRamp: [EDIT_TOOL], velocityRandomize: [EDIT_TOOL], humanizeTiming: [EDIT_TOOL], humanize: [EDIT_TOOL],
-    transposeScale: [EDIT_TOOL], chords: [IMPORT_TOOL], generateRhythm: [IMPORT_TOOL], generateSeed: [IMPORT_TOOL],
-    arpeggiate: [EDIT_TOOL, IMPORT_TOOL], chop: [EDIT_TOOL, IMPORT_TOOL],
+    transposeScale: [EDIT_TOOL], fitToScale: [EDIT_TOOL], recombine: [EDIT_TOOL], timeWarp: [EDIT_TOOL], velocityShaper: [EDIT_TOOL],
+    chords: [IMPORT_TOOL], generateRhythm: [IMPORT_TOOL], generateSeed: [IMPORT_TOOL], generateShape: [IMPORT_TOOL], generateStacks: [IMPORT_TOOL],
+    arpeggiate: [EDIT_TOOL], chop: [EDIT_TOOL],
     swing: [EDIT_TOOL], legato: [EDIT_TOOL], invert: [EDIT_TOOL], reverse: [EDIT_TOOL],
     doubleTime: [EDIT_TOOL], halfTime: [EDIT_TOOL], setProbability: [EDIT_TOOL],
   };
@@ -1012,7 +1303,7 @@
     const useSel = sel.length > 0;
     const target = useSel ? sel : (c.notes || []);
     const tempo = (S && S.session && S.session.tempo) || 120;
-    const isGen = toolName === 'generateRhythm' || toolName === 'generateSeed';
+    const isGen = toolName === 'generateRhythm' || toolName === 'generateSeed' || toolName === 'generateShape' || toolName === 'generateStacks';
     const range = isGen ? generatorRange(c, sel) : { start: 0, lengthBeats: c.len || 4 };
     const o = Object.assign({
       tempo,
@@ -1034,6 +1325,10 @@
     else if (toolName === 'strum') res = MT.strum(target, o);
     else if (toolName === 'arpeggiate') res = MT.arpeggiate(target, o);
     else if (toolName === 'chop') res = MT.chop(target, o);
+    else if (toolName === 'fitToScale') res = MT.fitToScale(target, o);
+    else if (toolName === 'recombine') res = MT.recombine(target, o);
+    else if (toolName === 'timeWarp') res = MT.timeWarp(target, o);
+    else if (toolName === 'velocityShaper') res = MT.velocityShaper(target, o);
     else if (toolName === 'velocityRamp') res = MT.velocityRamp(target, o);
     else if (toolName === 'velocityRandomize') res = MT.velocityRandomize(target, o);
     else if (toolName === 'humanizeTiming') res = MT.humanizeTiming(target, o);
@@ -1042,6 +1337,8 @@
     else if (toolName === 'transposeScale') res = MT.transposeScale(target, o);
     else if (toolName === 'generateRhythm') res = MT.generateRhythm(o);
     else if (toolName === 'generateSeed') res = MT.generateSeed(o);
+    else if (toolName === 'generateShape') res = MT.generateShape(o);
+    else if (toolName === 'generateStacks') res = MT.generateStacks(o);
     else return null;
 
     if (!res) return null;
@@ -1058,9 +1355,11 @@
         if (ed.pitch != null) out.note = ed.pitch;
         if (ed.velocity != null) out.velocity = ed.velocity;
         if (ed.probability != null) out.probability = ed.probability;
+        if (ed.velRange != null) { out.velRange = ed.velRange; out.vel_range = ed.velRange; }
         return out;
       });
-      return commitGesture(f.track, c, res.label, before, { edits: mapped, afterNotes: next });
+      const extraOps = moveLaneOps(f, c, before, next);
+      return commitGesture(f.track, c, res.label, before, { edits: mapped, afterNotes: next, extraOps });
     }
     if (toolName === 'strum') {
       const msg = o.ms != null && !(Number(o.ms) > 0)
@@ -1070,8 +1369,20 @@
       return { noop: true, message: msg };
     }
     if (res.deletes && res.deletes.length) {
-      /* the engine's import only adds notes, so replacing notes would leave the originals in place: refuse, as for any add+edit */
-      return refuseMixedGesture();
+      /* Engine 0.6.0 midi_note_edit supports atomic delete + add in ONE undo step (Arpeggiate, Chop, Replace). */
+      const delIds = new Set(res.deletes.map((d) => String(d.noteId)));
+      const stamp = Date.now();
+      const added = cloneNotes(res.added || []).map((n, i) => (n.noteId ? n : Object.assign(n, { noteId: 'new_' + stamp + '_' + i })));
+      const remaining = cloneNotes(c.notes).filter((n) => !delIds.has(String(n.noteId)));
+      const mpe = c.real ? mpeForTrack(f.track.id) : null;
+      if (mpe && added.length) {
+        const taken = remaining.slice();
+        added.forEach((n) => { n.channel = pickMemberChannel(taken, n.t, n.len, mpe, { quiet: true }); taken.push(n); });
+      }
+      const afterNotes = remaining.concat(cloneNotes(added));
+      state.selected = new Set(added.map((n) => n.noteId));
+      const edits = buildAtomicReplaceEdits(res.deletes, added);
+      return commitGesture(f.track, c, res.label, before, { edits, afterNotes });
     }
     if (res.added && res.added.length) {
       /* the tools leave new notes without an id: give each its own, as drawing does, so the page can select them apart */
@@ -1158,6 +1469,35 @@
   }
 
   /* ── Multi-clip ghost notes, MPE expression lanes, velocity deviation & Live 12 transforms ── */
+  function renderMultiClipBar() {
+    const bar = state.multiClipBar;
+    if (!bar) return;
+    bar.innerHTML = '';
+    const f = currentPair();
+    if (!f || !state.ghostClips || !state.ghostClips.length) {
+      bar.hidden = true;
+      return;
+    }
+    bar.hidden = false;
+    const activePill = h('button.pr-mc-pill.on', {
+      type: 'button',
+      'aria-pressed': 'true',
+      style: { '--mc': f.track.color || '#8eaab8' },
+      onclick: () => {},
+    }, h('i.pr-mc-dot'), (f.clip.name || f.track.name || 'Active'));
+    bar.append(activePill);
+    state.ghostClips.forEach((gc) => {
+      const pill = h('button.pr-mc-pill', {
+        type: 'button',
+        'aria-pressed': 'false',
+        style: { '--mc': gc.color || '#7c9eb2' },
+        title: 'Switch active editing to ' + (gc.name || gc.clipId),
+        onclick: () => switchActiveClip(gc.clipId),
+      }, h('i.pr-mc-dot'), gc.name || gc.clipId);
+      bar.append(pill);
+    });
+  }
+
   function setGhostClips(clips) {
     const M = HX.prMpeMulti;
     const f = currentPair();
@@ -1165,6 +1505,7 @@
     state.ghostClips = M && M.normalizeGhostClips
       ? M.normalizeGhostClips(clips, activeId)
       : (Array.isArray(clips) ? clips.slice() : []);
+    renderMultiClipBar();
     state.dirty = true;
     draw();
     return state.ghostClips;
@@ -1172,6 +1513,88 @@
 
   function getGhostClips() {
     return state.ghostClips.slice();
+  }
+
+  function syncMultiClipSelection(clipIds) {
+    const ids = Array.isArray(clipIds) ? clipIds : (S && S.ui && Array.isArray(S.ui.clipSel) ? S.ui.clipSel : []);
+    const midiClips = [];
+    const seen = new Set();
+    for (let i = 0; i < ids.length; i++) {
+      const id = String(ids[i]);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const hit = HX.findClip && HX.findClip(id);
+      if (hit && hit.clip && hit.clip.kind === 'midi') {
+        midiClips.push({
+          clipId: hit.clip.id,
+          trackId: hit.track.id,
+          name: hit.clip.name || hit.track.name,
+          trackName: hit.track.name || '',
+          color: hit.track.color || '#7c9eb2',
+          start: hit.clip.start,
+          notes: hit.clip.notes || [],
+        });
+      }
+    }
+    if (midiClips.length >= 2) {
+      state.multiClipIds = midiClips.map((m) => m.clipId);
+      return setGhostClips(midiClips);
+    }
+    if (state.multiClipIds && state.multiClipIds.length) {
+      state.multiClipIds = [];
+      return setGhostClips([]);
+    }
+    return state.ghostClips;
+  }
+
+  function switchActiveClip(clipId, selectNoteId) {
+    if (!clipId || String(clipId) === String(state.clipId)) return false;
+    const target = HX.findClip && HX.findClip(clipId);
+    if (!target || !target.clip || target.clip.kind !== 'midi') return false;
+    const prev = currentPair();
+    const pool = [];
+    if (prev && prev.clip) {
+      pool.push({
+        clipId: prev.clip.id,
+        trackId: prev.track.id,
+        name: prev.clip.name || prev.track.name,
+        trackName: prev.track.name || '',
+        color: prev.track.color || '#8eaab8',
+        start: prev.clip.start,
+        notes: prev.clip.notes || [],
+      });
+    }
+    (state.ghostClips || []).forEach((gc) => {
+      if (String(gc.clipId) !== String(clipId)) {
+        const latest = HX.findClip && HX.findClip(gc.clipId);
+        pool.push(latest ? {
+          clipId: latest.clip.id,
+          trackId: latest.track.id,
+          name: latest.clip.name || latest.track.name,
+          trackName: latest.track.name || '',
+          color: latest.track.color || gc.color,
+          start: latest.clip.start,
+          notes: latest.clip.notes || [],
+        } : gc);
+      }
+    });
+    state.clipId = target.clip.id;
+    state.trackId = target.track.id;
+    state.selected = selectNoteId ? new Set([String(selectNoteId)]) : new Set();
+    if (S && S.ui) {
+      S.ui.clipId = target.clip.id;
+      S.ui.trackId = target.track.id;
+    }
+    if (target.clip.real && !target.clip.notesLoaded && HX.mcp && HX.mcp.connected && HX.loadClipNotes) {
+      HX.loadClipNotes(target.clip);
+    }
+    setGhostClips(pool);
+    const hdrName = state.root && state.root.querySelector && state.root.querySelector('.clip-card-name');
+    if (hdrName) hdrName.textContent = target.clip.name || target.track.name || 'MIDI Clip';
+    if (HX.emit) HX.emit('select');
+    state.dirty = true;
+    draw();
+    return true;
   }
 
   function setExpressionLane(laneId) {
@@ -1334,7 +1757,48 @@
         ctx.lineWidth = 1.5;
         ctx.strokeRect(nx + 0.5, ny + 0.5, Math.max(2, nw - 1), ROW_H - 3);
       }
+      if (HX.prMpeMulti && HX.prMpeMulti.drawOnNotePitchBend && n.mpe && n.mpe.bend && n.mpe.bend.length) {
+        HX.prMpeMulti.drawOnNotePitchBend(ctx, n, { x: nx, y: ny, w: nw }, ROW_H, state.selected.has(n.noteId) ? '#ffffff' : acc);
+      }
     });
+
+    /* Top-bar Note Stretch Marker bracket when 2+ notes are selected */
+    const sp = selectionSpan(c);
+    if (sp) {
+      const sx0 = xOfBeat(sp.minT);
+      const sx1 = xOfBeat(sp.maxEnd);
+      if (sx1 >= 0 && sx0 <= gw) {
+        const bx0 = Math.max(0, sx0);
+        const bx1 = Math.min(gw, sx1);
+        ctx.fillStyle = acc;
+        ctx.globalAlpha = 0.22;
+        ctx.fillRect(bx0, 0, Math.max(2, bx1 - bx0), 11);
+        ctx.globalAlpha = 0.95;
+        ctx.fillRect(bx0, 0, Math.max(2, bx1 - bx0), 2);
+        /* Left & right bracket handles */
+        ctx.fillRect(sx0 - 1, 0, 4, 11);
+        ctx.fillRect(sx1 - 3, 0, 4, 11);
+        ctx.globalAlpha = 1;
+      }
+    }
+
+    /* Rubber-band Marquee Selection rectangle */
+    if (state.marquee) {
+      const mq = state.marquee;
+      const rx = Math.min(mq.x0, mq.x1);
+      const ry = Math.min(mq.y0, mq.y1);
+      const rw = Math.abs(mq.x1 - mq.x0);
+      const rh = Math.abs(mq.y1 - mq.y0);
+      ctx.fillStyle = acc;
+      ctx.globalAlpha = 0.16;
+      ctx.fillRect(rx, ry, rw, rh);
+      ctx.strokeStyle = acc;
+      ctx.globalAlpha = 0.85;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(rx + 0.5, ry + 0.5, Math.max(1, rw - 1), Math.max(1, rh - 1));
+      ctx.globalAlpha = 1;
+    }
+
     updateReadout(c);
     if (state.lanesCtl && state.lanesCtl.draw) state.lanesCtl.draw();
     state.dirty = false;
@@ -1342,6 +1806,31 @@
 
   /* ── pointer interaction on the grid canvas ── */
   function bindGridPointer(cv) {
+    cv.addEventListener('pointermove', (e) => {
+      const f = currentPair();
+      if (!f) return;
+      const rect = cv.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+      state.hoverBeat = beatOfX(x);
+      state.hoverPitch = pitchOfY(y);
+      const hit = hitTestNote(f.clip, x, y);
+      state.hoverNoteId = hit ? hit.note.noteId : null;
+    });
+
+    cv.addEventListener('dblclick', (e) => {
+      const f = currentPair();
+      if (!f) return;
+      const rect = cv.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+      if (hitTestNote(f.clip, x, y)) return;
+      const beat = beatOfX(x);
+      const pitch = pitchOfY(y);
+      auditionPitch(pitch, 100);
+      drawNewNote(beat, pitch, pageGridBeats() || 0.25, e);
+    });
+
     cv.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
       const f = currentPair();
@@ -1352,10 +1841,157 @@
       const rect = cv.getBoundingClientRect();
       const x = e.clientX - rect.left;
       const y = e.clientY - rect.top;
+
+      /* 0. Top-bar Note Stretch Marker bracket drag when 2+ notes are selected */
+      const sp = y <= 14 ? selectionSpan(c) : null;
+      if (sp) {
+        const sx0 = xOfBeat(sp.minT);
+        const sx1 = xOfBeat(sp.maxEnd);
+        const side = Math.abs(x - sx1) <= 9 ? 'left' : (Math.abs(x - sx0) <= 9 ? 'right' : null);
+        if (side) {
+          const before = cloneNotes(c.notes);
+          let last = null;
+          let stretched = false;
+          const anchor = side === 'right' ? sp.maxEnd : sp.minT;
+          if (cv.setPointerCapture) try { cv.setPointerCapture(e.pointerId); } catch (_) {}
+          const mvS = (ev) => {
+            const mx = ev.clientX - rect.left;
+            const rawB = beatOfX(mx);
+            const targetB = ev.altKey ? rawB : snapBeat(rawB, ev);
+            const newSpan = side === 'right' ? Math.max(MIN_LEN, anchor - targetB) : Math.max(MIN_LEN, targetB - anchor);
+            const factor = Math.max(0.1, Math.min(8, newSpan / sp.span));
+            const next = cloneNotes(before);
+            next.forEach((n) => {
+              if (!state.selected.has(n.noteId)) return;
+              n.t = side === 'right'
+                ? Math.max(0, Number((anchor - (anchor - n.t) * factor).toFixed(6)))
+                : Math.max(0, Number((anchor + (n.t - anchor) * factor).toFixed(6)));
+              n.len = Math.max(MIN_LEN, Number((n.len * factor).toFixed(6)));
+            });
+            c.notes = next;
+            last = next;
+            stretched = true;
+            state.dirty = true;
+            draw();
+          };
+          const cancelS = () => {
+            cv.removeEventListener('pointermove', mvS);
+            cv.removeEventListener('pointerup', upS);
+            cv.removeEventListener('pointercancel', cancelS);
+            if (stretched) { c.notes = cloneNotes(before); state.dirty = true; draw(); }
+          };
+          const upS = () => {
+            cv.removeEventListener('pointermove', mvS);
+            cv.removeEventListener('pointerup', upS);
+            cv.removeEventListener('pointercancel', cancelS);
+            if (!stretched || !last) return;
+            const after = cloneNotes(last);
+            const edits = [];
+            after.forEach((n) => {
+              if (!state.selected.has(n.noteId)) return;
+              const b = before.find((o) => o.noteId === n.noteId);
+              if (!b) return;
+              const ed = { noteId: n.noteId };
+              let ch = false;
+              if (Math.abs(n.t - b.t) > 1e-6) { ed.startBeats = n.t; ch = true; }
+              if (Math.abs(n.len - b.len) > 1e-6) { ed.lengthBeats = n.len; ch = true; }
+              if (ch) edits.push(ed);
+            });
+            c.notes = cloneNotes(before);
+            if (edits.length) {
+              const extraOps = moveLaneOps(f, c, before, after);
+              commitGesture(f.track, c, 'Stretch notes', before, { edits, afterNotes: after, extraOps });
+            }
+          };
+          cv.addEventListener('pointermove', mvS);
+          cv.addEventListener('pointerup', upS);
+          cv.addEventListener('pointercancel', cancelS);
+          return;
+        }
+      }
+
       const hit = hitTestNote(c, x, y);
 
+      /* Holding E + clicking a note chops/splits it immediately at clicked beat (drag vertically for 2..8 parts) */
+      if (hit && state.eKeyDown) {
+        const splitB = snapBeat(beatOfX(x), e);
+        let dragParts = 0;
+        if (cv.setPointerCapture) try { cv.setPointerCapture(e.pointerId); } catch (_) {}
+        const mvE = (ev) => {
+          const dy = Math.abs((ev.clientY - rect.top) - y);
+          if (dy > 8) dragParts = Math.max(2, Math.min(8, Math.round(dy / 14) + 1));
+        };
+        const upE = () => {
+          cv.removeEventListener('pointermove', mvE);
+          cv.removeEventListener('pointerup', upE);
+          cv.removeEventListener('pointercancel', upE);
+          chopNoteAt([hit.note], splitB, dragParts);
+        };
+        cv.addEventListener('pointermove', mvE);
+        cv.addEventListener('pointerup', upE);
+        cv.addEventListener('pointercancel', upE);
+        return;
+      }
+
       if (!hit) {
-        /* drag on empty grid draws a new note; a plain click only clears the selection (nothing is sent) */
+        /* Clicking a ghost note switches active editing to that clip! */
+        if (state.ghostClips && state.ghostClips.length && HX.prMpeMulti && HX.prMpeMulti.hitTestGhostNote) {
+          const gHit = HX.prMpeMulti.hitTestGhostNote(state.ghostClips, c, x, y, {
+            xOfBeat, yOfPitch, zoom: state.zoom, rowH: ROW_H,
+          });
+          if (gHit && gHit.ghostClip && gHit.ghostClip.clipId) {
+            switchActiveClip(gHit.ghostClip.clipId, gHit.note && gHit.note.noteId);
+            return;
+          }
+        }
+
+        const hasDrawApi = typeof HX.drawMode === 'function' || (S && S.ui && typeof S.ui.drawMode === 'boolean');
+        const drawOn = hasDrawApi ? (typeof HX.drawMode === 'function' ? !!HX.drawMode() : !!S.ui.drawMode) : true;
+
+        /* Select mode (Draw OFF): rubber-band Marquee Box Selection! */
+        if (!drawOn) {
+          const prevSel = e.shiftKey ? new Set(state.selected) : new Set();
+          if (!e.shiftKey) state.selected.clear();
+          updateReadout(c);
+          state.dirty = true;
+          let draggingMq = false;
+          if (cv.setPointerCapture) try { cv.setPointerCapture(e.pointerId); } catch (_) {}
+          const mvMq = (ev) => {
+            const mx = ev.clientX - rect.left;
+            const my = ev.clientY - rect.top;
+            if (!draggingMq && Math.abs(mx - x) < 3 && Math.abs(my - y) < 3) return;
+            draggingMq = true;
+            state.marquee = { x0: x, y0: y, x1: mx, y1: my };
+            const bx0 = beatOfX(Math.min(x, mx));
+            const bx1 = beatOfX(Math.max(x, mx));
+            const pHi = pitchOfY(Math.min(y, my));
+            const pLo = pitchOfY(Math.max(y, my));
+            const nextSel = new Set(prevSel);
+            (c.notes || []).forEach((n) => {
+              const nEnd = n.t + n.len;
+              if (nEnd >= bx0 && n.t <= bx1 && n.pitch >= Math.min(pLo, pHi) && n.pitch <= Math.max(pLo, pHi)) {
+                nextSel.add(n.noteId);
+              }
+            });
+            state.selected = nextSel;
+            state.dirty = true;
+            draw();
+          };
+          const endMq = () => {
+            cv.removeEventListener('pointermove', mvMq);
+            cv.removeEventListener('pointerup', endMq);
+            cv.removeEventListener('pointercancel', endMq);
+            state.marquee = null;
+            state.dirty = true;
+            draw();
+          };
+          cv.addEventListener('pointermove', mvMq);
+          cv.addEventListener('pointerup', endMq);
+          cv.addEventListener('pointercancel', endMq);
+          return;
+        }
+
+        /* Draw mode (B ON): click/drag draws a new note; plain click without drag clears selection if not explicit draw */
         state.selected.clear();
         updateReadout(c);
         state.dirty = true;
@@ -1367,9 +2003,9 @@
         const mpe = c.real ? mpeForTrack(f.track.id) : null;
         const draftCh = mpe ? pickMemberChannel(before, startBeat, defLen, mpe, { quiet: true }) : 1;
         const draft = { noteId: tempId, t: startBeat, len: defLen, pitch, vel: 100, channel: draftCh };
-        const drawOn = !!(HX.drawMode && HX.drawMode());
+        const explicitDraw = !!(HX.drawMode && HX.drawMode());
         let drawing = false;
-        if (drawOn) {
+        if (explicitDraw) {
           drawing = true;
           c.notes.push(draft);
           state.selected.add(tempId);
@@ -1599,7 +2235,23 @@
       if (HX.toggleDrawMode) HX.toggleDrawMode();
       return;
     }
+    if (!mod && !e.altKey && !e.shiftKey && k.toLowerCase() === 'e') {
+      take();
+      state.eKeyDown = true;
+      const f = currentPair();
+      if (!f) return;
+      const hovered = state.hoverNoteId && (f.clip.notes || []).find((n) => n.noteId === state.hoverNoteId);
+      if (hovered) {
+        const sb = state.hoverBeat != null ? snapBeat(state.hoverBeat, e) : (hovered.t + hovered.len / 2);
+        chopNoteAt([hovered], sb);
+      } else {
+        const sel = selectedNotes(f.clip);
+        if (sel.length) chopNoteAt(sel, null, 2);
+      }
+      return;
+    }
     if (mod && !e.shiftKey && k.toLowerCase() === 'd') { take(); duplicateLoopOrSelected(); return; }
+    if (mod && e.shiftKey && !e.altKey && k.toLowerCase() === 'u') { take(); openQuantizeDialog(); return; }
     if (mod && !e.shiftKey && !e.altKey && k.toLowerCase() === 'u') { take(); quantiseNotes(); return; }
     if (mod && !e.shiftKey && k.toLowerCase() === 'a') {
       const f = currentPair();
@@ -1775,9 +2427,17 @@
     };
     syncScaleBtns();
 
-    /* Chop and Arpeggiate replace notes, which needs one-step delete+add in the engine;
-       hide them from the menu until that engine route exists. */
+    /* Restore Arpeggiate & Chop (single-step atomic delete+add via midi_note_edit) + Live 12 Generators & Transforms */
     const TOOL_DEFS = [
+      { id: 'arpeggiate', label: 'Arpeggiate…' },
+      { id: 'chop', label: 'Chop / Split…' },
+      { id: 'recombine', label: 'Recombine…' },
+      { id: 'timeWarp', label: 'Time Warp…' },
+      { id: 'velocityShaper', label: 'Velocity Shaper…' },
+      { id: 'generateShape', label: 'Generate: Shape…' },
+      { id: 'generateStacks', label: 'Generate: Stacks…' },
+      { id: 'generateRhythm', label: 'Generate: Rhythm…' },
+      { id: 'generateSeed', label: 'Generate: Seed…' },
       { id: 'swing', label: 'Groove / Swing…' },
       { id: 'setProbability', label: 'Probability / Chance…' },
       { id: 'strum', label: 'Strum…' },
@@ -1786,8 +2446,7 @@
       { id: 'humanizeTiming', label: 'Humanize Timing…' },
       { id: 'chords', label: 'Add Chords…' },
       { id: 'transposeScale', label: 'Transpose in Scale…' },
-      { id: 'generateRhythm', label: 'Generate Rhythm…' },
-      { id: 'generateSeed', label: 'Generate Seed…' },
+      { id: 'fitToScale', label: 'Fit to Scale' },
     ].filter((d) => midiToolAvailable(d.id));
     if (HX.prMpeMulti) {
       TOOL_DEFS.push(
@@ -1802,11 +2461,23 @@
     function openToolPanel(toolId) {
       toolPanel.innerHTML = '';
       if (!toolId) { toolPanel.hidden = true; return; }
+      if (toolId === 'fitToScale') {
+        toolPanel.hidden = true;
+        applyMidiTool('fitToScale');
+        return;
+      }
       const def = TOOL_DEFS.find((d) => d.id === toolId);
       if (!def) { toolPanel.hidden = true; return; }
       const fields = {};
+      let shapeContour = [0.1, 0.35, 0.7, 0.95, 0.85, 0.55, 0.3, 0.15];
+      let velShaperPts = [{ x: 0, y: 0.2 }, { x: 0.5, y: 0.8 }, { x: 1, y: 1.0 }];
       const numField = (key, lbl, val, min, max, step) => {
         const inp = h('input', { type: 'number', value: String(val), min: String(min), max: String(max), step: String(step || 1), 'aria-label': lbl });
+        fields[key] = inp;
+        return h('label', null, lbl, inp);
+      };
+      const txtField = (key, lbl, val, placeholder) => {
+        const inp = h('input', { type: 'text', value: String(val || ''), placeholder: placeholder || '', 'aria-label': lbl });
         fields[key] = inp;
         return h('label', null, lbl, inp);
       };
@@ -1853,6 +2524,108 @@
         controls.push(numField('gatePct', 'Gate %', 80, 10, 100, 5));
       } else if (toolId === 'chop') {
         controls.push(numField('parts', 'Parts', 2, 2, 8, 1));
+      } else if (toolId === 'recombine') {
+        controls.push(selField('mode', 'Mode', [['rotate', 'Rotate'], ['shuffle', 'Shuffle'], ['mirror', 'Mirror']], 'rotate'));
+        controls.push(numField('rotateSteps', 'Steps', 1, -16, 16, 1));
+        controls.push(chkField('affectPitch', 'Pitch', true));
+        controls.push(chkField('affectLen', 'Length', false));
+        controls.push(chkField('affectVel', 'Velocity', false));
+      } else if (toolId === 'timeWarp') {
+        controls.push(numField('curve', 'Curve (-1..1)', 0.35, -1, 1, 0.05));
+        controls.push(selField('shape', 'Shape', [['exp', 'Accel / Decel'], ['s', 'S-Curve']], 'exp'));
+        controls.push(chkField('scaleLength', 'Scale Lengths', true));
+      } else if (toolId === 'velocityShaper') {
+        controls.push(selField('mode', 'Mode', [['time', 'Over Time'], ['input', 'Transfer Curve']], 'time'));
+        controls.push(numField('min', 'Min', 35, 1, 127, 1));
+        controls.push(numField('max', 'Max', 120, 1, 127, 1));
+        controls.push(numField('curve', 'Curve', 0.25, -1, 1, 0.05));
+        const scv = h('canvas.pr-contour-cv', { width: '120', height: '36', title: 'Click to shape transfer curve' });
+        const drawCurve = () => {
+          const g = scv.getContext && scv.getContext('2d');
+          if (!g) return;
+          g.clearRect(0, 0, 120, 36);
+          g.fillStyle = '#18181b';
+          g.fillRect(0, 0, 120, 36);
+          g.strokeStyle = (HX.css && HX.css('--acc')) || '#e0895d';
+          g.lineWidth = 1.6;
+          g.beginPath();
+          velShaperPts.forEach((pt, idx) => {
+            const px = pt.x * 116 + 2, py = (1 - pt.y) * 32 + 2;
+            if (idx === 0) g.moveTo(px, py); else g.lineTo(px, py);
+          });
+          g.stroke();
+          g.fillStyle = '#ffffff';
+          velShaperPts.forEach((pt) => { g.fillRect(pt.x * 116, (1 - pt.y) * 32, 4, 4); });
+        };
+        if (scv.addEventListener) {
+          scv.addEventListener('pointerdown', (ev) => {
+            const r = scv.getBoundingClientRect();
+            const nx = Math.max(0, Math.min(1, (ev.clientX - r.left) / Math.max(1, r.width)));
+            const ny = Math.max(0, Math.min(1, 1 - (ev.clientY - r.top) / Math.max(1, r.height)));
+            velShaperPts.push({ x: nx, y: ny });
+            velShaperPts.sort((a, b) => a.x - b.x);
+            if (velShaperPts.length > 8) velShaperPts.splice(1, 1);
+            fields._usePts = true;
+            drawCurve();
+          });
+        }
+        drawCurve();
+        controls.push(scv);
+      } else if (toolId === 'generateShape') {
+        const presets = HX.midiTools && HX.midiTools.SHAPE_PRESETS ? Object.keys(HX.midiTools.SHAPE_PRESETS) : ['arch', 'rise', 'fall', 'wave', 'valley', 'zigzag'];
+        controls.push(selField('preset', 'Shape', presets.map((k) => [k, k.charAt(0).toUpperCase() + k.slice(1)]), 'arch'));
+        const ccv = h('canvas.pr-contour-cv', { width: '132', height: '38', title: 'Draw pitch contour' });
+        const drawShape = () => {
+          const g = ccv.getContext && ccv.getContext('2d');
+          if (!g) return;
+          g.clearRect(0, 0, 132, 38);
+          g.fillStyle = '#18181b';
+          g.fillRect(0, 0, 132, 38);
+          g.strokeStyle = (HX.css && HX.css('--acc')) || '#e0895d';
+          g.lineWidth = 1.8;
+          g.beginPath();
+          shapeContour.forEach((v, idx) => {
+            const px = (idx / Math.max(1, shapeContour.length - 1)) * 124 + 4;
+            const py = (1 - v) * 30 + 4;
+            if (idx === 0) g.moveTo(px, py); else g.lineTo(px, py);
+          });
+          g.stroke();
+        };
+        if (fields.preset) {
+          fields.preset.onchange = () => {
+            const p = HX.midiTools && HX.midiTools.SHAPE_PRESETS && HX.midiTools.SHAPE_PRESETS[fields.preset.value];
+            if (p) { shapeContour = p.slice(); drawShape(); }
+          };
+        }
+        if (ccv.addEventListener) {
+          let painting = false;
+          const paint = (ev) => {
+            const r = ccv.getBoundingClientRect();
+            const nx = Math.max(0, Math.min(1, (ev.clientX - r.left) / Math.max(1, r.width)));
+            const ny = Math.max(0, Math.min(1, 1 - (ev.clientY - r.top) / Math.max(1, r.height)));
+            const idx = Math.max(0, Math.min(shapeContour.length - 1, Math.round(nx * (shapeContour.length - 1))));
+            shapeContour[idx] = ny;
+            drawShape();
+          };
+          ccv.addEventListener('pointerdown', (ev) => { painting = true; paint(ev); });
+          ccv.addEventListener('pointermove', (ev) => { if (painting) paint(ev); });
+          ccv.addEventListener('pointerup', () => { painting = false; });
+        }
+        drawShape();
+        controls.push(ccv);
+        controls.push(numField('steps', 'Steps', 16, 2, 64, 1));
+        controls.push(numField('minPitch', 'Min', 48, 0, 127, 1));
+        controls.push(numField('maxPitch', 'Max', 72, 0, 127, 1));
+        controls.push(chkField('tie', 'Tie repeats', false));
+      } else if (toolId === 'generateStacks') {
+        const progs = HX.midiTools && HX.midiTools.STACK_PROGRESSIONS
+          ? Object.keys(HX.midiTools.STACK_PROGRESSIONS).map((k) => [k, HX.midiTools.STACK_PROGRESSIONS[k].label])
+          : [['pop', 'I – V – vi – IV']];
+        controls.push(selField('progression', 'Progression', progs, 'pop'));
+        controls.push(numField('voices', 'Voices', 4, 2, 5, 1));
+        controls.push(selField('inversion', 'Inversion', [['auto', 'Auto Voice-Lead'], ['0', 'Root'], ['1', '1st Inv'], ['2', '2nd Inv']], 'auto'));
+        controls.push(selField('voicing', 'Voicing', [['close', 'Close'], ['open', 'Open'], ['drop2', 'Drop 2'], ['spread', 'Spread']], 'close'));
+        controls.push(numField('octave', 'Octave', 4, 1, 7, 1));
       } else if (toolId === 'velocityRamp') {
         controls.push(numField('from', 'From', 50, 1, 127, 1));
         controls.push(numField('to', 'To', 115, 1, 127, 1));
@@ -1870,11 +2643,17 @@
         controls.push(numField('steps', 'Steps', 16, 1, 64, 1));
         controls.push(numField('pulses', 'Pulses', 4, 0, 64, 1));
         controls.push(numField('pitch', 'Pitch', 36, 0, 127, 1));
+        controls.push(txtField('pitches', 'Multi-Pitch', '', 'e.g. 36,38,42'));
+        controls.push(numField('accent', 'Accent %', 25, 0, 100, 5));
+        controls.push(numField('shift', 'Shift', 0, -16, 16, 1));
       } else if (toolId === 'generateSeed') {
         controls.push(numField('count', 'Notes (0 = use density)', 8, 0, 64, 1));
         controls.push(numField('minPitch', 'Min', 48, 0, 127, 1));
         controls.push(numField('maxPitch', 'Max', 72, 0, 127, 1));
         controls.push(numField('densityPct', 'Density %', 50, 5, 100, 5));
+        controls.push(numField('durMin', 'Min Dur', 0.25, 0.0625, 4, 0.0625));
+        controls.push(numField('durMax', 'Max Dur', 0.5, 0.0625, 4, 0.0625));
+        controls.push(numField('voices', 'Voices', 1, 1, 6, 1));
       } else if (toolId === 'ornament') {
         controls.push(numField('offsetBeats', 'Offset (beats)', 0.0625, 0.015625, 1, 0.0625));
         controls.push(numField('pitchOffset', 'Pitch ±', 0, -12, 12, 1));
@@ -1898,6 +2677,36 @@
           } else if (toolId === 'strum') { o.direction = fields.direction.value; o.ms = Number(fields.ms.value); }
           else if (toolId === 'arpeggiate') { o.order = fields.order.value; o.rate = Number(fields.rate.value); o.gate = Number(fields.gatePct.value) / 100; }
           else if (toolId === 'chop') { o.parts = Number(fields.parts.value); }
+          else if (toolId === 'recombine') {
+            o.mode = fields.mode.value;
+            o.rotateSteps = Number(fields.rotateSteps.value);
+            o.affectPitch = !!fields.affectPitch.checked;
+            o.affectLen = !!fields.affectLen.checked;
+            o.affectVel = !!fields.affectVel.checked;
+          } else if (toolId === 'timeWarp') {
+            o.curve = Number(fields.curve.value);
+            o.shape = fields.shape.value;
+            o.scaleLength = !!fields.scaleLength.checked;
+          } else if (toolId === 'velocityShaper') {
+            o.mode = fields.mode.value;
+            o.min = Number(fields.min.value);
+            o.max = Number(fields.max.value);
+            o.curve = Number(fields.curve.value);
+            if (fields._usePts) o.points = velShaperPts.slice();
+          } else if (toolId === 'generateShape') {
+            o.preset = fields.preset.value;
+            o.contour = shapeContour.slice();
+            o.steps = Number(fields.steps.value);
+            o.minPitch = Number(fields.minPitch.value);
+            o.maxPitch = Number(fields.maxPitch.value);
+            o.tie = !!fields.tie.checked;
+          } else if (toolId === 'generateStacks') {
+            o.progression = fields.progression.value;
+            o.voices = Number(fields.voices.value);
+            o.inversion = fields.inversion.value === 'auto' ? 'auto' : Number(fields.inversion.value);
+            o.voicing = fields.voicing.value;
+            o.octave = Number(fields.octave.value);
+          }
           else if (toolId === 'velocityRamp') { o.from = Number(fields.from.value); o.to = Number(fields.to.value); }
           else if (toolId === 'velocityRandomize') { o.min = Number(fields.min.value); o.max = Number(fields.max.value); }
           else if (toolId === 'humanizeTiming') { o.ms = Number(fields.ms.value); }
@@ -1908,11 +2717,17 @@
           else if (toolId === 'generateRhythm') {
             o.steps = Number(fields.steps.value); o.pulses = Number(fields.pulses.value);
             o.pitch = Number(fields.pitch.value);
+            if (fields.pitches && fields.pitches.value.trim()) o.pitches = fields.pitches.value.trim();
+            if (fields.accent) o.accent = Number(fields.accent.value) / 100;
+            if (fields.shift) o.shift = Number(fields.shift.value);
           } else if (toolId === 'generateSeed') {
             const cnt = Number(fields.count.value);
             o.count = cnt > 0 ? cnt : null;
             o.minPitch = Number(fields.minPitch.value); o.maxPitch = Number(fields.maxPitch.value);
             o.density = Number(fields.densityPct.value) / 100;
+            if (fields.durMin) o.durMin = Number(fields.durMin.value);
+            if (fields.durMax) o.durMax = Number(fields.durMax.value);
+            if (fields.voices) o.voices = Number(fields.voices.value);
           } else if (toolId === 'ornament') {
             applyTransform('ornament', {
               offsetBeats: Number(fields.offsetBeats.value),
@@ -1965,6 +2780,65 @@
       'data-info': 'Quantize selected notes (or all notes) to the active grid · ⌘U',
       onclick: () => quantiseNotes({ strength: state.quantStrength }),
     }, 'Quantize');
+    const quantCfgBtn = h('button.btn.sm.pr-qcfg-btn', {
+      type: 'button',
+      'aria-label': 'Quantize settings',
+      title: 'Quantize Settings (⇧⌘U)',
+      'data-info': 'Open Quantize Settings dialog: Grid, Adjust Note Start/End, and 0–100% Amount · ⇧⌘U',
+      onclick: () => openQuantizeDialog(),
+    }, '⚙');
+    const fitScaleBtn = h('button.btn.sm.pr-fit-scale-btn', {
+      type: 'button',
+      'aria-label': 'Fit notes to scale',
+      title: 'Fit selected or all notes to the active scale',
+      'data-info': 'Snap out-of-scale notes to the nearest pitch in the selected scale',
+      onclick: () => applyMidiTool('fitToScale'),
+    }, 'Fit');
+
+    /* Tuning System selector + Scala .scl/.ascl loader */
+    const tuningOpts = HX.midiTools && HX.midiTools.TUNING_SYSTEMS
+      ? Object.keys(HX.midiTools.TUNING_SYSTEMS).map((k) => h('option', { value: k }, HX.midiTools.TUNING_SYSTEMS[k].label))
+      : [h('option', { value: '12tet' }, '12-TET (Equal)')];
+    const tuningSel = h('select.pr-tuning-sel', {
+      'aria-label': 'Tuning system',
+      'data-info': 'Microtonal Tuning System (12-TET, Just Intonation, 19-TET, 24-TET, Bohlen-Pierce, Pelog, Slendro, or custom .scl/.ascl)',
+      onchange: (e) => setTuningSystem(e.target.value),
+    }, ...tuningOpts);
+    tuningSel.value = state.tuningId || '12tet';
+    const sclInput = h('input', {
+      type: 'file',
+      accept: '.scl,.ascl,text/plain',
+      hidden: true,
+      onchange: (e) => {
+        const file = e.target && e.target.files && e.target.files[0];
+        if (!file || typeof FileReader === 'undefined') return;
+        const fr = new FileReader();
+        fr.onload = () => loadScalaFile(String(fr.result || ''), file.name.replace(/\.(a?scl)$/i, ''));
+        fr.readAsText(file);
+        e.target.value = '';
+      },
+    });
+    const sclLoadBtn = h('button.btn.sm.pr-scl-btn', {
+      type: 'button',
+      'aria-label': 'Load Scala tuning file',
+      title: 'Load .scl / .ascl tuning file',
+      'data-info': 'Import a Scala (.scl) or Ableton (.ascl) microtonal tuning file',
+      onclick: () => { if (sclInput.click) sclInput.click(); },
+    }, '.scl');
+
+    /* Direct Note Chance (%) & Velocity Deviation (±velRange) controls wired to Engine 0.6.0 midi_note_edit */
+    const chanceInp = h('input.pr-mini-num', {
+      type: 'number', min: '0', max: '100', step: '5', value: '100',
+      'aria-label': 'Note chance probability percent',
+      title: 'Note Chance (0–100%)',
+      onchange: (e) => applyMidiTool('setProbability', { probability: Number(e.target.value) }),
+    });
+    const velRangeInp = h('input.pr-mini-num', {
+      type: 'number', min: '0', max: '127', step: '1', value: '0',
+      'aria-label': 'Velocity deviation range',
+      title: 'Velocity Deviation (±0–127)',
+      onchange: (e) => setVelocityDeviation(Number(e.target.value)),
+    });
 
     const opBtns = [];
     if (HX.midiOps && midiToolAvailable('legato')) {
@@ -2042,16 +2916,31 @@
         onclick: () => { if (HX.locate) HX.locate(c.start); if (HX.play) HX.play(); },
       }, '▶'));
 
+    const grooveRow = h('div.pr-side-row', { hidden: !HX.groovePool },
+      h('span.clip-lbl', null, 'Groove'));
+    if (HX.groovePool && HX.groovePool.renderClipGrooveControls) {
+      HX.groovePool.renderClipGrooveControls(grooveRow, c);
+    }
+
     const prBar = h('div.pr-bar.pr-side-box', null,
       h('div.pr-side-row', null,
         h('span.clip-lbl', null, 'Grid'),
         h('div.pr-cluster', { role: 'group', 'aria-label': 'Grid and draw mode' }, gridSel, drawBtn)),
       h('div.pr-side-row', null,
         h('span.clip-lbl', null, 'Quant'),
-        h('div.pr-cluster', { role: 'group', 'aria-label': 'Quantize controls' }, quantBtn, quantStrSel)),
+        h('div.pr-cluster', { role: 'group', 'aria-label': 'Quantize controls' }, quantBtn, quantStrSel, quantCfgBtn)),
       h('div.pr-side-row', null,
         h('span.clip-lbl', null, 'Key'),
-        h('div.pr-cluster', { role: 'group', 'aria-label': 'Scale key and mode' }, keySel, scaleSel)),
+        h('div.pr-cluster', { role: 'group', 'aria-label': 'Scale key and mode' }, keySel, scaleSel, fitScaleBtn)),
+      h('div.pr-side-row', null,
+        h('span.clip-lbl', null, 'Tune'),
+        h('div.pr-cluster', { role: 'group', 'aria-label': 'Tuning system' }, tuningSel, sclLoadBtn, sclInput)),
+      HX.groovePool ? grooveRow : null,
+      h('div.pr-side-row', null,
+        h('span.clip-lbl', null, 'Expr'),
+        h('div.pr-cluster', { role: 'group', 'aria-label': 'Chance and velocity deviation' },
+          h('label.pr-inline-lbl', null, 'Chance%', chanceInp),
+          h('label.pr-inline-lbl', null, '±Vel', velRangeInp))),
       opBtns.length ? h('div.pr-side-row.pr-ops-row', null,
         h('div.pr-cluster', { role: 'group', 'aria-label': 'Note timing and pitch transforms' }, ...opBtns)) : null,
       opBtns2.length ? h('div.pr-side-row.pr-ops-row', null,
@@ -2096,7 +2985,8 @@
       h('span.hx-bar-spacer.pr-top-spacer'),
       h('div.pr-cluster', { role: 'group', 'aria-label': 'Zoom' }, zoomOutBtn, zoomInBtn, zoomFitBtn));
 
-    const prMain = h('div.pr-main', null, prTopBar, toolPanel, body);
+    const multiClipBar = h('div.pr-multiclip-bar', { hidden: true, role: 'tablist', 'aria-label': 'Multi-clip MIDI switcher' });
+    const prMain = h('div.pr-main', null, prTopBar, multiClipBar, toolPanel, body);
     const root = h('div.pr-wrap', { tabindex: '0', role: 'region', 'aria-label': 'MIDI Piano Roll' }, side, prMain);
 
     root.addEventListener('focusin', () => { state.focused = true; });
@@ -2120,6 +3010,11 @@
     state.gridSel = gridSel;
     state.drawBtn = drawBtn;
     state.quantBtn = quantBtn;
+    state.multiClipBar = multiClipBar;
+    state.chanceInp = chanceInp;
+    state.velRangeInp = velRangeInp;
+    state.tuningSel = tuningSel;
+    renderMultiClipBar();
 
     if (HX.prMpeMulti && HX.prMpeMulti.mountExpressionLanes) {
       const baseLanes = HX.prMpeMulti.mountExpressionLanes(prMain, {
@@ -2147,6 +3042,17 @@
           target.vel = Math.max(1, Math.min(127, vel));
           const edits = target.noteId ? [{ noteId: target.noteId, velocity: target.vel }] : [];
           commitGesture(pair.track, pair.clip, 'Edit note velocity', before, { edits, afterNotes: next });
+        },
+        onReleaseVelSet: (note, rv) => {
+          const pair = currentPair();
+          if (!pair || !note) return;
+          const before = cloneNotes(pair.clip.notes);
+          const next = cloneNotes(pair.clip.notes);
+          const target = next.find((x) => x.noteId === note.noteId);
+          if (!target) return;
+          target.releaseVelocity = Math.max(0, Math.min(127, Math.round(rv)));
+          const edits = target.noteId ? [{ noteId: target.noteId, release_velocity: target.releaseVelocity, releaseVelocity: target.releaseVelocity }] : [];
+          commitGesture(pair.track, pair.clip, 'Edit release velocity', before, { edits, afterNotes: next });
         },
         onMpeChange: (note, laneId, beforePts) => { commitLaneEdit(note, laneId, beforePts); draw(); },
       });
@@ -2447,7 +3353,16 @@
     });
   }
 
+  document.addEventListener('keyup', (e) => {
+    if (e && e.key && e.key.toLowerCase() === 'e') state.eKeyDown = false;
+  }, true);
+
   HX.on('midiNotes', (cid) => { if (cid === state.clipId) { state.dirty = true; draw(); } });
+  HX.on('select', () => {
+    if (S && S.ui && Array.isArray(S.ui.clipSel) && S.ui.clipSel.length >= 2) {
+      syncMultiClipSelection(S.ui.clipSel);
+    }
+  });
   HX.on('theme', () => { state.dirty = true; });
   HX.on('drawMode', (on) => {
     if (state.drawBtn && state.drawBtn.setAttribute) {
@@ -2480,6 +3395,12 @@
     pxPerBeat,
     pageGridBeats,
     quantiseNotes,
+    openQuantizeDialog,
+    closeQuantizeDialog,
+    stretchSelected,
+    chopNoteAt,
+    setTuningSystem,
+    loadScalaFile,
     transposeSelected,
     deleteSelected,
     duplicateSelected,
@@ -2506,6 +3427,8 @@
     pickMemberChannel,
     setGhostClips,
     getGhostClips,
+    syncMultiClipSelection,
+    switchActiveClip,
     setExpressionLane,
     getExpressionLane,
     setVelocityDeviation,

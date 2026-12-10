@@ -89,7 +89,7 @@
     const seen = new Set(), out = [];
     for (let i = 0; i < arr.length; i++) {
       const v = Math.floor(Number(arr[i]));
-      if (Number.isInteger(v) && v >= 0 && v <= 15 && !seen.has(v)) { seen.add(v); out.push(v); }
+      if (Number.isInteger(v) && v >= 0 && v <= 63 && !seen.has(v)) { seen.add(v); out.push(v); }
     }
     return out.sort((a, b) => a - b);
   }
@@ -426,7 +426,7 @@
     if (action === 'stop' || action === 'again') return { action };
     if (action === 'jump') {
       const tg = normJumpTargets(explicitTargets);
-      return { action: 'jump', targets: tg.length ? tg : [(Math.max(0, Number(slotIdx) || 0) + 1) % 16] };
+      return { action: 'jump', targets: tg.length ? tg : [(Math.max(0, Number(slotIdx) || 0) + 1) % Math.max(16, totalSceneRows())] };
     }
     const group = occupancy != null && slotIdx != null ? L.findFollowGroup(occupancy, slotIdx) : null;
     if (action === 'any') {
@@ -458,7 +458,9 @@
       follow_action: fa1.action, follow_action2: fa2.action,
       follow_probability: Math.max(0, Math.min(100, 100 - c.follow.chanceA)),
       follow_count: c.follow.linked ? c.follow.multiplier : 1,
-      follow_length_bars: c.follow.linked ? 0 : Math.max(1, c.follow.bars),
+      follow_length_bars: c.follow.linked ? 0 : ((c.follow.bars > 0 || (!c.follow.beats && !c.follow.sixteenths)) ? Math.max(1, c.follow.bars) : 0),
+      follow_length_beats: c.follow.linked ? 0 : Math.max(0, Math.min(15, c.follow.beats || 0)),
+      follow_length_sixteenths: c.follow.linked ? 0 : Math.max(0, Math.min(15, c.follow.sixteenths || 0)),
     };
     if (fa1.targets && fa1.targets.length) props.jump_targets = fa1.targets;
     if (fa2.targets && fa2.targets.length) props.jump_targets2 = fa2.targets;

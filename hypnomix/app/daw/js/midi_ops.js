@@ -45,6 +45,12 @@
     if (typeof n.probability === 'number' && !isNaN(n.probability)) {
       out.probability = normalizeProbability(n.probability);
     }
+    if (n.velRange != null && n.velRange > 0) {
+      out.velRange = clamp(Math.round(Number(n.velRange)), 0, 127);
+    }
+    if (typeof n.releaseVelocity === 'number' && !isNaN(n.releaseVelocity)) {
+      out.releaseVelocity = clamp(Math.round(Number(n.releaseVelocity)), 0, 127);
+    }
     return out;
   }
 

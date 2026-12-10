@@ -256,6 +256,7 @@
     const prev = document.activeElement;
     const items = [
       { label: 'Jump to ' + loc.name, run: () => L.jumpTo(loc.id) },
+      { label: 'Loop to Next Locator', run: () => L.loopBetween(loc.id) },
       { label: 'Rename…', run: () => {
         const ans = typeof prompt === 'function' ? prompt('Rename locator:', loc.name) : null;
         if (ans != null && ans.trim() && ans.trim() !== loc.name) L.rename(loc.id, ans.trim());
@@ -361,6 +362,62 @@
       const target = list.find((l) => l.beat > cur + EPS) || null;
       if (target && HX.locate) HX.locate(target.beat);
       return target;
+    },
+
+    /* Ableton Live 12 parity: Loop Between Locators (selected locator → next locator or session end) */
+    loopBetween(id) {
+      const list = sortLocators(ensure());
+      const idx = list.findIndex((l) => l.id === id);
+      if (idx < 0 || !S.session) return null;
+      const start = list[idx].beat;
+      const next = list[idx + 1];
+      const fallbackEnd = Math.max(start + 4, (S.session.lengthBeats || (start + 16)));
+      const end = next && next.beat > start + EPS ? next.beat : fallbackEnd;
+      if (end <= start + EPS) return null;
+      if (!S.session.loop) S.session.loop = { on: true, start, end };
+      else {
+        S.session.loop.start = start;
+        S.session.loop.end = end;
+        S.session.loop.on = true;
+      }
+      if (typeof HX.setLoopRange === 'function') HX.setLoopRange(start, end, true);
+      if (typeof HX.locate === 'function') HX.locate(start);
+      if (HX.emit) HX.emit('transport');
+      touchArrange();
+      if (HX.toast) HX.toast('Looping ' + list[idx].name + (next ? ' → ' + next.name : ' → End'));
+      return { start, end, from: list[idx], to: next || null };
+    },
+
+    /* Sync lightweight DOM .locator-flag buttons in the ruler overlay so MIDI Map & Key Map can target locators */
+    syncMapTargets(container, X, topOvw, topSec) {
+      if (!container || !h || typeof document === 'undefined') return;
+      const list = sortLocators(ensure());
+      if (container.replaceChildren) container.replaceChildren();
+      else container.innerHTML = '';
+      const w = container.clientWidth || 1600;
+      for (const loc of list) {
+        const r = flagRect(loc, X, topOvw);
+        if (r.x < -120 || r.x > w + 20) continue;
+        const btn = h('button.locator-flag', {
+          type: 'button',
+          'data-locator-id': loc.id,
+          'data-midi-target': 'locator:' + loc.id,
+          'data-target-kind': 'locator',
+          'data-param': loc.id,
+          'data-label': 'Locator: ' + loc.name,
+          'aria-label': 'Jump to locator ' + loc.name,
+          title: loc.name + ' (click to jump · right-click for menu · MIDI/Key mappable)',
+          style: {
+            left: Math.max(0, r.x) + 'px',
+            top: Math.max(0, r.y) + 'px',
+            width: Math.max(16, r.w) + 'px',
+            height: Math.max(12, Math.min(topSec || 18, r.h)) + 'px',
+          },
+          onclick: (ev) => { ev.stopPropagation(); L.jumpTo(loc.id); },
+          oncontextmenu: (ev) => { ev.preventDefault(); ev.stopPropagation(); openMenu(loc, ev.clientX, ev.clientY); },
+        }, loc.name);
+        container.append(btn);
+      }
     },
 
     hitAt(x, y, X, topOvw, topSec) {
