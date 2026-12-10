@@ -30,7 +30,18 @@ import numpy as np
 import soundfile as sf
 from scipy import signal
 
+from hypnomix.core import tools
+
 DEFAULT_SR = 48000
+
+_VST3_FILENAMES: dict[str, str] = {
+    "vital": "Vital.vst3",
+    "surge_xt": "Surge XT.vst3",
+    "ob_xd": "OB-Xd.vst3",
+    "starlight": "Starlight.vst3",
+    "supermassive": "ValhallaSupermassive.vst3",
+    "bass_rift": "BassRift.vst3",
+}
 
 _VST3_CANDIDATES: dict[str, list[str]] = {
     "vital": [
@@ -53,7 +64,26 @@ _VST3_CANDIDATES: dict[str, list[str]] = {
         str(Path.home() / "Library/Audio/Plug-Ins/VST3/ValhallaSupermassive.vst3"),
         "/Library/Audio/Plug-Ins/VST3/ValhallaSupermassive.vst3",
     ],
+    "bass_rift": [
+        "/Library/Audio/Plug-Ins/VST3/BassRift.vst3",
+        str(Path.home() / "Library/Audio/Plug-Ins/VST3/BassRift.vst3"),
+    ],
 }
+
+
+def _windows_vst3_dirs() -> list[Path]:
+    dirs: list[Path] = []
+    cpf = os.environ.get("COMMONPROGRAMFILES") or os.environ.get("CommonProgramFiles")
+    if cpf:
+        dirs.append(Path(cpf) / "VST3")
+    elif sys.platform == "win32" or os.name == "nt":
+        dirs.append(Path(r"C:\Program Files\Common Files\VST3"))
+    lad = os.environ.get("LOCALAPPDATA") or os.environ.get("LocalAppData")
+    if lad:
+        dirs.append(Path(lad) / "Programs" / "Common" / "VST3")
+    elif sys.platform == "win32" or os.name == "nt":
+        dirs.append(Path.home() / "AppData" / "Local" / "Programs" / "Common" / "VST3")
+    return dirs
 
 _PEDALBOARD_PYTHONS: tuple[str, ...] = (
     sys.executable,
@@ -67,7 +97,14 @@ _EQUATOR2_PRESET_ROOTS: tuple[Path, ...] = (
 
 
 def find_plugin_path(key: str) -> str | None:
-    for p in _VST3_CANDIDATES.get(key, []):
+    cands = list(_VST3_CANDIDATES.get(key, []))
+    fname = _VST3_FILENAMES.get(key)
+    if fname:
+        for wdir in _windows_vst3_dirs():
+            cand = str(wdir / fname)
+            if cand not in cands:
+                cands.append(cand)
+    for p in cands:
         if os.path.exists(p):
             return p
     return None
@@ -89,6 +126,7 @@ def find_pedalboard_python() -> str | None:
                 [py, "-c", "import pedalboard"],
                 capture_output=True,
                 timeout=4,
+                **tools.no_window_kwargs(),
             )
             if r.returncode == 0:
                 return py
@@ -798,8 +836,8 @@ def _render_vst_role_inprocess(
             _render_voice(pedalboard.load_plugin(chosen_path), "bright_turn", notes_turn, 0.88)
 
         # Optional commercial BassRift.vst3 multiband Tube Heat + Room + Demud + Maximizer polish!
-        br_path = "/Library/Audio/Plug-Ins/VST3/BassRift.vst3"
-        if os.path.exists(br_path):
+        br_path = find_plugin_path("bass_rift")
+        if br_path and os.path.exists(br_path):
             try:
                 br = pedalboard.load_plugin(br_path)
                 br.freq_split = 160.0
@@ -929,7 +967,7 @@ def _render_via_subprocess_worker(
         f"spec = importlib.util.spec_from_file_location('_hx_vst_worker', {this_file!r})\n"
         "V = importlib.util.module_from_spec(spec)\n"
         "spec.loader.exec_module(V)\n"
-        f"job = json.loads(Path({str(payload_path)!r}).read_text())\n"
+        f"job = json.loads(Path({str(payload_path)!r}).read_text(encoding='utf-8'))\n"
         "res = {}\n"
         "for role, notes in job['roles'].items():\n"
         "    st, eng = V._render_vst_role_inprocess(role, notes, job['bpm'], job['dur_sec'], job['sr'], genre=job.get('genre', 'dubstep'))\n"
@@ -937,9 +975,9 @@ def _render_via_subprocess_worker(
         "        p = Path(job['out_dir']) / f'vst_{role}.wav'\n"
         "        sf.write(str(p), st.astype('float32'), job['sr'], subtype='PCM_24')\n"
         "        res[role] = {'path': str(p), 'engine': eng}\n"
-        f"Path({str(out_manifest)!r}).write_text(json.dumps(res))\n"
+        f"Path({str(out_manifest)!r}).write_text(json.dumps(res), encoding='utf-8')\n"
     )
-    subprocess.run([pb_python, "-c", worker_code], check=True, timeout=240, capture_output=True)
+    subprocess.run([pb_python, "-c", worker_code], check=True, timeout=240, capture_output=True, **tools.no_window_kwargs())
     if not out_manifest.exists():
         return {}
     raw = json.loads(out_manifest.read_text(encoding="utf-8"))

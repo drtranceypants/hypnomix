@@ -9,6 +9,7 @@ at 120 BPM, 4/4; audio sits at its exact time either way), markers and playlists
 
 A stereo track is kept there as two mono files (Name.L, Name.R): both are carried, as one stereo region.
 """
+import math
 import re
 from pathlib import Path
 
@@ -44,33 +45,68 @@ def _index(folder):
     return found
 
 
+def _valid_rate(raw, default=48000):
+    if raw is None or isinstance(raw, bool):
+        return default
+    try:
+        fv = float(raw)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    if not math.isfinite(fv):
+        return default
+    iv = int(round(fv))
+    return iv if 8000 <= iv <= 384000 else default
+
+
 def read(path):
     path = Path(path).expanduser().resolve()
     data = engine_tools.run("hypnomix-ptdump", path)
-    rate = int(data.get("rate") or 48000)
+    if not isinstance(data, dict):
+        raise ValueError("session dump did not return a JSON object")
+    rate = _valid_rate(data.get("rate"), 48000)
     folder = path.parent
     audio_dir = folder / "Audio Files"
+    audio_root = audio_dir.resolve()
     files = {}
     index = None
 
     def locate(name):
         nonlocal index
-        if not name:
+        if not name or not isinstance(name, str):
             return None
         if name in files:
             return files[name]
-        p = audio_dir / name
-        if not p.is_file():
-            if index is None:
-                index = _index(folder)
-            p = index.get(name.lower()) or audio_dir / Path(name).name    # not found: named in the report
+        norm = name.replace("\\", "/")
+        raw_p = Path(norm)
+        if raw_p.is_absolute() or re.match(r"^[A-Za-z]:", norm) or ".." in raw_p.parts:
+            files[name] = None
+            return None
+        cand = (audio_dir / raw_p).resolve()
+        try:
+            cand.relative_to(audio_root)
+        except ValueError:
+            files[name] = None
+            return None
+        if cand.is_file():
+            files[name] = cand
+            return cand
+        if index is None:
+            index = _index(folder)
+        base = raw_p.name
+        if not base or base in (".", ".."):
+            files[name] = None
+            return None
+        p = index.get(base.lower()) or (audio_dir / base)    # not found: named in the report
         files[name] = p
         return p
 
     from hypnomix.project.importer import Budget
     budget = Budget(path.name)
-    tracks, order, empty = {}, [], 0
+    tracks, order, empty, malformed = {}, [], 0, 0
     for t in data.get("tracks", []):
+        if not isinstance(t, dict):
+            malformed += 1
+            continue
         name = t.get("name") or f"Audio {t.get('index', 0) + 1}"
         key = re.sub(r"\.(L|R)$", "", name)              # a stereo track's two mono halves are one track
         tr = tracks.get(key)
@@ -78,14 +114,30 @@ def read(path):
             budget.add(tracks=1)
             tr = tracks[key] = dict(name=key, kind="audio", regions=[], midi=[], notes=[])
             order.append(key)
-        r = t.get("region") or {}
+        r = t.get("region")
+        if not isinstance(r, dict):
+            empty += 1
+            continue
         if not r.get("length"):
             empty += 1
             continue
+        if "start" not in r or r.get("start") is None:
+            malformed += 1
+            continue
+        try:
+            start_val = float(r["start"])
+            off_val = float(r.get("offset", 0) or 0)
+            len_val = float(r["length"])
+        except (TypeError, ValueError, OverflowError):
+            malformed += 1
+            continue
+        if not (math.isfinite(start_val) and math.isfinite(off_val) and math.isfinite(len_val)) or len_val <= 0:
+            malformed += 1
+            continue
         budget.add(regions=1)
         f = locate(r.get("file"))
-        reg = dict(name=r.get("name") or "", file=f, position=r["start"] / rate, start=r.get("offset", 0) / rate,
-                   length=r["length"] / rate)
+        reg = dict(name=r.get("name") or "", file=f, position=start_val / rate, start=off_val / rate,
+                   length=len_val / rate)
         # the other half of a stereo pair at the same place: one stereo region, both files' channels
         twin = next((x for x in tr["regions"] if abs(x["position"] - reg["position"]) < 1 / rate and
                      abs(x["length"] - reg["length"]) < 1 / rate and x.get("pair") is None and x["file"] != f), None)
@@ -136,6 +188,7 @@ def read(path):
                 markers=(markers, None),
                 tempo=(tempo, "tempo and time signature changes: the session-info text gives one of each (the "
                               "first), used for the whole session. " + midi_basis))
+    warnings = [f"{malformed} malformed region(s) skipped"] if malformed else []
     return dict(name=path.stem, source=path, daw=f".ptx session (version {data.get('version', '?')})", rate=rate,
-                bpm=120.0, tempo=[], num=4, den=4, markers=[], tracks=out, not_carried=not_carried, warnings=[],
+                bpm=120.0, tempo=[], num=4, den=4, markers=[], tracks=out, not_carried=not_carried, warnings=warnings,
                 tempo_assumed=True, gaps=gaps)

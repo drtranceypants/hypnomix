@@ -131,6 +131,7 @@
   color: var(--acc);
   border: 1px solid var(--acc);
   border: 1px solid color-mix(in srgb, var(--acc) 40%, var(--line2));
+  -webkit-user-select: none;
   user-select: none;
 }
 

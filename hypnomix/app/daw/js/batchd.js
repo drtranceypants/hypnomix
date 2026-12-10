@@ -22,7 +22,7 @@
 
   /* ── 1. Click and count-in ── */
   const T = HX.T || (HX.T = {});
-  if (T.clickGainDb == null) T.clickGainDb = 0;
+  if (T.clickGainDb == null) T.clickGainDb = -12;
   if (T.clickRecordOnly == null) T.clickRecordOnly = false;
   if (T.clickEmphasis == null) T.clickEmphasis = true;
   if (T.countInBars == null) T.countInBars = 0;
@@ -102,8 +102,9 @@
     const en = h('input', { type: 'checkbox', 'aria-label': 'Click enabled' });
     en.checked = !!T.metro;
     en.addEventListener('change', () => B.setClick({ enabled: en.checked }).catch((e) => HX.toast && HX.toast(e.message)));
-    const dbVal = h('span.num', { text: (T.clickGainDb || 0).toFixed(1) + ' dB' });
-    const lvl = h('input', { type: 'range', min: '-40', max: '6', step: '0.5', value: String(T.clickGainDb || 0), 'aria-label': 'Click level (dB)' });
+    const curGainDb = (typeof T.clickGainDb === 'number' && isFinite(T.clickGainDb)) ? T.clickGainDb : -12;
+    const dbVal = h('span.num', { text: curGainDb.toFixed(1) + ' dB' });
+    const lvl = h('input', { type: 'range', min: '-40', max: '6', step: '0.5', value: String(curGainDb), 'aria-label': 'Click level (dB)' });
     lvl.addEventListener('input', () => { dbVal.textContent = Number(lvl.value).toFixed(1) + ' dB'; });
     lvl.addEventListener('change', () => B.setClick({ gain_db: Number(lvl.value) }).catch((e) => HX.toast && HX.toast(e.message)));
     const rec = h('input', { type: 'checkbox', 'aria-label': 'Click only while recording' });

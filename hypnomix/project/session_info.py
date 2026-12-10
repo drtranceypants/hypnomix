@@ -8,6 +8,7 @@ Supports tab-separated tables (with or without padding spaces) and time values i
   - bars|beats       (bar|beat|ticks at 960 ticks per beat, using TEMPO and METER if present)
 """
 from pathlib import Path
+import math
 import re
 
 from hypnomix.project.model import Clip, Marker, Project, Take, Track, quarters_per_bar
@@ -139,7 +140,8 @@ def _tempo_in_row(cols, col):
 
 def _positive(text):
     try:
-        return float(text.strip().split()[0]) > 0
+        v = float(text.strip().split()[0])
+        return math.isfinite(v) and v > 0
     except (ValueError, IndexError):
         return False
 
@@ -187,7 +189,7 @@ def _parse_fps(text):
     drop = bool(text) and "drop" in text.lower() and "non" not in text.lower()
     m = re.search(r"(\d+(?:\.\d+)?)", text or "")
     v = float(m.group(1)) if m else 30.0
-    return (v if v > 0 else 30.0), drop
+    return (v if math.isfinite(v) and v > 0 else 30.0), drop
 
 
 def _tc_seconds(hh, mm, ss, ff, fps, drop):
@@ -324,8 +326,9 @@ def read(path, audio_dir=None):
             k, v = k.strip().upper(), v.strip()
             if k == "SAMPLE RATE":
                 try:
-                    sr = int(round(float(v.split()[0])))
-                except (ValueError, IndexError):
+                    sr_val = float(v.split()[0])
+                    sr = int(round(sr_val)) if math.isfinite(sr_val) else 0
+                except (ValueError, IndexError, OverflowError):
                     sr = 0
                 if sr <= 0:
                     sr = 44100
@@ -337,7 +340,7 @@ def read(path, audio_dir=None):
             elif k == "TEMPO":
                 try:
                     t_val = float(v.split()[0])
-                    if t_val > 0:
+                    if math.isfinite(t_val) and t_val > 0:
                         tempo = t_val
                 except (ValueError, IndexError):
                     pass
@@ -391,7 +394,7 @@ def read(path, audio_dir=None):
                     if k.strip().upper() == "TEMPO":
                         try:
                             t_val = float(v.strip().split()[0])
-                            if t_val > 0:
+                            if math.isfinite(t_val) and t_val > 0:
                                 tempo = t_val
                         except (ValueError, IndexError):
                             pass

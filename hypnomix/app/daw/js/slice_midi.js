@@ -71,26 +71,110 @@
     return out;
   }
 
+  function resolveSessionDir() {
+    const sess = (S && S.session) || {};
+    const direct = sess.dir || sess.folder || sess.sessionDir || sess.session_dir;
+    if (typeof direct === 'string' && direct.trim()) {
+      return direct.trim().replace(/[\\/]+$/, '');
+    }
+    const raw = String(
+      sess.path || sess.sessionPath || HX.engineSessionPath || (HX.engineState && HX.engineState.session) || ''
+    ).trim();
+    if (!raw) return '';
+    const stripped = raw.replace(/[\\/]+$/, '');
+    if (/[\\/][^\\/]+\.[A-Za-z]{3,8}$/.test(stripped)) {
+      return stripped.replace(/[\\/][^\\/]+$/, '');
+    }
+    return stripped;
+  }
+
+  function hasTool(name) {
+    if (!HX.mcp) return false;
+    if (typeof HX.mcp.has === 'function') return HX.mcp.has(name);
+    if (Array.isArray(HX.mcp.tools) && HX.mcp.tools.length) return HX.mcp.tools.includes(name);
+    return true;
+  }
+
+  function beatsToSamples(beats) {
+    if (typeof HX.beatsToSamples === 'function') return HX.beatsToSamples(beats);
+    const sess = (S && S.session) || {};
+    const sr = Number(sess.sampleRate) || 48000;
+    const bpm = Number(sess.tempo || sess.bpm) || 120;
+    return Math.max(0, Math.round((Number(beats) || 0) * ((sr * 60) / bpm)));
+  }
+
+  function beatsToBbt(beats) {
+    const sig = (S && S.session && (S.session.sig || S.session.meter)) || [4, 4];
+    const num = Number(sig[0]) || 4;
+    const den = Number(sig[1]) || 4;
+    const qPerUnit = 4 / den;
+    const qPerBar = num * qPerUnit;
+    const b = Math.max(0, Number(beats) || 0);
+    const barIdx = Math.floor(b / qPerBar + 1e-9);
+    const rem = Math.max(0, b - barIdx * qPerBar);
+    return { bar: barIdx + 1, beat: 1 + rem / qPerUnit };
+  }
+
+  function buildMidiImportJson(notes, isDrum) {
+    if (HX.pianoRoll && typeof HX.pianoRoll.notesToImportJson === 'function') {
+      const built = HX.pianoRoll.notesToImportJson(notes || []);
+      if (built && Array.isArray(built.midi_events)) return built;
+    }
+    const sig = (S && S.session && (S.session.sig || S.session.meter)) || [4, 4];
+    const num = Number(sig[0]) || 4;
+    const den = Number(sig[1]) || 4;
+    const qPerUnit = 4 / den;
+    const qPerBar = num * qPerUnit;
+    const events = (notes || []).map((n) => {
+      const start = Math.max(0, Number(n.t) || 0);
+      let bar = Math.floor(start / qPerBar + 1e-9);
+      const rem = Math.max(0, start - bar * qPerBar);
+      bar += 1;
+      return {
+        bar,
+        b: 1 + rem / qPerUnit,
+        n: Math.max(0, Math.min(127, Math.round(n.pitch != null ? n.pitch : 60))),
+        v: Math.max(1, Math.min(127, Math.round(n.vel != null ? n.vel : 100))),
+        l: Math.max(1 / 64, Number(n.len) || 0.25),
+        channel: typeof n.channel === 'number' ? Math.max(1, Math.min(16, Math.round(n.channel))) : 1,
+      };
+    }).sort((a, b) => a.bar - b.bar || a.b - b.b);
+    const payload = {
+      ticks_per_quarter: 960,
+      time_signature: num + '/' + den,
+      channel_base: 'one',
+      midi_events: events,
+    };
+    if (isDrum) payload.is_drum_mode = true;
+    return payload;
+  }
+
   async function requestEvents(action, mode, clip) {
     const bpm = (S && S.session && Number(S.session.tempo || S.session.bpm)) || 120;
-    const canLive = !!(HX.api && HX.api.inApp && typeof HX.api.post === 'function' && clip && clip.source);
+    const clipPath = clip && (clip.path || clip.sourcePath || clip.source);
+    const sessionDir = resolveSessionDir();
+    const canLive = !!(HX.api && HX.api.inApp && typeof HX.api.post === 'function' && clipPath);
     if (canLive) {
       try {
-        const res = await HX.api.post('/api/daw/audio-to-midi', {
+        const payload = {
           action,
           mode,
           bpm,
           max_slices: MAX_SLICES,
-          path: clip.source,
-        });
+          path: clipPath,
+        };
+        if (sessionDir) payload.session_dir = sessionDir;
+        const res = await HX.api.post('/api/daw/audio-to-midi', payload);
         if (res && res.ok && Array.isArray(res.notes) && res.notes.length) {
-          return res.notes;
+          const engine = (typeof res.engine === 'string' && res.engine) ? res.engine : 'builtin';
+          return { notes: res.notes, engine };
         }
       } catch (_) {
         /* fall back to local clip-based synthesis */
       }
     }
-    return action === 'slice' ? demoSliceNotes(clip, mode) : demoConvertNotes(clip, mode);
+    const notes = action === 'slice' ? demoSliceNotes(clip, mode) : demoConvertNotes(clip, mode);
+    return { notes, engine: 'demo' };
   }
 
   function buildMidiTrackSpec(srcTrack, clip, labelSuffix, events) {
@@ -159,12 +243,109 @@
           if (HX.log) HX.log('mock', (v ? 'slice_midi_add ' : 'slice_midi_remove ') + JSON.stringify({ id: (v || op.after || {}).id }));
           return;
         }
+        if (HX.preserveHistoryWindow) HX.preserveHistoryWindow(4000);
         if (v) {
-          const res = await HX.mcp.call('tracks_add', { type: 'midi', count: 1 });
-          const made = res && res.created && res.created.routes && res.created.routes[0];
-          const id = res && (res.id || (res.ids && res.ids[0]) || (made && made.id));
-          if (id) v.id = id;
-        } else if (op.after && op.after.id && HX.mcp.has && HX.mcp.has('track_remove')) {
+          const addArgs = { type: 'midi', count: 1 };
+          if (v.name) addArgs.name = v.name;
+          const res = await HX.mcp.call('tracks_add', addArgs);
+          const made = res && (
+            (res.created && res.created.routes && res.created.routes[0])
+            || (res.created && res.created.route)
+            || res.route
+            || res.track
+          );
+          const id = res && (
+            res.id
+            || res.trackId
+            || res.track_id
+            || res.routeId
+            || res.route_id
+            || (res.ids && res.ids[0])
+            || (made && (made.id || made.routeId || made.route_id))
+          );
+          if (id) {
+            v.id = String(id);
+            v.real = true;
+          }
+          if (v.id && v.name) {
+            try {
+              if (hasTool('track_rename')) {
+                await HX.mcp.call('track_rename', { id: v.id, newName: v.name });
+              } else if (Array.isArray(HX.mcp.tools) && HX.mcp.tools.includes('track_set_name')) {
+                await HX.mcp.call('track_set_name', { id: v.id, track_id: v.id, name: v.name });
+              }
+            } catch (e) {
+              if (HX.log) HX.log('err', 'track_rename · ' + (e && e.message ? e.message : String(e)));
+            }
+          }
+          const clip = v.clips && v.clips[0];
+          if (v.id && clip) {
+            const isDrum = !!(op && op.key === 'convert:drums');
+            const midiJson = buildMidiImportJson(clip.notes || [], isDrum);
+            const startBeat = Number(clip.start) || 0;
+            const lenBeats = Math.max(0.25, Number(clip.len) || 4);
+            const startSample = beatsToSamples(startBeat);
+            const endSample = Math.max(startSample + 1, beatsToSamples(startBeat + lenBeats));
+            const sBbt = beatsToBbt(startBeat);
+            const eBbt = beatsToBbt(startBeat + lenBeats);
+            const clipName = clip.name || v.name || 'MIDI';
+            let r = null;
+            let regionId = null;
+            if (hasTool('midi_note_import_json_to_new_region_samples')) {
+              r = await HX.mcp.call('midi_note_import_json_to_new_region_samples', {
+                trackId: String(v.id),
+                name: clipName,
+                startSample,
+                endSample,
+                midi: midiJson,
+              });
+              regionId = r && ((r.region && (r.region.regionId || r.region.id)) || r.regionId || r.id);
+            } else if (hasTool('midi_note_import_json_to_new_region_bbt')) {
+              r = await HX.mcp.call('midi_note_import_json_to_new_region_bbt', {
+                trackId: String(v.id),
+                name: clipName,
+                startBar: sBbt.bar,
+                startBeat: sBbt.beat,
+                endBar: eBbt.bar,
+                endBeat: eBbt.beat,
+                midi: midiJson,
+              });
+              regionId = r && ((r.region && (r.region.regionId || r.region.id)) || r.regionId || r.id);
+            } else if ((hasTool('midi_region_add_samples') || hasTool('midi_region_add_bbt')) && hasTool('midi_note_import_json_into_region')) {
+              const regRes = hasTool('midi_region_add_samples')
+                ? await HX.mcp.call('midi_region_add_samples', {
+                    trackId: String(v.id),
+                    name: clipName,
+                    startSample,
+                    endSample,
+                  })
+                : await HX.mcp.call('midi_region_add_bbt', {
+                    trackId: String(v.id),
+                    name: clipName,
+                    startBar: sBbt.bar,
+                    startBeat: sBbt.beat,
+                    endBar: eBbt.bar,
+                    endBeat: eBbt.beat,
+                  });
+              regionId = regRes && ((regRes.region && (regRes.region.regionId || regRes.region.id)) || regRes.regionId || regRes.id);
+              if (regionId) {
+                r = await HX.mcp.call('midi_note_import_json_into_region', {
+                  regionId: String(regionId),
+                  midi: midiJson,
+                });
+              }
+            }
+            if (regionId || r) {
+              if (regionId) clip.id = String(regionId);
+              clip.real = true;
+              clip.pos = startSample;
+              clip.lenS = Math.max(1, endSample - startSample);
+              v.real = true;
+              if (HX.select) HX.select(v.id, clip.id);
+              if (HX.emit) HX.emit('session-light');
+            }
+          }
+        } else if (op.after && op.after.id && hasTool('track_remove')) {
           await HX.mcp.call('track_remove', { track_id: op.after.id, confirm: true });
         }
       },
@@ -173,8 +354,12 @@
 
   async function runWorkflow(action, mode, srcTrack, clip, labelSuffix) {
     if (!clip || clip.kind !== 'audio') return null;
-    const events = await requestEvents(action, mode, clip);
+    const result = await requestEvents(action, mode, clip);
+    const events = Array.isArray(result) ? result : ((result && result.notes) || []);
+    const engine = (result && typeof result.engine === 'string' && result.engine) ? result.engine : 'builtin';
     const trackSpec = buildMidiTrackSpec(srcTrack, clip, labelSuffix, events);
+    trackSpec.engine = engine;
+    if (trackSpec.clips && trackSpec.clips[0]) trackSpec.clips[0].engine = engine;
     const commitLabel = labelSuffix + ': ' + (clip.name || 'clip');
     await HX.commit(commitLabel, [{
       trackId: '',
@@ -185,7 +370,8 @@
       before: null,
       after: trackSpec,
     }]);
-    if (HX.toast) HX.toast(commitLabel + ' (' + events.length + ' notes)');
+    const engineLabel = engine === 'basic_pitch' ? 'Basic Pitch' : (engine === 'builtin' ? 'built-in' : 'demo');
+    if (HX.toast) HX.toast(commitLabel + ' (' + events.length + ' notes · ' + engineLabel + ')');
     return trackSpec;
   }
 
@@ -198,12 +384,20 @@
     },
     menuItems(t, c) {
       if (!c || c.kind !== 'audio') return [];
-      return [
+      const items = [
         { label: 'Slice to MIDI Track', run: () => HX.sliceMidi.sliceClip(t, c, 'transients') },
         { label: 'Audio → Drums', run: () => HX.sliceMidi.convertClip(t, c, 'drums') },
         { label: 'Audio → Melody', run: () => HX.sliceMidi.convertClip(t, c, 'melody') },
         { label: 'Audio → Harmony', run: () => HX.sliceMidi.convertClip(t, c, 'harmony') },
       ];
+      if (HX.stemSeparate && typeof HX.stemSeparate.menuItems === 'function') {
+        const stemItems = HX.stemSeparate.menuItems(t, c);
+        if (Array.isArray(stemItems) && stemItems.length) {
+          if (!stemItems[0] || !stemItems[0].sep) items.push({ sep: true });
+          stemItems.forEach((si) => { if (si) items.push(si); });
+        }
+      }
+      return items;
     },
     inspectorRows(t, c) {
       if (!h || !c || c.kind !== 'audio') return [];

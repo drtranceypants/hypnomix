@@ -3625,7 +3625,7 @@
       if (autoCfg.rhythmicReturn) state.rhythmicReturn = autoCfg.rhythmicReturn;
       if (autoCfg.bars) {
         state.slowMoBars = autoCfg.bars;
-        state.slowMoSpeed = slowMoBarsToSlider(autoCfg.bars);
+        state.slowMoSpeed = slowMoSpeedFromBars(autoCfg.bars);
       }
       if (autoCfg.preset && SLOW_MO_PRESETS[autoCfg.preset]) {
         state.slowMoPreset = autoCfg.preset;

@@ -1122,7 +1122,12 @@
   /* ── 7. the browser's plug-in lists from the engine ── */
   let mockItems = null, mockCounts = null;
   const MOCK_ONLY = ['proj', 'user', 'other'];
-  const isHx = (p) => /^HypnoMix\b/i.test(p.name) || /hypnomix/i.test(p.creator || '');
+  const NATIVE_INST_RE = /^(?:HypnoMix\s+)?(?:HypnoBass|Simpler|Sampler)$/i;
+  const NATIVE_AFX_RE = /^(?:HypnoMix\s+)?(?:HypnoMaster|HypnoChannel|HypnoVocal|HypnoBalance|The Hypnotizer|HypnoJam)$/i;
+  const isHxNativeInst = (p) => NATIVE_INST_RE.test(String((p && p.name) || '').trim());
+  const isHxNativeAfx = (p) => NATIVE_AFX_RE.test(String((p && p.name) || '').trim());
+  const isHxNative = (p) => isHxNativeInst(p) || isHxNativeAfx(p);
+  const isHx = (p) => /^HypnoMix\b/i.test((p && p.name) || '') || /hypnomix/i.test((p && (p.creator || p.maker)) || '') || isHxNative(p);
   const itemName = (x) => (typeof x === 'string' ? x : (x && x.name) || '');
   function mergeBuiltin(builtins, engineNames) {
     const base = Array.isArray(builtins) ? builtins.slice() : [];
@@ -1140,27 +1145,49 @@
       /* what each one is, in 1 to 3 words, and what its own files declare (units, defaults, groups, presets) */
       try { L.plugInfo = HX.api.inApp ? await HX.api.post('/api/daw/plugins', {}) : null; } catch (e) { L.plugInfo = null; HX.log('err', 'plug-in descriptions · ' + e.message); }
       const what = (L.plugInfo && L.plugInfo.what) || {};
-      all.forEach((p) => { const w = what[p.pluginId] || {}; p.what = w.what || ''; p.mpe = w.mpe || ''; });
+      all.forEach((p) => {
+        const w = what[p.pluginId] || {};
+        p.what = w.what || '';
+        p.mpe = w.mpe || '';
+        if (w.description) p.description = w.description;
+        if (w.category) p.nativeCategory = w.category;
+        if (Array.isArray(w.tags)) p.tags = w.tags;
+      });
       L.plugins = all;
       const B = HX.BROWSER;
       if (!mockItems) { mockItems = Object.assign({}, B.items); mockCounts = [...B.cats, ...B.places].map((c) => c.n); }
       /* project/user/other-app places are populated from disk, never from mock placeholders */
       MOCK_ONLY.forEach((k) => { B.items[k] = []; });
       const name = (p) => p.name;
-      const fx = all.filter((p) => p.isEffect && !p.isInstrument && !isHx(p)).map(name).sort();
-      const inst = all.filter((p) => p.isInstrument).map(name).sort();
-      const hx = all.filter((p) => isHx(p) && !p.isInstrument).map(name).sort();   // HypnoMix's instruments (Simpler, Sampler) are listed under Instruments
+      const fx = all.filter((p) => (p.isEffect && !p.isInstrument && !isHx(p)) || isHxNativeAfx(p)).map(name).sort();
+      const inst = all.filter((p) => p.isInstrument || isHxNativeInst(p)).map(name).sort();
+      const hx = all.filter((p) => isHx(p) && !p.isInstrument && !isHxNativeInst(p)).map(name).sort();   // HypnoMix's instruments (HypnoBass, Simpler, Sampler) are listed under Instruments
       B.items.afx = mergeBuiltin(mockItems.afx, fx);
       if (HX.midiFx && Array.isArray(HX.midiFx.CATALOG)) {
         B.items.mfx = HX.midiFx.CATALOG.map((d) => ({ name: d.name, midiFxType: d.type, cat: 'MIDI FX', type: 'Built-in', sub: 'MIDI FX' }));
       }
-      B.items.plug = all.filter((p) => !isHx(p)).map((p) => p.name + ' (' + (p.typeLabel || p.type) + ')').sort();
+      B.items.plug = all.filter((p) => !isHx(p) || isHxNative(p)).map((p) => p.name + ' (' + (p.typeLabel || p.type) + ')').sort();
       B.items.hx = [...hx, 'Scan session…', 'Vocal level check'];
       B.items.inst = mergeBuiltin(mockItems.inst, inst);
       [...B.cats, ...B.places].forEach((c) => { if (B.items[c.id]) c.n = B.items[c.id].length; });
       if (HX.sounds) HX.sounds.fill();          // the app's real Sounds, Drums, Clips, Samples and places (js/browser.js)
       HX.emit('browser');
     } catch (e) { HX.log('err', 'plugin_list_available · ' + e.message); }
+  }
+  async function refreshPlugins() {
+    L.plugsReady = null;
+    L.plugins = null;
+    const req = loadPlugins();
+    L.plugsReady = req;
+    await req;
+    HX.emit('plugins-refreshed', L.plugins || []);
+    return L.plugins || [];
+  }
+  L.refreshPlugins = refreshPlugins;
+  if (HX.live && (typeof HX.live === 'function' || typeof HX.live === 'object')) {
+    HX.live.refreshPlugins = refreshPlugins;
+  } else {
+    HX.live = { refreshPlugins };
   }
   function restoreMockBrowser() {
     if (!mockItems) return;
@@ -1177,6 +1204,9 @@
   };
   /* what a plug-in is, in 1 to 3 words ("room reverb"), by the name the browser or a device shows; '' when unknown */
   L.whatFor = function (n) { const p = L.pluginByName(n); return (p && p.what) || ''; };
+  /* plain-English description and tags for native HypnoMix plug-ins; '' / [] when unknown */
+  L.descFor = function (n) { const p = L.pluginByName(n); return (p && p.description) || ''; };
+  L.tagsFor = function (n) { const p = L.pluginByName(n); return (p && Array.isArray(p.tags) && p.tags) || []; };
   /* short MPE note for the engine's built-in instruments; '' for every other plug-in */
   L.mpeFor = function (n) { const p = L.pluginByName(n); return (p && p.mpe) || ''; };
   /* a preset of the plug-in (or its declared defaults) as ONE undo step: every value goes to the engine */

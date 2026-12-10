@@ -23,6 +23,7 @@ import numpy as np
 import soundfile as sf
 
 from hypnomix.app import daw_render
+from hypnomix.core import tools
 
 MODELS_ROOT = Path.home() / ".hypnomix" / "models"
 
@@ -80,6 +81,7 @@ def _python_has_module(py_exe: str, mod: str) -> bool:
             [py_exe, "-c", f"import importlib.util, sys; sys.exit(0 if importlib.util.find_spec({mod!r}) else 1)"],
             capture_output=True,
             timeout=5,
+            **tools.no_window_kwargs(),
         )
         return r.returncode == 0
     except Exception:
@@ -211,7 +213,7 @@ def render_local_ai_audio_stem(
             f"sf.write({str(raw_wav)!r}, audio, model.config.audio_encoder.sampling_rate)\n"
         )
         try:
-            subprocess.run([py_exe, "-c", code], check=True, timeout=300, capture_output=True)
+            subprocess.run([py_exe, "-c", code], check=True, timeout=300, capture_output=True, **tools.no_window_kwargs())
         except Exception as e:
             return {
                 "ok": False,

@@ -33,6 +33,8 @@
   const LS_EXT_BANK = 'hx.companion.extBank';
   const LS_PUSH2_CURVE = 'hx.companion.push2Curve';
   const LS_LAYOUT = 'hx.companion.layout';
+  const LS_LOOPER_TOUR_PREFIX = 'hx.looper.padTourSeen.';
+  const PAD_CONTROLLER_RE = /\b(push\s*[23]?|launchpad|launchkey|launch\s*control|apc|maschine|mpc|mpd|lpd8|mpk|beatstep|padkontrol|nanopad|atom|quneo|linnstrument|drum\s*pad|midi\s*pad|pad\b)/i;
 
   const LOOPER_HOLD_DELETE_MS = 650;
   const LOOPER_DOUBLE_TAP_MS = 320;
@@ -714,6 +716,7 @@
   const st = {
     selectedController: CONTROLLERS[savedCtrl] ? savedCtrl : 'push3',
     mounted: false,
+    previousView: 'arrange',
     hostEl: null,
     rootEl: null,
     rafId: null,
@@ -1216,7 +1219,11 @@
 
     syncMenuButtonUI();
     if (menu.open) renderMenuPopoverContents();
-    if (st.mounted) syncSurfaceUI();
+    syncLooperTourConnectionState();
+    if (st.mounted) {
+      syncSurfaceUI();
+      if (st.mode === 'looper') maybePromptLooperTour();
+    }
   }
 
   /* ── Incoming External MIDI CC Routing (Backend + Web MIDI) ── */
@@ -2631,6 +2638,7 @@
     syncInstrumentDeckUI();
     renderPadMatrix();
     renderCanvasNow();
+    if (modeId === 'looper') maybePromptLooperTour();
   }
 
   function setPedalboardView(view) {
@@ -3265,6 +3273,11 @@
 
         pad.style.setProperty('--pad-rgb', rgb[0] + ',' + rgb[1] + ',' + rgb[2]);
         pad.textContent = label;
+        const cleanPadLabel = label ? String(label).replace(/\s+/g, ' ').trim() : '';
+        pad.setAttribute(
+          'aria-label',
+          cleanPadLabel ? (cleanPadLabel + ' (Row ' + (r + 1) + ' Col ' + (c + 1) + ')') : ('Pad Row ' + (r + 1) + ' Col ' + (c + 1))
+        );
         pad.classList.toggle('is-root-pad', !!fb.isRoot);
         pad.classList.toggle('is-src-active', !!fb.activeSource);
 
@@ -3378,7 +3391,12 @@
         closeLayoutMenu();
       };
       ui.layoutDocKey = (e) => {
-        if (ui.layoutMenuOpen && e && e.key === 'Escape') closeLayoutMenu();
+        if (ui.layoutMenuOpen && e && e.key === 'Escape' && !e.shiftKey) {
+          if (typeof e.preventDefault === 'function') e.preventDefault();
+          if (typeof e.stopPropagation === 'function') e.stopPropagation();
+          if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+          closeLayoutMenu();
+        }
       };
       if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
         document.addEventListener('pointerdown', ui.layoutDocPointer);
@@ -3692,9 +3710,18 @@
       className: 'cc-btn' + (st.showLooperLcd ? ' is-active' : ''),
       'data-looper-lcd-toggle': 'true',
       'aria-pressed': String(!!st.showLooperLcd),
-      title: 'Toggle on-screen Push 3 960×160 LCD recreation (physical Push 3 OLED always stays live)',
+      title: 'Toggle on-screen Push LCD preview (physical hardware screen always stays live)',
       text: st.showLooperLcd ? 'Hide LCD' : 'Show LCD',
       onclick: () => toggleLooperLcd(),
+    });
+
+    ui.looperTourBtn = el('button', {
+      type: 'button',
+      className: 'cc-btn cc-looper-tour-btn',
+      'data-looper-tour-trigger': 'true',
+      title: 'Start a guided Looper Mode tour tailored to your controller',
+      text: '? Tour',
+      onclick: () => startLooperTour(),
     });
 
     ui.looperBar = el('div', { className: 'cc-looper-bar' },
@@ -3708,7 +3735,8 @@
       looperLayoutGroup,
       ui.looperKitSelect,
       ui.looperSynthSelect,
-      ui.looperLcdToggleBtn
+      ui.looperLcdToggleBtn,
+      ui.looperTourBtn
     );
 
     ui.looperFxPanel = el('section', {
@@ -4091,6 +4119,7 @@
           className: 'cc-pad',
           'data-row': String(r),
           'data-col': String(c),
+          'aria-label': 'Pad Row ' + (r + 1) + ' Col ' + (c + 1),
         });
         pad.style.setProperty('--pad-rgb', '48,58,76');
         pad.style.setProperty('--hold-pct', '0%');
@@ -5337,7 +5366,10 @@
           st.layout = info.layout;
           if (info.layout.startsWith('looper_')) st.lastLooperLayout = info.layout;
           if (info.mode) st.mode = info.mode;
-          if (st.mounted) syncSurfaceUI();
+          if (st.mounted) {
+      syncSurfaceUI();
+      if (st.mode === 'looper') maybePromptLooperTour();
+    }
         }
       }));
       mountUnsubs.push(HX.on('push3_looper_fx', () => {
@@ -5396,6 +5428,25 @@
         }
       }));
     }
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      const onSurfaceKeyDown = (e) => {
+        if (!e || e.defaultPrevented) return;
+        if (e.key !== 'Escape' || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey) return;
+        if (!st.mounted) return;
+        const curView = HX.S && HX.S.ui && HX.S.ui.view;
+        if (curView && curView !== 'controller') return;
+        if (HX.modalOpen && HX.modalOpen()) return;
+        const t = e.target;
+        const tag = t && t.tagName ? String(t.tagName).toUpperCase() : '';
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (t && t.isContentEditable)) return;
+        if (looperTour.open || ui.layoutMenuOpen || menu.open) return;
+        if (typeof e.preventDefault === 'function') e.preventDefault();
+        if (typeof e.stopPropagation === 'function') e.stopPropagation();
+        close();
+      };
+      document.addEventListener('keydown', onSurfaceKeyDown);
+      mountUnsubs.push(() => document.removeEventListener('keydown', onSurfaceKeyDown));
+    }
   }
 
   function unsubscribeSurfaceEvents() {
@@ -5419,6 +5470,10 @@
 
   function mount(hostEl, controllerId) {
     if (!hostEl) return null;
+    const curView = HX.S && HX.S.ui && HX.S.ui.view;
+    if (curView && curView !== 'controller') {
+      st.previousView = curView;
+    }
     // Sync initial scale (root + scale + inKey + octave) to HX.mpeSynth so pad note labels match the dropdown from frame 0
     if (HX.mpeSynth && typeof HX.mpeSynth.setScaleConfig === 'function') {
       try {
@@ -5463,10 +5518,13 @@
       if (res) ingestStatus(res);
     });
 
+    if (st.mode === 'looper') maybePromptLooperTour();
+
     return st.rootEl;
   }
 
   function unmount() {
+    closeLooperTour(false);
     st.mounted = false;
     stopSurfaceLoops();
     detachLcdCanvas();
@@ -5487,6 +5545,10 @@
   }
 
   function open(controllerId, initialMode) {
+    const curView = HX.S && HX.S.ui && HX.S.ui.view;
+    if (curView && curView !== 'controller') {
+      st.previousView = curView;
+    }
     if (controllerId && CONTROLLERS[controllerId]) {
       selectController(controllerId);
     }
@@ -5496,6 +5558,19 @@
     if (initialMode && typeof initialMode === 'string') {
       setMode(initialMode);
     }
+  }
+
+  function close() {
+    const target = (st.previousView && st.previousView !== 'controller') ? st.previousView : 'arrange';
+    if (typeof HX.setView === 'function') {
+      HX.setView(target);
+      return true;
+    }
+    if (st.mounted) {
+      unmount();
+      return true;
+    }
+    return false;
   }
 
   function registerController(spec) {
@@ -5889,7 +5964,12 @@
       closeMenu();
     };
     menu.onDocKey = (e) => {
-      if (menu.open && e && e.key === 'Escape') closeMenu();
+      if (menu.open && e && e.key === 'Escape' && !e.shiftKey) {
+        if (typeof e.preventDefault === 'function') e.preventDefault();
+        if (typeof e.stopPropagation === 'function') e.stopPropagation();
+        if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+        closeMenu();
+      }
     };
     menu.onResize = () => {
       if (menu.open) positionMenuPopover();
@@ -5934,6 +6014,391 @@
     };
   }
 
+  /* ── First-Time Pad-Controller Looper Guided Tour ── */
+  const _seenLooperToursMem = new Set();
+  const looperTour = {
+    open: false,
+    phase: 'closed', // 'closed' | 'prompt' | 'steps'
+    stepIdx: 0,
+    controller: null,
+    openedWhileConnected: false,
+    overlayEl: null,
+    highlightedEl: null,
+    keyHandler: null,
+  };
+
+  function slugControllerKey(name) {
+    return String(name || 'pad_controller')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '') || 'pad_controller';
+  }
+
+  function detectConnectedPadController() {
+    if (st.hardwareConnected) {
+      const kind = st.hardwareKind || detectPushKind(st.hardwareModel, st.controllers) || 'push3';
+      if (kind === 'push2') {
+        return { key: 'push2', family: 'push2', name: 'Ableton Push 2', padCount: 64 };
+      }
+      return { key: 'push3', family: 'push3', name: 'Ableton Push 3', padCount: 64 };
+    }
+    for (let i = 0; i < st.controllers.length; i++) {
+      const c = st.controllers[i];
+      if (!c || !c.connected) continue;
+      const nm = String(c.name || '').trim();
+      const low = nm.toLowerCase();
+      if (low.includes('push 3')) return { key: 'push3', family: 'push3', name: 'Ableton Push 3', padCount: 64 };
+      if (low.includes('push 2')) return { key: 'push2', family: 'push2', name: 'Ableton Push 2', padCount: 64 };
+      if (c.hasPads || PAD_CONTROLLER_RE.test(nm)) {
+        return { key: slugControllerKey(nm), family: 'pad_midi', name: nm || 'MIDI Pad Controller', padCount: Number(c.padCount || 16) };
+      }
+    }
+    return null;
+  }
+
+  function hasSeenLooperTour(ctrlKey) {
+    if (!ctrlKey) return false;
+    if (_seenLooperToursMem.has(ctrlKey)) return true;
+    return readLS(LS_LOOPER_TOUR_PREFIX + ctrlKey, '') === '1';
+  }
+
+  function markLooperTourSeen(ctrlKey) {
+    if (!ctrlKey) return;
+    _seenLooperToursMem.add(ctrlKey);
+    writeLS(LS_LOOPER_TOUR_PREFIX + ctrlKey, '1');
+  }
+
+  function syncLooperTourConnectionState() {
+    if (!looperTour.open) return;
+    const liveCtrl = detectConnectedPadController();
+    const tourKey = looperTour.controller && looperTour.controller.key;
+    const tourFamily = looperTour.controller && looperTour.controller.family;
+    const pushDisconnected = !st.hardwareConnected && (tourFamily === 'push3' || tourFamily === 'push2');
+    const controllerGone = !liveCtrl || (tourKey && liveCtrl.key !== tourKey);
+    if ((looperTour.openedWhileConnected || looperTour.phase === 'prompt') && (pushDisconnected || controllerGone)) {
+      closeLooperTour(false);
+    }
+  }
+
+  function buildLooperTourSteps(ctrl) {
+    const c = ctrl || { family: 'push3', name: 'Ableton Push 3' };
+    if (c.family === 'push3') {
+      return [
+        {
+          title: 'Loop Slots on Row 8 (L1–L8)',
+          target: '.cc-pad-grid',
+          badge: 'Step 1 of 5 · Loop Controls',
+          body: 'Tap any top-row pad on Push 3 to Record, Play, or Overdub. Double-tap to Stop, or hold briefly to Clear. Row 7 arms loops, Row 6 mutes tracks, and Row 5 picks loop length (1B–8B).',
+        },
+        {
+          title: 'First-Hit Armed Recording & Playable Pads',
+          target: '.cc-pad-grid',
+          badge: 'Step 2 of 5 · Drums, Synths & Inputs',
+          body: 'Choose Drums, Bass, Lead, Pad, or Audio Inputs (IN 1 / IN 2) on Row 4. When a loop is armed, recording begins automatically the moment you hit your first pad and locks straight into smooth, click-free looping.',
+        },
+        {
+          title: 'Scroll Wheel Presets, Scale & Up to 32 Tracks',
+          target: '.cc-looper-bar',
+          badge: 'Step 3 of 5 · Sounds & Expansion',
+          body: 'Twist Push 3’s left scroll wheel to browse 40 synth patches and 10 MPE drum kits on the fly. Press Scale to choose your key right on Push 3’s screen, and press Page Right to expand up to 32 live audio tracks.',
+        },
+        {
+          title: 'Per-Track Smart FX & Master Session DJ FX',
+          target: '[data-looper-track-fx], .cc-looper-bar',
+          badge: 'Step 4 of 5 · Live FX',
+          body: 'Press Add Device on Push 3 (or click Track FX) for 8 one-knob Smart FX on the selected loop. Press Master (or click Master DJ FX) for full-session club Filter, Reverb, Delay, Pump, Trance Gate, and instant DROP!.',
+        },
+        {
+          title: 'Instant Undo, Rec → Arrange & Autosave',
+          target: '.cc-looper-bar',
+          badge: 'Step 5 of 5 · Stage Safety',
+          body: 'Tap Undo on Push 3 or Row 5 anytime to restore a cleared loop or Clear All. Enable Rec → Arrange to record your whole live loop set to the timeline — your session autosaves continuously.',
+        },
+      ];
+    }
+    if (c.family === 'push2') {
+      return [
+        {
+          title: 'Loop Slots on Row 8 (L1–L8)',
+          target: '.cc-pad-grid',
+          badge: 'Step 1 of 5 · Loop Controls',
+          body: 'Tap top-row pads on Push 2 to Record, Play, or Overdub, double-tap to Stop, and hold briefly to Clear. Row 7 arms slots, Row 6 mutes, and Row 5 picks your bar length.',
+        },
+        {
+          title: 'Drums, Synths & First-Hit Recording',
+          target: '.cc-pad-grid',
+          badge: 'Step 2 of 5 · Playable Pads',
+          body: 'Pick Drums, Bass, Lead, Pad, or live Audio Inputs on Row 4. With Arm Loop enabled, hit any velocity/aftertouch pad on Push 2 to start recording right on your first strike.',
+        },
+        {
+          title: 'Presets, Scale & Multi-Track Expansion',
+          target: '.cc-looper-bar',
+          badge: 'Step 3 of 5 · Sounds & Tracks',
+          body: 'Pick from 10 drum kits and 40 synth patches from the Looper bar or encoders, press Scale to lock pads into key, and press Page Right to unlock up to 32 tracks.',
+        },
+        {
+          title: 'Per-Track Smart FX & Master DJ FX',
+          target: '[data-looper-track-fx], .cc-looper-bar',
+          badge: 'Step 4 of 5 · Live FX',
+          body: 'Press Add Device for 8 Smart FX knobs per loop track, or Master for full-session DJ FX sweeps and instant DROP! — all displayed live on Push 2’s screen.',
+        },
+        {
+          title: 'Undo, Record to Arrangement & Autosave',
+          target: '.cc-looper-bar',
+          badge: 'Step 5 of 5 · Stage Safety',
+          body: 'Every loop clear is protected by instant Undo, Rec → Arrange captures your live performance to the timeline, and your loops autosave automatically.',
+        },
+      ];
+    }
+    return [
+      {
+        title: 'Using Your ' + c.name + ' Pads in Looper Mode',
+        target: '.cc-pad-grid, .lp-grid',
+        badge: 'Step 1 of 5 · Loop Triggers',
+        body: 'Trigger loop slots directly from your ' + c.name + ' pads (or click L1–L8): tap to Record, Play, or Overdub, double-tap to Stop, and hold briefly to Clear.',
+      },
+      {
+        title: 'Switch Instruments & Audio Inputs',
+        target: '.cc-looper-bar, .lp-console',
+        badge: 'Step 2 of 5 · Live Sources',
+        body: 'Switch between built-in Drum Kits, 40 Synth patches, and external Audio Inputs (IN 1 / IN 2). With First-Hit Arm on, striking your first pad starts recording cleanly on the beat.',
+      },
+      {
+        title: 'Add Tracks & Pick Sounds',
+        target: '.cc-looper-bar, .lp-console',
+        badge: 'Step 3 of 5 · Expansion',
+        body: 'Choose kits and synth patches from the Looper bar, set your key and scale, and click +Track anytime to expand up to 32 synchronized loop tracks.',
+      },
+      {
+        title: 'Per-Track Smart FX & Master Session DJ FX',
+        target: '[data-looper-track-fx], .cc-looper-bar, .lp-console',
+        badge: 'Step 4 of 5 · Live FX',
+        body: 'Open Track FX for 8 one-knob Smart FX on any loop, or Master DJ FX for full-session Filter, Reverb, Delay, Pump, Trance Gate, and DROP! — and map any hardware knob with MIDI Learn.',
+      },
+      {
+        title: 'Undo Protection & Crash-Safe Autosave',
+        target: '.cc-looper-bar, .lp-console',
+        badge: 'Step 5 of 5 · Stage Safety',
+        body: 'Click Undo anytime to restore an accidentally deleted loop, toggle Rec → Arrange to print your set straight to Arrangement view, and count on automatic session autosave.',
+      },
+    ];
+  }
+
+  function clearLooperTourHighlight() {
+    if (looperTour.highlightedEl && looperTour.highlightedEl.classList) {
+      looperTour.highlightedEl.classList.remove('cc-tour-highlight');
+    }
+    looperTour.highlightedEl = null;
+  }
+
+  function applyLooperTourHighlight(selector) {
+    clearLooperTourHighlight();
+    if (!selector || typeof document === 'undefined') return;
+    const scope = st.rootEl || document;
+    const target = typeof scope.querySelector === 'function' ? scope.querySelector(selector) : null;
+    if (target && target.classList) {
+      target.classList.add('cc-tour-highlight');
+      looperTour.highlightedEl = target;
+    }
+  }
+
+  function closeLooperTour(markSeen) {
+    if (markSeen && looperTour.controller && looperTour.controller.key) {
+      markLooperTourSeen(looperTour.controller.key);
+    }
+    clearLooperTourHighlight();
+    if (looperTour.keyHandler && typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+      document.removeEventListener('keydown', looperTour.keyHandler);
+    }
+    looperTour.keyHandler = null;
+    if (looperTour.overlayEl && looperTour.overlayEl.parentNode) {
+      looperTour.overlayEl.parentNode.removeChild(looperTour.overlayEl);
+    }
+    looperTour.overlayEl = null;
+    looperTour.open = false;
+    looperTour.openedWhileConnected = false;
+    looperTour.phase = 'closed';
+  }
+
+  function renderLooperTourCard() {
+    if (typeof document === 'undefined' || !document.body) return null;
+    if (looperTour.overlayEl && looperTour.overlayEl.parentNode) {
+      looperTour.overlayEl.parentNode.removeChild(looperTour.overlayEl);
+    }
+    const ctrl = looperTour.controller || { key: 'push3', family: 'push3', name: 'Ableton Push 3' };
+    const steps = buildLooperTourSteps(ctrl);
+
+    let card;
+    if (looperTour.phase === 'prompt') {
+      clearLooperTourHighlight();
+      card = el('div', {
+        className: 'cc-tour-card',
+        role: 'dialog',
+        'aria-modal': 'false',
+        'aria-label': 'Looper Mode Guided Tour for ' + ctrl.name,
+        'data-looper-tour-phase': 'prompt',
+        'data-looper-tour-controller': ctrl.key,
+      },
+        el('div', { className: 'cc-tour-head' },
+          el('span', { className: 'cc-tour-badge', text: '● CONNECTED · ' + ctrl.name }),
+          el('button', {
+            type: 'button',
+            className: 'cc-tour-close',
+            'aria-label': 'Dismiss guided tour prompt',
+            text: '×',
+            onclick: () => closeLooperTour(true),
+          })
+        ),
+        el('h3', { className: 'cc-tour-title', text: 'Welcome to Looper Mode on ' + ctrl.name }),
+        el('p', {
+          className: 'cc-tour-body',
+          text: 'First time looping with your ' + ctrl.name + '? Take a quick 5-step guided tour showing how your controller’s pads, knobs, and buttons work in Looper Mode.',
+        }),
+        el('div', { className: 'cc-tour-actions' },
+          el('button', {
+            type: 'button',
+            className: 'cc-btn',
+            'data-looper-tour-dismiss': 'true',
+            text: 'Not Now',
+            onclick: () => closeLooperTour(true),
+          }),
+          el('button', {
+            type: 'button',
+            className: 'cc-btn is-active',
+            'data-looper-tour-start': 'true',
+            text: 'Start Guided Tour',
+            onclick: () => {
+              looperTour.phase = 'steps';
+              looperTour.stepIdx = 0;
+              renderLooperTourCard();
+            },
+          })
+        )
+      );
+    } else {
+      const idx = clamp(looperTour.stepIdx, 0, steps.length - 1);
+      looperTour.stepIdx = idx;
+      const step = steps[idx];
+      applyLooperTourHighlight(step.target);
+      const isLast = idx >= steps.length - 1;
+      card = el('div', {
+        className: 'cc-tour-card is-stepping',
+        role: 'dialog',
+        'aria-modal': 'false',
+        'aria-label': ctrl.name + ' Looper Tour — ' + step.title,
+        'data-looper-tour-phase': 'steps',
+        'data-looper-tour-step': String(idx + 1),
+        'data-looper-tour-controller': ctrl.key,
+      },
+        el('div', { className: 'cc-tour-head' },
+          el('span', { className: 'cc-tour-badge', text: ctrl.name + ' · ' + step.badge }),
+          el('button', {
+            type: 'button',
+            className: 'cc-tour-close',
+            'aria-label': 'Close guided tour',
+            text: '×',
+            onclick: () => closeLooperTour(true),
+          })
+        ),
+        el('h3', { className: 'cc-tour-title', text: step.title }),
+        el('p', { className: 'cc-tour-body', text: step.body }),
+        el('div', { className: 'cc-tour-actions' },
+          el('span', { className: 'cc-tour-progress', text: (idx + 1) + ' / ' + steps.length }),
+          el('div', { className: 'cc-tour-nav' },
+            el('button', {
+              type: 'button',
+              className: 'cc-btn',
+              'data-looper-tour-prev': 'true',
+              disabled: idx === 0,
+              text: 'Back',
+              onclick: () => {
+                if (looperTour.stepIdx > 0) {
+                  looperTour.stepIdx -= 1;
+                  renderLooperTourCard();
+                }
+              },
+            }),
+            el('button', {
+              type: 'button',
+              className: 'cc-btn is-active',
+              'data-looper-tour-next': 'true',
+              text: isLast ? 'Done' : 'Next',
+              onclick: () => {
+                if (isLast) {
+                  closeLooperTour(true);
+                } else {
+                  looperTour.stepIdx += 1;
+                  renderLooperTourCard();
+                }
+              },
+            })
+          )
+        )
+      );
+    }
+
+    const wrap = el('div', { className: 'cc-tour-layer', 'data-looper-tour-layer': 'true' }, card);
+    document.body.appendChild(wrap);
+    looperTour.overlayEl = wrap;
+    looperTour.open = true;
+
+    if (!looperTour.keyHandler && typeof document.addEventListener === 'function') {
+      looperTour.keyHandler = (e) => {
+        if (!e || e.defaultPrevented) return;
+        if (e.key === 'Escape' && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && looperTour.open) {
+          if (typeof e.preventDefault === 'function') e.preventDefault();
+          if (typeof e.stopPropagation === 'function') e.stopPropagation();
+          if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+          closeLooperTour(true);
+        }
+      };
+      document.addEventListener('keydown', looperTour.keyHandler);
+    }
+    return wrap;
+  }
+
+  function maybePromptLooperTour(force) {
+    if (looperTour.open) return false;
+    const ctrl = detectConnectedPadController();
+    if (!ctrl) return false;
+    if (!force && hasSeenLooperTour(ctrl.key)) return false;
+    looperTour.controller = ctrl;
+    looperTour.openedWhileConnected = true;
+    looperTour.phase = 'prompt';
+    looperTour.stepIdx = 0;
+    renderLooperTourCard();
+    return true;
+  }
+
+  function startLooperTour(controllerOverride) {
+    const detected = detectConnectedPadController();
+    let ctrl = controllerOverride || detected;
+    if (!ctrl) {
+      const sel = CONTROLLERS[st.selectedController] || CONTROLLERS.push3;
+      ctrl = {
+        key: sel.id || 'push3',
+        family: sel.id === 'push2' ? 'push2' : (sel.id === 'push3' ? 'push3' : 'pad_midi'),
+        name: sel.name || 'Ableton Push 3',
+        padCount: sel.hasPads ? 64 : 16,
+      };
+    }
+    looperTour.controller = ctrl;
+    looperTour.openedWhileConnected = !!(detected && (!controllerOverride || detected.key === ctrl.key));
+    looperTour.phase = 'steps';
+    looperTour.stepIdx = 0;
+    renderLooperTourCard();
+    return true;
+  }
+
+  function getLooperTourState() {
+    return {
+      open: !!looperTour.open,
+      phase: looperTour.phase,
+      stepIdx: looperTour.stepIdx,
+      controller: looperTour.controller ? Object.assign({}, looperTour.controller) : null,
+    };
+  }
+
   /* ── Public API: window.HX.controllerCompanion ── */
   HX.controllerCompanion = {
     CONTROLLERS,
@@ -5961,10 +6426,16 @@
     closeDrumEditor,
     registerController,
     open,
+    close,
     setMode,
     toggleLooperLcd,
     pageLooperTracks,
     getConnectedControllerId,
+    detectConnectedPadController,
+    maybePromptLooperTour,
+    startLooperTour,
+    closeLooperTour,
+    getLooperTourState,
     mountMenu,
     unmountMenu,
     openMenu,
@@ -5975,7 +6446,11 @@
     refresh: () => {
       syncFromPush3Bridge();
       syncMenuButtonUI();
-      if (st.mounted) syncSurfaceUI();
+      syncLooperTourConnectionState();
+      if (st.mounted) {
+        syncSurfaceUI();
+        if (st.mode === 'looper') maybePromptLooperTour();
+      }
     },
     getState: () => ({
       selectedController: st.selectedController,

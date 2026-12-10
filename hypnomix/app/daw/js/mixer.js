@@ -216,14 +216,394 @@
     return (x < 0 ? 'A ' : 'B ') + Math.round(Math.abs(x) * 100) + '%';
   }
 
+  /* Real engine wiring for the A/B crossfader: coalesced (~40 ms) fader RPCs using equal-power law relative to
+     each track's nominal _xfadeBaseDb, restoring exact nominal baseDb when centered or unassigned. */
+  const XFADE_THROTTLE_MS = 40;
+  let xfadeTimer = null;
+  let xfadeLastMs = 0;
+  let xfadePendingPos = null;
+  let xfadeWaiters = [];
+
+  function resolveCrossfaderFaderTool() {
+    const tools = HX.mcp && Array.isArray(HX.mcp.tools) ? HX.mcp.tools : [];
+    if (tools.length && !tools.includes('track_set_fader_db') && tools.includes('track_set_fader')) {
+      return 'track_set_fader';
+    }
+    return 'track_set_fader_db';
+  }
+
+  function flushCrossfaderToEngine(targetPos) {
+    if (!HX.mcp || !HX.mcp.connected || typeof HX.mcp.call !== 'function' || !S.session) {
+      return Promise.resolve([]);
+    }
+    const x = Math.max(-1, Math.min(1, Number(targetPos) || 0));
+    const isCentered = Math.abs(x) < 1e-6;
+    const faderTool = resolveCrossfaderFaderTool();
+    const tracks = [...(S.session.tracks || []), ...(S.session.returns || [])]
+      .filter((t) => t && !t.isMaster && t.real !== false);
+    const sent = [];
+    const reqs = [];
+
+    for (let i = 0; i < tracks.length; i++) {
+      const t = tracks[i];
+      const assigned = t.crossfadeAssign === 'A' || t.crossfadeAssign === 'B';
+      if (assigned && !Number.isFinite(t._xfadeBaseDb)) {
+        t._xfadeBaseDb = Number.isFinite(t.faderDb) ? t.faderDb : 0;
+      }
+      if (!assigned && !Number.isFinite(t._xfadeAppliedDb)) continue;
+      const baseDb = Number.isFinite(t._xfadeBaseDb)
+        ? t._xfadeBaseDb
+        : (Number.isFinite(t.faderDb) ? t.faderDb : 0);
+      const nomDb = Math.max(-193, Math.min(6, Math.round(baseDb * 100) / 100));
+      let effDb = nomDb;
+      if (assigned && !isCentered) {
+        const g = HX.crossfaderTrackGain(t, x);
+        const rawDb = g <= 0.0005 ? -60 : Math.max(-60, Math.min(6, baseDb + 20 * Math.log10(g)));
+        effDb = Math.round(rawDb * 100) / 100;
+      }
+      const prevDb = Number.isFinite(t._xfadeAppliedDb) ? t._xfadeAppliedDb : nomDb;
+      if (Math.abs(effDb - prevDb) <= 0.01) {
+        if (!assigned || isCentered) t._xfadeAppliedDb = null;
+        continue;
+      }
+      t._xfadeAppliedDb = (!assigned || isCentered) ? null : effDb;
+      if (HX.liveEngine && typeof HX.liveEngine.touch === 'function') HX.liveEngine.touch(t.id);
+      sent.push({ trackId: String(t.id), db: effDb, baseDb: nomDb, assign: t.crossfadeAssign || null });
+      reqs.push(Promise.resolve(HX.mcp.call(faderTool, { id: String(t.id), db: effDb }, { quiet: true })).catch(() => null));
+    }
+    if (!reqs.length) return Promise.resolve(sent);
+    return Promise.all(reqs).then(() => sent);
+  }
+
+  HX.applyCrossfaderToEngine = function (pos, opts) {
+    if (!HX.mcp || !HX.mcp.connected || typeof HX.mcp.call !== 'function' || !S.session) {
+      return Promise.resolve([]);
+    }
+    const raw = pos != null ? pos : (S.session && S.session.crossfader != null ? S.session.crossfader : 0);
+    const x = Math.max(-1, Math.min(1, Number(raw) || 0));
+    const immediate = !!(opts && opts.immediate);
+    const defer = !!(opts && opts.defer);
+    const now = Date.now();
+    xfadePendingPos = x;
+
+    if (immediate || (!defer && !xfadeTimer && (now - xfadeLastMs >= XFADE_THROTTLE_MS))) {
+      if (xfadeTimer) { clearTimeout(xfadeTimer); xfadeTimer = null; }
+      xfadeLastMs = now;
+      const targetPos = xfadePendingPos;
+      xfadePendingPos = null;
+      const waiters = xfadeWaiters;
+      xfadeWaiters = [];
+      const p = flushCrossfaderToEngine(targetPos);
+      p.then((res) => waiters.forEach((w) => w(res)));
+      return p;
+    }
+
+    return new Promise((resolve) => {
+      xfadeWaiters.push(resolve);
+      if (!xfadeTimer) {
+        const elapsed = Date.now() - xfadeLastMs;
+        const delay = defer ? XFADE_THROTTLE_MS : Math.max(1, XFADE_THROTTLE_MS - elapsed);
+        xfadeTimer = setTimeout(() => {
+          xfadeTimer = null;
+          xfadeLastMs = Date.now();
+          const targetPos = xfadePendingPos;
+          xfadePendingPos = null;
+          const waiters = xfadeWaiters;
+          xfadeWaiters = [];
+          if (targetPos == null) { waiters.forEach((w) => w([])); return; }
+          flushCrossfaderToEngine(targetPos).then((res) => waiters.forEach((w) => w(res)));
+        }, delay);
+      }
+    });
+  };
+
   /* ── track freeze / unfreeze & bounce in place ── */
+  function computeTrackBounceSpec(t, opts) {
+    const sess = S.session;
+    const sr = (sess && Number(sess.sampleRate)) || 48000;
+    const bpm = (sess && Number(sess.tempo || sess.bpm)) || 120;
+    const toSec = (beats) => (typeof HX.beatsToSec === 'function' ? HX.beatsToSec(beats) : (beats * 60) / bpm);
+    const isHold = (c) => !!(HX.timeOps && HX.timeOps.isHoldingRegion && HX.timeOps.isHoldingRegion(c));
+    const clips = Array.isArray(t.clips) ? t.clips.filter((c) => c && !isHold(c)) : [];
+    let startBeats = 0;
+    let endBeats = 0;
+    if (clips.length) {
+      startBeats = Math.min(...clips.map((c) => Math.max(0, Number(c && c.start) || 0)));
+      endBeats = Math.max(...clips.map((c) => (Number(c && c.start) || 0) + Math.max(0.25, Number(c && c.len) || 0)));
+    }
+    const startSamples = Math.max(0, Math.round(toSec(startBeats) * sr));
+    const fallbackSec = (sess && Number(sess.lengthSec)) || 8;
+    const endSamples = Math.max(startSamples + 1, Math.round((endBeats > startBeats ? toSec(endBeats) : fallbackSec) * sr));
+    const safeName = String(t.name || t.id || 'track').trim().replace(/[^\w.-]+/g, '_') || 'track';
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const suffix = (opts && opts.suffix) || (opts && opts.flatten ? '_flat_' : '_bounce_');
+    const fileName = safeName + suffix + stamp + '.wav';
+    return { sr, bpm, startBeats, endBeats, startSamples, endSamples, fileName };
+  }
+
+  function extractTrackIdFromResult(res, excludeId) {
+    if (!res || typeof res !== 'object') return null;
+    const cand = res.bounceTrackId
+      || res.trackId
+      || (res.track_id && String(res.track_id) !== String(excludeId) ? res.track_id : null)
+      || (res.id && String(res.id) !== String(excludeId) ? res.id : null)
+      || (Array.isArray(res.trackIds) && res.trackIds[0])
+      || (Array.isArray(res.ids) && res.ids[0])
+      || (Array.isArray(res.tracks) && res.tracks[0] && res.tracks[0].id)
+      || null;
+    return cand != null && String(cand) !== String(excludeId) ? String(cand) : null;
+  }
+
+  function emitMidiFreezeUi(t) {
+    sync(t);
+    syncClearSolo();
+    if (refs[t.id] && refs[t.id].ins) fillInserts(refs[t.id].ins, t, currentInsSlots);
+    HX.emit('param', { trackId: t.id, param: 'frozen', value: !!t.frozen });
+    HX.emit('param', { trackId: t.id, param: 'mute', value: !!t.mute });
+    HX.emit('devices', t.id);
+    HX.emit('session-light');
+    if (root) render();
+    if (HX.arrange) HX.arrange.dirty = true;
+  }
+
+  async function toggleMidiTrackFreeze(t) {
+    if (!t || t.isMaster || t.isReturn || t._midiFreezing) return null;
+    t._midiFreezing = true;
+    const hasTool = (name) => !HX.mcp || !HX.mcp.has || HX.mcp.has(name);
+    const connected = !!(HX.mcp && HX.mcp.connected);
+    try {
+      if (!t.frozen) {
+        const prevMute = !!t.mute;
+        const activeDevs = (Array.isArray(t.devices) ? t.devices : [])
+          .map((d, di) => ({ d, di }))
+          .filter((x) => x.d && x.d.on);
+        const frozenName = t.name + ' (Frozen)';
+        const spec = computeTrackBounceSpec(t, { suffix: '_frozen_' });
+
+        if (connected) {
+          if (!hasTool('track_bounce')) {
+            HX.toast && HX.toast('This engine does not support track_bounce yet', 3200);
+            return null;
+          }
+          let outPath = await HX.resolveSessionExportPath(spec.fileName);
+          if (!outPath) {
+            if (t.real) {
+              const msg = 'Cannot resolve an absolute export path because the session folder is unknown';
+              HX.toast && HX.toast('Freeze failed: ' + msg, 4000);
+              return null;
+            }
+            const sess = S.session;
+            const fallbackBase = (sess && (sess.exportDir || sess.dir || sess.folder))
+              ? String(sess.exportDir || sess.dir || sess.folder).replace(/[\\/]+$/, '')
+              : '~/Music/HypnoMix Exports';
+            outPath = fallbackBase + '/' + spec.fileName;
+          }
+          const bounceArgs = {
+            track_id: String(t.id),
+            path: outPath,
+            start_samples: spec.startSamples,
+            end_samples: spec.endSamples,
+            bit_depth: 24,
+            wait_ms: 60000,
+          };
+          let bounceRes;
+          try {
+            bounceRes = await HX.mcp.call('track_bounce', bounceArgs);
+          } catch (e) {
+            HX.toast && HX.toast('Freeze failed: ' + (e && e.message ? e.message : e), 4000);
+            return null;
+          }
+          const bouncePath = (bounceRes && bounceRes.path) || outPath;
+          let bounceTrackId = extractTrackIdFromResult(bounceRes, t.id);
+
+          if (!bounceTrackId && hasTool('tracks_add')) {
+            const addRes = await HX.mcp.call('tracks_add', {
+              type: 'audio',
+              count: 1,
+              name: frozenName,
+              insert: 'after',
+              relativeToId: String(t.id),
+            }).catch(() => null);
+            bounceTrackId = extractTrackIdFromResult(addRes, t.id);
+          }
+          if (hasTool('session_import_audio') && bouncePath) {
+            if (bounceTrackId) {
+              await HX.mcp.call('session_import_audio', {
+                paths: [bouncePath],
+                mode: 'to_track',
+                track_id: bounceTrackId,
+                position_samples: spec.startSamples,
+                names: [frozenName],
+              }).catch(() => null);
+            } else {
+              const impRes = await HX.mcp.call('session_import_audio', {
+                paths: [bouncePath],
+                mode: 'new_tracks',
+                position_samples: spec.startSamples,
+                names: [frozenName],
+              }).catch(() => null);
+              bounceTrackId = extractTrackIdFromResult(impRes, t.id);
+            }
+          }
+          if (!bounceTrackId) bounceTrackId = 'frozen_' + String(t.id) + '_' + Date.now();
+
+          if (S.session && Array.isArray(S.session.tracks) && !S.session.tracks.some((x) => x && String(x.id) === bounceTrackId)) {
+            const idx = S.session.tracks.indexOf(t);
+            const clipLen = spec.endBeats > spec.startBeats ? (spec.endBeats - spec.startBeats) : 8;
+            const frozenTrack = {
+              id: bounceTrackId,
+              name: frozenName,
+              role: t.role || 'keys',
+              kind: 'audio',
+              color: t.color || '#56a6cf',
+              faderDb: Number.isFinite(t.faderDb) ? t.faderDb : 0,
+              pan: Number.isFinite(t.pan) ? t.pan : 0,
+              mute: false,
+              solo: false,
+              arm: false,
+              clips: [{
+                id: 'frz_clip_' + bounceTrackId,
+                name: frozenName,
+                kind: 'audio',
+                start: spec.startBeats,
+                len: Math.max(0.25, clipLen),
+                gainDb: 0,
+                source: bouncePath,
+                real: !!t.real,
+                frozenBounce: true,
+              }],
+              sends: [],
+              devices: [],
+              meter: { l: -100, r: -100, pk: -100, pkT: 0, clip: false },
+              real: !!t.real,
+              _isFrozenBounce: true,
+              _frozenSourceId: String(t.id),
+            };
+            if (idx >= 0) S.session.tracks.splice(idx + 1, 0, frozenTrack);
+            else S.session.tracks.push(frozenTrack);
+          }
+
+          t.mute = true;
+          if (hasTool('track_set_mute')) {
+            await HX.mcp.call('track_set_mute', { id: String(t.id), value: true }).catch(() => null);
+          }
+          const prevBypassed = [];
+          for (let i = 0; i < activeDevs.length; i++) {
+            const { d, di } = activeDevs[i];
+            const pluginIndex = typeof d.index === 'number' ? d.index : di;
+            prevBypassed.push({ devIdx: di, index: pluginIndex, id: d.id, name: d.name });
+            d.on = false;
+            if (hasTool('plugin_set_enabled')) {
+              await HX.mcp.call('plugin_set_enabled', { id: String(t.id), pluginIndex, enabled: false }).catch(() => null);
+            }
+          }
+          t.frozen = true;
+          t._midiFreeze = { bounceTrackId, bouncePath, frozenName, prevMute, prevBypassed };
+          emitMidiFreezeUi(t);
+          HX.toast && HX.toast('Frozen MIDI track ' + t.name, 3200);
+          return { ok: true, frozen: true, trackId: t.id, bounceTrackId, midiFreeze: t._midiFreeze };
+        }
+
+        /* Demo / offline mode: create local frozen preview state and mute/bypass cleanly */
+        t.mute = true;
+        const prevBypassed = [];
+        for (let i = 0; i < activeDevs.length; i++) {
+          const { d, di } = activeDevs[i];
+          const pluginIndex = typeof d.index === 'number' ? d.index : di;
+          prevBypassed.push({ devIdx: di, index: pluginIndex, id: d.id, name: d.name });
+          d.on = false;
+        }
+        const clipLen = spec.endBeats > spec.startBeats ? (spec.endBeats - spec.startBeats) : 8;
+        const frozenClip = {
+          id: 'frz_demo_' + String(t.id) + '_' + Date.now(),
+          name: frozenName,
+          kind: 'audio',
+          start: spec.startBeats,
+          len: Math.max(0.25, clipLen),
+          gainDb: 0,
+          real: false,
+          frozenPreview: true,
+        };
+        t.frozen = true;
+        t._midiFreeze = { demo: true, prevMute, prevBypassed, frozenClip, frozenName, bounceTrackId: null };
+        HX.log && HX.log('mock', 'track_bounce ' + JSON.stringify({ track_id: String(t.id), frozen: true }));
+        emitMidiFreezeUi(t);
+        HX.toast && HX.toast('Frozen MIDI track ' + t.name + ' (Demo)', 2800);
+        return { ok: true, demo: true, frozen: true, trackId: t.id, midiFreeze: t._midiFreeze };
+      }
+
+      /* Unfreeze MIDI track: remove (or mute) frozen bounce track, restore mute & active devices */
+      const mf = t._midiFreeze || {};
+      if (connected) {
+        if (mf.bounceTrackId) {
+          let removed = false;
+          if (hasTool('track_remove')) {
+            try {
+              await HX.mcp.call('track_remove', { track_id: String(mf.bounceTrackId), confirm: true });
+              removed = true;
+            } catch (_) {
+              removed = false;
+            }
+          }
+          if (removed) {
+            if (S.session && Array.isArray(S.session.tracks)) {
+              S.session.tracks = S.session.tracks.filter((x) => !x || String(x.id) !== String(mf.bounceTrackId));
+            }
+          } else {
+            if (hasTool('track_set_mute')) {
+              await HX.mcp.call('track_set_mute', { id: String(mf.bounceTrackId), value: true }).catch(() => null);
+            }
+            const bt = HX.track && HX.track(mf.bounceTrackId);
+            if (bt) bt.mute = true;
+          }
+        }
+        const restoreMute = !!mf.prevMute;
+        t.mute = restoreMute;
+        if (hasTool('track_set_mute')) {
+          await HX.mcp.call('track_set_mute', { id: String(t.id), value: restoreMute }).catch(() => null);
+        }
+        const bypassed = Array.isArray(mf.prevBypassed) ? mf.prevBypassed : [];
+        for (let i = 0; i < bypassed.length; i++) {
+          const ent = bypassed[i];
+          const devs = Array.isArray(t.devices) ? t.devices : [];
+          const d = devs.find((x) => x && ((ent.id != null && x.id === ent.id) || (typeof x.index === 'number' && x.index === ent.index)))
+            || devs[ent.devIdx];
+          if (!d) continue;
+          d.on = true;
+          const pluginIndex = typeof d.index === 'number' ? d.index : ent.index;
+          if (hasTool('plugin_set_enabled')) {
+            await HX.mcp.call('plugin_set_enabled', { id: String(t.id), pluginIndex, enabled: true }).catch(() => null);
+          }
+        }
+      } else {
+        t.mute = !!mf.prevMute;
+        const bypassed = Array.isArray(mf.prevBypassed) ? mf.prevBypassed : [];
+        for (let i = 0; i < bypassed.length; i++) {
+          const ent = bypassed[i];
+          const devs = Array.isArray(t.devices) ? t.devices : [];
+          const d = devs.find((x) => x && ((ent.id != null && x.id === ent.id) || (typeof x.index === 'number' && x.index === ent.index)))
+            || devs[ent.devIdx];
+          if (d) d.on = true;
+        }
+        if (mf.bounceTrackId && S.session && Array.isArray(S.session.tracks)) {
+          S.session.tracks = S.session.tracks.filter((x) => !x || String(x.id) !== String(mf.bounceTrackId));
+        }
+      }
+
+      delete t._midiFreeze;
+      t.frozen = false;
+      emitMidiFreezeUi(t);
+      HX.toast && HX.toast('Unfrozen MIDI track ' + t.name, 2600);
+      return { ok: true, frozen: false, trackId: t.id };
+    } finally {
+      t._midiFreezing = false;
+    }
+  }
+
   HX.toggleFreeze = function (t) {
     if (!t || t.isMaster || t.isReturn) return;
+    if (t.kind === 'midi') return toggleMidiTrackFreeze(t);
     const next = !t.frozen;
-    if (next && t.kind === 'midi') {   // the engine freezes audio tracks only: a MIDI track is bounced to audio instead
-      if (HX.toast) HX.toast('Only audio tracks can be frozen. Use Bounce Track in Place to turn ' + t.name + ' into audio.', 4200);
-      return;
-    }
     return HX.edit({ trackId: t.id, param: 'frozen' }, next, (next ? 'Freeze ' : 'Unfreeze ') + t.name);
   };
 
@@ -275,24 +655,7 @@
   HX.bounceTrackInPlace = async function (t, opts) {
     if (!t || t.isMaster || t.isReturn) return null;
     const sess = S.session;
-    const sr = (sess && Number(sess.sampleRate)) || 48000;
-    const bpm = (sess && Number(sess.tempo || sess.bpm)) || 120;
-    const toSec = (beats) => (typeof HX.beatsToSec === 'function' ? HX.beatsToSec(beats) : (beats * 60) / bpm);
-    const isHold = (c) => !!(HX.timeOps && HX.timeOps.isHoldingRegion && HX.timeOps.isHoldingRegion(c));
-    const clips = Array.isArray(t.clips) ? t.clips.filter((c) => c && !isHold(c)) : [];
-    let startBeats = 0;
-    let endBeats = 0;
-    if (clips.length) {
-      startBeats = Math.min(...clips.map((c) => Math.max(0, Number(c && c.start) || 0)));
-      endBeats = Math.max(...clips.map((c) => (Number(c && c.start) || 0) + Math.max(0.25, Number(c && c.len) || 0)));
-    }
-    const startSamples = Math.max(0, Math.round(toSec(startBeats) * sr));
-    const fallbackSec = (sess && Number(sess.lengthSec)) || 8;
-    const endSamples = Math.max(startSamples + 1, Math.round((endBeats > startBeats ? toSec(endBeats) : fallbackSec) * sr));
-    const safeName = String(t.name || t.id || 'track').trim().replace(/[^\w.-]+/g, '_') || 'track';
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-    const suffix = opts && opts.flatten ? '_flat_' : '_bounce_';
-    const fileName = safeName + suffix + stamp + '.wav';
+    const { startSamples, endSamples, fileName } = computeTrackBounceSpec(t, opts);
     let outPath = await HX.resolveSessionExportPath(fileName);
     const isLive = !!(HX.mcp && HX.mcp.connected && t.real);
     if (!outPath) {
@@ -1525,7 +1888,39 @@
       if (t && (isHiddenInMixer(t) || (HX.trackMatchesFilter && !HX.trackMatchesFilter(t)))) return;
       return render();
     }
-    if (op.param === 'crossfader') { S.session && S.session.master && sync(S.session.master); return; }
+    if (op.param === 'fader') {
+      const t = HX.track(op.trackId);
+      if (t) {
+        if (!t.isMaster && Number.isFinite(t.faderDb)) {
+          t._xfadeBaseDb = t.faderDb;
+          if (t.crossfadeAssign && HX.mcp && HX.mcp.connected) {
+            const xfPos = S.session && S.session.crossfader != null ? S.session.crossfader : 0;
+            if (Math.abs(Number(xfPos) || 0) >= 1e-6) {
+              t._xfadeAppliedDb = null;
+              HX.applyCrossfaderToEngine(xfPos, { defer: true });
+            }
+          }
+        }
+        sync(t);
+      }
+      return;
+    }
+    if (op.param === 'crossfadeAssign') {
+      const t = HX.track(op.trackId);
+      if (t) {
+        if (t.crossfadeAssign && !Number.isFinite(t._xfadeBaseDb)) {
+          t._xfadeBaseDb = Number.isFinite(t.faderDb) ? t.faderDb : 0;
+        }
+        sync(t);
+      }
+      if (HX.mcp && HX.mcp.connected) HX.applyCrossfaderToEngine();
+      return;
+    }
+    if (op.param === 'crossfader') {
+      S.session && S.session.master && sync(S.session.master);
+      if (HX.mcp && HX.mcp.connected) HX.applyCrossfaderToEngine(S.session && S.session.crossfader);
+      return;
+    }
     const t = HX.track(op.trackId); t && sync(t);
   });
   HX.on('select', () => HX.allTracks().forEach(sync));
@@ -1534,6 +1929,10 @@
     hasAutoScrolled = false;
     mxGroupsOnly = true;
     mxExpandedGroups.clear();
+    if (xfadeTimer) { clearTimeout(xfadeTimer); xfadeTimer = null; }
+    xfadePendingPos = null;
+    xfadeLastMs = 0;
+    xfadeWaiters = [];
     if (HX.prefs && HX.prefs.get && HX.prefs.get('mixStripW', null) === 48) HX.prefs.set('mixStripW', null);
     syncClearSolo();
     root && render();

@@ -81,7 +81,7 @@
 .field.tempo.locked { cursor: default; }
 .noeng { position: fixed; z-index: 30; left: 0; right: 0; bottom: 0; top: var(--noeng-top, calc(var(--app-h) + max(var(--top-h), calc(74px * var(--ui-scale, 1))) + 2px)); background: var(--bg0); display: grid; place-items: center; padding: var(--s7) 16px; overflow: auto; }
 .noeng[hidden] { display: none; }
-.noeng-box { max-width: 560px; display: flex; flex-direction: column; gap: var(--s5); }
+.noeng-box { width: 100%; max-width: min(560px, calc(100vw - 24px)); box-sizing: border-box; display: flex; flex-direction: column; gap: var(--s5); }
 .noeng-box h2 { margin: 0; font-family: var(--serif); font-weight: 600; font-size: var(--fs-l); color: var(--tx0); }
 .noeng-box p { margin: 0; color: var(--tx2); line-height: 1.55; }
 .noeng-box .row { display: flex; gap: var(--s3); flex-wrap: wrap; }

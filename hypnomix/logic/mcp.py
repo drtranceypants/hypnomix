@@ -18,6 +18,8 @@ import sys
 import threading
 import time
 
+from hypnomix.core import tools
+
 PROTOCOL = "2025-06-18"
 CLIENT = {"name": "hypnomix", "version": "1"}
 
@@ -54,7 +56,8 @@ class Stdio:
         try:
             self.proc = subprocess.Popen(_spawn_argv(self.argv), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                          stderr=subprocess.PIPE,
-                                         env=self.env if self.env is not None else os.environ.copy())
+                                         env=self.env if self.env is not None else os.environ.copy(),
+                                         **tools.no_window_kwargs())
         except OSError as e:
             raise McpError(f"could not start {self.argv[0]}: {e}") from None
         threading.Thread(target=self._pump, daemon=True).start()
@@ -78,7 +81,8 @@ class Stdio:
             if sys.platform == "win32":
                 try:
                     subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)],
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5,
+                                   **tools.no_window_kwargs())
                 except (OSError, subprocess.SubprocessError):
                     pass
             if p.poll() is None:

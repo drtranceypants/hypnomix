@@ -213,7 +213,7 @@
   };
   HX.recordAutomationPoint = function (param, value) {
     if (!HX.autoArm) return;
-    const playing = !!(HX.T && (HX.T.playing || HX.T.recording));
+    const playing = !!(HX.T && (HX.T.playing || HX.T.rec));
     if (!playing) return;
     const beat = typeof HX.pos === 'function' ? HX.pos() : 0;
     S.ui.recordedAuto = S.ui.recordedAuto || [];
@@ -532,7 +532,7 @@
   let recordSavedBottom = null;
   let mixerSavedBottom = null;
   let reviewSavedDock = null;
-  let modularSavedBottom = null;
+  let modularSavedPanels = null;
   let looperSavedBottom = null;
   let controllerSavedPanels = null;
   HX.setView = function (v) {
@@ -541,9 +541,11 @@
     if (prev === 'dj' && v !== 'dj' && djSavedPanels) {
       app.classList.toggle('bottom-min', djSavedPanels.bottom);
       djSavedPanels = null;
-    } else if (prev === 'modular' && v !== 'modular' && modularSavedBottom !== null) {
-      app.classList.toggle('bottom-min', modularSavedBottom);
-      modularSavedBottom = null;
+    } else if (prev === 'modular' && v !== 'modular' && modularSavedPanels) {
+      app.classList.toggle('browser-min', modularSavedPanels.browser);
+      app.classList.toggle('bottom-min', modularSavedPanels.bottom);
+      app.classList.toggle('dock-min', modularSavedPanels.dock);
+      modularSavedPanels = null;
     } else if (prev === 'looper' && v !== 'looper' && looperSavedBottom !== null) {
       app.classList.toggle('bottom-min', looperSavedBottom);
       looperSavedBottom = null;
@@ -589,8 +591,15 @@
       recordSavedBottom = app.classList.contains('bottom-min');
       app.classList.add('bottom-min');
     } else if (v === 'modular' && (prev !== 'modular' || !app.dataset.view)) {
-      if (modularSavedBottom === null) modularSavedBottom = app.classList.contains('bottom-min');
-      app.classList.add('bottom-min');
+      if (!modularSavedPanels) {
+        modularSavedPanels = {
+          browser: app.classList.contains('browser-min'),
+          bottom: app.classList.contains('bottom-min'),
+          dock: app.classList.contains('dock-min'),
+        };
+      }
+      app.classList.add('browser-min', 'bottom-min', 'dock-min');
+      if (HX.browserPopout && HX.browserPopout.close) HX.browserPopout.close();
       const mrHost = HX.$('#viewModular');
       if (mrHost && HX.modularRack && typeof HX.modularRack.mount === 'function') {
         HX.modularRack.mount(mrHost);
@@ -1165,8 +1174,8 @@
         const tog = (id, on) => { const b = HX.$('#' + id); if (b) b.classList.toggle('checked', !!on); };
         tog('btnOptMetro', !!(HX.T && HX.T.metro));
         tog('btnOptLoop', !!(S.session && S.session.loop && S.session.loop.on));
-        tog('btnOptFollow', !!(HX.arrange && HX.arrange.follow !== false));
-        tog('btnOptLowLatency', !!(HX.lowLatency && HX.lowLatency.enabled && HX.lowLatency.enabled()));
+        tog('btnOptFollow', !!(HX.arrange && HX.arrange.isFollowing ? HX.arrange.isFollowing() : true));
+        tog('btnOptLowLatency', !!(HX.lowLatency && ((HX.lowLatency.getSummary && HX.lowLatency.getSummary().enabled) || (HX.lowLatency.state && HX.lowLatency.state.enabled))));
         const abBtn = HX.$('#btnTopMixAB');
         tog('btnOptMixAB', !!(abBtn && abBtn.classList.contains('on')));
         const monoBtn = HX.$('#btnTopMono');
@@ -4413,7 +4422,7 @@
   }
   setInterval(maybeRunAutosave, 5000);
   HX.on('transport', () => {
-    if (HX.T && !HX.T.playing && !HX.T.recording && HX.dirty) {
+    if (HX.T && !HX.T.playing && !HX.T.rec && HX.dirty) {
       setTimeout(maybeRunAutosave, 1500);
     }
   });
@@ -4613,6 +4622,13 @@
       return;
     }
     if (mod && !e.altKey && (e.key === '=' || e.key === '+' || e.key === '-' || e.key === '_' || e.key === '0')) {
+      if (act('switchView')) {
+        if (!HX.noEngineScreen() && !HX.modalOpen() && !typing()) {
+          e.preventDefault();
+          return HX.toggleSessionArrange();
+        }
+        return;
+      }
       e.preventDefault();
       if (e.key === '0') {
         if (HX.setScale) HX.setScale('xlarge');
@@ -4658,7 +4674,11 @@
     if (mod && e.altKey && !e.shiftKey && e.code === 'KeyK') { e.preventDefault(); const b = HX.$('#btnKeyMap'); if (b) b.click(); return; }   /* Key Map mode (⌘K stays the Assistant palette) */
     if (typing()) return;
     if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') { e.preventDefault(); return HX.focusAssistant(); }
-    if (mod && e.altKey && e.code === 'KeyA' && !e.shiftKey) { e.preventDefault(); return HX.toggleDock(); }
+    if (mod && e.altKey && e.code === 'KeyA' && !e.shiftKey) {
+      e.preventDefault();
+      if (act('addAudioTrack')) return HX.addTrack && HX.addTrack('audio');
+      return HX.toggleDock();
+    }
     if (mod && e.altKey && !e.shiftKey && e.key.toLowerCase() === 't') { e.preventDefault(); HX.toggleTopbar(); return; }
     if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'm' && (!HX.getKeymap || HX.getKeymap() === 'ableton')) {   /* MIDI Map: the Live-style keymap only (FL/Logic-style use ⌘M) */ e.preventDefault(); const b = HX.$('#btnMidiMap'); if (b) b.click(); return; }
     if (mod && !e.altKey && !e.shiftKey && e.key === '7' && HX.getGenerativeMode && HX.getGenerativeMode()) { e.preventDefault(); HX.setView('create'); return; }
@@ -4679,6 +4699,7 @@
       return;
     }
     if ((e.key === ' ' || e.key === 'Enter') && keyboardControl()) return;           /* the focused control answers */
+    if (S.ui.view === 'modular' && !mod && !e.altKey && /^[a-z]$/i.test(String(e.key || ''))) return;
     if (act('switchView')) { e.preventDefault(); return HX.toggleSessionArrange(); }
     if (act('rename')) { e.preventDefault(); return HX.renameSelectedTrack && HX.renameSelectedTrack(); }
     if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'l') { if (e.defaultPrevented) return; e.preventDefault(); return HX.loopToSelectedClip && HX.loopToSelectedClip(); }
@@ -4686,15 +4707,31 @@
     if (act('addMidiTrack')) { e.preventDefault(); return HX.addTrack && HX.addTrack('midi'); }
     if (mod && e.altKey && !e.shiftKey && e.code === 'KeyT') { e.preventDefault(); return HX.addTrack && HX.addTrack('bus'); }
     if (mod && e.altKey && e.code === 'KeyN' && !e.shiftKey) { e.preventDefault(); return HX.openAddTrackMenu && HX.openAddTrackMenu(); }
-    if (act('undo')) { e.preventDefault(); if (HX.dragging) return; if (S.ui.view === 'modular' && HX.modularRack && typeof HX.modularRack.undo === 'function') return HX.modularRack.undo(); return HX.undo(); }
-    if (act('redo')) { e.preventDefault(); if (HX.dragging) return; if (S.ui.view === 'modular' && HX.modularRack && typeof HX.modularRack.redo === 'function') return HX.modularRack.redo(); return HX.redo(); }
+    if (act('undo')) {
+      e.preventDefault();
+      if (HX.dragging) return;
+      if (S.ui.view === 'modular' && HX.modularRack && typeof HX.modularRack.undo === 'function') {
+        if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+        return HX.modularRack.undo();
+      }
+      return HX.undo();
+    }
+    if (act('redo')) {
+      e.preventDefault();
+      if (HX.dragging) return;
+      if (S.ui.view === 'modular' && HX.modularRack && typeof HX.modularRack.redo === 'function') {
+        if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+        return HX.modularRack.redo();
+      }
+      return HX.redo();
+    }
     if (mod && e.altKey && e.code === 'KeyP') { e.preventDefault(); return HX.toggleBottom(); }
     if (!mod && e.altKey && e.shiftKey && e.code === 'KeyP') { e.preventDefault(); return HX.push3 && HX.push3.toggle && HX.push3.toggle(); }
     if (act('browser')) { e.preventDefault(); HX.toggleBrowser(); return; }
     if (act('play')) { e.preventDefault(); return HX.toggle(); }
     if (act('record')) { e.preventDefault(); return HX.toggleRec(); }
     if (act('loop')) { e.preventDefault(); return HX.toggleLoop(); }
-    if (act('metronome')) { e.preventDefault(); return HX.toggleMetro(); }
+    if (act('metronome') && !(S.ui.view === 'looper' && !mod && !e.altKey && /^[0-9]$/.test(String(e.key || '')))) { e.preventDefault(); return HX.toggleMetro(); }
     if (act('help')) { e.preventDefault(); return HX.showHelp(); }
     if (mod && !e.altKey && !e.shiftKey && /^[1-6]$/.test(e.key)) { e.preventDefault(); return HX.setView(['arrange', 'session', 'mixer', 'review', 'record', 'dj'][+e.key - 1]); }
     if (mod) return;

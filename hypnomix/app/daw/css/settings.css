@@ -554,6 +554,7 @@
   align-items: center;
   gap: 7px;
   cursor: pointer;
+  -webkit-user-select: none;
   user-select: none;
 }
 
@@ -2085,7 +2086,7 @@
 .hx-ov-prose .term pre { padding-top: calc(36px * var(--ov-scale)); }
 .hx-ov-prose pre code { padding: 0; border: 0; background: transparent; }
 .hx-ov-prose pre .c { color: var(--tx3); }
-.hx-ov-prose pre .p { color: #e9b4b0; user-select: none; }
+.hx-ov-prose pre .p { color: #e9b4b0; -webkit-user-select: none; user-select: none; }
 .hx-ov-prose pre .o { color: var(--ok, #7cbf8e); font-weight: 600; }
 
 /* Wide media, videos & figure grids */

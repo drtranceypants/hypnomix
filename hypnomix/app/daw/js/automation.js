@@ -847,6 +847,24 @@
     return shownOf(t).filter((c) => d.lanes[c] && infoOf(t, c)).map((c, i) => ({ t, y: y + i * lh, hgt: lh, autoLane: true, control: c }));
   };
 
+  A.extraHeight = function (track) {
+    if (track) {
+      const t = typeof track === 'string' ? (HX.track && HX.track(track)) : track;
+      if (!t) return 0;
+      return A.rows(t, 0).reduce((sum, r) => sum + (r.hgt || 0), 0);
+    }
+    const sess = S && S.session;
+    if (!sess) return 0;
+    const visTracks = (sess.tracks || []).filter(
+      (t) => !(HX.groups && HX.groups.hidden && HX.groups.hidden(t)) && (!HX.trackMatchesFilter || HX.trackMatchesFilter(t))
+    );
+    const visReturns = (sess.returns || []).filter(
+      (t) => !HX.trackMatchesFilter || HX.trackMatchesFilter(t)
+    );
+    const all = [...visTracks, ...visReturns, ...(sess.master ? [sess.master] : [])];
+    return all.reduce((total, t) => total + A.rows(t, 0).reduce((s, r) => s + (r.hgt || 0), 0), 0);
+  };
+
   A.toggle = function (t) {
     if (!available() || (HX.mcp.connected && !t.real)) return null;
     const n = shownOf(t).length;
@@ -2123,7 +2141,7 @@
     if (A.mode) A.focusParam(t.id, control, op);
 
     const lane = laneOf(t, control);
-    const rolling = !!(HX.T && (HX.T.playing || HX.T.recording));
+    const rolling = !!(HX.T && (HX.T.playing || HX.T.rec));
     const val = readOpValue(t, control, op);
 
     /* 2. Automation Arm live recording while playing/recording */

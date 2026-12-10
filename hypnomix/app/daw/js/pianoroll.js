@@ -223,6 +223,15 @@
     return NOTE_NAMES[n % 12] + (Math.floor(n / 12) - 1);
   }
 
+  function cloneNoteMpe(mpe) {
+    if (!mpe || typeof mpe !== 'object') return null;
+    if (HX.prMpeMulti && HX.prMpeMulti.cloneMpe) return HX.prMpeMulti.cloneMpe(mpe);
+    const cp = (arr) => Array.isArray(arr)
+      ? arr.map((pt) => ({ t: Math.max(0, Math.min(1, Number(pt.t) || 0)), v: Number(pt.v) || 0 }))
+      : [];
+    return { bend: cp(mpe.bend), slide: cp(mpe.slide), pressure: cp(mpe.pressure) };
+  }
+
   function cloneNotes(list) {
     return (list || []).map((n) => {
       const out = {
@@ -237,7 +246,10 @@
         out.probability = Math.max(0, Math.min(100, Math.round(n.probability)));
       }
       if (n.velRange != null && n.velRange > 0) out.velRange = n.velRange;
-      if (n.mpe && HX.prMpeMulti && HX.prMpeMulti.cloneMpe) out.mpe = HX.prMpeMulti.cloneMpe(n.mpe);
+      if (n.mpe) {
+        const cloned = cloneNoteMpe(n.mpe);
+        if (cloned) out.mpe = cloned;
+      }
       return out;
     });
   }
@@ -307,6 +319,29 @@
   const H = (HX.opHandlers = HX.opHandlers || {});
   const findC = (id) => { const f = HX.findClip && HX.findClip(id); return f ? f.clip : null; };
 
+  async function reloadClipNotes(op, v) {
+    const c = findC(op.key);
+    if (!c || !c.real || !HX.loadClipNotes) return;
+    const hasCcList = !!(HX.mcp && Array.isArray(HX.mcp.tools) && HX.mcp.tools.includes('midi_cc_list'));
+    const fallbackMpe = !hasCcList && v && Array.isArray(v.notes)
+      ? new Map(v.notes.filter((n) => n && n.noteId != null && n.mpe).map((n) => [String(n.noteId), cloneNoteMpe(n.mpe)]))
+      : null;
+    await HX.loadClipNotes(c);
+    if (fallbackMpe && fallbackMpe.size && Array.isArray(c.notes)) {
+      let restored = false;
+      c.notes.forEach((n) => {
+        if (!n.mpe && fallbackMpe.has(String(n.noteId))) {
+          n.mpe = cloneNoteMpe(fallbackMpe.get(String(n.noteId)));
+          restored = true;
+        }
+      });
+      if (restored) {
+        state.dirty = true;
+        HX.emit('midiNotes', c.id);
+      }
+    }
+  }
+
   H.midiNotes = {
     undo: 'edit midi notes',
     get: (op) => { const c = findC(op.key); return c ? { notes: cloneNotes(c.notes), edits: [] } : null; },
@@ -322,10 +357,7 @@
       if (!v || !v.edits || !v.edits.length) return null;
       return { tool: 'midi_note_edit', args: { regionId: op.key, edits: v.edits } };
     },
-    done: async (op) => {
-      const c = findC(op.key);
-      if (c && c.real && HX.loadClipNotes) await HX.loadClipNotes(c);
-    },
+    done: (op, v) => reloadClipNotes(op, v),
   };
 
   H.midiNotesImport = {
@@ -343,10 +375,7 @@
       if (!v || !v.added || !v.added.length) return null;
       return { tool: 'midi_note_import_json_into_region', args: { regionId: op.key, midi: notesToImportJson(v.added) } };
     },
-    done: async (op) => {
-      const c = findC(op.key);
-      if (c && c.real && HX.loadClipNotes) await HX.loadClipNotes(c);
-    },
+    done: (op, v) => reloadClipNotes(op, v),
   };
 
   /* an expression lane (Pitch Bend, Slide = CC 74, Pressure) of one note: written to the engine's MIDI controllers
@@ -363,10 +392,7 @@
       HX.emit('midiNotes', c.id);
     },
     call: (op, v) => (v && v.write ? { tool: 'midi_cc_write', args: v.write } : null),
-    done: async (op) => {
-      const c = findC(op.key);
-      if (c && c.real && HX.loadClipNotes) await HX.loadClipNotes(c);
-    },
+    done: (op, v) => reloadClipNotes(op, v),
   };
 
   /* the pitch-bend range a lane's semitones are scaled by: the track's MPE member bend range, else 48 (the lane's own scale) */
@@ -466,7 +492,7 @@
           before: { notes: cloneNotes(beforeNotes), edits: [] },
           after: { notes: afterNotes, edits: spec.edits },
         };
-        return HX.commit(label, [op]);
+        return HX.commit(label, (spec.preOps || []).concat([op], spec.extraOps || []));
       };
       if (chCount > 0) {
         const body = (chCount === 1 ? '1 note moves' : chCount + ' notes move') + ' to another MIDI channel. Their expression stays on the old channel.';
@@ -537,7 +563,8 @@
     }
     const pct = strength < 1 ? ' (' + Math.round(strength * 100) + '%)' : '';
     const msg = 'Quantised ' + edits.length + ' ' + (edits.length === 1 ? 'note' : 'notes') + ' to ' + gridDivisionLabel(g) + pct;
-    const res = commitGesture(f.track, c, 'Quantise notes', before, { edits, afterNotes: next });
+    const extraOps = moveLaneOps(f, c, before, next);
+    const res = commitGesture(f.track, c, 'Quantise notes', before, { edits, afterNotes: next, extraOps });
     if (HX.toast) HX.toast(msg);
     return res;
   }
@@ -586,6 +613,97 @@
     const M = HX.prMpeMulti;
     return !c.real || !!(M && M.laneWriteArgs && HX.mcp && HX.mcp.connected && Array.isArray(HX.mcp.tools) && HX.mcp.tools.includes('midi_cc_write'));
   }
+  const MPE_LANES = ['bend', 'slide', 'pressure'];
+
+  /* When notes move horizontally, clear each moved note's old [oldT, oldT + oldLen] controller span first and then
+     write the shifted Pitch Bend / Slide (CC74) / Pressure curves at [nt, nt + len] in the same undoable gesture. */
+  function moveLaneOps(f, c, before, next) {
+    const M = HX.prMpeMulti;
+    if (!c || !c.real || !M || !M.laneWriteArgs || !canWriteLanes(c)) return [];
+    const range = bendRangeFor(f.track.id);
+    const beforeById = new Map();
+    (before || []).forEach((n) => {
+      if (n && n.noteId != null) beforeById.set(String(n.noteId), n);
+    });
+    const moved = [];
+    const movedIds = new Set();
+    (next || []).forEach((n) => {
+      if (!n || n.noteId == null) return;
+      const id = String(n.noteId);
+      const b = beforeById.get(id);
+      if (!b) return;
+      const actualDt = n.t - b.t;
+      if (Math.abs(actualDt) <= 1e-6) return;
+      movedIds.add(id);
+      const srcMpe = b.mpe || n.mpe;
+      if (!srcMpe) return;
+      const activeLanes = MPE_LANES.filter((lane) => Array.isArray(srcMpe[lane]) && srcMpe[lane].length > 0);
+      if (activeLanes.length) moved.push({ before: b, after: n, actualDt, activeLanes });
+    });
+    if (!moved.length) return [];
+
+    const unmoved = (before || []).filter((u) => u && !movedIds.has(String(u.noteId)));
+    const beforeSnap = cloneNotes(before);
+    const nextSnap = cloneNotes(next);
+    const clearOps = [];
+    const writeOps = [];
+
+    moved.forEach(({ before: b, activeLanes }) => {
+      const bCh = typeof b.channel === 'number' ? b.channel : 1;
+      const oldT = Math.max(0, Number(b.t) || 0);
+      const oldEnd = oldT + Math.max(MIN_LEN, Number(b.len) || MIN_LEN);
+      activeLanes.forEach((lane) => {
+        const clearWrite = M.laneWriteArgs(c.id, b, lane, [], range);
+        if (!clearWrite) return;
+        const keepPts = [];
+        unmoved.forEach((u) => {
+          const uCh = typeof u.channel === 'number' ? u.channel : 1;
+          if (uCh !== bCh || !u.mpe || !Array.isArray(u.mpe[lane]) || !u.mpe[lane].length) return;
+          if (!spanOverlaps(u.t, u.t + u.len, oldT, oldEnd)) return;
+          const uw = M.laneWriteArgs(c.id, u, lane, u.mpe[lane], range);
+          if (!uw || !Array.isArray(uw.points)) return;
+          uw.points.forEach((pt) => {
+            if (pt.beat >= oldT - 1e-6 && pt.beat <= oldEnd + 1e-6) keepPts.push(pt);
+          });
+        });
+        if (keepPts.length) {
+          keepPts.sort((a, bPt) => a.beat - bPt.beat);
+          clearWrite.points = keepPts;
+        }
+        const origPts = (b.mpe && b.mpe[lane]) || [];
+        const undoWrite = M.laneWriteArgs(c.id, b, lane, origPts, range);
+        clearOps.push({
+          trackId: f.track.id,
+          param: 'midiExpr',
+          key: c.id,
+          before: { notes: cloneNotes(beforeSnap), write: undoWrite },
+          after: { notes: cloneNotes(nextSnap), write: clearWrite },
+        });
+      });
+    });
+
+    moved.forEach(({ before: b, after: n, activeLanes }) => {
+      activeLanes.forEach((lane) => {
+        const pts = (n.mpe && Array.isArray(n.mpe[lane]) && n.mpe[lane].length)
+          ? n.mpe[lane]
+          : ((b.mpe && b.mpe[lane]) || []);
+        if (!pts.length) return;
+        const moveWrite = M.laneWriteArgs(c.id, n, lane, pts, range);
+        if (!moveWrite) return;
+        const undoWrite = M.laneWriteArgs(c.id, n, lane, [], range);
+        writeOps.push({
+          trackId: f.track.id,
+          param: 'midiExpr',
+          key: c.id,
+          before: { notes: cloneNotes(beforeSnap), write: undoWrite },
+          after: { notes: cloneNotes(nextSnap), write: moveWrite },
+        });
+      });
+    });
+
+    return clearOps.concat(writeOps);
+  }
+
   function laneOps(f, c, before, next, added) {
     const M = HX.prMpeMulti;
     if (!c.real || !M || !M.laneWriteArgs) return [];
@@ -752,18 +870,26 @@
     const edits = [];
     const next = cloneNotes(c.notes);
     const dt = snappedDelta(sel[0].t, deltaBeats, ev);
+    let horizontalMoved = false;
     next.forEach((n) => {
       if (!state.selected.has(n.noteId)) return;
-      const nt = Math.max(0, n.t + dt);
+      const oldT = n.t;
+      const nt = Math.max(0, oldT + dt);
       const np = deltaPitch ? snapPitch(n.pitch + deltaPitch) : n.pitch;
       const ed = { noteId: n.noteId };
       let changed = false;
-      if (Math.abs(nt - n.t) > 1e-6) { ed.startBeats = nt; n.t = nt; changed = true; }
+      if (Math.abs(nt - oldT) > 1e-6) {
+        ed.startBeats = nt;
+        n.t = nt;
+        horizontalMoved = true;
+        changed = true;
+      }
       if (np !== n.pitch) { ed.note = np; n.pitch = np; changed = true; }
       if (changed) edits.push(ed);
     });
     if (!edits.length) return null;
-    return commitGesture(f.track, c, 'Move notes', before, { edits, afterNotes: next });
+    const extraOps = horizontalMoved ? moveLaneOps(f, c, before, next) : [];
+    return commitGesture(f.track, c, 'Move notes', before, { edits, afterNotes: next, extraOps });
   }
 
   function resizeSelected(deltaLen, ev) {
@@ -1370,7 +1496,8 @@
         c.notes = cloneNotes(before);
         if (edits.length) {
           const label = mode === 'resize' ? 'Resize notes' : (mode === 'vel' ? 'Edit note velocity' : 'Move notes');
-          commitGesture(f.track, c, label, before, { edits, afterNotes: after });
+          const extraOps = mode === 'move' ? moveLaneOps(f, c, before, after) : [];
+          commitGesture(f.track, c, label, before, { edits, afterNotes: after, extraOps });
         }
       };
 
@@ -2362,6 +2489,7 @@
     adjustVelocitySelected,
     drawNewNote,
     moveSelected,
+    moveLaneOps,
     resizeSelected,
     snapPitch,
     visiblePitches,

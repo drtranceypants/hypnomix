@@ -24,6 +24,7 @@ import math
 import os
 import random
 import re
+import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
@@ -1023,17 +1024,33 @@ def _matches_any(name_lower: str, patterns: list[str]) -> bool:
     return False
 
 
+def _windows_vst3_dirs() -> list[Path]:
+    dirs: list[Path] = []
+    cpf = os.environ.get("COMMONPROGRAMFILES") or os.environ.get("CommonProgramFiles")
+    if cpf:
+        dirs.append(Path(cpf) / "VST3")
+    elif sys.platform == "win32" or os.name == "nt":
+        dirs.append(Path(r"C:\Program Files\Common Files\VST3"))
+    lad = os.environ.get("LOCALAPPDATA") or os.environ.get("LocalAppData")
+    if lad:
+        dirs.append(Path(lad) / "Programs" / "Common" / "VST3")
+    elif sys.platform == "win32" or os.name == "nt":
+        dirs.append(Path.home() / "AppData" / "Local" / "Programs" / "Common" / "VST3")
+    return dirs
+
+
 def scan_synth_palette(
     plugin_dirs: list[Path] | None = None,
     apps_dir: Path | None = None,
     models_dir: Path | None = None,
 ) -> dict[str, Any]:
-    """Scan installed macOS synth/FX plugin folders and `~/.hypnomix/models/`."""
+    """Scan installed macOS & Windows VST3/AU synth/FX plugin folders and `~/.hypnomix/models/`."""
     if plugin_dirs is None:
         plugin_dirs = [
             Path("/Library/Audio/Plug-Ins/VST3"),
             Path.home() / "Library" / "Audio" / "Plug-Ins" / "VST3",
             Path("/Library/Audio/Plug-Ins/Components"),
+            *_windows_vst3_dirs(),
         ]
     if apps_dir is None:
         apps_dir = Path("/Applications")
@@ -1379,14 +1396,33 @@ def _clamp(val: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, val))
 
 
-def _norm_unit(raw: Any, default: float) -> float:
-    """Accept either 0.0-1.0 or 0-100 percentage and normalize to [0.0, 1.0]."""
-    if raw is None:
-        return default
+def _parse_finite_float(raw: Any, field: str) -> float:
+    if raw is None or isinstance(raw, bool):
+        raise ValueError(f"{field}: must be a finite number")
     try:
         v = float(raw)
-    except (TypeError, ValueError):
-        return default
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError(f"{field}: must be a finite number")
+    if not math.isfinite(v):
+        raise ValueError(f"{field}: must be a finite number")
+    return v
+
+
+def _parse_finite_int(raw: Any, field: str) -> int:
+    v = _parse_finite_float(raw, field)
+    try:
+        return int(v)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError(f"{field}: must be a finite whole number")
+
+
+def _norm_unit(raw: Any, default: float, *, field: str = "value", allow_none: bool = True) -> float:
+    """Accept either 0.0-1.0 or 0-100 percentage and normalize to [0.0, 1.0]."""
+    if raw is None:
+        if allow_none:
+            return default
+        raise ValueError(f"{field}: must be a finite number")
+    v = _parse_finite_float(raw, field)
     if v > 1.0:
         v = v / 100.0
     return round(_clamp(v, 0.0, 1.0), 4)
@@ -1493,12 +1529,18 @@ def _normalize_sections(raw_sections: Any, total_bars: int) -> list[dict[str, An
         role = str(s.get("role") or s.get("type") or "verse").strip().lower()
         if role not in ("intro", "verse", "buildup", "drop", "breakdown", "outro"):
             role = "drop" if "chorus" in role or "drop" in role else "verse"
-        start_bar = int(s.get("start_bar", cur))
+        start_bar = _parse_finite_int(s["start_bar"], "sections.start_bar") if "start_bar" in s else cur
         if "end_bar" in s:
-            end_bar = int(s["end_bar"])
+            end_bar = _parse_finite_int(s["end_bar"], "sections.end_bar")
         else:
-            end_bar = start_bar + max(1, int(s.get("bars") or 4))
+            raw_b = s["bars"] if "bars" in s else 4
+            end_bar = start_bar + max(1, _parse_finite_int(raw_b, "sections.bars"))
         end_bar = max(start_bar + 1, end_bar)
+        energy = (
+            _parse_finite_float(s["energy"], "sections.energy")
+            if "energy" in s
+            else (1.0 if role == "drop" else 0.5)
+        )
         out.append({
             "role": role,
             "label": str(s.get("label") or role.title()),
@@ -1507,7 +1549,7 @@ def _normalize_sections(raw_sections: Any, total_bars: int) -> list[dict[str, An
             "bars": end_bar - start_bar,
             "start_beat": float(start_bar * 4),
             "end_beat": float(end_bar * 4),
-            "energy": float(s.get("energy", 1.0 if role == "drop" else 0.5)),
+            "energy": energy,
         })
         cur = end_bar
     return out or _build_default_sections(total_bars)
@@ -2485,31 +2527,26 @@ def analyze_song(body: dict[str, Any] | None = None) -> dict[str, Any]:
                 drum_sources = drum_pick
     fallback_audio_sources = _normalize_audio_sources(audio_raw)
 
+    bpm_present = "bpm" in body
     bpm_in = body.get("bpm")
     bpm: float | None = None
-    if bpm_in is not None:
-        try:
-            bpm = _clamp(float(bpm_in), 40.0, 240.0)
-        except (TypeError, ValueError):
-            bpm = None
+    if bpm_present:
+        bpm = _clamp(_parse_finite_float(bpm_in, "bpm"), 40.0, 240.0)
 
     if "conform_tempo" in body and body["conform_tempo"] is not None:
         conform_tempo = bool(body["conform_tempo"])
     else:
         # Default False when real session BPM or audio files are provided; True otherwise
         conform_tempo = not bool(
-            bpm_in is not None or harmonic_sources or drum_sources or fallback_audio_sources
+            bpm is not None or harmonic_sources or drum_sources or fallback_audio_sources
         )
 
     root_name, root_pc = DG._parse_root(body.get("root") or "A")
     scale_name, ivs = DG._parse_scale(body.get("scale") or "Minor")
 
     explicit_bars: int | None = None
-    if body.get("bars") is not None:
-        try:
-            explicit_bars = max(4, min(256, int(body["bars"])))
-        except (TypeError, ValueError):
-            explicit_bars = None
+    if "bars" in body:
+        explicit_bars = max(4, min(256, _parse_finite_int(body["bars"], "bars")))
     bars = explicit_bars if explicit_bars is not None else 32
     cap_bars = bool(body.get("cap_bars", False))
 
@@ -2694,14 +2731,16 @@ def analyze_song(body: dict[str, Any] | None = None) -> dict[str, Any]:
                 "bars": per_bar,
             }
 
+    target_bpm_present = "target_bpm" in body
     target_bpm_in = body.get("target_bpm")
+    if target_bpm_present:
+        parsed_target_bpm = _clamp(_parse_finite_float(target_bpm_in, "target_bpm"), 60.0, 200.0)
+    else:
+        parsed_target_bpm = None
     if not conform_tempo:
         target_bpm = float(bpm)
-    elif target_bpm_in is not None:
-        try:
-            target_bpm = _clamp(float(target_bpm_in), 60.0, 200.0)
-        except (TypeError, ValueError):
-            target_bpm = float(sub["bpm"])
+    elif parsed_target_bpm is not None:
+        target_bpm = parsed_target_bpm
     else:
         target_bpm = float(sub["bpm"])
 
@@ -2724,11 +2763,10 @@ def analyze_song(body: dict[str, Any] | None = None) -> dict[str, Any]:
 
     if not bass_midi_notes and isinstance(body.get("bass_midi_notes"), list):
         bass_midi_notes = [dict(n) for n in body["bass_midi_notes"] if isinstance(n, dict) and "pitch" in n]
-    if downbeat_offset_sec == 0.0 and body.get("downbeat_offset_sec") is not None:
-        try:
-            downbeat_offset_sec = float(body["downbeat_offset_sec"])
-        except (TypeError, ValueError):
-            downbeat_offset_sec = 0.0
+    if "downbeat_offset_sec" in body:
+        parsed_db = _parse_finite_float(body["downbeat_offset_sec"], "downbeat_offset_sec")
+        if downbeat_offset_sec == 0.0:
+            downbeat_offset_sec = parsed_db
 
     if chords is None:
         raw_chords = body.get("chords")
@@ -4352,7 +4390,11 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
     if engine_mode not in ENGINE_MODES:
         engine_mode = "daw_native"
 
-    preserve_amount = _norm_unit(body.get("preserve_amount"), sub["preserve_default"])
+    preserve_amount = (
+        _norm_unit(body["preserve_amount"], sub["preserve_default"], field="preserve_amount", allow_none=False)
+        if "preserve_amount" in body
+        else sub["preserve_default"]
+    )
     raw_keep = body.get("keep_stems") if isinstance(body.get("keep_stems"), dict) else {}
     keep_stems = {
         "vocals": bool(raw_keep.get("vocals", True)),
@@ -4377,27 +4419,35 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
 
     auto_sections = bool(body.get("auto_sections", True))
     risers_impacts = bool(body.get("risers_impacts", True))
-    filter_sweep_intensity = _norm_unit(
-        body.get("filter_sweep_intensity"), sub["filter_sweep_default"]
+    filter_sweep_intensity = (
+        _norm_unit(
+            body["filter_sweep_intensity"],
+            sub["filter_sweep_default"],
+            field="filter_sweep_intensity",
+            allow_none=False,
+        )
+        if "filter_sweep_intensity" in body
+        else sub["filter_sweep_default"]
     )
-    sidechain_pump = _norm_unit(body.get("sidechain_pump"), sub["sidechain_default"])
+    sidechain_pump = (
+        _norm_unit(body["sidechain_pump"], sub["sidechain_default"], field="sidechain_pump", allow_none=False)
+        if "sidechain_pump" in body
+        else sub["sidechain_default"]
+    )
     wobble_rate = str(body.get("wobble_rate") or sub["wobble_rate_default"]).strip()
 
     daw_target_raw = str(body.get("daw_target") or "studio").strip().lower()
     daw_target = "ableton" if daw_target_raw in ("ableton", "live") else "studio"
 
     # Reuse analyze_song for blueprint normalization (preserving audio scan, half_bar_chords & bassline)
-    analysis = analyze_song({
+    analyze_req: dict[str, Any] = {
         "audio_path": body.get("audio_path"),
         "harmonic_paths": body.get("harmonic_paths"),
         "drum_paths": body.get("drum_paths"),
         "session_dir": body.get("session_dir"),
-        "bpm": body.get("bpm"),
-        "target_bpm": body.get("target_bpm"),
         "conform_tempo": conform_tempo,
         "root": body.get("root"),
         "scale": body.get("scale"),
-        "bars": body.get("bars"),
         "cap_bars": body.get("cap_bars", False),
         "genre": genre_id,
         "substyle": sub_id,
@@ -4405,9 +4455,12 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
         "chords": body.get("chords"),
         "bar_chords": body.get("bar_chords"),
         "half_bar_chords": body.get("half_bar_chords"),
-        "downbeat_offset_sec": body.get("downbeat_offset_sec"),
         "bass_midi_notes": body.get("bass_midi_notes"),
-    })
+    }
+    for num_k in ("bpm", "target_bpm", "bars", "downbeat_offset_sec"):
+        if num_k in body:
+            analyze_req[num_k] = body[num_k]
+    analysis = analyze_song(analyze_req)
     bp = analysis["blueprint"]
     target_bpm = float(bp["target_bpm"])
     root_name, root_pc = DG._parse_root(bp["root"])
@@ -4928,8 +4981,9 @@ def export_ableton_als(body: dict[str, Any] | None = None) -> dict[str, Any]:
         remix = build_remix(build_req)
 
     bp = remix["blueprint"]
-    bpm = float(bp.get("target_bpm") or bp.get("bpm") or 140.0)
-    bars = int(bp.get("bars") or 32)
+    raw_bpm = bp["target_bpm"] if "target_bpm" in bp else (bp["bpm"] if "bpm" in bp else 140.0)
+    bpm = _clamp(_parse_finite_float(raw_bpm, "bpm"), 40.0, 240.0)
+    bars = max(4, min(256, _parse_finite_int(bp["bars"] if "bars" in bp else 32, "bars")))
     total_beats = float(bars * 4)
     sections = bp.get("sections") or _build_default_sections(bars)
     tracks = remix.get("tracks") or []
@@ -5013,13 +5067,26 @@ def export_ableton_als(body: dict[str, Any] | None = None) -> dict[str, Any]:
 # 8. V4 Studio-Grade Headless Stem Renderer & LUFS Auto-Blender Bridge
 # ---------------------------------------------------------------------------
 
+_RENDER_STEMS_TRIGGER_KEYS = (
+    "remix", "tracks", "genre", "substyle", "bpm", "target_bpm", "bars",
+    "root", "scale", "audio_path", "host_audio_path", "host_audio_paths",
+    "harmonic_paths", "drum_paths", "vocal_paths", "session_dir", "out_dir", "output_dir",
+)
+
+
 def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
     """Render 5 studio-grade, LUFS-matched & STFT-unmasked stereo WAV stems in one call.
 
     Accepts either a pre-built `remix` payload (`body["remix"]` or `body` containing
     `tracks` + `automation`) or builds a remix on the fly via `build_remix(body)`.
     """
-    body = body if isinstance(body, dict) else {}
+    if not isinstance(body, dict):
+        raise ValueError("body must be a JSON object")
+    if not any(body.get(k) not in (None, "", [], {}) for k in _RENDER_STEMS_TRIGGER_KEYS):
+        raise ValueError("render_stems requires a remix payload or build parameters")
+
+    sr = max(16000, min(96000, _parse_finite_int(body["sr"], "sr"))) if "sr" in body else 48000
+
     if DREN is None:
         from hypnomix.app import daw_render as render_mod
     else:
@@ -5056,12 +5123,6 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
                 host_audio_paths.append(str(wf))
                 if len(host_audio_paths) >= 12:
                     break
-
-    sr_raw = body.get("sr", 48000)
-    try:
-        sr = max(16000, min(96000, int(sr_raw)))
-    except (TypeError, ValueError):
-        sr = 48000
 
     out_dir = body.get("out_dir") or body.get("output_dir")
     render_engine = str(body.get("render_engine") or "vst3").strip().lower()

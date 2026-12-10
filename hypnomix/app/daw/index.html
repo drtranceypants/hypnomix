@@ -19,6 +19,7 @@
 <link rel="stylesheet" href="css/looper_view.css">
 <link rel="stylesheet" href="css/controller_companion.css">
 <link rel="stylesheet" href="css/gen_sidebar.css">
+<link rel="stylesheet" href="css/hypnojam.css">
 <link rel="stylesheet" href="css/emulator.css">
 <link rel="stylesheet" href="css/emulator_ableton.css">
 <link rel="stylesheet" href="css/emulator_pt.css">
@@ -131,6 +132,7 @@
           <div class="top-pop-sep" role="separator"></div>
           <button class="top-pop-item" id="btnCreateLocator" type="button" role="menuitem"><span>Add Locator at Playhead</span></button>
           <button class="top-pop-item" id="btnCreateAiPart" type="button" role="menuitem"><span>AI Compose / Add Instrument Part…</span></button>
+          <button class="top-pop-item" id="btnCreateHypnoJam" type="button" role="menuitem"><span>AI Jam Track (HypnoJam)...</span></button>
           <button class="top-pop-item" id="btnCreateModular" type="button" role="menuitem"><span>Open Modular Rack…</span><kbd>⌘8</kbd></button>
           <button class="top-pop-item" id="btnCreateBrowse" type="button" role="menuitem"><span>Browse Instruments &amp; Effects</span><kbd>⌘F</kbd></button>
         </div>
@@ -150,7 +152,7 @@
           <div class="top-pop-sep" role="separator"></div>
           <button class="top-pop-item" id="btnViewToggleBrowser" type="button" role="menuitem"><span>Toggle Library Browser</span><kbd>⌘⌥B</kbd></button>
           <button class="top-pop-item" id="btnViewToggleDevices" type="button" role="menuitem"><span>Toggle Bottom Device Rack</span><kbd>⌘⌥P</kbd></button>
-          <button class="top-pop-item" id="btnViewTogglePush3" type="button" role="menuitem"><span>Toggle Push 3 Pedalboard LCD</span><kbd>⌥⇧P</kbd></button>
+          <button class="top-pop-item" id="btnViewTogglePush3" type="button" role="menuitem"><span>Toggle Push 3 Pedalboard LCD</span></button>
           <button class="top-pop-item" id="btnViewToggleAssistant" type="button" role="menuitem"><span>Toggle AI Assistant</span><kbd>⌥⌘A</kbd></button>
           <button class="top-pop-item" id="btnViewToggleGenSidebar" type="button" role="menuitem" hidden><span>Toggle Generative AI Studio</span><kbd>⌥⌘G</kbd></button>
           <button class="top-pop-item" id="btnViewFloatAssistant" type="button" role="menuitem"><span>Float / Dock Assistant Window</span></button>
@@ -529,6 +531,7 @@
 <script src="js/midi_ops.js"></script>
 <script src="js/capture_midi.js"></script>
 <script src="js/slice_midi.js"></script>
+<script src="js/stem_separate.js"></script>
 <script src="js/pr_mpe_multi.js"></script>
 <script src="js/pianoroll.js"></script>
 <script src="js/groups.js"></script>
@@ -546,6 +549,7 @@
 <script src="js/dubstep.js"></script>
 <script src="js/create.js"></script>
 <script src="js/groove_drummer.js"></script>
+<script src="js/hypnojam.js"></script>
 <script src="js/arranger.js"></script>
 <script src="js/assistant.js"></script>
 <script src="js/shortcuts.js"></script>

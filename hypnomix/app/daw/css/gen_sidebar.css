@@ -11,10 +11,14 @@
   overflow: hidden;
   font-family: var(--ui);
   font-size: var(--fs-xs);
+  -webkit-user-select: none;
   user-select: none;
 }
 
 /* Status-bar toggle pill (anchored on the far right beneath the right-side Gen AI sidebar) */
+#togGenSidebar.ptog.gen-pill,
+#panelToggles .ptog.gen-pill,
+footer.status .ptog.gen-pill,
 .ptog.gen-pill {
   display: inline-flex;
   align-items: center;
@@ -22,16 +26,37 @@
   order: 6;
   margin-left: 4px;
   flex-shrink: 0;
+  background: var(--bg2);
+  color: var(--tx0);
+  border: 1px solid var(--line2);
+  border-radius: 5px;
+  padding: 0 calc(8px * min(var(--ui-scale), 1.36));
+  font-size: calc(11.5px * min(var(--ui-scale), 1.38));
+  font-weight: 600;
 }
+#togGenSidebar.ptog.gen-pill:hover,
+#panelToggles .ptog.gen-pill:hover,
+footer.status .ptog.gen-pill:hover,
+.ptog.gen-pill:hover {
+  background: var(--bg3);
+  color: var(--tx0);
+  border-color: var(--acc);
+}
+#togGenSidebar.ptog.gen-pill .gen-spark,
+#panelToggles .ptog.gen-pill .gen-spark,
+footer.status .ptog.gen-pill .gen-spark,
 .ptog.gen-pill .gen-spark {
   color: var(--acc);
   font-size: var(--fs-xs);
   line-height: 1;
 }
+#togGenSidebar.ptog.gen-pill.on,
+#panelToggles .ptog.gen-pill.on,
+footer.status .ptog.gen-pill.on,
 .ptog.gen-pill.on {
-  background: var(--acc-bg);
+  background: var(--bg2);
   color: var(--acc);
-  border-color: var(--acc-dim);
+  border-color: var(--acc);
 }
 
 /* Header & 3-tab switcher */
@@ -460,6 +485,7 @@
   font-weight: 600;
   color: var(--tx1);
   padding: 2px 2px;
+  -webkit-user-select: none;
   user-select: none;
 }
 .gs-adv-summary::-webkit-details-marker {

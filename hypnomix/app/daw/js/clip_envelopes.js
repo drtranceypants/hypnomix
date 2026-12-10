@@ -25,6 +25,11 @@
   const MIN_LEN = 0.25;
   const MAX_LEN = 256;
   const SILENCE_DB = -47.9;
+  const PREVIEW_ONLY_LABEL = 'Preview only (Gain writes to engine)';
+
+  function isEngineBacked(targetId) {
+    return targetId === 'gain';
+  }
 
   function clamp(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v));
@@ -368,7 +373,11 @@
     const SVG_NS = 'http://www.w3.org/2000/svg';
     const W = 280, H = 96, PAD_X = 8, PAD_Y = 8;
 
-    const sec = h('div.clip-env-sec', { 'aria-label': 'Clip envelopes', 'data-clip-id': clip.id });
+    const sec = h('div.clip-env-sec', {
+      'aria-label': 'Clip envelopes',
+      'data-clip-id': clip.id,
+      'data-engine-backed': isEngineBacked(activeTarget) ? 'true' : 'false',
+    });
 
     /* Quick Ableton-style target pills: Gain / Pan / Trans / Filter / Mod */
     const quickIds = ['gain', 'pan', 'transpose', 'filter', 'modulation'];
@@ -377,10 +386,13 @@
       ...quickIds.map((id) => {
         const tg = targets.find((x) => x.id === id);
         if (!tg) return null;
+        const backed = isEngineBacked(id);
         const b = h('button.btn.sm.clip-env-pill' + (activeTarget === id ? '.on' : ''), {
           type: 'button',
           role: 'tab',
           'data-env-target': id,
+          'data-engine-backed': backed ? 'true' : 'false',
+          title: backed ? 'Clip Gain · writes to engine' : PREVIEW_ONLY_LABEL,
           'aria-selected': String(activeTarget === id),
           onclick: () => {
             activeTarget = id;
@@ -393,15 +405,26 @@
         return b;
       }));
 
+    const engineBadge = h('span.clip-env-badge', {
+      role: 'status',
+      'data-engine-backed': isEngineBacked(activeTarget) ? 'true' : 'false',
+      hidden: isEngineBacked(activeTarget),
+      title: PREVIEW_ONLY_LABEL,
+    }, PREVIEW_ONLY_LABEL);
+
     const sel = h('select.clip-env-target', {
       'aria-label': 'Clip envelope target',
-      'data-info': 'Choose which parameter this clip envelope modulates (Gain, Pan, Transpose, Filter, Modulation, or device parameter)',
+      'data-info': 'Choose which parameter this clip envelope modulates (Gain writes to engine; Pan, Transpose, Filter, Modulation, and device parameters are preview only)',
       onchange: (e) => {
         activeTarget = e.target.value;
         selectedTargetByClip[clip.id] = activeTarget;
         renderEditor();
       },
-    }, ...targets.map((tg) => h('option', { value: tg.id, selected: tg.id === activeTarget }, tg.label)));
+    }, ...targets.map((tg) => h('option', {
+      value: tg.id,
+      selected: tg.id === activeTarget,
+      'data-engine-backed': isEngineBacked(tg.id) ? 'true' : 'false',
+    }, tg.label)));
 
     const setCurveShape = (sh) => {
       const cur = ensure(clip, activeTarget);
@@ -501,7 +524,7 @@
     svg.setAttribute('aria-label', 'Clip envelope editor (click or double-click to add breakpoint, drag to move, Shift-drag for fine precision, double-click a point to delete)');
 
     const readout = h('div.clip-env-readout.mono', null, '');
-    sec.append(pillRow, controls, svg, presetRow, readout);
+    sec.append(pillRow, engineBadge, controls, svg, presetRow, readout);
     container.append(sec);
 
     let dragState = null;
@@ -568,6 +591,13 @@
       const isSCurve = shape === 's_curve';
       const len = effectiveLength(env, clip);
       const pts = sortPoints(env.points);
+
+      const backed = isEngineBacked(activeTarget);
+      sec.setAttribute('data-engine-backed', backed ? 'true' : 'false');
+      engineBadge.setAttribute('data-engine-backed', backed ? 'true' : 'false');
+      engineBadge.classList.toggle('is-preview', !backed);
+      engineBadge.hidden = backed;
+      engineBadge.textContent = backed ? 'Engine-backed (Gain)' : PREVIEW_ONLY_LABEL;
 
       pillBtns.forEach((b) => {
         const on = b.dataset.envTarget === activeTarget;
@@ -734,6 +764,7 @@
   HX.clipEnv = {
     TARGETS: BUILTIN_TARGETS,
     EXTRA_TARGETS,
+    isEngineBacked,
     targetsFor,
     uiTargetsFor,
     targetSpec,

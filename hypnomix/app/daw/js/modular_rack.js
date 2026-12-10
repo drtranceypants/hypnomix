@@ -51,6 +51,10 @@
           node.disabled = !!v;
         } else if (k === 'checked') {
           node.checked = !!v;
+        } else if (k === 'hidden') {
+          node.hidden = !!v;
+          if (v) node.setAttribute('hidden', '');
+          else if (typeof node.removeAttribute === 'function') node.removeAttribute('hidden');
         } else {
           node.setAttribute(k, v === true ? '' : String(v));
         }
@@ -1943,7 +1947,11 @@
     uiRefs.releaseAllNotes = releaseAllNotes;
     uiRefs.kbdOctLabel = octLabel;
 
-    return el('div.mr-kbd', { role: 'region', 'aria-label': 'Playable mini-keyboard C3 to C5' },
+    const kbdEl = el('div.mr-kbd', {
+      role: 'region',
+      'aria-label': 'Playable mini-keyboard C3 to C5',
+      hidden: true,
+    },
       el('div.mr-kbd-meta', {},
         el('span.mr-kbd-title', { text: 'AUDITION KBD' }),
         octLabel,
@@ -1952,6 +1960,8 @@
       ),
       el('div.mr-kbd-bed', {}, whites, blacks)
     );
+    uiRefs.kbdStrip = kbdEl;
+    return kbdEl;
   }
 
   function flashMidiLed() {
@@ -2031,6 +2041,17 @@
       el('span.mr-midi-dot'),
       el('span.mr-midi-lbl', { text: 'MIDI' })
     );
+
+    const kbdToggleBtn = el('button.mr-tb-btn.mr-kbd-toggle-btn', {
+      type: 'button',
+      'aria-label': 'Toggle audition keyboard',
+      'aria-pressed': 'false',
+      title: 'Show or hide the playable mini-keyboard (QWERTY A–K always works)',
+      text: 'Keys',
+      onclick: () => {
+        setKeyboardVisible(!!(uiRefs && uiRefs.kbdStrip && uiRefs.kbdStrip.hidden));
+      },
+    });
 
     // Preset controls & non-blocking inline Save / Paste bars
     const presetSelect = el('select.mr-preset-select', { 'aria-label': 'Select patch preset' });
@@ -2288,7 +2309,7 @@
     }, el('span.mr-rec-dot', { 'aria-hidden': 'true' }), recSongLabel);
 
     const toolbar = el('header.mr-toolbar', { role: 'toolbar', 'aria-label': 'Modular Rack Controls' },
-      el('div.mr-tb-group.is-power', {}, powerBtn, playBtn, bpmWrap, syncBtn, midiLed),
+      el('div.mr-tb-group.is-power', {}, powerBtn, playBtn, bpmWrap, syncBtn, midiLed, kbdToggleBtn),
       el('div.mr-tb-group.is-song-io', {}, followMidiSelect, recSongBtn),
       el('div.mr-tb-group.is-presets', {}, presetSelect, savePresetBtn, delPresetBtn, exportBtn, importBtn, fileInput),
       el('div.mr-tb-group.is-history', {}, undoBtn, redoBtn, histBadge),
@@ -2308,6 +2329,7 @@
     uiRefs.bpmVal = bpmVal;
     uiRefs.syncBtn = syncBtn;
     uiRefs.midiLed = midiLed;
+    uiRefs.kbdToggleBtn = kbdToggleBtn;
     uiRefs.followMidiSelect = followMidiSelect;
     uiRefs.recSongBtn = recSongBtn;
     uiRefs.recSongLabel = recSongLabel;
@@ -2767,7 +2789,9 @@
     }
 
     const onKeyDown = (e) => {
+      if (!e || e.defaultPrevented) return;
       if (!isModularViewActive()) return;
+      if (HX.modalOpen && HX.modalOpen()) return;
       const target = e.target;
       const tag = target && target.tagName ? String(target.tagName).toUpperCase() : '';
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (target && target.isContentEditable)) {
@@ -2778,6 +2802,7 @@
       const key = String(e.key || '').toLowerCase();
       if (mod && !e.altKey && key === 'z') {
         e.preventDefault();
+        if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
         if (typeof e.stopPropagation === 'function') e.stopPropagation();
         if (e.shiftKey) redo();
         else undo();
@@ -2785,27 +2810,32 @@
       }
       if (mod && !e.altKey && key === 'y') {
         e.preventDefault();
+        if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
         if (typeof e.stopPropagation === 'function') e.stopPropagation();
         redo();
         return;
       }
 
-      if (!mod && !e.altKey && !e.repeat) {
-        if (e.code === 'KeyZ') {
-          qwertyOctaveOffset = clamp(qwertyOctaveOffset - 1, -2, 2);
-          if (uiRefs && uiRefs.kbdOctLabel) {
-            uiRefs.kbdOctLabel.textContent = midiToName(KEYBOARD_MIN_MIDI + qwertyOctaveOffset * 12) + '–' + midiToName(KEYBOARD_MAX_MIDI + qwertyOctaveOffset * 12);
+      if (!mod && !e.altKey && !e.shiftKey) {
+        if (e.code === 'KeyZ' || e.code === 'KeyX' || (e.code in QWERTY_NOTE_OFFSETS && uiRefs && uiRefs.triggerNoteOn)) {
+          e.preventDefault();
+          if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+          if (typeof e.stopPropagation === 'function') e.stopPropagation();
+          if (e.repeat) return;
+          if (e.code === 'KeyZ') {
+            qwertyOctaveOffset = clamp(qwertyOctaveOffset - 1, -2, 2);
+            if (uiRefs && uiRefs.kbdOctLabel) {
+              uiRefs.kbdOctLabel.textContent = midiToName(KEYBOARD_MIN_MIDI + qwertyOctaveOffset * 12) + '–' + midiToName(KEYBOARD_MAX_MIDI + qwertyOctaveOffset * 12);
+            }
+            return;
           }
-          return;
-        }
-        if (e.code === 'KeyX') {
-          qwertyOctaveOffset = clamp(qwertyOctaveOffset + 1, -2, 2);
-          if (uiRefs && uiRefs.kbdOctLabel) {
-            uiRefs.kbdOctLabel.textContent = midiToName(KEYBOARD_MIN_MIDI + qwertyOctaveOffset * 12) + '–' + midiToName(KEYBOARD_MAX_MIDI + qwertyOctaveOffset * 12);
+          if (e.code === 'KeyX') {
+            qwertyOctaveOffset = clamp(qwertyOctaveOffset + 1, -2, 2);
+            if (uiRefs && uiRefs.kbdOctLabel) {
+              uiRefs.kbdOctLabel.textContent = midiToName(KEYBOARD_MIN_MIDI + qwertyOctaveOffset * 12) + '–' + midiToName(KEYBOARD_MAX_MIDI + qwertyOctaveOffset * 12);
+            }
+            return;
           }
-          return;
-        }
-        if (e.code in QWERTY_NOTE_OFFSETS && uiRefs && uiRefs.triggerNoteOn) {
           const midi = clamp(KEYBOARD_MIN_MIDI + qwertyOctaveOffset * 12 + QWERTY_NOTE_OFFSETS[e.code], 24, 108);
           uiRefs.triggerNoteOn(midi);
         }
@@ -3055,6 +3085,31 @@
     return applyHistorySnapshot(snap);
   }
 
+  function setKeyboardVisible(visible) {
+    if (!uiRefs || !uiRefs.kbdStrip) return false;
+    const show = !!visible;
+    uiRefs.kbdStrip.hidden = !show;
+    if (show) {
+      if (typeof uiRefs.kbdStrip.removeAttribute === 'function') uiRefs.kbdStrip.removeAttribute('hidden');
+    } else if (typeof uiRefs.kbdStrip.setAttribute === 'function') {
+      uiRefs.kbdStrip.setAttribute('hidden', '');
+    }
+    if (uiRefs.kbdToggleBtn) {
+      uiRefs.kbdToggleBtn.classList.toggle('on', show);
+      uiRefs.kbdToggleBtn.setAttribute('aria-pressed', show ? 'true' : 'false');
+    }
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => updateOverlayLayout());
+    } else {
+      updateOverlayLayout();
+    }
+    return show;
+  }
+
+  function isKeyboardVisible() {
+    return !!(uiRefs && uiRefs.kbdStrip && !uiRefs.kbdStrip.hidden);
+  }
+
   HX.modularRack = {
     mount,
     unmount,
@@ -3069,5 +3124,7 @@
     refreshSongMidiTracks,
     toggleRecordToSong,
     isRecordingToSong: () => recToSongActive,
+    setKeyboardVisible,
+    isKeyboardVisible,
   };
 })();

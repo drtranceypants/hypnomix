@@ -144,6 +144,8 @@ def parse_width_bands(spec):
 def dyneq(y, sr, bands, attack_ms=10.0, release_ms=150.0, knee_db=3.0, amount=1.0):
     """Each band: a bell at freq/q that turns down by (level - thresh) × (1 - 1/ratio), at most `range` dB,
     only while the band's level is above thresh. Below the threshold the audio passes untouched."""
+    if not np.all(np.isfinite(y)):
+        y = np.nan_to_num(y, nan=0.0, posinf=0.0, neginf=0.0)
     sp = Spectral(y, sr)
     W = np.stack([_bell_power(sp.f, b["freq"], b["q"]) for b in bands], axis=1)
     lvl = sp.band_db(W)

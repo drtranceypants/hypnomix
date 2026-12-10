@@ -83,6 +83,89 @@ MPE_NOTES = {
     "HypnoMix Sampler": "MPE: bend, pressure, slide, strike and lift -> filter, drive, LFO, FX",
 }
 
+NATIVE_CATEGORIES = ("Instruments", "Audio Effects", "Mastering", "AI Accompaniment")
+
+# Native HypnoMix plugin suite (CLAP / VST3 / AU): short 1-3 word `what` label plus plain-English
+# descriptions, functional categories, and searchable tags so Studio renders rich cards once scanned.
+NATIVE_PLUGINS = {
+    "HypnoMaster": {
+        "what": "mastering suite",
+        "category": "Mastering",
+        "description": (
+            "Mastering suite: 5-band M/S EQ, Low-End Focus, Exciter, 4-band Dynamics, "
+            "Stereo Imager, and True-Peak Maximizer."
+        ),
+        "tags": ("mastering", "m/s eq", "low-end focus", "exciter", "multiband dynamics", "stereo imager", "true-peak maximizer", "limiter"),
+        "aliases": ("hypnomaster", "hypnomix master"),
+    },
+    "HypnoChannel": {
+        "what": "channel strip",
+        "category": "Audio Effects",
+        "description": (
+            "Channel strip: HPF/Gate, Spectral Sculpt, 4-band Dynamic EQ, Transient Shaper, "
+            "Exciter, Console Comp, and Soft Clipper."
+        ),
+        "tags": ("channel strip", "hpf", "gate", "spectral sculpt", "dynamic eq", "transient shaper", "exciter", "console comp", "soft clipper"),
+        "aliases": ("hypnochannel", "hypnomix channel"),
+    },
+    "HypnoVocal": {
+        "what": "vocal chain",
+        "category": "Audio Effects",
+        "description": (
+            "Vocal chain: Breath Gate, Auto-Level Rider, Split-Band De-Esser, 4-band EQ, "
+            "Dual Comp, Tube Sat, Doubler, Plate, and Ping-Pong Delay."
+        ),
+        "tags": ("vocal", "breath gate", "level rider", "de-esser", "eq", "dual comp", "tube sat", "doubler", "plate reverb", "ping-pong delay"),
+        "aliases": ("hypnovocal", "hypnomix vocal"),
+    },
+    "HypnoBalance": {
+        "what": "tonal balance meter",
+        "category": "Mastering",
+        "description": (
+            "Metering & tonal balance: 32-band spectrum, 4-band genre corridors, "
+            "ITU-R BS.1770 LUFS, True Peak, and Phase Correlation."
+        ),
+        "tags": ("metering", "tonal balance", "spectrum", "genre corridors", "lufs", "true peak", "phase correlation", "analyzer"),
+        "aliases": ("hypnobalance", "hypnomix balance"),
+    },
+    "HypnoBass": {
+        "what": "MPE bass synth",
+        "category": "Instruments",
+        "description": (
+            "MPE wavetable + 6-op FM bass synth with ZDF filters, 3-band OTT, "
+            "16-stage Disperser, and DJ FX."
+        ),
+        "tags": ("synth", "bass", "mpe", "wavetable", "fm", "zdf filter", "ott", "disperser", "dj fx"),
+        "mpe": "MPE: per-note pitch bend, pressure, and slide modulation across wavetable, FM, and ZDF filters",
+        "aliases": ("hypnobass", "hypnomix bass"),
+    },
+    "The Hypnotizer": {
+        "what": "performance multi-FX",
+        "category": "Audio Effects",
+        "description": (
+            "Performance multi-FX: Key Shift, Drive, Filter, Stutter/Pump, Echo, Wash, and Auto Mode."
+        ),
+        "tags": ("performance fx", "multi-fx", "key shift", "drive", "filter", "stutter", "pump", "echo", "wash", "auto mode"),
+        "aliases": ("the hypnotizer", "hypnotizer", "hypnomix hypnotizer"),
+    },
+    "HypnoJam": {
+        "what": "AI live accompaniment",
+        "category": "AI Accompaniment",
+        "description": (
+            "Real-time Magenta RealTime 3 audio-to-audio live accompaniment plugin."
+        ),
+        "tags": ("ai accompaniment", "magenta realtime 3", "audio-to-audio", "live jam", "generative"),
+        "aliases": ("hypnojam", "hypnomix jam"),
+    },
+}
+
+_NATIVE_BY_ALIAS = {}
+for _canon, _meta in NATIVE_PLUGINS.items():
+    _NATIVE_BY_ALIAS[_canon.lower()] = _canon
+    for _al in _meta.get("aliases", ()):
+        _NATIVE_BY_ALIAS[_al.lower()] = _canon
+
+
 # The Store catalogue's plug-ins (hypnomix/store/catalogue.json) and a few other open-source ones, by catalogue id: [(start of the plug-in's own name,
 # description)], the longest match wins. Sample content (sfz instruments, drum kits, packs) is not a plug-in and has
 # no entry. tests/test_daw_plugins.py checks every plug-in of the catalogue is here.
@@ -237,11 +320,42 @@ def _from_name(name):
     return None
 
 
+_FMT_SUFFIX = re.compile(r"\s*\((?:lv2|lua|vst3?|au|audiounit|ladspa|clap)\)\s*$", re.I)
+
+
+def native_info(name):
+    """Look up a native HypnoMix plugin's metadata by name (format-agnostic), or None."""
+    raw = _FMT_SUFFIX.sub("", str(name or "").strip())
+    key = _norm(raw)
+    canon = _NATIVE_BY_ALIAS.get(key)
+    if not canon:
+        return None
+    meta = NATIVE_PLUGINS[canon]
+    out = {
+        "name": canon,
+        "what": meta["what"],
+        "category": meta["category"],
+        "description": meta["description"],
+        "tags": list(meta["tags"]),
+    }
+    if meta.get("mpe"):
+        out["mpe"] = meta["mpe"]
+    return out
+
+
+def native_catalogue():
+    """Return a copy of the native HypnoMix plugin suite metadata table."""
+    return {name: native_info(name) for name in NATIVE_PLUGINS}
+
+
 def describe(info, klass=None):
     """One plug-in of plugin_list_available -> (description, where it came from)."""
     name = str(info.get("name") or "")
     if name in STOCK and (info.get("type") in ("lv2", "lua", "LV2", "Lua") or str(info.get("typeLabel")) in ("LV2", "Lua")):
         return STOCK[name], "stock"
+    nat = native_info(name)
+    if nat:
+        return nat["what"], "native"
     k = _known(name)
     if k:
         return k, "store"
@@ -821,6 +935,14 @@ def catalogue(plugins, engine=None, dirs=None):
             note = MPE_NOTES.get(str(p.get("name") or ""))
             if note:
                 entry["mpe"] = note
+        elif src == "native":
+            nat = native_info(str(p.get("name") or ""))
+            if nat:
+                entry["description"] = nat["description"]
+                entry["category"] = nat["category"]
+                entry["tags"] = list(nat["tags"])
+                if nat.get("mpe"):
+                    entry["mpe"] = nat["mpe"]
         what[str(p.get("pluginId") or uid or p.get("name"))] = entry
     return {"what": what, "meta": meta}
 

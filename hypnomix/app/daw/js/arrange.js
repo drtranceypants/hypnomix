@@ -3349,12 +3349,12 @@
     if (!inClipView || typingNow() || HX.modalOpen() || e.defaultPrevented || (HX.noEngineScreen && HX.noEngineScreen())) return;
     const f = S.ui.clipId && HX.findClip(S.ui.clipId);
     const mod = e.metaKey || e.ctrlKey;
-    if (mod && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'm') {
+    if (S.ui.view === 'arrange' && mod && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'm') {
       e.preventDefault();
       HX.insertEmptyMidiClip();
       return;
     }
-    if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'u') {
+    if (S.ui.view === 'arrange' && mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'u') {
       e.preventDefault();
       HX.quantizeSelectedClip();
       return;
@@ -3374,7 +3374,7 @@
     } else if (S.ui.view === 'arrange' && (HX.matchAction ? HX.matchAction(e, 'split') : (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'e'))) {
       e.preventDefault();
       splitAtSelectionOrPlayhead();
-    } else if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'd') {
+    } else if (S.ui.view === 'arrange' && mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'd') {
       e.preventDefault();
       HX.duplicateClip();
     } else if (S.ui.view === 'arrange' && mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'j') {

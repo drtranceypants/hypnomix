@@ -215,7 +215,7 @@ def _load_libusb() -> Optional[ctypes.CDLL]:
             "/usr/lib/aarch64-linux-gnu/libusb-1.0.so.0",
         ])
     elif sys.platform == "win32":
-        candidates.extend(["libusb-1.0.dll", "libusb0.dll"])
+        candidates.extend(["libusb-1.0.dll"])
 
     found = ctypes.util.find_library("usb-1.0")
     if found:
@@ -256,7 +256,7 @@ def _load_libusb() -> Optional[ctypes.CDLL]:
             ]
             lib.libusb_bulk_transfer.restype = ctypes.c_int
             return lib
-        except OSError:
+        except (OSError, AttributeError):
             continue
     return None
 
