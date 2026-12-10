@@ -108,9 +108,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $buildArgs = @("-Edition", "${{ matrix.edition }}")
+          $buildArgs = @{ Edition = "${{ matrix.edition }}" }
           if (Test-Path "build\native-plugins" -PathType Container) {
-            $buildArgs += @("-NativePluginsDir", "build\native-plugins")
+            $buildArgs["NativePluginsDir"] = "build\native-plugins"
           }
           ./packaging/windows/build.ps1 @buildArgs
       - name: Smoke test (silent install, the app answers, uninstall)

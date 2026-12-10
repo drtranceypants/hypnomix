@@ -225,7 +225,12 @@ class Installer(unittest.TestCase):
         return zip_dir(d, self.tmp / name, extra)
 
     def test_targets_follow_the_test_root(self):
-        self.assertEqual(I.plugins_dir(), self.root / "Library" / "Audio" / "Plug-Ins")
+        expected_plugins = (self.root / "CommonProgramFiles") if sys.platform == "win32" else (
+            self.root if sys.platform.startswith("linux") else (self.root / "Library" / "Audio" / "Plug-Ins")
+        )
+        self.assertEqual(I.plugins_dir(), expected_plugins)
+        self.assertEqual(I.plugins_dir("darwin"), self.root / "Library" / "Audio" / "Plug-Ins")
+        self.assertEqual(I.plugins_dir("win32"), self.root / "CommonProgramFiles")
         self.assertEqual(I.library_dir(), self.root / "Music" / "Hypnomix Library")
         self.assertTrue(str(I.manifest_path()).startswith(str(self.root)))
         self.assertNotIn(str(Path.home() / "Library"), str(I.plugins_dir()))
@@ -233,8 +238,8 @@ class Installer(unittest.TestCase):
     def test_zip_install_uninstall_and_update(self):
         z = self.build_zip("foo1.zip", ["Fooverb.vst3", "Fooverb.component"])
         e = I.install(ITEM, archive=z, info={"version": "1", "sha256": sha(z)})
-        vst3 = self.root / "Library/Audio/Plug-Ins/VST3/Fooverb.vst3"
-        au = self.root / "Library/Audio/Plug-Ins/Components/Fooverb.component"
+        vst3 = I.plugin_dir_for_ext(".vst3") / "Fooverb.vst3"
+        au = I.plugin_dir_for_ext(".component") / "Fooverb.component"
         self.assertTrue(vst3.is_dir() and au.is_dir())
         self.assertEqual(sorted(e["paths"]), sorted([str(au), str(vst3)]))
         self.assertEqual(e["formats"], ["AU", "VST3"])
@@ -242,7 +247,7 @@ class Installer(unittest.TestCase):
         self.assertEqual(I.manifest()["items"]["fooverb"]["version"], "1")
         self.assertFalse((self.root / ".hypnomix/store/work").exists() and any((self.root / ".hypnomix/store/work").iterdir()))
         # a neighbour the store did not install is never touched
-        other = bundle(self.root / "Library/Audio/Plug-Ins/VST3", "Other.vst3")
+        other = bundle(I.plugin_dir_for_ext(".vst3"), "Other.vst3")
         # update: version 2 drops the AU and changes the VST3
         z2 = self.build_zip("foo2.zip", ["Fooverb.vst3"], text="v2")
         I.install(ITEM, archive=z2, info={"version": "2"}, confirm_unverified=True)
@@ -259,7 +264,7 @@ class Installer(unittest.TestCase):
             I.uninstall("fooverb")
 
     def test_refuses_to_overwrite_what_it_did_not_install(self):
-        mine = bundle(self.root / "Library/Audio/Plug-Ins/VST3", "Fooverb.vst3", "the person's own copy")
+        mine = bundle(I.plugin_dir_for_ext(".vst3"), "Fooverb.vst3", "the person's own copy")
         z = self.build_zip("foo.zip", ["Fooverb.vst3"])
         with self.assertRaises(I.NeedsConfirm) as cm:
             I.install(ITEM, archive=z, info={"version": "1"}, confirm_unverified=True)
@@ -286,7 +291,7 @@ class Installer(unittest.TestCase):
         z = self.build_zip("foo.zip", ["Fooverb.vst3"])
         with self.assertRaises(I.StoreError):
             I.install(ITEM, archive=z, info={"version": "1", "sha256": "0" * 64})
-        self.assertFalse((self.root / "Library/Audio/Plug-Ins/VST3/Fooverb.vst3").exists())
+        self.assertFalse((I.plugin_dir_for_ext(".vst3") / "Fooverb.vst3").exists())
 
     def test_unsafe_archives_are_refused(self):
         z = self.tmp / "evil.zip"
@@ -609,25 +614,25 @@ class Safety(unittest.TestCase):
         I._save_manifest({"items": {"fooverb": {"id": "fooverb", "paths": [str(p) for p in paths], "method": "bundles"}}})
 
     def test_uninstall_works_through_a_linked_format_folder(self):
-        """~/Library/Audio/Plug-Ins/VST3 may be a link to another drive: that is legitimate, and real paths are compared."""
+        """A plug-in format folder (VST3) may be a link to another drive: that is legitimate, and real paths are compared."""
         other = self.tmp / "otherdrive"
         (other / "VST3").mkdir(parents=True)
-        plug = self.root / "Library" / "Audio" / "Plug-Ins"
-        plug.mkdir(parents=True)
-        (plug / "VST3").symlink_to(other / "VST3", target_is_directory=True)
+        vst3 = I.plugin_dir_for_ext(".vst3")
+        vst3.parent.mkdir(parents=True, exist_ok=True)
+        vst3.symlink_to(other / "VST3", target_is_directory=True)
         z = self.build_zip("foo.zip")
         e = I.install(ITEM, archive=z, info={"version": "1", "sha256": sha(z)})
         self.assertTrue((other / "VST3" / "Fooverb.vst3").exists())
         self.assertTrue(e["paths"])
-        self.assertTrue(I._inside_targets(plug / "VST3" / "Fooverb.vst3"))
-        self.assertFalse(I._inside_targets(plug / "VST3"))                # the folder itself is never accepted
+        self.assertTrue(I._inside_targets(vst3 / "Fooverb.vst3"))
+        self.assertFalse(I._inside_targets(vst3))                # the folder itself is never accepted
         I.uninstall("fooverb")
         self.assertFalse((other / "VST3" / "Fooverb.vst3").exists())
         self.assertTrue((other / "VST3").is_dir())                        # and the linked folder is still there
 
     def test_uninstall_will_not_follow_a_link_or_remove_a_plugin_folder(self):
-        vst3 = self.root / "Library/Audio/Plug-Ins/VST3"
-        vst3.mkdir(parents=True)
+        vst3 = I.plugin_dir_for_ext(".vst3")
+        vst3.mkdir(parents=True, exist_ok=True)
         other = bundle(vst3, "Other.vst3")
         outside = self.tmp / "outside"
         outside.mkdir()
@@ -636,7 +641,7 @@ class Safety(unittest.TestCase):
         (self.root / "Music/Hypnomix Library").mkdir(parents=True)
         for bad in (vst3 / "lnk" / "victim.txt",                                    # through a link in a parent folder
                     vst3,                                                           # the whole format folder
-                    self.root / "Library/Audio/Plug-Ins",                           # or above it
+                    vst3.parent,                                                    # or above it
                     self.root / "Music/Hypnomix Library",
                     vst3 / "Other.vst3" / ".." / ".."):                           # a path that climbs
             self._manifest_with([bad])
@@ -653,8 +658,8 @@ class Safety(unittest.TestCase):
         self.assertTrue(mine.is_dir())
         self._manifest_with([mine])
         self.assertEqual(I.uninstall("fooverb"), [str(mine)])
-        self.assertFalse(I._inside_targets(self.root / "Library/Audio/Plug-Ins/VST3/lnk/victim.txt"))
-        self.assertTrue(I._inside_targets(self.root / "Library/Audio/Plug-Ins/VST3/New.vst3"))
+        self.assertFalse(I._inside_targets(vst3 / "lnk" / "victim.txt"))
+        self.assertTrue(I._inside_targets(vst3 / "New.vst3"))
         self.assertTrue(I._inside_targets(self.root / "Music/Hypnomix Library/Drum Kits/Some Kit"))
         self.assertTrue(I._inside_targets(self.root / ".hypnomix/store/installers/foo/Foo.pkg"))
         self.assertFalse(I._inside_targets(self.root / ".hypnomix/store/installers"))
@@ -997,7 +1002,7 @@ class Loopback(unittest.TestCase):
         self.assertTrue(e["sha256_checked"])
         self.assertEqual(steps[0], "download")
         self.assertIn("unpack", steps)
-        self.assertTrue((self.root / "Library/Audio/Plug-Ins/VST3/Fooverb.vst3/Contents/MacOS/Fooverb").is_file())
+        self.assertTrue((I.plugin_dir_for_ext(".vst3") / "Fooverb.vst3/Contents/MacOS/Fooverb").is_file())
         I.uninstall("fooverb")
         # the same item with no fingerprint is refused before a single byte is fetched
         self.seen.clear()
@@ -1012,7 +1017,7 @@ class Loopback(unittest.TestCase):
         wrong = dict(item, source={"type": "url", "url": self.url("/ok.zip"), "version": "1", "sha256": "1" * 64})
         with self.assertRaises(I.StoreError):
             I.install(wrong)
-        self.assertFalse((self.root / "Library/Audio/Plug-Ins/VST3/Fooverb.vst3").exists())
+        self.assertFalse((I.plugin_dir_for_ext(".vst3") / "Fooverb.vst3").exists())
 
     def test_a_download_that_is_itself_an_installer_package_is_kept_and_never_run(self):
         """The maker publishes NAME.pkg directly (no disk image, no archive): it is checked, kept in the installers
@@ -1463,13 +1468,16 @@ class BareInstallerPackage(unittest.TestCase):
         self.assertTrue(e["sha256_checked"])
         self.assertEqual(opened, [kept])
         self.assertEqual(kept.read_bytes(), self.pkg.read_bytes())
-        self.assertIn("Installer", e["note"])
+        if sys.platform == "darwin":
+            self.assertIn("Installer", e["note"])
+        else:
+            self.assertIn("installer", e["note"].lower())
         self.assertEqual(I.manifest()["items"]["fooverb"]["installer"], str(kept))
         self.assertFalse((self.root / "Library").exists())
 
     def test_an_installer_that_could_not_be_marked_is_kept_but_not_opened(self):
         opened = []
-        with mock.patch.object(I, "_quarantine", return_value=False):
+        with mock.patch.object(I.sys, "platform", "darwin"), mock.patch.object(I, "_quarantine", return_value=False):
             e = I.install(self.item, archive=self.pkg, info={"version": "1.0", "sha256": sha(self.pkg)},
                           open_pkg=lambda p: opened.append(p) or True)
         self.assertEqual(opened, [])                                       # the Installer is not offered an unmarked file
