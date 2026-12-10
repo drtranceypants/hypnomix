@@ -48,9 +48,9 @@ jobs:
       matrix:
         os: [macos-latest, windows-latest]
         python: ["3.9", "3.12"]
-        # three slices of the test files per system and Python, dealt by tools/fasttest.py from tests/.durations.json (the same
-        # slices on every run): each job runs a third of the suite, so the whole run takes about a third of the time
-        shard: [1, 2, 3]
+        # five slices of the test files per system and Python, dealt by tools/fasttest.py from tests/.durations.json (the same
+        # slices on every run): 20 jobs total fits GitHub's free public concurrency cap and cuts wall time sharply
+        shard: [1, 2, 3, 4, 5]
     env:
       CI: "true"
       # where `uv venv` puts the interpreter: bin on a Mac, Scripts on Windows
@@ -73,14 +73,34 @@ jobs:
         with:
           enable-cache: true
           cache-dependency-glob: "pyproject.toml"
+      - name: Cache Homebrew bottles (macOS)
+        if: runner.os == 'macOS'
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: ~/Library/Caches/Homebrew
+          key: brew-${{ runner.os }}-${{ runner.arch }}-ffmpeg-rubberband-lua-v1
+          restore-keys: |
+            brew-${{ runner.os }}-${{ runner.arch }}-
+      - name: Cache Chocolatey downloads (Windows)
+        if: runner.os == 'Windows'
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: ~/AppData/Local/Temp/chocolatey
+          key: choco-${{ runner.os }}-${{ runner.arch }}-ffmpeg-v1
+          restore-keys: |
+            choco-${{ runner.os }}-${{ runner.arch }}-
       - name: System programs the tests use (ffmpeg; Rubber Band and Lua on the Mac)
         shell: bash
         run: |
           # libsndfile and PortAudio come inside the soundfile and sounddevice wheels on both systems
           if [ "$RUNNER_OS" = "Windows" ]; then
-            choco install ffmpeg -y --no-progress
+            if ! command -v ffmpeg >/dev/null 2>&1; then
+              choco install ffmpeg -y --no-progress
+            fi
           else
-            brew install ffmpeg rubberband lua
+            if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v rubberband >/dev/null 2>&1 || ! command -v lua >/dev/null 2>&1; then
+              brew install ffmpeg rubberband lua
+            fi
           fi
       - name: Install hypnomix with the Assistant extra
         shell: bash
@@ -110,6 +130,6 @@ jobs:
       - name: Run the tests
         shell: bash
         run: |
-          # one slice of the files (tools/fasttest.py --shard i/3), two parallel groups inside it, each with its own scratch home;
+          # one slice of the files (tools/fasttest.py --shard i/5), three parallel groups inside it, each with its own scratch home;
           # it uses unittest here (pytest is not installed on the runners). Locally, `python tools/fasttest.py` runs it all.
-          "$PY" tools/fasttest.py --runner unittest --jobs 2 --shard ${{ matrix.shard }}/3
+          "$PY" tools/fasttest.py --runner unittest --jobs 3 --shard ${{ matrix.shard }}/5

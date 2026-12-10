@@ -24,10 +24,9 @@ permissions:
 
 jobs:
   mac:
-    # GitHub's hosted macOS runner. This used to be our own Apple-silicon runner, because the hosted macOS queue
-    # can starve a job until it is cancelled; that runner was retired from the iMac on 2026-12-05. Hosted
-    # macos-latest is Apple silicon, so the x86_64 leg below cross-builds exactly as it did before.
-    runs-on: macos-latest
+    # Defaults to GitHub's hosted Apple-silicon macOS runner; set repo variable MAC_RUNNER (e.g. "self-hosted")
+    # to route trusted tag/manual release builds to a faster local Apple-silicon Mac with warm caches.
+    runs-on: ${{ vars.MAC_RUNNER || 'macos-latest' }}
     env:
       HAS_CERT: ${{ secrets.MACOS_CERT_P12 != '' }}
       HAS_NOTARY: ${{ secrets.APPLE_APP_PASSWORD != '' }}
@@ -43,6 +42,15 @@ jobs:
         with:
           enable-cache: true
           cache-dependency-glob: "pyproject.toml"
+      - name: Cache macOS installer build downloads
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: |
+            ~/Library/Caches/Homebrew
+            packaging/mac/.cache
+          key: mac-installer-${{ matrix.arch }}-${{ hashFiles('packaging/mac/build_dmg.sh', 'pyproject.toml') }}
+          restore-keys: |
+            mac-installer-${{ matrix.arch }}-
       - name: Import the signing certificate
         if: ${{ env.HAS_CERT == 'true' }}
         env:
@@ -86,7 +94,8 @@ jobs:
           if-no-files-found: error
 
   windows:
-    runs-on: windows-latest
+    # Defaults to GitHub's hosted Windows runner; set repo variable WIN_RUNNER (e.g. "self-hosted") if desired.
+    runs-on: ${{ vars.WIN_RUNNER || 'windows-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -97,6 +106,15 @@ jobs:
         with:
           enable-cache: true
           cache-dependency-glob: "pyproject.toml"
+      - name: Cache Windows installer build downloads
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: |
+            ~/AppData/Local/Temp/chocolatey
+            packaging/windows/.cache
+          key: win-installer-${{ hashFiles('packaging/windows/build.ps1', 'pyproject.toml') }}
+          restore-keys: |
+            win-installer-
       - name: Inno Setup (if the runner image lacks it)
         shell: pwsh
         run: |
