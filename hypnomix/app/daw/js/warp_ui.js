@@ -418,13 +418,18 @@
       });
     }
     ui.markerList.textContent = '';
+    const curTheme = (typeof document !== 'undefined' && document.documentElement && document.documentElement.dataset && document.documentElement.dataset.theme) || 'dark';
+    const isLightTheme = curTheme === 'light' || curTheme === 'paper' || curTheme === 'session-classic';
+    const chipInk = isLightTheme ? '#5c4100' : WARP_YELLOW;
+    const chipBg = isLightTheme ? 'rgba(242,201,76,0.34)' : 'rgba(242,201,76,0.18)';
+    const chipBorder = isLightTheme ? '#9a6b00' : WARP_YELLOW;
     c.warpMarkers.forEach((m, idx) => {
-      const chip = h('span.warp-marker-chip', { style: { display: 'inline-flex', alignItems: 'center', gap: '3px', padding: '1px 5px', borderRadius: '3px', background: 'rgba(242,201,76,0.18)', border: '1px solid ' + WARP_YELLOW, color: WARP_YELLOW, fontSize: '11px', marginRight: '4px' } },
+      const chip = h('span.warp-marker-chip', { style: { display: 'inline-flex', alignItems: 'center', gap: '3px', padding: '1px 5px', borderRadius: '3px', background: chipBg, border: '1px solid ' + chipBorder, color: chipInk, fontSize: '11px', marginRight: '4px' } },
         h('span', null, m.targetBeat.toFixed(2) + 'b'),
         h('button.btn.ghost', {
           type: 'button',
           'aria-label': 'Remove warp marker ' + (idx + 1),
-          style: { padding: '0 2px', minWidth: 'auto', lineHeight: '1', color: WARP_YELLOW },
+          style: { padding: '0 2px', minWidth: 'auto', lineHeight: '1', color: chipInk },
           onclick: () => removeMarker(c, idx),
         }, '×'));
       ui.markerList.append(chip);

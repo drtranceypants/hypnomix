@@ -2246,8 +2246,11 @@
           if (HX.push3 && typeof HX.push3.setLooperTrackFx === 'function') HX.push3.setLooperTrackFx(selSlot, sp.id, nv, false);
           else if (HX.looperAudio && HX.looperAudio.setTrackFx) HX.looperAudio.setTrackFx(selSlot, sp.id, nv, false);
         }
-        valEl.textContent = formatSmartFxVal(sp, nv);
-        card.classList.toggle('is-engaged', sp.bipolar ? Math.abs(nv) > 0.025 : nv > 0.02);
+        const curLs = (HX.looperAudio && typeof HX.looperAudio.getState === 'function') ? HX.looperAudio.getState() : null;
+        const curSlot = curLs && Array.isArray(curLs.slots) ? curLs.slots[selSlot] : null;
+        const curByp = isMaster ? !!(curLs && curLs.masterFxBypass) : !!(curSlot && curSlot.fx_bypass);
+        valEl.textContent = curByp ? 'BYP' : formatSmartFxVal(sp, nv);
+        card.classList.toggle('is-engaged', !curByp && (sp.bipolar ? Math.abs(nv) > 0.025 : nv > 0.02));
         renderCanvasNow();
       });
       range.addEventListener('dblclick', () => {
@@ -5246,6 +5249,12 @@
       st.rafId = null;
       return;
     }
+    if (typeof document !== 'undefined' && document.hidden) {
+      if (typeof root.requestAnimationFrame === 'function') {
+        st.rafId = root.requestAnimationFrame(animationTick);
+      }
+      return;
+    }
     const now = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
     st.phase += 0.075;
 
@@ -5281,6 +5290,7 @@
     if (!st.pollTimer) {
       st.pollTimer = setInterval(() => {
         if (!st.mounted) return;
+        if (typeof document !== 'undefined' && document.hidden) return;
         const bridgeStreaming = !!(
           st.attachedCanvas
           || (HX.push3 && typeof HX.push3.isStreaming === 'function' && HX.push3.isStreaming())

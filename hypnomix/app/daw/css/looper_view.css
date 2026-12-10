@@ -166,6 +166,7 @@
 }
 
 .lp-hw-pill {
+  -webkit-appearance: none;
   appearance: none;
   display: inline-flex;
   align-items: center;
@@ -238,6 +239,7 @@
 }
 
 .lp-seg-btn {
+  -webkit-appearance: none;
   appearance: none;
   border: 1px solid transparent;
   background: transparent;
@@ -265,6 +267,7 @@
 }
 
 .lp-toggle-btn {
+  -webkit-appearance: none;
   appearance: none;
   display: inline-flex;
   align-items: center;
@@ -356,6 +359,7 @@
 }
 
 .lp-device-select {
+  -webkit-appearance: none;
   appearance: none;
   max-width: 170px;
   padding: 4px 8px;
@@ -456,6 +460,7 @@
 }
 
 .lp-act-btn {
+  -webkit-appearance: none;
   appearance: none;
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 6px;
@@ -736,6 +741,7 @@
 }
 
 .lp-wheel-btn {
+  -webkit-appearance: none;
   appearance: none;
   position: relative;
   display: inline-flex;
@@ -817,6 +823,7 @@
 
 /* Color-Coded Per-Slot Source Badge Pill */
 .lp-src-pill {
+  -webkit-appearance: none;
   appearance: none;
   font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-size: 10.5px;
@@ -874,6 +881,7 @@
 }
 
 .lp-mini-in-btn {
+  -webkit-appearance: none;
   appearance: none;
   border: 1px solid transparent;
   border-radius: 4px;
@@ -913,6 +921,7 @@
 }
 
 .lp-ctl-btn {
+  -webkit-appearance: none;
   appearance: none;
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 5px;
@@ -1072,6 +1081,7 @@
 }
 
 .lp-sw-btn {
+  -webkit-appearance: none;
   appearance: none;
   border: 1px solid transparent;
   border-radius: 5px;
@@ -1115,6 +1125,7 @@
 }
 
 .lp-liverig-btn {
+  -webkit-appearance: none;
   appearance: none;
   border: 1px solid rgba(248, 162, 42, 0.64);
   border-radius: 6px;
@@ -1153,6 +1164,7 @@
 }
 
 .lp-compact-select {
+  -webkit-appearance: none;
   appearance: none;
   padding: 4px 8px;
   border-radius: 6px;
@@ -1180,6 +1192,7 @@
 }
 
 .lp-mini-tool-btn {
+  -webkit-appearance: none;
   appearance: none;
   border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 5px;
@@ -1225,6 +1238,7 @@
 }
 
 .lp-drum-toggle {
+  -webkit-appearance: none;
   appearance: none;
   border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 6px;
@@ -1327,6 +1341,7 @@
 }
 
 .lp-ed-page-btn {
+  -webkit-appearance: none;
   appearance: none;
   border: 1px solid transparent;
   border-radius: 4px;
@@ -1436,6 +1451,7 @@
 }
 
 .lp-ed-reset-cell {
+  -webkit-appearance: none;
   appearance: none;
   width: 100%;
   border: 1px solid rgba(244, 58, 68, 0.5);
@@ -1468,6 +1484,7 @@
 
 .lp-drum-pad {
   --pad-rgb: 248, 162, 42;
+  -webkit-appearance: none;
   appearance: none;
   position: relative;
   overflow: hidden;

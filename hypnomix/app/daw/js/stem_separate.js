@@ -379,7 +379,7 @@
 
   async function runLiveSeparation(track, clip, mode, opts) {
     const modeSpec = STEM_MODES[mode];
-    const clipPath = String(clip.path || clip.source || '').trim();
+    const clipPath = String(clip.path || clip.sourcePath || clip.source || '').trim();
     const sdir = currentSessionDir();
     const pollIntervalMs = (opts && Number(opts.pollIntervalMs) > 0) ? Number(opts.pollIntervalMs) : 500;
     const maxPolls = (opts && Number(opts.maxPolls) > 0) ? Number(opts.maxPolls) : 720;
@@ -513,7 +513,7 @@
   async function separateClip(track, clip, mode, opts) {
     if (!clip || clip.kind !== 'audio') return null;
     const chosenMode = STEM_MODES[mode] ? mode : '4stem';
-    const clipPath = (clip.path || clip.source) ? String(clip.path || clip.source).trim() : '';
+    const clipPath = (clip.path || clip.sourcePath || clip.source) ? String(clip.path || clip.sourcePath || clip.source).trim() : '';
     const canLive = !!(
       HX.api &&
       HX.api.inApp &&

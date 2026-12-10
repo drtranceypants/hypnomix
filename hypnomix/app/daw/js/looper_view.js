@@ -949,6 +949,8 @@
 
     function pollPushStatus() {
       if (!mounted) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
+      if (!isViewActive()) return;
       apiGet('/api/daw/push/status?since=' + lastEventSeq).then((res) => {
         if (mounted && res) syncFromPush(res);
       });
@@ -1357,15 +1359,17 @@
 
     function animationFrame() {
       if (!mounted) return;
-      const audio = engine();
-      const frameNow = nowMs();
-      if (audio) {
-        const st = audio.getState();
-        for (let i = 0; i < 8; i++) {
-          drawSlotWheel(i, st.slots[i], frameNow, st.timingMode);
+      if (isViewActive() && !(typeof document !== 'undefined' && document.hidden)) {
+        const audio = engine();
+        const frameNow = nowMs();
+        if (audio) {
+          const st = audio.getState();
+          for (let i = 0; i < 8; i++) {
+            drawSlotWheel(i, st.slots[i], frameNow, st.timingMode);
+          }
         }
+        drawStereoVu();
       }
-      drawStereoVu();
       rafId = root.requestAnimationFrame(animationFrame);
     }
 
@@ -1587,8 +1591,9 @@
         onClick: () => {
           const audio = engine();
           if (!audio) return;
+          const totalSlots = (audio.getState && audio.getState().slots) ? audio.getState().slots.length : 8;
           audio.clearAll();
-          for (let i = 0; i < 8; i++) pushSync({ action: 'clear', slot: i }, i);
+          for (let i = 0; i < Math.max(8, totalSlots); i++) pushSync({ action: 'clear', slot: i }, i);
           refresh();
         },
       });
@@ -2448,7 +2453,8 @@
       });
 
       const activeCount = st.slots.filter((s) => s.has_audio).length;
-      if (ui.activeBadge) ui.activeBadge.textContent = activeCount + ' / 8 ACTIVE';
+      const totalSlots = Math.max(8, st.slots.length || 8);
+      if (ui.activeBadge) ui.activeBadge.textContent = activeCount + ' / ' + totalSlots + ' ACTIVE';
 
       if (ui.liveRigBtn) {
         ui.liveRigBtn.classList.toggle('is-flash', perf.liveRigFlashUntil > nowMs());
