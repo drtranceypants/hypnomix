@@ -278,19 +278,30 @@ console.log(JSON.stringify({
   legacyNotice: legacyNotice ? legacyNotice.textContent : '',
   legacyAddDisabled: legacyAddBtn ? !!legacyAddBtn.disabled : null,
   toolsCalled: HX.mcp.calls.map((c) => c.tool),
+  addArgs: HX.mcp.calls.find((c) => c.tool === 'rack_add_chain').args,
   gainArgs: HX.mcp.calls.find((c) => c.tool === 'rack_set_chain' && c.args.gain_db != null).args,
   zoneArgs: HX.mcp.calls.find((c) => c.tool === 'rack_set_chain' && c.args.chain_lo != null).args,
   selArgs: HX.mcp.calls.find((c) => c.tool === 'rack_set_chain_selector').args,
+  saveArgs: HX.mcp.calls.find((c) => c.tool === 'rack_save_preset').args,
+  loadArgs: HX.mcp.calls.find((c) => c.tool === 'rack_load_preset').args,
 }));
 """)
         self.assertIn("Requires Engine 0.6.0+", res["legacyNotice"])
         self.assertTrue(res["legacyAddDisabled"])
         for tool in ("rack_add_chain", "rack_set_chain", "rack_set_chain_selector", "rack_save_preset", "rack_load_preset", "rack_remove_chain"):
             self.assertIn(tool, res["toolsCalled"])
+        self.assertNotIn("track_id", res["addArgs"])
+        self.assertNotIn("chain_id", res["addArgs"])
+        self.assertIn("rack_id", res["addArgs"])
         self.assertEqual(res["gainArgs"]["gain_db"], -3)
+        self.assertNotIn("track_id", res["gainArgs"])
         self.assertEqual(res["zoneArgs"]["chain_lo"], 10)
         self.assertEqual(res["zoneArgs"]["chain_hi"], 64)
-        self.assertEqual(res["selArgs"]["value"], 42)
+        self.assertEqual(res["zoneArgs"]["fade_lo"], 8)
+        self.assertEqual(res["selArgs"]["selector"], 42)
+        self.assertNotIn("track_id", res["saveArgs"])
+        self.assertNotIn("name", res["loadArgs"])
+        self.assertIn("path", res["loadArgs"])
 
     def test_16_macro_bank_mapping_variations_and_randomize(self) -> None:
         res = _run_node(self, ["racks.js"], r"""
@@ -555,7 +566,7 @@ const simp = {
 t.devices = [samp, simp];
 HX.S.session.tracks = [t];
 HX.mcp.connected = true;
-HX.mcp.tools = ['plugin_get_files', 'plugin_get_property', 'plugin_set_property'];
+HX.mcp.tools = ['plugin_get_files', 'plugin_set_property'];
 HX.mcp.calls = [];
 
 await HX.samplerUI.addZone(t, samp, { path: '/samples/kick.wav', loKey: 36, hiKey: 36, rootKey: 36, loVel: 1, hiVel: 127, rrGroup: 1, rrIdx: 0, gainDb: -1.5, pan: 0, tuneCents: 15, start: 0, end: 1, loop: 0 });
@@ -567,7 +578,8 @@ HX.samplerUI.decorate(t, simp, simpBody);
 const extControls = findAll(simpBody, (e) => e.getAttribute && e.getAttribute('data-simpler-port') != null);
 
 console.log(JSON.stringify({
-  uri: setCall.args.property,
+  uri: setCall.args.propertyUri,
+  valueType: setCall.args.valueType,
   serializedFields: setCall.args.value.split('|').length,
   parsed: parsed[0],
   extPortCount: extControls.length,
@@ -575,6 +587,7 @@ console.log(JSON.stringify({
 }));
 """)
         self.assertEqual(res["uri"], "urn:hypnomix:sampler:zones")
+        self.assertEqual(res["valueType"], "string")
         self.assertEqual(res["serializedFields"], 14)
         self.assertEqual(res["parsed"]["path"], "/samples/kick.wav")
         self.assertEqual(res["parsed"]["loKey"], 36)

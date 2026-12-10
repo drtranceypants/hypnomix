@@ -409,23 +409,25 @@
           await HX.mcp.call('plugin_set_property', {
             id: String(track.id),
             pluginIndex,
-            property: SAMPLER_ZONES_URI,
-            value: serializeSliceZones(plan.zones),
+            propertyUri: SAMPLER_ZONES_URI,
+            value: serializeSliceZones(plan.zones) || '\n',
+            valueType: 'string',
           });
         }
       } else {
         if (hasTool('plugin_set_parameter')) {
-          /* Set hx-simpler Mode = 2 (Slice), Slice Count, Slice Base Note */
-          await HX.mcp.call('plugin_set_parameter', { id: String(track.id), pluginIndex, paramName: 'Mode', parameter: 'mode', value: 2 });
-          await HX.mcp.call('plugin_set_parameter', { id: String(track.id), pluginIndex, paramName: 'Slice Count', parameter: 'slice_count', value: plan.sliceCount });
-          await HX.mcp.call('plugin_set_parameter', { id: String(track.id), pluginIndex, paramName: 'Slice Base Note', parameter: 'slice_base', value: plan.baseNote });
+          /* Set hx-simpler control ports: 4=mode (2=Slice), 18=slice_count, 19=slice_base */
+          await HX.mcp.call('plugin_set_parameter', { id: String(track.id), pluginIndex, controlId: 4, value: 2 });
+          await HX.mcp.call('plugin_set_parameter', { id: String(track.id), pluginIndex, controlId: 18, value: plan.sliceCount });
+          await HX.mcp.call('plugin_set_parameter', { id: String(track.id), pluginIndex, controlId: 19, value: plan.baseNote });
         }
         if (plan.sliceFractions && plan.sliceFractions.length && hasTool('plugin_set_property')) {
           await HX.mcp.call('plugin_set_property', {
             id: String(track.id),
             pluginIndex,
-            property: SIMPLER_SLICES_URI,
+            propertyUri: SIMPLER_SLICES_URI,
             value: plan.sliceFractions.map((f) => Number(f).toFixed(4)).join(','),
+            valueType: 'string',
           });
         }
       }

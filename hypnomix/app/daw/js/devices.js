@@ -4160,15 +4160,10 @@
         if (HX.mcp.has && HX.mcp.has('region_set_pitch')) {
           try {
             await HX.mcp.call('region_set_pitch', {
+              track_id: String(t.id),
               region_id: String(c.id),
               semitones: targetPitch,
               cents: targetDetune,
-              tune_mode: tuneCfg.mode,
-              key: tuneCfg.key,
-              scale: tuneCfg.scale,
-              strength: tuneCfg.strength,
-              speed_ms: tuneCfg.speedMs,
-              keep_scoop: !!tuneCfg.keepScoop,
             });
             c.pitch = targetPitch;
             c.detune = targetDetune;

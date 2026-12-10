@@ -222,8 +222,9 @@
       return HX.mcp.call('plugin_set_property', {
         id: String(t.id),
         pluginIndex: d.index != null ? d.index : (t.devices || []).indexOf(d),
-        property: SAMPLER_ZONES_URI,
-        value: serialized,
+        propertyUri: SAMPLER_ZONES_URI,
+        value: serialized || '\n',
+        valueType: 'string',
       }, { quiet: true }).then(() => true).catch(() => false);
     }
     return Promise.resolve(true);

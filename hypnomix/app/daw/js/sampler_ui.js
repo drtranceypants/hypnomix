@@ -161,13 +161,6 @@
     }).join('\n');
   }
 
-  function hasPropertyTools() {
-    if (!HX.mcp || !HX.mcp.connected) return false;
-    if (typeof HX.mcp.has === 'function') return !!(HX.mcp.has('plugin_get_property') && HX.mcp.has('plugin_set_property'));
-    if (Array.isArray(HX.mcp.tools)) return HX.mcp.tools.includes('plugin_get_property') && HX.mcp.tools.includes('plugin_set_property');
-    return false;
-  }
-
   function canSetProperty() {
     if (!HX.mcp || !HX.mcp.connected) return false;
     if (typeof HX.mcp.has === 'function') return !!HX.mcp.has('plugin_set_property');
@@ -178,17 +171,8 @@
   async function readZones(t, d) {
     if (!d) return [];
     if (!Array.isArray(d.zones)) d.zones = [];
-    if (engineDev(t, d) && hasPropertyTools()) {
-      try {
-        const res = await HX.mcp.call('plugin_get_property', { id: t.id, pluginIndex: d.index, property: SAMPLER_ZONES_URI });
-        const raw = res && (res.value != null ? res.value : (res.text != null ? res.text : res.zones));
-        if (typeof raw === 'string') {
-          d.zones = parseZones(raw);
-        } else if (Array.isArray(raw)) {
-          d.zones = raw.slice(0, MAX_ZONES).map(createDefaultZone);
-        }
-      } catch (e) { /* keep local zones */ }
-    }
+    /* Engine 0.6.0 exposes plugin_set_property (write) and plugin_get_files (atom:Path read);
+       multi-sample zone strings are persisted locally on d.zones and written via plugin_set_property. */
     return d.zones;
   }
 
@@ -204,10 +188,11 @@
       }
       try {
         await HX.mcp.call('plugin_set_property', {
-          id: t.id,
+          id: String(t.id),
           pluginIndex: d.index,
-          property: SAMPLER_ZONES_URI,
-          value: serialized,
+          propertyUri: SAMPLER_ZONES_URI,
+          value: serialized || '\n',
+          valueType: 'string',
         });
       } catch (e) {
         toast('Could not write sampler zones: ' + (e && e.message ? e.message : e), 4000);
@@ -454,7 +439,7 @@
         const f = ((r && r.files) || []).find((x) => x && x.uri === fileUri(d));
         if (f && f.value) d.samplePath = String(f.value);
       } catch (e) { /* the panel still works; it just does not know the file */ }
-      if (isSampler(d) && hasPropertyTools()) {
+      if (isSampler(d)) {
         await readZones(t, d);
       }
     }

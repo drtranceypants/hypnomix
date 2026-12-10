@@ -104,8 +104,8 @@
       collapsed: !!s.collapsed,
       chainLo,
       chainHi,
-      chainFadeLo: clampInt(s.chainFadeLo != null ? s.chainFadeLo : (s.chain_fade_lo != null ? s.chain_fade_lo : 0), 0, 127),
-      chainFadeHi: clampInt(s.chainFadeHi != null ? s.chainFadeHi : (s.chain_fade_hi != null ? s.chain_fade_hi : 0), 0, 127),
+      chainFadeLo: clampInt(s.chainFadeLo != null ? s.chainFadeLo : (s.fadeLo != null ? s.fadeLo : (s.fade_lo != null ? s.fade_lo : (s.chain_fade_lo != null ? s.chain_fade_lo : 0))), 0, 127),
+      chainFadeHi: clampInt(s.chainFadeHi != null ? s.chainFadeHi : (s.fadeHi != null ? s.fadeHi : (s.fade_hi != null ? s.fade_hi : (s.chain_fade_hi != null ? s.chain_fade_hi : 0))), 0, 127),
       keyLo,
       keyHi,
       velLo,
@@ -125,17 +125,21 @@
     if (!t.rack || !Array.isArray(t.rack.chains) || !t.rack.chains.length) {
       t.rack = {
         open: !!(t.rack && t.rack.open),
+        rackId: (t.rack && t.rack.rackId) || null,
         chains: defaultChains(),
         chainSelector: t.rack && typeof t.rack.chainSelector === 'number' ? clampInt(t.rack.chainSelector, 0, 127) : 0,
         zoneView: (t.rack && t.rack.zoneView) || 'none',
         presets: (t.rack && Array.isArray(t.rack.presets)) ? t.rack.presets.slice() : [],
         presetSnapshots: (t.rack && t.rack.presetSnapshots) || Object.create(null),
+        presetPaths: (t.rack && t.rack.presetPaths) || Object.create(null),
       };
     } else {
+      if (t.rack.rackId === undefined) t.rack.rackId = null;
       if (typeof t.rack.chainSelector !== 'number') t.rack.chainSelector = 0;
       if (!t.rack.zoneView) t.rack.zoneView = 'none';
       if (!Array.isArray(t.rack.presets)) t.rack.presets = [];
       if (!t.rack.presetSnapshots) t.rack.presetSnapshots = Object.create(null);
+      if (!t.rack.presetPaths) t.rack.presetPaths = Object.create(null);
       t.rack.chains.forEach((c) => {
         if (typeof c.chainLo !== 'number') c.chainLo = 0;
         if (typeof c.chainHi !== 'number') c.chainHi = 127;
@@ -148,6 +152,16 @@
       });
     }
     return t.rack;
+  }
+
+  function resolveRackId(t, r, c) {
+    if (c && c.rackId) return String(c.rackId);
+    if (r && r.rackId) return String(r.rackId);
+    if (r && Array.isArray(r.chains)) {
+      const hit = r.chains.find((x) => x && x.rackId);
+      if (hit && hit.rackId) return String(hit.rackId);
+    }
+    return 'rack_' + String((t && t.id) || 'track');
   }
 
   function isOpen(t) {
@@ -164,10 +178,15 @@
     if (!skipRender && HX.renderDevices) HX.renderDevices();
   }
 
-  function chainFromEngineRack(rk, idx) {
-    const rackId = rk && rk.rack_id != null ? String(rk.rack_id)
+  function chainFromEngineRack(rk, idx, parentRackId) {
+    const chainId = rk && rk.chainId != null ? String(rk.chainId)
       : (rk && rk.chain_id != null ? String(rk.chain_id)
-        : (rk && rk.id != null ? String(rk.id) : ('rack_' + idx)));
+        : (rk && rk.rackId != null ? String(rk.rackId)
+          : (rk && rk.rack_id != null ? String(rk.rack_id)
+            : (rk && rk.id != null ? String(rk.id) : ('rack_' + idx)))));
+    const rackId = parentRackId != null ? String(parentRackId)
+      : (rk && rk.rackId != null ? String(rk.rackId)
+        : (rk && rk.rack_id != null ? String(rk.rack_id) : chainId));
     const enabled = rk && rk.enabled !== undefined ? !!rk.enabled
       : (rk && rk.mute !== undefined ? !rk.mute : !(rk && rk.muted));
     const gainDb = rk && typeof rk.gain_db === 'number' ? rk.gain_db
@@ -176,9 +195,10 @@
     const busId = rk && rk.bus_id != null ? String(rk.bus_id)
       : (rk && rk.busId != null ? String(rk.busId) : null);
     const pluginIndices = rk && Array.isArray(rk.plugin_indices) ? rk.plugin_indices.slice()
-      : (rk && Array.isArray(rk.pluginIndices) ? rk.pluginIndices.slice() : []);
+      : (rk && Array.isArray(rk.pluginIndices) ? rk.pluginIndices.slice()
+        : (rk && Array.isArray(rk.memberPluginIndices) ? rk.memberPluginIndices.slice() : []));
     return makeChain({
-      id: rackId,
+      id: chainId,
       rackId,
       name: String((rk && rk.name) || ('Rack ' + (idx + 1))),
       mute: !enabled,
@@ -188,15 +208,39 @@
       busId,
       pluginIndices,
       collapsed: !!(rk && rk.collapsed),
-      chainLo: rk && rk.chain_lo,
-      chainHi: rk && rk.chain_hi,
-      chainFadeLo: rk && rk.chain_fade_lo,
-      chainFadeHi: rk && rk.chain_fade_hi,
-      keyLo: rk && rk.key_lo,
-      keyHi: rk && rk.key_hi,
-      velLo: rk && rk.vel_lo,
-      velHi: rk && rk.vel_hi,
+      chainLo: rk && (rk.chainLo != null ? rk.chainLo : rk.chain_lo),
+      chainHi: rk && (rk.chainHi != null ? rk.chainHi : rk.chain_hi),
+      chainFadeLo: rk && (rk.fadeLo != null ? rk.fadeLo : (rk.fade_lo != null ? rk.fade_lo : rk.chain_fade_lo)),
+      chainFadeHi: rk && (rk.fadeHi != null ? rk.fadeHi : (rk.fade_hi != null ? rk.fade_hi : rk.chain_fade_hi)),
+      keyLo: rk && (rk.keyLo != null ? rk.keyLo : rk.key_lo),
+      keyHi: rk && (rk.keyHi != null ? rk.keyHi : rk.key_hi),
+      velLo: rk && (rk.velLo != null ? rk.velLo : rk.vel_lo),
+      velHi: rk && (rk.velHi != null ? rk.velHi : rk.vel_hi),
     });
+  }
+
+  function applyHydratedItems(r, items, res) {
+    const parallelRack = items.find((rk) => rk && rk.parallel && Array.isArray(rk.chains));
+    if (parallelRack) {
+      const pid = String(parallelRack.rackId != null ? parallelRack.rackId : (parallelRack.rack_id != null ? parallelRack.rack_id : parallelRack.id));
+      r.rackId = pid;
+      if (typeof parallelRack.chainSelector === 'number') r.chainSelector = clampInt(parallelRack.chainSelector, 0, 127);
+      else if (typeof parallelRack.chain_selector === 'number') r.chainSelector = clampInt(parallelRack.chain_selector, 0, 127);
+      if (parallelRack.chains.length) {
+        r.chains = parallelRack.chains.map((ch, i) => chainFromEngineRack(ch, i, pid));
+      }
+      return;
+    }
+    if (res && typeof res.chainSelector === 'number') {
+      r.chainSelector = clampInt(res.chainSelector, 0, 127);
+    } else if (res && typeof res.chain_selector === 'number') {
+      r.chainSelector = clampInt(res.chain_selector, 0, 127);
+    }
+    if (items.length) {
+      const firstRid = items[0] && (items[0].rackId != null ? items[0].rackId : items[0].rack_id);
+      if (firstRid != null) r.rackId = String(firstRid);
+      r.chains = items.map((rk, i) => chainFromEngineRack(rk, i));
+    }
   }
 
   function parseRackList(res, trackId) {
@@ -220,11 +264,8 @@
       .then((res) => {
         const items = parseRackList(res, t.id);
         r._hydrated = true;
-        if (res && typeof res.chain_selector === 'number') {
-          r.chainSelector = clampInt(res.chain_selector, 0, 127);
-        }
-        if (items.length) {
-          r.chains = items.map(chainFromEngineRack);
+        if (items.length || (res && (typeof res.chain_selector === 'number' || typeof res.chainSelector === 'number'))) {
+          applyHydratedItems(r, items, res);
           emitChange(t, 'hydrate', { chains: r.chains.slice() });
         }
         return r.chains;
@@ -256,7 +297,7 @@
           if (mine.length) {
             const r = ensure(t);
             r._hydrated = true;
-            r.chains = mine.map(chainFromEngineRack);
+            applyHydratedItems(r, mine, null);
             changed = true;
           } else if (t.rack) {
             t.rack._hydrated = true;
@@ -317,12 +358,15 @@
   function dispatchChainUpdate(t, c, r, fields, legacyTool, legacyArgs, busFallback) {
     if (HX.mcp && HX.mcp.connected && HX.mcp.call) {
       if (HX.mcp.has && HX.mcp.has('rack_set_chain')) {
-        const payload = Object.assign({
-          track_id: String(t.id),
-          chain_id: String(c.id),
-        }, fields);
-        if (c.rackId) payload.rack_id = String(c.rackId);
-        return dispatchEngine('rack_set_chain', payload);
+        const sendSet = () => {
+          const payload = Object.assign({
+            rack_id: resolveRackId(t, r, c),
+            chain_id: String(c.id),
+          }, fields);
+          return dispatchEngine('rack_set_chain', payload);
+        };
+        if (c._creatingPromise) return c._creatingPromise.then(sendSet, sendSet);
+        return sendSet();
       }
       if (legacyTool && hasLegacyRackTools() && HX.mcp.has(legacyTool)) {
         return dispatchEngine(legacyTool, legacyArgs);
@@ -335,7 +379,7 @@
       }
       return Promise.resolve();
     }
-    if (HX.log) HX.log('mock', (legacyTool || 'rack_set_chain') + ' ' + JSON.stringify(legacyArgs || Object.assign({ track_id: String(t.id), chain_id: c.id }, fields)));
+    if (HX.log) HX.log('mock', (legacyTool || 'rack_set_chain') + ' ' + JSON.stringify(legacyArgs || Object.assign({ rack_id: resolveRackId(t, r, c), chain_id: c.id }, fields)));
     return Promise.resolve();
   }
 
@@ -364,16 +408,35 @@
     r.chains.push(c);
     if (HX.mcp && HX.mcp.connected && HX.mcp.call) {
       if (hasParallelRackTools()) {
-        const cp = HX.mcp.call('rack_add_chain', {
-          track_id: String(t.id),
-          chain_id: c.id,
+        const sendAddChain = (rid) => HX.mcp.call('rack_add_chain', {
+          rack_id: String(rid),
           name: c.name,
-        }, { quiet: true }).then((res) => {
-          const cid = res && (res.chain_id != null ? res.chain_id : (res.id != null ? res.id : null));
-          const rid = res && (res.rack_id != null ? res.rack_id : null);
+          gain_db: c.gainDb,
+          pan: c.pan,
+        }, { quiet: true });
+        const startPromise = (!r.rackId && HX.mcp.has && HX.mcp.has('rack_create'))
+          ? HX.mcp.call('rack_create', {
+            track_id: String(t.id),
+            name: (t.name || 'Track') + ' Rack',
+            parallel: true,
+          }, { quiet: true }).then((res) => {
+            const rid = res && (res.rackId != null ? res.rackId : (res.rack_id != null ? res.rack_id : res.id));
+            if (rid != null) r.rackId = String(rid);
+            return sendAddChain(resolveRackId(t, r, c));
+          }).catch(() => sendAddChain(resolveRackId(t, r, c)))
+          : sendAddChain(resolveRackId(t, r, c));
+        const cp = startPromise.then((res) => {
+          const cid = res && (res.chainId != null ? res.chainId : (res.chain_id != null ? res.chain_id : (res.id != null ? res.id : null)));
+          const rid = res && (res.rackId != null ? res.rackId : (res.rack_id != null ? res.rack_id : null));
+          const bid = res && (res.busId != null ? res.busId : (res.bus_id != null ? res.bus_id : null));
           if (cid != null) c.id = String(cid);
-          if (rid != null) c.rackId = String(rid);
-          if (res && res.bus_id != null) c.busId = String(res.bus_id);
+          else if (res && Array.isArray(res.chains) && res.chains.length) {
+            const last = res.chains[res.chains.length - 1];
+            if (last && (last.chainId || last.chain_id)) c.id = String(last.chainId || last.chain_id);
+            if (last && (last.busId || last.bus_id)) c.busId = String(last.busId || last.bus_id);
+          }
+          if (rid != null) { c.rackId = String(rid); r.rackId = String(rid); }
+          if (bid != null) c.busId = String(bid);
         }).catch((err) => {
           HX.log && HX.log('err', 'rack_add_chain · ' + ((err && err.message) || err));
         }).finally(() => {
@@ -418,10 +481,13 @@
     const removed = r.chains[idx];
     r.chains.splice(idx, 1);
     if (HX.mcp && HX.mcp.connected && HX.mcp.call) {
-      if (hasLegacyRackTools() && HX.mcp.has('rack_remove_chain')) {
-        const args = { track_id: String(t.id), chain_id: String(chainId) };
-        if (removed && removed.rackId) args.rack_id = String(removed.rackId);
-        dispatchEngine('rack_remove_chain', args);
+      if (HX.mcp.has && HX.mcp.has('rack_remove_chain')) {
+        const sendRemove = () => dispatchEngine('rack_remove_chain', {
+          rack_id: resolveRackId(t, r, removed),
+          chain_id: String((removed && removed.id) || chainId),
+        });
+        if (removed && removed._creatingPromise) removed._creatingPromise.then(sendRemove, sendRemove);
+        else sendRemove();
       } else if (hasEngineRackTools() && HX.mcp.has('rack_delete')) {
         const waitedForCreate = !!(removed && removed._creatingPromise);
         const delCall = () => {
@@ -529,8 +595,8 @@
     const fields = {};
     if (patch.chainLo != null) { c.chainLo = clampInt(patch.chainLo, 0, 127); if (c.chainHi < c.chainLo) c.chainHi = c.chainLo; fields.chain_lo = c.chainLo; fields.chain_hi = c.chainHi; }
     if (patch.chainHi != null) { c.chainHi = clampInt(patch.chainHi, c.chainLo, 127); fields.chain_lo = c.chainLo; fields.chain_hi = c.chainHi; }
-    if (patch.chainFadeLo != null) { c.chainFadeLo = clampInt(patch.chainFadeLo, 0, 127); fields.chain_fade_lo = c.chainFadeLo; }
-    if (patch.chainFadeHi != null) { c.chainFadeHi = clampInt(patch.chainFadeHi, 0, 127); fields.chain_fade_hi = c.chainFadeHi; }
+    if (patch.chainFadeLo != null) { c.chainFadeLo = clampInt(patch.chainFadeLo, 0, 127); fields.fade_lo = c.chainFadeLo; }
+    if (patch.chainFadeHi != null) { c.chainFadeHi = clampInt(patch.chainFadeHi, 0, 127); fields.fade_hi = c.chainFadeHi; }
     if (patch.keyLo != null) { c.keyLo = clampInt(patch.keyLo, 0, 127); if (c.keyHi < c.keyLo) c.keyHi = c.keyLo; fields.key_lo = c.keyLo; fields.key_hi = c.keyHi; }
     if (patch.keyHi != null) { c.keyHi = clampInt(patch.keyHi, c.keyLo, 127); fields.key_lo = c.keyLo; fields.key_hi = c.keyHi; }
     if (patch.velLo != null) { c.velLo = clampInt(patch.velLo, 0, 127); if (c.velHi < c.velLo) c.velHi = c.velLo; fields.vel_lo = c.velLo; fields.vel_hi = c.velHi; }
@@ -547,7 +613,7 @@
     const r = ensure(t);
     const v = clampInt(value, 0, 127);
     r.chainSelector = v;
-    const args = { track_id: String(t.id), value: v };
+    const args = { rack_id: resolveRackId(t, r, null), selector: v };
     if (HX.mcp && HX.mcp.connected && HX.mcp.call) {
       if (HX.mcp.has && HX.mcp.has('rack_set_chain_selector')) {
         dispatchEngine('rack_set_chain_selector', args);
@@ -573,7 +639,7 @@
     return clamp(w, 0, 1);
   }
 
-  function savePreset(t, name) {
+  function savePreset(t, name, path) {
     if (!t) return Promise.resolve(null);
     const r = ensure(t);
     const label = String(name || '').trim() || ('Rack Preset ' + (r.presets.length + 1));
@@ -582,12 +648,14 @@
       chainSelector: r.chainSelector,
       chains: r.chains.map((c) => makeChain(c)),
     };
-    const args = { track_id: String(t.id), name: label };
+    const saveArgs = { rack_id: resolveRackId(t, r, null), name: label };
+    if (path && String(path).trim()) saveArgs.path = String(path).trim();
     if (HX.mcp && HX.mcp.connected && HX.mcp.call) {
       if (HX.mcp.has && HX.mcp.has('rack_save_preset')) {
-        return HX.mcp.call('rack_save_preset', args).then((res) => {
+        return HX.mcp.call('rack_save_preset', saveArgs).then((res) => {
+          if (res && res.path) r.presetPaths[label] = String(res.path);
           if (HX.toast) HX.toast('Saved rack preset "' + label + '"', 2200);
-          emitChange(t, 'preset-save', { name: label });
+          emitChange(t, 'preset-save', { name: label, path: (res && res.path) || saveArgs.path || null });
           return res || { ok: true, name: label };
         }).catch((err) => {
           HX.log && HX.log('err', 'rack_save_preset · ' + ((err && err.message) || err));
@@ -598,26 +666,27 @@
       if (HX.toast) HX.toast(ENGINE_060_RACK_NOTICE, 3200);
       return Promise.resolve(null);
     }
-    if (HX.log) HX.log('mock', 'rack_save_preset ' + JSON.stringify(args));
+    if (HX.log) HX.log('mock', 'rack_save_preset ' + JSON.stringify(saveArgs));
     if (HX.toast) HX.toast('Saved rack preset "' + label + '"', 2000);
     emitChange(t, 'preset-save', { name: label });
     return Promise.resolve({ ok: true, name: label });
   }
 
-  function loadPreset(t, name) {
+  function loadPreset(t, nameOrPath) {
     if (!t) return Promise.resolve(null);
     const r = ensure(t);
-    const label = String(name || '').trim();
+    const label = String(nameOrPath || '').trim();
     if (!label) return Promise.resolve(null);
-    const args = { track_id: String(t.id), name: label };
+    const presetPath = (r.presetPaths && r.presetPaths[label]) || label;
+    const loadArgs = { track_id: String(t.id), path: presetPath };
     if (HX.mcp && HX.mcp.connected && HX.mcp.call) {
       if (HX.mcp.has && HX.mcp.has('rack_load_preset')) {
-        return HX.mcp.call('rack_load_preset', args).then((res) => {
+        return HX.mcp.call('rack_load_preset', loadArgs).then((res) => {
           r._hydrated = false;
           return hydrateTrack(t).then(() => {
             if (HX.toast) HX.toast('Loaded rack preset "' + label + '"', 2200);
-            emitChange(t, 'preset-load', { name: label });
-            return res || { ok: true, name: label };
+            emitChange(t, 'preset-load', { name: label, path: presetPath });
+            return res || { ok: true, name: label, path: presetPath };
           });
         }).catch((err) => {
           HX.log && HX.log('err', 'rack_load_preset · ' + ((err && err.message) || err));
@@ -633,9 +702,9 @@
       r.chainSelector = snap.chainSelector;
       r.chains = snap.chains.map((c) => makeChain(c));
     }
-    if (HX.log) HX.log('mock', 'rack_load_preset ' + JSON.stringify(args));
-    emitChange(t, 'preset-load', { name: label });
-    return Promise.resolve({ ok: true, name: label });
+    if (HX.log) HX.log('mock', 'rack_load_preset ' + JSON.stringify(loadArgs));
+    emitChange(t, 'preset-load', { name: label, path: presetPath });
+    return Promise.resolve({ ok: true, name: label, path: presetPath });
   }
 
   function effectiveAudible(chains, chain) {
@@ -931,7 +1000,6 @@
     }
     m.activeVariation = vObj.id;
     const args = { track_id: String(t.id), name: vObj.name };
-    if (overwriteId) { args.variation_id = String(overwriteId); args.overwrite = true; }
     if (HX.mcp && HX.mcp.connected && HX.mcp.call) {
       if (HX.mcp.has && HX.mcp.has('macro_variation_save')) {
         return HX.mcp.call('macro_variation_save', args, { quiet: true }).then((res) => {
@@ -965,7 +1033,7 @@
         applyLocalMacroMappings(t, m.knobs[i]);
       }
     }
-    const args = { track_id: String(t.id), variation_id: vObj.id, name: vObj.name };
+    const args = { track_id: String(t.id), name: vObj.name };
     if (HX.mcp && HX.mcp.connected && HX.mcp.call) {
       if (HX.mcp.has && HX.mcp.has('macro_variation_recall')) {
         return HX.mcp.call('macro_variation_recall', args, { quiet: true }).then((res) => {
@@ -998,7 +1066,7 @@
     if (idx < 0) return Promise.resolve(false);
     const removed = m.variations.splice(idx, 1)[0];
     if (m.activeVariation === removed.id) m.activeVariation = null;
-    const args = { track_id: String(t.id), variation_id: removed.id, name: removed.name };
+    const args = { track_id: String(t.id), name: removed.name };
     if (HX.mcp && HX.mcp.connected && HX.mcp.call) {
       if (HX.mcp.has && HX.mcp.has('macro_variation_delete')) {
         return HX.mcp.call('macro_variation_delete', args, { quiet: true }).then(() => {
@@ -1022,13 +1090,20 @@
     const rng = (opts && typeof opts.rng === 'function') ? opts.rng : Math.random;
     const count = clampInt((opts && opts.count) || m.visibleCount, MIN_MACROS, MAX_MACROS);
     const nextVals = [];
+    const macroIndices = [];
     for (let i = 0; i < count; i++) {
       const v = Math.round(clamp(rng(), 0, 1) * 1000) / 1000;
       m.knobs[i].value = v;
       applyLocalMacroMappings(t, m.knobs[i]);
       nextVals.push(v);
+      macroIndices.push(i);
     }
-    const args = { track_id: String(t.id), count };
+    const args = {
+      track_id: String(t.id),
+      macro_indices: macroIndices,
+      only_mapped: !!(opts && opts.onlyMapped),
+    };
+    if (opts && typeof opts.seed === 'number' && Number.isFinite(opts.seed)) args.seed = opts.seed;
     if (HX.mcp && HX.mcp.connected && HX.mcp.call) {
       if (HX.mcp.has && HX.mcp.has('macro_randomize')) {
         return HX.mcp.call('macro_randomize', args, { quiet: true }).then((res) => {

@@ -457,25 +457,59 @@
   let mapSeq = 0;
   const byTrack = {};
 
+  const WAVEFORM_TO_ENGINE = {
+    sine: 'sine',
+    tri: 'triangle',
+    saw: 'saw_up',
+    square: 'square',
+    s_h: 'sample_hold',
+  };
+  const WAVEFORM_FROM_ENGINE = {
+    sine: 'sine',
+    triangle: 'tri',
+    tri: 'tri',
+    saw_up: 'saw',
+    saw_down: 'saw',
+    saw: 'saw',
+    square: 'square',
+    sample_hold: 's_h',
+    s_h: 's_h',
+  };
+
+  function normEnginePoints(raw) {
+    if (!Array.isArray(raw)) return null;
+    return raw.map((pt) => (Array.isArray(pt) ? { x: Number(pt[0]), y: Number(pt[1]) } : pt));
+  }
+
   function create(opts) {
     const o = opts || {};
-    const mode = MODES.includes(o.mode) ? o.mode : (MODES.includes(o.type) ? o.type : 'lfo');
+    const rawType = o.mode || o.type;
+    const mode = rawType === 'env_follower' ? 'env' : (MODES.includes(rawType) ? rawType : 'lfo');
+    const rawShape = o.shape || o.waveform;
+    const shape = WAVEFORM_FROM_ENGINE[rawShape] || (LFO_SHAPES.includes(rawShape) ? rawShape : 'sine');
+    let syncRate = SYNC_RATES.includes(o.syncRate || o.sync_rate) ? (o.syncRate || o.sync_rate) : 'free';
+    if (o.tempo_sync && typeof o.sync_beats === 'number') {
+      const hit = Object.keys(SYNC_BEATS).find((k) => Math.abs(SYNC_BEATS[k] - o.sync_beats) < 0.01);
+      if (hit) syncRate = hit;
+    }
+    const smooth = Number.isFinite(Number(o.smooth)) ? clamp(Number(o.smooth), 0, 1)
+      : (Number.isFinite(Number(o.smooth_ms)) ? clamp(Number(o.smooth_ms) / 250, 0, 1) : 0);
     return {
       id: o.id || ('lfo_' + (++seq)),
       engineModId: o.engineModId || o.mod_id || null,
       mode,
-      shape: LFO_SHAPES.includes(o.shape) ? o.shape : 'sine',
+      shape,
       rateHz: Number.isFinite(Number(o.rateHz != null ? o.rateHz : o.rate_hz)) ? clamp(Number(o.rateHz != null ? o.rateHz : o.rate_hz), 0.05, 30) : 1.0,
-      syncRate: SYNC_RATES.includes(o.syncRate || o.sync_rate) ? (o.syncRate || o.sync_rate) : 'free',
+      syncRate,
       depth: Number.isFinite(Number(o.depth)) ? clamp(Number(o.depth), 0, 1) : 0.5,
       offset: Number.isFinite(Number(o.offset)) ? clamp(Number(o.offset), 0, 1) : 0.5,
       phase: Number.isFinite(Number(o.phase)) ? clamp(Number(o.phase), 0, 1) : 0,
-      smooth: Number.isFinite(Number(o.smooth)) ? clamp(Number(o.smooth), 0, 1) : 0,
+      smooth,
       attackMs: Number.isFinite(Number(o.attackMs != null ? o.attackMs : o.attack_ms)) ? clamp(Number(o.attackMs != null ? o.attackMs : o.attack_ms), 1, 500) : 15,
       releaseMs: Number.isFinite(Number(o.releaseMs != null ? o.releaseMs : o.release_ms)) ? clamp(Number(o.releaseMs != null ? o.releaseMs : o.release_ms), 5, 2000) : 120,
       gain: Number.isFinite(Number(o.gain)) ? clamp(Number(o.gain), 0, 4) : 1.0,
       sensitivity: Number.isFinite(Number(o.sensitivity)) ? clamp(Number(o.sensitivity), 0.05, 1) : 0.5,
-      points: normShaperPoints(o.points),
+      points: normShaperPoints(normEnginePoints(o.shaper_points) || o.points),
       targetTrackId: typeof o.targetTrackId === 'string' ? o.targetTrackId : '',
       targetParam: typeof o.targetParam === 'string' ? o.targetParam : '',
       mappings: Array.isArray(o.mappings) ? o.mappings.slice() : [],
@@ -487,12 +521,15 @@
   function modToEngineArgs(trackId, mod, includeId) {
     const args = {
       track_id: String(trackId),
-      type: mod.mode,
       enabled: mod.enabled !== false,
       depth: mod.depth,
       offset: mod.offset,
     };
-    if (includeId) args.mod_id = String(mod.engineModId || mod.id);
+    if (includeId) {
+      args.mod_id = String(mod.engineModId || mod.id);
+    } else {
+      args.type = mod.mode === 'env' ? 'env_follower' : mod.mode;
+    }
     if (mod.mode === 'env') {
       args.attack_ms = mod.attackMs;
       args.release_ms = mod.releaseMs;
@@ -500,16 +537,18 @@
       args.sensitivity = mod.sensitivity;
     } else if (mod.mode === 'shaper') {
       args.rate_hz = mod.rateHz;
-      args.sync_rate = mod.syncRate;
+      args.tempo_sync = mod.syncRate !== 'free';
+      if (mod.syncRate !== 'free' && SYNC_BEATS[mod.syncRate]) args.sync_beats = SYNC_BEATS[mod.syncRate];
       args.phase = mod.phase;
-      args.smooth = mod.smooth;
-      args.points = normShaperPoints(mod.points);
+      args.smooth_ms = Math.round(clamp(mod.smooth, 0, 1) * 250 * 10) / 10;
+      args.shaper_points = normShaperPoints(mod.points).map((pt) => [pt.x, pt.y]);
     } else {
-      args.shape = mod.shape;
+      args.waveform = WAVEFORM_TO_ENGINE[mod.shape] || 'sine';
       args.rate_hz = mod.rateHz;
-      args.sync_rate = mod.syncRate;
+      args.tempo_sync = mod.syncRate !== 'free';
+      if (mod.syncRate !== 'free' && SYNC_BEATS[mod.syncRate]) args.sync_beats = SYNC_BEATS[mod.syncRate];
       args.phase = mod.phase;
-      args.smooth = mod.smooth;
+      args.smooth_ms = Math.round(clamp(mod.smooth, 0, 1) * 250 * 10) / 10;
     }
     return args;
   }
@@ -697,12 +736,13 @@
       track_id: String(trackId),
       mod_id: String(mod.engineModId || mod.id),
       target_track_id: parsed.targetTrackId,
-      target_control: parsed.targetControl,
-      depth,
+      depth: clamp(Math.abs(depth), 0, 1),
     };
     if (parsed.pluginIndex != null) {
       args.plugin_index = parsed.pluginIndex;
       args.parameter_index = parsed.parameterIndex;
+    } else if (parsed.targetControl) {
+      args.control = parsed.targetControl === 'pan_azimuth' ? 'pan' : parsed.targetControl;
     }
 
     if (hasEngineModTools() && HX.mcp.has('mod_map') && HX.mcp.call) {
