@@ -61,6 +61,15 @@ s_warm = warmth;
 s_wash = washout;
 s_mix = mix;
 
+// Warmth runs at twice the sample rate through a halfband filter made of two first-order allpasses, so far less
+// folds back into the audible band. Up and down together are a plain allpass (flat level, about a sample), so the
+// dry signal and the kept lows pass the same allpass and Wet/Dry doesn't comb.
+HB_A = 0.157605609;
+HB_B = 0.614840477;
+warm_xf = 0;                              // crossfade in and out of the oversampled path
+warm_step = 1 / (0.005 * srate);
+warm_fill = 1;                            // the filters need filling before their next sample
+
 // Filter, phaser, crossover, and damping states
 lo_l = 0; lo_r = 0;
 svf_ic1_l = 0; svf_ic2_l = 0;
@@ -111,6 +120,40 @@ function soft_tanh(v) local(e) (
   v = max(-6.0, min(6.0, v));
   e = exp(2.0 * v);
   (e - 1.0) / (e + 1.0);
+);
+
+// y = x_before + a * (x - y_before)
+function ap1(x a) instance(px py) local(y) (
+  y = px + a * (x - py);
+  px = x;
+  py = y;
+);
+
+// the filter as it would be had v been there all along
+function ap_fill(v) instance(px py) (
+  px = py = v;
+);
+
+function warm_start(v drive pr rw low) instance(ua ub da db ra rb wa wb la lb) local(y) (
+  y = soft_tanh(v * drive);
+  ua.ap_fill(v * drive); ub.ap_fill(v * drive);
+  da.ap_fill(y); db.ap_fill(y);
+  ra.ap_fill(rw); rb.ap_fill(rw);
+  la.ap_fill(low); lb.ap_fill(low);
+);
+
+// One sample up to twice the rate, through the curve and back down
+function warm_2x(v drive) instance(ua ub da db) local(u0 u1) (
+  u0 = ua.ap1(v * drive, HB_A);
+  u1 = ub.ap1(v * drive, HB_B);
+  0.5 * (da.ap1(soft_tanh(u1), HB_A) + db.ap1(soft_tanh(u0), HB_B)) / drive;
+);
+
+// the dry signal and the kept lows through the allpass that up and down add up to
+function warm_ref(rw low) instance(ra rb la lb ref_low) local(ref_dry) (
+  ref_dry = rb.ap1(ra.ap1(rw, HB_A), HB_B);
+  ref_low = lb.ap1(la.ap1(low, HB_A), HB_B);
+  ref_dry;
 );
 
 @slider
@@ -350,12 +393,27 @@ proc_r = proc_r * dry_gain + send_r;
 lo_l_out = lo_l * dry_gain;
 lo_r_out = lo_r * dry_gain;
 
-// Warmth (unity-gain normalized tanh saturation)
+// Warmth (unity-gain normalized tanh saturation, 2x oversampled)
 eff_warm = s_warm * s_trance;
-eff_warm > 0.0001 ? (
-  drive = 1.0 + 1.5 * eff_warm;
-  proc_l = soft_tanh(proc_l * drive) / drive;
-  proc_r = soft_tanh(proc_r * drive) / drive;
+warm_on = eff_warm > 0.0001;
+warm_on || warm_xf > 0 ? (
+  warm_on ? warm_drive = 1.0 + 1.5 * eff_warm;
+  warm_fill ? (
+    warm_fill = 0;
+    wl.warm_start(proc_l, warm_drive, proc_l, dry_l, lo_l_out);
+    wr.warm_start(proc_r, warm_drive, proc_r, dry_r, lo_r_out);
+  );
+  warm_xf = warm_on ? min(1, warm_xf + warm_step) : max(0, warm_xf - warm_step);
+  dry_al = wl.warm_ref(dry_l, lo_l_out);
+  dry_ar = wr.warm_ref(dry_r, lo_r_out);
+  proc_l += warm_xf * (wl.warm_2x(proc_l, warm_drive) - proc_l);
+  proc_r += warm_xf * (wr.warm_2x(proc_r, warm_drive) - proc_r);
+  lo_l_out += warm_xf * (wl.ref_low - lo_l_out);
+  lo_r_out += warm_xf * (wr.ref_low - lo_r_out);
+  dry_l += warm_xf * (dry_al - dry_l);
+  dry_r += warm_xf * (dry_ar - dry_r);
+) : (
+  warm_fill = 1;
 );
 
 // Combine with kept lows, wet/dry blend, and denormal flush

@@ -8,6 +8,7 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - **Cleaner saturation in the Entrancer (HypnoMix Studio):** the Tape and Warm modes, and Warmth with either of them selected, now run at twice the sample rate, so driving them folds far less false tone back into the audible band (about 25 to 30 dB less on high notes at full drive). The very top is a little brighter than before, and these modes use somewhat more processor. Tube mode sounds exactly as before.
+- **Cleaner Warmth in the Entrancer (REAPER):** Warmth now runs at twice the sample rate too, so driving it folds about 5 to 12 dB less false tone back into high notes. With Warmth off the effect sounds exactly as before.
 
 ## [1.3.2] - 2026-12-09
 
