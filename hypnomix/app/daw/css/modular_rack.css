@@ -1424,3 +1424,53 @@
 [data-theme="paper"] .mr-root {
   background: linear-gradient(180deg, var(--bg1, #eceae4) 0%, var(--bg0, #e1dfd8) 100%);
 }
+
+/* ── Follow Song MIDI Track & Record to Song Track Controls ── */
+.mr-tb-group.is-song-io {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mr-follow-midi-select {
+  max-width: 190px;
+}
+
+.mr-rec-song-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-color: rgba(239, 68, 68, 0.45);
+}
+
+.mr-rec-song-btn:hover:not(:disabled) {
+  border-color: #ef4444;
+  background: rgba(239, 68, 68, 0.16);
+}
+
+.mr-rec-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ef4444;
+  box-shadow: 0 0 6px rgba(239, 68, 68, 0.6);
+  flex: 0 0 auto;
+}
+
+.mr-rec-song-btn.is-recording {
+  background: linear-gradient(180deg, #b91c1c 0%, #7f1d1d 100%);
+  border-color: #f87171;
+  color: #ffffff;
+  box-shadow: 0 0 12px rgba(239, 68, 68, 0.55);
+}
+
+.mr-rec-song-btn.is-recording .mr-rec-dot {
+  background: #ffffff;
+  box-shadow: 0 0 8px #ffffff;
+  animation: mr-rec-pulse 0.9s ease-in-out infinite;
+}
+
+@keyframes mr-rec-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}

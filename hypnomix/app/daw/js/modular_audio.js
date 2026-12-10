@@ -1178,6 +1178,7 @@
       mixerDrive,
       mixerMaster,
       crtGain,
+      limiter,
       crtMute,
       analyserL,
       analyserR,
@@ -1965,7 +1966,161 @@
     return { ok: true, sampleRate: ctx.sampleRate || 48000 };
   }
 
+  /* ── Stereo PCM WAV Recorder (Record Modular Performance to Song Track) ── */
+  let recActive = false;
+  let recChunksL = [];
+  let recChunksR = [];
+  let recSampleRate = 48000;
+  let recStartBeat = 0;
+  let recStartMs = 0;
+  let recProcessor = null;
+  let recSink = null;
+
+  function encodeWavPCM16(leftChunks, rightChunks, sampleRate) {
+    const sr = Math.max(8000, Math.round(Number(sampleRate) || 48000));
+    const lList = Array.isArray(leftChunks) ? leftChunks : [];
+    const rList = Array.isArray(rightChunks) ? rightChunks : lList;
+    let totalFrames = 0;
+    for (let i = 0; i < lList.length; i++) totalFrames += (lList[i] && lList[i].length) || 0;
+    const dataBytes = totalFrames * 4; // 2 channels * 2 bytes/sample
+    const buf = new ArrayBuffer(44 + dataBytes);
+    const view = new DataView(buf);
+    const writeStr = (off, s) => { for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i)); };
+    writeStr(0, 'RIFF');
+    view.setUint32(4, 36 + dataBytes, true);
+    writeStr(8, 'WAVE');
+    writeStr(12, 'fmt ');
+    view.setUint32(16, 16, true);       // PCM fmt chunk size
+    view.setUint16(20, 1, true);        // PCM format
+    view.setUint16(22, 2, true);        // stereo
+    view.setUint32(24, sr, true);       // sample rate
+    view.setUint32(28, sr * 4, true);   // byte rate
+    view.setUint16(32, 4, true);        // block align
+    view.setUint16(34, 16, true);       // bits per sample
+    writeStr(36, 'data');
+    view.setUint32(40, dataBytes, true);
+    let offset = 44;
+    for (let c = 0; c < lList.length; c++) {
+      const chL = lList[c];
+      const chR = rList[c] || chL;
+      if (!chL) continue;
+      for (let i = 0; i < chL.length; i++) {
+        const sl = clamp(chL[i], -1, 1);
+        const srVal = clamp(chR[i] != null ? chR[i] : sl, -1, 1);
+        view.setInt16(offset, sl < 0 ? Math.round(sl * 32768) : Math.round(sl * 32767), true);
+        view.setInt16(offset + 2, srVal < 0 ? Math.round(srVal * 32768) : Math.round(srVal * 32767), true);
+        offset += 4;
+      }
+    }
+    return new Uint8Array(buf);
+  }
+
+  function bytesToBase64(bytes) {
+    if (typeof Buffer !== 'undefined' && typeof Buffer.from === 'function') {
+      return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64');
+    }
+    let bin = '';
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      bin += String.fromCharCode.apply(null, bytes.subarray(i, Math.min(i + chunk, bytes.length)));
+    }
+    return typeof btoa === 'function' ? btoa(bin) : '';
+  }
+
+  function disconnectRecorderNodes() {
+    if (recProcessor) {
+      try { recProcessor.onaudioprocess = null; } catch (_) {}
+      try { if (nodes && nodes.limiter) nodes.limiter.disconnect(recProcessor); } catch (_) {}
+      try { recProcessor.disconnect(); } catch (_) {}
+      recProcessor = null;
+    }
+    if (recSink) {
+      try { recSink.disconnect(); } catch (_) {}
+      recSink = null;
+    }
+  }
+
+  async function startRecording(opts) {
+    if (recActive) return { ok: true, alreadyRecording: true, startBeat: recStartBeat };
+    const startBeat = Math.max(0, Number(opts && opts.startBeat) || 0);
+    if (!running) {
+      try { await startAudio(); } catch (_) {}
+    }
+    recChunksL = [];
+    recChunksR = [];
+    recStartBeat = startBeat;
+    recStartMs = nowMs();
+    recSampleRate = (ctx && ctx.sampleRate) ? ctx.sampleRate : 48000;
+    recActive = true;
+
+    if (ctx && nodes && nodes.limiter && typeof ctx.createScriptProcessor === 'function') {
+      try {
+        recProcessor = ctx.createScriptProcessor(4096, 2, 2);
+        recSink = ctx.createGain();
+        recSink.gain.value = 0;
+        recProcessor.onaudioprocess = (ev) => {
+          if (!recActive || !ev || !ev.inputBuffer) return;
+          const inBuf = ev.inputBuffer;
+          const l = inBuf.getChannelData(0);
+          const r = inBuf.numberOfChannels > 1 ? inBuf.getChannelData(1) : l;
+          recChunksL.push(new Float32Array(l));
+          recChunksR.push(new Float32Array(r));
+        };
+        nodes.limiter.connect(recProcessor);
+        recProcessor.connect(recSink);
+        recSink.connect(ctx.destination);
+      } catch (_) {
+        disconnectRecorderNodes();
+      }
+    }
+
+    emit('record-state', { recording: true, startBeat: recStartBeat, sampleRate: recSampleRate });
+    return { ok: true, recording: true, startBeat: recStartBeat, sampleRate: recSampleRate };
+  }
+
+  function stopRecording() {
+    if (!recActive) return { ok: false, error: 'Not recording' };
+    recActive = false;
+    disconnectRecorderNodes();
+
+    let totalFrames = 0;
+    for (let i = 0; i < recChunksL.length; i++) totalFrames += recChunksL[i].length;
+    if (totalFrames === 0) {
+      // Headless / silent fallback: synthesize duration from wall-clock elapsed ms
+      const elapsedSec = Math.max(0.25, Math.min(30, (nowMs() - recStartMs) / 1000));
+      const fallbackFrames = Math.max(256, Math.round(elapsedSec * recSampleRate));
+      recChunksL = [new Float32Array(fallbackFrames)];
+      recChunksR = [new Float32Array(fallbackFrames)];
+      totalFrames = fallbackFrames;
+    }
+
+    const wavBytes = encodeWavPCM16(recChunksL, recChunksR, recSampleRate);
+    const base64 = bytesToBase64(wavBytes);
+    const durationSec = totalFrames / recSampleRate;
+    const startBeat = recStartBeat;
+    recChunksL = [];
+    recChunksR = [];
+
+    emit('record-state', { recording: false, durationSec, startBeat, frames: totalFrames });
+    return {
+      ok: true,
+      wavBytes,
+      base64,
+      durationSec,
+      sampleRate: recSampleRate,
+      frames: totalFrames,
+      startBeat,
+    };
+  }
+
+  function isRecording() {
+    return recActive;
+  }
+
   function stopAudio() {
+    if (recActive) {
+      try { stopRecording(); } catch (_) { recActive = false; disconnectRecorderNodes(); }
+    }
     setPlaying(false);
     if (telemetryTimer) { clearInterval(telemetryTimer); telemetryTimer = null; }
     if (nodes) {
@@ -2067,6 +2222,10 @@
     noteOn,
     noteOff,
     triggerDrum,
+    startRecording,
+    stopRecording,
+    isRecording,
+    encodeWavPCM16,
     getFilterResponse,
     getTelemetry,
     on,

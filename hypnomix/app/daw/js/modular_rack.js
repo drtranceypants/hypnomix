@@ -1828,14 +1828,14 @@
     let pointerDown = false;
     let pointerHeldMidi = null;
 
-    const triggerNoteOn = (midi) => {
+    const triggerNoteOn = (midi, velocity) => {
       const keyEl = keyEls.get(midi);
       if (keyEl) keyEl.classList.add('is-active');
       if (!activeMidiNotes.has(midi)) {
         activeMidiNotes.add(midi);
         const audio = getAudio();
         if (audio && typeof audio.noteOn === 'function') {
-          audio.noteOn(midi, 0.85);
+          audio.noteOn(midi, velocity != null ? velocity : 0.85);
         }
         flashMidiLed();
       }
@@ -2269,8 +2269,27 @@
 
     const statusNotice = el('span.mr-status-notice', { role: 'status', 'aria-live': 'polite', hidden: true });
 
+    const followMidiSelect = el('select.mr-tb-select.mr-follow-midi-select', {
+      'aria-label': 'Follow Song MIDI Track',
+      title: 'Feed notes from any MIDI track in your song into the Modular Rack while the song plays',
+      onfocus: () => refreshSongMidiTracks(),
+      onchange: (e) => {
+        setFollowMidiTrack(e.target.value);
+      },
+    }, el('option', { value: '', text: 'Follow MIDI: Off' }));
+
+    const recSongLabel = el('span.mr-rec-song-lbl', { text: 'Rec to Song' });
+    const recSongBtn = el('button.mr-tb-btn.mr-rec-song-btn', {
+      type: 'button',
+      'aria-label': 'Record Modular Rack performance to a new Arrangement audio track',
+      'aria-pressed': 'false',
+      title: 'Capture your live Modular Rack knob & cable performance as a stereo WAV clip on a new Arrangement track',
+      onclick: () => { toggleRecordToSong(); },
+    }, el('span.mr-rec-dot', { 'aria-hidden': 'true' }), recSongLabel);
+
     const toolbar = el('header.mr-toolbar', { role: 'toolbar', 'aria-label': 'Modular Rack Controls' },
       el('div.mr-tb-group.is-power', {}, powerBtn, playBtn, bpmWrap, syncBtn, midiLed),
+      el('div.mr-tb-group.is-song-io', {}, followMidiSelect, recSongBtn),
       el('div.mr-tb-group.is-presets', {}, presetSelect, savePresetBtn, delPresetBtn, exportBtn, importBtn, fileInput),
       el('div.mr-tb-group.is-history', {}, undoBtn, redoBtn, histBadge),
       el('div.mr-tb-group.is-cables', {},
@@ -2289,6 +2308,9 @@
     uiRefs.bpmVal = bpmVal;
     uiRefs.syncBtn = syncBtn;
     uiRefs.midiLed = midiLed;
+    uiRefs.followMidiSelect = followMidiSelect;
+    uiRefs.recSongBtn = recSongBtn;
+    uiRefs.recSongLabel = recSongLabel;
     uiRefs.presetSelect = presetSelect;
     uiRefs.delPresetBtn = delPresetBtn;
     uiRefs.undoBtn = undoBtn;
@@ -2302,8 +2324,364 @@
     return { toolbar, inlineBar, audio };
   }
 
+  /* ── Follow Song MIDI Track & Record to Song Track ── */
+  let followMidiTrackId = '';
+  let followNotes = [];
+  let followActiveNotes = new Set();
+  let followLastBeat = null;
+  let followTimer = null;
+  let recToSongActive = false;
+  let recToSongStartBeat = 0;
+  let recToSongStartMs = 0;
+  let recToSongTimer = null;
+  let recToSongBusy = false;
+
+  function currentSongBeat() {
+    if (typeof HX.pos === 'function') {
+      const b = Number(HX.pos());
+      if (Number.isFinite(b) && b >= 0) return b;
+    }
+    if (HX.T) {
+      if (HX.T.playing) {
+        const bpm = Number(HX.S && HX.S.session && HX.S.session.tempo) || 120;
+        const dt = Math.max(0, (performance.now() - (HX.T.anchorT || 0)) / 1000);
+        return Math.max(0, (Number(HX.T.anchorBeat) || 0) + dt * (bpm / 60));
+      }
+      return Math.max(0, Number(HX.T.stopBeat || HX.T.anchorBeat || 0));
+    }
+    return 0;
+  }
+
+  function listSongMidiTracks() {
+    const tracks = (HX.S && HX.S.session && Array.isArray(HX.S.session.tracks)) ? HX.S.session.tracks : [];
+    return tracks.filter((tr) => {
+      if (!tr || tr.isMaster || tr.isReturn) return false;
+      const kind = String(tr.kind || tr.type || '').toLowerCase();
+      if (kind === 'midi') return true;
+      return Array.isArray(tr.clips) && tr.clips.some((c) => c && Array.isArray(c.notes) && c.notes.length > 0);
+    });
+  }
+
+  function refreshSongMidiTracks() {
+    if (!uiRefs || !uiRefs.followMidiSelect) return;
+    const sel = uiRefs.followMidiSelect;
+    const prev = followMidiTrackId || sel.value || '';
+    const midiTracks = listSongMidiTracks();
+    while (sel.firstChild) sel.removeChild(sel.firstChild);
+    sel.append(el('option', { value: '', text: 'Follow MIDI: Off' }));
+    let stillPresent = false;
+    midiTracks.forEach((tr) => {
+      const id = String(tr.id);
+      if (id === prev) stillPresent = true;
+      sel.append(el('option', { value: id, text: 'Follow: ' + (tr.name || ('MIDI ' + id)) }));
+    });
+    if (stillPresent) {
+      sel.value = prev;
+    } else if (followMidiTrackId) {
+      followMidiTrackId = '';
+      followNotes = [];
+      releaseFollowedNotes();
+      sel.value = '';
+    }
+  }
+
+  function releaseFollowedNotes() {
+    if (!followActiveNotes.size) return;
+    const audio = getAudio();
+    followActiveNotes.forEach((pitch) => {
+      if (uiRefs && typeof uiRefs.triggerNoteOff === 'function') uiRefs.triggerNoteOff(pitch);
+      else if (audio && typeof audio.noteOff === 'function') audio.noteOff(pitch);
+    });
+    followActiveNotes.clear();
+  }
+
+  function normalizeTrackNotes(rawNotes, clipStartBeat) {
+    const offset = Number(clipStartBeat) || 0;
+    const out = [];
+    for (let i = 0; i < rawNotes.length; i++) {
+      const n = rawNotes[i];
+      if (!n || typeof n !== 'object') continue;
+      const pitch = clamp(Math.round(Number(n.pitch != null ? n.pitch : (n.note != null ? n.note : 60))), 0, 127);
+      const rawStart = n.startRegionBeats != null ? Number(n.startRegionBeats) : Number(n.start != null ? n.start : 0);
+      const startBeat = Math.max(0, (n.absolute ? rawStart : (offset + rawStart)));
+      const dur = Math.max(0.03, Number(n.lengthBeats != null ? n.lengthBeats : (n.dur != null ? n.dur : (n.len != null ? n.len : 0.25))));
+      let vel = Number(n.velocity != null ? n.velocity : (n.vel != null ? n.vel : 0.85));
+      if (vel > 1) vel = clamp(vel / 127, 0.05, 1);
+      else vel = clamp(vel, 0.05, 1);
+      out.push({ pitch, startBeat, endBeat: startBeat + dur, velocity: vel });
+    }
+    out.sort((a, b) => a.startBeat - b.startBeat);
+    return out;
+  }
+
+  async function loadFollowedTrackNotes(trackId) {
+    const midiTracks = listSongMidiTracks();
+    const tr = midiTracks.find((t) => String(t.id) === String(trackId));
+    if (!tr) return [];
+    const clips = Array.isArray(tr.clips) ? tr.clips : [];
+    const canQueryMidi = !!(HX.mcp && HX.mcp.connected && (!HX.mcp.tools || HX.mcp.tools.includes('midi_note_list')));
+    const collected = [];
+    for (let i = 0; i < clips.length; i++) {
+      const clip = clips[i];
+      if (!clip) continue;
+      const clipStart = Number(clip.start || 0);
+      if (Array.isArray(clip.notes) && clip.notes.length) {
+        collected.push(...normalizeTrackNotes(clip.notes, clipStart));
+      } else if (canQueryMidi && clip.id != null) {
+        try {
+          const r = await HX.mcp.call('midi_note_list', { regionId: String(clip.id) }, { quiet: true });
+          const raw = (r && (r.notes || r.items)) || [];
+          if (Array.isArray(raw) && raw.length) {
+            collected.push(...normalizeTrackNotes(raw, clipStart));
+          }
+        } catch (_) {}
+      }
+    }
+    collected.sort((a, b) => a.startBeat - b.startBeat);
+    return collected;
+  }
+
+  function stepFollowMidi(explicitBeat) {
+    if (!followMidiTrackId || !followNotes.length) return 0;
+    const isPlaying = explicitBeat != null ? true : !!(HX.T && HX.T.playing);
+    if (!isPlaying) {
+      if (followActiveNotes.size) releaseFollowedNotes();
+      followLastBeat = null;
+      return 0;
+    }
+    const curBeat = explicitBeat != null ? Number(explicitBeat) : currentSongBeat();
+    if (!Number.isFinite(curBeat)) return 0;
+
+    // Handle initial start or loop wrap / seek backwards
+    if (followLastBeat == null || curBeat < followLastBeat - 0.001) {
+      releaseFollowedNotes();
+      followLastBeat = Math.max(0, curBeat - 0.0001);
+    }
+    const prevBeat = followLastBeat;
+    followLastBeat = curBeat;
+
+    const audio = getAudio();
+    let triggered = 0;
+
+    // 1. Release notes whose endBeat fell in (prevBeat, curBeat]
+    for (let i = 0; i < followNotes.length; i++) {
+      const n = followNotes[i];
+      if (n.endBeat > prevBeat && n.endBeat <= curBeat && followActiveNotes.has(n.pitch)) {
+        followActiveNotes.delete(n.pitch);
+        if (uiRefs && typeof uiRefs.triggerNoteOff === 'function') uiRefs.triggerNoteOff(n.pitch);
+        else if (audio && typeof audio.noteOff === 'function') audio.noteOff(n.pitch);
+      }
+    }
+    // 2. Trigger notes whose startBeat fell in (prevBeat, curBeat]
+    for (let i = 0; i < followNotes.length; i++) {
+      const n = followNotes[i];
+      if (n.startBeat > prevBeat && n.startBeat <= curBeat && n.endBeat > curBeat) {
+        followActiveNotes.add(n.pitch);
+        if (uiRefs && typeof uiRefs.triggerNoteOn === 'function') uiRefs.triggerNoteOn(n.pitch, n.velocity);
+        else if (audio && typeof audio.noteOn === 'function') audio.noteOn(n.pitch, n.velocity);
+        triggered += 1;
+      }
+    }
+    return triggered;
+  }
+
+  function startFollowLoop() {
+    if (followTimer) return;
+    followTimer = setInterval(() => {
+      if (!followMidiTrackId) { stopFollowLoop(); return; }
+      stepFollowMidi();
+    }, 16);
+    if (followTimer && typeof followTimer.unref === 'function') followTimer.unref();
+  }
+
+  function stopFollowLoop() {
+    if (followTimer) { clearInterval(followTimer); followTimer = null; }
+    followLastBeat = null;
+    releaseFollowedNotes();
+  }
+
+  async function setFollowMidiTrack(trackId) {
+    const nextId = String(trackId || '').trim();
+    releaseFollowedNotes();
+    followLastBeat = null;
+    followMidiTrackId = nextId;
+    if (uiRefs && uiRefs.followMidiSelect) uiRefs.followMidiSelect.value = nextId;
+    if (!nextId) {
+      followNotes = [];
+      stopFollowLoop();
+      showStatusNotice('Follow Song MIDI: Off');
+      return { ok: true, trackId: '', noteCount: 0 };
+    }
+    const audio = getAudio();
+    if (audio && typeof audio.startAudio === 'function' && (!audio.isRunning || !audio.isRunning())) {
+      try { await audio.startAudio(); } catch (_) {}
+      refreshTransportUI();
+    }
+    // Pause internal 16-step sequencer so the song's MIDI track drives the synth cleanly
+    if (audio && typeof audio.setPlaying === 'function' && audio.isPlaying && audio.isPlaying()) {
+      audio.setPlaying(false);
+      refreshTransportUI();
+    }
+    followNotes = await loadFollowedTrackNotes(nextId);
+    startFollowLoop();
+    const tr = listSongMidiTracks().find((t) => String(t.id) === nextId);
+    const label = (tr && tr.name) || ('Track ' + nextId);
+    showStatusNotice('Following MIDI: ' + label + ' (' + followNotes.length + ' notes)');
+    return { ok: true, trackId: nextId, noteCount: followNotes.length };
+  }
+
+  function formatRecTimer(ms) {
+    const sec = Math.max(0, Math.floor(ms / 1000));
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return m + ':' + (s < 10 ? '0' : '') + s;
+  }
+
+  function refreshRecToSongUI() {
+    if (!uiRefs || !uiRefs.recSongBtn) return;
+    uiRefs.recSongBtn.classList.toggle('is-recording', recToSongActive);
+    uiRefs.recSongBtn.setAttribute('aria-pressed', recToSongActive ? 'true' : 'false');
+    uiRefs.recSongBtn.disabled = !!recToSongBusy;
+    if (uiRefs.recSongLabel) {
+      if (recToSongBusy) uiRefs.recSongLabel.textContent = 'Saving…';
+      else if (recToSongActive) uiRefs.recSongLabel.textContent = 'Stop & Drop ' + formatRecTimer(Date.now() - recToSongStartMs);
+      else uiRefs.recSongLabel.textContent = 'Rec to Song';
+    }
+  }
+
+  async function startRecordToSong() {
+    const audio = getAudio();
+    if (!audio || typeof audio.startRecording !== 'function') {
+      showStatusNotice('Modular recorder unavailable');
+      return { ok: false, error: 'Recorder unavailable' };
+    }
+    recToSongStartBeat = currentSongBeat();
+    recToSongStartMs = Date.now();
+    const res = await audio.startRecording({ startBeat: recToSongStartBeat });
+    if (!res || !res.ok) {
+      showStatusNotice('Could not start Modular recording');
+      return res || { ok: false };
+    }
+    recToSongActive = true;
+    refreshTransportUI();
+    refreshRecToSongUI();
+    if (recToSongTimer) clearInterval(recToSongTimer);
+    recToSongTimer = setInterval(refreshRecToSongUI, 250);
+    if (recToSongTimer && typeof recToSongTimer.unref === 'function') recToSongTimer.unref();
+
+    // Auto-start song playback when following a MIDI track or synced so the user can jam right away
+    if ((followMidiTrackId || studioSync) && HX.T && !HX.T.playing && typeof HX.play === 'function') {
+      try { HX.play(); } catch (_) {}
+    }
+    const barNum = Math.floor(recToSongStartBeat / 4) + 1;
+    showStatusNotice('Recording Modular Rack from Bar ' + barNum + '…');
+    return { ok: true, recording: true, startBeat: recToSongStartBeat };
+  }
+
+  async function stopRecordToSong() {
+    const audio = getAudio();
+    if (!recToSongActive || !audio || typeof audio.stopRecording !== 'function') {
+      return { ok: false, error: 'Not recording' };
+    }
+    recToSongActive = false;
+    if (recToSongTimer) { clearInterval(recToSongTimer); recToSongTimer = null; }
+    recToSongBusy = true;
+    refreshRecToSongUI();
+
+    try {
+      const cap = audio.stopRecording();
+      if (!cap || !cap.ok) {
+        showStatusNotice('Recording failed to capture audio');
+        return { ok: false, error: (cap && cap.error) || 'capture failed' };
+      }
+      const bpm = Number(HX.S && HX.S.session && HX.S.session.tempo) || 120;
+      const startBeat = Number.isFinite(Number(cap.startBeat)) ? Number(cap.startBeat) : recToSongStartBeat;
+      const durationBeats = Math.max(0.25, (cap.durationSec || 0.25) * (bpm / 60));
+      const barNum = Math.floor(startBeat / 4) + 1;
+      const takeName = 'Modular_Take_Bar' + barNum;
+
+      let savedPath = '';
+      if (HX.api && typeof HX.api.post === 'function') {
+        try {
+          const saved = await HX.api.post('/api/daw/modular-recording', {
+            wav_base64: cap.base64,
+            name: takeName,
+            start_beat: startBeat,
+            bpm,
+          });
+          if (saved && saved.ok && saved.path) savedPath = saved.path;
+        } catch (_) {}
+      }
+
+      if (savedPath && HX.mcp && HX.mcp.connected && typeof HX.importAudio === 'function') {
+        await HX.importAudio([savedPath], { beat: startBeat });
+        const msg = 'Recorded ' + cap.durationSec.toFixed(1) + 's Modular take → Arrangement at Bar ' + barNum;
+        showStatusNotice(msg);
+        if (typeof HX.toast === 'function') HX.toast(msg, 4000);
+        return { ok: true, imported: 'engine', path: savedPath, startBeat, durationSec: cap.durationSec };
+      }
+
+      // Offline / mock Arrangement fallback: add local audio track + clip directly into HX.S.session.tracks
+      if (HX.S && HX.S.session && Array.isArray(HX.S.session.tracks)) {
+        let audioUrl = '';
+        if (typeof Blob !== 'undefined' && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function' && cap.wavBytes) {
+          audioUrl = URL.createObjectURL(new Blob([cap.wavBytes], { type: 'audio/wav' }));
+        }
+        const trackId = 'modular-rec-' + Date.now();
+        const clipId = 'clip-' + trackId;
+        HX.S.session.tracks.push({
+          id: trackId,
+          name: 'Modular Rack Take',
+          kind: 'audio',
+          type: 'audio',
+          color: '#f5a623',
+          mute: false,
+          solo: false,
+          gain: 0,
+          pan: 0,
+          clips: [{
+            id: clipId,
+            name: takeName + '.wav',
+            start: startBeat,
+            len: durationBeats,
+            path: savedPath || '',
+            audioUrl,
+            source: 'modular-rack',
+          }],
+        });
+        if (typeof HX.emit === 'function') {
+          HX.emit('tracks-change');
+          HX.emit('session-change');
+        }
+        const msg = 'Recorded ' + cap.durationSec.toFixed(1) + 's Modular take → Arrangement track at Bar ' + barNum;
+        showStatusNotice(msg);
+        if (typeof HX.toast === 'function') HX.toast(msg, 4000);
+        return { ok: true, imported: 'local', trackId, path: savedPath, startBeat, durationSec: cap.durationSec };
+      }
+
+      showStatusNotice('Recorded ' + cap.durationSec.toFixed(1) + 's WAV' + (savedPath ? ' (' + savedPath + ')' : ''));
+      return { ok: true, imported: 'wav', path: savedPath, startBeat, durationSec: cap.durationSec };
+    } finally {
+      recToSongBusy = false;
+      refreshRecToSongUI();
+    }
+  }
+
+  async function toggleRecordToSong() {
+    if (recToSongBusy) return { ok: false, busy: true };
+    if (recToSongActive) return stopRecordToSong();
+    return startRecordToSong();
+  }
+
   /* ── Studio Transport & MIDI Event Wiring ── */
   function syncWithStudioTransport() {
+    if (followMidiTrackId) {
+      if (HX.T && HX.T.playing) startFollowLoop();
+      else {
+        releaseFollowedNotes();
+        followLastBeat = null;
+      }
+    }
     if (!studioSync) return;
     const S = HX.S;
     const audio = getAudio();
@@ -2313,7 +2691,8 @@
       safeSetParam('seq', 'bpm', bpm, false);
       if (uiRefs && uiRefs.bpmVal) uiRefs.bpmVal.textContent = String(Math.round(bpm));
     }
-    if (HX.T && typeof audio.setPlaying === 'function') {
+    // Don't start internal 16-step sequencer if we are following a Song MIDI track
+    if (!followMidiTrackId && HX.T && typeof audio.setPlaying === 'function') {
       audio.setPlaying(!!HX.T.playing);
       refreshTransportUI();
     }
@@ -2373,6 +2752,8 @@
     if (typeof HX.on === 'function') {
       cleanups.push(HX.on('transport', () => syncWithStudioTransport()));
       cleanups.push(HX.on('tempo-change', () => syncWithStudioTransport()));
+      cleanups.push(HX.on('session-change', () => refreshSongMidiTracks()));
+      cleanups.push(HX.on('tracks-change', () => refreshSongMidiTracks()));
       cleanups.push(HX.on('scale', () => updateOverlayLayout()));
       cleanups.push(HX.on('zoom', () => updateOverlayLayout()));
       cleanups.push(HX.on('midi-note', (ev) => {
@@ -2585,6 +2966,7 @@
     }
 
     attachGlobalListeners();
+    refreshSongMidiTracks();
     renderAdsrCurve();
     renderFilterCurve();
     renderCrtFrame();
@@ -2597,6 +2979,15 @@
     if (!mounted) return;
     mounted = false;
     stopAnimLoop();
+    stopFollowLoop();
+    if (recToSongTimer) { clearInterval(recToSongTimer); recToSongTimer = null; }
+    if (recToSongActive) {
+      recToSongActive = false;
+      const audio = getAudio();
+      if (audio && typeof audio.stopRecording === 'function') {
+        try { audio.stopRecording(); } catch (_) {}
+      }
+    }
     if (wheelTimer) { clearTimeout(wheelTimer); wheelTimer = null; }
     if (statusMsgTimer) { clearTimeout(statusMsgTimer); statusMsgTimer = null; }
 
@@ -2671,5 +3062,12 @@
     getHistory,
     undo,
     redo,
+    setFollowMidiTrack,
+    getFollowMidiTrack: () => followMidiTrackId,
+    getFollowedNotes: () => followNotes.slice(),
+    stepFollowMidi,
+    refreshSongMidiTracks,
+    toggleRecordToSong,
+    isRecordingToSong: () => recToSongActive,
   };
 })();

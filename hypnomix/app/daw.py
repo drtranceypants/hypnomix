@@ -1287,6 +1287,64 @@ def _find_ffmpeg():
         return None
 
 
+def modular_recording_save(body):
+    """POST /api/daw/modular-recording: persist a stereo WAV take captured from Modular Rack."""
+    import base64
+    if not isinstance(body, dict):
+        return 400, {"error": "JSON object body required"}
+    b64 = body.get("wav_base64")
+    if not isinstance(b64, str) or not b64.strip():
+        return 400, {"error": "wav_base64 is required"}
+    if len(b64) > 140_000_000:
+        return 413, {"error": "recording exceeds 100 MB limit"}
+    try:
+        raw = base64.b64decode(b64, validate=True)
+    except Exception:
+        return 400, {"error": "invalid base64 payload"}
+    if len(raw) < 44 or raw[:4] != b"RIFF" or raw[8:12] != b"WAVE":
+        return 400, {"error": "payload is not a valid WAV file"}
+
+    raw_name = str(body.get("name") or "").strip()
+    safe_stem = re.sub(r"[^A-Za-z0-9._-]+", "_", raw_name).strip("._-")[:64]
+    if safe_stem.lower().endswith(".wav"):
+        safe_stem = safe_stem[:-4]
+    ts = time.strftime("%Y%m%d_%H%M%S")
+    if not safe_stem:
+        safe_stem = f"Modular_Take_{ts}"
+    filename = f"{safe_stem}.wav"
+
+    sess_raw = _text(body, "session", required=False) or ENGINE.session
+    out_dir = None
+    if sess_raw:
+        sp = Path(str(sess_raw)).expanduser()
+        cand = sp.parent if sp.suffix.lower() == ".ardour" else sp
+        if cand.exists() and cand.is_dir():
+            out_dir = cand / "modular_recordings"
+    if out_dir is None:
+        out_dir = Path.home() / ".hypnomix" / "modular_recordings"
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    out_path = out_dir / filename
+    if out_path.exists():
+        out_path = out_dir / f"{safe_stem}_{ts}.wav"
+    tmp_path = out_path.with_suffix(".wav.tmp")
+    tmp_path.write_bytes(raw)
+    os.replace(tmp_path, out_path)
+
+    start_beat = body.get("start_beat", 0.0)
+    try:
+        start_beat = max(0.0, float(start_beat))
+    except (TypeError, ValueError):
+        start_beat = 0.0
+    return 200, {
+        "ok": True,
+        "path": str(out_path),
+        "name": out_path.name,
+        "bytes": len(raw),
+        "start_beat": start_beat,
+    }
+
+
 def export_prepare_handle(body):
     """POST /api/daw/export-prepare: resolve ~/ or relative export folders to an absolute path and create it."""
     if not isinstance(body, dict):
@@ -5080,6 +5138,8 @@ def handle_post(path, body):
         return export_prepare_handle(body)
     if path == "/api/daw/export-finalize":
         return export_finalize_handle(body)
+    if path == "/api/daw/modular-recording":
+        return modular_recording_save(body)
     if path in ("/api/daw/pick-path", "/api/daw/pick"):
         return 200, pick_path(_text(body, "mode", required=False) or "open", initial_dir=_text(body, "initial_dir", required=False))
     if path == "/api/daw/reveal":
