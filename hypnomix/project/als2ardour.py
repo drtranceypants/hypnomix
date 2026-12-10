@@ -1671,8 +1671,8 @@ class Writer:
                     fi if first else 0.0, fo if last else 0.0, renv,
                     warp_anchors=w_anc, warp_sids=warp_sids,
                     opaque=0 if xfade_in else 1,
-                    fi_shape="power" if xfade_in else "linear",
-                    fo_shape="power" if xfade_out else "linear",
+                    fi_shape="power",
+                    fo_shape="power",
                 )
                 made += 1
             if not muted:

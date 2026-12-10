@@ -1,0 +1,298 @@
+"""Real-browser UI geometry, stacking-context hit-test, and SVG visibility checks for HypnoMix Studio.
+
+Catches visual regressions that Node DOM mocks and CSS regexes cannot detect:
+  1. Button/pill text overflow (scrollWidth > clientWidth + 2), e.g. #asTalkCta squeezed to 22px.
+  2. Collapsed 0x0 SVGs inside visible buttons (e.g. #asTalkCta / #asSpeakBtn missing dimensions).
+  3. Pairwise bounding-box collisions between sibling controls in the Assistant bar.
+  4. Stacking-context clipping of opened More/dropdown popovers (e.g. .rv-bar covering .topbar popovers),
+     verified with real document.elementFromPoint() hit-testing on every visible popover item.
+  5. Compact #btnSimpleMode sizing and direct visibility of #btnTheme on #topbarRight at 1280x800 & 1440x900.
+
+Static CSS/JS invariants always run unconditionally. Real-Chrome Playwright geometry assertions run
+automatically whenever Playwright + Chrome are installed (without needing the native audio engine).
+"""
+from __future__ import annotations
+
+import functools
+import http.server
+import socketserver
+import threading
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+DAW_DIR = ROOT / "hypnomix" / "app" / "daw"
+APP_CSS = DAW_DIR / "css" / "app.css"
+SIMPLE_CSS = DAW_DIR / "css" / "simple_mode.css"
+ASSISTANT_JS = DAW_DIR / "js" / "assistant.js"
+INDEX_HTML = DAW_DIR / "index.html"
+
+
+def _playwright_available() -> bool:
+    try:
+        import playwright.sync_api  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+class DawUiGeometryStaticInvariants(unittest.TestCase):
+    """Fast unconditional guards that run in every CI environment."""
+
+    def test_assistant_svg_and_talk_cta_rules(self) -> None:
+        js = ASSISTANT_JS.read_text(encoding="utf-8")
+        css = APP_CSS.read_text(encoding="utf-8")
+        # svg() helper must declare explicit width & height so WebKit/Safari flex layouts never collapse it to 0x0
+        self.assertIn("s.setAttribute('width', '13')", js)
+        self.assertIn("s.setAttribute('height', '13')", js)
+        # .as-float-btn.as-talk-cta must override .as-float-btn's fixed 22px width
+        self.assertIn(".as-float-btn.as-talk-cta", css)
+        self.assertIn("width: auto;", css[css.index(".as-float-btn.as-talk-cta"):css.index(".as-float-btn.as-talk-cta") + 220])
+        self.assertIn(".as-float-btn svg", css)
+
+    def test_topbar_stacks_above_review_bar(self) -> None:
+        css = APP_CSS.read_text(encoding="utf-8")
+        import re
+        m_top = re.search(r"^\.topbar\s*\{[^}]*z-index:\s*(\d+)", css, re.M)
+        m_rv = re.search(r"^\.rv-bar\s*\{[^}]*z-index:\s*(\d+)", css, re.M)
+        m_app = re.search(r"^\.appbar\s*\{[^}]*z-index:\s*(\d+)", css, re.M)
+        self.assertIsNotNone(m_top, ".topbar must declare z-index")
+        self.assertIsNotNone(m_rv, ".rv-bar must declare z-index")
+        self.assertIsNotNone(m_app, ".appbar must declare z-index")
+        assert m_top and m_rv and m_app
+        z_top, z_rv, z_app = int(m_top.group(1)), int(m_rv.group(1)), int(m_app.group(1))
+        self.assertGreater(z_top, z_rv, f".topbar z-index ({z_top}) must exceed .rv-bar ({z_rv}) so topbar popovers are never clipped in Review mode")
+        self.assertGreater(z_app, z_top, f".appbar z-index ({z_app}) must exceed .topbar ({z_top}) so appbar menus paint above topbar")
+
+    def test_theme_button_pinned_and_ordered_before_overflow_items(self) -> None:
+        html = INDEX_HTML.read_text(encoding="utf-8")
+        right = html[html.index('id="topbarRight"'):html.index('<div class="transport')]
+        self.assertIn('id="btnTheme"', right)
+        self.assertLess(right.index('id="btnTheme"'), right.index('id="btnCaptureMidi"'))
+        self.assertLess(right.index('id="btnTheme"'), right.index('id="btnTour"'))
+
+    def test_focus_engine_post_uses_status_not_state(self) -> None:
+        from hypnomix.app import daw
+
+        code, body = daw.handle_post("/api/daw/focus-engine", {})
+        self.assertEqual(code, 200)
+        self.assertTrue(body.get("ok"))
+        self.assertIn("pid", body)
+        self.assertIn("focused", body)
+
+    def test_carry_live_review_to_snapshot_updates_scan_dir_for_apply(self) -> None:
+        import json
+        import tempfile
+        from hypnomix.app import dawreview
+        from hypnomix.workflow.scan import safe_output_dir
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            sess_dir = root / "Song"
+            sess_dir.mkdir()
+            orig_sess = sess_dir / "Song.ardour"
+            orig_sess.write_text("<Session/>", encoding="utf-8")
+            out_sess = sess_dir / "Song (HypnoMix 2).ardour"
+            out_sess.write_text("<Session/>", encoding="utf-8")
+
+            scan_root = root / "scans"
+            src_dir = scan_root / "Song (DAW)"
+            src_dir.mkdir(parents=True)
+            (src_dir / "live-applied.json").write_text(json.dumps({"rec-1": {"applied": True}}), encoding="utf-8")
+            (src_dir / "scan.json").write_text(
+                json.dumps({"set": str(orig_sess), "scan_dir": str(src_dir.resolve())}),
+                encoding="utf-8",
+            )
+            (src_dir / "findings.json").write_text(json.dumps({"set": str(orig_sess), "findings": []}), encoding="utf-8")
+
+            class _FakeSrv:
+                @staticmethod
+                def work():
+                    return scan_root
+
+                @staticmethod
+                def safe(name):
+                    return name
+
+            dawreview._carry_live_review_to_snapshot(_FakeSrv, src_dir, out_sess)
+            dst_dir = dawreview.scan_folder(_FakeSrv, out_sess)
+            self.assertTrue((dst_dir / "scan.json").is_file())
+            carried = json.loads((dst_dir / "scan.json").read_text(encoding="utf-8"))
+            self.assertEqual(carried["scan_dir"], str(dst_dir.resolve()))
+            self.assertEqual(carried["set"], str(out_sess))
+            target_dir, redirected = safe_output_dir(dst_dir, out_sess.parent, "fixed")
+            self.assertIsNone(redirected, f"carried snapshot scan must not be rejected as copied/moved: {redirected}")
+            self.assertEqual(target_dir, out_sess.parent)
+
+    def test_heal_hypnomix_plugin_signatures_exists_and_returns_list(self) -> None:
+        import tempfile
+        from hypnomix.app import daw
+
+        with tempfile.TemporaryDirectory() as td:
+            res = daw.heal_hypnomix_plugin_signatures(dirs=[Path(td)])
+            self.assertIsInstance(res, list)
+            self.assertEqual(res, [])
+
+
+@unittest.skipUnless(_playwright_available(), "playwright not installed in this Python environment")
+class DawUiGeometryBrowserChecks(unittest.TestCase):
+    """Real-Chrome geometry, overflow, SVG visibility, and popover hit-test assertions."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        class _Quiet(http.server.SimpleHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+        handler = functools.partial(_Quiet, directory=str(DAW_DIR))
+        cls.httpd = socketserver.TCPServer(("127.0.0.1", 0), handler)
+        cls.port = cls.httpd.server_address[1]
+        cls.thread = threading.Thread(target=cls.httpd.serve_forever, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        if getattr(cls, "httpd", None):
+            cls.httpd.shutdown()
+            cls.httpd.server_close()
+
+    def test_assistant_bar_and_topbar_geometry_across_modes_and_widths(self) -> None:
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as p:
+            try:
+                browser = p.chromium.launch(channel="chrome", headless=True)
+            except Exception:
+                browser = p.chromium.launch(headless=True)
+            try:
+                for vw, vh in ((1440, 900), (1280, 800)):
+                    ctx = browser.new_context(viewport={"width": vw, "height": vh})
+                    page = ctx.new_page()
+                    page.goto(f"http://127.0.0.1:{self.port}/index.html", wait_until="load", timeout=20000)
+                    page.wait_for_function("() => window.HX && document.getElementById('assistant')", timeout=15000)
+                    page.evaluate("() => { localStorage.setItem('hx.tourPrompted', '1'); document.querySelectorAll('.tour-nudge, .toast').forEach(e => e.remove()); }")
+
+                    for mode in ("simple", "advanced"):
+                        page.evaluate(
+                            f"() => {{ if (HX.layoutMode) HX.layoutMode.set('{mode}'); if (HX.setView) HX.setView('review'); if (HX.reflowToolbars) HX.reflowToolbars(); }}"
+                        )
+                        page.wait_for_timeout(180)
+                        page.evaluate("() => { document.querySelectorAll('.tour-nudge, .toast').forEach(e => e.remove()); }")
+
+                        res = page.evaluate("""() => {
+                            const vis = el => {
+                                if (!el || el.hidden) return false;
+                                const cs = getComputedStyle(el);
+                                if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+                                const r = el.getBoundingClientRect();
+                                return r.width > 0 || r.height > 0;
+                            };
+
+                            // 1. Assistant bar buttons: no text clipping, no 0x0 SVGs, no sibling overlaps
+                            const asEl = document.getElementById('assistant');
+                            const asBtns = Array.from(asEl.querySelectorAll('button')).filter(vis);
+                            const asClipped = [];
+                            const asZeroSvg = [];
+                            for (const b of asBtns) {
+                                if (b.scrollWidth > b.clientWidth + 2) {
+                                    asClipped.push({ id: b.id || b.className, sw: b.scrollWidth, cw: b.clientWidth, txt: (b.textContent||'').trim() });
+                                }
+                                for (const s of b.querySelectorAll('svg')) {
+                                    const sr = s.getBoundingClientRect();
+                                    if (sr.width < 8 || sr.height < 8) {
+                                        asZeroSvg.push({ id: b.id || b.className, w: sr.width, h: sr.height });
+                                    }
+                                }
+                            }
+                            const asControls = asBtns.filter(b => !b.classList.contains('split-pill')).map(b => ({ id: b.id || b.className, r: b.getBoundingClientRect() }));
+                            const inBox = asEl.querySelector('.as-input .box');
+                            if (inBox && vis(inBox)) asControls.push({ id: 'as-input-box', r: inBox.getBoundingClientRect() });
+                            const asOverlaps = [];
+                            for (let i = 0; i < asControls.length; i++) {
+                                for (let j = i + 1; j < asControls.length; j++) {
+                                    const a = asControls[i], b = asControls[j];
+                                    if ((a.id === 'asVoiceBtn' && b.id === 'as-input-box') || (b.id === 'asVoiceBtn' && a.id === 'as-input-box')) continue;
+                                    const ox = Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left);
+                                    const oy = Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top);
+                                    if (ox > 1 && oy > 1) asOverlaps.push([a.id, b.id, Math.round(ox), Math.round(oy)]);
+                                }
+                            }
+
+                            // 2. TopbarRight: #btnTheme visible on bar, #btnSimpleMode compact, all view tabs visible
+                            const topRight = document.getElementById('topbarRight');
+                            const btnTheme = document.getElementById('btnTheme');
+                            const btnSimple = document.getElementById('btnSimpleMode');
+                            const themeOnBar = !!(btnTheme && btnTheme.parentElement === topRight && vis(btnTheme));
+                            const simpleW = btnSimple ? Math.round(btnSimple.getBoundingClientRect().width) : 0;
+                            const visibleViews = Array.from(document.querySelectorAll('#viewTabs button[data-view]'))
+                                .filter(vis)
+                                .map(b => b.dataset.view);
+
+                            // 3. TopbarRight More popover hit-test in Review mode
+                            const moreBtn = topRight.querySelector('.hx-more-btn');
+                            const morePop = topRight.querySelector('.hx-more-pop');
+                            const blockedMoreItems = [];
+                            if (moreBtn && vis(moreBtn) && morePop) {
+                                moreBtn.click();
+                                for (const el of Array.from(morePop.children).filter(vis)) {
+                                    const er = el.getBoundingClientRect();
+                                    const cx = er.left + er.width / 2;
+                                    const cy = er.top + er.height / 2;
+                                    const hit = document.elementFromPoint(cx, cy);
+                                    if (!hit || (!morePop.contains(hit) && hit !== morePop)) {
+                                        blockedMoreItems.push({ id: el.id, hit: hit ? (hit.id || hit.className) : null });
+                                    }
+                                }
+                                moreBtn.click();
+                            }
+                            return { asClipped, asZeroSvg, asOverlaps, themeOnBar, simpleW, visibleViews, blockedMoreItems };
+                        }""")
+
+                        ctx_msg = f"vp={vw}x{vh} mode={mode} view=review"
+                        self.assertEqual(res["asClipped"], [], f"{ctx_msg}: assistant buttons clipped: {res['asClipped']}")
+                        self.assertEqual(res["asZeroSvg"], [], f"{ctx_msg}: assistant SVGs collapsed: {res['asZeroSvg']}")
+                        self.assertEqual(res["asOverlaps"], [], f"{ctx_msg}: assistant controls overlapped: {res['asOverlaps']}")
+                        self.assertTrue(res["themeOnBar"], f"{ctx_msg}: #btnTheme must stay directly visible on #topbarRight")
+                        for v in ("arrange", "session", "mixer", "review", "dj", "looper", "modular"):
+                            self.assertIn(v, res["visibleViews"], f"{ctx_msg}: view tab '{v}' must remain visible in #viewTabs")
+                        max_simple = 72 if mode == "simple" else 88
+                        self.assertLessEqual(res["simpleW"], max_simple, f"{ctx_msg}: #btnSimpleMode too wide ({res['simpleW']}px > {max_simple}px)")
+                        self.assertEqual(res["blockedMoreItems"], [], f"{ctx_msg}: More popover items covered by another layer: {res['blockedMoreItems']}")
+
+                    # 4. Library popout search: plugin names must get >= 48% of row width (never crushed by right-side metadata)
+                    page.evaluate("""() => {
+                        if (HX.layoutMode) HX.layoutMode.set('advanced');
+                        if (HX.setView) HX.setView('arrange');
+                        const app = document.getElementById('app');
+                        if (app && app.classList.contains('browser-min') && typeof HX.toggleBrowser === 'function') HX.toggleBrowser();
+                        const inp = document.querySelector('#browser .br-search input');
+                        if (inp) {
+                            inp.value = 'Hypno';
+                            inp.dispatchEvent(new Event('input', { bubbles: true }));
+                        }
+                    }""")
+                    page.wait_for_timeout(200)
+                    br_check = page.evaluate("""() => {
+                        const pop = document.querySelector('.br-popout');
+                        if (!pop || pop.hidden) return { ok: false, reason: 'popout not open', count: 0 };
+                        const popW = pop.getBoundingClientRect().width;
+                        const rows = Array.from(pop.querySelectorAll('.br-item:not(.folder)')).slice(0, 12);
+                        const crushed = [];
+                        for (const row of rows) {
+                            const name = row.querySelector('.br-name');
+                            if (!name) continue;
+                            const nr = name.getBoundingClientRect();
+                            if (nr.width < popW * 0.48) {
+                                crushed.push({ name: name.textContent.trim(), w: Math.round(nr.width), popW: Math.round(popW) });
+                            }
+                        }
+                        return { ok: rows.length > 0 && crushed.length === 0, count: rows.length, popW: Math.round(popW), crushed };
+                    }""")
+                    self.assertTrue(br_check["ok"], f"vp={vw}x{vh}: Library popout plugin names crushed by metadata: {br_check}")
+                    ctx.close()
+            finally:
+                browser.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

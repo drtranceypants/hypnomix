@@ -619,10 +619,16 @@ def _carry_live_review_to_snapshot(srv, src_dir, out_session):
         if dst_dir.resolve() == src_dir.resolve():
             return
         dst_dir.mkdir(parents=True, exist_ok=True)
-        for fn in ("decisions.json", "ab_tracks.json", "scan.json"):
+        for fn in ("decisions.json", "ab_tracks.json"):
             sp = src_dir / fn
             if sp.is_file():
                 shutil.copy2(sp, dst_dir / fn)
+        scan_raw = atomic.load_json(src_dir / "scan.json", None, warn=False)
+        if isinstance(scan_raw, dict):
+            updated_scan = dict(scan_raw, scan_dir=str(dst_dir.resolve()), set=str(out_session))
+            if out_session.is_file():
+                updated_scan["set_mtime"] = out_session.stat().st_mtime
+            atomic.write_json(dst_dir / "scan.json", updated_scan)
         save_live_applied(dst_dir, live_state)
         for fn, key in (("findings.json", "set"), ("daw-session.json", "session")):
             raw = atomic.load_json(src_dir / fn, None, warn=False)

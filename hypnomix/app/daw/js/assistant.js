@@ -206,20 +206,6 @@
       'aria-pressed': 'false',
       title: 'Talk to AI Assistant with your voice (' + (IS_MAC ? '⌥⇧V' : 'Alt+Shift+V') + ')',
       'data-info': 'Talk to AI: speak any question or Studio command (' + (IS_MAC ? '⌥⇧V' : 'Alt+Shift+V') + ')',
-      style: {
-        display: 'inline-flex',
-        alignItems: 'center',
-        gap: '4px',
-        padding: '0 8px',
-        borderRadius: '99px',
-        border: '1px solid rgba(176,152,240,0.45)',
-        background: 'rgba(176,152,240,0.14)',
-        color: 'var(--tx0, #f2eee6)',
-        fontSize: '11px',
-        fontWeight: '600',
-        whiteSpace: 'nowrap',
-        flexShrink: '0',
-      },
       onclick: (e) => { e.stopPropagation(); toggleVoice(); },
     }, micSvg(), h('span.as-talk-lbl', null, 'Talk to AI'));
 
@@ -930,7 +916,7 @@
       syncClipChatVisibility();
     });
   };
-  function svg(d, fill) { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 16 16'); s.innerHTML = '<path d="' + d + '" fill="' + (fill ? 'currentColor' : 'none') + '" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/>'; return s; }
+  function svg(d, fill) { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 16 16'); s.setAttribute('width', '13'); s.setAttribute('height', '13'); s.setAttribute('aria-hidden', 'true'); s.innerHTML = '<path d="' + d + '" fill="' + (fill ? 'currentColor' : 'none') + '" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/>'; return s; }
   function setTab(t) {
     tab = t;
     if (modeEl) {

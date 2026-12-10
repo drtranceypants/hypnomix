@@ -401,9 +401,10 @@
         // compact name pill beside the flag
         const label = String(loc.name || '');
         if (label) {
-          const tw = Math.min(88, Math.ceil(ctx.measureText(label).width) + 6);
+          const maxPillW = 144;
+          const tw = Math.min(maxPillW, Math.ceil(ctx.measureText(label).width) + 8);
           ctx.fillStyle = bg;
-          ctx.globalAlpha = 0.82;
+          ctx.globalAlpha = 0.88;
           ctx.fillRect(x + FLAG_W + 1, y0, tw, FLAG_H + 1);
           ctx.globalAlpha = 1;
           ctx.fillStyle = tx;

@@ -2258,22 +2258,27 @@
     // sections (with optional TinyMU chord/scale annotations)
     const uiFont = HX.css('--ui'), monoFont = HX.css('--mono');
     ctx.textBaseline = 'middle';
+    const locs = Array.isArray(S.session.locators) ? S.session.locators : [];
     S.session.sections.forEach((s, i) => {
       const x0 = X(s.start), x1 = X(s.start + s.len);
       if (x1 < 0 || x0 > w) return;
       ctx.fillStyle = i % 2 ? colors['--bg2'] : colors['--bg3'];
       ctx.fillRect(x0, TOP_OVW + 1, x1 - x0 - 1, TOP_SEC - 2);
+      const hasSameLoc = locs.some((loc) => loc && Math.abs(Number(loc.beat) - Number(s.start)) < 0.5);
+      if (hasSameLoc && !s.scale && !s.chords) return;
       ctx.save(); ctx.beginPath(); ctx.rect(x0, TOP_OVW, x1 - x0 - 2, TOP_SEC); ctx.clip();
       const tx = Math.max(x0, 0) + 5, ty = TOP_OVW + TOP_SEC / 2;
-      ctx.font = '600 10px ' + uiFont;
-      ctx.fillStyle = colors['--tx1'];
-      ctx.fillText(s.name, tx, ty);
+      if (!hasSameLoc) {
+        ctx.font = '600 10px ' + uiFont;
+        ctx.fillStyle = colors['--tx1'];
+        ctx.fillText(s.name, tx, ty);
+      }
       if (s.scale || s.chords) {
-        const nw = ctx.measureText(s.name).width;
+        const nw = hasSameLoc ? 0 : ctx.measureText(s.name).width;
         const tag = [s.scale, s.chords].filter(Boolean).join(' · ');
         ctx.font = '600 9px ' + monoFont;
         ctx.fillStyle = colors['--ai'] || colors['--acc'];
-        ctx.fillText('  ' + tag, tx + nw + 3, ty);
+        ctx.fillText((hasSameLoc ? '' : '  ') + tag, tx + nw + (hasSameLoc ? 0 : 3), ty);
       }
       ctx.restore();
     });
@@ -2302,13 +2307,29 @@
       ctx.fillRect(x, TOP_H - (major ? 8 : 4), 1, major ? 8 : 4);
       if (major) { ctx.fillStyle = colors['--tx1']; ctx.fillText(String(gl.bar), x + 3, TOP_H - 6); }
     }
-    // findings markers in the ruler
+    // findings markers in the ruler: cluster within 10px (keeping highest severity) and sit above bar numbers
+    const sevRank = (sev) => (sev === 'high' ? 3 : sev === 'med' ? 2 : 1);
+    const markers = [];
     S.findings.forEach((f) => {
       if (f.status === 'skipped') return;
       const x = X(f.at); if (x < -4 || x > w + 4) return;
-      ctx.fillStyle = f.sev === 'high' ? colors['--bad'] : f.sev === 'med' ? colors['--warn'] : colors['--tx2'];
-      ctx.beginPath(); ctx.moveTo(x, ly + 4); ctx.lineTo(x + 3.5, ly + 7.5); ctx.lineTo(x, ly + 11); ctx.lineTo(x - 3.5, ly + 7.5); ctx.fill();
+      markers.push({ x, sev: f.sev, r: sevRank(f.sev) });
     });
+    markers.sort((a, b) => a.x - b.x);
+    const clustered = [];
+    for (const m of markers) {
+      const prev = clustered.length ? clustered[clustered.length - 1] : null;
+      if (prev && Math.abs(m.x - prev.x) < 10) {
+        if (m.r > prev.r) { prev.sev = m.sev; prev.r = m.r; }
+      } else {
+        clustered.push({ x: m.x, sev: m.sev, r: m.r });
+      }
+    }
+    const my = ly + 3.5;
+    for (const m of clustered) {
+      ctx.fillStyle = m.sev === 'high' ? colors['--bad'] : m.sev === 'med' ? colors['--warn'] : colors['--tx2'];
+      ctx.beginPath(); ctx.moveTo(m.x, my - 2.5); ctx.lineTo(m.x + 2.5, my); ctx.lineTo(m.x, my + 2.5); ctx.lineTo(m.x - 2.5, my); ctx.closePath(); ctx.fill();
+    }
     ctx.fillStyle = colors['--line']; ctx.fillRect(0, TOP_H - 1, w, 1);
   }
 
