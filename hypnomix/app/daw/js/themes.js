@@ -23,6 +23,7 @@
     { id: 'rainbow',          label: 'Maximum Rainbow',         light: false, scheme: 'rose',    chip: '#16161f', accent: '#ff4fd8' },
     { id: 'light',            label: 'Crisp Daylight (White)',  light: true,  scheme: 'cobalt',  chip: '#f2f4f7', accent: '#2563eb' },
     { id: 'paper',            label: 'Warm Parchment',          light: true,  scheme: 'amber',   chip: '#e8d7ba', accent: '#b24921' },
+    { id: 'high-contrast',    label: 'High Contrast (WCAG AAA)', light: false, scheme: 'amber',  chip: '#000000', accent: '#ffe600' },
   ];
 
   const SCHEMES = [

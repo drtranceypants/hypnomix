@@ -143,9 +143,26 @@
   T.comp = function (t, k, a, b) {
     const clips = (k && k.clips) || [];
     if (!clips.some((c) => c.start < b && c.start + c.len > a)) { HX.toast('Nothing to comp there'); return null; }
-    const before = t.clips.map((c) => Object.assign({}, c));
-    return HX.commit('Comp ' + HX.bbtStr(a) + '–' + HX.bbtStr(b) + ' from take ' + k.n + ' of ' + t.name,
-      [{ trackId: t.id, param: 'takeComp', key: k.id, before, after: { take: k.n, takeId: k.id, start: a, end: b } }]);
+    const targets = [t];
+    if (HX.linkedTracks && typeof HX.linkedTracks.groupTracks === 'function') {
+      HX.linkedTracks.groupTracks(t.id).forEach((lt) => {
+        if (lt && lt.id !== t.id && T.data[lt.id]) targets.push(lt);
+      });
+    }
+    const ops = [];
+    for (const tr of targets) {
+      const tk = tr.id === t.id
+        ? k
+        : ((T.data[tr.id] && T.data[tr.id].takes) || []).find((x) => x.n === k.n);
+      if (!tk) continue;
+      const before = tr.clips.map((c) => Object.assign({}, c));
+      ops.push({ trackId: tr.id, param: 'takeComp', key: tk.id, before, after: { take: tk.n, takeId: tk.id, start: a, end: b } });
+    }
+    if (!ops.length) return null;
+    const label = ops.length > 1
+      ? ('Comp ' + HX.bbtStr(a) + '–' + HX.bbtStr(b) + ' from take ' + k.n + ' (' + ops.length + ' linked tracks)')
+      : ('Comp ' + HX.bbtStr(a) + '–' + HX.bbtStr(b) + ' from take ' + k.n + ' of ' + t.name);
+    return HX.commit(label, ops);
   };
 
   /* ── the op (store.js's op path; regions.js's engine undo) ── */
@@ -159,17 +176,23 @@
       if (HX.mcp.connected) return;            // the engine does it; its regions are read back (refreshRegions)
       mockComp(t, v);
     },
-    call: (op, v) => (Array.isArray(v) ? null : {
-      tool: 'comp_range',
-      args: { track_id: op.trackId, take: v.take, start_sample: HX.beatsToSamples(v.start), end_sample: HX.beatsToSamples(v.end), xfade_ms: XFADE_MS },
-    }),
+    call: (op, v) => {
+      if (Array.isArray(v)) return null;
+      const t = HX.track(op.trackId);
+      const xfade = (t && t.kind === 'midi') ? 0 : XFADE_MS;
+      return {
+        tool: 'comp_range',
+        args: { track_id: op.trackId, take: v.take, start_sample: HX.beatsToSamples(v.start), end_sample: HX.beatsToSamples(v.end), xfade_ms: xfade },
+      };
+    },
   };
 
-  /* the mock: the same edit as the engine's comp_range, in beats */
+  /* the mock: the same edit as the engine's comp_range, in beats (audio & MIDI tracks) */
   function mockComp(t, v) {
     const k = (T.data[t.id] || { takes: [] }).takes.find((x) => x.id === v.takeId); if (!k) return;
-    const x = (XFADE_MS / 1000) * (S.session.tempo / 60), hf = x / 2;
-    const sf = 64 / (S.session.sampleRate || 48000) * (S.session.tempo / 60);   // the engine's short fade (64 samples)
+    const isMidi = t.kind === 'midi';
+    const x = isMidi ? 0 : (XFADE_MS / 1000) * (S.session.tempo / 60), hf = x / 2;
+    const sf = isMidi ? 0 : (64 / (S.session.sampleRate || 48000) * (S.session.tempo / 60));   // the engine's short fade (64 samples)
     const s = v.start, e = v.end, zl = Math.max(0, s - hf), zr = e + hf;
     const out = [];
     let n = 0;
@@ -177,14 +200,41 @@
       const p = c.start, q = c.start + c.len;
       if (q <= s || p >= e) { out.push(c); continue; }
       // kept parts run on 64 samples past the far side of the join, under the take (as comp_range does)
-      if (p + sf < zl) out.push(Object.assign({}, c, { len: Math.min(q, s + hf + sf) - p, fadeOut: sf }));
-      if (q - sf > zr) { const np = Math.max(p, e - hf - sf); out.push(Object.assign({}, c, { id: c.id + '.r' + (++n), start: np, len: q - np, offs: (c.offs || 0) + (np - p), fadeIn: sf })); }
+      if (p + sf < zl) {
+        const leftLen = Math.min(q, s + hf + sf) - p;
+        const leftNotes = isMidi && Array.isArray(c.notes)
+          ? c.notes.filter((nt) => nt.t < leftLen).map((nt) => Object.assign({}, nt, { len: Math.min(nt.len, Math.max(1 / 64, leftLen - nt.t)) }))
+          : c.notes;
+        out.push(Object.assign({}, c, { len: leftLen, fadeOut: isMidi ? 0 : sf, notes: leftNotes }));
+      }
+      if (q - sf > zr) {
+        const np = Math.max(p, e - hf - sf);
+        const shift = np - p;
+        const rightLen = q - np;
+        const rightNotes = isMidi && Array.isArray(c.notes)
+          ? c.notes.filter((nt) => nt.t + nt.len > shift).map((nt) => {
+            const nt0 = Math.max(0, nt.t - shift);
+            const nt1 = Math.min(rightLen, nt.t + nt.len - shift);
+            return Object.assign({}, nt, { t: nt0, len: Math.max(1 / 64, nt1 - nt0) });
+          })
+          : c.notes;
+        out.push(Object.assign({}, c, { id: c.id + '.r' + (++n), start: np, len: rightLen, offs: (c.offs || 0) + shift, fadeIn: isMidi ? 0 : sf, notes: rightNotes }));
+      }
     }
     for (const c of k.clips) {
       const a = Math.max(c.start, zl), b = Math.min(c.start + c.len, zr);
       if (b <= a) continue;
-      out.push(Object.assign({}, c, { id: c.id + '.c' + Date.now().toString(36) + (++n), start: a, len: b - a, offs: (c.offs || 0) + (a - c.start),
-        fadeIn: a === zl ? x : c.fadeIn, fadeOut: b === zr ? x : c.fadeOut, real: false, take: k.n }));
+      const shift = a - c.start;
+      const segLen = b - a;
+      const segNotes = isMidi && Array.isArray(c.notes)
+        ? c.notes.filter((nt) => nt.t + nt.len > shift && nt.t < shift + segLen).map((nt) => {
+          const nt0 = Math.max(0, nt.t - shift);
+          const nt1 = Math.min(segLen, nt.t + nt.len - shift);
+          return Object.assign({}, nt, { t: nt0, len: Math.max(1 / 64, nt1 - nt0) });
+        })
+        : c.notes;
+      out.push(Object.assign({}, c, { id: c.id + '.c' + Date.now().toString(36) + (++n), start: a, len: segLen, offs: (c.offs || 0) + shift,
+        fadeIn: isMidi ? 0 : (a === zl ? x : c.fadeIn), fadeOut: isMidi ? 0 : (b === zr ? x : c.fadeOut), notes: segNotes, real: false, take: k.n }));
     }
     t.clips = out;
     HX.arrange.dirty = true;
@@ -206,7 +256,8 @@
     const sr = S.session.sampleRate, bpm = S.session.tempo;
     let changed = false;
     for (const id of trackIds) {
-      const t = HX.track(id); if (!t || !t.real || t.kind !== 'audio' || t.isReturn || t.isMaster) continue;
+      /* Ableton Live 12 parity: both Audio AND MIDI tracks support Take Lanes & comp_range */
+      const t = HX.track(id); if (!t || !t.real || (t.kind !== 'audio' && t.kind !== 'midi') || t.isReturn || t.isMaster) continue;
       let r;
       try { r = await HX.mcp.call('take_list', { track_id: id, include_regions: true }, { quiet: true }); } catch (e) { continue; }
       const old = T.data[id];
@@ -216,9 +267,14 @@
         const clips = (p.regions || []).map((g) => {
           const o = prev && prev.clips.find((c) => c.id === g.id && c.lenS === g.lengthSamples);
           if (o) return Object.assign(o, { start: g.positionSamples / spb(), pos: g.positionSamples });
-          const c = HX.regionToClip({ regionId: g.id, name: g.name, startSample: g.positionSamples, lengthSamples: g.lengthSamples, muted: g.muted }, sr, bpm);
+          const c = HX.regionToClip({
+            regionId: g.id, name: g.name, startSample: g.positionSamples, lengthSamples: g.lengthSamples,
+            muted: g.muted, type: g.type || (t.kind === 'midi' ? 'midi' : 'audio'),
+          }, sr, bpm);
           c.gainDb = typeof g.gainDb === 'number' ? Math.round(g.gainDb * 100) / 100 : 0; c.gainKnown = true;
-          c.fadeIn = (g.fadeInSamples || 64) / spb(); c.fadeOut = (g.fadeOutSamples || 64) / spb(); c.fadesKnown = true;
+          c.fadeIn = t.kind === 'midi' ? 0 : (g.fadeInSamples || 64) / spb();
+          c.fadeOut = t.kind === 'midi' ? 0 : (g.fadeOutSamples || 64) / spb();
+          c.fadesKnown = true;
           c.takeLane = true;
           return c;
         });
@@ -226,7 +282,10 @@
       });
       T.data[id] = { compId: r.comp && r.comp.id, compName: r.comp && r.comp.name, takes };
       if (shownMemo[memoKey(t)] !== undefined) t.showTakes = !!shownMemo[memoKey(t)];
-      takes.forEach((k) => k.clips.forEach((c) => c.loading && HX.loadClipPeaks && HX.loadClipPeaks(c)));
+      takes.forEach((k) => k.clips.forEach((c) => {
+        if (c.kind === 'midi' && HX.loadClipNotes) HX.loadClipNotes(c);
+        else if (c.loading && HX.loadClipPeaks) HX.loadClipPeaks(c);
+      }));
       changed = true;
     }
     if (changed) { HX.renderArrangeHeaders && HX.renderArrangeHeaders(); HX.arrange.dirty = true; }
@@ -241,19 +300,34 @@
     return null;
   };
 
-  /* the mock: three takes of the first vocal track, the same phrases sung a little differently */
+  /* the mock: three takes of the first vocal track, plus MIDI take lanes on the first MIDI track with clips */
   function mockTakes() {
     const t = S.session.tracks.find((x) => x.role === 'vocal' && x.clips.length);
-    if (!t) return;
-    const takes = [1, 2, 3].map((n) => ({
-      id: 'mock-take-' + n, name: t.name + '.take ' + n, n, used: [],
-      clips: t.clips.map((c) => {
-        const p = c.peaks ? Float32Array.from(c.peaks, (v, i) => Math.min(1, v * (0.85 + 0.1 * n) * (1 + 0.12 * Math.sin(i * 0.07 * n)))) : c.peaks;
-        return Object.assign({}, c, { id: c.id + '-take' + n, peaks: p, real: false, takeLane: true });
-      }),
-    }));
-    t.clips.forEach((c) => { if (c.take == null) c.take = 1; });   // the mock's comp starts as take 1
-    T.data[t.id] = { compId: 'mock-comp', compName: t.name, takes };
+    if (t) {
+      const takes = [1, 2, 3].map((n) => ({
+        id: 'mock-take-' + n, name: t.name + '.take ' + n, n, used: [],
+        clips: t.clips.map((c) => {
+          const p = c.peaks ? Float32Array.from(c.peaks, (v, i) => Math.min(1, v * (0.85 + 0.1 * n) * (1 + 0.12 * Math.sin(i * 0.07 * n)))) : c.peaks;
+          return Object.assign({}, c, { id: c.id + '-take' + n, peaks: p, real: false, takeLane: true });
+        }),
+      }));
+      t.clips.forEach((c) => { if (c.take == null) c.take = 1; });   // the mock's comp starts as take 1
+      T.data[t.id] = { compId: 'mock-comp', compName: t.name, takes };
+    }
+    const mt = S.session.tracks.find((x) => x.kind === 'midi' && x.clips && x.clips.length);
+    if (mt) {
+      const mtakes = [1, 2].map((n) => ({
+        id: 'mock-midi-take-' + mt.id + '-' + n, name: mt.name + '.take ' + n, n, used: [],
+        clips: mt.clips.map((c) => {
+          const notes = Array.isArray(c.notes)
+            ? c.notes.map((nt) => Object.assign({}, nt, { vel: Math.max(20, Math.min(127, Math.round((nt.vel || 90) + (n === 2 ? 12 : 0)))) }))
+            : [];
+          return Object.assign({}, c, { id: c.id + '-take' + n, notes, real: false, takeLane: true });
+        }),
+      }));
+      mt.clips.forEach((c) => { if (c.take == null) c.take = 1; });
+      T.data[mt.id] = { compId: 'mock-midi-comp-' + mt.id, compName: mt.name, takes: mtakes };
+    }
   }
 
   HX.on('session', () => {

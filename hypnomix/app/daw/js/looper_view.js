@@ -1598,10 +1598,63 @@
         },
       });
 
+      async function loadNativeLooperOnTrack() {
+        const sess = HX.S && HX.S.session;
+        const tracks = (sess && sess.tracks) || [];
+        let t = (HX.track && HX.S && HX.S.ui && HX.track(HX.S.ui.trackId)) || null;
+        if (!t || t.isMaster || t.isReturn) {
+          t = tracks.find((tr) => tr && tr.kind === 'audio' && !tr.isMaster && !tr.isReturn) || tracks[0] || null;
+        }
+        if (!t && typeof HX.addTrack === 'function') {
+          await Promise.resolve(HX.addTrack('audio')).catch(() => {});
+          const updated = (HX.S && HX.S.session && HX.S.session.tracks) || [];
+          t = updated.slice().reverse().find((tr) => tr && !tr.isMaster && !tr.isReturn) || null;
+        }
+        if (!t) {
+          if (HX.toast) HX.toast('Add or select a track first to load native hx-looper');
+          return false;
+        }
+        const desc = { name: 'hx-looper', pluginId: 'hx-looper', uniqueId: 'hx-looper', type: 'CLAP', format: 'CLAP', isEffect: true };
+        if (typeof HX.insertPlugin === 'function') await HX.insertPlugin(t, desc);
+        else if (HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function') {
+          await HX.mcp.call('plugin_add', { id: t.id, pluginId: 'hx-looper', uniqueId: 'hx-looper', type: 'CLAP' });
+        }
+        if (HX.toast) HX.toast('Loaded Native Engine hx-looper on ' + t.name);
+        return true;
+      }
+
+      const engineOn = !!(HX.mcp && HX.mcp.connected);
+      ui.audioModeBadge = el('span', {
+        className: 'hx-engine-badge ' + (engineOn ? 'is-bridge' : 'is-webaudio'),
+        title: engineOn ? 'WebAudio Looper Console — Engine connected (load native hx-looper for zero-latency engine audio)' : 'WebAudio Looper Console — runs in browser AudioWorklet',
+        text: engineOn ? 'WebAudio · Engine Ready' : 'WebAudio Looper',
+      });
+      ui.loadNativeLooperBtn = el('button', {
+        type: 'button',
+        className: 'lp-act-btn hx-load-native-btn',
+        'aria-label': 'Load Native Engine hx-looper on Track',
+        title: 'Insert the native engine looper plugin (hx-looper) onto the selected track',
+        text: '+ Native hx-looper',
+        onClick: () => { loadNativeLooperOnTrack(); },
+      });
+      ui.loadNativeSynthBtn = el('button', {
+        type: 'button',
+        className: 'lp-act-btn hx-load-native-btn',
+        'aria-label': 'Load Native Engine hx-synth on Track',
+        title: 'Insert native engine synth (hx-synth) on a MIDI track and bridge MPE Synth playback to the engine',
+        text: '+ Native hx-synth',
+        onClick: () => {
+          if (HX.mpeSynth && typeof HX.mpeSynth.loadNativeEngineOnTrack === 'function') HX.mpeSynth.loadNativeEngineOnTrack();
+        },
+      });
+
       const actionGroup = el('div', { className: 'lp-actions-group' },
         ui.auditionBtn,
         ui.stopAllBtn,
-        ui.clearAllBtn
+        ui.clearAllBtn,
+        ui.audioModeBadge,
+        ui.loadNativeLooperBtn,
+        ui.loadNativeSynthBtn
       );
 
       const topRow = el('div', { className: 'lp-header-row lp-header-top' }, brandGroup, inputStrip);
@@ -2682,6 +2735,18 @@
       openDrumEditor,
       closeDrumEditor,
       getUiState,
+      loadNativeLooperOnTrack: async () => {
+        const sess = HX.S && HX.S.session;
+        const tracks = (sess && sess.tracks) || [];
+        let t = (HX.track && HX.S && HX.S.ui && HX.track(HX.S.ui.trackId)) || tracks[0] || null;
+        if (!t) return false;
+        const desc = { name: 'hx-looper', pluginId: 'hx-looper', uniqueId: 'hx-looper', type: 'CLAP', format: 'CLAP', isEffect: true };
+        if (typeof HX.insertPlugin === 'function') await HX.insertPlugin(t, desc);
+        else if (HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function') {
+          await HX.mcp.call('plugin_add', { id: t.id, pluginId: 'hx-looper', uniqueId: 'hx-looper', type: 'CLAP' });
+        }
+        return true;
+      },
     };
   }
 

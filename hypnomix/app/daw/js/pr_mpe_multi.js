@@ -16,8 +16,26 @@
     { id: 'pressure', label: 'Pressure', min: 0, max: 127, def: 0, unit: '' },
   ];
 
+  const EXTRA_LANES = [
+    { id: 'release_vel', label: 'Release Vel', min: 0, max: 127, def: 64, unit: '' },
+    { id: 'poly_pressure', label: 'Poly AT', min: 0, max: 127, def: 0, unit: '' },
+  ];
+
+  const ALL_LANES = [
+    LANES[0],
+    EXTRA_LANES[0],
+    LANES[1],
+    LANES[2],
+    LANES[3],
+    EXTRA_LANES[1],
+  ];
+
   const LANE_MAP = {};
-  LANES.forEach((l) => { LANE_MAP[l.id] = l; });
+  ALL_LANES.forEach((l) => { LANE_MAP[l.id] = l; });
+
+  function isPerNoteScalarLane(laneId) {
+    return laneId === 'velocity' || laneId === 'release_vel';
+  }
 
   function clamp(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v));
@@ -33,7 +51,14 @@
     const cp = (arr) => Array.isArray(arr)
       ? arr.map((pt) => ({ t: clamp(Number(pt.t) || 0, 0, 1), v: Number(pt.v) || 0 }))
       : [];
-    return { bend: cp(mpe.bend), slide: cp(mpe.slide), pressure: cp(mpe.pressure) };
+    const out = {
+      bend: cp(mpe.bend),
+      slide: cp(mpe.slide),
+      pressure: cp(mpe.pressure),
+    };
+    const pp = cp(mpe.poly_pressure);
+    if (pp.length) out.poly_pressure = pp;
+    return out;
   }
 
   function ensureNoteMpe(note) {
@@ -49,13 +74,14 @@
   }
 
   function getLanePoints(note, laneId) {
-    if (!note || laneId === 'velocity' || !LANE_MAP[laneId]) return [];
+    if (!note || isPerNoteScalarLane(laneId) || !LANE_MAP[laneId]) return [];
     const mpe = ensureNoteMpe(note);
+    if (!Array.isArray(mpe[laneId])) mpe[laneId] = [];
     return mpe[laneId];
   }
 
   function setLanePoint(note, laneId, t, v, eps) {
-    if (!note || laneId === 'velocity' || !LANE_MAP[laneId]) return null;
+    if (!note || isPerNoteScalarLane(laneId) || !LANE_MAP[laneId]) return null;
     const spec = LANE_MAP[laneId];
     const nt = clamp(Number(t) || 0, 0, 1);
     const nv = clamp(Number(v), spec.min, spec.max);
@@ -79,7 +105,7 @@
   }
 
   function removeLanePoint(note, laneId, index) {
-    if (!note || laneId === 'velocity' || !LANE_MAP[laneId]) return false;
+    if (!note || isPerNoteScalarLane(laneId) || !LANE_MAP[laneId]) return false;
     const pts = getLanePoints(note, laneId);
     if (index < 0 || index >= pts.length) return false;
     pts.splice(index, 1);
@@ -87,7 +113,7 @@
   }
 
   function clearLane(note, laneId) {
-    if (!note || laneId === 'velocity' || !LANE_MAP[laneId]) return false;
+    if (!note || isPerNoteScalarLane(laneId) || !LANE_MAP[laneId]) return false;
     const mpe = ensureNoteMpe(note);
     mpe[laneId] = [];
     return true;
@@ -97,6 +123,9 @@
     const spec = laneSpec(laneId);
     if (laneId === 'velocity') {
       return clamp(note && note.vel != null ? Number(note.vel) : spec.def, spec.min, spec.max);
+    }
+    if (laneId === 'release_vel') {
+      return clamp(note && note.releaseVelocity != null ? Number(note.releaseVelocity) : spec.def, spec.min, spec.max);
     }
     const pts = note && note.mpe && Array.isArray(note.mpe[laneId]) ? note.mpe[laneId] : [];
     if (!pts.length) return spec.def;
@@ -115,16 +144,18 @@
     return pts[pts.length - 1].v;
   }
 
-  /* ── Expression lanes <-> the engine's MIDI controllers (midi_cc_list / midi_cc_write, engine 0.4.0+) ──
-     A note's lane is its channel's controller over the note's span: Pitch Bend = pitch bend (the lane's semitones scaled by
-     the bend range, 48 on MPE member channels), Slide = CC 74, Pressure = channel pressure. On an MPE track each note has a
-     member channel of its own, so the lane is the note's; on a plain track notes share channel 1 and the lane edits that
-     channel's controller under the note. */
-  const ENGINE_KIND = { bend: { kind: 'bend' }, slide: { kind: 'cc', controller: 74 }, pressure: { kind: 'pressure' } };
+  /* ── Expression lanes <-> the engine's MIDI controllers (midi_cc_list / midi_cc_write, engine 0.4.0+ / 0.6.0 poly_pressure) ── */
+  const ENGINE_KIND = {
+    bend: { kind: 'bend' },
+    slide: { kind: 'cc', controller: 74 },
+    pressure: { kind: 'pressure' },
+    poly_pressure: { kind: 'poly_pressure' },
+  };
   function laneOfList(l) {
     if (!l) return null;
     if (l.kind === 'bend') return 'bend';
     if (l.kind === 'pressure') return 'pressure';
+    if (l.kind === 'poly_pressure' || l.kind === 'poly_aftertouch') return 'poly_pressure';
     if (l.kind === 'cc' && Number(l.controller) === 74) return 'slide';
     return null;
   }
@@ -157,6 +188,7 @@
       end_beats: Math.round((t0 + len) * 1e6) / 1e6,
     };
     if (k.controller != null) args.controller = k.controller;
+    if (laneId === 'poly_pressure') args.note = clamp(Math.round(Number(note.pitch) || 60), MIN_PITCH, MAX_PITCH);
     return args;
   }
   /* put a midi_cc_list answer on the notes as their lanes (points inside each note's span, on its channel) */
@@ -169,6 +201,7 @@
       lists.forEach((l) => {
         const lane = laneOfList(l);
         if (!lane || Number(l.channel) !== ch || !Array.isArray(l.points)) return;
+        if (lane === 'poly_pressure' && l.note != null && Number(l.note) !== Math.round(n.pitch)) return;
         const pts = l.points
           .filter((p) => Number(p.beat) >= t0 - 1e-6 && Number(p.beat) <= t0 + len + 1e-6)
           .map((p) => ({ t: clamp((Number(p.beat) - t0) / len, 0, 1), v: fromEngineValue(lane, p.value, bendRange) }));
@@ -195,9 +228,12 @@
       out.push({
         clipId: cid,
         trackId: item.trackId != null ? String(item.trackId) : '',
+        name: item.name || item.clipName || cid || 'MIDI Clip',
+        trackName: item.trackName || '',
         color: item.color || '#7c9eb2',
         start: typeof item.start === 'number' ? item.start : null,
         notes: notes.map((n) => ({
+          noteId: n.noteId != null ? String(n.noteId) : '',
           t: Number(n.t) || 0,
           len: Math.max(MIN_LEN, Number(n.len) || 0.25),
           pitch: clamp(Math.round(Number(n.pitch) || 60), MIN_PITCH, MAX_PITCH),
@@ -206,6 +242,61 @@
       });
     }
     return out;
+  }
+
+  function hitTestGhostNote(ghostClips, activeClip, x, y, view) {
+    if (!Array.isArray(ghostClips) || !ghostClips.length || !view) return null;
+    const activeStart = activeClip && typeof activeClip.start === 'number' ? activeClip.start : null;
+    for (let ci = ghostClips.length - 1; ci >= 0; ci--) {
+      const gc = ghostClips[ci];
+      if (activeClip && gc.clipId && gc.clipId === String(activeClip.id)) continue;
+      const beatShift = (activeStart != null && gc.start != null) ? (gc.start - activeStart) : 0;
+      for (let ni = gc.notes.length - 1; ni >= 0; ni--) {
+        const n = gc.notes[ni];
+        const nx = view.xOfBeat(n.t + beatShift);
+        const nw = Math.max(6, n.len * view.zoom);
+        const ny = view.yOfPitch(n.pitch);
+        if (x >= nx && x <= nx + nw && y >= ny && y <= ny + view.rowH) {
+          return { ghostClip: gc, note: n };
+        }
+      }
+    }
+    return null;
+  }
+
+  /* ── On-Note Pitch-Bend Curve Overlay (Live 12 MPE visual feedback) ── */
+  function drawOnNotePitchBend(ctx, note, rect, rowH, color) {
+    if (!ctx || !note || !note.mpe || !Array.isArray(note.mpe.bend) || !note.mpe.bend.length) return false;
+    const pts = note.mpe.bend;
+    const midY = rect.y + (rowH - 2) * 0.5;
+    if (ctx.save) ctx.save();
+    if (ctx.beginPath && ctx.moveTo && ctx.lineTo && ctx.stroke) {
+      ctx.strokeStyle = color || '#ffffff';
+      ctx.lineWidth = 1.6;
+      ctx.globalAlpha = 0.92;
+      ctx.beginPath();
+      for (let i = 0; i < pts.length; i++) {
+        const px = rect.x + clamp(pts[i].t, 0, 1) * rect.w;
+        const py = midY - (Number(pts[i].v) || 0) * rowH;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    }
+    ctx.fillStyle = color || '#ffffff';
+    for (let i = 0; i < pts.length; i++) {
+      const px = rect.x + clamp(pts[i].t, 0, 1) * rect.w;
+      const py = midY - (Number(pts[i].v) || 0) * rowH;
+      if (ctx.beginPath && ctx.arc && ctx.fill) {
+        ctx.beginPath();
+        ctx.arc(px, py, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (ctx.fillRect) {
+        ctx.fillRect(px - 2, py - 2, 4, 4);
+      }
+    }
+    if (ctx.restore) ctx.restore();
+    return true;
   }
 
   function drawGhostNotes(ctx, ghostClips, activeClip, view) {
@@ -263,7 +354,13 @@
       vel: n.vel,
       channel: typeof n.channel === 'number' ? n.channel : 1,
     };
+    if (typeof n.probability === 'number' && !isNaN(n.probability)) {
+      out.probability = clamp(Math.round(n.probability), 0, 100);
+    }
     if (n.velRange != null && n.velRange > 0) out.velRange = clamp(Math.round(Number(n.velRange)), 0, 127);
+    if (typeof n.releaseVelocity === 'number' && !isNaN(n.releaseVelocity)) {
+      out.releaseVelocity = clamp(Math.round(n.releaseVelocity), 0, 127);
+    }
     if (n.mpe) out.mpe = cloneMpe(n.mpe);
     return out;
   }
@@ -287,9 +384,23 @@
       const n = list[idxs[i]];
       if (r > 0) n.velRange = r;
       else delete n.velRange;
-      if (n.noteId) edits.push({ noteId: n.noteId, velocity: n.vel, velRange: r });
+      if (n.noteId) edits.push({ noteId: n.noteId, velocity: n.vel, velRange: r, vel_range: r });
     }
     return { kind: 'edit', label: 'Velocity deviation', edits, afterNotes: list };
+  }
+
+  function setReleaseVelocity(notes, value, opts) {
+    const o = opts || {};
+    const list = (notes || []).map(cloneNoteFull);
+    const idxs = targetIndices(list, o.selectedIds);
+    const v = clamp(Math.round(Number(value != null ? value : 64)), 0, 127);
+    const edits = [];
+    for (let i = 0; i < idxs.length; i++) {
+      const n = list[idxs[i]];
+      n.releaseVelocity = v;
+      if (n.noteId) edits.push({ noteId: n.noteId, release_velocity: v, releaseVelocity: v });
+    }
+    return { kind: 'edit', label: 'Edit release velocity', edits, afterNotes: list };
   }
 
   /* ── Live 12 MIDI Transforms: Ornament, Span, Connect ── */
@@ -475,7 +586,7 @@
       tabs: {},
     };
 
-    const tabEls = LANES.map((lane) => {
+    const tabEls = ALL_LANES.map((lane) => {
       const btn = h('button.pr-lane-tab', {
         type: 'button',
         role: 'tab',
@@ -495,7 +606,7 @@
     function setLane(id) {
       if (!LANE_MAP[id]) return;
       laneState.activeLane = id;
-      LANES.forEach((l) => {
+      ALL_LANES.forEach((l) => {
         if (laneState.tabs[l.id]) {
           laneState.tabs[l.id].setAttribute('aria-selected', l.id === id ? 'true' : 'false');
         }
@@ -544,6 +655,15 @@
             ctx.fillRect(nx - 3, yHi, 8, Math.max(2, yLo - yHi));
           }
           ctx.globalAlpha = 1;
+        } else if (laneState.activeLane === 'release_vel') {
+          const rv = n.releaseVelocity != null ? n.releaseVelocity : 64;
+          const yv = yOfVal(rv);
+          const rx = nx + nw;
+          ctx.fillStyle = sel ? tx0 : acc;
+          ctx.globalAlpha = sel ? 1 : 0.78;
+          ctx.fillRect(rx - 1, yv, 2, ch - pad - yv);
+          ctx.fillRect(rx - 3, yv - 2.5, 6, 5);
+          ctx.globalAlpha = 1;
         } else {
           const pts = (n.mpe && Array.isArray(n.mpe[laneState.activeLane])) ? n.mpe[laneState.activeLane] : [];
           ctx.strokeStyle = sel ? tx0 : acc;
@@ -566,13 +686,56 @@
           for (let pi = 0; pi < pts.length; pi++) {
             const px = nx + pts[pi].t * nw;
             const py = yOfVal(pts[pi].v);
-            ctx.fillRect(px - 2.5, py - 2.5, 5, 5);
+            ctx.fillRect(px - 3, py - 3, 6, 6);
           }
         }
       }
     }
 
+    function hitBreakpoint(notes, laneId, x, y, data, yOfVal) {
+      let best = null;
+      let bestDist = 9;
+      for (let i = notes.length - 1; i >= 0; i--) {
+        const n = notes[i];
+        const pts = (n.mpe && Array.isArray(n.mpe[laneId])) ? n.mpe[laneId] : [];
+        if (!pts.length) continue;
+        const nx = data.xOfBeat(n.t);
+        const nw = Math.max(4, n.len * data.zoom - 1);
+        for (let pi = 0; pi < pts.length; pi++) {
+          const px = nx + pts[pi].t * nw;
+          const py = yOfVal(pts[pi].v);
+          const d = Math.hypot(x - px, y - py);
+          if (d <= bestDist) {
+            bestDist = d;
+            best = { note: n, index: pi, pt: pts[pi] };
+          }
+        }
+      }
+      return best;
+    }
+
     if (cv.addEventListener) {
+      cv.addEventListener('contextmenu', (e) => {
+        if (!o.getContextData || isPerNoteScalarLane(laneState.activeLane)) return;
+        const data = o.getContextData();
+        if (!data || !data.clip) return;
+        const rect = cv.getBoundingClientRect();
+        const x = e.clientX - rect.left;
+        const y = e.clientY - rect.top;
+        const ch = cv.clientHeight || 56;
+        const pad = 6;
+        const plotH = Math.max(8, ch - pad * 2);
+        const spec = laneSpec(laneState.activeLane);
+        const yOfVal = (v) => pad + (1 - (clamp(v, spec.min, spec.max) - spec.min) / (spec.max - spec.min)) * plotH;
+        const hitBp = hitBreakpoint(data.clip.notes || [], laneState.activeLane, x, y, data, yOfVal);
+        if (!hitBp) return;
+        if (e.preventDefault) e.preventDefault();
+        const beforePts = getLanePoints(hitBp.note, laneState.activeLane).map((p) => ({ t: p.t, v: p.v }));
+        removeLanePoint(hitBp.note, laneState.activeLane, hitBp.index);
+        if (o.onMpeChange) o.onMpeChange(hitBp.note, laneState.activeLane, beforePts);
+        drawLane();
+      });
+
       cv.addEventListener('pointerdown', (e) => {
         if (e.button !== 0 || !o.getContextData) return;
         const data = o.getContextData();
@@ -584,26 +747,97 @@
         const pad = 6;
         const plotH = Math.max(8, ch - pad * 2);
         const spec = laneSpec(laneState.activeLane);
-        const normY = clamp(1 - (y - pad) / plotH, 0, 1);
-        const val = spec.min + normY * (spec.max - spec.min);
+        const yOfVal = (v) => pad + (1 - (clamp(v, spec.min, spec.max) - spec.min) / (spec.max - spec.min)) * plotH;
+        const valFromY = (py) => spec.min + clamp(1 - (py - pad) / plotH, 0, 1) * (spec.max - spec.min);
+        const val = valFromY(y);
         const beat = data.beatOfX(x);
         const notes = data.clip.notes || [];
-        let hit = null;
-        for (let i = notes.length - 1; i >= 0; i--) {
-          const n = notes[i];
-          if (beat >= n.t && beat <= n.t + n.len) { hit = n; break; }
+
+        if (laneState.activeLane === 'velocity' || laneState.activeLane === 'release_vel') {
+          let hit = null;
+          if (laneState.activeLane === 'release_vel') {
+            let bestD = Math.max(0.15, 12 / Math.max(16, data.zoom || 48));
+            for (let i = notes.length - 1; i >= 0; i--) {
+              const d = Math.abs((notes[i].t + notes[i].len) - beat);
+              if (d <= bestD) { bestD = d; hit = notes[i]; }
+            }
+          }
+          if (!hit) {
+            for (let i = notes.length - 1; i >= 0; i--) {
+              const n = notes[i];
+              if (beat >= n.t && beat <= n.t + n.len) { hit = n; break; }
+            }
+          }
+          if (!hit) return;
+          if (laneState.activeLane === 'velocity') {
+            if (o.onVelocitySet) o.onVelocitySet(hit, Math.round(val));
+          } else {
+            const rv = clamp(Math.round(val), 0, 127);
+            hit.releaseVelocity = rv;
+            if (o.onReleaseVelSet) o.onReleaseVelSet(hit, rv);
+            drawLane();
+          }
+          return;
         }
-        if (!hit) return;
-        if (laneState.activeLane === 'velocity') {
-          if (o.onVelocitySet) o.onVelocitySet(hit, Math.round(val));
-        } else {
-          const relT = clamp((beat - hit.t) / Math.max(MIN_LEN, hit.len), 0, 1);
-          const beforePts = getLanePoints(hit, laneState.activeLane).map((p) => ({ t: p.t, v: p.v }));
-          setLanePoint(hit, laneState.activeLane, relT, Math.round(val * 10) / 10);
-          /* the page writes the lane to the engine (one undo step per click): it gets the points it had before too */
-          if (o.onMpeChange) o.onMpeChange(hit, laneState.activeLane, beforePts);
+
+        const laneId = laneState.activeLane;
+        const hitBp = hitBreakpoint(notes, laneId, x, y, data, yOfVal);
+        let targetNote = hitBp ? hitBp.note : null;
+        if (!targetNote) {
+          for (let i = notes.length - 1; i >= 0; i--) {
+            const n = notes[i];
+            if (beat >= n.t && beat <= n.t + n.len) { targetNote = n; break; }
+          }
+        }
+        if (!targetNote) return;
+
+        const beforePts = getLanePoints(targetNote, laneId).map((p) => ({ t: p.t, v: p.v }));
+        let activePt = hitBp ? hitBp.pt : null;
+        if (!activePt) {
+          const relT = clamp((beat - targetNote.t) / Math.max(MIN_LEN, targetNote.len), 0, 1);
+          activePt = setLanePoint(targetNote, laneId, relT, Math.round(val * 10) / 10);
+        }
+        drawLane();
+
+        let dragged = false;
+        let finished = false;
+        const onMove = (ev) => {
+          const r = cv.getBoundingClientRect();
+          const mx = ev.clientX - r.left;
+          const my = ev.clientY - r.top;
+          const mb = data.beatOfX(mx);
+          const mv = Math.round(valFromY(my) * 10) / 10;
+          activePt.t = clamp((mb - targetNote.t) / Math.max(MIN_LEN, targetNote.len), 0, 1);
+          activePt.v = clamp(mv, spec.min, spec.max);
+          getLanePoints(targetNote, laneId).sort((a, b) => a.t - b.t);
+          dragged = true;
           drawLane();
-        }
+        };
+        const finish = () => {
+          if (finished) return;
+          finished = true;
+          cv.removeEventListener('pointermove', onMove);
+          cv.removeEventListener('pointerup', finish);
+          cv.removeEventListener('pointercancel', cancel);
+          if (o.onMpeChange) o.onMpeChange(targetNote, laneId, beforePts);
+          drawLane();
+        };
+        const cancel = () => {
+          if (finished) return;
+          finished = true;
+          cv.removeEventListener('pointermove', onMove);
+          cv.removeEventListener('pointerup', finish);
+          cv.removeEventListener('pointercancel', cancel);
+          const mpe = ensureNoteMpe(targetNote);
+          mpe[laneId] = beforePts.map((p) => ({ t: p.t, v: p.v }));
+          drawLane();
+        };
+        if (cv.setPointerCapture) try { cv.setPointerCapture(e.pointerId); } catch (_) {}
+        cv.addEventListener('pointermove', onMove);
+        cv.addEventListener('pointerup', finish);
+        cv.addEventListener('pointercancel', cancel);
+        /* If a synthetic single pointerdown is fired without pointerup in headless tests, still keep point created; real browser commits on pointerup */
+        if (!hitBp && !dragged && e && e._instantCommit) finish();
       });
     }
 
@@ -618,6 +852,8 @@
 
   HX.prMpeMulti = {
     LANES,
+    EXTRA_LANES,
+    ALL_LANES,
     laneSpec,
     cloneMpe,
     ensureNoteMpe,
@@ -627,9 +863,12 @@
     clearLane,
     sampleLane,
     normalizeGhostClips,
+    hitTestGhostNote,
     drawGhostNotes,
+    drawOnNotePitchBend,
     resolveVelocity,
     setVelocityDeviation,
+    setReleaseVelocity,
     ornament,
     span,
     connect,

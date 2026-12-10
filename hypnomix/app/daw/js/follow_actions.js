@@ -356,7 +356,18 @@
     const idx = Math.max(0, Math.floor(Number(sceneIdx) || 0)), merged = L.normalizeSceneFollow(Object.assign({}, L.getSceneFollowConfig(idx), patch || {}));
     if (S.session) S.session.sceneFollowActions = Object.assign({}, S.session.sceneFollowActions || {}, { [idx]: merged });
     persistFollowState();
-    if (HX.mcp && HX.mcp.connected && I.hasAdvertisedTool('scene_set_follow_action')) HX.mcp.call('scene_set_follow_action', Object.assign({ scene: idx }, merged), { quiet: true }).catch(() => {});
+    if (HX.mcp && HX.mcp.connected && I.hasAdvertisedTool('scene_set_follow_action')) {
+      const wire = Object.assign({
+        scene: idx,
+        action_a: merged.actionA,
+        action_b: merged.actionB,
+        chance_a: merged.chanceA,
+        follow_length_bars: merged.bars,
+        follow_length_beats: merged.beats,
+        follow_length_sixteenths: merged.sixteenths,
+      }, merged);
+      HX.mcp.call('scene_set_follow_action', wire, { quiet: true }).catch(() => {});
+    }
     if (typeof L.syncSlotDecorations === 'function') L.syncSlotDecorations();
     if (HX.emit) HX.emit('scene-follow', { scene: idx, config: merged });
     return merged;

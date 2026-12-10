@@ -1,0 +1,681 @@
+/* HypnoMix Studio · Ableton Live 12 Parity Stylesheet (v1.4.0)
+   Self-contained styles for Piano Roll Live 12 tools, Multi-Clip bar, Quantize Dialog,
+   Groove Pool drawer & Clip Groove controls, Session Scene Tempo/Meter, Arrangement Mixer (⌥⌘M),
+   Linked-Track badges, Locator Map Targets, Collapsible Info View, Video Reference Track,
+   High-Contrast WCAG AAA Theme, Browser Tags/Collections/Hot-Swap/History/Similarity/Missing Files,
+   and WebAudio vs Native Engine badges.
+   Safari 15.6.1 / macOS 12 WKWebView compatible (always pairs -webkit-backdrop-filter; no unprefixed color-mix). */
+
+/* ── 1. High-Contrast WCAG AAA Accessibility Theme ── */
+html[data-theme="high-contrast"] {
+  --bg0: #000000;
+  --bg1: #0a0a0a;
+  --bg2: #121212;
+  --bg3: #1c1c1c;
+  --panel: #0a0a0a;
+  --tx0: #ffffff;
+  --tx1: #f5f5f5;
+  --tx2: #dcdcdc;
+  --tx3: #b0b0b0;
+  --acc: #ffe600;
+  --acc-2: rgba(255, 230, 0, 0.28);
+  --ai: #00f0ff;
+  --ai-2: rgba(0, 240, 255, 0.24);
+  --ok: #00ff66;
+  --warn: #ffaa00;
+  --bad: #ff3355;
+  --line: #ffffff;
+  --line2: #ffe600;
+  --grid1: rgba(255, 255, 255, 0.28);
+  --grid2: rgba(255, 255, 255, 0.62);
+}
+html[data-theme="high-contrast"] button,
+html[data-theme="high-contrast"] select,
+html[data-theme="high-contrast"] input {
+  border-color: #ffffff;
+  color: #ffffff;
+}
+html[data-theme="high-contrast"] button:focus-visible,
+html[data-theme="high-contrast"] select:focus-visible,
+html[data-theme="high-contrast"] input:focus-visible,
+html[data-theme="high-contrast"] [tabindex]:focus-visible {
+  outline: 3px solid #ffe600 !important;
+  outline-offset: 2px;
+}
+
+/* ── 2. Screen-Reader Only Utility (Accessible Arrangement Clip Mirror) ── */
+.sr-only,
+.hx-sr-grid {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  margin: -1px !important;
+  overflow: hidden !important;
+  clip: rect(0, 0, 0, 0) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+}
+.hx-sr-grid button:focus {
+  position: fixed !important;
+  left: 10px !important;
+  bottom: 48px !important;
+  width: auto !important;
+  height: auto !important;
+  clip: auto !important;
+  padding: 6px 10px !important;
+  background: var(--bg1, #14171d) !important;
+  color: var(--tx0, #ffffff) !important;
+  border: 2px solid var(--acc, #f5a623) !important;
+  border-radius: 6px !important;
+  z-index: 2000 !important;
+}
+
+/* ── 3. Piano Roll Live 12 Tools, Multi-Clip Bar, Contour/Curve Canvases & Quantize Dialog ── */
+.pr-multiclip-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  background: var(--bg1, #161920);
+  border-bottom: 1px solid var(--line, rgba(255, 255, 255, 0.12));
+  overflow-x: auto;
+  flex-shrink: 0;
+}
+.pr-mc-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: 999px;
+  border: 1px solid var(--line2, rgba(255, 255, 255, 0.2));
+  background: var(--bg2, #1f242e);
+  color: var(--tx1, #d8dee9);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.pr-mc-pill.on {
+  border-color: var(--acc, #f5a623);
+  background: var(--acc-2, rgba(245, 166, 35, 0.2));
+  color: var(--tx0, #ffffff);
+}
+.pr-mc-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.pr-shape-canvas,
+.pr-velcurve-canvas {
+  display: block;
+  width: 100%;
+  max-width: 240px;
+  height: 74px;
+  border-radius: 6px;
+  border: 1px solid var(--line2, rgba(255, 255, 255, 0.18));
+  background: var(--bg0, #0f1116);
+  cursor: crosshair;
+  touch-action: none;
+}
+.pr-quant-dlg {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 280px;
+}
+.pr-quant-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+}
+.pr-tuning-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.pr-chance-wrap,
+.pr-veldev-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+}
+
+/* ── 4. Live Non-Destructive Groove Pool Panel & Clip Groove Controls ── */
+.hx-groove-drawer {
+  position: fixed;
+  right: 16px;
+  bottom: 52px;
+  z-index: 940;
+  width: min(440px, calc(100vw - 32px));
+  max-height: min(460px, 68vh);
+  display: flex;
+  flex-direction: column;
+  background: var(--bg1, #171a21);
+  color: var(--tx0, #f0f4f8);
+  border: 1px solid var(--line2, rgba(255, 255, 255, 0.22));
+  border-radius: 10px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+}
+.hx-gp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--bg2, #202530);
+  border-bottom: 1px solid var(--line, rgba(255, 255, 255, 0.12));
+  font-weight: 600;
+  font-size: 12px;
+}
+.hx-gp-global {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line, rgba(255, 255, 255, 0.1));
+  font-size: 11px;
+}
+.hx-gp-list {
+  overflow-y: auto;
+  padding: 8px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.hx-gp-card {
+  padding: 8px;
+  border-radius: 6px;
+  background: var(--bg2, #1d222c);
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.12));
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.hx-gp-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.hx-gp-sliders {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 10px;
+  font-size: 11px;
+}
+.hx-gp-sliders label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.hx-clip-groove {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  font-size: 11px;
+}
+
+/* ── 5. Arrangement: Locator Map Targets, Linked Tracks, Arrangement Mixer, Info View, Video Track ── */
+.arr-loc-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 6;
+}
+.locator-flag {
+  position: absolute;
+  pointer-events: auto;
+  opacity: 0;
+  cursor: pointer;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  font-size: 9px;
+  color: transparent;
+}
+body.midi-map-mode .locator-flag,
+body.key-map-mode .locator-flag,
+.locator-flag:focus-visible {
+  opacity: 1;
+  color: var(--tx0, #ffffff);
+  background: rgba(245, 166, 35, 0.25);
+  border: 1px solid var(--acc, #f5a623);
+  border-radius: 3px;
+}
+.th-link-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 3px;
+  border-radius: 3px;
+  background: rgba(56, 189, 248, 0.15);
+  font-weight: 700;
+}
+
+/* Compact Embedded Arrangement Mixer Drawer (⌥⌘M) */
+.arr-mixer-drawer {
+  flex-shrink: 0;
+  height: 164px;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg1, #151820);
+  border-top: 1px solid var(--line2, rgba(255, 255, 255, 0.18));
+  overflow: hidden;
+}
+.arr-mixer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 10px;
+  background: var(--bg2, #1d212b);
+  border-bottom: 1px solid var(--line, rgba(255, 255, 255, 0.1));
+  font-size: 11px;
+  font-weight: 600;
+}
+.arr-mixer-strips {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  padding: 6px 8px;
+  overflow-x: auto;
+  flex: 1 1 auto;
+}
+.arr-mix-strip {
+  width: 78px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 6px;
+  border-radius: 6px;
+  background: var(--bg2, #1c202a);
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.1));
+  font-size: 10px;
+}
+.arr-mix-strip.sel {
+  border-color: var(--acc, #f5a623);
+}
+.arr-mix-strip.master {
+  background: var(--bg3, #242936);
+}
+.arr-mix-chip {
+  width: 100%;
+  height: 3px;
+  border-radius: 2px;
+}
+.arr-mix-name {
+  width: 100%;
+  text-align: center;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.arr-mix-togs {
+  display: flex;
+  gap: 4px;
+}
+.arr-mix-fader,
+.arr-mix-pan {
+  width: 64px;
+}
+.arr-mix-val {
+  font-family: var(--mono, monospace);
+  font-size: 9.5px;
+  color: var(--tx2, #a8b2c3);
+}
+
+/* Collapsible Live-style Info View (? bottom-left panel) */
+.hx-info-view {
+  position: fixed;
+  left: 10px;
+  bottom: 34px;
+  z-index: 820;
+  width: 248px;
+  background: var(--bg1, #161920);
+  color: var(--tx0, #f0f4f8);
+  border: 1px solid var(--line2, rgba(255, 255, 255, 0.2));
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  overflow: hidden;
+  font-size: 11px;
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+.hx-info-view:not(.open) {
+  width: auto;
+  max-width: 220px;
+}
+.hx-iv-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  background: var(--bg2, #1f2430);
+}
+.hx-iv-toggle {
+  border: 0;
+  background: transparent;
+  color: var(--acc, #f5a623);
+  font-weight: 700;
+  font-size: 11px;
+  cursor: pointer;
+  padding: 0 2px;
+}
+.hx-iv-title {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+}
+.hx-iv-kbd {
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: var(--bg0, #0d1016);
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.16));
+  font-family: var(--mono, monospace);
+  font-size: 10px;
+  color: var(--acc, #f5a623);
+}
+.hx-iv-body {
+  padding: 7px 9px;
+  line-height: 1.45;
+  color: var(--tx1, #d8dee9);
+  border-top: 1px solid var(--line, rgba(255, 255, 255, 0.1));
+}
+
+/* Video Reference Track Floating Window */
+.hx-video-panel {
+  position: fixed;
+  right: 20px;
+  top: 72px;
+  z-index: 950;
+  width: 340px;
+  background: var(--bg1, #14171e);
+  color: var(--tx0, #ffffff);
+  border: 1px solid var(--line2, rgba(255, 255, 255, 0.24));
+  border-radius: 10px;
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.6);
+  overflow: hidden;
+  resize: both;
+}
+.hx-video-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  background: var(--bg2, #1e222d);
+  cursor: move;
+  font-size: 11px;
+}
+.hx-video-name {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--tx2, #a8b2c3);
+}
+.hx-video-tc {
+  font-family: var(--mono, monospace);
+  color: var(--acc, #f5a623);
+  font-size: 11px;
+}
+.hx-video-stage {
+  background: #000000;
+  aspect-ratio: 16 / 9;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.hx-video-el {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.hx-video-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  font-size: 11px;
+  background: var(--bg2, #1e222d);
+}
+.hx-video-off {
+  width: 64px;
+}
+
+/* ── 6. Browser Overhaul: History, Hot-Swap, 7 Collections, Tags, Similarity, Project Tracks, Missing Files ── */
+.br-nav-btn,
+.br-hotswap-btn {
+  min-width: 22px;
+  padding: 0 4px;
+  font-size: 11px;
+  flex-shrink: 0;
+}
+.br-hotswap-btn.on {
+  background: var(--acc, #f5a623);
+  color: #111111;
+  font-weight: 700;
+}
+.br-hotswap-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 10px;
+  background: rgba(245, 166, 35, 0.18);
+  border-bottom: 1px solid var(--acc, #f5a623);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--tx0, #ffffff);
+}
+.br-tag-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--line, rgba(255, 255, 255, 0.1));
+  background: var(--bg1, #161920);
+}
+.br-tag-chip {
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  border: 1px solid var(--line2, rgba(255, 255, 255, 0.18));
+  background: var(--bg2, #202530);
+  color: var(--tx1, #d8dee9);
+  cursor: pointer;
+}
+.br-tag-chip.on {
+  border-color: var(--acc, #f5a623);
+  background: var(--acc-2, rgba(245, 166, 35, 0.24));
+  color: var(--tx0, #ffffff);
+  font-weight: 600;
+}
+.br-tag-chip.clear {
+  border-style: dashed;
+  color: var(--tx2, #a8b2c3);
+}
+.br-col-dot,
+.br-row-col-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.br-row-col-dot {
+  width: 6px;
+  height: 6px;
+  margin-right: 2px;
+}
+.br-sim-btn {
+  border: 0;
+  background: transparent;
+  color: var(--tx2, #a8b2c3);
+  font-size: 12px;
+  cursor: pointer;
+  padding: 0 4px;
+  flex-shrink: 0;
+}
+.br-sim-btn:hover {
+  color: var(--acc, #f5a623);
+}
+.br-warp-btn {
+  padding: 2px 7px;
+  font-size: 10.5px;
+  flex-shrink: 0;
+}
+.br-warp-btn.on {
+  color: var(--acc, #f5a623);
+  border-color: var(--acc, #f5a623);
+}
+.br-more-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px;
+}
+.br-proj-exp {
+  border: 0;
+  background: transparent;
+  color: var(--tx1, #d8dee9);
+  cursor: pointer;
+  padding: 0 4px 0 0;
+  font-size: 11px;
+}
+.br-proj-track-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px 4px 24px;
+  font-size: 11px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  background: rgba(255, 255, 255, 0.02);
+}
+.br-pt-kind {
+  font-size: 9px;
+  font-weight: 700;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--bg3, #272d3a);
+  color: var(--tx1, #d8dee9);
+}
+.br-preset-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+/* Missing File Manager Dialog */
+.hx-missing-mgr {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 420px;
+  max-width: 620px;
+}
+.hx-missing-bar {
+  display: flex;
+  gap: 6px;
+}
+.hx-missing-bar input {
+  flex: 1 1 auto;
+}
+.hx-missing-list {
+  max-height: 260px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.hx-missing-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--bg2, #1e232e);
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.1));
+}
+.hx-missing-row.matched {
+  border-color: var(--ok, #34d399);
+}
+.hx-missing-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.hx-missing-info small {
+  color: var(--tx2, #a8b2c3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hx-missing-path {
+  width: 180px;
+  font-size: 11px;
+}
+.hx-missing-badge {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(52, 211, 153, 0.2);
+  color: var(--ok, #34d399);
+  white-space: nowrap;
+}
+.hx-missing-badge.off {
+  background: rgba(248, 113, 113, 0.2);
+  color: var(--bad, #f87171);
+}
+
+/* ── 7. WebAudio vs Native Engine Badges & Load Native Engine Buttons ── */
+.hx-engine-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+.hx-engine-badge.is-webaudio {
+  background: rgba(245, 166, 35, 0.18);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 166, 35, 0.45);
+}
+.hx-engine-badge.is-bridge {
+  background: rgba(52, 211, 153, 0.18);
+  color: #34d399;
+  border: 1px solid rgba(52, 211, 153, 0.45);
+}
+.hx-load-native-btn {
+  border-color: rgba(56, 189, 248, 0.55) !important;
+  color: #7dd3fc !important;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.hx-load-native-btn:hover {
+  background: rgba(56, 189, 248, 0.18) !important;
+  color: #ffffff !important;
+}

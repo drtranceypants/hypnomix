@@ -1746,7 +1746,7 @@
     if (!hasTopBool && !hasPerTrackBool) saveOverridden();
     C.tracks = tracks; C.sample = r.sample || 0; C.rolling = !!r.rolling; C.sr = r.sampleRate || S.session.sampleRate; C.at = performance.now();
     if (!preserveStructure || !C.rows) {
-      C.rows = Math.max(8, Math.min(r.scenes || 16, maxRow + 2));
+      C.rows = Math.max(8, Math.min(r.scenes || 64, maxRow + 2));
     }
     hydratePersistedArrRec(r, engineTracks);
     trackArrRecordingFromCues(r, engineTracks, pollSeq, pollDoneGen);
@@ -2289,7 +2289,13 @@
   /* src: {regionId} | {file} | {clear:true}. The engine answers when the clip is in the slot (it loads it first).
      src.props (optional, with a clip, never with clear): launch settings sent in the same call, in cue_set_clip's own
      field names (beats, name, launch_style, quantize, follow_action…), so one call loads a sample-accurate scene clip. */
-  const SET_CLIP_PROPS = ['name', 'beats', 'launch_style', 'quantize', 'follow_action', 'follow_action2', 'follow_probability', 'follow_count', 'follow_length_bars', 'gain_db', 'stretchable', 'tempo', 'cue_isolated'];
+  const SET_CLIP_PROPS = [
+    'name', 'beats', 'launch_style', 'quantize',
+    'follow_action', 'follow_action2', 'follow_probability', 'follow_count',
+    'follow_length_bars', 'follow_length_beats', 'follow_length_sixteenths',
+    'gain_db', 'semitones', 'cents', 'loop_start_beats', 'loop_end_beats',
+    'stretchable', 'tempo', 'cue_isolated',
+  ];
   HX.cueSetClip = async function (trackId, n, src) {
     if (!C.available()) throw new Error('clips go into slots on the engine (connect first)');
     if (HX.editBlocked && HX.editBlocked()) throw new Error(HX.editBlocked());
@@ -2403,7 +2409,11 @@
     follow_action: 'followAction', jump_targets: 'jumpTargets',
     follow_action2: 'followAction2', jump_targets2: 'jumpTargets2',
     follow_probability: 'followProbability', follow_count: 'followCount',
-    follow_length_bars: 'followLengthBars', gain_db: 'gainDb',
+    follow_length_bars: 'followLengthBars',
+    follow_length_beats: 'followLengthBeats',
+    follow_length_sixteenths: 'followLengthSixteenths',
+    gain_db: 'gainDb', semitones: 'semitones', cents: 'cents',
+    loop_start_beats: 'loopStartBeats', loop_end_beats: 'loopEndBeats',
     stretchable: 'stretchable', tempo: 'tempo', beats: 'beats',
     cue_isolated: 'cueIsolated',
   };

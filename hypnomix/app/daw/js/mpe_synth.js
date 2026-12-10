@@ -2014,6 +2014,8 @@
       return () => { midiNoteListeners.delete(cb); };
     }
 
+    let lastVirtualRouteTrackId = null;
+
     function dispatchMidiForward(evt) {
       if (midiNoteListeners.size) {
         midiNoteListeners.forEach((cb) => {
@@ -2025,34 +2027,88 @@
         const session = HX.S && HX.S.session;
         const tracks = session && Array.isArray(session.tracks) ? session.tracks : [];
         let targetTrack = null;
-        const selId = HX.S && (HX.S.selectedTrackId || HX.S.selectedTrack);
+        const selId = HX.S && ((HX.S.ui && HX.S.ui.trackId) || HX.S.selectedTrackId || HX.S.selectedTrack);
         if (selId != null) {
           targetTrack = tracks.find((tr) => tr && tr.id === selId && tr.kind === 'midi' && !tr.isMaster && !tr.isReturn) || null;
         }
         if (!targetTrack) {
-          targetTrack = tracks.find((tr) => tr && tr.kind === 'midi' && !tr.isMaster && !tr.isReturn && tr.armed) || null;
+          targetTrack = tracks.find((tr) => tr && tr.kind === 'midi' && !tr.isMaster && !tr.isReturn && (tr.arm || tr.armed)) || null;
+        }
+        if (!targetTrack) {
+          targetTrack = tracks.find((tr) => tr && tr.kind === 'midi' && !tr.isMaster && !tr.isReturn) || null;
         }
         if (!targetTrack) return;
 
-        if (typeof HX.live === 'function') {
+        const noteNum = Math.max(0, Math.min(127, Math.round(Number(evt.midiNote) || 0)));
+        const velOn = Math.max(1, Math.min(127, Math.round(clamp(evt.velocity != null ? evt.velocity : 0.8, 0, 1) * 127)));
+        const ch = (evt.channel != null && isFinite(evt.channel))
+          ? Math.max(1, Math.min(16, Math.round(evt.channel) >= 1 ? Math.round(evt.channel) : Math.round(evt.channel) + 1))
+          : 1;
+
+        /* Bridge directly to the native DAW engine via midi_virtual_note (+ midi_virtual_route) so playing MPE Synth drives & records live engine MIDI tracks */
+        const mcp = HX.mcp;
+        const hasTool = (name) => !!(mcp && (typeof mcp.has === 'function' ? mcp.has(name) : (Array.isArray(mcp.tools) ? mcp.tools.includes(name) : true)));
+        if (mcp && mcp.connected && typeof mcp.call === 'function' && hasTool('midi_virtual_note')) {
+          const tid = String(targetTrack.id);
+          if (lastVirtualRouteTrackId !== tid && hasTool('midi_virtual_route')) {
+            lastVirtualRouteTrackId = tid;
+            mcp.call('midi_virtual_route', { track_id: tid }, { quiet: true }).catch(() => {});
+          }
           if (evt.type === 'noteOn') {
-            HX.live({ trackId: targetTrack.id, param: 'midi_note_on', key: String(evt.midiNote) }, {
-              note: evt.midiNote,
-              velocity: Math.round(clamp(evt.velocity, 0, 1) * 127),
-              mpe: evt.mpe,
-            });
-          } else if (evt.type === 'modulate') {
-            HX.live({ trackId: targetTrack.id, param: 'midi_mpe', key: String(evt.midiNote) }, {
-              note: evt.midiNote,
-              mpe: evt.mpe,
-            });
+            mcp.call('midi_virtual_note', {
+              note: noteNum,
+              velocity: velOn,
+              on: true,
+              channel: ch,
+            }, { quiet: true }).catch(() => {});
           } else if (evt.type === 'noteOff') {
-            HX.live({ trackId: targetTrack.id, param: 'midi_note_off', key: String(evt.midiNote) }, {
-              note: evt.midiNote,
-            });
+            mcp.call('midi_virtual_note', {
+              note: noteNum,
+              velocity: 0,
+              on: false,
+              channel: ch,
+            }, { quiet: true }).catch(() => {});
           }
         }
       } catch (_) {}
+    }
+
+    async function loadNativeEngineOnTrack(trackId) {
+      const session = HX.S && HX.S.session;
+      const tracks = session && Array.isArray(session.tracks) ? session.tracks : [];
+      let t = trackId ? tracks.find((tr) => tr && tr.id === trackId) : (HX.track && HX.S && HX.S.ui && HX.track(HX.S.ui.trackId));
+      if (!t || t.kind !== 'midi' || t.isMaster || t.isReturn) {
+        t = tracks.find((tr) => tr && tr.kind === 'midi' && !tr.isMaster && !tr.isReturn) || null;
+      }
+      if (!t && typeof HX.addTrack === 'function') {
+        await Promise.resolve(HX.addTrack('midi')).catch(() => {});
+        const updated = (HX.S && HX.S.session && HX.S.session.tracks) || [];
+        t = updated.slice().reverse().find((tr) => tr && tr.kind === 'midi') || null;
+      }
+      if (!t) {
+        if (HX.toast) HX.toast('Add or select a MIDI track first to load native hx-synth');
+        return false;
+      }
+      const pluginDesc = { name: 'hx-synth', pluginId: 'hx-synth', uniqueId: 'hx-synth', type: 'CLAP', format: 'CLAP', isInstrument: true };
+      if (typeof HX.insertPlugin === 'function') {
+        await HX.insertPlugin(t, pluginDesc);
+      } else if (HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function') {
+        await HX.mcp.call('plugin_add', { id: t.id, pluginId: 'hx-synth', uniqueId: 'hx-synth', type: 'CLAP' });
+      }
+      forwardToDawTrack = true;
+      emit('state', getState());
+      if (HX.toast) HX.toast('Loaded Native Engine hx-synth on ' + t.name + ' & enabled live MIDI bridge');
+      return true;
+    }
+
+    function getAudioMode() {
+      const connected = !!(HX.mcp && HX.mcp.connected);
+      return {
+        mode: connected && forwardToDawTrack ? 'engine-bridged' : 'webaudio',
+        label: connected && forwardToDawTrack ? 'Native Engine Bridged (MIDI)' : 'WebAudio Preview',
+        engineConnected: connected,
+        forwardToDawTrack: !!forwardToDawTrack,
+      };
     }
 
     /* ── Scale & Push 3 Isomorphic 4ths Pad Grid Engine ── */
@@ -3616,6 +3672,8 @@
       onMidiNote,
       setForwardToDawTrack,
       getForwardToDawTrack,
+      loadNativeEngineOnTrack,
+      getAudioMode,
 
       // Patch & Category Navigation
       getPatchList,
