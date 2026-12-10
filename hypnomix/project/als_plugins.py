@@ -153,8 +153,16 @@ def _vst3_twin_for_name(name):
     return None
 
 
+_JUCE_PRIVATE_DATA_TRAILER = (
+    b"JUCEPrivateData\x00\x01\x01Bypass\x00\x01\x01\x03\x00"
+    b"\x1d\x00\x00\x00\x00\x00\x00\x00JUCEPrivateData"
+)
+
+
 def _vst3_state_from_au_raw(fb_cid, raw):
-    """Extract JUCE VST3 processor state from an AU plist buffer when present."""
+    """Extract JUCE VST3 processor state from an AU plist buffer when present.
+    Appends JUCE VST3's `JUCEPrivateData` trailer when absent so JUCE VST3 plug-ins (e.g. Equator2)
+    accept the converted AU chunk instead of rejecting it and resetting to a blank init state."""
     if not raw:
         return None, 0
     try:
@@ -162,10 +170,34 @@ def _vst3_state_from_au_raw(fb_cid, raw):
         jstate = pl_obj.get("jucePluginState") if isinstance(pl_obj, dict) else None
         if isinstance(jstate, (bytes, bytearray)) and len(jstate) > 0:
             raw_bytes = bytes(jstate)
+            if not raw_bytes.endswith(b"JUCEPrivateData"):
+                raw_bytes = raw_bytes + _JUCE_PRIVATE_DATA_TRAILER
             return vst3_chunk(fb_cid, raw_bytes), len(raw_bytes)
     except Exception:
         pass
     return None, 0
+
+
+def _read_au_preset_ref(au, als_path=None):
+    """When `<AuPreset><Buffer />` is empty, try loading the referenced `.aupreset` file from
+    `<PresetRef><FilePresetRef><FileRef>` (e.g. iZotope Ozone 12 / Nectar 5)."""
+    fref = au.find("./Preset/AuPreset/PresetRef/FilePresetRef/FileRef")
+    if fref is None:
+        return b"", None
+    cands = []
+    abs_p = AD._v(fref, "./Path") or ""
+    if abs_p:
+        cands.append(Path(abs_p))
+    rel_p = AD._v(fref, "./RelativePath") or ""
+    if rel_p and als_path is not None:
+        cands.append((Path(als_path).parent / rel_p).resolve())
+    for p in cands:
+        try:
+            if p.is_file() and p.stat().st_size > 0:
+                return p.read_bytes(), p
+        except OSError:
+            continue
+    return b"", None
 
 
 def au_installed(codes):
@@ -345,7 +377,7 @@ def _automated(d, automated):
     return names
 
 
-def plan(d, automated=()):
+def plan(d, automated=(), als_path=None):
     """A PluginDevice / AuPluginDevice -> (PluginPlan or None, summary, notes). None = not carried, notes say why."""
     on = AD._on(d)
     pre_notes = []
@@ -361,6 +393,11 @@ def plan(d, automated=()):
         uid = f"{codes['type']}-{codes['subtype']}-{codes['manufacturer']}"
         path = au_installed(codes)
         raw = _hex(au.find("./Preset/AuPreset/Buffer"))
+        if not raw:
+            ref_raw, ref_path = _read_au_preset_ref(au, als_path=als_path)
+            if ref_raw:
+                raw = ref_raw
+                pre_notes.append(f"loaded AU state from referenced preset file ({ref_path.name})")
         if not path:
             fb_cid = _vst3_twin_for_name(name)
             if fb_cid:
@@ -368,7 +405,7 @@ def plan(d, automated=()):
                 p = PluginPlan(name, "VST3", fb_cid, fb_state, on, codes["type"] == "aumu", fb_bytes)
                 fmt = "VST3"
                 how = f"with carried JUCE patch ({fb_bytes} bytes)" if fb_bytes else "at defaults"
-                pre_notes = [f"{name} (AU {uid}) is not installed on this computer; loaded the installed VST3 twin {how}"]
+                pre_notes.append(f"{name} (AU {uid}) is not installed on this computer; loaded the installed VST3 twin {how}")
             else:
                 return None, "", [f"{name} (AU {uid}) is not installed on this computer"]
         else:
@@ -383,7 +420,7 @@ def plan(d, automated=()):
                     p = PluginPlan(name, "VST3", fb_cid, fb_state, on, codes["type"] == "aumu", fb_bytes)
                     fmt = "VST3"
                     how = f"with carried JUCE patch ({fb_bytes} bytes)" if fb_bytes else "at defaults"
-                    pre_notes = [f"{name} (AU {uid}) is not in HypnoMix Studio's AU scan cache; loaded the installed VST3 twin {how}"]
+                    pre_notes.append(f"{name} (AU {uid}) is not in HypnoMix Studio's AU scan cache; loaded the installed VST3 twin {how}")
                 else:
                     p = PluginPlan(name, "AU", uid, pl, on, codes["type"] == "aumu", len(raw))
                     fmt = "AU"

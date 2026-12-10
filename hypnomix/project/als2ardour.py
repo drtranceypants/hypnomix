@@ -2014,6 +2014,18 @@ class Writer:
                 cand_dirs.append((freeze_dir.stat().st_mtime, freeze_dir))
             except OSError:
                 pass
+        # Also auto-discover Ableton-exported reference stems in project/Desktop import-reference folders
+        song_stem = self.song["path"].stem
+        ref_dirs = [
+            als_dir / "import-reference",
+            Path.home() / "Desktop" / "HypnoMix" / song_stem / "import-reference",
+        ]
+        for rd in ref_dirs:
+            if rd.is_dir():
+                try:
+                    cand_dirs.append((rd.stat().st_mtime - 1e6, rd))   # lower priority than explicit Stems/Freeze in project
+                except OSError:
+                    pass
         cand_dirs.sort(key=lambda x: x[0], reverse=True)
         for _mt, d in cand_dirs:
             p, _ = self._match_stem_in_dir(d, name)
@@ -2226,7 +2238,14 @@ class Writer:
             if tr["kind"] != "midi" or tr.get("_extra"):
                 continue
             stem_path, is_wet_export, why = self.find_track_stem(tr)
+            has_live_inst = bool(tr.get("_inst")) or any(
+                getattr(pl, "instrument", False) for pl in (tr.get("plans") or ())
+            )
             if stem_path is None:
+                if has_live_inst and not DK.is_drum_track(tr):
+                    # Real VST3/AU instrument track (e.g. Equator2) with no exported stem: keep the live
+                    # instrument MIDI track canonical instead of synthesizing a fake non-MPE placeholder stem.
+                    continue
                 stem_path = self._render_dry_midi_track_wav(tr, tmp_stem_dir)
                 is_wet_export = False
             needs_stem_play = bool(tr.get("_drum_needs_stem_playback") or is_wet_export or DK.is_drum_track(tr))
@@ -2237,6 +2256,19 @@ class Writer:
             while aname.lower() in {u.lower() for u in used}:
                 aname, idx = f"{base} {idx}", idx + 1
             used.add(aname)
+            # For dry stems (not post-FX Ableton exports), carry the MIDI track's post-instrument FX chain and
+            # track automation so EQ, compression, saturation, utility, and volume/pan/send automation stay active.
+            if is_wet_export:
+                stem_plans = []
+                stem_auto = mixer(None, stem_name)["auto"]
+            else:
+                import copy as _copy
+                stem_plans = [
+                    _copy.deepcopy(pl) for pl in (tr.get("plans") or ())
+                    if not getattr(pl, "instrument", False)
+                ]
+                stem_auto = _copy.deepcopy(tr.get("auto") or mixer(None, stem_name)["auto"])
+                stem_auto["speaker"] = None
             stem_tr = dict(
                 mixer(None, stem_name),
                 kind="audio",
@@ -2246,7 +2278,7 @@ class Writer:
                 group=tr["group"],
                 colour=tr["colour"],
                 devices=[],
-                plans=[],
+                plans=stem_plans,
                 device_entries=[],
                 el=None,
                 delay=None,
@@ -2256,6 +2288,7 @@ class Writer:
                 session_clips=0,
                 return_index=None,
                 sends=[dict(s) for s in tr["sends"]],
+                auto=stem_auto,
                 muted=not needs_stem_play,
                 volume=1.0 if is_wet_export else tr["volume"],
                 pan=0.0 if is_wet_export else tr["pan"],

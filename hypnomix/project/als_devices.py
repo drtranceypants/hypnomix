@@ -1805,13 +1805,21 @@ def _drum_rack_return_plans(dg, live_major=None, tempo=None):
             if not ps:
                 continue
             blend = min(0.5, max(0.15, vol * 0.35))
+            kept_ps = []
             for p in ps:
-                if "Dry/Wet" in p.values and p.values["Dry/Wet"] > 75.0:
-                    p.values["Dry/Wet"] = round(p.values["Dry/Wet"] * blend, 2)
-                elif "Mix" in p.values and p.values["Mix"] > 75.0:
-                    p.values["Mix"] = round(p.values["Mix"] * blend, 2)
-                plans.append(p)
-            summaries.append(f"rack return {device_label(sub)} -> {' + '.join(p.name for p in ps)}")
+                if "Dry/Wet" in p.values:
+                    if p.values["Dry/Wet"] > 75.0:
+                        p.values["Dry/Wet"] = round(p.values["Dry/Wet"] * blend, 2)
+                    kept_ps.append(p)
+                elif "Mix" in p.values:
+                    if p.values["Mix"] > 75.0:
+                        p.values["Mix"] = round(p.values["Mix"] * blend, 2)
+                    kept_ps.append(p)
+                else:
+                    notes.append(f"skipped wet-only Drum Rack return device {p.name} (no Mix port for serial approximation)")
+            if kept_ps:
+                plans.extend(kept_ps)
+                summaries.append(f"rack return {device_label(sub)} -> {' + '.join(p.name for p in kept_ps)}")
             notes.extend(ns)
     return plans, "; ".join(summaries), notes
 
@@ -1920,7 +1928,9 @@ def effect_rack(d, live_major=None, depth=0, outer_macros=None, tempo=None, is_r
             for extra_p in primary_plans[1:]:
                 extra_p.active = rack_on
             if pl.name == "ACE Delay":
-                out_db = _clamp(_lin_to_db(tot, -60.0), -60.0, 20.0, "Output Gain", notes, "{:+.1f} dB")
+                # Parallel dry+wet summing has uncorrelated wet energy; cap serial Output Gain at 0 dB
+                # so dry vocals/drums are never unexpectedly boosted (+4 dB+) by serial flattening.
+                out_db = _clamp(_lin_to_db(tot, -60.0), -60.0, 0.0, "Output Gain", notes, "{:+.1f} dB")
                 pl.values["Output Gain"] = round(out_db, 2)
                 summary = f"dry/wet rack via {device_label(primary)}, dry/wet {eff_dw:.0f}%, out {out_db:+.1f} dB"
             else:
@@ -1945,14 +1955,21 @@ def effect_rack(d, live_major=None, depth=0, outer_macros=None, tempo=None, is_r
                         uncarried.append(device_label(sub))
                     continue
                 sub_on = _on(sub)
+                kept_sub = []
                 for sp in sub_ps:
                     sp.active = sp.active and rack_on and sub_on
                     if "Dry/Wet" in sp.values:
                         sp.values["Dry/Wet"] = round(min(100.0, max(0.0, sp.values["Dry/Wet"] * wet_frac)), 2)
+                        kept_sub.append(sp)
                     elif "Mix" in sp.values:
                         sp.values["Mix"] = round(min(100.0, max(0.0, sp.values["Mix"] * wet_frac)), 2)
-                    out_plans.append(sp)
-                carried_others.append(f"{device_label(sub)} -> {' + '.join(sp.name for sp in sub_ps)}")
+                        kept_sub.append(sp)
+                    else:
+                        if sub_on:
+                            uncarried.append(f"{device_label(sub)} ({sp.name}: no Mix port)")
+                if kept_sub:
+                    out_plans.extend(kept_sub)
+                    carried_others.append(f"{device_label(sub)} -> {' + '.join(sp.name for sp in kept_sub)}")
                 notes.extend(sub_ns)
             if carried_others:
                 summary += "; wet chain: " + ", ".join(carried_others)
