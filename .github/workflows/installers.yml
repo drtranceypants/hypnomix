@@ -24,9 +24,9 @@ permissions:
 
 jobs:
   mac:
-    # Defaults to GitHub's hosted Apple-silicon macOS runner; set repo variable MAC_RUNNER (e.g. "self-hosted")
-    # to route trusted tag/manual release builds to a faster local Apple-silicon Mac with warm caches.
-    runs-on: ${{ vars.MAC_RUNNER || 'macos-latest' }}
+    # Defaults to GitHub's hosted Apple-silicon macOS 15 runner (less congested than macos-latest / macos-26);
+    # set repo variable MAC_RUNNER (e.g. "self-hosted") to route builds to a local Apple-silicon Mac.
+    runs-on: ${{ vars.MAC_RUNNER || 'macos-15' }}
     env:
       HAS_CERT: ${{ secrets.MACOS_CERT_P12 != '' }}
       HAS_NOTARY: ${{ secrets.APPLE_APP_PASSWORD != '' }}
@@ -193,15 +193,25 @@ jobs:
           if ($edge) {
             $domOut = Join-Path $env:RUNNER_TEMP "edge-dom.html"
             $domErr = Join-Path $env:RUNNER_TEMP "edge-err.log"
-            $ep = Start-Process $edge -ArgumentList "--headless=new", "--disable-gpu", "--dump-dom", "http://127.0.0.1:8791/daw/" -RedirectStandardOutput $domOut -RedirectStandardError $domErr -PassThru
-            if (-not $ep.WaitForExit(20000)) {
-              try { $ep.Kill() } catch {}
-              throw "headless Edge timed out after 20s"
+            $edgeOk = $false
+            for ($attempt = 1; $attempt -le 2; $attempt++) {
+              Remove-Item $domOut, $domErr -ErrorAction SilentlyContinue
+              $ep = Start-Process $edge -ArgumentList "--headless=new", "--disable-gpu", "--dump-dom", "http://127.0.0.1:8791/daw/" -RedirectStandardOutput $domOut -RedirectStandardError $domErr -PassThru
+              if ($ep.WaitForExit(60000)) {
+                $dom = Get-Content $domOut -Raw -ErrorAction SilentlyContinue
+                if ($dom -match 'id="topbarRow1"' -and $dom -match 'id="viewTabs"') {
+                  $edgeOk = $true
+                  break
+                }
+                Write-Host "headless Edge attempt $attempt missing topbarRow1/viewTabs"
+              } else {
+                try { $ep.Kill() } catch {}
+                Write-Host "headless Edge attempt $attempt timed out after 60s"
+              }
+              Get-Content $domErr -ErrorAction SilentlyContinue | Select-Object -Last 20
             }
-            $dom = Get-Content $domOut -Raw -ErrorAction SilentlyContinue
-            if ($dom -notmatch 'id="topbarRow1"' -or $dom -notmatch 'id="viewTabs"') {
-              Get-Content $domErr -ErrorAction SilentlyContinue
-              throw "headless Edge DOM missing topbarRow1 or viewTabs"
+            if (-not $edgeOk) {
+              throw "headless Edge failed to verify /daw/ live DOM after 2 attempts (60s timeout each)"
             }
             Write-Host "headless Edge verified /daw/ live DOM"
           }

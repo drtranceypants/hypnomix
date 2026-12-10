@@ -620,10 +620,10 @@ class Environment(unittest.TestCase):
         """The owner's decision (after 0.3.1): the project tests on macOS and Windows only; Linux is left to outside people."""
         wf = read(".github/workflows/tests.yml")
         code = "\n".join(l for l in wf.splitlines() if not l.lstrip().startswith("#"))       # the header may name Linux
-        self.assertRegex(code, r"(?m)^\s*os:\s*\[[^\]]*\bmacos-latest\b")
+        self.assertRegex(code, r"(?m)^\s*os:\s*\[[^\]]*\bmacos-(?:latest|\d+)\b")
         self.assertRegex(code, r"(?m)^\s*os:\s*\[[^\]]*\bwindows-latest\b")
         self.assertNotRegex(code, r"(?i)ubuntu|\blinux\b|apt-get|\bsudo\b")
-        self.assertRegex(code, r"(?m)^\s*runs-on:\s*\$\{\{[^\n]*\bmatrix\.os\s*\}\}")
+        self.assertRegex(code, r"(?m)^\s*runs-on:\s*\$\{\{[^\n]*\bmatrix\.os\b[^\n]*\}\}")
         self.assertRegex(code, r"(?m)^\s*fail-fast:\s*false\s*$")
         self.assertRegex(code, r"(?m)^\s*timeout-minutes:\s*60\s*$")
         self.assertRegex(wf, r"(?i)Linux is not tested by the project")

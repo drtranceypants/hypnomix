@@ -1,0 +1,98 @@
+# Mirrors locally uploaded macOS DMGs + CI-built Windows installers into all 12 release assets inside
+# GitHub's datacenter (1+ Gbps), so local fallback releases only upload the 4 unique Mac DMGs (~1.1 GB)
+# instead of all 12 files (~2.9 GB).
+#
+# Workflow:
+#   1. Upload the 4 unique versioned Mac DMGs to the draft release:
+#        Hypnomix-<v>-mac-arm64.dmg, Hypnomix-<v>-mac-x86_64.dmg,
+#        Hypnomix-Standalone-<v>-mac-arm64.dmg, Hypnomix-Standalone-<v>-mac-x86_64.dmg
+#   2. Dispatch this workflow with `tag` (and optional `windows_run_id` from installers.yml).
+#   3. Download SHA256SUMS.txt (1.2 KB), sign offline with tools/sign_sums.py, upload SHA256SUMS.txt.sig,
+#      and run publish-release.yml.
+name: stage-release-assets
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Draft release tag to finish staging (e.g. v1.4.1)"
+        required: true
+      windows_run_id:
+        description: "Optional installers.yml run ID to pull windows-x64-daw and windows-x64-standalone from (defaults to latest run for the tag commit)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+  actions: read
+
+env:
+  TAG: ${{ inputs.tag }}
+  WINDOWS_RUN_ID: ${{ inputs.windows_run_id }}
+
+jobs:
+  stage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Validate tag
+        shell: bash
+        run: |
+          re='^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'
+          [[ "$TAG" =~ $re ]] || { echo "::error::The tag must be a release version like v1.4.1."; exit 1; }
+      - name: Stage Mac + Windows installers, create stable copies, and upload SHA256SUMS.txt
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ver="${TAG#v}"
+          mkdir -p dist
+
+          echo "-- Downloading the 4 unique versioned Mac DMGs from draft release $TAG"
+          for f in \
+            "Hypnomix-${ver}-mac-arm64.dmg" \
+            "Hypnomix-${ver}-mac-x86_64.dmg" \
+            "Hypnomix-Standalone-${ver}-mac-arm64.dmg" \
+            "Hypnomix-Standalone-${ver}-mac-x86_64.dmg"; do
+            gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p "$f" -D dist --clobber
+          done
+
+          run_id="$WINDOWS_RUN_ID"
+          if [[ -z "$run_id" ]]; then
+            sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.sha')
+            obj_type=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.type')
+            if [[ "$obj_type" == "tag" ]]; then
+              sha=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$sha" --jq '.object.sha')
+            fi
+            run_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/installers.yml/runs?head_sha=$sha&per_page=5" \
+              --jq '.workflow_runs[0].id // ""')
+            [[ -n "$run_id" ]] || { echo "::error::No installers.yml run found for $TAG ($sha); pass windows_run_id."; exit 1; }
+          fi
+          echo "-- Downloading Windows installers from installers.yml run $run_id"
+          gh run download "$run_id" -R "$GITHUB_REPOSITORY" -n windows-x64-daw -D dist
+          gh run download "$run_id" -R "$GITHUB_REPOSITORY" -n windows-x64-standalone -D dist
+
+          echo "-- Creating stable-named copies and deterministic SHA256SUMS.txt (LC_ALL=C)"
+          cd dist
+          cp "Hypnomix-${ver}-mac-arm64.dmg" Hypnomix-mac-arm64.dmg
+          cp "Hypnomix-${ver}-mac-x86_64.dmg" Hypnomix-mac-intel.dmg
+          cp "Hypnomix-${ver}-windows-x64-setup.exe" Hypnomix-windows-setup.exe
+          cp "Hypnomix-Standalone-${ver}-mac-arm64.dmg" Hypnomix-Standalone-mac-arm64.dmg
+          cp "Hypnomix-Standalone-${ver}-mac-x86_64.dmg" Hypnomix-Standalone-mac-intel.dmg
+          cp "Hypnomix-Standalone-${ver}-windows-x64-setup.exe" Hypnomix-Standalone-windows-setup.exe
+          LC_ALL=C bash -c 'sha256sum Hypnomix-*.dmg Hypnomix-*.exe > SHA256SUMS.txt'
+          cat SHA256SUMS.txt
+
+          echo "-- Uploading derived stable copies, Windows EXEs, and SHA256SUMS.txt to draft $TAG"
+          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber \
+            Hypnomix-mac-arm64.dmg \
+            Hypnomix-mac-intel.dmg \
+            "Hypnomix-${ver}-windows-x64-setup.exe" \
+            Hypnomix-windows-setup.exe \
+            Hypnomix-Standalone-mac-arm64.dmg \
+            Hypnomix-Standalone-mac-intel.dmg \
+            "Hypnomix-Standalone-${ver}-windows-x64-setup.exe" \
+            Hypnomix-Standalone-windows-setup.exe \
+            SHA256SUMS.txt
+          echo "Done: all 12 installers + SHA256SUMS.txt are now attached to draft release $TAG."

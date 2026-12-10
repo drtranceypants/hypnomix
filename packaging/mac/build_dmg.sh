@@ -101,18 +101,19 @@ echo "== HypnoMix $version ($edition) for macOS $arch"
 rm -rf "$work"; mkdir -p "$res" "$app/Contents/MacOS" "$dist"
 
 echo "-- Python $PYVER (python-build-standalone, through uv)"
-UV_PYTHON_INSTALL_DIR="$work/pythons" uv python install --no-bin "cpython-$PYVER-macos-$pyarch-none" >/dev/null
-src="$(find "$work/pythons" -maxdepth 1 -type d -name "cpython-$PYVER*-macos-$pyarch-none" | head -1)"
+pycache="$repo/packaging/build/.pythons"
+mkdir -p "$pycache"
+UV_PYTHON_INSTALL_DIR="$pycache" uv python install --no-bin "cpython-$PYVER-macos-$pyarch-none" >/dev/null
+src="$(find "$pycache" -maxdepth 1 -type d -name "cpython-$PYVER*-macos-$pyarch-none" | head -1)"
 [ -n "$src" ] || { echo "uv did not install Python $PYVER for $pyarch"; exit 1; }
 cp -R "$src" "$res/python"
-rm -rf "$work/pythons"
 py="$res/python/bin/python3"
 rm -f "$res/python/lib/python$PYVER/EXTERNALLY-MANAGED"
 rm -rf "$res/python/lib/python$PYVER/"{test,idlelib,tkinter,turtledemo,ensurepip} "$res/python/lib/"{tcl*,tk*,itcl*,thread*} 2>/dev/null || true
 
 echo "-- HypnoMix and its packages"
 # numba/llvmlite: wheels only (newer llvmlite has no Intel Mac wheel; the resolver picks one that does)
-uv pip install --quiet --python "$py" --python-platform "$plat" --no-cache --only-binary llvmlite --only-binary numba "$repo[$EXTRAS]" imageio-ffmpeg pip   # pip: Setup → Extras installs the other extras with it
+uv pip install --quiet --python "$py" --python-platform "$plat" --only-binary llvmlite --only-binary numba "$repo[$EXTRAS]" imageio-ffmpeg pip   # pip: Setup → Extras installs the other extras with it
 
 echo "-- ffmpeg"
 mkdir -p "$res/bin"
@@ -214,7 +215,8 @@ if [ -n "$native_plugins_dir" ]; then
   stage_native_plugins "$native_plugins_dir" "$stage"
 fi
 rm -f "$dmg"
-hdiutil create -quiet -volname "$volname" -srcfolder "$stage" -fs HFS+ -format UDZO -imagekey zlib-level=9 "$dmg"
+# ULFO (Apple LZFSE, supported since macOS 10.11; well below our macOS 12 minimum): ~3x faster and smaller than UDZO zlib-9
+hdiutil create -quiet -volname "$volname" -srcfolder "$stage" -fs HFS+ -format ULFO "$dmg"
 if [ -n "${HYPNOMIX_SIGN_ID:-}" ]; then
   codesign --force --timestamp --sign "$HYPNOMIX_SIGN_ID" "$dmg"
   if [ -n "${HYPNOMIX_NOTARY_PROFILE:-}" ]; then

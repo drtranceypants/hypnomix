@@ -38,15 +38,14 @@ concurrency:
 
 jobs:
   unittest:
-    # Mac jobs run on GitHub's hosted macOS runners. They used to go to our own Apple-silicon runner, because the
-    # hosted macOS queue can starve a job until it is cancelled; that runner was retired from the iMac on
-    # 2026-12-05, so the queue wait is back. If Mac jobs start timing out in the queue, that is why.
-    runs-on: ${{ matrix.os }}
+    # Mac jobs default to Apple-silicon macos-15 (less congested than macos-latest / macos-26), or route to a
+    # local Apple-silicon Mac when repo variable MAC_RUNNER is set (e.g. "self-hosted").
+    runs-on: ${{ matrix.os == 'macos-15' && (vars.MAC_RUNNER || 'macos-15') || matrix.os }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: [macos-15, windows-latest]
         python: ["3.9", "3.12"]
         # five slices of the test files per system and Python, dealt by tools/fasttest.py from tests/.durations.json (the same
         # slices on every run): 20 jobs total fits GitHub's free public concurrency cap and cuts wall time sharply
