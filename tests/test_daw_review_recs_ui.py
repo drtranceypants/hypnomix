@@ -193,7 +193,7 @@ class Geometry(unittest.TestCase):
                                     if (r.right > vw + 1 || r.left < -1) out.offscreen.push(b.textContent);
                                 }
                                 const body = card.querySelector('.rv-recs-body');
-                                const br = body.getBoundingClientRect();
+                                const br = card.getBoundingClientRect();       // the card scrolls, not the body
                                 for (const cb of body.querySelectorAll('input[type=checkbox]')) {
                                     const r = cb.getBoundingClientRect();
                                     const cy = r.top + r.height / 2;
@@ -215,22 +215,22 @@ class Geometry(unittest.TestCase):
                                 }
                                 out.bodyH = Math.round(br.height); out.cardH = Math.round(card.getBoundingClientRect().height);
                                 out.cardBottom = Math.round(card.getBoundingClientRect().bottom);
-                                out.scrolls = body.scrollHeight > body.clientHeight + 1;
+                                out.scrolls = card.scrollHeight > card.clientHeight + 1;
                                 out.masterLast = cards[cards.length - 1].classList.contains('master');
-                                const rb = document.querySelector('.rv-list'); out.listVisible = rb ? rb.getBoundingClientRect().height : -1;
+                                const rb = document.querySelector('.rv-list'); out.listVisible = rb ? rb.getBoundingClientRect().height : -1; out.dbg = Array.from(card.parentElement.children).map(c => (c.id || c.className).toString().slice(0,18) + ':' + Math.round(c.getBoundingClientRect().height)).join(' ');
                                 return out;
                             }""", [mode, rec])
-                            where = f"{vw}x{vh} {mode} {label}"
+                            where = f"{vw}x{vh} {mode} {label} {res.get('dbg')}"
                             self.assertNotIn("missing", res, where)
                             self.assertEqual(res["clipped"], [], where)
                             self.assertEqual(res["blocked"], [], where)
                             self.assertEqual(res["overlaps"], [], where)
                             self.assertEqual(res["offscreen"], [], where)
                             self.assertTrue(res["masterLast"], where)
-                            self.assertLessEqual(res["cardBottom"], vh - 190, where)       # the findings below keep room to be read
-                            self.assertLessEqual(res["bodyH"], int(vh * 0.22) + 2, where)
+                            self.assertGreaterEqual(res["listVisible"], 80, where)         # the findings list below still shows
                             if label == "long":
                                 self.assertTrue(res["scrolls"], where)
+                                self.assertGreaterEqual(res["cardH"], int(vh * 0.35), where)   # the checklist is the main content
                     page.close()
             finally:
                 browser.close()

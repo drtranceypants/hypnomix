@@ -47,6 +47,11 @@
     } catch (e) { ui.busy = ''; say(ctx, 'Could not take them away: ' + (e && e.message ? e.message : e)); }
   }
 
+  function tickAll(data, ctx, on) {
+    every(data.recommendations).forEach((x) => { x.p.checked = on; });
+    save(data); if (ctx.draw) ctx.draw();
+  }
+
   function pluginRow(data, card, p, ctx) {
     const id = 'rvRec-' + (card.track + '-' + p.id).replace(/[^A-Za-z0-9_-]+/g, '_');
     const box = h('input', {
@@ -73,9 +78,11 @@
     ctx = ctx || {};
     const n = checkedCount(rec), total = every(rec).length;
     const head = h('div.rv-recs-head', null,
-      h('div.rv-recs-title', null, h('b', null, 'Recommended plug-ins'),
+      h('div.rv-recs-title', null, h('b', null, h('span.rv-recs-step', null, 'Next step'), 'Recommended plug-ins'),
         h('span.rv-recs-sub', null, n + ' of ' + total + ' ticked. Untick any you do not want; nothing is added until you press Apply.')),
       h('div.rv-recs-acts', null,
+        h('button.btn.ghost.rv-recs-all', { type: 'button', disabled: !!ui.busy || !!rec.applied, onclick: () => tickAll(data, ctx, n < total) },
+          n < total ? 'Tick all' : 'Untick all'),
         rec.applied ? h('button.btn.rv-recs-undo', { type: 'button', disabled: !!ui.busy, onclick: () => undoAll(data, ctx) }, ui.busy === 'undo' ? 'Taking away…' : 'Undo') : null,
         h('button.btn.primary.rv-recs-apply', { type: 'button', disabled: !!ui.busy || !n || !!rec.applied, onclick: () => applyAll(data, ctx),
           'data-info': 'Add the ticked plug-ins to the open session. A backup snapshot is saved first and Undo takes them away again.' },
