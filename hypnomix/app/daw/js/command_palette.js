@@ -167,16 +167,11 @@
       if (HX.themes && HX.themes.openPopover) HX.themes.openPopover(btn);
     });
     add('act:tuning', 'Music', 'Song Key & Tuning Systems (.scl)…', 'Change global scale, A4 reference pitch, or Scala tuning', '', 'scale microtonal 432hz scala', () => {
-      const btn = typeof document !== 'undefined' && document.querySelector ? document.querySelector('#btnSongKey') : null;
-      if (!btn) return;
-      const morePop = btn.closest ? btn.closest('.hx-more-pop') : null;
-      if (morePop && morePop.hidden) {
-        const moreBtn = (morePop.previousElementSibling && morePop.previousElementSibling.classList && morePop.previousElementSibling.classList.contains('hx-more-btn'))
-          ? morePop.previousElementSibling
-          : (morePop.parentElement && morePop.parentElement.querySelector ? morePop.parentElement.querySelector('.hx-more-btn') : null);
-        if (moreBtn && typeof moreBtn.click === 'function') moreBtn.click();
+      if (typeof HX.openSongKeyPopover === 'function') {
+        HX.openSongKeyPopover();
+        return;
       }
-      if (typeof btn.click === 'function') btn.click();
+      clickSel('#btnSongKey');
     });
     add('act:splitClip', 'Edit', 'Split Clip at Playhead', 'Slice selected clip at playhead or time selection', '⌘E', 'cut slice divide region', () => {
       if (!clickSel('#btnEditSplit') && HX.toast) HX.toast('Select a clip in Arrange view to split', 2000);

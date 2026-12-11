@@ -351,6 +351,75 @@ console.log(JSON.stringify({ flTopId, ranFl, switchedEmu, trackTopId, ranTrack, 
         self.assertEqual(res["recents"][0], "track:t2")
         self.assertEqual(res["recents"][1], "emu:fl")
 
+    def test_command_palette_tuning_popover_hittest_in_real_browser(self) -> None:
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            self.skipTest("playwright not installed")
+        import functools
+        import http.server
+        import socketserver
+        import threading
+
+        class _Quiet(http.server.SimpleHTTPRequestHandler):
+            def log_message(self, *args) -> None:
+                pass
+
+        socketserver.TCPServer.allow_reuse_address = True
+        httpd = socketserver.TCPServer(("127.0.0.1", 0), functools.partial(_Quiet, directory=str(JS_DIR.parent)))
+        port = httpd.server_address[1]
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        try:
+            with sync_playwright() as p:
+                try:
+                    browser = p.chromium.launch(channel="chrome", headless=True)
+                except Exception:
+                    browser = p.chromium.launch(headless=True)
+                page = browser.new_page(viewport={"width": 1440, "height": 900})
+                page.goto(f"http://127.0.0.1:{port}/index.html", wait_until="domcontentloaded", timeout=30000)
+                page.wait_for_function(
+                    "() => window.HX && HX.commandPalette && HX.openSongKeyPopover && HX.S && HX.S.session && HX.S.session.tracks.length > 0",
+                    timeout=20000,
+                )
+                page.wait_for_timeout(250)
+                for mode in ("advanced", "simple"):
+                    page.evaluate(f"() => HX.layoutMode.set('{mode}')")
+                    page.wait_for_timeout(120)
+                    info = page.evaluate("""() => {
+                        HX.commandPalette.run('act:tuning');
+                        const pop = document.getElementById('songKeyPop');
+                        const r = pop ? pop.getBoundingClientRect() : null;
+                        const cx = r ? Math.round(r.left + r.width / 2) : -1;
+                        const cy = r ? Math.round(r.top + Math.min(40, r.height / 2)) : -1;
+                        const hiddenAfterOpen = pop ? pop.hidden : null;
+                        const hit = (cx >= 0 && cy >= 0) ? document.elementFromPoint(cx, cy) : null;
+                        const hitInside = !!(hit && pop && (hit === pop || pop.contains(hit)));
+                        const parentTag = pop && pop.parentElement ? pop.parentElement.tagName : null;
+                        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+                        const restoredWrap = !!(pop && pop.parentElement && pop.parentElement.id === 'songKeyWrap');
+                        return {
+                            hiddenAfterOpen,
+                            parentTag,
+                            rect: r ? { left: Math.round(r.left), top: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height), bottom: Math.round(r.bottom) } : null,
+                            hitTag: hit ? hit.tagName : null,
+                            hitInside,
+                            restoredWrap,
+                            hiddenAfterEsc: pop ? pop.hidden : null,
+                        };
+                    }""")
+                    self.assertFalse(info["hiddenAfterOpen"], f"{mode}: {info}")
+                    self.assertEqual(info["parentTag"], "BODY", f"{mode}: {info}")
+                    self.assertTrue(info["hitInside"], f"{mode}: elementFromPoint missed #songKeyPop: {info}")
+                    self.assertGreater(info["rect"]["w"], 140, f"{mode}: {info}")
+                    self.assertGreater(info["rect"]["h"], 100, f"{mode}: {info}")
+                    self.assertGreaterEqual(info["rect"]["top"], 0, f"{mode}: {info}")
+                    self.assertLessEqual(info["rect"]["bottom"], 900, f"{mode}: {info}")
+                    self.assertTrue(info["hiddenAfterEsc"], f"{mode}: {info}")
+                    self.assertTrue(info["restoredWrap"], f"{mode}: {info}")
+                browser.close()
+        finally:
+            httpd.shutdown()
+
 
 if __name__ == "__main__":
     unittest.main()

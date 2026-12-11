@@ -878,26 +878,59 @@
     { btn: HX.$('#btnTopToolsMenu'), pop: HX.$('#topToolsPop'), closeOnItemClick: false },
     { btn: HX.$('#btnTransportMore'), pop: HX.$('#transportPop'), closeOnItemClick: false },
   ].filter((m) => m.btn && m.pop);
+  const restoreTopMenuPortal = (m) => {
+    if (!m || !m.pop || !m._portalParent) return;
+    if (m.pop.parentNode === document.body) {
+      if (m._portalNext && m._portalNext.parentNode === m._portalParent) {
+        m._portalParent.insertBefore(m.pop, m._portalNext);
+      } else {
+        m._portalParent.appendChild(m.pop);
+      }
+    }
+    m._portalParent = null;
+    m._portalNext = null;
+    m._forceAnchor = null;
+  };
+  const portalTopMenu = (m) => {
+    if (!m || !m.pop || !document.body || m.pop.parentNode === document.body) return;
+    m._portalParent = m.pop.parentNode;
+    m._portalNext = m.pop.nextSibling;
+    document.body.appendChild(m.pop);
+  };
   const closeAllTopMenus = (exceptPop) => {
     topMenus.forEach((m) => {
       if (m._leaveTimer) { clearTimeout(m._leaveTimer); m._leaveTimer = 0; }
       if (m.pop !== exceptPop) {
         m.pop.hidden = true;
         m.btn.setAttribute('aria-expanded', 'false');
+        restoreTopMenuPortal(m);
       }
     });
   };
   const positionTopMenu = (m) => {
     if (!m || !m.pop || m.pop.hidden || !m.btn || !m.btn.getBoundingClientRect) return;
-    const r = m.btn.getBoundingClientRect();
-    if (!r || r.width <= 0 || r.height <= 0 || (m.btn.closest && m.btn.closest('[hidden]'))) {
-      m.pop.hidden = true;
-      m.btn.setAttribute('aria-expanded', 'false');
-      return;
-    }
     const vw = window.innerWidth || 1280;
     const vh = window.innerHeight || 800;
-    const inMorePop = !!(m.pop.closest && m.pop.closest('.hx-more-pop'));
+    const rawR = m.btn.getBoundingClientRect();
+    const btnVisible = !!(rawR && rawR.width > 0 && rawR.height > 0 && !(m.btn.closest && m.btn.closest('[hidden]')));
+    let r = btnVisible ? rawR : null;
+    if (!r && m._forceAnchor) {
+      const ar = (m._forceAnchor && typeof m._forceAnchor.getBoundingClientRect === 'function')
+        ? m._forceAnchor.getBoundingClientRect()
+        : null;
+      if (ar && ar.width > 0 && ar.height > 0) r = ar;
+      else r = { left: Math.max(8, Math.round(vw / 2 - 140)), top: 44, bottom: 52, width: 280, height: 8 };
+    }
+    if (!r) {
+      m.pop.hidden = true;
+      m.btn.setAttribute('aria-expanded', 'false');
+      restoreTopMenuPortal(m);
+      return;
+    }
+    const inMorePop = !!(m._portalParent
+      ? (m._portalParent.closest && m._portalParent.closest('.hx-more-pop'))
+      : (m.pop.closest && m.pop.closest('.hx-more-pop')));
+    if (inMorePop || m._forceAnchor) portalTopMenu(m);
     /* Clamp maxWidth and left first at unconstrained left=8px so flex-wrap menus don't inflate height before clamping */
     m.pop.style.position = 'fixed';
     m.pop.style.bottom = 'auto';
@@ -907,7 +940,7 @@
     m.pop.style.maxWidth = Math.max(160, vw - 16) + 'px';
     m.pop.style.maxHeight = Math.max(120, vh - 24) + 'px';
     m.pop.style.overflowY = 'auto';
-    m.pop.style.zIndex = inMorePop ? '920' : '80';
+    m.pop.style.zIndex = (inMorePop || m._forceAnchor) ? '960' : '80';
     const prW = m.pop.getBoundingClientRect();
     let left = Math.round(r.left);
     if (left + prW.width > vw - 8) left = Math.round(vw - prW.width - 8);
@@ -975,8 +1008,15 @@
       });
     }
   });
+  HX.openSongKeyPopover = function () {
+    const m = topMenus.find((x) => x && x.pop && x.pop.id === 'songKeyPop');
+    if (!m) return false;
+    m._forceAnchor = HX.$('#topbarLeft .hx-more-btn') || HX.$('#topbar') || true;
+    openTopMenu(m);
+    return !m.pop.hidden;
+  };
   document.addEventListener('click', (ev) => {
-    if (!ev.target.closest('.top-menu')) closeAllTopMenus(null);
+    if (!ev.target.closest('.top-menu') && !ev.target.closest('.top-pop')) closeAllTopMenus(null);
   });
   document.addEventListener('keydown', (ev) => {
     if (ev.key === 'Escape') closeAllTopMenus(null);
