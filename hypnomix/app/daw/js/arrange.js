@@ -2928,14 +2928,21 @@
         ctx.fillStyle = 'rgba(0,0,0,.18)';
         ctx.fillRect(x, y + head - 1, w, 1);
       }
+      // WCAG relative luminance (sRGB-linearised) so the clip title ink is whichever of
+      // white / near-black gives the higher contrast on the clip colour (keeps titles >= 4.5:1).
       const hexLum = (hx) => {
-        const m = /^#?([0-9a-f]{6})$/i.exec(String(hx || '').trim());
-        if (!m) return 0.5;
-        const n = parseInt(m[1], 16);
-        const r = ((n >> 16) & 255) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255;
-        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        const str = String(hx || '').trim();
+        let r, g, b;
+        const m = /^#?([0-9a-f]{6})$/i.exec(str);
+        const mr = /^rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/i.exec(str);
+        if (m) { const n = parseInt(m[1], 16); r = (n >> 16) & 255; g = (n >> 8) & 255; b = n & 255; }
+        else if (mr) { r = +mr[1]; g = +mr[2]; b = +mr[3]; }
+        else return 0.5;
+        const lin = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+        return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
       };
-      const autoInk = hexLum(col) > 0.48 ? 'rgba(12,16,24,.92)' : 'rgba(255,255,255,.95)';
+      const bgL = hexLum(col);
+      const autoInk = (bgL + 0.05) / 0.06 >= 1.05 / (bgL + 0.05) ? 'rgba(12,16,24,.92)' : 'rgba(255,255,255,.95)';
       ctx.fillStyle = (emu === 'logic' || emu === 'gb') ? autoInk : emu === 'ableton' ? '#111111' : autoInk;
       ctx.font = colors.clipFont || ('600 9.5px ' + HX.css('--ui'));
       ctx.textBaseline = 'middle';

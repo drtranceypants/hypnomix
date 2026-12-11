@@ -373,5 +373,130 @@ class DawEmulatorGeometryAndHotkeysBrowserTests(unittest.TestCase):
                 browser.close()
 
 
+    def _open_emulator_page(self, p):
+        try:
+            browser = p.chromium.launch(channel="chrome", headless=True)
+        except Exception:
+            browser = p.chromium.launch(headless=True)
+        ctx = browser.new_context(viewport={"width": 1440, "height": 900})
+        page = ctx.new_page()
+        page.add_init_script("try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', 'done'); } catch (e) {}")
+        page.goto(f"http://127.0.0.1:{self.port}/index.html", wait_until="load", timeout=20000)
+        page.wait_for_function("() => window.HX && HX.emulator", timeout=15000)
+        page.evaluate("() => { document.querySelectorAll('.tour-offer, .tour-nudge, .toast').forEach(e => e.remove()); if (HX.layoutMode) HX.layoutMode.set('advanced'); }")
+        return browser, page
+
+    def test_reaper_tcp_fx_button_opens_fx_chain_and_io_buttons_fit(self) -> None:
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as p:
+            browser, page = self._open_emulator_page(p)
+            try:
+                page.evaluate("() => { HX.emulator.set('reaper', { silent: true }); HX.setView('arrange'); }")
+                page.wait_for_timeout(250)
+
+                # Every non-master header: FX + I/O buttons exist, carry Routing info, and stay inside the header box.
+                audit = page.evaluate("""() => {
+                    const out = [];
+                    for (const th of document.querySelectorAll('.th.emu-th-reaper')) {   // track headers only (not automation-lane headers)
+                        const tr = th.getBoundingClientRect();
+                        if (tr.width < 1 || tr.height < 1) continue;
+                        const fx = th.querySelector('button.emu-rpr-fx'), io = th.querySelector('button.emu-rpr-io');
+                        const name = (fx && fx.getAttribute('aria-label') || '').replace('FX Chain for ', '');
+                        const inside = (b) => { if (!b) return true; const r = b.getBoundingClientRect(); return r.left >= tr.left - 1 && r.right <= tr.right + 1 && r.top >= tr.top - 1 && r.bottom <= tr.bottom + 1; };
+                        out.push({ name, hasFx: !!fx, hasIo: !!io, info: io ? (io.getAttribute('data-info') || '') : null,
+                                   fxIn: inside(fx), ioIn: inside(io), master: th.classList.contains('master') });
+                    }
+                    return out;
+                }""")
+                self.assertTrue(audit, "no REAPER track headers rendered")
+                tracks = [a for a in audit if not a["master"]]
+                self.assertGreaterEqual(len(tracks), 3, f"expected several non-master track headers: {audit}")
+                for a in tracks:
+                    self.assertTrue(a["hasFx"], f"REAPER header missing FX button: {a}")
+                    self.assertTrue(a["hasIo"], f"REAPER header missing I/O button: {a}")
+                    self.assertIn("Routing", a["info"] or "", f"I/O button data-info must describe Routing: {a}")
+                    self.assertTrue(a["fxIn"], f"FX button overflows its track header: {a}")
+                    self.assertTrue(a["ioIn"], f"I/O button overflows its track header: {a}")
+
+                # Clicking FX with the bottom panel collapsed must reveal the Devices / FX chain.
+                page.evaluate("() => { const a = document.getElementById('app'); if (!a.classList.contains('bottom-min')) HX.toggleBottom(); HX.S.ui.bottom = 'clip'; }")
+                page.wait_for_timeout(150)
+                self.assertTrue(page.evaluate("() => document.getElementById('app').classList.contains('bottom-min')"), "test precondition: bottom panel collapsed")
+                btn = page.locator(".th button.emu-rpr-fx").first
+                btn.scroll_into_view_if_needed()
+                btn.click()
+                page.wait_for_timeout(300)
+                st = page.evaluate("""() => {
+                    const d = document.getElementById('devices'), r = d ? d.getBoundingClientRect() : { width: 0, height: 0 };
+                    const cs = d ? getComputedStyle(d) : { display: 'none', visibility: 'hidden' };
+                    return { bottom: HX.S.ui.bottom, min: document.getElementById('app').classList.contains('bottom-min'),
+                             visible: !!d && r.width > 20 && r.height > 20 && cs.display !== 'none' && cs.visibility !== 'hidden' };
+                }""")
+                self.assertEqual(st["bottom"], "devices", f"FX button must switch the bottom panel to Devices: {st}")
+                self.assertFalse(st["min"], f"FX button must un-collapse the bottom panel: {st}")
+                self.assertTrue(st["visible"], f"Devices / FX chain panel must be visible after clicking FX: {st}")
+            finally:
+                browser.close()
+
+    def test_fl_channel_rack_swing_group_filter_and_pan_knobs(self) -> None:
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as p:
+            browser, page = self._open_emulator_page(p)
+            try:
+                page.evaluate("() => { HX.emulator.set('fl', { silent: true }); HX.setView('session'); }")
+                page.wait_for_selector(".fl-rack-row", timeout=5000)
+                page.wait_for_timeout(150)
+
+                kinds = page.evaluate("() => HX.S.session.tracks.filter(t => !t.isMaster && !t.isReturn).map(t => t.kind)")
+                n_all = len(kinds)
+                n_audio = sum(1 for k in kinds if k != "midi")
+                n_midi = sum(1 for k in kinds if k == "midi")
+                self.assertGreater(n_audio, 0)
+                self.assertGreater(n_midi, 0, "demo project needs a MIDI track to exercise the group filter")
+
+                rows = lambda: page.locator(".fl-rack-row").count()  # noqa: E731
+                self.assertEqual(rows(), n_all, "Channel Rack must list every track under 'All'")
+
+                # Every row carries exactly one pan knob exposed as a slider.
+                pan = page.evaluate("""() => [...document.querySelectorAll('.fl-rack-row')].map(r => {
+                    const k = r.querySelectorAll('.fl-rack-pan');
+                    return { n: k.length, role: k[0] && k[0].getAttribute('role'), now: k[0] && k[0].getAttribute('aria-valuenow') };
+                })""")
+                for i, r in enumerate(pan):
+                    self.assertEqual(r["n"], 1, f"row {i} must have exactly one .fl-rack-pan: {r}")
+                    self.assertEqual(r["role"], "slider", f"row {i} pan knob must have role=slider: {r}")
+                    self.assertIsNotNone(r["now"], f"row {i} pan knob must expose aria-valuenow: {r}")
+
+                # Swing slider -> label.
+                page.evaluate("""() => { const s = document.querySelector('.fl-rack-swing'); s.value = '37'; s.dispatchEvent(new Event('input', { bubbles: true })); }""")
+                self.assertEqual(page.locator(".fl-rack-swing-lbl").inner_text().strip(), "Swing 37%")
+
+                # Group filter.
+                sel = page.locator(".fl-rack-group-sel")
+                self.assertEqual(sel.locator("option").all_inner_texts(), ["All", "Audio", "MIDI / Synth"])
+                sel.select_option("Audio")
+                page.wait_for_timeout(150)
+                self.assertEqual(rows(), n_audio, "'Audio' filter must hide the MIDI channels")
+                self.assertLess(rows(), n_all)
+                audio_kinds = page.evaluate("""() => [...document.querySelectorAll('.fl-rack-row .fl-rack-ch')].map(b => (HX.S.session.tracks.find(t => t.name === b.textContent) || {}).kind)""")
+                self.assertNotIn("midi", audio_kinds, f"'Audio' filter still shows MIDI channels: {audio_kinds}")
+                # Each filtered row still has its pan slider (rack is rebuilt on filter change).
+                self.assertEqual(page.locator(".fl-rack-row .fl-rack-pan[role='slider']").count(), n_audio)
+                # Filter change must not reset the swing the user dialled in.
+                self.assertEqual(page.locator(".fl-rack-swing-lbl").inner_text().strip(), "Swing 37%", "swing label must survive a group-filter rebuild")
+
+                sel.select_option("MIDI / Synth")
+                page.wait_for_timeout(150)
+                self.assertEqual(rows(), n_midi)
+
+                sel.select_option("All")
+                page.wait_for_timeout(150)
+                self.assertEqual(rows(), n_all, "'All' must restore the full channel list")
+            finally:
+                browser.close()
+
+
 if __name__ == "__main__":
     unittest.main()
