@@ -383,12 +383,15 @@ html[data-emulator="fl"] .strip .ins i {
   background: var(--fl-green);
 }
 
-/* Authentic FL Studio Playlist Track Headers: clean name + emerald-green mute LED, no crushed sub-row, delay box, or MPE pill */
+/* Authentic FL Studio Playlist Track Headers: clean name + emerald-green mute LED only (no S/arm/sub-row/delay/MPE) */
 html[data-emulator="fl"] .th .th-sub-row,
 html[data-emulator="fl"] .th .th-lat-slot,
 html[data-emulator="fl"] .th .th-ctl2,
 html[data-emulator="fl"] .th .tog.tk,
-html[data-emulator="fl"] .th .tog.mpe {
+html[data-emulator="fl"] .th .tog.mpe,
+html[data-emulator="fl"] .th .tog.s,
+html[data-emulator="fl"] .th .tog.r,
+html[data-emulator="fl"] .th .tog.au {
   display: none !important;
 }
 

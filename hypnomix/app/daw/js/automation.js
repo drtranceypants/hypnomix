@@ -1270,7 +1270,10 @@
     const style = laneCurveStyle(lane, r.control);
     const overridden = !!lane.overridden;
     const on = !overridden && lane.state && lane.state !== 'manual';
-    const strokeCol = overridden ? (colors['--warn'] || '#f59e0b') : on ? t.color : colors['--tx3'];
+    const emu = (typeof document !== 'undefined' && document.documentElement && document.documentElement.dataset && document.documentElement.dataset.emulator) || 'default';
+    const EMU_AUTO_COLORS = { logic: '#e8c547', gb: '#f0c93d', pt: '#5ea8ff', fl: '#5cd65c', reaper: '#4fd1c5', ableton: '#ff5252' };
+    const laneCol = EMU_AUTO_COLORS[emu] || t.color;
+    const strokeCol = overridden ? (colors['--warn'] || '#f59e0b') : on ? laneCol : colors['--tx3'];
 
     /* Build smooth polyline path for fill + stroke */
     const traceCurve = () => {

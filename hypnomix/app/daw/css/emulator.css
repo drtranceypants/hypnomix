@@ -1261,15 +1261,16 @@ html[data-emulator]:not([data-emulator="default"]) .strip .send-pos {
   overflow-y: auto;
 }
 
-/* Hide Ableton-only T / MPE track header buttons on Logic, GB, PT, REAPER; hide A on GB; hide freeze icon on FL/REAPER mixer */
+/* Hide Ableton-only T / MPE track header buttons on Logic, GB, PT, REAPER; hide A (.tog.au) on GB, PT, FL; hide freeze icon on FL/REAPER mixer */
 html[data-emulator="logic"] .th .tog.tk,
 html[data-emulator="logic"] .th .tog.mpe,
 html[data-emulator="gb"] .th .tog.tk,
 html[data-emulator="gb"] .th .tog.mpe,
-html[data-emulator="gb"] .th .tog.a,
+html[data-emulator="gb"] .th .tog.au,
 html[data-emulator="pt"] .th .tog.tk,
 html[data-emulator="pt"] .th .tog.mpe,
-html[data-emulator="pt"] .th .tog.a,
+html[data-emulator="pt"] .th .tog.au,
+html[data-emulator="fl"] .th .tog.au,
 html[data-emulator="reaper"] .th .tog.tk,
 html[data-emulator="reaper"] .th .tog.mpe,
 html[data-emulator="fl"] .strip .tog.frz,

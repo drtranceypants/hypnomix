@@ -1367,3 +1367,11 @@ html[data-emulator="gb"] .th.th-mini-muted .th-name {
   line-height: 18px !important;
   padding: 0 !important;
 }
+
+/* GarageBand automation lane header: rounded tile styling matching GB track headers */
+html[data-emulator="gb"] .th.auto {
+  border-radius: 6px;
+  background: #282828;
+  border: 1px solid #3c3c3c;
+  border-left: 3px solid #f0c93d;
+}
