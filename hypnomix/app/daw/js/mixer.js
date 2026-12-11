@@ -9,23 +9,36 @@
       ? HX.emulator.get()
       : ((typeof document !== 'undefined' && document.documentElement && document.documentElement.dataset && document.documentElement.dataset.emulator) || 'default');
   }
-  function makeSvg(w, hgt, viewBox, innerMarkup) {
+  function makeSvg(w, hgt, viewBox, shapes) {
     if (typeof document === 'undefined' || !document.createElementNS) {
       return h('span', { 'aria-hidden': 'true' });
     }
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    const NS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(NS, 'svg');
     svg.setAttribute('width', String(w));
     svg.setAttribute('height', String(hgt));
     svg.setAttribute('viewBox', viewBox);
     svg.setAttribute('aria-hidden', 'true');
-    svg.innerHTML = innerMarkup;
+    for (let i = 0; i < shapes.length; i++) {
+      const node = document.createElementNS(NS, shapes[i][0]);
+      const attrs = shapes[i][1];
+      for (const k in attrs) node.setAttribute(k, String(attrs[k]));
+      svg.appendChild(node);
+    }
     return svg;
   }
   function emuGbMuteSvg() {
-    return makeSvg(12, 12, '0 0 12 12', '<path d="M2 4.5h2.2L7 2.2v7.6L4.2 7.5H2z" fill="currentColor"/><path d="M8.6 4.1a2.6 2.6 0 0 1 0 3.8M10 2.7a4.5 4.5 0 0 1 0 6.6" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linecap="round"/>');
+    return makeSvg(12, 12, '0 0 12 12', [
+      ['path', { d: 'M2 4.5h2.2L7 2.2v7.6L4.2 7.5H2z', fill: 'currentColor' }],
+      ['path', { d: 'M8.6 4.1a2.6 2.6 0 0 1 0 3.8M10 2.7a4.5 4.5 0 0 1 0 6.6', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.15, 'stroke-linecap': 'round' }],
+    ]);
   }
   function emuGbSoloSvg() {
-    return makeSvg(12, 12, '0 0 12 12', '<path d="M2.2 6.8a3.8 3.8 0 0 1 7.6 0" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/><rect x="1.5" y="6.3" width="2.1" height="3.5" rx="0.9" fill="currentColor"/><rect x="8.4" y="6.3" width="2.1" height="3.5" rx="0.9" fill="currentColor"/>');
+    return makeSvg(12, 12, '0 0 12 12', [
+      ['path', { d: 'M2.2 6.8a3.8 3.8 0 0 1 7.6 0', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.25, 'stroke-linecap': 'round' }],
+      ['rect', { x: 1.5, y: 6.3, width: 2.1, height: 3.5, rx: 0.9, fill: 'currentColor' }],
+      ['rect', { x: 8.4, y: 6.3, width: 2.1, height: 3.5, rx: 0.9, fill: 'currentColor' }],
+    ]);
   }
   function toggleMixerInputMonitor(t) {
     if (!t || t.isMaster || t.isReturn) return;

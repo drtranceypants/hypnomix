@@ -332,7 +332,7 @@ window.HX.emulator = { set: (id) => { switchedEmu = id; } };
 window.HX.select = (id) => { selectedTrack = id; };
 load('command_palette.js');
 const CP = window.HX.commandPalette;
-const flMatches = CP.search('fl studio');
+const flMatches = CP.search('fl-style');
 const flTopId = flMatches.length ? flMatches[0].id : null;
 const ranFl = CP.run('emu:fl');
 const trackMatches = CP.search('acid bass');

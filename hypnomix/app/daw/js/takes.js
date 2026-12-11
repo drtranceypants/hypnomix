@@ -507,6 +507,7 @@
       if (!S || !S.ui || S.ui.view !== 'arrange' || e.defaultPrevented) return;
       const a = document.activeElement;
       if (a && (/INPUT|TEXTAREA|SELECT/.test(a.tagName) || a.isContentEditable)) return;
+      if (HX.noEngineScreen && HX.noEngineScreen()) return;
       if (HX.modalOpen && HX.modalOpen()) return;
       const mod = !!(e.metaKey || e.ctrlKey);
       if (mod && e.altKey && !e.shiftKey && (e.code === 'KeyU' || String(e.key || '').toLowerCase() === 'u')) {

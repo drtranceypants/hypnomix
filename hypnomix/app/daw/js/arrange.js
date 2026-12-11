@@ -39,17 +39,23 @@
       ? HX.emulator.get()
       : ((typeof document !== 'undefined' && document.documentElement && document.documentElement.dataset && document.documentElement.dataset.emulator) || 'default');
   }
-  function makeSvg(w, hgt, viewBox, innerMarkup, cls) {
+  function makeSvg(w, hgt, viewBox, shapes, cls) {
     if (typeof document === 'undefined' || !document.createElementNS) {
       return h('span' + (cls ? '.' + cls : ''), { 'aria-hidden': 'true' });
     }
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    const NS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(NS, 'svg');
     svg.setAttribute('width', String(w));
     svg.setAttribute('height', String(hgt));
     svg.setAttribute('viewBox', viewBox);
     svg.setAttribute('aria-hidden', 'true');
     if (cls) svg.setAttribute('class', cls);
-    svg.innerHTML = innerMarkup;
+    for (let i = 0; i < shapes.length; i++) {
+      const node = document.createElementNS(NS, shapes[i][0]);
+      const attrs = shapes[i][1];
+      for (const k in attrs) node.setAttribute(k, String(attrs[k]));
+      svg.appendChild(node);
+    }
     return svg;
   }
   function isDrumTrack(t) {
@@ -60,38 +66,67 @@
   function emuTrackIcon(emu, t) {
     const nm = String((t && t.name) || '') + ' ' + String((t && t.role) || '');
     if (emu === 'logic') {
-      let markup;
+      let shapes;
       if (t && t.isMaster) {
-        markup = '<circle cx="4.5" cy="6" r="2.7" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="7.5" cy="6" r="2.7" fill="none" stroke="currentColor" stroke-width="1.2"/>';
+        shapes = [
+          ['circle', { cx: 4.5, cy: 6, r: 2.7, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.2 }],
+          ['circle', { cx: 7.5, cy: 6, r: 2.7, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.2 }],
+        ];
       } else if (t && t.isReturn) {
-        markup = '<path d="M2 8h6l-2-2m2 2-2 2M2 4h8" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>';
+        shapes = [
+          ['path', { d: 'M2 8h6l-2-2m2 2-2 2M2 4h8', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }],
+        ];
       } else if (t && t.kind === 'midi') {
-        markup = '<rect x="1.5" y="2" width="9" height="8" rx="1" fill="none" stroke="currentColor" stroke-width="1.1"/><path d="M4.5 2v4.5M7.5 2v4.5" stroke="currentColor" stroke-width="1.4"/>';
+        shapes = [
+          ['rect', { x: 1.5, y: 2, width: 9, height: 8, rx: 1, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.1 }],
+          ['path', { d: 'M4.5 2v4.5M7.5 2v4.5', stroke: 'currentColor', 'stroke-width': 1.4 }],
+        ];
       } else {
-        markup = '<path d="M1.5 6h1.6l1.1-3.5 1.6 7 1.5-5.2 1.1 1.7h2.1" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>';
+        shapes = [
+          ['path', { d: 'M1.5 6h1.6l1.1-3.5 1.6 7 1.5-5.2 1.1 1.7h2.1', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }],
+        ];
       }
-      return h('span.emu-logic-icon', { 'aria-hidden': 'true' }, makeSvg(12, 12, '0 0 12 12', markup));
+      return h('span.emu-logic-icon', { 'aria-hidden': 'true' }, makeSvg(12, 12, '0 0 12 12', shapes));
     }
     if (emu === 'gb') {
-      let markup;
+      let shapes;
       if (/\b(vox|vocal|vocals|voice|sing|mic|rap|choir)\b/i.test(nm)) {
-        markup = '<rect x="5.5" y="2" width="5" height="7" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v2.2M5.5 14.2h5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>';
+        shapes = [
+          ['rect', { x: 5.5, y: 2, width: 5, height: 7, rx: 2.5, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.3 }],
+          ['path', { d: 'M3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v2.2M5.5 14.2h5', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.3, 'stroke-linecap': 'round' }],
+        ];
       } else if (isDrumTrack(t)) {
-        markup = '<ellipse cx="8" cy="5.5" rx="5.5" ry="2.2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M2.5 5.5v5c0 1.2 2.5 2.2 5.5 2.2s5.5-1 5.5-2.2v-5M5 7.5v4.6M11 7.5v4.6" fill="none" stroke="currentColor" stroke-width="1.2"/>';
+        shapes = [
+          ['ellipse', { cx: 8, cy: 5.5, rx: 5.5, ry: 2.2, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.3 }],
+          ['path', { d: 'M2.5 5.5v5c0 1.2 2.5 2.2 5.5 2.2s5.5-1 5.5-2.2v-5M5 7.5v4.6M11 7.5v4.6', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.2 }],
+        ];
       } else if (/\b(guit|guitar|bass|sub|pluck|strum|acoustic)\b/i.test(nm)) {
-        markup = '<path d="M11.5 2.2l2.3 2.3-4.6 4.6a2.8 2.8 0 1 1-2.3-2.3l4.6-4.6z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><circle cx="5.2" cy="10.8" r="1" fill="currentColor"/>';
+        shapes = [
+          ['path', { d: 'M11.5 2.2l2.3 2.3-4.6 4.6a2.8 2.8 0 1 1-2.3-2.3l4.6-4.6z', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.3, 'stroke-linejoin': 'round' }],
+          ['circle', { cx: 5.2, cy: 10.8, r: 1, fill: 'currentColor' }],
+        ];
       } else {
-        markup = '<rect x="2" y="3.5" width="12" height="9" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5 3.5v5M8 3.5v5M11 3.5v5" stroke="currentColor" stroke-width="1.5"/>';
+        shapes = [
+          ['rect', { x: 2, y: 3.5, width: 12, height: 9, rx: 1.4, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.3 }],
+          ['path', { d: 'M5 3.5v5M8 3.5v5M11 3.5v5', stroke: 'currentColor', 'stroke-width': 1.5 }],
+        ];
       }
-      return h('span.emu-gb-icon', { 'aria-hidden': 'true' }, makeSvg(16, 16, '0 0 16 16', markup));
+      return h('span.emu-gb-icon', { 'aria-hidden': 'true' }, makeSvg(16, 16, '0 0 16 16', shapes));
     }
     return null;
   }
   function emuGbMuteSvg() {
-    return makeSvg(12, 12, '0 0 12 12', '<path d="M2 4.5h2.2L7 2.2v7.6L4.2 7.5H2z" fill="currentColor"/><path d="M8.6 4.1a2.6 2.6 0 0 1 0 3.8M10 2.7a4.5 4.5 0 0 1 0 6.6" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linecap="round"/>');
+    return makeSvg(12, 12, '0 0 12 12', [
+      ['path', { d: 'M2 4.5h2.2L7 2.2v7.6L4.2 7.5H2z', fill: 'currentColor' }],
+      ['path', { d: 'M8.6 4.1a2.6 2.6 0 0 1 0 3.8M10 2.7a4.5 4.5 0 0 1 0 6.6', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.15, 'stroke-linecap': 'round' }],
+    ]);
   }
   function emuGbSoloSvg() {
-    return makeSvg(12, 12, '0 0 12 12', '<path d="M2.2 6.8a3.8 3.8 0 0 1 7.6 0" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/><rect x="1.5" y="6.3" width="2.1" height="3.5" rx="0.9" fill="currentColor"/><rect x="8.4" y="6.3" width="2.1" height="3.5" rx="0.9" fill="currentColor"/>');
+    return makeSvg(12, 12, '0 0 12 12', [
+      ['path', { d: 'M2.2 6.8a3.8 3.8 0 0 1 7.6 0', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.25, 'stroke-linecap': 'round' }],
+      ['rect', { x: 1.5, y: 6.3, width: 2.1, height: 3.5, rx: 0.9, fill: 'currentColor' }],
+      ['rect', { x: 8.4, y: 6.3, width: 2.1, height: 3.5, rx: 0.9, fill: 'currentColor' }],
+    ]);
   }
   function roundRectPath(ctx, x, y, w, hgt, r) {
     const rad = Math.min(r, w / 2, hgt / 2);

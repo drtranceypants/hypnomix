@@ -75,19 +75,22 @@
     add('mode:advanced', 'Layout', 'Switch to Advanced Mode', 'Full pro DAW workspace with every button & tool', '', 'pro full mode advanced', () => {
       if (HX.layoutMode && HX.layoutMode.set) HX.layoutMode.set('advanced');
     });
-    const emulators = [
-      ['default', 'HypnoMix Native Layout', 'Default HypnoMix Studio chrome'],
-      ['ableton', 'Ableton Live 12 Layout', 'Live 12 control bar, right track headers & Session/Arrange'],
-      ['logic', 'Logic Pro Layout', 'Dual Channel Strip Inspector, glass LCD & Smart Controls'],
-      ['pt', 'Pro Tools Layout', 'Edit/Mix tools, Smart Tool & dual-green counters'],
-      ['gb', 'GarageBand Layout', 'Wood/metal chrome, Quick Help & Smart Controls'],
-      ['fl', 'FL Studio Layout', 'PAT/SONG switch, Playlist tools & F5–F9 toolbar'],
-      ['reaper', 'REAPER Layout', 'Action toolbar, Ripple Edit & compact TCP/MCP'],
+    const emuDefs = (HX.emulator && typeof HX.emulator.list === 'function' && HX.emulator.list()) || [
+      { id: 'default', name: 'HypnoMix Native Layout', description: 'Default HypnoMix Studio chrome', badge: 'Native' },
+      { id: 'ableton', name: 'Session-style Layout', description: 'Session/Arrange control bar & right-side track headers', badge: 'Session' },
+      { id: 'logic', name: 'Logic-style Layout', description: 'Dual Channel Strip Inspector, glass LCD & Smart Controls', badge: 'Logic-style' },
+      { id: 'pt', name: 'PT-style Layout', description: 'Edit/Mix tools, Smart Tool & dual-green counters', badge: 'PT-style' },
+      { id: 'gb', name: 'GB-style Layout', description: 'Wood/metal chrome, Quick Help & Smart Controls', badge: 'GB-style' },
+      { id: 'fl', name: 'FL-style Layout', description: 'PAT/SONG switch, Playlist tools & F5–F9 toolbar', badge: 'FL-style' },
+      { id: 'reaper', name: 'REAPER Layout', description: 'Action toolbar, Ripple Edit & compact TCP/MCP', badge: 'REAPER' },
     ];
-    emulators.forEach(([id, label, sub]) => {
-      add('emu:' + id, 'Layout', label, sub, '⇧⌘E', 'emulator daw layout skin ' + id, () => {
-        if (HX.emulator && HX.emulator.set) HX.emulator.set(id);
-      });
+    emuDefs.forEach((def) => {
+      if (!def || !def.id) return;
+      const lbl = def.name ? (def.name + (def.name.indexOf('Layout') < 0 ? ' Layout' : '')) : (def.id + ' Layout');
+      add('emu:' + def.id, 'Layout', lbl, def.description || '', '⇧⌘E',
+        'emulator daw layout skin ' + def.id + ' ' + (def.badge || '') + ' ' + (def.shortName || ''), () => {
+          if (HX.emulator && HX.emulator.set) HX.emulator.set(def.id);
+        });
     });
 
     /* 3. Core DAW Actions */
@@ -137,7 +140,7 @@
     add('act:newSet', 'File', 'New Set…', 'Create a fresh Live Set or template', '⌘N', 'new project template', () => {
       if (typeof HX.openNewSetDialog === 'function') HX.openNewSetDialog();
     });
-    add('act:openSet', 'File', 'Open Set / Import Project…', 'Open existing set or import .als/.logicx/.rpp', '⌘O', 'load import ableton logic', () => {
+    add('act:openSet', 'File', 'Open Set / Import Project…', 'Open existing set or import .als/.logicx/.rpp', '⌘O', 'load import session project', () => {
       if (typeof HX.openOpenSetDialog === 'function') HX.openOpenSetDialog();
     });
     add('act:mono', 'Monitor', 'Toggle Master Mono Check', 'Sum Master output to Mono for phase check', '', 'stereo phase master', () => {
@@ -191,7 +194,7 @@
     add('act:quantizeClip', 'MIDI', 'Quantize Selected Clip', 'Snap MIDI notes to the current grid', '⌘U', 'timing tighten grid', () => {
       if (typeof HX.quantizeSelectedClip === 'function') HX.quantizeSelectedClip();
     });
-    add('act:consolidateScene', 'Session', 'Consolidate Time to New Scene', 'Capture Arrangement loop/selection into a new Session scene', '⇧⌘I', 'ableton live scene capture', () => {
+    add('act:consolidateScene', 'Session', 'Consolidate Time to New Scene', 'Capture Arrangement loop/selection into a new Session scene', '⇧⌘I', 'session scene capture', () => {
       if (typeof HX.consolidateTimeToNewScene === 'function') HX.consolidateTimeToNewScene();
     });
     add('act:foldAll', 'Track', 'Fold All Track Groups', 'Collapse every track group in Arrange & Mixer', '', 'collapse hide groups', () => {
@@ -244,7 +247,7 @@
       if (HX.emit) HX.emit('session-light');
       if (HX.toast) HX.toast('Auto-colored ' + coloredTracks + ' tracks across studio spectrum', 2000);
     });
-    add('act:assignTrackColorClips', 'Track', 'Assign Track Color to All Clips', 'Match every clip color to its parent track color', '', 'ableton color sync clips', () => {
+    add('act:assignTrackColorClips', 'Track', 'Assign Track Color to All Clips', 'Match every clip color to its parent track color', '', 'color sync clips track', () => {
       const sess = HX.S && HX.S.session;
       const trks = (sess && Array.isArray(sess.tracks)) ? sess.tracks : [];
       const ops = [];
