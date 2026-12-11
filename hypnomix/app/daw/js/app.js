@@ -1232,7 +1232,25 @@
       major: 'Major', minor: 'Minor', dorian: 'Dorian', phrygian: 'Phrygian',
       lydian: 'Lydian', mixolydian: 'Mixolydian', locrian: 'Locrian',
       minor_pentatonic: 'Min Pent', major_pentatonic: 'Maj Pent',
-      blues: 'Blues', harmonic_minor: 'Harm Min', chromatic: 'Chromatic', none: 'Off',
+      blues: 'Blues', harmonic_minor: 'Harm Min', melodic_minor: 'Mel Min',
+      whole_tone: 'Whole Tone', diminished: 'Diminished', half_whole_dim: 'Half-Whole Dim',
+      whole_half_dim: 'Whole-Half Dim', chromatic: 'Chromatic',
+      phrygian_dominant: 'Phrygian Dom', lydian_dominant: 'Lydian Dom',
+      altered: 'Altered', hungarian_minor: 'Hungarian Min', double_harmonic: 'Double Harm',
+      hirajoshi: 'Hirajoshi', in_sen: 'In Sen', iwato: 'Iwato', pelog: 'Pelog',
+      kumoi: 'Kumoi', yo: 'Yo', prometheus: 'Prometheus', enigmatic: 'Enigmatic',
+      neapolitan_minor: 'Neap Min', neapolitan_major: 'Neap Maj',
+      persian: 'Persian', arabic: 'Arabic', spanish: 'Spanish', gypsy: 'Gypsy',
+      bebop_dominant: 'Bebop Dom', bebop_major: 'Bebop Maj', super_locrian: 'Super Locrian',
+      none: 'Off',
+    };
+    const formatScaleLabel = (sid) => {
+      if (sid === 'none') return 'Scale Off';
+      if (SHORT_SCALE[sid]) return SHORT_SCALE[sid];
+      if (HX.midiTools && HX.midiTools.SCALES && HX.midiTools.SCALES[sid] && HX.midiTools.SCALES[sid].name) {
+        return HX.midiTools.SCALES[sid].name;
+      }
+      return String(sid || '').replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
     };
     const keyLbl = HX.$('#songKeyLabel');
     const rootsBox = HX.$('#songKeyRoots');
@@ -1246,7 +1264,7 @@
 
     function renderSongKeyUI() {
       const noteName = ROOTS[songKey.root] || 'C';
-      const scLabel = SHORT_SCALE[songKey.scaleId] || songKey.scaleId;
+      const scLabel = formatScaleLabel(songKey.scaleId);
       if (keyLbl) keyLbl.textContent = songKey.scaleId === 'none' ? 'Scale: Off' : (noteName + ' ' + scLabel);
       if (rootsBox) {
         rootsBox.replaceChildren();
@@ -1261,7 +1279,7 @@
         scalesBox.replaceChildren();
         const scaleIds = (HX.midiTools && HX.midiTools.SCALES) ? Object.keys(HX.midiTools.SCALES) : ['major', 'minor', 'dorian', 'mixolydian', 'harmonic_minor', 'minor_pentatonic', 'major_pentatonic', 'blues', 'chromatic'];
         scaleIds.concat(['none']).forEach((sid) => {
-          const lbl = sid === 'none' ? 'Scale Off' : (SHORT_SCALE[sid] || sid);
+          const lbl = formatScaleLabel(sid);
           scalesBox.append(HX.h('button.sk-scale-btn' + (sid === songKey.scaleId ? '.on' : ''), {
             type: 'button',
             onclick: () => setSongKey(songKey.root, sid, true),
@@ -1281,7 +1299,7 @@
       renderSongKeyUI();
       if (broadcast) HX.emit('song-key', { root: songKey.root, scaleId: songKey.scaleId, source: 'topbar' });
     }
-    HX.getSongKey = () => ({ root: songKey.root, scaleId: songKey.scaleId, label: ROOTS[songKey.root] + ' ' + (SHORT_SCALE[songKey.scaleId] || songKey.scaleId) });
+    HX.getSongKey = () => ({ root: songKey.root, scaleId: songKey.scaleId, label: ROOTS[songKey.root] + ' ' + formatScaleLabel(songKey.scaleId) });
     HX.setSongKey = (root, scaleId) => setSongKey(root, scaleId, true);
     HX.on('song-key', (ev) => {
       if (!ev || ev.source === 'topbar') return;

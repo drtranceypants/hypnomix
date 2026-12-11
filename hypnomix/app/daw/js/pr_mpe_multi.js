@@ -403,7 +403,45 @@
     return { kind: 'edit', label: 'Edit release velocity', edits, afterNotes: list };
   }
 
-  /* ── Live 12 MIDI Transforms: Ornament, Span, Connect ── */
+  function _resolveScale() {
+    const sk = (typeof HX.getSongKey === 'function' ? HX.getSongKey() : null) || { root: 0, scaleId: 'major' };
+    const sid = (sk.scaleId && sk.scaleId !== 'none') ? sk.scaleId : 'major';
+    let intervals = [0, 2, 4, 5, 7, 9, 11];
+    if (HX.midiTools && HX.midiTools.SCALES && HX.midiTools.SCALES[sid]) {
+      const e = HX.midiTools.SCALES[sid];
+      intervals = Array.isArray(e) ? e : (Array.isArray(e.intervals) ? e.intervals : (Array.isArray(e.notes) ? e.notes : intervals));
+    }
+    return { root: ((Number(sk.root) || 0) % 12 + 12) % 12, intervals };
+  }
+
+  function _snapToScale(pitch, sc) {
+    const p = clamp(Math.round(pitch), MIN_PITCH, MAX_PITCH);
+    const iv = sc.intervals;
+    const r = sc.root;
+    const pc = ((p - r) % 12 + 12) % 12;
+    if (iv.includes(pc)) return p;
+    for (let d = 1; d <= 6; d++) {
+      if (p - d >= MIN_PITCH && iv.includes(((p - d - r) % 12 + 12) % 12)) return p - d;
+      if (p + d <= MAX_PITCH && iv.includes(((p + d - r) % 12 + 12) % 12)) return p + d;
+    }
+    return p;
+  }
+
+  function _stepInScale(pitch, steps, sc) {
+    const snapped = _snapToScale(pitch, sc);
+    if (!steps) return snapped;
+    const iv = sc.intervals;
+    const rel = snapped - sc.root;
+    const oct = Math.floor(rel / 12);
+    const pc = ((rel % 12) + 12) % 12;
+    const idx = Math.max(0, iv.indexOf(pc));
+    const tot = oct * iv.length + idx + Math.round(steps);
+    const nOct = Math.floor(tot / iv.length);
+    const nDeg = ((tot % iv.length) + iv.length) % iv.length;
+    return clamp(sc.root + nOct * 12 + iv[nDeg], MIN_PITCH, MAX_PITCH);
+  }
+
+  /* ── Live 12 MIDI Transforms: Ornament, Span, Connect, Glissando ── */
   function ornament(notes, opts) {
     const o = opts || {};
     const list = (notes || []).map(cloneNoteFull);
@@ -412,36 +450,66 @@
     const lenBeats = Math.max(MIN_LEN, Number(o.lenBeats != null ? o.lenBeats : offsetBeats));
     const pitchOffset = Math.round(Number(o.pitchOffset != null ? o.pitchOffset : 0));
     const velScale = clamp(Number(o.velScale != null ? o.velScale : 0.65), 0.1, 1.5);
+    const hits = clamp(Math.round(Number(o.flamHits != null ? o.flamHits : 1)), 1, 4);
+    const useScale = !!o.useScale;
+    const trill = !!o.trill;
+    const sc = useScale ? _resolveScale() : null;
     const added = [];
     for (let i = 0; i < idxs.length; i++) {
       const src = list[idxs[i]];
-      const graceT = Math.max(0, src.t - offsetBeats);
-      const gracePitch = clamp(src.pitch + pitchOffset, MIN_PITCH, MAX_PITCH);
-      const graceVel = clamp(Math.round((src.vel != null ? src.vel : 100) * velScale), 1, 127);
-      const graceLen = Math.max(MIN_LEN, Math.min(lenBeats, Math.max(MIN_LEN, src.t - graceT) || lenBeats));
-      const grace = {
-        noteId: 'orn_' + Date.now() + '_' + i,
-        t: graceT,
-        len: graceLen,
-        pitch: gracePitch,
-        vel: graceVel,
-        channel: typeof src.channel === 'number' ? src.channel : 1,
-      };
-      added.push(grace);
+      for (let hIdx = 0; hIdx < hits; hIdx++) {
+        const mult = hits - hIdx;
+        const graceT = Math.max(0, src.t - offsetBeats * mult);
+        const stepOff = trill ? ((hIdx % 2 === 0) ? (pitchOffset || 1) : 0) : pitchOffset;
+        const gracePitch = useScale
+          ? _stepInScale(src.pitch, stepOff, sc)
+          : clamp(src.pitch + stepOff, MIN_PITCH, MAX_PITCH);
+        const ramp = hits > 1 ? (0.55 + 0.45 * ((hIdx + 1) / hits)) : 1;
+        const graceVel = clamp(Math.round((src.vel != null ? src.vel : 100) * velScale * ramp), 1, 127);
+        const graceLen = Math.max(MIN_LEN, Math.min(lenBeats, Math.max(MIN_LEN, offsetBeats)));
+        added.push({
+          noteId: 'orn_' + Date.now() + '_' + i + '_' + hIdx,
+          t: graceT,
+          len: graceLen,
+          pitch: gracePitch,
+          vel: graceVel,
+          channel: typeof src.channel === 'number' ? src.channel : 1,
+        });
+      }
     }
     const afterNotes = list.concat(added).sort((a, b) => a.t - b.t || a.pitch - b.pitch);
-    return { kind: 'add', label: 'Ornament', added, afterNotes };
+    return { kind: 'add', label: trill ? 'Ornament (Trill)' : 'Ornament', added, afterNotes };
   }
 
   function span(notes, opts) {
     const o = opts || {};
     const list = (notes || []).map(cloneNoteFull);
     const idxs = targetIndices(list, o.selectedIds);
+    const mode = String(o.mode || 'stretch').toLowerCase();
     const factor = clamp(Number(o.factor != null ? o.factor : 1.5), 0.05, 16);
+    const targetLen = Math.max(MIN_LEN, Number(o.targetBeats != null ? o.targetBeats : 0.5));
+    const deltaBeats = Number(o.offsetBeats != null ? o.offsetBeats : 0);
+    const variation = clamp(Number(o.variation != null ? o.variation : 0), 0, 1);
+    const sorted = idxs.slice().sort((a, b) => list[a].t - list[b].t || list[a].pitch - list[b].pitch);
     const edits = [];
-    for (let i = 0; i < idxs.length; i++) {
-      const n = list[idxs[i]];
-      const newLen = Math.max(MIN_LEN, n.len * factor);
+    for (let si = 0; si < sorted.length; si++) {
+      const n = list[sorted[si]];
+      let newLen = n.len;
+      if (mode === 'tenuto') {
+        newLen = targetLen;
+      } else if (mode === 'legato') {
+        const nextIdx = sorted.slice(si + 1).find((j) => list[j].t > n.t + 1e-6);
+        newLen = nextIdx != null ? Math.max(MIN_LEN, list[nextIdx].t - n.t) : n.len;
+      } else if (mode === 'offset') {
+        newLen = Math.max(MIN_LEN, n.len + deltaBeats);
+      } else {
+        newLen = Math.max(MIN_LEN, n.len * factor);
+      }
+      if (variation > 0) {
+        const hash = Math.sin((si + 1) * 12.9898 + n.pitch * 78.233) * 43758.5453;
+        const r = (hash - Math.floor(hash)) * 2 - 1;
+        newLen = Math.max(MIN_LEN, newLen * (1 + r * variation * 0.5));
+      }
       if (Math.abs(newLen - n.len) > 1e-9) {
         n.len = newLen;
         if (n.noteId) edits.push({ noteId: n.noteId, lengthBeats: newLen });
@@ -456,8 +524,13 @@
     const idxs = targetIndices(list, o.selectedIds);
     const maxGap = o.maxGapBeats != null ? Math.max(0, Number(o.maxGapBeats)) : Infinity;
     const samePitchOnly = !!o.samePitchOnly;
+    const passingNotes = !!o.passingNotes;
+    const rate = Math.max(MIN_LEN, Number(o.rate != null ? o.rate : 0.25));
+    const density = clamp(Number(o.density != null ? o.density : 1), 0.1, 1);
+    const sc = (o.useScale !== false) ? _resolveScale() : null;
     const sorted = idxs.slice().sort((a, b) => list[a].t - list[b].t || list[a].pitch - list[b].pitch);
     const edits = [];
+    const added = [];
     for (let i = 0; i < sorted.length - 1; i++) {
       const cur = list[sorted[i]];
       let next = null;
@@ -469,14 +542,80 @@
         break;
       }
       if (!next) continue;
-      const gap = next.t - (cur.t + cur.len);
+      const gapStart = cur.t + cur.len;
+      const gap = next.t - gapStart;
       if (gap > 1e-9 && gap <= maxGap) {
-        const newLen = Math.max(MIN_LEN, next.t - cur.t);
-        cur.len = newLen;
-        if (cur.noteId) edits.push({ noteId: cur.noteId, lengthBeats: newLen });
+        if (passingNotes && gap >= rate * 0.99) {
+          const steps = Math.max(1, Math.floor(gap / rate));
+          for (let k = 0; k < steps; k++) {
+            if (density < 1 && ((k + i) % Math.max(1, Math.round(1 / density))) !== 0) continue;
+            const frac = (k + 1) / (steps + 1);
+            const rawPitch = Math.round(cur.pitch + (next.pitch - cur.pitch) * frac);
+            const pitch = sc ? _snapToScale(rawPitch, sc) : clamp(rawPitch, MIN_PITCH, MAX_PITCH);
+            const vel = clamp(Math.round(((cur.vel || 96) + (next.vel || 96)) * 0.45), 1, 127);
+            added.push({
+              noteId: 'conn_' + Date.now() + '_' + i + '_' + k,
+              t: Number((gapStart + k * rate).toFixed(6)),
+              len: Math.max(MIN_LEN, Math.min(rate * 0.95, next.t - (gapStart + k * rate))),
+              pitch,
+              vel,
+              channel: typeof cur.channel === 'number' ? cur.channel : 1,
+            });
+          }
+        } else {
+          const newLen = Math.max(MIN_LEN, next.t - cur.t);
+          cur.len = newLen;
+          if (cur.noteId) edits.push({ noteId: cur.noteId, lengthBeats: newLen });
+        }
       }
     }
+    if (added.length) {
+      const afterNotes = list.concat(added).sort((a, b) => a.t - b.t || a.pitch - b.pitch);
+      return { kind: 'add', label: 'Connect (Passing Notes)', added, edits, afterNotes };
+    }
     return { kind: 'edit', label: 'Connect', edits, afterNotes: list };
+  }
+
+  function glissando(notes, opts) {
+    const o = opts || {};
+    const list = (notes || []).map(cloneNoteFull);
+    const idxs = targetIndices(list, o.selectedIds);
+    const useScale = o.useScale !== false;
+    const sc = useScale ? _resolveScale() : null;
+    const rate = Math.max(MIN_LEN, Number(o.rate != null ? o.rate : 0.125));
+    const sorted = idxs.slice().sort((a, b) => list[a].t - list[b].t || list[a].pitch - list[b].pitch);
+    const added = [];
+    for (let i = 0; i < sorted.length - 1; i++) {
+      const a = list[sorted[i]];
+      const b = list[sorted[i + 1]];
+      if (b.t <= a.t + MIN_LEN || a.pitch === b.pitch) continue;
+      const spanBeats = b.t - a.t;
+      const dir = b.pitch > a.pitch ? 1 : -1;
+      const pitches = [];
+      let p = a.pitch;
+      while (p !== b.pitch && pitches.length < 48) {
+        p = useScale ? _stepInScale(p, dir, sc) : clamp(p + dir, MIN_PITCH, MAX_PITCH);
+        if ((dir > 0 && p >= b.pitch) || (dir < 0 && p <= b.pitch)) break;
+        if (!pitches.length || pitches[pitches.length - 1] !== p) pitches.push(p);
+      }
+      if (!pitches.length) continue;
+      const stepDur = Math.max(MIN_LEN, Math.min(rate, spanBeats / (pitches.length + 1)));
+      for (let k = 0; k < pitches.length; k++) {
+        const frac = (k + 1) / (pitches.length + 1);
+        const t = Number((a.t + frac * spanBeats).toFixed(6));
+        const vel = clamp(Math.round((a.vel || 90) + ((b.vel || 90) - (a.vel || 90)) * frac), 1, 127);
+        added.push({
+          noteId: 'gliss_' + Date.now() + '_' + i + '_' + k,
+          t,
+          len: Math.max(MIN_LEN, stepDur * 0.95),
+          pitch: pitches[k],
+          vel,
+          channel: typeof a.channel === 'number' ? a.channel : 1,
+        });
+      }
+    }
+    const afterNotes = list.concat(added).sort((a, b) => a.t - b.t || a.pitch - b.pitch);
+    return { kind: 'add', label: 'Glissando', added, afterNotes };
   }
 
   /* ── Expression Lane Backdrop: quartile shading, hairlines, beat/bar grid & scale ticks ── */
@@ -872,6 +1011,7 @@
     ornament,
     span,
     connect,
+    glissando,
     drawLaneGrid,
     mountExpressionLanes,
     laneWriteArgs,

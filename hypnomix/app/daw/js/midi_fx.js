@@ -22,6 +22,38 @@
     chromatic: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
   };
 
+  function resolveScaleIntervals(mode) {
+    if (HX.midiTools && HX.midiTools.SCALES && HX.midiTools.SCALES[mode]) {
+      const entry = HX.midiTools.SCALES[mode];
+      if (Array.isArray(entry)) return entry;
+      if (Array.isArray(entry.intervals)) return entry.intervals;
+      if (Array.isArray(entry.notes)) return entry.notes;
+    }
+    return SCALES[mode] || SCALES.major;
+  }
+
+  function getActiveSongScale(params) {
+    const sk = (typeof HX.getSongKey === 'function' ? HX.getSongKey() : null) || {};
+    const root = typeof sk.root === 'number' ? sk.root : (Number(params && params.root) || 0);
+    const mode = (sk.scaleId && sk.scaleId !== 'none') ? sk.scaleId : ((params && params.mode) || 'major');
+    return { root: ((root % 12) + 12) % 12, mode, intervals: resolveScaleIntervals(mode) };
+  }
+
+  function stepPitchInScale(pitch, degreeSteps, root, mode) {
+    const intervals = resolveScaleIntervals(mode);
+    if (!intervals || !intervals.length || degreeSteps === 0) return clamp(Math.round(pitch), 0, 127);
+    const snapped = snapPitch(pitch, root, mode);
+    const rel = snapped - root;
+    const oct = Math.floor(rel / 12);
+    const pc = ((rel % 12) + 12) % 12;
+    let degIdx = intervals.indexOf(pc);
+    if (degIdx < 0) degIdx = 0;
+    const totalDeg = oct * intervals.length + degIdx + Math.round(degreeSteps);
+    const newOct = Math.floor(totalDeg / intervals.length);
+    const newDeg = ((totalDeg % intervals.length) + intervals.length) % intervals.length;
+    return clamp(root + newOct * 12 + intervals[newDeg], 0, 127);
+  }
+
   const CATALOG = [
     {
       type: 'arpeggiator',
@@ -51,12 +83,20 @@
         { key: 'shift2', label: 'Shift 2', kind: 'range', min: -24, max: 24, step: 1, def: 7, unit: 'st' },
         { key: 'shift3', label: 'Shift 3', kind: 'range', min: -24, max: 24, step: 1, def: 0, unit: 'st' },
         { key: 'shift4', label: 'Shift 4', kind: 'range', min: -24, max: 24, step: 1, def: 0, unit: 'st' },
+        { key: 'useScale', label: 'Scale Aware', kind: 'select', options: [
+          { value: 'off', label: 'Chromatic (st)' },
+          { value: 'song', label: 'Song Scale (deg)' },
+        ], def: 'off' },
       ],
     },
     {
       type: 'scale',
       name: 'Scale',
       params: [
+        { key: 'useScale', label: 'Source', kind: 'select', options: [
+          { value: 'off', label: 'Manual' },
+          { value: 'song', label: 'Use Song Scale' },
+        ], def: 'off' },
         { key: 'root', label: 'Root', kind: 'select', options: NOTE_NAMES.map((n, i) => ({ value: String(i), label: n })), def: 0, numeric: true },
         { key: 'mode', label: 'Mode', kind: 'select', options: [
           { value: 'major', label: 'Major' },
@@ -101,6 +141,10 @@
       name: 'Pitch',
       params: [
         { key: 'semitones', label: 'Pitch', kind: 'range', min: -48, max: 48, step: 1, def: 0, unit: 'st' },
+        { key: 'useScale', label: 'Scale Aware', kind: 'select', options: [
+          { value: 'off', label: 'Chromatic (st)' },
+          { value: 'song', label: 'Song Scale (deg)' },
+        ], def: 'off' },
       ],
     },
     {
@@ -403,6 +447,8 @@
   /* ── 2. Chord ── */
   function applyChord(notes, params) {
     const list = cloneNotes(notes);
+    const useScale = params && params.useScale === 'song';
+    const sc = useScale ? getActiveSongScale(params) : null;
     const shifts = [
       Math.round(Number(params && params.shift1) || 0),
       Math.round(Number(params && params.shift2) || 0),
@@ -415,7 +461,7 @@
       out.push(n);
       const seen = new Set([n.pitch]);
       for (const s of shifts) {
-        const p = n.pitch + s;
+        const p = useScale ? stepPitchInScale(n.pitch, s, sc.root, sc.mode) : (n.pitch + s);
         if (p < 0 || p > 127 || seen.has(p)) continue;
         seen.add(p);
         out.push(cloneNote({
@@ -433,7 +479,7 @@
 
   /* ── 3. Scale ── */
   function snapPitch(pitch, root, mode) {
-    const intervals = SCALES[mode] || SCALES.major;
+    const intervals = resolveScaleIntervals(mode);
     const r = ((Math.round(Number(root) || 0) % 12) + 12) % 12;
     const p = clamp(Math.round(pitch), 0, 127);
     const pc = ((p - r) % 12 + 12) % 12;
@@ -454,8 +500,10 @@
   }
 
   function applyScale(notes, params) {
-    const root = Number(params && params.root) || 0;
-    const mode = (params && params.mode) || 'major';
+    const useSong = params && params.useScale === 'song';
+    const sc = useSong ? getActiveSongScale(params) : null;
+    const root = useSong ? sc.root : (Number(params && params.root) || 0);
+    const mode = useSong ? sc.mode : ((params && params.mode) || 'major');
     return cloneNotes(notes).map((n) => {
       n.pitch = snapPitch(n.pitch, root, mode);
       return n;
@@ -501,8 +549,10 @@
   /* ── 6. Pitch ── */
   function applyPitch(notes, params) {
     const semitones = clamp(Math.round(Number(params && params.semitones) || 0), -48, 48);
+    const useScale = params && params.useScale === 'song';
+    const sc = useScale ? getActiveSongScale(params) : null;
     return cloneNotes(notes).map((n) => {
-      n.pitch = clamp(n.pitch + semitones, 0, 127);
+      n.pitch = useScale ? stepPitchInScale(n.pitch, semitones, sc.root, sc.mode) : clamp(n.pitch + semitones, 0, 127);
       return n;
     });
   }
