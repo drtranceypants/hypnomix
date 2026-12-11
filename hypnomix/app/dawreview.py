@@ -17,6 +17,7 @@
                                band in Hz (`band`, null when the finding names no frequencies)
   POST /api/dawreview/decide   {dir, id, decision: approve|skip|change|clear, note, amount}: the same decisions.json
                                as `hypnomix fix --decide` and the Songs review
+  POST /api/dawreview/recs_save|recs_apply|recs_undo   Quick Mix & Master's plug-in checklist (hypnomix/app/dawrecs.py)
   POST /api/dawreview/apply    {dir}: `hypnomix fix SCAN --approved --out "<snapshot> (HypnoMix).ardour"` in the
                                session folder (a new snapshot; the original is never written)
   POST /api/dawreview/abset    {dir}: `hypnomix abset SCAN --out "<snapshot> (A-B).ardour"` (workflow/abset_ardour.py): one
@@ -413,6 +414,8 @@ def start_scan(srv, save=True, only=None, options=None, scan_mode=None):
         scan_cmd += ["--mix", str(mix)]
     for g in only_clean:
         scan_cmd += ["--only", g]
+    if resolved_mode == "quick_mix":
+        scan_cmd.append("--quick-mix")      # also leaves out the small-speaker translation check (the slowest of the mix tools)
     for pr in pitch_roles:
         scan_cmd += ["--pitch-roles", pr]
     for pt in pitch_tracks:
@@ -704,6 +707,9 @@ def findings(srv, d):
     p.update(tempo=tempo, bpb=bpb, mix=meta.get("mix", ""), scanned=meta.get("when"), applied=applied_ids(log),
              clip_warning=clip_warn, live_applied=live_applied_summary(load_live_applied(d)),
              scan_mode=meta.get("scan_mode") or ("mastering" if meta.get("mix") else "quick"))
+    if p["scan_mode"] == "quick_mix":        # the plug-ins worth adding, each with a tick (hypnomix/app/dawrecs.py)
+        from hypnomix.app import dawrecs
+        p["recommendations"] = dawrecs.recommendations(srv, d, p.get("source") or meta.get("session") or "")
     return p
 
 
@@ -1157,6 +1163,19 @@ def handle_post(srv, path, body):
             return 200, start_scan(srv, body.get("save") is True, only=only, options=options, scan_mode=scan_mode)
         except Unsaved:
             return 409, {"error": "unsaved", "dirty": True}
+    if path == "/api/dawreview/recs_save":                 # the ticks the person cleared (kept per scan folder)
+        from hypnomix.app import dawrecs
+        d = srv.scan_dir(srv.need(body, "dir"))
+        items = body.get("unchecked")
+        if not isinstance(items, list):
+            raise ValueError("unchecked must be a list of {track, id}")
+        return 200, {"ok": True, "unchecked": dawrecs.save_unchecked(d, items)}
+    if path == "/api/dawreview/recs_apply":                 # add the ticked plug-ins to the open session
+        from hypnomix.app import dawrecs
+        return 200, dawrecs.apply(srv, body)
+    if path == "/api/dawreview/recs_undo":
+        from hypnomix.app import dawrecs
+        return 200, dawrecs.undo(srv, body)
     if path == "/api/dawreview/decide":
         from hypnomix.workflow import review as R
         from hypnomix.workflow import oversight as O

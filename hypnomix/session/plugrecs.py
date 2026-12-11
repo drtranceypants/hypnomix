@@ -457,8 +457,10 @@ def _catalogue_items(catalogue):
     return {i["id"]: i for i in catalogue}
 
 
-def plan(proj, found, roles=None, findings=None, with_defaults=None, catalogue=None, source=""):
-    """The recommendations as the dict that goes into plugrecs.json."""
+def plan(proj, found, roles=None, findings=None, with_defaults=None, catalogue=None, source="", keep_open=False):
+    """The recommendations as the dict that goes into plugrecs.json. With `keep_open` every track also carries
+    `open_jobs` (what it still needs, with the reason, even when no plug-in could be named for it) and a track with
+    only such jobs is listed too (the Quick Mix & Master checklist answers them with HypnoMix's own plug-ins)."""
     from hypnomix.project.model import Track
     daw = proj.daw if proj.daw in HOSTS else "live"
     roles = roles or {}
@@ -518,11 +520,12 @@ def plan(proj, found, roles=None, findings=None, with_defaults=None, catalogue=N
                 covered |= {"eq", "compressor", "limiter", "meter"} if daw == "live" else {"meter"}
         if any(re.search(r"hypnomixprobe", PL.norm(n)) for n in names):
             covered.add("meter")
-        recs = []
+        recs, open_jobs = [], []
         for job in JOBS:
             if job not in needs or job in covered:
                 continue
             why, because = list(needs[job][0]), needs[job][1]
+            open_jobs.append(dict(job=job, why=" ".join(why)))
             if with_defaults and daw == "ardour" and t.kind != "midi" and job in ("eq", "compressor"):
                 where = "Main" if is_main else "this track"
                 why.insert(0, f"The copy has an {STOCK['ardour'][job]} at its neutral setting on {where}; set it or swap it.")
@@ -552,9 +555,12 @@ def plan(proj, found, roles=None, findings=None, with_defaults=None, catalogue=N
                 continue                                 # nothing to name: a recommendation with no option is noise
             recs.append(dict(job=job, label=LABEL[job], why=" ".join(why), because=because,
                              installed=inst, stock=stock, store=store))
-        if recs:
-            out_tracks.append(dict(track="Main" if is_main else t.name, role=role, kind="master" if is_main else t.kind,
-                                   has=[device_name(d) for d in t.devices], recs=recs))
+        if recs or (keep_open and open_jobs):
+            row = dict(track="Main" if is_main else t.name, role=role, kind="master" if is_main else t.kind,
+                       has=[device_name(d) for d in t.devices], recs=recs)
+            if keep_open:
+                row["open_jobs"] = open_jobs
+            out_tracks.append(row)
     return dict(version=1, source=source, daw=daw, installed_count=len(products), with_defaults=with_defaults,
                 nothing_more=not out_tracks, tracks=out_tracks)
 

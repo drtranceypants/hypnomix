@@ -845,9 +845,27 @@ def g_mix(als, od, a, tempo=None, mix_path=None):
     work_mix = _prepare_scan_audio(orig_mix, od, sub="mix-source") if mix_path is None else Path(mix)
     mix_str = str(work_mix)
     findings = []
-    for n, (tool, args) in enumerate([("measure", [mix_str, "--out", od / "raw" / "measure"]), ("qc", [mix_str]),
-                                      ("translate", [mix_str])], 1):
-        code, out = hx(tool, *args)
+    tools = [("measure", [mix_str, "--out", od / "raw" / "measure"]), ("qc", [mix_str]), ("translate", [mix_str])]
+    fast = bool(getattr(a, "quick_mix", False))
+    if fast:                            # Quick Mix & Master: the translation listen is a nice-to-have, never a fix
+        tools = tools[:2]
+
+    def _sections():
+        """The section check, run beside the three tools (each is a separate process, so they overlap well)."""
+        from hypnomix.session import automation as aa
+        from hypnomix.ears import sections as SE
+        t = tempo
+        if t is None and Path(als).is_file() and Path(als).suffix.lower() == ".als":
+            t = float(aa.load(als).getroot().find(".//Tempo/Manual").get("Value"))
+        if not t:
+            return None
+        return SE.analyse(mix_str, bpm=t)
+
+    with ThreadPoolExecutor(max_workers=len(tools) + 1) as ex:     # one wait for the slowest, not the sum of four
+        sec_future = ex.submit(_sections)
+        tool_futures = [ex.submit(hx, tool, *args) for tool, args in tools]
+        done = [f.result() for f in tool_futures]
+    for n, ((tool, _), (code, out)) in enumerate(zip(tools, done), 1):
         out = strip_warnings(out)
         save(od / "raw" / f"{tool}.txt", out)
         if tool == "measure":
@@ -856,17 +874,15 @@ def g_mix(als, od, a, tempo=None, mix_path=None):
         findings.append(dict(id=f"mix-{n}", tool=tool, kind=tool, severity=sev, track="mix", where="",
                              problem=f"{tool} of the mix" + (" FAILED release checks" if sev == "high" else ""),
                              fix=out.strip()[:1500], applies="manual" if sev == "high" else "info"))
-    notes = []
+    notes = ["mix: the translation check (how it sounds on small speakers) is left out of a Quick Mix & Master scan; "
+             "run the Mastering scan for it"] if fast else []
     if profile_wanted(a):               # the mix against the person's OWN ranges, from the numbers measure just wrote
-        f, notes = profile_check(od / "raw" / "measure" / (work_mix.stem + ".json"), skip={x["id"] for x in findings})
+        f, pnotes = profile_check(od / "raw" / "measure" / (work_mix.stem + ".json"), skip={x["id"] for x in findings})
         findings += f
+        notes += pnotes
     try:  # sections: needs the tempo, which a set knows
-        from hypnomix.session import automation as aa
-        from hypnomix.ears import sections as SE
-        if tempo is None and Path(als).is_file() and Path(als).suffix.lower() == ".als":
-            tempo = float(aa.load(als).getroot().find(".//Tempo/Manual").get("Value"))
-        if tempo:
-            r = SE.analyse(mix_str, bpm=tempo)
+        r = sec_future.result()
+        if r is not None:
             save(od / "raw" / "sections.json", json.dumps(r, indent=1, default=str))
             findings += [f for f in r["findings"] if f.get("severity") != "info"]
     except Exception as e:
