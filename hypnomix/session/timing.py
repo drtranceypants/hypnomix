@@ -134,28 +134,84 @@ def slot_kind(key12):
 
 
 # ---------------------------------------------------------------- onsets per clip
+ONSET_CACHE_VERSION = "on1"
+_ONSET_MEM = {}
+
+
+def _onset_cache(key, compute):
+    """(file seconds, strength) arrays for `key`, from memory, from disk (<home>/cache/timing-onsets, keyed on the
+    file's size and modification time and the stretch of audio), or computed by `compute()` and stored. The numbers
+    are the detector's own, unchanged: a cache hit is the same answer, without reading or analysing the audio."""
+    import hashlib
+    if key in _ONSET_MEM:
+        return _ONSET_MEM[key]
+    try:
+        from hypnomix.core import atomic
+        cf = atomic.cache_root() / "timing-onsets" / (hashlib.sha1(repr(key).encode()).hexdigest()[:24] + ".npz")
+    except Exception:
+        cf = None
+    if cf is not None:
+        try:
+            with np.load(cf) as z:
+                _ONSET_MEM[key] = (z["secs"], z["strength"])
+                return _ONSET_MEM[key]
+        except Exception:
+            pass
+    secs, strength = compute()
+    _ONSET_MEM[key] = (secs, strength)
+    if cf is not None:
+        try:
+            cf.parent.mkdir(parents=True, exist_ok=True)
+            tmp = cf.with_name(cf.name + f".{os.getpid()}.tmp")
+            with open(tmp, "wb") as f:
+                np.savez(f, secs=secs, strength=strength)
+            os.replace(tmp, cf)
+        except Exception:
+            pass
+    return secs, strength
+
+
 def clip_onsets(ci, tempo):
     """Onsets (arrangement beats, strength, file seconds) heard from one clip."""
-    y, sr, _ = sm.load_audio(ci["path"])
+    import soundfile as sf
+    path = ci["path"]
+    try:
+        info = sf.info(str(path))
+        sr, n_frames = info.samplerate, info.frames
+    except Exception:                       # not a plain file on disk: read it whole, as before
+        y0, sr, _ = sm.load_audio(path)
+        n_frames = len(y0)
     span_b = np.array([ci["start"], ci["end"]])
     s0, s1 = sm.file_seconds(ci, span_b, tempo)
     if ci["loop_on"] or s1 <= s0:
         # looping clips: map each repeat separately is not supported for fixes; analyse the first pass
         s1 = max(s1, s0 + 0.5)
-    a, b = max(0, int(s0 * sr) - int(0.05 * sr)), min(len(y), int(s1 * sr) + int(0.05 * sr))
-    seg = y[a:b].mean(1)            # the clip's own stretch of the file only (the mean of a row never depends on another row)
-    if len(seg) < sr // 2:
+    a, b = max(0, int(s0 * sr) - int(0.05 * sr)), min(n_frames, int(s1 * sr) + int(0.05 * sr))
+    if b - a < sr // 2:
         return []
-    seg = librosa.resample(seg, orig_sr=sr, target_sr=SR_O) if sr != SR_O else seg
-    env = librosa.onset.onset_strength(y=seg, sr=SR_O, hop_length=HOP_O)
-    frames = librosa.onset.onset_detect(onset_envelope=env, sr=SR_O, hop_length=HOP_O,
-                                        backtrack=True, units="frames")
-    if not len(frames):
+
+    def compute():
+        y, sr_, _ = sm.load_audio(path)
+        seg = y[a:b].mean(1)            # the clip's own stretch of the file only (the mean of a row never depends on another row)
+        seg = librosa.resample(seg, orig_sr=sr_, target_sr=SR_O) if sr_ != SR_O else seg
+        env = librosa.onset.onset_strength(y=seg, sr=SR_O, hop_length=HOP_O)
+        frames = librosa.onset.onset_detect(onset_envelope=env, sr=SR_O, hop_length=HOP_O,
+                                            backtrack=True, units="frames")
+        if not len(frames):
+            return np.zeros(0), np.zeros(0)
+        peaks = librosa.onset.onset_detect(onset_envelope=env, sr=SR_O, hop_length=HOP_O,
+                                           backtrack=False, units="frames")
+        strength = np.array([env[p] for p in peaks[: len(frames)]])
+        return a / sr_ + frames * HOP_O / SR_O, strength
+
+    try:
+        st = Path(path).stat()
+        key = (ONSET_CACHE_VERSION, str(path), st.st_size, st.st_mtime_ns, a, b, SR_O, HOP_O)
+    except OSError:
+        key = None
+    secs, strength = _onset_cache(key, compute) if key else compute()
+    if not len(secs):
         return []
-    peaks = librosa.onset.onset_detect(onset_envelope=env, sr=SR_O, hop_length=HOP_O,
-                                       backtrack=False, units="frames")
-    strength = np.array([env[p] for p in peaks[: len(frames)]])
-    secs = a / sr + frames * HOP_O / SR_O
     # file seconds -> clip beats -> arrangement beats (inverse of the warp map)
     beats = file_to_arr(ci, secs, tempo)
     keep = (beats >= ci["start"]) & (beats < ci["end"])
@@ -187,6 +243,29 @@ def arr_to_clipbeat(ci, arr_beats):
     return content_start(ci) + (np.asarray(arr_beats, dtype=float) - ci["start"])
 
 
+def prefetch_onsets(audio, als_dir, tempo, notes):
+    """{id(clip element): found} for every enabled clip whose audio exists, measured on a few threads at once (the
+    FFTs and BLAS calls release the interpreter lock). Clips are measured by the same function either way."""
+    from concurrent.futures import ThreadPoolExecutor
+    jobs = []
+    for _, t in audio:
+        ev = t.find("./DeviceChain/MainSequencer/Sample/ArrangerAutomation/Events")
+        if ev is None:
+            continue
+        for c in ev.findall("AudioClip"):
+            ci = sm.clip_info(c, als_dir, tempo)
+            if not ci["disabled"] and ci["path"].exists():
+                jobs.append((c, ci))
+    if len(jobs) < 4:
+        return {}
+    workers = max(1, min(8, (os.cpu_count() or 2)))
+    for _, ci in jobs[:1]:                    # the first clip warms the JIT-compiled parts once, before the threads start
+        clip_onsets(ci, tempo)
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        res = list(ex.map(lambda j: clip_onsets(j[1], tempo), jobs))
+    return {id(c): r for (c, _), r in zip(jobs, res)}
+
+
 # ---------------------------------------------------------------- analysis
 def analyse(root, als_dir, names, to_grid, include_off=False, melodic=(), bass=None, drums=None):
     tempo = float(root.find(".//Tempo/Manual").get("Value"))
@@ -208,6 +287,7 @@ def analyse(root, als_dir, names, to_grid, include_off=False, melodic=(), bass=N
                  or (_re.search(DRUMS_RE, n, _re.I) and n not in bass)}
     bass, drums = set(bass), set(drums)
     notes["bass"], notes["drums"] = sorted(bass), sorted(drums)
+    pre = prefetch_onsets(audio, als_dir, tempo, notes)      # every clip's onsets, several at once (cached ones cost nothing)
     for tname, t in audio + midi:
         if t.tag == "MidiTrack":
             hits = midi_hits(t)
@@ -235,7 +315,7 @@ def analyse(root, als_dir, names, to_grid, include_off=False, melodic=(), bass=N
             if not ci["path"].exists():
                 notes["missing"].add(str(ci["path"]))
                 continue
-            found = clip_onsets(ci, tempo)
+            found = pre[id(c)] if id(c) in pre else clip_onsets(ci, tempo)
             ci["all_onsets"] = sorted(h["sec"] for h in found)   # every onset, quiet ones too: the anchors of a fix
             for h in found:
                 h["clip"] = ci

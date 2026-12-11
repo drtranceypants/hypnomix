@@ -389,7 +389,10 @@ def g_timing(als, od, a, role):
     for t in drums:
         args += ["--drums", t]
     if not getattr(a, "no_clip_timing", False):         # whole clips out of time with the band (and vocal stacks): see session/cliptime
-        on_ = tracks_on(als)
+        try:
+            on_ = tracks_on(als)
+        except Exception:                                  # a set that can't be read here: every track counts
+            on_ = set(role)
         vocals = [t for t, r in role.items() if is_vocal(r["label"]) and t in on_ and "Group" not in r["label"]
                   and r["kind"] in ("Audio", "AudioTrack")]
         args += ["--clips"]

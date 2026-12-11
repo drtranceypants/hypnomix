@@ -232,7 +232,7 @@ class Command(unittest.TestCase):
                 sys.argv = base
                 with contextlib.redirect_stdout(buf):
                     T.main()
-                d = json.loads(js.read_text())
+                d = json.loads(js.read_text(encoding="utf-8"))
                 clip = [f for f in d["findings"] if f["kind"].startswith("clip-")]
                 self.assertTrue(d["clips"] and {f["track"] for f in clip} >= {"Guitar", "Voice C", "Keys"})
                 self.assertIn("clip placement", buf.getvalue())
