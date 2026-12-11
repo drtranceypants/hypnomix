@@ -75,15 +75,17 @@
     add('mode:advanced', 'Layout', 'Switch to Advanced Mode', 'Full pro DAW workspace with every button & tool', '', 'pro full mode advanced', () => {
       if (HX.layoutMode && HX.layoutMode.set) HX.layoutMode.set('advanced');
     });
-    const emuDefs = (HX.emulator && typeof HX.emulator.list === 'function' && HX.emulator.list()) || [
-      { id: 'default', name: 'HypnoMix Native Layout', description: 'Default HypnoMix Studio chrome', badge: 'Native' },
-      { id: 'ableton', name: 'Session-style Layout', description: 'Session/Arrange control bar & right-side track headers', badge: 'Session' },
-      { id: 'logic', name: 'Logic-style Layout', description: 'Dual Channel Strip Inspector, glass LCD & Smart Controls', badge: 'Logic-style' },
-      { id: 'pt', name: 'PT-style Layout', description: 'Edit/Mix tools, Smart Tool & dual-green counters', badge: 'PT-style' },
-      { id: 'gb', name: 'GB-style Layout', description: 'Wood/metal chrome, Quick Help & Smart Controls', badge: 'GB-style' },
-      { id: 'fl', name: 'FL-style Layout', description: 'PAT/SONG switch, Playlist tools & F5–F9 toolbar', badge: 'FL-style' },
-      { id: 'reaper', name: 'REAPER Layout', description: 'Action toolbar, Ripple Edit & compact TCP/MCP', badge: 'REAPER' },
-    ];
+    const emuDefs = (HX.emulator && Array.isArray(HX.emulator.EMULATORS) && HX.emulator.EMULATORS.length)
+      ? HX.emulator.EMULATORS
+      : [
+        { id: 'default', name: 'HypnoMix Native Layout', description: 'Default HypnoMix Studio chrome', badge: 'Native' },
+        { id: 'ableton', name: 'Session-style Layout', description: 'Session/Arrange control bar & right-side track headers', badge: 'Session' },
+        { id: 'logic', name: 'Logic-style Layout', description: 'Dual Channel Strip Inspector, glass LCD & Smart Controls', badge: 'Logic-style' },
+        { id: 'pt', name: 'PT-style Layout', description: 'Edit/Mix tools, Smart Tool & dual-green counters', badge: 'PT-style' },
+        { id: 'gb', name: 'GB-style Layout', description: 'Wood/metal chrome, Quick Help & Smart Controls', badge: 'GB-style' },
+        { id: 'fl', name: 'FL-style Layout', description: 'PAT/SONG switch, Playlist tools & F5–F9 toolbar', badge: 'FL-style' },
+        { id: 'reaper', name: 'Action-style Layout', description: 'Action toolbar, Ripple Edit & compact TCP/MCP', badge: 'Action' },
+      ];
     emuDefs.forEach((def) => {
       if (!def || !def.id) return;
       const lbl = def.name ? (def.name + (def.name.indexOf('Layout') < 0 ? ' Layout' : '')) : (def.id + ' Layout');
@@ -106,7 +108,7 @@
       if (typeof HX.toggleMetro === 'function') HX.toggleMetro();
       else clickSel('#btnMetro');
     });
-    add('act:capture', 'MIDI', 'Capture MIDI', 'Recover recently played MIDI notes without recording', '', 'retrospective record live 12', () => {
+    add('act:capture', 'MIDI', 'Capture MIDI', 'Recover recently played MIDI notes without recording', '', 'retrospective record midi capture', () => {
       if (HX.captureMidi && HX.captureMidi.capture) HX.captureMidi.capture({ autoCreateMidiTrack: true });
       else clickSel('#btnCaptureMidi');
     });
@@ -149,7 +151,7 @@
     add('act:dim', 'Monitor', 'Toggle Master Monitor Dim', 'Temporarily attenuate Master output level', '', 'quiet attenuate master', () => {
       if (typeof HX.toggleMonitorDim === 'function') HX.toggleMonitorDim();
     });
-    add('act:cpu', 'Mixer', 'Toggle Track Performance Impact (CPU)', 'Show/hide per-track DSP load bars in Mixer', 'C', 'cpu meter dsp load live 12', () => {
+    add('act:cpu', 'Mixer', 'Toggle Track Performance Impact (CPU)', 'Show/hide per-track DSP load bars in Mixer', 'C', 'cpu meter dsp load performance', () => {
       if (typeof HX.togglePerformanceImpact === 'function') HX.togglePerformanceImpact();
     });
     add('act:groove', 'Tools', 'Open Groove Drummer', 'Generate breathing multi-section drum parts & fills', '', 'drums beat pattern', () => {
@@ -418,7 +420,7 @@
     else listEl.innerHTML = '';
     if (countEl) countEl.textContent = curItems.length + (curItems.length === 1 ? ' command' : ' commands');
     if (!curItems.length) {
-      listEl.append(h('div.cmdp-empty', null, 'No matching commands — try "ableton", "export", "mono", or a track name.'));
+      listEl.append(h('div.cmdp-empty', null, 'No matching commands — try "mixer", "export", "mono", or a track name.'));
       return;
     }
     activeIdx = Math.max(0, Math.min(activeIdx, curItems.length - 1));

@@ -234,7 +234,7 @@
     }
     mxRow._gridH = nextH;
     for (const id in refs) { refs[id]._mw = 0; refs[id]._mh = 0; }
-    if (mx && (mx.scrollTop || 0) !== 0) mx.scrollTop = 0;
+    if (!userScrolledMx && mx && (mx.scrollTop || 0) !== 0) mx.scrollTop = 0;
   }
 
   HX.mountMixer = function () { root = HX.$('#viewMixer'); bindClearSolo(); render(); };
