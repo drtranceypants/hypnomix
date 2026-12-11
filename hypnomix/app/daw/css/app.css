@@ -5526,7 +5526,8 @@ html[data-ui-zoom="130"] .topbar-left .hx-more-btn { padding: 0 6px; font-size: 
   color: #ef4444;
 }
 
-#btnFollow.on {
+#btnFollow.on,
+#btnLoop.on {
   background: color-mix(in srgb, var(--acc) 18%, var(--bg2)) !important;
   color: var(--acc) !important;
   border-color: color-mix(in srgb, var(--acc) 55%, var(--line2)) !important;

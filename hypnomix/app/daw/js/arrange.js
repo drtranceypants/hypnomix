@@ -2890,7 +2890,15 @@
         ctx.fillStyle = 'rgba(0,0,0,.18)';
         ctx.fillRect(x, y + head - 1, w, 1);
       }
-      ctx.fillStyle = (emu === 'logic' || emu === 'gb') ? 'rgba(255,255,255,.94)' : emu === 'ableton' ? '#111111' : 'rgba(0,0,0,.78)';
+      const hexLum = (hx) => {
+        const m = /^#?([0-9a-f]{6})$/i.exec(String(hx || '').trim());
+        if (!m) return 0.5;
+        const n = parseInt(m[1], 16);
+        const r = ((n >> 16) & 255) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255;
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      const autoInk = hexLum(col) > 0.48 ? 'rgba(12,16,24,.92)' : 'rgba(255,255,255,.95)';
+      ctx.fillStyle = (emu === 'logic' || emu === 'gb') ? autoInk : emu === 'ableton' ? '#111111' : autoInk;
       ctx.font = colors.clipFont || ('600 9.5px ' + HX.css('--ui'));
       ctx.textBaseline = 'middle';
       const lblX = Math.max(x, 0) + 4;
@@ -3043,9 +3051,7 @@
       ctx.bezierCurveTo(outCurve.c1x, outCurve.c1y, outCurve.c2x, outCurve.c2y, outCurve.ex, outCurve.ey);
       ctx.stroke();
     }
-    const showFadeHandles = emu === 'default'
-      ? (sel || A.hover === c.id || (c.fadeIn || 0) > 0 || (c.fadeOut || 0) > 0 || draggingThis)
-      : (sel || A.hover === c.id || draggingThis);
+    const showFadeHandles = (sel || A.hover === c.id || draggingThis);
     if (c.kind === 'audio' && w > 16 && showFadeHandles) {
       const inCx = HX.clamp(x + Math.max(fi, 3), x + 3, x + w - 3);
       const outCx = HX.clamp(x + w - Math.max(fo, 3), x + 3, x + w - 3);
