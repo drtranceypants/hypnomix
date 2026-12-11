@@ -1997,8 +1997,9 @@ class Writer:
                 for ext in (".wav", ".aif", ".aiff", ".flac"):
                     target = (base + sfx + ext).lower()
                     p = have.get(target)
-                    if p is None:   # Live's "All Individual Tracks" export names each file "<export name> <track>.wav"
-                        hits = [q for k, q in have.items() if k.endswith((" " + base + sfx + ext).lower())]
+                    if p is None:   # Live's "All Individual Tracks" export names each file "<export name> [N-]<track>.wav"
+                        pat = re.compile(r"(?:^|[\s_-])(?:\d+[-\s]+)?" + re.escape((base + sfx + ext).lower()) + r"$")
+                        hits = [q for k, q in have.items() if pat.search(k)]
                         p = min(hits, key=lambda q: len(q.name)) if hits else None
                     if p is not None:
                         try:
@@ -2052,10 +2053,12 @@ class Writer:
                 cand_dirs.append((freeze_dir.stat().st_mtime, freeze_dir))
             except OSError:
                 pass
-        # Also auto-discover Ableton-exported reference stems in project/Desktop import-reference folders
+        # Also auto-discover Ableton-exported reference stems in project/Desktop import-reference & Stems folders
         song_stem = self.song["path"].stem
         ref_dirs = [
             als_dir / "import-reference",
+            Path.home() / "Desktop" / "HypnoMix" / song_stem / "Stems",
+            Path.home() / "Desktop" / "HypnoMix" / song_stem / "stems",
             Path.home() / "Desktop" / "HypnoMix" / song_stem / "import-reference",
         ]
         for rd in ref_dirs:
@@ -2245,7 +2248,7 @@ class Writer:
             if self.dry_midi_stems:
                 tr["_mpe_report_row"] = row
                 continue
-            path, why = self.find_stem(tr["name"])
+            path, _is_wet, why = self.find_track_stem(tr)
             row["why"] = why
             if path is not None:
                 row["stem_file"] = path.name

@@ -202,6 +202,46 @@ class TestAlsP0ImporterFixes(unittest.TestCase):
         swift_txt = (repo / "macapp" / "Hypnomix.swift").read_text(encoding="utf-8")
         self.assertIn("NSTemporaryDirectory()", swift_txt)
 
+    def test_mpe_stem_autodiscovery_and_numbered_export_matching(self):
+        import numpy as np
+        import soundfile as sf
+        from hypnomix.project import als2ardour as A2A
+
+        with tempfile.TemporaryDirectory(prefix="hypnomix-mpe-stem-") as td:
+            root = Path(td)
+            als_path = root / "Hollow.als"
+            als_path.write_bytes(b"")
+            ref_dir = root / "import-reference"
+            ref_dir.mkdir()
+            stem_wav = ref_dir / "Hollow ref 2-Equator2.wav"
+            sf.write(str(stem_wav), np.zeros((4800, 2), dtype=np.float32), 48000)
+
+            song = {"path": als_path, "tracks": [], "bpm": 106.0, "tempo": [], "meter": (4, 4)}
+            w = A2A.Writer(song, root / "out", 48000, lambda *a: None, dry_midi_stems=False)
+
+            # Matches both "2-Equator2" and unnumbered "Equator2" against "Hollow ref 2-Equator2.wav"
+            hit_num, why_num = w._match_stem_in_dir(ref_dir, "2-Equator2")
+            hit_plain, why_plain = w._match_stem_in_dir(ref_dir, "Equator2")
+            self.assertEqual(hit_num, stem_wav)
+            self.assertIsNone(why_num)
+            self.assertEqual(hit_plain, stem_wav)
+            self.assertIsNone(why_plain)
+
+            # add_mpe_extras auto-discovers stem even when dry_midi_stems=False and --stems is None
+            tr = dict(
+                A2A.mixer(None, "Equator2"),
+                kind="midi", live_id="tr-2", group=None, colour=0, devices=[], el=None,
+                delay=None, output=None, clips=[], take_lanes=0, session_clips=0,
+                return_index=None, sends=[], regions=0, notes=4,
+            )
+            tracks = [tr]
+            with mock.patch.object(w, "has_mpe", return_value=True):
+                w.add_mpe_extras(tracks)
+            self.assertEqual(len(tracks), 2)
+            self.assertEqual(tracks[1]["kind"], "audio")
+            self.assertEqual(tracks[1]["_stem_path"], stem_wav)
+            self.assertTrue(tr["muted"])
+
 
 if __name__ == "__main__":
     unittest.main()

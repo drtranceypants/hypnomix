@@ -5,8 +5,8 @@
 
 /* ── Top appbar Emulator / Layout menu button & dropdown ── */
 .emu-menu-btn {
-  font-weight: 600;
-  letter-spacing: 0.01em;
+  font-weight: 500;
+  letter-spacing: 0;
 }
 .emu-menu-btn.on {
   background: var(--bg3);

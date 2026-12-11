@@ -1326,21 +1326,51 @@
   padding: 0 2px;
 }
 
-.appbar-link {
+.appbar-link,
+#appNav.appbar a,
+#appNav.appbar .appbar-link,
+#appNav.appbar #btnSettings.settings-btn,
+#appNav.appbar .hx-more-btn {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: calc(21px * var(--chrome-scale, clamp(0.85, var(--ui-scale, 1.5), 1.32)));
-  padding: 0 calc(7px * var(--chrome-scale, clamp(0.85, var(--ui-scale, 1.5), 1.32)));
+  height: calc(22px * var(--chrome-scale, clamp(0.85, var(--ui-scale, 1.5), 1.32)));
+  padding: 0 clamp(5px, calc(6px * var(--chrome-scale, clamp(0.85, var(--ui-scale, 1.5), 1.32))), 8px);
   background: transparent;
   border: 1px solid transparent;
   border-radius: var(--r2, 5px);
   color: var(--tx2);
-  font-size: calc(11.5px * var(--chrome-scale, clamp(0.85, var(--ui-scale, 1.5), 1.32)));
+  font-family: var(--ui);
+  font-size: clamp(11px, calc(11.5px * var(--chrome-scale, clamp(0.85, var(--ui-scale, 1.5), 1.32))), 13px);
   font-weight: 500;
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
+}
+#appNav.appbar a.on {
+  color: var(--tx0);
+  background: var(--bg1);
+  border-color: var(--line);
+  font-weight: 600;
+}
+@media (max-width: 1360px) {
+  #appNav.appbar a,
+  #appNav.appbar .appbar-link,
+  #appNav.appbar #btnSettings.settings-btn,
+  #appNav.appbar .hx-more-btn {
+    padding: 0 5px;
+    font-size: 11.5px;
+  }
+}
+@media (max-width: 960px) {
+  #appNav.appbar a,
+  #appNav.appbar .appbar-link,
+  #appNav.appbar #btnSettings.settings-btn,
+  #appNav.appbar .hx-more-btn {
+    padding: 0 4px;
+    font-size: 11px;
+    height: 24px;
+  }
 }
 .appbar-link:hover:not(:disabled) {
   color: var(--tx0);

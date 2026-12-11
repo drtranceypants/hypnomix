@@ -688,16 +688,19 @@
       ? ((Number.isFinite(m.rmsL) ? m.rmsL : lDb) + (Number.isFinite(m.rmsR) ? m.rmsR : rDb)) * 0.5
       : null;
     const rmsDb = Number.isFinite(m.rms) ? m.rms : (rmsFromLR !== null ? rmsFromLR : (lDb + rDb) * 0.5);
-    const hasSignal = Math.max(rmsDb, pkDb, lDb, rDb) > -60;
+    /* Use instantaneous level (rms/L/R), never the 1.4s peak-hold m.pk, so silence between hits
+       does not keep visualizers falsely active and trigger synthetic fallback curves. */
+    const instDb = Math.max(rmsDb, lDb, rDb);
+    const hasSignal = instDb > -66;
     const monitoring = !!(track.rec || track.monitor === 'in' || track.monitor === 'input');
     const active = track.real ? (hasSignal && (playing || monitoring)) : (playing && hasSignal);
-    return { rmsDb, pkDb, lDb, rDb, active, playing, hasSignal };
+    return { rmsDb, pkDb, lDb, rDb, instDb, active, playing, hasSignal };
   }
 
   function hasSpectrumSignal(arr) {
     if (!arr || arr.length < 3) return false;
     for (let i = 0; i < arr.length; i++) {
-      if (Number.isFinite(arr[i]) && arr[i] > -84) return true;
+      if (Number.isFinite(arr[i]) && arr[i] > -88) return true;
     }
     return false;
   }
@@ -709,18 +712,25 @@
       const key = track.id + '/' + (device.real ? device.index : device.id);
       const st = HX.liveDevices.tapState.get(key);
       if (st && st.kind === 'spectrum') {
-        const preOk = hasSpectrumSignal(st.pre);
-        const postOk = hasSpectrumSignal(st.post);
-        if (preOk || postOk) {
-          return { pre: preOk ? st.pre : st.post, post: postOk ? st.post : st.pre };
+        const now = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+        const fresh = !st.lastAt || (now - st.lastAt) < 1200;
+        const hasPre = Array.isArray(st.pre) && st.pre.length > 2;
+        const hasPost = Array.isArray(st.post) && st.post.length > 2;
+        if (fresh && (hasPre || hasPost)) {
+          return {
+            pre: hasPre ? st.pre : st.post,
+            post: hasPost ? st.post : st.pre,
+            peak: Array.isArray(st.peak) && st.peak.length > 2 ? st.peak : null,
+            live: true,
+          };
         }
       }
     }
     if (device && Array.isArray(device._spectrum) && hasSpectrumSignal(device._spectrum)) {
-      return { pre: device._spectrum, post: null };
+      return { pre: device._spectrum, post: null, peak: null, live: true };
     }
     if (HX.liveMeters && track && HX.liveMeters[track.id] && hasSpectrumSignal(HX.liveMeters[track.id].spectrum)) {
-      return { pre: HX.liveMeters[track.id].spectrum, post: null };
+      return { pre: HX.liveMeters[track.id].spectrum, post: null, peak: null, live: true };
     }
     return null;
   }
@@ -1254,9 +1264,11 @@
   function setupEqVisualizer(root, track, device, opts) {
     const expanded = !!(opts && opts.expanded);
     const eqState = extractEqBands(device);
-    const preBins = new Float32Array(64).fill(-90);
-    const bins = new Float32Array(64).fill(-90);
-    const peaks = new Float32Array(64).fill(-90);
+    const preBins = new Float32Array(64).fill(-96);
+    const bins = new Float32Array(64).fill(-96);
+    const peaks = new Float32Array(64).fill(-96);
+    const liveSmooth = new Float32Array(64).fill(-96);
+    const livePeaks = new Float32Array(64).fill(-96);
     let lastSpec = bins;
 
     let hoverIdx = -1;
@@ -1925,17 +1937,20 @@
         ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
       });
 
-      /* 2. Real-time Post-EQ Spectrum Analyzer & Frozen Peak-Hold Reference (only while audio is actually playing) */
+      /* 2. Real-time Post-EQ Spectrum Analyzer & Peak-Hold Reference (only while audio is actually playing) */
       const eqLvl = readTrackLevel(track);
-      const livePair = eqLvl.active ? readLiveSpectrumPair(track, device) : null;
-      const liveSpec = livePair ? livePair.pre : null;
+      const isRealTrack = !!(track && track.real);
+      const livePair = (eqLvl.playing || eqLvl.active) ? readLiveSpectrumPair(track, device) : null;
       const bypassed = device.on === false;
+      const frameDt = clamp(dt || (1 / 60), 1 / 240, 0.1);
       let preData = null;
       let specData = null;
+      let peakData = null;
       if (livePair && livePair.pre && livePair.pre.length > 2) {
         preData = livePair.pre;
+        let rawSpec = null;
         if (bypassed) {
-          specData = livePair.pre;
+          rawSpec = livePair.pre;
         } else {
           /* Prefer engine's real post-EQ FFT tap when it differs from pre; otherwise shape real pre FFT with EQ curve */
           const rawPost = livePair.post;
@@ -1946,26 +1961,58 @@
             }
           }
           if (postDiffers) {
-            specData = rawPost;
+            rawSpec = rawPost;
           } else {
             const ln = livePair.pre.length;
-            specData = new Float32Array(ln);
+            rawSpec = new Float32Array(ln);
             for (let i = 0; i < ln; i++) {
               const f = 20 * Math.pow(1000, i / (ln - 1));
               const raw = Number.isFinite(livePair.pre[i]) ? livePair.pre[i] : -96;
               const eqDb = clamp(sumEqDb(f, bands, outDb, eqState.scale, eqOpts), -42, 24);
-              specData[i] = clamp(raw + eqDb, -96, 0);
+              rawSpec[i] = clamp(raw + eqDb, -96, 0);
             }
           }
         }
+        /* Smooth real FFT bins (fast attack, musical release) so transients and quiet tails stay fluid */
+        const ln = liveSmooth.length;
+        const srcLen = rawSpec.length;
+        const atk = Math.min(1, frameDt * 28);
+        const rel = 38 * frameDt;
+        const pkFall = 18 * frameDt;
+        for (let i = 0; i < ln; i++) {
+          const si = srcLen === ln ? i : Math.min(srcLen - 1, Math.round((i / (ln - 1)) * (srcLen - 1)));
+          const target = Number.isFinite(rawSpec[si]) ? clamp(rawSpec[si], -96, 0) : -96;
+          if (target >= liveSmooth[i]) liveSmooth[i] = lerp(liveSmooth[i], target, atk);
+          else liveSmooth[i] = Math.max(target, liveSmooth[i] - rel);
+          if (liveSmooth[i] >= livePeaks[i]) livePeaks[i] = liveSmooth[i];
+          else livePeaks[i] = Math.max(liveSmooth[i], livePeaks[i] - pkFall);
+        }
+        specData = liveSmooth;
+        peakData = livePeaks;
+      } else if (isRealTrack) {
+        /* Never synthesize fake full-range sine curves on a real engine track: cleanly decay the real FFT bins */
+        const decay = (eqLvl.playing ? 42 : 96) * frameDt;
+        const pkFall = (eqLvl.playing ? 22 : 96) * frameDt;
+        for (let i = 0; i < liveSmooth.length; i++) {
+          liveSmooth[i] = Math.max(-96, liveSmooth[i] - decay);
+          livePeaks[i] = Math.max(-96, livePeaks[i] - pkFall);
+        }
+        preData = liveSmooth;
+        specData = liveSmooth;
+        peakData = livePeaks;
       } else {
-        updateReactiveSpectrum(preBins, bins, peaks, track, bands, outDb, eqState.scale, (now || 0) * 0.001, dt || 1 / 60, eqOpts, bypassed);
+        updateReactiveSpectrum(preBins, bins, peaks, track, bands, outDb, eqState.scale, (now || 0) * 0.001, frameDt, eqOpts, bypassed);
         preData = preBins;
         specData = bins;
+        peakData = peaks;
       }
       lastSpec = specData;
 
-      const hasVisibleSpec = !!(eqLvl.active && specData && specData.length > 2 && hasSpectrumSignal(specData));
+      const hasVisibleSpec = !!(
+        (isRealTrack ? (eqLvl.playing || eqLvl.active) : eqLvl.active)
+        && specData && specData.length > 2
+        && (hasSpectrumSignal(specData) || (peakData && hasSpectrumSignal(peakData)))
+      );
       if (eqState.spectrumOn !== false && hasVisibleSpec) {
         const n = specData.length;
         /* Post-EQ effected spectrum fill & trace (only drawn when actual audio is playing) */
@@ -1987,15 +2034,16 @@
         ctx.fill();
         ctx.globalAlpha = 1;
 
-        if (!liveSpec) {
+        if (peakData && peakData.length === n && hasSpectrumSignal(peakData)) {
           ctx.beginPath();
           for (let i = 0; i < n; i++) {
             const sx = (i / (n - 1)) * w;
-            const sy = h - clamp((peaks[i] + 90) / 86, 0, 1) * (h * 0.92);
+            const pDb = Number.isFinite(peakData[i]) ? peakData[i] : -96;
+            const sy = h - clamp((pDb + 90) / 86, 0, 1) * (h * 0.92);
             i === 0 ? ctx.moveTo(sx, sy) : ctx.lineTo(sx, sy);
           }
           ctx.strokeStyle = acc;
-          ctx.globalAlpha = 0.26;
+          ctx.globalAlpha = 0.28;
           ctx.lineWidth = 1;
           ctx.stroke();
           ctx.globalAlpha = 1;
@@ -2152,19 +2200,20 @@
         const mx0 = w - mw - 3;
         const mh = h - 8;
         const my0 = 4;
-        const avgEqDb = bypassed ? 0 : clamp((sumEqDb(120, bands, outDb, eqState.scale, eqOpts) + sumEqDb(1000, bands, outDb, eqState.scale, eqOpts) + sumEqDb(6000, bands, outDb, eqState.scale, eqOpts)) / 3, -18, 12);
-        const lEff = lvl.active ? clamp(lvl.lDb + avgEqDb * 0.45, -66, 3) : -66;
-        const rEff = lvl.active ? clamp(lvl.rDb + avgEqDb * 0.45, -66, 3) : -66;
+        /* Real engine track.meter is already post-EQ; only simulate EQ gain offset on non-real demo tracks */
+        const avgEqDb = (bypassed || isRealTrack) ? 0 : clamp((sumEqDb(120, bands, outDb, eqState.scale, eqOpts) + sumEqDb(1000, bands, outDb, eqState.scale, eqOpts) + sumEqDb(6000, bands, outDb, eqState.scale, eqOpts)) / 3, -18, 12);
+        const lEff = lvl.active ? clamp(lvl.lDb + avgEqDb * 0.45, -70, 6) : -70;
+        const rEff = lvl.active ? clamp(lvl.rDb + avgEqDb * 0.45, -70, 6) : -70;
         const barW = Math.max(2, Math.floor((mw - 2) / 2));
         ctx.save();
         ctx.fillStyle = light ? 'rgba(0,0,0,0.08)' : 'rgba(0,0,0,0.42)';
         ctx.fillRect(mx0 - 1, my0 - 1, mw + 2, mh + 2);
         [lEff, rEff].forEach((db, ch) => {
-          const norm = clamp((db + 60) / 63, 0, 1);
+          const norm = typeof HX.meterPos === 'function' ? clamp(HX.meterPos(db), 0, 1) : clamp((db + 60) / 66, 0, 1);
           const bh = Math.round(norm * mh);
           if (bh > 0) {
             const bx = mx0 + ch * (barW + 2);
-            const col = db > -1 ? '#e85d5d' : db > -9 ? '#e0a030' : '#4ec978';
+            const col = db > -0.5 ? '#e85d5d' : db > -9 ? '#e0a030' : '#4ec978';
             ctx.fillStyle = col;
             ctx.fillRect(bx, my0 + mh - bh, barW, bh);
           }
