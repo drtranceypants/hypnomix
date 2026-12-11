@@ -789,7 +789,7 @@
   border-color: #ffe600;
 }
 
-:root[data-theme="light"][data-scheme="amber"],
+:root[data-theme="light"][data-scheme="amber"]   { --acc: #b86e00; --acc-dim: #8a5100; --acc-bg: rgba(217,119,6,.14); --acc-2: rgba(217,119,6,.14); --acc-ink: #ffffff; --focus: #b86e00; }
 :root[data-theme="paper"][data-scheme="amber"]   { --acc: #7e2d0c; --acc-dim: #662308; --acc-bg: rgba(126,45,12,.15);  --acc-2: rgba(126,45,12,.15);  --acc-ink: #fff8f2; --focus: #662308; }
 :root[data-theme="session-classic"][data-scheme="cyan"],
 :root[data-theme="light"][data-scheme="cyan"],
@@ -9077,3 +9077,15 @@ footer.status .ptog.gen-pill.on {
 .cmdp-empty { padding: 20px 12px; text-align: center; color: var(--tx2); font-size: 12.5px; }
 .cmdp-foot { display: flex; align-items: center; justify-content: space-between; padding: 6px 12px; border-top: 1px solid var(--line); background: var(--bg2); font-size: 11px; color: var(--tx2); }
 .cmdp-count { font-family: var(--mono); }
+
+/* Wave 34: Light-mode warm amber toggles — crisp amber tint with deep-amber text (no muddy rust-pink) */
+:root[data-theme="light"] #btnFollow.on,
+:root[data-theme="light"] #btnLoop.on {
+  background: #fdf3e1 !important;
+  color: #8a5100 !important;
+  border-color: #d9a54a !important;
+}
+
+/* Wave 34: Master strip footer baseline — name/volume rows line up with channel & return strips
+   (Master has fewer footer rows, so bottom-justifying pushed its name a row lower) */
+.view-mixer .strip.master .s-foot { justify-content: flex-start; }

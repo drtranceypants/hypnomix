@@ -3128,7 +3128,7 @@
           h('a.btn.primary', {
             href: '/#setup', style: { textDecoration: 'none' },
             onclick: (e) => { if (HX.openAppOverlay) { e.preventDefault(); closeListenerWiki(); HX.openAppOverlay('setup'); } },
-          }, m.needsKey ? 'Connect API Key in Setup →' : 'Open Setup →'),
+          }, m.needsKey ? 'Connect AI Key in Setup →' : 'Open Setup →'),
           h('button.btn' + (isChecked ? '.ai' : ''), {
             type: 'button',
             onclick: () => {
@@ -3325,10 +3325,10 @@
       ? h('a.rv-listener-key-warn', {
           href: '/#setup',
           onclick: openSetupKeys,
-          'data-info': 'API key required for: ' + needKeys.map((m) => m.chip).join(', ') + ' — click to connect in Setup',
-        }, 'Connect API Key →')
+          'data-info': 'An AI key is needed for: ' + needKeys.map((m) => m.chip).join(', ') + ' — click to connect it in Setup',
+        }, 'Connect AI Key →')
       : (selectedModels.some((m) => m.needsKey)
-        ? h('a.btn.ghost.rv-listener-key', { href: '/#setup', onclick: openSetupKeys, 'data-info': 'Manage your Gemini / OpenRouter API key in Setup' }, 'API Key…')
+        ? h('a.btn.ghost.rv-listener-key', { href: '/#setup', onclick: openSetupKeys, 'data-info': 'Manage your Gemini / OpenRouter AI key in Setup' }, 'AI Key…')
         : null);
 
     const CLOUD_ORDER = ['gemini-4-carbon', 'claude-opus-5-5', 'gemini-4-hydrogen', 'qwen3-omni', 'gemini-3.5-flash'];
@@ -3602,8 +3602,8 @@
         box.append(
           h('h3.hx-empty-title', null, 'Save and scan?'),
           h('p.hx-empty-sub', null, connectOn
-            ? ('Scan will save the session and run ' + activeNames + ' instead of only the token-less DSP scanner.' + (needsSetup ? (' Note: connect your API key in Setup for ' + needKeys.map((m) => m.chip).join(', ') + ' — or run a preview scan now.') : ''))
-            : 'The scan saves the session first, then runs the built-in token-less DSP scanners on every track (a deep scan, as in Songs). Nothing in the session changes until you approve fixes and apply them to a new snapshot.'),
+            ? ('Scan will save the session and run ' + activeNames + ' instead of only the built-in scanner (no AI key needed).' + (needsSetup ? (' Note: connect your AI key in Setup for ' + needKeys.map((m) => m.chip).join(', ') + ' — or run a preview scan now.') : ''))
+            : 'The scan saves the session first, then runs the built-in scanners (no AI key needed) on every track (a deep scan, as in Songs). Nothing in the session changes until you approve fixes and apply them to a new snapshot.'),
           h('div.rv-actions.hx-empty-acts', null,
             needsSetup ? h('a.btn.ai', { href: '/#setup', style: { textDecoration: 'none' }, onclick: openSetup }, 'Connect AI Key') : null,
             needsSetup ? h('button.btn.ghost', { type: 'button', onclick: () => openListenerWiki(needKeys[0].id) }, 'AI Listener Guide') : guideBtn,
@@ -3620,7 +3620,7 @@
         box.append(
           h('h3.hx-empty-title', null, 'Find what needs fixing'),
           h('p.hx-empty-sub', null, connectOn
-            ? ('Active AI Listeners: ' + activeNames + '. Click Scan session to read each model’s individual comments + a combined summary, and auto-populate Arrangement View sections & chords via TinyMU.')
+            ? ('Listening with: ' + activeNames + '. Press a scan to hear what each AI listener says, get one combined summary, and have your song sections and chords added to the Arrangement automatically.')
             : 'HypnoMix scans the mix the way an engineer would: vocal level line to line, harmonies over the melody, comp edges, pitch against the chord, stack timing, masking, noise and true peak after AAC.'),
           h('div.hx-empty-acts', null,
             h('button.btn.ai', { type: 'button', onclick: () => HX.runScan() }, '🎚 Quick Mix & Master'),
