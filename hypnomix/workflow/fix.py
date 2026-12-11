@@ -588,6 +588,8 @@ def main():
     ap.add_argument("--allow-protected", action="store_true", help="the person re-confirmed changes on protected tracks")
     ap.add_argument("--stale-ok", action="store_true", help="apply although the set changed since the scan")
     ap.add_argument("--no-verify", action="store_true", help="skip the check of the new set after writing")
+    ap.add_argument("--no-humanity", action="store_true",
+                    help="skip the humanity check on tuned takes (default on; or hypnomix prefs set fix.humanity=off)")
     ap.add_argument("--list", action="store_true", help="list findings and exit")
     ap.add_argument("--severity", choices=SEVERITIES, help="with --list: only this severity")
     ap.add_argument("--tool", help="with --list: only findings of this tool (smooth, timing, tune ...)")
@@ -605,6 +607,8 @@ def main():
                     "--decide say what would be recorded, with --approve / --approved print what would be written")
     ap.add_argument("--as", dest="by", metavar="NAME", help="who is deciding (default: prefs review.name)")
     a = ap.parse_args()
+    from hypnomix.workflow import humanity_gate as _HG0
+    _HG0.FORCE_OFF, _HG0.LEFT_OUT[:] = bool(a.no_humanity), []
     sd = Path(a.scan_dir)
     data = AT.load_json(sd / "findings.json")
     if not data or "findings" not in data:
@@ -1408,6 +1412,19 @@ def main():
                 + O.amount_flags("tune", amounts[f["id"]])
             code, txt = hx(*args)
             ok = code == 0 and dest.exists()
+            if ok:      # the humanity budget: shrink once, else leave the take as performed
+                from hypnomix.workflow import humanity_gate as HG
+                def _again(pct, args=args, dest=dest):
+                    c2, t2 = hx(*[x for x in args if x not in O.amount_flags("tune", amounts[f["id"]])],
+                                *O.amount_flags("tune", pct))
+                    return c2 == 0 and dest.exists()
+                keep, hl = HG.gate(take, dest, amounts[f["id"]], _again, track=f["track"])
+                txt += "\n" + "\n".join(hl)
+                for hline in hl:
+                    print("           " + hline)
+                if not keep:
+                    log += [f"### tune {f['track']}, take {take.name}: {HG.LEFT}", "", "```", txt.strip()[-1200:], "```", ""]
+                    continue
             log += [f"### tune {f['track']}, take {take.name}: {'written ' + dest.name if ok else 'FAILED'}", "",
                     "```", txt.strip()[-1200:], "```", ""]
             if ok:
@@ -1509,6 +1526,12 @@ def main():
             for d_wav in copied_dests:
                 d_wav.unlink(missing_ok=True)
 
+    from hypnomix.workflow import humanity_gate as HG
+    if HG.LEFT_OUT:
+        ll = [f"Left as performed ({len(HG.LEFT_OUT)}): the fix cost too much feel (shrunk to half once, still over the "
+              "humanity budget; `hypnomix humanity` shows the numbers)"] + [f"  {t}: take {n}" for t, n in HG.LEFT_OUT]
+        print("\n" + "\n".join(ll))
+        log += ["### Left as performed", "", "```"] + ll + ["```", ""]
     na = not_applied(sd, findings, dec, manual_items, skipped_all, zero,
                      default_ids={f["id"] for f in defaults_used}, gone=gone)
     if na:
