@@ -240,6 +240,20 @@ def tune_takes(p, f, key, scan, sd, log, failed, out_dir=None):
         CHD.save(npz, CHD.take_time(song_ch, spans, int(sf.info(str(take)).duration / CHD.HOP_S) + 1))
         code, txt = hx("tune", take, dest, "--key", key, "--chords", npz, *(["--ref", scan["ref"]] if scan.get("ref") else []))
         ok = code == 0 and dest.exists()
+        if ok:      # the humanity budget: shrink once, else leave the take as performed
+            from hypnomix.workflow import humanity_gate as HG
+            from hypnomix.workflow import oversight as O
+            def _again(pct, dest=dest):
+                c2, _t = hx("tune", take, dest, "--key", key, "--chords", npz, *(["--ref", scan["ref"]] if scan.get("ref") else []),
+                            *O.amount_flags("tune", pct))
+                return c2 == 0 and dest.exists()
+            keep, hl = HG.gate(take, dest, 100, _again, track=f["track"])
+            txt += "\n" + "\n".join(hl)
+            for hline in hl:
+                print("           " + hline)
+            if not keep:
+                log += [f"### tune {f['track']}, take {take.name}: {HG.LEFT}", "", "```", txt.strip()[-1200:], "```", ""]
+                continue
         log += [f"### tune {f['track']}, take {take.name}: {'written ' + dest.name if ok else 'FAILED'}", "",
                 "```", txt.strip()[-1200:], "```", ""]
         if not ok:

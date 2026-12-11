@@ -57,6 +57,7 @@ packages = ["hypnomix"]
 "docs/ALIGN.md" = "hypnomix/app/wiki/docs/ALIGN.md"
 "docs/APP.md" = "hypnomix/app/wiki/docs/APP.md"
 "docs/CREATE.md" = "hypnomix/app/wiki/docs/CREATE.md"
+"docs/HUMAN-FIRST.md" = "hypnomix/app/wiki/docs/HUMAN-FIRST.md"
 "docs/LESSONS.md" = "hypnomix/app/wiki/docs/LESSONS.md"
 "docs/LIBRARY.md" = "hypnomix/app/wiki/docs/LIBRARY.md"
 "docs/LIVE.md" = "hypnomix/app/wiki/docs/LIVE.md"

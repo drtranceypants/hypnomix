@@ -23,6 +23,8 @@ What the workflow does with them:
                    batch section (0 = ask everything); review.teach=on|off (why each technique, default on);
                    review.name=NAME (recorded with every decision). review.style and review.explain are read by
                    AI agents and the Assistant, who follow them when they run the review with you
+  fix.humanity     on|off (default on): `fix` checks every tuned take against the humanity budget, shrinks a failing
+                   one to half once, else leaves it as performed; off = the old behaviour
   taste.*_amount   taste.timing_amount and taste.tuning_amount (0 to 100): where the Amount slider starts on timing
                    and tuning findings, as a share of the proposed move. 100 is the tool's own gentle proposal;
                    nothing goes past it
@@ -231,7 +233,7 @@ NUMBERS = {   # key: (lowest, highest, integer only, example)
     "taste.tuning_amount": (0, 100, True, "50"),
 }
 ON_OFF = {"on": "on", "yes": "on", "true": "on", "1": "on", "off": "off", "no": "off", "false": "off", "0": "off"}
-EXTRA_CHOICES = {"review.teach": ["on", "off"]}       # read by the code but not asked as first-run questions
+EXTRA_CHOICES = {"review.teach": ["on", "off"], "fix.humanity": ["on", "off"]}       # read by the code but not asked as first-run questions
 EXTRA_KEYS = ("review.name", "taste.profile", "tools.plugins_found")   # read or written by the code, free-form, not asked
 
 

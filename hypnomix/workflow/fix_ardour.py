@@ -431,6 +431,18 @@ def tune_takes(p, f, key, scan, sd, dec, log, failed, backups=None, answers=None
 
         code, txt = hx("tune", take_path, dest, *take_key, *chord_flags, *ref_flags, *amt_flags)
         ok = code == 0 and dest.exists()
+        if ok:      # the humanity budget: shrink once, else leave the take as performed
+            from hypnomix.workflow import humanity_gate as HG
+            def _again(pct, dest=dest, take_key=take_key):
+                c2, _t = hx("tune", take_path, dest, *take_key, *chord_flags, *ref_flags, *O.amount_flags("tune", pct))
+                return c2 == 0 and dest.exists()
+            keep, hl = HG.gate(take_path, dest, amt, _again, track=tr.name)
+            txt += "\n" + "\n".join(hl)
+            for hline in hl:
+                print("           " + hline)
+            if not keep:
+                log += [f"### tune {tr.name}, take {take_path.name}: {HG.LEFT}", "", "```", txt.strip()[-1200:], "```", ""]
+                continue
         log += [f"### tune {tr.name}, take {take_path.name}: {'written ' + dest.name if ok else 'FAILED'}", "",
                 "```", txt.strip()[-1200:], "```", ""]
         if not ok:
