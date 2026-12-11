@@ -1092,6 +1092,10 @@
     const nextVals = [];
     const macroIndices = [];
     for (let i = 0; i < count; i++) {
+      if (m.knobs[i].excludeRandom) {
+        nextVals.push(m.knobs[i].value);
+        continue;
+      }
       const v = Math.round(clamp(rng(), 0, 1) * 1000) / 1000;
       m.knobs[i].value = v;
       applyLocalMacroMappings(t, m.knobs[i]);
@@ -1241,7 +1245,27 @@
           setMacroValue(t, i, parseFloat(ev.target.value), false);
         },
       });
-      const cell = h('div.hx-macro-cell' + (m.selected === i ? '.sel' : ''), {
+      const nameEl = h('span.hx-macro-name', {
+        title: k.name + (k.mappings.length ? (' · ' + k.mappings.length + ' mapped') : '') + ' · double-click to rename',
+        ondblclick: (ev) => {
+          ev.stopPropagation();
+          if (typeof prompt === 'function') {
+            const nextName = prompt('Rename Macro ' + (i + 1) + ':', k.name);
+            if (nextName && nextName.trim()) renameMacro(t, i, nextName.trim());
+          }
+        },
+      }, k.name + (k.mappings.length ? ' ●' : ''));
+      const lockBtn = h('button.hx-macro-lock' + (k.excludeRandom ? '.on' : ''), {
+        type: 'button',
+        'aria-pressed': String(!!k.excludeRandom),
+        title: k.excludeRandom ? 'Excluded from Randomize (click to unlock)' : 'Exclude this macro from Randomize',
+        onclick: (ev) => {
+          ev.stopPropagation();
+          k.excludeRandom = !k.excludeRandom;
+          emitMacroChange(t, 'lock', { macroIndex: i, excludeRandom: k.excludeRandom });
+        },
+      }, k.excludeRandom ? '🔒' : '○');
+      const cell = h('div.hx-macro-cell' + (m.selected === i ? '.sel' : '') + (k.excludeRandom ? '.locked' : ''), {
         'data-macro-index': String(i),
         onclick: () => {
           if (m.selected !== i) {
@@ -1250,7 +1274,7 @@
           }
         },
       },
-        h('span.hx-macro-name', { title: k.name + (k.mappings.length ? (' · ' + k.mappings.length + ' mapped') : '') }, k.name + (k.mappings.length ? ' ●' : '')),
+        h('div.hx-macro-cell-top', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '3px', width: '100%' } }, nameEl, lockBtn),
         rng,
         valEl
       );
@@ -1319,7 +1343,19 @@
       onclick: () => saveVariation(t, 'Variation ' + (m.variations.length + 1)),
     }, 'New');
     const varRows = m.variations.map((v) => h('div.hx-macro-var-row' + (m.activeVariation === v.id ? '.on' : ''), { 'data-variation-id': v.id },
-      h('span', { style: { flex: '1' } }, v.name),
+      h('span', {
+        style: { flex: '1', cursor: 'text' },
+        title: 'Double-click to rename variation',
+        ondblclick: () => {
+          if (typeof prompt === 'function') {
+            const nn = prompt('Rename Macro Variation:', v.name);
+            if (nn && nn.trim()) {
+              v.name = nn.trim();
+              emitMacroChange(t, 'variation-rename', { variationId: v.id, name: v.name });
+            }
+          }
+        },
+      }, v.name),
       h('button.btn.sm.hx-macro-var-recall', { type: 'button', onclick: () => recallVariation(t, v.id) }, 'Recall'),
       h('button.btn.sm.hx-macro-var-overwrite', { type: 'button', onclick: () => saveVariation(t, v.name, v.id) }, 'Overwrite'),
       h('button.btn.sm.hx-macro-var-del', { type: 'button', 'aria-label': 'Delete ' + v.name, onclick: () => deleteVariation(t, v.id) }, 'Delete')
@@ -1373,10 +1409,32 @@
         onclick: () => { r.zoneView = zv; emitChange(t, 'zone-view', { zoneView: zv }); },
       }, lbl);
     });
+    function distributeZonesEqually(tr, mode) {
+      const rk = ensure(tr);
+      if (!rk || !rk.chains.length) return;
+      const n = rk.chains.length;
+      const step = 128 / n;
+      rk.chains.forEach((ch, idx) => {
+        const lo = Math.round(idx * step);
+        const hi = idx === n - 1 ? 127 : Math.max(lo, Math.round((idx + 1) * step) - 1);
+        if (mode === 'key') setChainZone(tr, ch.id, { keyLo: lo, keyHi: hi });
+        else if (mode === 'vel') setChainZone(tr, ch.id, { velLo: lo, velHi: hi });
+        else setChainZone(tr, ch.id, { chainLo: lo, chainHi: hi, chainFadeLo: 0, chainFadeHi: 0 });
+      });
+    }
+
+    const distBtn = (r.zoneView !== 'none' && r.chains.length > 1)
+      ? h('button.btn.sm.rack-zone-dist', {
+          type: 'button',
+          title: 'Distribute ' + r.zoneView + ' ranges equally across all chains (0–127)',
+          onclick: () => distributeZonesEqually(t, r.zoneView),
+        }, 'Distribute Equally')
+      : null;
     const selectorBar = h('div.rack-selector-bar', null,
       h('span.rack-lbl', null, 'Chain Sel'),
       selSlider,
       selValEl,
+      distBtn,
       h('span', { style: { marginLeft: 'auto', display: 'inline-flex', gap: '3px' } }, ...zoneTabs)
     );
 
@@ -1443,20 +1501,77 @@
         },
       });
 
+      const makeZoneBar = (loVal, hiVal, fadeLoVal, fadeHiVal, accentCol, onCommitRange) => {
+        const loPct = (clampInt(loVal, 0, 127) / 127) * 100;
+        const hiPct = (clampInt(hiVal, 0, 127) / 127) * 100;
+        const wPct = Math.max(2, hiPct - loPct);
+        const bar = h('div.rack-zone-bar', {
+          style: {
+            position: 'relative', flex: '1 1 96px', minWidth: '80px', height: '14px',
+            background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.14)',
+            borderRadius: '3px', cursor: 'ew-resize', overflow: 'hidden',
+          },
+          title: 'Drag zone bar to move range (Shift+drag right half to resize Hi)',
+        },
+          h('div.rack-zone-fill', {
+            style: {
+              position: 'absolute', top: '1px', bottom: '1px',
+              left: loPct.toFixed(1) + '%', width: wPct.toFixed(1) + '%',
+              background: accentCol, borderRadius: '2px', opacity: '0.85',
+            },
+          })
+        );
+        bar.addEventListener('pointerdown', (ev) => {
+          if (!bar.getBoundingClientRect) return;
+          ev.preventDefault();
+          const rect = bar.getBoundingClientRect();
+          if (!rect.width) return;
+          const startX = ev.clientX;
+          const initLo = clampInt(loVal, 0, 127);
+          const initHi = clampInt(hiVal, 0, 127);
+          const clickVal = Math.round(((ev.clientX - rect.left) / rect.width) * 127);
+          const mode = Math.abs(clickVal - initLo) <= 6 ? 'lo' : (Math.abs(clickVal - initHi) <= 6 || ev.shiftKey ? 'hi' : 'move');
+          const onMove = (me) => {
+            const delta = Math.round(((me.clientX - startX) / rect.width) * 127);
+            let nLo = initLo, nHi = initHi;
+            if (mode === 'lo') nLo = clampInt(initLo + delta, 0, initHi);
+            else if (mode === 'hi') nHi = clampInt(initHi + delta, initLo, 127);
+            else {
+              const span = initHi - initLo;
+              nLo = clampInt(initLo + delta, 0, 127 - span);
+              nHi = nLo + span;
+            }
+            onCommitRange(nLo, nHi);
+          };
+          const onUp = () => {
+            window.removeEventListener('pointermove', onMove);
+            window.removeEventListener('pointerup', onUp);
+            window.removeEventListener('pointercancel', onUp);
+          };
+          window.addEventListener('pointermove', onMove);
+          window.addEventListener('pointerup', onUp);
+          window.addEventListener('pointercancel', onUp);
+        });
+        return bar;
+      };
+
       let zoneRow = null;
       if (r.zoneView === 'chain') {
         zoneRow = h('div.rack-zone-inputs', null,
+          makeZoneBar(c.chainLo, c.chainHi, c.chainFadeLo, c.chainFadeHi, '#38bdf8', (lo, hi) => setChainZone(t, c.id, { chainLo: lo, chainHi: hi })),
           'Lo', h('input', { type: 'number', min: '0', max: '127', value: String(c.chainLo), 'aria-label': c.name + ' chain lo', onchange: (e) => setChainZone(t, c.id, { chainLo: parseInt(e.target.value, 10) }) }),
           'Hi', h('input', { type: 'number', min: '0', max: '127', value: String(c.chainHi), 'aria-label': c.name + ' chain hi', onchange: (e) => setChainZone(t, c.id, { chainHi: parseInt(e.target.value, 10) }) }),
           'Fade', h('input', { type: 'number', min: '0', max: '127', value: String(c.chainFadeLo), 'aria-label': c.name + ' chain fade', onchange: (e) => setChainZone(t, c.id, { chainFadeLo: parseInt(e.target.value, 10), chainFadeHi: parseInt(e.target.value, 10) }) })
         );
       } else if (r.zoneView === 'key') {
         zoneRow = h('div.rack-zone-inputs', null,
+          makeZoneBar(c.keyLo, c.keyHi, 0, 0, '#4ade80', (lo, hi) => setChainZone(t, c.id, { keyLo: lo, keyHi: hi })),
           'Key Lo', h('input', { type: 'number', min: '0', max: '127', value: String(c.keyLo), 'aria-label': c.name + ' key lo', onchange: (e) => setChainZone(t, c.id, { keyLo: parseInt(e.target.value, 10) }) }),
           'Hi', h('input', { type: 'number', min: '0', max: '127', value: String(c.keyHi), 'aria-label': c.name + ' key hi', onchange: (e) => setChainZone(t, c.id, { keyHi: parseInt(e.target.value, 10) }) })
         );
       } else if (r.zoneView === 'vel') {
         zoneRow = h('div.rack-zone-inputs', null,
+          makeZoneBar(c.velLo, c.velHi, 0, 0, '#f59e0b', (lo, hi) => setChainZone(t, c.id, { velLo: lo, velHi: hi })),
           'Vel Lo', h('input', { type: 'number', min: '0', max: '127', value: String(c.velLo), 'aria-label': c.name + ' vel lo', onchange: (e) => setChainZone(t, c.id, { velLo: parseInt(e.target.value, 10) }) }),
           'Hi', h('input', { type: 'number', min: '0', max: '127', value: String(c.velHi), 'aria-label': c.name + ' vel hi', onchange: (e) => setChainZone(t, c.id, { velHi: parseInt(e.target.value, 10) }) })
         );

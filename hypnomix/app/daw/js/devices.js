@@ -2389,6 +2389,40 @@
     const mpe = d.real ? (HX.liveEngine.plugins && HX.liveEngine.mpeFor && HX.liveEngine.mpeFor(d.name)) || '' : '';
     const hasDef = d.params.some((p) => p.def !== undefined);
     const savedCount = userPresetsFor(d).length;
+    if (!d._ab) {
+      const snap = (d.params || []).map((p) => p.v);
+      d._ab = { active: 'A', A: snap.slice(), B: snap.slice() };
+    }
+    const abBtn = (d.params && d.params.length)
+      ? h('button.dev-ab' + (d._ab.active === 'B' ? '.on' : ''), {
+          type: 'button',
+          title: 'A/B Compare ' + d.name + ' (click to toggle A/B · Shift+click to copy current state to other slot)',
+          'aria-label': 'A/B compare ' + d.name + ' (' + d._ab.active + ')',
+          onclick: (e) => {
+            e.stopPropagation();
+            const curSnap = (d.params || []).map((p) => p.v);
+            if (e.shiftKey) {
+              if (d._ab.active === 'A') d._ab.B = curSnap.slice();
+              else d._ab.A = curSnap.slice();
+              HX.toast && HX.toast('Copied ' + d.name + ' slot ' + d._ab.active + ' → ' + (d._ab.active === 'A' ? 'B' : 'A'));
+              return;
+            }
+            const nextSlot = d._ab.active === 'A' ? 'B' : 'A';
+            d._ab[d._ab.active] = curSnap.slice();
+            d._ab.active = nextSlot;
+            const target = d._ab[nextSlot] || [];
+            (d.params || []).forEach((p, pi) => {
+              if (target[pi] === undefined) return;
+              const op = Object.assign({ trackId: t.id, param: 'devParam', key: [di, pi], realIndex: p.realIndex }, d.real ? { pluginIndex: d.index } : null);
+              if (HX.live) HX.live(op, target[pi]);
+              else p.v = target[pi];
+            });
+            abBtn.textContent = nextSlot;
+            abBtn.classList.toggle('on', nextSlot === 'B');
+            if (HX.emit) HX.emit('devices', t.id);
+          },
+        }, d._ab.active)
+      : null;
     const pre = h('button.dev-pre', {
       type: 'button',
       'data-preset-btn': String(di),
@@ -2399,15 +2433,46 @@
     const llBadge = HX.lowLatency && HX.lowLatency.deviceBadge ? HX.lowLatency.deviceBadge(t, d) : null;
     const extPlugin = isExternalPlugin(d);
     const title = (extPlugin && !d._showRawParams)
-      ? h('div.dev-t', { 'data-info': d.name + (what ? ' · ' + what : '') + (mpe ? ' · ' + mpe : '') + (d.maker ? ' · ' + d.maker : '') + ' · drag the title to move it' }, led, h('b', null, d.name), llBadge, pre, del)
-      : h('div.dev-t', { 'data-info': d.name + (what ? ' · ' + what : '') + (mpe ? ' · ' + mpe : '') + (d.maker ? ' · ' + d.maker : '') + ' · drag the title to move it' }, led, h('span.dev-act', { onclick: flip, 'data-info': 'Active · ' + (d.on ? 'click to bypass ' : 'bypassed: click to turn on ') + d.name }, d.on ? 'Active' : 'Bypassed'), h('b', null, d.name), what ? h('span.dev-what', null, what) : null, llBadge, h('small', null, d.real ? (d.post ? 'post · ' : '') + (d.index + 1) : kindLabel(d.kind)), pre, edBtn, del);
+      ? h('div.dev-t', { 'data-info': d.name + (what ? ' · ' + what : '') + (mpe ? ' · ' + mpe : '') + (d.maker ? ' · ' + d.maker : '') + ' · drag the title to move it' }, led, h('b', null, d.name), llBadge, abBtn, pre, del)
+      : h('div.dev-t', { 'data-info': d.name + (what ? ' · ' + what : '') + (mpe ? ' · ' + mpe : '') + (d.maker ? ' · ' + d.maker : '') + ' · drag the title to move it' }, led, h('span.dev-act', { onclick: flip, 'data-info': 'Active · ' + (d.on ? 'click to bypass ' : 'bypassed: click to turn on ') + d.name }, d.on ? 'Active' : 'Bypassed'), h('b', null, d.name), what ? h('span.dev-what', null, what) : null, llBadge, h('small', null, d.real ? (d.post ? 'post · ' : '') + (d.index + 1) : kindLabel(d.kind)), abBtn, pre, edBtn, del);
     title.addEventListener('contextmenu', (e) => {
       e.preventDefault();
       if (!HX.openContextMenu) return;
       HX.openContextMenu(e.clientX, e.clientY, [
         { header: d.name },
         { label: d.on ? 'Deactivate / Bypass Device' : 'Activate Device', checked: !!d.on, run: flip },
-        { label: 'Duplicate Device', kbd: '⌘D', run: () => {
+        { label: 'Duplicate Device', kbd: '⌘D', run: async () => {
+          if (d.real && HX.mcp && HX.mcp.connected && d.uniqueId && (!HX.mcp.has || HX.mcp.has('plugin_add_by_unique_id'))) {
+            try {
+              const targetPos = (typeof d.index === 'number' ? d.index + 1 : t.devices.length);
+              const res = await HX.mcp.call('plugin_add_by_unique_id', {
+                id: String(t.id),
+                uniqueId: String(d.uniqueId),
+                position: targetPos,
+                enabled: !!d.on,
+              });
+              const newIdx = (res && typeof res.pluginIndex === 'number') ? res.pluginIndex : targetPos;
+              if ((!HX.mcp.has || HX.mcp.has('plugin_set_parameter_by_index_value')) && Array.isArray(d.params)) {
+                for (let pi = 0; pi < d.params.length; pi++) {
+                  const p = d.params[pi];
+                  const paramIdx = typeof p.realIndex === 'number' ? p.realIndex : pi;
+                  if (typeof p.v === 'number' && isFinite(p.v)) {
+                    await HX.mcp.call('plugin_set_parameter_by_index_value', {
+                      id: String(t.id),
+                      pluginIndex: newIdx,
+                      parameterIndex: paramIdx,
+                      value: p.v,
+                    }).catch(() => {});
+                  }
+                }
+              }
+              if (HX.liveEngine && HX.liveEngine.refresh) HX.liveEngine.refresh();
+              HX.toast('Duplicated ' + d.name);
+              return;
+            } catch (err) {
+              HX.log && HX.log('err', 'duplicate device · ' + ((err && err.message) || err));
+            }
+          }
           if (d.real && HX.liveEngine && HX.liveEngine.addPlugin) {
             HX.toast('Add another ' + d.name + ' from the plug-in picker');
             if (HX.openDevicePicker) HX.openDevicePicker(t, title);
