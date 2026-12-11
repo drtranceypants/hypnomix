@@ -3398,7 +3398,7 @@
   }
   let popReturn = null;
   function focusables(root) {
-    return [...root.querySelectorAll('button, input, textarea, select, a[href], [tabindex]:not([tabindex="-1"])')].filter((el) => !el.disabled && !el.hidden);
+    return [...root.querySelectorAll('button, input, textarea, select, a[href], [tabindex]:not([tabindex="-1"])')].filter((el) => !el.disabled && !el.hidden && !(el.getAttribute && el.getAttribute('tabindex') === '-1') && !(el.attrs && el.attrs.tabindex === '-1'));
   }
   function trapTab(root, e) {
     e.preventDefault();

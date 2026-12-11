@@ -2702,6 +2702,15 @@
       ltb.hidden = cur !== 'logic' || inMixer;
     }
 
+    const arrTop = query('.arr-top');
+    if (cur === 'default') {
+      if (arrTop && arrTop.dataset) delete arrTop.dataset.loop;
+      syncGbSmartDeck();
+      syncBottomPanelContext();
+      syncLogicInspector();
+      return;
+    }
+
     const btnPlay = query('#btnPlay');
     const playing = !!(HX.T && HX.T.playing) || !!(btnPlay && btnPlay.classList && btnPlay.classList.contains('on'));
     const btnRec = query('#btnRec');
@@ -2723,178 +2732,187 @@
       ? !!HX.S.ui.bottomOpen
       : (togDev && togDev.classList && togDev.classList.contains('on'))
         || !!(appEl && appEl.classList && !appEl.classList.contains('bottom-min') && !togDev);
-
-    if (typeof bar.querySelectorAll === 'function') {
-      bar.querySelectorAll('[data-pt-mode]').forEach((b) => {
-        setBtnState(b, b.dataset.ptMode === toolState.ptMode);
-      });
-      bar.querySelectorAll('[data-pt-tool]').forEach((b) => {
-        const t = b.dataset.ptTool;
-        const on = t === toolState.ptTool
-          || (toolState.ptTool === 'smart' && (t === 'trim' || t === 'selector' || t === 'grabber'));
-        setBtnState(b, on);
-      });
-      bar.querySelectorAll('[data-pt-zoom-preset]').forEach((b) => {
-        b.classList.toggle('on', Number(b.dataset.ptZoomPreset) === toolState.ptZoomPreset);
-      });
-    }
-
-    setBtnState(query('#btnPtFocus'), !!toolState.ptKeyboardFocus);
-    setBtnState(query('#btnPtFollow'), !!toolState.ptInsertionFollowsPlayback);
-    setBtnState(query('#btnPtTabTrans'), !!toolState.ptTabToTransient);
-    setBtnState(query('#btnPtLinkEdit'), !!toolState.ptLinkTimelineEdit);
-    setBtnState(query('#btnPtPlay'), playing);
-    setBtnState(query('#btnPtRec'), recording);
-    setBtnState(query('#btnPtLoop'), loopOn);
-    setBtnState(query('#btnPtCountIn'), ciOn);
-    setBtnState(query('#btnPtClick'), metroOn);
-
-    const logicMain = query('#logicMainTool');
-    if (logicMain && logicMain.value !== toolState.logicMainTool) logicMain.value = toolState.logicMainTool;
-    const logicCmd = query('#logicCmdTool');
-    if (logicCmd && logicCmd.value !== toolState.logicCmdTool) logicCmd.value = toolState.logicCmdTool;
-
     const bottomTab = (HX.S && HX.S.ui && HX.S.ui.bottom) || 'devices';
-    setBtnState(query('#btnLogicLibrary'), brOn);
-    setBtnState(query('#btnLogicInspector'), !!toolState.logicInspectorOpen);
-    setBtnState(query('#btnLogicQuickHelp'), !!toolState.logicQuickHelp);
-    setBtnState(query('#btnLogicSmartCtl'), bottomOn && bottomTab === 'devices');
-    setBtnState(query('#btnLogicMixer'), !!(HX.S && HX.S.ui && HX.S.ui.view === 'mixer'));
-    setBtnState(query('#btnLogicEditor'), bottomOn && bottomTab === 'clip');
-    setBtnState(query('#btnLogicPlay'), playing);
-    setBtnState(query('#btnLogicRec'), recording);
-    setBtnState(query('#btnLogicCycle'), loopOn);
-    const btnOvdb = query('#btnOverdub');
-    setBtnState(query('#btnLogicReplace'), !!(btnOvdb && btnOvdb.classList && btnOvdb.classList.contains('on')));
-    const anySolo = !!(HX.S && HX.S.session && Array.isArray(HX.S.session.tracks) && HX.S.session.tracks.some((t) => t && t.solo));
-    setBtnState(query('#btnLogicSolo'), anySolo);
-    setBtnState(query('#btnLogicTuner'), !!toolState.logicTuner);
-    setBtnState(query('#btnLogicCountIn'), ciOn);
-    setBtnState(query('#btnLogicMetro'), metroOn);
     const snapBtn = query('#gridSnapBtn');
     const snapOn = snapBtn ? snapBtn.classList.contains('on') : !!(HX.S && HX.S.ui && HX.S.ui.snap !== false);
-    setBtnState(query('#btnLogicSnap'), snapOn);
+    const curView = (HX.S && HX.S.ui && HX.S.ui.view) || 'arrange';
 
-    const inSession = !!(HX.S && HX.S.ui && HX.S.ui.view === 'session');
-    setBtnState(query('#btnAblDraw'), !!toolState.abletonDraw);
-    setBtnState(query('#btnAblAuto'), !!toolState.abletonAuto);
-    setBtnState(query('#btnAblSession'), inSession);
-    setBtnState(query('#btnAblArrange'), !inSession);
-    setBtnState(query('#btnAblPlay'), playing);
-    setBtnState(query('#btnAblRec'), recording);
-    setBtnState(query('#btnAblLoop'), loopOn);
-    setBtnState(query('#btnAblMetro'), metroOn);
-    const btnFollow = query('#btnFollow');
-    setBtnState(query('#btnAblFollow'), !!(btnFollow && btnFollow.classList && btnFollow.classList.contains('on')));
-    const btnLink = query('#btnLink');
-    setBtnState(query('#btnAblLink'), !!(btnLink && btnLink.classList && btnLink.classList.contains('on')));
-    const btnOverdub = query('#btnOverdub');
-    setBtnState(query('#btnAblOverdub'), !!(btnOverdub && btnOverdub.classList && btnOverdub.classList.contains('on')));
-    const btnPunchIn = query('#btnPunchIn');
-    setBtnState(query('#btnAblPunchIn'), !!(btnPunchIn && btnPunchIn.classList && btnPunchIn.classList.contains('on')));
-    const btnPunchOut = query('#btnPunchOut');
-    setBtnState(query('#btnAblPunchOut'), !!(btnPunchOut && btnPunchOut.classList && btnPunchOut.classList.contains('on')));
-    const btnMidiKbd = query('#btnMidiKbd');
-    setBtnState(query('#btnAblKbd'), !!(btnMidiKbd && btnMidiKbd.classList && btnMidiKbd.classList.contains('on')));
-    const btnKeyMap = query('#btnKeyMap');
-    setBtnState(query('#btnAblKey'), !!(btnKeyMap && btnKeyMap.classList && btnKeyMap.classList.contains('on')));
-    const btnMidiMap = query('#btnMidiMap');
-    setBtnState(query('#btnAblMidi'), !!(btnMidiMap && btnMidiMap.classList && btnMidiMap.classList.contains('on')));
-
-    const ablGrid = query('#ablGridLabel');
-    const ptGrid = query('#ptGridVal');
-    const tripBtn = query('#gridTripletBtn');
-    const divSel = query('#gridDivSel');
-    let gridText = '1/16';
-    if (snapBtn && snapBtn.classList && !snapBtn.classList.contains('on')) {
-      gridText = 'Off';
-    } else if (divSel && divSel.options && divSel.selectedIndex >= 0) {
-      const lbl = (divSel.options[divSel.selectedIndex].textContent || divSel.value || '1/16').trim();
-      gridText = lbl + (tripBtn && tripBtn.classList && tripBtn.classList.contains('on') ? 'T' : '');
-    }
-    setTextIfChanged(ablGrid, gridText === 'Off' ? 'Grid Off' : gridText);
-    setTextIfChanged(ptGrid, gridText);
-
-    const arrTop = query('.arr-top');
     if (arrTop && arrTop.dataset) {
       if (cur === 'logic' || cur === 'gb') arrTop.dataset.loop = loopOn ? '1' : '0';
       else delete arrTop.dataset.loop;
     }
 
-    setBtnState(query('#btnGbLibrary'), brOn);
-    const eb = HX.emulatorBehaviors;
-    const qhOn = (eb && typeof eb.isGbQuickHelpOpen === 'function')
-      ? !!eb.isGbQuickHelpOpen()
-      : !!toolState.gbQuickHelp;
-    setBtnState(query('#btnGbQuickHelp'), qhOn);
-    setBtnState(query('#btnGbSmartCtl'), bottomOn && bottomTab === 'devices');
-    setBtnState(query('#btnGbEditor'), bottomOn && bottomTab === 'clip');
-    setBtnState(query('#btnGbPlay'), playing);
-    setBtnState(query('#btnGbRec'), recording);
-    setBtnState(query('#btnGbCycle'), loopOn);
-    setBtnState(query('#btnGbCountIn'), ciOn);
-    setBtnState(query('#btnGbMetro'), metroOn);
-    setBtnState(query('#btnGbTuner'), !!toolState.gbTuner);
-
-    const masterTrack = HX.S && HX.S.session && HX.S.session.master;
-    if (masterTrack && typeof masterTrack.faderDb === 'number') {
-      const mPct = String(dbToVolPct(masterTrack.faderDb));
-      const lVol = query('#logicMasterVol');
-      const gVol = query('#gbMasterVol');
-      if (lVol && document.activeElement !== lVol && lVol.value !== mPct) lVol.value = mPct;
-      if (gVol && document.activeElement !== gVol && gVol.value !== mPct) gVol.value = mPct;
+    if (cur === 'pt') {
+      if (typeof bar.querySelectorAll === 'function') {
+        bar.querySelectorAll('[data-pt-mode]').forEach((b) => {
+          setBtnState(b, b.dataset.ptMode === toolState.ptMode);
+        });
+        bar.querySelectorAll('[data-pt-tool]').forEach((b) => {
+          const t = b.dataset.ptTool;
+          const on = t === toolState.ptTool
+            || (toolState.ptTool === 'smart' && (t === 'trim' || t === 'selector' || t === 'grabber'));
+          setBtnState(b, on);
+        });
+        bar.querySelectorAll('[data-pt-zoom-preset]').forEach((b) => {
+          b.classList.toggle('on', Number(b.dataset.ptZoomPreset) === toolState.ptZoomPreset);
+        });
+      }
+      setBtnState(query('#btnPtFocus'), !!toolState.ptKeyboardFocus);
+      setBtnState(query('#btnPtFollow'), !!toolState.ptInsertionFollowsPlayback);
+      setBtnState(query('#btnPtTabTrans'), !!toolState.ptTabToTransient);
+      setBtnState(query('#btnPtLinkEdit'), !!toolState.ptLinkTimelineEdit);
+      setBtnState(query('#btnPtPlay'), playing);
+      setBtnState(query('#btnPtRec'), recording);
+      setBtnState(query('#btnPtLoop'), loopOn);
+      setBtnState(query('#btnPtCountIn'), ciOn);
+      setBtnState(query('#btnPtClick'), metroOn);
+      const ptGrid = query('#ptGridVal');
+      const tripBtn = query('#gridTripletBtn');
+      const divSel = query('#gridDivSel');
+      let gridText = '1/16';
+      if (snapBtn && snapBtn.classList && !snapBtn.classList.contains('on')) gridText = 'Off';
+      else if (divSel && divSel.options && divSel.selectedIndex >= 0) {
+        const lbl = (divSel.options[divSel.selectedIndex].textContent || divSel.value || '1/16').trim();
+        gridText = lbl + (tripBtn && tripBtn.classList && tripBtn.classList.contains('on') ? 'T' : '');
+      }
+      setTextIfChanged(ptGrid, gridText);
+    } else if (cur === 'logic') {
+      const logicMain = query('#logicMainTool');
+      if (logicMain && logicMain.value !== toolState.logicMainTool) logicMain.value = toolState.logicMainTool;
+      const logicCmd = query('#logicCmdTool');
+      if (logicCmd && logicCmd.value !== toolState.logicCmdTool) logicCmd.value = toolState.logicCmdTool;
+      setBtnState(query('#btnLogicLibrary'), brOn);
+      setBtnState(query('#btnLogicInspector'), !!toolState.logicInspectorOpen);
+      setBtnState(query('#btnLogicQuickHelp'), !!toolState.logicQuickHelp);
+      setBtnState(query('#btnLogicSmartCtl'), bottomOn && bottomTab === 'devices');
+      setBtnState(query('#btnLogicMixer'), curView === 'mixer');
+      setBtnState(query('#btnLogicEditor'), bottomOn && bottomTab === 'clip');
+      setBtnState(query('#btnLogicPlay'), playing);
+      setBtnState(query('#btnLogicRec'), recording);
+      setBtnState(query('#btnLogicCycle'), loopOn);
+      const btnOvdb = query('#btnOverdub');
+      setBtnState(query('#btnLogicReplace'), !!(btnOvdb && btnOvdb.classList && btnOvdb.classList.contains('on')));
+      const anySolo = !!(HX.S && HX.S.session && Array.isArray(HX.S.session.tracks) && HX.S.session.tracks.some((t) => t && t.solo));
+      setBtnState(query('#btnLogicSolo'), anySolo);
+      setBtnState(query('#btnLogicTuner'), !!toolState.logicTuner);
+      setBtnState(query('#btnLogicCountIn'), ciOn);
+      setBtnState(query('#btnLogicMetro'), metroOn);
+      setBtnState(query('#btnLogicSnap'), snapOn);
+      const masterTrack = HX.S && HX.S.session && HX.S.session.master;
+      if (masterTrack && typeof masterTrack.faderDb === 'number') {
+        const mPct = String(dbToVolPct(masterTrack.faderDb));
+        const lVol = query('#logicMasterVol');
+        if (lVol && document.activeElement !== lVol && lVol.value !== mPct) lVol.value = mPct;
+      }
+    } else if (cur === 'ableton') {
+      const inSession = curView === 'session';
+      setBtnState(query('#btnAblDraw'), !!toolState.abletonDraw);
+      setBtnState(query('#btnAblAuto'), !!toolState.abletonAuto);
+      setBtnState(query('#btnAblSession'), inSession);
+      setBtnState(query('#btnAblArrange'), !inSession);
+      setBtnState(query('#btnAblPlay'), playing);
+      setBtnState(query('#btnAblRec'), recording);
+      setBtnState(query('#btnAblLoop'), loopOn);
+      setBtnState(query('#btnAblMetro'), metroOn);
+      const btnFollow = query('#btnFollow');
+      setBtnState(query('#btnAblFollow'), !!(btnFollow && btnFollow.classList && btnFollow.classList.contains('on')));
+      const btnLink = query('#btnLink');
+      setBtnState(query('#btnAblLink'), !!(btnLink && btnLink.classList && btnLink.classList.contains('on')));
+      const btnOverdub = query('#btnOverdub');
+      setBtnState(query('#btnAblOverdub'), !!(btnOverdub && btnOverdub.classList && btnOverdub.classList.contains('on')));
+      const btnPunchIn = query('#btnPunchIn');
+      setBtnState(query('#btnAblPunchIn'), !!(btnPunchIn && btnPunchIn.classList && btnPunchIn.classList.contains('on')));
+      const btnPunchOut = query('#btnPunchOut');
+      setBtnState(query('#btnAblPunchOut'), !!(btnPunchOut && btnPunchOut.classList && btnPunchOut.classList.contains('on')));
+      const btnMidiKbd = query('#btnMidiKbd');
+      setBtnState(query('#btnAblKbd'), !!(btnMidiKbd && btnMidiKbd.classList && btnMidiKbd.classList.contains('on')));
+      const btnKeyMap = query('#btnKeyMap');
+      setBtnState(query('#btnAblKey'), !!(btnKeyMap && btnKeyMap.classList && btnKeyMap.classList.contains('on')));
+      const btnMidiMap = query('#btnMidiMap');
+      setBtnState(query('#btnAblMidi'), !!(btnMidiMap && btnMidiMap.classList && btnMidiMap.classList.contains('on')));
+      const ablGrid = query('#ablGridLabel');
+      const tripBtn = query('#gridTripletBtn');
+      const divSel = query('#gridDivSel');
+      let gridText = '1/16';
+      if (snapBtn && snapBtn.classList && !snapBtn.classList.contains('on')) gridText = 'Off';
+      else if (divSel && divSel.options && divSel.selectedIndex >= 0) {
+        const lbl = (divSel.options[divSel.selectedIndex].textContent || divSel.value || '1/16').trim();
+        gridText = lbl + (tripBtn && tripBtn.classList && tripBtn.classList.contains('on') ? 'T' : '');
+      }
+      setTextIfChanged(ablGrid, gridText === 'Off' ? 'Grid Off' : gridText);
+    } else if (cur === 'gb') {
+      setBtnState(query('#btnGbLibrary'), brOn);
+      const eb = HX.emulatorBehaviors;
+      const qhOn = (eb && typeof eb.isGbQuickHelpOpen === 'function')
+        ? !!eb.isGbQuickHelpOpen()
+        : !!toolState.gbQuickHelp;
+      setBtnState(query('#btnGbQuickHelp'), qhOn);
+      setBtnState(query('#btnGbSmartCtl'), bottomOn && bottomTab === 'devices');
+      setBtnState(query('#btnGbEditor'), bottomOn && bottomTab === 'clip');
+      setBtnState(query('#btnGbPlay'), playing);
+      setBtnState(query('#btnGbRec'), recording);
+      setBtnState(query('#btnGbCycle'), loopOn);
+      setBtnState(query('#btnGbCountIn'), ciOn);
+      setBtnState(query('#btnGbMetro'), metroOn);
+      setBtnState(query('#btnGbTuner'), !!toolState.gbTuner);
+      const masterTrack = HX.S && HX.S.session && HX.S.session.master;
+      if (masterTrack && typeof masterTrack.faderDb === 'number') {
+        const mPct = String(dbToVolPct(masterTrack.faderDb));
+        const gVol = query('#gbMasterVol');
+        if (gVol && document.activeElement !== gVol && gVol.value !== mPct) gVol.value = mPct;
+      }
+      const gbScopeTrack = query('#btnGbScopeTrack');
+      const gbScopeMaster = query('#btnGbScopeMaster');
+      if (gbScopeTrack || gbScopeMaster) {
+        const masterId = HX.S && HX.S.session && HX.S.session.master ? HX.S.session.master.id : null;
+        const onMaster = masterId && HX.S && HX.S.ui && HX.S.ui.trackId === masterId
+          ? true
+          : toolState.gbSmartControlsTab === 'master';
+        setBtnState(gbScopeTrack, !onMaster);
+        setBtnState(gbScopeMaster, !!onMaster);
+      }
+      setBtnState(query('#btnGbTabControls'), toolState.gbSmartControlsView === 'controls');
+      setBtnState(query('#btnGbTabEq'), toolState.gbSmartControlsView === 'eq');
+    } else if (cur === 'fl') {
+      const btnOverdub = query('#btnOverdub');
+      const btnMidiKbd = query('#btnMidiKbd');
+      setBtnState(query('#btnFlPat'), toolState.flMode === 'pat');
+      setBtnState(query('#btnFlSong'), toolState.flMode !== 'pat');
+      setBtnState(query('#btnFlPlay'), playing);
+      setBtnState(query('#btnFlRec'), recording);
+      setBtnState(query('#btnFlMetro'), metroOn);
+      setBtnState(query('#btnFlCountIn'), ciOn);
+      setBtnState(query('#btnFlOverdub'), !!(btnOverdub && btnOverdub.classList && btnOverdub.classList.contains('on')));
+      setBtnState(query('#btnFlLoop'), loopOn);
+      setBtnState(query('#btnFlKbd'), !!(btnMidiKbd && btnMidiKbd.classList && btnMidiKbd.classList.contains('on')));
+      setBtnState(query('#btnFlPlaylist'), curView === 'arrange');
+      setBtnState(query('#btnFlRack'), curView === 'session');
+      setBtnState(query('#btnFlPianoRoll'), bottomOn && bottomTab === 'clip');
+      setBtnState(query('#btnFlBrowser'), brOn);
+      setBtnState(query('#btnFlMixer'), curView === 'mixer');
+      if (typeof bar.querySelectorAll === 'function') {
+        bar.querySelectorAll('[data-fl-tool]').forEach((b) => {
+          setBtnState(b, b.dataset.flTool === toolState.flTool);
+        });
+      }
+    } else if (cur === 'reaper') {
+      setBtnState(query('#btnRprMetro'), metroOn);
+      setBtnState(query('#btnRprXfade'), !!toolState.reaperAutoXfade);
+      const rprRip = query('#btnRprRipple');
+      if (rprRip) {
+        setTextIfChanged(rprRip, 'Ripple: ' + (toolState.reaperRipple || 'Off'));
+        setBtnState(rprRip, toolState.reaperRipple && toolState.reaperRipple !== 'Off');
+      }
+      setBtnState(query('#btnRprSnap'), snapOn);
+      setBtnState(query('#btnRprLock'), !!toolState.reaperLock);
+      setBtnState(query('#btnRprEnv'), !!(HX.auto && HX.auto.mode));
+      setBtnState(query('#btnRprPlay'), playing);
+      setBtnState(query('#btnRprRec'), recording);
+      setBtnState(query('#btnRprRepeat'), loopOn);
+      setBtnState(query('#btnRprMixer'), curView === 'mixer');
+      setBtnState(query('#btnRprFx'), bottomOn && bottomTab === 'devices');
+      setBtnState(query('#btnRprMedia'), brOn);
     }
-
-    const gbScopeTrack = query('#btnGbScopeTrack');
-    const gbScopeMaster = query('#btnGbScopeMaster');
-    if (gbScopeTrack || gbScopeMaster) {
-      const masterId = HX.S && HX.S.session && HX.S.session.master ? HX.S.session.master.id : null;
-      const onMaster = masterId && HX.S && HX.S.ui && HX.S.ui.trackId === masterId
-        ? true
-        : toolState.gbSmartControlsTab === 'master';
-      setBtnState(gbScopeTrack, !onMaster);
-      setBtnState(gbScopeMaster, !!onMaster);
-    }
-    setBtnState(query('#btnGbTabControls'), toolState.gbSmartControlsView === 'controls');
-    setBtnState(query('#btnGbTabEq'), toolState.gbSmartControlsView === 'eq');
-
-    const curView = (HX.S && HX.S.ui && HX.S.ui.view) || 'arrange';
-    setBtnState(query('#btnFlPat'), toolState.flMode === 'pat');
-    setBtnState(query('#btnFlSong'), toolState.flMode !== 'pat');
-    setBtnState(query('#btnFlPlay'), playing);
-    setBtnState(query('#btnFlRec'), recording);
-    setBtnState(query('#btnFlMetro'), metroOn);
-    setBtnState(query('#btnFlCountIn'), ciOn);
-    setBtnState(query('#btnFlOverdub'), !!(btnOverdub && btnOverdub.classList && btnOverdub.classList.contains('on')));
-    setBtnState(query('#btnFlLoop'), loopOn);
-    setBtnState(query('#btnFlKbd'), !!(btnMidiKbd && btnMidiKbd.classList && btnMidiKbd.classList.contains('on')));
-    setBtnState(query('#btnFlPlaylist'), curView === 'arrange');
-    setBtnState(query('#btnFlRack'), curView === 'session');
-    setBtnState(query('#btnFlPianoRoll'), bottomOn && bottomTab === 'clip');
-    setBtnState(query('#btnFlBrowser'), brOn);
-    setBtnState(query('#btnFlMixer'), curView === 'mixer');
-    if (typeof bar.querySelectorAll === 'function') {
-      bar.querySelectorAll('[data-fl-tool]').forEach((b) => {
-        setBtnState(b, b.dataset.flTool === toolState.flTool);
-      });
-    }
-
-    setBtnState(query('#btnRprMetro'), metroOn);
-    setBtnState(query('#btnRprXfade'), !!toolState.reaperAutoXfade);
-    const rprRip = query('#btnRprRipple');
-    if (rprRip) {
-      setTextIfChanged(rprRip, 'Ripple: ' + (toolState.reaperRipple || 'Off'));
-      setBtnState(rprRip, toolState.reaperRipple && toolState.reaperRipple !== 'Off');
-    }
-    setBtnState(query('#btnRprSnap'), snapOn);
-    setBtnState(query('#btnRprLock'), !!toolState.reaperLock);
-    setBtnState(query('#btnRprEnv'), !!(HX.auto && HX.auto.mode));
-    setBtnState(query('#btnRprPlay'), playing);
-    setBtnState(query('#btnRprRec'), recording);
-    setBtnState(query('#btnRprRepeat'), loopOn);
-    setBtnState(query('#btnRprMixer'), curView === 'mixer');
-    setBtnState(query('#btnRprFx'), bottomOn && bottomTab === 'devices');
-    setBtnState(query('#btnRprMedia'), brOn);
 
     syncGbSmartDeck();
     syncBottomPanelContext();
