@@ -18,7 +18,19 @@
   const PREV_THEME_KEY = 'hx_emulator_prev_theme';
   const PREV_SCHEME_KEY = 'hx_emulator_prev_scheme';
   const PREV_KEYMAP_KEY = 'hx_emulator_prev_keymap';
+  const PREV_WORKSPACE_KEY = 'hx_emulator_prev_workspace';
   const SVG_NS = 'http://www.w3.org/2000/svg';
+
+  /* Authentic out-of-the-box workspace defaults (sidebars, bottom drawer, Inspector, Assistant)
+     matching each target DAW's real default layout. Switching back to 'default' restores prior panels. */
+  const DEFAULT_WORKSPACES = {
+    ableton: { browserOpen: true,  bottomOpen: true,  bottomTab: 'devices', dockOpen: false, logicInspector: false },
+    logic:   { browserOpen: false, bottomOpen: false, bottomTab: 'devices', dockOpen: false, logicInspector: true  },
+    gb:      { browserOpen: true,  bottomOpen: true,  bottomTab: 'devices', dockOpen: false, logicInspector: false },
+    pt:      { browserOpen: false, bottomOpen: false, bottomTab: 'devices', dockOpen: false, logicInspector: false },
+    fl:      { browserOpen: true,  bottomOpen: false, bottomTab: 'clip',    dockOpen: false, logicInspector: false },
+    reaper:  { browserOpen: false, bottomOpen: false, bottomTab: 'devices', dockOpen: false, logicInspector: false },
+  };
 
   const EMULATORS = [
     {
@@ -473,12 +485,56 @@
       const curKeymap = typeof HX.getKeymap === 'function' ? HX.getKeymap() : readStorage('hx_keymap');
       if (curKeymap) writeStorage(PREV_KEYMAP_KEY, curKeymap);
     }
+    if (readStorage(PREV_WORKSPACE_KEY) == null) {
+      const appEl = query('#app');
+      if (appEl && appEl.classList) {
+        const ws = {
+          browserMin: appEl.classList.contains('browser-min'),
+          bottomMin: appEl.classList.contains('bottom-min'),
+          dockMin: appEl.classList.contains('dock-min'),
+          bottomTab: (HX.S && HX.S.ui && HX.S.ui.bottom) || 'devices',
+        };
+        try { writeStorage(PREV_WORKSPACE_KEY, JSON.stringify(ws)); } catch (_) {}
+      }
+    }
+  }
+
+  function applyWorkspaceDefaults(emuId) {
+    const cfg = DEFAULT_WORKSPACES[emuId];
+    if (!cfg) return;
+    const appEl = query('#app');
+    if (appEl && appEl.classList) {
+      appEl.classList.toggle('browser-min', !cfg.browserOpen);
+      appEl.classList.toggle('bottom-min', !cfg.bottomOpen);
+      appEl.classList.toggle('dock-min', !cfg.dockOpen);
+    }
+    if (HX.S && HX.S.ui) {
+      HX.S.ui.bottomOpen = !!cfg.bottomOpen;
+      if (cfg.bottomTab) HX.S.ui.bottom = cfg.bottomTab;
+    }
+    if (cfg.bottomOpen && cfg.bottomTab) {
+      const tabBtn = query('#bottom [data-b="' + cfg.bottomTab + '"]');
+      if (tabBtn && typeof tabBtn.click === 'function') {
+        try { tabBtn.click(); } catch (_) {}
+      }
+      if (typeof HX.flushDevicesIfVisible === 'function') {
+        try { HX.flushDevicesIfVisible(); } catch (_) {}
+      }
+    }
+    toolState.logicInspectorOpen = (emuId === 'logic') && !!cfg.logicInspector;
+    if (typeof HX.syncPanelToggles === 'function') {
+      try { HX.syncPanelToggles(); } catch (_) {}
+    }
+    if (typeof HX.reflowToolbars === 'function') {
+      try { HX.reflowToolbars(); } catch (_) {}
+    }
   }
 
   function restorePreviousState() {
     const prevKeymap = readStorage(PREV_KEYMAP_KEY);
     const prevTheme = readStorage(PREV_THEME_KEY);
     const prevScheme = readStorage(PREV_SCHEME_KEY);
+    const prevWsRaw = readStorage(PREV_WORKSPACE_KEY);
 
     if (prevKeymap && typeof HX.setKeymap === 'function') {
       HX.setKeymap(prevKeymap);
@@ -489,10 +545,28 @@
     if (prevScheme && HX.themes && typeof HX.themes.setScheme === 'function') {
       HX.themes.setScheme(prevScheme);
     }
+    if (prevWsRaw) {
+      try {
+        const ws = JSON.parse(prevWsRaw);
+        const appEl = query('#app');
+        if (appEl && appEl.classList && ws && typeof ws === 'object') {
+          if (typeof ws.browserMin === 'boolean') appEl.classList.toggle('browser-min', ws.browserMin);
+          if (typeof ws.bottomMin === 'boolean') appEl.classList.toggle('bottom-min', ws.bottomMin);
+          if (typeof ws.dockMin === 'boolean') appEl.classList.toggle('dock-min', ws.dockMin);
+        }
+        if (HX.S && HX.S.ui) {
+          if (typeof ws.bottomMin === 'boolean') HX.S.ui.bottomOpen = !ws.bottomMin;
+          if (ws.bottomTab) HX.S.ui.bottom = ws.bottomTab;
+        }
+        if (typeof HX.syncPanelToggles === 'function') HX.syncPanelToggles();
+        if (typeof HX.flushDevicesIfVisible === 'function') HX.flushDevicesIfVisible();
+      } catch (_) {}
+    }
 
     removeStorage(PREV_THEME_KEY);
     removeStorage(PREV_SCHEME_KEY);
     removeStorage(PREV_KEYMAP_KEY);
+    removeStorage(PREV_WORKSPACE_KEY);
   }
 
   function createEl(tag, attrs, children) {
@@ -3090,8 +3164,13 @@
       if (prev !== 'default') {
         restorePreviousState();
       }
-    } else if (def.keymap && typeof HX.setKeymap === 'function') {
-      HX.setKeymap(def.keymap);
+    } else {
+      if (def.keymap && typeof HX.setKeymap === 'function') {
+        HX.setKeymap(def.keymap);
+      }
+      if (o.keepWorkspace !== true) {
+        applyWorkspaceDefaults(next);
+      }
     }
 
     installGbViewGuard();

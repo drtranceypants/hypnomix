@@ -5495,6 +5495,8 @@ html[data-ui-zoom="130"] .topbar-left .hx-more-btn { padding: 0 6px; font-size: 
 .th.th-mini-muted .th-name-row b { font-size: 11px !important; line-height: 1.15 !important; }
 .th.th-mini-muted .chip { height: 12px !important; align-self: center !important; margin: 0 !important; }
 .th.th-mini-muted .arr-fold-btn { width: 16px !important; height: 16px !important; font-size: 12px !important; line-height: 1 !important; margin: 0 !important; padding: 0 !important; }
+/* Ensure Assistant panel always uses clean UI sans-serif, never browser default serif */
+#assistant, #assistant .as-body, #assistant .as-msg, #assistant p { font-family: var(--ui); }
 .th.th-3row {
   align-content: space-between;
   padding-top: 3px;

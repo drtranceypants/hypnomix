@@ -551,6 +551,13 @@
   /* ── views ── */
   let recordSavedBottom = null;
   let mixerSavedBottom = null;
+  if (HX.on) {
+    HX.on('emulator', () => {
+      mixerSavedBottom = null;
+      recordSavedBottom = null;
+      looperSavedBottom = null;
+    });
+  }
   let mixerDirty = false;
   let reviewSavedDock = null;
   let modularSavedPanels = null;

@@ -54,9 +54,9 @@ html:root[data-emulator="fl"][data-theme][data-scheme] {
   --r1: 3px;
   --r2: 4px;
   --r3: 6px;
-  --th-w: 268px;
-  --hdr-w: 268px;
-  --hdr-col: 268px;
+  --th-w: 236px;
+  --hdr-w: 236px;
+  --hdr-col: 236px;
 
   --fl-orange: #ff9c4d;
   --fl-green: #5be078;
@@ -374,6 +374,30 @@ html[data-emulator="fl"] .strip .ins {
 
 html[data-emulator="fl"] .strip .ins i {
   background: var(--fl-green);
+}
+
+/* Authentic FL Studio Playlist Track Headers: clean name + emerald-green mute LED, no crushed sub-row or delay box */
+html[data-emulator="fl"] .th .th-sub-row,
+html[data-emulator="fl"] .th .th-lat-slot,
+html[data-emulator="fl"] .th .th-ctl2,
+html[data-emulator="fl"] .th .tog.tk {
+  display: none !important;
+}
+
+html[data-emulator="fl"] .th .th-mid-row {
+  justify-content: flex-end;
+  gap: 3px;
+}
+
+html[data-emulator="fl"] .th .tog.m:not(.on) {
+  border-color: #2f8f5b;
+  color: #7bf1a8;
+  background: #1b2d24;
+  border-radius: 999px;
+}
+
+html[data-emulator="fl"] .th .tog.m.on {
+  border-radius: 999px;
 }
 
 /* Authentic FL Studio emerald-green active channel indicator on unmuted M buttons */

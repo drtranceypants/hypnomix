@@ -1178,7 +1178,9 @@
   }
   function starterChips() {
     const modeChip = isSimpleLayoutActive() ? 'Switch to Advanced mode' : 'Switch to Simple mode';
-    return ['New project', 'Open existing session', modeChip, 'Switch to GB-style', 'Where is Export?', 'Open DJ Mode'];
+    const curEmu = (HX.emulator && typeof HX.emulator.get === 'function') ? HX.emulator.get() : 'default';
+    const emuChip = curEmu === 'gb' ? 'Switch to Logic-style' : 'Switch to GB-style';
+    return ['New project', 'Open existing session', modeChip, emuChip, 'Where is Export?', 'Open DJ Mode'];
   }
   function isAiUnconfigured(st) {
     if (!st || !st.settings) return false;

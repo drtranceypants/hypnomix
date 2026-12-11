@@ -54,9 +54,9 @@ html:root[data-emulator="reaper"][data-theme][data-scheme] {
   --r1: 2px;
   --r2: 2px;
   --r3: 3px;
-  --th-w: 268px;
-  --hdr-w: 268px;
-  --hdr-col: 268px;
+  --th-w: 264px;
+  --hdr-w: 264px;
+  --hdr-col: 264px;
 
   --rpr-teal: #6ce0c4;
   --rpr-red: #b91c1c;
@@ -296,6 +296,32 @@ html[data-emulator="reaper"] .strip .ins {
 
 html[data-emulator="reaper"] .strip .ins i {
   background: var(--rpr-teal);
+}
+
+/* Authentic REAPER 7 TCP Track Headers: clean flat metallic, no crushed sub-row or Ableton delay box */
+html[data-emulator="reaper"] .th .th-sub-row,
+html[data-emulator="reaper"] .th .th-lat-slot {
+  display: none !important;
+}
+
+html[data-emulator="reaper"] .th .th-mid-row {
+  justify-content: flex-end;
+  gap: 2px;
+}
+
+html[data-emulator="reaper"] .th .th-ctl2 {
+  gap: 3px;
+  padding-right: 4px;
+}
+
+html[data-emulator="reaper"] .th .th-ctl2 .val {
+  background: #15181c;
+  border: 1px solid #2b3038;
+  border-radius: 2px;
+  color: var(--rpr-teal);
+  font-size: 10.5px;
+  padding: 0 4px;
+  min-width: 42px;
 }
 
 html[data-emulator="reaper"] .browser,

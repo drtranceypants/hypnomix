@@ -866,7 +866,9 @@ html[data-emulator="logic"] .th .th-name-row {
   min-width: 0;
 }
 
-html[data-emulator="logic"] .th .th-sub-row {
+html[data-emulator="logic"] .th .th-sub-row,
+html[data-emulator="logic"] .th .th-ctl2,
+html[data-emulator="logic"] .th .tog.tk {
   display: none !important;
 }
 

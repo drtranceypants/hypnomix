@@ -1232,6 +1232,15 @@
       return 'ableton:unfold-all';
     }
 
+    if (!mod && !alt && !shift && key === 'Tab') {
+      const curV = (HX.S && HX.S.ui && HX.S.ui.view) || 'arrange';
+      const nextV = curV === 'session' ? 'arrange' : 'session';
+      if (typeof HX.setView === 'function') HX.setView(nextV);
+      else if (HX.S && HX.S.ui) HX.S.ui.view = nextV;
+      toast(nextV === 'session' ? 'Session View' : 'Arrangement View');
+      return 'ableton:tab-session-arrange';
+    }
+
     if (!mod && !alt && shift && key === 'Tab') {
       if (typeof HX.toggleClipDeviceView === 'function') HX.toggleClipDeviceView();
       else if (!clickEl('#devices .tab:not(.on)')) {
@@ -1893,8 +1902,21 @@
         return 'logic:go-to-position';
       }
       if (low === 'e') {
-        if (typeof HX.togglePianoRoll === 'function') HX.togglePianoRoll();
-        else if (typeof HX.toggleBottom === 'function') HX.toggleBottom();
+        if (typeof HX.togglePianoRoll === 'function') {
+          HX.togglePianoRoll();
+        } else {
+          const appEl = qs('#app');
+          const closed = !!(appEl && appEl.classList && appEl.classList.contains('bottom-min'));
+          const curTab = (HX.S && HX.S.ui && HX.S.ui.bottom) || 'devices';
+          if (!closed && curTab === 'clip') {
+            if (typeof HX.toggleBottom === 'function') HX.toggleBottom();
+          } else {
+            if (HX.S && HX.S.ui) HX.S.ui.bottom = 'clip';
+            if (closed && typeof HX.toggleBottom === 'function') HX.toggleBottom();
+            clickEl('#bottom [data-b="clip"]');
+            if (typeof HX.emit === 'function') HX.emit('bottom');
+          }
+        }
         return 'logic:toggle-editor';
       }
       if (low === 'b') {

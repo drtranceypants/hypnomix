@@ -1196,11 +1196,13 @@ const beatAfterEnter = beat;
 const clickNormal = HX.emulatorBehaviors.resolveClickBehavior('gb', { onClip: true, altKey: false });
 const clickAlt = HX.emulatorBehaviors.resolveClickBehavior('gb', { onClip: true, altKey: true });
 
-// Open Quick Help & Logic inspector class, then switch away -> zero leaked state
+// Open Quick Help & Logic inspector default-open + toggle, then switch away -> zero leaked state
 HX.emulatorBehaviors.openGbQuickHelp();
 HX.emulator.set('logic', { silent: true });
-document.dispatchKey({ key: 'i' });
 const logicHadInspector = document.querySelector('#app').classList.contains('logic-inspector-open');
+// Pressing 'i' toggles Inspector off, pressing 'i' again brings it back on
+document.dispatchKey({ key: 'i' });
+document.dispatchKey({ key: 'i' });
 // Also verify Logic tool menu clamps inside viewport when opened near edge
 HX.emulatorBehaviors.openLogicToolMenu(1420, 880);
 const logicPop = document.querySelector('#logicToolPopover');

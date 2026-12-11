@@ -747,8 +747,26 @@ html[data-emulator="gb"] .th.th-3row.th-s .th-name-row {
   line-height: 1.1;
 }
 
-html[data-emulator="gb"] .th .th-sub-row {
+html[data-emulator="gb"] .th .th-sub-row,
+html[data-emulator="gb"] .th .th-ctl2,
+html[data-emulator="gb"] .th .tog.tk,
+html[data-emulator="gb"] .th .tog.mpe {
   display: none !important;
+}
+
+/* Authentic GarageBand uses clean lightened graphite for selected track, not green outline */
+html[data-emulator="gb"] .th.sel:not(.auto):not(.tempo):not(.take) {
+  background: linear-gradient(180deg, #4b4844 0%, #3d3b38 100%) !important;
+  border-color: #6b6863 !important;
+}
+
+html[data-emulator="gb"] .th.sel::after {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14) !important;
+}
+
+/* Hide redundant bottom Smart Controls/Clip tab pair when GB header already has Controls/EQ */
+html[data-emulator="gb"] #bottom .b-tabs {
+  display: none;
 }
 
 html[data-emulator="gb"] .th.th-mini-muted .emu-gb-icon {
