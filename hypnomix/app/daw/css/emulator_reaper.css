@@ -234,6 +234,10 @@ html[data-emulator="reaper"] .slot.clip {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .18);
 }
 
+html[data-emulator="reaper"] .app {
+  --hdr-col: 244px;
+}
+
 /* ── 4. REAPER MCP (Mixer Control Panel) & Docker Panels ── */
 html[data-emulator="reaper"] .view-mixer {
   background: #17191c;
@@ -244,8 +248,43 @@ html[data-emulator="reaper"] .strip {
   border-right: 1px solid #111316;
 }
 
+html[data-emulator="reaper"] .strip .s-name {
+  display: none;
+}
+
+html[data-emulator="reaper"] .strip .s-sec {
+  padding: 3px 5px;
+  gap: 2px;
+}
+
+html[data-emulator="reaper"] .strip .s-ins {
+  min-height: auto;
+  max-height: calc(92px * var(--ui-scale));
+  padding: 3px 5px;
+  gap: 2px;
+}
+
+html[data-emulator="reaper"] .strip .fader-wrap {
+  padding: 7px 5px 4px;
+  min-height: 48px;
+}
+
+html[data-emulator="reaper"] .strip .s-foot {
+  padding: 4px 5px;
+  gap: 2px;
+}
+
 html[data-emulator="reaper"] .strip.sel {
   background: linear-gradient(180deg, #353b42 0%, #292d33 100%);
+}
+
+html[data-emulator="reaper"] .strip .fader .cap {
+  background: linear-gradient(180deg, #d8dee6 0%, #8f9aa6 100%);
+  border: 1px solid #111316;
+}
+
+html[data-emulator="reaper"] .strip.sel .fader .cap {
+  border-color: var(--rpr-teal);
 }
 
 html[data-emulator="reaper"] .strip .ins {

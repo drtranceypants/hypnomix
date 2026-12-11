@@ -312,6 +312,10 @@ html[data-emulator="fl"] .slot.clip {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .28), 0 1px 3px rgba(0, 0, 0, .35);
 }
 
+html[data-emulator="fl"] .app {
+  --hdr-col: 244px;
+}
+
 /* ── 4. FL Studio Mixer Console & Browser ── */
 html[data-emulator="fl"] .view-mixer {
   background: #181e24;
@@ -322,8 +326,43 @@ html[data-emulator="fl"] .strip {
   border-right: 1px solid #12171c;
 }
 
+html[data-emulator="fl"] .strip .s-name {
+  display: none;
+}
+
+html[data-emulator="fl"] .strip .s-sec {
+  padding: 3px 5px;
+  gap: 2px;
+}
+
+html[data-emulator="fl"] .strip .s-ins {
+  min-height: auto;
+  max-height: calc(92px * var(--ui-scale));
+  padding: 3px 5px;
+  gap: 2px;
+}
+
+html[data-emulator="fl"] .strip .fader-wrap {
+  padding: 7px 5px 4px;
+  min-height: 48px;
+}
+
+html[data-emulator="fl"] .strip .s-foot {
+  padding: 4px 5px;
+  gap: 2px;
+}
+
 html[data-emulator="fl"] .strip.sel {
   background: linear-gradient(180deg, #34404d 0%, #28313b 100%);
+}
+
+html[data-emulator="fl"] .strip .fader .cap {
+  background: linear-gradient(180deg, #e2e8f0 0%, #9aa7b6 100%);
+  border: 1px solid #12171c;
+}
+
+html[data-emulator="fl"] .strip.sel .fader .cap {
+  border-color: var(--fl-orange);
 }
 
 html[data-emulator="fl"] .strip .ins {

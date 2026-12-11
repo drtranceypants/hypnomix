@@ -1236,6 +1236,32 @@ html[data-emulator="ableton"] .sg-mix .sg-fader:hover .cap {
   box-shadow: none;
 }
 
+html[data-emulator="ableton"] .strip .s-name {
+  display: none;
+}
+
+html[data-emulator="ableton"] .strip .s-sec {
+  padding: 3px 5px;
+  gap: 2px;
+}
+
+html[data-emulator="ableton"] .strip .s-ins {
+  min-height: auto;
+  max-height: calc(92px * var(--ui-scale));
+  padding: 3px 5px;
+  gap: 2px;
+}
+
+html[data-emulator="ableton"] .strip .fader-wrap {
+  padding: 7px 5px 4px;
+  min-height: 48px;
+}
+
+html[data-emulator="ableton"] .strip .s-foot {
+  padding: 4px 5px;
+  gap: 2px;
+}
+
 /* ── 9. Bottom Device Chain (Authentic Ableton Horizontal Device Cards) ───── */
 html[data-emulator="ableton"] .devices {
   background: var(--bg1);
