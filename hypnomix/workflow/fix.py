@@ -286,6 +286,8 @@ def recheck(tool, als, sd, scan, timing_tracks, tag, focus=None):
             args += ["--bass", t]
         for t in tjd_.get("drums", []):
             args += ["--drums", t]
+        if tjd_.get("clips"):
+            args += ["--clips"] + [x for t in tjd_.get("vocals", []) for x in ("--vocal", t)]
     if tool == "distortion" and scan.get("mix"):
         args += ["--mix", scan["mix"]]
     if tool in ("order", "tidy", "edges", "cliplevel", "duck", "devices"):
@@ -375,6 +377,9 @@ def apply_args(tool, cur, nxt, ids, items, sd, scan, dec, src, timing_tracks, ti
             args += [flag, t]
         if any(f.get("unroll") for f in items):     # approved looped-clip items: unroll, then nudge
             args += ["--unroll-loops"]
+        tjd_ = json.loads((sd / "raw" / "timing.json").read_text(encoding="utf-8")) if (sd / "raw" / "timing.json").exists() else {}
+        if tjd_.get("clips"):                       # the scan also looked at whole clips: same options, so the ids match
+            args += ["--clips"] + [x for t in tjd_.get("vocals", []) for x in ("--vocal", t)]
     if tool == "distortion" and scan.get("mix"):
         args += ["--mix", scan["mix"]]
     if tool in ("order", "tidy", "edges", "cliplevel", "duck", "devices"):

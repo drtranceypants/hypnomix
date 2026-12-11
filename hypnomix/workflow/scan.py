@@ -388,6 +388,16 @@ def g_timing(als, od, a, role):
         args += ["--bass", t]
     for t in drums:
         args += ["--drums", t]
+    if not getattr(a, "no_clip_timing", False):         # whole clips out of time with the band (and vocal stacks): see session/cliptime
+        try:
+            on_ = tracks_on(als)
+        except Exception:                                  # a set that can't be read here: every track counts
+            on_ = set(role)
+        vocals = [t for t, r in role.items() if is_vocal(r["label"]) and t in on_ and "Group" not in r["label"]
+                  and r["kind"] in ("Audio", "AudioTrack")]
+        args += ["--clips"]
+        for t in vocals:
+            args += ["--vocal", t]
     code, out = hx(*args)
     save(od / "raw" / "timing.txt", strip_warnings(out))
     if not j.exists():
@@ -411,6 +421,11 @@ def g_timing(als, od, a, role):
     if melodic:
         notes.append(f"timing: melodic parts ({', '.join(melodic)}) only get OPTIONAL, partial nudges (at most 30% "
                      "of the way and 15 ms), and only for clear outliers: their looseness is part of the feel")
+    if d.get("clips"):
+        n_c = sum(1 for f in d["findings"] if str(f.get("kind", "")).startswith("clip-"))
+        notes.append(f"timing: clip placement checked against the band (vocal parts against the other vocal parts' middle): "
+                     f"{n_c} clip(s) sit out of place against their own player's other clips; a player's usual lay-back "
+                     "is kept and a fix moves the clip only part of the way (`--no-clip-timing` skips this check)")
     return d["findings"], notes
 
 
@@ -2363,6 +2378,8 @@ def main():
     ap.add_argument("--pitch-track", action="append", help="specific track names to check for pitch (repeatable)")
     ap.add_argument("--timing-track", action="append", help="instrument tracks for timing (default: from `name`)")
     ap.add_argument("--timing-roles", action="append", help="instrument families for timing (drums, bass, melodic, vocals, all)")
+    ap.add_argument("--no-clip-timing", action="store_true", help="skip the check for whole clips (or drifting stretches) out of "
+                    "time with the band, which proposes moving a clip part of the way back")
     ap.add_argument("--jobs", type=int, default=4, help="parallel jobs (default 4)")
     ap.add_argument("--deep", action="store_true", help="a set: also render every track and check frequency fights "
                     "and mic phase between tracks (slower)")
