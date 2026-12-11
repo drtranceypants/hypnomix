@@ -2307,18 +2307,22 @@
       return;
     }
 
-    cats.append(h('div.br-group.label', null, 'Collections'));
-    COLLECTIONS.forEach((col) => {
-      const cid = 'col:' + col.id;
-      const cnt = (tagState.collections[col.id] || []).length;
-      cats.append(h('div.br-cat.br-col-row' + (cat === cid ? '.on' : '') + (popOpen && cat === cid ? '.open' : ''), {
-        'data-cat': cid, tabIndex: 0, role: 'button',
-        onclick: (e) => pick(cid, e.currentTarget), onkeydown: keyPick(cid),
-        'data-info': col.name + ' Collection · press key ' + col.id + ' on any Browser item to add or remove',
-      }, h('i.br-col-dot', { style: { background: col.color } }), col.name, h('small', null, String(cnt))));
-    });
+    const appendCollections = () => {
+      cats.append(h('div.br-group.label', null, 'Collections'));
+      COLLECTIONS.forEach((col) => {
+        const cid = 'col:' + col.id;
+        const cnt = (tagState.collections[col.id] || []).length;
+        cats.append(h('div.br-cat.br-col-row' + (cat === cid ? '.on' : '') + (popOpen && cat === cid ? '.open' : ''), {
+          'data-cat': cid, tabIndex: 0, role: 'button',
+          onclick: (e) => pick(cid, e.currentTarget), onkeydown: keyPick(cid),
+          'data-info': col.name + ' Collection · press key ' + col.id + ' on any Browser item to add or remove',
+        }, h('i.br-col-dot', { style: { background: col.color } }), col.name, h('small', null, String(cnt))));
+      });
+    };
+    if (emu === 'ableton') appendCollections();
     cats.append(h('div.br-group.label', null, 'Categories'));
     HX.BROWSER.cats.forEach((c) => { if (c.id !== 'plug' || pluginsFeatureEnabled()) cats.append(catRow(c)); });
+    if (emu !== 'ableton') appendCollections();
     cats.append(h('div.br-group.label', null, 'Places'));
     const d = HX.api && HX.api.inApp ? SN.data : null;
     /* in the app the places are the app's own (one This Project, the User Library, added folders, Other Apps) */

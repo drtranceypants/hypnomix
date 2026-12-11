@@ -234,10 +234,10 @@
   --ok: #16a34a;
   --warn: #d97706;
   --bad: #dc2626;
-  --m-bg: #1e293b;
-  --m-lo: #38bdf8;
-  --m-mid: #f59e0b;
-  --m-hi: #ef4444;
+  --m-bg: #dce2ec;
+  --m-lo: #0284c7;
+  --m-mid: #d97706;
+  --m-hi: #dc2626;
   --shadow: 0 1px 2px rgba(15,23,42,.06), 0 8px 24px rgba(15,23,42,.10);
   --clip-tx: rgba(15,23,42,.88);
   --wave-a: .76;
@@ -4252,7 +4252,7 @@ body:has(#hxMappingPanel:not([hidden])) .toast { top: calc(var(--app-h, 28px) + 
 .as-body > *, .rv-detail > * { flex: none; }
 
 /* ───────────── merged: type does the work (serif for names and the Assistant's voice) ───────────── */
-.session-name { font-family: var(--serif); font-size: var(--fs-m); color: var(--tx0); letter-spacing: -.005em; }
+.session-name { font-family: var(--ui); font-weight: 600; font-size: var(--fs-m); color: var(--tx0); letter-spacing: -.01em; }
 .session-name::before { font-family: var(--ui); font-size: var(--fs-s); }
 .as-head { height: calc(28px * var(--ui-scale)); }
 .as-head .t { font-family: var(--ui); font-weight: 600; font-size: 13px; letter-spacing: -.01em; }
@@ -4262,13 +4262,13 @@ body:has(#hxMappingPanel:not([hidden])) .toast { top: calc(var(--app-h, 28px) + 
 .msg.ai .reads { font: 400 var(--fs-2xs)/1.5 var(--mono); color: var(--tx3); display: flex; flex-direction: column; margin: 0 0 var(--s3); }
 .msg.ai .reads span::before { content: "read  "; color: var(--tx3); opacity: .7; }
 .card { font-family: var(--ui); }
-.card-h b { font-family: var(--serif); font-weight: 400; font-size: 14px; }
+.card-h b { font-family: var(--ui); font-weight: 600; font-size: 13.5px; }
 .card-o { display: flex; flex-direction: column; gap: var(--s2); padding: var(--s3) var(--s4); border-bottom: 1px solid var(--line); color: var(--tx2); font-size: var(--fs-xs); }
 .card-o label { display: flex; align-items: center; gap: var(--s3); color: var(--tx1); }
 .card-o input { accent-color: var(--ai); margin: 0; }
 .card-o .mono { color: var(--tx3); }
-.rv-detail h2 { font-family: var(--serif); font-weight: 400; font-size: 18px; }
-.rv-empty h3, .help h3 { font-family: var(--serif); font-weight: 400; font-size: 18px; }
+.rv-detail h2 { font-family: var(--ui); font-weight: 600; font-size: 17px; letter-spacing: -.01em; }
+.rv-empty h3, .help h3 { font-family: var(--ui); font-weight: 600; font-size: 17px; letter-spacing: -.01em; }
 /* a dashed mark where a pending Assistant change would put the fader */
 .fader .ghost { position: absolute; left: 50%; width: 26px; margin-left: -13px; height: 0; border-top: 1.5px dashed var(--ai); pointer-events: none; display: none; z-index: 2; }
 .fader .ghost.on { display: block; }
@@ -5519,6 +5519,47 @@ html[data-ui-zoom="130"] .topbar-left .hx-more-btn { padding: 0 6px; font-size: 
   text-overflow: ellipsis;
   -webkit-mask-image: none;
   mask-image: none;
+}
+
+/* Wave 27: Modern Native DAW polish (calm Follow toggle, red Record dot, visible Undo/Redo, clean Ask AI pill, full device titles + scroll fade, Light-mode tab clarity) */
+#btnRec {
+  color: #ef4444;
+}
+
+#btnFollow.on {
+  background: color-mix(in srgb, var(--acc) 18%, var(--bg2)) !important;
+  color: var(--acc) !important;
+  border-color: color-mix(in srgb, var(--acc) 55%, var(--line2)) !important;
+  box-shadow: none !important;
+}
+
+#btnUndo:disabled,
+#btnRedo:disabled {
+  opacity: 0.45 !important;
+}
+
+#panelToggles .ptog.ai-pill {
+  overflow: hidden;
+}
+
+#panelToggles .ptog.ai-pill::after {
+  display: none;
+}
+
+#devices .dev-t .ll-badge,
+#devices .dev-t > small {
+  display: none;
+}
+
+#devices .dev-chain {
+  mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 16px), rgba(0, 0, 0, 0.35) 100%);
+  -webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 16px), rgba(0, 0, 0, 0.35) 100%);
+}
+
+[data-theme="light"] .views button.on {
+  background: #ffffff;
+  color: var(--acc);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.1), inset 0 -2px 0 var(--acc);
 }
 
 /* Status bar track/info label: clean UI sans-serif instead of monospace */

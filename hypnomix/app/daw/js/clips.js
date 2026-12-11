@@ -3448,7 +3448,8 @@
     colMinW = fixedColW ? Math.max(MIN_SES_COL_W, Math.round(savedColW)) : COL;
     if (root.style && root.style.setProperty) root.style.setProperty('--sg-col-w', colMinW + 'px');
     root.classList.toggle('fixed-w', fixedColW);
-    const sesWidthVal = h('span.hx-width-val', null, colMinW + 'px');
+    const fmtSesScale = (px) => Math.round((px / 140) * 100) + '%';
+    const sesWidthVal = h('span.hx-width-val', null, fmtSesScale(colMinW));
     const fitTrackWidth = () => {
       const tracks = engine ? C().columns() : S.session.tracks;
       const n = Math.max(1, ((tracks && tracks.length) || 0) + sessionReturns().length);
@@ -3471,7 +3472,7 @@
       const tracks = engine ? C().columns() : S.session.tracks;
       if (grid && tracks) grid.style.gridTemplateColumns = colTemplate(tracks.length + sessionReturns().length);
       sesWidthSlider.value = String(fw);
-      sesWidthVal.textContent = fw + 'px';
+      sesWidthVal.textContent = fmtSesScale(fw);
     };
     const applyColW = (w, save, useFixed) => {
       fixedColW = !!useFixed;
@@ -3486,7 +3487,7 @@
       const tracks = engine ? C().columns() : S.session.tracks;
       if (grid && tracks) grid.style.gridTemplateColumns = colTemplate(tracks.length + sessionReturns().length);
       sesWidthSlider.value = String(colMinW);
-      sesWidthVal.textContent = colMinW + 'px';
+      sesWidthVal.textContent = fmtSesScale(colMinW);
       syncMixScrollbar();
       if (save && HX.prefs) HX.prefs.set('sesColW', fixedColW ? colMinW : null);
     };
