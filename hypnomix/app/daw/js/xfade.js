@@ -182,7 +182,7 @@
       }
       /* diamond handle at the seam */
       if (emu === 'gb') continue;
-      if (emu === 'ableton' || emu === 'logic' || emu === 'pt') {
+      if (emu === 'ableton' || emu === 'logic' || emu === 'pt' || emu === 'fl' || emu === 'reaper') {
         const hovered = !!(HX.arrange && (HX.arrange.hover === p.left.id || HX.arrange.hover === p.right.id));
         const selected = !!(HX.S && HX.S.ui && (HX.S.ui.clipId === p.left.id || HX.S.ui.clipId === p.right.id));
         if (!hovered && !selected) continue;

@@ -324,6 +324,23 @@ html[data-emulator="reaper"] .th .th-ctl2 .val {
   min-width: 42px;
 }
 
+/* Authentic REAPER 7 TCP M (red), S (yellow), R (red) active button states & clean header */
+html[data-emulator="reaper"] .th .tog.m.on {
+  background: #c93b3b;
+  border-color: #ef6666;
+  color: #ffffff;
+}
+
+html[data-emulator="reaper"] .th .tog.s.on {
+  background: #d9b226;
+  border-color: #f5d862;
+  color: #181400;
+}
+
+html[data-emulator="reaper"] #devSub {
+  display: none;
+}
+
 html[data-emulator="reaper"] .browser,
 html[data-emulator="reaper"] .devices {
   background: #1f2226;

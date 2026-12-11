@@ -765,7 +765,8 @@ html[data-emulator="gb"] .th.sel::after {
 }
 
 /* Hide redundant bottom Smart Controls/Clip tab pair when GB header already has Controls/EQ */
-html[data-emulator="gb"] #bottom .b-tabs {
+html[data-emulator="gb"] #bottom .b-tabs,
+html[data-emulator="gb"] #devSub {
   display: none;
 }
 

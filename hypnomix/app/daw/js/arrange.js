@@ -2848,14 +2848,20 @@
     } else if (emu === 'logic') {
       radius = 4;
       head = hgt > 30 ? 16 : (hgt > 20 ? 13 : 0);
-      if (!muted) col = c.kind === 'midi' ? '#3da85b' : '#3b7dd8';
+      if (!muted) col = (c.kind === 'midi' || t.kind === 'midi') ? '#3da85b' : '#3b7dd8';
     } else if (emu === 'pt') {
       radius = 0;
       head = 0;
     } else if (emu === 'gb') {
       radius = 5;
       head = hgt > 30 ? 16 : (hgt > 20 ? 13 : 0);
-      if (!muted) col = isDrumTrack(t) ? '#d9a72e' : (c.kind === 'midi' ? '#46b362' : '#3a82d4');
+      if (!muted) col = isDrumTrack(t) ? '#d9a72e' : ((c.kind === 'midi' || t.kind === 'midi') ? '#46b362' : '#3a82d4');
+    } else if (emu === 'fl') {
+      radius = 3;
+      head = hgt > 24 ? 15 : 0;
+    } else if (emu === 'reaper') {
+      radius = 1;
+      head = hgt > 26 ? 14 : 0;
     }
     const prev = HX.preview && HX.preview.clipGain(c.id);
     ctx.save();

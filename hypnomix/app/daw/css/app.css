@@ -5497,6 +5497,8 @@ html[data-ui-zoom="130"] .topbar-left .hx-more-btn { padding: 0 6px; font-size: 
 .th.th-mini-muted .arr-fold-btn { width: 16px !important; height: 16px !important; font-size: 12px !important; line-height: 1 !important; margin: 0 !important; padding: 0 !important; }
 /* Ensure Assistant panel always uses clean UI sans-serif, never browser default serif */
 #assistant, #assistant .as-body, #assistant .as-msg, #assistant p { font-family: var(--ui); }
+/* Prevent Master crossfader curve select from clipping "Constant Power" */
+.xf-curve-sel { font-size: 10.5px !important; padding: 1px 12px 1px 4px !important; max-width: 100%; }
 .th.th-3row {
   align-content: space-between;
   padding-top: 3px;

@@ -54,9 +54,9 @@ html:root[data-emulator="fl"][data-theme][data-scheme] {
   --r1: 3px;
   --r2: 4px;
   --r3: 6px;
-  --th-w: 236px;
-  --hdr-w: 236px;
-  --hdr-col: 236px;
+  --th-w: 268px;
+  --hdr-w: 268px;
+  --hdr-col: 268px;
 
   --fl-orange: #ff9c4d;
   --fl-green: #5be078;
@@ -370,6 +370,8 @@ html[data-emulator="fl"] .strip .ins {
   background: #20272f;
   border: 1px solid #12171c;
   color: var(--tx1);
+  padding: 2px 4px;
+  font-size: 10.5px;
 }
 
 html[data-emulator="fl"] .strip .ins i {

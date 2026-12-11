@@ -438,12 +438,24 @@ html[data-emulator="logic"] .emu-logic-inspector {
   flex: 0 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  justify-content: flex-start;
+  gap: 6px;
   padding: 6px;
-  background: #1f1f21;
+  background: #1d1f24;
   border-right: 1px solid var(--line);
   color: var(--tx1);
   overflow-y: auto;
+}
+
+/* Hide HypnoMix developer-style sublabel inside Logic Smart Controls */
+html[data-emulator="logic"] #devSub {
+  display: none;
+}
+
+/* Sleeker Logic-style track header utility bar (+ Track) */
+html[data-emulator="logic"] .arr-head-top {
+  min-height: 26px;
+  padding: 2px 6px;
 }
 
 html[data-emulator="logic"] #logicInspectorPane[hidden],
@@ -499,10 +511,10 @@ html[data-emulator="logic"] .emu-logic-inspector .emu-insp-row strong {
 
 html[data-emulator="logic"] #logicInspectorPane .emu-insp-strip,
 html[data-emulator="logic"] .emu-logic-inspector .emu-insp-strip {
-  margin-top: auto;
-  padding: 6px;
-  background: #242426;
-  border: 1px solid #141416;
+  margin-top: 2px;
+  padding: 7px 6px;
+  background: #24262b;
+  border: 1px solid #141619;
   border-radius: 5px;
   display: flex;
   flex-direction: column;

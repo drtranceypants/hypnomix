@@ -829,6 +829,24 @@ html[data-emulator="ableton"] .th .th-sub-row {
   display: none !important;
 }
 
+/* Clean Ableton Detail View header: hide HypnoMix developer sublabel & keep status bar matte chrome */
+html[data-emulator="ableton"] #devSub {
+  display: none;
+}
+
+html[data-emulator="ableton"] footer.status .pill,
+html[data-emulator="ableton"] footer.status .st-emu-badge {
+  background: #333333 !important;
+  border-color: #181818 !important;
+  color: var(--tx1) !important;
+}
+
+html[data-emulator="ableton"] footer.status .pill.on {
+  background: #464646 !important;
+  border-color: #5c5c5c !important;
+  color: #ffffff !important;
+}
+
 /* Flat numbered Track Activator / Mute / Solo / Arm squares */
 html[data-emulator="ableton"] .tog {
   border-radius: var(--r1);
