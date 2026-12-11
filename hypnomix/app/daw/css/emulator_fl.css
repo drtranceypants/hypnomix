@@ -433,6 +433,21 @@ html[data-emulator="fl"] .mx-bar .hx-width-ctl {
   display: none !important;
 }
 
+/* Iconic FL Studio Mixer: Master Insert docked on the LEFT + explicit Pan label */
+html[data-emulator="fl"] .mx-row .strip.master {
+  order: -1;
+  border-left: none;
+  border-right: 2px solid var(--fl-orange);
+  margin-right: 4px;
+}
+
+html[data-emulator="fl"] .strip .pan-stereo-row::before {
+  content: "Pan";
+  font-size: 9.5px;
+  color: var(--tx2);
+  margin-right: auto;
+}
+
 /* Keep FL Channel Rack / Session toolbar clean & uncrowded */
 html[data-emulator="fl"] .view-session .hx-width-ctl {
   display: none;

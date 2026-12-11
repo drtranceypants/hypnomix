@@ -393,3 +393,15 @@ html[data-emulator="reaper"] .mx-bar #btnMixerIO,
 html[data-emulator="reaper"] .mx-bar .hx-width-ctl {
   display: none !important;
 }
+
+/* Authentic REAPER Mixer: arrow sends without Ableton Post badge + explicit Pan label */
+html[data-emulator="reaper"] .strip .send-pos {
+  display: none !important;
+}
+
+html[data-emulator="reaper"] .strip .pan-stereo-row::before {
+  content: "Pan";
+  font-size: 9.5px;
+  color: var(--tx2);
+  margin-right: auto;
+}

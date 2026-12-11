@@ -110,10 +110,17 @@
     else if (/sub|bass/i.test(clean)) abbr = 'Sub';
     else abbr = clean.slice(0, 4);
     const pfx = letter ? letter + ' · ' : '';
+    const emu = getEmulator();
+    const busNum = letter ? Math.max(1, letter.charCodeAt(0) - 64) : 1;
+    const shortLbl = emu === 'logic'
+      ? ('Bus ' + busNum)
+      : emu === 'reaper'
+        ? ('→ ' + abbr)
+        : (letter ? (letter + ' ' + abbr) : abbr);
     return {
       clean,
       tiny: abbr,
-      short: letter ? (letter + ' ' + abbr) : abbr,
+      short: shortLbl,
       full: pfx + clean,
     };
   }
@@ -1857,7 +1864,8 @@
       visibleSends.forEach((s, si) => buildSendRow(s, String.fromCharCode(65 + si), null));
     } else {
       const none = t.isMaster ? 'Stereo out' : t.isReturn ? 'Post fader' : 'No sends';
-      sp.append(h('div.sendrow', { style: { height: '20px' } }, h('span.label', { title: none }, t.isMaster ? 'Out 1/2' : '—')));
+      const masterOutLbl = getEmulator() === 'logic' ? 'Stereo Out' : 'Out 1/2';
+      sp.append(h('div.sendrow', { style: { height: '20px' } }, h('span.label', { title: none }, t.isMaster ? masterOutLbl : '—')));
     }
     // Pro Tools Mix Window compact I/O + Automation Mode section (visible only under data-emulator="pt")
     // Placed inside .s-sends right before .s-pan so Pro Tools order is authentic: Inserts -> Sends -> I/O -> Auto -> Pan -> Buttons -> Fader

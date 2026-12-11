@@ -1588,3 +1588,15 @@ html[data-emulator="ableton"] #devices .dev-chain {
   mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 18px), rgba(0, 0, 0, 0.35) 100%);
   -webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 18px), rgba(0, 0, 0, 0.35) 100%);
 }
+
+/* Authentic Ableton Live Mixer: no per-strip insert rack (devices live in Device View) + explicit Pan label */
+html[data-emulator="ableton"] .strip .s-ins {
+  display: none !important;
+}
+
+html[data-emulator="ableton"] .strip .pan-stereo-row::before {
+  content: "Pan";
+  font-size: 9.5px;
+  color: var(--tx2);
+  margin-right: auto;
+}

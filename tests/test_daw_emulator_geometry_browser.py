@@ -223,6 +223,32 @@ class DawEmulatorGeometryAndHotkeysBrowserTests(unittest.TestCase):
                     }""")
                     self.assertTrue(align.get("ok"), f"Emulator {emu} mixer fader/0dB misaligned: {align}")
 
+                    # Verify Wave 18-19 per-DAW mixer authenticity invariants
+                    if emu == "pt":
+                        pt_order = page.evaluate("""() => {
+                            const s = document.querySelector('.strip:not(.master)');
+                            const io = s && s.querySelector('.pt-strip-io');
+                            const pan = s && s.querySelector('.s-pan');
+                            if (!io || !pan) return { ok: false, reason: 'missing_io_or_pan' };
+                            const ir = io.getBoundingClientRect(), pr = pan.getBoundingClientRect();
+                            return { ok: ir.height > 20 && ir.bottom <= pr.top + 4, ioBot: ir.bottom, panTop: pr.top };
+                        }""")
+                        self.assertTrue(pt_order.get("ok"), f"PT I/O must sit above Pan: {pt_order}")
+                    if emu == "fl":
+                        fl_master = page.evaluate("""() => {
+                            const m = document.querySelector('.strip.master');
+                            const ch = document.querySelector('.strip:not(.master)');
+                            if (!m || !ch) return { ok: false };
+                            return { ok: m.getBoundingClientRect().left < ch.getBoundingClientRect().left };
+                        }""")
+                        self.assertTrue(fl_master.get("ok"), f"FL Master strip must be docked on the left: {fl_master}")
+                    if emu in ("ableton", "logic", "pt", "fl", "reaper"):
+                        btn_fs = page.evaluate("""() => {
+                            const b = document.querySelector('.mx-bar .mx-bar-btn');
+                            return b ? parseFloat(getComputedStyle(b).fontSize) : 0;
+                        }""")
+                        self.assertLessEqual(btn_fs, 12.0, f"Emulator {emu} mixer toolbar font-size too large: {btn_fs}px")
+
                 ctx.close()
             finally:
                 browser.close()
