@@ -877,6 +877,8 @@ def g_vocals(p, R, od, a, role):
         args = ["vocallevel", p.path, "--renders", R.dir, "--json", j, "--tracks", *files.keys()]
         if lead in files:
             args += ["--melody", lead]
+        if (od / "intake.json").exists():        # the Review's intake and kept habits: how far harmonies sit under the melody
+            args += ["--intake", od]
         code, out = SC.hx(*args)
         SC.save(od / "raw" / "vocallevel.txt", SC.strip_warnings(out))
         if j.exists():
@@ -953,6 +955,7 @@ def g_recordings(p, R, od, a):
         except Exception as e:
             return path, ([("unreadable", "high", f"could not be read ({e})", "re-export it as WAV", None)], {})
 
+    SC.warm_features(files, a.jobs)          # the sound of every file, once, in worker processes: the checks below then read it
     with ThreadPoolExecutor(max_workers=a.jobs) as ex:
         for path, (rows, fact) in ex.map(one, files):
             facts[Path(path).name] = fact

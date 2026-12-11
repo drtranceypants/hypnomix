@@ -465,6 +465,8 @@ def main():
     ap.add_argument("--glue", type=float, default=1.5, help="target glue-compression dB (0 = off)")
     ap.add_argument("--warmth", type=A.number(0, 1), default=0.0, help="0–1 saturation amount")
     ap.add_argument("--width", type=float, default=1.0)
+    ap.add_argument("--intake", metavar="SCAN_DIR", help="a scan folder with the Review's intake.json: its loudness answer is the target "
+                    "(unless --target is given) and its Brightness answer tilts the --stabilize target by -1 / 0 / +1 dB")
     ap.add_argument("--cd", action="store_true", help="also write a 16-bit / 44.1 kHz dithered copy")
     ap.add_argument("--out")
     ap.add_argument("--plan", nargs="?", const=True, metavar="SCAN_DIR",
@@ -478,10 +480,19 @@ def main():
     if only and only - set(KEYS.values()):
         sys.exit(f"unknown stage(s): {', '.join(sorted(only - set(KEYS.values())))}")
     opts = opts_from(a)
+    from hypnomix.workflow import intake as IK
+    ik = IK.from_args(a)
+    if ik and a.target == -14.0:                       # the loudness the person asked for, unless --target was given
+        a.target = IK.lufs_target(ik, a.target)
     planned = _plan_opts(a, a.mix)
     for k, v in planned.items():               # options given on this command line win over the plan's
         if k in OPTS and opts.get(k) == OPTS[k]:
             opts[k] = v
+    if ik and opts.get("stabilize") and isinstance(opts["stabilize"], str):
+        try:
+            opts["stabilize"] = IK.tilted_target_file(ik, opts["stabilize"])
+        except (ValueError, FileNotFoundError) as e:
+            sys.exit(str(e))
     try:
         if opts.get("dyneq"):
             stages.parse_dyneq(opts["dyneq"])

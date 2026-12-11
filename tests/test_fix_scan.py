@@ -308,7 +308,9 @@ class LiveSets(Base):
         code, out = self.hx("scan", als, "--only", "vocals", "--out", self.base / "s2")
         self.assertNotIn("did NOT run", out)
         notes = json.loads((self.base / "s2" / "vocals.json").read_text(encoding="utf-8"))["notes"]
-        self.assertTrue(any("key map: not made" in n for n in notes), notes)
+        # no MIX and no key: the vocals themselves are the evidence, and an unsure key is put to the person
+        self.assertTrue(any("key map:" in n and "the vocals" in n for n in notes), notes)
+        self.assertTrue(any("confirm it" in n for n in notes), notes)
 
 
 # ---------------------------------------------------------------- the low end: roles by name, and drums that are late
@@ -491,7 +493,7 @@ class AutomixOutputs(Base):
 
 # ---------------------------------------------------------------- the key map under --key
 class KeyMapUnderKey(unittest.TestCase):
-    def run_key_map(self, has_notes, **given):
+    def run_key_map(self, has_notes, vocals=None, **given):
         from types import SimpleNamespace
         from unittest import mock
         from hypnomix.workflow import scan as SC
@@ -501,7 +503,16 @@ class KeyMapUnderKey(unittest.TestCase):
                 mock.patch.object(SC, "hx", side_effect=lambda *x: (calls.append(x) or (1, "no key"))):
             od = Path(td)
             (od / "raw").mkdir()
-            j, res = SC.key_map("set.als", od, a)
+            vf = None
+            if vocals:
+                import numpy as np, soundfile as sf
+                vf = []
+                for i, f0 in enumerate(vocals):
+                    pth = od / f"v{i}.wav"
+                    sf.write(str(pth), 0.3 * np.sin(2 * np.pi * f0 * np.arange(22050) / 22050), 22050)
+                    vf.append(pth)
+            j, res = SC.key_map("set.als", od, a, vocals=vf)
+            self.summed = (od / "raw" / "key-vocals.wav").exists()
         return calls, res
 
     def test_a_set_with_midi_notes_still_gets_its_key_map_when_the_key_is_given(self):
@@ -518,6 +529,18 @@ class KeyMapUnderKey(unittest.TestCase):
         calls, res = self.run_key_map(False)
         self.assertEqual(calls, [])
         self.assertTrue(any("key map: not made" in n for n in res["notes"]), res)
+
+    def test_with_no_mix_the_vocals_are_the_key_evidence(self):
+        # Take Me Back (2026-12-11): MIDI notes in the set but none usable, no --ref: the map crashed on empty evidence
+        calls, res = self.run_key_map(True, vocals=[220.0, 277.2])
+        self.assertEqual(len(calls), 1)
+        self.assertIn("--audio", calls[0])
+        self.assertTrue(self.summed)
+
+    def test_vocals_make_the_map_even_with_no_midi_notes(self):
+        calls, _ = self.run_key_map(False, vocals=[220.0])
+        self.assertEqual(len(calls), 1)
+        self.assertIn("--audio", calls[0])
 
     def test_a_reference_is_enough_to_make_the_map(self):
         calls, _ = self.run_key_map(False, ref="ref.wav", key="A minor")

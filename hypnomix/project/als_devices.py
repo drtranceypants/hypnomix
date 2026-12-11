@@ -51,6 +51,7 @@ High Pass / Low Pass, ACE Compressor's Range / Auto Release / Mix) are written o
 HypnoMix Studio from before them loads the rest as it is (and ignores those, which the report says).
 """
 import math
+import os
 import xml.etree.ElementTree as ET
 
 # (index, symbol, name, default, low, high, toggle): the LV2 control inputs, as the .ttl files describe them
@@ -864,6 +865,11 @@ def echo(d, macros=None, tempo=None, is_return=False):
     return [Plan("ACE Delay", v, dev_on)], summary, notes
 
 
+# HypnoMix Reverb at 100% wet against Live's Reverb at 100% wet, same input: the import's return was +6.8 and +7.3 dB
+# in two one-minute windows of one real set (importcheck, Live's own per-track export as the reference).
+REVERB_RETURN_TRIM_DB = -7.0
+
+
 def reverb(d, macros=None, is_return=False):
     """Live Reverb -> ([Plan], summary, [notes])."""
     notes = []
@@ -907,7 +913,13 @@ def reverb(d, macros=None, is_return=False):
     }
     notes.append("HypnoMix Reverb's algorithmic tail differs from Live's Reverb: check by ear")
     summary = f"decay {decay_s:.2f} s, pre-delay {predelay:.0f} ms, dry/wet {dw:.0f}%"
-    return [Plan("HypnoMix Reverb", v, _on(d))], summary, notes
+    plans = [Plan("HypnoMix Reverb", v, _on(d))]
+    if is_return and REVERB_RETURN_TRIM_DB and os.environ.get("HYPNOMIX_IMPORT_REVERB_TRIM") != "0":
+        plans.append(_utility_gain_plan(REVERB_RETURN_TRIM_DB, _on(d), notes, "Reverb level"))
+        notes.append(f"{REVERB_RETURN_TRIM_DB:+.1f} dB on a Hypnomix Utility after it: HypnoMix Reverb fully wet came out "
+                     "about 7 dB louder than Live's Reverb fully wet on a measured return (hypnomix importcheck)")
+        summary += f", level {REVERB_RETURN_TRIM_DB:+.1f} dB"
+    return plans, summary, notes
 
 
 def channel_eq(d, macros=None):
@@ -2143,8 +2155,8 @@ def chain(track_el, live_major=None, automated=(), tempo=None):
         if _aid(d, "On") in automated:
             auto.append("On")
         if auto:
-            notes = notes + [f"its automation ({', '.join(auto)}) is not carried: the plug-in keeps the device's "
-                             "own setting"]
+            notes = notes + [f"its automation ({', '.join(auto)}) is not carried: the plug-in is set to the "
+                             "lane's average over the song, not to the knob's own setting"]
         if not _on(d):
             notes = ["switched off in Live: carried switched off"] + notes
         plans += ps

@@ -159,5 +159,35 @@ class ScanCommands(unittest.TestCase):
         self.assertEqual((code, m.call_count), (-11, 2))
 
 
+class ScanSpeedChoices(unittest.TestCase):
+    def test_the_track_roles_command_gets_the_jobs_setting(self):
+        from hypnomix.workflow import scan as S
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.object(S, "hx", return_value=(1, "")) as h:
+                S.roles(Path(td) / "x.als", Path(td), 3)
+                S.roles(Path(td) / "x.als", Path(td))
+        first, second = h.call_args_list
+        self.assertEqual(list(first.args[-2:]), ["--jobs", 3])
+        self.assertNotIn("--jobs", second.args)
+
+    def test_the_slowest_checks_are_started_first(self):
+        from hypnomix.workflow import scan as S
+        order = sorted(S.GROUPS, key=lambda g: S.SLOW_FIRST.index(g) if g in S.SLOW_FIRST else len(S.SLOW_FIRST))
+        self.assertEqual(order[0], "vocals")
+        self.assertEqual(sorted(order), sorted(S.GROUPS))                 # nothing dropped, nothing doubled
+
+    def test_the_render_cache_cap_follows_the_disk(self):
+        from hypnomix.session import render as R
+        free = lambda n: types.SimpleNamespace(free=n, total=n, used=0)
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("HYPNOMIX_RENDER_CACHE_MB", None)
+            with mock.patch.object(R.shutil, "disk_usage", return_value=free(500e9)):
+                self.assertEqual(R._cap_bytes(), 6144e6)
+            with mock.patch.object(R.shutil, "disk_usage", return_value=free(10e9)):
+                self.assertEqual(R._cap_bytes(), 2048e6)
+            os.environ["HYPNOMIX_RENDER_CACHE_MB"] = "100"                  # your own setting wins
+            self.assertEqual(R._cap_bytes(), 100e6)
+
+
 if __name__ == "__main__":
     unittest.main()

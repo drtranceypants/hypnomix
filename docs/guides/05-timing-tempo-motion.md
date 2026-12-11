@@ -16,6 +16,7 @@ performance to a grid.**
 | you have | you want | tool |
 |---|---|---|
 | a band recording with a few hits that stick out | only those hits fixed | `timing` (part of the first pass) |
+| a clip placed a few ms late, an overdub sitting behind the band, a take that slowly drifts, vocal parts that wander apart | that clip moved part of the way back | `timing --clips` (part of the first pass) |
 | a take played to a click, a bit loose | it tighter overall, still human | `tighten` |
 | a looped clip where one pass is off | to fix only that pass | `unroll`, or `timing --unroll-loops` |
 | a take played without a click | its tempo, bar by bar | `tempomap --click` |
@@ -52,6 +53,38 @@ neighbour holding it, so only that small stretch of audio moves. Drag or delete 
 notes move too; a note in a looped clip moves only if it is off the same way on every pass, and one that is
 identical on every pass is marked as probably a programmed feel. Melodic parts (guitar, keys, strings) get
 only clear outliers, as optional items, moved at most 30% and 15 ms.
+
+## Whole clips that sit out of time: timing --clips
+
+Songs made track by track pick up a different kind of problem from a single flammed hit: a whole clip placed a few
+milliseconds late, a later overdub that sits behind the band, a take that slowly slides out of time, or
+harmony parts that wander apart. The first-pass scan looks for these too (`--no-clip-timing` turns that check off).
+
+```bash
+hypnomix timing "Song.als" --clips --vocal "Lead" --vocal "Harmony 1" --vocal "Harmony 2"
+hypnomix timing "Song.als" --clips --vocal "Lead" --apply "Song (timing).als" --ids timing-clip-1,timing-clip-3
+```
+
+1. **Each clip is measured against the band.** A clip (or an 8-second stretch of a long one) is slid a little
+   either way against everything else that plays, and the offset where the starts of notes line up best is its
+   place in the band. A fit that is not clear gives no answer: the check says nothing rather than guessing.
+2. **A player's usual feel is kept.** Someone who always plays 15 ms behind the band is laying back, not making a
+   mistake. The usual offset of each track is taken out first, and a clip is only flagged when it is out of place
+   against its OWN player's other clips (at least 20 ms, and well beyond that player's normal scatter). A track with
+   fewer than three measurable clips has nothing to compare against, so a clip there is only offered as an option.
+3. **Vocal stacks are judged against their own middle.** Each vocal part is measured against the other vocal parts
+   (every pair, then the middle part), never against one lead, and a part is nudged toward that middle, not onto
+   any one voice.
+4. **The fix moves the clip, never the hits.** A displaced clip moves 60% of the way back (50% in a vocal stack,
+   40% for an option), at most 50 ms; the timing inside it stays exactly as played. A clip that slides is cut at
+   its quiet gaps into a few pieces and each piece is moved to where the slide puts it; with no quiet gap it is
+   reported to fix by hand. Where a moved clip would overlap its neighbour, its edge is trimmed (at most 80 ms).
+   The same take pasted several times is one finding that moves every copy.
+
+Every finding says why in one line ("this clip sits 38 ms behind the rest of the vocal stack compared with the
+player's other 48 clips; this player usually sits 7 ms behind and that is kept"), and `hypnomix ab` plays the track
+with the clip where it is and where the fix would put it, next to the parts it was measured against. The fix is
+written to a new set beside the original, so the original is the way back.
 
 ## Tighter, on request: tighten
 
@@ -186,5 +219,5 @@ allow for a level.
 
 ## Limits worth knowing
 
-- `tighten`, `variations` and `alignset` assume one tempo; `timing` assumes a constant tempo and 4/4.
+- `tighten`, `variations` and `alignset` assume one tempo; `timing` (and `timing --clips`) assumes a constant tempo and 4/4.
 - Every set these tools write passes HypnoMix's structural check. Open it in Live and listen before keeping it.

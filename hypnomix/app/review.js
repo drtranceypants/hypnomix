@@ -220,6 +220,55 @@ function listHTML() {
   h += ovc ? batchHTML(ovc) : '';
   return h || '<p class="note">No findings.</p>';
 }
+function recsListHTML(R) {                                               // "Recommended plug-ins": HypnoMix's own, ticked; advice only, Apply writes the list into the handoff folder
+  const C = R.recs;
+  if (!C || !(C.tracks || C.master)) return '';
+  try {
+    const cards = (C.tracks || []).concat(C.master ? [C.master] : []);
+    const all = cards.reduce((a, c) => a.concat((c.plugins || []).map(p => [c, p])), []);
+    const n = all.filter(x => x[1].checked).length;
+    const card = (c, main) => `<section class="rcard${main ? ' main' : ''}"><h4>${main ? 'Main (the master)' : esc(c.track)}${c.role && !main ? ` <small>${esc(c.role)}</small>` : ''}</h4><ul class="plain">${(c.plugins || []).map(p => {
+      const id = 'rc-' + (c.track + '-' + p.id).replace(/[^A-Za-z0-9_-]+/g, '_');
+      return `<li><input type="checkbox" id="${id}" data-recs="${esc(c.track)}" data-recsid="${esc(p.id)}"${p.checked ? ' checked' : ''}> <label for="${id}" title="${p.settings ? 'Starts: ' + esc(p.settings) : ''}"><b>${esc(p.name)}</b><br><span class="note">${esc(p.why)}</span></label></li>`;
+    }).join('')}</ul></section>`;
+    return `<details class="recslist" id="recslist" open><summary>Recommended plug-ins (${all.length})</summary>
+    <p class="note">Advice only: nothing is added to your ${esc(NOUN_[R.kind] || 'song')}. Untick what you do not want (your choice is kept for this scan), then write the ticked list into the handoff folder.</p>
+    <div class="row"><button type="button" data-recsall="${n < all.length ? '1' : '0'}">${n < all.length ? 'Tick all' : 'Untick all'}</button>
+    <button type="button" class="primary" data-recsapply="${esc(R.dir)}"${n ? '' : ' disabled'}>Write ${n} plug-in${n === 1 ? '' : 's'} to the handoff list</button><span class="note" id="recsmsg"></span></div>
+    <div class="recsgrid">${(C.tracks || []).map(c => card(c, false)).join('')}${C.master ? card(C.master, true) : ''}</div></details>`;
+  } catch (e) { return ''; }
+}
+function recsUnchecked(R) {
+  const C = R.recs || {};
+  return (C.tracks || []).concat(C.master ? [C.master] : []).reduce((a, c) => a.concat((c.plugins || []).filter(p => !p.checked).map(p => ({track: c.track, id: p.id}))), []);
+}
+function recsRedraw() { const el = document.getElementById('recslist'); if (el) { const t = document.createElement('div'); t.innerHTML = recsListHTML(S.review); el.replaceWith(t.firstElementChild); } }
+document.addEventListener('change', e => {
+  const t = e.target;
+  if (S.view !== 'review' || !S.review || !t.dataset || t.dataset.recs === undefined) return;
+  const R = S.review, C = R.recs || {};
+  const c = (C.tracks || []).concat(C.master ? [C.master] : []).find(x => x.track === t.dataset.recs);
+  const p = c && (c.plugins || []).find(x => x.id === t.dataset.recsid);
+  if (!p) return;
+  p.checked = t.checked;
+  post('/api/recs-save', {dir: R.dir, unchecked: recsUnchecked(R)}).catch(() => {});
+  recsRedraw();
+});
+document.addEventListener('click', e => {
+  const b = e.target.closest && e.target.closest('button[data-recsall], button[data-recsapply]');
+  if (!b || S.view !== 'review' || !S.review) return;
+  const R = S.review, C = R.recs || {};
+  if (b.dataset.recsall !== undefined) {
+    (C.tracks || []).concat(C.master ? [C.master] : []).forEach(c => (c.plugins || []).forEach(p => { p.checked = b.dataset.recsall === '1'; }));
+    post('/api/recs-save', {dir: R.dir, unchecked: recsUnchecked(R)}).catch(() => {});
+    recsRedraw();
+  } else {
+    post('/api/recs-apply', {dir: R.dir, unchecked: recsUnchecked(R)}).then(r => {
+      const m = document.getElementById('recsmsg'); const t = `Wrote ${r.count} plug-in${r.count === 1 ? '' : 's'} to ${r.files.join(' and ')} in the handoff folder.`;
+      if (m) m.textContent = ' ' + t; announce(t);
+    }, err => { const m = document.getElementById('recsmsg'); if (m) m.textContent = ' Could not write the list: ' + (err && err.message ? err.message : err); });
+  }
+});
 function plugrecsHTML(R) {                                               // "Plug-ins to consider": advice only, from plugrecs.json (nothing here writes a plug-in anywhere)
   const P = R.plugrecs;
   if (!P || !Array.isArray(P.tracks)) return '';
@@ -807,7 +856,7 @@ function reviewView() {
     <button type="button" data-handoff="${esc(R.dir)}" title="A checklist of the by-hand items, with a marker at each spot${!R.handoff_where ? '' : R.kind === 'als' || R.kind === 'rpp' ? ". The list goes in this scan's handoff folder; the copy with markers goes " + esc(R.handoff_where) : '. It goes ' + esc(R.handoff_where)}">Make the handoff list</button>${handed}</div>${top}${abLiveCard(R)}
   ${barHTML()}
   <div id="rvlist">${listHTML()}</div>
-  ${plugrecsHTML(R)}
+  ${recsListHTML(R)}${plugrecsHTML(R)}
   <div id="rvapply">${applyHTML(R)}</div><div id="rvhist">${historyHTML(R)}</div>`;
 }
 function rvMounted() {                      // after the screen is in the page: the card you were on, in view

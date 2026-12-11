@@ -183,6 +183,41 @@ def _comp_why(role, ratio, att):
     }.get(role, f"gentle {ratio}:1 to keep the part steady in the mix")
 
 
+# ---------------------------------------------------------------- the Review intake's nudges
+KIND_OF_ROLE = {"backing_vocal": "harmony", "kick": "drums", "snare": "drums", "hats": "drums", "toms": "drums",
+                "overheads": "drums", "drums": "drums", "bass": "bass", "guitar": "keys/guitar/synth",
+                "keys": "keys/guitar/synth", "synth": "keys/guitar/synth", "strings": "strings/other",
+                "pad": "strings/other", "brass": "strings/other"}
+
+
+def level_nudge(intake, role):
+    """dB added to a role's level: the Vocal level answer on the lead, kept 'level against the lead' habits elsewhere."""
+    from hypnomix.workflow import intake as IK
+    if not intake:
+        return 0.0
+    if role == "lead_vocal":
+        return IK.vocal_offset(intake)
+    kind = KIND_OF_ROLE.get(role)
+    a = IK.anchor(intake, "level_vs_lead", kind) if kind else None
+    if not a:
+        return 0.0
+    d = roles.preset(role)["level"] - roles.preset("lead_vocal")["level"]
+    return round(IK.toward_range(d, a[1], a[2], limit=3.0) - d, 2)
+
+
+def pan_nudge(intake, role):
+    from hypnomix.workflow import intake as IK
+    kind = KIND_OF_ROLE.get(role)
+    return IK.pan_scale(intake, kind, roles.preset(role)["pan"]) if intake and kind else 1.0
+
+
+def reverb_nudge(intake, role, default):
+    from hypnomix.workflow import intake as IK
+    kind = "harmony" if role == "backing_vocal" else "lead" if role == "lead_vocal" else None
+    a = IK.anchor(intake, "reverb_send_db", kind) if intake and kind else None
+    return IK.toward_range(default, a[1], a[2], limit=3.0) if a else default
+
+
 # ---------------------------------------------------------------- the mix
 def plan_pans(items):
     """items: [(name, role, mono)] -> {name: pan}. Spread same-role mono parts alternately."""
@@ -210,8 +245,10 @@ def plan_pans(items):
 
 
 def automix(folder, name=None, target=-14.0, reference=None, do_master=True, stems_out=False, outdir=None, prep_first=True,
-            allow=None):
-    """allow: a set of approved move keys (see `plan_findings`); only those moves are made. None = every move."""
+            allow=None, intake=None):
+    """allow: a set of approved move keys (see `plan_findings`); only those moves are made. None = every move.
+    intake: the Review intake (`workflow.intake.load`): vocal level, kept pan / level / reverb habits (None = none)."""
+    intake = intake or {}
     t0 = time.time()
     ok = lambda key: allow is None or key in allow
     if not outdir:                              # the default place: a new numbered folder, never over an earlier run
@@ -251,7 +288,7 @@ def automix(folder, name=None, target=-14.0, reference=None, do_master=True, ste
 
     # level: loudness while playing, against the role balance
     for n, y in processed.items():
-        want = ANCHOR_LUFS + roles.preset(role_of[n])["level"] - anchor_level
+        want = ANCHOR_LUFS + roles.preset(role_of[n])["level"] - anchor_level + level_nudge(intake, role_of[n])
         have = dsp.active_lufs(y, sr)
         gain = float(np.clip(want - have, -40, 30)) if ok(f"level:{n}") else 0.0
         processed[n] = y * dsp.undb(gain)
@@ -261,6 +298,8 @@ def automix(folder, name=None, target=-14.0, reference=None, do_master=True, ste
     # pan
     pans = plan_pans([(n, role_of[n], is_mono(y)) for n, y in processed.items()])
     pans = {n: (v if ok(f"pan:{n}") else 0.0) for n, v in pans.items()}
+    for n in pans:                                       # the person's own pan habits, half-way, never past their range
+        pans[n] = float(np.clip(pans[n] * pan_nudge(intake, role_of[n]), -1.0, 1.0))
     placed = {}
     for n, y in processed.items():
         mono = is_mono(y)
@@ -307,6 +346,8 @@ def automix(folder, name=None, target=-14.0, reference=None, do_master=True, ste
     send_sum = np.zeros((len(next(iter(placed.values()))), 2))
     for n, z in placed.items():
         s = roles.preset(role_of[n])["reverb"] if ok(f"reverb:{n}") else None
+        if s is not None:
+            s = reverb_nudge(intake, role_of[n], s)
         if s is None:
             log[n]["reverb_send_db"] = None
             continue
@@ -474,16 +515,23 @@ def main():
     ap.add_argument("--no-prep", action="store_true", help="skip the prep pass (stems are already edited)")
     ap.add_argument("--stems-out", action="store_true", help="also write each processed stem")
     ap.add_argument("--out")
+    ap.add_argument("--intake", metavar="SCAN_DIR", help="a scan folder with the Review's intake.json: vocal level and your kept habits nudge the balance")
     ap.add_argument("--plan", nargs="?", const=True, metavar="SCAN_DIR",
                     help="change nothing in your files: list every move (EQ, compressor, level, pan, reverb per stem) "
                          "as a finding for review, with a trial mix to listen to")
     ap.add_argument("--only", metavar="KEYS.json", help="a JSON list of approved move keys: make only those moves")
     a = ap.parse_args()
+    from hypnomix.workflow import intake as IK
+    ik = IK.from_args(a)
+    if ik and a.target == -14.0:                      # the loudness the person asked for, unless --target was given
+        a.target = IK.lufs_target(ik, a.target)
     if a.plan:
         from hypnomix.workflow import plan as PL
         t0 = time.time()
         sd = PL.scan_dir(a.plan, a.folder)
-        od, notes, info = automix(a.folder, a.name, a.target, a.reference, False, False, str(sd / "raw" / "automix-plan"), False)
+        ik = ik or IK.load(sd)
+        od, notes, info = automix(a.folder, a.name, a.target, a.reference, False, False, str(sd / "raw" / "automix-plan"), False,
+                                  intake=ik)
         mixf = next(iter(sorted(od.glob("*(automix).wav"))), None)
         note = [f"automix plan: a trial mix with EVERY move is at {mixf} (listen to it against the stems)",
                 "prep is not part of this plan: run `hypnomix prep FOLDER --plan` for the clean-up moves",
@@ -496,7 +544,7 @@ def main():
               "or leave --out off to get a new numbered folder.", file=sys.stderr)
         sys.exit(2)
     od, notes, _ = automix(a.folder, a.name, a.target, a.reference, not a.no_master, a.stems_out, a.out, not a.no_prep,
-                           allow)
+                           allow, intake=ik)
     print(notes)
     print(f"→ {od}")
 

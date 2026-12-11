@@ -1,0 +1,240 @@
+"""The Quick Mix & Master plug-in checklist in the Studio Review view (js/review_recs.js): the logic under Node with a
+tiny element stand-in (ticks, the count on the button, what is sent to the server, Apply / Undo), and the real-browser
+geometry of the card at both desktop widths in both modes (runs where Playwright and Chrome are installed)."""
+import functools
+import http.server
+import json
+import shutil
+import socketserver
+import subprocess
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+DAW = Path(__file__).resolve().parents[1] / "hypnomix" / "app" / "daw"
+JS = DAW / "js" / "review_recs.js"
+
+REC = {
+    "tracks": [
+        {"track": "Lead Vox", "engine_track": "Lead Vox", "role": "lead vocal", "plugins": [
+            {"id": "studio-compressor", "job": "compressor", "name": "Studio Compressor", "why": "A light compressor evens out the level.",
+             "settings": "ratio 2:1, slow and light", "checked": True},
+            {"id": "hypnomix-deesser", "job": "deess", "name": "HypnoMix De-esser", "why": "A de-esser softens harsh S sounds.",
+             "settings": "6.5 kHz, up to 6 dB", "checked": True}]},
+        {"track": "Bass", "engine_track": "Bass", "role": "bass", "plugins": [
+            {"id": "studio-compressor", "job": "compressor", "name": "Studio Compressor", "why": "Bass usually needs a compressor to keep its level steady.",
+             "settings": "ratio 2:1, slow and light", "checked": True}]}],
+    "master": {"track": "Main", "engine_track": "Master", "role": "master", "plugins": [
+        {"id": "hypnomix-limiter", "job": "limiter", "name": "HypnoMix Limiter", "why": "A limiter keeps the loudest peaks under the ceiling.",
+         "settings": "ceiling -1 dB, true peak on", "checked": True}]},
+    "count": 4, "applied": False,
+}
+
+NODE = r"""
+const fs = require('fs');
+function El(tag, cls, id) { this.tag = tag; this.cls = cls; this.id = id; this.props = {}; this.kids = []; }
+function h(sel, props, ...kids) {
+  const m = /^([a-z0-9]*)((?:\.[A-Za-z0-9_-]+)*)(#[A-Za-z0-9_-]+)?((?:\.[A-Za-z0-9_-]+)*)$/.exec(sel);
+  const el = new El(m[1] || 'div', (m[2] + m[4]).split('.').filter(Boolean), m[3] ? m[3].slice(1) : '');
+  el.props = props || {};
+  const add = (k) => { if (Array.isArray(k)) k.forEach(add); else if (k != null && k !== false) el.kids.push(k); };
+  kids.forEach(add);
+  return el;
+}
+const text = (e) => (typeof e === 'string' ? e : e.kids.map(text).join(' '));
+const find = (e, f, out = []) => { if (typeof e === 'string') return out; if (f(e)) out.push(e); e.kids.forEach((k) => find(k, f, out)); return out; };
+const posts = [];
+const toasts = [];
+let reply = {};
+global.window = { HX: { h, toast: (t) => toasts.push(t), api: { post: async (u, b) => { posts.push([u, JSON.parse(JSON.stringify(b))]); return reply[u] || {}; } } } };
+eval(fs.readFileSync(process.argv[2], 'utf8'));
+const R = window.HX.reviewRecs;
+const data = { dir: '/scan/x', scan_mode: 'quick_mix', recommendations: JSON.parse(process.argv[3]) };
+let draws = 0;
+const ctx = { draw: () => { draws++; } };
+const out = {};
+let c = R.card(data, ctx);
+out.cardIds = find(c, (e) => e.cls.includes('rv-recs-card')).map((e) => text(e.kids[0]));
+out.masterLast = find(c, (e) => e.cls.includes('rv-recs-card')).pop().cls.includes('master');
+out.boxes = find(c, (e) => e.tag === 'input').length;
+out.allChecked = find(c, (e) => e.tag === 'input').every((e) => e.props.checked === true);
+out.applyLabel = text(find(c, (e) => e.cls.includes('rv-recs-apply'))[0]);
+out.noCardForOtherModes = [R.card({ dir: 'd', scan_mode: 'mastering', recommendations: data.recommendations }, ctx), R.card({ dir: 'd', scan_mode: 'quick_mix', recommendations: { tracks: [], master: null, count: 0 } }, ctx)].every((x) => x === null);
+(async () => {
+  const boxes = find(c, (e) => e.tag === 'input');
+  boxes[1].props.onchange({ target: { checked: false } });            // clear the de-esser
+  await Promise.resolve();
+  out.afterUntick = R.checkedCount(data.recommendations);
+  out.saved = posts.filter((p) => p[0].endsWith('recs_save')).pop()[1];
+  c = R.card(data, ctx);
+  out.applyLabel2 = text(find(c, (e) => e.cls.includes('rv-recs-apply'))[0]);
+  reply['/api/dawreview/recs_apply'] = { added: [{}, {}, {}], skipped: [], snapshot: true };
+  await find(c, (e) => e.cls.includes('rv-recs-apply'))[0].props.onclick();
+  out.applyBody = posts.filter((p) => p[0].endsWith('recs_apply')).pop()[1];
+  out.applied = data.recommendations.applied;
+  out.toast = toasts[toasts.length - 1];
+  c = R.card(data, ctx);
+  out.undoShown = find(c, (e) => e.cls.includes('rv-recs-undo')).length === 1;
+  out.boxesLocked = find(c, (e) => e.tag === 'input').every((e) => e.props.disabled === true);
+  reply['/api/dawreview/recs_undo'] = { undone: 3, errors: [] };
+  await find(c, (e) => e.cls.includes('rv-recs-undo'))[0].props.onclick();
+  out.afterUndo = data.recommendations.applied;
+  console.log(JSON.stringify(out));
+})();
+"""
+
+
+@unittest.skipUnless(shutil.which("node"), "needs Node")
+class Logic(unittest.TestCase):
+    def test_ticks_apply_and_undo(self):
+        with tempfile.TemporaryDirectory() as td:
+            f = Path(td) / "t.js"
+            f.write_text(NODE, encoding="utf-8")
+            r = subprocess.run(["node", str(f), str(JS), json.dumps(REC)], capture_output=True, text=True, encoding="utf-8", timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        o = json.loads(r.stdout.strip().splitlines()[-1])
+        self.assertEqual(o["cardIds"], ["Lead Vox lead vocal", "Bass bass", "Main (the master)"])   # one card per track, Main last
+        self.assertTrue(o["masterLast"])
+        self.assertEqual(o["boxes"], 4)
+        self.assertTrue(o["allChecked"])                                  # everything ticked by default
+        self.assertIn("Apply 4 plug-ins", o["applyLabel"])
+        self.assertTrue(o["noCardForOtherModes"])
+        self.assertEqual(o["afterUntick"], 3)
+        self.assertEqual(o["saved"], {"dir": "/scan/x", "unchecked": [{"track": "Lead Vox", "id": "hypnomix-deesser"}]})
+        self.assertIn("Apply 3 plug-ins", o["applyLabel2"])
+        self.assertEqual(o["applyBody"]["unchecked"], [{"track": "Lead Vox", "id": "hypnomix-deesser"}])
+        self.assertTrue(o["applied"])
+        self.assertIn("Added 3 plug-ins", o["toast"])
+        self.assertTrue(o["undoShown"] and o["boxesLocked"])
+        self.assertFalse(o["afterUndo"])
+
+    def test_review_calls_it_in_both_places_and_loads_the_file(self):
+        review = (DAW / "js" / "review.js").read_text(encoding="utf-8")
+        self.assertEqual(review.count("HX.reviewRecs"), 4)
+        self.assertLess((DAW / "index.html").read_text(encoding="utf-8").index("js/review_recs.js"),
+                        (DAW / "index.html").read_text(encoding="utf-8").index("js/review.js"))
+
+
+def _playwright_available():
+    try:
+        import playwright.sync_api  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+@unittest.skipUnless(_playwright_available(), "needs Playwright and Chrome")
+class Geometry(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        class _Quiet(http.server.SimpleHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+        cls.httpd = socketserver.TCPServer(("127.0.0.1", 0), functools.partial(_Quiet, directory=str(DAW)))
+        cls.port = cls.httpd.server_address[1]
+        threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.httpd.shutdown()
+        cls.httpd.server_close()
+
+    def test_card_fits_and_every_checkbox_and_button_can_be_hit(self):
+        from playwright.sync_api import sync_playwright
+        many = json.loads(json.dumps(REC))
+        for i in range(9):                                               # a long list: it must scroll, not push the page
+            many["tracks"].append({"track": f"Guitar {i + 1}", "engine_track": f"Guitar {i + 1}", "role": "guitar",
+                                   "plugins": [dict(REC["tracks"][1]["plugins"][0])]})
+        with sync_playwright() as p:
+            try:
+                browser = p.chromium.launch(channel="chrome", headless=True)
+            except Exception:
+                browser = p.chromium.launch(headless=True)
+            try:
+                for vw, vh in ((1440, 900), (1280, 800)):
+                    page = browser.new_context(viewport={"width": vw, "height": vh}).new_page()
+                    page.goto(f"http://127.0.0.1:{self.port}/index.html", wait_until="load", timeout=20000)
+                    page.wait_for_function("() => window.HX && window.HX.reviewRecs", timeout=15000)
+                    page.evaluate("() => localStorage.setItem('hx.tourPrompted', '1')")
+                    for mode in ("simple", "advanced"):
+                        for label, rec in (("short", REC), ("long", many)):
+                            res = page.evaluate("""async ([mode, rec]) => {
+                                if (HX.layoutMode) HX.layoutMode.set(mode);
+                                HX.mcp.connected = true; HX.api.inApp = true;      // the real Review render, fed a scan by hand
+                                const finding = (i) => ({ id: 'mix-' + i, tool: 'measure', kind: 'loudness', severity: 'low', track: 'mix', where: '',
+                                    problem: 'the mix is quieter than the target ' + i, fix: 'master it', applies: 'manual', handling: 'manual',
+                                    handling_text: 'by hand', group_key: 'measure|loudness', group_title: 'Loudness & Headroom', at_s: null, engine_track: null });
+                                HX.api.get = async (u) => {
+                                    if (u.startsWith('/api/dawreview/state')) return { connected: true, session: '/x/Demo.ardour', dirty: false, dir: '/x', scanned: true, live_applied: {} };
+                                    if (u.startsWith('/api/dawreview/findings')) return { dir: '/x', source: '/x/Demo.ardour', findings: [1, 2, 3, 4, 5, 6].map(finding), decisions: {},
+                                        scan_mode: 'quick_mix', recommendations: JSON.parse(JSON.stringify(rec)), applied: [], live_applied: {}, prefs: {} };
+                                    if (u.startsWith('/api/job')) return { status: 'idle' };
+                                    return {};
+                                };
+                                HX.api.post = async () => ({});
+                                HX.setView('review');
+                                const want = rec.tracks.concat(rec.master ? [rec.master] : []).reduce((n, c) => n + c.plugins.length, 0);
+                                for (let i = 0; i < 25 && document.querySelectorAll('#rvRecs input[type=checkbox]').length !== want; i++) {      // a first refresh may still be in flight
+                                    await HX.realReview.refresh(true);
+                                    await new Promise(r => setTimeout(r, 120));
+                                }
+                                document.querySelectorAll('.tour-nudge, .toast').forEach(e => e.remove());
+                                const card = document.getElementById('rvRecs');
+                                if (!card) return { missing: true };
+                                const vis = el => { const r = el.getBoundingClientRect(); const cs = getComputedStyle(el); return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none'; };
+                                const out = { clipped: [], blocked: [], overlaps: [], offscreen: [] };
+                                const vw = window.innerWidth;
+                                for (const b of card.querySelectorAll('button')) {
+                                    if (b.scrollWidth > b.clientWidth + 2) out.clipped.push(b.textContent);
+                                    const r = b.getBoundingClientRect();
+                                    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+                                    if (!hit || (hit !== b && !b.contains(hit))) out.blocked.push(b.textContent);
+                                    if (r.right > vw + 1 || r.left < -1) out.offscreen.push(b.textContent);
+                                }
+                                const body = card.querySelector('.rv-recs-body');
+                                const br = card.getBoundingClientRect();       // the card scrolls, not the body
+                                for (const cb of body.querySelectorAll('input[type=checkbox]')) {
+                                    const r = cb.getBoundingClientRect();
+                                    const cy = r.top + r.height / 2;
+                                    if (cy < br.top || cy > br.bottom) continue;                  // scrolled out of the list: not on show
+                                    if (r.width < 12 || r.height < 12) out.clipped.push('checkbox ' + cb.id);
+                                    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+                                    if (hit !== cb) out.blocked.push('checkbox ' + cb.id + ' -> ' + (hit && (hit.id || hit.className)));
+                                }
+                                const cards = Array.from(body.querySelectorAll('.rv-recs-card'));
+                                for (let i = 0; i < cards.length; i++) {
+                                    if (cards[i].scrollWidth > cards[i].clientWidth + 2) out.clipped.push('card ' + i);
+                                    const a = cards[i].getBoundingClientRect();
+                                    for (let j = i + 1; j < cards.length; j++) {
+                                        const b = cards[j].getBoundingClientRect();
+                                        const ox = Math.min(a.right, b.right) - Math.max(a.left, b.left), oy = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+                                        if (ox > 1 && oy > 1) out.overlaps.push([i, j]);
+                                    }
+                                    if (a.right > br.right + 1) out.offscreen.push('card ' + i);
+                                }
+                                out.bodyH = Math.round(br.height); out.cardH = Math.round(card.getBoundingClientRect().height);
+                                out.cardBottom = Math.round(card.getBoundingClientRect().bottom);
+                                out.scrolls = card.scrollHeight > card.clientHeight + 1;
+                                out.masterLast = cards[cards.length - 1].classList.contains('master');
+                                const rb = document.querySelector('.rv-list'); out.listVisible = rb ? rb.getBoundingClientRect().height : -1; out.dbg = Array.from(card.parentElement.children).map(c => (c.id || c.className).toString().slice(0,18) + ':' + Math.round(c.getBoundingClientRect().height)).join(' ');
+                                return out;
+                            }""", [mode, rec])
+                            where = f"{vw}x{vh} {mode} {label} {res.get('dbg')}"
+                            self.assertNotIn("missing", res, where)
+                            self.assertEqual(res["clipped"], [], where)
+                            self.assertEqual(res["blocked"], [], where)
+                            self.assertEqual(res["overlaps"], [], where)
+                            self.assertEqual(res["offscreen"], [], where)
+                            self.assertTrue(res["masterLast"], where)
+                            self.assertGreaterEqual(res["listVisible"], 80, where)         # the findings list below still shows
+                            if label == "long":
+                                self.assertTrue(res["scrolls"], where)
+                                self.assertGreaterEqual(res["cardH"], int(vh * 0.35), where)   # the checklist is the main content
+                    page.close()
+            finally:
+                browser.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

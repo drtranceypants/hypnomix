@@ -57,8 +57,14 @@
   let trackLaunchAt = {};
   let trackLaunchInFlight = {};
   let trackQueuedLaunchSlot = {};
+  let trackCmdSeq = {};
+  let trackAppliedSeq = {};
+  let allStopSeq = 0;
+  let sceneConfirmUntil = 0;
   let rawEngineActive = false;
   const trackBtaPendingStop = new Map();
+  const trackStopPending = new Map(); /* tid -> { seq, until } for immediate cue_stop(now:true) RT drain */
+  const STOP_PENDING_MS = 120;
   const BTA_PENDING_SAFETY_MS = 1500;
   const optimisticQueued = new Map(); /* tid -> { slot, seq, doneSeq, at } */
   const OPTIMISTIC_QUEUED_TTL_MS = 2000;
@@ -543,11 +549,14 @@
     return merged;
   }
 
-  let inflight = false, timer = 0, failures = 0;
+  let inflight = false, timer = 0, failures = 0, pendingKickMs = null;
   async function poll() {
     timer = 0;
-    if (!C.available()) { C.sig = ''; rawEngineActive = false; return; }
-    if (inflight) return schedule();
+    if (!C.available()) { C.sig = ''; rawEngineActive = false; pendingKickMs = null; return; }
+    if (inflight) {
+      if (pendingKickMs == null) pendingKickMs = 0;
+      return;
+    }
     inflight = true;
     const pollSeq = cmdSeq;
     const pollDoneGen = launchCompletedGen;
@@ -573,9 +582,30 @@
       if (++failures === 3) HX.log('err', 'cue_list · ' + e.message);
       /* said under the grid at once; the playing slots' bars stop moving (C.fraction), since what plays is not known */
       if (C.error !== e.message) { C.error = e.message; HX.emit('cues-error', e.message); }
-    } finally { inflight = false; schedule(); }
+    } finally {
+      inflight = false;
+      if (pendingKickMs != null) {
+        const nextMs = pendingKickMs;
+        pendingKickMs = null;
+        schedule(nextMs);
+      } else {
+        schedule();
+      }
+    }
   }
   function busy() { return rawEngineActive || hasPendingBtaStop() || Object.values(C.tracks).some((t) => Object.values(t.slots).some((s) => s.state !== 'stopped' || s.queued)); }
+  function transitioning() {
+    if (optimisticQueued.size > 0 || launchInFlight > 0) return true;
+    for (const t of Object.values(C.tracks || {})) {
+      if (!t || !t.slots) continue;
+      for (const s of Object.values(t.slots)) {
+        if (s && (s.queued || s.state === 'waiting_to_start' || s.state === 'waiting_to_switch' || s.state === 'waiting_to_stop' || s.state === 'waiting_for_retrigger')) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
   /* a read that is due sooner is never put off: the transport event comes with every meter frame (about 20 a second),
      and putting the read off each time would starve the poll */
   let due = 0;
@@ -583,12 +613,17 @@
     const view = S.ui.view === 'session';
     const keepPolling = view || C.hasActive() || C.hasPending() || rawEngineActive || hasPendingBtaStop() || C.hasPersistedArrRec() || Object.keys(rec.active).length > 0 || Object.keys(rec.queued).length > 0;
     if (ms == null && !keepPolling) { if (timer) clearTimeout(timer); timer = 0; return; }   /* another view with no active clips: no polling */
-    const wait = ms != null ? ms : !C.available() ? 2000 : busy() ? 150 : 600, at = performance.now() + wait;
+    if (ms != null && inflight) {
+      pendingKickMs = pendingKickMs == null ? ms : Math.min(pendingKickMs, ms);
+      return;
+    }
+    const fastScene = sceneConfirmUntil > performance.now() && optimisticQueued.size > 0;
+    const wait = ms != null ? ms : !C.available() ? 2000 : fastScene ? 15 : transitioning() ? 35 : busy() ? 150 : 600, at = performance.now() + wait;
     if (timer && due <= at) return;
     if (timer) clearTimeout(timer);
     due = at; timer = setTimeout(poll, wait);
   }
-  C.kick = () => schedule(40);
+  C.kick = (ms) => schedule(typeof ms === 'number' && isFinite(ms) ? Math.max(0, ms) : 40);
 
   /* ── Session-to-Arrangement recording (event-driven, idempotent, tempo-map aware, atomic undo) ── */
   const MAX_LOOP_COPIES = 4096;
@@ -1711,14 +1746,38 @@
         if (opt) {
           const optSlot = slots[opt.slot];
           const confirmed = (t.playingSlot === opt.slot) || !!(optSlot && (optSlot.state !== 'stopped' || optSlot.queued));
-          const postLaunchPoll = opt.doneSeq != null && pollSeq != null && pollSeq >= opt.doneSeq;
+          const minAge = typeof opt.confirmAfterMs === 'number' ? opt.confirmAfterMs : 0;
+          const postLaunchPoll = opt.doneSeq != null && pollSeq != null && pollSeq >= opt.doneSeq && (Date.now() - opt.at) >= minAge;
           const expired = (Date.now() - opt.at) > OPTIMISTIC_QUEUED_TTL_MS;
           if (confirmed || postLaunchPoll || expired) optimisticQueued.delete(tid);
         }
       }
       const engPlayingSlot = staleTrackBta ? -1 : t.playingSlot;
       engineTracks[t.trackId] = { playingSlot: engPlayingSlot, slots, name: t.name, dataType: t.dataType };
-      if (preserveStructure && Object.prototype.hasOwnProperty.call(prevTracks, t.trackId) && prevTracks[t.trackId]) {
+      const stopPend = trackStopPending.get(tid);
+      let suppressPendingStop = false;
+      if (stopPend) {
+        if (!rawEngActive || (trackLaunchSeq[tid] || 0) > stopPend.seq || performance.now() > stopPend.until) {
+          trackStopPending.delete(tid);
+        } else {
+          suppressPendingStop = true;
+        }
+      }
+      const staleTrackLaunch = !staleTrackBta && pollSeq != null && trackAppliedSeq[tid] && pollSeq < trackAppliedSeq[tid] && Object.prototype.hasOwnProperty.call(prevTracks, t.trackId) && prevTracks[t.trackId];
+      if (suppressPendingStop) {
+        const stoppedSlots = {};
+        for (const sk of Object.keys(slots)) {
+          stoppedSlots[sk] = Object.assign({}, slots[sk], { state: 'stopped', queued: false });
+        }
+        tracks[t.trackId] = { playingSlot: -1, slots: stoppedSlots, name: t.name, dataType: t.dataType };
+      } else if (staleTrackLaunch) {
+        const prevTr = prevTracks[t.trackId];
+        tracks[t.trackId] = prevTr;
+        if (prevTr.playingSlot >= 0 || Object.values(prevTr.slots || {}).some((s) => s && (s.state !== 'stopped' || s.queued))) {
+          anyActiveNow = true;
+          anyRawEngActive = true;
+        }
+      } else if (preserveStructure && Object.prototype.hasOwnProperty.call(prevTracks, t.trackId) && prevTracks[t.trackId]) {
         const prevTr = prevTracks[t.trackId];
         tracks[t.trackId] = {
           playingSlot: engPlayingSlot,
@@ -1756,10 +1815,84 @@
     if (!preserveStructure && sig !== C.sig) { C.sig = sig; HX.emit('cues-structure'); } else HX.emit('cues');
   }
 
-  async function call(name, args, label) {
+  const LAUNCH_REPLY_KEYS = [
+    'playing', 'activelyPlaying', 'queuedStop',
+    'position', 'positionFraction', 'positionSamples', 'positionSeconds', 'remainingSeconds',
+    'lengthSamples', 'lengthSeconds', 'beats', 'tempo', 'quantize', 'launchStyle',
+  ];
+  function applyLaunchReply(trackId, slotIdx, r, myQueuedSeq) {
+    if (!r || typeof r !== 'object' || typeof r.state !== 'string') return false;
+    const stid = String(trackId);
+    const n = Number(slotIdx);
+    if (r.trackId != null && String(r.trackId) !== stid) return false;
+    if (r.slot != null && Number(r.slot) !== n) return false;
+    if ((trackCmdSeq[stid] || 0) !== myQueuedSeq) return false;
+    if (allStopSeq >= myQueuedSeq || btaSeq >= myQueuedSeq) return false;
+    if ((trackBtaSeq[stid] && trackBtaSeq[stid] >= myQueuedSeq) || trackBtaPendingStop.has(stid)) return false;
+    const tr = (C.tracks && (C.tracks[stid] || C.tracks[trackId])) || null;
+    if (!tr || !tr.slots) return false;
+    const prevSlot = tr.slots[n] || tr.slots[String(n)] || null;
+    const nextSlot = Object.assign({}, prevSlot || { slot: n, empty: false }, {
+      slot: n,
+      empty: r.empty !== undefined ? !!r.empty : false,
+      state: r.state,
+      queued: !!r.queued,
+    });
+    for (const k of LAUNCH_REPLY_KEYS) {
+      if (r[k] !== undefined) nextSlot[k] = r[k];
+    }
+    const isRunning = (
+      r.state === 'running' ||
+      r.state === 'waiting_to_switch' ||
+      r.state === 'waiting_to_stop' ||
+      r.state === 'waiting_for_retrigger' ||
+      (r.activelyPlaying === true && r.state !== 'waiting_to_start' && r.state !== 'stopped')
+    );
+    const isQueued = !isRunning && (!!r.queued || r.state === 'waiting_to_start');
+    tr.slots[n] = nextSlot;
+    const opt = optimisticQueued.get(stid);
+    if (isRunning) {
+      tr.playingSlot = n;
+      for (const k of Object.keys(tr.slots)) {
+        if (Number(k) === n) continue;
+        const other = tr.slots[k];
+        if (other && (other.state !== 'stopped' || other.queued)) {
+          other.state = 'stopped';
+          other.queued = false;
+          for (const pk of LIVE_SLOT_PLAYBACK_KEYS) delete other[pk];
+        }
+      }
+      if (opt && opt.seq === myQueuedSeq) optimisticQueued.delete(stid);
+      rawEngineActive = true;
+      C.rolling = true;
+      C.at = performance.now();
+      trackAppliedSeq[stid] = Math.max(trackAppliedSeq[stid] || 0, myQueuedSeq);
+      C.overridden.add(stid);
+      C.syncBackToArr();
+      HX.emit('cues');
+      return 'running';
+    }
+    if (isQueued) {
+      if (opt && opt.seq === myQueuedSeq) optimisticQueued.delete(stid);
+      trackAppliedSeq[stid] = Math.max(trackAppliedSeq[stid] || 0, myQueuedSeq);
+      HX.emit('cues');
+      return 'queued';
+    }
+    if (r.state === 'stopped' && !r.queued) {
+      if (opt && opt.seq === myQueuedSeq) optimisticQueued.delete(stid);
+      trackAppliedSeq[stid] = Math.max(trackAppliedSeq[stid] || 0, myQueuedSeq);
+      HX.emit('cues');
+      return 'stopped';
+    }
+    return false;
+  }
+
+  async function call(name, args, label, opts) {
     if (HX.exportBusy && HX.exportBusy() && name !== 'cue_list') { HX.transportBusy && HX.transportBusy(); return null; }
-    try { const r = await HX.mcp.call(name, args); C.kick(); return r; }
-    catch (e) { if (!(HX.exportRefused && HX.exportRefused(e))) HX.toast((label || name) + ': ' + e.message, 3600); C.kick(); return null; }
+    const skipKick = !!(opts && opts.skipKick);
+    const kickMs = opts && typeof opts.kickMs === 'number' ? opts.kickMs : undefined;
+    try { const r = await HX.mcp.call(name, args); if (!skipKick) C.kick(kickMs); return r; }
+    catch (e) { if (!(HX.exportRefused && HX.exportRefused(e))) HX.toast((label || name) + ': ' + e.message, 3600); C.kick(kickMs); return null; }
   }
 
   function extractEngineSample(res) {
@@ -1856,6 +1989,7 @@
     pendingLaunchSeq = myQueuedSeq;
     const stid = String(trackId);
     trackLaunchSeq[stid] = myQueuedSeq;
+    trackCmdSeq[stid] = myQueuedSeq;
     trackLaunchAt[stid] = Date.now();
     trackLaunchInFlight[stid] = (trackLaunchInFlight[stid] || 0) + 1;
     trackQueuedLaunchSlot[stid] = { slot: n, seq: myQueuedSeq };
@@ -1866,29 +2000,41 @@
     delete trackBtaSeq[stid];
     delete trackBtaAt[stid];
     trackBtaPendingStop.delete(stid);
+    trackStopPending.delete(stid);
     C.overridden.add(stid);
-    saveOverridden('set', [stid]);
-    C.syncBackToArr();
-    HX.emit('cues');
+    const launchArgs = hasExtra ? Object.assign({ track_id: trackId, slot: n }, extra) : { track_id: trackId, slot: n };
     let launchOk = false;
+    let appliedKind = false;
+    let kickDelay = 0;
     try {
       let playRes = null;
+      let launchPromise = null;
       if (loopOnFromStopped) {
+        saveOverridden('set', [stid]);
+        C.syncBackToArr();
+        HX.emit('cues');
         playRes = await ensureRolling();
         if (fromStopped && HX.T && HX.T.rec && !C.hasEngineArrRec()) reconcileFromStoppedLaunch([trackId], playRes, true);
+        launchPromise = call('cue_launch', launchArgs, 'Launch', { skipKick: true });
+      } else {
+        /* Dispatch POST /mcp before localStorage + DOM paint so the engine starts processing in parallel */
+        launchPromise = call('cue_launch', launchArgs, 'Launch', { skipKick: true });
+        saveOverridden('set', [stid]);
+        C.syncBackToArr();
+        HX.emit('cues');
       }
-      const launchArgs = hasExtra ? Object.assign({ track_id: trackId, slot: n }, extra) : { track_id: trackId, slot: n };
-      const r = await call('cue_launch', launchArgs, 'Launch');
+      const r = await launchPromise;
       const refused = !r || r.ok === false || !!r.error;
       if (refused) {
         dropQueuedForFailedLaunch([trackId], n, myQueuedSeq);
       } else {
         launchOk = true;
+        appliedKind = applyLaunchReply(trackId, n, r, myQueuedSeq);
+        if (appliedKind === 'queued' && r && r.quantize === 'none') kickDelay = 10;
       }
       if (!refused && !loopOnFromStopped) {
         playRes = await ensureRolling();
         if (fromStopped && HX.T && HX.T.rec && !C.hasEngineArrRec()) reconcileFromStoppedLaunch([trackId], playRes, false);
-        if (fromStopped) C.kick();
       }
       return r;
     } catch (err) {
@@ -1903,6 +2049,7 @@
         const opt = optimisticQueued.get(stid);
         if (opt && opt.seq === myQueuedSeq) opt.doneSeq = launchDoneSeq;
       }
+      C.kick(kickDelay);
     }
   };
   HX.launchScene = async function (n) {
@@ -1943,13 +2090,15 @@
         launchedTids.push(tid);
         overriddenTids.push(stid);
         trackLaunchSeq[stid] = myQueuedSeq;
+        trackCmdSeq[stid] = myQueuedSeq;
         trackLaunchAt[stid] = sceneLaunchAt;
         trackLaunchInFlight[stid] = (trackLaunchInFlight[stid] || 0) + 1;
         trackQueuedLaunchSlot[stid] = { slot: n, seq: myQueuedSeq };
-        optimisticQueued.set(stid, { slot: n, seq: myQueuedSeq, doneSeq: null, at: sceneLaunchAt });
+        optimisticQueued.set(stid, { slot: n, seq: myQueuedSeq, doneSeq: null, at: sceneLaunchAt, confirmAfterMs: 35 });
         delete trackBtaSeq[stid];
         delete trackBtaAt[stid];
         trackBtaPendingStop.delete(stid);
+        trackStopPending.delete(stid);
         C.overridden.add(stid);
         if (HX.T && HX.T.rec && !C.hasEngineArrRec()) {
           recordLaunchEvent(tid, n, atSample, fromStopped, slotObj);
@@ -2004,24 +2153,30 @@
       if (changed) saveArrRecState();
     };
     if (launchedTids.length) pendingLaunchSeq = cmdSeq;
-    saveOverridden('set', overriddenTids);
-    C.syncBackToArr();
-    if (launchedTids.length) HX.emit('cues');
     let sceneLaunchOk = false;
     try {
       let playRes = null;
+      let scenePromise = null;
       if (loopOnFromStopped) {
+        saveOverridden('set', overriddenTids);
+        C.syncBackToArr();
+        if (launchedTids.length) HX.emit('cues');
         playRes = await ensureRolling();
         if (fromStopped && HX.T && HX.T.rec && !C.hasEngineArrRec()) reconcileFromStoppedLaunch(launchedTids, playRes, true);
+        scenePromise = call('scene_launch', { scene: n }, 'Scene', { skipKick: true });
+      } else {
+        scenePromise = call('scene_launch', { scene: n }, 'Scene', { skipKick: true });
+        saveOverridden('set', overriddenTids);
+        C.syncBackToArr();
+        if (launchedTids.length) HX.emit('cues');
       }
-      const r = await call('scene_launch', { scene: n }, 'Scene');
+      const r = await scenePromise;
       const refused = !r || r.ok === false || !!r.error;
       if (refused) rollbackSceneLaunch();
       else sceneLaunchOk = true;
       if (!refused && !loopOnFromStopped) {
         playRes = await ensureRolling();
         if (fromStopped && HX.T && HX.T.rec && !C.hasEngineArrRec()) reconcileFromStoppedLaunch(launchedTids, playRes, false);
-        if (fromStopped) C.kick();
       }
       return r;
     } catch (err) {
@@ -2036,12 +2191,14 @@
       launchCompletedGen = Math.max(launchCompletedGen, myGen);
       launchDoneSeq = ++cmdSeq;
       if (sceneLaunchOk) {
+        sceneConfirmUntil = performance.now() + 75;
         for (const tid of launchedTids) {
           const stid = String(tid);
           const opt = optimisticQueued.get(stid);
           if (opt && opt.seq === myQueuedSeq) opt.doneSeq = launchDoneSeq;
         }
       }
+      C.kick(15);
     }
   };
   HX.stopTrackClip = async function (trackId, opts) {
@@ -2056,6 +2213,7 @@
       return r;
     }
     const myStopSeq = ++cmdSeq;
+    trackCmdSeq[tid] = myStopSeq;
     const tr = C.tracks && C.tracks[trackId];
     const hasRunningSlot = !!(tr && Object.values(tr.slots || {}).some((s) => s && (s.state === 'running' || s.state === 'waiting_to_switch' || s.state === 'waiting_for_retrigger')));
     const hadQueuedOnly = !hasRunningSlot && !rec.active[tid] && (!!rec.queued[tid] || !!(tr && Object.values(tr.slots || {}).some((s) => s && (s.state === 'waiting_to_start' || s.queued))));
@@ -2090,6 +2248,8 @@
     const stopNow = !!(now || hadQueuedOnly || activeQuantNone);
     const res = await call('cue_stop', stopNow ? { track_id: trackId, now: true } : { track_id: trackId }, 'Stop');
     if (stopNow && res && res.ok !== false && !res.error && (trackLaunchSeq[tid] || 0) <= myStopSeq) {
+      trackAppliedSeq[tid] = Math.max(trackAppliedSeq[tid] || 0, myStopSeq);
+      trackStopPending.set(tid, { seq: myStopSeq, until: performance.now() + STOP_PENDING_MS });
       clearLocalTrackSlots(tid);
       HX.emit('cues');
     }
@@ -2108,7 +2268,7 @@
       C.syncBackToArr();
       return;
     }
-    cmdSeq++;
+    allStopSeq = ++cmdSeq;
     /* All queued launches are cancelled immediately */
     rec.queued = {};
     trackQueuedLaunchSlot = {};
@@ -2151,6 +2311,7 @@
       delete rec.queued[tid];
       delete rec.stoppingAt[tid];
       const myBtaSeq = (trackBtaSeq[tid] = ++cmdSeq);
+      trackCmdSeq[tid] = myBtaSeq;
       const btaStartAt = Date.now();
       trackBtaAt[tid] = Math.max(trackBtaAt[tid] || 0, btaStartAt);
       C.overridden.delete(tid);
@@ -2241,6 +2402,7 @@
     const hadRec = !C.hasEngineArrRec() && (Object.keys(rec.active).length > 0 || rec.completed.length > 0);
     if (hadRec || Object.keys(rec.queued).length > 0) closeAllActiveRecords(viewBeatToSample(curBeat()));
     btaSeq = ++cmdSeq;
+    allStopSeq = btaSeq;
     trackBtaSeq = {};
     trackBtaAt = {};
     trackQueuedLaunchSlot = {};
@@ -2452,7 +2614,7 @@
   };
 
   HX.on('view', () => schedule(S.ui.view === 'session' ? 0 : null));
-  HX.on('session', () => { C.sig = ''; C.sceneNames = {}; C.sceneNamesLoaded = false; sceneNamesGen++; sceneNamesFetching = false; sceneNamesRetryAfter = 0; optimisticQueued.clear(); prunedStorageKey = ''; hydratedBta = false; hydratedArrRec = false; pendingLaunchSeq = 0; lastAppliedPollSeq = 0; launchInFlight = 0; launchDoneSeq = 0; trackBtaSeq = {}; trackBtaAt = {}; trackLaunchSeq = {}; trackLaunchAt = {}; trackLaunchInFlight = {}; trackQueuedLaunchSlot = {}; rawEngineActive = false; trackBtaPendingStop.clear(); C.overridden.clear(); C._engineDiffers = null; slotLenCache.clear(); rec.active = {}; rec.queued = {}; rec.stoppingAt = {}; rec.completed = []; rec.closedIds.clear(); rec.lastStopIds = []; rec.lastPollSample = null; pruneStaleStorageKeys(); C.syncBackToArr(); schedule(0); });
+  HX.on('session', () => { C.sig = ''; C.sceneNames = {}; C.sceneNamesLoaded = false; sceneNamesGen++; sceneNamesFetching = false; sceneNamesRetryAfter = 0; optimisticQueued.clear(); pendingKickMs = null; sceneConfirmUntil = 0; prunedStorageKey = ''; hydratedBta = false; hydratedArrRec = false; pendingLaunchSeq = 0; lastAppliedPollSeq = 0; launchInFlight = 0; launchDoneSeq = 0; trackBtaSeq = {}; trackBtaAt = {}; trackLaunchSeq = {}; trackLaunchAt = {}; trackLaunchInFlight = {}; trackQueuedLaunchSlot = {}; trackCmdSeq = {}; trackAppliedSeq = {}; allStopSeq = 0; rawEngineActive = false; trackBtaPendingStop.clear(); trackStopPending.clear(); C.overridden.clear(); C._engineDiffers = null; slotLenCache.clear(); rec.active = {}; rec.queued = {}; rec.stoppingAt = {}; rec.completed = []; rec.closedIds.clear(); rec.lastStopIds = []; rec.lastPollSample = null; pruneStaleStorageKeys(); C.syncBackToArr(); schedule(0); });
   HX.on('live', () => { C.syncBackToArr(); schedule(0); });
   HX.on('launch', () => C.syncBackToArr());
   /* play / stop: read soon (the slots follow the transport); only when it changes, and only where the grid shows */

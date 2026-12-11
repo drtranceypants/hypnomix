@@ -11,7 +11,7 @@ it, every approved change lands in **new files** next to the originals, and the 
              │                           order + vocal-stack parts by pitch (ON by default, opt out)
              ├─ files    (refs)          missing audio
              ├─ clips    (smooth)        clicks, level jumps at cuts, spikes
- Song.als ───┼─ timing   (timing)        hits out of time with the band
+ Song.als ───┼─ timing   (timing)        hits out of time with the band, and whole clips out of place
   (+ mix)    ├─ vocals   (render+tune)   pitch of every vocal, harmonies vs lead
              ├─ effects  (distortion,    distortion in takes and device chains,
              │            sidechain,     sidechain ducking, device-chain audit
@@ -194,7 +194,7 @@ hypnomix review "hypnomix-out/scan/Song" --serve    # a page: play A, play B, ap
 
 `ab` builds the "after" in a temporary copy that is deleted again. It can preview clip fixes (clicks, cuts,
 spikes), vocal tuning, repaired recordings, timing nudges (the clip stretched along the markers the nudge
-writes, with Rubber Band, so the pitch stays), masking cuts and changes to a Compressor, Glue Compressor, Gate,
+writes, with Rubber Band, so the pitch stays; a clip move is the track with the parts it is measured against), masking cuts and changes to a Compressor, Glue Compressor, Gate,
 EQ Eight, Utility, Limiter, Saturator, Delay or Reverb. Device pairs are labelled "a model of the device, not Live
 itself" (and Saturator, Delay and Reverb as approximate models): HypnoMix plays the track through its own model of the
 device. It cannot preview a device it has no model of (racks, plug-ins without `--plugins`, other Live devices such as
@@ -440,8 +440,13 @@ is read from its backup, with a warning.
 `render` (and every check that renders: vocals, names, edges, previews) keeps each rendered clip in
 `~/.hypnomix/cache/render/`, keyed by the source file (path, modification time, size), the clip's settings, its
 length, the tempo, the sample rate and the stretcher. Rendering the same set again only renders what changed, and
-the files are bit for bit the same. Capped at 2 GB (`HYPNOMIX_RENDER_CACHE_MB`), least recently used first;
+the files are bit for bit the same. Capped at 6 GB (2 GB when the disk has under 24 GB free) (`HYPNOMIX_RENDER_CACHE_MB`), least recently used first;
 `render --no-cache` or `HYPNOMIX_NO_CACHE=1` turns it off.
+
+A first scan is faster, with the same findings: a track's clips render side by side (`HYPNOMIX_RENDER_JOBS`, `1` =
+one at a time), `name` measures audio tracks in worker processes (`--jobs 1` = one after the other), the recordings
+check measures source files in worker processes first, the slowest checks start first, and the pitch tracker's search
+skips work that cannot change its answer (`HYPNOMIX_FAST_VITERBI=0` = librosa's own). Results are identical.
 
 ## 5. Before the final mixdown: keep it moving
 

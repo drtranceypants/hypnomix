@@ -901,7 +901,21 @@ def review_payload(d, light=False):
                 stale=st, can_rescan=bool(source) and Path(source).exists(),
                 handoff=sorted(x.name for x in (Path(d) / "handoff").glob("*") if x.is_file()) if (Path(d) / "handoff").is_dir() else [],
                 oversight=ov_payload(d, data["findings"]), ab_live=ab_spec(d), blind=read_json(Path(d) / "blind.json", []),
-                heard=heard_of(d), plugrecs=plugrecs_of(d))
+                heard=heard_of(d), plugrecs=plugrecs_of(d),
+                recs=recs_checklist_of(d, source, kind) if not light else None)
+
+
+def recs_checklist_of(d, source, kind):
+    """The ticked-checklist of HypnoMix's own plug-ins for a Live or REAPER song (advice: nothing is written into the song)."""
+    if kind not in ("als", "rpp") or not source or not Path(source).exists():
+        return None
+    try:
+        from hypnomix.app import dawrecs
+        r = dawrecs.recommendations(None, d, source)
+    except Exception:
+        return None
+    r.pop("applied", None)
+    return r if r.get("count") else None
 
 
 def plugrecs_of(d):
@@ -3075,6 +3089,19 @@ def make_handler(port):
                     return self.send(200, start_fix(body))
                 if u.path == "/api/handoff":
                     return self.send(200, start_handoff(body))
+                if u.path in ("/api/recs-save", "/api/recs-apply"):       # the plug-in checklist: ticks kept per scan; Apply writes the list only
+                    from hypnomix.app import dawrecs
+                    d = scan_dir(need(body, "dir"))
+                    if "unchecked" in body:
+                        if not isinstance(body["unchecked"], list):
+                            raise ValueError("unchecked must be a list of {track, id}")
+                        dawrecs.save_unchecked(d, body["unchecked"])
+                    if u.path == "/api/recs-save":
+                        return self.send(200, {"ok": True, "unchecked": dawrecs.load_state(d)["unchecked"]})
+                    src = (read_json(Path(d) / "findings.json", {}) or {}).get("set") or ""
+                    if not str(src).lower().endswith((".als", ".rpp")) or not Path(src).exists():
+                        raise ValueError("the checklist is for a Live or REAPER song that can be found")
+                    return self.send(200, dawrecs.write_ticked(d, src))
                 if u.path == "/api/undo":
                     return self.send(200, start_undo(body))
                 if u.path == "/api/demo":

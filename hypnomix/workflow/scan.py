@@ -96,6 +96,7 @@ from hypnomix.core import atomic as AT
 from hypnomix.core import audio_convert as AC
 
 GROUPS = ["names", "files", "clips", "timing", "vocals", "effects", "devices", "mix", "recordings", "noise", "intent", "structure", "stems"]
+SLOW_FIRST = ["vocals", "clips", "recordings", "devices", "effects", "structure", "noise", "timing"]   # longest first
 QUICK_MIX_GROUPS = ["mix", "devices", "effects", "stems"]
 FOLDER_GROUPS = ["recordings", "stems"]
 FILE_GROUPS = ["mix", "recordings"]
@@ -201,11 +202,11 @@ def pref_wants(kind):
 
 
 # ---------------------------------------------------------------- track roles
-def roles(als, od):
+def roles(als, od, jobs=None):
     """Track name -> role label from `hypnomix name` (written once, reused by every group)."""
     path = od / "raw" / "names" / "names.json"
     if not path.exists():
-        code, out = hx("name", als, "--out", od / "raw" / "names")
+        code, out = hx("name", als, "--out", od / "raw" / "names", *(["--jobs", jobs] if jobs else []))
         save(od / "raw" / "names.txt", strip_warnings(out))
         if code != 0 or not path.exists():
             return {}
@@ -388,6 +389,16 @@ def g_timing(als, od, a, role):
         args += ["--bass", t]
     for t in drums:
         args += ["--drums", t]
+    if not getattr(a, "no_clip_timing", False):         # whole clips out of time with the band (and vocal stacks): see session/cliptime
+        try:
+            on_ = tracks_on(als)
+        except Exception:                                  # a set that can't be read here: every track counts
+            on_ = set(role)
+        vocals = [t for t, r in role.items() if is_vocal(r["label"]) and t in on_ and "Group" not in r["label"]
+                  and r["kind"] in ("Audio", "AudioTrack")]
+        args += ["--clips"]
+        for t in vocals:
+            args += ["--vocal", t]
     code, out = hx(*args)
     save(od / "raw" / "timing.txt", strip_warnings(out))
     if not j.exists():
@@ -411,6 +422,11 @@ def g_timing(als, od, a, role):
     if melodic:
         notes.append(f"timing: melodic parts ({', '.join(melodic)}) only get OPTIONAL, partial nudges (at most 30% "
                      "of the way and 15 ms), and only for clear outliers: their looseness is part of the feel")
+    if d.get("clips"):
+        n_c = sum(1 for f in d["findings"] if str(f.get("kind", "")).startswith("clip-"))
+        notes.append(f"timing: clip placement checked against the band (vocal parts against the other vocal parts' middle): "
+                     f"{n_c} clip(s) sit out of place against their own player's other clips; a player's usual lay-back "
+                     "is kept and a fix moves the clip only part of the way (`--no-clip-timing` skips this check)")
     return d["findings"], notes
 
 
@@ -439,7 +455,7 @@ def g_vocals(als, od, a, role):
         info.setdefault("scan_dir", str(od.resolve()))
         AT.write_json(od / "scan.json", info)
     findings, notes = [], []
-    kf, kq = key_map(als, od, a)
+    kf, kq = key_map(als, od, a, vocals=files.values())
     findings += kq["findings"]
     notes += kq["notes"]
 
@@ -559,7 +575,29 @@ def set_has_notes(als):
         return True                  # cannot tell: let the key check run and say what it finds
 
 
-def key_map(als, od, a):
+def _vocals_sum(files, dest):
+    """The rendered vocal parts summed into one file (the key is read from what they sing when there is no mix)."""
+    import numpy as np
+    import soundfile as sf
+    mix, sr = None, None
+    for p in files:
+        y, r = sf.read(str(p), dtype="float32", always_2d=True)
+        y = y.mean(1)
+        if sr is None:
+            sr, mix = r, y.astype(np.float64)
+        elif r == sr:
+            n = max(len(mix), len(y))
+            m = np.zeros(n)
+            m[:len(mix)] += mix
+            m[:len(y)] += y
+            mix = m
+    if mix is None or not np.abs(mix).max() > 0:
+        return None
+    sf.write(str(dest), (mix / np.abs(mix).max() * 0.9).astype(np.float32), sr)
+    return dest
+
+
+def key_map(als, od, a, vocals=None):
     """Key section by section (`hypnomix key --sections`): songs change key and borrow chords.
 
     Returns (path of the map or None, {findings, notes}). Each question the map can't settle (two scales that
@@ -569,14 +607,21 @@ def key_map(als, od, a):
     fail), and it says so unless the person already gave the key with --key. A set with MIDI notes still gets its map
     when --key is given, so `fix --key sections` can follow it section by section."""
     j = od / "raw" / "key.json"
-    if not a.ref and not set_has_notes(als):
+    audio, from_vocals = a.ref, False
+    if not audio and vocals:              # no mix: read the key from the set's MIDI AND what the vocals sing (a set whose
+        try:                              # MIDI is muted, in Session clips or drums only has no other evidence)
+            audio = _vocals_sum(list(vocals), od / "raw" / "key-vocals.wav")
+            from_vocals = audio is not None
+        except Exception:
+            audio = None
+    if not audio and not set_has_notes(als):
         if a.key:
             return None, {"findings": [], "notes": []}
         return None, {"findings": [], "notes": ["key map: not made, the set has no MIDI notes; give --mix or --ref to read "
                                                 "the key from the audio (vocal tuning uses one key for the whole song)"]}
     args = ["key", "--set", als, "--sections", "--json", j]
-    if a.ref:
-        args += ["--audio", a.ref]
+    if audio:
+        args += ["--audio", audio]
     code, out = hx(*args)
     save(od / "raw" / "key.txt", strip_warnings(out))
     if not j.exists():
@@ -587,7 +632,8 @@ def key_map(als, od, a):
     main = d["key"]
     moves = sorted({s["scale"] for s in secs})
     notes = [f"key map: {main} ({'sure' if d.get('sure') else 'UNSURE'}), {len(secs)} sections, scales used: "
-             f"{'; '.join(moves)}" + ("" if a.ref else " (from the set's MIDI only: give --mix/--ref for the audio)")]
+             f"{'; '.join(moves)}" + ("" if a.ref else " (from the set's MIDI and the vocals: give --mix/--ref for the band)"
+                                      if from_vocals else " (from the set's MIDI only: give --mix/--ref for the audio)")]
     findings = []
     for n, q in enumerate(qs, 1):
         findings.append(dict(
@@ -598,7 +644,7 @@ def key_map(als, od, a):
             fix=f"ask: {q['question']} Then tune with the answer: `fix --key sections --answer "
                 f"{q['notes'][1]}` (or `--answer \"BARS=NOTE\"`, or `--answer both`)",
             applies="answer", notes=q["notes"], bars=q["bars"]))
-    if not qs and not d.get("sure"):
+    if not qs and not d.get("sure") and not getattr(a, "key", None):   # a key given with --key needs no confirming
         notes.append(f"key map: whole-song key unsure ({main} vs {d.get('runner_up')}): confirm it with the person")
     return j, {"findings": findings, "notes": notes}
 
@@ -845,28 +891,44 @@ def g_mix(als, od, a, tempo=None, mix_path=None):
     work_mix = _prepare_scan_audio(orig_mix, od, sub="mix-source") if mix_path is None else Path(mix)
     mix_str = str(work_mix)
     findings = []
-    for n, (tool, args) in enumerate([("measure", [mix_str, "--out", od / "raw" / "measure"]), ("qc", [mix_str]),
-                                      ("translate", [mix_str])], 1):
-        code, out = hx(tool, *args)
+    tools = [("measure", [mix_str, "--out", od / "raw" / "measure"]), ("qc", [mix_str]), ("translate", [mix_str])]
+    fast = bool(getattr(a, "quick_mix", False))
+    if fast:                            # Quick Mix & Master: the translation listen is a nice-to-have, never a fix
+        tools = tools[:2]
+
+    def _sections():
+        """The section check, run beside the three tools (each is a separate process, so they overlap well)."""
+        from hypnomix.session import automation as aa
+        from hypnomix.ears import sections as SE
+        t = tempo
+        if t is None and Path(als).is_file() and Path(als).suffix.lower() == ".als":
+            t = float(aa.load(als).getroot().find(".//Tempo/Manual").get("Value"))
+        if not t:
+            return None
+        return SE.analyse(mix_str, bpm=t)
+
+    with ThreadPoolExecutor(max_workers=len(tools) + 1) as ex:     # one wait for the slowest, not the sum of four
+        sec_future = ex.submit(_sections)
+        tool_futures = [ex.submit(hx, tool, *args) for tool, args in tools]
+        done = [f.result() for f in tool_futures]
+    for n, ((tool, _), (code, out)) in enumerate(zip(tools, done), 1):
         out = strip_warnings(out)
         save(od / "raw" / f"{tool}.txt", out)
         if tool == "measure":
-            findings += target_check(out)
+            findings += target_check(out, od)
         sev = "high" if (tool == "qc" and code != 0) else "info"       # one line per tool; a failed release check is loud
         findings.append(dict(id=f"mix-{n}", tool=tool, kind=tool, severity=sev, track="mix", where="",
                              problem=f"{tool} of the mix" + (" FAILED release checks" if sev == "high" else ""),
                              fix=out.strip()[:1500], applies="manual" if sev == "high" else "info"))
-    notes = []
+    notes = ["mix: the translation check (how it sounds on small speakers) is left out of a Quick Mix & Master scan; "
+             "run the Mastering scan for it"] if fast else []
     if profile_wanted(a):               # the mix against the person's OWN ranges, from the numbers measure just wrote
-        f, notes = profile_check(od / "raw" / "measure" / (work_mix.stem + ".json"), skip={x["id"] for x in findings})
+        f, pnotes = profile_check(od / "raw" / "measure" / (work_mix.stem + ".json"), skip={x["id"] for x in findings})
         findings += f
+        notes += pnotes
     try:  # sections: needs the tempo, which a set knows
-        from hypnomix.session import automation as aa
-        from hypnomix.ears import sections as SE
-        if tempo is None and Path(als).is_file() and Path(als).suffix.lower() == ".als":
-            tempo = float(aa.load(als).getroot().find(".//Tempo/Manual").get("Value"))
-        if tempo:
-            r = SE.analyse(mix_str, bpm=tempo)
+        r = sec_future.result()
+        if r is not None:
             save(od / "raw" / "sections.json", json.dumps(r, indent=1, default=str))
             findings += [f for f in r["findings"] if f.get("severity") != "info"]
     except Exception as e:
@@ -885,10 +947,13 @@ def g_mix(als, od, a, tempo=None, mix_path=None):
     return findings, notes
 
 
-def target_check(measure_out):
+def target_check(measure_out, od=None):
     """Compare the mix with the person's loudness / true-peak target (preferences, else -14 LUFS / -1 dBTP)."""
     from hypnomix.workflow import prefs as P
-    t = P.load().get("targets", {})
+    t = dict(P.load().get("targets", {}))
+    if od is not None:                  # the Review's intake (loudness answer, kept taste) for this scan only
+        ti = (AT.load_json(Path(od) / "intake.json", {}, warn=False) or {}).get("targets")
+        t.update({k: float(v) for k, v in ti.items() if isinstance(v, (int, float))} if isinstance(ti, dict) else {})
     lufs_t, tp_t = float(t.get("lufs", -14)), float(t.get("true_peak", -1.0))
     m = re.search(r"(-?\d+(?:\.\d+)?) LUFS.*?TP (-?\d+(?:\.\d+)?) dBTP", measure_out)
     if not m:
@@ -2344,6 +2409,8 @@ def main():
     ap.add_argument("--pitch-track", action="append", help="specific track names to check for pitch (repeatable)")
     ap.add_argument("--timing-track", action="append", help="instrument tracks for timing (default: from `name`)")
     ap.add_argument("--timing-roles", action="append", help="instrument families for timing (drums, bass, melodic, vocals, all)")
+    ap.add_argument("--no-clip-timing", action="store_true", help="skip the check for whole clips (or drifting stretches) out of "
+                    "time with the band, which proposes moving a clip part of the way back")
     ap.add_argument("--jobs", type=int, default=4, help="parallel jobs (default 4)")
     ap.add_argument("--deep", action="store_true", help="a set: also render every track and check frequency fights "
                     "and mic phase between tracks (slower)")
@@ -2519,7 +2586,7 @@ def main():
         return finish(od, since)
     if folder:
         warm_features(audio_files(als), a.jobs)
-    role = roles(als, od) if {"names", "timing", "vocals", "devices"} & set(groups) else {}
+    role = roles(als, od, a.jobs) if {"names", "timing", "vocals", "devices"} & set(groups) else {}
     if role:
         vox = [t for t, r in role.items() if is_vocal(r["label"])]
         print(f"  track roles from `name`: {len(vox)} vocal, {len(role) - len(vox)} other")
@@ -2551,8 +2618,10 @@ def main():
         print(f"  {g:<8} {len(f):4d} findings  ({secs:.0f} s)")
         return g
 
+    # the slow groups go first: a long one started last would run on alone while the others sat finished
+    order = sorted(groups, key=lambda g: SLOW_FIRST.index(g) if g in SLOW_FIRST else len(SLOW_FIRST))
     with ThreadPoolExecutor(max_workers=max(1, min(a.jobs, len(groups) or 1))) as ex:
-        list(ex.map(run, groups))
+        list(ex.map(run, order))
     finish(od, since)
     if a.devices and not audio_file:
         add_devices(als)

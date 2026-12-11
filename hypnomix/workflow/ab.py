@@ -22,6 +22,9 @@ What can be previewed without Live or REAPER:
                           different. REAPER: the item rendered along its stretch markers by HypnoMix's own renderer
                           (varispeed per segment: timing is exact, pitch may shift slightly where stretched). A nudge
                           of a MIDI note is refused (the instrument is not rendered offline).
+  clip moves (timing)     Live: the clip's track with the parts it was measured against (the other vocal parts, or the
+                          loudest band tracks), the clip where it is (A) and where the fix would put it (B); the hits
+                          inside the clip are the same in both
   device changes          Live: a change to a Compressor, Glue Compressor, Gate, EQ Eight, Utility, Limiter, Saturator,
                           Delay or Reverb setting (devices, sidechain, distortion fixes): the track played through
                           HypnoMix's MODEL of the device, in the set as it is and with only that fix applied
@@ -207,6 +210,8 @@ def timing_args(sd, orig, tmp, ids, unroll, amount=100):
             args += [flag, t]
     if unroll:
         args += ["--unroll-loops"]
+    if d.get("clips"):                              # the scan also looked at whole clips: same options, so the ids match
+        args += ["--clips"] + [x for t in d.get("vocals", []) for x in ("--vocal", t)]
     return args
 
 
@@ -280,6 +285,48 @@ def _preview_timing_at(todo, amt, orig, sd, pre, post, manifest, sr):
         if near:
             note += f"; the nudge(s) {', '.join(near)} on this track also fall in this window and are in B too"
         manifest[f["id"]] = write_pair(od_of(sd), f["id"], cut(y0, sr, t, pre, post), cut(y1, sr, t, pre, post), sr, note)
+
+
+def preview_clips(cm, orig, scan, sd, pre, post, manifest, sr):
+    """Pairs for clip placement: the clip's track together with the tracks it is measured against, with the clip where it
+    is (A) and where the fix would put it (B), at the person's amount. The hits inside the clip are the same in both."""
+    if stale(scan, orig):
+        for f in cm:
+            manifest[f["id"]] = dict(note="no preview: the set was saved again after the scan, so its ids may point at "
+                                          "something else: re-scan")
+        return
+    groups = {}
+    for f in cm:
+        groups.setdefault(amount_for(sd, f), []).append(f)
+    od = od_of(sd)
+    od.mkdir(parents=True, exist_ok=True)
+    for amt, todo in sorted(groups.items()):
+        with tempfile.TemporaryDirectory(dir=od, prefix="hypnomix-ab-tmp-") as td:
+            tmp = Path(td) / f"{orig.stem} (ab preview clips).als"
+            code, txt = hx(*timing_args(sd, orig, tmp, [f["id"] for f in todo], False, amt))
+            if code != 0 or not tmp.exists():
+                for f in todo:
+                    manifest[f["id"]] = dict(note="preview failed: the clip move could not be built (" + why_failed(txt, 120) + ")")
+                continue
+            names = sorted({n for f in todo for n in [f["track"]] + list(f.get("ref_tracks") or [])})
+            print(f"rendering {len(names)} track(s) with and without {len(todo)} clip move(s) …")
+            before, spb, bpb = render_tracks(orig, names, sr)
+            after, _, _ = render_tracks(tmp, names, sr, sample_als=orig)
+        for f in todo:
+            b = beats_of(f.get("where"), bpb)
+            keep = [n for n in [f["track"]] + list(f.get("ref_tracks") or []) if n in before and n in after]
+            if b is None or f["track"] not in keep:
+                manifest[f["id"]] = dict(note="no preview: the spot or the track could not be rendered")
+                continue
+            n_ = min(min(len(before[k]), len(after[k])) for k in keep)
+            y0 = sum(before[k][:n_] for k in keep)
+            y1 = sum(after[k][:n_] for k in keep)
+            t = (b + 4.0) * spb                      # a bar into the clip, where there is something to hear
+            note = (f"{f['track']} together with {', '.join(f.get('ref_tracks') or []) or 'nothing else'}, no effects: the "
+                    "clip where it is now (A) and moved part of the way (B); the hits inside it are the same in both")
+            if amt < 100:
+                note += f"; made at your amount, {amt}% of the proposed move"
+            manifest[f["id"]] = write_pair(od, f["id"], cut(y0, sr, t, pre, post), cut(y1, sr, t, pre, post), sr, note)
 
 
 def od_of(sd):
@@ -682,10 +729,16 @@ def main():
             done.add(f["id"])
 
     # ---- timing nudges: the clip rendered along its warp markers, with and without the nudges
-    tm = [f for f in findings if f["tool"] == "timing" and f.get("applies") == "set"]
+    tm = [f for f in findings if f["tool"] == "timing" and f.get("applies") == "set"
+          and not str(f.get("kind", "")).startswith("clip-")]
     if tm and live_set:
         preview_timing(tm, orig, scan, sd, a.pre, a.post, manifest, sr)
         done |= {f["id"] for f in tm}
+    cm = [f for f in findings if f["tool"] == "timing" and f.get("applies") == "set"
+          and str(f.get("kind", "")).startswith("clip-")]
+    if cm and live_set:
+        preview_clips(cm, orig, scan, sd, a.pre, a.post, manifest, sr)
+        done |= {f["id"] for f in cm}
 
     # ---- masking cuts: the two parts together, with and without the cut
     mk = [f for f in findings if f["tool"] == "masking" and f.get("eq") and f.get("applies") == "set"]
