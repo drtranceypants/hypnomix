@@ -338,7 +338,14 @@ html[data-emulator="reaper"] .strip .s-name {
   font-size: 11px !important;
 }
 
-html[data-emulator="reaper"] .strip .pan-mode-btn {
+html[data-emulator="reaper"] .strip .pan-mode-btn,
+html[data-emulator="reaper"] .strip .s-mon,
+html[data-emulator="reaper"] .strip .mon-grp,
+html[data-emulator="reaper"] .strip .mon-pills,
+html[data-emulator="reaper"] .strip .s-foot-xf,
+html[data-emulator="reaper"] .strip.master .xf-master,
+html[data-emulator="reaper"] .strip.master .cue-sec,
+html[data-emulator="reaper"] .strip.master .s-cue {
   display: none !important;
 }
 

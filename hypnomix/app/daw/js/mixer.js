@@ -2178,7 +2178,7 @@
   }
 
   function capTop(q) {
-    return 'calc(4px + ' + ((1 - q) * 100).toFixed(3) + '% - ' + ((1 - q) * 8).toFixed(2) + 'px)';
+    return ((1 - q) * 100).toFixed(2) + '%';
   }
   function findSendByIndex(sends, idx) {
     if (!sends || idx == null) return null;

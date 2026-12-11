@@ -3273,7 +3273,7 @@ button { cursor: default; }
 .strip .s-readouts .val { width: 100%; min-width: 0; text-align: center; padding: 1px 2px; font-size: clamp(10.5px, var(--fs-xs), 11px); }
 .strip .fader { position: relative; cursor: ns-resize; }
 .strip .fader .track { position: absolute; left: 50%; top: 4px; bottom: 4px; width: 3px; transform: translateX(-50%); background: var(--bg0); border-radius: 2px; box-shadow: 0 0 0 1px var(--line) inset; }
-.strip .fader .cap { position: absolute; left: 50%; width: 20px; height: 24px; margin-left: -10px; margin-top: -12px; border-radius: 3px; background: linear-gradient(var(--bg4), var(--bg3)); border: 1px solid var(--line2); box-shadow: 0 2px 6px rgba(0,0,0,.35); }
+.strip .fader .cap { position: absolute; left: 50%; width: 20px; height: 24px; margin-left: -10px; margin-top: 0; transform: translateY(-50%); border-radius: 3px; background: linear-gradient(var(--bg4), var(--bg3)); border: 1px solid var(--line2); box-shadow: 0 2px 6px rgba(0,0,0,.35); }
 .strip .fader .cap::after { content: ""; position: absolute; left: 3px; right: 3px; top: 50%; height: 2px; margin-top: -1px; background: var(--tx0); border-radius: 1px; }
 .strip .fader.ai .cap::after { background: var(--ai); }
 .strip .scale { position: relative; font: 500 clamp(10.5px, calc(10.5px * min(1.15, var(--ui-scale))), 10.5px)/1 var(--mono); color: var(--tx3); }

@@ -387,7 +387,7 @@ html[data-emulator="fl"] .th .tog.mpe {
   display: none !important;
 }
 
-/* FL Studio Mixer: uniform insert height, crisp 11px text, hide grey Pan mode button */
+/* FL Studio Mixer: uniform insert height, crisp 11px text, hide Ableton-only controls */
 html[data-emulator="fl"] .strip .s-ins {
   min-height: calc(94px * var(--ui-scale)) !important;
 }
@@ -396,7 +396,15 @@ html[data-emulator="fl"] .strip .s-name {
   font-size: 11px !important;
 }
 
-html[data-emulator="fl"] .strip .pan-mode-btn {
+html[data-emulator="fl"] .strip .pan-mode-btn,
+html[data-emulator="fl"] .strip .s-mon,
+html[data-emulator="fl"] .strip .mon-grp,
+html[data-emulator="fl"] .strip .mon-pills,
+html[data-emulator="fl"] .strip .s-foot-xf,
+html[data-emulator="fl"] .strip.master .xf-master,
+html[data-emulator="fl"] .strip.master .cue-sec,
+html[data-emulator="fl"] .strip.master .s-cue,
+html[data-emulator="fl"] .th.auto select.auto-state {
   display: none !important;
 }
 

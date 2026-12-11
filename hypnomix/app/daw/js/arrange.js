@@ -90,17 +90,22 @@
     }
     if (emu === 'gb') {
       let shapes;
-      if (/\b(vox|vocal|vocals|voice|sing|mic|rap|choir)\b/i.test(nm)) {
+      if (t.isMaster) {
         shapes = [
-          ['rect', { x: 5.5, y: 2, width: 5, height: 7, rx: 2.5, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.3 }],
-          ['path', { d: 'M3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v2.2M5.5 14.2h5', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.3, 'stroke-linecap': 'round' }],
+          ['path', { d: 'M3 5.5h2.8L9.5 2.5v11L5.8 10.5H3z', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.3, 'stroke-linejoin': 'round' }],
+          ['path', { d: 'M11.6 5.2a3.6 3.6 0 0 1 0 5.6M13.3 3.5a6 6 0 0 1 0 9', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.2, 'stroke-linecap': 'round' }],
         ];
-      } else if (isDrumTrack(t)) {
+      } else if (/\b(drum|drums|kit|perc|808|beat|kick|snare|hat)\b/i.test(t.name || '') || isDrumTrack(t)) {
         shapes = [
           ['ellipse', { cx: 8, cy: 5.5, rx: 5.5, ry: 2.2, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.3 }],
           ['path', { d: 'M2.5 5.5v5c0 1.2 2.5 2.2 5.5 2.2s5.5-1 5.5-2.2v-5M5 7.5v4.6M11 7.5v4.6', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.2 }],
         ];
-      } else if (/\b(guit|guitar|bass|sub|pluck|strum|acoustic)\b/i.test(nm)) {
+      } else if (/\b(vox|vocal|vocals|voice|sing|mic|rap|choir)\b/i.test(t.name || '')) {
+        shapes = [
+          ['rect', { x: 5.5, y: 2, width: 5, height: 7, rx: 2.5, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.3 }],
+          ['path', { d: 'M3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v2.2M5.5 14.2h5', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.3, 'stroke-linecap': 'round' }],
+        ];
+      } else if (/\b(guit|guitar|bass|sub|pluck|strum|acoustic)\b/i.test(t.name || '')) {
         shapes = [
           ['path', { d: 'M11.5 2.2l2.3 2.3-4.6 4.6a2.8 2.8 0 1 1-2.3-2.3l4.6-4.6z', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.3, 'stroke-linejoin': 'round' }],
           ['circle', { cx: 5.2, cy: 10.8, r: 1, fill: 'currentColor' }],
