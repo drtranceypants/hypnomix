@@ -173,7 +173,8 @@
     const themeList = (HX.themes && Array.isArray(HX.themes.THEMES)) ? HX.themes.THEMES : [];
     themeList.forEach((th) => {
       if (!th || !th.id) return;
-      add('theme:' + th.id, 'Theme', 'Theme: ' + (th.name || th.id), 'Switch color theme', '', 'color skin appearance ' + th.id, () => {
+      const thLabel = th.label || th.name || th.id;
+      add('theme:' + th.id, 'Theme', 'Theme: ' + thLabel, 'Switch color theme', '', 'color skin appearance ' + th.id + ' ' + thLabel, () => {
         if (typeof HX.setTheme === 'function') HX.setTheme(th.id);
         else if (HX.themes && HX.themes.setTheme) HX.themes.setTheme(th.id);
       });
