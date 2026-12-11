@@ -313,7 +313,7 @@ html[data-emulator="fl"] .slot.clip {
 }
 
 html[data-emulator="fl"] .app {
-  --hdr-col: 244px;
+  --hdr-col: 264px;
 }
 
 /* ── 4. FL Studio Mixer Console & Browser ── */

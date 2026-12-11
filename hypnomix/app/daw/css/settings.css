@@ -2400,39 +2400,39 @@ footer.status #togAssistant {
 
 .th.auto,
 .th.auto-h {
-  gap: 6px !important;
-  padding: 7px 12px !important;
+  gap: 4px !important;
+  padding: 6px 6px 6px 4px !important;
   align-items: center !important;
 }
 
 .th.auto .auto-ctl {
-  gap: 5px !important;
+  gap: 3px !important;
   align-items: center !important;
 }
 
 .th.auto .auto-shape,
 .th.auto-h .al-shape-sel {
-  min-width: 72px !important;
-  max-width: 86px !important;
-  height: 22px !important;
-  font-size: 11px !important;
-  padding: 0 5px !important;
-}
-
-.th.auto select.auto-state,
-.th.auto-h select {
-  min-width: 60px !important;
-  max-width: 74px !important;
+  min-width: 56px !important;
+  max-width: 64px !important;
   height: 22px !important;
   font-size: 11px !important;
   padding: 0 4px !important;
 }
 
+.th.auto select.auto-state,
+.th.auto-h select {
+  min-width: 48px !important;
+  max-width: 56px !important;
+  height: 22px !important;
+  font-size: 11px !important;
+  padding: 0 3px !important;
+}
+
 .th.auto .auto-hide,
 .th.auto .auto-add,
 .th.auto .btn {
-  width: 22px !important;
-  min-width: 22px !important;
+  width: 20px !important;
+  min-width: 20px !important;
   height: 22px !important;
   min-height: 22px !important;
   padding: 0 !important;
