@@ -1104,7 +1104,7 @@
     root.classList.toggle('mx-compact', curStripW < 86);
     if (fixedStripW && root.style && root.style.setProperty) root.style.setProperty('--mx-strip-w', curStripW + 'px');
     else if (root.style && root.style.removeProperty) root.style.removeProperty('--mx-strip-w');
-    const fmtStripScale = (px) => Math.round((px / 112) * 100) + '%';
+    const fmtStripScale = (px) => { const pct = Math.round((px / 112) * 100); return (Math.abs(pct - 100) <= 2 ? 100 : pct) + '%'; };
     const widthVal = h('span.hx-width-val', null, fmtStripScale(curStripW));
     const applyStripWidth = (rawW, persist) => {
       const mw = minStripW();

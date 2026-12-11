@@ -5602,6 +5602,26 @@ html[data-ui-zoom="130"] .topbar-left .hx-more-btn { padding: 0 6px; font-size: 
   max-height: 128px;
 }
 
+/* Wave 31: Mixer typography hierarchy (strip name > muted send labels), clear Snap/Grid active state, balanced Assistant chips */
+.strip .sendrow .label {
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--tx2);
+  letter-spacing: 0.02em;
+}
+
+.arr-grid-ctl button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--acc) 16%, var(--bg2));
+  color: var(--acc);
+  border-color: color-mix(in srgb, var(--acc) 45%, var(--line2));
+}
+
+#assistant .as-chips button,
+#assistant .sug-chip {
+  font-size: 11.5px;
+  padding: 4px 10px;
+}
+
 /* Status bar track/info label: clean UI sans-serif instead of monospace */
 footer.status #infoLine, footer.status .st-track, footer.status #selStatus, footer.status .status-sel { font-family: var(--ui) !important; font-weight: 500; }
 .th.th-3row {

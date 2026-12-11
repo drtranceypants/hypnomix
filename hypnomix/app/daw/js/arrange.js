@@ -2893,7 +2893,14 @@
       ctx.fillStyle = (emu === 'logic' || emu === 'gb') ? 'rgba(255,255,255,.94)' : emu === 'ableton' ? '#111111' : 'rgba(0,0,0,.78)';
       ctx.font = colors.clipFont || ('600 9.5px ' + HX.css('--ui'));
       ctx.textBaseline = 'middle';
-      ctx.fillText(clipLabel, Math.max(x, 0) + 4, y + head / 2 + 0.5);
+      const lblX = Math.max(x, 0) + 4;
+      const maxLblW = Math.max(0, (x + w - 4) - lblX);
+      let drawLbl = clipLabel;
+      if (maxLblW > 8 && ctx.measureText(drawLbl).width > maxLblW) {
+        while (drawLbl.length > 1 && ctx.measureText(drawLbl + '…').width > maxLblW) drawLbl = drawLbl.slice(0, -1);
+        drawLbl = drawLbl.length > 1 ? drawLbl + '…' : '';
+      }
+      if (drawLbl) ctx.fillText(drawLbl, lblX, y + head / 2 + 0.5);
     }
     const fxN = (c.fx && c.fx.length) || c.fxCount || 0;
     let badgeRight = x + w - 3;
@@ -2959,13 +2966,19 @@
       ctx.textBaseline = 'top';
       const tx = Math.max(x, 0) + 4;
       const ty = y + 2.5;
-      const tw = Math.min(w - 8, Math.ceil(ctx.measureText(clipLabel).width) + 6);
-      if (tw > 8) {
+      const maxPtW = Math.max(0, w - 10);
+      let ptLbl = clipLabel;
+      if (maxPtW > 8 && ctx.measureText(ptLbl).width > maxPtW) {
+        while (ptLbl.length > 1 && ctx.measureText(ptLbl + '…').width > maxPtW) ptLbl = ptLbl.slice(0, -1);
+        ptLbl = ptLbl.length > 1 ? ptLbl + '…' : '';
+      }
+      const tw = Math.min(w - 8, Math.ceil(ctx.measureText(ptLbl).width) + 6);
+      if (tw > 8 && ptLbl) {
         ctx.fillStyle = colors.light ? 'rgba(255,255,255,.78)' : 'rgba(255,255,255,.62)';
         ctx.fillRect(tx - 2, ty - 1, tw, 12);
       }
       ctx.fillStyle = '#111418';
-      ctx.fillText(clipLabel, tx, ty);
+      if (ptLbl) ctx.fillText(ptLbl, tx, ty);
       ctx.restore();
     }
     if (c.loop && c.loopBaseLen > 0 && c.len > c.loopBaseLen + 1e-6) {
