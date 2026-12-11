@@ -512,8 +512,51 @@
       if (!pts.length || pts[pts.length - 1].beat < len - 0.02) pts.push({ beat: len, value: top });
       return pts;
     }
+    if (kind === 'sine') {
+      const pts = [];
+      const steps = 16;
+      const amp = (hi - lo) * 0.4;
+      const center = spec.id === 'gain' ? -6 : mid;
+      for (let i = 0; i <= steps; i++) {
+        const b = Math.round(((i / steps) * len) * 1000) / 1000;
+        const v = clamp(center + Math.sin((i / steps) * Math.PI * 2) * amp, spec.min, spec.max);
+        pts.push({ beat: b, value: Math.round(v * 1000) / 1000 });
+      }
+      return pts;
+    }
+    if (kind === 'tri') {
+      const lowV = spec.id === 'gain' ? -18 : lo;
+      return [
+        { beat: 0, value: lowV },
+        { beat: Math.round((len * 0.5) * 1000) / 1000, value: hi },
+        { beat: len, value: lowV },
+      ];
+    }
+    if (kind === 'ramp_up') {
+      const lowV = spec.id === 'gain' ? -24 : lo;
+      return [{ beat: 0, value: lowV }, { beat: len, value: hi }];
+    }
+    if (kind === 'ramp_down') {
+      const lowV = spec.id === 'gain' ? -24 : lo;
+      return [{ beat: 0, value: hi }, { beat: len, value: lowV }];
+    }
+    if (kind === 'step') {
+      const lowV = spec.id === 'gain' ? -18 : lo;
+      const beats = Math.min(16, Math.max(2, Math.round(len * 2)));
+      const pts = [];
+      for (let i = 0; i < beats; i++) {
+        const b0 = Math.round(((i / beats) * len) * 1000) / 1000;
+        const b1 = Math.round((((i + 0.96) / beats) * len) * 1000) / 1000;
+        const val = (i % 2 === 0) ? hi : lowV;
+        pts.push({ beat: b0, value: val });
+        if (b1 > b0 && b1 <= len) pts.push({ beat: b1, value: val });
+      }
+      return pts;
+    }
     return [{ beat: 0, value: mid }, { beat: len, value: mid }];
   }
+
+  let _clipEnvClipboard = null;
 
   /* ── Ableton-style Clip Envelope UI section in Clip Inspector Env tab ── */
   function mount(container, track, clip) {
@@ -663,11 +706,54 @@
       },
     }, 'Clear');
 
+    const copyBtn = h('button.btn.sm.clip-env-copy', {
+      type: 'button',
+      'data-info': 'Copy current clip envelope points to clipboard',
+      onclick: () => {
+        const cur = get(clip, activeTarget);
+        if (!cur || !cur.points || !cur.points.length) {
+          HX.toast && HX.toast('No envelope points to copy');
+          return;
+        }
+        _clipEnvClipboard = cloneEnv(cur);
+        HX.toast && HX.toast('Copied ' + activeTarget + ' envelope (' + cur.points.length + ' pts)');
+      },
+    }, 'Copy');
+
+    const pasteBtn = h('button.btn.sm.clip-env-paste', {
+      type: 'button',
+      'data-info': 'Paste copied clip envelope into this clip & target (undoable)',
+      onclick: () => {
+        if (!_clipEnvClipboard || !_clipEnvClipboard.points || !_clipEnvClipboard.points.length) {
+          HX.toast && HX.toast('Copy a clip envelope first');
+          return;
+        }
+        const spec = targetSpec(track, clip, activeTarget);
+        const cur = ensure(clip, activeTarget);
+        const len = effectiveLength(cur, clip);
+        const next = cloneEnv(_clipEnvClipboard);
+        next.points = sortPoints((next.points || []).map((pt) => ({
+          beat: clamp(Number(pt.beat) || 0, 0, len),
+          value: clamp(Number(pt.value) || spec.def, spec.min, spec.max),
+        })));
+        commit(track, clip, activeTarget, next, 'Paste clip envelope · ' + clip.name);
+        renderEditor();
+        HX.toast && HX.toast('Pasted envelope (' + next.points.length + ' pts)');
+      },
+    }, 'Paste');
+
     const controls = h('div.clip-env-ctrls', null, sel, sCurveBtn, linBtn, snapBtn, linkBtn, lenWrap);
     const presetRow = h('div.clip-env-ctrls.clip-env-presets', null,
       h('button.btn.sm', { type: 'button', onclick: () => applyPreset('fade_in', 'Fade In envelope') }, 'Fade In'),
       h('button.btn.sm', { type: 'button', onclick: () => applyPreset('fade_out', 'Fade Out envelope') }, 'Fade Out'),
       h('button.btn.sm', { type: 'button', onclick: () => applyPreset('pump', 'Pump 1/4 envelope') }, 'Pump 1/4'),
+      h('button.btn.sm', { type: 'button', onclick: () => applyPreset('sine', 'Sine wave envelope') }, 'Sine'),
+      h('button.btn.sm', { type: 'button', onclick: () => applyPreset('tri', 'Triangle envelope') }, 'Tri'),
+      h('button.btn.sm', { type: 'button', onclick: () => applyPreset('ramp_up', 'Ramp Up envelope') }, 'Ramp ↑'),
+      h('button.btn.sm', { type: 'button', onclick: () => applyPreset('ramp_down', 'Ramp Down envelope') }, 'Ramp ↓'),
+      h('button.btn.sm', { type: 'button', onclick: () => applyPreset('step', 'Step gate envelope') }, 'Step'),
+      copyBtn,
+      pasteBtn,
       clearBtn);
 
     const svg = document.createElementNS(SVG_NS, 'svg');

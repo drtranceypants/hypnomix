@@ -1943,6 +1943,28 @@
         }
       });
     }
+    let autoPreviewOn = true;
+    try {
+      const savedAp = localStorage.getItem('hx_browser_autopreview');
+      if (savedAp === '0' || savedAp === 'false') autoPreviewOn = false;
+    } catch (_) {}
+    HX.isBrowserAutoPreview = () => autoPreviewOn;
+    HX.setBrowserAutoPreview = (on) => {
+      autoPreviewOn = !!on;
+      try { localStorage.setItem('hx_browser_autopreview', autoPreviewOn ? '1' : '0'); } catch (_) {}
+      if (autoPrevBtn) {
+        autoPrevBtn.classList.toggle('on', autoPreviewOn);
+        autoPrevBtn.setAttribute('aria-pressed', String(autoPreviewOn));
+      }
+      if (!autoPreviewOn && previewing) stopPreview();
+    };
+    const autoPrevBtn = h('button.btn.ghost.br-autoprev-btn#btnBrowserAutoPreview' + (autoPreviewOn ? '.on' : ''), {
+      type: 'button',
+      'aria-pressed': String(autoPreviewOn),
+      'aria-label': 'Auto-Preview sounds on click or arrow key',
+      title: 'Headphone Auto-Preview: automatically audition sounds when clicked or navigated with arrow keys',
+      onclick: () => HX.setBrowserAutoPreview(!autoPreviewOn),
+    }, '🎧');
     prevBtn = h('button.br-prev-btn', {
       type: 'button', disabled: true, 'aria-label': 'Preview the selected sound',
       onclick: () => {
@@ -1964,7 +1986,7 @@
       },
     }, previewWarped ? 'Warped' : 'Raw');
     warpToggleBtn.classList.toggle('on', previewWarped);
-    const prevWrap = h('div.br-preview', { 'data-info': 'Tempo-synced preview of the selected sound · Warped matches session BPM and stays audible while Transport plays' }, prevBtn, prevName, prevMeta, warpToggleBtn);
+    const prevWrap = h('div.br-preview', { 'data-info': 'Tempo-synced preview of the selected sound · 🎧 auto-auditions on select · Warped matches session BPM' }, autoPrevBtn, prevBtn, prevName, prevMeta, warpToggleBtn);
 
     tagBarEl = h('div.br-tag-bar', { role: 'toolbar', 'aria-label': 'Tag filters' });
     hotSwapBarEl = h('div.br-hotswap-bar', { hidden: true, role: 'status' },
@@ -2094,10 +2116,37 @@
     refreshPlugins();
   };
 
+  const SMART_FACETS = [
+    { id: 'loop', label: 'Loops' },
+    { id: 'hit', label: 'One-Shots' },
+    { id: 'wav', label: 'WAV' },
+    { id: 'midi', label: 'MIDI' },
+    { id: 'synth', label: 'Synths' },
+    { id: 'fx', label: 'FX' },
+  ];
+  const SAVED_VIEWS_KEY = 'hx_browser_saved_views';
+  let savedViews = [];
+  try {
+    const rawSv = JSON.parse(localStorage.getItem(SAVED_VIEWS_KEY) || '[]');
+    if (Array.isArray(rawSv)) savedViews = rawSv.filter((v) => v && v.name);
+  } catch (_) {}
+  function persistSavedViews() {
+    try { localStorage.setItem(SAVED_VIEWS_KEY, JSON.stringify(savedViews.slice(0, 16))); } catch (_) {}
+  }
+
   function renderTagBar() {
     if (!tagBarEl) return;
     if (tagBarEl.replaceChildren) tagBarEl.replaceChildren();
     else tagBarEl.innerHTML = '';
+    SMART_FACETS.forEach((f) => {
+      const on = activeFilterTags.has(f.id);
+      tagBarEl.append(h('button.br-tag-chip.br-facet' + (on ? '.on' : ''), {
+        type: 'button',
+        'aria-pressed': String(on),
+        'data-facet': f.id,
+        onclick: () => BT.toggleFilterTag(f.id),
+      }, f.label));
+    });
     const tags = tagState.custom_tags || [];
     tags.forEach((tg) => {
       const on = activeFilterTags.has(tg);
@@ -2107,6 +2156,44 @@
         onclick: () => BT.toggleFilterTag(tg),
       }, tg));
     });
+    savedViews.forEach((sv, si) => {
+      const isCur = sv.cat === cat && (sv.query || '') === (query || '');
+      const chip = h('button.br-tag-chip.br-saved-view' + (isCur ? '.on' : ''), {
+        type: 'button',
+        title: 'Saved View: ' + sv.name + ' (right-click to remove)',
+        onclick: () => {
+          cat = sv.cat || cat;
+          query = sv.query || '';
+          if (HX.browserSearch) HX.browserSearch.value = query;
+          activeFilterTags.clear();
+          (sv.tags || []).forEach((t) => activeFilterTags.add(t));
+          renderCats(); renderTagBar(); renderItems(); updatePreviewUI();
+          openPopout();
+        },
+      }, '★ ' + sv.name);
+      chip.addEventListener('contextmenu', (ev) => {
+        ev.preventDefault();
+        savedViews.splice(si, 1);
+        persistSavedViews();
+        renderTagBar();
+      });
+      tagBarEl.append(chip);
+    });
+    if (query || activeFilterTags.size) {
+      tagBarEl.append(h('button.br-tag-chip.br-save-view', {
+        type: 'button',
+        title: 'Save current search & filter tags as a reusable Browser view',
+        onclick: () => {
+          const defName = (query || Array.from(activeFilterTags).join(' + ') || cat).slice(0, 24);
+          const name = typeof prompt === 'function' ? prompt('Save Browser View as:', defName) : defName;
+          if (!name || !name.trim()) return;
+          savedViews.push({ name: name.trim(), cat, query: query || '', tags: Array.from(activeFilterTags) });
+          persistSavedViews();
+          renderTagBar();
+          HX.toast && HX.toast('Saved Browser view: ' + name.trim());
+        },
+      }, '+ Save View'));
+    }
     if (activeFilterTags.size) {
       tagBarEl.append(h('button.br-tag-chip.clear', {
         type: 'button',
@@ -2761,6 +2848,10 @@
     HX.$$('.br-item', list).forEach((r) => r.classList.remove('sel'));
     row.classList.add('sel');
     updatePreviewUI();
+    if (HX.isBrowserAutoPreview && HX.isBrowserAutoPreview()) {
+      const sel = selected();
+      if (sel && sel.id) playPreview(sel);
+    }
   }
 
   /* what an empty list says: where its sounds come from */
