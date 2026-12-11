@@ -34,15 +34,30 @@ CATALOGUE = {
                   match=("hypnomix de-ess", "hypnomix deess", "hx-deess", "urn:hypnomix:deess"), what="a de-esser"),
     "limiter": dict(id="hypnomix-limiter", name="HypnoMix Limiter", pid="lv2:urn:hypnomix:limiter",
                     match=("hypnomix limiter", "hx-limiter", "urn:hypnomix:limiter"), what="a limiter"),
+    "saturator": dict(id="hypnomix-saturator", name="HypnoMix Saturator", pid="lv2:urn:hypnomix:saturator",
+                      match=("hypnomix saturator", "hx-saturator", "urn:hypnomix:saturator"), what="a saturator"),
+    "utility": dict(id="hypnomix-utility", name="HypnoMix Utility", pid="lv2:urn:hypnomix:utility",
+                    match=("hypnomix utility", "hx-utility", "urn:hypnomix:utility"), what="a utility"),
 }
-ORDER = ("eq", "compressor", "deess", "limiter")          # the signal flow: tone, level, S sounds, then the ceiling
+# What the engine ships was checked in its LV2 sources (hx-saturator, hx-utility, hx-deess, hx-limiter, hx-multiband,
+# hx-filter, hx-chorus, hx-reverb, ...). There is no insertable de-hiss, smooth or Entrancer there (those are tools or
+# a Live device), so a hiss finding stays advice in the report and is not offered as a ticked plug-in.
+ORDER = ("eq", "saturator", "compressor", "deess", "utility", "limiter")          # the signal flow: tone, level, S sounds, then the ceiling
 VOCAL = ("lead vocal", "harmony")
 JOB_WHY = {
     "eq": "A gentle EQ is there to shape the tone; it starts flat, so nothing changes until you move it.",
     "compressor": "A light compressor evens out the level.",
     "deess": "A de-esser softens harsh S sounds.",
     "limiter": "A limiter keeps the loudest peaks under the ceiling.",
+    "saturator": "The scan found this thin or dull: a touch of soft saturation adds warmth and body.",
+    "utility": "The scan found a stereo or phase problem: this keeps the lows centred and checks the width.",
 }
+# Findings that call for a plug-in the shared plan does not name: (job, pattern over the finding's text)
+EXTRA_NEEDS = [
+    ("saturator", re.compile(r"\b(thin|dull|lifeless|lacks? (warmth|body|air)|no (warmth|body))\b", re.I)),
+    ("utility", re.compile(r"phase|mono compat|wide bass|bass .{0,12}(wide|stereo)|too wide", re.I)),
+]
+MAIN_NAMES = {"", "main", "master", "mix", "main out", "master out"}
 
 
 def gentle_values(job, role):
@@ -57,6 +72,10 @@ def gentle_values(job, role):
         return {"Frequency": 6500.0, "Range": 6.0}
     if job == "limiter":
         return {"Ceiling": -1.0, "True Peak": 1.0}
+    if job == "saturator":
+        return {"Drive": 3.0, "Curve": 0.0, "Mix": 35.0}       # the soft-sine curve is the gentlest
+    if job == "utility":
+        return {"Bass Mono": 1.0, "Bass Mono Frequency": 120.0}
     return {}
 
 
@@ -66,6 +85,8 @@ def settings_text(job, role):
         "compressor": "ratio 1.5:1, glue" if role == "master" else "ratio 2:1, slow and light",
         "deess": "6.5 kHz, up to 6 dB",
         "limiter": "ceiling -1 dB, true peak on",
+        "saturator": "soft curve, 3 dB drive, 35% mix",
+        "utility": "bass kept centred below 120 Hz",
     }.get(job, "")
 
 
@@ -151,6 +172,40 @@ def _card(row, is_main, names, unchecked):
     return dict(track="Main" if is_main else track, engine_track="Master" if is_main else eng, role=role, plugins=plugins)
 
 
+def _extra_cards(d, doc_rows, names, unchecked, cards):
+    """Add what the findings call for beyond the shared plan: saturator (thin or dull) and utility (phase or width).
+    `cards` maps a lower-case track name to its card; a track with no card yet gets one."""
+    from hypnomix.session import plugrecs as PR
+    found = {}
+    for f in PR.read_findings(d):
+        text = " ".join(str(f.get(k) or "") for k in ("tool", "kind", "problem"))
+        t = str(f.get("track") or "").strip()
+        is_main = t.lower() in MAIN_NAMES
+        for job, rx in EXTRA_NEEDS:
+            if rx.search(text):
+                found.setdefault(("Main" if is_main else t, job), str(f.get("problem") or "").strip())
+    low = {n.lower(): n for n in names}
+    roles = PR.read_roles(d)
+    for (track, job), problem in found.items():
+        is_main = track == "Main"
+        if not is_main and track.lower() not in low:
+            continue
+        card = cards.get(track.lower())
+        if card is None:
+            role = "master" if is_main else PR.role_of(track, roles.get(track))
+            card = dict(track=track, engine_track="Master" if is_main else low[track.lower()], role=role, plugins=[])
+            cards[track.lower()] = card
+        entry = CATALOGUE[job]
+        if any(p["id"] == entry["id"] for p in card["plugins"]):
+            continue
+        if any(_device_has(r.get("has") or [], entry) for r in doc_rows if str(r.get("track", "")).lower() == track.lower()):
+            continue
+        why = JOB_WHY[job] + (" (" + _one_line(problem, 70) + ")" if problem else "")
+        card["plugins"].append(dict(id=entry["id"], job=job, name=entry["name"], why=_one_line(why, 200),
+                                    settings=settings_text(job, card["role"]), checked=(card["track"], entry["id"]) not in unchecked))
+        card["plugins"].sort(key=lambda p: ORDER.index(p["job"]))
+
+
 def recommendations(srv, d, source):
     """The checklist of a Quick Mix & Master scan: {tracks, master, count, applied}. [] / None when there is
     nothing to add, and an unreadable session gives an empty list rather than an error (the findings still show)."""
@@ -180,6 +235,13 @@ def recommendations(srv, d, source):
             master = card
         else:
             tracks.append(card)
+    cards = {c["track"].lower(): c for c in tracks + ([master] if master else [])}
+    try:
+        _extra_cards(d, doc.get("tracks") or [], names, unchecked, cards)
+    except Exception:
+        pass
+    master = cards.get("main")
+    tracks = [c for k, c in cards.items() if k != "main"]
     n = sum(len(c["plugins"]) for c in tracks) + (len(master["plugins"]) if master else 0)
     return dict(tracks=tracks, master=master, count=n, applied=bool(load_applied(d)))
 

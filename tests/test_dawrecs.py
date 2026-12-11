@@ -109,6 +109,30 @@ class Recommendations(Base):
         harm = next(c for c in self.recs()["tracks"] if c["track"] == "Harm")
         self.assertNotIn("hypnomix-deesser", [p["id"] for p in harm["plugins"]])
 
+    def test_thin_and_phase_findings_offer_the_saturator_and_utility(self):
+        (self.d / "findings.json").write_text(json.dumps({"set": str(self.sess), "notes": [], "findings": [
+            dict(id="1", track="Bass", tool="qc", problem="Sounds thin and dull next to the rest"),
+            dict(id="2", track="Main", tool="qc", problem="Bass is out of phase between the sides"),
+            dict(id="3", track="Bass", tool="qc", problem="Steady hiss on the track"),
+            dict(id="4", track="Ghost", tool="qc", problem="Sounds thin"),
+        ]}), encoding="utf-8")
+        r = self.recs()
+        bass = next(c for c in r["tracks"] if c["track"] == "Bass")
+        ids = [p["id"] for p in bass["plugins"]]
+        self.assertIn("hypnomix-saturator", ids)
+        self.assertLess(ids.index("hypnomix-saturator"), ids.index("studio-compressor"))
+        self.assertIn("hypnomix-utility", [p["id"] for p in r["master"]["plugins"]])
+        self.assertEqual([p["id"] for p in r["master"]["plugins"]][-1], "hypnomix-limiter")    # the ceiling stays last
+        self.assertNotIn("Ghost", [c["track"] for c in r["tracks"]])                         # not in the session
+        every = [p["id"] for c in r["tracks"] + [r["master"]] for p in c["plugins"]]
+        self.assertFalse([i for i in every if "hiss" in i or "noise" in i])                   # no de-hiss in the engine
+        self.assertEqual(RC.gentle_values("saturator", "bass")["Curve"], 0.0)
+
+    def test_every_offered_plug_in_is_a_hypnomix_or_studio_engine_one(self):
+        for job, e in RC.CATALOGUE.items():
+            self.assertRegex(e["pid"], r"^lv2:urn:(hypnomix|ardour):")
+            self.assertIn(job, RC.ORDER)
+
     def test_an_unreadable_session_gives_an_empty_list_not_an_error(self):
         self.sess.write_text("not xml", encoding="utf-8")
         r = RC.recommendations(SV, self.d, str(self.sess))
