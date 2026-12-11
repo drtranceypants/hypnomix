@@ -1628,10 +1628,19 @@
     const res = M[name](before, Object.assign({}, opts || {}, { selectedIds: state.selected }));
     if (!res) return null;
     if (res.kind === 'add') {
-      if (!res.added || !res.added.length) return null;
-      return commitGesture(f.track, c, res.label, before, { added: res.added, afterNotes: res.afterNotes });
+      if (!res.added || !res.added.length) {
+        if (HX.toast) HX.toast('No notes changed for ' + (res.label || name), 1800);
+        return null;
+      }
+      return commitGesture(f.track, c, res.label, before, {
+        added: res.added,
+        afterNotes: res.afterNotes,
+      });
     }
-    if (!res.edits || !res.edits.length) return null;
+    if (!res.edits || !res.edits.length) {
+      if (HX.toast) HX.toast('No notes changed for ' + (res.label || name), 1800);
+      return null;
+    }
     return commitGesture(f.track, c, res.label, before, { edits: res.edits, afterNotes: res.afterNotes });
   }
 
@@ -2454,7 +2463,8 @@
       TOOL_DEFS.push(
         { id: 'ornament', label: 'Ornament…' },
         { id: 'span', label: 'Span…' },
-        { id: 'connect', label: 'Connect…' }
+        { id: 'connect', label: 'Connect…' },
+        { id: 'glissando', label: 'Glissando…' }
       );
     }
 
@@ -2660,10 +2670,24 @@
         controls.push(numField('offsetBeats', 'Offset (beats)', 0.0625, 0.015625, 1, 0.0625));
         controls.push(numField('pitchOffset', 'Pitch ±', 0, -12, 12, 1));
         controls.push(numField('velScale', 'Vel scale', 0.65, 0.1, 1.5, 0.05));
+        controls.push(numField('flamHits', 'Hits', 1, 1, 4, 1));
+        controls.push(chkField('trill', 'Trill', false));
+        controls.push(chkField('useScale', 'Scale-Aware', true));
       } else if (toolId === 'span') {
+        controls.push(selField('mode', 'Mode', [['stretch', 'Stretch'], ['tenuto', 'Fixed'], ['legato', 'Legato'], ['offset', 'Offset']], 'stretch'));
         controls.push(numField('factor', 'Factor', 1.5, 0.1, 8, 0.1));
+        controls.push(numField('targetBeats', 'Fixed (beats)', 0.5, 0.0625, 8, 0.0625));
+        controls.push(numField('offsetBeats', 'Offset ±', 0, -4, 4, 0.0625));
+        controls.push(numField('variation', 'Variation %', 0, 0, 100, 5));
       } else if (toolId === 'connect') {
         controls.push(chkField('samePitchOnly', 'Same pitch only', false));
+        controls.push(chkField('passingNotes', 'Passing notes', false));
+        controls.push(selField('rate', 'Rate', [['0.125', '1/32'], ['0.25', '1/16'], ['0.5', '1/8']], '0.25'));
+        controls.push(numField('densityPct', 'Density %', 100, 10, 100, 10));
+        controls.push(chkField('useScale', 'Scale-Aware', true));
+      } else if (toolId === 'glissando') {
+        controls.push(selField('rate', 'Step rate', [['0.0625', '1/64'], ['0.125', '1/32'], ['0.25', '1/16']], '0.125'));
+        controls.push(chkField('useScale', 'Scale-Aware', true));
       }
 
       const applyBtn = h('button.btn', {
@@ -2735,13 +2759,34 @@
               offsetBeats: Number(fields.offsetBeats.value),
               pitchOffset: Number(fields.pitchOffset.value),
               velScale: Number(fields.velScale.value),
+              flamHits: fields.flamHits ? Number(fields.flamHits.value) : 1,
+              trill: !!(fields.trill && fields.trill.checked),
+              useScale: !!(fields.useScale && fields.useScale.checked),
             });
             return;
           } else if (toolId === 'span') {
-            applyTransform('span', { factor: Number(fields.factor.value) });
+            applyTransform('span', {
+              mode: fields.mode ? fields.mode.value : 'stretch',
+              factor: Number(fields.factor.value),
+              targetBeats: fields.targetBeats ? Number(fields.targetBeats.value) : 0.5,
+              offsetBeats: fields.offsetBeats ? Number(fields.offsetBeats.value) : 0,
+              variation: fields.variation ? Number(fields.variation.value) / 100 : 0,
+            });
             return;
           } else if (toolId === 'connect') {
-            applyTransform('connect', { samePitchOnly: !!fields.samePitchOnly.checked });
+            applyTransform('connect', {
+              samePitchOnly: !!fields.samePitchOnly.checked,
+              passingNotes: !!(fields.passingNotes && fields.passingNotes.checked),
+              rate: fields.rate ? Number(fields.rate.value) : 0.25,
+              density: fields.densityPct ? Number(fields.densityPct.value) / 100 : 1,
+              useScale: !fields.useScale || !!fields.useScale.checked,
+            });
+            return;
+          } else if (toolId === 'glissando') {
+            applyTransform('glissando', {
+              rate: fields.rate ? Number(fields.rate.value) : 0.125,
+              useScale: !fields.useScale || !!fields.useScale.checked,
+            });
             return;
           }
           applyMidiTool(toolId, o);

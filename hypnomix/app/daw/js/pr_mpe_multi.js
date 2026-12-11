@@ -545,22 +545,24 @@
       const gapStart = cur.t + cur.len;
       const gap = next.t - gapStart;
       if (gap > 1e-9 && gap <= maxGap) {
-        if (passingNotes && gap >= rate * 0.99) {
-          const steps = Math.max(1, Math.floor(gap / rate));
-          for (let k = 0; k < steps; k++) {
-            if (density < 1 && ((k + i) % Math.max(1, Math.round(1 / density))) !== 0) continue;
-            const frac = (k + 1) / (steps + 1);
-            const rawPitch = Math.round(cur.pitch + (next.pitch - cur.pitch) * frac);
-            const pitch = sc ? _snapToScale(rawPitch, sc) : clamp(rawPitch, MIN_PITCH, MAX_PITCH);
-            const vel = clamp(Math.round(((cur.vel || 96) + (next.vel || 96)) * 0.45), 1, 127);
-            added.push({
-              noteId: 'conn_' + Date.now() + '_' + i + '_' + k,
-              t: Number((gapStart + k * rate).toFixed(6)),
-              len: Math.max(MIN_LEN, Math.min(rate * 0.95, next.t - (gapStart + k * rate))),
-              pitch,
-              vel,
-              channel: typeof cur.channel === 'number' ? cur.channel : 1,
-            });
+        if (passingNotes) {
+          if (gap >= rate * 0.99) {
+            const steps = Math.max(1, Math.floor(gap / rate));
+            for (let k = 0; k < steps; k++) {
+              if (density < 1 && ((k + i) % Math.max(1, Math.round(1 / density))) !== 0) continue;
+              const frac = (k + 1) / (steps + 1);
+              const rawPitch = Math.round(cur.pitch + (next.pitch - cur.pitch) * frac);
+              const pitch = sc ? _snapToScale(rawPitch, sc) : clamp(rawPitch, MIN_PITCH, MAX_PITCH);
+              const vel = clamp(Math.round(((cur.vel || 96) + (next.vel || 96)) * 0.45), 1, 127);
+              added.push({
+                noteId: 'conn_' + Date.now() + '_' + i + '_' + k,
+                t: Number((gapStart + k * rate).toFixed(6)),
+                len: Math.max(MIN_LEN, Math.min(rate * 0.95, next.t - (gapStart + k * rate))),
+                pitch,
+                vel,
+                channel: typeof cur.channel === 'number' ? cur.channel : 1,
+              });
+            }
           }
         } else {
           const newLen = Math.max(MIN_LEN, next.t - cur.t);
@@ -569,9 +571,9 @@
         }
       }
     }
-    if (added.length) {
+    if (passingNotes) {
       const afterNotes = list.concat(added).sort((a, b) => a.t - b.t || a.pitch - b.pitch);
-      return { kind: 'add', label: 'Connect (Passing Notes)', added, edits, afterNotes };
+      return { kind: 'add', label: 'Connect (Passing Notes)', added, afterNotes };
     }
     return { kind: 'edit', label: 'Connect', edits, afterNotes: list };
   }
