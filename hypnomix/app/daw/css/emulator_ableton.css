@@ -847,6 +847,22 @@ html[data-emulator="ableton"] footer.status .pill.on {
   color: #ffffff !important;
 }
 
+/* Keep Ableton right-side headers strictly inside viewport & align Mixer insert wells */
+html[data-emulator="ableton"] .arr-headers,
+html[data-emulator="ableton"] .th {
+  box-sizing: border-box;
+  max-width: 100%;
+}
+
+html[data-emulator="ableton"] .strip .s-ins {
+  min-height: calc(94px * var(--ui-scale)) !important;
+}
+
+/* Hide redundant grey "Pan" label button in Ableton Mixer (keeps clean pan/width knobs) */
+html[data-emulator="ableton"] .strip .pan-mode-btn {
+  display: none !important;
+}
+
 /* Flat numbered Track Activator / Mute / Solo / Arm squares */
 html[data-emulator="ableton"] .tog {
   border-radius: var(--r1);

@@ -378,12 +378,30 @@ html[data-emulator="fl"] .strip .ins i {
   background: var(--fl-green);
 }
 
-/* Authentic FL Studio Playlist Track Headers: clean name + emerald-green mute LED, no crushed sub-row or delay box */
+/* Authentic FL Studio Playlist Track Headers: clean name + emerald-green mute LED, no crushed sub-row, delay box, or MPE pill */
 html[data-emulator="fl"] .th .th-sub-row,
 html[data-emulator="fl"] .th .th-lat-slot,
 html[data-emulator="fl"] .th .th-ctl2,
-html[data-emulator="fl"] .th .tog.tk {
+html[data-emulator="fl"] .th .tog.tk,
+html[data-emulator="fl"] .th .tog.mpe {
   display: none !important;
+}
+
+/* FL Studio Mixer: uniform insert height, crisp 11px text, hide grey Pan mode button */
+html[data-emulator="fl"] .strip .s-ins {
+  min-height: calc(94px * var(--ui-scale)) !important;
+}
+
+html[data-emulator="fl"] .strip .s-name {
+  font-size: 11px !important;
+}
+
+html[data-emulator="fl"] .strip .pan-mode-btn {
+  display: none !important;
+}
+
+html[data-emulator="fl"] .th.auto {
+  border-left: 3px solid var(--fl-green);
 }
 
 html[data-emulator="fl"] .th .th-mid-row {

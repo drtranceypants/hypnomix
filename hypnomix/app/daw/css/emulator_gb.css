@@ -766,8 +766,10 @@ html[data-emulator="gb"] .th.sel::after {
 
 /* Hide redundant bottom Smart Controls/Clip tab pair when GB header already has Controls/EQ */
 html[data-emulator="gb"] #bottom .b-tabs,
-html[data-emulator="gb"] #devSub {
-  display: none;
+html[data-emulator="gb"] #devSub,
+html[data-emulator="gb"] .br-scan-btn,
+html[data-emulator="gb"] #brScanDawBtn {
+  display: none !important;
 }
 
 html[data-emulator="gb"] .th.th-mini-muted .emu-gb-icon {

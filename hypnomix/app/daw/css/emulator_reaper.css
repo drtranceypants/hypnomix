@@ -54,9 +54,9 @@ html:root[data-emulator="reaper"][data-theme][data-scheme] {
   --r1: 2px;
   --r2: 2px;
   --r3: 3px;
-  --th-w: 264px;
-  --hdr-w: 264px;
-  --hdr-col: 264px;
+  --th-w: 280px;
+  --hdr-w: 280px;
+  --hdr-col: 280px;
 
   --rpr-teal: #6ce0c4;
   --rpr-red: #b91c1c;
@@ -235,7 +235,7 @@ html[data-emulator="reaper"] .slot.clip {
 }
 
 html[data-emulator="reaper"] .app {
-  --hdr-col: 268px;
+  --hdr-col: 280px;
 }
 
 /* ── 4. REAPER MCP (Mixer Control Panel) & Docker Panels ── */
@@ -319,9 +319,31 @@ html[data-emulator="reaper"] .th .th-ctl2 .val {
   border: 1px solid #2b3038;
   border-radius: 2px;
   color: var(--rpr-teal);
-  font-size: 10.5px;
-  padding: 0 4px;
-  min-width: 42px;
+  font-size: 10px;
+  padding: 0 3px;
+  min-width: 48px;
+}
+
+/* REAPER 7 Mixer: uniform insert height, crisp 11px text, hide grey Pan mode button */
+html[data-emulator="reaper"] .strip .s-ins {
+  min-height: calc(94px * var(--ui-scale)) !important;
+}
+
+html[data-emulator="reaper"] .strip .ins {
+  font-size: 10.5px !important;
+  padding: 0 4px !important;
+}
+
+html[data-emulator="reaper"] .strip .s-name {
+  font-size: 11px !important;
+}
+
+html[data-emulator="reaper"] .strip .pan-mode-btn {
+  display: none !important;
+}
+
+html[data-emulator="reaper"] .th.auto {
+  border-left: 3px solid var(--rpr-teal);
 }
 
 /* Authentic REAPER 7 TCP M (red), S (yellow), R (red) active button states & clean header */

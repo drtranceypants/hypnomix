@@ -834,8 +834,24 @@ html[data-emulator="pt"] .th.sel .th-name b {
 }
 
 html[data-emulator="pt"] .th .th-sub-row,
-html[data-emulator="pt"] .th .th-ctl2 {
+html[data-emulator="pt"] .th .th-ctl2,
+html[data-emulator="pt"] .th .tog.tk {
   display: none !important;
+}
+
+/* Uniform Pro Tools Mixer insert height & crisp 11px nameplates */
+html[data-emulator="pt"] .strip .s-ins {
+  min-height: calc(94px * var(--ui-scale)) !important;
+}
+
+html[data-emulator="pt"] .strip .s-name {
+  font-size: 11px !important;
+  font-weight: 600 !important;
+}
+
+/* Authentic Pro Tools cyan-blue automation lane accent */
+html[data-emulator="pt"] .th.auto {
+  border-left: 3px solid #4cd4ff;
 }
 
 html[data-emulator="pt"] .th .th-mid-row {

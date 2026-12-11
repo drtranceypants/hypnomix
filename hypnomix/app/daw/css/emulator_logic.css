@@ -458,6 +458,25 @@ html[data-emulator="logic"] .arr-head-top {
   padding: 2px 6px;
 }
 
+/* Uniform Logic Mixer strip horizontal alignment & clean 11px channel names */
+html[data-emulator="logic"] .strip .s-ins {
+  min-height: calc(94px * var(--ui-scale)) !important;
+}
+
+html[data-emulator="logic"] .strip.return .s-sends {
+  min-height: var(--sends-h, 88px) !important;
+}
+
+html[data-emulator="logic"] .strip .s-name {
+  font-size: 11px !important;
+  font-weight: 600 !important;
+}
+
+/* Authentic Logic yellow/amber automation lane accent */
+html[data-emulator="logic"] .th.auto {
+  border-left: 3px solid #f0c419;
+}
+
 html[data-emulator="logic"] #logicInspectorPane[hidden],
 html[data-emulator="logic"] .emu-logic-inspector[hidden] {
   display: none !important;
