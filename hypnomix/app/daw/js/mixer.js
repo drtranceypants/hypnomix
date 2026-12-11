@@ -1864,8 +1864,9 @@
       visibleSends.forEach((s, si) => buildSendRow(s, String.fromCharCode(65 + si), null));
     } else {
       const none = t.isMaster ? 'Stereo out' : t.isReturn ? 'Post fader' : 'No sends';
-      const masterOutLbl = getEmulator() === 'logic' ? 'Stereo Out' : 'Out 1/2';
-      sp.append(h('div.sendrow', { style: { height: '20px' } }, h('span.label', { title: none }, t.isMaster ? masterOutLbl : '—')));
+      const baseOutLbl = t.isMaster ? 'Out 1/2' : '—';
+      const dispOutLbl = (t.isMaster && getEmulator() === 'logic') ? 'Stereo Out' : baseOutLbl;
+      sp.append(h('div.sendrow', { style: { height: '20px' } }, h('span.label', { title: none }, dispOutLbl)));
     }
     // Pro Tools Mix Window compact I/O + Automation Mode section (visible only under data-emulator="pt")
     // Placed inside .s-sends right before .s-pan so Pro Tools order is authentic: Inserts -> Sends -> I/O -> Auto -> Pan -> Buttons -> Fader
