@@ -204,8 +204,8 @@ class DawEmulatorGeometryAndHotkeysBrowserTests(unittest.TestCase):
                                 break;
                             }
                         }
-                        // Also verify Master 0.0 dB fader cap center sits within 2px of its 0 dB unity line
-                        let capOff = null;
+                        // Also verify Master 0.0 dB fader cap center sits within 2px of its 0 dB unity line (fail loudly if missing)
+                        let capOff = 'missing_master';
                         const masterStrip = document.querySelector('.strip.master');
                         if (masterStrip) {
                             const cap = masterStrip.querySelector('.fader .cap');
@@ -214,7 +214,9 @@ class DawEmulatorGeometryAndHotkeysBrowserTests(unittest.TestCase):
                                 const cr = cap.getBoundingClientRect();
                                 const ur = uni.getBoundingClientRect();
                                 const delta = Math.abs((cr.top + cr.height / 2) - (ur.top + ur.height / 2));
-                                if (delta > 2) capOff = Math.round(delta * 10) / 10;
+                                capOff = delta > 2 ? (Math.round(delta * 10) / 10) : null;
+                            } else {
+                                capOff = 'missing_cap_or_unity';
                             }
                         }
                         return { ok: dTop <= 2 && dBot <= 2 && dUni <= 2 && !shortMeter && capOff === null, dTop, dBot, dUni, shortMeter, capOff, count: rows.length };

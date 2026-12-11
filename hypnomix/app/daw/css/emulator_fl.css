@@ -353,6 +353,10 @@ html[data-emulator="fl"] .strip .s-foot {
   justify-content: flex-start !important;
 }
 
+html[data-emulator="fl"] .strip .s-foot-name-txt {
+  text-align: left !important;
+}
+
 html[data-emulator="fl"] .strip.sel {
   background: linear-gradient(180deg, #34404d 0%, #28313b 100%);
 }

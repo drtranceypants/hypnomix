@@ -2217,6 +2217,96 @@
   const keyPick = (id) => (e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); pick(id); } };
   function renderCats() {
     cats.innerHTML = '';
+    const emu = (HX.emulator && typeof HX.emulator.get === 'function')
+      ? HX.emulator.get()
+      : (typeof document !== 'undefined' && document.documentElement && document.documentElement.dataset && document.documentElement.dataset.emulator) || 'default';
+
+    const customRow = (iconId, label, targetCat, info) => h('div.br-cat' + (cat === targetCat ? '.on' : '') + (popOpen && cat === targetCat ? '.open' : ''), {
+      'data-cat': targetCat, tabIndex: 0, role: 'button',
+      onclick: (e) => pick(targetCat, e.currentTarget), onkeydown: keyPick(targetCat),
+      'data-info': info || label,
+    }, svg(iconId), label);
+
+    if (emu === 'gb') {
+      cats.append(h('div.br-group.label', null, 'Library'));
+      [
+        ['sounds', 'Voice', 'sounds'],
+        ['sounds', 'Acoustic Guitar', 'sounds'],
+        ['sounds', 'Electric Guitar & Bass', 'sounds'],
+        ['drums', 'Drum Kit', 'drums'],
+        ['drums', 'Electronic Drum Kit', 'drums'],
+        ['inst', 'Synthesizer', 'inst'],
+        ['inst', 'Keyboards & Piano', 'inst'],
+        ['afx', 'Audio Effects', 'afx'],
+        ['samp', 'Apple Loops', 'samp'],
+        ['plug', 'Plug-ins', 'plug'],
+      ].forEach(([ic, lbl, cid]) => {
+        if (cid === 'plug' && !pluginsFeatureEnabled()) return;
+        cats.append(customRow(ic, lbl, cid, lbl + ' · Sound Library'));
+      });
+      return;
+    }
+
+    if (emu === 'logic') {
+      cats.append(h('div.br-group.label', null, 'Patch Library'));
+      [
+        ['inst', 'Bass', 'inst'],
+        ['drums', 'Drum Kit', 'drums'],
+        ['drums', 'Electronic Drum Kit', 'drums'],
+        ['sounds', 'Guitar', 'sounds'],
+        ['inst', 'Keyboard', 'inst'],
+        ['inst', 'Synthesizer', 'inst'],
+        ['sounds', 'Voice', 'sounds'],
+        ['afx', 'Audio FX', 'afx'],
+        ['mfx', 'MIDI FX', 'mfx'],
+        ['plug', 'Plug-ins', 'plug'],
+        ['samp', 'Apple Loops', 'samp'],
+        ['proj', 'Project Audio', 'proj'],
+      ].forEach(([ic, lbl, cid]) => {
+        if (cid === 'plug' && !pluginsFeatureEnabled()) return;
+        cats.append(customRow(ic, lbl, cid, lbl + ' · Logic Library'));
+      });
+      return;
+    }
+
+    if (emu === 'fl') {
+      cats.append(h('div.br-group.label', null, 'All · Browser'));
+      [
+        ['proj', 'Current project', 'proj'],
+        ['snaps', 'Recent files', 'snaps'],
+        ['plug', 'Plugin database', 'plug'],
+        ['afx', 'Plugin presets', 'afx'],
+        ['inst', 'Channel presets', 'inst'],
+        ['afx', 'Mixer presets', 'afx'],
+        ['drums', 'Packs', 'drums'],
+        ['samp', 'Samples', 'samp'],
+        ['clips', 'Scores', 'clips'],
+        ['mfx', 'MIDI', 'mfx'],
+        ['user', 'User library', 'user'],
+      ].forEach(([ic, lbl, cid]) => {
+        if (cid === 'plug' && !pluginsFeatureEnabled()) return;
+        cats.append(customRow(ic, lbl, cid, lbl + ' · FL Browser'));
+      });
+      return;
+    }
+
+    if (emu === 'reaper') {
+      cats.append(h('div.br-group.label', null, 'Media Explorer'));
+      [
+        ['proj', 'Project Directory', 'proj'],
+        ['plug', 'FX & Plug-ins', 'plug'],
+        ['afx', 'Audio Effects', 'afx'],
+        ['inst', 'Instruments', 'inst'],
+        ['samp', 'Samples & Loops', 'samp'],
+        ['user', 'User Library', 'user'],
+        ['extproj', 'External Projects', 'extproj'],
+      ].forEach(([ic, lbl, cid]) => {
+        if (cid === 'plug' && !pluginsFeatureEnabled()) return;
+        cats.append(customRow(ic, lbl, cid, lbl + ' · Media Explorer'));
+      });
+      return;
+    }
+
     cats.append(h('div.br-group.label', null, 'Collections'));
     COLLECTIONS.forEach((col) => {
       const cid = 'col:' + col.id;
@@ -3191,6 +3281,7 @@
     }
   });
   HX.on('snapshots', () => { if (root) { renderCats(); if (cat === 'snaps') renderItems(); } });
+  HX.on('emulator', () => { if (root) { renderCats(); } });
   /* Tempo-synced disk preview keeps playing alongside Transport by default (previewStopOnPlay=false) */
   HX.on('transport', () => { if (HX.T && HX.T.playing && previewing && previewStopOnPlay) stopPreview(); });
   HX.showSnapshots = () => { cat = 'snaps'; renderCats(); renderItems(); };

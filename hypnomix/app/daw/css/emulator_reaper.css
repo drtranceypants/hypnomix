@@ -275,6 +275,10 @@ html[data-emulator="reaper"] .strip .s-foot {
   justify-content: flex-start !important;
 }
 
+html[data-emulator="reaper"] .strip .s-foot-name-txt {
+  text-align: left !important;
+}
+
 html[data-emulator="reaper"] .strip.sel {
   background: linear-gradient(180deg, #353b42 0%, #292d33 100%);
 }
