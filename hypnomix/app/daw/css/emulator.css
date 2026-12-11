@@ -87,7 +87,7 @@
 :root[data-emulator="logic"] .app,
 :root[data-emulator="pt"] .app,
 :root[data-emulator="gb"] .app {
-  --top-h: 40px;
+  --top-h: 42px;
 }
 
 /* ── Primary DAW Control Bar (#emulatorToolbar, mounted in grid-area: top) ── */
@@ -96,7 +96,7 @@
   grid-area: top;
   flex: none;
   align-items: center;
-  min-height: 40px;
+  min-height: 42px;
   padding: 4px 10px;
   background: var(--bg2);
   border-bottom: 1px solid var(--line);
@@ -656,14 +656,43 @@
   gap: 3px;
 }
 .emu-insp-ins {
-  padding: 4px 7px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 6px;
+  border: 0;
   border-radius: 3px;
   background: #2664b8;
   color: #ffffff;
-  font: 600 10.5px/1.1 var(--ui);
+  font: 600 10.5px/1.15 var(--ui);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  cursor: pointer;
+  text-align: left;
+  width: 100%;
+}
+.emu-insp-ins:hover {
+  filter: brightness(1.1);
+}
+.emu-insp-ins-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #8fd3ff;
+  flex-shrink: 0;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.emu-insp-ins.off .emu-insp-ins-dot {
+  background: #677285;
+}
+.emu-insp-ins-lbl {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1 1 auto;
 }
 .emu-insp-ins.off {
   background: #363c48;
@@ -671,9 +700,71 @@
 }
 .emu-insp-ins.empty {
   background: #242830;
-  color: #828e9f;
-  text-align: center;
+  color: #93a0b3;
+  justify-content: center;
   font-weight: 500;
+  border: 1px dashed #3d4452;
+}
+.emu-insp-slider {
+  width: 100%;
+  height: 4px;
+  accent-color: #4da3ff;
+  cursor: pointer;
+  margin: 2px 0 4px;
+}
+.emu-insp-master {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid #2b303a;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.emu-notepad-pop {
+  position: fixed;
+  width: 280px;
+  padding: 10px;
+  border-radius: 6px;
+  border: 1px solid var(--line2);
+  background: var(--bg2);
+  color: var(--tx0);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+  z-index: 245;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.emu-notepad-pop[hidden] {
+  display: none !important;
+}
+.emu-notepad-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font: 700 11.5px/1 var(--ui);
+}
+.emu-notepad-ta {
+  width: 100%;
+  min-height: 110px;
+  resize: vertical;
+  padding: 6px 8px;
+  border-radius: 4px;
+  border: 1px solid var(--line2);
+  background: var(--bg0);
+  color: var(--tx0);
+  font: 400 11.5px/1.4 var(--ui);
+  box-sizing: border-box;
+}
+.emu-pt-gn-btn {
+  background: transparent;
+  border: 0;
+  padding: 0 2px;
+  margin: 0;
+  cursor: pointer;
+  border-radius: 2px;
+}
+.emu-pt-gn-btn:hover {
+  background: rgba(92, 225, 255, 0.16);
 }
 .emu-insp-strip-ctl {
   margin-top: auto;
@@ -1095,7 +1186,7 @@
   display: none !important;
 }
 
-#devices[data-emu-panel="smart-controls"] .dev-head .t::after {
+:root[data-emulator="logic"] #devices[data-emu-panel="smart-controls"] .dev-head .t::after {
   content: " · Smart Controls";
   color: var(--tx2);
   font-weight: 500;

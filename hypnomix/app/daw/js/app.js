@@ -5162,9 +5162,13 @@
     };
     const appH = measureH('.appbar', Math.round(28 * sc));
     const topH = app && app.classList.contains('top-min') ? 0 : measureH('.topbar', Math.round(66 * sc));
+    const emuBar = HX.$('#emulatorToolbar');
+    const emuH = (emuBar && !emuBar.hidden) ? measureH('#emulatorToolbar', 0) : 0;
+    const logicBar = HX.$('#logicTracksBar');
+    const logicBarH = (logicBar && !logicBar.hidden) ? measureH('#logicTracksBar', 0) : 0;
     const stH = measureH('footer.status', Math.round(28 * sc));
     const minH = Math.round(220 * Math.min(1.08, Math.max(1.0, sc)));
-    const maxH = Math.max(minH, Math.floor(vh - appH - topH - stH - Math.round(180 * Math.min(1.15, sc))));
+    const maxH = Math.max(minH, Math.floor(vh - appH - topH - emuH - logicBarH - stH - Math.round(180 * Math.min(1.15, sc))));
     return { minH, maxH };
   };
   HX.clampBottomHeight = function (v) {

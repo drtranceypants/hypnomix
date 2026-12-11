@@ -254,7 +254,7 @@ html[data-emulator="gb"] .emu-gb-lcd {
 html[data-emulator="gb"] #gbLcd,
 html[data-emulator="gb"] .emu-gb-lcd {
   margin: 0 auto;
-  height: 26px;
+  height: 34px;
   flex-shrink: 0;
 }
 
@@ -973,7 +973,9 @@ html[data-emulator="gb"] .dev-head {
 
 /* Segmented Track | Master & Controls | EQ pills in Smart Controls header */
 html[data-emulator="gb"] .dev-head .emu-gb-sc-tabs,
-html[data-emulator="gb"] .dev-head .emu-gb-eq-pill {
+html[data-emulator="gb"] .dev-head .emu-gb-eq-pill,
+html[data-emulator="gb"] .dev-head .emu-gb-scope-pill,
+html[data-emulator="gb"] .dev-head .emu-gb-deck-tabs {
   display: inline-flex;
   align-items: center;
   gap: 2px;
@@ -985,7 +987,9 @@ html[data-emulator="gb"] .dev-head .emu-gb-eq-pill {
 }
 
 html[data-emulator="gb"] .dev-head .emu-gb-sc-tabs button,
-html[data-emulator="gb"] .dev-head .emu-gb-eq-pill button {
+html[data-emulator="gb"] .dev-head .emu-gb-eq-pill button,
+html[data-emulator="gb"] .dev-head .emu-gb-scope-pill button,
+html[data-emulator="gb"] .dev-head .emu-gb-deck-tabs button {
   height: 20px;
   padding: 0 10px;
   border: 0;
@@ -997,7 +1001,9 @@ html[data-emulator="gb"] .dev-head .emu-gb-eq-pill button {
 }
 
 html[data-emulator="gb"] .dev-head .emu-gb-sc-tabs button.on,
-html[data-emulator="gb"] .dev-head .emu-gb-eq-pill button.on {
+html[data-emulator="gb"] .dev-head .emu-gb-eq-pill button.on,
+html[data-emulator="gb"] .dev-head .emu-gb-scope-pill button.on,
+html[data-emulator="gb"] .dev-head .emu-gb-deck-tabs button.on {
   background: #48484f;
   color: var(--tx0);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);

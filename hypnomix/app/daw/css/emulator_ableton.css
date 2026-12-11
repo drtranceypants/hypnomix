@@ -581,6 +581,7 @@ html[data-emulator="ableton"] .emu-bar-ableton .emu-abl-cpu {
 }
 
 html[data-emulator="ableton"] .emu-bar-ableton #btnAblKey.on,
+html[data-emulator="ableton"] .emu-bar-ableton #btnAblOverdub.on,
 html[data-emulator="ableton"] .emu-bar-ableton #btnAblOvdb.on,
 html[data-emulator="ableton"] .emu-bar-ableton #btnAblLoop.on,
 html[data-emulator="ableton"] .emu-bar-ableton #btnAblMetro.on,
@@ -589,6 +590,13 @@ html[data-emulator="ableton"] .emu-bar-ableton #btnAblPlay.on {
   color: #111111;
   border-color: #181818;
   box-shadow: none;
+}
+
+html[data-emulator="ableton"] .emu-bar-ableton .emu-abl-view-btn.on,
+html[data-emulator="ableton"] .emu-bar-ableton .emu-abl-view-btn[aria-pressed="true"] {
+  background: #ff764d;
+  color: #111111;
+  border-color: #181818;
 }
 
 html[data-emulator="ableton"] .emu-bar-ableton #btnAblRec.on {

@@ -1587,6 +1587,16 @@
         toast('Tool: ' + nextTool.charAt(0).toUpperCase() + nextTool.slice(1));
         return 'pt:tool-cycle';
       }
+      if (key === 'Tab' && state.ptTabToTransient && !isExemptView() && !hasOpenPopoverOrTour()) {
+        jumpClipBoundary(1);
+        toast('Tab to Transient');
+        return 'pt:tab-to-transient';
+      }
+    }
+    if (!mod && alt && !shift && key === 'Tab' && state.ptTabToTransient && !isExemptView() && !hasOpenPopoverOrTour()) {
+      jumpClipBoundary(-1);
+      toast('Prev Transient');
+      return 'pt:tab-to-transient-prev';
     }
 
     /* Commands Keyboard Focus (a..z) */
@@ -2712,6 +2722,20 @@
           const startBeat = snapBeatVal(info.beat != null ? info.beat : 0, e);
           createClipOnTrack(info.track, startBeat, 4);
           lastAction = 'pt:pointer-pencil';
+          return;
+        }
+        if (effAction === 'scrubber') {
+          if (typeof e.stopPropagation === 'function') e.stopPropagation();
+          const scrubAt = (clientX) => {
+            const b = Math.max(0, clientXToBeat(clientX, info));
+            seekToBeat(b);
+          };
+          scrubAt(e.clientX || 0);
+          startPointerDrag(
+            (mv) => scrubAt(mv.clientX || 0),
+            (up) => scrubAt(up.clientX || 0)
+          );
+          lastAction = 'pt:pointer-scrubber';
           return;
         }
         return;

@@ -80,7 +80,7 @@ html:root[data-emulator="pt"][data-theme][data-scheme] {
   /* PT-style dedicated hardware tokens */
   --pt-lcd-bg: #070a0d;
   --pt-lcd-fg: #5ce67e;
-  --pt-lcd-sub: #9bd8ea;
+  --pt-lcd-sub: #48c96b;
   --pt-chrome-grad: linear-gradient(180deg, #3c424f 0%, #2f343f 50%, #252932 100%);
   --pt-chrome-hover: linear-gradient(180deg, #484f5e 0%, #383e4b 50%, #2d323d 100%);
   --pt-chrome-press: linear-gradient(180deg, #1b1e25 0%, #252932 100%);
@@ -331,7 +331,8 @@ html[data-emulator="pt"] .emu-bar-pt .pt-sep {
 
 /* Iconic 4-Button PT-style Edit Mode Cluster (SHUFFLE / SLIP / SPOT / GRID) */
 html[data-emulator="pt"] .emu-bar-pt .pt-modes,
-html[data-emulator="pt"] .emu-bar-pt .emu-pt-modes {
+html[data-emulator="pt"] .emu-bar-pt .emu-pt-modes,
+html[data-emulator="pt"] .emu-bar-pt .emu-pt-modes-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(52px, auto));
   gap: 1px;
@@ -651,7 +652,7 @@ html[data-emulator="pt"] .emu-bar-pt .pt-counter-sub .val,
 html[data-emulator="pt"] .emu-bar-pt .pt-counter-sub .num {
   font: 600 11.5px/1 var(--mono);
   color: var(--pt-lcd-sub);
-  text-shadow: 0 0 4px rgba(92, 225, 255, .24);
+  text-shadow: 0 0 4px rgba(72, 201, 107, .28);
 }
 
 /* Pro Tools Start/End/Length & Grid/Nudge Recessed Readout Boxes */
@@ -1121,11 +1122,8 @@ html[data-emulator="pt"] .strip.sel::before {
   box-shadow: inset 0 0 14px rgba(76, 212, 255, .14);
 }
 
-/* Track Nameplates (Top & Bottom Color Bar) */
-html[data-emulator="pt"] .strip .s-name {
-  background: linear-gradient(180deg, #323845 0%, #252a34 100%);
-  border-top: 4px solid var(--c, var(--acc));
-  border-bottom: 1px solid var(--line);
+/* Bottom Track Nameplate typography (color bar & order handled at line 1097) */
+html[data-emulator="pt"] .strip > .s-name {
   font-weight: 700;
   color: var(--tx0);
 }
