@@ -91,7 +91,7 @@ class Logic(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             f = Path(td) / "t.js"
             f.write_text(NODE, encoding="utf-8")
-            r = subprocess.run(["node", str(f), str(JS), json.dumps(REC)], capture_output=True, text=True, timeout=30)
+            r = subprocess.run(["node", str(f), str(JS), json.dumps(REC)], capture_output=True, text=True, encoding="utf-8", timeout=30)
         self.assertEqual(r.returncode, 0, r.stderr)
         o = json.loads(r.stdout.strip().splitlines()[-1])
         self.assertEqual(o["cardIds"], ["Lead Vox lead vocal", "Bass bass", "Main (the master)"])   # one card per track, Main last

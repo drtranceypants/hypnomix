@@ -224,6 +224,12 @@ def recommendations(srv, d, source):
         names = DR._grid(source)[2]
     except Exception:
         pass
+    if not names:                                  # a Live or REAPER song: the track names of the song itself
+        try:
+            from hypnomix import project as PJ
+            names = [t.name for t in PJ.load(Path(source)).tracks if t.kind not in ("folder", "return", "master")]
+        except Exception:
+            names = []
     unchecked = {(u["track"], u["id"]) for u in load_state(d)["unchecked"]}
     tracks, master = [], None
     for row in doc.get("tracks") or []:
@@ -374,3 +380,35 @@ def undo(srv, body):
     if not errors:
         (d / APPLIED_FILE).unlink(missing_ok=True)
     return dict(ok=True, dir=str(d), undone=done, errors=errors)
+
+
+# ---------------------------------------------------------------- the standalone app (Live and REAPER songs): advice only
+HANDOFF_JSON = "plugins-to-add.json"
+HANDOFF_MD = "PLUGINS-TO-ADD.md"
+
+
+def write_ticked(d, source):
+    """The ticked plug-ins of a Live or REAPER song, written into this scan's handoff folder as a list (JSON and plain
+    sentences). Nothing is added to the song and nothing outside the scan folder is written."""
+    from hypnomix.core import atomic
+    d = Path(d)
+    recs = recommendations(None, d, source)
+    cards = recs["tracks"] + ([recs["master"]] if recs["master"] else [])
+    rows = [dict(track=c["track"], plugin=p["name"], id=p["id"], why=p["why"], starts=p["settings"])
+            for c in cards for p in c["plugins"] if p["checked"]]
+    out = d / "handoff"
+    out.mkdir(parents=True, exist_ok=True)
+    atomic.write_json(out / HANDOFF_JSON, dict(source=Path(source).name, saved=time.time(), ticked=rows))
+    lines = ["# Plug-ins to add", "",
+             "Your ticked list from the review. HypnoMix did not change your song: these are for you to add by hand "
+             "(or to apply in HypnoMix Studio).", ""]
+    last = None
+    for r in rows:
+        if r["track"] != last:
+            lines += ["", "## " + r["track"]]
+            last = r["track"]
+        lines.append("- **%s**: %s%s" % (r["plugin"], r["why"], " Starts: " + r["starts"] + "." if r["starts"] else ""))
+    if not rows:
+        lines.append("Nothing is ticked.")
+    atomic.write_text(out / HANDOFF_MD, "\n".join(lines) + "\n")
+    return dict(ok=True, count=len(rows), files=[HANDOFF_MD, HANDOFF_JSON])

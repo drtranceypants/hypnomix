@@ -133,7 +133,7 @@ table.keys td{border-top:0;padding:2px 10px 2px 0}.helpbox{margin:8px 0}
 .filters select{flex:0 0 auto;min-width:0;padding:3px 8px}
 h2 .cnt,h3 .cnt{font-size:.8rem;font-weight:400}h3.sevhead{font-size:.8rem;text-transform:uppercase;letter-spacing:.05em;margin:18px 0 4px}
 h3.sevhead.high{color:var(--hi)}h3.sevhead.medium{color:var(--med)}h3.sevhead.low{color:var(--low)}h3.sevhead.info{color:var(--info)}
-details.byhand{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 16px;margin:22px 0}details.byhand summary{cursor:pointer;font-weight:600}
+details.recslist{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 18px;margin:22px 0}details.recslist summary{cursor:pointer;font-weight:600}.recsgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px;margin-top:14px;align-items:start}.rcard{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 14px}.rcard.main{border-color:var(--ok,var(--line))}.rcard h4{margin:0 0 8px}.rcard li{display:flex;gap:10px;align-items:flex-start;margin:8px 0}.rcard input{margin-top:3px}details.byhand{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 16px;margin:22px 0}details.byhand summary{cursor:pointer;font-weight:600}
 .tag.warnp{border-color:var(--med);color:var(--med)}.tag.heard{border-color:var(--ok);color:var(--ok)}
 .ab1{margin:12px 0 0}.abtop{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 6px}.ab1 audio{width:100%}
 .abbtn.on{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600}
