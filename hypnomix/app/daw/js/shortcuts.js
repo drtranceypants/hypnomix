@@ -114,7 +114,7 @@
         play: { keys: 'Space', binds: ['Space'] },
         record: { keys: 'F12', binds: ['F12'] },
         loop: { keys: '⇧⌘L', binds: ['Mod+Shift+L'] },
-        metronome: { keys: 'Num 7', binds: ['Numpad7'] },
+        metronome: { keys: 'Num 7', binds: ['Numpad7', '7'] },
         split: { keys: '⌘E', binds: ['Mod+E'] },
         mute: { keys: '⇧M', binds: ['Shift+M'] },
         solo: { keys: '⇧S', binds: ['Shift+S'] },

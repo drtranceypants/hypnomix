@@ -541,6 +541,7 @@
   /* ── views ── */
   let recordSavedBottom = null;
   let mixerSavedBottom = null;
+  let mixerDirty = false;
   let reviewSavedDock = null;
   let modularSavedPanels = null;
   let looperSavedBottom = null;
@@ -654,9 +655,9 @@
     }
     S.ui.view = v; app.dataset.view = v;
     HX.$$('#viewTabs button').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
-    HX.syncPanelToggles && HX.syncPanelToggles();
     try { localStorage.setItem('hx.view', v); } catch (e) {}
-    HX.syncPanelToggles();
+    HX.syncPanelToggles && HX.syncPanelToggles();
+    if (v === 'mixer' && mixerDirty && HX.mountMixer) { mixerDirty = false; HX.mountMixer(); }
     HX.emit('view', v);
     if (HX.reflowToolbars) {
       if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => HX.reflowToolbars());
@@ -5144,7 +5145,11 @@
     if (st === 'lost') { HX.freezeTransport(); es.classList.remove('on'); es.textContent = 'MCP · the engine is not answering (retrying)'; }   // the playhead stops; the next answer puts it right
     else setConn('on', 'Engine');
   });
-  HX.on('session-light', () => { HX.renderArrangeHeaders(); HX.mountMixer(); });
+  HX.on('session-light', () => {
+    HX.renderArrangeHeaders();
+    if (S.ui.view === 'mixer') { mixerDirty = false; HX.mountMixer(); }
+    else mixerDirty = true;
+  });
   HX.on('live', () => { if (HX.mcp.connected) setConn('on', 'Engine'); });
   HX.on('session', () => { HX.$('#sessionName').textContent = S.session.name; HX.$('#tempo').textContent = S.session.tempo.toFixed(2); syncTransport(); HX.emit('select'); syncSave(); syncUndoRedo(); });
 
@@ -5161,14 +5166,14 @@
       return hv > 0 ? hv : fallback;
     };
     const appH = measureH('.appbar', Math.round(28 * sc));
-    const topH = app && app.classList.contains('top-min') ? 0 : measureH('.topbar', Math.round(66 * sc));
     const emuBar = HX.$('#emulatorToolbar');
     const emuH = (emuBar && !emuBar.hidden) ? measureH('#emulatorToolbar', 0) : 0;
     const logicBar = HX.$('#logicTracksBar');
     const logicBarH = (logicBar && !logicBar.hidden) ? measureH('#logicTracksBar', 0) : 0;
+    const topH = (app && app.classList.contains('top-min') ? 0 : measureH('.topbar', Math.round(66 * sc))) + emuH + logicBarH;
     const stH = measureH('footer.status', Math.round(28 * sc));
     const minH = Math.round(220 * Math.min(1.08, Math.max(1.0, sc)));
-    const maxH = Math.max(minH, Math.floor(vh - appH - topH - emuH - logicBarH - stH - Math.round(180 * Math.min(1.15, sc))));
+    const maxH = Math.max(minH, Math.floor(vh - appH - topH - stH - Math.round(180 * Math.min(1.15, sc))));
     return { minH, maxH };
   };
   HX.clampBottomHeight = function (v) {
