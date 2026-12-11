@@ -2801,6 +2801,8 @@
     const cur = get();
     const devRoot = query('#devices');
     if (devRoot && devRoot.dataset) {
+      const bTab = (HX.S && HX.S.ui && HX.S.ui.bottom) || 'devices';
+      devRoot.dataset.emuBottomTab = bTab;
       if (cur === 'logic' || cur === 'gb') {
         devRoot.dataset.emuPanel = 'smart-controls';
       } else if (cur === 'pt') {
@@ -3556,7 +3558,10 @@
       HX.on('tick', syncPtCounters);
       HX.on('view', syncToolbarState);
       HX.on('ui', syncToolbarState);
-      HX.on('bottom', syncToolbarState);
+      HX.on('bottom', () => {
+        syncToolbarState();
+        syncBottomPanelContext();
+      });
       HX.on('devices', () => {
         syncGbSmartDeck();
         syncBottomPanelContext();

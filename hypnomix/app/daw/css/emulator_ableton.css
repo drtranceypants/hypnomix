@@ -1600,3 +1600,10 @@ html[data-emulator="ableton"] .strip .pan-stereo-row::before {
   color: var(--tx2);
   margin-right: auto;
 }
+
+/* Ableton Session View: keep Master scene-row right icon cleanly inside column */
+html[data-emulator="ableton"] .sg-scene-row,
+html[data-emulator="ableton"] .sg-scene {
+  padding-right: 6px;
+  box-sizing: border-box;
+}

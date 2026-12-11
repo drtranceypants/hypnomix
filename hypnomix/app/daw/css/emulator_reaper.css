@@ -306,9 +306,9 @@ html[data-emulator="reaper"] .strip .ins i {
 /* Authentic REAPER 7 TCP Track Headers: clean flat metallic, no crushed sub-row, Ableton delay box, or send-A/Auto clutter */
 html[data-emulator="reaper"] .th .th-sub-row,
 html[data-emulator="reaper"] .th .th-lat-slot,
-html[data-emulator="reaper"] .th .th-ctl2 .send-lbl,
-html[data-emulator="reaper"] .th .th-ctl2 .send-val,
-html[data-emulator="reaper"] .th .th-ctl2 .th-auto-mode {
+html[data-emulator="reaper"] .th .th-ctl2 > .label,
+html[data-emulator="reaper"] .th .th-ctl2 > .label + .val,
+html[data-emulator="reaper"] .th .th-ctl2 > button {
   display: none !important;
 }
 

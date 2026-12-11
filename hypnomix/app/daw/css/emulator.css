@@ -1222,8 +1222,15 @@
   display: none !important;
 }
 
-:root[data-emulator="logic"] #devices[data-emu-panel="smart-controls"] .dev-head .t::after {
+:root[data-emulator="logic"] #devices[data-emu-panel="smart-controls"]:not([data-emu-bottom-tab="clip"]) .dev-head .t::after {
   content: " · Smart Controls";
+  color: var(--tx2);
+  font-weight: 500;
+  margin-left: 4px;
+}
+
+:root[data-emulator="logic"] #devices[data-emu-panel="smart-controls"][data-emu-bottom-tab="clip"] .dev-head .t::after {
+  content: " · Editors";
   color: var(--tx2);
   font-weight: 500;
   margin-left: 4px;
