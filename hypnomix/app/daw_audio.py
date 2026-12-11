@@ -612,11 +612,11 @@ def _list_coreaudio_devices_fast() -> list[dict[str, Any]] | None:
             return (ord(s[0]) << 24) | (ord(s[1]) << 16) | (ord(s[2]) << 8) | ord(s[3])
 
         ca.AudioObjectGetPropertyDataSize.argtypes = [
-            ctypes.c_uint32, ctypes.POINTER(_Addr), ctypes.c_uint32, ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32),
+            ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32),
         ]
         ca.AudioObjectGetPropertyDataSize.restype = ctypes.c_int32
         ca.AudioObjectGetPropertyData.argtypes = [
-            ctypes.c_uint32, ctypes.POINTER(_Addr), ctypes.c_uint32, ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32), ctypes.c_void_p,
+            ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32), ctypes.c_void_p,
         ]
         ca.AudioObjectGetPropertyData.restype = ctypes.c_int32
         cf.CFStringGetCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_long, ctypes.c_uint32]
@@ -888,13 +888,41 @@ def _ca_fourcc(tag: str) -> int:
     return int.from_bytes(tag.encode("ascii"), "big")
 
 
+_CA_LIBS_CACHE: tuple[Any, Any] | None = None
+
+
 def _load_coreaudio_libs():
+    global _CA_LIBS_CACHE
     if sys.platform != "darwin":
         return None, None
+    if _CA_LIBS_CACHE is not None:
+        return _CA_LIBS_CACHE
     try:
         ca = ctypes.CDLL("/System/Library/Frameworks/CoreAudio.framework/CoreAudio")
         cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
-        return ca, cf
+        ca.AudioObjectGetPropertyDataSize.argtypes = [
+            ctypes.c_uint32,
+            ctypes.c_void_p,
+            ctypes.c_uint32,
+            ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_uint32),
+        ]
+        ca.AudioObjectGetPropertyDataSize.restype = ctypes.c_int32
+        ca.AudioObjectGetPropertyData.argtypes = [
+            ctypes.c_uint32,
+            ctypes.c_void_p,
+            ctypes.c_uint32,
+            ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_uint32),
+            ctypes.c_void_p,
+        ]
+        ca.AudioObjectGetPropertyData.restype = ctypes.c_int32
+        cf.CFStringGetCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_long, ctypes.c_uint32]
+        cf.CFStringGetCString.restype = ctypes.c_bool
+        cf.CFRelease.argtypes = [ctypes.c_void_p]
+        cf.CFRelease.restype = None
+        _CA_LIBS_CACHE = (ca, cf)
+        return _CA_LIBS_CACHE
     except OSError:
         return None, None
 
@@ -912,12 +940,8 @@ def _ca_list_raw_devices() -> list[dict[str, Any]]:
             ("mElement", ctypes.c_uint32),
         ]
 
-    cf.CFStringGetCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_long, ctypes.c_uint32]
-    cf.CFStringGetCString.restype = ctypes.c_bool
-    cf.CFRelease.argtypes = [ctypes.c_void_p]
-
     def _cfstr_to_py(ptr) -> str:
-        if not ptr:
+        if not ptr or not getattr(ptr, "value", ptr):
             return ""
         buf = ctypes.create_string_buffer(512)
         ok = cf.CFStringGetCString(ptr, buf, 512, 0x08000100)
@@ -941,18 +965,20 @@ def _ca_list_raw_devices() -> list[dict[str, Any]]:
     for did in ids:
         p = ctypes.c_void_p()
         s = ctypes.c_uint32(ctypes.sizeof(p))
-        ca.AudioObjectGetPropertyData(did, ctypes.byref(a_name), 0, None, ctypes.byref(s), ctypes.byref(p))
-        name = _cfstr_to_py(p)
+        st_name = ca.AudioObjectGetPropertyData(did, ctypes.byref(a_name), 0, None, ctypes.byref(s), ctypes.byref(p))
+        name = _cfstr_to_py(p) if st_name == 0 and p.value else ""
 
         p2 = ctypes.c_void_p()
         s2 = ctypes.c_uint32(ctypes.sizeof(p2))
-        ca.AudioObjectGetPropertyData(did, ctypes.byref(a_uid), 0, None, ctypes.byref(s2), ctypes.byref(p2))
-        uid = _cfstr_to_py(p2)
+        st_uid = ca.AudioObjectGetPropertyData(did, ctypes.byref(a_uid), 0, None, ctypes.byref(s2), ctypes.byref(p2))
+        uid = _cfstr_to_py(p2) if st_uid == 0 and p2.value else ""
 
         so = ctypes.c_uint32(0)
         si = ctypes.c_uint32(0)
-        ca.AudioObjectGetPropertyDataSize(did, ctypes.byref(a_out), 0, None, ctypes.byref(so))
-        ca.AudioObjectGetPropertyDataSize(did, ctypes.byref(a_in), 0, None, ctypes.byref(si))
+        if ca.AudioObjectGetPropertyDataSize(did, ctypes.byref(a_out), 0, None, ctypes.byref(so)) != 0:
+            so = ctypes.c_uint32(0)
+        if ca.AudioObjectGetPropertyDataSize(did, ctypes.byref(a_in), 0, None, ctypes.byref(si)) != 0:
+            si = ctypes.c_uint32(0)
         out.append({
             "id": int(did),
             "name": name,

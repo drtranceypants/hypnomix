@@ -447,16 +447,48 @@
           else if (wasOpen) positionPop();
           return;
         }
-        /* Overflowing: reveal right-end More ▾ folder and move trailing primary items right-to-left */
+        /* Overflowing: reveal right-end More ▾ folder and batch-move trailing primary items right-to-left
+           using a single pre-measurement pass to avoid O(N^2) forced synchronous layouts. */
         moreWrap.hidden = false;
+        const barRight = barEl.getBoundingClientRect ? barEl.getBoundingClientRect().right : 0;
+        const moreW = (moreWrap.getBoundingClientRect ? moreWrap.getBoundingClientRect().width : 0) || 64;
+        const gapPx = (typeof getComputedStyle === 'function') ? (parseFloat(getComputedStyle(barEl).columnGap || getComputedStyle(barEl).gap) || 4) : 4;
+        let overflowPx = Math.max(0, (barEl.scrollWidth || 0) - (barEl.clientWidth || 0));
+        if (barRight > 0 && moreWrap.getBoundingClientRect) {
+          const mr = moreWrap.getBoundingClientRect().right;
+          if (mr - barRight > overflowPx) overflowPx = mr - barRight;
+        }
+        const candidates = [];
         for (let i = primary.length - 1; i >= keepFirst; i--) {
           const el = primary[i];
           if (!el || el.hidden) continue;
           if (el.dataset && el.dataset.pin === '1') continue;
           if (el.classList && (el.classList.contains('hx-bar-spacer') || el.classList.contains('arr-break') || el.classList.contains('pr-top-spacer') || el.classList.contains('appbar-sep'))) continue;
-          morePop.insertBefore(el, morePop.firstChild);
+          const ew = el.getBoundingClientRect ? el.getBoundingClientRect().width : (el.offsetWidth || 0);
+          if (ew > 0 || !el.getBoundingClientRect) candidates.push({ el, w: ew + gapPx });
+        }
+        let freed = 0;
+        let idx = 0;
+        if (overflowPx > 1 && candidates.length) {
+          const frag = (typeof document !== 'undefined' && document.createDocumentFragment) ? document.createDocumentFragment() : null;
+          const batch = [];
+          while (idx < candidates.length && freed < overflowPx + 4) {
+            batch.push(candidates[idx].el);
+            freed += candidates[idx].w || moreW;
+            idx++;
+          }
+          for (let b = batch.length - 1; b >= 0; b--) {
+            if (frag) frag.appendChild(batch[b]);
+            else morePop.insertBefore(batch[b], morePop.firstChild);
+            moved++;
+          }
+          if (frag) morePop.insertBefore(frag, morePop.firstChild);
+        }
+        /* Final safety pass (at most 1-2 items if flex shrinking differed slightly) */
+        while (idx < candidates.length && isBarOverflowing(barEl)) {
+          morePop.insertBefore(candidates[idx].el, morePop.firstChild);
           moved++;
-          if (!isBarOverflowing(barEl)) break;
+          idx++;
         }
         if (moved === 0) {
           moreWrap.hidden = true;

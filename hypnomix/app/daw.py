@@ -164,10 +164,24 @@ def conf_path():
     return Path(os.environ.get("HYPNOMIX_HOME") or "~/.hypnomix").expanduser() / "daw.json"
 
 
+_CONF_CACHE = {"key": None, "data": {}}
+
+
 def _conf():
+    p = conf_path()
+    try:
+        st = p.stat()
+        key = (str(p), st.st_mtime_ns, st.st_size)
+    except OSError:
+        key = (str(p), -1, -1)
+    if _CONF_CACHE["key"] == key:
+        return dict(_CONF_CACHE["data"])
     from hypnomix.core import atomic
-    c = atomic.load_json(conf_path(), {}, warn=False)
-    return c if isinstance(c, dict) else {}
+    c = atomic.load_json(p, {}, warn=False)
+    data = c if isinstance(c, dict) else {}
+    _CONF_CACHE["key"] = key
+    _CONF_CACHE["data"] = data
+    return dict(data)
 
 
 def candidates():
@@ -2098,6 +2112,16 @@ def _without_meter_switch(payload):
         except ValueError:
             return payload, False
     else:
+        items = payload if isinstance(payload, list) else ([payload] if isinstance(payload, dict) else [])
+        has_switch = False
+        for m in items:
+            pr = m.get("params") if isinstance(m, dict) and m.get("method") == "tools/call" else None
+            args = pr.get("arguments") if isinstance(pr, dict) and str(pr.get("name") or "") == "meters_get" else None
+            if isinstance(args, dict) and any(args.get(k) for k in METER_SWITCH):
+                has_switch = True
+                break
+        if not has_switch:
+            return payload, False
         try:
             msg = json.loads(json.dumps(payload))                # a copy: the caller's body is never changed
         except (TypeError, ValueError):
@@ -3609,15 +3633,24 @@ class Engine:
     def _remember_click(self, payload, raw):
         """Keep the session's click settings (enabled, gain_db, record_only, emphasis) in the session folder so they
         can be sent again on open or restart (the headless engine does not save them in the session file)."""
+        if isinstance(payload, (bytes, bytearray)):
+            if b"transport_set_click" not in payload and b"transport/set_click" not in payload:
+                return
+        elif isinstance(payload, str):
+            if "transport_set_click" not in payload and "transport/set_click" not in payload:
+                return
         try:
             msg = json.loads(payload) if isinstance(payload, (bytes, bytearray, str)) else payload
-            res = json.loads(raw or b"{}")
         except ValueError:
             return
         if not isinstance(msg, dict) or msg.get("method") != "tools/call":
             return
         pr = msg.get("params") if isinstance(msg.get("params"), dict) else {}
         if str(pr.get("name") or "").replace("/", "_") != "transport_set_click":
+            return
+        try:
+            res = json.loads(raw or b"{}")
+        except ValueError:
             return
         if not isinstance(res, dict) or res.get("error") or (res.get("result") or {}).get("isError"):
             return
@@ -7410,14 +7443,17 @@ def rpc_timeout(raw):
     (8.0 s) so 5 s engine stop waits succeed cleanly."""
     raw = raw or b""
     if isinstance(raw, (dict, list)):
-        raw = json.dumps(raw).encode()
-    if b"session_import_audio" in raw:
-        return 600.0
+        msgs = raw
+    else:
+        if isinstance(raw, (bytes, bytearray)) and b"session_import_audio" in raw:
+            return 600.0
+        if isinstance(raw, str) and "session_import_audio" in raw:
+            return 600.0
+        try:
+            msgs = json.loads(raw)
+        except (ValueError, TypeError):
+            msgs = None
     wait = RPC_TIMEOUT
-    try:
-        msgs = json.loads(raw)
-    except (ValueError, TypeError):
-        msgs = None
     msg_list = msgs if isinstance(msgs, list) else ([msgs] if isinstance(msgs, dict) else [])
     tool_names = []
     all_fast_tools = bool(msg_list)
@@ -7426,6 +7462,8 @@ def rpc_timeout(raw):
         name = pr.get("name") if isinstance(pr, dict) else None
         if isinstance(name, str):
             norm = name.replace("/", "_")
+            if norm == "session_import_audio":
+                return 600.0
             tool_names.append(norm)
             wait = max(wait, SLOW_TOOLS.get(norm, RPC_TIMEOUT))
             if norm not in FAST_RPC_TOOLS:

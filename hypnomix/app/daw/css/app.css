@@ -1875,8 +1875,8 @@ button { cursor: default; }
   z-index: -1;
   border-radius: 0 28px 0 0 / 0 100% 0 0;
   background: linear-gradient(115deg, #b098f0, #d9967a, #c8b37c, #93b39a, #8eaab8, #a9a0c4, #b098f0);
-  background-size: 280% 280%;
-  animation: hx-prism-bar 9s ease-in-out infinite;
+  background-size: 200% 200%;
+  background-position: 20% 50%;
   -webkit-mask-image: radial-gradient(118% 150% at 0% 100%, #000 0%, #000 66%, rgba(0, 0, 0, .62) 82%, transparent 100%);
   mask-image: radial-gradient(118% 150% at 0% 100%, #000 0%, #000 66%, rgba(0, 0, 0, .62) 82%, transparent 100%);
 }
@@ -1891,12 +1891,22 @@ button { cursor: default; }
   pointer-events: none;
   border-radius: 0 32px 0 0 / 0 100% 0 0;
   background: linear-gradient(115deg, #b098f0, #d9967a, #c8b37c, #93b39a, #8eaab8, #a9a0c4, #b098f0);
-  background-size: 280% 280%;
-  animation: hx-prism-bar 9s ease-in-out infinite;
-  filter: blur(10px);
-  opacity: .52;
+  background-size: 200% 200%;
+  background-position: 20% 50%;
+  filter: blur(8px);
+  opacity: .48;
   -webkit-mask-image: radial-gradient(112% 140% at 0% 100%, #000 0%, #000 56%, transparent 100%);
   mask-image: radial-gradient(112% 140% at 0% 100%, #000 0%, #000 56%, transparent 100%);
+}
+#panelToggles .ptog.ai-pill:hover::before,
+#panelToggles .ptog.ai-pill.busy::before {
+  animation: hx-prism-bar 9s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  #panelToggles .ptog.ai-pill:hover::before,
+  #panelToggles .ptog.ai-pill.busy::before {
+    animation: none;
+  }
 }
 #panelToggles .ptog.ai-pill .ai-spark {
   width: calc(13px * var(--chrome-scale));

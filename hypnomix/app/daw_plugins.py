@@ -1235,6 +1235,10 @@ def for_engine(engine_call, engine=None):
     plugins = (r.get("structuredContent") or {}).get("plugins") or []
     key = (str(engine), tuple(sorted(str(p.get("pluginId")) for p in plugins)))
     with _lock:
+        if _cache["key"] == key:
+            return _cache["value"]
+    val = catalogue(plugins, engine)
+    with _lock:
         if _cache["key"] != key:
-            _cache.update(key=key, value=catalogue(plugins, engine))
+            _cache.update(key=key, value=val)
         return _cache["value"]
