@@ -1786,7 +1786,7 @@
     }
     if (!L.length) {
       el.append(h('div', { style: { flex: 1, display: 'flex' } },
-        h('div.rv-empty.hx-empty', null, err, clipWarn,
+        h('div.rv-empty.hx-empty', null, err, clipWarn, HX.reviewRecs ? HX.reviewRecs.card(R.data, { draw }) : null,
           h('div.hx-empty-ico', null, reviewWaveSvg()),
           h('h3.hx-empty-title', null, 'Nothing to fix'),
           h('p.hx-empty-sub', null, 'The scan found nothing in this session.'),
@@ -1839,6 +1839,8 @@
           }, h('span', null, `Mastering Recommendations (${masterCount})`), h('span', { style: { opacity: '0.75' } }, R.masterRecsOpen ? '▴' : '▾')),
           R.masterRecsOpen ? h('ul.rv-rec-list', null, realSum.masteringRecs.map((item) => h('li', null, noTicks(item)))) : null)));
     el.append(h('div.rv-reports#rvRealListenerSummary', null, sumHeader, sumBody));
+    const recsCard = HX.reviewRecs && HX.reviewRecs.card(R.data, { draw });       /* Quick Mix & Master: the plug-in checklist (review_recs.js) */
+    if (recsCard) el.append(recsCard);
 
     const lst = h('div.rv-list');
     if (R.viewMode === 'list') {
