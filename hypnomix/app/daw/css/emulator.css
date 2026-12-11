@@ -1313,3 +1313,9 @@ html[data-emulator]:not([data-emulator="default"]) #devices .dev-t .dev-pre {
   color: var(--tx0) !important;
   border-color: var(--acc) !important;
 }
+
+/* Keep browser bottom items cleanly padded above status bar */
+html[data-emulator]:not([data-emulator="default"]) #browser .br-cats,
+html[data-emulator]:not([data-emulator="default"]) #browser .br-list {
+  padding-bottom: 10px;
+}

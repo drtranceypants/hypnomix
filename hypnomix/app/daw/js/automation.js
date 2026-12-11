@@ -469,7 +469,14 @@
       let max = meta && typeof meta.max === 'number' ? meta.max : 1;
       let cur = meta && typeof meta.current === 'number' ? meta.current : 0;
       let unit = (meta && meta.unit) || '';
-      if (control === 'gain') { name = 'Fader'; unit = 'dB'; cur = t.faderDb || 0; }
+      if (control === 'gain') {
+        const emu = (typeof document !== 'undefined' && document.documentElement && document.documentElement.dataset && document.documentElement.dataset.emulator) || 'default';
+        name = (emu === 'logic' || emu === 'gb' || emu === 'reaper') ? 'Volume'
+          : emu === 'pt' ? 'volume'
+          : (emu === 'ableton' || emu === 'fl') ? 'Track Volume'
+          : 'Fader';
+        unit = 'dB'; cur = t.faderDb || 0;
+      }
       else if (control === 'trim') { name = 'Trim'; unit = 'dB'; min = -20; max = 20; cur = 0; }
       else if (control === 'pan_azimuth') { name = 'Pan'; unit = 'pan'; min = -1; max = 1; cur = t.pan || 0; }
       else if (control === 'pan_width') { name = 'Width'; unit = '%'; min = 0; max = 1; cur = 1; }

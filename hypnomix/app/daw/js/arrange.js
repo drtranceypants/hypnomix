@@ -107,8 +107,9 @@
         ];
       } else if (/\b(guit(?:ar)?|bass(?:es)?|sub|pluck|strum|acoustic)s?\b/i.test(t.name || '')) {
         shapes = [
-          ['path', { d: 'M11.5 2.2l2.3 2.3-4.6 4.6a2.8 2.8 0 1 1-2.3-2.3l4.6-4.6z', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.3, 'stroke-linejoin': 'round' }],
-          ['circle', { cx: 5.2, cy: 10.8, r: 1, fill: 'currentColor' }],
+          ['path', { d: 'M12.2 1.8l2 2-1.5 1.5-2-2zM10.9 4.5L7.6 7.8', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.3, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }],
+          ['path', { d: 'M7.8 7.5c-1.1-.7-2.6-.5-3.4.5-.6.8-.5 1.7-.9 2.3-.5.7-1.6.9-1.9 2-.3 1.2.6 2.3 1.8 2.4 1.2.1 2.2-.7 2.8-1.6.5-.7 1.4-.9 2-1.7.8-1 .7-2.9-.4-3.9z', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.25, 'stroke-linejoin': 'round' }],
+          ['circle', { cx: 5.1, cy: 11.1, r: 1, fill: 'currentColor' }],
         ];
       } else {
         shapes = [
