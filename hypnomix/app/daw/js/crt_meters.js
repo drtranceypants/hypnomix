@@ -356,8 +356,64 @@
     }
   }
 
-  /* ── P31 CRT Drawing Primitives ── */
+  /* ── P31 CRT Drawing Primitives (cached backdrop + scanlines per size) ── */
+  const _backdropCache = new Map();
+  const _scanlineCache = new Map();
+
+  function getCachedBackdrop(w, h) {
+    if (typeof document === 'undefined' || !document.createElement) return null;
+    const iw = Math.max(1, Math.round(w));
+    const ih = Math.max(1, Math.round(h));
+    const key = iw + 'x' + ih;
+    let c = _backdropCache.get(key);
+    if (c) return c;
+    if (_backdropCache.size > 24) _backdropCache.clear();
+    c = document.createElement('canvas');
+    c.width = iw;
+    c.height = ih;
+    const g = c.getContext && c.getContext('2d');
+    if (!g) return null;
+    if (typeof g.createRadialGradient === 'function') {
+      const grad = g.createRadialGradient(iw * 0.5, ih * 0.5, 2, iw * 0.5, ih * 0.5, Math.max(iw, ih) * 0.72);
+      grad.addColorStop(0, '#091a0f');
+      grad.addColorStop(0.68, P31_BG);
+      grad.addColorStop(1, P31_BG_EDGE);
+      g.fillStyle = grad;
+    } else {
+      g.fillStyle = P31_BG;
+    }
+    g.fillRect(0, 0, iw, ih);
+    _backdropCache.set(key, c);
+    return c;
+  }
+
+  function getCachedScanlines(w, h) {
+    if (typeof document === 'undefined' || !document.createElement) return null;
+    const iw = Math.max(1, Math.round(w));
+    const ih = Math.max(1, Math.round(h));
+    const key = iw + 'x' + ih;
+    let c = _scanlineCache.get(key);
+    if (c) return c;
+    if (_scanlineCache.size > 24) _scanlineCache.clear();
+    c = document.createElement('canvas');
+    c.width = iw;
+    c.height = ih;
+    const g = c.getContext && c.getContext('2d');
+    if (!g) return null;
+    g.fillStyle = 'rgba(0, 0, 0, 0.22)';
+    for (let y = 1; y < ih; y += 2) {
+      g.fillRect(0, y, iw, 1);
+    }
+    _scanlineCache.set(key, c);
+    return c;
+  }
+
   function drawCrtBackdrop(ctx, w, h) {
+    const cached = getCachedBackdrop(w, h);
+    if (cached && typeof ctx.drawImage === 'function') {
+      ctx.drawImage(cached, 0, 0, w, h);
+      return;
+    }
     if (typeof ctx.createRadialGradient === 'function') {
       const grad = ctx.createRadialGradient(w * 0.5, h * 0.5, 2, w * 0.5, h * 0.5, Math.max(w, h) * 0.72);
       grad.addColorStop(0, '#091a0f');
@@ -371,6 +427,11 @@
   }
 
   function drawScanlines(ctx, w, h) {
+    const cached = getCachedScanlines(w, h);
+    if (cached && typeof ctx.drawImage === 'function') {
+      ctx.drawImage(cached, 0, 0, w, h);
+      return;
+    }
     ctx.save();
     ctx.fillStyle = 'rgba(0, 0, 0, 0.22)';
     for (let y = 1; y < h; y += 2) {
@@ -659,10 +720,27 @@
     drawScanlines(ctx, w, h);
   }
 
-  /* ── Shared Single requestAnimationFrame Loop ── */
+  /* ── Shared Single requestAnimationFrame Loop (auto-pruning & idle-pausing) ── */
   const mounted = new Set();
   let rafHandle = null;
   let lastFrameMs = 0;
+  let idleFrames = 0;
+
+  function wakeCrtLoop() {
+    idleFrames = 0;
+    ensureRaf();
+  }
+
+  if (typeof HX.on === 'function') {
+    ['transport', 'play', 'param', 'devices', 'select', 'theme', 'emulator', 'session'].forEach((ev) => {
+      HX.on(ev, wakeCrtLoop);
+    });
+  }
+  if (typeof document !== 'undefined' && document.addEventListener) {
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && mounted.size > 0) wakeCrtLoop();
+    });
+  }
 
   function rafTick(now) {
     rafHandle = null;
@@ -671,11 +749,29 @@
     lastFrameMs = tNow;
 
     const hidden = typeof document !== 'undefined' && !!document.hidden;
+    const playing = !!(HX.T && HX.T.playing);
+    let anyActive = playing;
+
     for (const inst of Array.from(mounted)) {
-      if (!inst || !inst.el) continue;
+      if (!inst || !inst.el) {
+        if (inst && typeof inst.destroy === 'function') inst.destroy();
+        else mounted.delete(inst);
+        continue;
+      }
       const connected = inst.el.isConnected !== undefined ? !!inst.el.isConnected : !!inst.el.parentNode;
-      if (!connected || inst.el.clientWidth === 0) continue;
-      if (hidden) continue;
+      if (!connected) {
+        inst._detachedAt = inst._detachedAt || tNow;
+        if (tNow - inst._detachedAt > 5000) {
+          if (typeof inst.destroy === 'function') inst.destroy();
+          else mounted.delete(inst);
+        }
+        continue;
+      }
+      inst._detachedAt = 0;
+      if (hidden || inst.el.clientWidth === 0) continue;
+      if (inst._st && (inst._st.clip || inst._st.vuL > 0.01 || inst._st.vuR > 0.01)) {
+        anyActive = true;
+      }
       try {
         inst.draw(tNow, dt);
       } catch (_) {
@@ -683,8 +779,19 @@
       }
     }
 
-    if (mounted.size > 0 && typeof requestAnimationFrame === 'function') {
+    if (hidden) {
+      lastFrameMs = 0;
+      return;
+    }
+    if (anyActive) {
+      idleFrames = 0;
+    } else {
+      idleFrames++;
+    }
+    if (mounted.size > 0 && idleFrames < 48 && typeof requestAnimationFrame === 'function') {
       rafHandle = requestAnimationFrame(rafTick);
+    } else {
+      lastFrameMs = 0;
     }
   }
 

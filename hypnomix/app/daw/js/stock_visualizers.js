@@ -121,24 +121,45 @@
     return node;
   }
 
+  /* Memoized CSS theme token cache (invalidated on theme/emulator switch — zero per-frame getComputedStyle) */
+  const _cssVarCache = new Map();
+  let _cachedLightTheme = null;
+  function invalidateThemeCache() {
+    _cssVarCache.clear();
+    _cachedLightTheme = null;
+  }
+  if (typeof HX.on === 'function') {
+    HX.on('theme', invalidateThemeCache);
+    HX.on('emulator', invalidateThemeCache);
+  }
+
   function cssVar(name, fallback) {
+    if (_cssVarCache.has(name)) {
+      const hit = _cssVarCache.get(name);
+      return hit || fallback;
+    }
+    let val = '';
     if (typeof HX.css === 'function') {
       const v = HX.css(name);
-      if (v) return v;
+      if (v) val = v;
     }
-    try {
-      if (typeof getComputedStyle === 'function' && document && document.documentElement) {
-        const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-        if (v) return v;
-      }
-    } catch (e) {}
-    return fallback;
+    if (!val) {
+      try {
+        if (typeof getComputedStyle === 'function' && document && document.documentElement) {
+          val = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+        }
+      } catch (e) {}
+    }
+    _cssVarCache.set(name, val);
+    return val || fallback;
   }
 
   function isLightTheme() {
+    if (_cachedLightTheme !== null) return _cachedLightTheme;
     try {
       const t = document && document.documentElement && document.documentElement.getAttribute('data-theme');
-      return t === 'light' || t === 'paper';
+      _cachedLightTheme = (t === 'light' || t === 'paper');
+      return _cachedLightTheme;
     } catch (e) {
       return false;
     }
@@ -1054,12 +1075,37 @@
     return (device && device._svEq && Number.isFinite(device._svEq.outputDb)) ? device._svEq.outputDb : 0;
   }
 
-  /* ── 5. Shared requestAnimationFrame Scheduler ── */
+  /* ── 5. Shared requestAnimationFrame Scheduler (idle-pausing when stopped & settled) ── */
   const mounted = new Set();
   let rafHandle = null;
   let lastFrameMs = 0;
+  let svIdleFrames = 0;
+
+  function wakeVisLoop() {
+    svIdleFrames = 0;
+    ensureRaf();
+  }
+
+  if (typeof HX.on === 'function') {
+    ['transport', 'play', 'param', 'devices', 'select', 'theme', 'emulator', 'session', 'bottom'].forEach((ev) => {
+      HX.on(ev, wakeVisLoop);
+    });
+  }
+  if (typeof document !== 'undefined' && document.addEventListener) {
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && mounted.size > 0) wakeVisLoop();
+    });
+    const wakeOnVisPointer = (e) => {
+      if (mounted.size === 0 || rafHandle != null) return;
+      const t = e && e.target;
+      if (t && t.closest && t.closest('.sv-stage, .viz, .dev-b')) wakeVisLoop();
+    };
+    document.addEventListener('pointerdown', wakeOnVisPointer, true);
+    document.addEventListener('pointermove', wakeOnVisPointer, { passive: true });
+  }
 
   function syncDeviceVisualizers(device, exceptRoot) {
+    wakeVisLoop();
     for (const inst of mounted) {
       if (inst.device === device && inst.el !== exceptRoot && inst.sync) {
         inst.sync();
@@ -1073,6 +1119,8 @@
     lastFrameMs = now;
 
     const hidden = typeof document !== 'undefined' && document.hidden;
+    const playing = !!(HX.T && HX.T.playing) || !!HX.dragging;
+
     for (const inst of Array.from(mounted)) {
       if (!inst.el || !inst.el.isConnected) {
         inst.destroy();
@@ -1087,12 +1135,22 @@
       }
     }
 
-    if (mounted.size > 0 && typeof requestAnimationFrame === 'function') {
+    if (hidden) {
+      lastFrameMs = 0;
+      return;
+    }
+    if (playing) svIdleFrames = 0;
+    else svIdleFrames++;
+
+    if (mounted.size > 0 && svIdleFrames < 48 && typeof requestAnimationFrame === 'function') {
       rafHandle = requestAnimationFrame(rafTick);
+    } else {
+      lastFrameMs = 0;
     }
   }
 
   function ensureRaf() {
+    svIdleFrames = 0;
     if (rafHandle != null || mounted.size === 0) return;
     if (typeof requestAnimationFrame === 'function') {
       rafHandle = requestAnimationFrame(rafTick);

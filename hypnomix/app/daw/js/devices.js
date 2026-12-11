@@ -653,18 +653,37 @@
 
   function render() {
     const t = HX.track(S.ui.trackId); if (!t || !root) { syncWatches(null); return; }
+    const hadClipNormFocus = S.ui.bottom === 'clip' && typeof document !== 'undefined' && document.activeElement && document.activeElement.id === 'clipNormBtn';
     const sameTrack = (_lastChainTrackId === t.id);
     const savedScrollLeft = (sameTrack && chain) ? chain.scrollLeft : 0;
     _lastChainTrackId = t.id;
     headT.innerHTML = ''; headT.append(h('i', { style: { background: t.color } }), t.name);
     HX.prefs.set('bottom', S.ui.bottom);
     HX.$$('button', tabs).forEach((b) => b.classList.toggle('on', b.dataset.b === S.ui.bottom));
+    if (chain && chain.children) {
+      for (let ci = 0; ci < chain.children.length; ci++) {
+        const ch = chain.children[ci];
+        if (ch && ch._hxCrtWidget && typeof ch._hxCrtWidget.destroy === 'function') {
+          try { ch._hxCrtWidget.destroy(); } catch (_) {}
+          ch._hxCrtWidget = null;
+        }
+        if (ch && ch._stockVis && typeof ch._stockVis.destroy === 'function') {
+          try { ch._stockVis.destroy(); } catch (_) {}
+          ch._stockVis = null;
+        }
+      }
+    }
     chain.innerHTML = ''; knobRefs = []; knobRefMap.clear();
     if (S.ui.bottom === 'clip') {
       if (chainsBtn) chainsBtn.hidden = true;
       if (macrosBtn) macrosBtn.hidden = true;
       syncWatches(null);
-      return renderClip(t);
+      const res = renderClip(t);
+      if (hadClipNormFocus) {
+        const b = document.getElementById('clipNormBtn');
+        if (b && typeof b.focus === 'function') b.focus();
+      }
+      return res;
     }
     const rackOk = !!(HX.racks && HX.racks.isSupported(t));
     const rackOpen = rackOk && HX.racks.isOpen(t);
@@ -4506,14 +4525,6 @@
       if (dv) { dv._scLoaded = false; dv._scLoading = false; }
     }));
     render();
-  });
-  HX.on('regions', () => {
-    if (S.ui.bottom !== 'clip') return;
-    /* the engine's read-back redraws the Clip view: keep the keyboard focus on Normalize… if it was there */
-    const had = document.activeElement && document.activeElement.id === 'clipNormBtn';
-    render();
-    const b = had && document.getElementById('clipNormBtn');
-    if (b) b.focus();
   });
   HX.on('theme', render);
   HX.on('preview', render);

@@ -107,12 +107,11 @@
     document.addEventListener('mouseover', (e) => {
       const el = e.target && e.target.closest ? e.target.closest('[data-info],[title],[data-hx-tip]') : null;
       if (!el) { hideTip(); return; }
-      if (el.dataset && el.dataset.info) {
-        if (!el.title) el.title = el.dataset.info;
-      }
-      const txt = (el.dataset && (el.dataset.info || el.dataset.hxTip)) || el.getAttribute('title') || '';
+      let txt = (el.dataset && (el.dataset.info || el.dataset.hxTip)) || '';
       if (el.hasAttribute && el.hasAttribute('title')) {
-        if (el.dataset && !el.dataset.hxTip) el.dataset.hxTip = el.getAttribute('title');
+        const rawTitle = el.getAttribute('title') || '';
+        if (!txt) txt = rawTitle;
+        if (el.dataset && !el.dataset.hxTip && rawTitle) el.dataset.hxTip = rawTitle;
         el.removeAttribute('title');
       }
       if (!txt) { hideTip(); return; }
