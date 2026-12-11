@@ -1820,6 +1820,23 @@
           r.r = h('button.tog.r', { 'data-info': 'Arm ' + t.name + ' for recording', 'aria-label': 'Record arm ' + t.name, onclick: armClick }, '●');
           ctl.append(r.r);
         }
+        if (emu === 'reaper') {
+          const hasFx = Array.isArray(t.devices) && t.devices.length > 0;
+          const fxBtn = h('button.tog.emu-rpr-fx' + (hasFx ? '.on' : ''), {
+            type: 'button',
+            'aria-label': 'FX Chain for ' + t.name,
+            'data-info': 'Open FX Chain for ' + t.name + ' (F)',
+            onclick: (e) => {
+              e.stopPropagation();
+              if (typeof HX.select === 'function') HX.select(t.id);
+              const appEl = document.getElementById('app');
+              if (appEl && appEl.classList.contains('bottom-min') && typeof HX.toggleBottom === 'function') HX.toggleBottom();
+              if (HX.S && HX.S.ui) HX.S.ui.bottom = 'devices';
+              if (typeof HX.emit === 'function') HX.emit('bottom');
+            },
+          }, 'FX');
+          ctl.append(fxBtn);
+        }
         r.ablVol = h('span.val.emu-abl-vol', { 'data-info': 'Volume (dB) · drag, shift = fine, double-click = 0 dB' });
         HX.bindDrag(r.ablVol, () => ({ trackId: t.id, param: 'fader' }), { toPos: HX.dbToPos, fromPos: (p) => Math.round(HX.posToDb(p) * 10) / 10, sens: 0.004, reset: 0, label: (op, v) => t.name + ' volume ' + HX.fmtDb(v) + ' dB' });
         ctl.append(r.ablVol);
@@ -1858,6 +1875,23 @@
         if (!t.isReturn) {
           r.r = h('button.tog.r', { 'data-info': 'Arm ' + t.name + ' for recording', 'aria-label': 'Record arm ' + t.name, onclick: armClick }, '●');
           ctl.append(r.r);
+        }
+        if (emu === 'reaper') {
+          const hasFx = Array.isArray(t.devices) && t.devices.length > 0;
+          const fxBtn = h('button.tog.emu-rpr-fx' + (hasFx ? '.on' : ''), {
+            type: 'button',
+            'aria-label': 'FX Chain for ' + t.name,
+            'data-info': 'Open FX Chain for ' + t.name + ' (F)',
+            onclick: (e) => {
+              e.stopPropagation();
+              if (typeof HX.select === 'function') HX.select(t.id);
+              const appEl = document.getElementById('app');
+              if (appEl && appEl.classList.contains('bottom-min') && typeof HX.toggleBottom === 'function') HX.toggleBottom();
+              if (HX.S && HX.S.ui) HX.S.ui.bottom = 'devices';
+              if (typeof HX.emit === 'function') HX.emit('bottom');
+            },
+          }, 'FX');
+          ctl.append(fxBtn);
         }
       }
       if (!t.isReturn) {
