@@ -1710,6 +1710,21 @@
       createEl('div', { className: 'emu-insp-strip' }, [
         createEl('div', { className: 'emu-insp-strip-hdr', textContent: 'Audio FX' }),
         createEl('div', { id: 'logicInspInserts', className: 'emu-insp-inserts' }),
+        createEl('div', { className: 'emu-insp-io' }, [
+          createEl('div', { className: 'emu-insp-strip-hdr', textContent: 'Sends & Routing' }),
+          createEl('div', { className: 'emu-insp-io-pill' }, [
+            createEl('small', { textContent: 'Sends' }),
+            createEl('span', { textContent: 'Bus 1 · Reverb' }),
+          ]),
+          createEl('div', { className: 'emu-insp-io-pill' }, [
+            createEl('small', { textContent: 'Output' }),
+            createEl('span', { textContent: 'Stereo Out' }),
+          ]),
+          createEl('div', { className: 'emu-insp-io-pill' }, [
+            createEl('small', { textContent: 'Auto' }),
+            createEl('span', { textContent: 'Read' }),
+          ]),
+        ]),
         createEl('div', { className: 'emu-insp-strip-ctl' }, [
           createEl('div', { className: 'emu-insp-row' }, [
             createEl('span', { className: 'emu-insp-k', textContent: 'Pan' }),

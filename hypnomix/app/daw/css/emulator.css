@@ -783,7 +783,7 @@
   background: rgba(92, 225, 255, 0.16);
 }
 .emu-insp-strip-ctl {
-  margin-top: auto;
+  margin-top: 6px;
   padding-top: 8px;
   border-top: 1px solid #2b303a;
   display: flex;
