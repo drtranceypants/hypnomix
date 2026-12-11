@@ -3361,7 +3361,7 @@ button { cursor: default; }
   .strip .sendrow .sv { font-size: 10.5px; line-height: 1.1; }
   .strip .send-pos { display: none; }
   .strip .fader-wrap { grid-template-columns: 18px minmax(12px, 1fr); padding: 4px 4px; gap: 4px; }
-  .strip .fader .cap { width: 16px; margin-left: -8px; height: 20px; margin-top: -10px; }
+  .strip .fader .cap { width: 16px; margin-left: -8px; height: 20px; margin-top: 0; }
   .strip .fader-scale { left: 4px; width: 18px; }
   .strip .s-foot { padding: 3px 3px; gap: 2px; }
   .strip .s-foot-name { width: calc(100% + 6px); margin: 0 -3px; padding: 0 2px; gap: 2px; }
@@ -3386,7 +3386,7 @@ button { cursor: default; }
 }
 @container (max-width: 72px) {
   .strip .fader-wrap { grid-template-columns: 16px minmax(10px, 1fr); padding: 4px 3px; gap: 3px; }
-  .strip .fader .cap { width: 14px; margin-left: -7px; height: 18px; margin-top: -9px; }
+  .strip .fader .cap { width: 14px; margin-left: -7px; height: 18px; margin-top: 0; }
   .strip .fader-scale { left: 3px; width: 16px; }
   .strip .s-foot-btns .tog,
   .strip .s-foot-xf .tog { height: 16px; font-size: 10.5px; }
@@ -3413,7 +3413,7 @@ button { cursor: default; }
 .view-mixer.mx-short .strip .cue-mute-btn,
 .view-mixer.mx-short .strip .cue-vol-val { padding: 1px 3px; font-size: 10.5px; }
 .view-mixer.mx-short .strip .fader-wrap { flex: 1 1 58px; padding: 4px 4px; min-height: 58px; }
-.view-mixer.mx-short .strip .fader .cap { height: 20px; margin-top: -10px; }
+.view-mixer.mx-short .strip .fader .cap { height: 20px; margin-top: 0; }
 .view-mixer.mx-short .strip .s-foot { padding: 3px 4px; gap: 2px; }
 .view-mixer.mx-short .strip .s-foot-name { height: 17px; }
 .view-mixer.mx-short .strip .s-foot .val,
@@ -3452,7 +3452,7 @@ button { cursor: default; }
 .view-mixer.mx-ultra-short .strip .s-foot .row { height: 15px; }
 .view-mixer.mx-ultra-short .strip .mon-pills { height: 16px; }
 .view-mixer.mx-ultra-short .strip .num-id { display: none; }
-.view-mixer.mx-ultra-short .strip .fader .cap { height: 16px; margin-top: -8px; }
+.view-mixer.mx-ultra-short .strip .fader .cap { height: 16px; margin-top: 0; }
 @media (max-height: 760px) {
   .view-mixer .strip .s-foot { padding: 2px 3px; gap: 1px; }
   .view-mixer .strip .fader-wrap { flex: 1 1 44px; min-height: 44px; }
@@ -4447,7 +4447,7 @@ body:has(#hxMappingPanel:not([hidden])) .toast { top: calc(var(--app-h, 28px) + 
   .view-mixer .strip .cue-mute-btn,
   .view-mixer .strip .cue-vol-val { padding: 1px 3px; font-size: 10.5px; }
   .view-mixer .strip .fader-wrap { flex: 1 1 58px; padding: 4px 4px; min-height: 58px; }
-  .view-mixer .strip .fader .cap { height: 20px; margin-top: -10px; }
+  .view-mixer .strip .fader .cap { height: 20px; margin-top: 0; }
   .view-mixer .strip .s-foot { padding: 3px 4px; gap: 2px; }
   .view-mixer .strip .s-foot-name { height: 17px; }
   .view-mixer .strip .s-foot .val,

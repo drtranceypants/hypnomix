@@ -204,7 +204,20 @@ class DawEmulatorGeometryAndHotkeysBrowserTests(unittest.TestCase):
                                 break;
                             }
                         }
-                        return { ok: dTop <= 2 && dBot <= 2 && dUni <= 2 && !shortMeter, dTop, dBot, dUni, shortMeter, count: rows.length };
+                        // Also verify Master 0.0 dB fader cap center sits within 2px of its 0 dB unity line
+                        let capOff = null;
+                        const masterStrip = document.querySelector('.strip.master');
+                        if (masterStrip) {
+                            const cap = masterStrip.querySelector('.fader .cap');
+                            const uni = masterStrip.querySelector('.fader-wrap .unity, .fader .zero');
+                            if (cap && uni) {
+                                const cr = cap.getBoundingClientRect();
+                                const ur = uni.getBoundingClientRect();
+                                const delta = Math.abs((cr.top + cr.height / 2) - (ur.top + ur.height / 2));
+                                if (delta > 2) capOff = Math.round(delta * 10) / 10;
+                            }
+                        }
+                        return { ok: dTop <= 2 && dBot <= 2 && dUni <= 2 && !shortMeter && capOff === null, dTop, dBot, dUni, shortMeter, capOff, count: rows.length };
                     }""")
                     self.assertTrue(align.get("ok"), f"Emulator {emu} mixer fader/0dB misaligned: {align}")
 

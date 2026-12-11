@@ -343,13 +343,14 @@ html[data-emulator="fl"] .strip .s-ins {
 }
 
 html[data-emulator="fl"] .strip .fader-wrap {
-  padding: 7px 5px 4px;
+  padding: 4px 5px;
   min-height: 48px;
 }
 
 html[data-emulator="fl"] .strip .s-foot {
   padding: 4px 5px;
   gap: 2px;
+  justify-content: flex-start !important;
 }
 
 html[data-emulator="fl"] .strip.sel {

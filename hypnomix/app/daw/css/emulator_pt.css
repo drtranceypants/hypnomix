@@ -1352,7 +1352,7 @@ html[data-emulator="pt"] .strip .fader .cap {
   width: 22px;
   height: 28px;
   margin-left: -11px;
-  margin-top: -14px;
+  margin-top: 0;
   border-radius: 2px;
   background: linear-gradient(
     180deg,
