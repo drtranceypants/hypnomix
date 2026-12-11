@@ -395,10 +395,32 @@ console.log(JSON.stringify({ flTopId, ranFl, switchedEmu, trackTopId, ranTrack, 
                         const hit = (cx >= 0 && cy >= 0) ? document.elementFromPoint(cx, cy) : null;
                         const hitInside = !!(hit && pop && (hit === pop || pop.contains(hit)));
                         const parentTag = pop && pop.parentElement ? pop.parentElement.tagName : null;
+
+                        // Click root key 'D', scale 'Major', and update A4 tuning inside portaled popover
+                        const rootBtn = Array.from(pop.querySelectorAll('.sk-root-btn')).find(b => b.textContent.trim() === 'D');
+                        if (rootBtn) rootBtn.click();
+                        const hiddenAfterRootClick = pop ? pop.hidden : null;
+                        const scaleBtn = Array.from(pop.querySelectorAll('.sk-scale-btn')).find(b => /^Major$/i.test(b.textContent.trim()));
+                        if (scaleBtn) scaleBtn.click();
+                        const hiddenAfterScaleClick = pop ? pop.hidden : null;
+                        const a4Inp = pop.querySelector('#songTuningA4');
+                        if (a4Inp) {
+                            a4Inp.value = '432';
+                            a4Inp.dispatchEvent(new Event('change', { bubbles: true }));
+                        }
+                        const hiddenAfterA4 = pop ? pop.hidden : null;
+                        const songKeyLabel = HX.getSongKey ? HX.getSongKey().label : null;
+                        const a4Hz = HX.tuning ? HX.tuning.getReferenceA4() : null;
+
                         document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
                         const restoredWrap = !!(pop && pop.parentElement && pop.parentElement.id === 'songKeyWrap');
                         return {
                             hiddenAfterOpen,
+                            hiddenAfterRootClick,
+                            hiddenAfterScaleClick,
+                            hiddenAfterA4,
+                            songKeyLabel,
+                            a4Hz,
                             parentTag,
                             rect: r ? { left: Math.round(r.left), top: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height), bottom: Math.round(r.bottom) } : null,
                             hitTag: hit ? hit.tagName : null,
@@ -408,6 +430,11 @@ console.log(JSON.stringify({ flTopId, ranFl, switchedEmu, trackTopId, ranTrack, 
                         };
                     }""")
                     self.assertFalse(info["hiddenAfterOpen"], f"{mode}: {info}")
+                    self.assertFalse(info["hiddenAfterRootClick"], f"{mode}: clicking root closed #songKeyPop: {info}")
+                    self.assertFalse(info["hiddenAfterScaleClick"], f"{mode}: clicking scale closed #songKeyPop: {info}")
+                    self.assertFalse(info["hiddenAfterA4"], f"{mode}: changing A4 closed #songKeyPop: {info}")
+                    self.assertEqual(info["songKeyLabel"], "D Major", f"{mode}: {info}")
+                    self.assertEqual(info["a4Hz"], 432, f"{mode}: {info}")
                     self.assertEqual(info["parentTag"], "BODY", f"{mode}: {info}")
                     self.assertTrue(info["hitInside"], f"{mode}: elementFromPoint missed #songKeyPop: {info}")
                     self.assertGreater(info["rect"]["w"], 140, f"{mode}: {info}")

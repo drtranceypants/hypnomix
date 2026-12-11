@@ -880,6 +880,7 @@
   ].filter((m) => m.btn && m.pop);
   const restoreTopMenuPortal = (m) => {
     if (!m || !m.pop || !m._portalParent) return;
+    if (m.pop.dataset) delete m.pop.dataset.portaledFromMore;
     if (m.pop.parentNode === document.body) {
       if (m._portalNext && m._portalNext.parentNode === m._portalParent) {
         m._portalParent.insertBefore(m.pop, m._portalNext);
@@ -889,12 +890,22 @@
     }
     m._portalParent = null;
     m._portalNext = null;
+    m._moreAnchor = null;
     m._forceAnchor = null;
   };
-  const portalTopMenu = (m) => {
+  const portalTopMenu = (m, fromMore) => {
     if (!m || !m.pop || !document.body || m.pop.parentNode === document.body) return;
     m._portalParent = m.pop.parentNode;
     m._portalNext = m.pop.nextSibling;
+    if (fromMore) {
+      const mp = m._portalParent && m._portalParent.closest ? m._portalParent.closest('.hx-more-pop') : null;
+      if (mp) {
+        m._moreAnchor = (mp.previousElementSibling && mp.previousElementSibling.classList && mp.previousElementSibling.classList.contains('hx-more-btn'))
+          ? mp.previousElementSibling
+          : (mp.parentElement && mp.parentElement.querySelector ? mp.parentElement.querySelector('.hx-more-btn') : null);
+      }
+      if (m.pop.dataset) m.pop.dataset.portaledFromMore = '1';
+    }
     document.body.appendChild(m.pop);
   };
   const closeAllTopMenus = (exceptPop) => {
@@ -914,9 +925,10 @@
     const rawR = m.btn.getBoundingClientRect();
     const btnVisible = !!(rawR && rawR.width > 0 && rawR.height > 0 && !(m.btn.closest && m.btn.closest('[hidden]')));
     let r = btnVisible ? rawR : null;
-    if (!r && m._forceAnchor) {
-      const ar = (m._forceAnchor && typeof m._forceAnchor.getBoundingClientRect === 'function')
-        ? m._forceAnchor.getBoundingClientRect()
+    const fallbackAnchor = m._forceAnchor || m._moreAnchor;
+    if (!r && fallbackAnchor) {
+      const ar = (fallbackAnchor && typeof fallbackAnchor.getBoundingClientRect === 'function')
+        ? fallbackAnchor.getBoundingClientRect()
         : null;
       if (ar && ar.width > 0 && ar.height > 0) r = ar;
       else r = { left: Math.max(8, Math.round(vw / 2 - 140)), top: 44, bottom: 52, width: 280, height: 8 };
@@ -930,7 +942,7 @@
     const inMorePop = !!(m._portalParent
       ? (m._portalParent.closest && m._portalParent.closest('.hx-more-pop'))
       : (m.pop.closest && m.pop.closest('.hx-more-pop')));
-    if (inMorePop || m._forceAnchor) portalTopMenu(m);
+    if (inMorePop || m._forceAnchor) portalTopMenu(m, inMorePop);
     /* Clamp maxWidth and left first at unconstrained left=8px so flex-wrap menus don't inflate height before clamping */
     m.pop.style.position = 'fixed';
     m.pop.style.bottom = 'auto';
@@ -994,11 +1006,11 @@
       m.wrap.addEventListener('pointerenter', cancelLeave);
       m.pop.addEventListener('pointerenter', cancelLeave);
       m.wrap.addEventListener('pointerleave', () => {
-        if (m.pop.hidden) return;
+        if (m.pop.hidden || m._portalParent) return;
         cancelLeave();
         m._leaveTimer = setTimeout(() => {
           m._leaveTimer = 0;
-          if (!m.pop.hidden) closeAllTopMenus(null);
+          if (!m.pop.hidden && !m._portalParent) closeAllTopMenus(null);
         }, 220);
       });
     }
@@ -1015,8 +1027,18 @@
     openTopMenu(m);
     return !m.pop.hidden;
   };
+  const isInsideTopMenuClick = (ev) => {
+    if (ev && typeof ev.composedPath === 'function') {
+      const path = ev.composedPath();
+      for (let i = 0; i < path.length; i++) {
+        const n = path[i];
+        if (n && n.classList && (n.classList.contains('top-menu') || n.classList.contains('top-pop'))) return true;
+      }
+    }
+    return !!(ev && ev.target && ev.target.closest && (ev.target.closest('.top-menu') || ev.target.closest('.top-pop')));
+  };
   document.addEventListener('click', (ev) => {
-    if (!ev.target.closest('.top-menu') && !ev.target.closest('.top-pop')) closeAllTopMenus(null);
+    if (!isInsideTopMenuClick(ev)) closeAllTopMenus(null);
   });
   document.addEventListener('keydown', (ev) => {
     if (ev.key === 'Escape') closeAllTopMenus(null);
@@ -1322,7 +1344,7 @@
         ROOTS.forEach((rn, idx) => {
           rootsBox.append(HX.h('button.sk-root-btn' + (idx === songKey.root ? '.on' : ''), {
             type: 'button',
-            onclick: () => setSongKey(idx, songKey.scaleId === 'none' ? 'minor' : songKey.scaleId, true),
+            onclick: (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); setSongKey(idx, songKey.scaleId === 'none' ? 'minor' : songKey.scaleId, true); },
           }, rn));
         });
       }
@@ -1333,7 +1355,7 @@
           const lbl = formatScaleLabel(sid);
           scalesBox.append(HX.h('button.sk-scale-btn' + (sid === songKey.scaleId ? '.on' : ''), {
             type: 'button',
-            onclick: () => setSongKey(songKey.root, sid, true),
+            onclick: (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); setSongKey(songKey.root, sid, true); },
           }, lbl));
         });
       }

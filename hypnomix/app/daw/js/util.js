@@ -308,6 +308,7 @@
     if (overflowHooksBound || typeof document === 'undefined') return;
     overflowHooksBound = true;
     document.addEventListener('pointerdown', (e) => {
+      if (e && e.target && e.target.closest && e.target.closest('.top-pop[data-portaled-from-more="1"]')) return;
       overflowBars.forEach((st) => {
         if (!st.pop || st.pop.hidden) return;
         if (st.wrap.contains(e.target) || st.pop.contains(e.target)) return;
