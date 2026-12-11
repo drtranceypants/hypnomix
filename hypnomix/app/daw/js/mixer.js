@@ -71,9 +71,11 @@
     HX.prefs.set('mixStripW', null);   /* clear legacy auto-clamped 48px width so grouped mixer fits cleanly */
   }
 
-  function scrollToFaders() {
+  let userScrolledMx = false;
+  function scrollToFaders(force) {
     const mx = root && root.querySelector('.mx');
     if (!mx) return;
+    if (!force && userScrolledMx) return;
     if ((mx.scrollTop || 0) !== 0) mx.scrollTop = 0;
   }
 
@@ -1402,11 +1404,16 @@
     root._reclampStripWidth = reclampStripWidth;
     syncStripGrid();
     raf(syncFitWidth);
+    mx.addEventListener('scroll', () => {
+      if ((mx.scrollTop || 0) > 0) userScrolledMx = true;
+    }, { passive: true });
     mx.scrollLeft = sx;
     if (sy != null && hasAutoScrolled) {
       mx.scrollTop = sy;
     } else if (S.ui.view === 'mixer') {
-      raf(() => { syncStripGrid(); scrollToFaders(); hasAutoScrolled = true; });
+      userScrolledMx = false;
+      scrollToFaders(true);
+      raf(() => { syncStripGrid(); scrollToFaders(false); hasAutoScrolled = true; });
     }
     if (hadFilterFocus && filterInp.focus) {
       filterInp.focus();
@@ -1448,7 +1455,9 @@
     closePop();
     if (v === 'mixer') {
       if (mixerEmuDirty && root) render();
-      raf(() => { syncStripGrid(); scrollToFaders(); if (root && root._syncFitWidth) root._syncFitWidth(); hasAutoScrolled = true; });
+      userScrolledMx = false;
+      scrollToFaders(true);
+      raf(() => { syncStripGrid(); scrollToFaders(false); if (root && root._syncFitWidth) root._syncFitWidth(); hasAutoScrolled = true; });
     }
   });
   HX.on('theme', () => { if (S.ui.view === 'mixer') raf(syncStripGrid); });
@@ -1458,8 +1467,10 @@
       mixerEmuDirty = true;
       return;
     }
+    userScrolledMx = false;
     render();
-    raf(() => { syncStripGrid(); scrollToFaders(); });
+    scrollToFaders(true);
+    raf(() => { syncStripGrid(); scrollToFaders(false); });
   });
   HX.on('scale', () => {
     if (!root) return;
