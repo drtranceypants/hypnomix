@@ -5,6 +5,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Review intake and "Train on my taste" (`daw/js/review_intake.js`, `app/dawintake.py`):** before a scan Review asks a few plain questions (genre guessed from the song, polish, pitch, timing, loudness, vocal level, brightness, optional reference songs), pre-filled from the song's last answers and your most common recent ones. Simple Mode shows two questions and one "Make it release-ready" button; Advanced Mode shows the full set, per-tool amounts and a "Work with me" switch. Answers go to the scan folder as `intake.json` and map onto the existing tuning/timing amounts, loudness target and `--like`. "Train on my taste" reads your projects and finished songs and lists your habits in plain words, each with a keep switch; kept habits pull targets part-way toward yours. Undo: delete `review-intake.json` / `review-taste.json` in the HypnoMix home folder, or switch the habits off.
+- **The intake answers now steer the tools (`workflow/intake.py`, `--intake` on `balance`, `automix`, `master`, `vocallevel` and `tonal check`):** Vocal level moves the lead -1.5 / 0 / +1.5 dB against the band; Brightness leans the master's tonal target and the tonal check by -1 / 0 / +1 dB (a tilted copy in the scan folder, nothing without a target); Genre only pre-fills loudness and brightness (your answer or a 3-of-5 habit wins); kept taste habits (vocal vs band level, pan width, reverb send, loudness, harmony depth) move defaults half-way toward your own range, never past it. Taste also reads REAPER and HypnoMix Studio projects (faders, pans, plug-in names). Way back: choose the middle answers, untick a habit or forget the taste; the tools run unchanged without `--intake`.
+
 ## [1.4.1] - 2026-12-10
 
 `1.4.1` is a fast UI polish and release-pipeline update on top of `1.4.0` (continuing to bundle **Engine `0.6.0`**).

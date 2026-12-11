@@ -877,6 +877,8 @@ def g_vocals(p, R, od, a, role):
         args = ["vocallevel", p.path, "--renders", R.dir, "--json", j, "--tracks", *files.keys()]
         if lead in files:
             args += ["--melody", lead]
+        if (od / "intake.json").exists():        # the Review's intake and kept habits: how far harmonies sit under the melody
+            args += ["--intake", od]
         code, out = SC.hx(*args)
         SC.save(od / "raw" / "vocallevel.txt", SC.strip_warnings(out))
         if j.exists():

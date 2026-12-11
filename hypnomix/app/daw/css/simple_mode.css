@@ -228,3 +228,50 @@
     flex-wrap: wrap;
   }
 }
+
+/* ── Review intake (js/review_intake.js): the short questions before a scan, in Simple and Advanced ── */
+.rvi { display: flex; flex-direction: column; gap: 10px; width: 100%; max-width: 100%; box-sizing: border-box; text-align: left; min-width: 0; }
+.rvi-title { margin: 6px 0 0; font-size: 13px; font-weight: 600; color: var(--tx0); }
+.rvi-simple .rvi-title { font-size: 20px; font-weight: 400; text-align: center; margin: 0; }
+.rvi-sub { margin: 0; text-align: center; color: var(--tx2); font-size: 12px; line-height: 1.5; }
+.rvi-simple { gap: 18px; padding: 8px 4px; }
+.rvi-row { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.rvi-q { font-size: 11.5px; color: var(--tx1); }
+.rvi-opt-tag { font-size: 10px; color: var(--tx3); margin-left: 4px; }
+.rvi-seg { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.rvi-opt { white-space: nowrap; padding: 5px 12px; min-height: 28px; font-size: 12px; border-radius: 99px; border: 1px solid var(--line2); background: var(--bg2); color: var(--tx1); cursor: pointer; }
+.rvi-opt:hover { background: var(--bg4); color: var(--tx0); }
+.rvi-opt.on { border-color: var(--acc); color: var(--tx0); background: var(--bg3); font-weight: 600; }
+.rvi-opt:focus-visible, .rvi-big:focus-visible, .rvi-link:focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; }
+.rvi-fields { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.rvi-select, .rvi-text, .rvi-num { min-height: 28px; padding: 3px 8px; font-size: 12px; border-radius: 6px; border: 1px solid var(--line2); background: var(--bg2); color: var(--tx0); max-width: 100%; box-sizing: border-box; }
+.rvi-select { min-width: 220px; }
+.rvi-num { width: 90px; }
+.rvi-range { width: 180px; max-width: 100%; }
+.rvi-val { font-size: 11.5px; color: var(--tx2); min-width: 36px; }
+.rvi-refs { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; }
+.rvi-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 2px 4px 2px 10px; font-size: 11.5px; border: 1px solid var(--line2); border-radius: 99px; background: var(--bg2); color: var(--tx1); }
+.rvi-chip-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; }
+.rvi-x { width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--tx2); cursor: pointer; font-size: 14px; line-height: 1; }
+.rvi-x:hover { background: var(--bg4); color: var(--tx0); }
+.rvi-acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.rvi-go { justify-content: center; flex-direction: column; gap: 8px; }
+.rvi-big { padding: 12px 28px; min-height: 44px; font-size: 15px; font-weight: 600; border-radius: 99px; white-space: nowrap; }
+.rvi-help { margin: 0; font-size: 11px; color: var(--tx3); line-height: 1.5; }
+.rvi-center { text-align: center; }
+.rvi-err { display: flex; gap: 8px; align-items: center; justify-content: space-between; padding: 6px 10px; border: 1px solid var(--bad); border-radius: 6px; font-size: 11.5px; color: var(--tx1); }
+.rvi-det > summary { cursor: pointer; font-size: 11.5px; color: var(--tx1); padding: 2px 0; }
+.rvi-det[open] { display: flex; flex-direction: column; gap: 10px; }
+.rvi-work { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--tx1); cursor: pointer; }
+.rvi-link { align-self: center; background: transparent; border: 0; color: var(--tx2); font-size: 11.5px; cursor: pointer; padding: 4px 8px; white-space: nowrap; }
+.rvi-link:hover { color: var(--tx0); }
+.rvi-taste { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.rvi-adv .rvi-taste .rvi-link { align-self: flex-start; padding-left: 0; }
+.rvi-taste-body { display: flex; flex-direction: column; gap: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; min-width: 0; }
+.rvi-traits { display: flex; flex-direction: column; gap: 2px; max-height: 260px; overflow-y: auto; }
+.rvi-trait-group { margin-top: 6px; font-size: 10.5px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--tx3); }
+.rvi-trait { display: flex; align-items: flex-start; gap: 8px; font-size: 12px; color: var(--tx1); padding: 3px 0; cursor: pointer; }
+.rvi-trait > span:nth-child(2) { flex: 1 1 auto; min-width: 0; }
+.rvi-keep { flex: 0 0 auto; font-size: 10.5px; color: var(--tx3); }
+.rvi .btn { font-size: 12px; }
+.rv-scan-modes .btn, .rv-scan-modes .btn span { white-space: normal; overflow-wrap: anywhere; }

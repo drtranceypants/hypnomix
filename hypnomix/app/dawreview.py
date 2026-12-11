@@ -314,7 +314,7 @@ def _map_song_sections(session, meta, say=None):
     return meta
 
 
-def start_scan(srv, save=True, only=None, options=None, scan_mode=None):
+def start_scan(srv, save=True, only=None, options=None, scan_mode=None, intake=None):
     """Start the scan job. A session with unsaved changes is saved first when `save` (the route passes only the
     person's explicit "save": true; the Assistant's scan_session passes the default, after its card, which says it saves,
     was approved); with save False it raises Unsaved and nothing is done. When `only` is a list of scan groups
@@ -422,6 +422,9 @@ def start_scan(srv, save=True, only=None, options=None, scan_mode=None):
         scan_cmd += ["--pitch-track", pt]
     for tr in timing_roles:
         scan_cmd += ["--timing-roles", tr]
+    if intake is not None:          # the intake's answers: the scan folder keeps them (intake.json), the scan gets --like
+        from hypnomix.app import dawintake as _IN
+        scan_cmd += _IN.scan_args(intake["answers"], need_mix_bounce)
 
     def write_meta_no_bounce():
         from hypnomix.core import atomic
@@ -431,6 +434,9 @@ def start_scan(srv, save=True, only=None, options=None, scan_mode=None):
         atomic.write_json(d / "daw-session.json", meta)
         say("quick scan — skipped full mix bounce (run Mastering Scan when ready for final loudness & true-peak review)")
 
+    if intake is not None:
+        from hypnomix.app import dawintake as _IN
+        _IN.write_intake(d, intake["answers"], intake.get("simple"))
     steps = ([("Saving the session", save, True)] if dirty else []) + (
         [("Bouncing the mix", bounce, True)] if need_mix_bounce else [("Preparing quick scan", write_meta_no_bounce, True)]
     ) + [
@@ -681,6 +687,9 @@ def findings(srv, d):
     meta = atomic.load_json(d / "daw-session.json", {}, warn=False)
     meta = meta if isinstance(meta, dict) else {}
     clip_warn = meta.get("clip_warning") or ""
+    from hypnomix.app import dawintake as _IN
+    ipref = _IN.prefs_for(d)                       # this scan's intake laid over the saved preferences (None: no intake)
+    intake = _IN.read_intake(d)
     for f in p["findings"]:
         f["at_s"] = seconds_of(f, tempo, bpb)
         f["engine_track"] = engine_track(f.get("track"), names)
@@ -696,7 +705,7 @@ def findings(srv, d):
             (f["handling"] == "written" and O.scalable(f)[0] and (f.get("edit") or {}).get("op") != "mpe-discrete")
             or (f["handling"] == "file" and (O.scalable(f)[0] or bool(f.get("run"))))
         )
-        f["default_amount"] = O.default_amount(f)
+        f["default_amount"] = O.default_amount(f, ipref)
         if f.get("default") == "approve" and f["id"] not in p["decisions"] and f["handling"] != "question":
             f["handling_text"] += " · on by default: Apply counts it as approved unless you skip it"
         if clip_warn and meta.get("bounce_clipped", True) and _is_true_peak_finding(f):
@@ -710,6 +719,9 @@ def findings(srv, d):
     if p["scan_mode"] == "quick_mix":        # the plug-ins worth adding, each with a tick (hypnomix/app/dawrecs.py)
         from hypnomix.app import dawrecs
         p["recommendations"] = dawrecs.recommendations(srv, d, p.get("source") or meta.get("session") or "")
+    if intake.get("answers"):
+        p["intake"] = dict(answers=intake["answers"], simple=bool(intake.get("simple")), strength=intake.get("strength"),
+                           notes=intake.get("notes", []))
     return p
 
 
@@ -911,6 +923,19 @@ def evidence(srv, d, fid):
 
 # ---------------------------------------------------------------- routes
 def handle_get(srv, path, q):
+    if path == "/api/dawreview/intake":            # the intake's pre-filled answers (this song's, else the remembered ones)
+        from hypnomix.app import dawintake as IN
+        try:
+            session, _dirty = open_session()
+        except RuntimeError:
+            session = None
+        guess, why = IN.guess_genre(session) if session else ("", "")
+        a = IN.prefilled(session, guess) if session else IN.remembered()
+        return 200, dict(answers=a, suggest=IN.genre_suggestion(q.get("genre") or a.get("genre") or guess), genre_guess=guess, genre_why=why, genres=IN.GENRES, taste=IN.taste_view(),
+                         session=session.name if session else "")
+    if path == "/api/dawreview/taste":
+        from hypnomix.app import dawintake as IN
+        return 200, IN.taste_view()
     if path == "/api/dawreview/state":
         try:
             session, dirty = open_session()
@@ -1149,6 +1174,20 @@ def _build_abc_preview(srv, d, fid):
 
 def handle_post(srv, path, body):
     """The POST routes (the server has checked the page's token); every field is checked before anything is done."""
+    if path.startswith("/api/dawreview/taste/"):
+        from hypnomix.app import dawintake as IN
+        try:
+            if path == "/api/dawreview/taste/train":
+                return 200, IN.start_training(srv, body.get("files"))
+            if path == "/api/dawreview/taste/keep":
+                return 200, IN.set_kept(body.get("kept"))
+            if path == "/api/dawreview/taste/forget":
+                IN.forget_taste()
+                return 200, IN.taste_view()
+        except RuntimeError as e:                    # a job is already running
+            return 409, {"error": str(e)}
+        except ValueError as e:
+            return 400, {"error": str(e)}
     if path == "/api/dawreview/scan":
         try:
             only = body.get("only")
@@ -1160,7 +1199,20 @@ def handle_post(srv, path, body):
             scan_mode = body.get("scan_mode")
             if scan_mode is not None and not isinstance(scan_mode, str):
                 raise ValueError("scan_mode must be a string")
-            return 200, start_scan(srv, body.get("save") is True, only=only, options=options, scan_mode=scan_mode)
+            intake = None
+            if body.get("intake") is not None:
+                from hypnomix.app import dawintake as IN
+                if not isinstance(body["intake"], dict):
+                    raise ValueError("intake must be an object")
+                simple = body["intake"].get("simple") is True
+                answers = IN.resolve(body["intake"].get("answers") or {}, simple)
+                intake = dict(answers=answers, simple=simple)
+                if scan_mode is None and answers["scan_type"] in IN.SCAN_TYPES:
+                    scan_mode = answers["scan_type"]
+            r = start_scan(srv, body.get("save") is True, only=only, options=options, scan_mode=scan_mode, intake=intake)
+            if intake is not None:                       # remembered only once the scan has really started
+                IN.save(r["session"], intake["answers"], intake["simple"])
+            return 200, r
         except Unsaved:
             return 409, {"error": "unsaved", "dirty": True}
     if path == "/api/dawreview/recs_save":                 # the ticks the person cleared (kept per scan folder)
@@ -2016,6 +2068,8 @@ def apply_live(srv, body):
         names = [t.get("name", "") for t in tracks if t.get("name")]
         by_id = {x["id"]: x for x in data["findings"]}
         live_state = load_live_applied(d)
+        from hypnomix.app import dawintake as _IN
+        _ipref = _IN.prefs_for(d)              # the intake's amounts for tuning and timing (None: the saved preferences)
 
         ids_in = body.get("ids")
         explicit_ids = isinstance(ids_in, list) and len(ids_in) > 0
@@ -2048,7 +2102,7 @@ def apply_live(srv, body):
             if explicit_ids:
                 cur_d = dec.get(fid) if isinstance(dec.get(fid), dict) else {}
                 if cur_d.get("decision") not in ("approve", "skip", "change"):
-                    amt_val = int(round(explicit_pct)) if has_strength else int(round(O.default_amount(f)))
+                    amt_val = int(round(explicit_pct)) if has_strength else int(round(O.default_amount(f, _ipref)))
                     dec[fid] = O.entry("approve", "", amount=amt_val, via="DAW live")
                     dec_changed = True
                 elif has_strength and cur_d.get("decision") == "approve":
@@ -2058,7 +2112,7 @@ def apply_live(srv, body):
             if has_strength:
                 pct, frac = explicit_pct, explicit_frac
             else:
-                pct, frac = _normalize_strength(O.amount_of(dec.get(fid), default=O.default_amount(f)))
+                pct, frac = _normalize_strength(O.amount_of(dec.get(fid), default=O.default_amount(f, _ipref)))
 
             if fid in live_state:
                 try:

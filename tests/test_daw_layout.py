@@ -29,8 +29,9 @@ class FullLayoutOnlyTests(unittest.TestCase):
         # Legacy teacher-gated Simple mode (setLayout/readLayout/simpleHiddenFeatures/HX_TEACHER) stays retired;
         # core DSP/store/mixer/arrange/devices modules never hide capabilities. Only the non-destructive v1.3.2
         # panel/toolbar layout switcher (layout_mode.js) and its UI listeners (assistant.js, emulator.js) may
-        # read HX.layoutMode.isSimple().
-        non_destructive_ui = {"layout_mode.js", "assistant.js", "emulator.js"}
+        # read HX.layoutMode.isSimple() (and review_intake.js, which only picks the short or the full
+        # question screen before a scan).
+        non_destructive_ui = {"layout_mode.js", "assistant.js", "emulator.js", "review_intake.js"}
         for p in sorted((DAW / "js").glob("*.js")):
             src = p.read_text(encoding="utf-8")
             retired_list = ("setLayout", "readLayout", "saveLayout", "simpleHiddenFeatures", "syncSimpleNotice", "layoutSwitch")
