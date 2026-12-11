@@ -185,7 +185,8 @@ class Routes(Home):
         super().tearDown()
 
     def test_get_intake_is_prefilled(self):
-        IN.save("/p/Old.ardour", {"loudness": "loud"})
+        for n in range(3):          # a clear habit (3 of the last 5) beats the genre's usual loudness
+            IN.save("/p/Old%d.ardour" % n, {"loudness": "loud"})
         code, r = DR.handle_get(SV, "/api/dawreview/intake", {})
         self.assertEqual(code, 200)
         self.assertEqual(r["answers"]["loudness"], "loud")

@@ -924,8 +924,8 @@ def handle_get(srv, path, q):
         except RuntimeError:
             session = None
         guess, why = IN.guess_genre(session) if session else ("", "")
-        a = IN.prefilled(session) if session else IN.remembered()
-        return 200, dict(answers=a, genre_guess=guess, genre_why=why, genres=IN.GENRES, taste=IN.taste_view(),
+        a = IN.prefilled(session, guess) if session else IN.remembered()
+        return 200, dict(answers=a, suggest=IN.genre_suggestion(q.get("genre") or a.get("genre") or guess), genre_guess=guess, genre_why=why, genres=IN.GENRES, taste=IN.taste_view(),
                          session=session.name if session else "")
     if path == "/api/dawreview/taste":
         from hypnomix.app import dawintake as IN

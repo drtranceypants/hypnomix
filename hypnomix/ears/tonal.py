@@ -158,6 +158,25 @@ def load_target(name_or_path):
     return json.loads(q.read_text(encoding="utf-8"))
 
 
+def tilt_target(t, db):
+    """A copy of a tonal target tilted by `db`: the lowest band moves by -db and the highest by +db, the bands between in
+    a straight line (a gentle shelf-like lean, never more than `db` either way). 0 returns the target as it is."""
+    import copy
+    t = copy.deepcopy(t)
+    if not db:
+        return t
+    t["name"] = f"{t.get('name', 'target')} (tilt {db:+g} dB)"
+    for kind in ("third", "eight"):
+        bands = t.get(kind) or []
+        n = len(bands)
+        for k, b in enumerate(bands):
+            off = db * (2.0 * k / (n - 1) - 1.0) if n > 1 else 0.0
+            for f in ("mean_db", "low_db", "high_db"):
+                if f in b:
+                    b[f] = round(b[f] + off, 2)
+    return t
+
+
 def target_bands(name_or_path, kind="eight"):
     """The target's bands for a meter: list of {name, centre_hz, lo_hz, hi_hz, mean_db, low_db, high_db}.
     Measure live audio on the same scale with measure(y, sr, loudest=False)[kind]."""
@@ -288,6 +307,7 @@ def main(argv=None):
     c.add_argument("mix")
     c.add_argument("--target", required=True, help="a target name or a target .json")
     c.add_argument("--toward", choices=["edge", "mean"], default="edge", help="move to the range edge or its average")
+    c.add_argument("--intake", metavar="SCAN_DIR", help="a scan folder with the Review's intake.json: its Brightness answer tilts the target by -1 / 0 / +1 dB")
     c.add_argument("--max-db", type=float, default=3.0)
     c.add_argument("--min-db", type=float, default=0.5, help="smaller moves are not proposed")
     c.add_argument("--amount", type=float, default=100.0, help="0-100: scale every proposed move")
@@ -328,6 +348,9 @@ def main(argv=None):
             print(f"plot: {plot(tonal_dir() / f'{_safe(a.name)}.png', t, title=f'Target {a.name}')}")
         return
     t = load_target(a.target)
+    if getattr(a, "intake", None):
+        from hypnomix.workflow import intake as IK
+        t = tilt_target(t, IK.tilt_for(IK.load(a.intake)))
     y, sr = dsp.load(a.mix)
     m = measure(y, sr)
     res, findings = check(m, t, a.toward, a.max_db, a.min_db, a.amount)

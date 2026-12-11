@@ -134,10 +134,43 @@ def remembered():
     return d
 
 
-def prefilled(session):
-    """What the intake shows for this song: its own saved answers, over the remembered defaults."""
+GENRE_DEFAULTS = [      # (words in the genre, loudness, brightness): only pre-filled starting points the person can change
+    (r"hip.?hop|trap|\brap\b|r&b", "loud", "neutral"),
+    (r"ambient|cinematic|downtempo|classical|orchestral", "dynamic", "neutral"),
+    (r"rock|metal|punk", "streaming", "neutral"),
+    (r"folk|acoustic|country|singer|ballad|jazz|soul|blues", "dynamic", "warm"),
+    (r"dubstep|drum ?(&|and) ?bass|dnb|house|dance|trance|techno|edm|electronic|club", "loud", "bright"),
+    (r"pop", "streaming", "neutral"),
+]
+
+
+def genre_suggestion(genre):
+    """{loudness, brightness} that usually suit this genre ({} when the genre is not recognised)."""
+    g = (genre or "").lower()
+    for pat, loud, bright in GENRE_DEFAULTS:
+        if re.search(pat, g):
+            return dict(loudness=loud, brightness=bright)
+    return {}
+
+
+def _habit(field, strong=3):
+    """The person's own most common recent answer for a field when it is clearly a habit (3 of the last 5), else None."""
+    vals = _store().get("recent", {}).get(field)
+    if not isinstance(vals, list) or not vals:
+        return None
+    best = _mode(vals, None)
+    return best if vals.count(best) >= strong else None
+
+
+def prefilled(session, guess=""):
+    """What the intake shows for this song: its own saved answers, over the genre's usual loudness and brightness
+    (unless the person has a clear habit of their own), over the remembered defaults."""
     a = remembered()
     mine = _store().get("songs", {}).get(song_key(session))
+    sug = genre_suggestion((mine or {}).get("genre") or guess)
+    for k, v in sug.items():
+        if _habit(k) is None and not (isinstance(mine, dict) and k in mine):
+            a[k] = v
     if isinstance(mine, dict):
         try:
             a.update(clean(mine))
@@ -151,6 +184,9 @@ def resolve(answers, simple=False):
     """The full answer set for a scan: given fields, else the polish preset (Simple), else the remembered default."""
     a = remembered()
     given = clean(answers)
+    for k, v in genre_suggestion(given.get("genre")).items():       # the genre's usual loudness / brightness, unless the
+        if k not in given and _habit(k) is None:                    # person answered, or has a habit of their own
+            a[k] = v
     if simple:
         pre = POLISH[given.get("polish") or a["polish"]]
         for k, v in (("pitch", pre[2]), ("timing", pre[3])):
@@ -208,22 +244,28 @@ def guess_genre(session):
 
 # ---------------------------------------------------------------- answers -> the tools' own options
 def anchors():
-    """The kept taste traits as {key: value} for the tools: {"lufs": median, "level_vs_lead": {...}, ...}."""
+    """The kept taste traits for the tools: {key: {median, lo, hi}} or {key: {sub: {median, lo, hi}}}."""
     t = atomic.load_json(taste_path(), {}, warn=False)
     if not isinstance(t, dict):
         return {}
     out, kept = {}, t.get("kept", {})
     for tr in t.get("traits", []):
-        if kept.get(tr.get("id"), True) and tr.get("key") and tr.get("value") is not None:
-            if isinstance(tr.get("sub"), str):
-                out.setdefault(tr["key"], {})[tr["sub"]] = tr["value"]
-            else:
-                out[tr["key"]] = tr["value"]
+        if not (kept.get(tr.get("id"), True) and tr.get("key") and tr.get("value") is not None):
+            continue
+        v = dict(median=tr["value"], lo=tr.get("lo", tr["value"]), hi=tr.get("hi", tr["value"]))
+        if isinstance(tr.get("sub"), str):
+            out.setdefault(tr["key"], {})[tr["sub"]] = v
+        else:
+            out[tr["key"]] = v
     return out
 
 
-def toward(default, own, limit=2.0):
-    """A target moved half-way toward the person's own number, never more than `limit` from the default."""
+def toward(default, own, limit=2.0, lo=None, hi=None):
+    """A target moved toward the person's own range: unchanged when it is already inside [lo, hi]; else half-way to the
+    nearest edge (with no range: to their median), never more than `limit` from the default and never past that edge."""
+    from hypnomix.workflow.intake import toward_range
+    if lo is not None and hi is not None:
+        return round(toward_range(default, lo, hi, 0.5, limit), 1)
     return round(default + max(-limit, min(limit, (own - default) / 2.0)), 1)
 
 
@@ -237,8 +279,8 @@ def derive(a):
         prefs["taste"]["timing_amount"] = a["timing_amount"] if a.get("timing_amount") is not None else TIMING_AMOUNT
     an = anchors()
     lufs = a["lufs"] if a.get("lufs") is not None else LOUDNESS[a["loudness"]]
-    if isinstance(an.get("lufs"), (int, float)):
-        lufs = toward(lufs, float(an["lufs"]))
+    if isinstance(an.get("lufs"), dict):
+        lufs = toward(lufs, an["lufs"]["median"], lo=an["lufs"]["lo"], hi=an["lufs"]["hi"])
     notes = [VOCAL_WORDS[a["vocal"]], BRIGHT_WORDS[a["brightness"]]] + ([a["genre"]] if a.get("genre") else [])
     return dict(prefs=prefs, targets={"lufs": lufs}, strength=pre[1], notes=notes, anchors=an)
 
@@ -299,37 +341,42 @@ def traits_from(prof, audio):
     Each: id, group, text, key/sub/value (what a tool may anchor on)."""
     out = []
 
-    def add(i, group, text, key=None, sub=None, value=None):
-        out.append(dict(id=i, group=group, text=text, key=key, sub=sub, value=value))
+    def add(i, group, text, key=None, sub=None, value=None, rng=None):
+        t = dict(id=i, group=group, text=text, key=key, sub=sub, value=value)
+        if rng and rng[0] is not None and rng[1] is not None:
+            t.update(lo=rng[0], hi=rng[1])            # the person's own range: what a tool may move a default toward
+        out.append(t)
+
+    lh = lambda x: (x.get("low"), x.get("high"))      # a taste summary's range across songs
     for k, x in (prof or {}).get("level_vs_lead", {}).items():
         if not x:
             continue
         m, w = x["median"], KIND_WORDS.get(k, k)
         if abs(m) < 0.75:
-            add(f"level:{k}", "Levels", f"Your {w} sit level with your lead vocal.", "level_vs_lead", k, m)
+            add(f"level:{k}", "Levels", f"Your {w} sit level with your lead vocal.", "level_vs_lead", k, m, lh(x))
         else:
             add(f"level:{k}", "Levels", f"Your {w} sit about {abs(m):.0f} dB {'above' if m > 0 else 'below'} your lead vocal.",
-                "level_vs_lead", k, m)
+                "level_vs_lead", k, m, lh(x))
     for k, x in (prof or {}).get("pan_width", {}).items():
         if not x or k == "lead":
             continue
         w = KIND_WORDS.get(k, k)
         if x["median"] >= 0.5:
-            add(f"pan:{k}", "Space", f"You pan {w} wide.", "pan_width", k, x["median"])
+            add(f"pan:{k}", "Space", f"You pan {w} wide.", "pan_width", k, x["median"], lh(x))
         elif x["median"] <= 0.05:
-            add(f"pan:{k}", "Space", f"You keep {w} in the centre.", "pan_width", k, x["median"])
+            add(f"pan:{k}", "Space", f"You keep {w} in the centre.", "pan_width", k, x["median"], lh(x))
         else:
-            add(f"pan:{k}", "Space", f"You pan {w} a little off centre.", "pan_width", k, x["median"])
+            add(f"pan:{k}", "Space", f"You pan {w} a little off centre.", "pan_width", k, x["median"], lh(x))
     for k in ("lead", "harmony"):
         x = (prof or {}).get("reverb_send_db", {}).get(k)
         if x and x["median"] > -60:
             add(f"reverb:{k}", "Ambience", f"Your {KIND_WORDS.get(k, k)} get a reverb send around {x['median']:+.0f} dB.",
-                "reverb_send_db", k, x["median"])
+                "reverb_send_db", k, x["median"], lh(x))
     x = (prof or {}).get("harmony_timing_ms")
     if x:
         feel = "tight" if x["median"] < 25 else "loose and natural"
         add("harmony_timing", "Vocals", f"Your harmonies follow the lead within about {x['median']:.0f} ms, {feel}.",
-            "harmony_timing_ms", None, x["median"])
+            "harmony_timing_ms", None, x["median"], lh(x))
     main = (prof or {}).get("main_chain") or []
     if main:
         add("main_chain", "Chains", "On the master you reach for " + ", ".join(d for d, _ in main[:3]) + ".")
@@ -338,22 +385,94 @@ def traits_from(prof, audio):
     def med(k):
         v = a.get(k)
         return v["median"] if isinstance(v, dict) else None
+
+    def iqr(k):
+        v = a.get(k)
+        return (v.get("p25"), v.get("p75")) if isinstance(v, dict) else None
     if med("integrated_lufs") is not None:
-        add("lufs", "Loudness", f"Your finished songs land around {med('integrated_lufs'):.0f} LUFS.", "lufs", None, med("integrated_lufs"))
+        add("lufs", "Loudness", f"Your finished songs land around {med('integrated_lufs'):.0f} LUFS.", "lufs", None, med("integrated_lufs"), iqr("integrated_lufs"))
     if med("true_peak_dbtp") is not None:
         add("true_peak", "Loudness", f"You leave about {abs(med('true_peak_dbtp')):.1f} dB of true-peak headroom.",
-            "true_peak", None, med("true_peak_dbtp"))
+            "true_peak", None, med("true_peak_dbtp"), iqr("true_peak_dbtp"))
     if med("crest_factor_db") is not None:
         c = med("crest_factor_db")
         add("crest", "Dynamics", f"Your mixes keep a {'punchy' if c >= 12 else 'moderate' if c >= 9 else 'dense'} dynamic range (crest about {c:.0f} dB).",
-            "crest_factor_db", None, c)
+            "crest_factor_db", None, c, iqr("crest_factor_db"))
     if med("spectral_centroid_hz") is not None:
         add("tone", "Tone", f"Your songs centre their tone around {ROUND(med('spectral_centroid_hz')):d} Hz.",
-            "spectral_centroid_hz", None, med("spectral_centroid_hz"))
+            "spectral_centroid_hz", None, med("spectral_centroid_hz"), iqr("spectral_centroid_hz"))
     if med("side_to_mid_db") is not None:
         s = med("side_to_mid_db")
         add("width", "Space", f"Your mixes are {'wide' if s > -8 else 'moderately wide' if s > -14 else 'narrow'} (sides {s:+.0f} dB against the middle).",
-            "side_to_mid_db", None, s)
+            "side_to_mid_db", None, s, iqr("side_to_mid_db"))
+    return out
+
+
+def _kind_of_name(name):
+    """The taste kind of a track from its name, or None (a part that is not one of the kinds taste.py counts)."""
+    n = name.lower()
+    if re.search(r"harm|backing|\bbv\b|choir|double|stack", n):
+        return "harmony"
+    if re.search(r"lead|\bvox\b|vocal|voice|sing", n):
+        return "lead"
+    if re.search(r"drum|kick|snare|\bhat|perc|\btom|cymbal|\boh\b", n):
+        return "drums"
+    if re.search(r"bass|\b808\b|\bsub\b", n):
+        return "bass"
+    if re.search(r"key|piano|gtr|guitar|synth|pad|organ|pluck|rhodes", n):
+        return "keys/guitar/synth"
+    if re.search(r"string|violin|cello|brass|horn|\bfx\b", n):
+        return "strings/other"
+    return None
+
+
+def taste_song_from_project(path):
+    """A taste summary (the shape workflow.taste.song returns) from a REAPER project or HypnoMix Studio session, read
+    through the shared project model: fader, pan and plug-in names per kind of track. Sends are not in that model, so
+    reverb and delay come only from reverb / delay plug-ins on the tracks. Tracks are sorted into kinds by their names."""
+    import collections
+    import math
+    import statistics
+    from hypnomix import project as PJ
+    p = PJ.load(path)
+    db = lambda lin: 20 * math.log10(lin) if lin and lin > 1e-6 else -70.0
+    rows = []
+    for t in p.tracks:
+        if getattr(t, "kind", "") not in ("audio", "midi") or t.muted:
+            continue
+        k = _kind_of_name(t.name)
+        if k is None:
+            continue
+        names = [d.name for d in t.devices]
+        rows.append(dict(kind=k, fader=db(t.volume), pan=float(t.pan), chain=names,
+                         rev=any(re.search(r"reverb|verb", n, re.I) for n in names),
+                         dly=any(re.search(r"delay|echo", n, re.I) for n in names), env=bool(t.envelopes),
+                         comped=bool(getattr(t, "take_lanes", None) and t.comped)))
+    lead = [r for r in rows if r["kind"] == "lead"]
+    if not lead:
+        return dict(song=Path(path).stem, skipped="no lead vocal found by track names")
+    by = collections.defaultdict(list)
+    for r in rows:
+        by[r["kind"]].append(r)
+    med = lambda xs: round(float(statistics.median(xs)), 2)
+    lead_db = med([r["fader"] for r in lead])
+    master = next((t for t in p.tracks if getattr(t, "kind", "") == "master"), None)
+    out = dict(song=Path(path).stem, tempo=round(float(p.tempo or 120), 1), parts={k: len(v) for k, v in by.items()},
+               returns=[], main_chain=[d.name for d in master.devices] if master else [], return_chains={})
+    out["level_vs_lead"] = {k: round(med([r["fader"] for r in v]) - lead_db, 1) for k, v in by.items() if k != "lead"}
+    out["pan_width"] = {k: round(med([abs(r["pan"]) for r in v]), 2) for k, v in by.items()}
+    out["hard_panned"] = {k: round(sum(abs(r["pan"]) >= 0.8 for r in v) / len(v), 2) for k, v in by.items()}
+    hp = [r["pan"] for r in by.get("harmony", [])]
+    out["harmony_spread"] = round(max(hp) - min(hp), 2) if len(hp) >= 2 else None
+    out["reverb_send_db"], out["delay_send_db"] = {}, {}
+    out["chains"] = {k: collections.Counter(n for r in v for n in r["chain"]).most_common(6) for k, v in by.items()}
+    out["insert_reverb"] = {k: round(sum(r["rev"] for r in v) / len(v), 2) for k, v in by.items()}
+    out["insert_delay"] = {k: round(sum(r["dly"] for r in v) / len(v), 2) for k, v in by.items()}
+    out["automated_tracks"] = {k: round(sum(r["env"] for r in v) / len(v), 2) for k, v in by.items()}
+    voc = by.get("lead", []) + by.get("harmony", [])
+    out["vocals_comped"] = round(sum(r["comped"] for r in voc) / len(voc), 2) if voc else None
+    out["vocal_warp_modes"] = {}
+    out["harmony_timing_ms"] = None
     return out
 
 
@@ -414,8 +533,16 @@ def start_training(srv, files):
     def read_set(p):
         def go():
             if p.suffix.lower() != ".als":
-                skipped.append(f"{p.name}: only Ableton sets carry the levels and pans read here")
-                srv.JOB["log"].append(f"skipped {p.name} (only Ableton sets are read for levels and pans)")
+                try:
+                    s = taste_song_from_project(p)
+                except Exception as e:
+                    s = dict(skipped=f"could not be read ({type(e).__name__})")
+                if s.get("skipped"):
+                    skipped.append(f"{p.name}: {s['skipped']}")
+                    srv.JOB["log"].append(f"skipped {p.name}: {s['skipped']}")
+                    return
+                songs.append(s)
+                srv.JOB["log"].append(f"read {p.name} (faders, pans and plug-ins; sends are not read from this kind of project)")
                 return
             from hypnomix.workflow import library as L
             s = (L.read_set(p) or {}).get("taste") or {}

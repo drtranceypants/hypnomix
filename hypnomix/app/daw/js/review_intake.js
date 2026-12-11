@@ -20,12 +20,25 @@
   const OTHER = '__other__';
 
   const I = { loaded: false, loading: false, a: null, guess: '', why: '', genres: [], taste: null, other: false,
-    tasteOpen: false, files: [], tasteBusy: false, tasteMsg: '', err: '', session: '' };
+    touched: {}, tasteOpen: false, files: [], tasteBusy: false, tasteMsg: '', err: '', session: '' };
 
   const isSimple = () => (HX.layoutMode && HX.layoutMode.isSimple ? HX.layoutMode.isSimple()
     : (document.documentElement.dataset.layoutMode !== 'advanced'));
   const api = () => HX.api;
   const base = (p) => String(p || '').split(/[\\/]/).pop();
+
+  /* A new genre pre-fills loudness and brightness with what usually suits it, but only for the two the person has not
+     chosen themselves this time (a suggestion, never an override). */
+  function suggestFor(redraw) {
+    const g = I.a.genre || '';
+    if (!g) return;
+    Promise.resolve(api().get('/api/dawreview/intake?genre=' + encodeURIComponent(g))).then((r) => {
+      const s = (r && r.suggest) || {};
+      if (I.a.genre !== g) return;
+      ['loudness', 'brightness'].forEach((k) => { if (s[k] && !I.touched[k]) { I.a[k] = s[k]; if (k === 'loudness') I.a.lufs = null; } });
+      redraw();
+    }).catch(() => {});
+  }
 
   function load(redraw) {
     if (I.loaded || I.loading) return;
@@ -49,7 +62,7 @@
       h('div.rvi-seg', { role: 'radiogroup', 'aria-label': label, 'data-info': tip || label },
         opts.map(([id, text]) => h('button.rvi-opt' + (cur === id ? '.on' : ''), {
           type: 'button', role: 'radio', 'aria-checked': String(cur === id), 'data-v': id,
-          onclick: () => { I.a[key] = id; if (key === 'pitch') I.a.pitch_amount = null; if (key === 'timing') I.a.timing_amount = null; if (key === 'loudness') I.a.lufs = null; redraw(); },
+          onclick: () => { I.a[key] = id; I.touched[key] = true; if (key === 'pitch') I.a.pitch_amount = null; if (key === 'timing') I.a.timing_amount = null; if (key === 'loudness') I.a.lufs = null; redraw(); },
         }, text))));
   }
 
@@ -63,6 +76,7 @@
         const v = e.target.value;
         if (v === OTHER) { I.other = true; I.a.genre = ''; } else { I.other = false; I.a.genre = v; }
         redraw();
+        suggestFor(redraw);
       },
     }, h('option', { value: '' }, 'Choose…'),
       list.map((g) => h('option', Object.assign({ value: g }, g === cur ? { selected: '' } : {}), g + (g === I.guess ? ' (my guess)' : ''))),
@@ -71,6 +85,7 @@
     const other = I.other ? h('input.rvi-text#rviGenreOther', {
       type: 'text', maxlength: '60', placeholder: 'Type a genre', value: I.a.genre || '', 'aria-label': 'Other genre',
       oninput: (e) => { I.a.genre = e.target.value; },
+      onchange: () => suggestFor(redraw),
     }) : null;
     return h('div.rvi-row', null, h('div.rvi-q', null, 'What kind of music is it?'), h('div.rvi-fields', null, sel, other));
   }

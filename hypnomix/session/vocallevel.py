@@ -540,6 +540,8 @@ def main(argv=None):
     ap.add_argument("--jump", type=A.number(above=0, hi=24), default=1.5)
     ap.add_argument("--upper-under", type=A.number(0, 24), default=1.5)
     ap.add_argument("--keep-ending", type=int, default=2)
+    ap.add_argument("--intake", metavar="SCAN_DIR", help="a scan folder with the Review's intake.json: how far your kept habits "
+                    "put harmonies under the melody moves --upper-under (half-way toward your range, never past it)")
     ap.add_argument("--json")
     ap.add_argument("--apply", help="write the fixes to this NEW set / project")
     ap.add_argument("--group", help="the vocal group track for line evening (default: the melody's group)")
@@ -548,6 +550,9 @@ def main(argv=None):
                          "URL; the address is in the DAW view's engine panel). It must have this very session file "
                          "open. HypnoMix sees the change: the session shows as unsaved; save in HypnoMix Studio to keep it")
     a = ap.parse_args(argv)
+    if a.intake and a.upper_under == 1.5:
+        from hypnomix.workflow import intake as IK
+        a.upper_under = IK.upper_under(IK.load(a.intake), a.upper_under)
     check_paths(a)
     if Path(a.als).suffix.lower() != ".als":
         from hypnomix.workflow import vocallevel_project as VP

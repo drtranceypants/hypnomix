@@ -269,6 +269,7 @@ def main(argv=None):
     ap.add_argument("--vocal-over-band", type=A.number(-60, 60), metavar="DB")
     ap.add_argument("--offset", default="", metavar="ROLE=DB,...")
     ap.add_argument("--keep-level", action="store_true")
+    ap.add_argument("--intake", metavar="SCAN_DIR", help="a scan folder with the Review's intake.json: its Vocal level answer and your kept level habits become role offsets (--offset wins)")
     ap.add_argument("--min-move", type=A.number(0, 60), default=0.5)
     ap.add_argument("--max-move", type=A.number(above=0, hi=60), default=12.0)
     ap.add_argument("--plan", nargs="?", const=True, metavar="SCAN_DIR",
@@ -293,7 +294,12 @@ def main(argv=None):
     t0 = time.time()
     stems, sr, rows = measure(folder)
     options = dict(anchor=a.anchor, vocal_over_band=a.vocal_over_band, offset=a.offset, keep_level=a.keep_level)
-    res = propose(stems, sr, rows, a.anchor, a.vocal_over_band, parse_offsets(a.offset), a.keep_level,
+    from hypnomix.workflow import intake as IK
+    ik = IK.from_args(a)
+    lead = roles.preset("lead_vocal")["level"]
+    offsets = {**IK.role_offsets(ik, {r: roles.preset(r)["level"] - lead for r in ("drums", "bass", "keys", "pad")}),
+               **parse_offsets(a.offset)} if ik else parse_offsets(a.offset)
+    res = propose(stems, sr, rows, a.anchor, a.vocal_over_band, offsets, a.keep_level,
                   a.min_move, a.max_move)
     rng = profile_note(load_profile())
     text = report(folder, res, rng)
