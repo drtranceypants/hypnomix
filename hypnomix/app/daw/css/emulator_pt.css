@@ -1239,10 +1239,8 @@ html[data-emulator="pt"] .strip.master .s-sends {
   box-shadow: inset 0 1px 3px rgba(0, 0, 0, .5);
   padding: 3px 4px;
   gap: 2px;
-  min-height: 68px;
-  height: 68px;
+  min-height: var(--sends-h, auto);
   box-sizing: border-box;
-  overflow: hidden;
 }
 
 html[data-emulator="pt"] .strip .sendrow .label,

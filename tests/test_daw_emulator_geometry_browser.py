@@ -191,7 +191,20 @@ class DawEmulatorGeometryAndHotkeysBrowserTests(unittest.TestCase):
                         const dTop = Math.max(...tops) - Math.min(...tops);
                         const dBot = Math.max(...bots) - Math.min(...bots);
                         const dUni = Math.max(...unities) - Math.min(...unities);
-                        return { ok: dTop <= 2 && dBot <= 2 && dUni <= 2, dTop, dBot, dUni, count: rows.length };
+                        // Also verify mixer meter canvases fill >= 80% of fader height (never stuck at 30px)
+                        let shortMeter = null;
+                        for (const s of strips) {
+                            const f = s.querySelector('.fader');
+                            const m = s.querySelector('canvas.meter');
+                            if (!f || !m) continue;
+                            const fh = f.getBoundingClientRect().height;
+                            const mh = m.getBoundingClientRect().height;
+                            if (fh > 60 && mh < fh * 0.8) {
+                                shortMeter = { fh: Math.round(fh), mh: Math.round(mh) };
+                                break;
+                            }
+                        }
+                        return { ok: dTop <= 2 && dBot <= 2 && dUni <= 2 && !shortMeter, dTop, dBot, dUni, shortMeter, count: rows.length };
                     }""")
                     self.assertTrue(align.get("ok"), f"Emulator {emu} mixer fader/0dB misaligned: {align}")
 

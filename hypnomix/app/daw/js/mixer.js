@@ -2403,6 +2403,14 @@
     if (!S.session) return;
     HX.allTracks().forEach(sync);
   });
+  HX.on('bottom', () => {
+    for (const id in refs) { refs[id]._mw = 0; refs[id]._mh = 0; }
+    raf(syncStripGrid);
+  });
+  HX.on('emulator', () => {
+    for (const id in refs) { refs[id]._mw = 0; refs[id]._mh = 0; }
+    raf(() => raf(syncStripGrid));
+  });
   HX.on('low-latency', () => {
     if (!S.session) return;
     for (const id in refs) {
@@ -2425,8 +2433,9 @@
       const r = refs[id], t = HX.track(id); if (!t) continue;
       if (!HX.isVisible(r.el)) continue;               // a strip scrolled out of view costs nothing
       const cv = r.meter;
-      const w = r._mw || (r._mw = cv.clientWidth);
-      const hh = r._mh || (r._mh = cv.clientHeight);
+      const box = cv.parentElement || cv;
+      const w = r._mw || (r._mw = box.clientWidth || cv.clientWidth);
+      const hh = r._mh || (r._mh = box.clientHeight || cv.clientHeight);
       _visR[visCount] = r;
       _visT[visCount] = t;
       _visCv[visCount] = cv;
