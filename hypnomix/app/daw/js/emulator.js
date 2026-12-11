@@ -2881,8 +2881,35 @@
     const patNum = (toolState.flPattern || 1);
 
     flRackEl.innerHTML = '';
+    const flSwingVal = Number(toolState.flSwing || 0);
+    const flGroupVal = String(toolState.flGroup || 'All');
+    const swingLbl = createEl('span', { className: 'fl-rack-swing-lbl', textContent: 'Swing ' + flSwingVal + '%' });
+    const swingSlider = createEl('input', {
+      type: 'range',
+      className: 'fl-rack-swing',
+      min: '0',
+      max: '100',
+      step: '1',
+      value: String(flSwingVal),
+      'aria-label': 'Channel Rack Swing',
+      onInput: (ev) => {
+        const v = parseInt(ev.target.value, 10) || 0;
+        toolState.flSwing = v;
+        swingLbl.textContent = 'Swing ' + v + '%';
+      },
+    });
+    const grpSel = createEl('select', {
+      className: 'fl-rack-group-sel',
+      'aria-label': 'Channel Rack filter group',
+      onChange: (ev) => {
+        toolState.flGroup = ev.target.value;
+        syncFlChannelRack();
+      },
+    }, ['All', 'Audio', 'MIDI / Synth'].map((g) => createEl('option', { value: g, selected: g === flGroupVal, textContent: g })));
     const hdr = createEl('div', { className: 'fl-rack-hdr' }, [
       createEl('span', { className: 'fl-rack-title', textContent: 'Channel rack — Pattern ' + patNum }),
+      grpSel,
+      createEl('div', { className: 'fl-rack-swing-wrap' }, [swingLbl, swingSlider]),
       createEl('div', { className: 'fl-rack-hdr-ctls' }, [
         createEl('button', {
           type: 'button', className: 'fl-rack-btn', textContent: '− Pat',
@@ -2908,6 +2935,8 @@
     const list = createEl('div', { className: 'fl-rack-rows' });
     tracks.forEach((t, idx) => {
       if (!t || t.isMaster || t.isReturn) return;
+      if (flGroupVal === 'Audio' && t.kind === 'midi') return;
+      if (flGroupVal === 'MIDI / Synth' && t.kind !== 'midi') return;
       const steps = getFlStepsForTrack(t, idx);
       const isSel = t.id === selId;
       const led = createEl('button', {

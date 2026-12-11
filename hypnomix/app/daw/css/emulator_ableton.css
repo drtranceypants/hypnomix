@@ -1601,9 +1601,12 @@ html[data-emulator="ableton"] .strip .pan-stereo-row::before {
   margin-right: auto;
 }
 
-/* Ableton Session View: keep Master scene-row right icon cleanly inside column */
-html[data-emulator="ableton"] .sg-scene-row,
-html[data-emulator="ableton"] .sg-scene {
-  padding-right: 6px;
+/* Ableton Session View: clean Master scene rows (hide non-Live "8 bars" length badge & prevent right-edge icon clipping) */
+html[data-emulator="ableton"] .scene {
+  padding: 0 8px;
   box-sizing: border-box;
+}
+
+html[data-emulator="ableton"] .scene small {
+  display: none !important;
 }

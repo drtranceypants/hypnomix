@@ -451,6 +451,40 @@ html[data-emulator="fl"] .strip .pan-stereo-row::before {
   margin-right: auto;
 }
 
+/* FL Studio Channel Rack: Group filter select + Swing control */
+html[data-emulator="fl"] .fl-rack-group-sel {
+  height: 22px;
+  padding: 0 6px;
+  background: #1b222a;
+  border: 1px solid #3c4856;
+  border-radius: 3px;
+  color: #dce4ee;
+  font-size: 11px;
+}
+
+html[data-emulator="fl"] .fl-rack-swing-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  height: 22px;
+  background: #1b222a;
+  border: 1px solid #323c47;
+  border-radius: 3px;
+}
+
+html[data-emulator="fl"] .fl-rack-swing-lbl {
+  font-size: 10.5px;
+  color: #9aa8b8;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+html[data-emulator="fl"] .fl-rack-swing {
+  width: 64px;
+  accent-color: var(--fl-orange);
+}
+
 /* Keep FL Channel Rack / Session toolbar clean & uncrowded */
 html[data-emulator="fl"] .view-session .hx-width-ctl {
   display: none;

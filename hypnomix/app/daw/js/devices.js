@@ -672,6 +672,7 @@
     _lastChainTrackId = t.id;
     headT.innerHTML = ''; headT.append(h('i', { style: { background: t.color } }), t.name);
     HX.prefs.set('bottom', S.ui.bottom);
+    if (root && root.dataset) root.dataset.emuBottomTab = S.ui.bottom || 'devices';
     HX.$$('button', tabs).forEach((b) => b.classList.toggle('on', b.dataset.b === S.ui.bottom));
     if (chain && chain.children) {
       for (let ci = 0; ci < chain.children.length; ci++) {
