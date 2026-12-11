@@ -1671,6 +1671,42 @@
   }
   HX.renderArrangeHeaders = renderHeaders;
 
+  /* REAPER 7 TCP: FX chain button + I/O route button (lit when the track has an active send or a non-default output) */
+  function appendReaperTcpButtons(t, ctl) {
+    const hasFx = Array.isArray(t.devices) && t.devices.length > 0;
+    const fxBtn = h('button.tog.emu-rpr-fx' + (hasFx ? '.on' : ''), {
+      type: 'button',
+      'aria-label': 'FX Chain for ' + t.name,
+      'data-info': 'Open FX Chain for ' + t.name + ' (F)',
+      onclick: (e) => {
+        e.stopPropagation();
+        if (typeof HX.select === 'function') HX.select(t.id);
+        const appEl = document.getElementById('app');
+        if (appEl && appEl.classList.contains('bottom-min') && typeof HX.toggleBottom === 'function') HX.toggleBottom();
+        if (HX.S && HX.S.ui) HX.S.ui.bottom = 'devices';
+        if (typeof HX.emit === 'function') HX.emit('bottom');
+      },
+    }, 'FX');
+    ctl.append(fxBtn);
+    if (t.isMaster) return;
+    const io = HX.ioRouting && typeof HX.ioRouting.getState === 'function' ? HX.ioRouting.getState(t) : null;
+    const outTo = io && io.audioTo && io.audioTo !== 'master' ? String(io.audioTo) : 'Master';
+    const sends = Array.isArray(t.sends) ? t.sends.filter((sd) => sd && Number.isFinite(sd.db) && sd.db > -60) : [];
+    const routed = outTo !== 'Master' || sends.length > 0;
+    const ioBtn = h('button.tog.emu-rpr-io' + (routed ? '.on' : ''), {
+      type: 'button',
+      'aria-label': 'Routing (I/O) for ' + t.name,
+      'data-info': 'Routing for ' + t.name + ': out to ' + outTo + (sends.length ? ' + ' + sends.length + ' send' + (sends.length === 1 ? '' : 's') : '') + ' · click to open I/O in the Mixer',
+      onclick: (e) => {
+        e.stopPropagation();
+        if (typeof HX.select === 'function') HX.select(t.id);
+        if (HX.ioRouting && typeof HX.ioRouting.setVisible === 'function') HX.ioRouting.setVisible(true);
+        if (typeof HX.setView === 'function') HX.setView('mixer');
+      },
+    }, 'I/O');
+    ctl.append(ioBtn);
+  }
+
   function header(t, cls, trackNum) {
     const r = {};
     const emu = getEmulator();
@@ -1820,23 +1856,7 @@
           r.r = h('button.tog.r', { 'data-info': 'Arm ' + t.name + ' for recording', 'aria-label': 'Record arm ' + t.name, onclick: armClick }, '●');
           ctl.append(r.r);
         }
-        if (emu === 'reaper') {
-          const hasFx = Array.isArray(t.devices) && t.devices.length > 0;
-          const fxBtn = h('button.tog.emu-rpr-fx' + (hasFx ? '.on' : ''), {
-            type: 'button',
-            'aria-label': 'FX Chain for ' + t.name,
-            'data-info': 'Open FX Chain for ' + t.name + ' (F)',
-            onclick: (e) => {
-              e.stopPropagation();
-              if (typeof HX.select === 'function') HX.select(t.id);
-              const appEl = document.getElementById('app');
-              if (appEl && appEl.classList.contains('bottom-min') && typeof HX.toggleBottom === 'function') HX.toggleBottom();
-              if (HX.S && HX.S.ui) HX.S.ui.bottom = 'devices';
-              if (typeof HX.emit === 'function') HX.emit('bottom');
-            },
-          }, 'FX');
-          ctl.append(fxBtn);
-        }
+        if (emu === 'reaper') appendReaperTcpButtons(t, ctl);
         r.ablVol = h('span.val.emu-abl-vol', { 'data-info': 'Volume (dB) · drag, shift = fine, double-click = 0 dB' });
         HX.bindDrag(r.ablVol, () => ({ trackId: t.id, param: 'fader' }), { toPos: HX.dbToPos, fromPos: (p) => Math.round(HX.posToDb(p) * 10) / 10, sens: 0.004, reset: 0, label: (op, v) => t.name + ' volume ' + HX.fmtDb(v) + ' dB' });
         ctl.append(r.ablVol);
@@ -1876,23 +1896,7 @@
           r.r = h('button.tog.r', { 'data-info': 'Arm ' + t.name + ' for recording', 'aria-label': 'Record arm ' + t.name, onclick: armClick }, '●');
           ctl.append(r.r);
         }
-        if (emu === 'reaper') {
-          const hasFx = Array.isArray(t.devices) && t.devices.length > 0;
-          const fxBtn = h('button.tog.emu-rpr-fx' + (hasFx ? '.on' : ''), {
-            type: 'button',
-            'aria-label': 'FX Chain for ' + t.name,
-            'data-info': 'Open FX Chain for ' + t.name + ' (F)',
-            onclick: (e) => {
-              e.stopPropagation();
-              if (typeof HX.select === 'function') HX.select(t.id);
-              const appEl = document.getElementById('app');
-              if (appEl && appEl.classList.contains('bottom-min') && typeof HX.toggleBottom === 'function') HX.toggleBottom();
-              if (HX.S && HX.S.ui) HX.S.ui.bottom = 'devices';
-              if (typeof HX.emit === 'function') HX.emit('bottom');
-            },
-          }, 'FX');
-          ctl.append(fxBtn);
-        }
+        if (emu === 'reaper') appendReaperTcpButtons(t, ctl);
       }
       if (!t.isReturn) {
         r.bta = h('button.tog.bta', {

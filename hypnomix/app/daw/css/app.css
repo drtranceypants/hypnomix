@@ -9089,3 +9089,6 @@ footer.status .ptog.gen-pill.on {
 /* Wave 34: Master strip footer baseline — name/volume rows line up with channel & return strips
    (Master has fewer footer rows, so bottom-justifying pushed its name a row lower) */
 .view-mixer .strip.master .s-foot { justify-content: flex-start; }
+
+/* PT Mix Master Fader pan placeholder (only shown by emulator_pt.css) */
+.strip .pt-master-pan-ph { display: none; }

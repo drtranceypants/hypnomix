@@ -715,3 +715,33 @@ html[data-emulator="fl"] footer.status {
   background: #1a2026;
   border-top: 1px solid var(--line);
 }
+
+/* Wave 35: FL Channel Rack compact pan knob (orange indicator, -135°..+135° sweep) */
+html[data-emulator="fl"] .fl-rack-pan {
+  --fl-pan: 0;
+  position: relative;
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 38%, #4a5561 0%, #2a323b 62%, #161c22 100%);
+  border: 1px solid #0c1015;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.06), inset 0 1px 1px rgba(255, 255, 255, 0.12);
+  cursor: ns-resize;
+}
+html[data-emulator="fl"] .fl-rack-pan::after {
+  content: '';
+  position: absolute;
+  left: calc(50% - 1px);
+  top: 2px;
+  width: 2px;
+  height: 6px;
+  border-radius: 1px;
+  background: var(--fl-orange);
+  transform-origin: 1px 6px;
+  transform: rotate(calc(var(--fl-pan) * 135deg));
+}
+html[data-emulator="fl"] .fl-rack-pan:focus-visible {
+  outline: 2px solid var(--fl-orange);
+  outline-offset: 1px;
+}

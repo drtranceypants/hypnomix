@@ -1666,3 +1666,12 @@ html[data-emulator="pt"] #devices .dev-head .rack-chains-toggle {
     padding: 2px 6px;
   }
 }
+
+/* Wave 35: PT Mix Master Fader I/O baseline — blank input row + pan placeholder (both invisible)
+   keep its Output + automation rows level with the channel strips' I/O section */
+html[data-emulator="pt"] .strip.master .pt-io-ph { visibility: hidden; }
+html[data-emulator="pt"] .strip.master .pt-master-pan-ph {
+  display: block;
+  visibility: hidden;
+  min-height: calc(44px * min(1.2, var(--ui-scale, 1)));
+}

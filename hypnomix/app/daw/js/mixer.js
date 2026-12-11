@@ -1878,11 +1878,13 @@
     const ptOutLbl = 'Out 1-2';
     const ptAutoLbl = String((t.autoMode || 'read')).toLowerCase();
     const ptIoSec = h('div.pt-strip-io', { 'data-mx-sec': 'pt-io', 'aria-label': t.name + ' Pro Tools I/O and Automation' },
-      !t.isMaster ? h('div.pt-io-row', { title: 'Input: ' + ptInLbl }, h('span.pt-io-k', null, 'I'), h('span.pt-io-v', null, ptInLbl)) : null,
+      !t.isMaster ? h('div.pt-io-row', { title: 'Input: ' + ptInLbl }, h('span.pt-io-k', null, 'I'), h('span.pt-io-v', null, ptInLbl)) : h('div.pt-io-row.pt-io-ph', { 'aria-hidden': 'true' }, h('span.pt-io-k', null, 'I'), h('span.pt-io-v', null, '')),
       h('div.pt-io-row', { title: 'Output: ' + ptOutLbl }, h('span.pt-io-k', null, 'O'), h('span.pt-io-v', null, ptOutLbl)),
       h('div.pt-auto-pill', { title: 'Automation Mode: ' + ptAutoLbl }, ptAutoLbl)
     );
     sp.append(ptIoSec);
+    /* PT Mix: the Master Fader has no input or pan, so blank placeholders keep its Output/automation rows on the channel I/O baseline */
+    if (t.isMaster) sp.append(h('div.s-pan.pt-master-pan-ph', { 'aria-hidden': 'true' }));
     if (!t.isMaster) {
       const isSplit = t.panMode === 'split';
       r.panModeBtn = h('button.pan-mode-btn' + (isSplit ? '.on' : ''), {

@@ -426,3 +426,20 @@ html[data-emulator="reaper"] .th .tog.emu-rpr-fx.on {
   border-color: var(--rpr-teal);
   color: var(--rpr-teal);
 }
+
+/* Wave 35: REAPER 7 TCP I/O route button (teal when the track has sends or a custom output) */
+html[data-emulator="reaper"] .th .tog.emu-rpr-io {
+  min-width: 26px;
+  padding: 0 4px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  background: #23282e;
+  border: 1px solid #39414a;
+  color: #9ba6b2;
+}
+html[data-emulator="reaper"] .th .tog.emu-rpr-io.on {
+  background: color-mix(in srgb, var(--rpr-teal) 16%, #1d2228);
+  border-color: color-mix(in srgb, var(--rpr-teal) 70%, #39414a);
+  color: var(--rpr-teal);
+}

@@ -484,7 +484,7 @@ html[data-emulator="logic"] #logicInspectorPane .emu-insp-hdr {
 
 /* Uniform Logic Mixer strip horizontal alignment & clean 11px channel names */
 html[data-emulator="logic"] .strip .s-ins {
-  min-height: calc(94px * var(--ui-scale)) !important;
+  min-height: var(--ins-h, auto) !important; /* Wave 35: hug the tallest strip's Audio FX stack (no dead gap above Sends) */
 }
 
 html[data-emulator="logic"] .strip.return .s-sends {
@@ -1689,4 +1689,15 @@ html[data-emulator="logic"] .mx-bar .mx-cpu-tog,
 html[data-emulator="logic"] .mx-bar .mx-xf-tog,
 html[data-emulator="logic"] .mx-bar .hx-width-ctl {
   display: none !important;
+}
+
+/* Wave 35: Logic return & Stereo Out readouts share the channel strips' baseline
+   (bottom-justified short footers used to drop their dB readouts a row lower) */
+html[data-emulator="logic"] .view-mixer .strip.return .s-foot,
+html[data-emulator="logic"] .view-mixer .strip.master .s-foot {
+  justify-content: flex-start;
+}
+html[data-emulator="logic"] .view-mixer .strip.master .s-foot {
+  min-height: var(--foot-h, 36px);
+  padding-top: 3px;
 }

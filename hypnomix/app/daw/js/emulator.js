@@ -2855,6 +2855,19 @@
     return flRackSteps[t.id];
   }
 
+  /* keep FL Channel Rack pan knobs turning live while a pan is dragged (rack rows only rebuild on session changes) */
+  if (typeof HX.on === 'function') {
+    HX.on('param', (op) => {
+      if (!op || op.param !== 'pan' || !flRackEl || flRackEl.hidden) return;
+      const k = flRackEl.querySelector('.fl-rack-pan[data-track-id="' + String(op.trackId).replace(/"/g, '') + '"]');
+      const tr = k && typeof HX.track === 'function' ? HX.track(op.trackId) : null;
+      if (!k || !tr) return;
+      const v = typeof tr.pan === 'number' ? tr.pan : 0;
+      k.style.setProperty('--fl-pan', String(v));
+      k.setAttribute('aria-valuenow', String(v));
+    });
+  }
+
   function syncFlChannelRack() {
     const cur = get();
     const curView = (HX.S && HX.S.ui && HX.S.ui.view) || '';
@@ -2955,6 +2968,17 @@
           if (typeof HX.edit === 'function') HX.edit({ trackId: t.id, param: 'fader' }, db, t.name + ' volume');
         },
       });
+      const panVal = typeof t.pan === 'number' ? t.pan : 0;
+      const panKnob = createEl('span', {
+        className: 'fl-rack-pan', role: 'slider', tabindex: '0',
+        'aria-label': t.name + ' pan', 'aria-valuemin': '-1', 'aria-valuemax': '1', 'aria-valuenow': String(panVal),
+        'data-track-id': t.id,
+        title: 'Pan ' + (HX.fmtPan ? HX.fmtPan(panVal) : panVal) + ' · drag up/down, double-click = centre',
+      });
+      panKnob.style.setProperty('--fl-pan', String(panVal));
+      if (typeof HX.bindDrag === 'function') {
+        HX.bindDrag(panKnob, () => ({ trackId: t.id, param: 'pan' }), { min: -1, max: 1, sens: 0.01, step: 0.02, reset: 0, label: (op, v) => t.name + ' pan ' + (HX.fmtPan ? HX.fmtPan(v) : v) });
+      }
       const mixNum = createEl('span', { className: 'fl-rack-mixnum', title: 'Mixer Track ' + (idx + 1), textContent: String(idx + 1) });
       const chBtn = createEl('button', {
         type: 'button',
@@ -2978,7 +3002,7 @@
       }
 
       list.appendChild(createEl('div', { className: 'fl-rack-row' + (isSel ? ' sel' : '') }, [
-        led, vol, mixNum, chBtn, stepGrid,
+        led, panKnob, vol, mixNum, chBtn, stepGrid,
       ]));
     });
     flRackEl.appendChild(list);
