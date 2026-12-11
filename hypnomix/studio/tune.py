@@ -48,6 +48,7 @@ import soundfile as sf
 import librosa
 
 from hypnomix.studio import chords as CH
+from hypnomix.studio import harmony as HM
 
 SR_A = 22050          # analysis sample rate
 HOP = 220             # ~10 ms analysis hop at 22.05 kHz
@@ -144,23 +145,131 @@ def track_pitch(y, sr):
     return midi
 
 
-def _track_pitch(y, sr):
+_VITERBI_LOCK = __import__("threading").Lock()
+
+
+def _banded_viterbi_kernel():
+    """The max-product pass of pYIN's Viterbi decoder for a sparse (banded) transition matrix, compiled once."""
+    global _BANDED
+    if _BANDED is None:
+        from numba import njit
+
+        def run(log_prob, col_ptr, col_idx, col_val, log_eps, log_p_init):
+            n_steps, n_states = log_prob.shape
+            value = np.empty((n_steps, n_states))
+            ptr = np.zeros((n_steps, n_states), dtype=np.uint16)
+            value[0] = log_prob[0] + log_p_init
+            for t in range(1, n_steps):
+                prev = value[t - 1]
+                g = 0                                    # the first best state anywhere (a zero transition costs log_eps)
+                for k in range(1, n_states):
+                    if prev[k] > prev[g]:
+                        g = k
+                gv = prev[g] + log_eps
+                for j in range(n_states):
+                    best_k = -1
+                    best_v = -np.inf
+                    for q in range(col_ptr[j], col_ptr[j + 1]):
+                        k = col_idx[q]
+                        v = prev[k] + col_val[q]
+                        if v > best_v:
+                            best_v = v
+                            best_k = k
+                    if gv > best_v or (gv == best_v and g < best_k):
+                        best_v = gv
+                        best_k = g
+                    ptr[t, j] = best_k
+                    value[t, j] = log_prob[t, j] + best_v
+            state = np.zeros(n_steps, dtype=np.uint16)
+            best = 0
+            for k in range(1, n_states):
+                if value[n_steps - 1, k] > value[n_steps - 1, best]:
+                    best = k
+            state[n_steps - 1] = best
+            for t in range(n_steps - 2, -1, -1):
+                state[t] = ptr[t + 1, state[t + 1]]
+            return state
+        try:
+            _BANDED = njit(cache=True)(run)          # compiled once per install (about 10 s), then loaded from the cache
+        except Exception:                            # a read-only install: compile in memory each run
+            _BANDED = njit(run)
+    return _BANDED
+
+
+_BANDED = None
+
+
+def banded_viterbi(prob, transition, p_init=None, return_logp=False):
+    """librosa.sequence.viterbi for pYIN, the same path to the last bit, about ten times faster: pYIN's transition matrix only
+    lets the pitch move a few bins a frame, so most of it is zero, and a zero entry is only ever chosen when it is the best
+    state anywhere (checked once per frame) instead of for every pair of states. Anything else goes to librosa's own."""
+    from hypnomix.studio import tune as _self
+    orig = _self._ORIG_VITERBI
+    lead = prob.shape[:-2]
+    if return_logp or int(np.prod(lead)) != 1 or transition.shape[0] > 65535:
+        return orig(prob, transition, p_init=p_init, return_logp=return_logp)
+    prob = prob.reshape(prob.shape[-2:])                # pYIN passes (1, states, frames) for one channel
+    from librosa.util import tiny
+    n_states = prob.shape[0]
+    eps = tiny(prob)
+    if p_init is None:
+        p_init = np.full(n_states, 1.0 / n_states)
+    log_trans = np.log(transition + eps)
+    log_prob = np.log(prob + eps)
+    log_p_init = np.log(p_init + eps)
+    log_eps = float(np.log(0.0 + eps))
+    nz = transition.T != 0                            # column j: the states it can be reached from
+    col_ptr = np.concatenate(([0], np.cumsum(nz.sum(1)))).astype(np.int64)
+    rows, cols = np.nonzero(nz)                       # row-major over transition.T: ascending k for every j
+    col_idx = cols.astype(np.int64)
+    col_val = log_trans.T[rows, cols].astype(np.float64)
+    if col_val.size and col_val.min() <= log_eps:
+        return orig(prob, transition, p_init=p_init)
+    try:
+        state = _banded_viterbi_kernel()(np.ascontiguousarray(log_prob.T), col_ptr, col_idx, col_val, log_eps, log_p_init)
+    except Exception:                                 # no numba, or it cannot compile here: librosa's own pass
+        return orig(prob[None] if lead else prob, transition, p_init=p_init)
+    return state.reshape(lead + state.shape)
+
+
+_ORIG_VITERBI = None
+
+
+def _pyin_region(seg):
+    """Pitch (MIDI, NaN where unvoiced) of one sounding stretch at SR_A: pYIN (coarse, 10-cent bins) decides voicing and
+    octave; YIN gives the exact pitch. pYIN runs with the banded Viterbi pass above (HYPNOMIX_TUNE_FAST_VITERBI=0: librosa's)."""
+    import os
+    global _ORIG_VITERBI
+    fast = os.environ.get("HYPNOMIX_TUNE_FAST_VITERBI", "1") != "0"
+    with _VITERBI_LOCK:
+        if _ORIG_VITERBI is None:
+            _ORIG_VITERBI = librosa.sequence.viterbi
+        if fast:
+            librosa.sequence.viterbi = banded_viterbi
+        try:
+            f0, voiced, prob = librosa.pyin(seg, fmin=65, fmax=1100, sr=SR_A, frame_length=FRAME,
+                                            hop_length=HOP, center=True)
+        finally:
+            librosa.sequence.viterbi = _ORIG_VITERBI
+    fine = librosa.yin(seg, fmin=65, fmax=1100, sr=SR_A, frame_length=FRAME, hop_length=HOP, center=True)
+    coarse_m = librosa.hz_to_midi(np.nan_to_num(f0, nan=1.0))
+    fine_m = librosa.hz_to_midi(np.maximum(fine[: len(f0)], 1.0))
+    best = np.where(np.abs(fine_m - coarse_m) < 0.5, fine_m, coarse_m)
+    return fold_octave_slips(np.where(voiced & (prob > 0.3), best, np.nan))
+
+
+def _track_pitch(y, sr, regions=None, base=None):
+    """The pitch track of `y`. `regions`: only these stretches (seconds; default every sounding one), written over a copy of
+    `base` (default all NaN)."""
     ya = librosa.resample(y, orig_sr=sr, target_sr=SR_A) if sr != SR_A else y
     n_frames = 1 + len(ya) // HOP
-    midi = np.full(n_frames, np.nan)
-    for a, b in active_regions(y, sr):
+    midi = np.full(n_frames, np.nan) if base is None else np.array(base, float, copy=True)
+    for a, b in (active_regions(y, sr) if regions is None else regions):
         i0, i1 = int(a * SR_A), int(b * SR_A)
         seg = ya[i0:i1]
         if len(seg) < FRAME * 2:
             continue
-        # pYIN (coarse, 10-cent bins) decides voicing and octave; YIN gives the exact pitch
-        f0, voiced, prob = librosa.pyin(seg, fmin=65, fmax=1100, sr=SR_A, frame_length=FRAME,
-                                        hop_length=HOP, center=True)
-        fine = librosa.yin(seg, fmin=65, fmax=1100, sr=SR_A, frame_length=FRAME, hop_length=HOP, center=True)
-        coarse_m = librosa.hz_to_midi(np.nan_to_num(f0, nan=1.0))
-        fine_m = librosa.hz_to_midi(np.maximum(fine[: len(f0)], 1.0))
-        best = np.where(np.abs(fine_m - coarse_m) < 0.5, fine_m, coarse_m)
-        m = fold_octave_slips(np.where(voiced & (prob > 0.3), best, np.nan))
+        m = _pyin_region(seg)
         k0 = i0 // HOP
         k1 = min(n_frames, k0 + len(m))
         midi[k0:k1] = m[: k1 - k0]
@@ -439,6 +548,17 @@ def choose_targets(notes, tuning_c, key, guide_midi, a):
                     pick, why = inscale[0], "in key"
                 else:
                     pick, why = round(c), "nearest"
+        H = getattr(a, "_harmony", None) if getattr(a, "targets", "harmony") == "harmony" else None
+        verdict, hsug = None, None
+        if H is not None and why != "fits the lead":
+            # the harmony timeline decides: a chord tone, then a note of the section's key, then the nearest; a clash with a
+            # clearly read chord or key is asked about, and a note where nothing is read clearly is left as sung
+            chord_h, cc, kpcs, kc = HM.at(H, n["t0"], n["t1"])
+            if a.key or getattr(a, "_scales", None):         # the person's key (or section map) is the key, fully sure
+                kpcs, kc = frozenset(scale), 1.0
+            pick, why, verdict, hsug = HM.choose(c, chord_h, cc, kpcs, kc)
+            n["chord_conf"], n["key_conf"] = round(cc, 2), round(kc, 2)
+            n["chord_h"] = sorted(chord_h)
         n["target"] = pick + off
         n["why"] = why
         n["cents"] = (n["centre"] - n["target"]) * 100
@@ -447,14 +567,29 @@ def choose_targets(notes, tuning_c, key, guide_midi, a):
             n["action"] = "hold"   # the key there is unsure and unanswered, and this is the disputed note
         elif abs(n["cents"]) < a.tolerance:
             n["action"] = "ok"
-        elif (len(cand) == 2 and why == "nearest") or abs(n["cents"]) > a.max:
+        elif verdict is None and ((len(cand) == 2 and why == "nearest") or abs(n["cents"]) > a.max):
             n["action"] = "flag"   # halfway between two notes and nothing says which was meant
+        elif verdict is not None and abs(n["cents"]) > a.max and not (
+                verdict == "fix" and why in ("chord tone", "in key") and abs(n["cents"]) <= getattr(a, "confirmed_max", 0.0)):
+            n["action"] = "flag"   # further off than --max, and the harmony does not confirm where it belongs
+        elif verdict == "unclear":
+            n["action"] = "unclear"
+        elif verdict == "ask":
+            n["action"] = "ask"
         else:
             n["action"] = "fix"
         # the chord under the note: a target that clashes with it while the other neighbour fits is asked about
         ch = getattr(a, "_chords", None)
         n["chord"], n["suggest"] = [], None
-        if ch is not None and n["action"] in ("fix", "flag"):
+        if verdict is not None:
+            n["chord"] = n.get("chord_h", [])
+            if hsug is not None:
+                n["suggest"] = hsug + off
+            elif n["action"] == "flag" and n["chord"]:
+                fits = [x for x in (math.floor(c), math.ceil(c)) if x % 12 in n["chord"]]
+                if len(set(fits)) == 1:
+                    n["suggest"] = fits[0] + off
+        elif ch is not None and n["action"] in ("fix", "flag"):
             other = pick + (1 if c > pick else -1) if abs(c - pick) > 1e-6 else None
             v, pcs, sug = CH.verdict(pick, other, ch, n["t0"], n["t1"])
             n["chord"] = pcs
@@ -477,8 +612,29 @@ def choose_targets(notes, tuning_c, key, guide_midi, a):
         sure = 1.0 if ans is not None else float(n.get("sure", 1.0))
         if n["action"] == "fix" and sure < 0.25:
             n["action"] = "unsure"
-        n["shift"] = -n["cents"] / 100 * a.amount * sure if n["action"] == "fix" else 0.0
+        # a short note (a passing note, an ornament, a run) is heard less exactly and carries the style: it keeps its pitch,
+        # and a note of medium length is pulled part of the way (your own answer is trusted whatever its length)
+        lw = 1.0 if ans is not None else length_weight(n["t1"] - n["t0"], getattr(a, "ornament", 0.0), getattr(a, "full_length", 0.0))
+        if n["action"] == "fix" and lw <= 0.0:
+            n["action"] = "short"
+        n["weight"] = sure * lw
+        n["shift"] = -n["cents"] / 100 * a.amount * sure * lw if n["action"] == "fix" else 0.0
     return notes
+
+
+CONFIRMED_MAX_C = 45.0  # a note this far off is pulled when the chord or key under it confirms the target (else --max)
+ORNAMENT_S = 0.15     # notes shorter than this keep their pitch (passing notes, ornaments, runs)
+FULL_LENGTH_S = 0.40  # from this long, a note gets the whole pull; in between, from half of it up
+
+
+def length_weight(dur, ornament=ORNAMENT_S, full=FULL_LENGTH_S):
+    """Share of the pull a note of `dur` seconds gets: 0 under `ornament`, then from 0.5 rising to 1 at `full`.
+    ornament=0 and full=0 give every note the whole pull (the behaviour before 2026-12-11)."""
+    if dur < ornament:
+        return 0.0
+    if full <= ornament or dur >= full:
+        return 1.0
+    return 0.5 + 0.5 * (dur - ornament) / (full - ornament)
 
 
 def parse_note_answers(items):
@@ -811,8 +967,23 @@ def lag_env(ref, y, sr, max_s=0.25):
 
 
 # ---------------------------------------------------------------- report
-def verify(out_mono, sr, notes):
-    midi2 = track_pitch(out_mono, sr)
+def verify(out_mono, sr, notes, midi=None, orig_mono=None):
+    """The pitch of every note after correction. With the take's own pitch track and audio, only the sounding stretches
+    that hold a changed sample are tracked again (everything else is the original audio bit for bit, so its pitch is too)."""
+    if midi is not None and orig_mono is not None and len(orig_mono) == len(out_mono):
+        diff = np.flatnonzero(out_mono != orig_mono)
+        regs = []
+        if len(diff):
+            for a, b in active_regions(orig_mono, sr):
+                i0, i1 = int(a * sr), int(b * sr)
+                k = np.searchsorted(diff, i0)
+                if k < len(diff) and diff[k] < i1:
+                    regs.append((a, b))
+        midi2 = _track_pitch(out_mono, sr, regions=regs, base=midi)
+        if len(midi2) != len(midi):
+            midi2 = track_pitch(out_mono, sr)
+    else:
+        midi2 = track_pitch(out_mono, sr)
     for nt in notes:
         c = note_centre(midi2[nt["k0"]:nt["k1"]])[0] - nt["target"]
         nt["after"] = float((c - 12 * round(c / 12)) * 100)          # a whole octave off is the tracker, not the singer
@@ -832,12 +1003,17 @@ def write_report(path, notes, tuning_c, key, keysrc, a, lag=None):
              + ("".join(f"\n  {lab}" for _, _, _, lab, _ in a._scales) if getattr(a, "_scales", None) else "")
              + (f"\n  OPEN QUESTIONS (the disputed notes are left as sung there until answered): {'; '.join(a._open)}"
                 if getattr(a, "_open", None) else ""),
-             f"amount {a.amount:g}, tolerance {a.tolerance:g} cents, max {a.max:g} cents, drift {a.drift:g}",
+             f"amount {a.amount:g}, tolerance {a.tolerance:g} cents, max {a.max:g} cents ({getattr(a, 'confirmed_max', 0):g} when the "
+             f"harmony confirms the target), drift {a.drift:g}, "
+             f"short notes under {getattr(a, 'ornament', 0):g} s kept (full pull from {getattr(a, 'full_length', 0):g} s), "
+             f"targets: {'harmony (chord tone > key > nearest)' if getattr(a, '_harmony', None) is not None and getattr(a, 'targets', '') == 'harmony' else 'nearest + chord check'}",
              f"before: {summarise(notes)}"]
     if any("after" in n for n in notes):
         lines.append(f"after:  {summarise(notes, 'after')}")
     if lag is not None:
         lines.append(f"timing: {lag}")
+    if getattr(a, "_nat", None):
+        lines.append(a._nat)
     lines.append("")
     lines.append(f"{'time':>8}  {'len':>5}  {'sung':>5} -> {'target':<6} {'cents':>6}  {'after':>6}  action")
     for n in notes:
@@ -847,9 +1023,11 @@ def write_report(path, notes, tuning_c, key, keysrc, a, lag=None):
                "flag": "FLAG: between two notes, left alone",
                "unsure": "UNSURE: too short or unsteady to measure, left alone",
                "hold": "HOLD: disputed note, key unsure here, left as sung",
-               "ask": "ASK: target clashes with the chord, left as sung"}[n["action"]]
-        if n["action"] == "fix" and n.get("sure", 1.0) < 0.999 and n["why"] != "your answer":
-            act += f" (less sure of this one: {n['sure']:.0%} of the move)"
+               "ask": "ASK: target clashes with the chord, left as sung",
+               "unclear": "UNCLEAR: no chord or key read clearly here, left as sung",
+               "short": "SHORT: passing note or ornament, left as sung"}[n["action"]]
+        if n["action"] == "fix" and n.get("weight", n.get("sure", 1.0)) < 0.999 and n["why"] != "your answer":
+            act += f" (short or less steady: {n.get('weight', n.get('sure', 1.0)):.0%} of the move)"
         if n.get("out_of_key") and n["action"] != "hold":
             act += " [out of key]"
         if n.get("chord"):
@@ -880,7 +1058,9 @@ def write_json(path, a, notes, tuning_c, key, keysrc):
         fix=f"tune {nfix} notes ({a.amount:.0%} of the way), {len(flags)} ambiguous notes flagged for your ear"
             + (f", {sum(n['action'] == 'hold' for n in notes)} left as sung where the key is unsure (answer the key "
                "question to tune them)" if any(n["action"] == "hold" for n in notes) else "")
-            + (f", {len(asks)} notes ASKED: the nearest note clashes with the chord underneath (your call)" if asks else ""),
+            + (f", {len(asks)} notes ASKED: the nearest note clashes with the chord underneath (your call)" if asks else "")
+            + (f", {sum(n['action'] == 'unclear' for n in notes)} left as sung where the harmony is unclear"
+               if any(n["action"] == "unclear" for n in notes) else ""),
         applies="audio", input=str(a.input))
     Path(path).write_text(json.dumps({
         "tool": "tune", "input": str(a.input), "tuning_cents": round(tuning_c, 1),
@@ -958,6 +1138,21 @@ def main():
                     help="send whole phrases through the shifter (old behaviour); default replaces only moved notes")
     ap.add_argument("--max", type=float, default=25.0, help="never move a note more than this many cents (25: no note becomes another)")
     ap.add_argument("--drift", type=float, default=0.0, help="also flatten slow drift inside notes, 0-1 (0)")
+    ap.add_argument("--ornament", type=float, default=ORNAMENT_S, metavar="SECONDS",
+                    help=f"notes shorter than this keep their pitch: passing notes, ornaments, runs ({ORNAMENT_S:g}; 0 = move them too)")
+    ap.add_argument("--full-length", type=float, default=FULL_LENGTH_S, metavar="SECONDS",
+                    help=f"notes this long get the whole pull, shorter ones from half of it up ({FULL_LENGTH_S:g}; 0 = every note the "
+                         "whole pull, as before 2026-12-11)")
+    ap.add_argument("--confirmed-max", type=float, default=CONFIRMED_MAX_C, metavar="CENTS",
+                    help=f"with the harmony timeline: a note up to this far off is still pulled (by --amount) when a clearly read "
+                         f"chord or key confirms its target ({CONFIRMED_MAX_C:g}; 0 = such notes are flagged past --max, as before "
+                         "2026-12-11)")
+    ap.add_argument("--targets", choices=("harmony", "nearest"), default="harmony",
+                    help="harmony (default when --chords gives an instrumental or a harmony .npz): chord tone, then the key of the "
+                         "section, then the nearest, asking on a clash and leaving notes where the harmony is unclear; nearest: the "
+                         "nearest semitone with the plain chord check (the behaviour before 2026-12-11)")
+    ap.add_argument("--bpm", type=float, help="the song's tempo, for the half-bar harmony grid of --chords INSTRUMENTAL.wav "
+                    "(none: a grid of half a second)")
     ap.add_argument("--tuning", type=float, help="song tuning in cents from A=440 (default: measured)")
     ap.add_argument("--ref", help="the song's mix or instrumental: measure tuning and key from it (recommended)")
     ap.add_argument("--json", metavar="OUT.json", help="also write a summary + the notes as JSON")
@@ -1030,6 +1225,14 @@ def main():
                      "(the song without vocals) or --ref MIX.wav, or --no-chord-check")
         else:
             print("note: no --chords or --ref, so the chord under each note is not checked")
+    a._harmony = None
+    if a.chords and a.targets == "harmony":
+        a._harmony = HM.load(a.chords)
+        if a._harmony is None and not str(a.chords).endswith(".npz"):
+            print("reading the harmony (chord and key for every half bar)…")
+            a._harmony = HM.frames(HM.read(a.chords, bpm=a.bpm))
+        if a._harmony is not None:
+            a._chord_src += ", harmony timeline (chord tone > key > nearest)"
     if a._chords is not None:
         print(f"chord check: {a._chord_src}")
     choose_targets(notes, tuning_c, key, guide, a)
@@ -1072,19 +1275,30 @@ def main():
           + (f" (lining up changed a correction's pitch by at most {lags[1]:.1f} cents)" if lags[1] >= 0.05 else "") \
           + (f"; {lags[2]} joins could not be lined up and are plain crossfades" if lags[2] else "")
     print("checking the result…")
-    midi2 = verify(out.mean(1), sr, notes)
+    midi2 = verify(out.mean(1), sr, notes, midi, y)
+    try:                                       # did it stay natural: vibrato, jitter, slides, voice colour, joins
+        from hypnomix.ears import naturalness as NAT
+        a._nat = NAT.line(NAT.compare(y, out.mean(1), sr, notes, midi, midi2))
+    except Exception as e:                     # a measurement, never a reason to fail the correction
+        a._nat = f"naturalness: not measured ({type(e).__name__})"
     head = write_report(report_path, notes, tuning_c, key, keysrc, a, lag)
     plot(str(out_path.with_suffix(".png")), midi, midi2, notes, out_path.stem)
     print("\n".join(head))
+    if getattr(a, "_nat", None):
+        print(a._nat)
     nfix = sum(n["action"] == "fix" for n in notes)
     nflag = sum(n["action"] == "flag" for n in notes)
     nhold = sum(n["action"] == "hold" for n in notes)
     nask = sum(n["action"] == "ask" for n in notes)
     nuns = sum(n["action"] == "unsure" for n in notes)
+    nunc = sum(n["action"] == "unclear" for n in notes)
+    nshort = sum(n["action"] == "short" for n in notes)
     print(f"{len(notes)} notes: {nfix} moved, {nflag} flagged (left alone)"
           + (f", {nhold} held as sung (disputed note where the key is unsure)" if nhold else "")
           + (f", {nask} ASKED and left as sung (the nearest note clashes with the chord; answer with --note-answer)" if nask else "")
-          + (f", {nuns} too short or unsteady to measure (left alone)" if nuns else "") + ".")
+          + (f", {nuns} too short or unsteady to measure (left alone)" if nuns else "")
+          + (f", {nshort} short passing notes or ornaments kept as sung" if nshort else "")
+          + (f", {nunc} left as sung where the harmony is unclear" if nunc else "") + ".")
     print(f"{untouched:.0%} of the take is the original audio, bit for bit"
           + (" (--whole-phrases: every phrase with a moved note went through the shifter)" if a.whole_phrases
              else " (only moved notes are replaced)"))

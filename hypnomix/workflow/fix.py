@@ -1354,9 +1354,11 @@ def main():
         from hypnomix.studio import chords as CHD
         chord_src = scan.get("backing") or scan.get("ref")
         song_ch = None
+        tempo_el = root_t.find(".//Tempo/Manual")
+        tempo = float(tempo_el.get("Value")) if tempo_el is not None else 120.0
         if chord_src and Path(chord_src).exists():
             try:
-                song_ch = CHD.chroma(chord_src)
+                song_ch = CHD.song_harmony(chord_src, bpm=tempo)     # chord + key per half bar, with confidences
             except Exception as e:
                 failed.append(f"{f['id']}: not tuned: could not read chord reference '{Path(chord_src).name}' ({e})")
                 print(f"tune       REFUSED  {f['track']}: could not read chord reference ({e})")

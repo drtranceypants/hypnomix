@@ -79,7 +79,9 @@ How it stays natural:
 
 - **The song's own tuning.** The reference pitch is measured from the mix, not assumed to be A=440 (one test song sat at A=435.4 Hz).
 - **Only each note's centre moves.** Vibrato, scoops, slides and breath stay as sung.
-- **Extremely gentle by default.** `--amount 0.35` (how far), notes within 20 cents untouched (`--tolerance`), never more than 25 cents moved (`--max`): no note becomes another note.
+- **Extremely gentle by default.** `--amount 0.35` (how far), notes within 20 cents untouched (`--tolerance`), notes further than 25 cents off (`--max`) left alone unless the chord or key under them confirms where they belong (then up to 45 cents, `--confirmed-max`): no note becomes another note.
+- **The harmony under the note picks the target.** With `--chords INSTRUMENTAL.wav` (or the chord file a scan makes), HypnoMix reads a chord and a key for every half bar of the song, each with how sure it is (`hypnomix harmony` shows the timeline). A note goes to a chord tone first, then to a note of the section's key, then simply to the nearest semitone. When the nearest note clashes with a clearly heard chord (or is out of a clearly heard key) while the other neighbour fits, it is left as sung and marked ASK. Where neither the chord nor the key is heard clearly it is left as sung and marked UNCLEAR: never a guess. `--targets nearest` is the rule from before (nearest semitone plus the plain chord check).
+- **Short notes keep their pitch.** Passing notes, ornaments and runs shorter than 0.15 s are not moved (SHORT in the report); a note between 0.15 and 0.4 s gets half to all of the pull, a longer one all of it. Short notes are heard less exactly and carry the singer's style. `--ornament 0 --full-length 0` moves every note the same, as before.
 - **Undecidable notes are flagged**, not changed: a note sung halfway between two pitches that neither the key nor the guide can settle.
 - **The chord under every note is checked.** A note whose nearest semitone clashes with the chord while the other neighbour fits it (B sung sharp over a C chord: C was probably meant) is left as sung and marked ASK, with the chord and a suggestion. Answer with `--note-answer 0:15.32=C`. Tuning without a chord source is refused unless you pass `--no-chord-check`.
 - **Only the stretches with a moved note are replaced** (about 0.1 s past each end). Everything else is the original take, bit for bit.
@@ -92,6 +94,17 @@ How it stays natural:
 | `--guide LEAD.wav` | harmony notes near a quarter-tone settle toward a consonant interval with the lead |
 | `--scales KEY.json` | songs that change key: per-section scales from `hypnomix key --sections` |
 | `--drift 0.5` | also flatten slow drift inside long notes; vibrato stays |
+| `--bpm 92` | the tempo, so the harmony is read per half bar (otherwise per half second) |
+| `--targets nearest` | the target rule before December 2026: nearest semitone, plain chord check |
+| `--ornament 0 --full-length 0` | move short notes too, all by the same amount |
+| `--confirmed-max 0` | flag every note further than `--max`, even when the harmony confirms its target |
+
+**Did it stay natural?** Every run ends with a `naturalness:` line in the note report: for the moved notes, how far
+they were from the target before and after, and how much of their vibrato (depth and rate), jitter (the tiny
+fast irregularity of a real voice), drift and slides survived (100% = as sung), how far the voice colour moved
+(the formant envelope, in dB: under 1 dB is the same voice), and the worst level dip and click at any join. Check
+any two versions of a take yourself with `hypnomix naturalness BEFORE.wav AFTER.wav`. How the natural mode works
+and what it learned from the commercial editors: [Natural pitch correction](../PITCH.md).
 
 From a Live set, the first pass tunes the take files under a track's comp clips and points those clips at the
 tuned takes in the new set: your comp stays your own clips, natively in Live.

@@ -55,10 +55,27 @@ def name(pcs):
     return " ".join(NAMES[p % 12] for p in pcs) if pcs else "?"
 
 
+def song_harmony(path, bpm=None):
+    """The harmony frames of a song (see harmony.py: chord tones as `chroma`, plus the chord confidence, the key and its
+    confidence for every half bar) for the tune step's chord check; the plain chroma if the harmony cannot be read.
+    HYPNOMIX_TUNE_TARGETS=nearest gives the plain chroma (the chord check before 2026-12-11)."""
+    import os
+    if os.environ.get("HYPNOMIX_TUNE_TARGETS", "").strip().lower() != "nearest":
+        try:
+            from hypnomix.studio import harmony as HM
+            return HM.frames(HM.read(path, bpm=bpm))
+        except Exception:
+            pass
+    return chroma(path)
+
+
 def take_time(ch, spans, n_frames):
     """Chroma laid out in a take file's own time. `spans`: [(song_t0, song_t1, src_t0, src_t1)], one per comp clip
     that plays the take (src = seconds in the take file; a warped clip may give several spans). Take frames that no
     clip plays stay zero (no chord: the check is silent there)."""
+    if isinstance(ch, dict):                  # harmony frames: every array the same way
+        from hypnomix.studio import harmony as HM
+        return HM.take_time(ch, spans, n_frames)
     out = np.zeros((12, n_frames))
     for s0, s1, r0, r1 in spans:
         if r1 <= r0 or s1 <= s0:
@@ -80,7 +97,10 @@ def load(path):
 
 
 def save(path, ch):
-    np.savez_compressed(str(path), chroma=ch)
+    if isinstance(ch, dict):
+        np.savez_compressed(str(path), **ch)
+    else:
+        np.savez_compressed(str(path), chroma=ch)
 
 
 def verdict(pick, other, ch, t0, t1):
