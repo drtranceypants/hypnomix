@@ -896,6 +896,19 @@ def ensure_coreaudio_output_bridge(device_name: str) -> str | None:
     if ca is None or cf is None:
         return None
 
+    # Clean up any stale aggregate bridge left behind by a previous process with the same UID
+    # so AudioHardwareCreateAggregateDevice never fails with a duplicate-UID error.
+    stale = [d for d in raw if d.get("uid") == bridge_uid]
+    if stale:
+        try:
+            ca.AudioHardwareDestroyAggregateDevice.argtypes = [ctypes.c_uint32]
+            ca.AudioHardwareDestroyAggregateDevice.restype = ctypes.c_int32
+            for sd in stale:
+                ca.AudioHardwareDestroyAggregateDevice(ctypes.c_uint32(int(sd["id"])))
+            time.sleep(0.08)
+        except Exception:
+            pass
+
     try:
         cf.CFStringCreateWithCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32]
         cf.CFStringCreateWithCString.restype = ctypes.c_void_p
@@ -999,8 +1012,16 @@ def resolve_device_compatibility(
     transport = str(match.get("transport", "")).strip().lower()
     is_bt = transport == "bluetooth"
     dev_sr = _coerce_int(match.get("sample_rate"))
+    has_src_bridge_clock = sys.platform == "darwin" and any(
+        isinstance(d, dict)
+        and (_coerce_int(d.get("outputs")) or 0) > 0
+        and str(d.get("name", "")).strip().lower() != out_name.lower()
+        and not str(d.get("name", "")).startswith("HypnoMix Out (")
+        and bool(re.search(r"2ch|loopback|virtual", str(d.get("name", "")), re.I))
+        for d in dev_list
+    )
     if is_bt:
-        if dev_sr in SUPPORTED_SAMPLE_RATES and out.get("sample_rate") != dev_sr:
+        if (not has_src_bridge_clock) and dev_sr in SUPPORTED_SAMPLE_RATES and out.get("sample_rate") != dev_sr:
             out["sample_rate"] = dev_sr
             notes.append(f"sample rate set to {dev_sr / 1000:g} kHz for Bluetooth output")
         cur_buf = _coerce_int(out.get("buffer_size")) or 256
