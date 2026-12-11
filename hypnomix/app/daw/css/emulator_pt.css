@@ -864,6 +864,16 @@ html[data-emulator="pt"] .arr-head-top {
   border-right: 1px solid #0e1015;
 }
 
+html[data-emulator="pt"] .strip .pan-stereo-val .label,
+html[data-emulator="pt"] .strip .pan-stereo-val .pan-width {
+  display: none !important;
+}
+
+html[data-emulator="pt"] .strip .pan-stereo-row,
+html[data-emulator="pt"] .strip .pan-stereo-val {
+  justify-content: center;
+}
+
 html[data-emulator="pt"] .th .th-mid-row {
   justify-content: flex-start;
   gap: 2px;

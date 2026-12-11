@@ -489,9 +489,22 @@ html[data-emulator="logic"] .strip .s-name {
   font-weight: 600 !important;
 }
 
-/* Authentic Logic yellow/amber automation lane accent */
+/* Authentic Logic yellow/amber automation lane accent & clean single-knob pan row */
 html[data-emulator="logic"] .th.auto {
   border-left: 3px solid #f0c419;
+}
+
+html[data-emulator="logic"] .strip .pan-stereo-val .label,
+html[data-emulator="logic"] .strip .pan-stereo-val .pan-width {
+  display: none !important;
+}
+
+html[data-emulator="logic"] .strip .pan-stereo-row {
+  justify-content: center;
+}
+
+html[data-emulator="logic"] .strip .pan-stereo-val {
+  justify-content: center;
 }
 
 html[data-emulator="logic"] #logicInspectorPane[hidden],
