@@ -340,7 +340,7 @@
         const it = entry && entry.item;
         if (!it || !it.name || seenDev.has(it.name)) continue;
         seenDev.add(it.name);
-        add('dev:' + entry.k + ':' + it.name, 'Add Device', 'Add ' + it.name,
+        add('dev:' + entry.k + ':' + it.name, 'Device', 'Add ' + it.name,
           entry.label + ' → selected track', '', 'plugin effect synth insert ' + entry.label.toLowerCase(), () => {
             if (typeof HX.activateBrowserItem === 'function') {
               HX.activateBrowserItem(entry.k, it);

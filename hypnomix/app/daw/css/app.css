@@ -8864,7 +8864,7 @@ footer.status .ptog.gen-pill.on {
 .cmdp-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 2px; }
 .cmdp-item { width: 100%; display: flex; align-items: center; gap: 10px; padding: 7px 10px; border: 1px solid transparent; border-radius: var(--r2); background: transparent; color: var(--tx0); text-align: left; cursor: pointer; font: inherit; }
 .cmdp-item:hover, .cmdp-item.on { background: var(--bg3); background: color-mix(in srgb, var(--acc) 16%, var(--bg2)); border-color: var(--acc); border-color: color-mix(in srgb, var(--acc) 45%, var(--line2)); }
-.cmdp-cat { flex: 0 0 74px; font: 600 10.5px/1.1 var(--ui); text-transform: uppercase; letter-spacing: 0.04em; color: var(--tx2); background: var(--bg2); border: 1px solid var(--line); border-radius: 3px; padding: 2px 5px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cmdp-cat { flex: 0 0 82px; font: 600 10.5px/1.1 var(--ui); text-transform: uppercase; letter-spacing: 0.04em; color: var(--tx2); background: var(--bg2); border: 1px solid var(--line); border-radius: 3px; padding: 2px 5px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cmdp-item.on .cmdp-cat { color: var(--tx0); border-color: var(--acc); }
 .cmdp-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .cmdp-title { font-size: 12.5px; font-weight: 600; color: var(--tx0); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

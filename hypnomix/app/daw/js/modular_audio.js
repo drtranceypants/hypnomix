@@ -114,7 +114,7 @@
         { id: 'subLevel', label: 'Sub Level', type: 'float', min: 0, max: 1, step: 0.01, default: 0.35 },
         { id: 'subOct', label: 'Sub Oct', type: 'enum', options: [-1, -2], default: -1 },
         { id: 'fmDepth', label: 'FM Depth', type: 'float', min: 0, max: 1, step: 0.01, default: 0 },
-        { id: 'pw', label: 'Pulse Width', type: 'float', min: 0.1, max: 0.9, step: 0.01, default: 0.5 },
+        { id: 'pw', label: 'PW', type: 'float', min: 0.1, max: 0.9, step: 0.01, default: 0.5 },
       ],
       jacks: [
         { id: 'pitch_in', label: '1V/OCT', dir: 'in', type: 'cv' },

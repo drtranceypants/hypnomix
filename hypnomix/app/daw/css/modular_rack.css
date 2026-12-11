@@ -344,7 +344,8 @@
 .mr-tb-slider {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
+  padding-right: 4px;
   font-size: var(--mr-fs-2xs);
   color: #b4c0d2;
   white-space: nowrap;
