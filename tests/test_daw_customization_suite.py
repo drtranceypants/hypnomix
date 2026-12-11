@@ -280,6 +280,39 @@ console.log(JSON.stringify({ beforeLock, handledLock, afterLock, splitWhileLocke
         self.assertTrue(res["splitWhileLocked"])
         self.assertEqual(res["lastAction"], "reaper:locked")
 
+    def test_master_strip_mono_dim_and_custom_dim_db(self) -> None:
+        script = _harness() + r"""
+load('util.js');
+const events = {};
+window.HX.on = (ev, fn) => { (events[ev] = events[ev] || []).push(fn); return () => {}; };
+window.HX.emit = (ev, a) => (events[ev] || []).forEach((fn) => fn(a));
+window.HX.S = {
+  session: { master: { id: 'master', name: 'Master', isMaster: true, faderDb: -2.0 } },
+  tracks: [],
+  ui: { view: 'mixer', monDim: false, monMono: false },
+};
+let lastFader = -2.0;
+window.HX.live = (op, v) => { if (op && op.param === 'fader') { lastFader = v; window.HX.S.session.master.faderDb = v; } };
+window.HX.info = () => {};
+load('cue_monitor.js');
+window.HX.cueMon.setDimDb(-18);
+const sec = window.HX.cueMon.renderMasterSection(window.HX.S.session.master);
+const hasMono = !!(sec._refs && sec._refs.monoBtn && sec._refs.monoBtn.id === 'btnMasterMono');
+const hasDim = !!(sec._refs && sec._refs.dimBtn && sec._refs.dimBtn.id === 'btnMasterDim');
+await window.HX.cueMon.setMono(true);
+const monoActive = sec._refs.monoBtn.classList.contains('on');
+const dimTitle = sec._refs.dimBtn.getAttribute('title');
+console.log(JSON.stringify({ hasMono, hasDim, monoActive, dimTitle, dimDb: window.HX.cueMon.getState().dimDb }));
+"""
+        # Wrap in async IIFE because setMono is async
+        script = script.replace("load('util.js');", "(async () => {\nload('util.js');") + "\n})();\n"
+        res = _run_node(script)
+        self.assertTrue(res["hasMono"])
+        self.assertTrue(res["hasDim"])
+        self.assertTrue(res["monoActive"])
+        self.assertEqual(res["dimDb"], -18)
+        self.assertIn("-18 dB", res["dimTitle"])
+
 
 if __name__ == "__main__":
     unittest.main()

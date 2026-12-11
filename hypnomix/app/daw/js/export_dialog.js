@@ -700,6 +700,36 @@
       h('div.exp-field.exp-folder-row', null, projectFormat, projectExportBtn),
     );
 
+    const EXPORT_PRESETS = [
+      { id: 'streaming', label: 'Streaming WAV', tip: 'Master · 48 kHz · 24-bit WAV · No dither', renderedTrack: 'master', sampleRate: '48000', bitDepth: '24', dither: 'none', format: 'wav', normalize: false, convertMono: false, includeMasterChain: false },
+      { id: 'cd', label: 'CD Master', tip: 'Master · 44.1 kHz · 16-bit WAV · Shaped dither', renderedTrack: 'master', sampleRate: '44100', bitDepth: '16', dither: 'shaped', format: 'wav', normalize: false, convertMono: false, includeMasterChain: false },
+      { id: 'mp3', label: 'MP3 Demo', tip: 'Master · 44.1 kHz · 24-bit MP3 · Normalized', renderedTrack: 'master', sampleRate: '44100', bitDepth: '24', dither: 'none', format: 'mp3', normalize: true, convertMono: false, includeMasterChain: false },
+      { id: 'stems', label: 'All Stems', tip: 'All Individual Tracks · 48 kHz · 24-bit WAV · 2s tail', renderedTrack: 'all', sampleRate: '48000', bitDepth: '24', dither: 'none', format: 'wav', normalize: false, convertMono: false, includeMasterChain: true, tailSeconds: '2' },
+    ];
+    const presetBtns = EXPORT_PRESETS.map((p) => h('button.btn.sm.exp-preset-btn', {
+      type: 'button',
+      'data-exp-preset': p.id,
+      title: p.tip,
+      onclick: () => {
+        if (running) return;
+        renderedTrack.value = p.renderedTrack;
+        sampleRate.value = p.sampleRate;
+        bitDepth.value = p.bitDepth;
+        dither.value = p.dither;
+        format.value = p.format;
+        normalize.checked = !!p.normalize;
+        convertMono.checked = !!p.convertMono;
+        includeMasterChain.checked = !!p.includeMasterChain;
+        if (p.tailSeconds !== undefined) tailSeconds.value = p.tailSeconds;
+        presetBtns.forEach((b) => { if (b.classList) b.classList.toggle('on', b.getAttribute && b.getAttribute('data-exp-preset') === p.id); });
+        updateDerived();
+        if (HX.toast) HX.toast('Export preset: ' + p.label, 1600);
+      },
+    }, p.label));
+    const presetsRow = h('div.exp-presets', { role: 'group', 'aria-label': 'Quick Export Presets' },
+      h('span.exp-presets-lbl', null, 'Quick Presets'),
+      ...presetBtns);
+
     const dialog = h('div.export-dlg', {
       role: 'dialog',
       'aria-modal': 'true',
@@ -707,6 +737,7 @@
       tabindex: '-1',
     },
       h('h3', null, 'Export Audio', modeBadge, h('small', null, '⇧⌘R · Esc to close')),
+      presetsRow,
       form,
       progWrap,
       summary,

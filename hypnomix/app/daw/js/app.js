@@ -448,19 +448,28 @@
     if (!m) return false;
     const next = typeof force === 'boolean' ? force : !S.ui.monDim;
     if (next === !!S.ui.monDim) return next;
+    const dimDb = (HX.cueMon && typeof HX.cueMon.getState === 'function' && Number.isFinite(Number(HX.cueMon.getState().dimDb)))
+      ? Number(HX.cueMon.getState().dimDb)
+      : -12;
     S.ui.monDim = next;
     if (next) {
       S.ui.monDimPrev = m.faderDb;
-      const dimmed = HX.clamp(Math.round((m.faderDb - 12) * 10) / 10, -60, 6);
+      const dimmed = HX.clamp(Math.round((m.faderDb + dimDb) * 10) / 10, -60, 6);
       HX.live({ trackId: m.id, param: 'fader' }, dimmed);
     } else if (S.ui.monDimPrev != null) {
       const prev = S.ui.monDimPrev;
       S.ui.monDimPrev = null;
       HX.live({ trackId: m.id, param: 'fader' }, prev);
     }
-    const b = HX.$('#btnMonDim');
-    if (b) { b.classList.toggle('on', next); b.setAttribute('aria-pressed', String(next)); }
-    HX.info(next ? 'Monitor DIM ON (−12 dB on Master)' : 'Monitor DIM OFF');
+    if (typeof document !== 'undefined' && document.body && document.body.classList) {
+      document.body.classList.toggle('mon-dim', next);
+    }
+    ['#btnMonDim', '#btnMasterDim'].forEach((sel) => {
+      const b = HX.$(sel);
+      if (b) { b.classList.toggle('on', next); b.setAttribute('aria-pressed', String(next)); }
+    });
+    if (HX.emit) HX.emit('cue-mon-dim', next);
+    HX.info(next ? ('Monitor DIM ON (' + dimDb + ' dB on Master)') : 'Monitor DIM OFF');
     return next;
   };
   HX.toggleMonitorMono = function (force) {

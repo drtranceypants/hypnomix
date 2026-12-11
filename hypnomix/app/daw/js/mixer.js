@@ -1459,7 +1459,7 @@
       return;
     }
     render();
-    raf(syncStripGrid);
+    raf(() => { syncStripGrid(); scrollToFaders(); });
   });
   HX.on('scale', () => {
     if (!root) return;

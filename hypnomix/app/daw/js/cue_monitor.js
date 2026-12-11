@@ -362,6 +362,7 @@
     const clamped = round1(clamp(db, -48, 6));
     const bus = findCueBus();
     if (bus && String(bus.id) === String(busId)) bus.faderDb = clamped;
+    if (HX.on) HX.on('cue-mon-dim', syncDomIndicators);
     if (isConnected()) {
       if (hasTool('track_set_fader_db')) {
         await HX.mcp.call('track_set_fader_db', { id: String(busId), db: clamped });
@@ -870,6 +871,7 @@
 
     t.monitor = norm;
 
+    if (HX.on) HX.on('cue-mon-dim', syncDomIndicators);
     if (isConnected()) {
       if (hasTool('track_set_monitoring')) {
         await HX.mcp.call('track_set_monitoring', { track_id: String(t.id), mode: norm });
@@ -903,6 +905,10 @@
       '.cue-vol-val.muted{opacity:0.5;text-decoration:line-through;}',
       '.cue-click-btn{width:100%;text-align:center;font-size:9.5px;}',
       '.cue-click-btn.is-cue,.cue-click-btn.is-both{border-color:var(--acc,#3b82f6);border-color:color-mix(in srgb,var(--acc,#3b82f6) 55%,var(--line2,#3b3e46));color:var(--tx0,#f4f6fb);}',
+      '.cue-mon-row{display:flex;align-items:center;gap:3px;width:100%;}',
+      '.cue-mon-btn{flex:1 1 0;min-width:0;appearance:none;border:1px solid var(--line2,#3b3e46);background:var(--bg2,#1f2126);color:var(--tx1,#c7cbd4);border-radius:4px;cursor:pointer;font:inherit;font-weight:600;line-height:1.15;padding:2px 4px;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
+      '.cue-mon-btn.on{background:var(--bg3,#262930);background:color-mix(in srgb,var(--acc,#3b82f6) 24%,var(--bg3,#262930));color:var(--tx0,#f4f6fb);border-color:var(--acc,#3b82f6);}',
+      '.cue-mon-btn.cue-dim-btn.on{background:var(--bg3,#262930);background:color-mix(in srgb,var(--warn,#f59e0b) 24%,var(--bg3,#262930));color:var(--warn,#f59e0b);border-color:var(--warn,#f59e0b);}',
       '.cue-note{font-size:9px;color:var(--tx2,#8e94a0);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
       '.mon-pills{display:inline-flex;width:100%;border:1px solid var(--line2,#3b3e46);border-radius:4px;overflow:hidden;min-width:0;}',
       '.mon-pill{flex:1 1 0;min-width:0;border:0;border-right:1px solid var(--line,#2c2e34);background:var(--bg1,#17191d);color:var(--tx2,#8e94a0);font-size:9.5px;line-height:1.15;padding:2px 2px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
@@ -942,11 +948,19 @@
       const soloBtn = (HX.$ && HX.$('#btnSoloCueMode')) || (document.getElementById && document.getElementById('btnSoloCueMode'));
       syncSoloBtn(soloBtn);
 
-      ['#btnMonMono', '#btnTopMono'].forEach((sel) => {
+      ['#btnMonMono', '#btnTopMono', '#btnMono', '#btnMasterMono'].forEach((sel) => {
         const monoBtn = (HX.$ && HX.$(sel)) || (document.querySelector && document.querySelector(sel));
         if (monoBtn) {
           if (monoBtn.classList && monoBtn.classList.toggle) monoBtn.classList.toggle('on', state.mono);
           if (monoBtn.setAttribute) monoBtn.setAttribute('aria-pressed', String(state.mono));
+        }
+      });
+      const dimOn = !!(HX.S && HX.S.ui && HX.S.ui.monDim);
+      ['#btnMonDim', '#btnMasterDim'].forEach((sel) => {
+        const dimBtn = (HX.$ && HX.$(sel)) || (document.querySelector && document.querySelector(sel));
+        if (dimBtn) {
+          if (dimBtn.classList && dimBtn.classList.toggle) dimBtn.classList.toggle('on', dimOn);
+          if (dimBtn.setAttribute) dimBtn.setAttribute('aria-pressed', String(dimOn));
         }
       });
     }
@@ -1150,6 +1164,32 @@
       },
     });
 
+    const monoBtn = h('button.cue-mon-btn.cue-mono-btn#btnMasterMono', {
+      type: 'button',
+      'aria-label': 'Toggle Master Mono compatibility check',
+      'aria-pressed': String(!!state.mono),
+      'data-info': 'Sum Master output to Mono to check phase & translation',
+      onpointerdown: (e) => e && e.stopPropagation && e.stopPropagation(),
+      onclick: (e) => {
+        if (e && e.stopPropagation) e.stopPropagation();
+        if (typeof HX.toggleMonitorMono === 'function') HX.toggleMonitorMono();
+        else setMono(!state.mono).catch(() => {});
+      },
+    }, 'Mono');
+
+    const dimBtn = h('button.cue-mon-btn.cue-dim-btn#btnMasterDim', {
+      type: 'button',
+      'aria-label': 'Toggle Master Monitor Dim',
+      'aria-pressed': String(!!(HX.S && HX.S.ui && HX.S.ui.monDim)),
+      'data-info': 'Temporarily dim Master monitoring level (never saved into session)',
+      onpointerdown: (e) => e && e.stopPropagation && e.stopPropagation(),
+      onclick: (e) => {
+        if (e && e.stopPropagation) e.stopPropagation();
+        if (typeof HX.toggleMonitorDim === 'function') HX.toggleMonitorDim();
+      },
+    }, 'Dim');
+
+    const monCtrlRow = h('div.cue-mon-row', null, monoBtn, dimBtn);
     const noteEl = h('div.cue-note', { hidden: true });
 
     const sec = h(
@@ -1160,6 +1200,7 @@
         'data-master-id': masterTrack ? String(masterTrack.id) : 'master',
       },
       h('div.cue-row', null, modeBtn),
+      monCtrlRow,
       h('div.cue-row', null, outSel),
       volRow,
       h('div.cue-row', null, clickBtn),
@@ -1183,9 +1224,17 @@
       outSel.value = state.cueOutPair;
     }
 
-    sec._refs = { modeBtn, outSel, muteBtn, volVal, clickBtn, noteEl };
+    sec._refs = { modeBtn, monoBtn, dimBtn, outSel, muteBtn, volVal, clickBtn, noteEl };
     sec._sync = () => {
       syncSoloBtn(modeBtn);
+      const dimOn = !!(HX.S && HX.S.ui && HX.S.ui.monDim);
+      if (monoBtn.classList && monoBtn.classList.toggle) monoBtn.classList.toggle('on', state.mono);
+      if (monoBtn.setAttribute) monoBtn.setAttribute('aria-pressed', String(state.mono));
+      if (dimBtn.classList && dimBtn.classList.toggle) dimBtn.classList.toggle('on', dimOn);
+      if (dimBtn.setAttribute) {
+        dimBtn.setAttribute('aria-pressed', String(dimOn));
+        dimBtn.setAttribute('title', 'Monitor Dim (' + state.dimDb + ' dB)');
+      }
       populateOutputs();
       if (muteBtn.classList && muteBtn.classList.toggle) muteBtn.classList.toggle('on', state.cueMute);
       if (muteBtn.setAttribute) {
@@ -1273,6 +1322,7 @@
     loadPersisted();
     ensureStyles();
     syncDomIndicators();
+    if (HX.on) HX.on('cue-mon-dim', syncDomIndicators);
     if (isConnected()) {
       refreshOutputs().catch(() => {});
     }

@@ -103,6 +103,17 @@
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65), 0 1px 0 rgba(0, 0, 0, 0.1);
 }
 
+/* Never paint bright light-theme silver faceplates over dark-surface DAW layout emulators */
+:root:not([data-hw-craft="0"])[data-emulator]:not([data-emulator="default"])[data-theme="light"] .dev.hx-hw-card,
+:root:not([data-hw-craft="0"])[data-emulator]:not([data-emulator="default"])[data-theme="paper"] .dev.hx-hw-card,
+:root:not([data-hw-craft="0"])[data-emulator]:not([data-emulator="default"])[data-theme="session-classic"] .dev.hx-hw-card,
+:root:not([data-hw-craft="0"])[data-emulator]:not([data-emulator="default"])[data-theme="light"] .dev.hx-hw-card > .dev-t,
+:root:not([data-hw-craft="0"])[data-emulator]:not([data-emulator="default"])[data-theme="paper"] .dev.hx-hw-card > .dev-t,
+:root:not([data-hw-craft="0"])[data-emulator]:not([data-emulator="default"])[data-theme="session-classic"] .dev.hx-hw-card > .dev-t {
+  background-image: none;
+  box-shadow: none;
+}
+
 /* ── 2. Oiled Walnut End-Trim Cheeks (zero horizontal overflow) ── */
 :root:not([data-hw-craft="0"]) .dev.hx-hw-card.hx-hw-wood::before,
 :root:not([data-hw-craft="0"]) .dev.hx-hw-card.hx-hw-wood::after {
