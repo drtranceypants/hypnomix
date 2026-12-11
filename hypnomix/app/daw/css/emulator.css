@@ -1232,3 +1232,8 @@
 #devices[data-emu-panel="smart-controls"] #devSub {
   display: none;
 }
+
+/* Pro Tools Mix Window compact I/O + Automation row: hidden unless data-emulator="pt" */
+.strip .pt-strip-io {
+  display: none;
+}

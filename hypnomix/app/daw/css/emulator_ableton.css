@@ -1544,3 +1544,24 @@ html[data-emulator="ableton"] .master-auto-detail {
     display: none;
   }
 }
+
+/* Authentic Ableton Live Device Title Bar: yellow LED + full device title + presets/close (no redundant Active/EQ/ms clutter) */
+html[data-emulator="ableton"] #devices .dev-t .dev-act,
+html[data-emulator="ableton"] #devices .dev-t .dev-what,
+html[data-emulator="ableton"] #devices .dev-t > small,
+html[data-emulator="ableton"] #devices .dev-t .ll-badge {
+  display: none !important;
+}
+
+html[data-emulator="ableton"] #devices .dev-t > b {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Ableton Live Mixer Toolbar: hide developer Track Width px slider by default */
+html[data-emulator="ableton"] .mx-bar .hx-width-ctl {
+  display: none !important;
+}

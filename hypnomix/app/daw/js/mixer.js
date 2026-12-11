@@ -1242,6 +1242,7 @@
       HX.prefs && HX.prefs.set('mxShowXf', showXf);
       raf(syncStripGrid);
     });
+    if (xfTog && xfTog.classList) xfTog.classList.add('mx-xf-tog');
     const hasAnyGroups = !!(HX.groups && Array.isArray(HX.groups.list) && HX.groups.list.some((g) => g && g.busId && (g.members || []).length > 0));
     const allGroupedNow = mxGroupsOnly && mxExpandedGroups.size === 0;
     const grpTog = hasAnyGroups ? secBtn('Groups', allGroupedNow, 'Collapse member tracks into their Group strips (default) or expand all individual tracks', () => {
@@ -1930,6 +1931,17 @@
       sp.append(h('div.s-pan', { 'data-mx-sec': 'pan' }, r.panStereoRow, r.panStereoValRow, r.panSplitRow, r.panSplitValRow));
     }
     el.append(sp);
+    // Pro Tools Mix Window compact I/O + Automation Mode section (visible only under data-emulator="pt")
+    const ptRetShort = t.isReturn ? (/reverb/i.test(t.name || '') ? 'Rev' : /delay/i.test(t.name || '') ? 'Dly' : String(t.name || 'Aux').slice(0, 5)) : '';
+    const ptInLbl = t.isMaster ? 'Bus 1-2' : (t.isReturn ? 'Bus ' + ptRetShort : (t.kind === 'midi' ? 'MIDI All' : 'In 1-2'));
+    const ptOutLbl = t.isMaster ? 'Out 1-2' : 'Out 1-2';
+    const ptAutoLbl = String((t.autoMode || 'read')).toLowerCase();
+    const ptIoSec = h('div.pt-strip-io', { 'data-mx-sec': 'pt-io', 'aria-label': t.name + ' Pro Tools I/O and Automation' },
+      h('div.pt-io-row', { title: 'Input: ' + ptInLbl }, h('span.pt-io-k', null, 'I'), h('span.pt-io-v', null, ptInLbl)),
+      h('div.pt-io-row', { title: 'Output: ' + ptOutLbl }, h('span.pt-io-k', null, 'O'), h('span.pt-io-v', null, ptOutLbl)),
+      h('div.pt-auto-pill', { title: 'Automation Mode: ' + ptAutoLbl }, ptAutoLbl)
+    );
+    el.append(ptIoSec);
     // I-O routing section (Ableton Live 12 style, shown when I-O toggle is active)
     if (HX.ioRouting && !t.isMaster) {
       const ioSec = HX.ioRouting.renderSection(t);

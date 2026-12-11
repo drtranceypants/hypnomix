@@ -384,3 +384,12 @@ html[data-emulator="reaper"] footer.status {
   background: #181a1d;
   border-top: 1px solid var(--line);
 }
+
+/* REAPER 7 Mixer Toolbar: hide Ableton-only Delay / CPU / X-Fade / I-O / Track Width clutter */
+html[data-emulator="reaper"] .mx-bar .mx-delay-tog,
+html[data-emulator="reaper"] .mx-bar .mx-cpu-tog,
+html[data-emulator="reaper"] .mx-bar .mx-xf-tog,
+html[data-emulator="reaper"] .mx-bar #btnMixerIO,
+html[data-emulator="reaper"] .mx-bar .hx-width-ctl {
+  display: none !important;
+}

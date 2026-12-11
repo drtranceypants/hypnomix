@@ -1676,3 +1676,11 @@ html[data-emulator="logic"] #devices .dev-head .rack-chains-toggle {
     margin: 0 1px;
   }
 }
+
+/* Logic Pro Mixer Toolbar: hide Ableton-only Delay / CPU / X-Fade / Track Width clutter */
+html[data-emulator="logic"] .mx-bar .mx-delay-tog,
+html[data-emulator="logic"] .mx-bar .mx-cpu-tog,
+html[data-emulator="logic"] .mx-bar .mx-xf-tog,
+html[data-emulator="logic"] .mx-bar .hx-width-ctl {
+  display: none !important;
+}

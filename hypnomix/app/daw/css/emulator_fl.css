@@ -424,6 +424,15 @@ html[data-emulator="fl"] #btnMissingFileMgr {
   border-color: transparent !important;
 }
 
+/* FL Studio Mixer Toolbar: hide Ableton-only Delay / CPU / X-Fade / I-O / Track Width clutter */
+html[data-emulator="fl"] .mx-bar .mx-delay-tog,
+html[data-emulator="fl"] .mx-bar .mx-cpu-tog,
+html[data-emulator="fl"] .mx-bar .mx-xf-tog,
+html[data-emulator="fl"] .mx-bar #btnMixerIO,
+html[data-emulator="fl"] .mx-bar .hx-width-ctl {
+  display: none !important;
+}
+
 /* Keep FL Channel Rack / Session toolbar clean & uncrowded */
 html[data-emulator="fl"] .view-session .hx-width-ctl {
   display: none;
